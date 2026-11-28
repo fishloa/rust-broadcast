@@ -362,6 +362,14 @@ const HANDBUILT_CASES: &[Case] = &[
         kind: Kind::Media,
         expect: Expect::Ok,
     },
+    // The dvr-runtime period playlist with every tag that also has a typed
+    // field: an I-frame-only declaration, a segment-scoped EXT-X-KEY, a
+    // mid-playlist DATERANGE and two timing/PDT pairs (issue #4214).
+    Case {
+        path: "handbuilt/dvr-runtime-typed-tags.m3u8",
+        kind: Kind::Media,
+        expect: Expect::Ok,
+    },
     // The dvr-runtime design's §3.3 period playlist: programme DATERANGE with
     // X- client attributes, the two RUSTBROADCAST vendor tags (the per-segment
     // timing tag declared segment-scoped by `parse_with_options`), an
