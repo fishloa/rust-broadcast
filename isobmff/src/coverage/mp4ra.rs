@@ -1301,12 +1301,12 @@ pub const TABLES: &[Table] = &[
         rows: 85,
         typed: &[TypedKind::ItemProperty],
         untyped_held: &[
-            "clev", "cloc", "cmpd", "cpal", "cpat", "disi", "fpac", "ilcp", "itai", "mcrs", "mtxf",
-            "oinf", "sbpm", "snuc", "splz", "taic", "tiep", "uncC", "v3cC", "v3tp", "vutp",
+            "clev", "cloc", "cmpd", "cpal", "cpat", "disi", "fpac", "ilcp", "itai", "oinf", "sbpm",
+            "snuc", "splz", "taic", "uncC", "v3cC", "v3tp", "vutp",
         ],
         untyped_unheld: &[
-            "covi", "evcC", "fovi", "fvsi", "iaux", "ienc", "iivo", "jaih", "jxsH", "lhvC", "nnrC",
-            "ovly", "prfr", "rotn", "rwpk", "vssn",
+            "covi", "evcC", "fovi", "fvsi", "iaux", "ienc", "iivo", "jaih", "jxsH", "lhvC", "mcrs",
+            "mtxf", "nnrC", "ovly", "prfr", "rotn", "rwpk", "tiep", "vssn",
         ],
         not_applicable: &[],
     },

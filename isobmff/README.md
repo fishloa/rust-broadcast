@@ -175,7 +175,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `data-references.csv` | 4 | 4 | 0 | 0 | 0 |
 | `entity-groups.csv` | 29 | 20 | 2 | 7 | 0 |
 | `handlers.csv` | 49 | 17 | 22 | 10 | 0 |
-| `item-properties.csv` | 85 | 48 | 21 | 16 | 0 |
+| `item-properties.csv` | 85 | 48 | 18 | 19 | 0 |
 | `item-references.csv` | 19 | 18 | 0 | 1 | 0 |
 | `item-types.csv` | 27 | 21 | 2 | 4 | 0 |
 | `key-namespaces.csv` | 4 | 4 | 0 | 0 | 0 |
@@ -195,7 +195,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 45 | 10 | 0 | 6 |
-| **Total** | 1566 | 726 | 302 | 392 | 146 |
+| **Total** | 1566 | 726 | 299 | 395 | 146 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -307,7 +307,7 @@ appear above as "held, untyped" until they are typed.
 | Dolby Vision | 1 |  |
 | CineForm | 1 |  |
 | Matrox | 1 |  |
-| **Total** | 1566 | 726 | 302 | 392 | 146 |
+| **Total** | 1566 | 726 | 299 | 395 | 146 |
 
 ### Typed but not registered
 
