@@ -193,3 +193,63 @@ fn tracks_do_not_drift_apart_across_passes() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Every pack and PES of a generated Program Stream carries the source's
+/// stamp advanced by its pass's shift on the 33-bit clock, and the file
+/// starts below the wrap so the passes cross it.
+#[test]
+fn big_ps_shifts_every_stamp_by_its_pass_on_one_wrapping_timeline() {
+    use broadcast_common::clock33::{PCR_EXT_MODULUS, PCR_WRAP_27MHZ, WRAP_33BIT, add};
+    use test_harness::big_media::{ps_pass_shift_90k, ps_pass_span_90k, write_ps_from};
+
+    let dir = temp_dir("ps-shift");
+    let out = dir.join("shift.ps");
+    let source_path = test_fixtures::path("ps/h264-ac3.ps");
+    let source = std::fs::read(&source_path).unwrap();
+    let span = ps_pass_span_90k(&source);
+    let start = WRAP_33BIT - span / 2;
+    let made = write_ps_from(&out, &source_path, 3 * source.len() as u64, start);
+    let written = std::fs::read(&out).unwrap();
+    assert_eq!(written.len() as u64, made.bytes);
+
+    let source_scan = mpeg_ps::program_stream::scan_packs(&source);
+    let scan = mpeg_ps::program_stream::scan_packs(&written);
+    assert!(scan.skipped.is_empty(), "{:?}", scan.skipped);
+    assert!(scan.remaining.is_empty());
+    let per_pass = source_scan.packs.len();
+    assert_eq!(scan.packs.len() % per_pass, 0);
+    let passes = scan.packs.len() / per_pass;
+    assert!(passes >= 3, "{passes} passes");
+
+    let mut stamps = 0usize;
+    let mut below_start = 0usize;
+    for (index, pack) in scan.packs.iter().enumerate() {
+        let src = &source_scan.packs[index % per_pass];
+        let shift = ps_pass_shift_90k(start, span, (index / per_pass) as u64);
+        assert_eq!(
+            pack.pack_header.scr.ticks(),
+            (src.pack_header.scr.ticks() + shift * PCR_EXT_MODULUS) % PCR_WRAP_27MHZ,
+            "pack {index} SCR"
+        );
+        assert_eq!(pack.pes_packets.len(), src.pes_packets.len(), "pack {index}");
+        for (pes, src_pes) in pack.pes_packets.iter().zip(&src.pes_packets) {
+            assert_eq!(pes.stream_id, src_pes.stream_id);
+            assert_eq!(pes.payload, src_pes.payload);
+            let (Some(header), Some(src_header)) = (&pes.header, &src_pes.header) else {
+                assert_eq!(pes.header.is_none(), src_pes.header.is_none());
+                continue;
+            };
+            let expected_pts = src_header.pts.map(|pts| add(pts.ticks(), shift));
+            let expected_dts = src_header.dts.map(|dts| add(dts.ticks(), shift));
+            assert_eq!(header.pts.map(|pts| pts.ticks()), expected_pts, "pack {index}");
+            assert_eq!(header.dts.map(|dts| dts.ticks()), expected_dts, "pack {index}");
+            for stamp in [expected_pts, expected_dts].into_iter().flatten() {
+                stamps += 1;
+                below_start += usize::from(stamp < start);
+            }
+        }
+    }
+    assert!(stamps > 0, "the fixture carries stamps");
+    assert!(below_start > 0, "the passes cross the 2^33 wrap");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -4176,6 +4176,7 @@ dependencies = [
  "headers",
  "isobmff",
  "jiff",
+ "mpeg-pes",
  "mpeg-ps",
  "mpeg-ts",
  "rtmp-runtime",
