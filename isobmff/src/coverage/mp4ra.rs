@@ -80,7 +80,28 @@ impl TypedKind {
     /// The typed table this kind reads.
     #[must_use]
     pub fn rows(self) -> &'static [TypedRow] {
-        match self {            Self::Box => TYPED_BOXES_MP4RA,            Self::QtAtom => TYPED_QT_ATOMS,            Self::UdtaAtom => TYPED_UDTA_ATOMS,            Self::SampleEntry => TYPED_SAMPLE_ENTRIES,            Self::SampleEntryBox => TYPED_SAMPLE_ENTRY_BOXES,            Self::ItemProperty => TYPED_ITEM_PROPERTIES,            Self::ItemType => TYPED_ITEM_TYPES,            Self::Reference => TYPED_REFERENCES,            Self::EntityGroup => TYPED_ENTITY_GROUPS,            Self::SampleGroup => TYPED_SAMPLE_GROUPS,            Self::TrackGroup => TYPED_TRACK_GROUPS,            Self::TrackReference => TYPED_TRACK_REFERENCES,            Self::TrackSelection => TYPED_TRACK_SELECTION,            Self::KeyNamespace => TYPED_KEY_NAMESPACES,            Self::Scheme => TYPED_SCHEMES,            Self::AuxInfoType => TYPED_AUX_INFO_TYPES,            Self::ColourType => TYPED_COLOUR_TYPES,            Self::DataReference => TYPED_DATA_REFERENCES,            Self::Brand => KNOWN_BRANDS,            Self::Handler => KNOWN_HANDLERS,        }
+        match self {
+            Self::Box => TYPED_BOXES_MP4RA,
+            Self::QtAtom => TYPED_QT_ATOMS,
+            Self::UdtaAtom => TYPED_UDTA_ATOMS,
+            Self::SampleEntry => TYPED_SAMPLE_ENTRIES,
+            Self::SampleEntryBox => TYPED_SAMPLE_ENTRY_BOXES,
+            Self::ItemProperty => TYPED_ITEM_PROPERTIES,
+            Self::ItemType => TYPED_ITEM_TYPES,
+            Self::Reference => TYPED_REFERENCES,
+            Self::EntityGroup => TYPED_ENTITY_GROUPS,
+            Self::SampleGroup => TYPED_SAMPLE_GROUPS,
+            Self::TrackGroup => TYPED_TRACK_GROUPS,
+            Self::TrackReference => TYPED_TRACK_REFERENCES,
+            Self::TrackSelection => TYPED_TRACK_SELECTION,
+            Self::KeyNamespace => TYPED_KEY_NAMESPACES,
+            Self::Scheme => TYPED_SCHEMES,
+            Self::AuxInfoType => TYPED_AUX_INFO_TYPES,
+            Self::ColourType => TYPED_COLOUR_TYPES,
+            Self::DataReference => TYPED_DATA_REFERENCES,
+            Self::Brand => KNOWN_BRANDS,
+            Self::Handler => KNOWN_HANDLERS,
+        }
     }
 }
 
@@ -708,10 +729,7 @@ pub const TYPED_SAMPLE_GROUPS: &[TypedRow] = &[
 ];
 
 /// The TrackGroup codes a held document defines and this crate types.
-pub const TYPED_TRACK_GROUPS: &[TypedRow] = &[
-    TypedRow { code: "msrc" },
-    TypedRow { code: "ster" },
-];
+pub const TYPED_TRACK_GROUPS: &[TypedRow] = &[TypedRow { code: "msrc" }, TypedRow { code: "ster" }];
 
 /// The TrackReference codes a held document defines and this crate types.
 pub const TYPED_TRACK_REFERENCES: &[TypedRow] = &[
@@ -783,10 +801,8 @@ pub const TYPED_SCHEMES: &[TypedRow] = &[
 ];
 
 /// The AuxInfoType codes a held document defines and this crate types.
-pub const TYPED_AUX_INFO_TYPES: &[TypedRow] = &[
-    TypedRow { code: "cbcs" },
-    TypedRow { code: "cenc" },
-];
+pub const TYPED_AUX_INFO_TYPES: &[TypedRow] =
+    &[TypedRow { code: "cbcs" }, TypedRow { code: "cenc" }];
 
 /// The ColourType codes a held document defines and this crate types.
 pub const TYPED_COLOUR_TYPES: &[TypedRow] = &[
@@ -937,25 +953,101 @@ pub struct TypedNotRegistered {
 
 /// Typed codes no MP4RA table registers, each explained.
 pub const TYPED_NOT_REGISTERED: &[TypedNotRegistered] = &[
-    TypedNotRegistered { kind: TypedKind::SampleEntry, code: "NONE", reason: "QuickTime uncompressed sound entry; no MP4RA table registers it" },
-    TypedNotRegistered { kind: TypedKind::SampleEntry, code: "lav3", reason: "AVS3 library sample entry the crate types; MP4RA registers the avs3 entry only" },
-    TypedNotRegistered { kind: TypedKind::SampleEntry, code: "sowt", reason: "QuickTime little-endian PCM entry; common in .mov files but no MP4RA table registers it" },
-    TypedNotRegistered { kind: TypedKind::SampleEntryBox, code: "av2c", reason: "AVS2 configuration box the crate types; no MP4RA table registers it" },
-    TypedNotRegistered { kind: TypedKind::SampleEntryBox, code: "av3c", reason: "AVS3 configuration box the crate types; no MP4RA table registers it" },
-    TypedNotRegistered { kind: TypedKind::SampleEntryBox, code: "dOps", reason: "Opus decoder configuration box (RFC 7845); no MP4RA table registers it" },
-    TypedNotRegistered { kind: TypedKind::SampleEntryBox, code: "ddts", reason: "DTS decoder configuration box; MP4RA registers the DTS sample entries but not this box" },
-    TypedNotRegistered { kind: TypedKind::SampleEntryBox, code: "la2c", reason: "AVS2 library configuration box the crate types; no MP4RA table registers it" },
-    TypedNotRegistered { kind: TypedKind::SampleEntryBox, code: "lavc", reason: "AVS3 library configuration box the crate types; no MP4RA table registers it" },
-    TypedNotRegistered { kind: TypedKind::ItemProperty, code: "a1lx", reason: "AVIF layered-image-indexing property the crate types; no MP4RA table registers it" },
-    TypedNotRegistered { kind: TypedKind::ItemProperty, code: "a1op", reason: "AVIF operating-point selector property the crate types; no MP4RA table registers it" },
-    TypedNotRegistered { kind: TypedKind::ItemProperty, code: "cmex", reason: "ISO/IEC 23008-12:2025 camera extrinsic matrix property; not yet in MP4RA" },
-    TypedNotRegistered { kind: TypedKind::ItemProperty, code: "cmin", reason: "ISO/IEC 23008-12:2025 camera intrinsic matrix property; not yet in MP4RA" },
-    TypedNotRegistered { kind: TypedKind::ItemProperty, code: "prdi", reason: "ISO/IEC 23008-12:2025 progressive derived item information property; not yet in MP4RA" },
-    TypedNotRegistered { kind: TypedKind::ItemProperty, code: "sstr", reason: "ISO/IEC 23008-12:2025 single-stream property; not yet in MP4RA" },
-    TypedNotRegistered { kind: TypedKind::Reference, code: "anot", reason: "ISO/IEC 23008-12:2025 region annotation reference; not yet in MP4RA" },
-    TypedNotRegistered { kind: TypedKind::Reference, code: "drgn", reason: "ISO/IEC 23008-12:2025 derived-region reference; not yet in MP4RA" },
-    TypedNotRegistered { kind: TypedKind::EntityGroup, code: "prgr", reason: "progressive rendering entity group; MP4RA registers the slideshow and pyramid groups but not this one" },
-    TypedNotRegistered { kind: TypedKind::SampleGroup, code: "regm", reason: "ISO/IEC 23008-12:2025 region annotation sample group; not yet in MP4RA" },
+    TypedNotRegistered {
+        kind: TypedKind::SampleEntry,
+        code: "NONE",
+        reason: "QuickTime uncompressed sound entry; no MP4RA table registers it",
+    },
+    TypedNotRegistered {
+        kind: TypedKind::SampleEntry,
+        code: "lav3",
+        reason: "AVS3 library sample entry the crate types; MP4RA registers the avs3 entry only",
+    },
+    TypedNotRegistered {
+        kind: TypedKind::SampleEntry,
+        code: "sowt",
+        reason: "QuickTime little-endian PCM entry; common in .mov files but no MP4RA table registers it",
+    },
+    TypedNotRegistered {
+        kind: TypedKind::SampleEntryBox,
+        code: "av2c",
+        reason: "AVS2 configuration box the crate types; no MP4RA table registers it",
+    },
+    TypedNotRegistered {
+        kind: TypedKind::SampleEntryBox,
+        code: "av3c",
+        reason: "AVS3 configuration box the crate types; no MP4RA table registers it",
+    },
+    TypedNotRegistered {
+        kind: TypedKind::SampleEntryBox,
+        code: "dOps",
+        reason: "Opus decoder configuration box (RFC 7845); no MP4RA table registers it",
+    },
+    TypedNotRegistered {
+        kind: TypedKind::SampleEntryBox,
+        code: "ddts",
+        reason: "DTS decoder configuration box; MP4RA registers the DTS sample entries but not this box",
+    },
+    TypedNotRegistered {
+        kind: TypedKind::SampleEntryBox,
+        code: "la2c",
+        reason: "AVS2 library configuration box the crate types; no MP4RA table registers it",
+    },
+    TypedNotRegistered {
+        kind: TypedKind::SampleEntryBox,
+        code: "lavc",
+        reason: "AVS3 library configuration box the crate types; no MP4RA table registers it",
+    },
+    TypedNotRegistered {
+        kind: TypedKind::ItemProperty,
+        code: "a1lx",
+        reason: "AVIF layered-image-indexing property the crate types; no MP4RA table registers it",
+    },
+    TypedNotRegistered {
+        kind: TypedKind::ItemProperty,
+        code: "a1op",
+        reason: "AVIF operating-point selector property the crate types; no MP4RA table registers it",
+    },
+    TypedNotRegistered {
+        kind: TypedKind::ItemProperty,
+        code: "cmex",
+        reason: "ISO/IEC 23008-12:2025 camera extrinsic matrix property; not yet in MP4RA",
+    },
+    TypedNotRegistered {
+        kind: TypedKind::ItemProperty,
+        code: "cmin",
+        reason: "ISO/IEC 23008-12:2025 camera intrinsic matrix property; not yet in MP4RA",
+    },
+    TypedNotRegistered {
+        kind: TypedKind::ItemProperty,
+        code: "prdi",
+        reason: "ISO/IEC 23008-12:2025 progressive derived item information property; not yet in MP4RA",
+    },
+    TypedNotRegistered {
+        kind: TypedKind::ItemProperty,
+        code: "sstr",
+        reason: "ISO/IEC 23008-12:2025 single-stream property; not yet in MP4RA",
+    },
+    TypedNotRegistered {
+        kind: TypedKind::Reference,
+        code: "anot",
+        reason: "ISO/IEC 23008-12:2025 region annotation reference; not yet in MP4RA",
+    },
+    TypedNotRegistered {
+        kind: TypedKind::Reference,
+        code: "drgn",
+        reason: "ISO/IEC 23008-12:2025 derived-region reference; not yet in MP4RA",
+    },
+    TypedNotRegistered {
+        kind: TypedKind::EntityGroup,
+        code: "prgr",
+        reason: "progressive rendering entity group; MP4RA registers the slideshow and pyramid groups but not this one",
+    },
+    TypedNotRegistered {
+        kind: TypedKind::SampleGroup,
+        code: "regm",
+        reason: "ISO/IEC 23008-12:2025 region annotation sample group; not yet in MP4RA",
+    },
 ];
 
 /// One MP4RA table and its partition.
@@ -989,9 +1081,89 @@ pub const TABLES: &[Table] = &[
         csv: "boxes",
         rows: 281,
         typed: &[TypedKind::Box],
-        untyped_held: &["3dpr", "ainf", "avcn", "bloc", "bpcc", "buff", "cdef", "cmap", "coin", "crhd", "dsgd", "dstg", "grpi", "icnu", "ihdr", "infu", "iods", "iphd", "iroi", "j2kH", "j2kP", "jP", "jp2c", "jp2h", "jp2i", "jumb", "ldep", "m7hd", "mdri", "mjhd", "mmvi", "mstv", "mvcg", "mvra", "ochd", "odaf", "odda", "odhd", "odhe", "odrb", "odrm", "odtt", "ohdr", "pclr", "res", "resc", "resd", "rrgn", "sdep", "sdhd", "seii", "srmb", "srmc", "sstl", "stmg", "stti", "svdr", "svip", "svpr", "swtc", "tibr", "tiri", "trik", "tstb", "uinf", "ulst", "v3sc", "vipr", "vpbb", "vunt"],
-        untyped_unheld: &["2dqr", "2dss", "Exif", "ID32", "JXL", "JXS", "UITS", "bidx", "bmdm", "brob", "ccid", "coif", "covi", "cstb", "cvru", "dihd", "dint", "dmon", "evti", "fidx", "fovd", "fovi", "frpa", "fvsi", "hpix", "jbrd", "jptp", "jpvi", "jpvs", "jxlc", "jxli", "jxll", "jxlp", "jxpl", "loop", "lrcu", "meof", "mesh", "mini", "movd", "otcf", "ovly", "pdat", "pfhd", "pfil", "ploc", "povd", "prfr", "pseg", "pshd", "ptle", "rosc", "rotn", "rvif", "rwpk", "sdvp", "sprg", "srqr", "suep", "sumi", "surl", "vssn", "wmpi"],
-        not_applicable: &[NotApplicable { code: "clip", reason: "reserved by the registry; no syntax is defined" }, NotApplicable { code: "crgn", reason: "reserved by the registry; no syntax is defined" }, NotApplicable { code: "ctab", reason: "reserved by the registry; no syntax is defined" }, NotApplicable { code: "fdel", reason: "an item-information extension carried inside infe, not a box of its own" }, NotApplicable { code: "free", reason: "free-space padding with no fields; preserved opaquely by the box walker" }, NotApplicable { code: "imap", reason: "reserved by the registry; no syntax is defined" }, NotApplicable { code: "imif", reason: "removed from ISO/IEC 14496-12:2026 (it was the IPMP information box, 2012 §8.12.3); the edition this crate implements defines no syntax for it" }, NotApplicable { code: "ipmc", reason: "removed from ISO/IEC 14496-12:2026 (it was the IPMP control box, 2012 §8.12.4); the edition this crate implements defines no syntax for it" }, NotApplicable { code: "kmat", reason: "reserved by the registry; no syntax is defined" }, NotApplicable { code: "load", reason: "reserved by the registry; no syntax is defined" }, NotApplicable { code: "matt", reason: "reserved by the registry; no syntax is defined" }, NotApplicable { code: "meco", reason: "removed from ISO/IEC 14496-12:2026 (it was the additional metadata container box, 2012 §8.11.7); the edition this crate implements defines no syntax for it" }, NotApplicable { code: "mere", reason: "removed from ISO/IEC 14496-12:2026 (it was the meta box relation box, 2012 §8.11.8); the edition this crate implements defines no syntax for it" }, NotApplicable { code: "pnot", reason: "reserved by the registry; no syntax is defined" }, NotApplicable { code: "skip", reason: "skippable free-space padding with no fields; preserved opaquely by the box walker" }, NotApplicable { code: "uuid", reason: "extensible box header: the usertype selects the structure, so there is no single syntax" }],
+        untyped_held: &[
+            "3dpr", "ainf", "avcn", "bloc", "bpcc", "buff", "cdef", "cmap", "coin", "crhd", "dsgd",
+            "dstg", "grpi", "icnu", "ihdr", "infu", "iods", "iphd", "iroi", "j2kH", "j2kP", "jP",
+            "jp2c", "jp2h", "jp2i", "jumb", "ldep", "m7hd", "mdri", "mjhd", "mmvi", "mstv", "mvcg",
+            "mvra", "ochd", "odaf", "odda", "odhd", "odhe", "odrb", "odrm", "odtt", "ohdr", "pclr",
+            "res", "resc", "resd", "rrgn", "sdep", "sdhd", "seii", "srmb", "srmc", "sstl", "stmg",
+            "stti", "svdr", "svip", "svpr", "swtc", "tibr", "tiri", "trik", "tstb", "uinf", "ulst",
+            "v3sc", "vipr", "vpbb", "vunt",
+        ],
+        untyped_unheld: &[
+            "2dqr", "2dss", "Exif", "ID32", "JXL", "JXS", "UITS", "bidx", "bmdm", "brob", "ccid",
+            "coif", "covi", "cstb", "cvru", "dihd", "dint", "dmon", "evti", "fidx", "fovd", "fovi",
+            "frpa", "fvsi", "hpix", "jbrd", "jptp", "jpvi", "jpvs", "jxlc", "jxli", "jxll", "jxlp",
+            "jxpl", "loop", "lrcu", "meof", "mesh", "mini", "movd", "otcf", "ovly", "pdat", "pfhd",
+            "pfil", "ploc", "povd", "prfr", "pseg", "pshd", "ptle", "rosc", "rotn", "rvif", "rwpk",
+            "sdvp", "sprg", "srqr", "suep", "sumi", "surl", "vssn", "wmpi",
+        ],
+        not_applicable: &[
+            NotApplicable {
+                code: "clip",
+                reason: "reserved by the registry; no syntax is defined",
+            },
+            NotApplicable {
+                code: "crgn",
+                reason: "reserved by the registry; no syntax is defined",
+            },
+            NotApplicable {
+                code: "ctab",
+                reason: "reserved by the registry; no syntax is defined",
+            },
+            NotApplicable {
+                code: "fdel",
+                reason: "an item-information extension carried inside infe, not a box of its own",
+            },
+            NotApplicable {
+                code: "free",
+                reason: "free-space padding with no fields; preserved opaquely by the box walker",
+            },
+            NotApplicable {
+                code: "imap",
+                reason: "reserved by the registry; no syntax is defined",
+            },
+            NotApplicable {
+                code: "imif",
+                reason: "removed from ISO/IEC 14496-12:2026 (it was the IPMP information box, 2012 §8.12.3); the edition this crate implements defines no syntax for it",
+            },
+            NotApplicable {
+                code: "ipmc",
+                reason: "removed from ISO/IEC 14496-12:2026 (it was the IPMP control box, 2012 §8.12.4); the edition this crate implements defines no syntax for it",
+            },
+            NotApplicable {
+                code: "kmat",
+                reason: "reserved by the registry; no syntax is defined",
+            },
+            NotApplicable {
+                code: "load",
+                reason: "reserved by the registry; no syntax is defined",
+            },
+            NotApplicable {
+                code: "matt",
+                reason: "reserved by the registry; no syntax is defined",
+            },
+            NotApplicable {
+                code: "meco",
+                reason: "removed from ISO/IEC 14496-12:2026 (it was the additional metadata container box, 2012 §8.11.7); the edition this crate implements defines no syntax for it",
+            },
+            NotApplicable {
+                code: "mere",
+                reason: "removed from ISO/IEC 14496-12:2026 (it was the meta box relation box, 2012 §8.11.8); the edition this crate implements defines no syntax for it",
+            },
+            NotApplicable {
+                code: "pnot",
+                reason: "reserved by the registry; no syntax is defined",
+            },
+            NotApplicable {
+                code: "skip",
+                reason: "skippable free-space padding with no fields; preserved opaquely by the box walker",
+            },
+            NotApplicable {
+                code: "uuid",
+                reason: "extensible box header: the usertype selects the structure, so there is no single syntax",
+            },
+        ],
     },
     Table {
         csv: "boxes-qt",
@@ -999,13 +1171,45 @@ pub const TABLES: &[Table] = &[
         typed: &[TypedKind::QtAtom, TypedKind::Box, TypedKind::UdtaAtom],
         untyped_held: &[],
         untyped_unheld: &["csgm", "dcfD"],
-        not_applicable: &[NotApplicable { code: "clip", reason: "reserved by the registry; no syntax is defined" }, NotApplicable { code: "crgn", reason: "reserved by the registry; no syntax is defined" }, NotApplicable { code: "ctab", reason: "reserved by the registry; no syntax is defined" }, NotApplicable { code: "imap", reason: "reserved by the registry; no syntax is defined" }, NotApplicable { code: "kmat", reason: "reserved by the registry; no syntax is defined" }, NotApplicable { code: "matt", reason: "reserved by the registry; no syntax is defined" }, NotApplicable { code: "pnot", reason: "reserved by the registry; no syntax is defined" }],
+        not_applicable: &[
+            NotApplicable {
+                code: "clip",
+                reason: "reserved by the registry; no syntax is defined",
+            },
+            NotApplicable {
+                code: "crgn",
+                reason: "reserved by the registry; no syntax is defined",
+            },
+            NotApplicable {
+                code: "ctab",
+                reason: "reserved by the registry; no syntax is defined",
+            },
+            NotApplicable {
+                code: "imap",
+                reason: "reserved by the registry; no syntax is defined",
+            },
+            NotApplicable {
+                code: "kmat",
+                reason: "reserved by the registry; no syntax is defined",
+            },
+            NotApplicable {
+                code: "matt",
+                reason: "reserved by the registry; no syntax is defined",
+            },
+            NotApplicable {
+                code: "pnot",
+                reason: "reserved by the registry; no syntax is defined",
+            },
+        ],
     },
     Table {
         csv: "boxes-udta",
         rows: 42,
         typed: &[TypedKind::UdtaAtom],
-        untyped_held: &["ades", "angl", "clfn", "clid", "cmid", "cmnm", "date", "manu", "modl", "reel", "scen", "shot", "slno", "swre"],
+        untyped_held: &[
+            "ades", "angl", "clfn", "clid", "cmid", "cmnm", "date", "manu", "modl", "reel", "scen",
+            "shot", "slno", "swre",
+        ],
         untyped_unheld: &["ctlc", "diap", "hpix", "prmd"],
         not_applicable: &[],
     },
@@ -1013,8 +1217,29 @@ pub const TABLES: &[Table] = &[
         csv: "brands",
         rows: 291,
         typed: &[TypedKind::Brand],
-        untyped_held: &["J2P0", "J2P1", "MiAB", "MiAC", "MiAn", "MiBu", "MiCm", "MiHA", "MiHB", "MiHE", "MiPr", "caaa", "caac", "cama", "camc", "casu", "ccea", "ccff", "cevb", "cevm", "cfhd", "cfsd", "chd1", "chd2", "chdf", "chh1", "chhd", "cint", "clg1", "clg2", "clv1", "cmf2", "cmfc", "cmff", "cmfl", "cmfr", "cmfs", "cmh1", "cmh2", "cmhm", "cmhs", "csh1", "cud1", "cud2", "cud8", "cud9", "cvvc", "cwvt", "dvr1", "dvt1", "ifrm", "im1i", "im1t", "im2i", "im2t", "j2is", "j2ki", "j2ks", "jp2", "jpm", "jpsi", "jpx", "jpxb", "miaf", "mj2s", "mjp2", "mp41", "mp42", "odcf", "uvvu", "v3mp", "v3mt", "v3nt", "v3st"],
-        untyped_unheld: &["3g2a", "3gmA", "3gtv", "3gvr", "3vra", "3vrb", "3vrm", "ARRI", "CAEP", "CDes", "LCAG", "M4A", "M4B", "M4P", "M4V", "MFSM", "MGSV", "MPPI", "MSNV", "ROSS", "SAV1", "SEAU", "SEBK", "XAVC", "XFVC", "adti", "aid3", "avde", "bbxm", "ca3a", "cabl", "cafr", "caqv", "cdm1", "cdm4", "chev", "cuvd", "cvid", "cvvm", "da0a", "da0b", "da1a", "da1b", "da2a", "da2b", "da3a", "da3b", "db1p", "db2g", "db4g", "db4h", "dby1", "dmb1", "dts1", "dts2", "dts3", "dv1a", "dv1b", "dv2a", "dv2b", "dv3a", "dv3b", "dxo", "geo1", "gltf", "heoi", "hevd", "hevi", "iamf", "ifaa", "ifah", "ifai", "ifas", "ifau", "ifav", "ifhd", "ifhh", "ifhr", "ifhs", "ifhu", "ifhx", "ifsd", "isc2", "jaii", "jpoi", "jxl", "jxs", "jxsc", "jxsi", "jxss", "mp21", "mpuf", "muxa", "niko", "nlsl", "oa2d", "oabl", "ompp", "opf2", "opx2", "ovdp", "ovly", "paff", "pana", "piff", "pmff", "pnvi", "sdv", "senv", "siti", "sitv", "slh1", "slh2", "slh3", "sm01", "ttml", "ttwv", "uhvi", "vvci", "vvoi", "vwpt", "yt4"],
+        untyped_held: &[
+            "J2P0", "J2P1", "MiAB", "MiAC", "MiAn", "MiBu", "MiCm", "MiHA", "MiHB", "MiHE", "MiPr",
+            "caaa", "caac", "cama", "camc", "casu", "ccea", "ccff", "cevb", "cevm", "cfhd", "cfsd",
+            "chd1", "chd2", "chdf", "chh1", "chhd", "cint", "clg1", "clg2", "clv1", "cmf2", "cmfc",
+            "cmff", "cmfl", "cmfr", "cmfs", "cmh1", "cmh2", "cmhm", "cmhs", "csh1", "cud1", "cud2",
+            "cud8", "cud9", "cvvc", "cwvt", "dvr1", "dvt1", "ifrm", "im1i", "im1t", "im2i", "im2t",
+            "j2is", "j2ki", "j2ks", "jp2", "jpm", "jpsi", "jpx", "jpxb", "miaf", "mj2s", "mjp2",
+            "mp41", "mp42", "odcf", "uvvu", "v3mp", "v3mt", "v3nt", "v3st",
+        ],
+        untyped_unheld: &[
+            "3g2a", "3gmA", "3gtv", "3gvr", "3vra", "3vrb", "3vrm", "ARRI", "CAEP", "CDes", "LCAG",
+            "M4A", "M4B", "M4P", "M4V", "MFSM", "MGSV", "MPPI", "MSNV", "ROSS", "SAV1", "SEAU",
+            "SEBK", "XAVC", "XFVC", "adti", "aid3", "avde", "bbxm", "ca3a", "cabl", "cafr", "caqv",
+            "cdm1", "cdm4", "chev", "cuvd", "cvid", "cvvm", "da0a", "da0b", "da1a", "da1b", "da2a",
+            "da2b", "da3a", "da3b", "db1p", "db2g", "db4g", "db4h", "dby1", "dmb1", "dts1", "dts2",
+            "dts3", "dv1a", "dv1b", "dv2a", "dv2b", "dv3a", "dv3b", "dxo", "geo1", "gltf", "heoi",
+            "hevd", "hevi", "iamf", "ifaa", "ifah", "ifai", "ifas", "ifau", "ifav", "ifhd", "ifhh",
+            "ifhr", "ifhs", "ifhu", "ifhx", "ifsd", "isc2", "jaii", "jpoi", "jxl", "jxs", "jxsc",
+            "jxsi", "jxss", "mp21", "mpuf", "muxa", "niko", "nlsl", "oa2d", "oabl", "ompp", "opf2",
+            "opx2", "ovdp", "ovly", "paff", "pana", "piff", "pmff", "pnvi", "sdv", "senv", "siti",
+            "sitv", "slh1", "slh2", "slh3", "sm01", "ttml", "ttwv", "uhvi", "vvci", "vvoi", "vwpt",
+            "yt4",
+        ],
         not_applicable: &[],
     },
     Table {
@@ -1023,7 +1248,16 @@ pub const TABLES: &[Table] = &[
         typed: &[],
         untyped_held: &[],
         untyped_unheld: &[],
-        not_applicable: &[NotApplicable { code: "md5", reason: "a digest algorithm identifier carried inside an integrity box, not a four-character box or entry type" }, NotApplicable { code: "sha1", reason: "a digest algorithm identifier carried inside an integrity box, not a four-character box or entry type" }],
+        not_applicable: &[
+            NotApplicable {
+                code: "md5",
+                reason: "a digest algorithm identifier carried inside an integrity box, not a four-character box or entry type",
+            },
+            NotApplicable {
+                code: "sha1",
+                reason: "a digest algorithm identifier carried inside an integrity box, not a four-character box or entry type",
+            },
+        ],
     },
     Table {
         csv: "color-types",
@@ -1053,16 +1287,27 @@ pub const TABLES: &[Table] = &[
         csv: "handlers",
         rows: 49,
         typed: &[TypedKind::Handler],
-        untyped_held: &["MPEG", "clcp", "cpad", "crsm", "dmbd", "dtva", "ipdc", "ipsm", "m7sm", "mjsm", "musi", "ocsm", "odsm", "qd3d", "sbtl", "sdsm", "skmm", "sprt", "strm", "tmcd", "twen", "uri"],
-        untyped_unheld: &["GRAP", "ID32", "avmd", "dvmd", "gesm", "hpix", "mp21", "nnet", "nrtm", "smhr"],
+        untyped_held: &[
+            "MPEG", "clcp", "cpad", "crsm", "dmbd", "dtva", "ipdc", "ipsm", "m7sm", "mjsm", "musi",
+            "ocsm", "odsm", "qd3d", "sbtl", "sdsm", "skmm", "sprt", "strm", "tmcd", "twen", "uri",
+        ],
+        untyped_unheld: &[
+            "GRAP", "ID32", "avmd", "dvmd", "gesm", "hpix", "mp21", "nnet", "nrtm", "smhr",
+        ],
         not_applicable: &[],
     },
     Table {
         csv: "item-properties",
         rows: 85,
         typed: &[TypedKind::ItemProperty],
-        untyped_held: &["clev", "cloc", "cmpd", "cpal", "cpat", "disi", "fpac", "ilcp", "itai", "oinf", "sbpm", "snuc", "splz", "taic", "uncC", "v3cC", "v3tp", "vutp"],
-        untyped_unheld: &["covi", "evcC", "fovi", "fvsi", "iaux", "ienc", "iivo", "jaih", "jxsH", "lhvC", "mcrs", "mtxf", "nnrC", "ovly", "prfr", "rotn", "rwpk", "tiep", "vssn"],
+        untyped_held: &[
+            "clev", "cloc", "cmpd", "cpal", "cpat", "disi", "fpac", "ilcp", "itai", "mcrs", "mtxf",
+            "oinf", "sbpm", "snuc", "splz", "taic", "tiep", "uncC", "v3cC", "v3tp", "vutp",
+        ],
+        untyped_unheld: &[
+            "covi", "evcC", "fovi", "fvsi", "iaux", "ienc", "iivo", "jaih", "jxsH", "lhvC", "nnrC",
+            "ovly", "prfr", "rotn", "rwpk", "vssn",
+        ],
         not_applicable: &[],
     },
     Table {
@@ -1103,7 +1348,20 @@ pub const TABLES: &[Table] = &[
         typed: &[TypedKind::TrackSelection, TypedKind::Box],
         untyped_held: &["ecam", "icam"],
         untyped_unheld: &[],
-        not_applicable: &[NotApplicable { code: "geom", reason: "the attribute table (14496-15:2010 F.8.4) states its syntax as Unspecified, so no box layout is defined" }, NotApplicable { code: "plvi", reason: "the attribute table (14496-15:2010 F.8.4) states its syntax as Unspecified, so no box layout is defined" }, NotApplicable { code: "spvi", reason: "the attribute table (14496-15:2010 F.8.4) states its syntax as Unspecified, so no box layout is defined" }],
+        not_applicable: &[
+            NotApplicable {
+                code: "geom",
+                reason: "the attribute table (14496-15:2010 F.8.4) states its syntax as Unspecified, so no box layout is defined",
+            },
+            NotApplicable {
+                code: "plvi",
+                reason: "the attribute table (14496-15:2010 F.8.4) states its syntax as Unspecified, so no box layout is defined",
+            },
+            NotApplicable {
+                code: "spvi",
+                reason: "the attribute table (14496-15:2010 F.8.4) states its syntax as Unspecified, so no box layout is defined",
+            },
+        ],
     },
     Table {
         csv: "oti",
@@ -1111,22 +1369,267 @@ pub const TABLES: &[Table] = &[
         typed: &[],
         untyped_held: &[],
         untyped_unheld: &[],
-        not_applicable: &[NotApplicable { code: "00", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "01", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "02", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "03", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "04", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "05", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "06", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "07", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "08", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "09", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "0A", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "20", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "21", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "22", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "23", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "40", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "60", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "61", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "62", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "63", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "64", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "65", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "66", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "67", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "68", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "69", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "6A", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "6B", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "6C", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "6D", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "6E", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "A0", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "A1", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "A2", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "A3", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "A4", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "A5", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "A6", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "A7", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "A8", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "A9", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "AA", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "AB", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "AC", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "AD", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "AE", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "AF", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "B0", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "B1", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "B2", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "B3", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "C0 - E0", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "E1", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "E2 - FE", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }, NotApplicable { code: "FF", reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries" }],
+        not_applicable: &[
+            NotApplicable {
+                code: "00",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "01",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "02",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "03",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "04",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "05",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "06",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "07",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "08",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "09",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "0A",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "20",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "21",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "22",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "23",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "40",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "60",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "61",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "62",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "63",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "64",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "65",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "66",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "67",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "68",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "69",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "6A",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "6B",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "6C",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "6D",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "6E",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "A0",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "A1",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "A2",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "A3",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "A4",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "A5",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "A6",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "A7",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "A8",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "A9",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "AA",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "AB",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "AC",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "AD",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "AE",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "AF",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "B0",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "B1",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "B2",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "B3",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "C0 - E0",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "E1",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "E2 - FE",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "FF",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-4 objectTypeIndication values, which no ISOBMFF box carries",
+            },
+        ],
     },
     Table {
         csv: "sample-entries",
         rows: 191,
         typed: &[TypedKind::SampleEntry],
-        untyped_held: &["6vpt", "ahap", "alac", "apac", "dyvm", "fpcm", "icph", "ipcm", "ixse", "j2ki", "m4ae", "mjp2", "mlix", "mp4s", "tc64", "uncv", "v3a1", "v3ag", "v3c1", "v3cb", "v3cg", "v3e1", "v3eg", "v3t1"],
-        untyped_unheld: &["2dcc", "FFV1", "STGS", "a3ds", "apv1", "av3a", "avst", "camm", "cavs", "cndm", "depi", "dfce", "dipi", "dra1", "drac", "dts+", "dts-", "dtsx", "dtsy", "dyol", "dyvp", "ec+3", "evc1", "evm1", "evs1", "evs2", "evte", "g719", "g726", "hev3", "hvc3", "hvt2", "hvt3", "iamf", "invo", "invp", "jaim", "jxsm", "lhe1", "lvc1", "m2ts", "mlpa", "ocpc", "oksd", "rcvp", "rtmd", "rv60", "rvp2", "savp", "scl6", "sevc", "sqcp", "ssmv", "stmd", "ttsl", "tx3g", "unid", "vc-1", "vp08", "vqem", "vqme", "vrsp", "vvcN", "vvs1"],
+        untyped_held: &[
+            "6vpt", "ahap", "alac", "apac", "dyvm", "fpcm", "icph", "ipcm", "ixse", "j2ki", "m4ae",
+            "mjp2", "mlix", "mp4s", "tc64", "uncv", "v3a1", "v3ag", "v3c1", "v3cb", "v3cg", "v3e1",
+            "v3eg", "v3t1",
+        ],
+        untyped_unheld: &[
+            "2dcc", "FFV1", "STGS", "a3ds", "apv1", "av3a", "avst", "camm", "cavs", "cndm", "depi",
+            "dfce", "dipi", "dra1", "drac", "dts+", "dts-", "dtsx", "dtsy", "dyol", "dyvp", "ec+3",
+            "evc1", "evm1", "evs1", "evs2", "evte", "g719", "g726", "hev3", "hvc3", "hvt2", "hvt3",
+            "iamf", "invo", "invp", "jaim", "jxsm", "lhe1", "lvc1", "m2ts", "mlpa", "ocpc", "oksd",
+            "rcvp", "rtmd", "rv60", "rvp2", "savp", "scl6", "sevc", "sqcp", "ssmv", "stmd", "ttsl",
+            "tx3g", "unid", "vc-1", "vp08", "vqem", "vqme", "vrsp", "vvcN", "vvs1",
+        ],
         not_applicable: &[],
     },
     Table {
         csv: "sample-entries-boxes",
         rows: 100,
-        typed: &[TypedKind::SampleEntryBox, TypedKind::ItemProperty, TypedKind::Box],
-        untyped_held: &["3sib", "6vpC", "a3dC", "almo", "clev", "cloc", "cmpd", "cpal", "cpat", "disi", "ecam", "fiel", "fpac", "hvtC", "icam", "m4ds", "maeI", "maeM", "mhaD", "mhaP", "mvcC", "mvcP", "mvdC", "pcmC", "qlif", "sbpm", "seib", "snuc", "splz", "svcC", "svcP", "svmC", "taic", "uncC", "v3cC", "v3tC", "vexu", "vlab", "vsib", "vwid"],
-        untyped_unheld: &["CoLL", "SmDm", "acxd", "apvC", "ccfg", "cuvv", "dhec", "dmlp", "dvwC", "evcC", "evsC", "jaiC", "leqi", "lhvC", "lvcC", "pdc1", "pdi1", "prmr", "savC", "silb", "udc1", "udc2", "udex", "udi1", "udi2", "ueqc", "ueqi", "vvnC"],
+        typed: &[
+            TypedKind::SampleEntryBox,
+            TypedKind::ItemProperty,
+            TypedKind::Box,
+        ],
+        untyped_held: &[
+            "3sib", "6vpC", "a3dC", "almo", "clev", "cloc", "cmpd", "cpal", "cpat", "disi", "ecam",
+            "fiel", "fpac", "hvtC", "icam", "m4ds", "maeI", "maeM", "mhaD", "mhaP", "mvcC", "mvcP",
+            "mvdC", "pcmC", "qlif", "sbpm", "seib", "snuc", "splz", "svcC", "svcP", "svmC", "taic",
+            "uncC", "v3cC", "v3tC", "vexu", "vlab", "vsib", "vwid",
+        ],
+        untyped_unheld: &[
+            "CoLL", "SmDm", "acxd", "apvC", "ccfg", "cuvv", "dhec", "dmlp", "dvwC", "evcC", "evsC",
+            "jaiC", "leqi", "lhvC", "lvcC", "pdc1", "pdi1", "prmr", "savC", "silb", "udc1", "udc2",
+            "udex", "udi1", "udi2", "ueqc", "ueqi", "vvnC",
+        ],
         not_applicable: &[],
     },
     Table {
@@ -1134,7 +1637,10 @@ pub const TABLES: &[Table] = &[
         rows: 59,
         typed: &[TypedKind::SampleEntry],
         untyped_held: &[],
-        untyped_unheld: &["CFHD", "DV10", "DVOO", "DVOR", "DVTV", "DVVT", "HD10", "M105", "Shr0", "Shr1", "Shr2", "Shr3", "Shr4", "drac"],
+        untyped_unheld: &[
+            "CFHD", "DV10", "DVOO", "DVOR", "DVTV", "DVVT", "HD10", "M105", "Shr0", "Shr1", "Shr2",
+            "Shr3", "Shr4", "drac",
+        ],
         not_applicable: &[],
     },
     Table {
@@ -1142,7 +1648,10 @@ pub const TABLES: &[Table] = &[
         rows: 67,
         typed: &[TypedKind::SampleGroup],
         untyped_held: &["ilce", "seam", "vaps"],
-        untyped_unheld: &["2dsr", "dcfi", "lbli", "minp", "nfas", "nfcs", "oinf", "opth", "pprr", "pss1", "rror", "seig", "spid", "spli", "spor", "sulm", "tmsh", "trif", "tsas", "vopi"],
+        untyped_unheld: &[
+            "2dsr", "dcfi", "lbli", "minp", "nfas", "nfcs", "oinf", "opth", "pprr", "pss1", "rror",
+            "seig", "spid", "spli", "spor", "sulm", "tmsh", "trif", "tsas", "vopi",
+        ],
         not_applicable: &[],
     },
     Table {
@@ -1150,7 +1659,10 @@ pub const TABLES: &[Table] = &[
         rows: 24,
         typed: &[TypedKind::Scheme],
         untyped_held: &["cpcm", "odkm", "vvvc"],
-        untyped_unheld: &["cbc1", "cbcs", "cenc", "cens", "cva1", "cva2", "cvar", "ecov", "erc2", "ercm", "erpv", "fodv", "meov", "modv", "podv", "sve1"],
+        untyped_unheld: &[
+            "cbc1", "cbcs", "cenc", "cens", "cva1", "cva2", "cvar", "ecov", "erc2", "ercm", "erpv",
+            "fodv", "meov", "modv", "podv", "sve1",
+        ],
         not_applicable: &[],
     },
     Table {
@@ -1159,7 +1671,68 @@ pub const TABLES: &[Table] = &[
         typed: &[],
         untyped_held: &[],
         untyped_unheld: &[],
-        not_applicable: &[NotApplicable { code: "00", reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries" }, NotApplicable { code: "01", reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries" }, NotApplicable { code: "02", reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries" }, NotApplicable { code: "03", reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries" }, NotApplicable { code: "04", reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries" }, NotApplicable { code: "05", reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries" }, NotApplicable { code: "06", reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries" }, NotApplicable { code: "07", reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries" }, NotApplicable { code: "08", reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries" }, NotApplicable { code: "09", reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries" }, NotApplicable { code: "0A", reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries" }, NotApplicable { code: "0B", reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries" }, NotApplicable { code: "0C", reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries" }, NotApplicable { code: "0D", reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries" }, NotApplicable { code: "20- 3F", reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries" }],
+        not_applicable: &[
+            NotApplicable {
+                code: "00",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "01",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "02",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "03",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "04",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "05",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "06",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "07",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "08",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "09",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "0A",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "0B",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "0C",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "0D",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries",
+            },
+            NotApplicable {
+                code: "20- 3F",
+                reason: "not an ISOBMFF four-character code: the table lists MPEG-2 stream_type values, which no ISOBMFF box carries",
+            },
+        ],
     },
     Table {
         csv: "textualcontent",
@@ -1167,7 +1740,108 @@ pub const TABLES: &[Table] = &[
         typed: &[],
         untyped_held: &[],
         untyped_unheld: &[],
-        not_applicable: &[NotApplicable { code: " or", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }, NotApplicable { code: " to", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }, NotApplicable { code: ".mp4", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }, NotApplicable { code: "1111", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }, NotApplicable { code: "3gpp", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }, NotApplicable { code: "Name", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }, NotApplicable { code: "PG13", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }, NotApplicable { code: "VXYZ", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }, NotApplicable { code: "also", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }, NotApplicable { code: "atom", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }, NotApplicable { code: "file", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }, NotApplicable { code: "font", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }, NotApplicable { code: "heif", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }, NotApplicable { code: "hint", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }, NotApplicable { code: "name", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }, NotApplicable { code: "size", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }, NotApplicable { code: "star", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }, NotApplicable { code: "subs", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }, NotApplicable { code: "sync", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }, NotApplicable { code: "true", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }, NotApplicable { code: "ttml", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }, NotApplicable { code: "type", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }, NotApplicable { code: "walk", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }, NotApplicable { code: "warp", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }, NotApplicable { code: "wrap", reason: "not a four-character code: the table is a prose list of MIME/sentence checks" }],
+        not_applicable: &[
+            NotApplicable {
+                code: " or",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+            NotApplicable {
+                code: " to",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+            NotApplicable {
+                code: ".mp4",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+            NotApplicable {
+                code: "1111",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+            NotApplicable {
+                code: "3gpp",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+            NotApplicable {
+                code: "Name",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+            NotApplicable {
+                code: "PG13",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+            NotApplicable {
+                code: "VXYZ",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+            NotApplicable {
+                code: "also",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+            NotApplicable {
+                code: "atom",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+            NotApplicable {
+                code: "file",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+            NotApplicable {
+                code: "font",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+            NotApplicable {
+                code: "heif",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+            NotApplicable {
+                code: "hint",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+            NotApplicable {
+                code: "name",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+            NotApplicable {
+                code: "size",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+            NotApplicable {
+                code: "star",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+            NotApplicable {
+                code: "subs",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+            NotApplicable {
+                code: "sync",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+            NotApplicable {
+                code: "true",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+            NotApplicable {
+                code: "ttml",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+            NotApplicable {
+                code: "type",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+            NotApplicable {
+                code: "walk",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+            NotApplicable {
+                code: "warp",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+            NotApplicable {
+                code: "wrap",
+                reason: "not a four-character code: the table is a prose list of MIME/sentence checks",
+            },
+        ],
     },
     Table {
         csv: "track-groups",
@@ -1181,8 +1855,12 @@ pub const TABLES: &[Table] = &[
         csv: "track-references",
         rows: 44,
         typed: &[TypedKind::TrackReference],
-        untyped_held: &["dpnd", "ipir", "mpod", "rndr", "sync", "v3cs", "v3ct", "v3va", "v3vg", "v3vo"],
-        untyped_unheld: &["cdtg", "evcr", "mixn", "recr", "shsc", "subp", "supm", "vatt", "vref", "vreg", "vvcN"],
+        untyped_held: &[
+            "dpnd", "ipir", "mpod", "rndr", "sync", "v3cs", "v3ct", "v3va", "v3vg", "v3vo",
+        ],
+        untyped_unheld: &[
+            "cdtg", "evcr", "mixn", "recr", "shsc", "subp", "supm", "vatt", "vref", "vreg", "vvcN",
+        ],
         not_applicable: &[],
     },
     Table {
@@ -1207,14 +1885,116 @@ pub const TABLES: &[Table] = &[
         typed: &[],
         untyped_held: &[],
         untyped_unheld: &[],
-        not_applicable: &[NotApplicable { code: "2vuy", reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type" }, NotApplicable { code: "abgr", reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type" }, NotApplicable { code: "i420", reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type" }, NotApplicable { code: "nv12", reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type" }, NotApplicable { code: "nv21", reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type" }, NotApplicable { code: "rgb3", reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type" }, NotApplicable { code: "rgba", reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type" }, NotApplicable { code: "v210", reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type" }, NotApplicable { code: "v216", reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type" }, NotApplicable { code: "v308", reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type" }, NotApplicable { code: "v408", reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type" }, NotApplicable { code: "v410", reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type" }, NotApplicable { code: "vyuy", reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type" }, NotApplicable { code: "y210", reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type" }, NotApplicable { code: "yuv1", reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type" }, NotApplicable { code: "yuv2", reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type" }, NotApplicable { code: "yvyu", reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type" }],
+        not_applicable: &[
+            NotApplicable {
+                code: "2vuy",
+                reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type",
+            },
+            NotApplicable {
+                code: "abgr",
+                reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type",
+            },
+            NotApplicable {
+                code: "i420",
+                reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type",
+            },
+            NotApplicable {
+                code: "nv12",
+                reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type",
+            },
+            NotApplicable {
+                code: "nv21",
+                reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type",
+            },
+            NotApplicable {
+                code: "rgb3",
+                reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type",
+            },
+            NotApplicable {
+                code: "rgba",
+                reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type",
+            },
+            NotApplicable {
+                code: "v210",
+                reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type",
+            },
+            NotApplicable {
+                code: "v216",
+                reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type",
+            },
+            NotApplicable {
+                code: "v308",
+                reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type",
+            },
+            NotApplicable {
+                code: "v408",
+                reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type",
+            },
+            NotApplicable {
+                code: "v410",
+                reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type",
+            },
+            NotApplicable {
+                code: "vyuy",
+                reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type",
+            },
+            NotApplicable {
+                code: "y210",
+                reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type",
+            },
+            NotApplicable {
+                code: "yuv1",
+                reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type",
+            },
+            NotApplicable {
+                code: "yuv2",
+                reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type",
+            },
+            NotApplicable {
+                code: "yvyu",
+                reason: "not a four-character code: the table lists profile values carried inside an uncompressed-video configuration record, not a box or entry type",
+            },
+        ],
     },
     Table {
         csv: "unlisted",
         rows: 61,
-        typed: &[TypedKind::Box, TypedKind::SampleEntry, TypedKind::SampleEntryBox, TypedKind::QtAtom, TypedKind::KeyNamespace],
-        untyped_held: &["3dpr", "ctim", "isoX", "payl", "sttg", "vlab", "vsid", "vtta", "vttc", "vtte"],
+        typed: &[
+            TypedKind::Box,
+            TypedKind::SampleEntry,
+            TypedKind::SampleEntryBox,
+            TypedKind::QtAtom,
+            TypedKind::KeyNamespace,
+        ],
+        untyped_held: &[
+            "3dpr", "ctim", "isoX", "payl", "sttg", "vlab", "vsid", "vtta", "vttc", "vtte",
+        ],
         untyped_unheld: &[],
-        not_applicable: &[NotApplicable { code: "3gLZ", reason: "a registry pattern for brand codes, not a literal four-CC" }, NotApplicable { code: "?vc?", reason: "a registry pattern for sample-entry codes, not a literal four-CC" }, NotApplicable { code: "abcd", reason: "a registry example, not a real code" }, NotApplicable { code: "encX", reason: "a registry template for encrypted entries, not a literal four-CC" }, NotApplicable { code: "qvXt", reason: "a registry example brand, not a real code" }, NotApplicable { code: "stuf", reason: "a registry example metadata space, not a real code" }],
+        not_applicable: &[
+            NotApplicable {
+                code: "3gLZ",
+                reason: "a registry pattern for brand codes, not a literal four-CC",
+            },
+            NotApplicable {
+                code: "?vc?",
+                reason: "a registry pattern for sample-entry codes, not a literal four-CC",
+            },
+            NotApplicable {
+                code: "abcd",
+                reason: "a registry example, not a real code",
+            },
+            NotApplicable {
+                code: "encX",
+                reason: "a registry template for encrypted entries, not a literal four-CC",
+            },
+            NotApplicable {
+                code: "qvXt",
+                reason: "a registry example brand, not a real code",
+            },
+            NotApplicable {
+                code: "stuf",
+                reason: "a registry example metadata space, not a real code",
+            },
+        ],
     },
 ];
