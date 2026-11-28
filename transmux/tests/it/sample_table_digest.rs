@@ -213,6 +213,7 @@ const DIGESTS: &[(&str, u32, u64)] = &[
     ("public/clap-vs-crop.mp4", 4, 0x3864bcd0a62518e4),
     ("public/colr-hdr.mp4", 8, 0x0f84495876b93c48),
     ("public/flac.mp4", 10, 0x9fb5067e3b6025fb),
+    ("public/gpac-iod-mpeg4-aac.mp4", 65, 0xb7a5f65cb7a27c1a),
     ("public/h264-aac-prog.mp4", 138, 0xd99ebf595e424749),
     ("public/h264-high.mp4", 15, 0x6972fa5cab4852c3),
     ("public/hevc-main.mp4", 15, 0xc2f52c68546008f5),

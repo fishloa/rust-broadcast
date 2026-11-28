@@ -78,6 +78,7 @@ const TABLE: &[(&str, &[&str])] = &[
     ("mp4/frag/opus.frag.mp4", &[]),
     ("mp4/frag/vp9.frag.mp4", &[]),
     ("mp4/frag/vvc.frag.mp4", &[]),
+    ("mp4/gpac-iod-mpeg4-aac.mp4", &[]),
     ("mp4/h264-aac-frag.mp4", &[]),
     ("mp4/h264-aac-prog.mp4", &[]),
     ("mp4/h264-cbcs.mp4", &[]),
