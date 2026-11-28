@@ -1485,6 +1485,18 @@ fn write_bytes(file: &mut impl Write, bytes: &[u8]) -> u64 {
 /// Live memory is the fixture's own pack list plus one pack's byte image, never
 /// the generated file.
 pub fn write_big_ps(path: &Path, source_fixture: &Path, target_bytes: u64) -> BigMedia {
+    write_ps_from(path, source_fixture, target_bytes, 0)
+}
+
+/// Write the Program Stream [`write_big_ps`] writes with every pass's SCR and
+/// PES stamps advanced by `start_90k` first, so the file begins at a chosen
+/// point on the 33-bit clock (just below the 2^33 wrap, say).
+pub fn write_ps_from(
+    path: &Path,
+    source_fixture: &Path,
+    target_bytes: u64,
+    start_90k: u64,
+) -> BigMedia {
     let source = read_source(source_fixture);
     let scan = mpeg_ps::program_stream::scan_packs(&source);
     assert!(
@@ -1494,6 +1506,7 @@ pub fn write_big_ps(path: &Path, source_fixture: &Path, target_bytes: u64) -> Bi
     assert!(!scan.packs.is_empty(), "the PS source fixture has no pack");
     let (first_stamp_90k, span_90k) = ps_span_90k(&scan.packs);
     let pass_ticks_27mhz = span_90k.saturating_mul(300);
+    let start_27mhz = start_90k.saturating_mul(300);
     let source_media = expect(
         "demux PS source",
         crate::collect::media_from_ps(&source, 64 << 10),
@@ -1503,8 +1516,8 @@ pub fn write_big_ps(path: &Path, source_fixture: &Path, target_bytes: u64) -> Bi
     let mut written = 0u64;
     let mut passes = 0u64;
     while written < target_bytes {
-        let pts_shift = pass_ticks_27mhz / 300;
-        let scr_shift = pass_ticks_27mhz;
+        let pts_shift = start_90k.saturating_add(passes.saturating_mul(pass_ticks_27mhz / 300));
+        let scr_shift = start_27mhz.saturating_add(passes.saturating_mul(pass_ticks_27mhz));
         for pack in &scan.packs {
             let bytes = ps_pack_at_pass(pack, scr_shift, pts_shift);
             expect("write PS pass", out.write_all(&bytes));
@@ -1513,6 +1526,7 @@ pub fn write_big_ps(path: &Path, source_fixture: &Path, target_bytes: u64) -> Bi
         passes += 1;
     }
     expect("flush PS output", out.flush());
+
     let _ = first_stamp_90k;
     BigMedia {
         bytes: written,
