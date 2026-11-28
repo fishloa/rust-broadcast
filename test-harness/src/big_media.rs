@@ -1478,22 +1478,33 @@ fn write_bytes(file: &mut impl Write, bytes: &[u8]) -> u64 {
     expect("sum bytes", u64::try_from(bytes.len()))
 }
 
-/// Write an MPEG-1/2 Program Stream file of at least `target_bytes` by
+/// Write an MPEG-2 Program Stream file of at least `target_bytes` by
 /// repeating `source_fixture`'s packs, advancing every pack's SCR and every
 /// PES PTS/DTS by one pass span, streaming each pack to disk.
 ///
 /// Live memory is the fixture's own pack list plus one pack's byte image, never
 /// the generated file.
 pub fn write_big_ps(path: &Path, source_fixture: &Path, target_bytes: u64) -> BigMedia {
+    write_ps_from(path, source_fixture, target_bytes, 0)
+}
+
+/// Write the Program Stream [`write_big_ps`] writes with every pass's SCR and
+/// PES stamps advanced by `start_90k` first, so the file begins at a chosen
+/// point on the 33-bit clock (just below the 2^33 wrap, say).
+///
+/// Pass `n` carries every source stamp advanced by
+/// [`ps_pass_shift_90k`]`(start_90k, `[`ps_pass_span_90k`]`(source), n)`,
+/// modulo 2^33 (the SCR by the same shift on its 27 MHz clock), so the whole
+/// file is one timeline that wraps where the wire clock wraps.
+pub fn write_ps_from(
+    path: &Path,
+    source_fixture: &Path,
+    target_bytes: u64,
+    start_90k: u64,
+) -> BigMedia {
     let source = read_source(source_fixture);
-    let scan = mpeg_ps::program_stream::scan_packs(&source);
-    assert!(
-        scan.skipped.is_empty() && scan.remaining.is_empty(),
-        "the PS source fixture must walk cleanly"
-    );
-    assert!(!scan.packs.is_empty(), "the PS source fixture has no pack");
-    let (first_stamp_90k, span_90k) = ps_span_90k(&scan.packs);
-    let pass_ticks_27mhz = span_90k.saturating_mul(300);
+    let packs = ps_pack_images(&source);
+    let span_90k = ps_pass_span_90k(&source);
     let source_media = expect(
         "demux PS source",
         crate::collect::media_from_ps(&source, 64 << 10),
@@ -1503,17 +1514,16 @@ pub fn write_big_ps(path: &Path, source_fixture: &Path, target_bytes: u64) -> Bi
     let mut written = 0u64;
     let mut passes = 0u64;
     while written < target_bytes {
-        let pts_shift = pass_ticks_27mhz / 300;
-        let scr_shift = pass_ticks_27mhz;
-        for pack in &scan.packs {
-            let bytes = ps_pack_at_pass(pack, scr_shift, pts_shift);
+        let shift_90k = ps_pass_shift_90k(start_90k, span_90k, passes);
+        for pack in &packs {
+            let bytes = ps_pack_at_shift(pack, shift_90k);
             expect("write PS pass", out.write_all(&bytes));
             written += expect("sum pack length", u64::try_from(bytes.len()));
         }
         passes += 1;
     }
     expect("flush PS output", out.flush());
-    let _ = first_stamp_90k;
+
     BigMedia {
         bytes: written,
         samples_per_track: source_media
@@ -1526,18 +1536,30 @@ pub fn write_big_ps(path: &Path, source_fixture: &Path, target_bytes: u64) -> Bi
                 )
             })
             .collect(),
-        duration: Duration::from_secs_f64(span_90k as f64 / 90_000.0 * passes as f64),
+        duration: Duration::from_secs_f64(
+            span_90k as f64 / broadcast_common::clock33::PTS_HZ as f64 * passes as f64,
+        ),
     }
 }
 
-/// The first PES stamp and the span of every PES stamp in the fixtures' packs,
-/// in 90 kHz ticks (at least one 25 Hz frame).
-fn ps_span_90k(packs: &[mpeg_ps::program_stream::Pack<'_>]) -> (u64, u64) {
+/// The 90 kHz shift pass `pass` of [`write_ps_from`] applies: `start_90k`
+/// plus `pass` source spans, on the 33-bit clock.
+#[must_use]
+pub fn ps_pass_shift_90k(start_90k: u64, span_90k: u64, pass: u64) -> u64 {
+    use broadcast_common::clock33::{WRAP_33BIT, add};
+    let advance = u128::from(span_90k) * u128::from(pass) % u128::from(WRAP_33BIT);
+    add(start_90k, u64::try_from(advance).unwrap_or(0))
+}
+
+/// Ticks one generated pass advances: the span of every PES stamp in the
+/// source Program Stream plus one 25 Hz frame, in 90 kHz ticks.
+#[must_use]
+pub fn ps_pass_span_90k(source: &[u8]) -> u64 {
     let mut min: Option<u64> = None;
     let mut max: Option<u64> = None;
-    for pack in packs {
-        for pes in &pack.pes_packets {
-            let Some(header) = &pes.header else {
+    for pack in ps_pack_images(source) {
+        for unit in ps_pack_units(pack) {
+            let Some(header) = ps_unit_pes(pack, &unit).and_then(|pes| pes.header) else {
                 continue;
             };
             for stamp in [
@@ -1552,58 +1574,133 @@ fn ps_span_90k(packs: &[mpeg_ps::program_stream::Pack<'_>]) -> (u64, u64) {
             }
         }
     }
-    let first = min.unwrap_or(0);
-    let span = max.map_or(90_000, |value| value.saturating_sub(first)) + 3_600;
-    (first, span.max(3_600))
+    let span = match (min, max) {
+        (Some(min), Some(max)) => max - min,
+        _ => PS_PASS_MIN_SPAN_90K,
+    };
+    span + PS_PASS_FRAME_90K
 }
 
-/// One pack's byte image with its SCR and PES timestamps advanced.
-fn ps_pack_at_pass(
-    pack: &mpeg_ps::program_stream::Pack<'_>,
-    scr_shift: u64,
-    pts_shift: u64,
-) -> Vec<u8> {
-    use broadcast_common::clock33::{PCR_WRAP_27MHZ, pack_marked, pcr_split, unpack_marked};
-    use broadcast_core::Serialize;
+/// One 25 Hz frame in 90 kHz ticks: the gap left between one pass's last
+/// stamp and the next pass's first.
+const PS_PASS_FRAME_90K: u64 = 3_600;
 
-    let header_len = pack.pack_header.header_len();
-    let mut header = pack.pack_header.clone();
-    let ticks = (header.scr.ticks() + scr_shift) % PCR_WRAP_27MHZ;
+/// The span a source with no stamp at all advances by: one second.
+const PS_PASS_MIN_SPAN_90K: u64 = 90_000;
+
+/// Bytes before a pack-level unit's payload: start-code prefix, id and the
+/// 16-bit length every unit after the pack header carries (ISO/IEC 13818-1
+/// Tables 2-21, 2-34 and 2-41).
+const PS_UNIT_PREFIX_LEN: usize = 6;
+
+/// Offset of that 16-bit length within the unit.
+const PS_UNIT_LENGTH_OFFSET: usize = 4;
+
+/// Offset of the unit's `stream_id` byte.
+const PS_UNIT_ID_OFFSET: usize = 3;
+
+/// The id byte of `system_header_start_code` (ISO/IEC 13818-1 Table 2-34),
+/// which is not a PES packet.
+const PS_SYSTEM_HEADER_ID: u8 = 0xBB;
+
+/// Every pack's wire image in `source`, in order, up to the end code.
+fn ps_pack_images(source: &[u8]) -> Vec<&[u8]> {
+    let mut packs = Vec::new();
+    let mut at = 0usize;
+    while at < source.len() {
+        let (pack, consumed) = expect(
+            "the PS source fixture must walk cleanly",
+            mpeg_ps::program_stream::parse_pack(&source[at..]),
+        );
+        if pack.is_none() {
+            break;
+        }
+        packs.push(&source[at..at + consumed]);
+        at += consumed;
+    }
+    assert!(!packs.is_empty(), "the PS source fixture has no pack");
+    packs
+}
+
+/// The byte ranges of the units after `pack`'s header, each by its own wire
+/// length.
+fn ps_pack_units(pack: &[u8]) -> Vec<core::ops::Range<usize>> {
+    let header = expect("parse pack header", mpeg_ps::PackHeader::parse(pack));
+    let mut units = Vec::new();
+    let mut at = header.header_len();
+    while at + PS_UNIT_PREFIX_LEN <= pack.len() {
+        let length = u16::from_be_bytes([
+            pack[at + PS_UNIT_LENGTH_OFFSET],
+            pack[at + PS_UNIT_LENGTH_OFFSET + 1],
+        ]);
+        let end = at + PS_UNIT_PREFIX_LEN + usize::from(length);
+        assert!(end <= pack.len(), "a PS unit overruns its pack");
+        units.push(at..end);
+        at = end;
+    }
+    assert_eq!(at, pack.len(), "the pack's units fill it exactly");
+    units
+}
+
+/// The PES packet a unit holds, when it is one that can carry PTS/DTS.
+fn ps_unit_pes<'a>(
+    pack: &'a [u8],
+    unit: &core::ops::Range<usize>,
+) -> Option<mpeg_pes::PesPacket<'a>> {
+    let bytes = &pack[unit.clone()];
+    let id = mpeg_pes::StreamId::new(bytes[PS_UNIT_ID_OFFSET]);
+    if id.get() == PS_SYSTEM_HEADER_ID || !id.has_optional_header() {
+        return None;
+    }
+    let pes = expect("parse PES", mpeg_pes::PesPacket::parse(bytes));
+    assert_eq!(
+        pes.serialized_len(),
+        bytes.len(),
+        "PES round-trips its length"
+    );
+    Some(pes)
+}
+
+/// One pack's byte image with its SCR and every PES PTS/DTS advanced by
+/// `shift_90k` on the 33-bit clock.
+fn ps_pack_at_shift(pack: &[u8], shift_90k: u64) -> Vec<u8> {
+    use broadcast_common::clock33::{PCR_EXT_MODULUS, PCR_WRAP_27MHZ, add, pcr_split};
+
+    let mut bytes = pack.to_vec();
+    let mut header = expect("parse pack header", mpeg_ps::PackHeader::parse(pack));
+    let header_len = header.header_len();
+    let ticks =
+        (header.scr.ticks() % PCR_WRAP_27MHZ + shift_90k * PCR_EXT_MODULUS) % PCR_WRAP_27MHZ;
     let (base, extension) = pcr_split(ticks);
     header.scr = mpeg_ps::Scr { base, extension };
-    let mut bytes = vec![0u8; pack.serialized_len()];
-    expect("serialize pack", pack.serialize_into(&mut bytes));
     expect(
         "serialize shifted pack header",
         header.serialize_into(&mut bytes[..header_len]),
     );
 
-    let mut at = header_len;
-    if pack.system_header.is_some() {
-        at += 6 + usize::from(u16::from_be_bytes([bytes[at + 4], bytes[at + 5]]));
-    }
-    if pack.psm.is_some() {
-        at += 6 + usize::from(u16::from_be_bytes([bytes[at + 4], bytes[at + 5]]));
-    }
-    while at + 6 <= bytes.len() {
-        let length = usize::from(u16::from_be_bytes([bytes[at + 4], bytes[at + 5]]));
-        let flags = bytes[at + 7] >> 6;
-        if flags == 2 || flags == 3 {
-            let field: [u8; 5] = bytes[at + 9..at + 14].try_into().expect("5-byte PTS");
-            let marked = unpack_marked(&field);
-            let shifted = pack_marked(marked.timestamp.wrapping_add(pts_shift), marked.prefix);
-            bytes[at + 9..at + 14].copy_from_slice(&shifted);
-        }
-        if flags == 3 {
-            let field: [u8; 5] = bytes[at + 14..at + 19].try_into().expect("5-byte DTS");
-            let marked = unpack_marked(&field);
-            let shifted = pack_marked(marked.timestamp.wrapping_add(pts_shift), marked.prefix);
-            bytes[at + 14..at + 19].copy_from_slice(&shifted);
-        }
-        at += 6 + length;
-        if length == 0 {
-            break;
-        }
+    for unit in ps_pack_units(pack) {
+        let Some(mut pes) = ps_unit_pes(pack, &unit) else {
+            continue;
+        };
+        let Some(pes_header) = pes.header.as_mut() else {
+            continue;
+        };
+        pes_header.pts = pes_header.pts.map(|pts| {
+            expect(
+                "shifted PTS",
+                mpeg_pes::Pts::try_new(add(pts.ticks(), shift_90k)),
+            )
+        });
+        pes_header.dts = pes_header.dts.map(|dts| {
+            expect(
+                "shifted DTS",
+                mpeg_pes::Dts::try_new(add(dts.ticks(), shift_90k)),
+            )
+        });
+        expect(
+            "serialize shifted PES",
+            pes.serialize_into(&mut bytes[unit]),
+        );
     }
     bytes
 }
