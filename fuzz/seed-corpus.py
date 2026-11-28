@@ -286,6 +286,11 @@ def seed_dvr_playlist(check_only: bool) -> tuple[int, list[str]]:
         "p4_fmp4": bytes([selector]) + text.encode(),
         "p4_ts": bytes([selector | 1]) + ts_text.encode(),
     }
+    # A keyed period with every typed-tag shape: the parse→render→re-parse
+    # regression of issue #4214, so a fresh corpus starts from it.
+    typed = (REPO / "fixtures" / "hls" / "handbuilt" / "dvr-runtime-typed-tags.m3u8")
+    if typed.exists():
+        seeds["typed_tags"] = bytes([selector]) + typed.read_bytes()
     for name, blob in seeds.items():
         (out / name).write_bytes(blob)
     return len(seeds), []
