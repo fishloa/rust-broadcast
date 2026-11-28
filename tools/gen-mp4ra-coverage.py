@@ -73,7 +73,7 @@ for ty,key in [('Brand','Brand'),('HandlerType','Handler'),('TrackReferenceType'
 TYPED['Brand']=TYPED['Brand']|TYPED.pop('ImageBrand')  # combined for KNOWN_BRANDS
 
 # spec map -------------------------------------------------------------------------
-HELD={'ISO','NALu Video','HEIF','3GPP','QT','DASH','AVIF','AV1-ISOBMFF','Dolby Vision','ETSI AC-3','ETSI AC-4','DTS','Event Message'}
+HELD={'ISO','NALu Video','HEIF','3GPP','QT','DASH','AVIF','AV1-ISOBMFF','Dolby Vision','ETSI AC-3','ETSI AC-4','DTS','Event Message','MP4v2','CMAF','DVB','OMA DRM 2.0','DECE','JPEG2000','MIAF','ISO-Text','MPEG-H','UNCV','V3C-SYS','Apple','J2KHEIF','MJ2','JPM','JPX','JPXR','JPSearch','JPEG Systems','ISO-UNCA'}
 NALU_POST_2017={'acgl','amgl','vvcb','evir','evc1','evcC','evs1','evs2','evsC','evm1','nnr1','nnrC','dcfi','lbli','minp','oinf','opth','pss1','rror','spid','spli','spor','sulm','trif','tsas','vopi','pprr','nfas','nfcs','nnet','mixn','recr','subp','vref','vreg','vvcN','supm','evcr','snut','cstg','alte','swtk'}
 def held(code,spec):
     if spec=='NALu Video' and code in NALU_POST_2017: return False
