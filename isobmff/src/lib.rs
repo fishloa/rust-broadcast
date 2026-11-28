@@ -142,6 +142,7 @@ extern crate alloc;
 
 pub mod ac3;
 pub mod ac4;
+pub mod alac;
 pub mod audio_boxes;
 pub mod audio_elements;
 pub mod av1;
@@ -217,6 +218,10 @@ pub mod writer;
 
 pub use ac3::{Ac3SpecificBox, Ec3SpecificBox, Ec3Substream, acmod_channels};
 pub use ac4::{AC4_FOURCC, Ac4SpecificBox, DAC4_FOURCC};
+pub use alac::{
+    ALAC, AlacChannelLayoutInfo, AlacChannelLayoutTag, AlacChild, AlacCookieCarriage,
+    AlacSampleEntry, AlacSpecificBox, AlacSpecificConfig, AlacWave,
+};
 pub use audio_boxes::{
     ALOU, AlbumLoudnessInfo, CHNL, ChannelLayoutBox, DMIX, DownMixInstruction,
     DownMixInstructionsBox, FormatOrdering, LABL, LUDT, LabelBox, LoudnessBaseBox, LoudnessBox,

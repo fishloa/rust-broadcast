@@ -188,6 +188,9 @@ fn cursor_matches_the_pre_move_digest_table() {
 const DIGESTS: &[(&str, u32, u64)] = &[
     ("public/aac-prol.mp4", 131, 0x9f808b3f4836a623),
     ("public/aac-sgpd.mp4", 131, 0x9f808b3f4836a623),
+    ("public/alac/afconvert-alac.m4a", 1, 0xee678fbb4b017ba9),
+    ("public/alac/ffmpeg-alac.m4a", 1, 0x4455b8e82cf43856),
+    ("public/alac/quicktime-wave-alac.mov", 1, 0x1549cb7da0f3d791),
     ("public/av1.mp4", 12, 0xdabde3d714765d4d),
     ("public/boxes/chnl-ipcm.mp4", 14400, 0x2b1ad55bb77541e5),
     ("public/boxes/cprt.mp4", 138, 0xc392f59faac11677),

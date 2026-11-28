@@ -3735,6 +3735,9 @@ pub enum SampleEntryVariant {
     Ac4(Box<Ac4SampleEntry>),
     Opus(Box<OpusSampleEntry>),
     Flac(Box<FlacSampleEntry>),
+    /// Apple Lossless audio sample entry (`alac`), carrying the codec's magic
+    /// cookie directly or inside a QuickTime `wave` atom.
+    Alac(Box<crate::alac::AlacSampleEntry>),
     /// MPEG-H 3D Audio sample entry (`mha1`, `mha2`, `mhm1`, or `mhm2`) —
     /// ISO/IEC 23008-3 §20.  The `codec_type` field on [`MhaSampleEntry`]
     /// records which FourCC was parsed.
@@ -3891,6 +3894,7 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::Ac4(a) => a.serialized_len(),
             SampleEntryVariant::Opus(o) => o.serialized_len(),
             SampleEntryVariant::Flac(f) => f.serialized_len(),
+            SampleEntryVariant::Alac(a) => a.serialized_len(),
             SampleEntryVariant::Mha(m) => m.serialized_len(),
             SampleEntryVariant::Dts(d) => d.serialized_len(),
             SampleEntryVariant::Tmcd(e) => e.serialized_len(),
@@ -3934,6 +3938,7 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::Ac4(a) => a.serialize_into(buf),
             SampleEntryVariant::Opus(o) => o.serialize_into(buf),
             SampleEntryVariant::Flac(f) => f.serialize_into(buf),
+            SampleEntryVariant::Alac(a) => a.serialize_into(buf),
             SampleEntryVariant::Mha(m) => m.serialize_into(buf),
             SampleEntryVariant::Dts(d) => d.serialize_into(buf),
             SampleEntryVariant::Tmcd(e) => e.serialize_into(buf),
@@ -4073,6 +4078,9 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
         b"ac-4" => SampleEntryVariant::Ac4(Box::new(Ac4SampleEntry::parse(box_bytes)?)),
         b"Opus" => SampleEntryVariant::Opus(Box::new(OpusSampleEntry::parse(box_bytes)?)),
         b"fLaC" => SampleEntryVariant::Flac(Box::new(FlacSampleEntry::parse(box_bytes)?)),
+        b"alac" => {
+            SampleEntryVariant::Alac(Box::new(crate::alac::AlacSampleEntry::parse(box_bytes)?))
+        }
         b"mha1" | b"mha2" | b"mhm1" | b"mhm2" => {
             SampleEntryVariant::Mha(Box::new(MhaSampleEntry::parse(box_bytes)?))
         }
@@ -6231,6 +6239,7 @@ fn sample_entry_media_kind(entry: &SampleEntryVariant) -> SampleEntryMediaKind {
         | SampleEntryVariant::Ec3(_)
         | SampleEntryVariant::Opus(_)
         | SampleEntryVariant::Flac(_)
+        | SampleEntryVariant::Alac(_)
         | SampleEntryVariant::Mha(_)
         | SampleEntryVariant::Dts(_)
         | SampleEntryVariant::Ac4(_)

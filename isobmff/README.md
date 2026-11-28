@@ -41,6 +41,7 @@ types themselves are the one table in `src/coverage.rs`.
 | `vp9` | `vpcC`, `vp09` |
 | `opus` | `dOps`, `Opus` |
 | `flac` | `dfLa`, `fLaC` |
+| `alac` | `alac` entry and its magic cookie (`ALACSpecificConfig`, `ALACChannelLayoutInfo`), boxed in the entry or in a QuickTime `wave` |
 | `dts` | `ddts`, `dtsc`/`dtsh`/`dtsl`/`dtse` |
 | `mpegh` | `mhaC`, `mha1`/`mha2`/`mhm1`/`mhm2` |
 | `dovi` | `dvcC`, `dvvC` |
@@ -182,7 +183,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `knownduplicates.csv` | 0 | 0 | 0 | 0 | 0 |
 | `multiview-attributes.csv` | 14 | 9 | 2 | 0 | 3 |
 | `oti.csv` | 55 | 0 | 0 | 0 | 55 |
-| `sample-entries.csv` | 191 | 103 | 24 | 64 | 0 |
+| `sample-entries.csv` | 191 | 104 | 23 | 64 | 0 |
 | `sample-entries-boxes.csv` | 100 | 32 | 40 | 28 | 0 |
 | `sample-entries-qt.csv` | 59 | 45 | 0 | 14 | 0 |
 | `sample-groups.csv` | 67 | 44 | 3 | 20 | 0 |
@@ -195,7 +196,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 45 | 10 | 0 | 6 |
-| **Total** | 1566 | 726 | 299 | 395 | 146 |
+| **Total** | 1566 | 727 | 298 | 395 | 146 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -307,7 +308,7 @@ appear above as "held, untyped" until they are typed.
 | Dolby Vision | 1 |  |
 | CineForm | 1 |  |
 | Matrox | 1 |  |
-| **Total** | 1566 | 726 | 299 | 395 | 146 |
+| **Total** | 1566 | 727 | 298 | 395 | 146 |
 
 ### Typed but not registered
 
@@ -663,6 +664,7 @@ all.
 |---|---|---|---|
 | `sthd` | ISO/IEC 14496-12:2026 §12.6.2 | real: `MP4Box -diso` (Size 12, Version 0, Flags 0) | `mp4/stpp.mp4` |
 | `wide` | QuickTime File Format, Wide atom | real: `MP4Box -diso` (Size 8) | `audio/srat/qt-alac-v1.mov` |
+| `alac` | Apple `ALACMagicCookieDescription.txt`, "MP4/M4A File" and "Compatibility" | real: `MP4Box -diso` (`ALACConfigurationBox`) and `ffprobe -show_data` (extradata) | `mp4/alac/*`, `audio/srat/qt-alac-v1.mov` |
 | `c608` | QuickTime File Format, closed captioning sample description | real: `MP4Box -diso` (Size 16) | private `candidates/shaka/cea608-track-init.mp4` |
 | `tran` | ISO/IEC 14496-15:2010 C.2.10 | clause-assembled: no fixture carries it and no installed tool writes it | — |
 | `Brand`, `HandlerType` | the tables above | real: `MP4Box -diso` (`isom`, `subt`, `qt  `, `soun`) | `mp4/stpp.mp4`, `audio/srat/qt-alac-v1.mov` |

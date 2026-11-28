@@ -366,6 +366,7 @@ pub const TYPED_SAMPLE_ENTRIES: &[TypedRow] = &[
     TypedRow { code: "ac-3" },
     TypedRow { code: "ac-4" },
     TypedRow { code: "agsm" },
+    TypedRow { code: "alac" },
     TypedRow { code: "alaw" },
     TypedRow { code: "ap4h" },
     TypedRow { code: "ap4x" },
@@ -1597,9 +1598,9 @@ pub const TABLES: &[Table] = &[
         rows: 191,
         typed: &[TypedKind::SampleEntry],
         untyped_held: &[
-            "6vpt", "ahap", "alac", "apac", "dyvm", "fpcm", "icph", "ipcm", "ixse", "j2ki", "m4ae",
-            "mjp2", "mlix", "mp4s", "tc64", "uncv", "v3a1", "v3ag", "v3c1", "v3cb", "v3cg", "v3e1",
-            "v3eg", "v3t1",
+            "6vpt", "ahap", "apac", "dyvm", "fpcm", "icph", "ipcm", "ixse", "j2ki", "m4ae", "mjp2",
+            "mlix", "mp4s", "tc64", "uncv", "v3a1", "v3ag", "v3c1", "v3cb", "v3cg", "v3e1", "v3eg",
+            "v3t1",
         ],
         untyped_unheld: &[
             "2dcc", "FFV1", "STGS", "a3ds", "apv1", "av3a", "avst", "camm", "cavs", "cndm", "depi",

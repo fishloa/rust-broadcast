@@ -1988,6 +1988,9 @@ pub const TABLE: &[Crate] = &[
             // `DescriptorTag` names the code).
             "Descriptor",
             "ObjectDescriptorMember",
+            // An `alac` entry or `wave` child: every variant wraps a distinct
+            // box (the cookie's full box, the `wave` atom, an opaque box).
+            "AlacChild",
             // A `stsd` entry or `stbl` child: every variant wraps a distinct
             // structured box, so the typed variant *is* the label.
             "SampleEntryChild",
