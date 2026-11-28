@@ -731,6 +731,13 @@ fn unwrap_ts(prev_unwrapped: i128, prev_raw: u64, raw: u64) -> i128 {
     broadcast_common::clock33::unwrap_delta(prev_unwrapped, prev_raw, raw)
 }
 
+/// The unrolled PTS of a pair whose DTS unrolled to `dts_uw`: the wrap-correct
+/// signed distance from the raw DTS (ISO/IEC 13818-1 §2.4.3.7), so a pair
+/// straddling 2^33 stays on the DTS's timeline instead of a modulus away.
+fn pts_on_dts(dts_uw: i128, raw_dts: u64, raw_pts: u64) -> i128 {
+    dts_uw + i128::from(broadcast_common::clock33::signed_distance(raw_dts, raw_pts))
+}
+
 /// Rescale an unwrapped 90 kHz PES-clock timestamp (ISO/IEC 13818-1 §2.4.3.7)
 /// into a track's own media timescale, floored (i128 math so a full 33-bit
 /// anchor cannot overflow).
@@ -1870,11 +1877,8 @@ enum DiscontinuityVerdict {
 struct WrapState {
     initialized: bool,
     dts_seen_real: bool,
-    pts_seen_real: bool,
     prev_dts_raw: u64,
     prev_dts_uw: i128,
-    prev_pts_raw: u64,
-    prev_pts_uw: i128,
     /// Ticks added to every unwrapped timestamp from the most recent
     /// signalled time-base discontinuity onwards (r04-W50).
     ///
@@ -1911,16 +1915,17 @@ impl WrapState {
         if !self.initialized {
             self.initialized = true;
             self.dts_seen_real = raw_dts != 0;
-            self.pts_seen_real = raw_pts != 0;
             self.prev_dts_raw = raw_dts;
-            self.prev_pts_raw = raw_pts;
-            let seed = |raw: u64| match epoch.last {
-                Some((anchor_raw, anchor_uw)) if raw != 0 => unwrap_ts(anchor_uw, anchor_raw, raw),
-                _ => raw as i128,
+            self.prev_dts_uw = match epoch.last {
+                Some((anchor_raw, anchor_uw)) if raw_dts != 0 => {
+                    unwrap_ts(anchor_uw, anchor_raw, raw_dts)
+                }
+                _ => raw_dts as i128,
             };
-            self.prev_dts_uw = seed(raw_dts);
-            self.prev_pts_uw = seed(raw_pts);
-            return (self.prev_pts_uw, self.prev_dts_uw);
+            return (
+                pts_on_dts(self.prev_dts_uw, raw_dts, raw_pts),
+                self.prev_dts_uw,
+            );
         }
         let dts_uw = if self.dts_seen_real {
             unwrap_ts(self.prev_dts_uw, self.prev_dts_raw, raw_dts)
@@ -1928,19 +1933,12 @@ impl WrapState {
             self.dts_seen_real = raw_dts != 0;
             raw_dts as i128
         };
-        let pts_uw = if self.pts_seen_real {
-            unwrap_ts(self.prev_pts_uw, self.prev_pts_raw, raw_pts)
-        } else {
-            self.pts_seen_real = raw_pts != 0;
-            raw_pts as i128
-        };
+        let pts_uw = pts_on_dts(dts_uw, raw_dts, raw_pts);
         // Remember the *un-offset* unwrapped values: the next access unit's
         // wrap arithmetic is a property of the wire clock, which the offset
         // does not move.
         self.prev_dts_raw = raw_dts;
         self.prev_dts_uw = dts_uw;
-        self.prev_pts_raw = raw_pts;
-        self.prev_pts_uw = pts_uw;
         (
             pts_uw.saturating_add(self.discontinuity_offset),
             dts_uw.saturating_add(self.discontinuity_offset),
@@ -2039,10 +2037,7 @@ impl WrapState {
         self.discontinuity_offset = offset;
         self.prev_dts_raw = raw_dts;
         self.prev_dts_uw = next_uw;
-        self.prev_pts_raw = raw_dts;
-        self.prev_pts_uw = next_uw;
         self.dts_seen_real = true;
-        self.pts_seen_real = true;
         DiscontinuityVerdict::Lifted
     }
 }
@@ -15585,6 +15580,28 @@ pub(crate) mod tests {
         assert_eq!(
             samples, 3,
             "the pre-restart backlog must not be replayed after the restart"
+        );
+    }
+
+    /// A first PTS/DTS pair straddling 2^33 keeps its composition offset, and
+    /// so does a later pair whose PTS wraps one access unit before its DTS.
+    #[test]
+    fn a_stamp_pair_straddling_the_wrap_stays_on_one_timeline() {
+        const WRAP: u64 = broadcast_common::clock33::WRAP_33BIT;
+        let wrap = i128::from(WRAP);
+        let mut epoch = ProgramEpoch::default();
+        let mut state = WrapState::default();
+        assert_eq!(
+            state.push(3_600, WRAP - 3_600, &mut epoch),
+            (wrap + 3_600, wrap - 3_600)
+        );
+        assert_eq!(
+            state.push(7_200, WRAP - 1, &mut epoch),
+            (wrap + 7_200, wrap - 1)
+        );
+        assert_eq!(
+            state.push(10_800, 3_599, &mut epoch),
+            (wrap + 10_800, wrap + 3_599)
         );
     }
 
