@@ -1653,7 +1653,11 @@ fn ps_unit_pes<'a>(
         return None;
     }
     let pes = expect("parse PES", mpeg_pes::PesPacket::parse(bytes));
-    assert_eq!(pes.serialized_len(), bytes.len(), "PES round-trips its length");
+    assert_eq!(
+        pes.serialized_len(),
+        bytes.len(),
+        "PES round-trips its length"
+    );
     Some(pes)
 }
 
@@ -1665,7 +1669,8 @@ fn ps_pack_at_shift(pack: &[u8], shift_90k: u64) -> Vec<u8> {
     let mut bytes = pack.to_vec();
     let mut header = expect("parse pack header", mpeg_ps::PackHeader::parse(pack));
     let header_len = header.header_len();
-    let ticks = (header.scr.ticks() % PCR_WRAP_27MHZ + shift_90k * PCR_EXT_MODULUS) % PCR_WRAP_27MHZ;
+    let ticks =
+        (header.scr.ticks() % PCR_WRAP_27MHZ + shift_90k * PCR_EXT_MODULUS) % PCR_WRAP_27MHZ;
     let (base, extension) = pcr_split(ticks);
     header.scr = mpeg_ps::Scr { base, extension };
     expect(

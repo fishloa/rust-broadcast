@@ -231,7 +231,11 @@ fn big_ps_shifts_every_stamp_by_its_pass_on_one_wrapping_timeline() {
             (src.pack_header.scr.ticks() + shift * PCR_EXT_MODULUS) % PCR_WRAP_27MHZ,
             "pack {index} SCR"
         );
-        assert_eq!(pack.pes_packets.len(), src.pes_packets.len(), "pack {index}");
+        assert_eq!(
+            pack.pes_packets.len(),
+            src.pes_packets.len(),
+            "pack {index}"
+        );
         for (pes, src_pes) in pack.pes_packets.iter().zip(&src.pes_packets) {
             assert_eq!(pes.stream_id, src_pes.stream_id);
             assert_eq!(pes.payload, src_pes.payload);
@@ -241,8 +245,16 @@ fn big_ps_shifts_every_stamp_by_its_pass_on_one_wrapping_timeline() {
             };
             let expected_pts = src_header.pts.map(|pts| add(pts.ticks(), shift));
             let expected_dts = src_header.dts.map(|dts| add(dts.ticks(), shift));
-            assert_eq!(header.pts.map(|pts| pts.ticks()), expected_pts, "pack {index}");
-            assert_eq!(header.dts.map(|dts| dts.ticks()), expected_dts, "pack {index}");
+            assert_eq!(
+                header.pts.map(|pts| pts.ticks()),
+                expected_pts,
+                "pack {index}"
+            );
+            assert_eq!(
+                header.dts.map(|dts| dts.ticks()),
+                expected_dts,
+                "pack {index}"
+            );
             for stamp in [expected_pts, expected_dts].into_iter().flatten() {
                 stamps += 1;
                 below_start += usize::from(stamp < start);
