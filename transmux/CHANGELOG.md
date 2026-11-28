@@ -53,6 +53,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `FlvMuxStage::with_metadata_body` writes a caller's body back verbatim.
 
 ### Fixed
+- `StreamingPsDemux` and `StreamingTsDemux` keep a stream's PTS and DTS on
+  one unrolled 33-bit timeline. Each was unrolled on its own chain, so an
+  access unit whose DTS sat just below 2^33 and whose PTS sat past it (a
+  B-framed stream crossing the wrap, about 26.5 h into a recording at
+  90 kHz) came out with a PTS a whole modulus behind its DTS, and the TS
+  muxer refused it with `CompositionOffsetRange`. The PTS is now the DTS
+  plus the wrap-correct signed distance (`clock33::signed_distance`), and a
+  PTS-only stamp unrolls on the same chain.
 - `Mp4Demux` pairs every degradation it signals. A malformed or truncated
   fragment it skips used to publish only the `InputDegraded` signal; it now
   publishes the reader's `Damage` report for the same fault too, so one
