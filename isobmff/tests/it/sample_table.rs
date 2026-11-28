@@ -188,6 +188,9 @@ fn cursor_matches_the_pre_move_digest_table() {
 const DIGESTS: &[(&str, u32, u64)] = &[
     ("public/aac-prol.mp4", 131, 0x9f808b3f4836a623),
     ("public/aac-sgpd.mp4", 131, 0x9f808b3f4836a623),
+    ("public/alac/afconvert-alac.m4a", 1, 0xee678fbb4b017ba9),
+    ("public/alac/ffmpeg-alac.m4a", 1, 0x4455b8e82cf43856),
+    ("public/alac/quicktime-wave-alac.mov", 1, 0x1549cb7da0f3d791),
     ("public/av1.mp4", 12, 0xdabde3d714765d4d),
     ("public/boxes/chnl-ipcm.mp4", 14400, 0x2b1ad55bb77541e5),
     ("public/boxes/cprt.mp4", 138, 0xc392f59faac11677),
@@ -208,6 +211,7 @@ const DIGESTS: &[(&str, u32, u64)] = &[
     ("public/clap-vs-crop.mp4", 4, 0x3864bcd0a62518e4),
     ("public/colr-hdr.mp4", 8, 0x0f84495876b93c48),
     ("public/flac.mp4", 10, 0x9fb5067e3b6025fb),
+    ("public/gpac-iod-mpeg4-aac.mp4", 65, 0xb7a5f65cb7a27c1a),
     ("public/h264-aac-prog.mp4", 138, 0xd99ebf595e424749),
     ("public/h264-high.mp4", 15, 0x6972fa5cab4852c3),
     ("public/hevc-main.mp4", 15, 0xc2f52c68546008f5),

@@ -1,6 +1,6 @@
 #![no_main]
 
-use broadcast_core::Parse;
+use broadcast_core::{Parse, Serialize};
 use libfuzzer_sys::fuzz_target;
 
 // Fuzz the `stsd` sample-entry readers (every codec the dispatcher knows) in
@@ -13,7 +13,7 @@ use libfuzzer_sys::fuzz_target;
 const FOURCCS: &[&[u8; 4]] = &[
     b"avc1", b"avc3", b"hvc1", b"hev1", b"vvc1", b"mp4v", b"mp4a", b"enca", b"ac-3", b"ec-3",
     b"stpp", b"wvtt", b"av01", b"vp09", b"ac-4", b"Opus", b"fLaC", b"mha1", b"dtsc", b"avs3",
-    b"avst", b"lav3", b"lav2", b"rgan", b"xxxx",
+    b"avst", b"lav3", b"lav2", b"rgan", b"xxxx", b"alac",
 ];
 
 fn stsd(entry: &[u8]) -> Vec<u8> {
@@ -38,6 +38,13 @@ fuzz_target!(|data: &[u8]| {
     large.extend_from_slice(body);
     for entry in [&compact, &large] {
         let _ = isobmff::SampleDescriptionBox::parse(&stsd(entry));
+    }
+    // An `alac` entry keeps every child and every uncovered byte, so whatever
+    // parses comes back byte for byte.
+    if fourcc == b"alac"
+        && let Ok(entry) = isobmff::AlacSampleEntry::parse(&compact)
+    {
+        assert_eq!(entry.try_to_bytes().expect("alac entry serializes"), compact);
     }
     let _ = isobmff::TrackExtendsBox::parse(data);
     let _ = isobmff::cenc::SchemeInformationBox::parse(data);

@@ -231,16 +231,18 @@ fn totals() -> Totals {
 /// 271-file totals this lane pinned before that merge: each file's own typed
 /// results were compared one by one against `origin/main` and every one of
 /// the 271 older files is unchanged. (`mp4/3gpp/h263.3gp` is not in the
-/// walked extensions.)
+/// walked extensions.) The four files added since, `mp4/gpac-iod-mpeg4-aac.mp4`
+/// and the three `mp4/alac/` files, are the whole difference from the
+/// 282-file totals: every older file's own digest was compared one by one.
 const EXPECTED: Totals = Totals {
-    files: 282,
-    movie_reads: 282,
+    files: 286,
+    movie_reads: 286,
     item_reads: 20,
-    tracks: 222,
-    samples: 259_078,
+    tracks: 227,
+    samples: 259_146,
     items: 50,
     properties: 188,
-    digest: 13_913_699_402_099_464_063,
+    digest: 16_681_960_582_393_290_057,
 };
 
 #[test]

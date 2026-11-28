@@ -609,6 +609,15 @@ fn sample_entry_bytes(code: &str) -> Result<Vec<u8>, String> {
         "sbtt" | "enct" | "icpt" => b"\0\0",
         "encu" => b"\0\0\0",
         "enc3" | "icp3" => &[0u8; 40],
+        "alac" => {
+            return Ok(bytes_of(&isobmff::alac::AlacSampleEntry::new(
+                isobmff::alac::AlacSpecificConfig::new(16, 2, 44_100).with_channel_layout(
+                    isobmff::alac::AlacChannelLayoutInfo::new(
+                        isobmff::alac::AlacChannelLayoutTag::Stereo,
+                    ),
+                ),
+            )));
+        }
         "c608" => &[],
         "mebx" => {
             return Ok(boxed(

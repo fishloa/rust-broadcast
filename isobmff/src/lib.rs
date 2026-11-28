@@ -142,6 +142,7 @@ extern crate alloc;
 
 pub mod ac3;
 pub mod ac4;
+pub mod alac;
 pub mod audio_boxes;
 pub mod audio_elements;
 pub mod av1;
@@ -217,6 +218,10 @@ pub mod writer;
 
 pub use ac3::{Ac3SpecificBox, Ec3SpecificBox, Ec3Substream, acmod_channels};
 pub use ac4::{AC4_FOURCC, Ac4SpecificBox, DAC4_FOURCC};
+pub use alac::{
+    ALAC, AlacChannelLayoutInfo, AlacChannelLayoutTag, AlacChild, AlacCookieCarriage,
+    AlacSampleEntry, AlacSpecificBox, AlacSpecificConfig, AlacWave,
+};
 pub use audio_boxes::{
     ALOU, AlbumLoudnessInfo, CHNL, ChannelLayoutBox, DMIX, DownMixInstruction,
     DownMixInstructionsBox, FormatOrdering, LABL, LUDT, LabelBox, LoudnessBaseBox, LoudnessBox,
@@ -307,9 +312,11 @@ pub use meta_track::{
     XmlBox, XmlMetaDataSampleEntry,
 };
 pub use mp4esds::{
-    DecoderConfigDescriptor, DecoderSpecificInfo, ESDescriptor, EsdsBox, OTI_MPEG1_AUDIO,
-    OTI_MPEG2_AUDIO, OTI_MPEG4_AUDIO, ObjectTypeIndication, SLConfigDescriptor, STREAM_TYPE_AUDIO,
-    StreamType,
+    DecoderConfigDescriptor, DecoderSpecificInfo, Descriptor, DescriptorTag, ESDescriptor, EsIdInc,
+    EsdsBox, InitialObjectDescriptor, Mp4AudioEnhancementSampleEntry, Mp4sSampleEntry,
+    OTI_MPEG1_AUDIO, OTI_MPEG2_AUDIO, OTI_MPEG4_AUDIO, ObjectDescriptor, ObjectDescriptorBox,
+    ObjectDescriptorMember, ObjectTypeIndication, ProfileLevelIndications, SLConfigDescriptor,
+    STREAM_TYPE_AUDIO, StreamType, UnknownDescriptor,
 };
 pub use mpegh::{
     MHA1_FOURCC, MHA2_FOURCC, MHAC_CONFIGURATION_VERSION, MHAC_FOURCC, MHAC_RECORD_FIXED_LEN,

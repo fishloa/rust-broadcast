@@ -204,3 +204,52 @@ fn esds_real_fixtures_round_trip_box_and_public_parse() {
         "round-tripped {distinct} distinct esds payloads; want >= 2"
     );
 }
+
+/// The `iods` box of the GPAC fixture, found by four-CC (the file is two
+/// megabytes smaller than the test's walk would need to load otherwise).
+fn find_box<'a>(data: &'a [u8], fourcc: &[u8; 4]) -> &'a [u8] {
+    let pos = data
+        .windows(4)
+        .position(|w| w == fourcc)
+        .expect("four-CC must be present");
+    let start = pos - 4;
+    let size = u32::from_be_bytes([
+        data[start],
+        data[start + 1],
+        data[start + 2],
+        data[start + 3],
+    ]) as usize;
+    assert_eq!(&data[start + 4..start + 8], fourcc);
+    &data[start..start + size]
+}
+
+/// `MP4Box -diso fixtures/mp4/gpac-iod-mpeg4-aac.mp4` reports
+/// `[InitialObjectDescriptor] size=2+7 id = 1 include inline profile level
+/// flag = 0 OD profile level = ff scene profile level = ff audio profile
+/// level = 28 visual profile level = 1 graphics profile level = ff`, and
+/// `mp4dump` prints the same fields under `[iods]`.
+#[test]
+fn gpac_iods_round_trips_byte_exact() {
+    use isobmff::mp4esds::{Descriptor, ObjectDescriptorBox};
+
+    let data = test_fixtures::read("mp4/gpac-iod-mpeg4-aac.mp4");
+    let bytes = find_box(&data, b"iods");
+    let iods = ObjectDescriptorBox::parse(bytes).expect("parse iods");
+    assert_eq!(iods.version(), 0);
+    let Descriptor::InitialObject(iod) = iods.descriptor() else {
+        panic!("iods carries an initial object descriptor");
+    };
+    assert_eq!(iod.object_descriptor_id(), 1);
+    assert!(!iod.inline_profile_level());
+    let profile = iod.profile_level().expect("profile indications");
+    assert_eq!(profile.od(), 0xff);
+    assert_eq!(profile.scene(), 0xff);
+    assert_eq!(profile.audio(), 0x28);
+    assert_eq!(profile.visual(), 0x01);
+    assert_eq!(profile.graphics(), 0xff);
+    assert!(iod.members().is_empty());
+
+    let mut out = vec![0u8; iods.serialized_len()];
+    let written = iods.serialize_into(&mut out).expect("serialize");
+    assert_eq!(&out[..written], bytes, "iods re-serializes byte for byte");
+}

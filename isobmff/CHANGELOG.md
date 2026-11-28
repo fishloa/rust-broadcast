@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The Apple Lossless sample entry is typed (`alac::AlacSampleEntry`, routed as
+  `SampleEntryVariant::Alac`): the magic cookie's `ALACSpecificConfig` and
+  optional `ALACChannelLayoutInfo` (`AlacSpecificConfig`,
+  `AlacChannelLayoutInfo`, `AlacChannelLayoutTag`) in its `alac` full box
+  (`AlacSpecificBox`), whether the box is a child of the entry (MP4/M4A) or sits
+  inside a QuickTime `wave` atom (`AlacWave`). Every other child and any bytes
+  no box covers are kept in wire order, so real files round-trip byte for
+  byte; a cookie box that does not parse is carried opaque. The `alac` row of
+  the MP4RA sample-entry table is now typed.
 - The reader takes a caller policy for what a report of skipped content means
   (`ReaderConfig::with_damage_policy`, `ItemReaderConfig::with_damage_policy`,
   `broadcast_core::damage::DamagePolicy`): the default publishes every report

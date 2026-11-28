@@ -1983,6 +1983,14 @@ pub const TABLE: &[Crate] = &[
             // `WvttSampleBox`: a data-carrying ADT of the boxes of a `wvtt` media
             // sample (`vttc` / `vtte` / `vtta` / other), not a spec label.
             "WvttSampleBox",
+            // A descriptor or object-descriptor member: every variant wraps a
+            // distinct structured descriptor, not a flat spec code (its
+            // `DescriptorTag` names the code).
+            "Descriptor",
+            "ObjectDescriptorMember",
+            // An `alac` entry or `wave` child: every variant wraps a distinct
+            // box (the cookie's full box, the `wave` atom, an opaque box).
+            "AlacChild",
             // A `stsd` entry or `stbl` child: every variant wraps a distinct
             // structured box, so the typed variant *is* the label.
             "SampleEntryChild",

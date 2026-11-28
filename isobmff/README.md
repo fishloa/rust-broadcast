@@ -41,6 +41,7 @@ types themselves are the one table in `src/coverage.rs`.
 | `vp9` | `vpcC`, `vp09` |
 | `opus` | `dOps`, `Opus` |
 | `flac` | `dfLa`, `fLaC` |
+| `alac` | `alac` entry and its magic cookie (`ALACSpecificConfig`, `ALACChannelLayoutInfo`), boxed in the entry or in a QuickTime `wave` |
 | `dts` | `ddts`, `dtsc`/`dtsh`/`dtsl`/`dtse` |
 | `mpegh` | `mhaC`, `mha1`/`mha2`/`mhm1`/`mhm2` |
 | `dovi` | `dvcC`, `dvvC` |
@@ -165,37 +166,37 @@ structure this crate parses). A code in no list, or in two, fails the test.
 
 | Table | Codes | Typed | Held, untyped | Not held | Not applicable |
 |---|---:|---:|---:|---:|---:|
-| `aux-info-types.csv` | 7 | 2 | 0 | 5 | 0 |
-| `boxes.csv` | 281 | 132 | 21 | 112 | 16 |
+| `aux-info-types.csv` | 7 | 2 | 1 | 4 | 0 |
+| `boxes.csv` | 281 | 132 | 70 | 63 | 16 |
 | `boxes-qt.csv` | 16 | 7 | 0 | 2 | 7 |
-| `boxes-udta.csv` | 42 | 24 | 0 | 18 | 0 |
-| `brands.csv` | 291 | 95 | 0 | 196 | 0 |
+| `boxes-udta.csv` | 42 | 24 | 14 | 4 | 0 |
+| `brands.csv` | 291 | 95 | 74 | 122 | 0 |
 | `checksum-types.csv` | 2 | 0 | 0 | 0 | 2 |
 | `color-types.csv` | 5 | 4 | 0 | 1 | 0 |
 | `data-references.csv` | 4 | 4 | 0 | 0 | 0 |
-| `entity-groups.csv` | 29 | 20 | 0 | 9 | 0 |
-| `handlers.csv` | 49 | 17 | 0 | 32 | 0 |
-| `item-properties.csv` | 85 | 48 | 1 | 36 | 0 |
+| `entity-groups.csv` | 29 | 20 | 2 | 7 | 0 |
+| `handlers.csv` | 49 | 17 | 22 | 10 | 0 |
+| `item-properties.csv` | 85 | 48 | 18 | 19 | 0 |
 | `item-references.csv` | 19 | 18 | 0 | 1 | 0 |
-| `item-types.csv` | 27 | 21 | 0 | 6 | 0 |
+| `item-types.csv` | 27 | 21 | 2 | 4 | 0 |
 | `key-namespaces.csv` | 4 | 4 | 0 | 0 | 0 |
 | `knownduplicates.csv` | 0 | 0 | 0 | 0 | 0 |
 | `multiview-attributes.csv` | 14 | 9 | 2 | 0 | 3 |
 | `oti.csv` | 55 | 0 | 0 | 0 | 55 |
-| `sample-entries.csv` | 191 | 103 | 1 | 87 | 0 |
-| `sample-entries-boxes.csv` | 100 | 32 | 16 | 52 | 0 |
+| `sample-entries.csv` | 191 | 104 | 23 | 64 | 0 |
+| `sample-entries-boxes.csv` | 100 | 32 | 40 | 28 | 0 |
 | `sample-entries-qt.csv` | 59 | 45 | 0 | 14 | 0 |
-| `sample-groups.csv` | 67 | 44 | 0 | 23 | 0 |
-| `schemes.csv` | 24 | 5 | 0 | 19 | 0 |
+| `sample-groups.csv` | 67 | 44 | 3 | 20 | 0 |
+| `schemes.csv` | 24 | 5 | 3 | 16 | 0 |
 | `stream-types.csv` | 15 | 0 | 0 | 0 | 15 |
 | `textualcontent.csv` | 25 | 0 | 0 | 0 | 25 |
-| `track-groups.csv` | 10 | 2 | 0 | 8 | 0 |
-| `track-references.csv` | 44 | 23 | 0 | 21 | 0 |
+| `track-groups.csv` | 10 | 2 | 4 | 4 | 0 |
+| `track-references.csv` | 44 | 23 | 10 | 11 | 0 |
 | `track-references-qt.csv` | 5 | 5 | 0 | 0 | 0 |
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
-| `unlisted.csv` | 61 | 45 | 1 | 9 | 6 |
-| **Total** | 1566 | 726 | 42 | 652 | 146 |
+| `unlisted.csv` | 61 | 45 | 10 | 0 | 6 |
+| **Total** | 1566 | 727 | 298 | 395 | 146 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -208,116 +209,106 @@ the neural-network codes) is counted as not held even though the family name mat
 
 Ordered by how many registered codes each would unlock (codes this crate does not
 type). Buying or finding one of these documents is what turns a pinned code into work.
+A specification whose free copy this crate now implements is held, and its codes
+appear above as "held, untyped" until they are typed.
 
-| Specification | Codes |
-|---|---:|
-| OMAF | 80 |
-| NALu Video | 43 |
-| CMAF | 41 |
-| V3C-SYS | 35 |
-| UNCV | 32 |
-| Apple | 32 |
-| MP4v2 | 23 |
-| JPEG2000 | 17 |
-| DMB-MAF | 16 |
-| JPXS | 15 |
-| ISO-Partial | 15 |
-| DVB | 15 |
-| CENC | 13 |
-| OMA DRM 2.0 | 13 |
-| IFE | 13 |
-| DRC | 11 |
-| MIAF | 10 |
-| Sony | 9 |
-| ISO-Text | 9 |
-| JPEG XL | 8 |
-| DECE | 7 |
-| J2KHEIF | 7 |
-| Metrics | 6 |
-| Digital Voodoo | 6 |
-| Dolby | 5 |
-| JPEGAI | 5 |
-| BitJazz | 5 |
-| OMA DRM 2.1 | 4 |
-| 3GPP2 | 4 |
-| 3GPP-VR | 4 |
-| iTunes | 4 |
-| SAVX | 4 |
-| DTS-UHD | 4 |
-| MJ2 | 4 |
-| MPEG-H | 4 |
-| NGA.STND.0076 | 3 |
-| Hipix | 3 |
-| SDV | 3 |
-| Youtube | 3 |
-| Canon | 3 |
-| SL-HDR | 3 |
-| OGC 24-038 | 3 |
-| ISO-UNCA | 3 |
-| VPxx | 3 |
-| ISO Variants | 3 |
-| id3v2 | 2 |
-| ONVIF | 2 |
-| Samsung | 2 |
-| T-AI-109.7 | 2 |
-| ATSC 3.0 A345 | 2 |
-| SCTE-215-1-1b | 2 |
-| AOM-IAMF | 2 |
-| MPEG-21 | 2 |
-| OMA DRM XBS | 2 |
-| Deprecated | 2 |
-| Auro | 2 |
-| OpenAPV | 2 |
-| Dirac | 2 |
-| Dolby MLP | 2 |
-| SCL6 | 2 |
-| Universal Music Group | 1 |
-| ATSC 3.0 A337 | 1 |
-| JPEG Systems | 1 |
-| WhatsApp | 1 |
-| MPEG-VSAF | 1 |
-| DASH-IF watermarking | 1 |
-| OMArlin | 1 |
-| AppleCTLC | 1 |
-| 3GPP-DASH | 1 |
-| 3GPP-TVP | 1 |
-| ARRI | 1 |
-| Convergent | 1 |
-| Leica | 1 |
-| ISO-MAF | 1 |
-| IEC 62592 | 1 |
-| Ross | 1 |
-| CMAF-ID3 | 1 |
-| Blinkbox | 1 |
-| Casio | 1 |
-| DTS-HD | 1 |
-| DxO | 1 |
-| MPEG-SD | 1 |
-| ISMACryp2 | 1 |
-| JPM | 1 |
-| JPSearch | 1 |
-| JPX | 1 |
-| JPXR | 1 |
-| MMT | 1 |
-| Apple HEVC Alpha | 1 |
-| Nikon | 1 |
-| Panasonic | 1 |
-| PIFF | 1 |
-| Panasonic Video Intercom | 1 |
-| QT-TN2162 | 1 |
-| Avid | 1 |
-| see (1) below | 1 |
-| FF Video Codec | 1 |
-| Avs2 | 1 |
-| CamMotion | 1 |
-| GB-T-20090-9 | 1 |
-| DRA | 1 |
-| ITU G.719 | 1 |
-| RealHD | 1 |
-| SMPTE | 1 |
-| UWA | 1 |
-| CineForm | 1 |
-| Matrox | 1 |
+| Specification | Codes | Why still not held |
+|---|---:|---|
+| OMAF | 80 |  |
+| NALu Video | 54 |  |
+| DMB-MAF | 16 |  |
+| JPXS | 15 |  |
+| ISO-Partial | 15 |  |
+| CENC | 13 |  |
+| IFE | 13 |  |
+| DRC | 11 |  |
+| Sony | 9 |  |
+| JPEG XL | 8 |  |
+| Metrics | 6 |  |
+| Digital Voodoo | 6 |  |
+| Dolby | 5 |  |
+| JPEGAI | 5 |  |
+| BitJazz | 5 |  |
+| OMA DRM 2.1 | 4 |  |
+| 3GPP2 | 4 |  |
+| 3GPP-VR | 4 |  |
+| iTunes | 4 |  |
+| SAVX | 4 |  |
+| DTS-UHD | 4 |  |
+| NGA.STND.0076 | 3 |  |
+| Hipix | 3 |  |
+| HEIF | 3 |  |
+| SDV | 3 |  |
+| Youtube | 3 |  |
+| Canon | 3 |  |
+| SL-HDR | 3 |  |
+| OGC 24-038 | 3 |  |
+| VPxx | 3 |  |
+| ISO Variants | 3 |  |
+| id3v2 | 2 |  |
+| ONVIF | 2 |  |
+| Samsung | 2 |  |
+| T-AI-109.7 | 2 |  |
+| ATSC 3.0 A345 | 2 |  |
+| SCTE-215-1-1b | 2 |  |
+| AOM-IAMF | 2 |  |
+| MPEG-21 | 2 |  |
+| OMA DRM XBS | 2 |  |
+| Deprecated | 2 |  |
+| Auro | 2 |  |
+| OpenAPV | 2 |  |
+| Dirac | 2 |  |
+| DTS | 2 |  |
+| Event Message | 2 |  |
+| Dolby MLP | 2 |  |
+| SCL6 | 2 |  |
+| Universal Music Group | 1 |  |
+| ATSC 3.0 A337 | 1 |  |
+| WhatsApp | 1 |  |
+| MPEG-VSAF | 1 |  |
+| DASH-IF watermarking | 1 |  |
+| QT | 1 |  |
+| OMArlin | 1 |  |
+| AppleCTLC | 1 |  |
+| ETSI AC-4 | 1 |  |
+| 3GPP-DASH | 1 |  |
+| 3GPP-TVP | 1 |  |
+| ARRI | 1 |  |
+| Convergent | 1 |  |
+| Leica | 1 |  |
+| ISO-MAF | 1 |  |
+| IEC 62592 | 1 |  |
+| Ross | 1 |  |
+| CMAF-ID3 | 1 |  |
+| Blinkbox | 1 |  |
+| Casio | 1 |  |
+| DTS-HD | 1 |  |
+| DxO | 1 |  |
+| MPEG-SD | 1 |  |
+| ISMACryp2 | 1 |  |
+| MMT | 1 |  |
+| Apple HEVC Alpha | 1 |  |
+| Nikon | 1 |  |
+| Panasonic | 1 |  |
+| PIFF | 1 |  |
+| Panasonic Video Intercom | 1 |  |
+| QT-TN2162 | 1 |  |
+| Avid | 1 |  |
+| see (1) below | 1 |  |
+| FF Video Codec | 1 |  |
+| Avs2 | 1 |  |
+| CamMotion | 1 |  |
+| GB-T-20090-9 | 1 |  |
+| DRA | 1 |  |
+| ITU G.719 | 1 |  |
+| RealHD | 1 |  |
+| 3GPP | 1 |  |
+| SMPTE | 1 |  |
+| UWA | 1 |  |
+| Dolby Vision | 1 |  |
+| CineForm | 1 |  |
+| Matrox | 1 |  |
+| **Total** | 1566 | 727 | 298 | 395 | 146 |
 
 ### Typed but not registered
 
@@ -673,6 +664,7 @@ all.
 |---|---|---|---|
 | `sthd` | ISO/IEC 14496-12:2026 §12.6.2 | real: `MP4Box -diso` (Size 12, Version 0, Flags 0) | `mp4/stpp.mp4` |
 | `wide` | QuickTime File Format, Wide atom | real: `MP4Box -diso` (Size 8) | `audio/srat/qt-alac-v1.mov` |
+| `alac` | Apple `ALACMagicCookieDescription.txt`, "MP4/M4A File" and "Compatibility" | real: `MP4Box -diso` (`ALACConfigurationBox`) and `ffprobe -show_data` (extradata) | `mp4/alac/*`, `audio/srat/qt-alac-v1.mov` |
 | `c608` | QuickTime File Format, closed captioning sample description | real: `MP4Box -diso` (Size 16) | private `candidates/shaka/cea608-track-init.mp4` |
 | `tran` | ISO/IEC 14496-15:2010 C.2.10 | clause-assembled: no fixture carries it and no installed tool writes it | — |
 | `Brand`, `HandlerType` | the tables above | real: `MP4Box -diso` (`isom`, `subt`, `qt  `, `soun`) | `mp4/stpp.mp4`, `audio/srat/qt-alac-v1.mov` |
