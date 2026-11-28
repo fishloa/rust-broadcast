@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use broadcast_common::Timestamp;
 use broadcast_common::range::ByteSpan;
+use broadcast_hls::{CustomTagName, MediaPlaylist, ParseOptions};
 use dvr_runtime::read::{
     ArchiveScan, InitRef, LiveSegment, PlaylistError, UnsupportedTag, checked_range, merge,
     parse_period_playlist, window,
@@ -391,4 +392,78 @@ fn a_key_is_rejected_through_the_typed_decoder() {
             tag: UnsupportedTag::Key
         })
     ));
+}
+
+/// The `dvr_playlist` fuzz target's steps on one input: parse it through
+/// `broadcast-hls`, render the parsed playlist, and require the rendering to
+/// re-parse to the same playlist — the same segments (whose tags compare as a
+/// set, since a typed tag can move next to its segment) and the same tags,
+/// written once (issue #4214).
+fn assert_reparses(bytes: &[u8]) -> (MediaPlaylist, String) {
+    let data = bytes.get(1..).expect("the playlist bytes");
+    let mut end = data.len();
+    while end > 0 && data[end - 1] == 0 {
+        end -= 1;
+    }
+    let complete = match data[..end].iter().rposition(|&b| b == b'\n') {
+        Some(last) => &data[..last + 1],
+        None => &[],
+    };
+    let text = std::str::from_utf8(complete).expect("complete lines are UTF-8");
+    let options = ParseOptions::default().with_segment_scoped_tag(
+        CustomTagName::new("EXT-X-RUSTBROADCAST-TIMING").expect("a tag name"),
+    );
+    let parsed = MediaPlaylist::parse_with_options(
+        text,
+        &broadcast_hls::limits::Limits::default(),
+        &options,
+    )
+    .expect("the text parses through broadcast-hls");
+    let rendered = parsed.to_m3u8().expect("the parsed playlist renders");
+    let again = MediaPlaylist::parse_with_options(
+        &rendered,
+        &broadcast_hls::limits::Limits::default(),
+        &options,
+    )
+    .unwrap_or_else(|e| panic!("a rendered playlist parses back: {e}\n{rendered}"));
+    let tags_of = |playlist: &MediaPlaylist| -> Vec<Vec<String>> {
+        let mut tags: Vec<Vec<String>> = playlist
+            .segments
+            .iter()
+            .map(|segment| {
+                let mut lines = segment.pre_tags.clone();
+                lines.sort();
+                lines
+            })
+            .collect();
+        tags.sort();
+        tags
+    };
+    assert_eq!(tags_of(&again), tags_of(&parsed), "{rendered}");
+    assert_eq!(again.extra_tags, parsed.extra_tags, "{rendered}");
+    assert_eq!(again.iframes_only, parsed.iframes_only, "{rendered}");
+    (again, rendered)
+}
+
+/// A period whose tags each render from a typed field reads back from its own
+/// rendering, and every one of those tags is written once (issue #4214).
+#[test]
+fn a_playlist_with_typed_tags_renders_into_one_it_reads_back() {
+    let text = test_fixtures::read_to_string("hls/handbuilt/dvr-runtime-typed-tags.m3u8");
+    let mut bytes = vec![4 << 1];
+    bytes.extend_from_slice(text.as_bytes());
+    let (again, rendered) = assert_reparses(&bytes);
+    assert_eq!(again.segments.len(), 2);
+    for line in [
+        "#EXT-X-I-FRAMES-ONLY",
+        "#EXT-X-KEY:METHOD=AES-128,URI=\"https://example.com/a.key\"",
+        "#EXT-X-PROGRAM-DATE-TIME:2024-05-18T18:00:02.000Z",
+        "#EXT-X-RUSTBROADCAST-TIMING:SEQ=120,DTS=240000000000,DUR=2000000000,TIMESCALE=1000000000",
+    ] {
+        assert_eq!(
+            rendered.matches(line).count(),
+            1,
+            "{line} is written once:\n{rendered}"
+        );
+    }
 }

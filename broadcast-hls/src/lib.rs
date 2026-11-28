@@ -1648,6 +1648,10 @@ pub type MediaKey = SessionKey;
 
 const EXT_X_KEY_PREFIX: &str = "#EXT-X-KEY:";
 
+/// The playlist-level tag that declares an I-frame-only Media Playlist
+/// (RFC 8216 §4.3.3.6).
+const EXT_X_IFRAMES_ONLY_TAG: &str = "#EXT-X-I-FRAMES-ONLY";
+
 fn key_format_of(key: &MediaKey) -> &str {
     key.keyformat.as_deref().unwrap_or(KEYFORMAT_IDENTITY)
 }
@@ -1660,6 +1664,16 @@ struct KeyState {
 
 impl KeyState {
     fn apply_tags(&mut self, tags: &[String]) -> Result<()> {
+        self.apply_tags_with_source(tags, &mut None)
+    }
+
+    /// [`Self::apply_tags`], recording in `source` the wire line of the last
+    /// identity-`KEYFORMAT` tag applied (`None` once `METHOD=NONE` clears it).
+    fn apply_tags_with_source(
+        &mut self,
+        tags: &[String],
+        source: &mut Option<String>,
+    ) -> Result<()> {
         for tag in tags {
             let Some(rest) = tag.strip_prefix(EXT_X_KEY_PREFIX) else {
                 continue;
@@ -1671,8 +1685,10 @@ impl KeyState {
             if key.method == EncryptionMethod::None {
                 self.identity = None;
                 self.others.clear();
+                *source = None;
             } else if key_format_of(&key) == KEYFORMAT_IDENTITY {
                 self.identity = Some(key);
+                *source = Some(tag.clone());
             } else {
                 self.others.insert(key_format_of(&key).to_string(), key);
             }
@@ -1726,6 +1742,39 @@ impl MediaPlaylist {
             keys.push(state.effective());
         }
         Ok(keys)
+    }
+
+    /// The `#EXT-X-KEY` line segment `index` itself carries, as the typed key
+    /// writes it, or empty when the segment opens no key period.
+    ///
+    /// The key in effect is the identity-`KEYFORMAT` tag seen at or before
+    /// the segment (RFC 8216bis §4.4.4.4) and its wire line, which the
+    /// renderer writes once: the key's typed copy replaces the opaque
+    /// [`MediaSegment::pre_tags`] line on the segment that set it, and a
+    /// later segment that inherits the key renders neither (issue #4214).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::SegmentIndexOutOfRange`] when the playlist has no segment at
+    /// `index`, and the key errors of [`Self::segment_keys`].
+    fn key_lines(&self, index: usize) -> Result<Vec<String>> {
+        let len = self.segments.len();
+        self.segments
+            .get(index)
+            .ok_or(Error::SegmentIndexOutOfRange { index, len })?;
+        let mut state = KeyState::default();
+        let mut source = None;
+        for seg in &self.segments[..=index] {
+            state.apply_tags_with_source(&seg.pre_tags, &mut source)?;
+        }
+        let Some(key) = &state.identity else {
+            return Ok(Vec::new());
+        };
+        let mut rendered = Vec::new();
+        push_media_key_line(&mut rendered, key)?;
+        let here = self.segments[index].pre_tags.as_slice();
+        let from_here = source.as_ref().is_some_and(|line| here.contains(line));
+        Ok(if from_here { rendered } else { Vec::new() })
     }
 
     /// The key in effect for the open (in-progress) segment, if any, under
@@ -1805,8 +1854,12 @@ impl MediaPlaylist {
         if let Some(version) = self.effective_version() {
             s.push_str(&format!("#EXT-X-VERSION:{version}\n"));
         }
+        // #EXT-X-I-FRAMES-ONLY (RFC 8216 §4.3.3.6). A parsed declaration keeps
+        // its wire line in `extra_tags` too, so that opaque copy is dropped
+        // rather than written twice (issue #4214).
         if self.iframes_only {
-            s.push_str("#EXT-X-I-FRAMES-ONLY\n");
+            s.push_str(EXT_X_IFRAMES_ONLY_TAG);
+            s.push('\n');
         }
         // §4.4.2 tags (valid in either playlist type) — RFC 8216bis
         // §4.4.2.1/.2/.3 (issue #872).
@@ -1901,8 +1954,10 @@ impl MediaPlaylist {
             s.push('\n');
         }
 
-        for tag in &self.extra_tags {
-            s.push_str(tag);
+        // An I-frame-only declaration also renders from its typed flag above,
+        // so a parsed one is not written twice (issue #4214).
+        for tag in declarations_without_a_typed_copy(&self.extra_tags, self.iframes_only) {
+            s.push_str(&tag);
             s.push('\n');
         }
 
@@ -1931,10 +1986,39 @@ impl MediaPlaylist {
             validate_quoted_string(title, "EXTINF title")?;
         }
         let mut s = String::new();
-        // Segment-scoped unmodeled tags (EXT-X-KEY rotation, PDT,
-        // DATERANGE, CUE-*) in their original position (audit BH-W5).
+        // Segment-scoped tags in their original position (audit BH-W5).
+        // Each is written exactly once (issue #4214): a key tag this segment
+        // sets and its program date time are dropped here and written from
+        // their typed copy below, so parse, render and re-parse agree.
+        let keys = self.key_lines(i)?;
+        let pdt_line = seg
+            .program_date_time
+            .as_ref()
+            .map(|pdt| format!("#EXT-X-PROGRAM-DATE-TIME:{pdt}"));
         for tag in &seg.pre_tags {
+            let mut typed = false;
+            for line in &keys {
+                if line.as_str() == tag.as_str() {
+                    typed = true;
+                }
+            }
+            if pdt_line.as_ref() == Some(tag) {
+                typed = true;
+            }
+            if typed {
+                continue;
+            }
             s.push_str(tag);
+            s.push('\n');
+        }
+        for line in &keys {
+            s.push_str(line);
+            s.push('\n');
+        }
+        if let Some(line) = &pdt_line
+            && seg.pre_tags.contains(line)
+        {
+            s.push_str(line);
             s.push('\n');
         }
         if seg.discontinuous {
@@ -2301,7 +2385,7 @@ impl MediaPlaylist {
                 discontinuity_sequence =
                     parse_decimal_int(rest, line_no, line, "EXT-X-DISCONTINUITY-SEQUENCE")?;
                 saw_discontinuity_sequence = true;
-            } else if line == "#EXT-X-I-FRAMES-ONLY" {
+            } else if line == EXT_X_IFRAMES_ONLY_TAG {
                 iframes_only = true;
             } else if line == "#EXT-X-INDEPENDENT-SEGMENTS" {
                 independent_segments = true;
@@ -3138,6 +3222,23 @@ fn validate_quoted_string(value: &str, what: &str) -> Result<()> {
     Ok(())
 }
 
+/// The opaque playlist-level tag lines that [`MediaPlaylist::iframes_only`]
+/// does not also render, so `#EXT-X-I-FRAMES-ONLY` is written once
+/// (issue #4214).
+///
+/// A parsed declaration keeps its wire line in [`MediaPlaylist::extra_tags`]
+/// and sets the flag, which renders that same line in the header block; the
+/// opaque copy is dropped when the flag is set. A caller-pushed line with the
+/// flag cleared still renders, so a hand-built playlist keeps every line it
+/// was given.
+fn declarations_without_a_typed_copy(parsed: &[String], declared: bool) -> Vec<String> {
+    parsed
+        .iter()
+        .filter(|line| !(declared && line.as_str() == EXT_X_IFRAMES_ONLY_TAG))
+        .cloned()
+        .collect()
+}
+
 /// A tag line this crate re-emits verbatim (an opaque `extra_tags`/
 /// `pre_tags` entry) is not a quoted-string, but it is one line: a CR or LF
 /// inside it would split it into two lines and inject a tag (audit BH-W7,
@@ -3275,6 +3376,31 @@ fn parse_session_data(rest: &str, line_no: usize, line: &str) -> Result<SessionD
         language,
         extra_attrs,
     })
+}
+
+/// Render one `#EXT-X-KEY:...` line (RFC 8216 §4.3.2.4), the exact line that
+/// set the key in effect for a segment, so a parsed key tag emits the line it
+/// came from and a key set in code emits one line.
+fn push_media_key_line(out: &mut Vec<String>, key: &MediaKey) -> Result<()> {
+    let mut s = format!("#EXT-X-KEY:METHOD={}", key.method.name());
+    if let Some(uri) = &key.uri {
+        validate_uri(uri, "EXT-X-KEY URI")?;
+        s.push_str(&format!(",URI=\"{uri}\""));
+    }
+    if let Some(iv) = &key.iv {
+        s.push_str(&format!(",IV=0x{}", hex_encode(iv)));
+    }
+    if let Some(kf) = &key.keyformat {
+        validate_quoted_string(kf, "EXT-X-KEY KEYFORMAT")?;
+        s.push_str(&format!(",KEYFORMAT=\"{kf}\""));
+    }
+    if let Some(kfv) = &key.keyformatversions {
+        validate_quoted_string(kfv, "EXT-X-KEY KEYFORMATVERSIONS")?;
+        s.push_str(&format!(",KEYFORMATVERSIONS=\"{kfv}\""));
+    }
+    render_attribute_list(&mut s, &key.extra_attrs);
+    out.push(s);
+    Ok(())
 }
 
 /// Render one `#EXT-X-SESSION-KEY:...` line (RFC 8216bis §4.4.6.5, issue #872).

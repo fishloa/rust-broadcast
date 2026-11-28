@@ -738,10 +738,10 @@ struct Stream {
     es_len: u64,
     /// PES-level stamps not yet applied, ordered by stream offset.
     stamps: VecDeque<Stamp>,
-    prev_pts_raw: Option<u64>,
-    prev_pts_uw: i128,
-    prev_dts_raw: Option<u64>,
-    prev_dts_uw: i128,
+    /// The stream's one unrolled 33-bit timeline: the last raw stamp it saw
+    /// (the DTS, or the PTS of a PTS-only PES) and its unrolled value.
+    prev_raw: Option<u64>,
+    prev_uw: i128,
     track_id: Option<TrackId>,
     announced: bool,
     /// No track will ever be produced for this stream.
@@ -766,10 +766,8 @@ impl Stream {
             body,
             es_len: 0,
             stamps: VecDeque::new(),
-            prev_pts_raw: None,
-            prev_pts_uw: 0,
-            prev_dts_raw: None,
-            prev_dts_uw: 0,
+            prev_raw: None,
+            prev_uw: 0,
             track_id: None,
             announced: false,
             resolved: false,
@@ -806,13 +804,34 @@ impl Stream {
         }
     }
 
+    /// Queue a PES stamp on the stream's one timeline: the DTS unrolls
+    /// against the previous stamp and the PTS sits the wrap-correct signed
+    /// distance from it (ISO/IEC 13818-1 §2.4.3.7), so a pair straddling 2^33
+    /// keeps its composition offset; a PTS-only stamp unrolls on the same
+    /// chain.
     fn push_stamp(&mut self, offset: u64, pts: Option<u64>, dts: Option<u64>) {
-        if pts.is_none() && dts.is_none() {
-            return;
-        }
-        let pts = unwrap_stamp(&mut self.prev_pts_raw, &mut self.prev_pts_uw, pts);
-        let dts = unwrap_stamp(&mut self.prev_dts_raw, &mut self.prev_dts_uw, dts);
+        let (pts, dts) = match (pts, dts) {
+            (pts, Some(dts)) => {
+                let dts_uw = self.unroll(dts);
+                let pts_uw = pts.map(|pts| {
+                    dts_uw + i128::from(broadcast_common::clock33::signed_distance(dts, pts))
+                });
+                (pts_uw, Some(dts_uw))
+            }
+            (Some(pts), None) => (Some(self.unroll(pts)), None),
+            (None, None) => return,
+        };
         self.stamps.push_back(Stamp { offset, pts, dts });
+    }
+
+    fn unroll(&mut self, raw: u64) -> i128 {
+        let unrolled = match self.prev_raw {
+            Some(previous) => broadcast_common::clock33::unwrap_delta(self.prev_uw, previous, raw),
+            None => i128::from(raw),
+        };
+        self.prev_raw = Some(raw);
+        self.prev_uw = unrolled;
+        unrolled
     }
 
     /// The stamp the access unit starting at `offset` carries: the first pending
@@ -1639,33 +1658,6 @@ fn find_ac3_syncword(buf: &[u8]) -> Option<usize> {
         .position(|window| window == AC3_SYNCWORD)
 }
 
-/// Unwrap one 33-bit timestamp against the stream's previous raw value
-/// (delegating to the workspace's one 33-bit wrap implementation).
-fn unwrap_ts(previous_unwrapped: i128, previous_raw: u64, raw: u64) -> i128 {
-    broadcast_common::clock33::unwrap_delta(previous_unwrapped, previous_raw, raw)
-}
-
-/// Unwrap one 33-bit timestamp against the stream's previous raw value.
-fn unwrap_stamp(
-    previous_raw: &mut Option<u64>,
-    previous_unwrapped: &mut i128,
-    raw: Option<u64>,
-) -> Option<i128> {
-    raw.map(|value| match *previous_raw {
-        Some(previous) => {
-            let unwrapped = unwrap_ts(*previous_unwrapped, previous, value);
-            *previous_unwrapped = unwrapped;
-            *previous_raw = Some(value);
-            unwrapped
-        }
-        None => {
-            *previous_unwrapped = i128::from(value);
-            *previous_raw = Some(value);
-            i128::from(value)
-        }
-    })
-}
-
 /// Clamp an unwrapped 33-bit-derived timestamp into `Sample::timing`'s range.
 fn to_ticks(unwrapped: i128) -> i64 {
     unwrapped.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
@@ -1706,6 +1698,33 @@ mod wrap_tests {
         assert_eq!(second.0, Some(i128::from(WRAP + 90_000)));
         assert_eq!(third.0, Some(i128::from(WRAP - 45_000)));
         assert_eq!(second.1, Some(i128::from(WRAP + 90_000)));
+    }
+
+    /// A PTS/DTS pair straddling 2^33 keeps its composition offset, and a
+    /// PTS-only stamp before the wrap carries the next DTS past it.
+    #[test]
+    fn a_stamp_pair_straddling_the_wrap_stays_on_one_timeline() {
+        let mut stream = Stream::new(Codec::Video, Body::VideoProbe(Vec::new()));
+        stream.push_stamp(0, Some(3_600), Some(WRAP - 3_600));
+        assert_eq!(
+            stream.take_stamp(0),
+            (
+                Some(i128::from(WRAP + 3_600)),
+                Some(i128::from(WRAP - 3_600))
+            )
+        );
+
+        let mut stream = Stream::new(Codec::Video, Body::VideoProbe(Vec::new()));
+        stream.push_stamp(0, Some(WRAP - 1_000), None);
+        stream.push_stamp(10, Some(8_200), Some(1_000));
+        stream.take_stamp(0);
+        assert_eq!(
+            stream.take_stamp(10),
+            (
+                Some(i128::from(WRAP + 8_200)),
+                Some(i128::from(WRAP + 1_000))
+            )
+        );
     }
 
     /// When a second PES stamp falls in the same access unit only the first
