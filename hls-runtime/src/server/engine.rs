@@ -2798,8 +2798,7 @@ impl HlsOrigin {
     /// The whole segment an in-progress-segment request names: a `seg-…`
     /// filename that is not (yet) a closed segment of this origin, which a
     /// caller may serve ahead of its close by streaming the
-    /// [`PreloadHint::part_name`](media_plane::trunk::PreloadHint) parts of
-    /// its own segment in order. Playlists only ever name a segment that
+    /// [`InProgressSegment::part_name`] parts of its own segment in order. Playlists only ever name a segment that
     /// exists, so an adapter calls this after its own
     /// [`resolve`](ServedEgress::resolve) answered `NotFound` with that name.
     /// `None` for any other resource, or for a segment another instance

@@ -1845,6 +1845,7 @@ impl Mp2tPacketiser {
 
 /// A per-connection RTP clock origin: the SSRC a sender stamps on every
 /// packet, and the instant its 90 kHz timestamp (RFC 2250 §2) counts from.
+#[cfg(feature = "std")]
 #[derive(Debug, Clone, Copy)]
 pub struct RtpClockOrigin {
     /// The fixed RTP SSRC (RFC 3550 §5.1).
@@ -1853,6 +1854,7 @@ pub struct RtpClockOrigin {
     pub started: std::time::Instant,
 }
 
+#[cfg(feature = "std")]
 impl RtpClockOrigin {
     /// A clock origin under `ssrc`, counting from `started`.
     #[must_use]
@@ -1888,6 +1890,7 @@ impl RtpClockOrigin {
 /// first TS packet, so a short row appended to a full one would misdate the
 /// TS packets after it. A TS muxer's batches are whole rows, so the one
 /// clock read is what they see.
+#[cfg(feature = "rtp")]
 pub fn mp2t_rows(
     packetiser: &mut Mp2tPacketiser,
     data: &[u8],
@@ -1909,6 +1912,7 @@ pub fn mp2t_rows(
 
 /// The `a=rtpmap` value of a session's MP2T media section: the static
 /// payload type on its fixed 90 kHz clock (RFC 2250 §2 over RFC 3551 §6).
+#[cfg(feature = "rtp")]
 #[must_use]
 pub fn mp2t_rtpmap() -> alloc::string::String {
     format!("{MP2T_PT} MP2T/{MP2T_CLOCK_RATE}")

@@ -269,6 +269,11 @@ pub const TABLE: &[Crate] = &[
             "MulticastInterface",
             "JoinMismatch",
             "InvalidBackoff",
+            // `RangeStatus` and `Selection`: how an HTTP adapter answers a
+            // byte-range request (a status class and the span it selects),
+            // not a wire field.
+            "RangeStatus",
+            "Selection",
             // `thiserror` error whose `#[error]` text carries the offending
             // input; `name()` is the reason without it.
             "InterfaceError",
@@ -555,7 +560,8 @@ pub const TABLE: &[Crate] = &[
     // thiserror errors. `WriterEvent`, `Step`, `StoreOp`, `PlanOutcome`,
     // `StoreFailure`, `RecoveredBox`, `RecoverError`, `InitRef`, `ArchiveFile`,
     // `ScanStep`: data-carrying protocol messages whose payload a static label
-    // would drop.
+    // would drop. `ProgramArchive`: the directory a program records into, a
+    // host naming choice rather than a wire field.
     Crate {
         name: "dvr-runtime",
         scope: Scope::Crate,
@@ -576,6 +582,7 @@ pub const TABLE: &[Crate] = &[
             "InitRef",
             "ArchiveFile",
             "ScanStep",
+            "ProgramArchive",
         ],
         expected: Some(&[
             "ArchiveContainer",
@@ -1025,6 +1032,11 @@ pub const TABLE: &[Crate] = &[
             "HlsBody",
             "HlsOriginBuildError",
             "HlsMasterError",
+            // `ResourceFile` and `InitFile`: which resource a wire *name*
+            // addresses (a data-carrying dispatch over the filename grammar),
+            // not a field value the protocol defines.
+            "ResourceFile",
+            "InitFile",
         ],
         expected: None,
         min_enums: None,
