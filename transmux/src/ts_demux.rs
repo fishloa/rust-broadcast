@@ -546,29 +546,6 @@ const VIDEO_TIMESCALE: Timescale = broadcast_core::timescale!(crate::rtp::VIDEO_
 /// Samples per AAC access unit (ISO/IEC 14496-3 — one frame = 1024 samples).
 const AAC_SAMPLES_PER_FRAME: u32 = 1024;
 
-/// MPEG-2 video `picture_start_code` (0x00000100) — ISO/IEC 13818-2 §6.2.3.
-/// `pub(crate)`: also used by `ps_demux` (C6, #1009) to split/flag MPEG-2
-/// pictures the same way this module does.
-pub(crate) const MPEG2_PICTURE_START_CODE: u8 = 0x00;
-/// `picture_coding_type` value for an intra-coded (I) picture — §6.3.9 Table 6-12.
-pub(crate) const MPEG2_PICTURE_CODING_TYPE_I: u8 = 0x01;
-
-/// A `00 00 01` start-code prefix (ITU-T H.264 Annex B).
-const START_CODE_PREFIX: [u8; 3] = [0x00, 0x00, 0x01];
-/// Bytes of a start code: the prefix plus its code byte.
-const START_CODE_LEN: usize = START_CODE_PREFIX.len() + 1;
-/// Offset of `picture_coding_type`'s byte from a `picture_start_code`: the
-/// start code, then `temporal_reference`'s high 8 bits (§6.2.3).
-const PICTURE_CODING_TYPE_OFFSET: usize = START_CODE_LEN + 1;
-/// Bytes from a `picture_start_code` through the byte carrying
-/// `picture_coding_type` (§6.2.3).
-const PICTURE_CODING_TYPE_HEADER_LEN: usize = START_CODE_LEN + 2;
-/// Bit position of `picture_coding_type` in its byte, below the 2-bit tail of
-/// `temporal_reference` (§6.3.9).
-const PICTURE_CODING_TYPE_SHIFT: u32 = 3;
-/// `picture_coding_type` occupies 3 bits (§6.3.9).
-const PICTURE_CODING_TYPE_MASK: u8 = 0x07;
-
 /// 33-bit PTS/DTS modulus, for wrap-around unrolling (§2.4.3.7, 90 kHz clock).
 /// Alias for [`broadcast_common::clock33::WRAP_33BIT`] — the actual
 /// wrap-correction math (below, [`WrapState`]) is delegated there so a fix
@@ -765,33 +742,6 @@ fn rescale_to_track(anchor_90k: i128, timescale: broadcast_core::timescale::Time
         timescale,
         Rounding::Floor,
     ))
-}
-
-/// Whether an MPEG-2 video access unit is a random-access point: it carries a
-/// `sequence_header()` (0x000001B3) or its `picture_header()` codes an I-frame
-/// (`picture_coding_type == 1`) — ISO/IEC 13818-2 §6.2.2.1 / §6.3.9.
-pub(crate) fn mpeg2_is_sync(au: &[u8]) -> bool {
-    let mut i = 0usize;
-    while i + START_CODE_LEN <= au.len() {
-        if au[i..i + START_CODE_PREFIX.len()] == START_CODE_PREFIX {
-            let code = au[i + START_CODE_PREFIX.len()];
-            if code
-                == broadcast_bitstream::SEQUENCE_HEADER_CODE
-                    [broadcast_bitstream::SEQUENCE_HEADER_CODE.len() - 1]
-            {
-                return true;
-            }
-            if code == MPEG2_PICTURE_START_CODE && i + PICTURE_CODING_TYPE_HEADER_LEN <= au.len() {
-                // picture_coding_type = bits [5:3] of the byte after temporal_ref
-                // high byte: header = temporal_reference(10) + coding_type(3).
-                let pct = (au[i + PICTURE_CODING_TYPE_OFFSET] >> PICTURE_CODING_TYPE_SHIFT)
-                    & PICTURE_CODING_TYPE_MASK;
-                return pct == MPEG2_PICTURE_CODING_TYPE_I;
-            }
-        }
-        i += 1;
-    }
-    false
 }
 
 /// Counts one byte-offset probe of a codec-config sync scanner
@@ -2255,7 +2205,10 @@ fn video_sample_bytes(codec: VideoCodec, au_data: &[u8]) -> (Vec<u8>, bool) {
             }
             (annexb_to_length_prefixed(au_data), irap)
         }
-        VideoCodec::Mpeg2 => (au_data.to_vec(), mpeg2_is_sync(au_data)),
+        VideoCodec::Mpeg2 => (
+            au_data.to_vec(),
+            broadcast_bitstream::h262::mpeg2_is_sync(au_data),
+        ),
     }
 }
 
@@ -14459,47 +14412,6 @@ pub(crate) mod tests {
 
     // === Audit 21 finding 57: MPEG-2 random-access detection, PSI CRC gate,
     // === and the two DoS caps, pinned at their boundaries.
-
-    /// A `picture_header()`'s `picture_coding_type` byte: `temporal_reference`
-    /// takes the high 10 bits, the type the next 3 (ISO/IEC 13818-2 §6.2.3).
-    const fn picture_header(coding_type: u8) -> [u8; 6] {
-        [
-            0x00,
-            0x00,
-            0x01,
-            MPEG2_PICTURE_START_CODE,
-            0x00,
-            coding_type << 3,
-        ]
-    }
-
-    #[test]
-    fn mpeg2_random_access_needs_a_sequence_header_or_an_i_picture() {
-        // sequence_header() 0x000001B3 is a random-access point (§6.2.2.1).
-        assert!(mpeg2_is_sync(&[0x00, 0x00, 0x01, 0xB3, 0x2D, 0x02]));
-        // picture_coding_type 1 = I (Table 6-12), the other cut-in point.
-        assert!(mpeg2_is_sync(&picture_header(1)));
-        // 2 = P and 3 = B are not: a decoder joining there cannot start.
-        assert!(!mpeg2_is_sync(&picture_header(2)));
-        assert!(!mpeg2_is_sync(&picture_header(3)));
-        // A start code buried in slice data is still found.
-        let mut au = alloc::vec![0x00, 0x00, 0x01, 0x01, 0xFF];
-        au.extend_from_slice(&picture_header(1));
-        assert!(mpeg2_is_sync(&au));
-        // No start code, a truncated picture header, and an empty AU are not.
-        assert!(!mpeg2_is_sync(&[0x00, 0x00, 0x02, 0x00]));
-        assert!(!mpeg2_is_sync(&[0x00, 0x00, 0x01, 0x00, 0x00]));
-        assert!(!mpeg2_is_sync(&[]));
-
-        // A start code is exactly three contiguous bytes (0x00 0x00 0x01): a
-        // byte that is 0x00 or 0x01 out of place is not one, and a sequence
-        // header code two bytes past a stray 0x01 is not a sequence header.
-        assert!(!mpeg2_is_sync(&[0x01, 0x00, 0x00, 0xB3]));
-        assert!(!mpeg2_is_sync(&[0x00, 0xFF, 0x01, 0xB3, 0x00, 0x00, 0x00]));
-        assert!(!mpeg2_is_sync(&[
-            0xAA, 0xAA, 0xAA, 0xAA, 0x00, 0x00, 0xFF, 0xB3, 0x01
-        ]));
-    }
 
     /// An E-AC-3 header whose `frmsiz` is 0 announces a two-byte "frame", below
     /// [`Eac3Sync`]'s eight-byte minimum: the split stops rather than emitting

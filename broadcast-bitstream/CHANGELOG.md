@@ -9,6 +9,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Added
 
+- `h262::mpeg2_is_sync` and `h262::PICTURE_CODING_TYPE_I`, moved from
+  `transmux`'s transport demuxer: whether a decoded MPEG-2 video access unit is
+  a random-access point (it opens a `sequence_header()`, or its
+  `picture_header()` codes an I picture — H.262 §6.2.2.1 / §6.3.9). Both
+  demuxers, and the display tracker, now ask this one scan.
 - `nal` gains the parameter-set and slice-id readers, moved from `transmux`'s
   display tracker: `avc_sps_id`, `avc_pps_ids`, `avc_slice_pps_id` (`h264`),
   `hevc_sps_id`, `hevc_pps_ids` and `hevc_slice_pps_id` (`hevc`), each

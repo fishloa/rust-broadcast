@@ -93,7 +93,6 @@ use crate::nal_params::{ParamKind, parameter_set_is_valid};
 use crate::pipeline::CodecConfig;
 use crate::ts_demux::{
     AVC_SPS_CONFIG_MIN_LEN, AVC_SPS_CONSTRAINT_FLAGS_OFFSET, AVC_SPS_LEVEL_IDC_OFFSET,
-    MPEG2_PICTURE_START_CODE, mpeg2_is_sync,
 };
 use broadcast_bitstream::Mpeg2SeqHeader;
 use broadcast_bitstream::ac3_syncframe::{
@@ -101,6 +100,7 @@ use broadcast_bitstream::ac3_syncframe::{
 };
 use broadcast_bitstream::annexb::iter_annexb_nals;
 use broadcast_bitstream::au::{AccessUnitSplitter, first_nal_start};
+use broadcast_bitstream::h262::{PICTURE_START_CODE_BYTE, mpeg2_is_sync};
 use broadcast_bitstream::nal::{AVC_NAL_IDR, AVC_NAL_PPS, AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec};
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use isobmff::nalu_types::{AvcPps, AvcSps};
@@ -1555,7 +1555,7 @@ fn find_picture_start(buf: &[u8], from: usize) -> Option<usize> {
         .windows(START_CODE_LEN)
         .position(|window| {
             window[..START_CODE_BYTE_OFFSET] == START_CODE_PREFIX
-                && window[START_CODE_BYTE_OFFSET] == MPEG2_PICTURE_START_CODE
+                && window[START_CODE_BYTE_OFFSET] == PICTURE_START_CODE_BYTE
         })
         .map(|position| start + position)
 }

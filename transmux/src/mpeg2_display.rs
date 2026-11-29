@@ -33,7 +33,7 @@ use broadcast_bitstream::facts::{
 };
 use broadcast_bitstream::h262::{
     ASPECT_SQUARE, SequenceHeaderGeometry, afd_from_mpeg2_user_data, find_sequence_header,
-    parse_sequence_at, picture_user_data_payloads,
+    mpeg2_is_sync, parse_sequence_at, picture_user_data_payloads,
 };
 
 use alloc::sync::Arc;
@@ -131,7 +131,7 @@ impl Mpeg2DisplayTracker {
 
     /// [`observe`](Self::observe) on `self` itself (the real step).
     fn step(&mut self, au: &[u8]) -> Mpeg2Outcome {
-        let random_access = crate::ts_demux::mpeg2_is_sync(au);
+        let random_access = mpeg2_is_sync(au);
         // A sequence_header() resets the area of interest (A/53 §6.2.4) and
         // re-defines the sequence geometry.
         if let Some(start) = find_sequence_header(au)
