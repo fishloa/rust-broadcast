@@ -7,8 +7,8 @@
 //! bit rates and buffering model, and the groups of views a track carries.
 //!
 //! Sources: `private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2010.md`
-//! (F.7, F.8, Annex G), cross-checked against the ISO/IEC 14496-15 machine
-//! readable syntax in `private/specs/mp4-registered/mpeg-conformance/sf/14496-15/`
+//! (F.7, F.8, Annex G), cross-checked against the MPEG FileFormatConformance machine-readable
+//! syntax in `private/specs/mp4-registered/mpeg-conformance/sf/14496-15/`
 //! (`MPEGGroup/FileFormatConformance`, Clear BSD). Where the two disagree
 //! the field is carried as read rather than interpreted, and the transcription
 //! decides.

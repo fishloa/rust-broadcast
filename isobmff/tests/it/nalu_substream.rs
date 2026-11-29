@@ -5,7 +5,7 @@
 //! held-untyped in the MP4RA table, where its proof is a named instance.
 //!
 //! Source: `private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2010.md`
-//! (F.8, Annex G), cross-checked against the ISO/IEC 14496-15 machine-readable
+//! (F.8, Annex G), cross-checked against the MPEG FileFormatConformance machine-readable
 //! syntax in `private/specs/mp4-registered/mpeg-conformance/sf/14496-15/`.
 
 use broadcast_core::{Parse, Serialize};
