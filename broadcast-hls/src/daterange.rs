@@ -296,13 +296,17 @@ impl DateRange {
     /// `PLANNED-DURATION`, then the `SCTE35-*` payload). Client attributes are
     /// added with [`Self::set_quoted_client_attr`] and its siblings.
     ///
+    /// `start` is kept in the caller's own date-time spelling, as
+    /// [`Self::set_start_text`] does.
+    ///
     /// # Errors
     ///
-    /// [`DateRangeError::EmptyId`] for an empty id; otherwise as the setters.
+    /// [`DateRangeError::EmptyId`] for an empty id; [`Error::HlsParse`] when
+    /// `start` is not a date-time; otherwise as the setters.
     pub fn from_parts(
         id: impl Into<String>,
         class: Option<impl Into<String>>,
-        start: ProgramDateTime,
+        start: impl Into<String>,
         duration: Option<crate::DecimalSeconds>,
         planned_duration: Option<crate::DecimalSeconds>,
         scte35: Option<(Scte35Kind, Vec<u8>)>,
@@ -311,7 +315,7 @@ impl DateRange {
         if let Some(class) = class {
             range = range.with_class(class)?;
         }
-        range = range.with_start(start);
+        range.set_start_text(Some(start))?;
         if let Some(duration) = duration {
             range = range.with_duration(duration);
         }
@@ -357,6 +361,13 @@ impl DateRange {
     pub fn start(&self) -> Option<ProgramDateTime> {
         self.quoted_attr("START-DATE")
             .and_then(|v| ProgramDateTime::parse(v).ok())
+    }
+
+    /// `START-DATE` exactly as the tag spells it — the caller's own
+    /// date-time text, not [`ProgramDateTime::render`]'s canonical form.
+    #[must_use]
+    pub fn start_text(&self) -> Option<&str> {
+        self.quoted_attr("START-DATE")
     }
 
     /// `END-DATE`.
@@ -659,6 +670,30 @@ impl DateRange {
         self.remove(name.as_str());
     }
 
+    /// Set or clear the `START-DATE` text exactly as given. A producer that
+    /// keeps the caller's spelling (`...:00Z`, `...:00.500Z`, a `+01:00`
+    /// offset, a zone-less local time) writes it unchanged through here
+    /// rather than through [`crate::ProgramDateTime::render`]'s canonical
+    /// form.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::HlsParse`] when `start` is not a date-time.
+    pub fn set_start_text(&mut self, start: Option<impl Into<String>>) -> Result<()> {
+        match start {
+            Some(start) => {
+                let start = start.into();
+                ProgramDateTime::parse(&start)?;
+                self.replace_or_append("START-DATE", AttrValue::quoted(start)?);
+                Ok(())
+            }
+            None => {
+                self.remove("START-DATE");
+                Ok(())
+            }
+        }
+    }
+
     /// Set an `SCTE35-CMD`/`-OUT`/`-IN` hexadecimal payload. A new attribute is
     /// appended at the end.
     ///
@@ -740,6 +775,13 @@ impl DateRange {
         self.set_quoted_client_attr(name, list)
     }
 
+    /// The quoted-string an `X-` attribute such as [`INTERSTITIAL_ASSET_URI`]
+    /// carries, without its quotes; `None` when absent or not a quoted-string.
+    #[must_use]
+    pub fn client_attr_str(&self, name: &str) -> Option<&str> {
+        self.quoted_attr(name)
+    }
+
     /// The quoted comma-separated identifiers of an `X-` attribute such as
     /// [`INTERSTITIAL_SNAP`], trimmed; empty when absent.
     #[must_use]
@@ -787,6 +829,38 @@ impl DateRange {
     #[must_use]
     pub fn float_client_attr(&self, name: &str) -> Option<f64> {
         self.bare_attr(name).and_then(|v| v.parse().ok())
+    }
+
+    /// [`Self::set_float_client_attr`] for a value the caller already
+    /// constrained. `Some` writes exactly `text` when it is a §4.2
+    /// decimal-floating-point (the spec's Appendix D example writes a
+    /// seconds value in the producer's own spelling), `None` removes the
+    /// attribute.
+    ///
+    /// # Errors
+    ///
+    /// [`DateRangeError::InvalidDurationValue`] for `text` that is not a
+    /// decimal-floating-point, or not finite; [`Error::InvalidClientAttrName`]
+    /// for a name outside the `X-` namespace.
+    pub fn set_float_client_attr_text(
+        &mut self,
+        name: impl Into<String>,
+        text: Option<impl Into<String>>,
+    ) -> Result<()> {
+        let name = ClientAttrName::new(name.into())?;
+        match text {
+            Some(text) => {
+                let text = text.into();
+                if !text.parse::<f64>().is_ok_and(f64::is_finite) {
+                    return Err(invalid("", DateRangeError::InvalidDurationValue));
+                }
+                self.set_client_attr(name, AttrValue::bare(text)?)
+            }
+            None => {
+                self.remove_client_attr(&name);
+                Ok(())
+            }
+        }
     }
 }
 

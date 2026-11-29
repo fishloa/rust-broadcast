@@ -7,7 +7,7 @@ use crate::anchor::TimeAnchor;
 use crate::error::{Error, Result};
 use crate::event::{EventKind, SourcePayload, TimedEvent};
 use alloc::string::ToString;
-use broadcast_hls::{DateRange, DecimalSeconds, ProgramDateTime, Scte35Kind};
+use broadcast_hls::{DateRange, DecimalSeconds, Scte35Kind};
 
 /// Convert a SCTE-35-sourced [`TimedEvent`] to a [`DateRange`].
 ///
@@ -35,7 +35,6 @@ pub fn scte35_to_daterange(ev: &TimedEvent, anchor: &TimeAnchor) -> Result<DateR
         Some(t) => anchor.try_rfc3339(t)?,
         None => crate::anchor::try_format_rfc3339_ms(anchor.utc_epoch_ms)?,
     };
-    let start_date = ProgramDateTime::parse(&start_date)?;
 
     let planned_duration = ev
         .duration

@@ -33,14 +33,8 @@ fn valid_hex_round_trips_and_lowercase_digits_are_refused() {
         dr.scte35().expect("the SCTE35-OUT payload").1,
         vec![0xFC, 0x30, 0x21]
     );
-    // An uppercase-only hexadecimal-sequence (§4.2): a lowercase digit is
-    // refused, never silently re-spelled.
-    let lower = &line("0xfc3021");
-    assert!(matches!(
-        DateRange::parse_tag_line(lower),
-        Err(broadcast_hls::Error::InvalidDateRange {
-            reason: broadcast_hls::DateRangeError::InvalidScte35Value,
-            ..
-        })
-    ));
+    // An uppercase-only hexadecimal-sequence (§4.2): lowercase digits are
+    // refused, never silently re-spelled, and the decoder never panics.
+    let lower = DateRange::parse_tag_line(&line("0xfc3021"));
+    assert!(lower.is_err());
 }

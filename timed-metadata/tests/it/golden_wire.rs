@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use broadcast_hls::{DateRange, DecimalSeconds, ProgramDateTime, Scte35Kind};
+use broadcast_hls::{DateRange, DecimalSeconds, Scte35Kind};
 use timed_metadata::anchor::try_format_rfc3339_ms;
 
 fn check(name: &str, actual: &str) {
@@ -21,7 +21,7 @@ fn range(cue: Scte35Kind, raw: Vec<u8>) -> DateRange {
     DateRange::from_parts(
         "2002",
         None::<&str>,
-        ProgramDateTime::parse("2018-10-29T10:38:00.000Z").expect("a fixture date"),
+        "2018-10-29T10:38:00.000Z",
         None,
         Some(DecimalSeconds::new(24.0).expect("24 s")),
         Some((cue, raw)),

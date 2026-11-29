@@ -178,7 +178,8 @@ fn identifier_list_tokens_trim_and_drop_empties_on_parse() {
         (",X-RESTRICT=\"SKIP,\"", vec!["SKIP"]),
         (",X-SNAP=\"OUT,SIDEWAYS\"", vec!["OUT", "SIDEWAYS"]),
     ] {
-        let parsed = DateRange::parse_tag_line(&format!("{base}{attr}")).expect(&format!("{attr}"));
+        let line = format!("{base}{attr}");
+        let parsed = DateRange::parse_tag_line(&line).unwrap_or_else(|e| panic!("{attr}: {e}"));
         let name = attr
             .trim_start_matches(',')
             .split('=')
