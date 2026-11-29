@@ -989,37 +989,36 @@ fn ssai_interstitial_daterange_validates_clean() {
     });
 }
 
-/// A base `EXT-X-DATERANGE` (`timed_metadata::daterange::DateRange`)
-/// carrying unknown attributes — a quoted-string (`X-COM-EXAMPLE-AD-ID`)
-/// and a bare/hex one (`X-FOO`) — preserved through `extra_attrs` (issue
-/// #1140 / audit r12-TM-W4) and rendered via the crate's own
-/// `to_tag_line`, not a hand-typed approximation.
+/// A base `EXT-X-DATERANGE` (`broadcast_hls::DateRange`, the one model
+/// `timed_metadata` maps SCTE-35 onto) carrying unknown client attributes —
+/// a quoted-string (`X-COM-EXAMPLE-AD-ID`) and a hex one (`X-FOO`) — and
+/// rendered via the tag's own `to_tag_line`, not a hand-typed approximation.
 #[test]
 fn daterange_with_unknown_attrs_validates_clean() {
     skip_unless_validator_available!();
 
-    use timed_metadata::daterange::{DateRange, Scte35Attr, Scte35Cue};
+    use broadcast_hls::{ClientAttrName, DateRange, Scte35Kind};
 
     let dir = scratch_dir("daterange-unknown-attrs");
 
-    let daterange = DateRange {
-        id: "2002".to_string(),
-        start_date: "2026-08-09T19:25:04.000Z".to_string(),
-        class: None,
-        duration: None,
-        planned_duration: Some(24.0),
-        scte35: Some(Scte35Attr {
-            cue: Scte35Cue::Out,
-            raw: vec![0xFC, 0x30, 0x21],
-        }),
-        extra_attrs: vec![
-            (
-                "X-COM-EXAMPLE-AD-ID".to_string(),
-                AttrValue::quoted("ad-42").unwrap(),
-            ),
-            ("X-FOO".to_string(), AttrValue::bare("0x1A").unwrap()),
-        ],
-    };
+    let mut daterange = DateRange::from_parts(
+        "2002",
+        None::<&str>,
+        "2026-08-09T19:25:04.000Z",
+        None,
+        Some(DecimalSeconds::new(24.0).expect("24 s")),
+        Some((Scte35Kind::Out, vec![0xFC, 0x30, 0x21])),
+    )
+    .expect("a valid DATERANGE");
+    daterange
+        .set_client_attr(
+            ClientAttrName::new("X-COM-EXAMPLE-AD-ID").expect("a client name"),
+            AttrValue::quoted("ad-42").unwrap(),
+        )
+        .expect("a quoted client attribute");
+    daterange
+        .set_client_attr_hex(ClientAttrName::new("X-FOO").expect("a client name"), "0x1A")
+        .expect("a hex client attribute");
     let tag_line = daterange.to_tag_line().expect("valid DATERANGE attributes");
 
     let playlist = MediaPlaylist {
