@@ -38,7 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ISO/IEC 14496-15:2010 Annexes F and G — `ldep`, `buff`, `svdr`, `svip`,
   `svpr`, `rrgn`, `tiri`, `tibr`, `mvcg` and `mvra` — each with its reserved
   fields carried as read, and `mvcg` keeping an entry type the syntax does not
-  define together with the rest of the box.
+  define together with the rest of the box. The MP4RA table types the nine
+  with a proven instance; `svpr`'s is pinned held-untyped until its own
+  instance is proven.
 - The NAL-unit video sample entries the HEVC and EVC families register
   (`hvc3`, `hev3`, `hvt2`, `hvt3`, `lhe1`, `evc1`, `evm1`, `evs1`, `evs2`)
   parse as `NaluVideoSampleEntry`.

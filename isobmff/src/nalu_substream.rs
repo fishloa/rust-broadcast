@@ -424,32 +424,33 @@ impl SvcDependencyRangeBox {
             bits(u32::from(SVDR_MIN_QUALITY_BITS), "svdr min_quality_id")?,
             QUALITY_ID_MAX,
         )?;
+        let max_dependency_id = narrow(
+            bits(
+                u32::from(SVDR_MAX_DEPENDENCY_BITS),
+                "svdr max_dependency_id",
+            )?,
+            DEPENDENCY_ID_MAX,
+        )?;
+        let max_temporal_id = narrow(
+            bits(u32::from(SVDR_MAX_TEMPORAL_BITS), "svdr max_temporal_id")?,
+            DEPENDENCY_ID_MAX,
+        )?;
+        let second_reserved = narrow(
+            bits(u32::from(SVDR_RESERVED_BITS), "svdr reserved")?,
+            RESERVED_6_MAX,
+        )?;
+        let max_quality_id = narrow(
+            bits(u32::from(SVDR_MAX_QUALITY_BITS), "svdr max_quality_id")?,
+            QUALITY_ID_MAX,
+        )?;
         Ok(Self {
             min_dependency_id,
             min_temporal_id,
             min_quality_id,
-            max_dependency_id: narrow(
-                bits(
-                    u32::from(SVDR_MAX_DEPENDENCY_BITS),
-                    "svdr max_dependency_id",
-                )?,
-                DEPENDENCY_ID_MAX,
-            )?,
-            max_temporal_id: narrow(
-                bits(u32::from(SVDR_MAX_TEMPORAL_BITS), "svdr max_temporal_id")?,
-                DEPENDENCY_ID_MAX,
-            )?,
-            reserved: [
-                first_reserved,
-                narrow(
-                    bits(u32::from(SVDR_RESERVED_BITS), "svdr reserved")?,
-                    RESERVED_6_MAX,
-                )?,
-            ],
-            max_quality_id: narrow(
-                bits(u32::from(SVDR_MAX_QUALITY_BITS), "svdr max_quality_id")?,
-                QUALITY_ID_MAX,
-            )?,
+            max_dependency_id,
+            max_temporal_id,
+            reserved: [first_reserved, second_reserved],
+            max_quality_id,
         })
     }
 

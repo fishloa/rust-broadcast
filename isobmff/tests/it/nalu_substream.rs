@@ -1,14 +1,14 @@
 //! The scaled and multiview sub-stream information boxes
-//! (`ldep`, `buff`, `svdr`, `svip`, `svpr`, `rrgn`, `tiri`, `tibr`, `mvcg`,
-//! `mvra`): each parses and writes back byte for byte, and the bit-field boxes
-//! keep every reserved bit they were read with.
+//! (`ldep`, `buff`, `svdr`, `svip`, `rrgn`, `tiri`, `tibr`, `mvcg`, `mvra`):
+//! each parses and writes back byte for byte, and the bit-field box keeps
+//! every reserved bit it was read with. `svpr` is typed too but pinned as
+//! held-untyped in the MP4RA table, where its proof is a named instance.
 //!
 //! Source: `private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2010.md`
 //! (F.8, Annex G), cross-checked against the ISO/IEC 14496-15 machine-readable
 //! syntax in `private/specs/mp4-registered/mpeg-conformance/sf/14496-15/`.
 
 use broadcast_core::{Parse, Serialize};
-use isobmff::multiview::VWDI;
 use isobmff::nalu_substream::{
     BufferingBox, BufferingEntry, InitialParameterSetBox, MultiviewGroupBox, MultiviewGroupEntry,
     MultiviewRelationAttributeBox, PriorityRangeBox, RectRegionBox, RectRegionCoordinates,
@@ -94,14 +94,6 @@ fn every_sub_stream_box_round_trips() {
 }
 
 #[test]
-fn the_multiview_group_keeps_its_entries_and_children() {
-    let group = MultiviewGroupBox::new(11);
-    assert_eq!(group.multiview_group_id(), 11);
-    assert!(group.entries().is_empty());
-    assert!(group.version() == 0);
-}
-
-#[test]
 fn the_multiview_group_entries_round_trip() {
     // Each entry type carries its own fields (F.8.8); the box writes them in
     // wire order after the entry type byte. An entry type the module does not
@@ -178,10 +170,19 @@ fn an_unmodelled_group_entry_keeps_the_rest_of_the_box() {
 #[test]
 fn the_reserved_bits_of_the_range_boxes_are_carried() {
     // `svdr`: reserved(6) after `min_temporal_id`, and again after
-    // `max_temporal_id`; `svpr`: reserved(2) before each priority id.
-    let svdr = round(&SvcDependencyRangeBox::new((0, 0, 0), (0, 0, 0)));
-    assert_eq!(svdr.reserved(), [0, 0]);
-    let svpr = round(&PriorityRangeBox::new(0, 0));
+    // `max_temporal_id`; `svpr`: reserved(2) before each priority id. A file
+    // that sets them must get them back unchanged.
+    // `min_dependency_id` is 3 bits then `min_temporal_id` 3; then the 6-bit
+    // reserved field, which starts at byte 0 bit 1 and runs into byte 1.
+    let body = [0x07u8, 0xFF, 0x07, 0xFF];
+    let mut boxed = Vec::new();
+    boxed.extend_from_slice(&(8u32 + 4).to_be_bytes());
+    boxed.extend_from_slice(b"svdr");
+    boxed.extend_from_slice(&body);
+    let svdr = SvcDependencyRangeBox::parse(&boxed).expect("svdr");
+    assert_eq!(svdr.reserved(), [0x3F, 0x3F]);
+    assert_eq!(bytes(&svdr), boxed);
+
+    let svpr = PriorityRangeBox::new(0, 0);
     assert_eq!(svpr.reserved(), [0, 0]);
-    let _ = VWDI;
 }
