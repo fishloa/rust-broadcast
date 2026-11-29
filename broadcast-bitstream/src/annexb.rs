@@ -287,6 +287,7 @@ pub fn length_prefixed_to_annexb(lp: &[u8]) -> Result<Vec<u8>> {
 ///
 /// Recorded exception to the no-raw-byte rule: a stream-format converter
 /// produces bytes.
+#[cfg(feature = "h264")]
 pub fn annexb_from_nals<'a>(nals: impl IntoIterator<Item = &'a [u8]>) -> Vec<u8> {
     let mut out = Vec::new();
     for nal in nals {
@@ -297,6 +298,7 @@ pub fn annexb_from_nals<'a>(nals: impl IntoIterator<Item = &'a [u8]>) -> Vec<u8>
 }
 
 /// The 4-byte start code [`annexb_from_nals`] emits: `00 00 00 01`.
+#[cfg(feature = "h264")]
 const ANNEXB_START_CODE: [u8; NAL_LENGTH_SIZE] = [0, 0, 0, 1];
 
 #[cfg(test)]
@@ -306,6 +308,7 @@ mod tests {
 
     use super::*;
 
+    #[cfg(feature = "h264")]
     #[test]
     fn annexb_from_nals_prefixes_every_nal_and_round_trips() {
         let sps = [0x67u8, 0x42, 0x00, 0x1E];

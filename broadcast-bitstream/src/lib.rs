@@ -73,6 +73,7 @@ pub use aac_asc::{
     HeAacSignaling, SamplingFrequencyIndex, aac_channel_count, adts_header_len, build_adts_header,
     parse_adts_header,
 };
+#[cfg(feature = "ac3")]
 pub use ac3_syncframe::AC3_SYNCWORD_WIRE_BYTES;
 #[cfg(all(feature = "ac3", feature = "isobmff"))]
 pub use ac3_syncframe::ec3_specific_box_from_syncframes;

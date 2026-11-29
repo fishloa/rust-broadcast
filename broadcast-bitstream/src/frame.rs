@@ -91,9 +91,8 @@ impl<'a> FrameScan<'a> {
         }
     }
 
-    /// Count the `len` bytes of a header a framing's own walk reads
-    /// ([`FrameSync::take`]) as probed, which ends that walk if the caller
-    /// has stopped the scan.
+    /// Count `len` bytes the walk read as probed (one probe each), which
+    /// ends a walk that has been stopped.
     pub fn count(&mut self, len: usize) {
         for _ in 0..len {
             self.probe();
