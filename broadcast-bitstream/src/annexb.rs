@@ -280,6 +280,25 @@ pub fn length_prefixed_to_annexb(lp: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// The Annex B byte stream for a video codec's parameter-set NAL units: a
+/// 4-byte start code (`00 00 00 01`) before each, in the order given
+/// (ITU-T H.264 Annex B / ISO/IEC 14496-15:2017 §5.3.3 `avcC`/`hvcC`, whose
+/// parameter-set arrays this is the wire form of).
+///
+/// Recorded exception to the no-raw-byte rule: a stream-format converter
+/// produces bytes.
+pub fn annexb_from_nals<'a>(nals: impl IntoIterator<Item = &'a [u8]>) -> Vec<u8> {
+    let mut out = Vec::new();
+    for nal in nals {
+        out.extend_from_slice(&ANNEXB_START_CODE);
+        out.extend_from_slice(nal);
+    }
+    out
+}
+
+/// The 4-byte start code [`annexb_from_nals`] emits: `00 00 00 01`.
+const ANNEXB_START_CODE: [u8; NAL_LENGTH_SIZE] = [0, 0, 0, 1];
+
 #[cfg(test)]
 mod tests {
     use alloc::vec;
@@ -594,22 +613,3 @@ mod tests {
         }
     }
 }
-
-/// The Annex B byte stream for a video codec's parameter-set NAL units: a
-/// 4-byte start code (`00 00 00 01`) before each, in the order given
-/// (ITU-T H.264 Annex B / ISO/IEC 14496-15:2017 §5.3.3 `avcC`/`hvcC`, whose
-/// parameter-set arrays this is the wire form of).
-///
-/// Recorded exception to the no-raw-byte rule: a stream-format converter
-/// produces bytes.
-pub fn annexb_from_nals<'a>(nals: impl IntoIterator<Item = &'a [u8]>) -> Vec<u8> {
-    let mut out = Vec::new();
-    for nal in nals {
-        out.extend_from_slice(&ANNEXB_START_CODE);
-        out.extend_from_slice(nal);
-    }
-    out
-}
-
-/// The 4-byte start code [`annexb_from_nals`] emits: `00 00 00 01`.
-const ANNEXB_START_CODE: [u8; NAL_LENGTH_SIZE] = [0, 0, 0, 1];

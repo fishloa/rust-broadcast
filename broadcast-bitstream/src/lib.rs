@@ -35,6 +35,13 @@ pub mod dts_core;
 mod error;
 pub mod facts;
 pub mod findings;
+#[cfg(any(
+    feature = "aac",
+    feature = "ac3",
+    feature = "dts",
+    feature = "mpeg-audio"
+))]
+pub mod frame;
 #[cfg(feature = "mpeg2")]
 pub mod h262;
 #[cfg(all(feature = "hevc", feature = "isobmff"))]
@@ -66,6 +73,7 @@ pub use aac_asc::{
     HeAacSignaling, SamplingFrequencyIndex, aac_channel_count, adts_header_len, build_adts_header,
     parse_adts_header,
 };
+pub use ac3_syncframe::AC3_SYNCWORD_WIRE_BYTES;
 #[cfg(all(feature = "ac3", feature = "isobmff"))]
 pub use ac3_syncframe::ec3_specific_box_from_syncframes;
 #[cfg(feature = "ac3")]
@@ -89,6 +97,13 @@ pub use codec_config_ext::avc_config_from_sps_pps;
 pub use dts_core::{DTS_CORE_SYNC_WORD, DtsCoreFrame, DtsCoreFrameInfo, split_dts_core_frames};
 pub use error::{Error, Result};
 pub use findings::{Findings, ParseFinding};
+#[cfg(any(
+    feature = "aac",
+    feature = "ac3",
+    feature = "dts",
+    feature = "mpeg-audio"
+))]
+pub use frame::{FrameSplit, FrameSync, SyncParse, find_sync, split_frames_with_tail};
 #[cfg(feature = "mpeg2")]
 pub use h262::{SequenceDisplayExtension, SequenceHeaderGeometry};
 #[cfg(all(feature = "hevc", feature = "isobmff"))]

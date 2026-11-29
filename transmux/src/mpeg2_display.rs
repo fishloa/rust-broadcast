@@ -38,8 +38,7 @@ use broadcast_bitstream::h262::{
 
 use alloc::sync::Arc;
 use broadcast_bitstream::user_data::{
-    DTG1_USER_IDENTIFIER, GA94_USER_IDENTIFIER, USER_IDENTIFIER_LEN,
-    bar_data_from_picture_user_data,
+    DTG1_USER_IDENTIFIER, USER_IDENTIFIER_LEN, bar_data_from_picture_user_data,
 };
 
 /// The outcome of [`Mpeg2DisplayTracker::observe`] for one access unit.
@@ -181,17 +180,14 @@ impl Mpeg2DisplayTracker {
                 continue;
             }
             if afd_message.is_none()
-                && let Some(parsed) =
-                    mapped_user_data(payload, DTG1_USER_IDENTIFIER, afd_from_mpeg2_user_data)
+                && let Some((identifier, body)) = payload.split_at_checked(USER_IDENTIFIER_LEN)
+                && identifier == DTG1_USER_IDENTIFIER.to_be_bytes()
+                && let Some(parsed) = afd_from_mpeg2_user_data(body)
             {
                 afd_message = Some(parsed);
             }
             if bar.is_none()
-                && let Some(parsed) = mapped_user_data(
-                    payload,
-                    GA94_USER_IDENTIFIER,
-                    bar_data_from_picture_user_data,
-                )
+                && let Some(parsed) = bar_data_from_picture_user_data(payload)
             {
                 bar = Some(parsed);
             }
@@ -210,18 +206,6 @@ impl Mpeg2DisplayTracker {
             self.active_seen = true;
         }
     }
-}
-
-/// Decode the payload of a picture user-data message that starts at
-/// `user_identifier`: `decode` is the message body's parser when the
-/// identifier is `identifier`, and no other identifier yields a message.
-fn mapped_user_data<T>(
-    payload: &[u8],
-    identifier: u32,
-    decode: fn(&[u8]) -> Option<T>,
-) -> Option<T> {
-    let (found, body) = payload.split_at_checked(USER_IDENTIFIER_LEN)?;
-    (found == identifier.to_be_bytes()).then(|| decode(body))?
 }
 
 #[cfg(test)]

@@ -9,6 +9,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Added
 
+- `frame`, the one audio-frame sync walk, moved from `transmux`'s transport
+  demuxer: `split_frames_with_tail` / `split_frames_with_tail_scanning` (cut a
+  payload into whole frames by each framing's own header length, resyncing
+  past garbage, and report the unfinished tail a caller carries into the next
+  payload), `find_sync` (the first frame header in a buffer, for a config
+  probe), `adts_frame_payload` (a whole ADTS frame's `raw_data_block()` bytes,
+  the CRC and position table removed) and the `FrameSync` implementations
+  `MpegAudioSync`, `AdtsSync`, `Ac3Sync`, `Eac3Sync` and `DtsSync`
+  (`mpeg-audio` / `aac` / `ac3` / `dts`). `FrameScan` is the byte-probe
+  channel a walk reports through and a caller can stop; `SyncParse` and
+  `FrameSplit` are its vocabulary.
+- `ac3_syncframe::AC3_SYNCWORD_WIRE_BYTES` (re-exported at the crate root):
+  the `0x0B77` syncword in the byte form a buffer walk matches.
 - `annexb::annexb_from_nals`: the Annex B byte stream for a codec's parameter
   sets (a 4-byte start code before each NAL, in the order given), the wire form
   of an `avcC`/`hvcC` parameter-set array. `transmux`'s Smooth

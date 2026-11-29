@@ -96,7 +96,9 @@ use crate::ts_demux::{
     MPEG2_PICTURE_START_CODE, mpeg2_is_sync,
 };
 use broadcast_bitstream::Mpeg2SeqHeader;
-use broadcast_bitstream::ac3_syncframe::{AC3_SAMPLES_PER_SYNCFRAME, Ac3SyncframeInfo};
+use broadcast_bitstream::ac3_syncframe::{
+    AC3_SAMPLES_PER_SYNCFRAME, AC3_SYNCWORD_WIRE_BYTES, Ac3SyncframeInfo,
+};
 use broadcast_bitstream::annexb::iter_annexb_nals;
 use broadcast_bitstream::au::{AccessUnitSplitter, first_nal_start};
 use broadcast_bitstream::nal::{AVC_NAL_IDR, AVC_NAL_PPS, AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec};
@@ -139,9 +141,6 @@ const SUBSTREAM_ID_AUDIO_LO: u8 = 0x80;
 /// The `substream_id` value used for a `stream_id` that is not a substream
 /// container.
 const PRIVATE1_SUBSTREAM_ID_NONE: u8 = 0;
-
-/// The AC-3 syncword (`0x0B77`, ETSI TS 102 366 §4.4.1.1).
-const AC3_SYNCWORD: [u8; 2] = [0x0B, 0x77];
 
 /// The three-byte start-code prefix.
 const START_CODE_PREFIX: [u8; 3] = [0x00, 0x00, 0x01];
@@ -249,7 +248,9 @@ impl Codec {
         let pointer = usize::from(header.first_access_unit_pointer);
         let offset = pointer.saturating_sub(1);
         let probe = payload.get(offset..)?;
-        if probe.len() < AC3_SYNCWORD.len() || !probe.starts_with(&AC3_SYNCWORD) {
+        if probe.len() < AC3_SYNCWORD_WIRE_BYTES.len()
+            || !probe.starts_with(&AC3_SYNCWORD_WIRE_BYTES)
+        {
             return None;
         }
         Some(Codec::Ac3)
@@ -1619,10 +1620,10 @@ impl Ac3State {
 
     fn pop_frame(&mut self) -> Option<(u64, Vec<u8>)> {
         loop {
-            if self.buf.len() < AC3_SYNCWORD.len() {
+            if self.buf.len() < AC3_SYNCWORD_WIRE_BYTES.len() {
                 return None;
             }
-            if !self.buf.starts_with(&AC3_SYNCWORD) {
+            if !self.buf.starts_with(&AC3_SYNCWORD_WIRE_BYTES) {
                 self.drop_byte();
                 continue;
             }
@@ -1654,8 +1655,8 @@ impl Ac3State {
 }
 
 fn find_ac3_syncword(buf: &[u8]) -> Option<usize> {
-    buf.windows(AC3_SYNCWORD.len())
-        .position(|window| window == AC3_SYNCWORD)
+    buf.windows(AC3_SYNCWORD_WIRE_BYTES.len())
+        .position(|window| window == AC3_SYNCWORD_WIRE_BYTES)
 }
 
 /// Clamp an unwrapped 33-bit-derived timestamp into `Sample::timing`'s range.
@@ -2150,7 +2151,7 @@ mod private1_tests {
             None
         );
         assert_eq!(
-            Codec::classify_private1(0x80, &header(0x80, 1, 1), &AC3_SYNCWORD),
+            Codec::classify_private1(0x80, &header(0x80, 1, 1), &AC3_SYNCWORD_WIRE_BYTES),
             Some(Codec::Ac3)
         );
         assert_eq!(

@@ -234,24 +234,53 @@ pub fn mpeg2_cc_data(au: &[u8]) -> alloc::vec::Vec<u8> {
     let (_, payloads) = crate::h262::picture_user_data_payloads(au);
     let mut out = alloc::vec::Vec::new();
     for payload in payloads {
-        out.extend_from_slice(ga94_cc_data(payload).unwrap_or_default());
+        if let Some(cc) = ga94_cc_data(payload) {
+            out.extend_from_slice(cc);
+        }
     }
     out
 }
 
-/// The `MPEG_cc_data()` bytes of one picture user-data payload (the bytes
-/// starting at its `user_identifier`), or `None` when it is not a `'GA94'`
-/// caption message.
-#[cfg(feature = "mpeg2")]
-pub fn ga94_cc_data(payload: &[u8]) -> Option<&[u8]> {
-    let (identifier, body) = payload.split_at_checked(USER_IDENTIFIER_LEN)?;
-    let (&type_code, cc) = body.split_first()?;
-    (identifier == GA94_USER_IDENTIFIER.to_be_bytes()
-        && type_code == GA94_MPEG_CC_DATA_USER_DATA_TYPE_CODE)
-        .then_some(cc)
+/// Which `'GA94'` message a picture user-data payload carries, the payload
+/// starting at its `user_identifier` (TS 101 154 Table B.1/B.4, A/53 Part 4
+/// §6.2.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PictureMessage<'a> {
+    /// A `bar_data()` message, with the message body from its
+    /// `user_data_type_code` on.
+    BarData(&'a [u8]),
+    /// An `MPEG_cc_data()` message's `cc_data()` bytes.
+    CcData(&'a [u8]),
 }
 
-/// The bar data a `'GA94'` picture user-data payload codes, if any.
+/// The `'GA94'` message a picture user-data payload carries, or `None` for
+/// another `user_identifier`, another `user_data_type_code` or a truncated
+/// payload.
+#[cfg(feature = "mpeg2")]
+pub fn ga94_picture_message(payload: &[u8]) -> Option<PictureMessage<'_>> {
+    let (identifier, body) = payload.split_at_checked(USER_IDENTIFIER_LEN)?;
+    if identifier != GA94_USER_IDENTIFIER.to_be_bytes() {
+        return None;
+    }
+    let (&type_code, cc) = body.split_first()?;
+    match type_code {
+        BAR_DATA_USER_DATA_TYPE_CODE => Some(PictureMessage::BarData(body)),
+        GA94_MPEG_CC_DATA_USER_DATA_TYPE_CODE => Some(PictureMessage::CcData(cc)),
+        _ => None,
+    }
+}
+
+/// The `MPEG_cc_data()` bytes of one picture user-data payload, or `None` when
+/// it is not a `'GA94'` caption message (see [`ga94_picture_message`]).
+#[cfg(feature = "mpeg2")]
+pub fn ga94_cc_data(payload: &[u8]) -> Option<&[u8]> {
+    match ga94_picture_message(payload)? {
+        PictureMessage::CcData(cc) => Some(cc),
+        PictureMessage::BarData(_) => None,
+    }
+}
+
+/// The bar data a picture user-data payload codes, if any.
 ///
 /// `Some(Some(..))` for a `bar_data()` message carrying a signal, `Some(None)`
 /// for one with no bar flag set, `None` for a `'GA94'` caption message (see
@@ -259,11 +288,10 @@ pub fn ga94_cc_data(payload: &[u8]) -> Option<&[u8]> {
 /// `bar_data_from_ga94_payload` on the payload from its `user_identifier` on.
 #[cfg(feature = "mpeg2")]
 pub fn bar_data_from_picture_user_data(payload: &[u8]) -> Option<Option<BarData>> {
-    let (identifier, body) = payload.split_at_checked(USER_IDENTIFIER_LEN)?;
-    if identifier != GA94_USER_IDENTIFIER.to_be_bytes() {
-        return None;
+    match ga94_picture_message(payload)? {
+        PictureMessage::BarData(body) => Some(bar_data_from_ga94_payload(body)),
+        PictureMessage::CcData(_) => None,
     }
-    bar_data_from_ga94_payload(body).map(Some)
 }
 
 #[cfg(all(test, feature = "mpeg2"))]
