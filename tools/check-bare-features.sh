@@ -20,6 +20,9 @@ cd "$(dirname "$0")/.." || exit 1
 
 each_feature_alone=(broadcast-bitstream multimux transmux)
 
+# A binary-only member (dvb-tools, multimux-cli) has no library to check, and
+# its `default` features are the ones it ships with; it is skipped rather than
+# given a `--lib` invocation cargo rejects.
 members=$(cargo metadata --no-deps --format-version 1 --locked | python3 -c '
 import json, os, sys
 meta = json.load(sys.stdin)
@@ -27,6 +30,11 @@ ids = set(meta["workspace_members"])
 for p in sorted(meta["packages"], key=lambda p: p["name"]):
     if p["id"] in ids:
         lib = os.path.join(os.path.dirname(p["manifest_path"]), "src", "lib.rs")
+        has_lib = any(
+            set(t["kind"]) & {"lib", "rlib", "cdylib", "proc-macro"} for t in p["targets"]
+        )
+        if not has_lib:
+            continue
         try:
             nostd = "no_std" in open(lib).read()
         except OSError:
