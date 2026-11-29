@@ -10,6 +10,10 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
   box crate was absorbed into `isobmff`, and the crate now depends on
   `isobmff` instead of `mp4-emsg`.
 
+### Breaking
+
+- `timed_metadata::daterange` and its `DateRange`/`Scte35Cue`/`Scte35Attr` are deleted: the one `EXT-X-DATERANGE` model is `broadcast_hls::DateRange`, which this crate re-exports as `timed_metadata::DateRange` with the same `parse_tag_line`/`to_tag_line` pair. `scte35_to_daterange` and `Timeline::to_daterange` return it, and the rendered tag lines are byte-identical (the DATERANGE golden is unchanged). Code that read or built the old public fields (`id`, `start_date`, `class`, `duration`, `planned_duration`, `scte35`, `extra_attrs`, `Scte35Attr { cue, raw }`) moves to that type's accessors — `id()`, `start()`, `scte35() -> Option<(Scte35Kind, Vec<u8>)>` and so on — and `Scte35Cue` becomes `broadcast_hls::Scte35Kind`. `Error::AttrParse`/`Error::InvalidDuration`/`Error::HlsAttrValue` are no longer produced by DATERANGE parsing or rendering, which report the tag model's own `broadcast_hls::Error` through `Error::HlsAttrValue` (issue #4227).
+
 ### Added
 - `webvtt::teletext::TXT_DATA_BLOCK_LEN`, the length of the `txt_data_block` that `PageHeader::parse` takes, so a caller can declare its own buffer from it.
 

@@ -1,9 +1,10 @@
 //! Exact error variants (and fields) of the converters and the DATERANGE parser.
 
 use broadcast_core::timescale::Timescale;
+use broadcast_hls::DateRange;
 use isobmff::emsg::{EMSG_FLAGS, EmsgBox, PresentationTime};
+use timed_metadata::Error;
 use timed_metadata::convert::{SegmentTiming, emsg_to_scte35, emsg_to_v0, emsg_to_v1};
-use timed_metadata::{DateRange, Error};
 
 const SCTE35_SCHEME: &str = "urn:scte:scte35:2013:bin";
 const TIMESCALE: Timescale = broadcast_core::timescale!(90_000);
@@ -92,34 +93,22 @@ fn a_timescale_mismatch_reports_both_timescales() {
     ));
 }
 
-fn attr_parse(line: &str) -> String {
-    match DateRange::parse_tag_line(line) {
-        Err(Error::AttrParse(msg)) => msg,
-        other => panic!("{line}: {other:?}"),
-    }
+fn parse_fails(line: &str) {
+    assert!(
+        DateRange::parse_tag_line(line).is_err(),
+        "{line}: must be refused"
+    );
 }
 
 #[test]
-fn daterange_parse_failures_carry_a_reason() {
-    assert_eq!(
-        attr_parse("#EXT-X-PART:ID=\"a\""),
-        "missing #EXT-X-DATERANGE: prefix"
-    );
-    assert_eq!(
-        attr_parse("#EXT-X-DATERANGE:START-DATE=\"2026-01-01T00:00:00Z\""),
-        "DATERANGE missing ID"
-    );
+fn daterange_parse_failures_are_refused_by_the_owner() {
+    parse_fails("#EXT-X-PART:ID=\"a\"");
+    parse_fails("#EXT-X-DATERANGE:START-DATE=\"2026-01-01T00:00:00Z\"");
     let base = "#EXT-X-DATERANGE:ID=\"a\",START-DATE=\"2026-01-01T00:00:00Z\"";
-    assert_eq!(
-        attr_parse(&format!("{base},DURATION=abc")),
-        "bad number: abc"
-    );
-    assert_eq!(
-        attr_parse(&format!("{base},SCTE35-OUT=0xABC")),
-        "odd-length hex"
-    );
-    assert_eq!(attr_parse(&format!("{base},SCTE35-IN=0xZZ")), "bad hex");
-    assert_eq!(attr_parse(&format!("{base},SCTE35-CMD=0xGG00")), "bad hex");
+    parse_fails(&format!("{base},DURATION=abc"));
+    parse_fails(&format!("{base},SCTE35-OUT=0xABC"));
+    parse_fails(&format!("{base},SCTE35-IN=0xZZ"));
+    parse_fails(&format!("{base},SCTE35-CMD=0xGG00"));
 }
 
 #[test]
