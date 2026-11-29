@@ -7,6 +7,7 @@
 //!   statement configuration with the overall statement (2010 Annex D.3.2).
 //! - `hvtC`: an HEVC tile track's tier and level (2017 10.5.2.2).
 //! - `lhvC`: the layered-HEVC decoder configuration record (2017 9.4.3).
+//! - `trif`: the tile region sample group entry (2017 10.3.2).
 //! - `vvnC`: the NAL length size of a VVC subpicture or non-VCL track
 //!   (14496-15:2022).
 //!
@@ -25,7 +26,7 @@
 use alloc::vec::Vec;
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::len::need_out;
-use broadcast_core::wire::{read_u8, read_u32};
+use broadcast_core::wire::{read_u8, read_u16, read_u32};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
@@ -1072,6 +1073,263 @@ impl VvcNaluConfigBox {
 box_impls!(VvcNaluConfigBox);
 
 // ---------------------------------------------------------------------------
+// trif sample group entry
+// ---------------------------------------------------------------------------
+
+/// `trif` field widths after `groupID` (2017 10.3.2).
+const TRIF_NO_REGION_RESERVED_BITS: u32 = 7;
+const TRIF_INDEPENDENT_BITS: u32 = 2;
+const TRIF_REGION_RESERVED_BITS: u32 = 2;
+
+/// The tile-region fields of a [`TileRegionGroupEntry`] whose
+/// `tile_region_flag` is 1.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct TileRegion {
+    independent_idc: u8,
+    filtering_disabled: bool,
+    offset: Option<(u16, u16)>,
+    dependency_group_ids: Option<Vec<u16>>,
+}
+
+impl TileRegion {
+    /// Build a region; `offset` is `None` for a full-picture region
+    /// (`full_picture` 1), and `dependency_group_ids` `None` when the entry
+    /// carries no dependency list.
+    ///
+    /// # Errors
+    /// `independent_idc` is wider than 2 bits.
+    pub fn new(
+        independent_idc: u8,
+        filtering_disabled: bool,
+        offset: Option<(u16, u16)>,
+        dependency_group_ids: Option<Vec<u16>>,
+    ) -> Result<Self> {
+        broadcast_core::len::fit_bits(
+            u64::from(independent_idc),
+            TRIF_INDEPENDENT_BITS,
+            "trif independent_idc",
+        )?;
+        Ok(Self {
+            independent_idc,
+            filtering_disabled,
+            offset,
+            dependency_group_ids,
+        })
+    }
+
+    /// `independent_idc` (2 bits).
+    #[must_use]
+    pub const fn independent_idc(&self) -> u8 {
+        self.independent_idc
+    }
+
+    /// `full_picture`: the region covers the whole picture.
+    #[must_use]
+    pub const fn full_picture(&self) -> bool {
+        self.offset.is_none()
+    }
+
+    /// `filtering_disabled`.
+    #[must_use]
+    pub const fn filtering_disabled(&self) -> bool {
+        self.filtering_disabled
+    }
+
+    /// `horizontal_offset` and `vertical_offset`, present unless the region
+    /// is the full picture.
+    #[must_use]
+    pub const fn offset(&self) -> Option<(u16, u16)> {
+        self.offset
+    }
+
+    /// `dependencyTileGroupID`s, present when `has_dependency_list` is 1.
+    #[must_use]
+    pub fn dependency_group_ids(&self) -> Option<&[u16]> {
+        self.dependency_group_ids.as_deref()
+    }
+}
+
+/// `TileRegionGroupEntry` (`trif` sample group, 2017 10.3.2): one tile region
+/// of an HEVC tile track.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct TileRegionGroupEntry {
+    group_id: u16,
+    region: Option<TileRegion>,
+    reserved: u8,
+    region_width: u16,
+    region_height: u16,
+}
+
+impl TileRegionGroupEntry {
+    /// Build an entry with zero reserved bits; `region` is `None` when
+    /// `tile_region_flag` is 0.
+    #[must_use]
+    pub fn new(
+        group_id: u16,
+        region: Option<TileRegion>,
+        region_width: u16,
+        region_height: u16,
+    ) -> Self {
+        Self {
+            group_id,
+            region,
+            reserved: 0,
+            region_width,
+            region_height,
+        }
+    }
+
+    /// `groupID`.
+    #[must_use]
+    pub const fn group_id(&self) -> u16 {
+        self.group_id
+    }
+
+    /// The tile-region fields, when `tile_region_flag` is 1.
+    #[must_use]
+    pub const fn region(&self) -> Option<&TileRegion> {
+        self.region.as_ref()
+    }
+
+    /// The reserved bits after the flags (7 without a region, 2 with one),
+    /// as read.
+    #[must_use]
+    pub const fn reserved(&self) -> u8 {
+        self.reserved
+    }
+
+    /// `region_width`.
+    #[must_use]
+    pub const fn region_width(&self) -> u16 {
+        self.region_width
+    }
+
+    /// `region_height`.
+    #[must_use]
+    pub const fn region_height(&self) -> u16 {
+        self.region_height
+    }
+
+    /// Encoded size of the entry body.
+    #[must_use]
+    pub fn body_len(&self) -> usize {
+        let region = self.region.as_ref().map_or(0, |r| {
+            r.offset.map_or(0, |_| U16_LEN + U16_LEN)
+                + r.dependency_group_ids
+                    .as_ref()
+                    .map_or(0, |ids| U16_LEN + ids.len() * U16_LEN)
+        });
+        U16_LEN + U8_LEN + region + U16_LEN + U16_LEN
+    }
+
+    /// Parse an entry body that the syntax consumes exactly.
+    ///
+    /// # Errors
+    /// The body is short, or bytes follow the syntax.
+    pub fn parse(body: &[u8]) -> Result<Self> {
+        let mut at = 0;
+        let group_id = read_u16(body, &mut at, "trif groupID")?;
+        let flags = read_u8(body, &mut at, "trif flags")?;
+        let mut bits = BitReader::new(core::slice::from_ref(&flags));
+        let mut read = |n: u32| bits.read_bits(n).map(narrow8).map_err(bit_err("trif"));
+        let (region, reserved, has_list) = if read(1)? == 0 {
+            (None, read(TRIF_NO_REGION_RESERVED_BITS)?, false)
+        } else {
+            let independent_idc = read(TRIF_INDEPENDENT_BITS)?;
+            let full_picture = read(1)? != 0;
+            let filtering_disabled = read(1)? != 0;
+            let has_list = read(1)? != 0;
+            let reserved = read(TRIF_REGION_RESERVED_BITS)?;
+            let offset = if full_picture {
+                None
+            } else {
+                Some((
+                    read_u16(body, &mut at, "trif horizontal_offset")?,
+                    read_u16(body, &mut at, "trif vertical_offset")?,
+                ))
+            };
+            let region = TileRegion {
+                independent_idc,
+                filtering_disabled,
+                offset,
+                dependency_group_ids: None,
+            };
+            (Some(region), reserved, has_list)
+        };
+        let region_width = read_u16(body, &mut at, "trif region_width")?;
+        let region_height = read_u16(body, &mut at, "trif region_height")?;
+        let mut region = region;
+        if has_list && let Some(r) = region.as_mut() {
+            let count = usize::from(read_u16(body, &mut at, "trif dependency_tile_count")?);
+            let mut ids = Vec::with_capacity(crate::box_support::bounded_entry_count(
+                body.len().saturating_sub(at),
+                U16_LEN,
+                count,
+            ));
+            for _ in 0..count {
+                ids.push(read_u16(body, &mut at, "trif dependencyTileGroupID")?);
+            }
+            r.dependency_group_ids = Some(ids);
+        }
+        if at != body.len() {
+            return Err(Error::InvalidInput("trif entry has bytes after its syntax"));
+        }
+        Ok(Self {
+            group_id,
+            region,
+            reserved,
+            region_width,
+            region_height,
+        })
+    }
+
+    /// Write the entry body.
+    ///
+    /// # Errors
+    /// The buffer is short, or a field or count is wider than its syntax.
+    pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
+        need_out(out, self.body_len())?;
+        let mut at = put(out, 0, &self.group_id.to_be_bytes())?;
+        let mut flags = [0u8; U8_LEN];
+        let mut bits = BitWriter::new(&mut flags);
+        let fields: Vec<(u8, u32)> = match &self.region {
+            None => alloc::vec![(0, 1), (self.reserved, TRIF_NO_REGION_RESERVED_BITS)],
+            Some(r) => alloc::vec![
+                (1, 1),
+                (r.independent_idc, TRIF_INDEPENDENT_BITS),
+                (u8::from(r.offset.is_none()), 1),
+                (u8::from(r.filtering_disabled), 1),
+                (u8::from(r.dependency_group_ids.is_some()), 1),
+                (self.reserved, TRIF_REGION_RESERVED_BITS),
+            ],
+        };
+        for (value, n) in fields {
+            bits.write_bits(u64::from(value), n)
+                .map_err(bit_err("trif field wider than its syntax"))?;
+        }
+        at = put(out, at, &flags)?;
+        if let Some((h, v)) = self.region.as_ref().and_then(|r| r.offset) {
+            at = put(out, at, &h.to_be_bytes())?;
+            at = put(out, at, &v.to_be_bytes())?;
+        }
+        at = put(out, at, &self.region_width.to_be_bytes())?;
+        at = put(out, at, &self.region_height.to_be_bytes())?;
+        if let Some(ids) = self.region.as_ref().and_then(|r| r.dependency_group_ids.as_ref()) {
+            let count = broadcast_core::len::fit_u16(ids.len(), "trif dependency_tile_count")?;
+            at = put(out, at, &count.to_be_bytes())?;
+            for id in ids {
+                at = put(out, at, &id.to_be_bytes())?;
+            }
+        }
+        Ok(at)
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Dispatch
 // ---------------------------------------------------------------------------
 
@@ -1282,6 +1540,32 @@ mod tests {
         assert_eq!(v.length_size_minus_one(), 3);
         assert_eq!(v.reserved(), 0x3F);
         assert!(VvcNaluConfigBox::new(0, 4).is_err());
+    }
+
+    #[test]
+    fn trif_gpac_tile_and_full_picture_entries() {
+        let tile = [0, 2, 0xA8, 0, 0, 0, 0, 0, 0x80, 0, 0x80];
+        let e = TileRegionGroupEntry::parse(&tile).unwrap();
+        let r = e.region().unwrap();
+        assert_eq!((e.group_id(), r.independent_idc(), r.full_picture()), (2, 1, false));
+        assert!(r.filtering_disabled());
+        assert_eq!(r.offset(), Some((0, 0)));
+        assert_eq!((e.region_width(), e.region_height()), (128, 128));
+        let mut out = vec![0u8; e.body_len()];
+        assert_eq!(e.serialize_into(&mut out).unwrap(), tile.len());
+        assert_eq!(out, tile);
+        let deps = [0, 3, 0xF7, 0, 8, 0, 4, 0, 2, 0, 5, 0, 6];
+        let e = TileRegionGroupEntry::parse(&deps).unwrap();
+        assert_eq!(e.region().unwrap().dependency_group_ids(), Some(&[5u16, 6][..]));
+        assert_eq!(e.reserved(), 3);
+        let mut out = vec![0u8; e.body_len()];
+        e.serialize_into(&mut out).unwrap();
+        assert_eq!(out, deps);
+        let none = [0, 9, 0x7F, 0, 1, 0, 2];
+        let e = TileRegionGroupEntry::parse(&none).unwrap();
+        assert!(e.region().is_none());
+        assert_eq!(e.reserved(), 0x7F);
+        assert!(TileRegionGroupEntry::parse(&[0, 9, 0x7F, 0, 1, 0, 2, 0]).is_err());
     }
 
     #[test]
