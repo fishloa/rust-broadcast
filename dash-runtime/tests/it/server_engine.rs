@@ -8,10 +8,10 @@
 //! generation change and a discontinuous segment are the real values, not a
 //! re-implementation of them.
 use dash_runtime::server::{
-    DashFlavour, DashServing, DashState, DashWindowSegment, MpdStamp, PeriodAnchor, PeriodDocument,
-    PresentationEpoch, assemble_mpd, first_period, format_iso8601, period_plans, period_runs,
-    publish_time, render_mpd_at, render_period_document, select_representable_track,
-    xs_duration_secs, xs_duration_secs_checked,
+    DashFlavour, DashServing, DashState, DashWindowSegment, FIRST_SEGMENT_NUMBER, MpdStamp,
+    PeriodAnchor, PeriodDocument, PresentationEpoch, assemble_mpd, first_period, format_iso8601,
+    period_plans, period_runs, publish_time, render_mpd_at, render_period_document,
+    select_representable_track, start_number, xs_duration_secs, xs_duration_secs_checked,
 };
 use jiff::Timestamp;
 use media_plane::ids::{Generation, SegmentSeq};
@@ -29,7 +29,7 @@ const TIMESCALE: u32 = 90_000;
 fn state(window_segments: usize) -> DashState {
     DashState::new(
         NonZeroUsize::new(window_segments).expect("non-zero"),
-        PresentationEpoch::first(origin()),
+        PresentationEpoch::of(0, 0, FIRST_SEGMENT_NUMBER, origin()),
         dash_runtime::server::PeriodCursor::default(),
         1,
         &[],
@@ -261,6 +261,41 @@ fn xs_duration_secs_checked_renders_pt0s_in_a_release_build() {
 }
 
 #[test]
+fn start_number_is_the_programs_own_first_number() {
+    // `startNumber` advertises the program's epoch value, never a reset: a
+    // program whose numbering begins above `FIRST_SEGMENT_NUMBER` (a DVR
+    // archive floor) keeps it, and a program that recorded none falls back to
+    // the first number a presentation serves.
+    assert_eq!(start_number(Some(6)), 6);
+    assert_eq!(start_number(None), FIRST_SEGMENT_NUMBER);
+    let state = state(4);
+    state.set_track_specs(vec![video_spec(1)]);
+    drain(&state, vec![media(1)]);
+    let mpd = render(&state, DashFlavour::Standard).expect("renders");
+    assert!(mpd.contains("startNumber=\"1\""), "{mpd}");
+}
+
+/// A program published under an archive floor renders that floor's first
+/// number as `SegmentTemplate@startNumber`, from before its first segment and
+/// after one closes.
+#[test]
+fn a_program_published_under_a_floor_advertises_its_first_number() {
+    let state = DashState::new(
+        NonZeroUsize::new(4).expect("non-zero"),
+        PresentationEpoch::of(5, 0, 6, origin()),
+        dash_runtime::server::PeriodCursor::default(),
+        1,
+        &[],
+    );
+    state.set_track_specs(vec![video_spec(1)]);
+    let before = render(&state, DashFlavour::Standard).expect("renders");
+    assert!(before.contains("startNumber=\"6\""), "{before}");
+    drain(&state, vec![media(1)]);
+    let after = render(&state, DashFlavour::Standard).expect("renders");
+    assert!(after.contains("startNumber=\"6\""), "{after}");
+}
+
+#[test]
 fn an_opaque_track_is_not_representable() {
     assert!(select_representable_track(&[teletext_spec(1)]).is_none());
     assert!(select_representable_track(&[video_spec(1)]).is_some());
@@ -369,7 +404,7 @@ fn a_retained_program_keeps_its_period_listed() {
         .of_instance(9);
     let state = DashState::new(
         NonZeroUsize::new(8).expect("non-zero"),
-        PresentationEpoch::first(origin()).continued(1, 4_000_000_000),
+        PresentationEpoch::of(0, 0, FIRST_SEGMENT_NUMBER, origin()).continued(1, 4_000_000_000),
         dash_runtime::server::PeriodCursor::default(),
         2,
         std::slice::from_ref(&inherited),
@@ -626,6 +661,18 @@ fn no_clock_is_read_and_every_instant_is_a_parameter() {
     let first = render(&state, DashFlavour::Standard).expect("renders");
     let second = render(&state, DashFlavour::Standard).expect("renders");
     assert_eq!(first, second);
+}
+
+#[test]
+fn the_fractional_origin_truncates_to_whole_seconds() {
+    // `availabilityStartTime` keeps the spelling every frozen golden pins:
+    // the origin truncated to whole seconds, then the one `xs:dateTime`
+    // writer (a fractional stamp would otherwise spell `.123456Z`).
+    let fractional = Timestamp::new(1_700_000_000, 123_456_789).expect("in range");
+    assert_eq!(
+        format_iso8601(fractional).expect("renders"),
+        "2023-11-14T22:13:20Z"
+    );
 }
 
 #[test]

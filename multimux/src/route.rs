@@ -753,13 +753,15 @@ impl ProgramServing {
             p.period.continued(epoch.seq_offset.saturating_add(1))
         });
         let dash_cursor = trunk.subscribe_segments();
+        let dash_epoch = dash_runtime::server::PresentationEpoch::of(
+            epoch.seq_offset,
+            epoch.media_start_ns,
+            epoch.first_number,
+            epoch.presentation_origin,
+        );
         let dash = dash_runtime::server::DashState::new(
             window_segments,
-            {
-                let origin = epoch.presentation_origin;
-                dash_runtime::server::PresentationEpoch::first(origin)
-                    .continued(epoch.seq_offset, epoch.media_start_ns)
-            },
+            dash_epoch,
             period,
             ll_hls.instance(),
             previous.map_or(&[][..], |p| p.window.as_slice()),

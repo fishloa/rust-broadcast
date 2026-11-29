@@ -243,6 +243,29 @@ impl PresentationEpoch {
         epoch
     }
 
+    /// The epoch a program publishes under: its own public numbers before its
+    /// first segment, its media timeline start, the presentation's first
+    /// public number (`startNumber`) and the presentation's start, all taken
+    /// from the program the caller published.
+    ///
+    /// `startNumber` comes from the caller's epoch, never from
+    /// [`Self::first`]: a program whose numbering begins above
+    /// [`FIRST_SEGMENT_NUMBER`] (a DVR archive floor, a replacement's
+    /// carried-over numbering) advertises that number.
+    pub const fn of(
+        seq_offset: u64,
+        media_start_ns: u64,
+        first_number: u64,
+        presentation_origin: Timestamp,
+    ) -> Self {
+        PresentationEpoch {
+            seq_offset,
+            media_start_ns,
+            first_number,
+            presentation_origin,
+        }
+    }
+
     /// The first program of a presentation: segment numbering starts at
     /// [`FIRST_SEGMENT_NUMBER`], the media timeline at zero.
     pub const fn first(presentation_origin: Timestamp) -> Self {
@@ -264,7 +287,8 @@ impl PresentationEpoch {
         PresentationEpoch {
             seq_offset,
             media_start_ns,
-            ..self
+            first_number: self.first_number,
+            presentation_origin: self.presentation_origin,
         }
     }
 }
@@ -381,6 +405,19 @@ impl PeriodCursor {
     pub fn anchor(&self) -> Option<PeriodAnchor> {
         self.anchor
     }
+}
+
+/// `SegmentTemplate@startNumber`: the public number of the first segment a
+/// presentation ever served, unchanged by a source reconnect. The numbers keep
+/// counting through the reconnect (a resource route, an HLS playlist and a DVR
+/// archive share them), `availabilityStartTime` and the Period are unchanged,
+/// and only the segments still in the window are advertised.
+///
+/// `first_number` is the program's own epoch value ([`PresentationEpoch`]);
+/// `None` (a program that never recorded one) falls back to
+/// [`FIRST_SEGMENT_NUMBER`].
+pub fn start_number(first_number: Option<u64>) -> u64 {
+    first_number.unwrap_or(FIRST_SEGMENT_NUMBER)
 }
 
 /// One `Period` element's plan: the Period's identity and the track specs its
@@ -1041,10 +1078,11 @@ fn period_start(public_seq: u64, first_number: u64, nominal_secs: f64) -> Option
 /// DASH writer uses for the same attributes; an instant before the epoch (or
 /// one `format_xs_datetime` cannot render) falls back to the epoch.
 pub fn format_iso8601(t: Timestamp) -> Result<String, DateTimeError> {
-    format_xs_datetime(
-        Timestamp::from_second(t.as_second().max(0))
-            .map_err(|_| DateTimeError::Field("availabilityStartTime"))?,
-    )
+    match format_xs_datetime(t) {
+        Ok(iso) => Ok(iso),
+        Err(_) => format_xs_datetime(Timestamp::UNIX_EPOCH)
+            .map_err(|_| DateTimeError::Field("availabilityStartTime")),
+    }
 }
 
 /// `MPD@publishTime` (ISO/IEC 23009-1 §5.3.1.2 Table 3: shall be present for
@@ -1237,7 +1275,7 @@ pub fn render_period_document(
         start_number,
         init_template,
         media_template: "seg-$RepresentationID$-$Number$.m4s".to_string(),
-        availability_start_time: Some(format_xs_datetime(origin).ok()?),
+        availability_start_time: Some(format_iso8601(origin).ok()?),
         publish_time: Some(publish_time(origin, window).ok()?),
         minimum_update_period: Some(xs_duration_secs_checked(
             "minimum_update_period",

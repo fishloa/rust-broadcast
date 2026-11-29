@@ -717,6 +717,54 @@ mod tests {
         );
     }
 
+    /// `render_mpd_at` takes the presentation `origin` it is handed as
+    /// `availabilityStartTime`, so a golden can freeze it; the program's own
+    /// origin is the route's `presentation_origin` (see
+    /// `render_mpd_carries_live_attributes`).
+    #[test]
+    fn availability_start_time_is_the_renderers_origin_argument() {
+        let route = RouteHandle::new(
+            RouteConfig::default()
+                .with_target_duration(std::time::Duration::from_secs(2))
+                .with_part_target(std::time::Duration::from_millis(500))
+                .with_window_segments(4),
+        );
+        let created = route.created_at();
+        route.publish_new_program(crate::route::SPTS_PROGRAM_ID);
+        route.set_track_specs(
+            crate::route::SPTS_PROGRAM_ID,
+            vec![video_spec(TrackId::new(1))],
+        );
+        route
+            .add_segment(
+                crate::route::SPTS_PROGRAM_ID,
+                seg(1, Duration::from_secs(2)),
+            )
+            .expect("add_segment");
+        let origin = route
+            .presentation_origin(crate::route::SPTS_PROGRAM_ID)
+            .expect("program registered");
+        assert!(origin >= created, "the origin starts with ingest");
+        let mpd = render_mpd_at(&route, origin).unwrap();
+        let want = format!(
+            "availabilityStartTime=\"{}\"",
+            dash_runtime::server::format_iso8601(origin).expect("renders")
+        );
+        let stale = format!(
+            "availabilityStartTime=\"{}\"",
+            dash_runtime::server::format_iso8601(created).expect("renders")
+        );
+        assert!(mpd.contains(&want), "want {want}: {mpd}");
+        assert_ne!(want, stale, "origin must differ from creation time");
+        assert!(!mpd.contains(&stale), "route creation time leaked: {mpd}");
+        // No program, no origin, no MPD (rather than a made-up AST).
+        assert!(
+            route
+                .presentation_origin(media_plane::ingress::ProgramId(99))
+                .is_none()
+        );
+    }
+
     #[test]
     fn render_mpd_carries_live_attributes() {
         let route = RouteHandle::new(
@@ -861,6 +909,37 @@ mod tests {
         assert!(
             dash_runtime::server::select_representable_track(&[video_spec(TrackId::new(2))])
                 .is_some()
+        );
+    }
+
+    /// `startNumber` is the epoch's first number, not a constant: a route
+    /// whose numbering begins above 1 (an archive floor, a replacement)
+    /// advertises its own first number.
+    #[test]
+    fn start_number_is_the_epoch_first_number() {
+        let route = RouteHandle::new(
+            RouteConfig::default()
+                .with_target_duration(Duration::from_secs(4))
+                .with_window_segments(4),
+        )
+        .with_archive_floor(broadcast_hls::MediaSequence::new(5));
+        route.publish_program(
+            crate::route::SPTS_PROGRAM_ID,
+            media_plane::trunk::Trunk::new(media_plane::trunk::TrunkConfig::default()),
+        );
+        assert_eq!(
+            dash_runtime::server::start_number(
+                route
+                    .epoch(crate::route::SPTS_PROGRAM_ID)
+                    .map(|epoch| epoch.first_number)
+            ),
+            6
+        );
+        assert_eq!(
+            route
+                .epoch(crate::route::SPTS_PROGRAM_ID)
+                .map(|e| e.first_number),
+            Some(6)
         );
     }
 

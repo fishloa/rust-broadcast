@@ -8,16 +8,13 @@
   window/track-spec state and the rendered-MPD cache) moved to
   `dash_runtime::server` (issue #4229); `output::dash`/`output::ll_dash` keep
   only the axum route glue. `output::dash::format_iso8601_for_test` is
-  deleted (`dash_runtime::server::format_iso8601` replaces it).
-
-### Fixed
-
-- A `manifest.mpd` whose `availabilityStartTime` carries a fraction now spells
-  `publishTime` in full (`...T22:13:20.123456Z`) instead of truncating it to
-  whole seconds: both attributes render through `broadcast-dash`'s single
-  `xs:dateTime` writer. The live origin's own stamp is whole milliseconds, so
-  the served MPD bytes are unchanged; only a fixture whose origin carries a
-  fraction sees the longer spelling.
+  deleted (`dash_runtime::server::format_iso8601` replaces it, which renders
+  through `broadcast-dash`'s `xs:dateTime` writer), and the program's DASH
+  epoch is handed to `dash_runtime::server::PresentationEpoch::of` from the
+  epoch `publish_program` computed (archive floor and carried-over numbering
+  included) instead of being re-derived from a fresh presentation.
+  `start_number` (the `SegmentTemplate@startNumber` the MPD advertises) is
+  `dash_runtime::server::start_number` and reports the same number.
 
 ### Added
 

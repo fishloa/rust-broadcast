@@ -23,9 +23,15 @@ All notable changes to dash-runtime will be documented in this file.
   `publish_time`/`publish_timestamp` (rendered through
   `broadcast_dash::xs_datetime::format_xs_datetime`), `xs_duration_secs`/
   `xs_duration_secs_checked` (`DurationError`), `ASSET_ID_SCHEME`,
-  `FIRST_SEGMENT_NUMBER` and `DEFAULT_REPRESENTATION_TRACK`. The MPD output is
-  byte-identical to the multimux renderer it replaces (every multimux DASH
-  golden and end-to-end test passes unchanged).
+  `FIRST_SEGMENT_NUMBER` and `DEFAULT_REPRESENTATION_TRACK`. `start_number`
+  spells the `SegmentTemplate@startNumber` a program advertises from its
+  epoch, and `PresentationEpoch::of` builds the epoch state from the
+  numbers the caller's program already has (never from `first`), so a program
+  published under a DVR archive floor or a carried-over numbering keeps its
+  own first number. The MPD output is byte-identical to the multimux renderer
+  it replaces: `format_iso8601` renders `availabilityStartTime` through
+  `broadcast_dash::xs_datetime::format_xs_datetime` unchanged, and every
+  multimux DASH golden and end-to-end test passes unchanged.
 
 - `ingest::DashifIngestSession::with_damage_policy` (`DamagePolicy`, default
   reports everything): the ingest session publishes a `Damage` for each skip it
