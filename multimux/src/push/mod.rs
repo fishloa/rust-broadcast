@@ -341,8 +341,10 @@ pub trait PushTransport: Send + 'static {
     fn close(&mut self);
 }
 
-/// The exponential-backoff reconnect state machine shared by every push
-/// transport.
+/// The reconnect state machine shared by every push transport, over
+/// `broadcast_common`'s one [`ConnectionState`] (issue #4243): the attempt
+/// budget and the caller's healthy span are this engine's, the counting and
+/// the healthy-reset rule are the shared type's.
 ///
 /// - [`Ready`](Self::Ready) — connected (or never connected), push normally.
 /// - [`Backoff`](Self::Backoff) — disconnected; waiting until `resume_at`
@@ -360,38 +362,28 @@ pub enum ReconnectState {
     Failed,
 }
 
-/// How long a push connection must stay up before its end counts as a
-/// healthy session: the workspace's one value, shared with every other
-/// reconnect (issue #2471).
-pub const HEALTHY_CONNECTION: Duration = Duration::from_secs(30);
-
-/// A zero schedule (empty steps, zero cap) an impossible schedule falls back
-/// to: the one `RetrySchedule::from_steps` never rejects (a zero cap is
-/// always under the schedule's ceiling).
-fn zero_schedule(seed: u64) -> broadcast_common::backoff::RetrySchedule {
-    broadcast_common::backoff::RetrySchedule::from_steps(&[], Duration::ZERO, seed)
-        .expect("an empty zero-cap schedule is always accepted")
-}
-
 /// The reconnect engine: [`ReconnectState`] + the attempt budget + the
-/// workspace's one reconnect schedule (`broadcast_common::backoff::RetrySchedule`,
-/// issue #2471 — the same rule the origin supervisor uses).
+/// workspace's one reconnect state
+/// ([`ConnectionState`](broadcast_common::backoff::ConnectionState)) on the
+/// policy's own step table (`broadcast_common::backoff::RetrySchedule`,
+/// issue #2471 — the same state the origin supervisor and the client adapters
+/// use).
 #[derive(Debug, Clone)]
 pub struct ReconnectEngine {
     state: ReconnectState,
-    attempt: u32,
-    schedule: broadcast_common::backoff::RetrySchedule,
+    connection: broadcast_common::backoff::ConnectionState,
+    /// The [`Instant`] the connection state's clock is measured from.
+    epoch: Instant,
     policy: crate::config::ReconnectPolicy,
-    /// The instant the current connection came up, for the healthy-connection
-    /// rule (a connection that dropped a moment later keeps counting up).
-    connected_at: Option<Instant>,
     /// A zero policy waits nothing at all, not one millisecond: a push that
     /// has asked for no backoff should not pay a timer wait on every retry.
     backoff_disabled: bool,
 }
 
 impl ReconnectEngine {
-    /// Start in [`ReconnectState::Ready`] (nothing to reconnect to yet).
+    /// Start in [`ReconnectState::Ready`] (nothing to reconnect to yet) and
+    /// restart the series after a connection that stayed up for
+    /// [`crate::config::DEFAULT_HEALTHY_CONNECTION`].
     ///
     /// A policy whose schedule the shared
     /// [`RetrySchedule`](broadcast_common::backoff::RetrySchedule) rejects (a cap
@@ -402,15 +394,19 @@ impl ReconnectEngine {
         let schedule = policy
             .backoff
             .schedule(crate::source::seed_entropy())
-            .unwrap_or_else(|_| zero_schedule(crate::source::seed_entropy()));
+            .unwrap_or_else(|_| {
+                broadcast_common::backoff::RetrySchedule::no_delay(crate::source::seed_entropy())
+            });
         let backoff_disabled =
             policy.backoff.steps.iter().all(|d| d.is_zero()) && policy.backoff.cap.is_zero();
         Self {
             state: ReconnectState::Ready,
-            attempt: 0,
-            schedule,
+            connection: broadcast_common::backoff::ConnectionState::new(
+                schedule,
+                crate::config::DEFAULT_HEALTHY_CONNECTION,
+            ),
+            epoch: Instant::now(),
             policy,
-            connected_at: None,
             backoff_disabled,
         }
     }
@@ -425,14 +421,17 @@ impl ReconnectEngine {
     }
 
     /// A connection was established. The attempt counter is not reset here:
-    /// it restarts only once the connection has stayed up for
-    /// [`HEALTHY_CONNECTION`] (see [`Self::on_disconnect`]).
+    /// it restarts only once the connection has stayed up for the engine's
+    /// healthy span (see [`Self::on_disconnect`]).
     pub fn on_connect(&mut self) {
         self.on_connect_at(Instant::now());
     }
 
     fn on_connect_at(&mut self, now: Instant) {
-        self.connected_at = Some(now);
+        let since = now.saturating_duration_since(self.epoch);
+        self.connection.connected(Timestamp::from_micros(
+            u64::try_from(since.as_micros()).unwrap_or(u64::MAX),
+        ));
         self.state = ReconnectState::Ready;
     }
 
@@ -443,28 +442,23 @@ impl ReconnectEngine {
     /// Backoff follows the policy's schedule (its step table, then the cap)
     /// and jittered.
     ///
-    /// A connection that had stayed up for [`HEALTHY_CONNECTION`] first
+    /// A connection that had stayed up for the engine's healthy span first
     /// restarts the series from its floor.
     pub fn on_disconnect(&mut self) {
         self.on_disconnect_at(Instant::now());
     }
 
     fn on_disconnect_at(&mut self, now: Instant) {
-        let healthy = self
-            .connected_at
-            .take()
-            .is_some_and(|since| now.saturating_duration_since(since) >= HEALTHY_CONNECTION);
+        let since = now.saturating_duration_since(self.epoch);
+        let retry = self.connection.disconnected(Timestamp::from_micros(
+            u64::try_from(since.as_micros()).unwrap_or(u64::MAX),
+        ));
         let wait = if self.backoff_disabled {
             Duration::ZERO
-        } else if healthy {
-            self.attempt = 0;
-            self.schedule.delay_for_attempt(0)
         } else {
-            let attempt = self.attempt;
-            self.schedule.delay_for_attempt(attempt)
+            retry.delay
         };
-        self.attempt = self.attempt.saturating_add(1);
-        if self.policy.exhausted(self.attempt) {
+        if self.policy.exhausted(retry.attempt) {
             self.state = ReconnectState::Failed;
             return;
         }
@@ -492,6 +486,11 @@ impl ReconnectEngine {
     /// The current engine state.
     pub fn state(&self) -> &ReconnectState {
         &self.state
+    }
+
+    /// How many consecutive failures the current series has counted.
+    pub fn attempts(&self) -> u32 {
+        self.connection.attempts()
     }
 }
 
@@ -1039,9 +1038,10 @@ mod tests {
         let mut eng = ReconnectEngine::new(policy(None));
         let healthy = Instant::now();
         eng.on_connect_at(healthy);
-        eng.on_disconnect_at(healthy + HEALTHY_CONNECTION);
+        eng.on_disconnect_at(healthy + crate::config::DEFAULT_HEALTHY_CONNECTION);
         assert_eq!(
-            eng.attempt, 1,
+            eng.attempts(),
+            1,
             "a healthy connection starts the series over"
         );
         let ReconnectState::Backoff { resume_at } = eng.state else {
@@ -1061,7 +1061,7 @@ mod tests {
             eng.on_connect_at(at);
             at += Duration::from_millis(1);
             eng.on_disconnect_at(at);
-            assert_eq!(eng.attempt, expected);
+            assert_eq!(eng.attempts(), expected);
         }
         assert!(eng.is_failed(), "the attempt budget ran out");
     }

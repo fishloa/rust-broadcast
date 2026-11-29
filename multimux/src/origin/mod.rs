@@ -1932,6 +1932,13 @@ fn spawn_ingest(
         window_segments: config.window_segments,
         timeouts,
         damage_policy: route.damage_policy.clone(),
+        healthy_connection: config.healthy_connection,
+        reconnect: crate::source::ReconnectPacing {
+            first_wait: config.reconnect_first_wait,
+            max_wait: config.reconnect_max_wait,
+            growth: config.reconnect_growth,
+            healthy: config.healthy_connection,
+        },
     };
 
     Ok(match &route.input {
@@ -1943,6 +1950,7 @@ fn spawn_ingest(
                 max_pes_unit_bytes,
                 auth,
                 &ctx.damage_policy,
+                ctx.reconnect,
             );
             spawn_pull(route_cfg, ctx)
         }
@@ -2024,6 +2032,7 @@ fn spawn_ingest(
                 max_pes_unit_bytes,
                 auth,
                 &ctx.damage_policy,
+                ctx.reconnect,
             );
             spawn_pull(route_cfg, ctx)
         }
@@ -2092,6 +2101,7 @@ fn spawn_ingest(
                 max_pes_unit_bytes,
                 auth,
                 &ctx.damage_policy,
+                ctx.reconnect,
             );
             spawn_pull(route_cfg, ctx)
         }
@@ -2107,6 +2117,7 @@ fn spawn_ingest(
                 max_pes_unit_bytes,
                 auth,
                 &ctx.damage_policy,
+                ctx.reconnect,
             )
             .with_cross_origin_urls(*allow_cross_origin);
             spawn_pull(route_cfg, ctx)
@@ -2119,6 +2130,7 @@ fn spawn_ingest(
                 max_pes_unit_bytes,
                 auth,
                 &ctx.damage_policy,
+                ctx.reconnect,
             );
             spawn_pull(route_cfg, ctx)
         }
@@ -2292,6 +2304,10 @@ struct IngestSpawn {
     timeouts: broadcast_common::timeouts::Timeouts,
     /// The route's own damage policy, handed to each input that carries one.
     damage_policy: broadcast_core::damage::DamagePolicy,
+    /// How long a connection must stay up before its reconnect series restarts.
+    healthy_connection: Duration,
+    /// The supervisor's reconnect pacing for a pull route.
+    reconnect: crate::source::ReconnectPacing,
 }
 
 /// Spawn one built-in input's [`supervisor::supervise_driver`] loop — the
@@ -2316,7 +2332,13 @@ where
         + 'static,
     Fut: std::future::Future<Output = crate::Result<()>> + Send + 'static,
 {
-    spawn_supervised_with(crate::source::driver_trunk_config, route_cfg, ctx, run)
+    spawn_supervised_with(
+        crate::source::driver_trunk_config,
+        route_cfg,
+        ctx,
+        crate::source::ReconnectPacing::default(),
+        run,
+    )
 }
 
 /// Spawn a pull route's supervised ingest loop; every [`PullDrive`] kind
@@ -2333,10 +2355,12 @@ where
     } else {
         crate::source::driver_trunk_config
     };
+    let reconnect = route_cfg.target.reconnect;
     spawn_supervised_with(
         trunk_config_for,
         route_cfg,
         ctx,
+        reconnect,
         |cfg, trunk_config, handshake, handle, cancel| {
             K::drive(cfg, trunk_config, handshake, handle, cancel)
         },
@@ -2350,11 +2374,13 @@ fn pull_route<K: PullDrive>(
     max_pes_unit_bytes: Option<std::num::NonZeroUsize>,
     auth: &Option<crate::config::AuthSpec>,
     damage_policy: &broadcast_core::damage::DamagePolicy,
+    reconnect: crate::source::ReconnectPacing,
 ) -> PullRoute<K> {
     PullRoute::new(name, url)
         .with_timeouts(timeouts)
         .with_max_pes_unit_bytes(max_pes_unit_bytes)
         .with_damage_policy(damage_policy.clone())
+        .with_reconnect(reconnect)
         .with_auth(auth.as_ref().map(crate::config::AuthSpec::to_credentials))
 }
 
@@ -2362,6 +2388,7 @@ fn spawn_supervised_with<R, F, Fut>(
     trunk_config_for: fn(usize) -> media_plane::trunk::TrunkConfig,
     route_cfg: R,
     ctx: IngestSpawn,
+    reconnect: crate::source::ReconnectPacing,
     run: F,
 ) -> tokio::task::JoinHandle<()>
 where
@@ -2383,10 +2410,15 @@ where
         cancel,
         window_segments,
         timeouts,
+        healthy_connection,
         ..
     } = ctx;
     let route_cfg = Arc::new(route_cfg);
     let cancel_for_run = cancel.clone();
+    let reconnect = crate::source::ReconnectPacing {
+        healthy: healthy_connection,
+        ..reconnect
+    };
     tokio::spawn(supervisor::supervise_driver(
         move |route_handle| {
             let cancel_for_run = cancel_for_run.clone();
@@ -2401,7 +2433,12 @@ where
             )
         },
         store,
-        Backoff::production_default(),
+        Backoff::new(
+            reconnect.first_wait,
+            reconnect.max_wait,
+            reconnect.growth,
+            reconnect.healthy,
+        ),
         name,
         cancel,
     ))
