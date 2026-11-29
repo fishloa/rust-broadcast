@@ -101,4 +101,3 @@ fn a_real_exact_audio_pes_round_trips_byte_identically() {
         assert_eq!(reparse(raw).1, raw, "exact audio PES round trip");
     }
 }
-

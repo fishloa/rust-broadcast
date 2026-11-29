@@ -10,13 +10,18 @@
 //! must reject it, as it does for a cleared PTS marker bit).
 use mpeg_pes::PesPacket;
 
-/// `raw` with its `PES_packet_length` rewritten to cover every byte after
-/// the field — the length `serialize_into` derives from the content (#2746).
+/// `raw` as the vector a serializer writes for it: the length field is
+/// derived from the content (#2746), so a synthetic video vector takes the
+/// bounded form (a video header with no PTS would otherwise be written as the
+/// unbounded `0` the vector does not carry).
 fn covered(raw: &[u8]) -> Vec<u8> {
-    let mut v = raw.to_vec();
-    let len = u16::try_from(v.len() - 6).expect("vector fits");
-    v[4..6].copy_from_slice(&len.to_be_bytes());
-    v
+    let pkt = PesPacket::parse(raw).expect("vector parses");
+    let mut out = vec![0u8; pkt.serialized_len()];
+    let n = pkt.serialize_into(&mut out).expect("serialize");
+    out.truncate(n);
+    let exact = u16::try_from(n - 6).expect("vector fits");
+    out[4..6].copy_from_slice(&exact.to_be_bytes());
+    out
 }
 
 fn round_trip(b: &[u8]) -> Vec<u8> {
