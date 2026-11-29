@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `complete_avc_config`: completes an RTP-delivered AVC track's empty `avcC`
+  from the SPS/PPS pair carried in band in an access unit (RFC 6184 §5.1), the
+  one rule the WHIP and RTSP paths share.
 - The fMP4/CMAF validator reports the CMAF brand constraints (ISO/IEC
   23000-19 draft CD Ed.4) as findings: `init.ftyp.cmaf-segment-brand` (a
   `cmfs`/`cmfl`/`cmff`/`cmfr` brand in a `ftyp`, Table 7.1),

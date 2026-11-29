@@ -8,6 +8,8 @@ use broadcast_bitstream::annexb::iter_length_prefixed_nals;
 use broadcast_bitstream::nal::{AVC_NAL_PPS, AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec, nal_unit_type};
 use isobmff::nalu_types::{HEVC_PPS_NUT, HEVC_SPS_NUT, HEVC_VPS_NUT};
 
+use crate::pipeline::{CodecConfig, Sample};
+
 /// Shortest AVC NAL that can carry a body: the 1-byte NAL header plus at
 /// least one body byte.
 const AVC_NAL_MIN_LEN: usize = 2;
@@ -37,6 +39,39 @@ pub fn avc_access_unit_dimensions(au: &[u8]) -> Option<(u16, u16)> {
         .into_iter()
         .filter(|nal| nal_unit_type(NalCodec::Avc, nal) == Some(AVC_NAL_SPS))
         .find_map(avc_sps_dimensions)
+}
+
+/// Completes an AVC track's placeholder configuration from an in-band access
+/// unit: once `config` carries a real `avcC` it is left alone and `true` is
+/// returned; otherwise a complete SPS (type 7) + PPS (type 8) pair in `sample`
+/// is turned into the decoder configuration record
+/// ([`broadcast_bitstream::avc_config_from_sps_pps`]) and installed, and
+/// `true` is returned. `false` means `config` still has no complete pair: the
+/// sample is not usable yet, or no parameter sets could be built into a
+/// record. Dimensions already on `config` are kept.
+///
+/// One rule for every RTP-delivered AVC source: RFC 6184 §8.2 carries the
+/// parameter sets out of band (`sprop-parameter-sets`) or §5.1 in band as
+/// STAP-A ahead of an IDR, and a sender may use either.
+pub fn complete_avc_config(config: &mut CodecConfig, sample: &Sample) -> bool {
+    let CodecConfig::Avc { config: avc, .. } = config else {
+        return true;
+    };
+    if !avc.config.sps.is_empty() {
+        return true;
+    }
+    let (sps, pps) = broadcast_bitstream::avc_access_unit_parameter_sets(sample.data.as_ref());
+    if sps.is_empty() || pps.is_empty() {
+        return false;
+    }
+    let Ok(record) = broadcast_bitstream::avc_config_from_sps_pps(
+        sps.into_iter().map(Into::into).collect(),
+        pps.into_iter().map(Into::into).collect(),
+    ) else {
+        return false;
+    };
+    *avc = record;
+    true
 }
 
 // ── Parameter-set validation (issue #1171) ───────────────────────────────────
@@ -427,5 +462,79 @@ mod tests {
         let (sps, pps) = avc_access_unit_parameter_sets(&malformed);
         assert!(sps.is_empty());
         assert!(pps.is_empty());
+    }
+
+    /// The record [`complete_avc_config`] starts from on an RTP track whose
+    /// SDP carried no parameter sets: `avcC` with nothing in it.
+    fn placeholder_avc(width: u16, height: u16) -> CodecConfig {
+        CodecConfig::Avc {
+            config: isobmff::AVCConfigurationBox::new(isobmff::AVCDecoderConfigurationRecord {
+                configuration_version: 1,
+                profile_indication: 0,
+                profile_compatibility: 0,
+                level_indication: 0,
+                length_size_minus_one: 3,
+                sps: Vec::new(),
+                pps: Vec::new(),
+                chroma_format: None,
+                bit_depth_luma_minus8: None,
+                bit_depth_chroma_minus8: None,
+                sps_ext: Vec::new(),
+            }),
+            width,
+            height,
+        }
+    }
+
+    fn avc_sps_of(config: &CodecConfig) -> &[isobmff::AvcSps] {
+        match config {
+            CodecConfig::Avc { config, .. } => &config.config.sps,
+            other => panic!("an AVC config, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn complete_avc_config_installs_a_real_record_from_an_in_band_pair() {
+        let pps = [0x68u8, 0xCE, 0x3C, 0x80];
+        let idr = [0x65u8, 0x88];
+        let au = length_prefixed_au(&[REAL_AVC_SPS, &pps, &idr]);
+        let sample = Sample::new(au, Some(0), Some(0), None, true).expect("valid timing");
+        let mut config = placeholder_avc(0, 0);
+
+        assert!(complete_avc_config(&mut config, &sample));
+        assert_eq!(avc_sps_of(&config).len(), 1);
+        assert_eq!(avc_sps_of(&config)[0].0, REAL_AVC_SPS);
+        match &config {
+            CodecConfig::Avc {
+                config,
+                width,
+                height,
+            } => {
+                assert_eq!(config.config.pps.len(), 1);
+                assert_eq!(config.config.pps[0].0, pps);
+                assert_eq!((*width, *height), (0, 0), "the caller's geometry is kept");
+            }
+            other => panic!("an AVC config, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn complete_avc_config_refuses_a_pair_that_cannot_build_a_record() {
+        let pps = [0x68u8, 0xCE, 0x3C, 0x80];
+        // A conforming SPS header with no profile/level bytes behind it.
+        let stunted_sps = [0x67u8];
+        let au = length_prefixed_au(&[&stunted_sps, &pps]);
+        let sample = Sample::new(au, Some(0), Some(0), None, true).expect("valid timing");
+        let mut config = placeholder_avc(640, 360);
+
+        assert!(!complete_avc_config(&mut config, &sample));
+        assert!(
+            avc_sps_of(&config).is_empty(),
+            "the placeholder is untouched"
+        );
+        match &config {
+            CodecConfig::Avc { width, height, .. } => assert_eq!((*width, *height), (640, 360)),
+            other => panic!("an AVC config, got {other:?}"),
+        }
     }
 }
