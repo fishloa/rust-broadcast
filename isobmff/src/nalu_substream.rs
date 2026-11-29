@@ -127,7 +127,7 @@ fn u32_be(bytes: &[u8], at: usize, what: &'static str) -> Result<u32> {
 }
 
 /// Parse a box's body after checking its type.
-fn body_of<'a>(
+pub(crate) fn body_of<'a>(
     bytes: &'a [u8],
     fourcc: &[u8; BOX_TYPE_SIZE],
     what: &'static str,
@@ -140,7 +140,7 @@ fn body_of<'a>(
 }
 
 /// Write a box header and then the body through `body`.
-fn emit(
+pub(crate) fn emit(
     buf: &mut [u8],
     fourcc: &[u8; BOX_TYPE_SIZE],
     body_len: usize,

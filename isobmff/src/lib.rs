@@ -189,6 +189,7 @@ pub mod movie_fragment;
 pub mod mp4esds;
 pub mod mpegh;
 pub mod multiview;
+pub mod nalu_config_ext;
 pub mod nalu_sample_entry;
 pub mod nalu_substream;
 pub mod nalu_types;
