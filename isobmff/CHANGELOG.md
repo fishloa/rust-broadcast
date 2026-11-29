@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The DVB File Format (ETSI TS 102 833 V1.2.1) is typed (`dvb_file`): the
+  parallel-indexing `dstg`/`dsgd` boxes (`StblChild::Dstg`/`Dsgd`, read in
+  `stbl`) over the index configuration, characteristics and inaccuracy
+  structures (5.3.2), the `ixse`/`mlix` index sample entries
+  (`SampleEntryVariant::DvbIndex`, 5.3.3.2), and the System Renewability
+  Message boxes `srmc`/`srmb` (5.4.6). The `dvt1`/`dvr1` brands, the
+  `dmbd`/`dtva`/`ipdc`/`uri `/`cpad`/`skmm` handlers and the `cpcm` scheme map
+  to typed `registered` values. Every reserved bit, additional box and
+  trailing byte is carried as read; all 15 DVB codes of the MP4RA tables are
+  typed.
 - The Apple Lossless sample entry is typed (`alac::AlacSampleEntry`, routed as
   `SampleEntryVariant::Alac`): the magic cookie's `ALACSpecificConfig` and
   optional `ALACChannelLayoutInfo` (`AlacSpecificConfig`,

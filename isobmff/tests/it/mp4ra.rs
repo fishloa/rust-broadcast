@@ -510,7 +510,82 @@ fn substream_box_bytes(code: &str) -> Option<Vec<u8>> {
     Some(boxed(code, &body))
 }
 
+fn dvb_index_configuration() -> isobmff::dvb_file::IndexConfiguration {
+    use isobmff::dvb_file::{
+        Accuracy, IndexCharacteristics, IndexConfiguration, IndexInaccuracy, StaticIndexInfo,
+    };
+    IndexConfiguration::new(
+        IndexCharacteristics::new(
+            *b"pcr ",
+            0,
+            8,
+            StaticIndexInfo::Inaccuracy {
+                inaccuracy: IndexInaccuracy::new(
+                    Accuracy::Accurate,
+                    Accuracy::Accurate,
+                    None,
+                    None,
+                ),
+                extension: vec![],
+            },
+        ),
+        16,
+    )
+}
+
+fn dvb_index_entry(code: &str) -> isobmff::dvb_file::DvbIndexSampleEntry {
+    let level = if code == "mlix" {
+        isobmff::dvb_file::DvbIndexLevel::Movie
+    } else {
+        isobmff::dvb_file::DvbIndexLevel::Track
+    };
+    isobmff::dvb_file::DvbIndexSampleEntry::new(level, 0, dvb_index_configuration())
+}
+
+/// A typed instance of each DVB File Format box (ETSI TS 102 833 V1.2.1
+/// 5.3.4, 5.4.6), round-tripped byte for byte.
+fn prove_dvb_box(code: &str) -> Option<std::result::Result<(), String>> {
+    use isobmff::dvb_file as dvb;
+    fn trip<T>(code: &str, value: &T) -> std::result::Result<(), String>
+    where
+        T: for<'a> broadcast_core::Parse<'a, Error = isobmff::error::Error>
+            + broadcast_core::Serialize<Error = isobmff::error::Error>
+            + PartialEq
+            + std::fmt::Debug,
+    {
+        let bytes = bytes_of(value);
+        let parsed = T::parse(&bytes).map_err(|e| format!("{code}: {e:?}"))?;
+        if &parsed != value || bytes_of(&parsed) != bytes {
+            return Err(format!("{code}: no byte-exact round trip"));
+        }
+        Ok(())
+    }
+    Some(match code {
+        "dstg" => trip(
+            code,
+            &dvb::DvbSampleToGroupBox::new(
+                *b"pcr ",
+                0,
+                vec![dvb::DvbIndexRecord::new(1, 1, vec![0; 8])],
+            ),
+        ),
+        "dsgd" => trip(
+            code,
+            &dvb::DvbSampleGroupDescriptionBox::new(dvb_index_configuration(), 0, vec![vec![1]]),
+        ),
+        "srmb" => trip(code, &dvb::SrmBox::new(1, vec![0xAB])),
+        "srmc" => trip(
+            code,
+            &dvb::SrmContainerBox::new(vec![dvb::SrmBox::new(1, vec![0xAB])]),
+        ),
+        _ => return None,
+    })
+}
+
 fn prove_box(code: &str) -> std::result::Result<(), String> {
+    if let Some(result) = prove_dvb_box(code) {
+        return result;
+    }
     if code == "tran" {
         let bytes = boxed("tran", &[0]);
         let parsed = isobmff::avc_config::TranscodingInfoBox::parse(&bytes)
@@ -697,6 +772,9 @@ fn sample_entry_bytes(code: &str) -> Result<Vec<u8>, String> {
             return Ok(bytes_of(
                 &isobmff::mp4esds::Mp4AudioEnhancementSampleEntry::new(44_100),
             ));
+        }
+        "ixse" | "mlix" => {
+            return Ok(bytes_of(&dvb_index_entry(code)));
         }
         _ => &[],
     };

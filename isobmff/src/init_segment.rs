@@ -3805,6 +3805,9 @@ pub enum SampleEntryVariant {
     /// An RTP/SRTP/RTCP, MPEG-2 TS or FD hint sample entry (§9.1.2, §9.2.3,
     /// §9.3.3, §9.4.1–9.4.4).
     Hint(Box<crate::hint::HintSampleEntry>),
+    /// A DVB index track entry (`ixse` or `mlix`) — ETSI TS 102 833 V1.2.1
+    /// 5.3.3.2.
+    DvbIndex(Box<crate::dvb_file::DvbIndexSampleEntry>),
     Unknown(OpaqueBox),
 }
 
@@ -3924,6 +3927,7 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::Mjpeg(e) => e.serialized_len(),
             SampleEntryVariant::NaluVideo(e) => e.serialized_len(),
             SampleEntryVariant::Mp4s(e) => e.serialized_len(),
+            SampleEntryVariant::DvbIndex(e) => e.serialized_len(),
             SampleEntryVariant::Mp4AudioEnhancement(e) => e.serialized_len(),
             SampleEntryVariant::Hint(e) => e.serialized_len(),
             SampleEntryVariant::Unknown(u) => u.serialized_len(),
@@ -3970,6 +3974,7 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::Mjpeg(e) => e.serialize_into(buf),
             SampleEntryVariant::NaluVideo(e) => e.serialize_into(buf),
             SampleEntryVariant::Mp4s(e) => e.serialize_into(buf),
+            SampleEntryVariant::DvbIndex(e) => e.serialize_into(buf),
             SampleEntryVariant::Mp4AudioEnhancement(e) => e.serialize_into(buf),
             SampleEntryVariant::Hint(e) => e.serialize_into(buf),
             SampleEntryVariant::Unknown(u) => Ok(u.serialize_into(buf)?),
@@ -4074,6 +4079,9 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
         b"mp4s" => SampleEntryVariant::Mp4s(Box::new(crate::mp4esds::Mp4sSampleEntry::parse_box(
             box_bytes,
         )?)),
+        b"ixse" | b"mlix" => SampleEntryVariant::DvbIndex(Box::new(
+            crate::dvb_file::DvbIndexSampleEntry::parse_box(box_bytes)?,
+        )),
         b"m4ae" => SampleEntryVariant::Mp4AudioEnhancement(Box::new(
             crate::mp4esds::Mp4AudioEnhancementSampleEntry::parse_box(box_bytes)?,
         )),
@@ -4287,6 +4295,11 @@ pub enum StblChild {
     Stdp(crate::sample_tables_extra::DegradationPriorityBox),
     Padb(crate::sample_tables_extra::PaddingBitsBox),
     Csgp(crate::sample_groups::CompactSampleToGroupBox),
+    /// DVB sample to group box (`dstg`) — ETSI TS 102 833 V1.2.1 5.3.4.2.
+    Dstg(crate::dvb_file::DvbSampleToGroupBox),
+    /// DVB sample group description box (`dsgd`) — ETSI TS 102 833 V1.2.1
+    /// 5.3.4.3.
+    Dsgd(crate::dvb_file::DvbSampleGroupDescriptionBox),
     Opaque(Vec<u8>),
 }
 
@@ -4373,6 +4386,14 @@ fn parse_stbl_children_notes(
                 Ok(b) => StblChild::Csgp(b),
                 Err(_) => StblChild::Opaque(box_bytes.to_vec()),
             },
+            b"dstg" => match crate::dvb_file::DvbSampleToGroupBox::parse(box_bytes) {
+                Ok(b) => StblChild::Dstg(b),
+                Err(_) => StblChild::Opaque(box_bytes.to_vec()),
+            },
+            b"dsgd" => match crate::dvb_file::DvbSampleGroupDescriptionBox::parse(box_bytes) {
+                Ok(b) => StblChild::Dsgd(b),
+                Err(_) => StblChild::Opaque(box_bytes.to_vec()),
+            },
             _ => StblChild::Opaque(box_bytes.to_vec()),
         };
         if let Some(notes) = notes.as_deref_mut() {
@@ -4403,6 +4424,8 @@ fn serialize_stbl_children(children: &[StblChild], buf: &mut [u8], off: &mut usi
             StblChild::Stdp(b) => *off += b.serialize_into(&mut buf[*off..])?,
             StblChild::Padb(b) => *off += b.serialize_into(&mut buf[*off..])?,
             StblChild::Csgp(b) => *off += b.serialize_into(&mut buf[*off..])?,
+            StblChild::Dstg(b) => *off += b.serialize_into(&mut buf[*off..])?,
+            StblChild::Dsgd(b) => *off += b.serialize_into(&mut buf[*off..])?,
             StblChild::Opaque(d) => {
                 let len = d.len();
                 buf[*off..*off + len].copy_from_slice(d);
@@ -4430,6 +4453,8 @@ fn stbl_children_len(children: &[StblChild]) -> usize {
             StblChild::Stdp(b) => b.serialized_len(),
             StblChild::Padb(b) => b.serialized_len(),
             StblChild::Csgp(b) => b.serialized_len(),
+            StblChild::Dstg(b) => b.serialized_len(),
+            StblChild::Dsgd(b) => b.serialized_len(),
             StblChild::Opaque(d) => d.len(),
         };
     }
@@ -6278,6 +6303,7 @@ fn sample_entry_media_kind(entry: &SampleEntryVariant) -> SampleEntryMediaKind {
         | SampleEntryVariant::QuickTimeSound(_)
         | SampleEntryVariant::ClosedCaption(_)
         | SampleEntryVariant::Hint(_)
+        | SampleEntryVariant::DvbIndex(_)
         | SampleEntryVariant::ThreeGppCvo(_)
         | SampleEntryVariant::ThreeGppMetadata(_)
         | SampleEntryVariant::Sbtt(_)

@@ -167,15 +167,15 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | Table | Codes | Typed | Held, untyped | Not held | Not applicable |
 |---|---:|---:|---:|---:|---:|
 | `aux-info-types.csv` | 7 | 2 | 1 | 4 | 0 |
-| `boxes.csv` | 281 | 143 | 52 | 63 | 23 |
+| `boxes.csv` | 281 | 147 | 48 | 63 | 23 |
 | `boxes-qt.csv` | 16 | 7 | 0 | 2 | 7 |
 | `boxes-udta.csv` | 42 | 24 | 14 | 4 | 0 |
-| `brands.csv` | 291 | 107 | 62 | 122 | 0 |
+| `brands.csv` | 291 | 109 | 60 | 122 | 0 |
 | `checksum-types.csv` | 2 | 0 | 0 | 0 | 2 |
 | `color-types.csv` | 5 | 4 | 0 | 1 | 0 |
 | `data-references.csv` | 4 | 4 | 0 | 0 | 0 |
 | `entity-groups.csv` | 29 | 20 | 2 | 7 | 0 |
-| `handlers.csv` | 49 | 24 | 15 | 10 | 0 |
+| `handlers.csv` | 49 | 30 | 9 | 10 | 0 |
 | `item-properties.csv` | 85 | 48 | 18 | 19 | 0 |
 | `item-references.csv` | 19 | 18 | 0 | 1 | 0 |
 | `item-types.csv` | 27 | 21 | 2 | 4 | 0 |
@@ -183,11 +183,11 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `knownduplicates.csv` | 0 | 0 | 0 | 0 | 0 |
 | `multiview-attributes.csv` | 14 | 9 | 2 | 0 | 3 |
 | `oti.csv` | 55 | 0 | 0 | 0 | 55 |
-| `sample-entries.csv` | 191 | 115 | 21 | 55 | 0 |
+| `sample-entries.csv` | 191 | 117 | 19 | 55 | 0 |
 | `sample-entries-boxes.csv` | 100 | 34 | 37 | 29 | 0 |
 | `sample-entries-qt.csv` | 59 | 45 | 0 | 14 | 0 |
 | `sample-groups.csv` | 67 | 44 | 3 | 20 | 0 |
-| `schemes.csv` | 24 | 7 | 1 | 16 | 0 |
+| `schemes.csv` | 24 | 8 | 0 | 16 | 0 |
 | `stream-types.csv` | 15 | 0 | 0 | 0 | 15 |
 | `textualcontent.csv` | 25 | 0 | 0 | 0 | 25 |
 | `track-groups.csv` | 10 | 2 | 4 | 4 | 0 |
@@ -196,7 +196,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 45 | 2 | 8 | 6 |
-| **Total** | 1566 | 777 | 241 | 395 | 153 |
+| **Total** | 1566 | 792 | 226 | 395 | 153 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -232,7 +232,6 @@ being findable free is not the same as that document defining the code.
 | Apple | 30 |
 | NALu Video | 29 |
 | JPEG2000 | 17 |
-| DVB | 15 |
 | OMA DRM 2.0 | 12 |
 | DECE | 7 |
 | J2KHEIF | 7 |

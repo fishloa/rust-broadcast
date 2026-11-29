@@ -161,6 +161,7 @@ pub mod dovi;
 #[cfg(feature = "std")]
 pub mod driver;
 pub mod dts;
+pub mod dvb_file;
 pub mod emsg;
 pub mod error;
 pub mod file_delivery;

@@ -210,6 +210,8 @@ registered_code_enum! {
         Nras => b"nras", "nras", "No leading picture sync brand (ISO/IEC 14496-15:2017)";
         Mp41 => b"mp41", "mp41", "MP4 version 1 file brand (ISO/IEC 14496-14:2003 Annex A)";
         Mp42 => b"mp42", "mp42", "MP4 version 2 file brand (ISO/IEC 14496-14:2003 Annex A)";
+        Dvt1 => b"dvt1", "dvt1", "DVB Transport Stream brand (ETSI TS 102 833 V1.2.1 4.2.3)";
+        Dvr1 => b"dvr1", "dvr1", "DVB RTP brand (ETSI TS 102 833 V1.2.1 4.2.4)";
     }
 }
 
@@ -240,6 +242,12 @@ registered_code_enum! {
         M7sm => b"m7sm", "m7sm", "MPEG-4 MPEG-7 stream handler (ISO/IEC 14496-14:2003 5.1.1)";
         Ocsm => b"ocsm", "ocsm", "MPEG-4 object-content-info stream handler (ISO/IEC 14496-14:2003 5.1.1)";
         Mjsm => b"mjsm", "mjsm", "MPEG-4 MPEG-J stream handler (ISO/IEC 14496-14:2003 5.1.1)";
+        Dmbd => b"dmbd", "dmbd", "DVB mandatory basic description metadata handler (ETSI TS 102 833 V1.2.1 5.1.2.2)";
+        Dtva => b"dtva", "dtva", "TV-Anytime and BCG metadata handler (ETSI TS 102 833 V1.2.1 5.1.2.2.1)";
+        Ipdc => b"ipdc", "ipdc", "IPDC ESG metadata handler (ETSI TS 102 833 V1.2.1 5.1.2.2.2)";
+        Uri => b"uri ", "uri", "Proprietary URI-identified metadata handler (ETSI TS 102 833 V1.2.1 5.1.2.2.4)";
+        Cpad => b"cpad", "cpad", "CPCM auxiliary data metadata handler (ETSI TS 102 833 V1.2.1 5.4.1.2.6)";
+        Skmm => b"skmm", "skmm", "Key management message metadata handler (ETSI TS 102 833 V1.2.1 5.4.7.2)";
     }
 }
 
@@ -383,6 +391,7 @@ registered_code_enum! {
         Stvi => b"stvi", "stvi", "Stereoscopic video restricted scheme (ISO/IEC 14496-12:2026 13.5.4)";
         Csch => b"csch", "csch", "Compatible scheme type (ISO/IEC 14496-12:2026 13.4.6)";
         Odkm => b"odkm", "odkm", "OMA DRM key management scheme (OMA DRM 2.0.1)";
+        Cpcm => b"cpcm", "cpcm", "CPCM protected content scheme (ETSI TS 102 833 V1.2.1 5.4.1.2.2)";
         Vvvc => b"vvvc", "vvvc", "V3C volumetric video restricted scheme (ISO/IEC 23090-10 second DIS)";
     }
 }
