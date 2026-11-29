@@ -21,7 +21,7 @@
 //!
 //! What a tag *body* is — `VideoTagHeader`+`AVCVIDEOPACKET` (§E.4.3),
 //! `AudioTagHeader`+`AACAUDIODATA` (§E.4.2) and the `onMetaData` script body
-//! (§E.4.1) — lives in [`tag_body`] and is re-exported here.
+//! (§E.4.1) — is defined beside this framing and re-exported here.
 
 mod publish;
 mod tag_body;

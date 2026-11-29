@@ -4,6 +4,11 @@
 
 ### Changed
 
+- The RTMP push opening sequence and the publish URL split come from
+  `rtmp-runtime`: `rtmp_runtime::flv::publish_open` plans the messages and
+  `rtmp_runtime::flv::PublishTarget::parse` names the `app` and stream key
+  (`origin`'s `rtmp_app_and_stream_key` is deleted). The bytes written and the
+  RTMP push wire golden are unchanged.
 - The DASH live-origin engine (Period planning, MPD assembly, the per-program
   window/track-spec state and the rendered-MPD cache) moved to
   `dash_runtime::server` (issue #4229); `output::dash`/`output::ll_dash` keep

@@ -439,19 +439,34 @@ impl core::fmt::Debug for VideoTagHeader<'_> {
 
 /// Read a signed 24-bit big-endian integer (FLV `CompositionTime`, §E.4.3.2).
 pub fn read_si24(bytes: &[u8]) -> i32 {
-    let raw = (u32::from(bytes[0]) << 16) | (u32::from(bytes[1]) << 8) | u32::from(bytes[2]);
-    ((raw << 8) as i32) >> 8
+    const MIDDLE_AT: usize = 1;
+    const LAST_AT: usize = 2;
+    let raw = (u32::from(bytes[0]) << TOP_BYTE_SHIFT)
+        | (u32::from(bytes[MIDDLE_AT]) << MIDDLE_BYTE_SHIFT)
+        | u32::from(bytes[LAST_AT]);
+    // Sign-extend from the 24 significant bits the field carries.
+    ((raw << SIGN_EXTEND_SHIFT) as i32) >> SIGN_EXTEND_SHIFT
 }
+
+/// Bit positions of the three bytes of the signed 24-bit field: the most
+/// significant byte's shift, the middle byte's, and the sign-extension shift
+/// into a 32-bit word.
+const TOP_BYTE_SHIFT: u32 = 16;
+/// Middle byte shift of the signed 24-bit field.
+const MIDDLE_BYTE_SHIFT: u32 = 8;
+/// Shift that puts the field's sign bit at bit 31 before arithmetic shifting.
+const SIGN_EXTEND_SHIFT: u32 = 8;
 
 /// A `CompositionTime`'s three wire bytes, refusing a value outside `SI24`.
 fn si24_bytes(value: i32) -> [u8; COMPOSITION_TIME_LEN] {
     let raw = value.to_be_bytes();
-    [raw[1], raw[2], raw[3]]
+    let [_, low_three @ ..] = raw;
+    low_three
 }
 
 /// Refuse a `CompositionTime` outside `SI24` rather than truncating it.
 fn check_si24(value: i32, field: &'static str) -> BodyResult<()> {
-    if value < COMPOSITION_TIME_MIN || value > COMPOSITION_TIME_MAX {
+    if !(COMPOSITION_TIME_MIN..=COMPOSITION_TIME_MAX).contains(&value) {
         return Err(RtmpError::FieldOverflow(
             broadcast_core::error::FieldOverflow {
                 field,
@@ -1396,14 +1411,18 @@ fn find_property<'a>(properties: &'a [(String, Amf0Value)], name: &str) -> Optio
 }
 
 /// A finite, non-negative number with no fractional part, as an integer.
+///
+/// The `f64` methods (`trunc`, `is_finite`) are `std`-only, so the core build
+/// (no `std`, no `target`/`tokio`) decides the same way through the
+/// `PartialOrd`/`PartialEq` comparisons the values themselves support.
 fn whole_number(value: f64) -> Option<u64> {
-    if !value.is_finite() || value < 0.0 || value.trunc() != value {
+    const LOWEST: f64 = 0.0;
+    // A NaN fails the comparison, so it is ruled out with every other value
+    // outside the range.
+    if value < LOWEST || value > u64::MAX as f64 {
         return None;
     }
-    if value > u64::MAX as f64 {
-        return None;
-    }
-    Some(value as u64)
+    (value as u64 as f64 == value).then_some(value as u64)
 }
 
 /// `body` without a leading AMF0 `@setDataFrame` string, so the FLV script tag

@@ -708,7 +708,7 @@ impl FlvMuxStage {
 
     /// Write `body` as the `onMetaData` script tag instead of the body this
     /// crate generates, so a remux of a file whose tag it read through
-    /// [`parse_on_metadata`] keeps that tag byte for byte.
+    /// [`rtmp_runtime::flv::OnMetadata`] keeps that tag byte for byte.
     #[must_use]
     pub fn with_metadata_body(mut self, body: Vec<u8>) -> Self {
         self.metadata_body = Some(body);

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+- `flv` keeps only the IR bridge: the FLV tag-body syntax (typed video and
+  audio tag headers, `read_si24`, `OnMetadata`/`parse_on_metadata`) is now
+  `rtmp_runtime::flv`'s (issue #4237). `transmux::on_metadata_body` takes the
+  source's script tag and stated file size as well
+  (`tracks, duration, source, file_size`), and `StreamingFlvDemux::on_metadata`
+  returns `rtmp_runtime::flv::OnMetadata`.
+
 ### Added
 - `complete_avc_config`: completes an RTP-delivered AVC track's empty `avcC`
   from the SPS/PPS pair carried in band in an access unit (RFC 6184 §5.1), the

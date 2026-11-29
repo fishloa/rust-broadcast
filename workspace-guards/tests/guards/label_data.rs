@@ -1495,6 +1495,15 @@ pub const TABLE: &[Crate] = &[
             // What an incremental FLV caller should do with its buffer: a
             // control-flow answer, not a spec field with token labels.
             "ResyncDecision",
+            // Data-carrying ADT (FLV §E.4.1 onMetaData): each variant holds one
+            // track's own description (coded size, sample rate, channel count).
+            "OnMetadataTrack",
+            // Data-carrying ADT (RTMP §7.1.4/§7.1.5, FLV §E.4.3.2/§E.4.2.2): each
+            // variant holds that track's configuration (avcC, ASC, channel count).
+            "PublishTrack",
+            // Data-carrying ADT (RTMP §7.1.2, §7.1.4, §7.1.5): each variant holds
+            // the message's bytes, so a static label would be lossy.
+            "PublishMessage",
             // Data-carrying ADT (§8.2 AMF0 value types): each variant holds its own
             // payload (Number(f64), Utf8String<'a>, Object(..), ...), so a static
             // label would be lossy — callers match the typed variant instead. See

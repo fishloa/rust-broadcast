@@ -149,8 +149,8 @@ pub enum PublishMessage {
 /// Append the `audiosamplesize` property [`OnMetadata`] does not state, in its
 /// place at the end of the property array: the audio track's own sample size.
 ///
-/// The AMF0 ECMA-array count and the two object-end markers are patched for
-/// the one added key; every other byte is the body [`OnMetadata`] wrote.
+/// The AMF0 ECMA-array count and the object-end markers are patched for the one
+/// added key; every other byte is the body [`OnMetadata`] wrote.
 fn push_sample_size_property(body: &mut Vec<u8>, sample_size: u16) {
     const KEY: &str = "audiosamplesize";
     let Some(count_at) = ecma_array_count_offset(body) else {
@@ -175,10 +175,16 @@ fn push_sample_size_property(body: &mut Vec<u8>, sample_size: u16) {
     body[count_at..count_at + AMF0_COUNT_LEN].copy_from_slice(&count.to_be_bytes());
 }
 
-/// Offset of the ECMA array's 4-byte count, after the handler name.
+/// Offset of the ECMA array's 4-byte count, after the handler name and its
+/// marker + `u16` length (`onMetaData`).
 fn ecma_array_count_offset(body: &[u8]) -> Option<usize> {
-    let name_len = usize::from(u16::from_be_bytes([*body.get(2)?, *body.get(3)?]));
-    let marker_at = AMF0_MARKER_LEN + AMF0_STRING_LEN_FIELD + name_len;
+    let name_len_at = AMF0_HEADER_LEN;
+    let name_len = usize::from(u16::from_be_bytes(
+        body.get(name_len_at..name_len_at + AMF0_STRING_LEN_FIELD)?
+            .try_into()
+            .ok()?,
+    ));
+    let marker_at = AMF0_HEADER_LEN + AMF0_STRING_LEN_FIELD + name_len;
     (body.get(marker_at) == Some(&AMF0_ECMA_ARRAY_MARKER)).then_some(marker_at + AMF0_MARKER_LEN)
 }
 
@@ -191,7 +197,10 @@ fn object_end_offset(body: &[u8]) -> Option<usize> {
 /// The count at `offset`, or zero when it does not fit.
 fn read_amf0_count(body: &[u8], offset: usize) -> u32 {
     match body.get(offset..offset + AMF0_COUNT_LEN) {
-        Some(bytes) => u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+        Some(bytes) => u32::from_be_bytes(match bytes.try_into() {
+            Ok(array) => array,
+            Err(_) => return 0,
+        }),
         None => 0,
     }
 }
@@ -239,12 +248,23 @@ mod target_split {
     /// The `app` and stream key an RTMP publish URL names: the inverse of
     /// [`crate::target::RtmpTarget::tc_url`].
     #[non_exhaustive]
-    #[derive(Debug, Clone, PartialEq, Eq)]
+    #[derive(Clone, PartialEq, Eq)]
     pub struct PublishTarget {
         /// The RTMP `app` name.
         pub app: String,
         /// The publishing name (stream key); empty when the URL states none.
         pub stream_key: String,
+    }
+
+    /// Manual `Debug`: the stream key is the publish secret and never renders
+    /// (issue #1142).
+    impl core::fmt::Debug for PublishTarget {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            f.debug_struct("PublishTarget")
+                .field("app", &self.app)
+                .field("stream_key", &"<redacted>")
+                .finish()
+        }
     }
 
     impl PublishTarget {
@@ -296,6 +316,8 @@ mod target_split {
 
 /// AMF0 marker bytes the sample-size patch reads (AMF0 §2.1/§2.10).
 const AMF0_MARKER_LEN: usize = 1;
+/// The handler name's marker + `u16` length, before its bytes.
+const AMF0_HEADER_LEN: usize = AMF0_MARKER_LEN + 2;
 const AMF0_STRING_LEN_FIELD: usize = 2;
 const AMF0_COUNT_LEN: usize = 4;
 const AMF0_KEY_PREFIX_LEN: usize = 2;
