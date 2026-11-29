@@ -16,7 +16,7 @@ const FOURCCS: &[&[u8; 4]] = &[
     b"avst", b"lav3", b"lav2", b"rgan", b"xxxx", b"alac",
 ];
 
-// The ISO/IEC 14496-15 entry boxes keep every reserved bit and trailing byte,
+// The NAL-unit sample-entry boxes keep every reserved bit and trailing byte,
 // so whatever parses comes back byte for byte.
 const NALU_BOXES: &[&[u8; 4]] = &[
     b"seib", b"vsib", b"3sib", b"qlif", b"svmC", b"hvtC", b"lhvC", b"vvnC",
