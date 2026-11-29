@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The RTMP and WHIP ingest sessions announce their programme through
+  `media_plane::ts_session::ProgramTracker`'s deferred establishment instead of
+  two hand-written copies of that gate; the event sequence is unchanged. WHIP's
+  samples held before every track's parameter sets arrive are now bounded by
+  the tracker's `MAX_HELD_SAMPLES`/`MAX_HELD_BYTES` (oldest dropped first)
+  instead of growing without limit, and its in-band `avcC` is completed by
+  `transmux::complete_avc_config`.
+
 ### Added
 
 - `Route::damage_policy` (JSON, default-report): what each damage report from

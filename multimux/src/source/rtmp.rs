@@ -111,10 +111,13 @@
 //!   [`SessionEvent::NewProgram`]/[`SessionEvent::Established`] — exactly
 //!   what [`SessionEvent::Established`]'s own doc in `media-plane`
 //!   prescribes, naming RTMP as this case verbatim ("gating on the first
-//!   `DemuxEvent::Sample`, exactly as those docs suggest").
+//!   `DemuxEvent::Sample`, exactly as those docs suggest"). The gate is
+//!   [`ProgramTracker`]'s deferred establishment: the read batch that carries
+//!   the first sample announces every track declared by the end of that
+//!   batch; a track declared in a later batch is ignored.
 //! - **The first sample is never dropped.** Every [`DemuxEvent::Sample`]
-//!   observed *before* the first-sample gate fires is buffered
-//!   (`newly_seen_samples`) and re-emitted as [`SessionEvent::Sample`]
+//!   observed *before* the first-sample gate fires is held by the tracker
+//!   and re-emitted as [`SessionEvent::Sample`]
 //!   immediately after the [`SessionEvent::NewProgram`]/[`SessionEvent::Established`]
 //!   pair that same `feed` call produces — nothing observed during
 //!   establishment is silently discarded. See this module's
@@ -129,20 +132,22 @@
 
 #[cfg(any(test, feature = "test-seams"))]
 use crate::route::RouteConfig;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
-use transmux::TrackId;
 
 use broadcast_common::{Demand, Stage, Timestamp};
 use rtmp_runtime::io::{AcceptedRtmpConnection, AsyncRtmpServer, RtmpConnection, RtmpServerConfig};
 use rtmp_runtime::server::{RtmpServerConfig as SessionServerConfig, ServerEvent};
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use tokio::task::JoinSet;
+#[cfg(test)]
+use transmux::TrackId;
+#[cfg(test)]
 use transmux::pipeline::{Sample, TrackSpec};
 use transmux::{DemuxEvent, StreamingFlvDemux};
 
@@ -150,7 +155,8 @@ use media_plane::ingress::{
     AdmittedDriver, HandshakePolicy, IngestSession, ListenDriver, Listener, ProgramId,
     SessionEvent, SessionId,
 };
-use media_plane::trunk::{RetentionClass, TrunkConfig};
+use media_plane::trunk::TrunkConfig;
+use media_plane::ts_session::ProgramTracker;
 
 use crate::error::{MultimuxError, Result};
 use crate::route::RouteHandle;
@@ -571,16 +577,26 @@ pub struct RtmpIngestSession {
 
 /// Translates the FLV demux's [`DemuxEvent`]s into [`SessionEvent`]s — the
 /// state half of [`RtmpIngestSession`], split out so it needs no socket and is
-/// unit-testable by feeding it events directly.
-#[derive(Default)]
+/// unit-testable by feeding it events directly. The gate is the shared
+/// [`ProgramTracker`] with deferred establishment: a batch that carried a
+/// sample resolves the track set declared by the end of that batch.
 struct FlvEvents {
-    /// Track specs resolved so far — frozen into `known_track_ids` once
-    /// established (see the module doc's "`Established` gates on the first
-    /// `Sample`" note).
-    specs: Vec<TrackSpec>,
-    known_track_ids: BTreeSet<TrackId>,
-    established: bool,
+    tracker: ProgramTracker,
     pending: VecDeque<SessionEvent>,
+    /// The track set last announced, as the tests observe it.
+    #[cfg(test)]
+    specs: Vec<TrackSpec>,
+}
+
+impl Default for FlvEvents {
+    fn default() -> Self {
+        FlvEvents {
+            tracker: ProgramTracker::new().with_deferred_establishment(),
+            pending: VecDeque::new(),
+            #[cfg(test)]
+            specs: Vec::new(),
+        }
+    }
 }
 
 impl RtmpIngestSession {
@@ -637,85 +653,30 @@ impl RtmpIngestSession {
 }
 
 impl FlvEvents {
-    /// Translate one batch of demux events (see the struct's owner for the
-    /// "`Established` gates on the first `Sample`" rules).
+    /// Translate one batch of demux events (see the module doc's
+    /// "`Established` gates on the first `Sample`").
     fn ingest(&mut self, batch: Vec<DemuxEvent>) {
-        let mut newly_seen_samples: Vec<(TrackId, Sample)> = Vec::new();
         for ev in batch {
             match ev {
-                DemuxEvent::TrackAdded(spec) if !self.established => {
-                    self.specs.push(spec);
-                    // A track resolving *after* establishment is a
-                    // genuinely non-conformant encoder (Annex E requires the
-                    // sequence header before any media for that track) —
-                    // ignored, mirroring `media_plane::ts_session::ProgramTracker`'s own
-                    // "unrouted track" policy for a post-connect PMT bump.
-                }
+                DemuxEvent::TrackAdded(spec) => self.tracker.track_added(spec),
                 DemuxEvent::Sample {
                     track_id, sample, ..
-                } => {
-                    if !self.established {
-                        // Buffered, not dropped — re-emitted below the
-                        // moment establishment fires, whichever sample(s)
-                        // triggered it included.
-                        newly_seen_samples.push((track_id, sample));
-                    } else if self.known_track_ids.contains(&track_id) {
-                        self.pending.push_back(SessionEvent::Sample {
-                            program: ProgramId(0),
-                            track_id,
-                            retention: RetentionClass::Timed,
-                            sample,
-                        });
-                    }
-                    // A sample for a track not in `known_track_ids` (only
-                    // possible for the non-conformant late-track case noted
-                    // above) is dropped, exactly like `media_plane::ts_session`'s
-                    // unrouted-track policy.
-                }
-                // A mid-stream codec-config change (a new `avcC`/ASC sequence
-                // header — a re-encode, an SD/HD switch; audit deferred item
-                // "ProgramTracker ignores TrackUpdated"): the demux only emits
-                // this for a config that really changed. Adopt the new spec;
-                // once established, announce the new track set so the route
-                // rebuilds its init segment instead of describing a stream
-                // that is no longer being sent. Before establishment the
-                // buffered spec is simply replaced. An update for a track
-                // never announced is ignored (the late-track policy above).
-                DemuxEvent::TrackUpdated(spec) => {
-                    if let Some(existing) =
-                        self.specs.iter_mut().find(|s| s.track_id == spec.track_id)
-                    {
-                        *existing = spec;
-                        if self.established {
-                            self.pending.push_back(SessionEvent::TracksChanged {
-                                program: ProgramId(0),
-                                tracks: self.specs.clone(),
-                            });
-                        }
-                    }
-                }
+                } => self.tracker.sample(track_id, sample),
+                DemuxEvent::TrackUpdated(spec) => self.tracker.track_updated(spec),
                 _ => {}
             }
         }
-
-        if !self.established && !newly_seen_samples.is_empty() {
-            self.known_track_ids = self.specs.iter().map(|s| s.track_id).collect();
-            self.pending.push_back(SessionEvent::NewProgram {
-                program: ProgramId(0),
-                tracks: self.specs.clone(),
-            });
-            self.pending.push_back(SessionEvent::Established);
-            self.established = true;
-            for (track_id, sample) in newly_seen_samples {
-                if self.known_track_ids.contains(&track_id) {
-                    self.pending.push_back(SessionEvent::Sample {
-                        program: ProgramId(0),
-                        track_id,
-                        retention: RetentionClass::Timed,
-                        sample,
-                    });
-                }
+        if self.tracker.holds_samples() {
+            self.tracker.tracks_resolved();
+        }
+        while let Some(event) = self.tracker.poll() {
+            #[cfg(test)]
+            if let SessionEvent::NewProgram { tracks, .. }
+            | SessionEvent::TracksChanged { tracks, .. } = &event
+            {
+                self.specs.clone_from(tracks);
             }
+            self.pending.push_back(event);
         }
     }
 }
