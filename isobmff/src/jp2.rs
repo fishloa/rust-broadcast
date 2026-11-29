@@ -1717,7 +1717,7 @@ pub enum UuidInfoChild {
     /// The UUID List box.
     List(UuidListBox),
     /// The Data Entry URL box (I.7.3.2), the same syntax as ISO/IEC
-    /// 14496-12's `url `.
+    /// 14496-12:2026's `url `.
     Url(crate::init_segment::DataEntryUrlBox),
     /// Any other box, kept as read.
     Other(OpaqueBox),

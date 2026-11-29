@@ -26,6 +26,7 @@ use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{
     OpaqueBox, bounded_entry_count, capture_children, check_entry_count, full_box_body, put,
+    same_bytes,
 };
 use crate::box_types::{
     BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, FULLBOX_EXTRA_SIZE, box_len, parse_box, write_box_header,
@@ -1379,7 +1380,11 @@ impl<'a> Parse<'a> for SrmContainerBox {
         let mut messages = Vec::with_capacity(bounded_entry_count(remaining, minimum, count));
         for _ in 0..count {
             let (item, used) = parse_box(&body[cursor..])?;
-            messages.push(SrmBox::parse(item.bytes)?);
+            let message = SrmBox::parse(item.bytes)?;
+            if !same_bytes(&message, item.bytes) {
+                return Err(Error::InvalidInput("srmb does not write back to its bytes"));
+            }
+            messages.push(message);
             cursor += used;
         }
         Ok(Self {

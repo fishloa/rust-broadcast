@@ -679,6 +679,9 @@ impl<'a> Parse<'a> for ComponentPaletteBox {
         let row_len: usize = components.iter().map(|c| c.value_len()).sum();
         let values_count = be_u32(body, cursor, what)? as usize;
         cursor += U32_LEN;
+        if row_len == 0 && values_count != 0 {
+            return Err(Error::InvalidInput("cpal values with no palette component"));
+        }
         crate::box_support::check_entry_count(body.len() - cursor, row_len, values_count, what)?;
         let table = take(
             body,
@@ -1584,6 +1587,14 @@ mod tests {
         let bytes = bytes_of(&value);
         assert_eq!(&bytes[bytes.len() - 3..], &[0x03, 0xFF, 0xAA]);
         assert_eq!(ComponentPaletteBox::parse(&bytes).unwrap(), value);
+    }
+
+    #[test]
+    fn a_palette_with_no_components_cannot_claim_values() {
+        let bytes = [
+            0, 0, 0, 18, b'c', b'p', b'a', b'l', 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF,
+        ];
+        assert!(ComponentPaletteBox::parse(&bytes).is_err());
     }
 
     #[test]

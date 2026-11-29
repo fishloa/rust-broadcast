@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Fuzz target `isobmff_registered_families` round-trips every box of the
+  DVB, OMA DRM, DECE, JP2 and uncompressed-video families byte for byte. Its
+  first run found a `cpal` with no palette components claiming four billion
+  entries, which allocated before refusing; such a box is now refused.
 - The MP4RA V3C carriage codes (ISO/IEC 23090-10, held only as the second
   DIS) stay held, untyped: nothing machine-readable or written by a tool here
   can cross-check the draft. `v3mp` and `v3st`, which that draft does not
