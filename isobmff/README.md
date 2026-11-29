@@ -170,7 +170,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `boxes.csv` | 281 | 143 | 52 | 63 | 23 |
 | `boxes-qt.csv` | 16 | 7 | 0 | 2 | 7 |
 | `boxes-udta.csv` | 42 | 24 | 14 | 4 | 0 |
-| `brands.csv` | 291 | 107 | 62 | 122 | 0 |
+| `brands.csv` | 291 | 148 | 22 | 121 | 0 |
 | `checksum-types.csv` | 2 | 0 | 0 | 0 | 2 |
 | `color-types.csv` | 5 | 4 | 0 | 1 | 0 |
 | `data-references.csv` | 4 | 4 | 0 | 0 | 0 |
@@ -195,8 +195,8 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `track-references-qt.csv` | 5 | 5 | 0 | 0 | 0 |
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
-| `unlisted.csv` | 61 | 45 | 2 | 8 | 6 |
-| **Total** | 1566 | 777 | 241 | 395 | 153 |
+| `unlisted.csv` | 61 | 45 | 1 | 8 | 7 |
+| **Total** | 1566 | 818 | 200 | 394 | 154 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -226,7 +226,6 @@ being findable free is not the same as that document defining the code.
 
 | Specification | Codes |
 |---|---:|
-| CMAF | 41 |
 | V3C-SYS | 34 |
 | UNCV | 32 |
 | Apple | 30 |

@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- The fMP4/CMAF validator reports the CMAF brand constraints (ISO/IEC
+  23000-19 draft CD Ed.4) as findings: `init.ftyp.cmaf-segment-brand` (a
+  `cmfs`/`cmfl`/`cmff`/`cmfr` brand in a `ftyp`, Table 7.1),
+  `init.ftyp.cmaf-minor-version`/`media.styp.cmaf-minor-version` (7.2), and,
+  where the `ftyp` or `styp` declares `cmf2`, `init.cmf2.edit-list` (7.7.2) and
+  `media.cmf2.trun-version`/`sample-duration`/`sample-size`/`sample-flags`
+  (7.7.3). The `styp` segment-brand check reads typed brands, so an unregistered
+  `cmf*` code no longer counts as a segment brand.
 - `Mp4DemuxConfig::with_mode`/`mode`: how strictly the MP4 demuxer's reader
   treats a known fault. Best effort is the default (a fault that still leaves
   media addressable is delivered and published as `DemuxEvent::Damage` beside

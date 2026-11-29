@@ -5178,6 +5178,9 @@ impl Serialize for MediaBox {
 // EditBox — edts (container: elst)
 // ---------------------------------------------------------------------------
 
+/// Four-CC of the Edit Box (`edts`, ISO/IEC 14496-12:2026 §8.6.5).
+pub const EDTS: [u8; 4] = *b"edts";
+
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct EditBox {
@@ -5276,7 +5279,7 @@ impl Serialize for EditBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         serialize_container(
-            b"edts",
+            &EDTS,
             self.serialized_len(),
             &self.child_order(),
             &self.typed_children(),
