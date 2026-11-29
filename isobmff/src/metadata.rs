@@ -679,7 +679,8 @@ fn push_udta_child(child: &UdtaChild, items: &mut Vec<MetadataItem>) {
         | UdtaChild::Rating(_)
         | UdtaChild::UserRating(_)
         | UdtaChild::Thumbnail(_)
-        | UdtaChild::Orientation(_) => {}
+        | UdtaChild::Orientation(_)
+        | UdtaChild::OmaUri(_) => {}
         UdtaChild::Opaque(opaque) => items.push(MetadataItem::Opaque(opaque.clone())),
     }
 }

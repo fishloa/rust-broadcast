@@ -409,7 +409,48 @@ two `moof`s. Own work, MIT OR Apache-2.0.
 
 Own work, MIT OR Apache-2.0. Generated with kvazaar 2.3.2 and GPAC 26.07, values
 checked against `MP4Box -diso`.
-
 | File | Command | Proves |
 |---|---|---|
 | `hevc-tiles.mp4` | `ffmpeg -f lavfi -i testsrc=size=256x128:rate=10 -frames:v 4 -pix_fmt yuv420p -f rawvideo in.yuv`; `kvazaar -i in.yuv --input-res 256x128 --tiles 2x1 --slices tiles --mv-constraint frametilemargin --preset ultrafast -q 40 -o tiled.hevc`; `MP4Box -add tiled.hevc:split_tiles -new hevc-tiles.mp4` | an `hvc2` tile base track with a `sabt` reference, two `hvt1` tile tracks with `tbas` references, and one `trif` sample group per tile track (`TileRegionGroupEntry ID="2" … independent="1" full_picture="0" filter_disabled="1" x="0" y="0" w="128" h="128"`, and `ID="3"` at `x="128"`) |
+## `oma/`
+OMA DRM Content Format 2.0.1 files (OMA-TS-DRM-DCF-V2_0_1-20080226-A). Own
+work, MIT OR Apache-2.0. The source media are ffmpeg/lavfi test signals
+(`sine=frequency=440:duration=0.5` encoded `-c:a aac -b:a 32k` as `in.mp4`;
+`testsrc=size=64x48` one frame as `tiny.jpg`); the keys are the AES test key
+`2b7e151628aed2a6abf7158809cf4f3c`, so nothing protected is protected.
+| `gpac-pdcf-ctr.mp4` | `MP4Box -crypt drm.xml in.mp4` (GPAC 26.07; `CrypTrack scheme_type="odkm" IV_size="16" contentID=... rightsIssuerURL=...`) | a PDCF `odkm` with `ohdr` first and `odaf` second (`EncryptionMethod="2"`, `odaf data="0x00000000000010"`) |
+| `bento4-pdcf-ctr.mp4` | `mp4encrypt --method OMA-PDCF-CTR --key 1:<k>:0001020304050607 --property 1:ContentId:cid:bento4-pdcf@example.com --property 1:RightsIssuerUrl:http://ri.example.com/roap --property 1:Silent:on-demand in.mp4` (Bento4 1.6.0) | a PDCF `odkm` that writes `odaf` before `ohdr`, and a textual header |
+| `bento4-dcf-cbc.odf` | `mp4dcfpackager --method CBC --content-type image/jpeg --content-id cid:bento4-dcf@example.com --rights-issuer http://ri.example.com/roap --key <k>:<iv> --textual-header Silent:on-demand;http://ri.example.com/silent --textual-header Content-Location:tiny.jpg tiny.jpg` (Bento4 1.6.0) | a Discrete Media DCF: `odcf` brand, 64-bit `odrm`/`odda`, `odhe`, two textual headers |
+| `dcf-full.odf` | written field by field to the clause 5 and 6 syntax (no tool writes the optional boxes); decoded by Bento4 `mp4dump` (every box) and GPAC `MP4Box -diso` (`mdri`, `odtt`, `odrb`) | `grpi`, `odhe` flag 1 with `udta`/`icnu`/`infu`, and an `mdri` with `odtt`, `odrb` and `free` |
+## `dece/ffmpeg-dece-boxes.mp4`
+DECE Common File Format 2.2 boxes in a real fragmented AVC file. Own work, MIT
+OR Apache-2.0. The source is
+`ffmpeg -f lavfi -i testsrc=size=64x48:rate=10 -t 1 -c:v libx264 -g 5 -bf 1 -pix_fmt yuv420p -movflags +frag_keyframe+empty_moov+default_base_moof -tag:v avc1`
+(two fragments of five samples). No tool writes the DECE boxes, so they were
+added field by field to the 2.2 syntax: `ccff` and `uvvu` appended to the
+`ftyp` compatible brands; a `bloc` after the `ftyp`; `coin` (version 1, three
+brand entries, one asset id, one dependent asset id) and `ainf` (hidden,
+`profile_version` 0x02323220) at the end of the `moov`; and in each `traf` an
+`avcn` holding the sample entry's own `avcC` record and a `trik` (IDR level 1,
+then unknown level 2). Each `trun` `data_offset` and the `tfra` `moof_offset`s
+were moved by the bytes added, and `ffprobe -count_frames` still decodes all
+ten frames. `MP4Box -diso` decodes `bloc`, `ainf` and `trik`.
+## `jp2/`
+Rec. ITU-T T.800 (06/2019) Annex I JP2 files. Own work, MIT OR Apache-2.0.
+The source images are ffmpeg/lavfi `testsrc=size=32x24` single frames.
+| `opj-rgb.jp2` | `opj_compress -i rgb.png -o opj-rgb.jp2 -n 3 -r 20` (OpenJPEG 2.5.4) | `jP`, `ftyp` (`jp2 `), `jp2h` with `ihdr` (3 components, 8-bit) and an enumerated sRGB `colr`, `jp2c` |
+| `opj-rgba.jp2` | `opj_compress -i rgba.png -o opj-rgba.jp2 -n 3 -r 20` | a `cdef` box: three colour channels and one opacity channel |
+| `palette-res-uinf.jp2` | `opj_compress` of a greyscale `testsrc` PGM (`-n 3 -r 10`), then boxes added field by field to the Annex I syntax: in `jp2h` an sRGB `colr`, a 256-entry three-column 8-bit `pclr`, a `cmap` mapping component 0 through palette columns 0 to 2, and a `res ` with `resc` (11811/1 x 10^0 both ways) and `resd` (72/254 x 10^4); after `jp2c` a `uinf` (`ulst` with one UUID, `url ` `http://example.com/jp2-vendor`), a `uuid` and an `xml ` box | the palette path, both resolution boxes and the UUID Info superbox; `opj_decompress` decodes it and `exiftool -v2` reports `CaptureYResolution = 11811`, `DisplayYResolution = 0.2834646` (72/254), `URL = http://example.com/jp2-vendor` |
+| `bpcc-rgb.jp2` | `opj-rgb.jp2` with `ihdr` `BPC` set to 255 and a `bpcc` box (7, 7, 7) added after `ihdr` | `bpcc`; `exiftool` reports `BitsPerComponent : Variable`. Annex I says `bpcc` is absent when every component has the same depth; this file states the equal depths anyway, which every reader tried decodes |
+## `uncv/`
+ISO/IEC 23001-17 uncompressed video and images written by GPAC 26.07's
+`uncvg` filter (`gpac -i uncvg:<options> -o <file>`), 16x8 pixels. Own work,
+MIT OR Apache-2.0; values checked against `MP4Box -diso`.
+| File | `uncvg` options | Proves |
+| `gpac-uncv-rgb.mp4` | `vsize=16x8:c=R8,G8,B8:dur=1/5` | an `uncv` track entry with `cmpd` (4, 5, 6) and a version-0 `uncC` |
+| `gpac-unci-rgb.heic` | `vsize=16x8:c=R8,G8,B8:fps=0:dur=0` | an `unci` item with `cmpd` and `uncC` properties |
+| `gpac-unci-pal.heic` | `c=p8:fps=0:dur=0` | `cmpd` with a palette component and a 10-entry `cpal` |
+| `gpac-unci-bayer.heic` | `c=f8:fps=0:dur=0` | a filter-array component and a 2x2 `cpat` |
+| `gpac-unci-bpm.heic` | `c=R8,G8,B8:bpm=c2,r3,4x5:fps=0:dur=0` | `sbpm` with one bad row, column and pixel |
+| `gpac-unci-cloc.heic` | `c=Y8,U8,V8:sampling=420:interleave=comp:cloc=2:fps=0:dur=0` | 4:2:0 planar `uncC` and `cloc` |
+| `gpac-unci-stereo.heic` | `c=R8,G8,B8:stereo:fps=0:dur=0` | `fpac` (packing 3, interpretation 1) |

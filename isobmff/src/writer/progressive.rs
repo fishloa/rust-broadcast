@@ -1161,6 +1161,8 @@ fn stbl_four_cc(child: &StblChild) -> [u8; crate::box_types::BOX_TYPE_SIZE] {
         StblChild::Stdp(_) => *b"stdp",
         StblChild::Padb(_) => *b"padb",
         StblChild::Csgp(_) => *b"csgp",
+        StblChild::Dstg(_) => crate::dvb_file::DSTG,
+        StblChild::Dsgd(_) => crate::dvb_file::DSGD,
         StblChild::Opaque(bytes) => bytes
             .get(BOX_TYPE_OFFSET..BOX_HEADER_MIN_SIZE)
             .and_then(|slice| <[u8; BOX_TYPE_SIZE]>::try_from(slice).ok())

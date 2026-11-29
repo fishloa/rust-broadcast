@@ -110,7 +110,7 @@ fn find_entries(data: &[u8], code: &[u8; BOX_TYPE_SIZE], out: &mut Vec<Vec<u8>>)
     }
 }
 
-fn find(data: &[u8], code: &[u8; BOX_TYPE_SIZE], out: &mut Vec<Vec<u8>>) {
+pub fn find(data: &[u8], code: &[u8; BOX_TYPE_SIZE], out: &mut Vec<Vec<u8>>) {
     for item in BoxIter::new(data) {
         let Ok(item) = item else { break };
         let fourcc = item.four_cc();
@@ -121,7 +121,7 @@ fn find(data: &[u8], code: &[u8; BOX_TYPE_SIZE], out: &mut Vec<Vec<u8>>) {
             b"moov" | b"trak" | b"mdia" | b"minf" | b"stbl" | b"dinf" | b"edts" | b"mvex"
             | b"moof" | b"traf" | b"mfra" | b"udta" | b"iprp" | b"ipco" | b"grpl" | b"strk"
             | b"sinf" | b"schi" | b"hnti" | b"hinf" | b"wave" | b"gmhd" | b"tapt" | b"tref"
-            | b"trgr" | b"ipro" => find(item.body, code, out),
+            | b"trgr" | b"ipro" | b"mdri" => find(item.body, code, out),
             b"meta" => find(item.body.get(4..).unwrap_or_default(), code, out),
             b"stsd" => find_entries(item.body.get(8..).unwrap_or_default(), code, out),
             _ => {}
@@ -129,7 +129,7 @@ fn find(data: &[u8], code: &[u8; BOX_TYPE_SIZE], out: &mut Vec<Vec<u8>>) {
     }
 }
 
-fn one(path: &str, code: &[u8; BOX_TYPE_SIZE]) -> Vec<u8> {
+pub fn one(path: &str, code: &[u8; BOX_TYPE_SIZE]) -> Vec<u8> {
     let data = fixtures::read(path);
     let mut found = Vec::new();
     find(&data, code, &mut found);

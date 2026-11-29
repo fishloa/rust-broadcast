@@ -510,7 +510,242 @@ fn substream_box_bytes(code: &str) -> Option<Vec<u8>> {
     Some(boxed(code, &body))
 }
 
+fn dvb_index_configuration() -> isobmff::dvb_file::IndexConfiguration {
+    use isobmff::dvb_file::{
+        Accuracy, IndexCharacteristics, IndexConfiguration, IndexInaccuracy, StaticIndexInfo,
+    };
+    IndexConfiguration::new(
+        IndexCharacteristics::new(
+            *b"pcr ",
+            0,
+            8,
+            StaticIndexInfo::Inaccuracy {
+                inaccuracy: IndexInaccuracy::new(
+                    Accuracy::Accurate,
+                    Accuracy::Accurate,
+                    None,
+                    None,
+                ),
+                extension: vec![],
+            },
+        ),
+        16,
+    )
+}
+
+fn dvb_index_entry(code: &str) -> isobmff::dvb_file::DvbIndexSampleEntry {
+    let level = if code == "mlix" {
+        isobmff::dvb_file::DvbIndexLevel::Movie
+    } else {
+        isobmff::dvb_file::DvbIndexLevel::Track
+    };
+    isobmff::dvb_file::DvbIndexSampleEntry::new(level, 0, dvb_index_configuration())
+}
+
+/// A typed instance of each DVB File Format box (ETSI TS 102 833 V1.2.1
+/// 5.3.4, 5.4.6), round-tripped byte for byte.
+fn prove_dvb_box(code: &str) -> Option<std::result::Result<(), String>> {
+    use isobmff::dvb_file as dvb;
+    fn trip<T>(code: &str, value: &T) -> std::result::Result<(), String>
+    where
+        T: for<'a> broadcast_core::Parse<'a, Error = isobmff::error::Error>
+            + broadcast_core::Serialize<Error = isobmff::error::Error>
+            + PartialEq
+            + std::fmt::Debug,
+    {
+        let bytes = bytes_of(value);
+        let parsed = T::parse(&bytes).map_err(|e| format!("{code}: {e:?}"))?;
+        if &parsed != value || bytes_of(&parsed) != bytes {
+            return Err(format!("{code}: no byte-exact round trip"));
+        }
+        Ok(())
+    }
+    Some(match code {
+        "dstg" => trip(
+            code,
+            &dvb::DvbSampleToGroupBox::new(
+                *b"pcr ",
+                0,
+                vec![dvb::DvbIndexRecord::new(1, 1, vec![0; 8])],
+            ),
+        ),
+        "dsgd" => trip(
+            code,
+            &dvb::DvbSampleGroupDescriptionBox::new(dvb_index_configuration(), 0, vec![vec![1]]),
+        ),
+        "srmb" => trip(code, &dvb::SrmBox::new(1, vec![0xAB])),
+        "srmc" => trip(
+            code,
+            &dvb::SrmContainerBox::new(vec![dvb::SrmBox::new(1, vec![0xAB])]),
+        ),
+        _ => return None,
+    })
+}
+
+/// A typed instance of each OMA DRM Content Format 2.0.1 box, round-tripped
+/// byte for byte.
+fn prove_oma_box(code: &str) -> Option<std::result::Result<(), String>> {
+    use isobmff::oma_drm as oma;
+    fn trip<T>(code: &str, value: &T) -> std::result::Result<(), String>
+    where
+        T: for<'a> broadcast_core::Parse<'a, Error = isobmff::error::Error>
+            + broadcast_core::Serialize<Error = isobmff::error::Error>
+            + PartialEq
+            + std::fmt::Debug,
+    {
+        let bytes = bytes_of(value);
+        let parsed = T::parse(&bytes).map_err(|e| format!("{code}: {e:?}"))?;
+        if &parsed != value || bytes_of(&parsed) != bytes {
+            return Err(format!("{code}: no byte-exact round trip"));
+        }
+        Ok(())
+    }
+    let headers = || {
+        oma::CommonHeadersBox::new(
+            oma::EncryptionMethod::Aes128Cbc,
+            oma::PaddingScheme::Rfc2630,
+            0,
+            b"cid:x".to_vec(),
+            vec![],
+        )
+    };
+    let group =
+        || oma::GroupIdBox::new(oma::EncryptionMethod::Aes128Cbc, b"urn:g".to_vec(), vec![1]);
+    let discrete = || oma::DiscreteHeadersBox::new(b"image/jpeg".to_vec(), headers(), None);
+    Some(match code {
+        "ohdr" => trip(code, &headers()),
+        "grpi" => trip(code, &group()),
+        "odaf" => trip(code, &oma::AuFormatBox::new(true, 0, 16)),
+        "odhe" => trip(code, &discrete()),
+        "odda" => trip(code, &oma::ContentObjectBox::new(vec![0; 16])),
+        "odrm" => trip(
+            code,
+            &oma::ContainerBox::new(discrete(), oma::ContentObjectBox::new(vec![0; 16])),
+        ),
+        "icnu" => trip(
+            code,
+            &oma::UriUserDataBox::new(oma::UriUserDataKind::IconUri, b"http://i".to_vec()),
+        ),
+        "infu" => trip(
+            code,
+            &oma::UriUserDataBox::new(oma::UriUserDataKind::InfoUrl, b"http://i".to_vec()),
+        ),
+        "odtt" => trip(code, &oma::TransactionTrackingBox::new([0x30; 16])),
+        "odrb" => trip(code, &oma::RightsObjectBox::new(vec![1, 2])),
+        "mdri" => trip(
+            code,
+            &oma::MutableDrmInformationBox::new(vec![oma::MutableDrmChild::RightsObject(
+                oma::RightsObjectBox::new(vec![1]),
+            )]),
+        ),
+        "odkm" => trip(code, &oma::KmsBox::new(headers(), None)),
+        _ => return None,
+    })
+}
+
+/// A typed instance of each DECE CFF 2.2 box, round-tripped byte for byte.
+fn prove_dece_box(code: &str) -> Option<std::result::Result<(), String>> {
+    use isobmff::dece;
+    let bytes = match code {
+        "coin" => bytes_of(&dece::ContentInformationBox::new(
+            b"m", b"p", b"c", b"", b"en",
+        )),
+        "avcn" => boxed("avcn", &[1, 66, 0, 30, 0xFF, 0xE0, 0]),
+        "trik" => bytes_of(&dece::TrickPlayBox::new(vec![dece::TrickPlayEntry::new(
+            dece::PicType::Idr,
+            1,
+        )])),
+        "bloc" => bytes_of(&dece::BaseLocationBox::new(b"http://b", b"")),
+        "ainf" => bytes_of(&dece::AssetInformationBox::new(false, 0, b"urn:x")),
+        _ => return None,
+    };
+    let again = match code {
+        "coin" => dece::ContentInformationBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "avcn" => dece::AvcNalBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "trik" => dece::TrickPlayBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "bloc" => dece::BaseLocationBox::parse(&bytes).map(|v| bytes_of(&v)),
+        _ => dece::AssetInformationBox::parse(&bytes).map(|v| bytes_of(&v)),
+    };
+    Some(match again {
+        Ok(again) if again == bytes => Ok(()),
+        Ok(_) => Err(format!("{code}: no byte-exact round trip")),
+        Err(e) => Err(format!("{code}: {e:?}")),
+    })
+}
+
+/// A typed instance of each JP2 box (Rec. ITU-T T.800 (06/2019) Annex I),
+/// round-tripped byte for byte.
+fn prove_jp2_box(code: &str) -> Option<std::result::Result<(), String>> {
+    use isobmff::jp2;
+    let depth = jp2::ComponentPrecision::new(false, 8).expect("8-bit");
+    let header = || jp2::ImageHeaderBox::new(1, 1, 1, Some(depth));
+    let bytes = match code {
+        "jP" => bytes_of(&jp2::SignatureBox::new()),
+        "ihdr" => bytes_of(&header()),
+        "bpcc" => bytes_of(&jp2::BitsPerComponentBox::new(vec![depth])),
+        "pclr" => bytes_of(&jp2::PaletteBox::new(vec![depth], vec![vec![1]])),
+        "cmap" => bytes_of(&jp2::ComponentMappingBox::new(vec![
+            jp2::ComponentMapping::new(0, jp2::MappingType::Palette, 0),
+        ])),
+        "cdef" => bytes_of(&jp2::ChannelDefinitionBox::new(vec![
+            jp2::ChannelDefinition::new(0, jp2::ChannelType::Colour, 1),
+        ])),
+        "resc" | "resd" => bytes_of(&jp2::GridResolutionBox::new(
+            if code == "resc" {
+                jp2::ResolutionKind::Capture
+            } else {
+                jp2::ResolutionKind::DefaultDisplay
+            },
+            (1, 1, 0),
+            (1, 1, 0),
+        )),
+        "res" => bytes_of(&jp2::ResolutionBox::new(vec![jp2::ResolutionChild::Grid(
+            jp2::GridResolutionBox::new(jp2::ResolutionKind::Capture, (1, 1, 0), (1, 1, 0)),
+        )])),
+        "jp2h" => bytes_of(&jp2::Jp2HeaderBox::new(vec![
+            jp2::Jp2HeaderChild::ImageHeader(header()),
+        ])),
+        "jp2c" => bytes_of(&jp2::ContiguousCodestreamBox::new(vec![0xFF, 0x4F])),
+        "ulst" => bytes_of(&jp2::UuidListBox::new(vec![[7; 16]])),
+        "uinf" => bytes_of(&jp2::UuidInfoBox::new(vec![jp2::UuidInfoChild::List(
+            jp2::UuidListBox::new(vec![[7; 16]]),
+        )])),
+        _ => return None,
+    };
+    let again = match code {
+        "jP" => jp2::SignatureBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "ihdr" => jp2::ImageHeaderBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "bpcc" => jp2::BitsPerComponentBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "pclr" => jp2::PaletteBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "cmap" => jp2::ComponentMappingBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "cdef" => jp2::ChannelDefinitionBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "resc" | "resd" => jp2::GridResolutionBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "res" => jp2::ResolutionBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "jp2h" => jp2::Jp2HeaderBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "jp2c" => jp2::ContiguousCodestreamBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "ulst" => jp2::UuidListBox::parse(&bytes).map(|v| bytes_of(&v)),
+        _ => jp2::UuidInfoBox::parse(&bytes).map(|v| bytes_of(&v)),
+    };
+    Some(match again {
+        Ok(again) if again == bytes => Ok(()),
+        Ok(_) => Err(format!("{code}: no byte-exact round trip")),
+        Err(e) => Err(format!("{code}: {e:?}")),
+    })
+}
+
 fn prove_box(code: &str) -> std::result::Result<(), String> {
+    if let Some(result) = prove_jp2_box(code) {
+        return result;
+    }
+    if let Some(result) = prove_dece_box(code) {
+        return result;
+    }
+    if let Some(result) = prove_dvb_box(code) {
+        return result;
+    }
+    if let Some(result) = prove_oma_box(code) {
+        return result;
+    }
     if code == "tran" {
         let bytes = boxed("tran", &[0]);
         let parsed = isobmff::avc_config::TranscodingInfoBox::parse(&bytes)
@@ -698,6 +933,16 @@ fn sample_entry_bytes(code: &str) -> Result<Vec<u8>, String> {
                 &isobmff::mp4esds::Mp4AudioEnhancementSampleEntry::new(44_100),
             ));
         }
+        "ixse" | "mlix" => {
+            return Ok(bytes_of(&dvb_index_entry(code)));
+        }
+        "uncv" => {
+            let mut body = vec![0u8; 78];
+            body.extend_from_slice(&bytes_of(&isobmff::uncv::ComponentDefinitionBox::new(
+                vec![isobmff::uncv::ComponentDefinition::new(4)],
+            )));
+            return Ok(boxed(code, &body));
+        }
         _ => &[],
     };
     let mut body = vec![0u8; fixed];
@@ -878,6 +1123,35 @@ fn property_bytes(code: &str) -> Option<Vec<u8>> {
         "av1C" => boxed("av1C", &[0x80, 0, 0, 0]),
         "subs" => boxed("subs", &[0u8; 8]),
         "jpgC" => boxed("jpgC", &[0xFF, 0xD8]),
+        "cmpd" => bytes_of(&isobmff::uncv::ComponentDefinitionBox::new(vec![
+            isobmff::uncv::ComponentDefinition::new(4),
+        ])),
+        "uncC" => bytes_of(&isobmff::uncv::UncompressedFrameConfigBox::new(
+            [0; 4],
+            isobmff::uncv::FrameLayout::new(
+                vec![isobmff::uncv::FrameComponent::new(0, 7, 0, 0)],
+                0,
+                0,
+            ),
+        )),
+        "cpal" => bytes_of(&isobmff::uncv::ComponentPaletteBox::new(
+            vec![isobmff::uncv::PaletteComponent::new(1, 7, 0)],
+            vec![vec![0xFF]],
+        )),
+        "cpat" => bytes_of(&isobmff::uncv::ComponentPatternBox::new(
+            1,
+            1,
+            vec![isobmff::uncv::PatternCell::new(0, 1.0)],
+        )),
+        "sbpm" => bytes_of(&isobmff::uncv::SensorBadPixelsMapBox::new(
+            vec![],
+            false,
+            vec![1],
+            vec![],
+            vec![],
+        )),
+        "cloc" => bytes_of(&isobmff::uncv::ChromaLocationBox::new(2)),
+        "fpac" => bytes_of(&isobmff::uncv::FramePackingInfoBox::new(3, 1, false)),
         _ => return None,
     };
     Some(bytes)

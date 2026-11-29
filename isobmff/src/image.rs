@@ -1992,6 +1992,9 @@ pub enum ItemProperty {
     Subs(crate::sample_groups::SubSampleInformationBox),
     /// `stvi`: stereoscopic video information (ISO/IEC 14496-12:2026 13.5.4).
     Stvi(crate::track_desc::StereoVideoBox),
+    /// An uncompressed-image property (`cmpd`, `uncC`, `cpal`, `cpat`,
+    /// `sbpm`, `cloc`, `fpac`; ISO/IEC 23001-17 draft).
+    Uncompressed(crate::uncv::UncvProperty),
     /// Any property this crate does not model, preserved box and all.
     Opaque(OpaqueBox),
 }
@@ -2054,6 +2057,7 @@ impl ItemProperty {
             Self::Reve(_) => crate::image_props::REVE,
             Self::Ndwt(_) => crate::image_props::NDWT,
             Self::MskC(_) => crate::image_props::MSKC,
+            Self::Uncompressed(value) => value.fourcc(),
             Self::Subs(_) => *b"subs",
             Self::Stvi(_) => crate::track_desc::STVI,
             Self::Opaque(opaque) => opaque.box_type,
@@ -2234,6 +2238,9 @@ impl ItemProperty {
             b"ndwt" => Ok(Self::Ndwt(
                 crate::image_props::NominalDiffuseWhiteProperty::parse(item.bytes)?,
             )),
+            b"cmpd" | b"uncC" | b"cpal" | b"cpat" | b"sbpm" | b"cloc" | b"fpac" => Ok(
+                Self::Uncompressed(crate::uncv::UncvProperty::parse(item.bytes)?),
+            ),
             b"mskC" => Ok(Self::MskC(
                 crate::image_props::MaskConfigurationProperty::parse(item.bytes)?,
             )),
@@ -2324,6 +2331,7 @@ impl Serialize for ItemProperty {
             Self::Reve(value) => value.serialized_len(),
             Self::Ndwt(value) => value.serialized_len(),
             Self::MskC(value) => value.serialized_len(),
+            Self::Uncompressed(value) => value.serialized_len(),
             Self::Subs(value) => value.serialized_len(),
             Self::Stvi(value) => value.serialized_len(),
             Self::Opaque(value) => value.serialized_len(),
@@ -2385,6 +2393,7 @@ impl Serialize for ItemProperty {
             Self::Reve(value) => value.serialize_into(buf),
             Self::Ndwt(value) => value.serialize_into(buf),
             Self::MskC(value) => value.serialize_into(buf),
+            Self::Uncompressed(value) => value.serialize_into(buf),
             Self::Subs(value) => value.serialize_into(buf),
             Self::Stvi(value) => value.serialize_into(buf),
             Self::Opaque(value) => value.serialize_into(buf),

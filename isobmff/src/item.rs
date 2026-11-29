@@ -947,6 +947,9 @@ pub enum ItemType {
     Mski,
     /// `rgan`: a region item (11.3.2).
     Rgan,
+    /// `unci`: an uncompressed image item (ISO/IEC 23001-17 draft, DIS
+    /// w22011 4.3).
+    Unci,
     /// Any other registered or private type.
     Other([u8; BOX_TYPE_SIZE]),
 }
@@ -984,6 +987,7 @@ impl ItemType {
             Self::It35 => *b"it35",
             Self::Mint => *b"mint",
             Self::Mski => *b"mski",
+            Self::Unci => *b"unci",
             Self::Rgan => *b"rgan",
             Self::Other(fourcc) => fourcc,
         }
@@ -1015,6 +1019,7 @@ impl ItemType {
             b"it35" => Self::It35,
             b"mint" => Self::Mint,
             b"mski" => Self::Mski,
+            b"unci" => Self::Unci,
             b"rgan" => Self::Rgan,
             _ => Self::Other(fourcc),
         }
@@ -1061,6 +1066,7 @@ impl ItemType {
             Self::It35 => "it35",
             Self::Mint => "mint",
             Self::Mski => "mski",
+            Self::Unci => "unci",
             Self::Rgan => "rgan",
             Self::Other(_) => "other",
         }

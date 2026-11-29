@@ -166,28 +166,28 @@ structure this crate parses). A code in no list, or in two, fails the test.
 
 | Table | Codes | Typed | Held, untyped | Not held | Not applicable |
 |---|---:|---:|---:|---:|---:|
-| `aux-info-types.csv` | 7 | 2 | 1 | 4 | 0 |
-| `boxes.csv` | 281 | 143 | 52 | 63 | 23 |
+| `aux-info-types.csv` | 7 | 2 | 0 | 5 | 0 |
+| `boxes.csv` | 281 | 176 | 16 | 65 | 24 |
 | `boxes-qt.csv` | 16 | 7 | 0 | 2 | 7 |
 | `boxes-udta.csv` | 42 | 24 | 14 | 4 | 0 |
-| `brands.csv` | 291 | 148 | 22 | 121 | 0 |
+| `brands.csv` | 291 | 156 | 7 | 128 | 0 |
 | `checksum-types.csv` | 2 | 0 | 0 | 0 | 2 |
 | `color-types.csv` | 5 | 4 | 0 | 1 | 0 |
 | `data-references.csv` | 4 | 4 | 0 | 0 | 0 |
 | `entity-groups.csv` | 29 | 24 | 2 | 3 | 0 |
-| `handlers.csv` | 49 | 24 | 15 | 10 | 0 |
-| `item-properties.csv` | 85 | 48 | 18 | 19 | 0 |
+| `handlers.csv` | 49 | 30 | 9 | 10 | 0 |
+| `item-properties.csv` | 85 | 55 | 9 | 21 | 0 |
 | `item-references.csv` | 19 | 18 | 0 | 1 | 0 |
-| `item-types.csv` | 27 | 21 | 2 | 4 | 0 |
+| `item-types.csv` | 27 | 22 | 0 | 5 | 0 |
 | `key-namespaces.csv` | 4 | 4 | 0 | 0 | 0 |
 | `knownduplicates.csv` | 0 | 0 | 0 | 0 | 0 |
 | `multiview-attributes.csv` | 14 | 9 | 2 | 0 | 3 |
 | `oti.csv` | 55 | 0 | 0 | 0 | 55 |
-| `sample-entries.csv` | 191 | 117 | 21 | 53 | 0 |
-| `sample-entries-boxes.csv` | 100 | 42 | 31 | 27 | 0 |
+| `sample-entries.csv` | 191 | 120 | 16 | 55 | 0 |
+| `sample-entries-boxes.csv` | 100 | 49 | 23 | 28 | 0 |
 | `sample-entries-qt.csv` | 59 | 45 | 0 | 14 | 0 |
 | `sample-groups.csv` | 67 | 58 | 3 | 6 | 0 |
-| `schemes.csv` | 24 | 7 | 1 | 16 | 0 |
+| `schemes.csv` | 24 | 8 | 0 | 16 | 0 |
 | `stream-types.csv` | 15 | 0 | 0 | 0 | 15 |
 | `textualcontent.csv` | 25 | 0 | 0 | 0 | 25 |
 | `track-groups.csv` | 10 | 5 | 4 | 1 | 0 |
@@ -196,7 +196,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 45 | 1 | 8 | 7 |
-| **Total** | 1566 | 856 | 194 | 362 | 154 |
+| **Total** | 1566 | 922 | 111 | 378 | 155 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -226,18 +226,12 @@ being findable free is not the same as that document defining the code.
 
 | Specification | Codes |
 |---|---:|
-| V3C-SYS | 34 |
-| UNCV | 32 |
+| V3C-SYS | 32 |
 | Apple | 30 |
 | NALu Video | 23 |
-| JPEG2000 | 17 |
-| DVB | 15 |
-| OMA DRM 2.0 | 12 |
-| DECE | 7 |
-| J2KHEIF | 7 |
+| UNCV | 12 |
 | MPEG-H | 4 |
 | ISO-UNCA | 3 |
-| MJ2 | 3 |
 | HEIF | 1 |
 | ISO | 1 |
 | JPEG Systems | 1 |

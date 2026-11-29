@@ -237,18 +237,21 @@ fn totals() -> Totals {
 /// The seven files under `mp4/mpeg4/` and `mp4/cmaf/` (an MPEG-4 Visual file,
 /// its fragmented form, a two-track MP4Box file, an ffmpeg ALAC M4A, an
 /// embedded `mov_text` subtitle file, and the two GPAC DASH segments) are the
-/// whole difference from the 286-file totals. The seven GPAC CMAF headers and
-/// segments under `mp4/cmaf-brands/` (three init segments, four media
-/// segments) are the whole difference from the 293-file totals.
+/// whole difference from the 286-file totals. From the 293-file totals: the
+/// seven GPAC CMAF headers and segments under `mp4/cmaf-brands/` (three init
+/// segments, four media segments), the HEVC tile file `mp4/nalu/hevc-tiles.mp4`,
+/// the two OMA DRM PDCF files under `mp4/oma/` (one GPAC, one Bento4), the DECE
+/// file `mp4/dece/ffmpeg-dece-boxes.mp4` and the seven GPAC `uncvg` files under
+/// `mp4/uncv/` (one `uncv` track, six `unci` items) are the whole difference.
 const EXPECTED: Totals = Totals {
-    files: 301,
-    movie_reads: 301,
-    item_reads: 20,
-    tracks: 240,
-    samples: 259_215,
-    items: 50,
-    properties: 188,
-    digest: 1_989_349_667_455_057_623,
+    files: 311,
+    movie_reads: 311,
+    item_reads: 26,
+    tracks: 244,
+    samples: 259_276,
+    items: 56,
+    properties: 217,
+    digest: 14_480_195_421_494_310_624,
 };
 
 #[test]

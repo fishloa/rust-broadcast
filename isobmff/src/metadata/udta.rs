@@ -165,6 +165,9 @@ pub enum UdtaChild {
     Thumbnail(crate::threegpp::ThumbnailBox),
     /// 3GPP orientation information (`orie`, TS 26.244 table 8.12d).
     Orientation(crate::threegpp::OrientationInformationBox),
+    /// An OMA DRM icon URI or info URL (`icnu`/`infu`,
+    /// OMA-TS-DRM-DCF-V2_0_1 6.3.2.3.5, 6.3.2.3.6).
+    OmaUri(crate::oma_drm::UriUserDataBox),
     /// Any other child, preserved verbatim.
     Opaque(OpaqueBox),
 }
@@ -193,6 +196,7 @@ impl Serialize for UdtaChild {
             Self::UserRating(rating) => rating.serialized_len(),
             Self::Thumbnail(thumbnail) => thumbnail.serialized_len(),
             Self::Orientation(orientation) => orientation.serialized_len(),
+            Self::OmaUri(uri) => uri.serialized_len(),
             Self::Opaque(opaque) => opaque.serialized_len(),
         }
     }
@@ -218,6 +222,7 @@ impl Serialize for UdtaChild {
             Self::UserRating(rating) => rating.serialize_into(buf),
             Self::Thumbnail(thumbnail) => thumbnail.serialize_into(buf),
             Self::Orientation(orientation) => orientation.serialize_into(buf),
+            Self::OmaUri(uri) => uri.serialize_into(buf),
             Self::Opaque(opaque) => opaque.serialize_into(buf),
         }
     }
@@ -394,6 +399,17 @@ impl Udta {
                     crate::box_support::keep_or_note(child.bytes, notes.as_deref_mut(), |_| {
                         crate::threegpp::OrientationInformationBox::parse_body(child.body)
                             .map(UdtaChild::Orientation)
+                    })?
+                }
+                crate::oma_drm::ICNU | crate::oma_drm::INFU => {
+                    let kind = if fourcc == crate::oma_drm::ICNU {
+                        crate::oma_drm::UriUserDataKind::IconUri
+                    } else {
+                        crate::oma_drm::UriUserDataKind::InfoUrl
+                    };
+                    crate::box_support::keep_or_note(child.bytes, notes.as_deref_mut(), |_| {
+                        crate::oma_drm::UriUserDataBox::parse_body(kind, child.body)
+                            .map(UdtaChild::OmaUri)
                     })?
                 }
                 _ if super::is_text_key(&fourcc) => {

@@ -42,6 +42,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   track references `evcr`, `mixn`, `recr`, `subp`, `vref`, `vreg`, `vvcN`; entity
   groups `acgl`, `amgl`, `swtk`, `vvcb`. The 2022 codes come from the MPEG
   FileFormatConformance syntax of 14496-15:2022. 38 MP4RA codes move to typed.
+- Fuzz target `isobmff_registered_families` round-trips every box of the
+  DVB, OMA DRM, DECE, JP2 and uncompressed-video families byte for byte. Its
+  first run found a `cpal` with no palette components claiming four billion
+  entries, which allocated before refusing; such a box is now refused.
+- The MP4RA V3C carriage codes (ISO/IEC 23090-10, held only as the second
+  DIS) stay held, untyped: nothing machine-readable or written by a tool here
+  can cross-check the draft. `v3mp` and `v3st`, which that draft does not
+  name, are counted as not held.
+- ISO/IEC 23001-17 uncompressed video and images are typed from the draft
+  (DIS w22011 and its improvement text N00802), cross-checked field by field
+  against GPAC 26.07 `uncvg` files (`uncv`): `cmpd`, `uncC`, `cpal`, `cpat`,
+  `sbpm`, `cloc` and `fpac` as item properties (`ItemProperty::Uncompressed`)
+  and `uncv` sample entry children (`SampleEntryVariant::Uncv`), and the
+  `unci` item type. Where the DIS and the files disagree on a field width
+  the files follow the improvement text's editor's notes, and that is the
+  width read. `clev`, `splz`, `snuc`, `disi`, `ilcp`, `ilce`, `scvg` and
+  `stvg` stay held, untyped (no file carries them to cross-check the draft);
+  `taic`, `itai` and `stai` move to not held (they are in Amendment 1, which
+  is not held).
+- The JP2 file format (Rec. ITU-T T.800 (06/2019) Annex I) is typed (`jp2`):
+  `Jp2File` reads a whole JP2 file into the signature `jP  `, the `ftyp`, the
+  `jp2h` superbox (`ihdr`, `bpcc`, the JP2 `colr`, `pclr`, `cmap`, `cdef`,
+  `res ` with `resc`/`resd`), `jp2c` and the `uinf` superbox with `ulst` and
+  `url `; the `jp2 `, `J2P0` and `J2P1` brands map to typed `Brand` values.
+  `jp2i` is pinned not-applicable (T.800 I.6 reserves its contents), and the
+  JPEG 2000 in HEIF and Motion JPEG 2000 codes move to not held: T.800 names
+  none of them, and neither ISO/IEC 15444-16 nor 15444-3 is held.
+- The DECE Common File Format 2.2 boxes are typed (`dece`): the content
+  information `coin`, the AVC NAL unit storage `avcn` (refused when its
+  record would not write back to its own bytes), the trick play `trik`, the
+  base location `bloc` and the asset information `ainf`; the `ccff` and
+  `uvvu` brands map to typed `Brand` values. Unterminated strings, reserved
+  bytes and trailing bytes are carried as read.
+- The OMA DRM Content Format 2.0.1 boxes are typed (`oma_drm`): the common
+  headers `ohdr` with its textual headers and the `grpi` group key, the
+  Discrete Media container `odrm` with `odhe` and `odda` (their 64-bit header
+  form kept), the `icnu`/`infu` user-data boxes (`UdtaChild::OmaUri`), the
+  `mdri` mutable information with `odtt`/`odrb`, and a PDCF track's `odkm`
+  with `odaf` (`SchemeInformationBox::oma_kms`); the `odcf` brand maps to
+  `Brand::Odcf`. `odkm` keeps its children in wire order because Bento4 writes
+  `odaf` before `ohdr`. Four fixtures under `fixtures/mp4/oma/` (GPAC and
+  Bento4 PDCFs, a Bento4 DCF and a DCF carrying every optional box) are
+  asserted against `mp4dump`/`MP4Box -diso`.
+- The DVB File Format (ETSI TS 102 833 V1.2.1) is typed (`dvb_file`): the
+  parallel-indexing `dstg`/`dsgd` boxes (`StblChild::Dstg`/`Dsgd`, read in
+  `stbl`) over the index configuration, characteristics and inaccuracy
+  structures (5.3.2), the `ixse`/`mlix` index sample entries
+  (`SampleEntryVariant::DvbIndex`, 5.3.3.2), and the System Renewability
+  Message boxes `srmc`/`srmb` (5.4.6). The `dvt1`/`dvr1` brands, the
+  `dmbd`/`dtva`/`ipdc`/`uri `/`cpad`/`skmm` handlers and the `cpcm` scheme map
+  to typed `registered` values. Every reserved bit, additional box and
+  trailing byte is carried as read; all 15 DVB codes of the MP4RA tables are
+  typed.
 - The Apple Lossless sample entry is typed (`alac::AlacSampleEntry`, routed as
   `SampleEntryVariant::Alac`): the magic cookie's `ALACSpecificConfig` and
   optional `ALACChannelLayoutInfo` (`AlacSpecificConfig`,

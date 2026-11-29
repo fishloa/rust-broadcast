@@ -1,0 +1,82 @@
+#![no_main]
+
+use broadcast_core::{Parse, Serialize};
+use libfuzzer_sys::fuzz_target;
+
+// The registered-code families typed from the DVB File Format, OMA DRM DCF,
+// DECE CFF, JP2 and ISO/IEC 23001-17 texts, reached from one selector byte.
+// A count or length read from the body must never drive an allocation or an
+// out-of-bounds read, and anything that parses must write back byte for byte.
+fn boxed(fourcc: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(8 + body.len());
+    out.extend_from_slice(&((8 + body.len()) as u32).to_be_bytes());
+    out.extend_from_slice(fourcc);
+    out.extend_from_slice(body);
+    out
+}
+
+fn trip<T>(bytes: &[u8])
+where
+    T: for<'a> Parse<'a, Error = isobmff::Error> + Serialize<Error = isobmff::Error>,
+{
+    if let Ok(value) = T::parse(bytes) {
+        let mut out = vec![0u8; value.serialized_len()];
+        let n = value.serialize_into(&mut out).expect("a parsed box serializes");
+        assert_eq!(&out[..n], bytes, "a parsed box writes back to its bytes");
+    }
+}
+
+fuzz_target!(|data: &[u8]| {
+    let Some((&selector, body)) = data.split_first() else {
+        return;
+    };
+    use isobmff::{dece, dvb_file as dvb, jp2, oma_drm as oma, uncv};
+    match selector % 12 {
+        0 => {
+            trip::<dvb::DvbSampleToGroupBox>(&boxed(b"dstg", body));
+            trip::<dvb::DvbSampleGroupDescriptionBox>(&boxed(b"dsgd", body));
+        }
+        1 => {
+            trip::<dvb::SrmContainerBox>(&boxed(b"srmc", body));
+            trip::<dvb::DvbIndexSampleEntry>(&boxed(b"ixse", body));
+            trip::<dvb::DvbIndexSampleEntry>(&boxed(b"mlix", body));
+        }
+        2 => {
+            trip::<oma::CommonHeadersBox>(&boxed(b"ohdr", body));
+            trip::<oma::KmsBox>(&boxed(b"odkm", body));
+        }
+        3 => {
+            trip::<oma::ContainerBox>(&boxed(b"odrm", body));
+            trip::<oma::MutableDrmInformationBox>(&boxed(b"mdri", body));
+            trip::<oma::DiscreteHeadersBox>(&boxed(b"odhe", body));
+        }
+        4 => {
+            trip::<dece::ContentInformationBox>(&boxed(b"coin", body));
+            trip::<dece::AssetInformationBox>(&boxed(b"ainf", body));
+        }
+        5 => {
+            trip::<dece::AvcNalBox>(&boxed(b"avcn", body));
+            trip::<dece::TrickPlayBox>(&boxed(b"trik", body));
+            trip::<dece::BaseLocationBox>(&boxed(b"bloc", body));
+        }
+        6 => trip::<jp2::Jp2File>(body),
+        7 => {
+            trip::<jp2::Jp2HeaderBox>(&boxed(b"jp2h", body));
+            trip::<jp2::PaletteBox>(&boxed(b"pclr", body));
+            trip::<jp2::UuidInfoBox>(&boxed(b"uinf", body));
+        }
+        8 => {
+            trip::<uncv::ComponentDefinitionBox>(&boxed(b"cmpd", body));
+            trip::<uncv::UncompressedFrameConfigBox>(&boxed(b"uncC", body));
+        }
+        9 => {
+            trip::<uncv::ComponentPaletteBox>(&boxed(b"cpal", body));
+            trip::<uncv::ComponentPatternBox>(&boxed(b"cpat", body));
+            trip::<uncv::SensorBadPixelsMapBox>(&boxed(b"sbpm", body));
+        }
+        10 => trip::<uncv::UncompressedVideoSampleEntry>(&boxed(b"uncv", body)),
+        _ => {
+            let _ = isobmff::image::ItemProperty::parse_box(body);
+        }
+    }
+});
