@@ -68,7 +68,21 @@ fn hls_iv_text_matches_golden() {
             0x70, 0x80,
         ],
     ] {
-        text.push_str(&transmux::sample_aes::format_iv(&iv));
+        let key = broadcast_hls::MediaKey::parse(&format!(
+            "METHOD=AES-128,URI=\"k\",IV=0x{}",
+            broadcast_common::hex::hex_encode(&iv)
+        ))
+        .unwrap();
+        let tag = key.to_tag_line().unwrap();
+        let rendered = format!(
+            "0x{}",
+            broadcast_common::hex::hex_encode(&key.iv.expect("the key carries the IV"))
+        );
+        assert!(
+            tag.ends_with(&rendered),
+            "the tag's IV attribute is the hex text: {tag}"
+        );
+        text.push_str(&rendered);
         text.push('\n');
     }
     check("golden/hls/hls-iv.txt", &text);

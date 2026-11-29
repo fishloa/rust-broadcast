@@ -28,7 +28,7 @@ Cross-cutting facts that drive many rows (all read in code):
 
 ## Section 13 Content protection
 
-The served path (hls-runtime `HlsOrigin` + multimux outputs) has **no encryption path**: no EXT-X-KEY is ever rendered by the origin (git grep of hls-runtime/src/server, multimux/src/output, multimux/src/route.rs for KEY/SAMPLE-AES/HDCP/CPC returns nothing). The building blocks live in libraries only (`broadcast_hls::cenc_ext_x_key`, `transmux::sample_aes::ExtXKey`, `transmux::cenc_encrypt`).
+The served path (hls-runtime `HlsOrigin` + multimux outputs) has **no encryption path**: no EXT-X-KEY is ever rendered by the origin (git grep of hls-runtime/src/server, multimux/src/output, multimux/src/route.rs for KEY/SAMPLE-AES/HDCP/CPC returns nothing). The building blocks live in libraries only (`broadcast_hls::cenc_ext_x_key`, `broadcast_hls::MediaKey::to_tag_line`, `transmux::cenc_encrypt`).
 
 | Item | Requirement | Class | Evidence | Note |
 |---|---|---|---|---|
