@@ -4065,6 +4065,24 @@ fn is_hexadecimal_sequence(value: &str) -> bool {
         && digits
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))
+        || lowercase_hexadecimal_sequence(value)
+}
+
+/// A hexadecimal-sequence as an `X-` attribute value has always been
+/// written by a producer that hex-encodes opaque bytes: lowercase digits.
+/// §4.4.5.1's `X-` value kinds admit it (unlike `SCTE35-*`, which this crate
+/// reads strictly uppercase); the bytes decode the same.
+fn lowercase_hexadecimal_sequence(value: &str) -> bool {
+    let Some(digits) = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+    else {
+        return false;
+    };
+    !digits.is_empty()
+        && digits
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// The `0x`-prefixed uppercase hexadecimal-sequence spelling of an

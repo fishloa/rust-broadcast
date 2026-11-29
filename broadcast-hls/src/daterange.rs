@@ -732,7 +732,11 @@ impl DateRange {
     ) -> Result<()> {
         let name = ClientAttrName::new(name.into())?;
         match value {
-            Some(value) => self.set_client_attr(name, AttrValue::quoted(value.into())?),
+            Some(value) => {
+                let value = value.into();
+                self.remove_client_attr(&name);
+                self.set_client_attr(name, AttrValue::quoted(value)?)
+            }
             None => {
                 self.remove_client_attr(&name);
                 Ok(())
@@ -773,6 +777,25 @@ impl DateRange {
             _ => None,
         };
         self.set_quoted_client_attr(name, list)
+    }
+
+    /// Set a hexadecimal-sequence `X-` attribute (RFC 8216bis §4.2: `0x`
+    /// plus `[0-9A-F]` digits), replacing an existing value in place or
+    /// appending a new one.
+    ///
+    /// # Errors
+    ///
+    /// [`DateRangeError::InvalidClientAttributeValue`] when `hex` is not a
+    /// hexadecimal-sequence; [`Error::InvalidClientAttrName`] for a name
+    /// outside the `X-` namespace.
+    pub fn set_client_attr_hex(
+        &mut self,
+        name: ClientAttrName,
+        hex: impl Into<String>,
+    ) -> Result<()> {
+        let value = AttrValue::bare(hex.into())?;
+        self.remove_client_attr(&name);
+        self.set_client_attr(name, value)
     }
 
     /// The quoted-string an `X-` attribute such as [`INTERSTITIAL_ASSET_URI`]
