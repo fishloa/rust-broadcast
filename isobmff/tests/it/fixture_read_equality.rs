@@ -239,16 +239,17 @@ fn totals() -> Totals {
 /// embedded `mov_text` subtitle file, and the two GPAC DASH segments) are the
 /// whole difference from the 286-file totals. The two OMA DRM PDCF files
 /// under `mp4/oma/` (one GPAC, one Bento4) are the whole difference from the
-/// 293-file totals.
+/// 293-file totals. The DECE file `mp4/dece/ffmpeg-dece-boxes.mp4` is the
+/// whole difference from the 295-file totals.
 const EXPECTED: Totals = Totals {
-    files: 295,
-    movie_reads: 295,
+    files: 296,
+    movie_reads: 296,
     item_reads: 20,
-    tracks: 236,
-    samples: 259_249,
+    tracks: 237,
+    samples: 259_259,
     items: 50,
     properties: 188,
-    digest: 1_740_021_042_857_142_724,
+    digest: 13_897_234_773_328_486_310,
 };
 
 #[test]

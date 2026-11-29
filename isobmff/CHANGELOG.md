@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The DECE Common File Format 2.2 boxes are typed (`dece`): the content
+  information `coin`, the AVC NAL unit storage `avcn` (refused when its
+  record would not write back to its own bytes), the trick play `trik`, the
+  base location `bloc` and the asset information `ainf`; the `ccff` and
+  `uvvu` brands map to typed `Brand` values. Unterminated strings, reserved
+  bytes and trailing bytes are carried as read.
 - The OMA DRM Content Format 2.0.1 boxes are typed (`oma_drm`): the common
   headers `ohdr` with its textual headers and the `grpi` group key, the
   Discrete Media container `odrm` with `odhe` and `odda` (their 64-bit header

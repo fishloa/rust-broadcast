@@ -12,6 +12,7 @@ use media_doctor::{Report, check_container_codec};
 const EXTS: &[&str] = &["mp4", "m4a", "m4v", "mov"];
 
 const TABLE: &[(&str, &[&str])] = &[
+    ("mp4/dece/ffmpeg-dece-boxes.mp4", &[]),
     ("mp4/oma/bento4-pdcf-ctr.mp4", &[]),
     ("mp4/oma/gpac-pdcf-ctr.mp4", &[]),
     ("mp4/quicktime/qt-h263.mov", &[]),

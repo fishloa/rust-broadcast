@@ -419,3 +419,18 @@ work, MIT OR Apache-2.0. The source media are ffmpeg/lavfi test signals
 | `bento4-pdcf-ctr.mp4` | `mp4encrypt --method OMA-PDCF-CTR --key 1:<k>:0001020304050607 --property 1:ContentId:cid:bento4-pdcf@example.com --property 1:RightsIssuerUrl:http://ri.example.com/roap --property 1:Silent:on-demand in.mp4` (Bento4 1.6.0) | a PDCF `odkm` that writes `odaf` before `ohdr`, and a textual header |
 | `bento4-dcf-cbc.odf` | `mp4dcfpackager --method CBC --content-type image/jpeg --content-id cid:bento4-dcf@example.com --rights-issuer http://ri.example.com/roap --key <k>:<iv> --textual-header Silent:on-demand;http://ri.example.com/silent --textual-header Content-Location:tiny.jpg tiny.jpg` (Bento4 1.6.0) | a Discrete Media DCF: `odcf` brand, 64-bit `odrm`/`odda`, `odhe`, two textual headers |
 | `dcf-full.odf` | written field by field to the clause 5 and 6 syntax (no tool writes the optional boxes); decoded by Bento4 `mp4dump` (every box) and GPAC `MP4Box -diso` (`mdri`, `odtt`, `odrb`) | `grpi`, `odhe` flag 1 with `udta`/`icnu`/`infu`, and an `mdri` with `odtt`, `odrb` and `free` |
+
+## `dece/ffmpeg-dece-boxes.mp4`
+
+DECE Common File Format 2.2 boxes in a real fragmented AVC file. Own work, MIT
+OR Apache-2.0. The source is
+`ffmpeg -f lavfi -i testsrc=size=64x48:rate=10 -t 1 -c:v libx264 -g 5 -bf 1 -pix_fmt yuv420p -movflags +frag_keyframe+empty_moov+default_base_moof -tag:v avc1`
+(two fragments of five samples). No tool writes the DECE boxes, so they were
+added field by field to the 2.2 syntax: `ccff` and `uvvu` appended to the
+`ftyp` compatible brands; a `bloc` after the `ftyp`; `coin` (version 1, three
+brand entries, one asset id, one dependent asset id) and `ainf` (hidden,
+`profile_version` 0x02323220) at the end of the `moov`; and in each `traf` an
+`avcn` holding the sample entry's own `avcC` record and a `trik` (IDR level 1,
+then unknown level 2). Each `trun` `data_offset` and the `tfra` `moof_offset`s
+were moved by the bytes added, and `ffprobe -count_frames` still decodes all
+ten frames. `MP4Box -diso` decodes `bloc`, `ainf` and `trik`.

@@ -643,7 +643,40 @@ fn prove_oma_box(code: &str) -> Option<std::result::Result<(), String>> {
     })
 }
 
+/// A typed instance of each DECE CFF 2.2 box, round-tripped byte for byte.
+fn prove_dece_box(code: &str) -> Option<std::result::Result<(), String>> {
+    use isobmff::dece;
+    let bytes = match code {
+        "coin" => bytes_of(&dece::ContentInformationBox::new(
+            b"m", b"p", b"c", b"", b"en",
+        )),
+        "avcn" => boxed("avcn", &[1, 66, 0, 30, 0xFF, 0xE0, 0]),
+        "trik" => bytes_of(&dece::TrickPlayBox::new(vec![dece::TrickPlayEntry::new(
+            dece::PicType::Idr,
+            1,
+        )])),
+        "bloc" => bytes_of(&dece::BaseLocationBox::new(b"http://b", b"")),
+        "ainf" => bytes_of(&dece::AssetInformationBox::new(false, 0, b"urn:x")),
+        _ => return None,
+    };
+    let again = match code {
+        "coin" => dece::ContentInformationBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "avcn" => dece::AvcNalBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "trik" => dece::TrickPlayBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "bloc" => dece::BaseLocationBox::parse(&bytes).map(|v| bytes_of(&v)),
+        _ => dece::AssetInformationBox::parse(&bytes).map(|v| bytes_of(&v)),
+    };
+    Some(match again {
+        Ok(again) if again == bytes => Ok(()),
+        Ok(_) => Err(format!("{code}: no byte-exact round trip")),
+        Err(e) => Err(format!("{code}: {e:?}")),
+    })
+}
+
 fn prove_box(code: &str) -> std::result::Result<(), String> {
+    if let Some(result) = prove_dece_box(code) {
+        return result;
+    }
     if let Some(result) = prove_dvb_box(code) {
         return result;
     }
