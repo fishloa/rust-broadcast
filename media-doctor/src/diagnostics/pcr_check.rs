@@ -7,16 +7,16 @@
 //! `private/specs-verified/dvb/dvb-conformance/tr_101_290.md`. A backward step
 //! is also outside the range, so it is 2.3b too.
 //!
+//! The rule itself is `dvb_conformance::rules::pcr_discontinuity`, so a file
+//! and a live stream reach the same verdict from the same function; this
+//! module only tracks the previous PCR per PID and renders the finding.
+//!
 //! Indicator 2.3a (`PCR_repetition_error`) is **not emitted in file mode**:
 //! every forward step over 100 ms without the indicator is already reported as
 //! 2.3b, so a separate 2.3a finding would only duplicate it. The timing
 //! question 2.3a asks is answered where a real arrival clock exists — the live
 //! `watch` path, fed wall-clock `Duration`s, and `dvb-conformance`'s
 //! caller-supplied timestamps.
-//!
-//! PCR values on 33-bit base x 300 + 9-bit extension use modular arithmetic
-//! (modulo 2^33 x 300) to handle 33-bit wrap, matching the dvb-conformance
-//! crate's method.
 
 use alloc::boxed::Box;
 use alloc::collections::btree_map::BTreeMap;
@@ -25,24 +25,7 @@ use crate::report::{Finding, Location, Severity};
 use crate::{Diagnostic, DiagnosticScan, PmtStreamIndex, Report};
 use mpeg_ts::ts::TsPacket;
 
-use broadcast_common::clock33::pcr_forward_distance;
-/// 27 MHz clock rate (ticks per second) — ISO/IEC 13818-1 §2.4.2.
-use broadcast_common::clock33::{PCR_HZ as CLOCK_27MHZ, PCR_WRAP_27MHZ as PCR_MODULUS_27MHZ};
-
-/// Largest forward PCR distance that is unambiguous: beyond half the wrap the
-/// nearer direction is backwards.
-const PCR_27MHZ_MAX_FORWARD: u64 = PCR_MODULUS_27MHZ / 2;
-
-/// 27 MHz ticks in one millisecond — every PCR interval below is rendered in
-/// ms by dividing by this.
-const TICKS_27MHZ_PER_MS: u64 = CLOCK_27MHZ / 1000;
-
-// `PCR_MODULUS_27MHZ` (2³³ × 300, ISO/IEC 13818-1 §2.4.3.5) is
-// `broadcast_common::clock33::PCR_WRAP_27MHZ`, imported above.
-
-/// 2.3b's range is "0...100 ms" (TR 101 290 v1.4.1 Table 5.0b), inclusive of
-/// 100 ms, so a step is outside it only when strictly greater.
-const PCR_DISCONTINUITY_LIMIT_MS: u64 = 100;
+use dvb_conformance::rules::{PcrDiscontinuity, pcr_discontinuity};
 
 /// Per-PID PCR tracking state.
 #[derive(Debug, Clone)]
@@ -118,56 +101,27 @@ impl DiagnosticScan for PcrScan {
         }
 
         let last_pcr = state.last_pcr;
-
-        // A signalled discontinuity (§2.4.3.5) re-anchors the clock.
-        // The PCR value on this packet samples a new time base — do not
-        // compare against the previous baseline.
-        if af.discontinuity_indicator {
-            state.last_pcr = pcr;
-            return;
-        }
-
-        // PCR delta (modular, handling 33-bit wrap).
-        let delta = pcr_forward_distance(last_pcr, pcr);
-        let delta_ms = delta / TICKS_27MHZ_PER_MS;
-
-        // 2.3b is defined on the signed difference: a modular delta past
-        // half the modulus is a backward step. See the module docs and
-        // `private/specs-verified/dvb/dvb-conformance/tr_101_290.md`.
-        let signed_step = delta; // 2.3b is defined on the signed difference.
-        let backward = signed_step > PCR_27MHZ_MAX_FORWARD;
-        let forward_ms = delta_ms;
-        // `backward` guarantees `signed_step > modulus/2`, so the
-        // subtraction cannot underflow; `saturating_sub` states that
-        // rather than resting on it.
-        let backward_ms = (PCR_MODULUS_27MHZ.saturating_sub(signed_step)) / TICKS_27MHZ_PER_MS;
-
-        // ── 2.3b: PCR_discontinuity_indicator_error ─────────────────
-        // "outside 0...100 ms without the discontinuity_indicator set".
-        // Decidable from the values alone, so this is the Error.
-        let outside_range = backward || forward_ms > PCR_DISCONTINUITY_LIMIT_MS;
-        let flagged_discontinuity = outside_range && !af.discontinuity_indicator;
-        if flagged_discontinuity {
-            let what = if backward {
-                alloc::format!("PCR goes backwards by {backward_ms} ms")
-            } else {
-                alloc::format!("PCR delta {forward_ms} ms")
-            };
-            report.push(Finding::new(
-                Severity::Error,
-                Location::at_pid(i, pid),
-                "pcr-discontinuity",
-                alloc::format!(
-                    "{what} on PID 0x{pid:04X}, outside the 0..{PCR_DISCONTINUITY_LIMIT_MS} ms range and no discontinuity_indicator — TR 101 290 indicator 2.3b",
-                ),
-            ));
-        }
-
-        // 2.3a is not emitted in file mode: every forward step over
-        // 100 ms without the discontinuity_indicator is already reported
-        // above as 2.3b.
-
         state.last_pcr = pcr;
+
+        let verdict = pcr_discontinuity(last_pcr, pcr, af.discontinuity_indicator);
+        let Some(step_ms) = verdict.step_milliseconds() else {
+            return;
+        };
+        let what = match verdict {
+            PcrDiscontinuity::Backward { .. } => {
+                alloc::format!("PCR goes backwards by {step_ms} ms")
+            }
+            _ => alloc::format!("PCR delta {step_ms} ms"),
+        };
+        let limit = dvb_conformance::rules::PCR_DISCONTINUITY_LIMIT.as_millis();
+        report.push(Finding::new(
+            Severity::Error,
+            Location::at_pid(i, pid),
+            "pcr-discontinuity",
+            alloc::format!(
+                "{what} on PID 0x{pid:04X}, outside the 0..{limit} ms range and no discontinuity_indicator — TR 101 290 indicator 2.3b",
+            ),
+        ));
     }
 }
 
@@ -176,7 +130,11 @@ mod tests {
     use super::*;
     use crate::report::{Report, Severity};
     use alloc::{vec, vec::Vec};
+    use broadcast_common::clock33::{PCR_HZ, PCR_WRAP_27MHZ};
     use mpeg_ts::Pcr;
+
+    /// 27 MHz ticks per second (ISO/IEC 13818-1 §2.4.2.2).
+    const CLOCK_27MHZ: u64 = PCR_HZ;
     use mpeg_ts::pid::Pid;
 
     /// Encode a PCR value into its 6-byte adaptation-field representation.
@@ -220,13 +178,13 @@ mod tests {
         assert!(report.is_empty(), "unexpected findings: {report:?}");
     }
 
-    /// Two PCRs within 40 ms should produce no findings.
+    /// Two PCRs within the limit should produce no findings.
     #[test]
     fn two_pcrs_within_limit_no_findings() {
         let pid = 0x0100u16;
         let mut ts = Vec::new();
         ts.extend_from_slice(&make_pcr_packet(Pid::from_wire_masked(pid), 0, 0, false));
-        // 30 ms later in PCR ticks (within 40 ms warning threshold).
+        // 30 ms later in PCR ticks (within the 100 ms range).
         ts.extend_from_slice(&make_pcr_packet(
             Pid::from_wire_masked(pid),
             CLOCK_27MHZ * 30 / 1000,
@@ -285,7 +243,7 @@ mod tests {
         assert_eq!(report.findings()[0].rule_id, "pcr-discontinuity");
     }
 
-    /// A value step at or below the 100 ms limit is not reported at all.
+    /// A value step at or below the limit is not reported at all.
     #[test]
     fn pcr_value_step_within_100ms_is_silent() {
         let pid = 0x0100u16;
@@ -293,7 +251,7 @@ mod tests {
         ts.extend_from_slice(&make_pcr_packet(Pid::from_wire_masked(pid), 0, 0, false));
         ts.extend_from_slice(&make_pcr_packet(
             Pid::from_wire_masked(pid),
-            CLOCK_27MHZ * 80 / 1000,
+            CLOCK_27MHZ * 100 / 1000,
             1,
             false,
         ));
@@ -301,7 +259,7 @@ mod tests {
         PcrCheck.run(&ts, &mut report);
         assert!(
             report.is_empty(),
-            "an 80 ms step is legal spacing and must produce no findings; got {:?}",
+            "a step of exactly 100 ms is inside 0..100 ms; got {:?}",
             report.findings(),
         );
     }
@@ -446,7 +404,7 @@ mod tests {
         let pid = 0x0100u16;
         let mut ts = Vec::new();
         // Start near the wrap point — 30 ms before wrap.
-        let start = PCR_MODULUS_27MHZ - CLOCK_27MHZ * 30 / 1000;
+        let start = PCR_WRAP_27MHZ - CLOCK_27MHZ * 30 / 1000;
         ts.extend_from_slice(&make_pcr_packet(
             Pid::from_wire_masked(pid),
             start,
@@ -541,7 +499,7 @@ mod tests {
     /// — the boundary decides which *direction* the finding describes.
     #[test]
     fn half_range_pcr_step_is_forward_not_backward() {
-        let half = PCR_MODULUS_27MHZ / 2;
+        let half = PCR_WRAP_27MHZ / 2;
 
         fn messages_for(second: u64) -> alloc::vec::Vec<alloc::string::String> {
             let pid = 0x0100u16;

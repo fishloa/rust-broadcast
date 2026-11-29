@@ -147,7 +147,6 @@ broadcast_core::impl_spec_display!(DecodeStamp);
 /// already reached for its predecessor, because a duplicate is decided by
 /// byte identity with the PCR field excepted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
 pub struct CcObservation<'a> {
     /// The 4-bit `continuity_counter`.
     pub cc: u8,
@@ -159,6 +158,19 @@ pub struct CcObservation<'a> {
     pub discontinuity: bool,
     /// The packet's bytes, for [`mpeg_ts::ts_dup::check_duplicate`].
     pub raw: &'a [u8],
+}
+
+impl<'a> CcObservation<'a> {
+    /// One packet's observation, as the caller read it from the wire.
+    #[must_use]
+    pub const fn new(cc: u8, has_payload: bool, discontinuity: bool, raw: &'a [u8]) -> Self {
+        Self {
+            cc,
+            has_payload,
+            discontinuity,
+            raw,
+        }
+    }
 }
 
 /// What indicator 1.4 found on one packet.
@@ -494,41 +506,17 @@ mod tests {
         let pid = mpeg_ts::pid::Pid::from_const(0x0100);
         let first = packet(0, &[0x01]);
         assert_eq!(
-            tracker.observe(
-                pid,
-                CcObservation {
-                    cc: 0,
-                    has_payload: true,
-                    discontinuity: false,
-                    raw: &first,
-                }
-            ),
+            tracker.observe(pid, CcObservation::new(0, true, false, &first)),
             CcVerdict::CountAdvanced
         );
         let second = packet(1, &[0x02]);
         assert_eq!(
-            tracker.observe(
-                pid,
-                CcObservation {
-                    cc: 1,
-                    has_payload: true,
-                    discontinuity: false,
-                    raw: &second,
-                }
-            ),
+            tracker.observe(pid, CcObservation::new(1, true, false, &second)),
             CcVerdict::CountAdvanced
         );
         let third = packet(3, &[0x03]);
         assert_eq!(
-            tracker.observe(
-                pid,
-                CcObservation {
-                    cc: 3,
-                    has_payload: true,
-                    discontinuity: false,
-                    raw: &third,
-                }
-            ),
+            tracker.observe(pid, CcObservation::new(3, true, false, &third)),
             CcVerdict::CountMismatch {
                 expected: 2,
                 found: 3
@@ -541,12 +529,7 @@ mod tests {
         let mut tracker = ContinuityCounterTracker::new();
         let pid = mpeg_ts::pid::Pid::from_const(0x0100);
         let pkt = packet(5, &[0xAA, 0xBB]);
-        let observation = CcObservation {
-            cc: 5,
-            has_payload: true,
-            discontinuity: false,
-            raw: &pkt,
-        };
+        let observation = CcObservation::new(5, true, false, &pkt);
         assert_eq!(tracker.observe(pid, observation), CcVerdict::CountAdvanced);
         assert_eq!(tracker.observe(pid, observation), CcVerdict::CountDuplicate);
         assert_eq!(
@@ -562,38 +545,14 @@ mod tests {
         let mut tracker = ContinuityCounterTracker::new();
         let pid = mpeg_ts::pid::Pid::from_const(0x0100);
         let with_payload = packet(4, &[0x01]);
-        tracker.observe(
-            pid,
-            CcObservation {
-                cc: 4,
-                has_payload: true,
-                discontinuity: false,
-                raw: &with_payload,
-            },
-        );
+        tracker.observe(pid, CcObservation::new(4, true, false, &with_payload));
         let adaptation_only = packet(4, &[]);
         assert_eq!(
-            tracker.observe(
-                pid,
-                CcObservation {
-                    cc: 4,
-                    has_payload: false,
-                    discontinuity: false,
-                    raw: &adaptation_only,
-                }
-            ),
+            tracker.observe(pid, CcObservation::new(4, false, false, &adaptation_only)),
             CcVerdict::CountAdvanced
         );
         assert_eq!(
-            tracker.observe(
-                pid,
-                CcObservation {
-                    cc: 5,
-                    has_payload: false,
-                    discontinuity: false,
-                    raw: &adaptation_only,
-                }
-            ),
+            tracker.observe(pid, CcObservation::new(5, false, false, &adaptation_only)),
             CcVerdict::AdaptationOnlyIncremented {
                 expected: 4,
                 found: 5
