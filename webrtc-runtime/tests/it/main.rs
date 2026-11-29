@@ -1,3 +1,4 @@
+mod digest_auth;
 mod dtls_fingerprint;
 mod golden_http;
 mod sdp_builder;
