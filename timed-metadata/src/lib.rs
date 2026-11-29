@@ -10,11 +10,10 @@ pub mod convert;
 pub mod error;
 pub mod event;
 pub mod timeline;
-pub mod webvtt;
 
 pub use anchor::TimeAnchor;
 pub use broadcast_common::clock33::PTS_HZ;
 pub use broadcast_hls::DateRange;
 pub use error::{Error, Result};
 pub use event::{EventKind, MediaDuration, MediaTime, SourcePayload, TimedEvent};
-pub use timeline::Timeline;
+pub use timeline::{PtsUnroller, Timeline};

@@ -198,8 +198,9 @@ page plan. Bytes are constructed with this crate's own verified
 `encode_hamming_8_4`/`encode_odd_parity`, then stored **bit-reversed**
 (wire/LSB-first order — issue #1041): EN 300 706 transmits each byte
 LSB-first, so a real DVB capture's PES bytes are the bit-reversal of the
-spec's own canonical values. Used by `timed-metadata/tests/it/webvtt_teletext_fixture.rs` and
-`caption-convert/tests/it/teletext_to_webvtt_fixture.rs`.
+spec's own canonical values. Used by `caption-convert/tests/it/webvtt_teletext_fixture.rs`,
+`caption-convert/tests/it/teletext_to_webvtt_fixture.rs` and
+`dvb-vbi/tests/it/teletext_page.rs`.
 
 ## `teletext-subtitle-boxed.ts` + `teletext-subtitle-boxed.tsduck-oracle.srt`
 

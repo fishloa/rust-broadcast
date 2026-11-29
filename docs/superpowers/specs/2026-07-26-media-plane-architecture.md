@@ -275,7 +275,8 @@ sample's PTS and must not be independently retimed by a rebase transform.
 ## 5. Corrected invariants
 
 **"We never decode" is already false (G3).** `cc-data`'s `decode` feature is *in default*
-(CEA-608/708 window/pen interpreters); `timed-metadata`'s `teletext` does EN 300 706 Hamming FEC;
+(CEA-608/708 window/pen interpreters); `caption-convert`'s `teletext` path (over
+`dvb-vbi`) does EN 300 706 Hamming FEC;
 transmux parses SPS/AC-3/DTS/VP8/Vorbis/MPEG-2 headers pervasively and `refine_legacy_config` reads
 *inside* sample data; `from_annexb`/`TsMux` rewrite NAL framing. Restated precisely:
 

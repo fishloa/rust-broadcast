@@ -11,6 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The wire-format contract types now come from `broadcast-core`.
 
+### Added
+
+- `teletext` (on by default): the ETSI EN 300 706 decode of a carried
+  `TeletextDataField`'s `txt_data_block`, moved here from `timed-metadata` so
+  the crate that carries a Teletext page also decodes it — `PageAssembler`
+  (one `(magazine, page)` composed into display text), `PageHeader`,
+  `decode_hamming_8_4` / `encode_hamming_8_4`, `decode_packet_address` /
+  `PacketAddress`, `NationalOption` and `latin_g0_char`. `TXT_DATA_BLOCK_LEN`
+  keeps its path and meaning. A carriage-only consumer turns the feature off.
+
 ## [0.9.0] - 2026-11-22
 ### Breaking
 

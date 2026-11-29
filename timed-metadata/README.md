@@ -5,8 +5,7 @@
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](../LICENSE-MIT)
 
 Convert DPI / timed-metadata signalling between **SCTE-35**, **HLS
-`EXT-X-DATERANGE`** and **DASH `emsg`** losslessly, plus a first-pass
-**CEA-608/708 and EBU Teletext to WebVTT** cue extractor. `no_std` + `alloc`,
+`EXT-X-DATERANGE`** and **DASH `emsg`** losslessly. `no_std` + `alloc`,
 independently versioned.
 
 ```toml
@@ -25,8 +24,9 @@ emsg `message_data`), so nothing is re-encoded or interpreted away. A stateful
 
 It does **not** parse SCTE-35 itself (that is `scte35-splice`), does not parse or
 write full HLS playlists (`broadcast-hls`) or full MP4 files, and does not make
-ad decisions. The caption half is lossy by design (no placement or styling, see
-below); for SRT/TTML conversion use `caption-convert`, which wraps these extractors.
+ad decisions. It does not convert captions: `caption-convert` owns the
+CEA-608/708 and Teletext cue extractors and the WebVTT/SRT writers, over
+`dvb-vbi`'s page decode.
 
 ## Standards supported
 
@@ -36,9 +36,6 @@ below); for SRT/TTML conversion use `caption-convert`, which wraps these extract
 | IETF RFC 8216 / draft-pantos-hls-rfc8216bis | draft -22 (1 May 2026, `private/specs-verified/ietf/specs/ietf_draft_pantos_hls_rfc8216bis.txt`) | §4.4.5.1 `EXT-X-DATERANGE` attributes incl. `SCTE35-CMD/OUT/IN` | Partial | SCTE-35 to DATERANGE and DATERANGE tag-line parse/render; no DATERANGE to SCTE-35 event conversion. |
 | ANSI/SCTE 214-3 | unverified (not vendored) | §8.3.3 inband `emsg`, scheme `urn:scte:scte35:2013:bin` | Full for the binary scheme | Part number settled from DASH-IF IOP v4.3 §5.4.3 (see `convert/emsg.rs`). The MPD `EventStream` XML form (SCTE 214-1) is not implemented. |
 | ISO/IEC 23009-1 (via `isobmff`) | unverified | §5.10.3.3 Event Message Box, v0 <-> v1 re-timing | Full | `emsg_to_v0` / `emsg_to_v1` |
-| W3C WebVTT + RFC 8216 §3.5 | curated rules: `private/specs-verified/rules/webvtt-rules.md` | cue syntax, `X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:<n>` | Partial | No cue settings (`line`/`position`/`align`), no styling tags. |
-| ANSI/CTA-608-E, CTA-708-E (decode in `cc-data`) | CTA-608-E, CTA-708-E (CTA not vendored; 708 cross-source: GY/T 270-2013, vendored, a Chinese adaptation) | CC1 pop-on/roll-up/paint-on, 708 service windows | Partial | feature `cc-data`; documented losses in `webvtt` module docs. |
-| ETSI EN 300 706 Enhanced Teletext (decode here) / EN 301 775 §4.5 (carriage in `dvb-vbi`) | V1.2.1 of each (`private/specs-md/INDEX.md`) | Level-1 subtitle pages, Hamming-8/4, odd parity, English national option | Partial | feature `teletext`; no enhancement packets, no styling, English-only national option (`private/specs-verified/dvb/timed-metadata/teletext-subtitles.md`). |
 
 ### Conversion matrix
 
@@ -48,21 +45,12 @@ below); for SRT/TTML conversion use `caption-convert`, which wraps these extract
 | DASH `emsg` (SCTE-35 scheme) | not provided | `emsg_to_v0` / `emsg_to_v1` (re-time) | `convert::emsg_to_scte35` |
 | HLS `EXT-X-DATERANGE` | tag-line `DateRange::parse_tag_line` / `to_tag_line` | not provided | raw bytes available on the parsed `DateRange`; no typed conversion |
 
-| Caption source | Output | Feature | Status |
-|---|---|---|---|
-| CEA-608 CC1 (`cc_data()` triplets) | WebVTT cues | `cc-data` | Partial (lossy) |
-| CEA-708 service (`cc_data()` triplets) | WebVTT cues | `cc-data` | Partial (lossy) |
-| EBU Teletext Level-1 subtitle page | WebVTT cues | `teletext` | Partial (lossy) |
-| Cue list | WebVTT document or HLS segment (`X-TIMESTAMP-MAP`) | always | Full |
-
 ## Feature flags
 
 | Feature | Default | Description |
 |---|---|---|
 | `std` | on | Enable `std` in all dependencies. Without it: `no_std` + `alloc`, all conversions still available. |
 | `serde` | off | Serialize/Deserialize on public types where supported. |
-| `cc-data` | off | CEA-608/708 to WebVTT cue extraction (`webvtt::Cea608CueExtractor`, `Cea708CueExtractor`). |
-| `teletext` | off | EBU Teletext (EN 300 706) to WebVTT cue extraction (`webvtt::TeletextCueExtractor`, `webvtt::teletext`). |
 
 `serde` is opt-in and off by default; enable it explicitly:
 
@@ -120,10 +108,8 @@ assert_eq!(emsg_to_scte35(&emsg).unwrap(), raw);
   is rejected). This crate only decides which attributes a SCTE-35 event puts
   on it.
 - **`TimedEvent`**: neutral event (`EventKind`, id, media time and duration, source payload).
-- **`webvtt`**: `Cue`, `write_document`, `write_segment`, `cue_block`, shared text
-  helpers (`parse_timestamp`, `format_timestamp_with`, `unescape_payload`,
-  `normalize_line_endings`, ...) used by `caption-convert` too; extractors behind
-  features. Extractors never emit zero-length cues.
+- **`PtsUnroller`**: the 33-bit PTS wrap-unroll `Timeline` uses, exported so a
+  caption extractor in `caption-convert` unrolls on the same timeline.
 
 ## Design notes
 
@@ -131,14 +117,12 @@ assert_eq!(emsg_to_scte35(&emsg).unwrap(), raw);
 - `Error` is `#[non_exhaustive]`; the crate is `#![forbid(unsafe_code)]` and
   `no_std` + `alloc` without `std`.
 - Hostile-input hardening: checked time arithmetic, a `clock33` tripwire test.
-- Caption conversion is lossy and documents every loss; no round trip is claimed.
 
 ## Related crates
 
-Depends on `scte35-splice`, `isobmff`, `broadcast-hls`, `broadcast-common`, and
-optionally `cc-data` / `dvb-vbi`. Used by `caption-convert` (caption half),
-`transmux`, `hls-runtime`, `media-plane`, `multimux`, `media-doctor` and
-`compliance-probe`.
+Depends on `scte35-splice`, `isobmff`, `broadcast-hls`, `broadcast-common`. Used
+by `caption-convert`, `transmux`, `hls-runtime`, `media-plane`, `multimux`,
+`media-doctor` and `compliance-probe`.
 
 ## MSRV and licence
 
