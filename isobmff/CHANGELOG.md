@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The OMA DRM Content Format 2.0.1 boxes are typed (`oma_drm`): the common
+  headers `ohdr` with its textual headers and the `grpi` group key, the
+  Discrete Media container `odrm` with `odhe` and `odda` (their 64-bit header
+  form kept), the `icnu`/`infu` user-data boxes (`UdtaChild::OmaUri`), the
+  `mdri` mutable information with `odtt`/`odrb`, and a PDCF track's `odkm`
+  with `odaf` (`SchemeInformationBox::oma_kms`); the `odcf` brand maps to
+  `Brand::Odcf`. `odkm` keeps its children in wire order because Bento4 writes
+  `odaf` before `ohdr`. Four fixtures under `fixtures/mp4/oma/` (GPAC and
+  Bento4 PDCFs, a Bento4 DCF and a DCF carrying every optional box) are
+  asserted against `mp4dump`/`MP4Box -diso`.
 - The DVB File Format (ETSI TS 102 833 V1.2.1) is typed (`dvb_file`): the
   parallel-indexing `dstg`/`dsgd` boxes (`StblChild::Dstg`/`Dsgd`, read in
   `stbl`) over the index configuration, characteristics and inaccuracy

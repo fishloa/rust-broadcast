@@ -13,7 +13,7 @@ use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::Serialize;
 use broadcast_core::error::BufferTooShort;
-use broadcast_core::len::need_out;
+use broadcast_core::len::{need_in, need_out};
 use broadcast_core::wire::{u24_at, u32_at};
 
 /// Byte offset of a FullBox 24-bit `flags` field in a whole box.
@@ -627,6 +627,63 @@ pub(crate) fn capture_children(region: &[u8]) -> CapturedChildren {
         boxes,
         trailing: region.get(consumed..).unwrap_or_default().to_vec(),
     }
+}
+
+/// Split a FullBox of type `fourcc` into its `version`, its 24-bit `flags`
+/// and the body after them (ISO/IEC 14496-12:2026 §4.2).
+pub(crate) fn full_box_body<'a>(
+    bytes: &'a [u8],
+    fourcc: &[u8; BOX_TYPE_SIZE],
+    what: &'static str,
+) -> Result<(u8, u32, &'a [u8])> {
+    let item = crate::box_types::parse_box(bytes)?.0;
+    if item.four_cc() != *fourcc {
+        return Err(Error::InvalidInput(what));
+    }
+    let body = item.body;
+    need_in(body, FULLBOX_EXTRA_SIZE, what)?;
+    Ok((
+        body[0],
+        u24_at(body, FULLBOX_VERSION_LEN),
+        &body[FULLBOX_EXTRA_SIZE..],
+    ))
+}
+
+/// Copy `bytes` into `buf` at `*cursor`, advancing it. The caller has sized
+/// `buf` from `serialized_len`.
+pub(crate) fn put(buf: &mut [u8], cursor: &mut usize, bytes: &[u8]) {
+    buf[*cursor..*cursor + bytes.len()].copy_from_slice(bytes);
+    *cursor += bytes.len();
+}
+
+/// The total length of a box with a `body_len`-byte body, in the header form
+/// the source used: the 64-bit `largesize` form when `largesize` is set
+/// (§4.2), the compact form otherwise.
+pub(crate) fn box_len_in_form(body_len: usize, largesize: bool) -> usize {
+    if largesize {
+        crate::box_types::BOX_HEADER_LARGESIZE_SIZE + body_len
+    } else {
+        crate::box_types::box_len(BOX_HEADER_MIN_SIZE + body_len)
+    }
+}
+
+/// Write the header of a `need`-byte box in the form [`box_len_in_form`]
+/// chose, returning the header length.
+pub(crate) fn write_header_in_form(
+    buf: &mut [u8],
+    fourcc: &[u8; BOX_TYPE_SIZE],
+    need: usize,
+    largesize: bool,
+) -> Result<usize> {
+    if !largesize {
+        return crate::box_types::write_box_header(buf, fourcc, need);
+    }
+    need_out(buf, crate::box_types::BOX_HEADER_LARGESIZE_SIZE)?;
+    let mut cursor = 0usize;
+    put(buf, &mut cursor, &SIZE_INDICATES_LARGESIZE.to_be_bytes());
+    put(buf, &mut cursor, fourcc);
+    put(buf, &mut cursor, &(need as u64).to_be_bytes());
+    Ok(cursor)
 }
 
 // ---------------------------------------------------------------------------

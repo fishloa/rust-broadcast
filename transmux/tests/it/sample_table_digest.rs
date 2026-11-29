@@ -180,6 +180,8 @@ fn cursor_matches_the_pre_move_digest_table() {
 }
 
 const DIGESTS: &[(&str, u32, u64)] = &[
+    ("public/oma/bento4-pdcf-ctr.mp4", 23, 0x8a80792e078f1ac9),
+    ("public/oma/gpac-pdcf-ctr.mp4", 23, 0xa28fa62a3a2d2e64),
     ("public/quicktime/qt-h263.mov", 1, 0xf174416030b74019),
     ("public/quicktime/qt-mjpeg.mov", 1, 0x45ffb90f01490efa),
     ("public/quicktime/qt-pcm-s16le.mov", 800, 0x6952d21c0fc44120),

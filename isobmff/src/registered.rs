@@ -212,6 +212,7 @@ registered_code_enum! {
         Mp42 => b"mp42", "mp42", "MP4 version 2 file brand (ISO/IEC 14496-14:2003 Annex A)";
         Dvt1 => b"dvt1", "dvt1", "DVB Transport Stream brand (ETSI TS 102 833 V1.2.1 4.2.3)";
         Dvr1 => b"dvr1", "dvr1", "DVB RTP brand (ETSI TS 102 833 V1.2.1 4.2.4)";
+        Odcf => b"odcf", "odcf", "OMA DRM Content Format brand (OMA-TS-DRM-DCF-V2_0_1 6.2.2)";
     }
 }
 

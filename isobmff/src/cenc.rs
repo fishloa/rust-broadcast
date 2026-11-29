@@ -1116,6 +1116,22 @@ pub struct SchemeInformationBox {
     pub extra_boxes: Vec<crate::box_support::OpaqueBox>,
 }
 
+impl SchemeInformationBox {
+    /// The OMA DRM key management box (`odkm`, OMA-TS-DRM-DCF-V2_0_1 7.1.3)
+    /// an OMA PDCF track's `schi` carries, read from the carried children.
+    #[must_use]
+    pub fn oma_kms(&self) -> Option<crate::oma_drm::KmsBox> {
+        self.extra_boxes
+            .iter()
+            .find(|b| b.box_type == crate::oma_drm::ODKM)
+            .and_then(|b| {
+                let mut whole = alloc::vec![0u8; b.serialized_len()];
+                b.serialize_into(&mut whole).ok()?;
+                crate::oma_drm::KmsBox::parse(&whole).ok()
+            })
+    }
+}
+
 impl<'a> Parse<'a> for SchemeInformationBox {
     type Error = Error;
     fn parse(bytes: &'a [u8]) -> Result<Self> {

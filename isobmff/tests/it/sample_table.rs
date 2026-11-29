@@ -224,6 +224,8 @@ const DIGESTS: &[(&str, u32, u64)] = &[
     ("public/hevc-vui-field.mp4", 25, 0x8cf0584a91196d8b),
     ("public/hevc-vui-hrd.mp4", 25, 0xa580c7ecbacc556d),
     ("public/hevc-vui-ntsc.mp4", 25, 0x03612a6d002ee269),
+    ("public/oma/bento4-pdcf-ctr.mp4", 23, 0x8a80792e078f1ac9),
+    ("public/oma/gpac-pdcf-ctr.mp4", 23, 0xa28fa62a3a2d2e64),
     ("public/opus.mp4", 51, 0x596ceef0da2d0701),
     (
         "public/progressive/av-faststart.mp4",

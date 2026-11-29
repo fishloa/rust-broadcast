@@ -237,16 +237,18 @@ fn totals() -> Totals {
 /// The seven files under `mp4/mpeg4/` and `mp4/cmaf/` (an MPEG-4 Visual file,
 /// its fragmented form, a two-track MP4Box file, an ffmpeg ALAC M4A, an
 /// embedded `mov_text` subtitle file, and the two GPAC DASH segments) are the
-/// whole difference from the 286-file totals.
+/// whole difference from the 286-file totals. The two OMA DRM PDCF files
+/// under `mp4/oma/` (one GPAC, one Bento4) are the whole difference from the
+/// 293-file totals.
 const EXPECTED: Totals = Totals {
-    files: 293,
-    movie_reads: 293,
+    files: 295,
+    movie_reads: 295,
     item_reads: 20,
-    tracks: 234,
-    samples: 259_203,
+    tracks: 236,
+    samples: 259_249,
     items: 50,
     properties: 188,
-    digest: 9_153_645_573_384_692_657,
+    digest: 1_740_021_042_857_142_724,
 };
 
 #[test]

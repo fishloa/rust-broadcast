@@ -24,7 +24,9 @@ use broadcast_core::len::{fit_u8, fit_u16, fit_u32, need_out};
 use broadcast_core::wire::{be_u16, be_u32, take};
 use broadcast_core::{Parse, Serialize};
 
-use crate::box_support::{OpaqueBox, bounded_entry_count, capture_children, check_entry_count};
+use crate::box_support::{
+    OpaqueBox, bounded_entry_count, capture_children, check_entry_count, full_box_body, put,
+};
 use crate::box_types::{
     BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, FULLBOX_EXTRA_SIZE, box_len, parse_box, write_box_header,
     write_full_box_header,
@@ -96,26 +98,6 @@ fn u24_be(bytes: &[u8], at: usize, what: &'static str) -> Result<u32> {
     Ok(slice
         .iter()
         .fold(0u32, |acc, byte| (acc << u8::BITS) | u32::from(*byte)))
-}
-
-fn put(buf: &mut [u8], cursor: &mut usize, bytes: &[u8]) {
-    buf[*cursor..*cursor + bytes.len()].copy_from_slice(bytes);
-    *cursor += bytes.len();
-}
-
-fn full_box_body<'a>(
-    bytes: &'a [u8],
-    fourcc: &[u8; BOX_TYPE_SIZE],
-    what: &'static str,
-) -> Result<(u8, u32, &'a [u8])> {
-    let item = parse_box(bytes)?.0;
-    if item.four_cc() != *fourcc {
-        return Err(Error::InvalidInput(what));
-    }
-    let body = item.body;
-    let version = *body.first().ok_or(Error::InvalidInput(what))?;
-    let flags = u24_be(body, U8_LEN, what)?;
-    Ok((version, flags, &body[FULLBOX_EXTRA_SIZE..]))
 }
 
 // ---------------------------------------------------------------------------

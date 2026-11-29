@@ -193,6 +193,7 @@ pub mod multiview;
 pub mod nalu_sample_entry;
 pub mod nalu_substream;
 pub mod nalu_types;
+pub mod oma_drm;
 pub mod opus;
 pub mod plan;
 pub mod quicktime;

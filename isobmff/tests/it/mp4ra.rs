@@ -582,8 +582,72 @@ fn prove_dvb_box(code: &str) -> Option<std::result::Result<(), String>> {
     })
 }
 
+/// A typed instance of each OMA DRM Content Format 2.0.1 box, round-tripped
+/// byte for byte.
+fn prove_oma_box(code: &str) -> Option<std::result::Result<(), String>> {
+    use isobmff::oma_drm as oma;
+    fn trip<T>(code: &str, value: &T) -> std::result::Result<(), String>
+    where
+        T: for<'a> broadcast_core::Parse<'a, Error = isobmff::error::Error>
+            + broadcast_core::Serialize<Error = isobmff::error::Error>
+            + PartialEq
+            + std::fmt::Debug,
+    {
+        let bytes = bytes_of(value);
+        let parsed = T::parse(&bytes).map_err(|e| format!("{code}: {e:?}"))?;
+        if &parsed != value || bytes_of(&parsed) != bytes {
+            return Err(format!("{code}: no byte-exact round trip"));
+        }
+        Ok(())
+    }
+    let headers = || {
+        oma::CommonHeadersBox::new(
+            oma::EncryptionMethod::Aes128Cbc,
+            oma::PaddingScheme::Rfc2630,
+            0,
+            b"cid:x".to_vec(),
+            vec![],
+        )
+    };
+    let group =
+        || oma::GroupIdBox::new(oma::EncryptionMethod::Aes128Cbc, b"urn:g".to_vec(), vec![1]);
+    let discrete = || oma::DiscreteHeadersBox::new(b"image/jpeg".to_vec(), headers(), None);
+    Some(match code {
+        "ohdr" => trip(code, &headers()),
+        "grpi" => trip(code, &group()),
+        "odaf" => trip(code, &oma::AuFormatBox::new(true, 0, 16)),
+        "odhe" => trip(code, &discrete()),
+        "odda" => trip(code, &oma::ContentObjectBox::new(vec![0; 16])),
+        "odrm" => trip(
+            code,
+            &oma::ContainerBox::new(discrete(), oma::ContentObjectBox::new(vec![0; 16])),
+        ),
+        "icnu" => trip(
+            code,
+            &oma::UriUserDataBox::new(oma::UriUserDataKind::IconUri, b"http://i".to_vec()),
+        ),
+        "infu" => trip(
+            code,
+            &oma::UriUserDataBox::new(oma::UriUserDataKind::InfoUrl, b"http://i".to_vec()),
+        ),
+        "odtt" => trip(code, &oma::TransactionTrackingBox::new([0x30; 16])),
+        "odrb" => trip(code, &oma::RightsObjectBox::new(vec![1, 2])),
+        "mdri" => trip(
+            code,
+            &oma::MutableDrmInformationBox::new(vec![oma::MutableDrmChild::RightsObject(
+                oma::RightsObjectBox::new(vec![1]),
+            )]),
+        ),
+        "odkm" => trip(code, &oma::KmsBox::new(headers(), None)),
+        _ => return None,
+    })
+}
+
 fn prove_box(code: &str) -> std::result::Result<(), String> {
     if let Some(result) = prove_dvb_box(code) {
+        return result;
+    }
+    if let Some(result) = prove_oma_box(code) {
         return result;
     }
     if code == "tran" {

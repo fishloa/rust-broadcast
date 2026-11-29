@@ -404,3 +404,18 @@ MP4Box -dash 200 -frag 100 -segment-name seg-live_ -out seg-live.mpd fixtures/mp
 `seg-1.m4s` is a `styp` (`msdh`/`msix`/`lmsg`) followed by a `sidx`
 (`reference_ID="1"`, two references: 2598 bytes/2048 and 1119 bytes/2048) and
 two `moof`s. Own work, MIT OR Apache-2.0.
+
+## `oma/`
+
+OMA DRM Content Format 2.0.1 files (OMA-TS-DRM-DCF-V2_0_1-20080226-A). Own
+work, MIT OR Apache-2.0. The source media are ffmpeg/lavfi test signals
+(`sine=frequency=440:duration=0.5` encoded `-c:a aac -b:a 32k` as `in.mp4`;
+`testsrc=size=64x48` one frame as `tiny.jpg`); the keys are the AES test key
+`2b7e151628aed2a6abf7158809cf4f3c`, so nothing protected is protected.
+
+| File | Command | Proves |
+|---|---|---|
+| `gpac-pdcf-ctr.mp4` | `MP4Box -crypt drm.xml in.mp4` (GPAC 26.07; `CrypTrack scheme_type="odkm" IV_size="16" contentID=... rightsIssuerURL=...`) | a PDCF `odkm` with `ohdr` first and `odaf` second (`EncryptionMethod="2"`, `odaf data="0x00000000000010"`) |
+| `bento4-pdcf-ctr.mp4` | `mp4encrypt --method OMA-PDCF-CTR --key 1:<k>:0001020304050607 --property 1:ContentId:cid:bento4-pdcf@example.com --property 1:RightsIssuerUrl:http://ri.example.com/roap --property 1:Silent:on-demand in.mp4` (Bento4 1.6.0) | a PDCF `odkm` that writes `odaf` before `ohdr`, and a textual header |
+| `bento4-dcf-cbc.odf` | `mp4dcfpackager --method CBC --content-type image/jpeg --content-id cid:bento4-dcf@example.com --rights-issuer http://ri.example.com/roap --key <k>:<iv> --textual-header Silent:on-demand;http://ri.example.com/silent --textual-header Content-Location:tiny.jpg tiny.jpg` (Bento4 1.6.0) | a Discrete Media DCF: `odcf` brand, 64-bit `odrm`/`odda`, `odhe`, two textual headers |
+| `dcf-full.odf` | written field by field to the clause 5 and 6 syntax (no tool writes the optional boxes); decoded by Bento4 `mp4dump` (every box) and GPAC `MP4Box -diso` (`mdri`, `odtt`, `odrb`) | `grpi`, `odhe` flag 1 with `udta`/`icnu`/`infu`, and an `mdri` with `odtt`, `odrb` and `free` |
