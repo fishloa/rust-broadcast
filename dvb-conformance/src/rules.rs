@@ -232,6 +232,20 @@ impl core::fmt::Display for CcVerdict {
     }
 }
 
+impl CcVerdict {
+    /// The verdict as TR 101 290 states it.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::CountAdvanced => "continuity counter advanced",
+            Self::CountDuplicate => "legal duplicate of the previous packet",
+            Self::IllegalThirdRepeat { .. } => "third consecutive repeat",
+            Self::CountMismatch { .. } => "continuity counter mismatch",
+            Self::AdaptationOnlyIncremented { .. } => "adaptation-only packet changed the counter",
+        }
+    }
+}
+
 /// Per-PID run state for [`ContinuityCounterTracker`].
 #[derive(Debug, Clone)]
 struct CcRun {
@@ -338,6 +352,7 @@ const CC_MASK: u8 = 0x0F;
 /// A backward step is outside that range too, which is why the value is judged
 /// on the signed difference rather than a forward one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PcrDiscontinuity {
     /// Two PCR values within the range, or a discontinuity was signalled.
     WithinRange,
@@ -536,7 +551,7 @@ mod tests {
             tracker.observe(pid, observation),
             CcVerdict::IllegalThirdRepeat { cc: 5 }
         );
-        assert!(CcVerdict::CountDuplicate.is_error() == false);
+        assert!(!CcVerdict::CountDuplicate.is_error());
         assert!(CcVerdict::IllegalThirdRepeat { cc: 5 }.is_error());
     }
 

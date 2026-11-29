@@ -239,7 +239,7 @@ broadcast_core::impl_spec_display!(SectionRejection);
 
 /// Section-repetition scheduler that builds TS packets on a caller-supplied clock.
 ///
-/// Each entry is one complete [section](crate::section::Section) — its
+/// Each entry is one complete [section](mpeg_ts::section::Section) — its
 /// `table_id` and `section_number` identify it, its PID + interval say where
 /// and how often it goes out. Call [`poll_into`](Self::poll_into) with
 /// monotonically-increasing `now` values to get 188-byte TS packets for every
