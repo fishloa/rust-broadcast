@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An `X-` client attribute may now be a lowercase hexadecimal-sequence as well as an uppercase one: §4.4.5.1's `X-` value kinds admit a producer's byte-exact spelling (`X-TITLE-UTF8=0x446965…`), and the two decode identically. `SCTE35-CMD`/`-OUT`/`-IN` still require uppercase digits (their own rule), and `set_scte35` writes the canonical uppercase spelling.
 ### Added
 
+- `SessionKey::to_tag_line`: renders a key as the one `#EXT-X-KEY:<attribute-list>` line a Media Playlist carries (`METHOD` first, then the present `URI`/`IV`/`KEYFORMAT`/`KEYFORMATVERSIONS`, then the unmodeled attributes), plus `SessionKey::parse`, its exact inverse. `MediaPlaylist::segment_keys` and `to_m3u8` render through the one helper, so a key's rendered line is the same whether it came from a parse or was built in code.
 - `KEY_MATERIAL_LEN`: the 16 bytes of a CENC key id and an `EXT-X-KEY` `IV`, already the array length in `SessionKey::iv` and `cenc_ext_x_key`, is now public so callers can name it.
 - `DateRange` is now the workspace's one `EXT-X-DATERANGE` model: `timed-metadata` maps SCTE-35 onto it and `ssai-runtime` renders its Interstitial tag with it, so neither hand-builds tag text any more (#4227). New on it:
   - `DateRange::from_parts`, building the base §4.4.5.1 attributes (`ID`, `CLASS`, `START-DATE`, `DURATION`, `PLANNED-DURATION`, the `SCTE35-*` payload) in canonical order.
