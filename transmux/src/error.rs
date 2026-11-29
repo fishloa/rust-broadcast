@@ -84,7 +84,8 @@ pub enum Error {
     #[error(transparent)]
     Bitstream(broadcast_bitstream::Error),
 
-    /// A KLV triplet or BER length token failure (SMPTE ST 336 framing).
+    /// A KLV triplet, BER length or Local Set failure (SMPTE ST 336 / MISB
+    /// ST 0601 framing).
     #[error(transparent)]
     Klv(#[from] broadcast_common::klv::KlvError),
 
