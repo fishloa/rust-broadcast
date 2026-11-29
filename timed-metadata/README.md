@@ -102,9 +102,11 @@ assert_eq!(emsg_to_scte35(&emsg).unwrap(), raw);
 - **`Timeline` / `TimeAnchor`**: stateful session, PTS to UTC mapping, 33-bit PTS
   wrap-unroll via `broadcast_common::clock33`; RFC 3339 output through `jiff`
   (out-of-range instants clamp rather than print odd years).
-- **`DateRange`**: typed `EXT-X-DATERANGE` with checked rendering (`to_tag_line`
-  returns `Result`: `ID`/`CLASS` containing `"`, CR or LF, and NaN / negative durations,
-  are rejected) built on `broadcast-hls`'s shared attribute-list tokenizer.
+- **`DateRange`**: re-exported from `broadcast-hls`, the workspace's one typed
+  `EXT-X-DATERANGE` model (checked rendering: `to_tag_line` returns `Result`,
+  and an `ID`/`CLASS` containing `"`, CR or LF, or a NaN / negative duration,
+  is rejected). This crate only decides which attributes a SCTE-35 event puts
+  on it.
 - **`TimedEvent`**: neutral event (`EventKind`, id, media time and duration, source payload).
 - **`PtsUnroller`**: the 33-bit PTS wrap-unroll `Timeline` uses, exported so a
   caption extractor in `caption-convert` unrolls on the same timeline.

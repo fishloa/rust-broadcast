@@ -2,11 +2,11 @@
 //! PTS wrap across a stream of events.
 use crate::anchor::TimeAnchor;
 use crate::convert::{EmsgConfig, scte35_to_daterange, scte35_to_emsg};
-use crate::daterange::DateRange;
 use crate::error::{Error, Result};
 use crate::event::{MediaTime, TimedEvent};
 use alloc::vec::Vec;
 use broadcast_core::traits::Parse;
+use broadcast_hls::DateRange;
 use scte35_splice::SpliceInfoSection;
 
 /// The 33-bit PTS modulus.
@@ -161,15 +161,15 @@ mod tests {
         tl.set_anchor(first);
         let anchored = tl.to_daterange(&ev).unwrap();
         let expected = Timeline::new(first).to_daterange(&ev).unwrap();
-        assert_eq!(anchored.start_date, expected.start_date);
+        assert_eq!(anchored.start(), expected.start());
 
         tl.set_anchor(second);
         let replaced = tl.to_daterange(&ev).unwrap();
         assert_eq!(
-            replaced.start_date,
-            Timeline::new(second).to_daterange(&ev).unwrap().start_date
+            replaced.start(),
+            Timeline::new(second).to_daterange(&ev).unwrap().start()
         );
-        assert_ne!(replaced.start_date, anchored.start_date);
+        assert_ne!(replaced.start(), anchored.start());
     }
 
     #[test]
