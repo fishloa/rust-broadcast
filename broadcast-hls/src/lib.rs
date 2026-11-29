@@ -751,11 +751,34 @@ impl SessionKey {
     /// unmodeled attribute that is quoted on the wire but now holds a
     /// forbidden character.
     pub fn to_tag_line(&self) -> Result<String> {
-        let mut rendered = Vec::new();
-        push_media_key_line(&mut rendered, self)?;
-        rendered.into_iter().next().ok_or(Error::KeyWithoutUri {
-            method: self.method,
-        })
+        let mut attrs = Vec::new();
+        if let Some(uri) = &self.uri {
+            attrs.push((String::from("URI"), AttrValue::quoted(uri.clone())?));
+        }
+        if let Some(iv) = &self.iv {
+            attrs.push((String::from("IV"), AttrValue::bare(render_iv(iv))?));
+        }
+        if let Some(keyformat) = &self.keyformat {
+            attrs.push((
+                String::from("KEYFORMAT"),
+                AttrValue::quoted(keyformat.clone())?,
+            ));
+        }
+        if let Some(versions) = &self.keyformatversions {
+            attrs.push((
+                String::from("KEYFORMATVERSIONS"),
+                AttrValue::quoted(versions.clone())?,
+            ));
+        }
+        attrs.extend(
+            self.extra_attrs
+                .iter()
+                .filter(|(name, _)| !KEY_ATTR_NAMES.contains(&name.as_str()))
+                .cloned(),
+        );
+        let mut line = format!("{EXT_X_KEY_PREFIX}METHOD={}", self.method.name());
+        render_attribute_list(&mut line, &attrs);
+        Ok(line)
     }
 }
 
@@ -3420,31 +3443,7 @@ fn parse_session_data(rest: &str, line_no: usize, line: &str) -> Result<SessionD
 /// set the key in effect for a segment, so a parsed key tag emits the line it
 /// came from and a key set in code emits one line.
 fn push_media_key_line(out: &mut Vec<String>, key: &MediaKey) -> Result<()> {
-    let mut s = format!("{EXT_X_KEY_PREFIX}METHOD={}", key.method.name());
-    let mut attrs = Vec::new();
-    if let Some(uri) = &key.uri {
-        attrs.push((String::from("URI"), AttrValue::quoted(uri.clone())?));
-    }
-    if let Some(iv) = &key.iv {
-        attrs.push((String::from("IV"), AttrValue::bare(render_iv(iv))?));
-    }
-    if let Some(kf) = &key.keyformat {
-        attrs.push((String::from("KEYFORMAT"), AttrValue::quoted(kf.clone())?));
-    }
-    if let Some(kfv) = &key.keyformatversions {
-        attrs.push((
-            String::from("KEYFORMATVERSIONS"),
-            AttrValue::quoted(kfv.clone())?,
-        ));
-    }
-    attrs.extend(
-        key.extra_attrs
-            .iter()
-            .filter(|(name, _)| !KEY_ATTR_NAMES.contains(&name.as_str()))
-            .cloned(),
-    );
-    render_attribute_list(&mut s, &attrs);
-    out.push(s);
+    out.push(key.to_tag_line()?);
     Ok(())
 }
 
