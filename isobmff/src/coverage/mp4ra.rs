@@ -2121,7 +2121,7 @@ pub const TABLES: &[Table] = &[
             },
             NotApplicable {
                 code: "isoX",
-                reason: "a registry pattern for the per-edition ISO/IEC 14496-12 brands (iso2 to isod), not a literal four-CC; each edition brand is typed",
+                reason: "a registry pattern for the iso2 to isod brands, one per edition of ISO/IEC 14496-12:2026 and its predecessors; not a literal four-CC, and each of those brands is typed",
             },
             NotApplicable {
                 code: "qvXt",
