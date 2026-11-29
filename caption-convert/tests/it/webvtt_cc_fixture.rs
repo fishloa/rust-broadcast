@@ -22,11 +22,10 @@
 #![cfg(feature = "cc-data")]
 
 use broadcast_core::Parse;
+use caption_convert::{Cea608CueExtractor, Cue, MediaTime, write_document, write_segment};
 use cc_data::CcData;
 use cc_data::decode::Cea608Channel;
 use std::fs;
-use timed_metadata::event::MediaTime;
-use timed_metadata::webvtt::{Cea608CueExtractor, Cue, write_document, write_segment};
 
 fn fixture_path() -> std::path::PathBuf {
     test_fixtures::path("captions/cea608-cc1-synthetic.txt")
@@ -193,8 +192,8 @@ fn webvtt_output_validates_with_ffmpeg_if_available() {
     let cues = extract_cues();
     let doc = write_document(&cues);
     let dir = std::env::temp_dir();
-    let vtt_path = dir.join("timed_metadata_568_fixture.vtt");
-    let srt_path = dir.join("timed_metadata_568_fixture.srt");
+    let vtt_path = dir.join("caption_convert_568_fixture.vtt");
+    let srt_path = dir.join("caption_convert_568_fixture.srt");
     fs::write(&vtt_path, &doc).expect("write temp vtt");
     let _ = fs::remove_file(&srt_path);
     let status = std::process::Command::new("ffmpeg")

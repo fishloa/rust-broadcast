@@ -9,6 +9,12 @@
 ### Added
 
 - `ESCR_FIELD_LEN`: the 6-byte `ESCR` field width (ISO/IEC 13818-1 §2.4.3.7, Table 2-21) that `Escr`'s public constructors name, so their published signatures resolve to a documented constant.
+- `PesLength` (`Exact`/`Unbounded`) and `PesPacket::length`: the form `PES_packet_length` takes on the wire (ISO/IEC 13818-1 §2.4.3.7), set by the parser from the field and read by a caller that wants to reproduce it.
+- `PesPacket::set_unbounded_length`: write the unbounded `PES_packet_length = 0` form a transport-stream muxer uses for video, so a muxer frames its own PES headers through this crate instead of hand-building them.
+
+### Fixed
+
+- A video PES parsed from the unbounded `PES_packet_length = 0` form now re-serializes with that form, so a real broadcast video packet round-trips byte-identically instead of gaining an exact length it never had (#4234).
 
 ## [0.10.0] - 2026-11-22
 ### Breaking

@@ -4,15 +4,12 @@
 //! Cites `private/specs-verified/rules/webvtt-rules.md` (curated W3C WebVTT §4 + RFC 8216
 //! §3.5). First-pass writer: plain-cue-only (no `STYLE`/`REGION`/`NOTE`
 //! header blocks, no cue-identifier lines, no cue settings) — see
-//! `crate::webvtt` module docs for the full list of documented losses.
-use crate::event::MediaTime;
-use crate::timeline::PTS_WRAP;
-use crate::webvtt::Cue;
-use crate::webvtt::text::{
-    escape_payload, format_timestamp_with, normalize_line_endings, payload_lines,
-};
+//! [`crate::cue`] module docs for the full list of documented losses.
+use crate::cue::Cue;
+use crate::text::{escape_payload, format_timestamp_with, normalize_line_endings, payload_lines};
 use alloc::format;
 use alloc::string::String;
+use timed_metadata::MediaTime;
 
 /// Format a [`MediaTime`] as a WebVTT timestamp `hh:mm:ss.ttt` (W3C WebVTT
 /// §4.3.1). Hours are always emitted: the grammar `(hh:)?mm:ss.ttt` makes
@@ -68,14 +65,14 @@ pub fn write_document(cues: &[Cue]) -> String {
 /// the RFC 8216 convention of `LOCAL:00:00:00.000`).
 ///
 /// `segment_start` is the carrying media segment's first PES PTS (already
-/// wrap-unrolled, e.g. via [`crate::timeline::Timeline`]); it is reduced
+/// wrap-unrolled, e.g. via [`timed_metadata::Timeline`]); it is reduced
 /// modulo 2^33 for the `MPEGTS:` field, matching the 33-bit PTS the value
 /// represents on the wire. Cues with `start`/`end` before `segment_start`
 /// saturate to zero (should not occur for cues that genuinely belong to this
 /// segment).
 #[must_use]
 pub fn write_segment(cues: &[Cue], segment_start: MediaTime) -> String {
-    let mpegts = segment_start.0 % PTS_WRAP;
+    let mpegts = segment_start.0 % timed_metadata::timeline::PTS_WRAP;
     let mut out = format!("WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:{mpegts}\n\n");
     for cue in cues {
         let local = Cue {
@@ -170,7 +167,7 @@ mod tests {
 
     #[test]
     fn write_segment_mpegts_wraps_at_33_bits() {
-        let wrap = PTS_WRAP; // 2^33
+        let wrap = timed_metadata::timeline::PTS_WRAP; // 2^33
         let seg = write_segment(&[], MediaTime(wrap + 5));
         assert!(seg.contains("X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:5"));
     }

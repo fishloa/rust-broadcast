@@ -1202,6 +1202,31 @@ impl PesHeader<'_> {
     }
 }
 
+/// The form a [`PesPacket`]'s `PES_packet_length` takes on the wire
+/// (ISO/IEC 13818-1 §2.4.3.7, Table 2-21): the exact count of the bytes after
+/// the field, or the unbounded `0` a transport-stream muxer may write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub enum PesLength {
+    /// `PES_packet_length` is the exact count of the bytes after the field.
+    Exact,
+    /// `PES_packet_length` is `0`: the packet runs to the end of its unit.
+    Unbounded,
+}
+
+impl PesLength {
+    /// Short label for this form, per the #204 convention.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Exact => "exact",
+            Self::Unbounded => "unbounded",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(PesLength);
+
 /// A parsed PES packet.
 ///
 /// `#[non_exhaustive]`: build with [`PesPacket::new`] and set fields, so
@@ -1212,6 +1237,10 @@ impl PesHeader<'_> {
 pub struct PesPacket<'a> {
     /// stream_id (Table 2-22).
     pub stream_id: StreamId,
+    /// The form of `PES_packet_length` this packet carries (Table 2-21); the
+    /// count itself is derived from the header and payload by
+    /// [`serialize_into`](PesPacket::serialize_into).
+    pub length: PesLength,
     /// Optional PES header (absent for the special `stream_id`s).
     pub header: Option<PesHeader<'a>>,
     /// The elementary-stream bytes (`PES_packet_data_byte`s).
@@ -1235,15 +1264,35 @@ pub struct Truncation {
 impl<'a> PesPacket<'a> {
     /// A packet with no optional header and an empty payload.
     ///
-    /// `PES_packet_length` is not a field: [`serialize_into`](Self::serialize_into)
-    /// derives it from the header and payload.
+    /// The `PES_packet_length` count is not a field: [`serialize_into`](Self::serialize_into)
+    /// derives it from the header and payload. [`length`](Self::length) starts
+    /// at [`PesLength::Exact`]; set the unbounded form with
+    /// [`set_unbounded_length`](Self::set_unbounded_length).
     #[must_use]
     pub const fn new(stream_id: StreamId, payload: &'a [u8]) -> Self {
         Self {
             stream_id,
+            length: PesLength::Exact,
             header: None,
             payload,
         }
+    }
+
+    /// Write `PES_packet_length = 0` (the unbounded form) rather than the exact
+    /// count of the bytes after it.
+    ///
+    /// # Panics
+    /// If the `stream_id` is not one for which
+    /// [`StreamId::unbounded_length_allowed`] holds: the form is defined for a
+    /// video stream only (ISO/IEC 13818-1 §2.4.3.7). A packet parsed from a
+    /// capture keeps whatever form the capture carried; use
+    /// [`length`](Self::length) to read it.
+    pub fn set_unbounded_length(&mut self) {
+        assert!(
+            self.stream_id.unbounded_length_allowed(),
+            "the unbounded PES_packet_length form is defined for a video stream only"
+        );
+        self.length = PesLength::Unbounded;
     }
 
     /// Parse a PES packet from the bytes starting at its `packet_start_code_prefix`.
@@ -1312,10 +1361,17 @@ impl<'a> PesPacket<'a> {
             available: payload_end.saturating_sub(MIN_LEN),
         });
 
+        let length = if pes_packet_length == 0 {
+            PesLength::Unbounded
+        } else {
+            PesLength::Exact
+        };
+
         if !stream_id.has_optional_header() {
             return Ok((
                 PesPacket {
                     stream_id,
+                    length,
                     header: None,
                     payload: &b[MIN_LEN..payload_end],
                 },
@@ -1484,6 +1540,7 @@ impl<'a> PesPacket<'a> {
         Ok((
             PesPacket {
                 stream_id,
+                length,
                 header: Some(header),
                 payload: &b[hdr_end..payload_end],
             },
@@ -1508,20 +1565,20 @@ impl<'a> PesPacket<'a> {
         buf[..crate::PACKET_START_CODE_PREFIX.len()].copy_from_slice(&PACKET_START_CODE_PREFIX);
         buf[STREAM_ID_OFFSET] = self.stream_id.get();
         // PES_packet_length (ISO/IEC 13818-1 Table 2-21): every byte after the
-        // field. `0` is the unbounded form — legal only where the MPEG-2
-        // systems layer allows it (video in a transport stream), so a packet
-        // with a payload that fills the field range must fail, never wrap.
+        // field. `0` is the unbounded form. A packet parsed from that form
+        // writes it back — a capture's `0` is reproduced, not guessed at — and
+        // a video payload past the field's range is written unbounded rather
+        // than wrapped; a packet built with the form on any other stream is
+        // refused by `set_unbounded_length`.
         let body_len = len - MIN_LEN;
-        let packet_length = match u16::try_from(body_len) {
-            Ok(n) if n != 0 => n,
-            _ if self.stream_id.unbounded_length_allowed() => 0,
-            _ => {
-                return Err(Error::FieldOverflow(broadcast_core::len::FieldOverflow {
-                    field: "PES_packet_length",
-                    value: body_len as u64,
-                    max: u64::from(u16::MAX),
-                }));
-            }
+        let exact = u16::try_from(body_len).ok().filter(|&n| n != 0);
+        let packet_length = match self.length {
+            PesLength::Unbounded => 0,
+            PesLength::Exact => match exact {
+                Some(n) => n,
+                None if self.stream_id.unbounded_length_allowed() => 0,
+                None => return Err(pes_length_overflow(body_len)),
+            },
         };
         buf[PES_PACKET_LENGTH_OFFSET..MIN_LEN].copy_from_slice(&packet_length.to_be_bytes());
         let payload_at = match &self.header {
@@ -1577,11 +1634,22 @@ impl broadcast_core::Serialize for PesPacket<'_> {
     }
 }
 
+/// The `Error` for a `PES_packet_length` value that does not fit its 16-bit
+/// field (ISO/IEC 13818-1 Table 2-21).
+fn pes_length_overflow(body_len: usize) -> Error {
+    Error::FieldOverflow(broadcast_core::len::FieldOverflow {
+        field: "PES_packet_length",
+        value: body_len as u64,
+        max: u64::from(u16::MAX),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     extern crate alloc;
     use alloc::vec;
+    use broadcast_core::Serialize;
 
     fn round_trip(b: &[u8]) {
         let pkt = PesPacket::parse(b).unwrap();
@@ -1738,14 +1806,58 @@ mod tests {
         ];
         let pkt = PesPacket::parse(&b).unwrap();
         assert_eq!(&b[4..6], &[0x00, 0x00], "unbounded length on the wire");
+        assert_eq!(pkt.length, PesLength::Unbounded);
+        assert_eq!(pkt.length.name(), "unbounded");
         assert_eq!(pkt.payload, &[0x01, 0x02, 0x03]);
-        // A video packet whose content fits is written with its real length;
-        // the unbounded form is used only past the length ceiling.
-        let mut out = vec![0u8; pkt.serialized_len()];
-        pkt.serialize_into(&mut out).unwrap();
-        assert_eq!(u16::from_be_bytes([out[4], out[5]]), 11);
-        assert_eq!(&out[6..], &b[6..]);
-        assert_eq!(PesPacket::parse(&out).unwrap().payload, pkt.payload);
+        round_trip(&b);
+    }
+
+    #[test]
+    fn unbounded_length_is_video_only() {
+        let mut video = PesPacket::new(StreamId::new(0xE0), &[0xAA, 0xBB]);
+        video.header = Some(PesHeader::new());
+        video.set_unbounded_length();
+        let bytes = video.try_to_bytes().unwrap();
+        assert_eq!(u16::from_be_bytes([bytes[4], bytes[5]]), 0);
+        assert_eq!(
+            PesPacket::parse(&bytes).unwrap().length,
+            PesLength::Unbounded
+        );
+
+        let exact = PesPacket::new(StreamId::new(0xE0), &[0xAA, 0xBB])
+            .try_to_bytes()
+            .unwrap();
+        assert_eq!(
+            u16::from_be_bytes([exact[4], exact[5]]),
+            2,
+            "the default is the exact form"
+        );
+    }
+
+    #[test]
+    fn a_lenient_unit_keeps_its_length_form() {
+        let b = [
+            0x00, 0x00, 0x01, 0xE0, 0x00, 0x0A, 0x80, 0x80, 0x05, 0x21, 0x00, 0x01, 0x00, 0x01,
+            0xAA,
+        ];
+        let (pkt, truncation) = PesPacket::parse_unit(&b).unwrap();
+        assert_eq!(pkt.length, PesLength::Exact);
+        assert_eq!(pkt.length.name(), "exact");
+        assert_eq!(
+            truncation,
+            Some(Truncation {
+                declared: 10,
+                available: 9
+            })
+        );
+        // The unbounded form is a whole unit by definition, complete or not.
+        let b = [
+            0x00, 0x00, 0x01, 0xE0, 0x00, 0x00, 0x80, 0x80, 0x05, 0x21, 0x00, 0x01, 0x00, 0x01,
+        ];
+        let (pkt, truncation) = PesPacket::parse_unit(&b).unwrap();
+        assert_eq!(pkt.length, PesLength::Unbounded);
+        assert!(truncation.is_none());
+        assert_eq!(pkt.payload, &[]);
     }
 
     #[test]

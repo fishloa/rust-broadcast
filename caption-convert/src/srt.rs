@@ -16,15 +16,16 @@
 //! [`crate::webvtt::parse_webvtt`]'s `lossy` flag, which
 //! [`crate::webvtt_to_srt`] forwards.
 
+use crate::cue::Cue;
 use crate::error::{Error, SrtError};
+use crate::text::{
+    format_timestamp_with, normalize_line_endings, parse_timestamp as parse_cue_timestamp,
+    payload_lines,
+};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 use timed_metadata::MediaTime;
-use timed_metadata::webvtt::{
-    Cue, format_timestamp_with, normalize_line_endings, parse_timestamp as parse_cue_timestamp,
-    payload_lines,
-};
 
 /// Render 90 kHz ticks as an SRT timestamp `hh:mm:ss,ttt`.
 #[must_use]
