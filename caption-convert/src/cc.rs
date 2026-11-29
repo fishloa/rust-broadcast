@@ -1,19 +1,17 @@
 //! CEA-608/CEA-708 -> WebVTT/SRT, feature `cc-data`.
 //!
-//! Thin wrappers over `timed-metadata`'s
-//! [`timed_metadata::webvtt::Cea608CueExtractor`] /
-//! [`timed_metadata::webvtt::Cea708CueExtractor`] (issue #568): those own
-//! the correct roll-up/pop-on/paint-on cue-boundary detection (a
-//! diff-on-displayed-text state machine -- see that module's docs for the
-//! full design and the documented losses). What this module adds is a raw
-//! `cc_data()` byte-string entry point (parsed via `cc_data::CcData::parse`)
-//! and direct `into_webvtt`/`into_srt` string output, so a caller feeding
-//! carriage bytes never has to depend on `cc_data`/`timed_metadata` types
-//! itself.
+//! Thin wrappers over this crate's [`Cea608CueExtractor`] /
+//! [`Cea708CueExtractor`] (issue #568): those own the correct
+//! roll-up/pop-on/paint-on cue-boundary detection (a diff-on-displayed-text
+//! state machine -- see [`crate::cue`] module docs for the full design and
+//! the documented losses). What this module adds is a raw `cc_data()`
+//! byte-string entry point (parsed via `cc_data::CcData::parse`) and direct
+//! `into_webvtt`/`into_srt` string output, so a caller feeding carriage bytes
+//! never has to depend on `cc_data` types itself.
 
+use crate::cue::{Cea608CueExtractor, Cea708CueExtractor};
 use crate::error::Error;
 use cc_data::decode::Cea608Channel;
-use timed_metadata::webvtt::{Cea608CueExtractor, Cea708CueExtractor};
 
 /// Converts a single CEA-608 data channel's `cc_data()` byte stream to
 /// WebVTT/SRT.

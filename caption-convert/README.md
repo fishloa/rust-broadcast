@@ -5,7 +5,9 @@
 
 Convert CEA-608/708 and EBU Teletext captions to WebVTT and SRT, and convert
 WebVTT <-> SRT. Built on this workspace's already-shipped decoders (`cc-data`,
-`dvb-vbi`, `timed-metadata`) rather than re-implementing them.
+`dvb-vbi`) rather than re-implementing them, and it owns the cue side: the
+608/708/Teletext cue extractors, the WebVTT writer and the shared
+WebVTT/SRT timestamp grammar.
 
 ```toml
 [dependencies]
@@ -40,7 +42,7 @@ caption-extraction tools.
 |---|---|---|---|---|
 | ANSI/CTA-608-E, ANSI/CTA-708-E (decoded by `cc-data`) | -E editions as cited by `cc-data` (CTA not vendored; cross-source for 708: GY/T 270-2013, vendored, a Chinese adaptation) | CC1 pop-on / roll-up / paint-on; one 708 service | Partial (lossy) | feature `cc-data` |
 | ETSI EN 300 706 Enhanced Teletext; ETSI EN 301 775 §4.5 carriage | V1.2.1 each (`private/specs-md/INDEX.md`) | Level-1 subtitle page, one `(magazine, page)` | Partial (lossy) | feature `teletext`; English national option only |
-| W3C WebVTT | curated rules `private/specs-verified/rules/webvtt-rules.md` | write (via `timed-metadata`) and parse cues; cue settings, `NOTE`/`STYLE`/`REGION` flagged lossy on conversion to SRT | Partial | no cue-setting emission |
+| W3C WebVTT | curated rules `private/specs-verified/rules/webvtt-rules.md` | write and parse cues; cue settings, `NOTE`/`STYLE`/`REGION` flagged lossy on conversion to SRT | Partial | no cue-setting emission |
 | SRT (SubRip) | no formal specification; de facto ffmpeg/VLC-compatible form | index, `hh:mm:ss,ttt --> hh:mm:ss,ttt`, blank-line separated | Full for that form | `.` millisecond separator accepted on parse |
 | ETSI EN 300 743 DVB subtitling | V1.6.1 (`dvb-subtitle`) | bitmap | Not converted | see above |
 | W3C TTML2 / IMSC 1.1 | see `ttml-subtitle` | identity row only | Not implemented as a conversion | |
@@ -68,8 +70,8 @@ dispatch.
 | Feature | Default | Description |
 |---|---|---|
 | `std` | on | Passes `std` through to dependencies; this crate's own logic needs only `alloc`. |
-| `cc-data` | on | `Cea608ToWebVtt` / `Cea708ToWebVtt`, over `timed-metadata`'s extractors. |
-| `teletext` | on | `TeletextToWebVtt`, over `timed-metadata`'s Teletext extractor. |
+| `cc-data` | on | `Cea608ToWebVtt` / `Cea708ToWebVtt`, over this crate's `Cea608CueExtractor` / `Cea708CueExtractor`. |
+| `teletext` | on | `TeletextToWebVtt`, over this crate's `TeletextCueExtractor` and `dvb-vbi`'s EN 300 706 page decode. |
 | `serde` | off | serde on dependency types. |
 
 ## Quick start
@@ -95,8 +97,9 @@ CEA-608 (feature `cc-data`): `Cea608ToWebVtt::new(Cea608Channel::Cc1)`, then
 ## What is implemented
 
 - `Cea608ToWebVtt` / `Cea708ToWebVtt` / `TeletextToWebVtt`: raw-bytes-in,
-  WebVTT-or-SRT-out wrappers over `timed_metadata::webvtt` extractors (which own
-  the roll-up / pop-on / paint-on cue-boundary detection). Shared finishing
+  WebVTT-or-SRT-out wrappers over this crate's `Cea608CueExtractor` /
+  `Cea708CueExtractor` / `TeletextCueExtractor` (which own the roll-up /
+  pop-on / paint-on cue-boundary detection). Shared finishing
   methods: `finalize`, `cues`, `into_cues`, `into_webvtt`, `into_srt`.
 - `parse_webvtt` (returns `ParsedWebVtt` with a `lossy` flag), `write_document`,
   `write_segment`, `cue_block`; `parse_srt`, `write_srt`, `format_srt_timestamp`;
@@ -105,8 +108,9 @@ CEA-608 (feature `cc-data`): `Cea608ToWebVtt::new(Cea608Channel::Cc1)`, then
   `lookup` (returns `Option`, never panics), `check` (returns `Error::Unsupported`
   with the reason).
 - Hardened parsing: digits-only timestamps, end before start rejected, CR / CRLF
-  folded to LF on write; timestamps and odd parity are delegated to
-  `timed_metadata::webvtt` / `broadcast_common::parity` (one copy each).
+  folded to LF on write; the timestamp grammar lives once in this crate
+  (`text`), the 33-bit PTS unroll and odd parity come from `timed_metadata` /
+  `broadcast_common` (one copy each).
 
 ## Design notes
 
@@ -118,8 +122,8 @@ CEA-608 (feature `cc-data`): `Cea608ToWebVtt::new(Cea608Channel::Cc1)`, then
 
 ## Related crates
 
-Depends on `timed-metadata` (cue extractors, WebVTT writer), `cc-data`, `dvb-vbi`,
-`broadcast-common`. Siblings: `dvb-subtitle` (bitmap segments), `ttml-subtitle`
+Depends on `timed-metadata` (`MediaTime`, the 33-bit PTS unroll), `cc-data`,
+`dvb-vbi` (carriage and EN 300 706 page decode), `broadcast-common`. Siblings: `dvb-subtitle` (bitmap segments), `ttml-subtitle`
 (TTML/IMSC parsing and validation).
 
 ## MSRV and licence

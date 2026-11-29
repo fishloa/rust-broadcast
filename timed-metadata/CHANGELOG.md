@@ -9,9 +9,21 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 - `Error::Emsg` carries `isobmff::Error` (was `mp4_emsg::Error`): the `emsg`
   box crate was absorbed into `isobmff`, and the crate now depends on
   `isobmff` instead of `mp4-emsg`.
+- The `webvtt` module is gone. This crate converts SCTE-35 / `EXT-X-DATERANGE` /
+  `emsg`; the caption half moved to the crate that owns caption syntax:
+  `Cea608CueExtractor` / `Cea708CueExtractor` / `TeletextCueExtractor`, `Cue`,
+  `write_document` / `write_segment` / `cue_block` / `format_timestamp`, and
+  the text helpers (`parse_timestamp`, `format_timestamp_with`,
+  `unescape_payload`, `normalize_line_endings`, ...) are now
+  `caption_convert`'s, and the EN 300 706 page decode is `dvb_vbi::teletext`.
+  Migration: `timed_metadata::webvtt::X` becomes `caption_convert::X`
+  (`OpenCue` included; `webvtt::teletext::*` becomes `dvb_vbi::teletext::*`).
+  The `cc-data` and `teletext` features and the `cc-data` / `dvb-vbi`
+  dependencies are removed with them.
 
 ### Added
-- `webvtt::teletext::TXT_DATA_BLOCK_LEN`, the length of the `txt_data_block` that `PageHeader::parse` takes, so a caller can declare its own buffer from it.
+- `PtsUnroller` is public: a caption extractor outside this crate unrolls
+  33-bit PTS on the same timeline `Timeline` uses instead of carrying a copy.
 
 ## [0.12.0] - 2026-11-22
 ### Breaking

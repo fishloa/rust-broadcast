@@ -75,9 +75,7 @@ impl Timeline {
 /// math lives there (shared with `transmux`'s demux-edge unroller and
 /// `media-doctor`/`compliance-probe`'s wrap-aware comparisons), so a fix
 /// there reaches every 33-bit clock consumer in the workspace instead of
-/// just this one. Used both by [`Timeline`] and by the caption diff-based
-/// boundary tracker (`crate::webvtt::cue::DiffState`) — a second reason not
-/// to hand-roll the (raw, epoch) bookkeeping a third time.
+/// just this one.
 ///
 /// SCTE-35 cues and caption commit events never legitimately reorder across
 /// the 33-bit origin before any sample has been observed (there is no prior
@@ -85,19 +83,22 @@ impl Timeline {
 /// practice; the `max(0)` below is a defensive clamp against malformed input
 /// rather than a real code path.
 #[derive(Debug, Default)]
-pub(crate) struct PtsUnroller {
+pub struct PtsUnroller {
     /// `(previous raw 33-bit value, previous unwrapped accumulator)`.
     state: Option<(u64, i128)>,
 }
 
 impl PtsUnroller {
-    pub(crate) fn seeded(origin: u64) -> Self {
+    /// An unroller seeded at `origin` (wrap-unrolled 90 kHz ticks).
+    #[must_use]
+    pub fn seeded(origin: u64) -> Self {
         PtsUnroller {
             state: Some((origin % PTS_WRAP, i128::from(origin))),
         }
     }
 
-    pub(crate) fn unroll(&mut self, raw33: u64) -> u64 {
+    /// Unroll one raw 33-bit PTS onto this unroller's ever-growing timeline.
+    pub fn unroll(&mut self, raw33: u64) -> u64 {
         let unwrapped = match self.state {
             Some((prev_raw, prev_unwrapped)) => {
                 broadcast_common::clock33::unwrap_delta(prev_unwrapped, prev_raw, raw33)

@@ -6,5 +6,3 @@ mod error_variants;
 mod golden_wire;
 mod rfc3339_range;
 mod scte35_pts_adjustment;
-mod webvtt_cc_fixture;
-mod webvtt_teletext_fixture;

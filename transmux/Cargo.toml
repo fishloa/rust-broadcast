@@ -181,10 +181,11 @@ isobmff      = { path = "../isobmff", version = "0.1.0", features = ["scan-count
 # *points* from SCTE-35 cues is left to callers, and this example is exactly
 # that follow-up wiring, not a library dependency.
 scte35-splice  = { path = "../scte35-splice", version = "8.0.0", default-features = false, features = ["std"] }
-timed-metadata = { path = "../timed-metadata", default-features = false, features = ["std", "cc-data", "teletext"] }
+timed-metadata = { path = "../timed-metadata", default-features = false, features = ["std"] }
 # timed_metadata_sei_caption_fixture.rs / timed_metadata_teletext_tsduck_oracle.rs
-# feed timed-metadata's cue extractors from transmux's own SEI unwrap and TS
-# demux, so they name the carriage crates directly.
+# feed caption-convert's cue extractors from transmux's own SEI unwrap and TS
+# demux, so they name the carriage crate and caption-convert directly.
+caption-convert = { path = "../caption-convert", default-features = false, features = ["cc-data", "teletext"] }
 cc-data        = { path = "../cc-data", default-features = false, features = ["decode"] }
 dvb-vbi        = { path = "../dvb-vbi", default-features = false }
 # ts_mux_psi_repeat.rs checks the muxer's output against the independent ETSI

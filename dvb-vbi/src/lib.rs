@@ -18,6 +18,8 @@ mod data_unit_id;
 mod error;
 mod line_header;
 mod payload;
+#[cfg(feature = "teletext")]
+#[cfg_attr(docsrs, doc(cfg(feature = "teletext")))]
 pub mod teletext;
 
 pub use data_unit_id::{
@@ -32,4 +34,10 @@ pub use payload::{
     TELETEXT_DATA_UNIT_LENGTH, TELETEXT_FIELD_LEN, TXT_DATA_BLOCK_LEN, TeletextDataField,
     VPS_DATA_BLOCK_LEN, VPS_FIELD_LEN, VpsDataField, WSS_DATA_BLOCK_MASK, WSS_FIELD_LEN,
     WSS_RESERVED_TAIL, WssDataField,
+};
+#[cfg(feature = "teletext")]
+#[cfg_attr(docsrs, doc(cfg(feature = "teletext")))]
+pub use teletext::{
+    NationalOption, PacketAddress, PageAssembler, PageHeader, decode_hamming_8_4,
+    decode_packet_address, encode_hamming_8_4, latin_g0_char,
 };

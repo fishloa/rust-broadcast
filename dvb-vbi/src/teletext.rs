@@ -637,7 +637,7 @@ impl PageAssembler {
     }
 
     /// The currently displayed subtitle text: non-empty rows 1-24 as rendered
-    /// by [`render_row`], in row order, joined with `\n`. Empty if the page
+    /// by the Level-1 row renderer, in row order, joined with `\n`. Empty if the page
     /// is currently inhibited (C10) or no row is non-empty.
     #[must_use]
     pub fn display_text(&self) -> String {
