@@ -314,7 +314,7 @@ pub use media::{CmafMuxStage, FragmentCut, PcrSample, SkippedTrack, TrackProtect
 #[cfg(feature = "matroska")]
 pub use mkv_mux::MkvMuxStage;
 pub use mpeg2_display::{Mpeg2DisplayTracker, Mpeg2Outcome};
-pub use nal_params::{avc_access_unit_dimensions, avc_sps_dimensions};
+pub use nal_params::{avc_access_unit_dimensions, avc_sps_dimensions, complete_avc_config};
 pub use pipeline::{
     CodecConfig, FragmentTrackData, FrameRateBasis, Provenance, Sample, SampleFlags, TrackSpec,
     build_init_segment, build_media_segment, build_media_segment_with_events, nominal_frame_rate,
