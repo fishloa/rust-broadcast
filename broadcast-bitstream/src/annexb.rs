@@ -288,6 +288,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn annexb_from_nals_prefixes_every_nal_and_round_trips() {
+        let sps = [0x67u8, 0x42, 0x00, 0x1E];
+        let pps = [0x68u8, 0xCE];
+        let joined = annexb_from_nals([&sps[..], &pps[..]]);
+        assert_eq!(
+            joined,
+            vec![0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1E, 0, 0, 0, 1, 0x68, 0xCE]
+        );
+        let back: Vec<&[u8]> = iter_annexb_nals(&joined).collect();
+        assert_eq!(back, vec![&sps[..], &pps[..]]);
+        assert!(annexb_from_nals(core::iter::empty()).is_empty());
+    }
+
+    #[test]
     fn find_start_code_prefix_resumes_and_is_exhaustive() {
         let d = [9, 0, 0, 1, 7, 0, 0, 0, 1, 8, 0, 0];
         assert_eq!(find_start_code_prefix(&d, 0), Some(1));
@@ -580,3 +594,22 @@ mod tests {
         }
     }
 }
+
+/// The Annex B byte stream for a video codec's parameter-set NAL units: a
+/// 4-byte start code (`00 00 00 01`) before each, in the order given
+/// (ITU-T H.264 Annex B / ISO/IEC 14496-15:2017 §5.3.3 `avcC`/`hvcC`, whose
+/// parameter-set arrays this is the wire form of).
+///
+/// Recorded exception to the no-raw-byte rule: a stream-format converter
+/// produces bytes.
+pub fn annexb_from_nals<'a>(nals: impl IntoIterator<Item = &'a [u8]>) -> Vec<u8> {
+    let mut out = Vec::new();
+    for nal in nals {
+        out.extend_from_slice(&ANNEXB_START_CODE);
+        out.extend_from_slice(nal);
+    }
+    out
+}
+
+/// The 4-byte start code [`annexb_from_nals`] emits: `00 00 00 01`.
+const ANNEXB_START_CODE: [u8; NAL_LENGTH_SIZE] = [0, 0, 0, 1];

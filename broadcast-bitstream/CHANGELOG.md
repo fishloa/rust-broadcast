@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Added
 
+- `annexb::annexb_from_nals`: the Annex B byte stream for a codec's parameter
+  sets (a 4-byte start code before each NAL, in the order given), the wire form
+  of an `avcC`/`hvcC` parameter-set array. `transmux`'s Smooth
+  `CodecPrivateData` builder and its empty NAL-list case share the start code.
 - `user_data` owns the `'GA94'` MPEG-2 picture user-data messages
   (`mpeg2` feature), moved from `transmux`'s caption and display paths:
   `mpeg2_cc_data` (every `MPEG_cc_data()` of an access unit's picture user
