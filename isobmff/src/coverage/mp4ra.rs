@@ -517,12 +517,15 @@ pub const TYPED_SAMPLE_ENTRIES: &[TypedRow] = &[
     TypedRow { code: "vdva" },
     TypedRow { code: "vp09" },
     TypedRow { code: "vvc1" },
+    TypedRow { code: "vvcN" },
     TypedRow { code: "vvi1" },
+    TypedRow { code: "vvs1" },
     TypedRow { code: "wvtt" },
 ];
 
 /// The SampleEntryBox codes a held document defines and this crate types.
 pub const TYPED_SAMPLE_ENTRY_BOXES: &[TypedRow] = &[
+    TypedRow { code: "3sib" },
     TypedRow { code: "amve" },
     TypedRow { code: "auxi" },
     TypedRow { code: "av1C" },
@@ -552,20 +555,27 @@ pub const TYPED_SAMPLE_ENTRY_BOXES: &[TypedRow] = &[
     TypedRow { code: "esds" },
     TypedRow { code: "fiel" },
     TypedRow { code: "hvcC" },
+    TypedRow { code: "hvtC" },
     TypedRow { code: "jpgC" },
     TypedRow { code: "la2c" },
     TypedRow { code: "lavc" },
+    TypedRow { code: "lhvC" },
     TypedRow { code: "m4ds" },
     TypedRow { code: "mdcv" },
     TypedRow { code: "mhaC" },
     TypedRow { code: "pasp" },
+    TypedRow { code: "qlif" },
     TypedRow { code: "scrb" },
+    TypedRow { code: "seib" },
     TypedRow { code: "srat" },
+    TypedRow { code: "svmC" },
     TypedRow { code: "txtC" },
     TypedRow { code: "uriI" },
     TypedRow { code: "vpcC" },
+    TypedRow { code: "vsib" },
     TypedRow { code: "vttC" },
     TypedRow { code: "vvcC" },
+    TypedRow { code: "vvnC" },
 ];
 
 /// The ItemProperty codes a held document defines and this crate types.
@@ -680,10 +690,12 @@ pub const TYPED_REFERENCES: &[TypedRow] = &[
 
 /// The EntityGroup codes a held document defines and this crate types.
 pub const TYPED_ENTITY_GROUPS: &[TypedRow] = &[
+    TypedRow { code: "acgl" },
     TypedRow { code: "aebr" },
     TypedRow { code: "afbr" },
     TypedRow { code: "albc" },
     TypedRow { code: "altr" },
+    TypedRow { code: "amgl" },
     TypedRow { code: "brst" },
     TypedRow { code: "dobr" },
     TypedRow { code: "eqiv" },
@@ -699,7 +711,9 @@ pub const TYPED_ENTITY_GROUPS: &[TypedRow] = &[
     TypedRow { code: "slid" },
     TypedRow { code: "stem" },
     TypedRow { code: "ster" },
+    TypedRow { code: "swtk" },
     TypedRow { code: "tsyn" },
+    TypedRow { code: "vvcb" },
     TypedRow { code: "wbbr" },
 ];
 
@@ -718,6 +732,7 @@ pub const TYPED_SAMPLE_GROUPS: &[TypedRow] = &[
     TypedRow { code: "avll" },
     TypedRow { code: "avss" },
     TypedRow { code: "casg" },
+    TypedRow { code: "dcfi" },
     TypedRow { code: "dobr" },
     TypedRow { code: "drap" },
     TypedRow { code: "dtrt" },
@@ -728,33 +743,52 @@ pub const TYPED_SAMPLE_GROUPS: &[TypedRow] = &[
     TypedRow { code: "esgh" },
     TypedRow { code: "fobr" },
     TypedRow { code: "it35" },
+    TypedRow { code: "lbli" },
     TypedRow { code: "linf" },
+    TypedRow { code: "minp" },
     TypedRow { code: "mvif" },
     TypedRow { code: "nalm" },
+    TypedRow { code: "oinf" },
+    TypedRow { code: "opth" },
     TypedRow { code: "pano" },
     TypedRow { code: "pase" },
     TypedRow { code: "pasr" },
     TypedRow { code: "prol" },
+    TypedRow { code: "pss1" },
     TypedRow { code: "rap" },
     TypedRow { code: "rash" },
     TypedRow { code: "refs" },
     TypedRow { code: "regm" },
     TypedRow { code: "roll" },
+    TypedRow { code: "rror" },
     TypedRow { code: "sap" },
     TypedRow { code: "scif" },
     TypedRow { code: "scnm" },
+    TypedRow { code: "spid" },
+    TypedRow { code: "spli" },
+    TypedRow { code: "spor" },
     TypedRow { code: "stmi" },
     TypedRow { code: "stsa" },
+    TypedRow { code: "sulm" },
     TypedRow { code: "sync" },
     TypedRow { code: "tele" },
+    TypedRow { code: "trif" },
+    TypedRow { code: "tsas" },
     TypedRow { code: "tscl" },
     TypedRow { code: "udes" },
     TypedRow { code: "vipr" },
+    TypedRow { code: "vopi" },
     TypedRow { code: "wbbr" },
 ];
 
 /// The TrackGroup codes a held document defines and this crate types.
-pub const TYPED_TRACK_GROUPS: &[TypedRow] = &[TypedRow { code: "msrc" }, TypedRow { code: "ster" }];
+pub const TYPED_TRACK_GROUPS: &[TypedRow] = &[
+    TypedRow { code: "alte" },
+    TypedRow { code: "cstg" },
+    TypedRow { code: "msrc" },
+    TypedRow { code: "snut" },
+    TypedRow { code: "ster" },
+];
 
 /// The TrackReference codes a held document defines and this crate types.
 pub const TYPED_TRACK_REFERENCES: &[TypedRow] = &[
@@ -768,19 +802,23 @@ pub const TYPED_TRACK_REFERENCES: &[TypedRow] = &[
     TypedRow { code: "chap" },
     TypedRow { code: "deps" },
     TypedRow { code: "dpnd" },
+    TypedRow { code: "evcr" },
     TypedRow { code: "font" },
     TypedRow { code: "hind" },
     TypedRow { code: "hint" },
     TypedRow { code: "ipir" },
     TypedRow { code: "lyra" },
+    TypedRow { code: "mixn" },
     TypedRow { code: "mpod" },
     TypedRow { code: "oref" },
+    TypedRow { code: "recr" },
     TypedRow { code: "rndr" },
     TypedRow { code: "sabt" },
     TypedRow { code: "sbas" },
     TypedRow { code: "scal" },
     TypedRow { code: "scpt" },
     TypedRow { code: "ssrc" },
+    TypedRow { code: "subp" },
     TypedRow { code: "subt" },
     TypedRow { code: "swfr" },
     TypedRow { code: "swto" },
@@ -790,6 +828,9 @@ pub const TYPED_TRACK_REFERENCES: &[TypedRow] = &[
     TypedRow { code: "tmcd" },
     TypedRow { code: "vdep" },
     TypedRow { code: "vplx" },
+    TypedRow { code: "vref" },
+    TypedRow { code: "vreg" },
+    TypedRow { code: "vvcN" },
 ];
 
 /// The TrackSelection codes a held document defines and this crate types.
@@ -1380,7 +1421,7 @@ pub const TABLES: &[Table] = &[
         rows: 29,
         typed: &[TypedKind::EntityGroup],
         untyped_held: &["eply", "swpc"],
-        untyped_unheld: &["acgl", "amgl", "oval", "ovbg", "swtk", "vipo", "vvcb"],
+        untyped_unheld: &["oval", "ovbg", "vipo"],
         not_applicable: &[],
     },
     Table {
@@ -1705,7 +1746,7 @@ pub const TABLES: &[Table] = &[
             "dfce", "dipi", "dra1", "drac", "dts+", "dts-", "dtsx", "dtsy", "dyol", "dyvp", "ec+3",
             "evte", "g719", "g726", "iamf", "invo", "invp", "jaim", "jxsm", "lvc1", "m2ts", "mlpa",
             "ocpc", "oksd", "rcvp", "rtmd", "rv60", "rvp2", "savp", "scl6", "sevc", "sqcp", "ssmv",
-            "stmd", "ttsl", "tx3g", "unid", "vc-1", "vp08", "vqem", "vqme", "vrsp", "vvcN", "vvs1",
+            "stmd", "ttsl", "tx3g", "unid", "vc-1", "vp08", "vqem", "vqme", "vrsp",
         ],
         not_applicable: &[],
     },
@@ -1718,15 +1759,14 @@ pub const TABLES: &[Table] = &[
             TypedKind::Box,
         ],
         untyped_held: &[
-            "3sib", "6vpC", "a3dC", "almo", "clev", "cloc", "cmpd", "cpal", "cpat", "disi", "ecam",
-            "fpac", "hvtC", "icam", "maeI", "maeM", "mhaD", "mhaP", "mvcC", "mvcP", "mvdC", "pcmC",
-            "qlif", "sbpm", "seib", "snuc", "splz", "svcC", "svcP", "svmC", "taic", "uncC", "v3cC",
-            "v3tC", "vexu", "vsib", "vwid",
+            "6vpC", "a3dC", "almo", "clev", "cloc", "cmpd", "cpal", "cpat", "disi", "ecam", "fpac",
+            "icam", "maeI", "maeM", "mhaD", "mhaP", "mvcC", "mvcP", "mvdC", "pcmC", "sbpm", "snuc",
+            "splz", "svcC", "svcP", "taic", "uncC", "v3cC", "v3tC", "vexu", "vwid",
         ],
         untyped_unheld: &[
             "CoLL", "SmDm", "acxd", "apvC", "ccfg", "cuvv", "dhec", "dmlp", "dvwC", "evcC", "evsC",
-            "jaiC", "leqi", "lhvC", "lvcC", "pdc1", "pdi1", "prmr", "savC", "silb", "udc1", "udc2",
-            "udex", "udi1", "udi2", "ueqc", "ueqi", "vlab", "vvnC",
+            "jaiC", "leqi", "lvcC", "pdc1", "pdi1", "prmr", "savC", "silb", "udc1", "udc2", "udex",
+            "udi1", "udi2", "ueqc", "ueqi", "vlab",
         ],
         not_applicable: &[],
     },
@@ -1746,10 +1786,7 @@ pub const TABLES: &[Table] = &[
         rows: 67,
         typed: &[TypedKind::SampleGroup],
         untyped_held: &["ilce", "seam", "vaps"],
-        untyped_unheld: &[
-            "2dsr", "dcfi", "lbli", "minp", "nfas", "nfcs", "oinf", "opth", "pprr", "pss1", "rror",
-            "seig", "spid", "spli", "spor", "sulm", "tmsh", "trif", "tsas", "vopi",
-        ],
+        untyped_unheld: &["2dsr", "nfas", "nfcs", "pprr", "seig", "tmsh"],
         not_applicable: &[],
     },
     Table {
@@ -1946,7 +1983,7 @@ pub const TABLES: &[Table] = &[
         rows: 10,
         typed: &[TypedKind::TrackGroup],
         untyped_held: &["potg", "scvg", "stvg", "vtcg"],
-        untyped_unheld: &["2dsr", "alte", "cstg", "snut"],
+        untyped_unheld: &["2dsr"],
         not_applicable: &[],
     },
     Table {
@@ -1954,9 +1991,7 @@ pub const TABLES: &[Table] = &[
         rows: 44,
         typed: &[TypedKind::TrackReference],
         untyped_held: &["v3cs", "v3ct", "v3va", "v3vg", "v3vo"],
-        untyped_unheld: &[
-            "cdtg", "evcr", "mixn", "recr", "shsc", "subp", "supm", "vatt", "vref", "vreg", "vvcN",
-        ],
+        untyped_unheld: &["cdtg", "shsc", "supm", "vatt"],
         not_applicable: &[],
     },
     Table {

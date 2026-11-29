@@ -87,6 +87,7 @@ const TABLE: &[(&str, &[&str])] = &[
     ("mp4/mpeg4/mpeg4-visual.mp4", &[]),
     ("mp4/mpeg4/sub-movtext.mp4", &[]),
     ("mp4/mpeg4/two-track.mp4", &[]),
+    ("mp4/nalu/hevc-tiles.mp4", &[]),
     ("mp4/cmaf/seg-init.mp4", &[]),
     ("mp4/mpeg4/alac.m4a", &[]),
     ("mp4/mpeg4/frag-mp4v-fragmented.mp4", &[]),

@@ -239,14 +239,14 @@ fn totals() -> Totals {
 /// embedded `mov_text` subtitle file, and the two GPAC DASH segments) are the
 /// whole difference from the 286-file totals.
 const EXPECTED: Totals = Totals {
-    files: 293,
-    movie_reads: 293,
+    files: 294,
+    movie_reads: 294,
     item_reads: 20,
-    tracks: 234,
-    samples: 259_203,
+    tracks: 237,
+    samples: 259_215,
     items: 50,
     properties: 188,
-    digest: 9_153_645_573_384_692_657,
+    digest: 9_945_329_339_054_091_803,
 };
 
 #[test]

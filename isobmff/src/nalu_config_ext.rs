@@ -30,7 +30,9 @@ use broadcast_core::wire::{read_u8, read_u16, read_u32};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
-use crate::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, FULLBOX_EXTRA_SIZE, box_len, parse_box};
+use crate::box_types::{
+    BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, FULLBOX_EXTRA_SIZE, box_len, parse_box,
+};
 use crate::error::{Error, Result};
 use crate::hevc_config::{nal_arrays_len, parse_nal_arrays, write_nal_arrays};
 use crate::nalu_substream::{body_of, emit};
@@ -443,9 +445,11 @@ impl MetadataStatement {
 
     fn length_field(&self) -> Result<Vec<u8>> {
         match self.length_width() {
-            U32_LEN => Ok(broadcast_core::len::fit_u32(self.body.len(), "statement_length")?
-                .to_be_bytes()
-                .to_vec()),
+            U32_LEN => Ok(
+                broadcast_core::len::fit_u32(self.body.len(), "statement_length")?
+                    .to_be_bytes()
+                    .to_vec(),
+            ),
             U8_LEN => Ok(alloc::vec![broadcast_core::len::fit_u8(
                 self.body.len(),
                 "statement_length"
@@ -947,11 +951,17 @@ impl LhevcConfigurationBox {
         for (value, n) in [
             (u64::from(self.configuration_version), u8::BITS),
             (u64::from(self.reserved_4), LHVC_RESERVED_4_BITS),
-            (u64::from(self.min_spatial_segmentation_idc), LHVC_MIN_SPATIAL_BITS),
+            (
+                u64::from(self.min_spatial_segmentation_idc),
+                LHVC_MIN_SPATIAL_BITS,
+            ),
             (u64::from(self.reserved_6), LHVC_RESERVED_6_BITS),
             (u64::from(self.parallelism_type), LHVC_PARALLELISM_BITS),
             (u64::from(self.reserved_2), LHVC_RESERVED_2_BITS),
-            (u64::from(self.num_temporal_layers), LHVC_TEMPORAL_LAYERS_BITS),
+            (
+                u64::from(self.num_temporal_layers),
+                LHVC_TEMPORAL_LAYERS_BITS,
+            ),
             (u64::from(self.temporal_id_nested), 1),
             (u64::from(self.length_size_minus_one), LHVC_LENGTH_SIZE_BITS),
             (u64::from(count), u8::BITS),
@@ -1318,7 +1328,11 @@ impl TileRegionGroupEntry {
         }
         at = put(out, at, &self.region_width.to_be_bytes())?;
         at = put(out, at, &self.region_height.to_be_bytes())?;
-        if let Some(ids) = self.region.as_ref().and_then(|r| r.dependency_group_ids.as_ref()) {
+        if let Some(ids) = self
+            .region
+            .as_ref()
+            .and_then(|r| r.dependency_group_ids.as_ref())
+        {
             let count = broadcast_core::len::fit_u16(ids.len(), "trif dependency_tile_count")?;
             at = put(out, at, &count.to_be_bytes())?;
             for id in ids {
@@ -1374,9 +1388,9 @@ impl NaluEntryBox {
 
     fn parse_body(fourcc: [u8; BOX_TYPE_SIZE], body: &[u8]) -> Result<Option<Self>> {
         Ok(Some(match &fourcc {
-            b"seib" | b"vsib" | b"3sib" => Self::ScalabilitySei(
-                ScalabilityInformationSeiBox::parse_typed(fourcc, body)?,
-            ),
+            b"seib" | b"vsib" | b"3sib" => {
+                Self::ScalabilitySei(ScalabilityInformationSeiBox::parse_typed(fourcc, body)?)
+            }
             b"qlif" => Self::PriorityLayers(SvcPriorityLayerInfoBox::parse_typed(fourcc, body)?),
             b"svmC" => {
                 Self::SvcMetadataConfig(SvcMetadataSampleConfigBox::parse_typed(fourcc, body)?)
@@ -1547,7 +1561,10 @@ mod tests {
         let tile = [0, 2, 0xA8, 0, 0, 0, 0, 0, 0x80, 0, 0x80];
         let e = TileRegionGroupEntry::parse(&tile).unwrap();
         let r = e.region().unwrap();
-        assert_eq!((e.group_id(), r.independent_idc(), r.full_picture()), (2, 1, false));
+        assert_eq!(
+            (e.group_id(), r.independent_idc(), r.full_picture()),
+            (2, 1, false)
+        );
         assert!(r.filtering_disabled());
         assert_eq!(r.offset(), Some((0, 0)));
         assert_eq!((e.region_width(), e.region_height()), (128, 128));
@@ -1556,7 +1573,10 @@ mod tests {
         assert_eq!(out, tile);
         let deps = [0, 3, 0xF7, 0, 8, 0, 4, 0, 2, 0, 5, 0, 6];
         let e = TileRegionGroupEntry::parse(&deps).unwrap();
-        assert_eq!(e.region().unwrap().dependency_group_ids(), Some(&[5u16, 6][..]));
+        assert_eq!(
+            e.region().unwrap().dependency_group_ids(),
+            Some(&[5u16, 6][..])
+        );
         assert_eq!(e.reserved(), 3);
         let mut out = vec![0u8; e.body_len()];
         e.serialize_into(&mut out).unwrap();
@@ -1570,8 +1590,10 @@ mod tests {
 
     #[test]
     fn other_types_are_not_this_module() {
-        assert!(NaluEntryBox::parse_box(&boxed(b"hvcC", &[0; 4]))
-            .unwrap()
-            .is_none());
+        assert!(
+            NaluEntryBox::parse_box(&boxed(b"hvcC", &[0; 4]))
+                .unwrap()
+                .is_none()
+        );
     }
 }
