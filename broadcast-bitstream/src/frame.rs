@@ -420,6 +420,13 @@ pub fn split_frames_with_tail_scanning<'a, F: FrameSync>(
                 }
                 match frames.last_mut() {
                     Some(prev) if F::folds_into_previous(&hdr) && prev.0 + prev.1.len() == at => {
+                        if at + flen > buf.len() {
+                            // The dependent substream runs past the buffer: the
+                            // unit is unfinished, so it is carried whole rather
+                            // than extended past the bytes present.
+                            tail_start = prev.0;
+                            break;
+                        }
                         prev.1 = &buf[prev.0..at + flen];
                     }
                     // An E-AC-3 dependent substream with no contiguous

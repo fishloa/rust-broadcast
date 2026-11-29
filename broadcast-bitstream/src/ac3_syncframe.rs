@@ -620,6 +620,9 @@ impl Ec3SyncframeInfo {
     /// (§E.1.2.2/E.1.3.1). An AC-3 frame there is read as independent
     /// substream 0 (§E.1.3.1.2).
     pub fn parse_at(data: &[u8], off: usize) -> Result<Self> {
+        // Reads the syncword at `off` as `u16_at` does: one byte short of it is
+        // a short buffer, never an offset past the end.
+        need_in(data, off + AC3_SYNCWORD_BYTES, "E-AC-3 syncword")?;
         Self::parse_at_with_bsmod_presence(data, off).map(|(info, _)| info)
     }
 

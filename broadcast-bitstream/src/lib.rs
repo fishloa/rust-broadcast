@@ -104,7 +104,7 @@ pub use findings::{Findings, ParseFinding};
     feature = "dts",
     feature = "mpeg-audio"
 ))]
-pub use frame::{FrameSplit, FrameSync, SyncParse, find_sync, split_frames_with_tail};
+pub use frame::{FrameScan, FrameSplit, FrameSync, SyncParse, find_sync, split_frames_with_tail};
 #[cfg(feature = "mpeg2")]
 pub use h262::{SequenceDisplayExtension, SequenceHeaderGeometry};
 #[cfg(all(feature = "hevc", feature = "isobmff"))]

@@ -150,6 +150,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Fixed
 
+- `Ec3SyncframeInfo::parse_at` rejects a buffer that ends one byte short of the
+  syncword with `BufferTooShort` instead of panicking on the byte past its end.
+  Found by the new `broadcast_bitstream_rap` fuzz smoke run.
+- The frame walk no longer extends an E-AC-3 access unit past the buffer when a
+  dependent substream it folds in runs short: the unit is reported as the
+  unfinished tail instead. Found by the new `broadcast_bitstream_frame` fuzz
+  smoke run, whose inputs are pinned in `tests/frame_fuzz_regression.rs`.
+- `nal::hevc_sps_id`/`hevc_pps_ids` return `None` for an empty input instead of
+  panicking. Found by the new `broadcast_bitstream_rap` fuzz smoke run.
+
 - An MPEG-2 video `sequence_header()` carrying a zero `horizontal_size_value`
   or `vertical_size_value` is rejected with `Error::InvalidValue` instead of
   yielding a zero geometry no decoder can use. H.262 §6.3.3 forbids either

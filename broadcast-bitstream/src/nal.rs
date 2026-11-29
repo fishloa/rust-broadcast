@@ -580,7 +580,7 @@ pub fn avc_slice_pps_id(nal: &[u8]) -> Option<u8> {
 /// (ITU-T H.265 §7.3.2.2.1).
 #[cfg(feature = "hevc")]
 pub fn hevc_sps_id(nal: &[u8]) -> Option<u8> {
-    if nal[0] & HEVC_NAL_LAYER_ID_LOW_BIT != HEVC_BASE_LAYER_ID {
+    if nal.first()? & HEVC_NAL_LAYER_ID_LOW_BIT != HEVC_BASE_LAYER_ID {
         return None;
     }
     let body = nal.get(HEVC_NAL_HEADER_LEN..)?;
@@ -603,7 +603,7 @@ pub fn hevc_sps_id(nal: &[u8]) -> Option<u8> {
 /// is not base-layer (ITU-T H.265 §7.3.2.3.1).
 #[cfg(feature = "hevc")]
 pub fn hevc_pps_ids(nal: &[u8]) -> Option<(u8, u8)> {
-    if nal[0] & HEVC_NAL_LAYER_ID_LOW_BIT != HEVC_BASE_LAYER_ID {
+    if nal.first()? & HEVC_NAL_LAYER_ID_LOW_BIT != HEVC_BASE_LAYER_ID {
         return None;
     }
     let body = nal.get(HEVC_NAL_HEADER_LEN..)?;
