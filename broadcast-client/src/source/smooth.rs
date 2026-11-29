@@ -23,7 +23,6 @@ use crate::redirect;
 use crate::source::fetch::conn::ConnAlloc;
 use crate::source::fetch::deadline;
 use crate::source::fetch::duration_us;
-use crate::source::fetch::inflight::REDIRECT_STATUSES;
 use broadcast_auth::{AuthDecision, AuthState};
 use broadcast_common::stage::Timestamp;
 
@@ -333,7 +332,7 @@ impl SmoothSource {
             return;
         };
         auth.receive_cookies(&req.url, headers, Timestamp::from_micros(now));
-        if REDIRECT_STATUSES.contains(&status) {
+        if redirect::REDIRECT_STATUSES.contains(&status.as_u16()) {
             self.actions.push_back(HostAction::Close { conn });
             let target =
                 redirect::resolve(&req.url, headers, req.redirects, self.config.max_redirects);

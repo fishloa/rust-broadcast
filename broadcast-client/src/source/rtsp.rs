@@ -42,7 +42,6 @@ const STATUS_UNAUTHORIZED: u16 = 401;
 const STATUS_FORBIDDEN: u16 = 403;
 const STATUS_NOT_FOUND: u16 = 404;
 const STATUS_PROXY_AUTH_REQUIRED: u16 = 407;
-const REDIRECT_STATUSES: [u16; 5] = [301, 302, 303, 307, 308];
 
 fn challenge_headers<'a>(lines: impl Iterator<Item = &'a str>) -> HeaderMap {
     let mut map = HeaderMap::new();
@@ -666,7 +665,7 @@ impl RtspSource {
             return;
         }
         let code = u16::from(status);
-        if REDIRECT_STATUSES.contains(&code) {
+        if crate::redirect::REDIRECT_STATUSES.contains(&code) {
             self.follow_redirect(now, auth);
             return;
         }
