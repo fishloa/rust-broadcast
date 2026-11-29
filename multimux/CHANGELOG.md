@@ -7,7 +7,17 @@
 - The DASH live-origin engine (Period planning, MPD assembly, the per-program
   window/track-spec state and the rendered-MPD cache) moved to
   `dash_runtime::server` (issue #4229); `output::dash`/`output::ll_dash` keep
-  only the axum route glue. MPD bytes are unchanged.
+  only the axum route glue. `output::dash::format_iso8601_for_test` is
+  deleted (`dash_runtime::server::format_iso8601` replaces it).
+
+### Fixed
+
+- A `manifest.mpd` whose `availabilityStartTime` carries a fraction now spells
+  `publishTime` in full (`...T22:13:20.123456Z`) instead of truncating it to
+  whole seconds: both attributes render through `broadcast-dash`'s single
+  `xs:dateTime` writer. The live origin's own stamp is whole milliseconds, so
+  the served MPD bytes are unchanged; only a fixture whose origin carries a
+  fraction sees the longer spelling.
 
 ### Added
 
