@@ -3119,13 +3119,18 @@ impl ParamSlot {
     }
 }
 
-/// `pic_parameter_set_id` of a PPS NAL (`ue(v)`, the first element of the RBSP
-/// after the NAL header: 1 byte for H.264, 2 for H.265). `u64::MAX` when it
-/// does not decode, so a damaged PPS still compares by its bytes as one slot.
+/// A PPS NAL's rotation slot: its `pic_parameter_set_id` (H.264) or
+/// `pps_pic_parameter_set_id` (H.265), widened for the slot table. `u64::MAX`
+/// when it does not decode, so a damaged PPS still compares by its bytes as
+/// one slot.
+///
+/// One reader for both codecs: each codec's PPS opens with the same `ue(v)`
+/// after its (1- or 2-byte) NAL header, and a slot key needs the whole id, not
+/// the 0..=15 a PPS may code.
 fn pps_id(codec: Codec, nal: &[u8]) -> u64 {
     let header_len = match codec {
-        Codec::Hevc => 2,
-        _ => 1,
+        Codec::Hevc => broadcast_bitstream::nal::HEVC_NAL_HEADER_LEN,
+        _ => broadcast_bitstream::nal::AVC_NAL_HEADER_LEN,
     };
     nal.get(header_len..)
         .and_then(|body| {

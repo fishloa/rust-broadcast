@@ -139,6 +139,10 @@ pub use nal::{
     is_idr_nal, is_keyframe_nal, nal_unit_type, recovery_point_sei,
 };
 #[cfg(feature = "h264")]
+pub use nal::{avc_pps_ids, avc_slice_pps_id, avc_sps_id};
+#[cfg(feature = "hevc")]
+pub use nal::{hevc_pps_ids, hevc_slice_pps_id, hevc_sps_id};
+#[cfg(feature = "h264")]
 pub use slice_header::{
     AvcFieldInfo, AvcParamSets, AvcPicture, AvcSliceHeader, AvcSlicePps, decode_avc_slice_pps,
     parse_avc_slice_header,

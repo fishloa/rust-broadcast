@@ -9,6 +9,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Added
 
+- `nal` gains the parameter-set and slice-id readers, moved from `transmux`'s
+  display tracker: `avc_sps_id`, `avc_pps_ids`, `avc_slice_pps_id` (`h264`),
+  `hevc_sps_id`, `hevc_pps_ids` and `hevc_slice_pps_id` (`hevc`), each
+  `None` when the NAL does not decode (or, for H.265, is not base-layer), and
+  `AVC_NAL_HEADER_LEN`. They read only the RBSP prefix a few Exp-Golomb codes
+  need, so an id costs no copy of the slice that carries it.
 - `frame`, the one audio-frame sync walk, moved from `transmux`'s transport
   demuxer: `split_frames_with_tail` / `split_frames_with_tail_scanning` (cut a
   payload into whole frames by each framing's own header length, resyncing
