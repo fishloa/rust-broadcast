@@ -1318,3 +1318,157 @@ fn unknown_video_span_is_reported_without_the_init_segment() {
         "an unstated video span must be reported without the init segment: {issues:?}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// CMAF brands (ISO/IEC 23000-19 draft CD Ed.4 7.2, 7.7, Table 7.1) against the
+// GPAC-written CMAF tracks in fixtures/mp4/cmaf-brands/.
+// ---------------------------------------------------------------------------
+
+fn cmaf(name: &str) -> Vec<u8> {
+    test_fixtures::read(&format!("mp4/cmaf-brands/{name}"))
+}
+
+fn codes(issues: &[transmux::ConformanceIssue]) -> Vec<&'static str> {
+    issues.iter().map(|issue| issue.code).collect()
+}
+
+/// Replace the one occurrence of `from` inside the `ftyp` (the first box).
+fn reword_ftyp(init: &mut [u8], from: &[u8; 4], to: &[u8; 4]) {
+    let ftyp_len = u32::from_be_bytes(init[..4].try_into().expect("size")) as usize;
+    let at = init[..ftyp_len]
+        .windows(4)
+        .position(|w| w == from)
+        .expect("the brand is in the ftyp");
+    init[at..at + 4].copy_from_slice(to);
+}
+
+const CMF2_CODES: &[&str] = &[
+    "init.cmf2.edit-list",
+    "media.cmf2.trun-version",
+    "media.cmf2.sample-duration",
+    "media.cmf2.sample-size",
+    "media.cmf2.sample-flags",
+];
+
+#[test]
+fn a_gpac_cmf2_track_meets_the_cmf2_constraints() {
+    // mp4dump cmf2-video-init.mp4 + cmf2-video-1.m4s: no [edts];
+    //   [tfhd] flags=2002a, default sample duration = 512, default sample flags = 10000
+    //   [trun] version=1, flags=a05
+    for (init, segments) in [
+        (
+            "cmf2-video-init.mp4",
+            &["cmf2-video-1.m4s", "cmf2-video-2.m4s"][..],
+        ),
+        ("cmf2-audio-init.mp4", &["cmf2-audio-1.m4s"][..]),
+    ] {
+        let init = cmaf(init);
+        let segments: Vec<Vec<u8>> = segments.iter().map(|s| cmaf(s)).collect();
+        let refs: Vec<&[u8]> = segments.iter().map(Vec::as_slice).collect();
+        let issues = validate_cmaf_track(&init, &refs, SegmentOrigin::External);
+        let found = codes(&issues);
+        assert!(
+            !found
+                .iter()
+                .any(|c| CMF2_CODES.contains(c) || c.contains("cmaf")),
+            "{found:?}"
+        );
+        assert!(
+            issues.iter().all(|issue| issue.severity != Severity::Error),
+            "{issues:?}"
+        );
+    }
+}
+
+#[test]
+fn a_gpac_cmfc_track_read_as_cmf2_breaks_each_cmf2_constraint_it_does_not_meet() {
+    // mp4dump cmfc-video-init.mp4 + cmfc-video-1.m4s:
+    //   [elst] entry/media time = 1024 (video track)
+    //   [tfhd] flags=20000 (track ID only), [trun] flags=a05, version 0
+    // sizes are per sample (0x200), first sample flags only (0x4).
+    let init = cmaf("cmfc-video-init.mp4");
+    let segment = cmaf("cmfc-video-1.m4s");
+    let found = codes(&validate_cmaf_track(
+        &init,
+        &[&segment],
+        SegmentOrigin::External,
+    ));
+    assert!(
+        !found.iter().any(|c| CMF2_CODES.contains(c)),
+        "cmfc has none of cmf2's constraints: {found:?}"
+    );
+
+    let mut relabelled = init.clone();
+    reword_ftyp(&mut relabelled, b"cmfc", b"cmf2");
+    let found = codes(&validate_cmaf_track(
+        &relabelled,
+        &[&segment],
+        SegmentOrigin::External,
+    ));
+    for code in [
+        "init.cmf2.edit-list",
+        "media.cmf2.trun-version",
+        "media.cmf2.sample-duration",
+        "media.cmf2.sample-flags",
+    ] {
+        assert!(found.contains(&code), "{code} in {found:?}");
+    }
+    assert!(
+        !found.contains(&"media.cmf2.sample-size"),
+        "every trun sample states its size: {found:?}"
+    );
+
+    let styp_len = u32::from_be_bytes(segment[..4].try_into().expect("styp size")) as usize;
+    let mut track_file = relabelled;
+    track_file.extend_from_slice(&segment[styp_len..]);
+    assert!(
+        !codes(&validate_init_segment(&track_file)).contains(&"init.cmf2.edit-list"),
+        "a track file may keep its edit list"
+    );
+}
+
+#[test]
+fn a_cmaf_segment_brand_in_the_ftyp_and_a_cmaf_major_brand_minor_version_are_reported() {
+    // MP4Box -diso cmf2-video-init.mp4:
+    //   <FileTypeBox ... MajorBrand="iso6" MinorVersion="1"> cmf2, iso6, dash
+    let init = cmaf("cmf2-video-init.mp4");
+    let found = codes(&validate_init_segment(&init));
+    assert!(
+        !found.iter().any(|c| c.contains("cmaf")),
+        "iso6 major with minor 1 is not a CMAF finding: {found:?}"
+    );
+
+    let mut segment_brand = init.clone();
+    reword_ftyp(&mut segment_brand, b"dash", b"cmfs");
+    assert!(
+        codes(&validate_init_segment(&segment_brand)).contains(&"init.ftyp.cmaf-segment-brand")
+    );
+
+    let mut cmaf_major = init;
+    reword_ftyp(&mut cmaf_major, b"iso6", b"cmf2");
+    assert!(codes(&validate_init_segment(&cmaf_major)).contains(&"init.ftyp.cmaf-minor-version"));
+}
+
+#[test]
+fn a_cmf2_styp_puts_a_standalone_segment_under_cmf2() {
+    // The cmfc segment's styp is msdh/msdh/msix; relabel its major brand cmf2.
+    let mut segment = cmaf("cmfc-video-1.m4s");
+    let at = segment
+        .windows(4)
+        .position(|w| w == b"msdh")
+        .expect("styp major brand");
+    let plain = codes(&validate_media_segment(&segment, SegmentOrigin::External));
+    assert!(!plain.contains(&"media.cmf2.sample-duration"), "{plain:?}");
+    segment[at..at + 4].copy_from_slice(b"cmf2");
+    let found = codes(&validate_media_segment(&segment, SegmentOrigin::External));
+    assert!(found.contains(&"media.cmf2.sample-duration"), "{found:?}");
+    assert!(found.contains(&"media.cmf2.sample-flags"), "{found:?}");
+    assert!(
+        !found.contains(&"media.cmf2.trun-version"),
+        "with no init segment the track is not typed as video: {found:?}"
+    );
+    assert!(
+        !found.contains(&"media.styp.cmaf-minor-version"),
+        "the styp minor_version is 0: {found:?}"
+    );
+}

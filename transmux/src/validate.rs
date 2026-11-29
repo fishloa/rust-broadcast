@@ -27,11 +27,31 @@
 //!   carry `mvex`/`trex` (§8.8.1/§8.8.3); its absence means the init segment
 //!   is not marked fragmented.
 //!
+//! ## CMAF brands ([`isobmff::cmaf_brands`], ISO/IEC 23000-19 draft CD Ed.4)
+//! - **`init.ftyp.cmaf-segment-brand`** (WARNING) — the `ftyp` lists a CMAF
+//!   addressable-media-object brand, which Table 7.1 places in a `styp` only.
+//! - **`init.ftyp.cmaf-minor-version`** / **`media.styp.cmaf-minor-version`**
+//!   (WARNING) — a structural CMAF major brand with a non-zero
+//!   `minor_version` (7.2).
+//! - **`init.cmf2.edit-list`** (ERROR) — a `cmf2` CMAF header (no fragments in
+//!   the same bytes) whose video track carries an `edts` (7.7.2).
+//! - **`media.cmf2.trun-version`** (ERROR) — a `cmf2` video track's `trun` is
+//!   version 0 (7.7.3); judged only where the init segment types the track.
+//! - **`media.cmf2.sample-duration`** / **`media.cmf2.sample-size`** /
+//!   **`media.cmf2.sample-flags`** (ERROR) — a `cmf2` fragment leaves a
+//!   sample's duration, size or flags to the `trex` defaults instead of its own
+//!   `tfhd`/`trun` (7.7.3).
+//!
+//! `cmf2` is in force when the init segment's `ftyp` or the segment's `styp`
+//! declares it.
+//!
 //! ## Media segment ([`validate_media_segment`], ISO/IEC 14496-12:2026 + CMAF)
 //! - **`media.styp.missing`** (WARNING) — CMAF media segments begin with
 //!   `styp` (§8.14.2; CMAF ISO/IEC 23000-19 §7.3.2.3).
 //! - **`media.styp.brand`** (WARNING) — the `styp` brand set should include a
-//!   segment brand (`msdh`/`msix`/`cmf*`) (CMAF §7.3.2.3).
+//!   segment brand: `msdh`/`msix`, a CMAF structural brand or a CMAF
+//!   addressable-media-object brand (`cmfs`/`cmfl`/`cmff`/`cmfr`) (CMAF
+//!   §7.3.3, Table 7.1).
 //! - **`media.moof.missing`** (ERROR) — a media segment carries a `moof`
 //!   (§8.8.4).
 //! - **`media.mfhd.missing`** (ERROR) — `moof` must contain `mfhd` with a
@@ -76,12 +96,15 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use isobmff::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, BoxItem, BoxIter};
+use isobmff::cmaf_brands::{CmafBrandFinding, CmafBrandKind, CmafBrands};
+use isobmff::init_segment::EDTS;
 use isobmff::init_segment::{MDIA, MINF, MOOV, MVHD, STBL, STSD, TKHD, TRAK};
 use isobmff::movie_fragment::{
     MovieFragmentBox, MovieFragmentHeaderBox, TFDT, TFHD, TFHD_DEFAULT_BASE_IS_MOOF, TRAF, TRUN,
     TrackFragmentBaseMediaDecodeTimeBox, TrackFragmentHeaderBox, TrackFragmentRunBox,
 };
-use isobmff::segments::{FTYP, MDAT, MOOF, STYP, SegmentTypeBox};
+use isobmff::registered::Brand;
+use isobmff::segments::{FTYP, FileTypeBox, MDAT, MOOF, STYP, SegmentTypeBox};
 
 // ---------------------------------------------------------------------------
 // Box four-CCs not exported by isobmff
@@ -94,10 +117,55 @@ const TREX: [u8; 4] = *b"trex";
 const MFHD: [u8; 4] = *b"mfhd";
 const PAIR_WINDOW_LEN: usize = 2;
 
-/// CMAF/DASH segment brands accepted for the `styp` box (CMAF §7.3.2.3): the
-/// DASH segment brands `msdh`/`msix` and any CMAF `cmf*` brand.
+/// CMAF/DASH segment brands accepted for the `styp` box: the DASH segment
+/// brands `msdh`/`msix`, and the CMAF brands Table 7.1 places in a `styp`
+/// (ISO/IEC 23000-19 draft CD Ed.4 7.3.3).
 fn is_segment_brand(b: &[u8; BOX_TYPE_SIZE]) -> bool {
-    b == b"msdh" || b == b"msix" || &b[..3] == b"cmf"
+    let brand = Brand::from_fourcc(*b);
+    matches!(brand, Brand::Msdh | Brand::Msix)
+        || brand
+            .cmaf_kind()
+            .is_some_and(|kind| kind == CmafBrandKind::Structural || kind.is_segment_type_only())
+}
+
+/// The CMAF brand-set findings of one `ftyp` or `styp` as issues.
+fn cmaf_brand_issues(brands: &CmafBrands, issues: &mut Vec<ConformanceIssue>) {
+    let in_ftyp = brands.box_kind() == isobmff::cmaf_brands::BrandBoxKind::FileType;
+    for finding in brands.findings() {
+        let issue = match finding {
+            CmafBrandFinding::SegmentBrandInFileType(brand) => ConformanceIssue::warning(
+                "init.ftyp.cmaf-segment-brand",
+                format!(
+                    "ftyp lists the CMAF brand {brand}, which identifies an addressable media object and belongs in a styp only (ISO/IEC 23000-19 Table 7.1)"
+                ),
+            ),
+            CmafBrandFinding::StructuralMajorBrandMinorVersion(minor) => ConformanceIssue::warning(
+                if in_ftyp {
+                    "init.ftyp.cmaf-minor-version"
+                } else {
+                    "media.styp.cmaf-minor-version"
+                },
+                format!(
+                    "{}: the major brand is a CMAF structural brand but minor_version is {minor}, not 0 (ISO/IEC 23000-19 7.2)",
+                    brands.box_kind()
+                ),
+            ),
+            other => ConformanceIssue::warning(
+                "cmaf.brand",
+                format!("{}: CMAF brand finding {other}", brands.box_kind()),
+            ),
+        };
+        issues.push(issue);
+    }
+}
+
+/// The parsed `ftyp` of an init segment, if it has one that parses.
+fn init_file_type(init: &[u8]) -> Option<FileTypeBox> {
+    children(init)
+        .iter()
+        .find(|(t, _)| t == &FTYP)
+        .and_then(|(_, bx)| styp_whole(init, bx))
+        .and_then(|whole| FileTypeBox::parse_box(whole).ok())
 }
 
 // ---------------------------------------------------------------------------
@@ -225,6 +293,22 @@ pub fn validate_init_segment(bytes: &[u8]) -> Vec<ConformanceIssue> {
     };
 
     validate_moov(moov, &mut issues);
+
+    if let Some(ftyp) = init_file_type(bytes) {
+        let brands = CmafBrands::from_file_type(&ftyp);
+        cmaf_brand_issues(&brands, &mut issues);
+        let track_file = top.iter().any(|(t, _)| t == &MOOF);
+        if brands.has(Brand::Cmf2) && !track_file {
+            for id in init_video_tracks_with_edits(bytes) {
+                issues.push(ConformanceIssue::error(
+                    "init.cmf2.edit-list",
+                    format!(
+                        "cmf2 CMAF header: video track {id} carries an edts; a cmf2 video track that is not a track file has no edit list (ISO/IEC 23000-19 7.7.2)"
+                    ),
+                ));
+            }
+        }
+    }
     issues
 }
 
@@ -387,19 +471,23 @@ pub enum SegmentOrigin {
 /// Malformed input is reported as issues, never a panic.
 pub fn validate_media_segment(bytes: &[u8], origin: SegmentOrigin) -> Vec<ConformanceIssue> {
     let mut issues = Vec::new();
-    validate_media_inner(bytes, origin, &[], &mut issues);
+    validate_media_inner(bytes, origin, &[], None, &mut issues);
     issues
 }
 
 /// Core media-segment walk. Returns the decoded [`MediaInfo`] (for the first
 /// `moof`) so the cross-segment validator can reuse it without re-walking.
+/// `cmf2_video` is `Some` when the init segment declares `cmf2`, holding the
+/// tracks its handlers type as video.
 fn validate_media_inner(
     bytes: &[u8],
     origin: SegmentOrigin,
     video_tracks: &[TrackId],
+    cmf2_video: Option<&[TrackId]>,
     issues: &mut Vec<ConformanceIssue>,
 ) -> Option<MediaInfo> {
     let top = children(bytes);
+    let mut cmf2_video = cmf2_video;
 
     // styp (CMAF §7.3.2.3 / §8.14.2).
     match top.iter().find(|(t, _)| t == &STYP) {
@@ -413,6 +501,11 @@ fn validate_media_inner(
             let whole = styp_whole(bytes, bx);
             match whole.and_then(|w| SegmentTypeBox::parse_box(w).ok()) {
                 Some(styp) => {
+                    let brands = CmafBrands::from_segment_type(&styp);
+                    cmaf_brand_issues(&brands, issues);
+                    if cmf2_video.is_none() && brands.has(Brand::Cmf2) {
+                        cmf2_video = Some(&[]);
+                    }
                     let ok = is_segment_brand(&styp.major_brand)
                         || styp.compatible_brands.iter().any(is_segment_brand);
                     if !ok {
@@ -481,6 +574,7 @@ fn validate_media_inner(
             origin,
             &|id: TrackId| video_tracks.contains(&id),
             video_tracks,
+            cmf2_video,
             issues,
         );
         // The parsed `moof`, for the shared §8.8.7 offset resolver below.
@@ -640,6 +734,7 @@ fn validate_moof(
     origin: SegmentOrigin,
     video_track: &dyn Fn(TrackId) -> bool,
     video_tracks: &[TrackId],
+    cmf2_video: Option<&[TrackId]>,
     issues: &mut Vec<ConformanceIssue>,
 ) -> (Option<u32>, Vec<TrafInfo>) {
     let mut sequence_number = None;
@@ -687,9 +782,12 @@ fn validate_moof(
         // zero span can be stated at all. Called without an init segment no
         // track id is typed as video: the segment does not say, so the traf
         // stays untyped and its zero span is reported as unstated.
-        let is_video: Option<bool> = child_body(traf.body, &TFHD)
+        let traf_track: Option<TrackId> = child_body(traf.body, &TFHD)
             .and_then(|b| TrackFragmentHeaderBox::parse_body(b).ok())
-            .map(|h| video_track(h.track_id.into()));
+            .map(|h| h.track_id.into());
+        let cmf2_is_video =
+            cmf2_video.map(|video| traf_track.is_some_and(|id| video.contains(&id)));
+        let is_video: Option<bool> = traf_track.map(video_track);
         let is_video: Option<bool> = if video_tracks.is_empty() && origin == SegmentOrigin::FromIr {
             None
         } else {
@@ -701,6 +799,7 @@ fn validate_moof(
             idx + 1,
             origin,
             is_video,
+            cmf2_is_video,
             issues,
         ));
     }
@@ -714,6 +813,7 @@ fn validate_traf(
     traf_no: usize,
     origin: SegmentOrigin,
     video_track: Option<bool>,
+    cmf2_is_video: Option<bool>,
     issues: &mut Vec<ConformanceIssue>,
 ) -> TrafInfo {
     // tfhd (§8.8.7) — parse for default_sample_duration/size, tolerate absence.
@@ -877,10 +977,74 @@ fn validate_traf(
         }
     }
 
+    if let Some(is_video) = cmf2_is_video {
+        let runs: Vec<TrackFragmentRunBox> = truns
+            .iter()
+            .filter_map(|(_, bx)| TrackFragmentRunBox::parse_body(bx.body).ok())
+            .collect();
+        cmf2_traf_issues(tfhd.as_ref(), &runs, is_video, moof_no, traf_no, issues);
+    }
+
     TrafInfo {
         track_id: track_id.map(Into::into),
         tfdt,
         total_duration,
+    }
+}
+
+/// The `cmf2` track-run constraints of one `traf` (ISO/IEC 23000-19 draft CD
+/// Ed.4 7.7.3): a video `trun` is version 1, and every sample's duration, size
+/// and flags are stated by the fragment's own `tfhd` or `trun`, never left to
+/// the `trex` defaults.
+fn cmf2_traf_issues(
+    tfhd: Option<&TrackFragmentHeaderBox>,
+    runs: &[TrackFragmentRunBox],
+    is_video: bool,
+    moof_no: usize,
+    traf_no: usize,
+    issues: &mut Vec<ConformanceIssue>,
+) {
+    if is_video && runs.iter().any(|run| run.version == 0) {
+        issues.push(ConformanceIssue::error(
+            "media.cmf2.trun-version",
+            format!(
+                "moof #{moof_no}, traf #{traf_no}: a cmf2 video track's trun is version 0, not 1 (ISO/IEC 23000-19 7.7.3)"
+            ),
+        ));
+    }
+    let samples = || runs.iter().flat_map(|run| run.samples.iter());
+    if tfhd.and_then(|h| h.default_sample_duration).is_none()
+        && samples().any(|s| s.sample_duration.is_none())
+    {
+        issues.push(ConformanceIssue::error(
+            "media.cmf2.sample-duration",
+            format!(
+                "moof #{moof_no}, traf #{traf_no}: neither tfhd nor trun states the sample duration; cmf2 does not leave it to trex (ISO/IEC 23000-19 7.7.3)"
+            ),
+        ));
+    }
+    if tfhd.and_then(|h| h.default_sample_size).is_none()
+        && samples().any(|s| s.sample_size.is_none())
+    {
+        issues.push(ConformanceIssue::error(
+            "media.cmf2.sample-size",
+            format!(
+                "moof #{moof_no}, traf #{traf_no}: neither tfhd nor trun states the sample size; cmf2 does not leave it to trex (ISO/IEC 23000-19 7.7.3)"
+            ),
+        ));
+    }
+    let flags_unstated = runs.iter().any(|run| {
+        run.samples.iter().enumerate().any(|(index, sample)| {
+            sample.sample_flags.is_none() && !(index == 0 && run.first_sample_flags.is_some())
+        })
+    });
+    if tfhd.and_then(|h| h.default_sample_flags).is_none() && flags_unstated {
+        issues.push(ConformanceIssue::error(
+            "media.cmf2.sample-flags",
+            format!(
+                "moof #{moof_no}, traf #{traf_no}: neither tfhd nor trun states every sample's flags; cmf2 does not leave them to trex (ISO/IEC 23000-19 7.7.3)"
+            ),
+        ));
     }
 }
 
@@ -921,7 +1085,7 @@ fn child_whole<'a>(
 /// (ISO/IEC 14496-12:2026 §8.4.3). Empty when the init segment cannot be walked.
 fn init_video_track_ids(init: &[u8]) -> Vec<TrackId> {
     use broadcast_core::Parse;
-    use isobmff::init_segment::{HandlerBox, TrackHeaderBox};
+    use isobmff::init_segment::HandlerBox;
 
     let Some(moov) = child_body(init, &MOOV) else {
         return Vec::new();
@@ -931,10 +1095,7 @@ fn init_video_track_ids(init: &[u8]) -> Vec<TrackId> {
         if t != TRAK {
             continue;
         }
-        let Some(bytes) = child_whole(moov, trak.body, &TKHD) else {
-            continue;
-        };
-        let Ok(header) = TrackHeaderBox::parse(bytes) else {
+        let Some(track_id) = trak_track_id(moov, trak.body) else {
             continue;
         };
         let is_video = child_body(trak.body, &MDIA)
@@ -942,33 +1103,52 @@ fn init_video_track_ids(init: &[u8]) -> Vec<TrackId> {
             .and_then(|hd| HandlerBox::parse(hd).ok())
             .is_some_and(|h| &h.handler_type == b"vide");
         if is_video {
-            ids.push(header.track_id.into());
+            ids.push(track_id);
         }
     }
     ids
 }
 
-/// The `track_id`s an init segment declares, from every `moov > trak > tkhd`
-/// (ISO/IEC 14496-12:2026 §8.3.2). Empty when no `moov`/`tkhd` can be parsed.
-fn init_track_ids(init: &[u8]) -> Vec<TrackId> {
-    use broadcast_core::Parse;
-    use isobmff::init_segment::TrackHeaderBox;
-
+/// The `track_id`s of the video tracks of an init segment that carry an `edts`
+/// (ISO/IEC 14496-12:2026 §8.6.5).
+fn init_video_tracks_with_edits(init: &[u8]) -> Vec<TrackId> {
+    let video = init_video_track_ids(init);
     let Some(moov) = child_body(init, &MOOV) else {
         return Vec::new();
     };
     let mut ids = Vec::new();
     for (t, trak) in children(moov) {
-        if t != TRAK {
+        if t != TRAK || !has_child(trak.body, &EDTS) {
             continue;
         }
-        if let Some(bytes) = child_whole(moov, trak.body, &TKHD)
-            && let Ok(h) = TrackHeaderBox::parse(bytes)
+        if let Some(id) = trak_track_id(moov, trak.body)
+            && video.contains(&id)
         {
-            ids.push(h.track_id.into());
+            ids.push(id);
         }
     }
     ids
+}
+
+/// One `trak`'s `tkhd.track_id` (§8.3.2).
+fn trak_track_id(moov: &[u8], trak: &[u8]) -> Option<TrackId> {
+    use broadcast_core::Parse;
+    use isobmff::init_segment::TrackHeaderBox;
+    let bytes = child_whole(moov, trak, &TKHD)?;
+    TrackHeaderBox::parse(bytes).ok().map(|h| h.track_id.into())
+}
+
+/// The `track_id`s an init segment declares, from every `moov > trak > tkhd`
+/// (ISO/IEC 14496-12:2026 §8.3.2). Empty when no `moov`/`tkhd` can be parsed.
+fn init_track_ids(init: &[u8]) -> Vec<TrackId> {
+    let Some(moov) = child_body(init, &MOOV) else {
+        return Vec::new();
+    };
+    children(moov)
+        .into_iter()
+        .filter(|(t, _)| t == &TRAK)
+        .filter_map(|(_, trak)| trak_track_id(moov, trak.body))
+        .collect()
 }
 
 /// Validate a whole CMAF **track**: an initialization segment plus its media
@@ -999,6 +1179,9 @@ pub fn validate_cmaf_track(
     // length), so the tracks the init segment types as video are the ones
     // whose zero durations mean "span unknown" rather than "zero-length".
     let video_tracks = init_video_track_ids(init);
+    let cmf2_video: Option<Vec<TrackId>> = init_file_type(init)
+        .is_some_and(|ftyp| CmafBrands::from_file_type(&ftyp).has(Brand::Cmf2))
+        .then(|| video_tracks.clone());
 
     let mut infos: Vec<MediaInfo> = Vec::with_capacity(segments.len());
     // Any zero span on a video track is the "span unknown" case, even where
@@ -1009,7 +1192,13 @@ pub fn validate_cmaf_track(
         video_tracks
     };
     for seg in segments {
-        if let Some(info) = validate_media_inner(seg, origin, &video_tracks, &mut issues) {
+        if let Some(info) = validate_media_inner(
+            seg,
+            origin,
+            &video_tracks,
+            cmf2_video.as_deref(),
+            &mut issues,
+        ) {
             for track in &info.tracks {
                 if !declared.is_empty() && !declared.contains(&track.track_id) {
                     issues.push(ConformanceIssue::error(
@@ -1111,7 +1300,7 @@ mod aggregate_tests {
         multi.extend_from_slice(&second);
 
         let mut issues = Vec::new();
-        let info = validate_media_inner(&multi, SegmentOrigin::FromIr, &[], &mut issues)
+        let info = validate_media_inner(&multi, SegmentOrigin::FromIr, &[], None, &mut issues)
             .expect("the concatenation carries two moofs");
         assert_eq!(info.tracks.len(), 1, "one track across both fragments");
         assert_eq!(info.tracks[0].track_id, TrackId::new(1));
