@@ -2874,7 +2874,7 @@ impl RouteHandle {
         }
         let multi_program = self.multi_program.load(Ordering::SeqCst);
         let archive =
-            crate::dvr::ProgramArchive::of(program, program_number, dvb_service_id, multi_program);
+            crate::dvr::program_archive(program, program_number, dvb_service_id, multi_program);
         let archive_predecessor = self.take_archive_predecessor(&programs, program, archive);
         let seq_offset = previous
             .as_ref()

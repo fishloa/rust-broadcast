@@ -58,9 +58,6 @@ pub mod whip;
 
 use broadcast_common::timeouts::Timeouts;
 use std::time::Duration;
-use transmux::TrackId;
-use transmux::pipeline::CodecConfig;
-use transmux::rtp::RtpMediaKind;
 
 pub(crate) use crate::secure_random::seed_entropy;
 
@@ -454,6 +451,7 @@ mod driver_progress_tests {
     };
     use media_plane::trunk::TrunkConfig;
     use std::collections::HashSet;
+    use transmux::TrackId;
 
     fn nz(n: usize) -> std::num::NonZeroUsize {
         std::num::NonZeroUsize::new(n).unwrap()
@@ -776,6 +774,7 @@ mod advance_route_tests {
     use media_plane::ingress::IngestDriver;
     use media_plane::ts_session::TsIngestSession;
     use media_plane::ts_session::test_support::{build_ts_bytes, handshake, trunk_config};
+    use transmux::TrackId;
 
     /// MUTATION VERIFIED: changing `advance_route`'s body to call only
     /// `report_driver_progress` (dropping the
@@ -822,34 +821,6 @@ mod advance_route_tests {
             "advance_route must also turn samples into a real, servable init segment"
         );
     }
-}
-
-/// Per-track init derived from an SDP (RTSP's DESCRIBE body, or the
-/// out-of-band SDP configured for [`rtp_udp::RtpUdpRoute`]).
-#[derive(Debug, Clone)]
-pub struct TrackInit {
-    /// 1-based track id used across the segmenter + playlist URIs.
-    pub track_id: TrackId,
-    /// Payload kind (H.264 / AAC).
-    pub kind: RtpMediaKind,
-    /// Codec config built from the SDP fmtp.
-    pub config: CodecConfig,
-    /// RTP clock rate (Hz) = IR timescale.
-    pub clock_rate: broadcast_core::timescale::Timescale,
-    /// Per-media `a=control` URL suffix for SETUP (RTSP only; unused by
-    /// [`rtp_udp::RtpUdpRoute`], which has no control plane).
-    pub control: Option<String>,
-    /// Interleaved RTP channel assigned to this media (RTCP = channel + 1).
-    /// RTSP-only framing; unused by [`rtp_udp::RtpUdpRoute`].
-    pub channel: u8,
-    /// The media's declared RTP payload type (`m=<kind> <port> <proto>
-    /// <fmt>`, RFC 4566 §5.14) — the only signal a raw RTP/UDP source has to
-    /// route an incoming packet to its track (there is no interleaved
-    /// channel framing outside RTSP). RTSP ignores this field today (it
-    /// routes by interleaved channel instead) but it is populated
-    /// identically for both ingest paths since both go through the same
-    /// [`sdp::parse_tracks_multimux`].
-    pub payload_type: u8,
 }
 
 /// An ingest source that can be identified by name (e.g. for logging/metrics).

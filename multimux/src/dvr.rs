@@ -88,71 +88,52 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::time::Duration;
 
 use dvr_runtime::fs::FsArchive;
-use dvr_runtime::{
-    ArchiveConfig, ArchiveContainer, ArchiveName, ConfigError, MAX_ARCHIVE_NAME_LEN,
-    RetentionLimits,
-};
+use dvr_runtime::{ArchiveConfig, ArchiveContainer, ArchiveName, ConfigError, RetentionLimits};
 use media_plane::trunk::ArchiveOverrun;
 use serde::Deserialize;
 use transmux::Container;
 
 use crate::error::{ConfigField, MultimuxError};
 
-/// Separates the route name from the `program_number` in the archive name of
-/// a non-default program (`news@1538`). Never valid in a route name.
-pub(crate) const PROGRAM_ARCHIVE_SEPARATOR: char = '@';
-
-/// Decimal digits of the largest `program_number`.
-const PROGRAM_NUMBER_MAX_DIGITS: usize = (u16::MAX.ilog10() + 1) as usize;
+/// The archive name of a route, or of one of its programs (see
+/// [the module docs](self#on-disk-layout)): `dvr_runtime::layout`'s
+/// [`ProgramArchive`], the one owner of the on-disk naming.
+pub(crate) use dvr_runtime::layout::ProgramArchive;
 
 /// The longest name of a route with DVR enabled: every program archive name
 /// (`<route>@<program_number>`) must still be a valid [`ArchiveName`].
-pub const MAX_DVR_ROUTE_NAME_LEN: usize =
-    MAX_ARCHIVE_NAME_LEN - PROGRAM_ARCHIVE_SEPARATOR.len_utf8() - PROGRAM_NUMBER_MAX_DIGITS;
+pub const MAX_DVR_ROUTE_NAME_LEN: usize = dvr_runtime::layout::MAX_ROUTE_NAME_LEN;
 
-/// Which archive of its route a program records into (see
-/// [the module docs](self#on-disk-layout)).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum ProgramArchive {
-    /// The default program's, `<route>/`.
-    Default,
-    /// The archive of the program with this `program_number`,
-    /// `<route>@<program_number>/`.
-    Program(u16),
-}
-
-impl ProgramArchive {
-    /// The archive of the program the route registers as `program`, whose
-    /// tracks carry `program_number`, chosen by service, never by the
-    /// program's position in the stream (see
-    /// [the module docs](self#on-disk-layout)):
-    ///
-    /// - no `program_number` (a non-TS source): the default archive for the
-    ///   route's single program, none (not recorded) for any other;
-    /// - `dvb_service_id` set: the default archive only for the program whose
-    ///   `program_number` it is, `<route>@<program_number>` for every other;
-    /// - otherwise the default archive while the input carries one program
-    ///   (`multi_program` false), `<route>@<program_number>` once it has
-    ///   announced more than one.
-    pub(crate) fn of(
-        program: media_plane::ProgramId,
-        program_number: Option<u16>,
-        dvb_service_id: Option<u16>,
-        multi_program: bool,
-    ) -> Option<ProgramArchive> {
-        let Some(program_number) = program_number else {
-            return (program == crate::route::SPTS_PROGRAM_ID).then_some(ProgramArchive::Default);
-        };
-        let default = match dvb_service_id {
-            Some(service) => service == program_number,
-            None => !multi_program,
-        };
-        Some(if default {
-            ProgramArchive::Default
-        } else {
-            ProgramArchive::Program(program_number)
-        })
-    }
+/// Which archive of its route a program records into, chosen by service and
+/// never by the program's position in the stream:
+///
+/// - no `program_number` (a non-TS source): the default archive for the
+///   route's single program, none (not recorded) for any other;
+/// - `dvb_service_id` set: the default archive only for the program whose
+///   `program_number` it is, `<route>@<program_number>` for every other;
+/// - otherwise the default archive while the input carries one program
+///   (`multi_program` false), `<route>@<program_number>` once it has
+///   announced more than one.
+///
+/// See [the module docs](self#on-disk-layout).
+pub(crate) fn program_archive(
+    program: media_plane::ProgramId,
+    program_number: Option<u16>,
+    dvb_service_id: Option<u16>,
+    multi_program: bool,
+) -> Option<ProgramArchive> {
+    let Some(program_number) = program_number else {
+        return (program == crate::route::SPTS_PROGRAM_ID).then_some(ProgramArchive::Default);
+    };
+    let default = match dvb_service_id {
+        Some(service) => service == program_number,
+        None => !multi_program,
+    };
+    Some(if default {
+        ProgramArchive::Default
+    } else {
+        ProgramArchive::Program(program_number)
+    })
 }
 
 /// The archived sequence floor of each program archive of a route; a program
@@ -435,7 +416,14 @@ pub(crate) fn archive_container(container: Container) -> ArchiveContainer {
 /// [`MultimuxError::ConfigInvalid`] naming [`ConfigField::RouteName`] when
 /// the route name is not a safe single directory component.
 pub(crate) fn archive_name(route_name: &str) -> Result<ArchiveName, MultimuxError> {
-    ArchiveName::new(route_name).map_err(config_error)
+    archive_name_of(ProgramArchive::Default, route_name)
+}
+
+fn archive_name_of(
+    archive: ProgramArchive,
+    route_name: &str,
+) -> Result<ArchiveName, MultimuxError> {
+    archive.dir_name(route_name).map_err(config_error)
 }
 
 /// The name of `archive` of route `route_name` (see
@@ -448,28 +436,7 @@ pub(crate) fn program_archive_name(
     route_name: &str,
     archive: ProgramArchive,
 ) -> Result<ArchiveName, MultimuxError> {
-    match archive {
-        ProgramArchive::Default => archive_name(route_name),
-        ProgramArchive::Program(program_number) => archive_name(&format!(
-            "{route_name}{PROGRAM_ARCHIVE_SEPARATOR}{program_number}"
-        )),
-    }
-}
-
-/// The `program_number` whose archive of route `route_name` the directory
-/// `dir_name` names. The route prefix matches ignoring ASCII case, so a
-/// route renamed only in case still finds its archives on a case-insensitive
-/// filesystem; the caller opens the archive under the route's own spelling.
-fn program_of_archive(route_name: &str, dir_name: &str) -> Option<u16> {
-    let prefix = dir_name.get(..route_name.len())?;
-    if !prefix.eq_ignore_ascii_case(route_name) {
-        return None;
-    }
-    let digits = dir_name
-        .get(route_name.len()..)?
-        .strip_prefix(PROGRAM_ARCHIVE_SEPARATOR)?;
-    let program_number: u16 = digits.parse().ok()?;
-    (program_number != 0 && program_number.to_string() == digits).then_some(program_number)
+    archive_name_of(archive, route_name)
 }
 
 fn config_error(error: ConfigError) -> MultimuxError {
@@ -551,12 +518,12 @@ fn list_program_archives(
     let mut archives = Vec::new();
     for entry in entries {
         let entry = entry.map_err(listing_error)?;
-        if let Some(program_number) = entry
+        if let Some(archive) = entry
             .file_name()
             .to_str()
-            .and_then(|name| program_of_archive(route_name, name))
+            .and_then(|name| ProgramArchive::from_dir_name(route_name, name))
         {
-            archives.push(ProgramArchive::Program(program_number));
+            archives.push(archive);
         }
     }
     Ok(archives)
@@ -770,8 +737,14 @@ mod tests {
                 .as_str(),
             "cam@1538"
         );
-        assert_eq!(program_of_archive("cam", "cam@1538"), Some(1538));
-        assert_eq!(program_of_archive("cam", "CAM@1538"), Some(1538));
+        assert_eq!(
+            ProgramArchive::from_dir_name("cam", "cam@1538"),
+            Some(ProgramArchive::Program(1538))
+        );
+        assert_eq!(
+            ProgramArchive::from_dir_name("cam", "CAM@1538"),
+            Some(ProgramArchive::Program(1538))
+        );
         for other in [
             "cam",
             "cam@",
@@ -782,7 +755,7 @@ mod tests {
             "cam@1@2",
             "cam@65536",
         ] {
-            assert_eq!(program_of_archive("cam", other), None, "{other}");
+            assert_eq!(ProgramArchive::from_dir_name("cam", other), None, "{other}");
         }
         assert_eq!(MAX_DVR_ROUTE_NAME_LEN, 249);
     }
@@ -834,7 +807,7 @@ mod tests {
         ];
         for (program, program_number, service, multi, expected) in cases {
             assert_eq!(
-                ProgramArchive::of(program, program_number, service, multi),
+                program_archive(program, program_number, service, multi),
                 expected,
                 "{program:?} {program_number:?} {service:?} {multi}"
             );

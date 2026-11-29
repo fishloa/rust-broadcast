@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::{ArchiveContainer, ArchiveName, PeriodNum};
+use crate::{ArchiveContainer, ArchiveName, ConfigError, MAX_ARCHIVE_NAME_LEN, PeriodNum};
 
 /// The advisory lock file one recorder holds on the archive directory. It is
 /// not an archive file: [`classify`] never matches it.
@@ -121,5 +121,85 @@ impl SeedFile {
     #[must_use]
     pub fn new(file: ArchiveFile, bytes: u64) -> Self {
         Self { file, bytes }
+    }
+}
+
+/// Separates a route name from its program number in the archive name of a
+/// non-default program (`news@1538`). Never valid in a route name, so a
+/// program archive can never be another route's default archive.
+pub const PROGRAM_ARCHIVE_SEPARATOR: char = '@';
+
+/// Decimal digits of the largest program number (`u16`).
+pub const PROGRAM_NUMBER_MAX_DIGITS: usize = (u16::MAX.ilog10() + 1) as usize;
+
+/// The longest route name a program archive name can be built for:
+/// `<route>@<program_number>` must still be a valid [`ArchiveName`].
+pub const MAX_ROUTE_NAME_LEN: usize =
+    MAX_ARCHIVE_NAME_LEN - PROGRAM_ARCHIVE_SEPARATOR.len_utf8() - PROGRAM_NUMBER_MAX_DIGITS;
+
+/// Which archive of a route a program records into: the default one, or the
+/// named program's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum ProgramArchive {
+    /// The default program's, `<route>/`.
+    Default,
+    /// The archive of the program with this `program_number`,
+    /// `<route>@<program_number>/`.
+    Program(u16),
+}
+
+impl ProgramArchive {
+    /// The program number whose archive of route `route` `dir_name` names,
+    /// for a directory listing entry of `root` (`None` for anything that is
+    /// not a program archive of that route).
+    ///
+    /// `root`'s own default archive (`route` itself) is not a program, so it
+    /// is `None`. The route prefix matches ignoring ASCII case, so a route
+    /// renamed only in case still finds its archives on a case-insensitive
+    /// filesystem; the caller opens the archive under the route's own
+    /// spelling.
+    #[must_use]
+    pub fn from_dir_name(route: &str, dir_name: &str) -> Option<Self> {
+        let prefix = dir_name.get(..route.len())?;
+        if !prefix.eq_ignore_ascii_case(route) {
+            return None;
+        }
+        let digits = dir_name
+            .get(route.len()..)?
+            .strip_prefix(PROGRAM_ARCHIVE_SEPARATOR)?;
+        let program_number: u16 = digits.parse().ok()?;
+        (program_number != 0 && program_number.to_string() == digits)
+            .then_some(Self::Program(program_number))
+    }
+
+    /// This program archive's directory name under a route named `route`:
+    /// the route's own name for [`ProgramArchive::Default`], else
+    /// `<route>@<program_number>` (canonical decimal, no leading zero).
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] when the result is not a safe directory component --
+    /// an unsafe route name, or one too long for its `@<program_number>`
+    /// suffix to stay within [`MAX_ARCHIVE_NAME_LEN`].
+    pub fn dir_name(self, route: &str) -> Result<ArchiveName, ConfigError> {
+        match self {
+            Self::Default => ArchiveName::new(route),
+            Self::Program(program_number) => ArchiveName::new(&format!(
+                "{route}{PROGRAM_ARCHIVE_SEPARATOR}{program_number}"
+            )),
+        }
+    }
+}
+
+/// The media file name an archived period's init is served under when a
+/// catch-up playlist's `EXT-X-MAP` addresses it as one file:
+/// `init-p{N}.mp4`. `None` for any other container, whose period has no
+/// separate init.
+#[must_use]
+pub fn init_file_name(period: PeriodNum, container: ArchiveContainer) -> Option<String> {
+    match container {
+        ArchiveContainer::Fmp4 => Some(format!("init-p{}.mp4", period.value())),
+        _ => None,
     }
 }

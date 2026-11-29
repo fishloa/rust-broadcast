@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- `range_request::select`: the byte range an HTTP `GET` selects (RFC 9110
+  §13.1.5, §14.1-14.4, §15.3.7, §15.5.17) — `Range`/`If-Range` field values
+  and a representation length in, a `Selection` (`Full` / `Partial(ByteSpan)` /
+  `Unsatisfiable`) out, with `RangeStatus` and `Selection::bytes`. Sans-IO: an
+  HTTP adapter renders the answer. `ByteSpan::from_inclusive` builds a span
+  from its two ends.
+
 ### Breaking
 
 - The `traits` (`Parse`, `Serialize`), `len`, `bits`, `error`, `reserved`, `timescale` and `cenc` modules and the `impl_spec_display!` macro moved to the new `broadcast-core` crate; this crate re-exports nothing from them. Import them from `broadcast_core::…`.

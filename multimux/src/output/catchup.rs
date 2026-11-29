@@ -107,15 +107,6 @@ impl Output for CatchupOutput {
     }
 }
 
-/// Minimum `#EXT-X-TARGETDURATION` (RFC 8216 §4.3.3.1: a positive integer
-/// number of seconds), used when `segments` is empty or every duration
-/// rounds to zero.
-const MIN_TARGET_DURATION_SECS: u32 = 1;
-
-/// The `#EXT-X-MEDIA-SEQUENCE` of an empty playlist (RFC 8216 §4.3.3.2: the
-/// first segment's number is 0 when the tag is absent).
-const DEFAULT_MEDIA_SEQUENCE: u64 = 0;
-
 /// Render `segments` (already ordered and windowed) into a Media Playlist
 /// whose segment URIs are `catchup/seg-{seq}.{ext}`, relative to where both
 /// playlist endpoints are served.
@@ -137,55 +128,26 @@ fn render_playlist(
     playlist_type: Option<PlaylistType>,
     endlist: bool,
 ) -> Result<String, broadcast_hls::Error> {
-    let target_duration = segments
-        .iter()
-        .map(|s| s.duration.as_secs_f64())
-        .fold(0.0_f64, f64::max)
-        .ceil()
-        .clamp(f64::from(MIN_TARGET_DURATION_SECS), f64::from(u32::MAX))
-        as u32;
-    let media_sequence = segments
-        .first()
-        .map(|s| u64::from(s.seq.value()))
-        .unwrap_or(DEFAULT_MEDIA_SEQUENCE);
-    let mut hls_segments: Vec<broadcast_hls::MediaSegment> = segments
-        .iter()
-        .map(|s| broadcast_hls::MediaSegment {
-            uri: format!("catchup/seg-{}.{ext}{}", s.seq, program.uri_query()),
-            duration: broadcast_hls::DecimalSeconds::from_duration(s.duration),
-            discontinuous: s.discontinuous,
-            ..Default::default()
-        })
-        .collect();
-    if let Some(init_uri) = init_uri {
-        for (hls, seg) in hls_segments.iter_mut().zip(segments) {
-            if let Some(init) = seg.init {
-                hls.map = Some(broadcast_hls::MapTag {
-                    uri: init_uri(init),
-                    byte_range: None,
-                    extra_attrs: Vec::new(),
-                });
-            }
-        }
-    }
-    let playlist = broadcast_hls::MediaPlaylist {
-        target_duration,
-        msn: broadcast_hls::MediaSequence::new(media_sequence),
-        segments: hls_segments,
-        endlist,
-        playlist_type,
-        ..Default::default()
+    let segment_uri = |seq: media_plane::ids::SegmentSeq, duration: Duration| {
+        let _ = duration;
+        format!("catchup/seg-{seq}.{ext}{}", program.uri_query())
     };
-    playlist.to_m3u8()
+    dvr_runtime::read::render_catchup_playlist(
+        segments,
+        &dvr_runtime::read::CatchupRender {
+            segment_uri: &segment_uri,
+            map_uri: init_uri,
+            playlist_type,
+            endlist,
+        },
+    )
 }
 
 /// The dynamic-filename extension (without the leading `.`) for `route`'s
-/// configured container.
+/// configured container: the one the origin itself names its segments and
+/// parts with.
 fn container_ext(container: Container) -> &'static str {
-    match container {
-        Container::MpegTs => "ts",
-        _ => "m4s",
-    }
+    container.segment_extension()
 }
 
 /// The `#EXT-X-MAP` URI of an [`InitRef`], relative to the catch-up
@@ -216,7 +178,11 @@ fn init_uri_of(
             || format!("init-{DEFAULT_TRACK_ID}.mp4"),
             |o| o.init_name(DEFAULT_TRACK_ID, generation),
         )),
-        InitRef::Archived { period, .. } => format!("catchup/init-p{period}.mp4{query}"),
+        InitRef::Archived { period, .. } => format!(
+            "catchup/{}{query}",
+            dvr_runtime::layout::init_file_name(period, dvr_runtime::ArchiveContainer::Fmp4)
+                .unwrap_or_default()
+        ),
         _ => live(format!("init-{DEFAULT_TRACK_ID}.mp4")),
     }
 }
@@ -258,12 +224,24 @@ impl ProgramSelector {
     }
 }
 
-/// `catchup/init-p{N}.mp4` -> `N`.
-fn parse_init_filename(file: &str) -> Option<u32> {
-    file.strip_prefix("init-p")?
-        .strip_suffix(".mp4")?
-        .parse()
-        .ok()
+/// The period file `catchup/init-p{N}.mp4` names: an archived period's init.
+fn parse_init_filename(file: &str) -> Option<PeriodNum> {
+    let digits = file.strip_prefix("init-p")?.strip_suffix(".mp4")?;
+    let number: u32 = digits.parse().ok()?;
+    if number.to_string() != digits {
+        return None;
+    }
+    let period = PeriodNum::new(number);
+    let name = dvr_runtime::layout::init_file_name(period, dvr_runtime::ArchiveContainer::Fmp4)?;
+    (name == file).then_some(period)
+}
+
+/// `p{N}.m3u8` -> `N`.
+fn parse_period_filename(file: &str) -> Option<u32> {
+    match dvr_runtime::layout::classify(file, dvr_runtime::ArchiveContainer::Fmp4) {
+        Some(dvr_runtime::layout::ArchiveFile::Playlist(period)) => Some(period.value()),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -501,10 +479,6 @@ async fn run_scan_on<T: Send + 'static>(
     .await?)
 }
 
-fn parse_period_filename(file: &str) -> Option<u32> {
-    file.strip_prefix('p')?.strip_suffix(".m3u8")?.parse().ok()
-}
-
 /// Answer an archive read: the bytes, `404` for an evicted period, `500`
 /// otherwise.
 fn archive_read_response(
@@ -544,7 +518,7 @@ async fn catchup_resource(
 ) -> Response {
     let ext = container_ext(route.container());
     if let Some(period) = parse_init_filename(&file) {
-        return catchup_init(&route, program.archive(&route), PeriodNum::new(period)).await;
+        return catchup_init(&route, program.archive(&route), period).await;
     }
     if file.starts_with(LIVE_INIT_PREFIX) {
         return live_resource(&route, program.archive(&route), file);
