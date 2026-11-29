@@ -1,5 +1,5 @@
 //! The NAL-unit video sample-entry boxes beyond the base AVC/HEVC/VVC
-//! configurations — ISO/IEC 14496-15.
+//! configurations — ISO/IEC 14496-15:2010, :2017 and :2022.
 //!
 //! - `seib`, `vsib`, `3sib`: one scalability information SEI NAL unit for an
 //!   SVC, MVC or MVD stream (2010 A.6.3.1.2 / 2017 7.6.3.2.2).
@@ -1402,6 +1402,23 @@ impl NaluEntryBox {
         }))
     }
 }
+
+impl NaluEntryBox {
+    /// The box type as text, per the #204 label convention.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::ScalabilitySei(b) => b.kind().name(),
+            Self::PriorityLayers(_) => "qlif",
+            Self::SvcMetadataConfig(_) => "svmC",
+            Self::HevcTileConfig(_) => "hvtC",
+            Self::LhevcConfig(_) => "lhvC",
+            Self::VvcNaluConfig(_) => "vvnC",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(NaluEntryBox);
 
 impl Serialize for NaluEntryBox {
     type Error = Error;
