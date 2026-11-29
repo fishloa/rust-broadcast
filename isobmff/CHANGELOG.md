@@ -41,6 +41,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   define together with the rest of the box. The MP4RA table types the nine
   with a proven instance; `svpr`'s is pinned held-untyped until its own
   instance is proven.
+- The MP4RA table types `buff` and `svpr` (their proof instances had the wrong
+  length, so both stayed held-untyped). `iods` was typed but registered nowhere:
+  `mp4esds::ObjectDescriptorBox` joins `TYPED_BOXES`, so a type the crate
+  parses is a type the registry knows.
+- The MIAF brands (ISO/IEC 23000-22:2019 10 and Annex A): `miaf`, the
+  application brands `MiPr`, `MiAn`, `MiBu`, `MiAC`, `MiCm` and the profile
+  brands `MiHB`, `MiHA`, `MiHE`, `MiAB` and the four later HEVC profile
+  brands `MiHD`, `MiHR`, `MiHH`, `MiHX` map to `registered::Brand` values
+  instead of `Brand::Other`. They stay out of `ImageBrand`, which is the HEIF
+  clause 10 set; the four the registry has not listed yet are pinned as typed
+  but not registered.
 - The NAL-unit video sample entries the HEVC and EVC families register
   (`hvc3`, `hev3`, `hvt2`, `hvt3`, `lhe1`, `evc1`, `evm1`, `evs1`, `evs2`)
   parse as `NaluVideoSampleEntry`.
@@ -55,6 +66,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Reader::set_total_len`: a range-reading caller learns the input's length
   from its first response, and a truncated input can only be reported as
   truncated once the reader knows how long it is.
+- The seven MPEG-4 Media Header box types ISO/IEC 14496-14:2003 5.5.2 reserves
+  and leaves unused (`odhd`, `crhd`, `sdhd`, `m7hd`, `ochd`, `iphd`, `mjhd`)
+  are pinned not-applicable: the edition that names them defines no syntax for
+  them.
 - `CursorState::tolerant` (crate-internal) reads a track's sample tables as far
   as they go, reporting each table it had to do without and cutting the sample
   count to the shortest extent every table agrees on.

@@ -25,6 +25,10 @@ const UNTYPED_TIER_4: &[&str] = &[];
 /// Tier 5: legacy delivery and hint tracks (lowest value).
 const UNTYPED_TIER_5: &[&str] = &[];
 
+/// Typed rows the ISO/IEC 14496-12:2026 registry does not list because another
+/// part of ISO/IEC 14496 defines them: `iods` (ISO/IEC 14496-14:2003 §5.1).
+const TYPED_OUTSIDE_REGISTRY: &[&str] = &["iods"];
+
 const REGISTRY_ENTRY: &str = "mpeg/isobmff/box-registry-14496-12-2026.tsv";
 const WHO: &str = "isobmff coverage";
 
@@ -98,10 +102,28 @@ fn registry_partitions_into_typed_and_pinned_untyped() {
         "pinned untyped types not in the registry: {stale:?}"
     );
 
-    let unexpected: Vec<_> = typed.difference(&registry).cloned().collect();
+    let mut unexpected: Vec<_> = typed.difference(&registry).cloned().collect();
+    unexpected.retain(|name| !TYPED_OUTSIDE_REGISTRY.contains(&name.as_str()));
     assert!(
         unexpected.is_empty(),
-        "typed table rows that are not registry types: {unexpected:?}"
+        "typed table rows that are neither a registry type nor another part's: {unexpected:?}"
+    );
+    for name in TYPED_OUTSIDE_REGISTRY {
+        assert!(
+            typed.contains(*name) && !registry.contains(*name),
+            "{name} is typed and defined by another part, not by the registry"
+        );
+    }
+}
+
+/// A type the ISO/IEC 14496-12:2026 registry does not list because another
+/// part of ISO/IEC 14496 defines it, with the part that does.
+#[test]
+fn types_another_part_defines_are_typed_and_named() {
+    let names: BTreeSet<String> = TYPED_BOXES.iter().map(|row| row.name.to_string()).collect();
+    assert!(
+        names.contains("iods"),
+        "the ISO/IEC 14496-14:2003 object descriptor box is typed"
     );
 }
 
@@ -131,5 +153,9 @@ fn readme_states_the_real_counts() {
         .and_then(|token| token.parse().ok())
         .expect("README registry total");
     assert_eq!(total, registry.len(), "README N");
-    assert_eq!(TYPED_BOXES.len() + pinned_untyped().len(), registry.len());
+    assert_eq!(
+        TYPED_BOXES.len() + pinned_untyped().len(),
+        registry.len() + TYPED_OUTSIDE_REGISTRY.len(),
+        "a typed row the registry lacks is one another part defines"
+    );
 }

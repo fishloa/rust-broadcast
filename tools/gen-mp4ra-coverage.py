@@ -40,7 +40,7 @@ def read_typed_boxes():
     return set(m.group(1).rstrip() for m in re.finditer(r'p_\w+: b"([ -~]{4})"',s))
 TB=read_typed_boxes()
 TYPED={
- 'Box': set(TB) | {'ftyp','styp','mvex','emsg','senc','pssh','tenc','sthd','ccst','md5i','url','wide','tran','!mov','!mof','!six','!ssx','ttyp','tfad','tfma','spdb','3gau','rtpo','sroc','tOD','prfl','levl','ilvi','elvi','rtvi','vwdi','mvci','ldep','svdr','svip','rrgn','tiri','tibr','mvcg','mvra'},
+ 'Box': set(TB) | {'ftyp','styp','mvex','emsg','senc','pssh','tenc','sthd','ccst','md5i','url','wide','tran','!mov','!mof','!six','!ssx','ttyp','tfad','tfma','spdb','3gau','rtpo','sroc','tOD','prfl','levl','ilvi','elvi','rtvi','vwdi','mvci','ldep','svdr','svip','rrgn','tiri','tibr','mvcg','mvra','buff','svpr'},
  'QtAtom': {'albm','auth','cprt','elng','load'},
  'UdtaAtom': {'albm','alou','auth','cprt','dscp','gnre','hinf','hnti','kind','loci','ludt','perf','strk','titl','tlou','tsel','yrrc','clsf','coll','kywd','orie','rtng','thmb','urat'},
  'SampleEntry': {'avc1','avc2','avc3','avc4','avcp','hvc1','hev1','dvh1','dvhe','vvc1','vvi1','mp4v','mp4a','mp4s','m4ae','enca','encv','ac-3','ec-3','ac-4','stpp','wvtt','av01','vp09','Opus','fLaC','mha1','mha2','mhm1','mhm2','dtsc','dtsh','dtsl','dtse','tmcd','metx','mett','stxt','urim','mebx','rgan','avs3','lav3','alac','c608','c708','lpcm','in24','in32','sowt','twos','raw','fl32','fl64','ima4','ulaw','alaw','NONE','rtp','srtp','rrtp','rsrp','rtcp','stcp','prtp','rm2t','sm2t','pm2t','fdp','PNTG','QDM2','QDMC','Qclp','SVQ1','SVQ3','WRLE','agsm','ap4h','ap4x','apch','apcn','apco','apcs','aprh','aprn','civd','dvh5','dvh6','dvhp','dvi','flic','gif','h261','h263','jpeg','mjpa','mjpb','png','rle','rpza','tga','tiff','vdva','samr','sawb','sawp','sevs','s263','3glo','3gor','3gvo','resv','resa','sbtt','mjpg','dav1','mvc1','mvc2','mvc3','mvc4','svc1','svc2','svcM','mvd1','mvd2','mvd3','mvd4','a3d1','a3d2','a3d3','a3d4','hvc2','hev2','hvt1','lhv1','lht1','hvc3','hev3','hvt2','hvt3','lhe1','evc1','evm1','evs1','evs2','dva1','dvav','enc3','encf','encm','encp','encs','enct','encu','icpa','icp3','icpm','icpp','icps','icpt','icpv'},
@@ -60,6 +60,7 @@ TYPED={
  'DataReference': {'url','urn','imdt','snim'},
  'Brand': {'avc1','comp','iso2','iso3','iso4','iso5','iso6','iso7','iso9','isoa','isob','isoc','isod','isom','mp71','relo','saie','dash','dsms','emsg','lmsg','msdh','msix','risx','sims','sisx','ssss','avci','avcs','evbi','evbs','evmi','evms','hevc','hevm','hevs','hevx','jpeg','jpgs','vvic','vvis','MA1A','MA1B','qt','av01','3ge6','3ge7','3ge9','3gf9','3gg6','3gg9','3gh9','3gm9','3gp4','3gp5','3gp6','3gp7','3gp8','3gp9','3gr6','3gr9','3gs6','3gs9','3gt8','3gt9'},
  'ImageBrand': {'mif1','mif2','pred','1pic','tmap','msf1','iso8','unif','heic','heix','heim','heis','avif','avio','avis'},
+ 'MiafBrand': {'miaf','MiPr','MiAn','MiBu','MiAC','MiCm','MiHA','MiHB','MiHE','MiAB'},
  'Handler': {'3gsd','auxv','fdsm','hint','meta','mp7b','mp7t','null','soun','subt','vide','volv','hapt','mpd','mpdl','text','pict'},
 }
 # parse sample group codes from generated enum block
@@ -70,13 +71,16 @@ TYPED['SampleGroup']=set(m.group(1).rstrip() for m in re.finditer(r'=> b"([ -~]{
 for ty,key in [('Brand','Brand'),('HandlerType','Handler'),('TrackReferenceType','TrackReference'),('TrackGroupType','TrackGroup'),('TrackSelectionType','TrackSelection'),('KeyNamespace','KeyNamespace'),('RestrictedSchemeType','Scheme')]:
     blk=reg.split(ty+' {')[1].split('}\n')[0]
     TYPED[key]=set(m.group(1).rstrip() for m in re.finditer(r'=> b"([ -~]{4})"',blk))
-TYPED['Brand']=TYPED['Brand']|TYPED.pop('ImageBrand')  # combined for KNOWN_BRANDS
+TYPED['Brand']=TYPED['Brand']|TYPED.pop('ImageBrand')|TYPED.pop('MiafBrand')  # combined for KNOWN_BRANDS
 
 # spec map -------------------------------------------------------------------------
 HELD={'ISO','NALu Video','HEIF','3GPP','QT','DASH','AVIF','AV1-ISOBMFF','Dolby Vision','ETSI AC-3','ETSI AC-4','DTS','Event Message','MP4v2','CMAF','DVB','OMA DRM 2.0','DECE','JPEG2000','MIAF','ISO-Text','MPEG-H','UNCV','V3C-SYS','Apple','J2KHEIF','MJ2','JPM','JPX','JPXR','JPSearch','JPEG Systems','ISO-UNCA'}
 NALU_POST_2017={'acgl','amgl','vvcb','evir','evc1','evcC','evs1','evs2','evsC','evm1','nnr1','nnrC','dcfi','lbli','minp','oinf','opth','pss1','rror','spid','spli','spor','sulm','trif','tsas','vopi','pprr','nfas','nfcs','nnet','mixn','recr','subp','vref','vreg','vvcN','supm','evcr','snut','cstg','alte','swtk'}
-def held(code,spec):
+def held(table,code,spec):
     if spec=='NALu Video' and code in NALU_POST_2017: return False
+    # ISO/IEC 14496-30 is held only as an editors' working draft (no date, no
+    # edition), so its codes stay pinned as not held until an edition is held.
+    if spec=='ISO-Text': return False
     return spec in HELD
 
 # table typed kinds ------------------------------------------------------------------
@@ -132,6 +136,13 @@ NA_EXTRA={
   'kmat':'reserved by the registry; no syntax is defined',
   'matt':'reserved by the registry; no syntax is defined',
   'pnot':'reserved by the registry; no syntax is defined',
+  'crhd':'a Media Header box type ISO/IEC 14496-14:2003 5.5.2 lists as reserved and "currently unused"; no syntax is defined for it',
+  'iphd':'a Media Header box type ISO/IEC 14496-14:2003 5.5.2 lists as reserved and "currently unused"; no syntax is defined for it',
+  'm7hd':'a Media Header box type ISO/IEC 14496-14:2003 5.5.2 lists as reserved and "currently unused"; no syntax is defined for it',
+  'mjhd':'a Media Header box type ISO/IEC 14496-14:2003 5.5.2 lists as reserved and "currently unused"; no syntax is defined for it',
+  'ochd':'a Media Header box type ISO/IEC 14496-14:2003 5.5.2 lists as reserved and "currently unused"; no syntax is defined for it',
+  'odhd':'a Media Header box type ISO/IEC 14496-14:2003 5.5.2 lists as reserved and "currently unused"; no syntax is defined for it',
+  'sdhd':'a Media Header box type ISO/IEC 14496-14:2003 5.5.2 lists as reserved and "currently unused"; no syntax is defined for it',
   'imif':'removed from ISO/IEC 14496-12:2026 (it was the IPMP information box, 2012 §8.12.3); the edition this crate implements defines no syntax for it',
   'ipmc':'removed from ISO/IEC 14496-12:2026 (it was the IPMP control box, 2012 §8.12.4); the edition this crate implements defines no syntax for it',
   'meco':'removed from ISO/IEC 14496-12:2026 (it was the additional metadata container box, 2012 §8.11.7); the edition this crate implements defines no syntax for it',
@@ -188,7 +199,7 @@ def classify(t):
         if (t,c) in FORCE_UNHELD:
             unheldc.append(c)
         else:
-            (heldc if held(c,spec) else unheldc).append(c)
+            (heldc if held(t,c,spec) else unheldc).append(c)
     return sorted(typed), sorted(heldc), sorted(unheldc), sorted(na)
 
 out=[]
@@ -232,6 +243,11 @@ NOT_REG_REASONS={
  ('Reference','drgn'):'ISO/IEC 23008-12:2025 derived-region reference; not yet in MP4RA',
  ('EntityGroup','prgr'):'progressive rendering entity group; MP4RA registers the slideshow and pyramid groups but not this one',
  ('SampleGroup','regm'):'ISO/IEC 23008-12:2025 region annotation sample group; not yet in MP4RA',
+ ('Brand','MiHD'):'ISO/IEC 23000-22:2019 Annex A HEVC advanced HDR profile brand; not yet in MP4RA',
+ ('Brand','MiHR'):'ISO/IEC 23000-22:2019 Annex A HEVC extended HDR profile brand; not yet in MP4RA',
+ ('Brand','MiHH'):'ISO/IEC 23000-22:2019 Annex A HEVC advanced high profile brand; not yet in MP4RA',
+ ('Brand','MiHX'):'ISO/IEC 23000-22:2019 Annex A HEVC extended high profile brand; not yet in MP4RA',
+ ('Box','iods'):'ISO/IEC 14496-14:2003 5.1 object descriptor box; no ISO/IEC 14496-12:2026 registry table lists it',
 }
 
 def arr(codes):
@@ -383,7 +399,35 @@ def emit_readme():
     for i, line in enumerate(lines):
         if line.startswith('| **Total** |'):
             lines[i] = '| **Total** | ' + ' | '.join(str(c) for c in totals) + ' |'
+    lines = emit_unheld_table(lines)
     path.write_text(chr(10).join(lines) + chr(10))
+
+
+def held_untyped_by_spec():
+    """Held-untyped codes per specification, from the CSV the table came from."""
+    spec_of = {}
+    for t in TABLES:
+        for code, row in rows[t]:
+            spec_of.setdefault(code, (row.get('specification') or '').strip())
+    counts = {}
+    for _, _, _, held, _, _ in out:
+        for code in held:
+            spec = spec_of.get(code, '')
+            counts[spec] = counts.get(spec, 0) + 1
+    return sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+
+
+def emit_unheld_table(lines):
+    """Rewrite the per-specification table of codes the crate does not type."""
+    try:
+        start = next(i for i, l in enumerate(lines) if l.startswith('| Specification | Codes |'))
+    except StopIteration:
+        return lines
+    end = start + 2
+    while end < len(lines) and lines[end].startswith('|'):
+        end += 1
+    body = [f'| {spec or "unassigned"} | {count} |' for spec, count in held_untyped_by_spec()]
+    return lines[:start + 2] + body + lines[end:]
 
 
 TABLES_SET = set(TABLES)

@@ -13,8 +13,8 @@ It never knows the media IR or a codec bitstream.
 
 ## Coverage
 
-Typed 167 of 167 registry box types (ISO/IEC 14496-12:2026). The
-`tests/it/coverage.rs` test loads
+Typed 168 of 167 registry box types: all 167 ISO/IEC 14496-12:2026 types plus
+`iods` (ISO/IEC 14496-14:2003 §5.1). The `tests/it/coverage.rs` test loads
 `private/specs-verified/mpeg/isobmff/box-registry-14496-12-2026.tsv` and pins
 every remaining type under its issue tier, so these counts cannot drift; the
 types themselves are the one table in `src/coverage.rs`.
@@ -167,10 +167,10 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | Table | Codes | Typed | Held, untyped | Not held | Not applicable |
 |---|---:|---:|---:|---:|---:|
 | `aux-info-types.csv` | 7 | 2 | 1 | 4 | 0 |
-| `boxes.csv` | 281 | 140 | 62 | 63 | 16 |
+| `boxes.csv` | 281 | 143 | 52 | 63 | 23 |
 | `boxes-qt.csv` | 16 | 7 | 0 | 2 | 7 |
 | `boxes-udta.csv` | 42 | 24 | 14 | 4 | 0 |
-| `brands.csv` | 291 | 97 | 72 | 122 | 0 |
+| `brands.csv` | 291 | 107 | 62 | 122 | 0 |
 | `checksum-types.csv` | 2 | 0 | 0 | 0 | 2 |
 | `color-types.csv` | 5 | 4 | 0 | 1 | 0 |
 | `data-references.csv` | 4 | 4 | 0 | 0 | 0 |
@@ -184,7 +184,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `multiview-attributes.csv` | 14 | 9 | 2 | 0 | 3 |
 | `oti.csv` | 55 | 0 | 0 | 0 | 55 |
 | `sample-entries.csv` | 191 | 115 | 21 | 55 | 0 |
-| `sample-entries-boxes.csv` | 100 | 34 | 38 | 28 | 0 |
+| `sample-entries-boxes.csv` | 100 | 34 | 37 | 29 | 0 |
 | `sample-entries-qt.csv` | 59 | 45 | 0 | 14 | 0 |
 | `sample-groups.csv` | 67 | 44 | 3 | 20 | 0 |
 | `schemes.csv` | 24 | 7 | 1 | 16 | 0 |
@@ -195,8 +195,8 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `track-references-qt.csv` | 5 | 5 | 0 | 0 | 0 |
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
-| `unlisted.csv` | 61 | 45 | 10 | 0 | 6 |
-| **Total** | 1566 | 764 | 270 | 386 | 146 |
+| `unlisted.csv` | 61 | 45 | 2 | 8 | 6 |
+| **Total** | 1566 | 777 | 241 | 395 | 153 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -226,101 +226,26 @@ being findable free is not the same as that document defining the code.
 
 | Specification | Codes |
 |---|---:|
-| OMAF | 80 |
-| NALu Video | 54 |
-| DMB-MAF | 16 |
-| JPXS | 15 |
-| ISO-Partial | 15 |
-| CENC | 13 |
-| IFE | 13 |
-| DRC | 11 |
-| Sony | 9 |
-| JPEG XL | 8 |
-| Metrics | 6 |
-| Digital Voodoo | 6 |
-| Dolby | 5 |
-| JPEGAI | 5 |
-| BitJazz | 5 |
-| OMA DRM 2.1 | 4 |
-| 3GPP2 | 4 |
-| 3GPP-VR | 4 |
-| iTunes | 4 |
-| SAVX | 4 |
-| DTS-UHD | 4 |
-| NGA.STND.0076 | 3 |
-| Hipix | 3 |
-| HEIF | 3 |
-| SDV | 3 |
-| Youtube | 3 |
-| Canon | 3 |
-| SL-HDR | 3 |
-| OGC 24-038 | 3 |
-| VPxx | 3 |
-| ISO Variants | 3 |
-| id3v2 | 2 |
-| ONVIF | 2 |
-| Samsung | 2 |
-| T-AI-109.7 | 2 |
-| ATSC 3.0 A345 | 2 |
-| SCTE-215-1-1b | 2 |
-| AOM-IAMF | 2 |
-| MPEG-21 | 2 |
-| OMA DRM XBS | 2 |
-| Deprecated | 2 |
-| Auro | 2 |
-| OpenAPV | 2 |
-| Dirac | 2 |
-| DTS | 2 |
-| Event Message | 2 |
-| Dolby MLP | 2 |
-| SCL6 | 2 |
-| Universal Music Group | 1 |
-| ATSC 3.0 A337 | 1 |
-| WhatsApp | 1 |
-| MPEG-VSAF | 1 |
-| DASH-IF watermarking | 1 |
-| QT | 1 |
-| OMArlin | 1 |
-| AppleCTLC | 1 |
-| ETSI AC-4 | 1 |
-| 3GPP-DASH | 1 |
-| 3GPP-TVP | 1 |
-| ARRI | 1 |
-| Convergent | 1 |
-| Leica | 1 |
-| ISO-MAF | 1 |
-| IEC 62592 | 1 |
-| Ross | 1 |
-| CMAF-ID3 | 1 |
-| Blinkbox | 1 |
-| Casio | 1 |
-| DTS-HD | 1 |
-| DxO | 1 |
-| MPEG-SD | 1 |
-| ISMACryp2 | 1 |
-| MMT | 1 |
-| Apple HEVC Alpha | 1 |
-| Nikon | 1 |
-| Panasonic | 1 |
-| PIFF | 1 |
-| Panasonic Video Intercom | 1 |
-| QT-TN2162 | 1 |
-| Avid | 1 |
-| see (1) below | 1 |
-| FF Video Codec | 1 |
-| Avs2 | 1 |
-| CamMotion | 1 |
-| GB-T-20090-9 | 1 |
-| DRA | 1 |
-| ITU G.719 | 1 |
-| RealHD | 1 |
-| 3GPP | 1 |
-| SMPTE | 1 |
-| UWA | 1 |
-| Dolby Vision | 1 |
-| CineForm | 1 |
-| Matrox | 1 |
-| **Total** | 1566 | 764 | 270 | 386 | 146 |
+| CMAF | 41 |
+| V3C-SYS | 34 |
+| UNCV | 32 |
+| Apple | 30 |
+| NALu Video | 29 |
+| JPEG2000 | 17 |
+| DVB | 15 |
+| OMA DRM 2.0 | 12 |
+| DECE | 7 |
+| J2KHEIF | 7 |
+| MPEG-H | 4 |
+| ISO-UNCA | 3 |
+| MJ2 | 3 |
+| HEIF | 1 |
+| ISO | 1 |
+| JPEG Systems | 1 |
+| JPM | 1 |
+| JPSearch | 1 |
+| JPX | 1 |
+| JPXR | 1 |
 
 ## Typed but not registered
 
