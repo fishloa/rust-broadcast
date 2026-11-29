@@ -43,7 +43,6 @@ macro_rules! converter_tail {
     };
 }
 
-#[cfg(any(feature = "cc-data", feature = "teletext"))]
 mod cue;
 pub mod error;
 pub mod matrix;
@@ -81,8 +80,6 @@ pub use cue::{Cea608CueExtractor, Cea708CueExtractor};
 #[cfg_attr(docsrs, doc(cfg(feature = "teletext")))]
 pub use cue::{OpenCue, TeletextCueExtractor};
 pub use webvtt::{ParsedWebVtt, parse_webvtt};
-#[cfg(not(any(feature = "cc-data", feature = "teletext")))]
-pub use writer::Cue;
 
 #[cfg(feature = "cc-data")]
 #[cfg_attr(docsrs, doc(cfg(feature = "cc-data")))]

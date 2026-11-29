@@ -39,17 +39,29 @@ while read -r c has_std is_nostd; do
     if [ "$#" -gt 0 ]; then
         case " $* " in *" $c "*) ;; *) continue ;; esac
     fi
+    # `cargo check` with no `--tests` builds the crate's examples and benches
+    # too, and an example is rarely `no_std` (multimux's serve a tokio server):
+    # gating it would fail every http crate for a reason that has nothing to do
+    # with its features. `--lib` keeps the crate alone; `--tests` keeps the
+    # test modules, which are the thing this gate exists for.
     if [ "$has_std" = "std" ]; then
-        feats=(--features std)
+        echo "::group::$c (--no-default-features --features std, lib)"
+        cargo check -p "$c" --lib --no-default-features --features std --locked || { echo "::error::$c fails bare"; fail=1; }
+        echo "::endgroup::"
+        echo "::group::$c (--no-default-features --features std, tests)"
+        cargo check -p "$c" --tests --no-default-features --features std --locked || { echo "::error::$c test modules fail bare"; fail=1; }
+        echo "::endgroup::"
     else
-        feats=()
+        echo "::group::$c (--no-default-features, lib)"
+        cargo check -p "$c" --lib --no-default-features --locked || { echo "::error::$c fails bare"; fail=1; }
+        echo "::endgroup::"
+        echo "::group::$c (--no-default-features, tests)"
+        cargo check -p "$c" --tests --no-default-features --locked || { echo "::error::$c test modules fail bare"; fail=1; }
+        echo "::endgroup::"
     fi
-    echo "::group::$c (--no-default-features ${feats[*]:-})"
-    cargo check -p "$c" --tests --no-default-features ${feats[@]+"${feats[@]}"} --locked || { echo "::error::$c fails bare"; fail=1; }
-    echo "::endgroup::"
     if [ "$is_nostd" = "nostd" ] && [ "$has_std" = "std" ]; then
         echo "::group::$c (--no-default-features, no std)"
-        cargo check -p "$c" --tests --no-default-features --locked || { echo "::error::$c fails bare without std"; fail=1; }
+        cargo check -p "$c" --lib --tests --no-default-features --locked || { echo "::error::$c fails bare without std"; fail=1; }
         echo "::endgroup::"
     fi
 done <<< "$members"
@@ -68,7 +80,7 @@ for p in json.load(sys.stdin)["packages"]:
 ' "$c")
     for f in ${feats[@]+"${feats[@]}"}; do
         echo "::group::$c (--no-default-features --features $f)"
-        cargo check -p "$c" --all-targets --no-default-features --features "$f" --locked \
+        cargo check -p "$c" --lib --tests --no-default-features --features "$f" --locked \
             || { echo "::error::$c fails with only '$f'"; fail=1; }
         echo "::endgroup::"
     done
