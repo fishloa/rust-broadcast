@@ -5,6 +5,13 @@
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.
+- The section-repetition scheduler moved to `dvb_si::mux` (`SiMux`, `SectionKey`,
+  `RejectedSection`, `SectionRejection`, `SectionInterval`,
+  `SectionIntervalTooShort`, `MIN_SECTION_INTERVAL` and the `*_MAX_INTERVAL`
+  constants), since what it schedules and how often is DVB signalling, not TS
+  framing. `mpeg-ts` keeps the packetiser it emits through
+  (`SectionPacketiser`); `mux::split_sections` is now public, the one
+  section-boundary walk the scheduler checks a caller's bytes with.
 
 ### Added
 
