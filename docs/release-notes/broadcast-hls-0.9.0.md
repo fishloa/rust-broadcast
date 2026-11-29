@@ -20,7 +20,7 @@ Minor for a 0.x crate, breaking on `jiff` and additive almost everywhere else. T
 ## Fixed
 
 - `render_endlist` renders an open segment's tag lines in their wire positions: pre-tags that precede the first `#EXT-X-PART` come before its `#EXT-X-DISCONTINUITY`/`#EXT-X-MAP`/`#EXT-X-PROGRAM-DATE-TIME`/parts, while a tag that followed a part stays after it. A segment renders with the same tag order before and after it closes (#3931).
-- An `X-` client attribute may be a signed decimal: RFC 8216bis §4.4.5.1 allows a quoted-string, a hexadecimal sequence (either digit case, which keeps a producer's byte-exact UTF-8 title spelling, #4227) or a signed-decimal-floating-point, so `X-A=-1.5` parses, round-trips byte-identically and renders. The typed paths also reject C0, DEL and C1 control characters in attribute values, while the general `AttrValue` and whole-playlist parser keep their prior tolerance so existing callers see no regression (#3925).
+- An `X-` client attribute may be a signed decimal: RFC 8216bis §4.4.5.1 allows a quoted-string, a hexadecimal sequence or a signed-decimal-floating-point, so `X-A=-1.5` parses, round-trips byte-identically and renders. The typed paths also reject C0, DEL and C1 control characters in attribute values, while the general `AttrValue` and whole-playlist parser keep their prior tolerance so existing callers see no regression (#3925).
 - `CustomTagName` accepts an `EXT-X-CUE-*` name: no RFC 8216bis tag carries that prefix (the cue tags are SCTE/Adobe vendor tags), so reserving it refused a legal vendor tag (#4001).
 
 ## Changed
