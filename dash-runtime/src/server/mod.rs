@@ -1074,15 +1074,14 @@ fn period_start(public_seq: u64, first_number: u64, nominal_secs: f64) -> Option
 /// `MPD@availabilityStartTime`/`@publishTime` wire format (ISO/IEC 23009-1
 /// §5.3.1.2 Table 3).
 ///
-/// The whole-second spelling of [`format_xs_datetime`], which the workspace's
-/// DASH writer uses for the same attributes; an instant before the epoch (or
-/// one `format_xs_datetime` cannot render) falls back to the epoch.
+/// The spelling of [`format_xs_datetime`], the workspace's one `xs:dateTime`
+/// writer; the `availabilityStartTime` every frozen golden pins is its
+/// whole-second form of a whole-second origin.
+///
+/// # Errors
+/// [`DateTimeError`] for an instant it cannot render.
 pub fn format_iso8601(t: Timestamp) -> Result<String, DateTimeError> {
-    match format_xs_datetime(t) {
-        Ok(iso) => Ok(iso),
-        Err(_) => format_xs_datetime(Timestamp::UNIX_EPOCH)
-            .map_err(|_| DateTimeError::Field("availabilityStartTime")),
-    }
+    format_xs_datetime(t)
 }
 
 /// `MPD@publishTime` (ISO/IEC 23009-1 §5.3.1.2 Table 3: shall be present for

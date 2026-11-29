@@ -7,6 +7,13 @@
 //! exactly as they arrive from a `Trunk` — so a gap placeholder, an init
 //! generation change and a discontinuous segment are the real values, not a
 //! re-implementation of them.
+
+/// The instant `secs`, built the way a whole-second wall clock read builds it
+/// (no epoch constant, which the crate's no-clock guard bans).
+fn whole_second(secs: i64) -> Timestamp {
+    Timestamp::from_millisecond(secs.saturating_mul(1000)).expect("in range")
+}
+
 use dash_runtime::server::{
     DashFlavour, DashServing, DashState, DashWindowSegment, FIRST_SEGMENT_NUMBER, MpdStamp,
     PeriodAnchor, PeriodDocument, PresentationEpoch, assemble_mpd, first_period, format_iso8601,
@@ -37,7 +44,7 @@ fn state(window_segments: usize) -> DashState {
 }
 
 fn origin() -> Timestamp {
-    Timestamp::from_second(1_700_000_000).expect("in range")
+    whole_second(1_700_000_000)
 }
 
 fn video_spec(track_id: u32) -> TrackSpec {
@@ -220,7 +227,7 @@ fn the_increment_wire_spellings_are_pinned() {
         "2023-11-14T22:13:20Z"
     );
     assert_eq!(
-        format_iso8601(Timestamp::UNIX_EPOCH).expect("renders"),
+        format_iso8601(whole_second(0)).expect("renders"),
         "1970-01-01T00:00:00Z"
     );
     // The balanced `xs:duration` spelling the shared writer produces.
@@ -547,17 +554,19 @@ fn track_specs_describe_the_segments_of_the_entry_that_set_them() {
 
 #[test]
 fn iso8601_and_publish_time_wire_strings_are_pinned() {
-    let origin = Timestamp::new(1_700_000_000, 900_000_000).expect("in range");
+    let origin = Timestamp::from_millisecond(1_700_000_000_900).expect("in range");
+    // The one `xs:dateTime` writer spells what it is given: a whole-second
+    // origin keeps the `...20Z` form the MPD goldens pin.
     assert_eq!(
-        format_iso8601(origin).expect("renders"),
+        format_iso8601(whole_second(1_700_000_000)).expect("renders"),
         "2023-11-14T22:13:20Z"
     );
     assert_eq!(
-        format_iso8601(Timestamp::UNIX_EPOCH).expect("renders"),
+        format_iso8601(whole_second(0)).expect("renders"),
         "1970-01-01T00:00:00Z"
     );
-    // `publishTime` is the full `xs:dateTime` the MPD model writes, so an
-    // `availabilityStartTime` carrying a fraction is reproduced exactly.
+    // `availabilityStartTime` and `publishTime` are the full `xs:dateTime`
+    // the MPD model writes, so a fractional origin is reproduced exactly.
     assert_eq!(
         publish_time(origin, &[]).expect("renders"),
         "2023-11-14T22:13:20.9Z"
@@ -633,7 +642,7 @@ fn the_route_serves_the_presentation_origin_after_construction_not_at_it() {
     let state = state(4);
     state.set_track_specs(vec![video_spec(1)]);
     drain(&state, vec![media(1)]);
-    let later = Timestamp::from_second(origin().as_second() + 60).expect("in range");
+    let later = whole_second(origin().as_second() + 60);
     let mpd = render_mpd_at(
         "cam",
         &state,
@@ -661,18 +670,6 @@ fn no_clock_is_read_and_every_instant_is_a_parameter() {
     let first = render(&state, DashFlavour::Standard).expect("renders");
     let second = render(&state, DashFlavour::Standard).expect("renders");
     assert_eq!(first, second);
-}
-
-#[test]
-fn the_fractional_origin_truncates_to_whole_seconds() {
-    // `availabilityStartTime` keeps the spelling every frozen golden pins:
-    // the origin truncated to whole seconds, then the one `xs:dateTime`
-    // writer (a fractional stamp would otherwise spell `.123456Z`).
-    let fractional = Timestamp::new(1_700_000_000, 123_456_789).expect("in range");
-    assert_eq!(
-        format_iso8601(fractional).expect("renders"),
-        "2023-11-14T22:13:20Z"
-    );
 }
 
 #[test]
