@@ -9,6 +9,7 @@
 #[path = "../../examples/ssai_ad_stitch/demo.rs"]
 mod demo;
 
+use broadcast_hls::DecimalSeconds;
 use isobmff::emsg::EmsgBox;
 use timed_metadata::convert::emsg_to_scte35;
 
@@ -58,20 +59,19 @@ fn playlist_has_discontinuity_at_each_splice_point() {
 fn daterange_carries_the_real_cue_verbatim() {
     let demo = demo::run().expect("pipeline runs end to end");
 
-    assert_eq!(demo.daterange.id, "100002");
+    assert_eq!(demo.daterange.id(), "100002");
     assert_eq!(
-        demo.daterange.planned_duration,
-        Some(1.0),
+        demo.daterange.planned_duration(),
+        Some(DecimalSeconds::new(1.0).expect("1 s")),
         "ad break is 1.0s"
     );
 
-    let scte35 = demo
+    let (_, scte35) = demo
         .daterange
-        .scte35
-        .as_ref()
+        .scte35()
         .expect("DATERANGE carries a SCTE35 attribute");
     assert_eq!(
-        scte35.raw, demo.raw_cue,
+        scte35, demo.raw_cue,
         "DATERANGE must carry the exact bytes extracted from the TS PID"
     );
 
