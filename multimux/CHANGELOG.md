@@ -22,6 +22,15 @@
   the tracker's `MAX_HELD_SAMPLES`/`MAX_HELD_BYTES` (oldest dropped first)
   instead of growing without limit, and its in-band `avcC` is completed by
   `transmux::complete_avc_config`.
+- The WebRTC protocol logic a WHIP/WHEP session needs now comes from
+  `webrtc-runtime` instead of being re-implemented here: the ICE fragment
+  parse/validate/restart plan (`webrtc-runtime::ice_fragment`), the per-viewer
+  RTP stamping and liveness classification
+  (`webrtc_runtime::whep::viewer::WhepSession`), the transport timer floor
+  (`MediaTransport::timer_fire_at`/`timer_due`/`timer_floor`) and the rebuild
+  of a decrypted RTP packet (`DecryptedRtp::to_wire`, which replaces this
+  crate's private `rebuild_rtp_wire`). No behaviour changes: the same wire
+  bytes, the same `200`/`204`/`4xx` answers and the same goldens.
 
 ### Added
 

@@ -7,6 +7,7 @@ extern crate alloc;
 pub mod error;
 mod http_util;
 pub mod ice;
+pub mod ice_fragment;
 #[cfg(feature = "media")]
 #[cfg_attr(docsrs, doc(cfg(feature = "media")))]
 pub mod media;

@@ -523,6 +523,12 @@ test = false
 doc  = false
 
 [[bin]]
+name = "webrtc_ice_fragment"
+path = "fuzz_targets/webrtc_ice_fragment.rs"
+test = false
+doc  = false
+
+[[bin]]
 name = "webrtc_ice"
 path = "fuzz_targets/webrtc_ice.rs"
 test = false

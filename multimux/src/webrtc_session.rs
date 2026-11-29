@@ -1,15 +1,16 @@
-//! Shared WHIP/WHEP session limits and the RAII capacity slot.
+//! Shared WHIP/WHEP session plumbing: the listener limits, the RAII capacity
+//! slot, the `PATCH`/`DELETE` resource registry, and the adapter that turns
+//! the `webrtc-runtime` sessions' answers into axum responses.
 //!
-//! The bounded HTTP request *reader* that used to live beside these moved out
-//! with the WHIP/WHEP listeners onto axum `Router`s (W2a SP2.1); what remains
-//! here is the part that is not HTTP at all: the per-listener session cap and
-//! the RAII slot that hands a reservation off to a long-lived session.
+//! The protocol decisions themselves are the runtime's: an ICE fragment is
+//! parsed, validated and planned by [`webrtc_runtime::ice_fragment`], and the
+//! timer schedule is the transport's own. What lives here is the IO around
+//! them — the HTTP handlers, the channel to the media task, and the resource
+//! table that outlives either.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use webrtc_runtime::sdp::{
-    AnswerCodec, AnswerTransport, Direction, LocalMediaIdentity, restart_answer,
-};
+use webrtc_runtime::ice_fragment::{self, RestartPlan};
 
 /// Bound on concurrent in-flight signalling requests for one WHIP/WHEP
 /// listener (a shared `GlobalConcurrencyLimitLayer` request-concurrency pool,
@@ -26,69 +27,19 @@ pub(crate) const MAX_HTTP_BODY_BYTES: usize = 64 * 1024;
 /// sending mid-request is closed rather than held open indefinitely.
 pub(crate) const HTTP_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// The `m=` section a restart fragment carries describes no format: RFC 3264
-/// §5.1's port for a stream that is not at its final address.
-const HOLD_PORT: u16 = 9;
-
-/// A restart fragment carries no `a=fingerprint`, so this value never reaches
-/// one; it is `restart_answer`'s own neutral placeholder.
-const RESTART_FRAGMENT_FINGERPRINT: &str = "";
-
-/// The payload type a restart fragment's `m=` section names, when the
-/// fragment itself carries none (RFC 3264 §5.1's payload type for no media).
-const HOLD_PAYLOAD_TYPE: u8 = 0;
-
-/// Minimum floor between two consecutive [`MediaTransport::handle_timeout`]
-/// calls (finding N3): a transport whose `poll_timeout` keeps returning an
-/// instant at or before now (an ICE/DTLS error state) would otherwise fire
-/// `handle_timeout` back-to-back and spin a core. An overdue deadline still
-/// fires immediately *on the first* call; only the *next* is floored.
-pub(crate) const MIN_TIMER_INTERVAL: std::time::Duration = std::time::Duration::from_millis(1);
-
-/// Absolute instant at which a transport timer with `deadline` should fire:
-/// `max(deadline, last_fire + MIN_TIMER_INTERVAL)` (just `deadline` when the
-/// timer has never fired). `None` means never.
-/// Absolute (not a duration measured from `last_fire`), so rebuilding the
-/// sleep on every loop iteration (each inbound datagram) cannot push the fire
-/// time back — provided `last_fire` is the REAL previous fire, carried across
-/// iterations (issue #1150), not "now".
-pub(crate) fn timer_fire_at(
-    media: &webrtc_runtime::media::MediaTransport,
-    deadline: Option<std::time::Instant>,
-    last_fire: Option<broadcast_common::stage::Timestamp>,
-) -> Option<tokio::time::Instant> {
-    deadline.map(|d| {
-        // `last_fire` is a `Timestamp` (the clock type the transport takes), so the floor is
-        // measured in that domain and placed back on the transport's own `Instant` epoch.
-        let floor = last_fire.map(|l| media.now_at(l) + MIN_TIMER_INTERVAL);
-        let at = floor.map_or(d, |l| d.max(l));
-        tokio::time::Instant::from_std(at)
-    })
-}
-
-/// Whether the transport timer is due AT `now`: its deadline has passed and
-/// the [`MIN_TIMER_INTERVAL`] floor from the previous fire has elapsed. A loop
-/// checks this before reading another datagram, so a datagram flood cannot
-/// postpone an overdue timer (issue #1150).
-#[cfg(feature = "whip")]
-pub(crate) fn timer_due(
-    media: &webrtc_runtime::media::MediaTransport,
-    deadline: Option<std::time::Instant>,
-    last_fire: Option<broadcast_common::stage::Timestamp>,
-    now: broadcast_common::stage::Timestamp,
-) -> bool {
-    timer_fire_at(media, deadline, last_fire).is_some_and(|at| at.into_std() <= media.now_at(now))
-}
-
-/// Sleep until [`timer_fire_at`], or forever when there is no deadline.
+/// Sleep until the transport's next scheduled timer, or forever when it has
+/// none. The instant is the transport's own
+/// ([`MediaTransport::timer_fire_at`](webrtc_runtime::media::MediaTransport::timer_fire_at)),
+/// floored from the real previous fire, so a stuck deadline cannot re-arm
+/// every loop iteration.
 pub(crate) fn sleep_until_timer(
     media: &webrtc_runtime::media::MediaTransport,
     deadline: Option<std::time::Instant>,
     last_fire: Option<broadcast_common::stage::Timestamp>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
-    match timer_fire_at(media, deadline, last_fire) {
+    match media.timer_fire_at(deadline, last_fire) {
         None => Box::pin(std::future::pending()),
-        Some(at) => Box::pin(tokio::time::sleep_until(at)),
+        Some(at) => Box::pin(tokio::time::sleep_until(tokio::time::Instant::from_std(at))),
     }
 }
 
@@ -226,11 +177,6 @@ pub(crate) async fn ensure_connect_info(
     next.run(req).await
 }
 
-/// Length of a locally generated ICE `ufrag` (RFC 8445 section 5.4 asks for
-/// at least 24 bits; matches the offer-time credentials).
-pub(crate) const ICE_UFRAG_LEN: usize = 8;
-/// Length of a locally generated ICE `pwd` (at least 128 bits required).
-pub(crate) const ICE_PWD_LEN: usize = 24;
 /// Length of a generated `ETag` opaque tag.
 pub(crate) const ETAG_TOKEN_LEN: usize = 16;
 
@@ -445,173 +391,33 @@ pub(crate) fn content_type_is(headers: &axum::http::HeaderMap, expected: &str) -
             .is_some_and(|m| m.essence_str().eq_ignore_ascii_case(expected))
 }
 
-/// The ICE information of a Trickle ICE SDP fragment (RFC 8840 §4.4; RFC 9725
-/// §4.3): the candidates to add and the generation (`ufrag`) they belong to.
-#[derive(Default, PartialEq, Eq)]
-pub(crate) struct IceFragment {
-    pub ufrag: Option<String>,
-    pub pwd: Option<String>,
-    pub candidates: Vec<String>,
-    pub end_of_candidates: bool,
+/// The error text of a rejected fragment (the state machine reports its
+/// own `Error`, the handler needs a reason string to log).
+pub(crate) fn fragment_reason(err: webrtc_runtime::Error) -> String {
+    err.to_string()
 }
 
-/// Manual `Debug`: the ICE password never renders (issue #1142).
-impl std::fmt::Debug for IceFragment {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("IceFragment")
-            .field("ufrag", &self.ufrag)
-            .field("pwd", &self.pwd.as_ref().map(|_| "<redacted>"))
-            .field("candidates", &self.candidates)
-            .field("end_of_candidates", &self.end_of_candidates)
-            .finish()
-    }
-}
-
-/// Parses a Trickle ICE SDP fragment with `sdp-types`: the fragment has no
-/// session-header lines, so it is appended to the prelude
-/// [`webrtc_runtime::sdp::fragment_prelude`] renders and parsed as one
-/// session. Candidates are taken from the session level and every media
-/// section.
-pub(crate) fn parse_ice_fragment(body: &[u8]) -> Result<IceFragment, String> {
-    let text = std::str::from_utf8(body).map_err(|_| "fragment is not UTF-8".to_string())?;
-    let mut doc = webrtc_runtime::sdp::fragment_prelude()
-        .map_err(|e| format!("render prelude: {e}"))?
-        .into_bytes();
-    for line in text.lines().filter(|l| !l.is_empty()) {
-        doc.extend_from_slice(line.as_bytes());
-        doc.extend_from_slice(b"\r\n");
-    }
-    let session = sdp_types::Session::parse(&doc).map_err(|e| format!("parse fragment: {e}"))?;
-    let mut out = IceFragment::default();
-    let attrs = session
-        .attributes
-        .iter()
-        .chain(session.medias.iter().flat_map(|m| m.attributes.iter()));
-    for a in attrs {
-        match (a.attribute.as_str(), a.value.as_deref()) {
-            ("candidate", Some(v)) => out.candidates.push(v.to_string()),
-            ("ice-ufrag", Some(v)) if out.ufrag.is_none() => out.ufrag = Some(v.to_string()),
-            ("ice-pwd", Some(v)) if out.pwd.is_none() => out.pwd = Some(v.to_string()),
-            ("end-of-candidates", _) => out.end_of_candidates = true,
-            _ => {}
-        }
-    }
-    Ok(out)
-}
-
-/// Whether a parsed fragment is an acceptable trickle update for a session
-/// whose ICE generation is `remote_ufrag`.
-pub(crate) fn validate_trickle(fragment: &IceFragment, remote_ufrag: &str) -> Result<(), String> {
-    if let Some(u) = &fragment.ufrag
-        && u != remote_ufrag
-    {
-        return Err(format!(
-            "fragment ice-ufrag {u:?} is not this session's ICE generation"
-        ));
-    }
-    if fragment.candidates.is_empty() && !fragment.end_of_candidates {
-        return Err("fragment carries no candidate and no end-of-candidates".to_string());
-    }
-    Ok(())
-}
-
-/// The credentials an ICE-restart fragment (RFC 9725 section 4.3.2) must
-/// carry: the peer's new `ice-ufrag` and `ice-pwd`, which must differ from its
-/// current ufrag (otherwise nothing restarted).
-pub(crate) fn validate_restart(
-    fragment: &IceFragment,
-    current_remote_ufrag: &str,
-) -> Result<(String, String), String> {
-    match (&fragment.ufrag, &fragment.pwd) {
-        // `MediaTransport::restart_ice` refuses empty remote credentials. The
-        // restart is applied later by the media task, after the `200` has
-        // gone out, so every condition the transport can refuse must be
-        // rejected HERE (RFC 9725 section 4.3.3: an unsatisfiable restart
-        // MUST be an error and the existing ICE session kept) - never
-        // acknowledged and then dropped with only a log line.
-        (Some(u), Some(p)) if u.is_empty() || p.is_empty() => {
-            Err("restart fragment has an empty ice-ufrag or ice-pwd".to_string())
-        }
-        (Some(u), Some(p)) if u != current_remote_ufrag => Ok((u.clone(), p.clone())),
-        (Some(_), Some(_)) => Err("restart fragment reuses the current ice-ufrag".to_string()),
-        _ => Err("restart fragment needs both ice-ufrag and ice-pwd".to_string()),
-    }
-}
-
-/// Renders the ICE-restart answer fragment (RFC 9725 section 4.3.2: this
-/// side's new credentials and its candidates, as an RFC 8840 section 4.4
-/// `application/trickle-ice-sdpfrag` body), through
-/// [`webrtc_runtime::sdp::restart_answer`].
-pub(crate) fn render_restart_fragment(
-    ufrag: &str,
-    pwd: &str,
-    candidates: &[String],
-) -> Result<Vec<u8>, String> {
-    let codec = AnswerCodec {
-        direction: Direction::Send,
-        transport: AnswerTransport {
-            offer: sdp_types::Media {
-                media: "video".to_string(),
-                port: HOLD_PORT,
-                num_ports: None,
-                proto: "UDP/TLS/RTP/SAVPF".to_string(),
-                fmt: String::new(),
-                media_title: None,
-                connections: Vec::new(),
-                bandwidths: Vec::new(),
-                key: None,
-                attributes: Vec::new(),
-            },
-            payload_type: HOLD_PAYLOAD_TYPE,
-        },
-        codec_attributes: Vec::new(),
-    };
-    restart_answer(
-        LocalMediaIdentity {
-            ice_ufrag: ufrag,
-            ice_pwd: pwd,
-            fingerprint: RESTART_FRAGMENT_FINGERPRINT,
-        },
-        &codec,
-        candidates,
-    )
-    .map(String::into_bytes)
-    .map_err(|e| format!("render restart fragment: {e}"))
-}
-
-/// An ICE restart worked out from a `PATCH`, not yet applied.
-pub(crate) struct RestartPlan {
-    restart: IceRestart,
-    candidates: Vec<String>,
-    /// The `200` body: this side's new credentials and candidates.
-    pub answer: Vec<u8>,
-    /// The resource's new `ETag` (RFC 9725 section 4.3.2).
+/// An ICE restart as a `PATCH` planned it, plus what only the signalling
+/// layer adds: the `ETag` its `200` carries (RFC 9725 section 4.3.2) and the
+/// answer as wire bytes.
+pub(crate) struct PlannedRestart {
+    pub plan: RestartPlan,
     pub etag: String,
 }
 
-/// Plans an ICE restart from the client's fragment: validates it, draws this
-/// side's new credentials and `ETag` from `token` (a random-token source of
-/// the given length) and renders the answer fragment.
+/// Plans an ICE restart from the client's fragment
+/// ([`webrtc_runtime::ice_fragment::plan_restart`]) and draws the `ETag` its
+/// `200` carries from `token`.
 pub(crate) fn plan_restart(
     fragment: &[u8],
     current_remote_ufrag: &str,
     local_candidates: &[String],
     token: fn(usize) -> String,
-) -> Result<RestartPlan, String> {
-    let parsed = parse_ice_fragment(fragment)?;
-    let (remote_ufrag, remote_pwd) = validate_restart(&parsed, current_remote_ufrag)?;
-    let local_ufrag = token(ICE_UFRAG_LEN);
-    let local_pwd = token(ICE_PWD_LEN);
-    let answer = render_restart_fragment(&local_ufrag, &local_pwd, local_candidates)?;
-    Ok(RestartPlan {
-        restart: IceRestart {
-            local_ufrag,
-            local_pwd,
-            remote_ufrag,
-            remote_pwd,
-        },
-        candidates: parsed.candidates,
-        answer,
+) -> Result<PlannedRestart, String> {
+    let plan = ice_fragment::plan_restart(fragment, current_remote_ufrag, local_candidates, token)
+        .map_err(fragment_reason)?;
+    Ok(PlannedRestart {
+        plan,
         etag: token(ETAG_TOKEN_LEN),
     })
 }
@@ -626,15 +432,21 @@ pub fn restart_fragment_for_test(
 ) -> Option<Vec<u8>> {
     plan_restart(fragment, current_remote_ufrag, local_candidates, token)
         .ok()
-        .map(|plan| plan.answer)
+        .map(|plan| plan.plan.answer.into_bytes())
 }
 
 /// Queues `plan` for the media task and records the peer's new `ufrag` as the
 /// resource's current ICE generation. `false` (nothing changed) when the
 /// task's pending queue is full.
-pub(crate) fn commit_restart<M>(resource: &Resource<M>, plan: RestartPlan) -> bool {
-    let new_ufrag = plan.restart.remote_ufrag.clone();
-    if !resource.control.push_restart(plan.restart, plan.candidates) {
+pub(crate) fn commit_restart<M>(resource: &Resource<M>, plan: PlannedRestart) -> bool {
+    let new_ufrag = plan.plan.restart.remote_ufrag.clone();
+    let restart = IceRestart {
+        local_ufrag: plan.plan.restart.local_ufrag.clone(),
+        local_pwd: plan.plan.restart.local_pwd().to_string(),
+        remote_ufrag: plan.plan.restart.remote_ufrag.clone(),
+        remote_pwd: plan.plan.restart.remote_pwd().to_string(),
+    };
+    if !resource.control.push_restart(restart, plan.plan.candidates) {
         return false;
     }
     *resource.remote_ufrag.lock() = new_ufrag;
@@ -923,13 +735,13 @@ pub(crate) fn patch_resource<M: SignallingMachine>(
     let event = resource.machine.lock().patch(body.to_vec(), headers);
     match event {
         Ok(PatchEvent::TrickleIce(sdp_fragment)) => {
-            let fragment = match parse_ice_fragment(&sdp_fragment).and_then(|f| {
-                validate_trickle(&f, &resource.remote_ufrag.lock())?;
+            let fragment = match ice_fragment::parse_fragment(&sdp_fragment).and_then(|f| {
+                ice_fragment::validate_trickle(&f, &resource.remote_ufrag.lock())?;
                 Ok(f)
             }) {
                 Ok(f) => f,
-                Err(reason) => {
-                    tracing::debug!(%reason, "{}: trickle fragment rejected", M::LABEL);
+                Err(err) => {
+                    tracing::debug!(reason = %fragment_reason(err), "{}: trickle fragment rejected", M::LABEL);
                     return StatusCode::BAD_REQUEST.into_response();
                 }
             };
@@ -951,7 +763,7 @@ pub(crate) fn patch_resource<M: SignallingMachine>(
                     return StatusCode::BAD_REQUEST.into_response();
                 }
             };
-            let (answer, etag) = (plan.answer.clone(), plan.etag.clone());
+            let (answer, etag) = (plan.plan.answer.clone().into_bytes(), plan.etag.clone());
             if !commit_restart(&resource, plan) {
                 return StatusCode::BAD_REQUEST.into_response();
             }
@@ -994,6 +806,7 @@ pub(crate) fn to_axum(
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+    use webrtc_runtime::ice_fragment::IceFragment;
 
     /// ICE passwords never reach `{:?}` (#1142).
     #[test]
@@ -1007,17 +820,6 @@ mod tests {
         let text = format!("{restart:?}");
         assert!(!text.contains("pwd-secret"), "{text}");
         assert!(text.contains("lu") && text.contains("ru"), "{text}");
-        let fragment = IceFragment {
-            ufrag: Some("uf".into()),
-            pwd: Some("fragment-pwd-secret-0123456789".into()),
-            ..Default::default()
-        };
-        let text = format!("{fragment:?}");
-        assert!(!text.contains("pwd-secret"), "{text}");
-        assert!(
-            text.contains("uf") && text.contains("<redacted>"),
-            "the redacted fragment must still name its visible fields: {text}"
-        );
     }
 
     /// The applied-restart record names the new ufrags but never a password.
@@ -1048,26 +850,31 @@ mod tests {
         }
     }
 
-    /// The transport refuses an empty remote credential and applies a restart
-    /// only after the `200` is out, so `validate_restart` must refuse it up
-    /// front (RFC 9725 section 4.3.3); our own credentials must be long
-    /// enough that the ICE agent never refuses them (RFC 8445 section 5.4).
+    /// A planned restart carries the peer's new credentials, its candidates
+    /// and a fresh `ETag`; the passwords never reach `{:?}`.
     #[test]
-    fn restart_validation_rejects_what_the_transport_would_refuse() {
-        let frag = |u: &str, p: &str| IceFragment {
-            ufrag: Some(u.to_string()),
-            pwd: Some(p.to_string()),
-            ..Default::default()
-        };
-        let pwd = "pwdpwdpwdpwdpwdpwdpwdp";
-        assert!(validate_restart(&frag("", pwd), "old").is_err());
-        assert!(validate_restart(&frag("new", ""), "old").is_err());
-        assert!(validate_restart(&frag("new", pwd), "old").is_ok());
-        const { assert!(ICE_UFRAG_LEN * 8 >= 24 && ICE_PWD_LEN * 8 >= 128) };
-        assert!(
-            validate_restart(&frag("old", pwd), "old").is_err(),
-            "reusing the current ufrag restarts nothing"
+    fn a_planned_restart_names_the_new_generation_and_a_fresh_etag() {
+        let plan = restart_plan(
+            b"a=ice-ufrag:newufrag\r\na=ice-pwd:newpwd0123456789abcdefghijk\r\n",
+            "oldufrag",
         );
+        assert_eq!(plan.plan.restart.remote_ufrag, "newufrag");
+        assert_eq!(
+            plan.plan.restart.remote_pwd(),
+            "newpwd0123456789abcdefghijk"
+        );
+        assert_eq!(
+            plan.plan.restart.local_pwd().len(),
+            ice_fragment::ICE_PWD_LEN
+        );
+        assert_eq!(plan.etag.len(), ETAG_TOKEN_LEN);
+        assert!(plan.plan.answer.contains("a=ice-ufrag:"));
+        let text = format!("{:?}", plan.plan.restart);
+        assert!(
+            !text.contains("newpwd") && !text.contains(plan.plan.restart.local_pwd()),
+            "{text}"
+        );
+        assert_eq!(plan.plan.candidates, Vec::<String>::new());
     }
 
     /// The `Content-Type` gate needs exactly one matching header (RFC 9110
@@ -1197,7 +1004,7 @@ mod tests {
         assert_eq!(control.take().ops.len(), MAX_PENDING_CANDIDATES - 2);
     }
 
-    fn restart_plan(fragment: &[u8], current_ufrag: &str) -> RestartPlan {
+    fn restart_plan(fragment: &[u8], current_ufrag: &str) -> PlannedRestart {
         plan_restart(fragment, current_ufrag, &[], |len| "k".repeat(len))
             .expect("a valid restart fragment")
     }
@@ -1286,19 +1093,26 @@ mod tests {
             a=candidate:1 1 udp 2130706431 192.0.2.1 5000 typ host\r\n\
             a=candidate:2 1 udp 1694498815 198.51.100.7 6000 typ srflx raddr 192.0.2.1 rport 5000\r\n\
             a=end-of-candidates\r\n";
-        let f = parse_ice_fragment(frag).expect("RFC 8840 section 4.4 fragment");
+        let f = ice_fragment::parse_fragment(frag).expect("RFC 8840 section 4.4 fragment");
         assert_eq!(f.ufrag.as_deref(), Some("EsAw"));
         assert_eq!(f.candidates.len(), 2);
         assert!(f.candidates[0].starts_with("1 1 udp 2130706431 192.0.2.1 5000"));
         assert!(f.end_of_candidates);
-        assert!(validate_trickle(&f, "EsAw").is_ok());
+        assert_eq!(f.pwd.as_deref(), Some("P2uYro0UCOQ4zxjKXaWCBui1"));
+        assert!(ice_fragment::validate_trickle(&f, "EsAw").is_ok());
         assert!(
-            validate_trickle(&f, "other").is_err(),
+            ice_fragment::validate_trickle(&f, "other").is_err(),
             "another ICE generation"
         );
-        let empty = parse_ice_fragment(b"a=ice-pwd:x\r\n").unwrap();
-        assert!(validate_trickle(&empty, "x").is_err(), "nothing to add");
-        assert!(parse_ice_fragment(&[0xff, 0xfe]).is_err(), "not UTF-8");
+        let empty = ice_fragment::parse_fragment(b"a=ice-pwd:x\r\n").unwrap();
+        assert!(
+            ice_fragment::validate_trickle(&empty, "x").is_err(),
+            "nothing to add"
+        );
+        assert!(
+            ice_fragment::parse_fragment(&[0xff, 0xfe]).is_err(),
+            "not UTF-8"
+        );
     }
 
     /// Session-level credentials come first; a later media-level duplicate
@@ -1306,7 +1120,7 @@ mod tests {
     #[test]
     fn a_fragment_keeps_the_first_ice_credentials() {
         let fragment = b"a=ice-ufrag:first\r\na=ice-pwd:firstpwd\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=ice-ufrag:second\r\na=ice-pwd:secondpwd\r\n";
-        let parsed = parse_ice_fragment(fragment).expect("fragment");
+        let parsed = ice_fragment::parse_fragment(fragment).expect("fragment");
         assert_eq!(parsed.ufrag.as_deref(), Some("first"));
         assert_eq!(parsed.pwd.as_deref(), Some("firstpwd"));
     }
@@ -1320,7 +1134,7 @@ mod tests {
             ..Default::default()
         };
         assert!(
-            validate_trickle(&candidate, "gen").is_ok(),
+            ice_fragment::validate_trickle(&candidate, "gen").is_ok(),
             "a candidate alone is enough"
         );
         let end = IceFragment {
@@ -1328,11 +1142,11 @@ mod tests {
             ..Default::default()
         };
         assert!(
-            validate_trickle(&end, "gen").is_ok(),
+            ice_fragment::validate_trickle(&end, "gen").is_ok(),
             "an end marker alone is enough"
         );
         assert!(
-            validate_trickle(&IceFragment::default(), "gen").is_err(),
+            ice_fragment::validate_trickle(&IceFragment::default(), "gen").is_err(),
             "neither is rejected"
         );
     }
@@ -1423,13 +1237,10 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_timer_without_a_deadline_never_fires() {
         let media = test_transport(std_now());
-        assert!(timer_fire_at(&media, None, None).is_none());
+        assert!(media.timer_fire_at(None, None).is_none());
         let now = std_now();
         let deadline = now + Duration::from_millis(10);
-        assert_eq!(
-            timer_fire_at(&media, Some(deadline), None),
-            Some(tokio::time::Instant::from_std(deadline))
-        );
+        assert_eq!(media.timer_fire_at(Some(deadline), None), Some(deadline));
     }
 
     /// The due predicate follows the deadline and the floor after a fire.
@@ -1439,8 +1250,7 @@ mod tests {
         let media = test_transport(std_now());
         let now = std_now();
         assert!(
-            !timer_due(
-                &media,
+            !media.timer_due(
                 Some(now + Duration::from_secs(1)),
                 None,
                 media.stamp_of(now)
@@ -1448,8 +1258,7 @@ mod tests {
             "a future deadline is not due"
         );
         assert!(
-            timer_due(
-                &media,
+            media.timer_due(
                 Some(now - Duration::from_millis(1)),
                 None,
                 media.stamp_of(now)
@@ -1457,24 +1266,21 @@ mod tests {
             "an overdue deadline is due"
         );
         assert!(
-            !timer_due(&media, None, None, media.stamp_of(now)),
+            !media.timer_due(None, None, media.stamp_of(now)),
             "no deadline is never due"
         );
         let overdue = now - Duration::from_secs(1);
         let last_fire = media.stamp_of(now);
-        let fire_at = timer_fire_at(&media, Some(overdue), Some(last_fire)).expect("a deadline");
+        let fire_at = media
+            .timer_fire_at(Some(overdue), Some(last_fire))
+            .expect("a deadline");
         assert!(
-            !timer_due(&media, Some(overdue), Some(last_fire), last_fire),
+            !media.timer_due(Some(overdue), Some(last_fire), last_fire),
             "the floor after the last fire has not elapsed"
         );
-        let after_floor = fire_at.into_std();
+        let after_floor = fire_at;
         assert!(
-            timer_due(
-                &media,
-                Some(overdue),
-                Some(last_fire),
-                media.stamp_of(after_floor)
-            ),
+            media.timer_due(Some(overdue), Some(last_fire), media.stamp_of(after_floor)),
             "the overdue timer is due once the floor elapses"
         );
     }
@@ -1544,7 +1350,7 @@ mod tests {
         assert_eq!(start.elapsed(), Duration::from_millis(500));
     }
 
-    /// An overdue deadline is floored to `last_fire + MIN_TIMER_INTERVAL`.
+    /// An overdue deadline is floored to `last_fire + the transport's floor`.
     #[tokio::test(start_paused = true)]
     async fn an_overdue_deadline_is_floored_from_the_last_fire() {
         let media = test_transport(std_now());
@@ -1553,11 +1359,10 @@ mod tests {
         // this test reads back through the converter the sleep uses.
         let now = std_now();
         let fired_at = Timestamp::from_instant(now, now - Duration::from_secs(1));
-        let fire_at = timer_fire_at(&media, Some(now), Some(fired_at)).expect("a deadline");
-        assert_eq!(
-            fire_at,
-            tokio::time::Instant::from_std(media.now_at(fired_at) + MIN_TIMER_INTERVAL)
-        );
+        let fire_at = media
+            .timer_fire_at(Some(now), Some(fired_at))
+            .expect("a deadline");
+        assert_eq!(fire_at, media.now_at(fired_at) + media.timer_floor());
         let start = tokio::time::Instant::now();
         tokio::time::timeout(
             Duration::from_secs(5),
@@ -1565,6 +1370,6 @@ mod tests {
         )
         .await
         .expect("the floored timer must fire");
-        assert!(start.elapsed() >= MIN_TIMER_INTERVAL);
+        assert!(start.elapsed() >= media.timer_floor());
     }
 }
