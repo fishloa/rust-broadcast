@@ -2,30 +2,26 @@
 //! the renderer's output re-parses into the same typed key, and an
 //! unrepresentable attribute value is refused.
 
-use broadcast_hls::{AttrValue, EncryptionMethod, Error, KEY_MATERIAL_LEN, MediaKey, MediaPlaylist};
+use broadcast_hls::{EncryptionMethod, Error, KEYFORMAT_IDENTITY, MediaKey, MediaPlaylist};
 
 fn fairplay() -> MediaKey {
-    MediaKey {
-        method: EncryptionMethod::SampleAes,
-        uri: Some("skd://asset-42".to_string()),
-        iv: None,
-        keyformat: Some("com.apple.streamingkeydelivery".to_string()),
-        keyformatversions: Some("1".to_string()),
-        extra_attrs: vec![],
-    }
+    key("#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://asset-42\",\
+         KEYFORMAT=\"com.apple.streamingkeydelivery\",KEYFORMATVERSIONS=\"1\"")
 }
 
 fn aes128() -> MediaKey {
-    let mut iv = [0u8; KEY_MATERIAL_LEN];
-    iv[KEY_MATERIAL_LEN - 1] = 1;
-    MediaKey {
-        method: EncryptionMethod::Aes128,
-        uri: Some("https://keyserver.example.com/key".to_string()),
-        iv: Some(iv),
-        keyformat: None,
-        keyformatversions: None,
-        extra_attrs: vec![],
-    }
+    key(
+        "#EXT-X-KEY:METHOD=AES-128,URI=\"https://keyserver.example.com/key\",\
+         IV=0x00000000000000000000000000000001",
+    )
+}
+
+fn key(line: &str) -> MediaKey {
+    MediaKey::parse(
+        line.strip_prefix("#EXT-X-KEY:")
+            .expect("a key line carries the tag prefix"),
+    )
+    .expect("a rendered key line parses back")
 }
 
 fn wrapped(line: &str) -> String {
@@ -47,6 +43,7 @@ fn rendered_line_is_exact() {
         "#EXT-X-KEY:METHOD=AES-128,URI=\"https://keyserver.example.com/key\",\
          IV=0x00000000000000000000000000000001"
     );
+    let mut methods: Vec<&str> = Vec::new();
     for method in [
         EncryptionMethod::None,
         EncryptionMethod::Aes128,
@@ -54,39 +51,59 @@ fn rendered_line_is_exact() {
         EncryptionMethod::SampleAesCtr,
         EncryptionMethod::Aes256Gcm,
     ] {
-        let key = MediaKey {
-            method,
-            uri: None,
-            iv: None,
-            keyformat: None,
-            keyformatversions: None,
-            extra_attrs: vec![],
-        };
-        assert_eq!(
-            key.to_tag_line().unwrap(),
-            format!("#EXT-X-KEY:METHOD={}", method.name())
-        );
+        let drawn = MediaPlaylist::parse(&wrapped(&format!("#EXT-X-KEY:METHOD={}", method.name())))
+            .unwrap()
+            .segments[0]
+            .pre_tags
+            .join("");
+        let value = drawn
+            .strip_prefix("#EXT-X-KEY:")
+            .expect("the parsed segment carries its key line");
+        let line = MediaKey::parse(value).unwrap().to_tag_line().unwrap();
+        assert_eq!(line, format!("#EXT-X-KEY:METHOD={}", method.name()));
+        methods.push(method.name());
     }
+    assert_eq!(
+        methods,
+        [
+            "NONE",
+            "AES-128",
+            "SAMPLE-AES",
+            "SAMPLE-AES-CTR",
+            "AES-256-GCM"
+        ]
+    );
 }
 
 #[test]
 fn rendered_line_reparses_through_media_playlist() {
-    let ctr = MediaKey {
-        method: EncryptionMethod::SampleAesCtr,
-        uri: Some("skd://ctr".to_string()),
-        iv: None,
-        keyformat: Some("com.apple.streamingkeydelivery".to_string()),
-        keyformatversions: Some("1".to_string()),
-        extra_attrs: vec![(
-            "KEYID".to_string(),
-            AttrValue::bare("0x00112233445566778899aabbccddeeff").unwrap(),
-        )],
-    };
-    for key in [fairplay(), aes128(), ctr] {
+    let ctr = concat!(
+        "#EXT-X-KEY:METHOD=SAMPLE-AES-CTR,URI=\"skd://ctr\",",
+        "KEYFORMAT=\"com.apple.streamingkeydelivery\",KEYFORMATVERSIONS=\"1\",",
+        "KEYID=0x00112233445566778899aabbccddeeff",
+    );
+    for line in [
+        fairplay().to_tag_line().unwrap(),
+        aes128().to_tag_line().unwrap(),
+        ctr.to_string(),
+    ] {
+        let key = MediaKey::parse(
+            line.strip_prefix("#EXT-X-KEY:")
+                .expect("the renderer emits the tag prefix"),
+        )
+        .unwrap();
         let line = key.to_tag_line().unwrap();
         let parsed = MediaPlaylist::parse(&wrapped(&line)).unwrap();
-        let keys = parsed.segment_keys().unwrap();
-        assert_eq!(keys, vec![Some(key)], "line {line:?} re-parsed differently");
+        let keyformat = key.keyformat.as_deref().unwrap_or(KEYFORMAT_IDENTITY);
+        let open = parsed.open_segment_key();
+        if keyformat == KEYFORMAT_IDENTITY {
+            assert_eq!(open.unwrap(), Some(key), "line {line:?} re-parsed");
+        } else {
+            assert!(
+                matches!(open, Err(Error::UnsupportedKeyFormat { .. })),
+                "a non-identity key format is not itself resolvable: {open:?}"
+            );
+        }
         let rendered = parsed.render_segment(0).unwrap();
         assert!(
             rendered.contains(&line),
