@@ -143,7 +143,7 @@ pub const DEFAULT_RECONNECT_MAX_WAIT: Duration = Duration::from_secs(30);
 pub const DEFAULT_RECONNECT_GROWTH: f64 = 2.0;
 
 /// A pull route's supervisor reconnect pacing:
-/// [`crate::origin::Backoff`]'s schedule bounds, none of which this crate
+/// `multimux::Backoff`'s schedule bounds, none of which this crate
 /// chooses for the host.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ReconnectPacing {

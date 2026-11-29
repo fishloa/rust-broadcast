@@ -342,7 +342,8 @@ pub trait PushTransport: Send + 'static {
 }
 
 /// The reconnect state machine shared by every push transport, over
-/// `broadcast_common`'s one [`ConnectionState`] (issue #4243): the attempt
+/// `broadcast_common`'s one
+/// [`ConnectionState`](broadcast_common::backoff::ConnectionState) (issue #4243): the attempt
 /// budget and the caller's healthy span are this engine's, the counting and
 /// the healthy-reset rule are the shared type's.
 ///
