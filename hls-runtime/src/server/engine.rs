@@ -3670,9 +3670,9 @@ impl HlsOrigin {
                         && let Ok(tag) = dr.to_tag_line()
                     {
                         if idx < omitted && skip_accepted && skip == Some(SkipDirective::V2) {
-                            recently_removed_daterange_ids.push(dr.id.clone());
+                            recently_removed_daterange_ids.push(dr.id().to_string());
                         }
-                        segment_dateranges[idx].push((tag, dr.id));
+                        segment_dateranges[idx].push((tag, dr.id().to_string()));
                     }
                 }
             }

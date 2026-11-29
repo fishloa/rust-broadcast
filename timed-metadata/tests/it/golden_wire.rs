@@ -3,9 +3,8 @@
 use std::fs;
 use std::path::Path;
 
-use timed_metadata::DateRange;
+use broadcast_hls::{DateRange, DecimalSeconds, Scte35Kind};
 use timed_metadata::anchor::try_format_rfc3339_ms;
-use timed_metadata::daterange::{Scte35Attr, Scte35Cue};
 
 fn check(name: &str, actual: &str) {
     if let Ok(dir) = std::env::var("GOLDEN_BLESS") {
@@ -18,26 +17,26 @@ fn check(name: &str, actual: &str) {
     assert_eq!(actual, expected, "{name} differs from the golden output");
 }
 
-fn range(cue: Scte35Cue, raw: Vec<u8>) -> DateRange {
-    DateRange {
-        id: "2002".to_string(),
-        start_date: "2018-10-29T10:38:00.000Z".to_string(),
-        class: None,
-        duration: None,
-        planned_duration: Some(24.0),
-        scte35: Some(Scte35Attr { cue, raw }),
-        extra_attrs: Vec::new(),
-    }
+fn range(cue: Scte35Kind, raw: Vec<u8>) -> DateRange {
+    DateRange::from_parts(
+        "2002",
+        None::<&str>,
+        "2018-10-29T10:38:00.000Z",
+        None,
+        Some(DecimalSeconds::new(24.0).expect("24 s")),
+        Some((cue, raw)),
+    )
+    .expect("a valid range")
 }
 
 #[test]
 fn daterange_tag_lines_match_golden() {
     let long: Vec<u8> = (0u8..17).map(|i| i.wrapping_mul(0x0F)).collect();
     let cases = [
-        range(Scte35Cue::Out, vec![0xFC, 0x30, 0x21]),
-        range(Scte35Cue::In, vec![0x00]),
-        range(Scte35Cue::Cmd, vec![0x0A, 0xA0, 0x0F, 0xFF, 0x01, 0xBE]),
-        range(Scte35Cue::Out, long),
+        range(Scte35Kind::Out, vec![0xFC, 0x30, 0x21]),
+        range(Scte35Kind::In, vec![0x00]),
+        range(Scte35Kind::Cmd, vec![0x0A, 0xA0, 0x0F, 0xFF, 0x01, 0xBE]),
+        range(Scte35Kind::Out, long),
     ];
     let mut out = String::new();
     for dr in cases {

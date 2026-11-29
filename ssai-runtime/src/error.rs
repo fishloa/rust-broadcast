@@ -61,7 +61,8 @@ pub enum Error {
     /// LF (issue #1140 / audit r14-SSAI-W1): rendering an ad-decision
     /// response straight into the playlist without validation let a `"` or
     /// a newline in, e.g., an ad URI terminate the attribute list and inject
-    /// arbitrary tag lines into every viewer's session playlist.
+    /// arbitrary tag lines into every viewer's session playlist. Also any
+    /// other `broadcast-hls` diagnosis the tag model raises.
     #[error(transparent)]
     HlsAttrValue(#[from] broadcast_hls::Error),
     /// A `DURATION`/`X-RESUME-OFFSET`/`X-PLAYOUT-LIMIT` value was NaN,
