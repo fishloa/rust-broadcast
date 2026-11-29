@@ -306,7 +306,9 @@ fn basic_and_bearer_are_pre_emptive() {
         let patch = client.flush_candidates(CANDIDATE.to_vec()).expect("PATCH");
         assert_eq!(authorization(&patch).as_deref(), Some(expected));
         assert_eq!(
-            client.on_response(unauthorized(&server.challenge())).unwrap_err(),
+            client
+                .on_response(unauthorized(&server.challenge()))
+                .unwrap_err(),
             Error::Unauthorized {
                 cause: AuthFailure::Rejected
             }

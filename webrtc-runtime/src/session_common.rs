@@ -193,7 +193,8 @@ impl SessionCore {
                 state: "no request pending",
             });
         };
-        let replay = self.answer_challenge(&in_flight.request, in_flight.replayed, &resp.headers)?;
+        let replay =
+            self.answer_challenge(&in_flight.request, in_flight.replayed, &resp.headers)?;
         in_flight.replayed = true;
         self.pending.push_back(in_flight);
         Ok(replay)
