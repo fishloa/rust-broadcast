@@ -673,7 +673,70 @@ fn prove_dece_box(code: &str) -> Option<std::result::Result<(), String>> {
     })
 }
 
+/// A typed instance of each JP2 box (Rec. ITU-T T.800 (06/2019) Annex I),
+/// round-tripped byte for byte.
+fn prove_jp2_box(code: &str) -> Option<std::result::Result<(), String>> {
+    use isobmff::jp2;
+    let depth = jp2::ComponentPrecision::new(false, 8).expect("8-bit");
+    let header = || jp2::ImageHeaderBox::new(1, 1, 1, Some(depth));
+    let bytes = match code {
+        "jP" => bytes_of(&jp2::SignatureBox::new()),
+        "ihdr" => bytes_of(&header()),
+        "bpcc" => bytes_of(&jp2::BitsPerComponentBox::new(vec![depth])),
+        "pclr" => bytes_of(&jp2::PaletteBox::new(vec![depth], vec![vec![1]])),
+        "cmap" => bytes_of(&jp2::ComponentMappingBox::new(vec![
+            jp2::ComponentMapping::new(0, jp2::MappingType::Palette, 0),
+        ])),
+        "cdef" => bytes_of(&jp2::ChannelDefinitionBox::new(vec![
+            jp2::ChannelDefinition::new(0, jp2::ChannelType::Colour, 1),
+        ])),
+        "resc" | "resd" => bytes_of(&jp2::GridResolutionBox::new(
+            if code == "resc" {
+                jp2::ResolutionKind::Capture
+            } else {
+                jp2::ResolutionKind::DefaultDisplay
+            },
+            (1, 1, 0),
+            (1, 1, 0),
+        )),
+        "res" => bytes_of(&jp2::ResolutionBox::new(vec![jp2::ResolutionChild::Grid(
+            jp2::GridResolutionBox::new(jp2::ResolutionKind::Capture, (1, 1, 0), (1, 1, 0)),
+        )])),
+        "jp2h" => bytes_of(&jp2::Jp2HeaderBox::new(vec![
+            jp2::Jp2HeaderChild::ImageHeader(header()),
+        ])),
+        "jp2c" => bytes_of(&jp2::ContiguousCodestreamBox::new(vec![0xFF, 0x4F])),
+        "ulst" => bytes_of(&jp2::UuidListBox::new(vec![[7; 16]])),
+        "uinf" => bytes_of(&jp2::UuidInfoBox::new(vec![jp2::UuidInfoChild::List(
+            jp2::UuidListBox::new(vec![[7; 16]]),
+        )])),
+        _ => return None,
+    };
+    let again = match code {
+        "jP" => jp2::SignatureBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "ihdr" => jp2::ImageHeaderBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "bpcc" => jp2::BitsPerComponentBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "pclr" => jp2::PaletteBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "cmap" => jp2::ComponentMappingBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "cdef" => jp2::ChannelDefinitionBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "resc" | "resd" => jp2::GridResolutionBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "res" => jp2::ResolutionBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "jp2h" => jp2::Jp2HeaderBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "jp2c" => jp2::ContiguousCodestreamBox::parse(&bytes).map(|v| bytes_of(&v)),
+        "ulst" => jp2::UuidListBox::parse(&bytes).map(|v| bytes_of(&v)),
+        _ => jp2::UuidInfoBox::parse(&bytes).map(|v| bytes_of(&v)),
+    };
+    Some(match again {
+        Ok(again) if again == bytes => Ok(()),
+        Ok(_) => Err(format!("{code}: no byte-exact round trip")),
+        Err(e) => Err(format!("{code}: {e:?}")),
+    })
+}
+
 fn prove_box(code: &str) -> std::result::Result<(), String> {
+    if let Some(result) = prove_jp2_box(code) {
+        return result;
+    }
     if let Some(result) = prove_dece_box(code) {
         return result;
     }

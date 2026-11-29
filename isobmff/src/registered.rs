@@ -212,6 +212,9 @@ registered_code_enum! {
         Mp42 => b"mp42", "mp42", "MP4 version 2 file brand (ISO/IEC 14496-14:2003 Annex A)";
         Dvt1 => b"dvt1", "dvt1", "DVB Transport Stream brand (ETSI TS 102 833 V1.2.1 4.2.3)";
         Dvr1 => b"dvr1", "dvr1", "DVB RTP brand (ETSI TS 102 833 V1.2.1 4.2.4)";
+        Jp2 => b"jp2 ", "jp2", "JP2 file brand (Rec. ITU-T T.800 (06/2019) I.5.2)";
+        J2P0 => b"J2P0", "J2P0", "JPEG 2000 Profile-0 codestream brand (Rec. ITU-T T.800 (06/2019) I.5.2)";
+        J2P1 => b"J2P1", "J2P1", "JPEG 2000 Profile-1 codestream brand (Rec. ITU-T T.800 (06/2019) I.5.2)";
         Ccff => b"ccff", "ccff", "DECE Common File Format brand (DECE CFF 2.2 2.3.1)";
         Uvvu => b"uvvu", "uvvu", "DECE UltraViolet file brand (DECE CFF 2.2 Annex E.1.2.1)";
         Odcf => b"odcf", "odcf", "OMA DRM Content Format brand (OMA-TS-DRM-DCF-V2_0_1 6.2.2)";

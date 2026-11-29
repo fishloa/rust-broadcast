@@ -434,3 +434,15 @@ brand entries, one asset id, one dependent asset id) and `ainf` (hidden,
 then unknown level 2). Each `trun` `data_offset` and the `tfra` `moof_offset`s
 were moved by the bytes added, and `ffprobe -count_frames` still decodes all
 ten frames. `MP4Box -diso` decodes `bloc`, `ainf` and `trik`.
+
+## `jp2/`
+
+Rec. ITU-T T.800 (06/2019) Annex I JP2 files. Own work, MIT OR Apache-2.0.
+The source images are ffmpeg/lavfi `testsrc=size=32x24` single frames.
+
+| File | Command | Proves |
+|---|---|---|
+| `opj-rgb.jp2` | `opj_compress -i rgb.png -o opj-rgb.jp2 -n 3 -r 20` (OpenJPEG 2.5.4) | `jP`, `ftyp` (`jp2 `), `jp2h` with `ihdr` (3 components, 8-bit) and an enumerated sRGB `colr`, `jp2c` |
+| `opj-rgba.jp2` | `opj_compress -i rgba.png -o opj-rgba.jp2 -n 3 -r 20` | a `cdef` box: three colour channels and one opacity channel |
+| `palette-res-uinf.jp2` | `opj_compress` of a greyscale `testsrc` PGM (`-n 3 -r 10`), then boxes added field by field to the Annex I syntax: in `jp2h` an sRGB `colr`, a 256-entry three-column 8-bit `pclr`, a `cmap` mapping component 0 through palette columns 0 to 2, and a `res ` with `resc` (11811/1 x 10^0 both ways) and `resd` (72/254 x 10^4); after `jp2c` a `uinf` (`ulst` with one UUID, `url ` `http://example.com/jp2-vendor`), a `uuid` and an `xml ` box | the palette path, both resolution boxes and the UUID Info superbox; `opj_decompress` decodes it and `exiftool -v2` reports `CaptureYResolution = 11811`, `DisplayYResolution = 0.2834646` (72/254), `URL = http://example.com/jp2-vendor` |
+| `bpcc-rgb.jp2` | `opj-rgb.jp2` with `ihdr` `BPC` set to 255 and a `bpcc` box (7, 7, 7) added after `ihdr` | `bpcc`; `exiftool` reports `BitsPerComponent : Variable`. Annex I says `bpcc` is absent when every component has the same depth; this file states the equal depths anyway, which every reader tried decodes |

@@ -25,7 +25,8 @@ use broadcast_core::wire::{be_u16, be_u64, take};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{
-    OpaqueBox, box_len_in_form, capture_children, full_box_body, put, write_header_in_form,
+    OpaqueBox, box_len_in_form, capture_children, full_box_body, put, same_bytes, typed_child,
+    write_header_in_form,
 };
 use crate::box_types::{
     BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, FULLBOX_EXTRA_SIZE, box_len, parse_box,
@@ -89,13 +90,6 @@ const AES_128_CBC: u8 = 0x01;
 const AES_128_CTR: u8 = 0x02;
 const PADDING_NONE: u8 = 0x00;
 const PADDING_RFC_2630: u8 = 0x01;
-
-fn same_bytes<T: Serialize<Error = Error>>(value: &T, bytes: &[u8]) -> bool {
-    let mut out = alloc::vec![0u8; value.serialized_len()];
-    value
-        .serialize_into(&mut out)
-        .is_ok_and(|n| out.get(..n) == Some(bytes) && n == bytes.len())
-}
 
 /// `EncryptionMethod` / `GKEncryptionMethod` (5.2.1.2, table 1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -946,18 +940,6 @@ impl KmsBox {
     pub fn trailing(&self) -> &[u8] {
         &self.trailing
     }
-}
-
-/// Re-read one captured child as the typed box `T`, when it parses and writes
-/// back to the same bytes.
-fn typed_child<T>(child: &OpaqueBox) -> Option<T>
-where
-    T: for<'a> Parse<'a, Error = Error> + Serialize<Error = Error>,
-{
-    let mut whole = alloc::vec![0u8; child.serialized_len()];
-    child.serialize_into(&mut whole).ok()?;
-    let value = T::parse(&whole).ok()?;
-    same_bytes(&value, &whole).then_some(value)
 }
 
 impl<'a> Parse<'a> for KmsBox {

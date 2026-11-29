@@ -167,10 +167,10 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | Table | Codes | Typed | Held, untyped | Not held | Not applicable |
 |---|---:|---:|---:|---:|---:|
 | `aux-info-types.csv` | 7 | 2 | 1 | 4 | 0 |
-| `boxes.csv` | 281 | 163 | 32 | 63 | 23 |
+| `boxes.csv` | 281 | 176 | 16 | 65 | 24 |
 | `boxes-qt.csv` | 16 | 7 | 0 | 2 | 7 |
 | `boxes-udta.csv` | 42 | 24 | 14 | 4 | 0 |
-| `brands.csv` | 291 | 112 | 57 | 122 | 0 |
+| `brands.csv` | 291 | 115 | 49 | 127 | 0 |
 | `checksum-types.csv` | 2 | 0 | 0 | 0 | 2 |
 | `color-types.csv` | 5 | 4 | 0 | 1 | 0 |
 | `data-references.csv` | 4 | 4 | 0 | 0 | 0 |
@@ -178,12 +178,12 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `handlers.csv` | 49 | 30 | 9 | 10 | 0 |
 | `item-properties.csv` | 85 | 48 | 18 | 19 | 0 |
 | `item-references.csv` | 19 | 18 | 0 | 1 | 0 |
-| `item-types.csv` | 27 | 21 | 2 | 4 | 0 |
+| `item-types.csv` | 27 | 21 | 1 | 5 | 0 |
 | `key-namespaces.csv` | 4 | 4 | 0 | 0 | 0 |
 | `knownduplicates.csv` | 0 | 0 | 0 | 0 | 0 |
 | `multiview-attributes.csv` | 14 | 9 | 2 | 0 | 3 |
 | `oti.csv` | 55 | 0 | 0 | 0 | 55 |
-| `sample-entries.csv` | 191 | 117 | 19 | 55 | 0 |
+| `sample-entries.csv` | 191 | 117 | 17 | 57 | 0 |
 | `sample-entries-boxes.csv` | 100 | 34 | 37 | 29 | 0 |
 | `sample-entries-qt.csv` | 59 | 45 | 0 | 14 | 0 |
 | `sample-groups.csv` | 67 | 44 | 3 | 20 | 0 |
@@ -196,7 +196,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 45 | 2 | 8 | 6 |
-| **Total** | 1566 | 811 | 207 | 395 | 153 |
+| **Total** | 1566 | 827 | 180 | 405 | 154 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -218,6 +218,10 @@ being findable free is not the same as that document defining the code.
 - **Not obtainable at any free source** (`private/specs/mp4-registered/REPORT.md`
   section 4): OMAF, DMB-MAF, JPEG XS Part 3, the Partial File Format, the IFE
   specification, MPEG-D Dynamic Range Control, Sony XAVC, and CENC's bit layouts.
+- **Not held**: JPEG 2000 in HEIF (ISO/IEC 15444-16; `j2kH`, `j2kP`, `j2k1`, the
+  `j2ki`/`j2ks`/`j2is` brands and the `j2ki` entry) and Motion JPEG 2000
+  (ISO/IEC 15444-3 = Rec. ITU-T T.802; `mjp2`, `mj2s`): Rec. ITU-T T.800, the
+  JPEG 2000 text that is held, names none of them.
 - **Vendor-absent**: the legacy QuickTime/Pro Apps four-CCs and the other vendor
   registrations whose document is not published at any price.
 - **A held document that does not define the code**: where the free copy names a
@@ -231,11 +235,8 @@ being findable free is not the same as that document defining the code.
 | UNCV | 32 |
 | Apple | 30 |
 | NALu Video | 29 |
-| JPEG2000 | 17 |
-| J2KHEIF | 7 |
 | MPEG-H | 4 |
 | ISO-UNCA | 3 |
-| MJ2 | 3 |
 | HEIF | 1 |
 | ISO | 1 |
 | JPEG Systems | 1 |

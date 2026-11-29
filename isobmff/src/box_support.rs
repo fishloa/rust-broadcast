@@ -686,6 +686,26 @@ pub(crate) fn write_header_in_form(
     Ok(cursor)
 }
 
+/// Whether `value` writes back to exactly `bytes`.
+pub(crate) fn same_bytes<T: Serialize<Error = Error>>(value: &T, bytes: &[u8]) -> bool {
+    let mut out = alloc::vec![0u8; value.serialized_len()];
+    value
+        .serialize_into(&mut out)
+        .is_ok_and(|n| n == bytes.len() && out.get(..n) == Some(bytes))
+}
+
+/// Re-read one captured child as the typed box `T`, when it parses and writes
+/// back to the same bytes; a reader keeps it opaque otherwise.
+pub(crate) fn typed_child<T>(child: &OpaqueBox) -> Option<T>
+where
+    T: for<'a> broadcast_core::Parse<'a, Error = Error> + Serialize<Error = Error>,
+{
+    let mut whole = alloc::vec![0u8; child.serialized_len()];
+    child.serialize_into(&mut whole).ok()?;
+    let value = T::parse(&whole).ok()?;
+    same_bytes(&value, &whole).then_some(value)
+}
+
 // ---------------------------------------------------------------------------
 // OpaqueBox — round-trip unknown child boxes
 // ---------------------------------------------------------------------------

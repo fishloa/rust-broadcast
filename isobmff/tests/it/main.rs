@@ -27,6 +27,7 @@ mod metadata;
 mod mp4ra;
 mod mp4ra_dece;
 mod mp4ra_fixtures;
+mod mp4ra_jp2;
 mod mp4ra_oma;
 mod nalu_substream;
 mod permissive;

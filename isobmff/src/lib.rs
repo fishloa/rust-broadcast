@@ -184,6 +184,7 @@ pub mod integrity;
 pub mod item;
 pub mod item_reader;
 pub mod item_writer;
+pub mod jp2;
 pub mod limits;
 pub mod meta_track;
 pub mod metadata;

@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The JP2 file format (Rec. ITU-T T.800 (06/2019) Annex I) is typed (`jp2`):
+  `Jp2File` reads a whole JP2 file into the signature `jP  `, the `ftyp`, the
+  `jp2h` superbox (`ihdr`, `bpcc`, the JP2 `colr`, `pclr`, `cmap`, `cdef`,
+  `res ` with `resc`/`resd`), `jp2c` and the `uinf` superbox with `ulst` and
+  `url `; the `jp2 `, `J2P0` and `J2P1` brands map to typed `Brand` values.
+  `jp2i` is pinned not-applicable (T.800 I.6 reserves its contents), and the
+  JPEG 2000 in HEIF and Motion JPEG 2000 codes move to not held: T.800 names
+  none of them, and neither ISO/IEC 15444-16 nor 15444-3 is held.
 - The DECE Common File Format 2.2 boxes are typed (`dece`): the content
   information `coin`, the AVC NAL unit storage `avcn` (refused when its
   record would not write back to its own bytes), the trick play `trik`, the
