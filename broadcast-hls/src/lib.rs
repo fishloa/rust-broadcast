@@ -743,6 +743,13 @@ impl SessionKey {
         parse_media_key(value, 0, EXT_X_KEY_PREFIX)
     }
 
+    /// The `KEYFORMAT` this key is in: the attribute's value, or
+    /// [`KEYFORMAT_IDENTITY`] when the tag carries none (RFC 8216bis
+    /// §4.4.4.4).
+    pub fn effective_keyformat(&self) -> &str {
+        key_format_of(self)
+    }
+
     /// Render the `#EXT-X-KEY:<attribute-list>` line (RFC 8216 §4.3.2.4):
     /// `METHOD` first, then the present `URI`, `IV`, `KEYFORMAT` and
     /// `KEYFORMATVERSIONS`, then every unmodeled attribute.
@@ -951,6 +958,17 @@ pub struct MediaSegment {
     /// `#EXT-X-PROGRAM-DATE-TIME` (RFC 8216bis §4.4.4.6) associated with
     /// this segment, if any.
     pub program_date_time: Option<ProgramDateTime>,
+}
+
+impl MediaSegment {
+    /// Each `#EXT-X-KEY` line of [`Self::pre_tags`], verbatim, with the key
+    /// it states (RFC 8216bis §4.4.4.4), in written order.
+    pub fn key_tags(&self) -> impl Iterator<Item = (&str, Result<MediaKey>)> {
+        self.pre_tags.iter().filter_map(|tag| {
+            tag.strip_prefix(EXT_X_KEY_PREFIX)
+                .map(|rest| (tag.as_str(), MediaKey::parse(rest)))
+        })
+    }
 }
 
 /// A media playlist (`#EXTM3U` / `#EXTINF` / ...).
@@ -1541,7 +1559,7 @@ impl MediaPlaylist {
             // only counts then (audit BH-O3, #1111).
             || (self.low_latency.is_some()
                 && self.open_segment.as_ref().is_some_and(|o| o.map.is_some()))
-            || self.extra_tags.iter().any(|t| t.starts_with("#EXT-X-MAP:"));
+            || self.extra_tags.iter().any(|t| t.starts_with(EXT_X_MAP_PREFIX));
         if has_map {
             bump_version(
                 &mut v,
@@ -1713,6 +1731,66 @@ pub type MediaKey = SessionKey;
 
 const EXT_X_KEY_PREFIX: &str = "#EXT-X-KEY:";
 
+const EXT_X_MAP_PREFIX: &str = "#EXT-X-MAP:";
+
+/// The tag only a Multivariant Playlist carries (RFC 8216bis §4.4.6.2).
+const EXT_X_STREAM_INF_TAG: &str = "#EXT-X-STREAM-INF";
+
+/// The `#EXT-X-MAP:<attribute-list>` value `rest` of line `line_no`
+/// (RFC 8216bis §4.4.4.5).
+fn parse_map_tag(rest: &str, line_no: usize, line: &str) -> Result<MapTag> {
+    let (attrs, quoted) = parse_attribute_list_strict(rest)?;
+    let uri = require_attr(&attrs, "URI", line_no, line, "EXT-X-MAP")?;
+    let byte_range = match attrs.get("BYTERANGE") {
+        Some(v) => Some(ByteRange::parse(v, line_no, line)?),
+        None => None,
+    };
+    let extra_attrs = filter_extra_attrs(&attrs, &["URI", "BYTERANGE"], &quoted)?;
+    Ok(MapTag {
+        uri,
+        byte_range,
+        extra_attrs,
+    })
+}
+
+/// Which of the two kinds of Playlist a text is (RFC 8216bis §4.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PlaylistKind {
+    /// A Multivariant Playlist, read by [`MasterPlaylist::parse`].
+    Multivariant,
+    /// A Media Playlist, read by [`MediaPlaylist::parse`].
+    Media,
+}
+
+impl PlaylistKind {
+    /// Which kind `input` is: a Multivariant Playlist when any line carries
+    /// the `#EXT-X-STREAM-INF` tag only a Multivariant Playlist may carry
+    /// (RFC 8216bis §4.4.6.2), otherwise a Media Playlist. It parses nothing
+    /// and applies no [`crate::limits::Limits`], so it answers for input
+    /// either parse would reject.
+    pub fn of(input: &str) -> Self {
+        if input
+            .lines()
+            .any(|line| line.trim().starts_with(EXT_X_STREAM_INF_TAG))
+        {
+            Self::Multivariant
+        } else {
+            Self::Media
+        }
+    }
+
+    /// The RFC 8216bis §4.1 name of the kind.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Multivariant => "Multivariant Playlist",
+            Self::Media => "Media Playlist",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(PlaylistKind);
+
 /// The playlist-level tag that declares an I-frame-only Media Playlist
 /// (RFC 8216 §4.3.3.6).
 const EXT_X_IFRAMES_ONLY_TAG: &str = "#EXT-X-I-FRAMES-ONLY";
@@ -1789,6 +1867,40 @@ impl MediaPlaylist {
     /// `#EXT-X-KEY`.
     pub fn segment_keys(&self) -> Result<Vec<Option<MediaKey>>> {
         self.segment_key_results()?.into_iter().collect()
+    }
+
+    /// Every `#EXT-X-MAP` line of the Media Playlist text `input`, in written
+    /// order, with the identity-`KEYFORMAT` `#EXT-X-KEY` in effect at that
+    /// line: `None` when the Media Initialization Section is not encrypted
+    /// (RFC 8216bis §4.4.4.4, §4.4.4.5: a key tag applies to an `#EXT-X-MAP`
+    /// only when it precedes it).
+    ///
+    /// It reads the text, not a parsed [`MediaPlaylist`], because the parse
+    /// keeps neither the order of an `#EXT-X-KEY` and an `#EXT-X-MAP` written
+    /// before the same segment nor a map line restating the map in effect.
+    /// Each line is read on its own: a key line this crate cannot use (a
+    /// malformed one, one with no `URI`, or one only in another `KEYFORMAT`)
+    /// leaves the key in effect unchanged, `METHOD=NONE` clears it, and a
+    /// malformed map line is left out.
+    pub fn keys_at_maps(input: &str) -> Vec<(MapTag, Option<MediaKey>)> {
+        let mut current: Option<MediaKey> = None;
+        let mut maps = Vec::new();
+        for (idx, raw_line) in input.lines().enumerate() {
+            let line = raw_line.trim();
+            if raw_line.starts_with(EXT_X_KEY_PREFIX) {
+                let mut state = KeyState::default();
+                if state.apply_tags(&[line.to_string()]).is_ok()
+                    && let Ok(key) = state.effective()
+                {
+                    current = key;
+                }
+            } else if let Some(rest) = raw_line.strip_prefix(EXT_X_MAP_PREFIX)
+                && let Ok(map) = parse_map_tag(rest.trim_end(), idx + 1, line)
+            {
+                maps.push((map, current.clone()));
+            }
+        }
+        maps
     }
 
     /// Like [`Self::segment_keys`], but a segment to which only
@@ -2490,19 +2602,8 @@ impl MediaPlaylist {
                 }
                 pending_byte_range = Some(ByteRange::parse(rest, line_no, line)?);
                 pending_byte_range_line = Some((line_no, line.to_string()));
-            } else if let Some(rest) = line.strip_prefix("#EXT-X-MAP:") {
-                let (attrs, quoted) = parse_attribute_list_strict(rest)?;
-                let uri = require_attr(&attrs, "URI", line_no, line, "EXT-X-MAP")?;
-                let byte_range = match attrs.get("BYTERANGE") {
-                    Some(v) => Some(ByteRange::parse(v, line_no, line)?),
-                    None => None,
-                };
-                let extra_attrs = filter_extra_attrs(&attrs, &["URI", "BYTERANGE"], &quoted)?;
-                current_map = Some(MapTag {
-                    uri,
-                    byte_range,
-                    extra_attrs,
-                });
+            } else if let Some(rest) = line.strip_prefix(EXT_X_MAP_PREFIX) {
+                current_map = Some(parse_map_tag(rest, line_no, line)?);
             } else if let Some(rest) = line.strip_prefix("#EXTINF:") {
                 if let Some((line_no, line)) = pending_extinf_line.take() {
                     diagnostics.push(ParseDiagnostic {
