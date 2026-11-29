@@ -64,6 +64,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `FlvMuxStage::with_metadata_body` writes a caller's body back verbatim.
 
 ### Fixed
+- `TsMuxStage` frames a PES header through `mpeg-pes` (`PesPacket` with a
+  `PesHeader`) instead of hand-building it, so the muxer and the demuxer share
+  one implementation of the header and of the `PES_packet_length` form
+  (ISO/IEC 13818-1 §2.4.3.7). Video still writes the unbounded `0` form and
+  audio/data the exact length, so every output byte is unchanged.
 - `StreamingPsDemux` and `StreamingTsDemux` keep a stream's PTS and DTS on
   one unrolled 33-bit timeline. Each was unrolled on its own chain, so an
   access unit whose DTS sat just below 2^33 and whose PTS sat past it (a
@@ -100,6 +105,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `sample_aes::ExtXKey`, `sample_aes::HlsEncryptionMethod` and
+  `sample_aes::format_iv` are removed. The `#EXT-X-KEY` tag is HLS playlist
+  syntax, so `broadcast-hls` renders it (`MediaKey`, i.e. `SessionKey`, and
+  its `to_tag_line`/`parse`); the AES encryption and the IV derivation
+  (`iv_from_sequence_number`) stay here.
 - An MP3 track's `TrackSpec::padding` is now the LAME tag's own encoder delay
   and padding, not a mapping that folded the MP3 decoder's 529-sample warm-up
   into it: the fixture is 576/960, where it was 1105/431. A decoder

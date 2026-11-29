@@ -158,6 +158,12 @@ test = false
 doc  = false
 
 [[bin]]
+name = "ts_mux"
+path = "fuzz_targets/ts_mux.rs"
+test = false
+doc  = false
+
+[[bin]]
 name = "subtitle"
 path = "fuzz_targets/subtitle.rs"
 test = false
@@ -609,6 +615,12 @@ doc  = false
 [[bin]]
 name = "vbi_data_field"
 path = "fuzz_targets/vbi_data_field.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "vbi_teletext_page"
+path = "fuzz_targets/vbi_teletext_page.rs"
 test = false
 doc  = false
 

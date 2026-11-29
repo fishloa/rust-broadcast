@@ -1,7 +1,9 @@
 //! SP5 (jiff). The exact wire spellings of `availabilityStartTime` and the
 //! DASH `@duration` (`PT…S`), pinned so the jiff migration changes no byte.
-//! `format_iso8601_for_test`/`parse_iso8601_utc_for_test` (the duration spelling is `broadcast_dash::duration::xs_duration`)
-//! exercise the same code the DASH renderers and the DASH-pull client use.
+//! `dash_runtime::server::format_iso8601` (the availability-start-time
+//! spelling the DASH origin renders) and `parse_iso8601_utc_for_test` (the
+//! duration spelling is `broadcast_dash::duration::xs_duration`) exercise the
+//! same code the DASH renderers and the DASH-pull client use.
 
 use jiff::Timestamp;
 use std::time::Duration;
@@ -10,7 +12,7 @@ use std::time::Duration;
 fn availability_start_time_is_jiff_and_matches_the_pre_jiff_spelling() {
     let t = Timestamp::from_second(1_700_000_000).expect("in range");
     assert_eq!(
-        multimux::output::dash::format_iso8601_for_test(t),
+        dash_runtime::server::format_iso8601(t).expect("renders"),
         "2023-11-14T22:13:20Z"
     );
 }

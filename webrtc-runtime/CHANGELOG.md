@@ -4,9 +4,15 @@ All notable changes to this crate will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+
+- A client configured with `Credentials::Digest` (including `Credentials::new`) sent the password as `Authorization: Basic` on every request; the `401` challenge flow was never used (#4226). Every `Authorization` header is now computed by `broadcast-auth`: `Basic` and `Bearer` pre-emptively as before, `Digest` never before a challenge and never downgraded to `Basic`. The first request goes without credentials; a `401` carrying a `Digest` challenge is answered for the request's own method and request-target (POST offer, PATCH trickle/ICE restart/counter-offer answer, DELETE). Credentials still go only to the endpoint's origin.
+
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.
+- `client::Event::Replay(HttpRequest)`: on a `401` with an answerable `Digest` challenge, `on_response` asks the caller to send the request again with credentials and feed its response back in its place. Each request is replayed at most once.
+- A `401` the client cannot answer is now `Error::Unauthorized { cause: AuthFailure }` (`NoCredentials`, `CrossOrigin`, `UnsupportedChallenge`, `Rejected`) instead of `Error::Http { status: 401 }`; a second `401` after a replay is `Rejected`, never another replay. `AuthFailure` is exported at the crate root.
 
 ## [0.10.0] - 2026-11-22
 ### Breaking

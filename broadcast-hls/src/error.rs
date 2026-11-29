@@ -143,6 +143,9 @@ pub enum DateRangeError {
     InvalidClientAttributeValue,
     /// An `SCTE35-CMD`/`-OUT`/`-IN` value is not a hexadecimal-sequence.
     InvalidScte35Value,
+    /// An `X-SNAP`/`X-RESTRICT` identifier contains `"`, `,`, CR or LF, so it
+    /// cannot be part of that attribute's quoted comma-separated list.
+    InvalidIdentifierListToken,
     /// `END-ON-NEXT` is not exactly `YES`.
     EndOnNextNotYes,
 }
@@ -164,6 +167,7 @@ impl DateRangeError {
             Self::DuplicateCueTrigger => "duplicate_cue_trigger",
             Self::InvalidClientAttributeValue => "invalid_client_attribute_value",
             Self::InvalidScte35Value => "invalid_scte35_value",
+            Self::InvalidIdentifierListToken => "invalid_identifier_list_token",
             Self::EndOnNextNotYes => "end_on_next_not_yes",
         }
     }

@@ -1,17 +1,17 @@
 //! EBU Teletext -> WebVTT/SRT, feature `teletext`.
 //!
-//! Thin wrapper over `timed-metadata`'s
-//! [`timed_metadata::webvtt::TeletextCueExtractor`] (issue #666), which owns
-//! the EN 300 706 decode (Hamming-8/4 + odd-parity FEC, the national G0
-//! character subset, basic Level-1 page composition) layered on `dvb-vbi`'s
-//! carriage-only [`dvb_vbi::TeletextDataField`]. See that module's docs for
-//! the full documented losses (no enhancement packets, no styling, no
-//! sub-code page selection).
+//! Thin wrapper over this crate's [`TeletextCueExtractor`] (issue #666),
+//! which turns the page text `dvb-vbi` decodes (EN 300 706: Hamming-8/4 +
+//! odd-parity FEC, the national G0 character subset, basic Level-1 page
+//! composition) into cues, over `dvb-vbi`'s carriage-only
+//! [`dvb_vbi::TeletextDataField`]. See [`crate::cue`]'s docs for the
+//! documented losses (no enhancement packets, no styling, no sub-code page
+//! selection).
 
+use crate::cue::{Cue, OpenCue, TeletextCueExtractor};
 use crate::error::Error;
 use alloc::vec::Vec;
 use dvb_vbi::{DataField, DataUnitId, DataUnitPayload, TeletextDataField};
-use timed_metadata::webvtt::{Cue, OpenCue, TeletextCueExtractor};
 
 /// Converts a single `(magazine, page)` EBU Teletext subtitle page to
 /// WebVTT/SRT.

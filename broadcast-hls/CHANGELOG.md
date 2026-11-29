@@ -10,9 +10,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.
+- An `X-` client attribute may now be a lowercase hexadecimal-sequence as well as an uppercase one: §4.4.5.1's `X-` value kinds admit a producer's byte-exact spelling (`X-TITLE-UTF8=0x446965…`), and the two decode identically. `SCTE35-CMD`/`-OUT`/`-IN` still require uppercase digits (their own rule), and `set_scte35` writes the canonical uppercase spelling.
 ### Added
 
+- `SessionKey::to_tag_line`: renders a key as the one `#EXT-X-KEY:<attribute-list>` line a Media Playlist carries (`METHOD` first, then the present `URI`/`IV`/`KEYFORMAT`/`KEYFORMATVERSIONS`, then the unmodeled attributes), plus `SessionKey::parse`, its exact inverse. `MediaPlaylist::segment_keys` and `to_m3u8` render through the one helper, so a key's rendered line is the same whether it came from a parse or was built in code.
+- `MediaPlaylist::keys_at_maps`: every `#EXT-X-MAP` line of a Media Playlist text with the identity-`KEYFORMAT` `#EXT-X-KEY` in effect at that line (RFC 8216bis §4.4.4.4, §4.4.4.5). It reads the text because the parse keeps neither the order of a key and a map written before the same segment nor a map line restating the map in effect (#4233).
+- `MediaSegment::key_tags`: each `#EXT-X-KEY` line of a segment's `pre_tags`, verbatim, with the key it states (#4233).
+- `SessionKey::effective_keyformat`: the key's `KEYFORMAT`, `"identity"` when the attribute is absent (#4233).
+- `PlaylistKind` and `PlaylistKind::of`: whether a text is a Multivariant or a Media Playlist, by the `#EXT-X-STREAM-INF` tag only a Multivariant Playlist carries, without parsing it (#4233).
 - `KEY_MATERIAL_LEN`: the 16 bytes of a CENC key id and an `EXT-X-KEY` `IV`, already the array length in `SessionKey::iv` and `cenc_ext_x_key`, is now public so callers can name it.
+- `DateRange` is now the workspace's one `EXT-X-DATERANGE` model: `timed-metadata` maps SCTE-35 onto it and `ssai-runtime` renders its Interstitial tag with it, so neither hand-builds tag text any more (#4227). New on it:
+  - `DateRange::from_parts`, building the base §4.4.5.1 attributes (`ID`, `CLASS`, `START-DATE`, `DURATION`, `PLANNED-DURATION`, the `SCTE35-*` payload) in canonical order.
+  - `DateRange::scte35`, decoding an `SCTE35-CMD`/`-OUT`/`-IN` hexadecimal-sequence to its `Scte35Kind` and splice_info_section bytes.
+  - `DateRange::set_quoted_client_attr`, `set_identifier_list` and `set_float_client_attr` (and the `identifier_list`/`float_client_attr` readers): typed setters for a quoted `X-` value, a quoted comma-separated identifier list (`X-SNAP`, `X-RESTRICT`; a `"`, `,`, CR or LF in an identifier is `DateRangeError::InvalidIdentifierListToken`) and an unquoted decimal (`X-RESUME-OFFSET`, `X-PLAYOUT-LIMIT`). A `"`, CR or LF in an ad-server-supplied value is refused, never rendered into the tag list.
+  - `INTERSTITIAL_CLASS` and the `INTERSTITIAL_ASSET_URI`/`_ASSET_LIST`/`_RESUME_OFFSET`/`_PLAYOUT_LIMIT`/`_SNAP`/`_RESTRICT` attribute-name constants, the HLS Interstitials set of Appendix D §D.2.
+  - `DateRange::set_start_text`, `start_text`, `set_client_attr_hex`, `set_float_client_attr_text` and `client_attr_str`: producers that keep a caller's own spelling write it unchanged — a `START-DATE` in its original text (`...:44Z`, `...:44.500Z`, a `+01:00` offset), a decimal as the producer fixed it, a lowercase hex payload (the DVR archive's byte-exact `X-TITLE-UTF8=0x446965…` title). `DateRange::from_parts` takes the `START-DATE` text.
+  - A setter on a name the tag does not carry yet now installs the value and validates the tag with it, instead of leaving the stored tag unrenderable (`set_client_attr`/`set_quoted_client_attr`/`set_client_attr_hex`).
+- `DateRangeError::InvalidIdentifierListToken`.
+
+### Changed
+
+- `DateRange::set_scte35`/`with_scte35` write the canonical `0x`-prefixed uppercase spelling, so a caller cannot render a hexadecimal-sequence that `parse_tag_line` would then refuse.
 
 ## [0.9.0] - 2026-11-22
 ### Breaking

@@ -20,6 +20,9 @@ cd "$(dirname "$0")/.." || exit 1
 
 each_feature_alone=(broadcast-bitstream multimux transmux)
 
+# A binary-only member (dvb-tools, multimux-cli) has no library to check, and
+# its `default` features are the ones it ships with; it is skipped rather than
+# given a `--lib` invocation cargo rejects.
 members=$(cargo metadata --no-deps --format-version 1 --locked | python3 -c '
 import json, os, sys
 meta = json.load(sys.stdin)
@@ -27,6 +30,11 @@ ids = set(meta["workspace_members"])
 for p in sorted(meta["packages"], key=lambda p: p["name"]):
     if p["id"] in ids:
         lib = os.path.join(os.path.dirname(p["manifest_path"]), "src", "lib.rs")
+        has_lib = any(
+            set(t["kind"]) & {"lib", "rlib", "cdylib", "proc-macro"} for t in p["targets"]
+        )
+        if not has_lib:
+            continue
         try:
             nostd = "no_std" in open(lib).read()
         except OSError:
@@ -39,17 +47,29 @@ while read -r c has_std is_nostd; do
     if [ "$#" -gt 0 ]; then
         case " $* " in *" $c "*) ;; *) continue ;; esac
     fi
+    # `cargo check` with no `--tests` builds the crate's examples and benches
+    # too, and an example is rarely `no_std` (multimux's serve a tokio server):
+    # gating it would fail every http crate for a reason that has nothing to do
+    # with its features. `--lib` keeps the crate alone; `--tests` keeps the
+    # test modules, which are the thing this gate exists for.
     if [ "$has_std" = "std" ]; then
-        feats=(--features std)
+        echo "::group::$c (--no-default-features --features std, lib)"
+        cargo check -p "$c" --lib --no-default-features --features std --locked || { echo "::error::$c fails bare"; fail=1; }
+        echo "::endgroup::"
+        echo "::group::$c (--no-default-features --features std, tests)"
+        cargo check -p "$c" --tests --no-default-features --features std --locked || { echo "::error::$c test modules fail bare"; fail=1; }
+        echo "::endgroup::"
     else
-        feats=()
+        echo "::group::$c (--no-default-features, lib)"
+        cargo check -p "$c" --lib --no-default-features --locked || { echo "::error::$c fails bare"; fail=1; }
+        echo "::endgroup::"
+        echo "::group::$c (--no-default-features, tests)"
+        cargo check -p "$c" --tests --no-default-features --locked || { echo "::error::$c test modules fail bare"; fail=1; }
+        echo "::endgroup::"
     fi
-    echo "::group::$c (--no-default-features ${feats[*]:-})"
-    cargo check -p "$c" --tests --no-default-features ${feats[@]+"${feats[@]}"} --locked || { echo "::error::$c fails bare"; fail=1; }
-    echo "::endgroup::"
     if [ "$is_nostd" = "nostd" ] && [ "$has_std" = "std" ]; then
         echo "::group::$c (--no-default-features, no std)"
-        cargo check -p "$c" --tests --no-default-features --locked || { echo "::error::$c fails bare without std"; fail=1; }
+        cargo check -p "$c" --lib --tests --no-default-features --locked || { echo "::error::$c fails bare without std"; fail=1; }
         echo "::endgroup::"
     fi
 done <<< "$members"
@@ -68,7 +88,7 @@ for p in json.load(sys.stdin)["packages"]:
 ' "$c")
     for f in ${feats[@]+"${feats[@]}"}; do
         echo "::group::$c (--no-default-features --features $f)"
-        cargo check -p "$c" --all-targets --no-default-features --features "$f" --locked \
+        cargo check -p "$c" --lib --tests --no-default-features --features "$f" --locked \
             || { echo "::error::$c fails with only '$f'"; fail=1; }
         echo "::endgroup::"
     done

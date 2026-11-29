@@ -1,4 +1,5 @@
 mod cc_to_webvtt_fixture;
+mod cue_api;
 mod error_variants;
 mod hostility;
 mod non_cue_blocks;
@@ -10,5 +11,9 @@ mod srt_real_fixture;
 mod support;
 mod teletext_test012;
 mod teletext_to_webvtt_fixture;
+#[cfg(feature = "cc-data")]
+mod webvtt_cc_fixture;
 mod webvtt_header_metadata_fixture;
 mod webvtt_srt_fixture;
+#[cfg(feature = "teletext")]
+mod webvtt_teletext_fixture;

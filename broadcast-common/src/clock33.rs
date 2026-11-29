@@ -407,6 +407,17 @@ impl Clock33 {
     pub fn signed_distance_to(self, to: Self) -> i64 {
         signed_distance(self.0, to.0)
     }
+
+    /// The 33-bit clock position a raw sample names: `ticks mod 2^33`.
+    ///
+    /// The field is a sample of a clock that wraps, not a duration, so a
+    /// sample at or past [`WRAP_33BIT`] is the position it was read at — an
+    /// unrolled 90 kHz timeline that has run past one wrap lands on the same
+    /// field a reader on the wire sees.
+    #[must_use]
+    pub const fn from_ticks_wrapping(ticks: u64) -> Self {
+        Self(ticks % WRAP_33BIT)
+    }
 }
 
 impl From<Clock33> for u64 {
@@ -669,6 +680,21 @@ mod tests {
     fn unwrap_delta_backward_reorder_across_origin_stays_small_and_negative() {
         let got = unwrap_delta(2, 2, WRAP_33BIT - 3);
         assert_eq!(got, -3);
+    }
+
+    #[test]
+    fn from_ticks_wrapping_reduces_a_sample_to_its_field() {
+        assert_eq!(Clock33::from_ticks_wrapping(0).ticks(), 0);
+        assert_eq!(Clock33::from_ticks_wrapping(42).ticks(), 42);
+        assert_eq!(
+            Clock33::from_ticks_wrapping(WRAP_33BIT).ticks(),
+            0,
+            "one full wrap lands back on the origin"
+        );
+        assert_eq!(
+            Clock33::from_ticks_wrapping(WRAP_33BIT + WRAP_33BIT - 1).ticks(),
+            WRAP_33BIT - 1
+        );
     }
 
     #[test]

@@ -21,7 +21,7 @@ broadcast-common = { path = "../broadcast-common", version = "14.0.0",   default
 broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
 timed-metadata    = { path = "../timed-metadata",   version = "0.12.0", default-features = false }
 cc-data           = { path = "../cc-data",          version = "0.11.0", default-features = false, optional = true }
-dvb-vbi           = { path = "../dvb-vbi",          version = "0.9.0", default-features = false, optional = true }
+dvb-vbi           = { path = "../dvb-vbi",          version = "0.9.0", default-features = false, optional = true, features = ["teletext"] }
 thiserror         = { version = "2", default-features = false }
 serde             = { version = "1", default-features = false, features = ["derive", "alloc"], optional = true }
 
@@ -39,14 +39,12 @@ default = ["std", "cc-data", "teletext"]
 # needs only `alloc`.
 std = ["broadcast-common/std", "broadcast-core/std", "timed-metadata/std", "thiserror/std", "cc-data?/std", "dvb-vbi?/std", "serde?/std"]
 serde = ["dep:serde", "timed-metadata/serde", "cc-data?/serde", "dvb-vbi?/serde"]
-# CEA-608/708 -> WebVTT/SRT, layered on `timed-metadata`'s `Cea608CueExtractor`
-# / `Cea708CueExtractor` (issue #568), which itself layers on `cc-data`'s
+# CEA-608/708 -> WebVTT/SRT cue extraction (issue #568), over `cc-data`'s
 # decode-only 608/708 model.
-cc-data = ["dep:cc-data", "cc-data/decode", "timed-metadata/cc-data"]
-# EBU Teletext (ETSI EN 300 706) -> WebVTT/SRT, layered on `timed-metadata`'s
-# `TeletextCueExtractor` (issue #666), which itself layers on `dvb-vbi`'s
-# carriage-only `TeletextDataField`.
-teletext = ["dep:dvb-vbi", "timed-metadata/teletext"]
+cc-data = ["dep:cc-data", "cc-data/decode"]
+# EBU Teletext (ETSI EN 300 706) -> WebVTT/SRT cue extraction (issue #666):
+# `dvb-vbi` decodes the page, this crate turns its display text into cues.
+teletext = ["dep:dvb-vbi"]
 
 [[example]]
 name = "cc_to_webvtt"

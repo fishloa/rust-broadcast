@@ -1,28 +1,67 @@
-//! Extracted caption cue + the CEA-608/708 cue extractors.
+//! Extracted caption cue + the CEA-608/708/Teletext cue extractors.
 //!
-//! See `crate::webvtt` module docs for the diff-based boundary-detection
-//! design and the documented losses.
-use crate::event::MediaTime;
+//! CTA-608-E / CTA-708-E for the caption semantics (decode owned entirely by
+//! the `cc-data` crate), ETSI EN 300 706 for the Teletext page decode (owned
+//! by `dvb-vbi::teletext`), and the curated WebVTT cue rules for the payload.
+//!
+//! # Cue-boundary detection (the key design decision)
+//!
+//! `cc-data`'s decoders expose only *state* (`channel_text()` /
+//! `service_text()`), not a "just committed" event. This module derives cue
+//! boundaries by **diffing that displayed text before and after each fed
+//! frame**:
+//!
+//! - **Pop-on**: `channel_text()`/`screen()` reflect only the *displayed*
+//!   memory; while composing a caption (RCL -> PAC -> characters) writes go
+//!   to the *non-displayed* buffer and produce no diff. The buffers swap only
+//!   on EOC, so a diff-detected boundary is *exactly* the EOC commit event,
+//!   and the next diff (typically an EDM erase, or the next EOC) is exactly
+//!   the "next erase/replace" the spec notes describe.
+//! - **Roll-up** / **paint-on**: characters are written directly to the
+//!   displayed buffer, so a diff can fire on every visible change (finer
+//!   grained than "one cue per committed row"). In practice a roll-up row is
+//!   usually written in one batch before the next control code, so real
+//!   streams still produce one boundary per row; pathologically slow
+//!   per-character delivery would fragment further. Documented as a known
+//!   simplification (see the curated `webvtt-rules.md`'s 608/708 mapping
+//!   notes).
+//!
+//! # Documented losses (round-trip is NOT claimed; conversion is lossy)
+//!
+//! - **Placement**: no `line`/`position`/`align` cue settings are emitted --
+//!   the curated rules allow omitting them ("otherwise omit (player
+//!   defaults)"); row/column/window-anchor information from 608 PACs / 708
+//!   window geometry is dropped.
+//! - **Styling**: italics/underline/colour (608 mid-row/PAC attributes, 708
+//!   pen attributes) are not carried into the payload as `<i>`/`<u>`/`<c>`
+//!   tags; only plain decoded text is emitted.
+//! - **708 scope**: only a single service's window text (`service_text`) is
+//!   read; multi-window overlap ordering beyond priority, and non-service-1
+//!   services, are the caller's choice of `service_number` but are not
+//!   auto-merged across services.
+//! - **Roll-up granularity**: see cue-boundary detection above.
 use alloc::string::String;
 #[cfg(any(feature = "cc-data", feature = "teletext"))]
 use alloc::vec::Vec;
+use timed_metadata::MediaTime;
 
 /// A single extracted caption cue: display text plus its media-timeline span.
 ///
 /// `start`/`end` are wrap-unrolled 90 kHz [`MediaTime`] instants (see
-/// [`crate::timeline`]). `text` may contain embedded `\n` for multi-line
-/// captions (e.g. a 2-row CEA-608 roll-up window); [`crate::webvtt::cue_block`]
-/// emits each line of `text` as its own WebVTT payload line.
+/// [`timed_metadata::Timeline`]). `text` may contain embedded `\n` for
+/// multi-line captions (e.g. a 2-row CEA-608 roll-up window);
+/// [`cue_block`](crate::cue_block) emits each line of `text` as its own
+/// WebVTT payload line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Cue {
     /// Cue start: the commit-event PTS (CEA-608 EOC / roll-up row reveal /
-    /// CEA-708 window-visible transition) — see `crate::webvtt` module docs.
+    /// CEA-708 window-visible transition) — see this module's docs.
     pub start: MediaTime,
     /// Cue end: the PTS of the next erase/replace event.
     pub end: MediaTime,
-    /// Cue display text: plain, unescaped, unstyled (see `crate::webvtt`
-    /// module docs on documented losses).
+    /// Cue display text: plain, unescaped, unstyled (see this module's docs
+    /// on documented losses).
     pub text: String,
 }
 
@@ -44,7 +83,7 @@ pub struct OpenCue {
 /// transitions into completed [`Cue`]s.
 #[cfg(any(feature = "cc-data", feature = "teletext"))]
 struct DiffState {
-    unroller: crate::timeline::PtsUnroller,
+    unroller: timed_metadata::PtsUnroller,
     open: Option<(u64, String)>,
 }
 
@@ -52,7 +91,7 @@ struct DiffState {
 impl DiffState {
     fn new() -> Self {
         DiffState {
-            unroller: crate::timeline::PtsUnroller::default(),
+            unroller: timed_metadata::PtsUnroller::default(),
             open: None,
         }
     }
@@ -124,7 +163,7 @@ fn push_if_displayed(cues: &mut Vec<Cue>, start: u64, end: u64, text: String) {
 /// [`finalize`]: Cea608CueExtractor::finalize
 ///
 /// ```
-/// use timed_metadata::webvtt::Cea608CueExtractor;
+/// use caption_convert::Cea608CueExtractor;
 /// use cc_data::{CcTriplet, CcType};
 /// use cc_data::decode::Cea608Channel;
 ///
@@ -208,9 +247,9 @@ impl Cea608CueExtractor {
 ///
 /// Reads [`cc_data::decode::Cea708Decoder::service_text`] for the configured
 /// service number (`1`-`6`; service 1 is the primary caption service) after
-/// each fed frame — see `crate::webvtt` module docs for the diff-based
-/// boundary design and its documented losses (styling, window geometry,
-/// cross-service merging).
+/// each fed frame — see this module's docs for the diff-based boundary design
+/// and its documented losses (styling, window geometry, cross-service
+/// merging).
 #[cfg(feature = "cc-data")]
 #[cfg_attr(docsrs, doc(cfg(feature = "cc-data")))]
 pub struct Cea708CueExtractor {
@@ -265,19 +304,9 @@ impl Cea708CueExtractor {
 }
 
 /// Extracts [`Cue`]s from an EBU Teletext (ETSI EN 300 706) subtitle page,
-/// feature `teletext`, layered on `dvb-vbi`'s carriage-only
-/// [`dvb_vbi::TeletextDataField`] (ETSI EN 301 775 §4.5).
-///
-/// `dvb-vbi` deliberately does not decode EN 300 706 (a large, separate spec
-/// covering FEC, character sets, and page composition — not carriage; see its
-/// own module docs). This crate owns that decode
-/// (`crate::webvtt::teletext`): Hamming-8/4 + odd-parity FEC, the Latin G0
-/// national option tables, and basic Level-1 page composition
-/// (header + rows 1-24), with every Table 36 national option selected by the
-/// page header's C12-C14 bits and, on C5/C6 pages, only the text inside a
-/// Start Box / End Box pair displayed. See `crate::webvtt::teletext` module
-/// docs for the full list of documented losses (no enhancement packets, no
-/// styling, no sub-code-based multi-page selection).
+/// feature `teletext`, layered on `dvb-vbi`'s carriage
+/// ([`dvb_vbi::TeletextDataField`], ETSI EN 301 775 §4.5) and its EN 300 706
+/// page decode ([`dvb_vbi::teletext::PageAssembler`]).
 ///
 /// Tracks a single `(magazine, page)` — the caller supplies these (typically
 /// known from the carrying service's SI, e.g. a DVB VBI/teletext descriptor's
@@ -285,17 +314,17 @@ impl Cea708CueExtractor {
 /// one access unit at a time via [`push_frame`], tagged with that access
 /// unit's raw (non-unrolled) 33-bit PTS; call [`finalize`] at end of stream.
 ///
-/// Cue boundaries are derived the same way as the CEA extractors (see
-/// `crate::webvtt` module docs): a diff on the currently-displayed text
-/// (rows 1-24, non-empty, joined with `\n`) after each fed frame. A page's
-/// C4 (erase page) control bit clears the row buffer, which — combined with
-/// the diff — naturally produces a cue boundary when a subtitle disappears.
+/// Cue boundaries are derived the same way as the CEA extractors (see this
+/// module's docs): a diff on the currently-displayed text (rows 1-24,
+/// non-empty, joined with `\n`) after each fed frame. A page's C4 (erase
+/// page) control bit clears the row buffer, which — combined with the diff —
+/// naturally produces a cue boundary when a subtitle disappears.
 ///
 /// [`push_frame`]: TeletextCueExtractor::push_frame
 /// [`finalize`]: TeletextCueExtractor::finalize
 ///
 /// ```
-/// use timed_metadata::webvtt::TeletextCueExtractor;
+/// use caption_convert::TeletextCueExtractor;
 /// use dvb_vbi::{TeletextDataField, LineHeader, FRAMING_CODE_EBU};
 ///
 /// // Build one page-header packet (magazine 8, page 0x88, subtitle+erase
@@ -346,7 +375,7 @@ impl Cea708CueExtractor {
 #[cfg(feature = "teletext")]
 #[cfg_attr(docsrs, doc(cfg(feature = "teletext")))]
 pub struct TeletextCueExtractor {
-    assembler: crate::webvtt::teletext::PageAssembler,
+    assembler: dvb_vbi::teletext::PageAssembler,
     state: DiffState,
     cues: Vec<Cue>,
 }
@@ -360,7 +389,7 @@ impl TeletextCueExtractor {
     #[must_use]
     pub fn new(magazine: u8, page: u8) -> Self {
         TeletextCueExtractor {
-            assembler: crate::webvtt::teletext::PageAssembler::new(magazine, page),
+            assembler: dvb_vbi::teletext::PageAssembler::new(magazine, page),
             state: DiffState::new(),
             cues: Vec::new(),
         }
@@ -588,8 +617,8 @@ mod tests {
 #[cfg(all(test, feature = "teletext"))]
 mod teletext_tests {
     use super::*;
-    use crate::webvtt::teletext::encode_hamming_8_4;
     use broadcast_common::parity::set_odd_parity;
+    use dvb_vbi::teletext::encode_hamming_8_4;
 
     fn field(block: [u8; 42]) -> dvb_vbi::TeletextDataField {
         // EN 300 706 transmits each byte LSB-first; reverse to build a
