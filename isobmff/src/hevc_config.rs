@@ -160,6 +160,92 @@ const ARRAY_RESERVED_SHIFT: u32 = 6;
 const ARRAY_RESERVED_MASK: u8 = 0x01;
 const NAL_UNIT_TYPE_MASK: u8 = 0x3F;
 
+/// Read `count` NAL unit arrays (`array_completeness`, reserved, `NAL_unit_type`,
+/// `numNalus`, then each `nalUnitLength`-prefixed unit) — the loop the HEVC
+/// (§8.3.3.1.2) and L-HEVC (§9.4.3) records share.
+pub(crate) fn parse_nal_arrays(
+    bytes: &[u8],
+    cursor: &mut usize,
+    count: usize,
+) -> Result<Vec<HevcNalArray>> {
+    // The counts are untrusted wire data: pre-allocate no more than the
+    // remaining body could hold (audit r04-O4).
+    let mut arrays = Vec::with_capacity(bounded_entry_count(
+        bytes.len().saturating_sub(*cursor),
+        ARRAY_MIN_LEN,
+        count,
+    ));
+    for _ in 0..count {
+        let b_arr = read_u8(bytes, cursor, "NAL array header")?;
+        let array_completeness = (b_arr >> ARRAY_COMPLETENESS_SHIFT) != 0;
+        let reserved = (b_arr >> ARRAY_RESERVED_SHIFT) & ARRAY_RESERVED_MASK != 0;
+        let nal_unit_type = b_arr & NAL_UNIT_TYPE_MASK;
+        let num_nalus = read_u16(bytes, cursor, "numNalus")? as usize;
+        let mut nalus = Vec::with_capacity(bounded_entry_count(
+            bytes.len().saturating_sub(*cursor),
+            NALU_MIN_LEN,
+            num_nalus,
+        ));
+        for _ in 0..num_nalus {
+            let nal_unit_len = read_u16(bytes, cursor, "nalUnitLength")? as usize;
+            need_in(bytes, *cursor + nal_unit_len, "HEVC nalUnit")?;
+            nalus.push(HevcNalUnit(bytes[*cursor..*cursor + nal_unit_len].to_vec()));
+            *cursor += nal_unit_len;
+        }
+        arrays.push(HevcNalArray {
+            array_completeness,
+            reserved,
+            nal_unit_type,
+            nalus,
+        });
+    }
+    Ok(arrays)
+}
+
+/// Encoded size of `arrays` as [`parse_nal_arrays`] reads them.
+pub(crate) fn nal_arrays_len(arrays: &[HevcNalArray]) -> usize {
+    arrays
+        .iter()
+        .map(|a| {
+            ARRAY_MIN_LEN
+                + a.nalus
+                    .iter()
+                    .map(|n| NALU_MIN_LEN + n.0.len())
+                    .sum::<usize>()
+        })
+        .sum::<usize>()
+}
+
+/// Write `arrays` at `cursor`, the inverse of [`parse_nal_arrays`]. The caller
+/// has checked the buffer against [`nal_arrays_len`].
+pub(crate) fn write_nal_arrays(
+    buf: &mut [u8],
+    cursor: &mut usize,
+    arrays: &[HevcNalArray],
+) -> Result<()> {
+    need_out(buf, *cursor + nal_arrays_len(arrays))?;
+    for arr in arrays {
+        buf[*cursor] = (if arr.array_completeness {
+            ARRAY_COMPLETENESS_BIT
+        } else {
+            0
+        }) | (if arr.reserved { ARRAY_RESERVED_BIT } else { 0 })
+            | (arr.nal_unit_type & NAL_UNIT_TYPE_MASK);
+        *cursor += 1;
+        let num = broadcast_core::len::fit_u16(arr.nalus.len(), "numNalus")?;
+        buf[*cursor..*cursor + core::mem::size_of::<u16>()].copy_from_slice(&num.to_be_bytes());
+        *cursor += core::mem::size_of::<u16>();
+        for nalu in &arr.nalus {
+            let len = broadcast_core::len::fit_u16(nalu.0.len(), "nalUnitLength")?;
+            buf[*cursor..*cursor + core::mem::size_of::<u16>()].copy_from_slice(&len.to_be_bytes());
+            *cursor += core::mem::size_of::<u16>();
+            buf[*cursor..*cursor + nalu.0.len()].copy_from_slice(&nalu.0);
+            *cursor += nalu.0.len();
+        }
+    }
+    Ok(())
+}
+
 impl<'a> Parse<'a> for HEVCDecoderConfigurationRecord {
     type Error = Error;
 
@@ -233,45 +319,7 @@ impl<'a> Parse<'a> for HEVCDecoderConfigurationRecord {
         // numOfArrays (8)
         let num_arrays = read_u8(bytes, &mut cursor, "numOfArrays")? as usize;
 
-        // NAL arrays
-        // The counts are untrusted wire data: pre-allocate no more than the
-        // remaining body could hold (audit r04-O4).
-        let mut arrays = Vec::with_capacity(bounded_entry_count(
-            bytes.len().saturating_sub(cursor),
-            ARRAY_MIN_LEN,
-            num_arrays,
-        ));
-        for _ in 0..num_arrays {
-            // byte: array_completeness(1) + reserved(1)=0 + NAL_unit_type(6)
-            let b_arr = read_u8(bytes, &mut cursor, "NAL array header")?;
-            let array_completeness = (b_arr >> ARRAY_COMPLETENESS_SHIFT) != 0;
-            let reserved = (b_arr >> ARRAY_RESERVED_SHIFT) & ARRAY_RESERVED_MASK != 0;
-            let nal_unit_type = b_arr & NAL_UNIT_TYPE_MASK;
-
-            // numNalus (16)
-            let num_nalus = read_u16(bytes, &mut cursor, "numNalus")? as usize;
-
-            let mut nalus = Vec::with_capacity(bounded_entry_count(
-                bytes.len().saturating_sub(cursor),
-                NALU_MIN_LEN,
-                num_nalus,
-            ));
-            for _ in 0..num_nalus {
-                // nalUnitLength (16)
-                let nal_unit_len = read_u16(bytes, &mut cursor, "nalUnitLength")? as usize;
-                need_in(bytes, cursor + nal_unit_len, "HEVC nalUnit")?;
-                let nalu_data = bytes[cursor..cursor + nal_unit_len].to_vec();
-                cursor += nal_unit_len;
-                nalus.push(HevcNalUnit(nalu_data));
-            }
-
-            arrays.push(HevcNalArray {
-                array_completeness,
-                reserved,
-                nal_unit_type,
-                nalus,
-            });
-        }
+        let arrays = parse_nal_arrays(bytes, &mut cursor, num_arrays)?;
 
         Ok(Self {
             configuration_version,
@@ -300,18 +348,7 @@ impl Serialize for HEVCDecoderConfigurationRecord {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        RECORD_FIXED_HEADER_LEN
-            + self
-                .arrays
-                .iter()
-                .map(|a| {
-                    ARRAY_MIN_LEN
-                        + a.nalus
-                            .iter()
-                            .map(|n| NALU_MIN_LEN + n.0.len())
-                            .sum::<usize>()
-                })
-                .sum::<usize>()
+        RECORD_FIXED_HEADER_LEN + nal_arrays_len(&self.arrays)
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
@@ -392,30 +429,7 @@ impl Serialize for HEVCDecoderConfigurationRecord {
         buf[cursor] = broadcast_core::len::fit_u8(self.arrays.len(), "numOfArrays")?;
         cursor += 1;
 
-        // NAL arrays
-        for arr in &self.arrays {
-            let first_byte = (if arr.array_completeness {
-                ARRAY_COMPLETENESS_BIT
-            } else {
-                0
-            }) | (if arr.reserved { ARRAY_RESERVED_BIT } else { 0 })
-                | (arr.nal_unit_type & NAL_UNIT_TYPE_MASK);
-            buf[cursor] = first_byte;
-            cursor += 1;
-
-            let num = broadcast_core::len::fit_u16(arr.nalus.len(), "numNalus")?;
-            buf[cursor..cursor + core::mem::size_of::<u16>()].copy_from_slice(&num.to_be_bytes());
-            cursor += core::mem::size_of::<u16>();
-
-            for nalu in &arr.nalus {
-                let len = broadcast_core::len::fit_u16(nalu.0.len(), "nalUnitLength")?;
-                buf[cursor..cursor + core::mem::size_of::<u16>()]
-                    .copy_from_slice(&len.to_be_bytes());
-                cursor += core::mem::size_of::<u16>();
-                buf[cursor..cursor + nalu.0.len()].copy_from_slice(&nalu.0);
-                cursor += nalu.0.len();
-            }
-        }
+        write_nal_arrays(buf, &mut cursor, &self.arrays)?;
 
         Ok(cursor)
     }

@@ -404,3 +404,12 @@ MP4Box -dash 200 -frag 100 -segment-name seg-live_ -out seg-live.mpd fixtures/mp
 `seg-1.m4s` is a `styp` (`msdh`/`msix`/`lmsg`) followed by a `sidx`
 (`reference_ID="1"`, two references: 2598 bytes/2048 and 1119 bytes/2048) and
 two `moof`s. Own work, MIT OR Apache-2.0.
+
+## `nalu/` — ISO/IEC 14496-15:2017 HEVC tile tracks
+
+Own work, MIT OR Apache-2.0. Generated with kvazaar 2.3.2 and GPAC 26.07, values
+checked against `MP4Box -diso`.
+
+| File | Command | Proves |
+|---|---|---|
+| `hevc-tiles.mp4` | `ffmpeg -f lavfi -i testsrc=size=256x128:rate=10 -frames:v 4 -pix_fmt yuv420p -f rawvideo in.yuv`; `kvazaar -i in.yuv --input-res 256x128 --tiles 2x1 --slices tiles --mv-constraint frametilemargin --preset ultrafast -q 40 -o tiled.hevc`; `MP4Box -add tiled.hevc:split_tiles -new hevc-tiles.mp4` | an `hvc2` tile base track with a `sabt` reference, two `hvt1` tile tracks with `tbas` references, and one `trif` sample group per tile track (`TileRegionGroupEntry ID="2" … independent="1" full_picture="0" filter_disabled="1" x="0" y="0" w="128" h="128"`, and `ID="3"` at `x="128"`) |

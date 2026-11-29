@@ -136,6 +136,8 @@ pub const GROUPING_TYPE_REFS: u32 = u32::from_be_bytes(*b"refs");
 pub const GROUPING_TYPE_REGM: u32 = u32::from_be_bytes(*b"regm");
 /// Grouping type `'udes'` (UserDescriptionSampleGroupEntry) — 11.4.3.2.
 pub const GROUPING_TYPE_UDES: u32 = u32::from_be_bytes(*b"udes");
+/// Grouping type `'trif'` (ISO/IEC 14496-15:2017 10.3).
+pub const GROUPING_TYPE_TRIF: u32 = u32::from_be_bytes(*b"trif");
 
 /// Bytes of an `'eqiv'` entry: `time_offset` + `timescale_multiplier`.
 const EQIV_ENTRY_LEN: usize = 4;
@@ -371,6 +373,8 @@ pub enum SgpdEntry {
     Regm(crate::region::RegionAnnotationMap),
     /// UserDescriptionSampleGroupEntry for `'udes'` (11.4.3.2).
     Udes(crate::region::UserDescriptionSampleGroupEntry),
+    /// TileRegionGroupEntry for `'trif'` (ISO/IEC 14496-15:2017 10.3.2).
+    Trif(crate::nalu_config_ext::TileRegionGroupEntry),
     /// Raw bytes for any grouping type not specifically handled.
     Unknown(Vec<u8>),
 }
@@ -414,6 +418,7 @@ impl SgpdEntry {
             Self::Refs(value) => value.serialized_len(),
             Self::Regm(value) => value.body_len(),
             Self::Udes(value) => value.body_len(),
+            Self::Trif(value) => value.body_len(),
             Self::Unknown(v) => v.len(),
         }
     }
@@ -489,6 +494,9 @@ impl SgpdEntry {
                 let bytes = value.to_bytes()?;
                 buf[..bytes.len()].copy_from_slice(&bytes);
             }
+            Self::Trif(value) => {
+                value.serialize_into(buf)?;
+            }
             Self::Unknown(v) => buf[..v.len()].copy_from_slice(v),
         }
         Ok(need)
@@ -548,6 +556,9 @@ fn typed_entry(grouping_type: u32, bytes: &[u8]) -> Option<SgpdEntry> {
         GROUPING_TYPE_UDES => crate::region::UserDescriptionSampleGroupEntry::parse(bytes)
             .ok()
             .map(SgpdEntry::Udes),
+        GROUPING_TYPE_TRIF => crate::nalu_config_ext::TileRegionGroupEntry::parse(bytes)
+            .ok()
+            .map(SgpdEntry::Trif),
         _ => None,
     }
 }

@@ -216,6 +216,7 @@ const DIGESTS: &[(&str, u32, u64)] = &[
     ("public/mpeg4/mpeg4-visual.mp4", 2, 0x3de4ef969f0b5dba),
     ("public/mpeg4/sub-movtext.mp4", 2, 0x5b33dc1cd8b94b4c),
     ("public/mpeg4/two-track.mp4", 47, 0x68d374330df1c9a6),
+    ("public/nalu/hevc-tiles.mp4", 12, 0x53c04a5d9d9a622b),
     ("public/h264-aac-prog.mp4", 138, 0xd99ebf595e424749),
     ("public/h264-high.mp4", 15, 0x6972fa5cab4852c3),
     ("public/hevc-main.mp4", 15, 0xc2f52c68546008f5),

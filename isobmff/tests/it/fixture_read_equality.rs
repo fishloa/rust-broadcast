@@ -241,14 +241,14 @@ fn totals() -> Totals {
 /// segments under `mp4/cmaf-brands/` (three init segments, four media
 /// segments) are the whole difference from the 293-file totals.
 const EXPECTED: Totals = Totals {
-    files: 300,
-    movie_reads: 300,
+    files: 301,
+    movie_reads: 301,
     item_reads: 20,
-    tracks: 237,
-    samples: 259_203,
+    tracks: 240,
+    samples: 259_215,
     items: 50,
     properties: 188,
-    digest: 6_458_956_279_966_116_605,
+    digest: 1_989_349_667_455_057_623,
 };
 
 #[test]

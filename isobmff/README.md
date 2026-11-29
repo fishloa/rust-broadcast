@@ -174,7 +174,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `checksum-types.csv` | 2 | 0 | 0 | 0 | 2 |
 | `color-types.csv` | 5 | 4 | 0 | 1 | 0 |
 | `data-references.csv` | 4 | 4 | 0 | 0 | 0 |
-| `entity-groups.csv` | 29 | 20 | 2 | 7 | 0 |
+| `entity-groups.csv` | 29 | 24 | 2 | 3 | 0 |
 | `handlers.csv` | 49 | 24 | 15 | 10 | 0 |
 | `item-properties.csv` | 85 | 48 | 18 | 19 | 0 |
 | `item-references.csv` | 19 | 18 | 0 | 1 | 0 |
@@ -183,20 +183,20 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `knownduplicates.csv` | 0 | 0 | 0 | 0 | 0 |
 | `multiview-attributes.csv` | 14 | 9 | 2 | 0 | 3 |
 | `oti.csv` | 55 | 0 | 0 | 0 | 55 |
-| `sample-entries.csv` | 191 | 115 | 21 | 55 | 0 |
-| `sample-entries-boxes.csv` | 100 | 34 | 37 | 29 | 0 |
+| `sample-entries.csv` | 191 | 117 | 21 | 53 | 0 |
+| `sample-entries-boxes.csv` | 100 | 42 | 31 | 27 | 0 |
 | `sample-entries-qt.csv` | 59 | 45 | 0 | 14 | 0 |
-| `sample-groups.csv` | 67 | 44 | 3 | 20 | 0 |
+| `sample-groups.csv` | 67 | 58 | 3 | 6 | 0 |
 | `schemes.csv` | 24 | 7 | 1 | 16 | 0 |
 | `stream-types.csv` | 15 | 0 | 0 | 0 | 15 |
 | `textualcontent.csv` | 25 | 0 | 0 | 0 | 25 |
-| `track-groups.csv` | 10 | 2 | 4 | 4 | 0 |
-| `track-references.csv` | 44 | 28 | 5 | 11 | 0 |
+| `track-groups.csv` | 10 | 5 | 4 | 1 | 0 |
+| `track-references.csv` | 44 | 35 | 5 | 4 | 0 |
 | `track-references-qt.csv` | 5 | 5 | 0 | 0 | 0 |
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 45 | 1 | 8 | 7 |
-| **Total** | 1566 | 818 | 200 | 394 | 154 |
+| **Total** | 1566 | 856 | 194 | 362 | 154 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -229,7 +229,7 @@ being findable free is not the same as that document defining the code.
 | V3C-SYS | 34 |
 | UNCV | 32 |
 | Apple | 30 |
-| NALu Video | 29 |
+| NALu Video | 23 |
 | JPEG2000 | 17 |
 | DVB | 15 |
 | OMA DRM 2.0 | 12 |

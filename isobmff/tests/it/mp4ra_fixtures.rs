@@ -778,6 +778,71 @@ fn miaf_application_and_profile_brands_on_a_sips_file() {
     );
 }
 
+#[test]
+fn hevc_tile_tracks_from_a_real_gpac_file() {
+    // MP4Box -diso fixtures/mp4/nalu/hevc-tiles.mp4:
+    //   <SampleGroupDescriptionBox Size="39" Type="sgpd" Version="2" ... grouping_type="trif" default_length="11" default_group_index="1">
+    //   <TileRegionGroupEntry ID="2" tileGroup="1" independent="1" full_picture="0" filter_disabled="1" x="0" y="0" w="128" h="128" />
+    //   <TileRegionGroupEntry ID="3" tileGroup="1" independent="1" full_picture="0" filter_disabled="1" x="128" y="0" w="128" h="128" />
+    let data = fixtures::read("mp4/nalu/hevc-tiles.mp4");
+    let mut sgpds = Vec::new();
+    find(&data, b"sgpd", &mut sgpds);
+    assert_eq!(sgpds.len(), 2);
+    for (bytes, (id, x)) in sgpds.iter().zip([(2u16, 0u16), (3, 128)]) {
+        let sgpd = isobmff::sample_groups::SampleGroupDescriptionBox::parse(bytes).expect("sgpd");
+        assert_eq!(sgpd.group_type(), SampleGroupType::Trif);
+        assert_eq!(sgpd.default_length, 11);
+        assert_eq!(sgpd.try_to_bytes().expect("sgpd bytes"), *bytes);
+        let [isobmff::sample_groups::SgpdEntry::Trif(entry)] = sgpd.entries.as_slice() else {
+            panic!("trif entry not typed: {:?}", sgpd.entries);
+        };
+        assert_eq!(entry.group_id(), id);
+        let region = entry.region().expect("tile_region_flag");
+        assert_eq!(region.independent_idc(), 1);
+        assert!(!region.full_picture());
+        assert!(region.filtering_disabled());
+        assert_eq!(region.offset(), Some((x, 0)));
+        assert_eq!((entry.region_width(), entry.region_height()), (128, 128));
+        assert_eq!(region.dependency_group_ids(), None);
+    }
+
+    //   <MPEGVisualSampleDescriptionBox Size="106" Type="hvt1" ... Width="128" Height="128" ...>
+    let mut entries = Vec::new();
+    find(&data, b"hvt1", &mut entries);
+    assert_eq!(entries.len(), 2);
+    for bytes in &entries {
+        let SampleEntryVariant::NaluVideo(entry) = sample_entry_variant(bytes).expect("hvt1")
+        else {
+            panic!("hvt1 not routed to the NAL-unit entry");
+        };
+        assert_eq!(entry.visual().width, 128);
+        assert_eq!(entry.entry_boxes().count(), 0);
+        assert_eq!(entry.try_to_bytes().expect("hvt1 bytes"), *bytes);
+    }
+
+    //   <TrackReferenceTypeBox Size="16" Type="sabt" ...> and two Type="tbas"
+    let mut trefs = Vec::new();
+    find(&data, b"tref", &mut trefs);
+    let kinds: Vec<TrackReferenceType> = trefs
+        .iter()
+        .flat_map(|t| {
+            isobmff::track_reference::TrackReferenceBox::parse_body(&t[8..])
+                .expect("tref")
+                .references
+                .into_iter()
+                .map(|r| r.reference())
+        })
+        .collect();
+    assert!(kinds.contains(&TrackReferenceType::Sabt));
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|k| **k == TrackReferenceType::Tbas)
+            .count(),
+        2
+    );
+}
+
 /// Every brand ISO/IEC 23000-19 (draft CD Ed.4) defines, with the role its
 /// clause gives it (Table 7.1, Annexes A, B, H to O).
 #[test]
