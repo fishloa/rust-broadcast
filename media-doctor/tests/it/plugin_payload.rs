@@ -7,6 +7,10 @@
 //! UAS Datalink Local Set over MPEG-2 TS; its `stream_type` is the PMT-table
 //! constant for PES private data (`StreamType::PesPrivateData`, ISO/IEC
 //! 13818-1 Table 2-34), not a local literal.
+//!
+//! The plug-in decodes through the third-party `misb` crate alone
+//! (`media-doctor`'s `src/st0601.rs`), so nothing below asks `transmux` for an
+//! ST 0601 value.
 
 use std::process::Command;
 use std::time::Duration;
