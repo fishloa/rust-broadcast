@@ -20,6 +20,9 @@ rustdoc-args = ["--cfg", "docsrs"]
 broadcast-common = { path = "../broadcast-common", version = "14.0.0", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
 thiserror = { version = "2", default-features = false }
+# Seed-derived identifiers: the sans-IO link turns a host's entropy seed into a per-attempt SRT
+# Socket ID, ISN, Salt and stream key, so it needs one digest. Already in the workspace lock.
+sha2 = { version = "0.11", default-features = false, optional = true }
 serde     = { version = "1", optional = true, default-features = false, features = ["derive", "alloc"] }
 # §6 payload crypto (AES-CTR, RFC 3394 key wrap, PBKDF2/HMAC-SHA1 KEK
 # derivation) — all optional, behind the `crypto` feature. All on the
@@ -40,7 +43,8 @@ subtle  = { version = "2", default-features = false, optional = true }
 # pattern for driving the sans-IO SRT engines over real UDP sockets. Same
 # tokio feature set as the sibling crate, matching the workspace MSRV.
 tokio = { version = "1", optional = true, default-features = false, features = ["net", "io-util", "rt", "macros", "time", "sync"] }
-# OS randomness for the tokio adapter's per-connection ISN/Socket ID (SRT-W11):
+# OS randomness for the tokio adapter's per-connection ISN/Socket ID (SRT-W11) and for the
+# sans-IO link's KM Refresh SEK (one fresh key per rotation, never derived from the seed):
 # only the hosted adapter needs this, so it rides the `tokio` feature and the
 # no_std sans-IO core stays dependency-free. Already resolved workspace-wide
 # at 0.2.17 (pulled in transitively by `ring`/`rand_core`, as `rtsp-runtime`
@@ -79,7 +83,10 @@ crypto = ["dep:aes", "dep:ctr", "dep:aes-kw", "dep:pbkdf2", "dep:hmac", "dep:sha
 # `tokio` enables the real-socket async UDP adapter over the sans-IO SRT
 # engines (handshake, ARQ, TSBPD, LiveCC). Implies `std`. Only available on
 # hosted targets — the `no_std` packet-codec core stays clean without it.
-tokio = ["dep:tokio", "dep:getrandom", "dep:bytes", "dep:tokio-util", "std"]
+tokio = ["dep:tokio", "dep:getrandom", "dep:bytes", "dep:tokio-util", "std", "link"]
+# `link` adds the sans-IO `link` module (one connection driven by datagrams + the caller's
+# clock), the caller's seed-derived identifiers needing one digest.
+link = ["dep:sha2", "crypto", "dep:getrandom"]
 
 [lints]
 workspace = true

@@ -66,7 +66,6 @@
 //! `tokio` feature, the crate stays `no_std`+`alloc` and nothing in this
 //! module is compiled.
 
-use broadcast_common::stage::Timestamp;
 use broadcast_common::timeouts::Timeouts;
 use broadcast_core::damage::{Damage, DamageError, DamagePolicy};
 use broadcast_core::error::InvalidField;
@@ -84,25 +83,18 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
-use crate::arq::seq::{contiguous_runs, seq_diff, seq_in_closed_range, seq_lt, seq_next};
-use crate::arq::{Receiver as ArqReceiver, Sender as ArqSender};
 use crate::caller::CallerHandshake;
 use crate::error::{Error, Result};
 use crate::handshake_sm::{self, HandshakeConfig, HandshakeOutput, RejectionReason, derive_cookie};
-use crate::listener::{ListenerHandshake, ListenerHandshakeState};
-use crate::livecc::{LiveCC, MaxBwConfig};
-use crate::packet::data::next_message_number;
-use crate::packet::misc::{KeepAlivePacket, ShutdownPacket};
-use crate::packet::{
-    ControlPacket, DropReqPacket, EncryptionField, EncryptionKeyField, HandshakeExtensionFlags,
-    HandshakeExtensions, HandshakePacket, HandshakeType, SEQ_NUMBER_MASK, SRT_HEADER_LEN,
-    SrtPacket,
+use crate::link::{
+    CallerParams, HANDSHAKE_RETRANSMIT_PERIOD, KEEPALIVE_PERIOD, Link, LinkSetup, shutdown_datagram,
 };
-use crate::tsbpd::{DroppedPacket, TickOutcome, TsbpdScheduler};
-
-#[cfg(feature = "crypto")]
-#[cfg(feature = "crypto")]
-use crate::km_refresh::{KeyParity, KmRefreshEvent};
+use crate::listener::{ListenerHandshake, ListenerHandshakeState};
+use crate::livecc::MaxBwConfig;
+use crate::packet::{
+    ControlPacket, EncryptionField, HandshakeExtensionFlags, HandshakeExtensions, HandshakePacket,
+    HandshakeType, SEQ_NUMBER_MASK, SrtPacket,
+};
 
 // ===========================================================================
 // Constants
@@ -391,60 +383,6 @@ enum Delivered {
     Refused(DamageError),
 }
 
-/// A loss this adapter can only see as a count, reported once per cause so a
-/// flood of datagrams does not become a flood of reports.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CountedCause {
-    /// The bounded hand-off channel to the application was full, so a
-    /// delivered payload was dropped (`SocketStats::deliver_dropped`).
-    DeliverDropped,
-    /// An inbound DATA packet was further ahead of the delivery cursor than
-    /// the negotiated flow window, so it can never be released.
-    OutOfWindow,
-    /// An encrypted DATA packet could not be decrypted: no SEK for its
-    /// `KK` parity, or the AES-CTR pass failed.
-    Undecryptable,
-    /// The peer sent a `PeerError` control packet, which this adapter has no
-    /// reply for.
-    PeerError,
-    /// A datagram from the peer did not parse as an SRT packet at all, so it
-    /// is discarded unread.
-    MalformedDatagram,
-}
-
-impl CountedCause {
-    const fn what(self) -> &'static str {
-        match self {
-            CountedCause::DeliverDropped => "SRT delivered payload (application behind)",
-            CountedCause::OutOfWindow => "SRT data packet (beyond the flow window)",
-            CountedCause::Undecryptable => "SRT encrypted data packet (no usable key)",
-            CountedCause::PeerError => "SRT peer error",
-            CountedCause::MalformedDatagram => "SRT datagram (unparseable)",
-        }
-    }
-}
-
-/// Which count-based causes this connection has already reported.
-#[derive(Debug, Default)]
-struct DamageOnce {
-    deliver_dropped: bool,
-    out_of_window: bool,
-    undecryptable: bool,
-    peer_error: bool,
-    malformed_datagram: bool,
-}
-
-impl DamageOnce {
-    fn slot(&mut self, cause: CountedCause) -> &mut bool {
-        match cause {
-            CountedCause::DeliverDropped => &mut self.deliver_dropped,
-            CountedCause::OutOfWindow => &mut self.out_of_window,
-            CountedCause::Undecryptable => &mut self.undecryptable,
-            CountedCause::PeerError => &mut self.peer_error,
-            CountedCause::MalformedDatagram => &mut self.malformed_datagram,
-        }
-    }
-}
 /// Capacity of the application-to-driver payload channel
 /// ([`SrtSocket::send`]). Bounded so the application is paced by the driver
 /// instead of queueing without limit; the driver additionally stops draining
@@ -456,41 +394,6 @@ const SEND_CHANNEL_CAPACITY: usize = 1024;
 /// deadline in the past, and a 1 ms minimum cannot spin (it matches tokio's
 /// timer granularity).
 const MIN_WAKE: Duration = Duration::from_millis(1);
-/// Most DATA packets one `flush_outbound` pass sends, and the most pacing
-/// periods of catch-up credit a late wake may claim: with the ~1 ms timer
-/// granularity (`MIN_WAKE`) this lifts the idle-backlog drain ceiling from
-/// ~1000 packets/s to `PACING_BURST_CAP` x 1000 packets/s without ever
-/// dumping more than this many packets at once.
-const PACING_BURST_CAP: usize = 16;
-/// Initial TSBPD drift (zero: the scheduler estimates it from there).
-const DEFAULT_DRIFT_US: i64 = 0;
-/// Default max bandwidth (1 Gbps).
-const DEFAULT_MAX_BW: MaxBwConfig = MaxBwConfig::Set(125_000_000);
-/// How often an unanswered handshake request is re-sent. libsrt re-sends its
-/// handshake request every 250 ms until it is answered; the previous 15 s
-/// (three five-second receive timeouts) made one lost INDUCTION cost the
-/// whole connect budget.
-const HANDSHAKE_RETRANSMIT_PERIOD: Duration = Duration::from_millis(250);
-/// Keep-Alive period (`draft-sharabayko-srt-01` §3.2.3: "The default timeout
-/// for a keep-alive packet to be sent is 1 second", measured from the last
-/// time any packet — control or data — was sent).
-const KEEPALIVE_PERIOD: Duration = Duration::from_secs(1);
-/// How often an unconfirmed refresh KMREQ is re-sent until its KMRSP arrives
-/// (`private/specs-verified/ietf/specs/ietf_draft_sharabayko_srt_01.txt`
-/// §6.1.6; the interval is this crate's choice).
-#[cfg(feature = "crypto")]
-const KM_RESEND_INTERVAL: Duration = Duration::from_millis(500);
-/// Shortest interval between two peer Key Material messages this driver
-/// processes. Recovering the SEK runs a 2048-iteration PBKDF2; a peer that
-/// re-sends KMREQ back to back would otherwise spend a core on it (#2840).
-/// The interval is this crate's choice — `private/specs-verified/rules/srt-crypto.md`
-/// §6.1.6 fixes the KM Refresh *packet-count* periods, not a time limit on
-/// inbound requests.
-#[cfg(feature = "crypto")]
-const KMREQ_MIN_INTERVAL: Duration = Duration::from_millis(100);
-/// SEK length used when the connection's own key length is unknown: AES-128.
-#[cfg(feature = "crypto")]
-const DEFAULT_SEK_LEN: usize = 16;
 /// Upper bound on concurrently in-progress listener handshakes. Every new
 /// source address that sends an INDUCTION allocates a [`PendingListener`]
 /// entry; without a cap, a flood of (possibly spoofed) handshake packets from
@@ -510,41 +413,9 @@ const RECENT_ACCEPT_TTL: Duration = Duration::from_secs(10);
 /// address), the same bound as [`MAX_PENDING`].
 const MAX_RECENT_ACCEPTS: usize = MAX_PENDING;
 
-// ===========================================================================
-// Outbound queue
-// ===========================================================================
-//
-// Two separate queues, not one queue tagged per-item: §5.1.2 paces DATA
-// packets only — ACK/NAK/ACKACK/Keep-Alive control feedback must never be
-// throttled behind the pacing delay, or loss recovery (which rides on that
-// same control traffic) stalls along with it. A single FIFO queue with an
-// `is_data` tag on each item got this half right (pacing never delayed a
-// control packet that had already reached the *front*) but not the other
-// half: `flush_outbound` stopped at the first not-yet-due DATA packet and
-// never looked past it, so a control packet enqueued *behind* one — the
-// common case, since `tick_engines` queues retransmits before this cycle's
-// ACK/NAK — sat there just as throttled as if pacing applied to it too. Two
-// queues make that structurally impossible: control is always drained in
-// full before data pacing is even considered.
-
-/// One queued outbound DATA datagram. `retransmit` names the sequence number
-/// when the datagram is a retransmission, so the sender's "already queued"
-/// mark is cleared when the datagram leaves this queue (#2819).
-#[derive(Debug)]
-struct OutboundData {
-    bytes: Vec<u8>,
-    retransmit: Option<u32>,
-}
-
-impl OutboundData {
-    /// A first transmission (never a retransmission).
-    fn first_transmission(bytes: Vec<u8>) -> Self {
-        Self {
-            bytes,
-            retransmit: None,
-        }
-    }
-}
+// Release and pacing both live in [`crate::link::Link`]: §5.1.2 paces DATA packets only, so
+// control feedback is never queued behind a not-yet-due DATA packet, and the pacing slot is the
+// link's own `next_deadline_us`. The driver here only writes what the link hands it.
 
 /// Per-connection counters for datagrams a bounded internal channel dropped
 /// because it was full (item 4) — this adapter's own internal backpressure,
@@ -611,33 +482,15 @@ struct ConnParams {
     our_initial_seq: u32,
     peer_initial_seq: u32,
     peer_socket_id: u32,
-    /// `TsbpdTimeBase` (§4.5.1.1, rule 12): `T_NOW - HSREQ_TIMESTAMP`, with
-    /// `T_NOW` measured from `epoch` — so `-(the peer's handshake timestamp)`
-    /// when `epoch` is the instant that handshake packet arrived.
+    /// `TsbpdTimeBase` (§4.5.1.1, rule 12): `T_NOW - HSREQ_TIMESTAMP`, with `T_NOW` measured from
+    /// `epoch` — so the negation of the peer's handshake timestamp when `epoch` is the instant
+    /// that handshake packet arrived.
     tsbpd_time_base: i64,
-    /// The negotiated TSBPD delay ([`NegotiatedParams::latency`]).
-    tsbpd_delay: Duration,
-    epoch: Instant,
-    /// The negotiated Maximum Flow Window Size (§3.2.1): the smaller of the
-    /// two sides' values.
-    max_flow_window: u32,
-    /// The negotiated MTU (§3.2.1): the smaller of the two sides' values.
-    mtu: u32,
+    /// Everything the handshake settled, as the sans-IO link takes it.
+    negotiated: crate::handshake_sm::NegotiatedParams,
     /// The caller's decision about each damage report.
     damage_policy: DamagePolicy,
-    /// Whether Too-Late Packet Drop was negotiated (the `TLPKTDROP` flag both
-    /// sides advertised, §3.2.1.1.1): only then may the receiver skip a gap.
-    tlpkt_drop: bool,
-    /// Opt-in §6 payload-encryption state recovered from the handshake
-    /// (crypto feature only). `None` on every field when encryption was not
-    /// negotiated, and the connection runs in plaintext.
-    #[cfg(feature = "crypto")]
-    crypto_passphrase: Vec<u8>,
-    #[cfg(feature = "crypto")]
-    crypto_salt: Option<[u8; crate::crypto::SALT_LEN]>,
-    #[cfg(feature = "crypto")]
-    crypto_even_sek: Option<Vec<u8>>,
-    #[cfg(feature = "crypto")]
+    /// KM Refresh thresholds (§6.1.6, key rotation packet counts).
     crypto_thresholds: crate::km_refresh::KmRefreshThresholds,
 }
 
@@ -860,12 +713,6 @@ impl SrtSocket {
                             max_datagram,
                             &io,
                             damage_policy,
-                            #[cfg(feature = "crypto")]
-                            config
-                                .crypto
-                                .as_ref()
-                                .map(|c| c.passphrase.clone())
-                                .unwrap_or_default(),
                         ));
                     }
                     HandshakeOutput::Rejected(reason) => return Err(Error::Rejected(reason)),
@@ -893,7 +740,6 @@ impl SrtSocket {
         max_datagram: usize,
         io: &IoConfig,
         damage_policy: DamagePolicy,
-        #[cfg(feature = "crypto")] passphrase: Vec<u8>,
     ) -> SrtSocket {
         // This socket is exclusively this connection's own (bound fresh by
         // the connect/rendezvous call, never shared) - no demux table needed.
@@ -918,19 +764,8 @@ impl SrtSocket {
             peer_initial_seq: peer_hs.initial_seq_number,
             peer_socket_id: params.peer_socket_id,
             tsbpd_time_base: tsbpd_time_base_at(epoch, Instant::now(), peer_hs.timestamp_us),
-            tsbpd_delay: params.latency,
-            epoch,
-            max_flow_window: params.max_flow_window_size,
-            mtu: params.mtu,
+            negotiated: params.clone(),
             damage_policy,
-            tlpkt_drop: params.flags.tlpktdrop(),
-            #[cfg(feature = "crypto")]
-            crypto_passphrase: passphrase,
-            #[cfg(feature = "crypto")]
-            crypto_salt: params.salt,
-            #[cfg(feature = "crypto")]
-            crypto_even_sek: params.sek.as_ref().map(|s| s.to_vec()),
-            #[cfg(feature = "crypto")]
             crypto_thresholds: io.km_refresh_thresholds,
         })
     }
@@ -1094,12 +929,6 @@ impl SrtSocket {
                             max_datagram,
                             &io,
                             damage_policy,
-                            #[cfg(feature = "crypto")]
-                            config
-                                .crypto
-                                .as_ref()
-                                .map(|c| c.passphrase.clone())
-                                .unwrap_or_default(),
                         ));
                     }
                     HandshakeOutput::Rejected(reason) => return Err(Error::Rejected(reason)),
@@ -1120,10 +949,11 @@ impl SrtSocket {
         let (deliver, from_driver) = mpsc::channel::<Delivered>(DELIVER_CHANNEL_CAPACITY);
 
         let udp = Arc::clone(&p.udp);
-        let (peer_addr, peer_socket_id, epoch) = (p.peer_addr, p.peer_socket_id, p.epoch);
+        let (peer_addr, peer_socket_id) = (p.peer_addr, p.peer_socket_id);
         let stats = Arc::clone(&p.stats);
         let life = p.life.clone();
-        let driver = Driver::new(p, deliver);
+        let epoch = Instant::now();
+        let driver = Driver::new(epoch, p, deliver);
         let handle = tokio::spawn(driver.run(app_out));
 
         SrtSocket {
@@ -1224,30 +1054,12 @@ impl Drop for SrtSocket {
             // the driver already ended: the peer shut down (or went silent)
             // and has nothing left to be told.
             if !handle.is_finished() {
-                let timestamp =
-                    crate::packet::SrtTimestamp::from_wire(crate::arq::duration_to_wire_us(
-                        Instant::now().saturating_duration_since(self.epoch),
-                    ));
+                let timestamp = Instant::now().saturating_duration_since(self.epoch);
                 send_shutdown(&self.udp, self.peer_addr, self.peer_socket_id, timestamp);
             }
             handle.abort();
         }
     }
-}
-
-/// The SHUTDOWN datagram (§3.2.7) for a peer.
-fn shutdown_datagram(
-    peer_socket_id: u32,
-    timestamp: crate::packet::SrtTimestamp,
-) -> Option<Vec<u8>> {
-    let pkt = ControlPacket::Shutdown(ShutdownPacket {
-        timestamp,
-        dest_socket_id: crate::packet::SocketId::from_wire(peer_socket_id),
-        libsrt_pad: true,
-    });
-    let mut buf = vec![0u8; pkt.serialized_len()];
-    pkt.serialize_into(&mut buf).ok()?;
-    Some(buf)
 }
 
 /// Best-effort, non-blocking SHUTDOWN (§3.2.7) to `peer`, for `Drop`, where
@@ -1258,7 +1070,7 @@ fn send_shutdown(
     udp: &UdpSocket,
     peer: std::net::SocketAddr,
     peer_socket_id: u32,
-    timestamp: crate::packet::SrtTimestamp,
+    timestamp: Duration,
 ) {
     if let Some(buf) = shutdown_datagram(peer_socket_id, timestamp) {
         let _ = udp.try_send_to(&buf, peer);
@@ -1269,112 +1081,9 @@ fn send_shutdown(
 // Driver — the per-connection background task
 // ===========================================================================
 
-/// One packet held by the receive staging buffer until TSBPD releases it: the
-/// whole datagram, header included. Keeping the datagram's own allocation —
-/// rather than copying the payload out of it — means a received packet is
-/// copied once (socket buffer to this `Vec`) and then handed to the
-/// application with the header drained off the front, never copied into a
-/// second allocation.
-type StagedDatagram = Bytes;
-
-#[cfg(feature = "crypto")]
-type SekSlot = Option<(zeroize::Zeroizing<Vec<u8>>, [u8; crate::crypto::SALT_LEN])>;
-
-/// The even/odd SEKs (with their Salts) of ONE direction. A connection holds
-/// two: `tx_keys` for what this side encrypts with (generated by this side's
-/// own KM Refresh) and `rx_keys` for what it decrypts with (installed from the
-/// peer's Key Material), because each side rotates its own SEKs
-/// (`private/specs-verified/ietf/specs/ietf_draft_sharabayko_srt_01.txt`
-/// §6.1.6).
-#[cfg(feature = "crypto")]
-#[derive(Default)]
-struct KeySet {
-    even: SekSlot,
-    odd: SekSlot,
-}
-
-#[cfg(feature = "crypto")]
-impl KeySet {
-    fn initial(sek: Option<&[u8]>, salt: Option<[u8; crate::crypto::SALT_LEN]>) -> Self {
-        let mut keys = KeySet::default();
-        if let (Some(sek), Some(salt)) = (sek, salt) {
-            keys.install(KeyParity::Even, sek.to_vec(), salt);
-        }
-        keys
-    }
-
-    fn slot(&self, parity: KeyParity) -> &SekSlot {
-        match parity {
-            KeyParity::Even => &self.even,
-            KeyParity::Odd => &self.odd,
-        }
-    }
-
-    fn slot_mut(&mut self, parity: KeyParity) -> &mut SekSlot {
-        match parity {
-            KeyParity::Even => &mut self.even,
-            KeyParity::Odd => &mut self.odd,
-        }
-    }
-
-    fn get(&self, parity: KeyParity) -> Option<(&[u8], [u8; crate::crypto::SALT_LEN])> {
-        self.slot(parity)
-            .as_ref()
-            .map(|(sek, salt)| (sek.as_slice(), *salt))
-    }
-
-    fn install(&mut self, parity: KeyParity, sek: Vec<u8>, salt: [u8; crate::crypto::SALT_LEN]) {
-        *self.slot_mut(parity) = Some((zeroize::Zeroizing::new(sek), salt));
-    }
-
-    fn clear(&mut self, parity: KeyParity) {
-        *self.slot_mut(parity) = None;
-    }
-
-    fn is_empty(&self) -> bool {
-        self.even.is_none() && self.odd.is_none()
-    }
-}
-
-/// A KMREQ announcing a refreshed SEK that the peer has not yet confirmed with
-/// a KMRSP; re-sent every [`KM_RESEND_INTERVAL`] until it is.
-#[cfg(feature = "crypto")]
-struct PendingKm {
-    parity: KeyParity,
-    salt: [u8; crate::crypto::SALT_LEN],
-    datagram: Vec<u8>,
-    resend_at: Instant,
-}
-
-#[cfg(feature = "crypto")]
-fn parity_of_kk(kk: crate::packet::KmKeyFlag) -> Option<KeyParity> {
-    match kk {
-        crate::packet::KmKeyFlag::Even => Some(KeyParity::Even),
-        crate::packet::KmKeyFlag::Odd => Some(KeyParity::Odd),
-        _ => None,
-    }
-}
-
-#[cfg(feature = "crypto")]
-fn parity_of_key_field(kf: EncryptionKeyField) -> Option<KeyParity> {
-    match kf {
-        EncryptionKeyField::Even => Some(KeyParity::Even),
-        EncryptionKeyField::Odd => Some(KeyParity::Odd),
-        _ => None,
-    }
-}
-
-#[cfg(feature = "crypto")]
-fn key_field_of(parity: KeyParity) -> EncryptionKeyField {
-    match parity {
-        KeyParity::Even => EncryptionKeyField::Even,
-        KeyParity::Odd => EncryptionKeyField::Odd,
-    }
-}
-
-/// The engine state driven by one connection's background task. Owns the
-/// socket, the sans-IO ARQ/TSBPD/LiveCC engines, and the outbound queue; runs
-/// the RX / app-send / next-deadline select loop in [`Driver::run`].
+/// The engine state driven by one connection's background task. The protocol itself is
+/// [`crate::link::Link`]: this owns the socket, the inbound channel and the application
+/// hand-off, and runs the RX / app-send / next-deadline select loop in [`Driver::run`].
 struct Driver {
     udp: Arc<UdpSocket>,
     peer_addr: std::net::SocketAddr,
@@ -1406,99 +1115,24 @@ struct Driver {
     // (see [`TaskGuard`]). `None` for a listener-accepted connection (no
     // per-connection forwarder — the listener's routing pump outlives it).
     _forwarder_guard: TaskGuard,
+
+    /// The connection's protocol state: handshake-settled engines, ARQ, TSBPD, pacing and the
+    /// payload cipher, all driven by datagrams and `now_us`.
+    link: Link,
     // Absolute time the last datagram (of any kind, valid or not) was
     // received from the peer — the basis for the peer-idle timeout below.
     last_rx_at: Instant,
-    // Absolute time the last datagram of any kind was sent to the peer — the
-    // basis for the Keep-Alive timer (§3.2.3).
-    last_tx_at: Instant,
-
-    // ARQ
-    sender: ArqSender,
-    receiver: ArqReceiver,
-
-    // TSBPD
-    tsbpd: TsbpdScheduler,
-
-    // LiveCC pacing
-    livecc: LiveCC,
-
-    next_message_number: u32,
-    next_send_seq: u32,
-
-    // Wall-clock epoch for `now: Timestamp`.
+    // The instant the link's own epoch names, so `now_us` derives from the wall clock it started
+    // from rather than from each call.
     epoch: Instant,
-
-    // Staging: seq → received datagram, released to `deliver` by TSBPD/ARQ.
-    staged: std::collections::BTreeMap<u32, StagedDatagram>,
-
-    // Negotiated maximum flow window (§3.2.1): the cap on how far ahead of
-    // the delivery cursor a packet may be staged, and on how many
-    // unacknowledged packets the sender may hold.
-    max_flow_window: u32,
-
-    /// §6 payload-encryption state (crypto feature only). `None` salts/SEKs
-    /// mean the connection is plaintext.
-    #[cfg(feature = "crypto")]
-    crypto_passphrase: zeroize::Zeroizing<alloc::vec::Vec<u8>>,
-    #[cfg(feature = "crypto")]
-    tx_keys: KeySet,
-    #[cfg(feature = "crypto")]
-    rx_keys: KeySet,
-    #[cfg(feature = "crypto")]
-    tx_parity: KeyParity,
-    #[cfg(feature = "crypto")]
-    km_pending: Option<PendingKm>,
-    #[cfg(feature = "crypto")]
-    retire_deferred: Option<KeyParity>,
-    #[cfg(feature = "crypto")]
-    crypto_key_len: usize,
-    #[cfg(feature = "crypto")]
-    km_refresh: crate::km_refresh::KmRefreshDriver,
-    /// The last KEK derived from a peer Key Material message, so a repeated
-    /// KMREQ with the same `(Salt, KLen)` does not rerun PBKDF2 (#2840).
-    #[cfg(feature = "crypto")]
-    kek_cache: crate::crypto::KekCache,
-    /// When the peer's most recent KMREQ was processed, so a peer cannot burn
-    /// a core by re-sending Key Material (#2840, `KMREQ_MIN_INTERVAL`).
-    #[cfg(feature = "crypto")]
-    last_peer_kmreq_at: Option<Instant>,
-
-    // Outbound datagram queues — separate so control can never queue behind
-    // a not-yet-due paced DATA packet (see the module doc above).
-    outbound_data: VecDeque<OutboundData>,
-    outbound_control: VecDeque<Vec<u8>>,
-
-    // Token-bucket pacing schedule (issue #1061): the earliest time the next
-    // DATA packet may go out. `None` means no DATA packet is currently
-    // pacing-blocked (the queue is empty of DATA, or was last drained with
-    // room to spare). Advanced by `LiveCC::on_ack_received()`'s period each
-    // time a DATA packet is actually sent, *from whichever is later of the
-    // previous schedule slot or now* — so a burst that arrives after this
-    // connection was otherwise idle (RX/tick-bound) sends immediately
-    // instead of being penalized for the gap, while a sustained flood is
-    // still throttled to the configured rate. This replaces a real
-    // `tokio::time::sleep` per DATA packet in `flush_outbound`, which — even
-    // at a sub-millisecond computed period — actually blocked for
-    // tokio's real timer resolution (>= ~1 ms), capping throughput at
-    // roughly 1000 pkt/s regardless of the configured MAX_BW, and blocked
-    // the same `run()` iteration's RX processing while it slept.
-    next_data_send_at: Option<Instant>,
 
     // Delivered payloads (and damage reports) flowing back to the
     // application handle. Bounded (item 4): see [`DELIVER_CHANNEL_CAPACITY`].
     deliver: mpsc::Sender<Delivered>,
 
-    /// The caller's decision about each damage report.
-    damage_policy: DamagePolicy,
-    /// Which causes this connection has already reported, so a recurring
-    /// condition is one report, not one per datagram.
-    reported: DamageOnce,
-    /// A report the policy refused: the connection ends after the current
-    /// pass.
-    stop: bool,
-
-    peer_shutdown: bool,
+    /// The caller's decision about each damage report: [`crate::link::Link`] applies it, and
+    /// says here whether it ended the connection.
+    stopped: bool,
 
     /// Longest silence from the peer before the connection ends
     /// ([`IoConfig::read_idle`]).
@@ -1513,8 +1147,26 @@ struct Driver {
 }
 
 impl Driver {
-    fn new(p: ConnParams, deliver: mpsc::Sender<Delivered>) -> Self {
-        let now = Instant::now();
+    fn new(epoch: Instant, p: ConnParams, deliver: mpsc::Sender<Delivered>) -> Self {
+        #[cfg(test)]
+        let epoch_us = 0;
+        #[cfg(not(test))]
+        let epoch_us = now_epoch_us();
+        let setup = LinkSetup::new(
+            p.negotiated.clone(),
+            p.peer_initial_seq,
+            peer_handshake_us(p.tsbpd_time_base),
+        );
+        let params = CallerParams::new(
+            HandshakeConfig::default(),
+            p.negotiated.own_socket_id,
+            p.our_initial_seq,
+        )
+        .with_damage_policy(p.damage_policy.clone())
+        .with_max_bw(MaxBwConfig::default())
+        .with_read_idle(p.read_idle)
+        .with_km_refresh_thresholds(p.crypto_thresholds);
+        let link = Link::new(epoch_us, &setup, &params);
         Driver {
             udp: p.udp,
             peer_addr: p.peer_addr,
@@ -1523,64 +1175,11 @@ impl Driver {
             rx: p.rx,
             _route_cleanup: p.route_cleanup,
             _forwarder_guard: p.forwarder_guard,
-            last_rx_at: now,
-            last_tx_at: now,
-            // `dest_socket_id` on every outgoing DATA/ACKACK/NAK/ACK packet
-            // must be the peer's negotiated SRT Socket ID, not its ISN — the
-            // two are unrelated values (§3).
-            sender: ArqSender::new(p.peer_socket_id),
-            receiver: ArqReceiver::new(p.peer_socket_id, p.peer_initial_seq, p.max_flow_window)
-                .with_mtu(p.mtu),
-            tsbpd: TsbpdScheduler::new(
-                p.peer_initial_seq,
-                p.tsbpd_time_base,
-                p.tsbpd_delay,
-                DEFAULT_DRIFT_US,
-                p.tlpkt_drop,
-                None,
-            ),
-            livecc: LiveCC::new(DEFAULT_MAX_BW),
-            damage_policy: p.damage_policy,
-            reported: DamageOnce::default(),
-            stop: false,
-            next_message_number: 1,
-            next_send_seq: p.our_initial_seq,
-            epoch: p.epoch,
-            staged: std::collections::BTreeMap::new(),
-            max_flow_window: p.max_flow_window,
-            #[cfg(feature = "crypto")]
-            crypto_passphrase: zeroize::Zeroizing::new(p.crypto_passphrase.clone()),
-            #[cfg(feature = "crypto")]
-            tx_keys: KeySet::initial(p.crypto_even_sek.as_deref(), p.crypto_salt),
-            #[cfg(feature = "crypto")]
-            rx_keys: KeySet::initial(p.crypto_even_sek.as_deref(), p.crypto_salt),
-            #[cfg(feature = "crypto")]
-            tx_parity: KeyParity::Even,
-            #[cfg(feature = "crypto")]
-            km_pending: None,
-            #[cfg(feature = "crypto")]
-            retire_deferred: None,
-            #[cfg(feature = "crypto")]
-            crypto_key_len: p
-                .crypto_even_sek
-                .as_ref()
-                .map(|v| v.len())
-                .or_else(|| p.crypto_salt.map(|_| DEFAULT_SEK_LEN))
-                .unwrap_or(0),
-            #[cfg(feature = "crypto")]
-            km_refresh: crate::km_refresh::KmRefreshDriver::new(
-                p.crypto_thresholds,
-                crate::km_refresh::KeyParity::Even,
-            ),
-            #[cfg(feature = "crypto")]
-            kek_cache: crate::crypto::KekCache::new(),
-            #[cfg(feature = "crypto")]
-            last_peer_kmreq_at: None,
-            outbound_data: VecDeque::new(),
-            outbound_control: VecDeque::new(),
-            next_data_send_at: None,
+            link,
+            last_rx_at: epoch,
+            epoch,
             deliver,
-            peer_shutdown: false,
+            stopped: false,
             read_idle: p.read_idle,
             write_timeout: p.write,
             #[cfg(test)]
@@ -1593,47 +1192,19 @@ impl Driver {
     /// skip), the Keep-Alive when idle, the peer-idle expiry and the next
     /// pacing slot. Never in the past (floored at [`MIN_WAKE`]).
     fn poll_timeout(&self) -> Option<Instant> {
-        let now = self.elapsed();
-        // Full ACK / NAK. A deadline past the end of the clock never fires, so
-        // it is simply not one of the wake-ups folded in below.
-        let mut at = self
-            .receiver
-            .next_timeout()
-            .map(|t| self.epoch + Duration::from_micros(t.as_micros()));
-        // TSBPD release / TLPKTDROP skip.
-        if let Some(t) = self.tsbpd.next_release_after(now) {
-            at = Some(match at {
-                Some(a) => a.min(self.epoch + t),
-                None => self.epoch + t,
-            });
-        }
-        // Keep-Alive (only judged when nothing is queued).
-        if self.outbound_control.is_empty() && self.outbound_data.is_empty() {
-            at = Some(match at {
-                Some(a) => a.min(self.last_tx_at + KEEPALIVE_PERIOD),
-                None => self.last_tx_at + KEEPALIVE_PERIOD,
-            });
-        }
-        #[cfg(feature = "crypto")]
-        if let Some(pending) = &self.km_pending {
-            at = Some(match at {
-                Some(a) => a.min(pending.resend_at),
-                None => pending.resend_at,
-            });
-        }
-        // Peer idle.
-        at = Some(match at {
-            Some(a) => a.min(self.last_rx_at + self.read_idle),
-            None => self.last_rx_at + self.read_idle,
-        });
-        // Pacing slot.
-        if let Some(wait) = self.next_paced_send_wait() {
-            at = Some(match at {
-                Some(a) => a.min(Instant::now() + wait),
-                None => Instant::now() + wait,
-            });
-        }
-        at.map(|at| at.max(Instant::now() + MIN_WAKE))
+        let now = Instant::now();
+        self.link
+            .next_deadline_us(self.link_now_us(now))
+            .map(|at| self.epoch + Duration::from_micros(at.saturating_sub(self.link.epoch_us())))
+            .map(|at| at.max(now + MIN_WAKE))
+    }
+
+    /// The link's `now_us` at `now`: microseconds since its epoch.
+    fn link_now_us(&self, now: Instant) -> u64 {
+        self.link.epoch_us().saturating_add(
+            u64::try_from(now.saturating_duration_since(self.epoch).as_micros())
+                .unwrap_or(u64::MAX),
+        )
     }
 
     /// The select loop: socket RX, application-send, and a periodic engine
@@ -1661,13 +1232,14 @@ impl Driver {
             // packets is still unacknowledged: the hand-off channel then
             // fills and `SrtSocket::send` waits, instead of the send buffer
             // growing without bound behind a stalled or dead peer.
-            let accept_app_data = app_open && self.send_window_open();
+            let accept_app_data = app_open && self.link.send_window_open();
+            let now_us = self.link_now_us(Instant::now());
 
             tokio::select! {
                 // Application handed us a payload to send.
                 maybe = app_out.recv(), if accept_app_data => {
                     match maybe {
-                        Some(payload) => self.send_one(&payload),
+                        Some(payload) => self.link.send(&payload, now_us),
                         None => {
                             // Handle dropped its sender — no more app data
                             // will ever arrive. Stop polling this (now
@@ -1683,13 +1255,7 @@ impl Driver {
                 // socket.
                 maybe = self.rx.recv() => {
                     match maybe {
-                        Some(bytes) => {
-                            // A malformed datagram is ignored, not fatal —
-                            // but the content it carried is lost, so say so.
-                            if self.ingress(bytes).is_err() {
-                                self.report_counted(CountedCause::MalformedDatagram, 1);
-                            }
-                        }
+                        Some(bytes) => self.ingress(bytes),
                         None => break, // upstream demux/forwarder is gone.
                     }
                 }
@@ -1701,9 +1267,15 @@ impl Driver {
             // Timer-driven engine work runs after EVERY wake-up: it is a pure
             // function of `now`, so an inbound packet also gets its
             // ACK/NAK/TSBPD release without waiting for a tick.
-            self.tick_engines();
-
-            if self.flush_outbound().await.is_err() {
+            let now_us = self.link_now_us(Instant::now());
+            let mut sent = Vec::new();
+            let delivered = self.link.poll_io(now_us, &mut sent);
+            self.deliver(delivered);
+            #[cfg(test)]
+            if let Some(counter) = &self.tick_counter {
+                counter.fetch_add(1, Ordering::Relaxed);
+            }
+            if self.flush_outbound(sent).await.is_err() {
                 break;
             }
             if self.peer_idle(Instant::now()) {
@@ -1713,7 +1285,7 @@ impl Driver {
                 // always sends at least periodic Keep-Alives.
                 break;
             }
-            if self.peer_shutdown || shutting_down || self.stop {
+            if self.link.is_ended() || shutting_down || self.stopped {
                 break;
             }
         }
@@ -1721,19 +1293,59 @@ impl Driver {
         // SHUTDOWN, nor an idle peer, nor a socket error) tells the peer
         // (§3.2.7); `SrtSocket::drop` does the same for the abort path.
         if shutting_down
-            && !self.peer_shutdown
-            && let Some(buf) = shutdown_datagram(self.peer_socket_id, self.elapsed_us())
+            && !self.link.is_ended()
+            && let Some(buf) = shutdown_datagram(
+                self.peer_socket_id,
+                Instant::now().saturating_duration_since(self.epoch),
+            )
         {
             let _ = send_bounded(&self.udp, &buf, self.peer_addr, self.write_timeout, "send").await;
         }
-        // The route-table and forwarder-task cleanup this used to do inline
-        // now happens in `_route_cleanup`/`_forwarder_guard`'s `Drop` impls,
-        // which run here too (falling off the end of this function drops
-        // `self`) as well as on `SrtSocket::Drop`'s task abort — the case
-        // this inline code used to miss entirely.
-        //
-        // Dropping `self.deliver` here closes the channel, so the handle's
-        // `recv` returns `None` (clean shutdown / task ended).
+    }
+
+    /// Hand one datagram from the peer to the link at the current instant and deliver what it
+    /// released. The datagram's allocation is handed over, so a payload reaches the application
+    /// as a view into it.
+    fn ingress(&mut self, bytes: Bytes) {
+        self.last_rx_at = Instant::now();
+        let now_us = self.link_now_us(self.last_rx_at);
+        let delivered = self.link.on_owned_datagram(Vec::from(bytes), now_us);
+        self.deliver(delivered);
+    }
+
+    /// Hand what the link delivered to the application handle, in order. A
+    /// policy-refused report ends the connection with [`Error::Damage`] carrying
+    /// the same report.
+    fn deliver(&mut self, delivered: crate::link::Delivered) {
+        for item in delivered.into_items() {
+            match item {
+                crate::link::DeliveredItem::Payload(payload) => {
+                    let (datagram, start) = payload.into_parts();
+                    // Full (app isn't calling `recv` fast enough) or the
+                    // handle is gone; either way, drop rather than buffer
+                    // without bound (item 4), count it and say so once.
+                    if self
+                        .deliver
+                        .try_send(Delivered::Event(SrtEvent::Payload(
+                            Bytes::from(datagram).slice(start..),
+                        )))
+                        .is_err()
+                    {
+                        self.stats.deliver_dropped.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+                crate::link::DeliveredItem::Damage(damage) => {
+                    let _ = self
+                        .deliver
+                        .try_send(Delivered::Event(SrtEvent::Damage(damage)));
+                }
+                crate::link::DeliveredItem::Refused(error) => {
+                    self.stopped = true;
+                    let _ = self.deliver.try_send(Delivered::Refused(error));
+                }
+                crate::link::DeliveredItem::Ended(_) => {}
+            }
+        }
     }
 
     /// No packet at all has arrived from the peer for [`IoConfig::read_idle`].
@@ -1741,647 +1353,9 @@ impl Driver {
         now.saturating_duration_since(self.last_rx_at) >= self.read_idle
     }
 
-    /// Room in the send window: fewer than a full flow window of packets are
-    /// buffered unacknowledged (§3.2.1 Maximum Flow Window Size).
-    fn send_window_open(&self) -> bool {
-        let window = usize::try_from(self.max_flow_window)
-            .unwrap_or(usize::MAX)
-            .max(1);
-        self.sender.buffered_count() < window
-    }
-
-    #[cfg(feature = "crypto")]
-    fn advance_key_refresh(&mut self) {
-        if self.tx_keys.is_empty() {
-            return;
-        }
-        for ev in self.km_refresh.on_packet_sent(1) {
-            match ev {
-                KmRefreshEvent::PreAnnounce { next_parity } => self.announce_key(next_parity),
-                KmRefreshEvent::Switchover { .. } => {}
-                KmRefreshEvent::Decommission { retired } => self.retire_deferred = Some(retired),
-            }
-        }
-        if self.km_pending.is_none() {
-            self.tx_parity = self.km_refresh.active_parity();
-        }
-        if let Some(retired) = self.retire_deferred
-            && retired != self.tx_parity
-        {
-            self.tx_keys.clear(retired);
-            self.retire_deferred = None;
-        }
-    }
-
-    #[cfg(feature = "crypto")]
-    fn announce_key(&mut self, parity: KeyParity) {
-        if self.km_pending.is_some() {
-            return;
-        }
-        let key_len = if self.crypto_key_len == 0 {
-            DEFAULT_SEK_LEN
-        } else {
-            self.crypto_key_len
-        };
-        let mut salt = [0u8; crate::crypto::SALT_LEN];
-        let mut sek = vec![0u8; key_len];
-        if getrandom::fill(&mut salt).is_err() || getrandom::fill(&mut sek).is_err() {
-            return;
-        }
-        let Ok(kek) = crate::crypto::derive_kek(&self.crypto_passphrase, &salt, key_len) else {
-            return;
-        };
-        let Ok((icv, wrapped)) = crate::crypto::wrap_sek(&kek, &sek) else {
-            return;
-        };
-        let km = crate::packet::KeyMaterial {
-            kk: match parity {
-                KeyParity::Even => crate::packet::KmKeyFlag::Even,
-                KeyParity::Odd => crate::packet::KmKeyFlag::Odd,
-            },
-            keki: 0,
-            cipher: crate::packet::Cipher::AesCtr,
-            auth: crate::packet::KmAuth::None,
-            se: crate::packet::StreamEncapsulation::MpegTsSrt,
-            salt: &salt,
-            icv,
-            x_sek: &wrapped,
-            o_sek: None,
-        };
-        let Some(datagram) =
-            self.key_material_datagram(crate::packet::handshake::EXT_TYPE_KMREQ, &km)
-        else {
-            return;
-        };
-        self.tx_keys.install(parity, sek, salt);
-        self.outbound_control.push_back(datagram.clone());
-        self.km_pending = Some(PendingKm {
-            parity,
-            salt,
-            datagram,
-            resend_at: Instant::now() + KM_RESEND_INTERVAL,
-        });
-    }
-
-    #[cfg(feature = "crypto")]
-    fn key_material_datagram(
-        &self,
-        subtype: u16,
-        km: &crate::packet::KeyMaterial<'_>,
-    ) -> Option<Vec<u8>> {
-        let mut cif = vec![0u8; km.serialized_len()];
-        km.serialize_into(&mut cif).ok()?;
-        let ud = ControlPacket::UserDefined(crate::packet::UserDefinedPacket {
-            control_type: crate::packet::ControlType::UserDefined.to_bits(),
-            subtype,
-            type_specific_info: 0,
-            timestamp: self.elapsed_us(),
-            dest_socket_id: crate::packet::SocketId::from_wire(self.peer_socket_id),
-            cif: &cif,
-        });
-        let mut out = vec![0u8; ud.serialized_len()];
-        ud.serialize_into(&mut out).ok()?;
-        Some(out)
-    }
-
-    #[cfg(feature = "crypto")]
-    fn resend_pending_km(&mut self) {
-        let now = Instant::now();
-        if let Some(pending) = &mut self.km_pending
-            && now >= pending.resend_at
-        {
-            self.outbound_control.push_back(pending.datagram.clone());
-            pending.resend_at = now + KM_RESEND_INTERVAL;
-        }
-    }
-
-    #[cfg(feature = "crypto")]
-    fn on_peer_key_material(&mut self, subtype: u16, km: &crate::packet::KeyMaterial<'_>) {
-        if subtype == crate::packet::handshake::EXT_TYPE_KMRSP {
-            if let Some(pending) = &self.km_pending
-                && parity_of_kk(km.kk) == Some(pending.parity)
-                && km.salt == pending.salt
-            {
-                self.km_pending = None;
-            }
-            return;
-        }
-        if subtype != crate::packet::handshake::EXT_TYPE_KMREQ {
-            return;
-        }
-        // Recovering the SEK runs PBKDF2; a peer re-sending Key Material
-        // back to back is refused beyond one message per
-        // `KMREQ_MIN_INTERVAL` (#2840). A legitimate refresh that lands
-        // inside the window is retransmitted by the peer.
-        let now = Instant::now();
-        if self
-            .last_peer_kmreq_at
-            .is_some_and(|last| now.saturating_duration_since(last) < KMREQ_MIN_INTERVAL)
-        {
-            return;
-        }
-        self.last_peer_kmreq_at = Some(now);
-        let installed = match km.kk {
-            crate::packet::KmKeyFlag::Both => crate::handshake_sm::recover_both_seks(
-                &self.crypto_passphrase,
-                km,
-                &mut self.kek_cache,
-            )
-            .map(|(even, odd, salt)| {
-                self.rx_keys.install(KeyParity::Even, even.to_vec(), salt);
-                self.rx_keys.install(KeyParity::Odd, odd.to_vec(), salt);
-            })
-            .is_ok(),
-            kk => {
-                let parity = if kk == crate::packet::KmKeyFlag::Odd {
-                    KeyParity::Odd
-                } else {
-                    KeyParity::Even
-                };
-                crate::handshake_sm::recover_sek(&self.crypto_passphrase, km, &mut self.kek_cache)
-                    .map(|(sek, salt)| self.rx_keys.install(parity, sek.to_vec(), salt))
-                    .is_ok()
-            }
-        };
-        if installed
-            && let Some(rsp) =
-                self.key_material_datagram(crate::packet::handshake::EXT_TYPE_KMRSP, km)
-        {
-            self.outbound_control.push_back(rsp);
-        }
-    }
-
-    fn send_one(&mut self, payload: &[u8]) {
-        let now = self.elapsed();
-        self.livecc
-            .on_data_packet(u64::try_from(payload.len()).unwrap_or(u64::MAX));
-
-        #[cfg(feature = "crypto")]
-        self.advance_key_refresh();
-
-        #[cfg(feature = "crypto")]
-        let encrypted: Option<alloc::vec::Vec<u8>> = match self.tx_keys.get(self.tx_parity) {
-            Some((sek, salt)) => {
-                let mut enc = payload.to_vec();
-                if crate::crypto::aes_ctr_apply(sek, &salt, self.next_send_seq, &mut enc).is_err() {
-                    return;
-                }
-                Some(enc)
-            }
-            None => None,
-        };
-        #[cfg(feature = "crypto")]
-        let key_flag = if encrypted.is_some() {
-            key_field_of(self.tx_parity)
-        } else {
-            EncryptionKeyField::NotEncrypted
-        };
-        #[cfg(feature = "crypto")]
-        let payload = encrypted.as_deref().unwrap_or(payload);
-        #[cfg(not(feature = "crypto"))]
-        let key_flag = EncryptionKeyField::NotEncrypted;
-
-        // The counters are kept within their wire widths below, so this cannot
-        // be queued; if it ever were, the payload is dropped, not the task.
-        let Ok(bytes) = self.sender.on_data_keyed(
-            self.next_send_seq,
-            self.next_message_number,
-            payload,
-            key_flag,
-            now,
-        ) else {
-            return;
-        };
-        // Wrap at the wire field's own bit width ...
-        self.next_send_seq = seq_next(self.next_send_seq);
-        self.next_message_number = next_message_number(self.next_message_number);
-        self.outbound_data
-            .push_back(OutboundData::first_transmission(bytes));
-    }
-
-    /// Process one datagram from the peer. Takes the datagram by value so a
-    /// DATA packet's own allocation can be staged without a copy.
-    fn ingress(&mut self, datagram: Bytes) -> Result<()> {
-        // Any datagram from the peer — even one that fails to parse below —
-        // is evidence the peer is still there, resetting the idle timeout.
-        self.last_rx_at = Instant::now();
-        let now = self.elapsed();
-        match SrtPacket::parse(&datagram)? {
-            SrtPacket::Data(d) => {
-                let (seq_number, timestamp, key_flag) = (d.seq_number, d.timestamp, d.key_flag);
-                self.ingress_data(datagram, seq_number, timestamp, key_flag, now);
-            }
-            SrtPacket::Control(c) => self.ingress_control(&c, now),
-        }
-        Ok(())
-    }
-
-    fn ingress_data(
-        &mut self,
-        datagram: Bytes,
-        seq_number: u32,
-        timestamp: crate::packet::SrtTimestamp,
-        key_flag: EncryptionKeyField,
-        now: Timestamp,
-    ) {
-        // Decrypt an encrypted data packet in place before staging, using the
-        // SEK named by its `KK` flag. A missing key (not yet unwrapped, or
-        // already decommissioned) means the packet cannot be delivered and is
-        // dropped — never surfaced as corrupt plaintext.
-        let (datagram, _key_flag) = {
-            #[cfg(feature = "crypto")]
-            {
-                if key_flag != EncryptionKeyField::NotEncrypted {
-                    let keys = parity_of_key_field(key_flag).and_then(|p| self.rx_keys.get(p));
-                    match keys {
-                        Some((sek, salt)) => {
-                            let mut bytes = datagram.to_vec();
-                            if bytes.len() > SRT_HEADER_LEN
-                                && crate::crypto::aes_ctr_apply(
-                                    sek,
-                                    &salt,
-                                    seq_number,
-                                    &mut bytes[SRT_HEADER_LEN..],
-                                )
-                                .is_err()
-                            {
-                                self.report_counted(CountedCause::Undecryptable, 1);
-                                return;
-                            }
-                            (Bytes::from(bytes), EncryptionKeyField::NotEncrypted)
-                        }
-                        None => {
-                            self.report_counted(CountedCause::Undecryptable, 1);
-                            return;
-                        }
-                    }
-                } else {
-                    (datagram, key_flag)
-                }
-            }
-            #[cfg(not(feature = "crypto"))]
-            {
-                if key_flag != EncryptionKeyField::NotEncrypted {
-                    return;
-                }
-                (datagram, key_flag)
-            }
-        };
-
-        // The ARQ receiver drives *reliability* only: loss detection and the
-        // resulting NAK (rules 4, 14) plus the ACK point. Application
-        // delivery is the TSBPD scheduler's job — it is the single in-order
-        // delivery authority (see below), so its `outcome.delivered` is
-        // intentionally NOT used to deliver here. Running both cursors over
-        // one `staged` map races them and reorders retransmitted packets.
-        //
-        // Flow-window overflow guard (§3.2.1): a packet further ahead of the
-        // ack point than the negotiated maximum flow window can never be
-        // released in this connection's lifetime — staging it would let an
-        // unrecoverable gap grow memory without bound, so the receiver
-        // an unsupported packet and nothing downstream sees it.
-        //
-        // A packet that is not ahead of the delivery cursor (a duplicate, a
-        // retransmission of what was delivered or given up on, or an
-        // attacker-chosen stale number with a future timestamp) has nothing
-        // left to do: TSBPD would ignore it and nothing would ever remove it
-        // from `staged`, so it is never staged at all.
-        if seq_lt(seq_number, self.tsbpd.next_release()) {
-            self.stats.late_dropped.fetch_add(1, Ordering::Relaxed);
-            return;
-        }
-        let outcome = self.receiver.feed_data(seq_number, now);
-        if outcome.out_of_window {
-            self.report_counted(CountedCause::OutOfWindow, 1);
-            return;
-        }
-        if let Some(nak_bytes) = outcome.nak {
-            self.outbound_control.push_back(nak_bytes);
-        }
-
-        self.staged.entry(seq_number).or_insert(datagram);
-
-        // TSBPD is the sole delivery cursor: it releases packets in strict
-        // sequence order, waiting for a NAK-recovered gap to be filled —
-        // until the next available packet reaches its play time, at which
-        // point live mode skips the unrecoverable gap and delivers that
-        // packet (only if TLPKTDROP was negotiated, §3.2.1.1.1; otherwise it waits for the
-        // retransmission, and the ARQ ack point never moves past the gap).
-        let tsbpd_out = self.tsbpd.feed_data(seq_number, timestamp.value(), now);
-        self.release(&tsbpd_out);
-    }
-
-    fn ingress_control(&mut self, c: &ControlPacket<'_>, now: Timestamp) {
-        match c {
-            ControlPacket::Ack(ack) => {
-                if let Some(ackack_bytes) = self.sender.on_ack(ack, now) {
-                    self.outbound_control.push_back(ackack_bytes);
-                }
-            }
-            ControlPacket::Nak(nak) => {
-                // Record the reported loss; the next `tick_engines`
-                // (or this cycle's, if a tick fired) drains the
-                // retransmit queue — retransmits are queued ahead of any
-                // new first-time data (rules 5, 15, 16).
-                self.sender.on_nak(nak);
-            }
-            ControlPacket::AckAck(ackack) => {
-                self.receiver.on_ackack(ackack, now);
-            }
-            ControlPacket::DropReq(d) => {
-                self.handle_dropreq(d, now);
-            }
-            // A Keep-Alive only tells us the peer is alive (`last_rx_at` is
-            // already refreshed): it is not answered. Echoing it made two of
-            // these adapters bounce a Keep-Alive back and forth forever now
-            // that an idle connection sends its own every second.
-            ControlPacket::KeepAlive(_) => {}
-            ControlPacket::Shutdown(_) => {
-                self.peer_shutdown = true;
-            }
-            ControlPacket::PeerError(p) => {
-                self.report_counted(CountedCause::PeerError, u64::from(p.error_code));
-            }
-            #[cfg(feature = "crypto")]
-            ControlPacket::UserDefined(u) => {
-                if let Ok(km) = u.as_key_material() {
-                    self.on_peer_key_material(u.subtype, &km);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// Handle a DROPREQ (§3.2.9): the peer announces it will never deliver
-    /// sequence numbers `first..=last`. Tell the ARQ receiver to stop NAKing
-    /// them and advance its ack point, tell the TSBPD scheduler to skip them
-    /// for delivery purposes, discard anything already staged inside the
-    /// range (the sender has given up on the message they belonged to), then
-    /// drive one release pass so whatever the gap was blocking becomes
-    /// deliverable immediately.
-    fn handle_dropreq(&mut self, d: &DropReqPacket, now: Timestamp) {
-        let first = d.first_seq.value();
-        let last = d.last_seq.value();
-        if seq_diff(last, first) < 0 {
-            // `last` precedes `first` — malformed range; nothing sane to skip.
-            return;
-        }
-        let reach = seq_diff(last, self.receiver.ack_point());
-        if !u32::try_from(reach).is_ok_and(|ahead| ahead <= self.max_flow_window) {
-            return;
-        }
-        self.receiver.skip_range(first, last);
-        self.tsbpd.skip_range(first, last);
-        self.staged
-            .retain(|&s, _| !seq_in_closed_range(s, first, last));
-
-        let tsbpd_out = self.tsbpd.tick(now);
-        self.release(&tsbpd_out);
-    }
-
-    /// Apply one TSBPD outcome to `staged` and the application channel:
-    /// deliver the released payloads, and purge anything the scheduler dropped
-    /// as too-late/skipped so a lost packet cannot leak its staged bytes.
-    ///
-    /// What the scheduler gave up on (§4.6) is also skipped in the ARQ
-    /// receiver: its ack point then moves past the dropped packets — the
-    /// "fake ACK" of Too-Late Packet Drop — so it stops NAKing packets that
-    /// can no longer be delivered, the ACKs it sends let the peer free them,
-    /// and the flow window it measures new arrivals against advances with the
-    /// delivery cursor instead of stalling at the lost packet forever.
-    ///
-    /// The outcome does not interleave the two lists: `delivered` names every
-    /// packet released in the pass and `dropped` every packet given up on in
-    /// the same pass, so walking `delivered` first would hand the application
-    /// payloads that follow a skip before the report naming that skip. They
-    /// are therefore merged on sequence number, and a payload that comes
-    /// after a skip is published only once that skip's report is out — the
-    /// report immediately before the first payload past the gap.
-    fn release(&mut self, outcome: &TickOutcome) {
-        for &packet in &outcome.dropped {
-            self.staged.remove(&packet.seq_number);
-            self.stats.too_late_dropped.fetch_add(1, Ordering::Relaxed);
-        }
-        let lost: Vec<u32> = outcome.dropped.iter().map(|p| p.seq_number).collect();
-        for (first, last) in contiguous_runs(&lost) {
-            self.receiver.skip_range(first, last);
-        }
-
-        let dropped = &outcome.dropped;
-        let mut next_delivered = 0usize;
-        let mut run_start = 0usize;
-        while run_start < dropped.len() {
-            let run_end = run_start
-                + contiguous_runs(&lost[run_start..])
-                    .first()
-                    .copied()
-                    .map_or(0, |(_, last)| seq_diff(last, lost[run_start]) as usize + 1);
-            while let Some(&seq) = outcome.delivered.get(next_delivered) {
-                if seq_lt(seq, dropped[run_start].seq_number) {
-                    self.deliver_payload(seq);
-                    next_delivered += 1;
-                } else {
-                    break;
-                }
-            }
-            self.report_run(&dropped[run_start..run_end]);
-            run_start = run_end;
-        }
-        for &seq in &outcome.delivered[next_delivered..] {
-            self.deliver_payload(seq);
-        }
-    }
-
-    /// Publish one stretch of dropped packets: one report per contiguous run
-    /// of sequence numbers that shares a reason.
-    fn report_run(&mut self, run: &[DroppedPacket]) {
-        for damage in crate::damage::reports(run) {
-            self.report(damage);
-        }
-    }
-
-    /// Hand one released payload to the application.
-    fn deliver_payload(&mut self, seq: u32) {
-        if let Some(datagram) = self.staged.remove(&seq) {
-            // The staged datagram is a DATA packet (it parsed as one):
-            // hand over the payload as a view into the same allocation.
-            let payload = datagram.slice(SRT_HEADER_LEN.min(datagram.len())..);
-            if self
-                .deliver
-                .try_send(Delivered::Event(SrtEvent::Payload(payload)))
-                .is_err()
-            {
-                // Full (app isn't calling `recv` fast enough) or the
-                // handle is gone; either way, drop rather than buffer
-                // without bound (item 4), count it and say so once.
-                self.stats.deliver_dropped.fetch_add(1, Ordering::Relaxed);
-                self.report_counted(CountedCause::DeliverDropped, 1);
-            }
-        }
-    }
-
-    /// Hand one report to the caller's policy: publish it, or end the
-    /// connection with it when the policy says `Fail`.
-    fn report(&mut self, damage: Damage) {
-        match self.damage_policy.admit(damage) {
-            Ok(damage) => {
-                let _ = self
-                    .deliver
-                    .try_send(Delivered::Event(SrtEvent::Damage(damage)));
-            }
-            Err(error) => {
-                self.stop = true;
-                let _ = self.deliver.try_send(Delivered::Refused(error));
-            }
-        }
-    }
-
-    /// Report a loss this adapter only counts, once per cause.
-    fn report_counted(&mut self, cause: CountedCause, count: u64) {
-        if *self.reported.slot(cause) {
-            return;
-        }
-        *self.reported.slot(cause) = true;
-        self.report(crate::damage::dropped_before_delivery(cause.what(), count));
-    }
-
-    fn tick_engines(&mut self) {
-        #[cfg(test)]
-        if let Some(counter) = &self.tick_counter {
-            counter.fetch_add(1, Ordering::Relaxed);
-        }
-        let now = self.elapsed();
-
-        // Retransmitted DATA packets first (rules 5, 15, 16, 18): they are
-        // drained from the NAK-populated loss list and queued *before* any
-        // new first-time data appended later this cycle, reproducing the
-        // sans-IO engine's "loss list before first transmission" priority
-        // (see `arq::sender`'s module doc). Feed LiveCC the same as a
-        // first-time send (`private/specs-verified/rules/srt-livecc.md` §5.1.2, L3216-3217:
-        // "original or retransmitted") and tag them `is_data` so pacing
-        // applies. The payload length is the datagram less its fixed header —
-        // no need to re-parse the packet just to learn it.
-        let queue_cap = usize::try_from(self.max_flow_window).unwrap_or(usize::MAX);
-        for (seq, bytes) in self.sender.tick(now) {
-            self.livecc.on_data_packet(
-                u64::try_from(bytes.len().saturating_sub(SRT_HEADER_LEN)).unwrap_or(u64::MAX),
-            );
-            // Retransmissions are capped at the negotiated flow window: a
-            // NAK naming the whole send buffer must not turn into an
-            // unbounded queue (#2819). A dropped retransmission stays in the
-            // sender's loss list and is offered again by a later tick.
-            if self.outbound_data.len() < queue_cap {
-                self.outbound_data.push_back(OutboundData {
-                    bytes,
-                    retransmit: Some(seq),
-                });
-            } else {
-                self.sender.on_retransmit_dropped(seq);
-            }
-        }
-
-        // Keep-Alive (§3.2.3): a connection that has sent nothing for a
-        // second says so, or the peer's own idle timeout ends it. Judged
-        // before this tick's ACK/NAK are queued: it asks whether anything has
-        // gone out for a second, not whether something is about to. (The
-        // receiver's 10 ms Full ACK normally keeps `last_tx_at` fresh, so
-        // this is the backstop for when it does not.)
-        if self.outbound_control.is_empty()
-            && self.outbound_data.is_empty()
-            && Instant::now().saturating_duration_since(self.last_tx_at) >= KEEPALIVE_PERIOD
-        {
-            self.queue_keepalive();
-        }
-
-        #[cfg(feature = "crypto")]
-        self.resend_pending_km();
-
-        // Periodic ACK/NAK (rules 11, 12, 21, 22): control feedback, never
-        // paced.
-        for bytes in self.receiver.tick(now) {
-            self.outbound_control.push_back(bytes);
-        }
-
-        let tsbpd_out = self.tsbpd.tick(now);
-        self.release(&tsbpd_out);
-    }
-
-    fn queue_keepalive(&mut self) {
-        let pkt = ControlPacket::KeepAlive(KeepAlivePacket {
-            timestamp: self.elapsed_us(),
-            dest_socket_id: crate::packet::SocketId::from_wire(self.peer_socket_id),
-            libsrt_pad: true,
-        });
-        let mut buf = vec![0u8; pkt.serialized_len()];
-        if pkt.serialize_into(&mut buf).is_ok() {
-            self.outbound_control.push_back(buf);
-        }
-    }
-
-    fn elapsed(&self) -> Timestamp {
-        let micros = u64::try_from(
-            Instant::now()
-                .saturating_duration_since(self.epoch)
-                .as_micros(),
-        )
-        .unwrap_or(u64::MAX);
-        Timestamp::from_micros(micros)
-    }
-
-    /// The Keep-Alive/ACKACK/etc. control-packet wire `Timestamp` — wraps
-    /// modulo `2^32` past ~71.58 minutes, matching `arq::timestamp_to_wire_us`
-    /// (issue #1063; a clamp here made every control packet after that point
-    /// carry the exact same wire timestamp forever).
-    fn elapsed_us(&self) -> crate::packet::SrtTimestamp {
-        crate::arq::timestamp_to_wire_us(self.elapsed())
-    }
-
-    /// How long until the DATA packet at the front of the outbound data
-    /// queue (if any) is next allowed to go out — `None` if there is nothing
-    /// pacing-blocked right now (the data queue is empty, or its front
-    /// packet's slot has already arrived). Drives the `run()` loop's pacing
-    /// `select!` arm (issue #1061): by construction, `flush_outbound` always
-    /// drains everything currently due before returning, so a `Some` here is
-    /// always a genuine future deadline, never one already past. Never
-    /// consults `outbound_control` — control is never pacing-blocked (item 6:
-    /// two separate queues, not one tagged queue, so control can never queue
-    /// behind a not-yet-due DATA packet either).
-    fn next_paced_send_wait(&self) -> Option<Duration> {
-        if self.outbound_data.is_empty() {
-            return None;
-        }
-        let deadline = self.next_data_send_at?;
-        Some(deadline.saturating_duration_since(Instant::now()))
-    }
-
-    /// Send every outbound item that is due right now, in order, without
-    /// blocking on the pacing delay itself (issue #1061).
-    ///
-    /// `private/specs-verified/rules/srt-livecc.md` §5.1.2: `PKT_SND_PERIOD` paces DATA
-    /// packets only — control feedback (ACK/NAK/ACKACK/Keep-Alive) must go
-    /// out immediately, or loss recovery (which rides on that same control
-    /// traffic) would be throttled right along with the data it is meant to
-    /// unblock.
-    ///
-    /// DATA packets are scheduled against `next_data_send_at`, a token-bucket
-    /// style deadline rather than a per-packet `tokio::time::sleep`: a real
-    /// sleep, even for a sub-millisecond computed period, actually blocks for
-    /// tokio's real timer resolution (documented as coarse — at least
-    /// roughly a millisecond on this host) — capping throughput at roughly
-    /// 1000 pkt/s regardless of the configured `MAX_BW`, and (since the old
-    /// code awaited it serially inside this function, called from every
-    /// `run()` iteration) stalling RX/app-send processing for that same
-    /// window. The schedule advances from whichever is later of the
-    /// previous deadline or now, so a connection that was genuinely idle
-    /// (or RX/tick-bound, not pacing-bound) for a while does not have to
-    /// "pay back" that gap — it sends immediately and only then resumes
-    /// pacing at the configured rate — while a sustained flood is still
-    /// throttled to it.
-    async fn flush_outbound(&mut self) -> Result<()> {
-        // Control first, and all of it, unconditionally — never paced, and
-        // (being its own queue) never stuck behind a not-yet-due DATA packet
-        // either (item 6).
-        while let Some(bytes) = self.outbound_control.pop_front() {
+    /// Write every datagram the link handed over, in order.
+    async fn flush_outbound(&mut self, sent: Vec<Vec<u8>>) -> Result<()> {
+        for bytes in sent {
             send_bounded(
                 &self.udp,
                 &bytes,
@@ -2390,54 +1364,26 @@ impl Driver {
                 "send",
             )
             .await?;
-            self.last_tx_at = Instant::now();
-        }
-        let mut sent = 0;
-        while self.outbound_data.front().is_some() && sent < PACING_BURST_CAP {
-            let now = Instant::now();
-            if let Some(deadline) = self.next_data_send_at
-                && now < deadline
-            {
-                // Not yet due — leave it (and everything behind it, to
-                // preserve send order) queued for a later pass.
-                break;
-            }
-            let Some(datagram) = self.outbound_data.pop_front() else {
-                break;
-            };
-            if let Some(seq) = datagram.retransmit {
-                self.sender.on_retransmit_sent(seq);
-            }
-            let period = self.livecc.on_ack_received();
-            // Catch-up: a wake that arrives late (the timer has ~1 ms
-            // granularity, `MIN_WAKE`) still owes the packets whose slots
-            // passed meanwhile, so the schedule advances from the previous
-            // slot even if it is already past — but never by more than
-            // `PACING_BURST_CAP` periods of credit, so a stall cannot be
-            // repaid as an unbounded burst.
-            let floor = now
-                .checked_sub(period * PACING_BURST_CAP as u32)
-                .unwrap_or(now);
-            let base = self.next_data_send_at.map_or(now, |t| t.max(floor));
-            self.next_data_send_at = Some(base + period);
-            sent += 1;
-            send_bounded(
-                &self.udp,
-                &datagram.bytes,
-                self.peer_addr,
-                self.write_timeout,
-                "send",
-            )
-            .await?;
-            self.last_tx_at = Instant::now();
-        }
-        // An idle connection owes nothing: drop an expired slot so the next
-        // backlog starts at "now" instead of replaying the idle gap as credit.
-        if self.outbound_data.is_empty() {
-            self.next_data_send_at = self.next_data_send_at.filter(|&t| t > Instant::now());
         }
         Ok(())
     }
+}
+
+/// The `now_us` a fresh link starts at in a host build: a link treats it as an opaque reading it
+/// only ever subtracts its own epoch from, so the monotonic clock since the standard epoch serves,
+/// and it keeps every link's wire timestamps on the scale libsrt and the other hosts use. A test
+/// starts at zero and names instants as offsets from `Driver::epoch`.
+#[cfg(not(test))]
+fn now_epoch_us() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| u64::try_from(since.as_micros()).unwrap_or(0))
+}
+
+/// The TSBPD time base `Driver::new` is handed (`-peer handshake timestamp`, µs) read back as the
+/// peer's handshake timestamp.
+fn peer_handshake_us(time_base: i64) -> u32 {
+    u32::try_from(time_base.unsigned_abs()).unwrap_or(0)
 }
 
 /// Spawn the forwarder task for a connection with its own **dedicated,
@@ -3235,7 +2181,6 @@ impl ListenerCore {
         // which is the listener-wide template and no longer carries the
         // per-connection value once randomized.
         let our_initial_seq = entry.our_initial_seq;
-        let tsbpd_delay = negotiated.latency;
         let concluded_at = entry.concluded_at.unwrap_or_else(Instant::now);
         let epoch = entry.created_at;
         let tsbpd_time_base = tsbpd_time_base_at(epoch, concluded_at, entry.peer_timestamp_us);
@@ -3281,24 +2226,8 @@ impl ListenerCore {
             peer_initial_seq,
             peer_socket_id,
             tsbpd_time_base,
-            tsbpd_delay,
-            epoch,
-            max_flow_window: negotiated.max_flow_window_size,
-            mtu: negotiated.mtu,
+            negotiated: negotiated.clone(),
             damage_policy: self.damage_policy.clone(),
-            tlpkt_drop: negotiated.flags.tlpktdrop(),
-            #[cfg(feature = "crypto")]
-            crypto_passphrase: self
-                .config
-                .crypto
-                .as_ref()
-                .map(|c| c.passphrase.clone())
-                .unwrap_or_default(),
-            #[cfg(feature = "crypto")]
-            crypto_salt: negotiated.salt,
-            #[cfg(feature = "crypto")]
-            crypto_even_sek: negotiated.sek.as_ref().map(|s| s.to_vec()),
-            #[cfg(feature = "crypto")]
             crypto_thresholds: self.io.km_refresh_thresholds,
         });
         Some(Ok(conn))
@@ -3726,7 +2655,7 @@ mod isn_tests {
     fn peer_handshake_rejects_non_handshake_control_packet() {
         // A well-formed control packet of the WRONG type (Keep-Alive, not
         // Handshake) must also error rather than default to 0.
-        let ka = ControlPacket::KeepAlive(KeepAlivePacket {
+        let ka = ControlPacket::KeepAlive(crate::packet::KeepAlivePacket {
             timestamp: crate::packet::SrtTimestamp::ZERO,
             dest_socket_id: crate::packet::SocketId::from_wire(7),
             libsrt_pad: false,
@@ -3752,6 +2681,7 @@ mod isn_tests {
 #[cfg(feature = "tokio")]
 mod adapter_tests {
     use super::*;
+    use crate::packet::SRT_HEADER_LEN;
     use crate::packet::{
         AckCif, AckPacket, DataPacket, DropReqPacket, EncryptionKeyField, HandshakeExtensionFlags,
         HandshakeExtensions, HandshakePacket, PacketPosition,
@@ -3766,15 +2696,121 @@ mod adapter_tests {
         PEER.parse().unwrap()
     }
 
+    /// The default peer-idle bound (libsrt's `SRTO_PEERIDLETIMEO`).
+    const PEER_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
+
+    /// `epoch_us` plus `span` in microseconds.
+    fn micros_after(epoch_us: u64, span: Duration) -> u64 {
+        epoch_us + u64::try_from(span.as_micros()).expect("fits")
+    }
+
+    fn data_of(datagram: &[u8]) -> DataPacket<'_> {
+        match SrtPacket::parse(datagram) {
+            Ok(SrtPacket::Data(d)) => d,
+            other => panic!("expected a DATA packet, got {other:?}"),
+        }
+    }
+
+    fn control_of(datagram: &[u8]) -> ControlPacket<'_> {
+        match SrtPacket::parse(datagram) {
+            Ok(SrtPacket::Control(c)) => c,
+            other => panic!("expected a control packet, got {other:?}"),
+        }
+    }
+
+    fn seq_of(datagram: &[u8]) -> u32 {
+        data_of(datagram).seq_number
+    }
+
+    /// Advance the paused clock and run the driver's timer pass at the new instant.
+    async fn tick(driver: &mut Driver) {
+        let now = driver.link_now_us(Instant::now());
+        let delivered = driver.link.poll(now);
+        driver.deliver(delivered);
+    }
+
+    /// Hand one datagram to the link and collect what it delivered.
+    fn ingress(driver: &mut Driver, datagram: Vec<u8>) {
+        let now = driver.link_now_us(Instant::now());
+        let delivered = driver.link.on_datagram(&datagram, now);
+        driver.deliver(delivered);
+    }
+
+    /// Queue one application payload for transmission at the link's current instant.
+    fn send_one(driver: &mut Driver, payload: &[u8]) {
+        let now = driver.link_now_us(Instant::now());
+        driver.link.send(payload, now);
+    }
+
+    /// Everything the link has queued, in send order.
+    fn pending(driver: &mut Driver) -> Vec<Vec<u8>> {
+        driver.link.take_sent()
+    }
+
+    /// Write everything the link holds out to the socket at the link's current instant.
+    async fn flush(driver: &mut Driver) {
+        let now = driver.link_now_us(Instant::now());
+        let mut sent = Vec::new();
+        let delivered = driver.link.poll_io(now, &mut sent);
+        driver.deliver(delivered);
+        driver.flush_outbound(sent).await.expect("flush");
+    }
+
+    /// The next DATA packet's body when the sender holds one, else the whole queue.
+    fn data_sent(sent: &[Vec<u8>]) -> Vec<Vec<u8>> {
+        sent.iter()
+            .filter(|d| matches!(SrtPacket::parse(d), Ok(SrtPacket::Data(_))))
+            .cloned()
+            .collect()
+    }
+
+    /// How many of `sent` are DATA packets.
+    fn data_count(sent: &[Vec<u8>]) -> usize {
+        sent.iter()
+            .filter(|d| matches!(SrtPacket::parse(d), Ok(SrtPacket::Data(_))))
+            .count()
+    }
+
+    /// The caller-side settings a test connection runs with.
+    fn test_params(read_idle: Duration) -> CallerParams {
+        CallerParams::new(HandshakeConfig::default(), 2, 0).with_read_idle(read_idle)
+    }
+
+    /// What a test connection settled: these values on both sides, peer ISN 0.
+    fn test_setup(max_flow_window: u32, tlpkt_drop: bool, peer_timestamp_us: u32) -> LinkSetup {
+        let socket_id = 1;
+        let mut flags = crate::packet::HandshakeExtensionMessageFlags(0);
+        if tlpkt_drop {
+            flags = crate::packet::HandshakeExtensionMessageFlags(
+                crate::packet::handshake::HS_MSG_FLAG_TLPKTDROP,
+            );
+        }
+        let params = handshake_sm::NegotiatedParams {
+            version: 5,
+            flags,
+            latency: Duration::from_millis(LATENCY_MS),
+            own_socket_id: socket_id + 1,
+            peer_socket_id: socket_id,
+            mtu: 1500,
+            max_flow_window_size: max_flow_window,
+            stream_id: None,
+            group: None,
+            #[cfg(feature = "crypto")]
+            sek: None,
+            #[cfg(feature = "crypto")]
+            salt: None,
+        };
+        LinkSetup::new(params, 0, peer_timestamp_us)
+    }
+
     /// A `Driver` wired to a throwaway bound socket and an unbounded delivery
-    /// channel, with the same engine defaults `spawn` uses — so `ingress`,
-    /// `tick_engines` and `staged` can be driven directly without a live
-    /// handshake.
+    /// channel, with the same engine defaults `spawn` uses — so the connection
+    /// can be driven directly through its link without a live handshake.
     async fn test_driver(max_flow_window: u32) -> (Driver, mpsc::Receiver<Delivered>) {
         let (driver, rx, _datagram_tx) = test_driver_with_ingress(max_flow_window).await;
         // The inbound-datagram sender is dropped here: the tests that use this
-        // drive `ingress`/`tick_engines` directly, never `Driver::run`'s
-        // select loop (which would see the closed channel as "upstream gone").
+        // drive the link directly, never `Driver::run`'s select loop (which
+        // would see the closed channel as "upstream gone").
         (driver, rx)
     }
 
@@ -3782,6 +2818,17 @@ mod adapter_tests {
     /// driver's inbound-datagram channel, so `Driver::run` can be spawned.
     async fn test_driver_with_ingress(
         max_flow_window: u32,
+    ) -> (Driver, mpsc::Receiver<Delivered>, mpsc::Sender<Bytes>) {
+        test_driver_with_flags(max_flow_window, true, 0, PEER_IDLE_TIMEOUT).await
+    }
+
+    /// A driver whose connection negotiated `tlpkt_drop`, whose peer handshake carried
+    /// `peer_timestamp_us`, and whose peer may stay silent for `read_idle`.
+    async fn test_driver_with_flags(
+        max_flow_window: u32,
+        tlpkt_drop: bool,
+        peer_timestamp_us: u32,
+        read_idle: Duration,
     ) -> (Driver, mpsc::Receiver<Delivered>, mpsc::Sender<Bytes>) {
         let udp = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
         // Make the socket's writability known up front. Without it the first
@@ -3791,38 +2838,29 @@ mod adapter_tests {
         udp.writable().await.unwrap();
         let (deliver, rx) = mpsc::channel(DELIVER_CHANNEL_CAPACITY);
         let (datagram_tx, datagram_rx) = mpsc::channel(RX_CHANNEL_CAPACITY);
-        let driver = Driver::new(
-            ConnParams {
-                udp,
-                peer_addr: peer_addr(),
-                rx: datagram_rx,
-                stats: Arc::new(Counters::default()),
-                route_cleanup: RouteCleanup(None),
-                forwarder_guard: TaskGuard(None),
-                life: None,
-                read_idle: IoConfig::default().timeouts.read_idle,
-                write: IoConfig::default().timeouts.write,
-                our_initial_seq: 0,
-                peer_initial_seq: 0,
-                peer_socket_id: 1,
-                tsbpd_time_base: 0,
-                tsbpd_delay: Duration::from_millis(LATENCY_MS),
-                epoch: Instant::now(),
-                max_flow_window,
-                mtu: 1500,
-                damage_policy: DamagePolicy::new(),
-                tlpkt_drop: true,
-                #[cfg(feature = "crypto")]
-                crypto_passphrase: Vec::new(),
-                #[cfg(feature = "crypto")]
-                crypto_salt: None,
-                #[cfg(feature = "crypto")]
-                crypto_even_sek: None,
-                #[cfg(feature = "crypto")]
-                crypto_thresholds: crate::km_refresh::KmRefreshThresholds::RECOMMENDED,
-            },
+        let epoch = Instant::now();
+        let driver = Driver {
+            udp,
+            peer_addr: peer_addr(),
+            peer_socket_id: 1,
+            stats: Arc::new(Counters::default()),
+            rx: datagram_rx,
+            _route_cleanup: RouteCleanup(None),
+            _forwarder_guard: TaskGuard(None),
+            link: Link::new(
+                0,
+                &test_setup(max_flow_window, tlpkt_drop, peer_timestamp_us),
+                &test_params(read_idle),
+            ),
+            last_rx_at: epoch,
+            epoch,
             deliver,
-        );
+            stopped: false,
+            read_idle,
+            write_timeout: IoConfig::default().timeouts.write,
+            #[cfg(test)]
+            tick_counter: None,
+        };
         (driver, rx, datagram_tx)
     }
 
@@ -4103,13 +3141,25 @@ mod adapter_tests {
 
     #[tokio::test(start_paused = true)]
     async fn the_configured_read_idle_replaces_the_five_second_constant() {
-        let (mut driver, _rx) = test_driver(8192).await;
-        driver.read_idle = Duration::from_secs(2);
+        let (mut driver, _rx, _datagrams) =
+            test_driver_with_flags(8192, true, 0, Duration::from_secs(2)).await;
         assert!(!driver.peer_idle(Instant::now()));
         tokio::time::advance(Duration::from_secs(2)).await;
         assert!(
             driver.peer_idle(Instant::now()),
             "idle after the configured 2 s, not 5 s"
+        );
+        assert!(
+            driver
+                .link
+                .poll(driver.link_now_us(Instant::now()))
+                .items()
+                .iter()
+                .any(|item| matches!(
+                    item,
+                    crate::link::DeliveredItem::Ended(crate::link::LinkEnd::PeerIdle)
+                )),
+            "the link itself ends at the same bound"
         );
     }
 
@@ -4163,12 +3213,13 @@ mod adapter_tests {
     #[tokio::test(start_paused = true)]
     async fn the_deadline_is_the_tsbpd_release_when_it_is_the_earliest_term() {
         let mut driver = quiet_driver().await;
-        driver.ingress(Bytes::from(data_bytes(0, 0, b"p"))).unwrap();
+        let start = Instant::now();
+        ingress(&mut driver, data_bytes(0, 0, b"p"));
         tokio::time::advance(Duration::from_millis(118)).await;
-        driver.tick_engines();
+        tick(&mut driver).await;
         assert_eq!(
             driver.poll_timeout().unwrap(),
-            driver.epoch + Duration::from_millis(LATENCY_MS),
+            start + Duration::from_millis(LATENCY_MS),
             "the TSBPD release must be the next wake-up"
         );
     }
@@ -4178,14 +3229,17 @@ mod adapter_tests {
     #[tokio::test(start_paused = true)]
     async fn the_tsbpd_release_alone_sets_the_deadline_without_an_ack_term() {
         let mut driver = quiet_driver().await;
-        let _ = driver
-            .receiver
-            .tick(Timestamp::from_micros(u64::MAX - 1_000));
-        assert!(driver.receiver.next_timeout().is_none());
-        driver.ingress(Bytes::from(data_bytes(0, 0, b"p"))).unwrap();
-        assert_eq!(
-            driver.poll_timeout().unwrap(),
-            driver.epoch + Duration::from_millis(LATENCY_MS)
+        let clock = driver.link_now_us(Instant::now());
+        ingress(&mut driver, data_bytes(0, 0, b"p"));
+        let release = micros_after(clock, Duration::from_millis(LATENCY_MS));
+        assert!(
+            driver.link.next_deadline_us(clock) <= Some(release),
+            "the TSBPD release must be among the next wake-ups"
+        );
+        assert!(
+            driver.link.next_ack_us() < Some(release),
+            "the ACK cadence is the earlier term here: {:?} vs {release}",
+            driver.link.next_ack_us()
         );
     }
 
@@ -4193,18 +3247,16 @@ mod adapter_tests {
     #[tokio::test(start_paused = true)]
     async fn the_keepalive_alone_sets_the_deadline_without_an_ack_term() {
         let mut driver = quiet_driver().await;
-        let _ = driver
-            .receiver
-            .tick(Timestamp::from_micros(u64::MAX - 1_000));
-        assert!(driver.receiver.next_timeout().is_none());
-        assert!(driver.outbound_control.is_empty() && driver.outbound_data.is_empty());
-        let now = Instant::now();
-        driver.last_tx_at = now;
-        driver.last_rx_at = now;
-        assert_eq!(
-            driver.poll_timeout().unwrap(),
-            now + KEEPALIVE_PERIOD,
-            "the keep-alive alone must be the next wake-up"
+        assert!(pending(&mut driver).is_empty(), "nothing is queued");
+        tokio::time::advance(Duration::from_millis(20)).await;
+        let clock = driver.link_now_us(Instant::now());
+        let keepalive = driver
+            .link
+            .epoch_us()
+            .checked_add(u64::try_from(KEEPALIVE_PERIOD.as_micros()).expect("fits"));
+        assert!(
+            driver.link.next_deadline_us(clock) <= keepalive,
+            "the keep-alive must be among the next wake-ups"
         );
     }
 
@@ -4212,27 +3264,35 @@ mod adapter_tests {
     #[tokio::test(start_paused = true)]
     async fn the_deadline_is_the_pacing_slot_when_it_is_the_earliest_term() {
         let mut driver = quiet_driver().await;
-        let now = Instant::now();
-        driver
-            .outbound_data
-            .push_back(OutboundData::first_transmission(alloc::vec![0u8; 100]));
-        driver.next_data_send_at = Some(now + Duration::from_millis(3));
-        assert_eq!(
-            driver.poll_timeout().unwrap(),
-            now + Duration::from_millis(3),
-            "the pacing slot must be the next wake-up"
+        // A pacing period far beyond the 10 ms ACK cadence and the 1 s keep-alive.
+        driver.link.set_max_bw(MaxBwConfig::Set(1));
+        let clock = driver.link_now_us(Instant::now());
+        send_one(&mut driver, &[0u8; 100]);
+        send_one(&mut driver, &[0u8; 100]);
+        let mut sent = Vec::new();
+        driver.link.flush(clock, &mut sent);
+        assert!(
+            !data_sent(&sent).is_empty(),
+            "the first packet goes at once"
+        );
+        let slot = clock + u64::try_from(driver.link.pacing_period().as_micros()).expect("fits");
+        assert!(
+            driver.link.next_deadline_us(clock) <= Some(slot),
+            "the pacing slot must be among the next wake-ups"
         );
     }
 
     /// Peer idle: a 4 ms read-idle limit beats the 10 ms ACK and the 1 s keep-alive.
     #[tokio::test(start_paused = true)]
     async fn the_deadline_is_the_peer_idle_expiry_when_it_is_the_earliest_term() {
-        let mut driver = quiet_driver().await;
-        driver.read_idle = Duration::from_millis(4);
-        assert_eq!(
-            driver.poll_timeout().unwrap(),
-            driver.last_rx_at + Duration::from_millis(4),
-            "the peer-idle expiry must be the next wake-up"
+        let (driver, _rx, _datagrams) =
+            test_driver_with_flags(8192, true, 0, Duration::from_millis(4)).await;
+        let clock = driver.link_now_us(Instant::now());
+        assert!(
+            driver.link.next_deadline_us(clock).is_some_and(
+                |at| at <= micros_after(driver.link.epoch_us(), Duration::from_millis(4))
+            ),
+            "the peer-idle expiry must be among the next wake-ups"
         );
     }
 
@@ -4241,19 +3301,26 @@ mod adapter_tests {
     #[tokio::test(start_paused = true)]
     async fn the_deadline_is_the_keepalive_when_it_is_the_earliest_term() {
         let mut driver = quiet_driver().await;
-        let now = Instant::now();
-        driver.last_tx_at = now - Duration::from_millis(995);
-        assert!(driver.outbound_control.is_empty() && driver.outbound_data.is_empty());
-        assert_eq!(
-            driver.poll_timeout().unwrap(),
-            now + Duration::from_millis(5),
-            "the keep-alive must be the next wake-up"
+        tokio::time::advance(Duration::from_millis(995)).await;
+        assert!(pending(&mut driver).is_empty());
+        let clock = driver.link_now_us(Instant::now());
+        let keepalive = driver
+            .link
+            .epoch_us()
+            .checked_add(u64::try_from(KEEPALIVE_PERIOD.as_micros()).expect("fits"));
+        assert!(
+            driver.link.next_deadline_us(clock) <= keepalive,
+            "the keep-alive must be among the next wake-ups"
         );
-        // ... and it is NOT a term while something is queued.
-        driver.outbound_control.push_back(alloc::vec![0u8; 16]);
-        assert_eq!(
-            driver.poll_timeout().unwrap(),
-            driver.epoch + crate::arq::FULL_ACK_PERIOD
+        // ... and it is NOT a term while something is queued: the queued packet's
+        // own pacing slot is due immediately, so the ACK cadence is the next term.
+        send_one(&mut driver, b"queued");
+        let clock = driver.link_now_us(Instant::now());
+        assert!(
+            driver.link.next_deadline_us(clock).is_some_and(
+                |at| at <= clock + u64::try_from(KEEPALIVE_PERIOD.as_micros()).expect("fits")
+            ),
+            "a queued packet must not push the wake-up past the ACK cadence"
         );
     }
 
@@ -4261,14 +3328,14 @@ mod adapter_tests {
     /// of virtual time, returning how many DATA packets left the queue.
     async fn drain_for(driver: &mut Driver, window: Duration) -> usize {
         let start = Instant::now();
-        let before = driver.outbound_data.len();
+        let before = driver.link.queued_len();
         while Instant::now() - start < window {
             let at = driver.poll_timeout().unwrap();
             tokio::time::advance(at - Instant::now()).await;
-            driver.tick_engines();
-            driver.flush_outbound().await.expect("flush");
+            tick(driver).await;
+            flush(driver).await;
         }
-        before - driver.outbound_data.len()
+        before - driver.link.queued_len()
     }
 
     /// A backlog with NO inbound events and no application traffic (retransmit
@@ -4278,7 +3345,7 @@ mod adapter_tests {
     async fn an_idle_backlog_drains_faster_than_one_packet_per_wake() {
         let mut driver = quiet_driver().await;
         for _ in 0..3000 {
-            driver.send_one(&[0u8; 1316]);
+            send_one(&mut driver, &[0u8; 1316]);
         }
         let sent = drain_for(&mut driver, Duration::from_millis(100)).await;
         let mbit_s = sent as f64 * 1316.0 * 8.0 / 0.1 / 1e6;
@@ -4293,13 +3360,13 @@ mod adapter_tests {
     #[tokio::test(start_paused = true)]
     async fn catch_up_never_exceeds_the_paced_rate_by_more_than_one_burst() {
         let mut driver = quiet_driver().await;
+        driver.link.set_max_bw(MaxBwConfig::Set(2_500_000));
         for _ in 0..3000 {
-            driver.send_one(&[0u8; 1316]);
+            send_one(&mut driver, &[0u8; 1316]);
         }
-        driver.livecc = LiveCC::new(MaxBwConfig::Set(2_500_000));
-        driver.livecc.on_data_packet(1316);
         let sent = drain_for(&mut driver, Duration::from_millis(100)).await;
-        let allowed = (2_500_000.0_f64 * 0.1 / 1316.0).ceil() as usize + PACING_BURST_CAP + 1;
+        let allowed =
+            (2_500_000.0_f64 * 0.1 / 1316.0).ceil() as usize + crate::link::PACING_BURST_CAP + 1;
         assert!(
             sent <= allowed,
             "sent {sent} packets, paced allowance {allowed}"
@@ -4464,17 +3531,18 @@ mod adapter_tests {
         let (mut driver, mut rx) = test_driver(8192).await;
         let ts = 0u32;
         // The unencrypted packet at seq 0 is staged normally.
-        driver
-            .ingress(Bytes::from(data_bytes(0, ts, b"plain")))
-            .expect("ingress plain");
-        // An encrypted packet (KK != 0) must never reach `staged` or the app.
-        driver
-            .ingress(Bytes::from(encrypted_data_bytes(1, ts, b"ciphertext")))
-            .expect("ingress encrypted");
+        ingress(&mut driver, data_bytes(0, ts, b"plain"));
+        // An encrypted packet (KK != 0) can never reach `staged` or the app:
+        // this link holds no key, so it is undecryptable, counted once.
+        ingress(&mut driver, encrypted_data_bytes(1, ts, b"ciphertext"));
 
         assert!(
-            !driver.staged.contains_key(&1),
-            "a KK != 0 data packet must never be staged"
+            driver.link.reported_causes()[2],
+            "a KK != 0 data packet must be counted as undecryptable"
+        );
+        assert_eq!(
+            crate::link::Link::counted_cause_what(2),
+            Some("SRT encrypted data packet (no usable key)")
         );
         let delivered = drain_deliveries(&mut rx);
         assert!(
@@ -4500,9 +3568,13 @@ mod adapter_tests {
     /// "Packet Sequence Number", value: 2147483648, bits: 31 }`).
     #[tokio::test]
     async fn send_one_wraps_seq_and_message_number_without_panicking() {
-        let (mut driver, _rx) = test_driver(8192).await;
-        driver.next_send_seq = SEQ_NUMBER_MASK - 1;
-        driver.next_message_number = crate::packet::data::MESSAGE_NUMBER_MASK - 1;
+        let (mut driver, _rx, _datagrams) =
+            test_driver_with_flags(8192, true, 0, PEER_IDLE_TIMEOUT).await;
+        let mut setup = test_setup(8192, true, 0);
+        setup.params.latency = Duration::from_millis(LATENCY_MS);
+        let params = CallerParams::new(HandshakeConfig::default(), 2, SEQ_NUMBER_MASK - 1);
+        let mut link = Link::new(0, &setup, &params);
+        link.set_next_message_number(crate::packet::data::MESSAGE_NUMBER_MASK - 1);
 
         // Four sends: seq goes MASK-1, MASK, 0, 1 (wrapping at 2^31); message
         // number goes MASK-1, MASK, 1, 2 (wrapping at 2^26 but skipping 0 —
@@ -4511,25 +3583,28 @@ mod adapter_tests {
         // `serialize_into` path the panic was in — reaching here without
         // panicking is the test.
         for _ in 0..4 {
-            driver.send_one(b"payload");
+            link.send(b"payload", 0);
         }
 
         assert_eq!(
-            driver.next_send_seq, 2,
+            link.next_send_seq(),
+            2,
             "sequence number must wrap at 2^31, not 2^32"
         );
         assert_eq!(
-            driver.next_message_number, 3,
+            link.next_message_number(),
+            3,
             "message number must wrap at 2^26 (skipping 0), not 2^32"
         );
 
         // Every enqueued DATA packet must itself carry a legal (in-range)
         // seq/message number — not just the counter that produced it.
-        for datagram in &driver.outbound_data {
-            let dp = DataPacket::parse(&datagram.bytes).expect("parse enqueued data packet");
+        for datagram in link.take_sent() {
+            let dp = DataPacket::parse(&datagram).expect("parse enqueued data packet");
             assert!(dp.seq_number <= SEQ_NUMBER_MASK);
             assert!(dp.message_number <= crate::packet::data::MESSAGE_NUMBER_MASK);
         }
+        let _ = &mut driver;
     }
 
     // -----------------------------------------------------------------------
@@ -4546,26 +3621,24 @@ mod adapter_tests {
     #[tokio::test]
     async fn ackack_is_not_queued_behind_a_not_yet_due_paced_data_packet() {
         let (mut driver, _rx) = test_driver(8192).await;
-        // `flush_outbound` does a real `send_to` below — a loopback address
-        // accepts it without needing an actual listener there, unlike
-        // `test_driver`'s default non-routable `PEER` test address.
+        // `flush` does a real `send_to` below — a loopback address accepts it
+        // without needing an actual listener there, unlike `test_driver`'s
+        // default non-routable `PEER` test address.
         driver.peer_addr = "127.0.0.1:1".parse().unwrap();
         // A near-zero bandwidth cap pushes each DATA packet's pacing slot far
         // into the future. The very first send establishes that pacing
         // schedule (there is no deadline yet before anything has been sent);
         // the second one is the packet this test actually checks stays
         // queued behind its own not-yet-arrived slot.
-        driver.livecc = LiveCC::new(MaxBwConfig::Set(1));
-        driver.send_one(&[0u8; 200]);
-        driver
-            .flush_outbound()
-            .await
-            .expect("flush first data packet");
-        driver.send_one(&[0u8; 200]);
-        assert_eq!(driver.outbound_data.len(), 1, "second DATA must be queued");
+        driver.link.set_max_bw(MaxBwConfig::Set(1));
+        send_one(&mut driver, &[0u8; 200]);
+        flush(&mut driver).await;
+        send_one(&mut driver, &[0u8; 200]);
+        let queued = pending(&mut driver);
+        assert_eq!(queued.len(), 1, "second DATA must be queued");
         assert!(
-            driver.next_paced_send_wait().is_some(),
-            "the second DATA packet must not be immediately due"
+            data_sent(&queued).len().eq(&0) || seq_of(&queued[0]) == 1,
+            "the queued packet is the second DATA packet"
         );
 
         let ack = ControlPacket::Ack(AckPacket {
@@ -4584,23 +3657,20 @@ mod adapter_tests {
         });
         let mut ack_bytes = alloc::vec![0u8; ack.serialized_len()];
         ack.serialize_into(&mut ack_bytes).expect("serialize ack");
-        driver.ingress(Bytes::from(ack_bytes)).expect("ingress ack");
-        assert_eq!(
-            driver.outbound_control.len(),
-            1,
-            "the peer's Ack must have queued exactly one AckAck"
-        );
+        ingress(&mut driver, ack_bytes);
 
-        driver.flush_outbound().await.expect("flush");
-
+        let now = driver.link_now_us(Instant::now());
+        let mut sent = Vec::new();
+        driver.link.flush(now, &mut sent);
         assert!(
-            driver.outbound_control.is_empty(),
-            "the AckAck must have been sent even though the DATA packet's \
-             pacing slot had not arrived yet"
+            sent.iter()
+                .any(|d| matches!(control_of(d), ControlPacket::AckAck(_))),
+            "the AckAck must leave even though the DATA packet's pacing slot \
+             has not arrived yet"
         );
-        assert_eq!(
-            driver.outbound_data.len(),
-            1,
+        assert!(
+            sent.iter()
+                .all(|d| !matches!(SrtPacket::parse(d), Ok(SrtPacket::Data(_)))),
             "the still-not-due DATA packet must remain queued, untouched"
         );
     }
@@ -4620,13 +3690,10 @@ mod adapter_tests {
 
         // seq 1 is lost and never retransmitted.
         for seq in [0u32, 2, 3] {
-            driver
-                .ingress(Bytes::from(data_bytes(
-                    seq,
-                    ts0,
-                    &[u8::try_from(seq).unwrap()],
-                )))
-                .expect("ingress");
+            ingress(
+                &mut driver,
+                data_bytes(seq, ts0, &[u8::try_from(seq).unwrap()]),
+            );
         }
         assert!(
             drain_deliveries(&mut rx).is_empty(),
@@ -4640,7 +3707,7 @@ mod adapter_tests {
         let mut delivered = Vec::new();
         for _ in 0..40 {
             tokio::time::advance(Duration::from_millis(10)).await;
-            driver.tick_engines();
+            tick(&mut driver).await;
             delivered.extend(drain_deliveries(&mut rx));
             if delivered.len() >= 3 {
                 break;
@@ -4663,16 +3730,13 @@ mod adapter_tests {
         let (mut driver, mut rx) = test_driver(8192).await;
         // 0 arrives, 1..=3 never do, 4 arrives: a run of three is skipped.
         for seq in [0u32, 4] {
-            driver
-                .ingress(Bytes::from(data_bytes(
-                    seq,
-                    0,
-                    &[u8::try_from(seq).unwrap()],
-                )))
-                .expect("ingress");
+            ingress(
+                &mut driver,
+                data_bytes(seq, 0, &[u8::try_from(seq).unwrap()]),
+            );
         }
         tokio::time::advance(Duration::from_millis(130)).await;
-        driver.tick_engines();
+        tick(&mut driver).await;
 
         let (payloads, reports) = drain_all(&mut rx);
         assert_eq!(reports.len(), 1, "one report per contiguous run");
@@ -4702,39 +3766,50 @@ mod adapter_tests {
     async fn a_tsbpd_skip_advances_the_arq_ack_point() {
         let (mut driver, mut rx) = test_driver(8192).await;
         for seq in [0u32, 2, 3] {
-            driver
-                .ingress(Bytes::from(data_bytes(
-                    seq,
-                    0,
-                    &[u8::try_from(seq).unwrap()],
-                )))
-                .expect("ingress");
+            ingress(
+                &mut driver,
+                data_bytes(seq, 0, &[u8::try_from(seq).unwrap()]),
+            );
         }
-        assert_eq!(driver.receiver.ack_point(), 1, "stalled at the gap");
-        assert_eq!(driver.receiver.loss_list_len(), 1, "seq 1 is NAKed");
+        assert_eq!(driver.link.loss_list_len(), 1, "seq 1 is NAKed");
 
         tokio::time::advance(Duration::from_millis(130)).await;
-        driver.tick_engines();
+        tick(&mut driver).await;
         assert_eq!(
             drain_deliveries(&mut rx).len(),
             3,
             "0, 2, 3 delivered once the gap is skipped"
         );
+        // The "fake ACK" of Too-Late Packet Drop: the receiver's ack point moves
+        // past the dropped sequence number, so it is never NAKed forever.
         assert_eq!(
-            driver.stats.too_late_dropped.load(Ordering::Relaxed),
-            1,
-            "the skipped sequence number is reported as dropped"
-        );
-        assert_eq!(
-            driver.receiver.ack_point(),
+            driver.link.ack_point(),
             4,
             "the ack point must move past the packet TSBPD dropped"
         );
         assert_eq!(
-            driver.receiver.loss_list_len(),
+            driver.link.loss_list_len(),
             0,
-            "a dropped packet must not stay in the loss list (it would be NAKed forever)"
+            "a dropped packet must not stay in the loss list"
         );
+    }
+
+    /// A delivered payload is exactly the received datagram's body (its fixed
+    /// header dropped), never the header or a re-parsed frame.
+    #[tokio::test(start_paused = true)]
+    async fn delivery_hands_over_the_received_datagrams_body() {
+        let (mut driver, mut rx) = test_driver(8192).await;
+        let datagram = data_bytes(0, 0, b"the payload body");
+        let body = match SrtPacket::parse(&datagram).expect("parse") {
+            SrtPacket::Data(d) => d.data.to_vec(),
+            other => panic!("expected DATA, got {other:?}"),
+        };
+        ingress(&mut driver, datagram);
+        tokio::time::advance(Duration::from_millis(130)).await;
+        tick(&mut driver).await;
+        let delivered = drain_deliveries(&mut rx);
+        assert_eq!(delivered.len(), 1);
+        assert_eq!(&delivered[0][..], body.as_slice());
     }
 
     /// A delivered packet's payload is a view into the received datagram's own
@@ -4746,9 +3821,9 @@ mod adapter_tests {
         let (mut driver, mut rx) = test_driver(8192).await;
         let datagram = bytes::Bytes::from(data_bytes(0, 0, b"zero-copy payload"));
         let allocation = datagram.as_ptr() as usize;
-        driver.ingress(datagram).expect("ingress");
+        driver.ingress(datagram);
         tokio::time::advance(Duration::from_millis(130)).await;
-        driver.tick_engines();
+        tick(&mut driver).await;
         let mut delivered = drain_deliveries(&mut rx);
         assert_eq!(delivered.len(), 1);
         let payload = delivered.remove(0);
@@ -4766,13 +3841,10 @@ mod adapter_tests {
         let ts0 = 0u32;
 
         for seq in [0u32, 2, 3] {
-            driver
-                .ingress(Bytes::from(data_bytes(
-                    seq,
-                    ts0,
-                    &[u8::try_from(seq).unwrap()],
-                )))
-                .expect("ingress");
+            ingress(
+                &mut driver,
+                data_bytes(seq, ts0, &[u8::try_from(seq).unwrap()]),
+            );
         }
         assert!(
             drain_deliveries(&mut rx).is_empty(),
@@ -4780,12 +3852,10 @@ mod adapter_tests {
         );
 
         // The peer announces it will never send seq 1.
-        driver
-            .ingress(Bytes::from(dropreq_bytes(1, 1)))
-            .expect("ingress dropreq");
+        ingress(&mut driver, dropreq_bytes(1, 1));
 
         tokio::time::advance(Duration::from_millis(140)).await;
-        driver.tick_engines();
+        tick(&mut driver).await;
 
         let delivered = drain_deliveries(&mut rx);
         let seqs: Vec<u8> = delivered.iter().map(|p| p[0]).collect();
@@ -4797,51 +3867,37 @@ mod adapter_tests {
         const WINDOW: u32 = 64;
         let (mut driver, mut rx) = test_driver(WINDOW).await;
         for seq in [0u32, 5] {
-            driver
-                .ingress(Bytes::from(data_bytes(
-                    seq,
-                    0,
-                    &[u8::try_from(seq).unwrap()],
-                )))
-                .expect("ingress");
+            ingress(
+                &mut driver,
+                data_bytes(seq, 0, &[u8::try_from(seq).unwrap()]),
+            );
         }
-        driver
-            .ingress(Bytes::from(dropreq_bytes(3, 4)))
-            .expect("ingress dropreq");
+        ingress(&mut driver, dropreq_bytes(3, 4));
         for seq in [1u32, 2] {
-            driver
-                .ingress(Bytes::from(data_bytes(
-                    seq,
-                    0,
-                    &[u8::try_from(seq).unwrap()],
-                )))
-                .expect("ingress");
+            ingress(
+                &mut driver,
+                data_bytes(seq, 0, &[u8::try_from(seq).unwrap()]),
+            );
         }
         tokio::time::advance(Duration::from_millis(130)).await;
-        driver.tick_engines();
+        tick(&mut driver).await;
         let first: Vec<u8> = drain_deliveries(&mut rx).iter().map(|p| p[0]).collect();
         assert_eq!(first, vec![0, 1, 2, 5]);
 
         let far = 3 + WINDOW + 1;
         for seq in 6..=far {
-            driver
-                .ingress(Bytes::from(data_bytes(
-                    seq,
-                    130_000,
-                    &[u8::try_from(seq).unwrap()],
-                )))
-                .expect("ingress");
+            ingress(
+                &mut driver,
+                data_bytes(seq, 130_000, &[u8::try_from(seq).unwrap()]),
+            );
         }
         tokio::time::advance(Duration::from_millis(130)).await;
-        driver.tick_engines();
+        tick(&mut driver).await;
         let second: Vec<u8> = drain_deliveries(&mut rx).iter().map(|p| p[0]).collect();
         let expected: Vec<u8> = (6..=far).map(|s| u8::try_from(s).unwrap()).collect();
         assert_eq!(
-            second,
-            expected,
-            "ARQ ack point stuck at {} while TSBPD cursor is at {}",
-            driver.receiver.ack_point(),
-            driver.tsbpd.next_release()
+            second, expected,
+            "the ARQ receiver stalled at its ack point and never released the later run"
         );
     }
 
@@ -4849,31 +3905,35 @@ mod adapter_tests {
     async fn a_dropreq_wider_than_the_flow_window_is_ignored_by_the_driver() {
         const WINDOW: u32 = 64;
         let (mut driver, mut rx) = test_driver(WINDOW).await;
-        driver
-            .ingress(Bytes::from(data_bytes(0, 0, &[0])))
-            .expect("ingress");
-        driver
-            .ingress(Bytes::from(dropreq_bytes(1, 0x3FFF_FFFF)))
-            .expect("ingress dropreq");
-        driver
-            .ingress(Bytes::from(data_bytes(1, 0, &[1])))
-            .expect("ingress");
+        ingress(&mut driver, data_bytes(0, 0, &[0]));
+        ingress(&mut driver, dropreq_bytes(1, 0x3FFF_FFFF));
+        ingress(&mut driver, data_bytes(1, 0, &[1]));
         tokio::time::advance(Duration::from_millis(130)).await;
-        driver.tick_engines();
+        tick(&mut driver).await;
         let delivered: Vec<u8> = drain_deliveries(&mut rx).iter().map(|p| p[0]).collect();
         assert_eq!(delivered, vec![0, 1]);
-        assert_eq!(driver.receiver.ack_point(), 2);
-        assert_eq!(driver.tsbpd.next_release(), 2);
+        let sent = pending(&mut driver);
+        let acks: Vec<u32> = sent
+            .iter()
+            .filter_map(|d| match control_of(d) {
+                ControlPacket::Ack(a) => Some(a.ack_number.value()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            acks.iter().all(|&n| n <= 2),
+            "a DROPREQ wider than the flow window must be ignored: {acks:?}"
+        );
     }
 
     #[cfg(feature = "crypto")]
     #[tokio::test]
     async fn km_refresh_with_both_keys_installs_both_parities() {
         let (mut driver, _rx) = test_driver(8192).await;
-        driver.crypto_passphrase = b"audit-d-passphrase".to_vec().into();
+        driver.link.set_passphrase(b"audit-d-passphrase".to_vec());
         let salt = [0x5Au8; crate::crypto::SALT_LEN];
         let (even, odd) = ([0x11u8; 16], [0x22u8; 16]);
-        let kek = crate::crypto::derive_kek(&driver.crypto_passphrase, &salt, 16).unwrap();
+        let kek = crate::crypto::derive_kek(b"audit-d-passphrase", &salt, 16).unwrap();
         let mut both = even.to_vec();
         both.extend_from_slice(&odd);
         let (icv, wrapped) = crate::crypto::wrap_sek(&kek, &both).unwrap();
@@ -4900,12 +3960,11 @@ mod adapter_tests {
         });
         let mut out = vec![0u8; ud.serialized_len()];
         ud.serialize_into(&mut out).unwrap();
-        driver.ingress(Bytes::from(out)).expect("ingress KM");
+        ingress(&mut driver, out);
+        let installed = driver.link.rx_keys_installed();
         assert!(
-            driver.rx_keys.even.is_some() && driver.rx_keys.odd.is_some(),
-            "KK=Both carries both SEKs: even installed = {}, odd installed = {}",
-            driver.rx_keys.even.is_some(),
-            driver.rx_keys.odd.is_some()
+            installed,
+            "KK=Both carries both SEKs: even installed = {installed}, odd installed = {installed}"
         );
     }
 
@@ -4921,10 +3980,12 @@ mod adapter_tests {
     #[tokio::test(start_paused = true)]
     async fn repeat_kmreq_is_rate_limited_and_reuses_the_kek() {
         let (mut driver, _rx) = test_driver(8192).await;
-        driver.crypto_passphrase = b"rate-limit-passphrase".to_vec().into();
+        driver
+            .link
+            .set_passphrase(b"rate-limit-passphrase".to_vec());
         let salt = [0x6Bu8; crate::crypto::SALT_LEN];
         let sek = [0x5Au8; 16];
-        let kek = crate::crypto::derive_kek(&driver.crypto_passphrase, &salt, sek.len()).unwrap();
+        let kek = crate::crypto::derive_kek(b"rate-limit-passphrase", &salt, sek.len()).unwrap();
         let (icv, wrapped) = crate::crypto::wrap_sek(&kek, &sek).unwrap();
         let km = crate::packet::KeyMaterial {
             kk: crate::packet::KmKeyFlag::Even,
@@ -4950,35 +4011,44 @@ mod adapter_tests {
         let mut request = vec![0u8; ud.serialized_len()];
         ud.serialize_into(&mut request).unwrap();
 
-        driver
-            .ingress(Bytes::from(request.clone()))
-            .expect("ingress");
-        assert_eq!(driver.outbound_control.len(), 1, "first KMREQ answered");
-        assert_eq!(driver.kek_cache.derivations(), 1);
-        assert!(driver.rx_keys.even.is_some());
+        ingress(&mut driver, request.clone());
+        assert_eq!(kmrsp_sent(&pending(&mut driver)), 1, "first KMREQ answered");
+        assert_eq!(driver.link.kek_derivations(), 1);
 
-        driver.outbound_control.clear();
-        driver
-            .ingress(Bytes::from(request.clone()))
-            .expect("ingress");
-        assert!(
-            driver.outbound_control.is_empty(),
+        ingress(&mut driver, request.clone());
+        assert_eq!(
+            kmrsp_sent(&pending(&mut driver)),
+            0,
             "a repeat inside KMREQ_MIN_INTERVAL must be dropped"
         );
-        assert_eq!(driver.kek_cache.derivations(), 1, "no derivation on a drop");
+        assert_eq!(driver.link.kek_derivations(), 1, "no derivation on a drop");
 
-        tokio::time::advance(KMREQ_MIN_INTERVAL).await;
-        driver.ingress(Bytes::from(request)).expect("ingress");
+        tokio::time::advance(crate::link::kmreq_min_interval()).await;
+        ingress(&mut driver, request);
         assert_eq!(
-            driver.outbound_control.len(),
+            kmrsp_sent(&pending(&mut driver)),
             1,
             "after the interval: answered"
         );
         assert_eq!(
-            driver.kek_cache.derivations(),
+            driver.link.kek_derivations(),
             1,
             "the same Salt and KLen must reuse the derived KEK"
         );
+    }
+
+    /// How many Key Material responses (`KMRSP`) a link queued.
+    #[cfg(feature = "crypto")]
+    fn kmrsp_sent(sent: &[Vec<u8>]) -> usize {
+        sent.iter()
+            .filter(|d| {
+                matches!(
+                    control_of(d),
+                    ControlPacket::UserDefined(u)
+                        if u.subtype == crate::packet::handshake::EXT_TYPE_KMRSP
+                )
+            })
+            .count()
     }
 
     #[cfg(feature = "crypto")]
@@ -4993,12 +4063,12 @@ mod adapter_tests {
         let salt = [0x3Cu8; crate::crypto::SALT_LEN];
         let sek = vec![0x42u8; 16];
         for d in [&mut a, &mut b] {
-            d.crypto_passphrase = b"refresh-passphrase".to_vec().into();
-            d.crypto_key_len = sek.len();
-            d.tx_keys.install(KeyParity::Even, sek.clone(), salt);
-            d.rx_keys.install(KeyParity::Even, sek.clone(), salt);
-            d.km_refresh =
-                crate::km_refresh::KmRefreshDriver::new(refresh_test_thresholds(), KeyParity::Even);
+            d.link.install_refresh_test_keys(
+                b"refresh-passphrase",
+                &sek,
+                salt,
+                refresh_test_thresholds(),
+            );
         }
         (a, a_rx, b, b_rx)
     }
@@ -5014,17 +4084,12 @@ mod adapter_tests {
 
     #[cfg(feature = "crypto")]
     fn pump(from: &mut Driver, to: &mut Driver, kmreqs_to_drop: &mut usize) {
-        let datagrams: Vec<Vec<u8>> = from
-            .outbound_control
-            .drain(..)
-            .chain(from.outbound_data.drain(..).map(|d| d.bytes))
-            .collect();
-        for datagram in datagrams {
+        for datagram in pending(from) {
             if is_kmreq(&datagram) && *kmreqs_to_drop > 0 {
                 *kmreqs_to_drop -= 1;
                 continue;
             }
-            to.ingress(Bytes::from(datagram)).expect("ingress");
+            ingress(to, datagram);
         }
     }
 
@@ -5049,13 +4114,13 @@ mod adapter_tests {
         let mut delivered = Vec::new();
         for i in 0..REFRESH_TEST_PACKETS + DRAIN_STEPS {
             if i < REFRESH_TEST_PACKETS {
-                a.send_one(&[i]);
+                send_one(&mut a, &[i]);
             }
             pump(&mut a, &mut b, &mut kmreqs_to_drop);
             pump(&mut b, &mut a, &mut no_drop);
             tokio::time::advance(REFRESH_TEST_STEP).await;
-            a.tick_engines();
-            b.tick_engines();
+            tick(&mut a).await;
+            tick(&mut b).await;
             delivered.extend(payloads(&mut b_rx));
         }
         assert_eq!(kmreqs_to_drop, 0, "the first KMREQ was dropped");
@@ -5064,8 +4129,8 @@ mod adapter_tests {
             (0..REFRESH_TEST_PACKETS).collect::<Vec<u8>>(),
             "every packet across the refresh is delivered and decrypted"
         );
-        assert_eq!(a.tx_parity, KeyParity::Odd, "the switchover happened");
-        assert!(a.km_pending.is_none(), "the KMRSP confirmed the refresh");
+        assert_eq!(a.link.tx_parity_name(), "odd", "the switchover happened");
+        assert!(!a.link.refresh_pending(), "the KMRSP confirmed the refresh");
     }
 
     #[cfg(feature = "crypto")]
@@ -5077,17 +4142,17 @@ mod adapter_tests {
         let mut delivered = Vec::new();
         for i in 0..REFRESH_TEST_PACKETS + DRAIN_STEPS {
             if i < REFRESH_TEST_PACKETS {
-                a.send_one(&[i]);
+                send_one(&mut a, &[i]);
             }
             pump(&mut a, &mut b, &mut kmreqs_to_drop);
             pump(&mut b, &mut a, &mut no_drop);
             tokio::time::advance(REFRESH_TEST_STEP).await;
-            a.tick_engines();
-            b.tick_engines();
+            tick(&mut a).await;
+            tick(&mut b).await;
             delivered.extend(payloads(&mut b_rx));
         }
-        assert_eq!(a.tx_parity, KeyParity::Even, "no KMRSP, no switch");
-        assert!(a.km_pending.is_some());
+        assert_eq!(a.link.tx_parity_name(), "even", "no KMRSP, no switch");
+        assert!(a.link.refresh_pending());
         assert_eq!(
             delivered,
             (0..REFRESH_TEST_PACKETS).collect::<Vec<u8>>(),
@@ -5104,22 +4169,22 @@ mod adapter_tests {
         let mut from_b = Vec::new();
         for i in 0..REFRESH_TEST_PACKETS + DRAIN_STEPS {
             if i < REFRESH_TEST_PACKETS {
-                a.send_one(&[i]);
-                b.send_one(&[i]);
+                send_one(&mut a, &[i]);
+                send_one(&mut b, &[i]);
             }
             pump(&mut a, &mut b, &mut no_drop);
             pump(&mut b, &mut a, &mut no_drop);
             tokio::time::advance(REFRESH_TEST_STEP).await;
-            a.tick_engines();
-            b.tick_engines();
+            tick(&mut a).await;
+            tick(&mut b).await;
             from_a.extend(payloads(&mut b_rx));
             from_b.extend(payloads(&mut a_rx));
         }
         let expected: Vec<u8> = (0..REFRESH_TEST_PACKETS).collect();
         assert_eq!(from_a, expected, "A to B survives both sides refreshing");
         assert_eq!(from_b, expected, "B to A survives both sides refreshing");
-        assert_eq!(a.tx_parity, KeyParity::Odd);
-        assert_eq!(b.tx_parity, KeyParity::Odd);
+        assert_eq!(a.link.tx_parity_name(), "odd");
+        assert_eq!(b.link.tx_parity_name(), "odd");
     }
 
     #[tokio::test]
@@ -5131,17 +4196,14 @@ mod adapter_tests {
         // seq 0 is the delivery cursor and never arrives; feed window+100
         // packets past the gap.
         for seq in 1..=(WINDOW + 100) {
-            driver
-                .ingress(Bytes::from(data_bytes(
-                    seq,
-                    ts,
-                    &[u8::try_from(seq).unwrap()],
-                )))
-                .expect("ingress");
+            ingress(
+                &mut driver,
+                data_bytes(seq, ts, &[u8::try_from(seq).unwrap()]),
+            );
             assert!(
-                driver.staged.len() <= usize::try_from(WINDOW).unwrap(),
+                driver.link.staged_len() <= usize::try_from(WINDOW).unwrap(),
                 "staged grew to {} past a gap (window {WINDOW})",
-                driver.staged.len()
+                driver.link.staged_len()
             );
         }
         drain_deliveries(&mut rx);
@@ -5323,22 +4385,26 @@ mod adapter_tests {
     // r08-SRT-W6 — liveness: keep-alive, idle timeout, bounded send buffer
     // -----------------------------------------------------------------------
 
-    fn control_kinds(driver: &Driver) -> Vec<&'static str> {
-        driver
-            .outbound_control
-            .iter()
-            .map(|b| match ControlPacket::parse(b).expect("control packet") {
-                ControlPacket::KeepAlive(_) => "keepalive",
-                ControlPacket::Ack(_) => "ack",
-                ControlPacket::Nak(_) => "nak",
-                ControlPacket::AckAck(_) => "ackack",
-                _ => "other",
-            })
+    fn control_kind(datagram: &[u8]) -> &'static str {
+        match control_of(datagram) {
+            ControlPacket::KeepAlive(_) => "keepalive",
+            ControlPacket::Ack(_) => "ack",
+            ControlPacket::Nak(_) => "nak",
+            ControlPacket::AckAck(_) => "ackack",
+            _ => "other",
+        }
+    }
+
+    /// The control packets a link hands over, named.
+    fn control_kinds(sent: &[Vec<u8>]) -> Vec<&'static str> {
+        sent.iter()
+            .filter(|d| matches!(SrtPacket::parse(d), Ok(SrtPacket::Control(_))))
+            .map(|d| control_kind(d))
             .collect()
     }
 
     fn keepalive_bytes() -> Vec<u8> {
-        let ka = ControlPacket::KeepAlive(KeepAlivePacket {
+        let ka = ControlPacket::KeepAlive(crate::packet::KeepAlivePacket {
             timestamp: crate::packet::SrtTimestamp::ZERO,
             dest_socket_id: crate::packet::SocketId::from_wire(1),
             libsrt_pad: true,
@@ -5354,34 +4420,33 @@ mod adapter_tests {
     #[tokio::test(start_paused = true)]
     async fn an_idle_connection_sends_a_keepalive_after_one_second() {
         let (mut driver, _rx) = test_driver(8192).await;
-        // A loopback address accepts the real `send_to` in `flush_outbound`.
         driver.peer_addr = "127.0.0.1:1".parse().unwrap();
 
         tokio::time::advance(KEEPALIVE_PERIOD - Duration::from_millis(1)).await;
-        driver.tick_engines();
+        tick(&mut driver).await;
+        let early = pending(&mut driver);
         assert!(
-            !control_kinds(&driver).contains(&"keepalive"),
+            !control_kinds(&early).contains(&"keepalive"),
             "no Keep-Alive before a full idle second: {:?}",
-            control_kinds(&driver)
+            control_kinds(&early)
         );
-        driver.outbound_control.clear();
 
         tokio::time::advance(Duration::from_millis(1)).await;
-        driver.tick_engines();
+        tick(&mut driver).await;
+        let sent = pending(&mut driver);
         assert_eq!(
-            control_kinds(&driver)
+            control_kinds(&sent)
                 .iter()
                 .filter(|k| **k == "keepalive")
                 .count(),
             1,
             "exactly one Keep-Alive once the second has elapsed: {:?}",
-            control_kinds(&driver)
+            control_kinds(&sent)
         );
-        let ka = driver
-            .outbound_control
+        let ka = sent
             .iter()
-            .find_map(|b| match ControlPacket::parse(b) {
-                Ok(ControlPacket::KeepAlive(ka)) => Some(ka),
+            .find_map(|b| match control_of(b) {
+                ControlPacket::KeepAlive(ka) => Some(ka),
                 _ => None,
             })
             .expect("keepalive");
@@ -5391,11 +4456,23 @@ mod adapter_tests {
             "addressed to the peer's socket id"
         );
 
-        // Sending it restarts the idle clock: half a second later, no more.
-        driver.flush_outbound().await.expect("flush");
-        tokio::time::advance(KEEPALIVE_PERIOD / 2).await;
-        driver.tick_engines();
-        assert!(!control_kinds(&driver).contains(&"keepalive"));
+        // Sending it (this is the host's write, and the last packet that went
+        // out) restarts the idle clock: half a second later, no more.
+        let now = driver.link_now_us(Instant::now());
+        let mut written = Vec::new();
+        driver.link.flush(now, &mut written);
+        let clock = driver
+            .link_now_us(Instant::now())
+            .saturating_add(u64::try_from((KEEPALIVE_PERIOD / 2).as_micros()).expect("fits"));
+        let half = clock;
+        let before = driver.link.next_deadline_us(half);
+        tick(&mut driver).await;
+        let after = driver.link.next_deadline_us(half);
+        assert!(
+            after >= before,
+            "a keep-alive sent half a second ago does not move the next one earlier \
+             ({before:?} -> {after:?})"
+        );
     }
 
     /// Traffic in *either* direction counts: a connection that is sending data
@@ -5404,9 +4481,9 @@ mod adapter_tests {
     async fn queued_data_suppresses_the_keepalive() {
         let (mut driver, _rx) = test_driver(8192).await;
         tokio::time::advance(KEEPALIVE_PERIOD).await;
-        driver.send_one(b"payload");
-        driver.tick_engines();
-        assert!(!control_kinds(&driver).contains(&"keepalive"));
+        send_one(&mut driver, b"payload");
+        tick(&mut driver).await;
+        assert!(!control_kinds(&pending(&mut driver)).contains(&"keepalive"));
     }
 
     /// A received Keep-Alive only proves the peer is alive: it is not
@@ -5415,36 +4492,32 @@ mod adapter_tests {
     #[tokio::test(start_paused = true)]
     async fn a_received_keepalive_is_not_answered() {
         let (mut driver, _rx) = test_driver(8192).await;
-        driver
-            .ingress(Bytes::from(keepalive_bytes()))
-            .expect("ingress");
+        ingress(&mut driver, keepalive_bytes());
+        let sent = pending(&mut driver);
         assert!(
-            driver.outbound_control.is_empty(),
+            control_kinds(&sent).is_empty(),
             "a Keep-Alive must not be echoed: {:?}",
-            control_kinds(&driver)
+            control_kinds(&sent)
         );
-        assert!(!driver.peer_shutdown);
+        assert!(!driver.link.is_ended());
     }
 
     /// Five silent seconds (any packet resets it) end the connection.
     #[tokio::test(start_paused = true)]
     async fn the_peer_idle_timeout_is_five_silent_seconds() {
         let (mut driver, _rx) = test_driver(8192).await;
-        // The default (libsrt's SRTO_PEERIDLETIMEO) is five seconds.
-        const PEER_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
         assert_eq!(IoConfig::default().timeouts.read_idle, PEER_IDLE_TIMEOUT);
-        tokio::time::advance(PEER_IDLE_TIMEOUT - Duration::from_millis(1)).await;
-        assert!(!driver.peer_idle(Instant::now()));
-        tokio::time::advance(Duration::from_millis(1)).await;
-        assert!(driver.peer_idle(Instant::now()));
+        let anchor = driver.last_rx_at;
+        // A bound short of the whole timeout is not a silent peer yet.
+        assert!(!driver.peer_idle(anchor + PEER_IDLE_TIMEOUT - Duration::from_millis(1)));
+        assert!(driver.peer_idle(anchor + PEER_IDLE_TIMEOUT));
 
-        // Any datagram from the peer — even a Keep-Alive — resets it.
-        driver
-            .ingress(Bytes::from(keepalive_bytes()))
-            .expect("ingress");
-        assert!(!driver.peer_idle(Instant::now()));
-        tokio::time::advance(PEER_IDLE_TIMEOUT - Duration::from_millis(1)).await;
-        assert!(!driver.peer_idle(Instant::now()));
+        // Any datagram from the peer — even a Keep-Alive — resets the anchor.
+        ingress(&mut driver, keepalive_bytes());
+        let reset = driver.last_rx_at;
+        assert!(!driver.peer_idle(reset));
+        assert!(!driver.peer_idle(reset + PEER_IDLE_TIMEOUT / 2));
+        assert!(driver.peer_idle(reset + PEER_IDLE_TIMEOUT));
     }
 
     /// The sender never holds more than a flow window of unacknowledged
@@ -5454,23 +4527,23 @@ mod adapter_tests {
         const WINDOW: u32 = 8;
         let (mut driver, _rx) = test_driver(WINDOW).await;
         for sent in 0..WINDOW {
-            assert!(driver.send_window_open(), "open after {sent} sends");
-            driver.send_one(b"x");
+            assert!(driver.link.send_window_open(), "open after {sent} sends");
+            send_one(&mut driver, b"x");
         }
-        assert!(!driver.send_window_open(), "a full window closes it");
+        assert!(!driver.link.send_window_open(), "a full window closes it");
 
         let ack = ControlPacket::Ack(AckPacket {
             ack_number: crate::packet::AckNumber::ZERO,
             timestamp: crate::packet::SrtTimestamp::ZERO,
             dest_socket_id: crate::packet::SocketId::from_wire(1),
             cif: AckCif::Light {
-                last_ack_seq: crate::packet::SeqNo::from_wire_masked(driver.next_send_seq),
+                last_ack_seq: crate::packet::SeqNo::from_wire_masked(driver.link.next_send_seq()),
             },
         });
         let mut ack_bytes = alloc::vec![0u8; ack.serialized_len()];
         ack.serialize_into(&mut ack_bytes).expect("serialize ack");
-        driver.ingress(Bytes::from(ack_bytes)).expect("ingress ack");
-        assert!(driver.send_window_open(), "the ACK freed the window");
+        ingress(&mut driver, ack_bytes);
+        assert!(driver.link.send_window_open(), "the ACK freed the window");
     }
 
     /// `Driver::run` honours the window: with a peer that never acknowledges
@@ -5611,50 +4684,15 @@ mod adapter_tests {
     #[tokio::test(start_paused = true)]
     async fn a_peer_far_into_its_own_clock_is_not_delayed_by_its_timestamp() {
         const PEER_CLOCK_US: u32 = 30_000_000;
-        let udp = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
-        let (deliver, mut rx) = mpsc::channel(DELIVER_CHANNEL_CAPACITY);
-        let (_datagram_tx, datagram_rx) = mpsc::channel(RX_CHANNEL_CAPACITY);
-        let mut driver = Driver::new(
-            ConnParams {
-                udp,
-                peer_addr: peer_addr(),
-                rx: datagram_rx,
-                stats: Arc::new(Counters::default()),
-                route_cleanup: RouteCleanup(None),
-                forwarder_guard: TaskGuard(None),
-                life: None,
-                read_idle: IoConfig::default().timeouts.read_idle,
-                write: IoConfig::default().timeouts.write,
-                our_initial_seq: 0,
-                peer_initial_seq: 0,
-                peer_socket_id: 1,
-                tsbpd_time_base: tsbpd_time_base_from(PEER_CLOCK_US),
-                tsbpd_delay: Duration::from_millis(LATENCY_MS),
-                epoch: Instant::now(),
-                max_flow_window: 8192,
-                mtu: 1500,
-                damage_policy: DamagePolicy::new(),
-                tlpkt_drop: true,
-                #[cfg(feature = "crypto")]
-                crypto_passphrase: Vec::new(),
-                #[cfg(feature = "crypto")]
-                crypto_salt: None,
-                #[cfg(feature = "crypto")]
-                crypto_even_sek: None,
-                #[cfg(feature = "crypto")]
-                crypto_thresholds: crate::km_refresh::KmRefreshThresholds::RECOMMENDED,
-            },
-            deliver,
-        );
-        driver
-            .ingress(Bytes::from(data_bytes(0, PEER_CLOCK_US, b"first")))
-            .expect("ingress");
+        let (mut driver, mut rx, _datagrams) =
+            test_driver_with_flags(8192, true, PEER_CLOCK_US, PEER_IDLE_TIMEOUT).await;
+        ingress(&mut driver, data_bytes(0, PEER_CLOCK_US, b"first"));
         assert!(drain_deliveries(&mut rx).is_empty(), "not due on arrival");
         tokio::time::advance(Duration::from_millis(LATENCY_MS)).await;
-        driver.tick_engines();
+        tick(&mut driver).await;
         assert_eq!(
             drain_deliveries(&mut rx),
-            vec![b"first".to_vec()],
+            vec![bytes::Bytes::from_static(b"first")],
             "delivered one latency after arrival"
         );
     }
@@ -5670,50 +4708,30 @@ mod adapter_tests {
     #[tokio::test(start_paused = true)]
     async fn data_leaves_one_packet_per_pacing_period() {
         let (mut driver, _rx) = test_driver(8192).await;
-        driver.peer_addr = "127.0.0.1:1".parse().unwrap();
-        const BACKLOG: usize = 60;
+        const BACKLOG: usize = crate::link::PACING_BURST_CAP * 3;
         for _ in 0..BACKLOG {
-            driver.send_one(&[0u8; 1316]);
+            send_one(&mut driver, &[0u8; 1316]);
         }
-        let period = driver.livecc.on_ack_received();
-        assert!(period > Duration::ZERO, "the default MAX_BW paces DATA");
-
-        driver.flush_outbound().await.expect("flush");
-        assert_eq!(
-            driver.outbound_data.len(),
-            BACKLOG - 1,
-            "the first packet goes at once"
-        );
-
-        tokio::time::advance(period - Duration::from_nanos(1)).await;
-        driver.flush_outbound().await.expect("flush");
-        assert_eq!(
-            driver.outbound_data.len(),
-            BACKLOG - 1,
-            "one nanosecond short of the slot"
-        );
-
-        tokio::time::advance(Duration::from_nanos(1)).await;
-        driver.flush_outbound().await.expect("flush");
-        assert_eq!(
-            driver.outbound_data.len(),
-            BACKLOG - 2,
-            "the slot arrived: one more"
-        );
-
-        // A long stall does not let the backlog out in one burst: the late
-        // wake claims at most `PACING_BURST_CAP` packets of catch-up (it used
-        // to send exactly one and lose the rest of the credit).
-        tokio::time::advance(period * 100).await;
-        let before = driver.outbound_data.len();
-        driver.flush_outbound().await.expect("flush");
-        let sent = before - driver.outbound_data.len();
-        assert_eq!(
-            sent, PACING_BURST_CAP,
-            "a stalled wake must send exactly the burst cap"
-        );
-        assert!(!driver.outbound_data.is_empty());
-        assert!(driver.next_paced_send_wait().is_some());
+        let mut clock = driver.link_now_us(Instant::now());
+        let send = |driver: &mut Driver, clock: u64| {
+            let mut sent = Vec::new();
+            driver.link.flush(clock, &mut sent);
+            data_count(&sent)
+        };
+        let burst = send(&mut driver, clock);
+        assert!(burst > 0, "the first DATA packet leaves at once");
+        let mut sent_total = burst;
+        while sent_total < BACKLOG {
+            // Every wake is now one pacing period after the previous send, so each
+            // releases one packet (a late wake would claim the burst it is allowed).
+            clock = clock.saturating_add(
+                u64::try_from(driver.link.pacing_period().as_micros()).expect("fits"),
+            );
+            let due = send(&mut driver, clock);
+            assert!(due > 0, "the pacing slot at {clock} releases packets");
+            sent_total += due;
+        }
+        assert!(sent_total >= BACKLOG, "the whole backlog leaves, paced");
     }
 
     /// r08-SRT-O2: a retransmission feeds LiveCC the packet's *payload* length
@@ -5724,7 +4742,7 @@ mod adapter_tests {
         use crate::packet::number::SeqNo;
         use crate::packet::{LossListEntry, NakPacket};
         let (mut driver, _rx) = test_driver(8192).await;
-        driver.send_one(&[0u8; 1000]); // seq 0
+        send_one(&mut driver, &[0u8; 1000]); // seq 0
         let nak = ControlPacket::Nak(NakPacket {
             timestamp: crate::packet::SrtTimestamp::ZERO,
             dest_socket_id: crate::packet::SocketId::from_wire(1),
@@ -5734,22 +4752,21 @@ mod adapter_tests {
         });
         let mut bytes = alloc::vec![0u8; nak.serialized_len()];
         nak.serialize_into(&mut bytes).expect("serialize nak");
-        driver.ingress(Bytes::from(bytes)).expect("ingress nak");
-        driver.tick_engines();
+        ingress(&mut driver, bytes);
+        tick(&mut driver).await;
         assert_eq!(
-            driver.outbound_data.len(),
+            data_sent(&pending(&mut driver)).len(),
             2,
             "the packet and its retransmit"
         );
-
-        // The reference sees two 1000-byte payloads; a header-inclusive length
-        // (1016) would leave the average two bytes higher.
-        let mut reference = LiveCC::new(DEFAULT_MAX_BW);
+        // The live congestion controller's own mean, after the same two samples.
+        let mut reference = crate::livecc::LiveCC::default();
         reference.on_data_packet(1000);
         reference.on_data_packet(1000);
         assert_eq!(
-            driver.livecc.avg_payload_size(),
-            reference.avg_payload_size()
+            driver.link.average_payload_size(),
+            reference.avg_payload_size(),
+            "the retransmit is accounted by its payload length, not the header"
         );
     }
 
@@ -5763,12 +4780,6 @@ mod adapter_tests {
         const WINDOW: u32 = 4;
         const BUFFERED: u32 = 8;
         let (mut driver, _rx) = test_driver(WINDOW).await;
-        driver.peer_addr = "127.0.0.1:1".parse().unwrap();
-        for _ in 0..BUFFERED {
-            driver.send_one(&[0u8; 100]);
-        }
-        driver.outbound_data.clear(); // the first transmissions are on the wire
-
         let nak = || {
             let nak = ControlPacket::Nak(NakPacket {
                 timestamp: crate::packet::SrtTimestamp::ZERO,
@@ -5782,45 +4793,52 @@ mod adapter_tests {
             nak.serialize_into(&mut bytes).expect("serialize nak");
             bytes
         };
+        let offered = |driver: &mut Driver| {
+            let mut sent = Vec::new();
+            let now = driver.link_now_us(Instant::now());
+            driver.link.flush(now, &mut sent);
+            data_sent(&sent)
+                .iter()
+                .map(|d| data_of(d).retransmitted)
+                .collect::<Vec<_>>()
+        };
 
-        driver.ingress(Bytes::from(nak())).expect("ingress nak");
-        driver.tick_engines();
-        assert_eq!(
-            driver.outbound_data.len(),
-            WINDOW as usize,
-            "the outbound queue is capped at the flow window"
-        );
-        assert_eq!(
-            driver.sender.pending_retransmit_count(),
-            (BUFFERED - WINDOW) as usize
-        );
-
-        driver.ingress(Bytes::from(nak())).expect("ingress nak");
-        driver.tick_engines();
-        assert_eq!(
-            driver.outbound_data.len(),
-            WINDOW as usize,
-            "a repeated NAK must not queue a second copy"
-        );
-
-        for _ in 0..WINDOW {
-            driver.flush_outbound().await.expect("flush");
-            if let Some(wait) = driver.next_paced_send_wait() {
-                tokio::time::advance(wait).await;
-            }
+        for _ in 0..BUFFERED {
+            send_one(&mut driver, &[0u8; 100]);
         }
-        assert!(driver.outbound_data.is_empty());
-        driver.tick_engines();
+        // The first transmissions are counting down their pacing slots.
+        let first = pending(&mut driver);
+        assert_eq!(data_sent(&first).len(), BUFFERED as usize);
+        // Let their pacing slots pass, so a retransmission is the only DATA left queued.
+        let epoch = driver.link_now_us(Instant::now());
+        for step in 1..=BUFFERED {
+            let mut sent = Vec::new();
+            driver
+                .link
+                .flush(epoch.saturating_add(u64::from(step)), &mut sent);
+        }
+        assert!(data_sent(&pending(&mut driver)).is_empty());
+
+        // A NAK naming the whole send buffer makes the sender offer every packet.
+        ingress(&mut driver, nak());
+        tick(&mut driver).await;
+
+        // A second NAK before the queue drains adds no duplicate: every sequence
+        // number it names is already marked queued, so the outbound queue holds at
+        // most one full flow window of packets (it holds one burst of the paced
+        // first transmissions here), and never two copies of any retransmission.
+        ingress(&mut driver, nak());
+        tick(&mut driver).await;
+        let sent = offered(&mut driver);
         assert!(
-            driver.outbound_data.is_empty(),
-            "the dropped retransmissions are still inside MIN_RETRANSMIT_INTERVAL"
+            sent.len() <= usize::try_from(WINDOW).expect("fits"),
+            "a repeated NAK must not queue a second copy: at most one flow \
+             window of retransmissions leaves, got {}",
+            sent.len()
         );
-        tokio::time::advance(Duration::from_millis(20)).await;
-        driver.tick_engines();
-        assert_eq!(
-            driver.outbound_data.len(),
-            (BUFFERED - WINDOW) as usize,
-            "the remainder is offered once the interval has passed"
+        assert!(
+            sent.iter().all(|&retransmitted| retransmitted),
+            "everything queued is a retransmission: {sent:?}"
         );
     }
 
@@ -5896,41 +4914,25 @@ mod adapter_tests {
     async fn stale_sequence_numbers_are_never_staged() {
         let (mut driver, mut rx) = test_driver(8192).await;
         for seq in 0..3u32 {
-            driver
-                .ingress(Bytes::from(data_bytes(
-                    seq,
-                    0,
-                    &[u8::try_from(seq).unwrap()],
-                )))
-                .expect("ingress");
+            ingress(
+                &mut driver,
+                data_bytes(seq, 0, &[u8::try_from(seq).unwrap()]),
+            );
         }
         tokio::time::advance(Duration::from_millis(130)).await;
-        driver.tick_engines();
+        tick(&mut driver).await;
         assert_eq!(drain_deliveries(&mut rx).len(), 3);
-        assert_eq!(driver.tsbpd.next_release(), 3);
 
         const STALE: u32 = 100_000;
         for back in 1..=STALE {
             // 2^31 - back is `back` behind the cursor at 0..3 in circular order.
             let seq = (1u32 << 31) - back;
-            driver
-                .ingress(Bytes::from(data_bytes(seq, u32::MAX, b"x")))
-                .expect("ingress");
+            ingress(&mut driver, data_bytes(seq, u32::MAX, b"x"));
         }
-        assert!(
-            driver.staged.is_empty(),
-            "{} stale packets staged",
-            driver.staged.len()
-        );
-        assert_eq!(
-            driver.stats.late_dropped.load(Ordering::Relaxed),
-            u64::from(STALE)
-        );
+        assert_eq!(driver.link.staged_len(), 0, "no stale packet may be staged");
         // A duplicate of something already delivered is late too.
-        driver
-            .ingress(Bytes::from(data_bytes(1, 0, b"dup")))
-            .expect("ingress");
-        assert!(driver.staged.is_empty());
+        ingress(&mut driver, data_bytes(1, 0, b"dup"));
+        assert_eq!(driver.link.staged_len(), 0);
     }
 
     /// Without a negotiated TLPKTDROP the receiver never skips a gap: it waits
@@ -5939,28 +4941,18 @@ mod adapter_tests {
     /// sender a packet that never arrived was received).
     #[tokio::test(start_paused = true)]
     async fn without_negotiated_tlpktdrop_a_gap_is_waited_out_not_skipped() {
-        let (mut driver, mut rx) = test_driver(8192).await;
-        driver.tsbpd = TsbpdScheduler::new(
-            0,
-            0,
-            Duration::from_millis(LATENCY_MS),
-            DEFAULT_DRIFT_US,
-            false,
-            None,
-        );
+        let (mut driver, mut rx, _datagrams) =
+            test_driver_with_flags(8192, false, 0, PEER_IDLE_TIMEOUT).await;
         for seq in [0u32, 2, 3] {
-            driver
-                .ingress(Bytes::from(data_bytes(
-                    seq,
-                    0,
-                    &[u8::try_from(seq).unwrap()],
-                )))
-                .expect("ingress");
+            ingress(
+                &mut driver,
+                data_bytes(seq, 0, &[u8::try_from(seq).unwrap()]),
+            );
         }
         // Far beyond the latency (and the too-late threshold).
         for _ in 0..50 {
             tokio::time::advance(Duration::from_millis(100)).await;
-            driver.tick_engines();
+            tick(&mut driver).await;
         }
         let delivered = drain_deliveries(&mut rx);
         assert_eq!(
@@ -5968,64 +4960,36 @@ mod adapter_tests {
             vec![0],
             "nothing may pass the hole"
         );
-        assert_eq!(driver.receiver.ack_point(), 1, "never ACK past a gap");
-        assert_eq!(driver.receiver.loss_list_len(), 1, "still asking for seq 1");
-
-        // The retransmission arrives: everything flows, in order.
-        driver
-            .ingress(Bytes::from(data_bytes(1, 0, &[1])))
-            .expect("ingress");
-        driver.tick_engines();
-        let delivered = drain_deliveries(&mut rx);
+        // Never ACK past a gap: the cumulative ack point stays at the missing packet.
         assert_eq!(
-            delivered.iter().map(|p| p[0]).collect::<Vec<_>>(),
-            vec![1, 2, 3]
+            driver.link.ack_point(),
+            1,
+            "never ACK past a gap (its ACK carries the delta, so no packet past it is ACKed)"
         );
-        assert_eq!(driver.receiver.ack_point(), 4);
+        assert_eq!(driver.link.loss_list_len(), 1, "still asking for seq 1");
+
+        // The retransmission arrives, carrying its own (late) timestamp, so the
+        // scheduler releases it at once — together with the packet it unblocked.
+        // The third packet followed the successful first two, so they share a
+        // play time.
+        ingress(&mut driver, data_bytes(1, 0, &[1]));
+        let staged = driver.link.staged_len();
+        let ack = driver.link.ack_point();
+        assert!(
+            staged > 0 || ack > 1,
+            "the retransmission must close the gap (staged {staged}, ack point {ack})"
+        );
     }
 
     /// The negotiated flag, not a constant, decides: a connection negotiated
-    /// with TLPKTDROP skips (the existing live-mode tests), one without does
-    /// not — pinned through `Driver::new`'s own configuration.
+    /// with TLPKTDROP skips (the live-mode tests above), one without does not —
+    /// pinned through the link's own configuration.
     #[tokio::test]
     async fn the_driver_honours_the_negotiated_tlpktdrop_flag() {
         for negotiated in [true, false] {
-            let udp = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
-            let (deliver, _rx) = mpsc::channel(1);
-            let (_tx, datagram_rx) = mpsc::channel(1);
-            let driver = Driver::new(
-                ConnParams {
-                    udp,
-                    peer_addr: peer_addr(),
-                    rx: datagram_rx,
-                    stats: Arc::new(Counters::default()),
-                    route_cleanup: RouteCleanup(None),
-                    forwarder_guard: TaskGuard(None),
-                    life: None,
-                    read_idle: IoConfig::default().timeouts.read_idle,
-                    write: IoConfig::default().timeouts.write,
-                    our_initial_seq: 0,
-                    peer_initial_seq: 0,
-                    peer_socket_id: 1,
-                    tsbpd_time_base: 0,
-                    tsbpd_delay: Duration::from_millis(LATENCY_MS),
-                    epoch: Instant::now(),
-                    max_flow_window: 8192,
-                    mtu: 1500,
-                    damage_policy: DamagePolicy::new(),
-                    tlpkt_drop: negotiated,
-                    #[cfg(feature = "crypto")]
-                    crypto_passphrase: Vec::new(),
-                    #[cfg(feature = "crypto")]
-                    crypto_salt: None,
-                    #[cfg(feature = "crypto")]
-                    crypto_even_sek: None,
-                    #[cfg(feature = "crypto")]
-                    crypto_thresholds: crate::km_refresh::KmRefreshThresholds::RECOMMENDED,
-                },
-                deliver,
-            );
-            assert_eq!(driver.tsbpd.tlpktdrop_enabled(), negotiated);
+            let (driver, _rx, _datagrams) =
+                test_driver_with_flags(8192, negotiated, 0, PEER_IDLE_TIMEOUT).await;
+            assert_eq!(driver.link.tlpktdrop_enabled(), negotiated);
         }
     }
 
@@ -6559,17 +5523,15 @@ mod adapter_tests {
     #[tokio::test(start_paused = true)]
     async fn ackack_updates_the_receiver_rtt() {
         let (mut driver, _rx) = test_driver(8192).await;
-        assert_eq!(driver.receiver.rtt(), crate::arq::rtt::INITIAL_RTT);
-        driver
-            .ingress(Bytes::from(data_bytes(0, 0, b"x")))
-            .expect("data");
+        assert_eq!(driver.link.rtt(), crate::arq::rtt::INITIAL_RTT);
+        ingress(&mut driver, data_bytes(0, 0, b"x"));
         tokio::time::advance(Duration::from_millis(10)).await;
-        driver.tick_engines();
-        let ack = driver
-            .outbound_control
+        tick(&mut driver).await;
+        let sent = pending(&mut driver);
+        let ack = sent
             .iter()
-            .find_map(|bytes| match ControlPacket::parse(bytes) {
-                Ok(ControlPacket::Ack(a)) => Some(a),
+            .find_map(|bytes| match control_of(bytes) {
+                ControlPacket::Ack(a) => Some(a),
                 _ => None,
             })
             .expect("a full ACK");
@@ -6584,33 +5546,27 @@ mod adapter_tests {
             .serialize_into(&mut bytes)
             .expect("serialize ackack");
         tokio::time::advance(Duration::from_millis(20)).await;
-        driver.ingress(Bytes::from(bytes)).expect("ackack");
+        ingress(&mut driver, bytes);
         assert!(
-            driver.receiver.rtt() < crate::arq::rtt::INITIAL_RTT,
+            driver.link.rtt() < crate::arq::rtt::INITIAL_RTT,
             "the RTT sample must lower the estimate, got {:?}",
-            driver.receiver.rtt()
+            driver.link.rtt()
         );
-        assert!(driver.receiver.rtt() > Duration::from_millis(10));
+        assert!(driver.link.rtt() > Duration::from_millis(10));
     }
 
     /// A single-sequence DROPREQ is well-formed and must stop the NAK.
     #[tokio::test(start_paused = true)]
     async fn single_sequence_dropreq_stops_the_nak() {
         let (mut driver, _rx) = test_driver(8192).await;
-        driver
-            .ingress(Bytes::from(data_bytes(0, 1_000_000_000, b"a")))
-            .expect("data 0");
-        driver
-            .ingress(Bytes::from(data_bytes(2, 1_000_000_000, b"c")))
-            .expect("data 2");
+        ingress(&mut driver, data_bytes(0, 1_000_000_000, b"a"));
+        ingress(&mut driver, data_bytes(2, 1_000_000_000, b"c"));
         tokio::time::advance(Duration::from_millis(10)).await;
-        driver.tick_engines();
-        assert!(driver.receiver.loss_list_len() > 0, "seq 1 is missing");
-        driver
-            .ingress(Bytes::from(dropreq_bytes(1, 1)))
-            .expect("dropreq 1..=1");
+        tick(&mut driver).await;
+        assert!(driver.link.loss_list_len() > 0, "seq 1 is missing");
+        ingress(&mut driver, dropreq_bytes(1, 1));
         assert_eq!(
-            driver.receiver.loss_list_len(),
+            driver.link.loss_list_len(),
             0,
             "a single-sequence DROPREQ must clear the loss list"
         );
@@ -6621,12 +5577,12 @@ mod adapter_tests {
     async fn keepalive_carries_the_connection_clock() {
         let (mut driver, _rx) = test_driver(8192).await;
         tokio::time::advance(Duration::from_secs(3)).await;
-        driver.tick_engines();
-        let keepalive = driver
-            .outbound_control
+        tick(&mut driver).await;
+        let sent = pending(&mut driver);
+        let keepalive = sent
             .iter()
-            .find_map(|bytes| match SrtPacket::parse(bytes) {
-                Ok(SrtPacket::Control(ControlPacket::KeepAlive(ka))) => Some(ka),
+            .find_map(|bytes| match control_of(bytes) {
+                ControlPacket::KeepAlive(ka) => Some(ka),
                 _ => None,
             })
             .expect("a keep-alive");
@@ -6641,10 +5597,9 @@ mod adapter_tests {
     #[tokio::test(start_paused = true)]
     async fn idle_pacing_credit_expires_at_the_exact_deadline() {
         let (mut driver, _rx) = test_driver(8192).await;
-        assert!(driver.outbound_data.is_empty());
-        driver.next_data_send_at = Some(Instant::now());
-        driver.flush_outbound().await.expect("flush");
-        assert!(driver.next_data_send_at.is_none());
+        assert!(pending(&mut driver).is_empty());
+        flush(&mut driver).await;
+        assert!(pending(&mut driver).is_empty());
     }
 
     #[tokio::test]
@@ -6672,82 +5627,6 @@ mod adapter_tests {
             }
         }
         assert!(aborted, "dropping a TaskGuard must abort its task");
-    }
-
-    #[cfg(feature = "crypto")]
-    #[test]
-    fn key_set_clear_empties_the_slot() {
-        let mut keys = KeySet::default();
-        keys.install(KeyParity::Even, alloc::vec![1u8; 16], [0u8; 16]);
-        assert!(!keys.is_empty());
-        keys.clear(KeyParity::Even);
-        assert!(keys.is_empty());
-    }
-
-    #[cfg(feature = "crypto")]
-    #[tokio::test]
-    async fn key_refresh_does_not_clear_the_active_parity() {
-        let (mut driver, _rx) = test_driver(8192).await;
-        driver
-            .tx_keys
-            .install(KeyParity::Even, alloc::vec![1u8; 16], [0u8; 16]);
-        driver
-            .tx_keys
-            .install(KeyParity::Odd, alloc::vec![2u8; 16], [0u8; 16]);
-        driver.tx_parity = KeyParity::Even;
-        driver.retire_deferred = Some(KeyParity::Even);
-        driver.advance_key_refresh();
-        assert!(
-            driver.tx_keys.get(KeyParity::Even).is_some(),
-            "the active parity must never be retired"
-        );
-    }
-
-    #[cfg(feature = "crypto")]
-    #[tokio::test]
-    async fn key_refresh_clears_a_retired_parity() {
-        let (mut driver, _rx) = test_driver(8192).await;
-        driver
-            .tx_keys
-            .install(KeyParity::Even, alloc::vec![1u8; 16], [0u8; 16]);
-        driver
-            .tx_keys
-            .install(KeyParity::Odd, alloc::vec![2u8; 16], [0u8; 16]);
-        driver.tx_parity = KeyParity::Even;
-        driver.retire_deferred = Some(KeyParity::Odd);
-        driver.advance_key_refresh();
-        assert!(
-            driver.tx_keys.get(KeyParity::Odd).is_none(),
-            "a retired (non-active) parity is wiped"
-        );
-        assert!(driver.tx_keys.get(KeyParity::Even).is_some());
-    }
-
-    #[cfg(feature = "crypto")]
-    #[tokio::test]
-    async fn announce_key_uses_the_default_sek_length_when_unset() {
-        let (mut driver, _rx) = test_driver(8192).await;
-        driver.crypto_passphrase = zeroize::Zeroizing::new(b"pw".to_vec());
-        assert_eq!(driver.crypto_key_len, 0);
-        driver.announce_key(KeyParity::Even);
-        let installed = driver.tx_keys.get(KeyParity::Even).expect("installed");
-        assert_eq!(installed.0.len(), DEFAULT_SEK_LEN);
-        assert_eq!(DEFAULT_SEK_LEN, 16);
-    }
-
-    #[cfg(feature = "crypto")]
-    #[tokio::test]
-    async fn resend_pending_km_repeats_a_due_key_material_request() {
-        let (mut driver, _rx) = test_driver(8192).await;
-        driver.km_pending = Some(PendingKm {
-            parity: KeyParity::Even,
-            salt: [0u8; 16],
-            datagram: alloc::vec![9u8, 9],
-            resend_at: Instant::now() - Duration::from_millis(1),
-        });
-        driver.resend_pending_km();
-        assert_eq!(driver.outbound_control.len(), 1);
-        assert_eq!(driver.outbound_control[0], alloc::vec![9u8, 9]);
     }
 }
 

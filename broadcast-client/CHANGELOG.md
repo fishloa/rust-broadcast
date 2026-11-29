@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The `srt://` source drives `srt_runtime::CallerLink` instead of its own copy of the caller
+  handshake, ARQ receiver, TSBPD scheduler and payload cipher (#4232). It now also sends
+  Keep-Alives on an idle connection, and reports an unparseable datagram, a refused payload and
+  an undecryptable packet as `Damage` once per cause.
 - An MP4 opened over HTTP ranges now tells the reader the representation's
   total length as soon as the first `Content-Range` states it, so a truncated
   representation is reported as truncated instead of quietly ending early.
