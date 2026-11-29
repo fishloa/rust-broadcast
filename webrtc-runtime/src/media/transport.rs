@@ -270,6 +270,10 @@ const MAXIMUM_LIFETIME_PACKETS: u64 = 1 << 31;
 /// here) doesn't repeat the number.
 const RETIRED_KEY_RETENTION: Duration = Duration::from_secs(120);
 
+/// The minimum between two consecutive [`MediaTransport::handle_timeout`]
+/// calls (see [`MediaTransport::timer_floor`]).
+const MIN_TIMER_INTERVAL: Duration = Duration::from_millis(1);
+
 /// True once `count` has reached [`MAXIMUM_LIFETIME_PACKETS`] — pulled out
 /// of [`MediaTransport::needs_rekey`] as a pure function so a test can hit
 /// the exact boundary without actually sending two billion packets.
@@ -462,6 +466,47 @@ pub struct DecryptedRtp {
     pub extension: Option<DecryptedRtpExtension>,
     /// The opaque coded media payload.
     pub payload: Bytes,
+}
+
+impl DecryptedRtp {
+    /// Rebuilds the wire-format RTP packet (RFC 3550 §5.1 fixed header, CSRC
+    /// list, §5.3.1 header extension, payload) this packet was decrypted
+    /// from — the shape every RTP depacketiser in the workspace takes, so the
+    /// promotion to typed fields above is not a one-way door. The bytes are
+    /// [`rtp_packet::RtpPacket`]'s, so the framing is that codec's only: a
+    /// §5.3.1 extension is written back with `X` set, its profile and length,
+    /// so RFC 8285 `mid`/`rid`/CVO survive to the depacketiser.
+    ///
+    /// Padding is not re-rendered: the payload is the coded media alone.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Media`] when `rtp-packet` refuses to serialise the packet
+    /// (a CSRC or extension length its header cannot describe).
+    pub fn to_wire(&self) -> Result<Vec<u8>, Error> {
+        let packet = rtp_packet::RtpPacket {
+            marker: self.marker,
+            payload_type: self.payload_type,
+            sequence_number: self.sequence_number.into(),
+            timestamp: self.timestamp,
+            ssrc: self.ssrc.into(),
+            csrc: self.csrc.clone(),
+            extension: self
+                .extension
+                .as_ref()
+                .map(|ext| rtp_packet::HeaderExtension {
+                    profile_id: ext.profile_id,
+                    data: &ext.data,
+                }),
+            padding: None,
+            payload: &self.payload,
+        };
+        let mut out = vec![0u8; packet.serialized_len()];
+        packet
+            .serialize_into(&mut out)
+            .map_err(|e| Error::Media(MediaError::Other(format!("rtp serialize: {e}"))))?;
+        Ok(out)
+    }
 }
 
 /// One outbound UDP datagram [`MediaTransport::poll_transmit`] wants sent.
@@ -1219,6 +1264,52 @@ impl MediaTransport {
     #[must_use]
     pub fn stamp_of(&self, at: Instant) -> Timestamp {
         stamp_at(self.epoch, at)
+    }
+
+    /// The minimum time between two consecutive [`Self::handle_timeout`]
+    /// calls this transport asks a driver for. A transport whose
+    /// [`Self::poll_timeout`] keeps naming an instant at or before now (an
+    /// ICE/DTLS error state) would otherwise fire `handle_timeout`
+    /// back-to-back and spin a core; an overdue deadline still fires
+    /// immediately on the *first* call, only the *next* is floored.
+    #[must_use]
+    pub const fn timer_floor(&self) -> Duration {
+        MIN_TIMER_INTERVAL
+    }
+
+    /// The absolute instant a timer with the deadline `deadline` should
+    /// fire: `max(deadline, fired_at + Self::timer_floor())`, or just
+    /// `deadline` while no fire has happened (`fired_at` is `None`).
+    ///
+    /// Absolute, not a duration measured from `fired_at`, so rebuilding a
+    /// sleep on every loop iteration cannot push the fire time back — as
+    /// long as `fired_at` is the real previous fire carried across
+    /// iterations, never "now".
+    #[must_use]
+    pub fn timer_fire_at(
+        &self,
+        deadline: Option<Instant>,
+        fired_at: Option<Timestamp>,
+    ) -> Option<Instant> {
+        deadline.map(|d| {
+            let floor = fired_at.map(|l| self.now_at(l) + self.timer_floor());
+            floor.map_or(d, |l| d.max(l))
+        })
+    }
+
+    /// Whether the timer is due at `now`: its deadline has passed and the
+    /// [`Self::timer_floor`] from `fired_at` has elapsed. A driver checks
+    /// this after one inbound datagram and before reading another, so a
+    /// datagram flood cannot postpone an overdue timer.
+    #[must_use]
+    pub fn timer_due(
+        &self,
+        deadline: Option<Instant>,
+        fired_at: Option<Timestamp>,
+        now: Timestamp,
+    ) -> bool {
+        self.timer_fire_at(deadline, fired_at)
+            .is_some_and(|at| at <= self.now_at(now))
     }
 
     /// Stage a [`MediaEvent::TimerError`] to be emitted by the next

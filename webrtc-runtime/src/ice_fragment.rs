@@ -310,7 +310,8 @@ mod tests {
         assert!(f.end_of_candidates);
         assert!(validate_trickle(&f, "EsAw").is_ok());
         assert!(validate_trickle(&f, "other").is_err());
-        let empty = parse_fragment(b"a=ice-pwd:x\r\n").expect("a fragment naming no candidate parses");
+        let empty =
+            parse_fragment(b"a=ice-pwd:x\r\n").expect("a fragment naming no candidate parses");
         assert!(validate_trickle(&empty, "x").is_err());
         assert!(parse_fragment(&[0xff, 0xfe]).is_err());
     }
@@ -380,7 +381,10 @@ mod tests {
         assert_eq!(plan.candidates.len(), 1);
         assert!(plan.answer.contains("a=ice-ufrag:kkkkkkkk\r\n"));
         assert!(plan.answer.contains(&local[0]));
-        assert!(!plan.answer.contains("v=0"), "a fragment carries no prelude");
+        assert!(
+            !plan.answer.contains("v=0"),
+            "a fragment carries no prelude"
+        );
         assert!(!plan.restart.local_pwd().contains('<'));
         let text = format!("{:?}{:?}", plan.restart, fragment_of(&[], false));
         assert!(!text.contains("k".repeat(ICE_PWD_LEN).as_str()), "{text}");
