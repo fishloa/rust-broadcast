@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `SessionKey::to_tag_line`: renders a key as the one `#EXT-X-KEY:<attribute-list>` line a Media Playlist carries (`METHOD` first, then the present `URI`/`IV`/`KEYFORMAT`/`KEYFORMATVERSIONS`, then the unmodeled attributes), plus `SessionKey::parse`, its exact inverse. `MediaPlaylist::segment_keys` and `to_m3u8` render through the one helper, so a key's rendered line is the same whether it came from a parse or was built in code.
+- `MediaPlaylist::keys_at_maps`: every `#EXT-X-MAP` line of a Media Playlist text with the identity-`KEYFORMAT` `#EXT-X-KEY` in effect at that line (RFC 8216bis §4.4.4.4, §4.4.4.5). It reads the text because the parse keeps neither the order of a key and a map written before the same segment nor a map line restating the map in effect (#4233).
+- `MediaSegment::key_tags`: each `#EXT-X-KEY` line of a segment's `pre_tags`, verbatim, with the key it states (#4233).
+- `SessionKey::effective_keyformat`: the key's `KEYFORMAT`, `"identity"` when the attribute is absent (#4233).
+- `PlaylistKind` and `PlaylistKind::of`: whether a text is a Multivariant or a Media Playlist, by the `#EXT-X-STREAM-INF` tag only a Multivariant Playlist carries, without parsing it (#4233).
 - `KEY_MATERIAL_LEN`: the 16 bytes of a CENC key id and an `EXT-X-KEY` `IV`, already the array length in `SessionKey::iv` and `cenc_ext_x_key`, is now public so callers can name it.
 
 ## [0.9.0] - 2026-11-22

@@ -7,6 +7,7 @@ mod hls_fixture_corpus;
 mod hls_playlist;
 mod hls_tag_completeness;
 mod hls_version;
+mod keys_at_maps;
 mod ll_hls;
 mod pdt_typed;
 mod quoted_attr_roundtrip;
