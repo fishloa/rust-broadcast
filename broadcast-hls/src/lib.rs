@@ -721,6 +721,67 @@ pub struct SessionKey {
     pub extra_attrs: Vec<(String, AttrValue)>,
 }
 
+/// The attribute names a key tag fixes by its typed fields, in render order.
+const KEY_ATTR_NAMES: [&str; 5] = ["METHOD", "URI", "IV", "KEYFORMAT", "KEYFORMATVERSIONS"];
+
+impl SessionKey {
+    /// Parse an `#EXT-X-KEY:<attribute-list>` value into the key this crate
+    /// writes for it: the exact inverse of [`Self::to_tag_line`] (RFC 8216
+    /// §4.3.2.4). `METHOD=NONE` is accepted.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::HlsParse`] for a missing or unrecognised `METHOD`, for
+    /// `METHOD=NONE` carrying another attribute, or for an `IV` that is not a
+    /// `0x`-prefixed 128-bit hexadecimal string; [`Error::InvalidAttrValue`]
+    /// for an unmodeled attribute this crate cannot represent unchanged.
+    pub fn parse(value: &str) -> Result<Self> {
+        parse_media_key(value, 0, EXT_X_KEY_PREFIX)
+    }
+
+    /// Render the `#EXT-X-KEY:<attribute-list>` line (RFC 8216 §4.3.2.4):
+    /// `METHOD` first, then the present `URI`, `IV`, `KEYFORMAT` and
+    /// `KEYFORMATVERSIONS`, then every unmodeled attribute.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidAttrValue`] when an attribute's value is not
+    /// representable in its kind — a `URI` or `KEYFORMAT` containing `"`, CR
+    /// or LF (an attribute-list-injection vector, RFC 8216 §4.2), or an
+    /// unmodeled attribute that is quoted on the wire but now holds a
+    /// forbidden character.
+    pub fn to_tag_line(&self) -> Result<String> {
+        let mut attrs = Vec::new();
+        if let Some(uri) = &self.uri {
+            attrs.push((String::from("URI"), AttrValue::quoted(uri.clone())?));
+        }
+        if let Some(iv) = &self.iv {
+            attrs.push((String::from("IV"), AttrValue::bare(render_iv(iv))?));
+        }
+        if let Some(keyformat) = &self.keyformat {
+            attrs.push((
+                String::from("KEYFORMAT"),
+                AttrValue::quoted(keyformat.clone())?,
+            ));
+        }
+        if let Some(versions) = &self.keyformatversions {
+            attrs.push((
+                String::from("KEYFORMATVERSIONS"),
+                AttrValue::quoted(versions.clone())?,
+            ));
+        }
+        attrs.extend(
+            self.extra_attrs
+                .iter()
+                .filter(|(name, _)| !KEY_ATTR_NAMES.contains(&name.as_str()))
+                .cloned(),
+        );
+        let mut line = format!("{EXT_X_KEY_PREFIX}METHOD={}", self.method.name());
+        render_attribute_list(&mut line, &attrs);
+        Ok(line)
+    }
+}
+
 /// `#EXT-X-CONTENT-STEERING` (RFC 8216bis §4.4.6.6) — a pointer to a Content
 /// Steering Manifest. [`MasterPlaylist`]-only; at most one per Playlist.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3382,25 +3443,13 @@ fn parse_session_data(rest: &str, line_no: usize, line: &str) -> Result<SessionD
 /// set the key in effect for a segment, so a parsed key tag emits the line it
 /// came from and a key set in code emits one line.
 fn push_media_key_line(out: &mut Vec<String>, key: &MediaKey) -> Result<()> {
-    let mut s = format!("#EXT-X-KEY:METHOD={}", key.method.name());
-    if let Some(uri) = &key.uri {
-        validate_uri(uri, "EXT-X-KEY URI")?;
-        s.push_str(&format!(",URI=\"{uri}\""));
-    }
-    if let Some(iv) = &key.iv {
-        s.push_str(&format!(",IV=0x{}", hex_encode(iv)));
-    }
-    if let Some(kf) = &key.keyformat {
-        validate_quoted_string(kf, "EXT-X-KEY KEYFORMAT")?;
-        s.push_str(&format!(",KEYFORMAT=\"{kf}\""));
-    }
-    if let Some(kfv) = &key.keyformatversions {
-        validate_quoted_string(kfv, "EXT-X-KEY KEYFORMATVERSIONS")?;
-        s.push_str(&format!(",KEYFORMATVERSIONS=\"{kfv}\""));
-    }
-    render_attribute_list(&mut s, &key.extra_attrs);
-    out.push(s);
+    out.push(key.to_tag_line()?);
     Ok(())
+}
+
+/// The `IV` attribute value: `0x` then the 128-bit value as hexadecimal.
+fn render_iv(iv: &[u8; KEY_MATERIAL_LEN]) -> String {
+    format!("0x{}", hex_encode(iv))
 }
 
 /// Render one `#EXT-X-SESSION-KEY:...` line (RFC 8216bis §4.4.6.5, issue #872).
@@ -3428,8 +3477,9 @@ fn push_session_key_line(s: &mut String, sk: &SessionKey) -> Result<()> {
 
 /// Parse an `#EXT-X-SESSION-KEY:<attribute-list>` value (same attribute set
 /// as `#EXT-X-KEY`, RFC 8216bis §4.4.4.4, except METHOD MUST NOT be NONE).
-fn parse_session_key(rest: &str, line_no: usize, line: &str) -> Result<SessionKey> {
-    parse_key_attributes(rest, line_no, line, "EXT-X-SESSION-KEY", false)
+fn parse_session_key(rest: &str, line_no: usize) -> Result<SessionKey> {
+    let line = format!("#EXT-X-SESSION-KEY:{rest}");
+    parse_key_attributes(rest, line_no, line.as_str(), "EXT-X-SESSION-KEY", false)
 }
 
 /// Parse an `#EXT-X-KEY:<attribute-list>` value (RFC 8216 §4.3.2.4).
@@ -3484,11 +3534,7 @@ fn parse_key_attributes(
     };
     let keyformat = attrs.get("KEYFORMAT").cloned();
     let keyformatversions = attrs.get("KEYFORMATVERSIONS").cloned();
-    let extra_attrs = filter_extra_attrs(
-        &attrs,
-        &["METHOD", "URI", "IV", "KEYFORMAT", "KEYFORMATVERSIONS"],
-        &quoted,
-    )?;
+    let extra_attrs = filter_extra_attrs(&attrs, &KEY_ATTR_NAMES, &quoted)?;
     Ok(SessionKey {
         method,
         uri,
@@ -5108,7 +5154,7 @@ impl MasterPlaylist {
             } else if let Some(rest) = line.strip_prefix("#EXT-X-SESSION-DATA:") {
                 session_data.push(parse_session_data(rest, line_no, line)?);
             } else if let Some(rest) = line.strip_prefix("#EXT-X-SESSION-KEY:") {
-                session_keys.push(parse_session_key(rest, line_no, line)?);
+                session_keys.push(parse_session_key(rest, line_no)?);
             } else if let Some(rest) = line.strip_prefix("#EXT-X-CONTENT-STEERING:") {
                 let (attrs, quoted) = parse_attribute_list_strict(rest)?;
                 let server_uri = require_attr(
