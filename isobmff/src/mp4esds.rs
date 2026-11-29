@@ -2415,6 +2415,94 @@ impl Serialize for EsdsBox {
 }
 
 // ---------------------------------------------------------------------------
+// MPEG4ExtensionDescriptorsBox — Box('m4ds') — ISO/IEC 14496-15:2017 §5.4.2.1
+// ---------------------------------------------------------------------------
+
+/// The MPEG-4 extension descriptors box — ISO/IEC 14496-15:2017 §5.4.2.1.2.
+///
+/// An `avc1`/`avc3` (or `avc2`/`avc4`) sample entry may carry an `m4ds` box
+/// holding up to 255 descriptors that belong in the `ElementaryStreamDescriptor`
+/// when the stream is used in an MPEG-4 systems context. They are not
+/// `SLConfigDescriptor` or `DecoderConfigDescriptor` (§5.4.2.1.3), so each is
+/// carried through the `esds` descriptor vocabulary ([`Descriptor`]) exactly as
+/// its tag names it, and a tag this crate does not model stays verbatim.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct Mpeg4ExtensionDescriptorsBox {
+    descriptors: Vec<Descriptor>,
+}
+
+impl Mpeg4ExtensionDescriptorsBox {
+    /// The box type.
+    pub const FOURCC: [u8; BOX_TYPE_SIZE] = *b"m4ds";
+
+    /// Build a box carrying `descriptors`.
+    #[must_use]
+    pub fn new(descriptors: Vec<Descriptor>) -> Self {
+        Self { descriptors }
+    }
+
+    /// The descriptors, in wire order.
+    #[must_use]
+    pub fn descriptors(&self) -> &[Descriptor] {
+        &self.descriptors
+    }
+
+    /// Parse the box body (after the 8-byte box header).
+    pub fn parse_body(body: &[u8]) -> Result<Self> {
+        let mut cursor = 0usize;
+        let mut descriptors = Vec::new();
+        while cursor < body.len() {
+            let descriptor = parse_descriptor(&body[cursor..])?;
+            cursor += descriptor.serialized_len();
+            descriptors.push(descriptor);
+        }
+        Ok(Self { descriptors })
+    }
+
+    /// Parse a whole box, header included.
+    pub fn parse_box(bytes: &[u8]) -> Result<Self> {
+        let item = parse_box(bytes)?.0;
+        if !item.four_cc().eq(&Self::FOURCC) {
+            return Err(Error::UnexpectedBox { expected: "m4ds" });
+        }
+        Self::parse_body(item.payload())
+    }
+}
+
+impl<'a> Parse<'a> for Mpeg4ExtensionDescriptorsBox {
+    type Error = Error;
+
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        Self::parse_box(bytes)
+    }
+}
+
+impl Serialize for Mpeg4ExtensionDescriptorsBox {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        let body: usize = self
+            .descriptors
+            .iter()
+            .map(Descriptor::serialized_len)
+            .sum();
+        box_len(BOX_HEADER_MIN_SIZE + body)
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        let need = self.serialized_len();
+        need_out(buf, need)?;
+        let mut cursor = write_box_header(buf, &Self::FOURCC, need)?;
+        for descriptor in &self.descriptors {
+            cursor += descriptor.serialize_into(&mut buf[cursor..])?;
+        }
+        Ok(cursor)
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 

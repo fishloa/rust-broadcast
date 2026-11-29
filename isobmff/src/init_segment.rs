@@ -3796,6 +3796,12 @@ pub enum SampleEntryVariant {
     /// A NAL-unit video entry (`mvc1`…, `svc1`, `mvd1`…, `a3d1`…, `hvc2`, …)
     /// — ISO/IEC 14496-15:2017 clauses 5, 6, 8, 9, 10 and F.
     NaluVideo(Box<crate::nalu_sample_entry::NaluVideoSampleEntry>),
+    /// The MPEG-4 generic sample entry (`mp4s`) for a stream that is neither
+    /// visual nor audio — ISO/IEC 14496-14:2003 §5.6.
+    Mp4s(Box<crate::mp4esds::Mp4sSampleEntry>),
+    /// The MPEG-4 audio enhancement-layer entry (`m4ae`) — ISO/IEC 14496-14:2020
+    /// §5.6: an audio entry that depends on the track its `dpnd` reference names.
+    Mp4AudioEnhancement(Box<crate::mp4esds::Mp4AudioEnhancementSampleEntry>),
     /// An RTP/SRTP/RTCP, MPEG-2 TS or FD hint sample entry (§9.1.2, §9.2.3,
     /// §9.3.3, §9.4.1–9.4.4).
     Hint(Box<crate::hint::HintSampleEntry>),
@@ -3917,6 +3923,8 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::IncompleteAudio(e) => e.serialized_len(),
             SampleEntryVariant::Mjpeg(e) => e.serialized_len(),
             SampleEntryVariant::NaluVideo(e) => e.serialized_len(),
+            SampleEntryVariant::Mp4s(e) => e.serialized_len(),
+            SampleEntryVariant::Mp4AudioEnhancement(e) => e.serialized_len(),
             SampleEntryVariant::Hint(e) => e.serialized_len(),
             SampleEntryVariant::Unknown(u) => u.serialized_len(),
         }
@@ -3961,6 +3969,8 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::IncompleteAudio(e) => e.serialize_into(buf),
             SampleEntryVariant::Mjpeg(e) => e.serialize_into(buf),
             SampleEntryVariant::NaluVideo(e) => e.serialize_into(buf),
+            SampleEntryVariant::Mp4s(e) => e.serialize_into(buf),
+            SampleEntryVariant::Mp4AudioEnhancement(e) => e.serialize_into(buf),
             SampleEntryVariant::Hint(e) => e.serialize_into(buf),
             SampleEntryVariant::Unknown(u) => Ok(u.serialize_into(buf)?),
         }
@@ -4061,6 +4071,12 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
             crate::sample_entries::Mp4vSampleEntry::bare_parse(box_bytes)?,
         )),
         b"mp4a" | b"enca" => SampleEntryVariant::Mp4a(Box::new(Mp4aSampleEntry::parse(box_bytes)?)),
+        b"mp4s" => SampleEntryVariant::Mp4s(Box::new(crate::mp4esds::Mp4sSampleEntry::parse_box(
+            box_bytes,
+        )?)),
+        b"m4ae" => SampleEntryVariant::Mp4AudioEnhancement(Box::new(
+            crate::mp4esds::Mp4AudioEnhancementSampleEntry::parse_box(box_bytes)?,
+        )),
         b"ac-3" => SampleEntryVariant::Ac3(Box::new(Ac3SampleEntry::parse(box_bytes)?)),
         b"ec-3" => SampleEntryVariant::Ec3(Box::new(Ec3SampleEntry::parse(box_bytes)?)),
         b"stpp" | b"encu" => SampleEntryVariant::Stpp(Box::new(
@@ -4152,7 +4168,8 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
         )),
         b"mvc1" | b"mvc2" | b"mvc3" | b"mvc4" | b"svc1" | b"svc2" | b"svcM" | b"mvd1" | b"mvd2"
         | b"mvd3" | b"mvd4" | b"a3d1" | b"a3d2" | b"a3d3" | b"a3d4" | b"hvc2" | b"hev2"
-        | b"hvt1" | b"lhv1" | b"lht1" => SampleEntryVariant::NaluVideo(Box::new(
+        | b"hvt1" | b"lhv1" | b"lht1" | b"hvc3" | b"hev3" | b"hvt2" | b"hvt3" | b"lhe1"
+        | b"evc1" | b"evm1" | b"evs1" | b"evs2" => SampleEntryVariant::NaluVideo(Box::new(
             crate::nalu_sample_entry::NaluVideoSampleEntry::parse_box(box_bytes)?,
         )),
         b"rtp " | b"srtp" | b"rrtp" | b"rsrp" | b"rtcp" | b"stcp" | b"prtp" | b"rm2t" | b"sm2t"
@@ -6246,6 +6263,9 @@ fn sample_entry_media_kind(entry: &SampleEntryVariant) -> SampleEntryMediaKind {
         | SampleEntryVariant::ThreeGppAudio(_)
         | SampleEntryVariant::RestrictedAudio(_)
         | SampleEntryVariant::IncompleteAudio(_) => SampleEntryMediaKind::Audio,
+        SampleEntryVariant::Mp4s(_) | SampleEntryVariant::Mp4AudioEnhancement(_) => {
+            SampleEntryMediaKind::Audio
+        }
         SampleEntryVariant::AvcParameterSet(_)
         | SampleEntryVariant::Stpp(_)
         | SampleEntryVariant::Wvtt(_)

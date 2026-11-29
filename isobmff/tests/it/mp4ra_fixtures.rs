@@ -484,3 +484,198 @@ fn the_reader_types_alac_entries() {
         );
     }
 }
+
+/// One `stsd` entry of a file, box header included.
+fn entry_of(path: &str, code: &[u8; BOX_TYPE_SIZE]) -> Vec<u8> {
+    let data = fixtures::read(path);
+    let mut found = Vec::new();
+    find(&data, code, &mut found);
+    assert_eq!(found.len(), 1, "{path}: one {code:?} entry");
+    found.remove(0)
+}
+
+#[test]
+fn mpeg4_visual_entry_and_esds_from_an_ffmpeg_file() {
+    // MP4Box -diso fixtures/mp4/mpeg4/mpeg4-visual.mp4:
+    //   <MPEGVisualSampleDescriptionBox Size="218" Type="mp4v" ... DataReferenceIndex="1"
+    //     Width="128" Height="96" XDPI="72" YDPI="72" BitDepth="24">
+    //   <MPEG4ESDescriptorBox Size="96" Type="esds" Version="0" Flags="0" ...>
+    //   <ES_Descriptor ES_ID="es1" binaryID="1">
+    //   <DecoderConfigDescriptor objectTypeIndication="32" streamType="4"
+    //     maxBitrate="200000" avgBitrate="70740">
+    //   <PixelAspectRatioBox Size="16" Type="pasp" ... hSpacing="1" vSpacing="1">
+    //   <BitRateBox Size="20" Type="btrt" ... avgBitRate="70740" maxBitRate="200000">
+    let path = "mp4/mpeg4/mpeg4-visual.mp4";
+    let bytes = entry_of(path, b"mp4v");
+    let entry = isobmff::sample_entries::Mp4vSampleEntry::bare_parse(&bytes).expect("mp4v entry");
+    assert_eq!(entry.visual.data_reference_index, 1);
+    assert_eq!(entry.visual.width, 128);
+    assert_eq!(entry.visual.height, 96);
+    assert_eq!(entry.visual.horizontal_resolution, 72 << 16);
+    assert_eq!(entry.visual.vertical_resolution, 72 << 16);
+    assert_eq!(entry.visual.depth, 24);
+    let codecs: Vec<[u8; BOX_TYPE_SIZE]> = entry
+        .config_boxes
+        .iter()
+        .map(|child| child.box_type)
+        .collect();
+    assert_eq!(
+        codecs,
+        vec![*b"esds", *b"pasp", *b"btrt"],
+        "{path}: the children in wire order"
+    );
+
+    let esds = entry
+        .config_boxes
+        .first()
+        .and_then(|child| {
+            let mut whole = vec![0u8; 8 + child.data.len()];
+            whole[..4].copy_from_slice(
+                &u32::try_from(8 + child.data.len())
+                    .expect("esds size")
+                    .to_be_bytes(),
+            );
+            whole[4..8].copy_from_slice(b"esds");
+            whole[8..].copy_from_slice(&child.data);
+            isobmff::mp4esds::EsdsBox::parse_box(&whole).ok()
+        })
+        .expect("esds");
+    assert_eq!(esds.es_descriptor.es_id, 1);
+    let config = esds.es_descriptor.decoder_config.as_ref().expect("config");
+    assert_eq!(config.object_type_indication.0, 0x20, "MPEG-4 Visual");
+    assert_eq!(config.stream_type.0, 4, "VisualStream");
+    assert_eq!(config.max_bitrate, 200_000);
+    assert_eq!(config.avg_bitrate, 70_740);
+
+    assert_eq!(entry.try_to_bytes().expect("mp4v bytes"), bytes);
+}
+
+#[test]
+fn the_fragmented_mpeg4_file_carries_the_same_entry() {
+    // MP4Box -diso fixtures/mp4/mpeg4/frag-mp4v-seg.mp4:
+    //   <MPEGVisualSampleDescriptionBox Size="218" Type="mp4v" ... Width="64" Height="64">
+    //   <SegmentIndexBox Size="52" Type="sidx" Version="1" ... reference_ID="1" ...>
+    //   <Reference type="0" size="2726" duration="4096" startsWithSAP="1" ...>
+    let path = "mp4/mpeg4/frag-mp4v-seg.mp4";
+    let bytes = entry_of(path, b"mp4v");
+    let entry = isobmff::sample_entries::Mp4vSampleEntry::bare_parse(&bytes).expect("mp4v entry");
+    assert_eq!(entry.visual.width, 64);
+    assert_eq!(entry.visual.height, 64);
+    assert_eq!(entry.try_to_bytes().expect("mp4v bytes"), bytes);
+
+    let data = fixtures::read(path);
+    let sidx = isobmff::box_types::find_box(&data, b"sidx").expect("sidx");
+    let parsed = isobmff::timing::SegmentIndexBox::parse(sidx).expect("sidx");
+    let reference = parsed.references.first().expect("one reference");
+    assert_eq!(reference.referenced_size, 2726);
+    assert_eq!(reference.subsegment_duration, 4096);
+    assert_eq!(reference.starts_with_sap, 1);
+}
+
+#[test]
+fn the_ffmpeg_alac_file_keeps_its_cookie() {
+    // MP4Box -diso fixtures/mp4/mpeg4/alac.m4a:
+    //   <AudioSampleDescriptionBox ... Type="alac" ... ChannelCount="1"
+    //     BitsPerSample="16" Samplerate="44100">
+    //   <ALACConfigurationBox Size="36" Type="alac" ... frameLength="4096" bitDepth="16"
+    //     pb="40" mb="10" kb="14" numChannels="1" maxRun="0" maxFrameBytes="8196"
+    //     avgBitRate="705600" sampleRate="44100">
+    let path = "mp4/mpeg4/alac.m4a";
+    let bytes = entry_of(path, b"alac");
+    let entry = AlacSampleEntry::parse(&bytes).expect("alac entry");
+    assert_eq!(entry.channelcount(), 1);
+    assert_eq!(entry.samplesize(), 16);
+    let config = entry.config().expect("cookie");
+    assert_eq!(config.frame_length(), 4096);
+    assert_eq!(config.bit_depth(), 16);
+    assert_eq!(config.num_channels(), 1);
+    assert_eq!(config.max_frame_bytes(), 8196);
+    assert_eq!(config.avg_bit_rate(), 705_600);
+    assert_eq!(config.sample_rate(), 44_100);
+    assert_eq!(entry.try_to_bytes().expect("alac bytes"), bytes);
+}
+
+#[test]
+fn mpeg4_system_stream_handlers_from_a_real_file() {
+    // MP4Box -diso fixtures/mp4/mpeg4/mpeg4-visual.mp4:
+    //   <HandlerBox ... hdlrType="vide" Name="VideoHandler" ...>
+    //   <HandlerBox ... hdlrType="mdir" ...> (the udta metadata track)
+    let hdlr = one("mp4/mpeg4/mpeg4-visual.mp4", b"hdlr");
+    let handler = HandlerBox::parse(&hdlr).expect("hdlr");
+    assert_eq!(handler.handler(), HandlerType::Vide);
+
+    // The MP4 file format's own stream handler types are typed values too
+    // (ISO/IEC 14496-14:2003 §5.1.1 names the OD and scene-description streams
+    // the same way 'soun'/'vide' are named).
+    for (code, want) in [
+        (b"odsm", HandlerType::Odsm),
+        (b"sdsm", HandlerType::Sdsm),
+        (b"crsm", HandlerType::Crsm),
+        (b"ipsm", HandlerType::Ipsm),
+        (b"m7sm", HandlerType::M7sm),
+        (b"ocsm", HandlerType::Ocsm),
+        (b"mjsm", HandlerType::Mjsm),
+    ] {
+        assert_eq!(HandlerType::from_fourcc(*code), want);
+        assert_eq!(&want.fourcc(), code);
+    }
+    for (code, want) in [(b"mp41", Brand::Mp41), (b"mp42", Brand::Mp42)] {
+        assert_eq!(Brand::from_fourcc(*code), want);
+        assert_eq!(&want.fourcc(), code);
+    }
+}
+
+#[test]
+fn the_m4ds_extension_descriptor_box_round_trips() {
+    // ISO/IEC 14496-15:2017 §5.4.2.1.2: an `avc1` entry may carry an `m4ds`
+    // holding descriptors for an MPEG-4 systems context.
+    let descriptor = isobmff::mp4esds::Descriptor::DecoderConfig(
+        isobmff::mp4esds::DecoderConfigDescriptor::new(0x20, 4, false, 0, 0, 0, None),
+    );
+    let value = isobmff::mp4esds::Mpeg4ExtensionDescriptorsBox::new(vec![descriptor]);
+    let mut bytes = vec![0u8; value.serialized_len()];
+    let written = value.serialize_into(&mut bytes).expect("m4ds bytes");
+    bytes.truncate(written);
+    assert_eq!(&bytes[4..8], b"m4ds");
+    let parsed = isobmff::mp4esds::Mpeg4ExtensionDescriptorsBox::parse_box(&bytes).expect("m4ds");
+    assert_eq!(parsed.descriptors().len(), 1);
+    assert_eq!(parsed, value);
+    assert_eq!(parsed.try_to_bytes().expect("m4ds bytes"), bytes);
+}
+
+#[test]
+fn the_mp4_file_format_object_descriptor_names_its_track() {
+    // MP4Box -diso fixtures/mp4/mpeg4/two-track.mp4 (written by MP4Box from the
+    // MPEG-4 Visual fixture and an AAC file):
+    //   <FileTypeBox Size="24" Type="ftyp" ... MajorBrand="mp42" MinorVersion="0">
+    //   <ObjectDescriptorBox Size="21" Type="iods" Version="0" Flags="0" ...>
+    //   <MP4InitialObjectDescriptor objectDescriptorID="od1" binaryID="1">
+    let ftyp = one("mp4/mpeg4/two-track.mp4", b"ftyp");
+    let file_type = isobmff::segments::FileTypeBox::parse_box(&ftyp).expect("ftyp");
+    assert_eq!(file_type.major_brand_type(), Brand::Mp42);
+    assert!(
+        file_type
+            .compatible_brands
+            .iter()
+            .any(|b| Brand::from_fourcc(*b) == Brand::Mp42)
+    );
+
+    let iods = one("mp4/mpeg4/two-track.mp4", b"iods");
+    let parsed = isobmff::mp4esds::ObjectDescriptorBox::parse(&iods).expect("iods");
+    let isobmff::mp4esds::Descriptor::InitialObject(object) = parsed.descriptor() else {
+        panic!("an initial object descriptor");
+    };
+    assert_eq!(
+        object.tag(),
+        isobmff::mp4esds::DescriptorTag::Mp4InitialObjectDescriptor
+    );
+    assert_eq!(
+        object.object_descriptor_id(),
+        1,
+        "objectDescriptorID=\"od1\""
+    );
+    assert!(!object.inline_profile_level());
+    let profile = object.profile_level().expect("profile indications");
+    assert_eq!(profile.od(), 0xff);
+    assert_eq!(parsed.try_to_bytes().expect("iods bytes"), iods);
+}
