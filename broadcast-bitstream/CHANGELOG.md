@@ -9,6 +9,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Added
 
+- `user_data` owns the `'GA94'` MPEG-2 picture user-data messages
+  (`mpeg2` feature), moved from `transmux`'s caption and display paths:
+  `mpeg2_cc_data` (every `MPEG_cc_data()` of an access unit's picture user
+  data, concatenated), `ga94_cc_data` (one payload's `MPEG_cc_data()`) and
+  `bar_data_from_picture_user_data` (one payload's `bar_data()`, `Some(None)`
+  for a message with no bar flag set), plus the
+  `GA94_MPEG_CC_DATA_USER_DATA_TYPE_CODE` constant. Both walks go through
+  `h262::picture_user_data_payloads`, and `transmux`'s own copies are deleted.
+
 - `findings`: the report of what a tolerant parser skipped, in the workspace's
   one damage vocabulary. `ParseFinding` names the class (a rejected parameter
   set, a malformed SEI, unparsable HDR metadata, an access unit the splitter
