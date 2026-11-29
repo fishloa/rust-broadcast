@@ -27,8 +27,8 @@
 //! (`tsTeletextDemux.cpp::processTeletextPage`, `colStart`/`colStop`) and
 //! this crate display only the text inside the box, so the lines are compared
 //! exactly.
+use caption_convert::TeletextCueExtractor;
 use dvb_vbi::{DataField, DataUnitPayload, TeletextDataField};
-use timed_metadata::webvtt::TeletextCueExtractor;
 use transmux::CodecConfig;
 
 /// Teletext PID declared in the fixture's PMT (`teletext_descriptor`, tag
@@ -39,7 +39,7 @@ const TELETEXT_PID: u16 = 0x0101;
 /// the hand-written frame list `webvtt_teletext_fixture.rs` uses) and decode
 /// every Teletext frame on [`TELETEXT_PID`] through this crate's own
 /// extractor.
-fn decode_via_this_crate(ts_bytes: &[u8]) -> Vec<timed_metadata::webvtt::Cue> {
+fn decode_via_this_crate(ts_bytes: &[u8]) -> Vec<caption_convert::Cue> {
     let media = test_harness::collect::media_from_ts(ts_bytes)
         .expect("demux the committed Teletext TS fixture");
     let track = media

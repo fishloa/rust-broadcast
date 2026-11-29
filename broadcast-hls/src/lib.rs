@@ -22,7 +22,11 @@ mod options;
 pub mod seq;
 
 pub use custom_tag::{CustomTag, CustomTagName};
-pub use daterange::{ClientAttrName, Cue, CueTrigger, DateRange, Scte35Kind};
+pub use daterange::{
+    ClientAttrName, Cue, CueTrigger, DateRange, INTERSTITIAL_ASSET_LIST, INTERSTITIAL_ASSET_URI,
+    INTERSTITIAL_CLASS, INTERSTITIAL_PLAYOUT_LIMIT, INTERSTITIAL_RESTRICT,
+    INTERSTITIAL_RESUME_OFFSET, INTERSTITIAL_SNAP, Scte35Kind,
+};
 pub use error::{
     AttributeListError, ClientAttrNameError, CustomTagNameError, DateRangeError, Error, Result,
 };
@@ -3690,7 +3694,7 @@ fn format_signed_secs(v: SignedDecimalSeconds) -> String {
 /// finer than 1 ms: `2.00004` rendered as `2`. Caught by round-tripping the
 /// real Apple `fixtures/hls/real/` playlists (issue #872), which no
 /// hand-made 3-decimal fixture could have surfaced.
-fn format_secs(v: DecimalSeconds) -> String {
+pub(crate) fn format_secs(v: DecimalSeconds) -> String {
     // Infallible (issue #1140 T12/BH-W4): `DecimalSeconds` is always finite
     // and non-negative, so there is no NaN/inf/negative case left to guard
     // against here — the validation lives entirely at construction.
@@ -4208,11 +4212,36 @@ fn is_hexadecimal_sequence(value: &str) -> bool {
         && digits
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))
+        || lowercase_hexadecimal_sequence(value)
+}
+
+/// A hexadecimal-sequence as an `X-` attribute value has always been
+/// written by a producer that hex-encodes opaque bytes: lowercase digits.
+/// §4.4.5.1's `X-` value kinds admit it (unlike `SCTE35-*`, which this crate
+/// reads strictly uppercase); the bytes decode the same.
+fn lowercase_hexadecimal_sequence(value: &str) -> bool {
+    let Some(digits) = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+    else {
+        return false;
+    };
+    !digits.is_empty()
+        && digits
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// The `0x`-prefixed uppercase hexadecimal-sequence spelling of an
+/// `SCTE35-CMD`/`-OUT`/`-IN` payload, the inverse of
+/// [`daterange::DateRange::scte35`].
+pub(crate) fn hex_encode_scte35(bytes: &[u8]) -> String {
+    format!("0x{}", broadcast_common::hex::hex_encode_upper(bytes))
 }
 
 /// An `SCTE35-CMD`/`-OUT`/`-IN` value must be whole bytes, so its digit count
 /// is even in addition to the §4.2 hexadecimal-sequence grammar.
-fn is_scte35_hexadecimal_sequence(value: &str) -> bool {
+pub(crate) fn is_scte35_hexadecimal_sequence(value: &str) -> bool {
     let Some(digits) = value
         .strip_prefix("0x")
         .or_else(|| value.strip_prefix("0X"))

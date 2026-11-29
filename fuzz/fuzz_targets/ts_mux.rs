@@ -1,0 +1,74 @@
+#![no_main]
+
+use broadcast_common::stage::Timestamp;
+use broadcast_common::Stage;
+use libfuzzer_sys::fuzz_target;
+use transmux::mux_stage::{MuxInput, MuxOutput};
+use transmux::{DEFAULT_PSI_INTERVAL, DemuxEvent, StreamingPsDemux, TsMuxStage};
+
+const PACK_HEADER: [u8; 14] = [
+    0x00, 0x00, 0x01, 0xBA, 0x44, 0x00, 0x04, 0x00, 0x04, 0x01, 0x00, 0x00, 0x03, 0xF8,
+];
+const PES_HEADER: [u8; 8] = [0x80, 0x80, 0x05, 0x21, 0x00, 0x01, 0x00, 0x01];
+const STAMP_SHIFT_SLOTS: usize = 4;
+
+/// A Program Stream of one pack per 1024-byte chunk, so `StreamingPsDemux`
+/// sees whole packs whatever the fuzzer's bytes are.
+fn wrapped(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() + PACK_HEADER.len() * (data.len() / 1024 + 1));
+    for chunk in data.chunks(1024) {
+        out.extend_from_slice(&PACK_HEADER);
+        out.extend_from_slice(&[0x00, 0x00, 0x01, 0xE0]);
+        out.extend_from_slice(&(chunk.len() as u16).to_be_bytes());
+        out.extend_from_slice(&PES_HEADER);
+        out.extend_from_slice(chunk);
+    }
+    out
+}
+
+fuzz_target!(|data: &[u8]| {
+    let stream = wrapped(data);
+    let mut demux = StreamingPsDemux::new();
+    let mut mux = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL));
+    let shifts = [
+        0_i64,
+        i64::from(data.get(0).copied().unwrap_or_default()),
+        i64::from(data.get(1).copied().unwrap_or_default()) * -1,
+        i64::from((u32::from(data.get(2).copied().unwrap_or_default()) << 8) | u32::from(data.get(3).copied().unwrap_or_default())) << 15,
+    ];
+    // A framed unit the demuxer refuses is a typed error, never a panic.
+    let _ = demux.feed(&stream, Timestamp::ZERO);
+    let mut seen = 0_usize;
+    while let Some(event) = demux.poll() {
+        let input = match event {
+            DemuxEvent::TrackAdded(spec) | DemuxEvent::TrackUpdated(spec) => {
+                MuxInput::Track(Box::new(spec))
+            }
+            DemuxEvent::Sample {
+                track_id,
+                mut sample,
+                ..
+            } => {
+                let shift = shifts[seen % STAMP_SHIFT_SLOTS];
+                if let Some(timing) = sample.timing.as_mut() {
+                    timing.shift(shift);
+                }
+                MuxInput::Sample {
+                    track: track_id,
+                    sample,
+                }
+            }
+            _ => continue,
+        };
+        seen += 1;
+        if mux.feed(input, Timestamp::ZERO).is_err() {
+            continue;
+        }
+        while let Some(output) = Stage::poll(&mut mux) {
+            if let MuxOutput::Bytes(chunk) = output {
+                assert_eq!(chunk.len() % 188, 0, "whole TS packets");
+            }
+        }
+    }
+    let _ = Stage::finish(&mut mux);
+});

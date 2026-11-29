@@ -1237,8 +1237,6 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "broadcast-hls",
- "cc-data",
- "dvb-vbi",
  "isobmff",
  "jiff",
  "scte35-splice",

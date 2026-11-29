@@ -5,8 +5,8 @@
 //!
 //! - [`TeletextDataField`] — §4.5 (Table 4): EBU / Inverted Teletext, the shared
 //!   [`LineHeader`] + an 8-bit `framing_code` + a 42-byte opaque `txt_data_block`
-//!   (`0x02` / `0x03` / `0xC0`). EN 300 706 Teletext coding is out of scope, so
-//!   the block bytes are opaque.
+//!   (`0x02` / `0x03` / `0xC0`). The block bytes are carried opaque here; the
+//!   EN 300 706 decode is [`crate::teletext`].
 //! - [`VpsDataField`] — §4.6 (Table 6): VPS, the shared [`LineHeader`] + a
 //!   13-byte `vps_data_block` (`0xC3`).
 //! - [`WssDataField`] — §4.7 (Table 8): WSS, the shared [`LineHeader`] + a 14-bit
@@ -108,11 +108,11 @@ const DATA_UNIT_HEADER_LEN: usize = 2;
 /// (`data_unit_id` `0x02`, `0x03`, `0xC0`).
 ///
 /// The `txt_data_block` (42 bytes) is the EN 300 706 magazine_and_packet_address
-/// and data_block following the clock-run-in/framing-code; EN 300 706 decoding
-/// is out of scope, so it is held opaquely.
+/// and data_block following the clock-run-in/framing-code, held here exactly
+/// as carried (decode it with [`crate::teletext`]).
 ///
 /// Note for any caller that *does* decode these bytes against EN 300 706
-/// (e.g. `timed-metadata`'s Teletext extractor): EN 300 706 transmits each
+/// (e.g. `crate::teletext`): EN 300 706 transmits each
 /// byte LSB-first (§7.1.2/§8.1/§8.2's `bslbf` fields; carried over DVB per
 /// the EN 300 472 backward-compatible Teletext framing, EN 301 775 §4.10),
 /// so each byte here, as ordinarily assembled MSB-first, is the
