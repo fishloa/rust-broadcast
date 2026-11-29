@@ -63,8 +63,9 @@
 //! offer's track set.
 //!
 //! [`WhipIngestSession::feed`]'s `Stage::In` is `&'a [u8]` — one *decrypted*
-//! RTP packet's reconstructed wire bytes (this module's own private
-//! `rebuild_rtp_wire`), the same shape `crate::source::rtp_udp` feeds its
+//! RTP packet's reconstructed wire bytes
+//! ([`webrtc_runtime::media::DecryptedRtp::to_wire`]), the same shape
+//! `crate::source::rtp_udp` feeds its
 //! depacketiser with — so, unlike RTMP (`Stage::In = &'a [ServerEvent]`),
 //! [`run_whip`] can use [`ListenDriver::feed`]'s plain `&[u8]` convenience
 //! wrapper rather than the `driver_mut`/`driver`/`reap_if_terminal` triple.
@@ -86,8 +87,8 @@ use std::time::{Duration, Instant};
 use transmux::TrackId;
 
 use broadcast_common::{Demand, Stage, Timestamp};
+use broadcast_core::Parse as _;
 use broadcast_core::timescale::Timescale;
-use broadcast_core::{Parse as _, Serialize as _};
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::{Notify, OnceCell, mpsc};
 use tokio::task::JoinSet;
@@ -1422,7 +1423,8 @@ impl Stage for WhipIngestSession {
     type Error = MultimuxError;
 
     /// `input` is one already-decrypted RTP packet's reconstructed wire
-    /// bytes (see this module's private `rebuild_rtp_wire`) — [`run_whip`]'s
+    /// bytes (see [`webrtc_runtime::media::DecryptedRtp::to_wire`]) —
+    /// [`run_whip`]'s
     /// read loop performs the ICE/DTLS/SRTP decrypt before ever calling
     /// this.
     fn feed(&mut self, input: &[u8], _now: Timestamp) -> Result<()> {
@@ -1482,41 +1484,6 @@ fn payload_type_of(packet: &[u8]) -> Option<u8> {
         .map(|parsed| parsed.payload_type)
 }
 
-/// Rebuilds a wire-format RTP packet (RFC 3550 §5.1 fixed header, CSRC list,
-/// §5.3.1 extension, payload) from a
-/// [`webrtc_runtime::media::DecryptedRtp`] — the type [`MediaTransport`]
-/// hands back has already promoted the header fields to typed values and
-/// decrypted the payload, but `RtpStreamDepacketiser::push` (like every RTP
-/// depacketiser in this workspace) takes the raw wire packet. The bytes are
-/// `rtp_packet::RtpPacket`'s, so the framing is the one codec's: a §5.3.1
-/// header extension is written back (X bit set, `defined by profile`, length
-/// in 32-bit words, data), so RFC 8285 `mid`/`rid`/CVO survive to the
-/// depacketiser.
-fn rebuild_rtp_wire(
-    pkt: &webrtc_runtime::media::DecryptedRtp,
-) -> core::result::Result<Vec<u8>, rtp_packet::Error> {
-    let packet = rtp_packet::RtpPacket {
-        marker: pkt.marker,
-        payload_type: pkt.payload_type,
-        sequence_number: pkt.sequence_number.into(),
-        timestamp: pkt.timestamp,
-        ssrc: pkt.ssrc.into(),
-        csrc: pkt.csrc.clone(),
-        extension: pkt
-            .extension
-            .as_ref()
-            .map(|ext| rtp_packet::HeaderExtension {
-                profile_id: ext.profile_id,
-                data: &ext.data,
-            }),
-        padding: None,
-        payload: &pkt.payload,
-    };
-    let mut out = vec![0u8; packet.serialized_len()];
-    packet.serialize_into(&mut out)?;
-    Ok(out)
-}
-
 /// What one [`read_one`] call observed — mirrors
 /// `crate::source::rtmp::ReadOutcome`'s shape.
 #[derive(Debug)]
@@ -1553,7 +1520,8 @@ struct ReadDone {
     media: MediaTransport,
     outcome: ReadOutcome,
     /// When this session's transport timer last fired, carried across
-    /// [`read_one`] calls so the [`crate::webrtc_session::MIN_TIMER_INTERVAL`]
+    /// [`read_one`] calls so the transport's own
+    /// [`timer_floor`](MediaTransport::timer_floor)
     /// floor is measured from the real previous fire, never from "now"
     /// (issue #1150).
     last_fire: Option<Timestamp>,
@@ -1705,7 +1673,7 @@ fn read_one<S: DatagramIo>(
         // handles at most ONE datagram per call, so the loop (and every other
         // session and admission) regains control between datagrams.
         let now = clock_at(&media);
-        if crate::webrtc_session::timer_due(&media, deadline, last_fire, now) {
+        if media.timer_due(deadline, last_fire, now) {
             let outcome = fire_timer(&mut media, socket.as_ref(), &shared).await;
             return ReadDone {
                 media,
@@ -1726,7 +1694,7 @@ fn read_one<S: DatagramIo>(
                             let wire: Vec<Vec<u8>> = events
                                 .into_iter()
                                 .filter_map(|e| match e {
-                                    MediaEvent::Rtp(pkt) => match rebuild_rtp_wire(&pkt) {
+                                    MediaEvent::Rtp(pkt) => match pkt.to_wire() {
                                         Ok(wire) => Some(wire),
                                         Err(e) => {
                                             tracing::warn!(error = %e, %peer, "whip: decrypted RTP packet does not re-serialize, skipping");
@@ -1771,7 +1739,7 @@ fn read_one<S: DatagramIo>(
             // Defect 1: the transport's own timer fired. Run `handle_timeout`
             // while the session stays live (a timer wake is NOT a session end,
             // and does NOT reset the idle clock). Finding N3: the sleep is
-            // floored to MIN_TIMER_INTERVAL from the PREVIOUS fire (carried in
+            // floored to the transport's timer_floor from the PREVIOUS fire (carried in
             // `last_fire`), so a stuck (always-overdue) deadline cannot fire
             // `handle_timeout` back-to-back and spin a core.
             () = crate::webrtc_session::sleep_until_timer(&media, deadline, last_fire) => {
@@ -2071,6 +2039,8 @@ mod tests {
     /// digest is at stake; anything shorter/malformed would be rejected by
     /// `MediaTransport::new` itself (see `webrtc-runtime`'s
     /// `dtls_fingerprint` integration test for the real handshakes).
+    const TIMER_FLOOR: Duration = Duration::from_millis(1);
+
     const OFFER_FINGERPRINT: &str = "sha-256 \
 00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:\
 99:aa:bb:cc:dd:ee:ff";
@@ -2323,7 +2293,7 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
             "the retransmit chain must keep firing through the flood, fired {fires}x"
         );
         assert!(
-            max_lateness <= crate::webrtc_session::MIN_TIMER_INTERVAL * 2,
+            max_lateness <= TIMER_FLOOR * 2,
             "a deadline fired {max_lateness:?} late: the flood postponed it"
         );
     }
@@ -2342,14 +2312,14 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
 
     /// Finding N3: a stuck deadline (one that keeps returning an instant at or
     /// before now) can never drive `handle_timeout` faster than the
-    /// `MIN_TIMER_INTERVAL` floor. Under a paused clock, two consecutive
+    /// transport's `timer_floor`. Under a paused clock, two consecutive
     /// `sleep_until_timer(Some(now), now)` waits advance elapsed time by at
     /// least the floor each — if the floor were missing the first would be
     /// `ready` and the loop would spin.
     #[tokio::test(start_paused = true)]
     async fn a_stuck_deadline_can_not_spin_faster_than_the_timer_floor() {
         // Drive many consecutive "overdue" deadlines and confirm each wait
-        // advances the paused clock by at least MIN_TIMER_INTERVAL.
+        // advances the paused clock by at least the transport's floor.
         let clock_start = Instant::now();
         tokio::time::timeout(Duration::from_secs(30), async {
             for _ in 0..128 {
@@ -2378,9 +2348,9 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
                 }
                 let elapsed = before.elapsed();
                 assert!(
-                    elapsed >= crate::webrtc_session::MIN_TIMER_INTERVAL,
-                    "an overdue deadline must still be floored to MIN_TIMER_INTERVAL, \
-                     but only {elapsed:?} elapsed"
+                    elapsed >= TIMER_FLOOR,
+                    "an overdue deadline must still be floored to the transport's \
+                     timer floor, but only {elapsed:?} elapsed"
                 );
             }
         })
@@ -2487,7 +2457,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
     }
 
     #[test]
-    fn rebuild_rtp_wire_keeps_the_header_extension() {
+    fn to_wire_keeps_the_header_extension() {
         let pkt = webrtc_runtime::media::DecryptedRtp {
             marker: false,
             payload_type: 96,
@@ -2501,7 +2471,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
             }),
             payload: bytes::Bytes::from_static(&[0x55]),
         };
-        let wire = rebuild_rtp_wire(&pkt).expect("a decrypted packet re-serializes");
+        let wire = pkt.to_wire().expect("a decrypted packet re-serializes");
         assert_eq!(wire[0], 0x80 | 0x10, "version 2 with the X bit, no CSRC");
         assert_eq!(&wire[12..14], &[0xBE, 0xDE], "defined by profile");
         assert_eq!(&wire[14..16], &[0x00, 0x01], "length = one 32-bit word");
@@ -2510,7 +2480,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
     }
 
     #[test]
-    fn rebuild_rtp_wire_round_trips_header_fields() {
+    fn to_wire_round_trips_header_fields() {
         let pkt = webrtc_runtime::media::DecryptedRtp {
             marker: true,
             payload_type: 96,
@@ -2521,7 +2491,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
             extension: None,
             payload: bytes::Bytes::from_static(&[0xAA, 0xBB, 0xCC]),
         };
-        let wire = rebuild_rtp_wire(&pkt).expect("a decrypted packet re-serializes");
+        let wire = pkt.to_wire().expect("a decrypted packet re-serializes");
         // Version=2, one CSRC.
         assert_eq!(wire[0], 0x80 | 1);
         assert_eq!(wire[1], 0x80 | 96, "marker bit set, PT 96");

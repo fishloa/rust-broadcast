@@ -52,26 +52,21 @@ pub const ICE_PWD_LEN: usize = 24;
 /// The ICE information of a fragment (RFC 8840 §4.4): the candidates to add,
 /// the end-of-candidates marker, and the generation (the ICE credentials)
 /// they belong to.
+///
+/// The default value names no generation and adds nothing — what a fragment
+/// carrying only an `a=end-of-candidates` parses to.
 #[derive(Default, Clone, PartialEq, Eq)]
-#[non_exhaustive]
 pub struct IceFragment {
     /// The fragment's `a=ice-ufrag`, if it carries one.
     pub ufrag: Option<String>,
-    /// The fragment's `a=ice-pwd`. Never rendered by a hand-written `Debug`.
-    pwd: Option<String>,
+    /// The fragment's `a=ice-pwd`, if it carries one (never rendered by
+    /// `Debug`).
+    pub pwd: Option<String>,
     /// Every `a=candidate` attribute body, session level first, then each
     /// media section's, in the order they appear.
     pub candidates: Vec<String>,
     /// True when the fragment carries an `a=end-of-candidates`.
     pub end_of_candidates: bool,
-}
-
-impl IceFragment {
-    /// The fragment's `a=ice-pwd`, if it carries one.
-    #[must_use]
-    pub fn pwd(&self) -> Option<&str> {
-        self.pwd.as_deref()
-    }
 }
 
 /// Manual `Debug`: the ICE password never renders (#1142).
@@ -304,7 +299,7 @@ mod tests {
             a=end-of-candidates\r\n";
         let f = parse_fragment(body).expect("an RFC 8840 section 4.4 fragment parses");
         assert_eq!(f.ufrag.as_deref(), Some("EsAw"));
-        assert_eq!(f.pwd(), Some("P2uYro0UCOQ4zxjKXaWCBui1"));
+        assert_eq!(f.pwd.as_deref(), Some("P2uYro0UCOQ4zxjKXaWCBui1"));
         assert_eq!(f.candidates.len(), 2);
         assert!(f.candidates[0].starts_with("1 1 udp 2130706431 192.0.2.1 5000"));
         assert!(f.end_of_candidates);
@@ -324,7 +319,7 @@ mod tests {
             m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=ice-ufrag:second\r\na=ice-pwd:secondpwd\r\n";
         let parsed = parse_fragment(body).expect("a fragment parses");
         assert_eq!(parsed.ufrag.as_deref(), Some("first"));
-        assert_eq!(parsed.pwd(), Some("firstpwd"));
+        assert_eq!(parsed.pwd.as_deref(), Some("firstpwd"));
     }
 
     /// A trickle update needs a candidate or an end-of-candidates marker, and

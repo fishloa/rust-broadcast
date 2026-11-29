@@ -11,7 +11,7 @@
 //! # What this proves that the in-module unit tests can't
 //!
 //! `multimux/src/source/whip.rs`'s own tests exercise `parse_whip_offer`,
-//! `rebuild_rtp_wire`, and the deferred-`avcC`-capture gate against
+//! `DecryptedRtp::to_wire`, and the deferred-`avcC`-capture gate against
 //! hand-built bytes. They do not prove a real browser's actual SDP offer
 //! shape (candidate lines, `a=setup:actpass`, bundle attributes, real ICE
 //! ufrag/pwd, a real self-signed DTLS handshake, real SRTP-encrypted RTP)

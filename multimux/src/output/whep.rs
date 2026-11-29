@@ -66,15 +66,12 @@
 //! sequence-number counter starting at 0 and RTP timestamp 0, so a session
 //! that packetises one just-arrived `Sample` at a time would restart both
 //! fields on every sample. The session therefore numbers its own stream:
-//! `patch_seq_and_timestamp` overwrites the RTP fixed header's
-//! sequence-number and timestamp bytes (always at a fixed byte offset,
-//! RFC 3550 §5.1) with this session's running values before handing the
-//! packet to [`MediaTransport::encrypt_rtp`] (which needs the typed
-//! `rtp_packet::RtpPacket`, so the patched bytes are re-parsed rather than
-//! hand-assembled). Those two are the *only* fields patched — SSRC and
-//! payload type are already this session's, straight from the packetiser's
-//! arguments; see that function's own doc for the full "what is
-//! deliberately not patched" list.
+//! [`WhepSession::stamp`] overwrites the RTP fixed header's sequence number,
+//! timestamp, SSRC and payload type (RFC 3550 §5.1) with this viewer's
+//! running values before handing the packet to
+//! [`MediaTransport::encrypt_rtp`]. Everything else the packetiser wrote —
+//! the marker bit, the CSRC list, the RFC 3550 §5.3.1 extension, the payload
+//! — is left exactly as it was.
 //!
 //! # Peer address: learned, not looked up
 //!
@@ -98,23 +95,26 @@ use transmux::TrackId;
 use broadcast_auth::Verifier;
 use broadcast_common::stage::Timestamp;
 use broadcast_core::Parse;
-use broadcast_core::Serialize;
 use media_plane::trunk::{SampleCursorItem, Trunk};
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
-use transmux::{DEFAULT_MTU, DEFAULT_VIDEO_PT, RtpPacket, VIDEO_CLOCK_RATE, VIDEO_CLOCK_TIMESCALE};
+use transmux::{DEFAULT_MTU, DEFAULT_VIDEO_PT, RtpPacket};
 
 use webrtc_runtime::media::{
-    Datagram, MediaEvent, MediaTransport, MediaTransportConfig, SetupRole, parse_remote_fingerprint,
+    Datagram, MediaTransport, MediaTransportConfig, SetupRole, parse_remote_fingerprint,
 };
 use webrtc_runtime::sdp::{
     AnswerCodec, AnswerTransport, CodecAttribute, CodecAttributeName, Direction,
     LocalMediaIdentity, offer_mid, session_answer,
 };
-use webrtc_runtime::whep::server::{Event as WhepEvent, WhepSession};
+use webrtc_runtime::whep::server::{Event as WhepEvent, WhepSession as WhepSignalling};
+use webrtc_runtime::whep::viewer::{
+    VIDEO_CLOCK_RATE, ViewerIdentity, WhepSession, is_handshake_complete, is_liveness_event,
+    timer_error,
+};
 
 use crate::webrtc_session::{
     ResourceGuard, ResourceTable, SessionControl, ensure_connect_info, ice_attr, single_video_media,
@@ -275,7 +275,7 @@ struct AdmittedWhep {
     control: Arc<SessionControl>,
     /// Keeps the session's resource registered while the session lives;
     /// dropped when the session task ends, whatever ended it.
-    resource: ResourceGuard<WhepSession>,
+    resource: ResourceGuard<WhepSignalling>,
 }
 
 /// One parsed WHEP SDP offer — the viewer-side analogue of
@@ -512,7 +512,7 @@ struct WhepServeState {
     active_sessions: Arc<AtomicUsize>,
     max_sessions: usize,
     /// Live session resources, keyed by the id in the `Location` URL.
-    resources: Arc<ResourceTable<WhepSession>>,
+    resources: Arc<ResourceTable<WhepSignalling>>,
     /// The route's media sockets, shared by all its viewers.
     sockets: Arc<SharedSockets>,
     /// Packetisations shared by every viewer of this route.
@@ -755,7 +755,8 @@ async fn whep_post_inner(
     let resource_id = crate::webrtc_session::new_resource_id();
     // The machine takes a parsed URL; a resource path is relative, so it is placed on this host's
     // own origin (the `Location` it renders is what a peer resolves against the request).
-    let mut machine = WhepSession::new(crate::webrtc_session::resource_url("whep", &resource_id));
+    let mut machine =
+        WhepSignalling::new(crate::webrtc_session::resource_url("whep", &resource_id));
     let _ = machine.on_post(Vec::new());
     let response = machine.accept(answer.into_bytes(), crate::secure_random::token(ETAG_BYTES));
     if response.status != axum::http::StatusCode::CREATED {
@@ -820,7 +821,7 @@ async fn whep_delete(
 }
 
 crate::webrtc_session::impl_signalling_machine!(
-    WhepSession,
+    WhepSignalling,
     WhepEvent,
     "whep",
     webrtc_runtime::whep::content_type::TRICKLE_ICE
@@ -1032,7 +1033,7 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
 fn whep_avc_track_spec() -> TrackSpec {
     TrackSpec::new(
         TrackId::new(1),
-        VIDEO_CLOCK_TIMESCALE,
+        transmux::VIDEO_CLOCK_TIMESCALE,
         CodecConfig::Avc {
             config: isobmff::AVCConfigurationBox::new(isobmff::AVCDecoderConfigurationRecord {
                 configuration_version: 1,
@@ -1071,110 +1072,11 @@ fn trunk_with_avc_track() -> Arc<Trunk> {
     trunk
 }
 
-/// Rescales `ticks` (in `from_timescale` ticks/sec) to the fixed 90 kHz RTP
-/// video clock (RFC 6184) — the streaming analogue of
-/// `transmux::rtp`'s own (private) `rescale_ts`, computed in `u128` to
-/// avoid overflow for a `from_timescale` far below 90 kHz on a
-/// long-running session's large absolute tick count.
-/// RTP timestamps are modulo 2^32 (RFC 3550 §5.1), so the rescaled
-/// value wraps into the 32-bit range before it is placed in the header.
-fn rescale_to_90k(ticks: u64, from_timescale: broadcast_core::timescale::Timescale) -> u32 {
-    transmux::rtp::rescale_ts(ticks, from_timescale, VIDEO_CLOCK_TIMESCALE)
-}
-
-/// Overwrites an RTP packet's `sequence number` and `timestamp` fields on
-/// an already-serialized wire packet — see the module doc's "Continuous RTP
-/// state" section for why this is necessary at all. The RTP fixed header's
-/// layout (RFC 3550 §5.1) puts both fields at a fixed offset regardless of
-/// payload format (single-NAL / STAP-A / FU-A), so this needs no awareness
-/// of which one `contiguous` is.
-///
-/// # What is deliberately *not* patched
-///
-/// Only these two fields are wrong for a streaming caller. Everything else
-/// [`transmux::packetise_video_sample`] wrote is already correct for this
-/// session and must be left alone:
-///
-/// - **`SSRC`** (bytes `[8:12]`) — [`send_sample`]'s `PacketCache` builds
-///   its `RtpPacketiserStage` with `ssrc: session.ssrc`, and every packetise
-///   path (single-NAL, STAP-A, FU-A) writes it through `transmux::rtp`'s own
-///   `rtp_header` helper, so the emitted SSRC is already this session's.
-/// - **`payload type`** (low 7 bits of byte 1) — likewise set from
-///   `video_pt: session.pt`, the payload type echoed from the viewer's own
-///   offer.
-/// - **`marker`** (high bit of byte 1) — RFC 6184's per-access-unit
-///   semantics, which the packetiser is the only thing positioned to get
-///   right.
-///
-/// # Errors
-///
-/// Returns `None` for a `contiguous` shorter than
-/// [`rtp_packet::FIXED_HEADER_LEN`], which cannot carry the fields this
-/// patches. **Unreachable in practice** — [`transmux::packetise_video_sample`]
-/// always emits at least a full RFC 3550 §5.1 fixed header — but it is reported rather than
-/// tolerated: silently returning the buffer *unpatched* would put a packet
-/// on the wire carrying the packetiser's own per-batch sequence number and
-/// timestamp instead of this session's running ones, which is the exact bug
-/// this function exists to prevent. The caller ([`send_sample`]) drops such
-/// a packet loudly instead of sending a wrong one.
-#[cfg(test)]
-fn patch_seq_and_timestamp(contiguous: &[u8], seq: u16, timestamp: u32) -> Option<Vec<u8>> {
-    patch_seq_and_timestamp_parts(contiguous, &[], seq, timestamp)
-}
-
-/// [`patch_seq_and_timestamp`] over a packet held as `header` + `payload`
-/// (what `transmux::rtp::RtpPacket` carries): the two are copied once, into
-/// the buffer that is then patched and sent — not first concatenated into a
-/// temporary `Bytes` (`RtpPacket::as_contiguous`) and copied again. This is
-/// the per-packet, per-viewer hot path (audit r07-O2, issue #1083).
-#[cfg(test)]
-fn patch_seq_and_timestamp_parts(
-    header: &[u8],
-    payload: &[u8],
-    seq: u16,
-    timestamp: u32,
-) -> Option<Vec<u8>> {
-    patch_packet(header, payload, seq, timestamp, None)
-}
-
-/// [`patch_seq_and_timestamp_parts`], also setting the SSRC and payload type
-/// when `identity` is given — how one packetisation of a sample, made with
-/// placeholder values, becomes each viewer's own packet.
-fn patch_packet(
-    header: &[u8],
-    payload: &[u8],
-    seq: u16,
-    timestamp: u32,
-    identity: Option<(u32, u8)>,
-) -> Option<Vec<u8>> {
-    let len = header.len().checked_add(payload.len())?;
-    if len < rtp_packet::FIXED_HEADER_LEN {
-        return None;
-    }
-    let mut v = Vec::with_capacity(len);
-    v.extend_from_slice(header);
-    v.extend_from_slice(payload);
-    let mut pkt = rtp_packet::RtpPacket::parse(&v).ok()?;
-    pkt.sequence_number = seq.into();
-    pkt.timestamp = timestamp;
-    if let Some((ssrc, payload_type)) = identity {
-        pkt.ssrc = ssrc.into();
-        pkt.payload_type = payload_type;
-    }
-    let mut out = vec![0u8; pkt.serialized_len()];
-    pkt.serialize_into(&mut out).ok()?;
-    Some(out)
-}
-
 /// The per-session negotiated state [`send_sample`] needs beyond the
 /// socket/transport handles — grouped into one struct purely to keep that
 /// function's argument count down; every field is set once at admission
 /// time and never changes for the session's lifetime.
 struct SessionMedia<'a> {
-    /// The negotiated RTP dynamic payload type.
-    pt: u8,
-    /// This session's fixed SSRC.
-    ssrc: u32,
     /// The real, already-known `TrackSpec` (with real SPS/PPS) this
     /// session was negotiated against.
     spec: &'a TrackSpec,
@@ -1198,8 +1100,8 @@ struct CachedSample {
 /// Packetises each sample once for all of a route's viewers. Packets are
 /// built with the default payload type and a zero SSRC; each viewer then sets
 /// its own sequence number, timestamp, SSRC and payload type
-/// ([`patch_packet`]) and encrypts, so the per-viewer work is a header patch
-/// and SRTP, not RFC 6184 packetisation.
+/// ([`WhepSession::stamp`]) and encrypts, so the per-viewer work is a header
+/// patch and SRTP, not RFC 6184 packetisation.
 #[derive(Default)]
 struct PacketCache {
     entries: parking_lot::Mutex<VecDeque<CachedSample>>,
@@ -1255,23 +1157,24 @@ impl PacketCache {
 }
 
 /// Packetises one `Sample` into RTP (via
-/// [`transmux::packetise_video_sample`], patched per the module doc), encrypts
-/// each packet, and sends it to
-/// `peer`. `next_seq` is this session's running sequence-number counter,
-/// advanced by exactly the number of RTP packets this one sample produced
-/// (1 for a small frame, more for STAP-A-led or FU-A-fragmented frames).
+/// [`transmux::packetise_video_sample`]), stamps each packet as this viewer's
+/// own ([`WhepSession::stamp`]), encrypts it and sends it to `peer`. The
+/// sequence number advances by exactly one per packet whether or not that
+/// packet is then dropped (RFC 3550 §5.1 counts packets emitted for the
+/// stream, so a dropped one reads to the viewer as ordinary loss rather than
+/// being silently reused by the next).
 async fn send_sample(
     socket: &UdpSocket,
     media: &mut MediaTransport,
     peer: SocketAddr,
-    next_seq: &mut u16,
+    viewer: &mut WhepSession,
     session: &SessionMedia<'_>,
     sample: &Sample,
 ) {
     let Some(dts) = sample.timing.and_then(|t| t.dts()) else {
         return;
     };
-    let timestamp = rescale_to_90k(dts.max(0) as u64, session.spec.timescale);
+    let timestamp = WhepSession::timestamp_at(dts.max(0) as u64, session.spec.timescale);
 
     let packets = match session.packets.packets(session.spec, sample, dts) {
         Ok(p) => p,
@@ -1282,32 +1185,20 @@ async fn send_sample(
     };
 
     for pkt in packets.iter() {
-        // This packet's sequence number, burnt from the session counter
-        // *before* any of the drop paths below — RFC 3550 §5.1 sequence
-        // numbers count packets emitted for the stream, so a number burnt
-        // on a packet that never made it out reads to the viewer as
-        // ordinary loss (which it is), rather than being silently reused
-        // by the next packet and hiding the gap.
-        let seq = *next_seq;
-        *next_seq = next_seq.wrapping_add(1);
-        let Some(patched) = patch_packet(
-            &pkt.header,
-            &pkt.payload,
-            seq,
-            timestamp,
-            Some((session.ssrc, session.pt)),
-        ) else {
-            tracing::error!(
-                len = pkt.header.len() + pkt.payload.len(),
-                min = rtp_packet::FIXED_HEADER_LEN,
-                "whep: packetiser emitted a packet shorter than the RFC 3550 §5.1 fixed header; dropping it rather than sending one still carrying the packetiser's own sequence number/timestamp"
-            );
-            continue;
+        let stamped = match viewer.stamp(&pkt.header, &pkt.payload, timestamp) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                tracing::error!(
+                    error = %e,
+                    "whep: dropping a packet that cannot carry this viewer's own sequence number/timestamp"
+                );
+                continue;
+            }
         };
-        let wire = match rtp_packet::RtpPacket::parse(&patched) {
+        let wire = match rtp_packet::RtpPacket::parse(&stamped) {
             Ok(w) => w,
             Err(e) => {
-                tracing::warn!(error = %e, "whep: re-parsing patched RTP packet failed");
+                tracing::warn!(error = %e, "whep: re-parsing stamped RTP packet failed");
                 continue;
             }
         };
@@ -1320,28 +1211,6 @@ async fn send_sample(
             }
         }
     }
-}
-
-/// Whether one [`MediaEvent`] proves the far end is actually still there
-/// (issue r07-C11 follow-up), for [`run_whep_session`]'s own
-/// `last_inbound` reset: a decrypted RTP or RTCP packet (the far end's
-/// decoder/receiver-report machinery is live, RFC 3550 §6.2; RFC 4585
-/// PLI/NACK/REMB feedback arrives as `Rtcp` carrying `RtcpPacket::Unknown`)
-/// — including an authenticated SRTCP packet `rtp_packet::rtcp` rejects as
-/// malformed (`RtcpUnsupported`) — or the one-time DTLS handshake completion. A
-/// datagram failing SRTP/SRTCP authentication is an `Err`, never an event,
-/// so a stray still cannot count. Deliberately excludes
-/// `IceStateChanged`/`LocalCandidateGathered` — real, `Ok`-returning ICE
-/// bookkeeping that says nothing about whether the far end is still
-/// decoding anything.
-fn is_liveness_event(event: &MediaEvent) -> bool {
-    matches!(
-        event,
-        MediaEvent::Rtp(_)
-            | MediaEvent::Rtcp(_)
-            | MediaEvent::RtcpUnsupported(_)
-            | MediaEvent::DtlsHandshakeComplete
-    )
 }
 
 /// Drives one admitted viewer's media session for its whole lifetime:
@@ -1397,15 +1266,13 @@ async fn run_whep_session_with_silence_timeout(
         resource: _resource,
     } = admitted;
     let session = SessionMedia {
-        pt,
-        ssrc,
         spec: &spec,
         packets: &packets,
     };
     let mut cursor = trunk.subscribe();
     let mut peer_addr: Option<SocketAddr> = None;
     let mut handshake_done = false;
-    let mut next_seq: u16 = 0;
+    let mut viewer = WhepSession::new(ViewerIdentity::new(ssrc, pt), 0);
     // RFC 7675 consent-freshness bound (issue r07-C11) — updated only when
     // `handle_datagram` returns `Ok` *and* [`is_liveness_event`] accepts at
     // least one of the produced events (a decrypted RTP/RTCP packet, or the
@@ -1469,10 +1336,7 @@ async fn run_whep_session_with_silence_timeout(
                             if events.iter().any(is_liveness_event) {
                                 last_inbound = Instant::now();
                             }
-                            if events
-                                .iter()
-                                .any(|e| matches!(e, MediaEvent::DtlsHandshakeComplete))
-                            {
+                            if events.iter().any(is_handshake_complete) {
                                 handshake_done = true;
                             }
                             while let Some(Datagram { peer, bytes }) = media.poll_transmit() {
@@ -1514,10 +1378,7 @@ async fn run_whep_session_with_silence_timeout(
                 while let Some(Datagram { peer, bytes }) = media.poll_transmit() {
                     let _ = socket.send_to(&bytes, peer).await;
                 }
-                if let Some(err) = events.iter().find_map(|e| match e {
-                    MediaEvent::TimerError(err) => Some(err.to_string()),
-                    _ => None,
-                }) {
+                if let Some(err) = timer_error(&events) {
                     tracing::warn!(error = %err, "whep: transport timer error; ending session");
                     break;
                 }
@@ -1544,7 +1405,7 @@ async fn run_whep_session_with_silence_timeout(
                     | SampleCursorItem::Sparse { track_id, sample }
                         if track_id == session.spec.track_id =>
                     {
-                        send_sample(&socket, &mut media, peer, &mut next_seq, &session, &sample)
+                        send_sample(&socket, &mut media, peer, &mut viewer, &session, &sample)
                             .await;
                     }
                     _ => {}
@@ -1660,7 +1521,7 @@ pub struct WhepProbes {
     pub active_sessions: Arc<AtomicUsize>,
     /// Trickled remote candidates a session task has handed to its transport.
     pub ice: Arc<IceCounters>,
-    resources: Arc<std::sync::OnceLock<Arc<ResourceTable<WhepSession>>>>,
+    resources: Arc<std::sync::OnceLock<Arc<ResourceTable<WhepSignalling>>>>,
 }
 
 impl WhepProbes {
@@ -1783,6 +1644,7 @@ pub async fn run_whep_on_probed_with_limits(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use webrtc_runtime::media::MediaEvent;
 
     fn timescale(value: u32) -> Timescale {
         Timescale::try_new(value).expect("a non-zero timescale")
@@ -1889,50 +1751,64 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
     }
 
     #[test]
-    fn rescale_to_90k_is_identity_at_90k() {
-        assert_eq!(rescale_to_90k(12345, timescale(VIDEO_CLOCK_RATE)), 12345);
+    fn timestamp_at_is_identity_at_90k() {
+        assert_eq!(
+            WhepSession::timestamp_at(12345, timescale(VIDEO_CLOCK_RATE)),
+            12345
+        );
     }
 
     #[test]
-    fn rescale_to_90k_scales_a_different_timescale() {
+    fn timestamp_at_scales_a_different_timescale() {
         // 1 second at a 1000 Hz timescale -> 1 second at 90 kHz.
-        assert_eq!(rescale_to_90k(1000, timescale(1000)), VIDEO_CLOCK_RATE);
-    }
-    #[test]
-    fn rescale_to_90k_wraps_modulo_2_pow_32() {
-        let ticks = u64::from(u32::MAX) + 1;
-        assert_eq!(rescale_to_90k(ticks, timescale(VIDEO_CLOCK_RATE)), 0);
+        assert_eq!(
+            WhepSession::timestamp_at(1000, timescale(1000)),
+            VIDEO_CLOCK_RATE
+        );
     }
 
     #[test]
-    fn a_split_packet_patches_to_the_same_bytes_as_a_contiguous_one() {
+    fn timestamp_at_wraps_modulo_2_pow_32() {
+        let ticks = u64::from(u32::MAX) + 1;
+        assert_eq!(
+            WhepSession::timestamp_at(ticks, timescale(VIDEO_CLOCK_RATE)),
+            0
+        );
+    }
+
+    #[test]
+    fn a_split_packet_stamps_to_the_same_bytes_as_a_contiguous_one() {
         let mut original = vec![0u8; 40];
         for (i, b) in original.iter_mut().enumerate() {
             *b = u8::try_from(i).unwrap();
         }
         // Keep the RTP version bits valid so the packet parses (RFC 3550 §5.1).
         original[0] |= 0x80;
-        let whole = patch_seq_and_timestamp(&original, 4242, 90_000).expect("full header");
+        let identity = ViewerIdentity::new(7, 96);
+        let whole = WhepSession::new(identity, 4242)
+            .stamp(&original, &[], 90_000)
+            .expect("full header");
         // Every split point, including inside the fixed header, gives the
         // identical result (the header/payload boundary is arbitrary).
         for split in 0..=original.len() {
             let (header, payload) = original.split_at(split);
             assert_eq!(
-                patch_seq_and_timestamp_parts(header, payload, 4242, 90_000),
-                Some(whole.clone()),
+                WhepSession::new(identity, 4242).stamp(header, payload, 90_000),
+                Ok(whole.clone()),
                 "split at {split}"
             );
         }
         // Too short in total, however it is split.
-        assert_eq!(patch_seq_and_timestamp_parts(&[0; 5], &[0; 6], 1, 1), None);
+        assert!(
+            WhepSession::new(identity, 1)
+                .stamp(&[0; 5], &[0; 6], 1)
+                .is_err(),
+            "a packet shorter than the fixed header is refused"
+        );
     }
 
-    /// MUTATION-CHECKED: replacing the seq/timestamp patch ranges with a
-    /// no-op (`let _ = (seq, timestamp);`) makes this test fail — the
-    /// patched bytes would still read the original (wrong) values instead
-    /// of the ones this test asserts. Restored afterward.
     #[test]
-    fn patch_seq_and_timestamp_overwrites_the_right_bytes() {
+    fn stamp_overwrites_the_viewers_own_header_fields() {
         // A minimal 12-byte RTP fixed header: V=2, PT=96, seq=1, ts=1000,
         // ssrc=0xDEADBEEF, followed by 2 bytes of "payload".
         let mut original = vec![0x80u8, 96];
@@ -1941,41 +1817,37 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
         original.extend_from_slice(&0xDEAD_BEEFu32.to_be_bytes());
         original.extend_from_slice(&[0xAA, 0xBB]);
 
-        let patched = patch_seq_and_timestamp(&original, 42, 90_000).expect("full header patches");
-        assert_eq!(u16::from_be_bytes([patched[2], patched[3]]), 42);
+        let (header, payload) = original.split_at(rtp_packet::FIXED_HEADER_LEN);
+        let stamped = WhepSession::new(ViewerIdentity::new(0x0000_0007, 111), 42)
+            .stamp(header, payload, 90_000)
+            .expect("full header stamps");
+        assert_eq!(u16::from_be_bytes([stamped[2], stamped[3]]), 42);
         assert_eq!(
-            u32::from_be_bytes([patched[4], patched[5], patched[6], patched[7]]),
+            u32::from_be_bytes([stamped[4], stamped[5], stamped[6], stamped[7]]),
             90_000
         );
-        // Everything else is untouched — in particular the SSRC, which the
-        // packetiser already wrote as this session's own (see
-        // `patch_seq_and_timestamp`'s "what is deliberately not patched").
-        assert_eq!(patched[0], original[0]);
-        assert_eq!(patched[1], original[1]);
-        assert_eq!(&patched[8..12], &original[8..12]);
-        assert_eq!(&patched[12..], &original[12..]);
+        assert_eq!(
+            u32::from_be_bytes([stamped[8], stamped[9], stamped[10], stamped[11]]),
+            7,
+            "the SSRC is this viewer's"
+        );
+        // Everything else is untouched; the payload type is this viewer's.
+        assert_eq!(stamped[0], original[0]);
+        assert_eq!(stamped[1], 111);
+        assert_eq!(&stamped[12..], &original[12..]);
     }
 
-    /// A packet too short to carry the fields being patched is refused
-    /// (`None`), never returned unpatched — see
-    /// `patch_seq_and_timestamp`'s `# Errors` section for why silently
-    /// handing the buffer back would be the exact bug that function exists
-    /// to prevent (a packet on the wire carrying the *packetiser's* own
-    /// per-batch sequence number and timestamp instead of the session's).
-    ///
-    /// MUTATION-CHECKED: restoring the old tolerant form — `if v.len() >= 8
-    /// { ...patch... } v` returning the buffer unconditionally — makes this
-    /// test fail on the `is_none()` assertion, because a short packet would
-    /// come back as a `Some` the caller then sends. Restored afterward.
+    /// A packet too short to carry the fields being stamped is refused,
+    /// never returned unpatched: one that reached the wire would still carry
+    /// the *packetiser's* own per-batch sequence number and timestamp.
     #[test]
-    fn patch_seq_and_timestamp_refuses_a_packet_shorter_than_the_fixed_header() {
-        // One byte short of the RFC 3550 §5.1 fixed header. Note this is
-        // also long enough to have satisfied the old `>= 8` threshold,
-        // which would have "patched" it into a packet with a truncated
-        // SSRC — the second half of the defect.
+    fn stamp_refuses_a_packet_shorter_than_the_fixed_header() {
+        let identity = ViewerIdentity::new(1, 96);
         let short = vec![0u8; rtp_packet::FIXED_HEADER_LEN - 1];
         assert!(
-            patch_seq_and_timestamp(&short, 42, 90_000).is_none(),
+            WhepSession::new(identity, 42)
+                .stamp(&short, &[], 90_000)
+                .is_err(),
             "a packet shorter than the fixed header must be refused, not returned unpatched"
         );
 
@@ -1983,11 +1855,12 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
         // input — the boundary itself is inclusive.
         let mut exact = vec![0u8; rtp_packet::FIXED_HEADER_LEN];
         exact[0] = 0x80; // valid RTP version
-        let patched = patch_seq_and_timestamp(&exact, 42, 90_000)
-            .expect("a bare fixed header is long enough to patch");
-        assert_eq!(u16::from_be_bytes([patched[2], patched[3]]), 42);
+        let stamped = WhepSession::new(identity, 42)
+            .stamp(&exact, &[], 90_000)
+            .expect("a bare fixed header is long enough to stamp");
+        assert_eq!(u16::from_be_bytes([stamped[2], stamped[3]]), 42);
         assert_eq!(
-            u32::from_be_bytes([patched[4], patched[5], patched[6], patched[7]]),
+            u32::from_be_bytes([stamped[4], stamped[5], stamped[6], stamped[7]]),
             90_000
         );
     }
@@ -2195,7 +2068,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
             resource: ResourceTable::new().insert(
                 "test".to_string(),
                 Resource {
-                    machine: parking_lot::Mutex::new(WhepSession::new(
+                    machine: parking_lot::Mutex::new(WhepSignalling::new(
                         crate::webrtc_session::resource_url("whep", "test"),
                     )),
                     control,
@@ -2533,16 +2406,11 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
         );
     }
 
-    /// Pins [`is_liveness_event`]'s exact decision — the fix this round
-    /// makes — deterministically, against hand-constructed events, rather
-    /// than relying only on the integration test's ability to provoke the
-    /// right event shape from a real transport. `MediaEvent::Rtcp` isn't
-    /// exercised here (building one needs a real `rtp_packet::rtcp::
-    /// CompoundPacket`, which would add a new direct dependency this crate
-    /// doesn't otherwise need); `Rtp`/`DtlsHandshakeComplete` and the two
-    /// ICE-bookkeeping variants cover the actual decision boundary.
+    /// The runtime's liveness decision, pinned through this route's own
+    /// event stream: a decrypted RTP packet and the handshake completion
+    /// count, ICE bookkeeping does not.
     #[test]
-    fn is_liveness_event_matches_only_rtp_rtcp_and_handshake_complete() {
+    fn liveness_counts_only_media_and_the_handshake() {
         let rtp = MediaEvent::Rtp(webrtc_runtime::media::DecryptedRtp {
             marker: false,
             payload_type: 96,
@@ -2555,7 +2423,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
         });
         assert!(is_liveness_event(&rtp), "a decrypted RTP packet counts");
         assert!(
-            is_liveness_event(&MediaEvent::DtlsHandshakeComplete),
+            is_handshake_complete(&MediaEvent::DtlsHandshakeComplete),
             "the one-time handshake completion counts"
         );
         assert!(
@@ -2823,8 +2691,9 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
             let packets = cache.packets(&spec, &sample, 0).expect("packetises");
             let (ssrc, pt) = (0x1000 + viewer, 100 + viewer as u8);
             let first = &packets[0];
-            let wire = patch_packet(&first.header, &first.payload, 7, 9000, Some((ssrc, pt)))
-                .expect("patches");
+            let wire = WhepSession::new(ViewerIdentity::new(ssrc, pt), 7)
+                .stamp(&first.header, &first.payload, 9000)
+                .expect("stamps");
             let parsed = rtp_packet::RtpPacket::parse(&wire).expect("parses");
             assert_eq!(
                 (
