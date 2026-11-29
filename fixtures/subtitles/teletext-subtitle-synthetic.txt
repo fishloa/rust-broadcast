@@ -3,10 +3,10 @@
 # workspace's fixtures/ tree (searched for teletext/VBI PIDs), and EN 300 706
 # has no worked byte-level page example in its annexes to lift verbatim. Per
 # this project's established fallback (see fixtures/captions/cea608-cc1-synthetic.txt),
-# these bytes are CONSTRUCTED using timed-metadata's own verified
+# these bytes are CONSTRUCTED using the decoder crate's own verified
 # encode_hamming_8_4/encode_odd_parity (proven correct by exhaustive
 # round-trip + single/double-bit-error tests in
-# timed-metadata/src/webvtt/teletext.rs) -- not a captured broadcast stream.
+# dvb-vbi/src/teletext.rs since #4228) -- not a captured broadcast stream.
 # See private/specs-verified/dvb/timed-metadata/teletext-subtitles.md for the full spec citations.
 #
 # CORRECTED for issue #1041 (TM-C3): the 42-byte txt_data_block portion of

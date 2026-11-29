@@ -613,6 +613,12 @@ test = false
 doc  = false
 
 [[bin]]
+name = "vbi_teletext_page"
+path = "fuzz_targets/vbi_teletext_page.rs"
+test = false
+doc  = false
+
+[[bin]]
 name = "emsg"
 path = "fuzz_targets/emsg.rs"
 test = false
