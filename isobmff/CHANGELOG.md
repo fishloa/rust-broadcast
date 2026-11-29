@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- ISO/IEC 23001-17 uncompressed video and images are typed from the draft
+  (DIS w22011 and its improvement text N00802), cross-checked field by field
+  against GPAC 26.07 `uncvg` files (`uncv`): `cmpd`, `uncC`, `cpal`, `cpat`,
+  `sbpm`, `cloc` and `fpac` as item properties (`ItemProperty::Uncompressed`)
+  and `uncv` sample entry children (`SampleEntryVariant::Uncv`), and the
+  `unci` item type. Where the DIS and the files disagree on a field width
+  the files follow the improvement text's editor's notes, and that is the
+  width read. `clev`, `splz`, `snuc`, `disi`, `ilcp`, `ilce`, `scvg` and
+  `stvg` stay held, untyped (no file carries them to cross-check the draft);
+  `taic`, `itai` and `stai` move to not held (they are in Amendment 1, which
+  is not held).
 - The JP2 file format (Rec. ITU-T T.800 (06/2019) Annex I) is typed (`jp2`):
   `Jp2File` reads a whole JP2 file into the signature `jP  `, the `ftyp`, the
   `jp2h` superbox (`ihdr`, `bpcc`, the JP2 `colr`, `pclr`, `cmap`, `cdef`,

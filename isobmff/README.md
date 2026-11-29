@@ -166,7 +166,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 
 | Table | Codes | Typed | Held, untyped | Not held | Not applicable |
 |---|---:|---:|---:|---:|---:|
-| `aux-info-types.csv` | 7 | 2 | 1 | 4 | 0 |
+| `aux-info-types.csv` | 7 | 2 | 0 | 5 | 0 |
 | `boxes.csv` | 281 | 176 | 16 | 65 | 24 |
 | `boxes-qt.csv` | 16 | 7 | 0 | 2 | 7 |
 | `boxes-udta.csv` | 42 | 24 | 14 | 4 | 0 |
@@ -176,15 +176,15 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `data-references.csv` | 4 | 4 | 0 | 0 | 0 |
 | `entity-groups.csv` | 29 | 20 | 2 | 7 | 0 |
 | `handlers.csv` | 49 | 30 | 9 | 10 | 0 |
-| `item-properties.csv` | 85 | 48 | 18 | 19 | 0 |
+| `item-properties.csv` | 85 | 55 | 9 | 21 | 0 |
 | `item-references.csv` | 19 | 18 | 0 | 1 | 0 |
-| `item-types.csv` | 27 | 21 | 1 | 5 | 0 |
+| `item-types.csv` | 27 | 22 | 0 | 5 | 0 |
 | `key-namespaces.csv` | 4 | 4 | 0 | 0 | 0 |
 | `knownduplicates.csv` | 0 | 0 | 0 | 0 | 0 |
 | `multiview-attributes.csv` | 14 | 9 | 2 | 0 | 3 |
 | `oti.csv` | 55 | 0 | 0 | 0 | 55 |
-| `sample-entries.csv` | 191 | 117 | 17 | 57 | 0 |
-| `sample-entries-boxes.csv` | 100 | 34 | 37 | 29 | 0 |
+| `sample-entries.csv` | 191 | 118 | 16 | 57 | 0 |
+| `sample-entries-boxes.csv` | 100 | 41 | 29 | 30 | 0 |
 | `sample-entries-qt.csv` | 59 | 45 | 0 | 14 | 0 |
 | `sample-groups.csv` | 67 | 44 | 3 | 20 | 0 |
 | `schemes.csv` | 24 | 8 | 0 | 16 | 0 |
@@ -196,7 +196,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 45 | 2 | 8 | 6 |
-| **Total** | 1566 | 827 | 180 | 405 | 154 |
+| **Total** | 1566 | 843 | 160 | 409 | 154 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -232,9 +232,9 @@ being findable free is not the same as that document defining the code.
 |---|---:|
 | CMAF | 41 |
 | V3C-SYS | 34 |
-| UNCV | 32 |
 | Apple | 30 |
 | NALu Video | 29 |
+| UNCV | 12 |
 | MPEG-H | 4 |
 | ISO-UNCA | 3 |
 | HEIF | 1 |

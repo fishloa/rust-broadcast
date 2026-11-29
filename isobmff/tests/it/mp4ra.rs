@@ -936,6 +936,13 @@ fn sample_entry_bytes(code: &str) -> Result<Vec<u8>, String> {
         "ixse" | "mlix" => {
             return Ok(bytes_of(&dvb_index_entry(code)));
         }
+        "uncv" => {
+            let mut body = vec![0u8; 78];
+            body.extend_from_slice(&bytes_of(&isobmff::uncv::ComponentDefinitionBox::new(
+                vec![isobmff::uncv::ComponentDefinition::new(4)],
+            )));
+            return Ok(boxed(code, &body));
+        }
         _ => &[],
     };
     let mut body = vec![0u8; fixed];
@@ -1116,6 +1123,35 @@ fn property_bytes(code: &str) -> Option<Vec<u8>> {
         "av1C" => boxed("av1C", &[0x80, 0, 0, 0]),
         "subs" => boxed("subs", &[0u8; 8]),
         "jpgC" => boxed("jpgC", &[0xFF, 0xD8]),
+        "cmpd" => bytes_of(&isobmff::uncv::ComponentDefinitionBox::new(vec![
+            isobmff::uncv::ComponentDefinition::new(4),
+        ])),
+        "uncC" => bytes_of(&isobmff::uncv::UncompressedFrameConfigBox::new(
+            [0; 4],
+            isobmff::uncv::FrameLayout::new(
+                vec![isobmff::uncv::FrameComponent::new(0, 7, 0, 0)],
+                0,
+                0,
+            ),
+        )),
+        "cpal" => bytes_of(&isobmff::uncv::ComponentPaletteBox::new(
+            vec![isobmff::uncv::PaletteComponent::new(1, 7, 0)],
+            vec![vec![0xFF]],
+        )),
+        "cpat" => bytes_of(&isobmff::uncv::ComponentPatternBox::new(
+            1,
+            1,
+            vec![isobmff::uncv::PatternCell::new(0, 1.0)],
+        )),
+        "sbpm" => bytes_of(&isobmff::uncv::SensorBadPixelsMapBox::new(
+            vec![],
+            false,
+            vec![1],
+            vec![],
+            vec![],
+        )),
+        "cloc" => bytes_of(&isobmff::uncv::ChromaLocationBox::new(2)),
+        "fpac" => bytes_of(&isobmff::uncv::FramePackingInfoBox::new(3, 1, false)),
         _ => return None,
     };
     Some(bytes)

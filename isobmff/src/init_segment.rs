@@ -3808,6 +3808,9 @@ pub enum SampleEntryVariant {
     /// A DVB index track entry (`ixse` or `mlix`) — ETSI TS 102 833 V1.2.1
     /// 5.3.3.2.
     DvbIndex(Box<crate::dvb_file::DvbIndexSampleEntry>),
+    /// An uncompressed video entry (`uncv`) — ISO/IEC 23001-17 draft, DIS
+    /// w22011 4.2.
+    Uncv(Box<crate::uncv::UncompressedVideoSampleEntry>),
     Unknown(OpaqueBox),
 }
 
@@ -3928,6 +3931,7 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::NaluVideo(e) => e.serialized_len(),
             SampleEntryVariant::Mp4s(e) => e.serialized_len(),
             SampleEntryVariant::DvbIndex(e) => e.serialized_len(),
+            SampleEntryVariant::Uncv(e) => e.serialized_len(),
             SampleEntryVariant::Mp4AudioEnhancement(e) => e.serialized_len(),
             SampleEntryVariant::Hint(e) => e.serialized_len(),
             SampleEntryVariant::Unknown(u) => u.serialized_len(),
@@ -3975,6 +3979,7 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::NaluVideo(e) => e.serialize_into(buf),
             SampleEntryVariant::Mp4s(e) => e.serialize_into(buf),
             SampleEntryVariant::DvbIndex(e) => e.serialize_into(buf),
+            SampleEntryVariant::Uncv(e) => e.serialize_into(buf),
             SampleEntryVariant::Mp4AudioEnhancement(e) => e.serialize_into(buf),
             SampleEntryVariant::Hint(e) => e.serialize_into(buf),
             SampleEntryVariant::Unknown(u) => Ok(u.serialize_into(buf)?),
@@ -4079,6 +4084,9 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
         b"mp4s" => SampleEntryVariant::Mp4s(Box::new(crate::mp4esds::Mp4sSampleEntry::parse_box(
             box_bytes,
         )?)),
+        b"uncv" => SampleEntryVariant::Uncv(Box::new(
+            crate::uncv::UncompressedVideoSampleEntry::parse_box(box_bytes)?,
+        )),
         b"ixse" | b"mlix" => SampleEntryVariant::DvbIndex(Box::new(
             crate::dvb_file::DvbIndexSampleEntry::parse_box(box_bytes)?,
         )),
@@ -6275,6 +6283,7 @@ fn sample_entry_media_kind(entry: &SampleEntryVariant) -> SampleEntryMediaKind {
         | SampleEntryVariant::ThreeGppH263(_)
         | SampleEntryVariant::RestrictedVideo(_)
         | SampleEntryVariant::Mjpeg(_)
+        | SampleEntryVariant::Uncv(_)
         | SampleEntryVariant::NaluVideo(_) => SampleEntryMediaKind::Video,
         SampleEntryVariant::Mp4a(_)
         | SampleEntryVariant::Ac3(_)

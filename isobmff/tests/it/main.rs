@@ -29,6 +29,7 @@ mod mp4ra_dece;
 mod mp4ra_fixtures;
 mod mp4ra_jp2;
 mod mp4ra_oma;
+mod mp4ra_uncv;
 mod nalu_substream;
 mod permissive;
 mod quicktime;

@@ -446,3 +446,19 @@ The source images are ffmpeg/lavfi `testsrc=size=32x24` single frames.
 | `opj-rgba.jp2` | `opj_compress -i rgba.png -o opj-rgba.jp2 -n 3 -r 20` | a `cdef` box: three colour channels and one opacity channel |
 | `palette-res-uinf.jp2` | `opj_compress` of a greyscale `testsrc` PGM (`-n 3 -r 10`), then boxes added field by field to the Annex I syntax: in `jp2h` an sRGB `colr`, a 256-entry three-column 8-bit `pclr`, a `cmap` mapping component 0 through palette columns 0 to 2, and a `res ` with `resc` (11811/1 x 10^0 both ways) and `resd` (72/254 x 10^4); after `jp2c` a `uinf` (`ulst` with one UUID, `url ` `http://example.com/jp2-vendor`), a `uuid` and an `xml ` box | the palette path, both resolution boxes and the UUID Info superbox; `opj_decompress` decodes it and `exiftool -v2` reports `CaptureYResolution = 11811`, `DisplayYResolution = 0.2834646` (72/254), `URL = http://example.com/jp2-vendor` |
 | `bpcc-rgb.jp2` | `opj-rgb.jp2` with `ihdr` `BPC` set to 255 and a `bpcc` box (7, 7, 7) added after `ihdr` | `bpcc`; `exiftool` reports `BitsPerComponent : Variable`. Annex I says `bpcc` is absent when every component has the same depth; this file states the equal depths anyway, which every reader tried decodes |
+
+## `uncv/`
+
+ISO/IEC 23001-17 uncompressed video and images written by GPAC 26.07's
+`uncvg` filter (`gpac -i uncvg:<options> -o <file>`), 16x8 pixels. Own work,
+MIT OR Apache-2.0; values checked against `MP4Box -diso`.
+
+| File | `uncvg` options | Proves |
+|---|---|---|
+| `gpac-uncv-rgb.mp4` | `vsize=16x8:c=R8,G8,B8:dur=1/5` | an `uncv` track entry with `cmpd` (4, 5, 6) and a version-0 `uncC` |
+| `gpac-unci-rgb.heic` | `vsize=16x8:c=R8,G8,B8:fps=0:dur=0` | an `unci` item with `cmpd` and `uncC` properties |
+| `gpac-unci-pal.heic` | `c=p8:fps=0:dur=0` | `cmpd` with a palette component and a 10-entry `cpal` |
+| `gpac-unci-bayer.heic` | `c=f8:fps=0:dur=0` | a filter-array component and a 2x2 `cpat` |
+| `gpac-unci-bpm.heic` | `c=R8,G8,B8:bpm=c2,r3,4x5:fps=0:dur=0` | `sbpm` with one bad row, column and pixel |
+| `gpac-unci-cloc.heic` | `c=Y8,U8,V8:sampling=420:interleave=comp:cloc=2:fps=0:dur=0` | 4:2:0 planar `uncC` and `cloc` |
+| `gpac-unci-stereo.heic` | `c=R8,G8,B8:stereo:fps=0:dur=0` | `fpac` (packing 3, interpretation 1) |

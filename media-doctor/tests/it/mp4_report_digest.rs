@@ -15,6 +15,7 @@ const TABLE: &[(&str, &[&str])] = &[
     ("mp4/dece/ffmpeg-dece-boxes.mp4", &[]),
     ("mp4/oma/bento4-pdcf-ctr.mp4", &[]),
     ("mp4/oma/gpac-pdcf-ctr.mp4", &[]),
+    ("mp4/uncv/gpac-uncv-rgb.mp4", &[]),
     ("mp4/quicktime/qt-h263.mov", &[]),
     ("mp4/quicktime/qt-mjpeg.mov", &[]),
     ("mp4/quicktime/qt-pcm-s16le.mov", &[]),
