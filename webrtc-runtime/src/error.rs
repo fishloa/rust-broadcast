@@ -71,6 +71,16 @@ pub enum Error {
     #[error("no active publisher")]
     NoPublisher,
 
+    /// A `401 Unauthorized` the client could not answer: no credentials, a
+    /// session URL off the endpoint's origin, no challenge the configured
+    /// credentials may answer, or a second `401` for a request already
+    /// replayed with credentials (RFC 9110 §15.5.2).
+    #[error("unauthorized: {cause}")]
+    Unauthorized {
+        /// Why the challenge was not answered.
+        cause: AuthFailure,
+    },
+
     /// The remote peer returned an unexpected HTTP status code.
     #[error("HTTP error: {status}")]
     Http {
@@ -84,6 +94,38 @@ pub enum Error {
     #[error("media transport error: {0}")]
     Media(#[from] MediaError),
 }
+
+/// Why a `401 Unauthorized` was not answered ([`Error::Unauthorized`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AuthFailure {
+    /// The client was configured without credentials.
+    NoCredentials,
+    /// The request went to an origin other than the configured endpoint's,
+    /// which never receives the credentials.
+    CrossOrigin,
+    /// No challenge the configured credentials may answer: `Basic` and
+    /// `Bearer` are sent pre-emptively and answer no challenge, and `Digest`
+    /// answers only a `Digest` challenge (never downgraded to `Basic`).
+    UnsupportedChallenge,
+    /// The request already carried credentials answering a challenge and was
+    /// refused again, or carried pre-emptive `Basic`/`Bearer` credentials.
+    Rejected,
+}
+
+impl AuthFailure {
+    /// A short label for this failure.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::NoCredentials => "no credentials",
+            Self::CrossOrigin => "cross-origin request",
+            Self::UnsupportedChallenge => "unsupported challenge",
+            Self::Rejected => "credentials rejected",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(AuthFailure);
 
 /// Typed media-transport failures (ICE, DTLS, SRTP, RTP parsing).
 #[cfg(feature = "media")]
