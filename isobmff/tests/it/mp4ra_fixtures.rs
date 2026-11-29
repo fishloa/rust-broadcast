@@ -777,3 +777,171 @@ fn miaf_application_and_profile_brands_on_a_sips_file() {
         avif
     );
 }
+
+#[test]
+fn hevc_tile_tracks_from_a_real_gpac_file() {
+    // MP4Box -diso fixtures/mp4/nalu/hevc-tiles.mp4:
+    //   <SampleGroupDescriptionBox Size="39" Type="sgpd" Version="2" ... grouping_type="trif" default_length="11" default_group_index="1">
+    //   <TileRegionGroupEntry ID="2" tileGroup="1" independent="1" full_picture="0" filter_disabled="1" x="0" y="0" w="128" h="128" />
+    //   <TileRegionGroupEntry ID="3" tileGroup="1" independent="1" full_picture="0" filter_disabled="1" x="128" y="0" w="128" h="128" />
+    let data = fixtures::read("mp4/nalu/hevc-tiles.mp4");
+    let mut sgpds = Vec::new();
+    find(&data, b"sgpd", &mut sgpds);
+    assert_eq!(sgpds.len(), 2);
+    for (bytes, (id, x)) in sgpds.iter().zip([(2u16, 0u16), (3, 128)]) {
+        let sgpd = isobmff::sample_groups::SampleGroupDescriptionBox::parse(bytes).expect("sgpd");
+        assert_eq!(sgpd.group_type(), SampleGroupType::Trif);
+        assert_eq!(sgpd.default_length, 11);
+        assert_eq!(sgpd.try_to_bytes().expect("sgpd bytes"), *bytes);
+        let [isobmff::sample_groups::SgpdEntry::Trif(entry)] = sgpd.entries.as_slice() else {
+            panic!("trif entry not typed: {:?}", sgpd.entries);
+        };
+        assert_eq!(entry.group_id(), id);
+        let region = entry.region().expect("tile_region_flag");
+        assert_eq!(region.independent_idc(), 1);
+        assert!(!region.full_picture());
+        assert!(region.filtering_disabled());
+        assert_eq!(region.offset(), Some((x, 0)));
+        assert_eq!((entry.region_width(), entry.region_height()), (128, 128));
+        assert_eq!(region.dependency_group_ids(), None);
+    }
+
+    //   <MPEGVisualSampleDescriptionBox Size="106" Type="hvt1" ... Width="128" Height="128" ...>
+    let mut entries = Vec::new();
+    find(&data, b"hvt1", &mut entries);
+    assert_eq!(entries.len(), 2);
+    for bytes in &entries {
+        let SampleEntryVariant::NaluVideo(entry) = sample_entry_variant(bytes).expect("hvt1")
+        else {
+            panic!("hvt1 not routed to the NAL-unit entry");
+        };
+        assert_eq!(entry.visual().width, 128);
+        assert_eq!(entry.entry_boxes().count(), 0);
+        assert_eq!(entry.try_to_bytes().expect("hvt1 bytes"), *bytes);
+    }
+
+    //   <TrackReferenceTypeBox Size="16" Type="sabt" ...> and two Type="tbas"
+    let mut trefs = Vec::new();
+    find(&data, b"tref", &mut trefs);
+    let kinds: Vec<TrackReferenceType> = trefs
+        .iter()
+        .flat_map(|t| {
+            isobmff::track_reference::TrackReferenceBox::parse_body(&t[8..])
+                .expect("tref")
+                .references
+                .into_iter()
+                .map(|r| r.reference())
+        })
+        .collect();
+    assert!(kinds.contains(&TrackReferenceType::Sabt));
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|k| **k == TrackReferenceType::Tbas)
+            .count(),
+        2
+    );
+}
+
+/// Every brand ISO/IEC 23000-19 (draft CD Ed.4) defines, with the role its
+/// clause gives it (Table 7.1, Annexes A, B, H to O).
+#[test]
+fn cmaf_brands_carry_their_roles() {
+    use isobmff::cmaf_brands::CmafBrandKind as K;
+    use isobmff::registered::Brand;
+    let table: &[(&[u8; BOX_TYPE_SIZE], K)] = &[
+        (b"cmfc", K::Structural),
+        (b"cmf2", K::Structural),
+        (b"cmfs", K::Segment),
+        (b"cmfl", K::Chunk),
+        (b"cmff", K::Fragment),
+        (b"cmfr", K::RandomAccessChunk),
+        (b"cfsd", K::VideoMediaProfile),
+        (b"cfhd", K::VideoMediaProfile),
+        (b"chdf", K::VideoMediaProfile),
+        (b"chhd", K::VideoMediaProfile),
+        (b"chh1", K::VideoMediaProfile),
+        (b"cud8", K::VideoMediaProfile),
+        (b"cud1", K::VideoMediaProfile),
+        (b"chd1", K::VideoMediaProfile),
+        (b"clg1", K::VideoMediaProfile),
+        (b"cud9", K::VideoMediaProfile),
+        (b"cud2", K::VideoMediaProfile),
+        (b"chd2", K::VideoMediaProfile),
+        (b"clg2", K::VideoMediaProfile),
+        (b"cint", K::VideoMediaProfile),
+        (b"csh1", K::VideoMediaProfile),
+        (b"cvvc", K::VideoMediaProfile),
+        (b"cvvm", K::VideoMediaProfile),
+        (b"cevb", K::VideoMediaProfile),
+        (b"cevm", K::VideoMediaProfile),
+        (b"clv1", K::VideoMediaProfile),
+        (b"caac", K::AudioMediaProfile),
+        (b"caaa", K::AudioMediaProfile),
+        (b"camc", K::AudioMediaProfile),
+        (b"cama", K::AudioMediaProfile),
+        (b"cmhs", K::AudioMediaProfile),
+        (b"cmhm", K::AudioMediaProfile),
+        (b"cmh1", K::AudioMediaProfile),
+        (b"cmh2", K::AudioMediaProfile),
+        (b"casu", K::AudioMediaProfile),
+        (b"cwvt", K::SubtitleMediaProfile),
+        (b"im1t", K::SubtitleMediaProfile),
+        (b"im1i", K::SubtitleMediaProfile),
+        (b"im2t", K::SubtitleMediaProfile),
+        (b"im2i", K::SubtitleMediaProfile),
+        (b"ccea", K::SupplementalData),
+    ];
+    assert_eq!(table.len(), 41);
+    for (code, kind) in table {
+        let brand = Brand::from_fourcc(**code);
+        assert!(!matches!(brand, Brand::Other(_)), "{code:?} is typed");
+        assert_eq!(brand.fourcc(), **code);
+        assert_eq!(brand.cmaf_kind(), Some(*kind), "{brand}");
+    }
+    assert_eq!(
+        Brand::from_fourcc(*b"cmf1").cmaf_kind(),
+        None,
+        "cmf1 is not typed"
+    );
+    assert_eq!(
+        Brand::Ceac.cmaf_kind(),
+        None,
+        "an ETSI brand is not 23000-19's"
+    );
+}
+
+/// The structural CMAF brands GPAC writes in its `cmaf=cmf2` and `cmaf=cmfc`
+/// DASH modes (fixtures/mp4/cmaf-brands/PROVENANCE.md).
+#[test]
+fn cmaf_structural_brands_on_gpac_cmaf_headers() {
+    use isobmff::cmaf_brands::{BrandBoxKind, CmafBrandKind, CmafBrands};
+    use isobmff::registered::Brand;
+    for (path, structural) in [
+        ("mp4/cmaf-brands/cmf2-video-init.mp4", Brand::Cmf2),
+        ("mp4/cmaf-brands/cmf2-audio-init.mp4", Brand::Cmf2),
+        ("mp4/cmaf-brands/cmfc-video-init.mp4", Brand::Cmfc),
+    ] {
+        // MP4Box -diso <path>:
+        //   <FileTypeBox Size="28" Type="ftyp" ... MajorBrand="iso6" MinorVersion="1">
+        //   <BrandEntry AlternateBrand="cmf2|cmfc"/> <BrandEntry AlternateBrand="iso6"/>
+        //   <BrandEntry AlternateBrand="dash"/>
+        let ftyp = one(path, b"ftyp");
+        let file_type = isobmff::segments::FileTypeBox::parse_box(&ftyp).expect("ftyp");
+        assert_eq!(file_type.major_brand_type(), Brand::Iso6);
+        assert_eq!(file_type.minor_version, 1);
+        assert_eq!(
+            file_type.compatible_brand_types(),
+            vec![structural, Brand::Iso6, Brand::Dash],
+            "{path}"
+        );
+        let brands = CmafBrands::from_file_type(&file_type);
+        assert_eq!(brands.box_kind(), BrandBoxKind::FileType);
+        assert_eq!(
+            brands.cmaf_brands(),
+            vec![(structural, CmafBrandKind::Structural)]
+        );
+        assert!(brands.findings().is_empty(), "{path}");
+        assert_eq!(file_type.try_to_bytes().expect("ftyp bytes"), ftyp);
+    }
+}

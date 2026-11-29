@@ -16,6 +16,12 @@ const FOURCCS: &[&[u8; 4]] = &[
     b"avst", b"lav3", b"lav2", b"rgan", b"xxxx", b"alac",
 ];
 
+// The NAL-unit sample-entry boxes keep every reserved bit and trailing byte,
+// so whatever parses comes back byte for byte.
+const NALU_BOXES: &[&[u8; 4]] = &[
+    b"seib", b"vsib", b"3sib", b"qlif", b"svmC", b"hvtC", b"lhvC", b"vvnC",
+];
+
 fn stsd(entry: &[u8]) -> Vec<u8> {
     let mut b = ((16 + entry.len()) as u32).to_be_bytes().to_vec();
     b.extend_from_slice(b"stsd");
@@ -45,6 +51,19 @@ fuzz_target!(|data: &[u8]| {
         && let Ok(entry) = isobmff::AlacSampleEntry::parse(&compact)
     {
         assert_eq!(entry.try_to_bytes().expect("alac entry serializes"), compact);
+    }
+    let mut nalu = ((8 + body.len()) as u32).to_be_bytes().to_vec();
+    nalu.extend_from_slice(NALU_BOXES[usize::from(sel) % NALU_BOXES.len()]);
+    nalu.extend_from_slice(body);
+    if let Ok(Some(parsed)) = isobmff::nalu_config_ext::NaluEntryBox::parse_box(&nalu) {
+        let mut out = vec![0u8; parsed.serialized_len()];
+        parsed.serialize_into(&mut out).expect("NAL-unit entry box serializes");
+        assert_eq!(out, nalu);
+    }
+    if let Ok(entry) = isobmff::nalu_config_ext::TileRegionGroupEntry::parse(body) {
+        let mut out = vec![0u8; entry.body_len()];
+        entry.serialize_into(&mut out).expect("trif entry serializes");
+        assert_eq!(out, body);
     }
     let _ = isobmff::TrackExtendsBox::parse(data);
     let _ = isobmff::cenc::SchemeInformationBox::parse(data);

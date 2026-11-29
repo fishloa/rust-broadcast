@@ -40,12 +40,14 @@ const CHILDREN_OFFSET: usize = BOX_HEADER_MIN_SIZE + VISUAL_SAMPLE_ENTRY_SIZE;
 /// this group each carry a `VisualSampleEntry` fixed part plus codec
 /// configuration boxes exactly as its siblings do. Which entry names exist
 /// therefore comes from the registry, not from a clause: their syntax is the
-/// one this type already carries.
+/// one this type already carries. `vvs1` and `vvcN` (ISO/IEC 14496-15:2022) are
+/// a `VisualSampleEntry` with a `vvnC` child, per the MPEG FileFormatConformance
+/// syntax in `private/specs/mp4-registered/mpeg-conformance/sf/14496-15/codecs.json`.
 pub const NALU_VIDEO_ENTRIES: &[[u8; BOX_TYPE_SIZE]] = &[
     *b"mvc1", *b"mvc2", *b"mvc3", *b"mvc4", *b"svc1", *b"svc2", *b"svcM", *b"mvd1", *b"mvd2",
     *b"mvd3", *b"mvd4", *b"a3d1", *b"a3d2", *b"a3d3", *b"a3d4", *b"hvc2", *b"hev2", *b"hvt1",
     *b"lhv1", *b"lht1", *b"hvc3", *b"hev3", *b"hvt2", *b"hvt3", *b"lhe1", *b"evc1", *b"evm1",
-    *b"evs1", *b"evs2",
+    *b"evs1", *b"evs2", *b"vvs1", *b"vvcN",
 ];
 
 /// A NAL-unit video sample entry, any of [`NALU_VIDEO_ENTRIES`].
@@ -101,6 +103,18 @@ impl NaluVideoSampleEntry {
     #[must_use]
     pub fn children(&self) -> &[OpaqueBox] {
         &self.children
+    }
+
+    /// Each child whose type [`NaluEntryBox`](crate::nalu_config_ext::NaluEntryBox)
+    /// defines (`hvtC`, `lhvC`, `vvnC`, `seib`, `vsib`, `3sib`, `qlif`, `svmC`),
+    /// parsed on demand in child order; a child that does not follow its
+    /// syntax yields its error and stays verbatim in [`Self::children`].
+    pub fn entry_boxes(
+        &self,
+    ) -> impl Iterator<Item = Result<crate::nalu_config_ext::NaluEntryBox>> + '_ {
+        self.children
+            .iter()
+            .filter_map(|child| crate::nalu_config_ext::NaluEntryBox::from_child(child).transpose())
     }
 
     /// The SampleEntry `reserved[6]` bytes, carried verbatim.

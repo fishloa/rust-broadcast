@@ -170,11 +170,11 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `boxes.csv` | 281 | 176 | 16 | 65 | 24 |
 | `boxes-qt.csv` | 16 | 7 | 0 | 2 | 7 |
 | `boxes-udta.csv` | 42 | 24 | 14 | 4 | 0 |
-| `brands.csv` | 291 | 115 | 47 | 129 | 0 |
+| `brands.csv` | 291 | 156 | 7 | 128 | 0 |
 | `checksum-types.csv` | 2 | 0 | 0 | 0 | 2 |
 | `color-types.csv` | 5 | 4 | 0 | 1 | 0 |
 | `data-references.csv` | 4 | 4 | 0 | 0 | 0 |
-| `entity-groups.csv` | 29 | 20 | 2 | 7 | 0 |
+| `entity-groups.csv` | 29 | 24 | 2 | 3 | 0 |
 | `handlers.csv` | 49 | 30 | 9 | 10 | 0 |
 | `item-properties.csv` | 85 | 55 | 9 | 21 | 0 |
 | `item-references.csv` | 19 | 18 | 0 | 1 | 0 |
@@ -183,20 +183,20 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `knownduplicates.csv` | 0 | 0 | 0 | 0 | 0 |
 | `multiview-attributes.csv` | 14 | 9 | 2 | 0 | 3 |
 | `oti.csv` | 55 | 0 | 0 | 0 | 55 |
-| `sample-entries.csv` | 191 | 118 | 16 | 57 | 0 |
-| `sample-entries-boxes.csv` | 100 | 41 | 29 | 30 | 0 |
+| `sample-entries.csv` | 191 | 120 | 16 | 55 | 0 |
+| `sample-entries-boxes.csv` | 100 | 49 | 23 | 28 | 0 |
 | `sample-entries-qt.csv` | 59 | 45 | 0 | 14 | 0 |
-| `sample-groups.csv` | 67 | 44 | 3 | 20 | 0 |
+| `sample-groups.csv` | 67 | 58 | 3 | 6 | 0 |
 | `schemes.csv` | 24 | 8 | 0 | 16 | 0 |
 | `stream-types.csv` | 15 | 0 | 0 | 0 | 15 |
 | `textualcontent.csv` | 25 | 0 | 0 | 0 | 25 |
-| `track-groups.csv` | 10 | 2 | 4 | 4 | 0 |
-| `track-references.csv` | 44 | 28 | 5 | 11 | 0 |
+| `track-groups.csv` | 10 | 5 | 4 | 1 | 0 |
+| `track-references.csv` | 44 | 35 | 5 | 4 | 0 |
 | `track-references-qt.csv` | 5 | 5 | 0 | 0 | 0 |
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
-| `unlisted.csv` | 61 | 45 | 2 | 8 | 6 |
-| **Total** | 1566 | 843 | 158 | 411 | 154 |
+| `unlisted.csv` | 61 | 45 | 1 | 8 | 7 |
+| **Total** | 1566 | 922 | 111 | 378 | 155 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -218,19 +218,6 @@ being findable free is not the same as that document defining the code.
 - **Not obtainable at any free source** (`private/specs/mp4-registered/REPORT.md`
   section 4): OMAF, DMB-MAF, JPEG XS Part 3, the Partial File Format, the IFE
   specification, MPEG-D Dynamic Range Control, Sony XAVC, and CENC's bit layouts.
-- **Held as a draft with nothing to check it against**: the V3C carriage codes
-  (ISO/IEC 23090-10, held only as the second DIS) stay held, untyped: no
-  machine-readable syntax covers 23090-10 and no tool here writes a V3C file,
-  so no structure can be cross-checked. `v3mp` and `v3st` are not in that
-  draft at all and are counted as not held, as are the uncompressed-video
-  `taic`/`itai`/`stai` codes of ISO/IEC 23001-17 Amendment 1. The
-  uncompressed-video boxes no GPAC `uncvg` file carries (`clev`, `splz`,
-  `snuc`, `disi`, `ilcp`, `ilce`, `scvg`, `stvg`) stay held, untyped for the
-  same reason.
-- **Not held**: JPEG 2000 in HEIF (ISO/IEC 15444-16; `j2kH`, `j2kP`, `j2k1`, the
-  `j2ki`/`j2ks`/`j2is` brands and the `j2ki` entry) and Motion JPEG 2000
-  (ISO/IEC 15444-3 = Rec. ITU-T T.802; `mjp2`, `mj2s`): Rec. ITU-T T.800, the
-  JPEG 2000 text that is held, names none of them.
 - **Vendor-absent**: the legacy QuickTime/Pro Apps four-CCs and the other vendor
   registrations whose document is not published at any price.
 - **A held document that does not define the code**: where the free copy names a
@@ -239,10 +226,9 @@ being findable free is not the same as that document defining the code.
 
 | Specification | Codes |
 |---|---:|
-| CMAF | 41 |
 | V3C-SYS | 32 |
 | Apple | 30 |
-| NALu Video | 29 |
+| NALu Video | 23 |
 | UNCV | 12 |
 | MPEG-H | 4 |
 | ISO-UNCA | 3 |

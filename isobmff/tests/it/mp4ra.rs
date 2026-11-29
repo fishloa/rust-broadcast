@@ -860,7 +860,7 @@ const VISUAL_ENTRIES: &[&str] = &[
     "h261", "h263", "jpeg", "mjpa", "mjpb", "png", "rle", "rpza", "tga", "tiff", "s263", "resv",
     "icpv", "dav1", "dva1", "dvav", "mvc1", "mvc2", "mvc3", "mvc4", "svc1", "svc2", "svcM", "mvd1",
     "mvd2", "mvd3", "mvd4", "a3d1", "a3d2", "a3d3", "a3d4", "hvc2", "hev2", "hvt1", "lhv1", "lht1",
-    "hvc3", "hev3", "hvt2", "hvt3", "lhe1", "evc1", "evm1", "evs1", "evs2", "mjpg",
+    "hvc3", "hev3", "hvt2", "hvt3", "lhe1", "evc1", "evm1", "evs1", "evs2", "mjpg", "vvs1", "vvcN",
 ];
 const AUDIO_ENTRIES: &[&str] = &[
     "mp4a", "enca", "ac-3", "ec-3", "ac-4", "Opus", "fLaC", "mha1", "mha2", "mhm1", "mhm2", "dtsc",
@@ -1235,6 +1235,19 @@ fn config_bytes(code: &str) -> std::result::Result<Vec<u8>, String> {
             )),
         ),
         "fiel" => boxed("fiel", &[1, 0]),
+        // ISO/IEC 14496-15:2017 10.5.2.2: version, reserved(7)+tier, level, reserved.
+        "hvtC" => boxed("hvtC", &[1, 0, 0, 0]),
+        // 9.4.3: version, three packed field bytes, numOfArrays = 0.
+        "lhvC" => boxed("lhvC", &[1, 0xF0, 0, 0xFC, 0xC3, 0]),
+        // 14496-15:2022: FullBox, reserved(6)+LengthSizeMinusOne(2).
+        "vvnC" => boxed("vvnC", &full(0, 0, &[0xFF])),
+        // A.6.3.1.2 / 7.6.3.2.2: the body is one SEI NAL unit.
+        "seib" | "vsib" | "3sib" => boxed(code, &[0x06, 0x18, 0x01, 0x80]),
+        // D.3.2: pr_layer_num = 0.
+        "qlif" => boxed("qlif", &[0]),
+        // D.3.2: FullBox, three statement bytes, entry_count = 0, the empty
+        // overall statement.
+        "svmC" => boxed("svmC", &full(0, 0, &[0, 0, 0, 0, 0])),
         _ => boxed(code, &[0u8; 256]),
     };
     Ok(bytes)
@@ -1293,11 +1306,24 @@ fn prove_sample_entry_box(code: &str) -> std::result::Result<(), String> {
         "mdcv" => {
             isobmff::hdr_boxes::MasteringDisplayColourVolume::parse(config_body(&bytes)).map(|_| ())
         }
+        "hvtC" | "lhvC" | "vvnC" | "seib" | "vsib" | "3sib" | "qlif" | "svmC" => {
+            return prove_nalu_entry_box(code, &bytes);
+        }
         _ => Err(isobmff::error::Error::InvalidInput(
             "no sample-entry-box proof",
         )),
     }
     .map_err(|e| format!("{code:?}: {e:?}"))
+}
+
+fn prove_nalu_entry_box(code: &str, bytes: &[u8]) -> std::result::Result<(), String> {
+    let parsed = isobmff::nalu_config_ext::NaluEntryBox::parse_box(bytes)
+        .map_err(|e| format!("{code:?}: {e:?}"))?
+        .ok_or_else(|| format!("{code:?} is not a NAL-unit entry box"))?;
+    if bytes_of(&parsed) != bytes {
+        return Err(format!("{code:?}: no byte-exact round trip"));
+    }
+    Ok(())
 }
 
 fn prove_atom(code: &str) -> std::result::Result<(), String> {

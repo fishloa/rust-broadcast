@@ -2500,6 +2500,14 @@ pub enum EntityGroupType {
     Pymd,
     /// `rgpa`: region partition group (Amd 1 6.8.13).
     Rgpa,
+    /// `acgl`: a group of VVC subpicture tracks with common properties (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance).
+    Acgl,
+    /// `amgl`: a group of VVC subpicture tracks with different properties (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance).
+    Amgl,
+    /// `swtk`: VVC switchable tracks (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance).
+    Swtk,
+    /// `vvcb`: the tracks of one VVC bitstream (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance).
+    Vvcb,
     /// Any other grouping type.
     Other([u8; BOX_TYPE_SIZE]),
 }
@@ -2536,6 +2544,10 @@ impl EntityGroupType {
             Self::Opeg => *b"opeg",
             Self::Pymd => *b"pymd",
             Self::Rgpa => *b"rgpa",
+            Self::Acgl => *b"acgl",
+            Self::Amgl => *b"amgl",
+            Self::Swtk => *b"swtk",
+            Self::Vvcb => *b"vvcb",
             Self::Other(fourcc) => fourcc,
         }
     }
@@ -2565,6 +2577,10 @@ impl EntityGroupType {
             b"opeg" => Self::Opeg,
             b"pymd" => Self::Pymd,
             b"rgpa" => Self::Rgpa,
+            b"acgl" => Self::Acgl,
+            b"amgl" => Self::Amgl,
+            b"swtk" => Self::Swtk,
+            b"vvcb" => Self::Vvcb,
             _ => Self::Other(fourcc),
         }
     }
@@ -2594,6 +2610,10 @@ impl EntityGroupType {
             Self::Opeg => "opeg",
             Self::Pymd => "pymd",
             Self::Rgpa => "rgpa",
+            Self::Acgl => "acgl",
+            Self::Amgl => "amgl",
+            Self::Swtk => "swtk",
+            Self::Vvcb => "vvcb",
             Self::Other(_) => "other",
         }
     }

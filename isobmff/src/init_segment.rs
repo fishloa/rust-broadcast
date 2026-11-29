@@ -4185,9 +4185,11 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
         b"mvc1" | b"mvc2" | b"mvc3" | b"mvc4" | b"svc1" | b"svc2" | b"svcM" | b"mvd1" | b"mvd2"
         | b"mvd3" | b"mvd4" | b"a3d1" | b"a3d2" | b"a3d3" | b"a3d4" | b"hvc2" | b"hev2"
         | b"hvt1" | b"lhv1" | b"lht1" | b"hvc3" | b"hev3" | b"hvt2" | b"hvt3" | b"lhe1"
-        | b"evc1" | b"evm1" | b"evs1" | b"evs2" => SampleEntryVariant::NaluVideo(Box::new(
-            crate::nalu_sample_entry::NaluVideoSampleEntry::parse_box(box_bytes)?,
-        )),
+        | b"evc1" | b"evm1" | b"evs1" | b"evs2" | b"vvs1" | b"vvcN" => {
+            SampleEntryVariant::NaluVideo(Box::new(
+                crate::nalu_sample_entry::NaluVideoSampleEntry::parse_box(box_bytes)?,
+            ))
+        }
         b"rtp " | b"srtp" | b"rrtp" | b"rsrp" | b"rtcp" | b"stcp" | b"prtp" | b"rm2t" | b"sm2t"
         | b"pm2t" | b"fdp " => SampleEntryVariant::Hint(Box::new(
             crate::hint::HintSampleEntry::parse_box(box_bytes)?,
@@ -5211,6 +5213,9 @@ impl Serialize for MediaBox {
 // EditBox — edts (container: elst)
 // ---------------------------------------------------------------------------
 
+/// Four-CC of the Edit Box (`edts`, ISO/IEC 14496-12:2026 §8.6.5).
+pub const EDTS: [u8; 4] = *b"edts";
+
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct EditBox {
@@ -5309,7 +5314,7 @@ impl Serialize for EditBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         serialize_container(
-            b"edts",
+            &EDTS,
             self.serialized_len(),
             &self.child_order(),
             &self.typed_children(),

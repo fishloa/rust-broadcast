@@ -9,6 +9,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The 41 CMAF brands of ISO/IEC 23000-19 (draft, CD of the 4th edition,
+  2026-07-17; each cross-checked against the MP4 registry, `cmfc`/`cmf2` also
+  against GPAC-written files) are typed `registered::Brand` values instead of
+  `Brand::Other`: the structural brands `cmfc`/`cmf2`, the addressable-media-
+  object brands `cmfs`/`cmfl`/`cmff`/`cmfr`, the AVC/HEVC/scalable HEVC/VVC/
+  EVC/LCEVC video, AAC/AAC multichannel/MPEG-H/USAC audio and WebVTT/IMSC
+  subtitle media-profile brands, and the `ccea` supplemental-data brand. The new
+  `cmaf_brands` module gives each its role (`Brand::cmaf_kind`,
+  `CmafBrandKind`) and reads a `ftyp`/`styp` brand set (`CmafBrands`) for its
+  brand-level findings (`CmafBrandFinding`: an addressable-media-object brand
+  in a `ftyp`, a structural major brand with a non-zero `minor_version`). The
+  draft's new `cmf1` brand is in neither the registry nor a real file and is not
+  typed. `init_segment::EDTS` names the Edit Box four-CC. The MP4RA `brands`
+  table counts the 41 as typed, and `isoX` in the unlisted table is pinned
+  not-applicable as a registry pattern for the per-edition `iso` brands.
+- The ISO/IEC 14496-15 NAL-unit video boxes added after the base configurations
+  (`nalu_config_ext`): the HEVC tile track's `hvtC` (2017 10.5.2.2), the
+  layered-HEVC `lhvC` record (2017 9.4.3, sharing the HEVC record's NAL-array
+  reader), the VVC `vvnC` (2022), the SVC/MVC/MVD scalability SEI boxes `seib`,
+  `vsib`, `3sib`, and the SVC metadata entry's `qlif` and `svmC` (2010 D.3.2,
+  with the overall statement). `NaluEntryBox` dispatches them and
+  `NaluVideoSampleEntry::entry_boxes` parses them from an entry's children on
+  demand; `vvs1` and `vvcN` route as NAL-unit video entries. Reserved bits and
+  trailing bytes are carried as read.
+- The `trif` tile region sample group entry is typed
+  (`SgpdEntry::Trif(TileRegionGroupEntry)`, 2017 10.3.2), proved on a
+  kvazaar + MP4Box HEVC tile file (`fixtures/mp4/nalu/hevc-tiles.mp4`).
+- The 14496-15 grouping and reference identifiers: sample groups `tsas`, `trif`,
+  `oinf`, `lbli` (2017) and the VVC `dcfi`, `minp`, `opth`, `pss1`, `rror`,
+  `spid`, `spli`, `spor`, `sulm`, `vopi`; track groups `alte`, `cstg`, `snut`;
+  track references `evcr`, `mixn`, `recr`, `subp`, `vref`, `vreg`, `vvcN`; entity
+  groups `acgl`, `amgl`, `swtk`, `vvcb`. The 2022 codes come from the MPEG
+  FileFormatConformance syntax of 14496-15:2022. 38 MP4RA codes move to typed.
 - Fuzz target `isobmff_registered_families` round-trips every box of the
   DVB, OMA DRM, DECE, JP2 and uncompressed-video families byte for byte. Its
   first run found a `cpal` with no palette components claiming four billion
