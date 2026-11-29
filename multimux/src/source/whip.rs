@@ -33,18 +33,20 @@
 //! Requiring `sprop-parameter-sets` here would reject a real browser's offer
 //! outright. Instead, [`WhipIngestSession`] depayloads immediately (its
 //! `avcC` config starts empty and is installed only once real parameter sets
-//! arrive: [`broadcast_bitstream::avc_access_unit_parameter_sets`] walks a real IDR's
-//! length-prefixed NAL units for a genuine SPS (type 7) + PPS (type 8) pair,
-//! [`broadcast_bitstream::avc_config_from_sps_pps`] builds the real
-//! [`isobmff::AVCConfigurationBox`] from it, and
+//! arrive: [`transmux::complete_avc_config`] walks a real IDR's
+//! length-prefixed NAL units for a genuine SPS (type 7) + PPS (type 8) pair
+//! and builds the real [`isobmff::AVCConfigurationBox`] from it, and
 //! `RtpStreamDepacketiser::set_track_config` installs it on the track.
-//! [`SessionEvent::NewProgram`] is deferred until that has happened —
+//! [`SessionEvent::NewProgram`] is deferred until every track has one —
 //! mirrors `crate::source::rtmp`'s own
 //! "`Established` gates on the first `Sample`" precedent (see that module's
 //! doc), just gated on "first sample with real parameter sets" rather than
-//! merely "first sample". Every sample observed before that gate fires is
-//! buffered and re-emitted immediately after, exactly like RTMP's
-//! `newly_seen_samples` — nothing is ever dropped waiting for it. This
+//! merely "first sample", through the same
+//! [`ProgramTracker`]'s deferred establishment. Every sample observed before
+//! that gate fires is held by the tracker (within its
+//! [`media_plane::ts_session::MAX_HELD_SAMPLES`] /
+//! [`media_plane::ts_session::MAX_HELD_BYTES`] bound) and re-emitted
+//! immediately after. This
 //! crate's own engineering discipline (never fabricate a spec value) rules
 //! out shipping a placeholder/empty `avcC` in the announced `TrackSpec`.
 //!
@@ -94,12 +96,11 @@ use tokio::sync::{Notify, OnceCell, mpsc};
 use tokio::task::JoinSet;
 
 use media_plane::ingress::{
-    AdmittedDriver, HandshakePolicy, IngestSession, ListenDriver, Listener, ProgramId,
-    SessionEvent, SessionId,
+    AdmittedDriver, HandshakePolicy, IngestSession, ListenDriver, Listener, SessionEvent, SessionId,
 };
-use media_plane::trunk::{RetentionClass, TrunkConfig};
+use media_plane::trunk::TrunkConfig;
+use media_plane::ts_session::ProgramTracker;
 
-use broadcast_bitstream::avc_config_from_sps_pps;
 use isobmff::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 use transmux::{RtpStreamDepacketiser, RtpStreamTrack};
@@ -1185,11 +1186,10 @@ pub struct WhipIngestSession {
     pt_to_track: HashMap<u8, TrackId>,
     clock_rate_by_track: HashMap<TrackId, Timescale>,
     captured: HashMap<TrackId, CapturedConfig>,
-    /// Samples observed before every track's config was captured — replayed
-    /// immediately once the establishment gate fires. See the module doc.
-    buffered: Vec<(TrackId, Sample)>,
     announced: bool,
-    pending: std::collections::VecDeque<SessionEvent>,
+    /// The establishment gate, deferred until every track's config is
+    /// captured. See the module doc.
+    tracker: ProgramTracker,
     /// How the session resource's handlers reach the read loop.
     control: Arc<SessionControl>,
     /// Unregisters the session's resource when this session is dropped
@@ -1233,9 +1233,8 @@ impl WhipIngestSession {
                 }),
             ))
             .collect(),
-            buffered: Vec::new(),
             announced: false,
-            pending: std::collections::VecDeque::new(),
+            tracker: ProgramTracker::new().with_deferred_establishment(),
             control,
             _resource: crate::webrtc_session::register_session_for_test(
                 "probe",
@@ -1244,6 +1243,28 @@ impl WhipIngestSession {
             )
             .1,
         }
+    }
+}
+
+/// A track's AVC config before its parameter sets are captured: an `avcC`
+/// with no SPS or PPS in it, which [`transmux::complete_avc_config`] fills.
+fn uncaptured_avc_config() -> CodecConfig {
+    CodecConfig::Avc {
+        config: AVCConfigurationBox::new(AVCDecoderConfigurationRecord {
+            configuration_version: 1,
+            profile_indication: 0,
+            profile_compatibility: 0,
+            level_indication: 0,
+            length_size_minus_one: NAL_LENGTH_PREFIX_CODE,
+            sps: Vec::new(),
+            pps: Vec::new(),
+            chroma_format: None,
+            bit_depth_luma_minus8: None,
+            bit_depth_chroma_minus8: None,
+            sps_ext: Vec::new(),
+        }),
+        width: UNKNOWN_DIMENSION,
+        height: UNKNOWN_DIMENSION,
     }
 }
 
@@ -1266,23 +1287,7 @@ impl WhipIngestSession {
             tracks.push(RtpStreamTrack::new(
                 t.track_id,
                 transmux::rtp::RtpMediaKind::H264,
-                CodecConfig::Avc {
-                    config: AVCConfigurationBox::new(AVCDecoderConfigurationRecord {
-                        configuration_version: 1,
-                        profile_indication: 0,
-                        profile_compatibility: 0,
-                        level_indication: 0,
-                        length_size_minus_one: NAL_LENGTH_PREFIX_CODE,
-                        sps: Vec::new(),
-                        pps: Vec::new(),
-                        chroma_format: None,
-                        bit_depth_luma_minus8: None,
-                        bit_depth_chroma_minus8: None,
-                        sps_ext: Vec::new(),
-                    }),
-                    width: UNKNOWN_DIMENSION,
-                    height: UNKNOWN_DIMENSION,
-                },
+                uncaptured_avc_config(),
                 t.clock_rate,
             ));
         }
@@ -1293,9 +1298,8 @@ impl WhipIngestSession {
             pt_to_track,
             clock_rate_by_track,
             captured,
-            buffered: Vec::new(),
             announced: false,
-            pending: std::collections::VecDeque::new(),
+            tracker: ProgramTracker::new().with_deferred_establishment(),
             control: admitted.control,
             _resource: admitted.resource,
         }
@@ -1327,32 +1331,21 @@ impl WhipIngestSession {
     /// Scans `sample`'s length-prefixed NAL data for a real SPS/PPS pair and,
     /// if found, captures the real `avcC` for `track_id` — see the module
     /// doc. The walk and the record are transmux's own
-    /// ([`broadcast_bitstream::avc_access_unit_parameter_sets`],
-    /// [`broadcast_bitstream::avc_config_from_sps_pps`]), so a WebRTC keyframe is read by
-    /// exactly the code that reads one out of a TS or fMP4 sample.
+    /// ([`transmux::complete_avc_config`]), so a WebRTC keyframe is read by
+    /// exactly the code that reads one out of an RTSP sample.
     fn try_capture_config(&mut self, track_id: TrackId, sample: &Sample) {
         if self.captured.get(&track_id).cloned().flatten().is_some() {
             return;
         }
-        let (sps, pps) = broadcast_bitstream::avc_access_unit_parameter_sets(sample.data.as_ref());
-        if sps.is_empty() || pps.is_empty() {
+        let mut config = uncaptured_avc_config();
+        if !transmux::complete_avc_config(&mut config, sample) {
             return;
         }
-        let Ok(config) = avc_config_from_sps_pps(
-            sps.into_iter().map(Into::into).collect(),
-            pps.into_iter().map(Into::into).collect(),
-        ) else {
+        let CodecConfig::Avc { config: avc, .. } = &config else {
             return;
         };
-        self.depacketiser.set_track_config(
-            track_id,
-            CodecConfig::Avc {
-                config: config.clone(),
-                width: UNKNOWN_DIMENSION,
-                height: UNKNOWN_DIMENSION,
-            },
-        );
-        self.captured.insert(track_id, Some(config));
+        self.captured.insert(track_id, Some(avc.clone()));
+        self.depacketiser.set_track_config(track_id, config);
     }
 
     /// True once every track this session was constructed with has a
@@ -1361,59 +1354,41 @@ impl WhipIngestSession {
         self.captured.values().all(Option::is_some)
     }
 
-    /// Fires the establishment gate: builds real [`TrackSpec`]s from the
-    /// captured configs, announces `NewProgram`/`Established`, then replays
-    /// every buffered sample — see the module doc.
+    /// Fires the establishment gate: declares a real [`TrackSpec`] per
+    /// captured config, in track order, and resolves the set — the tracker
+    /// then announces `NewProgram`/`Established` and replays every held
+    /// sample. See the module doc.
     fn announce(&mut self) {
         self.announced = true;
         let mut track_ids: Vec<TrackId> = self.clock_rate_by_track.keys().copied().collect();
         track_ids.sort_unstable();
-        let specs: Vec<TrackSpec> = track_ids
-            .iter()
-            .filter_map(|id| {
-                let config = self.captured.get(id)?.clone()?;
-                let clock_rate = *self.clock_rate_by_track.get(id)?;
-                Some(TrackSpec::new(
-                    *id,
-                    clock_rate,
-                    CodecConfig::Avc {
-                        config,
-                        width: UNKNOWN_DIMENSION,
-                        height: UNKNOWN_DIMENSION,
-                    },
-                ))
-            })
-            .collect();
-        self.pending.push_back(SessionEvent::NewProgram {
-            program: ProgramId(0),
-            tracks: specs,
-        });
-        self.pending.push_back(SessionEvent::Established);
-        for (track_id, sample) in std::mem::take(&mut self.buffered) {
-            self.pending.push_back(SessionEvent::Sample {
-                program: ProgramId(0),
-                track_id,
-                retention: RetentionClass::Timed,
-                sample,
-            });
+        for id in track_ids {
+            let (Some(Some(config)), Some(&clock_rate)) =
+                (self.captured.get(&id), self.clock_rate_by_track.get(&id))
+            else {
+                continue;
+            };
+            self.tracker.track_added(TrackSpec::new(
+                id,
+                clock_rate,
+                CodecConfig::Avc {
+                    config: config.clone(),
+                    width: UNKNOWN_DIMENSION,
+                    height: UNKNOWN_DIMENSION,
+                },
+            ));
         }
+        self.tracker.tracks_resolved();
     }
 
     fn observe_sample(&mut self, track_id: TrackId, sample: Sample) {
         if !self.announced {
             self.try_capture_config(track_id, &sample);
-            self.buffered.push((track_id, sample));
-            if self.all_captured() {
-                self.announce();
-            }
-            return;
         }
-        self.pending.push_back(SessionEvent::Sample {
-            program: ProgramId(0),
-            track_id,
-            retention: RetentionClass::Timed,
-            sample,
-        });
+        self.tracker.sample(track_id, sample);
+        if !self.announced && self.all_captured() {
+            self.announce();
+        }
     }
 }
 
@@ -1444,7 +1419,7 @@ impl Stage for WhipIngestSession {
     }
 
     fn poll(&mut self) -> Option<SessionEvent> {
-        self.pending.pop_front()
+        self.tracker.poll()
     }
 
     /// End of input: flush every track's depacketiser (a pending AU is

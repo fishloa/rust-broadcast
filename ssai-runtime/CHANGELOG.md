@@ -8,6 +8,14 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 - The wire-format contract types now come from `broadcast-core`.
 
+### Changed
+
+- The Interstitial `EXT-X-DATERANGE` is `broadcast_hls::DateRange`, the workspace's one model of that tag (issue #4227): `InterstitialDateRange::to_tag_line` builds one through its typed setters and `parse_tag_line` reads one back, and this crate's private renderer and parser are deleted. Rendered tag lines are byte-identical (attribute order, quoting and decimal spelling included). Behaviour that follows from the shared model:
+  - A `DURATION` or `X-PLAYOUT-LIMIT` that is NaN, infinite or negative, and a `resume_offset` that is not finite, are still `Error::InvalidDuration`.
+  - Parsing now applies §4.4.5.1's own rules — an unquoted `ID`, a quoted `DURATION`, `END-ON-NEXT` with `END-DATE` — and a malformed date such as `START-DATE="not-a-date"` is refused instead of rendered back verbatim. All of these are `Error::HlsAttrValue`, the diagnosis the tag model returns.
+  - A `START-DATE` keeps the caller's spelling (`...:44Z`, `...:44.500Z`, a `+01:00` offset, a zone-less local time) on render and on read-back.
+  - A parsed tag's `X-SNAP=""`/`X-RESTRICT=""` reads as no identifiers rather than one empty one, and a negative `X-PLAYOUT-LIMIT` reads as absent.
+
 ## [0.8.0] - 2026-11-22
 ### Breaking
 

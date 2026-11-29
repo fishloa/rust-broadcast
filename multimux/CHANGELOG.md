@@ -4,6 +4,24 @@
 
 ### Changed
 
+- The DASH live-origin engine (Period planning, MPD assembly, the per-program
+  window/track-spec state and the rendered-MPD cache) moved to
+  `dash_runtime::server` (issue #4229); `output::dash`/`output::ll_dash` keep
+  only the axum route glue. `output::dash::format_iso8601_for_test` is
+  deleted (`dash_runtime::server::format_iso8601` replaces it, which renders
+  through `broadcast-dash`'s `xs:dateTime` writer), and the program's DASH
+  epoch is handed to `dash_runtime::server::PresentationEpoch::of` from the
+  epoch `publish_program` computed (archive floor and carried-over numbering
+  included) instead of being re-derived from a fresh presentation.
+  `start_number` (the `SegmentTemplate@startNumber` the MPD advertises) is
+  `dash_runtime::server::start_number` and reports the same number.
+- The RTMP and WHIP ingest sessions announce their programme through
+  `media_plane::ts_session::ProgramTracker`'s deferred establishment instead of
+  two hand-written copies of that gate; the event sequence is unchanged. WHIP's
+  samples held before every track's parameter sets arrive are now bounded by
+  the tracker's `MAX_HELD_SAMPLES`/`MAX_HELD_BYTES` (oldest dropped first)
+  instead of growing without limit, and its in-band `avcC` is completed by
+  `transmux::complete_avc_config`.
 - The WebRTC protocol logic a WHIP/WHEP session needs now comes from
   `webrtc-runtime` instead of being re-implemented here: the ICE fragment
   parse/validate/restart plan (`webrtc-runtime::ice_fragment`), the per-viewer

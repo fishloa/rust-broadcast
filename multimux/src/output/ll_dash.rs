@@ -53,10 +53,14 @@ async fn manifest(State(route): State<Arc<RouteHandle>>) -> Response {
     serve_mpd(route, DashFlavour::LowLatency).await
 }
 
-/// Render the live LL-DASH MPD for `route`, uncached.
+/// Render the live LL-DASH MPD for `route` (its own presentation origin), the
+/// same render the manifest route serves.
 #[cfg(test)]
 fn render_ll_dash_mpd(route: &RouteHandle) -> Option<String> {
-    crate::output::dash::render_ll_dash_mpd(route)
+    render_ll_dash_mpd_at(
+        route,
+        route.presentation_origin(crate::route::SPTS_PROGRAM_ID)?,
+    )
 }
 
 /// Render the LL-DASH MPD for `route` with an explicit `origin` for

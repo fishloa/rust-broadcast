@@ -385,18 +385,18 @@ Parses the `cc_data()` structure carried in MPEG-2/AVC/HEVC picture user data in
 - **Cargo description:** Closed-caption cc_data() carriage (CEA-608/708), per ETSI TS 101 154 Table B.9.
 - **Version (in-tree):** 0.11.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 2
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core)
-- **Used by (workspace):** [`caption-convert`](#caption-convert), [`timed-metadata`](#timed-metadata), [`transmux`](#transmux)
+- **Used by (workspace):** [`caption-convert`](#caption-convert), [`transmux`](#transmux)
 - **Links:** [README](../cc-data/README.md) · [CHANGELOG](../cc-data/CHANGELOG.md) · [crates.io](https://crates.io/crates/cc-data) · [docs.rs](https://docs.rs/cc-data)
 
 #### dvb-vbi
 
-Decodes the VBI PES data field: the data identifier and the data-unit loop for VPS (EN 300 231), WSS (EN 300 294), line-21 closed captioning, EBU and inverted teletext, and monochrome 4:2:2 luminance samples. Teletext page decoding lives in `timed-metadata` / `caption-convert`.
+Decodes the VBI PES data field: the data identifier and the data-unit loop for VPS (EN 300 231), WSS (EN 300 294), line-21 closed captioning, EBU and inverted teletext, and monochrome 4:2:2 luminance samples, and decodes a carried Teletext page (EN 300 706) into display text. `caption-convert` turns that text into WebVTT/SRT cues.
 
-- **Standards:** ETSI EN 301 775 V1.2.1 §4; EN 300 472 (teletext carriage)
+- **Standards:** ETSI EN 301 775 V1.2.1 §4; EN 300 472 (teletext carriage); EN 300 706 V1.2.1 (teletext page decode, `teletext`)
 - **Cargo description:** VBI data carriage in DVB (ETSI EN 301 775) — the PES data field: VPS, WSS, Closed Captioning, EBU/Inverted Teletext, and monochrome 4:2:2 luminance sample data units.
 - **Version (in-tree):** 0.9.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 2
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core)
-- **Used by (workspace):** [`caption-convert`](#caption-convert), [`timed-metadata`](#timed-metadata)
+- **Used by (workspace):** [`caption-convert`](#caption-convert)
 - **Links:** [README](../dvb-vbi/README.md) · [CHANGELOG](../dvb-vbi/CHANGELOG.md) · [crates.io](https://crates.io/crates/dvb-vbi) · [docs.rs](https://docs.rs/dvb-vbi)
 
 #### ttml-subtitle
@@ -423,9 +423,9 @@ Parses and builds ANC data packets (DID/SDID, user data words, parity and checks
 
 #### caption-convert
 
-Converts between caption formats using the decoders already in the workspace rather than reimplementing them. DVB bitmap subtitles and TTML/IMSC to WebVTT/SRT are modelled but not implemented; `matrix::check` is the authoritative statement of which pairs convert.
+Converts between caption formats using the decoders already in the workspace rather than reimplementing them, and owns the cue side: the CEA-608/708/Teletext cue extractors, the WebVTT writer and the shared WebVTT/SRT timestamp grammar. DVB bitmap subtitles and TTML/IMSC to WebVTT/SRT are modelled but not implemented; `matrix::check` is the authoritative statement of which pairs convert.
 
-- **Standards:** W3C WebVTT; SRT (de facto); consumes CEA-608/708, EN 300 706 teletext, IMSC
+- **Standards:** W3C WebVTT (writer and parser); SRT (de facto); CTA-608-E; CTA-708-E; EN 300 706 V1.2.1 Teletext page composition (`teletext`); IMSC
 - **Cargo description:** Convert CEA-608/708 and EBU Teletext captions to WebVTT, and WebVTT <-> SRT. DVB bitmap subtitles and TTML/IMSC conversion are documented gaps (see crate docs), never silently degraded.
 - **Version (in-tree):** 0.8.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 5
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`cc-data`](#cc-data), [`dvb-vbi`](#dvb-vbi), [`timed-metadata`](#timed-metadata)
@@ -460,12 +460,12 @@ Parser and builder for the SCTE 35 cueing message (table_id 0xFC): all splice co
 
 #### timed-metadata
 
-Lossless conversion of SCTE 35 cues between in-band TS, DASH `emsg` (both directions) and HLS `EXT-X-DATERANGE` (SCTE 35 to DATERANGE only), keeping the original section bytes, with a `Timeline` that unrolls 33-bit PTS wraps. Optional features extract CEA-608/708 and EBU Teletext cues.
+Lossless conversion of SCTE 35 cues between in-band TS, DASH `emsg` (both directions) and HLS `EXT-X-DATERANGE` (SCTE 35 to DATERANGE only), keeping the original section bytes, with a `Timeline` that unrolls 33-bit PTS wraps (its `PtsUnroller` is shared with `caption-convert`). Caption conversion lives in `caption-convert`.
 
-- **Standards:** ANSI/SCTE 214-3 §8.3.3 (emsg carriage); RFC 8216 / rfc8216bis §4.4.5.1 (DATERANGE); EN 300 706 V1.2.1 teletext decode (`teletext`)
+- **Standards:** ANSI/SCTE 214-3 §8.3.3 (emsg carriage); RFC 8216 / rfc8216bis §4.4.5.1 (DATERANGE)
 - **Cargo description:** Convert DPI / timed-metadata signalling between SCTE-35, HLS EXT-X-DATERANGE and DASH emsg. no_std.
 - **Version (in-tree):** 0.12.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 4
-- **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`broadcast-hls`](#broadcast-hls), [`cc-data`](#cc-data), [`dvb-vbi`](#dvb-vbi), [`isobmff`](#isobmff), [`scte35-splice`](#scte35-splice)
+- **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`broadcast-hls`](#broadcast-hls), [`isobmff`](#isobmff), [`scte35-splice`](#scte35-splice)
 - **Used by (workspace):** [`caption-convert`](#caption-convert), [`compliance-probe`](#compliance-probe), [`hls-runtime`](#hls-runtime), [`media-doctor`](#media-doctor), [`media-plane`](#media-plane), [`multimux`](#multimux)
 - **Links:** [README](../timed-metadata/README.md) · [CHANGELOG](../timed-metadata/CHANGELOG.md) · [crates.io](https://crates.io/crates/timed-metadata) · [docs.rs](https://docs.rs/timed-metadata)
 
@@ -1111,6 +1111,8 @@ flowchart BT
   broadcast_matroska --> broadcast_common
   broadcast_smooth --> broadcast_common
   buffering_runtime --> broadcast_common
+  caption_convert --> cc_data
+  caption_convert --> dvb_vbi
   caption_convert --> timed_metadata
   cc_data --> broadcast_common
   compliance_probe --> media_doctor
@@ -1176,8 +1178,6 @@ flowchart BT
   test_harness --> dash_runtime
   test_harness --> test_fixtures
   timed_metadata --> broadcast_hls
-  timed_metadata --> cc_data
-  timed_metadata --> dvb_vbi
   timed_metadata --> isobmff
   timed_metadata --> scte35_splice
   transmux --> broadcast_codec

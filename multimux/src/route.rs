@@ -115,7 +115,7 @@
 //! does not have to rediscover it.
 
 use parking_lot::{Mutex, RwLock};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -126,9 +126,7 @@ use transmux::TrackId;
 use broadcast_common::Timestamp;
 use bytes::Bytes;
 use hls_runtime::server::{HlsOrigin, HlsOriginConfig};
-use media_plane::trunk::{
-    PartEntry, SegmentCursor, SegmentCursorItem, SegmentEntry, SegmentWriter, TrunkConfig,
-};
+use media_plane::trunk::{PartEntry, SegmentCursor, SegmentEntry, SegmentWriter, TrunkConfig};
 use media_plane::{ProgramId, Trunk};
 use transmux::Container;
 use transmux::TrackSpec;
@@ -333,160 +331,11 @@ pub(crate) enum ProgramResolution {
     NotFound,
 }
 
-/// One closed segment's identity, as DASH/LL-DASH's `Representation`
-/// rendering needs it (`crate::output::dash`/`crate::output::ll_dash`) —
-/// bytes are never held here (a DASH manifest never embeds segment bytes;
-/// it only names them), so this is not a duplicate of what
-/// [`HlsOrigin`]'s own `Window` (or the `Trunk`'s segment log itself)
-/// holds.
-#[derive(Debug, Clone, Copy)]
-pub struct DashWindowSegment {
-    /// Matches [`media_plane::trunk::SegmentEntry::sequence_number`].
-    pub segment_seq: media_plane::ids::SegmentSeq,
-    /// Matches [`media_plane::trunk::SegmentEntry::duration`], as seconds.
-    pub duration_secs: f64,
-    /// This segment's **absolute** start on this program's own monotonic
-    /// timeline, in nanoseconds — [`media_plane::trunk::SegmentEntry::timeline_position`],
-    /// which starts at `0` for the program's first segment and never resets as
-    /// the window slides. Needed by the Smooth output, whose `c@t`/`tfxd` must
-    /// be stable for a given segment as the window advances (issue #1083, W13
-    /// follow-up): the window-relative cumulative sum changes on every slide,
-    /// this does not.
-    pub timeline_position_ns: u64,
-    /// The number the shared resource route and the HLS playlist show this
-    /// segment under: the `Trunk`'s own number plus the offset the
-    /// route carries over from the program a reconnect replaced, so it keeps
-    /// counting up across a source reconnect.
-    pub public_seq: u64,
-    /// The segment is a gap placeholder (no media bytes): the program had no
-    /// muxable track while it was cut (`#EXT-X-GAP` on HLS, the end of a DASH
-    /// Period).
-    pub gap: bool,
-    /// The init-segment generation this segment was cut against, for versioned
-    /// init URLs (issue #2441).
-    pub init_generation: media_plane::ids::Generation,
-    /// The DASH Period this segment is listed in; `None` only for a gap placeholder cut before
-    /// the program's first Period opened.
-    pub(crate) period: Option<PeriodAnchor>,
-    /// [`HlsOrigin::instance`] of the program that cut this segment: this program's own, or a
-    /// predecessor's whose segments are still in the DASH window (see
-    /// [`ProgramServing::dash_window_segments`]).
-    pub(crate) instance: u64,
-}
-
-/// The identity of one DASH Period, fixed when the Period opens and never changed by an MPD
-/// update: ISO/IEC 23009-1 §5.4.1 keeps `Period@id` across updates, and the Period's
-/// `@start`, `SegmentTemplate@startNumber` and `@presentationTimeOffset` are derived from its
-/// first segment, so neither may move as the window slides past that segment
-/// (`private/specs-verified/dash/23009-1/05-3-2-period.md` §5.3.2.1/§5.3.2.2,
-/// `private/specs-verified/dash/23009-1/05-4_to_5-7.md` §5.4.1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PeriodAnchor {
-    /// How many Periods the presentation opened before this one: `Period@id`.
-    pub(crate) ordinal: u64,
-    /// The public number of the Period's first segment: `SegmentTemplate@startNumber`.
-    pub(crate) first_public_seq: u64,
-    /// The media time of that segment's earliest sample, nanoseconds:
-    /// `@presentationTimeOffset` once scaled to the Representation's timescale.
-    pub(crate) media_start_ns: u64,
-    /// The ordinal of the Period this one is period-connected to (ISO/IEC 23009-1 §5.3.2.4):
-    /// the previous Period, when this one opened only because the numbering skipped the
-    /// replaced program's unfinished segment and the init segment stayed the same.
-    pub(crate) connected_to: Option<u64>,
-    /// The ordinal of the first Period of the run of period-connected Periods this one belongs
-    /// to, which names their shared asset (§5.8.4.10); `None` for a Period connected to none.
-    pub(crate) asset: Option<u64>,
-}
-
-/// Where a program's DASH Periods stand: the Period now open and what the last segment was cut
-/// under. A media segment opens a new Period after a gap placeholder, when its init generation
-/// differs from the previous segment's (a Period has one fixed set of encoded versions,
-/// ISO/IEC 23009-1 §5.3.2.4), or when it is a continued program's first segment and the
-/// numbering skipped the replaced program's unfinished segment, which no origin serves; otherwise
-/// it joins the open one.
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct PeriodCursor {
-    anchor: Option<PeriodAnchor>,
-    /// `(gap, init generation, public number)` of the last segment drained.
-    last: Option<(bool, media_plane::ids::Generation, u64)>,
-    /// The next segment does not follow `last`'s number: the open Period ends at `last`.
-    skipped_numbers: bool,
-}
-
-impl PeriodCursor {
-    /// The Period a media segment `segment` (`(public number, media start ns)`), cut under
-    /// `generation`, would be listed in. `program_start` is the program's first segment: the
-    /// presentation's first Period opens there even when the segments before `segment` were
-    /// never drained (the `Trunk` evicted them before an MPD was rendered).
-    ///
-    /// A Period opened only because numbers were skipped keeps the init segment, so it is
-    /// period-connected to the open one (§5.3.2.4: equivalent Initialization Segments, timestamps
-    /// non-continuous across the skipped segment; DASH-IF IOP 4.3 4.11.4.2). A segment the
-    /// segmenter marked discontinuous also opens a new Period: the source timeline broke, and
-    /// `@presentationTimeOffset` on the new Period is the media time the new segment starts at.
-    fn anchor_for(
-        &self,
-        generation: media_plane::ids::Generation,
-        segment: (u64, u64),
-        program_start: (u64, u64),
-        discontinuous: bool,
-    ) -> PeriodAnchor {
-        let same_init = matches!(self.last, Some((false, last, _)) if last == generation);
-        let (first_public_seq, media_start_ns) = if self.last.is_none() {
-            program_start
-        } else {
-            segment
-        };
-        match self.anchor {
-            Some(open) if same_init && !self.skipped_numbers && !discontinuous => open,
-            previous => {
-                let connected = previous.filter(|_| same_init);
-                PeriodAnchor {
-                    ordinal: previous.map_or(0, |p| p.ordinal.saturating_add(1)),
-                    first_public_seq,
-                    media_start_ns,
-                    connected_to: connected.map(|p| p.ordinal),
-                    asset: connected.map(|p| p.asset.unwrap_or(p.ordinal)),
-                }
-            }
-        }
-    }
-
-    fn advance(
-        &mut self,
-        gap: bool,
-        generation: media_plane::ids::Generation,
-        segment: (u64, u64),
-        program_start: (u64, u64),
-        discontinuous: bool,
-    ) -> Option<PeriodAnchor> {
-        if !gap {
-            self.anchor = Some(self.anchor_for(generation, segment, program_start, discontinuous));
-        }
-        self.last = Some((gap, generation, segment.0));
-        self.skipped_numbers = false;
-        self.anchor
-    }
-
-    /// This cursor as the successor program sees it: its origin numbers init generations from
-    /// [`SEEDED_INIT_GENERATION`] again, with the predecessor's last init seeded as that
-    /// generation (see [`ProgramServing::new`]), and its first segment is `first_public_seq`.
-    fn continued(self, first_public_seq: u64) -> Self {
-        PeriodCursor {
-            anchor: self.anchor,
-            last: self
-                .last
-                .map(|(gap, _, number)| (gap, SEEDED_INIT_GENERATION, number)),
-            skipped_numbers: self
-                .last
-                .is_some_and(|(_, _, number)| number.saturating_add(1) != first_public_seq),
-        }
-    }
-}
-
-/// The init generation a fresh origin gives its first init segment: the predecessor's seeded
-/// init on a continued program.
-const SEEDED_INIT_GENERATION: media_plane::ids::Generation = media_plane::ids::Generation::new(1);
+/// Re-exported from `dash_runtime::server`: one closed segment's identity, as
+/// DASH/LL-DASH's `Representation` rendering needs it.
+pub use dash_runtime::server::DashWindowSegment;
+/// Re-exported from `dash_runtime::server`: the identity of one DASH Period.
+pub(crate) use dash_runtime::server::PeriodAnchor;
 
 /// The MPEG-2 `program_number` `trunk`'s tracks were declared under, if any.
 fn program_number_of(trunk: &Trunk) -> Option<u16> {
@@ -536,204 +385,11 @@ pub(crate) struct ProgramContinuation {
     /// The predecessor's current init segment.
     init: Option<Bytes>,
     /// The predecessor's DASH Period position after its last segment.
-    period: PeriodCursor,
+    period: dash_runtime::server::PeriodCursor,
     /// The predecessor's DASH window, its own segments and any it still lists of earlier ones.
     window: Vec<DashWindowSegment>,
     /// The programs that cut the segments of `window`, which keep serving them.
     servings: Vec<Arc<ProgramServing>>,
-}
-
-/// The small `Trunk`-drained state DASH/LL-DASH rendering needs beyond any
-/// `Trunk` ring — see this module's own doc. Shared by
-/// [`crate::output::dash::DashOutput`] and
-/// [`crate::output::ll_dash::LlDashOutput`] (the same single `MediaStore`
-/// both read from before this port), so a route configuring both outputs
-/// for the same program still has exactly one drained window, not two
-/// independently-lagging copies.
-pub(crate) struct DashState {
-    cursor: Mutex<SegmentCursor>,
-    window: Mutex<VecDeque<DashWindowSegment>>,
-    capacity: usize,
-    track_specs: Mutex<Vec<(u32, Vec<TrackSpec>)>>,
-    /// Bumped by every change to `track_specs`; part of an MPD cache stamp.
-    track_epoch: AtomicU64,
-    /// Wall-clock instant the route's presentation began: when its first
-    /// `Trunk` was minted, carried unchanged across a reconnect. The source of
-    /// `MPD@availabilityStartTime` (ISO/IEC 23009-1 §5.3.1.2 Table 3: "the
-    /// anchor for the MPD in wall-clock time", the time from which every
-    /// segment's availability is measured, §5.3.9.5.3) — NOT the route's
-    /// construction time, which precedes ingest (#1187).
-    presentation_origin: jiff::Timestamp,
-    epoch: ProgramEpoch,
-    period: Mutex<PeriodCursor>,
-    /// [`HlsOrigin::instance`] of this program's origin.
-    instance: u64,
-}
-
-impl DashState {
-    /// `inherited` is the predecessor's DASH window: its newest segments stay listed (and age
-    /// out as this program's segments arrive) so a Period whose segments are still inside the
-    /// time-shift buffer is not withdrawn (ISO/IEC 23009-1 §5.3.9.5.3, §5.4.1).
-    fn new(
-        trunk: &Arc<Trunk>,
-        window_segments: NonZeroUsize,
-        epoch: ProgramEpoch,
-        period: PeriodCursor,
-        instance: u64,
-        inherited: &[DashWindowSegment],
-    ) -> Self {
-        let capacity = window_segments.get();
-        let kept = &inherited[inherited.len().saturating_sub(capacity)..];
-        DashState {
-            epoch,
-            period: Mutex::new(period),
-            instance,
-            cursor: Mutex::new(trunk.subscribe_segments()),
-            window: Mutex::new(kept.iter().copied().collect()),
-            capacity,
-            track_specs: Mutex::new(Vec::new()),
-            track_epoch: AtomicU64::new(0),
-            presentation_origin: epoch.presentation_origin,
-        }
-    }
-
-    fn set_track_specs(&self, specs: Vec<TrackSpec>) {
-        let mut log = self.track_specs.lock();
-        match log.last_mut() {
-            Some((_, latest)) => *latest = specs,
-            None => log.push((0, specs)),
-        }
-        self.track_epoch.fetch_add(1, Ordering::Release);
-    }
-
-    fn begin_track_specs(
-        &self,
-        first_segment: media_plane::ids::SegmentSeq,
-        specs: Vec<TrackSpec>,
-    ) {
-        let first = first_segment.value();
-        let mut log = self.track_specs.lock();
-        match log.last_mut() {
-            Some((from, latest)) if *from >= first => *latest = specs,
-            _ => log.push((first, specs)),
-        }
-        self.track_epoch.fetch_add(1, Ordering::Release);
-    }
-
-    fn track_specs(&self) -> Vec<TrackSpec> {
-        self.track_specs
-            .lock()
-            .last()
-            .map(|(_, specs)| specs.clone())
-            .unwrap_or_default()
-    }
-
-    fn track_specs_at(&self, segment: media_plane::ids::SegmentSeq) -> Vec<TrackSpec> {
-        let log = self.track_specs.lock();
-        log.iter()
-            .rev()
-            .find(|(from, _)| *from <= segment.value())
-            .or_else(|| log.first())
-            .map(|(_, specs)| specs.clone())
-            .unwrap_or_default()
-    }
-
-    #[cfg(test)]
-    fn track_spec_log_len(&self) -> usize {
-        self.track_specs.lock().len()
-    }
-
-    fn retire_track_specs_before(&self, oldest: media_plane::ids::SegmentSeq) {
-        let mut log = self.track_specs.lock();
-        while log.len() > 1 && log[1].0 <= oldest.value() {
-            log.remove(0);
-            self.track_epoch.fetch_add(1, Ordering::Release);
-        }
-    }
-
-    /// Absorb every segment this route's `SegmentCursor` has produced since
-    /// the last call — the same non-blocking, called-at-the-top-of-render
-    /// shape as [`HlsOrigin`]'s own `drain` (see that type's module doc).
-    ///
-    /// `generation_of` names the init generation each segment was cut under; every segment
-    /// passes through here once, in order, so this is where its DASH Period is fixed.
-    fn drain(
-        &self,
-        generation_of: impl Fn(media_plane::ids::SegmentSeq) -> media_plane::ids::Generation,
-    ) {
-        let mut cursor = self.cursor.lock();
-        let mut window = self.window.lock();
-        let mut period = self.period.lock();
-        while let Some(item) = cursor.poll() {
-            if let SegmentCursorItem::Segment(entry) = item {
-                if window.len() == self.capacity {
-                    window.pop_front();
-                }
-                let public_seq = self
-                    .epoch
-                    .seq_offset
-                    .saturating_add(u64::from(entry.sequence_number.value()));
-                let gap = entry.bytes.is_empty();
-                let init_generation = generation_of(entry.sequence_number);
-                let timeline_position_ns = entry.timeline_position.as_nanos();
-                window.push_back(DashWindowSegment {
-                    segment_seq: entry.sequence_number,
-                    duration_secs: entry.duration.as_secs_f64(),
-                    timeline_position_ns,
-                    public_seq,
-                    gap,
-                    init_generation,
-                    period: period.advance(
-                        gap,
-                        init_generation,
-                        (public_seq, timeline_position_ns),
-                        self.program_start(),
-                        entry.discontinuous,
-                    ),
-                    instance: self.instance,
-                });
-            }
-        }
-        if let Some(oldest) = window.iter().find(|s| s.instance == self.instance) {
-            self.retire_track_specs_before(oldest.segment_seq);
-        }
-    }
-
-    fn window_segments(
-        &self,
-        generation_of: impl Fn(media_plane::ids::SegmentSeq) -> media_plane::ids::Generation,
-    ) -> Vec<DashWindowSegment> {
-        self.drain(generation_of);
-        self.window.lock().iter().copied().collect()
-    }
-
-    /// The Period cursor after every segment published so far.
-    fn period_cursor(
-        &self,
-        generation_of: impl Fn(media_plane::ids::SegmentSeq) -> media_plane::ids::Generation,
-    ) -> PeriodCursor {
-        self.drain(generation_of);
-        *self.period.lock()
-    }
-
-    /// The Period this program's first segment will open or join, for an MPD rendered before
-    /// any segment closed: a continued program's next number and media start are its epoch's.
-    fn first_period(&self, generation: media_plane::ids::Generation) -> PeriodAnchor {
-        self.period.lock().anchor_for(
-            generation,
-            self.program_start(),
-            self.program_start(),
-            false,
-        )
-    }
-
-    /// `(public number, media start ns)` of this program's first segment.
-    fn program_start(&self) -> (u64, u64) {
-        (
-            self.epoch.seq_offset.saturating_add(1),
-            self.epoch.media_start_ns,
-        )
-    }
 }
 
 /// Why [`RouteHandle::add_segment`] could not publish a segment.
@@ -765,14 +421,14 @@ pub enum AddSegmentError {
 pub(crate) struct ProgramServing {
     trunk: Arc<Trunk>,
     ll_hls: Arc<HlsOrigin>,
-    dash: Arc<DashState>,
+    dash: dash_runtime::server::DashState,
+    /// The `Trunk` segment drain that feeds [`Self::dash`].
+    dash_cursor: Mutex<SegmentCursor>,
     /// Segments with SCTE-35 `emsg` boxes spliced in, shared by every request.
     pub(crate) spliced: crate::origin::resource::SplicedSegments,
     /// The Smooth origin over this program, with the plan and fragments it has
     /// cached; built by the first Smooth request.
     pub(crate) smooth: std::sync::OnceLock<Arc<crate::output::smooth::SmoothServing>>,
-    /// Rendered MPDs, valid for one [`MpdStamp`].
-    mpd_cache: Mutex<MpdCache>,
     /// The route's bound on concurrent [`ServedEgress::prepare`](media_plane::egress::ServedEgress::prepare)
     /// runs on the blocking pool, shared by every egress of the route.
     warms: Arc<tokio::sync::Semaphore>,
@@ -953,52 +609,32 @@ fn wire_rendition_siblings(primary: &Arc<HlsOrigin>, others: &[(Arc<HlsOrigin>, 
     }
 }
 
-/// What a rendered MPD was produced from: the trunk's publish counter, the
-/// origin's setter epoch and the track-spec log's epoch, read **before**
-/// rendering so a change that lands mid-render only ever leaves the cached MPD
-/// older than its stamp claims.
-#[derive(Clone, PartialEq, Eq)]
-struct MpdStamp {
-    trunk: u64,
-    origin: u64,
-    tracks: u64,
-}
-
-#[derive(Default)]
-struct MpdCache {
-    stamp: Option<MpdStamp>,
-    entries: HashMap<crate::output::dash::DashFlavour, Arc<std::sync::OnceLock<Option<String>>>>,
-}
-
 impl ProgramServing {
-    /// `render`'s MPD for `flavour`, computed once per [`MpdStamp`]: a
-    /// concurrent request waits for the one render rather than repeating it,
-    /// and the cache lock is never held across a render.
+    /// The program's DASH origin state.
+    pub(crate) fn dash_state(&self) -> &dash_runtime::server::DashState {
+        &self.dash
+    }
+
+    /// `render`'s MPD for `flavour`, computed once per
+    /// [`MpdStamp`](dash_runtime::server::MpdStamp): a concurrent request
+    /// waits for the one render rather than repeating it, and no lock is held
+    /// across a render.
     pub(crate) fn cached_mpd(
         &self,
-        flavour: crate::output::dash::DashFlavour,
+        flavour: dash_runtime::server::DashFlavour,
         render: impl FnOnce() -> Option<String>,
     ) -> Option<String> {
-        let stamp = MpdStamp {
-            trunk: self.trunk.generation(),
-            origin: self.ll_hls.render_epoch(),
-            tracks: self.dash.track_epoch.load(Ordering::Acquire),
-        };
-        let cell = {
-            let mut cache = self.mpd_cache.lock();
-            if cache.stamp.as_ref() != Some(&stamp) {
-                cache.entries.clear();
-                cache.stamp = Some(stamp);
-            }
-            Arc::clone(cache.entries.entry(flavour).or_default())
-        };
-        cell.get_or_init(|| {
+        let stamp = dash_runtime::server::MpdStamp::of(
+            &self.dash,
+            self.trunk.generation(),
+            self.ll_hls.render_epoch(),
+        );
+        self.dash.cached_mpd(&stamp, flavour, || {
             #[cfg(test)]
             self.mpd_renders
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             render()
         })
-        .clone()
     }
 
     /// Build a fresh bundle over `trunk`: the [`HlsOrigin`] and
@@ -1113,17 +749,23 @@ impl ProgramServing {
             .collect();
         wire_rendition_siblings(&ll_hls, &audio_entries);
 
-        let period = previous.map_or_else(PeriodCursor::default, |p| {
+        let period = previous.map_or_else(dash_runtime::server::PeriodCursor::default, |p| {
             p.period.continued(epoch.seq_offset.saturating_add(1))
         });
-        let dash = Arc::new(DashState::new(
-            &trunk,
+        let dash_cursor = trunk.subscribe_segments();
+        let dash_epoch = dash_runtime::server::PresentationEpoch::of(
+            epoch.seq_offset,
+            epoch.media_start_ns,
+            epoch.first_number,
+            epoch.presentation_origin,
+        );
+        let dash = dash_runtime::server::DashState::new(
             window_segments,
-            epoch,
+            dash_epoch,
             period,
             ll_hls.instance(),
             previous.map_or(&[][..], |p| p.window.as_slice()),
-        ));
+        );
 
         let dvr_config = dvr_config.filter(|c| c.enabled);
         if dvr_config.is_some() && archive.is_none() {
@@ -1150,13 +792,13 @@ impl ProgramServing {
             .map(dvb_si::epg::PresentEventTracker::new);
 
         Ok(Arc::new(ProgramServing {
-            mpd_cache: Mutex::new(MpdCache::default()),
             warms,
             #[cfg(test)]
             mpd_renders: std::sync::atomic::AtomicUsize::new(0),
             trunk,
             ll_hls,
             dash,
+            dash_cursor: Mutex::new(dash_cursor),
             spliced: Default::default(),
             smooth: std::sync::OnceLock::new(),
             tracks_active: std::sync::atomic::AtomicBool::new(true),
@@ -1616,13 +1258,9 @@ impl ProgramServing {
         self.dash.track_specs()
     }
 
+    /// The track specs that describe `segment` of this program's window.
     pub(crate) fn track_specs_at(&self, segment: media_plane::ids::SegmentSeq) -> Vec<TrackSpec> {
         self.dash.track_specs_at(segment)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn track_spec_log_len(&self) -> usize {
-        self.dash.track_spec_log_len()
     }
 
     fn set_tracks_active(&self, active: bool) {
@@ -1645,9 +1283,13 @@ impl ProgramServing {
     /// The DASH window: this program's segments, after those of replaced programs it still
     /// lists. A replaced program stops being retained once none of its segments is listed.
     pub(crate) fn dash_window_segments(&self) -> Vec<DashWindowSegment> {
-        let window = self
-            .dash
-            .window_segments(|seq| self.ll_hls.init_generation_for(seq));
+        {
+            let mut cursor = self.dash_cursor.lock();
+            let mut items = std::iter::from_fn(|| cursor.poll());
+            self.dash
+                .drain(&mut items, |seq| self.ll_hls.init_generation_for(seq));
+        }
+        let window = self.dash.window_segments();
         self.retained.lock().retain(|serving| {
             let instance = serving.ll_hls.instance();
             window.iter().any(|segment| segment.instance == instance)
@@ -1677,11 +1319,18 @@ impl ProgramServing {
     }
 
     fn presentation_origin(&self) -> jiff::Timestamp {
-        self.dash.presentation_origin
+        self.dash.presentation_origin()
     }
 
     fn epoch(&self) -> ProgramEpoch {
-        self.dash.epoch
+        let epoch = self.dash.epoch();
+        ProgramEpoch {
+            seq_offset: epoch.seq_offset,
+            media_start_ns: epoch.media_start_ns,
+            discontinuity_sequence: self.ll_hls.discontinuity_sequence_after(),
+            first_number: epoch.first_number,
+            presentation_origin: epoch.presentation_origin,
+        }
     }
 
     fn continuation(self: &Arc<Self>) -> ProgramContinuation {
@@ -1704,9 +1353,7 @@ impl ProgramServing {
             discontinuity_sequence_after: self.ll_hls.discontinuity_sequence_after(),
             epoch: self.epoch(),
             init: self.init_bytes(),
-            period: self
-                .dash
-                .period_cursor(|seq| self.ll_hls.init_generation_for(seq)),
+            period: self.dash.period_cursor(),
         }
     }
 
@@ -3727,17 +3374,6 @@ impl RouteHandle {
                 )
             }
         }
-    }
-
-    /// The track specs that describe `segment` of `program`'s window.
-    pub(crate) fn track_specs_at(
-        &self,
-        program: ProgramId,
-        segment: media_plane::ids::SegmentSeq,
-    ) -> Vec<TrackSpec> {
-        self.serving(program)
-            .map(|s| s.track_specs_at(segment))
-            .unwrap_or_default()
     }
 
     /// Record whether `program` has muxable media now. `false` after the

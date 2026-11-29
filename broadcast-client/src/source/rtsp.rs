@@ -1098,46 +1098,18 @@ impl RtspSource {
     }
 
     fn try_complete_avc_config(&mut self, track: TrackId, sample: &Sample) -> bool {
-        let ready = {
-            let Some(track_init) = self.tracks.iter().find(|t| t.track_id == track) else {
-                return true;
-            };
-            match &track_init.config {
-                CodecConfig::Avc { config, .. } => !config.config.sps.is_empty(),
-                _ => true,
-            }
-        };
-        if ready {
-            return true;
-        }
-        let (sps, pps) = broadcast_bitstream::avc_access_unit_parameter_sets(&sample.data);
-        if sps.is_empty() || pps.is_empty() {
-            return false;
-        }
-        let Ok(avc) = broadcast_bitstream::avc_config_from_sps_pps(
-            sps.into_iter().map(Into::into).collect(),
-            pps.into_iter().map(Into::into).collect(),
-        ) else {
-            return false;
-        };
-        let (width, height) = avc
-            .config
-            .sps
-            .first()
-            .and_then(|s| transmux::avc_sps_dimensions(&s.0))
-            .unwrap_or((0, 0));
         let Some(track_init) = self.tracks.iter_mut().find(|t| t.track_id == track) else {
-            return false;
+            return true;
         };
-        if let CodecConfig::Avc {
-            config,
-            width: w,
-            height: h,
-        } = &mut track_init.config
-        {
-            *config = avc;
-            *w = width;
-            *h = height;
+        let was_complete = match &track_init.config {
+            CodecConfig::Avc { config, .. } => !config.config.sps.is_empty(),
+            _ => true,
+        };
+        if !transmux::complete_avc_config(&mut track_init.config, sample) {
+            return false;
+        }
+        if was_complete {
+            return true;
         }
         let config = track_init.config.clone();
         if let Some(depa) = &mut self.depa {

@@ -22,7 +22,11 @@ mod options;
 pub mod seq;
 
 pub use custom_tag::{CustomTag, CustomTagName};
-pub use daterange::{ClientAttrName, Cue, CueTrigger, DateRange, Scte35Kind};
+pub use daterange::{
+    ClientAttrName, Cue, CueTrigger, DateRange, INTERSTITIAL_ASSET_LIST, INTERSTITIAL_ASSET_URI,
+    INTERSTITIAL_CLASS, INTERSTITIAL_PLAYOUT_LIMIT, INTERSTITIAL_RESTRICT,
+    INTERSTITIAL_RESUME_OFFSET, INTERSTITIAL_SNAP, Scte35Kind,
+};
 pub use error::{
     AttributeListError, ClientAttrNameError, CustomTagNameError, DateRangeError, Error, Result,
 };
@@ -721,6 +725,74 @@ pub struct SessionKey {
     pub extra_attrs: Vec<(String, AttrValue)>,
 }
 
+/// The attribute names a key tag fixes by its typed fields, in render order.
+const KEY_ATTR_NAMES: [&str; 5] = ["METHOD", "URI", "IV", "KEYFORMAT", "KEYFORMATVERSIONS"];
+
+impl SessionKey {
+    /// Parse an `#EXT-X-KEY:<attribute-list>` value into the key this crate
+    /// writes for it: the exact inverse of [`Self::to_tag_line`] (RFC 8216
+    /// §4.3.2.4). `METHOD=NONE` is accepted.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::HlsParse`] for a missing or unrecognised `METHOD`, for
+    /// `METHOD=NONE` carrying another attribute, or for an `IV` that is not a
+    /// `0x`-prefixed 128-bit hexadecimal string; [`Error::InvalidAttrValue`]
+    /// for an unmodeled attribute this crate cannot represent unchanged.
+    pub fn parse(value: &str) -> Result<Self> {
+        parse_media_key(value, 0, EXT_X_KEY_PREFIX)
+    }
+
+    /// The `KEYFORMAT` this key is in: the attribute's value, or
+    /// [`KEYFORMAT_IDENTITY`] when the tag carries none (RFC 8216bis
+    /// §4.4.4.4).
+    pub fn effective_keyformat(&self) -> &str {
+        key_format_of(self)
+    }
+
+    /// Render the `#EXT-X-KEY:<attribute-list>` line (RFC 8216 §4.3.2.4):
+    /// `METHOD` first, then the present `URI`, `IV`, `KEYFORMAT` and
+    /// `KEYFORMATVERSIONS`, then every unmodeled attribute.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidAttrValue`] when an attribute's value is not
+    /// representable in its kind — a `URI` or `KEYFORMAT` containing `"`, CR
+    /// or LF (an attribute-list-injection vector, RFC 8216 §4.2), or an
+    /// unmodeled attribute that is quoted on the wire but now holds a
+    /// forbidden character.
+    pub fn to_tag_line(&self) -> Result<String> {
+        let mut attrs = Vec::new();
+        if let Some(uri) = &self.uri {
+            attrs.push((String::from("URI"), AttrValue::quoted(uri.clone())?));
+        }
+        if let Some(iv) = &self.iv {
+            attrs.push((String::from("IV"), AttrValue::bare(render_iv(iv))?));
+        }
+        if let Some(keyformat) = &self.keyformat {
+            attrs.push((
+                String::from("KEYFORMAT"),
+                AttrValue::quoted(keyformat.clone())?,
+            ));
+        }
+        if let Some(versions) = &self.keyformatversions {
+            attrs.push((
+                String::from("KEYFORMATVERSIONS"),
+                AttrValue::quoted(versions.clone())?,
+            ));
+        }
+        attrs.extend(
+            self.extra_attrs
+                .iter()
+                .filter(|(name, _)| !KEY_ATTR_NAMES.contains(&name.as_str()))
+                .cloned(),
+        );
+        let mut line = format!("{EXT_X_KEY_PREFIX}METHOD={}", self.method.name());
+        render_attribute_list(&mut line, &attrs);
+        Ok(line)
+    }
+}
+
 /// `#EXT-X-CONTENT-STEERING` (RFC 8216bis §4.4.6.6) — a pointer to a Content
 /// Steering Manifest. [`MasterPlaylist`]-only; at most one per Playlist.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -886,6 +958,17 @@ pub struct MediaSegment {
     /// `#EXT-X-PROGRAM-DATE-TIME` (RFC 8216bis §4.4.4.6) associated with
     /// this segment, if any.
     pub program_date_time: Option<ProgramDateTime>,
+}
+
+impl MediaSegment {
+    /// Each `#EXT-X-KEY` line of [`Self::pre_tags`], verbatim, with the key
+    /// it states (RFC 8216bis §4.4.4.4), in written order.
+    pub fn key_tags(&self) -> impl Iterator<Item = (&str, Result<MediaKey>)> {
+        self.pre_tags.iter().filter_map(|tag| {
+            tag.strip_prefix(EXT_X_KEY_PREFIX)
+                .map(|rest| (tag.as_str(), MediaKey::parse(rest)))
+        })
+    }
 }
 
 /// A media playlist (`#EXTM3U` / `#EXTINF` / ...).
@@ -1476,7 +1559,7 @@ impl MediaPlaylist {
             // only counts then (audit BH-O3, #1111).
             || (self.low_latency.is_some()
                 && self.open_segment.as_ref().is_some_and(|o| o.map.is_some()))
-            || self.extra_tags.iter().any(|t| t.starts_with("#EXT-X-MAP:"));
+            || self.extra_tags.iter().any(|t| t.starts_with(EXT_X_MAP_PREFIX));
         if has_map {
             bump_version(
                 &mut v,
@@ -1648,6 +1731,66 @@ pub type MediaKey = SessionKey;
 
 const EXT_X_KEY_PREFIX: &str = "#EXT-X-KEY:";
 
+const EXT_X_MAP_PREFIX: &str = "#EXT-X-MAP:";
+
+/// The tag only a Multivariant Playlist carries (RFC 8216bis §4.4.6.2).
+const EXT_X_STREAM_INF_TAG: &str = "#EXT-X-STREAM-INF";
+
+/// The `#EXT-X-MAP:<attribute-list>` value `rest` of line `line_no`
+/// (RFC 8216bis §4.4.4.5).
+fn parse_map_tag(rest: &str, line_no: usize, line: &str) -> Result<MapTag> {
+    let (attrs, quoted) = parse_attribute_list_strict(rest)?;
+    let uri = require_attr(&attrs, "URI", line_no, line, "EXT-X-MAP")?;
+    let byte_range = match attrs.get("BYTERANGE") {
+        Some(v) => Some(ByteRange::parse(v, line_no, line)?),
+        None => None,
+    };
+    let extra_attrs = filter_extra_attrs(&attrs, &["URI", "BYTERANGE"], &quoted)?;
+    Ok(MapTag {
+        uri,
+        byte_range,
+        extra_attrs,
+    })
+}
+
+/// Which of the two kinds of Playlist a text is (RFC 8216bis §4.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PlaylistKind {
+    /// A Multivariant Playlist, read by [`MasterPlaylist::parse`].
+    Multivariant,
+    /// A Media Playlist, read by [`MediaPlaylist::parse`].
+    Media,
+}
+
+impl PlaylistKind {
+    /// Which kind `input` is: a Multivariant Playlist when any line carries
+    /// the `#EXT-X-STREAM-INF` tag only a Multivariant Playlist may carry
+    /// (RFC 8216bis §4.4.6.2), otherwise a Media Playlist. It parses nothing
+    /// and applies no [`crate::limits::Limits`], so it answers for input
+    /// either parse would reject.
+    pub fn of(input: &str) -> Self {
+        if input
+            .lines()
+            .any(|line| line.trim().starts_with(EXT_X_STREAM_INF_TAG))
+        {
+            Self::Multivariant
+        } else {
+            Self::Media
+        }
+    }
+
+    /// The RFC 8216bis §4.1 name of the kind.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Multivariant => "Multivariant Playlist",
+            Self::Media => "Media Playlist",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(PlaylistKind);
+
 /// The playlist-level tag that declares an I-frame-only Media Playlist
 /// (RFC 8216 §4.3.3.6).
 const EXT_X_IFRAMES_ONLY_TAG: &str = "#EXT-X-I-FRAMES-ONLY";
@@ -1724,6 +1867,40 @@ impl MediaPlaylist {
     /// `#EXT-X-KEY`.
     pub fn segment_keys(&self) -> Result<Vec<Option<MediaKey>>> {
         self.segment_key_results()?.into_iter().collect()
+    }
+
+    /// Every `#EXT-X-MAP` line of the Media Playlist text `input`, in written
+    /// order, with the identity-`KEYFORMAT` `#EXT-X-KEY` in effect at that
+    /// line: `None` when the Media Initialization Section is not encrypted
+    /// (RFC 8216bis §4.4.4.4, §4.4.4.5: a key tag applies to an `#EXT-X-MAP`
+    /// only when it precedes it).
+    ///
+    /// It reads the text, not a parsed [`MediaPlaylist`], because the parse
+    /// keeps neither the order of an `#EXT-X-KEY` and an `#EXT-X-MAP` written
+    /// before the same segment nor a map line restating the map in effect.
+    /// Each line is read on its own: a key line this crate cannot use (a
+    /// malformed one, one with no `URI`, or one only in another `KEYFORMAT`)
+    /// leaves the key in effect unchanged, `METHOD=NONE` clears it, and a
+    /// malformed map line is left out.
+    pub fn keys_at_maps(input: &str) -> Vec<(MapTag, Option<MediaKey>)> {
+        let mut current: Option<MediaKey> = None;
+        let mut maps = Vec::new();
+        for (idx, raw_line) in input.lines().enumerate() {
+            let line = raw_line.trim();
+            if raw_line.starts_with(EXT_X_KEY_PREFIX) {
+                let mut state = KeyState::default();
+                if state.apply_tags(&[line.to_string()]).is_ok()
+                    && let Ok(key) = state.effective()
+                {
+                    current = key;
+                }
+            } else if let Some(rest) = raw_line.strip_prefix(EXT_X_MAP_PREFIX)
+                && let Ok(map) = parse_map_tag(rest.trim_end(), idx + 1, line)
+            {
+                maps.push((map, current.clone()));
+            }
+        }
+        maps
     }
 
     /// Like [`Self::segment_keys`], but a segment to which only
@@ -2425,19 +2602,8 @@ impl MediaPlaylist {
                 }
                 pending_byte_range = Some(ByteRange::parse(rest, line_no, line)?);
                 pending_byte_range_line = Some((line_no, line.to_string()));
-            } else if let Some(rest) = line.strip_prefix("#EXT-X-MAP:") {
-                let (attrs, quoted) = parse_attribute_list_strict(rest)?;
-                let uri = require_attr(&attrs, "URI", line_no, line, "EXT-X-MAP")?;
-                let byte_range = match attrs.get("BYTERANGE") {
-                    Some(v) => Some(ByteRange::parse(v, line_no, line)?),
-                    None => None,
-                };
-                let extra_attrs = filter_extra_attrs(&attrs, &["URI", "BYTERANGE"], &quoted)?;
-                current_map = Some(MapTag {
-                    uri,
-                    byte_range,
-                    extra_attrs,
-                });
+            } else if let Some(rest) = line.strip_prefix(EXT_X_MAP_PREFIX) {
+                current_map = Some(parse_map_tag(rest, line_no, line)?);
             } else if let Some(rest) = line.strip_prefix("#EXTINF:") {
                 if let Some((line_no, line)) = pending_extinf_line.take() {
                     diagnostics.push(ParseDiagnostic {
@@ -3382,25 +3548,13 @@ fn parse_session_data(rest: &str, line_no: usize, line: &str) -> Result<SessionD
 /// set the key in effect for a segment, so a parsed key tag emits the line it
 /// came from and a key set in code emits one line.
 fn push_media_key_line(out: &mut Vec<String>, key: &MediaKey) -> Result<()> {
-    let mut s = format!("#EXT-X-KEY:METHOD={}", key.method.name());
-    if let Some(uri) = &key.uri {
-        validate_uri(uri, "EXT-X-KEY URI")?;
-        s.push_str(&format!(",URI=\"{uri}\""));
-    }
-    if let Some(iv) = &key.iv {
-        s.push_str(&format!(",IV=0x{}", hex_encode(iv)));
-    }
-    if let Some(kf) = &key.keyformat {
-        validate_quoted_string(kf, "EXT-X-KEY KEYFORMAT")?;
-        s.push_str(&format!(",KEYFORMAT=\"{kf}\""));
-    }
-    if let Some(kfv) = &key.keyformatversions {
-        validate_quoted_string(kfv, "EXT-X-KEY KEYFORMATVERSIONS")?;
-        s.push_str(&format!(",KEYFORMATVERSIONS=\"{kfv}\""));
-    }
-    render_attribute_list(&mut s, &key.extra_attrs);
-    out.push(s);
+    out.push(key.to_tag_line()?);
     Ok(())
+}
+
+/// The `IV` attribute value: `0x` then the 128-bit value as hexadecimal.
+fn render_iv(iv: &[u8; KEY_MATERIAL_LEN]) -> String {
+    format!("0x{}", hex_encode(iv))
 }
 
 /// Render one `#EXT-X-SESSION-KEY:...` line (RFC 8216bis §4.4.6.5, issue #872).
@@ -3428,8 +3582,9 @@ fn push_session_key_line(s: &mut String, sk: &SessionKey) -> Result<()> {
 
 /// Parse an `#EXT-X-SESSION-KEY:<attribute-list>` value (same attribute set
 /// as `#EXT-X-KEY`, RFC 8216bis §4.4.4.4, except METHOD MUST NOT be NONE).
-fn parse_session_key(rest: &str, line_no: usize, line: &str) -> Result<SessionKey> {
-    parse_key_attributes(rest, line_no, line, "EXT-X-SESSION-KEY", false)
+fn parse_session_key(rest: &str, line_no: usize) -> Result<SessionKey> {
+    let line = format!("#EXT-X-SESSION-KEY:{rest}");
+    parse_key_attributes(rest, line_no, line.as_str(), "EXT-X-SESSION-KEY", false)
 }
 
 /// Parse an `#EXT-X-KEY:<attribute-list>` value (RFC 8216 §4.3.2.4).
@@ -3484,11 +3639,7 @@ fn parse_key_attributes(
     };
     let keyformat = attrs.get("KEYFORMAT").cloned();
     let keyformatversions = attrs.get("KEYFORMATVERSIONS").cloned();
-    let extra_attrs = filter_extra_attrs(
-        &attrs,
-        &["METHOD", "URI", "IV", "KEYFORMAT", "KEYFORMATVERSIONS"],
-        &quoted,
-    )?;
+    let extra_attrs = filter_extra_attrs(&attrs, &KEY_ATTR_NAMES, &quoted)?;
     Ok(SessionKey {
         method,
         uri,
@@ -3543,7 +3694,7 @@ fn format_signed_secs(v: SignedDecimalSeconds) -> String {
 /// finer than 1 ms: `2.00004` rendered as `2`. Caught by round-tripping the
 /// real Apple `fixtures/hls/real/` playlists (issue #872), which no
 /// hand-made 3-decimal fixture could have surfaced.
-fn format_secs(v: DecimalSeconds) -> String {
+pub(crate) fn format_secs(v: DecimalSeconds) -> String {
     // Infallible (issue #1140 T12/BH-W4): `DecimalSeconds` is always finite
     // and non-negative, so there is no NaN/inf/negative case left to guard
     // against here — the validation lives entirely at construction.
@@ -4061,11 +4212,36 @@ fn is_hexadecimal_sequence(value: &str) -> bool {
         && digits
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))
+        || lowercase_hexadecimal_sequence(value)
+}
+
+/// A hexadecimal-sequence as an `X-` attribute value has always been
+/// written by a producer that hex-encodes opaque bytes: lowercase digits.
+/// §4.4.5.1's `X-` value kinds admit it (unlike `SCTE35-*`, which this crate
+/// reads strictly uppercase); the bytes decode the same.
+fn lowercase_hexadecimal_sequence(value: &str) -> bool {
+    let Some(digits) = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+    else {
+        return false;
+    };
+    !digits.is_empty()
+        && digits
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// The `0x`-prefixed uppercase hexadecimal-sequence spelling of an
+/// `SCTE35-CMD`/`-OUT`/`-IN` payload, the inverse of
+/// [`daterange::DateRange::scte35`].
+pub(crate) fn hex_encode_scte35(bytes: &[u8]) -> String {
+    format!("0x{}", broadcast_common::hex::hex_encode_upper(bytes))
 }
 
 /// An `SCTE35-CMD`/`-OUT`/`-IN` value must be whole bytes, so its digit count
 /// is even in addition to the §4.2 hexadecimal-sequence grammar.
-fn is_scte35_hexadecimal_sequence(value: &str) -> bool {
+pub(crate) fn is_scte35_hexadecimal_sequence(value: &str) -> bool {
     let Some(digits) = value
         .strip_prefix("0x")
         .or_else(|| value.strip_prefix("0X"))
@@ -5108,7 +5284,7 @@ impl MasterPlaylist {
             } else if let Some(rest) = line.strip_prefix("#EXT-X-SESSION-DATA:") {
                 session_data.push(parse_session_data(rest, line_no, line)?);
             } else if let Some(rest) = line.strip_prefix("#EXT-X-SESSION-KEY:") {
-                session_keys.push(parse_session_key(rest, line_no, line)?);
+                session_keys.push(parse_session_key(rest, line_no)?);
             } else if let Some(rest) = line.strip_prefix("#EXT-X-CONTENT-STEERING:") {
                 let (attrs, quoted) = parse_attribute_list_strict(rest)?;
                 let server_uri = require_attr(

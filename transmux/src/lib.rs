@@ -314,7 +314,7 @@ pub use media::{CmafMuxStage, FragmentCut, PcrSample, SkippedTrack, TrackProtect
 #[cfg(feature = "matroska")]
 pub use mkv_mux::MkvMuxStage;
 pub use mpeg2_display::{Mpeg2DisplayTracker, Mpeg2Outcome};
-pub use nal_params::{avc_access_unit_dimensions, avc_sps_dimensions};
+pub use nal_params::{avc_access_unit_dimensions, avc_sps_dimensions, complete_avc_config};
 pub use pipeline::{
     CodecConfig, FragmentTrackData, FrameRateBasis, Provenance, Sample, SampleFlags, TrackSpec,
     build_init_segment, build_media_segment, build_media_segment_with_events, nominal_frame_rate,
@@ -362,10 +362,9 @@ pub use rtp_stream::{
 };
 #[cfg(feature = "sample-aes")]
 pub use sample_aes::{
-    ExtXKey, HlsEncryptionMethod, SampleAesOp, SampleAesStage, aac_decrypt_frame,
-    aac_encrypt_frame, ac3_decrypt_frame, ac3_encrypt_frame, aes128_decrypt_segment,
-    aes128_encrypt_segment, eac3_decrypt_frame, eac3_encrypt_frame, h264_decrypt_nal,
-    h264_encrypt_nal, iv_from_sequence_number,
+    SampleAesOp, SampleAesStage, aac_decrypt_frame, aac_encrypt_frame, ac3_decrypt_frame,
+    ac3_encrypt_frame, aes128_decrypt_segment, aes128_encrypt_segment, eac3_decrypt_frame,
+    eac3_encrypt_frame, h264_decrypt_nal, h264_encrypt_nal, iv_from_sequence_number,
 };
 pub use segment_cut::{IdrWait, SegmentCutPolicy};
 pub use segmenter::Segmenter;

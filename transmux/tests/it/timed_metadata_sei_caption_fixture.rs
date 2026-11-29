@@ -36,10 +36,10 @@
 //!   oracle, not a value invented for this test.
 use broadcast_bitstream::{NalCodec, caption_cc_data};
 use broadcast_core::Parse;
+use caption_convert::{Cea608CueExtractor, write_document};
 use cc_data::CcData;
 use cc_data::decode::Cea608Channel;
 use timed_metadata::event::MediaTime;
-use timed_metadata::webvtt::{Cea608CueExtractor, write_document};
 use transmux::CodecConfig;
 
 // ---------------------------------------------------------------------------

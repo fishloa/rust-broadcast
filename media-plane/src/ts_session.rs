@@ -107,6 +107,18 @@ pub const MAX_HELD_BYTES: usize = 64 * 1024 * 1024;
 /// **oldest** held sample is dropped and counted in the
 /// backlog-drop observer ([`ProgramTracker::with_backlog_drop_observer`]), so the newest media (the
 /// live edge) survives.
+///
+/// # Deferred establishment
+///
+/// A source with no programme declaration of its own (FLV over RTMP, WebRTC
+/// over WHIP) builds the tracker [`with_deferred_establishment`](ProgramTracker::with_deferred_establishment)
+/// and decides itself when its track set is complete: it calls
+/// [`tracks_resolved`](ProgramTracker::tracks_resolved) then. Until that
+/// call nothing is queued, not even [`SessionEvent::Established`], and every
+/// sample is held whether or not its track has been declared yet; the call
+/// queues `NewProgram`, `Established`, then the held samples of the declared
+/// tracks. The track set is closed there: a later `TrackAdded` is ignored
+/// and its samples are dropped.
 pub struct ProgramTracker {
     /// Samples for announced-but-not-yet-programmed tracks, oldest first.
     held: VecDeque<(TrackId, Sample)>,
@@ -125,6 +137,8 @@ pub struct ProgramTracker {
     /// Programs whose track set changed since last `TracksResolved`.
     changed: HashSet<ProgramId>,
     next_program_id: u32,
+    /// See "Deferred establishment".
+    deferred: bool,
     /// Told how many held samples an overflow just dropped.
     backlog_drop_observer: Option<fn(u64)>,
 }
@@ -155,6 +169,7 @@ impl ProgramTracker {
             track_program: HashMap::new(),
             changed: HashSet::new(),
             next_program_id: 0,
+            deferred: false,
             backlog_drop_observer: None,
         }
     }
@@ -165,6 +180,20 @@ impl ProgramTracker {
     pub fn with_backlog_drop_observer(mut self, observer: fn(u64)) -> Self {
         self.backlog_drop_observer = Some(observer);
         self
+    }
+
+    /// Withhold [`SessionEvent::Established`] and every sample until the
+    /// source calls [`Self::tracks_resolved`]; see "Deferred establishment".
+    #[must_use]
+    pub fn with_deferred_establishment(mut self) -> Self {
+        self.deferred = true;
+        self.pending.clear();
+        self
+    }
+
+    /// Whether samples are waiting for the programme to be announced.
+    pub fn holds_samples(&self) -> bool {
+        !self.held.is_empty()
     }
 
     pub fn handle(&mut self, event: DemuxEvent) {
@@ -197,6 +226,9 @@ impl ProgramTracker {
 
     pub fn track_added(&mut self, spec: TrackSpec) {
         let pn = spec.program_number;
+        if self.deferred && self.resolved_once {
+            return;
+        }
         if self.resolved_once {
             // Issue #781 + #906: a track declared after initial
             // resolution joins its program_number's program.
@@ -235,6 +267,9 @@ impl ProgramTracker {
                     );
                     self.pending
                         .push_back(SessionEvent::NewProgram { program, tracks });
+                }
+                if self.deferred {
+                    self.pending.push_back(SessionEvent::Established);
                 }
                 self.held_bytes = 0;
                 for (track_id, sample) in std::mem::take(&mut self.held) {
@@ -281,10 +316,11 @@ impl ProgramTracker {
                 sample,
             });
         } else if !self.resolved_once
-            && self
-                .resolving
-                .values()
-                .any(|specs| specs.iter().any(|s| s.track_id == track_id))
+            && (self.deferred
+                || self
+                    .resolving
+                    .values()
+                    .any(|specs| specs.iter().any(|s| s.track_id == track_id)))
         {
             self.hold(track_id, sample);
         }
@@ -2017,5 +2053,82 @@ mod tests {
         let session = TsIngestSession::new();
         assert_eq!(MAX_TS_READ, 65_536);
         assert_eq!(session.demand(), Demand::new(MAX_TS_READ));
+    }
+
+    fn kinds(tracker: &mut ProgramTracker) -> Vec<(&'static str, Option<u32>)> {
+        std::iter::from_fn(|| tracker.poll())
+            .map(|event| match event {
+                SessionEvent::NewProgram { tracks, .. } => ("new", Some(tracks.len() as u32)),
+                SessionEvent::Established => ("established", None),
+                SessionEvent::Sample { track_id, .. } => ("sample", Some(track_id.value())),
+                SessionEvent::TracksChanged { tracks, .. } => {
+                    ("changed", Some(tracks.len() as u32))
+                }
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect()
+    }
+
+    /// Deferred: nothing is queued and every sample is held, even one whose
+    /// track is declared after it, until the source resolves the set.
+    #[test]
+    fn deferred_establishment_holds_everything_until_resolved() {
+        let mut tracker = ProgramTracker::new().with_deferred_establishment();
+        assert!(tracker.poll().is_none(), "Established is withheld");
+        assert!(!tracker.holds_samples());
+        tracker.handle(DemuxEvent::TrackAdded(track_spec(TrackId::new(1))));
+        tracker.handle(DemuxEvent::sample(TrackId::new(1), sample_at(0x01)));
+        tracker.handle(DemuxEvent::sample(TrackId::new(2), sample_at(0x02)));
+        tracker.handle(DemuxEvent::sample(TrackId::new(3), sample_at(0x03)));
+        tracker.handle(DemuxEvent::TrackAdded(track_spec(TrackId::new(2))));
+        assert!(tracker.holds_samples());
+        assert!(tracker.poll().is_none(), "nothing before resolution");
+
+        tracker.tracks_resolved();
+        assert!(!tracker.holds_samples());
+        assert_eq!(
+            kinds(&mut tracker),
+            vec![
+                ("new", Some(2)),
+                ("established", None),
+                ("sample", Some(1)),
+                ("sample", Some(2)),
+            ],
+            "the undeclared track 3 is dropped at resolution"
+        );
+    }
+
+    /// Deferred: the set closes at resolution — a later track and its
+    /// samples are dropped, while an update of a known track is announced.
+    #[test]
+    fn deferred_establishment_closes_the_track_set() {
+        let mut tracker = ProgramTracker::new().with_deferred_establishment();
+        tracker.handle(DemuxEvent::TrackAdded(track_spec(TrackId::new(1))));
+        tracker.tracks_resolved();
+        assert_eq!(
+            kinds(&mut tracker),
+            vec![("new", Some(1)), ("established", None)]
+        );
+
+        tracker.handle(DemuxEvent::TrackAdded(track_spec(TrackId::new(2))));
+        tracker.handle(DemuxEvent::sample(TrackId::new(2), sample_at(0x02)));
+        tracker.handle(DemuxEvent::TrackUpdated(track_spec(TrackId::new(2))));
+        tracker.handle(DemuxEvent::sample(TrackId::new(1), sample_at(0x01)));
+        tracker.handle(DemuxEvent::TrackUpdated(track_spec(TrackId::new(1))));
+        assert!(!tracker.holds_samples());
+        assert_eq!(
+            kinds(&mut tracker),
+            vec![("sample", Some(1)), ("changed", Some(1))]
+        );
+    }
+
+    /// Without the option a fresh tracker queues `Established` at once and
+    /// drops a sample of an undeclared track.
+    #[test]
+    fn immediate_establishment_is_the_default() {
+        let mut tracker = ProgramTracker::new();
+        tracker.handle(DemuxEvent::sample(TrackId::new(1), sample_at(0x01)));
+        assert!(!tracker.holds_samples());
+        assert_eq!(kinds(&mut tracker), vec![("established", None)]);
     }
 }

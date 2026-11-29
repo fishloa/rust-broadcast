@@ -116,7 +116,10 @@ fn a_cue_just_after_the_33_bit_wrap_starts_just_after_an_anchor_just_before_it()
     let ev = tl.push_scte35(&splice_at_pts(90_000)).unwrap();
     let dr = tl.to_daterange(&ev).unwrap();
     assert_eq!(
-        dr.start_date, "2023-11-14T22:13:22.000Z",
+        dr.start()
+            .expect("the converter always sets START-DATE")
+            .render(),
+        "2023-11-14T22:13:22.000Z",
         "cue 2 s after the anchor (across the PTS wrap) must start 2 s after the anchor UTC"
     );
 }

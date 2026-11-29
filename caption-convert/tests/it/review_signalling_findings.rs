@@ -4,7 +4,7 @@
 use caption_convert::parse_srt;
 
 /// #1210 moved the SRT timestamp parser onto
-/// `timed_metadata::webvtt::parse_timestamp(s, ',')`. The deleted
+/// `caption_convert::parse_timestamp(s, ',')`. The deleted
 /// `caption-convert::time` path normalised `,` -> `.` and parsed on `.`, so an
 /// SRT using the (common in the wild) `.` millisecond separator was accepted
 /// by 0.2.0. It is now rejected, a behaviour change the CHANGELOG lists only
