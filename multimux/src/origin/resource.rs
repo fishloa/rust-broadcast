@@ -1016,12 +1016,16 @@ mod tests {
         let mut seg = styp.to_vec();
         seg.extend_from_slice(b"moof_placeholder");
         let body = HlsBody::Resource(Bytes::from(seg));
-        let first = present_segment(&trunk, &cache, "seg-1-1.m4s", Container::Fmp4, body.clone());
+        let splice = |body: &HlsBody| {
+            present_segment(&trunk, &cache, "seg-1-1.m4s", Container::Fmp4, body.clone())
+        };
+        let first = splice(&body);
+        assert_ne!(
+            first, body,
+            "the first request splices the segment's event in"
+        );
         for _ in 0..REQUESTS {
-            assert_eq!(
-                present_segment(&trunk, &cache, "seg-1-1.m4s", Container::Fmp4, body.clone()),
-                first
-            );
+            assert_eq!(splice(&body), first);
         }
         assert_eq!(splice_count(&cache), 1);
     }
