@@ -72,14 +72,20 @@ const SIDX_BODY: [u8; SIDX_MIN_BODY_LEN] = {
 const IODS_DESCRIPTOR_BODY_LEN: usize = 2 + 3 + 2 * 2;
 /// The full descriptor: class tag, zero-width-independent size byte and body.
 const IODS_DESCRIPTOR_LEN: usize = 2 + IODS_DESCRIPTOR_BODY_LEN;
-const IODS_BODY_LEN: usize = 4 + IODS_DESCRIPTOR_LEN;
+/// Bytes of the `iods` full-box version and flags ahead of its descriptor.
+const IODS_VERSION_FLAGS_LEN: usize = 4;
+/// Offset of the descriptor's class tag in the `iods` body.
+const IODS_DESCRIPTOR_TAG_OFFSET: usize = IODS_VERSION_FLAGS_LEN;
+/// Offset of the descriptor's size byte, right after its tag.
+const IODS_DESCRIPTOR_SIZE_OFFSET: usize = IODS_DESCRIPTOR_TAG_OFFSET + 1;
+const IODS_BODY_LEN: usize = IODS_VERSION_FLAGS_LEN + IODS_DESCRIPTOR_LEN;
 /// A minimal version-0 `iods` body: an `MP4_IOD_Tag` descriptor of the
 /// shortest body its syntax allows, with every profile and level indication
 /// at zero and no member descriptors.
 const IODS_BODY: [u8; IODS_BODY_LEN] = {
     let mut body = [0u8; IODS_BODY_LEN];
-    body[4] = MP4_IOD_TAG;
-    body[5] = IODS_DESCRIPTOR_BODY_LEN as u8;
+    body[IODS_DESCRIPTOR_TAG_OFFSET] = MP4_IOD_TAG;
+    body[IODS_DESCRIPTOR_SIZE_OFFSET] = IODS_DESCRIPTOR_BODY_LEN as u8;
     body
 };
 /// A zero `stz2` body with `field_size` set to 8.
