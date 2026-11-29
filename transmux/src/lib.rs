@@ -302,7 +302,7 @@ pub use klv::{
     CHECKSUM_LEN, LocalSetItem, PRECISION_TIMESTAMP_LEN, TAG_CHECKSUM, TAG_PRECISION_TIMESTAMP,
     UAS_LS_KEY, UasLocalSet, ber_oid, checksum_bcc16, encode_ber_oid,
 };
-pub use live_join::{DropReason, JoinDecision, JoinPolicy, JoinState, LiveJoin, RapKind};
+pub use live_join::{DropReason, JoinDecision, JoinPolicy, JoinState, LiveJoin};
 #[cfg(feature = "std")]
 pub use ll_dash::LlDashPackager;
 pub use ll_dash::LlSegmenter;

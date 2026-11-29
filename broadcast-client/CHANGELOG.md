@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The random-access-point kind a join reports is `broadcast_bitstream::RapKind`
+  (the classifier moved there with the NAL parsers), not a `transmux` type.
 - The RTSP source completes an in-band AVC config through
   `transmux::complete_avc_config` instead of its own copy of that walk.
 

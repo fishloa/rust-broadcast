@@ -134,9 +134,10 @@ pub use nal::AvcNalUnitType;
 #[cfg(feature = "hevc")]
 pub use nal::HevcNalUnitType;
 pub use nal::{
-    AvcPictureParameterSet, AvcSequenceParameterSet, NalCodec, access_unit_is_idr,
-    access_unit_is_keyframe, access_unit_is_rap, avc_access_unit_parameter_sets, caption_cc_data,
-    is_idr_nal, is_keyframe_nal, nal_unit_type, recovery_point_sei,
+    AvcPictureParameterSet, AvcRecoveryPoint, AvcSequenceParameterSet, NalCodec, RapKind,
+    access_unit_is_idr, access_unit_is_keyframe, access_unit_is_rap,
+    avc_access_unit_parameter_sets, caption_cc_data, is_idr_nal, is_keyframe_nal,
+    is_leading_picture, nal_unit_type, rap_kind_of_access_unit, recovery_point_sei,
 };
 #[cfg(feature = "h264")]
 pub use nal::{avc_pps_ids, avc_slice_pps_id, avc_sps_id};

@@ -9,6 +9,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Added
 
+- The random-access-point classification, moved from `transmux`'s live-join
+  helper: `nal::RapKind` (IDR / BLA / CRA / recovery point / SPS+I, with
+  `is_self_contained()` and `name()`), `nal::rap_kind_of_access_unit` (the kind
+  a canonical 4-byte length-prefixed access unit opens, or `None`),
+  `nal::AvcRecoveryPoint` (with `new` and accessors) and `nal::avc_recovery_point`
+  (the fields of an H.264 SEI NAL's `recovery_point` message, found by
+  `recovery_point_sei`'s own walk), and `nal::is_leading_picture` (an H.265
+  RASL-only picture, or a picture preceding the join point in output order).
+  The demuxers and `broadcast-client` share them.
 - `h262::mpeg2_is_sync` and `h262::PICTURE_CODING_TYPE_I`, moved from
   `transmux`'s transport demuxer: whether a decoded MPEG-2 video access unit is
   a random-access point (it opens a `sequence_header()`, or its

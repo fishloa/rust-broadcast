@@ -9,35 +9,37 @@
 //!
 //! # Random-access points ([`RapKind`])
 //!
-//! - **H.264**: an IDR picture ([`RapKind::Idr`], §7.4.1.2.4) is
-//!   self-contained. A `recovery_point` SEI (§D.1.8/D.2.8,
-//!   [`RapKind::RecoveryPoint`]) marks the open-GOP random access point broadcast
-//!   streams use instead; decoding from it "may contain references to pictures
-//!   not available in the decoded picture buffer", the output is "correct or
-//!   approximately correct" only from the recovery point in output order, and
-//!   `exact_match_flag`/`broken_link_flag` qualify that — so a recovery point is
-//!   **not necessarily self-contained**. An SPS plus an I slice without either
-//!   signal is the pragmatic fallback the rest of this crate already uses
-//!   ([`access_unit_is_rap`]): [`RapKind::SpsIntra`]. Transcription:
-//!   `private/specs-verified/mpeg/transmux/codec/h264-vui-pic-timing.md` (recovery_point section).
-//! - **H.265**: IDR (types 19, 20), CRA (21) and BLA (16..=18) pictures
-//!   (Table 7-1). The first picture of a join has `NoRaslOutputFlag` = 1, so the
-//!   RASL pictures (types 8, 9) that follow a CRA/BLA "can be
-//!   non-correctly-decodable, as the RASL picture can contain references to
-//!   pictures that are not present in the bitstream" (§3.126) and are dropped;
-//!   RADL pictures reference only the IRAP and are kept. Reserved IRAP types 22
-//!   and 23 are not random-access points here (decoders ignore reserved types).
-//! - **H.266**: IDR (7, 8) and CRA (9); leading pictures are detected by
-//!   presentation time only (no VVC spec transcription for RASL here).
+//! Which NAL types and SEI signals open one is
+//! [`rap_kind_of_access_unit`]'s
+//! classification (the bitstream crate owns those parsers); this helper only
+//! decides what to do with the answer:
+//!
+//! - **IDR** ([`RapKind::Idr`]) is self-contained.
+//! - **H.264 recovery point** ([`RapKind::RecoveryPoint`]) is the open-GOP
+//!   random access point broadcast streams use instead; decoding from it "may
+//!   contain references to pictures not available in the decoded picture
+//!   buffer", and output is "correct or approximately correct" only from the
+//!   recovery point in output order — so it is **not necessarily
+//!   self-contained**. An SPS plus an I slice without either signal is the
+//!   pragmatic fallback ([`RapKind::SpsIntra`]).
+//! - **H.265 BLA / CRA** ([`RapKind::Bla`], [`RapKind::Cra`]): the first
+//!   picture of a join has `NoRaslOutputFlag` = 1, so the RASL pictures that
+//!   follow "can be non-correctly-decodable, as the RASL picture can contain
+//!   references to pictures that are not present in the bitstream" and are
+//!   dropped; RADL pictures reference only the IRAP and are kept. Reserved
+//!   IRAP types are not random-access points (decoders ignore them).
+//! - **H.266**: IDR and CRA; leading pictures are detected by presentation
+//!   time only (no VVC spec transcription for RASL here).
 //!
 //! # Leading pictures
 //!
 //! After the join point a run of *leading* pictures can follow in decode order
 //! that precede the random-access point in output order (open GOP B pictures).
 //! They reference pictures from before the join. They are dropped:
-//! H.265 by NAL type (RASL), every other codec by `pts < pts of the join
-//! point`. The run ends at the first sample that is not leading, after which
-//! every sample is kept.
+//! H.265 by NAL type (RASL) through
+//! [`is_leading_picture`], every other
+//! codec by `pts < pts of the join point`. The run ends at the first sample
+//! that is not leading, after which every sample is kept.
 //!
 //! # Asking for the next random-access point
 //!
@@ -54,89 +56,13 @@
 //!   (timestamps and references no longer continue), typically together with
 //!   `set_policy(JoinPolicy::SelfContainedOnly)` to escalate.
 
-use alloc::vec::Vec;
-
 use crate::ir::{CodecConfig, Sample};
+use broadcast_bitstream::RapKind;
 use broadcast_bitstream::annexb::{iter_length_prefixed_nals_with, normalise_nal_length_size};
-use broadcast_bitstream::bitreader::BitReader;
-use broadcast_bitstream::nal::{
-    AVC_NAL_IDR, AVC_NAL_SEI, NalCodec, access_unit_is_rap, nal_unit_type, sei_messages,
-};
-
-/// `payloadType` of the `recovery_point` SEI (H.264 Table D-1, §D.1.8).
-const AVC_SEI_RECOVERY_POINT: u32 = 6;
-/// Length of the H.264 NAL header.
-const AVC_NAL_HEADER_LEN: usize = 1;
-
-/// H.265 RASL_N / RASL_R (Table 7-1).
-const HEVC_RASL_N: u8 = 8;
-const HEVC_RASL_R: u8 = 9;
-/// H.265 BLA_W_LP .. BLA_N_LP.
-const HEVC_BLA_FIRST: u8 = 16;
-const HEVC_BLA_LAST: u8 = 18;
-/// H.265 IDR_W_RADL, IDR_N_LP.
-const HEVC_IDR_W_RADL: u8 = 19;
-const HEVC_IDR_N_LP: u8 = 20;
-/// H.265 CRA_NUT.
-const HEVC_CRA: u8 = 21;
-/// First H.265 non-VCL `nal_unit_type`.
-const HEVC_FIRST_NON_VCL: u8 = 32;
-/// H.266 IDR_W_RADL, IDR_N_LP, CRA_NUT (Table 5).
-const VVC_IDR_W_RADL: u8 = 7;
-const VVC_IDR_N_LP: u8 = 8;
-const VVC_CRA: u8 = 9;
+use broadcast_bitstream::nal::{NalCodec, is_leading_picture, rap_kind_of_access_unit};
 
 /// The canonical NAL length-prefix width the NAL helpers read.
 const CANONICAL_LENGTH_SIZE: usize = 4;
-
-/// What kind of random-access point a join landed on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub enum RapKind {
-    /// An IDR picture (H.264/H.265/H.266): self-contained.
-    Idr,
-    /// H.265 BLA picture (its RASL pictures are dropped): self-contained.
-    Bla,
-    /// H.265/H.266 CRA picture (its RASL pictures are dropped): self-contained.
-    Cra,
-    /// H.264 access unit announced by a `recovery_point` SEI (§D.2.8). Decoding
-    /// from here may reference unavailable pictures; correct output is only
-    /// guaranteed from the recovery point in output order.
-    RecoveryPoint {
-        /// `recovery_frame_cnt`: frame_num increments until the recovery point.
-        recovery_frame_cnt: u32,
-        /// `exact_match_flag`.
-        exact_match: bool,
-        /// `broken_link_flag`.
-        broken_link: bool,
-    },
-    /// H.264 access unit with an SPS and an I slice but neither IDR nor
-    /// recovery-point SEI (the open-GOP fallback of [`access_unit_is_rap`]).
-    SpsIntra,
-}
-
-impl RapKind {
-    /// Whether decoding from this point needs no earlier picture: IDR, BLA and
-    /// CRA (once RASL pictures are dropped). Recovery points and the SPS+I
-    /// fallback are not.
-    pub fn is_self_contained(&self) -> bool {
-        matches!(self, RapKind::Idr | RapKind::Bla | RapKind::Cra)
-    }
-
-    /// The short spec-token label.
-    pub fn name(&self) -> &'static str {
-        match self {
-            RapKind::Idr => "IDR",
-            RapKind::Bla => "BLA",
-            RapKind::Cra => "CRA",
-            RapKind::RecoveryPoint { .. } => "recovery_point",
-            RapKind::SpsIntra => "SPS+I",
-        }
-    }
-}
-
-broadcast_core::impl_spec_display!(RapKind);
 
 /// Which random-access points [`LiveJoin`] accepts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -292,7 +218,7 @@ impl LiveJoin {
             };
         };
         match self.state {
-            JoinState::Waiting => match rap_kind(self.codec, &au) {
+            JoinState::Waiting => match rap_kind_of_access_unit(self.codec, &au) {
                 None => JoinDecision::Drop(DropReason::BeforeRandomAccessPoint),
                 Some(kind)
                     if self.policy == JoinPolicy::SelfContainedOnly
@@ -314,7 +240,7 @@ impl LiveJoin {
                 pts,
                 in_leading_run: true,
             } => {
-                if is_leading(self.codec, &au, sample.timing.and_then(|t| t.pts()), pts) {
+                if is_leading_picture(self.codec, &au, sample.timing.and_then(|t| t.pts()), pts) {
                     JoinDecision::Drop(DropReason::LeadingPicture)
                 } else {
                     self.state = JoinState::Joined {
@@ -342,93 +268,11 @@ impl LiveJoin {
     }
 }
 
-/// The random-access-point kind of one canonical (4-byte-prefixed) access unit.
-fn rap_kind(codec: NalCodec, au: &[u8]) -> Option<RapKind> {
-    let nals = iter_length_prefixed_nals_with(au, CANONICAL_LENGTH_SIZE).ok()?;
-    match codec {
-        NalCodec::Avc => {
-            if nals
-                .iter()
-                .any(|n| nal_unit_type(NalCodec::Avc, n) == Some(AVC_NAL_IDR))
-            {
-                return Some(RapKind::Idr);
-            }
-            if let Some(kind) = nals.iter().find_map(|n| avc_recovery_point(n)) {
-                return Some(kind);
-            }
-            access_unit_is_rap(NalCodec::Avc, au, true).then_some(RapKind::SpsIntra)
-        }
-        NalCodec::Hevc => nals
-            .iter()
-            .filter_map(|n| nal_unit_type(NalCodec::Hevc, n))
-            .find_map(|t| match t {
-                HEVC_IDR_W_RADL | HEVC_IDR_N_LP => Some(RapKind::Idr),
-                HEVC_CRA => Some(RapKind::Cra),
-                HEVC_BLA_FIRST..=HEVC_BLA_LAST => Some(RapKind::Bla),
-                _ => None,
-            }),
-        NalCodec::Vvc => nals
-            .iter()
-            .filter_map(|n| nal_unit_type(NalCodec::Vvc, n))
-            .find_map(|t| match t {
-                VVC_IDR_W_RADL | VVC_IDR_N_LP => Some(RapKind::Idr),
-                VVC_CRA => Some(RapKind::Cra),
-                _ => None,
-            }),
-        _ => None,
-    }
-}
-
-/// The `recovery_point` SEI of an H.264 SEI NAL, if it carries one (§D.1.8).
-fn avc_recovery_point(nal: &[u8]) -> Option<RapKind> {
-    if nal_unit_type(NalCodec::Avc, nal) != Some(AVC_NAL_SEI) {
-        return None;
-    }
-    let (_, payload) = sei_messages(
-        &nal[AVC_NAL_HEADER_LEN..],
-        &mut broadcast_bitstream::Findings::new(),
-    )
-    .into_iter()
-    .find(|(t, _)| *t == AVC_SEI_RECOVERY_POINT)?;
-    let mut r = BitReader::from_rbsp(&payload, "recovery_point").ok()?;
-    let recovery_frame_cnt = u32::try_from(r.read_ue("recovery_frame_cnt").ok()?).ok()?;
-    let exact_match = r.read_flag("exact_match_flag").ok()?;
-    let broken_link = r.read_flag("broken_link_flag").ok()?;
-    Some(RapKind::RecoveryPoint {
-        recovery_frame_cnt,
-        exact_match,
-        broken_link,
-    })
-}
-
-/// Whether the access unit is a leading picture of the join point.
-fn is_leading(codec: NalCodec, au: &[u8], pts: Option<i64>, rap_pts: Option<i64>) -> bool {
-    match codec {
-        NalCodec::Hevc => {
-            // RASL pictures (types 8, 9) — and only a sample whose VCL NALs
-            // are all RASL (a sample is one picture).
-            let Ok(nals) = iter_length_prefixed_nals_with(au, CANONICAL_LENGTH_SIZE) else {
-                return false;
-            };
-            let vcl: Vec<u8> = nals
-                .iter()
-                .filter_map(|n| nal_unit_type(NalCodec::Hevc, n))
-                .filter(|&t| t < HEVC_FIRST_NON_VCL)
-                .collect();
-            !vcl.is_empty() && vcl.iter().all(|&t| t == HEVC_RASL_N || t == HEVC_RASL_R)
-        }
-        NalCodec::Avc | NalCodec::Vvc => match (pts, rap_pts) {
-            (Some(p), Some(r)) => p < r,
-            _ => false,
-        },
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use alloc::vec;
+    use broadcast_bitstream::AvcRecoveryPoint;
 
     /// Length-prefix (`size` bytes) a list of NAL units into one sample.
     fn au(size: usize, nals: &[Vec<u8>]) -> Vec<u8> {
@@ -507,11 +351,7 @@ mod tests {
         let sei = recovery_sei(&[false, false, true, false, false], true, false);
         let rp = sample(au(4, &[sei, I_SLICE.to_vec()]), 100);
         let mut j = LiveJoin::new(NalCodec::Avc, 4);
-        let kind = RapKind::RecoveryPoint {
-            recovery_frame_cnt: 3,
-            exact_match: true,
-            broken_link: false,
-        };
+        let kind = RapKind::RecoveryPoint(AvcRecoveryPoint::new(3, true, false));
         assert_eq!(j.push(&rp), JoinDecision::JoinPoint(kind));
         assert!(!kind.is_self_contained());
         // Two B pictures that precede the join point in output order.
@@ -571,7 +411,7 @@ mod tests {
         j.set_policy(JoinPolicy::AnyRap);
         assert!(matches!(
             j.push(&rp(5)),
-            JoinDecision::JoinPoint(RapKind::RecoveryPoint { .. })
+            JoinDecision::JoinPoint(RapKind::RecoveryPoint(_))
         ));
     }
 
@@ -639,7 +479,11 @@ mod tests {
             (6, None),
         ] {
             let a = au(4, &[hevc(t)]);
-            assert_eq!(rap_kind(NalCodec::Hevc, &a), want, "type {t}");
+            assert_eq!(
+                rap_kind_of_access_unit(NalCodec::Hevc, &a),
+                want,
+                "type {t}"
+            );
         }
     }
 

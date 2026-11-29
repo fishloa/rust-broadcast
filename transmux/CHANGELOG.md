@@ -105,6 +105,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `live_join::RapKind` moves to `broadcast_bitstream::RapKind` (with its
+  classifier `rap_kind_of_access_unit`, the SEI fields `AvcRecoveryPoint` and
+  `is_leading_picture`); it is no longer re-exported here.
+  `RapKind::RecoveryPoint` becomes a tuple variant holding that `AvcRecoveryPoint`
+  rather than inline fields.
 - `sample_aes::ExtXKey`, `sample_aes::HlsEncryptionMethod` and
   `sample_aes::format_iv` are removed. The `#EXT-X-KEY` tag is HLS playlist
   syntax, so `broadcast-hls` renders it (`MediaKey`, i.e. `SessionKey`, and
