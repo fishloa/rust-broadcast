@@ -794,6 +794,13 @@ impl DateRange {
         hex: impl Into<String>,
     ) -> Result<()> {
         let value = AttrValue::bare(hex.into())?;
+        reject_control(value.as_str())?;
+        if !super::is_hexadecimal_sequence(value.as_str()) {
+            return Err(invalid(
+                self.id(),
+                DateRangeError::InvalidClientAttributeValue,
+            ));
+        }
         self.remove_client_attr(&name);
         self.set_client_attr(name, value)
     }

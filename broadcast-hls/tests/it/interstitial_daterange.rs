@@ -277,3 +277,98 @@ fn a_real_interstitial_line_round_trips_byte_identically() {
     let asset = broadcast_hls::ClientAttrName::new(INTERSTITIAL_ASSET_URI).expect("a client name");
     assert!(parsed.client_attr(&asset).is_some());
 }
+
+/// A decimal and a date the producer already spelled travel unchanged, and
+/// `from_parts` keeps the caller's date text.
+#[test]
+fn a_kept_spelling_is_written_unchanged() {
+    let mut range = interstitial();
+    range
+        .set_float_client_attr_text(INTERSTITIAL_RESUME_OFFSET, Some("2.25"))
+        .expect("a decimal");
+    range
+        .set_start_text(Some("2020-01-02T21:55:44.500Z"))
+        .expect("a date with a fraction");
+    let line = range.to_tag_line().expect("a valid tag");
+    assert!(line.contains("X-RESUME-OFFSET=2.25"), "{line}");
+    assert!(
+        line.contains("START-DATE=\"2020-01-02T21:55:44.500Z\""),
+        "{line}"
+    );
+    assert_eq!(
+        DateRange::parse_tag_line(&line)
+            .expect("parses")
+            .start_text(),
+        Some("2020-01-02T21:55:44.500Z")
+    );
+    for bad in ["nan", "inf", "1,5", " 1"] {
+        let mut range = interstitial();
+        assert!(
+            matches!(
+                range.set_float_client_attr_text(INTERSTITIAL_PLAYOUT_LIMIT, Some(bad)),
+                Err(Error::InvalidDateRange { .. })
+            ),
+            "{bad}"
+        );
+    }
+    let mut range = interstitial();
+    assert!(range.set_start_text(Some("2020-02-30T00:00:00Z")).is_err());
+}
+
+/// A hex payload is written exactly as given (either digit case) and only a
+/// hexadecimal-sequence is accepted.
+#[test]
+fn a_hex_payload_is_written_as_given() {
+    let name = || broadcast_hls::ClientAttrName::new("X-TITLE-UTF8").expect("a client name");
+    let mut range = interstitial();
+    range
+        .set_client_attr_hex(name(), "0x446965")
+        .expect("an uppercase hex payload");
+    assert!(
+        range
+            .to_tag_line()
+            .expect("a valid tag")
+            .contains("X-TITLE-UTF8=0x446965")
+    );
+    let mut range = interstitial();
+    range
+        .set_client_attr_hex(name(), "0x4469656166")
+        .expect("a lowercase hex payload");
+    let line = range.to_tag_line().expect("a valid tag");
+    assert!(line.contains("X-TITLE-UTF8=0x4469656166"), "{line}");
+    assert_eq!(
+        DateRange::parse_tag_line(&line)
+            .expect("the owner parses its own tag")
+            .to_tag_line()
+            .expect("re-renders"),
+        line
+    );
+    for bad in ["446965", "0x", "0xZZ", "0x44 69"] {
+        let mut range = interstitial();
+        assert!(
+            matches!(
+                range.set_client_attr_hex(name(), bad),
+                Err(Error::InvalidDateRange { .. }) | Err(Error::InvalidAttrValue { .. })
+            ),
+            "{bad}"
+        );
+    }
+}
+
+/// A setter on an attribute the tag does not carry yet validates the tag with
+/// the value in it, so it is never stored unrenderable.
+#[test]
+fn a_new_client_attribute_is_validated_once_installed() {
+    let mut range = DateRange::new("x")
+        .expect("an id")
+        .with_class("vendor.example")
+        .expect("a class");
+    range
+        .set_quoted_client_attr(INTERSTITIAL_ASSET_URI, Some("http://example.com/a.m3u8"))
+        .expect("a first client attribute");
+    let line = range.to_tag_line().expect("a valid tag");
+    assert!(
+        line.contains("X-ASSET-URI=\"http://example.com/a.m3u8\""),
+        "{line}"
+    );
+}
