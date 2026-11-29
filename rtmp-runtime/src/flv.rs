@@ -18,6 +18,27 @@
 //!   and the UI32 `PreviousTagSize` (11 + `DataSize`).
 //!
 //! Spec: `private/specs-verified/rtmp/rtmp-runtime/rtmp.md` sections 6.6 and 9.
+//!
+//! What a tag *body* is — `VideoTagHeader`+`AVCVIDEOPACKET` (§E.4.3),
+//! `AudioTagHeader`+`AACAUDIODATA` (§E.4.2) and the `onMetaData` script body
+//! (§E.4.1) — lives in [`tag_body`] and is re-exported here.
+
+mod publish;
+mod tag_body;
+
+#[cfg(test)]
+mod publish_tests;
+
+#[cfg(feature = "target")]
+pub use publish::PublishTarget;
+pub use publish::{PublishMessage, PublishTrack, publish_open};
+pub use tag_body::{
+    AAC_PACKET_DATA_OFFSET, AUDIO_TAG_HEADER_LEN, AVC_PACKET_DATA_OFFSET, AacPacketType,
+    AudioTagHeader, AvcPacketType, COMPOSITION_TIME_MAX, COMPOSITION_TIME_MIN, CodecId, FrameType,
+    ON_METADATA_AUDIO_CODEC_ID_AAC, ON_METADATA_VIDEO_CODEC_ID_AVC, OnMetadata, OnMetadataTrack,
+    SET_DATA_FRAME, SoundFormat, SoundRate, SoundSize, SoundType, VIDEO_TAG_HEADER_LEN,
+    VideoTagHeader, read_si24, strip_set_data_frame,
+};
 
 use broadcast_core::error::OutputBufferTooSmall;
 use broadcast_core::len::{fit_u24, fit_u32, need_in, need_out};
@@ -26,7 +47,6 @@ use broadcast_core::{Parse, Serialize};
 use crate::RtmpError;
 use crate::chunk::Message;
 use crate::message::MessageTypeId;
-use alloc::string::ToString;
 use alloc::vec::Vec;
 
 type FlvResult<T> = core::result::Result<T, RtmpError>;
@@ -1012,19 +1032,6 @@ impl FlvTagWriter {
         flv.extend_from_slice(&tag.try_to_bytes()?);
         Ok(flv)
     }
-}
-
-/// The AMF0 handler name a publisher puts in front of `onMetaData` (the FMLE
-/// `@setDataFrame` convention); it addresses the server, not the FLV script tag.
-const SET_DATA_FRAME: &str = "@setDataFrame";
-
-/// `payload` without a leading AMF0 `@setDataFrame` string, so the FLV script tag
-/// begins with `onMetaData` as Adobe FLV v10.1 Annex E.4.1 defines it.
-fn strip_set_data_frame(payload: &[u8]) -> &[u8] {
-    let Ok(name) = crate::amf0::Amf0Value::String(SET_DATA_FRAME.to_string()).try_to_bytes() else {
-        return payload;
-    };
-    payload.strip_prefix(name.as_slice()).unwrap_or(payload)
 }
 
 #[cfg(test)]

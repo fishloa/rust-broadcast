@@ -14,7 +14,10 @@
 
 use crate::push::{MuxError, PushTransport, SendMediaError};
 use broadcast_common::stage::{Stage, Timestamp as StageTimestamp};
+use broadcast_core::Serialize;
+use rtmp_runtime::flv::{PublishMessage, PublishTrack, publish_open};
 use rtmp_runtime::ids::Timestamp;
+use rtmp_runtime::message::MessageTypeId;
 use rtmp_runtime::target::RtmpTarget;
 use tokio::net::TcpStream;
 use transmux::CodecConfig;
@@ -25,24 +28,6 @@ use transmux::flv_track_kind;
 use transmux::ir::DataIdentity;
 use transmux::ir::TrackSpec;
 use transmux::mux_stage::{MuxInput, MuxOutput};
-
-/// The metadata pair the publish client frames (`@setDataFrame`/`onMetaData`,
-/// Adobe RTMP 1.0 §7.1): the handler name, then the property object
-/// `transmux::on_metadata_body` writes after it. The client writes
-/// `@setDataFrame` and the name itself, so the body's own name is read back
-/// rather than sent twice.
-fn on_metadata_values(
-    body: &[u8],
-) -> Result<Vec<(String, rtmp_runtime::amf0::Amf0Value)>, rtmp_runtime::RtmpError> {
-    use broadcast_core::{Parse, Serialize};
-    use rtmp_runtime::amf0::Amf0Value;
-    let name = Amf0Value::parse(body)?;
-    let rest = &body[name.serialized_len()..];
-    let Amf0Value::String(handler) = name else {
-        return Err(rtmp_runtime::RtmpError::CommandNameNotString { value: name });
-    };
-    Ok(vec![(handler, Amf0Value::parse(rest)?)])
-}
 
 /// Per-connection configuration for the RTMP push transport.
 #[derive(Clone)]
@@ -128,6 +113,84 @@ impl std::fmt::Debug for RtmpTransport {
 fn publish_chunk_size() -> usize {
     usize::try_from(rtmp_runtime::client::RtmpClientConfig::default().chunk_size)
         .unwrap_or(usize::MAX)
+}
+
+/// The tracks a publish opening plan describes: the AVC/AAC ones
+/// `transmux::flv_track_kind` admits, with the decoder configuration each
+/// needs (`avcC`, or the `AudioSpecificConfig` inside its `esds`).
+fn publish_tracks(tracks: &[TrackSpec]) -> Vec<PublishTrack> {
+    tracks
+        .iter()
+        .filter_map(|track| match &track.config {
+            CodecConfig::Avc {
+                config,
+                width,
+                height,
+            } => Some(PublishTrack::Video {
+                width: *width,
+                height: *height,
+                avc_config: config.config.try_to_bytes().unwrap_or_default(),
+            }),
+            CodecConfig::Aac {
+                esds,
+                channel_count,
+                sample_rate,
+                sample_size,
+            } => Some(PublishTrack::Audio {
+                sample_rate: *sample_rate,
+                sample_size: *sample_size,
+                channel_count: *channel_count,
+                asc: esds
+                    .es_descriptor
+                    .decoder_config
+                    .as_ref()
+                    .and_then(|dc| dc.decoder_specific_info.as_ref())
+                    .map(|dsi| dsi.data.clone())
+                    .unwrap_or_default(),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// One opening message, chunk-stream-framed by the connection's own writer.
+///
+/// The metadata message is written in a publisher's own form — the FLV script
+/// tag body re-wrapped as `@setDataFrame`/`onMetaData` plus the properties as a
+/// property array — because that is the body an FMLE publisher sends and an
+/// ingest engine keys on (RTMP 1.0 §7.1.2) within its message stream, and it is
+/// what the RTMP push wire golden pins. The sequence headers go out through the
+/// session's own `send_audio`/`send_video`.
+fn encode_opening(
+    client: &mut rtmp_runtime::io::AsyncRtmpClient<TcpStream>,
+    message: &PublishMessage,
+) -> std::io::Result<Vec<u8>> {
+    match message {
+        PublishMessage::Metadata(body) => {
+            let values =
+                rtmp_runtime::amf0::amf0_parse_values(body).map_err(std::io::Error::other)?;
+            let properties = match values.last() {
+                Some(rtmp_runtime::amf0::Amf0Value::EcmaArray(properties)) => properties.clone(),
+                _ => Vec::new(),
+            };
+            client.encode_metadata(&[(
+                "onMetaData".to_string(),
+                rtmp_runtime::amf0::Amf0Value::EcmaArray(properties),
+            )])
+        }
+        PublishMessage::SequenceHeader {
+            message_type_id, ..
+        } => {
+            let body = message.to_message().payload;
+            match message_type_id {
+                MessageTypeId::Audio => client.encode_audio(Timestamp::ZERO, &body),
+                _ => client.encode_video(Timestamp::ZERO, &body),
+            }
+        }
+        _ => Err(std::io::Error::other(
+            "RTMP opening message is not a metadata pair or sequence header",
+        )),
+    }
 }
 
 /// Every message the stage has ready, as wire bytes.
@@ -278,40 +341,19 @@ impl PushTransport for RtmpTransport {
         }
         // The publish client's own chunk streams carry the connection's
         // opening messages: `@setDataFrame`/`onMetaData` and the AVC/AAC
-        // sequence headers. The muxer then writes only the frame messages, on
-        // its own chunk streams, so one writer never inherits another's
-        // chunk-header state.
-        let body = transmux::on_metadata_body(&flv_tracks, None)
-            .map_err(|e| RtmpPushError::Protocol(e.into()))?;
-        let values = on_metadata_values(&body).map_err(|e| RtmpPushError::Protocol(e.into()))?;
-        let meta_bytes = {
-            let client = self
-                .client
-                .as_mut()
-                .ok_or_else(|| RtmpPushError::Connect(RtmpConnectError::NotConnected))?;
-            client
-                .encode_metadata(&values)
-                .map_err(|e| RtmpPushError::Protocol(e.into()))?
-        };
-        self.write_message(&meta_bytes).await?;
-        for header in transmux::flv_sequence_header_payloads(&flv_tracks)
-            .map_err(|e| RtmpPushError::Protocol(e.into()))?
-        {
+        // sequence headers, in the order `rtmp_runtime::flv::publish_open`
+        // plans them (the RTMP publisher's own sequence, RTMP 1.0 §7.1). The
+        // muxer then writes only the frame messages, on its own chunk streams,
+        // so one writer never inherits another's chunk-header state.
+        let plan = publish_open(&publish_tracks(&flv_tracks))
+            .map_err(|e| RtmpPushError::Protocol(RtmpProtocolError::Publish(e)))?;
+        for message in plan {
             let bytes = {
                 let client = self
                     .client
                     .as_mut()
                     .ok_or_else(|| RtmpPushError::Connect(RtmpConnectError::NotConnected))?;
-                match header.kind {
-                    transmux::FlvPayloadKind::Video => {
-                        client.encode_video(Timestamp::from_millis(0), &header.body)
-                    }
-                    transmux::FlvPayloadKind::Audio => {
-                        client.encode_audio(Timestamp::from_millis(0), &header.body)
-                    }
-                    _ => continue,
-                }
-                .map_err(|e| RtmpPushError::Protocol(e.into()))?
+                encode_opening(client, &message).map_err(RtmpPushError::Io)?
             };
             self.write_message(&bytes).await?;
         }
@@ -389,6 +431,10 @@ pub enum RtmpProtocolError {
     /// Decoding the onMetaData body failed.
     #[error(transparent)]
     Amf(#[from] rtmp_runtime::RtmpError),
+    /// Building the publish opening sequence (`@setDataFrame`/`onMetaData`
+    /// and the AVC/AAC sequence headers) failed.
+    #[error("publish opening sequence: {0}")]
+    Publish(rtmp_runtime::RtmpError),
     /// Encoding a message failed.
     #[error(transparent)]
     Encode(#[from] std::io::Error),
