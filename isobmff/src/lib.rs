@@ -190,6 +190,7 @@ pub mod mp4esds;
 pub mod mpegh;
 pub mod multiview;
 pub mod nalu_sample_entry;
+pub mod nalu_substream;
 pub mod nalu_types;
 pub mod opus;
 pub mod plan;
@@ -314,9 +315,9 @@ pub use meta_track::{
 pub use mp4esds::{
     DecoderConfigDescriptor, DecoderSpecificInfo, Descriptor, DescriptorTag, ESDescriptor, EsIdInc,
     EsdsBox, InitialObjectDescriptor, Mp4AudioEnhancementSampleEntry, Mp4sSampleEntry,
-    OTI_MPEG1_AUDIO, OTI_MPEG2_AUDIO, OTI_MPEG4_AUDIO, ObjectDescriptor, ObjectDescriptorBox,
-    ObjectDescriptorMember, ObjectTypeIndication, ProfileLevelIndications, SLConfigDescriptor,
-    STREAM_TYPE_AUDIO, StreamType, UnknownDescriptor,
+    Mpeg4ExtensionDescriptorsBox, OTI_MPEG1_AUDIO, OTI_MPEG2_AUDIO, OTI_MPEG4_AUDIO,
+    ObjectDescriptor, ObjectDescriptorBox, ObjectDescriptorMember, ObjectTypeIndication,
+    ProfileLevelIndications, SLConfigDescriptor, STREAM_TYPE_AUDIO, StreamType, UnknownDescriptor,
 };
 pub use mpegh::{
     MHA1_FOURCC, MHA2_FOURCC, MHAC_CONFIGURATION_VERSION, MHAC_FOURCC, MHAC_RECORD_FIXED_LEN,
@@ -370,7 +371,9 @@ pub use track_desc::{
 };
 pub use track_id::TrackId;
 pub use track_reference::{AVCP_REFERENCE_TYPE, TrackReferenceBox, TrackReferenceTypeBox};
-pub use visual_ext::{AMVE, AmbientViewingEnvironmentBox, CCLV, ContentColourVolumeBox};
+pub use visual_ext::{
+    AMVE, AmbientViewingEnvironmentBox, CCLV, ContentColourVolumeBox, FieldHandlingBox, FieldOrder,
+};
 pub use vp9::{VP09_FOURCC, VPCC_FOURCC, Vp9ConfigurationBox, Vp9SampleEntry};
 pub use vvc_config::{
     VvcConfigurationBox, VvcDecoderConfigurationRecord, VvcNalArray, VvcNalUnitType, VvcPtlRecord,

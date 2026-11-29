@@ -194,6 +194,8 @@ registered_code_enum! {
         Lhte => b"lhte", "lhte", "L-HEVC tile-track explicit brand (ISO/IEC 14496-15:2017)";
         Lhti => b"lhti", "lhti", "L-HEVC tile-track implicit brand (ISO/IEC 14496-15:2017)";
         Nras => b"nras", "nras", "No leading picture sync brand (ISO/IEC 14496-15:2017)";
+        Mp41 => b"mp41", "mp41", "MP4 version 1 file brand (ISO/IEC 14496-14:2003 Annex A)";
+        Mp42 => b"mp42", "mp42", "MP4 version 2 file brand (ISO/IEC 14496-14:2003 Annex A)";
     }
 }
 
@@ -217,6 +219,13 @@ registered_code_enum! {
         Mpdl => b"mpdl", "mpdl", "MPD link metadata handler (ETSI TS 126 244)";
         Text => b"text", "text", "Text handler (ETSI TS 126 244)";
         Pict => b"pict", "pict", "Image item and image sequence handler (ISO/IEC 23008-12:2025)";
+        Odsm => b"odsm", "odsm", "MPEG-4 object-descriptor stream handler (ISO/IEC 14496-14:2003 5.1.1)";
+        Sdsm => b"sdsm", "sdsm", "MPEG-4 scene-description stream handler (ISO/IEC 14496-14:2003 5.1.1)";
+        Crsm => b"crsm", "crsm", "MPEG-4 clock-reference stream handler (ISO/IEC 14496-14:2003 5.1.1)";
+        Ipsm => b"ipsm", "ipsm", "MPEG-4 IPMP stream handler (ISO/IEC 14496-14:2003 5.1.1)";
+        M7sm => b"m7sm", "m7sm", "MPEG-4 MPEG-7 stream handler (ISO/IEC 14496-14:2003 5.1.1)";
+        Ocsm => b"ocsm", "ocsm", "MPEG-4 object-content-info stream handler (ISO/IEC 14496-14:2003 5.1.1)";
+        Mjsm => b"mjsm", "mjsm", "MPEG-4 MPEG-J stream handler (ISO/IEC 14496-14:2003 5.1.1)";
     }
 }
 
@@ -302,6 +311,11 @@ registered_code_enum! {
         Scpt => b"scpt", "scpt", "Transcript track reference (QuickTime File Format)";
         Ssrc => b"ssrc", "ssrc", "Non-primary source track reference (QuickTime File Format)";
         Lyra => b"lyra", "lyra", "Audio layer track dependency reference (ETSI TS 102 114)";
+        Sync => b"sync", "sync", "Synchronisation track reference (ISO/IEC 14496-14:2003 5.1.1)";
+        Dpnd => b"dpnd", "dpnd", "Track dependency reference (ISO/IEC 14496-14:2003 Annex A)";
+        Ipir => b"ipir", "ipir", "Item protection reference (ISO/IEC 14496-14:2003 5.1.1)";
+        Mpod => b"mpod", "mpod", "MPEG-4 OD track reference (ISO/IEC 14496-14:2003 5.1.1)";
+        Rndr => b"rndr", "rndr", "Rendered-from track reference (QuickTime File Format)";
     }
 }
 
@@ -354,5 +368,7 @@ registered_code_enum! {
         Essg => b"essg", "essg", "Essential sample group restricted scheme (ISO/IEC 14496-12:2026 13.4.6)";
         Stvi => b"stvi", "stvi", "Stereoscopic video restricted scheme (ISO/IEC 14496-12:2026 13.5.4)";
         Csch => b"csch", "csch", "Compatible scheme type (ISO/IEC 14496-12:2026 13.4.6)";
+        Odkm => b"odkm", "odkm", "OMA DRM key management scheme (OMA DRM 2.0.1)";
+        Vvvc => b"vvvc", "vvvc", "V3C volumetric video restricted scheme (ISO/IEC 23090-10 second DIS)";
     }
 }

@@ -1,0 +1,1652 @@
+//! The scaled and multiview sub-stream information boxes — ISO/IEC
+//! 14496-15:2010 Annexes F and G.
+//!
+//! These boxes describe the tiers of a scalable (SVC), multiview (MVC), MVC
+//! depth (MVCD) or auxiliary 3D (A3D) stream: what each tier depends on, its
+//! initial parameter sets, its priority range, its rectangular region, its
+//! bit rates and buffering model, and the groups of views a track carries.
+//!
+//! Sources: `private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2010.md`
+//! (F.7, F.8, Annex G), cross-checked against the MPEG FileFormatConformance machine-readable
+//! syntax in `private/specs/mp4-registered/mpeg-conformance/sf/14496-15/`
+//! (`MPEGGroup/FileFormatConformance`, Clear BSD). Where the two disagree
+//! the field is carried as read rather than interpreted, and the transcription
+//! decides.
+//!
+//! Every reserved field is carried as read, and a group entry type this
+//! module does not model keeps its bytes, so a rewritten box is byte-identical.
+
+use alloc::vec::Vec;
+use broadcast_core::bits::{BitReader, BitWriter};
+use broadcast_core::len::{need_in, need_out};
+use broadcast_core::{Parse, Serialize};
+
+use crate::box_support::OpaqueBox;
+use crate::box_types::{
+    BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, FULLBOX_EXTRA_SIZE, box_len, parse_box, write_box_header,
+};
+use crate::error::{Error, Result};
+
+/// `ldep`.
+pub const LDEP: [u8; BOX_TYPE_SIZE] = *b"ldep";
+/// `buff`.
+pub const BUFF: [u8; BOX_TYPE_SIZE] = *b"buff";
+/// `svdr`.
+pub const SVDR: [u8; BOX_TYPE_SIZE] = *b"svdr";
+/// `svip`.
+pub const SVIP: [u8; BOX_TYPE_SIZE] = *b"svip";
+/// `svpr`.
+pub const SVPR: [u8; BOX_TYPE_SIZE] = *b"svpr";
+/// `rrgn`.
+pub const RRGN: [u8; BOX_TYPE_SIZE] = *b"rrgn";
+/// `tiri`.
+pub const TIRI: [u8; BOX_TYPE_SIZE] = *b"tiri";
+/// `tibr`.
+pub const TIBR: [u8; BOX_TYPE_SIZE] = *b"tibr";
+/// `mvcg`.
+pub const MVCG: [u8; BOX_TYPE_SIZE] = *b"mvcg";
+/// `mvra`.
+pub const MVRA: [u8; BOX_TYPE_SIZE] = *b"mvra";
+
+const U16_LEN: usize = core::mem::size_of::<u16>();
+/// Bits in a byte.
+const BITS_PER_BYTE: u32 = u8::BITS;
+const U32_LEN: usize = core::mem::size_of::<u32>();
+/// Two `u32` fields, the stride of an attribute pair.
+const U32_PAIR_LEN: usize = U32_LEN * 2;
+/// Three `u32` fields.
+const U32_TRIPLE_LEN: usize = U32_LEN * 3;
+/// Two `u16` fields.
+const U16_PAIR_LEN: usize = U16_LEN * 2;
+/// Three `u16` fields.
+const U16_TRIPLE_LEN: usize = U16_LEN * 3;
+/// Two single-byte fields.
+const U8_PAIR_LEN: usize = U8_LEN * 2;
+
+/// The five `u32` fields of one `buff` operating point entry.
+const BUFF_ENTRY_LEN: usize = U32_LEN * 5;
+/// `tiri`'s fixed field run: `tierID` … `visualHeight`.
+const TIRI_HEAD_LEN: usize = U16_LEN + U8_LEN + U8_LEN + U8_LEN + U8_LEN + U16_LEN + U16_LEN;
+/// `tiri`'s flags and frame rate byte run.
+const TIRI_FLAGS_LEN: usize = 1 + U16_LEN;
+/// `tibr`'s six rates.
+const TIBR_LEN: usize = U32_LEN * 6;
+/// `svdr`/`svpr` bytes: 16 bits of first-byte fields and 16 of second-byte
+/// fields.
+const NARROW_BODY_LEN: usize = 4;
+/// `svdr` field widths: `min_dependency_id(3)`, `min_temporal_id(3)`,
+/// reserved(6), `min_quality_id(4)`, `max_dependency_id(3)`,
+/// `max_temporal_id(3)`, reserved(6), `max_quality_id(4)`.
+const SVDR_MIN_DEPENDENCY_BITS: u8 = 3;
+const SVDR_MIN_TEMPORAL_BITS: u8 = 3;
+const SVDR_RESERVED_BITS: u8 = 6;
+const SVDR_MIN_QUALITY_BITS: u8 = 4;
+const SVDR_MAX_DEPENDENCY_BITS: u8 = 3;
+const SVDR_MAX_TEMPORAL_BITS: u8 = 3;
+const SVDR_MAX_QUALITY_BITS: u8 = 4;
+/// `svpr` field widths: reserved(2), `min_priorityId(6)`, reserved(2),
+/// `max_priorityId(6)`.
+const SVPR_RESERVED_BITS: u8 = 2;
+const SVPR_PRIORITY_BITS: u8 = 6;
+/// The 6-bit reserved field `svdr` carries twice.
+const RESERVED_6_MAX: u64 = (1 << SVDR_RESERVED_BITS) - 1;
+/// The 2-bit reserved field `svpr` carries twice.
+const RESERVED_2_MAX: u64 = (1 << SVPR_RESERVED_BITS) - 1;
+/// The three id fields of `svdr`.
+const DEPENDENCY_ID_MAX: u64 = (1 << SVDR_MIN_DEPENDENCY_BITS) - 1;
+const QUALITY_ID_MAX: u64 = (1 << SVDR_MIN_QUALITY_BITS) - 1;
+/// The `priority_id` field of `svpr`.
+const PRIORITY_ID_MAX: u64 = (1 << SVPR_PRIORITY_BITS) - 1;
+/// The bit set in the top bit of a byte: `rrgn`'s `dynamic_rect`.
+const TOP_BIT: u8 = 1 << (u8::BITS - 1);
+/// `tiri`: the two fields packed above `reserved(4)` in its flags byte.
+const DISCARDABLE_SHIFT: u32 = u8::BITS - 2;
+const CONSTANT_FRAME_RATE_SHIFT: u32 = u8::BITS - 4;
+const DISCARDABLE_MAX: u8 = 0x03;
+const RESERVED_FRAME_BITS_MAX: u8 = 0x0F;
+/// `mvcg`: the 10-bit view id at the end of a `u16` field, after 6 reserved
+/// bits.
+const VIEW_RESERVED_BITS: u32 = u16::BITS - 10;
+const VIEW_ID_MAX: u16 = (1 << (u16::BITS - VIEW_RESERVED_BITS)) - 1;
+/// `rrgn`: the region fields are four `u16`.
+const RRGN_RECT_LEN: usize = U16_LEN * 4;
+const U8_LEN: usize = 1;
+
+fn need_bytes(bytes: &[u8], n: usize, what: &'static str) -> Result<()> {
+    need_in(bytes, n, what).map_err(|_| Error::InvalidInput(what))
+}
+
+fn u16_be(bytes: &[u8], at: usize, what: &'static str) -> Result<u16> {
+    need_bytes(bytes, at + U16_LEN, what)?;
+    Ok(broadcast_core::wire::u16_at(bytes, at))
+}
+
+fn u32_be(bytes: &[u8], at: usize, what: &'static str) -> Result<u32> {
+    need_bytes(bytes, at + U32_LEN, what)?;
+    Ok(broadcast_core::wire::u32_at(bytes, at))
+}
+
+/// Parse a box's body after checking its type.
+fn body_of<'a>(
+    bytes: &'a [u8],
+    fourcc: &[u8; BOX_TYPE_SIZE],
+    what: &'static str,
+) -> Result<&'a [u8]> {
+    let item = parse_box(bytes)?.0;
+    if !item.four_cc().eq(fourcc) {
+        return Err(Error::InvalidInput(what));
+    }
+    Ok(item.body)
+}
+
+/// Write a box header and then the body through `body`.
+fn emit(
+    buf: &mut [u8],
+    fourcc: &[u8; BOX_TYPE_SIZE],
+    body_len: usize,
+    body: impl FnOnce(&mut [u8]) -> Result<usize>,
+) -> Result<usize> {
+    let need = box_len(BOX_HEADER_MIN_SIZE + body_len);
+    need_out(buf, need)?;
+    let start = write_box_header(buf, fourcc, need)?;
+    let written = body(&mut buf[start..])?;
+    Ok(start + written)
+}
+
+macro_rules! parse_serialize {
+    ($ty:ty, $fourcc:expr) => {
+        impl<'a> Parse<'a> for $ty {
+            type Error = Error;
+            fn parse(bytes: &'a [u8]) -> Result<Self> {
+                Self::parse_body(body_of(bytes, &$fourcc, "box type")?)
+            }
+        }
+
+        impl Serialize for $ty {
+            type Error = Error;
+            fn serialized_len(&self) -> usize {
+                box_len(BOX_HEADER_MIN_SIZE + self.body_len())
+            }
+            fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+                let body_len = self.body_len();
+                emit(buf, &$fourcc, body_len, |out| self.serialize_body(out))
+            }
+        }
+    };
+}
+
+// ---------------------------------------------------------------------------
+// TierDependencyBox — ldep (F.8.5)
+// ---------------------------------------------------------------------------
+
+/// `ldep`: the tiers' dependency list (F.8.5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct TierDependencyBox {
+    entries: Vec<u16>,
+}
+
+impl TierDependencyBox {
+    /// Build one from its entry list.
+    #[must_use]
+    pub fn new(entries: Vec<u16>) -> Self {
+        Self { entries }
+    }
+
+    /// The dependency tier ids, in wire order.
+    #[must_use]
+    pub fn entries(&self) -> &[u16] {
+        &self.entries
+    }
+
+    fn body_len(&self) -> usize {
+        U16_LEN + self.entries.len() * U16_LEN
+    }
+
+    /// Parse the payload after the box header.
+    pub fn parse_body(body: &[u8]) -> Result<Self> {
+        need_bytes(body, U16_LEN, "ldep entry_count")?;
+        let count = usize::from(broadcast_core::wire::u16_at(body, 0));
+        need_bytes(body, U16_LEN + count * U16_LEN, "ldep entries")?;
+        let entries = (0..count)
+            .map(|i| broadcast_core::wire::u16_at(body, U16_LEN + i * U16_LEN))
+            .collect();
+        Ok(Self { entries })
+    }
+
+    fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
+        let count = broadcast_core::len::fit_u16(self.entries.len(), "ldep entry_count")?;
+        let mut cursor = write_u16(out, 0, count);
+        for entry in &self.entries {
+            cursor = write_u16(out, cursor, *entry);
+        }
+        Ok(cursor)
+    }
+}
+
+parse_serialize!(TierDependencyBox, LDEP);
+
+// ---------------------------------------------------------------------------
+// BufferingBox — buff (F.8.9)
+// ---------------------------------------------------------------------------
+
+/// `buff`: the buffering model per operating point (F.8.9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct BufferingBox {
+    entries: Vec<BufferingEntry>,
+}
+
+/// One operating point of a [`BufferingBox`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct BufferingEntry {
+    /// `byte_rate`.
+    pub byte_rate: u32,
+    /// `cpb_size`.
+    pub cpb_size: u32,
+    /// `dpb_size`.
+    pub dpb_size: u32,
+    /// `init_cpb_delay`.
+    pub init_cpb_delay: u32,
+    /// `init_dpb_delay`.
+    pub init_dpb_delay: u32,
+}
+
+impl BufferingEntry {
+    /// Build one operating point entry.
+    #[must_use]
+    pub const fn new(
+        byte_rate: u32,
+        cpb_size: u32,
+        dpb_size: u32,
+        init_cpb_delay: u32,
+        init_dpb_delay: u32,
+    ) -> Self {
+        Self {
+            byte_rate,
+            cpb_size,
+            dpb_size,
+            init_cpb_delay,
+            init_dpb_delay,
+        }
+    }
+}
+
+impl BufferingBox {
+    /// Build one from its entries.
+    #[must_use]
+    pub fn new(entries: Vec<BufferingEntry>) -> Self {
+        Self { entries }
+    }
+
+    /// The operating point entries, in wire order.
+    #[must_use]
+    pub fn entries(&self) -> &[BufferingEntry] {
+        &self.entries
+    }
+
+    fn body_len(&self) -> usize {
+        U16_LEN + self.entries.len() * BUFF_ENTRY_LEN
+    }
+
+    /// Parse the payload after the box header.
+    pub fn parse_body(body: &[u8]) -> Result<Self> {
+        need_bytes(body, U16_LEN, "buff operating_point_count")?;
+        let count = usize::from(broadcast_core::wire::u16_at(body, 0));
+        need_bytes(
+            body,
+            U16_LEN + count * BUFF_ENTRY_LEN,
+            "buff operating points",
+        )?;
+        let mut entries = Vec::with_capacity(count);
+        for i in 0..count {
+            let at = U16_LEN + i * BUFF_ENTRY_LEN;
+            entries.push(BufferingEntry {
+                byte_rate: u32_be(body, at, "buff byte_rate")?,
+                cpb_size: u32_be(body, at + U32_LEN, "buff cpb_size")?,
+                dpb_size: u32_be(body, at + U32_PAIR_LEN, "buff dpb_size")?,
+                init_cpb_delay: u32_be(body, at + U32_TRIPLE_LEN, "buff init_cpb_delay")?,
+                init_dpb_delay: u32_be(body, at + U32_TRIPLE_LEN + U32_LEN, "buff init_dpb_delay")?,
+            });
+        }
+        Ok(Self { entries })
+    }
+
+    fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
+        let count = broadcast_core::len::fit_u16(self.entries.len(), "buff operating_point_count")?;
+        let mut cursor = write_u16(out, 0, count);
+        for entry in &self.entries {
+            for value in [
+                entry.byte_rate,
+                entry.cpb_size,
+                entry.dpb_size,
+                entry.init_cpb_delay,
+                entry.init_dpb_delay,
+            ] {
+                cursor = write_u32(out, cursor, value);
+            }
+        }
+        Ok(cursor)
+    }
+}
+
+parse_serialize!(BufferingBox, BUFF);
+
+// ---------------------------------------------------------------------------
+// SvcDependencyRangeBox — svdr (G.3.3)
+// ---------------------------------------------------------------------------
+
+/// `svdr`: the dependency, temporal and quality id range of a tier (G.3.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct SvcDependencyRangeBox {
+    min_dependency_id: u8,
+    min_temporal_id: u8,
+    min_quality_id: u8,
+    max_dependency_id: u8,
+    max_temporal_id: u8,
+    max_quality_id: u8,
+    reserved: [u8; U8_PAIR_LEN],
+}
+
+impl SvcDependencyRangeBox {
+    /// Build one from the six ids.
+    #[must_use]
+    pub const fn new(min: (u8, u8, u8), max: (u8, u8, u8)) -> Self {
+        Self {
+            min_dependency_id: min.0,
+            min_temporal_id: min.1,
+            min_quality_id: min.2,
+            max_dependency_id: max.0,
+            max_temporal_id: max.1,
+            max_quality_id: max.2,
+            reserved: [0; 2],
+        }
+    }
+
+    /// The minimum ids, as `(dependency, temporal, quality)`.
+    #[must_use]
+    pub const fn minimum(&self) -> (u8, u8, u8) {
+        (
+            self.min_dependency_id,
+            self.min_temporal_id,
+            self.min_quality_id,
+        )
+    }
+
+    /// The maximum ids, as `(dependency, temporal, quality)`.
+    #[must_use]
+    pub const fn maximum(&self) -> (u8, u8, u8) {
+        (
+            self.max_dependency_id,
+            self.max_temporal_id,
+            self.max_quality_id,
+        )
+    }
+
+    /// The two 6-bit reserved fields, as read.
+    #[must_use]
+    pub const fn reserved(&self) -> [u8; 2] {
+        self.reserved
+    }
+
+    fn body_len(&self) -> usize {
+        NARROW_BODY_LEN
+    }
+
+    /// Parse the payload after the box header.
+    pub fn parse_body(body: &[u8]) -> Result<Self> {
+        need_bytes(body, NARROW_BODY_LEN, "svdr")?;
+        let mut reader = BitReader::new(&body[..NARROW_BODY_LEN]);
+        let mut bits = |n: u32, what: &'static str| -> Result<u64> {
+            reader.read_bits(n).map_err(|_| Error::InvalidInput(what))
+        };
+        let min_dependency_id = narrow(
+            bits(
+                u32::from(SVDR_MIN_DEPENDENCY_BITS),
+                "svdr min_dependency_id",
+            )?,
+            DEPENDENCY_ID_MAX,
+        )?;
+        let min_temporal_id = narrow(
+            bits(u32::from(SVDR_MIN_TEMPORAL_BITS), "svdr min_temporal_id")?,
+            DEPENDENCY_ID_MAX,
+        )?;
+        let first_reserved = narrow(
+            bits(u32::from(SVDR_RESERVED_BITS), "svdr reserved")?,
+            RESERVED_6_MAX,
+        )?;
+        let min_quality_id = narrow(
+            bits(u32::from(SVDR_MIN_QUALITY_BITS), "svdr min_quality_id")?,
+            QUALITY_ID_MAX,
+        )?;
+        let max_dependency_id = narrow(
+            bits(
+                u32::from(SVDR_MAX_DEPENDENCY_BITS),
+                "svdr max_dependency_id",
+            )?,
+            DEPENDENCY_ID_MAX,
+        )?;
+        let max_temporal_id = narrow(
+            bits(u32::from(SVDR_MAX_TEMPORAL_BITS), "svdr max_temporal_id")?,
+            DEPENDENCY_ID_MAX,
+        )?;
+        let second_reserved = narrow(
+            bits(u32::from(SVDR_RESERVED_BITS), "svdr reserved")?,
+            RESERVED_6_MAX,
+        )?;
+        let max_quality_id = narrow(
+            bits(u32::from(SVDR_MAX_QUALITY_BITS), "svdr max_quality_id")?,
+            QUALITY_ID_MAX,
+        )?;
+        Ok(Self {
+            min_dependency_id,
+            min_temporal_id,
+            min_quality_id,
+            max_dependency_id,
+            max_temporal_id,
+            reserved: [first_reserved, second_reserved],
+            max_quality_id,
+        })
+    }
+
+    fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
+        need_out(out, NARROW_BODY_LEN)?;
+        let mut bytes = [0u8; NARROW_BODY_LEN];
+        let mut writer = BitWriter::new(&mut bytes);
+        for (value, n) in [
+            (self.min_dependency_id, SVDR_MIN_DEPENDENCY_BITS),
+            (self.min_temporal_id, SVDR_MIN_TEMPORAL_BITS),
+            (self.reserved[0], SVDR_RESERVED_BITS),
+            (self.min_quality_id, SVDR_MIN_QUALITY_BITS),
+            (self.max_dependency_id, SVDR_MAX_DEPENDENCY_BITS),
+            (self.max_temporal_id, SVDR_MAX_TEMPORAL_BITS),
+            (self.reserved[1], SVDR_RESERVED_BITS),
+            (self.max_quality_id, SVDR_MAX_QUALITY_BITS),
+        ] {
+            writer
+                .write_bits(u64::from(value), u32::from(n))
+                .map_err(|_| Error::InvalidInput("svdr field"))?;
+        }
+        out[..NARROW_BODY_LEN].copy_from_slice(&bytes);
+        Ok(NARROW_BODY_LEN)
+    }
+}
+
+parse_serialize!(SvcDependencyRangeBox, SVDR);
+
+// ---------------------------------------------------------------------------
+// InitialParameterSetBox — svip (G.3.4)
+// ---------------------------------------------------------------------------
+
+/// `svip`: the SPS and PPS indices a tier starts from (G.3.4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct InitialParameterSetBox {
+    sps_indices: Vec<u8>,
+    pps_indices: Vec<u8>,
+}
+
+impl InitialParameterSetBox {
+    /// Build one from its index lists.
+    #[must_use]
+    pub fn new(sps_indices: Vec<u8>, pps_indices: Vec<u8>) -> Self {
+        Self {
+            sps_indices,
+            pps_indices,
+        }
+    }
+
+    /// The SPS indices, in wire order.
+    #[must_use]
+    pub fn sps_indices(&self) -> &[u8] {
+        &self.sps_indices
+    }
+
+    /// The PPS indices, in wire order.
+    #[must_use]
+    pub fn pps_indices(&self) -> &[u8] {
+        &self.pps_indices
+    }
+
+    fn body_len(&self) -> usize {
+        U8_PAIR_LEN + self.sps_indices.len() + self.pps_indices.len()
+    }
+
+    /// Parse the payload after the box header.
+    pub fn parse_body(body: &[u8]) -> Result<Self> {
+        need_bytes(body, 1, "svip sps_id_count")?;
+        let sps_count = usize::from(body[0]);
+        need_bytes(body, 1 + sps_count, "svip SPS indices")?;
+        let sps_indices = body[1..1 + sps_count].to_vec();
+        let at = 1 + sps_count;
+        need_bytes(body, at + 1, "svip pps_id_count")?;
+        let pps_count = usize::from(body[at]);
+        need_bytes(body, at + 1 + pps_count, "svip PPS indices")?;
+        Ok(Self {
+            sps_indices,
+            pps_indices: body[at + 1..at + 1 + pps_count].to_vec(),
+        })
+    }
+
+    fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
+        let sps = broadcast_core::len::fit_u8(self.sps_indices.len(), "svip sps_id_count")?;
+        let pps = broadcast_core::len::fit_u8(self.pps_indices.len(), "svip pps_id_count")?;
+        let mut cursor = 0usize;
+        out[cursor] = sps;
+        cursor += 1;
+        out[cursor..cursor + self.sps_indices.len()].copy_from_slice(&self.sps_indices);
+        cursor += self.sps_indices.len();
+        out[cursor] = pps;
+        cursor += 1;
+        out[cursor..cursor + self.pps_indices.len()].copy_from_slice(&self.pps_indices);
+        Ok(cursor + self.pps_indices.len())
+    }
+}
+
+parse_serialize!(InitialParameterSetBox, SVIP);
+
+// ---------------------------------------------------------------------------
+// PriorityRangeBox — svpr (G.3.5)
+// ---------------------------------------------------------------------------
+
+/// `svpr`: the `priority_id` range of a view (G.3.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct PriorityRangeBox {
+    min_priority_id: u8,
+    max_priority_id: u8,
+    reserved: [u8; U8_PAIR_LEN],
+}
+
+impl PriorityRangeBox {
+    /// Build one from the minimum and maximum priority.
+    #[must_use]
+    pub const fn new(min_priority_id: u8, max_priority_id: u8) -> Self {
+        Self {
+            min_priority_id,
+            max_priority_id,
+            reserved: [0; 2],
+        }
+    }
+
+    /// The minimum `priority_id`.
+    #[must_use]
+    pub const fn min_priority_id(&self) -> u8 {
+        self.min_priority_id
+    }
+
+    /// The maximum `priority_id`.
+    #[must_use]
+    pub const fn max_priority_id(&self) -> u8 {
+        self.max_priority_id
+    }
+
+    /// The two 2-bit reserved fields, as read.
+    #[must_use]
+    pub const fn reserved(&self) -> [u8; 2] {
+        self.reserved
+    }
+
+    fn body_len(&self) -> usize {
+        NARROW_BODY_LEN
+    }
+
+    /// Parse the payload after the box header.
+    pub fn parse_body(body: &[u8]) -> Result<Self> {
+        need_bytes(body, NARROW_BODY_LEN, "svpr")?;
+        let mut reader = BitReader::new(&body[..NARROW_BODY_LEN]);
+        let mut bits = |n: u32, what: &'static str| -> Result<u64> {
+            reader.read_bits(n).map_err(|_| Error::InvalidInput(what))
+        };
+        let first_reserved = narrow(
+            bits(u32::from(SVPR_RESERVED_BITS), "svpr reserved")?,
+            RESERVED_2_MAX,
+        )?;
+        let min_priority_id = narrow(
+            bits(u32::from(SVPR_PRIORITY_BITS), "svpr min_priorityId")?,
+            PRIORITY_ID_MAX,
+        )?;
+        let second_reserved = narrow(
+            bits(u32::from(SVPR_RESERVED_BITS), "svpr reserved")?,
+            RESERVED_2_MAX,
+        )?;
+        let max_priority_id = narrow(
+            bits(u32::from(SVPR_PRIORITY_BITS), "svpr max_priorityId")?,
+            PRIORITY_ID_MAX,
+        )?;
+        Ok(Self {
+            min_priority_id,
+            max_priority_id,
+            reserved: [first_reserved, second_reserved],
+        })
+    }
+
+    fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
+        need_out(out, NARROW_BODY_LEN)?;
+        let mut bytes = [0u8; NARROW_BODY_LEN];
+        let mut writer = BitWriter::new(&mut bytes);
+        for (value, n) in [
+            (self.reserved[0], SVPR_RESERVED_BITS),
+            (self.min_priority_id, SVPR_PRIORITY_BITS),
+            (self.reserved[1], SVPR_RESERVED_BITS),
+            (self.max_priority_id, SVPR_PRIORITY_BITS),
+        ] {
+            writer
+                .write_bits(u64::from(value), u32::from(n))
+                .map_err(|_| Error::InvalidInput("svpr field"))?;
+        }
+        out[..NARROW_BODY_LEN].copy_from_slice(&bytes);
+        Ok(NARROW_BODY_LEN)
+    }
+}
+
+parse_serialize!(PriorityRangeBox, SVPR);
+
+// ---------------------------------------------------------------------------
+// RectRegionBox — rrgn (G.3.6)
+// ---------------------------------------------------------------------------
+
+/// `rrgn`: the rectangular region a tier is decoded for (G.3.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct RectRegionBox {
+    base_region_tier_id: u16,
+    dynamic_rect: bool,
+    reserved: u8,
+    region: Option<RectRegionCoordinates>,
+}
+
+/// The static rectangle a [`RectRegionBox`] carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct RectRegionCoordinates {
+    /// `horizontal_offset`.
+    pub horizontal_offset: u16,
+    /// `vertical_offset`.
+    pub vertical_offset: u16,
+    /// `region_width`.
+    pub width: u16,
+    /// `region_height`.
+    pub height: u16,
+}
+
+impl RectRegionBox {
+    /// Build one for a static region.
+    #[must_use]
+    pub fn static_region(base_region_tier_id: u16, region: RectRegionCoordinates) -> Self {
+        Self {
+            base_region_tier_id,
+            dynamic_rect: false,
+            reserved: 0,
+            region: Some(region),
+        }
+    }
+
+    /// Build one for a region the bitstream signals dynamically.
+    #[must_use]
+    pub fn dynamic(base_region_tier_id: u16) -> Self {
+        Self {
+            base_region_tier_id,
+            dynamic_rect: true,
+            reserved: 0,
+            region: None,
+        }
+    }
+
+    /// The tier the region is relative to.
+    #[must_use]
+    pub const fn base_region_tier_id(&self) -> u16 {
+        self.base_region_tier_id
+    }
+
+    /// Whether the region is signalled in the bitstream.
+    #[must_use]
+    pub const fn is_dynamic(&self) -> bool {
+        self.dynamic_rect
+    }
+
+    /// The static region, when the box carries one.
+    #[must_use]
+    pub const fn region(&self) -> Option<RectRegionCoordinates> {
+        self.region
+    }
+
+    /// The 7 reserved bits after `dynamic_rect`, as read.
+    #[must_use]
+    pub const fn reserved(&self) -> u8 {
+        self.reserved
+    }
+
+    fn body_len(&self) -> usize {
+        U16_LEN + U8_LEN + self.region.map_or(0, |_| RRGN_RECT_LEN)
+    }
+
+    /// Parse the payload after the box header.
+    pub fn parse_body(body: &[u8]) -> Result<Self> {
+        need_bytes(body, U16_LEN + U8_LEN, "rrgn")?;
+        let base_region_tier_id = u16_be(body, 0, "rrgn base_region_tierID")?;
+        let flags = body[U16_LEN];
+        let dynamic_rect = flags & TOP_BIT != 0;
+        let reserved = flags & !TOP_BIT;
+        let region = if dynamic_rect {
+            None
+        } else {
+            need_bytes(body, U16_LEN + U8_LEN + RRGN_RECT_LEN, "rrgn region")?;
+            let at = U16_LEN + U8_LEN;
+            Some(RectRegionCoordinates {
+                horizontal_offset: u16_be(body, at, "rrgn horizontal_offset")?,
+                vertical_offset: u16_be(body, at + U16_LEN, "rrgn vertical_offset")?,
+                width: u16_be(body, at + U16_PAIR_LEN, "rrgn region_width")?,
+                height: u16_be(body, at + U16_TRIPLE_LEN, "rrgn region_height")?,
+            })
+        };
+        Ok(Self {
+            base_region_tier_id,
+            dynamic_rect,
+            reserved,
+            region,
+        })
+    }
+
+    fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
+        let mut cursor = write_u16(out, 0, self.base_region_tier_id);
+        out[cursor] = self.reserved | (u8::from(self.dynamic_rect) * TOP_BIT);
+        cursor += 1;
+        if let Some(region) = self.region {
+            cursor = write_u16(out, cursor, region.horizontal_offset);
+            cursor = write_u16(out, cursor, region.vertical_offset);
+            cursor = write_u16(out, cursor, region.width);
+            cursor = write_u16(out, cursor, region.height);
+        }
+        Ok(cursor)
+    }
+}
+
+parse_serialize!(RectRegionBox, RRGN);
+
+// ---------------------------------------------------------------------------
+// TierInfoBox — tiri (F.8.10)
+// ---------------------------------------------------------------------------
+
+/// `tiri`: a tier's profile, level, size and frame rate (F.8.10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct TierInfoBox {
+    tier_id: u16,
+    profile_indication: u8,
+    profile_compatibility: u8,
+    level_indication: u8,
+    reserved: u8,
+    visual_width: u16,
+    visual_height: u16,
+    discardable: u8,
+    constant_frame_rate: u8,
+    reserved_frames: u8,
+    frame_rate: u16,
+}
+
+impl TierInfoBox {
+    /// Build one from its fields; the reserved bits start zero.
+    #[must_use]
+    pub const fn new(
+        tier_id: u16,
+        profile_indication: u8,
+        profile_compatibility: u8,
+        level_indication: u8,
+        visual_width: u16,
+        visual_height: u16,
+        discardable: u8,
+        constant_frame_rate: u8,
+        frame_rate: u16,
+    ) -> Self {
+        Self {
+            tier_id,
+            profile_indication,
+            profile_compatibility,
+            level_indication,
+            reserved: 0,
+            visual_width,
+            visual_height,
+            discardable,
+            constant_frame_rate,
+            reserved_frames: 0,
+            frame_rate,
+        }
+    }
+
+    /// `tierID`.
+    #[must_use]
+    pub const fn tier_id(&self) -> u16 {
+        self.tier_id
+    }
+
+    /// `profileIndication`.
+    #[must_use]
+    pub const fn profile_indication(&self) -> u8 {
+        self.profile_indication
+    }
+
+    /// `profile_compatibility`.
+    #[must_use]
+    pub const fn profile_compatibility(&self) -> u8 {
+        self.profile_compatibility
+    }
+
+    /// `levelIndication`.
+    #[must_use]
+    pub const fn level_indication(&self) -> u8 {
+        self.level_indication
+    }
+
+    /// `visualWidth`.
+    #[must_use]
+    pub const fn visual_width(&self) -> u16 {
+        self.visual_width
+    }
+
+    /// `visualHeight`.
+    #[must_use]
+    pub const fn visual_height(&self) -> u16 {
+        self.visual_height
+    }
+
+    /// `discardable`.
+    #[must_use]
+    pub const fn discardable(&self) -> u8 {
+        self.discardable
+    }
+
+    /// `constantFrameRate`.
+    #[must_use]
+    pub const fn constant_frame_rate(&self) -> u8 {
+        self.constant_frame_rate
+    }
+
+    /// `frameRate`.
+    #[must_use]
+    pub const fn frame_rate(&self) -> u16 {
+        self.frame_rate
+    }
+
+    /// The 8-bit reserved field before `visualWidth`, as read.
+    #[must_use]
+    pub const fn reserved(&self) -> u8 {
+        self.reserved
+    }
+
+    /// The 4-bit reserved field before `frameRate`, as read.
+    #[must_use]
+    pub const fn reserved_frame_bits(&self) -> u8 {
+        self.reserved_frames
+    }
+
+    fn body_len(&self) -> usize {
+        TIRI_HEAD_LEN + TIRI_FLAGS_LEN
+    }
+
+    /// Parse the payload after the box header.
+    pub fn parse_body(body: &[u8]) -> Result<Self> {
+        need_bytes(body, TIRI_HEAD_LEN + TIRI_FLAGS_LEN, "tiri")?;
+        let mut at = 0usize;
+        let tier_id = u16_be(body, at, "tiri tierID")?;
+        at += U16_LEN;
+        let profile_indication = body[at];
+        at += U8_LEN;
+        let profile_compatibility = body[at];
+        at += U8_LEN;
+        let level_indication = body[at];
+        at += U8_LEN;
+        let reserved = body[at];
+        at += U8_LEN;
+        let visual_width = u16_be(body, at, "tiri visualWidth")?;
+        at += U16_LEN;
+        let visual_height = u16_be(body, at, "tiri visualHeight")?;
+        at += U16_LEN;
+        let flags = body[at];
+        at += U8_LEN;
+        Ok(Self {
+            tier_id,
+            profile_indication,
+            profile_compatibility,
+            level_indication,
+            reserved,
+            visual_width,
+            visual_height,
+            discardable: (flags >> DISCARDABLE_SHIFT) & DISCARDABLE_MAX,
+            constant_frame_rate: (flags >> CONSTANT_FRAME_RATE_SHIFT) & DISCARDABLE_MAX,
+            reserved_frames: flags & RESERVED_FRAME_BITS_MAX,
+            frame_rate: u16_be(body, at, "tiri frameRate")?,
+        })
+    }
+
+    fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
+        let mut cursor = write_u16(out, 0, self.tier_id);
+        for value in [
+            self.profile_indication,
+            self.profile_compatibility,
+            self.level_indication,
+            self.reserved,
+        ] {
+            out[cursor] = value;
+            cursor += U8_LEN;
+        }
+        cursor = write_u16(out, cursor, self.visual_width);
+        cursor = write_u16(out, cursor, self.visual_height);
+        out[cursor] = (self.discardable << DISCARDABLE_SHIFT)
+            | (self.constant_frame_rate << CONSTANT_FRAME_RATE_SHIFT)
+            | self.reserved_frames;
+        cursor += U8_LEN;
+        cursor = write_u16(out, cursor, self.frame_rate);
+        Ok(cursor)
+    }
+}
+
+parse_serialize!(TierInfoBox, TIRI);
+
+// ---------------------------------------------------------------------------
+// TierBitRateBox — tibr (F.8.11)
+// ---------------------------------------------------------------------------
+
+/// `tibr`: the whole-stream and per-tier bit rates (F.8.11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct TierBitRateBox {
+    base_bit_rate: u32,
+    max_bit_rate: u32,
+    avg_bit_rate: u32,
+    tier_base_bit_rate: u32,
+    tier_max_bit_rate: u32,
+    tier_avg_bit_rate: u32,
+}
+
+impl TierBitRateBox {
+    /// Build one from its six rates.
+    #[must_use]
+    pub const fn new(rates: [u32; 6]) -> Self {
+        Self {
+            base_bit_rate: rates[0],
+            max_bit_rate: rates[1],
+            avg_bit_rate: rates[2],
+            tier_base_bit_rate: rates[3],
+            tier_max_bit_rate: rates[4],
+            tier_avg_bit_rate: rates[5],
+        }
+    }
+
+    /// `baseBitRate`.
+    #[must_use]
+    pub const fn base_bit_rate(&self) -> u32 {
+        self.base_bit_rate
+    }
+
+    /// `maxBitRate`.
+    #[must_use]
+    pub const fn max_bit_rate(&self) -> u32 {
+        self.max_bit_rate
+    }
+
+    /// `avgBitRate`.
+    #[must_use]
+    pub const fn avg_bit_rate(&self) -> u32 {
+        self.avg_bit_rate
+    }
+
+    /// `tierBaseBitRate`.
+    #[must_use]
+    pub const fn tier_base_bit_rate(&self) -> u32 {
+        self.tier_base_bit_rate
+    }
+
+    /// `tierMaxBitRate`.
+    #[must_use]
+    pub const fn tier_max_bit_rate(&self) -> u32 {
+        self.tier_max_bit_rate
+    }
+
+    /// `tierAvgBitRate`.
+    #[must_use]
+    pub const fn tier_avg_bit_rate(&self) -> u32 {
+        self.tier_avg_bit_rate
+    }
+
+    fn body_len(&self) -> usize {
+        TIBR_LEN
+    }
+
+    /// Parse the payload after the box header.
+    pub fn parse_body(body: &[u8]) -> Result<Self> {
+        need_bytes(body, TIBR_LEN, "tibr")?;
+        Ok(Self {
+            base_bit_rate: u32_be(body, 0, "tibr baseBitRate")?,
+            max_bit_rate: u32_be(body, U32_LEN, "tibr maxBitRate")?,
+            avg_bit_rate: u32_be(body, U32_PAIR_LEN, "tibr avgBitRate")?,
+            tier_base_bit_rate: u32_be(body, U32_TRIPLE_LEN, "tibr tierBaseBitRate")?,
+            tier_max_bit_rate: u32_be(body, U32_TRIPLE_LEN + U32_LEN, "tibr tierMaxBitRate")?,
+            tier_avg_bit_rate: u32_be(body, TIBR_LEN - U32_LEN, "tibr tierAvgBitRate")?,
+        })
+    }
+
+    fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
+        let rates = [
+            self.base_bit_rate,
+            self.max_bit_rate,
+            self.avg_bit_rate,
+            self.tier_base_bit_rate,
+            self.tier_max_bit_rate,
+            self.tier_avg_bit_rate,
+        ];
+        Ok(rates
+            .into_iter()
+            .fold(0usize, |cursor, rate| write_u32(out, cursor, rate)))
+    }
+}
+
+parse_serialize!(TierBitRateBox, TIBR);
+
+// ---------------------------------------------------------------------------
+// MultiviewGroupBox — mvcg (F.8.8)
+// ---------------------------------------------------------------------------
+
+/// `mvcg`: the tracks and views one multiview group carries (F.8.8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct MultiviewGroupBox {
+    version: u8,
+    flags: u32,
+    multiview_group_id: u32,
+    reserved: u8,
+    entries: Vec<MultiviewGroupEntry>,
+    children: Vec<OpaqueBox>,
+}
+
+/// One entry of a [`MultiviewGroupBox`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub enum MultiviewGroupEntry {
+    /// `entry_type == 0`: a whole track.
+    Track {
+        /// `track_id`.
+        track_id: u32,
+    },
+    /// `entry_type == 1`: one tier of a track.
+    TrackTier {
+        /// `track_id`.
+        track_id: u32,
+        /// `tier_id`.
+        tier_id: u16,
+    },
+    /// `entry_type == 2`: an output view.
+    OutputView {
+        /// `output_view_id`.
+        output_view_id: u16,
+        /// The 6 reserved bits, as read.
+        reserved: u8,
+    },
+    /// `entry_type == 3`: a range of views.
+    ViewRange {
+        /// `start_view_id`.
+        start_view_id: u16,
+        /// `view_count`.
+        view_count: u16,
+        /// The 6 reserved bits, as read.
+        reserved: u8,
+    },
+    /// An entry type this box does not model, kept whole.
+    Other {
+        /// `entry_type`.
+        entry_type: u8,
+        /// Every byte after the type byte.
+        data: Vec<u8>,
+    },
+}
+
+impl MultiviewGroupBox {
+    /// Build one with no entries or children.
+    #[must_use]
+    pub fn new(multiview_group_id: u32) -> Self {
+        Self {
+            version: 0,
+            flags: 0,
+            multiview_group_id,
+            reserved: 0,
+            entries: Vec::new(),
+            children: Vec::new(),
+        }
+    }
+
+    /// The FullBox version.
+    #[must_use]
+    pub const fn version(&self) -> u8 {
+        self.version
+    }
+
+    /// The FullBox flags.
+    #[must_use]
+    pub const fn flags(&self) -> u32 {
+        self.flags
+    }
+
+    /// `multiview_group_id`.
+    #[must_use]
+    pub const fn multiview_group_id(&self) -> u32 {
+        self.multiview_group_id
+    }
+
+    /// The single-byte reserved field after the entry count, as read.
+    #[must_use]
+    pub const fn reserved(&self) -> u8 {
+        self.reserved
+    }
+
+    /// The entries, in wire order.
+    #[must_use]
+    pub fn entries(&self) -> &[MultiviewGroupEntry] {
+        &self.entries
+    }
+
+    /// The optional child boxes, verbatim in wire order.
+    #[must_use]
+    pub fn children(&self) -> &[OpaqueBox] {
+        &self.children
+    }
+
+    fn body_len(&self) -> usize {
+        let entries: usize = self
+            .entries
+            .iter()
+            .map(|entry| 1 + entry.payload_len())
+            .sum();
+        FULLBOX_EXTRA_SIZE
+            + U32_LEN
+            + U16_LEN
+            + U8_LEN
+            + entries
+            + self
+                .children
+                .iter()
+                .map(OpaqueBox::serialized_len)
+                .sum::<usize>()
+    }
+
+    /// Parse the payload after the box header.
+    pub fn parse_body(body: &[u8]) -> Result<Self> {
+        need_bytes(
+            body,
+            FULLBOX_EXTRA_SIZE + U32_LEN + U16_LEN + U8_LEN,
+            "mvcg",
+        )?;
+        let version = body[0];
+        let flags = broadcast_core::wire::u24_at(body, 1);
+        let mut at = FULLBOX_EXTRA_SIZE;
+        let multiview_group_id = u32_be(body, at, "mvcg multiview_group_id")?;
+        at += U32_LEN;
+        let count = usize::from(u16_be(body, at, "mvcg num_entries")?);
+        at += U16_LEN;
+        let reserved = body[at];
+        at += U8_LEN;
+        let mut entries = Vec::with_capacity(count);
+        for _ in 0..count {
+            let entry_type = *body.get(at).ok_or(Error::InvalidInput("mvcg entry_type"))?;
+            at += 1;
+            let (entry, used) = MultiviewGroupEntry::parse(entry_type, &body[at..])?;
+            at += used;
+            entries.push(entry);
+        }
+        let (children, _) = crate::box_support::capture_children(&body[at..]).into_parts();
+        Ok(Self {
+            version,
+            flags,
+            multiview_group_id,
+            reserved,
+            entries,
+            children,
+        })
+    }
+
+    fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
+        need_out(out, self.body_len())?;
+        out[..FULLBOX_EXTRA_SIZE].copy_from_slice(&[0u8; FULLBOX_EXTRA_SIZE]);
+        out[0] = self.version;
+        out[1..FULLBOX_EXTRA_SIZE].copy_from_slice(&self.flags.to_be_bytes()[1..]);
+        let mut cursor = FULLBOX_EXTRA_SIZE;
+        cursor = write_u32(out, cursor, self.multiview_group_id);
+        let count = broadcast_core::len::fit_u16(self.entries.len(), "mvcg num_entries")?;
+        cursor = write_u16(out, cursor, count);
+        out[cursor] = self.reserved;
+        cursor += U8_LEN;
+        for entry in &self.entries {
+            out[cursor] = entry.tag();
+            cursor += 1;
+            cursor = entry.write_payload(out, cursor)?;
+        }
+        for (index, child) in self.children.iter().enumerate() {
+            cursor +=
+                child.serialize_child_into(&mut out[cursor..], index + 1 == self.children.len())?;
+        }
+        Ok(cursor)
+    }
+}
+
+impl MultiviewGroupEntry {
+    /// The spec token of the entry type, per the #204 label convention.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Track { .. } => "track",
+            Self::TrackTier { .. } => "track-tier",
+            Self::OutputView { .. } => "output-view",
+            Self::ViewRange { .. } => "view-range",
+            Self::Other { .. } => "other",
+        }
+    }
+
+    fn payload_len(&self) -> usize {
+        match self {
+            Self::Track { .. } => U32_LEN,
+            Self::TrackTier { .. } => U32_LEN + U16_LEN,
+            Self::OutputView { .. } => U16_LEN,
+            Self::ViewRange { .. } => U16_LEN * 2,
+            Self::Other { data, .. } => data.len(),
+        }
+    }
+
+    fn tag(&self) -> u8 {
+        match self {
+            Self::Track { .. } => 0,
+            Self::TrackTier { .. } => 1,
+            Self::OutputView { .. } => 2,
+            Self::ViewRange { .. } => 3,
+            Self::Other { entry_type, .. } => *entry_type,
+        }
+    }
+
+    fn write_payload(&self, out: &mut [u8], at: usize) -> Result<usize> {
+        Ok(match self {
+            Self::Track { track_id } => write_u32(out, at, *track_id),
+            Self::TrackTier { track_id, tier_id } => {
+                let cursor = write_u32(out, at, *track_id);
+                write_u16(out, cursor, *tier_id)
+            }
+            Self::OutputView {
+                output_view_id,
+                reserved,
+            } => {
+                let value =
+                    (u16::from(*reserved) << VIEW_RESERVED_BITS) | (*output_view_id & VIEW_ID_MAX);
+                write_u16(out, at, value)
+            }
+            Self::ViewRange {
+                start_view_id,
+                view_count,
+                reserved,
+            } => {
+                let head =
+                    (u16::from(*reserved) << VIEW_RESERVED_BITS) | (*start_view_id & VIEW_ID_MAX);
+                let cursor = write_u16(out, at, head);
+                write_u16(out, cursor, *view_count)
+            }
+            Self::Other { data, .. } => {
+                out[at..at + data.len()].copy_from_slice(data);
+                at + data.len()
+            }
+        })
+    }
+
+    fn parse(entry_type: u8, body: &[u8]) -> Result<(Self, usize)> {
+        Ok(match entry_type {
+            0 => {
+                need_bytes(body, U32_LEN, "mvcg track_id")?;
+                (
+                    Self::Track {
+                        track_id: u32_be(body, 0, "mvcg track_id")?,
+                    },
+                    U32_LEN,
+                )
+            }
+            1 => {
+                need_bytes(body, U32_LEN + U16_LEN, "mvcg track tier")?;
+                (
+                    Self::TrackTier {
+                        track_id: u32_be(body, 0, "mvcg track_id")?,
+                        tier_id: u16_be(body, U32_LEN, "mvcg tier_id")?,
+                    },
+                    U32_LEN + U16_LEN,
+                )
+            }
+            2 => {
+                need_bytes(body, U16_LEN, "mvcg output_view_id")?;
+                let value = u16_be(body, 0, "mvcg output_view_id")?;
+                (
+                    Self::OutputView {
+                        reserved: view_reserved(value),
+                        output_view_id: value & VIEW_ID_MAX,
+                    },
+                    U16_LEN,
+                )
+            }
+            3 => {
+                need_bytes(body, U16_PAIR_LEN, "mvcg view range")?;
+                let start = u16_be(body, 0, "mvcg start_view_id")?;
+                (
+                    Self::ViewRange {
+                        start_view_id: start & VIEW_ID_MAX,
+                        view_count: u16_be(body, U16_LEN, "mvcg view_count")?,
+                        reserved: view_reserved(start),
+                    },
+                    U16_PAIR_LEN,
+                )
+            }
+            // The syntax defines no length for an unmodelled entry type, so
+            // the rest of the box is its payload: the walk stops here and the
+            // entry keeps every byte, so nothing is dropped and the box
+            // round-trips.
+            other => (
+                Self::Other {
+                    entry_type: other,
+                    data: body.to_vec(),
+                },
+                body.len(),
+            ),
+        })
+    }
+}
+
+parse_serialize!(MultiviewGroupBox, MVCG);
+
+// ---------------------------------------------------------------------------
+// MultiviewRelationAttributeBox — mvra (F.8.12)
+// ---------------------------------------------------------------------------
+
+/// `mvra`: the attribute values every view of a set shares, and the one that
+/// differentiates them (F.8.12).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct MultiviewRelationAttributeBox {
+    version: u8,
+    flags: u32,
+    common: Vec<(u32, u32)>,
+    differentiating: Vec<u32>,
+}
+
+impl MultiviewRelationAttributeBox {
+    /// Build one from its attribute lists.
+    #[must_use]
+    pub fn new(common: Vec<(u32, u32)>, differentiating: Vec<u32>) -> Self {
+        Self {
+            version: 0,
+            flags: 0,
+            common,
+            differentiating,
+        }
+    }
+
+    /// The FullBox version.
+    #[must_use]
+    pub const fn version(&self) -> u8 {
+        self.version
+    }
+
+    /// The FullBox flags.
+    #[must_use]
+    pub const fn flags(&self) -> u32 {
+        self.flags
+    }
+
+    /// The `(common_attribute, common_value)` pairs.
+    #[must_use]
+    pub fn common(&self) -> &[(u32, u32)] {
+        &self.common
+    }
+
+    /// The `differentiating_attribute` values.
+    #[must_use]
+    pub fn differentiating(&self) -> &[u32] {
+        &self.differentiating
+    }
+
+    fn body_len(&self) -> usize {
+        FULLBOX_EXTRA_SIZE
+            + U16_LEN
+            + self.common.len() * U32_PAIR_LEN
+            + U16_LEN
+            + self.differentiating.len() * U32_LEN
+    }
+
+    /// Parse the payload after the box header.
+    pub fn parse_body(body: &[u8]) -> Result<Self> {
+        need_bytes(body, FULLBOX_EXTRA_SIZE + U16_LEN, "mvra")?;
+        let version = body[0];
+        let flags = broadcast_core::wire::u24_at(body, 1);
+        let mut at = FULLBOX_EXTRA_SIZE;
+        let common_count = usize::from(u16_be(body, at, "mvra num_common_attributes")?);
+        at += U16_LEN;
+        need_bytes(
+            body,
+            at + common_count * U32_PAIR_LEN + U16_LEN,
+            "mvra common attributes",
+        )?;
+        let mut common = Vec::with_capacity(common_count);
+        for _ in 0..common_count {
+            common.push((
+                u32_be(body, at, "mvra common_attribute")?,
+                u32_be(body, at + U32_LEN, "mvra common_value")?,
+            ));
+            at += U32_PAIR_LEN;
+        }
+        let diff_count = usize::from(u16_be(body, at, "mvra num_differentiating_attributes")?);
+        at += U16_LEN;
+        need_bytes(
+            body,
+            at + diff_count * U32_LEN,
+            "mvra differentiating attributes",
+        )?;
+        let differentiating = (0..diff_count)
+            .map(|i| u32_be(body, at + i * U32_LEN, "mvra differentiating_attribute"))
+            .collect::<Result<Vec<u32>>>()?;
+        Ok(Self {
+            version,
+            flags,
+            common,
+            differentiating,
+        })
+    }
+
+    fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
+        need_out(out, self.body_len())?;
+        out[..FULLBOX_EXTRA_SIZE].fill(0);
+        out[0] = self.version;
+        out[1..FULLBOX_EXTRA_SIZE].copy_from_slice(&self.flags.to_be_bytes()[1..]);
+        let mut cursor = FULLBOX_EXTRA_SIZE;
+        let common = broadcast_core::len::fit_u16(self.common.len(), "mvra common count")?;
+        cursor = write_u16(out, cursor, common);
+        for (attribute, value) in &self.common {
+            cursor = write_u32(out, cursor, *attribute);
+            cursor = write_u32(out, cursor, *value);
+        }
+        let diff =
+            broadcast_core::len::fit_u16(self.differentiating.len(), "mvra differentiating count")?;
+        cursor = write_u16(out, cursor, diff);
+        for attribute in &self.differentiating {
+            cursor = write_u32(out, cursor, *attribute);
+        }
+        Ok(cursor)
+    }
+}
+
+parse_serialize!(MultiviewRelationAttributeBox, MVRA);
+
+impl core::fmt::Display for MultiviewGroupEntry {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Other { entry_type, .. } => write!(f, "{}(0x{:02X})", self.name(), entry_type),
+            other => f.write_str(other.name()),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+fn view_reserved(value: u16) -> u8 {
+    (value >> VIEW_RESERVED_BITS) as u8
+}
+
+fn narrow(value: u64, max: u64) -> Result<u8> {
+    let within_syntax = broadcast_core::len::fit_bits(value, BITS_PER_BYTE, "bit field")
+        .map_err(|_| Error::InvalidInput("bit field wider than its syntax"))?;
+    if within_syntax > max {
+        return Err(Error::InvalidInput("bit field wider than its syntax"));
+    }
+    broadcast_core::len::fit_u8(value as usize, "bit field")
+        .map_err(|_| Error::InvalidInput("bit field wider than a byte"))
+}
+
+fn write_u16(out: &mut [u8], at: usize, value: u16) -> usize {
+    if let Some(slot) = out.get_mut(at..at + U16_LEN) {
+        slot.copy_from_slice(&value.to_be_bytes());
+    }
+    at + U16_LEN
+}
+
+fn write_u32(out: &mut [u8], at: usize, value: u32) -> usize {
+    if let Some(slot) = out.get_mut(at..at + U32_LEN) {
+        slot.copy_from_slice(&value.to_be_bytes());
+    }
+    at + U32_LEN
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    fn round<T>(value: &T) -> T
+    where
+        T: for<'a> Parse<'a, Error = Error> + Serialize<Error = Error>,
+    {
+        let first = bytes(value);
+        let parsed = T::parse(&first).expect("parses");
+        let second = bytes(&parsed);
+        assert_eq!(second, first, "round trip");
+        parsed
+    }
+
+    fn bytes<T>(value: &T) -> Vec<u8>
+    where
+        T: Serialize<Error = Error>,
+    {
+        let mut out = vec![0u8; value.serialized_len()];
+        let written = value.serialize_into(&mut out).expect("serializes");
+        out.truncate(written);
+        out
+    }
+
+    #[test]
+    fn every_box_round_trips() {
+        let ldep = round(&TierDependencyBox::new(vec![1, 3]));
+        assert_eq!(ldep.entries(), [1, 3]);
+
+        let buff = round(&BufferingBox::new(vec![BufferingEntry {
+            byte_rate: 1_000_000,
+            cpb_size: 4096,
+            dpb_size: 8192,
+            init_cpb_delay: 10,
+            init_dpb_delay: 20,
+        }]));
+        assert_eq!(buff.entries().len(), 1);
+        assert_eq!(buff.entries()[0].byte_rate, 1_000_000);
+
+        let svdr = round(&SvcDependencyRangeBox {
+            min_dependency_id: 1,
+            min_temporal_id: 2,
+            min_quality_id: 3,
+            max_dependency_id: 4,
+            max_temporal_id: 5,
+            max_quality_id: 6,
+            reserved: [0, 0],
+        });
+        assert_eq!(svdr.minimum(), (1, 2, 3));
+        assert_eq!(svdr.maximum(), (4, 5, 6));
+
+        let svip = round(&InitialParameterSetBox::new(vec![1, 2], vec![3]));
+        assert_eq!(svip.sps_indices(), [1, 2]);
+        assert_eq!(svip.pps_indices(), [3]);
+
+        let svpr = round(&PriorityRangeBox {
+            min_priority_id: 2,
+            max_priority_id: 9,
+            reserved: [0, 0],
+        });
+        assert_eq!(svpr.min_priority_id(), 2);
+        assert_eq!(svpr.max_priority_id(), 9);
+
+        let static_region = round(&RectRegionBox::static_region(
+            3,
+            RectRegionCoordinates {
+                horizontal_offset: 16,
+                vertical_offset: 32,
+                width: 640,
+                height: 480,
+            },
+        ));
+        assert_eq!(static_region.region().map(|r| r.width), Some(640));
+        let dynamic_region = round(&RectRegionBox::dynamic(4));
+        assert!(dynamic_region.is_dynamic());
+        assert_eq!(dynamic_region.region(), None);
+
+        let tiri = round(&TierInfoBox::new(7, 100, 0, 31, 1280, 720, 1, 2, 50));
+        assert_eq!(tiri.tier_id(), 7);
+        assert_eq!(tiri.frame_rate(), 50);
+        assert_eq!(tiri.discardable(), 1);
+
+        let tibr = round(&TierBitRateBox::new([1, 2, 3, 4, 5, 6]));
+        assert_eq!(tibr.tier_avg_bit_rate(), 6);
+
+        let mvcg = round(&MultiviewGroupBox {
+            version: 0,
+            flags: 0,
+            multiview_group_id: 11,
+            reserved: 0,
+            entries: vec![
+                MultiviewGroupEntry::Track { track_id: 1 },
+                MultiviewGroupEntry::TrackTier {
+                    track_id: 2,
+                    tier_id: 3,
+                },
+                MultiviewGroupEntry::OutputView {
+                    output_view_id: 5,
+                    reserved: 0,
+                },
+                MultiviewGroupEntry::ViewRange {
+                    start_view_id: 6,
+                    view_count: 2,
+                    reserved: 0,
+                },
+            ],
+            children: vec![],
+        });
+        assert_eq!(mvcg.entries().len(), 4);
+        assert_eq!(mvcg.multiview_group_id(), 11);
+
+        let mvra = round(&MultiviewRelationAttributeBox::new(
+            vec![(1, 2), (3, 4)],
+            vec![5],
+        ));
+        assert_eq!(mvra.common(), [(1, 2), (3, 4)]);
+        assert_eq!(mvra.differentiating(), [5]);
+    }
+}

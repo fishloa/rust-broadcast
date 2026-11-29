@@ -31,10 +31,21 @@ const MIN_ENTRY_LEN: usize = BOX_HEADER_MIN_SIZE + VISUAL_SAMPLE_ENTRY_SIZE;
 const CHILDREN_OFFSET: usize = BOX_HEADER_MIN_SIZE + VISUAL_SAMPLE_ENTRY_SIZE;
 
 /// The four-CCs this crate parses as a [`NaluVideoSampleEntry`].
+///
+/// The first group is the 2010 edition's scalable and multiview entries
+/// (`private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2010.md` Annexes
+/// F and G). The second adds the HEVC family's entries:
+/// `private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2017-sample-format.md`
+/// defines the sample format every NAL-unit entry shares, and the entries in
+/// this group each carry a `VisualSampleEntry` fixed part plus codec
+/// configuration boxes exactly as its siblings do. Which entry names exist
+/// therefore comes from the registry, not from a clause: their syntax is the
+/// one this type already carries.
 pub const NALU_VIDEO_ENTRIES: &[[u8; BOX_TYPE_SIZE]] = &[
     *b"mvc1", *b"mvc2", *b"mvc3", *b"mvc4", *b"svc1", *b"svc2", *b"svcM", *b"mvd1", *b"mvd2",
     *b"mvd3", *b"mvd4", *b"a3d1", *b"a3d2", *b"a3d3", *b"a3d4", *b"hvc2", *b"hev2", *b"hvt1",
-    *b"lhv1", *b"lht1",
+    *b"lhv1", *b"lht1", *b"hvc3", *b"hev3", *b"hvt2", *b"hvt3", *b"lhe1", *b"evc1", *b"evm1",
+    *b"evs1", *b"evs2",
 ];
 
 /// A NAL-unit video sample entry, any of [`NALU_VIDEO_ENTRIES`].

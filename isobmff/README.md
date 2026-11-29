@@ -167,15 +167,15 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | Table | Codes | Typed | Held, untyped | Not held | Not applicable |
 |---|---:|---:|---:|---:|---:|
 | `aux-info-types.csv` | 7 | 2 | 1 | 4 | 0 |
-| `boxes.csv` | 281 | 132 | 70 | 63 | 16 |
+| `boxes.csv` | 281 | 140 | 62 | 63 | 16 |
 | `boxes-qt.csv` | 16 | 7 | 0 | 2 | 7 |
 | `boxes-udta.csv` | 42 | 24 | 14 | 4 | 0 |
-| `brands.csv` | 291 | 95 | 74 | 122 | 0 |
+| `brands.csv` | 291 | 97 | 72 | 122 | 0 |
 | `checksum-types.csv` | 2 | 0 | 0 | 0 | 2 |
 | `color-types.csv` | 5 | 4 | 0 | 1 | 0 |
 | `data-references.csv` | 4 | 4 | 0 | 0 | 0 |
 | `entity-groups.csv` | 29 | 20 | 2 | 7 | 0 |
-| `handlers.csv` | 49 | 17 | 22 | 10 | 0 |
+| `handlers.csv` | 49 | 24 | 15 | 10 | 0 |
 | `item-properties.csv` | 85 | 48 | 18 | 19 | 0 |
 | `item-references.csv` | 19 | 18 | 0 | 1 | 0 |
 | `item-types.csv` | 27 | 21 | 2 | 4 | 0 |
@@ -183,20 +183,20 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `knownduplicates.csv` | 0 | 0 | 0 | 0 | 0 |
 | `multiview-attributes.csv` | 14 | 9 | 2 | 0 | 3 |
 | `oti.csv` | 55 | 0 | 0 | 0 | 55 |
-| `sample-entries.csv` | 191 | 104 | 23 | 64 | 0 |
-| `sample-entries-boxes.csv` | 100 | 32 | 40 | 28 | 0 |
+| `sample-entries.csv` | 191 | 115 | 21 | 55 | 0 |
+| `sample-entries-boxes.csv` | 100 | 34 | 38 | 28 | 0 |
 | `sample-entries-qt.csv` | 59 | 45 | 0 | 14 | 0 |
 | `sample-groups.csv` | 67 | 44 | 3 | 20 | 0 |
-| `schemes.csv` | 24 | 5 | 3 | 16 | 0 |
+| `schemes.csv` | 24 | 7 | 1 | 16 | 0 |
 | `stream-types.csv` | 15 | 0 | 0 | 0 | 15 |
 | `textualcontent.csv` | 25 | 0 | 0 | 0 | 25 |
 | `track-groups.csv` | 10 | 2 | 4 | 4 | 0 |
-| `track-references.csv` | 44 | 23 | 10 | 11 | 0 |
+| `track-references.csv` | 44 | 28 | 5 | 11 | 0 |
 | `track-references-qt.csv` | 5 | 5 | 0 | 0 | 0 |
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 45 | 10 | 0 | 6 |
-| **Total** | 1566 | 727 | 298 | 395 | 146 |
+| **Total** | 1566 | 764 | 270 | 386 | 146 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -212,105 +212,117 @@ type). Buying or finding one of these documents is what turns a pinned code into
 A specification whose free copy this crate now implements is held, and its codes
 appear above as "held, untyped" until they are typed.
 
-| Specification | Codes | Why still not held |
-|---|---:|---|
-| OMAF | 80 |  |
-| NALu Video | 54 |  |
-| DMB-MAF | 16 |  |
-| JPXS | 15 |  |
-| ISO-Partial | 15 |  |
-| CENC | 13 |  |
-| IFE | 13 |  |
-| DRC | 11 |  |
-| Sony | 9 |  |
-| JPEG XL | 8 |  |
-| Metrics | 6 |  |
-| Digital Voodoo | 6 |  |
-| Dolby | 5 |  |
-| JPEGAI | 5 |  |
-| BitJazz | 5 |  |
-| OMA DRM 2.1 | 4 |  |
-| 3GPP2 | 4 |  |
-| 3GPP-VR | 4 |  |
-| iTunes | 4 |  |
-| SAVX | 4 |  |
-| DTS-UHD | 4 |  |
-| NGA.STND.0076 | 3 |  |
-| Hipix | 3 |  |
-| HEIF | 3 |  |
-| SDV | 3 |  |
-| Youtube | 3 |  |
-| Canon | 3 |  |
-| SL-HDR | 3 |  |
-| OGC 24-038 | 3 |  |
-| VPxx | 3 |  |
-| ISO Variants | 3 |  |
-| id3v2 | 2 |  |
-| ONVIF | 2 |  |
-| Samsung | 2 |  |
-| T-AI-109.7 | 2 |  |
-| ATSC 3.0 A345 | 2 |  |
-| SCTE-215-1-1b | 2 |  |
-| AOM-IAMF | 2 |  |
-| MPEG-21 | 2 |  |
-| OMA DRM XBS | 2 |  |
-| Deprecated | 2 |  |
-| Auro | 2 |  |
-| OpenAPV | 2 |  |
-| Dirac | 2 |  |
-| DTS | 2 |  |
-| Event Message | 2 |  |
-| Dolby MLP | 2 |  |
-| SCL6 | 2 |  |
-| Universal Music Group | 1 |  |
-| ATSC 3.0 A337 | 1 |  |
-| WhatsApp | 1 |  |
-| MPEG-VSAF | 1 |  |
-| DASH-IF watermarking | 1 |  |
-| QT | 1 |  |
-| OMArlin | 1 |  |
-| AppleCTLC | 1 |  |
-| ETSI AC-4 | 1 |  |
-| 3GPP-DASH | 1 |  |
-| 3GPP-TVP | 1 |  |
-| ARRI | 1 |  |
-| Convergent | 1 |  |
-| Leica | 1 |  |
-| ISO-MAF | 1 |  |
-| IEC 62592 | 1 |  |
-| Ross | 1 |  |
-| CMAF-ID3 | 1 |  |
-| Blinkbox | 1 |  |
-| Casio | 1 |  |
-| DTS-HD | 1 |  |
-| DxO | 1 |  |
-| MPEG-SD | 1 |  |
-| ISMACryp2 | 1 |  |
-| MMT | 1 |  |
-| Apple HEVC Alpha | 1 |  |
-| Nikon | 1 |  |
-| Panasonic | 1 |  |
-| PIFF | 1 |  |
-| Panasonic Video Intercom | 1 |  |
-| QT-TN2162 | 1 |  |
-| Avid | 1 |  |
-| see (1) below | 1 |  |
-| FF Video Codec | 1 |  |
-| Avs2 | 1 |  |
-| CamMotion | 1 |  |
-| GB-T-20090-9 | 1 |  |
-| DRA | 1 |  |
-| ITU G.719 | 1 |  |
-| RealHD | 1 |  |
-| 3GPP | 1 |  |
-| SMPTE | 1 |  |
-| UWA | 1 |  |
-| Dolby Vision | 1 |  |
-| CineForm | 1 |  |
-| Matrox | 1 |  |
-| **Total** | 1566 | 727 | 298 | 395 | 146 |
+What stays unheld is recorded here rather than as a substitution: a document
+being findable free is not the same as that document defining the code.
 
-### Typed but not registered
+- **Not obtainable at any free source** (`private/specs/mp4-registered/REPORT.md`
+  section 4): OMAF, DMB-MAF, JPEG XS Part 3, the Partial File Format, the IFE
+  specification, MPEG-D Dynamic Range Control, Sony XAVC, and CENC's bit layouts.
+- **Vendor-absent**: the legacy QuickTime/Pro Apps four-CCs and the other vendor
+  registrations whose document is not published at any price.
+- **A held document that does not define the code**: where the free copy names a
+  code in a table but carries no layout for it, it is not counted as held, so
+  the code stays pinned as not held.
+
+| Specification | Codes |
+|---|---:|
+| OMAF | 80 |
+| NALu Video | 54 |
+| DMB-MAF | 16 |
+| JPXS | 15 |
+| ISO-Partial | 15 |
+| CENC | 13 |
+| IFE | 13 |
+| DRC | 11 |
+| Sony | 9 |
+| JPEG XL | 8 |
+| Metrics | 6 |
+| Digital Voodoo | 6 |
+| Dolby | 5 |
+| JPEGAI | 5 |
+| BitJazz | 5 |
+| OMA DRM 2.1 | 4 |
+| 3GPP2 | 4 |
+| 3GPP-VR | 4 |
+| iTunes | 4 |
+| SAVX | 4 |
+| DTS-UHD | 4 |
+| NGA.STND.0076 | 3 |
+| Hipix | 3 |
+| HEIF | 3 |
+| SDV | 3 |
+| Youtube | 3 |
+| Canon | 3 |
+| SL-HDR | 3 |
+| OGC 24-038 | 3 |
+| VPxx | 3 |
+| ISO Variants | 3 |
+| id3v2 | 2 |
+| ONVIF | 2 |
+| Samsung | 2 |
+| T-AI-109.7 | 2 |
+| ATSC 3.0 A345 | 2 |
+| SCTE-215-1-1b | 2 |
+| AOM-IAMF | 2 |
+| MPEG-21 | 2 |
+| OMA DRM XBS | 2 |
+| Deprecated | 2 |
+| Auro | 2 |
+| OpenAPV | 2 |
+| Dirac | 2 |
+| DTS | 2 |
+| Event Message | 2 |
+| Dolby MLP | 2 |
+| SCL6 | 2 |
+| Universal Music Group | 1 |
+| ATSC 3.0 A337 | 1 |
+| WhatsApp | 1 |
+| MPEG-VSAF | 1 |
+| DASH-IF watermarking | 1 |
+| QT | 1 |
+| OMArlin | 1 |
+| AppleCTLC | 1 |
+| ETSI AC-4 | 1 |
+| 3GPP-DASH | 1 |
+| 3GPP-TVP | 1 |
+| ARRI | 1 |
+| Convergent | 1 |
+| Leica | 1 |
+| ISO-MAF | 1 |
+| IEC 62592 | 1 |
+| Ross | 1 |
+| CMAF-ID3 | 1 |
+| Blinkbox | 1 |
+| Casio | 1 |
+| DTS-HD | 1 |
+| DxO | 1 |
+| MPEG-SD | 1 |
+| ISMACryp2 | 1 |
+| MMT | 1 |
+| Apple HEVC Alpha | 1 |
+| Nikon | 1 |
+| Panasonic | 1 |
+| PIFF | 1 |
+| Panasonic Video Intercom | 1 |
+| QT-TN2162 | 1 |
+| Avid | 1 |
+| see (1) below | 1 |
+| FF Video Codec | 1 |
+| Avs2 | 1 |
+| CamMotion | 1 |
+| GB-T-20090-9 | 1 |
+| DRA | 1 |
+| ITU G.719 | 1 |
+| RealHD | 1 |
+| 3GPP | 1 |
+| SMPTE | 1 |
+| UWA | 1 |
+| Dolby Vision | 1 |
+| CineForm | 1 |
+| Matrox | 1 |
+| **Total** | 1566 | 764 | 270 | 386 | 146 |
+
+## Typed but not registered
 
 Codes the crate types that no MP4RA table lists, each explained:
 

@@ -18,6 +18,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no box covers are kept in wire order, so real files round-trip byte for
   byte; a cookie box that does not parse is carried opaque. The `alac` row of
   the MP4RA sample-entry table is now typed.
+- The MP4 file format's remaining object-descriptor and handler surface
+  (ISO/IEC 14496-14:2003): the MPEG-4 stream handler types (`odsm`, `sdsm`,
+  `crsm`, `ipsm`, `m7sm`, `ocsm`, `mjsm`) and the `mp41`/`mp42` brands are typed
+  values, and the `mp4s` and `m4ae` sample entries route through
+  `SampleEntryVariant::{Mp4s, Mp4AudioEnhancement}` instead of staying opaque
+  (they keep their `esds` child).
+- `mp4esds::Mpeg4ExtensionDescriptorsBox` (`m4ds`, ISO/IEC 14496-15:2017
+  §5.4.2.1): the extension descriptors an AVC sample entry may carry, each read
+  through the `esds` descriptor vocabulary.
+- `visual_ext::FieldHandlingBox` (`fiel`, QuickTime video sample description
+  extension) with `FieldOrder`.
+- The NAL-unit video sample entry list gains the HEVC family entries and the
+  extraction entries (`hvc3`, `hev3`, `hvt2`, `hvt3`, `lhe1`) and the MPEG-5
+  EVC entries (`evc1`, `evm1`, `evs1`, `evs2`), which share the one
+  `VisualSampleEntry` type the crate already parses.
+- The OMA DRM `odkm` restricted scheme type.
+- `nalu_substream`: the scaled and multiview sub-stream information boxes of
+  ISO/IEC 14496-15:2010 Annexes F and G — `ldep`, `buff`, `svdr`, `svip`,
+  `svpr`, `rrgn`, `tiri`, `tibr`, `mvcg` and `mvra` — each with its reserved
+  fields carried as read, and `mvcg` keeping an entry type the syntax does not
+  define together with the rest of the box. The MP4RA table types the nine
+  with a proven instance; `svpr`'s is pinned held-untyped until its own
+  instance is proven.
+- The NAL-unit video sample entries the HEVC and EVC families register
+  (`hvc3`, `hev3`, `hvt2`, `hvt3`, `lhe1`, `evc1`, `evm1`, `evs1`, `evs2`)
+  parse as `NaluVideoSampleEntry`.
+- `registered::RestrictedSchemeType::Vvvc` (`vvvc`).
 - The reader takes a caller policy for what a report of skipped content means
   (`ReaderConfig::with_damage_policy`, `ItemReaderConfig::with_damage_policy`,
   `broadcast_core::damage::DamagePolicy`): the default publishes every report

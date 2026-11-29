@@ -204,6 +204,138 @@ impl Serialize for CleanApertureBox {
 }
 
 // ---------------------------------------------------------------------------
+// FieldHandlingBox — fiel (QuickTime video sample description extension)
+// ---------------------------------------------------------------------------
+
+/// The field handling box (`fiel`) — QuickTime File Format, "Video sample
+/// description extensions" (`private/specs/apple_quicktime_file_format_online/`,
+/// `video_sample_description_extensions.json`).
+///
+/// Two 8-bit integers placed after the colour table: the field count (1 for a
+/// progressive image, 2 for interlaced) and, when the count is 2, the field
+/// ordering. Both are carried as read, because the document lists the orderings
+/// with their meanings and leaves other values to the decompressor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct FieldHandlingBox {
+    field_count: u8,
+    field_order: u8,
+}
+
+impl FieldHandlingBox {
+    /// One progressive field with no ordering.
+    #[must_use]
+    pub const fn progressive() -> Self {
+        Self {
+            field_count: 1,
+            field_order: 0,
+        }
+    }
+
+    /// Two fields with the ordering byte the document gives them.
+    #[must_use]
+    pub const fn interlaced(order: FieldOrder) -> Self {
+        Self {
+            field_count: 2,
+            field_order: order.to_byte(),
+        }
+    }
+
+    /// `field_count`.
+    #[must_use]
+    pub const fn field_count(&self) -> u8 {
+        self.field_count
+    }
+
+    /// `field_order`, as read.
+    #[must_use]
+    pub const fn field_order(&self) -> u8 {
+        self.field_order
+    }
+
+    /// The ordering the second byte names, when it is one the document defines.
+    #[must_use]
+    pub const fn order(&self) -> Option<FieldOrder> {
+        match self.field_order {
+            1 => Some(FieldOrder::TopEarliestTopFirst),
+            6 => Some(FieldOrder::BottomEarliestBottomFirst),
+            9 => Some(FieldOrder::BottomEarliestTopFirst),
+            14 => Some(FieldOrder::TopEarliestBottomFirst),
+            _ => None,
+        }
+    }
+}
+
+/// The field orderings QuickTime's `fiel` box defines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub enum FieldOrder {
+    /// The top field is displayed earliest and stored first.
+    TopEarliestTopFirst,
+    /// The bottom field is displayed earliest and stored first.
+    BottomEarliestBottomFirst,
+    /// The bottom field is displayed earliest; the top field is stored first.
+    BottomEarliestTopFirst,
+    /// The top field is displayed earliest; the bottom field is stored first.
+    TopEarliestBottomFirst,
+}
+
+impl FieldOrder {
+    /// The `field_order` byte.
+    #[must_use]
+    pub const fn to_byte(self) -> u8 {
+        match self {
+            Self::TopEarliestTopFirst => 1,
+            Self::BottomEarliestBottomFirst => 6,
+            Self::BottomEarliestTopFirst => 9,
+            Self::TopEarliestBottomFirst => 14,
+        }
+    }
+
+    /// The spec token, per the #204 label convention.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::TopEarliestTopFirst => "top-earliest, top-first",
+            Self::BottomEarliestBottomFirst => "bottom-earliest, bottom-first",
+            Self::BottomEarliestTopFirst => "bottom-earliest, top-first",
+            Self::TopEarliestBottomFirst => "top-earliest, bottom-first",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(FieldOrder);
+
+impl<'a> Parse<'a> for FieldHandlingBox {
+    type Error = Error;
+
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        need_in(bytes, FIEL_BODY_LEN, "fiel body")?;
+        Ok(Self {
+            field_count: bytes[0],
+            field_order: bytes[1],
+        })
+    }
+}
+
+impl Serialize for FieldHandlingBox {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        FIEL_BODY_LEN
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        need_out(buf, FIEL_BODY_LEN)?;
+        buf[0] = self.field_count;
+        buf[1] = self.field_order;
+        Ok(FIEL_BODY_LEN)
+    }
+}
+
+// ---------------------------------------------------------------------------
 // ColourInformationBox — colr (§12.1.5.2)
 // ---------------------------------------------------------------------------
 
@@ -287,6 +419,8 @@ impl core::fmt::Display for ColourType {
 /// `full_range_flag(1)` + `reserved(7)`.
 const NCLX_PARAMS_LEN: usize = 7;
 const PASP_BODY_LEN: usize = core::mem::size_of::<u32>() * 2;
+/// `fiel`'s two 8-bit integers: the field count and the field ordering.
+const FIEL_BODY_LEN: usize = 2;
 const CLAP_FIELD_LEN: usize = core::mem::size_of::<u32>();
 const CLAP_FIELD_COUNT: usize = 8;
 const CLAP_BODY_LEN: usize = CLAP_FIELD_LEN * CLAP_FIELD_COUNT;
