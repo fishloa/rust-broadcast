@@ -18,6 +18,7 @@ mod data_unit_id;
 mod error;
 mod line_header;
 mod payload;
+pub mod teletext;
 
 pub use data_unit_id::{
     DataUnitId, ID_CLOSED_CAPTIONING, ID_EBU_TELETEXT_NON_SUBTITLE, ID_EBU_TELETEXT_SUBTITLE,

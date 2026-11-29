@@ -6,11 +6,10 @@
 //! selection, Table 35/36 Latin G0 character set; the Table 36 reading is in
 //! `private/specs-verified/dvb/timed-metadata/teletext-national-options.md`).
 //!
-//! `dvb-vbi` carries the EN 301 775 VBI PES framing (`TeletextDataField`, a
-//! 42-byte opaque `txt_data_block`) but — by its own module docs — does not
-//! decode EN 300 706 (a large, separate spec covering FEC, character sets and
-//! page composition, not carriage). This module owns that decode, consuming
-//! only `dvb_vbi::TeletextDataField`'s raw bytes:
+//! [`TeletextDataField`] carries the EN 301 775 VBI PES framing, a 42-byte
+//! `txt_data_block` opaque to the carriage layer. This module owns the
+//! EN 300 706 decode of that block, and [`PageAssembler`] composes one
+//! `(magazine, page)` into display text:
 //!
 //! - [`decode_hamming_8_4`] / [`encode_hamming_8_4`] — the 4-data-bit +
 //!   4-parity-bit code protecting packet addresses and page header fields
@@ -33,7 +32,7 @@
 //! - `PageAssembler` (crate-private) — accumulates a single tracked
 //!   `(magazine, page)`'s row packets (`Y=1..=24`) into display text,
 //!   applying the erase-page (C4) and inhibit-display (C10) control bits;
-//!   drives [`crate::webvtt::TeletextCueExtractor`].
+//!   composed by [`PageAssembler`], the text a subtitle extractor diffs.
 //!
 //! # Documented losses (first pass, matching this crate's `cc-data`
 //! extractors' lossy-by-design philosophy)
@@ -54,9 +53,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// Bytes in one `txt_data_block` (EN 300 706 packet as carried by an
-/// EN 301 775 VBI data field).
-pub const TXT_DATA_BLOCK_LEN: usize = 42;
+use crate::payload::{TXT_DATA_BLOCK_LEN, TeletextDataField};
 
 /// Wire bit positions of the Hamming-8/4 protection bits P1-P4
 /// (ETSI EN 300 706 §8.2, transmission order, LSB first).
@@ -401,7 +398,7 @@ pub struct PacketAddress {
 }
 
 /// Decode the 2-byte packet address prefix (`txt_data_block[0..2]` of a
-/// [`dvb_vbi::TeletextDataField`] — EN 300 706 bytes 4-5, since
+/// [`TeletextDataField`] — EN 300 706 bytes 4-5, since
 /// `txt_data_block` starts after the clock-run-in/framing-code).
 ///
 /// Returns `None` if either byte is an uncorrectable (double-bit-error)
@@ -569,9 +566,9 @@ fn render_row(codes: &RowCodes, option: NationalOption, boxed_page: bool) -> Str
 /// Accumulates one tracked `(magazine, page)`'s row packets into display
 /// text (ETSI EN 300 706 §7.2: a page's body is its header packet plus all
 /// subsequent `Y=1..=24` packets in the same magazine, up to the next
-/// header). Crate-private: the public surface is
-/// [`crate::webvtt::TeletextCueExtractor`].
-pub(crate) struct PageAssembler {
+/// header).
+#[derive(Debug, Clone)]
+pub struct PageAssembler {
     magazine: u8,
     page: u8,
     /// Whether the magazine's most-recently-seen header packet matched
@@ -586,7 +583,11 @@ pub(crate) struct PageAssembler {
 }
 
 impl PageAssembler {
-    pub(crate) fn new(magazine: u8, page: u8) -> Self {
+    /// A new assembler tracking the given `(magazine, page)` (magazine
+    /// `1..=8`; page `Pt << 4 | Pu`, e.g. `0x88` for the common "page 888"
+    /// subtitle convention).
+    #[must_use]
+    pub fn new(magazine: u8, page: u8) -> Self {
         PageAssembler {
             magazine,
             page,
@@ -598,7 +599,9 @@ impl PageAssembler {
         }
     }
 
-    pub(crate) fn push(&mut self, field: &dvb_vbi::TeletextDataField) {
+    /// Feed one data field. Fields of another magazine, of another page, or
+    /// of a row outside `Y=1..=24` are ignored.
+    pub fn push(&mut self, field: &TeletextDataField) {
         // EN 300 706 transmits each byte of the magazine/packet address and
         // data block LSB-first (§7.1.2/§8.1/§8.2's "bslbf" fields, EN 301 775
         // §4.5) — `txt_data_block_logical()` undoes that wire order; run
@@ -636,7 +639,8 @@ impl PageAssembler {
     /// The currently displayed subtitle text: non-empty rows 1-24 as rendered
     /// by [`render_row`], in row order, joined with `\n`. Empty if the page
     /// is currently inhibited (C10) or no row is non-empty.
-    pub(crate) fn display_text(&self) -> String {
+    #[must_use]
+    pub fn display_text(&self) -> String {
         if self.inhibited {
             return String::new();
         }
@@ -654,6 +658,8 @@ impl PageAssembler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::line_header::LineHeader;
+    use crate::payload::FRAMING_CODE_EBU;
     use alloc::vec;
 
     #[test]
@@ -1299,14 +1305,14 @@ mod tests {
         b
     }
 
-    pub(super) fn field_from_block(block: [u8; 42], line: u8) -> dvb_vbi::TeletextDataField {
+    pub(super) fn field_from_block(block: [u8; 42], line: u8) -> TeletextDataField {
         // `build_header_block`/`build_row_block` produce the spec's own
         // (canonical) byte values via `encode_hamming_8_4`/`set_odd_parity`;
         // reverse each bit to emulate the LSB-first wire bytes `push` now
         // un-reverses, so these tests exercise the real wire path.
-        dvb_vbi::TeletextDataField {
-            header: dvb_vbi::LineHeader::new(true, line % 24),
-            framing_code: dvb_vbi::FRAMING_CODE_EBU,
+        TeletextDataField {
+            header: LineHeader::new(true, line % 24),
+            framing_code: FRAMING_CODE_EBU,
             txt_data_block: block.map(u8::reverse_bits),
         }
     }
