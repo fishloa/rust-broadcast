@@ -745,6 +745,11 @@ mod tests {
             ProgramArchive::from_dir_name("cam", "CAM@1538"),
             Some(ProgramArchive::Program(1538))
         );
+        assert_eq!(
+            ProgramArchive::from_dir_name("cam", "cam@01538"),
+            None,
+            "only canonical decimal names a program archive"
+        );
         for other in [
             "cam",
             "cam@",
