@@ -36,7 +36,7 @@ use broadcast_core::len::{need_in, need_out};
 /// (this function's behavior until this fix) would, once every 2^26
 /// messages, emit a genuine data packet a real libsrt receiver reads as a
 /// filter-control message instead.
-#[cfg(feature = "tokio")]
+#[cfg(feature = "link")]
 pub(crate) fn next_message_number(n: u32) -> u32 {
     // Mask `n` down first: it is always already in range in practice (every
     // caller only ever feeds back a value this function returned), but doing
@@ -300,7 +300,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "link")]
     fn next_message_number_wraps_at_26_bits() {
         assert_eq!(next_message_number(0), 1);
         assert_eq!(
@@ -318,7 +318,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "tokio")]
+    #[cfg(feature = "link")]
     fn next_message_number_result_always_serializes() {
         // Every value this function can ever produce must fit the 26-bit
         // field — this is the actual invariant the panic bug violated.

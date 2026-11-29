@@ -34,9 +34,8 @@ smooth-runtime     = { path = "../smooth-runtime", version = "0.4.0" }
 rtsp-runtime       = { path = "../rtsp-runtime", version = "0.14.0", default-features = false }
 sdp-types          = { workspace = true }
 rtp-packet         = { path = "../rtp-packet", version = "0.9.0", default-features = false, features = ["std"] }
-srt-runtime        = { path = "../srt-runtime", version = "0.12.0", default-features = false, features = ["std", "crypto"] }
+srt-runtime        = { path = "../srt-runtime", version = "0.12.0", default-features = false, features = ["std", "crypto", "link"] }
 rtmp-runtime       = { path = "../rtmp-runtime", version = "0.12.0", default-features = false, features = ["target"] }
-sha2               = { version = "0.11", default-features = false }
 rustls-pki-types  = { version = "1", default-features = false, features = ["alloc"] }
 zeroize            = { version = "1", default-features = false, features = ["alloc"] }
 url                = "2"
