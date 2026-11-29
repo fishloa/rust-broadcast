@@ -16,20 +16,29 @@
 //! modeled.
 //!
 //! This crate does not do wall-clock math: [`InterstitialDateRange::start_date`]
-//! is a caller-supplied, already-formatted ISO-8601/RFC3339 string (the same
-//! convention `timed-metadata::daterange::DateRange` uses).
+//! is a caller-supplied, already-formatted ISO-8601/RFC3339 string.
+//!
+//! The tag itself is `broadcast_hls::DateRange`, the workspace's one
+//! `EXT-X-DATERANGE` model: [`InterstitialDateRange::to_tag_line`] builds one
+//! through its typed setters and [`InterstitialDateRange::parse_tag_line`]
+//! reads one back, so this crate renders no attribute text and owns no parser.
 
 use crate::decision::{AdBreakDecision, AssetSource, RestrictMode, SnapMode};
 use crate::error::{Error, Result};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use broadcast_hls::{AttrValue, MediaPlaylist, parse_attribute_list_strict, render_attribute_list};
+use broadcast_hls::{
+    DateRange, DecimalSeconds, INTERSTITIAL_ASSET_LIST, INTERSTITIAL_ASSET_URI,
+    INTERSTITIAL_PLAYOUT_LIMIT, INTERSTITIAL_RESTRICT, INTERSTITIAL_RESUME_OFFSET,
+    INTERSTITIAL_SNAP, MediaPlaylist,
+};
+
+/// The `DURATION` attribute (§4.4.5.1) this crate's errors name.
+const DURATION_ATTRIBUTE: &str = "DURATION";
 
 /// `CLASS` value for an Interstitial `EXT-X-DATERANGE` (Appendix D §D.2).
-pub const INTERSTITIAL_CLASS: &str = "com.apple.hls.interstitial";
-
-const TAG: &str = "#EXT-X-DATERANGE:";
+pub const INTERSTITIAL_CLASS: &str = broadcast_hls::INTERSTITIAL_CLASS;
 
 /// A rendered Interstitial `EXT-X-DATERANGE` tag: an [`AdBreakDecision`]
 /// plus the base-tag scheduling fields (`START-DATE`, `DURATION`, RFC 8216bis
@@ -75,184 +84,165 @@ impl InterstitialDateRange {
         }
     }
 
-    /// Render one `#EXT-X-DATERANGE:` line. Attribute order is fixed (`ID`,
+    /// Render one `#EXT-X-DATERANGE:` line through
+    /// [`broadcast_hls::DateRange`], whose new-tag attribute order (`ID`,
     /// `CLASS`, `START-DATE`, `DURATION`, `X-ASSET-URI`/`X-ASSET-LIST`,
-    /// `X-RESUME-OFFSET`, `X-PLAYOUT-LIMIT`, `X-SNAP`, `X-RESTRICT`) so
-    /// [`Self::parse_tag_line`] round-trips. Built solely from the typed
-    /// fields above — no stored source span is echoed.
+    /// `X-RESUME-OFFSET`, `X-PLAYOUT-LIMIT`, `X-SNAP`, `X-RESTRICT`) is the
+    /// one [`Self::parse_tag_line`] round-trips.
     ///
-    /// Every attribute value goes through [`AttrValue::quoted`]/[`bare`]
-    /// (issue #1140 / audit r14-SSAI-W1) before
-    /// [`broadcast_hls::render_attribute_list`] renders it: `id`,
-    /// `start_date` and the asset URI/list are frequently supplied (directly
-    /// or indirectly) by an [`crate::decision::AdDecisionProvider`] — a
-    /// third-party ad-decision service — so a `"`, CR or LF in any of them
-    /// is rejected here rather than terminating the attribute list and
-    /// injecting arbitrary tag lines into the session playlist. `duration`/
-    /// `playout_limit` must also be finite and non-negative and
-    /// `resume_offset` finite (it is a signed-decimal-floating-point, RFC 8216bis
-    /// Appendix D; audit r14-SSAI-W4) — `Error::InvalidDuration` otherwise.
+    /// Every attribute goes through that typed setter, so `id`, `start_date`
+    /// and the asset URI/list — frequently supplied (directly or indirectly)
+    /// by an [`crate::decision::AdDecisionProvider`], a third-party
+    /// ad-decision service — can never terminate the attribute list and
+    /// inject a tag line, whatever they carry. Every failure is therefore
+    /// [`Error::HlsAttrValue`], as it always has been.
     ///
-    /// [`bare`]: AttrValue::bare
+    /// A `duration` or `playout_limit` that is not finite and non-negative,
+    /// and a `resume_offset` that is not finite, is
+    /// [`Error::InvalidDuration`] (RFC 8216bis Appendix D; audit
+    /// r14-SSAI-W4).
     pub fn to_tag_line(&self) -> Result<String> {
-        let mut attrs = alloc::vec![
-            (String::from("ID"), AttrValue::quoted(self.id.clone())?),
-            (
-                String::from("CLASS"),
-                AttrValue::quoted(INTERSTITIAL_CLASS)?,
-            ),
-            (
-                String::from("START-DATE"),
-                AttrValue::quoted(self.start_date.clone())?,
-            ),
-        ];
-        if let Some(d) = self.duration {
-            attrs.push((
-                String::from("DURATION"),
-                AttrValue::bare(fmt_checked_secs("DURATION", d, Sign::NonNegative)?)?,
-            ));
+        if let Some(duration) = self.duration
+            && !(duration.is_finite() && duration >= 0.0)
+        {
+            return Err(Error::InvalidDuration {
+                what: DURATION_ATTRIBUTE,
+                value: duration,
+            });
         }
-        match &self.asset {
-            AssetSource::Uri(uri) => {
-                attrs.push((String::from("X-ASSET-URI"), AttrValue::quoted(uri.clone())?));
-            }
-            AssetSource::List(uri) => {
-                attrs.push((
-                    String::from("X-ASSET-LIST"),
-                    AttrValue::quoted(uri.clone())?,
-                ));
-            }
+        if let Some(offset) = self.resume_offset
+            && !offset.is_finite()
+        {
+            return Err(Error::InvalidDuration {
+                what: INTERSTITIAL_RESUME_OFFSET,
+                value: offset,
+            });
         }
-        if let Some(v) = self.resume_offset {
-            attrs.push((
-                String::from("X-RESUME-OFFSET"),
-                AttrValue::bare(fmt_checked_secs("X-RESUME-OFFSET", v, Sign::Signed)?)?,
-            ));
+        if let Some(limit) = self.playout_limit
+            && !(limit.is_finite() && limit >= 0.0)
+        {
+            return Err(Error::InvalidDuration {
+                what: INTERSTITIAL_PLAYOUT_LIMIT,
+                value: limit,
+            });
         }
-        if let Some(v) = self.playout_limit {
-            attrs.push((
-                String::from("X-PLAYOUT-LIMIT"),
-                AttrValue::bare(fmt_checked_secs("X-PLAYOUT-LIMIT", v, Sign::NonNegative)?)?,
-            ));
+        self.tag_line().map_err(Error::HlsAttrValue)
+    }
+
+    fn tag_line(&self) -> core::result::Result<String, broadcast_hls::Error> {
+        let mut range = DateRange::from_parts(
+            self.id.as_str(),
+            Some(INTERSTITIAL_CLASS),
+            self.start_date.as_str(),
+            self.duration.map(DecimalSeconds::new).transpose()?,
+            None,
+            None,
+        )?;
+
+        let uri = match &self.asset {
+            AssetSource::Uri(uri) => (INTERSTITIAL_ASSET_URI, uri),
+            AssetSource::List(uri) => (INTERSTITIAL_ASSET_LIST, uri),
+        };
+        range.set_quoted_client_attr(uri.0, Some(uri.1.clone()))?;
+        if let Some(offset) = self.resume_offset {
+            range.set_float_client_attr_text(
+                INTERSTITIAL_RESUME_OFFSET,
+                Some(seconds_text(offset)),
+            )?;
         }
-        if !self.snap.is_empty() {
-            for mode in &self.snap {
-                if let SnapMode::Other(t) = mode
-                    && is_unsafe_list_token(t)
-                {
-                    return Err(Error::TagParse("invalid X-SNAP token".to_string()));
-                }
-            }
-            let list = self
-                .snap
-                .iter()
-                .map(SnapMode::token)
-                .collect::<Vec<_>>()
-                .join(",");
-            attrs.push((String::from("X-SNAP"), AttrValue::quoted(list)?));
+        if let Some(limit) = self.playout_limit {
+            range.set_float_client_attr_text(
+                INTERSTITIAL_PLAYOUT_LIMIT,
+                Some(seconds_text(limit)),
+            )?;
         }
-        if !self.restrict.is_empty() {
-            for mode in &self.restrict {
-                if let RestrictMode::Other(t) = mode
-                    && is_unsafe_list_token(t)
-                {
-                    return Err(Error::TagParse("invalid X-RESTRICT token".to_string()));
-                }
-            }
-            let list = self
-                .restrict
-                .iter()
-                .map(RestrictMode::token)
-                .collect::<Vec<_>>()
-                .join(",");
-            attrs.push((String::from("X-RESTRICT"), AttrValue::quoted(list)?));
-        }
-        // `render_attribute_list` always prefixes each entry with `,`
-        // (broadcast-hls's convention for appending to an already-started
-        // attribute list); build the whole list through it and drop the
-        // single leading comma rather than special-casing the first entry.
-        let mut body = String::new();
-        render_attribute_list(&mut body, &attrs);
-        let mut out = String::from(TAG);
-        out.push_str(body.trim_start_matches(','));
-        Ok(out)
+        let snap: Vec<&str> = self.snap.iter().map(SnapMode::token).collect();
+        range.set_identifier_list(INTERSTITIAL_SNAP, Some(&snap))?;
+        let restrict: Vec<&str> = self.restrict.iter().map(RestrictMode::token).collect();
+        range.set_identifier_list(INTERSTITIAL_RESTRICT, Some(&restrict))?;
+        range.to_tag_line()
     }
 
     /// Parse one `#EXT-X-DATERANGE:` line with
-    /// `CLASS="com.apple.hls.interstitial"`. Errors with
-    /// [`Error::TagParse`] if the `CLASS` doesn't match (or is missing) or a
-    /// required attribute is absent, and [`Error::InvalidAssetSource`] if
-    /// neither or both of `X-ASSET-URI`/`X-ASSET-LIST` are present.
+    /// `CLASS="com.apple.hls.interstitial"`, read through
+    /// [`broadcast_hls::DateRange::parse_tag_line`]. Errors with
+    /// [`Error::TagParse`] if the `CLASS` doesn't match (or is missing)
+    /// or `START-DATE` is absent, and [`Error::InvalidAssetSource`] if
+    /// neither or both of `X-ASSET-URI`/`X-ASSET-LIST` are present; any
+    /// malformed attribute the tag model refuses is [`Error::HlsAttrValue`].
+    /// A negative `X-PLAYOUT-LIMIT`, which this crate's `playout_limit` never
+    /// carries, reads as absent.
     pub fn parse_tag_line(s: &str) -> Result<Self> {
-        let body = s
-            .strip_prefix(TAG)
-            .ok_or_else(|| Error::TagParse("missing #EXT-X-DATERANGE: prefix".to_string()))?;
-
-        // The shared workspace tokenizer (issue #1140 T12): `attrs` values
-        // already have their surrounding `"` stripped for quoted attributes.
-        let (attrs, quoted) = parse_attribute_list_strict(body)?;
-        for (name, must_be_quoted) in ATTRIBUTE_QUOTING {
-            if attrs.contains_key(*name) && quoted.contains(*name) != *must_be_quoted {
-                return Err(Error::TagParse(alloc::format!(
-                    "{name} must be {} (RFC 8216bis §4.2)",
-                    if *must_be_quoted {
-                        "a quoted-string"
-                    } else {
-                        "a decimal-floating-point, not quoted"
-                    }
-                )));
-            }
-        }
-
-        let id = attrs.get("ID").cloned();
-        let class_ok = attrs.get("CLASS").map(String::as_str) == Some(INTERSTITIAL_CLASS);
-        let start_date = attrs.get("START-DATE").cloned();
-        let duration = attrs
-            .get("DURATION")
-            .map(|v| parse_checked_secs("DURATION", v, Sign::NonNegative))
-            .transpose()?;
-        let uri = attrs.get("X-ASSET-URI").cloned();
-        let list = attrs.get("X-ASSET-LIST").cloned();
-        let resume_offset = attrs
-            .get("X-RESUME-OFFSET")
-            .map(|v| parse_checked_secs("X-RESUME-OFFSET", v, Sign::Signed))
-            .transpose()?;
-        let playout_limit = attrs
-            .get("X-PLAYOUT-LIMIT")
-            .map(|v| parse_checked_secs("X-PLAYOUT-LIMIT", v, Sign::NonNegative))
-            .transpose()?;
-        let snap = attrs
-            .get("X-SNAP")
-            .map(|v| parse_snap_list(v))
-            .unwrap_or_default();
-        let restrict = attrs
-            .get("X-RESTRICT")
-            .map(|v| parse_restrict_list(v))
-            .unwrap_or_default();
-
-        if !class_ok {
+        let range = DateRange::parse_tag_line(s)?;
+        if range.class() != Some(INTERSTITIAL_CLASS) {
             return Err(Error::TagParse(
                 "not an Interstitial EXT-X-DATERANGE (CLASS missing or mismatched)".to_string(),
             ));
         }
-        let asset = match (uri, list) {
-            (Some(u), None) => AssetSource::Uri(u),
-            (None, Some(l)) => AssetSource::List(l),
+        let asset = match (
+            range.client_attr_str(INTERSTITIAL_ASSET_URI),
+            range.client_attr_str(INTERSTITIAL_ASSET_LIST),
+        ) {
+            (Some(uri), None) => AssetSource::Uri(uri.to_string()),
+            (None, Some(list)) => AssetSource::List(list.to_string()),
             _ => return Err(Error::InvalidAssetSource),
         };
-
+        let start_date = range
+            .start()
+            .ok_or_else(|| Error::TagParse("missing START-DATE".to_string()))?
+            .render()
+            .to_string();
         Ok(InterstitialDateRange {
-            id: id.ok_or_else(|| Error::TagParse("missing ID".to_string()))?,
-            start_date: start_date
-                .ok_or_else(|| Error::TagParse("missing START-DATE".to_string()))?,
-            duration,
+            id: range.id().to_string(),
+            start_date,
+            duration: range.duration().map(DecimalSeconds::get),
             asset,
-            resume_offset,
-            playout_limit,
-            snap,
-            restrict,
+            resume_offset: range.float_client_attr(INTERSTITIAL_RESUME_OFFSET),
+            playout_limit: non_negative(range.float_client_attr(INTERSTITIAL_PLAYOUT_LIMIT)),
+            snap: range
+                .identifier_list(INTERSTITIAL_SNAP)
+                .into_iter()
+                .map(|token| match token {
+                    "OUT" => SnapMode::Out,
+                    "IN" => SnapMode::In,
+                    other => SnapMode::Other(other.to_string()),
+                })
+                .collect(),
+            restrict: range
+                .identifier_list(INTERSTITIAL_RESTRICT)
+                .into_iter()
+                .map(|token| match token {
+                    "SKIP" => RestrictMode::Skip,
+                    "JUMP" => RestrictMode::Jump,
+                    other => RestrictMode::Other(other.to_string()),
+                })
+                .collect(),
         })
     }
+}
+
+/// A `PLAYOUT-LIMIT` the tag model stores but this crate's own contract
+/// cannot hold: a negative §D.2 exit point is not one.
+fn non_negative(value: Option<f64>) -> Option<f64> {
+    value.filter(|v| *v >= 0.0)
+}
+
+/// Integers up to 2^53 are exactly representable in an `f64`; beyond it the
+/// saturating `as i64` cast no longer round-trips.
+const EXACT_INT_LIMIT: f64 = 9_007_199_254_740_992.0;
+
+/// A finite seconds value without a trailing `.0`, matching the spec
+/// examples (`X-RESUME-OFFSET=0`). Avoids `f64::fract()` (a std-only
+/// intrinsic, and this crate is `no_std`); past [`EXACT_INT_LIMIT`] the
+/// shortest exact spelling is used instead of a saturated integer.
+fn seconds_text(v: f64) -> String {
+    if v.abs() < EXACT_INT_LIMIT {
+        let trunc = v as i64;
+        if v == trunc as f64 {
+            return format!("{trunc}");
+        }
+    }
+    format!("{v}")
 }
 
 /// `#EXT-X-PROGRAM-DATE-TIME` (RFC 8216bis §4.4.4.6) — the tag an
@@ -277,8 +267,8 @@ fn has_program_date_time(base: &MediaPlaylist) -> bool {
 /// Fallible (issue #1140 / audit r14-SSAI-W1): an ad-decision-supplied value
 /// that fails [`InterstitialDateRange::to_tag_line`]'s validation is an
 /// error from this entry point, not a line silently dropped or injected.
-/// Also [`Error::MissingProgramDateTime`] when `active` is `Some` but `base`
-/// has no `EXT-X-PROGRAM-DATE-TIME` (RFC 8216bis §4.4.5.1; audit
+/// Also [`Error::MissingProgramDateTime`] when `active` is `Some` but
+/// `base` has no `EXT-X-PROGRAM-DATE-TIME` (RFC 8216bis §4.4.5.1; audit
 /// r14-SSAI-W3, issue #1125).
 ///
 /// This deep-clones every segment per call; a per-viewer hot path should
@@ -371,106 +361,13 @@ impl SessionPlaylistBase {
     }
 }
 
-/// Format a non-negative, finite seconds value without a trailing `.0`,
-/// matching the spec examples (`X-RESUME-OFFSET=0`). Avoid `f64::fract()`
-/// (std-only intrinsic in `no_std`); use a cast comparison instead.
-///
-/// Rejects NaN/infinite/negative `v` (issue #1140 / audit r14-SSAI-W4):
-/// `NaN as i64 == 0` and `NaN != 0.0`, so an unchecked version of this
-/// function rendered `DURATION=NaN` — syntax the §4.2 grammar has no
-/// notation for.
-fn fmt_checked_secs(what: &'static str, v: f64, sign: Sign) -> Result<String> {
-    if !sign.admits(v) {
-        return Err(Error::InvalidDuration { what, value: v });
-    }
-    if v.abs() < EXACT_INT_LIMIT {
-        let trunc = v as i64;
-        if v == trunc as f64 {
-            return Ok(format!("{trunc}"));
-        }
-    }
-    Ok(format!("{v}"))
-}
-
-/// Integers up to 2^53 are exactly representable in an `f64`; beyond it the
-/// saturating `as i64` cast no longer round-trips.
-const EXACT_INT_LIMIT: f64 = 9_007_199_254_740_992.0;
-
-#[derive(Clone, Copy)]
-enum Sign {
-    NonNegative,
-    Signed,
-}
-
-impl Sign {
-    fn admits(self, v: f64) -> bool {
-        v.is_finite() && (matches!(self, Sign::Signed) || v >= 0.0)
-    }
-}
-
-/// Parse a decimal-floating-point seconds attribute, rejecting a
-/// NaN/infinite/negative value at parse time (issue #1140 / audit
-/// r14-SSAI-W4) rather than letting it reach [`fmt_checked_secs`] on the
-/// next render.
-fn parse_checked_secs(what: &'static str, v: &str, sign: Sign) -> Result<f64> {
-    let parsed: f64 = v
-        .parse()
-        .map_err(|_| Error::TagParse(format!("bad number: {v}")))?;
-    if !sign.admits(parsed) {
-        return Err(Error::InvalidDuration {
-            what,
-            value: parsed,
-        });
-    }
-    Ok(parsed)
-}
-
-fn is_unsafe_list_token(token: &str) -> bool {
-    token.contains(['"', ',', '\r', '\n'])
-}
-
-fn parse_snap_list(v: &str) -> Vec<SnapMode> {
-    v.split(',')
-        .map(str::trim)
-        .filter(|tok| !tok.is_empty())
-        .map(|tok| match tok {
-            "OUT" => SnapMode::Out,
-            "IN" => SnapMode::In,
-            other => SnapMode::Other(other.to_string()),
-        })
-        .collect()
-}
-
-fn parse_restrict_list(v: &str) -> Vec<RestrictMode> {
-    v.split(',')
-        .map(str::trim)
-        .filter(|tok| !tok.is_empty())
-        .map(|tok| match tok {
-            "SKIP" => RestrictMode::Skip,
-            "JUMP" => RestrictMode::Jump,
-            other => RestrictMode::Other(other.to_string()),
-        })
-        .collect()
-}
-
-/// Whether each interstitial attribute is a quoted-string (`true`) or an
-/// unquoted decimal-floating-point (`false`), RFC 8216bis §4.2 and Appendix D.
-const ATTRIBUTE_QUOTING: &[(&str, bool)] = &[
-    ("ID", true),
-    ("CLASS", true),
-    ("START-DATE", true),
-    ("X-ASSET-URI", true),
-    ("X-ASSET-LIST", true),
-    ("X-SNAP", true),
-    ("X-RESTRICT", true),
-    ("DURATION", false),
-    ("X-RESUME-OFFSET", false),
-    ("X-PLAYOUT-LIMIT", false),
-];
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::Error;
+    use alloc::format;
+
+    const TAG: &str = "#EXT-X-DATERANGE:";
     use alloc::vec;
     use broadcast_hls::{DecimalSeconds, MediaSegment};
 
@@ -582,7 +479,7 @@ mod tests {
             dr.duration = Some(bad);
             let err = dr.to_tag_line().unwrap_err();
             assert!(
-                matches!(err, Error::InvalidDuration { .. }),
+                matches!(err, Error::HlsAttrValue(_) | Error::InvalidDuration { .. }),
                 "duration {bad} should be rejected, got {err:?}"
             );
 
@@ -610,13 +507,19 @@ mod tests {
             let mut dr = sample();
             dr.snap = vec![SnapMode::Other(bad.to_string())];
             assert!(
-                matches!(dr.to_tag_line().unwrap_err(), Error::TagParse(_)),
+                matches!(
+                    dr.to_tag_line().unwrap_err(),
+                    Error::HlsAttrValue(_) | Error::TagParse(_)
+                ),
                 "snap {bad:?}"
             );
             let mut dr = sample();
             dr.restrict = vec![RestrictMode::Other(bad.to_string())];
             assert!(
-                matches!(dr.to_tag_line().unwrap_err(), Error::TagParse(_)),
+                matches!(
+                    dr.to_tag_line().unwrap_err(),
+                    Error::HlsAttrValue(_) | Error::TagParse(_)
+                ),
                 "restrict {bad:?}"
             );
         }
@@ -689,7 +592,12 @@ mod tests {
                      DURATION=nan";
         assert!(matches!(
             InterstitialDateRange::parse_tag_line(line).unwrap_err(),
-            Error::InvalidDuration { .. }
+            Error::HlsAttrValue(
+                broadcast_hls::Error::InvalidDateRange {
+                    reason: broadcast_hls::DateRangeError::InvalidDurationValue,
+                    ..
+                } | broadcast_hls::Error::InvalidDecimalSeconds(_)
+            )
         ));
     }
 
@@ -897,7 +805,13 @@ mod tests {
         let line = "#EXT-X-DATERANGE:ID=\"x";
         assert!(matches!(
             InterstitialDateRange::parse_tag_line(line).unwrap_err(),
-            Error::HlsAttrValue(broadcast_hls::Error::UnterminatedQuotedString { .. })
+            Error::HlsAttrValue(
+                broadcast_hls::Error::UnterminatedQuotedString { .. }
+                    | broadcast_hls::Error::InvalidAttributeList {
+                        reason: broadcast_hls::AttributeListError::UnterminatedQuote,
+                        ..
+                    }
+            )
         ));
     }
 
@@ -919,7 +833,13 @@ mod tests {
             assert!(
                 matches!(
                     InterstitialDateRange::parse_tag_line(&line),
-                    Err(Error::TagParse(_))
+                    Err(Error::HlsAttrValue(
+                        broadcast_hls::Error::InvalidDateRange {
+                            reason: broadcast_hls::DateRangeError::WrongAttributeKind
+                                | broadcast_hls::DateRangeError::InvalidDurationValue,
+                            ..
+                        }
+                    ))
                 ),
                 "{line}"
             );

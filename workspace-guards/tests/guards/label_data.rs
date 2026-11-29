@@ -2236,6 +2236,7 @@ pub const TABLE: &[Crate] = &[
             "Direction",
             "CodecAttributeName",
             "IceConnectionState",
+            "AuthFailure",
         ]),
         min_enums: None,
     },

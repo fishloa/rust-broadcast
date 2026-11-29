@@ -26,10 +26,15 @@ fn malformed_hex_is_an_error_never_a_panic() {
 }
 
 #[test]
-fn valid_hex_round_trips_uppercase_and_accepts_either_prefix_case() {
+fn valid_hex_round_trips_and_lowercase_digits_are_refused() {
     let dr = DateRange::parse_tag_line(&line("0xFC3021")).unwrap();
-    assert_eq!(dr.scte35.as_ref().unwrap().raw, vec![0xFC, 0x30, 0x21]);
     assert!(dr.to_tag_line().unwrap().contains("SCTE35-OUT=0xFC3021"));
-    let lower = DateRange::parse_tag_line(&line("0Xfc3021")).unwrap();
-    assert_eq!(lower.scte35.unwrap().raw, vec![0xFC, 0x30, 0x21]);
+    assert_eq!(
+        dr.scte35().expect("the SCTE35-OUT payload").1,
+        vec![0xFC, 0x30, 0x21]
+    );
+    // An uppercase-only hexadecimal-sequence (§4.2): lowercase digits are
+    // refused, never silently re-spelled, and the decoder never panics.
+    let lower = DateRange::parse_tag_line(&line("0xfc3021"));
+    assert!(lower.is_err());
 }

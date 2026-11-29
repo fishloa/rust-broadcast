@@ -105,7 +105,9 @@ assert!(tag.contains("X-ASSET-URI=\"https://ads.example/ad-1.m3u8\""));
   a cue at `2^33 - 100` snaps to a boundary at `50` (150 ticks `After`), and
   there is one conditioning algorithm rather than a linear twin that dropped
   that break. Real cues are frequently not IDR-aligned (see below).
-- **`playlist`**: `InterstitialDateRange` renders / parses the interstitial tag;
+- **`playlist`**: `InterstitialDateRange` renders / parses the interstitial tag
+  through `broadcast_hls::DateRange`, the workspace's one `EXT-X-DATERANGE`
+  model (this crate builds no attribute text and owns no parser);
   `render_session_playlist` clones a base `MediaPlaylist` and appends the tag to
   `extra_tags`; `SessionPlaylistBase` renders the base once and splices the tag
   line per viewer with no per-viewer segment clone. Both refuse a base without
@@ -151,7 +153,8 @@ about alignment that is not there.
   concerns the shared media rings, not this crate.
 - `#![forbid(unsafe_code)]`; structured `thiserror` errors; spec enums carry the
   workspace `name()` + `Display` label pair; ad-decision-supplied strings are
-  rejected if they contain `"`, CR or LF (no tag injection).
+  rejected if they contain `"`, CR or LF (no tag injection), by the tag model's
+  typed setters.
 - 33-bit clock arithmetic goes through `broadcast_common::clock33`
   (`workspace-guards/tests/guards/clock33.rs` pins the one documented exception).
 

@@ -10,7 +10,7 @@
 //! prefix that could collide with another vendor or a future standard tag.
 //! Their values use the §4.2 attribute-list syntax.
 
-use broadcast_common::hex::hex_encode_upper;
+use broadcast_common::hex::hex_encode;
 use broadcast_hls::{
     AttrValue, ClientAttrName, CustomTag, CustomTagName, DateRange, DecimalSeconds, ProgramDateTime,
 };
@@ -197,8 +197,8 @@ pub fn programme_date_range(
                 AttrValue::quoted(title.clone())?,
             )?;
         } else {
-            let hex = format!("0x{}", hex_encode_upper(title.as_bytes()));
-            range.set_client_attr(ClientAttrName::new("X-TITLE-UTF8")?, bare(hex)?)?;
+            let hex = format!("0x{}", hex_encode(title.as_bytes()));
+            range.set_client_attr_hex(ClientAttrName::new("X-TITLE-UTF8")?, hex)?;
         }
     }
     Ok(range)

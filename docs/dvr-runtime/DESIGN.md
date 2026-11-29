@@ -317,8 +317,9 @@ broadcast-hls 0.8.1 already round-trips `EXT-X-BYTERANGE` (`MediaSegment::byte_r
 | H4 | `MediaPlaylist::render_header()`, `render_segment(i)`, `render_endlist()`; invariant `header + Σ render_segment(i) + endlist == to_m3u8()` pinned by a property test | append-only writing without hand-built text | additive |
 | H5 | `ParseDiagnosticKind::DanglingSegmentTags` (the enum is `#[non_exhaustive]`): an `#EXTINF`/`#EXT-X-BYTERANGE` with no URI at end of input is reported, not silently dropped | step 4 of the torn-line rule needs to see it | additive |
 
-All five are additive. Follow-up (separate issue, not blocking): `timed-metadata::DateRange` (timed-metadata
-`src/daterange.rs:61`) duplicates H1 and should move onto it.
+All five are additive. The duplication this design flagged is gone (#4227): `timed-metadata` maps SCTE-35
+onto `broadcast_hls::DateRange` and re-exports it, and `ssai-runtime` renders its Interstitial tag with it, so
+H1 is the workspace's only `EXT-X-DATERANGE` model.
 
 ## 4. dvr-runtime public API sketch
 

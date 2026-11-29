@@ -22,7 +22,11 @@ mod options;
 pub mod seq;
 
 pub use custom_tag::{CustomTag, CustomTagName};
-pub use daterange::{ClientAttrName, Cue, CueTrigger, DateRange, Scte35Kind};
+pub use daterange::{
+    ClientAttrName, Cue, CueTrigger, DateRange, INTERSTITIAL_ASSET_LIST, INTERSTITIAL_ASSET_URI,
+    INTERSTITIAL_CLASS, INTERSTITIAL_PLAYOUT_LIMIT, INTERSTITIAL_RESTRICT,
+    INTERSTITIAL_RESUME_OFFSET, INTERSTITIAL_SNAP, Scte35Kind,
+};
 pub use error::{
     AttributeListError, ClientAttrNameError, CustomTagNameError, DateRangeError, Error, Result,
 };
@@ -719,6 +723,67 @@ pub struct SessionKey {
     /// Unmodeled attributes, retained so `REQ-` prefixed names can fire
     /// RFC 8216bis §8 row 12. Sorted by name on parse (deterministic).
     pub extra_attrs: Vec<(String, AttrValue)>,
+}
+
+/// The attribute names a key tag fixes by its typed fields, in render order.
+const KEY_ATTR_NAMES: [&str; 5] = ["METHOD", "URI", "IV", "KEYFORMAT", "KEYFORMATVERSIONS"];
+
+impl SessionKey {
+    /// Parse an `#EXT-X-KEY:<attribute-list>` value into the key this crate
+    /// writes for it: the exact inverse of [`Self::to_tag_line`] (RFC 8216
+    /// §4.3.2.4). `METHOD=NONE` is accepted.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::HlsParse`] for a missing or unrecognised `METHOD`, for
+    /// `METHOD=NONE` carrying another attribute, or for an `IV` that is not a
+    /// `0x`-prefixed 128-bit hexadecimal string; [`Error::InvalidAttrValue`]
+    /// for an unmodeled attribute this crate cannot represent unchanged.
+    pub fn parse(value: &str) -> Result<Self> {
+        parse_media_key(value, 0, EXT_X_KEY_PREFIX)
+    }
+
+    /// Render the `#EXT-X-KEY:<attribute-list>` line (RFC 8216 §4.3.2.4):
+    /// `METHOD` first, then the present `URI`, `IV`, `KEYFORMAT` and
+    /// `KEYFORMATVERSIONS`, then every unmodeled attribute.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidAttrValue`] when an attribute's value is not
+    /// representable in its kind — a `URI` or `KEYFORMAT` containing `"`, CR
+    /// or LF (an attribute-list-injection vector, RFC 8216 §4.2), or an
+    /// unmodeled attribute that is quoted on the wire but now holds a
+    /// forbidden character.
+    pub fn to_tag_line(&self) -> Result<String> {
+        let mut attrs = Vec::new();
+        if let Some(uri) = &self.uri {
+            attrs.push((String::from("URI"), AttrValue::quoted(uri.clone())?));
+        }
+        if let Some(iv) = &self.iv {
+            attrs.push((String::from("IV"), AttrValue::bare(render_iv(iv))?));
+        }
+        if let Some(keyformat) = &self.keyformat {
+            attrs.push((
+                String::from("KEYFORMAT"),
+                AttrValue::quoted(keyformat.clone())?,
+            ));
+        }
+        if let Some(versions) = &self.keyformatversions {
+            attrs.push((
+                String::from("KEYFORMATVERSIONS"),
+                AttrValue::quoted(versions.clone())?,
+            ));
+        }
+        attrs.extend(
+            self.extra_attrs
+                .iter()
+                .filter(|(name, _)| !KEY_ATTR_NAMES.contains(&name.as_str()))
+                .cloned(),
+        );
+        let mut line = format!("{EXT_X_KEY_PREFIX}METHOD={}", self.method.name());
+        render_attribute_list(&mut line, &attrs);
+        Ok(line)
+    }
 }
 
 /// `#EXT-X-CONTENT-STEERING` (RFC 8216bis §4.4.6.6) — a pointer to a Content
@@ -3382,25 +3447,13 @@ fn parse_session_data(rest: &str, line_no: usize, line: &str) -> Result<SessionD
 /// set the key in effect for a segment, so a parsed key tag emits the line it
 /// came from and a key set in code emits one line.
 fn push_media_key_line(out: &mut Vec<String>, key: &MediaKey) -> Result<()> {
-    let mut s = format!("#EXT-X-KEY:METHOD={}", key.method.name());
-    if let Some(uri) = &key.uri {
-        validate_uri(uri, "EXT-X-KEY URI")?;
-        s.push_str(&format!(",URI=\"{uri}\""));
-    }
-    if let Some(iv) = &key.iv {
-        s.push_str(&format!(",IV=0x{}", hex_encode(iv)));
-    }
-    if let Some(kf) = &key.keyformat {
-        validate_quoted_string(kf, "EXT-X-KEY KEYFORMAT")?;
-        s.push_str(&format!(",KEYFORMAT=\"{kf}\""));
-    }
-    if let Some(kfv) = &key.keyformatversions {
-        validate_quoted_string(kfv, "EXT-X-KEY KEYFORMATVERSIONS")?;
-        s.push_str(&format!(",KEYFORMATVERSIONS=\"{kfv}\""));
-    }
-    render_attribute_list(&mut s, &key.extra_attrs);
-    out.push(s);
+    out.push(key.to_tag_line()?);
     Ok(())
+}
+
+/// The `IV` attribute value: `0x` then the 128-bit value as hexadecimal.
+fn render_iv(iv: &[u8; KEY_MATERIAL_LEN]) -> String {
+    format!("0x{}", hex_encode(iv))
 }
 
 /// Render one `#EXT-X-SESSION-KEY:...` line (RFC 8216bis §4.4.6.5, issue #872).
@@ -3428,8 +3481,9 @@ fn push_session_key_line(s: &mut String, sk: &SessionKey) -> Result<()> {
 
 /// Parse an `#EXT-X-SESSION-KEY:<attribute-list>` value (same attribute set
 /// as `#EXT-X-KEY`, RFC 8216bis §4.4.4.4, except METHOD MUST NOT be NONE).
-fn parse_session_key(rest: &str, line_no: usize, line: &str) -> Result<SessionKey> {
-    parse_key_attributes(rest, line_no, line, "EXT-X-SESSION-KEY", false)
+fn parse_session_key(rest: &str, line_no: usize) -> Result<SessionKey> {
+    let line = format!("#EXT-X-SESSION-KEY:{rest}");
+    parse_key_attributes(rest, line_no, line.as_str(), "EXT-X-SESSION-KEY", false)
 }
 
 /// Parse an `#EXT-X-KEY:<attribute-list>` value (RFC 8216 §4.3.2.4).
@@ -3484,11 +3538,7 @@ fn parse_key_attributes(
     };
     let keyformat = attrs.get("KEYFORMAT").cloned();
     let keyformatversions = attrs.get("KEYFORMATVERSIONS").cloned();
-    let extra_attrs = filter_extra_attrs(
-        &attrs,
-        &["METHOD", "URI", "IV", "KEYFORMAT", "KEYFORMATVERSIONS"],
-        &quoted,
-    )?;
+    let extra_attrs = filter_extra_attrs(&attrs, &KEY_ATTR_NAMES, &quoted)?;
     Ok(SessionKey {
         method,
         uri,
@@ -3543,7 +3593,7 @@ fn format_signed_secs(v: SignedDecimalSeconds) -> String {
 /// finer than 1 ms: `2.00004` rendered as `2`. Caught by round-tripping the
 /// real Apple `fixtures/hls/real/` playlists (issue #872), which no
 /// hand-made 3-decimal fixture could have surfaced.
-fn format_secs(v: DecimalSeconds) -> String {
+pub(crate) fn format_secs(v: DecimalSeconds) -> String {
     // Infallible (issue #1140 T12/BH-W4): `DecimalSeconds` is always finite
     // and non-negative, so there is no NaN/inf/negative case left to guard
     // against here — the validation lives entirely at construction.
@@ -4061,11 +4111,36 @@ fn is_hexadecimal_sequence(value: &str) -> bool {
         && digits
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))
+        || lowercase_hexadecimal_sequence(value)
+}
+
+/// A hexadecimal-sequence as an `X-` attribute value has always been
+/// written by a producer that hex-encodes opaque bytes: lowercase digits.
+/// §4.4.5.1's `X-` value kinds admit it (unlike `SCTE35-*`, which this crate
+/// reads strictly uppercase); the bytes decode the same.
+fn lowercase_hexadecimal_sequence(value: &str) -> bool {
+    let Some(digits) = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+    else {
+        return false;
+    };
+    !digits.is_empty()
+        && digits
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// The `0x`-prefixed uppercase hexadecimal-sequence spelling of an
+/// `SCTE35-CMD`/`-OUT`/`-IN` payload, the inverse of
+/// [`daterange::DateRange::scte35`].
+pub(crate) fn hex_encode_scte35(bytes: &[u8]) -> String {
+    format!("0x{}", broadcast_common::hex::hex_encode_upper(bytes))
 }
 
 /// An `SCTE35-CMD`/`-OUT`/`-IN` value must be whole bytes, so its digit count
 /// is even in addition to the §4.2 hexadecimal-sequence grammar.
-fn is_scte35_hexadecimal_sequence(value: &str) -> bool {
+pub(crate) fn is_scte35_hexadecimal_sequence(value: &str) -> bool {
     let Some(digits) = value
         .strip_prefix("0x")
         .or_else(|| value.strip_prefix("0X"))
@@ -5108,7 +5183,7 @@ impl MasterPlaylist {
             } else if let Some(rest) = line.strip_prefix("#EXT-X-SESSION-DATA:") {
                 session_data.push(parse_session_data(rest, line_no, line)?);
             } else if let Some(rest) = line.strip_prefix("#EXT-X-SESSION-KEY:") {
-                session_keys.push(parse_session_key(rest, line_no, line)?);
+                session_keys.push(parse_session_key(rest, line_no)?);
             } else if let Some(rest) = line.strip_prefix("#EXT-X-CONTENT-STEERING:") {
                 let (attrs, quoted) = parse_attribute_list_strict(rest)?;
                 let server_uri = require_attr(

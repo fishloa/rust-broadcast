@@ -1,14 +1,13 @@
-//! WebVTT parsing, plus re-exports of `timed-metadata`'s WebVTT writer.
+//! WebVTT document parsing.
 //!
 //! Cite: W3C WebVTT: The Web Video Text Tracks Format
 //! (<https://www.w3.org/TR/webvtt1/>) SS4 (file structure) / SS4.3.1 (cue
 //! timings) / SS6.4 (payload escaping).
 //!
 //! Writing (`WEBVTT` signature, cue blocks, `X-TIMESTAMP-MAP` HLS segments)
-//! is `timed-metadata`'s [`timed_metadata::webvtt`] module (issue #568/#666)
-//! -- re-exported here rather than duplicated. **Parsing** a WebVTT document
-//! back into [`Cue`]s is new work this crate adds (needed for the
-//! WebVTT -> SRT direction): [`parse_webvtt`].
+//! is [`crate::writer`] (issue #568/#666). This module is the other half:
+//! parsing a WebVTT document back into [`Cue`]s (needed for the
+//! WebVTT -> SRT direction), [`parse_webvtt`].
 //!
 //! The parser is intentionally a **subset** reader: it extracts cue timing
 //! and plain payload text, which is everything a lossless-for-SRT-purposes
@@ -26,16 +25,13 @@
 //!   consumers tolerate basic tags -- but flagged `lossy` because it is not
 //!   part of the (nonexistent) SRT specification.
 
+use crate::cue::Cue;
 use crate::error::{Error, WebVttError};
+use crate::text::{
+    normalize_line_endings, parse_timestamp as parse_cue_timestamp, unescape_payload,
+};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use timed_metadata::webvtt::{
-    Cue, normalize_line_endings, parse_timestamp as parse_cue_timestamp, unescape_payload,
-};
-
-pub use timed_metadata::webvtt::{
-    cue_block, escape_payload, format_timestamp, write_document, write_segment,
-};
 
 /// Index of the timing line when a cue identifier line precedes it
 /// (W3C WebVTT §4.3, cue timings).
@@ -89,7 +85,7 @@ pub fn parse_webvtt(input: &str) -> Result<ParsedWebVtt, Error> {
 
     // An `X-TIMESTAMP-MAP` header line (RFC 8216 SS3.5) immediately follows
     // the `WEBVTT` signature in HLS-segmented WebVTT (see
-    // `timed_metadata::webvtt::write_segment`, which emits exactly this).
+    // `crate::write_segment`, which emits exactly this).
     // It's document metadata, not a cue identifier -- skip it here so the
     // block grouper below never sees it and misreads it as an identifier
     // line with no timing line after it (issue #974).
@@ -240,6 +236,7 @@ fn format_timing(timing_line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{escape_payload, write_document, write_segment};
 
     /// CV-O2 (#1109): a cue whose end precedes its start is rejected.
     #[test]

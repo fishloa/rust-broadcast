@@ -8,10 +8,11 @@
 //! - the EXT-X-KEY tests pin the exact tag strings.
 #![cfg(feature = "sample-aes")]
 
+use broadcast_hls::{EncryptionMethod, MediaKey, MediaPlaylist};
 use transmux::sample_aes::{
-    self, BLOCK_LEN, ExtXKey, H264_CLEAR_PREFIX_LEN, H264_MIN_ENCRYPTED_NAL_LEN, aac_decrypt_frame,
+    self, BLOCK_LEN, H264_CLEAR_PREFIX_LEN, H264_MIN_ENCRYPTED_NAL_LEN, aac_decrypt_frame,
     aac_encrypt_frame, ac3_decrypt_frame, ac3_encrypt_frame, aes128_decrypt_segment,
-    aes128_encrypt_segment, format_iv, h264_decrypt_nal, h264_encrypt_nal, iv_from_sequence_number,
+    aes128_encrypt_segment, h264_decrypt_nal, h264_encrypt_nal, iv_from_sequence_number,
 };
 
 use test_fixtures::vectors::{
@@ -173,25 +174,32 @@ fn aes128_segment_length_errors_name_the_length() {
     }
 }
 
-/// Test 5 — EXT-X-KEY exact tag strings + IV-from-sequence-number formatting.
+/// Test 5 — the `EXT-X-KEY` line a parsed key renders (the tag itself is
+/// `broadcast_hls`'s; this pins what a playlist pointing at an
+/// `iv_from_sequence_number` IV emits) + the IV-from-sequence-number rule.
 #[test]
 fn ext_x_key_exact_strings() {
-    let sae = ExtXKey::fairplay_sample_aes("skd://asset-42");
+    let sae = MediaKey::parse(
+        "METHOD=SAMPLE-AES,URI=\"skd://asset-42\",\
+         KEYFORMAT=\"com.apple.streamingkeydelivery\",KEYFORMATVERSIONS=\"1\"",
+    )
+    .unwrap();
     assert_eq!(
-        sae.to_tag().unwrap(),
+        sae.to_tag_line().unwrap(),
         "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://asset-42\",\
          KEYFORMAT=\"com.apple.streamingkeydelivery\",KEYFORMATVERSIONS=\"1\""
     );
+    assert_eq!(sae.method, EncryptionMethod::SampleAes);
 
-    let aes = ExtXKey::aes128(
-        "https://keyserver.example.com/key",
-        [
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x01,
-        ],
-    );
+    let parsed = MediaPlaylist::parse(
+        "#EXTM3U\n#EXT-X-VERSION:5\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n\
+         #EXT-X-KEY:METHOD=AES-128,URI=\"https://keyserver.example.com/key\",\
+         IV=0x00000000000000000000000000000001\n#EXTINF:4.0,\ns0.ts\n#EXT-X-ENDLIST\n",
+    )
+    .unwrap();
+    let aes = parsed.open_segment_key().unwrap().unwrap();
     assert_eq!(
-        aes.to_tag().unwrap(),
+        aes.to_tag_line().unwrap(),
         "#EXT-X-KEY:METHOD=AES-128,URI=\"https://keyserver.example.com/key\",\
          IV=0x00000000000000000000000000000001"
     );
@@ -199,12 +207,16 @@ fn ext_x_key_exact_strings() {
     // IV-when-absent = media sequence number as u128 BE.
     let iv = iv_from_sequence_number(7);
     assert_eq!(iv, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7]);
-    assert_eq!(format_iv(&iv), "0x00000000000000000000000000000007");
+    assert_eq!(
+        iv,
+        *MediaKey::parse("METHOD=AES-128,URI=\"k\",IV=0x00000000000000000000000000000007")
+            .unwrap()
+            .iv
+            .as_ref()
+            .unwrap()
+    );
 
     // Method label helper.
-    assert_eq!(
-        sample_aes::HlsEncryptionMethod::SampleAes.name(),
-        "SAMPLE-AES"
-    );
-    assert_eq!(sample_aes::HlsEncryptionMethod::Aes128.name(), "AES-128");
+    assert_eq!(EncryptionMethod::SampleAes.name(), "SAMPLE-AES");
+    assert_eq!(EncryptionMethod::Aes128.name(), "AES-128");
 }

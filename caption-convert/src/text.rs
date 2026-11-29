@@ -1,24 +1,25 @@
-//! Shared WebVTT / SRT text helpers: the cue-timestamp grammar (both
-//! directions), payload escaping (both directions) and line-terminator
-//! normalisation.
+//! WebVTT / SRT text helpers: the cue-timestamp grammar (both directions),
+//! payload escaping (both directions) and line-terminator normalisation.
 //!
-//! WebVTT (W3C WebVTT §4.3.1) and SRT (de facto) use the same
-//! `(hh:)?mm:ss<sep>ttt` timestamp grammar, `.` for WebVTT and `,` for SRT;
-//! the caller picks the separator. Before this module the *writer* half lived
-//! here and the *parser* half, the payload *unescape*, and a second copy of the
-//! hour/minute/second digit math lived in `caption-convert` ("kept in
-//! lock-step" by a comment), so a rounding or overflow fix in one never
-//! reached the other. This is now the single owner; `caption-convert` is a
-//! thin client.
+//! Cite: W3C WebVTT: The Web Video Text Tracks Format
+//! (<https://www.w3.org/TR/webvtt1/>) SS4.1 (block structure) / SS4.3.1 (cue
+//! timings) / SS6.4 (payload escaping).
+//!
+//! WebVTT and SRT use the same `(hh:)?mm:ss<sep>ttt` timestamp grammar, `.`
+//! for WebVTT and `,` for SRT; the caller picks the separator. Before this
+//! module the *writer* half lived here and the *parser* half, the payload
+//! *unescape*, and a second copy of the hour/minute/second digit math lived in
+//! this crate's `srt` module, so a rounding or overflow fix in one never
+//! reached the other. This is the single owner of that grammar.
 
-use crate::event::MediaTime;
 use alloc::borrow::Cow;
 use alloc::format;
 use alloc::string::String;
+use timed_metadata::MediaTime;
 
-/// 90 kHz ticks per millisecond (`crate::PTS_HZ` / 1000): the ratio used to
+/// 90 kHz ticks per millisecond (`timed_metadata::PTS_HZ` / 1000): the ratio used to
 /// render and parse a [`MediaTime`] as a cue timestamp.
-const TICKS_PER_MS: u64 = crate::PTS_HZ / 1000;
+const TICKS_PER_MS: u64 = timed_metadata::PTS_HZ / 1000;
 /// Milliseconds per hour / minute / second, for timestamp field extraction.
 const MS_PER_HOUR: u64 = 3_600_000;
 const MS_PER_MIN: u64 = 60_000;
