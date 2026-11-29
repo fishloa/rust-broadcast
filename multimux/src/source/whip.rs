@@ -33,18 +33,20 @@
 //! Requiring `sprop-parameter-sets` here would reject a real browser's offer
 //! outright. Instead, [`WhipIngestSession`] depayloads immediately (its
 //! `avcC` config starts empty and is installed only once real parameter sets
-//! arrive: [`broadcast_bitstream::avc_access_unit_parameter_sets`] walks a real IDR's
-//! length-prefixed NAL units for a genuine SPS (type 7) + PPS (type 8) pair,
-//! [`broadcast_bitstream::avc_config_from_sps_pps`] builds the real
-//! [`isobmff::AVCConfigurationBox`] from it, and
+//! arrive: [`transmux::complete_avc_config`] walks a real IDR's
+//! length-prefixed NAL units for a genuine SPS (type 7) + PPS (type 8) pair
+//! and builds the real [`isobmff::AVCConfigurationBox`] from it, and
 //! `RtpStreamDepacketiser::set_track_config` installs it on the track.
-//! [`SessionEvent::NewProgram`] is deferred until that has happened —
+//! [`SessionEvent::NewProgram`] is deferred until every track has one —
 //! mirrors `crate::source::rtmp`'s own
 //! "`Established` gates on the first `Sample`" precedent (see that module's
 //! doc), just gated on "first sample with real parameter sets" rather than
-//! merely "first sample". Every sample observed before that gate fires is
-//! buffered and re-emitted immediately after, exactly like RTMP's
-//! `newly_seen_samples` — nothing is ever dropped waiting for it. This
+//! merely "first sample", through the same
+//! [`ProgramTracker`]'s deferred establishment. Every sample observed before
+//! that gate fires is held by the tracker (within its
+//! [`media_plane::ts_session::MAX_HELD_SAMPLES`] /
+//! [`media_plane::ts_session::MAX_HELD_BYTES`] bound) and re-emitted
+//! immediately after. This
 //! crate's own engineering discipline (never fabricate a spec value) rules
 //! out shipping a placeholder/empty `avcC` in the announced `TrackSpec`.
 //!
@@ -63,8 +65,9 @@
 //! offer's track set.
 //!
 //! [`WhipIngestSession::feed`]'s `Stage::In` is `&'a [u8]` — one *decrypted*
-//! RTP packet's reconstructed wire bytes (this module's own private
-//! `rebuild_rtp_wire`), the same shape `crate::source::rtp_udp` feeds its
+//! RTP packet's reconstructed wire bytes
+//! ([`webrtc_runtime::media::DecryptedRtp::to_wire`]), the same shape
+//! `crate::source::rtp_udp` feeds its
 //! depacketiser with — so, unlike RTMP (`Stage::In = &'a [ServerEvent]`),
 //! [`run_whip`] can use [`ListenDriver::feed`]'s plain `&[u8]` convenience
 //! wrapper rather than the `driver_mut`/`driver`/`reap_if_terminal` triple.
@@ -86,19 +89,18 @@ use std::time::{Duration, Instant};
 use transmux::TrackId;
 
 use broadcast_common::{Demand, Stage, Timestamp};
+use broadcast_core::Parse as _;
 use broadcast_core::timescale::Timescale;
-use broadcast_core::{Parse as _, Serialize as _};
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::{Notify, OnceCell, mpsc};
 use tokio::task::JoinSet;
 
 use media_plane::ingress::{
-    AdmittedDriver, HandshakePolicy, IngestSession, ListenDriver, Listener, ProgramId,
-    SessionEvent, SessionId,
+    AdmittedDriver, HandshakePolicy, IngestSession, ListenDriver, Listener, SessionEvent, SessionId,
 };
-use media_plane::trunk::{RetentionClass, TrunkConfig};
+use media_plane::trunk::TrunkConfig;
+use media_plane::ts_session::ProgramTracker;
 
-use broadcast_bitstream::avc_config_from_sps_pps;
 use isobmff::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 use transmux::{RtpStreamDepacketiser, RtpStreamTrack};
@@ -1184,11 +1186,10 @@ pub struct WhipIngestSession {
     pt_to_track: HashMap<u8, TrackId>,
     clock_rate_by_track: HashMap<TrackId, Timescale>,
     captured: HashMap<TrackId, CapturedConfig>,
-    /// Samples observed before every track's config was captured — replayed
-    /// immediately once the establishment gate fires. See the module doc.
-    buffered: Vec<(TrackId, Sample)>,
     announced: bool,
-    pending: std::collections::VecDeque<SessionEvent>,
+    /// The establishment gate, deferred until every track's config is
+    /// captured. See the module doc.
+    tracker: ProgramTracker,
     /// How the session resource's handlers reach the read loop.
     control: Arc<SessionControl>,
     /// Unregisters the session's resource when this session is dropped
@@ -1232,9 +1233,8 @@ impl WhipIngestSession {
                 }),
             ))
             .collect(),
-            buffered: Vec::new(),
             announced: false,
-            pending: std::collections::VecDeque::new(),
+            tracker: ProgramTracker::new().with_deferred_establishment(),
             control,
             _resource: crate::webrtc_session::register_session_for_test(
                 "probe",
@@ -1243,6 +1243,28 @@ impl WhipIngestSession {
             )
             .1,
         }
+    }
+}
+
+/// A track's AVC config before its parameter sets are captured: an `avcC`
+/// with no SPS or PPS in it, which [`transmux::complete_avc_config`] fills.
+fn uncaptured_avc_config() -> CodecConfig {
+    CodecConfig::Avc {
+        config: AVCConfigurationBox::new(AVCDecoderConfigurationRecord {
+            configuration_version: 1,
+            profile_indication: 0,
+            profile_compatibility: 0,
+            level_indication: 0,
+            length_size_minus_one: NAL_LENGTH_PREFIX_CODE,
+            sps: Vec::new(),
+            pps: Vec::new(),
+            chroma_format: None,
+            bit_depth_luma_minus8: None,
+            bit_depth_chroma_minus8: None,
+            sps_ext: Vec::new(),
+        }),
+        width: UNKNOWN_DIMENSION,
+        height: UNKNOWN_DIMENSION,
     }
 }
 
@@ -1265,23 +1287,7 @@ impl WhipIngestSession {
             tracks.push(RtpStreamTrack::new(
                 t.track_id,
                 transmux::rtp::RtpMediaKind::H264,
-                CodecConfig::Avc {
-                    config: AVCConfigurationBox::new(AVCDecoderConfigurationRecord {
-                        configuration_version: 1,
-                        profile_indication: 0,
-                        profile_compatibility: 0,
-                        level_indication: 0,
-                        length_size_minus_one: NAL_LENGTH_PREFIX_CODE,
-                        sps: Vec::new(),
-                        pps: Vec::new(),
-                        chroma_format: None,
-                        bit_depth_luma_minus8: None,
-                        bit_depth_chroma_minus8: None,
-                        sps_ext: Vec::new(),
-                    }),
-                    width: UNKNOWN_DIMENSION,
-                    height: UNKNOWN_DIMENSION,
-                },
+                uncaptured_avc_config(),
                 t.clock_rate,
             ));
         }
@@ -1292,9 +1298,8 @@ impl WhipIngestSession {
             pt_to_track,
             clock_rate_by_track,
             captured,
-            buffered: Vec::new(),
             announced: false,
-            pending: std::collections::VecDeque::new(),
+            tracker: ProgramTracker::new().with_deferred_establishment(),
             control: admitted.control,
             _resource: admitted.resource,
         }
@@ -1326,32 +1331,21 @@ impl WhipIngestSession {
     /// Scans `sample`'s length-prefixed NAL data for a real SPS/PPS pair and,
     /// if found, captures the real `avcC` for `track_id` — see the module
     /// doc. The walk and the record are transmux's own
-    /// ([`broadcast_bitstream::avc_access_unit_parameter_sets`],
-    /// [`broadcast_bitstream::avc_config_from_sps_pps`]), so a WebRTC keyframe is read by
-    /// exactly the code that reads one out of a TS or fMP4 sample.
+    /// ([`transmux::complete_avc_config`]), so a WebRTC keyframe is read by
+    /// exactly the code that reads one out of an RTSP sample.
     fn try_capture_config(&mut self, track_id: TrackId, sample: &Sample) {
         if self.captured.get(&track_id).cloned().flatten().is_some() {
             return;
         }
-        let (sps, pps) = broadcast_bitstream::avc_access_unit_parameter_sets(sample.data.as_ref());
-        if sps.is_empty() || pps.is_empty() {
+        let mut config = uncaptured_avc_config();
+        if !transmux::complete_avc_config(&mut config, sample) {
             return;
         }
-        let Ok(config) = avc_config_from_sps_pps(
-            sps.into_iter().map(Into::into).collect(),
-            pps.into_iter().map(Into::into).collect(),
-        ) else {
+        let CodecConfig::Avc { config: avc, .. } = &config else {
             return;
         };
-        self.depacketiser.set_track_config(
-            track_id,
-            CodecConfig::Avc {
-                config: config.clone(),
-                width: UNKNOWN_DIMENSION,
-                height: UNKNOWN_DIMENSION,
-            },
-        );
-        self.captured.insert(track_id, Some(config));
+        self.captured.insert(track_id, Some(avc.clone()));
+        self.depacketiser.set_track_config(track_id, config);
     }
 
     /// True once every track this session was constructed with has a
@@ -1360,59 +1354,41 @@ impl WhipIngestSession {
         self.captured.values().all(Option::is_some)
     }
 
-    /// Fires the establishment gate: builds real [`TrackSpec`]s from the
-    /// captured configs, announces `NewProgram`/`Established`, then replays
-    /// every buffered sample — see the module doc.
+    /// Fires the establishment gate: declares a real [`TrackSpec`] per
+    /// captured config, in track order, and resolves the set — the tracker
+    /// then announces `NewProgram`/`Established` and replays every held
+    /// sample. See the module doc.
     fn announce(&mut self) {
         self.announced = true;
         let mut track_ids: Vec<TrackId> = self.clock_rate_by_track.keys().copied().collect();
         track_ids.sort_unstable();
-        let specs: Vec<TrackSpec> = track_ids
-            .iter()
-            .filter_map(|id| {
-                let config = self.captured.get(id)?.clone()?;
-                let clock_rate = *self.clock_rate_by_track.get(id)?;
-                Some(TrackSpec::new(
-                    *id,
-                    clock_rate,
-                    CodecConfig::Avc {
-                        config,
-                        width: UNKNOWN_DIMENSION,
-                        height: UNKNOWN_DIMENSION,
-                    },
-                ))
-            })
-            .collect();
-        self.pending.push_back(SessionEvent::NewProgram {
-            program: ProgramId(0),
-            tracks: specs,
-        });
-        self.pending.push_back(SessionEvent::Established);
-        for (track_id, sample) in std::mem::take(&mut self.buffered) {
-            self.pending.push_back(SessionEvent::Sample {
-                program: ProgramId(0),
-                track_id,
-                retention: RetentionClass::Timed,
-                sample,
-            });
+        for id in track_ids {
+            let (Some(Some(config)), Some(&clock_rate)) =
+                (self.captured.get(&id), self.clock_rate_by_track.get(&id))
+            else {
+                continue;
+            };
+            self.tracker.track_added(TrackSpec::new(
+                id,
+                clock_rate,
+                CodecConfig::Avc {
+                    config: config.clone(),
+                    width: UNKNOWN_DIMENSION,
+                    height: UNKNOWN_DIMENSION,
+                },
+            ));
         }
+        self.tracker.tracks_resolved();
     }
 
     fn observe_sample(&mut self, track_id: TrackId, sample: Sample) {
         if !self.announced {
             self.try_capture_config(track_id, &sample);
-            self.buffered.push((track_id, sample));
-            if self.all_captured() {
-                self.announce();
-            }
-            return;
         }
-        self.pending.push_back(SessionEvent::Sample {
-            program: ProgramId(0),
-            track_id,
-            retention: RetentionClass::Timed,
-            sample,
-        });
+        self.tracker.sample(track_id, sample);
+        if !self.announced && self.all_captured() {
+            self.announce();
+        }
     }
 }
 
@@ -1422,7 +1398,8 @@ impl Stage for WhipIngestSession {
     type Error = MultimuxError;
 
     /// `input` is one already-decrypted RTP packet's reconstructed wire
-    /// bytes (see this module's private `rebuild_rtp_wire`) — [`run_whip`]'s
+    /// bytes (see [`webrtc_runtime::media::DecryptedRtp::to_wire`]) —
+    /// [`run_whip`]'s
     /// read loop performs the ICE/DTLS/SRTP decrypt before ever calling
     /// this.
     fn feed(&mut self, input: &[u8], _now: Timestamp) -> Result<()> {
@@ -1442,7 +1419,7 @@ impl Stage for WhipIngestSession {
     }
 
     fn poll(&mut self) -> Option<SessionEvent> {
-        self.pending.pop_front()
+        self.tracker.poll()
     }
 
     /// End of input: flush every track's depacketiser (a pending AU is
@@ -1482,41 +1459,6 @@ fn payload_type_of(packet: &[u8]) -> Option<u8> {
         .map(|parsed| parsed.payload_type)
 }
 
-/// Rebuilds a wire-format RTP packet (RFC 3550 §5.1 fixed header, CSRC list,
-/// §5.3.1 extension, payload) from a
-/// [`webrtc_runtime::media::DecryptedRtp`] — the type [`MediaTransport`]
-/// hands back has already promoted the header fields to typed values and
-/// decrypted the payload, but `RtpStreamDepacketiser::push` (like every RTP
-/// depacketiser in this workspace) takes the raw wire packet. The bytes are
-/// `rtp_packet::RtpPacket`'s, so the framing is the one codec's: a §5.3.1
-/// header extension is written back (X bit set, `defined by profile`, length
-/// in 32-bit words, data), so RFC 8285 `mid`/`rid`/CVO survive to the
-/// depacketiser.
-fn rebuild_rtp_wire(
-    pkt: &webrtc_runtime::media::DecryptedRtp,
-) -> core::result::Result<Vec<u8>, rtp_packet::Error> {
-    let packet = rtp_packet::RtpPacket {
-        marker: pkt.marker,
-        payload_type: pkt.payload_type,
-        sequence_number: pkt.sequence_number.into(),
-        timestamp: pkt.timestamp,
-        ssrc: pkt.ssrc.into(),
-        csrc: pkt.csrc.clone(),
-        extension: pkt
-            .extension
-            .as_ref()
-            .map(|ext| rtp_packet::HeaderExtension {
-                profile_id: ext.profile_id,
-                data: &ext.data,
-            }),
-        padding: None,
-        payload: &pkt.payload,
-    };
-    let mut out = vec![0u8; packet.serialized_len()];
-    packet.serialize_into(&mut out)?;
-    Ok(out)
-}
-
 /// What one [`read_one`] call observed — mirrors
 /// `crate::source::rtmp::ReadOutcome`'s shape.
 #[derive(Debug)]
@@ -1553,7 +1495,8 @@ struct ReadDone {
     media: MediaTransport,
     outcome: ReadOutcome,
     /// When this session's transport timer last fired, carried across
-    /// [`read_one`] calls so the [`crate::webrtc_session::MIN_TIMER_INTERVAL`]
+    /// [`read_one`] calls so the transport's own
+    /// [`timer_floor`](MediaTransport::timer_floor)
     /// floor is measured from the real previous fire, never from "now"
     /// (issue #1150).
     last_fire: Option<Timestamp>,
@@ -1705,7 +1648,7 @@ fn read_one<S: DatagramIo>(
         // handles at most ONE datagram per call, so the loop (and every other
         // session and admission) regains control between datagrams.
         let now = clock_at(&media);
-        if crate::webrtc_session::timer_due(&media, deadline, last_fire, now) {
+        if media.timer_due(deadline, last_fire, now) {
             let outcome = fire_timer(&mut media, socket.as_ref(), &shared).await;
             return ReadDone {
                 media,
@@ -1726,7 +1669,7 @@ fn read_one<S: DatagramIo>(
                             let wire: Vec<Vec<u8>> = events
                                 .into_iter()
                                 .filter_map(|e| match e {
-                                    MediaEvent::Rtp(pkt) => match rebuild_rtp_wire(&pkt) {
+                                    MediaEvent::Rtp(pkt) => match pkt.to_wire() {
                                         Ok(wire) => Some(wire),
                                         Err(e) => {
                                             tracing::warn!(error = %e, %peer, "whip: decrypted RTP packet does not re-serialize, skipping");
@@ -1771,7 +1714,7 @@ fn read_one<S: DatagramIo>(
             // Defect 1: the transport's own timer fired. Run `handle_timeout`
             // while the session stays live (a timer wake is NOT a session end,
             // and does NOT reset the idle clock). Finding N3: the sleep is
-            // floored to MIN_TIMER_INTERVAL from the PREVIOUS fire (carried in
+            // floored to the transport's timer_floor from the PREVIOUS fire (carried in
             // `last_fire`), so a stuck (always-overdue) deadline cannot fire
             // `handle_timeout` back-to-back and spin a core.
             () = crate::webrtc_session::sleep_until_timer(&media, deadline, last_fire) => {
@@ -2071,6 +2014,8 @@ mod tests {
     /// digest is at stake; anything shorter/malformed would be rejected by
     /// `MediaTransport::new` itself (see `webrtc-runtime`'s
     /// `dtls_fingerprint` integration test for the real handshakes).
+    const TIMER_FLOOR: Duration = Duration::from_millis(1);
+
     const OFFER_FINGERPRINT: &str = "sha-256 \
 00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:\
 99:aa:bb:cc:dd:ee:ff";
@@ -2323,7 +2268,7 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
             "the retransmit chain must keep firing through the flood, fired {fires}x"
         );
         assert!(
-            max_lateness <= crate::webrtc_session::MIN_TIMER_INTERVAL * 2,
+            max_lateness <= TIMER_FLOOR * 2,
             "a deadline fired {max_lateness:?} late: the flood postponed it"
         );
     }
@@ -2342,14 +2287,14 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
 
     /// Finding N3: a stuck deadline (one that keeps returning an instant at or
     /// before now) can never drive `handle_timeout` faster than the
-    /// `MIN_TIMER_INTERVAL` floor. Under a paused clock, two consecutive
+    /// transport's `timer_floor`. Under a paused clock, two consecutive
     /// `sleep_until_timer(Some(now), now)` waits advance elapsed time by at
     /// least the floor each — if the floor were missing the first would be
     /// `ready` and the loop would spin.
     #[tokio::test(start_paused = true)]
     async fn a_stuck_deadline_can_not_spin_faster_than_the_timer_floor() {
         // Drive many consecutive "overdue" deadlines and confirm each wait
-        // advances the paused clock by at least MIN_TIMER_INTERVAL.
+        // advances the paused clock by at least the transport's floor.
         let clock_start = Instant::now();
         tokio::time::timeout(Duration::from_secs(30), async {
             for _ in 0..128 {
@@ -2378,9 +2323,9 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
                 }
                 let elapsed = before.elapsed();
                 assert!(
-                    elapsed >= crate::webrtc_session::MIN_TIMER_INTERVAL,
-                    "an overdue deadline must still be floored to MIN_TIMER_INTERVAL, \
-                     but only {elapsed:?} elapsed"
+                    elapsed >= TIMER_FLOOR,
+                    "an overdue deadline must still be floored to the transport's \
+                     timer floor, but only {elapsed:?} elapsed"
                 );
             }
         })
@@ -2487,7 +2432,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
     }
 
     #[test]
-    fn rebuild_rtp_wire_keeps_the_header_extension() {
+    fn to_wire_keeps_the_header_extension() {
         let pkt = webrtc_runtime::media::DecryptedRtp {
             marker: false,
             payload_type: 96,
@@ -2501,7 +2446,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
             }),
             payload: bytes::Bytes::from_static(&[0x55]),
         };
-        let wire = rebuild_rtp_wire(&pkt).expect("a decrypted packet re-serializes");
+        let wire = pkt.to_wire().expect("a decrypted packet re-serializes");
         assert_eq!(wire[0], 0x80 | 0x10, "version 2 with the X bit, no CSRC");
         assert_eq!(&wire[12..14], &[0xBE, 0xDE], "defined by profile");
         assert_eq!(&wire[14..16], &[0x00, 0x01], "length = one 32-bit word");
@@ -2510,7 +2455,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
     }
 
     #[test]
-    fn rebuild_rtp_wire_round_trips_header_fields() {
+    fn to_wire_round_trips_header_fields() {
         let pkt = webrtc_runtime::media::DecryptedRtp {
             marker: true,
             payload_type: 96,
@@ -2521,7 +2466,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
             extension: None,
             payload: bytes::Bytes::from_static(&[0xAA, 0xBB, 0xCC]),
         };
-        let wire = rebuild_rtp_wire(&pkt).expect("a decrypted packet re-serializes");
+        let wire = pkt.to_wire().expect("a decrypted packet re-serializes");
         // Version=2, one CSRC.
         assert_eq!(wire[0], 0x80 | 1);
         assert_eq!(wire[1], 0x80 | 96, "marker bit set, PT 96");

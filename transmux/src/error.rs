@@ -84,7 +84,8 @@ pub enum Error {
     #[error(transparent)]
     Bitstream(broadcast_bitstream::Error),
 
-    /// A KLV triplet or BER length token failure (SMPTE ST 336 framing).
+    /// A KLV triplet, BER length or Local Set failure (SMPTE ST 336 / MISB
+    /// ST 0601 framing).
     #[error(transparent)]
     Klv(#[from] broadcast_common::klv::KlvError),
 
@@ -540,6 +541,12 @@ pub enum Error {
         cap: usize,
     },
 
+    /// The PES layer (`mpeg-pes`) refused a packet this crate asked it to
+    /// write (ISO/IEC 13818-1 §2.4.3.7) — e.g. a 33-bit PTS/DTS value outside
+    /// the field.
+    #[error(transparent)]
+    PesHeader(#[from] mpeg_pes::Error),
+
     /// A length or count did not fit the wire field it is written to (#1129):
     /// a serializer that narrowed a `usize` with `as u8`/`as u16`/`as u32` (or
     /// masked it) would have silently wrapped and emitted a misframed box or
@@ -562,11 +569,11 @@ pub enum Error {
     #[error("unsupported feature: {0}")]
     UnsupportedFeature(&'static str),
 
-    /// An `#EXT-X-KEY` attribute value (`URI`/`KEYFORMAT`/`KEYFORMATVERSIONS`,
-    /// [`ExtXKey::to_tag`](crate::sample_aes::ExtXKey::to_tag)) could not be
-    /// represented as an RFC 8216 §4.2 quoted-string (contains `"`, CR or
-    /// LF) — issue #1140 / audit r05-W10: a key-server URL assembled from
-    /// request data previously went straight into the tag unvalidated, an
+    /// An HLS attribute value (`URI`/`KEYFORMAT`/`KEYFORMATVERSIONS`, e.g. a
+    /// key-server URL) could not be represented as an RFC 8216 §4.2
+    /// quoted-string (contains `"`, CR or LF) — issue #1140 / audit
+    /// r05-W10: such a value assembled from request data previously went
+    /// straight into a playlist tag unvalidated, an
     /// attribute-list-injection vector.
     #[cfg(feature = "hls")]
     #[error(transparent)]

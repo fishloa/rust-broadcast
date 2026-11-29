@@ -9,14 +9,14 @@
 //! NOT hand-typed inline bytes in this test file: it is an independent
 //! artifact this test reads from disk, parses through `dvb-vbi`'s real
 //! `TeletextDataField::parse`, and decodes through
-//! `timed_metadata::webvtt::TeletextCueExtractor` — proving the full
-//! Hamming-8/4 + odd-parity + page-composition pipeline end to end.
+//! `caption_convert::TeletextCueExtractor` over `dvb-vbi`'s page decode —
+//! proving the full Hamming-8/4 + odd-parity + page-composition pipeline end
+//! to end.
 #![cfg(feature = "teletext")]
 
+use caption_convert::{Cue, MediaTime, TeletextCueExtractor, write_document};
 use dvb_vbi::TeletextDataField;
 use std::fs;
-use timed_metadata::event::MediaTime;
-use timed_metadata::webvtt::{Cue, TeletextCueExtractor, write_document};
 
 fn fixture_path() -> std::path::PathBuf {
     test_fixtures::path("subtitles/teletext-subtitle-synthetic.txt")

@@ -2,10 +2,10 @@
 use std::fs;
 
 use broadcast_core::traits::Parse;
+use broadcast_hls::DateRange;
 use scte35_splice::SpliceInfoSection;
 use timed_metadata::anchor::try_format_rfc3339_ms;
 use timed_metadata::convert::scte35_to_daterange;
-use timed_metadata::daterange::DateRange;
 use timed_metadata::event::{MediaTime, TimedEvent};
 use timed_metadata::{Error, TimeAnchor};
 
@@ -67,7 +67,7 @@ fn the_converter_errors_instead_of_emitting_an_unrepresentable_start_date() {
     let line = fs::read_to_string(test_fixtures::path("hls/daterange/daterange_2002.txt"))
         .expect("fixture");
     let dr = DateRange::parse_tag_line(line.trim()).unwrap();
-    let raw = dr.scte35.unwrap().raw;
+    let raw = dr.scte35().expect("the fixture's SCTE35-OUT payload").1;
     let section = SpliceInfoSection::parse(&raw).unwrap();
     let ev = TimedEvent::from_scte35(&section, &raw).unwrap();
     let anchor = TimeAnchor {

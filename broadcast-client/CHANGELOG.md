@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The RTSP source completes an in-band AVC config through
+  `transmux::complete_avc_config` instead of its own copy of that walk.
+
 ### Fixed
 
 - The `srt://` source drives `srt_runtime::CallerLink` instead of its own copy of the caller

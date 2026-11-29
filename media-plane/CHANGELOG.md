@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ProgramTracker::with_deferred_establishment` and
+  `ProgramTracker::holds_samples`: a source with no programme declaration of
+  its own (FLV, WebRTC) decides when its track set is complete and calls
+  `tracks_resolved` then. Until that call nothing is queued, not even
+  `Established`, and every sample is held; the call queues `NewProgram`,
+  `Established` and the held samples of the declared tracks, and closes the
+  track set (a later `TrackAdded` is ignored). The RTMP and WHIP ingest
+  sessions in `multimux` drive it instead of their own copies of that gate.
 - `SampleCursorItem::damage`/`SegmentCursorItem::damage` and
   `SampleCursor::take_damage`: a cursor that fell behind a ring (timed,
   sparse, writer handovers, track markers, the segment log) or across an

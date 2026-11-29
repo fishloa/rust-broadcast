@@ -6,6 +6,33 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Added
 
+- `server`: the live-origin engine an HTTP origin serves a dynamic MPD from,
+  moved out of `multimux`'s DASH routes (issue #4229) so the origin lives in
+  the sans-IO DASH crate rather than the tokio/axum adapter.
+  `DashState` (one program's window of closed segments drained through
+  `DashState::drain` from the caller's segment log, its track-spec log, its
+  `PeriodCursor`, its rendered-MPD cache through `DashState::cached_mpd`/`MpdStamp`),
+  `PeriodAnchor`/`PeriodCursor`/`PeriodPlan`/`PeriodRun`/`period_runs`/
+  `period_plans` (the Period split at a gap placeholder, at an init generation
+  change and at a discontinuity), `render_mpd_at`/`render_period_document`/
+  `assemble_mpd`/`PeriodDocument` (the MPD assembly over `broadcast-dash`,
+  `DashFlavour::{Standard, LowLatency}`), `select_representable_track` (skips an
+  opaque track ahead of a representable one), `DashServing` (the retained
+  program lookups a multi-Period MPD needs), `PresentationEpoch` (the
+  numbering and presentation start a program continues), `format_iso8601`/
+  `publish_time`/`publish_timestamp` (rendered through
+  `broadcast_dash::xs_datetime::format_xs_datetime`), `xs_duration_secs`/
+  `xs_duration_secs_checked` (`DurationError`), `ASSET_ID_SCHEME`,
+  `FIRST_SEGMENT_NUMBER` and `DEFAULT_REPRESENTATION_TRACK`. `start_number`
+  spells the `SegmentTemplate@startNumber` a program advertises from its
+  epoch, and `PresentationEpoch::of` builds the epoch state from the
+  numbers the caller's program already has (never from `first`), so a program
+  published under a DVR archive floor or a carried-over numbering keeps its
+  own first number. The MPD output is byte-identical to the multimux renderer
+  it replaces: `format_iso8601` renders `availabilityStartTime` through
+  `broadcast_dash::xs_datetime::format_xs_datetime` unchanged, and every
+  multimux DASH golden and end-to-end test passes unchanged.
+
 - `ingest::DashifIngestSession::with_damage_policy` (`DamagePolicy`, default
   reports everything): the ingest session publishes a `Damage` for each skip it
   makes through `SessionEvent::Damage`. Reported: an HLS manifest it ignores, a

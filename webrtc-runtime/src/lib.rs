@@ -7,6 +7,7 @@ extern crate alloc;
 pub mod error;
 mod http_util;
 pub mod ice;
+pub mod ice_fragment;
 #[cfg(feature = "media")]
 #[cfg_attr(docsrs, doc(cfg(feature = "media")))]
 pub mod media;
@@ -16,4 +17,4 @@ mod session_common;
 pub mod whep;
 pub mod whip;
 
-pub use error::Error;
+pub use error::{AuthFailure, Error};

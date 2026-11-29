@@ -154,7 +154,7 @@ pub const TABLE: &[Crate] = &[
     // check transitively enforces the whole convention (issue #806).
     //
     // Skip list:
-    // SKIP is empty: both public enums (`BitError`, `klv::KlvError`) already
+    // SKIP is empty: both public enums (`BitError`, `ber::KlvError`) already
     // carry a hand-written `Display` impl (a structured error message), which
     // this guard's `has_impl` check recognizes directly.
     Crate {
@@ -597,6 +597,7 @@ pub const TABLE: &[Crate] = &[
             "PlanError",
             "TimingError",
             "DateTimeError",
+            "DurationError",
             "InheritError",
             "OfferOutcome",
             "SegmentInfo",
@@ -2235,6 +2236,7 @@ pub const TABLE: &[Crate] = &[
             "Direction",
             "CodecAttributeName",
             "IceConnectionState",
+            "AuthFailure",
         ]),
         min_enums: None,
     },

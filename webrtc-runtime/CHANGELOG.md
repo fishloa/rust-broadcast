@@ -4,9 +4,22 @@ All notable changes to this crate will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `ice_fragment`, the one model of the Trickle-ICE and ICE-restart SDP fragments a WHIP/WHEP `PATCH` carries (RFC 8840 §4.4, RFC 9725 §4.3): `parse_fragment` reads a fragment against `sdp::fragment_prelude`, `validate_trickle` decides whether it is an acceptable update for the session's ICE generation, `validate_restart` returns the peer's new credentials (refusing an empty or unchanged one before the `200` is sent, RFC 9725 §4.3.3), `render_restart_fragment` renders this side's answer, and `plan_restart` works the whole change out — peer credentials, candidates, this side's fresh credentials from a caller-supplied token source, and the answer — as a `RestartPlan`. `IceFragment` and `IceRestart` name the ufrags but never render a password in `Debug`; `ICE_UFRAG_LEN`/`ICE_PWD_LEN` are the lengths `plan_restart` asks for.
+- `media::DecryptedRtp::to_wire` rebuilds the RTP wire packet a decrypted packet came from (fixed header, CSRC list, RFC 3550 §5.3.1 extension, payload), so an inbound relayed stream reaches a depacketiser with its RFC 8285 `mid`/`rid`/CVO intact.
+- `media::MediaTransport::timer_floor`, `timer_fire_at` and `timer_due`: the transport now owns the floor between two `handle_timeout` calls and the absolute instant a deadline fires (floored from the real previous fire, never from "now"), so a driver of a transport whose `poll_timeout` is stuck cannot spin a core.
+- `whep::viewer::WhepSession` (feature `media`), the sans-IO WHEP viewer session: per-viewer RTP stamping (`stamp` writes this viewer's sequence number, timestamp, SSRC and payload type, burning one sequence number per packet; `stamp_decrypted` does the same for a decrypted relayed packet; `timestamp_at` rescales onto the 90 kHz video clock), plus `ViewerIdentity`, `is_liveness_event` (a decrypted RTP/RTCP packet or the DTLS handshake completion, never ICE bookkeeping), `is_handshake_complete` and `timer_error`, and `VIDEO_CLOCK_RATE`.
+
+### Security
+
+- A client configured with `Credentials::Digest` (including `Credentials::new`) sent the password as `Authorization: Basic` on every request; the `401` challenge flow was never used (#4226). Every `Authorization` header is now computed by `broadcast-auth`: `Basic` and `Bearer` pre-emptively as before, `Digest` never before a challenge and never downgraded to `Basic`. The first request goes without credentials; a `401` carrying a `Digest` challenge is answered for the request's own method and request-target (POST offer, PATCH trickle/ICE restart/counter-offer answer, DELETE). Credentials still go only to the endpoint's origin.
+
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.
+- `client::Event::Replay(HttpRequest)`: on a `401` with an answerable `Digest` challenge, `on_response` asks the caller to send the request again with credentials and feed its response back in its place. Each request is replayed at most once.
+- A `401` the client cannot answer is now `Error::Unauthorized { cause: AuthFailure }` (`NoCredentials`, `CrossOrigin`, `UnsupportedChallenge`, `Rejected`) instead of `Error::Http { status: 401 }`; a second `401` after a replay is `Rejected`, never another replay. `AuthFailure` is exported at the crate root.
 
 ## [0.10.0] - 2026-11-22
 ### Breaking

@@ -329,7 +329,6 @@ Input detection uses `container-probe`; an inconclusive probe is
 | `cenc` | on | CENC/CBCS decrypt + encrypt; off → no `CencEncryptStage`/`CencDecryptStage` |
 | `serde` | off | `Serialize` on box and IR types |
 | `sample-aes` | off | HLS Sample-AES + whole-segment AES-128 (implies `cenc`) |
-| `motion-imagery-metadata` | off | typed MISB ST 0601 values and the `payload::St0601Decoder` plug-in |
 | `cli` | off | the `transmux` binary (implies `std`) |
 
 `no_std`: `transmux = { version = "…", default-features = false, features = ["cenc"] }`.

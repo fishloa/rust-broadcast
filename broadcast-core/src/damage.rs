@@ -711,7 +711,7 @@ impl DamageError {
 
 impl core::fmt::Display for DamageError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "damage policy refused: {}", &*self.damage)
+        write!(f, "damage policy refused: {}", *self.damage)
     }
 }
 

@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `complete_avc_config`: completes an RTP-delivered AVC track's empty `avcC`
+  from the SPS/PPS pair carried in band in an access unit (RFC 6184 §5.1), the
+  one rule the WHIP and RTSP paths share.
 - The fMP4/CMAF validator reports the CMAF brand constraints (ISO/IEC
   23000-19 draft CD Ed.4) as findings: `init.ftyp.cmaf-segment-brand` (a
   `cmfs`/`cmfl`/`cmff`/`cmfr` brand in a `ftyp`, Table 7.1),
@@ -61,6 +64,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `FlvMuxStage::with_metadata_body` writes a caller's body back verbatim.
 
 ### Fixed
+- `TsMuxStage` frames a PES header through `mpeg-pes` (`PesPacket` with a
+  `PesHeader`) instead of hand-building it, so the muxer and the demuxer share
+  one implementation of the header and of the `PES_packet_length` form
+  (ISO/IEC 13818-1 §2.4.3.7). Video still writes the unbounded `0` form and
+  audio/data the exact length, so every output byte is unchanged.
 - `StreamingPsDemux` and `StreamingTsDemux` keep a stream's PTS and DTS on
   one unrolled 33-bit timeline. Each was unrolled on its own chain, so an
   access unit whose DTS sat just below 2^33 and whose PTS sat past it (a
@@ -97,6 +105,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- The MISB ST 0601 decoder is gone from this crate, together with its
+  `motion-imagery-metadata` feature. The `klv` module (the UAS Datalink Local
+  Set type, its item type, the Universal Label and tag constants, the checksum
+  and the BER-OID key codec) and its crate-root re-exports, the ST 0601 payload
+  plug-in and the typed item-value accessor on the item type are removed.
+  ST 0601 now comes from the third-party `misb` crate alone (the framing and
+  the local-set decode), reached through `media-doctor`'s plugin for the
+  read-out; the workspace keeps no ST 0601 code. KLV-over-RTP
+  (`packetise_klv`/`depacketise_klv`, RFC 6597) and `Error::Klv` are
+  unchanged.
+- `sample_aes::ExtXKey`, `sample_aes::HlsEncryptionMethod` and
+  `sample_aes::format_iv` are removed. The `#EXT-X-KEY` tag is HLS playlist
+  syntax, so `broadcast-hls` renders it (`MediaKey`, i.e. `SessionKey`, and
+  its `to_tag_line`/`parse`); the AES encryption and the IV derivation
+  (`iv_from_sequence_number`) stay here.
 - An MP3 track's `TrackSpec::padding` is now the LAME tag's own encoder delay
   and padding, not a mapping that folded the MP3 decoder's 529-sample warm-up
   into it: the fixture is 576/960, where it was 1105/431. A decoder

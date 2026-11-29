@@ -3381,6 +3381,13 @@ mod tests {
                 if uri == "/metrics" && name == "content-length" {
                     continue;
                 }
+                // The DASH MPD's `availabilityStartTime` is the presentation
+                // origin, a wall-clock instant whose fractional part varies
+                // per run, so its body length is not golden-able either
+                // (issue #4229); its header set is pinned as before.
+                if uri == "/cam1/manifest.mpd" && name == "content-length" {
+                    continue;
+                }
                 // `get_all`, not `get`: a multi-valued header (`Vary`) must
                 // be pinned in full, or a dropped second value is invisible.
                 for value in resp.headers().get_all(name.as_str()) {

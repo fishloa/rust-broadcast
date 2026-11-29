@@ -45,6 +45,7 @@ mod no_clock_guard;
 mod rule_gaps;
 mod selection;
 mod send_sync;
+mod server_engine;
 mod static_fixtures;
 mod template_match;
 mod timeline_zero_duration;

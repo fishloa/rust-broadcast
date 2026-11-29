@@ -19,20 +19,20 @@ macro_rules! converter_tail {
 
         /// The cues extracted so far.
         #[must_use]
-        pub fn cues(&self) -> &[timed_metadata::webvtt::Cue] {
+        pub fn cues(&self) -> &[crate::Cue] {
             self.extractor.cues()
         }
 
         /// Consume the converter, returning the extracted cues.
         #[must_use]
-        pub fn into_cues(self) -> alloc::vec::Vec<timed_metadata::webvtt::Cue> {
+        pub fn into_cues(self) -> alloc::vec::Vec<crate::Cue> {
             self.extractor.into_cues()
         }
 
         /// Consume the converter, rendering a standalone WebVTT document.
         #[must_use]
         pub fn into_webvtt(self) -> alloc::string::String {
-            crate::webvtt::write_document(&self.into_cues())
+            crate::write_document(&self.into_cues())
         }
 
         /// Consume the converter, rendering an SRT document.
@@ -43,10 +43,13 @@ macro_rules! converter_tail {
     };
 }
 
+mod cue;
 pub mod error;
 pub mod matrix;
 mod srt;
+mod text;
 mod webvtt;
+mod writer;
 
 #[cfg(feature = "cc-data")]
 #[cfg_attr(docsrs, doc(cfg(feature = "cc-data")))]
@@ -58,15 +61,25 @@ mod teletext;
 pub use error::{Error, SrtError, WebVttError};
 pub use matrix::{MATRIX, MatrixEntry, SourceFormat, Support, TargetFormat, check};
 pub use srt::{format_srt_timestamp, parse_srt, write_srt};
+pub use text::{
+    TimestampError, escape_payload, format_timestamp_with, hms_ms, normalize_line_endings,
+    parse_timestamp, payload_lines, unescape_payload,
+};
 pub use timed_metadata::MediaTime;
 /// The shared cue type (start/end 90 kHz [`timed_metadata::MediaTime`] plus
-/// plain display text), re-exported from `timed-metadata` so this crate's
-/// WebVTT/SRT/CEA/Teletext modules all speak the same type.
-pub use timed_metadata::webvtt::Cue;
-pub use webvtt::{
-    ParsedWebVtt, cue_block, escape_payload, format_timestamp, parse_webvtt, write_document,
-    write_segment,
-};
+/// plain display text) every WebVTT/SRT/CEA/Teletext path in this crate
+/// speaks.
+pub use writer::{cue_block, format_timestamp, write_document, write_segment};
+
+#[cfg(any(feature = "cc-data", feature = "teletext"))]
+pub use cue::Cue;
+#[cfg(feature = "cc-data")]
+#[cfg_attr(docsrs, doc(cfg(feature = "cc-data")))]
+pub use cue::{Cea608CueExtractor, Cea708CueExtractor};
+#[cfg(feature = "teletext")]
+#[cfg_attr(docsrs, doc(cfg(feature = "teletext")))]
+pub use cue::{OpenCue, TeletextCueExtractor};
+pub use webvtt::{ParsedWebVtt, parse_webvtt};
 
 #[cfg(feature = "cc-data")]
 #[cfg_attr(docsrs, doc(cfg(feature = "cc-data")))]

@@ -82,12 +82,13 @@ use broadcast_core::error::InvalidValue;
 use core::time::Duration;
 use mpeg_ts::pid::Pid;
 
+use broadcast_common::clock33::Clock33;
 #[cfg(test)]
 use broadcast_common::crc32_mpeg2;
 use broadcast_common::stage::{Stage, Timestamp};
 use broadcast_core::Serialize;
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64, rescale_u64};
-use mpeg_pes::StreamId;
+use mpeg_pes::{Dts, PesHeader, PesPacket, Pts, StreamId};
 use mpeg_ts::mux::SectionPacketiser;
 #[cfg(feature = "hls")]
 use mpeg_ts::ts::PID_MASK_HI;
@@ -255,25 +256,6 @@ const MAX_AUDIO_STREAMS: u8 = STREAM_ID_AUDIO_LIMIT - STREAM_ID_AUDIO_BASE;
 /// `private_stream_1` — the default `stream_id` for a PES-carried opaque
 /// [`CodecConfig::Data`] elementary stream (issue #576), Table 2-22.
 const STREAM_ID_PRIVATE_1: u8 = 0xBD;
-/// Fixed bytes preceding the PES optional-header payload: 3 (marker/flags(1) +
-/// PTS_DTS flags(1) + PES_header_data_length(1)). ISO/IEC 13818-1 §2.4.3.7.
-const HEADER_FIXED: usize = 3;
-/// Bytes before the optional header: start code(3) + stream_id(1) + length(2).
-const MIN_LEN: usize = 6;
-/// PES optional-header first byte: `10` marker in bits `[7:6]`, all other flag
-/// bits (scrambling/priority/alignment/copyright/original) 0 → 0x80.
-const PES_OPTIONAL_MARKER: u8 = 0x80;
-/// PTS_DTS_flags byte with `PTS_DTS_flags == 10` (PTS only) in bits `[7:6]`.
-const PTS_DTS_FLAGS_PTS_ONLY: u8 = 0x80;
-/// PTS_DTS_flags byte with `PTS_DTS_flags == 11` (PTS + DTS) in bits `[7:6]`.
-const PTS_DTS_FLAGS_BOTH: u8 = 0xC0;
-/// 4-bit prefix on the PTS field of a PTS+DTS pair (`0011`). §2.4.3.7.
-const TS_PREFIX_PTS_WITH_DTS: u8 = 0b0011;
-/// 4-bit prefix on a standalone PTS field (`0010`). §2.4.3.7.
-const TS_PREFIX_PTS_ONLY: u8 = 0b0010;
-/// 4-bit prefix on the DTS field of a PTS+DTS pair (`0001`). §2.4.3.7.
-const TS_PREFIX_DTS: u8 = 0b0001;
-
 // ── H.264 NAL constants (ISO/IEC 14496-10 Table 7-1) ────────────────────────
 
 /// `nal_unit_type` for an Access Unit Delimiter.
@@ -336,10 +318,6 @@ const AF_LENGTH_OFFSET: usize = TS_HEADER_LEN;
 /// Offset of the adaptation-field flags byte.
 const AF_FLAGS_OFFSET: usize = TS_HEADER_LEN + 1;
 
-/// Bytes of a PES `PTS`/`DTS` field (§2.4.3.7).
-const PES_TIMESTAMP_LEN: usize = 5;
-/// Bytes of a PTS+DTS pair in the optional header (§2.4.3.7).
-const PES_TIMESTAMP_PAIR_LEN: usize = PES_TIMESTAMP_LEN * 2;
 /// Offset of the PID's low byte in the TS header (§2.4.3.2).
 #[cfg(feature = "hls")]
 const PID_LO_OFFSET: usize = 2;
@@ -2503,15 +2481,11 @@ fn write_af_packet(
     pkt[payload_start..payload_start + payload.len()].copy_from_slice(payload);
 }
 
-/// Build the raw PES packet bytes for one access unit: `00 00 01` +
-/// `stream_id` + `PES_packet_length` + optional header (PTS always, DTS when it
-/// differs) + the elementary-stream payload. Video uses `PES_packet_length = 0`
-/// (unbounded, as broadcast encoders do for video); audio sets the exact length.
-///
-/// The PES optional header is hand-built per ISO/IEC 13818-1 §2.4.3.7 (mpeg-pes
-/// exposes only a parser + a `#[non_exhaustive]` [`mpeg_pes::PesHeader`], so it
-/// cannot be constructed externally); the emitted bytes round-trip through
-/// [`mpeg_pes::PesPacket::parse`], which the [`StreamingTsDemux`](crate::StreamingTsDemux) uses.
+/// Build the raw PES packet bytes for one access unit: its header (PTS always,
+/// DTS when it differs) and elementary-stream payload, framed by
+/// [`mpeg_pes::PesPacket::serialize_into`]. Video is written with
+/// `PES_packet_length = 0` (unbounded, as broadcast encoders do for video);
+/// audio and data with the exact length (ISO/IEC 13818-1 §2.4.3.7).
 ///
 /// # Errors
 ///
@@ -2531,57 +2505,29 @@ fn build_pes_bytes(
     dts90: u64,
     out: &mut Vec<u8>,
 ) -> Result<()> {
-    let include_dts = dts90 != pts90;
-    // PES optional-header content length after the 3 fixed bytes: PTS (5) always,
-    // + DTS (5) when present.
-    let opt_content = if include_dts {
-        PES_TIMESTAMP_PAIR_LEN
-    } else {
-        PES_TIMESTAMP_LEN
-    };
-    // PES_packet_length counts everything after the 16-bit length field: the
-    // 3 fixed optional-header bytes + optional content + payload. Video uses 0
-    // (unbounded) so an access unit may exceed 65535 bytes; audio sets it exactly.
-    let after_len = HEADER_FIXED + opt_content + es_payload.len();
-    let pes_packet_length = if plan.kind.is_video() {
-        0u16
-    } else {
-        u16::try_from(after_len).map_err(|_| Error::BufferCapExceeded {
+    let mut packet = PesPacket::new(plan.stream_id, es_payload);
+    let mut header = PesHeader::new();
+    // Both stamps live in the 33-bit field (ISO/IEC 13818-1 §2.4.3.7): the
+    // field carries the clock sample modulo 2^33, the same reduction the
+    // demuxer's own wrap arithmetic applies.
+    header.pts = Some(Pts::from(Clock33::from_ticks_wrapping(pts90)));
+    if dts90 != pts90 {
+        header.dts = Some(Dts::from(Clock33::from_ticks_wrapping(dts90)));
+    }
+    packet.header = Some(header);
+    if plan.kind.is_video() {
+        packet.set_unbounded_length();
+    }
+    out.clear();
+    out.resize(packet.serialized_len(), 0);
+    packet.serialize_into(out).map_err(|e| match e {
+        mpeg_pes::Error::FieldOverflow(_) => Error::BufferCapExceeded {
             what: "PES_packet_length",
             cap: u16::MAX as usize,
-        })?
-    };
-
-    out.clear();
-    out.reserve(MIN_LEN + HEADER_FIXED + opt_content + es_payload.len());
-    out.extend_from_slice(&mpeg_pes::PACKET_START_CODE_PREFIX);
-    out.push(plan.stream_id.get());
-    out.extend_from_slice(&pes_packet_length.to_be_bytes());
-    // Fixed optional-header bytes (§2.4.3.7): '10' marker + flags, then PTS_DTS
-    // flags byte, then PES_header_data_length.
-    out.push(PES_OPTIONAL_MARKER); // '10' marker, all other flags 0
-    out.push(if include_dts {
-        PTS_DTS_FLAGS_BOTH
-    } else {
-        PTS_DTS_FLAGS_PTS_ONLY
-    });
-    out.push(opt_content as u8); // PES_header_data_length
-    if include_dts {
-        // PTS carries prefix '0011' when a DTS follows; DTS carries '0001'.
-        out.extend_from_slice(&encode_timestamp(pts90, TS_PREFIX_PTS_WITH_DTS));
-        out.extend_from_slice(&encode_timestamp(dts90, TS_PREFIX_DTS));
-    } else {
-        // PTS-only field carries prefix '0010'.
-        out.extend_from_slice(&encode_timestamp(pts90, TS_PREFIX_PTS_ONLY));
-    }
-    out.extend_from_slice(es_payload);
+        },
+        other => Error::PesHeader(other),
+    })?;
     Ok(())
-}
-
-/// Encode a 33-bit timestamp into the 5-byte PTS/DTS field with the given 4-bit
-/// `prefix`, interleaving the mandatory `marker_bit`s. ISO/IEC 13818-1 §2.4.3.7.
-fn encode_timestamp(ts: u64, prefix: u8) -> [u8; PES_TIMESTAMP_LEN] {
-    broadcast_common::clock33::pack_marked(ts, prefix)
 }
 
 #[cfg(test)]
@@ -3101,7 +3047,8 @@ mod tests {
             descriptors: Vec::new(),
         };
         // Largest payload that still fits: 65535 − (3 fixed + 5 PTS) = 65527.
-        let fits = alloc::vec![0u8; u16::MAX as usize - HEADER_FIXED - 5];
+        const FIXED_AND_PTS: usize = 3 + 5;
+        let fits = alloc::vec![0u8; u16::MAX as usize - FIXED_AND_PTS];
         let mut ok = Vec::new();
         build_pes_bytes(&plan, &fits, 0, 0, &mut ok).expect("the maximum legal PES must build");
         assert_eq!(

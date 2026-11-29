@@ -10,7 +10,7 @@
 //!
 //! This test exercises the **full input path** the issue specifies: IR sample
 //! bytes recovered by `StreamingTsDemux` (unmodified — issue #599 does not touch
-//! `ts_demux.rs`), fed to [`caption_cc_data`]. `timed-metadata`'s
+//! `ts_demux.rs`), fed to [`caption_cc_data`]. `caption-convert`'s
 //! `timed_metadata_sei_caption_fixture.rs` covers the same capture end-to-end through
 //! `cc_data::CcData`/`Cea608CueExtractor`; this test stays within `transmux`
 //! (no `cc-data` dependency) and checks the extraction step alone: enough

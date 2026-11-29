@@ -109,7 +109,7 @@ GOLDEN_BLESS=<this directory> cargo test -p multimux --lib render_manifest_match
 
 The test compares the current output to these files and fails on any byte difference.
 Intended differences from main are listed in the multimux CHANGELOG; none is exercised by
-these inputs.
+these inputs except the one noted under `origin-response-headers.golden`.
 
 ## `origin-response-headers.golden`
 
@@ -120,12 +120,18 @@ probe: `path<TAB>status` followed by one `path<TAB>status<TAB>name: value` line 
 the axum 0.8 / tower-http 0.7 bump, because `CorsLayer` changes the exact `Access-Control-*`
 set on the wire. The HlsOrigin instance token in the instance-named init URI is normalised to
 `{instance}` (it is a fresh wall-clock-seeded number per build), and `/metrics`' varying
-`Content-Length` (a process-global counter exposition) is omitted. Regenerate:
+`Content-Length` (a process-global counter exposition) is omitted, and so is the DASH
+`manifest.mpd` probe's: its `availabilityStartTime` is the presentation origin, a wall-clock
+instant whose fractional part varies per run (issue #4229), so only that probe's header set is
+pinned. Regenerate:
 
 ```bash
 GOLDEN_BLESS=$PWD/fixtures cargo test -p multimux --all-features --locked \
   --lib origin::tests::origin_response_headers_match_golden
 ```
+
+The `/cam1/manifest.mpd` line records its status and header set only (issue #4229, see above);
+its body length is no longer pinned.
 
 ## `whip-response-headers.golden` / `whep-response-headers.golden`
 

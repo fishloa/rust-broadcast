@@ -27,11 +27,15 @@ test-fixtures = { path = "../test-fixtures" }
 serde_json = { workspace = true }
 
 [features]
-default = ["std"]
+default = ["std", "teletext"]
 # `std` links the standard library. Without it the crate is `#![no_std]` and
 # needs only `alloc`.
 std = ["broadcast-common/std", "broadcast-core/std", "thiserror/std", "serde?/std"]
 serde = ["dep:serde"]
+# EN 300 706 decode of the carried txt_data_block (FEC, page header, national
+# character sets, page composition): out of the crate's carriage-only default
+# and on by default, so a carriage-only consumer can turn it off.
+teletext = []
 
 [lints]
 workspace = true

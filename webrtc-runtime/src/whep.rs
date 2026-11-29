@@ -5,6 +5,9 @@
 
 pub mod player;
 pub mod server;
+#[cfg(feature = "media")]
+#[cfg_attr(docsrs, doc(cfg(feature = "media")))]
+pub mod viewer;
 
 /// Content types used in WHEP signalling.
 pub use crate::session::content_type;

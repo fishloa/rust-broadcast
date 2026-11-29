@@ -1,3 +1,4 @@
+mod digest_auth;
 mod dtls_fingerprint;
 mod golden_http;
 mod sdp_builder;
@@ -13,6 +14,8 @@ mod test_seams_is_gated;
 #[cfg(all(feature = "media", feature = "test-seams"))]
 mod test_seams_timers;
 mod whep_round_trip;
+#[cfg(feature = "media")]
+mod whep_viewer;
 mod whip_http_headers;
 mod whip_round_trip;
 #[cfg(feature = "media")]

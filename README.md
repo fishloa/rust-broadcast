@@ -85,10 +85,10 @@ crates' manifests by [`tools/gen-crate-index.py`](tools/gen-crate-index.py);
 
 | Crate | What it does | Headline standards | Status |
 |---|---|---|---|
-| [`caption-convert`](caption-convert/) | Caption conversion: CEA-608/708 and EBU Teletext to WebVTT/SRT, WebVTT<->SRT. | W3C WebVTT; SRT (de facto); consumes CEA-608/708, EN 300 706 teletext, IMSC | [![crates.io](https://img.shields.io/crates/v/caption-convert.svg)](https://crates.io/crates/caption-convert) |
+| [`caption-convert`](caption-convert/) | Caption conversion: CEA-608/708 and EBU Teletext to WebVTT/SRT, WebVTT<->SRT. | W3C WebVTT (writer and parser); SRT (de facto); CTA-608-E; CTA-708-E; EN 300 706 V1.2.1 Teletext page composition (`teletext`); IMSC | [![crates.io](https://img.shields.io/crates/v/caption-convert.svg)](https://crates.io/crates/caption-convert) |
 | [`cc-data`](cc-data/) | Closed-caption cc_data() carriage: typed CEA-608/708 triplets, 608/708 split, optional decode. | ETSI TS 101 154 V2.6.1 Table B.9; ANSI/CTA-608-E; ANSI/CTA-708-E S-2023 (decode feature) | [![crates.io](https://img.shields.io/crates/v/cc-data.svg)](https://crates.io/crates/cc-data) |
 | [`dvb-subtitle`](dvb-subtitle/) | DVB bitmap subtitling segments (page/region/CLUT/object/DDS/disparity) and pixel-data sub-blocks. | ETSI EN 300 743 V1.6.1 | [![crates.io](https://img.shields.io/crates/v/dvb-subtitle.svg)](https://crates.io/crates/dvb-subtitle) |
-| [`dvb-vbi`](dvb-vbi/) | VBI data in DVB PES: VPS, WSS, closed captioning, EBU/inverted teletext, monochrome samples. | ETSI EN 301 775 V1.2.1 §4; EN 300 472 (teletext carriage) | [![crates.io](https://img.shields.io/crates/v/dvb-vbi.svg)](https://crates.io/crates/dvb-vbi) |
+| [`dvb-vbi`](dvb-vbi/) | VBI data in DVB PES (VPS, WSS, closed captioning, teletext, monochrome samples) plus the EN 300 706 teletext page decode. | ETSI EN 301 775 V1.2.1 §4; EN 300 472 (teletext carriage); EN 300 706 V1.2.1 (teletext page decode, `teletext`) | [![crates.io](https://img.shields.io/crates/v/dvb-vbi.svg)](https://crates.io/crates/dvb-vbi) |
 | [`st291`](st291/) | SMPTE ST 291-1 ancillary (ANC) data packets over ST 2038 (TS/PES) and RFC 8331 / ST 2110-40 (RTP). | SMPTE ST 291-1:2011; ST 2038:2021 (`ts` feature); RFC 8331 / ST 2110-40:2023 (`rtp` feature) | [![crates.io](https://img.shields.io/crates/v/st291.svg)](https://crates.io/crates/st291) |
 | [`ttml-subtitle`](ttml-subtitle/) | W3C TTML2 / IMSC 1.1 timed-text parser, serializer and profile validator. | W3C TTML2 (REC 2018-11-08); W3C IMSC 1.1 (REC 2018-11-08) | [![crates.io](https://img.shields.io/crates/v/ttml-subtitle.svg)](https://crates.io/crates/ttml-subtitle) |
 
@@ -98,7 +98,7 @@ crates' manifests by [`tools/gen-crate-index.py`](tools/gen-crate-index.py);
 |---|---|---|---|
 | [`scte104`](scte104/) | SCTE 104 automation-to-compression messages: single/multiple operation messages and the DPI operations. | ANSI/SCTE 104 2023 | [![crates.io](https://img.shields.io/crates/v/scte104.svg)](https://crates.io/crates/scte104) |
 | [`scte35-splice`](scte35-splice/) | SCTE 35 splice_info_section: every splice command and descriptor, segmentation tables, builders. | ANSI/SCTE 35 2023r1; ETSI TS 103 752-1 V1.2.1 (DVB targeted advertising profile) | [![crates.io](https://img.shields.io/crates/v/scte35-splice.svg)](https://crates.io/crates/scte35-splice) |
-| [`timed-metadata`](timed-metadata/) | Convert SCTE 35 to/from DASH emsg and to HLS EXT-X-DATERANGE; 33-bit PTS wrap unrolling. | ANSI/SCTE 214-3 §8.3.3 (emsg carriage); RFC 8216 / rfc8216bis §4.4.5.1 (DATERANGE); EN 300 706 V1.2.1 teletext decode (`teletext`) | [![crates.io](https://img.shields.io/crates/v/timed-metadata.svg)](https://crates.io/crates/timed-metadata) |
+| [`timed-metadata`](timed-metadata/) | Convert SCTE 35 to/from DASH emsg and to HLS EXT-X-DATERANGE; 33-bit PTS wrap unrolling. | ANSI/SCTE 214-3 §8.3.3 (emsg carriage); RFC 8216 / rfc8216bis §4.4.5.1 (DATERANGE) | [![crates.io](https://img.shields.io/crates/v/timed-metadata.svg)](https://crates.io/crates/timed-metadata) |
 
 **Containers and adaptive streaming**
 

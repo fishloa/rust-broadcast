@@ -1,6 +1,6 @@
 # dash-runtime
 
-Sans-IO MPEG-DASH (ISO/IEC 23009-1): the MPD model and parser, segment addressing, the UTC clock and the live-edge arithmetic a DASH client is built on, and `DashClient`, a client state machine that plays static (VOD) and dynamic (live) presentations to ordered `Mp4Demux` samples. No I/O, no threads, no clock reads.
+Sans-IO MPEG-DASH (ISO/IEC 23009-1): the MPD model and parser, segment addressing, the UTC clock and the live-edge arithmetic a DASH client is built on, `DashClient`, a client state machine that plays static (VOD) and dynamic (live) presentations to ordered `Mp4Demux` samples, and `server`, the live-origin engine that plans the Periods of a dynamic MPD and assembles it. No I/O, no threads, no clock reads.
 
 [![crates.io](https://img.shields.io/crates/v/dash-runtime.svg)](https://crates.io/crates/dash-runtime)
 [![docs.rs](https://docs.rs/dash-runtime/badge.svg)](https://docs.rs/dash-runtime)
@@ -122,6 +122,7 @@ cargo run -p dash-runtime --example play_live -- --mpd fixtures/dash/live-timeli
 - The UTC clock (`UTCTiming`, host clock, response `Date`) and live-edge arithmetic.
 - `DashClient`, playing static and dynamic MPDs to ordered `Mp4Demux` samples with typed failure classes.
 - `ingest`: the DASH-IF Live Media Ingest (Interface-1) sans-IO engine: request classification (`classify`), MPD manifest grouping, the §5.3 status mapping and the per-track header/segment state machine (`DashifIngestSession` with `DashifIngestConfig` limits).
+- `server`: the live-origin engine an HTTP origin serves a dynamic MPD from. `DashState` is one program's window of closed segments (drained from the caller's segment log), its track-spec log, its `PeriodCursor` and its rendered-MPD cache (`cached_mpd` renders once per `MpdStamp`); `period_plans`/`period_runs`/`PeriodAnchor` split that window into the MPD's Periods; `render_mpd_at` assembles the MPD over `broadcast-dash` (per-init-generation `initialization` URLs, `startNumber`, `@presentationTimeOffset`, the period-continuity/connectivity descriptors of a resumed program, an `AssetIdentifier` for a run of connected Periods, the SCTE-35 inband event declaration) and the low-latency flavour adds `availabilityTimeOffset`, `ServiceDescription`/`Latency` and a part-sized `minimumUpdatePeriod` to the same document. `select_representable_track` skips an opaque (data/subtitle) track ahead of the first one with a derivable RFC 6381 codec string. Nothing reads a clock: the presentation `origin` is an argument, and `format_iso8601`/`publish_time` render the wire strings through `broadcast-dash`'s `xs:dateTime` codec. `multimux`'s DASH routes are a thin HTTP adapter over it.
 
 ## Static presentations: behaviour worth knowing
 
@@ -185,7 +186,7 @@ static presentation that exhausts the caller's segment retry budget.
 
 ## Related crates
 
-`transmux` (the DASH generator this crate is tested against, `Mp4Demux`, `sidx` and duration parsers it reuses), `container-probe` (the structural "is this body a media segment" check), `hls-runtime` (the HLS counterpart), `broadcast-client` (the client session that drives this client).
+`transmux` (the DASH generator this crate is tested against, `Mp4Demux`, `sidx` and duration parsers it reuses, and the `DashPackager` the origin engine renders each Period through), `container-probe` (the structural "is this body a media segment" check), `hls-runtime` (the HLS counterpart, whose `server::HlsOrigin` the origin engine mirrors), `media-plane` (the `Trunk` segment ring the origin state is drained from), `broadcast-client` (the client session that drives this client).
 
 ## MSRV and licence
 

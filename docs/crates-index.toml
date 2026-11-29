@@ -243,9 +243,9 @@ lifecycle = "active"
 
 [crate.dvb-vbi]
 domain = "captions"
-summary = "VBI data in DVB PES: VPS, WSS, closed captioning, EBU/inverted teletext, monochrome samples."
-standards = "ETSI EN 301 775 V1.2.1 §4; EN 300 472 (teletext carriage)"
-what = "Decodes the VBI PES data field: the data identifier and the data-unit loop for VPS (EN 300 231), WSS (EN 300 294), line-21 closed captioning, EBU and inverted teletext, and monochrome 4:2:2 luminance samples. Teletext page decoding lives in `timed-metadata` / `caption-convert`."
+summary = "VBI data in DVB PES (VPS, WSS, closed captioning, teletext, monochrome samples) plus the EN 300 706 teletext page decode."
+standards = "ETSI EN 301 775 V1.2.1 §4; EN 300 472 (teletext carriage); EN 300 706 V1.2.1 (teletext page decode, `teletext`)"
+what = "Decodes the VBI PES data field: the data identifier and the data-unit loop for VPS (EN 300 231), WSS (EN 300 294), line-21 closed captioning, EBU and inverted teletext, and monochrome 4:2:2 luminance samples, and decodes a carried Teletext page (EN 300 706) into display text. `caption-convert` turns that text into WebVTT/SRT cues."
 crates_io = true
 lifecycle = "active"
 
@@ -268,8 +268,8 @@ lifecycle = "active"
 [crate.caption-convert]
 domain = "captions"
 summary = "Caption conversion: CEA-608/708 and EBU Teletext to WebVTT/SRT, WebVTT<->SRT."
-standards = "W3C WebVTT; SRT (de facto); consumes CEA-608/708, EN 300 706 teletext, IMSC"
-what = "Converts between caption formats using the decoders already in the workspace rather than reimplementing them. DVB bitmap subtitles and TTML/IMSC to WebVTT/SRT are modelled but not implemented; `matrix::check` is the authoritative statement of which pairs convert."
+standards = "W3C WebVTT (writer and parser); SRT (de facto); CTA-608-E; CTA-708-E; EN 300 706 V1.2.1 Teletext page composition (`teletext`); IMSC"
+what = "Converts between caption formats using the decoders already in the workspace rather than reimplementing them, and owns the cue side: the CEA-608/708/Teletext cue extractors, the WebVTT writer and the shared WebVTT/SRT timestamp grammar. DVB bitmap subtitles and TTML/IMSC to WebVTT/SRT are modelled but not implemented; `matrix::check` is the authoritative statement of which pairs convert."
 crates_io = true
 lifecycle = "active"
 
@@ -302,8 +302,8 @@ lifecycle = "active"
 [crate.timed-metadata]
 domain = "signalling"
 summary = "Convert SCTE 35 to/from DASH emsg and to HLS EXT-X-DATERANGE; 33-bit PTS wrap unrolling."
-standards = "ANSI/SCTE 214-3 §8.3.3 (emsg carriage); RFC 8216 / rfc8216bis §4.4.5.1 (DATERANGE); EN 300 706 V1.2.1 teletext decode (`teletext`)"
-what = "Lossless conversion of SCTE 35 cues between in-band TS, DASH `emsg` (both directions) and HLS `EXT-X-DATERANGE` (SCTE 35 to DATERANGE only), keeping the original section bytes, with a `Timeline` that unrolls 33-bit PTS wraps. Optional features extract CEA-608/708 and EBU Teletext cues."
+standards = "ANSI/SCTE 214-3 §8.3.3 (emsg carriage); RFC 8216 / rfc8216bis §4.4.5.1 (DATERANGE)"
+what = "Lossless conversion of SCTE 35 cues between in-band TS, DASH `emsg` (both directions) and HLS `EXT-X-DATERANGE` (SCTE 35 to DATERANGE only), keeping the original section bytes, with a `Timeline` that unrolls 33-bit PTS wraps (its `PtsUnroller` is shared with `caption-convert`). Caption conversion lives in `caption-convert`."
 crates_io = true
 lifecycle = "active"
 
