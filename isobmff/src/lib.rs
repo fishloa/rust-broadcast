@@ -95,6 +95,9 @@
 //!   10 brands and their structurally checkable findings, clause 7 image
 //!   sequence boxes (`ccst`, `auxi`, `refs`), clause 11 regions, masks and
 //!   region-track sample groups, and clause 8.4 integrity boxes.
+//! - [`cmaf_brands`] — the ISO/IEC 23000-19 brand roles (structural,
+//!   addressable-media-object, media-profile and supplemental-data brands) and
+//!   their brand-level findings.
 //! - [`metadata`] — typed `udta`/`meta` metadata: QuickTime user-data text and
 //!   `©xyz`, 3GPP `loci`, `keys`/`ilst`/`data`/`mean`/`name` (iTunes
 //!   four-character and Apple `mdta` items), Nero `chpl`, and the logical
@@ -154,6 +157,7 @@ pub mod avs3_audio;
 pub mod box_support;
 pub mod box_types;
 pub mod cenc;
+pub mod cmaf_brands;
 pub mod compressed;
 pub mod coverage;
 pub mod damage;

@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The 41 CMAF brands of ISO/IEC 23000-19 (draft, CD of the 4th edition,
+  2026-07-17; each cross-checked against the MP4 registry, `cmfc`/`cmf2` also
+  against GPAC-written files) are typed `registered::Brand` values instead of
+  `Brand::Other`: the structural brands `cmfc`/`cmf2`, the addressable-media-
+  object brands `cmfs`/`cmfl`/`cmff`/`cmfr`, the AVC/HEVC/scalable HEVC/VVC/
+  EVC/LCEVC video, AAC/AAC multichannel/MPEG-H/USAC audio and WebVTT/IMSC
+  subtitle media-profile brands, and the `ccea` supplemental-data brand. The new
+  `cmaf_brands` module gives each its role (`Brand::cmaf_kind`,
+  `CmafBrandKind`) and reads a `ftyp`/`styp` brand set (`CmafBrands`) for its
+  brand-level findings (`CmafBrandFinding`: an addressable-media-object brand
+  in a `ftyp`, a structural major brand with a non-zero `minor_version`). The
+  draft's new `cmf1` brand is in neither the registry nor a real file and is not
+  typed. `init_segment::EDTS` names the Edit Box four-CC. The MP4RA `brands`
+  table counts the 41 as typed, and `isoX` in the unlisted table is pinned
+  not-applicable as a registry pattern for the per-edition `iso` brands.
 - The ISO/IEC 14496-15 NAL-unit video boxes added after the base configurations
   (`nalu_config_ext`): the HEVC tile track's `hvtC` (2017 10.5.2.2), the
   layered-HEVC `lhvC` record (2017 9.4.3, sharing the HEVC record's NAL-array
