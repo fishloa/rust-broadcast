@@ -1046,7 +1046,7 @@ fn dash_output_logs_and_continues_on_mid_stream_addition() {
         "DASH path must see the new track spec"
     );
 
-    let selected = crate::output::dash::select_representable_track(&specs_after);
+    let selected = dash_runtime::server::select_representable_track(&specs_after);
     assert!(selected.is_some(), "must still pick a representable track");
 }
 

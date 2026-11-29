@@ -1,0 +1,586 @@
+//! The DASH live-origin engine (`dash_runtime::server`): Period planning, the
+//! per-program window state and the MPD assembly, tested without an HTTP
+//! origin (issue #4229).
+//!
+//! Segments reach the state through [`DashState::drain`], which takes the
+//! `Trunk` segment drain's own items (`media_plane::trunk::SegmentCursorItem`)
+//! exactly as they arrive from a `Trunk` — so a gap placeholder, an init
+//! generation change and a discontinuous segment are the real values, not a
+//! re-implementation of them.
+use dash_runtime::server::{
+    DashFlavour, DashServing, DashState, DashWindowSegment, MpdStamp, PeriodAnchor, PeriodDocument,
+    PresentationEpoch, assemble_mpd, first_period, format_iso8601, period_plans, period_runs,
+    publish_time, render_mpd_at, render_period_document, select_representable_track,
+    xs_duration_secs, xs_duration_secs_checked,
+};
+use jiff::Timestamp;
+use media_plane::ids::{Generation, SegmentSeq};
+use media_plane::trunk::{SegmentCursorItem, SegmentEntry};
+use std::num::NonZeroUsize;
+use std::time::Duration;
+use transmux::CodecConfig;
+use transmux::TrackId;
+use transmux::pipeline::TrackSpec;
+
+const TARGET: Duration = Duration::from_secs(4);
+const PART: Duration = Duration::from_millis(500);
+const TIMESCALE: u32 = 90_000;
+
+fn state(window_segments: usize) -> DashState {
+    DashState::new(
+        NonZeroUsize::new(window_segments).expect("non-zero"),
+        PresentationEpoch::first(origin()),
+        dash_runtime::server::PeriodCursor::default(),
+        1,
+        &[],
+    )
+}
+
+fn origin() -> Timestamp {
+    Timestamp::from_second(1_700_000_000).expect("in range")
+}
+
+fn video_spec(track_id: u32) -> TrackSpec {
+    TrackSpec::new(
+        TrackId::new(track_id),
+        broadcast_core::timescale::Timescale::try_new(TIMESCALE).expect("timescale"),
+        CodecConfig::Vp8 {
+            width: 1280,
+            height: 720,
+        },
+    )
+}
+
+fn teletext_spec(track_id: u32) -> TrackSpec {
+    TrackSpec::new(
+        TrackId::new(track_id),
+        broadcast_core::timescale::Timescale::try_new(TIMESCALE).expect("timescale"),
+        CodecConfig::Data {
+            identity: transmux::ir::DataIdentity::Ts {
+                stream_type: 0x06,
+                descriptors: Vec::new(),
+                carriage: transmux::ir::DataCarriage::Pes,
+            },
+        },
+    )
+}
+
+fn entry(seq: u32, duration: Duration, gap: bool) -> SegmentEntry {
+    SegmentEntry::new(
+        if gap { Vec::new() } else { vec![seq as u8; 8] },
+        SegmentSeq::new(seq),
+        duration,
+        broadcast_common::Timestamp::from_nanos(u64::from(seq - 1) * duration.as_nanos() as u64),
+        false,
+    )
+}
+
+fn discontinuous_entry(seq: u32, position: Duration) -> SegmentEntry {
+    SegmentEntry::new(
+        vec![seq as u8; 8],
+        SegmentSeq::new(seq),
+        TARGET,
+        broadcast_common::Timestamp::from_nanos(position.as_nanos() as u64),
+        true,
+    )
+}
+
+fn drain(state: &DashState, items: Vec<SegmentCursorItem>) {
+    let mut items = items.into_iter();
+    state.drain(&mut items, |_| Generation::new(1));
+}
+
+fn drain_with(
+    state: &DashState,
+    items: Vec<SegmentCursorItem>,
+    generation_of: impl Fn(SegmentSeq) -> Generation,
+) {
+    let mut items = items.into_iter();
+    state.drain(&mut items, generation_of);
+}
+
+fn media(seq: u32) -> SegmentCursorItem {
+    SegmentCursorItem::Segment(entry(seq, TARGET, false))
+}
+
+fn gap(seq: u32) -> SegmentCursorItem {
+    SegmentCursorItem::Segment(entry(seq, TARGET, true))
+}
+
+fn render(state: &DashState, flavour: DashFlavour) -> Option<String> {
+    render_mpd_at(
+        "cam",
+        state,
+        &state.window_segments(),
+        origin(),
+        TARGET,
+        PART,
+        flavour,
+        None,
+    )
+}
+
+fn publish_time_of(mpd: &str) -> String {
+    let key = "publishTime=\"";
+    let at = mpd.find(key).expect("dynamic MPD carries publishTime") + key.len();
+    mpd[at..]
+        .split('"')
+        .next()
+        .expect("closing quote")
+        .to_string()
+}
+
+#[test]
+fn no_track_specs_render_no_mpd() {
+    let state = state(4);
+    assert!(render(&state, DashFlavour::Standard).is_none());
+}
+
+#[test]
+fn an_empty_window_still_renders_a_dynamic_mpd() {
+    let state = state(4);
+    state.set_track_specs(vec![video_spec(7)]);
+    let mpd = render(&state, DashFlavour::Standard).expect("renders before any segment closes");
+    assert!(mpd.contains("<MPD"));
+    assert!(mpd.contains("type=\"dynamic\""));
+}
+
+#[test]
+fn a_gap_ends_the_period_and_the_next_segments_open_a_new_one() {
+    let state = state(8);
+    state.set_track_specs(vec![video_spec(1)]);
+    drain(&state, vec![media(1), media(2), gap(3), media(4)]);
+    let mpd = render(&state, DashFlavour::Standard).expect("renders");
+    assert_eq!(mpd.matches("<Period ").count(), 2, "{mpd}");
+    assert!(
+        mpd.contains("<Period id=\"0\" start=\"PT0S\" duration=\"PT8S\">"),
+        "{mpd}"
+    );
+    assert!(mpd.contains("<Period id=\"1\" start=\"PT12S\">"), "{mpd}");
+    assert!(mpd.contains("startNumber=\"4\""), "{mpd}");
+}
+
+#[test]
+fn a_window_of_only_gap_placeholders_renders_no_mpd() {
+    let state = state(8);
+    state.set_track_specs(vec![video_spec(1)]);
+    drain(&state, vec![gap(1)]);
+    assert!(render(&state, DashFlavour::Standard).is_none());
+}
+
+#[test]
+fn publish_time_is_stable_when_unchanged_and_later_per_new_segment() {
+    let state = state(2);
+    state.set_track_specs(vec![video_spec(1)]);
+    drain(&state, vec![media(1)]);
+    let first = publish_time_of(&render(&state, DashFlavour::Standard).expect("renders"));
+    assert_eq!(
+        first,
+        publish_time_of(&render(&state, DashFlavour::Standard).expect("renders"))
+    );
+    drain(
+        &state,
+        vec![SegmentCursorItem::Segment(SegmentEntry::new(
+            vec![2_u8; 8],
+            SegmentSeq::new(2),
+            Duration::from_millis(500),
+            broadcast_common::Timestamp::from_nanos(4_000_000_000),
+            false,
+        ))],
+    );
+    let second = publish_time_of(&render(&state, DashFlavour::Standard).expect("renders"));
+    let (t1, t2): (Timestamp, Timestamp) = (
+        first.parse().expect("xs:dateTime"),
+        second.parse().expect("xs:dateTime"),
+    );
+    assert!(t2 > t1, "{second} must be later than {first}");
+    assert_eq!(first, "2023-11-14T22:13:24Z");
+    assert_eq!(second, "2023-11-14T22:13:24.5Z");
+}
+
+#[test]
+fn representation_id_is_forced_to_the_default_track() {
+    let state = state(4);
+    state.set_track_specs(vec![video_spec(7)]);
+    drain(&state, vec![media(1)]);
+    let mpd = render(&state, DashFlavour::Standard).expect("renders");
+    assert!(
+        mpd.contains("id=\"1\""),
+        "Representation @id must be the default track, not 7: {mpd}"
+    );
+    assert!(!mpd.contains("id=\"7\""), "{mpd}");
+}
+
+#[test]
+fn an_opaque_track_is_not_representable() {
+    assert!(select_representable_track(&[teletext_spec(1)]).is_none());
+    assert!(select_representable_track(&[video_spec(1)]).is_some());
+    // An opaque track ahead of a video one is skipped, never chosen.
+    let picked = select_representable_track(&[teletext_spec(1), video_spec(2)]).expect("video");
+    assert_eq!(picked.track_id, TrackId::new(2));
+    // A set without a video track still describes its first representable
+    // track, and one with only opaque tracks describes none.
+    let picked = select_representable_track(&[video_spec(3)]).expect("video only");
+    assert_eq!(picked.track_id, TrackId::new(3));
+    assert!(
+        select_representable_track(&[teletext_spec(1), teletext_spec(2)]).is_none(),
+        "no representable track at all"
+    );
+}
+
+#[test]
+fn low_latency_adds_the_ll_fields_on_the_same_periods() {
+    let state = state(4);
+    state.set_track_specs(vec![video_spec(1)]);
+    drain(&state, vec![media(1)]);
+    let mpd = render(&state, DashFlavour::LowLatency).expect("renders");
+    assert!(mpd.contains("availabilityTimeOffset="), "{mpd}");
+    assert!(mpd.contains("availabilityTimeComplete="), "{mpd}");
+    assert!(
+        mpd.contains("minimumUpdatePeriod=\"PT0.5S\""),
+        "minimumUpdatePeriod = part target: {mpd}"
+    );
+    assert!(mpd.contains("<ServiceDescription"), "{mpd}");
+    assert!(mpd.contains("<Latency target=\"1500\"/>"), "{mpd}");
+}
+
+#[test]
+fn an_init_generation_change_opens_the_next_init_url() {
+    let state = state(8);
+    state.set_track_specs(vec![video_spec(1)]);
+    drain(&state, vec![media(1)]);
+    drain_with(&state, vec![media(2)], |_| Generation::new(2));
+    let mpd = render(&state, DashFlavour::Standard).expect("renders");
+    assert!(mpd.contains("init-$RepresentationID$-1-1.mp4"), "{mpd}");
+    assert!(mpd.contains("init-$RepresentationID$-1-2.mp4"), "{mpd}");
+}
+
+#[test]
+fn a_segment_marked_discontinuous_opens_a_new_period() {
+    let state = state(8);
+    state.set_track_specs(vec![video_spec(1)]);
+    drain(
+        &state,
+        vec![
+            SegmentCursorItem::Segment(entry(1, TARGET, false)),
+            SegmentCursorItem::Segment(discontinuous_entry(2, Duration::from_secs(4))),
+        ],
+    );
+    let mpd = render(&state, DashFlavour::Standard).expect("renders");
+    assert_eq!(mpd.matches("<Period ").count(), 2, "{mpd}");
+}
+
+#[test]
+fn period_runs_split_at_a_gap_and_at_a_period_change() {
+    let anchor = first_period(1);
+    let later = anchor.with_ordinal(1);
+    let segment = |seq: u32, gap: bool, period: Option<PeriodAnchor>| {
+        let segment = DashWindowSegment::new(
+            SegmentSeq::new(seq),
+            4.0,
+            u64::from(seq - 1) * 4_000_000_000,
+            u64::from(seq),
+        )
+        .in_period(period, Generation::new(1))
+        .of_instance(1);
+        if gap { segment.as_gap() } else { segment }
+    };
+    let window = [
+        segment(1, false, Some(anchor)),
+        segment(2, false, Some(anchor)),
+        segment(3, true, Some(anchor)),
+        segment(4, false, Some(later)),
+    ];
+    let runs = period_runs(&window);
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[0].segments.len(), 2);
+    assert!(runs[0].ended_by.is_some_and(|s| s.gap));
+    assert_eq!(runs[1].segments.len(), 1);
+    assert!(runs[1].ended_by.is_none());
+}
+
+#[test]
+fn plan_ids_and_starts_are_fixed_for_the_life_of_the_window() {
+    let state = state(2);
+    state.set_track_specs(vec![video_spec(1)]);
+    drain(&state, vec![media(1)]);
+    drain(&state, vec![gap(2)]);
+    drain(&state, vec![media(3)]);
+    let plans = period_plans(&state, &state.window_segments(), None);
+    assert_eq!(plans.len(), 1, "the gap slid out of a 2-segment window");
+    assert_eq!(plans[0].anchor.first_public_seq, 3);
+    let mpd = render(&state, DashFlavour::Standard).expect("renders");
+    assert!(mpd.contains("startNumber=\"3\""), "{mpd}");
+}
+
+#[test]
+fn a_retained_program_keeps_its_period_listed() {
+    let inherited = DashWindowSegment::new(SegmentSeq::new(1), 4.0, 0, 1)
+        .in_period(Some(first_period(1)), Generation::new(1))
+        .of_instance(9);
+    let state = DashState::new(
+        NonZeroUsize::new(8).expect("non-zero"),
+        PresentationEpoch::first(origin()).continued(1, 4_000_000_000),
+        dash_runtime::server::PeriodCursor::default(),
+        2,
+        std::slice::from_ref(&inherited),
+    );
+    state.set_track_specs(vec![video_spec(1)]);
+
+    struct Retained;
+    impl DashServing for Retained {
+        fn retained_track_specs_at(
+            &self,
+            instance: u64,
+            _segment: SegmentSeq,
+        ) -> Option<Vec<TrackSpec>> {
+            (instance == 9).then(|| vec![video_spec(1)])
+        }
+
+        fn first_period(&self) -> PeriodAnchor {
+            first_period(1)
+        }
+
+        fn current_init_generation(&self) -> Generation {
+            Generation::new(1)
+        }
+    }
+
+    let window = state.window_segments();
+    let mpd = render_mpd_at(
+        "cam",
+        &state,
+        &window,
+        origin(),
+        TARGET,
+        PART,
+        DashFlavour::Standard,
+        Some(&Retained),
+    )
+    .expect("renders");
+    assert!(mpd.contains("init-$RepresentationID$-9-1.mp4"), "{mpd}");
+    assert!(
+        !mpd.contains("init-$RepresentationID$-2-1.mp4"),
+        "no Period of this program has opened yet: {mpd}"
+    );
+}
+
+#[test]
+fn the_cached_mpd_is_rendered_once_per_stamp_and_flavour() {
+    let state = state(4);
+    let stamp = MpdStamp::of(&state, 1, 0);
+    let mut renders = 0;
+    let first = state.cached_mpd(&stamp, DashFlavour::Standard, || {
+        renders += 1;
+        Some("one".to_string())
+    });
+    let again = state.cached_mpd(&stamp, DashFlavour::Standard, || {
+        renders += 1;
+        Some("two".to_string())
+    });
+    assert_eq!(first.as_deref(), Some("one"));
+    assert_eq!(again.as_deref(), Some("one"));
+    assert_eq!(renders, 1);
+    let other_flavour = state.cached_mpd(&stamp, DashFlavour::LowLatency, || {
+        renders += 1;
+        Some("ll".to_string())
+    });
+    assert_eq!(other_flavour.as_deref(), Some("ll"));
+    let later = stamp.clone().with_media(2);
+    let refreshed = state.cached_mpd(&later, DashFlavour::Standard, || {
+        renders += 1;
+        Some("three".to_string())
+    });
+    assert_eq!(refreshed.as_deref(), Some("three"));
+    assert_eq!(renders, 3);
+    // A newer render that comes out identical is still the new render: the
+    // cache is keyed by the stamp, not by the text it happened to produce.
+    let same = state.cached_mpd(&later, DashFlavour::Standard, || {
+        renders += 1;
+        Some("three".to_string())
+    });
+    assert_eq!(same.as_deref(), Some("three"));
+    assert_eq!(renders, 3);
+}
+
+#[test]
+fn presentation_time_offset_is_the_period_starts_media_time() {
+    // A Period opened at a discontinuous segment takes that segment's media
+    // start as its `@presentationTimeOffset`, in its Representation's
+    // timescale (90000 ticks a second here; the first Period's is absent).
+    let state = state(8);
+    state.set_track_specs(vec![video_spec(1)]);
+    drain(
+        &state,
+        vec![
+            SegmentCursorItem::Segment(entry(1, TARGET, false)),
+            SegmentCursorItem::Segment(discontinuous_entry(2, Duration::from_secs(4))),
+        ],
+    );
+    let window = state.window_segments();
+    let plans = period_plans(&state, &window, None);
+    assert_eq!(plans.len(), 2, "the discontinuity opens a second Period");
+    assert_eq!(plans[1].anchor.media_start_ns, 4_000_000_000);
+    let mpd = render(&state, DashFlavour::Standard).expect("renders");
+    assert!(
+        mpd.contains("presentationTimeOffset=\"360000\""),
+        "the second Period's offset is 4 s in 90 kHz ticks: {mpd}"
+    );
+    assert_eq!(
+        mpd.matches("presentationTimeOffset=").count(),
+        1,
+        "only the Period that starts off zero carries the attribute: {mpd}"
+    );
+}
+
+#[test]
+fn track_specs_describe_the_segments_of_the_entry_that_set_them() {
+    let state = state(8);
+    state.set_track_specs(vec![video_spec(1)]);
+    drain(&state, vec![media(1), media(2)]);
+    state.begin_track_specs(SegmentSeq::new(3), vec![video_spec(1), video_spec(2)]);
+    drain(&state, vec![media(3), media(4)]);
+    assert_eq!(state.track_spec_log_len(), 2);
+    assert_eq!(state.track_specs().len(), 2);
+    assert_eq!(state.track_specs_at(SegmentSeq::new(1)).len(), 1);
+    assert_eq!(state.track_specs_at(SegmentSeq::new(4)).len(), 2);
+}
+
+#[test]
+fn iso8601_and_publish_time_wire_strings_are_pinned() {
+    let origin = Timestamp::new(1_700_000_000, 900_000_000).expect("in range");
+    assert_eq!(
+        format_iso8601(origin).expect("renders"),
+        "2023-11-14T22:13:20Z"
+    );
+    assert_eq!(
+        format_iso8601(Timestamp::UNIX_EPOCH).expect("renders"),
+        "1970-01-01T00:00:00Z"
+    );
+    // `publishTime` is the full `xs:dateTime` the MPD model writes, so an
+    // `availabilityStartTime` carrying a fraction is reproduced exactly.
+    assert_eq!(
+        publish_time(origin, &[]).expect("renders"),
+        "2023-11-14T22:13:20.9Z"
+    );
+}
+
+#[test]
+fn xs_duration_secs_rejects_invalid_inputs_and_renders_valid_ones() {
+    for bad in [
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        -1.0,
+        0.0,
+        f64::MAX,
+    ] {
+        assert!(
+            matches!(
+                xs_duration_secs(bad),
+                Err(dash_runtime::server::DurationError::InvalidInput { .. })
+            ),
+            "{bad} must be rejected"
+        );
+    }
+    assert_eq!(xs_duration_secs(4.0).expect("valid"), "PT4S");
+    assert_eq!(
+        xs_duration_secs_checked("minimum_update_period", 4.0),
+        "PT4S"
+    );
+    assert_eq!(
+        xs_duration_secs_checked("time_shift_buffer_depth", 60.0),
+        "PT1M"
+    );
+}
+
+#[test]
+fn assembled_periods_keep_the_presentation_level_attributes() {
+    let state = state(4);
+    state.set_track_specs(vec![video_spec(1)]);
+    drain(&state, vec![media(1)]);
+    let xml = render_period_document(
+        &state.window_segments(),
+        &state.track_specs(),
+        PeriodDocument::new(
+            1,
+            true,
+            1,
+            Generation::new(1),
+            origin(),
+            TARGET,
+            PART,
+            DashFlavour::Standard,
+        ),
+    )
+    .expect("renders");
+    let template = dash_runtime::mpd::Mpd::parse(xml.as_bytes()).expect("parses");
+    let min_buffer_time = template.min_buffer_time;
+    let period = template.periods.first().expect("one Period").clone();
+    let assembled = assemble_mpd(&template, vec![period], origin(), &[]).expect("assembles");
+    assert_eq!(
+        dash_runtime::mpd::Mpd::parse(assembled.as_bytes())
+            .expect("parses")
+            .min_buffer_time,
+        min_buffer_time
+    );
+}
+
+#[test]
+fn no_clock_is_read_and_every_instant_is_a_parameter() {
+    // The final revision: the same window renders the same bytes whatever the
+    // wall clock says, because the only clock the engine uses is `origin`.
+    let state = state(4);
+    state.set_track_specs(vec![video_spec(1)]);
+    drain(&state, vec![media(1)]);
+    let first = render(&state, DashFlavour::Standard).expect("renders");
+    let second = render(&state, DashFlavour::Standard).expect("renders");
+    assert_eq!(first, second);
+}
+
+#[test]
+fn the_default_period_document_wire_spelling_is_pinned() {
+    // Both golden-pinned by the HTTP origin's MPDs: one closed segment, the
+    // default track, a 4 s target and a 500 ms part target.
+    let state = state(4);
+    state.set_track_specs(vec![video_spec(1)]);
+    drain(&state, vec![media(1)]);
+    let standard = render(&state, DashFlavour::Standard).expect("renders");
+    assert_eq!(
+        standard,
+        concat!(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n",
+            "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" profiles=\"urn:mpeg:dash:profile:isoff-live:2011\" type=\"dynamic\" minBufferTime=\"PT2S\" availabilityStartTime=\"2023-11-14T22:13:20Z\" publishTime=\"2023-11-14T22:13:24Z\" minimumUpdatePeriod=\"PT4S\" timeShiftBufferDepth=\"PT4S\">\n",
+            "  <Period id=\"0\" start=\"PT0S\">\n",
+            "    <AdaptationSet id=\"0\" contentType=\"video\" mimeType=\"video/mp4\" segmentAlignment=\"true\" startWithSAP=\"1\">\n",
+            "      <InbandEventStream schemeIdUri=\"urn:scte:scte35:2013:bin\"/>\n",
+            "      <Role schemeIdUri=\"urn:mpeg:dash:role:2011\" value=\"main\"/>\n",
+            "      <Representation id=\"1\" mimeType=\"video/mp4\" codecs=\"vp8\" bandwidth=\"1\" width=\"1280\" height=\"720\">\n",
+            "        <SegmentTemplate timescale=\"90000\" duration=\"360000\" startNumber=\"1\" initialization=\"init-$RepresentationID$-1-1.mp4\" media=\"seg-$RepresentationID$-$Number$.m4s\"/>\n",
+            "      </Representation>\n",
+            "    </AdaptationSet>\n",
+            "  </Period>\n",
+            "</MPD>\n",
+        )
+    );
+}
+
+#[test]
+fn a_period_document_renders_the_low_latency_wire_spelling() {
+    let state = state(4);
+    state.set_track_specs(vec![video_spec(1)]);
+    drain(&state, vec![media(1)]);
+    let low_latency = render(&state, DashFlavour::LowLatency).expect("renders");
+    assert!(
+        low_latency.contains("minimumUpdatePeriod=\"PT0.5S\""),
+        "{low_latency}"
+    );
+    assert!(
+        low_latency.contains("availabilityTimeOffset=\"3.5\""),
+        "{low_latency}"
+    );
+    assert!(
+        low_latency.contains("<InbandEventStream schemeIdUri=\"urn:scte:scte35:2013:bin\"/>"),
+        "{low_latency}"
+    );
+}

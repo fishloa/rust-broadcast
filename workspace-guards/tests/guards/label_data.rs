@@ -597,6 +597,7 @@ pub const TABLE: &[Crate] = &[
             "PlanError",
             "TimingError",
             "DateTimeError",
+            "DurationError",
             "InheritError",
             "OfferOutcome",
             "SegmentInfo",

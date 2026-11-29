@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The DASH live-origin engine (Period planning, MPD assembly, the per-program
+  window/track-spec state and the rendered-MPD cache) moved to
+  `dash_runtime::server` (issue #4229); `output::dash`/`output::ll_dash` keep
+  only the axum route glue. MPD bytes are unchanged.
+
 ### Added
 
 - `Route::damage_policy` (JSON, default-report): what each damage report from
