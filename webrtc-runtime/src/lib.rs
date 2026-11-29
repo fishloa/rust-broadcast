@@ -16,4 +16,4 @@ mod session_common;
 pub mod whep;
 pub mod whip;
 
-pub use error::Error;
+pub use error::{AuthFailure, Error};

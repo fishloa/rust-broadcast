@@ -32,14 +32,11 @@
 //! default `no_std` core build carries no crypto.
 
 use alloc::collections::{BTreeMap, VecDeque};
-use alloc::format;
-use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use aes::cipher::{Block, BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
 
 use broadcast_common::stage::{Stage, Timestamp};
-use broadcast_hls::AttrValue;
 use bytes::Bytes;
 
 use crate::error::{Error, Result};
@@ -485,125 +482,15 @@ pub fn eac3_decrypt_frame(
 }
 
 // --------------------------------------------------------------------------
-// EXT-X-KEY tag rendering (RFC 8216 §4.3.2.4, private/specs-verified/mpeg/transmux/drm/hls-sample-aes.md §9).
+// EXT-X-KEY IV derivation (RFC 8216 §4.3.2.4, private/specs-verified/mpeg/transmux/drm/hls-sample-aes.md §10).
+// The tag line itself is `broadcast_hls::MediaKey::to_tag_line`'s.
 // --------------------------------------------------------------------------
-
-/// HLS encryption method for the `EXT-X-KEY` `METHOD` attribute
-/// (RFC 8216 §4.3.2.4, `private/specs-verified/mpeg/transmux/drm/hls-sample-aes.md` §9).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub enum HlsEncryptionMethod {
-    /// `AES-128` — full-segment AES-128-CBC.
-    Aes128,
-    /// `SAMPLE-AES` — per-sample AES-128-CBC.
-    SampleAes,
-}
-
-impl HlsEncryptionMethod {
-    /// The `METHOD` token as it appears in the tag (`"AES-128"` / `"SAMPLE-AES"`).
-    pub fn name(&self) -> &'static str {
-        match self {
-            HlsEncryptionMethod::Aes128 => "AES-128",
-            HlsEncryptionMethod::SampleAes => "SAMPLE-AES",
-        }
-    }
-}
-
-broadcast_core::impl_spec_display!(HlsEncryptionMethod);
-
-/// Format a 16-byte IV as the `0x`-prefixed 32-hex-digit `EXT-X-KEY` `IV`
-/// attribute value (`private/specs-verified/mpeg/transmux/drm/hls-sample-aes.md` §9).
-pub fn format_iv(iv: &[u8; BLOCK_LEN]) -> String {
-    format!("0x{}", broadcast_common::hex::hex_encode(iv))
-}
 
 /// Derive the implicit IV from the media sequence number: the sequence number
 /// as a 128-bit big-endian integer, zero-padded to 16 bytes
 /// (`private/specs-verified/mpeg/transmux/drm/hls-sample-aes.md` §10).
 pub fn iv_from_sequence_number(media_sequence: u128) -> [u8; BLOCK_LEN] {
     media_sequence.to_be_bytes()
-}
-
-/// An `EXT-X-KEY` tag (RFC 8216 §4.3.2.4, `private/specs-verified/mpeg/transmux/drm/hls-sample-aes.md` §9).
-///
-/// Renders to the tag line via [`to_tag`](ExtXKey::to_tag), which validates
-/// `uri`/`keyformat`/`keyformatversions` (issue #1140).
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub struct ExtXKey {
-    /// `METHOD` — the encryption method.
-    pub method: HlsEncryptionMethod,
-    /// `URI` — key-server URL, `skd://asset-id`, or `data:` URI.
-    pub uri: String,
-    /// `IV` — explicit 16-byte IV, or `None` to derive it from the media
-    /// sequence number at playback.
-    pub iv: Option<[u8; BLOCK_LEN]>,
-    /// `KEYFORMAT` — e.g. `com.apple.streamingkeydelivery` / `identity`.
-    pub keyformat: Option<String>,
-    /// `KEYFORMATVERSIONS` — e.g. `1`.
-    pub keyformatversions: Option<String>,
-}
-
-impl ExtXKey {
-    /// A `METHOD=SAMPLE-AES` FairPlay tag with `skd://` URI and the
-    /// `com.apple.streamingkeydelivery` key format
-    /// (`private/specs-verified/mpeg/transmux/drm/hls-sample-aes.md` §9).
-    pub fn fairplay_sample_aes(skd_uri: impl Into<String>) -> Self {
-        Self {
-            method: HlsEncryptionMethod::SampleAes,
-            uri: skd_uri.into(),
-            iv: None,
-            keyformat: Some(String::from("com.apple.streamingkeydelivery")),
-            keyformatversions: Some(String::from("1")),
-        }
-    }
-
-    /// A `METHOD=AES-128` full-segment tag with the given key `URI` and explicit
-    /// `IV` (`private/specs-verified/mpeg/transmux/drm/hls-sample-aes.md` §2, §9).
-    pub fn aes128(uri: impl Into<String>, iv: [u8; BLOCK_LEN]) -> Self {
-        Self {
-            method: HlsEncryptionMethod::Aes128,
-            uri: uri.into(),
-            iv: Some(iv),
-            keyformat: None,
-            keyformatversions: None,
-        }
-    }
-
-    /// Render the `#EXT-X-KEY:...` tag line (RFC 8216 §4.3.2.4). Attribute order
-    /// is `METHOD`, `URI`, `IV`, `KEYFORMAT`, `KEYFORMATVERSIONS`; absent
-    /// optional attributes are omitted.
-    ///
-    /// Builds the attribute list through `broadcast_hls`'s checked
-    /// `AttrValue` constructors and shared [`broadcast_hls::render_attribute_list`]
-    /// renderer, rather than hand-formatting `,NAME="VALUE"` (issue #1140 /
-    /// audit r05-W10): `uri`/`keyformat`/`keyformatversions` are
-    /// caller-supplied (often assembled from a key-server request), so a
-    /// `"`, CR or LF in any of them previously terminated the attribute and
-    /// injected arbitrary playlist tags. Returns
-    /// [`Error::HlsAttrValue`] instead.
-    pub fn to_tag(&self) -> Result<String> {
-        let mut s = String::from("#EXT-X-KEY:METHOD=");
-        s.push_str(self.method.name());
-        let mut attrs = alloc::vec![("URI".to_string(), AttrValue::quoted(&self.uri)?)];
-        if let Some(iv) = self.iv {
-            // A hex token this crate itself formats (`format_iv`), never
-            // caller-freeform text, so `bare` cannot fail.
-            attrs.push(("IV".to_string(), AttrValue::bare(format_iv(&iv))?));
-        }
-        if let Some(ref kf) = self.keyformat {
-            attrs.push(("KEYFORMAT".to_string(), AttrValue::quoted(kf.clone())?));
-        }
-        if let Some(ref kfv) = self.keyformatversions {
-            attrs.push((
-                "KEYFORMATVERSIONS".to_string(),
-                AttrValue::quoted(kfv.clone())?,
-            ));
-        }
-        broadcast_hls::render_attribute_list(&mut s, &attrs);
-        Ok(s)
-    }
 }
 
 /// Which direction [`SampleAesStage`] transforms samples.
@@ -773,14 +660,6 @@ impl Stage for SampleAesStage {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn format_iv_is_lowercase_zero_padded_hex() {
-        let mut iv = [0u8; BLOCK_LEN];
-        iv[0] = 0x0a;
-        iv[BLOCK_LEN - 1] = 0xff;
-        assert_eq!(format_iv(&iv), "0x0a0000000000000000000000000000ff");
-    }
-
     use super::*;
 
     use test_fixtures::vectors::{
@@ -1126,48 +1005,19 @@ mod tests {
     }
 
     #[test]
-    fn ext_x_key_tag_strings() {
-        let sample_aes = ExtXKey::fairplay_sample_aes("skd://asset-42");
-        assert_eq!(
-            sample_aes.to_tag().unwrap(),
-            "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://asset-42\",\
-             KEYFORMAT=\"com.apple.streamingkeydelivery\",KEYFORMATVERSIONS=\"1\""
-        );
-
-        let aes = ExtXKey::aes128(
-            "https://keyserver.example.com/key",
-            [
-                0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xBB, 0xBB, 0xBB, 0xBB, 0xBB, 0xBB,
-                0xBB, 0xBB,
-            ],
-        );
-        assert_eq!(
-            aes.to_tag().unwrap(),
-            "#EXT-X-KEY:METHOD=AES-128,URI=\"https://keyserver.example.com/key\",\
-             IV=0xaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbb"
-        );
-    }
-
-    /// Audit r05-W10: a `"` in the key URI must be rejected, not injected
-    /// into the attribute list.
-    #[test]
-    fn to_tag_rejects_injection_in_uri() {
-        let key = ExtXKey::fairplay_sample_aes("skd://asset\"\r\n#EXT-X-ENDLIST");
-        assert!(matches!(
-            key.to_tag(),
-            Err(crate::error::Error::HlsAttrValue(..))
-        ));
-    }
-
-    #[test]
     fn iv_from_sequence_number_be() {
         assert_eq!(
             iv_from_sequence_number(7),
             [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7]
         );
+        let key = broadcast_hls::MediaKey::parse(&alloc::format!(
+            "METHOD=AES-128,URI=\"k\",IV=0x{}",
+            broadcast_common::hex::hex_encode(&iv_from_sequence_number(5))
+        ))
+        .expect("the IV renders as a key attribute");
         assert_eq!(
-            format_iv(&iv_from_sequence_number(5)),
-            "0x00000000000000000000000000000005"
+            key.to_tag_line().expect("the key renders"),
+            "#EXT-X-KEY:METHOD=AES-128,URI=\"k\",IV=0x00000000000000000000000000000005"
         );
     }
 

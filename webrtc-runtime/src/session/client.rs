@@ -6,7 +6,7 @@ use core::marker::PhantomData;
 
 use http::StatusCode;
 
-use super::{Profile, Whep, Whip, content_type};
+use super::{Profile, Whep, Whip};
 use crate::Error;
 use crate::http_util;
 use crate::session_common::{Established, SessionCore};
@@ -58,6 +58,13 @@ pub enum Event {
     },
     /// Session terminated by server (DELETE acknowledged).
     Terminated,
+    /// The last request was answered `401 Unauthorized` with a `Digest`
+    /// challenge (RFC 7616): send this request — the same method, URL and
+    /// body, now carrying `Authorization` — and feed its response to
+    /// [`Client::on_response`] in its place. A request is replayed at most
+    /// once; a `401` the client cannot answer is
+    /// [`crate::Error::Unauthorized`].
+    Replay(HttpRequest),
 }
 
 /// Sans-IO client state machine, generic over the direction [`Profile`];
@@ -93,11 +100,13 @@ impl<P: Profile> core::fmt::Debug for Client<P> {
 pub struct WebRtcClientConfig {
     /// The WHIP/WHEP endpoint URL requests are sent to.
     pub endpoint_url: url::Url,
-    /// Credentials sent with every request, if any. `Bearer` is applied
-    /// directly (RFC 6750); `Basic` is applied pre-emptively (RFC 7617) so a
-    /// WHIP endpoint behind a proxy that challenges for it works; `Digest`
-    /// needs a challenge round-trip this sans-IO client does not drive, so it
-    /// is not sent.
+    /// Credentials for requests to the endpoint's origin, if any (a session
+    /// URL on another origin never receives them). `Bearer` (RFC 6750) and
+    /// `Basic` (RFC 7617) are sent pre-emptively. `Digest` (RFC 7616) is never
+    /// sent before a challenge and never downgraded to `Basic`: the first
+    /// request goes without credentials, and a `401` carrying a `Digest`
+    /// challenge yields [`Event::Replay`], the request answered for its own
+    /// method and request-target.
     pub credentials: Option<broadcast_auth::Credentials>,
 }
 
@@ -177,7 +186,27 @@ impl<P: Profile> Client<P> {
     }
 
     /// Feed an HTTP response back into the state machine.
+    ///
+    /// A `401 Unauthorized` to a request yields [`Event::Replay`] when its
+    /// `Digest` challenge can be answered, and [`Error::Unauthorized`]
+    /// otherwise (an offer then returns the client to [`State::Idle`]).
     pub fn on_response(&mut self, resp: HttpResponse) -> Result<Option<Event>, Error> {
+        if resp.status == StatusCode::UNAUTHORIZED
+            && matches!(
+                self.state,
+                State::OfferSent | State::CounterOffered { .. } | State::Established { .. }
+            )
+        {
+            return match self.core.unauthorized(&resp) {
+                Ok(replay) => Ok(Some(Event::Replay(replay))),
+                Err(e) => {
+                    if self.state == State::OfferSent {
+                        self.state = State::Idle;
+                    }
+                    Err(e)
+                }
+            };
+        }
         match &self.state {
             State::OfferSent => self.handle_offer_response(resp),
             State::CounterOffered { .. } => self.handle_counter_offer_response(resp),
@@ -190,6 +219,7 @@ impl<P: Profile> Client<P> {
     }
 
     fn handle_offer_response(&mut self, resp: HttpResponse) -> Result<Option<Event>, Error> {
+        self.core.settle();
         match resp.status {
             StatusCode::CREATED => {
                 let endpoint = self.core.endpoint_url().clone();
@@ -225,6 +255,7 @@ impl<P: Profile> Client<P> {
         &mut self,
         resp: HttpResponse,
     ) -> Result<Option<Event>, Error> {
+        self.core.settle();
         if resp.status == StatusCode::NO_CONTENT {
             if let State::CounterOffered { session_url } = &self.state {
                 let url = session_url.clone();
@@ -293,9 +324,7 @@ impl Client<Whep> {
         match &self.state {
             State::CounterOffered { session_url } => {
                 let url = session_url.clone();
-                self.core
-                    .origin()
-                    .request(Method::PATCH, url, Some(content_type::SDP), sdp_answer)
+                self.core.answer_counter_offer(url, sdp_answer)
             }
             _ => Err(Error::WrongState {
                 operation: "answer_counter_offer",

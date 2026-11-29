@@ -568,11 +568,11 @@ pub enum Error {
     #[error("unsupported feature: {0}")]
     UnsupportedFeature(&'static str),
 
-    /// An `#EXT-X-KEY` attribute value (`URI`/`KEYFORMAT`/`KEYFORMATVERSIONS`,
-    /// [`ExtXKey::to_tag`](crate::sample_aes::ExtXKey::to_tag)) could not be
-    /// represented as an RFC 8216 §4.2 quoted-string (contains `"`, CR or
-    /// LF) — issue #1140 / audit r05-W10: a key-server URL assembled from
-    /// request data previously went straight into the tag unvalidated, an
+    /// An HLS attribute value (`URI`/`KEYFORMAT`/`KEYFORMATVERSIONS`, e.g. a
+    /// key-server URL) could not be represented as an RFC 8216 §4.2
+    /// quoted-string (contains `"`, CR or LF) — issue #1140 / audit
+    /// r05-W10: such a value assembled from request data previously went
+    /// straight into a playlist tag unvalidated, an
     /// attribute-list-injection vector.
     #[cfg(feature = "hls")]
     #[error(transparent)]

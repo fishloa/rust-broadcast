@@ -4,15 +4,14 @@
 //! The four state machines (`whip::{client,server}`, `whep::{player,server}`)
 //! all speak [`http`] types: [`http::Method`], [`http::StatusCode`] and
 //! [`http::HeaderMap`], with the `headers` crate's typed headers
-//! (`ETag`/`If-Match`/`Content-Type`/`Location`/`Retry-After`/`Authorization`)
-//! instead of hand-formatted header strings. This module is crate-private; the
+//! (`ETag`/`If-Match`/`Content-Type`/`Location`/`Retry-After`)
+//! instead of hand-formatted header strings; `Authorization` values come from
+//! `broadcast_auth`. This module is crate-private; the
 //! types are re-exported from each state-machine module.
 
 use std::time::Duration;
 
-use headers::{
-    Authorization, ContentType, ETag, Header, HeaderMapExt, IfMatch, Location, RetryAfter,
-};
+use headers::{ContentType, ETag, Header, HeaderMapExt, IfMatch, Location, RetryAfter};
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
 
 use crate::Error;
@@ -192,21 +191,6 @@ pub(crate) fn etag_of(h: &HeaderMap) -> Option<String> {
 /// treated as a different origin.
 pub(crate) fn same_origin(base: &url::Url, target: &url::Url) -> bool {
     base.origin() == target.origin()
-}
-
-/// An `Authorization: Bearer <token>` typed header.
-pub(crate) fn bearer(token: &str) -> Result<Authorization<headers::authorization::Bearer>, Error> {
-    Authorization::bearer(token).map_err(|_| Error::InvalidHeader {
-        header: "Authorization",
-    })
-}
-
-/// An `Authorization: Basic <base64>` typed header (RFC 7617).
-pub(crate) fn basic(
-    username: &str,
-    password: &str,
-) -> Result<Authorization<headers::authorization::Basic>, Error> {
-    Ok(Authorization::basic(username, password))
 }
 
 /// A `Retry-After: <seconds>` typed header.

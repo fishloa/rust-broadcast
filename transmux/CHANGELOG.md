@@ -102,6 +102,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `sample_aes::ExtXKey`, `sample_aes::HlsEncryptionMethod` and
+  `sample_aes::format_iv` are removed. The `#EXT-X-KEY` tag is HLS playlist
+  syntax, so `broadcast-hls` renders it (`MediaKey`, i.e. `SessionKey`, and
+  its `to_tag_line`/`parse`); the AES encryption and the IV derivation
+  (`iv_from_sequence_number`) stay here.
 - An MP3 track's `TrackSpec::padding` is now the LAME tag's own encoder delay
   and padding, not a mapping that folded the MP3 decoder's 529-sample warm-up
   into it: the fixture is 576/960, where it was 1105/431. A decoder
