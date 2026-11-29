@@ -15,8 +15,8 @@ use libfuzzer_sys::fuzz_target;
 fn walk<F: FrameSync>(data: &[u8]) {
     let mut findings = Findings::new();
     let split = split_frames_with_tail::<F>(data, &mut findings);
-    assert!(split.tail_start <= data.len());
-    for (start, frame, _) in &split.frames {
+    assert!(split.tail_start() <= data.len());
+    for (start, frame, _) in split.frames() {
         assert!(!frame.is_empty());
         assert!(start + frame.len() <= data.len());
         assert!(

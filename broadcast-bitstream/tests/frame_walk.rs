@@ -29,12 +29,16 @@ fn adts_chain_splits_into_whole_frames() {
     let data = test_fixtures::read("audio/aac.adts");
     let mut findings = Findings::new();
     let split = split_frames_with_tail::<AdtsSync>(&data, &mut findings);
-    assert_eq!(split.frames.len(), 48);
-    assert_eq!(split.tail_start, data.len(), "the chain ends on a boundary");
+    assert_eq!(split.frames().len(), 48);
+    assert_eq!(
+        split.tail_start(),
+        data.len(),
+        "the chain ends on a boundary"
+    );
     assert!(findings.is_empty());
 
     let mut at = 0usize;
-    for (start, frame, hdr) in &split.frames {
+    for (start, frame, hdr) in split.frames() {
         assert_eq!(*start, at, "frames are contiguous from the first byte");
         let (found_at, found) = find_sync::<AdtsSync>(&data[at..], &mut FrameScan::new())
             .expect("the frame's own header");
@@ -56,13 +60,13 @@ fn a_frame_split_across_two_pieces_is_completed() {
     let (head, rest) = data.split_at(first_len / 2);
     let mut findings = Findings::new();
     let split = split_frames_with_tail::<AdtsSync>(head, &mut findings);
-    assert!(split.frames.is_empty());
-    assert_eq!(split.tail_start, 0, "the partial header is carried");
+    assert!(split.frames().is_empty());
+    assert_eq!(split.tail_start(), 0, "the partial header is carried");
 
     let joined = [head, &rest[..first_len - head.len()]].concat();
     let split = split_frames_with_tail::<AdtsSync>(&joined, &mut findings);
-    assert_eq!(split.frames.len(), 1);
-    assert_eq!(split.frames[0].1, &data[..first_len]);
+    assert_eq!(split.frames().len(), 1);
+    assert_eq!(split.frames()[0].1, &data[..first_len]);
 }
 
 /// Garbage before a frame costs one finding and the frame after it is found.
@@ -75,8 +79,8 @@ fn garbage_before_a_frame_is_skipped() {
     );
     let mut findings = Findings::new();
     let split = split_frames_with_tail::<AdtsSync>(&buf, &mut findings);
-    assert_eq!(split.frames.len(), 1);
-    assert_eq!(split.frames[0].0, 64);
+    assert_eq!(split.frames().len(), 1);
+    assert_eq!(split.frames()[0].0, 64);
     assert_eq!(findings.len(), 1, "one skipped run, one finding");
 }
 
@@ -87,9 +91,9 @@ fn ac3_chain_matches_the_syncframe_splitter() {
     let es = test_fixtures::read("ps/ffmpeg-mpeg2video-2xac3.a0.ac3");
     let want = split_ac3_syncframes(&es, &mut Findings::new());
     let split = split_frames_with_tail::<Ac3Sync>(&es, &mut Findings::new());
-    let got: Vec<&[u8]> = split.frames.iter().map(|(_, frame, _)| *frame).collect();
+    let got: Vec<&[u8]> = split.frames().iter().map(|(_, frame, _)| *frame).collect();
     assert_eq!(got, want);
-    assert_eq!(split.tail_start, es.len());
+    assert_eq!(split.tail_start(), es.len());
 }
 
 /// A scan's count is the work of looking: one probe per offset searched, and

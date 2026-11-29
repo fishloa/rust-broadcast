@@ -45,7 +45,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn report<F: FrameSync>(data: &[u8], describe: impl Fn(&F::Hdr, &[u8]) -> String) {
     let mut findings = Findings::new();
     let split = split_frames_with_tail::<F>(data, &mut findings);
-    for (i, (start, frame, hdr)) in split.frames.iter().enumerate().take(SHOWN) {
+    for (i, (start, frame, hdr)) in split.frames().iter().enumerate().take(SHOWN) {
         println!(
             "frame {i} at {start}: {} bytes, {}",
             frame.len(),
@@ -54,8 +54,8 @@ fn report<F: FrameSync>(data: &[u8], describe: impl Fn(&F::Hdr, &[u8]) -> String
     }
     println!(
         "{} frames, tail {} bytes, {} findings",
-        split.frames.len(),
-        split.tail_start,
+        split.frames().len(),
+        split.tail_start(),
         findings.len()
     );
 }

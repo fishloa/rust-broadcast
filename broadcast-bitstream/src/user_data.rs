@@ -245,6 +245,7 @@ pub fn mpeg2_cc_data(au: &[u8]) -> alloc::vec::Vec<u8> {
 /// starting at its `user_identifier` (TS 101 154 Table B.1/B.4, A/53 Part 4
 /// §6.2.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PictureMessage<'a> {
     /// A `bar_data()` message, with the message body from its
     /// `user_data_type_code` on.

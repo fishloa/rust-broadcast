@@ -37,6 +37,7 @@ use core::ops::ControlFlow;
 
 /// Outcome of looking for one frame header at the start of a buffer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SyncParse<H> {
     /// A valid header, and the whole frame's length in bytes (header included).
     Frame(H, usize),
@@ -364,13 +365,25 @@ fn sync_from_parse<H>(
 
 /// The result of cutting one buffer into frames, see [`split_frames_with_tail`].
 pub struct FrameSplit<'a, H> {
+    frames: Vec<(usize, &'a [u8], H)>,
+    tail_start: usize,
+}
+
+impl<'a, H> FrameSplit<'a, H> {
     /// Whole frames: `(start offset in the buffer, frame bytes, header)`. An
     /// E-AC-3 dependent substream is folded into the frame before it.
-    pub frames: Vec<(usize, &'a [u8], H)>,
+    #[must_use]
+    pub fn frames(&self) -> &[(usize, &'a [u8], H)] {
+        &self.frames
+    }
+
     /// Offset where the unconsumed tail begins; `== buf.len()` when none. The
     /// tail is a *possible* frame start (a valid header whose frame runs past
     /// the buffer, or a header prefix that cannot be judged yet).
-    pub tail_start: usize,
+    #[must_use]
+    pub fn tail_start(&self) -> usize {
+        self.tail_start
+    }
 }
 
 /// Cut `buf` into whole frames using the header length field, resyncing past

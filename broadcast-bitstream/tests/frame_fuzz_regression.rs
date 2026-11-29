@@ -10,8 +10,8 @@ use broadcast_bitstream::frame::{
 fn walk_all(data: &[u8]) {
     fn walk<F: FrameSync>(data: &[u8]) {
         let split = split_frames_with_tail::<F>(data, &mut Findings::new());
-        assert!(split.tail_start <= data.len());
-        for (start, frame, _) in &split.frames {
+        assert!(split.tail_start() <= data.len());
+        for (start, frame, _) in split.frames() {
             assert!(
                 *start + frame.len() <= data.len(),
                 "a frame lies inside the buffer"
@@ -21,7 +21,7 @@ fn walk_all(data: &[u8]) {
                     assert!(len <= frame.len())
                 }
                 SyncParse::Frame(_, len) => assert_eq!(len, frame.len()),
-                SyncParse::NeedMore | SyncParse::NotSync => {}
+                _ => {}
             }
         }
     }

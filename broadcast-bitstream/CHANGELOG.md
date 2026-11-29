@@ -41,7 +41,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
   `MpegAudioSync`, `AdtsSync`, `Ac3Sync`, `Eac3Sync` and `DtsSync`
   (`mpeg-audio` / `aac` / `ac3` / `dts`). `FrameScan` is the byte-probe
   channel a walk reports through and a caller can stop; `SyncParse` and
-  `FrameSplit` are its vocabulary.
+  `FrameSplit` (with `frames()`/`tail_start()` accessors, private fields) are
+  its vocabulary. `adts_frame_payload` and `FrameScan` are also re-exported at
+  the crate root.
 - `ac3_syncframe::AC3_SYNCWORD_WIRE_BYTES` (re-exported at the crate root):
   the `0x0B77` syncword in the byte form a buffer walk matches.
 - `annexb::annexb_from_nals`: the Annex B byte stream for a codec's parameter

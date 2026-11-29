@@ -2263,7 +2263,7 @@ fn plan_with<'a, F: FrameSync>(
 ) -> AudioPlan<'a> {
     let split = split_frames_with_tail::<F>(data, findings);
     let carry_ok = carry_len == 0
-        || match split.frames.first() {
+        || match split.frames().first() {
             // The carried frame must start at byte 0 and, when enough bytes
             // follow to tell, be followed by another valid header — otherwise
             // a false sync in the previous payload's last bytes would swallow
@@ -2273,10 +2273,10 @@ fn plan_with<'a, F: FrameSync>(
                 data.len() == f.len() || !matches!(F::parse(&data[f.len()..]), SyncParse::NotSync)
             }
             Some(_) => false,
-            None => split.tail_start == 0,
+            None => split.tail_start() == 0,
         };
     let frames: Vec<PlannedFrame<'a>> = split
-        .frames
+        .frames()
         .iter()
         .map(|&(start, f, ref h)| {
             let (header_len, duration) = shape(h);
@@ -2289,9 +2289,9 @@ fn plan_with<'a, F: FrameSync>(
             }
         })
         .collect();
-    let tail = &data[split.tail_start..];
+    let tail = &data[split.tail_start()..];
     let commences = frames.iter().any(|f| !f.from_carry)
-        || (!tail.is_empty() && split.tail_start >= carry_len && F::tail_starts_new_unit(tail));
+        || (!tail.is_empty() && split.tail_start() >= carry_len && F::tail_starts_new_unit(tail));
     AudioPlan {
         frames,
         tail,
@@ -4253,7 +4253,7 @@ fn eac3_probe_tail(all: &[u8]) -> Vec<u8> {
     let start = (0..all.len()).find(|&at| match Eac3Sync::parse(&all[at..]) {
         SyncParse::Frame(hdr, _) => hdr.strmtyp() != EAC3_STRMTYP_DEPENDENT,
         SyncParse::NeedMore => Eac3Sync::is_partial_sync(&all[at..]),
-        SyncParse::NotSync => false,
+        _ => false,
     });
     match start {
         Some(start) if all.len() - start <= EAC3_PROBE_TAIL_MAX => all[start..].to_vec(),
@@ -11745,7 +11745,7 @@ pub(crate) mod tests {
                 &es[off..end],
                 &mut broadcast_bitstream::Findings::new(),
             )
-            .frames
+            .frames()
             .len();
             off = end;
         }
@@ -13501,7 +13501,7 @@ pub(crate) mod tests {
         let garbage = alloc::vec![0u8; 1 << 20];
         let mut findings = broadcast_bitstream::Findings::new();
         let split = split_frames_with_tail::<AdtsSync>(&garbage, &mut findings);
-        assert!(split.frames.is_empty());
+        assert!(split.frames().is_empty());
         assert_eq!(findings.len(), 1, "one skipped run, one finding");
     }
 
@@ -13517,8 +13517,8 @@ pub(crate) mod tests {
             &buf,
             &mut broadcast_bitstream::Findings::new(),
         );
-        assert_eq!(s.frames.len(), 1);
-        assert_eq!(s.tail_start, f0.len(), "valid header, frame overruns");
+        assert_eq!(s.frames().len(), 1);
+        assert_eq!(s.tail_start(), f0.len(), "valid header, frame overruns");
 
         for k in 1..4 {
             let mut buf = f0.clone();
@@ -13527,12 +13527,12 @@ pub(crate) mod tests {
                 &buf,
                 &mut broadcast_bitstream::Findings::new(),
             );
-            assert_eq!(s.frames.len(), 1);
-            assert_eq!(s.tail_start, f0.len(), "{k}-byte header prefix is held");
+            assert_eq!(s.frames().len(), 1);
+            assert_eq!(s.tail_start(), f0.len(), "{k}-byte header prefix is held");
         }
         let s =
             split_frames_with_tail::<MpegAudioSync>(&f0, &mut broadcast_bitstream::Findings::new());
-        assert_eq!(s.tail_start, f0.len(), "exact end: nothing to carry");
+        assert_eq!(s.tail_start(), f0.len(), "exact end: nothing to carry");
         let mut buf = f0.clone();
         buf.extend_from_slice(&[0x12, 0x34, 0x56]);
         let s = split_frames_with_tail::<MpegAudioSync>(
@@ -13540,7 +13540,7 @@ pub(crate) mod tests {
             &mut broadcast_bitstream::Findings::new(),
         );
         assert_eq!(
-            s.tail_start,
+            s.tail_start(),
             buf.len(),
             "non-sync trailing bytes are not held"
         );
@@ -14427,10 +14427,14 @@ pub(crate) mod tests {
         let split =
             split_frames_with_tail::<Eac3Sync>(&buf, &mut broadcast_bitstream::Findings::new());
         assert!(
-            split.frames.is_empty(),
+            split.frames().is_empty(),
             "a frame shorter than the minimum is not emitted"
         );
-        assert_eq!(split.tail_start, buf.len(), "and it is not carried either");
+        assert_eq!(
+            split.tail_start(),
+            buf.len(),
+            "and it is not carried either"
+        );
     }
 
     /// A frame of exactly [`Eac3Sync`]'s minimum length is a frame, not a
@@ -14441,10 +14445,10 @@ pub(crate) mod tests {
         buf.extend_from_slice(&[0u8; 18]);
         let split =
             split_frames_with_tail::<Eac3Sync>(&buf, &mut broadcast_bitstream::Findings::new());
-        assert_eq!(split.frames.len(), 1, "one whole frame");
-        assert_eq!(split.frames[0].1.len(), Eac3Sync::MIN_FRAME_LEN);
-        assert_eq!(split.frames[0].0, 0);
-        assert_eq!(split.tail_start, buf.len(), "nothing carried");
+        assert_eq!(split.frames().len(), 1, "one whole frame");
+        assert_eq!(split.frames()[0].1.len(), Eac3Sync::MIN_FRAME_LEN);
+        assert_eq!(split.frames()[0].0, 0);
+        assert_eq!(split.tail_start(), buf.len(), "nothing carried");
     }
 
     /// `picture_coding_type` and the audio re-anchor threshold are literal
