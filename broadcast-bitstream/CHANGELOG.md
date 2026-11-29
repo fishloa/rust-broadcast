@@ -29,6 +29,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
   `None` when the NAL does not decode (or, for H.265, is not base-layer), and
   `AVC_NAL_HEADER_LEN`. They read only the RBSP prefix a few Exp-Golomb codes
   need, so an id costs no copy of the slice that carries it.
+- A `split_audio_frames` example that cuts `fixtures/audio/aac.adts` and one
+  committed AC-3 stream with the shared sync walk.
 - `frame`, the one audio-frame sync walk, moved from `transmux`'s transport
   demuxer: `split_frames_with_tail` / `split_frames_with_tail_scanning` (cut a
   payload into whole frames by each framing's own header length, resyncing
