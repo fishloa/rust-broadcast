@@ -163,6 +163,7 @@ NA_EXTRA={
   '3gLZ':'a registry pattern for brand codes, not a literal four-CC',
   'abcd':'a registry example, not a real code',
   'encX':'a registry template for encrypted entries, not a literal four-CC',
+  'isoX':'a registry pattern for the per-edition ISO/IEC 14496-12 brands (iso2 to isod), not a literal four-CC; each edition brand is typed',
   'qvXt':'a registry example brand, not a real code',
   'stuf':'a registry example metadata space, not a real code',
  },
