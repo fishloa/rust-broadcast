@@ -348,6 +348,16 @@ mod tests {
     }
 
     #[test]
+    fn a_finding_reports_as_damage_under_its_name() {
+        let damage = CmafBrandFinding::SegmentBrandInFileType(Brand::Cmfl).to_damage();
+        assert_eq!(damage.what(), "segment-brand-in-file-type");
+        assert_eq!(damage.fourcc(), Some(*b"ftyp"));
+        let damage = CmafBrandFinding::StructuralMajorBrandMinorVersion(2).to_damage();
+        assert_eq!(damage.what(), "structural-major-brand-minor-version");
+        assert_eq!(damage.fourcc(), None);
+    }
+
+    #[test]
     fn a_structural_major_brand_needs_minor_version_zero() {
         let set = CmafBrands::new(BrandBoxKind::FileType, *b"cmf2", 1, alloc::vec![*b"cmf2"]);
         assert_eq!(
