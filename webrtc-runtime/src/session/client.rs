@@ -63,7 +63,7 @@ pub enum Event {
     /// body, now carrying `Authorization` — and feed its response to
     /// [`Client::on_response`] in its place. A request is replayed at most
     /// once; a `401` the client cannot answer is
-    /// [`Error::Unauthorized`](crate::Error::Unauthorized).
+    /// [`crate::Error::Unauthorized`].
     Replay(HttpRequest),
 }
 
