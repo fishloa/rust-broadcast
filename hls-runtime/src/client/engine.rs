@@ -17,7 +17,7 @@ use broadcast_core::timescale::Timescale;
 use broadcast_hls::limits::Limits;
 use broadcast_hls::{
     ByteRange, DecimalSeconds, EncryptionMethod, MapTag, MasterPlaylist, MediaKey, MediaPlaylist,
-    MediaSegment, OpenSegment, ParseDiagnosticKind, PreloadHintType,
+    MediaSegment, OpenSegment, ParseDiagnosticKind, PlaylistKind, PreloadHintType,
 };
 use isobmff::cenc::KEY_LEN;
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
@@ -79,11 +79,6 @@ const MAX_RELOAD_WAIT_MS: u64 = 60_000;
 /// Half the Target Duration: the non-blocking reload cadence (RFC 8216
 /// §4.3.3.1), expressed as the divisor of the Target Duration.
 const RELOAD_WAIT_DIVISOR: u64 = 2;
-
-/// `EXT-X-VERSION` of the one-segment playlist a single `EXT-X-MAP` line is
-/// parsed in: the lowest version that allows `EXT-X-MAP` without
-/// `EXT-X-I-FRAMES-ONLY` (RFC 8216 §4.3.3.6).
-const MAP_PROBE_VERSION: u32 = 6;
 
 /// [`StreamingTsDemux`] with a `Debug` impl (the transmux type has none), so
 /// [`HlsClient`] can keep deriving it.
@@ -174,42 +169,6 @@ fn reload_wait(target_duration: u32) -> Duration {
     Duration::from_millis(ms)
 }
 
-/// Every `EXT-X-MAP` line of `text` with the identity-`KEYFORMAT` key in effect
-/// at it (RFC 8216 §4.3.2.5: a key tag applies to a Media Initialization
-/// Section only when it precedes the `EXT-X-MAP` tag), in playlist order. The
-/// key is `None` when that map is not encrypted.
-fn keys_at_maps(text: &str) -> Vec<(MapTag, Option<MediaKey>)> {
-    const MAP_PREFIX: &str = "#EXT-X-MAP:";
-    const KEY_PREFIX: &str = "#EXT-X-KEY:";
-    let mut current: Option<MediaKey> = None;
-    let mut out = Vec::new();
-    for line in text.lines() {
-        if line.starts_with(KEY_PREFIX) {
-            let probe = format!(
-                "#EXTM3U\n#EXT-X-TARGETDURATION:1\n{}\n#EXTINF:1,\nx\n",
-                line.trim_end()
-            );
-            if let Ok(parsed) = MediaPlaylist::parse(&probe)
-                && let Ok(mut keys) = parsed.segment_keys()
-                && let Some(key) = keys.pop()
-            {
-                current = key;
-            }
-        } else if line.starts_with(MAP_PREFIX) {
-            let probe = format!(
-                "#EXTM3U\n#EXT-X-VERSION:{MAP_PROBE_VERSION}\n#EXT-X-TARGETDURATION:1\n{}\n#EXTINF:1,\nx\n",
-                line.trim_end()
-            );
-            if let Ok(parsed) = MediaPlaylist::parse(&probe)
-                && let Some(map) = parsed.segments.first().and_then(|seg| seg.map.clone())
-            {
-                out.push((map, current.clone()));
-            }
-        }
-    }
-    out
-}
-
 /// `uri` up to its query string: a CDN that re-signs a segment URL on every
 /// reload changes only the query, on every segment of the window at once.
 fn without_query(uri: &str) -> &str {
@@ -220,21 +179,15 @@ fn without_query(uri: &str) -> &str {
 /// `KEYFORMAT`: when a playlist's window slides past the segment carrying a
 /// key tag, a merged view must state that key again on its new first segment.
 fn carried_key_tags(dropped: &[MediaSegment]) -> Vec<String> {
-    const KEY_PREFIX: &str = "#EXT-X-KEY:";
-    const KEYFORMAT_ATTR: &str = "KEYFORMAT=\"";
-    const IDENTITY: &str = "identity";
-    let mut latest: BTreeMap<&str, &String> = BTreeMap::new();
-    for tag in dropped.iter().flat_map(|seg| &seg.pre_tags) {
-        if !tag.starts_with(KEY_PREFIX) {
-            continue;
+    let mut latest: BTreeMap<String, &str> = BTreeMap::new();
+    for segment in dropped {
+        for (tag, key) in segment.key_tags() {
+            if let Ok(key) = key {
+                latest.insert(key.effective_keyformat().to_string(), tag);
+            }
         }
-        let format = tag
-            .split_once(KEYFORMAT_ATTR)
-            .and_then(|(_, rest)| rest.split_once('"'))
-            .map_or(IDENTITY, |(format, _)| format);
-        latest.insert(format, tag);
     }
-    latest.into_values().cloned().collect()
+    latest.into_values().map(String::from).collect()
 }
 
 fn decrypt_segment(
@@ -1126,7 +1079,7 @@ impl HlsClient {
     /// input.
     pub fn on_playlist(&mut self, bytes: &[u8]) -> Result<()> {
         let text = core::str::from_utf8(bytes)?;
-        if text.contains("#EXT-X-STREAM-INF") {
+        if PlaylistKind::of(text) == PlaylistKind::Multivariant {
             let master =
                 MasterPlaylist::parse_with(text, &self.limits).map_err(Self::playlist_error)?;
             if !master.defines.is_empty() {
@@ -1566,7 +1519,7 @@ impl HlsClient {
         text: &str,
         next_msn: broadcast_hls::MediaSequence,
     ) -> Vec<MapEntry> {
-        let keyed = keys_at_maps(text);
+        let keyed = MediaPlaylist::keys_at_maps(text);
         let mut entries: Vec<MapEntry> = Vec::new();
         let listed = playlist
             .segments
