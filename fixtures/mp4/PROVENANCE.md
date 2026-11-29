@@ -380,7 +380,7 @@ ffmpeg/lavfi and GPAC, with values checked against `MP4Box -diso` (GPAC 26.07).
 | File | Command | Proves |
 |---|---|---|
 | `mpeg4-visual.mp4` | `ffmpeg -f lavfi -i testsrc=size=128x96:rate=5 -t 0.4 -c:v mpeg4 -an -movflags +use_metadata_tags+omit_tfhd_offset` | `mp4v`, its `esds` (`objectTypeIndication="32" streamType="4"`), `iods`-less `moov`, `vide` handler |
-| `frag-mp4v-seg.mp4` | the file above with `-movflags +dash+separate_moof`, then the boxes before `sidx` moved after `mdat` so the `sidx` documents its own `moof` | `mp4v` in a fragmented file, a `sidx` whose reference names the `moof` |
+| `frag-mp4v-fragmented.mp4` | `ffmpeg -f lavfi -i testsrc=size=64x64:rate=5 -t 0.4 -c:v mpeg4 -an -movflags +dash+separate_moof` | `mp4v` in a fragmented file, its `sidx` (`size="2726" duration="4096"`) |
 | `two-track.mp4` | `MP4Box -add mpeg4-visual.mp4#1 -add gpac-iod-mpeg4-aac.mp4#2 -brand mp42 -new two-track.mp4` | `mp42`, the `iods` box (`MP4InitialObjectDescriptor objectDescriptorID="od1"`), `mp4v` and `mp4a` tracks |
 | `alac.m4a` | `ffmpeg -f lavfi -i sine=sample_rate=44100 -t 0.3 -c:a alac` | an ffmpeg-authored `alac` entry and its cookie (`maxRun="0" maxFrameBytes="8196" avgBitRate="705600"`) |
 | `sub-movtext.mp4` | `ffmpeg -i s.srt -c:s mov_text -f mp4` | a `tx3g` subtitle track written by ffmpeg |

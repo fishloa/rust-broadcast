@@ -552,11 +552,11 @@ fn mpeg4_visual_entry_and_esds_from_an_ffmpeg_file() {
 
 #[test]
 fn the_fragmented_mpeg4_file_carries_the_same_entry() {
-    // MP4Box -diso fixtures/mp4/mpeg4/frag-mp4v-seg.mp4:
+    // MP4Box -diso fixtures/mp4/mpeg4/frag-mp4v-fragmented.mp4:
     //   <MPEGVisualSampleDescriptionBox Size="218" Type="mp4v" ... Width="64" Height="64">
     //   <SegmentIndexBox Size="52" Type="sidx" Version="1" ... reference_ID="1" ...>
     //   <Reference type="0" size="2726" duration="4096" startsWithSAP="1" ...>
-    let path = "mp4/mpeg4/frag-mp4v-seg.mp4";
+    let path = "mp4/mpeg4/frag-mp4v-fragmented.mp4";
     let bytes = entry_of(path, b"mp4v");
     let entry = isobmff::sample_entries::Mp4vSampleEntry::bare_parse(&bytes).expect("mp4v entry");
     assert_eq!(entry.visual.width, 64);

@@ -749,12 +749,12 @@ fn typed_boxes_without_a_committed_occurrence_are_the_pinned_list() {
 /// Typed boxes no committed fixture carries. A box belongs here until a real
 /// file that uses it is committed; then it leaves this list.
 const PINNED_NO_OCCURRENCE: &[&str] = &[
-    "co64", "cslg", "keys", "mdcv", "stz2", "subs", "ssrt", "dmix", "ludt", "labl", "stvi", "leva",
-    "pdin", "trep", "csgp", "stdp", "padb", "stsg", "brnd", "ipro", "uri ", "uriI", "xml ", "bxml",
-    "keyd", "loca", "setu", "tyco", "imda", "stri", "strd", "vvhd", "etyp", "otyp", "strk", "csch",
-    "spki", "rinf", "cinf", "scrb", "ardi", "aelm", "aedb", "aepp", "aepr", "aesb", "aesd", "assp",
-    "amve", "cclv", "stsh", "rsot", "trpy", "nump", "tpyl", "totl", "npck", "tpay", "maxr", "dmed",
-    "dimm", "drep", "tmin", "tmax", "pmax", "dmax", "payt", "tssy", "rssr", "srpp", "rtpx", "rcsr",
-    "tPAT", "tPMT", "tsti", "istm", "hinf", "fiin", "paen", "fpar", "fecr", "fire", "segr", "gitn",
-    "feci", "extr", "fdpa", "fdsa",
+    "co64", "cslg", "mdcv", "stz2", "subs", "ssrt", "dmix", "ludt", "labl", "stvi", "leva", "pdin",
+    "trep", "csgp", "stdp", "padb", "stsg", "brnd", "ipro", "uri ", "uriI", "xml ", "bxml", "keyd",
+    "loca", "setu", "tyco", "imda", "stri", "strd", "vvhd", "etyp", "otyp", "strk", "csch", "spki",
+    "rinf", "cinf", "scrb", "ardi", "aelm", "aedb", "aepp", "aepr", "aesb", "aesd", "assp", "amve",
+    "cclv", "stsh", "rsot", "trpy", "nump", "tpyl", "totl", "npck", "tpay", "maxr", "dmed", "dimm",
+    "drep", "tmin", "tmax", "pmax", "dmax", "payt", "tssy", "rssr", "srpp", "rtpx", "rcsr", "tPAT",
+    "tPMT", "tsti", "istm", "hinf", "fiin", "paen", "fpar", "fecr", "fire", "segr", "gitn", "feci",
+    "extr", "fdpa", "fdsa",
 ];

@@ -234,19 +234,19 @@ fn totals() -> Totals {
 /// walked extensions.) The four files added since, `mp4/gpac-iod-mpeg4-aac.mp4`
 /// and the three `mp4/alac/` files, are the whole difference from the
 /// 282-file totals: every older file's own digest was compared one by one.
-/// The six files under `mp4/mpeg4/` and `mp4/cmaf/` (an MPEG-4 Visual file,
-/// its fragmented form, an ffmpeg ALAC M4A, an embedded `mov_text` subtitle
-/// file, and the two GPAC DASH segments) are the whole difference from the
-/// 286-file totals.
+/// The seven files under `mp4/mpeg4/` and `mp4/cmaf/` (an MPEG-4 Visual file,
+/// its fragmented form, a two-track MP4Box file, an ffmpeg ALAC M4A, an
+/// embedded `mov_text` subtitle file, and the two GPAC DASH segments) are the
+/// whole difference from the 286-file totals.
 const EXPECTED: Totals = Totals {
     files: 293,
     movie_reads: 293,
     item_reads: 20,
     tracks: 234,
-    samples: 259_201,
+    samples: 259_203,
     items: 50,
     properties: 188,
-    digest: 12_901_451_732_170_621_641,
+    digest: 9_153_645_573_384_692_657,
 };
 
 #[test]
