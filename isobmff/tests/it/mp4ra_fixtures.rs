@@ -679,3 +679,100 @@ fn the_mp4_file_format_object_descriptor_names_its_track() {
     assert_eq!(profile.od(), 0xff);
     assert_eq!(parsed.try_to_bytes().expect("iods bytes"), iods);
 }
+
+/// The `mi`-prefixed names are MIAF's, which HEIF's clause 10 does not define.
+#[test]
+fn miaf_application_brands_are_not_heif_image_brands() {
+    use isobmff::image_brands::ImageBrand;
+    use isobmff::registered::Brand;
+    for code in [
+        "miaf", "MiPr", "MiAn", "MiBu", "MiAC", "MiCm", "MiHA", "MiHB", "MiHE", "MiAB",
+    ] {
+        let mut fourcc = [b' '; BOX_TYPE_SIZE];
+        for (slot, byte) in fourcc.iter_mut().zip(code.bytes()) {
+            *slot = byte;
+        }
+        let miaf_brand = Brand::from_fourcc(fourcc);
+        assert_eq!(miaf_brand.name(), code, "Brand names {code}");
+        assert_eq!(miaf_brand.fourcc(), fourcc, "Brand round-trips {code}");
+        assert!(
+            matches!(ImageBrand::from_fourcc(fourcc), ImageBrand::Other(_)),
+            "ImageBrand leaves {code} to Brand"
+        );
+    }
+}
+
+/// The brands the existing image fixtures carry, read as MIAF brands.
+#[test]
+fn miaf_brand_on_a_real_heif_and_avif_file() {
+    use isobmff::registered::Brand;
+    // MP4Box -diso fixtures/heif/plain.heic:
+    //   <FileTypeBox Size="28" Type="ftyp" Specification="p12" Container="file otyp"
+    //    MajorBrand="heic" MinorVersion="0"> (then mif1, heic, miaf as AlternateBrand)
+    let heic = one("heif/plain.heic", b"ftyp");
+    let file_type = isobmff::segments::FileTypeBox::parse_box(&heic).expect("heic ftyp");
+    assert_eq!(&file_type.major_brand, b"heic");
+    assert_eq!(
+        file_type.compatible_brands,
+        vec![*b"mif1", *b"heic", *b"miaf"]
+    );
+    assert_eq!(
+        file_type.compatible_brand_types()[2],
+        Brand::Miaf,
+        "the third compatible brand"
+    );
+    assert_eq!(file_type.try_to_bytes().expect("heic ftyp bytes"), heic);
+
+    // MP4Box -diso fixtures/avif/plain.avif:
+    //   <FileTypeBox Size="32" Type="ftyp" Specification="p12" Container="file otyp"
+    //    MajorBrand="avif" MinorVersion="0"> (then avif, mif1, miaf, MA1A as AlternateBrand)
+    let avif = one("avif/plain.avif", b"ftyp");
+    let file_type = isobmff::segments::FileTypeBox::parse_box(&avif).expect("avif ftyp");
+    assert_eq!(
+        file_type.compatible_brands,
+        vec![*b"avif", *b"mif1", *b"miaf", *b"MA1A"]
+    );
+    let brands = file_type.compatible_brand_types();
+    assert_eq!(brands[2], Brand::Miaf, "the third compatible brand");
+    assert_eq!(brands[3], Brand::MA1A, "the fourth compatible brand");
+    assert_eq!(file_type.try_to_bytes().expect("avif ftyp bytes"), avif);
+}
+
+/// The MIAF application and profile brands an Apple-authored file declares.
+#[test]
+fn miaf_application_and_profile_brands_on_a_sips_file() {
+    use isobmff::registered::Brand;
+    // MP4Box -diso fixtures/heif/sips.heic:
+    //   <FileTypeBox Size="36" Type="ftyp" ... MajorBrand="heic" MinorVersion="0">
+    //   <BrandEntry AlternateBrand="mif1"/> <BrandEntry AlternateBrand="MiPr"/>
+    //   <BrandEntry AlternateBrand="miaf"/> <BrandEntry AlternateBrand="MiHB"/>
+    //   <BrandEntry AlternateBrand="heic"/>
+    let heic = one("heif/sips.heic", b"ftyp");
+    let file_type = isobmff::segments::FileTypeBox::parse_box(&heic).expect("sips.heic ftyp");
+    assert_eq!(
+        file_type.compatible_brands,
+        vec![*b"mif1", *b"MiPr", *b"miaf", *b"MiHB", *b"heic"]
+    );
+    let brands = file_type.compatible_brand_types();
+    assert_eq!(brands[1], Brand::MiPr, "MiPr is the progressive brand");
+    assert_eq!(brands[2], Brand::Miaf, "miaf is the MIAF brand");
+    assert_eq!(brands[3], Brand::MiHB, "MiHB is the HEVC basic profile");
+    assert_eq!(
+        file_type.try_to_bytes().expect("sips.heic ftyp bytes"),
+        heic
+    );
+
+    // MP4Box -diso fixtures/avif/sips.avif:
+    //   <FileTypeBox Size="32" Type="ftyp" ... MajorBrand="avif" MinorVersion="0">
+    //   <BrandEntry AlternateBrand="MiPr"/> <BrandEntry AlternateBrand="avif"/>
+    //   <BrandEntry AlternateBrand="miaf"/> <BrandEntry AlternateBrand="mif1"/>
+    let avif = one("avif/sips.avif", b"ftyp");
+    let file_type = isobmff::segments::FileTypeBox::parse_box(&avif).expect("sips.avif ftyp");
+    let brands = file_type.compatible_brand_types();
+    assert_eq!(brands[0], Brand::MiPr);
+    assert_eq!(brands[2], Brand::Miaf);
+    assert_eq!(
+        file_type.try_to_bytes().expect("sips.avif ftyp bytes"),
+        avif
+    );
+}

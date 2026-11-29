@@ -272,6 +272,16 @@ payload_rows! {
     b"pasp" => isobmff::visual_ext::PixelAspectRatioBox,
 }
 
+/// `iods` parses its whole box but writes only the body back: the FullBox
+/// header it keeps, then the descriptor.
+fn parse_iods(bytes: &[u8]) -> Result<Vec<u8>, Error> {
+    let parsed = isobmff::mp4esds::ObjectDescriptorBox::parse(bytes)?;
+    let mut whole = vec![0u8; parsed.serialized_len()];
+    let written = parsed.serialize_into(&mut whole)?;
+    whole.truncate(written);
+    Ok(whole)
+}
+
 fn parse_mdat(bytes: &[u8]) -> Result<Vec<u8>, Error> {
     isobmff::segments::MediaDataBox::parse_box(bytes)?.try_to_bytes()
 }
@@ -388,6 +398,7 @@ fn custom_parser(fourcc: &[u8; BOX_TYPE_SIZE]) -> Option<Typed> {
         b"traf" => as_whole(parse_traf),
         b"trun" => as_whole(parse_trun),
         b"d263" => as_whole(whole::<isobmff::threegpp::H263DecoderSpecificBox>),
+        b"iods" => as_whole(parse_iods),
         b"load" => as_whole(whole::<isobmff::quicktime::PreloadBox>),
         b"urat" => as_whole(whole::<isobmff::threegpp::UserRatingBox>),
         _ => None,
@@ -709,9 +720,9 @@ fn bytes_past_a_boxs_declared_fields_are_carried_or_refused() {
 /// rewrite of the file stays byte-exact. A box leaves this list when it carries
 /// or refuses.
 const PINNED_REWRITES_PAST_FIELDS: &[&str] = &[
-    "clap", "ctts", "elng", "elst", "frma", "hmhd", "iinf", "iloc", "kind", "mdhd", "mehd", "mfhd",
-    "mfro", "mvhd", "nmhd", "pasp", "pitm", "prft", "saio", "sbgp", "schi", "schm", "sgpd", "sinf",
-    "smhd", "srat", "ssix", "stco", "stsc", "stss", "stts", "tfdt", "tkhd", "trex", "vmhd",
+    "clap", "ctts", "elng", "elst", "frma", "hmhd", "iinf", "iloc", "iods", "kind", "mdhd", "mehd",
+    "mfhd", "mfro", "mvhd", "nmhd", "pasp", "pitm", "prft", "saio", "sbgp", "schi", "schm", "sgpd",
+    "sinf", "smhd", "srat", "ssix", "stco", "stsc", "stss", "stts", "tfdt", "tkhd", "trex", "vmhd",
 ];
 
 #[test]

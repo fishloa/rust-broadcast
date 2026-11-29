@@ -40,6 +40,8 @@ pub fn is_typed(fourcc: &[u8; BOX_TYPE_SIZE]) -> bool {
 
 /// The width of a `u32` field, for the fixed-layout boxes that declare one.
 const U32_LEN: usize = core::mem::size_of::<u32>();
+/// The `MP4_IOD_Tag` an initial object descriptor uses (ISO/IEC 14496-1:2010 §7.2.6.4).
+const MP4_IOD_TAG: u8 = 0x10;
 /// The body a `btrt` declares: its three rates.
 const BTRT_BODY_LEN: usize = 3 * U32_LEN;
 
@@ -62,6 +64,22 @@ const SIDX_TIMESCALE_LOW_BYTE: usize = 8 + core::mem::size_of::<u32>() - 1;
 const SIDX_BODY: [u8; SIDX_MIN_BODY_LEN] = {
     let mut body = [0u8; SIDX_MIN_BODY_LEN];
     body[SIDX_TIMESCALE_LOW_BYTE] = 1;
+    body
+};
+/// The shortest body the syntax of an initial object descriptor allows: the
+/// `objectDescriptorID`/flag word, three profile/level indications and the
+/// `esId`/`esId`/`esId` pair.
+const IODS_DESCRIPTOR_BODY_LEN: usize = 2 + 3 + 2 * 2;
+/// The full descriptor: class tag, zero-width-independent size byte and body.
+const IODS_DESCRIPTOR_LEN: usize = 2 + IODS_DESCRIPTOR_BODY_LEN;
+const IODS_BODY_LEN: usize = 4 + IODS_DESCRIPTOR_LEN;
+/// A minimal version-0 `iods` body: an `MP4_IOD_Tag` descriptor of the
+/// shortest body its syntax allows, with every profile and level indication
+/// at zero and no member descriptors.
+const IODS_BODY: [u8; IODS_BODY_LEN] = {
+    let mut body = [0u8; IODS_BODY_LEN];
+    body[4] = MP4_IOD_TAG;
+    body[5] = IODS_DESCRIPTOR_BODY_LEN as u8;
     body
 };
 /// A zero `stz2` body with `field_size` set to 8.
@@ -105,6 +123,7 @@ leaf! {
     p_elst: b"elst", crate::timing::EditListBox, &MINIMAL_BODY;
     p_frma: b"frma", crate::cenc::OriginalFormatBox, &MINIMAL_BODY;
     p_hdlr: b"hdlr", crate::init_segment::HandlerBox, &MINIMAL_BODY;
+    p_iods: b"iods", crate::mp4esds::ObjectDescriptorBox, &IODS_BODY;
     p_keys: b"keys", crate::metadata::Keys, &MINIMAL_BODY[..8];
     p_mdhd: b"mdhd", crate::init_segment::MediaHeaderBox, &TIMESCALE_AT_12;
     p_mdia: b"mdia", crate::init_segment::MediaBox, &[];
@@ -423,6 +442,7 @@ typed! {
         p_elst: b"elst", "elst", "EditListBox";
         p_frma: b"frma", "frma", "OriginalFormatBox";
         p_hdlr: b"hdlr", "hdlr", "HandlerBox";
+        p_iods: b"iods", "iods", "ObjectDescriptorBox";
         p_keys: b"keys", "keys", "Keys";
         p_mdat: b"mdat", "mdat", "MediaDataBox";
         p_mdcv: b"mdcv", "mdcv", "MasteringDisplayColourVolume";

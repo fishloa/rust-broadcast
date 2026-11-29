@@ -123,6 +123,7 @@ pub const TYPED_BOXES_MP4RA: &[TypedRow] = &[
     TypedRow { code: "assp" },
     TypedRow { code: "brnd" },
     TypedRow { code: "btrt" },
+    TypedRow { code: "buff" },
     TypedRow { code: "bxml" },
     TypedRow { code: "cclv" },
     TypedRow { code: "ccst" },
@@ -172,6 +173,7 @@ pub const TYPED_BOXES_MP4RA: &[TypedRow] = &[
     TypedRow { code: "ilvi" },
     TypedRow { code: "imda" },
     TypedRow { code: "infe" },
+    TypedRow { code: "iods" },
     TypedRow { code: "ipco" },
     TypedRow { code: "ipma" },
     TypedRow { code: "ipro" },
@@ -272,6 +274,7 @@ pub const TYPED_BOXES_MP4RA: &[TypedRow] = &[
     TypedRow { code: "subs" },
     TypedRow { code: "svdr" },
     TypedRow { code: "svip" },
+    TypedRow { code: "svpr" },
     TypedRow { code: "tOD" },
     TypedRow { code: "tPAT" },
     TypedRow { code: "tPMT" },
@@ -874,6 +877,15 @@ pub const KNOWN_BRANDS: &[TypedRow] = &[
     TypedRow { code: "3gt9" },
     TypedRow { code: "MA1A" },
     TypedRow { code: "MA1B" },
+    TypedRow { code: "MiAB" },
+    TypedRow { code: "MiAC" },
+    TypedRow { code: "MiAn" },
+    TypedRow { code: "MiBu" },
+    TypedRow { code: "MiCm" },
+    TypedRow { code: "MiHA" },
+    TypedRow { code: "MiHB" },
+    TypedRow { code: "MiHE" },
+    TypedRow { code: "MiPr" },
     TypedRow { code: "av01" },
     TypedRow { code: "avc1" },
     TypedRow { code: "avci" },
@@ -927,6 +939,7 @@ pub const KNOWN_BRANDS: &[TypedRow] = &[
     TypedRow { code: "lhte" },
     TypedRow { code: "lhti" },
     TypedRow { code: "lmsg" },
+    TypedRow { code: "miaf" },
     TypedRow { code: "mif1" },
     TypedRow { code: "mif2" },
     TypedRow { code: "mp41" },
@@ -1120,12 +1133,11 @@ pub const TABLES: &[Table] = &[
         rows: 281,
         typed: &[TypedKind::Box],
         untyped_held: &[
-            "3dpr", "ainf", "avcn", "bloc", "bpcc", "buff", "cdef", "cmap", "coin", "crhd", "dsgd",
-            "dstg", "grpi", "icnu", "ihdr", "infu", "iods", "iphd", "iroi", "j2kH", "j2kP", "jP",
-            "jp2c", "jp2h", "jp2i", "jumb", "m7hd", "mdri", "mjhd", "mmvi", "mstv", "ochd", "odaf",
-            "odda", "odhd", "odhe", "odrb", "odrm", "odtt", "ohdr", "pclr", "res", "resc", "resd",
-            "sdep", "sdhd", "seii", "srmb", "srmc", "sstl", "stmg", "stti", "svpr", "swtc", "trik",
-            "tstb", "uinf", "ulst", "v3sc", "vipr", "vpbb", "vunt",
+            "3dpr", "ainf", "avcn", "bloc", "bpcc", "cdef", "cmap", "coin", "dsgd", "dstg", "grpi",
+            "icnu", "ihdr", "infu", "iroi", "j2kH", "j2kP", "jP", "jp2c", "jp2h", "jp2i", "jumb",
+            "mdri", "mmvi", "mstv", "odaf", "odda", "odhe", "odrb", "odrm", "odtt", "ohdr", "pclr",
+            "res", "resc", "resd", "sdep", "seii", "srmb", "srmc", "sstl", "stmg", "stti", "swtc",
+            "trik", "tstb", "uinf", "ulst", "v3sc", "vipr", "vpbb", "vunt",
         ],
         untyped_unheld: &[
             "2dqr", "2dss", "Exif", "ID32", "JXL", "JXS", "UITS", "bidx", "bmdm", "brob", "ccid",
@@ -1143,6 +1155,10 @@ pub const TABLES: &[Table] = &[
             NotApplicable {
                 code: "crgn",
                 reason: "reserved by the registry; no syntax is defined",
+            },
+            NotApplicable {
+                code: "crhd",
+                reason: "a Media Header box type ISO/IEC 14496-14:2003 5.5.2 lists as reserved and \"currently unused\"; no syntax is defined for it",
             },
             NotApplicable {
                 code: "ctab",
@@ -1165,6 +1181,10 @@ pub const TABLES: &[Table] = &[
                 reason: "removed from ISO/IEC 14496-12:2026 (it was the IPMP information box, 2012 §8.12.3); the edition this crate implements defines no syntax for it",
             },
             NotApplicable {
+                code: "iphd",
+                reason: "a Media Header box type ISO/IEC 14496-14:2003 5.5.2 lists as reserved and \"currently unused\"; no syntax is defined for it",
+            },
+            NotApplicable {
                 code: "ipmc",
                 reason: "removed from ISO/IEC 14496-12:2026 (it was the IPMP control box, 2012 §8.12.4); the edition this crate implements defines no syntax for it",
             },
@@ -1175,6 +1195,10 @@ pub const TABLES: &[Table] = &[
             NotApplicable {
                 code: "load",
                 reason: "reserved by the registry; no syntax is defined",
+            },
+            NotApplicable {
+                code: "m7hd",
+                reason: "a Media Header box type ISO/IEC 14496-14:2003 5.5.2 lists as reserved and \"currently unused\"; no syntax is defined for it",
             },
             NotApplicable {
                 code: "matt",
@@ -1189,8 +1213,24 @@ pub const TABLES: &[Table] = &[
                 reason: "removed from ISO/IEC 14496-12:2026 (it was the meta box relation box, 2012 §8.11.8); the edition this crate implements defines no syntax for it",
             },
             NotApplicable {
+                code: "mjhd",
+                reason: "a Media Header box type ISO/IEC 14496-14:2003 5.5.2 lists as reserved and \"currently unused\"; no syntax is defined for it",
+            },
+            NotApplicable {
+                code: "ochd",
+                reason: "a Media Header box type ISO/IEC 14496-14:2003 5.5.2 lists as reserved and \"currently unused\"; no syntax is defined for it",
+            },
+            NotApplicable {
+                code: "odhd",
+                reason: "a Media Header box type ISO/IEC 14496-14:2003 5.5.2 lists as reserved and \"currently unused\"; no syntax is defined for it",
+            },
+            NotApplicable {
                 code: "pnot",
                 reason: "reserved by the registry; no syntax is defined",
+            },
+            NotApplicable {
+                code: "sdhd",
+                reason: "a Media Header box type ISO/IEC 14496-14:2003 5.5.2 lists as reserved and \"currently unused\"; no syntax is defined for it",
             },
             NotApplicable {
                 code: "skip",
@@ -1255,13 +1295,12 @@ pub const TABLES: &[Table] = &[
         rows: 291,
         typed: &[TypedKind::Brand],
         untyped_held: &[
-            "J2P0", "J2P1", "MiAB", "MiAC", "MiAn", "MiBu", "MiCm", "MiHA", "MiHB", "MiHE", "MiPr",
-            "caaa", "caac", "cama", "camc", "casu", "ccea", "ccff", "cevb", "cevm", "cfhd", "cfsd",
-            "chd1", "chd2", "chdf", "chh1", "chhd", "cint", "clg1", "clg2", "clv1", "cmf2", "cmfc",
-            "cmff", "cmfl", "cmfr", "cmfs", "cmh1", "cmh2", "cmhm", "cmhs", "csh1", "cud1", "cud2",
-            "cud8", "cud9", "cvvc", "cwvt", "dvr1", "dvt1", "ifrm", "im1i", "im1t", "im2i", "im2t",
-            "j2is", "j2ki", "j2ks", "jp2", "jpm", "jpsi", "jpx", "jpxb", "miaf", "mj2s", "mjp2",
-            "odcf", "uvvu", "v3mp", "v3mt", "v3nt", "v3st",
+            "J2P0", "J2P1", "caaa", "caac", "cama", "camc", "casu", "ccea", "ccff", "cevb", "cevm",
+            "cfhd", "cfsd", "chd1", "chd2", "chdf", "chh1", "chhd", "cint", "clg1", "clg2", "clv1",
+            "cmf2", "cmfc", "cmff", "cmfl", "cmfr", "cmfs", "cmh1", "cmh2", "cmhm", "cmhs", "csh1",
+            "cud1", "cud2", "cud8", "cud9", "cvvc", "cwvt", "dvr1", "dvt1", "ifrm", "im1i", "im1t",
+            "im2i", "im2t", "j2is", "j2ki", "j2ks", "jp2", "jpm", "jpsi", "jpx", "jpxb", "mj2s",
+            "mjp2", "odcf", "uvvu", "v3mp", "v3mt", "v3nt", "v3st",
         ],
         untyped_unheld: &[
             "3g2a", "3gmA", "3gtv", "3gvr", "3vra", "3vrb", "3vrm", "ARRI", "CAEP", "CDes", "LCAG",
@@ -1658,12 +1697,12 @@ pub const TABLES: &[Table] = &[
             "3sib", "6vpC", "a3dC", "almo", "clev", "cloc", "cmpd", "cpal", "cpat", "disi", "ecam",
             "fpac", "hvtC", "icam", "maeI", "maeM", "mhaD", "mhaP", "mvcC", "mvcP", "mvdC", "pcmC",
             "qlif", "sbpm", "seib", "snuc", "splz", "svcC", "svcP", "svmC", "taic", "uncC", "v3cC",
-            "v3tC", "vexu", "vlab", "vsib", "vwid",
+            "v3tC", "vexu", "vsib", "vwid",
         ],
         untyped_unheld: &[
             "CoLL", "SmDm", "acxd", "apvC", "ccfg", "cuvv", "dhec", "dmlp", "dvwC", "evcC", "evsC",
             "jaiC", "leqi", "lhvC", "lvcC", "pdc1", "pdi1", "prmr", "savC", "silb", "udc1", "udc2",
-            "udex", "udi1", "udi2", "ueqc", "ueqi", "vvnC",
+            "udex", "udi1", "udi2", "ueqc", "ueqi", "vlab", "vvnC",
         ],
         not_applicable: &[],
     },
@@ -1999,10 +2038,10 @@ pub const TABLES: &[Table] = &[
             TypedKind::QtAtom,
             TypedKind::KeyNamespace,
         ],
-        untyped_held: &[
-            "3dpr", "ctim", "isoX", "payl", "sttg", "vlab", "vsid", "vtta", "vttc", "vtte",
+        untyped_held: &["3dpr", "isoX"],
+        untyped_unheld: &[
+            "ctim", "payl", "sttg", "vlab", "vsid", "vtta", "vttc", "vtte",
         ],
-        untyped_unheld: &[],
         not_applicable: &[
             NotApplicable {
                 code: "3gLZ",

@@ -157,6 +157,16 @@ registered_code_enum! {
         Vvis => b"vvis", "vvis", "VVC image sequence brand (ISO/IEC 23008-12:2025)";
         MA1A => b"MA1A", "MA1A", "AVIF Advanced Profile brand (AVIF v1.2.0)";
         MA1B => b"MA1B", "MA1B", "AVIF Baseline Profile brand (AVIF v1.2.0)";
+        Miaf => b"miaf", "miaf", "MIAF brand (ISO/IEC 23000-22:2019 10.1)";
+        MiPr => b"MiPr", "MiPr", "MIAF progressive application brand (ISO/IEC 23000-22:2019 10.2)";
+        MiAn => b"MiAn", "MiAn", "MIAF animation application brand (ISO/IEC 23000-22:2019 10.3)";
+        MiBu => b"MiBu", "MiBu", "MIAF burst capture application brand (ISO/IEC 23000-22:2019 10.4)";
+        MiAC => b"MiAC", "MiAC", "MIAF fragmented alpha video brand (ISO/IEC 23000-22:2019 10.5)";
+        MiCm => b"MiCm", "MiCm", "MIAF common media fragmented brand (ISO/IEC 23000-22:2019 10.6)";
+        MiHB => b"MiHB", "MiHB", "MIAF HEVC basic profile brand (ISO/IEC 23000-22:2019 Annex A)";
+        MiHA => b"MiHA", "MiHA", "MIAF HEVC advanced profile brand (ISO/IEC 23000-22:2019 Annex A)";
+        MiHE => b"MiHE", "MiHE", "MIAF HEVC extended profile brand (ISO/IEC 23000-22:2019 Annex A)";
+        MiAB => b"MiAB", "MiAB", "MIAF AVC basic profile brand (ISO/IEC 23000-22:2019 Annex A)";
         Qt => b"qt  ", "qt", "QuickTime brand (QuickTime File Format)";
         Av01 => b"av01", "av01", "AV1 image brand (AV1 ISOBMFF binding)";
         B3ge6 => b"3ge6", "3ge6", "3GPP Release 6 extended-presentation brand (ETSI TS 126 244)";
