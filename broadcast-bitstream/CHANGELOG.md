@@ -172,6 +172,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Changed
 
+- `annexb::annexb_from_nals` is behind the `h264` feature (its caller is the
+  H.264 path), so a build without it neither carries the helper nor its
+  constant.
 - The Annex B start-code scan (`annexb::find_start_code_prefix`) finds each `01`
   byte with `memchr` again, so a scan over a multi-megabyte access unit stays
   vectorised. The crate now depends on `memchr` (`default-features = false`).
