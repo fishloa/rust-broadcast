@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The MP4RA V3C carriage codes (ISO/IEC 23090-10, held only as the second
+  DIS) stay held, untyped: nothing machine-readable or written by a tool here
+  can cross-check the draft. `v3mp` and `v3st`, which that draft does not
+  name, are counted as not held.
 - ISO/IEC 23001-17 uncompressed video and images are typed from the draft
   (DIS w22011 and its improvement text N00802), cross-checked field by field
   against GPAC 26.07 `uncvg` files (`uncv`): `cmpd`, `uncC`, `cpal`, `cpat`,

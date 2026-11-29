@@ -170,7 +170,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `boxes.csv` | 281 | 176 | 16 | 65 | 24 |
 | `boxes-qt.csv` | 16 | 7 | 0 | 2 | 7 |
 | `boxes-udta.csv` | 42 | 24 | 14 | 4 | 0 |
-| `brands.csv` | 291 | 115 | 49 | 127 | 0 |
+| `brands.csv` | 291 | 115 | 47 | 129 | 0 |
 | `checksum-types.csv` | 2 | 0 | 0 | 0 | 2 |
 | `color-types.csv` | 5 | 4 | 0 | 1 | 0 |
 | `data-references.csv` | 4 | 4 | 0 | 0 | 0 |
@@ -196,7 +196,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 45 | 2 | 8 | 6 |
-| **Total** | 1566 | 843 | 160 | 409 | 154 |
+| **Total** | 1566 | 843 | 158 | 411 | 154 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -218,6 +218,15 @@ being findable free is not the same as that document defining the code.
 - **Not obtainable at any free source** (`private/specs/mp4-registered/REPORT.md`
   section 4): OMAF, DMB-MAF, JPEG XS Part 3, the Partial File Format, the IFE
   specification, MPEG-D Dynamic Range Control, Sony XAVC, and CENC's bit layouts.
+- **Held as a draft with nothing to check it against**: the V3C carriage codes
+  (ISO/IEC 23090-10, held only as the second DIS) stay held, untyped: no
+  machine-readable syntax covers 23090-10 and no tool here writes a V3C file,
+  so no structure can be cross-checked. `v3mp` and `v3st` are not in that
+  draft at all and are counted as not held, as are the uncompressed-video
+  `taic`/`itai`/`stai` codes of ISO/IEC 23001-17 Amendment 1. The
+  uncompressed-video boxes no GPAC `uncvg` file carries (`clev`, `splz`,
+  `snuc`, `disi`, `ilcp`, `ilce`, `scvg`, `stvg`) stay held, untyped for the
+  same reason.
 - **Not held**: JPEG 2000 in HEIF (ISO/IEC 15444-16; `j2kH`, `j2kP`, `j2k1`, the
   `j2ki`/`j2ks`/`j2is` brands and the `j2ki` entry) and Motion JPEG 2000
   (ISO/IEC 15444-3 = Rec. ITU-T T.802; `mjp2`, `mj2s`): Rec. ITU-T T.800, the
@@ -231,7 +240,7 @@ being findable free is not the same as that document defining the code.
 | Specification | Codes |
 |---|---:|
 | CMAF | 41 |
-| V3C-SYS | 34 |
+| V3C-SYS | 32 |
 | Apple | 30 |
 | NALu Video | 29 |
 | UNCV | 12 |

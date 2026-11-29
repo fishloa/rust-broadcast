@@ -1383,7 +1383,7 @@ pub const TABLES: &[Table] = &[
             "chd2", "chdf", "chh1", "chhd", "cint", "clg1", "clg2", "clv1", "cmf2", "cmfc", "cmff",
             "cmfl", "cmfr", "cmfs", "cmh1", "cmh2", "cmhm", "cmhs", "csh1", "cud1", "cud2", "cud8",
             "cud9", "cvvc", "cwvt", "ifrm", "im1i", "im1t", "im2i", "im2t", "jpm", "jpsi", "jpx",
-            "jpxb", "v3mp", "v3mt", "v3nt", "v3st",
+            "jpxb", "v3mt", "v3nt",
         ],
         untyped_unheld: &[
             "3g2a", "3gmA", "3gtv", "3gvr", "3vra", "3vrb", "3vrm", "ARRI", "CAEP", "CDes", "LCAG",
@@ -1397,7 +1397,7 @@ pub const TABLES: &[Table] = &[
             "jxl", "jxs", "jxsc", "jxsi", "jxss", "mj2s", "mjp2", "mp21", "mpuf", "muxa", "niko",
             "nlsl", "oa2d", "oabl", "ompp", "opf2", "opx2", "ovdp", "ovly", "paff", "pana", "piff",
             "pmff", "pnvi", "sdv", "senv", "siti", "sitv", "slh1", "slh2", "slh3", "sm01", "ttml",
-            "ttwv", "uhvi", "vvci", "vvoi", "vwpt", "yt4",
+            "ttwv", "uhvi", "v3mp", "v3st", "vvci", "vvoi", "vwpt", "yt4",
         ],
         not_applicable: &[],
     },
