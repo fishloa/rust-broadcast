@@ -747,6 +747,111 @@ mod tests {
     /// An opaque track (teletext/DSM-CC/SCTE-35) has no derivable RFC 6381
     /// codec string, so it is not representable; a video track is. The
     /// predicate must actually trial-package, not assume.
+    /// With no track spec recorded yet there is nothing to describe, so the
+    /// engine renders nothing and the route answers its `503`.
+    #[test]
+    fn render_mpd_none_without_track_specs() {
+        let route = RouteHandle::new(
+            RouteConfig::default()
+                .with_target_duration(std::time::Duration::from_secs(4))
+                .with_part_target(std::time::Duration::from_millis(500))
+                .with_window_segments(4),
+        );
+        assert!(
+            render_mpd(&route).is_none(),
+            "no track specs recorded yet -> nothing to describe"
+        );
+        assert_eq!(
+            render_ll_dash_mpd_at(
+                &route,
+                Timestamp::from_second(1_700_000_000).expect("in range")
+            ),
+            None
+        );
+    }
+
+    /// Track specs known, but the window is still empty (no segment has closed
+    /// yet): a syntactically valid, near-empty dynamic MPD, not `None`.
+    #[test]
+    fn render_mpd_valid_before_any_segment_closes() {
+        let route = RouteHandle::new(
+            RouteConfig::default()
+                .with_target_duration(std::time::Duration::from_secs(4))
+                .with_part_target(std::time::Duration::from_millis(500))
+                .with_window_segments(4),
+        );
+        route.publish_new_program(crate::route::SPTS_PROGRAM_ID);
+        route.set_track_specs(
+            crate::route::SPTS_PROGRAM_ID,
+            vec![video_spec(TrackId::new(7))],
+        );
+        let mpd = render_mpd(&route).expect("must render even with an empty window");
+        assert!(mpd.contains("<MPD"));
+        assert!(mpd.contains("type=\"dynamic\""));
+        let ll = render_ll_dash_mpd_at(
+            &route,
+            Timestamp::from_second(1_700_000_000).expect("in range"),
+        )
+        .expect("must render even with an empty window");
+        assert!(ll.contains("<ServiceDescription"), "{ll}");
+    }
+
+    /// The source's own track_id (7) must NOT leak into the Representation
+    /// @id: it is forced to the default track so `$RepresentationID$`
+    /// substitution matches the shared resource route's
+    /// `init-1-….mp4`/`seg-1-<N>.m4s` filenames.
+    #[test]
+    fn render_mpd_forces_representation_id_to_default_track() {
+        let route = RouteHandle::new(
+            RouteConfig::default()
+                .with_target_duration(std::time::Duration::from_secs(4))
+                .with_part_target(std::time::Duration::from_millis(500))
+                .with_window_segments(4),
+        );
+        route.publish_new_program(crate::route::SPTS_PROGRAM_ID);
+        route.set_track_specs(
+            crate::route::SPTS_PROGRAM_ID,
+            vec![video_spec(TrackId::new(7))],
+        );
+        route
+            .add_segment(
+                crate::route::SPTS_PROGRAM_ID,
+                seg(1, Duration::from_secs(4)),
+            )
+            .expect("add_segment");
+        let mpd = render_mpd(&route).unwrap();
+        assert!(
+            mpd.contains(&format!("id=\"{DEFAULT_TRACK_ID}\"")),
+            "Representation @id must be the DEFAULT_TRACK_ID, not the source's own \
+             track_id (7): {mpd}"
+        );
+        assert!(
+            !mpd.contains("id=\"7\""),
+            "source track_id must not leak into the MPD: {mpd}"
+        );
+    }
+
+    /// A track set with no representable track at all is still a genuine
+    /// `503` (an opaque track behind another is covered above).
+    #[test]
+    fn render_mpd_none_when_every_track_is_opaque() {
+        let route = RouteHandle::new(
+            RouteConfig::default()
+                .with_target_duration(std::time::Duration::from_secs(4))
+                .with_part_target(std::time::Duration::from_millis(500))
+                .with_window_segments(4),
+        );
+        route.publish_new_program(crate::route::SPTS_PROGRAM_ID);
+        route.set_track_specs(
+            crate::route::SPTS_PROGRAM_ID,
+            vec![
+                teletext_spec(TrackId::new(1)),
+                teletext_spec(TrackId::new(2)),
+            ],
+        );
+        assert!(render_mpd(&route).is_none(), "nothing to describe");
+    }
+
     #[test]
     fn an_opaque_track_is_not_representable() {
         assert!(

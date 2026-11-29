@@ -212,6 +212,55 @@ fn representation_id_is_forced_to_the_default_track() {
 }
 
 #[test]
+fn the_increment_wire_spellings_are_pinned() {
+    // The strftime of the deleted hand-rolled formatter, for the exact
+    // instants it was pinned on: an integral second and the epoch.
+    assert_eq!(
+        format_iso8601(Timestamp::from_second(1_700_000_000).expect("in range")).expect("renders"),
+        "2023-11-14T22:13:20Z"
+    );
+    assert_eq!(
+        format_iso8601(Timestamp::UNIX_EPOCH).expect("renders"),
+        "1970-01-01T00:00:00Z"
+    );
+    // The balanced `xs:duration` spelling the shared writer produces.
+    assert_eq!(xs_duration_secs(60.0).expect("valid"), "PT1M");
+    assert_eq!(xs_duration_secs(90.0).expect("valid"), "PT1M30S");
+    assert_eq!(xs_duration_secs(3600.0).expect("valid"), "PT1H");
+    assert_eq!(xs_duration_secs(3660.0).expect("valid"), "PT1H1M");
+    // A finite `f64` beyond `i64` seconds renders the saturated maximum.
+    let max =
+        jiff::fmt::temporal::SpanPrinter::new().duration_to_string(&jiff::SignedDuration::MAX);
+    assert_eq!(xs_duration_secs(1.0e19).expect("valid"), max);
+    // A value the caller's validation should have rejected renders `PT0S`
+    // (and trips a `debug_assert!` in a debug build).
+    assert_eq!(
+        xs_duration_secs_checked("minimum_update_period", 4.0),
+        "PT4S"
+    );
+    assert_eq!(
+        xs_duration_secs_checked("time_shift_buffer_depth", 60.0),
+        "PT1M"
+    );
+}
+
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "invalid minimum_update_period")]
+fn xs_duration_secs_checked_debug_asserts_on_an_invalid_value() {
+    let _ = xs_duration_secs_checked("minimum_update_period", f64::NAN);
+}
+
+#[test]
+#[cfg(not(debug_assertions))]
+fn xs_duration_secs_checked_renders_pt0s_in_a_release_build() {
+    assert_eq!(
+        xs_duration_secs_checked("minimum_update_period", f64::NAN),
+        "PT0S"
+    );
+}
+
+#[test]
 fn an_opaque_track_is_not_representable() {
     assert!(select_representable_track(&[teletext_spec(1)]).is_none());
     assert!(select_representable_track(&[video_spec(1)]).is_some());
@@ -434,6 +483,21 @@ fn presentation_time_offset_is_the_period_starts_media_time() {
 }
 
 #[test]
+fn track_spec_history_is_retired_only_once_the_window_passes_it() {
+    let state = state(2);
+    state.set_track_specs(vec![video_spec(1)]);
+    drain(&state, vec![media(1)]);
+    state.begin_track_specs(SegmentSeq::new(2), vec![video_spec(1), video_spec(2)]);
+    drain(&state, vec![media(2)]);
+    assert_eq!(state.track_spec_log_len(), 2);
+    // Segment 1 ages out of a two-segment window; its entry is retired only
+    // once the window's oldest own segment has passed it.
+    drain(&state, vec![media(3)]);
+    assert_eq!(state.track_spec_log_len(), 1);
+    assert_eq!(state.track_specs_at(SegmentSeq::new(3)).len(), 2);
+}
+
+#[test]
 fn track_specs_describe_the_segments_of_the_entry_that_set_them() {
     let state = state(8);
     state.set_track_specs(vec![video_spec(1)]);
@@ -523,6 +587,32 @@ fn assembled_periods_keep_the_presentation_level_attributes() {
             .expect("parses")
             .min_buffer_time,
         min_buffer_time
+    );
+}
+
+#[test]
+fn the_route_serves_the_presentation_origin_after_construction_not_at_it() {
+    // `availabilityStartTime` is the epoch's presentation origin (when the
+    // program's first Trunk was minted, #1187), never a later or earlier
+    // clock: every render takes it as the `origin` argument.
+    let state = state(4);
+    state.set_track_specs(vec![video_spec(1)]);
+    drain(&state, vec![media(1)]);
+    let later = Timestamp::from_second(origin().as_second() + 60).expect("in range");
+    let mpd = render_mpd_at(
+        "cam",
+        &state,
+        &state.window_segments(),
+        later,
+        TARGET,
+        PART,
+        DashFlavour::Standard,
+        None,
+    )
+    .expect("renders");
+    assert!(
+        mpd.contains("availabilityStartTime=\"2023-11-14T22:14:20Z\""),
+        "the origin the caller passes is the one rendered: {mpd}"
     );
 }
 
