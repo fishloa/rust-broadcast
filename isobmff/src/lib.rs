@@ -190,6 +190,7 @@ pub mod mp4esds;
 pub mod mpegh;
 pub mod multiview;
 pub mod nalu_sample_entry;
+pub mod nalu_substream;
 pub mod nalu_types;
 pub mod opus;
 pub mod plan;

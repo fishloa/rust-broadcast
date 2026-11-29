@@ -167,7 +167,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | Table | Codes | Typed | Held, untyped | Not held | Not applicable |
 |---|---:|---:|---:|---:|---:|
 | `aux-info-types.csv` | 7 | 2 | 1 | 4 | 0 |
-| `boxes.csv` | 281 | 132 | 70 | 63 | 16 |
+| `boxes.csv` | 281 | 140 | 62 | 63 | 16 |
 | `boxes-qt.csv` | 16 | 7 | 0 | 2 | 7 |
 | `boxes-udta.csv` | 42 | 24 | 14 | 4 | 0 |
 | `brands.csv` | 291 | 97 | 72 | 122 | 0 |
@@ -187,7 +187,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `sample-entries-boxes.csv` | 100 | 34 | 38 | 28 | 0 |
 | `sample-entries-qt.csv` | 59 | 45 | 0 | 14 | 0 |
 | `sample-groups.csv` | 67 | 44 | 3 | 20 | 0 |
-| `schemes.csv` | 24 | 6 | 2 | 16 | 0 |
+| `schemes.csv` | 24 | 7 | 1 | 16 | 0 |
 | `stream-types.csv` | 15 | 0 | 0 | 0 | 15 |
 | `textualcontent.csv` | 25 | 0 | 0 | 0 | 25 |
 | `track-groups.csv` | 10 | 2 | 4 | 4 | 0 |
@@ -196,7 +196,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 45 | 10 | 0 | 6 |
-| **Total** | 1566 | 755 | 279 | 386 | 146 |
+| **Total** | 1566 | 764 | 270 | 386 | 146 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -320,7 +320,7 @@ being findable free is not the same as that document defining the code.
 | Dolby Vision | 1 |
 | CineForm | 1 |
 | Matrox | 1 |
-| **Total** | 1566 |
+| **Total** | 1566 | 764 | 270 | 386 | 146 |
 
 ## Typed but not registered
 

@@ -369,5 +369,6 @@ registered_code_enum! {
         Stvi => b"stvi", "stvi", "Stereoscopic video restricted scheme (ISO/IEC 14496-12:2026 13.5.4)";
         Csch => b"csch", "csch", "Compatible scheme type (ISO/IEC 14496-12:2026 13.4.6)";
         Odkm => b"odkm", "odkm", "OMA DRM key management scheme (OMA DRM 2.0.1)";
+        Vvvc => b"vvvc", "vvvc", "V3C volumetric video restricted scheme (ISO/IEC 23090-10 second DIS)";
     }
 }

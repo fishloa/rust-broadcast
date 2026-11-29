@@ -448,6 +448,63 @@ fn prove_data_reference(code: &str) -> std::result::Result<(), String> {
     }
 }
 
+fn prove_substream_box(code: &str, bytes: &[u8]) -> std::result::Result<(), String> {
+    use isobmff::nalu_substream as ss;
+    let reencoded = match code {
+        "ldep" => ss::TierDependencyBox::parse(bytes).map(|v| v.try_to_bytes()),
+        "buff" => ss::BufferingBox::parse(bytes).map(|v| v.try_to_bytes()),
+        "svdr" => ss::SvcDependencyRangeBox::parse(bytes).map(|v| v.try_to_bytes()),
+        "svip" => ss::InitialParameterSetBox::parse(bytes).map(|v| v.try_to_bytes()),
+        "svpr" => ss::PriorityRangeBox::parse(bytes).map(|v| v.try_to_bytes()),
+        "rrgn" => ss::RectRegionBox::parse(bytes).map(|v| v.try_to_bytes()),
+        "tiri" => ss::TierInfoBox::parse(bytes).map(|v| v.try_to_bytes()),
+        "tibr" => ss::TierBitRateBox::parse(bytes).map(|v| v.try_to_bytes()),
+        "mvcg" => ss::MultiviewGroupBox::parse(bytes).map(|v| v.try_to_bytes()),
+        "mvra" => ss::MultiviewRelationAttributeBox::parse(bytes).map(|v| v.try_to_bytes()),
+        other => return Err(format!("no sub-stream proof for {other:?}")),
+    }
+    .map_err(|e| format!("{code}: {e:?}"))?
+    .map_err(|e| format!("{code}: {e:?}"))?;
+    if reencoded != bytes.to_vec() {
+        return Err(format!("{code}: no byte-exact round trip"));
+    }
+    Ok(())
+}
+
+/// A minimal instance of each sub-stream box the registry names, sized by its
+/// own syntax (ISO/IEC 14496-15:2010 F.8, Annex G).
+fn substream_box_bytes(code: &str) -> Option<Vec<u8>> {
+    let body: Vec<u8> = match code {
+        "ldep" => vec![0, 1, 0, 2],
+        // `svdr`: 16 bits of ids and 16 bits of ids.
+        "svdr" => vec![0x10, 0x82, 0x44, 0x0A],
+        // `svpr`: reserved(2), priority(6), reserved(2), priority(6).
+        "svpr" => vec![0x00, 0x00],
+        "svip" => vec![1, 0, 1, 0],
+        "rrgn" => vec![
+            0, 1, // base_region_tierID
+            0, // dynamic_rect(1) + reserved(7)
+            0, 1, 0, 1, 0, 1, 0, 1, // offsets and size
+        ],
+        "tiri" => vec![
+            0, 1, // tierID
+            100, 0, 31, 0, // profile, compatibility, level, reserved
+            2, 128, // visualWidth
+            2, 208, // visualHeight
+            0,   // discardable, constantFrameRate, reserved
+            0, 30, // frameRate
+        ],
+        "tibr" => vec![0u8; 24],
+        "buff" => vec![
+            0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 5,
+        ],
+        "mvcg" => vec![0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
+        "mvra" => vec![0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0],
+        _ => return None,
+    };
+    Some(boxed(code, &body))
+}
+
 fn prove_box(code: &str) -> std::result::Result<(), String> {
     if code == "tran" {
         let bytes = boxed("tran", &[0]);
@@ -458,6 +515,9 @@ fn prove_box(code: &str) -> std::result::Result<(), String> {
             return Err("tran round trip differs".to_string());
         }
         return Ok(());
+    }
+    if let Some(bytes) = substream_box_bytes(code) {
+        return prove_substream_box(code, &bytes);
     }
     if let Some(row) = TYPED_BOXES.iter().find(|r| r.name.trim_end() == code) {
         return (row.proves)().map_err(|e| format!("{}: {e:?}", row.name));
