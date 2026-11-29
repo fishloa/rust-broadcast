@@ -377,6 +377,7 @@ impl SmoothSource {
         if !status.is_success() {
             self.actions.push_back(HostAction::Close { conn });
             self.fail_request(&req, Some(status), now);
+            self.pump(now);
             return;
         }
         req.status = Some(status);

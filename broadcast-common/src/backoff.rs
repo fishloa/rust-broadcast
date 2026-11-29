@@ -172,6 +172,13 @@ impl ConnectionState {
         self.attempts
     }
 
+    /// Place the attempt counter at `attempts`, so a caller that persisted it (a resumed
+    /// session, a driver rebuilt after a restart) continues the series instead of starting a
+    /// fresh one.
+    pub fn set_attempts(&mut self, attempts: u32) {
+        self.attempts = attempts;
+    }
+
     /// Restart the series from its floor and draw its jitter sequence afresh —
     /// call after a success, so the next outage waits the first step again.
     pub fn reset(&mut self) {

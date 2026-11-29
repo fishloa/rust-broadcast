@@ -1151,6 +1151,9 @@ pub const DEFAULT_BACKOFF_STEPS: [Duration; 3] = [
 ];
 /// Default HLS retry backoff once the schedule is exhausted.
 pub const DEFAULT_BACKOFF_CAP: Duration = Duration::from_secs(10);
+/// Default healthy-connection span, see [`Config::healthy_connection`]: half a minute, long
+/// enough that a peer connecting and dropping a second later keeps climbing its retry series.
+pub const DEFAULT_HEALTHY_CONNECTION: Duration = Duration::from_secs(30);
 /// Default cap on simultaneously outstanding HLS segment and part requests, see
 /// [`Config::max_inflight_segments`].
 pub const DEFAULT_MAX_INFLIGHT_SEGMENTS: usize = 4;
@@ -1244,6 +1247,11 @@ pub struct Config {
     pub segment_inactivity_timeout: Duration,
     /// Segment-pull sources: retry backoff schedule (a per-attempt step table then a cap).
     pub backoff: BackoffSteps,
+    /// Segment-pull sources: how long a connection must stay up before its retry series restarts
+    /// from its first step (see [`broadcast_common::backoff::ConnectionState`]). A source that
+    /// connects and drops seconds later, repeatedly, keeps climbing its series; only a life at
+    /// least this long earns a fresh one.
+    pub healthy_connection: Duration,
     /// Segment-pull sources: segment and part requests kept outstanding at once, per playlist adapter. The rest
     /// stay queued and are released as responses complete, in order; playlist, key and
     /// initialization-section requests are not counted and never wait behind them. Held bodies
@@ -1593,6 +1601,7 @@ impl Default for Config {
                 steps: DEFAULT_BACKOFF_STEPS.to_vec(),
                 cap: DEFAULT_BACKOFF_CAP,
             },
+            healthy_connection: DEFAULT_HEALTHY_CONNECTION,
             max_inflight_segments: DEFAULT_MAX_INFLIGHT_SEGMENTS,
             hls_key_timeout: DEFAULT_HLS_KEY_TIMEOUT,
             max_key_bytes: DEFAULT_MAX_KEY_BYTES,

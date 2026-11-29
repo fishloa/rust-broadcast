@@ -224,7 +224,7 @@ impl RtspSource {
             seen_first_sample: false,
             stalled: false,
             attempt: 0,
-            retry: ReconnectTimer::new(&cfg.backoff, mix_seed(now_us))
+            retry: ReconnectTimer::new(&cfg.backoff, cfg.healthy_connection, mix_seed(now_us))
                 .map_err(|_| crate::Error::InvalidConfig(crate::error::ConfigField::Backoff))?,
             connected_at: now,
             last_byte_at: now,
