@@ -167,6 +167,10 @@ registered_code_enum! {
         MiHA => b"MiHA", "MiHA", "MIAF HEVC advanced profile brand (ISO/IEC 23000-22:2019 Annex A)";
         MiHE => b"MiHE", "MiHE", "MIAF HEVC extended profile brand (ISO/IEC 23000-22:2019 Annex A)";
         MiAB => b"MiAB", "MiAB", "MIAF AVC basic profile brand (ISO/IEC 23000-22:2019 Annex A)";
+        MiHD => b"MiHD", "MiHD", "MIAF HEVC advanced HDR profile brand (ISO/IEC 23000-22:2019 Annex A)";
+        MiHR => b"MiHR", "MiHR", "MIAF HEVC extended HDR profile brand (ISO/IEC 23000-22:2019 Annex A)";
+        MiHH => b"MiHH", "MiHH", "MIAF HEVC advanced high profile brand (ISO/IEC 23000-22:2019 Annex A)";
+        MiHX => b"MiHX", "MiHX", "MIAF HEVC extended high profile brand (ISO/IEC 23000-22:2019 Annex A)";
         Qt => b"qt  ", "qt", "QuickTime brand (QuickTime File Format)";
         Av01 => b"av01", "av01", "AV1 image brand (AV1 ISOBMFF binding)";
         B3ge6 => b"3ge6", "3ge6", "3GPP Release 6 extended-presentation brand (ETSI TS 126 244)";

@@ -243,6 +243,10 @@ NOT_REG_REASONS={
  ('Reference','drgn'):'ISO/IEC 23008-12:2025 derived-region reference; not yet in MP4RA',
  ('EntityGroup','prgr'):'progressive rendering entity group; MP4RA registers the slideshow and pyramid groups but not this one',
  ('SampleGroup','regm'):'ISO/IEC 23008-12:2025 region annotation sample group; not yet in MP4RA',
+ ('Brand','MiHD'):'ISO/IEC 23000-22:2019 Annex A HEVC advanced HDR profile brand; not yet in MP4RA',
+ ('Brand','MiHR'):'ISO/IEC 23000-22:2019 Annex A HEVC extended HDR profile brand; not yet in MP4RA',
+ ('Brand','MiHH'):'ISO/IEC 23000-22:2019 Annex A HEVC advanced high profile brand; not yet in MP4RA',
+ ('Brand','MiHX'):'ISO/IEC 23000-22:2019 Annex A HEVC extended high profile brand; not yet in MP4RA',
  ('Box','iods'):'ISO/IEC 14496-14:2003 5.1 object descriptor box; no ISO/IEC 14496-12:2026 registry table lists it',
 }
 

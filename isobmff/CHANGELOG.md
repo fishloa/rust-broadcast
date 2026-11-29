@@ -47,9 +47,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parses is a type the registry knows.
 - The MIAF brands (ISO/IEC 23000-22:2019 10 and Annex A): `miaf`, the
   application brands `MiPr`, `MiAn`, `MiBu`, `MiAC`, `MiCm` and the profile
-  brands `MiHB`, `MiHA`, `MiHE`, `MiAB` map to `registered::Brand` values
+  brands `MiHB`, `MiHA`, `MiHE`, `MiAB` and the four later HEVC profile
+  brands `MiHD`, `MiHR`, `MiHH`, `MiHX` map to `registered::Brand` values
   instead of `Brand::Other`. They stay out of `ImageBrand`, which is the HEIF
-  clause 10 set.
+  clause 10 set; the four the registry has not listed yet are pinned as typed
+  but not registered.
 - The NAL-unit video sample entries the HEVC and EVC families register
   (`hvc3`, `hev3`, `hvt2`, `hvt3`, `lhe1`, `evc1`, `evm1`, `evs1`, `evs2`)
   parse as `NaluVideoSampleEntry`.

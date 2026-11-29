@@ -686,7 +686,8 @@ fn miaf_application_brands_are_not_heif_image_brands() {
     use isobmff::image_brands::ImageBrand;
     use isobmff::registered::Brand;
     for code in [
-        "miaf", "MiPr", "MiAn", "MiBu", "MiAC", "MiCm", "MiHA", "MiHB", "MiHE", "MiAB",
+        "miaf", "MiPr", "MiAn", "MiBu", "MiAC", "MiCm", "MiHA", "MiHB", "MiHE", "MiAB", "MiHD",
+        "MiHR", "MiHH", "MiHX",
     ] {
         let mut fourcc = [b' '; BOX_TYPE_SIZE];
         for (slot, byte) in fourcc.iter_mut().zip(code.bytes()) {
