@@ -44,6 +44,28 @@ const KNOWN_ORDER: &[&str] = &[
     "CUE",
 ];
 
+/// The `CLASS` an HLS Interstitial `EXT-X-DATERANGE` carries
+/// (draft-pantos-hls-rfc8216bis Appendix D §D.2).
+pub const INTERSTITIAL_CLASS: &str = "com.apple.hls.interstitial";
+
+/// `X-ASSET-URI` — the URI of the single asset to play (§D.2).
+pub const INTERSTITIAL_ASSET_URI: &str = "X-ASSET-URI";
+
+/// `X-ASSET-LIST` — the URI of the JSON asset list to play (§D.2).
+pub const INTERSTITIAL_ASSET_LIST: &str = "X-ASSET-LIST";
+
+/// `X-RESUME-OFFSET` — where playback resumes, in seconds (§D.2).
+pub const INTERSTITIAL_RESUME_OFFSET: &str = "X-RESUME-OFFSET";
+
+/// `X-PLAYOUT-LIMIT` — the latest exit point, in seconds (§D.2).
+pub const INTERSTITIAL_PLAYOUT_LIMIT: &str = "X-PLAYOUT-LIMIT";
+
+/// `X-SNAP` — which media boundaries the client may snap to (§D.2).
+pub const INTERSTITIAL_SNAP: &str = "X-SNAP";
+
+/// `X-RESTRICT` — which navigation the client must refuse (§D.2).
+pub const INTERSTITIAL_RESTRICT: &str = "X-RESTRICT";
+
 /// The `X-` namespace of RFC 8216bis §4.4.5.1: a client-defined attribute
 /// name, validated when constructed so an unrepresentable name can never reach
 /// a rendered tag.
@@ -269,6 +291,39 @@ impl DateRange {
         })
     }
 
+    /// Build a range from its base §4.4.5.1 attributes, in canonical
+    /// attribute order (`ID`, `CLASS`, `START-DATE`, `DURATION`,
+    /// `PLANNED-DURATION`, then the `SCTE35-*` payload). Client attributes are
+    /// added with [`Self::set_quoted_client_attr`] and its siblings.
+    ///
+    /// # Errors
+    ///
+    /// [`DateRangeError::EmptyId`] for an empty id; otherwise as the setters.
+    pub fn from_parts(
+        id: impl Into<String>,
+        class: Option<impl Into<String>>,
+        start: ProgramDateTime,
+        duration: Option<crate::DecimalSeconds>,
+        planned_duration: Option<crate::DecimalSeconds>,
+        scte35: Option<(Scte35Kind, Vec<u8>)>,
+    ) -> Result<Self> {
+        let mut range = Self::new(id)?;
+        if let Some(class) = class {
+            range = range.with_class(class)?;
+        }
+        range = range.with_start(start);
+        if let Some(duration) = duration {
+            range = range.with_duration(duration);
+        }
+        if let Some(planned) = planned_duration {
+            range = range.with_planned_duration(planned);
+        }
+        if let Some((kind, bytes)) = scte35 {
+            range = range.with_scte35(kind, super::hex_encode_scte35(&bytes))?;
+        }
+        Ok(range)
+    }
+
     fn attr(&self, name: &str) -> Option<&AttrValue> {
         self.attrs.iter().find(|(n, _)| n == name).map(|(_, v)| v)
     }
@@ -333,6 +388,20 @@ impl DateRange {
     #[must_use]
     pub fn cue(&self) -> Option<Cue> {
         self.quoted_attr("CUE").and_then(|v| Cue::parse(v).ok())
+    }
+
+    /// The `SCTE35-*` payload, when the tag carries one: the kind it is
+    /// carried under and the splice_info_section bytes its hexadecimal-sequence
+    /// decodes to. A malformed hex token yields `None`; [`Self::parse_tag_line`]
+    /// refuses such a tag.
+    #[must_use]
+    pub fn scte35(&self) -> Option<(Scte35Kind, Vec<u8>)> {
+        [Scte35Kind::Cmd, Scte35Kind::Out, Scte35Kind::In]
+            .into_iter()
+            .find_map(|kind| {
+                let hex = self.bare_attr(kind.name())?;
+                decode_scte35(hex).map(|bytes| (kind, bytes))
+            })
     }
 
     /// The `X-` client attributes, in attribute order.
@@ -599,9 +668,8 @@ impl DateRange {
     /// hexadecimal-sequence (`0x`/`0X` plus an even number of `[0-9A-F]`).
     pub fn set_scte35(&mut self, kind: Scte35Kind, hex: impl Into<String>) -> Result<()> {
         let hex = hex.into();
-        if !super::is_scte35_hexadecimal_sequence(&hex) {
-            return Err(invalid(self.id(), DateRangeError::InvalidScte35Value));
-        }
+        let hex = canonical_scte35_hex(&hex)
+            .ok_or_else(|| invalid(self.id(), DateRangeError::InvalidScte35Value))?;
         self.replace_or_append(kind.name(), AttrValue::bare_unchecked(hex));
         Ok(())
     }
@@ -610,6 +678,115 @@ impl DateRange {
     pub fn with_scte35(mut self, kind: Scte35Kind, hex: impl Into<String>) -> Result<Self> {
         self.set_scte35(kind, hex)?;
         Ok(self)
+    }
+
+    /// Set or clear a quoted-string carried in the `X-` namespace, such as
+    /// [`INTERSTITIAL_ASSET_URI`]. The value is rendered as its own
+    /// quoted-string; an existing attribute is replaced in place, a new one
+    /// appended.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidAttrValue`] when the value cannot be a quoted-string
+    /// (a `"`, CR or LF); [`Error::InvalidClientAttrName`] for a name outside
+    /// the §4.2 `X-` namespace.
+    pub fn set_quoted_client_attr(
+        &mut self,
+        name: impl Into<String>,
+        value: Option<impl Into<String>>,
+    ) -> Result<()> {
+        let name = ClientAttrName::new(name.into())?;
+        match value {
+            Some(value) => self.set_client_attr(name, AttrValue::quoted(value.into())?),
+            None => {
+                self.remove_client_attr(&name);
+                Ok(())
+            }
+        }
+    }
+
+    /// Set or clear a quoted comma-separated list of identifiers in the `X-`
+    /// namespace, such as [`INTERSTITIAL_SNAP`]. `None` and an empty list both
+    /// remove the attribute.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidDateRange`] with
+    /// [`DateRangeError::InvalidIdentifierListToken`] for an empty identifier
+    /// or one containing `"`, `,`, CR or LF; otherwise as
+    /// [`Self::set_quoted_client_attr`].
+    pub fn set_identifier_list(
+        &mut self,
+        name: impl Into<String>,
+        tokens: Option<&[impl AsRef<str>]>,
+    ) -> Result<()> {
+        let list = match tokens {
+            Some(tokens) if !tokens.is_empty() => {
+                let mut list = String::new();
+                for (i, token) in tokens.iter().enumerate() {
+                    let token = token.as_ref();
+                    if token.is_empty() || token.contains(['"', ',', '\r', '\n']) {
+                        return Err(invalid("", DateRangeError::InvalidIdentifierListToken));
+                    }
+                    if i > 0 {
+                        list.push(',');
+                    }
+                    list.push_str(token);
+                }
+                Some(list)
+            }
+            _ => None,
+        };
+        self.set_quoted_client_attr(name, list)
+    }
+
+    /// The quoted comma-separated identifiers of an `X-` attribute such as
+    /// [`INTERSTITIAL_SNAP`], trimmed; empty when absent.
+    #[must_use]
+    pub fn identifier_list(&self, name: &str) -> Vec<&str> {
+        self.quoted_attr(name)
+            .map(|v| {
+                v.split(',')
+                    .map(str::trim)
+                    .filter(|token| !token.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Set or clear an unquoted `X-` decimal-floating-point attribute such as
+    /// [`INTERSTITIAL_RESUME_OFFSET`]. A negative value is written signed (the
+    /// namespace admits signed-decimal-floating-point, §4.4.5.1).
+    ///
+    /// # Errors
+    ///
+    /// [`DateRangeError::InvalidDurationValue`] for a NaN or infinite value;
+    /// otherwise as [`Self::set_quoted_client_attr`].
+    pub fn set_float_client_attr(
+        &mut self,
+        name: impl Into<String>,
+        value: Option<f64>,
+    ) -> Result<()> {
+        let name = ClientAttrName::new(name.into())?;
+        match value {
+            Some(value) => {
+                if !value.is_finite() {
+                    return Err(invalid("", DateRangeError::InvalidDurationValue));
+                }
+                self.set_client_attr(name, AttrValue::bare(format!("{value}"))?)
+            }
+            None => {
+                self.remove_client_attr(&name);
+                Ok(())
+            }
+        }
+    }
+
+    /// The value of an unquoted `X-` decimal attribute, or `None` when absent
+    /// or not a number.
+    #[must_use]
+    pub fn float_client_attr(&self, name: &str) -> Option<f64> {
+        self.bare_attr(name).and_then(|v| v.parse().ok())
     }
 }
 
@@ -815,7 +992,7 @@ impl DateRange {
                 return Err(Error::InvalidAttributeName { name });
             }
             if matches!(name.as_str(), "SCTE35-CMD" | "SCTE35-OUT" | "SCTE35-IN")
-                && (value.is_quoted() || !super::is_scte35_hexadecimal_sequence(value.as_str()))
+                && (value.is_quoted() || canonical_scte35_hex(value.as_str()).is_none())
             {
                 return Err(invalid(id, DateRangeError::InvalidScte35Value));
             }
@@ -868,9 +1045,29 @@ fn parse_date_attr(value: &AttrValue, id: &str, what: &str) -> Result<ProgramDat
 
 fn duration_attr(value: &AttrValue, id: &str) -> Result<crate::DecimalSeconds> {
     if value.is_quoted() || !super::is_valid_decimal_token(value.as_str(), false) {
-        return Err(invalid(id, DateRangeError::InvalidDurationValue));
+        return Err(invalid("", DateRangeError::InvalidDurationValue));
     }
     decode_duration(value.as_str()).ok_or_else(|| invalid(id, DateRangeError::InvalidDurationValue))
+}
+
+fn canonical_scte35_hex(value: &str) -> Option<String> {
+    if !super::is_scte35_hexadecimal_sequence(value) {
+        return None;
+    }
+    let upper = value.to_ascii_uppercase();
+    if !super::is_scte35_hexadecimal_sequence(&upper) {
+        return None;
+    }
+    Some(match upper.strip_prefix("0X") {
+        Some(digits) => format!("0x{digits}"),
+        None => upper,
+    })
+}
+
+fn decode_scte35(value: &str) -> Option<Vec<u8>> {
+    let canonical = canonical_scte35_hex(value)?;
+    let digits = canonical.strip_prefix("0x")?;
+    broadcast_common::hex::hex_decode(digits)
 }
 
 fn decode_duration(value: &str) -> Option<crate::DecimalSeconds> {

@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `KEY_MATERIAL_LEN`: the 16 bytes of a CENC key id and an `EXT-X-KEY` `IV`, already the array length in `SessionKey::iv` and `cenc_ext_x_key`, is now public so callers can name it.
+- `DateRange` is now the workspace's one `EXT-X-DATERANGE` model: `timed-metadata` maps SCTE-35 onto it and `ssai-runtime` renders its Interstitial tag with it, so neither hand-builds tag text any more (#4227). New on it:
+  - `DateRange::from_parts`, building the base §4.4.5.1 attributes (`ID`, `CLASS`, `START-DATE`, `DURATION`, `PLANNED-DURATION`, the `SCTE35-*` payload) in canonical order.
+  - `DateRange::scte35`, decoding an `SCTE35-CMD`/`-OUT`/`-IN` hexadecimal-sequence to its `Scte35Kind` and splice_info_section bytes.
+  - `DateRange::set_quoted_client_attr`, `set_identifier_list` and `set_float_client_attr` (and the `identifier_list`/`float_client_attr` readers): typed setters for a quoted `X-` value, a quoted comma-separated identifier list (`X-SNAP`, `X-RESTRICT`; a `"`, `,`, CR or LF in an identifier is `DateRangeError::InvalidIdentifierListToken`) and an unquoted decimal (`X-RESUME-OFFSET`, `X-PLAYOUT-LIMIT`). A `"`, CR or LF in an ad-server-supplied value is refused, never rendered into the tag list.
+  - `INTERSTITIAL_CLASS` and the `INTERSTITIAL_ASSET_URI`/`_ASSET_LIST`/`_RESUME_OFFSET`/`_PLAYOUT_LIMIT`/`_SNAP`/`_RESTRICT` attribute-name constants, the HLS Interstitials set of Appendix D §D.2.
+- `DateRangeError::InvalidIdentifierListToken`.
+- `DateRange::set_scte35`/`with_scte35` now write the canonical `0x`-prefixed uppercase spelling, so a caller cannot render a hexadecimal-sequence that `parse_tag_line` would then refuse.
 
 ## [0.9.0] - 2026-11-22
 ### Breaking
