@@ -540,6 +540,12 @@ pub enum Error {
         cap: usize,
     },
 
+    /// The PES layer (`mpeg-pes`) refused a packet this crate asked it to
+    /// write (ISO/IEC 13818-1 §2.4.3.7) — e.g. a 33-bit PTS/DTS value outside
+    /// the field.
+    #[error(transparent)]
+    PesHeader(#[from] mpeg_pes::Error),
+
     /// A length or count did not fit the wire field it is written to (#1129):
     /// a serializer that narrowed a `usize` with `as u8`/`as u16`/`as u32` (or
     /// masked it) would have silently wrapped and emitted a misframed box or
