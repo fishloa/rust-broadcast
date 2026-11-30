@@ -22,7 +22,6 @@ pub mod program_stream_map;
 pub mod scan;
 mod scr;
 mod system_header;
-mod wire;
 
 /// Bytes before a program-stream packet body: the 4-byte start code
 /// (`packet_start_code_prefix` + `stream_id`) and the 16-bit length field.

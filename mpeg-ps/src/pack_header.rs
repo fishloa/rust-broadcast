@@ -47,13 +47,6 @@ const RESERVED_SHIFT: u32 = 3;
 /// Mask of the `reserved` field within byte 13.
 const RESERVED_MASK: u8 = 0x1F;
 
-/// Read the big-endian `u32` at `off`.
-fn read_u32_at(b: &[u8], off: usize) -> u32 {
-    let mut raw = [0_u8; core::mem::size_of::<u32>()];
-    raw.copy_from_slice(&b[off..off + core::mem::size_of::<u32>()]);
-    u32::from_be_bytes(raw)
-}
-
 /// A parsed pack header.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -86,8 +79,11 @@ impl<'a> Parse<'a> for PackHeader<'a> {
     fn parse(b: &'a [u8]) -> Result<Self> {
         need_in(b, FIXED_LEN, "pack_header")?;
 
-        if read_u32_at(b, START_CODE_OFFSET) != PACK_START_CODE {
-            return Err(Error::BadPackStartCode(read_u32_at(b, START_CODE_OFFSET)));
+        if broadcast_core::wire::u32_at(b, START_CODE_OFFSET) != PACK_START_CODE {
+            return Err(Error::BadPackStartCode(broadcast_core::wire::u32_at(
+                b,
+                START_CODE_OFFSET,
+            )));
         }
 
         let scr = scr::read_scr_field(&b[SCR_OFFSET..MUX_RATE_OFFSET], "SCR")?;

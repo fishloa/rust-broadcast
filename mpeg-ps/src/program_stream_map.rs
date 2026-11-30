@@ -9,7 +9,6 @@ use broadcast_core::len::{need_in, need_out};
 
 use crate::PREFIX_LEN;
 use crate::error::{Error, Result};
-use crate::wire::read_u16_at;
 use broadcast_common::crc32_mpeg2;
 use broadcast_core::{Parse, Serialize};
 use mpeg_ts::descriptor_loop::RawDescriptorLoop;
@@ -95,13 +94,6 @@ const RESERVED_MARKER_MASK: u8 = 0x01;
 const CURRENT_NEXT_SHIFT: u32 = 7;
 const SINGLE_EXTENSION_SHIFT: u32 = 6;
 
-/// Read the big-endian `u32` at `off`.
-fn read_u32_at(b: &[u8], off: usize) -> u32 {
-    let mut raw = [0_u8; core::mem::size_of::<u32>()];
-    raw.copy_from_slice(&b[off..off + core::mem::size_of::<u32>()]);
-    u32::from_be_bytes(raw)
-}
-
 /// An elementary stream descriptor entry with optional stream_id_extension.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -162,7 +154,7 @@ impl<'a> Parse<'a> for ProgramStreamMap<'a> {
         }
 
         // packet_start_code_prefix (3 bytes) + map_stream_id (1 byte)
-        let start = read_u32_at(b, 0) >> u8::BITS;
+        let start = broadcast_core::wire::u32_at(b, 0) >> u8::BITS;
         if start != PACKET_START_CODE_PREFIX {
             return Err(Error::BadMapStreamId(b[MAP_STREAM_ID_OFFSET]));
         }
@@ -170,7 +162,7 @@ impl<'a> Parse<'a> for ProgramStreamMap<'a> {
             return Err(Error::BadMapStreamId(b[MAP_STREAM_ID_OFFSET]));
         }
 
-        let map_length = usize::from(read_u16_at(b, MAP_LENGTH_OFFSET));
+        let map_length = usize::from(broadcast_core::wire::u16_at(b, MAP_LENGTH_OFFSET));
         let crc_end = PREFIX_LEN + map_length;
         // `program_stream_map_length` max 1018 (Table 2-41), the same ceiling
         // the serializer enforces, so every accepted PSM can be written back
@@ -184,7 +176,7 @@ impl<'a> Parse<'a> for ProgramStreamMap<'a> {
 
         let crc_data_end = crc_end - CRC_LEN;
         let crc_data = &b[0..crc_data_end];
-        let stored_crc = read_u32_at(b, crc_data_end);
+        let stored_crc = broadcast_core::wire::u32_at(b, crc_data_end);
         let computed_crc = crc32_mpeg2::compute(crc_data);
         if computed_crc != stored_crc {
             return Err(Error::CrcMismatch(broadcast_core::error::CrcMismatch {
@@ -205,7 +197,8 @@ impl<'a> Parse<'a> for ProgramStreamMap<'a> {
             return Err(Error::BadMarker("program_stream_map marker_bit"));
         }
 
-        let program_stream_info_length = usize::from(read_u16_at(b, PROG_INFO_LEN_OFFSET));
+        let program_stream_info_length =
+            usize::from(broadcast_core::wire::u16_at(b, PROG_INFO_LEN_OFFSET));
 
         let info_start = PREFIX_LEN + PROG_INFO_PREFIX_LEN;
         let info_end = info_start + program_stream_info_length;
@@ -219,7 +212,7 @@ impl<'a> Parse<'a> for ProgramStreamMap<'a> {
                 available: b.len().saturating_sub(PREFIX_LEN),
             });
         }
-        let elementary_stream_map_length = usize::from(read_u16_at(b, info_end));
+        let elementary_stream_map_length = usize::from(broadcast_core::wire::u16_at(b, info_end));
 
         let es_start = info_end + LENGTH_FIELD_LEN; // after elementary_stream_map_length(2)
         let es_end = es_start + elementary_stream_map_length;
@@ -331,7 +324,7 @@ fn es_entry_len(e: &EsMapEntry<'_>) -> usize {
 /// plus `program_stream_map_length` (ISO/IEC 13818-1 Table 2-41).
 pub(crate) fn program_stream_map_wire_len(data: &[u8]) -> Result<usize> {
     need_in(data, PREFIX_LEN, "program_stream_map prefix")?;
-    let map_length = usize::from(read_u16_at(data, MAP_LENGTH_OFFSET));
+    let map_length = usize::from(broadcast_core::wire::u16_at(data, MAP_LENGTH_OFFSET));
     Ok(PREFIX_LEN + map_length)
 }
 
