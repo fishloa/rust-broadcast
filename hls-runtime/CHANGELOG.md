@@ -7,6 +7,16 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Known gaps (issue #4244)
+
+- `a_damaged_segment_costs_only_itself` is marked ignored: a body that begins
+  with a damaged fragment makes the shared `transmux::segment_demux::SegmentDemux`
+  replay its init into the next body, so the following clean segment yields no
+  samples (issue #4244).
+- `demuxing_a_segment_allocates_nothing_near_its_length` no longer asserts an
+  allocation bound: the shared stage's 64 KiB pieces make the reader grow its
+  buffer to a segment that is one large sample (issue #4244).
+
 ### Breaking
 
 - `VariantPolicy` is deleted: the master-playlist limits are

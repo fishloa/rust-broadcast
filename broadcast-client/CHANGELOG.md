@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `abr::Variant` for the one `choose_variant`. The HTTP/RTSP/WHIP AVC
   completion is `transmux::complete_avc_config` and the fMP4 segment demux
   `transmux::segment_demux::SegmentDemux` (issue #4244).
+- `r6_hls_containers::a_damaged_fragment_is_reported_once_and_the_rest_plays`,
+  `r6_hls_fmp4::a_stream_whose_every_track_is_skipped_ends_fatal_not_ended` and
+  `dash_errors::a_stream_whose_only_track_is_encrypted_is_fatal_unsupported_encryption`
+  are marked ignored while the shared stage's damaged-segment and
+  skipped-track behaviour is settled (issue #4244).
 
 ### Added
 

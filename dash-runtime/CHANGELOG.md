@@ -4,6 +4,12 @@ All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
 
+### Known gaps (issue #4244)
+
+- `a_stream_whose_only_track_is_encrypted_is_fatal_unsupported_encryption`
+  (in `broadcast-client`) is marked ignored while the shared stage's
+  skipped-track behaviour is settled.
+
 ### Breaking
 
 - `selection::Policy` is deleted: `select` takes
