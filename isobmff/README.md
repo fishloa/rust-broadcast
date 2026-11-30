@@ -39,6 +39,15 @@ types themselves are the one table in `src/coverage.rs`.
 | `ac4` | `dac4` (`ac-4` entry) |
 | `av1` | `av1C`, `av01` |
 | `vp9` | `vpcC`, `vp09` |
+| `vp_codec` | `vp08`, `SmDm`, `CoLL` |
+| `spherical` | `st3d`, `sv3d`, `svhd`, `proj`, `prhd`, `equi`, `cbmp`, `mshp` (Spherical Video V2) |
+| `ffv1` | `FFV1` entry and `glbl` (de facto; RFC 9043 Configuration Record, CRC reported) |
+| `iamf` | `iacb`, `iamf` |
+| `dts_uhd` | `udts`, `dtsx`/`dtsy` |
+| `vc1` | `dvc1`, `vc-1` |
+| `truehd` | `dmlp`, `mlpa` |
+| `pcm` | `pcmC`, `ipcm`/`fpcm` |
+| `event_track` | `evte`, `silb`, `emib`, `emeb` (ISO/IEC 23001-18) |
 | `opus` | `dOps`, `Opus` |
 | `flac` | `dfLa`, `fLaC` |
 | `alac` | `alac` entry and its magic cookie (`ALACSpecificConfig`, `ALACChannelLayoutInfo`), boxed in the entry or in a QuickTime `wave` |
@@ -594,6 +603,17 @@ all.
 | `sthd` | ISO/IEC 14496-12:2026 §12.6.2 | real: `MP4Box -diso` (Size 12, Version 0, Flags 0) | `mp4/stpp.mp4` |
 | `wide` | QuickTime File Format, Wide atom | real: `MP4Box -diso` (Size 8) | `audio/srat/qt-alac-v1.mov` |
 | `alac` | Apple `ALACMagicCookieDescription.txt`, "MP4/M4A File" and "Compatibility" | real: `MP4Box -diso` (`ALACConfigurationBox`) and `ffprobe -show_data` (extradata) | `mp4/alac/*`, `audio/srat/qt-alac-v1.mov` |
+| `vp08` | VP Codec ISO Media File Format Binding v1.0 | real: `mp4dump` (`vpcC` profile 1, level 10) and `MP4Box -diso` | `mp4/codecs-4258/gpac-vp08.mp4` |
+| `SmDm`, `CoLL` | VP Codec ISO Media File Format Binding v1.0 | clause-assembled: ffmpeg 8.1.2 and GPAC write `mdcv`/`clli` instead | — |
+| `st3d`, `sv3d`, `svhd`, `proj`, `prhd`, `equi`, `cbmp` | Spherical Video V2 RFC | real: `MP4Box -diso` (`Stereo3DBox`, `ProjectionHeaderBox`, `EquirectangularProjectionBox`, `CubemapProjectionBox`) | `mp4/codecs-4258/ffmpeg-sv3d-*.mp4` |
+| `mshp` | Spherical Video V2 RFC | clause-assembled: no installed tool writes it | — |
+| `FFV1`, `glbl` | de facto, RFC 9043 4.3.3.2 | real: `MP4Box -diso` (`glbl` data), CRC remainder 0 | `mp4/codecs-4258/ffmpeg-ffv1-v3.mp4` |
+| `iamf`, `iacb` | AOMedia IAMF v2.0.0 | real: `MP4Box -diso` (`configOBUs_size` 111) | `mp4/codecs-4258/ffmpeg-iamf-flac.mp4` |
+| `mlpa`, `dmlp` | Dolby TrueHD (MLP) in ISO BMFF 2.4, 2.5 | real: `MP4Box -diso` (`format_info` 15818754, `peak_data_rate` 3199) | `mp4/codecs-4258/ffmpeg-truehd.mp4` |
+| `ipcm`, `fpcm`, `pcmC` | ISO/IEC 23003-5:2020 5.1 | real: `MP4Box -diso` (`format_flags`, `PCM_sample_size`) | `mp4/codecs-4258/ffmpeg-{ipcm,fpcm}-*.mp4` |
+| `dtsx`, `dtsy`, `udts` | ETSI TS 103 491 V1.2.1 Annex B | clause-assembled: no installed tool writes DTS-UHD | — |
+| `vc-1`, `dvc1` | SMPTE RP 2025-2007 | clause-assembled: no installed tool writes VC-1 | — |
+| `evte`, `silb`, `emib`, `emeb` | ISO/IEC 23001-18:2022 6, 7 | clause-assembled: no installed tool writes them; `silb` read per the printed loop | — |
 | `c608` | QuickTime File Format, closed captioning sample description | real: `MP4Box -diso` (Size 16) | private `candidates/shaka/cea608-track-init.mp4` |
 | `tran` | ISO/IEC 14496-15:2010 C.2.10 | clause-assembled: no fixture carries it and no installed tool writes it | — |
 | `Brand`, `HandlerType` | the tables above | real: `MP4Box -diso` (`isom`, `subt`, `qt  `, `soun`) | `mp4/stpp.mp4`, `audio/srat/qt-alac-v1.mov` |
