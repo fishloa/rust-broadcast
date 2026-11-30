@@ -1,5 +1,6 @@
 //! 8.3: the real DVB-T capture recorded and read back byte-exactly.
 
+use crate::support;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -43,7 +44,7 @@ fn dvr_config() -> ArchiveConfig {
 }
 
 fn services_in(ts: &[u8]) -> BTreeSet<u16> {
-    let mut demux = SiDemux::new(SiDemuxConfig::default());
+    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
     let mut services = BTreeSet::new();
     let mut offset = 0usize;
     while offset + TS_PACKET <= ts.len() {
@@ -221,7 +222,7 @@ fn the_eit_transition_closes_p0_and_opens_p1_with_the_new_event() {
     const TF1: u16 = 0x0601;
     let ts_bytes = test_fixtures::read(FIXTURE);
     let mut discover = SiDemux::new(
-        SiDemuxConfig::default()
+        SiDemuxConfig::new(core::num::NonZeroUsize::MAX)
             .with_dvb_si_pids(false)
             .with_pid(dvb_si::tables::eit::PID),
     );
@@ -290,7 +291,7 @@ fn the_eit_transition_closes_p0_and_opens_p1_with_the_new_event() {
         3,
     )
     .with_period_duration(Some(Duration::from_secs(3600)))
-    .with_programme_service(TF1);
+    .with_programme_service(support::programme(TF1));
     let mut recorder = FsRecorder::new(
         &root,
         ArchiveName::new("tf1").expect("name"),

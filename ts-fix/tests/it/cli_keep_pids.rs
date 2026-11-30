@@ -86,3 +86,15 @@ fn valid_keep_pids_filter_a_real_capture_to_exactly_those_pids() {
         "output PIDs {got:?} must be within {want:?} and include {keep:#06x}"
     );
 }
+
+#[test]
+fn keep_pids_accepts_hex_and_decimal_for_the_same_pid() {
+    let (input, out_hex) = temp("hex");
+    fs::copy(fixture_path(), &input).unwrap();
+    let out_dec = out_hex.with_file_name("out-dec.ts");
+    let (ok_hex, err_hex) = run(&input, &out_hex, "0x100");
+    let (ok_dec, err_dec) = run(&input, &out_dec, "256");
+    assert!(ok_hex, "{err_hex}");
+    assert!(ok_dec, "{err_dec}");
+    assert_eq!(fs::read(&out_hex).unwrap(), fs::read(&out_dec).unwrap());
+}

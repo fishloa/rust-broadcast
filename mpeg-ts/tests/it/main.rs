@@ -6,7 +6,6 @@ mod labels_and_counters;
 mod owned_mutators;
 mod pcr_bitrate_fixture;
 mod pid_typed;
-mod pusi_emsg;
 mod resync_accounting;
 mod section_crc_ok;
 mod section_edge;

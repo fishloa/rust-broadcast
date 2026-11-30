@@ -138,11 +138,10 @@ Runnable examples: `cargo run -p mpeg-ts --example demux`, `--example iter_packe
 | `descriptor_loop` | `RawDescriptorLoop` (`entries`, `tags`, `parse_with`, `raw`), `DescriptorEntry`, `frame_at`, `DESCRIPTOR_HEADER_LEN` | The one ISO/IEC 13818-1 §2.6 `descriptor()` tag/length walk, zero-copy and byte-verbatim; a truncated entry is a typed error. |
 | `resync` | `TsResync`, `PacketStride` (`Ts188`, `Rs204`), `ResyncStats`; stateless `resync`, `resync_confirmed`, `unconfirmed_candidate` | Alignment recovery from raw bytes; `feed_into` appends to a caller-owned vector. Drain `take_losses()` regularly: the post-lock loss list is unbounded and only that call empties it. `TsResync::take_tail_packets` drains the aligned packets `finish` recovered at end of input. |
 | `ts_dup` | `is_legal_duplicate_pair`, `check_duplicate`, `DuplicateVerdict` (`NotDuplicate`, `Legal`, `IllegalThirdRepeat`) | One reading of H.222.0 §2.4.3.3 legal duplicate packets, shared by `dvb-conformance`, `media-doctor` and `ts-fix` (moved here from `broadcast-common`) |
-| `pusi` | `PusiReassembler`, `DEFAULT_MAX_UNIT_SIZE` | PUSI-delimited unit accumulation for non-PSI PIDs, size-capped |
 | `error` | `Error`, `Result` | Structured `thiserror` errors (`BufferTooShort`, `CrcMismatch`, `InvalidSyncByte`, `OutputBufferTooSmall`, `FieldOverflow`, ...) |
 
 Typed PIDs: `Pid` is used everywhere (`TsHeader::pid`, the mux types,
-`PusiReassembler`, `OwnedTsPacket`). `Pid::try_new` / `TryFrom<u16>` reject
+`OwnedTsPacket`). `Pid::try_new` / `TryFrom<u16>` reject
 values above `0x1FFF`; `Pid::new` / `Pid::from_wire_masked` mask bits already
 taken from the wire; there is deliberately no `From<u16>`. `Pid` implements
 `UpperHex`/`LowerHex` and is `serde(transparent)`.

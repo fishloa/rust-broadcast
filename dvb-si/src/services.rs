@@ -12,11 +12,13 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use crate::collect::{CompleteNit, CompleteSdt};
+use crate::TableId;
+use crate::collect::{CompleteNit, CompleteSdt, SectionSetCollector};
 use crate::descriptors::service::{ServiceDescriptor, ServiceType};
 use crate::descriptors::{AnyDescriptor, DescriptorRegistry, PDS_EACEM, PDS_NORDIG};
 use crate::tables::RunningStatus;
 use crate::tables::sdt::SdtSection;
+use mpeg_ts::pid::Pid;
 
 /// Logical key identifying a service across the DVB network.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -46,6 +48,59 @@ impl Described {
             service_name: descriptor.service_name.to_string(),
         }
     }
+}
+
+/// What [`ServiceList::feed_section`] completed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Absorbed {
+    /// The section completed no SDT or NIT set.
+    Nothing,
+    /// A complete SDT set was folded in.
+    Sdt,
+    /// A complete NIT set was folded in.
+    Nit,
+}
+
+impl Absorbed {
+    /// The table kind, or `"nothing"`.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Nothing => "nothing",
+            Self::Sdt => "SDT",
+            Self::Nit => "NIT",
+        }
+    }
+}
+broadcast_core::impl_spec_display!(Absorbed);
+
+/// Whether `table_id` is an SDT (actual or other transport stream).
+pub(crate) fn is_sdt_table_id(table_id: u8) -> bool {
+    table_id == TableId::ServiceDescriptionActual as u8
+        || table_id == TableId::ServiceDescriptionOther as u8
+}
+
+/// The first service descriptor among `descriptors`, decoded: the one place an
+/// SDT entry's descriptors become a service's type and names.
+fn describe<'d, D>(descriptors: impl IntoIterator<Item = D>) -> Option<Described>
+where
+    D: core::borrow::Borrow<AnyDescriptor<'d>>,
+{
+    descriptors.into_iter().find_map(|d| match d.borrow() {
+        AnyDescriptor::Service(sd) => Some(Described::of(sd)),
+        _ => None,
+    })
+}
+
+/// The decoded `service_name` of the first service descriptor among
+/// `descriptors`.
+#[cfg(feature = "jiff")]
+pub(crate) fn service_name_in<'d, D>(descriptors: impl IntoIterator<Item = D>) -> Option<String>
+where
+    D: core::borrow::Borrow<AnyDescriptor<'d>>,
+{
+    describe(descriptors).map(|d| d.service_name)
 }
 
 /// One service of a [`ServiceList`].
@@ -124,16 +179,7 @@ impl ServiceList {
     /// [`ServiceKey`]) replaces the earlier entry.
     pub fn absorb_sdt(&mut self, sdt: &CompleteSdt<'_>) {
         for service in &sdt.services {
-            let described =
-                service
-                    .descriptors
-                    .descriptors()
-                    .iter()
-                    .flatten()
-                    .find_map(|d| match d {
-                        AnyDescriptor::Service(sd) => Some(Described::of(sd)),
-                        _ => None,
-                    });
+            let described = describe(service.descriptors.descriptors().iter().flatten());
             let key = ServiceKey {
                 original_network_id: sdt.original_network_id,
                 transport_stream_id: sdt.transport_stream_id,
@@ -147,16 +193,51 @@ impl ServiceList {
     /// sections itself rather than reassembling a complete table.
     pub fn absorb_sdt_section(&mut self, sdt: &SdtSection<'_>) {
         for service in &sdt.services {
-            let described = service.descriptors.iter().flatten().find_map(|d| match d {
-                AnyDescriptor::Service(sd) => Some(Described::of(&sd)),
-                _ => None,
-            });
+            let described = describe(service.descriptors.iter().flatten());
             let key = ServiceKey {
                 original_network_id: sdt.original_network_id,
                 transport_stream_id: sdt.transport_stream_id,
                 service_id: service.service_id,
             };
             self.insert(key, service.running_status, described);
+        }
+    }
+
+    /// Feed one section as the demux emits it: SDT and NIT sections go to
+    /// `collector`, and a set it completes is folded in (an SDT through
+    /// [`absorb_sdt`](Self::absorb_sdt), a NIT, parsed with `registry`,
+    /// through [`absorb_nit`](Self::absorb_nit)). Any other table, an invalid
+    /// section or an incomplete set is [`Absorbed::Nothing`], so a caller names
+    /// no `table_id`.
+    pub fn feed_section(
+        &mut self,
+        collector: &mut SectionSetCollector,
+        registry: &DescriptorRegistry,
+        pid: Pid,
+        bytes: &[u8],
+    ) -> Absorbed {
+        let Some(&table_id) = bytes.first() else {
+            return Absorbed::Nothing;
+        };
+        let is_sdt = is_sdt_table_id(table_id);
+        let is_nit = table_id == TableId::NetworkInformationActual as u8
+            || table_id == TableId::NetworkInformationOther as u8;
+        if !is_sdt && !is_nit {
+            return Absorbed::Nothing;
+        }
+        let Ok(Some(complete)) = collector.push_section_with_pid(Some(pid), bytes) else {
+            return Absorbed::Nothing;
+        };
+        if is_sdt {
+            if let Ok(sdt) = complete.sdt() {
+                self.absorb_sdt(&sdt);
+            }
+            Absorbed::Sdt
+        } else {
+            if let Ok(nit) = complete.nit_with_registry(registry) {
+                self.absorb_nit(&nit);
+            }
+            Absorbed::Nit
         }
     }
 

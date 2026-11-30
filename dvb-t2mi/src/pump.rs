@@ -257,14 +257,6 @@ pub struct T2miPump {
     /// Raw-mode sync flag: true once the first raw feed has initialised the
     /// reassembler via a PUSI=true, pointer=0 signal.
     raw_started: bool,
-    /// TS-mode only: the last-seen `continuity_counter` on the filtered PID,
-    /// for detecting the one legal repeated packet (W-T2-2).
-    last_cc: Option<ContinuityCounter>,
-    /// TS-mode only: the last-seen payload bytes on the filtered PID, paired
-    /// with `last_cc` — ISO/IEC 13818-1 §2.4.3.3 defines the one legal
-    /// repeated packet as byte-identical content with an unchanged counter,
-    /// not merely an unchanged counter (W-T2-2).
-    last_payload: Vec<u8>,
     /// Raw-mode-only: bytes accumulated while resynchronising after framing
     /// was lost (a CRC failure whose header-implied `payload_len_bits` may
     /// itself have been corrupted, so the true next packet's start is
@@ -321,8 +313,6 @@ impl T2miPump {
             stats: Stats::default(),
             scratch: Vec::new(),
             raw_started: false,
-            last_cc: None,
-            last_payload: Vec::new(),
             raw_hunt_buf: Vec::new(),
             raw_hunt_next: 0,
             raw_in_sync: true,
@@ -342,8 +332,6 @@ impl T2miPump {
             stats: Stats::default(),
             scratch: Vec::new(),
             raw_started: false,
-            last_cc: None,
-            last_payload: Vec::new(),
             raw_hunt_buf: Vec::new(),
             raw_hunt_next: 0,
             raw_in_sync: true,
@@ -388,20 +376,11 @@ impl T2miPump {
                             // packet as uncorrectable; feeding it would only
                             // corrupt or CRC-fail an otherwise-good packet.
                             self.stats.tei_dropped += 1;
-                        } else if self.last_cc == Some(info.cc) && self.last_payload == payload {
-                            // The one legal repeat (§2.4.3.3): the spec
-                            // defines this as byte-identical payload with an
-                            // unchanged counter, not merely an unchanged
-                            // counter — a corrupted/non-incrementing counter
-                            // whose payload actually differs is a
-                            // conformance error elsewhere (indicator 1.4),
-                            // not something to silently drop here.
+                        } else if self.reasm.feed_with_continuity(payload, info.pusi, info.cc)
+                            == mpeg_ts::unit::Fed::Duplicate
+                        {
                             self.stats.cc_duplicates_skipped += 1;
                         } else {
-                            self.last_cc = Some(info.cc);
-                            self.last_payload.clear();
-                            self.last_payload.extend_from_slice(payload);
-                            self.reasm.feed(payload, info.pusi);
                             self.drain_reasm();
                         }
                     }

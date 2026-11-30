@@ -81,7 +81,7 @@ use mpeg_ts::pid::Pid;
 
 use crate::diagnostics::codec_common::has_adts_sync;
 use broadcast_bitstream::iter_annexb_nals;
-use dvb_conformance::ConformanceMonitor;
+use dvb_conformance::{Config as ConformanceConfig, ConformanceMonitor};
 use dvb_si::demux::{SiDemux, SiDemuxConfig};
 use dvb_si::tables::AnyTableSection;
 use dvb_si::tables::pmt::StreamType;
@@ -89,6 +89,35 @@ use mpeg_pes::{PesAssembler, PesPacket};
 use mpeg_ts::resync::TsResync;
 use mpeg_ts::ts::{TS_PACKET_SIZE, TsPacket};
 use scte35_splice::SpliceTracker;
+
+/// Distinct section-gate keys the demux retains: this application's chosen
+/// bound, kept at the value the library used to impose.
+/// Wire-keyed SI timers and EIT P/F sub-tables the conformance monitor keeps:
+/// this probe runs for weeks, so it states a bound.
+const SI_KEY_CAPACITY: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(1024) {
+    Some(n) => n,
+    None => core::num::NonZeroUsize::MIN,
+};
+
+fn conformance_config() -> ConformanceConfig {
+    ConformanceConfig::new(SI_KEY_CAPACITY)
+}
+
+/// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride
+/// (the values `TsResync` always used).
+const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new(
+    match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    },
+    &mpeg_ts::resync::PacketStride::ALL,
+    mpeg_ts::resync::Unlocked::KeepWindow,
+);
+
+const SI_GATE_CAPACITY: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(65_536) {
+    Some(n) => n,
+    None => core::num::NonZeroUsize::MIN,
+};
 
 /// Half of the 33-bit PTS/DTS range: the threshold distinguishing a genuine
 /// backward jump from a legal wrap (ISO/IEC 13818-1 §2.4.3.7). The modulus
@@ -279,9 +308,9 @@ impl WatchState {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            resync: TsResync::new(),
-            conformance: ConformanceMonitor::new(),
-            demux: SiDemux::new(SiDemuxConfig::default()),
+            resync: TsResync::new(RESYNC),
+            conformance: ConformanceMonitor::with_config(conformance_config()),
+            demux: SiDemux::new(SiDemuxConfig::new(SI_GATE_CAPACITY)),
             es_tracks: BTreeMap::new(),
             scte35_tracks: BTreeMap::new(),
             pmt_generations: BTreeMap::new(),

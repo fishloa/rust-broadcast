@@ -1266,7 +1266,7 @@ pub const TABLE: &[Crate] = &[
         matcher: Matcher::Loose,
         // Enums that are intentionally **not** spec/field labels.
         //
-        // - `Error` — structured error enum, not a spec/field label.
+        // - `Error`, `ParsePidError` — structured error enums, not spec/field labels.
         //
         // # Coded `u8` fields vs. public enums
         //
@@ -1280,7 +1280,7 @@ pub const TABLE: &[Crate] = &[
         // `ScramblingControl` (covered by guard above)
         // - `TsHeader::continuity_counter` (4-bit) → counter, not a spec label, no enum needed
         // - `TsHeader::pid` (13-bit) → see `pid::Pid`; raw u16 on `TsHeader` by design
-        skip: &["Error"],
+        skip: &["Error", "ParsePidError"],
         expected: None,
         min_enums: None,
     },

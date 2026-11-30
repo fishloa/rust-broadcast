@@ -42,8 +42,8 @@
 //! Every `reserved` field is a typed field that is re-emitted verbatim
 //! (default: all ones).
 
+use crate::bit_io::{BITS_PER_BYTE, BitReader, BitWriter, invalid};
 use crate::error::Result;
-use crate::h222_bits::{BITS_PER_BYTE, BitReader, BitWriter, invalid};
 use alloc::vec::Vec;
 use broadcast_core::reserved::ReservedOnes;
 

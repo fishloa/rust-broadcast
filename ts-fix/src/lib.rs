@@ -5,9 +5,7 @@
 
 extern crate alloc;
 
-pub mod discontinuity;
 pub mod error;
-pub mod pes;
 
 mod engine;
 mod ops;

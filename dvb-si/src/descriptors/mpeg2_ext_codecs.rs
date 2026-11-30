@@ -11,8 +11,8 @@
 //! ones; `reserved_zero_2bit` defaults to zero as its name says).
 
 use super::hdr_wcg_idc::HdrWcgIdc;
+use crate::bit_io::{BITS_PER_BYTE, BitReader, BitWriter, invalid};
 use crate::error::Result;
-use crate::h222_bits::{BITS_PER_BYTE, BitReader, BitWriter, invalid};
 use alloc::vec::Vec;
 use broadcast_core::reserved::{ReservedOnes, ReservedZero};
 

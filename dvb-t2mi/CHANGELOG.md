@@ -6,6 +6,15 @@
 
 - The wire-format contract types now come from `broadcast-core`.
 
+### Fixed
+
+- `ts::PacketReassembler::feed_with_continuity` discards a legally repeated TS packet; the pump uses it instead of a private copy of the rule (#4402).
+
+### Changed
+
+- `ts::PacketReassembler` is built on `mpeg_ts::unit::UnitReassembler` (back-to-back packets, authoritative pointer); an empty PUSI payload now drops sync and a continuation with no packet in progress is ignored only for formats that forbid it (#4402).
+
+
 ## [16.0.1] - 2026-11-23
 ### Changed
 - Version-only lockstep patch with `dvb-bbframe` 16.0.1; no change in this crate.

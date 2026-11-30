@@ -612,8 +612,35 @@ impl EpgStore {
             self.services_touch_order.remove(&entry.last_touch);
             entry.last_touch = now;
             self.services_touch_order.insert(now, key);
-            entry.service_name = extract_service_name(svc.descriptors.descriptors());
+            entry.service_name =
+                crate::services::service_name_in(svc.descriptors.descriptors().iter().flatten());
         }
+    }
+
+    /// Feed one section as the demux emits it: an SDT section goes to
+    /// `collector`, and a set it completes attaches its service names through
+    /// [`feed_sdt`](Self::feed_sdt). Returns whether a complete SDT set was
+    /// folded in; any other table, an invalid section or an incomplete set
+    /// returns `false`, so a caller names no `table_id`.
+    pub fn feed_sdt_section(
+        &mut self,
+        collector: &mut crate::collect::SectionSetCollector,
+        pid: mpeg_ts::pid::Pid,
+        bytes: &[u8],
+    ) -> bool {
+        if !bytes
+            .first()
+            .is_some_and(|&t| crate::services::is_sdt_table_id(t))
+        {
+            return false;
+        }
+        let Ok(Some(complete)) = collector.push_section_with_pid(Some(pid), bytes) else {
+            return false;
+        };
+        if let Ok(sdt) = complete.sdt() {
+            self.feed_sdt(&sdt);
+        }
+        true
     }
 
     /// Get the "now" and "next" events for a service.
@@ -952,17 +979,6 @@ fn extract_crids(
     Vec::new()
 }
 
-fn extract_service_name(
-    descriptors: &[crate::Result<crate::descriptors::AnyDescriptor<'_>>],
-) -> Option<String> {
-    for desc in descriptors.iter().flatten() {
-        if let crate::descriptors::AnyDescriptor::Service(svc) = desc {
-            return Some(svc.service_name.decode().into_owned());
-        }
-    }
-    None
-}
-
 /// Maximum number of changes [`PresentEventTracker::feed_ts`] retains for
 /// [`PresentEventTracker::poll_change`] before dropping the oldest.
 pub const PRESENT_CHANGE_QUEUE_CAP: usize = 16;
@@ -1058,8 +1074,14 @@ impl core::fmt::Debug for PresentEventTracker {
 
 impl PresentEventTracker {
     /// Track `service_id` (`table_id_extension` of its EIT p/f table).
+    /// `gate_capacity` bounds the section gate of the demux that feeds it and
+    /// `resync` says how [`feed_ts`](Self::feed_ts) locks onto a byte stream.
     #[must_use]
-    pub fn new(service_id: u16) -> Self {
+    pub fn new(
+        service_id: u16,
+        #[cfg(feature = "ts")] gate_capacity: core::num::NonZeroUsize,
+        #[cfg(feature = "ts")] resync: mpeg_ts::resync::ResyncConfig,
+    ) -> Self {
         Self {
             service_id,
             last_event_id: None,
@@ -1068,12 +1090,12 @@ impl PresentEventTracker {
             changes_dropped: 0,
             #[cfg(feature = "ts")]
             si_demux: crate::demux::SiDemux::new(
-                crate::demux::SiDemuxConfig::default()
+                crate::demux::SiDemuxConfig::new(gate_capacity)
                     .with_dvb_si_pids(false)
                     .with_pid(crate::tables::eit::PID),
             ),
             #[cfg(feature = "ts")]
-            resync: mpeg_ts::resync::TsResync::new(),
+            resync: mpeg_ts::resync::TsResync::new(resync),
             #[cfg(feature = "ts")]
             packets: Vec::new(),
         }
@@ -1178,6 +1200,15 @@ impl PresentEventTracker {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "ts")]
+    fn test_resync() -> mpeg_ts::resync::ResyncConfig {
+        mpeg_ts::resync::ResyncConfig::new(
+            core::num::NonZeroUsize::MIN.saturating_add(mpeg_ts::resync::LOCK_CONFIRMATIONS - 1),
+            &mpeg_ts::resync::PacketStride::ALL,
+            mpeg_ts::resync::Unlocked::KeepWindow,
+        )
+    }
+
     use super::*;
     use broadcast_core::Serialize;
     use jiff::Timestamp;
@@ -2583,7 +2614,8 @@ mod tests {
         let first = short_event_bytes(b"First", b"first text");
         let second = short_event_bytes(b"Second", b"second text");
         let kind = crate::tables::eit::EitKind::PresentFollowingActual;
-        let mut tracker = PresentEventTracker::new(0x0601);
+        let mut tracker =
+            PresentEventTracker::new(0x0601, core::num::NonZeroUsize::MAX, test_resync());
 
         let baseline = tracker
             .on_section(&eit_pf_section(
@@ -2637,7 +2669,7 @@ mod tests {
     fn repeated_section_or_same_event_at_a_new_version_yields_nothing() {
         let desc = short_event_bytes(b"Same", b"same text");
         let kind = crate::tables::eit::EitKind::PresentFollowingActual;
-        let mut tracker = PresentEventTracker::new(1);
+        let mut tracker = PresentEventTracker::new(1, core::num::NonZeroUsize::MAX, test_resync());
 
         assert!(
             tracker
@@ -2679,7 +2711,7 @@ mod tests {
     fn present_tracker_picks_the_running_event_not_the_first() {
         let following = short_event_bytes(b"Following", b"");
         let present = short_event_bytes(b"Present", b"");
-        let change = PresentEventTracker::new(1)
+        let change = PresentEventTracker::new(1, core::num::NonZeroUsize::MAX, test_resync())
             .on_section(&eit_pf_section(
                 1,
                 1,
@@ -2702,7 +2734,8 @@ mod tests {
     #[test]
     fn present_tracker_ignores_other_services_and_other_ts_tables() {
         let desc = short_event_bytes(b"Event", b"");
-        let mut tracker = PresentEventTracker::new(0x0601);
+        let mut tracker =
+            PresentEventTracker::new(0x0601, core::num::NonZeroUsize::MAX, test_resync());
 
         assert!(
             tracker
@@ -2756,7 +2789,7 @@ mod tests {
     fn feeding_more_changes_than_the_queue_cap_drops_the_oldest() {
         let desc = short_event_bytes(b"Event", b"");
         let kind = crate::tables::eit::EitKind::PresentFollowingActual;
-        let mut tracker = PresentEventTracker::new(1);
+        let mut tracker = PresentEventTracker::new(1, core::num::NonZeroUsize::MAX, test_resync());
 
         let total = PRESENT_CHANGE_QUEUE_CAP + 1;
         for i in 0..total {

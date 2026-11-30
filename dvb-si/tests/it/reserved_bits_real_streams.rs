@@ -114,7 +114,7 @@ fn survey_real_reserved_bits() {
         let Ok(data) = std::fs::read(&p) else {
             continue;
         };
-        let mut demux = SiDemux::new(SiDemuxConfig::default());
+        let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
         for chunk in data.chunks(TS_PACKET_SIZE) {
             if chunk.len() != TS_PACKET_SIZE || chunk[0] != 0x47 {
                 continue;

@@ -10,20 +10,11 @@
 //! one block per service with one indented line per event.
 use std::process::ExitCode;
 
-use dvb_si::TableId;
 use dvb_si::collect::SectionSetCollector;
 use dvb_si::demux::{SiDemux, SiDemuxConfig};
 use dvb_si::epg::EpgStore;
 
 use crate::util::PacketReader;
-
-/// `table_id`s carrying a Service Description Table (actual + other transport).
-/// SDT sections are routed to [`EpgStore::feed_sdt`] so service names attach to
-/// the EIT-derived schedule — `feed_with_pid` only ingests EIT.
-const SDT_TABLE_IDS: [u8; 2] = [
-    TableId::ServiceDescriptionActual as u8,
-    TableId::ServiceDescriptionOther as u8,
-];
 
 /// Seconds in one hour, for the `HhMMmSSs` duration rendering.
 const SECONDS_PER_HOUR: u64 = 3_600;
@@ -37,7 +28,7 @@ pub fn run(path: &str, json: bool) -> ExitCode {
         Err(code) => return code,
     };
 
-    let mut demux = SiDemux::new(SiDemuxConfig::default());
+    let mut demux = SiDemux::new(SiDemuxConfig::new(crate::util::SI_GATE_CAPACITY));
     let mut store = EpgStore::new();
     // `EpgStore::feed_with_pid` ingests EIT only; SDT must be reassembled
     // separately and handed to `feed_sdt` to attach service names.
@@ -45,18 +36,11 @@ pub fn run(path: &str, json: bool) -> ExitCode {
     for packet in packets.by_ref() {
         for event in demux.feed(&packet) {
             let pid = event.pid();
-            let table_id = event.table_id();
             let bytes: &[u8] = event.bytes();
             // EIT → schedule (ignore errors so a malformed/short-form section
             // can't abort the run; non-EIT completes are simply dropped here).
             let _ = store.feed_with_pid(Some(pid), bytes);
-            // SDT → service names.
-            if SDT_TABLE_IDS.contains(&table_id)
-                && let Ok(Some(complete)) = sdt_collector.push_section_with_pid(Some(pid), bytes)
-                && let Ok(sdt) = complete.sdt()
-            {
-                store.feed_sdt(&sdt);
-            }
+            store.feed_sdt_section(&mut sdt_collector, pid, bytes);
         }
     }
 

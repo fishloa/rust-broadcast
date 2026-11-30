@@ -6,12 +6,7 @@
 use crate::csa;
 use crate::error::Error;
 use crate::key::ControlWord;
-use mpeg_ts::ts::{SCRAMBLING_MASK, ScramblingControl, TS_PACKET_SIZE, TsHeader};
-
-/// One byte: the `adaptation_field_length` field itself, immediately after
-/// the 4-byte TS header when `adaptation_field_control` signals a present
-/// adaptation field (ISO/IEC 13818-1 §2.4.3.4).
-const ADAPTATION_FIELD_LENGTH_SIZE: usize = 1;
+use mpeg_ts::ts::{SCRAMBLING_MASK, ScramblingControl, TS_PACKET_SIZE, payload_range};
 
 /// Byte offset of `transport_scrambling_control` in the 4-byte TS header
 /// (ISO/IEC 13818-1 §2.4.3.3, Table 2).
@@ -144,40 +139,12 @@ fn current_scrambling(packet: &[u8; TS_PACKET_SIZE]) -> ScramblingControl {
 }
 
 /// Get a mutable slice to the TS packet payload, skipping the header and
-/// adaptation field.
-///
-/// The adaptation_field_control decode reuses `mpeg_ts::ts::TsHeader::parse`
-/// (ISO/IEC 13818-1 §2.4.3.3) rather than re-deriving the same bit masks a
-/// second time — an overrun/bit-order fix in that parser now reaches this
-/// crate too. `TsHeader::parse` does not itself locate the payload byte
-/// offset (that also needs the `adaptation_field_length` byte, §2.4.3.4,
-/// which is not a header field), and `mpeg_ts::ts::TsPacket` — which does
-/// compute that offset — only exposes an **immutable** `payload: &[u8]`
-/// borrowed from its input, with no in-place-mutable equivalent. CSA
-/// (de)scrambling must write the descrambled bytes back into the caller's
-/// own buffer, so this function still computes the offset and takes the
-/// `&mut` slice itself rather than depending on a mutable view `mpeg-ts`
-/// does not provide.
+/// adaptation field. The offset is [`mpeg_ts::ts::payload_range`]'s: CSA
+/// (de)scrambling writes into the caller's own buffer, which a parsed
+/// `TsPacket` (an immutable view) cannot offer.
 fn ts_payload_mut(packet: &mut [u8; TS_PACKET_SIZE]) -> Result<&mut [u8], Error> {
-    let header = TsHeader::parse(&packet[..TsHeader::serialized_len()])
-        .expect("packet[..TsHeader::serialized_len()] is always exactly 4 bytes");
-
-    if !header.has_payload() {
-        return Err(Error::NoPayload);
-    }
-
-    let mut payload_start = TsHeader::serialized_len();
-
-    if header.has_adaptation() {
-        let af_len = packet[payload_start] as usize; // adaptation_field_length, §2.4.3.4
-        payload_start += ADAPTATION_FIELD_LENGTH_SIZE + af_len;
-    }
-
-    if payload_start >= TS_PACKET_SIZE {
-        return Err(Error::NoPayload);
-    }
-
-    Ok(&mut packet[payload_start..TS_PACKET_SIZE])
+    let range = payload_range(packet).ok_or(Error::NoPayload)?;
+    Ok(&mut packet[range])
 }
 
 #[cfg(test)]

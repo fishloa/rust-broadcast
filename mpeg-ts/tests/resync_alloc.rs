@@ -2,9 +2,17 @@
 //! capacity is reserved once, and a reused output `Vec` costs no allocation
 //! per steady-state call.
 
-use mpeg_ts::resync::TsResync;
+use mpeg_ts::resync::{LOCK_CONFIRMATIONS, PacketStride, ResyncConfig, TsResync, Unlocked};
 use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE};
 use test_alloc::ThreadCounting;
+
+fn cfg() -> ResyncConfig {
+    ResyncConfig::new(
+        core::num::NonZeroUsize::MIN.saturating_add(LOCK_CONFIRMATIONS - 1),
+        &PacketStride::ALL,
+        Unlocked::KeepWindow,
+    )
+}
 
 #[global_allocator]
 static A: ThreadCounting = ThreadCounting::new();
@@ -20,7 +28,7 @@ fn stream(packets: usize) -> Vec<u8> {
 #[test]
 fn feed_reserves_output_once() {
     let data = stream(2000);
-    let mut r = TsResync::new();
+    let mut r = TsResync::new(cfg());
     let (out, snap) = ThreadCounting::measure(|| r.feed(&data));
     assert_eq!(out.len(), 2000);
     // Input buffer (1) + output (1) + slack; doubling growth of the output
@@ -31,7 +39,7 @@ fn feed_reserves_output_once() {
 #[test]
 fn feed_into_reused_vec_is_alloc_free() {
     let data = stream(64);
-    let mut r = TsResync::new();
+    let mut r = TsResync::new(cfg());
     let mut out = Vec::new();
     r.feed_into(&data, &mut out); // warm-up sizes buf + out
     out.clear();

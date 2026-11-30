@@ -4899,6 +4899,17 @@ struct PmtState {
     applied_es: BTreeSet<Pid>,
 }
 
+/// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride
+/// (the values `TsResync` always used).
+const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new(
+    match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    },
+    &mpeg_ts::resync::PacketStride::ALL,
+    mpeg_ts::resync::Unlocked::KeepWindow,
+);
+
 impl Default for StreamingTsDemux {
     fn default() -> Self {
         Self::new()
@@ -4909,7 +4920,7 @@ impl StreamingTsDemux {
     /// Create a new streaming demuxer with empty state.
     pub fn new() -> Self {
         Self {
-            resync: TsResync::new(),
+            resync: TsResync::new(RESYNC),
             packet_index: 0,
             degraded_cap: None,
             degraded_dropped: 0,

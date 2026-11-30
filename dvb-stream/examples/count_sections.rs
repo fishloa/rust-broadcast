@@ -22,7 +22,7 @@ async fn main() {
     };
 
     let reader = tokio::io::BufReader::new(file);
-    let mut stream = SectionStream::new(reader);
+    let mut stream = SectionStream::new(reader, core::num::NonZeroUsize::MAX);
 
     let mut sections = 0u32;
     while let Some(_event) = stream.next().await {

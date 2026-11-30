@@ -59,7 +59,7 @@ use dvb_conformance::ConformanceMonitor;
 
 // A committed capture; the path is relative to the crate root.
 let data = std::fs::read("../fixtures/ts/m6-single.ts").unwrap();
-let mut monitor = ConformanceMonitor::new(); // default Config
+let mut monitor = ConformanceMonitor::new(std::num::NonZeroUsize::new(1024).unwrap()); // TR 101 290 thresholds
 for (i, pkt) in data.chunks_exact(188).enumerate() {
     let t = Duration::from_micros(i as u64 * 40); // caller-supplied monotonic clock
     for event in monitor.feed(pkt, t) {

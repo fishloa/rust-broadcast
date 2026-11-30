@@ -7,6 +7,8 @@
 - The wire-format contract types now come from `broadcast-core`.
 
 ### Changed
+
+- the UP-size and sync-byte constants document their spec basis and why they are not imported from `mpeg-ts` (#4411).
 - Internal: the BBHEADER's multi-byte fields are read and written through their slices instead of byte-by-byte offset pairs. No output byte change.
 
 ## [16.0.1] - 2026-11-23

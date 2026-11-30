@@ -12,13 +12,13 @@ pub mod error;
 pub mod mux;
 pub mod owned;
 pub mod pid;
-pub mod pusi;
 #[cfg(feature = "std")]
 pub mod reader;
 pub mod resync;
 pub mod section;
 pub mod ts;
 pub mod ts_dup;
+pub mod unit;
 
 pub use error::{Error, Result};
 pub use owned::OwnedTsPacket;

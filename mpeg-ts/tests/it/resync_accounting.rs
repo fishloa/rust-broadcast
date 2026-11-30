@@ -7,9 +7,18 @@
 
 use mpeg_ts::resync::{
     LOCK_CONFIRMATIONS, M2TS_EXTRA_HEADER_LEN, M2TS_PACKET_SIZE, PacketStride, RS_PACKET_SIZE,
-    RS_PARITY_LEN, ResyncLoss, TsResync, resync, resync_confirmed, unconfirmed_candidate,
+    RS_PARITY_LEN, ResyncConfig, ResyncLoss, TsResync, Unlocked, resync, resync_confirmed,
+    unconfirmed_candidate,
 };
 use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE};
+
+fn cfg() -> ResyncConfig {
+    ResyncConfig::new(
+        core::num::NonZeroUsize::MIN.saturating_add(LOCK_CONFIRMATIONS - 1),
+        &PacketStride::ALL,
+        Unlocked::KeepWindow,
+    )
+}
 
 fn assert_loss(loss: &ResyncLoss, offset: u64, dropped_bytes: u64, packet_index: u64, tail: bool) {
     assert_eq!(loss.offset, offset);
@@ -109,7 +118,7 @@ fn a_mid_stream_sync_loss_reports_one_seven_byte_span() {
     bytes.extend_from_slice(&[0x99; 7]);
     bytes.extend_from_slice(&concat(&packets[5..]));
 
-    let mut r = TsResync::new();
+    let mut r = TsResync::new(cfg());
     let got = r.feed(&bytes);
     assert_eq!(got.len(), 10);
     assert_eq!(got[0], packets[0]);
@@ -134,7 +143,7 @@ fn a_204_byte_stride_is_detected_and_parity_stripped() {
         bytes.extend_from_slice(p);
     }
 
-    let mut r = TsResync::new();
+    let mut r = TsResync::new(cfg());
     let got = r.feed(&bytes);
     assert_eq!(got.len(), 10);
     assert_eq!(r.stride(), Some(PacketStride::Rs204));
@@ -154,7 +163,7 @@ fn a_192_byte_m2ts_stride_is_detected_and_extra_header_stripped() {
         bytes.extend_from_slice(p);
     }
 
-    let mut r = TsResync::new();
+    let mut r = TsResync::new(cfg());
     let got = r.feed(&bytes[1..]);
     assert_eq!(r.stride(), Some(PacketStride::M2ts192));
     assert_eq!(PacketStride::M2ts192.packet_len(), M2TS_PACKET_SIZE);
@@ -176,7 +185,7 @@ fn an_m2ts_stream_fed_one_byte_at_a_time_yields_the_same_packets() {
         bytes.extend_from_slice(p);
     }
 
-    let mut r = TsResync::new();
+    let mut r = TsResync::new(cfg());
     let mut got = Vec::new();
     for byte in &bytes {
         got.extend(r.feed(core::slice::from_ref(byte)));
@@ -192,7 +201,7 @@ fn finish_reports_a_truncated_tail_and_counts_it_as_dropped() {
     let mut bytes = concat(&packets);
     bytes.extend_from_slice(&[0x33; 50]);
 
-    let mut r = TsResync::new();
+    let mut r = TsResync::new(cfg());
     assert_eq!(r.feed(&bytes).len(), 5);
     r.finish();
 
@@ -205,7 +214,7 @@ fn finish_reports_a_truncated_tail_and_counts_it_as_dropped() {
 #[test]
 fn finish_emits_a_stream_shorter_than_the_lock_window() {
     let packets: Vec<_> = (1u8..=3).map(ts_packet).collect();
-    let mut r = TsResync::new();
+    let mut r = TsResync::new(cfg());
     assert!(r.feed(&concat(&packets)).is_empty());
     r.finish();
     let tail = r.take_tail_packets();
@@ -220,7 +229,7 @@ fn finish_closes_a_sync_loss_that_never_relocked() {
     let mut bytes = concat(&packets);
     bytes.extend_from_slice(&[0x00; 300]);
 
-    let mut r = TsResync::new();
+    let mut r = TsResync::new(cfg());
     assert_eq!(r.feed(&bytes).len(), 5);
     r.finish();
 
@@ -234,7 +243,7 @@ fn finish_closes_a_sync_loss_that_never_relocked() {
 fn feed_into_returns_the_number_appended_not_the_total() {
     let packets: Vec<_> = (1u8..=5).map(ts_packet).collect();
     let mut out = vec![ts_packet(0xAA); 2];
-    let mut r = TsResync::new();
+    let mut r = TsResync::new(cfg());
     let n = r.feed_into(&concat(&packets), &mut out);
     assert_eq!(n, 5);
     assert_eq!(out.len(), 7);
@@ -245,7 +254,7 @@ fn feed_into_returns_the_number_appended_not_the_total() {
 #[test]
 fn feed_into_returns_zero_before_lock_even_with_a_prefilled_output() {
     let mut out = vec![ts_packet(0xAA); 2];
-    let mut r = TsResync::new();
+    let mut r = TsResync::new(cfg());
     let n = r.feed_into(&[0x00u8; 10], &mut out);
     assert_eq!(n, 0);
     assert_eq!(out.len(), 2);
@@ -256,7 +265,7 @@ fn bulk_junk_before_lock_is_dropped_and_later_accounted_as_one_span() {
     let junk = [0x00u8; 2000];
     let packets: Vec<_> = (1u8..=10).map(ts_packet).collect();
 
-    let mut r = TsResync::new();
+    let mut r = TsResync::new(cfg());
     assert!(r.feed(&junk).is_empty());
     assert_eq!(
         r.stats().dropped_bytes,

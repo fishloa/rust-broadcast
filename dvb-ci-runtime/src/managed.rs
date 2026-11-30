@@ -17,7 +17,7 @@ use std::time::Duration;
 use dvb_ci::objects::ca_pmt::CaPmtCmdId;
 use dvb_ci::objects::ca_pmt_reply::CaEnable;
 use dvb_si::descriptors::DescriptorLoop;
-use dvb_si::descriptors::ca::TAG as CA_DESCRIPTOR_TAG;
+use dvb_si::descriptors::ca::{CaDescriptor, TAG as CA_DESCRIPTOR_TAG};
 use dvb_si::tables::cat::CatCaEntry;
 use dvb_si::tables::pmt::PmtSection;
 
@@ -452,36 +452,13 @@ fn has_ca_descriptor(loop_: &DescriptorLoop<'_>) -> bool {
     loop_.raw_tags().any(|(tag, _)| tag == CA_DESCRIPTOR_TAG)
 }
 
-/// Byte offset within a `CA_descriptor` body (after tag + length) where the
-/// `reserved(3)`/`CA_PID(13)` field starts — `CA_system_id` occupies the first
-/// two bytes (ISO/IEC 13818-1 §2.6.16).
-const CA_PID_BODY_OFFSET: usize = 2;
-/// `CA_PID` field width in bytes.
-const CA_PID_FIELD_LEN: usize = 2;
-/// Mask for the `CA_PID`'s upper byte (top 3 bits are reserved, set to `1`).
-const CA_PID_HIGH_MASK: u8 = 0x1F;
-/// Byte offset of the `CA_PID`'s lower byte within the field.
-const CA_PID_LOW_BYTE_OFFSET: usize = 1;
-/// Shift placing the `CA_PID` high byte above the low byte.
-const CA_PID_HIGH_SHIFT: u32 = 8;
-
-/// The `CA_PID` carried by one `CA_descriptor` body (tag + length already
-/// stripped by [`DescriptorLoop::raw_tags`]), if the body is long enough to
-/// carry the mandatory fields.
-fn ca_pid_of(body: &[u8]) -> Option<Pid> {
-    let field = body.get(CA_PID_BODY_OFFSET..CA_PID_BODY_OFFSET + CA_PID_FIELD_LEN)?;
-    Some(Pid::from_wire_masked(
-        (u16::from(field[0] & CA_PID_HIGH_MASK) << CA_PID_HIGH_SHIFT)
-            | u16::from(field[CA_PID_LOW_BYTE_OFFSET]),
-    ))
-}
-
 /// Collect the `CA_PID`s from every `CA_descriptor` in `loop_`.
 fn ca_pids_in(loop_: &DescriptorLoop<'_>) -> Vec<Pid> {
     loop_
         .raw_tags()
         .filter(|(tag, _)| *tag == CA_DESCRIPTOR_TAG)
-        .filter_map(|(_, body)| ca_pid_of(body))
+        .filter_map(|(_, body)| CaDescriptor::from_body(body).ok())
+        .map(|ca| ca.ca_pid)
         .collect()
 }
 
@@ -565,6 +542,10 @@ mod tests {
                 Pid::from_const(0x033E)
             ]
         );
+    }
+
+    fn ca_pid_of(body: &[u8]) -> Option<Pid> {
+        CaDescriptor::from_body(body).ok().map(|ca| ca.ca_pid)
     }
 
     #[test]

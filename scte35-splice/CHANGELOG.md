@@ -8,6 +8,11 @@
 ### Added
 - `ISO_CODE_LEN`: the byte width of an audio descriptor component's `ISO_code` field, now named in the public `AudioComponent::iso_code` type.
 
+### Changed
+
+- `time::TICKS_PER_SECOND` and the nanosecond constant now come from `broadcast_common::clock33::PTS_HZ` and `units::NANOS_PER_SEC` (#4411).
+
+
 ## [8.0.0] - 2026-11-22
 ### Breaking
 

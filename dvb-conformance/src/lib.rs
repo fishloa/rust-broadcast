@@ -18,6 +18,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::num::NonZeroUsize;
 use core::time::Duration;
 
 use tstd::TstdModel;
@@ -147,10 +148,6 @@ const DEFAULT_SI_OTHER_INTERVAL_SECS: u64 = REPETITION.other_tables_max.as_secs(
 /// and the 27 MHz clock rate: both owned by `broadcast_common::clock33`.
 use broadcast_common::clock33::{Clock27, PCR_HZ as CLOCK_27MHZ};
 
-/// Upper bound on tracked EIT P/F sub-tables, so a noisy or hostile EIT PID
-/// cannot grow the pairing map without limit; further sub-tables go unpaired.
-const MAX_EIT_PF_SUBTABLES: usize = 1024;
-
 /// EIT P/F sections that carry a presence requirement: '0' (present) and '1'
 /// (following).
 const EIT_PF_SECTIONS: usize = 2;
@@ -166,42 +163,6 @@ const INITIAL_TB_LEAK_RATE_BYTES_PER_SEC: u64 = 1_000_000;
 /// T-STD transport-buffer leak rate used for the first millisecond of a PID's
 /// history, before the effective bitrate estimate exists (bytes per second).
 const BOOTSTRAP_TB_LEAK_RATE_BYTES_PER_SEC: u64 = 5_000_000;
-
-/// `stream_id`s whose PES packet has no optional header after
-/// `PES_packet_length` (ISO/IEC 13818-1 §2.4.3.7): program_stream_map,
-/// padding_stream, private_stream_2, ECM, EMM, DSMCC_stream,
-/// ITU-T H.222.1 type E and program_stream_directory.
-const PES_STREAM_IDS_WITHOUT_HEADER: [u8; 8] = [0xBC, 0xBE, 0xBF, 0xF0, 0xF1, 0xF2, 0xF8, 0xFF];
-/// Offset of `stream_id` within a PES packet.
-const PES_STREAM_ID_OFFSET: usize = 3;
-
-/// PES start-code prefix byte 0 (ISO/IEC 13818-1 §2.4.3.6, Table 2-21).
-const PES_PREFIX_0: u8 = 0x00;
-/// PES start-code prefix byte 1.
-const PES_PREFIX_1: u8 = 0x00;
-/// PES start-code prefix byte 2.
-const PES_PREFIX_2: u8 = 0x01;
-
-/// Offset of the PES header `marker_bits + flags` byte relative to the PES
-/// packet start (byte 6: `'10' + PES_scrambling_control + …`).
-const PES_FLAGS_OFFSET: usize = 6;
-
-/// Offset of `PTS_DTS_flags` within a PES packet (ISO/IEC 13818-1 §2.4.3.7,
-/// Table 2-21).
-const PES_PTS_DTS_FLAGS_OFFSET: usize = PES_FLAGS_OFFSET + 1;
-
-/// Shift extracting the `'10'` marker prefix from the PES flags byte.
-const PES_FLAGS_PREFIX_SHIFT: u32 = 6;
-
-/// The `'10'` marker prefix value of the PES flags byte.
-const PES_FLAGS_PREFIX: u8 = 0b10;
-
-/// Mask for the `PTS_DTS_flags` field within the PES header byte at offset 7
-/// (bits `[7:6]` — `0b10` means PTS present, `0b11` means PTS+DTS).
-const PES_PTS_DTS_FLAGS_MASK: u8 = 0b1100_0000;
-
-/// Value indicating PTS is present in `PTS_DTS_flags` (bit 7 set).
-const PES_PTS_PRESENT: u8 = 0b1000_0000;
 
 /// CAT `table_id` value (ISO/IEC 13818-1 §2.4.4.7).
 const CAT_TABLE_ID: u8 = dvb_si::table_id::TableId::Cat as u8;
@@ -602,10 +563,20 @@ pub struct Config {
     /// `section_number` (Table 5.0c indicators 3.1.b / 3.5.b / 3.6.b).
     /// Default: 10 s per ETSI TR 101 211 §4.4.
     pub si_other_interval: Duration,
+    /// Upper bound on each wire-keyed table the monitor keeps: the SI
+    /// minimum-gap timers (the oldest entry is evicted to make room) and the
+    /// EIT P/F sub-tables paired for indicator 3.6.c (once full, further
+    /// sub-tables go unpaired). A monitor left running on a noisy or hostile
+    /// stream needs a finite value, which only the caller can judge, so
+    /// [`Config::new`] requires it.
+    pub max_tracked_si_keys: NonZeroUsize,
 }
 
-impl Default for Config {
-    fn default() -> Self {
+impl Config {
+    /// The TR 101 290 v1.4.1 thresholds with the caller's bound on the
+    /// wire-keyed tables ([`max_tracked_si_keys`](Self::max_tracked_si_keys)).
+    #[must_use]
+    pub fn new(max_tracked_si_keys: NonZeroUsize) -> Self {
         Self {
             pat_max_interval: Duration::from_millis(DEFAULT_PAT_MAX_INTERVAL_MS),
             pmt_max_interval: Duration::from_millis(DEFAULT_PMT_MAX_INTERVAL_MS),
@@ -622,6 +593,7 @@ impl Default for Config {
             unreferenced_pid_period: Duration::from_millis(DEFAULT_UNREFERENCED_PID_PERIOD_MS),
             si_min_gap: Duration::from_millis(DEFAULT_SI_MIN_GAP_MS),
             si_other_interval: Duration::from_secs(DEFAULT_SI_OTHER_INTERVAL_SECS),
+            max_tracked_si_keys,
         }
     }
 }
@@ -894,9 +866,10 @@ fn section_crc_valid(section_bytes: &[u8]) -> bool {
 }
 
 impl ConformanceMonitor {
-    /// Create a monitor with default configuration.
-    pub fn new() -> Self {
-        Self::with_config(Config::default())
+    /// Create a monitor with the TR 101 290 thresholds and the caller's bound
+    /// on the wire-keyed tables (see [`Config::max_tracked_si_keys`]).
+    pub fn new(max_tracked_si_keys: NonZeroUsize) -> Self {
+        Self::with_config(Config::new(max_tracked_si_keys))
     }
 
     /// Create a monitor with the given configuration.
@@ -2005,13 +1978,15 @@ impl ConformanceMonitor {
 
         // 2.3b: PCR_discontinuity_indicator_error — PCR delta exceeds 100 ms
         // without a signalled discontinuity.
-        let delta = last_pcr_27mhz.signed_distance_to(pcr_27mhz).unsigned_abs();
-        let delta_ms = delta * MILLIS_PER_SEC / CLOCK_27MHZ;
+        let delta_ms = last_pcr_27mhz.signed_distance_to(pcr_27mhz).unsigned_abs() * MILLIS_PER_SEC
+            / CLOCK_27MHZ;
         let limit_ms = self.config.pcr_discontinuity_limit.as_millis() as u64;
-        let limit_ticks = (self.config.pcr_discontinuity_limit.as_micros() as u64)
-            .saturating_mul(CLOCK_27MHZ)
-            / MICROS_PER_SEC;
-        let should_emit_disc = delta > limit_ticks && !discontinuity;
+        let should_emit_disc = !discontinuity
+            && rules::pcr_discontinuity_exceeds(
+                last_pcr_27mhz,
+                pcr_27mhz,
+                self.config.pcr_discontinuity_limit,
+            );
 
         if should_emit_rep {
             self.emit(
@@ -2073,28 +2048,7 @@ impl ConformanceMonitor {
     /// Peeks the PES header on an elementary-stream PID for PTS_DTS_flags.
     /// Only checks PIDs that have been "armed" by seeing at least one PTS.
     fn check_pts(&mut self, pid: Pid, payload: &[u8], t: Duration) {
-        // PES start-code prefix: 00 00 01.
-        if payload.len() <= PES_PTS_DTS_FLAGS_OFFSET {
-            return;
-        }
-        if !payload.starts_with(&[PES_PREFIX_0, PES_PREFIX_1, PES_PREFIX_2]) {
-            return;
-        }
-
-        if PES_STREAM_IDS_WITHOUT_HEADER.contains(&payload[PES_STREAM_ID_OFFSET]) {
-            return;
-        }
-
-        // Byte 6: `'10' + flags` — the top two bits must be `10`.
-        let flags_byte = payload[PES_FLAGS_OFFSET];
-        if (flags_byte >> PES_FLAGS_PREFIX_SHIFT) != PES_FLAGS_PREFIX {
-            return;
-        }
-
-        // Byte 7: PTS_DTS_flags in bits `[7:6]`.
-        let pts_dts_flags = payload[PES_PTS_DTS_FLAGS_OFFSET] & PES_PTS_DTS_FLAGS_MASK;
-        let pts_present = (pts_dts_flags & PES_PTS_PRESENT) != 0;
-        if !pts_present {
+        if !mpeg_pes::PesPacket::announces_pts(payload) {
             return;
         }
 
@@ -2225,6 +2179,18 @@ impl ConformanceMonitor {
             }
         }
 
+        if self.min_gap_timers.len() >= self.config.max_tracked_si_keys.get()
+            && !self.min_gap_timers.contains_key(&key)
+        {
+            let oldest = self
+                .min_gap_timers
+                .iter()
+                .min_by_key(|(_, seen)| **seen)
+                .map(|(k, _)| *k);
+            if let Some(oldest) = oldest {
+                self.min_gap_timers.remove(&oldest);
+            }
+        }
         self.min_gap_timers.insert(key, t);
     }
 
@@ -2318,7 +2284,8 @@ impl ConformanceMonitor {
             original_network_id: eit.original_network_id,
         };
 
-        if self.eit_pf_pairs.len() >= MAX_EIT_PF_SUBTABLES && !self.eit_pf_pairs.contains_key(&key)
+        if self.eit_pf_pairs.len() >= self.config.max_tracked_si_keys.get()
+            && !self.eit_pf_pairs.contains_key(&key)
         {
             return;
         }
@@ -2810,12 +2777,6 @@ impl ConformanceMonitor {
                 ),
             );
         }
-    }
-}
-
-impl Default for ConformanceMonitor {
-    fn default() -> Self {
-        Self::new()
     }
 }
 

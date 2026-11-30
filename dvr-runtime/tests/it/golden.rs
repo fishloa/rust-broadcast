@@ -3,6 +3,7 @@
 //! The golden is produced once by the writer from the fixed input below and
 //! reviewed against the design's example; the test only ever compares.
 
+use crate::support;
 use std::time::Duration;
 
 use broadcast_common::Timestamp;
@@ -24,9 +25,13 @@ fn input() -> (ArchiveWriter, PresentEventTracker) {
     let config = ArchiveConfig::new(ArchiveContainer::Fmp4, Duration::from_secs(3), retention, 3)
         .with_period_duration(Some(Duration::from_secs(1)))
         .with_seq_offset(SEQ_OFFSET)
-        .with_programme_service(1537);
+        .with_programme_service(support::programme(1537));
     let writer = ArchiveWriter::new(config).expect("valid config");
-    let tracker = PresentEventTracker::new(1537);
+    let tracker = PresentEventTracker::new(
+        1537,
+        std::num::NonZeroUsize::MAX,
+        support::programme(1537).resync,
+    );
     (writer, tracker)
 }
 
