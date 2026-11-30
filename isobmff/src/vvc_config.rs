@@ -73,7 +73,7 @@ use alloc::vec::Vec;
 use broadcast_core::bits::BitWriter;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::u24_at;
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 use core::fmt;
 
@@ -591,7 +591,7 @@ impl VvcConfigurationBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE, "vvcC FullBox header")?;
         let version = body[0];
-        let flags = u24_at(body, FULLBOX_FLAGS_OFFSET);
+        let flags = Reader::at(body, FULLBOX_FLAGS_OFFSET).u24("u24 field")?;
         let config = VvcDecoderConfigurationRecord::parse(&body[4..])?;
         Ok(Self {
             version,

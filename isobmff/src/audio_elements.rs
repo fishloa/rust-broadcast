@@ -19,7 +19,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{be_u32, i16_at, u24_at};
+use broadcast_core::wire::{Reader, be_u32};
 use broadcast_core::{Parse, Serialize};
 
 use crate::audio_boxes::LabelBox;
@@ -182,7 +182,7 @@ impl AudioRenderingIndicationBox {
         need_in(body, FULLBOX_EXTRA_SIZE + 1, "ardi")?;
         Ok(Self {
             version: body[0],
-            flags: u24_at(body, 1) & FULLBOX_FLAGS_MASK,
+            flags: Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK,
             indication: AudioRenderingIndication::from_code(body[FULLBOX_EXTRA_SIZE]),
         })
     }
@@ -437,7 +437,7 @@ impl AudioElementDescriptionBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE, "aedb")?;
         let version = body[0];
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let mut cursor = FULLBOX_EXTRA_SIZE;
         let audio_element_tag = take_c_string(body, &mut cursor, "aedb audioElementTag")?;
         need_in(body, cursor + 1, "aedb flags byte")?;
@@ -581,7 +581,7 @@ impl AudioElementPosInteractivityPolarBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE, "aepp")?;
         let version = body[0];
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let mut cursor = FULLBOX_EXTRA_SIZE;
         let mut azimuth = None;
         if (flags & AEPP_AZIMUTH_PRESENT) != 0 {
@@ -592,7 +592,7 @@ impl AudioElementPosInteractivityPolarBox {
             )?;
             let mut values = [0i16; AEPP_TRIPLE];
             for slot in &mut values {
-                *slot = i16_at(body, cursor);
+                *slot = Reader::at(body, cursor).i16("i16 field")?;
                 cursor += core::mem::size_of::<i16>();
             }
             azimuth = Some(values);
@@ -770,7 +770,7 @@ impl AudioElementProminenceInteractivityBox {
         }
         Ok(Self {
             version: body[0],
-            flags: u24_at(body, 1) & FULLBOX_FLAGS_MASK,
+            flags: Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK,
             values,
         })
     }
@@ -861,7 +861,7 @@ impl AudioElementSelectionDescriptionBox {
         let mut cursor = FULLBOX_EXTRA_SIZE;
         Ok(Self {
             version: body[0],
-            flags: u24_at(body, 1) & FULLBOX_FLAGS_MASK,
+            flags: Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK,
             selection_tag: take_c_string(body, &mut cursor, "aesd selectionTag")?,
         })
     }

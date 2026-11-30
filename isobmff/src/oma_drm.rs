@@ -21,7 +21,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u8, fit_u16, need_out};
-use broadcast_core::wire::{be_u16, be_u64, take};
+use broadcast_core::wire::{Reader, be_u16, be_u64, take};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{
@@ -1089,7 +1089,7 @@ impl UriUserDataBox {
         Ok(Self {
             kind,
             version,
-            flags: broadcast_core::wire::u24_at(head, U8_LEN),
+            flags: Reader::at(head, U8_LEN).u24("u24 field")?,
             uri: body[cursor..].to_vec(),
         })
     }

@@ -14,6 +14,7 @@ use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::wire::Reader;
 use broadcast_core::wire::be_u16;
 use broadcast_core::{Parse, Serialize};
 
@@ -113,7 +114,7 @@ impl<'a> Parse<'a> for Vp9ConfigurationBox {
                          (version 0 is deprecated with no published syntax)",
             }));
         }
-        let flags = broadcast_core::wire::u24_at(bytes, FULLBOX_FLAGS_OFFSET);
+        let flags = Reader::at(bytes, FULLBOX_FLAGS_OFFSET).u24("u24 field")?;
         let r = &bytes[FULLBOX_EXTRA_SIZE..];
         let profile = r[0];
         let level = r[VPCC_LEVEL_OFFSET];

@@ -30,6 +30,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use broadcast_core::wire::Reader;
 use core::fmt::Write as _;
 
 use broadcast_core::Serialize;
@@ -747,11 +748,13 @@ fn push_data(key: &ItemKey, data: &Data, items: &mut Vec<MetadataItem>) {
         && (fourcc == b"trkn" || fourcc == b"disk")
         && data.data_type == ilst::DATA_TYPE_RESERVED
         && data.value.len() == ilst::PAIR_VALUE_LEN
+        && let Ok(index) = Reader::at(&data.value, ilst::PAIR_INDEX_OFFSET).u16("pair index")
+        && let Ok(total) = Reader::at(&data.value, ilst::PAIR_TOTAL_OFFSET).u16("pair total")
     {
         items.push(MetadataItem::Pair {
             key: key.clone(),
-            index: broadcast_core::wire::u16_at(&data.value, ilst::PAIR_INDEX_OFFSET),
-            total: broadcast_core::wire::u16_at(&data.value, ilst::PAIR_TOTAL_OFFSET),
+            index,
+            total,
         });
         return;
     }

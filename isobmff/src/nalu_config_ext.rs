@@ -26,7 +26,7 @@
 use alloc::vec::Vec;
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::len::need_out;
-use broadcast_core::wire::{read_u8, read_u16, read_u32};
+use broadcast_core::wire::{Reader, read_u8, read_u16, read_u32};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
@@ -98,7 +98,7 @@ fn narrow8(value: u64) -> u8 {
 
 fn split_full(body: &[u8], what: &'static str) -> Result<(u8, u32)> {
     broadcast_core::len::need_in(body, FULLBOX_EXTRA_SIZE, what)?;
-    Ok((body[0], broadcast_core::wire::u24_at(body, 1)))
+    Ok((body[0], Reader::at(body, 1).u24("u24 field")?))
 }
 
 fn write_full(out: &mut [u8], version: u8, flags: u32) -> Result<usize> {
@@ -356,7 +356,7 @@ impl SvcPriorityLayerInfoBox {
         for _ in 0..count {
             let pr_layer = read_u8(body, &mut at, "qlif pr_layer")?;
             broadcast_core::len::need_in(body, at + PROFILE_LEVEL_LEN, "qlif profile_level_idc")?;
-            let profile_level_idc = broadcast_core::wire::u24_at(body, at);
+            let profile_level_idc = Reader::at(body, at).u24("u24 field")?;
             at += PROFILE_LEVEL_LEN;
             let max_bitrate = read_u32(body, &mut at, "qlif max_bitrate")?;
             let avg_bitrate = read_u32(body, &mut at, "qlif avg_bitrate")?;

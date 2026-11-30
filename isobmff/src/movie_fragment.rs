@@ -21,7 +21,7 @@ use crate::init_segment::TrackExtendsBox;
 use alloc::vec::Vec;
 use broadcast_core::error::BufferTooShort;
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{be_u32, be_u64, read_u32, u24_at};
+use broadcast_core::wire::{Reader, be_u32, be_u64, read_u32};
 use broadcast_core::{Parse, Serialize};
 
 const TRUN_SAMPLE_FIELD_COUNT: usize = 4;
@@ -1529,7 +1529,7 @@ impl RedundantSampleOriginalTimingBox {
         if body[0] != 0 {
             return Err(Error::InvalidInput("rsot version is 0"));
         }
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         if flags & !RSOT_KNOWN_FLAGS != 0 {
             return Err(Error::InvalidInput("rsot reserved flag bits are set"));
         }

@@ -16,7 +16,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u32, need_in, need_out};
-use broadcast_core::wire::{be_u32, i16_at, u24_at};
+use broadcast_core::wire::{Reader, be_u32};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{take_c_string, write_c_string};
@@ -93,7 +93,7 @@ impl ExtendedLanguageBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE, "elng body")?;
         let version = body[0];
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let mut cursor = FULLBOX_EXTRA_SIZE;
         let language = take_c_string(body, &mut cursor, "elng extended_language")?;
         Ok(Self {
@@ -203,7 +203,7 @@ impl KindBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE, "kind body")?;
         let version = body[0];
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let mut cursor = FULLBOX_EXTRA_SIZE;
         let scheme_uri = take_c_string(body, &mut cursor, "kind schemeURI")?;
         let value = if cursor < body.len() {
@@ -373,7 +373,7 @@ impl TrackGroupTypeBox {
         let fourcc = item.four_cc();
         let body = crate::box_types::box_body(bytes, FULLBOX_EXTRA_SIZE, "track group box")?;
         let version = body[0];
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         need_in(
             body,
             FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>(),
@@ -577,7 +577,7 @@ impl TrackSelectionBox {
             "tsel body",
         )?;
         let version = body[0];
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let switch_group = be_u32(body, FULLBOX_EXTRA_SIZE, "tsel switch_group")? as i32;
         let rest = &body[FULLBOX_EXTRA_SIZE + 4..];
         let count = rest.len() / BOX_TYPE_SIZE;
@@ -719,7 +719,7 @@ impl StereoVideoBox {
             "stvi body",
         )?;
         let version = body[0];
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let mut c = FULLBOX_EXTRA_SIZE;
         let first = be_u32(body, c, "stvi single_view_allowed")?;
         let single_view_allowed = (first & STVI_SINGLE_VIEW_MASK) as u8;
@@ -903,8 +903,9 @@ impl SubTrackInformationBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE + STRI_FIXED_BODY_LEN, "stri body")?;
         let offset = FULLBOX_EXTRA_SIZE;
-        let switch_group = i16_at(body, offset);
-        let alternate_group = i16_at(body, offset + STRI_ALTERNATE_GROUP_OFFSET);
+        let switch_group = Reader::at(body, offset).i16("i16 field")?;
+        let alternate_group =
+            Reader::at(body, offset + STRI_ALTERNATE_GROUP_OFFSET).i16("i16 field")?;
         let sub_track_id = be_u32(body, offset + STRI_SUB_TRACK_ID_OFFSET, "stri sub_track_ID")?;
         let rest = &body[offset + STRI_FIXED_BODY_LEN..];
         let mut attributes = Vec::with_capacity(rest.len() / BOX_TYPE_SIZE);
@@ -915,7 +916,7 @@ impl SubTrackInformationBox {
         }
         Ok(Self {
             version: body[0],
-            flags: u24_at(body, 1) & FULLBOX_FLAGS_MASK,
+            flags: Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK,
             switch_group,
             alternate_group,
             sub_track_id,

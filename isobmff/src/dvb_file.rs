@@ -21,7 +21,7 @@ use alloc::vec::Vec;
 
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::len::{fit_u8, fit_u16, fit_u32, need_out};
-use broadcast_core::wire::{be_u16, be_u32, take};
+use broadcast_core::wire::{Reader, be_u16, be_u32, take};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{
@@ -91,14 +91,6 @@ const MAX_SAMPLE_INACCURACY_MAX: u32 = (1 << (U24_LEN as u32 * u8::BITS)) - 1;
 
 fn bit_error(what: &'static str) -> impl Fn(broadcast_core::bits::BitError) -> Error {
     move |_| Error::InvalidInput(what)
-}
-
-fn u24_be(bytes: &[u8], at: usize, what: &'static str) -> Result<u32> {
-    let mut cursor = at;
-    let slice = take(bytes, &mut cursor, U24_LEN, what)?;
-    Ok(slice
-        .iter()
-        .fold(0u32, |acc, byte| (acc << u8::BITS) | u32::from(*byte)))
 }
 
 // ---------------------------------------------------------------------------
@@ -261,7 +253,7 @@ impl IndexInaccuracy {
         let time_accuracy = Accuracy::from_value(first);
         let mut cursor = U8_LEN;
         let max_sample_inaccuracy = if sample_accuracy.provides_maximum() {
-            let value = u24_be(bytes, cursor, what)?;
+            let value = Reader::at(bytes, cursor).u24(what)?;
             cursor += U24_LEN;
             Some(value)
         } else {
@@ -994,12 +986,15 @@ impl<'a> Parse<'a> for DvbSampleToGroupBox {
         let stride = rest.len() / count;
         let entries = rest
             .chunks_exact(stride)
-            .map(|chunk| DvbIndexRecord {
-                sample_number: broadcast_core::wire::u32_at(chunk, 0),
-                sample_count: broadcast_core::wire::u32_at(chunk, U32_LEN),
-                element_payload: chunk[ELEMENT_HEADER_LEN..].to_vec(),
+            .map(|chunk| {
+                let mut head = Reader::new(chunk);
+                Ok(DvbIndexRecord {
+                    sample_number: head.u32("dstg sample_number")?,
+                    sample_count: head.u32("dstg sample_count")?,
+                    element_payload: chunk[ELEMENT_HEADER_LEN..].to_vec(),
+                })
             })
-            .collect();
+            .collect::<Result<_>>()?;
         Ok(Self {
             version,
             flags,
@@ -1551,7 +1546,7 @@ impl DvbIndexSampleEntry {
         let data_reference_index = be_u16(body, cursor, what)?;
         cursor += U16_LEN;
         let sample_number_offset =
-            broadcast_core::wire::i32_at(take(body, &mut cursor, U32_LEN, what)?, 0);
+            Reader::at(take(body, &mut cursor, U32_LEN, what)?, 0).i32("i32 field")?;
         let index_configuration = IndexConfiguration::parse_with_boxes(&body[cursor..])?;
         Ok(Self {
             level,

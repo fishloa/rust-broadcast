@@ -19,6 +19,7 @@
 use alloc::vec::Vec;
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::wire::{Reader, Writer};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
@@ -112,18 +113,8 @@ const VIEW_ID_MAX: u16 = (1 << (u16::BITS - VIEW_RESERVED_BITS)) - 1;
 const RRGN_RECT_LEN: usize = U16_LEN * 4;
 const U8_LEN: usize = 1;
 
-fn need_bytes(bytes: &[u8], n: usize, what: &'static str) -> Result<()> {
-    need_in(bytes, n, what).map_err(|_| Error::InvalidInput(what))
-}
-
-fn u16_be(bytes: &[u8], at: usize, what: &'static str) -> Result<u16> {
-    need_bytes(bytes, at + U16_LEN, what)?;
-    Ok(broadcast_core::wire::u16_at(bytes, at))
-}
-
-fn u32_be(bytes: &[u8], at: usize, what: &'static str) -> Result<u32> {
-    need_bytes(bytes, at + U32_LEN, what)?;
-    Ok(broadcast_core::wire::u32_at(bytes, at))
+fn invalid_input<E>(what: &'static str) -> impl FnOnce(E) -> Error {
+    move |_| Error::InvalidInput(what)
 }
 
 /// Parse a box's body after checking its type.
@@ -206,20 +197,24 @@ impl TierDependencyBox {
 
     /// Parse the payload after the box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        need_bytes(body, U16_LEN, "ldep entry_count")?;
-        let count = usize::from(broadcast_core::wire::u16_at(body, 0));
-        need_bytes(body, U16_LEN + count * U16_LEN, "ldep entries")?;
+        need_in(body, U16_LEN, "ldep entry_count").map_err(invalid_input("ldep entry_count"))?;
+        let count = usize::from(Reader::new(body).u16("ldep entry_count")?);
+        need_in(body, U16_LEN + count * U16_LEN, "ldep entries")
+            .map_err(invalid_input("ldep entries"))?;
+        let mut reader = Reader::at(body, U16_LEN);
         let entries = (0..count)
-            .map(|i| broadcast_core::wire::u16_at(body, U16_LEN + i * U16_LEN))
-            .collect();
+            .map(|_| reader.u16("ldep entry"))
+            .collect::<core::result::Result<_, _>>()?;
         Ok(Self { entries })
     }
 
     fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
         let count = broadcast_core::len::fit_u16(self.entries.len(), "ldep entry_count")?;
-        let mut cursor = write_u16(out, 0, count);
+        Writer::new(out).u16(count)?;
+        let mut cursor = U16_LEN;
         for entry in &self.entries {
-            cursor = write_u16(out, cursor, *entry);
+            Writer::at(out, cursor).u16(*entry)?;
+            cursor += U16_LEN;
         }
         Ok(cursor)
     }
@@ -294,22 +289,25 @@ impl BufferingBox {
 
     /// Parse the payload after the box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        need_bytes(body, U16_LEN, "buff operating_point_count")?;
-        let count = usize::from(broadcast_core::wire::u16_at(body, 0));
-        need_bytes(
+        need_in(body, U16_LEN, "buff operating_point_count")
+            .map_err(invalid_input("buff operating_point_count"))?;
+        let count = usize::from(Reader::at(body, 0).u16("u16 field")?);
+        need_in(
             body,
             U16_LEN + count * BUFF_ENTRY_LEN,
             "buff operating points",
-        )?;
+        )
+        .map_err(invalid_input("buff operating points"))?;
         let mut entries = Vec::with_capacity(count);
         for i in 0..count {
             let at = U16_LEN + i * BUFF_ENTRY_LEN;
             entries.push(BufferingEntry {
-                byte_rate: u32_be(body, at, "buff byte_rate")?,
-                cpb_size: u32_be(body, at + U32_LEN, "buff cpb_size")?,
-                dpb_size: u32_be(body, at + U32_PAIR_LEN, "buff dpb_size")?,
-                init_cpb_delay: u32_be(body, at + U32_TRIPLE_LEN, "buff init_cpb_delay")?,
-                init_dpb_delay: u32_be(body, at + U32_TRIPLE_LEN + U32_LEN, "buff init_dpb_delay")?,
+                byte_rate: Reader::at(body, at).u32("buff byte_rate")?,
+                cpb_size: Reader::at(body, at + U32_LEN).u32("buff cpb_size")?,
+                dpb_size: Reader::at(body, at + U32_PAIR_LEN).u32("buff dpb_size")?,
+                init_cpb_delay: Reader::at(body, at + U32_TRIPLE_LEN).u32("buff init_cpb_delay")?,
+                init_dpb_delay: Reader::at(body, at + U32_TRIPLE_LEN + U32_LEN)
+                    .u32("buff init_dpb_delay")?,
             });
         }
         Ok(Self { entries })
@@ -317,7 +315,8 @@ impl BufferingBox {
 
     fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
         let count = broadcast_core::len::fit_u16(self.entries.len(), "buff operating_point_count")?;
-        let mut cursor = write_u16(out, 0, count);
+        Writer::new(out).u16(count)?;
+        let mut cursor = U16_LEN;
         for entry in &self.entries {
             for value in [
                 entry.byte_rate,
@@ -326,7 +325,8 @@ impl BufferingBox {
                 entry.init_cpb_delay,
                 entry.init_dpb_delay,
             ] {
-                cursor = write_u32(out, cursor, value);
+                Writer::at(out, cursor).u32(value)?;
+                cursor += U32_LEN;
             }
         }
         Ok(cursor)
@@ -400,7 +400,7 @@ impl SvcDependencyRangeBox {
 
     /// Parse the payload after the box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        need_bytes(body, NARROW_BODY_LEN, "svdr")?;
+        need_in(body, NARROW_BODY_LEN, "svdr").map_err(invalid_input("svdr"))?;
         let mut reader = BitReader::new(&body[..NARROW_BODY_LEN]);
         let mut bits = |n: u32, what: &'static str| -> Result<u64> {
             reader.read_bits(n).map_err(|_| Error::InvalidInput(what))
@@ -520,14 +520,16 @@ impl InitialParameterSetBox {
 
     /// Parse the payload after the box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        need_bytes(body, 1, "svip sps_id_count")?;
+        need_in(body, 1, "svip sps_id_count").map_err(invalid_input("svip sps_id_count"))?;
         let sps_count = usize::from(body[0]);
-        need_bytes(body, 1 + sps_count, "svip SPS indices")?;
+        need_in(body, 1 + sps_count, "svip SPS indices")
+            .map_err(invalid_input("svip SPS indices"))?;
         let sps_indices = body[1..1 + sps_count].to_vec();
         let at = 1 + sps_count;
-        need_bytes(body, at + 1, "svip pps_id_count")?;
+        need_in(body, at + 1, "svip pps_id_count").map_err(invalid_input("svip pps_id_count"))?;
         let pps_count = usize::from(body[at]);
-        need_bytes(body, at + 1 + pps_count, "svip PPS indices")?;
+        need_in(body, at + 1 + pps_count, "svip PPS indices")
+            .map_err(invalid_input("svip PPS indices"))?;
         Ok(Self {
             sps_indices,
             pps_indices: body[at + 1..at + 1 + pps_count].to_vec(),
@@ -600,7 +602,7 @@ impl PriorityRangeBox {
 
     /// Parse the payload after the box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        need_bytes(body, NARROW_BODY_LEN, "svpr")?;
+        need_in(body, NARROW_BODY_LEN, "svpr").map_err(invalid_input("svpr"))?;
         let mut reader = BitReader::new(&body[..NARROW_BODY_LEN]);
         let mut bits = |n: u32, what: &'static str| -> Result<u64> {
             reader.read_bits(n).map_err(|_| Error::InvalidInput(what))
@@ -731,21 +733,22 @@ impl RectRegionBox {
 
     /// Parse the payload after the box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        need_bytes(body, U16_LEN + U8_LEN, "rrgn")?;
-        let base_region_tier_id = u16_be(body, 0, "rrgn base_region_tierID")?;
+        need_in(body, U16_LEN + U8_LEN, "rrgn").map_err(invalid_input("rrgn"))?;
+        let base_region_tier_id = Reader::at(body, 0).u16("rrgn base_region_tierID")?;
         let flags = body[U16_LEN];
         let dynamic_rect = flags & TOP_BIT != 0;
         let reserved = flags & !TOP_BIT;
         let region = if dynamic_rect {
             None
         } else {
-            need_bytes(body, U16_LEN + U8_LEN + RRGN_RECT_LEN, "rrgn region")?;
+            need_in(body, U16_LEN + U8_LEN + RRGN_RECT_LEN, "rrgn region")
+                .map_err(invalid_input("rrgn region"))?;
             let at = U16_LEN + U8_LEN;
             Some(RectRegionCoordinates {
-                horizontal_offset: u16_be(body, at, "rrgn horizontal_offset")?,
-                vertical_offset: u16_be(body, at + U16_LEN, "rrgn vertical_offset")?,
-                width: u16_be(body, at + U16_PAIR_LEN, "rrgn region_width")?,
-                height: u16_be(body, at + U16_TRIPLE_LEN, "rrgn region_height")?,
+                horizontal_offset: Reader::at(body, at).u16("rrgn horizontal_offset")?,
+                vertical_offset: Reader::at(body, at + U16_LEN).u16("rrgn vertical_offset")?,
+                width: Reader::at(body, at + U16_PAIR_LEN).u16("rrgn region_width")?,
+                height: Reader::at(body, at + U16_TRIPLE_LEN).u16("rrgn region_height")?,
             })
         };
         Ok(Self {
@@ -757,14 +760,19 @@ impl RectRegionBox {
     }
 
     fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
-        let mut cursor = write_u16(out, 0, self.base_region_tier_id);
+        Writer::new(out).u16(self.base_region_tier_id)?;
+        let mut cursor = U16_LEN;
         out[cursor] = self.reserved | (u8::from(self.dynamic_rect) * TOP_BIT);
         cursor += 1;
         if let Some(region) = self.region {
-            cursor = write_u16(out, cursor, region.horizontal_offset);
-            cursor = write_u16(out, cursor, region.vertical_offset);
-            cursor = write_u16(out, cursor, region.width);
-            cursor = write_u16(out, cursor, region.height);
+            Writer::at(out, cursor).u16(region.horizontal_offset)?;
+            cursor += U16_LEN;
+            Writer::at(out, cursor).u16(region.vertical_offset)?;
+            cursor += U16_LEN;
+            Writer::at(out, cursor).u16(region.width)?;
+            cursor += U16_LEN;
+            Writer::at(out, cursor).u16(region.height)?;
+            cursor += U16_LEN;
         }
         Ok(cursor)
     }
@@ -895,9 +903,9 @@ impl TierInfoBox {
 
     /// Parse the payload after the box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        need_bytes(body, TIRI_HEAD_LEN + TIRI_FLAGS_LEN, "tiri")?;
+        need_in(body, TIRI_HEAD_LEN + TIRI_FLAGS_LEN, "tiri").map_err(invalid_input("tiri"))?;
         let mut at = 0usize;
-        let tier_id = u16_be(body, at, "tiri tierID")?;
+        let tier_id = Reader::at(body, at).u16("tiri tierID")?;
         at += U16_LEN;
         let profile_indication = body[at];
         at += U8_LEN;
@@ -907,9 +915,9 @@ impl TierInfoBox {
         at += U8_LEN;
         let reserved = body[at];
         at += U8_LEN;
-        let visual_width = u16_be(body, at, "tiri visualWidth")?;
+        let visual_width = Reader::at(body, at).u16("tiri visualWidth")?;
         at += U16_LEN;
-        let visual_height = u16_be(body, at, "tiri visualHeight")?;
+        let visual_height = Reader::at(body, at).u16("tiri visualHeight")?;
         at += U16_LEN;
         let flags = body[at];
         at += U8_LEN;
@@ -924,12 +932,13 @@ impl TierInfoBox {
             discardable: (flags >> DISCARDABLE_SHIFT) & DISCARDABLE_MAX,
             constant_frame_rate: (flags >> CONSTANT_FRAME_RATE_SHIFT) & DISCARDABLE_MAX,
             reserved_frames: flags & RESERVED_FRAME_BITS_MAX,
-            frame_rate: u16_be(body, at, "tiri frameRate")?,
+            frame_rate: Reader::at(body, at).u16("tiri frameRate")?,
         })
     }
 
     fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
-        let mut cursor = write_u16(out, 0, self.tier_id);
+        Writer::new(out).u16(self.tier_id)?;
+        let mut cursor = U16_LEN;
         for value in [
             self.profile_indication,
             self.profile_compatibility,
@@ -939,13 +948,16 @@ impl TierInfoBox {
             out[cursor] = value;
             cursor += U8_LEN;
         }
-        cursor = write_u16(out, cursor, self.visual_width);
-        cursor = write_u16(out, cursor, self.visual_height);
+        Writer::at(out, cursor).u16(self.visual_width)?;
+        cursor += U16_LEN;
+        Writer::at(out, cursor).u16(self.visual_height)?;
+        cursor += U16_LEN;
         out[cursor] = (self.discardable << DISCARDABLE_SHIFT)
             | (self.constant_frame_rate << CONSTANT_FRAME_RATE_SHIFT)
             | self.reserved_frames;
         cursor += U8_LEN;
-        cursor = write_u16(out, cursor, self.frame_rate);
+        Writer::at(out, cursor).u16(self.frame_rate)?;
+        cursor += U16_LEN;
         Ok(cursor)
     }
 }
@@ -1025,14 +1037,15 @@ impl TierBitRateBox {
 
     /// Parse the payload after the box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        need_bytes(body, TIBR_LEN, "tibr")?;
+        need_in(body, TIBR_LEN, "tibr").map_err(invalid_input("tibr"))?;
         Ok(Self {
-            base_bit_rate: u32_be(body, 0, "tibr baseBitRate")?,
-            max_bit_rate: u32_be(body, U32_LEN, "tibr maxBitRate")?,
-            avg_bit_rate: u32_be(body, U32_PAIR_LEN, "tibr avgBitRate")?,
-            tier_base_bit_rate: u32_be(body, U32_TRIPLE_LEN, "tibr tierBaseBitRate")?,
-            tier_max_bit_rate: u32_be(body, U32_TRIPLE_LEN + U32_LEN, "tibr tierMaxBitRate")?,
-            tier_avg_bit_rate: u32_be(body, TIBR_LEN - U32_LEN, "tibr tierAvgBitRate")?,
+            base_bit_rate: Reader::at(body, 0).u32("tibr baseBitRate")?,
+            max_bit_rate: Reader::at(body, U32_LEN).u32("tibr maxBitRate")?,
+            avg_bit_rate: Reader::at(body, U32_PAIR_LEN).u32("tibr avgBitRate")?,
+            tier_base_bit_rate: Reader::at(body, U32_TRIPLE_LEN).u32("tibr tierBaseBitRate")?,
+            tier_max_bit_rate: Reader::at(body, U32_TRIPLE_LEN + U32_LEN)
+                .u32("tibr tierMaxBitRate")?,
+            tier_avg_bit_rate: Reader::at(body, TIBR_LEN - U32_LEN).u32("tibr tierAvgBitRate")?,
         })
     }
 
@@ -1045,9 +1058,11 @@ impl TierBitRateBox {
             self.tier_max_bit_rate,
             self.tier_avg_bit_rate,
         ];
-        Ok(rates
-            .into_iter()
-            .fold(0usize, |cursor, rate| write_u32(out, cursor, rate)))
+        let mut writer = Writer::new(out);
+        for rate in rates {
+            writer.u32(rate)?;
+        }
+        Ok(writer.position())
     }
 }
 
@@ -1182,17 +1197,18 @@ impl MultiviewGroupBox {
 
     /// Parse the payload after the box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        need_bytes(
+        need_in(
             body,
             FULLBOX_EXTRA_SIZE + U32_LEN + U16_LEN + U8_LEN,
             "mvcg",
-        )?;
+        )
+        .map_err(invalid_input("mvcg"))?;
         let version = body[0];
-        let flags = broadcast_core::wire::u24_at(body, 1);
+        let flags = Reader::at(body, 1).u24("u24 field")?;
         let mut at = FULLBOX_EXTRA_SIZE;
-        let multiview_group_id = u32_be(body, at, "mvcg multiview_group_id")?;
+        let multiview_group_id = Reader::at(body, at).u32("mvcg multiview_group_id")?;
         at += U32_LEN;
-        let count = usize::from(u16_be(body, at, "mvcg num_entries")?);
+        let count = usize::from(Reader::at(body, at).u16("mvcg num_entries")?);
         at += U16_LEN;
         let reserved = body[at];
         at += U8_LEN;
@@ -1221,9 +1237,11 @@ impl MultiviewGroupBox {
         out[0] = self.version;
         out[1..FULLBOX_EXTRA_SIZE].copy_from_slice(&self.flags.to_be_bytes()[1..]);
         let mut cursor = FULLBOX_EXTRA_SIZE;
-        cursor = write_u32(out, cursor, self.multiview_group_id);
+        Writer::at(out, cursor).u32(self.multiview_group_id)?;
+        cursor += U32_LEN;
         let count = broadcast_core::len::fit_u16(self.entries.len(), "mvcg num_entries")?;
-        cursor = write_u16(out, cursor, count);
+        Writer::at(out, cursor).u16(count)?;
+        cursor += U16_LEN;
         out[cursor] = self.reserved;
         cursor += U8_LEN;
         for entry in &self.entries {
@@ -1273,11 +1291,12 @@ impl MultiviewGroupEntry {
     }
 
     fn write_payload(&self, out: &mut [u8], at: usize) -> Result<usize> {
-        Ok(match self {
-            Self::Track { track_id } => write_u32(out, at, *track_id),
+        let mut writer = Writer::at(out, at);
+        match self {
+            Self::Track { track_id } => writer.u32(*track_id)?,
             Self::TrackTier { track_id, tier_id } => {
-                let cursor = write_u32(out, at, *track_id);
-                write_u16(out, cursor, *tier_id)
+                writer.u32(*track_id)?;
+                writer.u16(*tier_id)?;
             }
             Self::OutputView {
                 output_view_id,
@@ -1285,7 +1304,7 @@ impl MultiviewGroupEntry {
             } => {
                 let value =
                     (u16::from(*reserved) << VIEW_RESERVED_BITS) | (*output_view_id & VIEW_ID_MAX);
-                write_u16(out, at, value)
+                writer.u16(value)?;
             }
             Self::ViewRange {
                 start_view_id,
@@ -1294,40 +1313,40 @@ impl MultiviewGroupEntry {
             } => {
                 let head =
                     (u16::from(*reserved) << VIEW_RESERVED_BITS) | (*start_view_id & VIEW_ID_MAX);
-                let cursor = write_u16(out, at, head);
-                write_u16(out, cursor, *view_count)
+                writer.u16(head)?;
+                writer.u16(*view_count)?;
             }
-            Self::Other { data, .. } => {
-                out[at..at + data.len()].copy_from_slice(data);
-                at + data.len()
-            }
-        })
+            Self::Other { data, .. } => writer.bytes(data)?,
+        }
+        Ok(writer.position())
     }
 
     fn parse(entry_type: u8, body: &[u8]) -> Result<(Self, usize)> {
         Ok(match entry_type {
             0 => {
-                need_bytes(body, U32_LEN, "mvcg track_id")?;
+                need_in(body, U32_LEN, "mvcg track_id").map_err(invalid_input("mvcg track_id"))?;
                 (
                     Self::Track {
-                        track_id: u32_be(body, 0, "mvcg track_id")?,
+                        track_id: Reader::at(body, 0).u32("mvcg track_id")?,
                     },
                     U32_LEN,
                 )
             }
             1 => {
-                need_bytes(body, U32_LEN + U16_LEN, "mvcg track tier")?;
+                need_in(body, U32_LEN + U16_LEN, "mvcg track tier")
+                    .map_err(invalid_input("mvcg track tier"))?;
                 (
                     Self::TrackTier {
-                        track_id: u32_be(body, 0, "mvcg track_id")?,
-                        tier_id: u16_be(body, U32_LEN, "mvcg tier_id")?,
+                        track_id: Reader::at(body, 0).u32("mvcg track_id")?,
+                        tier_id: Reader::at(body, U32_LEN).u16("mvcg tier_id")?,
                     },
                     U32_LEN + U16_LEN,
                 )
             }
             2 => {
-                need_bytes(body, U16_LEN, "mvcg output_view_id")?;
-                let value = u16_be(body, 0, "mvcg output_view_id")?;
+                need_in(body, U16_LEN, "mvcg output_view_id")
+                    .map_err(invalid_input("mvcg output_view_id"))?;
+                let value = Reader::at(body, 0).u16("mvcg output_view_id")?;
                 (
                     Self::OutputView {
                         reserved: view_reserved(value),
@@ -1337,12 +1356,13 @@ impl MultiviewGroupEntry {
                 )
             }
             3 => {
-                need_bytes(body, U16_PAIR_LEN, "mvcg view range")?;
-                let start = u16_be(body, 0, "mvcg start_view_id")?;
+                need_in(body, U16_PAIR_LEN, "mvcg view range")
+                    .map_err(invalid_input("mvcg view range"))?;
+                let start = Reader::at(body, 0).u16("mvcg start_view_id")?;
                 (
                     Self::ViewRange {
                         start_view_id: start & VIEW_ID_MAX,
-                        view_count: u16_be(body, U16_LEN, "mvcg view_count")?,
+                        view_count: Reader::at(body, U16_LEN).u16("mvcg view_count")?,
                         reserved: view_reserved(start),
                     },
                     U16_PAIR_LEN,
@@ -1427,35 +1447,38 @@ impl MultiviewRelationAttributeBox {
 
     /// Parse the payload after the box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        need_bytes(body, FULLBOX_EXTRA_SIZE + U16_LEN, "mvra")?;
+        need_in(body, FULLBOX_EXTRA_SIZE + U16_LEN, "mvra").map_err(invalid_input("mvra"))?;
         let version = body[0];
-        let flags = broadcast_core::wire::u24_at(body, 1);
+        let flags = Reader::at(body, 1).u24("u24 field")?;
         let mut at = FULLBOX_EXTRA_SIZE;
-        let common_count = usize::from(u16_be(body, at, "mvra num_common_attributes")?);
+        let common_count = usize::from(Reader::at(body, at).u16("mvra num_common_attributes")?);
         at += U16_LEN;
-        need_bytes(
+        need_in(
             body,
             at + common_count * U32_PAIR_LEN + U16_LEN,
             "mvra common attributes",
-        )?;
+        )
+        .map_err(invalid_input("mvra common attributes"))?;
         let mut common = Vec::with_capacity(common_count);
         for _ in 0..common_count {
             common.push((
-                u32_be(body, at, "mvra common_attribute")?,
-                u32_be(body, at + U32_LEN, "mvra common_value")?,
+                Reader::at(body, at).u32("mvra common_attribute")?,
+                Reader::at(body, at + U32_LEN).u32("mvra common_value")?,
             ));
             at += U32_PAIR_LEN;
         }
-        let diff_count = usize::from(u16_be(body, at, "mvra num_differentiating_attributes")?);
+        let diff_count =
+            usize::from(Reader::at(body, at).u16("mvra num_differentiating_attributes")?);
         at += U16_LEN;
-        need_bytes(
+        need_in(
             body,
             at + diff_count * U32_LEN,
             "mvra differentiating attributes",
-        )?;
+        )
+        .map_err(invalid_input("mvra differentiating attributes"))?;
         let differentiating = (0..diff_count)
-            .map(|i| u32_be(body, at + i * U32_LEN, "mvra differentiating_attribute"))
-            .collect::<Result<Vec<u32>>>()?;
+            .map(|i| Reader::at(body, at + i * U32_LEN).u32("mvra differentiating_attribute"))
+            .collect::<core::result::Result<Vec<u32>, _>>()?;
         Ok(Self {
             version,
             flags,
@@ -1471,16 +1494,21 @@ impl MultiviewRelationAttributeBox {
         out[1..FULLBOX_EXTRA_SIZE].copy_from_slice(&self.flags.to_be_bytes()[1..]);
         let mut cursor = FULLBOX_EXTRA_SIZE;
         let common = broadcast_core::len::fit_u16(self.common.len(), "mvra common count")?;
-        cursor = write_u16(out, cursor, common);
+        Writer::at(out, cursor).u16(common)?;
+        cursor += U16_LEN;
         for (attribute, value) in &self.common {
-            cursor = write_u32(out, cursor, *attribute);
-            cursor = write_u32(out, cursor, *value);
+            Writer::at(out, cursor).u32(*attribute)?;
+            cursor += U32_LEN;
+            Writer::at(out, cursor).u32(*value)?;
+            cursor += U32_LEN;
         }
         let diff =
             broadcast_core::len::fit_u16(self.differentiating.len(), "mvra differentiating count")?;
-        cursor = write_u16(out, cursor, diff);
+        Writer::at(out, cursor).u16(diff)?;
+        cursor += U16_LEN;
         for attribute in &self.differentiating {
-            cursor = write_u32(out, cursor, *attribute);
+            Writer::at(out, cursor).u32(*attribute)?;
+            cursor += U32_LEN;
         }
         Ok(cursor)
     }
@@ -1513,20 +1541,6 @@ fn narrow(value: u64, max: u64) -> Result<u8> {
     }
     broadcast_core::len::fit_u8(value as usize, "bit field")
         .map_err(|_| Error::InvalidInput("bit field wider than a byte"))
-}
-
-fn write_u16(out: &mut [u8], at: usize, value: u16) -> usize {
-    if let Some(slot) = out.get_mut(at..at + U16_LEN) {
-        slot.copy_from_slice(&value.to_be_bytes());
-    }
-    at + U16_LEN
-}
-
-fn write_u32(out: &mut [u8], at: usize, value: u32) -> usize {
-    if let Some(slot) = out.get_mut(at..at + U32_LEN) {
-        slot.copy_from_slice(&value.to_be_bytes());
-    }
-    at + U32_LEN
 }
 
 #[cfg(test)]

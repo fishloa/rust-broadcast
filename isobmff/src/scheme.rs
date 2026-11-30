@@ -17,7 +17,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{be_u32, u24_at};
+use broadcast_core::wire::{Reader, be_u32};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
@@ -59,7 +59,7 @@ fn parse_scheme_type_box(body: &[u8]) -> Result<SchemeTypeBox> {
     SchemeTypeBox::parse_body(
         &body[FULLBOX_EXTRA_SIZE..],
         body[0],
-        u24_at(body, 1) & FULLBOX_FLAGS_MASK,
+        Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK,
     )
 }
 
@@ -138,7 +138,7 @@ impl CompatibleSchemeTypeBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE + CSCH_FIXED_BODY_LEN, "csch")?;
         let version = body[0];
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let scheme_type = body[FULLBOX_EXTRA_SIZE..FULLBOX_EXTRA_SIZE + BOX_TYPE_SIZE]
             .try_into()
             .map_err(|_| Error::InvalidInput("csch scheme_type"))?;
@@ -250,7 +250,7 @@ impl SamplePackingInformationBox {
         need_in(body, FULLBOX_EXTRA_SIZE + 1, "spki")?;
         Ok(Self {
             version: body[0],
-            flags: u24_at(body, 1) & FULLBOX_FLAGS_MASK,
+            flags: Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK,
             mode: body[FULLBOX_EXTRA_SIZE],
         })
     }

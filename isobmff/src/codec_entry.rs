@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 
 use broadcast_core::Serialize;
 use broadcast_core::len::need_out;
-use broadcast_core::wire::u16_at;
+use broadcast_core::wire::Reader;
 
 use crate::box_support::{OpaqueBox, capture_children, put};
 use crate::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, box_len, parse_box, write_box_header};
@@ -409,7 +409,7 @@ impl<C: EntryChild> PlainCodecEntry<C> {
         Ok(Self {
             fourcc,
             reserved,
-            data_reference_index: u16_at(body, SAMPLE_ENTRY_RESERVED_LEN),
+            data_reference_index: Reader::at(body, SAMPLE_ENTRY_RESERVED_LEN).u16("u16 field")?,
             children,
             trailing,
         })
