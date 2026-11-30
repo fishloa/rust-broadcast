@@ -501,8 +501,19 @@ impl CencEncryptStage {
         {
             return Err(Error::InvalidInput(CTR_OVERLAP));
         }
+        if matches!(self.cfg.iv, IvGen::Counter) {
+            if self.ranges.values().any(|previous_end| *previous_end > start) {
+                return Err(Error::InvalidInput(CTR_OVERLAP));
+            }
+            self.ranges.clear();
+        }
         self.ranges.insert(start, end);
         Ok(())
+    }
+
+    #[cfg(test)]
+    fn recorded_ranges(&self) -> usize {
+        self.ranges.len()
     }
 }
 
@@ -1028,6 +1039,53 @@ mod tests {
         let mut stage = CencEncryptStage::new(KEY, cfg).expect("config");
         let err = drive(&mut stage, &media).expect_err("overlapping ranges");
         assert!(matches!(err, Error::InvalidInput(_)), "got {err:?}");
+    }
+
+    const LONG_RUN_SAMPLES: usize = 200_000;
+
+    #[test]
+    fn counter_mode_keeps_constant_overlap_state_over_a_long_run() {
+        let media = clear_media();
+        let track = &media.tracks[0];
+        let id = track.spec.track_id;
+        let template = crate::Sample::timed(alloc::vec![0u8; 16], 0, 0, None);
+        let mut cfg = cenc_cfg();
+        cfg.subsample = SubsamplePolicy::WholeSample;
+        let mut stage = CencEncryptStage::new(KEY, cfg).expect("config");
+        stage
+            .feed(
+                MuxInput::Track(Box::new(track.spec.clone())),
+                Timestamp::ZERO,
+            )
+            .expect("track");
+        for _ in 0..LONG_RUN_SAMPLES {
+            stage
+                .feed(
+                    MuxInput::Sample {
+                        track: id,
+                        sample: template.clone(),
+                    },
+                    Timestamp::ZERO,
+                )
+                .expect("sample");
+            while stage.poll().is_some() {}
+        }
+        assert_eq!(stage.next_counter(), LONG_RUN_SAMPLES as u64);
+        assert_eq!(stage.recorded_ranges(), 1);
+    }
+
+    #[test]
+    fn counter_mode_still_refuses_a_reused_counter_range() {
+        let mut stage = CencEncryptStage::new(KEY, cenc_cfg()).expect("config");
+        let iv = 5u64.to_be_bytes();
+        stage.check_ctr_range(&iv, 32, &[]).expect("first");
+        let earlier = 4u64.to_be_bytes();
+        stage
+            .check_ctr_range(&earlier, 32, &[])
+            .expect_err("a counter behind the high-water mark");
+        stage
+            .check_ctr_range(&iv, 32, &[])
+            .expect_err("the same counter again");
     }
 
     #[test]
