@@ -89,7 +89,8 @@ pub(crate) async fn run_rtsp_with(
     let mut config = Config::relay();
     config.kind = SourceKind::Rtsp;
     config.max_queued_bytes = crate::source::LIVE_EVENT_QUEUE_BYTES;
-    let config = config.with_timeouts(timeouts);
+    let mut config = config.with_timeouts(timeouts);
+    route.target.reconnect.apply_healthy(&mut config);
     let step = SessionStep::open(
         &route.target.url,
         config,

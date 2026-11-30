@@ -126,6 +126,7 @@ fn session_config(route: &DashPullRoute) -> Config {
     config.max_inflight_segments = SEGMENT_WINDOW;
     config.max_segment_failures = MAX_SEGMENT_FAILURES;
     config.max_key_failures = MAX_INIT_FAILURES;
+    route.target.reconnect.apply_healthy(&mut config);
     config
 }
 
