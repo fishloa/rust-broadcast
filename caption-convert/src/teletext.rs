@@ -8,7 +8,7 @@
 //! documented losses (no enhancement packets, no styling, no sub-code page
 //! selection).
 
-use crate::cue::{Cue, OpenCue, TeletextCueExtractor};
+use crate::cue::TeletextCueExtractor;
 use crate::error::Error;
 use alloc::vec::Vec;
 use dvb_vbi::{DataField, DataUnitId, DataUnitPayload, TeletextDataField};
