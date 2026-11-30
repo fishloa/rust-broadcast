@@ -70,6 +70,8 @@ pub struct SegmentDemux {
     /// The track set the stage keeps across segments, seeded from the init.
     init_tracks: Vec<TrackSpec>,
 
+    /// The init's tracks [`ProtectedTracks::Report`] leaves out, reported once.
+    init_skipped: Vec<SkippedTrack>,
     /// The segment being fed, folded as its events arrive.
     pending_output: SegmentOutput,
 }
@@ -92,13 +94,22 @@ impl SegmentDemux {
         stage.feed(Mp4Input::Next(init), Timestamp::ZERO)?;
         stage.feed(Mp4Input::SegmentEnd, Timestamp::ZERO)?;
         let init_tracks: Vec<TrackSpec> = stage.init_tracks().cloned().collect();
+        let mut skipped_tracks = alloc::collections::BTreeSet::new();
+        let mut init_skipped = Vec::new();
+        for spec in &init_tracks {
+            if let Some(skipped) = protected_data_track(spec, policy) {
+                skipped_tracks.insert(spec.track_id.value());
+                init_skipped.push(skipped);
+            }
+        }
         Ok(Self {
             init: init.to_vec(),
             stage,
             policy,
-            skipped_tracks: alloc::collections::BTreeSet::new(),
+            skipped_tracks,
             poisoned: None,
             init_tracks,
+            init_skipped,
             pending_output: SegmentOutput::default(),
         })
     }
@@ -158,6 +169,13 @@ impl SegmentDemux {
         }
         output.init_tracks = self.init_tracks.clone();
         output
+    }
+
+    /// The init's tracks [`ProtectedTracks::Report`] leaves out, as
+    /// [`SkippedTrack`]s.
+    #[must_use]
+    pub fn init_skipped(&self) -> Vec<SkippedTrack> {
+        self.init_skipped.clone()
     }
 
     /// The Initialization Section's modelled tracks, protected ones left out
@@ -227,12 +245,13 @@ impl SegmentDemux {
     /// Rebuild the stage from its init after a damaged segment: the reader's
     /// per-track state dies with the old stage, so a fresh one is fed the init
     /// and seeded before the next segment.
-    fn restart(&mut self) {
+    pub fn restart(&mut self) {
         match Self::new(&self.init, self.policy) {
             Ok(fresh) => {
                 self.stage = fresh.stage;
                 self.skipped_tracks = fresh.skipped_tracks;
                 self.init_tracks = fresh.init_tracks;
+                self.init_skipped = fresh.init_skipped;
             }
             Err(error) => self.poisoned = Some(error),
         }

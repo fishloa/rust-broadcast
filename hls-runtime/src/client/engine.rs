@@ -21,7 +21,7 @@ use broadcast_hls::{
 use isobmff::cenc::KEY_LEN;
 use transmux::sample_aes::{BLOCK_LEN, aes128_decrypt_segment};
 use transmux::segment_demux::{ProtectedTracks, SegmentDemux, SegmentOutput};
-use transmux::{DemuxEvent, Sample, StreamingTsDemux, TrackSpec};
+use transmux::{DemuxEvent, Sample, SkippedTrack, StreamingTsDemux, TrackSpec};
 
 use super::action::{Action, BlockingReload, KeyId, ResourceId};
 use super::error::{Error, Result};
@@ -181,6 +181,9 @@ struct InitSlot {
     demux: Option<SegmentDemux>,
     /// The stage's error from reading this init, if it could not.
     demux_error: Option<transmux::Error>,
+    /// The init's tracks the stage leaves out (a sample-encrypted track);
+    /// reported with the first segment.
+    init_skipped: Vec<SkippedTrack>,
     /// Track specs the stage has announced for this init.
     specs: Vec<TrackSpec>,
     /// Whether the stage has announced any track (added or abandoned) for this
@@ -1510,6 +1513,7 @@ impl HlsClient {
                 skipped_reported: BTreeSet::new(),
                 demux: None,
                 demux_error: None,
+                init_skipped: Vec::new(),
                 specs: Vec::new(),
                 tracks_known: false,
             },
@@ -2480,8 +2484,12 @@ impl HlsClient {
         };
         state.demux = None;
         state.demux_error = None;
+        state.init_skipped.clear();
         match SegmentDemux::new(plain, ProtectedTracks::Keep) {
-            Ok(demux) => state.demux = Some(demux),
+            Ok(demux) => {
+                state.init_skipped = demux.init_skipped();
+                state.demux = Some(demux);
+            }
             Err(err) => state.demux_error = Some(err),
         }
     }
@@ -2511,7 +2519,10 @@ impl HlsClient {
             };
             match demux.segment(bytes) {
                 Ok(folded) => folded,
-                Err(source) => return Err(Error::Demux { id, source }),
+                Err(source) => {
+                    demux.restart();
+                    return Err(Error::Demux { id, source });
+                }
             }
         };
         let (specs, damaged, abandoned, samples, damage_reports) = {
@@ -2527,16 +2538,9 @@ impl HlsClient {
                 init_tracks,
                 ..
             } = folded;
-            for spec in init_tracks {
+            if !init_tracks.is_empty() {
                 state.tracks_known = true;
-                match state
-                    .specs
-                    .iter_mut()
-                    .find(|existing| existing.track_id == spec.track_id)
-                {
-                    Some(existing) => *existing = spec,
-                    None => state.specs.push(spec),
-                }
+                state.specs = init_tracks;
             }
             let mut specs = state.specs.clone();
             specs.sort_by_key(|spec| spec.track_id);
@@ -3936,6 +3940,7 @@ mod tests {
                 skipped_reported: BTreeSet::new(),
                 demux: None,
                 demux_error: None,
+                init_skipped: Vec::new(),
                 specs: Vec::new(),
                 tracks_known: false,
             },
