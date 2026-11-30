@@ -24,7 +24,7 @@
 //!   [`crate::metric_names`]'s module docs for why that is stated rather than left
 //!   to be discovered from an always-zero metric.
 
-use scte35_splice::{SpliceInfoSection, judge_splice_time, splice_event};
+use scte35_splice::{CueTiming, SpliceInfoSection, classify_cue_timing, splice_event};
 
 use broadcast_core::Parse;
 
@@ -112,20 +112,16 @@ pub fn check_section(section: &[u8], now_pts: u64) -> Scte35Sanity {
         "kind" => event.kind()
     );
 
-    if event.times.is_empty() {
-        record_counter!(crate::metric_names::SCTE35_IMMEDIATE_TOTAL);
-        return Scte35Sanity::Immediate;
-    }
-
-    if event
-        .times
-        .iter()
-        .any(|&target| !judge_splice_time(target, now_pts))
-    {
-        record_counter!(crate::metric_names::SCTE35_PTS_IN_PAST_TOTAL);
-        Scte35Sanity::InPast
-    } else {
-        Scte35Sanity::InFuture
+    match classify_cue_timing(&event.times, now_pts) {
+        CueTiming::Immediate => {
+            record_counter!(crate::metric_names::SCTE35_IMMEDIATE_TOTAL);
+            Scte35Sanity::Immediate
+        }
+        CueTiming::InPast => {
+            record_counter!(crate::metric_names::SCTE35_PTS_IN_PAST_TOTAL);
+            Scte35Sanity::InPast
+        }
+        CueTiming::InFuture | _ => Scte35Sanity::InFuture,
     }
 }
 
@@ -221,7 +217,7 @@ mod tests {
     fn judgement_is_correct_across_the_33_bit_wrap() {
         let now = PTS_MODULUS - 1_000;
         let target = 2_000;
-        assert!(judge_splice_time(target, now));
+        assert!(scte35_splice::judge_splice_time(target, now));
     }
 
     /// W-CP-1: a cue whose `pts_adjustment` rebases a stale-looking

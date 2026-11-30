@@ -180,36 +180,6 @@ pub struct ConformanceSample {
     pub count: u64,
 }
 
-/// Where one SCTE-35 cue's target lands relative to the reference "now".
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CueTiming {
-    /// No target time at all: `splice_immediate_flag`, or every splice time
-    /// has `time_specified_flag == 0` (ANSI/SCTE 35 §9.7.3.1).
-    Immediate,
-    /// The target is at, or ahead of, the reference "now".
-    InFuture,
-    /// The target had already elapsed when the cue arrived.
-    InPast,
-}
-
-/// Judge one cue's effective target times against `now_pts`, both on the
-/// 33-bit 90 kHz clock with carry ignored (ANSI/SCTE 35 §9.2, §9.6.1).
-/// One elapsed component makes the whole cue late — a cue the splicer would
-/// act on too early on that component.
-pub(crate) fn cue_timing(times: &[u64], now_pts: u64) -> CueTiming {
-    if times.is_empty() {
-        return CueTiming::Immediate;
-    }
-    if times
-        .iter()
-        .all(|&target| scte35_splice::judge_splice_time(target, now_pts))
-    {
-        CueTiming::InFuture
-    } else {
-        CueTiming::InPast
-    }
-}
-
 /// A per-PID boolean figure in a [`WatchSnapshot`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -549,10 +519,14 @@ impl WatchState {
                 .is_some_and(|af| af.discontinuity_indicator),
             |observation| {
                 *events_total += 1;
-                match cue_timing(observation.event.times.as_slice(), now_pts) {
-                    CueTiming::Immediate => *immediate_total += 1,
-                    CueTiming::InFuture => *future_total += 1,
-                    CueTiming::InPast => *past_total += 1,
+                match scte35_splice::classify_cue_timing(
+                    observation.event.times.as_slice(),
+                    now_pts,
+                ) {
+                    scte35_splice::CueTiming::Immediate => *immediate_total += 1,
+                    scte35_splice::CueTiming::InFuture => *future_total += 1,
+                    scte35_splice::CueTiming::InPast => *past_total += 1,
+                    _ => {}
                 }
             },
         );
@@ -2121,19 +2095,17 @@ pub(crate) mod tests {
         );
     }
 
-    /// The shared cue-sanity engine (`scte35_splice::judge_splice_time`) is
-    /// what `compliance-probe` reports through its own names. A cue whose
-    /// target has already elapsed is `in_past`, one exactly at "now" is
-    /// `in_future`, and a cue carrying no time at all is `immediate`.
+    /// The shared cue-timing rule (`scte35_splice::classify_cue_timing`) is
+    /// what `compliance-probe` reports through its own names: this watch
+    /// tallies the same three outcomes.
     #[test]
     fn scte35_cue_timing_classifies_against_the_reference_now() {
+        use scte35_splice::{CueTiming, classify_cue_timing};
         let now = 90_000u64 * 10;
-        assert_eq!(cue_timing(&[], now), CueTiming::Immediate);
-        assert_eq!(cue_timing(&[now], now), CueTiming::InFuture);
-        assert_eq!(cue_timing(&[now + 90_000], now), CueTiming::InFuture);
-        assert_eq!(cue_timing(&[now - 90_000], now), CueTiming::InPast);
+        assert_eq!(classify_cue_timing(&[], now), CueTiming::Immediate);
+        assert_eq!(classify_cue_timing(&[now], now), CueTiming::InFuture);
         assert_eq!(
-            cue_timing(&[now + 90_000, now - 90_000], now),
+            classify_cue_timing(&[now + 90_000, now - 90_000], now),
             CueTiming::InPast,
             "one elapsed component makes the whole cue late"
         );
