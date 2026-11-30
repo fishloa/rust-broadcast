@@ -1023,7 +1023,7 @@ fn build_moov(
                 flags: 0,
                 creation_time: movie.creation_time,
                 modification_time: movie.modification_time,
-                timescale: movie.timescale,
+                timescale: Some(movie.timescale),
                 duration: max_presentation,
                 rate: MVHD_RATE_UNITY,
                 volume: MVHD_VOLUME_UNITY,

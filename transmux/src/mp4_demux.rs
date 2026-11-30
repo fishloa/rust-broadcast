@@ -1254,6 +1254,25 @@ impl Stage for Mp4Demux {
     }
 }
 
+/// Feed a validating (`Mode::Strict`) `Mp4Demux` the CMAF init fixture with
+/// the timescale of its first `fourcc` header (`mvhd` or `mdhd`) set to 0:
+/// the boundary where a wire zero timescale meets this crate.
+#[cfg(test)]
+pub(crate) fn feed_zero_timescale(fourcc: &[u8; 4]) -> Result<()> {
+    let mut bytes = test_fixtures::read("hls/cmaf-fmp4/init.mp4");
+    let at = bytes
+        .windows(fourcc.len())
+        .position(|window| window == fourcc)
+        .expect("the header is in the fixture")
+        - 4;
+    let timescale = if bytes[at + 8] == 1 { at + 28 } else { at + 20 };
+    bytes[timescale..timescale + 4].fill(0);
+    let mut demux =
+        Mp4Demux::sequential(Mp4DemuxConfig::default().with_mode(isobmff::Mode::Strict));
+    demux.feed(Mp4Input::Next(&bytes), Timestamp::ZERO)?;
+    demux.finish()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

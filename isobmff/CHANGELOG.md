@@ -288,6 +288,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `MovieHeaderBox::timescale` and `MediaHeaderBox::timescale` are
+  `Option<Timescale>`: the box layer carries a wire `timescale` of 0 as `None`
+  and writes it back byte for byte (it refused the whole box, and with it the
+  `trak`/`moov`), and `raw_timescale()` returns the wire value. The meaning check
+  moved to the users: the reader drops a track whose `mdhd` timescale is 0 with
+  a dropped-track report (`Mode::Strict`: the same `InvalidValue` error), and
+  reads a zero `mvhd` timescale as 1 with `Warning::ZeroMovieTimescale`.
+  `ser_timescale` takes `&Option<Timescale>` and serialises 0 for `None`. The
+  `emsg` and `sidx` timescales still refuse 0 at parse (#4302).
 - `quicktime::AudioChannelLayoutAtom::new` takes a `ChannelLayoutTag` and a
   `ChannelBitmap`; `channel_layout_tag()` returns the typed tag (`.value()` is the
   word), `reserved1()` is `channel_bitmap()`, `reserved2()` is

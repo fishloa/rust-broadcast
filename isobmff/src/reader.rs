@@ -138,6 +138,15 @@ const WHAT_EXTERNAL_DATA: &str = "external-data-reference";
 /// What a duration derived from the samples is reported as.
 const WHAT_DURATION_DERIVED: &str = "duration-derived";
 
+/// A header's zero `timescale`: no time in it can mean anything.
+fn zero_timescale() -> Error {
+    Error::InvalidValue(broadcast_core::error::InvalidValue {
+        field: "timescale",
+        value: 0,
+        reason: "must be non-zero",
+    })
+}
+
 /// The report for a `trak` whose own structure cannot be read.
 fn track_dropped(offset: u64) -> broadcast_core::damage::Damage {
     broadcast_core::damage::Damage::new(
@@ -239,7 +248,9 @@ fn inherit_movie_duration(
     if movie.mvhd.duration != 0 || movie.mvex.is_some() {
         return;
     }
-    let movie_timescale = movie.mvhd.timescale;
+    let Some(movie_timescale) = movie.mvhd.timescale else {
+        return;
+    };
     let longest = movie
         .tracks
         .iter()
@@ -247,7 +258,7 @@ fn inherit_movie_duration(
             let mdhd = trak.mdia.as_ref()?.mdhd.as_ref()?;
             Some(rescale_floor(
                 crate::sample_table::declared_duration(sample_table(trak)?)?,
-                mdhd.timescale,
+                mdhd.timescale?,
                 movie_timescale,
             ))
         })
@@ -1062,7 +1073,7 @@ impl TrackInfo {
                 .hdlr
                 .as_ref()
                 .map_or([0u8; BOX_TYPE_SIZE], |hdlr| hdlr.handler_type),
-            timescale: mdhd.timescale,
+            timescale: mdhd.timescale.ok_or_else(zero_timescale)?,
             duration: mdhd.duration,
             header: trak.tkhd.clone(),
             references,
@@ -1979,10 +1990,11 @@ impl Reader {
         })
     }
 
-    /// The movie timescale (`mvhd.timescale`), once `moov` is parsed.
+    /// The movie timescale (`mvhd.timescale`), once `moov` is parsed (a zero
+    /// one is reported and read as 1).
     #[must_use]
     pub fn movie_timescale(&self) -> Option<Timescale> {
-        self.movie.as_ref().map(|movie| movie.mvhd.timescale)
+        self.movie.as_ref().and_then(|movie| movie.mvhd.timescale)
     }
 
     /// The forms of the index boxes around the fragments: the `sidx` that
@@ -3241,6 +3253,25 @@ impl Reader {
             &repaired
         };
         self.report_notes(core::mem::take(&mut notes));
+        if movie.mvhd.timescale.is_none() {
+            if !self.tolerated() {
+                return Err(zero_timescale());
+            }
+            // The movie timescale only scales `mvhd`/`elst` durations; a zero
+            // one is read as 1 and reported, as no duration in it can mean
+            // anything.
+            movie.mvhd.timescale = Some(broadcast_core::timescale!(1));
+            let offset = parse_box(source)
+                .ok()
+                .and_then(|(movie_box, _)| {
+                    child(movie_box.body, b"mvhd", TRAK_DEPTH, &self.config.limits)
+                        .ok()
+                        .flatten()
+                })
+                .and_then(|mvhd| range_in(source, mvhd, range.offset))
+                .map_or(range.offset, |located| located.offset);
+            self.warn(Warning::ZeroMovieTimescale { offset });
+        }
         let unreadable_tracks = movie.opaque.iter().any(|child| child.box_type == TRAK);
         if movie.tracks.is_empty()
             && movie.mvex.is_none()
@@ -4150,7 +4181,7 @@ fn build_track_info(
     Ok(TrackInfo {
         track_id: trak.tkhd.track_id,
         handler: hdlr.handler_type,
-        timescale: mdhd.timescale,
+        timescale: mdhd.timescale.ok_or_else(zero_timescale)?,
         duration: mdhd.duration,
         header: trak.tkhd.clone(),
         references,
@@ -4482,10 +4513,6 @@ const SANITIZE_MAX_DEPTH: u32 = 16;
 
 /// Offset of the byte after a `meta` box's FullBox header.
 const META_BODY_START: usize = BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE;
-/// Body offset of the `mvhd` timescale in the version 0 form.
-const MVHD_V0_TIMESCALE_BODY_OFFSET: usize = FULLBOX_EXTRA_SIZE + 8;
-/// Body offset of the `mvhd` timescale in the version 1 form.
-const MVHD_V1_TIMESCALE_BODY_OFFSET: usize = FULLBOX_EXTRA_SIZE + 16;
 
 /// Container four-CCs the permissive `moov` sanitizer descends.
 const SANITIZE_CONTAINERS: &[[u8; BOX_TYPE_SIZE]] = &[
@@ -4516,7 +4543,6 @@ fn sanitize_moov(data: &mut [u8], base: u64, warnings: &mut Vec<Warning>) {
         .map(|header| header.header_size())
         .unwrap_or(BOX_HEADER_MIN_SIZE);
     clamp_children(data, body_start, data.len(), base, warnings, 0);
-    patch_zero_mvhd(data, body_start, base, warnings);
 }
 
 fn clamp_children(
@@ -4567,50 +4593,6 @@ fn clamp_children(
         }
         at = at.saturating_add(size);
     }
-}
-
-fn patch_zero_mvhd(data: &mut [u8], start: usize, base: u64, warnings: &mut Vec<Warning>) {
-    let mut found = None;
-    let mut at = start;
-    while at + BOX_HEADER_MIN_SIZE <= data.len() {
-        let size = usize::try_from(broadcast_core::wire::u32_at(data, at)).unwrap_or(usize::MAX);
-        if size < BOX_HEADER_MIN_SIZE {
-            return;
-        }
-        if data[at + BOX_TYPE_OFFSET..at + BOX_HEADER_MIN_SIZE] == *b"mvhd" {
-            found = Some((at, size));
-            break;
-        }
-        let next = at.saturating_add(size);
-        if next <= at || next > data.len() {
-            return;
-        }
-        at = next;
-    }
-    let Some((at, size)) = found else {
-        return;
-    };
-    let body = at + BOX_HEADER_MIN_SIZE;
-    if body + FULLBOX_EXTRA_SIZE > data.len() || body + FULLBOX_EXTRA_SIZE > at + size {
-        return;
-    }
-    let version = data[body];
-    let timescale_at = if version == 1 {
-        body + MVHD_V1_TIMESCALE_BODY_OFFSET
-    } else {
-        body + MVHD_V0_TIMESCALE_BODY_OFFSET
-    };
-    if timescale_at + core::mem::size_of::<u32>() > data.len() {
-        return;
-    }
-    if broadcast_core::wire::u32_at(data, timescale_at) != 0 {
-        return;
-    }
-    data[timescale_at..timescale_at + core::mem::size_of::<u32>()]
-        .copy_from_slice(&1u32.to_be_bytes());
-    warnings.push(Warning::ZeroMovieTimescale {
-        offset: base.saturating_add(u64::try_from(at).unwrap_or(u64::MAX)),
-    });
 }
 
 /// Locate a child box of a visual sample entry by four-CC. The visual sample

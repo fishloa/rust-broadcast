@@ -548,8 +548,9 @@ impl LlHlsSegmenter {
     /// leaves the configured target in force.
     pub fn part_target(&self) -> Duration {
         // Advertised whole milliseconds; the anchor's timescale is a
-        // `Timescale` (`mdhd.timescale` refused when it parses as zero,
-        // ISO/IEC 14496-12:2026 §8.4.2), so the value is always well formed.
+        // `Timescale` (a zero `mdhd.timescale` is refused where the demuxer
+        // reads the track, ISO/IEC 14496-12:2026 §8.4.2), so the value is
+        // always well formed.
         Duration::from_millis(u64::from(self.part_target_ms))
     }
 

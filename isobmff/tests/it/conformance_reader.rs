@@ -60,28 +60,40 @@ fn ten_fragments_reads_without_damage() {
 }
 
 /// Issue #4302: every hint track of the FEC files states an `mdhd` timescale
-/// of 0. Each is reported dropped at its `trak` and the read finishes.
+/// of 0. The box layer carries it; the reader drops each such track, reported
+/// at its `stbl` with its track id, and the read finishes.
 #[test]
 fn a_zero_media_timescale_track_is_dropped_not_the_movie() {
-    for (file, traks) in [
-        ("published/isobmff/compact-no-code-fec-1.iso3", &[136][..]),
-        ("published/isobmff/compact-no-code-fec-2.iso3", &[136][..]),
+    for (file, dropped) in [
+        (
+            "published/isobmff/compact-no-code-fec-1.iso3",
+            &[(1, 381)][..],
+        ),
+        (
+            "published/isobmff/compact-no-code-fec-2.iso3",
+            &[(1, 381)][..],
+        ),
         (
             "published/isobmff/mbms-fec.iso3",
-            &[136, 28_581, 53_018][..],
+            &[(1, 381), (2, 28_826), (3, 53_263)][..],
         ),
     ] {
         let Some(read) = read(file) else {
             return;
         };
         assert!(read.tracks.is_empty(), "{file}: {:?}", read.tracks);
-        let dropped: Vec<_> = read
+        let found: Vec<_> = read
             .damages
             .iter()
             .filter(|damage| damage.kind() == broadcast_core::damage::DamageKind::TrackDropped)
-            .filter_map(|damage| damage.location().byte_range().map(|range| range.start()))
+            .filter_map(|damage| {
+                Some((
+                    damage.location().track()?,
+                    damage.location().byte_range()?.start(),
+                ))
+            })
             .collect();
-        assert_eq!(dropped, traks, "{file}: {:?}", read.damages);
+        assert_eq!(found, dropped, "{file}: {:?}", read.damages);
     }
 }
 

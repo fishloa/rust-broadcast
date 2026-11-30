@@ -113,27 +113,15 @@ published/isobmff/a9-aac-samplegroups-edit.mp4	moov/iods	round-trip: parse refus
 published/isobmff/compact-no-code-fec-1.iso3	meta/fiin/paen	tree: box in the suite dump not found
 published/isobmff/compact-no-code-fec-1.iso3	meta/fiin/paen/fpar	tree: box in the suite dump not found
 published/isobmff/compact-no-code-fec-1.iso3	meta/fiin/segr	tree: box in the suite dump not found
-published/isobmff/compact-no-code-fec-1.iso3	moov	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
-published/isobmff/compact-no-code-fec-1.iso3	moov/trak	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
-published/isobmff/compact-no-code-fec-1.iso3	moov/trak/mdia	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
-published/isobmff/compact-no-code-fec-1.iso3	moov/trak/mdia/mdhd	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
 published/isobmff/compact-no-code-fec-1.iso3	trak	reader damage: track dropped in track-dropped
 published/isobmff/compact-no-code-fec-2.iso3	meta/fiin/paen	tree: box in the suite dump not found
 published/isobmff/compact-no-code-fec-2.iso3	meta/fiin/paen/fpar	tree: box in the suite dump not found
 published/isobmff/compact-no-code-fec-2.iso3	meta/fiin/segr	tree: box in the suite dump not found
-published/isobmff/compact-no-code-fec-2.iso3	moov	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
-published/isobmff/compact-no-code-fec-2.iso3	moov/trak	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
-published/isobmff/compact-no-code-fec-2.iso3	moov/trak/mdia	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
-published/isobmff/compact-no-code-fec-2.iso3	moov/trak/mdia/mdhd	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
 published/isobmff/compact-no-code-fec-2.iso3	trak	reader damage: track dropped in track-dropped
 published/isobmff/mbms-fec.iso3	meta/fiin/paen	tree: box in the suite dump not found
 published/isobmff/mbms-fec.iso3	meta/fiin/paen/fecr	tree: box in the suite dump not found
 published/isobmff/mbms-fec.iso3	meta/fiin/paen/fpar	tree: box in the suite dump not found
 published/isobmff/mbms-fec.iso3	meta/fiin/segr	tree: box in the suite dump not found
-published/isobmff/mbms-fec.iso3	moov	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
-published/isobmff/mbms-fec.iso3	moov/trak	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
-published/isobmff/mbms-fec.iso3	moov/trak/mdia	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
-published/isobmff/mbms-fec.iso3	moov/trak/mdia/mdhd	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
 published/isobmff/mbms-fec.iso3	trak	reader damage: track dropped in track-dropped
 published/isobmff/restricted.mp4	moov/udta/meta/ilst/A9too	tree: box in the suite dump not found
 published/isobmff/restricted.mp4	moov/udta/meta/ilst/A9too/data	tree: box in the suite dump not found

@@ -415,6 +415,38 @@ fn a_movie_whose_every_track_has_a_zero_media_timescale_finishes_with_damage() {
     );
 }
 
+/// Issue #4302: a movie whose every `trak` cannot be read at all (here each
+/// lost its `tkhd`) reports each one dropped and finishes; only strict mode
+/// fails, and only a `moov` that states no `trak` is the no-track error.
+#[test]
+fn a_movie_whose_every_trak_is_unreadable_finishes_with_damage() {
+    let data = fixture("progressive/av-faststart.mp4");
+    let (moov, moov_size) = top(&data, b"moov");
+    let mut damaged = data.clone();
+    let mut renamed = 0;
+    for at in moov..moov + moov_size - 4 {
+        if &data[at..at + 4] == b"tkhd" {
+            damaged[at..at + 4].copy_from_slice(b"free");
+            renamed += 1;
+        }
+    }
+    assert_eq!(renamed, 2, "two tracks");
+    assert!(strict(&damaged).error.is_some(), "strict refuses");
+    let lenient = permissive(&damaged);
+    assert!(lenient.error.is_none(), "{:?}", lenient.error);
+    assert!(lenient.samples.is_empty());
+    assert_eq!(
+        lenient
+            .warnings
+            .iter()
+            .filter(|damage| damage.kind() == DamageKind::TrackDropped)
+            .count(),
+        2,
+        "{:?}",
+        lenient.warnings
+    );
+}
+
 #[test]
 fn a_truncated_final_mdat_emits_the_samples_inside_it() {
     let data = fixture("progressive/av-faststart.mp4");
