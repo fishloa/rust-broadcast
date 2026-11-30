@@ -159,7 +159,7 @@ fn a_derived_item_body_that_cannot_be_typed_keeps_the_item() {
         "{name}: the step channel publishes the same fault: {damages:?}"
     );
     assert_eq!(
-        image.reemit_into(&bytes).expect("re-emit"),
+        test_harness::still_image::reemit_into(&image, &bytes).expect("re-emit"),
         bytes,
         "{name}: the body is still carried"
     );
@@ -197,7 +197,7 @@ fn an_entity_group_that_cannot_be_typed_is_carried() {
         "{name}: offset"
     );
     assert_eq!(
-        image.reemit_into(&bytes).expect("re-emit"),
+        test_harness::still_image::reemit_into(&image, &bytes).expect("re-emit"),
         bytes,
         "{name}: the group is carried byte-exact"
     );
@@ -232,7 +232,7 @@ fn an_item_reference_that_cannot_be_typed_is_carried() {
             "{name}: the finding names the reference"
         );
         assert_eq!(
-            image.reemit_into(&bytes).expect("re-emit"),
+            test_harness::still_image::reemit_into(&image, &bytes).expect("re-emit"),
             bytes,
             "{name}: the reference is carried byte-exact"
         );

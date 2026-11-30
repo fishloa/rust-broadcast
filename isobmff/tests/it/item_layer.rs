@@ -81,7 +81,7 @@ fn expect_load_error(bytes: &[u8], config: ItemReaderConfig) -> isobmff::Error {
 }
 
 fn hash_ranges(image: &StillImage, id: ItemId, source: &[u8]) -> u64 {
-    fnv(&image.data_bytes(id, source).expect("item bytes"))
+    fnv(&test_harness::still_image::data_bytes(&image, id, source).expect("item bytes"))
 }
 
 fn property_codes(image: &StillImage, id: ItemId) -> Vec<([u8; 4], bool)> {
@@ -98,7 +98,7 @@ fn reemit_is_byte_exact(name: &str) {
     let (bytes, image) = load(name);
     let plan = image.reemit_plan().expect("plan");
     assert!(matches!(plan.first(), Some(ReemitOp::Bytes(_))));
-    let out = image.reemit_into(&bytes).expect("re-emit");
+    let out = test_harness::still_image::reemit_into(&image, &bytes).expect("re-emit");
     if out != bytes {
         let index = out
             .iter()
@@ -123,7 +123,7 @@ fn rebuild_matches(name: &str) {
     for item in image.items() {
         writer.add_item(
             item.entry().clone(),
-            image.data_bytes(item.id(), &bytes).expect("data"),
+            test_harness::still_image::data_bytes(&image, item.id(), &bytes).expect("data"),
         );
         for associated in item.properties() {
             writer
@@ -173,10 +173,9 @@ fn rebuild_matches(name: &str) {
             .collect();
         assert_eq!(refs, expected);
         assert_eq!(
-            reread
-                .data_bytes(item.id(), &rebuilt)
+            test_harness::still_image::data_bytes(&reread, item.id(), &rebuilt)
                 .expect("rebuilt data"),
-            image.data_bytes(item.id(), &bytes).expect("source data")
+            test_harness::still_image::data_bytes(&image, item.id(), &bytes).expect("source data")
         );
     }
     assert_eq!(reread.primary(), image.primary());

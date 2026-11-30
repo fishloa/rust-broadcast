@@ -106,12 +106,18 @@ pub fn read_up_to<R: Read>(
     out: &mut Vec<u8>,
     len: usize,
 ) -> std::io::Result<usize> {
-    let before = out.len();
-    reader
-        .by_ref()
-        .take(u64::try_from(len).unwrap_or(u64::MAX))
-        .read_to_end(out)?;
-    Ok(out.len() - before)
+    let mut chunk = [0u8; DISCARD_CHUNK_BYTES];
+    let mut total = 0usize;
+    while total < len {
+        let want = core::cmp::min(chunk.len(), len - total);
+        let read = reader.read(&mut chunk[..want])?;
+        if read == 0 {
+            break;
+        }
+        out.extend_from_slice(&chunk[..read]);
+        total += read;
+    }
+    Ok(total)
 }
 
 fn read_exactly<R: Read>(

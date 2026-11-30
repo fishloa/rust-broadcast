@@ -1,8 +1,5 @@
 #![no_main]
 
-#[path = "../support/isobmff_limits.rs"]
-mod isobmff_limits;
-
 //! Whole-file read-write-read: the input is a file image, not a box.
 //!
 //! A strict read that reaches [`Step::Done`] with every sample inside the input
@@ -11,6 +8,9 @@ mod isobmff_limits;
 //! write path is the one place an arbitrary input reaches the *output* code, so
 //! this is where a reader/writer disagreement (a size the writer trusts that
 //! the reader derived differently) would land.
+
+#[path = "../support/isobmff_limits.rs"]
+mod isobmff_limits;
 
 use std::collections::BTreeMap;
 

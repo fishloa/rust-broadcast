@@ -385,9 +385,8 @@ fn overlapping_extents_stop_at_the_item_byte_bound() {
         damages.iter().any(|what| what == "item-data-dropped"),
         "the refused item is reported, got {damages:?}"
     );
-    let data = image
-        .data_bytes(ItemId::new(1), &bytes)
-        .expect("data bytes");
+    let data =
+        test_harness::still_image::data_bytes(&image, ItemId::new(1), &bytes).expect("data bytes");
     assert!(data.is_empty());
     assert!(
         peak < bytes.len() * PEAK_PER_INPUT_BYTE,

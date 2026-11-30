@@ -82,7 +82,7 @@ fn load_bytes(bytes: &[u8], config: ItemReaderConfig) -> StillImage {
 
 fn reemit_is_byte_exact(name: &str) {
     let (bytes, image) = load(name);
-    let out = image.reemit_into(&bytes).expect("re-emit");
+    let out = test_harness::still_image::reemit_into(&image, &bytes).expect("re-emit");
     assert_eq!(out, bytes, "{name} re-emit differs");
 }
 
@@ -94,7 +94,7 @@ fn rebuild_matches(name: &str) {
     for item in image.items() {
         writer.add_item(
             item.entry().clone(),
-            image.data_bytes(item.id(), &bytes).expect("data"),
+            test_harness::still_image::data_bytes(&image, item.id(), &bytes).expect("data"),
         );
         for associated in item.properties() {
             writer
@@ -127,10 +127,9 @@ fn rebuild_matches(name: &str) {
         let other = reread.item(item.id()).expect("rebuilt item");
         assert_eq!(other.item_type(), item.item_type());
         assert_eq!(
-            reread
-                .data_bytes(item.id(), &rebuilt)
+            test_harness::still_image::data_bytes(&reread, item.id(), &rebuilt)
                 .expect("rebuilt data"),
-            image.data_bytes(item.id(), &bytes).expect("source data")
+            test_harness::still_image::data_bytes(&image, item.id(), &bytes).expect("source data")
         );
     }
     assert_eq!(
@@ -309,7 +308,7 @@ fn tone_map_item_reads_base_then_gain_map_and_reemits() {
     assert_eq!(image.group_entities(GroupId::new(1)).len(), 2);
     assert!(image.brand_findings().is_empty());
     assert!(image.structure_findings().is_empty());
-    let out = image.reemit_into(&bytes).expect("re-emit");
+    let out = test_harness::still_image::reemit_into(&image, &bytes).expect("re-emit");
     assert_eq!(out, bytes);
     rebuild_matches_bytes(&bytes);
 }
@@ -322,7 +321,7 @@ fn rebuild_matches_bytes(bytes: &[u8]) {
     for item in image.items() {
         writer.add_item(
             item.entry().clone(),
-            image.data_bytes(item.id(), bytes).expect("data"),
+            test_harness::still_image::data_bytes(&image, item.id(), bytes).expect("data"),
         );
         for associated in item.properties() {
             writer
@@ -355,8 +354,8 @@ fn rebuild_matches_bytes(bytes: &[u8]) {
         let other = reread.item(item.id()).expect("rebuilt item");
         assert_eq!(other.item_type(), item.item_type());
         assert_eq!(
-            reread.data_bytes(item.id(), &rebuilt).expect("data"),
-            image.data_bytes(item.id(), bytes).expect("data")
+            test_harness::still_image::data_bytes(&reread, item.id(), &rebuilt).expect("data"),
+            test_harness::still_image::data_bytes(&image, item.id(), bytes).expect("data")
         );
     }
 }
@@ -738,7 +737,10 @@ fn region_item_reads_back_and_its_references_are_checked() {
 
 fn reemit_and_rebuild(bytes: &[u8]) {
     let image = load_bytes(bytes, ItemReaderConfig::new(test_harness::isobmff_limits()));
-    assert_eq!(image.reemit_into(bytes).expect("re-emit"), bytes);
+    assert_eq!(
+        test_harness::still_image::reemit_into(&image, bytes).expect("re-emit"),
+        bytes
+    );
     rebuild_matches_bytes(bytes);
 }
 
@@ -995,7 +997,8 @@ fn payload_hashes_match_the_committed_files() {
         let (bytes, image) = load(name);
         assert_eq!(image.items().len(), items.len(), "{name}");
         for (id, hash) in *items {
-            let data = image.data_bytes(ItemId::new(*id), &bytes).expect("data");
+            let data = test_harness::still_image::data_bytes(&image, ItemId::new(*id), &bytes)
+                .expect("data");
             let mut actual = 14_695_981_039_346_656_037u64;
             for byte in &data {
                 actual ^= u64::from(*byte);
@@ -1019,7 +1022,7 @@ fn gain_map(name: &str) -> (Vec<u8>, StillImage, ItemId) {
 
 fn item_hash(image: &StillImage, id: ItemId, source: &[u8]) -> u64 {
     let mut hash = 14_695_981_039_346_656_037u64;
-    for byte in image.data_bytes(id, source).expect("item bytes") {
+    for byte in test_harness::still_image::data_bytes(&image, id, source).expect("item bytes") {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(1_099_511_628_211);
     }
@@ -1151,7 +1154,7 @@ fn gainmap_swapped_fixture_swaps_headrooms_and_base_colour_space() {
 #[test]
 fn gainmap_metadata_round_trips_the_fixture_body() {
     let (bytes, image, tmap) = gain_map("avif/gainmap-multichannel.avif");
-    let body = image.data_bytes(tmap, &bytes).expect("tmap body");
+    let body = test_harness::still_image::data_bytes(&image, tmap, &bytes).expect("tmap body");
     assert_eq!(body.len(), 142);
     let parsed = GainMapMetadata::parse(&body[1..]).expect("metadata");
     assert_eq!(parsed.try_to_bytes().expect("serialize"), &body[1..]);

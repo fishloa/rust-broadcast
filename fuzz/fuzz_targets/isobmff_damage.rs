@@ -1,14 +1,14 @@
 #![no_main]
 
-#[path = "../support/isobmff_limits.rs"]
-mod isobmff_limits;
-
 //! A real file, damaged at a deterministic place: no panic, bounded memory, and
 //! an error only when nothing can be played.
 //!
 //! The input *is* the file image, so the seed corpus is the committed fixtures.
 //! The damage site and kind are derived from the image's own bytes, which keeps
 //! every corpus entry a valid, differently-damaged file on each mutation.
+
+#[path = "../support/isobmff_limits.rs"]
+mod isobmff_limits;
 
 use broadcast_core::damage::DamageKind;
 use isobmff::{Limits, Reader, ReaderConfig, SampleOrder, Source, Step};

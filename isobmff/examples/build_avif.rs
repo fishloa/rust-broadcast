@@ -31,7 +31,12 @@ fn main() {
         std::process::exit(1);
     });
     let item = source.item(primary).expect("primary item");
-    let payload = source.data_bytes(primary, &bytes).expect("item data");
+    let mut payload = Vec::new();
+    for range in item.data_ranges() {
+        let start = usize::try_from(range.offset).expect("offset");
+        let end = start + usize::try_from(range.len).expect("length");
+        payload.extend_from_slice(bytes.get(start..end).expect("item data inside the file"));
+    }
     let mut writer = ItemWriter::new(*b"avif").with_compatible_brands(AVIF_BRANDS.to_vec());
     let new_id = writer.add_item(
         ItemInfoEntry::new(ItemId::new(1), item.item_type(), item.item_name()),

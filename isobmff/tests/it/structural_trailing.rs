@@ -205,7 +205,7 @@ fn item(bytes: &[u8]) -> Result<(usize, usize, Vec<String>, Vec<u8>), Error> {
         .iter()
         .map(|finding| finding.name().to_owned())
         .collect();
-    let reemit = image.reemit_into(bytes)?;
+    let reemit = test_harness::still_image::reemit_into(&image, bytes)?;
     Ok((image.items().len(), properties, findings, reemit))
 }
 

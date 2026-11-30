@@ -32,13 +32,19 @@ async fn read_exactly<R: AsyncRead + Unpin>(
     out: &mut Vec<u8>,
     len: usize,
 ) -> std::io::Result<()> {
-    let wanted = u64::try_from(len).unwrap_or(u64::MAX);
-    let read = reader.take(wanted).read_to_end(out).await?;
-    if u64::try_from(read).unwrap_or(0) < wanted {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::UnexpectedEof,
-            "input ended inside the requested range",
-        ));
+    let mut chunk = [0u8; isobmff::driver::DISCARD_CHUNK_BYTES];
+    let mut total = 0usize;
+    while total < len {
+        let want = core::cmp::min(chunk.len(), len - total);
+        let read = reader.read(&mut chunk[..want]).await?;
+        if read == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "input ended inside the requested range",
+            ));
+        }
+        out.extend_from_slice(&chunk[..read]);
+        total += read;
     }
     Ok(())
 }

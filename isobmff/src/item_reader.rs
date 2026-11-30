@@ -1164,16 +1164,6 @@ impl StillImage {
             .collect()
     }
 
-    /// The item data bytes, copied out of `source`.
-    pub fn data_bytes(&self, id: ItemId, source: &[u8]) -> Result<Vec<u8>> {
-        let item = self.item(id).ok_or(Error::InvalidInput("unknown item"))?;
-        let mut out = Vec::with_capacity(usize::try_from(item.data_len()).unwrap_or(0));
-        for range in item.data_ranges() {
-            out.extend_from_slice(source_range(source, *range)?);
-        }
-        Ok(out)
-    }
-
     /// Re-emit the file as an ordered plan: every parsed box's exact header,
     /// the rebuilt `meta` body, and a [`ReemitOp::Copy`] for each payload the
     /// reader never read.
@@ -1204,33 +1194,11 @@ impl StillImage {
         Ok(ops)
     }
 
-    /// Re-emit the file by applying [`StillImage::reemit_plan`] to `source`.
-    pub fn reemit_into(&self, source: &[u8]) -> Result<Vec<u8>> {
-        let mut out = Vec::new();
-        for op in self.reemit_plan()? {
-            match op {
-                ReemitOp::Bytes(bytes) => out.extend_from_slice(&bytes),
-                ReemitOp::Copy(range) => out.extend_from_slice(source_range(source, range)?),
-            }
-        }
-        Ok(out)
-    }
-
     /// The total file length, when the caller supplied it.
     #[must_use]
     pub const fn total_len(&self) -> Option<u64> {
         self.total_len
     }
-}
-
-fn source_range(source: &[u8], range: ByteRange) -> Result<&[u8]> {
-    let start = usize::try_from(range.offset)
-        .map_err(|_| Error::InvalidInput("byte range offset exceeds usize"))?;
-    let len = usize::try_from(range.len)
-        .map_err(|_| Error::InvalidInput("byte range length exceeds usize"))?;
-    source
-        .get(start..start.saturating_add(len))
-        .ok_or(Error::InvalidInput("byte range outside the source"))
 }
 
 impl StillImage {
