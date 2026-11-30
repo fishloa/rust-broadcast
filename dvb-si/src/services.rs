@@ -1,0 +1,217 @@
+//! The service list a multiplex announces: SDT service entries joined with the
+//! NIT's logical channel numbers (ETSI EN 300 468 §5.2.3 SDT, §5.2.1 NIT,
+//! §6.2.33 service_descriptor; the LCN descriptor is NorDig / EACEM private).
+//!
+//! A `service_id` is only unique within one transport stream's namespace
+//! (EN 300 468 §5.2.2/§5.2.3), so every entry is keyed by [`ServiceKey`]
+//! (`original_network_id`, `transport_stream_id`, `service_id`), never by
+//! `service_id` alone.
+
+use alloc::collections::BTreeMap;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::cmp::Ordering;
+
+use crate::collect::{CompleteNit, CompleteSdt};
+use crate::descriptors::service::{ServiceDescriptor, ServiceType};
+use crate::descriptors::{AnyDescriptor, DescriptorRegistry, PDS_EACEM, PDS_NORDIG};
+use crate::tables::RunningStatus;
+use crate::tables::sdt::SdtSection;
+
+/// Logical key identifying a service across the DVB network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct ServiceKey {
+    /// original_network_id from the EIT/SDT.
+    pub original_network_id: u16,
+    /// transport_stream_id from the EIT/SDT.
+    pub transport_stream_id: u16,
+    /// service_id.
+    pub service_id: u16,
+}
+
+/// The `service_descriptor` view of one SDT entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Described {
+    service_type: ServiceType,
+    provider_name: String,
+    service_name: String,
+}
+
+impl Described {
+    fn of(descriptor: &ServiceDescriptor<'_>) -> Self {
+        Self {
+            service_type: descriptor.service_type,
+            provider_name: descriptor.provider_name.to_string(),
+            service_name: descriptor.service_name.to_string(),
+        }
+    }
+}
+
+/// One service of a [`ServiceList`].
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceInfo {
+    /// The service's network-wide identity.
+    pub key: ServiceKey,
+    /// 3-bit running_status from its SDT entry (EN 300 468 Table 6).
+    pub running_status: RunningStatus,
+    /// `service_type` of its first service descriptor; `None` when the SDT
+    /// entry carries none.
+    pub service_type: Option<ServiceType>,
+    /// Annex A decoded provider name from that descriptor.
+    pub provider_name: Option<String>,
+    /// Annex A decoded service name from that descriptor.
+    pub service_name: Option<String>,
+    /// Logical channel number the NIT assigns this service, if any.
+    pub logical_channel_number: Option<u16>,
+}
+
+/// The services of every SDT folded in, with the LCNs of every NIT folded in.
+#[derive(Debug, Clone, Default)]
+pub struct ServiceList {
+    services: BTreeMap<ServiceKey, ServiceInfo>,
+    lcns: BTreeMap<ServiceKey, u16>,
+}
+
+/// A descriptor registry that decodes the `logical_channel_descriptor` (tag
+/// 0x83) under the EACEM and NorDig private data specifiers, which
+/// [`ServiceList::absorb_nit`] needs the NIT parsed with.
+#[must_use]
+pub fn logical_channel_registry() -> DescriptorRegistry {
+    let mut registry = DescriptorRegistry::new();
+    registry
+        .with_logical_channel_for_pds(PDS_EACEM)
+        .with_logical_channel_for_pds(PDS_NORDIG);
+    registry
+}
+
+impl ServiceList {
+    /// An empty list.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn insert(
+        &mut self,
+        key: ServiceKey,
+        running_status: RunningStatus,
+        described: Option<Described>,
+    ) {
+        let (service_type, provider_name, service_name) = match described {
+            Some(d) => (
+                Some(d.service_type),
+                Some(d.provider_name),
+                Some(d.service_name),
+            ),
+            None => (None, None, None),
+        };
+        self.services.insert(
+            key,
+            ServiceInfo {
+                key,
+                running_status,
+                service_type,
+                provider_name,
+                service_name,
+                logical_channel_number: None,
+            },
+        );
+    }
+
+    /// Fold in the services of a complete SDT. A service seen again (same
+    /// [`ServiceKey`]) replaces the earlier entry.
+    pub fn absorb_sdt(&mut self, sdt: &CompleteSdt<'_>) {
+        for service in &sdt.services {
+            let described =
+                service
+                    .descriptors
+                    .descriptors()
+                    .iter()
+                    .flatten()
+                    .find_map(|d| match d {
+                        AnyDescriptor::Service(sd) => Some(Described::of(sd)),
+                        _ => None,
+                    });
+            let key = ServiceKey {
+                original_network_id: sdt.original_network_id,
+                transport_stream_id: sdt.transport_stream_id,
+                service_id: service.service_id,
+            };
+            self.insert(key, service.running_status, described);
+        }
+    }
+
+    /// Fold in the services of one SDT section, for a caller that parses
+    /// sections itself rather than reassembling a complete table.
+    pub fn absorb_sdt_section(&mut self, sdt: &SdtSection<'_>) {
+        for service in &sdt.services {
+            let described = service.descriptors.iter().flatten().find_map(|d| match d {
+                AnyDescriptor::Service(sd) => Some(Described::of(&sd)),
+                _ => None,
+            });
+            let key = ServiceKey {
+                original_network_id: sdt.original_network_id,
+                transport_stream_id: sdt.transport_stream_id,
+                service_id: service.service_id,
+            };
+            self.insert(key, service.running_status, described);
+        }
+    }
+
+    /// Fold in the logical channel numbers of a complete NIT. The NIT must have
+    /// been parsed with [`logical_channel_registry`] (or one that decodes the
+    /// descriptor) for any to be seen.
+    pub fn absorb_nit(&mut self, nit: &CompleteNit<'_>) {
+        for ts in &nit.transport_streams {
+            for item in ts.descriptors.descriptors().iter().flatten() {
+                if let AnyDescriptor::LogicalChannel(lcd) = item {
+                    for entry in &lcd.entries {
+                        let key = ServiceKey {
+                            original_network_id: ts.original_network_id,
+                            transport_stream_id: ts.transport_stream_id,
+                            service_id: entry.service_id,
+                        };
+                        self.lcns.insert(key, entry.logical_channel_number);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Number of distinct services.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.services.len()
+    }
+
+    /// Whether no service has been folded in.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.services.is_empty()
+    }
+
+    /// The services in channel-list order: those with an LCN first, by LCN
+    /// then key, then the rest by key. Each carries its LCN.
+    #[must_use]
+    pub fn sorted(&self) -> Vec<ServiceInfo> {
+        let mut rows: Vec<ServiceInfo> = self
+            .services
+            .values()
+            .map(|info| ServiceInfo {
+                logical_channel_number: self.lcns.get(&info.key).copied(),
+                ..info.clone()
+            })
+            .collect();
+        rows.sort_by(
+            |a, b| match (a.logical_channel_number, b.logical_channel_number) {
+                (Some(x), Some(y)) => x.cmp(&y).then(a.key.cmp(&b.key)),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => a.key.cmp(&b.key),
+            },
+        );
+        rows
+    }
+}

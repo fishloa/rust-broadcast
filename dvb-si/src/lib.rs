@@ -350,6 +350,7 @@ pub mod error;
 pub(crate) mod h222_bits;
 pub mod quality_access_unit;
 mod registry_names;
+pub mod services;
 pub mod table_id;
 pub mod tables;
 pub mod text;
