@@ -55,7 +55,7 @@ fn main() {
                 std::process::exit(2);
             }
         };
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         check_playlist(&text, &mut report);
         println!("{path}: {} finding(s)", report.len());
         for finding in report.findings() {

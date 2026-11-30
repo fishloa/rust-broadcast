@@ -9,6 +9,9 @@ mod codec;
 pub mod config;
 pub mod error;
 mod framing;
+#[cfg(feature = "test-seams")]
+#[doc(hidden)]
+pub mod fuzz_support;
 mod headers_util;
 pub mod interleaved;
 #[cfg(feature = "tokio")]

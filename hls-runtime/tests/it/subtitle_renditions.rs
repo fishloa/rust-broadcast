@@ -153,7 +153,7 @@ fn target_duration(text: &str) -> u32 {
 }
 
 fn assert_checker_clean(text: &str) {
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
     assert!(
         report.is_empty(),

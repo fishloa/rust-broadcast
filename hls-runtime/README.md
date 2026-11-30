@@ -54,6 +54,7 @@ let playlist = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA
 let ts_limits = transmux::TsDemuxLimits::new(None, 4 << 20, 64 << 20, 4 << 20);
 let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
     Url::parse("http://origin/live/index.m3u8").unwrap(),
+    core::num::NonZeroUsize::MAX,
     ts_limits,
 ));
 // The first action is always a plain playlist GET.

@@ -124,6 +124,21 @@ use webrtc_runtime::sdp::{
 };
 use webrtc_runtime::whip::server::{Event as WhipEvent, WhipSession};
 
+/// Loss signals the depacketiser keeps between two `feed` calls; the session drains them after
+/// every packet, so this only bounds one packet's worth.
+const MAX_PENDING_LOSS_EVENTS: std::num::NonZeroUsize =
+    match std::num::NonZeroUsize::new(MAX_PENDING_LOSS_EVENTS_COUNT) {
+        Some(count) => count,
+        None => std::num::NonZeroUsize::MIN,
+    };
+const MAX_PENDING_LOSS_EVENTS_COUNT: usize = 64;
+
+/// The depacketiser bounds of a WHIP input: a 4 MiB access-unit buffer, a
+/// 256-unit reorder window, a 16-packet reorder depth, and
+/// [`MAX_PENDING_LOSS_EVENTS`] pending loss signals.
+const RTP_LIMITS: transmux::RtpStreamLimits =
+    transmux::RtpStreamLimits::new(4 * 1024 * 1024, 256, 16, MAX_PENDING_LOSS_EVENTS);
+
 /// The `avcC` record's `lengthSizeMinusOne` for the AVCC-style 4-byte NAL
 /// length prefix [`RtpStreamDepacketiser::push`] emits
 /// (ISO/IEC 14496-15:2017 §5.3.4.1.1).
@@ -1030,6 +1045,7 @@ async fn whip_post_inner(
             parsed.remote_fingerprint.clone(),
         ),
         Timestamp::ZERO,
+        crate::webrtc_session::transport_bounds(),
     )
     .map_err(|e| MultimuxError::Connect {
         reason: format!("whip: build media transport: {e}"),
@@ -1212,7 +1228,7 @@ impl WhipIngestSession {
                 spec.config.clone(),
                 spec.timescale,
             )],
-            crate::source::RTP_LIMITS,
+            RTP_LIMITS,
         );
         let control = SessionControl::new();
         WhipIngestSession {
@@ -1297,7 +1313,7 @@ impl WhipIngestSession {
         WhipIngestSession {
             socket: admitted.socket,
             media: parking_lot::Mutex::new(Some(admitted.media)),
-            depacketiser: RtpStreamDepacketiser::new(tracks, crate::source::RTP_LIMITS),
+            depacketiser: RtpStreamDepacketiser::new(tracks, RTP_LIMITS),
             pt_to_track,
             clock_rate_by_track,
             captured,
@@ -1395,6 +1411,23 @@ impl WhipIngestSession {
     }
 }
 
+impl WhipIngestSession {
+    fn report_losses(&mut self) {
+        let mut lost = 0u64;
+        while let Some(event) = self.depacketiser.poll_loss_event() {
+            lost = lost.saturating_add(u64::from(matches!(
+                event,
+                transmux::RtpLossEvent::SequenceGap { .. }
+                    | transmux::RtpLossEvent::DamagedAccessUnit { .. }
+                    | transmux::RtpLossEvent::DroppedAccessUnit { .. }
+            )));
+        }
+        if lost > 0 {
+            tracing::warn!(lost, "whip: RTP loss reported by the depacketiser");
+        }
+    }
+}
+
 impl Stage for WhipIngestSession {
     type In<'a> = &'a [u8];
     type Out = SessionEvent;
@@ -1418,6 +1451,7 @@ impl Stage for WhipIngestSession {
         for sample in samples {
             self.observe_sample(TrackId::new(track_id.value()), sample);
         }
+        self.report_losses();
         Ok(())
     }
 
@@ -1438,6 +1472,7 @@ impl Stage for WhipIngestSession {
                 self.observe_sample(track_id, sample);
             }
         }
+        self.report_losses();
         Ok(())
     }
 
@@ -2003,6 +2038,37 @@ pub(crate) async fn run_whip_with_clock(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "test-seams")]
+    #[tokio::test]
+    async fn the_session_drains_the_depacketisers_loss_events_after_every_packet() {
+        use broadcast_core::Serialize as _;
+        const PAYLOAD_TYPE: u8 = 96;
+        const PACKETS: u16 = 200;
+        const SLICE_NAL: [u8; 4] = [0x41, 1, 2, 3];
+        let spec = TrackSpec::new(TrackId::new(1), timescale(90_000), uncaptured_avc_config());
+        let mut session = WhipIngestSession::from_spec(spec, PAYLOAD_TYPE);
+        for index in 0..PACKETS {
+            let packet = rtp_packet::RtpPacket {
+                marker: true,
+                payload_type: PAYLOAD_TYPE,
+                sequence_number: index.wrapping_mul(2).into(),
+                timestamp: u32::from(index) * 3000,
+                ssrc: 7.into(),
+                csrc: vec![],
+                extension: None,
+                padding: None,
+                payload: &SLICE_NAL,
+            };
+            let mut wire = vec![0u8; packet.serialized_len()];
+            packet.serialize_into(&mut wire).expect("packet fits");
+            Stage::feed(&mut session, &wire, Timestamp::ZERO).expect("feed");
+            assert!(
+                session.depacketiser.poll_loss_event().is_none(),
+                "packet {index}: the loss events were left undrained"
+            );
+        }
+    }
+
     fn timescale(value: u32) -> Timescale {
         Timescale::try_new(value).expect("a non-zero timescale")
     }
@@ -2121,6 +2187,7 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
             )
             .with_stun_server("127.0.0.1:9".parse().unwrap()),
             Timestamp::ZERO,
+            crate::webrtc_session::transport_bounds(),
         )
         .unwrap();
         assert!(
@@ -2214,6 +2281,7 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
             )
             .with_stun_server("127.0.0.1:9".parse().unwrap()),
             t0,
+            crate::webrtc_session::transport_bounds(),
         )
         .unwrap();
         let first = media.poll_timeout().expect("a STUN gatherer has a timer");
@@ -2314,6 +2382,7 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
                             OFFER_FINGERPRINT.into(),
                         ),
                         Timestamp::ZERO,
+                        crate::webrtc_session::transport_bounds(),
                     )
                     .expect("a transport for the timer floor");
                     let now = Timestamp::from_instant(clock_start, clock_instant());
@@ -2519,6 +2588,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
                     OFFER_FINGERPRINT.into(),
                 ),
                 Timestamp::ZERO,
+                crate::webrtc_session::transport_bounds(),
             )
             .unwrap(),
             tracks: vec![WhipTrack {
@@ -2600,6 +2670,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
                     OFFER_FINGERPRINT.into(),
                 ),
                 Timestamp::ZERO,
+                crate::webrtc_session::transport_bounds(),
             )
             .unwrap(),
             tracks: vec![WhipTrack {
@@ -2934,6 +3005,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
                 OFFER_FINGERPRINT.into(),
             ),
             Timestamp::ZERO,
+            crate::webrtc_session::transport_bounds(),
         )
         .unwrap()
     }

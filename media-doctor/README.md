@@ -72,13 +72,13 @@ use media_doctor::{check_hls_playlist, Diagnostic, PtsCheck, Report, SyncByteChe
 
 // A real capture: the harness runs each diagnostic over the whole buffer.
 let ts = std::fs::read("../fixtures/ts/h264-aac.ts").unwrap();
-let mut report = Report::new();
+let mut report = Report::with_cap(10_000);
 SyncByteCheck.run(&ts, &mut report);
 PtsCheck.run(&ts, &mut report);
 assert!(report.findings().is_empty(), "a clean stream has no findings");
 
 // HLS: EXTINF longer than TARGETDURATION is an error (RFC 8216bis §4.4.3.1).
-let mut report = Report::new();
+let mut report = Report::with_cap(10_000);
 check_hls_playlist(
     "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:15.0,\nseg0.ts\n#EXT-X-ENDLIST\n",
     &mut report,

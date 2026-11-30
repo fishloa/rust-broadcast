@@ -83,8 +83,8 @@ fn a_big_ts_checks_under_a_fixed_budget() {
         &ParamSetsCheck,
         &InterlaceCheck,
     ];
-    let mut runner = DiagnosticRunner::new(diagnostics, &pmt);
-    let mut report = Report::new();
+    let mut runner = DiagnosticRunner::new(diagnostics, &pmt, 10_000);
+    let mut report = Report::with_cap(10_000);
     for packet in PacketReader::new(File::open(&input).expect("generated file opens")) {
         runner.feed(&packet.expect("a generated stream reads cleanly"));
     }

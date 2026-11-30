@@ -523,6 +523,10 @@ async fn a_real_peer_session_is_trickled_and_deleted() {
         .with_is_controlling(true),
         client_cert,
         broadcast_common::stage::Timestamp::from_micros(1),
+        webrtc_runtime::media::MediaTransportBounds {
+            epoch: std::time::Instant::now(),
+            max_remote_candidates: webrtc_runtime::media::MAX_REMOTE_CANDIDATES,
+        },
     )
     .expect("client transport");
     client_media

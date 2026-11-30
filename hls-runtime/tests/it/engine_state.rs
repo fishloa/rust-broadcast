@@ -15,6 +15,7 @@ const URL: &str = "http://origin/live/media.m3u8";
 fn config() -> HlsClientConfig {
     HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
     )
 }

@@ -108,8 +108,13 @@ impl<T> ReorderBuffer<T> {
     }
 
     /// Hold `item` for the packet `distance` ahead of the expected one
-    /// ([`distance`](Self::distance), positive), replacing a duplicate.
+    /// ([`distance`](Self::distance), positive), replacing a duplicate. A
+    /// packet at or behind the expected one is late or a duplicate of one
+    /// already delivered and is not held.
     pub fn hold(&mut self, distance: i64, item: T) {
+        if distance <= 0 {
+            return;
+        }
         let ext = self.ext_ahead(distance);
         self.held.insert(ext, item);
     }
@@ -127,12 +132,14 @@ impl<T> ReorderBuffer<T> {
     }
 
     /// Give up on the packets before the extended count `ext`, expecting that
-    /// one next.
+    /// one next. A held packet before `ext` is given up with the rest, so
+    /// [`drain`](Self::drain) never stops on it.
     pub fn skip_to(&mut self, ext: u64) -> Skipped {
         let from_ext = self.next_ext;
         let from_seq = self.next_seq;
         let gap = ext.saturating_sub(self.next_ext);
         self.next_ext = ext.max(self.next_ext);
+        self.held = self.held.split_off(&self.next_ext);
         self.next_seq = self
             .next_seq
             .wrapping_add((gap & u64::from(u16::MAX)) as u16);

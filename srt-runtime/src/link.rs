@@ -43,14 +43,6 @@ use crate::packet::handshake::{EXT_TYPE_KMREQ, EXT_TYPE_KMRSP};
 use crate::packet::{KeyMaterial, KmKeyFlag};
 use zeroize::Zeroizing;
 
-/// How often an unanswered handshake request is re-sent: libsrt's 250 ms (§4.3.1.1 repeats an
-/// unanswered request until the engine's own retry budget or the caller's time budget is spent).
-pub const HANDSHAKE_RETRANSMIT_PERIOD: Duration = Duration::from_millis(250);
-
-/// Keep-Alive period (§3.2.3: "The default timeout for a keep-alive packet to be sent is 1 second",
-/// measured from the last time any packet — control or data — was sent).
-pub const KEEPALIVE_PERIOD: Duration = Duration::from_secs(1);
-
 /// Most DATA packets one flush sends, and the most pacing periods of catch-up credit a late wake
 /// may claim, so a stall cannot be repaid as an unbounded burst.
 pub const PACING_BURST_CAP: usize = 16;
@@ -63,29 +55,8 @@ const INITIAL_DRIFT_US: i64 = 0;
 /// granularity every hosted adapter here has).
 pub const MIN_WAKE: Duration = Duration::from_millis(1);
 
-/// How long a handshake may take when the caller sets no budget.
-const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// The longest silence from a connected peer before the link ends, when the caller sets none.
-const DEFAULT_READ_IDLE: Duration = Duration::from_secs(5);
-
 /// Default SEK length when the connection's own key length is unknown: AES-128.
 const DEFAULT_SEK_LEN: usize = 16;
-
-/// How often an unconfirmed refresh KMREQ is re-sent until its KMRSP arrives (§6.1.6; the
-/// interval is this crate's choice).
-const KM_RESEND_INTERVAL: Duration = Duration::from_millis(500);
-
-/// Shortest interval between two peer Key Material messages this link processes: recovering the
-/// SEK runs a 2048-iteration PBKDF2, so a peer that re-sends KMREQ back to back must not spend a
-/// core on it (#2840).
-const KMREQ_MIN_INTERVAL: Duration = Duration::from_millis(100);
-
-/// The shortest interval between two peer Key Material messages a link answers.
-#[must_use]
-pub fn kmreq_min_interval() -> Duration {
-    KMREQ_MIN_INTERVAL
-}
 
 fn micros(d: Duration) -> u64 {
     u64::try_from(d.as_micros()).unwrap_or(u64::MAX)
@@ -112,6 +83,43 @@ pub fn shutdown_datagram(peer_socket_id: u32, timestamp: Duration) -> Option<Vec
 // What a caller supplies
 // ===========================================================================
 
+/// The protocol cadence a link keeps, every period chosen by the caller (libsrt's values are a
+/// 250 ms handshake retransmit, a 1 s keep-alive; the rest are this crate's own choices).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinkCadence {
+    /// How often an unanswered handshake request is re-sent (§4.3.1.1).
+    pub handshake_retransmit: Duration,
+    /// Keep-Alive period, measured from the last packet of any kind sent (§3.2.3).
+    pub keepalive: Duration,
+    /// How often an unconfirmed refresh KMREQ is re-sent until its KMRSP arrives (§6.1.6).
+    pub km_resend: Duration,
+    /// Shortest interval between two peer Key Material messages this link processes: recovering
+    /// the SEK runs a 2048-iteration PBKDF2, so a peer that re-sends KMREQ back to back must not
+    /// spend a core on it (#2840).
+    pub kmreq_min_interval: Duration,
+}
+
+/// Libsrt's handshake retransmit (250 ms) and Keep-Alive (1 s), and this crate's KM resend
+/// (500 ms) and KMREQ floor (100 ms): the cadence the tokio adapter and the `broadcast-client`
+/// caller default to. The sans-IO [`CallerParams`] has no default and takes it from its caller.
+pub const DEFAULT_CADENCE: LinkCadence = LinkCadence {
+    handshake_retransmit: Duration::from_millis(250),
+    keepalive: Duration::from_secs(1),
+    km_resend: Duration::from_millis(500),
+    kmreq_min_interval: Duration::from_millis(100),
+};
+
+/// Every time bound a link needs, all chosen by the caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinkTimers {
+    /// The protocol cadence.
+    pub cadence: LinkCadence,
+    /// Longest the handshake may take before the attempt fails.
+    pub handshake_timeout: Duration,
+    /// Longest silence from a connected peer before the link ends.
+    pub read_idle: Duration,
+}
+
 /// What a [`CallerLink`] is configured by: the handshake this side advertises, the connection's
 /// own Socket ID and initial sequence number, its time bounds, and what the link may assume about
 /// the stream it delivers.
@@ -127,8 +135,12 @@ pub struct CallerParams {
     pub own_socket_id: u32,
     /// This caller's initial sequence number: the first sequence number it sends (§3.1).
     pub initial_seq_number: u32,
-    /// Longest the handshake may take before the attempt fails.
-    pub handshake_timeout: Duration,
+    /// The link's time bounds.
+    pub timers: LinkTimers,
+    /// Secret entropy the link derives every refreshed stream key from; it draws none itself. A
+    /// refresh that cannot be derived (an empty seed) is counted in
+    /// [`LinkCounts::key_refresh_failed`] and reported as damage, never skipped silently.
+    pub key_refresh_seed: Zeroizing<Vec<u8>>,
     /// A synchronous check on each delivered payload: one it refuses is counted and reported, and
     /// never delivered. The host names the payload format it expects; the link imposes none, so a
     /// link built with [`CallerParams::new`] admits every payload.
@@ -139,9 +151,6 @@ pub struct CallerParams {
     pub drift_us: i64,
     /// The LiveCC bandwidth policy that paces DATA packets (§5.1.1).
     pub max_bw: MaxBwConfig,
-    /// The bounds on I/O this link does not do itself: only `read_idle` (longest silence from a
-    /// connected peer before the link ends) is used.
-    pub read_idle: Duration,
     /// KM Refresh thresholds (§6.1.6, key rotation packet counts).
     pub km_refresh_thresholds: KmRefreshThresholds,
     /// Whether a connection that negotiated encryption refuses a DATA packet sent in the clear,
@@ -150,21 +159,27 @@ pub struct CallerParams {
 }
 
 impl CallerParams {
-    /// Parameters advertising `handshake` with this side's Socket ID and ISN, a 5 s handshake
-    /// budget, a 5 s peer-idle bound, [`DamagePolicy::new`] (report everything), the default LiveCC
-    /// policy and a link that admits every delivered payload.
+    /// Parameters advertising `handshake` with this side's Socket ID and ISN, the caller's time
+    /// bounds and key-refresh entropy, [`DamagePolicy::new`] (report everything), the default
+    /// LiveCC policy and a link that admits every delivered payload.
     #[must_use]
-    pub fn new(handshake: HandshakeConfig, own_socket_id: u32, initial_seq_number: u32) -> Self {
+    pub fn new(
+        handshake: HandshakeConfig,
+        own_socket_id: u32,
+        initial_seq_number: u32,
+        timers: LinkTimers,
+        key_refresh_seed: Vec<u8>,
+    ) -> Self {
         Self {
             handshake,
             own_socket_id,
             initial_seq_number,
-            handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
+            timers,
+            key_refresh_seed: Zeroizing::new(key_refresh_seed),
             payload_admits: admits_every_payload,
             damage_policy: DamagePolicy::new(),
             drift_us: INITIAL_DRIFT_US,
             max_bw: MaxBwConfig::default(),
-            read_idle: DEFAULT_READ_IDLE,
             km_refresh_thresholds: KmRefreshThresholds::RECOMMENDED,
             refuse_cleartext: false,
         }
@@ -173,7 +188,7 @@ impl CallerParams {
     /// Set how long the handshake may take.
     #[must_use]
     pub fn with_handshake_timeout(mut self, handshake_timeout: Duration) -> Self {
-        self.handshake_timeout = handshake_timeout;
+        self.timers.handshake_timeout = handshake_timeout;
         self
     }
 
@@ -208,7 +223,7 @@ impl CallerParams {
     /// Set the peer-idle bound.
     #[must_use]
     pub fn with_read_idle(mut self, read_idle: Duration) -> Self {
-        self.read_idle = read_idle;
+        self.timers.read_idle = read_idle;
         self
     }
 
@@ -240,6 +255,18 @@ impl CallerParams {
         self
     }
 }
+
+#[cfg(test)]
+pub(crate) const TEST_TIMERS: LinkTimers = LinkTimers {
+    cadence: LinkCadence {
+        handshake_retransmit: Duration::from_millis(250),
+        keepalive: Duration::from_secs(1),
+        km_resend: Duration::from_millis(500),
+        kmreq_min_interval: Duration::from_millis(100),
+    },
+    handshake_timeout: Duration::from_secs(5),
+    read_idle: Duration::from_secs(5),
+};
 
 fn admits_every_payload(_payload: &[u8]) -> bool {
     true
@@ -480,10 +507,12 @@ enum CountedCause {
     PeerError,
     /// A datagram from the peer did not parse as an SRT packet at all.
     MalformedDatagram,
+    /// A key refresh could not be announced.
+    KeyRefreshFailed,
 }
 
 /// How many [`CountedCause`]s a link tracks a report for, one per slot below.
-const COUNTED_CAUSES: usize = 5;
+const COUNTED_CAUSES: usize = 6;
 /// Every count-based cause in slot order.
 #[cfg(test)]
 const COUNTED_BY_SLOT: [CountedCause; COUNTED_CAUSES] = [
@@ -492,6 +521,7 @@ const COUNTED_BY_SLOT: [CountedCause; COUNTED_CAUSES] = [
     CountedCause::Undecryptable,
     CountedCause::PeerError,
     CountedCause::MalformedDatagram,
+    CountedCause::KeyRefreshFailed,
 ];
 
 impl CountedCause {
@@ -502,6 +532,7 @@ impl CountedCause {
             CountedCause::Undecryptable => 2,
             CountedCause::PeerError => 3,
             CountedCause::MalformedDatagram => 4,
+            CountedCause::KeyRefreshFailed => 5,
         }
     }
 
@@ -512,6 +543,7 @@ impl CountedCause {
             CountedCause::Undecryptable => "SRT encrypted data packet (no usable key)",
             CountedCause::PeerError => "SRT peer error",
             CountedCause::MalformedDatagram => "SRT datagram (unparseable)",
+            CountedCause::KeyRefreshFailed => "SRT key refresh (key material not announced)",
         }
     }
 }
@@ -533,6 +565,9 @@ pub struct LinkCounts {
     pub duplicates: u64,
     /// Sequence numbers given up on: too late for TSBPD (§4.6) or named by a peer drop request.
     pub lost: u64,
+    /// Key refreshes that could not be announced (no key-refresh entropy, or the key material
+    /// could not be built); each is retried on the next send.
+    pub key_refresh_failed: u64,
 }
 
 /// Which count-based causes a link has already reported.
@@ -688,6 +723,10 @@ pub struct Link {
     km_refresh_thresholds: KmRefreshThresholds,
     kek_cache: crate::crypto::KekCache,
     last_peer_kmreq_us: Option<u64>,
+    timers: LinkTimers,
+    key_refresh_seed: Zeroizing<Vec<u8>>,
+    key_refresh_counter: u64,
+    key_refresh_retry: Option<KeyParity>,
 }
 
 impl Link {
@@ -721,7 +760,7 @@ impl Link {
             next_send_seq: params.initial_seq_number,
             last_rx_us: now_us,
             last_tx_us: now_us,
-            read_idle_us: micros(params.read_idle),
+            read_idle_us: micros(params.timers.read_idle),
             max_flow_window: setup.params.max_flow_window_size,
             payload_admits: params.payload_admits,
             damage_policy: params.damage_policy.clone(),
@@ -755,6 +794,10 @@ impl Link {
             km_refresh_thresholds: params.km_refresh_thresholds,
             kek_cache: crate::crypto::KekCache::default(),
             last_peer_kmreq_us: None,
+            timers: params.timers,
+            key_refresh_seed: params.key_refresh_seed.clone(),
+            key_refresh_counter: 0,
+            key_refresh_retry: None,
         }
     }
 
@@ -1075,7 +1118,10 @@ impl Link {
             at = fold(at, span(self.epoch_us, micros(t)));
         }
         if self.outbound_control.is_empty() && self.outbound_data.is_empty() {
-            at = fold(at, span(self.last_tx_us, micros(KEEPALIVE_PERIOD)));
+            at = fold(
+                at,
+                span(self.last_tx_us, micros(self.timers.cadence.keepalive)),
+            );
         }
         at = fold(at, span(self.last_rx_us, self.read_idle_us));
         if let Some(pending) = &self.km_pending {
@@ -1449,6 +1495,13 @@ impl Link {
             return;
         }
         let now = self.elapsed(now_us);
+        if self.counts.key_refresh_failed > 0 {
+            self.report_counted(
+                CountedCause::KeyRefreshFailed,
+                self.counts.key_refresh_failed,
+                batch,
+            );
+        }
 
         // Retransmitted DATA packets first (rules 5, 15, 16, 18): they drain the NAK-populated
         // loss list and are queued before any first-time data, reproducing the sans-IO engine's
@@ -1476,7 +1529,7 @@ impl Link {
         // whether anything has gone out for a second, not whether something is about to.
         if self.outbound_control.is_empty()
             && self.outbound_data.is_empty()
-            && now_us.saturating_sub(self.last_tx_us) >= micros(KEEPALIVE_PERIOD)
+            && now_us.saturating_sub(self.last_tx_us) >= micros(self.timers.cadence.keepalive)
         {
             self.queue_keepalive(now_us);
         }
@@ -1549,6 +1602,9 @@ impl Link {
     }
 
     fn advance_key_refresh_step(&mut self, now_us: u64) {
+        if let Some(parity) = self.key_refresh_retry.take() {
+            self.announce_key(parity, now_us);
+        }
         if self.tx_keys.is_empty() {
             return;
         }
@@ -1572,6 +1628,11 @@ impl Link {
         }
     }
 
+    fn key_refresh_failed(&mut self, parity: KeyParity) {
+        self.counts.key_refresh_failed = self.counts.key_refresh_failed.saturating_add(1);
+        self.key_refresh_retry = Some(parity);
+    }
+
     fn announce_key(&mut self, parity: KeyParity, now_us: u64) {
         if self.km_pending.is_some() {
             return;
@@ -1581,15 +1642,23 @@ impl Link {
         } else {
             self.crypto_key_len
         };
-        let mut salt = [0u8; crate::crypto::SALT_LEN];
-        let mut sek = alloc::vec![0u8; key_len];
-        if getrandom::fill(&mut salt).is_err() || getrandom::fill(&mut sek).is_err() {
+        if self.key_refresh_seed.is_empty() || key_len > KEY_LEN {
+            self.key_refresh_failed(parity);
             return;
         }
+        let draw = self.key_refresh_counter;
+        self.key_refresh_counter = draw.saturating_add(1);
+        let mut salt = [0u8; crate::crypto::SALT_LEN];
+        salt.copy_from_slice(
+            &derive(&self.key_refresh_seed, LABEL_REFRESH_SALT, draw)[..crate::crypto::SALT_LEN],
+        );
+        let sek = derive(&self.key_refresh_seed, LABEL_REFRESH_SEK, draw)[..key_len].to_vec();
         let Ok(kek) = crate::crypto::derive_kek(&self.crypto_passphrase, &salt, key_len) else {
+            self.key_refresh_failed(parity);
             return;
         };
         let Ok((icv, wrapped)) = crate::crypto::wrap_sek(&kek, &sek) else {
+            self.key_refresh_failed(parity);
             return;
         };
         let km = KeyMaterial {
@@ -1607,6 +1676,7 @@ impl Link {
             o_sek: None,
         };
         let Some(datagram) = self.key_material_datagram(EXT_TYPE_KMREQ, &km, now_us) else {
+            self.key_refresh_failed(parity);
             return;
         };
         self.tx_keys.install(parity, sek, salt);
@@ -1615,7 +1685,7 @@ impl Link {
             parity,
             salt,
             datagram,
-            resend_at_us: now_us.checked_add(micros(KM_RESEND_INTERVAL)),
+            resend_at_us: now_us.checked_add(micros(self.timers.cadence.km_resend)),
         });
     }
 
@@ -1645,7 +1715,7 @@ impl Link {
             && pending.resend_at_us.is_some_and(|at| now_us >= at)
         {
             self.outbound_control.push(pending.datagram.clone());
-            pending.resend_at_us = now_us.checked_add(micros(KM_RESEND_INTERVAL));
+            pending.resend_at_us = now_us.checked_add(micros(self.timers.cadence.km_resend));
         }
     }
 
@@ -1665,10 +1735,9 @@ impl Link {
         // Recovering the SEK runs PBKDF2; a peer re-sending Key Material back to back is refused
         // beyond one message per `KMREQ_MIN_INTERVAL` (#2840). A legitimate refresh that lands
         // inside the window is retransmitted by the peer.
-        if self
-            .last_peer_kmreq_us
-            .is_some_and(|last| now_us.saturating_sub(last) < micros(KMREQ_MIN_INTERVAL))
-        {
+        if self.last_peer_kmreq_us.is_some_and(|last| {
+            now_us.saturating_sub(last) < micros(self.timers.cadence.kmreq_min_interval)
+        }) {
             return;
         }
         self.last_peer_kmreq_us = Some(now_us);
@@ -1714,6 +1783,8 @@ const LABEL_SOCKET_ID: &[u8] = b"srt-socket-id";
 const LABEL_ISN: &[u8] = b"srt-isn";
 const LABEL_SALT: &[u8] = b"srt-salt";
 const LABEL_SEK: &[u8] = b"srt-sek";
+const LABEL_REFRESH_SALT: &[u8] = b"srt-refresh-salt";
+const LABEL_REFRESH_SEK: &[u8] = b"srt-refresh-sek";
 
 /// One value `seed` derives for `attempt` under `label`: the digest of the seed, the label and the
 /// attempt number. Nothing it returns is itself a secret: the seed is.
@@ -1818,7 +1889,8 @@ impl CallerLink {
         let config = self.attempt_config();
         self.started_us = now_us;
         self.last_tick_us = now_us;
-        self.next_tick_us = Some(now_us.saturating_add(micros(HANDSHAKE_RETRANSMIT_PERIOD)));
+        self.next_tick_us =
+            Some(now_us.saturating_add(micros(self.params.timers.cadence.handshake_retransmit)));
         let mut handshake = CallerHandshake::new(self.own_socket_id(), config);
         handshake.set_elapsed(Duration::ZERO);
         match handshake.start() {
@@ -1927,14 +1999,16 @@ impl CallerLink {
             return Delivered::default();
         };
         let mut batch = Batch::default();
-        if now_us.saturating_sub(self.started_us) >= micros(self.params.handshake_timeout) {
+        if now_us.saturating_sub(self.started_us) >= micros(self.params.timers.handshake_timeout) {
             batch.end(LinkEnd::HandshakeTimedOut);
             return batch.finish(&mut false);
         }
         if self.next_tick_us.is_some_and(|next| now_us >= next) {
             let elapsed_us = now_us.saturating_sub(self.last_tick_us).max(1);
             self.last_tick_us = now_us;
-            self.next_tick_us = Some(now_us.saturating_add(micros(HANDSHAKE_RETRANSMIT_PERIOD)));
+            self.next_tick_us = Some(
+                now_us.saturating_add(micros(self.params.timers.cadence.handshake_retransmit)),
+            );
             handshake.set_elapsed(Duration::from_micros(
                 now_us.saturating_sub(self.started_us),
             ));
@@ -1961,7 +2035,7 @@ impl CallerLink {
         self.handshake.as_ref()?;
         let budget = self
             .started_us
-            .saturating_add(micros(self.params.handshake_timeout));
+            .saturating_add(micros(self.params.timers.handshake_timeout));
         Some(match self.next_tick_us {
             Some(tick) => budget.min(tick),
             None => budget,
@@ -1999,7 +2073,13 @@ mod caller_link_tests {
     const LATENCY_MS: u64 = 120;
 
     fn params() -> CallerParams {
-        CallerParams::new(HandshakeConfig::default(), 0, 0)
+        CallerParams::new(
+            HandshakeConfig::default(),
+            0,
+            0,
+            TEST_TIMERS,
+            alloc::vec![7; KEY_LEN],
+        )
     }
 
     fn negotiated(flags: u32) -> NegotiatedParams {
@@ -2123,7 +2203,7 @@ mod caller_link_tests {
         let induction = late.into_iter().next().expect("retransmitted induction");
         assert_eq!(
             caller.next_deadline_us(STALL_US),
-            Some(STALL_US + micros(HANDSHAKE_RETRANSMIT_PERIOD)),
+            Some(STALL_US + micros(TEST_TIMERS.cadence.handshake_retransmit)),
             "the next retransmit is one period away"
         );
 
@@ -2181,6 +2261,8 @@ mod caller_link_tests {
             HandshakeConfig::default().with_encryption_field(EncryptionField::Aes128),
             0,
             0,
+            TEST_TIMERS,
+            alloc::vec![7; KEY_LEN],
         )
         .with_passphrase(b"passphrase".to_vec());
         let mut caller = CallerLink::new(&params, alloc::vec![2; KEY_LEN], 0);
@@ -2286,6 +2368,10 @@ mod link_key_tests {
     const LATENCY_MS: u64 = 120;
 
     fn test_link() -> Link {
+        test_link_with(TEST_TIMERS, alloc::vec![7; KEY_LEN])
+    }
+
+    fn test_link_with(timers: LinkTimers, seed: Vec<u8>) -> Link {
         let params = NegotiatedParams {
             version: 5,
             flags: crate::packet::HandshakeExtensionMessageFlags(0),
@@ -2302,7 +2388,7 @@ mod link_key_tests {
         Link::new(
             0,
             &LinkSetup::new(params, 0, 0),
-            &CallerParams::new(HandshakeConfig::default(), 0, 0),
+            &CallerParams::new(HandshakeConfig::default(), 0, 0, timers, seed),
         )
     }
 
@@ -2378,7 +2464,7 @@ mod link_key_tests {
     #[test]
     fn a_flushed_control_datagram_restarts_the_keepalive_period() {
         const SENT_US: u64 = 600_000;
-        let period = micros(KEEPALIVE_PERIOD);
+        let period = micros(TEST_TIMERS.cadence.keepalive);
         let mut link = test_link();
         let mut sent = Vec::new();
         link.queue_keepalive(SENT_US);
@@ -2393,5 +2479,95 @@ mod link_key_tests {
             "{} µs after the last write",
             period + micros(MIN_WAKE) - SENT_US
         );
+    }
+
+    #[test]
+    fn a_key_refresh_without_entropy_is_counted_reported_and_retried() {
+        let mut link = test_link_with(TEST_TIMERS, Vec::new());
+        link.set_passphrase(b"pw".to_vec());
+        link.announce_key_for_test(KeyParity::Even);
+        assert_eq!(link.counts().key_refresh_failed, 1);
+        assert!(!link.tx_key_installed(KeyParity::Even));
+        let delivered = link.poll(1);
+        assert!(
+            delivered
+                .items()
+                .iter()
+                .any(|i| matches!(i, DeliveredItem::Damage(_))),
+            "{:?}",
+            delivered.items()
+        );
+        link.advance_key_refresh(2);
+        assert_eq!(link.counts().key_refresh_failed, 2);
+    }
+
+    #[test]
+    fn a_seeded_key_refresh_is_deterministic_and_seed_specific() {
+        let announce = |seed: u8| {
+            let mut link = test_link_with(TEST_TIMERS, alloc::vec![seed; KEY_LEN]);
+            link.set_passphrase(b"pw".to_vec());
+            link.announce_key_for_test(KeyParity::Even);
+            assert_eq!(link.counts().key_refresh_failed, 0);
+            link.take_sent()
+        };
+        let first = announce(1);
+        assert!(!first.is_empty());
+        assert_eq!(first, announce(1));
+        assert_ne!(first, announce(2));
+    }
+
+    #[test]
+    fn the_keepalive_period_is_the_callers() {
+        let mut timers = TEST_TIMERS;
+        timers.cadence.keepalive = Duration::from_millis(20);
+        let mut link = test_link_with(timers, alloc::vec![7; KEY_LEN]);
+        let mut sent = Vec::new();
+        let _ = link.poll_io(micros(Duration::from_millis(19)), &mut sent);
+        assert_eq!(keepalives(&sent), 0);
+        let _ = link.poll_io(micros(Duration::from_millis(45)), &mut sent);
+        assert!(keepalives(&sent) >= 1);
+    }
+
+    #[test]
+    fn the_key_material_resend_interval_is_the_callers() {
+        let mut timers = TEST_TIMERS;
+        timers.cadence.km_resend = Duration::from_millis(30);
+        let mut link = test_link_with(timers, alloc::vec![7; KEY_LEN]);
+        link.set_passphrase(b"pw".to_vec());
+        link.announce_key_for_test(KeyParity::Even);
+        let _ = link.take_sent();
+        link.resend_pending_km(0);
+        let _ = link.take_sent();
+        link.resend_pending_km(micros(Duration::from_millis(29)));
+        assert!(link.take_sent().is_empty());
+        link.resend_pending_km(micros(Duration::from_millis(31)));
+        assert_eq!(link.take_sent().len(), 1);
+    }
+
+    #[test]
+    fn the_read_idle_bound_is_the_callers() {
+        let mut timers = TEST_TIMERS;
+        timers.read_idle = Duration::from_millis(40);
+        let mut link = test_link_with(timers, alloc::vec![7; KEY_LEN]);
+        assert!(
+            link.poll(micros(Duration::from_millis(39)))
+                .items()
+                .is_empty()
+        );
+        assert!(matches!(
+            link.poll(micros(Duration::from_millis(41))).items(),
+            [DeliveredItem::Ended(LinkEnd::PeerIdle)]
+        ));
+    }
+
+    #[test]
+    fn no_timer_or_cadence_type_has_a_default() {
+        trait AmbiguousIfDefault<A> {
+            fn some_item() {}
+        }
+        impl<T> AmbiguousIfDefault<()> for T {}
+        impl<T: Default> AmbiguousIfDefault<u8> for T {}
+        <LinkTimers as AmbiguousIfDefault<_>>::some_item();
+        <LinkCadence as AmbiguousIfDefault<_>>::some_item();
     }
 }

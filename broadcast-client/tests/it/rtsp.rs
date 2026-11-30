@@ -115,12 +115,14 @@ fn basic_verifier() -> Verifier {
 }
 
 fn digest_verifier() -> Verifier {
-    Verifier::new(
-        AuthCredentials::Digest {
-            username: USER.to_string(),
-            password: PASSWORD.to_string(),
-        },
+    broadcast_auth::Verifier::digest(
+        USER,
+        PASSWORD,
         REALM,
+        broadcast_auth::DigestLimits {
+            nonce_lifetime: std::time::Duration::from_secs(3600),
+            nc_capacity: 65_536,
+        },
     )
     .expect("OS random source")
 }

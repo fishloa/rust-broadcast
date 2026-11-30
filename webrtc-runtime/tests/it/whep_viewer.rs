@@ -26,6 +26,7 @@ fn viewer_transport() -> MediaTransport {
         )
         .with_is_controlling(true),
         Timestamp::ZERO,
+        crate::support::bounds(),
     )
     .expect("a transport")
 }

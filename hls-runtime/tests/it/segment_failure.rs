@@ -74,6 +74,7 @@ fn a_body_that_is_not_media_is_not_media_and_can_be_retried_without_a_playlist()
     ] {
         let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
             Url::parse(URL).expect("URL"),
+            core::num::NonZeroUsize::MAX,
             test_harness::collect::ts_limits(),
         ));
         let _ = fetches(&mut client);
@@ -115,6 +116,7 @@ fn media_that_yields_no_samples_is_accepted_and_never_retried() {
     for body in [one_null_packet, psi_only] {
         let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
             Url::parse(URL).expect("URL"),
+            core::num::NonZeroUsize::MAX,
             test_harness::collect::ts_limits(),
         ));
         let _ = fetches(&mut client);
@@ -131,6 +133,7 @@ fn a_lane_lattice_below_half_sync_is_not_media() {
     body[0] = TS_SYNC_BYTE;
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
     ));
     let _ = fetches(&mut client);
@@ -146,6 +149,7 @@ fn a_lane_lattice_below_half_sync_is_not_media() {
 fn retry_resource_has_nothing_for_unknown_or_delivered_ids_and_never_for_init() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
     ));
     let _ = fetches(&mut client);
@@ -164,6 +168,7 @@ fn a_retried_byte_range_is_requested_with_its_original_range() {
                   #EXTINF:2.0,\n#EXT-X-BYTERANGE:1000@500\nall.ts\n#EXT-X-ENDLIST\n";
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
     ));
     let _ = fetches(&mut client);
@@ -186,6 +191,7 @@ fn a_retried_byte_range_is_requested_with_its_original_range() {
 fn skipping_a_segment_signals_a_discontinuity_and_it_is_never_requested_again() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
     ));
     let _ = fetches(&mut client);
@@ -218,6 +224,7 @@ fn skipping_a_segment_signals_a_discontinuity_and_it_is_never_requested_again() 
 fn skipping_the_last_open_segment_of_an_ended_playlist_ends_the_stream() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
     ));
     let _ = fetches(&mut client);
@@ -237,6 +244,7 @@ fn skipping_the_last_open_segment_of_an_ended_playlist_ends_the_stream() {
 fn init_cannot_be_skipped() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
     ));
     let _ = fetches(&mut client);
@@ -252,6 +260,7 @@ const PACKETS_PER_PROBE: usize = 40;
 fn accepted(body: &[u8]) -> bool {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
     ));
     let _ = fetches(&mut client);
@@ -267,6 +276,7 @@ fn accepted(body: &[u8]) -> bool {
 fn samples_of(body: &[u8]) -> usize {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
     ));
     let _ = fetches(&mut client);
@@ -360,6 +370,7 @@ fn fmp4_client() -> HlsClient {
               #EXT-X-MAP:URI=\"i.mp4\"\n#EXTINF:1.0,\ns0.m4s\n#EXT-X-ENDLIST\n";
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
     ));
     let _ = fetches(&mut client);

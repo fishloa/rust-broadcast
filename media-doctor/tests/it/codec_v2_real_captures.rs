@@ -47,7 +47,7 @@ fn walk_files(dir: &Path, out: &mut Vec<PathBuf>) {
 /// Run every issue #567 check against `bytes`, returning only "mismatch"
 /// findings (see [`NON_MISMATCH_RULE_IDS`]).
 fn mismatch_findings(bytes: &[u8]) -> Vec<media_doctor::Finding> {
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     let diagnostics: &[&dyn Diagnostic] = &[
         &CodecSignallingCheck,
         &FpsCadenceCheck::new(test_harness::collect::ts_limits()),
@@ -115,7 +115,7 @@ fn zero_false_positives_across_every_real_capture() {
 #[test]
 fn avcc_level_above_the_sps_level_is_conformant() {
     let mut bytes = std::fs::read(test_fixtures::path("mp4/h264-aac-prog.mp4")).unwrap();
-    let mut baseline = Report::new();
+    let mut baseline = Report::with_cap(10_000);
     media_doctor::check_container_codec(&bytes, &mut baseline);
     assert!(
         baseline
@@ -131,7 +131,7 @@ fn avcc_level_above_the_sps_level_is_conformant() {
         .expect("avcC box");
     let level = at + 4 + 3;
     bytes[level] = bytes[level].saturating_add(1);
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     media_doctor::check_container_codec(&bytes, &mut report);
     let hits: Vec<_> = report
         .findings()
@@ -153,7 +153,7 @@ fn hvcc_level_above_the_sps_level_is_conformant_and_below_is_not() {
         .expect("hvcC box");
     let level = at + 4 + 12;
     let hvcc_hits = |bytes: &[u8]| {
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         media_doctor::check_container_codec(bytes, &mut report);
         report
             .findings()
@@ -189,7 +189,7 @@ fn hvcc_level_above_the_sps_level_is_conformant_and_below_is_not() {
 /// Run `check_container_codec` and return the (rule_id, severity, message) of
 /// every finding on the given rule.
 fn rule_hits(bytes: &[u8], rule_id: &str) -> Vec<(String, media_doctor::Severity)> {
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_container_codec(bytes, &mut report);
     report
         .findings()

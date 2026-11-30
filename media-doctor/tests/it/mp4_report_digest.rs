@@ -209,7 +209,7 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 fn digest(bytes: &[u8]) -> Vec<String> {
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_container_codec(bytes, &mut report);
     report.findings().iter().map(|f| f.to_string()).collect()
 }

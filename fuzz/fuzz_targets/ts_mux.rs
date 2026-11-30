@@ -35,7 +35,7 @@ fuzz_target!(|data: &[u8]| {
         1 << 20,
         mpeg_ps::PsLimits::new(),
     ));
-    let mut mux = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL));
+    let mut mux = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX);
     let shifts = [
         0_i64,
         i64::from(data.get(0).copied().unwrap_or_default()),

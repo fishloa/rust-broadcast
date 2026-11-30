@@ -27,7 +27,7 @@ use broadcast_common::stage::Stage;
 use transmux::matroska_demux::{IR_TIMESCALE, MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::pipeline::CodecConfig;
-use transmux::segment_log::SegmentSummaryLog;
+use transmux::segment_log::{LogCapacity, SegmentSummaryLog};
 use transmux::{CmafMuxStage, DashPackager, DemuxEvent, FragmentCut, TrackSpec};
 
 /// Size of one bounded read from the input file.
@@ -81,7 +81,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut demux = MatroskaDemux::sequential(MatroskaDemuxConfig::new(64 << 20));
     let mut mux = CmafMuxStage::new(IR_TIMESCALE, FragmentCut::OnFlush, 1);
     let mut tracks: Vec<TrackSummary> = Vec::new();
-    let mut log = SegmentSummaryLog::new();
+    let mut log = SegmentSummaryLog::with_capacity(LogCapacity::Unbounded);
     let mut cmaf_len = 0usize;
     let mut buf = [0u8; READ_BUF];
 

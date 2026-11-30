@@ -70,6 +70,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         audio.track_id,
         Box::new(SilentDecoder::new(codec_parameters_from_track(&audio)?)),
         Box::new(OpaqueEncoder::new()),
+        u64::MAX,
     );
 
     let mut announced = Vec::new();

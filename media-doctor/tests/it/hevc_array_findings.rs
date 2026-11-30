@@ -15,7 +15,7 @@ const NAL_TYPE_MASK: u8 = 0x3F;
 const AUD_NUT: u8 = 35;
 
 fn ids(bytes: &[u8]) -> Vec<(String, Severity)> {
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_container_codec(bytes, &mut report);
     report
         .findings()

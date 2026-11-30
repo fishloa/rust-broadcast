@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 use broadcast_common::stage::Timestamp;
 use srt_runtime::HandshakeConfig;
 use srt_runtime::link::{
-    CallerLink, CallerParams, Delivered, DeliveredItem, KEY_LEN, LinkCounts, LinkEnd,
+    CallerLink, CallerParams, Delivered, DeliveredItem, KEY_LEN, LinkCounts, LinkEnd, LinkTimers,
 };
 use srt_runtime::packet::EncryptionField;
 use srt_runtime::packet::HandshakeExtensionMessageFlags;
@@ -127,10 +127,18 @@ impl SrtCaller {
                 SrtKeyLength::Aes256 => EncryptionField::Aes256,
             });
         }
-        let params = CallerParams::new(config, 0, 0)
-            .with_handshake_timeout(self.config.timeouts.handshake)
-            .with_read_idle(self.config.timeouts.read_idle)
-            .with_payload_admits(|payload| is_aligned_ts(payload, SyncCheck::Every));
+        let params = CallerParams::new(
+            config,
+            0,
+            0,
+            LinkTimers {
+                cadence: self.config.cadence,
+                handshake_timeout: self.config.timeouts.handshake,
+                read_idle: self.config.timeouts.read_idle,
+            },
+            self.seed(),
+        )
+        .with_payload_admits(|payload| is_aligned_ts(payload, SyncCheck::Every));
         match &self.config.encryption {
             Some(enc) => params
                 .with_cleartext_refused()

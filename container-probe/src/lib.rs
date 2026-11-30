@@ -725,6 +725,21 @@ fn suppress_elementary_streams(candidates: &mut Vec<Candidate>) {
     }
 }
 
+/// [`probe_with_budget`] for a caller that bounds how much it will read: an
+/// `Insufficient` whose `need_at_least` exceeds `max_prefix` is answered
+/// `Unknown` instead, because the caller has said it will not read that far.
+///
+/// A header can name an arbitrarily large need (an ID3 size field makes
+/// `need_at_least` up to 256 MiB from a 10-byte prefix), so a loop that obeys
+/// `need_at_least` without a cap reads whatever the input asks for. With
+/// `max_prefix` the loop ends in `Unknown` the first time the need passes it.
+pub fn probe_within(data: &[u8], budget: usize, max_prefix: usize) -> Probe {
+    match probe_with_budget(data, budget) {
+        Probe::Insufficient { need_at_least, .. } if need_at_least > max_prefix => Probe::Unknown,
+        other => other,
+    }
+}
+
 /// Probe with the default budget (`DEFAULT_BUDGET`).
 pub fn probe(data: &[u8]) -> Probe {
     probe_with_budget(data, DEFAULT_BUDGET)

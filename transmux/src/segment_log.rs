@@ -19,9 +19,11 @@
 //!
 //! # Capacity is the caller's
 //!
-//! [`LogCapacity::Unbounded`] keeps every segment (a VOD manifest). A live
+//! [`LogCapacity::Unbounded`] keeps every segment (a VOD manifest of a finite
+//! input, an explicit choice). A live
 //! manifest advertises a window, and [`LogCapacity::Window`] drops the oldest
-//! segments past it — there is no library default, because how deep a manifest
+//! segments past it, and the period boundaries older than the oldest segment
+//! kept — there is no library default, because how deep a manifest
 //! looks back is the caller's policy.
 
 use alloc::collections::VecDeque;
@@ -33,11 +35,11 @@ use crate::error::{Error, Result};
 use crate::mux_stage::{SegmentOut, TrackPart};
 
 /// How many segments a [`SegmentSummaryLog`] keeps.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LogCapacity {
-    /// Every segment, from the beginning of the output (a VOD manifest).
-    #[default]
+    /// Every segment, from the beginning of the output (a VOD manifest of an
+    /// input the caller knows is finite).
     Unbounded,
     /// At most this many of the most recent segments (a live manifest's
     /// advertised window).
@@ -236,7 +238,7 @@ pub struct PeriodBoundary {
 }
 
 /// Every track's segment summaries, as a manifest reads them.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct SegmentSummaryLog {
     capacity: LogCapacity,
     tracks: Vec<TrackRunLog>,
@@ -244,11 +246,6 @@ pub struct SegmentSummaryLog {
 }
 
 impl SegmentSummaryLog {
-    /// An empty log keeping [`LogCapacity::Unbounded`] segments.
-    pub fn new() -> Self {
-        Self::with_capacity(LogCapacity::Unbounded)
-    }
-
     /// An empty log keeping at most `capacity` segments per track.
     pub fn with_capacity(capacity: LogCapacity) -> Self {
         Self {
@@ -319,9 +316,29 @@ impl SegmentSummaryLog {
         }
         track.push(part, independent);
         if let LogCapacity::Window(window) = self.capacity {
-            while track.segments > window.get() as u64 && track.drop_oldest() {}
+            let mut evicted = false;
+            while track.segments > window.get() as u64 && track.drop_oldest() {
+                evicted = true;
+            }
+            if evicted && let Some(oldest) = track.runs.front().map(|run| run.start) {
+                let id = track.track;
+                self.trim_boundaries(id, oldest);
+            }
         }
         Ok(())
+    }
+
+    fn trim_boundaries(&mut self, track: TrackId, oldest: u64) {
+        let keep_from = self
+            .boundaries
+            .iter()
+            .filter(|b| b.track == track && b.start <= oldest)
+            .map(|b| b.start)
+            .max();
+        if let Some(keep_from) = keep_from {
+            self.boundaries
+                .retain(|b| b.track != track || b.start >= keep_from);
+        }
     }
 
     /// Record every segment of `outputs`, in order.

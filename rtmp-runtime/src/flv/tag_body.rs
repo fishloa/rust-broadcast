@@ -334,17 +334,10 @@ impl<'a> VideoTagHeader<'a> {
     /// signed 24-bit field, and [`RtmpError::Malformed`] when one is stated for
     /// a codec that carries none.
     pub fn to_bytes(&self) -> BodyResult<Vec<u8>> {
-        if self.has_stray_composition_time() {
-            return Err(RtmpError::Malformed {
-                what: "FLV CompositionTime for a codec without AVCVIDEOPACKET",
-            });
-        }
-        if self.avc_packet_type().is_some() {
-            check_si24(self.composition_time(), "FLV CompositionTime")?;
-        }
         let len = self.serialized_len();
         let mut out = alloc::vec![0u8; len];
-        debug_assert_eq!(self.serialize_into(&mut out)?, len);
+        let written = self.serialize_into(&mut out)?;
+        debug_assert_eq!(written, len);
         Ok(out)
     }
 }
@@ -402,6 +395,14 @@ impl Serialize for VideoTagHeader<'_> {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> core::result::Result<usize, Self::Error> {
+        if self.has_stray_composition_time() {
+            return Err(RtmpError::Malformed {
+                what: "FLV CompositionTime for a codec without AVCVIDEOPACKET",
+            });
+        }
+        if self.avc_packet_type().is_some() {
+            check_si24(self.composition_time(), "FLV CompositionTime")?;
+        }
         let len = self.serialized_len();
         if buf.len() < len {
             return Err(RtmpError::OutputBufferTooSmall(
@@ -1077,17 +1078,17 @@ impl OnMetadata {
             }
             return Ok(reference);
         }
-        if file_size.is_none() {
+        let Some(file_size) = file_size else {
             return Ok(metadata);
-        }
-        let mut out = alloc::vec![0u8; metadata.serialized_len()];
-        let written = metadata.serialize_into(&mut out)?;
-        out.truncate(written);
-        Ok(Self {
-            body: out,
-            file_size,
-            ..metadata
-        })
+        };
+        let mut properties = metadata.properties;
+        properties.push((
+            META_FILE_SIZE.to_string(),
+            Amf0Value::Number(file_size as f64),
+        ));
+        let stated = Self::from_properties(&[], properties);
+        let body = stated.script_body()?;
+        Ok(Self::from_properties(&body, stated.properties))
     }
 
     /// The properties `tracks` and `duration` state, read back into the typed
@@ -1394,6 +1395,9 @@ impl Serialize for OnMetadata {
     /// The `onMetaData` handler name followed by the properties as one ECMA
     /// array: the file form of the script-data tag body.
     fn serialized_len(&self) -> usize {
+        if !self.body.is_empty() {
+            return strip_set_data_frame(&self.body).len();
+        }
         let name = Amf0Value::String(META_HANDLER_NAME.to_string());
         name.serialized_len() + Amf0Value::EcmaArray(self.properties.clone()).serialized_len()
     }
@@ -1407,6 +1411,10 @@ impl Serialize for OnMetadata {
                     have: buf.len(),
                 },
             ));
+        }
+        if !self.body.is_empty() {
+            buf[..len].copy_from_slice(strip_set_data_frame(&self.body));
+            return Ok(len);
         }
         let name = Amf0Value::String(META_HANDLER_NAME.to_string());
         let written = name.serialize_into(buf)?;

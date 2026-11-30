@@ -145,7 +145,7 @@ pub enum Error {
     /// A [`MuxChain`](crate::mux_stage::MuxChain) held more sample bytes than
     /// its caller's cap while it waited for a transform to settle the track
     /// set. Raise the cap with
-    /// [`MuxChain::hold_limit`](crate::mux_stage::MuxChain::hold_limit).
+    /// the `hold_limit` of [`MuxChain::new`](crate::mux_stage::MuxChain::new).
     #[error("a transform held more than {limit} bytes before the track set settled")]
     TransformHoldExceeded {
         /// The caller's cap, in bytes.
@@ -204,7 +204,7 @@ pub enum Error {
     /// A [`TranscodeStage`](crate::transcode::TranscodeStage) held more sample
     /// bytes than its caller's cap while it waited for the encoder to report
     /// its parameters. Raise the cap with
-    /// [`TranscodeStage::pending_limit`](crate::transcode::TranscodeStage::pending_limit).
+    /// the `pending_limit` of [`TranscodeStage::new`](crate::transcode::TranscodeStage::new).
     #[cfg(feature = "codec")]
     #[error("transcode: held more than {limit} bytes before the encoder reported its parameters")]
     TranscodePendingLimit {

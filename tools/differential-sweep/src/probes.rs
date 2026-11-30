@@ -897,7 +897,7 @@ pub fn media_doctor(fx: &Fixture, _: &Cfg) -> Option<Value> {
     if fx.is_ts_ext() {
         let packets = ts_packets(&fx.data)?;
         let flat: Vec<u8> = packets.iter().flat_map(|p| p.iter().copied()).collect();
-        let mut report = Report::default();
+        let mut report = sweep_report();
         #[cfg(feature = "head")]
         let fps = FpsCadenceCheck::new(TS_LIMITS);
         #[cfg(feature = "baseline")]
@@ -918,19 +918,19 @@ pub fn media_doctor(fx: &Fixture, _: &Cfg) -> Option<Value> {
         return Some(findings_json(&report));
     }
     if matches!(fx.ext.as_str(), "mp4" | "m4s") {
-        let mut report = Report::default();
+        let mut report = sweep_report();
         check_container_codec(&fx.data, &mut report);
         return Some(findings_json(&report));
     }
     if fx.ext == "m3u8" {
         let text = std::str::from_utf8(&fx.data).ok()?;
-        let mut report = Report::default();
+        let mut report = sweep_report();
         check_hls_playlist(text, &mut report);
         return Some(findings_json(&report));
     }
     if fx.ext == "mpd" {
         let text = std::str::from_utf8(&fx.data).ok()?;
-        let mut report = Report::default();
+        let mut report = sweep_report();
         check_dash_mpd(text, &mut report);
         return Some(findings_json(&report));
     }
@@ -1114,4 +1114,17 @@ pub fn cli_ts_fix(fx: &Fixture, cfg: &Cfg) -> Option<Value> {
     }
     let _ = std::fs::remove_dir_all(&cwd);
     Some(Value::Object(out))
+}
+
+#[cfg(feature = "head")]
+const SWEEP_FINDING_CAP: usize = 100_000;
+
+#[cfg(feature = "head")]
+fn sweep_report() -> media_doctor::Report {
+    media_doctor::Report::with_cap(SWEEP_FINDING_CAP)
+}
+
+#[cfg(not(feature = "head"))]
+fn sweep_report() -> media_doctor::Report {
+    media_doctor::Report::default()
 }

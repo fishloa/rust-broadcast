@@ -137,8 +137,8 @@ Where a caller inserts a stage between the demuxer and a muxer:
 
 | assembly | insertion point |
 |---|---|
-| the CLI | `cli::run_bytes_with(input, opts, transform)` |
-| `Repackage` | `Repackage::run_transformed(fmp4, transform)` |
+| the CLI | `cli::run_bytes_with(input, opts, transform, hold_limit)` |
+| `Repackage` | `Repackage::run_transformed(fmp4, transform, hold_limit)` |
 | any hand-written pipeline | `mux_stage::MuxChain`, which holds a stage's output until every announced track has been re-announced (so a muxer builds its header from the final set) |
 | `media-plane`'s ingest | wrap the `IngestSession`: it is a `Stage`, so a wrapper needs no change to the driver, the trunk or the segmenter |
 
@@ -234,7 +234,7 @@ let bytes: usize = cmaf
     .sum();
 assert!(bytes > 1000);
 
-let mut log = transmux::segment_log::SegmentSummaryLog::new();
+let mut log = transmux::segment_log::SegmentSummaryLog::with_capacity(transmux::segment_log::LogCapacity::Unbounded);
 for output in &cmaf {
     if let MuxOutput::Segment(segment) = output {
         log.push(segment).unwrap();
@@ -245,7 +245,7 @@ assert!(mpd.contains("<MPD"));
 
 // And back: the TS muxer stage is the byte-level inverse of the demuxer.
 let mut ts_specs = Vec::new();
-let mut stage = TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL));
+let mut stage = TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL), u64::MAX);
 let out = mux(&mut stage, &events, &mut ts_specs);
 let mut ts_again = Vec::new();
 for item in out {

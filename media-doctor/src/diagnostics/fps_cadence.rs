@@ -265,7 +265,7 @@ mod tests {
     /// panic — regression guard for the `None`/empty-track paths.
     #[test]
     fn empty_stream_no_findings() {
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         FpsCadenceCheck::new(test_harness::collect::ts_limits()).run(&[], &mut report);
         assert!(report.is_empty());
     }

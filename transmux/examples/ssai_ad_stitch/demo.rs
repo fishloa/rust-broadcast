@@ -639,7 +639,9 @@ pub fn run() -> Result<Demo, Box<dyn Error>> {
         .map(|samples| range_duration(samples, 0, samples.len()))
         .collect();
 
-    let mut log = transmux::segment_log::SegmentSummaryLog::new();
+    let mut log = transmux::segment_log::SegmentSummaryLog::with_capacity(
+        transmux::segment_log::LogCapacity::Unbounded,
+    );
     for track in &spliced {
         let duration: u64 = track
             .segments

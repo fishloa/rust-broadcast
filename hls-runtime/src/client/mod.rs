@@ -40,6 +40,7 @@
 //! let ts_limits = transmux::TsDemuxLimits::new(None, 4 << 20, 64 << 20, 4 << 20);
 //! let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
 //!     Url::parse("http://origin/live/stream.m3u8").unwrap(),
+//!     core::num::NonZeroUsize::MAX,
 //!     ts_limits,
 //! ));
 //! // The caller performs this GET; here we just inspect the first action.

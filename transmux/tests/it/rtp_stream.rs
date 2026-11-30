@@ -2108,3 +2108,39 @@ fn aggregated_group_without_a_forward_step_uses_the_min_step() {
     let out = d.push(id, &aac_asc_packet(4, 9_000, &[&[6]])).unwrap();
     assert_eq!(durations(&out), vec![1000, 1000]);
 }
+
+fn loss_events_after_dropping_every_other_packet(cap: std::num::NonZeroUsize) -> (usize, u64) {
+    let (config, _, packets) = video_fixture();
+    let mut limits = test_harness::collect::rtp_limits();
+    limits.max_loss_events = cap;
+    let mut d = RtpStreamDepacketiser::new(
+        vec![RtpStreamTrack::new(
+            TrackId::new(1),
+            RtpMediaKind::H264,
+            config,
+            timescale(90_000),
+        )],
+        limits,
+    );
+    for pkt in packets.iter().step_by(2) {
+        d.push(TrackId::new(1), pkt).unwrap();
+    }
+    let mut pending = 0;
+    while d.poll_loss_event().is_some() {
+        pending += 1;
+    }
+    (pending, d.dropped_loss_events())
+}
+
+#[test]
+fn an_undrained_loss_queue_is_capped_and_counts_what_it_discarded() {
+    const CAP: usize = 4;
+    let (all, none_dropped) =
+        loss_events_after_dropping_every_other_packet(std::num::NonZeroUsize::MAX);
+    assert!(all > CAP, "the stream raises {all} events");
+    assert_eq!(none_dropped, 0);
+    let (kept, dropped) =
+        loss_events_after_dropping_every_other_packet(std::num::NonZeroUsize::new(CAP).unwrap());
+    assert_eq!(kept, CAP);
+    assert_eq!(usize::try_from(dropped).unwrap() + kept, all);
+}

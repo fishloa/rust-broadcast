@@ -51,6 +51,8 @@ bytes         = { version = "1", default-features = false, features = ["std"] }
 
 [features]
 default = []
+# Exposes the server codec's framing to the fuzz target (`fuzz_support`).
+test-seams = ["tokio"]
 # Derive serde on the public wire/event types.
 serde = ["dep:serde", "bytes/serde"]
 # Real-socket client + server IO over the sans-IO core (pulls tokio).

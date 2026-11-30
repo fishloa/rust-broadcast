@@ -35,7 +35,10 @@ fn main() {
     // more than a handful of datagrams at once.
     let mut tap = ByteTap::new(TapPoint::Wire, 16)
         .unwrap_or_else(|e| panic!("a non-zero tap capacity is built: {e}"));
-    let mut probe = Probe::new();
+    let mut probe = Probe::new(compliance_probe::PcrLimits::new(
+        core::time::Duration::from_secs(10),
+        0.1,
+    ));
     let mut bridge = TrunkBridge::default();
     let chunk_size = 7 * TS_PACKET_SIZE;
     let mut reader = BufReader::with_capacity(chunk_size * 2, file);

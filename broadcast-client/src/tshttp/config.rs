@@ -55,6 +55,7 @@ pub struct Config {
     /// with an SDP): the access-unit buffer, the reorder window and the
     /// packet reorder depth. The default keeps the values the depacketiser
     /// used before they became the caller's: 4 MiB, 256 units, 16 packets.
+    /// Its `max_loss_events` is replaced by `Config::max_queued_events`.
     pub rtp: RtpStreamLimits,
     /// Samples the RTSP A/V aligner holds while it places the tracks; past it
     /// the oldest are released unaligned. Default 256, the value the aligner
@@ -82,8 +83,10 @@ const MIB: usize = 1 << 20;
 const DEFAULT_TS_DEMUX: TsDemuxLimits = TsDemuxLimits::new(None, 4 * MIB, usize::MAX, 4 * MIB);
 
 /// Default [`Config::rtp`]: the values the RTP depacketiser used before they
-/// became the caller's.
-const DEFAULT_RTP: RtpStreamLimits = RtpStreamLimits::new(4 * MIB, 256, 16);
+/// became the caller's. A session replaces its loss-event cap with
+/// `Config::max_queued_events`, so the cap stated here is not used.
+const DEFAULT_RTP: RtpStreamLimits =
+    RtpStreamLimits::new(4 * MIB, 256, 16, core::num::NonZeroUsize::MAX);
 
 /// Default [`Config::rtp_align_held_samples`].
 const DEFAULT_RTP_ALIGN_HELD_SAMPLES: usize = 256;

@@ -177,6 +177,7 @@ impl RtspSource {
         cfg: &TsConfig,
         max_redirects: u32,
         now: Timestamp,
+        max_loss_events: core::num::NonZeroUsize,
     ) -> Result<Self, crate::Error> {
         let now_us = now.as_micros();
         let tls = url.scheme() == SCHEME_RTSPS;
@@ -195,7 +196,11 @@ impl RtspSource {
         let _ = request_url.set_username("");
         let _ = request_url.set_password(None);
         let mut me = Self {
-            rtp_limits: cfg.rtp,
+            rtp_limits: {
+                let mut limits = cfg.rtp;
+                limits.max_loss_events = max_loss_events;
+                limits
+            },
             align_held_samples: cfg.rtp_align_held_samples,
             original_url: request_url.clone(),
             max_redirects,
@@ -1389,8 +1394,14 @@ mod tests {
     use super::*;
 
     fn rtsp_source(url: &Url) -> RtspSource {
-        RtspSource::new(url, &TsConfig::default(), 0, Timestamp::ZERO)
-            .unwrap_or_else(|_| panic!("the default schedule is accepted"))
+        RtspSource::new(
+            url,
+            &TsConfig::default(),
+            0,
+            Timestamp::ZERO,
+            core::num::NonZeroUsize::MAX,
+        )
+        .unwrap_or_else(|_| panic!("the default schedule is accepted"))
     }
 
     /// A reconnect timer that would land past the end of the clock is no timer
@@ -1410,7 +1421,7 @@ mod tests {
         assert_eq!(source.next_deadline(), None);
         source.reconnect_if_due(
             Timestamp::from_micros(u64::MAX),
-            &AuthState::new(url.clone(), Vec::new()),
+            &AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS),
         );
         assert_eq!(source.phase, Phase::Backoff(None));
     }
@@ -1516,7 +1527,7 @@ mod tests {
         let mut source = rtsp_source(&url);
         source.take_actions();
         source.phase = Phase::Awaiting(Req::Describe);
-        let mut auth = AuthState::new(url.clone(), Vec::new());
+        let mut auth = AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS);
         auth.set_credentials(broadcast_auth::Credentials::new("admin", "s3cret"));
         let retry = || ClientEvent::AuthRetry {
             method: Method::Describe,
@@ -1550,7 +1561,7 @@ mod tests {
         source.challenge =
             Some("Digest realm=\"cam\", nonce=\"n1\", qop=\"auth\", stale=true".to_string());
         source.take_actions();
-        let mut auth = AuthState::new(url.clone(), Vec::new());
+        let mut auth = AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS);
         auth.set_credentials(broadcast_auth::Credentials::new("admin", "s3cret"));
         source.on_unauthorized(
             STATUS_PROXY_AUTH_REQUIRED,
@@ -1584,7 +1595,7 @@ mod tests {
         source.phase = Phase::Awaiting(Req::Describe);
         source.challenge = Some("Digest realm=\"cam\", nonce=\"n1\", qop=\"auth\"".to_string());
         source.take_actions();
-        let mut auth = AuthState::new(url.clone(), Vec::new());
+        let mut auth = AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS);
         auth.set_credentials(broadcast_auth::Credentials::new("admin", "s3cret"));
         source.on_unauthorized(
             STATUS_UNAUTHORIZED,

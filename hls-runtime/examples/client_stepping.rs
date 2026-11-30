@@ -106,6 +106,7 @@ fn main() {
 
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(PLAYLIST_URL).expect("playlist URL"),
+        core::num::NonZeroUsize::MAX,
         TS_LIMITS,
     ));
 

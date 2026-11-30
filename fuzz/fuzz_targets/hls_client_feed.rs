@@ -11,6 +11,7 @@ const SPLIT_SEED: usize = 3;
 fuzz_target!(|data: &[u8]| {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         url::Url::parse(PLAYLIST_URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
         transmux::TsDemuxLimits::new(
             core::num::NonZeroUsize::new(1 << 20),
             256 << 10,

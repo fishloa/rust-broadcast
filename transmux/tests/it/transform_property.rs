@@ -242,7 +242,7 @@ fn repackage_takes_a_spec_rewriting_stage() {
         .run(&source)
         .expect("repackage without a stage");
     let transformed = Repackage::new(Duration::from_secs(1))
-        .run_transformed(&source, ReTiming::new(audio))
+        .run_transformed(&source, ReTiming::new(audio), u64::MAX)
         .expect("repackage with a stage");
 
     let plain = media_from_mp4(&plain.to_contiguous(), CollectMode::Seekable).expect("re-demux");
@@ -348,7 +348,7 @@ fn a_description_that_changes_after_resegmenting_started_is_refused() {
         .expect("build the source CMAF")
         .to_contiguous();
     let err = Repackage::new(Duration::from_secs(1))
-        .run_transformed(&source, stage)
+        .run_transformed(&source, stage, u64::MAX)
         .expect_err("a description that changes after the init segment is written is refused");
     assert!(
         matches!(err, transmux::error::Error::UnsupportedFeature(msg) if msg.contains("changed")),
@@ -399,7 +399,7 @@ fn a_chain_that_never_settles_is_bounded_by_its_callers_cap() {
         }
     }
     let expected: Vec<TrackId> = specs.iter().map(|spec| spec.track_id).collect();
-    let mut chain = MuxChain::new(Queue(target, VecDeque::new()), expected).hold_limit(16);
+    let mut chain = MuxChain::new(Queue(target, VecDeque::new()), expected, 16);
     let mut err = None;
     for (track, sample) in &samples {
         if *track == target {
@@ -435,7 +435,7 @@ fn a_spec_rewriting_stage_leaves_the_other_track_byte_identical() {
         .run(&source)
         .expect("repackage without a stage");
     let transformed = Repackage::new(Duration::from_secs(1))
-        .run_transformed(&source, ReTiming::new(audio))
+        .run_transformed(&source, ReTiming::new(audio), u64::MAX)
         .expect("repackage with a stage");
 
     let plain = media_from_mp4(&plain.to_contiguous(), CollectMode::Seekable).expect("re-demux");
@@ -487,11 +487,12 @@ fn the_cli_assembly_takes_a_spec_rewriting_stage() {
         .map(|t| t.spec.track_id)
         .expect("the fixture has an AAC track");
 
-    let transformed =
-        match run_bytes_with(&data, &opts, ReTiming::new(audio)).expect("run with a stage") {
-            transmux::cli::Output::Bytes(bytes) => bytes,
-            other => panic!("CMAF output is binary, got {other:?}"),
-        };
+    let transformed = match run_bytes_with(&data, &opts, ReTiming::new(audio), u64::MAX)
+        .expect("run with a stage")
+    {
+        transmux::cli::Output::Bytes(bytes) => bytes,
+        other => panic!("CMAF output is binary, got {other:?}"),
+    };
     let transformed = media_from_mp4(&transformed, CollectMode::Seekable)
         .expect("re-demux the transformed output");
 
@@ -510,4 +511,46 @@ fn the_cli_assembly_takes_a_spec_rewriting_stage() {
         Container::MpegTs,
         "the fixture is the container the CLI autodetects"
     );
+}
+
+/// #4379: items that are not samples (a flush, a discontinuity) count against
+/// the hold too, so a track that never re-announces cannot grow it unseen.
+#[test]
+fn a_hold_counts_non_sample_items_against_the_callers_limit() {
+    use std::collections::VecDeque;
+
+    struct Queue(VecDeque<MuxInput>);
+    impl Stage for Queue {
+        type In<'a> = MuxInput;
+        type Out = MuxInput;
+        type Error = transmux::Error;
+
+        fn feed(&mut self, input: MuxInput, _now: Timestamp) -> transmux::Result<()> {
+            if !matches!(input, MuxInput::Track(_)) {
+                self.0.push_back(input);
+            }
+            Ok(())
+        }
+
+        fn poll(&mut self) -> Option<MuxInput> {
+            self.0.pop_front()
+        }
+
+        fn finish(&mut self) -> transmux::Result<()> {
+            Ok(())
+        }
+    }
+    let limit = std::mem::size_of::<MuxInput>() as u64 * 4;
+    let mut chain =
+        transmux::mux_stage::MuxChain::new(Queue(VecDeque::new()), [TrackId::new(1)], limit);
+    let mut refused = None;
+    for fed in 0..1_000u32 {
+        if let Err(e) = chain.feed(MuxInput::Flush) {
+            refused = Some((fed, e));
+            break;
+        }
+    }
+    let (fed, err) = refused.expect("flushes are held against the limit");
+    assert!(fed <= 4, "refused only after {fed} flushes");
+    assert!(matches!(err, transmux::Error::TransformHoldExceeded { .. }));
 }

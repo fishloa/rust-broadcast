@@ -129,7 +129,7 @@ fuzz_target!(|data: &[u8]| {
 
     let url = format!("{BASE_URL}{MPD_NAME}");
     let mut client = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(url::Url::parse(&url).expect("URL"))
+        dash_runtime::client::DashClientConfig::new(url::Url::parse(&url).expect("URL"), core::num::NonZeroUsize::MAX)
             .with_dash(dash)
             .with_limits(cfg),
     );

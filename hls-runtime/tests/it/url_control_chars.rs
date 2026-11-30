@@ -38,6 +38,7 @@ fn a_segment_reference_with_a_tab_is_never_fetched() {
                     #EXTINF:2.0,\nseg\t1.m4s\n#EXT-X-ENDLIST\n";
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
     ));
     let _ = fetched_urls(&mut client);
@@ -59,6 +60,7 @@ fn a_segment_reference_with_a_crlf_is_never_fetched() {
                     #EXTINF:2.0,\nseg\r\n1.m4s\n#EXT-X-ENDLIST\n";
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
     ));
     let _ = fetched_urls(&mut client);
@@ -78,6 +80,7 @@ fn an_aes_key_reference_with_a_tab_is_never_fetched() {
                     #EXT-X-ENDLIST\n";
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
     ));
     let _ = fetched_urls(&mut client);
@@ -100,6 +103,7 @@ fn a_master_playlist_variant_with_a_tab_is_not_selected() {
                     #EXT-X-STREAM-INF:BANDWIDTH=400000\nlow.m3u8\n";
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
     ));
     let _ = fetched_urls(&mut client);

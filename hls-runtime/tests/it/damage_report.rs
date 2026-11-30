@@ -36,6 +36,7 @@ fn start(policy: broadcast_core::damage::DamagePolicy) -> HlsClient {
     let mut client = HlsClient::new(
         HlsClientConfig::new(
             Url::parse(URL).expect("URL"),
+            core::num::NonZeroUsize::MAX,
             test_harness::collect::ts_limits(),
         )
         .with_damage_policy(policy),
@@ -229,6 +230,7 @@ fn reports(client: &mut HlsClient) -> Vec<broadcast_core::damage::Damage> {
 fn a_dangling_segment_tag_is_reported_once_across_reloads() {
     let mut client = HlsClient::new(HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
     ));
     drain(&mut client);
@@ -260,6 +262,7 @@ fn a_dangling_segment_tag_is_reported_once_across_reloads() {
 fn a_bad_program_date_time_is_reported_as_information() {
     let mut client = HlsClient::new(HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
     ));
     drain(&mut client);
@@ -278,6 +281,7 @@ fn a_bad_program_date_time_is_reported_as_information() {
 fn an_unmergeable_delta_is_reported_before_the_full_reload() {
     let mut client = HlsClient::new(HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
     ));
     drain(&mut client);
@@ -314,6 +318,7 @@ fn an_unmergeable_delta_is_reported_before_the_full_reload() {
 fn a_media_sequence_gap_is_reported_with_the_first_lost_number() {
     let mut client = HlsClient::new(HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
     ));
     drain(&mut client);
@@ -357,6 +362,7 @@ fn an_extinf_that_disagrees_with_the_media_is_reported_only_with_a_tolerance() {
     absorb(&mut client, &mut damage);
     let mut rewritten_client = HlsClient::new(HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
     ));
     drain(&mut rewritten_client);
@@ -373,6 +379,7 @@ fn an_extinf_that_disagrees_with_the_media_is_reported_only_with_a_tolerance() {
     let mut tolerant = HlsClient::new(
         HlsClientConfig::new(
             Url::parse(URL).expect("URL"),
+            core::num::NonZeroUsize::MAX,
             test_harness::collect::ts_limits(),
         )
         .with_segment_duration_tolerance(Some(core::time::Duration::from_millis(100))),

@@ -328,9 +328,12 @@ fn a_body_over_the_size_cap_is_a_counted_failure() {
 fn a_caller_reported_oversize_is_counted_like_any_other_failure() {
     use dash_runtime::client::{Action, DashClient, Failure};
     let mut c = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(Url::parse(FFMPEG).expect("URL"))
-            .with_dash(DashConfig::default())
-            .with_limits(cfg()),
+        dash_runtime::client::DashClientConfig::new(
+            Url::parse(FFMPEG).expect("URL"),
+            core::num::NonZeroUsize::MAX,
+        )
+        .with_dash(DashConfig::default())
+        .with_limits(cfg()),
     );
     let Some(Action::FetchMpd { .. }) = c.poll(now(0)) else {
         panic!("mpd first")

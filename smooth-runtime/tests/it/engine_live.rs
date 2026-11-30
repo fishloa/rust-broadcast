@@ -16,7 +16,10 @@ fn live_manifest(attrs: &str) -> Vec<u8> {
 }
 
 fn live_host(attrs: &str) -> Host {
-    let mut host = Host::new(SmoothClientConfig::default());
+    let mut host = Host::new(SmoothClientConfig::new(
+        "http://localhost/Manifest",
+        core::num::NonZeroUsize::MAX,
+    ));
     host.serve_dir("av");
     host.route("Manifest", vec![Reply::Body(live_manifest(attrs))]);
     host
@@ -46,7 +49,10 @@ fn live_join_starts_look_ahead_fragments_behind_the_edge() {
 
 #[test]
 fn live_join_honours_a_zero_look_ahead_by_starting_at_the_edge() {
-    let mut host = Host::new(SmoothClientConfig::default().with_live_join_fragments(0));
+    let mut host = Host::new(
+        SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
+            .with_live_join_fragments(0),
+    );
     host.serve_dir("av");
     host.route("Manifest", vec![Reply::Body(live_manifest(""))]);
     host.run_until(|o| sample_count(o) > 0 && o.iter().any(|o| matches!(o, Output::Tracks(_))));
@@ -57,7 +63,10 @@ fn live_join_honours_a_zero_look_ahead_by_starting_at_the_edge() {
 
 #[test]
 fn live_join_is_clamped_to_the_dvr_window() {
-    let mut host = Host::new(SmoothClientConfig::default().with_live_join_fragments(10));
+    let mut host = Host::new(
+        SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
+            .with_live_join_fragments(10),
+    );
     host.serve_dir("av");
     host.route(
         "Manifest",
@@ -110,7 +119,10 @@ fn a_refresh_past_the_plan_cap_drops_the_oldest_chunks_with_a_discontinuity() {
     let refreshed = String::from_utf8(live_manifest(""))
         .expect("utf8")
         .replacen("<c n=\"2\" d=\"10000000\" />", &grown, 1);
-    let mut host = Host::new(SmoothClientConfig::default().with_max_plan_len(3));
+    let mut host = Host::new(
+        SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
+            .with_max_plan_len(3),
+    );
     host.serve_dir("av");
     host.route(
         "Manifest",
@@ -176,7 +188,10 @@ fn held_fragments_are_bounded_by_abandoning_a_stream_that_never_announces() {
     let held =
         |start: &str| fixture(&format!("av/QualityLevels(64528)/Fragments(video={start})")).len();
     let cap = held("0") + held("10000000");
-    let mut host = Host::new(SmoothClientConfig::default().with_max_held_bytes(cap));
+    let mut host = Host::new(
+        SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
+            .with_max_held_bytes(cap),
+    );
     host.serve_dir("av");
     host.route("Manifest", vec![Reply::Body(live_manifest(""))]);
     for start in ["0", "10214580", "20199161"] {
@@ -342,7 +357,10 @@ fn live_manifest_with_last_duration(last: &str) -> Vec<u8> {
 }
 
 fn deadline_after_drain(last: &str) -> Option<u64> {
-    let mut client = smooth_runtime::SmoothClient::new(SmoothClientConfig::default());
+    let mut client = smooth_runtime::SmoothClient::new(SmoothClientConfig::new(
+        "http://localhost/Manifest",
+        core::num::NonZeroUsize::MAX,
+    ));
     let id = fetch_manifest(&mut client, 0);
     client.on_manifest(now(0), id, &live_manifest_with_last_duration(last));
     drain_fragment_actions(&mut client, 0);
@@ -358,7 +376,10 @@ fn the_live_refresh_waits_half_the_last_chunk_clamped_to_the_bounds() {
 
 #[test]
 fn an_in_flight_manifest_refresh_schedules_no_second_one() {
-    let mut client = smooth_runtime::SmoothClient::new(SmoothClientConfig::default());
+    let mut client = smooth_runtime::SmoothClient::new(SmoothClientConfig::new(
+        "http://localhost/Manifest",
+        core::num::NonZeroUsize::MAX,
+    ));
     let id = fetch_manifest(&mut client, 0);
     client.on_manifest(now(0), id, &live_manifest(""));
     drain_fragment_actions(&mut client, 0);
@@ -370,7 +391,10 @@ fn an_in_flight_manifest_refresh_schedules_no_second_one() {
 
 #[test]
 fn a_live_404_schedules_the_next_manifest_fetch_at_once() {
-    let mut client = smooth_runtime::SmoothClient::new(SmoothClientConfig::default());
+    let mut client = smooth_runtime::SmoothClient::new(SmoothClientConfig::new(
+        "http://localhost/Manifest",
+        core::num::NonZeroUsize::MAX,
+    ));
     let id = fetch_manifest(&mut client, 0);
     client.on_manifest(now(0), id, &live_manifest(""));
     let mut video = None;
@@ -396,7 +420,10 @@ fn a_live_404_schedules_the_next_manifest_fetch_at_once() {
 
 #[test]
 fn a_live_500_does_not_force_a_manifest_refresh() {
-    let mut host = Host::new(SmoothClientConfig::default());
+    let mut host = Host::new(SmoothClientConfig::new(
+        "http://localhost/Manifest",
+        core::num::NonZeroUsize::MAX,
+    ));
     host.serve_dir("av");
     host.route("Manifest", vec![Reply::Body(live_manifest(""))]);
     for path in [
@@ -411,7 +438,10 @@ fn a_live_500_does_not_force_a_manifest_refresh() {
 
 #[test]
 fn a_static_404_does_not_force_a_manifest_refresh() {
-    let mut host = Host::new(SmoothClientConfig::default());
+    let mut host = Host::new(SmoothClientConfig::new(
+        "http://localhost/Manifest",
+        core::num::NonZeroUsize::MAX,
+    ));
     host.serve_dir("av");
     host.route("Manifest", vec![Reply::Body(fixture("av/Manifest"))]);
     host.route(
@@ -424,7 +454,10 @@ fn a_static_404_does_not_force_a_manifest_refresh() {
 
 #[test]
 fn a_fatal_after_announcing_schedules_no_refresh() {
-    let mut host = Host::new(SmoothClientConfig::default().with_max_manifest_failures(1));
+    let mut host = Host::new(
+        SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
+            .with_max_manifest_failures(1),
+    );
     host.serve_dir("av");
     host.route(
         "Manifest",
@@ -441,7 +474,8 @@ fn a_fatal_after_announcing_schedules_no_refresh() {
 #[test]
 fn a_fatal_session_polls_nothing_and_has_no_deadline() {
     let mut client = smooth_runtime::SmoothClient::new(
-        SmoothClientConfig::default().with_max_manifest_failures(1),
+        SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
+            .with_max_manifest_failures(1),
     );
     let id = fetch_manifest(&mut client, 0);
     client.on_manifest(now(0), id, &live_manifest(""));
@@ -479,7 +513,10 @@ fn two_audio_manifest_without_fra() -> Vec<u8> {
 #[test]
 fn a_stream_missing_from_five_refreshes_is_abandoned() {
     let chunks = "<c t=\"0\" d=\"10214580\" />\n";
-    let mut host = Host::new(SmoothClientConfig::default());
+    let mut host = Host::new(SmoothClientConfig::new(
+        "http://localhost/Manifest",
+        core::num::NonZeroUsize::MAX,
+    ));
     host.serve_dir("av");
     host.route(
         "Manifest",
@@ -518,7 +555,8 @@ fn a_stream_missing_from_five_refreshes_is_abandoned() {
 fn held_bytes_at_the_cap_do_not_abandon_a_stream() {
     let first = fixture("av/QualityLevels(64528)/Fragments(video=0)");
     let mut client = smooth_runtime::SmoothClient::new(
-        SmoothClientConfig::default().with_max_held_bytes(first.len()),
+        SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
+            .with_max_held_bytes(first.len()),
     );
     let id = fetch_manifest(&mut client, 0);
     client.on_manifest(now(0), id, &live_manifest(""));
@@ -564,7 +602,7 @@ fn live_manifest_without_video() -> Vec<u8> {
 #[test]
 fn a_held_fragment_with_every_stream_abandoned_fails_without_announcing() {
     let mut client = smooth_runtime::SmoothClient::new(
-        SmoothClientConfig::default()
+        SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
             .with_max_fragment_failures(10)
             .with_max_held_bytes(0),
     );

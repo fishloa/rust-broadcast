@@ -139,7 +139,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         out_path.display()
     );
 
-    let log = transmux::segment_log::SegmentSummaryLog::new();
+    let log = transmux::segment_log::SegmentSummaryLog::with_capacity(
+        transmux::segment_log::LogCapacity::Unbounded,
+    );
     let mpd = DashPackager::default().render(&pipeline.specs, &log)?;
     let cp_line = mpd
         .lines()

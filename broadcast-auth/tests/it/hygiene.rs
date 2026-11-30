@@ -43,7 +43,10 @@ fn http_auth_error_displays_its_diagnostic() {
 
 #[test]
 fn bearer_challenge_keeps_error_uri() {
-    let parsed = parse_challenges(&["Bearer error=\"invalid_token\", error_uri=\"https://x/e\""]);
+    let parsed = parse_challenges(
+        &["Bearer error=\"invalid_token\", error_uri=\"https://x/e\""],
+        16,
+    );
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
     assert_eq!(parsed.challenges.len(), 1);
     assert_eq!(parsed.challenges[0].error, Some(BearerError::InvalidToken));
@@ -55,7 +58,10 @@ fn bearer_challenge_keeps_error_uri() {
 
 #[test]
 fn a_duplicate_error_uri_is_refused() {
-    let parsed = parse_challenges(&["Bearer error_uri=\"https://x/a\", error_uri=\"https://x/b\""]);
+    let parsed = parse_challenges(
+        &["Bearer error_uri=\"https://x/a\", error_uri=\"https://x/b\""],
+        16,
+    );
     assert!(parsed.challenges.is_empty());
     assert_eq!(
         parsed.errors,
@@ -92,6 +98,7 @@ fn auth_state_debug_names_itself_and_hides_secrets() {
     let mut state = AuthState::new(
         Url::parse("http://h/").unwrap(),
         vec![("X-Api-Key".to_string(), "header-secret".to_string())],
+        crate::support::LIMITS,
     );
     state.set_credentials(Credentials::Digest {
         username: "admin".to_string(),

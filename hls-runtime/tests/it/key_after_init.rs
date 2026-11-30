@@ -45,6 +45,7 @@ fn run(bad_init: Vec<u8>, expected: impl Fn(&Error) -> bool) {
 
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).unwrap(),
+        core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
     ));
     drain(&mut client);

@@ -4,6 +4,7 @@ use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use container_probe::segment;
+use core::num::NonZeroUsize;
 use core::time::Duration;
 use mpeg_ts::ts::TS_SYNC_BYTE;
 use transmux::TrackId;
@@ -29,6 +30,16 @@ use super::url;
 use broadcast_common::abr;
 use broadcast_common::stage::Timestamp;
 use broadcast_common::units::MILLIS_PER_SEC;
+use broadcast_common::weighted_queue::WeightedQueue;
+
+fn output_weight(output: &Output) -> usize {
+    match output {
+        Output::Samples { samples, .. } => samples
+            .iter()
+            .fold(1usize, |sum, s| sum.saturating_add(s.data.len())),
+        _ => 1,
+    }
+}
 
 /// Movie timescale of the init segment synthesized for classic TS-segment
 /// HLS: the 90 kHz MPEG-2 system clock the PES PTS/DTS are expressed in
@@ -444,7 +455,8 @@ pub struct HlsClient {
     /// wait's absolute deadline is `anchor + wait`. Cleared whenever an action
     /// is drained, so a later wait is anchored afresh.
     wait_anchor: Option<Timestamp>,
-    pending_outputs: VecDeque<Output>,
+    pending_outputs: WeightedQueue<Output>,
+    max_queued_output_bytes: NonZeroUsize,
     /// Playlist references the guarded resolver refused (issue #2458), reported
     /// through [`Self::next_error`] in the order the playlist named them.
     pending_errors: VecDeque<Error>,
@@ -566,12 +578,23 @@ pub struct HlsClientConfig {
     /// caller sets a tolerance it can justify for its own content; one frame
     /// of a 30 fps segment is `Duration::from_millis(34)`.
     pub segment_duration_tolerance: Option<core::time::Duration>,
+    /// Queued [`Output`] weight (sample bytes, one for every other output) at
+    /// which [`HlsClient::poll`] stops handing out fetches until the consumer
+    /// drains [`HlsClient::next_output`]. A response already in flight still
+    /// lands, so the queue can exceed it by the bodies of the fetches already
+    /// handed out (each bounded by the playlist limits' `max_segment_bytes`).
+    pub max_queued_output_bytes: NonZeroUsize,
 }
 
 impl HlsClientConfig {
-    /// A config following `playlist_url` with the default [`abr::Policy`],
+    /// A config following `playlist_url` with the default [`abr::Policy`], the
+    /// caller's output bound ([`HlsClientConfig::max_queued_output_bytes`]) and
     /// demuxing classic-TS segments within the caller's `ts_demux` bounds.
-    pub fn new(playlist_url: Url, ts_demux: TsDemuxLimits) -> Self {
+    pub fn new(
+        playlist_url: Url,
+        max_queued_output_bytes: NonZeroUsize,
+        ts_demux: TsDemuxLimits,
+    ) -> Self {
         HlsClientConfig {
             playlist_url,
             variant_policy: abr::Policy::default(),
@@ -580,6 +603,7 @@ impl HlsClientConfig {
             ts_demux,
             damage_policy: broadcast_core::damage::DamagePolicy::new(),
             segment_duration_tolerance: None,
+            max_queued_output_bytes,
         }
     }
 
@@ -587,6 +611,13 @@ impl HlsClientConfig {
     #[must_use]
     pub fn with_limits(mut self, limits: Limits) -> Self {
         self.limits = limits;
+        self
+    }
+
+    /// Replace [`HlsClientConfig::max_queued_output_bytes`].
+    #[must_use]
+    pub fn with_max_queued_output_bytes(mut self, bytes: NonZeroUsize) -> Self {
+        self.max_queued_output_bytes = bytes;
         self
     }
 
@@ -650,7 +681,8 @@ impl HlsClient {
             pending_actions,
             pending_errors: VecDeque::new(),
             wait_anchor: None,
-            pending_outputs: VecDeque::new(),
+            pending_outputs: WeightedQueue::new(output_weight),
+            max_queued_output_bytes: config.max_queued_output_bytes,
             inits: BTreeMap::new(),
             next_init_id: 0,
             init_target: None,
@@ -755,6 +787,11 @@ impl HlsClient {
 
     /// Drain the next IO [`Action`] the caller must perform, if any.
     pub fn poll(&mut self) -> Option<Action> {
+        if self.output_backlogged()
+            && !matches!(self.pending_actions.front(), Some(Action::Wait(_)) | None)
+        {
+            return None;
+        }
         self.wait_anchor = None;
         self.pending_actions.pop_front()
     }
@@ -952,6 +989,18 @@ impl HlsClient {
         ))
         .with_ordinal(msn.value());
         self.publish_damage(damage)
+    }
+
+    /// Queued [`Output`] weight: sample bytes, one for every other output.
+    pub fn queued_output_bytes(&self) -> usize {
+        self.pending_outputs.weight()
+    }
+
+    /// Whether the queued output has reached the caller's bound, so [`Self::poll`]
+    /// hands out no fetch until [`Self::next_output`] drains it.
+    #[must_use]
+    pub fn output_backlogged(&self) -> bool {
+        self.pending_outputs.is_full(self.max_queued_output_bytes)
     }
 
     /// Drain the next [`Output`] event, if any.
@@ -3273,6 +3322,7 @@ mod tests {
     fn config(url: &str) -> HlsClientConfig {
         HlsClientConfig::new(
             Url::parse(url).expect("test URL"),
+            core::num::NonZeroUsize::MAX,
             test_harness::collect::ts_limits(),
         )
     }

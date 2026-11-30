@@ -14,7 +14,10 @@
 //! cargo run --example server_verify -p broadcast-auth
 //! ```
 
-use broadcast_auth::{AuthResult, Credentials, RequestContext, TrustedProxy, Verifier, respond};
+use broadcast_auth::{
+    AuthResult, Credentials, DigestLimits, RequestContext, TrustedProxy, Verifier, respond,
+};
+use std::time::Duration;
 
 const REALM: &str = "cameras";
 
@@ -29,12 +32,14 @@ fn main() -> Result<(), broadcast_auth::Error> {
 /// Digest (RFC 7616): the fullest round trip — challenge, correct response
 /// accepted, wrong password rejected.
 fn digest() -> Result<(), broadcast_auth::Error> {
-    let verifier = Verifier::new(
-        Credentials::Digest {
-            username: "admin".into(),
-            password: "hunter2".into(),
-        },
+    let verifier = Verifier::digest(
+        "admin",
+        "hunter2",
         REALM,
+        DigestLimits {
+            nonce_lifetime: Duration::from_secs(300),
+            nc_capacity: 1024,
+        },
     )?;
     let challenge = verifier.challenge();
     println!("[digest] challenge: {challenge}");

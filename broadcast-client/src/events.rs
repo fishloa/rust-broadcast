@@ -1331,6 +1331,17 @@ pub const DEFAULT_MAX_QUEUED_BYTES: usize = 256 * 1024 * 1024;
 /// Default cap on recorded buffering inputs, see [`Config::max_recorded_buffer_inputs`].
 pub const DEFAULT_MAX_RECORDED_BUFFER_INPUTS: usize = 1_000_000;
 
+/// Default cookie and challenge bounds, see [`Config::auth_limits`]: the 4096-byte cookie and
+/// 50 cookies per origin RFC 6265 §6.1 asks a user agent to support, a 1024-byte path, a 16 KiB
+/// `Cookie` header and 16 challenges per response.
+pub const DEFAULT_AUTH_LIMITS: broadcast_auth::AuthLimits = broadcast_auth::AuthLimits {
+    max_cookie_bytes: 4096,
+    max_cookies: 50,
+    max_path_bytes: 1024,
+    max_header_bytes: 16 * 1024,
+    max_challenges: 16,
+};
+
 /// Session configuration.
 #[derive(Clone, PartialEq)]
 #[non_exhaustive]
@@ -1352,6 +1363,8 @@ pub struct Config {
     pub extra_headers: Vec<(String, String)>,
     /// Cookies sent to the session origin on path `/` (see [`crate::Session::cookies`]).
     pub initial_cookies: Vec<(String, String)>,
+    /// Bounds on the session cookie jar and on the challenges read from one response.
+    pub auth_limits: broadcast_auth::AuthLimits,
     /// Buffer controller config; a value `buffering_runtime::ControllerConfig::validate`
     /// rejects fails [`crate::Session::open`] with [`crate::Error::InvalidConfig`].
     pub buffer: buffering_runtime::ControllerConfig,
@@ -1626,6 +1639,24 @@ impl Config {
         )
     }
 
+    pub(crate) fn rtp_limits(&self) -> Result<transmux::RtpStreamLimits, crate::Error> {
+        let mut limits = self.ts_http.rtp;
+        limits.max_loss_events = self.loss_event_bound()?;
+        Ok(limits)
+    }
+
+    pub(crate) fn output_bound(&self) -> Result<core::num::NonZeroUsize, crate::Error> {
+        core::num::NonZeroUsize::new(self.max_queued_bytes).ok_or(crate::Error::InvalidConfig(
+            crate::error::ConfigField::MaxQueuedBytes,
+        ))
+    }
+
+    pub(crate) fn loss_event_bound(&self) -> Result<core::num::NonZeroUsize, crate::Error> {
+        core::num::NonZeroUsize::new(self.max_queued_events).ok_or(crate::Error::InvalidConfig(
+            crate::error::ConfigField::MaxQueuedEvents,
+        ))
+    }
+
     pub(crate) fn validate(&self) -> Result<(), crate::Error> {
         use crate::error::ConfigField;
         let invalid = |field| Err(crate::Error::InvalidConfig(field));
@@ -1730,6 +1761,7 @@ impl Default for Config {
             max_redirects: DEFAULT_MAX_REDIRECTS,
             extra_headers: Vec::new(),
             initial_cookies: Vec::new(),
+            auth_limits: DEFAULT_AUTH_LIMITS,
             buffer: buffering_runtime::ControllerConfig::default(),
             playout: crate::playout::PlayoutConfig::default(),
             variant_policy: hls_runtime::client::VariantPolicy::default(),

@@ -144,7 +144,7 @@ impl HlsSource {
         seed: u64,
     ) -> Result<Self, Error> {
         let client = HlsClient::new(
-            HlsClientConfig::new(url.clone(), config.ts_http.ts_demux)
+            HlsClientConfig::new(url.clone(), config.output_bound()?, config.ts_http.ts_demux)
                 .with_variant_policy(config.variant_policy.clone())
                 .with_limits(config.hls_limits)
                 .with_damage_policy(config.damage_policy.clone()),
@@ -1010,6 +1010,15 @@ impl HlsSource {
     }
 
     fn drain_outputs(&mut self) {
+        let backlogged = self.client.output_backlogged();
+        self.drain_queued_outputs();
+        if backlogged {
+            self.pump_core();
+            self.drain_outputs();
+        }
+    }
+
+    fn drain_queued_outputs(&mut self) {
         while let Some(output) = self.client.next_output() {
             match output {
                 Output::Master(selection) => self.events.push_back(Event::Variants(selection)),
@@ -1197,7 +1206,7 @@ mod tests {
 
     fn source_with_auth() -> (HlsSource, AuthState, Url) {
         let url = Url::parse("http://o.test/p.m3u8").unwrap();
-        let auth = AuthState::new(url.clone(), Vec::new());
+        let auth = AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS);
         let source = HlsSource::new(
             &url,
             &Config::default(),

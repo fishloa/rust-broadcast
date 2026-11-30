@@ -20,6 +20,7 @@ pub use structural::run_structural_checks;
 
 use core::time::Duration;
 
+pub use conformance::PcrLimits;
 use conformance::PcrTracker;
 use dvb_conformance::{Config as ConformanceConfig, ConformanceMonitor, Stats as ConformanceStats};
 use mpeg_ts::ts::TsPacket;
@@ -33,19 +34,14 @@ pub struct Probe {
     pcr: PcrTracker,
 }
 
-impl Default for Probe {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Probe {
-    /// Build a probe with `dvb-conformance`'s default thresholds.
+    /// Build a probe with `dvb-conformance`'s default thresholds and the caller's PCR drift
+    /// `pcr` limits.
     #[must_use]
-    pub fn new() -> Self {
+    pub fn new(pcr: PcrLimits) -> Self {
         Self {
             conformance: ConformanceMonitor::new(),
-            pcr: PcrTracker::new(),
+            pcr: PcrTracker::new(pcr),
         }
     }
 
@@ -54,10 +50,10 @@ impl Probe {
     /// intervals, …) — passed straight through to
     /// [`dvb_conformance::ConformanceMonitor::with_config`].
     #[must_use]
-    pub fn with_config(config: ConformanceConfig) -> Self {
+    pub fn with_config(config: ConformanceConfig, pcr: PcrLimits) -> Self {
         Self {
             conformance: ConformanceMonitor::with_config(config),
-            pcr: PcrTracker::new(),
+            pcr: PcrTracker::new(pcr),
         }
     }
 

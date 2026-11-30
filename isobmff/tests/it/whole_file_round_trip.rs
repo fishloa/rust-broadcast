@@ -280,10 +280,12 @@ struct Run {
 
 /// Drive the reader once, in file order, collecting every track and sample.
 fn drive(bytes: &[u8]) -> Run {
+    let length = u64::try_from(bytes.len()).expect("length");
     let mut reader = Reader::new(
         ReaderConfig::default()
-            .with_total_len(Some(u64::try_from(bytes.len()).expect("length")))
-            .with_order(SampleOrder::File),
+            .with_total_len(Some(length))
+            .with_order(SampleOrder::File)
+            .with_carried_boxes(Some(length)),
     );
     let mut tracks = Vec::new();
     let mut samples = Vec::new();
@@ -448,7 +450,7 @@ fn fragmented_writer(bytes: &[u8], run: &Run) -> isobmff::writer::FragmentedWrit
     .expect("fragmented writer");
     writer.set_file_type(file_type(bytes));
     writer.set_movie_shell(shell);
-    writer.set_index_layout(run.index.clone());
+    writer.set_index_layout(run.index.clone(), run.fragments.len());
     writer
 }
 

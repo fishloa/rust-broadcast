@@ -636,7 +636,9 @@ fn a_forward_break_states_the_jump_in_tfxd_and_the_manifest() {
         .expect("Smooth segmenter");
     let outputs =
         crate::discontinuity::drive(&mut stage, &two, None).expect("Smooth states a forward break");
-    let mut log = transmux::segment_log::SegmentSummaryLog::new();
+    let mut log = transmux::segment_log::SegmentSummaryLog::with_capacity(
+        transmux::segment_log::LogCapacity::Unbounded,
+    );
     let mut all: Vec<SegmentOut> = Vec::new();
     let mut broken: Vec<SegmentOut> = Vec::new();
     for output in outputs {
@@ -757,7 +759,9 @@ fn a_backward_break_continues_the_fragment_timeline() {
         .expect("Smooth segmenter");
     let outputs = crate::discontinuity::drive(&mut stage, &two, None)
         .expect("a backward break is expressed by rebasing");
-    let mut log = transmux::segment_log::SegmentSummaryLog::new();
+    let mut log = transmux::segment_log::SegmentSummaryLog::with_capacity(
+        transmux::segment_log::LogCapacity::Unbounded,
+    );
     let mut segments: Vec<SegmentOut> = Vec::new();
     for output in outputs {
         if let MuxOutput::Segment(segment) = output {

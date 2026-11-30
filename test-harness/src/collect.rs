@@ -512,7 +512,7 @@ fn media_from_stage(
 /// depacketiser used before they became the caller's.
 #[must_use]
 pub const fn rtp_limits() -> transmux::RtpStreamLimits {
-    transmux::RtpStreamLimits::new(4 << 20, 256, 16)
+    transmux::RtpStreamLimits::new(4 << 20, 256, 16, core::num::NonZeroUsize::MAX)
 }
 
 /// The RTP aligner's hold bound the test suites run with: the 256 samples it
@@ -960,7 +960,9 @@ pub fn append_iframe_track(media: &mut Collected, index: usize) -> Result<(), tr
 /// A summary log for a whole [`Collected`] as one segment per track: the bridge
 /// for a caller that still holds the samples.
 pub fn segment_log(media: &Collected) -> transmux::segment_log::SegmentSummaryLog {
-    let mut log = transmux::segment_log::SegmentSummaryLog::new();
+    let mut log = transmux::segment_log::SegmentSummaryLog::with_capacity(
+        transmux::segment_log::LogCapacity::Unbounded,
+    );
     for track in &media.tracks {
         let duration: u64 = track
             .samples
