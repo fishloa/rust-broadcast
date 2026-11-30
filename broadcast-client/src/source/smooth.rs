@@ -21,16 +21,14 @@ use crate::ConnId;
 use crate::error::{Error, TransportError};
 use crate::events::{Action as HostAction, Config, ErrorKind, Event, ResumeMode, Status};
 use crate::playout::Source;
-use crate::redirect;
 use crate::source::fetch::conn::ConnAlloc;
 use crate::source::fetch::deadline;
 use crate::source::fetch::duration_us;
+use crate::source::fetch::inflight::{self, HeadRoute, Outbox, ResponseHead, Routed};
 use crate::source::fetch::retry::{Backoff, retry_after};
-use broadcast_auth::{AuthDecision, AuthState};
+use broadcast_auth::AuthState;
 use broadcast_common::stage::Timestamp;
 
-const HTTP_UNAUTHORIZED: u16 = 401;
-const HTTP_PROXY_AUTH_REQUIRED: u16 = 407;
 const SMOOTH_MANIFEST_REASON: &str = "smooth_manifest";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -387,51 +385,42 @@ impl SmoothSource {
         wall: Option<&crate::source::fetch::wall::WallClock>,
         auth: &mut AuthState,
     ) {
-        let Some(mut req) = self.reqs.remove(&conn) else {
+        let Some(req) = self.reqs.remove(&conn) else {
             return;
         };
         auth.receive_cookies(&req.url, headers, Timestamp::from_micros(now));
-        if redirect::REDIRECT_STATUSES.contains(&status.as_u16()) {
-            self.actions.push_back(HostAction::Close { conn });
-            let target =
-                redirect::resolve(&req.url, headers, req.redirects, self.config.max_redirects);
-            match target {
-                Some(target) => {
-                    req.redirects = req.redirects.saturating_add(1);
-                    req.url = target;
-                    if matches!(req.kind, ReqKind::Manifest) {
-                        self.client.set_manifest_url(req.url.clone());
-                    }
-                    let h = auth.request_headers(&req.url, Timestamp::from_micros(now));
-                    self.start(req, h, now);
+        let head = ResponseHead {
+            conn,
+            status,
+            headers,
+        };
+        let mut req = match inflight::route_head(
+            req,
+            head,
+            self.config.max_redirects,
+            auth,
+            Outbox {
+                actions: &mut self.actions,
+                events: &mut self.events,
+            },
+            &mut self.parked,
+        ) {
+            HeadRoute::Send(mut req) => {
+                if matches!(req.kind, ReqKind::Manifest) {
+                    self.client.set_manifest_url(req.url.clone());
                 }
-                None => self.fail_request(&req, None, None, now),
+                let h = auth.request_headers(&req.url, Timestamp::from_micros(now));
+                req.authed =
+                    broadcast_auth::carries_credentials(&crate::headers::to_header_map(&h));
+                self.start(req, h, now);
+                return;
             }
-            return;
-        }
-        let challenged = status == HTTP_UNAUTHORIZED || status == HTTP_PROXY_AUTH_REQUIRED;
-        if challenged && req.url.origin() == auth.origin().origin() {
-            self.actions.push_back(HostAction::Close { conn });
-            match auth.handle_unauthorized(status, headers, req.authed, req.stale_replayed) {
-                AuthDecision::Replay => {
-                    req.authed = true;
-                    let h = auth.request_headers(&req.url, Timestamp::from_micros(now));
-                    self.start(req, h, now);
-                }
-                AuthDecision::ReplayStale => {
-                    req.authed = true;
-                    req.stale_replayed = true;
-                    let h = auth.request_headers(&req.url, Timestamp::from_micros(now));
-                    self.start(req, h, now);
-                }
-                AuthDecision::Wait(events) => {
-                    self.events.extend(events.into_iter().map(Event::from));
-                    self.parked.push(req);
-                }
-                _ => {}
+            HeadRoute::RedirectsExhausted(req) => {
+                return self.fail_request(&req, None, None, now);
             }
-            return;
-        }
+            HeadRoute::Parked => return,
+            HeadRoute::Other(req) => req,
+        };
         if !status.is_success() {
             self.actions.push_back(HostAction::Close { conn });
             let wait = retry_after(status, headers, Timestamp::from_micros(now), wall);
@@ -520,4 +509,31 @@ impl SmoothSource {
     }
 
     pub(crate) fn set_wall_clock(&mut self, _now_us: u64, _unix_us: u64) {}
+}
+
+impl Routed for Req {
+    fn url(&self) -> &Url {
+        &self.url
+    }
+
+    fn follow(&mut self, target: Url) {
+        self.redirects = self.redirects.saturating_add(1);
+        self.url = target;
+    }
+
+    fn redirects(&self) -> u32 {
+        self.redirects
+    }
+
+    fn authed(&self) -> bool {
+        self.authed
+    }
+
+    fn stale_replayed(&self) -> bool {
+        self.stale_replayed
+    }
+
+    fn mark_stale_replayed(&mut self) {
+        self.stale_replayed = true;
+    }
 }
