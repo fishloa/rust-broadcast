@@ -390,33 +390,3 @@ impl OpaqueReason {
 }
 
 broadcast_core::impl_spec_display!(OpaqueReason);
-
-/// Maps a shared [`BitError`](broadcast_core::bits::BitError) onto this crate's
-/// typed errors: a short buffer is [`Error::BufferTooShort`] (whole bytes), any
-/// other fault an [`Error::InvalidValue`].
-pub(crate) fn shared_bit_error(what: &'static str, e: broadcast_core::bits::BitError) -> Error {
-    use broadcast_core::bits::BitError;
-    use broadcast_core::error::{BufferTooShort, InvalidValue};
-    match e {
-        BitError::OutOfBounds { .. } => {
-            let mut short: BufferTooShort = e.into();
-            short.what = what;
-            Error::BufferTooShort(short)
-        }
-        BitError::TooManyBits { requested } => Error::InvalidValue(InvalidValue {
-            field: what,
-            value: u64::from(requested),
-            reason: "field wider than 64 bits",
-        }),
-        BitError::ValueTooWide { value, .. } => Error::InvalidValue(InvalidValue {
-            field: what,
-            value,
-            reason: "value does not fit the field width",
-        }),
-        _ => Error::InvalidValue(InvalidValue {
-            field: what,
-            value: 0,
-            reason: "bit reader error",
-        }),
-    }
-}

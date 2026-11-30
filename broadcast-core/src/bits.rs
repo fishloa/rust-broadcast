@@ -27,7 +27,7 @@
 
 use alloc::vec::Vec;
 
-use crate::error::BufferTooShort;
+use crate::error::{BufferTooShort, FieldOverflow, InvalidValue};
 
 /// Bits in one byte: the unit every `BufferTooShort` count is expressed in.
 const BITS_PER_BYTE: usize = 8;
@@ -82,6 +82,52 @@ impl core::fmt::Display for BitError {
     }
 }
 impl core::error::Error for BitError {}
+
+impl BitError {
+    /// Convert into a crate's own error through the shared kinds, naming
+    /// `what` (the field or structure being read or written).
+    ///
+    /// [`BitError::OutOfBounds`] becomes a [`BufferTooShort`] by the one
+    /// byte-counting conversion (`From<BitError> for BufferTooShort`) with
+    /// `what` filled in; [`BitError::TooManyBits`] and
+    /// [`BitError::ValueTooWide`] are not short buffers and become an
+    /// [`InvalidValue`] carrying the requested width or the value. A crate
+    /// whose `Error` wraps both kinds with `#[from]` gets this with no code of
+    /// its own: `.map_err(|e| e.into_error(what))`.
+    pub fn into_error<E>(self, what: &'static str) -> E
+    where
+        E: From<BufferTooShort> + From<InvalidValue>,
+    {
+        match self {
+            BitError::OutOfBounds { .. } => {
+                let mut short = BufferTooShort::from(self);
+                short.what = what;
+                E::from(short)
+            }
+            BitError::TooManyBits { requested } => E::from(InvalidValue {
+                field: what,
+                value: u64::from(requested),
+                reason: "field wider than 64 bits",
+            }),
+            BitError::ValueTooWide { value, .. } => E::from(InvalidValue {
+                field: what,
+                value,
+                reason: "value does not fit the field width",
+            }),
+        }
+    }
+}
+
+/// Whole bytes a buffer must hold for `n` more bits starting at bit
+/// `bit_pos`: `ceil((bit_pos + n) / 8)`, saturating instead of wrapping.
+///
+/// This is the `need` of a [`BufferTooShort`] reported against the whole
+/// buffer (with `have` its length), the form a bit-field parser uses when it
+/// names the absolute size a read would fit in rather than the shortfall.
+#[must_use]
+pub const fn bytes_needed(bit_pos: usize, n: usize) -> usize {
+    bit_pos.saturating_add(n).div_ceil(BITS_PER_BYTE)
+}
 
 impl From<BitError> for BufferTooShort {
     /// The one conversion from a bit-level failure to the workspace's
@@ -332,6 +378,25 @@ impl<'a> BitWriter<'a> {
     /// [`BitError::OutOfBounds`] if the buffer is full.
     pub fn write_bool(&mut self, value: bool) -> Result<(), BitError> {
         self.write_bits(u64::from(value), 1)
+    }
+
+    /// Write `value` into an `n`-bit spec field named `field`, with the
+    /// failure in a crate's own error through the shared kinds.
+    ///
+    /// The range check is [`fit_bits`](crate::len::fit_bits), so a value that
+    /// does not fit (or a width of 0 or above 64) is a [`FieldOverflow`]
+    /// naming the field and its maximum; a full buffer is the
+    /// [`BitError::into_error`] conversion of the write.
+    ///
+    /// # Errors
+    /// [`FieldOverflow`] for a value or width the field cannot hold;
+    /// [`BufferTooShort`] when fewer than `n` bits of the buffer remain.
+    pub fn write_field<E>(&mut self, value: u64, n: u32, field: &'static str) -> Result<(), E>
+    where
+        E: From<FieldOverflow> + From<BufferTooShort> + From<InvalidValue>,
+    {
+        let value = crate::len::fit_bits(value, n, field)?;
+        self.write_bits(value, n).map_err(|e| e.into_error(field))
     }
 
     /// Pad with zero bits up to the next byte boundary (no-op if aligned).
@@ -807,5 +872,136 @@ mod tests {
             buf.into_vec(),
             [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x80, 0xAA]
         );
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Kind {
+        Short(BufferTooShort),
+        Invalid(InvalidValue),
+        Overflow(FieldOverflow),
+    }
+    impl From<BufferTooShort> for Kind {
+        fn from(e: BufferTooShort) -> Self {
+            Kind::Short(e)
+        }
+    }
+    impl From<InvalidValue> for Kind {
+        fn from(e: InvalidValue) -> Self {
+            Kind::Invalid(e)
+        }
+    }
+    impl From<FieldOverflow> for Kind {
+        fn from(e: FieldOverflow) -> Self {
+            Kind::Overflow(e)
+        }
+    }
+
+    #[test]
+    fn bytes_needed_rounds_up_and_saturates() {
+        assert_eq!(bytes_needed(0, 0), 0);
+        assert_eq!(bytes_needed(0, 1), 1);
+        assert_eq!(bytes_needed(0, 8), 1);
+        assert_eq!(bytes_needed(0, 9), 2);
+        assert_eq!(bytes_needed(7, 1), 1);
+        assert_eq!(bytes_needed(7, 2), 2);
+        assert_eq!(bytes_needed(16, 0), 2);
+        assert_eq!(bytes_needed(usize::MAX, 1), usize::MAX.div_ceil(8));
+        assert_eq!(bytes_needed(usize::MAX, usize::MAX), usize::MAX.div_ceil(8));
+    }
+
+    #[test]
+    fn into_error_maps_each_variant_to_its_shared_kind() {
+        let short = BitError::OutOfBounds {
+            needed_bits: 17,
+            remaining_bits: 6,
+        };
+        assert_eq!(
+            short.into_error::<Kind>("f"),
+            Kind::Short(BufferTooShort {
+                need: 3,
+                have: 0,
+                what: "f"
+            })
+        );
+        assert_eq!(
+            BitError::TooManyBits { requested: 65 }.into_error::<Kind>("f"),
+            Kind::Invalid(InvalidValue {
+                field: "f",
+                value: 65,
+                reason: "field wider than 64 bits"
+            })
+        );
+        assert_eq!(
+            BitError::ValueTooWide { value: 8, bits: 3 }.into_error::<Kind>("f"),
+            Kind::Invalid(InvalidValue {
+                field: "f",
+                value: 8,
+                reason: "value does not fit the field width"
+            })
+        );
+    }
+
+    #[test]
+    fn into_error_of_a_real_short_read_names_the_field() {
+        let mut r = BitReader::new(&[0xFF]);
+        let e = r.read_bits(9).unwrap_err().into_error::<Kind>("len");
+        assert_eq!(
+            e,
+            Kind::Short(BufferTooShort {
+                need: 2,
+                have: 1,
+                what: "len"
+            })
+        );
+    }
+
+    #[test]
+    fn write_field_writes_in_range_values_and_refuses_the_rest() {
+        let mut buf = [0u8; 2];
+        let mut w = BitWriter::new(&mut buf);
+        assert_eq!(w.write_field::<Kind>(0, 1, "a"), Ok(()));
+        assert_eq!(w.write_field::<Kind>(0x7F, 7, "b"), Ok(()));
+        assert_eq!(
+            w.write_field::<Kind>(0x100, 8, "c"),
+            Err(Kind::Overflow(FieldOverflow {
+                field: "c",
+                value: 0x100,
+                max: 0xFF
+            }))
+        );
+        assert_eq!(
+            w.write_field::<Kind>(0, 0, "zero"),
+            Err(Kind::Overflow(FieldOverflow {
+                field: "zero",
+                value: 0,
+                max: 0
+            }))
+        );
+        assert_eq!(
+            w.write_field::<Kind>(0, 65, "wide"),
+            Err(Kind::Overflow(FieldOverflow {
+                field: "wide",
+                value: 0,
+                max: 0
+            }))
+        );
+        assert_eq!(w.write_field::<Kind>(0xFF, 8, "d"), Ok(()));
+        assert_eq!(
+            w.write_field::<Kind>(1, 1, "full"),
+            Err(Kind::Short(BufferTooShort {
+                need: 1,
+                have: 0,
+                what: "full"
+            }))
+        );
+        assert_eq!(buf, [0x7F, 0xFF]);
+    }
+
+    #[test]
+    fn write_field_accepts_the_whole_u64_at_width_64() {
+        let mut buf = [0u8; 8];
+        let mut w = BitWriter::new(&mut buf);
+        assert_eq!(w.write_field::<Kind>(u64::MAX, 64, "w"), Ok(()));
+        assert_eq!(buf, [0xFF; 8]);
     }
 }

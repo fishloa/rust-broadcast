@@ -4,6 +4,16 @@
 
 ### Added
 
+- `bits`: the bit-field glue every bit parser had copied. `BitError::into_error`
+  converts a bit failure into a crate's own error through the shared kinds (a
+  short buffer is `BufferTooShort` by the existing byte-counting conversion,
+  with `what` filled in; an over-wide read or value is `InvalidValue`), so a
+  crate that wraps both kinds with `#[from]` needs no mapping of its own.
+  `BitWriter::write_field` writes a value into a named `n`-bit field after the
+  `fit_bits` range check, and `bytes_needed` gives the
+  whole-buffer size a bit read needs (`ceil((bit_pos + n) / 8)`, saturating).
+  They replace the copies in `broadcast-bitstream`, `isobmff` and `rtp-packet`
+  (#4248).
 - `damage`: the workspace's one report of content a reader skipped
   (`Damage`, `DamageKind`, `Severity`, `DamageLocation`, `ByteRange`,
   `MediaTimeRange`, `DamageCause`), the caller's `DamagePolicy` and

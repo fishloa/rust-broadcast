@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The AV3A header reader converts a bit failure with
+  `broadcast_core::bits::BitError::into_error` instead of a private copy (#4248).
+
 ### Breaking
 
 - The `av3a` module is `payload::av3a` (feature `av3a` unchanged).

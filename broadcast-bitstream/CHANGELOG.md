@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
+### Breaking
+
+- `bitreader::bit_error`, `bitreader::bytes_needed` and
+  `bitreader::write_bits_checked` are deleted: they were copies of the
+  bit-field glue that now lives once in `broadcast_core::bits`
+  (`BitError::into_error`, `bytes_needed`, `BitWriter::write_field`), with the
+  same error values (#4248).
+
 ### Added
 
 - The random-access-point classification, moved from `transmux`'s live-join

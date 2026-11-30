@@ -13,6 +13,7 @@ bits::BitError
 bits::BitError::OutOfBounds
 bits::BitError::TooManyBits
 bits::BitError::ValueTooWide
+bits::BitError::into_error
 bits::BitReader
 bits::BitReader::align_to_byte
 bits::BitReader::bits_read
@@ -33,6 +34,8 @@ bits::BitWriter::new
 bits::BitWriter::starting_at
 bits::BitWriter::write_bits
 bits::BitWriter::write_bool
+bits::BitWriter::write_field
+bits::bytes_needed
 cenc::CencScheme
 cenc::CencScheme::Cbcs
 cenc::CencScheme::Cenc

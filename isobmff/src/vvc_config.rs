@@ -775,18 +775,6 @@ fn ptl_serialized_len(ptl: &VvcPtlRecord) -> usize {
 // Bit reader / writer (MSB-first, over the raw record bytes — no RBSP unescape)
 // ---------------------------------------------------------------------------
 
-/// Bytes needed to hold `n` more bits starting at `bit_pos`.
-fn bytes_needed(bit_pos: usize, n: usize) -> usize {
-    bit_pos.saturating_add(n).div_ceil(u8::BITS as usize)
-}
-
-/// Writes the low `n` bits of `value` after a `fit_bits` range check.
-fn write_bits_checked(w: &mut BitWriter<'_>, value: u64, n: u32, what: &'static str) -> Result<()> {
-    let value = broadcast_core::len::fit_bits(value, n, what)?;
-    w.write_bits(value, n)
-        .map_err(|e| crate::error::shared_bit_error(what, e))
-}
-
 /// MSB-first bit reader over the `vvcC` record bytes: the shared
 /// [`broadcast_core::bits::BitReader`] with this crate's typed errors.
 struct VvcBitReader<'a> {
@@ -811,7 +799,7 @@ impl<'a> VvcBitReader<'a> {
                 reason: "bit count > 64",
             }));
         };
-        let need = bytes_needed(self.inner.bits_read(), n);
+        let need = broadcast_core::bits::bytes_needed(self.inner.bits_read(), n);
         self.inner.read_bits(width).map_err(|_| {
             Error::BufferTooShort(BufferTooShort {
                 need,
@@ -866,7 +854,7 @@ impl<'a> VvcBitReader<'a> {
         }
         self.inner
             .skip_bits(len * u8::BITS as usize)
-            .map_err(|e| crate::error::shared_bit_error(what, e))?;
+            .map_err(|e| e.into_error::<Error>(what))?;
         Ok(self.data[start..end].to_vec())
     }
 }
@@ -886,7 +874,7 @@ impl<'a> VvcBitWriter<'a> {
     }
 
     fn bits(&mut self, val: u64, n: u32) -> Result<()> {
-        write_bits_checked(&mut self.inner, val, n, "vvcC field")
+        self.inner.write_field::<Error>(val, n, "vvcC field")
     }
 
     fn flag(&mut self, v: bool) -> Result<()> {
@@ -919,7 +907,7 @@ impl<'a> VvcBitWriter<'a> {
     fn align(&mut self) -> Result<()> {
         self.inner
             .align_to_byte()
-            .map_err(|e| crate::error::shared_bit_error("vvcC padding", e))
+            .map_err(|e| e.into_error::<Error>("vvcC padding"))
     }
 
     fn bytes(&mut self, data: &[u8]) -> Result<()> {

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The `BitError` mapping and the checked bit writer of `ac3`, `avs3_audio`,
+  `threegpp` and `vvc_config` are `broadcast_core::bits`'s
+  `BitError::into_error`, `BitWriter::write_field` and `bytes_needed`; the
+  crate's private copies are gone and the error values are unchanged (#4248).
+
 ### Added
 
 - Four-CC constants `init_segment::{MDHD, HDLR, MVEX, TREX}` and
