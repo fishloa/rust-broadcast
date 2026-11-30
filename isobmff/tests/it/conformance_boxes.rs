@@ -3,6 +3,7 @@
 //! constructed form of the same layout everywhere.
 
 use broadcast_core::{Parse, Serialize};
+use isobmff::HEVCConfigurationBox;
 use isobmff::hint::{DmaxBox, MaxrBox, NpckBox, NumpBox, PaytBox, TminBox, TotlBox, TrpyBox};
 use isobmff::mp4esds::ObjectDescriptorBox;
 
@@ -122,4 +123,41 @@ fn iods_in_the_suite_round_trips() {
         let range = box_range(&bytes, b"iods", offset_of_iods);
         round_trip::<ObjectDescriptorBox>(&bytes[range]);
     }
+}
+
+fn hvcc_with_reserved(reserved: [u8; 5]) -> Vec<u8> {
+    let mut body = vec![1, 0x02, 0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x99];
+    body.extend_from_slice(&[reserved[0] << 4, 0]);
+    body.push(reserved[1] << 2);
+    body.push(reserved[2] << 2 | 1);
+    body.push(reserved[3] << 3 | 2);
+    body.push(reserved[4] << 3 | 2);
+    body.extend_from_slice(&[0, 0, 0x4f, 0]);
+    plain(b"hvcC", &body)
+}
+
+fn hvcc_round_trip(wire: &[u8]) -> HEVCConfigurationBox {
+    let parsed = HEVCConfigurationBox::parse_body(&wire[FOURCC_AT * 2..]).expect("parse");
+    let mut out = vec![0u8; parsed.serialized_len()];
+    let written = parsed.serialize_into(&mut out).expect("serialize");
+    assert_eq!(&out[..written], wire);
+    parsed
+}
+
+#[test]
+fn hvcc_writes_back_the_reserved_bits_it_read() {
+    let zeros = hvcc_round_trip(&hvcc_with_reserved([0; 5]));
+    assert!(!zeros.reserved().is_conformant());
+    let ones = hvcc_round_trip(&hvcc_with_reserved([0xf, 0x3f, 0x3f, 0x1f, 0x1f]));
+    assert!(ones.reserved().is_conformant());
+    hvcc_round_trip(&hvcc_with_reserved([0x5, 0x2a, 0x15, 0x0a, 0x11]));
+}
+
+#[test]
+fn hvcc_in_the_suite_keeps_its_zero_reserved_bits() {
+    let Some(bytes) = corpus("published/nalu/hevc/hev1_clg1_header.mp4") else {
+        return;
+    };
+    let hvcc = hvcc_round_trip(&bytes[box_range(&bytes, b"hvcC", 0)]);
+    assert!(!hvcc.reserved().is_conformant());
 }

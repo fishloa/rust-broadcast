@@ -41,6 +41,7 @@ use crate::nalu_types::{HevcNalArray, HevcNalUnit, VALID_LENGTH_SIZES};
 use alloc::vec::Vec;
 use broadcast_core::error::InvalidValue;
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::wire::{read_u8, read_u16, read_u32, read_u48};
 use broadcast_core::{Parse, Serialize};
 use core::fmt;
@@ -125,22 +126,18 @@ const PROFILE_IDC_MASK: u8 = 0x1F;
 /// Bit layout of the `min_spatial_segmentation_idc` word.
 const MIN_SPATIAL_SEGMENTATION_SHIFT: u32 = 12;
 const MIN_SPATIAL_SEGMENTATION_RESERVED_MASK: u16 = 0x0F;
-const MIN_SPATIAL_SEGMENTATION_RESERVED_BITS: u16 = 0xF000;
 const MIN_SPATIAL_SEGMENTATION_MASK: u16 = 0x0FFF;
 /// Bit layout of the `parallelismType` byte.
 const PARALLELISM_SHIFT: u32 = 2;
 const PARALLELISM_RESERVED_MASK: u8 = 0x3F;
-const PARALLELISM_RESERVED_BITS: u8 = 0xFC;
 const PARALLELISM_MASK: u8 = 0x03;
 /// Bit layout of the `chroma_format_idc` byte.
 const CHROMA_FORMAT_SHIFT: u32 = 2;
 const CHROMA_FORMAT_RESERVED_MASK: u8 = 0x3F;
-const CHROMA_FORMAT_RESERVED_BITS: u8 = 0xFC;
 const CHROMA_FORMAT_MASK: u8 = 0x03;
 /// Bit layout of the `bit_depth_*_minus8` bytes.
 const BIT_DEPTH_SHIFT: u32 = 3;
 const BIT_DEPTH_RESERVED_MASK: u8 = 0x1F;
-const BIT_DEPTH_RESERVED_BITS: u8 = 0xF8;
 const BIT_DEPTH_MASK: u8 = 0x07;
 /// Bit layout of the `constantFrameRate`/temporal/length-size byte.
 const CONSTANT_FRAME_RATE_SHIFT: u32 = 6;
@@ -250,6 +247,12 @@ impl<'a> Parse<'a> for HEVCDecoderConfigurationRecord {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
+        Ok(Self::parse_with_reserved(bytes)?.0)
+    }
+}
+
+impl HEVCDecoderConfigurationRecord {
+    pub(crate) fn parse_with_reserved(bytes: &[u8]) -> Result<(Self, HvcCReserved)> {
         let mut cursor = 0usize;
 
         // configurationVersion (8)
@@ -274,28 +277,28 @@ impl<'a> Parse<'a> for HEVCDecoderConfigurationRecord {
 
         // reserved(4) + min_spatial_segmentation_idc(12)
         let msid_bytes = read_u16(bytes, &mut cursor, "min_spatial_segmentation_idc")?;
-        let _reserved_msid =
+        let reserved_msid =
             (msid_bytes >> MIN_SPATIAL_SEGMENTATION_SHIFT) & MIN_SPATIAL_SEGMENTATION_RESERVED_MASK;
         let min_spatial_segmentation_idc = msid_bytes & MIN_SPATIAL_SEGMENTATION_MASK;
 
         // reserved(6) + parallelismType(2)
         let b_pt = read_u8(bytes, &mut cursor, "parallelismType")?;
-        let _reserved_pt = (b_pt >> PARALLELISM_SHIFT) & PARALLELISM_RESERVED_MASK;
+        let reserved_pt = (b_pt >> PARALLELISM_SHIFT) & PARALLELISM_RESERVED_MASK;
         let parallelism_type = b_pt & PARALLELISM_MASK;
 
         // reserved(6) + chroma_format_idc(2)
         let b_cf = read_u8(bytes, &mut cursor, "chroma_format_idc")?;
-        let _reserved_cf = (b_cf >> CHROMA_FORMAT_SHIFT) & CHROMA_FORMAT_RESERVED_MASK;
+        let reserved_cf = (b_cf >> CHROMA_FORMAT_SHIFT) & CHROMA_FORMAT_RESERVED_MASK;
         let chroma_format_idc = b_cf & CHROMA_FORMAT_MASK;
 
         // reserved(5) + bit_depth_luma_minus8(3)
         let b_bdl = read_u8(bytes, &mut cursor, "bit_depth_luma_minus8")?;
-        let _reserved_bdl = (b_bdl >> BIT_DEPTH_SHIFT) & BIT_DEPTH_RESERVED_MASK;
+        let reserved_bdl = (b_bdl >> BIT_DEPTH_SHIFT) & BIT_DEPTH_RESERVED_MASK;
         let bit_depth_luma_minus8 = b_bdl & BIT_DEPTH_MASK;
 
         // reserved(5) + bit_depth_chroma_minus8(3)
         let b_bdc = read_u8(bytes, &mut cursor, "bit_depth_chroma_minus8")?;
-        let _reserved_bdc = (b_bdc >> BIT_DEPTH_SHIFT) & BIT_DEPTH_RESERVED_MASK;
+        let reserved_bdc = (b_bdc >> BIT_DEPTH_SHIFT) & BIT_DEPTH_RESERVED_MASK;
         let bit_depth_chroma_minus8 = b_bdc & BIT_DEPTH_MASK;
 
         // avgFrameRate (16)
@@ -321,7 +324,14 @@ impl<'a> Parse<'a> for HEVCDecoderConfigurationRecord {
 
         let arrays = parse_nal_arrays(bytes, &mut cursor, num_arrays)?;
 
-        Ok(Self {
+        let reserved = HvcCReserved {
+            min_spatial_segmentation: ReservedOnes::from_bits(u64::from(reserved_msid)),
+            parallelism: ReservedOnes::from_bits(u64::from(reserved_pt)),
+            chroma_format: ReservedOnes::from_bits(u64::from(reserved_cf)),
+            bit_depth_luma: ReservedOnes::from_bits(u64::from(reserved_bdl)),
+            bit_depth_chroma: ReservedOnes::from_bits(u64::from(reserved_bdc)),
+        };
+        let record = Self {
             configuration_version,
             general_profile_space,
             general_tier_flag,
@@ -340,18 +350,15 @@ impl<'a> Parse<'a> for HEVCDecoderConfigurationRecord {
             temporal_id_nested,
             length_size_minus_one,
             arrays,
-        })
-    }
-}
-
-impl Serialize for HEVCDecoderConfigurationRecord {
-    type Error = Error;
-
-    fn serialized_len(&self) -> usize {
-        RECORD_FIXED_HEADER_LEN + nal_arrays_len(&self.arrays)
+        };
+        Ok((record, reserved))
     }
 
-    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+    pub(crate) fn serialize_with_reserved(
+        &self,
+        reserved: &HvcCReserved,
+        buf: &mut [u8],
+    ) -> Result<usize> {
         let need = self.serialized_len();
         need_out(buf, need)?;
 
@@ -387,25 +394,30 @@ impl Serialize for HEVCDecoderConfigurationRecord {
         cursor += 1;
 
         // reserved(4)=1s + min_spatial_segmentation_idc(12)
-        let msid = MIN_SPATIAL_SEGMENTATION_RESERVED_BITS
+        let msid = ((reserved.min_spatial_segmentation.get() as u16)
+            << MIN_SPATIAL_SEGMENTATION_SHIFT)
             | (self.min_spatial_segmentation_idc & MIN_SPATIAL_SEGMENTATION_MASK);
         buf[cursor..cursor + core::mem::size_of::<u16>()].copy_from_slice(&msid.to_be_bytes());
         cursor += core::mem::size_of::<u16>();
 
         // reserved(6)=1s + parallelismType(2)
-        buf[cursor] = PARALLELISM_RESERVED_BITS | (self.parallelism_type & PARALLELISM_MASK);
+        buf[cursor] = ((reserved.parallelism.get() as u8) << PARALLELISM_SHIFT)
+            | (self.parallelism_type & PARALLELISM_MASK);
         cursor += 1;
 
         // reserved(6)=1s + chroma_format_idc(2)
-        buf[cursor] = CHROMA_FORMAT_RESERVED_BITS | (self.chroma_format_idc & CHROMA_FORMAT_MASK);
+        buf[cursor] = ((reserved.chroma_format.get() as u8) << CHROMA_FORMAT_SHIFT)
+            | (self.chroma_format_idc & CHROMA_FORMAT_MASK);
         cursor += 1;
 
         // reserved(5)=1s + bit_depth_luma_minus8(3)
-        buf[cursor] = BIT_DEPTH_RESERVED_BITS | (self.bit_depth_luma_minus8 & BIT_DEPTH_MASK);
+        buf[cursor] = ((reserved.bit_depth_luma.get() as u8) << BIT_DEPTH_SHIFT)
+            | (self.bit_depth_luma_minus8 & BIT_DEPTH_MASK);
         cursor += 1;
 
         // reserved(5)=1s + bit_depth_chroma_minus8(3)
-        buf[cursor] = BIT_DEPTH_RESERVED_BITS | (self.bit_depth_chroma_minus8 & BIT_DEPTH_MASK);
+        buf[cursor] = ((reserved.bit_depth_chroma.get() as u8) << BIT_DEPTH_SHIFT)
+            | (self.bit_depth_chroma_minus8 & BIT_DEPTH_MASK);
         cursor += 1;
 
         // avgFrameRate (16)
@@ -432,6 +444,18 @@ impl Serialize for HEVCDecoderConfigurationRecord {
         write_nal_arrays(buf, &mut cursor, &self.arrays)?;
 
         Ok(cursor)
+    }
+}
+
+impl Serialize for HEVCDecoderConfigurationRecord {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        RECORD_FIXED_HEADER_LEN + nal_arrays_len(&self.arrays)
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        self.serialize_with_reserved(&HvcCReserved::default(), buf)
     }
 }
 
@@ -463,18 +487,81 @@ impl fmt::Display for HEVCDecoderConfigurationRecord {
 pub struct HEVCConfigurationBox {
     /// The decoder configuration record.
     pub config: HEVCDecoderConfigurationRecord,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    reserved: HvcCReserved,
+}
+
+/// The five `reserved` runs of an `hvcC` record (ISO/IEC 14496-15:2017
+/// §8.3.3.1.2), carried as read so a record whose writer left them zero is
+/// written back unchanged. A built record uses the specification's value, all
+/// ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct HvcCReserved {
+    min_spatial_segmentation: ReservedOnes<4>,
+    parallelism: ReservedOnes<6>,
+    chroma_format: ReservedOnes<6>,
+    bit_depth_luma: ReservedOnes<5>,
+    bit_depth_chroma: ReservedOnes<5>,
+}
+
+impl HvcCReserved {
+    /// The 4 reserved bits above `min_spatial_segmentation_idc`.
+    #[must_use]
+    pub const fn min_spatial_segmentation(&self) -> ReservedOnes<4> {
+        self.min_spatial_segmentation
+    }
+
+    /// The 6 reserved bits above `parallelismType`.
+    #[must_use]
+    pub const fn parallelism(&self) -> ReservedOnes<6> {
+        self.parallelism
+    }
+
+    /// The 6 reserved bits above `chroma_format_idc`.
+    #[must_use]
+    pub const fn chroma_format(&self) -> ReservedOnes<6> {
+        self.chroma_format
+    }
+
+    /// The 5 reserved bits above `bit_depth_luma_minus8`.
+    #[must_use]
+    pub const fn bit_depth_luma(&self) -> ReservedOnes<5> {
+        self.bit_depth_luma
+    }
+
+    /// The 5 reserved bits above `bit_depth_chroma_minus8`.
+    #[must_use]
+    pub const fn bit_depth_chroma(&self) -> ReservedOnes<5> {
+        self.bit_depth_chroma
+    }
+
+    /// Whether every run holds the all-ones value the clause fixes.
+    #[must_use]
+    pub fn is_conformant(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl HEVCConfigurationBox {
     /// Parse an hvcC box from its body bytes (after the box header).
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        let config = HEVCDecoderConfigurationRecord::parse(body)?;
-        Ok(Self { config })
+        let (config, reserved) = HEVCDecoderConfigurationRecord::parse_with_reserved(body)?;
+        Ok(Self { config, reserved })
     }
 
-    /// Create from a pre-parsed record.
+    /// Create from a pre-parsed record, with the reserved bits the clause fixes.
     pub fn new(config: HEVCDecoderConfigurationRecord) -> Self {
-        Self { config }
+        Self {
+            config,
+            reserved: HvcCReserved::default(),
+        }
+    }
+
+    /// The reserved bits as read.
+    #[must_use]
+    pub const fn reserved(&self) -> &HvcCReserved {
+        &self.reserved
     }
 }
 
@@ -492,7 +579,9 @@ impl Serialize for HEVCConfigurationBox {
         need_out(buf, need)?;
         let mut cursor = 0usize;
         cursor += crate::box_types::write_box_header(buf, b"hvcC", need)?;
-        cursor += self.config.serialize_into(&mut buf[cursor..])?;
+        cursor += self
+            .config
+            .serialize_with_reserved(&self.reserved, &mut buf[cursor..])?;
         Ok(cursor)
     }
 }

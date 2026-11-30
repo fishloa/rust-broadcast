@@ -258,6 +258,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `iods`: the descriptor's serialised length counts the size-field width it was
   read with, so an `iods` written with the four-byte expanded `sizeOfInstance`
   form no longer fails to serialise for want of three bytes (#4299).
+- `hvcC`: the five `reserved` runs are read into `HvcCReserved`
+  (`HEVCConfigurationBox::reserved`) and written back as read, so a record whose
+  writer left them zero is no longer rewritten with ones (#4304).
 
 ### Breaking
 
@@ -314,6 +317,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Vision `dav1` code can use it (`dva1`/`dvav` join the AVC entry's dispatch).
 - The hint statistics boxes and `PaytBox` no longer carry `version()` or
   `flags()`: the clause gives them no version or flags word (#4298).
+- `HEVCConfigurationBox` has a private field (the reserved bits), so it is built
+  with `HEVCConfigurationBox::new`, not a struct literal (#4304).
 
 ### Breaking
 

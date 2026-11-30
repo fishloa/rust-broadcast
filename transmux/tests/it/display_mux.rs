@@ -439,9 +439,7 @@ fn hevc_writes_pasp_and_colr() {
         TrackId::new(1),
         timescale(90000),
         CodecConfig::Hevc {
-            config: isobmff::HEVCConfigurationBox {
-                config: hevc_config(),
-            },
+            config: isobmff::HEVCConfigurationBox::new(hevc_config()),
             width: 1920,
             height: 1080,
         },
