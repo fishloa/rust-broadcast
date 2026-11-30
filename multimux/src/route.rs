@@ -2084,8 +2084,7 @@ pub struct RouteHandle {
     /// cache; each built by the first catch-up request for its program and
     /// released with the route. Bounded by the programs the route serves or
     /// found archived (see [`Self::catchup_archive`]).
-    catchup_archives:
-        Mutex<BTreeMap<crate::dvr::ProgramArchive, Arc<Mutex<dvr_runtime::fs::FsArchive>>>>,
+    catchup_archives: Mutex<BTreeMap<crate::dvr::ProgramArchive, Arc<dvr_runtime::fs::FsArchive>>>,
     /// See [`Self::with_max_concurrent_warms`].
     warms: Arc<tokio::sync::Semaphore>,
     /// Fires when this route is replaced or removed; see [`Self::retire`].
@@ -2734,7 +2733,7 @@ impl RouteHandle {
     pub(crate) fn catchup_archive(
         &self,
         archive: crate::dvr::ProgramArchive,
-    ) -> Option<Arc<Mutex<dvr_runtime::fs::FsArchive>>> {
+    ) -> Option<Arc<dvr_runtime::fs::FsArchive>> {
         let dvr = self.dvr_config()?;
         let known = archive == crate::dvr::ProgramArchive::Default
             || self.archive_floors.lock().contains_key(&archive)
@@ -2752,11 +2751,11 @@ impl RouteHandle {
             return Some(Arc::clone(reader));
         }
         let name = crate::dvr::program_archive_name(&self.name, archive).ok()?;
-        let reader = Arc::new(Mutex::new(dvr_runtime::fs::FsArchive::open(
+        let reader = Arc::new(dvr_runtime::fs::FsArchive::open(
             std::path::Path::new(&dvr.archive_root),
             &name,
             crate::dvr::archive_container(self.container),
-        )));
+        ));
         archives.insert(archive, Arc::clone(&reader));
         Some(reader)
     }
@@ -5185,7 +5184,7 @@ mod program_registry_tests {
     }
 
     fn archived_bytes(root: &std::path::Path, name: &str) -> Vec<(u32, u8)> {
-        let mut archive = dvr_runtime::fs::FsArchive::open(
+        let archive = dvr_runtime::fs::FsArchive::open(
             root,
             &crate::dvr::archive_name(name).expect("archive name"),
             dvr_runtime::ArchiveContainer::Fmp4,

@@ -879,3 +879,43 @@ fn a_plan_read_from_a_file_carries_the_movie_shell() {
         "every track keeps its parsed `trak`"
     );
 }
+
+fn fuzz_regression(name: &str) -> Vec<u8> {
+    test_fixtures::read(&format!("../fuzz/corpus/isobmff_whole_file/{name}"))
+}
+
+fn assert_same_tracks(source: &[u8], run: &Run) {
+    let written = drive(&rebuild(source, run));
+    assert_eq!(
+        without_registry(&written.tracks),
+        without_registry(&run.tracks),
+        "the rewrite describes different tracks"
+    );
+}
+
+/// `isobmff_whole_file` input: a fragmented file whose `trak` carries an
+/// `edts` and whose `moov` ends in a size-0 child. The init segment rewrite
+/// dropped the edit list.
+#[test]
+fn fragmented_init_rewrite_keeps_the_edit_list() {
+    let source = fuzz_regression("regress-4280-fragmented-init-edts");
+    let run = drive(&source);
+    assert!(
+        run.tracks.iter().any(|track| !track.edits.is_empty()),
+        "the input declares an edit list"
+    );
+    assert_same_tracks(&source, &run);
+}
+
+/// `isobmff_whole_file` input: a `tkhd` whose version byte is 86. The rewrite
+/// turned it into version 1 because the duration did not fit the 32-bit form.
+#[test]
+fn rewrite_keeps_an_unknown_tkhd_version() {
+    let source = fuzz_regression("regress-4280-unknown-tkhd-version");
+    let run = drive(&source);
+    assert!(
+        run.tracks.iter().any(|track| track.header.version == 86),
+        "the input carries tkhd version 86"
+    );
+    assert_same_tracks(&source, &run);
+}

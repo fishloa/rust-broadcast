@@ -127,7 +127,7 @@ pub fn record_into(root: std::path::PathBuf) -> Recording {
             closed.insert(entry.sequence_number.value(), entry.bytes);
         }
     }
-    let mut archive = FsArchive::open(
+    let archive = FsArchive::open(
         &root,
         &ArchiveName::new("cam").expect("name"),
         ArchiveContainer::Ts,

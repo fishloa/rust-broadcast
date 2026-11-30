@@ -37,6 +37,7 @@ mod permissive;
 mod protection_uuid_boxes;
 mod quicktime;
 mod quicktime_apple;
+mod quicktime_chan_tables;
 mod quicktime_entries;
 mod quicktime_write;
 mod reader_fragmented;

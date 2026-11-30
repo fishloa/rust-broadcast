@@ -12,6 +12,7 @@ mod keys_at_maps;
 mod ll_hls;
 mod pdt_typed;
 mod quoted_attr_roundtrip;
+mod render_roundtrip;
 mod segment_keys;
 mod sequence_types;
 mod spec_fixture_version;

@@ -255,15 +255,17 @@ fn totals() -> Totals {
 /// The eight #4258 codec files under `mp4/codecs-4258/` (`st3d` and `sv3d` twice,
 /// `vp08`, `FFV1`, `iamf`, `mlpa`, `ipcm`, `fpcm`) add 8 files, 8 tracks and
 /// 2053 samples.
+/// The #4258 `chan` descriptions file (`mp4/quicktime/qt-pcm-chan-descriptions.mov`)
+/// adds 1 file, 1 track and 400 samples.
 const EXPECTED: Totals = Totals {
-    files: 342,
-    movie_reads: 342,
+    files: 343,
+    movie_reads: 343,
     item_reads: 26,
-    tracks: 281,
-    samples: 271_698,
+    tracks: 282,
+    samples: 272_098,
     items: 56,
     properties: 217,
-    digest: 6_564_504_133_604_665_734,
+    digest: 12_002_255_820_772_504_840,
 };
 
 #[test]
