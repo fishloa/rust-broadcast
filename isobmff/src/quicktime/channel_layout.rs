@@ -116,7 +116,7 @@ impl AudioChannelDescription {
         Self {
             label: ChannelLabel::from_value(u32_at(bytes, 0)),
             flags: ChannelFlags::from_bits(u32_at(bytes, DESCRIPTION_FLAGS_OFFSET)),
-            coordinates: [coordinate(0), coordinate(1), coordinate(2)],
+            coordinates: core::array::from_fn(coordinate),
         }
     }
 
