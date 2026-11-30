@@ -173,6 +173,10 @@ async fn viewer(
         .with_is_controlling(true),
         cert,
         broadcast_common::stage::Timestamp::ZERO,
+        webrtc_runtime::media::MediaTransportBounds {
+            epoch: std::time::Instant::now(),
+            max_remote_candidates: webrtc_runtime::media::MAX_REMOTE_CANDIDATES,
+        },
     ) {
         Ok(media) => media,
         Err(e) => {

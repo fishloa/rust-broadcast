@@ -34,6 +34,7 @@ fn transport() -> MediaTransport {
             DUMMY_REMOTE_FINGERPRINT.into(),
         ),
         now(),
+        crate::support::bounds(),
     )
     .expect("a passive transport with a well-formed fingerprint")
 }

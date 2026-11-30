@@ -193,6 +193,7 @@ fn dtls_rejects_peer_with_wrong_fingerprint() {
             SetupRole::Active,
         ),
         broadcast_common::stage::Timestamp::from_micros(1),
+        crate::support::bounds(),
     )
     .expect("build A");
     let mut b = MediaTransport::new(
@@ -206,6 +207,7 @@ fn dtls_rejects_peer_with_wrong_fingerprint() {
             SetupRole::Passive,
         ),
         broadcast_common::stage::Timestamp::from_micros(1),
+        crate::support::bounds(),
     )
     .expect("build B");
     a.add_remote_candidate(&b.local_candidates()[0])
@@ -268,7 +270,11 @@ fn new_rejects_malformed_fingerprint() {
             SetupRole::Passive,
         );
         cfg.remote_fingerprint = bad.to_string();
-        match MediaTransport::new(cfg, broadcast_common::stage::Timestamp::from_micros(1)) {
+        match MediaTransport::new(
+            cfg,
+            broadcast_common::stage::Timestamp::from_micros(1),
+            crate::support::bounds(),
+        ) {
             Err(webrtc_runtime::Error::Media(_)) => {}
             Err(other) => panic!("expected Error::Media for {bad:?}, got {other:?}"),
             Ok(_) => panic!("remote_fingerprint {bad:?} must be rejected by new()"),

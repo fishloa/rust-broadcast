@@ -1030,6 +1030,7 @@ async fn whip_post_inner(
             parsed.remote_fingerprint.clone(),
         ),
         Timestamp::ZERO,
+        crate::webrtc_session::transport_bounds(),
     )
     .map_err(|e| MultimuxError::Connect {
         reason: format!("whip: build media transport: {e}"),
@@ -2118,6 +2119,7 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
             )
             .with_stun_server("127.0.0.1:9".parse().unwrap()),
             Timestamp::ZERO,
+            crate::webrtc_session::transport_bounds(),
         )
         .unwrap();
         assert!(
@@ -2211,6 +2213,7 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
             )
             .with_stun_server("127.0.0.1:9".parse().unwrap()),
             t0,
+            crate::webrtc_session::transport_bounds(),
         )
         .unwrap();
         let first = media.poll_timeout().expect("a STUN gatherer has a timer");
@@ -2311,6 +2314,7 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
                             OFFER_FINGERPRINT.into(),
                         ),
                         Timestamp::ZERO,
+                        crate::webrtc_session::transport_bounds(),
                     )
                     .expect("a transport for the timer floor");
                     let now = Timestamp::from_instant(clock_start, clock_instant());
@@ -2516,6 +2520,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
                     OFFER_FINGERPRINT.into(),
                 ),
                 Timestamp::ZERO,
+                crate::webrtc_session::transport_bounds(),
             )
             .unwrap(),
             tracks: vec![WhipTrack {
@@ -2597,6 +2602,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
                     OFFER_FINGERPRINT.into(),
                 ),
                 Timestamp::ZERO,
+                crate::webrtc_session::transport_bounds(),
             )
             .unwrap(),
             tracks: vec![WhipTrack {
@@ -2931,6 +2937,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
                 OFFER_FINGERPRINT.into(),
             ),
             Timestamp::ZERO,
+            crate::webrtc_session::transport_bounds(),
         )
         .unwrap()
     }
