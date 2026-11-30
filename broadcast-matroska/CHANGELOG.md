@@ -6,6 +6,18 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
+### Breaking
+
+- Every cap is the caller's: `Limits::new(LimitValues { .. })` takes all eleven numbers, and `Limits::default()`, `Limits::new()` and every `DEFAULT_MAX_*` constant are gone (#4385).
+- The typed `Parse` impls that injected default caps are replaced by `parse_with(bytes, &Limits)`: `Document`, `EbmlHeader`, `EbmlHeaderChild`, `DocTypeExtension` and every master type (`Segment`, `Tracks`, `Tags`, ...); `Element`'s is `Element::parse_at`, and `parse_document_start` takes the `Limits`.
+- `Error::LimitExceeded` carries the shared `broadcast_core::error::LimitExceeded { what, limit, value }` (the caller's limit is now in the error) instead of `{ limit: &str, value }`.
+- `driver::Advance::Cues` is a unit variant: the driver borrows the cue table from the reader (`Reader::cues`) instead of holding a second copy (#4343).
+
+### Fixed
+
+- A forward-only `Reader` no longer indexes Cluster headers for a cue-less seek it can never perform; `Limits::max_clusters` bounds the index of a seekable source only (`Reader::indexed_clusters` reports it) (#4342).
+- `ForwardReader` keeps only the last rewind bytes of what it read, not a copy of every whole frame (#4343).
+
 ### Added
 
 - `matroska::statistics`: the typed view of the de-facto tag names a real file
