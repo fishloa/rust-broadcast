@@ -517,3 +517,46 @@ fn identified_media_does_not_grow_with_a_fragmented_stream() {
     assert!(peak <= 1, "identified_media held {peak} entries");
     assert!(reader.identified_media().is_empty());
 }
+
+/// Hostile 8-byte top-level boxes after a still image.
+const HOSTILE_TOP_LEVEL_BOXES: usize = 10_000;
+/// The caller's top-level box count.
+const TOP_LEVEL_CAP: u64 = 100;
+
+#[test]
+fn top_level_boxes_stop_at_the_callers_count() {
+    let mut bytes = still_image(1, |_| vec![(1, 0, vec![(0, 0)])], &[], 0);
+    for _ in 0..HOSTILE_TOP_LEVEL_BOXES {
+        bytes.extend_from_slice(&boxed(b"free", &[]));
+    }
+    let limits = Limits {
+        max_top_level_boxes: TOP_LEVEL_CAP,
+        ..test_harness::isobmff_limits()
+    };
+    let config = ItemReaderConfig::new(limits).with_total_len(Some(bytes.len() as u64));
+    let mut reader = ItemReader::new(config);
+    let error = loop {
+        match reader.step() {
+            Ok(ItemStep::Need(range)) => {
+                let start = usize::try_from(range.offset).expect("offset");
+                let end = usize::try_from(range.end()).expect("end").min(bytes.len());
+                if let Err(err) = reader.supply(range.offset, &bytes[start..end]) {
+                    break err;
+                }
+            }
+            Ok(ItemStep::Done | ItemStep::Loaded(_)) => panic!("the hostile file was accepted"),
+            Ok(_) => {}
+            Err(err) => break err,
+        }
+    };
+    assert!(
+        matches!(
+            error,
+            isobmff::Error::LimitExceeded {
+                what: "top-level boxes",
+                limit: TOP_LEVEL_CAP
+            }
+        ),
+        "{error:?}"
+    );
+}

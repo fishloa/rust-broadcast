@@ -1854,7 +1854,7 @@ impl ItemReader {
         if let Phase::Header { offset, prefix, .. } = &mut self.phase {
             let (at, header) = (*offset, core::mem::take(prefix));
             if !header.is_empty() {
-                self.carry(at, header, ByteRange { offset: at, len: 0 });
+                self.carry(at, header, ByteRange { offset: at, len: 0 })?;
             } else if self.config.total_len.is_some_and(|total| at < total) {
                 // The input ended before the length the caller declared.
                 self.degraded.push(ImageFinding::UnrepresentableBox {
@@ -1879,18 +1879,32 @@ impl ItemReader {
 
     /// Keep a box that cannot be framed opaque in its own position: its header
     /// bytes, then `rest` copied from the source, reported as one finding.
-    fn carry(&mut self, at: u64, header: Vec<u8>, rest: ByteRange) {
+    fn carry(&mut self, at: u64, header: Vec<u8>, rest: ByteRange) -> Result<()> {
         let fourcc = fourcc_of(&header);
         self.degraded.push(ImageFinding::TrailingBytes {
             box_type: fourcc,
             offset: at,
             carried: (header.len() as u64).saturating_add(rest.len),
         });
-        self.top_level.push(TopLevelBox {
+        self.push_top_level(TopLevelBox {
             fourcc,
             header,
             payload: TopLevelPayload::Copy(rest),
-        });
+        })
+    }
+
+    /// Record one top-level box for the byte-exact re-emit, within the
+    /// caller's count.
+    fn push_top_level(&mut self, top: TopLevelBox) -> Result<()> {
+        let limit = self.config.limits.max_top_level_boxes;
+        if u64::try_from(self.top_level.len()).unwrap_or(u64::MAX) >= limit {
+            return Err(Error::LimitExceeded {
+                what: "top-level boxes",
+                limit,
+            });
+        }
+        self.top_level.push(top);
+        Ok(())
     }
 
     /// Accept exactly the bytes the outstanding [`ItemStep::Need`] asked for.
@@ -2047,7 +2061,7 @@ impl ItemReader {
                     offset: body_at,
                     len: total.saturating_sub(body_at),
                 },
-            );
+            )?;
             return self.finalize();
         }
         // A box that declares more bytes than the input holds is read to the
@@ -2071,6 +2085,7 @@ impl ItemReader {
         }
         let body_len = size.saturating_sub(header_len as u64);
         let header = core::mem::take(prefix);
+        let box_offset = *offset;
         let next_offset = offset.saturating_add(size);
         let kind = if fourcc == META {
             Some(BodyKind::Meta)
@@ -2089,14 +2104,14 @@ impl ItemReader {
                 };
             }
             None => {
-                self.top_level.push(TopLevelBox {
+                self.push_top_level(TopLevelBox {
                     fourcc,
                     header,
                     payload: TopLevelPayload::Copy(ByteRange {
-                        offset: offset.saturating_add(header_len as u64),
+                        offset: box_offset.saturating_add(header_len as u64),
                         len: body_len,
                     }),
-                });
+                })?;
                 self.phase = Phase::Header {
                     offset: next_offset,
                     prefix: Vec::new(),
@@ -2129,11 +2144,11 @@ impl ItemReader {
             BodyKind::Ftyp => {
                 let brands = FileTypeBox::parse_payload(bytes)?;
                 self.brands = Some(brands);
-                self.top_level.push(TopLevelBox {
+                self.push_top_level(TopLevelBox {
                     fourcc: FTYP,
                     header,
                     payload: TopLevelPayload::Bytes(bytes.to_vec()),
-                });
+                })?;
             }
             BodyKind::Meta => {
                 if u64::try_from(bytes.len()).unwrap_or(u64::MAX)
@@ -2150,14 +2165,14 @@ impl ItemReader {
                     // re-emitted byte-exact, with a finding.
                     self.degraded
                         .push(ImageFinding::ExtraMetaBox { offset: box_start });
-                    self.top_level.push(TopLevelBox {
+                    self.push_top_level(TopLevelBox {
                         fourcc: META,
                         header: header.clone(),
                         payload: TopLevelPayload::Copy(ByteRange {
                             offset: box_start.saturating_add(header.len() as u64),
                             len: size.saturating_sub(header.len() as u64),
                         }),
-                    });
+                    })?;
                 } else {
                     let payload_abs = box_start.saturating_add(header.len() as u64);
                     let (record, idat) = parse_meta(
@@ -2171,11 +2186,11 @@ impl ItemReader {
                     }
                     self.meta = Some(record);
                     let held = (header.len() as u64).saturating_add(bytes.len() as u64);
-                    self.top_level.push(TopLevelBox {
+                    self.push_top_level(TopLevelBox {
                         fourcc: META,
                         header,
                         payload: TopLevelPayload::Meta { held },
-                    });
+                    })?;
                 }
             }
         }
