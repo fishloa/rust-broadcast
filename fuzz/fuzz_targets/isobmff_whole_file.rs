@@ -236,7 +236,7 @@ fn rewrite_fragmented(data: &[u8], run: &Run) -> Option<Vec<u8>> {
     if init.len() as u64 > MAX_FILE_BYTES {
         return None;
     }
-    writer.set_index_layout(run.index.clone());
+    writer.set_index_layout(run.index.clone(), run.fragments.len());
     writer.set_position(init.len() as u64);
     let mut out = init;
     for fragment in &run.fragments {

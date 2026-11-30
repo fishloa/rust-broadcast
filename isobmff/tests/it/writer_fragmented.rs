@@ -972,8 +972,9 @@ fn sample_file(fragments: u32, per: usize, compact: bool, mfra: bool, sidx: bool
     )
     .expect("fragmented writer");
     writer.set_compact_layout(compact);
-    writer.with_mfra(mfra);
-    writer.with_sidx(sidx);
+    let window = usize::try_from(fragments).expect("fragment count");
+    writer.with_mfra(mfra.then_some(window));
+    writer.with_sidx(sidx.then_some(window));
     let mut out = writer.init().expect("init segment");
     writer.set_position(u64::try_from(out.len()).expect("init length"));
     let mut body = Vec::new();
@@ -1291,8 +1292,7 @@ fn no_index_requested_keeps_no_fragment_records() {
 #[test]
 fn index_window_bounds_the_records_an_index_keeps() {
     let mut writer = memory_writer();
-    writer.with_mfra(true);
-    writer.set_index_window(INDEX_WINDOW);
+    writer.with_mfra(Some(INDEX_WINDOW));
     flush_fragments(&mut writer, MEMORY_FRAGMENTS);
     assert_eq!(writer.indexed_fragments(), INDEX_WINDOW);
     assert_eq!(
@@ -1303,10 +1303,19 @@ fn index_window_bounds_the_records_an_index_keeps() {
 }
 
 #[test]
-fn an_unwindowed_index_keeps_every_fragment() {
+fn a_whole_file_window_keeps_every_fragment_it_states() {
     let mut writer = memory_writer();
-    writer.with_sidx(true);
+    writer.with_sidx(Some(INDEX_WINDOW));
     flush_fragments(&mut writer, INDEX_WINDOW as u32);
     assert_eq!(writer.indexed_fragments(), INDEX_WINDOW);
     assert_eq!(writer.unindexed_fragments(), 0);
+}
+
+#[test]
+fn the_window_is_the_larger_of_the_two_index_forms() {
+    let mut writer = memory_writer();
+    writer.with_sidx(Some(INDEX_WINDOW));
+    writer.with_mfra(Some(INDEX_WINDOW * 2));
+    flush_fragments(&mut writer, MEMORY_FRAGMENTS);
+    assert_eq!(writer.indexed_fragments(), INDEX_WINDOW * 2);
 }

@@ -9,7 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `FragmentedWriter::{set_index_window, unindexed_fragments, indexed_fragments}`: the caller bounds the fragments a `sidx`/`mfra` index is built over; the oldest fall out of the index and are counted (#4356).
+- `FragmentedWriter::{unindexed_fragments, indexed_fragments}`: the fragments the index no longer describes, and the records held (#4356).
+
+### Breaking
+
+- `FragmentedWriter::with_mfra`/`with_sidx` take `Option<usize>` (the index window in fragments, `None` for no index) and `set_index_layout` takes the window as a second argument: the caller bounds the fragments an index is built over, the oldest fall out of it and are counted, and the unbounded combination cannot be requested (#4356).
 
 ### Fixed
 
