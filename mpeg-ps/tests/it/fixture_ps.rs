@@ -122,8 +122,8 @@ fn real_fixture_walk() {
 }
 
 use broadcast_core::Serialize;
-use mpeg_ps::DescriptorLoop;
 use mpeg_ps::ProgramStreamMap;
+use mpeg_ts::descriptor_loop::RawDescriptorLoop;
 
 /// Build a PSM per Table 2-41 and byte-exact round-trip.
 #[test]
@@ -136,14 +136,14 @@ fn psm_unit_round_trip() {
         stream_id_extension: None,
         pseudo_descriptor_tag: None,
         pseudo_descriptor_length: None,
-        descriptors: DescriptorLoop::new(&[0x0A, 0x04, b'H', b'E', b'L', b'L']),
+        descriptors: RawDescriptorLoop::new(&[0x0A, 0x04, b'H', b'E', b'L', b'L']),
     }];
 
     let psm = ProgramStreamMap {
         current_next_indicator: true,
         single_extension_stream_flag: false,
         version: 3,
-        program_stream_info: DescriptorLoop::new(&[]),
+        program_stream_info: RawDescriptorLoop::new(&[]),
         elementary_stream_map: entries,
         crc: 0,
     };

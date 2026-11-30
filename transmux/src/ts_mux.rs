@@ -90,8 +90,6 @@ use broadcast_core::Serialize;
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64, rescale_u64};
 use mpeg_pes::{Dts, PesHeader, PesPacket, Pts, StreamId};
 use mpeg_ts::mux::SectionPacketiser;
-#[cfg(feature = "hls")]
-use mpeg_ts::ts::PID_MASK_HI;
 use mpeg_ts::ts::{
     AdaptationField, AdaptationFieldControl, CC_MASK, ContinuityCounter, Pcr, ScramblingControl,
     TS_PACKET_SIZE, TsHeader,
@@ -103,7 +101,6 @@ use crate::collect::Collected as Media;
 use crate::error::{Error, Result};
 use crate::mux_stage::{MuxInput, MuxOutput};
 use crate::pipeline::{CodecConfig, DataCarriage, DataIdentity, Sample, TrackSpec};
-use crate::ts_demux::DESCRIPTOR_HEADER_LEN;
 use broadcast_bitstream::aac_asc::{ADTS_HEADER_SIZE, AudioSpecificConfig};
 use broadcast_bitstream::annexb::{
     NAL_LENGTH_SIZE, iter_length_prefixed_nals, length_prefixed_to_annexb,
@@ -112,6 +109,7 @@ use broadcast_bitstream::codec_config_ext::EsdsBoxCodecInfo;
 use broadcast_bitstream::nal::{AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec, nal_unit_type};
 use isobmff::mp4esds::{EsdsBox, OTI_MPEG1_AUDIO, OTI_MPEG2_AUDIO};
 use isobmff::nalu_types::HEVC_SPS_NUT;
+use mpeg_ts::descriptor_loop::{DESCRIPTOR_HEADER_LEN, RawDescriptorLoop};
 
 // ── PID / PSI constants (ISO/IEC 13818-1 §2.4.4) ────────────────────────────
 
@@ -320,7 +318,6 @@ const AF_FLAGS_OFFSET: usize = TS_HEADER_LEN + 1;
 
 /// Offset of the PID's low byte in the TS header (§2.4.3.2).
 #[cfg(feature = "hls")]
-const PID_LO_OFFSET: usize = 2;
 /// Stamps per gap when scanning consecutive PCR stamps (`windows(2)`).
 #[cfg(feature = "hls")]
 const PCR_STAMP_PAIR_LEN: usize = 2;
@@ -1374,17 +1371,19 @@ fn merge_es_info_descriptors(inherited: &[u8], synthesized: &[Vec<u8>]) -> Resul
         .collect();
 
     let mut out = Vec::with_capacity(inherited.len() + total_param_len(synthesized));
-    let mut off = 0usize;
-    while off + DESCRIPTOR_HEADER_LEN <= inherited.len() {
-        let tag = inherited[off];
-        let len = inherited[off + 1] as usize;
-        let end = (off + DESCRIPTOR_HEADER_LEN + len).min(inherited.len());
-        let body = &inherited[(off + DESCRIPTOR_HEADER_LEN).min(end)..end];
+    for item in RawDescriptorLoop::new(inherited).entries() {
+        let (tag, body, raw) = match item {
+            Ok(e) => (e.tag, e.body, e.raw),
+            Err(mpeg_ts::Error::DescriptorBodyTruncated { offset, tag, .. }) => {
+                let tail = &inherited[offset..];
+                (tag, &tail[DESCRIPTOR_HEADER_LEN..], tail)
+            }
+            Err(_) => break,
+        };
         let key = descriptor_dedup_key(tag, body);
         if tag != DESCRIPTOR_TAG_CA && !synthesized_keys.contains(&key) {
-            out.extend_from_slice(&inherited[off..end]);
+            out.extend_from_slice(raw);
         }
-        off = end;
     }
     for d in synthesized {
         out.extend_from_slice(d);
@@ -1868,7 +1867,7 @@ fn emit_pcr_only_packets(pcr_pid: Pid, pcr_stamps: &mut [u64], tagged: &mut Vec<
     // own predecessor up.
     let mut cc_at: Vec<(u64, u8)> = tagged
         .iter()
-        .filter(|tp| pid_of_packet(&tp.packet) == pcr_pid.value())
+        .filter(|tp| TsHeader::parse(&tp.packet).is_ok_and(|h| h.pid == pcr_pid))
         .map(|tp| (tp.order, tp.packet[CC_OFFSET] & CC_MASK))
         .collect();
     cc_at.sort_by_key(|&(k, _)| k);
@@ -1895,12 +1894,6 @@ fn emit_pcr_only_packets(pcr_pid: Pid, pcr_stamps: &mut [u64], tagged: &mut Vec<
             packet: pkt,
         });
     }
-}
-
-/// Read the 13-bit PID from a TS packet's header.
-#[cfg(feature = "hls")]
-fn pid_of_packet(pkt: &[u8; TS_PACKET_SIZE]) -> u16 {
-    (((pkt[1] & PID_MASK_HI) as u16) << u8::BITS) | pkt[PID_LO_OFFSET] as u16
 }
 
 /// Write a PCR-only TS packet: an adaptation field with the PCR and no payload
@@ -2239,37 +2232,8 @@ fn build_pmt_section(pcr_pid: Pid, plans: &[EsPlan], version: u8) -> Result<Vec<
 /// (all this crate's sections fit one packet); multi-packet continuation is
 /// handled by the generic loop for safety. ISO/IEC 13818-1 §2.4.4.
 fn packetise_section(pid: Pid, section: &[u8], start_cc: u8) -> Vec<[u8; TS_PACKET_SIZE]> {
-    let mut packets = Vec::new();
-    let mut cc: u8 = start_cc & CC_MASK;
-    let mut pos = 0usize;
-    let mut first = true;
-    while pos < section.len() || first {
-        let mut pkt = [STUFFING_BYTE; TS_PACKET_SIZE];
-        let hdr = TsHeader {
-            tei: false,
-            pusi: first,
-            pid,
-            scrambling: ScramblingControl::NotScrambled,
-            adaptation_field_control: AdaptationFieldControl::PayloadOnly,
-            continuity_counter: ContinuityCounter::from_wire_masked(cc),
-        };
-        hdr.serialize_into(&mut pkt[..4]).expect("4-byte TS header");
-        cc = (cc + 1) & CC_MASK;
-        let mut w = TS_HEADER_LEN;
-        let cap = if first {
-            pkt[w] = 0; // pointer_field
-            w += 1;
-            TS_PACKET_SIZE - w
-        } else {
-            TS_PACKET_SIZE - w
-        };
-        let take = (section.len() - pos).min(cap);
-        pkt[w..w + take].copy_from_slice(&section[pos..pos + take]);
-        pos += take;
-        packets.push(pkt);
-        first = false;
-    }
-    packets
+    SectionPacketiser::with_continuity(pid, ContinuityCounter::from_wire_masked(start_cc))
+        .packetise(&[section])
 }
 
 /// Bytes of a packet's payload region an adaptation field costs: its
@@ -2686,6 +2650,49 @@ mod tests {
     /// mis-split shows up as a moved byte rather than as a same-value overwrite.
     fn numbered_section(len: usize) -> alloc::vec::Vec<u8> {
         (0..len).map(|i| i as u8).collect()
+    }
+
+    #[cfg(feature = "hls")]
+    #[test]
+    fn pcr_only_packets_repeat_the_counter_of_the_pcr_pid_not_another_pid() {
+        const PCR_PID_CC: u8 = 5;
+        const OTHER_PID_CC: u8 = 9;
+        const GAP_START: u64 = 0;
+        const GAP_END: u64 = 2 * MAX_PCR_INTERVAL_TICKS + 1;
+        let pcr_pid = Pid::from_const(0x0101);
+        let other_pid = Pid::from_const(0x0102);
+        let payload_packet = |pid: Pid, cc: u8| {
+            let mut pkt = [STUFFING_BYTE; TS_PACKET_SIZE];
+            TsHeader {
+                tei: false,
+                pusi: false,
+                pid,
+                scrambling: ScramblingControl::NotScrambled,
+                adaptation_field_control: AdaptationFieldControl::PayloadOnly,
+                continuity_counter: ContinuityCounter::from_wire_masked(cc),
+            }
+            .serialize_into(&mut pkt[..TS_HEADER_LEN])
+            .expect("4-byte TS header");
+            pkt
+        };
+        let mut tagged = alloc::vec![
+            TaggedPacket {
+                order: GAP_START,
+                track_index: 0,
+                packet: payload_packet(pcr_pid, PCR_PID_CC),
+            },
+            TaggedPacket {
+                order: GAP_START,
+                track_index: 1,
+                packet: payload_packet(other_pid, OTHER_PID_CC),
+            },
+        ];
+        emit_pcr_only_packets(pcr_pid, &mut [GAP_START, GAP_END], &mut tagged);
+        let inserted: Vec<_> = tagged.iter().filter(|t| t.track_index == TIELESS).collect();
+        assert_eq!(inserted.len(), 2, "two PCR-only packets fill the gap");
+        for t in inserted {
+            assert_eq!(t.packet[CC_OFFSET] & CC_MASK, PCR_PID_CC);
+        }
     }
 
     #[test]

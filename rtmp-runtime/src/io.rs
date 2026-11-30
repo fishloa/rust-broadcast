@@ -481,6 +481,21 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
             .map_err(io_err)
     }
 
+    /// Sans-IO half of sending one message of a
+    /// [`publish_open`](crate::flv::publish_open) plan — see
+    /// [`encode_audio`](Self::encode_audio).
+    pub fn encode_publish_message(
+        &mut self,
+        message: &crate::flv::PublishMessage,
+    ) -> io::Result<Vec<u8>> {
+        self.driver
+            .framed
+            .codec_mut()
+            .session_mut()
+            .send_publish_message(message)
+            .map_err(io_err)
+    }
+
     /// Writes one already-framed message verbatim (the async half of the
     /// `encode_*` methods above), bounded by [`Timeouts::write`].
     pub async fn write_frame(&mut self, bytes: Vec<u8>) -> io::Result<()> {

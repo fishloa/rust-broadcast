@@ -165,8 +165,10 @@ impl TrackSpec {
             *descriptors = es_info_descriptors.clone();
         }
         if matches!(self.config, CodecConfig::Hevc { .. }) {
-            self.dovi = crate::dovi_descriptor::find_video_stream_descriptor(&es_info_descriptors)
-                .map(|d| d.record);
+            self.dovi = dvb_si::descriptors::dovi_video_stream::DoviVideoStreamDescriptor::find(
+                &es_info_descriptors,
+            )
+            .map(|d| d.record);
         }
         self.es_info_descriptors = es_info_descriptors;
         self

@@ -8,8 +8,8 @@
 //! a minimal PTS-only packet.
 
 use broadcast_core::{Parse, Serialize};
-use mpeg_ps::DescriptorLoop;
 use mpeg_ps::{Error, EsMapEntry, ProgramStreamMap};
+use mpeg_ts::descriptor_loop::RawDescriptorLoop;
 
 const PACK_HEADER: &[u8] = &[
     0x00, 0x00, 0x01, 0xBA, 0x44, 0x00, 0x04, 0x00, 0x04, 0x01, 0x43, 0x36, 0x3B, 0xF8,
@@ -25,14 +25,14 @@ pub(crate) fn psm(version: u8) -> Vec<u8> {
         current_next_indicator: true,
         single_extension_stream_flag: false,
         version,
-        program_stream_info: DescriptorLoop::new(&[]),
+        program_stream_info: RawDescriptorLoop::new(&[]),
         elementary_stream_map: vec![EsMapEntry {
             stream_type: 0x02,
             elementary_stream_id: 0xE0,
             stream_id_extension: None,
             pseudo_descriptor_tag: None,
             pseudo_descriptor_length: None,
-            descriptors: DescriptorLoop::new(&[]),
+            descriptors: RawDescriptorLoop::new(&[]),
         }],
         crc: 0,
     }
@@ -56,14 +56,14 @@ pub(crate) fn psm_with_extension() -> Vec<u8> {
         current_next_indicator: true,
         single_extension_stream_flag: false,
         version: 1,
-        program_stream_info: DescriptorLoop::new(&[]),
+        program_stream_info: RawDescriptorLoop::new(&[]),
         elementary_stream_map: vec![EsMapEntry {
             stream_type: 0x06,
             elementary_stream_id: 0xFD,
             stream_id_extension: Some(0x0F),
             pseudo_descriptor_tag: Some(0x01),
             pseudo_descriptor_length: Some(0x01),
-            descriptors: DescriptorLoop::new(&[]),
+            descriptors: RawDescriptorLoop::new(&[]),
         }],
         crc: 0,
     }
@@ -116,14 +116,14 @@ fn psm_descriptor_loops_walk_typed_and_keep_bytes() {
         current_next_indicator: true,
         single_extension_stream_flag: false,
         version: 1,
-        program_stream_info: DescriptorLoop::new(&prog),
+        program_stream_info: RawDescriptorLoop::new(&prog),
         elementary_stream_map: vec![EsMapEntry {
             stream_type: 0x02,
             elementary_stream_id: 0xE0,
             stream_id_extension: None,
             pseudo_descriptor_tag: None,
             pseudo_descriptor_length: None,
-            descriptors: DescriptorLoop::new(&es),
+            descriptors: RawDescriptorLoop::new(&es),
         }],
         crc: 0,
     };
@@ -250,14 +250,14 @@ fn a_set_single_extension_stream_flag_decodes_the_entry_as_plain() {
         current_next_indicator: true,
         single_extension_stream_flag: true,
         version: 0x15,
-        program_stream_info: DescriptorLoop::new(&[]),
+        program_stream_info: RawDescriptorLoop::new(&[]),
         elementary_stream_map: vec![EsMapEntry {
             stream_type: 0x06,
             elementary_stream_id: 0xFD,
             stream_id_extension: None,
             pseudo_descriptor_tag: None,
             pseudo_descriptor_length: None,
-            descriptors: DescriptorLoop::new(&[]),
+            descriptors: RawDescriptorLoop::new(&[]),
         }],
         crc: 0,
     };

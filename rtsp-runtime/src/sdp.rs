@@ -51,7 +51,63 @@ pub fn session_description(
 /// track: `trackID=0` (RFC 2326 Appendix C.1.1's `trackID` form).
 pub const TRACK_CONTROL: &str = "trackID=0";
 
+/// One media description (RFC 4566 §5.14) announcement-ready: the `m=` line's
+/// media type and `fmt` list, plus the `a=rtpmap`/`a=control` attributes the
+/// media's own payload format builder supplied.
+///
+/// A crate owning a payload format (RFC 2250 §2's MP2T, say) builds the
+/// description; this turns it into the `sdp-types` value
+/// [`session_description`] writes. RTP is the one transport protocol an RTSP
+/// ANNOUNCE/DESCRIBE media section carries (RFC 2326 §12.39's `rtp/avp`), so
+/// it is not a parameter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct MediaDescription<'a> {
+    /// The media type (`video`, `audio`, …; RFC 4566 §5.14).
+    pub media_type: sdp_types::MediaType,
+    /// The `m=` line's `fmt` list: the payload types the media carries.
+    pub fmt: &'a str,
+    /// The section's attributes, in wire order.
+    pub attributes: &'a [(String, String)],
+}
+
+impl<'a> MediaDescription<'a> {
+    /// A description of `media_type` carrying `fmt`, with `attributes` in
+    /// wire order.
+    #[must_use]
+    pub fn new(
+        media_type: sdp_types::MediaType,
+        fmt: &'a str,
+        attributes: &'a [(String, String)],
+    ) -> Self {
+        Self {
+            media_type,
+            fmt,
+            attributes,
+        }
+    }
+
+    /// The `sdp-types` media section [`session_description`] writes.
+    #[must_use]
+    pub fn media(&self) -> Media {
+        let mut media = Media::new(
+            self.media_type,
+            0,
+            sdp_types::TransportProto::RtpAvp,
+            self.fmt.to_owned(),
+        );
+        for (name, value) in self.attributes {
+            media.add_attribute(sdp_types::Attribute::with_value(
+                name.clone(),
+                value.clone(),
+            ));
+        }
+        media
+    }
+}
+
 /// The track's own control URL: `base` with [`TRACK_CONTROL`] appended as a
+/// final path segment (RFC 2326 §12.39 `control`, Appendix C.1.1)./// The track's own control URL: `base` with [`TRACK_CONTROL`] appended as a
 /// final path segment (RFC 2326 §12.39 `control`, Appendix C.1.1).
 ///
 /// Built with [`url::Url::path_segments_mut`], so a trailing slash never
@@ -112,6 +168,38 @@ pub fn resolve_control(
 mod tests {
     use super::*;
     use url::Url;
+
+    /// A media description built from a payload format's own attributes
+    /// renders as one RTP/AVP section with those attributes in order, and the
+    /// session it is announced in parses back to them.
+    #[test]
+    fn a_media_description_renders_its_attributes_in_wire_order() {
+        let attributes = [
+            ("rtpmap".to_owned(), "33 MP2T/90000".to_owned()),
+            ("control".to_owned(), TRACK_CONTROL.to_owned()),
+        ];
+        let media = MediaDescription::new(sdp_types::MediaType::Video, "33", &attributes);
+        let sdp = session_description(
+            "push",
+            Origin::with_ip_addr(0, 0, std::net::Ipv4Addr::LOCALHOST),
+            Connection::from_ip_addr(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)),
+            vec![media.media()],
+        )
+        .expect("rendered");
+        assert!(
+            sdp.contains(
+                "m=video 0 RTP/AVP 33\r\na=rtpmap:33 MP2T/90000\r\na=control:trackID=0\r\n"
+            ),
+            "{sdp}"
+        );
+        let parsed = Session::parse(sdp.as_bytes()).expect("parses back");
+        assert_eq!(parsed.medias.len(), 1);
+        assert_eq!(parsed.medias[0].fmt, "33");
+        assert_eq!(
+            parsed.medias[0].get_first_attribute_value("control"),
+            Some(Some(TRACK_CONTROL))
+        );
+    }
 
     #[test]
     fn control_helper_aggregate_or_missing() {

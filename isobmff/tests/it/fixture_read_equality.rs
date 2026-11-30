@@ -247,15 +247,23 @@ fn totals() -> Totals {
 /// (four and two samples), `mp4/dims/gpac-dims.mp4` (two samples) and the
 /// three 3GPP2 speech files under `mp4/3gpp2/` (50 samples each) are the
 /// whole difference: six files, six tracks, 158 samples.
+/// The six #4258 protection and streaming files (`mp4/piff/` Bento4 CTR and CBC and
+/// GPAC, `mp4/smooth/`, `mp4/adobe/`, `mp4/isma/`; nine tracks, 566 samples)
+/// add to that. The eleven #4258 QuickTime fixtures (`mp4/quicktime/raw-*`, `qt-mpeg2-*`,
+/// `qt-aac51-*`, `hevc-vexu-*`, `mp4box-chpl.mp4`) add 11 files, 14 tracks and
+/// 9645 samples.
+/// The eight #4258 codec files under `mp4/codecs-4258/` (`st3d` and `sv3d` twice,
+/// `vp08`, `FFV1`, `iamf`, `mlpa`, `ipcm`, `fpcm`) add 8 files, 8 tracks and
+/// 2053 samples.
 const EXPECTED: Totals = Totals {
-    files: 317,
-    movie_reads: 317,
+    files: 342,
+    movie_reads: 342,
     item_reads: 26,
-    tracks: 250,
-    samples: 259_434,
+    tracks: 281,
+    samples: 271_698,
     items: 56,
     properties: 217,
-    digest: 11_938_296_062_138_076_351,
+    digest: 6_564_504_133_604_665_734,
 };
 
 #[test]

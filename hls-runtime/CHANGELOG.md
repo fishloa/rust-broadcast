@@ -7,6 +7,25 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `server::resource`: the dynamic resource filenames, parsed and built in one
+  place — `ResourceFile::parse` (`Init`/`Segment`/`IFrameSegment`/`Part`, with
+  the served track id), `InitFile`/`SegmentFile`/`PartFile` with their
+  `parse`/`name` pairs, and the `INIT_`/`SEGMENT_`/`PART_` prefixes. The
+  origin names and resolves every resource through them, so an adapter no
+  longer spells the grammar.
+- `HlsOrigin::stream_in_progress_segment`: the whole segment a `seg-…` request
+  names when the origin answered `NotFound` for it, with
+  `InProgressSegment::part_name` naming the parts a caller streams ahead of
+  the close (both wire forms).
+- `server::event`: `segment_event_boxes` and `present_segment`, the inband
+  SCTE-35 `emsg` step — the resolved events of a segment spliced in after its
+  `styp`, with `SplicedSegments` holding the presentations already produced.
+  `SplicedSegments::new` takes the capacity its owner chose (a
+  `NonZeroUsize`, honoured on every insert) rather than defaulting to this
+  crate's own bound; there is no `Default` and no `SPLICED_SEGMENTS_KEPT`.
+
 ### Changed
 
 - The client reads HLS syntax only through `broadcast-hls` (#4233): the key in effect at each `#EXT-X-MAP` comes from `MediaPlaylist::keys_at_maps`, the `KEYFORMAT` of a carried key tag from `SessionKey::effective_keyformat` over `MediaSegment::key_tags`, and the Multivariant-or-Media decision from `PlaylistKind::of`. The line scans and the one-segment probe playlists they parsed are deleted; behaviour is unchanged.

@@ -25,7 +25,7 @@ byte-identical wire sections.
 | MPEG-2 extension descriptors (0x3F) | **24** typed `extension_descriptor_tag` bodies (7 MPEG-H 3D audio, plus HEVC/VVC/EVC/LCEVC/JPEG XS timing and structure, green, quality, OD update, timed metadata, media service kind) |
 | AIT descriptors (TS 102 809 / MHP) | **21** typed in the separate AIT descriptor namespace |
 | INT / UNT / RNT descriptors | **26** typed in their own scoped namespaces (`AnyIntDescriptor`, `AnyUntDescriptor`, `AnyRntDescriptor`) |
-| Private / regional descriptors | **10** PDS- or registration-scoped opt-ins (NorDig, EACEM/D-Book, China GY/T + T/AI AVS2/AVS3, T/UWA) |
+| Private / regional descriptors | **11** PDS- or registration-scoped opt-ins (NorDig, EACEM/D-Book, China GY/T + T/AI AVS2/AVS3, T/UWA) |
 | Text (EN 300 468 Annex A) | **7** charset decoders covering every Table A.3 selector + Annex A.1 control codes |
 | DSM-CC carousel | **12** layers: section framing, DSI/DII/DDB, module reassembly, BIOP object carousel, carousel file tree |
 | Registries | **171** CA_system_id and **174** private_data_specifier names (TSDuck data, build-time) |
@@ -253,6 +253,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | `jiff` | yes | MJD + BCD fields also as `jiff::Timestamp` (EIT `start_time_utc()`, TDT/TOT `utc_time()`), local time offsets as `jiff::SignedDuration`; the `epg` module (`EpgStore`, `PresentEventTracker`). Off → `MjdBcdDateTime` and raw bytes only. |
 | `ts` | yes | `demux::SiDemux` over 188-byte packets (framing from [`mpeg-ts`](https://crates.io/crates/mpeg-ts)). Off → bring your own section bytes. |
 | `serde` | no | `Serialize` on every table, descriptor and text type (`DvbText` as its decoded string). Serialize-only by design. |
+| `dolby-vision` | no | `descriptors::dovi_video_stream` (Dolby Vision `DOVI_video_stream_descriptor`, tag 0xB0) over `isobmff`'s configuration record, `AnyDescriptor::DoviVideoStream` and `DescriptorRegistry::with_dovi_video_stream`. |
 | `yoke` | no | `Yokeable` on the zero-copy views + `owned::Owned<T>`. |
 | `flate2` | no | zlib-decompress `compressed_module_descriptor` modules in object carousels (implies `std`). |
 
