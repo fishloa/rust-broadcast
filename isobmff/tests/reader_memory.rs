@@ -439,3 +439,81 @@ fn an_item_construction_chain_resolves_once_within_the_range_bound() {
     );
     assert!(peak < ITEM_PEAK_BOUND, "peak {peak} bytes");
 }
+
+/// Empty `mdat` headers following one `moof` whose run no `mdat` covers.
+const EMPTY_MDATS: usize = 100_000;
+/// The caller's bound on `mdat` ranges kept for one fragment.
+const MDAT_RANGE_CAP: u32 = 16;
+
+fn empty_mdats_after_an_uncovered_moof() -> Vec<u8> {
+    let (head, track_id) = fragmented_head();
+    let mut bytes = head;
+    bytes.extend_from_slice(&zero_width_moof(1, track_id, 1));
+    for _ in 0..EMPTY_MDATS {
+        bytes.extend_from_slice(&boxed(b"mdat", &[]));
+    }
+    bytes
+}
+
+#[test]
+fn an_uncovered_moof_is_resolved_once_per_new_mdat_up_to_the_callers_cap() {
+    let bytes = empty_mdats_after_an_uncovered_moof();
+    let limits = Limits {
+        max_mdat_ranges_per_fragment: MDAT_RANGE_CAP,
+        ..test_harness::isobmff_limits()
+    };
+    let mut reader =
+        Reader::new(ReaderConfig::new(limits).with_total_len(Some(bytes.len() as u64)));
+    loop {
+        match reader.step().expect("a hostile tail is not an error") {
+            Step::Need(range) => {
+                let start = usize::try_from(range.offset).expect("offset");
+                let end = usize::try_from(range.end()).expect("end");
+                reader
+                    .supply(range.offset, bytes.get(start..end).unwrap_or(&[]))
+                    .expect("supply");
+            }
+            Step::Done => break,
+            _ => {}
+        }
+    }
+    let resolutions = reader.fragment_resolutions();
+    assert!(
+        resolutions <= 2 * MDAT_RANGE_CAP as usize + 2,
+        "{resolutions} resolutions for {EMPTY_MDATS} empty mdats"
+    );
+}
+
+/// `imda` boxes following the first `moof` of a long fragmented stream.
+const IMDA_FRAGMENTS: u32 = 1_000;
+
+#[test]
+fn identified_media_does_not_grow_with_a_fragmented_stream() {
+    let (head, track_id) = fragmented_head();
+    let mut bytes = head;
+    bytes.extend_from_slice(&boxed(b"imda", &7u32.to_be_bytes()));
+    for sequence in 1..=IMDA_FRAGMENTS {
+        bytes.extend_from_slice(&zero_width_moof(sequence, track_id, 1));
+        bytes.extend_from_slice(&boxed(b"imda", &sequence.to_be_bytes()));
+    }
+    let mut reader = Reader::new(
+        ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(Some(bytes.len() as u64)),
+    );
+    let mut peak = 0usize;
+    loop {
+        match reader.step().expect("step") {
+            Step::Need(range) => {
+                let start = usize::try_from(range.offset).expect("offset");
+                let end = usize::try_from(range.end()).expect("end");
+                reader
+                    .supply(range.offset, bytes.get(start..end).unwrap_or(&[]))
+                    .expect("supply");
+            }
+            Step::Done => break,
+            _ => {}
+        }
+        peak = peak.max(reader.identified_media().len());
+    }
+    assert!(peak <= 1, "identified_media held {peak} entries");
+    assert!(reader.identified_media().is_empty());
+}

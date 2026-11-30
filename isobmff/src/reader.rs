@@ -1412,6 +1412,7 @@ struct FragmentState {
     mdats: Vec<MdatRange>,
     preceding: usize,
     tried_preceding: bool,
+    tried_mdats: usize,
     before: Vec<crate::box_support::OpaqueBox>,
     layout: Option<crate::frag_layout::FragmentLayout>,
 }
@@ -1420,6 +1421,12 @@ impl FragmentState {
     /// Whether an `mdat` after the `moof` has arrived.
     fn has_following_mdat(&self) -> bool {
         self.mdats.len() > self.preceding
+    }
+
+    /// Whether an `mdat` has arrived since the runs were last tried, so a
+    /// retry can resolve something it could not before.
+    fn has_new_mdat(&self) -> bool {
+        self.has_following_mdat() && self.mdats.len() > self.tried_mdats
     }
 
     /// Whether the runs should be tried against the preceding `mdat` alone:
@@ -1607,6 +1614,8 @@ pub struct Reader {
     seek: Option<SeekRequest>,
     #[cfg(feature = "scan-counters")]
     bytes_requested: u64,
+    #[cfg(feature = "scan-counters")]
+    fragment_resolutions: usize,
 }
 
 impl Reader {
@@ -1663,6 +1672,8 @@ impl Reader {
             seek: None,
             #[cfg(feature = "scan-counters")]
             bytes_requested: 0,
+            #[cfg(feature = "scan-counters")]
+            fragment_resolutions: 0,
         }
     }
 
@@ -1931,8 +1942,18 @@ impl Reader {
         self.fragment_random_access.as_ref()
     }
 
-    /// Every identified media data box (`imda`, §8.1.4) the walk has passed,
-    /// with its identifier and payload byte range.
+    /// Fragment resolutions attempted so far (test instrumentation only).
+    #[cfg(feature = "scan-counters")]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn fragment_resolutions(&self) -> usize {
+        self.fragment_resolutions
+    }
+
+    /// Every identified media data box (`imda`, §8.1.4) located before the
+    /// first `moof`, with its identifier and payload byte range: a
+    /// progressive sample's `imdt` reference resolves against them. Once a
+    /// fragment starts the list is released and no later `imda` is kept.
     #[must_use]
     pub fn identified_media(&self) -> &[IdentifiedMediaData] {
         &self.identified_media
@@ -2591,7 +2612,7 @@ impl Reader {
         if self.ready.is_none()
             && let Some(fragment) = self.fragments.front_mut()
             && fragment.moof.is_some()
-            && (fragment.has_following_mdat() || fragment.try_preceding())
+            && (fragment.has_new_mdat() || fragment.try_preceding())
         {
             self.finish_fragment(Unresolved::Keep)?;
         }
@@ -2922,6 +2943,7 @@ impl Reader {
             self.request(offset, size)?;
             self.pending = Some(Pending::Moof(fragment));
             self.saw_moof = true;
+            self.identified_media.clear();
             self.fragment_truncation_reported = false;
             let mdats: Vec<MdatRange> = self
                 .last_mdat
@@ -2935,6 +2957,7 @@ impl Reader {
                 moof: None,
                 preceding: mdats.len(),
                 tried_preceding: false,
+                tried_mdats: 0,
                 mdats,
                 before: core::mem::take(&mut self.between),
                 layout: None,
@@ -2956,18 +2979,14 @@ impl Reader {
             self.saw_mdat = true;
             let payload = offset.saturating_add(header.header_size() as u64);
             self.last_mdat = Some(MdatRange::new(payload, end));
-            for fragment in &mut self.fragments {
-                fragment.mdats.push(MdatRange::new(payload, end));
-            }
+            self.push_mdat_range(MdatRange::new(payload, end))?;
         } else if header.box_type.is(&crate::segments::IMDA) {
             self.saw_mdat = true;
             let payload = offset.saturating_add(
                 (header.header_size() + crate::segments::IMDA_IDENTIFIER_LEN) as u64,
             );
             self.last_mdat = Some(MdatRange::new(payload, end));
-            for fragment in &mut self.fragments {
-                fragment.mdats.push(MdatRange::new(payload, end));
-            }
+            self.push_mdat_range(MdatRange::new(payload, end))?;
             let head = ByteRange {
                 offset,
                 len: ((header.header_size() + crate::segments::IMDA_IDENTIFIER_LEN) as u64)
@@ -3005,6 +3024,27 @@ impl Reader {
         Ok(())
     }
 
+    /// Hand one `mdat`/`imda` payload range to every queued fragment. A
+    /// fragment already holding the caller's maximum is ended first with what
+    /// it has, so a run of empty `mdat`s cannot grow it without bound.
+    fn push_mdat_range(&mut self, range: MdatRange) -> Result<()> {
+        let cap =
+            usize::try_from(self.config.limits.max_mdat_ranges_per_fragment).unwrap_or(usize::MAX);
+        while self
+            .fragments
+            .front()
+            .is_some_and(|fragment| fragment.mdats.len() >= cap)
+        {
+            self.finish_fragment(Unresolved::Fail)?;
+        }
+        for fragment in &mut self.fragments {
+            if fragment.mdats.len() < cap {
+                fragment.mdats.push(range);
+            }
+        }
+        Ok(())
+    }
+
     /// Where a top-level box the writer does not model sits, relative to the
     /// boxes the writer emits.
     fn top_level_position(&self) -> BoxPosition {
@@ -3025,6 +3065,9 @@ impl Reader {
         payload_end: u64,
         (identifier, payload_offset): (u32, usize),
     ) {
+        if self.saw_moof {
+            return;
+        }
         let start = head_offset.saturating_add(payload_offset as u64);
         self.identified_media.push(IdentifiedMediaData {
             identifier,
@@ -3562,10 +3605,16 @@ impl Reader {
         };
         let at_end = self.config.total_len.is_some_and(|total| self.pos >= total);
         let partial = unresolved == Unresolved::Fail && at_end && self.tolerated();
+        #[cfg(feature = "scan-counters")]
+        {
+            self.fragment_resolutions += 1;
+        }
         let resolved = match self.resolve_fragment(&state, moof, partial) {
             Ok(resolved) => resolved,
             Err(err) => {
                 if unresolved == Unresolved::Keep {
+                    let mut state = state;
+                    state.tried_mdats = state.mdats.len();
                     self.fragments.push_front(state);
                     return Ok(());
                 }
