@@ -67,8 +67,6 @@ published/isobmff/03_hinted.mp4	moov/trak/udta/hnti/sdp 	tree: box in the suite 
 published/isobmff/03_hinted.mp4	moov/udta/hnti/rtp 	tree: box in the suite dump not found
 published/isobmff/04_bifs_video.mp4	stbl	reader damage: media unit dropped in samples-dropped
 published/isobmff/09_text.mp4	moov/trak/mdia/minf/stbl/stsd/tx3g/ftab	tree: sizes differ (walk [18, 18], dump [18, 18, 18, 18])
-published/isobmff/10_fragments.mp4	moof	reader damage: input truncated in truncated-fragment
-published/isobmff/10_fragments.mp4	moof	reader damage: resynchronised in malformed-fragment
 published/isobmff/18_pssh_v2.mp4	trak	reader damage: track dropped in track-dropped
 published/isobmff/21_segment.mp4	moov/mvex/trep/cslg	tree: box in the suite dump not found
 published/isobmff/22_tx3g.mp4	moov/trak/mdia/minf/stbl/stsd/tx3g/ftab	tree: sizes differ (walk [18], dump [18, 18])

@@ -1318,14 +1318,37 @@ struct TrackCrypto {
 }
 
 /// The `moof` being read, with the `mdat` payload ranges its runs may address.
+///
+/// `mdats` starts with the payload of the `mdat` just before the `moof`
+/// (seekable source only): `base_data_offset` is an absolute file offset
+/// (ISO/IEC 14496-12:2026 §8.8.7), so a fragment may carry its data ahead of
+/// itself. `preceding` counts those leading entries, so whether the
+/// fragment's own following `mdat` has arrived stays a separate question.
 #[derive(Debug)]
 struct FragmentState {
     offset: u64,
     range: ByteRange,
     moof: Option<MovieFragmentBox>,
     mdats: Vec<MdatRange>,
+    preceding: usize,
+    tried_preceding: bool,
     before: Vec<crate::box_support::OpaqueBox>,
     layout: Option<crate::frag_layout::FragmentLayout>,
+}
+
+impl FragmentState {
+    /// Whether an `mdat` after the `moof` has arrived.
+    fn has_following_mdat(&self) -> bool {
+        self.mdats.len() > self.preceding
+    }
+
+    /// Whether the runs should be tried against the preceding `mdat` alone:
+    /// once, before any following `mdat` arrives.
+    fn try_preceding(&mut self) -> bool {
+        let first = self.preceding > 0 && !self.tried_preceding;
+        self.tried_preceding = true;
+        first
+    }
 }
 
 /// A `sidx` found in the walk, with the byte offset its `first_offset` is
@@ -1494,6 +1517,7 @@ pub struct Reader {
     indexes: Vec<SegmentIndex>,
     index: crate::frag_layout::FragmentIndex,
     between: Vec<crate::box_support::OpaqueBox>,
+    last_mdat: Option<MdatRange>,
     subsegment_index: Option<crate::index_boxes::SubsegmentIndexBox>,
     level_assignment: Option<crate::index_boxes::LevelAssignmentBox>,
     seek: Option<SeekRequest>,
@@ -1548,6 +1572,7 @@ impl Reader {
             indexes: Vec::new(),
             index: crate::frag_layout::FragmentIndex::default(),
             between: Vec::new(),
+            last_mdat: None,
             subsegment_index: None,
             level_assignment: None,
             seek: None,
@@ -1741,6 +1766,7 @@ impl Reader {
         self.open_box = None;
         self.last_fragment = None;
         self.between.clear();
+        self.last_mdat = None;
         self.pending = None;
         self.pos = unit_end;
         self.highest_requested = unit_end;
@@ -2125,6 +2151,7 @@ impl Reader {
         self.highest_requested = offset;
         self.pending = None;
         self.fragments.clear();
+        self.last_mdat = None;
         self.ready = None;
         self.last_fragment = None;
         self.deferred_warning = None;
@@ -2425,10 +2452,9 @@ impl Reader {
         // in file order, before the walk reads the next header: a forward-only
         // source has not yet passed a payload it can still address.
         if self.ready.is_none()
-            && self
-                .fragments
-                .front()
-                .is_some_and(|fragment| fragment.moof.is_some() && !fragment.mdats.is_empty())
+            && let Some(fragment) = self.fragments.front_mut()
+            && fragment.moof.is_some()
+            && (fragment.has_following_mdat() || fragment.try_preceding())
         {
             self.finish_fragment(Unresolved::Keep)?;
         }
@@ -2741,7 +2767,7 @@ impl Reader {
             while self
                 .fragments
                 .front()
-                .is_some_and(|fragment| !fragment.mdats.is_empty())
+                .is_some_and(FragmentState::has_following_mdat)
             {
                 self.finish_fragment(Unresolved::Fail)?;
             }
@@ -2760,11 +2786,19 @@ impl Reader {
             self.pending = Some(Pending::Moof(fragment));
             self.saw_moof = true;
             self.fragment_truncation_reported = false;
+            let mdats: Vec<MdatRange> = self
+                .last_mdat
+                .take()
+                .filter(|_| self.config.source == Source::Seekable)
+                .into_iter()
+                .collect();
             self.fragments.push_back(FragmentState {
                 offset,
                 range: fragment,
                 moof: None,
-                mdats: Vec::new(),
+                preceding: mdats.len(),
+                tried_preceding: false,
+                mdats,
                 before: core::mem::take(&mut self.between),
                 layout: None,
             });
@@ -2784,6 +2818,7 @@ impl Reader {
         if header.box_type.is(b"mdat") {
             self.saw_mdat = true;
             let payload = offset.saturating_add(header.header_size() as u64);
+            self.last_mdat = Some(MdatRange::new(payload, end));
             for fragment in &mut self.fragments {
                 fragment.mdats.push(MdatRange::new(payload, end));
             }
@@ -2792,6 +2827,7 @@ impl Reader {
             let payload = offset.saturating_add(
                 (header.header_size() + crate::segments::IMDA_IDENTIFIER_LEN) as u64,
             );
+            self.last_mdat = Some(MdatRange::new(payload, end));
             for fragment in &mut self.fragments {
                 fragment.mdats.push(MdatRange::new(payload, end));
             }
@@ -2810,7 +2846,7 @@ impl Reader {
         } else if self
             .fragments
             .front()
-            .is_some_and(|fragment| !fragment.mdats.is_empty())
+            .is_some_and(FragmentState::has_following_mdat)
             && !header.box_type.is(b"free")
         {
             // A box other than `mdat`/`free` after a fragment's media ends that

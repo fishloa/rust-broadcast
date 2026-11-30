@@ -251,6 +251,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The progressive writer keeps the version a source `tkhd` or `mdhd` stated: only
   a version 0 header whose duration no longer fits 32 bits becomes version 1, so
   an unrecognised version is carried, not rewritten as 1 (#4280).
+- The reader resolves a fragment whose runs address the `mdat` just before its
+  `moof` through an absolute `base_data_offset` (seekable source): every
+  fragment of such a file was reported as malformed and the last as truncated,
+  and none of their samples played (#4303).
 
 ### Breaking
 
