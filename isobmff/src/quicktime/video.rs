@@ -23,11 +23,11 @@ use crate::box_types::{
 use crate::error::{Error, Result};
 use crate::quicktime::raw_video::{UncompressedYCbCrFinding, UncompressedYCbCrFormat};
 use crate::quicktime::video_ext::{ChromaBox, GammaLevelBox, SignificantBitsBox, VideoExtension};
-use crate::visual_ext::{
-    CleanApertureBox, ColourInformationBox, FieldHandlingBox, PixelAspectRatioBox,
-};
 use crate::sample_entries::{
     SAMPLE_ENTRY_RESERVED_LEN, VISUAL_SAMPLE_ENTRY_SIZE, VisualSampleEntryFields,
+};
+use crate::visual_ext::{
+    CleanApertureBox, ColourInformationBox, FieldHandlingBox, PixelAspectRatioBox,
 };
 
 /// Fewest bytes a QuickTime video entry can have: the box header and the

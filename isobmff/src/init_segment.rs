@@ -1434,6 +1434,10 @@ const URL_ENTRY_TYPE: [u8; BOX_TYPE_SIZE] = *b"url ";
 const URN_ENTRY_TYPE: [u8; BOX_TYPE_SIZE] = *b"urn ";
 const IMDA_ENTRY_TYPE: [u8; BOX_TYPE_SIZE] = *b"imdt";
 const SEQ_NUM_IMDA_ENTRY_TYPE: [u8; BOX_TYPE_SIZE] = *b"snim";
+/// Four-CC of the QuickTime alias data reference entry.
+pub const ALIS_ENTRY_TYPE: [u8; BOX_TYPE_SIZE] = *b"alis";
+/// The data reference flag meaning the media data is in the same file.
+const DATA_ENTRY_SELF_CONTAINED: u32 = 0x0000_0001;
 /// Length of the NUL terminator after a `urn ` entry name (§8.7.2.2).
 const URN_NAME_TERMINATOR_LEN: usize = 1;
 
@@ -1490,8 +1494,10 @@ pub enum DataEntry {
     Imda(DataEntryImdaBox),
     /// `snim` (2026) — [`DataEntrySeqNumImdaBox`].
     SeqNumImda(DataEntrySeqNumImdaBox),
-    /// An entry type this crate does not model (for example QuickTime
-    /// `alis`), kept with its body.
+    /// `alis` in its self-reference form — [`DataEntryAliasBox`].
+    Alias(DataEntryAliasBox),
+    /// An entry type this crate does not model (for example a QuickTime
+    /// `alis` carrying a Mac OS alias record), kept with its body.
     Other(OpaqueBox),
 }
 
@@ -1510,6 +1516,9 @@ impl DataEntry {
             URN_ENTRY_TYPE => Ok(Self::Urn(DataEntryUrnBox::parse(bytes)?)),
             IMDA_ENTRY_TYPE => Ok(Self::Imda(DataEntryImdaBox::parse(bytes)?)),
             SEQ_NUM_IMDA_ENTRY_TYPE => Ok(Self::SeqNumImda(DataEntrySeqNumImdaBox::parse(bytes)?)),
+            ALIS_ENTRY_TYPE if DataEntryAliasBox::is_self_reference(bytes) => {
+                Ok(Self::Alias(DataEntryAliasBox::parse(bytes)?))
+            }
             _ => {
                 let item = crate::box_types::parse_box(bytes)?.0;
                 let mut opaque = OpaqueBox::new(ty, item.payload().to_vec());
@@ -1529,6 +1538,7 @@ impl Serialize for DataEntry {
             Self::Urn(b) => b.serialized_len(),
             Self::Imda(b) => b.serialized_len(),
             Self::SeqNumImda(b) => b.serialized_len(),
+            Self::Alias(b) => b.serialized_len(),
             Self::Other(b) => b.serialized_len(),
         }
     }
@@ -1538,6 +1548,7 @@ impl Serialize for DataEntry {
             Self::Urn(b) => b.serialize_into(buf),
             Self::Imda(b) => b.serialize_into(buf),
             Self::SeqNumImda(b) => b.serialize_into(buf),
+            Self::Alias(b) => b.serialize_into(buf),
             Self::Other(b) => Ok(b.serialize_into(buf)?),
         }
     }
@@ -1860,6 +1871,86 @@ impl Serialize for DataEntrySeqNumImdaBox {
             self.version,
             self.flags,
         )
+    }
+}
+
+/// QuickTime alias data reference entry (`alis`) in its self-reference form.
+///
+/// De facto; no published definition gives this form's layout. The QuickTime
+/// File Format names `alis` as a data reference type whose data is a Mac OS
+/// alias record; checked against real files (Apple-authored movies on macOS,
+/// read by `MP4Box -diso` and `mp4dump`), as recorded in
+/// `private/specs-verified/de-facto/isobmff/undocumented-boxes-4258.md`
+/// section 11, the entry is a full box with flags 1 ("media data is in the
+/// same file") and nothing after the flags. Only that form is typed; an
+/// `alis` carrying an alias record stays [`DataEntry::Other`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct DataEntryAliasBox {
+    version: u8,
+    flags: u32,
+}
+
+impl DataEntryAliasBox {
+    /// The self-reference form as Apple's writers emit it: version 0, flags 1.
+    #[must_use]
+    pub const fn self_reference() -> Self {
+        Self {
+            version: 0,
+            flags: DATA_ENTRY_SELF_CONTAINED,
+        }
+    }
+
+    /// The entry version.
+    #[must_use]
+    pub const fn version(&self) -> u8 {
+        self.version
+    }
+
+    /// The entry flags; bit 0 set means the media data is in this file.
+    #[must_use]
+    pub const fn flags(&self) -> u32 {
+        self.flags
+    }
+
+    /// Whether `bytes` (a whole `alis` box) is the self-reference form: a
+    /// compact header, the self-contained flag and no data after the flags.
+    fn is_self_reference(bytes: &[u8]) -> bool {
+        let Ok((item, used)) = crate::box_types::parse_box(bytes) else {
+            return false;
+        };
+        used == bytes.len()
+            && !item.has_largesize()
+            && !item.to_end()
+            && item.body.len() == FULLBOX_EXTRA_SIZE
+            && u24_at(item.body, FULLBOX_VERSION_LEN) & DATA_ENTRY_SELF_CONTAINED != 0
+    }
+}
+
+impl<'a> Parse<'a> for DataEntryAliasBox {
+    type Error = Error;
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        let (version, flags, rest) =
+            parse_data_entry_header(bytes, ALIS_ENTRY_TYPE, "expected alis")?;
+        if !rest.is_empty() {
+            return Err(Error::InvalidInput(
+                "an alis entry carrying an alias record is not the self-reference form",
+            ));
+        }
+        Ok(Self { version, flags })
+    }
+}
+
+impl Serialize for DataEntryAliasBox {
+    type Error = Error;
+    fn serialized_len(&self) -> usize {
+        crate::box_types::box_len(BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE)
+    }
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        let need = self.serialized_len();
+        need_out(buf, need)?;
+        write_data_entry_header(buf, &ALIS_ENTRY_TYPE, need, self.version, self.flags)
     }
 }
 
@@ -3944,6 +4035,28 @@ impl SampleEntryVariant {
             .iter()
             .find_map(crate::quicktime::AudioChannelLayoutAtom::from_child)?
             .ok()
+    }
+
+    /// The visual entry's child boxes after the fixed fields and the codec
+    /// configuration, for the entries that keep them verbatim.
+    #[must_use]
+    pub fn visual_extension_boxes(&self) -> Option<&[OpaqueBox]> {
+        match self {
+            Self::Avc1(e) => Some(&e.extra_boxes),
+            Self::Hevc1(e) => Some(&e.extra_boxes),
+            Self::Vvc(e) => Some(&e.extra_boxes),
+            Self::NaluVideo(e) => Some(e.children()),
+            Self::QuickTimeVideo(e) => Some(e.children()),
+            _ => None,
+        }
+    }
+
+    /// The Apple video extended usage box (`vexu`) this visual entry carries,
+    /// when present; an error when it does not follow its syntax.
+    pub fn video_extended_usage(&self) -> Option<Result<crate::quicktime::VideoExtendedUsageBox>> {
+        self.visual_extension_boxes()?
+            .iter()
+            .find_map(crate::quicktime::VideoExtendedUsageBox::from_child)
     }
 
     /// The out-of-stream downmix instructions (`dmix`) this audio sample entry

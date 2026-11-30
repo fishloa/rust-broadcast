@@ -21,6 +21,7 @@ pub mod gmhd;
 pub mod preload;
 pub mod raw_video;
 pub mod sound;
+pub mod stereo_video;
 pub mod timecode;
 pub mod video;
 pub mod video_ext;
@@ -31,9 +32,13 @@ pub use channel_layout::AudioChannelLayoutAtom;
 pub use chapter::chapter_title;
 pub use gmhd::{GmhdAtom, GminAtom, TcmiAtom, TextMediaInformationAtom};
 pub use preload::PreloadBox;
-pub use sound::{QuickTimeSound, SoundDescriptionV1, SoundDescriptionV2, SoundEntry};
-pub use timecode::{Timecode, TimecodeEntry, timecode_from_sample};
 pub use raw_video::{UncompressedYCbCrFinding, UncompressedYCbCrFormat, YCbCrScheme};
+pub use sound::{QuickTimeSound, SoundDescriptionV1, SoundDescriptionV2, SoundEntry};
+pub use stereo_video::{
+    HeroEye, HeroStereoEyeDescriptionBox, RequiredBoxTypesBox, StereoViewBox, StereoViewChild,
+    StereoViewInformationBox, VideoExtendedUsageBox, VideoExtendedUsageChild,
+};
+pub use timecode::{Timecode, TimecodeEntry, timecode_from_sample};
 pub use video::QuickTimeVideoEntry;
 pub use video_ext::{ChromaBox, GammaLevelBox, SignificantBitsBox, VideoExtension};
 pub use wave::WaveAtom;

@@ -519,7 +519,11 @@ pub struct NclcColourInfo {
 impl NclcColourInfo {
     /// The three table indexes.
     #[must_use]
-    pub const fn new(primaries_index: u16, transfer_function_index: u16, matrix_index: u16) -> Self {
+    pub const fn new(
+        primaries_index: u16,
+        transfer_function_index: u16,
+        matrix_index: u16,
+    ) -> Self {
         Self {
             primaries_index,
             transfer_function_index,
@@ -982,7 +986,9 @@ mod tests {
     /// written back, not dropped.
     #[test]
     fn colr_full_round_trips_its_nclx_fields() {
-        let body = [b'f', b'u', b'l', b'l', 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x80];
+        let body = [
+            b'f', b'u', b'l', b'l', 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x80,
+        ];
         let colr = ColourInformationBox::parse(&body).unwrap();
         assert_eq!(ColourType::from_fourcc(colr.colour_type), ColourType::Full);
         assert!(colr.nclx.unwrap().full_range_flag);
