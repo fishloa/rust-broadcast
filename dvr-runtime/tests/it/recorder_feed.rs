@@ -1,5 +1,6 @@
 //! The recorder's feed and the wall-clock anchor of its poll.
 
+use crate::support;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
@@ -46,7 +47,7 @@ fn an_init_fed_twice_is_queued_once_and_the_first_covers_earlier_segments() {
 fn the_latch_reports_the_present_event_once() {
     let ts_bytes = std::fs::read(test_fixtures::path("ts/tnt-5w-12732v-isi6-10s.ts"))
         .expect("read genuine DVB-T capture");
-    let mut latch = ProgrammeLatch::new(TF1);
+    let mut latch = ProgrammeLatch::new(support::programme(TF1));
     latch.feed_ts(&ts_bytes);
     assert!(latch.is_pending());
     assert_eq!(latch.current().map(|e| e.event.event_id), Some(0x7857));

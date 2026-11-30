@@ -21,7 +21,7 @@ use mpeg_ts::ts::TS_PACKET_SIZE;
 /// `(file, expected ES_info loop bytes of the 0x2D stream)`.
 fn pmt_es_descriptor_bytes(name: &str) -> Option<(StreamType, Vec<Vec<u8>>)> {
     let data = test_fixtures::require_bytes(&format!("audio/mpegh/{name}.ts"), "downloaded_mpegh")?;
-    let mut demux = SiDemux::new(SiDemuxConfig::default());
+    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
     for chunk in data.chunks(TS_PACKET_SIZE) {
         if chunk.len() != TS_PACKET_SIZE || chunk[0] != 0x47 {
             continue;

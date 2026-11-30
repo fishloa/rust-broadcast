@@ -15,7 +15,6 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.0", default-features = false, features = ["h264", "hevc", "isobmff"] }
 # Floor is 0.23.1, not 0.23: `push::rtmp` uses
 # `flv_sequence_header_payloads` / `flv_frame_payloads`, which do not
 # exist in 0.23.0 (verified at the tag). Published multimux 0.8.0 shipped
@@ -24,14 +23,12 @@ transmux          = { path = "../transmux",     version = "0.33.0", features = [
 isobmff           = { path = "../isobmff",       version = "0.1.0", default-features = false }
 # Smooth manifest rendering (`output::smooth`) and the Smooth-pull encryption
 # probe: the single XML dependency of the crates that read or write XML.
-quick-xml         = { workspace = true }
 container-probe   = { path = "../container-probe", version = "0.6.0" }
 # HLS (M3U8) playlist syntax (issue #878): `source::hls_pull` builds/parses
 # playlists via this crate directly rather than through `transmux`.
 broadcast-hls     = { path = "../broadcast-hls", version = "0.9.0" }
 # The Smooth client Manifest model, used by `source::smooth_pull` and
 # `output::smooth` directly (issue #2356).
-broadcast-smooth  = { path = "../broadcast-smooth", version = "0.3.0" }
 # The MPD model: a Period split on a gap (`output::dash`) composes the periods
 # of per-run `DashPackager` documents.
 broadcast-dash    = { path = "../broadcast-dash", version = "0.3.0" }
@@ -270,6 +267,9 @@ name = "whep_egress"
 required-features = ["whip", "whep", "test-hooks"]
 
 [dev-dependencies]
+broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.0", default-features = false, features = ["h264", "hevc", "isobmff"] }
+quick-xml         = { workspace = true }
+broadcast-smooth  = { path = "../broadcast-smooth", version = "0.3.0" }
 test-fixtures = { path = "../test-fixtures" }
 workspace-guards = { path = "../workspace-guards" }
 # Issue #4057: `tests/file_memory.rs` proves TS file playout holds a bounded

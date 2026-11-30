@@ -44,6 +44,24 @@ use scte35_splice::SpliceInfoSection;
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
+/// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride
+/// (the values `TsResync` always used).
+const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new(
+    match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    },
+    &mpeg_ts::resync::PacketStride::ALL,
+mpeg_ts::resync::Unlocked::KeepWindow,
+);
+
+/// Distinct section-gate keys and wire-keyed conformance entries this demo
+/// keeps: its own bound for an analyser that runs in a browser tab.
+const SI_KEY_CAPACITY: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(65_536) {
+    Some(n) => n,
+    None => core::num::NonZeroUsize::MIN,
+};
+
 mod mp4;
 mod subtitle;
 use mp4::analyze_mp4_impl;
@@ -510,8 +528,8 @@ fn service_type_label(service_type: ServiceType) -> String {
 /// Never panics on malformed input: bad packets, bad sections, bad PES and
 /// bad SCTE-35 sections are all counted and skipped, not raised.
 fn analyze_impl(bytes: &[u8]) -> AnalysisResult {
-    let mut demux = SiDemux::new(SiDemuxConfig::default());
-    let mut conformance = ConformanceMonitor::new();
+    let mut demux = SiDemux::new(SiDemuxConfig::new(SI_KEY_CAPACITY));
+    let mut conformance = ConformanceMonitor::new(SI_KEY_CAPACITY);
 
     let mut tables: Vec<TableEntry> = Vec::new();
     let mut pid_stats: BTreeMap<Pid, PidAccum> = BTreeMap::new();
@@ -544,9 +562,9 @@ fn analyze_impl(bytes: &[u8]) -> AnalysisResult {
     // `TsResync`; anything else (a tiny fragment, pure garbage) falls back to
     // fixed 188-byte chunking so its malformed chunks are still counted in
     // `parse_errors` rather than vanishing silently.
-    let mut resync = TsResync::new();
+    let mut resync = TsResync::new(RESYNC);
     let locks = {
-        let mut probe = TsResync::new();
+        let mut probe = TsResync::new(RESYNC);
         bytes
             .chunks(RESYNC_FEED_BYTES)
             .any(|c| !probe.feed(c).is_empty())

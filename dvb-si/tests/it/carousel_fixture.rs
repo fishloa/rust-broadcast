@@ -9,7 +9,7 @@
 #![cfg(feature = "ts")]
 
 use broadcast_core::{Parse, Serialize};
-use dvb_si::carousel::{DownloadDataBlock, ModuleReassembler, UnMessage};
+use dvb_si::carousel::{DownloadDataBlock, ModuleReassembler, ReassemblerLimits, UnMessage};
 use dvb_si::compatibility::CompatibilityDescriptor;
 use dvb_si::tables::dsmcc::DsmccSection;
 use mpeg_ts::pid::Pid;
@@ -170,7 +170,12 @@ fn fixture_m6_messages_round_trip() {
 /// the module bytes themselves — completion is exercised synthetically below).
 #[test]
 fn fixture_m6_dii_arms_the_reassembler() {
-    let mut reasm = ModuleReassembler::new();
+    let mut reasm = ModuleReassembler::new(ReassemblerLimits {
+        max_module_size: 64 * 1024 * 1024,
+        max_total_bytes: 256 * 1024 * 1024,
+        max_slots: 16 * 1024,
+        max_idle: u64::MAX,
+    });
     for sec in &m6_dsmcc_sections() {
         if sec.first() != Some(&0x3B) {
             continue;
@@ -237,7 +242,12 @@ fn synthetic_full_pipeline_reassembles_module() {
 
     // Frame each message in a DSM-CC section via the section serializer,
     // then walk the whole stack back down.
-    let mut reasm = ModuleReassembler::new();
+    let mut reasm = ModuleReassembler::new(ReassemblerLimits {
+        max_module_size: 64 * 1024 * 1024,
+        max_total_bytes: 256 * 1024 * 1024,
+        max_slots: 16 * 1024,
+        max_idle: u64::MAX,
+    });
     let mut completed = None;
     let wrap = |table_id: u8, payload: &[u8]| -> Vec<u8> {
         let sec = {

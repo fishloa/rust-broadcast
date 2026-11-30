@@ -1,5 +1,6 @@
 //! Writer state-machine tests: every plan is asserted without a disk.
 
+use crate::support;
 use std::time::Duration;
 
 use broadcast_common::Timestamp;
@@ -355,7 +356,7 @@ fn a_byte_capped_route_with_no_time_roll_never_exceeds_the_budget() {
                 .with_periods(std::num::NonZeroUsize::new(2).expect("nonzero"))
                 .with_bytes(std::num::NonZeroU64::new(4096).expect("nonzero")),
         )
-        .with_programme_service(1),
+        .with_programme_service(support::programme(1)),
     )
     .expect("writer");
     with_init(&mut writer, 0);
@@ -405,7 +406,7 @@ fn hard_cap_rolls_on_clock_even_with_programme_tracking_never_fed() {
     let mut writer = ArchiveWriter::new(
         config(ArchiveContainer::Ts, 2, periods(8))
             .with_period_duration(Some(Duration::from_secs(2)))
-            .with_programme_service(0x0601),
+            .with_programme_service(support::programme(0x0601)),
     )
     .expect("writer");
     step_item(
@@ -536,11 +537,16 @@ fn stall_termination_before_the_first_segment_skips_nothing() {
 #[test]
 fn a_repeated_present_event_rolls_nothing_and_adds_no_second_daterange() {
     let mut writer = ArchiveWriter::new(
-        config(ArchiveContainer::Fmp4, 3, periods(5)).with_programme_service(1537),
+        config(ArchiveContainer::Fmp4, 3, periods(5))
+            .with_programme_service(support::programme(1537)),
     )
     .expect("writer");
     with_init(&mut writer, 0);
-    let mut tracker = PresentEventTracker::new(1537);
+    let mut tracker = PresentEventTracker::new(
+        1537,
+        std::num::NonZeroUsize::MAX,
+        support::programme(1537).resync,
+    );
     let baseline = present_event(
         &mut tracker,
         1537,
@@ -564,7 +570,11 @@ fn a_repeated_present_event_rolls_nothing_and_adds_no_second_daterange() {
         1
     );
 
-    let mut same = PresentEventTracker::new(1537);
+    let mut same = PresentEventTracker::new(
+        1537,
+        std::num::NonZeroUsize::MAX,
+        support::programme(1537).resync,
+    );
     let again = present_event(
         &mut same,
         1537,
@@ -597,11 +607,16 @@ fn a_repeated_present_event_rolls_nothing_and_adds_no_second_daterange() {
 #[test]
 fn a_programme_transition_closes_the_open_period() {
     let mut writer = ArchiveWriter::new(
-        config(ArchiveContainer::Fmp4, 3, periods(5)).with_programme_service(1537),
+        config(ArchiveContainer::Fmp4, 3, periods(5))
+            .with_programme_service(support::programme(1537)),
     )
     .expect("writer");
     with_init(&mut writer, 0);
-    let mut tracker = PresentEventTracker::new(1537);
+    let mut tracker = PresentEventTracker::new(
+        1537,
+        std::num::NonZeroUsize::MAX,
+        support::programme(1537).resync,
+    );
     let baseline = present_event(
         &mut tracker,
         1537,

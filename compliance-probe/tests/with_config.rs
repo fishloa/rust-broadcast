@@ -38,13 +38,13 @@ fn pat_error_count(probe: &Probe) -> u64 {
 
 #[test]
 fn with_config_applies_the_callers_pat_interval() {
-    let mut tight = Config::default();
+    let mut tight = Config::new(core::num::NonZeroUsize::MAX);
     tight.pat_max_interval = TIGHT_PAT_INTERVAL;
 
-    let mut default_probe = Probe::new(compliance_probe::PcrLimits::new(
-        core::time::Duration::from_secs(10),
-        0.1,
-    ));
+    let mut default_probe = Probe::new(
+        core::num::NonZeroUsize::MAX,
+        compliance_probe::PcrLimits::new(core::time::Duration::from_secs(10), 0.1),
+    );
     let mut tight_probe = Probe::with_config(
         tight,
         compliance_probe::PcrLimits::new(core::time::Duration::from_secs(10), 0.1),

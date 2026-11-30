@@ -12,7 +12,7 @@ use broadcast_core::len::{need_in, need_out};
 use broadcast_core::{Parse, Serialize};
 
 /// One second of the program clock in 90 kHz ticks.
-pub const TICKS_PER_SECOND: u64 = 90_000;
+pub const TICKS_PER_SECOND: u64 = broadcast_common::clock33::PTS_HZ;
 
 /// Number of distinct values of a 33-bit field; the `pts_adjustment` /
 /// `pts_time` wrap modulus (§9.6.1: carry is ignored on overflow).
@@ -26,7 +26,7 @@ pub const PTS_MAX: u64 = PTS_MODULUS - 1;
 pub const DURATION_40_MAX: u64 = (1 << 40) - 1;
 
 /// Nanoseconds per second.
-const NANOS_PER_SECOND: u128 = 1_000_000_000;
+const NANOS_PER_SECOND: u128 = broadcast_common::units::NANOS_PER_SEC as u128;
 const PTS_FLAG_MASK: u8 = 0x80;
 /// The 6 reserved bits set to 1 after the pts_time flag.
 const PTS_RESERVED_BITS: u8 = 0x7E;

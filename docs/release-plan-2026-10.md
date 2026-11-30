@@ -162,24 +162,24 @@ Computed from `cargo metadata` over normal + build edges **and versioned dev-dep
    needs live first: `broadcast-common`
 20. `ttml-subtitle-v0.4.0`  
    needs live first: `broadcast-common`
-21. `ule-v0.5.0`  
-   needs live first: `broadcast-common`
-22. `atsc3-route-v0.3.0`  
+21. `atsc3-route-v0.3.0`  
    needs live first: `broadcast-common`, `rmt-flute`
-23. `dvb-csa-v0.4.0`  
+22. `dvb-csa-v0.4.0`  
    needs live first: `mpeg-ts`
-24. `dvb-subtitle-v0.6.0`  
+23. `dvb-subtitle-v0.6.0`  
    needs live first: `mpeg-pes`
-25. `mpeg-ps-v0.6.0`  
+24. `mpeg-ps-v0.6.0`  
    needs live first: `broadcast-common`, `mpeg-pes`, `mpeg-ts`
-26. `rtp-packet-v0.5.0`  
+25. `rtp-packet-v0.5.0`  
    needs live first: `broadcast-common`, `mpeg-ts`
-27. `rtsp-runtime-v0.8.0`  
+26. `rtsp-runtime-v0.8.0`  
    needs live first: `broadcast-auth`, `broadcast-common`
-28. `scte35-splice-v4.0.0`  
+27. `scte35-splice-v4.0.0`  
+   needs live first: `broadcast-common`, `mpeg-ts`
+28. `ule-v0.5.0`  
    needs live first: `broadcast-common`, `mpeg-ts`
 29. `v12.0.0`  
-   needs live first: `broadcast-common`, `mpeg-ts`  
+   needs live first: `broadcast-common`, `mpeg-pes`, `mpeg-ts`  
    five crates in one lane, publishes bbframe -> si -> conformance -> t2mi -> tools; **push by hand** (`push-release-tags.sh` refuses `v*` in explicit-tag mode; `--plan` stops here, exit 2)
 30. `container-probe-v0.2.0`  
    needs live first: `mpeg-ps`, `mpeg-ts`, `st377-1`
@@ -196,7 +196,7 @@ Computed from `cargo metadata` over normal + build edges **and versioned dev-dep
 36. `timed-metadata-v0.7.0`  
    needs live first: `broadcast-common`, `broadcast-hls`, `scte35-splice`
 37. `ts-fix-v0.7.0`  
-   needs live first: `v12.0.0`, `broadcast-common`, `mpeg-pes`, `mpeg-ts`, `scte35-splice`
+   needs live first: `v12.0.0`, `broadcast-common`, `mpeg-ts`, `scte35-splice`
 38. `webrtc-runtime-v0.4.0`  
    needs live first: `broadcast-auth`, `broadcast-common`, `rtp-packet`
 39. `caption-convert-v0.3.0`  

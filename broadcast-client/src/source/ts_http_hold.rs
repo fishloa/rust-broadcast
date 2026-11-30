@@ -13,6 +13,24 @@ use mpeg_ts::pid::{Pid, well_known};
 use mpeg_ts::resync::TsResync;
 use mpeg_ts::ts::TsHeader;
 
+/// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride
+/// (the values `TsResync` always used).
+const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new(
+    match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    },
+    &mpeg_ts::resync::PacketStride::ALL,
+    mpeg_ts::resync::Unlocked::KeepWindow,
+);
+
+/// Distinct section-gate keys the demux retains: this application's chosen
+/// bound, kept at the value the library used to impose.
+const SI_GATE_CAPACITY: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(65_536) {
+    Some(n) => n,
+    None => core::num::NonZeroUsize::MIN,
+};
+
 /// How long, after the last stream resolved (or the hold began), the hold still waits for a
 /// stream that has not sent a packet yet, in media time and on the session clock. Measured on the
 /// committed captures as the gap between consecutive stream resolutions: audio resolves 0.16 s to
@@ -108,9 +126,9 @@ pub(crate) struct DeclaredStreams {
 impl DeclaredStreams {
     pub(crate) fn new() -> Self {
         Self {
-            resync: TsResync::new(),
+            resync: TsResync::new(RESYNC),
             si: SiDemux::new(
-                SiDemuxConfig::default()
+                SiDemuxConfig::new(SI_GATE_CAPACITY)
                     .with_dvb_si_pids(false)
                     .with_pid(well_known::PAT),
             ),

@@ -95,6 +95,24 @@ use transmux::Container;
 
 use crate::error::{ConfigField, MultimuxError};
 
+/// Distinct section-gate keys the programme-tracking EIT demux keeps: this
+/// server's bound, the value the library used to impose.
+const PROGRAMME_GATE_CAPACITY: NonZeroUsize = match NonZeroUsize::new(65_536) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
+
+/// How the programme-tracking feed locks onto a raw TS stream: five sync
+/// bytes at a 188-, 192- or 204-byte stride.
+const PROGRAMME_RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new(
+    match NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+        Some(n) => n,
+        None => NonZeroUsize::MIN,
+    },
+    &mpeg_ts::resync::PacketStride::ALL,
+    mpeg_ts::resync::Unlocked::KeepWindow,
+);
+
 /// The archive name of a route, or of one of its programs (see
 /// [the module docs](self#on-disk-layout)): `dvr_runtime::layout`'s
 /// [`ProgramArchive`], the one owner of the on-disk naming.
@@ -522,7 +540,11 @@ impl DvrConfig {
         .with_overrun(self.overrun.into())
         .with_seq_offset(seq_offset);
         match self.dvb_service_id {
-            Some(service) => config.with_programme_service(service),
+            Some(service) => config.with_programme_service(dvr_runtime::ProgrammeService::new(
+                service,
+                PROGRAMME_GATE_CAPACITY,
+                PROGRAMME_RESYNC,
+            )),
             None => config,
         }
     }
@@ -920,7 +942,7 @@ mod tests {
         assert_eq!(config.retention.periods, NonZeroUsize::new(4));
         assert_eq!(config.retention.bytes, NonZeroU64::new(4096));
         assert_eq!(config.seq_offset, 41);
-        assert_eq!(config.programme_service, Some(0x0601));
+        assert_eq!(config.programme_service.map(|p| p.service_id), Some(0x0601));
 
         let untimed = enabled()
             .with_period_duration_secs(0)

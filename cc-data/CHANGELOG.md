@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the structure's own length instead of recomputing the layout.
 - `decode::NUM_WINDOWS` and `decode::SCREEN_ROWS`, the window and row counts their public accessors return, so a caller can size its own arrays from them.
 
+### Changed
+
+- dependencies only tests/examples use moved to dev-dependencies (#4414).
+
+
 ## [0.11.0] - 2026-11-22
 ### Breaking
 

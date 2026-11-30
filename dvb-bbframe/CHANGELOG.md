@@ -8,6 +8,7 @@
 
 ### Changed
 
+- the UP-size and sync-byte constants document their spec basis and why they are not imported from `mpeg-ts` (#4411).
 - Every wire field is read (and written) through the checked
   `broadcast_core::wire` family (`Reader`, `Writer`, `field`) instead of the
   panicking `*_at` readers (the local `be_u16_at` is gone); accepted input and error values are

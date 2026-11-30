@@ -106,7 +106,7 @@
 //! use dvb_si::descriptors::AnyDescriptor;
 //! use dvb_si::tables::AnyTableSection;
 //!
-//! let mut demux = SiDemux::new(SiDemuxConfig::default());
+//! let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
 //!
 //! // In real code, `packet` is each aligned 188-byte packet from your TS source
 //! // (file, UDP, tuner). Here we hand-build one PAT packet to keep the doctest
@@ -340,6 +340,7 @@
 
 extern crate alloc;
 
+pub(crate) mod bit_io;
 pub mod carousel;
 pub mod collect;
 pub mod compatibility;
@@ -348,7 +349,6 @@ pub mod descriptors;
 #[cfg(feature = "jiff")]
 pub mod epg;
 pub mod error;
-pub(crate) mod h222_bits;
 pub mod quality_access_unit;
 mod registry_names;
 pub mod services;

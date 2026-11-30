@@ -13,6 +13,24 @@ use media_doctor::{
     Report, Scte35Check, SyncByteCheck,
 };
 use mpeg_ts::reader::PacketReader;
+
+/// Bytes one read asks the source for: this program's trade between syscall
+/// cost and memory.
+const READ_CHUNK_LEN: std::num::NonZeroUsize = match std::num::NonZeroUsize::new(1 << 20) {
+    Some(n) => n,
+    None => std::num::NonZeroUsize::MIN,
+};
+
+/// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride:
+/// this program's choice of how a capture is framed.
+const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new(
+    match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    },
+    &mpeg_ts::resync::PacketStride::ALL,
+    mpeg_ts::resync::Unlocked::KeepWindow,
+);
 use test_alloc::ThreadCapped;
 
 /// Live-byte budget for the whole test: generous enough for generating the
@@ -66,7 +84,11 @@ fn a_big_ts_checks_under_a_fixed_budget() {
     // The two passes `media-doctor check` runs for a TS input: the PMT-declared
     // stream set, then every diagnostic fed one packet at a time.
     let mut collector = PmtStreamCollector::new();
-    for packet in PacketReader::new(File::open(&input).expect("generated file opens")) {
+    for packet in PacketReader::new(
+        File::open(&input).expect("generated file opens"),
+        READ_CHUNK_LEN,
+        RESYNC,
+    ) {
         collector.feed(&packet.expect("a generated stream reads cleanly"));
     }
     let pmt = collector.finish();
@@ -85,7 +107,11 @@ fn a_big_ts_checks_under_a_fixed_budget() {
     ];
     let mut runner = DiagnosticRunner::new(diagnostics, &pmt, 10_000);
     let mut report = Report::with_cap(10_000);
-    for packet in PacketReader::new(File::open(&input).expect("generated file opens")) {
+    for packet in PacketReader::new(
+        File::open(&input).expect("generated file opens"),
+        READ_CHUNK_LEN,
+        RESYNC,
+    ) {
         runner.feed(&packet.expect("a generated stream reads cleanly"));
     }
     runner.finish(&mut report);

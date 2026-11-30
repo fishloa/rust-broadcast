@@ -17,6 +17,49 @@ pub(crate) const BITS_PER_BYTE: usize = u8::BITS as usize;
 const MISALIGNED_BYTES: &str = "whole-byte access at a non-byte-aligned bit position";
 pub(crate) const DESCRIPTOR_HEADER_LEN: usize = 2;
 
+/// A bit-field width as callers state it: a `usize`, a `u8`/`u32` constant or
+/// an untyped literal (which Rust types as `i32`).
+pub(crate) trait Width: Copy {
+    fn width(self) -> usize;
+}
+
+macro_rules! impl_width {
+    ($($t:ty),*) => {$(
+        impl Width for $t {
+            fn width(self) -> usize {
+                usize::try_from(self).unwrap_or(usize::MAX)
+            }
+        }
+    )*};
+}
+
+impl_width!(usize, u8, u32, i32);
+
+/// Sign-extend the low `bits` of `raw` (two's complement).
+pub(crate) fn sign_extend(raw: u64, bits: usize) -> i64 {
+    if raw & (1u64 << (bits - 1)) != 0 {
+        (raw as i64) | (!0i64 << bits)
+    } else {
+        raw as i64
+    }
+}
+
+/// `val` as the low `bits` of a two's-complement field, or `FieldOverflow`
+/// when it does not fit.
+pub(crate) fn signed_field(val: i64, bits: usize, field: &'static str) -> Result<u64> {
+    let max = (1i64 << (bits - 1)) - 1;
+    let min = -(1i64 << (bits - 1));
+    if val < min || val > max {
+        return Err(FieldOverflow {
+            field,
+            value: val.unsigned_abs(),
+            max: max as u64,
+        }
+        .into());
+    }
+    Ok(val as u64 & ((1u64 << bits) - 1))
+}
+
 /// MSB-first bit reader over a descriptor body, a thin error-mapping adapter
 /// over [`broadcast_core::bits::BitReader`].
 pub(crate) struct BitReader<'a> {
@@ -59,9 +102,33 @@ impl<'a> BitReader<'a> {
     }
 
     /// Read `n` (1..=64) bits.
-    pub(crate) fn bits64(&mut self, n: usize) -> Result<u64> {
+    pub(crate) fn bits64(&mut self, n: impl Width) -> Result<u64> {
+        let n = n.width();
         let width = u32::try_from(n).unwrap_or(u32::MAX);
         self.inner.read_bits(width).map_err(|_| self.short(n))
+    }
+
+    /// Read an `n`-bit two's-complement signed field.
+    pub(crate) fn signed(&mut self, n: impl Width) -> Result<i64> {
+        let n = n.width();
+        Ok(sign_extend(self.bits64(n)?, n))
+    }
+
+    /// Bits consumed so far.
+    pub(crate) fn bits_consumed(&self) -> usize {
+        self.inner.bits_read()
+    }
+
+    /// Move forward to absolute bit position `target_bits`, stopping at the end.
+    pub(crate) fn seek_forward(&mut self, target_bits: usize) {
+        let target = target_bits.min(self.inner.total_bits());
+        let _ = self.inner.skip_bits(target - self.inner.bits_read());
+    }
+
+    /// Skip `n` bits.
+    pub(crate) fn skip(&mut self, n: impl Width) -> Result<()> {
+        let n = n.width();
+        self.inner.skip_bits(n).map_err(|_| self.short(n))
     }
 
     /// Read `n` (1..=8) bits as a `u8`.
@@ -102,48 +169,121 @@ impl<'a> BitReader<'a> {
     }
 }
 
-/// MSB-first bit writer; every field is range-checked. A thin error-mapping
-/// adapter over [`broadcast_core::bits::BitBuf`].
-#[derive(Default)]
-pub(crate) struct BitWriter {
-    inner: BitBuf,
+enum Sink<'a> {
+    Growable(BitBuf),
+    Fixed(broadcast_core::bits::BitWriter<'a>),
+    Counting(usize),
 }
 
-impl BitWriter {
+/// MSB-first bit writer; every field is range-checked. The one writer of this
+/// crate, over one of three sinks of [`broadcast_core::bits`]: a growable
+/// buffer ([`new`](Self::new)), a caller's fixed slice ([`over`](Self::over))
+/// or a bare bit count ([`counting`](Self::counting), which allocates nothing,
+/// for sizing).
+pub(crate) struct BitWriter<'a> {
+    sink: Sink<'a>,
+}
+
+impl BitWriter<'static> {
     pub(crate) fn new() -> Self {
-        Self::default()
+        Self {
+            sink: Sink::Growable(BitBuf::default()),
+        }
+    }
+
+    /// A writer that only counts the bits it is given.
+    pub(crate) fn counting() -> Self {
+        Self {
+            sink: Sink::Counting(0),
+        }
+    }
+}
+
+impl<'a> BitWriter<'a> {
+    /// A writer into `buf`; a field that does not fit is an error, never a
+    /// silent truncation.
+    pub(crate) fn over(buf: &'a mut [u8]) -> Self {
+        Self {
+            sink: Sink::Fixed(broadcast_core::bits::BitWriter::new(buf)),
+        }
     }
 
     /// Append `value` as an `n`-bit field named `field`.
     pub(crate) fn put(&mut self, value: u64, n: usize, field: &'static str) -> Result<()> {
         let n32 = u32::try_from(n).unwrap_or(u32::MAX);
         let v = fit_bits(value, n32, field)?;
-        self.inner.write_bits(v, n32).map_err(|_| {
+        let overflow = || {
             Error::FieldOverflow(FieldOverflow {
                 field,
                 value,
                 max: 0,
             })
-        })
+        };
+        match &mut self.sink {
+            Sink::Growable(buf) => buf.write_bits(v, n32).map_err(|_| overflow()),
+            Sink::Fixed(writer) => writer
+                .write_bits(v, n32)
+                .map_err(|e| Error::BufferTooShort(broadcast_core::error::BufferTooShort::from(e))),
+            Sink::Counting(bits) => {
+                *bits += n;
+                Ok(())
+            }
+        }
     }
 
     pub(crate) fn flag(&mut self, v: bool, field: &'static str) -> Result<()> {
         self.put(u64::from(v), 1, field)
     }
 
-    /// Append whole bytes. Errors (in release builds too) when the writer is
-    /// not byte aligned, instead of emitting shifted data.
-    pub(crate) fn bytes(&mut self, b: &[u8]) -> Result<()> {
-        self.inner
-            .write_bytes(b)
-            .map_err(|_| Error::ValueOutOfRange {
-                field: "byte run",
-                reason: MISALIGNED_BYTES,
-            })
+    /// Append `value` as an `n`-bit field.
+    pub(crate) fn write_u(&mut self, n: impl Width, value: u64) -> Result<()> {
+        self.put(value, n.width(), "bit field")
     }
 
+    /// Append `value` as an `n`-bit two's-complement field.
+    pub(crate) fn write_i(&mut self, n: impl Width, value: i64) -> Result<()> {
+        let n = n.width();
+        self.put(
+            signed_field(value, n, "signed bit field")?,
+            n,
+            "signed bit field",
+        )
+    }
+
+    /// Append `n` zero bits.
+    pub(crate) fn write_zero(&mut self, n: impl Width) -> Result<()> {
+        self.put(0, n.width(), "zero bits")
+    }
+
+    /// Bits written so far.
+    pub(crate) fn bits_written(&self) -> usize {
+        match &self.sink {
+            Sink::Growable(buf) => buf.bits_written(),
+            Sink::Fixed(writer) => writer.bits_written(),
+            Sink::Counting(bits) => *bits,
+        }
+    }
+
+    /// Append whole bytes to a growable writer. Errors (in release builds
+    /// too) when the writer is not byte aligned, instead of emitting shifted
+    /// data.
+    pub(crate) fn bytes(&mut self, b: &[u8]) -> Result<()> {
+        let misaligned = || Error::ValueOutOfRange {
+            field: "byte run",
+            reason: MISALIGNED_BYTES,
+        };
+        match &mut self.sink {
+            Sink::Growable(buf) => buf.write_bytes(b).map_err(|_| misaligned()),
+            Sink::Fixed(_) | Sink::Counting(_) => Err(misaligned()),
+        }
+    }
+
+    /// The bytes written to a growable writer (empty for the other sinks).
     pub(crate) fn into_vec(self) -> Vec<u8> {
-        self.inner.into_vec()
+        match self.sink {
+            Sink::Growable(buf) => buf.into_vec(),
+            Sink::Fixed(_) | Sink::Counting(_) => Vec::new(),
+        }
     }
 }
 
@@ -172,15 +312,15 @@ macro_rules! impl_h222_descriptor {
             fn serialized_len(&self) -> usize {
                 // An unencodable value is reported by `serialize_into`.
                 self.write_body()
-                    .map_or(0, |b| $crate::h222_bits::DESCRIPTOR_HEADER_LEN + b.len())
+                    .map_or(0, |b| $crate::bit_io::DESCRIPTOR_HEADER_LEN + b.len())
             }
 
             fn serialize_into(&self, buf: &mut [u8]) -> crate::error::Result<usize> {
                 let body = self.write_body()?;
-                let len = $crate::h222_bits::DESCRIPTOR_HEADER_LEN + body.len();
+                let len = $crate::bit_io::DESCRIPTOR_HEADER_LEN + body.len();
                 ::broadcast_core::len::need_out(buf, len)?;
                 $crate::descriptors::write_descriptor_header(buf, $tag, body.len())?;
-                buf[$crate::h222_bits::DESCRIPTOR_HEADER_LEN..len].copy_from_slice(&body);
+                buf[$crate::bit_io::DESCRIPTOR_HEADER_LEN..len].copy_from_slice(&body);
                 Ok(len)
             }
         }

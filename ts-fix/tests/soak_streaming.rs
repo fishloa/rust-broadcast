@@ -9,6 +9,24 @@ use std::fs::File;
 use std::io::{self, Write};
 
 use mpeg_ts::reader::PacketReader;
+
+/// Bytes one read asks the source for: this program's trade between syscall
+/// cost and memory.
+const READ_CHUNK_LEN: std::num::NonZeroUsize = match std::num::NonZeroUsize::new(1 << 20) {
+    Some(n) => n,
+    None => std::num::NonZeroUsize::MIN,
+};
+
+/// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride:
+/// this program's choice of how a capture is framed.
+const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new(
+    match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    },
+    &mpeg_ts::resync::PacketStride::ALL,
+    mpeg_ts::resync::Unlocked::KeepWindow,
+);
 use test_alloc::ThreadCapped;
 use ts_fix::TsFix;
 
@@ -80,7 +98,7 @@ fn a_big_ts_repairs_under_a_fixed_budget() {
         .expect("engine builds");
     let file = File::open(&input).expect("generated file opens");
     let mut sink = CountingSink { bytes: 0 };
-    for packet in PacketReader::new(file) {
+    for packet in PacketReader::new(file, READ_CHUNK_LEN, RESYNC) {
         let packet = packet.expect("a generated stream reads cleanly");
         engine
             .push(&packet, |emitted| {

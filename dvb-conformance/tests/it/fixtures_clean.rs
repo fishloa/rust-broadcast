@@ -54,7 +54,7 @@ fn read_fixture(name: &str) -> Vec<u8> {
 
 fn run_monitor_on_fixture(name: &str) -> Vec<dvb_conformance::ConformanceEvent> {
     let data = read_fixture(name);
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     let mut all_events = Vec::new();
 
     let n_packets = data.len() / TS_PACKET_SIZE;
@@ -220,7 +220,7 @@ fn france_tnt_uhf32_clean_on_new_736_indicators() {
         return;
     };
 
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     let n_packets = data.len() / TS_PACKET_SIZE;
     // The excerpt has the video PES dropped (`tools/make-fixture-excerpts.py
     // si-audio`); the kept PCR packets carry the real clock.

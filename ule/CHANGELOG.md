@@ -13,6 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The wire-format contract types now come from `broadcast-core`.
 
+### Fixed
+
+- `UleReceiver::push_with_continuity` discards a legally repeated TS packet (same counter, identical payload) instead of appending it twice (#4402).
+
+### Changed
+
+- `UleReceiver` is built on `mpeg_ts::unit::UnitReassembler` (SNDU framing, `DiscardRest`, `MatchRemaining`); new dependency on `mpeg-ts` (#4402).
+
+
 ## [0.9.0] - 2026-11-22
 ### Breaking
 

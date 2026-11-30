@@ -91,7 +91,7 @@ mod tests {
 
     #[test]
     fn the_config_defaults_are_the_table() {
-        let config = Config::default();
+        let config = Config::new(core::num::NonZeroUsize::MAX);
         assert_eq!(config.si_nit_interval, NIT_ACTUAL);
         assert_eq!(config.si_sdt_interval, SDT_ACTUAL);
         assert_eq!(config.si_eit_pf_interval, EIT_PF_ACTUAL);

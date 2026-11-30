@@ -1242,6 +1242,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "dvb-si",
+ "mpeg-pes",
  "mpeg-ts",
  "serde",
  "test-fixtures",
@@ -4548,7 +4549,6 @@ dependencies = [
  "clap",
  "dvb-conformance",
  "dvb-si",
- "mpeg-pes",
  "mpeg-ts",
  "scte35-splice",
  "test-alloc",
@@ -4586,6 +4586,7 @@ version = "0.9.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
+ "mpeg-ts",
  "serde",
  "test-fixtures",
  "thiserror 2.0.21",

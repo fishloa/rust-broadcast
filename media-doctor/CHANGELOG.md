@@ -12,6 +12,10 @@
 
 ### Changed
 
+- `watch` bounds the conformance monitor's wire-keyed tables at 1024 keys (#4365).
+
+- the SI demux gate capacity is now this application's own constant (65 536, unchanged behaviour) since dvb-si no longer defaults it (#4384).
+
 - The `motion-imagery-metadata` payload plug-in is this crate's own now
   (`src/st0601.rs`, exported as a decoder type and its `NAME`): it reads the
   UAS Datalink Local Set through the third-party `misb` crate alone (unit

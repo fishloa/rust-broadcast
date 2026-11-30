@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `KEY_LEN`, the control-word length that appears in `ControlWord`'s public tuple field and in `ControlWord::from_bytes`, so callers can name the array length instead of writing `8`.
 
+### Changed
+
+- the TS payload offset comes from `mpeg_ts::ts::payload_range` instead of a second adaptation-field walk (#4409).
+
+
 ## [0.9.0] - 2026-11-22
 ### Breaking
 

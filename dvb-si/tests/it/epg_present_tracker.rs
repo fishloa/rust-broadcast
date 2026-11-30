@@ -31,10 +31,19 @@ const TF1_PRESENT_EVENT_ID: u16 = 0x7857;
 const TF1_FOLLOWING_EVENT_ID: u16 = 0x7858;
 const EIT_PID: u16 = 0x12;
 
+fn test_resync() -> mpeg_ts::resync::ResyncConfig {
+    mpeg_ts::resync::ResyncConfig::new(
+        core::num::NonZeroUsize::MIN.saturating_add(mpeg_ts::resync::LOCK_CONFIRMATIONS - 1),
+        &mpeg_ts::resync::PacketStride::ALL,
+        mpeg_ts::resync::Unlocked::KeepWindow,
+    )
+}
+
 #[test]
 fn odd_sized_reads_report_one_baseline_and_no_transition() {
     let ts_bytes = test_fixtures::read("ts/tnt-5w-12732v-isi6-10s.ts");
-    let mut tracker = PresentEventTracker::new(TF1_SERVICE_ID);
+    let mut tracker =
+        PresentEventTracker::new(TF1_SERVICE_ID, core::num::NonZeroUsize::MAX, test_resync());
 
     for chunk in ts_bytes.chunks(1000) {
         tracker.feed_ts(chunk);
@@ -88,7 +97,7 @@ fn feed_in_chunks(tracker: &mut PresentEventTracker, bytes: &[u8]) {
 /// following event, wire bytes (the capture splits present and following
 /// across two sections).
 fn tf1_following_section(ts_bytes: &[u8]) -> Vec<u8> {
-    let mut demux = SiDemux::new(SiDemuxConfig::default());
+    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
     for packet in ts_bytes.chunks_exact(TS_PACKET_SIZE) {
         for event in demux.feed(packet) {
             let section = event.bytes();
@@ -184,7 +193,8 @@ fn assert_single_baseline(tracker: &mut PresentEventTracker) {
 #[test]
 fn a_stream_starting_mid_packet_still_reports_the_baseline() {
     let ts_bytes = test_fixtures::read("ts/tnt-5w-12732v-isi6-10s.ts");
-    let mut tracker = PresentEventTracker::new(TF1_SERVICE_ID);
+    let mut tracker =
+        PresentEventTracker::new(TF1_SERVICE_ID, core::num::NonZeroUsize::MAX, test_resync());
     feed_in_chunks(&mut tracker, &ts_bytes[100..]);
     assert_single_baseline(&mut tracker);
 }
@@ -195,7 +205,8 @@ fn an_m2ts_capture_still_reports_the_baseline() {
     let m2ts = as_m2ts(&ts_bytes);
     assert_eq!(m2ts.len() % (TS_PACKET_SIZE + M2TS_EXTRA_HEADER_LEN), 0);
 
-    let mut tracker = PresentEventTracker::new(TF1_SERVICE_ID);
+    let mut tracker =
+        PresentEventTracker::new(TF1_SERVICE_ID, core::num::NonZeroUsize::MAX, test_resync());
     feed_in_chunks(&mut tracker, &m2ts);
     assert_single_baseline(&mut tracker);
 }
@@ -205,7 +216,8 @@ fn a_204_byte_capture_still_reports_the_baseline() {
     let ts_bytes = test_fixtures::read("ts/tnt-5w-12732v-isi6-10s.ts");
     let rs = as_rs(&ts_bytes);
 
-    let mut tracker = PresentEventTracker::new(TF1_SERVICE_ID);
+    let mut tracker =
+        PresentEventTracker::new(TF1_SERVICE_ID, core::num::NonZeroUsize::MAX, test_resync());
     feed_in_chunks(&mut tracker, &rs);
     assert_single_baseline(&mut tracker);
 }
@@ -213,7 +225,8 @@ fn a_204_byte_capture_still_reports_the_baseline() {
 #[test]
 fn a_resignalled_following_event_is_one_transition() {
     let ts_bytes = test_fixtures::read("ts/tnt-5w-12732v-isi6-10s.ts");
-    let mut tracker = PresentEventTracker::new(TF1_SERVICE_ID);
+    let mut tracker =
+        PresentEventTracker::new(TF1_SERVICE_ID, core::num::NonZeroUsize::MAX, test_resync());
     feed_in_chunks(&mut tracker, &ts_bytes);
     assert_single_baseline(&mut tracker);
 
@@ -256,7 +269,8 @@ fn a_resignalled_following_event_is_one_transition() {
 #[test]
 fn the_tracker_is_debug_printable() {
     let ts_bytes = test_fixtures::read("ts/tnt-5w-12732v-isi6-10s.ts");
-    let mut tracker = PresentEventTracker::new(TF1_SERVICE_ID);
+    let mut tracker =
+        PresentEventTracker::new(TF1_SERVICE_ID, core::num::NonZeroUsize::MAX, test_resync());
     feed_in_chunks(&mut tracker, &ts_bytes);
 
     let rendered = format!("{tracker:?}");

@@ -92,8 +92,7 @@ use std::time::Duration;
 use compliance_probe::{PcrLimits, Probe};
 
 let data = std::fs::read("../fixtures/ts/m6-single.ts").unwrap(); // committed capture
-// The caller states the drift measurement's two numbers.
-let mut probe = Probe::new(PcrLimits::new(Duration::from_secs(10), 0.1));
+let mut probe = Probe::new(std::num::NonZeroUsize::new(1024).unwrap(), PcrLimits::new(Duration::from_secs(10), 0.1));
 for (i, chunk) in data.chunks_exact(188).enumerate() {
     let packet: &[u8; 188] = chunk.try_into().unwrap();
     // A file has no arrival time: assume 40 us/packet (~37.6 Mbit/s). See above.

@@ -8,7 +8,6 @@ mod pcr_discontinuity;
 mod pcr_restamp;
 mod pcr_wrap;
 mod pcr_wrap_observed_after_wrap;
-mod pes_reconstruct;
 mod pid_filter;
 mod psi_regen;
 mod scte35_preserve;

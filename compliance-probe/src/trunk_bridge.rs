@@ -41,6 +41,17 @@ use timed_metadata::{MediaTime, SourcePayload};
 use crate::Probe;
 use crate::record::{record_counter, record_counter_by};
 
+/// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride
+/// (the values `TsResync` always used).
+const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new(
+    match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    },
+    &mpeg_ts::resync::PacketStride::ALL,
+    mpeg_ts::resync::Unlocked::KeepWindow,
+);
+
 /// The `std`-only half of [`Probe`]'s state: a byte-stream resynchroniser
 /// (recovers 188-byte alignment from whatever a [`ByteTap`] hands back —
 /// exactly `media_doctor::WatchState::feed_datagram`'s own precedent) and the
@@ -53,10 +64,18 @@ use crate::record::{record_counter, record_counter_by};
 /// constructible and usable with this crate's `std` feature *off* — putting
 /// a `media-plane`/`std`-only type inside `Probe`'s own struct would force
 /// every no_std caller to carry it regardless of use.
-#[derive(Default)]
 pub struct TrunkBridge {
     resync: TsResync,
     last_media_time: Option<MediaTime>,
+}
+
+impl Default for TrunkBridge {
+    fn default() -> Self {
+        Self {
+            resync: TsResync::new(RESYNC),
+            last_media_time: None,
+        }
+    }
 }
 
 impl Probe {
@@ -98,7 +117,7 @@ impl Probe {
                     // completed with bytes that follow it: the stitched
                     // result would carry a real sync byte and header and be
                     // fed to the monitor as a packet that never existed.
-                    bridge.resync = TsResync::new();
+                    bridge.resync = TsResync::new(RESYNC);
                 }
                 TapItem::Data(bytes, at) => {
                     let t: Duration = at.saturating_sub(epoch);
@@ -291,10 +310,10 @@ mod tests {
             Timestamp::from_nanos(0),
         );
 
-        let mut probe = Probe::new(crate::PcrLimits::new(
-            core::time::Duration::from_secs(10),
-            0.1,
-        ));
+        let mut probe = Probe::new(
+            core::num::NonZeroUsize::MAX,
+            crate::PcrLimits::new(core::time::Duration::from_secs(10), 0.1),
+        );
         let mut bridge = TrunkBridge::default();
         probe.drain_byte_tap(&mut bridge, &mut tap, Timestamp::ZERO);
 
@@ -322,10 +341,10 @@ mod tests {
             Timestamp::ZERO,
         );
 
-        let mut probe = Probe::new(crate::PcrLimits::new(
-            core::time::Duration::from_secs(10),
-            0.1,
-        ));
+        let mut probe = Probe::new(
+            core::num::NonZeroUsize::MAX,
+            crate::PcrLimits::new(core::time::Duration::from_secs(10), 0.1),
+        );
         let mut bridge = TrunkBridge::default();
         probe.drain_byte_tap(&mut bridge, &mut tap, Timestamp::ZERO);
         assert_eq!(probe.conformance_stats().packets, 20);
@@ -356,10 +375,10 @@ mod tests {
         for i in 0..5u64 {
             tap.record(bytes::Bytes::from_static(b"x"), Timestamp::from_nanos(i));
         }
-        let mut probe = Probe::new(crate::PcrLimits::new(
-            core::time::Duration::from_secs(10),
-            0.1,
-        ));
+        let mut probe = Probe::new(
+            core::num::NonZeroUsize::MAX,
+            crate::PcrLimits::new(core::time::Duration::from_secs(10), 0.1),
+        );
         let mut bridge = TrunkBridge::default();
         // Draining must not panic on the Lagged report mixed into the
         // stream, and must proceed to drain what remains.
@@ -399,10 +418,10 @@ mod tests {
         );
 
         let mut cursor = trunk.subscribe_events();
-        let mut probe = Probe::new(crate::PcrLimits::new(
-            core::time::Duration::from_secs(10),
-            0.1,
-        ));
+        let mut probe = Probe::new(
+            core::num::NonZeroUsize::MAX,
+            crate::PcrLimits::new(core::time::Duration::from_secs(10), 0.1),
+        );
         let mut bridge = TrunkBridge::default();
         probe.note_media_time(&mut bridge, MediaTime(500));
         probe.drain_event_cursor(&mut bridge, &mut cursor);

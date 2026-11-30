@@ -4,10 +4,20 @@
 
 ### Breaking
 
+- `epg::PresentEventTracker::new(service_id, gate_capacity, resync)` takes the caller's section-gate bound and `ResyncConfig` (with the `ts` feature) instead of choosing them (#4384, #4399).
+
+- `demux::SiDemuxConfig::default()`, `with_gate_capacity` and `GATE_CAPACITY_DEFAULT` are gone; `SiDemuxConfig::new(gate_capacity)` takes the caller's bound (#4384).
+
+- `carousel::ModuleReassembler::new` takes a caller-supplied `ReassemblerLimits` (`max_module_size`, `max_total_bytes`, `max_slots`, `max_idle`); `Default`, `with_limits`, `with_max_module_size`, `with_max_slots` and the `DEFAULT_MAX_*` constants are gone. A module takes memory per received block, not for its announced `moduleSize`; the budget counts block and slot bookkeeping; a slot idle for more than `max_idle` calls is evicted; refused blocks and evicted slots are counted (`refused_blocks`, `evicted_slots`) (#4347).
+
 - The wire-format contract types now come from `broadcast-core`.
 - `ServiceKey` moved from `epg` to the new `services` module (`dvb_si::services::ServiceKey`); `epg` no longer exports it (#4240).
 
 ### Added
+
+- `ServiceList::feed_section` (with `services::Absorbed`) and `EpgStore::feed_sdt_section`: feed demux sections straight in, so a CLI names no SDT/NIT `table_id` (#4405).
+
+- `descriptors::ca::CaDescriptor::from_body`: parse a `CA_descriptor` from the body a structural loop walk yields (#4400).
 - `descriptors::dovi_video_stream::DoviVideoStreamDescriptor`: the Dolby Vision `DOVI_video_stream_descriptor` (tag 0xB0, Dolby Vision Streams Within the MPEG-2 Transport Stream Format Table 3-2), moved from `transmux::dovi_descriptor` and now framed with its tag and length like every other descriptor (`Parse`/`Serialize`/`DescriptorDef`, `AnyDescriptor::DoviVideoStream` as `@no_dispatch`); `find` and `is_registered` walk a PMT ES_info loop, and `DescriptorRegistry::with_dovi_video_stream` opts the tag in, scoped to a loop carrying the `DOVI` `registration_descriptor`. All of it sits behind the new optional feature `dolby-vision` (off by default; it pulls in `isobmff` for the configuration record) (#4238).
 - `DescriptorLoop::raw_tags`, `contains_tag` and the typed/registry/scoped loop walkers frame entries through `mpeg_ts::descriptor_loop` instead of private copies; behaviour and error values are unchanged (#4238).
 
@@ -21,6 +31,12 @@
   unchanged.
 
 ### Changed
+
+- `tables::sat` writes through the shared growable `bit_io::BitWriter` (one writer); `SatSection::serialized_len` is the true encoded length, no longer clamped at a 1 MiB trial buffer (#4410).
+
+- one function (`describe`) turns an SDT entry's descriptors into a service description; `ServiceList::absorb_sdt`, `absorb_sdt_section` and `EpgStore::feed_sdt` share it (#4415).
+
+- the internal bit reader is shared: `h222_bits` is now `bit_io` and gained the signed read, seek and skip the SAT parser used, so `tables::sat` no longer carries its own reader adapter (#4410).
 
 - `carousel::biop::message::decompress_zlib_bounded` takes the `broadcast_common::bounded::Limit` it inflates under instead of a `usize`, and `decompress_zlib` uses the new `MAX_DECOMPRESSED_MODULE_LIMIT`. A stream inflating past the limit now fails with the new `Error::TooLarge { limit_name, limit_bytes }`, naming the limit, instead of an `InvalidField` whose message only said a limit existed.
 

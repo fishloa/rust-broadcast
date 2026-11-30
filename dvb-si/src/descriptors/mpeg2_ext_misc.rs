@@ -39,8 +39,8 @@
 //! Every `reserved` field is a typed field re-emitted verbatim (default: all
 //! ones; `zero_bits` of the JPEG XS descriptor defaults to zero as the spec says).
 
+use crate::bit_io::{BITS_PER_BYTE, BitReader, BitWriter, invalid};
 use crate::error::Result;
-use crate::h222_bits::{BITS_PER_BYTE, BitReader, BitWriter, invalid};
 use alloc::vec::Vec;
 use broadcast_core::reserved::ReservedOnes;
 

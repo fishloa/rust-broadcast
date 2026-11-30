@@ -1,6 +1,7 @@
 //! The plan contract against an in-memory store modelled on the `fs` adapter
 //! (round-2 regression probes 1-4).
 
+use crate::support;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -263,10 +264,15 @@ fn a_close_that_lost_only_its_sync_never_gets_a_record_after_endlist() {
 #[test]
 fn a_failed_programme_transition_is_kept_and_retried() {
     let mut writer = ArchiveWriter::new(
-        config(ArchiveContainer::Ts, 2, periods(10)).with_programme_service(1537),
+        config(ArchiveContainer::Ts, 2, periods(10))
+            .with_programme_service(support::programme(1537)),
     )
     .expect("writer");
-    let mut tracker = PresentEventTracker::new(1537);
+    let mut tracker = PresentEventTracker::new(
+        1537,
+        std::num::NonZeroUsize::MAX,
+        support::programme(1537).resync,
+    );
     let mut store = Store::default();
     let a = present_event(
         &mut tracker,

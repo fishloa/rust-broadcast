@@ -1029,7 +1029,7 @@ fn regen_psi_on_real_capture_keeps_pat_pid_continuity_clean() {
         "precondition: several regenerated PAT packets on the real fixture"
     );
 
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     let mut pat_cc_errors = Vec::new();
     for (i, pkt) in output.chunks_exact(188).enumerate() {
         let t = std::time::Duration::from_micros(40 * i as u64);

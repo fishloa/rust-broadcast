@@ -364,7 +364,7 @@ fn programme_slot(
     RecorderSlot::new(
         root,
         ArchiveName::new(name).expect("name"),
-        config(container, 2, periods(10)).with_programme_service(TF1),
+        config(container, 2, periods(10)).with_programme_service(crate::support::programme(TF1)),
         trunk,
         feed.clone(),
         retry(),
@@ -381,7 +381,7 @@ fn wall(secs: u64) -> Option<jiff::Timestamp> {
 fn a_programme_detected_before_the_recorder_starts_is_recorded() {
     let root = temp_dir("slot-programme");
     let trunk = trunk();
-    let feed = RecorderFeed::new(Some(TF1));
+    let feed = RecorderFeed::new(Some(crate::support::programme(TF1)));
     feed.feed_ts(&tf1_capture());
     let mut slot = programme_slot(&root, "prog", ArchiveContainer::Ts, &trunk, &feed);
     trunk
@@ -408,7 +408,7 @@ fn a_moved_archive_starts_with_the_current_programme() {
     let root = temp_dir("slot-move-programme");
     let trunk = trunk();
     let writer = trunk.segment_writer().expect("writer");
-    let feed = RecorderFeed::new(Some(TF1));
+    let feed = RecorderFeed::new(Some(crate::support::programme(TF1)));
     let mut slot = programme_slot(&root, "old", ArchiveContainer::Ts, &trunk, &feed);
     slot.poll(at(0), wall(0)).expect("start");
     feed.feed_ts(&tf1_capture());
@@ -418,7 +418,8 @@ fn a_moved_archive_starts_with_the_current_programme() {
     let cursor = trunk.subscribe_segments();
     let handover = slot.retarget(
         ArchiveName::new("new").expect("name"),
-        config(ArchiveContainer::Ts, 2, periods(10)).with_programme_service(TF1),
+        config(ArchiveContainer::Ts, 2, periods(10))
+            .with_programme_service(crate::support::programme(TF1)),
         cursor,
         1,
         at(2),

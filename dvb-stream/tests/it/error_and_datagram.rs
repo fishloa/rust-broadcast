@@ -42,7 +42,7 @@ impl AsyncRead for FailingReader {
 
 #[tokio::test]
 async fn section_stream_distinguishes_io_error_from_eof() {
-    let mut stream = SectionStream::new(FailingReader);
+    let mut stream = SectionStream::new(FailingReader, core::num::NonZeroUsize::MAX);
 
     let item = std::future::poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await;
     assert!(item.is_none(), "stream must end on a reader error");
@@ -125,6 +125,7 @@ async fn udp_multicast_stream_does_not_truncate_oversized_datagram() {
         .port();
     let mut stream = UdpSectionStream::from_socket(
         tokio::net::UdpSocket::from_std(std_socket.into()).expect("tokio socket"),
+        core::num::NonZeroUsize::MAX,
     );
 
     let sender = tokio::net::UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))
