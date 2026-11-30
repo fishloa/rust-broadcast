@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `rtcp::Error::{InvalidPaddingCount, InvalidFmt, InvalidPacketType}`, `rtcp::RtcpPadding::from_octets` (padding with a caller-chosen fill) and `rtcp::BLP_BIT_WIDTH`, for `rist-runtime`'s move onto `GenericNack` (#4245).
+
 - `payload`: the RTP payload formats, sans-IO and codec-agnostic, moved here from `transmux` (#4245): `payload::h264` (RFC 6184 STAP-A `stap_a`, FU-A `fu_a`, access-unit `reassemble`), `payload::aac` (RFC 3640 `AAC-hbr` AU-headers section, `fragments`, `reassemble`), `payload::klv` (RFC 6597 `fragments`, `reassemble`) and `payload::mp2t` (RFC 2250 §2 `Packetiser`, `rows`, `rtpmap`, `is_aligned_ts`, `ts_payload`, `SyncCheck`). `av3a` is now `payload::av3a`.
 - `ReorderBuffer<T>` and `Skipped`: the one RTP reorder and gap-skip core (extended count, held packets, in-order drain, skip), under `broadcast-client`'s datagram ingest and `transmux`'s depacketiser.
 - `rtcp::CommonHeader` (public codec for the RFC 3550 §6.1 header), `rtcp::GenericNack` / `rtcp::NackFci` (RFC 4585 §6.2.1, standalone typed read and write) and the constants `RTCP_VERSION`, `RTCP_HEADER_LEN`, `WORD_LEN`, `PT_RTPFB`, `FMT_GENERIC_NACK`, `NACK_FCI_LEN`.
