@@ -215,6 +215,13 @@ fn rewrite_progressive(data: &[u8], run: &Run) -> Option<Vec<u8>> {
 }
 
 fn rewrite_fragmented(data: &[u8], run: &Run) -> Option<Vec<u8>> {
+    // A hybrid file keeps samples in its `moov` tables as well as its `moof`s.
+    // A fragmented writer writes only the samples it is pushed, and a fragment
+    // without a `tfdt` continues the previous fragment's timeline, so those
+    // samples cannot be moved into a fragment without changing what is read.
+    if run.plan.tracks().iter().any(|track| track.tables.sample_count > 0) {
+        return None;
+    }
     let plan = typed_plan(run)?;
     let shell = plan.shell()?.clone();
     let setups: Vec<TrackSetup> = plan
