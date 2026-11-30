@@ -45,6 +45,7 @@ mod short_buffers;
 mod structural_trailing;
 mod threegpp_fixtures;
 mod tier1_boxes;
+mod timed_text_dims_3gpp2;
 mod tier1_fixtures;
 mod tier34_boxes;
 mod tier34_fixtures;
