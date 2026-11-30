@@ -1286,3 +1286,27 @@ fn smooth_backoff_beyond_the_ceiling_is_refused_before_any_request() {
         ))
     ));
 }
+
+#[test]
+fn smooth_fragments_resolve_against_the_redirected_manifest() {
+    let moved = "http://cdn.test/Manifest";
+    let mut h = Host::new(manifest_url(), smooth_config());
+    h.route(
+        manifest_url(),
+        vec![hls_host::Reply::Redirect(moved.to_string())],
+    );
+    h.ok(moved, body("smooth/av/Manifest"));
+    h.ok(
+        "http://cdn.test/QualityLevels(64528)/Fragments(video=0)",
+        body("smooth/av/QualityLevels(64528)/Fragments(video=0)"),
+    );
+    h.run_until(
+        |evs| evs.iter().any(|e| matches!(e, Event::Sample { .. })),
+        10_000,
+    );
+    assert_eq!(
+        h.hits("http://cdn.test/QualityLevels(64528)/Fragments(video=0)"),
+        1
+    );
+    assert_eq!(h.hits(VIDEO_0), 0);
+}
