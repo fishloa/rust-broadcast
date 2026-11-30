@@ -4,6 +4,8 @@
 
 ### Breaking
 
+- `carousel::ModuleReassembler::new` takes a caller-supplied `ReassemblerLimits` (`max_module_size`, `max_total_bytes`, `max_slots`, `max_idle`); `Default`, `with_limits`, `with_max_module_size`, `with_max_slots` and the `DEFAULT_MAX_*` constants are gone. A module takes memory per received block, not for its announced `moduleSize`; the budget counts block and slot bookkeeping; a slot idle for more than `max_idle` calls is evicted; refused blocks and evicted slots are counted (`refused_blocks`, `evicted_slots`) (#4347).
+
 - The wire-format contract types now come from `broadcast-core`.
 - `ServiceKey` moved from `epg` to the new `services` module (`dvb_si::services::ServiceKey`); `epg` no longer exports it (#4240).
 
