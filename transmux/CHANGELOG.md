@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `display_track::SpsTracker::observe_nals` observes a NAL list directly; the in-band display tagger no longer rewrites every AVC/HEVC sample into Annex B, and the Matroska demuxer shares a 4-byte-length Block's bytes instead of copying them (#4352).
 - `MatroskaDemuxConfig::new(limits)` replaces its `Default`: the `broadcast-matroska` caps are the caller's (`transmux::cli` states its own documented defaults) (#4385).
 - Held-output limits are required arguments, none defaults to unbounded: `MuxChain::new(transform, expected, hold_limit)` (`hold_limit` is gone; every held item now counts, not only samples), `TranscodeStage::new(.., pending_limit)` (`pending_limit` is gone), `Repackage::run_transformed(fmp4, transform, hold_limit)` and `cli::run_bytes_with(input, opts, transform, hold_limit)` (#4379).
 - `TsMuxStage::new(psi_interval, held_limit_bytes)`: the most it holds back while the PCR track has produced nothing is the caller's; past it the oldest packets are written without a PCR instead of the hold growing until `finish` (#4361).
