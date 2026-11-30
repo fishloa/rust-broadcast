@@ -30,14 +30,6 @@ pub const SUBTYPE_RTT_ECHO_RESPONSE: u8 = 3;
 /// Range NACK subtype (TR-06-1 §5.3.2.2).
 pub const SUBTYPE_RANGE_NACK: u8 = 0;
 
-/// Read the big-endian 32-bit field at `offset` of `bytes`.
-pub(crate) fn be_u32(bytes: &[u8], offset: usize) -> u32 {
-    const FIELD_LEN: usize = core::mem::size_of::<u32>();
-    let mut field = [0_u8; FIELD_LEN];
-    field.copy_from_slice(&bytes[offset..offset + FIELD_LEN]);
-    u32::from_be_bytes(field)
-}
-
 pub(crate) use rtp_packet::rtcp::{FMT_GENERIC_NACK, PT_APP, PT_RTPFB, RTCP_HEADER_LEN, WORD_LEN};
 
 // ---------------------------------------------------------------------------
