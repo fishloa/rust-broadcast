@@ -1,0 +1,239 @@
+published/3gp/female_amr67DTX_hinted.3gp	hinf	reader damage: metadata uninterpreted in buffer-too-short
+published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TrpyBox)
+published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TrpyBox)
+published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/dimm	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing DimmBox)
+published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/dmax	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing DmaxBox)
+published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/dmed	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing DmedBox)
+published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/drep	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing DrepBox)
+published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/npck	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing NpckBox)
+published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/nump	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing NumpBox)
+published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/payt	round-trip: parse refused: buffer too short: need 125 bytes, have 25 (while parsing payt rtpmap_string)
+published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/pmax	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing PmaxBox)
+published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/tmax	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TmaxBox)
+published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/tmin	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TminBox)
+published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/totl	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TotlBox)
+published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/tpay	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TpayBox)
+published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/tpyl	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TpylBox)
+published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/trpy	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TrpyBox)
+published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hnti/sdp 	tree: box in the suite dump not found
+published/3gp/female_amr67_hinted.3gp	hinf	reader damage: metadata uninterpreted in buffer-too-short
+published/3gp/female_amr67_hinted.3gp	moov/trak/udta	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TrpyBox)
+published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TrpyBox)
+published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/dimm	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing DimmBox)
+published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/dmax	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing DmaxBox)
+published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/dmed	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing DmedBox)
+published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/drep	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing DrepBox)
+published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/npck	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing NpckBox)
+published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/nump	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing NumpBox)
+published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/payt	round-trip: parse refused: buffer too short: need 125 bytes, have 25 (while parsing payt rtpmap_string)
+published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/pmax	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing PmaxBox)
+published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/tmax	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TmaxBox)
+published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/tmin	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TminBox)
+published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/totl	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TotlBox)
+published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/tpay	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TpayBox)
+published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/tpyl	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TpylBox)
+published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/trpy	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TrpyBox)
+published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hnti/sdp 	tree: box in the suite dump not found
+published/3gp/pdin_example.3gp	rtng	reader damage: metadata uninterpreted in not-reproducible
+published/3gp/rs_example_r1.3gp	hinf	reader damage: metadata uninterpreted in buffer-too-short
+published/3gp/rs_example_r1.3gp	moov/trak/udta	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TrpyBox)
+published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TrpyBox)
+published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/dimm	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing DimmBox)
+published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/dmax	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing DmaxBox)
+published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/dmed	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing DmedBox)
+published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/drep	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing DrepBox)
+published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/npck	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing NpckBox)
+published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/nump	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing NumpBox)
+published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/payt	round-trip: parse refused: buffer too short: need 61 bytes, have 15 (while parsing payt rtpmap_string)
+published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/payt	round-trip: parse refused: buffer too short: need 74 bytes, have 22 (while parsing payt rtpmap_string)
+published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/pmax	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing PmaxBox)
+published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/tmax	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TmaxBox)
+published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/tmin	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TminBox)
+published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/totl	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TotlBox)
+published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/tpay	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TpayBox)
+published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/tpyl	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TpylBox)
+published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/trpy	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TrpyBox)
+published/3gp/rs_example_r1.3gp	moov/trak/udta/hnti/sdp 	tree: box in the suite dump not found
+published/3gp/rs_example_r1.3gp	moov/udta/hnti/rtp 	tree: box in the suite dump not found
+published/3gp/rs_example_r1.3gp	rtng	reader damage: metadata uninterpreted in not-reproducible
+published/green/meta_2500000bps_0.mp4m	moov/trak/mdia/minf/stbl/stsd/depi	tree: sizes differ (walk [19], dump [0])
+published/green/video_2500000bps_0.mp4	mdat	walk: top-level box runs past the file
+published/green/video_2500000bps_0.mp4	moof	reader damage: input truncated in truncated-fragment
+published/heif/iff_hevc_tile_multiple_items_tbas.heic	meta/iloc	round-trip: parse refused: field iloc field size value 4 invalid: a zero-width offset or length is only meaningful for one extent
+published/heif/iff_hevc_tile_multiple_items_tbas.heic	meta/iref/iloc	round-trip: parse refused: buffer too short: need 22 bytes, have 4 (while parsing iloc item_count)
+published/isobmff/02_dref_edts_img.mp4	mdat	reader damage: input truncated in truncated-mdat
+published/isobmff/02_dref_edts_img.mp4	stbl	reader damage: media unit dropped in samples-dropped
+published/isobmff/03_hinted.mp4	moov/trak/udta/hnti/sdp 	tree: box in the suite dump not found
+published/isobmff/03_hinted.mp4	moov/udta/hnti/rtp 	tree: box in the suite dump not found
+published/isobmff/04_bifs_video.mp4	stbl	reader damage: media unit dropped in samples-dropped
+published/isobmff/09_text.mp4	moov/trak/mdia/minf/stbl/stsd/tx3g/ftab	tree: sizes differ (walk [18, 18], dump [18, 18, 18, 18])
+published/isobmff/10_fragments.mp4	moof	reader damage: input truncated in truncated-fragment
+published/isobmff/10_fragments.mp4	moof	reader damage: resynchronised in malformed-fragment
+published/isobmff/18_pssh_v2.mp4	trak	reader damage: track dropped in track-dropped
+published/isobmff/21_segment.mp4	moov/mvex/trep/cslg	tree: box in the suite dump not found
+published/isobmff/22_tx3g.mp4	moov/trak/mdia/minf/stbl/stsd/tx3g/ftab	tree: sizes differ (walk [18], dump [18, 18])
+published/isobmff/FX-VY-9436R.3_qhd-variant.mp4	moov/trak/mdia/minf/stbl/stsd/cvar	tree: sizes differ (walk [44], dump [0])
+published/isobmff/FX-VY-9436R.3_qhd-variant.mp4	moov/udta/A9swr	tree: box in the suite dump not found
+published/isobmff/FX-VY-9436R.3_qhd-variant.mp4	moov/udta/©swr	tree: box not in the suite dump
+published/isobmff/FX-VY-9436R.3_qhd.mp4	-	reader: unsupported feature: seig sample-group key rotation not implemented
+published/isobmff/FX-VY-9436R.3_qhd.mp4	moof	reader damage: resynchronised in malformed-fragment
+published/isobmff/FX-VY-9436R.3_qhd.mp4	moov/udta/A9swr	tree: box in the suite dump not found
+published/isobmff/FX-VY-9436R.3_qhd.mp4	moov/udta/©swr	tree: box not in the suite dump
+published/isobmff/a1-foreman-QCIF.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 30, have 27
+published/isobmff/a10-foreman_QCIF-raw.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 21, have 18
+published/isobmff/a2-foreman-QCIF-hinted.mp4	hinf	reader damage: metadata uninterpreted in buffer-too-short
+published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 30, have 27
+published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TotlBox)
+published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TotlBox)
+published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/dimm	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing DimmBox)
+published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/dmax	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing DmaxBox)
+published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/dmed	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing DmedBox)
+published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/drep	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing DrepBox)
+published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/maxr	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing maxr)
+published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/maxr	tree: box not in the suite dump
+published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/npck	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing NpckBox)
+published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/nump	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing NumpBox)
+published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/payt	round-trip: parse refused: buffer too short: need 112 bytes, have 26 (while parsing payt rtpmap_string)
+published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/payt	round-trip: parse refused: buffer too short: need 95 bytes, have 18 (while parsing payt rtpmap_string)
+published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/pmax	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing PmaxBox)
+published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/tmax	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TmaxBox)
+published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/tmin	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TminBox)
+published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/totl	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TotlBox)
+published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/tpay	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TpayBox)
+published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/tpyl	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TpylBox)
+published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/trpy	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TrpyBox)
+published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hnti/sdp 	tree: box in the suite dump not found
+published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/udta/hnti/rtp 	tree: box in the suite dump not found
+published/isobmff/a3-tone-protected.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 21, have 18
+published/isobmff/a3b-tone-deprot.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 21, have 18
+published/isobmff/a4-tone-fragmented.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 21, have 18
+published/isobmff/a6_tone_multifile.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 21, have 18
+published/isobmff/a6_tone_multifile.mp4	stbl	reader damage: media unit dropped in samples-dropped
+published/isobmff/a7-tone-oddities.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 21, have 18
+published/isobmff/a8-foreman_QCIF_edit.mp4	moov/trak/tapt/clef	tree: box in the suite dump not found
+published/isobmff/a8-foreman_QCIF_edit.mp4	moov/trak/tapt/enof	tree: box in the suite dump not found
+published/isobmff/a8-foreman_QCIF_edit.mp4	moov/trak/tapt/prof	tree: box in the suite dump not found
+published/isobmff/a9-aac-samplegroups-edit.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 21, have 18
+published/isobmff/compact-no-code-fec-1.iso3	-	reader: invalid input: the movie states no track, so no sample can be played
+published/isobmff/compact-no-code-fec-1.iso3	meta/fiin/paen	tree: box in the suite dump not found
+published/isobmff/compact-no-code-fec-1.iso3	meta/fiin/paen/fpar	tree: box in the suite dump not found
+published/isobmff/compact-no-code-fec-1.iso3	meta/fiin/segr	tree: box in the suite dump not found
+published/isobmff/compact-no-code-fec-1.iso3	moov	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
+published/isobmff/compact-no-code-fec-1.iso3	moov/trak	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
+published/isobmff/compact-no-code-fec-1.iso3	moov/trak/mdia	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
+published/isobmff/compact-no-code-fec-1.iso3	moov/trak/mdia/mdhd	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
+published/isobmff/compact-no-code-fec-2.iso3	-	reader: invalid input: the movie states no track, so no sample can be played
+published/isobmff/compact-no-code-fec-2.iso3	meta/fiin/paen	tree: box in the suite dump not found
+published/isobmff/compact-no-code-fec-2.iso3	meta/fiin/paen/fpar	tree: box in the suite dump not found
+published/isobmff/compact-no-code-fec-2.iso3	meta/fiin/segr	tree: box in the suite dump not found
+published/isobmff/compact-no-code-fec-2.iso3	moov	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
+published/isobmff/compact-no-code-fec-2.iso3	moov/trak	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
+published/isobmff/compact-no-code-fec-2.iso3	moov/trak/mdia	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
+published/isobmff/compact-no-code-fec-2.iso3	moov/trak/mdia/mdhd	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
+published/isobmff/mbms-fec.iso3	-	reader: invalid input: the movie states no track, so no sample can be played
+published/isobmff/mbms-fec.iso3	meta/fiin/paen	tree: box in the suite dump not found
+published/isobmff/mbms-fec.iso3	meta/fiin/paen/fecr	tree: box in the suite dump not found
+published/isobmff/mbms-fec.iso3	meta/fiin/paen/fpar	tree: box in the suite dump not found
+published/isobmff/mbms-fec.iso3	meta/fiin/segr	tree: box in the suite dump not found
+published/isobmff/mbms-fec.iso3	moov	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
+published/isobmff/mbms-fec.iso3	moov/trak	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
+published/isobmff/mbms-fec.iso3	moov/trak/mdia	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
+published/isobmff/mbms-fec.iso3	moov/trak/mdia/mdhd	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
+published/isobmff/restricted.mp4	moov/udta/meta/ilst/A9too	tree: box in the suite dump not found
+published/isobmff/restricted.mp4	moov/udta/meta/ilst/A9too/data	tree: box in the suite dump not found
+published/isobmff/rtp_rtcp_reception_hint_tracks_v2.mp4	moov/trak/mdia/minf/stbl/stsd/agsm	tree: sizes differ (walk [36], dump [0])
+published/isobmff/rtp_rtcp_reception_hint_tracks_v2.mp4	moov/trak/udta/hnti/sdp 	tree: box in the suite dump not found
+published/isobmff/rtp_rtcp_reception_hint_tracks_v2.mp4	moov/udta/hnti/rtp 	tree: box in the suite dump not found
+published/isobmff/sg-tl-st.mp4	moov/trak/udta/strk	tree: sizes differ (walk [58, 66], dump [66])
+published/isobmff/sg-tl-st.mp4	moov/trak/udta/strk/stri	tree: sizes differ (walk [28, 32], dump [32])
+published/isobmff/sg-tl-st.mp4	moov/trak/udta/strk/stsg	tree: sizes differ (walk [22, 26], dump [26])
+published/isobmff/timed-metadata.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 30, have 27
+published/maf/vsaf/1.mp4	mdat	reader damage: input truncated in truncated-mdat
+published/maf/vsaf/1.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 30, have 27
+published/maf/vsaf/1.mp4	moov/trak/mdia/minf/stbl/stsd/vcmM	tree: sizes differ (walk [30], dump [0])
+published/mpeg-audio-conformance/ac01.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 84, have 81
+published/mpeg-audio-conformance/sls2100_aot02_048_16.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 30, have 27
+published/mpeg-audio-conformance/sls2100_aot02_048_16.mp4	moov/trak/mdia/minf/stbl/stsd/m4ae	tree: sizes differ (walk [89], dump [0])
+published/nalu/hevc/aggr_hvc1.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 21, have 18
+published/nalu/hevc/alst_hvc1.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 21, have 18
+published/nalu/hevc/hev1_clg1_header.mp4	moov	round-trip: rewrite differs
+published/nalu/hevc/hev1_clg1_header.mp4	moov/trak	round-trip: rewrite differs
+published/nalu/hevc/hev1_clg1_header.mp4	moov/trak/mdia	round-trip: rewrite differs
+published/nalu/hevc/hev1_clg1_header.mp4	moov/trak/mdia/minf	round-trip: rewrite differs
+published/nalu/hevc/hev1_clg1_header.mp4	moov/trak/mdia/minf/stbl	round-trip: rewrite differs
+published/nalu/hevc/hev1_clg1_header.mp4	moov/trak/mdia/minf/stbl/stsd	round-trip: rewrite differs
+published/nalu/hevc/hev1_clg1_header.mp4	moov/trak/mdia/minf/stbl/stsd/hev1/colr	tree: sizes differ (walk [19, 19], dump [19])
+published/nalu/hevc/hev1_clg1_segment.m4s	traf	reader damage: media unit dropped in undeclared-track
+published/nalu/hevc/subs_slice_hvc1.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 21, have 18
+published/nalu/hevc/subs_tile_hvc1.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 21, have 18
+published/nalu/hevc/trgr_hvc1.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 30, have 27
+published/nalu/mvc/DDF_10s_25fps-dynamic_rep-R1_seg-0005.3gs	traf	reader damage: media unit dropped in undeclared-track
+published/nalu/mvc/DDF_10s_25fps-dynamic_rep-R2_seg-0005.3gs	traf	reader damage: media unit dropped in undeclared-track
+published/nalu/mvc/DDF_10s_25fps.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 12, have 9
+published/nalu/svc/mp4-live-LastTime-depRep-R1-0001.mp4	traf	reader damage: media unit dropped in undeclared-track
+published/nalu/svc/mp4-live-LastTime-depRep-R1-0002.mp4	traf	reader damage: media unit dropped in undeclared-track
+published/nalu/svc/mp4-live-LastTime-depRep-R1-0003.mp4	traf	reader damage: media unit dropped in undeclared-track
+published/nalu/svc/mp4-live-LastTime-depRep-R2-0001.mp4	traf	reader damage: media unit dropped in undeclared-track
+published/nalu/svc/mp4-live-LastTime-depRep-R2-0002.mp4	traf	reader damage: media unit dropped in undeclared-track
+published/nalu/svc/mp4-live-LastTime-depRep-R2-0003.mp4	traf	reader damage: media unit dropped in undeclared-track
+published/nalu/svc/mp4-live-LastTime-depRep-R3-0001.mp4	traf	reader damage: media unit dropped in undeclared-track
+published/nalu/svc/mp4-live-LastTime-depRep-R3-0002.mp4	traf	reader damage: media unit dropped in undeclared-track
+published/nalu/svc/mp4-live-LastTime-depRep-R3-0003.mp4	traf	reader damage: media unit dropped in undeclared-track
+under_consideration/cenc/image_cbc1.heic	meta/ipro/sinf	round-trip: rewrite differs
+under_consideration/cenc/image_cbcs.heic	meta/ipro/sinf	round-trip: rewrite differs
+under_consideration/cenc/image_cbcs_const_iv.heic	meta/ipro/sinf	round-trip: rewrite differs
+under_consideration/cenc/image_cbcs_const_iv_roll.heic	meta/ipro/sinf	round-trip: rewrite differs
+under_consideration/cenc/image_cbcs_mkey_const_iv_subs.heic	meta/ipro/sinf	round-trip: rewrite differs
+under_consideration/cenc/image_cenc_128iv.heic	meta/ipro/sinf	round-trip: rewrite differs
+under_consideration/cenc/image_cenc_64iv.heic	meta/ipro/sinf	round-trip: rewrite differs
+under_consideration/cenc/image_cenc_mkey_base.heic	meta/ipro/sinf	round-trip: rewrite differs
+under_consideration/cenc/image_cenc_mkey_roll.heic	meta/ipro/sinf	round-trip: rewrite differs
+under_consideration/cenc/image_cenc_mkey_subs.heic	meta/ipro/sinf	round-trip: rewrite differs
+under_consideration/cenc/image_cenc_roll.heic	meta/ipro/sinf	round-trip: rewrite differs
+under_consideration/cenc/image_cens_128iv.heic	meta/ipro/sinf	round-trip: rewrite differs
+under_consideration/cenc/image_cens_64iv.heic	meta/ipro/sinf	round-trip: rewrite differs
+under_consideration/cenc/video_cbcs_const_iv_roll.mp4	trak	reader damage: track dropped in track-dropped
+under_consideration/cenc/video_cbcs_const_iv_roll_frag1s.mp4	traf	reader damage: media unit dropped in undeclared-track
+under_consideration/cenc/video_cbcs_const_iv_roll_frag1s.mp4	trak	reader damage: track dropped in track-dropped
+under_consideration/cenc/video_cenc_roll.mp4	trak	reader damage: track dropped in track-dropped
+under_consideration/cenc/video_cenc_roll_frag1s.mp4	traf	reader damage: media unit dropped in undeclared-track
+under_consideration/cenc/video_cenc_roll_frag1s.mp4	trak	reader damage: track dropped in track-dropped
+under_consideration/compressed_boxes/comp_all_otyp.mp4	otyp/ftyp	tree: box in the suite dump not found
+under_consideration/compressed_boxes/comp_moof_otyp.mp4	otyp/ftyp	tree: box in the suite dump not found
+under_consideration/compressed_boxes/comp_moof_sidx_otyp.mp4	otyp/ftyp	tree: box in the suite dump not found
+under_consideration/compressed_boxes/comp_moof_sidx_ssix_otyp.mp4	otyp/ftyp	tree: box in the suite dump not found
+under_consideration/compressed_boxes/comp_moov_otyp.mp4	otyp/ftyp	tree: box in the suite dump not found
+under_consideration/isobmff_nalu/isobmff_updates/sample_group_default_desc.mp4	moov/udta/meta/ilst/©too	tree: box in the suite dump not found
+under_consideration/isobmff_nalu/isobmff_updates/sample_group_default_desc.mp4	moov/udta/meta/ilst/©too/data	tree: box in the suite dump not found
+under_consideration/isobmff_nalu/isobmff_updates/sample_group_default_desc_frag.mp4	moov/udta/meta/ilst/©too	tree: box in the suite dump not found
+under_consideration/isobmff_nalu/isobmff_updates/sample_group_default_desc_frag.mp4	moov/udta/meta/ilst/©too/data	tree: box in the suite dump not found
+under_consideration/isobmff_nalu/isobmff_updates/sample_group_static_group.mp4	moov/udta/meta/ilst/©too	tree: box in the suite dump not found
+under_consideration/isobmff_nalu/isobmff_updates/sample_group_static_group.mp4	moov/udta/meta/ilst/©too/data	tree: box in the suite dump not found
+under_consideration/isobmff_nalu/isobmff_updates/sample_group_static_group_frag.mp4	moov/udta/meta/ilst/©too	tree: box in the suite dump not found
+under_consideration/isobmff_nalu/isobmff_updates/sample_group_static_group_frag.mp4	moov/udta/meta/ilst/©too/data	tree: box in the suite dump not found
+under_consideration/isobmff_nalu/isobmff_updates/sample_group_static_mapping.mp4	moov/udta/meta/ilst/©too	tree: box in the suite dump not found
+under_consideration/isobmff_nalu/isobmff_updates/sample_group_static_mapping.mp4	moov/udta/meta/ilst/©too/data	tree: box in the suite dump not found
+under_consideration/isobmff_nalu/nalu_updates/hevc_tiles_single_track_trif_full_picture_v2.mp4	moov/udta/meta/ilst/©too	tree: box in the suite dump not found
+under_consideration/isobmff_nalu/nalu_updates/hevc_tiles_single_track_trif_full_picture_v2.mp4	moov/udta/meta/ilst/©too/data	tree: box in the suite dump not found
+under_consideration/mebx/test_mebx_me4c.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 12, have 9
+under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx	tree: sizes differ (walk [373], dump [0])
+under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys	round-trip: parse refused: invalid input: keys entry count cannot fit the remaining bytes
+under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/blck	tree: box in the suite dump not found
+under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/blck/keyd	tree: box in the suite dump not found
+under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/blck/setu	tree: box in the suite dump not found
+under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/blue	tree: box in the suite dump not found
+under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/blue/keyd	tree: box in the suite dump not found
+under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/blue/setu	tree: box in the suite dump not found
+under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/labl	tree: box in the suite dump not found
+under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/labl/keyd	tree: box in the suite dump not found
+under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/labl/loca	tree: box in the suite dump not found
+under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/labl/setu	tree: box in the suite dump not found
+under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/redd	tree: box in the suite dump not found
+under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/redd/keyd	tree: box in the suite dump not found
+under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/redd/setu	tree: box in the suite dump not found
+under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/whte	tree: box in the suite dump not found
+under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/whte/keyd	tree: box in the suite dump not found
+under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/whte/setu	tree: box in the suite dump not found
+under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/ylow	tree: box in the suite dump not found
+under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/ylow/keyd	tree: box in the suite dump not found
+under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/ylow/setu	tree: box in the suite dump not found

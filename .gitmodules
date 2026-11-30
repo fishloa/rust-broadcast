@@ -1,3 +1,6 @@
 [submodule "private"]
 	path = private
 	url = git@github.com:fishloa/rust-broadcast-private.git
+[submodule "third_party/mpeg-ff-conformance"]
+	path = third_party/mpeg-ff-conformance
+	url = https://github.com/MPEGGroup/FileFormatConformance

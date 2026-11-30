@@ -57,13 +57,24 @@ The only directories permitted directly under either tier (the guard
 | `candidates` | Material not yet wired to a test or awaiting a licence decision |
 | `golden` | Expected outputs, as `golden/<topic>/<file>` |
 
-## Two tiers
+## Three tiers
 
 - `fixtures/` is public: captures and generated vectors that may be redistributed.
 - `private/fixtures/` is the private submodule (`private/`): captures that are not
   redistributable, have an unclear licence, or were captured live. Tests skip loudly
   when `private/` is not checked out; with `REQUIRE_PRIVATE_FIXTURES=1` a missing
   private fixture is a hard failure.
+- `third_party/mpeg-ff-conformance` is MPEG's file-format conformance suite
+  (`MPEGGroup/FileFormatConformance`, Clear BSD), a read-only submodule pinned to
+  one commit whose media is fetched with Git LFS and used in place: none of it is
+  copied into `fixtures/` or `private/fixtures/`, and nothing is ever committed
+  inside it. `test_fixtures::conformance(who)` returns its root, or skips loudly
+  when it is not checked out (or is still an LFS pointer: run
+  `git -C third_party/mpeg-ff-conformance lfs pull`); with
+  `REQUIRE_MPEG_CONFORMANCE=1` (set in CI) its absence is a hard failure, and
+  `MPEG_FF_CONFORMANCE` points at a checkout elsewhere. The six Fraunhofer HHI
+  VVC files (CC BY-NC-ND) are excluded from every test by path. See
+  `third_party/README.md`.
 
 ## Loading
 
