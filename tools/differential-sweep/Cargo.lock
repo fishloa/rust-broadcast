@@ -458,6 +458,7 @@ dependencies = [
  "broadcast-core",
  "bytes",
  "encoding_rs",
+ "isobmff",
  "jiff",
  "mpeg-ts",
  "serde",
@@ -883,6 +884,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "mpeg-pes",
+ "mpeg-ts",
  "serde",
  "thiserror",
 ]
