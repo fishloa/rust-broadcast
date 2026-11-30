@@ -4,6 +4,8 @@
 
 ### Changed
 
+- dependencies only tests/examples use moved to dev-dependencies (#4414).
+
 - Every `broadcast-client` pull session (HLS, DASH, Smooth, TS-HTTP, RTSP) is configured with the route's `healthy_connection` span (`ReconnectPacing`), so the client's retry series restarts after the span the multimux configuration names; the default is unchanged (30 s).
 - The pull-session verdict maps `broadcast_client::AttemptFailure` to a `MultimuxError`; the event matching and the `"DESCRIBE"`/`"SETUP"`/`"PLAY"` string matching are gone.
 
