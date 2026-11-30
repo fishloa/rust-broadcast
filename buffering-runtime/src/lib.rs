@@ -18,7 +18,7 @@ pub mod time;
 pub mod tracks;
 pub mod window;
 
-pub use config::{ControllerConfig, JitterConfig, PolicyConfig, US_PER_S};
+pub use config::{ControllerConfig, JitterConfig, PolicyConfig};
 pub use controller::BufferController;
 pub use error::{ConfigField, Error};
 pub use events::{Event, EventRecord, Hint, Reason, State, Stats, kind};

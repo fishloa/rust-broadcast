@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use crate::collect::{Collected, drive};
 use broadcast_common::Stage as _;
+use broadcast_common::units::NANOS_PER_SEC;
 use broadcast_core::timescale::{Rounding, Timescale, rescale_u64};
 use broadcast_core::{Parse, Serialize};
 use rtmp_runtime::flv::{FlvHeader, FlvTag, TagType};
@@ -24,11 +25,6 @@ use transmux::{
     CodecConfig, DEFAULT_PSI_INTERVAL, FlvPayloadKind, Sample, TsMuxStage, flv_frame_payload,
     flv_sequence_header_payloads, on_metadata_body,
 };
-
-/// Nanoseconds in one second: turns a timescale-tick span into a [`Duration`]
-/// without a floating-point round trip that could drift off the written
-/// timestamps.
-const NANOS_PER_SECOND: u64 = 1_000_000_000;
 
 /// Bytes in one MPEG-2 TS packet: a segment boundary that is not on one splits
 /// a packet, which a demuxer fed the segments in order would still resync on but
@@ -298,7 +294,7 @@ impl PassStep {
     fn duration_for(&self, passes: u64) -> Duration {
         let nanos = u128::from(self.ticks)
             .checked_mul(u128::from(passes))
-            .and_then(|product| product.checked_mul(u128::from(NANOS_PER_SECOND)))
+            .and_then(|product| product.checked_mul(u128::from(NANOS_PER_SEC)))
             .map(|product| product / u128::from(self.timescale))
             .and_then(|nanos| u64::try_from(nanos).ok());
         Duration::from_nanos(expect(

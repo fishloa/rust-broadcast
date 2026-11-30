@@ -13,14 +13,13 @@
 use core::time::Duration;
 
 use broadcast_common::clock33::PCR_HZ;
+use broadcast_common::units::MICROS_PER_SEC;
 
 use crate::error::{ConfigField, Error};
 use crate::time::{micros_as_duration, window_micros};
 
-/// Microseconds per second.
-pub const US_PER_S: u64 = 1_000_000;
 /// 27 MHz ticks per microsecond.
-pub(crate) const TICKS_PER_US: u64 = PCR_HZ / US_PER_S;
+pub(crate) const TICKS_PER_US: u64 = PCR_HZ / MICROS_PER_SEC;
 /// Q15 fixed point: shift, and the value of 1.0.
 pub(crate) const Q15_SHIFT: u32 = 15;
 pub(crate) const Q15_UNIT: u64 = 1 << Q15_SHIFT;

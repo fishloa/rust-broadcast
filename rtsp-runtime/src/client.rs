@@ -1079,6 +1079,7 @@ fn serialize(message: &Message<Body>) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use broadcast_common::units::MICROS_PER_SEC;
 
     #[test]
     fn play_in_init_bites() {
@@ -1519,10 +1520,6 @@ mod tests {
         );
     }
 
-    /// Microseconds in a second: the session's keepalive deadlines are on the
-    /// caller's microsecond clock.
-    const US_PER_SEC: u64 = 1_000_000;
-
     /// [`established`] after an `OPTIONS` exchange whose answer carries
     /// `public` as its `Public` header (RFC 2326 §12.28); `None` sends none.
     fn established_publishing(timeout: Option<u64>, public: Option<&str>) -> ClientSession {
@@ -1614,7 +1611,10 @@ mod tests {
         // timeout=1 would give a 0.5 s half-timeout; the floor makes it 1 s.
         let mut c = established(Some(1));
         c.mark_activity(Timestamp::ZERO);
-        assert_eq!(c.poll_timeout(), Some(Timestamp::from_micros(US_PER_SEC)));
+        assert_eq!(
+            c.poll_timeout(),
+            Some(Timestamp::from_micros(MICROS_PER_SEC))
+        );
         assert!(
             c.handle_timeout(Timestamp::from_micros(500_000))
                 .unwrap()
@@ -1654,7 +1654,7 @@ mod tests {
         c.mark_activity(Timestamp::ZERO);
         assert_eq!(
             c.poll_timeout(),
-            Some(Timestamp::from_micros(30 * US_PER_SEC))
+            Some(Timestamp::from_micros(30 * MICROS_PER_SEC))
         );
     }
 
@@ -1665,19 +1665,19 @@ mod tests {
         c.mark_activity(Timestamp::ZERO);
         assert_eq!(
             c.poll_timeout(),
-            Some(Timestamp::from_micros(10 * US_PER_SEC))
+            Some(Timestamp::from_micros(10 * MICROS_PER_SEC))
         );
         assert_eq!(
             c.poll_timeout(),
-            Some(Timestamp::from_micros(10 * US_PER_SEC))
+            Some(Timestamp::from_micros(10 * MICROS_PER_SEC))
         );
         assert!(
-            c.handle_timeout(Timestamp::from_micros(9 * US_PER_SEC))
+            c.handle_timeout(Timestamp::from_micros(9 * MICROS_PER_SEC))
                 .unwrap()
                 .is_none()
         );
         let req = c
-            .handle_timeout(Timestamp::from_micros(10 * US_PER_SEC))
+            .handle_timeout(Timestamp::from_micros(10 * MICROS_PER_SEC))
             .unwrap()
             .expect("keepalive due");
         let text = String::from_utf8(req).unwrap();
@@ -1689,7 +1689,7 @@ mod tests {
         // re-armed from the moment it was sent
         assert_eq!(
             c.poll_timeout(),
-            Some(Timestamp::from_micros(20 * US_PER_SEC))
+            Some(Timestamp::from_micros(20 * MICROS_PER_SEC))
         );
     }
 
@@ -1704,7 +1704,7 @@ mod tests {
             .poll_timeout()
             .expect("a ten second session has a deadline");
         assert!(
-            deadline < Timestamp::from_micros(10 * US_PER_SEC),
+            deadline < Timestamp::from_micros(10 * MICROS_PER_SEC),
             "the keepalive must be due strictly before the session expires"
         );
         assert!(
@@ -1720,7 +1720,7 @@ mod tests {
         assert_eq!(
             c.poll_timeout(),
             Some(Timestamp::from_micros(
-                deadline.as_micros() + 5 * US_PER_SEC
+                deadline.as_micros() + 5 * MICROS_PER_SEC
             )),
             "and re-armed half a timeout later"
         );
@@ -1732,7 +1732,7 @@ mod tests {
         c.mark_activity(Timestamp::ZERO);
         assert_eq!(
             c.poll_timeout(),
-            Some(Timestamp::from_micros(30 * US_PER_SEC))
+            Some(Timestamp::from_micros(30 * MICROS_PER_SEC))
         ); // 60 s / 2
     }
 
@@ -1742,7 +1742,7 @@ mod tests {
         c.mark_activity(Timestamp::ZERO);
         assert_eq!(c.poll_timeout(), None);
         assert!(
-            c.handle_timeout(Timestamp::from_micros(3600 * US_PER_SEC))
+            c.handle_timeout(Timestamp::from_micros(3600 * MICROS_PER_SEC))
                 .unwrap()
                 .is_none()
         );
@@ -1757,7 +1757,7 @@ mod tests {
         assert_eq!(c.keepalive_method(), Method::GetParameter);
         c.mark_activity(Timestamp::ZERO);
         let req = c
-            .handle_timeout(Timestamp::from_micros(10 * US_PER_SEC))
+            .handle_timeout(Timestamp::from_micros(10 * MICROS_PER_SEC))
             .unwrap()
             .expect("keepalive due");
         assert!(
@@ -1774,7 +1774,7 @@ mod tests {
         assert_eq!(c.keepalive_method(), Method::Options);
         c.mark_activity(Timestamp::ZERO);
         let req = c
-            .handle_timeout(Timestamp::from_micros(10 * US_PER_SEC))
+            .handle_timeout(Timestamp::from_micros(10 * MICROS_PER_SEC))
             .unwrap()
             .expect("keepalive due");
         assert!(
@@ -1791,7 +1791,7 @@ mod tests {
         assert_eq!(c.keepalive_method(), Method::Options);
         c.mark_activity(Timestamp::ZERO);
         let req = c
-            .handle_timeout(Timestamp::from_micros(10 * US_PER_SEC))
+            .handle_timeout(Timestamp::from_micros(10 * MICROS_PER_SEC))
             .unwrap()
             .expect("keepalive due");
         assert!(

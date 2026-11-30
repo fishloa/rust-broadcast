@@ -7,8 +7,9 @@
 
 use core::time::Duration;
 
-use crate::config::{PolicyConfig, Q8_SHIFT, US_PER_S, mul_q};
+use crate::config::{PolicyConfig, Q8_SHIFT, mul_q};
 use crate::time::{instant_micros, micros_as_duration, window_micros};
+use broadcast_common::units::MICROS_PER_SEC;
 
 /// Target follower and threshold calculator.
 #[derive(Clone, Copy, Debug)]
@@ -88,7 +89,8 @@ impl Policy {
     pub fn follow(&mut self, need_us: u64, now_us: u64) -> u64 {
         let raw = self.clamp(need_us);
         let dt = self.last_t.map_or(0, |t| now_us.saturating_sub(t));
-        let fall = u128::from(self.step_down_us_per_s) * u128::from(dt) / u128::from(US_PER_S);
+        let fall =
+            u128::from(self.step_down_us_per_s) * u128::from(dt) / u128::from(MICROS_PER_SEC);
         let fall = u64::try_from(fall).unwrap_or(u64::MAX);
         self.target = raw.max(self.target.saturating_sub(fall));
         self.last_t = Some(now_us);

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use test_fixtures::process::tool_available;
 
+use broadcast_common::units::NANOS_PER_SEC;
 use broadcast_hls::MasterPlaylist;
 use bytes::Bytes;
 use hls_runtime::server::{HlsOrigin, HlsOriginConfig};
@@ -137,7 +138,6 @@ fn set_init_reset_clears_frame_rate() {
 
 const IPHONE_30FPS: &str = "video/dolby-vision/iphone18promax-dv-p8.4-2160p30-7s.ts";
 const SEGMENT_TARGET_SECS: u32 = 1;
-const NANOS_PER_SEC: u64 = 1_000_000_000;
 
 fn ts_origin_fed_with(
     tracks: Vec<test_harness::collect::CollectedTrack>,
@@ -553,8 +553,7 @@ fn ts_segments(
 
 /// A segment summary's duration, in `Duration`.
 fn seg_duration(segment: &transmux::mux_stage::SegmentOut) -> Duration {
-    const NANOS_PER_SEC: u128 = 1_000_000_000;
-    let nanos = u128::from(segment.summary.duration).saturating_mul(NANOS_PER_SEC)
+    let nanos = u128::from(segment.summary.duration).saturating_mul(u128::from(NANOS_PER_SEC))
         / u128::from(segment.summary.timescale.max(1));
     Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
 }

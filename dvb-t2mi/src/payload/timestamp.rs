@@ -35,6 +35,7 @@
 //! - **Null timestamp**: all 80 data bits (seconds + subseconds + utco) are 1.
 //! - **Relative timestamp**: `seconds_since_2000 == 0` (and not null).
 
+use broadcast_common::units::{MICROS_PER_SEC, NANOS_PER_SEC};
 use broadcast_common::wire_enum;
 use broadcast_core::len::{need_in, need_out};
 
@@ -164,9 +165,9 @@ impl Bandwidth {
 /// Nanoseconds in one microsecond — `Tsub` numerator (`Tsub = 1/D µs`).
 const NANOS_PER_MICRO: u32 = 1_000;
 /// `Tsub` ticks in one second — `D × TICKS_PER_SECOND`.
-const TICKS_PER_SECOND: u64 = 1_000_000;
+const TICKS_PER_SECOND: u64 = MICROS_PER_SEC;
 /// Nanoseconds in one second.
-const NANOS_PER_SECOND: u128 = 1_000_000_000;
+const NANOS_PER_SECOND: u128 = NANOS_PER_SEC as u128;
 
 /// Offset of the byte carrying the reserved bits and `bw`.
 const RFU_AND_BW_OFFSET: usize = 0;
