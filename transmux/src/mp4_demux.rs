@@ -335,13 +335,6 @@ impl Mp4Demux {
         (self.buf.len(), self.buf.capacity())
     }
 
-    /// How the reader next wants its input: the byte range of the batch it is
-    /// collecting, or `None` when it parses forward-only.
-    #[must_use]
-    pub fn pending_batch(&self) -> Option<(u64, u64)> {
-        self.batch_range.map(|range| (range.offset, range.end()))
-    }
-
     /// Declare that the bytes fed so far end one sequential media segment and
     /// keep the `moov` and its track state for the next.
     ///

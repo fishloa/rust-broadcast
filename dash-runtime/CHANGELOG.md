@@ -4,12 +4,6 @@ All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
 
-### Known gaps (issue #4244)
-
-- `a_stream_whose_only_track_is_encrypted_is_fatal_unsupported_encryption`
-  (in `broadcast-client`) is marked ignored while the shared stage's
-  skipped-track behaviour is settled.
-
 ### Breaking
 
 - `selection::Policy` is deleted: `select` takes
@@ -18,8 +12,9 @@ All notable changes to dash-runtime will be documented in this file.
   separate `preferred_audio_language: Option<&str>` argument.
   `PullLimits::policy` is an `abr::Policy` and `PullLimits` gains
   `preferred_audio_language`.
-- The Representation demux is `transmux::segment_demux::SegmentDemux`: the
-  client no longer folds `Mp4Demux` events itself (issue #4244).
+- The Representation demux drives `transmux::segment_demux::SegmentDemux`:
+  the client no longer folds `Mp4Demux` events itself; its sample-encryption
+  and skipped-track rules are unchanged (issue #4244).
 
 ### Added
 

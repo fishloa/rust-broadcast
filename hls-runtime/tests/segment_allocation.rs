@@ -19,8 +19,7 @@ use url::Url;
 static COUNTER: ProcessCounting = ProcessCounting::new();
 
 /// Largest single allocation the demux call may make, as a fraction of the
-/// body: a per-segment concatenation is the whole body. Asserted again once
-/// issue #4244's shared stage carries the sample's size into its first feed.
+/// body: a per-segment concatenation is the whole body.
 const MAX_ALLOCATION_DIVISOR: usize = 4;
 /// Bytes in each fragment's one sample.
 const SAMPLE_BYTES: u32 = 4 * 1024;
@@ -105,15 +104,8 @@ fn demuxing_a_segment_allocates_nothing_near_its_length() {
         usize::try_from(FRAGMENTS).expect("fragment count"),
         "every fragment's one sample was demuxed"
     );
-    // Known gap, issue #4244: the shared stage feeds a segment in 64 KiB
-    // pieces and the MP4 reader starts copying out a batch sample as soon as
-    // its bytes arrive, so a segment that is one large sample grows the
-    // reader's buffer to the sample. The per-client stages this test was
-    // written for fed the whole body at once; the bound holds again once the
-    // stage feeds a piece big enough to carry the first sample (the attempt
-    // in #4244 was reverted because it broke a damaged-then-clean sequence).
-    eprintln!(
-        "allocation at issue #4244: {largest} bytes for a {combined}-byte init+segment, \
-         bound is 1/{MAX_ALLOCATION_DIVISOR}"
+    assert!(
+        largest < combined / MAX_ALLOCATION_DIVISOR,
+        "one allocation of {largest} bytes for a {combined}-byte init+segment"
     );
 }

@@ -798,12 +798,6 @@ fn an_unresolved_xlink_set_is_reported_as_the_xlink_feature() {
     );
 }
 
-// Known gap, issue #4244: the DASH demux is the shared
-// `transmux::segment_demux::SegmentDemux`, which drops a sample-encrypted
-// representation's tracks, so the stream no longer reaches a fatal
-// `UnsupportedEncryption` here. Re-enabling this is the exit condition for
-// #4244.
-#[ignore = "issue #4244: shared stage drops protected DASH tracks"]
 #[test]
 fn a_stream_whose_only_track_is_encrypted_is_fatal_unsupported_encryption() {
     use dash_common::world::World as W;

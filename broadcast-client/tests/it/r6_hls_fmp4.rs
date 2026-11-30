@@ -94,11 +94,6 @@ fn a_cbcs_video_track_in_a_plain_playlist_is_reported_not_dropped_silently() {
     encrypted_track_is_reported_once_while_audio_plays("mp4/h264-cbcs.mp4");
 }
 
-// Known gap, issue #4244: the shared stage reports a sample-encrypted track
-// as skipped when the init is announced, before the client can tell whether
-// the stream has any playable track left, so the report is not fatal here.
-// Re-enabling this is the exit condition for #4244.
-#[ignore = "issue #4244: skipped-track report precedes the empty-stream verdict"]
 #[test]
 fn a_stream_whose_every_track_is_skipped_ends_fatal_not_ended() {
     let events = play_split("mp4/h264-cenc.mp4", Some(AUDIO_TRACK));

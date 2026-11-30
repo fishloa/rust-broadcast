@@ -9,9 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The Smooth fragment demux is `transmux::segment_demux::SegmentDemux`: this
-  crate's own `Mp4Demux` event fold is deleted and the stage's output adapted
-  to the origin's and client's track shape (issue #4244).
+- The Smooth fragment demux drives `transmux::segment_demux::SegmentDemux`:
+  this crate's own `Mp4Demux` event fold is deleted; the restart after a
+  damaged fragment and the track shape the origin and client read are
+  unchanged (issue #4244).
 
 ### Added
 

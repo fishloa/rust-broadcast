@@ -99,10 +99,6 @@ fn large_fragment(manifest: &SmoothManifest) -> (Vec<u8>, Vec<u8>) {
     (init, fragment.bytes.to_vec())
 }
 
-// Known gap, issue #4244: the shared stage feeds a fragment in 64 KiB pieces
-// and the MP4 reader resolves split fragments piece by piece. Re-enabling
-// this is the exit condition for #4244.
-#[ignore = "issue #4244: shared stage over-resolves small, split fragments"]
 #[test]
 fn a_fragment_is_never_concatenated_with_the_init_segment() {
     let text = manifest_text();
