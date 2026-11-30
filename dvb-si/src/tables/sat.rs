@@ -887,24 +887,22 @@ pub enum SatBody {
     Raw(Vec<u8>),
 }
 
-fn sat_body_bytes(body: &SatBody) -> Result<Vec<u8>> {
+/// Encoded body length; an unencodable body reports 0 here and its error is
+/// returned by `serialize_into`. Counts bits only, so it allocates nothing.
+fn sat_body_serialized_len(body: &SatBody) -> usize {
     match body {
-        SatBody::Raw(v) => Ok(v.clone()),
+        SatBody::Raw(v) => v.len(),
         _ => {
-            let mut writer = BitWriter::new();
-            sat_body_write(body, &mut writer)?;
-            Ok(writer.into_vec())
+            let mut writer = BitWriter::counting();
+            match sat_body_write(body, &mut writer) {
+                Ok(()) => writer.bits_written().div_ceil(u8::BITS as usize),
+                Err(_) => 0,
+            }
         }
     }
 }
 
-/// Encoded body length; an unencodable body reports 0 here and its error is
-/// returned by `serialize_into`.
-fn sat_body_serialized_len(body: &SatBody) -> usize {
-    sat_body_bytes(body).map_or(0, |bytes| bytes.len())
-}
-
-fn sat_body_write(body: &SatBody, w: &mut BitWriter) -> Result<()> {
+fn sat_body_write(body: &SatBody, w: &mut BitWriter<'_>) -> Result<()> {
     match body {
         SatBody::PositionV2(b) => sat_write_position_v2(b, w)?,
         SatBody::CellFragment(b) => sat_write_cell_fragment(b, w)?,
@@ -916,7 +914,7 @@ fn sat_body_write(body: &SatBody, w: &mut BitWriter) -> Result<()> {
     Ok(())
 }
 
-fn sat_write_position_v2(b: &PositionV2Body, w: &mut BitWriter) -> Result<()> {
+fn sat_write_position_v2(b: &PositionV2Body, w: &mut BitWriter<'_>) -> Result<()> {
     for sat in &b.satellites {
         w.write_u(SATELLITE_ID_BITS, sat.satellite_id as u64)?;
         w.write_u(TRAILING_RESERVED_BITS, sat.reserved_zero_future_use.get())?;
@@ -964,7 +962,7 @@ fn sat_write_position_v2(b: &PositionV2Body, w: &mut BitWriter) -> Result<()> {
     Ok(())
 }
 
-fn sat_write_cell_fragment(b: &CellFragmentBody, w: &mut BitWriter) -> Result<()> {
+fn sat_write_cell_fragment(b: &CellFragmentBody, w: &mut BitWriter<'_>) -> Result<()> {
     for frag in &b.fragments {
         w.write_u(WORD_BITS, frag.cell_fragment_id as u64)?;
         w.write_u(1, frag.first_occurrence as u64)?;
@@ -1021,7 +1019,7 @@ fn sat_write_cell_fragment(b: &CellFragmentBody, w: &mut BitWriter) -> Result<()
     Ok(())
 }
 
-fn sat_write_time_association(b: &TimeAssociationBody, w: &mut BitWriter) -> Result<()> {
+fn sat_write_time_association(b: &TimeAssociationBody, w: &mut BitWriter<'_>) -> Result<()> {
     w.write_u(ASSOCIATION_TYPE_BITS, b.association_type.to_u8() as u64)?;
     if b.association_type.to_u8() == 1 {
         if let Some(ref li) = b.leap_info {
@@ -1046,7 +1044,10 @@ fn sat_write_time_association(b: &TimeAssociationBody, w: &mut BitWriter) -> Res
     Ok(())
 }
 
-fn sat_write_beamhopping_time_plan(b: &BeamhoppingTimePlanBody, w: &mut BitWriter) -> Result<()> {
+fn sat_write_beamhopping_time_plan(
+    b: &BeamhoppingTimePlanBody,
+    w: &mut BitWriter<'_>,
+) -> Result<()> {
     for plan in &b.plans {
         w.write_u(WORD_BITS, plan.beamhopping_time_plan_id as u64)?;
         w.write_u(RESERVED_FIELD_BITS, plan.reserved_zero_future_use_4.get())?;
@@ -1170,7 +1171,7 @@ fn sat_write_beamhopping_time_plan(b: &BeamhoppingTimePlanBody, w: &mut BitWrite
     Ok(())
 }
 
-fn sat_write_position_v3(b: &PositionV3Body, w: &mut BitWriter) -> Result<()> {
+fn sat_write_position_v3(b: &PositionV3Body, w: &mut BitWriter<'_>) -> Result<()> {
     w.write_u(OEM_VERSION_BITS, b.oem_version_major as u64)?;
     w.write_u(OEM_VERSION_BITS, b.oem_version_minor as u64)?;
     w.write_u(YEAR_BITS, b.creation_date_year as u64)?;
@@ -2148,8 +2149,12 @@ impl Serialize for SatSection {
                 buf[body_start..body_start + v.len()].copy_from_slice(v);
             }
             _ => {
-                let bytes = sat_body_bytes(&self.body)?;
-                buf[body_start..body_start + bytes.len()].copy_from_slice(&bytes);
+                let body_byte_len = sat_body_serialized_len(&self.body);
+                for b in &mut buf[body_start..body_start + body_byte_len] {
+                    *b = 0;
+                }
+                let mut writer = BitWriter::over(&mut buf[body_start..body_start + body_byte_len]);
+                sat_body_write(&self.body, &mut writer)?;
             }
         }
         let body_end = HEADER_LEN + sat_body_serialized_len(&self.body);
@@ -3659,10 +3664,11 @@ mod tests {
         ];
         for body in &bodies {
             let len = sat_body_serialized_len(body);
-            let first = sat_body_bytes(body).unwrap();
-            let second = sat_body_bytes(body).unwrap();
-            assert_eq!(first.len(), len);
-            assert_eq!(first, second);
+            let mut dirty = vec![0xFFu8; len];
+            sat_body_write(body, &mut BitWriter::over(&mut dirty)).unwrap();
+            let mut clean = vec![0x00u8; len];
+            sat_body_write(body, &mut BitWriter::over(&mut clean)).unwrap();
+            assert_eq!(dirty, clean);
         }
     }
 
@@ -3819,7 +3825,9 @@ mod tests {
     #[test]
     fn serialized_len_is_the_encoded_length_and_an_overlong_body_is_rejected() {
         let sat = oversize_v3(40_000);
-        let encoded = sat_body_bytes(&sat.body).unwrap().len();
+        let mut growable = BitWriter::new();
+        sat_body_write(&sat.body, &mut growable).unwrap();
+        let encoded = growable.into_vec().len();
         assert_eq!(
             sat.serialized_len(),
             HEADER_LEN + encoded + super::super::CRC_LEN

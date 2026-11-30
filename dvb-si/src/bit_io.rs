@@ -169,29 +169,66 @@ impl<'a> BitReader<'a> {
     }
 }
 
-/// MSB-first bit writer; every field is range-checked. A thin error-mapping
-/// adapter over [`broadcast_core::bits::BitBuf`].
-#[derive(Default)]
-pub(crate) struct BitWriter {
-    inner: BitBuf,
+enum Sink<'a> {
+    Growable(BitBuf),
+    Fixed(broadcast_core::bits::BitWriter<'a>),
+    Counting(usize),
 }
 
-impl BitWriter {
+/// MSB-first bit writer; every field is range-checked. The one writer of this
+/// crate, over one of three sinks of [`broadcast_core::bits`]: a growable
+/// buffer ([`new`](Self::new)), a caller's fixed slice ([`over`](Self::over))
+/// or a bare bit count ([`counting`](Self::counting), which allocates nothing,
+/// for sizing).
+pub(crate) struct BitWriter<'a> {
+    sink: Sink<'a>,
+}
+
+impl BitWriter<'static> {
     pub(crate) fn new() -> Self {
-        Self::default()
+        Self {
+            sink: Sink::Growable(BitBuf::default()),
+        }
+    }
+
+    /// A writer that only counts the bits it is given.
+    pub(crate) fn counting() -> Self {
+        Self {
+            sink: Sink::Counting(0),
+        }
+    }
+}
+
+impl<'a> BitWriter<'a> {
+    /// A writer into `buf`; a field that does not fit is an error, never a
+    /// silent truncation.
+    pub(crate) fn over(buf: &'a mut [u8]) -> Self {
+        Self {
+            sink: Sink::Fixed(broadcast_core::bits::BitWriter::new(buf)),
+        }
     }
 
     /// Append `value` as an `n`-bit field named `field`.
     pub(crate) fn put(&mut self, value: u64, n: usize, field: &'static str) -> Result<()> {
         let n32 = u32::try_from(n).unwrap_or(u32::MAX);
         let v = fit_bits(value, n32, field)?;
-        self.inner.write_bits(v, n32).map_err(|_| {
+        let overflow = || {
             Error::FieldOverflow(FieldOverflow {
                 field,
                 value,
                 max: 0,
             })
-        })
+        };
+        match &mut self.sink {
+            Sink::Growable(buf) => buf.write_bits(v, n32).map_err(|_| overflow()),
+            Sink::Fixed(writer) => writer
+                .write_bits(v, n32)
+                .map_err(|e| Error::BufferTooShort(broadcast_core::error::BufferTooShort::from(e))),
+            Sink::Counting(bits) => {
+                *bits += n;
+                Ok(())
+            }
+        }
     }
 
     pub(crate) fn flag(&mut self, v: bool, field: &'static str) -> Result<()> {
@@ -219,24 +256,34 @@ impl BitWriter {
     }
 
     /// Bits written so far.
-    #[cfg(test)]
     pub(crate) fn bits_written(&self) -> usize {
-        self.inner.bits_written()
+        match &self.sink {
+            Sink::Growable(buf) => buf.bits_written(),
+            Sink::Fixed(writer) => writer.bits_written(),
+            Sink::Counting(bits) => *bits,
+        }
     }
 
-    /// Append whole bytes. Errors (in release builds too) when the writer is
-    /// not byte aligned, instead of emitting shifted data.
+    /// Append whole bytes to a growable writer. Errors (in release builds
+    /// too) when the writer is not byte aligned, instead of emitting shifted
+    /// data.
     pub(crate) fn bytes(&mut self, b: &[u8]) -> Result<()> {
-        self.inner
-            .write_bytes(b)
-            .map_err(|_| Error::ValueOutOfRange {
-                field: "byte run",
-                reason: MISALIGNED_BYTES,
-            })
+        let misaligned = || Error::ValueOutOfRange {
+            field: "byte run",
+            reason: MISALIGNED_BYTES,
+        };
+        match &mut self.sink {
+            Sink::Growable(buf) => buf.write_bytes(b).map_err(|_| misaligned()),
+            Sink::Fixed(_) | Sink::Counting(_) => Err(misaligned()),
+        }
     }
 
+    /// The bytes written to a growable writer (empty for the other sinks).
     pub(crate) fn into_vec(self) -> Vec<u8> {
-        self.inner.into_vec()
+        match self.sink {
+            Sink::Growable(buf) => buf.into_vec(),
+            Sink::Fixed(_) | Sink::Counting(_) => Vec::new(),
+        }
     }
 }
 
