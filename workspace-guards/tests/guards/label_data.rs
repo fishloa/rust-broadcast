@@ -184,8 +184,9 @@ pub const TABLE: &[Crate] = &[
         // `Error` is a structured error. The NAL unit-type enums, `NalCodec`
         // and the coded-fact tables moved from `transmux`'s display module are
         // the spec labels, pinned. `AvcPicture` is a data-carrying
-        // classification ADT (`Field(AvcFieldInfo)`), not a spec-token label.
-        skip: &["Error", "AvcPicture"],
+        // classification ADT (`Field(AvcFieldInfo)`), not a spec-token label;
+        // nor is `SyncParse`, an audio-frame header walk's outcome.
+        skip: &["Error", "AvcPicture", "SyncParse", "PictureMessage"],
         expected: Some(&[
             "ActiveFormatDescription",
             "AfdSignal",
@@ -203,13 +204,14 @@ pub const TABLE: &[Crate] = &[
             "OverlapProcessOption",
             "ParseFinding",
             "PicStruct",
+            "RapKind",
             "SamplingFrequencyIndex",
             "SourceScanType",
             "TransferCharacteristics",
             "VideoFormat",
             "VideoScan",
         ]),
-        min_enums: Some(21),
+        min_enums: Some(22),
     },
     Crate {
         name: "broadcast-codec",

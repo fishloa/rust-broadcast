@@ -296,7 +296,7 @@ pub use ir::{
     INFERRED_VIDEO_FORMAT, MPEG2_INFERRED_COLOUR_CODE, MixType, ProgramNumber, SampleTrim,
     SupplementaryAudio, TrackId, UserDataCarriage,
 };
-pub use live_join::{DropReason, JoinDecision, JoinPolicy, JoinState, LiveJoin, RapKind};
+pub use live_join::{DropReason, JoinDecision, JoinPolicy, JoinState, LiveJoin};
 #[cfg(feature = "std")]
 pub use ll_dash::LlDashPackager;
 pub use ll_dash::LlSegmenter;

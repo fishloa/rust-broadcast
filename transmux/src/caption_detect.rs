@@ -37,11 +37,6 @@ use cc_data::{CcData, CcType};
 use dvb_si::descriptors::atsc_caption_service::{AtscCaptionKind, AtscCaptionService};
 use dvb_si::descriptors::{AnyDescriptor, DescriptorRegistry};
 
-const CC_DATA_HEADER_LEN: usize = 2;
-const CC_TRIPLET_LEN: usize = 3;
-const CC_DATA_MARKER_LEN: usize = 1;
-const MPEG2_USER_IDENTIFIER_LEN: usize = 4;
-const MPEG2_ATSC_CC_USER_DATA_TYPE_CODE: u8 = 0x03;
 const CEA608_CHANNELS: [Cea608Channel; 4] = [
     Cea608Channel::Cc1,
     Cea608Channel::Cc2,
@@ -172,7 +167,7 @@ impl CaptionDetector {
     pub fn observe(&mut self, sample_data: &[u8]) -> bool {
         let cc_bytes = match self.carriage {
             Carriage::Sei(codec) => caption_cc_data(codec, sample_data, true, &mut self.findings),
-            Carriage::Mpeg2UserData => mpeg2_cc_data(sample_data),
+            Carriage::Mpeg2UserData => broadcast_bitstream::user_data::mpeg2_cc_data(sample_data),
         };
         if cc_bytes.is_empty() {
             return false;
@@ -180,12 +175,10 @@ impl CaptionDetector {
         let before = self.seen.len();
         let mut rest = cc_bytes.as_slice();
         while let Ok(cc) = CcData::parse(rest) {
-            let consumed =
-                CC_DATA_HEADER_LEN + cc.triplets.len() * CC_TRIPLET_LEN + CC_DATA_MARKER_LEN;
             if cc.process_cc_data_flag {
                 self.fold(&cc);
             }
-            rest = rest.get(consumed..).unwrap_or(&[]);
+            rest = rest.get(cc.consumed_len()..).unwrap_or(&[]);
         }
         self.seen.len() > before
     }
@@ -219,26 +212,6 @@ impl CaptionDetector {
             self.seen.insert(DetectedCaption::Cea708Service(service));
         }
     }
-}
-
-fn mpeg2_cc_data(au: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let (_, payloads) = broadcast_bitstream::h262::picture_user_data_payloads(au);
-    for payload in payloads {
-        if payload.len() < MPEG2_USER_IDENTIFIER_LEN {
-            continue;
-        }
-        let (identifier, body) = payload.split_at(MPEG2_USER_IDENTIFIER_LEN);
-        let is_atsc =
-            identifier == broadcast_bitstream::user_data::GA94_USER_IDENTIFIER.to_be_bytes();
-        if let Some((&type_code, cc)) = body.split_first()
-            && is_atsc
-            && type_code == MPEG2_ATSC_CC_USER_DATA_TYPE_CODE
-        {
-            out.extend_from_slice(cc);
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -280,7 +253,7 @@ mod tests {
     fn atsc_picture(triplets: &[[u8; 3]]) -> Vec<u8> {
         mpeg2_picture(
             *b"GA94",
-            MPEG2_ATSC_CC_USER_DATA_TYPE_CODE,
+            broadcast_bitstream::user_data::GA94_MPEG_CC_DATA_USER_DATA_TYPE_CODE,
             &cc_data(triplets),
         )
     }
@@ -394,7 +367,7 @@ mod tests {
         let cc = cc_data(&hi_on(0x14, 0x14, FIELD1));
         assert!(!d.observe(&mpeg2_picture(
             *b"DTG1",
-            MPEG2_ATSC_CC_USER_DATA_TYPE_CODE,
+            broadcast_bitstream::user_data::GA94_MPEG_CC_DATA_USER_DATA_TYPE_CODE,
             &cc
         )));
         assert!(!d.observe(&mpeg2_picture(*b"GA94", 0x06, &cc)));
@@ -410,7 +383,7 @@ mod tests {
         au.extend_from_slice(&[0x00, 0x01]);
         au.extend_from_slice(&USER_DATA_START);
         au.extend_from_slice(b"GA94");
-        au.push(MPEG2_ATSC_CC_USER_DATA_TYPE_CODE);
+        au.push(broadcast_bitstream::user_data::GA94_MPEG_CC_DATA_USER_DATA_TYPE_CODE);
         au.extend_from_slice(&cc_data(&hi_on(0x14, 0x14, FIELD1)));
         assert!(d.observe(&au));
         assert_eq!(

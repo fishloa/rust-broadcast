@@ -77,6 +77,8 @@ example_args() {
             echo "fixtures/ts/h264-aac.ts" ;;
         broadcast-bitstream/print_adts_headers)
             echo "fixtures/audio/aac.adts" ;;
+        broadcast-bitstream/split_audio_frames)
+            echo "adts fixtures/audio/aac.adts" ;;
         broadcast-bitstream/print_mpeg_audio_headers)
             echo "fixtures/audio/audio.mp3" ;;
         isobmff/heif_info) echo "fixtures/heif/thumb.heic" ;;

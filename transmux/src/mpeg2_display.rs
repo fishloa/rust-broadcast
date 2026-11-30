@@ -33,12 +33,12 @@ use broadcast_bitstream::facts::{
 };
 use broadcast_bitstream::h262::{
     ASPECT_SQUARE, SequenceHeaderGeometry, afd_from_mpeg2_user_data, find_sequence_header,
-    parse_sequence_at, picture_user_data_payloads,
+    mpeg2_is_sync, parse_sequence_at, picture_user_data_payloads,
 };
 
 use alloc::sync::Arc;
 use broadcast_bitstream::user_data::{
-    BAR_DATA_USER_DATA_TYPE_CODE, DTG1_USER_IDENTIFIER, GA94_USER_IDENTIFIER, USER_IDENTIFIER_LEN,
+    DTG1_USER_IDENTIFIER, USER_IDENTIFIER_LEN, bar_data_from_picture_user_data,
 };
 
 /// The outcome of [`Mpeg2DisplayTracker::observe`] for one access unit.
@@ -131,7 +131,7 @@ impl Mpeg2DisplayTracker {
 
     /// [`observe`](Self::observe) on `self` itself (the real step).
     fn step(&mut self, au: &[u8]) -> Mpeg2Outcome {
-        let random_access = crate::ts_demux::mpeg2_is_sync(au);
+        let random_access = mpeg2_is_sync(au);
         // A sequence_header() resets the area of interest (A/53 §6.2.4) and
         // re-defines the sequence geometry.
         if let Some(start) = find_sequence_header(au)
@@ -179,30 +179,17 @@ impl Mpeg2DisplayTracker {
             if afd_message.is_some() && bar.is_some() {
                 continue;
             }
-            if payload.len() < USER_IDENTIFIER_LEN {
-                continue;
+            if afd_message.is_none()
+                && let Some((identifier, body)) = payload.split_at_checked(USER_IDENTIFIER_LEN)
+                && identifier == DTG1_USER_IDENTIFIER.to_be_bytes()
+                && let Some(parsed) = afd_from_mpeg2_user_data(body)
+            {
+                afd_message = Some(parsed);
             }
-            let identifier = payload
-                .first_chunk::<USER_IDENTIFIER_LEN>()
-                .map(|b| u32::from_be_bytes(*b))
-                .unwrap_or_default();
-            let body = &payload[USER_IDENTIFIER_LEN..];
-            match identifier {
-                DTG1_USER_IDENTIFIER => {
-                    if afd_message.is_none()
-                        && let Some(parsed) = afd_from_mpeg2_user_data(body)
-                    {
-                        afd_message = Some(parsed);
-                    }
-                }
-                GA94_USER_IDENTIFIER => {
-                    if bar.is_none()
-                        && let Some(parsed) = bar_data_from_dvb1(body)
-                    {
-                        bar = Some(parsed);
-                    }
-                }
-                _ => {}
+            if bar.is_none()
+                && let Some(parsed) = bar_data_from_picture_user_data(payload)
+            {
+                bar = Some(parsed);
             }
         }
         if let Some(afd) = afd_message {
@@ -219,21 +206,6 @@ impl Mpeg2DisplayTracker {
             self.active_seen = true;
         }
     }
-}
-
-/// Parse a `DVB1_data()` bar-data message: `user_data_type_code` then
-/// `bar_data()` (TS 101 154 Table B.3/B.4/B.7). `Some(Some(..))` for a bar
-/// message carrying a signal, `Some(None)` for one with no bar flag set,
-/// `None` for another `user_data_type_code` or a truncated payload.
-fn bar_data_from_dvb1(body: &[u8]) -> Option<Option<BarData>> {
-    // The `DVB1_data()` body *is* the shared decoder's `user_data_type_code`
-    // + `bar_data()` tail (TS 101 154 Table B.3/B.4), so one parser serves
-    // both carriages.
-    let (&type_code, _) = body.split_first()?;
-    if type_code != BAR_DATA_USER_DATA_TYPE_CODE {
-        return None;
-    }
-    broadcast_bitstream::user_data::bar_data_from_ga94_payload(body).map(Some)
 }
 
 #[cfg(test)]
