@@ -107,8 +107,8 @@ pub(crate) fn unpack_aggregate(
         }
         let header = &body[offset..offset + AGG_SUB_MESSAGE_HEADER_LEN];
         let tag_type = MessageTypeId::from_u8(header[0]);
-        let data_size = read_u24_be(header, TAG_DATA_SIZE_AT) as usize;
-        let ts_low24 = read_u24_be(header, TAG_TIMESTAMP_AT);
+        let data_size = broadcast_core::wire::u24_at(header, TAG_DATA_SIZE_AT) as usize;
+        let ts_low24 = broadcast_core::wire::u24_at(header, TAG_TIMESTAMP_AT);
         // Same layout `flv_tag` writes (Annex E.4.1): the 24-bit
         // `Timestamp` field holds bits 0..=23, `TimestampExtended`
         // holds the top 8.
@@ -129,7 +129,7 @@ pub(crate) fn unpack_aggregate(
                 return Ok(());
             }
         };
-        let back_pointer = crate::be_u32(body, back_end - AGG_BACK_POINTER_LEN);
+        let back_pointer = broadcast_core::wire::u32_at(body, back_end - AGG_BACK_POINTER_LEN);
         let expected_back_pointer = match broadcast_core::len::fit_u32(
             AGG_SUB_MESSAGE_HEADER_LEN + data_size,
             "Back Pointer",
@@ -426,7 +426,7 @@ impl<'a> FlvTag<'a> {
     /// [`RtmpError::BufferTooShort`] if `bytes` does not hold a full header.
     pub fn data_size(bytes: &'a [u8]) -> FlvResult<usize> {
         need_in(bytes, FLV_TAG_HEADER_LEN, "FLV tag header")?;
-        let data_size = read_u24_be(bytes, TAG_DATA_SIZE_AT);
+        let data_size = broadcast_core::wire::u24_at(bytes, TAG_DATA_SIZE_AT);
         usize::try_from(data_size).map_err(|_| RtmpError::Malformed {
             what: "FLV tag DataSize",
         })
@@ -524,10 +524,10 @@ impl FlvTagHeader {
     pub fn parse(bytes: &[u8]) -> FlvResult<Self> {
         need_in(bytes, FLV_TAG_HEADER_LEN, "FLV tag header")?;
         let field = |at: usize| bytes.get(at).copied().unwrap_or_default();
-        let data_size = read_u24_be(bytes, TAG_DATA_SIZE_AT);
-        let ts_low24 = read_u24_be(bytes, TAG_TIMESTAMP_AT);
+        let data_size = broadcast_core::wire::u24_at(bytes, TAG_DATA_SIZE_AT);
+        let ts_low24 = broadcast_core::wire::u24_at(bytes, TAG_TIMESTAMP_AT);
         let ts_extended = u32::from(field(TAG_TIMESTAMP_EXTENDED_AT));
-        let stream_id = read_u24_be(bytes, TAG_STREAM_ID_AT);
+        let stream_id = broadcast_core::wire::u24_at(bytes, TAG_STREAM_ID_AT);
         Ok(Self {
             tag_type: TagType::from_byte(field(0)),
             data_size,
@@ -643,14 +643,6 @@ const TAG_STREAM_ID_AT: usize = 8;
 const U24_LEN: usize = 3;
 /// Byte width of a u32 field.
 const U32_LEN: usize = core::mem::size_of::<u32>();
-/// Read a big-endian UI24 field at `offset` of `bytes`.
-fn read_u24_be(bytes: &[u8], offset: usize) -> u32 {
-    const FIELD_LEN: usize = 3;
-    let mut field = [0_u8; core::mem::size_of::<u32>()];
-    field[core::mem::size_of::<u32>() - FIELD_LEN..]
-        .copy_from_slice(&bytes[offset..offset + FIELD_LEN]);
-    u32::from_be_bytes(field)
-}
 /// The low 24 bits of a tag's `Timestamp` (§E.4.1), the part the UI24 field
 /// carries.
 const TIMESTAMP_LOW24_MASK: u32 = 0x00FF_FFFF;
