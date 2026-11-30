@@ -6,6 +6,7 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::wire::Reader;
 
 use broadcast_core::{Parse, Serialize};
 
@@ -13,7 +14,7 @@ use crate::ber::{BerLength, ber_length_size_for, decode_ber_length, encode_ber_l
 use crate::error::{Error, Result};
 use crate::types::{
     REGISTRY_VERSION_BYTE, RESERVED_KEY_BYTE, STRUCTURE_KIND_BYTE, U16_LEN, U32_LEN, U64_LEN,
-    UID_BATCH_HEADER_LEN, UL_LEN, be,
+    UID_BATCH_HEADER_LEN, UL_LEN,
 };
 use crate::types::{UidBatch, UlBytes, serialize_uid_batch, ul_bytes_from_prefix};
 
@@ -328,21 +329,24 @@ impl<'a> Parse<'a> for PartitionPack {
 
         const FIXED_FIELDS_LEN: usize = 2 + 2 + 4 + 8 + 8 + 8 + 8 + 8 + 4 + 8 + 4 + 16;
         need_in(v, FIXED_FIELDS_LEN, "Partition Pack fixed fields")?;
-        let u16_at = |o: usize| be::<U16_LEN>(v, o).map(u16::from_be_bytes);
-        let u32_at = |o: usize| be::<U32_LEN>(v, o).map(u32::from_be_bytes);
-        let u64_at = |o: usize| be::<U64_LEN>(v, o).map(u64::from_be_bytes);
-
-        let major_version = u16_at(MAJOR_VERSION_OFFSET)?;
-        let minor_version = u16_at(MINOR_VERSION_OFFSET)?;
-        let kag_size = u32_at(KAG_SIZE_OFFSET)?;
-        let this_partition = u64_at(THIS_PARTITION_OFFSET)?;
-        let previous_partition = u64_at(PREVIOUS_PARTITION_OFFSET)?;
-        let footer_partition = u64_at(FOOTER_PARTITION_OFFSET)?;
-        let header_byte_count = u64_at(HEADER_BYTE_COUNT_OFFSET)?;
-        let index_byte_count = u64_at(INDEX_BYTE_COUNT_OFFSET)?;
-        let index_sid = u32_at(INDEX_SID_OFFSET)?;
-        let body_offset = u64_at(BODY_OFFSET_FIELD)?;
-        let body_sid = u32_at(BODY_SID_OFFSET)?;
+        let major_version =
+            Reader::at(v, MAJOR_VERSION_OFFSET).u16("fixed-width big-endian field")?;
+        let minor_version =
+            Reader::at(v, MINOR_VERSION_OFFSET).u16("fixed-width big-endian field")?;
+        let kag_size = Reader::at(v, KAG_SIZE_OFFSET).u32("fixed-width big-endian field")?;
+        let this_partition =
+            Reader::at(v, THIS_PARTITION_OFFSET).u64("fixed-width big-endian field")?;
+        let previous_partition =
+            Reader::at(v, PREVIOUS_PARTITION_OFFSET).u64("fixed-width big-endian field")?;
+        let footer_partition =
+            Reader::at(v, FOOTER_PARTITION_OFFSET).u64("fixed-width big-endian field")?;
+        let header_byte_count =
+            Reader::at(v, HEADER_BYTE_COUNT_OFFSET).u64("fixed-width big-endian field")?;
+        let index_byte_count =
+            Reader::at(v, INDEX_BYTE_COUNT_OFFSET).u64("fixed-width big-endian field")?;
+        let index_sid = Reader::at(v, INDEX_SID_OFFSET).u32("fixed-width big-endian field")?;
+        let body_offset = Reader::at(v, BODY_OFFSET_FIELD).u64("fixed-width big-endian field")?;
+        let body_sid = Reader::at(v, BODY_SID_OFFSET).u32("fixed-width big-endian field")?;
         let operational_pattern: UlBytes = ul_bytes_from_prefix(&v[OPERATIONAL_PATTERN_OFFSET..]);
         let essence_containers_batch = UidBatch::parse(&v[ESSENCE_CONTAINERS_OFFSET..])?;
         let essence_containers = essence_containers_batch.items().to_vec();

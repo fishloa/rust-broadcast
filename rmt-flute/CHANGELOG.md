@@ -8,13 +8,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Every wire field is read (and written) through the checked
+  `broadcast_core::wire` family (`Reader`, `Writer`, `field`) instead of the
+  panicking `*_at` readers; accepted input and error values are
+  unchanged (owner decision Q5).
+
 ### Breaking
+
+- `LctHeader::parse` and `HeaderExtension::parse` (the `(value, used)` forms)
+  are `broadcast_core::ParsePrefix::parse_prefix`; their `Parse` impls are
+  unchanged.
 
 - The wire-format contract types now come from `broadcast-core`.
 
 ### Added
 
 - `EXT_CONTENT_LEN` (the fixed-length EXT_FDT/EXT_CENC content width, RFC 6726 §3.4.1/§3.4.3) and `SUBTYPE_TRAILING_LEN` (the reserved trailing bytes of a NORM_CMD sub-type word, RFC 5740 §4.2.3): the lengths those crates' public accessors name, so the signatures resolve to documented constants.
+
+### Changed
+
+- dependencies only tests/examples use moved to dev-dependencies (#4414).
+
 
 ## [0.11.0] - 2026-11-22
 ### Breaking

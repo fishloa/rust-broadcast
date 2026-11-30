@@ -79,6 +79,8 @@ All notable changes to this crate are documented here. The format follows
 
 ### Breaking
 
+- `ArchiveConfig::programme_service` is an `Option<ProgrammeService>` carrying the service id, the EIT section-gate bound and the `ResyncConfig`; `with_programme_service` takes a `ProgrammeService` and `ProgrammeLatch::new` takes one. `mpeg-ts` is now a normal dependency (#4384, #4399).
+
 - The library no longer chooses its own policy numbers. `ArchiveConfig::new`
   takes `store_retries` (the new `ArchiveConfig::store_retries`: how many
   times the `fs` recorder retries a segment whose store failed before it is a
@@ -126,6 +128,8 @@ All notable changes to this crate are documented here. The format follows
   and recovery never holds the period file (#4057).
 
 ### Changed
+
+- dependencies only tests/examples use moved to dev-dependencies (#4414).
 
 - A period playlist is read through the workspace's one bounded read under `broadcast_common::bounded::Limit`, and an over-limit file now fails with the new `PlaylistError::TooLarge { limit_name, limit_bytes }` naming the limit instead of being truncated at `MAX_PLAYLIST_BYTES + 1` and rejected later by the parser.
 

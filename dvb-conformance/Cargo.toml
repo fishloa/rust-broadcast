@@ -17,12 +17,13 @@ rustdoc-args = ["--cfg", "docsrs"]
 broadcast-common = { path = "../broadcast-common", version = "14.0.0", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
 dvb-si      = { path = "../dvb-si", version = "16.0.0", default-features = false, features = ["ts"] }
+mpeg-pes    = { path = "../mpeg-pes", version = "0.10.0", default-features = false }
 mpeg-ts     = { path = "../mpeg-ts", version = "0.10.0", default-features = false }
 serde       = { version = "1", default-features = false, optional = true, features = ["derive", "alloc"] }
 
 [features]
 default = ["std"]
-std     = ["broadcast-common/std", "broadcast-core/std", "dvb-si/std", "mpeg-ts/std", "serde?/std"]
+std     = ["broadcast-common/std", "broadcast-core/std", "dvb-si/std", "mpeg-pes/std", "mpeg-ts/std", "serde?/std"]
 
 serde = ["dep:serde", "dvb-si/serde"]
 

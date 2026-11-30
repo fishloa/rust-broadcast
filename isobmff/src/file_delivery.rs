@@ -28,7 +28,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u8, fit_u16, fit_u32, need_in, need_out};
-use broadcast_core::wire::{be_u16, be_u32, be_u64, u24_at};
+use broadcast_core::wire::{Reader, be_u16, be_u32, be_u64};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{
@@ -388,7 +388,7 @@ impl FdItemInformationBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE + U16_LEN, "fiin")?;
         let version = body[0];
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let entry_count = usize::from(be_u16(body, FULLBOX_EXTRA_SIZE, "fiin entry_count")?);
         let mut cursor = FULLBOX_EXTRA_SIZE + U16_LEN;
         let mut partition_entries = Vec::new();
@@ -695,7 +695,7 @@ impl FilePartitionBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE, "fpar")?;
         let version = body[0];
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let mut cursor = FULLBOX_EXTRA_SIZE;
         let item_id = if version == 0 {
             let value = u32::from(be_u16(body, cursor, "fpar item_ID")?);
@@ -923,7 +923,7 @@ macro_rules! reservoir_box {
                 pub fn parse_body(body: &[u8]) -> Result<Self> {
                     need_in(body, FULLBOX_EXTRA_SIZE, stringify!($ty))?;
                     let version = body[0];
-                    let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+                    let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
                     let mut cursor = FULLBOX_EXTRA_SIZE;
                     let entry_count = if version == 0 {
                         let value = usize::from(be_u16(body, cursor, "reservoir entry_count")?);
@@ -1288,7 +1288,7 @@ impl GroupIdToNameBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE + U16_LEN, "gitn")?;
         let version = body[0];
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let entry_count = usize::from(be_u16(body, FULLBOX_EXTRA_SIZE, "gitn entry_count")?);
         let mut cursor = FULLBOX_EXTRA_SIZE + U16_LEN;
         let mut names = Vec::with_capacity(bounded_entry_count(
@@ -1840,7 +1840,7 @@ impl FdConstructor {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         need_in(bytes, FD_CONSTRUCTOR_LEN, "FD constructor")?;
         let kind = bytes[0];
-        let data_length = u24_at(bytes, FD_ITEM_DATA_LENGTH_OFFSET);
+        let data_length = Reader::at(bytes, FD_ITEM_DATA_LENGTH_OFFSET).u24("u24 field")?;
         Ok(match kind {
             0 => {
                 let mut pad = [0u8; FD_CONSTRUCTOR_LEN - 1];
@@ -1885,8 +1885,8 @@ impl FdConstructor {
             },
             FD_XML_CONSTRUCTOR_TYPE => Self::Xml {
                 data_offset: be_u64(bytes, 1, "FD constructor data_offset")?,
-                data_length: u24_at(bytes, FD_XML_DATA_LENGTH_OFFSET),
-                reserved: u24_at(bytes, FD_XML_RESERVED_OFFSET),
+                data_length: Reader::at(bytes, FD_XML_DATA_LENGTH_OFFSET).u24("u24 field")?,
+                reserved: Reader::at(bytes, FD_XML_RESERVED_OFFSET).u24("u24 field")?,
             },
             _ => return Err(Error::InvalidInput("unknown FD constructor type")),
         })

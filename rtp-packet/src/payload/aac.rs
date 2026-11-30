@@ -8,7 +8,7 @@ use crate::header::RtpPacket;
 use alloc::vec::Vec;
 use broadcast_core::Parse;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
-use broadcast_core::wire::u16_at;
+use broadcast_core::wire::Reader;
 
 /// `sizeLength` of `AAC-hbr`: the AU-size field width in bits (RFC 3640
 /// §3.3.6).
@@ -124,7 +124,7 @@ pub fn reassemble(packets: &[Vec<u8>]) -> Result<Vec<AccessUnit>> {
                 what: "AAC AU-headers-length",
             }));
         }
-        let headers_bits = u16_at(payload, 0) as usize;
+        let headers_bits = Reader::new(payload).u16("AAC AU-headers-length")? as usize;
         let header_bytes = headers_bits.div_ceil(u8::BITS as usize);
         let num_headers = headers_bits / (AU_HEADER_LEN * u8::BITS as usize);
         let mut off = AU_HEADERS_LENGTH_LEN;
@@ -137,7 +137,7 @@ pub fn reassemble(packets: &[Vec<u8>]) -> Result<Vec<AccessUnit>> {
         }
         let mut sizes = Vec::with_capacity(num_headers);
         for h in 0..num_headers {
-            let header = u16_at(payload, off + h * AU_HEADER_LEN);
+            let header = Reader::at(payload, off + h * AU_HEADER_LEN).u16("AAC AU headers")?;
             sizes.push((header >> INDEX_LENGTH) as usize);
         }
         off += header_bytes;

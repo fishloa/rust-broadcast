@@ -43,6 +43,11 @@ use crate::header::{BBHEADER_LEN, Bbheader, Mode};
 use crate::issy::{ISSY_LONG_LEN, ISSY_SHORT_LEN};
 
 /// User packet size in Normal Mode (188 bytes = full MPEG-2 TS packet).
+///
+/// The UP length is a DVB-S2 concept (EN 302 307-1 §5.1.1, EN 302 755 §5.1.5)
+/// that equals `mpeg_ts::ts::TS_PACKET_SIZE` for a TS user packet; this crate
+/// depends on `broadcast-core` and `broadcast-common` only, so it states it
+/// here.
 pub const NM_UP_SIZE: usize = 188;
 
 /// Transport_error_indicator bit in TS header byte 1 (ISO/IEC 13818-1 §2.4.3.2).
@@ -60,7 +65,9 @@ const NM_DNP_LEN: usize = 1;
 /// Largest possible NM per-UP stride: CRC-8 + 187-byte UP + long ISSY + DNP.
 const NM_MAX_STRIDE: usize = NM_UP_SIZE + NM_ISSY_MAX_LEN + NM_DNP_LEN;
 
-/// MPEG-2 sync byte that CRC-8 replaces in NM.
+/// MPEG-2 sync byte that CRC-8 replaces in NM (ISO/IEC 13818-1 §2.4.3.2; the
+/// same value as `mpeg_ts::ts::TS_SYNC_BYTE`, stated here because this crate
+/// has no `mpeg-ts` dependency).
 pub const TS_SYNC_BYTE: u8 = 0x47;
 
 /// `SYNCD` value meaning no user packet starts in the data field, so all of

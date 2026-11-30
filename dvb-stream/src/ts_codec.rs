@@ -1,36 +1,52 @@
-//! 188-byte TS packet framing as a `tokio_util::codec::Decoder` (W1 SP1.1).
-//! Replaces `framer::TsFramer`'s hand-rolled read buffer: `FramedRead` owns the
-//! buffer and the read loop; this type owns only the resync/alignment state.
+//! 188-byte TS packet framing as a `tokio_util::codec::Decoder` (W1 SP1.1):
+//! a thin adapter over [`mpeg_ts::resync::TsResync`], which owns the sync
+//! search, the lock and the loss accounting. `FramedRead` owns the read
+//! buffer; this type owns only the `Decoder` plumbing, the RTP-header peel of
+//! datagram mode and the mapping of `TsResync`'s counters onto
+//! [`ResyncStats`].
 //!
 //! Both [`SectionStream`](crate::SectionStream) and
 //! [`T2miEventStream`](crate::T2miEventStream) use it, so the framing is
 //! implemented once (audit #1141 found two drifting copies of the old loop).
 
+use std::collections::VecDeque;
 use std::io;
+use std::num::NonZeroUsize;
 
-use bytes::{Buf, Bytes, BytesMut};
+use bytes::{Bytes, BytesMut};
+use mpeg_ts::resync::{PacketStride, ResyncConfig, TsResync, Unlocked};
 use rtp_packet::payload::mp2t::{self, SyncCheck};
 use tokio_util::codec::Decoder;
 
 use crate::ResyncStats;
-use crate::resync::{
-    TS_PACKET_SIZE, TS_SYNC_BYTE, resync, resync_confirmed, unconfirmed_candidate,
-};
+
+/// Sync bytes that declare lock: a sync byte and its successor one packet
+/// later.
+const CONFIRMATIONS: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1);
+
+/// This framer locks on two sync bytes at the 188-byte stride only, and drops
+/// at once the bytes that can no longer start a lock.
+const CONFIG: ResyncConfig = ResyncConfig::new(
+    CONFIRMATIONS,
+    &PacketStride::TS_ONLY,
+    Unlocked::DropUnalignable,
+);
 
 /// Frames a byte stream (or a stream of datagrams) into aligned 188-byte TS
 /// packets. `Item` is exactly one packet.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug)]
 pub struct TsDecoder {
-    synced: bool,
-    stats: ResyncStats,
+    resync: TsResync,
+    ready: VecDeque<Bytes>,
     datagram: bool,
+    discarded: u64,
 }
 
 impl TsDecoder {
     /// Byte-stream mode (file, TCP): alignment carries across reads.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        Self::with_mode(false)
     }
 
     /// Each buffer handed to `decode_eof` is one independent datagram (UDP):
@@ -38,84 +54,74 @@ impl TsDecoder {
     /// (#1036 / W-DS-2).
     #[must_use]
     pub fn datagram() -> Self {
+        Self::with_mode(true)
+    }
+
+    fn with_mode(datagram: bool) -> Self {
         Self {
-            datagram: true,
-            ..Self::default()
+            resync: TsResync::new(CONFIG),
+            ready: VecDeque::new(),
+            datagram,
+            discarded: 0,
         }
     }
 
     /// Resynchronisation counters accumulated so far.
     #[must_use]
     pub fn resync_stats(&self) -> ResyncStats {
-        self.stats
+        let stats = self.resync.stats();
+        ResyncStats {
+            resyncs: stats.locks,
+            bytes_discarded: self.discarded + self.resync.open_loss_bytes(),
+            desyncs: stats.resyncs,
+        }
+    }
+
+    fn take_losses(&mut self) {
+        for loss in self.resync.take_losses() {
+            if self.datagram || !loss.truncated_tail {
+                self.discarded += loss.dropped_bytes;
+            }
+        }
+    }
+
+    fn queue(&mut self, packets: impl IntoIterator<Item = [u8; mpeg_ts::ts::TS_PACKET_SIZE]>) {
+        self.ready
+            .extend(packets.into_iter().map(|p| Bytes::copy_from_slice(&p)));
+    }
+
+    /// Frame everything in `src` as one datagram: an RTP header (and padding)
+    /// around a whole-packet TS payload is peeled off first so the lattice
+    /// starts at the payload instead of being hunted for through the header
+    /// bytes (#1099 / W-DS-2).
+    fn feed_datagram(&mut self, src: &mut BytesMut) {
+        if src.is_empty() {
+            return;
+        }
+        let payload = match mp2t::ts_payload(src, SyncCheck::First) {
+            Some((off, len)) => &src[off..off + len],
+            None => &src[..],
+        };
+        let packets = self.resync.feed_datagram(payload);
+        src.clear();
+        self.queue(packets);
+        self.take_losses();
+    }
+
+    fn feed_stream(&mut self, src: &mut BytesMut) {
+        if src.is_empty() {
+            return;
+        }
+        let packets = self.resync.feed(src);
+        src.clear();
+        self.queue(packets);
+        self.take_losses();
     }
 }
 
-impl TsDecoder {
-    /// `lenient` accepts a lone sync byte that cannot yet be confirmed by a
-    /// second one a packet later: always for a datagram (no more bytes will
-    /// ever follow it) and at end of input, never mid-byte-stream.
-    fn decode_with(&mut self, src: &mut BytesMut, lenient: bool) -> io::Result<Option<Bytes>> {
-        loop {
-            if !self.synced {
-                if src.is_empty() {
-                    return Ok(None);
-                }
-                // A fresh datagram (`!synced` is only ever true here at a
-                // datagram boundary: a mid-datagram desync drops the rest
-                // whole): peel an RTP header off first so the TS lattice
-                // starts at the payload instead of being hunted for through
-                // the header bytes (#1099 / W-DS-2).
-                if self.datagram
-                    && let Some((off, len)) = mp2t::ts_payload(src, SyncCheck::First)
-                {
-                    src.advance(off);
-                    src.truncate(len);
-                }
-                let found = if lenient {
-                    resync(src)
-                } else {
-                    resync_confirmed(src)
-                };
-                match found {
-                    Some(off) => {
-                        src.advance(off);
-                        self.synced = true;
-                        self.stats.resyncs += 1;
-                        self.stats.bytes_discarded += off as u64;
-                    }
-                    None => {
-                        // Keep a trailing sync byte that more input may confirm;
-                        // everything before it is unalignable and discarded.
-                        let keep = if lenient {
-                            None
-                        } else {
-                            unconfirmed_candidate(src)
-                        };
-                        let drop = keep.unwrap_or(src.len());
-                        self.stats.bytes_discarded += drop as u64;
-                        src.advance(drop);
-                        return Ok(None);
-                    }
-                }
-            }
-            if src.len() < TS_PACKET_SIZE {
-                return Ok(None);
-            }
-            if src[0] != TS_SYNC_BYTE {
-                // Mid-stream desync. A datagram is dropped whole (its remainder
-                // is never stitched on); a byte stream skips one byte and
-                // re-locks on the next sync byte confirmed one packet later, so
-                // a single corrupt sync byte costs only its own packet.
-                self.stats.desyncs += 1;
-                let drop = if self.datagram { src.len() } else { 1 };
-                self.stats.bytes_discarded += drop as u64;
-                src.advance(drop);
-                self.synced = false;
-                continue;
-            }
-            return Ok(Some(src.split_to(TS_PACKET_SIZE).freeze()));
-        }
+impl Default for TsDecoder {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -124,22 +130,24 @@ impl Decoder for TsDecoder {
     type Error = io::Error;
 
     fn decode(&mut self, src: &mut BytesMut) -> io::Result<Option<Bytes>> {
-        self.decode_with(src, self.datagram)
+        if self.datagram {
+            self.feed_datagram(src);
+        } else {
+            self.feed_stream(src);
+        }
+        Ok(self.ready.pop_front())
     }
 
     fn decode_eof(&mut self, src: &mut BytesMut) -> io::Result<Option<Bytes>> {
-        if let Some(p) = self.decode_with(src, true)? {
-            return Ok(Some(p));
-        }
-        // End of input (stream mode) or end of datagram (datagram mode): a trailing
-        // partial packet is dropped. Stream mode ignores it silently (clean EOF);
-        // datagram mode counts it and forgets the sync state so the next datagram
-        // resyncs independently.
         if self.datagram {
-            self.stats.bytes_discarded += src.len() as u64;
-            self.synced = false;
+            self.feed_datagram(src);
+        } else {
+            self.feed_stream(src);
+            self.resync.finish();
+            let tail = self.resync.take_tail_packets();
+            self.queue(tail);
+            self.take_losses();
         }
-        src.clear();
-        Ok(None)
+        Ok(self.ready.pop_front())
     }
 }

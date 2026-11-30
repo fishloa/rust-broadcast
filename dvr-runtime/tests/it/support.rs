@@ -325,3 +325,16 @@ pub fn write_archive(
             .expect("poll");
     }
 }
+
+/// The programme-tracking bounds the tests use: large explicit values.
+pub fn programme(service_id: u16) -> dvr_runtime::ProgrammeService {
+    dvr_runtime::ProgrammeService::new(
+        service_id,
+        std::num::NonZeroUsize::MAX,
+        mpeg_ts::resync::ResyncConfig::new(
+            std::num::NonZeroUsize::MIN.saturating_add(mpeg_ts::resync::LOCK_CONFIRMATIONS - 1),
+            &mpeg_ts::resync::PacketStride::ALL,
+            mpeg_ts::resync::Unlocked::KeepWindow,
+        ),
+    )
+}

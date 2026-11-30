@@ -7,6 +7,7 @@
 use crate::error::{Error, Result};
 use crate::traits::OperationDef;
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 /// `opID` for delete_ControlWord_data (§8.3, Table 8-4).
@@ -24,8 +25,6 @@ pub const UPDATE_LEN: usize = 1 + 8 + 8 + 8; // CW_index + CW_A + CW_B + CW_C = 
 // Field byte offsets within `update_ControlWord_data()` (ANSI/SCTE 104 2023 §9.4.4).
 const CW_INDEX_OFFSET: usize = 0;
 const CW_A_OFFSET: usize = 1;
-const CW_B_OFFSET: usize = CW_A_OFFSET + core::mem::size_of::<u64>();
-const CW_C_OFFSET: usize = CW_B_OFFSET + core::mem::size_of::<u64>();
 
 /// delete_ControlWord_data() — §9.4.4, Table 9-10.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -78,11 +77,12 @@ impl<'a> Parse<'a> for UpdateControlWord {
     type Error = Error;
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, UPDATE_LEN, "update_ControlWord data")?;
+        let mut fields = Reader::at(bytes, CW_A_OFFSET);
         Ok(Self {
             cw_index: bytes[CW_INDEX_OFFSET],
-            cw_a: broadcast_core::wire::u64_at(bytes, CW_A_OFFSET),
-            cw_b: broadcast_core::wire::u64_at(bytes, CW_B_OFFSET),
-            cw_c: broadcast_core::wire::u64_at(bytes, CW_C_OFFSET),
+            cw_a: fields.u64("CW_A")?,
+            cw_b: fields.u64("CW_B")?,
+            cw_c: fields.u64("CW_C")?,
         })
     }
 }

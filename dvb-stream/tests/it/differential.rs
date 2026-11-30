@@ -49,7 +49,7 @@ async fn futures_util_poll_once<S: Stream + Unpin>(stream: &mut S) -> Option<S::
 /// Drive `SiDemux` synchronously on `data` (raw 188-byte-aligned bytes), using
 /// a fresh default demux, and return all emitted `SectionEvent`s.
 fn sync_oracle(data: &[u8]) -> Vec<dvb_si::demux::SectionEvent> {
-    let mut demux = SiDemux::new(SiDemuxConfig::default());
+    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
     let mut events = Vec::new();
     for pkt in data.chunks_exact(188) {
         for ev in demux.feed(pkt) {
@@ -81,7 +81,7 @@ async fn section_stream_matches_sync_oracle_m6() {
 
     // Async path: feed via in-memory Cursor.
     let cursor = tokio::io::BufReader::new(std::io::Cursor::new(data));
-    let stream = SectionStream::new(cursor);
+    let stream = SectionStream::new(cursor, core::num::NonZeroUsize::MAX);
     let async_events = collect_section_stream(stream).await;
 
     // Compare counts first for a cleaner failure message.
@@ -119,7 +119,7 @@ async fn section_stream_in_memory_cursor_produces_events() {
     let data = std::fs::read(test_fixtures::path(path)).expect("m6-single.ts fixture not found");
 
     let cursor = std::io::Cursor::new(data);
-    let stream = SectionStream::new(cursor);
+    let stream = SectionStream::new(cursor, core::num::NonZeroUsize::MAX);
 
     // HANG GUARD (issue #807): in-memory Cursor over a small fixture,
     // normally completes in well under a second. See `collect_section_stream`
@@ -180,7 +180,7 @@ async fn section_stream_one_byte_at_a_time_matches_oracle() {
         data: data.clone(),
         pos: 0,
     };
-    let stream = SectionStream::new(reader);
+    let stream = SectionStream::new(reader, core::num::NonZeroUsize::MAX);
     // HANG GUARD (issue #807): still in-memory, one byte at a time is slower
     // than the bulk cursor case above but still normally sub-second even for
     // a whole TS fixture; generous rather than a timing claim.
@@ -222,7 +222,7 @@ async fn section_stream_stats_after_completion() {
     let data_len = data.len();
 
     let cursor = std::io::Cursor::new(data);
-    let mut stream = SectionStream::new(cursor);
+    let mut stream = SectionStream::new(cursor, core::num::NonZeroUsize::MAX);
 
     // HANG GUARD (issue #807): in-memory cursor, normally sub-second; see
     // `collect_section_stream` above for the same reasoning.

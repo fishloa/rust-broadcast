@@ -22,6 +22,7 @@ use crate::objects::ca_pmt::{
 use alloc::vec::Vec;
 use broadcast_core::Serialize;
 use dvb_si::descriptors::DescriptorLoop;
+use dvb_si::descriptors::ca::CaDescriptor;
 use dvb_si::tables::pmt::PmtSection;
 use mpeg_ts::pid::Pid;
 
@@ -45,16 +46,6 @@ struct BuiltStream {
     ca_descriptors: Vec<u8>,
 }
 
-/// Bytes of `CA_system_id` (ISO/IEC 13818-1 §2.6.16).
-const CA_SYSTEM_ID_LEN: usize = core::mem::size_of::<u16>();
-
-/// The `CA_system_id` is the first two bytes of a `CA_descriptor` body
-/// (ISO/IEC 13818-1 §2.6.16), big-endian.
-fn ca_system_id(body: &[u8]) -> Option<u16> {
-    body.first_chunk::<CA_SYSTEM_ID_LEN>()
-        .map(|b| u16::from_be_bytes(*b))
-}
-
 /// Filter a descriptor loop to its `CA_descriptor()` entries (tag `0x09`),
 /// concatenating the surviving entries' verbatim TLV wire bytes. When `allowed`
 /// is `Some`, a `CA_descriptor` is kept only if its `CA_system_id` is in the
@@ -67,8 +58,8 @@ fn ca_descriptors_filtered(loop_: &DescriptorLoop<'_>, allowed: Option<&[u16]>) 
             continue;
         }
         if let Some(allow) = allowed {
-            match ca_system_id(body) {
-                Some(id) if allow.contains(&id) => {}
+            match CaDescriptor::from_body(body) {
+                Ok(ca) if allow.contains(&ca.ca_system_id) => {}
                 _ => continue,
             }
         }

@@ -2338,17 +2338,17 @@ pub(crate) mod tests {
         );
     }
 
-    /// The constructor-level corrupt PMT: a 5000-byte programme CA loop
+    /// The constructor-level corrupt PMT: a 5004-byte programme CA loop
     /// (CAID `0x0B00`), past dvb-ci's 4095-byte `program_info_length` cap.
     /// dvb-si's parse only 12-bit-checks lengths against the physical
     /// buffer, so this shape exists only via `PmtSection::new` — standing
     /// in for a corrupt reassembly reaching `add_service` as a value.
     fn corrupt_ca_section_ctor() -> PmtSection<'static> {
-        const LOOP: usize = 5000;
+        const LOOP: usize = 5004;
         let mut prog_info: Vec<u8> = Vec::with_capacity(LOOP);
-        for _ in 0..LOOP / 4 {
+        for _ in 0..LOOP / 6 {
             // CA_descriptor: CAID 0x0B00, CA_PID 0x0100 (4-byte body).
-            prog_info.extend_from_slice(&[0x09u8, 0x02, 0x0B, 0x00]);
+            prog_info.extend_from_slice(&[0x09u8, 0x04, 0x0B, 0x00, 0xE1, 0x00]);
         }
         assert_eq!(prog_info.len(), LOOP);
         PmtSection::new(

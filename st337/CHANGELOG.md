@@ -7,9 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Every wire field is read (and written) through the checked
+  `broadcast_core::wire` family (`Reader`, `Writer`, `field`) instead of the
+  panicking `*_at` readers (the local little-endian `le` helper is gone); accepted input and error values are
+  unchanged (owner decision Q5).
+
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.
+
+### Changed
+
+- dependencies only tests/examples use moved to dev-dependencies (#4414).
+
 
 ## [0.8.0] - 2026-11-22
 ### Breaking

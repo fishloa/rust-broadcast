@@ -1,6 +1,7 @@
 //! Adversarial-review findings (review/signalling-captions): FAILING
 //! regressions for confirmed defects; production code is untouched.
 
+use broadcast_core::ParsePrefix;
 use dvb_vbi::{DataUnit, DataUnitId, DataUnitPayload};
 
 /// #1106 added `DataUnit::stuffing`, documented "always 0 for `Stuffing` /
@@ -28,7 +29,7 @@ fn stuffing_count_on_opaque_or_stuffing_payload_round_trips_or_is_rejected() {
         if unit.serialize_into(&mut out).is_err() {
             continue;
         }
-        let (back, _) = DataUnit::parse(&out).unwrap();
+        let (back, _) = DataUnit::parse_prefix(&out).unwrap();
         assert_eq!(back, unit, "wire {out:02X?}");
     }
 }

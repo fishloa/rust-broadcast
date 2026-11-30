@@ -23,7 +23,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u8, fit_u16, fit_u32, need_in, need_out};
-use broadcast_core::wire::{be_u16, be_u32, i16_at, i32_at, u16_at, u32_at};
+use broadcast_core::wire::{Reader, be_u16, be_u32};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
@@ -470,9 +470,9 @@ fn inline_mask_len(
 fn read_signed(body: &[u8], cursor: &mut usize, width: usize, what: &'static str) -> Result<i32> {
     need_in(body, *cursor + width, what)?;
     let value = if width == WIDE_FIELD_LEN {
-        i32_at(body, *cursor)
+        Reader::at(body, *cursor).i32("i32 field")?
     } else {
-        i32::from(i16_at(body, *cursor))
+        i32::from(Reader::at(body, *cursor).i16("i16 field")?)
     };
     *cursor += width;
     Ok(value)
@@ -481,9 +481,9 @@ fn read_signed(body: &[u8], cursor: &mut usize, width: usize, what: &'static str
 fn read_unsigned(body: &[u8], cursor: &mut usize, width: usize, what: &'static str) -> Result<u32> {
     need_in(body, *cursor + width, what)?;
     let value = if width == WIDE_FIELD_LEN {
-        u32_at(body, *cursor)
+        Reader::at(body, *cursor).u32("u32 field")?
     } else {
-        u32::from(u16_at(body, *cursor))
+        u32::from(Reader::at(body, *cursor).u16("u16 field")?)
     };
     *cursor += width;
     Ok(value)
@@ -736,7 +736,7 @@ impl<'a> Parse<'a> for RegionTrackConfigBox {
         need_in(bytes, BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE, "rgaC")?;
         let body = crate::box_types::box_body(bytes, FULLBOX_EXTRA_SIZE, "rgaC")?;
         let version = body[0];
-        let flags = full_flags(body);
+        let flags = full_flags(body)?;
         let wide = flags & RGA_FIELD_LENGTH_SIZE != 0;
         let width = field_len(wide);
         let mut cursor = FULLBOX_EXTRA_SIZE;

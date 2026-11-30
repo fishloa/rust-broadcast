@@ -754,7 +754,7 @@ impl ArchiveWriter {
             _ => return Ok(Step::Idle),
         };
         if let Some(service) = self.config.programme_service
-            && current.service_id != service
+            && current.service_id != service.service_id
         {
             return Ok(Step::Idle);
         }
@@ -1750,6 +1750,18 @@ impl std::fmt::Debug for ArchiveWriter {
 
 #[cfg(test)]
 mod tests {
+    fn dvr_test_programme(service_id: u16) -> crate::ProgrammeService {
+        crate::ProgrammeService::new(
+            service_id,
+            std::num::NonZeroUsize::MAX,
+            mpeg_ts::resync::ResyncConfig::new(
+                std::num::NonZeroUsize::MIN.saturating_add(mpeg_ts::resync::LOCK_CONFIRMATIONS - 1),
+                &mpeg_ts::resync::PacketStride::ALL,
+                mpeg_ts::resync::Unlocked::KeepWindow,
+            ),
+        )
+    }
+
     use super::*;
     use crate::RetentionLimits;
     use crate::layout::ArchiveFile;
@@ -1873,9 +1885,13 @@ mod tests {
             0x4E,
             vec![event],
         );
-        dvb_si::epg::PresentEventTracker::new(SERVICE)
-            .on_section(&section)
-            .expect("a present event")
+        dvb_si::epg::PresentEventTracker::new(
+            SERVICE,
+            std::num::NonZeroUsize::MAX,
+            dvr_test_programme(SERVICE).resync,
+        )
+        .on_section(&section)
+        .expect("a present event")
     }
 
     fn wall(secs: i64) -> jiff::Timestamp {
@@ -1901,7 +1917,8 @@ mod tests {
 
     fn programmed(config: ArchiveConfig) -> ArchiveWriter {
         let mut writer =
-            ArchiveWriter::new(config.with_programme_service(SERVICE)).expect("writer");
+            ArchiveWriter::new(config.with_programme_service(dvr_test_programme(SERVICE)))
+                .expect("writer");
         if writer.is_fmp4() {
             writer
                 .on_inits(&[InitGeneration::new(

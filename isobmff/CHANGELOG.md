@@ -10,22 +10,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A `gmhd` whose `tcmi` carries bytes after its font name is kept opaque in its `minf`, so the progressive writer re-emits the source bytes (#4465).
-
 ### Documentation
-
 - The plain-box parsers (`styl`, `ftab`, `glbl`, `dvc1`, `dimC`, `diST` and the like) state that they write the 32-bit size header form, with a test pinning it (#4466).
-
 ### Added
-
 - `FragmentedWriter::{unindexed_fragments, indexed_fragments}`: the fragments the index no longer describes, and the records held (#4356).
-
 ### Breaking
-
 - `FragmentedWriter::with_mfra`/`with_sidx` take `Option<usize>` (the index window in fragments, `None` for no index) and `set_index_layout` takes the window as a second argument: the caller bounds the fragments an index is built over, the oldest fall out of it and are counted, and the unbounded combination cannot be requested (#4356).
-
-### Fixed
-
 - `FragmentedWriter` kept a record per flushed fragment forever, even with no `sidx`/`mfra` requested. It now keeps nothing unless an index form is set, and only the caller's window when one is (#4356).
+### Changed
+- Every wire field is read (and written) through the checked
+  `broadcast_core::wire` family (`Reader`, `Writer`, `field`) instead of the
+  panicking `*_at` readers and its local 24-bit, 16/32/64-bit reader and writer copies (`dvb_file`, `mp4esds`, `nalu_substream`, `emsg`, `box_support::put_u24`, `alac`'s `put`) are gone; accepted input and error values are
+  unchanged (owner decision Q5).
+- The `BitError` mapping and the checked bit writer of `ac3`, `avs3_audio`,
+  `threegpp` and `vvc_config` are `broadcast_core::bits`'s
+  `BitError::into_error`, `BitWriter::write_field` and `bytes_needed`; the
+  crate's private copies are gone and the error values are unchanged (#4248).
 
 ### Added
 
@@ -385,6 +385,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in a plain read and 3.2 MB under a 4 MiB budget (#4326).
 
 - The hint statistics boxes (`TrpyBox`, `NumpBox`, `TpylBox`, `DmedBox`, `DimmBox`, `DrepBox`, `TotlBox`, `NpckBox`, `TpayBox`, `PmaxBox`, `DmaxBox`, `TminBox`, `TmaxBox`, and the other boxes of the three statistics macros), `MaxrBox` and `PaytBox` are plain boxes: their `version()` and `flags()` accessors are removed (#4319, #4470).
+- `IndexInaccuracy::parse_prefix` is the `broadcast_core::ParsePrefix`
+  implementation.
 - `item_reader::HDLR` and `metadata::meta::HDLR` are removed: the `hdlr`
   four-CC is `init_segment::HDLR`.
 - `MovieHeaderBox::timescale` and `MediaHeaderBox::timescale` are

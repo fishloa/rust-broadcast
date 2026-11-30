@@ -7,7 +7,7 @@
 //! more octets than its value needs; preserving that width is what makes a
 //! re-serialize byte-identical.
 
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{Parse, ParsePrefix, Serialize};
 
 use crate::error::{Error, Result};
 
@@ -102,9 +102,31 @@ impl ElementId {
         octets_for(self.0)
     }
 
+    /// Write the id, returning the octets written.
+    pub fn write(self, out: &mut [u8]) -> Result<usize> {
+        let width = self.octets();
+        let have = out.len();
+        let target = out.get_mut(..width).ok_or(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort {
+                what: "Element ID output",
+                need: width,
+                have,
+            },
+        ))?;
+        for (index, slot) in target.iter_mut().enumerate() {
+            let shift = OCTET_BITS * (width - index - 1) as u32;
+            *slot = (self.0 >> shift) as u8;
+        }
+        Ok(width)
+    }
+}
+
+impl<'a> ParsePrefix<'a> for ElementId {
+    type Error = Error;
+
     /// Parse an Element ID from the front of `bytes`, returning it and the
     /// octets consumed.
-    pub fn parse(bytes: &[u8]) -> Result<(Self, usize)> {
+    fn parse_prefix(bytes: &'a [u8]) -> Result<(Self, usize)> {
         let first = *bytes.first().ok_or(Error::BufferTooShort(
             broadcast_core::error::BufferTooShort {
                 what: "Element ID",
@@ -131,24 +153,6 @@ impl ElementId {
             value = (value << OCTET_BITS) | u32::from(octet);
         }
         Ok((Self::try_from_raw(value)?, width))
-    }
-
-    /// Write the id, returning the octets written.
-    pub fn write(self, out: &mut [u8]) -> Result<usize> {
-        let width = self.octets();
-        let have = out.len();
-        let target = out.get_mut(..width).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                what: "Element ID output",
-                need: width,
-                have,
-            },
-        ))?;
-        for (index, slot) in target.iter_mut().enumerate() {
-            let shift = OCTET_BITS * (width - index - 1) as u32;
-            *slot = (self.0 >> shift) as u8;
-        }
-        Ok(width)
     }
 }
 
@@ -211,38 +215,6 @@ impl VintSize {
         matches!(self, Self::Unknown { .. })
     }
 
-    /// Parse an Element Data Size from the front of `bytes`, returning it and
-    /// the octets consumed.
-    pub fn parse(bytes: &[u8]) -> Result<(Self, usize)> {
-        let first = *bytes.first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                what: "Element Data Size",
-                need: 1,
-                have: 0,
-            },
-        ))?;
-        if first == 0 {
-            return Err(Error::VintZeroStart);
-        }
-        let width = VintWidth::try_new(vint_width_from_first(first))?;
-        let taken = bytes.get(..width.get()).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                what: "Element Data Size",
-                need: width.get(),
-                have: bytes.len(),
-            },
-        ))?;
-        let first_data = first & (VINT_FIRST_DATA_MASK >> (width.get() - 1));
-        let mut value = u64::from(first_data);
-        for &octet in &taken[1..] {
-            value = (value << OCTET_BITS) | u64::from(octet);
-        }
-        if value == data_mask(width) {
-            return Ok((Self::Unknown { width }, width.get()));
-        }
-        Ok((Self::Known { value, width }, width.get()))
-    }
-
     /// This size re-encoded for a new payload length, keeping the parsed
     /// width when it still fits. The unknown size stays unknown.
     pub fn resized(self, value: u64) -> Result<Self> {
@@ -297,11 +269,47 @@ impl VintSize {
     }
 }
 
+impl<'a> ParsePrefix<'a> for VintSize {
+    type Error = Error;
+
+    /// Parse an Element Data Size from the front of `bytes`, returning it and
+    /// the octets consumed.
+    fn parse_prefix(bytes: &'a [u8]) -> Result<(Self, usize)> {
+        let first = *bytes.first().ok_or(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort {
+                what: "Element Data Size",
+                need: 1,
+                have: 0,
+            },
+        ))?;
+        if first == 0 {
+            return Err(Error::VintZeroStart);
+        }
+        let width = VintWidth::try_new(vint_width_from_first(first))?;
+        let taken = bytes.get(..width.get()).ok_or(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort {
+                what: "Element Data Size",
+                need: width.get(),
+                have: bytes.len(),
+            },
+        ))?;
+        let first_data = first & (VINT_FIRST_DATA_MASK >> (width.get() - 1));
+        let mut value = u64::from(first_data);
+        for &octet in &taken[1..] {
+            value = (value << OCTET_BITS) | u64::from(octet);
+        }
+        if value == data_mask(width) {
+            return Ok((Self::Unknown { width }, width.get()));
+        }
+        Ok((Self::Known { value, width }, width.get()))
+    }
+}
+
 impl<'a> Parse<'a> for VintSize {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        Ok(Self::parse(bytes)?.0)
+        Ok(Self::parse_prefix(bytes)?.0)
     }
 }
 
@@ -360,11 +368,11 @@ mod tests {
     fn vint_one_byte_reads_the_value_and_the_unknown_marker() {
         // webm_demux's `vint_one_byte`: 0x81 -> width 1, value 1; 0xFF is the
         // one-octet unknown size (all data bits set).
-        let (size, used) = VintSize::parse(&[0x81]).unwrap();
+        let (size, used) = VintSize::parse_prefix(&[0x81]).unwrap();
         assert_eq!(used, 1);
         assert_eq!(size.value(), Some(1));
         assert_eq!(size.width().get(), 1);
-        let (size, used) = VintSize::parse(&[0xFF]).unwrap();
+        let (size, used) = VintSize::parse_prefix(&[0xFF]).unwrap();
         assert_eq!(used, 1);
         assert!(size.is_unknown());
         assert_eq!(size.width().get(), 1);
@@ -373,7 +381,7 @@ mod tests {
     #[test]
     fn vint_two_byte_reads_the_value() {
         // webm_demux's `vint_two_byte`: 0x40 0x02 -> width 2, value 2.
-        let (size, used) = VintSize::parse(&[0x40, 0x02]).unwrap();
+        let (size, used) = VintSize::parse_prefix(&[0x40, 0x02]).unwrap();
         assert_eq!(used, 2);
         assert_eq!(size.value(), Some(2));
         assert_eq!(size.width().get(), 2);
@@ -385,7 +393,7 @@ mod tests {
         // 0x01 starts an 8-octet VINT and the data bits are all zero, so this
         // is the known value 0 at width 8, never "truncated" or "unknown".
         let (size, used) =
-            VintSize::parse(&[0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]).unwrap();
+            VintSize::parse_prefix(&[0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]).unwrap();
         assert_eq!(used, 8);
         assert_eq!(size.value(), Some(0));
         assert_eq!(size.width().get(), 8);
@@ -394,12 +402,12 @@ mod tests {
 
     #[test]
     fn element_id_reads_with_marker_bits_kept() {
-        let (id, used) = ElementId::parse(&[0x18, 0x53, 0x80, 0x67]).unwrap();
+        let (id, used) = ElementId::parse_prefix(&[0x18, 0x53, 0x80, 0x67]).unwrap();
         assert_eq!(used, 4);
         assert_eq!(id.value(), 0x1853_8067);
         assert_eq!(id.octets(), 4);
 
-        let (id, used) = ElementId::parse(&[0xAE]).unwrap();
+        let (id, used) = ElementId::parse_prefix(&[0xAE]).unwrap();
         assert_eq!(used, 1);
         assert_eq!(id.value(), 0xAE);
     }
@@ -426,7 +434,7 @@ mod tests {
             let mut out = [0u8; MAX_ELEMENT_ID_OCTETS];
             let written = id.write(&mut out).unwrap();
             assert_eq!(&out[..written], &raw.to_be_bytes()[4 - written..]);
-            let (back, used) = ElementId::parse(&out[..written]).unwrap();
+            let (back, used) = ElementId::parse_prefix(&out[..written]).unwrap();
             assert_eq!(used, written);
             assert_eq!(back, id);
         }
@@ -435,7 +443,7 @@ mod tests {
     #[test]
     fn size_keeps_non_minimal_width() {
         // The vp9-opus.webm Segment declares a 3-octet size at 8-octet width.
-        let (size, used) = VintSize::parse(&[0x01, 0, 0, 0, 0, 0x01, 0x67, 0x02]).unwrap();
+        let (size, used) = VintSize::parse_prefix(&[0x01, 0, 0, 0, 0, 0x01, 0x67, 0x02]).unwrap();
         assert_eq!(used, 8);
         assert_eq!(size.value(), Some(0x1_6702));
         assert_eq!(size.width(), VintWidth::MAX);
@@ -456,7 +464,7 @@ mod tests {
             let mut out = encoded;
             let written = size.write(&mut out).unwrap();
             assert_eq!(written, width);
-            let (back, used) = VintSize::parse(&out).unwrap();
+            let (back, used) = VintSize::parse_prefix(&out).unwrap();
             assert_eq!(used, width);
             assert_eq!(back, size);
         }
@@ -464,7 +472,7 @@ mod tests {
 
     #[test]
     fn size_zero_is_known_not_unknown() {
-        let (size, used) = VintSize::parse(&[0x80]).unwrap();
+        let (size, used) = VintSize::parse_prefix(&[0x80]).unwrap();
         assert_eq!(used, 1);
         assert_eq!(
             size,

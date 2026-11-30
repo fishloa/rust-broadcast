@@ -20,12 +20,10 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u16, fit_u32, need_out};
-use broadcast_core::wire::{take, u16_at, u24_at, u32_at};
+use broadcast_core::wire::{Reader, U24_LEN, Writer, take};
 use broadcast_core::{Parse, Serialize};
 
-use crate::box_support::{
-    put, put_u24, uuid_full_box, uuid_full_box_len, write_uuid_full_box_header,
-};
+use crate::box_support::{put, uuid_full_box, uuid_full_box_len, write_uuid_full_box_header};
 use crate::box_types::{BOX_TYPE_SIZE, KEY_ID_LEN, UUID_TYPE_SIZE};
 use crate::error::{Error, Result};
 
@@ -179,14 +177,15 @@ impl PiffEncryptionParams {
         let mut kid = [0u8; KEY_ID_LEN];
         kid.copy_from_slice(&fields[ALGORITHM_ID_LEN + IV_SIZE_LEN..]);
         Ok(Self {
-            algorithm_id: u24_at(fields, 0),
+            algorithm_id: Reader::at(fields, 0).u24("u24 field")?,
             iv_size: fields[ALGORITHM_ID_LEN],
             kid,
         })
     }
 
     fn write(&self, buf: &mut [u8], cursor: &mut usize) -> Result<()> {
-        put_u24(buf, cursor, self.algorithm_id, "AlgorithmID")?;
+        Writer::at(buf, *cursor).u24::<Error>(self.algorithm_id, "AlgorithmID")?;
+        *cursor += U24_LEN;
         put(buf, cursor, &[self.iv_size]);
         put(buf, cursor, &self.kid);
         Ok(())
@@ -270,7 +269,8 @@ impl<'a> Parse<'a> for PiffProtectionSystemHeaderBox {
         let mut cursor = 0usize;
         let mut system_id = [0u8; KEY_ID_LEN];
         system_id.copy_from_slice(take(body, &mut cursor, KEY_ID_LEN, what)?);
-        let data_size = u32_at(take(body, &mut cursor, U32_LEN, what)?, 0) as usize;
+        let data_size =
+            Reader::at(take(body, &mut cursor, U32_LEN, what)?, 0).u32("u32 field")? as usize;
         let data = take(body, &mut cursor, data_size, what)?.to_vec();
         Ok(Self {
             version: full.version,
@@ -534,7 +534,8 @@ impl PiffSampleEncryptionBox {
         };
         let iv_size = usize::from(overrides.map_or(track_iv_size, |p| p.iv_size));
         let subsamples = full.flags & PSEC_FLAG_SUBSAMPLES != 0;
-        let sample_count = u32_at(take(body, &mut cursor, U32_LEN, what)?, 0) as usize;
+        let sample_count =
+            Reader::at(take(body, &mut cursor, U32_LEN, what)?, 0).u32("u32 field")? as usize;
         let min_entry = iv_size + if subsamples { U16_LEN } else { 0 };
         let room = body.len() - cursor;
         if (min_entry == 0 && sample_count != 0) || sample_count.saturating_mul(min_entry) > room {
@@ -547,15 +548,20 @@ impl PiffSampleEncryptionBox {
             let initialization_vector = take(body, &mut cursor, iv_size, what)?.to_vec();
             let mut map = Vec::new();
             if subsamples {
-                let count = usize::from(u16_at(take(body, &mut cursor, U16_LEN, what)?, 0));
+                let count = usize::from(
+                    Reader::at(take(body, &mut cursor, U16_LEN, what)?, 0).u16("u16 field")?,
+                );
                 let rows = take(body, &mut cursor, count * SUBSAMPLE_LEN, what)?;
                 map = rows
                     .chunks_exact(SUBSAMPLE_LEN)
-                    .map(|row| PiffSubsample {
-                        bytes_of_clear_data: u16_at(row, 0),
-                        bytes_of_encrypted_data: u32_at(row, U16_LEN),
+                    .map(|row| {
+                        let mut fields = Reader::new(row);
+                        Ok(PiffSubsample {
+                            bytes_of_clear_data: fields.u16(what)?,
+                            bytes_of_encrypted_data: fields.u32(what)?,
+                        })
                     })
-                    .collect();
+                    .collect::<Result<_>>()?;
             }
             entries.push(PiffSampleEntry {
                 initialization_vector,

@@ -54,6 +54,10 @@ pub const WRAP_33BIT: u64 = 1 << 33;
 /// step from a legal wrap.
 pub const WRAP_33BIT_HALF: u64 = WRAP_33BIT / 2;
 
+/// The 33-bit PTS/DTS counter space the functions below are built on.
+const PTS_SPACE: crate::modular::Modulus =
+    crate::modular::Modulus::new::<{ WRAP_33BIT.trailing_zeros() }>();
+
 /// Extend a running unwrapped 33-bit clock by the delta to the next raw
 /// value, correcting for a single wrap in either direction.
 ///
@@ -76,13 +80,7 @@ pub const WRAP_33BIT_HALF: u64 = WRAP_33BIT / 2;
 /// only then deciding whether it wrapped gets both directions right.
 #[must_use]
 pub fn unwrap_delta(prev_unwrapped: i128, prev_raw: u64, raw: u64) -> i128 {
-    let mut delta = raw as i128 - prev_raw as i128;
-    if delta > WRAP_33BIT_HALF as i128 {
-        delta -= WRAP_33BIT as i128; // wrapped backward across 2^33
-    } else if delta <= -(WRAP_33BIT_HALF as i128) {
-        delta += WRAP_33BIT as i128; // wrapped forward across 2^33
-    }
-    prev_unwrapped + delta
+    prev_unwrapped + i128::from(PTS_SPACE.signed(prev_raw, raw))
 }
 
 /// The modular forward distance from `from` to `to` on the 33-bit clock:
@@ -96,7 +94,7 @@ pub fn unwrap_delta(prev_unwrapped: i128, prev_raw: u64, raw: u64) -> i128 {
 /// supposed to be close in time.
 #[must_use]
 pub fn wrapping_forward_distance(from: u64, to: u64) -> u64 {
-    to.wrapping_sub(from) % WRAP_33BIT
+    PTS_SPACE.forward(from, to)
 }
 
 /// `(a + b) mod 2^33` — e.g. an SCTE-35 `pts_time` shifted by its
@@ -104,10 +102,7 @@ pub fn wrapping_forward_distance(from: u64, to: u64) -> u64 {
 /// the modulus are reduced first, so `add(WRAP_33BIT + 3, 0) == 3`.
 #[must_use]
 pub fn add(a: u64, b: u64) -> u64 {
-    let a = a % WRAP_33BIT;
-    let b = b % WRAP_33BIT;
-    // Each reduced operand is < 2^33, so the sum cannot overflow a u64.
-    (a + b) % WRAP_33BIT
+    PTS_SPACE.add(a, b)
 }
 
 /// `(a + delta) mod 2^33` where `delta` may be negative; the result is always
@@ -115,12 +110,7 @@ pub fn add(a: u64, b: u64) -> u64 {
 /// `add_signed(5, -10) == WRAP_33BIT - 5`.
 #[must_use]
 pub fn add_signed(a: u64, delta: i64) -> u64 {
-    // i128 intermediates: `delta` alone can be `i64::MIN`, and the sum must
-    // not wrap before the Euclidean reduction.
-    let sum = i128::from(a % WRAP_33BIT) + i128::from(delta);
-    let reduced = sum.rem_euclid(i128::from(WRAP_33BIT));
-    // `rem_euclid` by 2^33 is in `[0, 2^33)`, so the cast is lossless.
-    reduced as u64
+    PTS_SPACE.add_signed(a, delta)
 }
 
 /// The shortest signed distance from `from` to `to` on the 2^33 circle, in
@@ -129,14 +119,7 @@ pub fn add_signed(a: u64, delta: i64) -> u64 {
 /// across it reads negative, `signed_distance(5, WRAP_33BIT - 10) == -15`.
 #[must_use]
 pub fn signed_distance(from: u64, to: u64) -> i64 {
-    let forward = wrapping_forward_distance(from % WRAP_33BIT, to % WRAP_33BIT);
-    if forward <= WRAP_33BIT_HALF {
-        forward as i64 // `forward <= 2^32`: lossless
-    } else {
-        let back = WRAP_33BIT - forward;
-        // `back` is in `[1, 2^32)` here, so the negation cannot overflow.
-        -(back as i64)
-    }
+    PTS_SPACE.signed(from, to)
 }
 
 // ── 27 MHz PCR clock (ISO/IEC 13818-1 §2.4.3.5) ─────────────────────────────

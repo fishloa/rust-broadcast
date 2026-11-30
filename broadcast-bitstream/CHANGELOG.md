@@ -7,6 +7,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
+### Changed
+
+- Every wire field is read (and written) through the checked
+  `broadcast_core::wire` family (`Reader`, `Writer`, `field`) instead of the
+  panicking `*_at` readers (`dts_core`'s local `read_be_u32` is gone); accepted input and error values are
+  unchanged (owner decision Q5).
+
+- A finding's typed cause is `broadcast_core::error::WireError` (formerly
+  `broadcast_core::damage::DamageCause`).
+
+### Breaking
+
+- `bitreader::bit_error`, `bitreader::bytes_needed` and
+  `bitreader::write_bits_checked` are deleted: they were copies of the
+  bit-field glue that now lives once in `broadcast_core::bits`
+  (`BitError::into_error`, `bytes_needed`, `BitWriter::write_field`), with the
+  same error values (#4248).
+
 ### Added
 
 - The random-access-point classification, moved from `transmux`'s live-join

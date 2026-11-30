@@ -26,7 +26,7 @@ use broadcast_core::{Parse, Serialize};
 
 use crate::box_types::BOX_TYPE_SIZE;
 use crate::error::{Error, Result};
-use broadcast_core::wire::{be_u16, be_u32};
+use broadcast_core::wire::{Reader, be_u16, be_u32};
 
 /// Divisor that halves a denominator so `(num + den / ROUNDING_DIVISOR) / den`
 /// rounds a quotient to nearest.
@@ -1289,8 +1289,8 @@ impl<'a> Parse<'a> for ContentColourVolumeBox {
             let mut primaries = [(0i32, 0i32); CCLV_PRIMARIES];
             for slot in &mut primaries {
                 *slot = (
-                    broadcast_core::wire::i32_at(body, cursor),
-                    broadcast_core::wire::i32_at(body, cursor + core::mem::size_of::<i32>()),
+                    Reader::at(body, cursor).i32("i32 field")?,
+                    Reader::at(body, cursor + core::mem::size_of::<i32>()).i32("i32 field")?,
                 );
                 cursor += CCLV_PRIMARY_PAIR_LEN;
             }

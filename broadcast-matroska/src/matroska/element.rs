@@ -8,7 +8,7 @@
 
 use alloc::vec::Vec;
 
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{Parse, ParsePrefix, Serialize};
 
 use crate::ebml::ElementHeader;
 use crate::ebml::document::EbmlHeader;
@@ -482,7 +482,7 @@ impl<'a> Element<'a> {
                 value: u64::from(depth),
             });
         }
-        let (header, header_len) = ElementHeader::parse(bytes)?;
+        let (header, header_len) = ElementHeader::parse_prefix(bytes)?;
         let id = header.id().value();
         let Some(payload_len) = header.payload_len() else {
             return parse_unknown_sized(bytes, header, header_len, limits, depth);
@@ -547,7 +547,7 @@ fn parse_master_children<'a>(
     expected_id: u32,
     limits: &Limits,
 ) -> Result<(ElementHeader, Vec<Element<'a>>, usize)> {
-    let (header, header_len) = ElementHeader::parse(bytes)?;
+    let (header, header_len) = ElementHeader::parse_prefix(bytes)?;
     if header.id().value() != expected_id {
         return Err(Error::UnexpectedElement {
             expected: expected_id,
@@ -597,7 +597,7 @@ fn parse_children_until<'a>(
     let mut position = 0usize;
     while position < payload.len() {
         let rest = payload.get(position..).ok_or(Error::SizeOverflow)?;
-        let (next_id, _) = crate::ebml::ElementId::parse(rest)?;
+        let (next_id, _) = crate::ebml::ElementId::parse_prefix(rest)?;
         if stop_ids.contains(&next_id.value()) {
             break;
         }

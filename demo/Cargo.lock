@@ -151,7 +151,6 @@ dependencies = [
 name = "cc-data"
 version = "0.11.0"
 dependencies = [
- "broadcast-common",
  "broadcast-core",
  "serde",
  "thiserror",
@@ -249,6 +248,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "dvb-si",
+ "mpeg-pes",
  "mpeg-ts",
  "serde",
 ]

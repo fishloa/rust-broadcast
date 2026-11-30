@@ -78,16 +78,17 @@ impl<'a> CaDescriptor<'a> {
     }
 }
 
-impl<'a> Parse<'a> for CaDescriptor<'a> {
-    type Error = crate::error::Error;
-
-    fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let body = descriptor_body(
-            bytes,
-            TAG,
-            "CaDescriptor",
-            "unexpected tag for CA_descriptor",
-        )?;
+impl<'a> CaDescriptor<'a> {
+    /// Parse the descriptor from its body, the bytes after `descriptor_tag`
+    /// and `descriptor_length` (what a structural walk of a descriptor loop,
+    /// such as [`DescriptorLoop::raw_tags`](crate::descriptors::DescriptorLoop::raw_tags),
+    /// yields).
+    ///
+    /// # Errors
+    ///
+    /// `InvalidDescriptor` when the body is shorter than `CA_system_id` and
+    /// `CA_PID`.
+    pub fn from_body(body: &'a [u8]) -> Result<Self> {
         let (fixed, private_data) =
             body.split_first_chunk::<MIN_BODY_LEN>()
                 .ok_or(Error::InvalidDescriptor {
@@ -104,6 +105,20 @@ impl<'a> Parse<'a> for CaDescriptor<'a> {
             ca_pid,
             private_data,
         })
+    }
+}
+
+impl<'a> Parse<'a> for CaDescriptor<'a> {
+    type Error = crate::error::Error;
+
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        let body = descriptor_body(
+            bytes,
+            TAG,
+            "CaDescriptor",
+            "unexpected tag for CA_descriptor",
+        )?;
+        Self::from_body(body)
     }
 }
 

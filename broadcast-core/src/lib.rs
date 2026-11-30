@@ -5,9 +5,13 @@
 //! traits, checked field-width helpers ([`len`]), MSB-first bit I/O
 //! ([`bits`]), the shared error kinds ([`error`]), typed reserved-bit fields
 //! ([`reserved`]), the media [`timescale`](mod@timescale) codec, the
-//! container-independent CENC scheme identity ([`cenc`]) and the big-endian
-//! wire field readers ([`wire`]). Everything here is
-//! `#![no_std]` + `alloc` and depends on nothing but an optional `serde` derive.
+//! container-independent CENC scheme identity ([`cenc`]), the big-endian
+//! wire field readers ([`wire`]), the streaming-stage contract ([`stage`]:
+//! [`Stage`](stage::Stage), [`Demand`](stage::Demand) and the monotonic
+//! [`Instant`](stage::Instant) it is driven on) and the decimal time-unit
+//! ratios ([`units`]). Everything here is `#![no_std]` + `alloc` and depends
+//! on nothing but an optional `serde` derive (`std` adds only
+//! `Instant::from_instant`).
 //!
 //! The API of this crate is **meant to be frozen**: it is the stable floor
 //! that the wire-format crates build on, so they can add formats without a
@@ -26,6 +30,8 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
 
 pub mod bits;
 pub mod cenc;
@@ -33,12 +39,14 @@ pub mod damage;
 pub mod error;
 pub mod len;
 pub mod reserved;
+pub mod stage;
 pub mod timescale;
 pub mod traits;
+pub mod units;
 pub mod wire;
 
 pub use cenc::CencScheme;
-pub use traits::{Parse, Serialize};
+pub use traits::{Parse, ParsePrefix, Serialize};
 
 /// Generate a [`core::fmt::Display`] impl for a spec/field enum that delegates
 /// to an inherent `fn name(&self) -> &'static str`.

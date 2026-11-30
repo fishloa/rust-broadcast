@@ -8,6 +8,7 @@
 //! a leaf's payload is skipped, and a master's children are walked in place, so
 //! a capture is never held whole.
 
+use broadcast_core::ParsePrefix;
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::process::ExitCode;
@@ -53,7 +54,7 @@ impl Walker {
         self.file.seek(SeekFrom::Start(pos))?;
         let mut buf = [0u8; HEADER_BYTES];
         let read = read_up_to(&mut self.file, &mut buf)?;
-        let (header, used) = ElementHeader::parse(&buf[..read])?;
+        let (header, used) = ElementHeader::parse_prefix(&buf[..read])?;
         Ok((header, used))
     }
 

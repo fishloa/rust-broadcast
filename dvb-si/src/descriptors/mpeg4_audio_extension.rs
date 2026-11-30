@@ -10,8 +10,8 @@
 //! `audioSpecificConfig()` is ISO/IEC 14496-3 §1.6.2.1 (not vendored): it is
 //! carried as an opaque byte run of `ASC_size` bytes, by design.
 
+use crate::bit_io::{BITS_PER_BYTE, BitReader, BitWriter, impl_h222_descriptor};
 use crate::error::Result;
-use crate::h222_bits::{BITS_PER_BYTE, BitReader, BitWriter, impl_h222_descriptor};
 use alloc::vec::Vec;
 use broadcast_core::reserved::ReservedOnes;
 

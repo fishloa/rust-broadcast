@@ -22,7 +22,6 @@ use broadcast_common::Timestamp;
 use dvb_si::mux::{SectionInterval, SiMux};
 use mpeg_ts::mux::SectionPacketiser;
 use mpeg_ts::pid::{Pid, PidOutOfRange, well_known};
-use mpeg_ts::pusi::PusiReassembler;
 use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE, TsHeader, TsPacket};
 
 /// `transport_priority` bit in header byte 1 (ISO/IEC 13818-1 §2.4.3.2).
@@ -202,17 +201,4 @@ fn si_mux_upsert_takes_typed_pids() {
         .expect("PMT is schedulable");
     let pkts = mux.poll(Timestamp::ZERO);
     assert!(pkts.iter().all(|p| raw_pid(p) == 0x1000));
-}
-
-#[test]
-fn pusi_reassembler_filters_on_a_typed_pid() {
-    let pid = Pid::try_new(0x0004).unwrap();
-    let other = Pid::try_new(0x0005).unwrap();
-    let mut r = PusiReassembler::new(pid);
-    assert!(r.push(other, true, b"ignored").is_none());
-    assert!(r.push(pid, true, b"unit-a").is_none());
-    assert_eq!(
-        r.push(pid, true, b"unit-b").as_deref(),
-        Some(&b"unit-a"[..])
-    );
 }

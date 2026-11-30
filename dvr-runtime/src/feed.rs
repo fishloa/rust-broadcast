@@ -28,11 +28,15 @@ pub struct ProgrammeLatch {
 }
 
 impl ProgrammeLatch {
-    /// Track the EIT present event of `service_id`.
+    /// Track the EIT present event of `service`.
     #[must_use]
-    pub fn new(service_id: u16) -> Self {
+    pub fn new(service: crate::ProgrammeService) -> Self {
         Self {
-            tracker: PresentEventTracker::new(service_id),
+            tracker: PresentEventTracker::new(
+                service.service_id,
+                service.section_gate_capacity,
+                service.resync,
+            ),
             pending: None,
         }
     }
@@ -94,7 +98,7 @@ pub struct RecorderFeed {
 impl RecorderFeed {
     /// A feed that tracks the EIT programme of `programme_service`, if any.
     #[must_use]
-    pub fn new(programme_service: Option<u16>) -> Self {
+    pub fn new(programme_service: Option<crate::ProgrammeService>) -> Self {
         Self {
             state: Arc::new(Mutex::new(FeedState {
                 latch: programme_service.map(ProgrammeLatch::new),

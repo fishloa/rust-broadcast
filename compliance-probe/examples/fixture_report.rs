@@ -20,9 +20,33 @@ use std::time::Duration;
 use compliance_probe::Probe;
 use mpeg_ts::reader::PacketReader;
 
+/// Bytes one read asks the source for: this program's trade between syscall
+/// cost and memory.
+const READ_CHUNK_LEN: std::num::NonZeroUsize = match std::num::NonZeroUsize::new(1 << 20) {
+    Some(n) => n,
+    None => std::num::NonZeroUsize::MIN,
+};
+
+/// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride:
+/// this program's choice of how a capture is framed.
+const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new(
+    match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    },
+    &mpeg_ts::resync::PacketStride::ALL,
+    mpeg_ts::resync::Unlocked::KeepWindow,
+);
+
 /// Assumed inter-packet arrival interval. See this example's module docs for
 /// why this specific value, and why the choice matters at all.
 const INTER_PACKET_MICROS: u64 = 40;
+
+/// Bound on the probe's wire-keyed tables: this program's choice.
+const PROBE_SI_KEYS: std::num::NonZeroUsize = match std::num::NonZeroUsize::new(1024) {
+    Some(n) => n,
+    None => std::num::NonZeroUsize::MIN,
+};
 
 fn main() {
     // Fixtures live in the workspace-shared `fixtures/` tree, not under a
@@ -36,11 +60,11 @@ fn main() {
         )
     });
 
-    let mut probe = Probe::new(compliance_probe::PcrLimits::new(
-        core::time::Duration::from_secs(10),
-        0.1,
-    ));
-    for (i, packet) in PacketReader::new(file).enumerate() {
+    let mut probe = Probe::new(
+        PROBE_SI_KEYS,
+        compliance_probe::PcrLimits::new(core::time::Duration::from_secs(10), 0.1),
+    );
+    for (i, packet) in PacketReader::new(file, READ_CHUNK_LEN, RESYNC).enumerate() {
         let packet = packet.unwrap_or_else(|e| panic!("fixture read failed: {e}"));
         let t = Duration::from_micros(i as u64 * INTER_PACKET_MICROS);
         probe.feed_ts_packet(&packet, t);

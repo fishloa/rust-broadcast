@@ -2,22 +2,54 @@
 //!
 //! Reconstructs T2-MI packets from MPEG-2 TS payloads per ETSI TS 102 773 §6.1.1.
 
-use alloc::collections::VecDeque;
-
 use crate::crc::CRC_LEN;
 use crate::packet::{
     HEADER_LEN, PAYLOAD_LEN_BITS_OFFSET, PacketType, RFU_BYTE_OFFSET, SECOND_HEADER_BYTE_RFU_MASK,
     SUPERFRAME_BYTE_OFFSET,
 };
 
+/// How a T2-MI packet is delimited: its header's `payload_len_bits` gives the
+/// total length ([`implied_packet_len`]).
+struct T2miFraming;
+
+impl mpeg_ts::unit::Framing for T2miFraming {
+    fn length(&self, buf: &[u8]) -> mpeg_ts::unit::UnitLength {
+        implied_packet_len(buf).map_or(
+            mpeg_ts::unit::UnitLength::NeedMore,
+            mpeg_ts::unit::UnitLength::Total,
+        )
+    }
+}
+
+/// Largest T2-MI packet: header, a 16-bit `payload_len_bits` of payload and
+/// the CRC-32.
+const MAX_PACKET_LEN: usize =
+    HEADER_LEN + (u16::MAX as usize).div_ceil(u8::BITS as usize) + CRC_LEN;
+
 /// Per-PID T2-MI packet reassembler.
 ///
-/// Accepts TS payload slices with PUSI state and emits complete T2-MI packets.
-#[derive(Default)]
+/// Accepts TS payload slices with PUSI state and emits complete T2-MI packets:
+/// a [`mpeg_ts::unit::UnitReassembler`] with T2-MI framing, packets packed
+/// back to back (a lenient receiver parses on after one ends in a
+/// continuation) and the pointer authoritative (ETSI TS 102 773 §6.1.1).
 pub struct PacketReassembler {
-    buf: bytes::BytesMut,
-    synced: bool,
-    pending: VecDeque<bytes::Bytes>,
+    inner: mpeg_ts::unit::UnitReassembler<T2miFraming>,
+}
+
+impl Default for PacketReassembler {
+    fn default() -> Self {
+        Self {
+            inner: mpeg_ts::unit::UnitReassembler::new(
+                T2miFraming,
+                mpeg_ts::unit::UnitOptions::new(
+                    mpeg_ts::unit::AfterContinuation::ParseRest,
+                    mpeg_ts::unit::PointerCheck::Authoritative,
+                    mpeg_ts::unit::Duplicates::Any,
+                    core::num::NonZeroUsize::MIN.saturating_add(MAX_PACKET_LEN - 1),
+                ),
+            ),
+        }
+    }
 }
 
 /// Offsets of the two RFU bytes probed in a `packet_type`-stripped tail.
@@ -100,71 +132,33 @@ impl PacketReassembler {
     /// - T2-MI packets are packed back-to-back; a new one can start mid-payload.
     /// - If PUSI is clear, continuation bytes extend the current packet.
     pub fn feed(&mut self, payload: &[u8], pusi: bool) {
-        if payload.is_empty() {
-            return;
-        }
-
-        if pusi {
-            let ptr = payload[0] as usize;
-
-            // Bytes 1..boundary belong to the packet in progress (if synced).
-            let boundary = 1 + ptr;
-            if self.synced {
-                let end = boundary.min(payload.len());
-                if end > 1 {
-                    self.buf.extend_from_slice(&payload[1..end]);
-                }
-                // Try to extract complete packets from accumulated buffer
-                self.try_extract_packets();
-            }
-
-            // §6.1.1: pointer_field is authoritative — a new T2-MI packet
-            // starts exactly at `boundary`. Anything still buffered belongs to
-            // a packet that never completed (corrupt payload_len_bits or lost
-            // TS packets); drop it so the corruption cannot swallow the good
-            // packets that follow.
-            self.buf.clear();
-
-            if boundary <= payload.len() {
-                if boundary < payload.len() {
-                    self.buf.extend_from_slice(&payload[boundary..]);
-                    self.try_extract_packets();
-                }
-                // boundary == payload.len(): the new packet starts at the very
-                // end — zero bytes yet; continuation arrives on the next feed.
-                self.synced = true;
-            } else {
-                // pointer_field points past the payload — malformed; wait for
-                // the next PUSI to resync.
-                self.synced = false;
-            }
-        } else if self.synced {
-            // Continuation: all payload bytes extend current T2-MI packet
-            self.buf.extend_from_slice(payload);
-            self.try_extract_packets();
-        }
-        // !synced && !pusi: discard (waiting for first PUSI)
+        let _ = self.inner.feed(payload, pusi, None);
     }
 
-    /// Attempt to extract one or more complete T2-MI packets from buf.
-    fn try_extract_packets(&mut self) {
-        while let Some(total_packet_len) = implied_packet_len(&self.buf) {
-            if self.buf.len() < total_packet_len {
-                break;
-            }
-
-            let packet_bytes = self.buf.split_to(total_packet_len);
-            self.pending.push_back(packet_bytes.freeze());
-        }
+    /// Like [`feed`](Self::feed) for a TS packet's payload with its
+    /// `continuity_counter`: a legal repeat of the previous packet (same
+    /// counter, identical payload; ISO/IEC 13818-1 §2.4.3.3) is discarded and
+    /// reported as [`Fed::Duplicate`](mpeg_ts::unit::Fed::Duplicate).
+    pub fn feed_with_continuity(
+        &mut self,
+        payload: &[u8],
+        pusi: bool,
+        counter: mpeg_ts::ts::ContinuityCounter,
+    ) -> mpeg_ts::unit::Fed {
+        self.inner.feed(
+            payload,
+            pusi,
+            Some(mpeg_ts::unit::Continuity::new(counter, false)),
+        )
     }
 
     /// Drain the next completed T2-MI packet.
     pub fn pop_packet(&mut self) -> Option<bytes::Bytes> {
-        self.pending.pop_front()
+        self.inner.pop()
     }
 
     /// Take (clear) whatever bytes are currently buffered for the
-    /// in-progress packet, without touching `synced`/`pending`.
+    /// in-progress packet, without touching the sync state or the queue.
     ///
     /// Used by raw-mode resync (`pump.rs`, #1095 W-T2-1): after a CRC
     /// failure whose header-implied length may itself have been corrupted,
@@ -173,18 +167,18 @@ impl PacketReassembler {
     /// of being silently retained under a framing position that is no
     /// longer trusted.
     pub(crate) fn take_buffered(&mut self) -> bytes::Bytes {
-        self.buf.split().freeze()
+        self.inner.take_buffered()
     }
 
     /// Discard whatever bytes are currently buffered for the in-progress
-    /// packet, without touching `synced`/`pending`.
+    /// packet, without touching the sync state or the queue.
     ///
     /// Used by raw-mode resync (`pump.rs`, #1095 W-T2-1): the resync scan
     /// owns its own ordered copy of the stream, so after `take_buffered`
     /// the stale framing-relative partial must not linger in the
     /// reassembler, where a later PUSI would splice new bytes onto it.
     pub(crate) fn drop_buffered(&mut self) {
-        self.buf.clear();
+        self.inner.drop_buffered();
     }
 }
 
@@ -367,6 +361,25 @@ mod tests {
         ts2.extend_from_slice(&good);
         reasm.feed(&ts2, true);
         assert_eq!(&reasm.pop_packet().unwrap()[..], &good[..]);
+        assert!(reasm.pop_packet().is_none());
+    }
+
+    /// A legally repeated continuation packet (same counter, identical
+    /// payload) must not be appended twice (ISO/IEC 13818-1 2.4.3.3).
+    #[test]
+    fn a_duplicated_continuation_packet_yields_the_packet_once() {
+        use mpeg_ts::ts::ContinuityCounter;
+        let t2mi = make_t2mi_packet(0x00, 0, &[0xAA; 120]);
+        let mut first = vec![0x00u8];
+        first.extend_from_slice(&t2mi[..80]);
+        let counter = |v| ContinuityCounter::try_new(v).expect("4-bit");
+        let mut reasm = PacketReassembler::new();
+        reasm.feed_with_continuity(&first, true, counter(0));
+        reasm.feed_with_continuity(&t2mi[80..100], false, counter(1));
+        let repeat = reasm.feed_with_continuity(&t2mi[80..100], false, counter(1));
+        assert_eq!(repeat, mpeg_ts::unit::Fed::Duplicate);
+        reasm.feed_with_continuity(&t2mi[100..], false, counter(2));
+        assert_eq!(reasm.pop_packet().as_deref(), Some(&t2mi[..]));
         assert!(reasm.pop_packet().is_none());
     }
 }

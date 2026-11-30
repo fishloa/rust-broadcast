@@ -20,9 +20,8 @@ use super::sample::Sample;
 use super::track::TrackSpec;
 use crate::TrackId;
 use alloc::sync::Arc;
-use broadcast_core::damage::{
-    ByteRange, Damage, DamageCause, DamageKind, MediaTimeRange, Severity,
-};
+use broadcast_core::damage::{ByteRange, Damage, DamageKind, MediaTimeRange, Severity};
+use broadcast_core::error::WireError;
 use mpeg_ts::pid::Pid;
 
 /// A TS packet's size in bytes, widened for byte-offset arithmetic.
@@ -326,7 +325,7 @@ impl InputDegradation {
                 available,
             } => (
                 packet_range,
-                Some(DamageCause::from(broadcast_core::error::LengthMismatch {
+                Some(WireError::from(broadcast_core::error::LengthMismatch {
                     what: "PES_packet_length",
                     declared,
                     actual: available,

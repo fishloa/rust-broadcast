@@ -1,6 +1,7 @@
 //! LCT header validation (RFC 5651 §5.1): CCI/TSI/TOI lengths against the
 //! flag-derived field sizes, `HDR_LEN` consistency, and the close flags.
 
+use broadcast_core::ParsePrefix;
 use rmt_flute::{Error, LCT_VERSION, LctHeader, Toi, Tsi};
 
 fn header<'a>(cci: &'a [u8], tsi: Tsi, toi: Toi) -> LctHeader<'a> {
@@ -45,7 +46,7 @@ fn a_three_word_toi_round_trips() {
 
     let mut out = vec![0u8; h.serialized_len()];
     assert_eq!(h.serialize_into(&mut out).unwrap(), 20);
-    let (parsed, used) = LctHeader::parse(&out).unwrap();
+    let (parsed, used) = LctHeader::parse_prefix(&out).unwrap();
     assert_eq!(used, 20);
     assert_eq!(parsed, h);
 }
@@ -60,7 +61,7 @@ fn an_hdr_len_too_small_for_the_flags_is_inconsistent() {
     data[2] = 3;
     data[3] = 0;
     assert!(matches!(
-        LctHeader::parse(&data),
+        LctHeader::parse_prefix(&data),
         Err(Error::InconsistentLength { .. })
     ));
 }
@@ -75,7 +76,7 @@ fn the_close_session_and_close_object_bits_are_written_exactly() {
     let word = u16::from_be_bytes([out[0], out[1]]);
     assert_eq!(word & 0x0003, 0x0003, "A and B must both be set");
     assert!(
-        LctHeader::parse(&out).unwrap().0.close_object,
+        LctHeader::parse_prefix(&out).unwrap().0.close_object,
         "close object survives parse"
     );
 

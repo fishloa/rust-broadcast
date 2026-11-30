@@ -7,6 +7,7 @@ use crate::segments::{
     PAGE_ID_LEN, PAGE_ID_OFFSET, SEGMENT_LENGTH_LEN, SEGMENT_LENGTH_OFFSET, SEGMENT_TYPE_OFFSET,
 };
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 /// The display_definition_segment segment_type as listed in Table 7.
@@ -85,8 +86,9 @@ impl<'a> Parse<'a> for DisplayDefinitionSegment {
         if bytes[SEGMENT_TYPE_OFFSET] != SEGMENT_TYPE {
             return Err(Error::UnknownSegmentType(bytes[SEGMENT_TYPE_OFFSET]));
         }
-        let page_id = broadcast_core::wire::u16_at(bytes, PAGE_ID_OFFSET);
-        let segment_length = broadcast_core::wire::u16_at(bytes, SEGMENT_LENGTH_OFFSET) as usize;
+        let page_id = Reader::at(bytes, PAGE_ID_OFFSET).u16("PAGE_ID")?;
+        let segment_length =
+            Reader::at(bytes, SEGMENT_LENGTH_OFFSET).u16("SEGMENT_LENGTH")? as usize;
         let total = HEADER_LEN + segment_length;
         need_in(bytes, total, "display_definition_segment data")?;
         let body = &bytes[HEADER_LEN..HEADER_LEN + segment_length];
@@ -95,8 +97,8 @@ impl<'a> Parse<'a> for DisplayDefinitionSegment {
         let dds_version_number = b0 >> DDS_VERSION_SHIFT;
         let display_window_flag = (b0 & DISPLAY_WINDOW_FLAG_MASK) != 0;
         let reserved = b0 & RESERVED_MASK;
-        let display_width = broadcast_core::wire::u16_at(body, DISPLAY_WIDTH_OFFSET);
-        let display_height = broadcast_core::wire::u16_at(body, DISPLAY_HEIGHT_OFFSET);
+        let display_width = Reader::at(body, DISPLAY_WIDTH_OFFSET).u16("DISPLAY_WIDTH")?;
+        let display_height = Reader::at(body, DISPLAY_HEIGHT_OFFSET).u16("DISPLAY_HEIGHT")?;
 
         if display_window_flag {
             need_in(
@@ -112,22 +114,18 @@ impl<'a> Parse<'a> for DisplayDefinitionSegment {
                 reserved,
                 display_width,
                 display_height,
-                display_window_horizontal_position_minimum: Some(broadcast_core::wire::u16_at(
-                    dw,
-                    WINDOW_HORIZONTAL_MIN_OFFSET,
-                )),
-                display_window_horizontal_position_maximum: Some(broadcast_core::wire::u16_at(
-                    dw,
-                    WINDOW_HORIZONTAL_MAX_OFFSET,
-                )),
-                display_window_vertical_position_minimum: Some(broadcast_core::wire::u16_at(
-                    dw,
-                    WINDOW_VERTICAL_MIN_OFFSET,
-                )),
-                display_window_vertical_position_maximum: Some(broadcast_core::wire::u16_at(
-                    dw,
-                    WINDOW_VERTICAL_MAX_OFFSET,
-                )),
+                display_window_horizontal_position_minimum: Some(
+                    Reader::at(dw, WINDOW_HORIZONTAL_MIN_OFFSET).u16("WINDOW_HORIZONTAL_MIN")?,
+                ),
+                display_window_horizontal_position_maximum: Some(
+                    Reader::at(dw, WINDOW_HORIZONTAL_MAX_OFFSET).u16("WINDOW_HORIZONTAL_MAX")?,
+                ),
+                display_window_vertical_position_minimum: Some(
+                    Reader::at(dw, WINDOW_VERTICAL_MIN_OFFSET).u16("WINDOW_VERTICAL_MIN")?,
+                ),
+                display_window_vertical_position_maximum: Some(
+                    Reader::at(dw, WINDOW_VERTICAL_MAX_OFFSET).u16("WINDOW_VERTICAL_MAX")?,
+                ),
             })
         } else {
             Ok(DisplayDefinitionSegment {

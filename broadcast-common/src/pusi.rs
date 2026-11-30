@@ -8,10 +8,8 @@
 //! PUSI to the next, or to end of stream.
 //!
 //! [`PusiAccumulator`] is that one rule, written once. `mpeg-pes`'s
-//! `PesAssembler` and `mpeg-ts`'s `PusiReassembler` (which adds a PID filter)
-//! both wrap it, so a gating or memory-cap fix lands in a single place (audit
-//! r01-W13, #1074 — the two copies had diverged: one capped its buffer, the
-//! other let a PES with no following PUSI grow without bound).
+//! `PesAssembler` wraps it, so a gating or memory-cap fix lands in a single
+//! place (audit r01-W13, #1074).
 
 use alloc::vec::Vec;
 

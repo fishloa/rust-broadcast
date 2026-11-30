@@ -15,15 +15,18 @@
 //! # Example
 //!
 //! ```
-//! use mpeg_ts::resync::TsResync;
+//! use core::num::NonZeroUsize;
+//! use mpeg_ts::resync::{LOCK_CONFIRMATIONS, PacketStride, ResyncConfig, TsResync, Unlocked};
 //!
-//! let mut r = TsResync::new();
+//! let confirmations = NonZeroUsize::new(LOCK_CONFIRMATIONS).expect("non-zero");
+//! let mut r = TsResync::new(ResyncConfig::new(confirmations, &PacketStride::ALL, Unlocked::KeepWindow));
 //! // Feed arbitrary bytes (file chunks, UDP datagrams, etc.).
 //! let packets: Vec<[u8; 188]> = r.feed(b"some raw bytes");
 //! let stats = r.stats();
 //! ```
 
 use alloc::vec::Vec;
+use core::num::NonZeroUsize;
 
 use crate::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE};
 
@@ -42,8 +45,81 @@ pub const M2TS_PACKET_SIZE: usize = 192;
 /// Length of the `TP_extra_header` that precedes each TS packet in M2TS.
 pub const M2TS_EXTRA_HEADER_LEN: usize = M2TS_PACKET_SIZE - TS_PACKET_SIZE;
 
-/// Consecutive sync bytes at the candidate stride required to declare lock.
+/// Consecutive sync bytes at the candidate stride that the broadcast capture
+/// readers (files, TCP) require to declare lock; a caller states its own
+/// number in [`ResyncConfig`].
 pub const LOCK_CONFIRMATIONS: usize = 5;
+
+/// What a [`TsResync`] does with bytes received before it has locked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Unlocked {
+    /// Keep up to `confirmations` of the largest stride's packets of
+    /// not-yet-locked bytes in case a lock appears among them, and drop only
+    /// the excess before them.
+    KeepWindow,
+    /// Drop at once every byte that can no longer start a lock; keep only the
+    /// bytes from the first sync byte that more input could still confirm.
+    DropUnalignable,
+}
+
+impl Unlocked {
+    /// The policy's name.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::KeepWindow => "keep_window",
+            Self::DropUnalignable => "drop_unalignable",
+        }
+    }
+}
+broadcast_core::impl_spec_display!(Unlocked);
+
+/// What a [`TsResync`] must be told by its caller: how many consecutive sync
+/// bytes declare lock, which packet strides it may lock onto, and what it does
+/// with bytes before the lock. There is no default: a capture reader and a
+/// datagram framer want different values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResyncConfig {
+    confirmations: NonZeroUsize,
+    strides: &'static [PacketStride],
+    unlocked: Unlocked,
+}
+
+impl ResyncConfig {
+    /// A configuration locking after `confirmations` sync bytes at one of
+    /// `strides`, tried in the given order. `strides` must not be empty.
+    #[must_use]
+    pub const fn new(
+        confirmations: NonZeroUsize,
+        strides: &'static [PacketStride],
+        unlocked: Unlocked,
+    ) -> Self {
+        Self {
+            confirmations,
+            strides,
+            unlocked,
+        }
+    }
+
+    /// What happens to bytes before the lock.
+    #[must_use]
+    pub const fn unlocked(&self) -> Unlocked {
+        self.unlocked
+    }
+
+    /// Sync bytes required to declare lock.
+    #[must_use]
+    pub const fn confirmations(&self) -> NonZeroUsize {
+        self.confirmations
+    }
+
+    /// The strides that may be locked onto, in preference order.
+    #[must_use]
+    pub const fn strides(&self) -> &'static [PacketStride] {
+        self.strides
+    }
+}
 
 /// Detected packet size after locking.
 #[non_exhaustive]
@@ -60,6 +136,16 @@ pub enum PacketStride {
 }
 
 impl PacketStride {
+    /// Every stride, in the order a lock prefers them: 188, 192, 204.
+    pub const ALL: [PacketStride; 3] = [
+        PacketStride::Ts188,
+        PacketStride::M2ts192,
+        PacketStride::Rs204,
+    ];
+
+    /// Only the standard 188-byte stride.
+    pub const TS_ONLY: [PacketStride; 1] = [PacketStride::Ts188];
+
     /// Short machine-readable label for this stride.
     pub fn name(&self) -> &'static str {
         match self {
@@ -92,6 +178,8 @@ pub struct ResyncStats {
     pub resyncs: u64,
     /// Bytes skipped/dropped (junk before lock + sync-loss bytes).
     pub dropped_bytes: u64,
+    /// Times a lock was acquired, the first included.
+    pub locks: u64,
 }
 
 /// One span of bytes the resynchroniser discarded: either the bytes before
@@ -140,8 +228,9 @@ pub struct ResyncLoss {
 ///
 /// [`stats`](Self::stats) returns cumulative counters (packets emitted,
 /// resyncs, dropped bytes).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct TsResync {
+    config: ResyncConfig,
     buf: Vec<u8>,
     /// Logical read head into `buf`; compacted periodically.
     head: usize,
@@ -160,12 +249,28 @@ pub struct TsResync {
     /// before its stride's trailing bytes arrived (M2TS: the next packet's
     /// `TP_extra_header`).
     skip: usize,
+    /// Bytes of the open loss already counted in `stats.dropped_bytes` by
+    /// the eager drop of unalignable bytes.
+    eager_dropped: u64,
 }
 
 impl TsResync {
-    /// Create a new resynchroniser with an empty internal buffer.
-    pub fn new() -> Self {
-        Self::default()
+    /// Create a resynchroniser with an empty internal buffer, locking as
+    /// `config` says.
+    pub fn new(config: ResyncConfig) -> Self {
+        Self {
+            config,
+            buf: Vec::new(),
+            head: 0,
+            stride: None,
+            stats: ResyncStats::default(),
+            consumed: 0,
+            open_loss: None,
+            losses: Vec::new(),
+            tail: Vec::new(),
+            skip: 0,
+            eager_dropped: 0,
+        }
     }
 
     /// Feed `data` and emit every newly-aligned 188-byte TS packet.
@@ -199,16 +304,30 @@ impl TsResync {
         loop {
             match self.stride {
                 None => {
-                    if let Some((offset, s)) = find_sync(&self.buf[self.head..]) {
+                    if let Some((offset, s)) = find_sync(&self.buf[self.head..], &self.config) {
                         self.lock(offset, s);
                     } else {
-                        // Keep at most enough bytes to detect a future lock.
-                        let keep = LOCK_CONFIRMATIONS * RS_PACKET_SIZE;
-                        let tail_len = self.buf.len() - self.head;
-                        if tail_len > keep {
-                            let excess = tail_len - keep;
-                            self.stats.dropped_bytes += excess as u64;
-                            self.head += excess;
+                        match self.config.unlocked {
+                            Unlocked::DropUnalignable => {
+                                let keep_from =
+                                    first_possible_lock(&self.buf[self.head..], &self.config);
+                                if keep_from > 0 {
+                                    self.open_loss
+                                        .get_or_insert(self.consumed + self.head as u64);
+                                    self.head += keep_from;
+                                    self.stats.dropped_bytes += keep_from as u64;
+                                    self.eager_dropped += keep_from as u64;
+                                }
+                            }
+                            Unlocked::KeepWindow => {
+                                let keep = LOCK_CONFIRMATIONS * RS_PACKET_SIZE;
+                                let tail_len = self.buf.len() - self.head;
+                                if tail_len > keep {
+                                    let excess = tail_len - keep;
+                                    self.stats.dropped_bytes += excess as u64;
+                                    self.head += excess;
+                                }
+                            }
                         }
                         self.compact();
                         return emitted.len() - before;
@@ -270,6 +389,9 @@ impl TsResync {
     }
 
     fn lock(&mut self, offset: usize, stride: PacketStride) {
+        self.stats.locks += 1;
+        let eager = self.eager_dropped;
+        self.eager_dropped = 0;
         self.open_loss
             .get_or_insert(self.consumed + self.head as u64);
         self.head += offset;
@@ -277,7 +399,7 @@ impl TsResync {
         if let Some(start) = self.open_loss.take() {
             let end = self.consumed + self.head as u64;
             if end > start {
-                self.stats.dropped_bytes += end - start;
+                self.stats.dropped_bytes += (end - start).saturating_sub(eager);
                 self.losses.push(ResyncLoss {
                     offset: start,
                     dropped_bytes: end - start,
@@ -300,7 +422,7 @@ impl TsResync {
     /// [`take_losses`](Self::take_losses). The buffer is discarded.
     pub fn finish(&mut self) {
         if self.stride.is_none()
-            && let Some((offset, s)) = find_tail_sync(&self.buf[self.head..])
+            && let Some((offset, s)) = find_tail_sync(&self.buf[self.head..], &self.config)
         {
             self.lock(offset, s);
             let mut emitted = core::mem::take(&mut self.tail);
@@ -324,6 +446,7 @@ impl TsResync {
             });
         }
         self.stats.dropped_bytes += (self.buf.len() - self.head) as u64;
+        self.eager_dropped = 0;
         self.head = self.buf.len();
         self.compact();
     }
@@ -333,6 +456,67 @@ impl TsResync {
     /// of [`feed`](Self::feed).
     pub fn take_tail_packets(&mut self) -> Vec<[u8; TS_PACKET_SIZE]> {
         core::mem::take(&mut self.tail)
+    }
+
+    /// Bytes of the sync loss still open (dropped so far and not yet closed
+    /// by a re-lock), so a caller can account for them without waiting for
+    /// [`take_losses`](Self::take_losses).
+    pub fn open_loss_bytes(&self) -> u64 {
+        self.open_loss
+            .map_or(0, |start| self.consumed + self.head as u64 - start)
+    }
+
+    /// Datagram mode: `data` is one whole datagram, framed on its own. Any
+    /// earlier state is forgotten, the first sync byte is accepted without a
+    /// confirming successor when none fits (a lone `0x47` in a short
+    /// datagram), every consecutive 188-byte packet is emitted, and the rest
+    /// is dropped whole: after a packet whose sync byte is missing, or as a
+    /// truncated tail. Each dropped span is a [`ResyncLoss`]. Only the 188-byte
+    /// stride is framed; the configured strides and confirmations do not
+    /// apply.
+    pub fn feed_datagram(&mut self, data: &[u8]) -> Vec<[u8; TS_PACKET_SIZE]> {
+        let base = self.consumed;
+        self.consumed += data.len() as u64;
+        self.buf.clear();
+        self.head = 0;
+        self.stride = None;
+        self.open_loss = None;
+        self.skip = 0;
+        let mut out = Vec::new();
+        let Some(start) = resync(data) else {
+            self.record_loss(base, data.len(), false);
+            return out;
+        };
+        self.record_loss(base, start, false);
+        self.stats.locks += 1;
+        let mut pos = start;
+        while data.len() - pos >= TS_PACKET_SIZE {
+            if data[pos] != TS_SYNC_BYTE {
+                self.stats.resyncs += 1;
+                self.record_loss(base + pos as u64, data.len() - pos, false);
+                return out;
+            }
+            let mut packet = [0u8; TS_PACKET_SIZE];
+            packet.copy_from_slice(&data[pos..pos + TS_PACKET_SIZE]);
+            out.push(packet);
+            self.stats.packets += 1;
+            pos += TS_PACKET_SIZE;
+        }
+        self.record_loss(base + pos as u64, data.len() - pos, true);
+        out
+    }
+
+    fn record_loss(&mut self, offset: u64, len: usize, truncated_tail: bool) {
+        if len == 0 {
+            return;
+        }
+        self.stats.dropped_bytes += len as u64;
+        self.losses.push(ResyncLoss {
+            offset,
+            dropped_bytes: len as u64,
+            packet_index: self.stats.packets,
+            truncated_tail,
+        });
     }
 
     /// Accumulated statistics.
@@ -355,14 +539,16 @@ impl TsResync {
 /// positions `o + k*S` for `k = 0 .. LOCK_CONFIRMATIONS`.
 ///
 /// Returns `(offset, stride)` on success, or `None` if no lock is found.
-fn find_sync(buf: &[u8]) -> Option<(usize, PacketStride)> {
+fn find_sync(buf: &[u8], config: &ResyncConfig) -> Option<(usize, PacketStride)> {
     for o in 0..buf.len() {
         if buf[o] != TS_SYNC_BYTE {
             continue;
         }
-        if let Some(stride) = STRIDES
-            .into_iter()
-            .find(|stride| try_stride(buf, o, stride.packet_len()))
+        if let Some(stride) = config
+            .strides
+            .iter()
+            .copied()
+            .find(|stride| try_stride(buf, o, stride.packet_len(), config.confirmations.get()))
         {
             return Some((o, stride));
         }
@@ -370,17 +556,38 @@ fn find_sync(buf: &[u8]) -> Option<(usize, PacketStride)> {
     None
 }
 
-/// The strides [`find_sync`] and [`find_tail_sync`] try, in order.
-const STRIDES: [PacketStride; 3] = [
-    PacketStride::Ts188,
-    PacketStride::M2ts192,
-    PacketStride::Rs204,
-];
+/// The smallest offset at which a lock might still be confirmed once more
+/// bytes arrive (its sync byte holds at every confirmation position the buffer
+/// already covers, and at least one position lies beyond it), or `buf.len()`
+/// when no offset can lock: everything before it is unalignable.
+fn first_possible_lock(buf: &[u8], config: &ResyncConfig) -> usize {
+    let confirmations = config.confirmations.get();
+    (0..buf.len())
+        .find(|&o| {
+            buf[o] == TS_SYNC_BYTE
+                && config.strides.iter().any(|stride| {
+                    let s = stride.packet_len();
+                    let mut open = false;
+                    for k in 1..confirmations {
+                        let pos = o + k * s;
+                        if pos >= buf.len() {
+                            open = true;
+                            break;
+                        }
+                        if buf[pos] != TS_SYNC_BYTE {
+                            return false;
+                        }
+                    }
+                    open
+                })
+        })
+        .unwrap_or(buf.len())
+}
 
 /// End-of-input counterpart of [`find_sync`]: the smallest offset whose
 /// stride (188 first, then 192, then 204) holds a sync byte at every packet boundary
 /// the buffer still covers, with at least one whole packet.
-fn find_tail_sync(buf: &[u8]) -> Option<(usize, PacketStride)> {
+fn find_tail_sync(buf: &[u8], config: &ResyncConfig) -> Option<(usize, PacketStride)> {
     let chain = |o: usize, stride: PacketStride| {
         let need = emit_len(stride);
         o + need <= buf.len()
@@ -392,8 +599,10 @@ fn find_tail_sync(buf: &[u8]) -> Option<(usize, PacketStride)> {
     (0..buf.len())
         .filter(|&o| buf[o] == TS_SYNC_BYTE)
         .find_map(|o| {
-            STRIDES
-                .into_iter()
+            config
+                .strides
+                .iter()
+                .copied()
                 .find(|&stride| chain(o, stride))
                 .map(|stride| (o, stride))
         })
@@ -409,11 +618,11 @@ fn emit_len(stride: PacketStride) -> usize {
     }
 }
 
-/// Return `true` if `LOCK_CONFIRMATIONS` consecutive sync bytes exist at
+/// Return `true` if `confirmations` consecutive sync bytes exist at
 /// stride `s` starting from `offset` (the first is already known to be
 /// [`TS_SYNC_BYTE`]).
-fn try_stride(buf: &[u8], offset: usize, s: usize) -> bool {
-    for k in 1..LOCK_CONFIRMATIONS {
+fn try_stride(buf: &[u8], offset: usize, s: usize, confirmations: usize) -> bool {
+    for k in 1..confirmations {
         let pos = offset + k * s;
         if pos >= buf.len() || buf[pos] != TS_SYNC_BYTE {
             return false;
@@ -475,6 +684,22 @@ pub fn unconfirmed_candidate(buf: &[u8]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cfg() -> ResyncConfig {
+        ResyncConfig::new(
+            NonZeroUsize::MIN.saturating_add(LOCK_CONFIRMATIONS - 1),
+            &PacketStride::ALL,
+            Unlocked::KeepWindow,
+        )
+    }
+
+    fn two_ts_only() -> ResyncConfig {
+        ResyncConfig::new(
+            NonZeroUsize::MIN.saturating_add(1),
+            &PacketStride::TS_ONLY,
+            Unlocked::DropUnalignable,
+        )
+    }
     use alloc::vec;
     use alloc::vec::Vec;
     extern crate std;
@@ -524,7 +749,7 @@ mod tests {
         let packets: Vec<_> = (0u8..5).map(|i| ts_packet(i + 1)).collect();
         let data = concat_ts(&packets);
 
-        let mut r = TsResync::new();
+        let mut r = TsResync::new(cfg());
         let emitted = r.feed(&data);
 
         assert_eq!(emitted.len(), 5);
@@ -555,7 +780,7 @@ mod tests {
         // only four sync bytes sit at the 188-stride boundaries, so the
         // resynchroniser must NOT lock and must emit nothing (it buffers).
         let four = concat_ts(&(1u8..=4).map(ts_packet).collect::<Vec<_>>());
-        let mut r = TsResync::new();
+        let mut r = TsResync::new(cfg());
         assert_eq!(
             r.feed(&four).len(),
             0,
@@ -586,7 +811,7 @@ mod tests {
         let mut data: Vec<u8> = vec![0x00; junk_len];
         data.extend_from_slice(&stream);
 
-        let mut r = TsResync::new();
+        let mut r = TsResync::new(cfg());
         let emitted = r.feed(&data);
 
         assert_eq!(emitted.len(), 6);
@@ -618,7 +843,7 @@ mod tests {
         data.push(0x00);
         data.extend_from_slice(&clean[insert_at..]);
 
-        let mut r = TsResync::new();
+        let mut r = TsResync::new(cfg());
         let emitted = r.feed(&data);
 
         let s = r.stats();
@@ -649,7 +874,7 @@ mod tests {
             expected.push(ts_packet(tag));
         }
 
-        let mut r = TsResync::new();
+        let mut r = TsResync::new(cfg());
         let emitted = r.feed(&stream);
 
         assert_eq!(emitted.len(), 6, "RS-coded stream must emit 6 packets");
@@ -696,7 +921,7 @@ mod tests {
             bytes.extend_from_slice(&ts_packet(t));
         }
         bytes[5 * TS_PACKET_SIZE] = 0x00;
-        let mut r = TsResync::new();
+        let mut r = TsResync::new(cfg());
         let got = r.feed(&bytes);
         assert_eq!(got.len(), 11);
         r.finish();
@@ -719,7 +944,7 @@ mod tests {
         for t in 1..=8u8 {
             bytes.extend_from_slice(&ts_packet(t));
         }
-        let mut r = TsResync::new();
+        let mut r = TsResync::new(cfg());
         assert_eq!(r.feed(&bytes).len(), 8);
         let losses = r.take_losses();
         assert_eq!(losses.len(), 1, "{losses:?}");
@@ -736,7 +961,7 @@ mod tests {
         for t in 1..=8u8 {
             bytes.extend_from_slice(&ts_packet(t));
         }
-        let mut r = TsResync::new();
+        let mut r = TsResync::new(cfg());
         assert_eq!(r.feed(&bytes).len(), 8);
         let losses = r.take_losses();
         assert_eq!(losses.len(), 1, "{losses:?}");
@@ -752,7 +977,7 @@ mod tests {
             bytes.extend_from_slice(&ts_packet(t));
         }
         bytes.extend_from_slice(&[0x22; 50]);
-        let mut r = TsResync::new();
+        let mut r = TsResync::new(cfg());
         let _ = r.feed(&bytes);
         r.finish();
         let losses = r.take_losses();
@@ -780,7 +1005,7 @@ mod tests {
             .map(|c| c.try_into().unwrap())
             .collect();
 
-        let mut r = TsResync::new();
+        let mut r = TsResync::new(cfg());
         let emitted = r.feed(&data);
 
         assert_eq!(emitted.len(), oracle.len(), "count mismatch");
@@ -798,12 +1023,12 @@ mod tests {
         let stream = concat_ts(&pkts);
 
         let whole = {
-            let mut r = TsResync::new();
+            let mut r = TsResync::new(cfg());
             r.feed(&stream)
         };
 
         let chunked = {
-            let mut r = TsResync::new();
+            let mut r = TsResync::new(cfg());
             let mut out = Vec::new();
             for chunk in stream.chunks(100) {
                 out.extend(r.feed(chunk));
@@ -835,7 +1060,7 @@ mod tests {
             .collect();
         assert!(!oracle.is_empty(), "oracle empty — fixture empty?");
 
-        let mut r = TsResync::new();
+        let mut r = TsResync::new(cfg());
         let emitted = r.feed(&data);
 
         assert_eq!(
@@ -863,7 +1088,7 @@ mod tests {
             input.extend_from_slice(&ts_packet(tag));
         }
 
-        let mut r = TsResync::new();
+        let mut r = TsResync::new(cfg());
         let mut packets = r.feed(&input);
         let tags: Vec<u8> = packets.iter().map(|p| p[1]).collect();
         assert_eq!(tags, (1u8..=10).collect::<Vec<_>>());
@@ -890,7 +1115,7 @@ mod tests {
     #[test]
     fn finish_emits_a_stream_shorter_than_the_lock_window() {
         let packets: Vec<_> = (1u8..=4).map(ts_packet).collect();
-        let mut r = TsResync::new();
+        let mut r = TsResync::new(cfg());
         assert!(r.feed(&concat_ts(&packets)).is_empty());
         r.finish();
         assert_eq!(r.take_tail_packets(), packets);
@@ -905,7 +1130,7 @@ mod tests {
         for tag in 1u8..=3 {
             stream.extend_from_slice(&rs_packet(tag, 0xFF));
         }
-        let mut r = TsResync::new();
+        let mut r = TsResync::new(cfg());
         assert!(r.feed(&stream).is_empty());
         r.finish();
         let packets = r.take_tail_packets();
@@ -917,7 +1142,7 @@ mod tests {
     fn finish_does_not_lock_onto_a_stray_sync_byte_without_a_whole_packet() {
         let mut junk = vec![0x00u8; 100];
         junk[40] = TS_SYNC_BYTE;
-        let mut r = TsResync::new();
+        let mut r = TsResync::new(cfg());
         assert!(r.feed(&junk).is_empty());
         r.finish();
         assert!(r.take_tail_packets().is_empty());
@@ -933,7 +1158,7 @@ mod tests {
         input.push(TS_SYNC_BYTE);
         input.extend_from_slice(&[0x11, 0x22, 0x33, 0x44]);
 
-        let mut r = TsResync::new();
+        let mut r = TsResync::new(cfg());
         let mut packets = r.feed(&input);
         r.finish();
         packets.extend(r.take_tail_packets());
@@ -950,6 +1175,87 @@ mod tests {
                 packet_index: 10,
                 truncated_tail: true,
             },
+        );
+    }
+
+    #[test]
+    fn the_callers_confirmations_and_strides_decide_the_lock() {
+        let mut r = TsResync::new(two_ts_only());
+        let two = concat_ts(&[ts_packet(1), ts_packet(2)]);
+        assert_eq!(r.feed(&two).len(), 2, "two sync bytes lock a 188 stream");
+        assert_eq!(r.stats().locks, 1);
+
+        let mut rs = TsResync::new(two_ts_only());
+        let mut stream = Vec::new();
+        for tag in 1u8..=6 {
+            stream.extend_from_slice(&rs_packet(tag, 0xFF));
+        }
+        assert!(
+            rs.feed(&stream).is_empty(),
+            "204 is not a configured stride"
+        );
+
+        let mut five = TsResync::new(cfg());
+        assert!(
+            five.feed(&two).is_empty(),
+            "two sync bytes do not lock a five-confirmation resync"
+        );
+    }
+
+    #[test]
+    fn dropping_unalignable_bytes_is_eager_and_counts_in_the_open_loss() {
+        let mut r = TsResync::new(two_ts_only());
+        assert!(r.feed(&[0x00u8; 500]).is_empty());
+        assert_eq!(r.open_loss_bytes(), 500);
+        assert_eq!(r.stats().locks, 0);
+        let packets = concat_ts(&[ts_packet(1), ts_packet(2)]);
+        assert_eq!(r.feed(&packets).len(), 2);
+        let losses = r.take_losses();
+        assert_eq!(losses.len(), 1);
+        assert_eq!(losses[0].dropped_bytes, 500);
+        assert_eq!(r.open_loss_bytes(), 0);
+        assert_eq!(r.stats().dropped_bytes, 500);
+    }
+
+    #[test]
+    fn every_lock_counts_including_the_first_and_each_relock() {
+        let mut r = TsResync::new(two_ts_only());
+        let mut stream = concat_ts(&[ts_packet(1), ts_packet(2), ts_packet(3)]);
+        stream[2 * TS_PACKET_SIZE] = 0x00;
+        stream.extend_from_slice(&concat_ts(&[ts_packet(4), ts_packet(5), ts_packet(6)]));
+        r.feed(&stream);
+        assert_eq!(r.stats().locks, 2);
+        assert_eq!(r.stats().resyncs, 1);
+    }
+
+    #[test]
+    fn a_datagram_is_framed_on_its_own() {
+        let mut r = TsResync::new(two_ts_only());
+        let mut datagram = vec![0x00u8; 7];
+        datagram.extend_from_slice(&concat_ts(&[ts_packet(1), ts_packet(2)]));
+        datagram.extend_from_slice(&[TS_SYNC_BYTE, 1, 2]);
+        assert_eq!(r.feed_datagram(&datagram).len(), 2);
+        let losses = r.take_losses();
+        assert_eq!(losses.len(), 2);
+        assert_eq!((losses[0].offset, losses[0].dropped_bytes), (0, 7));
+        assert!(losses[1].truncated_tail);
+        assert_eq!(losses[1].dropped_bytes, 3);
+
+        let mut bad = concat_ts(&[ts_packet(3), ts_packet(4), ts_packet(5), ts_packet(6)]);
+        bad[2 * TS_PACKET_SIZE] = 0x00;
+        assert_eq!(r.feed_datagram(&bad).len(), 2);
+        assert_eq!(r.stats().resyncs, 1);
+        assert_eq!(r.take_losses()[0].dropped_bytes, 2 * TS_PACKET_SIZE as u64);
+
+        assert_eq!(
+            r.feed_datagram(&[TS_SYNC_BYTE]).len(),
+            0,
+            "a lone sync byte is no packet"
+        );
+        assert!(r.feed_datagram(&[0x00; 40]).is_empty());
+        assert_eq!(
+            r.take_losses().iter().map(|l| l.dropped_bytes).sum::<u64>(),
+            41
         );
     }
 }

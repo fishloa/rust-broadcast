@@ -6,8 +6,8 @@
 //! transport_profile(8) { private_data(8) }*
 //! ```
 
+use crate::bit_io::impl_h222_descriptor;
 use crate::error::{Error, Result};
-use crate::h222_bits::impl_h222_descriptor;
 use alloc::vec::Vec;
 
 /// Descriptor tag of `Transport_profile_descriptor` (Table 2-45: 55).

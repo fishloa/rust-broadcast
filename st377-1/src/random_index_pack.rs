@@ -7,7 +7,7 @@ extern crate alloc;
 use alloc::vec::Vec;
 use broadcast_core::len::{fit_u32, need_in, need_out};
 
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{Parse, ParsePrefix, Serialize};
 
 use crate::ber::{BerLength, ber_length_size_for, decode_ber_length, encode_ber_length_as};
 use crate::error::{Error, Result};
@@ -100,10 +100,14 @@ impl RandomIndexPack {
             })
         }
     }
+}
+
+impl<'a> ParsePrefix<'a> for RandomIndexPack {
+    type Error = Error;
 
     /// Parse a Random Index Pack (Key + Length + Value, including the
     /// trailing overall-length field) from `bytes`.
-    pub fn parse_prefix(bytes: &[u8]) -> Result<(Self, usize)> {
+    fn parse_prefix(bytes: &'a [u8]) -> Result<(Self, usize)> {
         need_in(bytes, UL_LEN, "Random Index Pack key")?;
         let key = ul_bytes_from_prefix(bytes);
         Self::check_key(&key)?;

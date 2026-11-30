@@ -1,5 +1,6 @@
 #![no_main]
 
+use broadcast_core::ParsePrefix;
 use libfuzzer_sys::fuzz_target;
 use rmt_flute::{AlcPacket, LctHeader, NormCmd, NormData, NormFeedback, NormInfo};
 
@@ -33,12 +34,12 @@ macro_rules! assert_canonical {
 
 fuzz_target!(|data: &[u8]| {
     // RFC 5651 LCT header.
-    if let Ok((lct, used)) = LctHeader::parse(data) {
+    if let Ok((lct, used)) = LctHeader::parse_prefix(data) {
         assert_eq!(lct.serialized_len(), used, "LctHeader length mismatch");
         assert_canonical!(
             "LctHeader",
             lct,
-            b => LctHeader::parse(b).map(|(h, _)| h)
+            b => LctHeader::parse_prefix(b).map(|(h, _)| h)
         );
     }
 

@@ -8,6 +8,11 @@
 //! #1141). Circular over the space; of the two directions between two numbers
 //! the shorter one decides "before"/"after". This is implementation policy,
 //! not spec-cited — neither protocol specifies a comparison algorithm.
+//!
+//! The arithmetic is [`crate::modular`]'s; this module keeps the `u32`
+//! sequence-number face and its 31-bit bound.
+
+use crate::modular::Modulus;
 
 /// Widest supported space: a signed `i32` distance must fit, so 31 bits.
 pub const MAX_SEQ_BITS: u32 = 31;
@@ -94,23 +99,27 @@ impl SeqSpace {
         self.bits
     }
 
+    /// The modular space these numbers live in.
+    const fn space(self) -> Modulus {
+        Modulus::from_proven_bits(self.bits)
+    }
+
     /// Number of distinct sequence numbers: `2^bits`.
     #[must_use]
     pub const fn modulus(self) -> u64 {
-        1u64 << self.bits
+        self.space().modulus()
     }
 
     /// Bit mask selecting a sequence number: `2^bits - 1`.
     #[must_use]
     pub const fn mask(self) -> u32 {
-        (self.modulus() - 1) as u32
+        self.space().mask() as u32
     }
 
     /// `seq + n`, wrapping at the space boundary.
     #[must_use]
     pub const fn add(self, seq: u32, n: u32) -> u32 {
-        // The sum of two `u32`s fits a `u64`; reduced modulo 2^bits it fits a `u32`.
-        ((seq as u64 + n as u64) % self.modulus()) as u32
+        self.space().add(seq as u64, n as u64) as u32
     }
 
     /// Signed circular distance `a - b`, in `(-half, half]` where `half` is
@@ -119,36 +128,32 @@ impl SeqSpace {
     /// both orders; the predicates treat that as no ordering at all.
     #[must_use]
     pub const fn diff(self, a: u32, b: u32) -> i32 {
-        let modulus = self.modulus() as i64;
-        let half = modulus >> 1;
-        let raw = ((a & self.mask()) as i64 - (b & self.mask()) as i64).rem_euclid(modulus);
-        // Either branch lands in `(-2^30, 2^30]` (bits <= 31), which fits an `i32`.
-        (if raw > half { raw - modulus } else { raw }) as i32
+        self.space().signed(b as u64, a as u64) as i32
     }
 
     /// `a` precedes `b` in circular order.
     #[must_use]
     pub const fn lt(self, a: u32, b: u32) -> bool {
-        self.diff(a, b) < 0
+        self.space().lt(a as u64, b as u64)
     }
 
     /// `a` precedes or equals `b`.
     #[must_use]
     pub const fn leq(self, a: u32, b: u32) -> bool {
-        self.diff(a, b) <= 0
+        self.space().leq(a as u64, b as u64)
     }
 
     /// `a` follows `b` in circular order. Exactly half the space apart
     /// neither follows nor precedes the other (see [`SeqSpace::is_tie`]).
     #[must_use]
     pub const fn gt(self, a: u32, b: u32) -> bool {
-        self.diff(a, b) > 0 && !self.is_tie(a, b)
+        self.space().gt(a as u64, b as u64)
     }
 
     /// `a` follows or equals `b`; `false` at the half-space tie.
     #[must_use]
     pub const fn geq(self, a: u32, b: u32) -> bool {
-        self.diff(a, b) >= 0 && !self.is_tie(a, b)
+        self.space().geq(a as u64, b as u64)
     }
 
     /// `a` and `b` are exactly half the space apart, so the shorter direction
@@ -156,9 +161,7 @@ impl SeqSpace {
     /// `lt`/`leq`/`gt`/`geq` all answer `false` so ordering stays antisymmetric.
     #[must_use]
     pub const fn is_tie(self, a: u32, b: u32) -> bool {
-        let half = (self.modulus() / 2) as i64;
-        ((a & self.mask()) as i64 - (b & self.mask()) as i64).rem_euclid(self.modulus() as i64)
-            == half
+        self.space().is_tie(a as u64, b as u64)
     }
 
     /// `seq` lies within the inclusive circular range `first..=last`,
@@ -166,12 +169,8 @@ impl SeqSpace {
     /// circular order is an empty (malformed) range and never matches.
     #[must_use]
     pub const fn in_closed_range(self, seq: u32, first: u32, last: u32) -> bool {
-        let span = self.diff(last, first);
-        if span < 0 {
-            return false;
-        }
-        let offset = self.diff(seq, first);
-        offset >= 0 && offset <= span
+        self.space()
+            .in_closed_range(seq as u64, first as u64, last as u64)
     }
 }
 

@@ -9,7 +9,7 @@
 //! sample to [`chapter_title`].
 
 use broadcast_core::len::need_in;
-use broadcast_core::wire::u16_at;
+use broadcast_core::wire::Reader;
 
 use crate::error::{Error, Result};
 
@@ -33,7 +33,7 @@ const LENGTH_PREFIX: usize = 2;
 /// and [`Error::InvalidString`] when the title bytes are not UTF-8.
 pub fn chapter_title(sample: &[u8]) -> Result<&str> {
     need_in(sample, LENGTH_PREFIX, "chapter title prefix")?;
-    let len = usize::from(u16_at(sample, 0));
+    let len = usize::from(Reader::at(sample, 0).u16("len")?);
     let text = sample
         .get(LENGTH_PREFIX..LENGTH_PREFIX.saturating_add(len))
         .ok_or(Error::BufferTooShort(

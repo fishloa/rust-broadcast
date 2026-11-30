@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::len::need_out;
-use broadcast_core::wire::{take, u32_at, u64_at};
+use broadcast_core::wire::{Reader, take};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{full_box_body, put, take_c_string_terminated};
@@ -134,7 +134,10 @@ impl<'a> Parse<'a> for KmsBox {
             KMS_VERSION_URI => None,
             KMS_VERSION_EXTENDED => {
                 let fields = take(body, &mut cursor, U32_LEN + U32_LEN, what)?;
-                Some((u32_at(fields, 0), u32_at(fields, U32_LEN)))
+                Some((
+                    Reader::at(fields, 0).u32("u32 field")?,
+                    Reader::at(fields, U32_LEN).u32("u32 field")?,
+                ))
             }
             _ => return Err(Error::InvalidInput("iKMS version")),
         };
@@ -353,7 +356,7 @@ impl<'a> Parse<'a> for SaltBox {
             return Err(Error::InvalidInput(what));
         }
         let mut cursor = 0usize;
-        let salt = u64_at(take(item.body, &mut cursor, U64_LEN, what)?, 0);
+        let salt = Reader::at(take(item.body, &mut cursor, U64_LEN, what)?, 0).u64("u64 field")?;
         Ok(Self {
             salt,
             trailing: item.body[cursor..].to_vec(),

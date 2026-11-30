@@ -20,7 +20,7 @@ use mpeg_ts::pid::Pid;
 
 /// MPEG-2 `CA_descriptor` tag (ISO/IEC 13818-1 §2.6.16); the only descriptor a
 /// `ca_pmt` carries.
-pub const CA_DESCRIPTOR_TAG: u8 = 0x09;
+pub use dvb_si::descriptors::ca::TAG as CA_DESCRIPTOR_TAG;
 
 /// `ca_pmt_list_management` values (Table, p. 31).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

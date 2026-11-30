@@ -21,7 +21,7 @@ fn read_fixture(name: &str) -> Vec<u8> {
 #[test]
 fn isi6_real_epg_build_and_now_next() {
     let data = read_fixture("tnt-5w-12732v-isi6-10s.ts");
-    let mut demux = SiDemux::new(SiDemuxConfig::default());
+    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
     let mut store = EpgStore::new();
 
     // Demux the capture; feed every EIT section into the EPG store.

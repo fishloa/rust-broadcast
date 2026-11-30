@@ -6,6 +6,7 @@ use crate::stream_id::StreamId;
 use crate::timestamp::{self, Dts, Pts};
 use broadcast_common::clock33::{Clock27, ClockOutOfRange};
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::wire::Reader;
 
 const MIN_LEN: usize = 6; // start_code(3) + stream_id(1) + PES_packet_length(2)
 const HEADER_FIXED: usize = 3; // 2 flag bytes + PES_header_data_length
@@ -69,6 +70,8 @@ const P_STD_BUFFER_SIZE_BITS: u32 = 13;
 /// Masks of the packed fields (Table 2-21, Table 2-24).
 const SCRAMBLING_CONTROL_MASK: u8 = 0x03;
 const PTS_DTS_FLAGS_MASK: u8 = 0x03;
+/// The `PTS_DTS_flags` bit (`10`/`11`) that says a PTS follows.
+const PTS_PRESENT_FLAG: u8 = 0b10;
 const TRICK_FIELD_ID_MASK: u8 = 0x03;
 const TRICK_FREQUENCY_TRUNCATION_MASK: u8 = 0x03;
 const TRICK_MODE_CONTROL_MASK: u8 = 0x07;
@@ -1292,6 +1295,27 @@ impl<'a> PesPacket<'a> {
         Self::parse_select(b, false).map(|(packet, _)| packet)
     }
 
+    /// Whether the unit starting at `b` announces a PTS (`PTS_DTS_flags`
+    /// `10` or `11`), read from the two flag bytes alone.
+    ///
+    /// Unlike [`parse_unit`](Self::parse_unit) this needs only the bytes up
+    /// to the flags, so it answers for the first transport packet of a PES
+    /// whose optional header runs past it. `false` for anything that is not a
+    /// PES header: no start-code prefix, a `stream_id` without the optional
+    /// header, a missing `'10'` marker, or too few bytes.
+    #[must_use]
+    pub fn announces_pts(b: &[u8]) -> bool {
+        if b.len() <= FLAGS2_OFFSET
+            || b[..PACKET_START_CODE_PREFIX.len()] != PACKET_START_CODE_PREFIX
+        {
+            return false;
+        }
+        StreamId::new(b[STREAM_ID_OFFSET]).has_optional_header()
+            && b[FLAGS1_OFFSET] & F1_MARKER_MASK == F1_MARKER_VALUE
+            && (b[FLAGS2_OFFSET] >> PTS_DTS_FLAGS_SHIFT) & PTS_DTS_FLAGS_MASK & PTS_PRESENT_FLAG
+                != 0
+    }
+
     /// Parse a PES unit from the bytes starting at its
     /// `packet_start_code_prefix`, accepting one that ends before its declared
     /// `PES_packet_length`.
@@ -1316,11 +1340,11 @@ impl<'a> PesPacket<'a> {
             return Err(Error::InvalidSync(broadcast_core::error::InvalidSync {
                 what: "packet_start_code_prefix",
                 expected: PACKET_START_CODE_PREFIX_VALUE,
-                found: broadcast_core::wire::u32_at(b, 0) >> BYTE_SHIFT,
+                found: Reader::new(b).u32("packet_start_code")? >> BYTE_SHIFT,
             }));
         }
         let stream_id = StreamId::new(b[STREAM_ID_OFFSET]);
-        let pes_packet_length = broadcast_core::wire::u16_at(b, PES_PACKET_LENGTH_OFFSET);
+        let pes_packet_length = Reader::at(b, PES_PACKET_LENGTH_OFFSET).u16("PES_packet_length")?;
         // Where the payload ends: bounded by PES_packet_length unless 0
         // (unbounded: the packet runs to the end of the buffer).
         let payload_end = if pes_packet_length == 0 {
@@ -1484,7 +1508,7 @@ impl<'a> PesPacket<'a> {
         // PES_CRC (2 bytes).
         let pes_crc = if f2 & F2_PES_CRC != 0 {
             need_in(opt, cursor + core::mem::size_of::<u16>(), "PES_CRC")?;
-            let crc = broadcast_core::wire::u16_at(opt, cursor);
+            let crc = Reader::at(opt, cursor).u16("PES_CRC")?;
             cursor += core::mem::size_of::<u16>();
             Some(crc)
         } else {
@@ -1632,6 +1656,28 @@ fn pes_length_overflow(body_len: usize) -> Error {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn announces_pts_reads_only_the_flag_bytes() {
+        let header = [0x00u8, 0x00, 0x01, 0xE0, 0x00, 0x00, 0x80, 0x80];
+        assert!(PesPacket::announces_pts(&header));
+        let mut both = header;
+        both[7] = 0xC0;
+        assert!(PesPacket::announces_pts(&both));
+        let mut dts_only = header;
+        dts_only[7] = 0x40;
+        assert!(!PesPacket::announces_pts(&dts_only));
+        let mut no_marker = header;
+        no_marker[6] = 0x00;
+        assert!(!PesPacket::announces_pts(&no_marker));
+        let mut padding = header;
+        padding[3] = 0xBE;
+        assert!(!PesPacket::announces_pts(&padding));
+        let mut prefix = header;
+        prefix[2] = 0x02;
+        assert!(!PesPacket::announces_pts(&prefix));
+        assert!(!PesPacket::announces_pts(&header[..7]));
+    }
+
     use super::*;
     extern crate alloc;
     use alloc::vec;

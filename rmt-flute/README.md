@@ -39,6 +39,7 @@ Use it to parse or build LCT/ALC packets, FLUTE extension headers and NORM messa
 ## Quick start
 
 ```rust
+use broadcast_core::ParsePrefix;
 use rmt_flute::{LctHeader, Toi, Tsi, LCT_VERSION};
 
 let cci = [0u8; 4]; // C = 0
@@ -57,7 +58,7 @@ let hdr = LctHeader {
 };
 let mut buf = vec![0u8; hdr.serialized_len()];
 hdr.serialize_into(&mut buf).unwrap();
-let (re, used) = LctHeader::parse(&buf).unwrap();
+let (re, used) = LctHeader::parse_prefix(&buf).unwrap();
 assert_eq!(used, buf.len());
 assert_eq!(re, hdr);
 ```

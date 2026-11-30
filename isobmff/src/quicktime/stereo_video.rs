@@ -18,7 +18,7 @@
 use alloc::vec::Vec;
 use broadcast_core::bits::{BitError, BitReader, BitWriter};
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::u24_at;
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
@@ -55,7 +55,7 @@ fn stri_bits(_: BitError) -> Error {
 
 fn full_box_fields(body: &[u8], what: &'static str) -> Result<(u8, u32)> {
     need_in(body, FULLBOX_EXTRA_SIZE, what)?;
-    Ok((body[0], u24_at(body, FLAGS_OFFSET)))
+    Ok((body[0], Reader::at(body, FLAGS_OFFSET).u24("flags")?))
 }
 
 fn write_full_box_fields(

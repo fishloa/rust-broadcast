@@ -9,7 +9,7 @@
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{be_u16, be_u32, i16_at};
+use broadcast_core::wire::{Reader, be_u16, be_u32};
 use broadcast_core::{Parse, Serialize};
 
 /// FourCC of the Opus config box.
@@ -96,7 +96,7 @@ impl<'a> Parse<'a> for OpusSpecificBox {
         let output_channel_count = bytes[1];
         let pre_skip = be_u16(bytes, PRE_SKIP_OFFSET, "dOps body")?;
         let input_sample_rate = be_u32(bytes, INPUT_SAMPLE_RATE_OFFSET, "dOps body")?;
-        let output_gain = i16_at(bytes, OUTPUT_GAIN_OFFSET);
+        let output_gain = Reader::at(bytes, OUTPUT_GAIN_OFFSET).i16("i16 field")?;
         let channel_mapping_family = bytes[CHANNEL_MAPPING_FAMILY_OFFSET];
         let channel_mapping = if channel_mapping_family != 0 {
             need_in(

@@ -162,12 +162,12 @@ pub const TABLE: &[Crate] = &[
         scope: Scope::Crate,
         matcher: Matcher::Strict,
         // `BitError` is a structured error (hand-written `Display`), not a
-        // spec/field label; `DamageCause` is a typed cause carrying the shared
-        // error kinds (also hand-written `Display`, no single static token per
+        // spec/field label; `WireError` is the enum of the shared
+        // error kinds (hand-written `Display` delegating to each kind, no single static token per
         // variant). `CencScheme`, `Rounding`, `DamageKind`, `Severity` and
         // `Disposition` carry `name()` + `impl_spec_display!`, so the set is
         // pinned below.
-        skip: &["BitError", "DamageCause"],
+        skip: &["BitError", "WireError"],
         expected: Some(&[
             "CencScheme",
             "Rounding",
@@ -1266,7 +1266,7 @@ pub const TABLE: &[Crate] = &[
         matcher: Matcher::Loose,
         // Enums that are intentionally **not** spec/field labels.
         //
-        // - `Error` — structured error enum, not a spec/field label.
+        // - `Error`, `ParsePidError` — structured error enums, not spec/field labels.
         //
         // # Coded `u8` fields vs. public enums
         //
@@ -1280,7 +1280,7 @@ pub const TABLE: &[Crate] = &[
         // `ScramblingControl` (covered by guard above)
         // - `TsHeader::continuity_counter` (4-bit) → counter, not a spec label, no enum needed
         // - `TsHeader::pid` (13-bit) → see `pid::Pid`; raw u16 on `TsHeader` by design
-        skip: &["Error"],
+        skip: &["Error", "ParsePidError"],
         expected: None,
         min_enums: None,
     },

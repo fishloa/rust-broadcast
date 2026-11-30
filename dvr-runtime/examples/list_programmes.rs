@@ -27,6 +27,22 @@ const PLAYLIST_LIMIT: Limit = Limit::new(
     broadcast_hls::limits::MAX_PLAYLIST_BYTES as u64,
 );
 
+/// Section-gate keys the EIT demux keeps: this example's bound.
+const GATE_CAPACITY: std::num::NonZeroUsize = match std::num::NonZeroUsize::new(1024) {
+    Some(n) => n,
+    None => std::num::NonZeroUsize::MIN,
+};
+
+/// Five sync bytes at a 188-, 192- or 204-byte stride.
+const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new(
+    match std::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+        Some(n) => n,
+        None => std::num::NonZeroUsize::MIN,
+    },
+    &mpeg_ts::resync::PacketStride::ALL,
+    mpeg_ts::resync::Unlocked::KeepWindow,
+);
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root = std::env::temp_dir().join("dvr-runtime-example-programmes");
     let _ = std::fs::remove_dir_all(&root);
@@ -44,7 +60,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         3,
     )
     .with_period_duration(Some(Duration::from_secs(3600)))
-    .with_programme_service(0x0601);
+    .with_programme_service(dvr_runtime::ProgrammeService::new(
+        0x0601,
+        GATE_CAPACITY,
+        RESYNC,
+    ));
     let name = ArchiveName::new("tf1")?;
     let mut recorder = FsRecorder::new(&root, name, config, &trunk)?;
     let writer = trunk

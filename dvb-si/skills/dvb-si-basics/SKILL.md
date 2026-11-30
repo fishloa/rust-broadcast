@@ -33,7 +33,7 @@ use dvb_si::demux::{SiDemux, SiDemuxConfig};
 use dvb_si::descriptors::AnyDescriptor;
 use dvb_si::tables::AnyTableSection;
 
-let mut demux = SiDemux::new(SiDemuxConfig::default());
+let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
 
 // In real code `packet` is each aligned 188-byte packet from your TS source
 // (file, UDP, tuner).

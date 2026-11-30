@@ -18,6 +18,7 @@
 //! typed wrappers do the splitting.
 
 use alloc::vec::Vec;
+use broadcast_core::ParsePrefix;
 use broadcast_core::len::{need_in, need_out};
 
 use crate::error::{Error, Result};
@@ -80,9 +81,42 @@ impl<'a> HeaderExtension<'a> {
         self.serialized_len() / WORD
     }
 
+    /// Serialize this extension into `out`, recomputing `HEL` from the content
+    /// length. Returns the number of bytes written.
+    pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
+        let total = self.serialized_len();
+        need_out(out, total)?;
+        out[0] = self.het;
+        if self.is_fixed() {
+            if self.content.len() != WORD - 1 {
+                return Err(Error::InvalidExtension {
+                    reason: "fixed-length extension content must be exactly 3 bytes",
+                });
+            }
+            out[1..WORD].copy_from_slice(self.content);
+            Ok(WORD)
+        } else {
+            // Whole extension must be a multiple of 4 bytes.
+            if !total.is_multiple_of(WORD) {
+                return Err(Error::InvalidExtension {
+                    reason: "variable-length extension total must be a multiple of 4 bytes",
+                });
+            }
+            let hel = total / WORD;
+            broadcast_core::len::fit_bits(hel as u64, HEL_BITS, "HEL")?;
+            out[1] = hel as u8;
+            out[2..total].copy_from_slice(self.content);
+            Ok(total)
+        }
+    }
+}
+
+impl<'a> ParsePrefix<'a> for HeaderExtension<'a> {
+    type Error = Error;
+
     /// Parse a single header extension from the start of `data`. Returns the
     /// extension and the number of bytes consumed.
-    pub fn parse(data: &'a [u8]) -> Result<(Self, usize)> {
+    fn parse_prefix(data: &'a [u8]) -> Result<(Self, usize)> {
         need_in(data, 1, "header extension HET")?;
         let het = data[0];
         if het >= FIXED_HET_MIN {
@@ -119,35 +153,6 @@ impl<'a> HeaderExtension<'a> {
             ))
         }
     }
-
-    /// Serialize this extension into `out`, recomputing `HEL` from the content
-    /// length. Returns the number of bytes written.
-    pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
-        let total = self.serialized_len();
-        need_out(out, total)?;
-        out[0] = self.het;
-        if self.is_fixed() {
-            if self.content.len() != WORD - 1 {
-                return Err(Error::InvalidExtension {
-                    reason: "fixed-length extension content must be exactly 3 bytes",
-                });
-            }
-            out[1..WORD].copy_from_slice(self.content);
-            Ok(WORD)
-        } else {
-            // Whole extension must be a multiple of 4 bytes.
-            if !total.is_multiple_of(WORD) {
-                return Err(Error::InvalidExtension {
-                    reason: "variable-length extension total must be a multiple of 4 bytes",
-                });
-            }
-            let hel = total / WORD;
-            broadcast_core::len::fit_bits(hel as u64, HEL_BITS, "HEL")?;
-            out[1] = hel as u8;
-            out[2..total].copy_from_slice(self.content);
-            Ok(total)
-        }
-    }
 }
 
 impl broadcast_core::Serialize for HeaderExtension<'_> {
@@ -167,7 +172,7 @@ impl broadcast_core::Serialize for HeaderExtension<'_> {
 pub fn parse_chain(mut data: &[u8]) -> Result<Vec<HeaderExtension<'_>>> {
     let mut out = Vec::new();
     while !data.is_empty() {
-        let (ext, n) = HeaderExtension::parse(data)?;
+        let (ext, n) = HeaderExtension::parse_prefix(data)?;
         out.push(ext);
         data = &data[n..];
     }
@@ -192,7 +197,7 @@ impl<'a> broadcast_core::Parse<'a> for HeaderExtension<'a> {
     type Error = crate::Error;
 
     fn parse(bytes: &'a [u8]) -> core::result::Result<Self, Self::Error> {
-        Ok(HeaderExtension::parse(bytes)?.0)
+        Ok(HeaderExtension::parse_prefix(bytes)?.0)
     }
 }
 
@@ -215,7 +220,7 @@ mod tests {
         assert_eq!(n, 8);
         assert_eq!(&out, &[0x00, 0x02, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66]);
 
-        let (re, used) = HeaderExtension::parse(&out).unwrap();
+        let (re, used) = HeaderExtension::parse_prefix(&out).unwrap();
         assert_eq!(used, 8);
         assert_eq!(re, ext);
     }
@@ -232,7 +237,7 @@ mod tests {
         ext.serialize_into(&mut out).unwrap();
         assert_eq!(&out, &[0xC0, 0xAA, 0xBB, 0xCC]);
 
-        let (re, used) = HeaderExtension::parse(&out).unwrap();
+        let (re, used) = HeaderExtension::parse_prefix(&out).unwrap();
         assert_eq!(used, 4);
         assert_eq!(re, ext);
     }
@@ -241,7 +246,7 @@ mod tests {
     fn rejects_zero_hel() {
         let data = [0x00u8, 0x00, 0x00, 0x00];
         assert!(matches!(
-            HeaderExtension::parse(&data),
+            HeaderExtension::parse_prefix(&data),
             Err(Error::InvalidExtension { .. })
         ));
     }

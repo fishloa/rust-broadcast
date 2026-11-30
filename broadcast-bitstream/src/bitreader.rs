@@ -11,7 +11,7 @@
 //! and the typed errors.
 
 use alloc::vec::Vec;
-use broadcast_core::bits::{BitError, BitWriter};
+use broadcast_core::bits::bytes_needed;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 
 use crate::error::{Error, Result};
@@ -51,52 +51,6 @@ pub fn read_bits_checked(
         have: data.len(),
         what,
     }))
-}
-
-/// Bytes needed to hold `n` more bits starting at `bit_pos` (saturating, for
-/// the `need` field of a `BufferTooShort`).
-pub fn bytes_needed(bit_pos: usize, n: usize) -> usize {
-    bit_pos.saturating_add(n).div_ceil(u8::BITS as usize)
-}
-
-/// Maps a shared [`BitError`] onto this crate's typed errors: a short buffer
-/// goes through the workspace's one `BitError` -> `BufferTooShort` conversion
-/// (whole bytes), anything else is an `InvalidValue`.
-pub fn bit_error(what: &'static str, e: BitError) -> Error {
-    match e {
-        BitError::OutOfBounds { .. } => {
-            let mut short: BufferTooShort = e.into();
-            short.what = what;
-            Error::BufferTooShort(short)
-        }
-        BitError::TooManyBits { requested } => Error::InvalidValue(InvalidValue {
-            field: what,
-            value: u64::from(requested),
-            reason: "field wider than 64 bits",
-        }),
-        BitError::ValueTooWide { value, .. } => Error::InvalidValue(InvalidValue {
-            field: what,
-            value,
-            reason: "value does not fit the field width",
-        }),
-        _ => Error::InvalidValue(InvalidValue {
-            field: what,
-            value: 0,
-            reason: "bit reader error",
-        }),
-    }
-}
-
-/// Writes the low `n` bits of `value` after a `fit_bits` range check, with
-/// this crate's typed errors.
-pub fn write_bits_checked(
-    w: &mut BitWriter<'_>,
-    value: u64,
-    n: u32,
-    what: &'static str,
-) -> Result<()> {
-    let value = broadcast_core::len::fit_bits(value, n, what)?;
-    w.write_bits(value, n).map_err(|e| bit_error(what, e))
 }
 
 /// Bit-level reader over an RBSP buffer (after emulation-prevention byte removal).
@@ -183,7 +137,7 @@ impl BitReader {
     /// named for `what`.
     fn short(&self, n: usize, what: &'static str) -> Error {
         Error::BufferTooShort(BufferTooShort {
-            need: self.bit_pos.saturating_add(n).div_ceil(u8::BITS as usize),
+            need: bytes_needed(self.bit_pos, n),
             have: self.data.len(),
             what,
         })
@@ -258,6 +212,7 @@ impl BitReader {
 mod tests {
     use super::*;
     use alloc::vec;
+    use broadcast_core::bits::BitError;
 
     /// Drift pin (#1141): the shared checked reader rejects `n > 64` as
     /// `InvalidValue` (DTS used to report it as a short buffer) and reports a
@@ -322,7 +277,7 @@ mod tests {
                 "value does not fit the field width",
             ),
         ] {
-            let Error::InvalidValue(invalid) = bit_error("vvcC", err) else {
+            let Error::InvalidValue(invalid) = err.into_error::<Error>("vvcC") else {
                 panic!("expected InvalidValue");
             };
             assert_eq!(invalid.field, "vvcC");

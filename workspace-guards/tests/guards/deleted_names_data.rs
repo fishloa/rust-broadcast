@@ -792,4 +792,29 @@ pub const TABLE: &[Banned] = &[
         reason: "the MPEG-2 sequence display extension lives in broadcast_bitstream::h262",
         issue: "broadcast-bitstream bs5",
     },
+    Banned {
+        name: "reconstruct_access_units",
+        reason: "a whole-capture PES API with no consumer; ts-fix streams through TsFix::push",
+        issue: "audit 24 #4406",
+    },
+    Banned {
+        name: "detect_pcr_discontinuities",
+        reason: "a whole-capture PCR audit with no consumer; the 2.3b predicate is dvb_conformance::rules::pcr_discontinuity_exceeds",
+        issue: "audit 24 #4406",
+    },
+    Banned {
+        name: "ts_fix::pes",
+        reason: "the whole-buffer PES module was deleted",
+        issue: "audit 24 #4406",
+    },
+    Banned {
+        name: "ts_fix::discontinuity",
+        reason: "the whole-buffer PCR audit module was deleted",
+        issue: "audit 24 #4406",
+    },
+    Banned {
+        name: "PusiReassembler",
+        reason: "no consumer: PesAssembler wraps broadcast_common::pusi::PusiAccumulator directly",
+        issue: "audit 24 #4404",
+    },
 ];

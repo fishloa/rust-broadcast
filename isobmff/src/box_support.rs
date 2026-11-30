@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 use broadcast_core::Serialize;
 use broadcast_core::error::BufferTooShort;
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{u24_at, u32_at};
+use broadcast_core::wire::{Reader, U24_LEN, Writer};
 
 /// Byte offset of a FullBox 24-bit `flags` field in a whole box.
 pub const FULLBOX_FLAGS_WIRE_OFFSET: usize =
@@ -110,8 +110,8 @@ pub fn parse_flat_table<E>(
             what,
         }));
     }
-    let flags = u24_at(bytes, FLAT_TABLE_FLAGS_OFFSET);
-    let count = u32_at(bytes, FLAT_TABLE_COUNT_OFFSET) as usize;
+    let flags = Reader::at(bytes, FLAT_TABLE_FLAGS_OFFSET).u24("u24 field")?;
+    let count = Reader::at(bytes, FLAT_TABLE_COUNT_OFFSET).u32("u32 field")? as usize;
     let body = &bytes[FLAT_TABLE_HEADER_LEN..];
     check_entry_count(body.len(), entry_len, count, count_field)?;
     let mut entries = Vec::with_capacity(bounded_entry_count(body.len(), entry_len, count));
@@ -644,7 +644,7 @@ pub(crate) fn full_box_body<'a>(
     need_in(body, FULLBOX_EXTRA_SIZE, what)?;
     Ok((
         body[0],
-        u24_at(body, FULLBOX_VERSION_LEN),
+        Reader::at(body, FULLBOX_VERSION_LEN).u24("u24 field")?,
         &body[FULLBOX_EXTRA_SIZE..],
     ))
 }
@@ -733,7 +733,7 @@ pub(crate) fn uuid_full_box<'a>(
     need_in(body, FULLBOX_EXTRA_SIZE, what)?;
     Ok(UuidFullBox {
         version: body[0],
-        flags: u24_at(body, FULLBOX_VERSION_LEN),
+        flags: Reader::at(body, FULLBOX_VERSION_LEN).u24("u24 field")?,
         body: &body[FULLBOX_EXTRA_SIZE..],
         largesize: item.has_largesize(),
     })
@@ -765,25 +765,8 @@ pub(crate) fn write_uuid_full_box_header(
     )?;
     put(buf, &mut cursor, usertype);
     put(buf, &mut cursor, &[version]);
-    put_u24(buf, &mut cursor, flags, "flags")?;
-    Ok(cursor)
-}
-
-/// Write a 24-bit big-endian field at `*cursor`, advancing it; a value past
-/// 24 bits is refused rather than truncated.
-pub(crate) fn put_u24(
-    buf: &mut [u8],
-    cursor: &mut usize,
-    value: u32,
-    what: &'static str,
-) -> Result<()> {
-    let value = broadcast_core::len::fit_mask(value, crate::box_types::FULLBOX_FLAGS_MASK, what)?;
-    put(
-        buf,
-        cursor,
-        &value.to_be_bytes()[crate::box_types::FULLBOX_FLAGS_OFFSET..],
-    );
-    Ok(())
+    Writer::at(buf, cursor).u24::<Error>(flags, "flags")?;
+    Ok(cursor + U24_LEN)
 }
 
 // ---------------------------------------------------------------------------

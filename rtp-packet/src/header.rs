@@ -5,6 +5,7 @@
 use alloc::vec::Vec;
 use broadcast_core::len::{need_in, need_out};
 
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::error::{Error, Result};
@@ -185,9 +186,9 @@ impl<'a> Parse<'a> for RtpPacket<'a> {
         let payload_type = byte1 & PAYLOAD_TYPE_MASK;
 
         let sequence_number =
-            SeqNo::new(broadcast_core::wire::u16_at(bytes, SEQUENCE_NUMBER_OFFSET));
-        let timestamp = broadcast_core::wire::u32_at(bytes, TIMESTAMP_OFFSET);
-        let ssrc = Ssrc::new(broadcast_core::wire::u32_at(bytes, SSRC_OFFSET));
+            SeqNo::new(Reader::at(bytes, SEQUENCE_NUMBER_OFFSET).u16("RTP fixed header")?);
+        let timestamp = Reader::at(bytes, TIMESTAMP_OFFSET).u32("RTP fixed header")?;
+        let ssrc = Ssrc::new(Reader::at(bytes, SSRC_OFFSET).u32("RTP fixed header")?);
 
         let mut pos = FIXED_HEADER_LEN;
 
@@ -197,7 +198,7 @@ impl<'a> Parse<'a> for RtpPacket<'a> {
         let mut csrc = Vec::with_capacity(cc);
         for i in 0..cc {
             let off = pos + i * CSRC_ITEM_LEN;
-            csrc.push(broadcast_core::wire::u32_at(bytes, off));
+            csrc.push(Reader::at(bytes, off).u32("CSRC list")?);
         }
         pos += csrc_bytes_len;
 
@@ -208,11 +209,12 @@ impl<'a> Parse<'a> for RtpPacket<'a> {
                 pos + EXTENSION_HEADER_LEN,
                 "header extension profile-id/length",
             )?;
-            let profile_id = broadcast_core::wire::u16_at(bytes, pos + PROFILE_ID_OFFSET);
-            let length_words = usize::from(broadcast_core::wire::u16_at(
-                bytes,
-                pos + EXTENSION_LENGTH_OFFSET,
-            ));
+            let profile_id = Reader::at(bytes, pos + PROFILE_ID_OFFSET)
+                .u16("header extension profile-id/length")?;
+            let length_words = usize::from(
+                Reader::at(bytes, pos + EXTENSION_LENGTH_OFFSET)
+                    .u16("header extension profile-id/length")?,
+            );
             let data_len = length_words * EXTENSION_WORD_LEN;
             let data_start = pos + EXTENSION_HEADER_LEN;
             let data_end = data_start + data_len;

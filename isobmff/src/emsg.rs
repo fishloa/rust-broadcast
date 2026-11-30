@@ -38,7 +38,7 @@
 use alloc::vec::Vec;
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::timescale::Timescale;
-use broadcast_core::wire::{u24_at, u32_at, u64_at};
+use broadcast_core::wire::{Reader, Writer};
 
 use crate::error::{Error, Result};
 
@@ -223,7 +223,7 @@ impl<'a> EmsgBox<'a> {
     pub fn parse(data: &'a [u8]) -> Result<Self> {
         need_in(data, FULLBOX_HEADER_LEN, "emsg FullBox header")?;
 
-        let size = u32_at(data, SIZE_OFFSET);
+        let size = Reader::at(data, SIZE_OFFSET).u32("u32 field")?;
         let invalid_size = Error::InvalidSize {
             size,
             reason: "size smaller than the FullBox header (0/1 large-size forms unsupported)",
@@ -256,7 +256,7 @@ impl<'a> EmsgBox<'a> {
         let version = item.body[0];
         // flags live after version; mandated 0, but parsed permissively (some
         // muxers are sloppy) and kept in `Self::flags`.
-        let flags = u24_at(item.body, VERSION_LEN);
+        let flags = Reader::at(item.body, VERSION_LEN).u24("u24 field")?;
 
         let version = EmsgVersion::from_u8(version).ok_or(Error::UnsupportedVersion(
             broadcast_core::error::UnsupportedVersion {
@@ -283,10 +283,11 @@ impl<'a> EmsgBox<'a> {
         let (value, rest) = parse_cstr(rest, "value")?;
 
         need_in(rest, V0_INTS_LEN, "emsg v0 integer fields")?;
-        let timescale = Timescale::try_new(u32_at(rest, V0_TIMESCALE_OFFSET))?;
-        let delta = u32_at(rest, V0_PRESENTATION_TIME_DELTA_OFFSET);
-        let event_duration = u32_at(rest, V0_EVENT_DURATION_OFFSET);
-        let id = u32_at(rest, V0_ID_OFFSET);
+        let timescale =
+            Timescale::try_new(Reader::at(rest, V0_TIMESCALE_OFFSET).u32("u32 field")?)?;
+        let delta = Reader::at(rest, V0_PRESENTATION_TIME_DELTA_OFFSET).u32("u32 field")?;
+        let event_duration = Reader::at(rest, V0_EVENT_DURATION_OFFSET).u32("u32 field")?;
+        let id = Reader::at(rest, V0_ID_OFFSET).u32("u32 field")?;
         let message_data = &rest[V0_INTS_LEN..];
 
         Ok(EmsgBox {
@@ -305,10 +306,11 @@ impl<'a> EmsgBox<'a> {
     /// scheme\0 value\0 message_data[].
     fn parse_v1(body: &'a [u8]) -> Result<Self> {
         need_in(body, V1_INTS_LEN, "emsg v1 integer fields")?;
-        let timescale = Timescale::try_new(u32_at(body, V1_TIMESCALE_OFFSET))?;
-        let presentation_time = u64_at(body, V1_PRESENTATION_TIME_OFFSET);
-        let event_duration = u32_at(body, V1_EVENT_DURATION_OFFSET);
-        let id = u32_at(body, V1_ID_OFFSET);
+        let timescale =
+            Timescale::try_new(Reader::at(body, V1_TIMESCALE_OFFSET).u32("u32 field")?)?;
+        let presentation_time = Reader::at(body, V1_PRESENTATION_TIME_OFFSET).u64("u64 field")?;
+        let event_duration = Reader::at(body, V1_EVENT_DURATION_OFFSET).u32("u32 field")?;
+        let id = Reader::at(body, V1_ID_OFFSET).u32("u32 field")?;
 
         let (scheme_id_uri, rest) = parse_cstr(&body[V1_INTS_LEN..], "scheme_id_uri")?;
         let (value, message_data) = parse_cstr(rest, "value")?;
@@ -360,17 +362,21 @@ impl<'a> EmsgBox<'a> {
                 // strings first.
                 off = write_cstr(out, off, self.scheme_id_uri);
                 off = write_cstr(out, off, self.value);
-                off = write_u32(out, off, self.timescale.get());
-                off = write_u32(out, off, delta);
-                off = write_u32(out, off, self.event_duration);
-                off = write_u32(out, off, self.id);
+                let mut fields = Writer::at(out, off);
+                fields.u32(self.timescale.get())?;
+                fields.u32(delta)?;
+                fields.u32(self.event_duration)?;
+                fields.u32(self.id)?;
+                off = fields.position();
             }
             PresentationTime::Absolute(pt) => {
                 // integers first, strings last.
-                off = write_u32(out, off, self.timescale.get());
-                off = write_u64(out, off, pt);
-                off = write_u32(out, off, self.event_duration);
-                off = write_u32(out, off, self.id);
+                let mut fields = Writer::at(out, off);
+                fields.u32(self.timescale.get())?;
+                fields.u64(pt)?;
+                fields.u32(self.event_duration)?;
+                fields.u32(self.id)?;
+                off = fields.position();
                 off = write_cstr(out, off, self.scheme_id_uri);
                 off = write_cstr(out, off, self.value);
             }
@@ -453,16 +459,6 @@ fn write_cstr(out: &mut [u8], off: usize, s: &str) -> usize {
     let term = off + bytes.len();
     out[term] = STRING_TERMINATOR;
     term + 1
-}
-
-fn write_u32(out: &mut [u8], off: usize, v: u32) -> usize {
-    out[off..off + U32_LEN].copy_from_slice(&v.to_be_bytes());
-    off + U32_LEN
-}
-
-fn write_u64(out: &mut [u8], off: usize, v: u64) -> usize {
-    out[off..off + U64_LEN].copy_from_slice(&v.to_be_bytes());
-    off + U64_LEN
 }
 
 #[cfg(test)]

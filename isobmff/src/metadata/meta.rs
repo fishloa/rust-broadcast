@@ -11,6 +11,7 @@
 //! (`free` padding included) is an [`OpaqueBox`] at the position it occupied.
 
 use alloc::vec::Vec;
+use broadcast_core::wire::Reader;
 
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::{Parse, Serialize};
@@ -110,15 +111,15 @@ impl Hdlr {
             .iter_mut()
             .zip(reserved_slice.chunks_exact(U32_LEN))
         {
-            *slot = broadcast_core::wire::u32_at(chunk, 0);
+            *slot = Reader::at(chunk, 0).u32("u32 field")?;
         }
         let handler_type = body[HDLR_HANDLER_OFFSET..HDLR_RESERVED_OFFSET]
             .try_into()
             .map_err(|_| Error::InvalidInput("hdlr handler_type"))?;
         Ok(Self {
             version: body[0],
-            flags: broadcast_core::wire::u24_at(body, FULLBOX_FLAGS_OFFSET),
-            pre_defined: broadcast_core::wire::u32_at(body, FULLBOX_EXTRA_SIZE),
+            flags: Reader::at(body, FULLBOX_FLAGS_OFFSET).u24("u24 field")?,
+            pre_defined: Reader::at(body, FULLBOX_EXTRA_SIZE).u32("u32 field")?,
             handler_type,
             reserved,
             name: body[HDLR_MIN_BODY_LEN..].to_vec(),
@@ -311,7 +312,7 @@ impl Meta {
             (
                 MetaFlavor::Iso,
                 body[0],
-                broadcast_core::wire::u24_at(body, FULLBOX_FLAGS_OFFSET),
+                Reader::at(body, FULLBOX_FLAGS_OFFSET).u24("u24 field")?,
                 &body[FULLBOX_EXTRA_SIZE..],
             )
         };

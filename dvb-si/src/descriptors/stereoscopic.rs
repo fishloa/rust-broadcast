@@ -8,8 +8,8 @@
 //! Syntax: `private/specs-verified/dvb/dvb-si/descriptors/iso_13818_1/33-37-mvc-operation-point-stereoscopic-and-transport-profile-descriptors.md`.
 //! Every `reserved` field is a typed field re-emitted verbatim (default: all ones).
 
+use crate::bit_io::{BitReader, BitWriter, impl_h222_descriptor};
 use crate::error::Result;
-use crate::h222_bits::{BitReader, BitWriter, impl_h222_descriptor};
 use alloc::vec::Vec;
 use broadcast_core::reserved::ReservedOnes;
 

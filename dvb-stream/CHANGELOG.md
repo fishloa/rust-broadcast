@@ -4,9 +4,13 @@
 
 ### Breaking
 
+- `SectionStream::new`, `UdpSectionStream::from_socket`, `bind` and `bind_multicast` take the section-gate capacity (#4384).
+
 - The wire-format contract types now come from `broadcast-core`.
 
 ### Changed
+
+- `TsDecoder` is a thin `Decoder` adapter over `mpeg_ts::resync::TsResync` (2 confirmations, 188 only, drop-unalignable; datagram mode through `feed_datagram` after the RTP peel); its own resync state machine is deleted and its stats and tests are unchanged (#4399).
 
 - The RTP-to-aligned-TS payload check is `rtp_packet::payload::mp2t::ts_payload`, the one helper `broadcast-client` shares (#4245).
 
