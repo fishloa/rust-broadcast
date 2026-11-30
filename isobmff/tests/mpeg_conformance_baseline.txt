@@ -6,12 +6,8 @@ published/isobmff/04_bifs_video.mp4	stbl	reader damage: media unit dropped in sa
 published/isobmff/10_fragments.mp4	moof	reader damage: input truncated in truncated-fragment
 published/isobmff/10_fragments.mp4	moof	reader damage: resynchronised in malformed-fragment
 published/isobmff/18_pssh_v2.mp4	trak	reader damage: track dropped in track-dropped
-published/isobmff/FX-VY-9436R.3_qhd-variant.mp4	moov/udta/A9swr	tree: box in the suite dump not found
-published/isobmff/FX-VY-9436R.3_qhd-variant.mp4	moov/udta/©swr	tree: box not in the suite dump
 published/isobmff/FX-VY-9436R.3_qhd.mp4	-	reader: unsupported feature: seig sample-group key rotation not implemented
 published/isobmff/FX-VY-9436R.3_qhd.mp4	moof	reader damage: resynchronised in malformed-fragment
-published/isobmff/FX-VY-9436R.3_qhd.mp4	moov/udta/A9swr	tree: box in the suite dump not found
-published/isobmff/FX-VY-9436R.3_qhd.mp4	moov/udta/©swr	tree: box not in the suite dump
 published/isobmff/a6_tone_multifile.mp4	stbl	reader damage: media unit dropped in samples-dropped
 published/isobmff/compact-no-code-fec-1.iso3	-	reader: invalid input: the movie states no track, so no sample can be played
 published/isobmff/compact-no-code-fec-1.iso3	moov	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
@@ -28,10 +24,6 @@ published/isobmff/mbms-fec.iso3	moov	round-trip: parse refused: field timescale 
 published/isobmff/mbms-fec.iso3	moov/trak	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
 published/isobmff/mbms-fec.iso3	moov/trak/mdia	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
 published/isobmff/mbms-fec.iso3	moov/trak/mdia/mdhd	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
-published/isobmff/restricted.mp4	moov/udta/meta/ilst/A9too	tree: box in the suite dump not found
-published/isobmff/restricted.mp4	moov/udta/meta/ilst/A9too/data	tree: box in the suite dump not found
-published/isobmff/restricted.mp4	moov/udta/meta/ilst/©too	tree: box not in the suite dump
-published/isobmff/restricted.mp4	moov/udta/meta/ilst/©too/data	tree: box not in the suite dump
 published/maf/vsaf/1.mp4	mdat	expected, the file is invalid (the metadata track's stsz states 248 samples of 1984 bytes where the mdat holds 1984 bytes in all): reader damage: input truncated in truncated-mdat
 under_consideration/cenc/video_cbcs_const_iv_roll.mp4	trak	reader damage: track dropped in track-dropped
 under_consideration/cenc/video_cbcs_const_iv_roll_frag1s.mp4	traf	reader damage: media unit dropped in undeclared-track

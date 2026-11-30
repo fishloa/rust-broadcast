@@ -365,6 +365,19 @@ fn read_items(file: &mut File, outcome: &mut Outcome) {
 
 const UNKNOWN_SPEC: &str = "unknown";
 
+/// The dump spells the byte 0xA9 that opens a four-character code (`(c)swr`,
+/// `(c)too`) as the two characters `A9`; the walk shows the byte (#4314).
+const DUMP_COPYRIGHT_SPELLING: &str = "A9";
+const COPYRIGHT_BYTE: char = '\u{a9}';
+const DUMP_SPELT_FOURCC_LEN: usize = BOX_TYPE_SIZE - 1 + DUMP_COPYRIGHT_SPELLING.len();
+
+fn dump_fourcc(text: &str) -> String {
+    match text.strip_prefix(DUMP_COPYRIGHT_SPELLING) {
+        Some(rest) if text.len() == DUMP_SPELT_FOURCC_LEN => format!("{COPYRIGHT_BYTE}{rest}"),
+        _ => text.to_string(),
+    }
+}
+
 /// The size the dump gives a box of a type it does not know: `0` next to
 /// `"@Specification": "unknown"`, meaning it did not measure the box (#4313).
 const NOT_MEASURED: u64 = u64::MAX;
@@ -392,7 +405,7 @@ fn dump_boxes(value: &Value, path: &mut Vec<String>, out: &mut Tree) {
                 let unmeasured = size == 0
                     && map.get("@Specification").and_then(Value::as_str) == Some(UNKNOWN_SPEC);
                 let size = if unmeasured { NOT_MEASURED } else { size };
-                path.push(fourcc.to_string());
+                path.push(dump_fourcc(fourcc));
                 out.entry(path.join("/")).or_default().push(size);
             }
             for (key, child) in map {
