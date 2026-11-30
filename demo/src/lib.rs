@@ -976,6 +976,18 @@ mod tests {
         );
     }
 
+    #[test]
+    fn services_come_from_the_sdt_one_entry_per_service() {
+        let result = analyze_impl(&fixture("sdt-nit-two-ts-shared-service-id.ts"));
+        let names: Vec<&str> = result
+            .services
+            .iter()
+            .map(|s| s.service_name.as_str())
+            .collect();
+        assert_eq!(names, ["Service A", "Service B"]);
+        assert!(result.services.iter().all(|s| s.service_id == 0x0301));
+    }
+
     /// The exit-gate test: a real broadcast capture must produce a
     /// non-empty PID map and at least one SI table, and the wasm-facing JSON
     /// string must parse back and carry the documented top-level keys.
