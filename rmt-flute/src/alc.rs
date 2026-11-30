@@ -18,6 +18,7 @@ use crate::error::Result;
 use crate::id::FecPayloadId;
 use crate::lct::LctHeader;
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::wire::Reader;
 
 /// HET for ALC's EXT_FTI (FEC Object Transmission Information) — RFC 5775 §4.2.
 /// Variable-length form (HET 0..=127). The HEC body is FEC-scheme dependent.
@@ -143,9 +144,12 @@ impl FecPayloadId128 {
             "FEC Payload ID (fec_id 128/129)",
         )?;
         Ok(FecPayloadId128 {
-            source_block_number: broadcast_core::wire::u32_at(data, SOURCE_BLOCK_NUMBER_OFFSET),
-            source_block_length: broadcast_core::wire::u16_at(data, SOURCE_BLOCK_LENGTH_OFFSET),
-            encoding_symbol_id: broadcast_core::wire::u16_at(data, ENCODING_SYMBOL_ID_OFFSET),
+            source_block_number: Reader::at(data, SOURCE_BLOCK_NUMBER_OFFSET)
+                .u32("SOURCE_BLOCK_NUMBER")?,
+            source_block_length: Reader::at(data, SOURCE_BLOCK_LENGTH_OFFSET)
+                .u16("SOURCE_BLOCK_LENGTH")?,
+            encoding_symbol_id: Reader::at(data, ENCODING_SYMBOL_ID_OFFSET)
+                .u16("ENCODING_SYMBOL_ID")?,
         })
     }
 

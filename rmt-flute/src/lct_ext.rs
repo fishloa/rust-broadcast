@@ -3,6 +3,7 @@
 
 use alloc::vec::Vec;
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::wire::Reader;
 
 use crate::error::{Error, Result};
 use crate::ext::{HeaderExtension, WORD};
@@ -182,7 +183,7 @@ impl ExtTime {
                 return Ok(None);
             }
             need_in(content, off + WORD, "EXT_TIME time value")?;
-            let v = broadcast_core::wire::u32_at(content, off);
+            let v = Reader::at(content, off).u32("EXT_TIME time value")?;
             off += WORD;
             Ok(Some(v))
         };

@@ -16,6 +16,7 @@
 
 use alloc::vec::Vec;
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::wire::Reader;
 
 use crate::error::{Error, Result};
 use crate::ext::{self, HeaderExtension, WORD};
@@ -205,8 +206,8 @@ impl NormCommonHeader {
         let version = data[COMMON_VERSION_OFFSET] >> VERSION_SHIFT;
         let message_type = NormMessageType::from_u8(data[COMMON_VERSION_OFFSET] & NIBBLE_MASK);
         let hdr_len = data[COMMON_HDR_LEN_OFFSET];
-        let sequence = broadcast_core::wire::u16_at(data, COMMON_SEQUENCE_OFFSET);
-        let source_id = broadcast_core::wire::u32_at(data, COMMON_SOURCE_ID_OFFSET);
+        let sequence = Reader::at(data, COMMON_SEQUENCE_OFFSET).u16("COMMON_SEQUENCE")?;
+        let source_id = Reader::at(data, COMMON_SOURCE_ID_OFFSET).u32("COMMON_SOURCE_ID")?;
         Ok((
             NormCommonHeader {
                 version,
@@ -255,7 +256,7 @@ impl SenderWord {
     pub fn parse(data: &[u8]) -> Result<Self> {
         need_in(data, SENDER_WORD_LEN, "NORM sender word")?;
         Ok(SenderWord {
-            instance_id: broadcast_core::wire::u16_at(data, SENDER_INSTANCE_OFFSET),
+            instance_id: Reader::at(data, SENDER_INSTANCE_OFFSET).u16("SENDER_INSTANCE")?,
             grtt: data[SENDER_GRTT_OFFSET],
             backoff: data[SENDER_BACKOFF_OFFSET] >> BACKOFF_SHIFT,
             gsize: data[SENDER_BACKOFF_OFFSET] & NIBBLE_MASK,
@@ -358,8 +359,8 @@ impl<'a> NormInfo<'a> {
         need_in(data, off + WORD, "NORM_INFO flags word")?;
         let flags = data[off + PACKET_FLAGS_OFFSET];
         let fec_id = data[off + PACKET_FEC_ID_OFFSET];
-        let object_transport_id =
-            broadcast_core::wire::u16_at(data, off + PACKET_OBJECT_TRANSPORT_ID_OFFSET);
+        let object_transport_id = Reader::at(data, off + PACKET_OBJECT_TRANSPORT_ID_OFFSET)
+            .u16("PACKET_OBJECT_TRANSPORT_ID")?;
 
         // hdr_len bounds the header (incl. extensions); payload starts after.
         let header_end = hdr_len as usize * WORD;
@@ -502,8 +503,8 @@ impl<'a> NormData<'a> {
         need_in(data, off + WORD, "NORM_DATA flags word")?;
         let flags = data[off + PACKET_FLAGS_OFFSET];
         let fec_id = data[off + PACKET_FEC_ID_OFFSET];
-        let object_transport_id =
-            broadcast_core::wire::u16_at(data, off + PACKET_OBJECT_TRANSPORT_ID_OFFSET);
+        let object_transport_id = Reader::at(data, off + PACKET_OBJECT_TRANSPORT_ID_OFFSET)
+            .u16("PACKET_OBJECT_TRANSPORT_ID")?;
         off += WORD;
 
         let fec_payload_id = FecPayloadId::parse(&data[off..], fec_payload_id_len)?;
@@ -903,8 +904,9 @@ impl<'a> NormCmd<'a> {
                 )?;
                 let cc_sequence = u16::from_be_bytes([b2, b3]);
                 // `need_in` guarantees the send-time fields from `off` are present.
-                let send_time_sec = broadcast_core::wire::u32_at(data, off);
-                let send_time_usec = broadcast_core::wire::u32_at(data, off + SEND_TIME_FIELD_LEN);
+                let send_time_sec = Reader::at(data, off).u32("send_time_sec")?;
+                let send_time_usec =
+                    Reader::at(data, off + SEND_TIME_FIELD_LEN).u32("send_time_usec")?;
                 off += CC_SEND_TIME_LEN;
                 NormCmdBody::Cc {
                     cc_sequence,
@@ -1066,14 +1068,15 @@ impl<'a> NormFeedback<'a> {
             }));
         }
         need_in(data, FEEDBACK_FIXED_LEN, "NORM feedback fixed header")?;
-        let server_id = broadcast_core::wire::u32_at(data, COMMON_HEADER_LEN + FB_SERVER_ID_OFFSET);
+        let server_id =
+            Reader::at(data, COMMON_HEADER_LEN + FB_SERVER_ID_OFFSET).u32("FB_SERVER_ID")?;
         let instance_id =
-            broadcast_core::wire::u16_at(data, COMMON_HEADER_LEN + FB_INSTANCE_ID_OFFSET);
-        let ack_or_reserved = broadcast_core::wire::u16_at(data, COMMON_HEADER_LEN + FB_ACK_OFFSET);
+            Reader::at(data, COMMON_HEADER_LEN + FB_INSTANCE_ID_OFFSET).u16("FB_INSTANCE_ID")?;
+        let ack_or_reserved = Reader::at(data, COMMON_HEADER_LEN + FB_ACK_OFFSET).u16("FB_ACK")?;
         let grtt_response_sec =
-            broadcast_core::wire::u32_at(data, COMMON_HEADER_LEN + FB_GRTT_SEC_OFFSET);
+            Reader::at(data, COMMON_HEADER_LEN + FB_GRTT_SEC_OFFSET).u32("FB_GRTT_SEC")?;
         let grtt_response_usec =
-            broadcast_core::wire::u32_at(data, COMMON_HEADER_LEN + FB_GRTT_USEC_OFFSET);
+            Reader::at(data, COMMON_HEADER_LEN + FB_GRTT_USEC_OFFSET).u32("FB_GRTT_USEC")?;
 
         let header_end = hdr_len as usize * WORD;
         if header_end < FEEDBACK_FIXED_LEN {

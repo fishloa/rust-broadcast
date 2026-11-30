@@ -5,6 +5,7 @@ use crate::segments::{
     PAGE_ID_LEN, PAGE_ID_OFFSET, SEGMENT_LENGTH_LEN, SEGMENT_LENGTH_OFFSET, SEGMENT_TYPE_OFFSET,
 };
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 /// The page_composition_segment segment_type.
@@ -107,11 +108,10 @@ impl PageRegionEntry {
         Ok(PageRegionEntry {
             region_id: bytes[REGION_ID_OFFSET],
             reserved,
-            region_horizontal_address: broadcast_core::wire::u16_at(
-                bytes,
-                REGION_HORIZONTAL_OFFSET,
-            ),
-            region_vertical_address: broadcast_core::wire::u16_at(bytes, REGION_VERTICAL_OFFSET),
+            region_horizontal_address: Reader::at(bytes, REGION_HORIZONTAL_OFFSET)
+                .u16("REGION_HORIZONTAL")?,
+            region_vertical_address: Reader::at(bytes, REGION_VERTICAL_OFFSET)
+                .u16("REGION_VERTICAL")?,
         })
     }
 }
@@ -149,8 +149,9 @@ impl<'a> Parse<'a> for PageCompositionSegment {
         if bytes[SEGMENT_TYPE_OFFSET] != SEGMENT_TYPE {
             return Err(Error::UnknownSegmentType(bytes[SEGMENT_TYPE_OFFSET]));
         }
-        let page_id = broadcast_core::wire::u16_at(bytes, PAGE_ID_OFFSET);
-        let segment_length = broadcast_core::wire::u16_at(bytes, SEGMENT_LENGTH_OFFSET) as usize;
+        let page_id = Reader::at(bytes, PAGE_ID_OFFSET).u16("PAGE_ID")?;
+        let segment_length =
+            Reader::at(bytes, SEGMENT_LENGTH_OFFSET).u16("SEGMENT_LENGTH")? as usize;
         let total = HEADER_LEN + segment_length;
         need_in(bytes, total, "page_composition_segment data")?;
         let body = &bytes[HEADER_LEN..HEADER_LEN + segment_length];
