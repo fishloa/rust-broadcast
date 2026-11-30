@@ -19,6 +19,12 @@
 //! explicitly. Setting `SKIP_PRIVATE_FIXTURES=1` disables that tier even when
 //! a checkout exists (and it wins over `REQUIRE_PRIVATE_FIXTURES=1`).
 //!
+//! The third tier is MPEG's file-format conformance suite, a read-only git
+//! submodule at `third_party/mpeg-ff-conformance` whose media is fetched with
+//! Git LFS and never copied into this repository: [`conformance`] resolves it,
+//! skipping loudly when it is not checked out (or still an LFS pointer) and
+//! failing hard when `REQUIRE_MPEG_CONFORMANCE=1`.
+//!
 //! `publish = false` and no workspace-sibling dependencies: a path-only
 //! dev-dependency on it never appears in a published manifest (same pattern as
 //! `test-alloc`).
@@ -128,7 +134,7 @@ pub const REQUIRE_PRIVATE_ENV: &str = "REQUIRE_PRIVATE_FIXTURES";
 pub const SKIP_PRIVATE_ENV: &str = "SKIP_PRIVATE_FIXTURES";
 
 /// `true` when `v` is exactly `1` (the value of [`REQUIRE_PRIVATE_ENV`]).
-fn flag_set(v: Option<&std::ffi::OsStr>) -> bool {
+pub(crate) fn flag_set(v: Option<&std::ffi::OsStr>) -> bool {
     v.is_some_and(|v| v == "1")
 }
 
@@ -143,7 +149,7 @@ fn private_root_with(checkout: Option<PathBuf>, skip: bool) -> Option<PathBuf> {
 }
 
 /// The workspace root (the directory holding `Cargo.toml`, `fixtures/`, `private/`).
-fn workspace() -> PathBuf {
+pub(crate) fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 
@@ -176,12 +182,16 @@ fn private_checkout() -> Option<PathBuf> {
     if has_fixtures(&own) {
         return Some(own);
     }
-    // Linked worktree: `.git` is a file `gitdir: <main>/.git/worktrees/<name>`.
-    let dot_git = std::fs::read_to_string(ws.join(".git")).ok()?;
-    let gitdir = PathBuf::from(dot_git.strip_prefix("gitdir:")?.trim());
-    let main = gitdir.ancestors().nth(3)?; // <main>/.git/worktrees/<name> -> <main>
-    let p = main.join("private");
+    let p = main_checkout()?.join("private");
     has_fixtures(&p).then_some(p)
+}
+
+/// The main checkout a linked git worktree belongs to: its `.git` is a file
+/// `gitdir: <main>/.git/worktrees/<name>`. `None` outside a linked worktree.
+pub(crate) fn main_checkout() -> Option<PathBuf> {
+    let dot_git = std::fs::read_to_string(workspace().join(".git")).ok()?;
+    let gitdir = PathBuf::from(dot_git.strip_prefix("gitdir:")?.trim());
+    gitdir.ancestors().nth(3).map(Path::to_path_buf)
 }
 
 /// `private/fixtures/<rel>` in the private repo, or `None` when the repo is not
@@ -208,6 +218,12 @@ pub fn is_private_checkout(dir: &Path) -> bool {
         _ => false,
     }
 }
+
+mod conformance;
+pub use conformance::{
+    CONFORMANCE_ENV, CONFORMANCE_SUBMODULE, LFS_POINTER_PREFIX, REQUIRE_CONFORMANCE_ENV,
+    conformance, conformance_root, is_lfs_pointer,
+};
 
 /// Directory of the mirrored tsduck-test files under `private/fixtures/suites/tsduck/`,
 /// if the private repo is checked out.
