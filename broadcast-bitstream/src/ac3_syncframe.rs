@@ -209,6 +209,10 @@ fn acmod_channels(acmod: u8) -> u8 {
 /// 102 366 Annex E §E.1.2.2 `bsi()`: `if(strmtyp == 0x1) /* if dependent
 /// stream */`.
 pub const EAC3_STRMTYP_DEPENDENT: u8 = 1;
+
+/// The AC-3 / E-AC-3 syncword as its wire bytes, big-endian (ETSI TS 102 366
+/// §4.3.1 `syncword`), the form a byte-buffer frame walk matches.
+pub const AC3_SYNCWORD_WIRE_BYTES: [u8; AC3_SYNCWORD_BYTES] = AC3_SYNCWORD.to_be_bytes();
 /// `strmtyp` for an independent substream that is *not* converted from AC-3 —
 /// the only value that carries the programme-mixing block in `bsi()` (§E.1.2.2).
 /// `strmtyp == 0x2` is an independent substream converted from AC-3.
@@ -616,6 +620,9 @@ impl Ec3SyncframeInfo {
     /// (§E.1.2.2/E.1.3.1). An AC-3 frame there is read as independent
     /// substream 0 (§E.1.3.1.2).
     pub fn parse_at(data: &[u8], off: usize) -> Result<Self> {
+        // Reads the syncword at `off` as `u16_at` does: one byte short of it is
+        // a short buffer, never an offset past the end.
+        need_in(data, off + AC3_SYNCWORD_BYTES, "E-AC-3 syncword")?;
         Self::parse_at_with_bsmod_presence(data, off).map(|(info, _)| info)
     }
 

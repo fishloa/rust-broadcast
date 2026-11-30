@@ -11,11 +11,10 @@
 //! run-length code strings, §7.2.5.2 Tables 22-26) through the page's CLUT
 //! (§7.2.4 Table 16) into an RGBA8 still image.
 //!
-//! `dvb-subtitle` parses and structurally delimits pixel-data sub-blocks (it
-//! knows exactly where each RLE code string starts/ends) but does not decode
-//! their run-length payload into pixel indices, nor map indices through a
-//! CLUT to colour — this module implements that decode directly off the
-//! cited spec tables, since no crate in the workspace does it yet.
+//! `dvb-subtitle` decodes the pixel-data run-length code strings
+//! (`PixelDataSubBlock::runs`) and maps a pixel code through a CLUT to RGBA
+//! (`ClutDefinitionSegment::rgba`); this module only paints the rows into an
+//! image.
 //!
 //! Scope (deliberately not over-built per the issue): only the FIRST subtitle
 //! PID found is reassembled/decoded; only the object's top field is decoded
@@ -28,12 +27,13 @@
 use mpeg_ts::pid::Pid;
 use std::collections::BTreeMap;
 
+use broadcast_common::base64::base64_encode;
 use broadcast_core::Parse;
 use dvb_si::descriptors::AnyDescriptor;
 use dvb_si::tables::pmt::PmtStream;
 use dvb_subtitle::{
-    AnySegment, ClutDefinitionSegment, ClutEntry, DATA_IDENTIFIER, DataType, ObjectDataPayload,
-    ObjectDataSegment, PageCompositionSegment, PesDataField, RegionCompositionSegment,
+    AnySegment, ClutDefinitionSegment, DATA_IDENTIFIER, ObjectDataPayload, ObjectDataSegment,
+    PageCompositionSegment, PesDataField, PixelDataSubBlock, PixelDepth, RegionCompositionSegment,
 };
 use mpeg_pes::{PesAssembler, PesPacket, StreamId};
 use serde::Serialize;
@@ -52,9 +52,6 @@ const MAX_ROW_PIXELS: usize = 2048;
 /// Defensive cap on the number of decoded rows (lines) per object, same
 /// rationale as [`MAX_ROW_PIXELS`].
 const MAX_SUBTITLE_ROWS: usize = 1152;
-/// Defensive cap on RLE decode iterations per row, in case a malformed code
-/// string never signals its own end marker. Never panics; just stops early.
-const MAX_DECODE_ITERATIONS: u32 = 100_000;
 
 /// True if `stream`'s ES_info descriptor loop carries a `subtitling_descriptor`
 /// (tag 0x59) — i.e. this elementary stream is a DVB subtitle component.
@@ -64,15 +61,6 @@ pub fn stream_is_subtitle(stream: &PmtStream<'_>) -> bool {
         .es_info
         .iter()
         .any(|d| matches!(d, Ok(AnyDescriptor::Subtitling(_))))
-}
-
-/// Pixel depth a decoded row's indices are expressed in — determines which
-/// `ClutEntry::flag_*bit` must be set for a CLUT entry to apply to that row.
-#[derive(Clone, Copy)]
-enum PixelDepth {
-    Two,
-    Four,
-    Eight,
 }
 
 /// One decoded pixel-data_sub-block: a row of CLUT-index pixel values plus
@@ -291,23 +279,8 @@ fn decode_object(seg: &ObjectDataSegment<'_>) -> Option<DecodedObject> {
     };
     let mut rows = Vec::new();
     for sub in &ip.top_sub_blocks {
-        let row = match sub.data_type {
-            DataType::CodeString2Bit => RowData {
-                depth: PixelDepth::Two,
-                indices: decode_2bit_row(sub.data),
-            },
-            DataType::CodeString4Bit => RowData {
-                depth: PixelDepth::Four,
-                indices: decode_4bit_row(sub.data),
-            },
-            DataType::CodeString8Bit => RowData {
-                depth: PixelDepth::Eight,
-                indices: decode_8bit_row(sub.data),
-            },
-            // end_of_line marker (no data) and map-table sub-blocks (used to
-            // remap CLUT indices between mixed-depth code strings within one
-            // object) are not pixel rows themselves — skipped for v1.
-            _ => continue,
+        let Some(row) = decode_row(sub) else {
+            continue;
         };
         rows.push(row);
         if rows.len() >= MAX_SUBTITLE_ROWS {
@@ -321,291 +294,22 @@ fn decode_object(seg: &ObjectDataSegment<'_>) -> Option<DecodedObject> {
     }
 }
 
-/// Read `n` (<=8) bits starting at bit offset `bp` in `data`; out-of-range
-/// reads return 0. Mirrors the bit reader `dvb_subtitle` uses internally
-/// (private to that crate) to *delimit* these same code strings — needed
-/// again here because decoding the run values is a separate step the crate
-/// does not expose.
-fn read_bits(data: &[u8], bp: usize, n: usize) -> u16 {
-    let byte_idx = bp / 8;
-    let bit_idx = bp % 8;
-    if byte_idx >= data.len() {
-        return 0;
-    }
-    if bit_idx + n <= 8 {
-        (u16::from(data[byte_idx]) >> (8 - bit_idx - n)) & ((1u16 << n) - 1)
-    } else {
-        let first_bits = 8 - bit_idx;
-        let v1 = (u16::from(data[byte_idx]) & ((1u16 << first_bits) - 1)) << (n - first_bits);
-        let v2 = if byte_idx + 1 < data.len() {
-            u16::from(data[byte_idx + 1]) >> (8 - (n - first_bits))
-        } else {
-            0
-        };
-        v1 | v2
-    }
-}
-
-/// Append `run` copies of `code`, capped at [`MAX_ROW_PIXELS`].
-fn push_run(out: &mut Vec<u8>, code: u8, run: usize) {
-    let room = MAX_ROW_PIXELS.saturating_sub(out.len());
-    out.resize(out.len() + run.min(room), code);
-}
-
-/// Decode a 2-bit/pixel_code_string (ETSI EN 300 743 Table 22/23/42) into
-/// pixel-index values. Never panics; a malformed/truncated string decodes
-/// as much as it can and stops (out-of-range bit reads return 0, which is
-/// itself a valid end-of-string signal, so decoding always terminates).
-fn decode_2bit_row(data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut bp = 0usize;
-    for _ in 0..MAX_DECODE_ITERATIONS {
-        if out.len() >= MAX_ROW_PIXELS {
+/// Expand one code-string sub-block's runs into pixel indices, capped at
+/// [`MAX_ROW_PIXELS`]. `None` for an end-of-line or map-table sub-block, which
+/// is not a pixel row (map tables remap indices between mixed-depth code
+/// strings and are skipped in this preview).
+fn decode_row(sub: &PixelDataSubBlock<'_>) -> Option<RowData> {
+    let depth = sub.depth()?;
+    let mut indices = Vec::new();
+    for run in sub.runs()? {
+        let room = MAX_ROW_PIXELS.saturating_sub(indices.len());
+        if room == 0 {
             break;
         }
-        let b2 = read_bits(data, bp, 2) as u8;
-        bp += 2;
-        if b2 != 0 {
-            out.push(b2);
-            continue;
-        }
-        let s1 = read_bits(data, bp, 1);
-        bp += 1;
-        if s1 == 1 {
-            // run_length_3-10: field value plus 3.
-            let run = read_bits(data, bp, 3) as usize + 3;
-            bp += 3;
-            let code = read_bits(data, bp, 2) as u8;
-            bp += 2;
-            push_run(&mut out, code, run);
-            continue;
-        }
-        let s2 = read_bits(data, bp, 1);
-        bp += 1;
-        if s2 == 1 {
-            out.push(0);
-            continue;
-        }
-        let s3 = read_bits(data, bp, 2);
-        bp += 2;
-        match s3 {
-            0b00 => break, // end of 2-bit/pixel_code_string
-            0b01 => {
-                out.push(0);
-                out.push(0);
-            }
-            0b10 => {
-                // run_length_12-27: field value plus 12.
-                let run = read_bits(data, bp, 4) as usize + 12;
-                bp += 4;
-                let code = read_bits(data, bp, 2) as u8;
-                bp += 2;
-                push_run(&mut out, code, run);
-            }
-            _ => {
-                // run_length_29-284: field value plus 29.
-                let run = read_bits(data, bp, 8) as usize + 29;
-                bp += 8;
-                let code = read_bits(data, bp, 2) as u8;
-                bp += 2;
-                push_run(&mut out, code, run);
-            }
-        }
+        let len = (run.run_length as usize).min(room);
+        indices.resize(indices.len() + len, run.pixel_code);
     }
-    out
-}
-
-/// Decode a 4-bit/pixel_code_string (ETSI EN 300 743 Table 24/25/43).
-fn decode_4bit_row(data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut bp = 0usize;
-    for _ in 0..MAX_DECODE_ITERATIONS {
-        if out.len() >= MAX_ROW_PIXELS {
-            break;
-        }
-        let b4 = read_bits(data, bp, 4) as u8;
-        bp += 4;
-        if b4 != 0 {
-            out.push(b4);
-            continue;
-        }
-        let s1 = read_bits(data, bp, 1);
-        bp += 1;
-        if s1 == 0 {
-            // 3-bit field: 0 signals end_of_string; else run_length_3-9 = field + 2.
-            let n3 = read_bits(data, bp, 3);
-            bp += 3;
-            if n3 == 0 {
-                break;
-            }
-            push_run(&mut out, 0, n3 as usize + 2);
-            continue;
-        }
-        let s2 = read_bits(data, bp, 1);
-        bp += 1;
-        if s2 == 0 {
-            // run_length_4-7: field value plus 4.
-            let run = read_bits(data, bp, 2) as usize + 4;
-            bp += 2;
-            let code = read_bits(data, bp, 4) as u8;
-            bp += 4;
-            push_run(&mut out, code, run);
-            continue;
-        }
-        let s3 = read_bits(data, bp, 2);
-        bp += 2;
-        match s3 {
-            0b00 => out.push(0),
-            0b01 => {
-                out.push(0);
-                out.push(0);
-            }
-            0b10 => {
-                // run_length_9-24: field value plus 9.
-                let run = read_bits(data, bp, 4) as usize + 9;
-                bp += 4;
-                let code = read_bits(data, bp, 4) as u8;
-                bp += 4;
-                push_run(&mut out, code, run);
-            }
-            _ => {
-                // run_length_25-280: field value plus 25.
-                let run = read_bits(data, bp, 8) as usize + 25;
-                bp += 8;
-                let code = read_bits(data, bp, 4) as u8;
-                bp += 4;
-                push_run(&mut out, code, run);
-            }
-        }
-    }
-    out
-}
-
-/// Decode an 8-bit/pixel_code_string (ETSI EN 300 743 Table 26/44) — this one
-/// is byte-, not bit-, aligned.
-fn decode_8bit_row(data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut pos = 0usize;
-    for _ in 0..MAX_DECODE_ITERATIONS {
-        if out.len() >= MAX_ROW_PIXELS {
-            break;
-        }
-        if pos >= data.len() {
-            break;
-        }
-        if data[pos] != 0 {
-            out.push(data[pos]);
-            pos += 1;
-            continue;
-        }
-        // 8-bit_zero.
-        let Some(&b) = data.get(pos + 1) else {
-            break;
-        };
-        let s1 = (b >> 7) & 1;
-        if s1 == 0 {
-            // run_length_1-127 in colour 0; a field value of 0 is the
-            // end_of_string_signal.
-            let run = (b & 0x7F) as usize;
-            if run == 0 {
-                break;
-            }
-            push_run(&mut out, 0, run);
-            pos += 2;
-        } else {
-            // run_length_3-127 (literal pixel count) + an 8-bit pixel-code.
-            let run = (b & 0x7F) as usize;
-            let code = data.get(pos + 2).copied().unwrap_or(0);
-            push_run(&mut out, code, run);
-            pos += 3;
-        }
-    }
-    out
-}
-
-/// Scale a `bits`-wide reduced-range CLUT component to full 8-bit range.
-fn scale_to_8bit(value: u8, bits: u32) -> u8 {
-    let max_in = (1u32 << bits) - 1;
-    ((u32::from(value) * 255 + max_in / 2) / max_in) as u8
-}
-
-fn clamp_u8(v: f32) -> u8 {
-    v.round().clamp(0.0, 255.0) as u8
-}
-
-/// Convert one CLUT entry's Y/Cr/Cb/T (ITU-R BT.601) to non-premultiplied
-/// RGBA8, per ETSI EN 300 743 §7.2.4 (Table 16) semantics: `Y == 0` signals
-/// full transparency regardless of the other fields; `T` is linearly
-/// interpolated from 0 (opaque) to its max+1 (fully transparent).
-fn ycbcr_to_rgba(entry: &ClutEntry) -> [u8; 4] {
-    if entry.y_value == 0 {
-        return [0, 0, 0, 0];
-    }
-    let (y, cr, cb, t) = if entry.full_range_flag {
-        (entry.y_value, entry.cr_value, entry.cb_value, entry.t_value)
-    } else {
-        (
-            scale_to_8bit(entry.y_value, 6),
-            scale_to_8bit(entry.cr_value, 4),
-            scale_to_8bit(entry.cb_value, 4),
-            scale_to_8bit(entry.t_value, 2),
-        )
-    };
-    let yf = f32::from(y);
-    let crf = f32::from(cr) - 128.0;
-    let cbf = f32::from(cb) - 128.0;
-    let r = yf + 1.402 * crf;
-    let g = yf - 0.344_136 * cbf - 0.714_136 * crf;
-    let b = yf + 1.772 * cbf;
-    let alpha = 255u8.saturating_sub(t);
-    [clamp_u8(r), clamp_u8(g), clamp_u8(b), alpha]
-}
-
-/// Map one pixel-index at `depth` through `clut`; an index with no matching
-/// (id, depth-flag) entry renders fully transparent rather than guessing a
-/// colour.
-fn clut_color(clut: &ClutDefinitionSegment, index: u8, depth: PixelDepth) -> [u8; 4] {
-    let entry = clut.entries.iter().find(|e| {
-        e.clut_entry_id == index
-            && match depth {
-                PixelDepth::Two => e.flag_2bit,
-                PixelDepth::Four => e.flag_4bit,
-                PixelDepth::Eight => e.flag_8bit,
-            }
-    });
-    match entry {
-        Some(e) => ycbcr_to_rgba(e),
-        None => [0, 0, 0, 0],
-    }
-}
-
-const BASE64_ALPHABET: &[u8; 64] =
-    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-/// Standard (RFC 4648) base64 encode with `=` padding — used to cross the
-/// wasm_bindgen boundary as a plain JSON string; decoded client-side with
-/// the browser's built-in `atob`.
-fn base64_encode(data: &[u8]) -> String {
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let b0 = chunk[0];
-        let b1 = chunk.get(1).copied().unwrap_or(0);
-        let b2 = chunk.get(2).copied().unwrap_or(0);
-        let n = (u32::from(b0) << 16) | (u32::from(b1) << 8) | u32::from(b2);
-        out.push(BASE64_ALPHABET[((n >> 18) & 0x3F) as usize] as char);
-        out.push(BASE64_ALPHABET[((n >> 12) & 0x3F) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            BASE64_ALPHABET[((n >> 6) & 0x3F) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            BASE64_ALPHABET[(n & 0x3F) as usize] as char
-        } else {
-            '='
-        });
-    }
-    out
+    Some(RowData { depth, indices })
 }
 
 /// Render one decoded object, through `clut`, into an RGBA8 still preview.
@@ -627,7 +331,7 @@ fn render_preview(
     for (y, row) in decoded.rows.iter().enumerate() {
         for x in 0..width {
             let color = match row.indices.get(x) {
-                Some(&idx) => clut_color(clut, idx, row.depth),
+                Some(&idx) => clut.rgba(idx, row.depth),
                 None => [0, 0, 0, 0], // short row: pad fully transparent
             };
             let o = (y * width + x) * 4;
@@ -647,6 +351,25 @@ fn render_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dvb_subtitle::DataType;
+
+    fn row_indices(data_type: DataType, data: &[u8]) -> Vec<u8> {
+        decode_row(&PixelDataSubBlock { data_type, data })
+            .expect("code string")
+            .indices
+    }
+
+    fn decode_2bit_row(data: &[u8]) -> Vec<u8> {
+        row_indices(DataType::CodeString2Bit, data)
+    }
+
+    fn decode_4bit_row(data: &[u8]) -> Vec<u8> {
+        row_indices(DataType::CodeString4Bit, data)
+    }
+
+    fn decode_8bit_row(data: &[u8]) -> Vec<u8> {
+        row_indices(DataType::CodeString8Bit, data)
+    }
 
     #[test]
     fn stream_is_subtitle_detects_tag_0x59() {
@@ -731,53 +454,6 @@ mod tests {
         expected.extend(std::iter::repeat_n(0u8, 3));
         expected.extend(std::iter::repeat_n(7u8, 3));
         assert_eq!(out, expected);
-    }
-
-    #[test]
-    fn base64_round_trip_matches_known_vector() {
-        // RFC 4648 test vector.
-        assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
-        assert_eq!(base64_encode(b"foob"), "Zm9vYg==");
-        assert_eq!(base64_encode(b""), "");
-    }
-
-    #[test]
-    fn ycbcr_zero_y_is_fully_transparent() {
-        let entry = ClutEntry {
-            clut_entry_id: 0,
-            flag_2bit: true,
-            flag_4bit: false,
-            flag_8bit: false,
-            reserved_flags: 0,
-            full_range_flag: true,
-            y_value: 0,
-            cr_value: 128,
-            cb_value: 128,
-            t_value: 0,
-        };
-        assert_eq!(ycbcr_to_rgba(&entry), [0, 0, 0, 0]);
-    }
-
-    #[test]
-    fn ycbcr_full_range_white_opaque() {
-        let entry = ClutEntry {
-            clut_entry_id: 1,
-            flag_2bit: true,
-            flag_4bit: false,
-            flag_8bit: false,
-            reserved_flags: 0,
-            full_range_flag: true,
-            y_value: 235,
-            cr_value: 128,
-            cb_value: 128,
-            t_value: 0,
-        };
-        let [r, g, b, a] = ycbcr_to_rgba(&entry);
-        assert!(
-            r > 200 && g > 200 && b > 200,
-            "expected near-white, got {r},{g},{b}"
-        );
-        assert_eq!(a, 255);
     }
 
     /// Turn a whitespace-separated string of '0'/'1' bits into bytes,

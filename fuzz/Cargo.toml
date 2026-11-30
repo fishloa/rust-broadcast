@@ -791,3 +791,15 @@ name = "broadcast_bitstream_user_data"
 path = "fuzz_targets/broadcast_bitstream_user_data.rs"
 test = false
 doc  = false
+
+[[bin]]
+name = "broadcast_bitstream_frame"
+path = "fuzz_targets/broadcast_bitstream_frame.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "broadcast_bitstream_rap"
+path = "fuzz_targets/broadcast_bitstream_rap.rs"
+test = false
+doc  = false

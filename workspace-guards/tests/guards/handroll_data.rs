@@ -28,6 +28,10 @@ pub const DEHANDROLL: &[Dehandroll] = &[
         allow: &[],
     },
     Dehandroll {
+        name: "demo",
+        allow: &[],
+    },
+    Dehandroll {
         name: "scte35-splice",
         allow: &[],
     },

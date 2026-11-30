@@ -1,4 +1,5 @@
 mod alt_clut_disparity;
+mod clut_rgba;
 mod error_variants;
 mod fixture_subtitle;
 mod hostility;

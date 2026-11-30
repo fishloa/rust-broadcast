@@ -143,6 +143,17 @@ pub struct CcData {
 }
 
 impl CcData {
+    /// The byte length of this structure on the wire: header, `cc_count`
+    /// triplets and the trailing marker byte (ETSI TS 101 154 Table B.9).
+    ///
+    /// A buffer of concatenated `cc_data()` structures is walked by parsing at
+    /// each offset and advancing by this length, so the walk and the
+    /// serializer's own length can never disagree.
+    #[must_use]
+    pub fn consumed_len(&self) -> usize {
+        HEADER_LEN + self.triplets.len() * TRIPLET_LEN + MARKER_LEN
+    }
+
     /// The triplets to process: all of them when `process_cc_data_flag` is
     /// set, none when it is clear (ETSI TS 101 154 Table B.9, see
     /// `private/specs-verified/captions/cc-data/ts_101_154/b9-cc-data.md`).
@@ -226,7 +237,7 @@ impl<'a> Parse<'a> for CcData {
 impl Serialize for CcData {
     type Error = Error;
     fn serialized_len(&self) -> usize {
-        HEADER_LEN + self.triplets.len() * TRIPLET_LEN + MARKER_LEN
+        self.consumed_len()
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         if self.triplets.len() > MAX_CC_COUNT {
@@ -374,6 +385,29 @@ mod tests {
     fn hand_built_header_defaults_to_the_table_b9_values() {
         let bytes = sample().try_to_bytes().unwrap();
         assert_eq!(bytes[0] & 0xA0, 0x80);
+    }
+
+    #[test]
+    fn consumed_len_matches_the_serialized_length() {
+        let cc = CcData {
+            process_em_data_flag: true,
+            process_cc_data_flag: true,
+            additional_data_flag: false,
+            reserved_byte1: 0xFF,
+            triplets: alloc::vec![
+                CcTriplet {
+                    cc_valid: true,
+                    cc_type: CcType::Ntsc608Field1,
+                    cc_data_1: 0x94,
+                    cc_data_2: 0x2C,
+                };
+                2
+            ],
+        };
+        assert_eq!(cc.consumed_len(), cc.serialized_len());
+        let mut buf = alloc::vec![0u8; cc.serialized_len()];
+        let written = cc.serialize_into(&mut buf).expect("serialize");
+        assert_eq!(written, cc.consumed_len());
     }
 
     #[test]

@@ -1,0 +1,137 @@
+//! CLUT to RGBA conversion (EN 300 743 §7.2.4, Table 16), on hand-built
+//! entries and on the CLUT definitions of the real m6 capture.
+
+use broadcast_core::Parse;
+use dvb_subtitle::{AnySegment, ClutDefinitionSegment, ClutEntry, PesDataField, PixelDepth};
+
+use super::fixture_subtitle::{SUBTITLE_PID, m6_bytes, subtitle_payload, subtitle_pes};
+
+fn entry(id: u8, full: bool, y: u8, cr: u8, cb: u8, t: u8) -> ClutEntry {
+    ClutEntry {
+        clut_entry_id: id,
+        flag_2bit: true,
+        flag_4bit: false,
+        flag_8bit: false,
+        reserved_flags: 0,
+        full_range_flag: full,
+        y_value: y,
+        cr_value: cr,
+        cb_value: cb,
+        t_value: t,
+    }
+}
+
+#[test]
+fn zero_y_is_fully_transparent_whatever_the_chroma() {
+    assert_eq!(entry(0, true, 0, 128, 128, 0).rgba(), [0, 0, 0, 0]);
+    assert_eq!(entry(0, true, 0, 240, 16, 0).rgba(), [0, 0, 0, 0]);
+}
+
+#[test]
+fn full_range_white_is_opaque_and_near_white() {
+    let [r, g, b, a] = entry(1, true, 235, 128, 128, 0).rgba();
+    assert!(r > 200 && g > 200 && b > 200, "got {r},{g},{b}");
+    assert_eq!(a, 255);
+}
+
+#[test]
+fn reduced_range_components_scale_to_eight_bits() {
+    let [r, g, b, a] = entry(1, false, 0x3F, 0x08, 0x08, 0x03).rgba();
+    assert_eq!([r, g, b], [255, 247, 255]);
+    assert_eq!(a, 0, "T_value at its maximum is fully transparent");
+}
+
+#[test]
+fn chroma_drives_the_colour_and_t_value_the_alpha() {
+    let red = entry(1, true, 128, 255, 128, 0).rgba();
+    assert!(
+        red[0] > red[1] && red[0] > red[2],
+        "Cr high must be red-ish: {red:?}"
+    );
+    let half = entry(2, true, 128, 128, 128, 100).rgba();
+    assert_eq!(half[3], 155);
+}
+
+#[test]
+fn a_missing_code_or_wrong_depth_is_transparent() {
+    let mut clut = real_clut();
+    let first = clut.entries[0].clone();
+    clut.entries.truncate(1);
+    let depth = [PixelDepth::Two, PixelDepth::Four, PixelDepth::Eight]
+        .into_iter()
+        .find(|d| first.applies_to(*d))
+        .expect("entry loads into some CLUT");
+    assert_eq!(clut.rgba(first.clut_entry_id, depth), first.rgba());
+    assert_eq!(
+        clut.rgba(first.clut_entry_id.wrapping_add(1), depth),
+        [0, 0, 0, 0]
+    );
+    let other = [PixelDepth::Two, PixelDepth::Four, PixelDepth::Eight]
+        .into_iter()
+        .find(|d| !first.applies_to(*d))
+        .expect("entry does not load into every CLUT");
+    assert_eq!(clut.rgba(first.clut_entry_id, other), [0, 0, 0, 0]);
+}
+
+fn real_clut() -> ClutDefinitionSegment {
+    for raw in subtitle_pes(&m6_bytes(), SUBTITLE_PID) {
+        let Some(payload) = subtitle_payload(&raw) else {
+            continue;
+        };
+        let Ok(field) = PesDataField::parse(payload) else {
+            continue;
+        };
+        for seg in field.segments {
+            if let AnySegment::ClutDefinition(clut) = seg
+                && !clut.entries.is_empty()
+            {
+                return clut;
+            }
+        }
+    }
+    panic!("m6-single.ts carries no CLUT definition");
+}
+
+#[test]
+fn every_entry_of_a_real_clut_resolves_through_its_segment() {
+    let clut = real_clut();
+    assert!(
+        clut.entries.len() >= 2,
+        "need two entries to tell them apart"
+    );
+    let mut visible = 0;
+    for e in &clut.entries {
+        for depth in [PixelDepth::Two, PixelDepth::Four, PixelDepth::Eight] {
+            if e.applies_to(depth) {
+                let expected = clut
+                    .entries
+                    .iter()
+                    .find(|x| x.clut_entry_id == e.clut_entry_id && x.applies_to(depth))
+                    .expect("entry itself")
+                    .rgba();
+                assert_eq!(clut.rgba(e.clut_entry_id, depth), expected);
+            }
+        }
+        if e.rgba()[3] != 0 {
+            visible += 1;
+        }
+    }
+    assert!(visible >= 1, "a real CLUT has at least one visible colour");
+}
+
+#[test]
+fn sub_block_depth_follows_its_code_string_type() {
+    use dvb_subtitle::{DataType, PixelDataSubBlock};
+    let depth = |data_type| {
+        PixelDataSubBlock {
+            data_type,
+            data: &[],
+        }
+        .depth()
+    };
+    assert_eq!(depth(DataType::CodeString2Bit), Some(PixelDepth::Two));
+    assert_eq!(depth(DataType::CodeString4Bit), Some(PixelDepth::Four));
+    assert_eq!(depth(DataType::CodeString8Bit), Some(PixelDepth::Eight));
+    assert_eq!(depth(DataType::EndOfLine), None);
+    assert_eq!(depth(DataType::MapTable2To4), None);
+}

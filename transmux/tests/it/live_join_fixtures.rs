@@ -5,7 +5,8 @@
 //! go through `LiveJoin`/`access_unit_is_rap`, so the assertions cross-check
 //! the implementation instead of re-running it.
 use broadcast_bitstream::iter_length_prefixed_nals;
-use transmux::{DropReason, JoinDecision, JoinPolicy, LiveJoin, RapKind, Sample};
+use broadcast_bitstream::{AvcRecoveryPoint, RapKind};
+use transmux::{DropReason, JoinDecision, JoinPolicy, LiveJoin, Sample};
 
 fn video_samples(rel: &str) -> (transmux::TrackSpec, Vec<Sample>) {
     let rel = rel.strip_prefix("fixtures/").unwrap_or(rel);
@@ -110,11 +111,7 @@ fn open_gop_stream_joins_on_a_recovery_point_and_drops_leading_pictures() {
     assert!(with_nal(&samples, 5).is_empty(), "no IDR anywhere");
     let gops = with_nal(&samples, 7);
     assert_eq!(gops, [0, 32, 64, 114, 146]);
-    let rp = RapKind::RecoveryPoint {
-        recovery_frame_cnt: 0,
-        exact_match: true,
-        broken_link: false,
-    };
+    let rp = RapKind::RecoveryPoint(AvcRecoveryPoint::new(0, true, false));
 
     // From sample 0: the stream starts on a recovery point; the 3 pictures
     // after it in decode order precede it in output order (open GOP).
