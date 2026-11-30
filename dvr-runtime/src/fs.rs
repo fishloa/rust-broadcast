@@ -1570,7 +1570,13 @@ impl FsArchive {
         self.lock_cache().entries.len()
     }
 
-    fn periods(&self) -> Result<Vec<PeriodNum>, ReadError> {
+    /// The numbers of the periods whose playlists exist, ascending. A missing
+    /// archive directory is an empty archive.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::scan`].
+    pub fn periods(&self) -> Result<Vec<PeriodNum>, ReadError> {
         let entries = match fs::read_dir(&self.dir) {
             Ok(entries) => entries,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),

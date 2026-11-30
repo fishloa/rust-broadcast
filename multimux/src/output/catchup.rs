@@ -107,24 +107,39 @@ impl Output for CatchupOutput {
     }
 }
 
-/// The URIs of a catch-up playlist: segments are `catchup/seg-{seq}.{ext}`,
-/// relative to where both playlist endpoints are served, each carrying the
-/// program's query; the `#EXT-X-MAP` URI of an [`InitRef`] comes from
-/// `init_uri` (RFC 8216bis §4.4.4.5, required for fMP4), `None` for the
-/// `MpegTs` container.
-struct CatchupUris<'a> {
-    ext: &'a str,
-    program: ProgramSelector,
-    init_uri: Option<&'a dyn Fn(InitRef<Generation>) -> Option<String>>,
+/// How a catch-up playlist names an init: see [`init_uri_of`].
+struct InitNaming {
+    ll_hls: Option<Arc<hls_runtime::server::HlsOrigin>>,
+    shared: bool,
+    archive: dvr_runtime::ArchiveContainer,
 }
 
-impl dvr_runtime::read::CatchupUris<Generation> for CatchupUris<'_> {
+/// The URIs of a catch-up playlist: segments are `catchup/seg-{seq}.{ext}`,
+/// relative to where both playlist endpoints are served, each carrying the
+/// program's query; the `#EXT-X-MAP` URI of an [`InitRef`] comes from `init`
+/// (RFC 8216bis §4.4.4.5, required for fMP4), `None` for the `MpegTs`
+/// container. It owns what it names, so a streamed body can carry it.
+struct CatchupUris {
+    ext: &'static str,
+    program: ProgramSelector,
+    init: Option<InitNaming>,
+}
+
+impl dvr_runtime::read::CatchupUris<Generation> for CatchupUris {
     fn segment(&self, seq: media_plane::ids::SegmentSeq, _duration: Duration) -> String {
         format!("catchup/seg-{seq}.{}{}", self.ext, self.program.uri_query())
     }
 
     fn map(&self, init: InitRef<Generation>) -> Option<String> {
-        self.init_uri.and_then(|init_uri| init_uri(init))
+        self.init.as_ref().and_then(|naming| {
+            init_uri_of(
+                naming.ll_hls.as_deref(),
+                naming.shared,
+                self.program,
+                naming.archive,
+                init,
+            )
+        })
     }
 }
 
@@ -291,20 +306,13 @@ async fn catchup_playlist(
         };
     };
     let ext = container_ext(route.container());
-    let window = q.window_secs.map(Duration::from_secs);
-    let archived = match scan_archive(&route, archive, window).await {
-        Ok(scan) => scan.segments,
-        Err(e) => {
-            tracing::error!(error = %e, "catch-up: archive scan failed");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    };
-    // No live program (gone after a replace, or not yet announced since a
-    // restart): the archive alone, as the VOD route serves it.
-    let serving = match live_serving {
-        Ok(serving) => Some(serving),
-        Err(_) if !archived.is_empty() => None,
-        Err(resp) => return *resp,
+    let window = q
+        .window_secs
+        .map(Duration::from_secs)
+        .filter(|w| !w.is_zero());
+    let (serving, live_error) = match live_serving {
+        Ok(serving) => (Some(serving), None),
+        Err(resp) => (None, Some(resp)),
     };
     // The live tail in the numbers the origin's playlist and the archive use
     // (the origin's offset plus the `Trunk`'s number, audit r07-C5, #1083).
@@ -325,28 +333,232 @@ async fn catchup_playlist(
             })
         })
         .collect();
-    let combined = dvr_runtime::read::merge(&archived, &live);
-    let windowed = dvr_runtime::read::window(&combined, window);
-    let removes_leading = q.window_secs.filter(|&w| w > 0).is_some() || dvr.retention_active();
     let shared = program.is_default() && serving.as_ref().is_some_and(|s| s.is_default_program());
-    let archive = crate::dvr::archive_container(route.container());
-    let init_of = |init| init_uri_of(ll_hls.as_deref(), shared, program, archive, init);
     let uris = CatchupUris {
         ext,
         program,
-        init_uri: matches!(route.container(), Container::Fmp4)
-            .then_some(&init_of as &dyn Fn(_) -> _),
+        init: matches!(route.container(), Container::Fmp4).then_some(InitNaming {
+            ll_hls,
+            shared,
+            archive: crate::dvr::archive_container(route.container()),
+        }),
     };
+    let retention_active = dvr.retention_active();
+    let Some(window) = window else {
+        return catchup_streamed(
+            Arc::clone(&route),
+            archive,
+            uris,
+            live,
+            live_error,
+            retention_active,
+        )
+        .await;
+    };
+    let archived = match scan_archive(&route, archive, Some(window)).await {
+        Ok(scan) => scan.segments,
+        Err(e) => {
+            tracing::error!(error = %e, "catch-up: archive scan failed");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    // No live program (gone after a replace, or not yet announced since a
+    // restart): the archive alone, as the VOD route serves it.
+    if let Some(resp) = live_error
+        && archived.is_empty()
+    {
+        return *resp;
+    }
+    let combined = dvr_runtime::read::merge(&archived, &live);
+    let windowed = dvr_runtime::read::window(&combined, Some(window));
     let Ok(body) = dvr_runtime::read::render_catchup(
         &windowed,
         &uris,
-        dvr_runtime::read::CatchupKind::Live { removes_leading },
+        dvr_runtime::read::CatchupKind::Live {
+            removes_leading: true,
+        },
     ) else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     (
         [(header::CONTENT_TYPE, crate::http::PLAYLIST_CONTENT_TYPE)],
         body,
+    )
+        .into_response()
+}
+
+struct CatchupStream {
+    route: Arc<RouteHandle>,
+    archive: Arc<FsArchive>,
+    periods: std::vec::IntoIter<PeriodNum>,
+    fold: dvr_runtime::read::CatchupFold,
+    live: Vec<LiveSegment<Generation>>,
+    uris: CatchupUris,
+    writer: dvr_runtime::read::CatchupWriter,
+    stage: StreamStage,
+}
+
+#[derive(Clone, Copy)]
+enum StreamStage {
+    Header,
+    Periods,
+    Live,
+    End,
+    Done,
+}
+
+fn stream_failure(error: impl std::fmt::Display) -> std::io::Error {
+    std::io::Error::other(error.to_string())
+}
+
+impl CatchupStream {
+    async fn next_text(&mut self) -> Result<Option<String>, std::io::Error> {
+        loop {
+            match self.stage {
+                StreamStage::Header => {
+                    self.stage = StreamStage::Periods;
+                    return self.writer.header().map(Some).map_err(stream_failure);
+                }
+                StreamStage::Periods => {
+                    let Some(period) = self.periods.next() else {
+                        self.stage = StreamStage::Live;
+                        continue;
+                    };
+                    let archive = Arc::clone(&self.archive);
+                    let playlist = run_scan(&self.route, move || archive.period(period))
+                        .await
+                        .map_err(stream_failure)?
+                        .map_err(stream_failure)?;
+                    let chunk = self.fold.archived(&playlist.segments);
+                    if chunk.is_empty() {
+                        continue;
+                    }
+                    return self
+                        .writer
+                        .chunk(&chunk, &self.uris)
+                        .map(Some)
+                        .map_err(stream_failure);
+                }
+                StreamStage::Live => {
+                    self.stage = StreamStage::End;
+                    let chunk = self.fold.live(&self.live);
+                    return self
+                        .writer
+                        .chunk(&chunk, &self.uris)
+                        .map(Some)
+                        .map_err(stream_failure);
+                }
+                StreamStage::End => {
+                    self.stage = StreamStage::Done;
+                    return self.writer.end().map(Some).map_err(stream_failure);
+                }
+                StreamStage::Done => return Ok(None),
+            }
+        }
+    }
+}
+
+/// The whole-archive catch-up playlist, written period by period: a first
+/// pass reads each period in turn to learn what the header states (target
+/// duration, first sequence number, version), a second streams the records,
+/// so a request holds one period and the response writer's chunk, never the
+/// archive. A period that was readable in the first pass and is gone in the
+/// second ends the body with an error rather than listing a gap.
+async fn catchup_streamed(
+    route: Arc<RouteHandle>,
+    archive: Arc<FsArchive>,
+    uris: CatchupUris,
+    live: Vec<LiveSegment<Generation>>,
+    live_error: Option<Box<Response>>,
+    removes_leading: bool,
+) -> Response {
+    let numbers = match run_scan(&route, {
+        let archive = Arc::clone(&archive);
+        move || archive.periods()
+    })
+    .await
+    {
+        Ok(Ok(numbers)) => numbers,
+        Ok(Err(e)) => {
+            tracing::error!(error = %e, "catch-up: archive listing failed");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "catch-up: archive listing failed");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let mut fold = dvr_runtime::read::CatchupFold::new();
+    let mut summary = dvr_runtime::read::CatchupSummary::new();
+    let mut readable = Vec::with_capacity(numbers.len());
+    for period in numbers {
+        let reader = Arc::clone(&archive);
+        let playlist = match run_scan(&route, move || reader.period(period)).await {
+            Ok(Ok(playlist)) => playlist,
+            Ok(Err(error)) => {
+                tracing::warn!(
+                    route = %route.name(),
+                    period = period.value(),
+                    %error,
+                    "catch-up: skipping an unreadable archive period"
+                );
+                continue;
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "catch-up: archive scan failed");
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        };
+        readable.push(period);
+        let chunk = fold.archived::<Generation>(&playlist.segments);
+        if summary.observe(&chunk, &uris).is_err() {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    }
+    let archive_max = fold.archive_max();
+    if let Some(resp) = live_error
+        && archive_max.is_none()
+    {
+        return *resp;
+    }
+    for conflict in fold.conflicts() {
+        tracing::warn!(
+            route = %route.name(),
+            seq = conflict.seq.value(),
+            kept = conflict.kept.value(),
+            dropped = conflict.dropped.value(),
+            "catch-up: two archive periods claim one sequence number; serving the earlier"
+        );
+    }
+    let tail = fold.live(&live);
+    if summary.observe(&tail, &uris).is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    let writer = dvr_runtime::read::CatchupWriter::new(
+        &summary,
+        dvr_runtime::read::CatchupKind::Live { removes_leading },
+    );
+    let state = CatchupStream {
+        route,
+        archive,
+        periods: readable.into_iter(),
+        fold: dvr_runtime::read::CatchupFold::bounded_to(archive_max),
+        live,
+        uris,
+        writer,
+        stage: StreamStage::Header,
+    };
+    let body = futures_util::stream::try_unfold(state, |mut state| async move {
+        Ok::<_, std::io::Error>(
+            state
+                .next_text()
+                .await?
+                .map(|text| (bytes::Bytes::from(text), state)),
+        )
+    });
+    (
+        [(header::CONTENT_TYPE, crate::http::PLAYLIST_CONTENT_TYPE)],
+        axum::body::Body::from_stream(body),
     )
         .into_response()
 }
@@ -393,12 +605,14 @@ async fn vod_playlist(
         return StatusCode::NOT_FOUND.into_response();
     }
     let archive = crate::dvr::archive_container(route.container());
-    let init_of = |init| init_uri_of(None, false, program, archive, init);
     let uris = CatchupUris {
         ext,
         program,
-        init_uri: matches!(route.container(), Container::Fmp4)
-            .then_some(&init_of as &dyn Fn(_) -> _),
+        init: matches!(route.container(), Container::Fmp4).then_some(InitNaming {
+            ll_hls: None,
+            shared: false,
+            archive,
+        }),
     };
     let Ok(body) = dvr_runtime::read::render_catchup(
         &segments,

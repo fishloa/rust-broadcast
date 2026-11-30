@@ -452,44 +452,278 @@ pub fn render_catchup<G: Copy>(
     uris: &impl CatchupUris<G>,
     kind: CatchupKind,
 ) -> Result<String, broadcast_hls::Error> {
-    let target_duration = segments
+    let max_duration = segments
         .iter()
         .map(|s| s.duration.as_secs_f64())
-        .fold(0.0_f64, f64::max)
-        .ceil()
-        .clamp(f64::from(MIN_TARGET_DURATION_SECS), f64::from(u32::MAX))
-        as u32;
-    let media_sequence = segments
-        .first()
-        .map(|s| u64::from(s.seq.value()))
-        .unwrap_or(DEFAULT_MEDIA_SEQUENCE);
-    let mut hls_segments: Vec<broadcast_hls::MediaSegment> = segments
-        .iter()
-        .map(|s| broadcast_hls::MediaSegment {
-            uri: uris.segment(s.seq, s.duration),
-            duration: broadcast_hls::DecimalSeconds::from_duration(s.duration),
-            discontinuous: s.discontinuous,
-            ..Default::default()
-        })
-        .collect();
-    for (hls, segment) in hls_segments.iter_mut().zip(segments) {
-        if let Some(init) = segment.init {
-            hls.map = uris.map(init).map(|uri| broadcast_hls::MapTag {
-                uri,
-                byte_range: None,
-                extra_attrs: Vec::new(),
-            });
-        }
-    }
+        .fold(0.0_f64, f64::max);
     let playlist = MediaPlaylist {
-        target_duration,
-        msn: broadcast_hls::MediaSequence::new(media_sequence),
-        segments: hls_segments,
+        target_duration: target_duration_secs(max_duration),
+        msn: broadcast_hls::MediaSequence::new(first_media_sequence(segments.first())),
+        segments: hls_segments(segments, uris),
         endlist: kind.endlist(),
         playlist_type: kind.playlist_type(),
         ..Default::default()
     };
     playlist.to_m3u8()
+}
+
+fn target_duration_secs(max_duration: f64) -> u32 {
+    max_duration
+        .ceil()
+        .clamp(f64::from(MIN_TARGET_DURATION_SECS), f64::from(u32::MAX)) as u32
+}
+
+fn first_media_sequence<G>(first: Option<&CatchupSegment<G>>) -> u64 {
+    first.map_or(DEFAULT_MEDIA_SEQUENCE, |s| u64::from(s.seq.value()))
+}
+
+fn hls_segments<G: Copy>(
+    segments: &[CatchupSegment<G>],
+    uris: &impl CatchupUris<G>,
+) -> Vec<broadcast_hls::MediaSegment> {
+    segments
+        .iter()
+        .map(|s| broadcast_hls::MediaSegment {
+            uri: uris.segment(s.seq, s.duration),
+            duration: broadcast_hls::DecimalSeconds::from_duration(s.duration),
+            discontinuous: s.discontinuous,
+            map: s
+                .init
+                .and_then(|init| uris.map(init))
+                .map(|uri| broadcast_hls::MapTag {
+                    uri,
+                    byte_range: None,
+                    extra_attrs: Vec::new(),
+                }),
+            ..Default::default()
+        })
+        .collect()
+}
+
+/// What a streamed catch-up playlist's header needs from every segment, so
+/// the header can be written before the segments that follow it.
+///
+/// Feed it each chunk of the playlist once ([`CatchupSummary::observe`]),
+/// then build a [`CatchupWriter`] from it.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct CatchupSummary {
+    max_duration: f64,
+    first_seq: Option<SegmentSeq>,
+    version: u8,
+    segments: u64,
+}
+
+impl CatchupSummary {
+    /// A summary of no segments.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Fold one chunk, in playlist order, into the summary.
+    ///
+    /// # Errors
+    ///
+    /// [`broadcast_hls::Error`] for a URI that cannot be an attribute value.
+    pub fn observe<G: Copy>(
+        &mut self,
+        chunk: &[CatchupSegment<G>],
+        uris: &impl CatchupUris<G>,
+    ) -> Result<(), broadcast_hls::Error> {
+        if self.first_seq.is_none() {
+            self.first_seq = chunk.first().map(|s| s.seq);
+        }
+        self.max_duration = chunk
+            .iter()
+            .map(|s| s.duration.as_secs_f64())
+            .fold(self.max_duration, f64::max);
+        self.segments = self
+            .segments
+            .saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
+        let probe = MediaPlaylist {
+            segments: hls_segments(chunk, uris),
+            ..Default::default()
+        };
+        self.version = self.version.max(probe.computed_version().unwrap_or(0));
+        Ok(())
+    }
+
+    /// How many segments were observed.
+    #[must_use]
+    pub fn segments(&self) -> u64 {
+        self.segments
+    }
+}
+
+/// Writes a catch-up playlist one chunk at a time, byte for byte what
+/// [`render_catchup`] renders over the same segments, holding only the
+/// previous chunk's last segment.
+#[derive(Debug)]
+pub struct CatchupWriter {
+    frame: MediaPlaylist,
+    previous: Option<broadcast_hls::MediaSegment>,
+}
+
+impl CatchupWriter {
+    /// A writer for the playlist `summary` describes.
+    #[must_use]
+    pub fn new(summary: &CatchupSummary, kind: CatchupKind) -> Self {
+        Self {
+            frame: MediaPlaylist {
+                target_duration: target_duration_secs(summary.max_duration),
+                msn: broadcast_hls::MediaSequence::new(
+                    summary
+                        .first_seq
+                        .map_or(DEFAULT_MEDIA_SEQUENCE, |seq| u64::from(seq.value())),
+                ),
+                version: summary.version,
+                endlist: kind.endlist(),
+                playlist_type: kind.playlist_type(),
+                ..Default::default()
+            },
+            previous: None,
+        }
+    }
+
+    /// The playlist's header, to be written first.
+    ///
+    /// # Errors
+    ///
+    /// [`broadcast_hls::Error`] when a header field cannot be rendered.
+    pub fn header(&self) -> Result<String, broadcast_hls::Error> {
+        self.frame.render_header()
+    }
+
+    /// The records of `chunk`, the next segments in playlist order.
+    ///
+    /// # Errors
+    ///
+    /// [`broadcast_hls::Error`] for a URI that cannot be an attribute value.
+    pub fn chunk<G: Copy>(
+        &mut self,
+        chunk: &[CatchupSegment<G>],
+        uris: &impl CatchupUris<G>,
+    ) -> Result<String, broadcast_hls::Error> {
+        let skip = usize::from(self.previous.is_some());
+        let mut segments: Vec<broadcast_hls::MediaSegment> =
+            self.previous.take().into_iter().collect();
+        segments.extend(hls_segments(chunk, uris));
+        let window = MediaPlaylist {
+            segments,
+            ..self.frame.clone()
+        };
+        let mut out = String::new();
+        for index in skip..window.segments.len() {
+            out.push_str(&window.render_segment(index)?);
+        }
+        self.previous = window.segments.last().cloned();
+        Ok(out)
+    }
+
+    /// The playlist's trailer, to be written last.
+    ///
+    /// # Errors
+    ///
+    /// [`broadcast_hls::Error`] when a trailer field cannot be rendered.
+    pub fn end(&self) -> Result<String, broadcast_hls::Error> {
+        self.frame.render_endlist()
+    }
+}
+
+/// Folds the archive's periods, in period order, and then the live tail into
+/// catch-up segments one chunk at a time, deciding exactly what
+/// [`merge`] decides over the whole lists: a sequence number an earlier
+/// period already claimed is a [`SeqConflict`] and dropped, the live tail
+/// keeps only numbers above the archive's highest, and every segment that
+/// does not follow its predecessor is discontinuous. It holds a few numbers,
+/// never a segment.
+///
+/// A second fold built with [`CatchupFold::bounded_to`] stops at the highest
+/// archived sequence number the first one saw, so an archive that grew
+/// between two passes never lists a segment the header did not account for.
+#[derive(Debug, Default)]
+pub struct CatchupFold {
+    limit: Option<SegmentSeq>,
+    high_water: Option<(SegmentSeq, PeriodNum)>,
+    previous: Option<SegmentSeq>,
+    conflicts: Vec<SeqConflict>,
+}
+
+impl CatchupFold {
+    /// A fold with no upper bound.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A fold that ignores archived sequence numbers above `limit`.
+    #[must_use]
+    pub fn bounded_to(limit: Option<SegmentSeq>) -> Self {
+        Self {
+            limit,
+            ..Self::default()
+        }
+    }
+
+    /// The highest archived sequence number folded so far.
+    #[must_use]
+    pub fn archive_max(&self) -> Option<SegmentSeq> {
+        self.high_water.map(|(seq, _)| seq)
+    }
+
+    /// The sequence numbers dropped because an earlier period held them.
+    #[must_use]
+    pub fn conflicts(&self) -> &[SeqConflict] {
+        &self.conflicts
+    }
+
+    /// Fold one period's segments.
+    pub fn archived<G>(&mut self, segments: &[ArchivedSegment]) -> Vec<CatchupSegment<G>> {
+        let mut out = Vec::with_capacity(segments.len());
+        for segment in segments {
+            if self.limit.is_some_and(|limit| segment.seq > limit) {
+                continue;
+            }
+            if let Some((seq, kept)) = self.high_water
+                && segment.seq <= seq
+            {
+                self.conflicts
+                    .push(SeqConflict::new(segment.seq, kept, segment.period));
+                continue;
+            }
+            self.high_water = Some((segment.seq, segment.period));
+            out.push(self.follow(CatchupSegment::from(segment)));
+        }
+        out
+    }
+
+    /// Fold the live tail, after every period.
+    pub fn live<G: Copy>(&mut self, live: &[LiveSegment<G>]) -> Vec<CatchupSegment<G>> {
+        let archive_max = self.archive_max();
+        live.iter()
+            .filter(|s| archive_max.is_none_or(|max| s.seq > max))
+            .map(|s| {
+                self.follow(CatchupSegment {
+                    seq: s.seq,
+                    start: s.start,
+                    duration: s.duration,
+                    discontinuous: s.discontinuous,
+                    init: Some(InitRef::Live(s.init)),
+                })
+            })
+            .collect()
+    }
+
+    fn follow<G>(&mut self, mut segment: CatchupSegment<G>) -> CatchupSegment<G> {
+        if self
+            .previous
+            .is_some_and(|prev| segment.seq != prev.saturating_next())
+        {
+            segment.discontinuous = true;
+        }
+        self.previous = Some(segment.seq);
+        segment
+    }
 }
 
 /// Where a catch-up segment's init comes from.
@@ -850,25 +1084,9 @@ pub fn merge<G: Copy>(
     archived: &[ArchivedSegment],
     live: &[LiveSegment<G>],
 ) -> Vec<CatchupSegment<G>> {
-    let archive_max = archived.last().map(|s| s.seq);
-    let mut combined: Vec<CatchupSegment<G>> = archived.iter().map(CatchupSegment::from).collect();
-    combined.extend(live.iter().filter_map(|s| {
-        let is_tail = archive_max.is_none_or(|max| s.seq > max);
-        is_tail.then_some(CatchupSegment {
-            seq: s.seq,
-            start: s.start,
-            duration: s.duration,
-            discontinuous: s.discontinuous,
-            init: Some(InitRef::Live(s.init)),
-        })
-    }));
-    let mut previous: Option<SegmentSeq> = None;
-    for segment in &mut combined {
-        if previous.is_some_and(|prev| segment.seq != prev.saturating_next()) {
-            segment.discontinuous = true;
-        }
-        previous = Some(segment.seq);
-    }
+    let mut fold = CatchupFold::new();
+    let mut combined = fold.archived(archived);
+    combined.extend(fold.live(live));
     combined
 }
 
@@ -896,4 +1114,116 @@ pub fn window<G: Copy>(
         keep_from = index;
     }
     segments[keep_from..].to_vec()
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+
+    const PERIODS: u32 = 400;
+    const PER_PERIOD: u32 = 25;
+
+    struct Uris;
+
+    impl CatchupUris<u32> for Uris {
+        fn segment(&self, seq: SegmentSeq, _duration: Duration) -> String {
+            format!("seg-{seq}.m4s")
+        }
+
+        fn map(&self, init: InitRef<u32>) -> Option<String> {
+            match init {
+                InitRef::Archived { period, .. } => Some(format!("init-p{period}.mp4")),
+                InitRef::Live(generation) => Some(format!("init-{generation}.mp4")),
+            }
+        }
+    }
+
+    fn period_segments(period: u32) -> Vec<ArchivedSegment> {
+        let span = ByteSpan::new(0, NonZeroU64::MIN);
+        (0..PER_PERIOD)
+            .map(|i| {
+                let seq = period * PER_PERIOD + i;
+                ArchivedSegment {
+                    seq: SegmentSeq::new(seq),
+                    start: Timestamp::ZERO,
+                    duration: Duration::from_millis(2000 + u64::from(seq % 7) * 100),
+                    discontinuous: i == 0 && period % 5 == 0,
+                    period: PeriodNum::new(period),
+                    span,
+                    init: Some(span),
+                    wall: None,
+                    timed: true,
+                }
+            })
+            .collect()
+    }
+
+    fn live() -> Vec<LiveSegment<u32>> {
+        let first = PERIODS * PER_PERIOD - 2;
+        (0..6)
+            .map(|i| {
+                LiveSegment::new(
+                    SegmentSeq::new(first + i),
+                    Timestamp::ZERO,
+                    Duration::from_secs(3),
+                    9,
+                )
+            })
+            .collect()
+    }
+
+    fn walk(
+        bound: Option<SegmentSeq>,
+        live: &[LiveSegment<u32>],
+        emit: &mut dyn FnMut(&[CatchupSegment<u32>]),
+    ) -> (Option<SegmentSeq>, usize) {
+        let mut fold = CatchupFold::bounded_to(bound);
+        let mut peak = 0usize;
+        for period in 0..PERIODS {
+            let chunk = fold.archived::<u32>(&period_segments(period));
+            peak = peak.max(chunk.len());
+            emit(&chunk);
+        }
+        let tail = fold.live(live);
+        peak = peak.max(tail.len());
+        emit(&tail);
+        (fold.archive_max(), peak)
+    }
+
+    #[test]
+    fn the_streamed_playlist_is_the_whole_playlist_and_holds_one_period() {
+        let kind = CatchupKind::Live {
+            removes_leading: false,
+        };
+        let live = live();
+        let all: Vec<ArchivedSegment> = (0..PERIODS).flat_map(period_segments).collect();
+        let whole = render_catchup(&merge(&all, &live), &Uris, kind).expect("whole");
+
+        let mut summary = CatchupSummary::new();
+        let (max, _) = walk(None, &live, &mut |chunk| {
+            summary.observe(chunk, &Uris).expect("observe");
+        });
+        let mut writer = CatchupWriter::new(&summary, kind);
+        let mut streamed = writer.header().expect("header");
+        let (_, peak) = walk(max, &live, &mut |chunk| {
+            streamed.push_str(&writer.chunk(chunk, &Uris).expect("chunk"));
+        });
+        streamed.push_str(&writer.end().expect("end"));
+
+        assert_eq!(streamed, whole);
+        assert_eq!(peak, PER_PERIOD as usize);
+        assert_eq!(summary.segments(), u64::from(PERIODS * PER_PERIOD) + 4);
+    }
+
+    #[test]
+    fn a_period_that_repeats_a_sequence_number_is_a_conflict_not_a_segment() {
+        let mut fold = CatchupFold::new();
+        let first = fold.archived::<u32>(&period_segments(0));
+        let mut again = period_segments(1);
+        again[0].seq = SegmentSeq::new(PER_PERIOD - 1);
+        let second = fold.archived::<u32>(&again);
+        assert_eq!(first.len(), PER_PERIOD as usize);
+        assert_eq!(second.len(), PER_PERIOD as usize - 1);
+        assert_eq!(fold.conflicts().len(), 1);
+    }
 }
