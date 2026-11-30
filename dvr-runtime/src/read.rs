@@ -356,8 +356,11 @@ pub struct CatchupRender<'a, G> {
     pub segment_uri: &'a dyn Fn(SegmentSeq, Duration) -> String,
     /// The `#EXT-X-MAP` URI for a segment's init (RFC 8216bis §4.4.4.5),
     /// `None` for a container whose segments are self-initialising (a MPEG-2
-    /// TS period; `init` is then ignored).
-    pub map_uri: Option<&'a dyn Fn(InitRef<G>) -> String>,
+    /// TS period; `init` is then ignored). It answers `None` for an init that
+    /// has no URI of its own -- an archived period whose archive keeps no
+    /// init file -- and the segment is then listed without a map, as a
+    /// self-initialising one is.
+    pub map_uri: Option<&'a dyn Fn(InitRef<G>) -> Option<String>>,
     /// `Some` sets `#EXT-X-PLAYLIST-TYPE` (RFC 8216bis §4.4.3.3); `None`
     /// leaves it off a playlist that may lose leading segments, which
     /// §6.2.2 requires.
@@ -415,8 +418,8 @@ pub fn render_catchup_playlist<G: Copy>(
     if let Some(map_uri) = render.map_uri {
         for (hls, segment) in hls_segments.iter_mut().zip(segments) {
             if let Some(init) = segment.init {
-                hls.map = Some(broadcast_hls::MapTag {
-                    uri: map_uri(init),
+                hls.map = map_uri(init).map(|uri| broadcast_hls::MapTag {
+                    uri,
                     byte_range: None,
                     extra_attrs: Vec::new(),
                 });

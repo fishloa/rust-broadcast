@@ -16,7 +16,10 @@ All notable changes to this crate are documented here. The format follows
   addresses an archived period's init as.
 - `read::render_catchup_playlist` over `read::CatchupRender`: a windowed
   `CatchupSegment` list rendered as a Media Playlist, with the caller's
-  segment and `#EXT-X-MAP` URIs, playlist type and endlist.
+  segment and `#EXT-X-MAP` URIs, playlist type and endlist. The map URI a
+  `CatchupRender::map_uri` supplies is `Option`: an init with no URI of its
+  own (an archive that keeps no init file) lists the segment without a map,
+  never with an empty URI.
 
 ### Breaking
 

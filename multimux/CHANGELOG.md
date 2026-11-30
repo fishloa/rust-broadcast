@@ -15,6 +15,10 @@
   timestamp from `transmux::rtp`, and the MP2T announce media section from
   `rtsp_runtime::sdp::MediaDescription`. Behaviour and every golden are
   unchanged.
+  A catch-up playlist names an archived init only when the archive keeps one
+  (`dvr_runtime::layout::init_file_name`), and the init route answers the
+  same question the same way: no invented `init-p{N}.mp4` for an archive
+  that has none.
 - `source::sdp::parse_tracks_multimux` and `source::TrackInit` are deleted: no
   non-test caller existed and both sources read SDP media sections through
   `transmux::sdp_track`. The shared SDP golden loses its `multimux.txt` row.
