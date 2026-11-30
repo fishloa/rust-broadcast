@@ -156,6 +156,33 @@ pub(crate) fn merge_floors(mut a: ArchiveFloors, b: &ArchiveFloors) -> ArchiveFl
 /// otherwise via `period_duration_secs`.
 const DEFAULT_PERIOD_DURATION_SECS: u64 = 10800;
 
+/// Default [`DvrConfig::store_retries`]: a segment whose store failed is
+/// retried three times before it is dropped as a counted gap.
+pub const DEFAULT_STORE_RETRIES: u8 = 3;
+
+/// Default [`DvrConfig::index_cache_entries`].
+pub const DEFAULT_INDEX_CACHE_ENTRIES: usize = 4096;
+
+/// Default [`DvrConfig::index_cache_segments`].
+pub const DEFAULT_INDEX_CACHE_SEGMENTS: usize = 65_536;
+
+/// Default [`DvrConfig::lock_retry_first_ms`]: 250 ms.
+pub const DEFAULT_LOCK_RETRY_FIRST_MS: u64 = 250;
+
+/// Default [`DvrConfig::lock_retry_max_ms`]: 30 s.
+pub const DEFAULT_LOCK_RETRY_MAX_MS: u64 = 30_000;
+
+/// Default [`DvrConfig::final_poll_attempts`].
+pub const DEFAULT_FINAL_POLL_ATTEMPTS: u8 = 2;
+
+/// Default [`DvrConfig::catchup_concurrent_scans`]: sized well below the
+/// blocking pool's own ceiling so the recorder's polls always find a thread.
+pub const DEFAULT_CATCHUP_CONCURRENT_SCANS: usize = 4;
+
+/// The factor each further refusal of an archive's lock multiplies the
+/// recorder's wait by.
+const LOCK_RETRY_GROWTH: u32 = 2;
+
 /// Per-route DVR configuration.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -200,6 +227,38 @@ pub struct DvrConfig {
     /// own service. See [the module docs](self#on-disk-layout).
     #[serde(default)]
     pub dvb_service_id: Option<u16>,
+    /// How many times a segment whose store failed is retried before it is
+    /// dropped as a counted gap (`multimux_dvr_gap_segments_total`). Default
+    /// [`DEFAULT_STORE_RETRIES`].
+    #[serde(default = "default_store_retries")]
+    pub store_retries: u8,
+    /// Most period playlists one catch-up archive reader keeps parsed.
+    /// Default [`DEFAULT_INDEX_CACHE_ENTRIES`].
+    #[serde(default = "default_index_cache_entries")]
+    pub index_cache_entries: usize,
+    /// Most segments the parsed playlists of one catch-up archive reader
+    /// hold in total. Default [`DEFAULT_INDEX_CACHE_SEGMENTS`].
+    #[serde(default = "default_index_cache_segments")]
+    pub index_cache_segments: usize,
+    /// How long a recorder whose archive directory another recorder holds
+    /// waits before it tries again, in milliseconds; doubled per refusal up
+    /// to `lock_retry_max_ms`. Default [`DEFAULT_LOCK_RETRY_FIRST_MS`].
+    #[serde(default = "default_lock_retry_first_ms")]
+    pub lock_retry_first_ms: u64,
+    /// The longest such wait, in milliseconds. Default
+    /// [`DEFAULT_LOCK_RETRY_MAX_MS`].
+    #[serde(default = "default_lock_retry_max_ms")]
+    pub lock_retry_max_ms: u64,
+    /// How many final polls a recorder gets when its program ends (a
+    /// reconnect, a removed route, shutdown) before what it could not archive
+    /// is counted as lost. `0` archives nothing more. Default
+    /// [`DEFAULT_FINAL_POLL_ATTEMPTS`].
+    #[serde(default = "default_final_poll_attempts")]
+    pub final_poll_attempts: u8,
+    /// How many catch-up archive reads of this route run on the blocking pool
+    /// at once; at least `1`. Default [`DEFAULT_CATCHUP_CONCURRENT_SCANS`].
+    #[serde(default = "default_catchup_concurrent_scans")]
+    pub catchup_concurrent_scans: usize,
 }
 
 impl Default for DvrConfig {
@@ -212,12 +271,47 @@ impl Default for DvrConfig {
             retention_bytes: 0,
             overrun: ArchiveOverrunSerde::Gap,
             dvb_service_id: None,
+            store_retries: DEFAULT_STORE_RETRIES,
+            index_cache_entries: DEFAULT_INDEX_CACHE_ENTRIES,
+            index_cache_segments: DEFAULT_INDEX_CACHE_SEGMENTS,
+            lock_retry_first_ms: DEFAULT_LOCK_RETRY_FIRST_MS,
+            lock_retry_max_ms: DEFAULT_LOCK_RETRY_MAX_MS,
+            final_poll_attempts: DEFAULT_FINAL_POLL_ATTEMPTS,
+            catchup_concurrent_scans: DEFAULT_CATCHUP_CONCURRENT_SCANS,
         }
     }
 }
 
 fn default_period_duration_secs() -> u64 {
     DEFAULT_PERIOD_DURATION_SECS
+}
+
+fn default_store_retries() -> u8 {
+    DEFAULT_STORE_RETRIES
+}
+
+fn default_index_cache_entries() -> usize {
+    DEFAULT_INDEX_CACHE_ENTRIES
+}
+
+fn default_index_cache_segments() -> usize {
+    DEFAULT_INDEX_CACHE_SEGMENTS
+}
+
+fn default_lock_retry_first_ms() -> u64 {
+    DEFAULT_LOCK_RETRY_FIRST_MS
+}
+
+fn default_lock_retry_max_ms() -> u64 {
+    DEFAULT_LOCK_RETRY_MAX_MS
+}
+
+fn default_final_poll_attempts() -> u8 {
+    DEFAULT_FINAL_POLL_ATTEMPTS
+}
+
+fn default_catchup_concurrent_scans() -> usize {
+    DEFAULT_CATCHUP_CONCURRENT_SCANS
 }
 
 /// Serde-friendly [`ArchiveOverrun`]: lowercase string tokens matching the
@@ -315,8 +409,10 @@ impl DvrConfig {
     ///
     /// [`MultimuxError::ConfigInvalid`] naming [`ConfigField::ArchiveRoot`]
     /// for an empty `archive_root`, [`ConfigField::Retention`] when neither
-    /// retention axis is set, and [`ConfigField::PeriodDurationSecs`] when
-    /// nothing can ever roll or bound the open period.
+    /// retention axis is set, [`ConfigField::PeriodDurationSecs`] when
+    /// nothing can ever roll or bound the open period, and
+    /// [`ConfigField::Dvr`] for a zero `catchup_concurrent_scans` or a
+    /// `lock_retry_max_ms` below `lock_retry_first_ms`.
     pub fn validate(&self) -> Result<(), MultimuxError> {
         if !self.enabled {
             return Ok(());
@@ -325,6 +421,18 @@ impl DvrConfig {
             return Err(MultimuxError::ConfigInvalid {
                 field: ConfigField::ArchiveRoot,
                 reason: "archive_root must be set when DVR is enabled".to_string(),
+            });
+        }
+        if self.catchup_concurrent_scans == 0 {
+            return Err(MultimuxError::ConfigInvalid {
+                field: ConfigField::Dvr,
+                reason: "catchup_concurrent_scans must be at least 1".to_string(),
+            });
+        }
+        if self.lock_retry_max_ms < self.lock_retry_first_ms {
+            return Err(MultimuxError::ConfigInvalid {
+                field: ConfigField::Dvr,
+                reason: "lock_retry_max_ms must not be below lock_retry_first_ms".to_string(),
             });
         }
         self.archive_config(ArchiveContainer::Ts, Duration::from_secs(1), 0)
@@ -370,6 +478,21 @@ impl DvrConfig {
         config
     }
 
+    /// How a recorder of this route backs off an archive directory another
+    /// recorder holds.
+    pub(crate) fn lock_retry(&self) -> dvr_runtime::fs::LockRetry {
+        dvr_runtime::fs::LockRetry::new(
+            Duration::from_millis(self.lock_retry_first_ms),
+            Duration::from_millis(self.lock_retry_max_ms),
+            LOCK_RETRY_GROWTH,
+        )
+    }
+
+    /// The bounds of one catch-up archive reader's parsed-playlist cache.
+    pub(crate) fn cache_limits(&self) -> dvr_runtime::fs::CacheLimits {
+        dvr_runtime::fs::CacheLimits::new(self.index_cache_entries, self.index_cache_segments)
+    }
+
     fn retention(&self) -> RetentionLimits {
         let mut retention = RetentionLimits::new();
         if let Some(periods) = NonZeroUsize::new(self.retention_periods) {
@@ -389,10 +512,15 @@ impl DvrConfig {
     ) -> ArchiveConfig {
         let period =
             (self.period_duration_secs > 0).then(|| Duration::from_secs(self.period_duration_secs));
-        let config = ArchiveConfig::new(container, target_duration, self.retention())
-            .with_period_duration(period)
-            .with_overrun(self.overrun.into())
-            .with_seq_offset(seq_offset);
+        let config = ArchiveConfig::new(
+            container,
+            target_duration,
+            self.retention(),
+            self.store_retries,
+        )
+        .with_period_duration(period)
+        .with_overrun(self.overrun.into())
+        .with_seq_offset(seq_offset);
         match self.dvb_service_id {
             Some(service) => config.with_programme_service(service),
             None => config,
@@ -485,8 +613,13 @@ pub(crate) async fn archive_seq_floors(
     floor_from_scan(move || -> Result<ArchiveFloors, MultimuxError> {
         prune_family(&config, &route_name, container);
         let container = archive_container(container);
-        let floors = dvr_runtime::fs::family_seq_floors(&root, &route_name, container)
-            .map_err(family_error)?;
+        let floors = dvr_runtime::fs::family_seq_floors(
+            &root,
+            &route_name,
+            container,
+            config.cache_limits(),
+        )
+        .map_err(family_error)?;
         Ok(floors
             .into_iter()
             .map(|(archive, floor)| (archive, floor.map_or(0, |seq| seq.value())))
@@ -609,6 +742,55 @@ mod tests {
         let parsed: DvrConfig = serde_json::from_str("{}").expect("parse");
         assert_eq!(parsed.period_duration_secs, 10800);
         assert!(!parsed.enabled);
+    }
+
+    /// A config without the recorder policy fields keeps the values the
+    /// library used before they were configurable; each field parses.
+    #[test]
+    fn the_recorder_policy_fields_default_to_the_former_values() {
+        let parsed: DvrConfig = serde_json::from_str("{}").expect("parse");
+        assert_eq!(parsed.store_retries, 3);
+        assert_eq!(parsed.index_cache_entries, 4096);
+        assert_eq!(parsed.index_cache_segments, 65_536);
+        assert_eq!(parsed.lock_retry_first_ms, 250);
+        assert_eq!(parsed.lock_retry_max_ms, 30_000);
+        assert_eq!(parsed.final_poll_attempts, 2);
+        assert_eq!(parsed.catchup_concurrent_scans, 4);
+        assert_eq!(parsed, DvrConfig::default());
+        let set: DvrConfig = serde_json::from_str(
+            r#"{"store_retries": 0, "index_cache_entries": 8, "index_cache_segments": 64,
+                "lock_retry_first_ms": 10, "lock_retry_max_ms": 20,
+                "final_poll_attempts": 1, "catchup_concurrent_scans": 2}"#,
+        )
+        .expect("parse");
+        assert_eq!(set.store_retries, 0);
+        assert_eq!(set.cache_limits(), dvr_runtime::fs::CacheLimits::new(8, 64));
+        assert_eq!(
+            set.lock_retry(),
+            dvr_runtime::fs::LockRetry::new(
+                Duration::from_millis(10),
+                Duration::from_millis(20),
+                LOCK_RETRY_GROWTH
+            )
+        );
+        assert_eq!(set.final_poll_attempts, 1);
+        assert_eq!(set.catchup_concurrent_scans, 2);
+        let archive = enabled()
+            .with_period_duration_secs(60)
+            .to_archive_config(Container::Fmp4, Duration::from_secs(1), 0)
+            .expect("archive config");
+        assert_eq!(archive.store_retries, 3);
+    }
+
+    #[test]
+    fn validate_rejects_a_zero_scan_pool_and_an_inverted_lock_retry() {
+        let mut zero_scans = enabled();
+        zero_scans.catchup_concurrent_scans = 0;
+        assert_eq!(field_of(zero_scans.validate()), Some(ConfigField::Dvr));
+        let mut inverted = enabled();
+        inverted.lock_retry_first_ms = 2;
+        inverted.lock_retry_max_ms = 1;
+        assert_eq!(field_of(inverted.validate()), Some(ConfigField::Dvr));
     }
 
     #[test]

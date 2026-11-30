@@ -306,15 +306,20 @@ pub struct ArchiveConfig {
     /// segment (an `EXT-X-DATERANGE` requires a
     /// `EXT-X-PROGRAM-DATE-TIME`).
     pub programme_service: Option<u16>,
+    /// How many times the `fs` recorder retries one segment whose store
+    /// failed before it drops it as a counted gap.
+    pub store_retries: u8,
 }
 
 impl ArchiveConfig {
-    /// A configuration with `None` period duration and no programme tracking.
+    /// A configuration with `None` period duration and no programme tracking,
+    /// retrying a failed segment store `store_retries` times.
     #[must_use]
     pub fn new(
         container: ArchiveContainer,
         target_duration: Duration,
         retention: RetentionLimits,
+        store_retries: u8,
     ) -> Self {
         Self {
             container,
@@ -324,6 +329,7 @@ impl ArchiveConfig {
             overrun: media_plane::trunk::ArchiveOverrun::Gap,
             seq_offset: 0,
             programme_service: None,
+            store_retries,
         }
     }
 

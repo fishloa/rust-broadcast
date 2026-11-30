@@ -95,7 +95,7 @@ fn a_late_first_poll_dates_the_backlog_from_the_newest_close() {
         .expect("backlog");
     publish(4);
     slot.poll(Timestamp::ZERO, Some(ts_at(500))).expect("live");
-    let archive = FsArchive::open(&root, &name, ArchiveContainer::Ts);
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Ts, crate::support::CACHE);
     let walls: Vec<_> = archive
         .scan()
         .expect("scan")

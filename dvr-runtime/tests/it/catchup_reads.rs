@@ -24,6 +24,7 @@ fn open(root: &std::path::Path, name: &str) -> FsArchive {
         root,
         &ArchiveName::new(name).expect("name"),
         ArchiveContainer::Fmp4,
+        crate::support::CACHE,
     )
 }
 
@@ -94,6 +95,7 @@ fn a_ts_period_has_no_init() {
         &root,
         &ArchiveName::new("cam").expect("name"),
         ArchiveContainer::Ts,
+        crate::support::CACHE,
     );
     assert_eq!(archive.period_init(PeriodNum::new(0)).expect("init"), None);
     cleanup(&root);

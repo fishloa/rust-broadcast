@@ -109,6 +109,7 @@ pub fn record_into(root: std::path::PathBuf) -> Fmp4Recording {
         ArchiveContainer::Fmp4,
         Duration::from_secs(2),
         RetentionLimits::new().with_periods(nz(10)),
+        3,
     )
     .with_period_duration(Some(Duration::from_secs(3600)));
     let mut recorder = FsRecorder::new(
@@ -154,6 +155,7 @@ pub fn record_into(root: std::path::PathBuf) -> Fmp4Recording {
         &root,
         &ArchiveName::new("cam").expect("name"),
         ArchiveContainer::Fmp4,
+        crate::support::CACHE,
     );
     let scan = archive.scan().expect("scan");
     assert!(scan.unreadable.is_empty(), "{:?}", scan.unreadable);

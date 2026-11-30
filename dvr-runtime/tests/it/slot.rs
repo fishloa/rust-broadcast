@@ -65,6 +65,7 @@ fn archived(root: &std::path::Path, name: &str) -> Vec<u32> {
         root,
         &ArchiveName::new(name).expect("name"),
         ArchiveContainer::Ts,
+        crate::support::CACHE,
     );
     archive
         .scan()

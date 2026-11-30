@@ -41,6 +41,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ArchiveContainer::Ts,
         Duration::from_secs(2),
         RetentionLimits::new().with_periods(std::num::NonZeroUsize::new(4).unwrap()),
+        3,
     )
     .with_period_duration(Some(Duration::from_secs(3600)))
     .with_programme_service(0x0601);

@@ -118,6 +118,16 @@
 
 ### Added
 
+- `DvrConfig` takes the DVR recorder's policy numbers from configuration,
+  each defaulting to the value the library used to choose:
+  `store_retries` (3), `index_cache_entries` (4096), `index_cache_segments`
+  (65 536), `lock_retry_first_ms` (250) and `lock_retry_max_ms` (30 000),
+  `final_poll_attempts` (2) and `catchup_concurrent_scans` (4, at least 1;
+  formerly a fixed per-route pool). Their defaults are the new
+  `dvr::DEFAULT_*` constants; `validate` rejects a zero scan pool and a lock
+  retry maximum below its first wait. A config file without them behaves as
+  before.
+
 - `Route::damage_policy` (JSON, default-report): what each damage report from
   that route's input means. `{"degraded": "fail"}` ends *that input's* run at
   the report, and the supervisor restarts it exactly as it restarts any failed

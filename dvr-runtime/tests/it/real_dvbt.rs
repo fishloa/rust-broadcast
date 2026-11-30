@@ -38,7 +38,7 @@ fn trunk_config() -> TrunkConfig {
 
 fn dvr_config() -> ArchiveConfig {
     let retention = RetentionLimits::new().with_periods(nz(8));
-    ArchiveConfig::new(ArchiveContainer::Ts, Duration::from_secs(2), retention)
+    ArchiveConfig::new(ArchiveContainer::Ts, Duration::from_secs(2), retention, 3)
         .with_period_duration(Some(Duration::from_secs(4)))
 }
 
@@ -131,6 +131,7 @@ pub fn record_into(root: std::path::PathBuf) -> Recording {
         &root,
         &ArchiveName::new("cam").expect("name"),
         ArchiveContainer::Ts,
+        crate::support::CACHE,
     );
     let scan = archive.scan().expect("scan");
     Recording {
@@ -286,6 +287,7 @@ fn the_eit_transition_closes_p0_and_opens_p1_with_the_new_event() {
         ArchiveContainer::Ts,
         Duration::from_secs(2),
         RetentionLimits::new().with_periods(nz(8)),
+        3,
     )
     .with_period_duration(Some(Duration::from_secs(3600)))
     .with_programme_service(TF1);

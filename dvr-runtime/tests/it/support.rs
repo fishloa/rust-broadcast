@@ -136,6 +136,10 @@ pub fn poll_fed(
     recorder.poll(now, wall)
 }
 
+/// The parsed-playlist cache bounds the tests read archives under.
+#[cfg(feature = "fs")]
+pub const CACHE: dvr_runtime::fs::CacheLimits = dvr_runtime::fs::CacheLimits::new(4096, 65_536);
+
 pub fn ts_at(secs: u64) -> jiff::Timestamp {
     jiff::Timestamp::from_second(1_716_055_200 + i64::try_from(secs).expect("secs fit"))
         .expect("timestamp")
@@ -149,7 +153,7 @@ pub fn config(
     target_secs: u64,
     retention: RetentionLimits,
 ) -> ArchiveConfig {
-    ArchiveConfig::new(container, Duration::from_secs(target_secs), retention)
+    ArchiveConfig::new(container, Duration::from_secs(target_secs), retention, 3)
         .with_period_duration(Some(Duration::from_secs(86400)))
 }
 

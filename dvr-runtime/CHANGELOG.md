@@ -70,6 +70,16 @@ All notable changes to this crate are documented here. The format follows
 
 ### Breaking
 
+- The library no longer chooses its own policy numbers. `ArchiveConfig::new`
+  takes `store_retries` (the new `ArchiveConfig::store_retries`: how many
+  times the `fs` recorder retries a segment whose store failed before it is a
+  counted gap; it was a fixed 3). `fs::FsArchive::open` and
+  `fs::family_seq_floors` take an `fs::CacheLimits` (most cached playlists,
+  most cached segments); `fs::INDEX_CACHE_MAX_ENTRIES` and
+  `fs::INDEX_CACHE_MAX_SEGMENTS` are deleted. The recorder's lock backoff is
+  the caller's `fs::LockRetry` and its final-poll count the `attempts` of
+  `RecorderSlot::finish`. None has a default.
+
 - `FsRecorder::poll(now, now_wall)` replaces `poll(now, wall, inits)`: inits
   come from the recorder's `RecorderFeed` (`FsRecorder::feed`), and the
   `EXT-X-PROGRAM-DATE-TIME` of each segment is placed by the recorder from one

@@ -1759,6 +1759,7 @@ mod tests {
             ArchiveContainer::Ts,
             Duration::from_secs(2),
             RetentionLimits::new().with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
+            3,
         )
         .with_period_duration(Some(Duration::from_secs(3600)))
     }
@@ -2009,6 +2010,7 @@ mod tests {
             RetentionLimits::new()
                 .with_bytes(std::num::NonZeroU64::new(1650).expect("nonzero"))
                 .with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
+            3,
         );
         let mut writer = programmed(config);
         let plan = run(&mut writer, entry(1, 100, false), 2);
@@ -2030,6 +2032,7 @@ mod tests {
             ArchiveContainer::Fmp4,
             Duration::from_secs(2),
             RetentionLimits::new().with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
+            3,
         )
         .with_period_duration(Some(Duration::from_secs(3600)));
         let mut writer = programmed(config);

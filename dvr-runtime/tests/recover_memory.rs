@@ -48,7 +48,12 @@ fn recovering_a_large_period_reads_only_headers() {
         ArchiveContainer::Fmp4,
     )));
 
-    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
+    let archive = FsArchive::open(
+        &root,
+        &name,
+        ArchiveContainer::Fmp4,
+        dvr_runtime::fs::CacheLimits::new(4096, 65_536),
+    );
     let (peak, recovered) =
         A.peak_during(|| archive.recover_spans(PeriodNum::new(0)).expect("recovers"));
 

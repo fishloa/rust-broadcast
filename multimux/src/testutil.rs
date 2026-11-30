@@ -401,6 +401,7 @@ pub(crate) fn scan_archive(
         root,
         &crate::dvr::archive_name(name).expect("archive name"),
         crate::dvr::archive_container(container),
+        crate::dvr::DvrConfig::default().cache_limits(),
     )
     .scan()
     .expect("scan")

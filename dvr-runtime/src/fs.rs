@@ -33,11 +33,24 @@ use crate::{
     ArchiveConfig, ArchiveContainer, ArchiveError, ArchiveName, ConfigError, PeriodNum, WriterEvent,
 };
 
-/// Most parsed period playlists one [`FsArchive`] caches.
-pub const INDEX_CACHE_MAX_ENTRIES: usize = 4096;
+/// The caller's bounds on one [`FsArchive`]'s parsed-playlist cache: the
+/// least recently used playlist is dropped while either is exceeded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CacheLimits {
+    /// Most parsed period playlists cached.
+    pub entries: usize,
+    /// Most segments all cached playlists hold in total.
+    pub segments: usize,
+}
 
-/// Most segments every cached playlist in one [`FsArchive`] holds in total.
-pub const INDEX_CACHE_MAX_SEGMENTS: usize = 65_536;
+impl CacheLimits {
+    /// At most `entries` playlists holding at most `segments` segments.
+    #[must_use]
+    pub const fn new(entries: usize, segments: usize) -> Self {
+        Self { entries, segments }
+    }
+}
 
 /// An `fs`-adapter failure.
 #[derive(Debug, thiserror::Error)]
@@ -120,11 +133,8 @@ pub struct FsRecorder {
     programme_retry: Option<dvb_si::epg::PresentEventChange>,
     init_fed: bool,
     wall_anchor: Option<(Timestamp, jiff::Timestamp)>,
+    store_retries: u8,
 }
-
-/// How many times one cursor item is retried after a store failure before it
-/// becomes a counted gap.
-const MAX_RETRIES: u8 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Execution {
@@ -207,6 +217,7 @@ impl FsRecorder {
     ) -> Result<Self, FsError> {
         let container = config.container;
         let overrun = config.overrun;
+        let store_retries = config.store_retries;
         let (existing, stale_temps) = list_archive(&dir, container)?;
         let mut writer = ArchiveWriter::new(config)?;
         writer.seed(&existing)?;
@@ -225,6 +236,7 @@ impl FsRecorder {
             programme_retry: None,
             init_fed: false,
             wall_anchor: None,
+            store_retries,
         })
     }
 
@@ -261,7 +273,8 @@ impl FsRecorder {
     /// configuration that tracks programmes rejects every segment).
     ///
     /// A store failure that leaves its record uncommitted keeps that item and
-    /// retries it on the next poll (`MAX_RETRIES` times); after the budget it
+    /// retries it on the next poll ([`ArchiveConfig::store_retries`] times);
+    /// after the budget it
     /// is dropped as a counted gap and a [`WriterEvent::Gap`] is emitted. An
     /// I/O error is still returned once so the caller can log it; the item
     /// stays queued. A failure after the record landed consumes the input and
@@ -449,7 +462,7 @@ impl FsRecorder {
     }
 
     fn schedule_retry(&mut self, item: SegmentCursorItem, attempts: u8, now: Timestamp) {
-        if attempts > MAX_RETRIES {
+        if attempts > self.store_retries {
             let _ = self
                 .writer
                 .on_item(now, None, &SegmentCursorItem::Gap { skipped: 1 });
@@ -1269,16 +1282,24 @@ struct Cache {
 pub struct FsArchive {
     dir: PathBuf,
     container: ArchiveContainer,
+    limits: CacheLimits,
     cache: Mutex<Cache>,
 }
 
 impl FsArchive {
-    /// Open the archive `name` under `root`. No I/O.
+    /// Open the archive `name` under `root`, its parsed-playlist cache
+    /// bounded by `limits`. No I/O.
     #[must_use]
-    pub fn open(root: &Path, name: &ArchiveName, container: ArchiveContainer) -> Self {
+    pub fn open(
+        root: &Path,
+        name: &ArchiveName,
+        container: ArchiveContainer,
+        limits: CacheLimits,
+    ) -> Self {
         Self {
             dir: layout::route_dir(root, name),
             container,
+            limits,
             cache: Mutex::new(Cache::default()),
         }
     }
@@ -1441,7 +1462,7 @@ impl FsArchive {
                 last_used: tick,
             },
         );
-        Self::enforce_bounds(&mut cache);
+        Self::enforce_bounds(self.limits, &mut cache);
         Ok(parsed)
     }
 
@@ -1574,13 +1595,13 @@ impl FsArchive {
         self.cache.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn enforce_bounds(cache: &mut Cache) {
+    fn enforce_bounds(limits: CacheLimits, cache: &mut Cache) {
         let mut segments: usize = cache
             .entries
             .values()
             .map(|e| e.playlist.segments.len())
             .sum();
-        while cache.entries.len() > INDEX_CACHE_MAX_ENTRIES || segments > INDEX_CACHE_MAX_SEGMENTS {
+        while cache.entries.len() > limits.entries || segments > limits.segments {
             let Some(oldest) = cache
                 .entries
                 .iter()
@@ -1699,6 +1720,7 @@ pub fn family_seq_floors(
     root: &Path,
     route: &str,
     container: ArchiveContainer,
+    limits: CacheLimits,
 ) -> Result<BTreeMap<ProgramArchive, Option<SegmentSeq>>, FamilyError> {
     ProgramArchive::Default.dir_name(route)?;
     let mut members = vec![ProgramArchive::Default];
@@ -1706,7 +1728,7 @@ pub fn family_seq_floors(
     let mut floors = BTreeMap::new();
     for member in members {
         let name = member.dir_name(route)?;
-        let floor = FsArchive::open(root, &name, container)
+        let floor = FsArchive::open(root, &name, container, limits)
             .seq_floor()
             .map_err(|source| FamilyError::Read {
                 archive: name.as_str().to_owned(),
@@ -1765,6 +1787,7 @@ fn io_read_error(period: PeriodNum, error: std::io::Error) -> ReadError {
 
 #[cfg(test)]
 mod tests {
+    const TEST_LIMITS: CacheLimits = CacheLimits::new(4096, 65_536);
     use super::*;
     use crate::read::ArchivedSegment;
 
@@ -1851,6 +1874,7 @@ mod tests {
             Path::new(tag),
             &ArchiveName::new("a").expect("name"),
             ArchiveContainer::Fmp4,
+            TEST_LIMITS,
         )
     }
 
@@ -1861,7 +1885,7 @@ mod tests {
         let dir = root.join("a");
         std::fs::create_dir_all(&dir).expect("dir");
         let name = ArchiveName::new("a").expect("name");
-        let archive = FsArchive::open(&root, &name, ArchiveContainer::Ts);
+        let archive = FsArchive::open(&root, &name, ArchiveContainer::Ts, TEST_LIMITS);
         let playlist = dir.join("p0.m3u8");
         std::fs::write(&playlist, b"#EXTM3U\n").expect("write");
         assert!(matches!(
@@ -1910,7 +1934,7 @@ mod tests {
         let dir = root.join("a");
         std::fs::create_dir_all(&dir).expect("dir");
         let name = ArchiveName::new("a").expect("name");
-        let archive = FsArchive::open(&root, &name, ArchiveContainer::Ts);
+        let archive = FsArchive::open(&root, &name, ArchiveContainer::Ts, TEST_LIMITS);
         let playlist = dir.join("p0.m3u8");
         std::fs::write(
             &playlist,
@@ -1934,20 +1958,20 @@ mod tests {
     #[test]
     fn the_cache_evicts_only_the_least_recently_used_entry_at_the_exact_bound() {
         let archive = archive("first");
-        for tick in 0..INDEX_CACHE_MAX_ENTRIES as u64 {
+        for tick in 0..TEST_LIMITS.entries as u64 {
             archive.lock_cache().entries.insert(
                 PeriodNum::new(u32::try_from(tick).expect("tick")),
                 entry(1, tick),
             );
         }
-        FsArchive::enforce_bounds(&mut archive.lock_cache());
-        assert_eq!(archive.cached_periods(), INDEX_CACHE_MAX_ENTRIES);
+        FsArchive::enforce_bounds(archive.limits, &mut archive.lock_cache());
+        assert_eq!(archive.cached_periods(), TEST_LIMITS.entries);
         archive.lock_cache().entries.insert(
-            PeriodNum::new(u32::try_from(INDEX_CACHE_MAX_ENTRIES).expect("period")),
-            entry(1, INDEX_CACHE_MAX_ENTRIES as u64),
+            PeriodNum::new(u32::try_from(TEST_LIMITS.entries).expect("period")),
+            entry(1, TEST_LIMITS.entries as u64),
         );
-        FsArchive::enforce_bounds(&mut archive.lock_cache());
-        assert_eq!(archive.cached_periods(), INDEX_CACHE_MAX_ENTRIES);
+        FsArchive::enforce_bounds(archive.limits, &mut archive.lock_cache());
+        assert_eq!(archive.cached_periods(), TEST_LIMITS.entries);
         assert!(
             !archive
                 .lock_cache()
@@ -1958,7 +1982,7 @@ mod tests {
             archive
                 .lock_cache()
                 .entries
-                .contains_key(&PeriodNum::new(INDEX_CACHE_MAX_ENTRIES as u32))
+                .contains_key(&PeriodNum::new(TEST_LIMITS.entries as u32))
         );
     }
 
@@ -1978,15 +2002,15 @@ mod tests {
             .lock_cache()
             .entries
             .insert(PeriodNum::new(1), entry(1, 1));
-        FsArchive::enforce_bounds(&mut first.lock_cache());
-        FsArchive::enforce_bounds(&mut second.lock_cache());
+        FsArchive::enforce_bounds(first.limits, &mut first.lock_cache());
+        FsArchive::enforce_bounds(second.limits, &mut second.lock_cache());
         assert_eq!(first.cached_periods(), 1);
         assert_eq!(second.cached_periods(), 2);
     }
 
     #[test]
     fn the_cache_is_bounded_by_total_segments() {
-        let per_entry = INDEX_CACHE_MAX_SEGMENTS / 4 + 1;
+        let per_entry = TEST_LIMITS.segments / 4 + 1;
         let archive = archive("first");
         for tick in 0..4u64 {
             archive.lock_cache().entries.insert(
@@ -1994,14 +2018,14 @@ mod tests {
                 entry(per_entry, tick),
             );
         }
-        FsArchive::enforce_bounds(&mut archive.lock_cache());
+        FsArchive::enforce_bounds(archive.limits, &mut archive.lock_cache());
         let total: usize = archive
             .lock_cache()
             .entries
             .values()
             .map(|entry| entry.playlist.segments.len())
             .sum();
-        assert!(total <= INDEX_CACHE_MAX_SEGMENTS, "total segments {total}");
+        assert!(total <= TEST_LIMITS.segments, "total segments {total}");
         assert!(
             archive.cached_periods() < 4,
             "the oldest entries were evicted"

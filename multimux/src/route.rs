@@ -164,9 +164,6 @@ const DEFAULT_PART_TARGET: Duration = Duration::from_millis(250);
 /// Track id of the first sibling audio origin: id 1 is the video track.
 const SIBLING_TRACK_ID_BASE: usize = 2;
 
-/// Factor the locked-out reconnect backoff grows by on each attempt.
-const BACKOFF_EXPANSION: u32 = 2;
-
 /// [`RouteHandle::name`]'s value until [`RouteHandle::with_name`] sets a real
 /// one — matches `crate::origin::mod`'s own `"unknown"` fallback token for an
 /// unrecognized route in its HTTP-path metrics labelling, so a route driven
@@ -480,6 +477,8 @@ pub(crate) struct ProgramServing {
     /// the TS bytes its EIT programme is tracked from), queued without
     /// waiting for a poll; `None` when the program is not recorded.
     dvr_feed: Option<dvr_runtime::RecorderFeed>,
+    /// How many final polls this program's recorder gets when it ends.
+    dvr_final_polls: u8,
     /// The monotonic clock the recorder's period age is measured on.
     dvr_clock: crate::clock::SystemHostClock,
     /// Whether `dvr` still holds a recorder; cleared when a persist panic
@@ -770,27 +769,33 @@ impl ProgramServing {
                 target_duration,
                 media_sequence_offset,
             )
-            .map(|(name, config)| (cfg.archive_root.clone(), name, config))
+            .map(|(name, config)| (cfg.archive_root.clone(), name, config, cfg.lock_retry()))
         });
-        let dvr_feed = described.as_ref().map(|(_, _, config)| {
+        let dvr_final_polls = dvr_config
+            .as_ref()
+            .map_or(crate::dvr::DEFAULT_FINAL_POLL_ATTEMPTS, |cfg| {
+                cfg.final_poll_attempts
+            });
+        let dvr_feed = described.as_ref().map(|(_, _, config, _)| {
             let feed = dvr_runtime::RecorderFeed::new(config.programme_service);
             if let Some(init) = previous.and_then(|p| p.init.clone()) {
                 feed.on_init(media_plane::ids::SegmentSeq::new(0), init);
             }
             feed
         });
-        let slot = described
-            .zip(dvr_feed.clone())
-            .map(|((root, name, config), feed)| {
-                RecorderSlot::new(
-                    std::path::Path::new(&root),
-                    name,
-                    config,
-                    &trunk,
-                    feed,
-                    DVR_LOCK_RETRY,
-                )
-            });
+        let slot =
+            described
+                .zip(dvr_feed.clone())
+                .map(|((root, name, config, lock_retry), feed)| {
+                    RecorderSlot::new(
+                        std::path::Path::new(&root),
+                        name,
+                        config,
+                        &trunk,
+                        feed,
+                        lock_retry,
+                    )
+                });
 
         Ok(Arc::new(ProgramServing {
             warms,
@@ -818,6 +823,7 @@ impl ProgramServing {
             refuse_next_starts: std::sync::atomic::AtomicU32::new(0),
             dvr_recording: std::sync::atomic::AtomicBool::new(slot.is_some()),
             dvr_feed,
+            dvr_final_polls,
             dvr: Mutex::new(slot),
             dvr_clock: crate::clock::SystemHostClock::new(),
             predecessor: Mutex::new(None),
@@ -955,7 +961,9 @@ impl ProgramServing {
         let slot = self.dvr.lock().take()?;
         self.dvr_moving.lock().take();
         self.stop_recording();
-        let attempts = FINAL_POLL_ATTEMPTS.saturating_sub(self.injected_failures(&slot));
+        let attempts = self
+            .dvr_final_polls
+            .saturating_sub(self.injected_failures(&slot));
         let now = self.dvr_now();
         let finished = catch_unwind(AssertUnwindSafe(|| {
             slot.finish(attempts, now, Some(jiff::Timestamp::now()))
@@ -1004,7 +1012,7 @@ impl ProgramServing {
                 .is_ok()
         };
         let mut failed = 0;
-        for _ in 0..FINAL_POLL_ATTEMPTS {
+        for _ in 0..self.dvr_final_polls {
             if take(&self.fail_next_polls) || (waiting && take(&self.refuse_next_starts)) {
                 failed += 1;
             }
@@ -1456,7 +1464,7 @@ impl ProgramServing {
                     next.name,
                     next.config,
                     next.cursor,
-                    FINAL_POLL_ATTEMPTS,
+                    self.dvr_final_polls,
                     now,
                     Some(jiff::Timestamp::now()),
                 )
@@ -1616,19 +1624,6 @@ struct ArchiveMove {
     config: dvr_runtime::ArchiveConfig,
     cursor: media_plane::trunk::SegmentCursor,
 }
-
-/// How long a recorder waits before it tries again to take an archive
-/// directory another recorder holds: 250 ms, doubled per refusal, at most
-/// 30 s.
-const DVR_LOCK_RETRY: dvr_runtime::fs::LockRetry = dvr_runtime::fs::LockRetry::new(
-    Duration::from_millis(250),
-    Duration::from_secs(30),
-    BACKOFF_EXPANSION,
-);
-
-/// How many final polls a finished recorder gets before what it could not
-/// archive is counted as lost.
-const FINAL_POLL_ATTEMPTS: u8 = 2;
 
 /// The archive name and configuration of `archive` of route `route_name`;
 /// `None`, logged, when the configuration cannot name or describe it.
@@ -2601,6 +2596,7 @@ impl RouteHandle {
             std::path::Path::new(&dvr.archive_root),
             &name,
             crate::dvr::archive_container(self.container),
+            dvr.cache_limits(),
         ));
         archives.insert(archive, Arc::clone(&reader));
         Some(reader)
@@ -4349,6 +4345,7 @@ mod program_registry_tests {
             period_duration_secs: 3600,
             overrun: crate::dvr::ArchiveOverrunSerde::Gap,
             dvb_service_id: None,
+            ..crate::dvr::DvrConfig::default()
         };
         let route = RouteHandle::new(
             RouteConfig::default()
@@ -4485,6 +4482,7 @@ mod program_registry_tests {
             period_duration_secs: 3600,
             overrun: crate::dvr::ArchiveOverrunSerde::Gap,
             dvb_service_id: service_id,
+            ..crate::dvr::DvrConfig::default()
         }
     }
 
@@ -5192,6 +5190,7 @@ mod program_registry_tests {
             root,
             &crate::dvr::archive_name(name).expect("archive name"),
             dvr_runtime::ArchiveContainer::Fmp4,
+            crate::dvr::DvrConfig::default().cache_limits(),
         );
         let scan = archive.scan().expect("scan");
         assert!(scan.conflicts.is_empty(), "{name}: {:?}", scan.conflicts);

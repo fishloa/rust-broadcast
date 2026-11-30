@@ -93,6 +93,7 @@ fn fs_recorder_output_reads_back_exactly() {
         &root,
         &ArchiveName::new("cam").expect("name"),
         ArchiveContainer::Fmp4,
+        crate::support::CACHE,
     );
     let scan = archive.scan().expect("scan");
     assert!(scan.unreadable.is_empty(), "{:?}", scan.unreadable);
@@ -157,6 +158,7 @@ fn fs_recorder_ts_periods_read_back_exactly() {
         &root,
         &ArchiveName::new("ts").expect("name"),
         ArchiveContainer::Ts,
+        crate::support::CACHE,
     );
     let scan = archive.scan().expect("scan");
     assert_eq!(scan.segments.len(), 2);
@@ -202,6 +204,7 @@ fn a_stale_offset_resyncs_and_the_segment_retries() {
         &root,
         &ArchiveName::new("stale").expect("name"),
         ArchiveContainer::Ts,
+        crate::support::CACHE,
     );
     let scan = archive.scan().expect("scan");
     assert_eq!(scan.segments.len(), 2);
@@ -242,6 +245,7 @@ fn a_partial_playlist_append_truncates_and_retries() {
         &root,
         &ArchiveName::new("pl").expect("name"),
         ArchiveContainer::Ts,
+        crate::support::CACHE,
     );
     let scan = archive.scan().expect("scan");
     assert_eq!(scan.segments.len(), 2);
@@ -336,7 +340,7 @@ fn retention_removes_the_files_from_disk() {
     }
     assert!(root.join("ret").join("p2.ts").exists());
     assert!(root.join("ret").join("p3.ts").exists());
-    let archive = FsArchive::open(&root, &name, ArchiveContainer::Ts);
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Ts, crate::support::CACHE);
     assert_eq!(archive.cached_periods(), 0);
     let scan = archive.scan().expect("scan");
     assert_eq!(scan.segments.len(), 2);
@@ -381,6 +385,40 @@ fn a_persistently_failing_item_becomes_a_counted_gap() {
         "{events:?}"
     );
     recorder.poll(Timestamp::ZERO, None).expect("nothing left");
+    cleanup(&root);
+}
+
+/// The retry budget is the caller's `ArchiveConfig::store_retries`: with
+/// one retry the item is a counted gap after its second failure.
+#[test]
+fn the_retry_budget_is_the_configured_store_retries() {
+    let root = temp_dir("retry-configured");
+    let trunk = trunk();
+    let mut config = config(ArchiveContainer::Ts, 2, periods(10));
+    config.period_duration = Some(Duration::from_secs(86400));
+    config.store_retries = 1;
+    let mut recorder = recorder(&root, "one", config, &trunk);
+    std::fs::create_dir_all(root.join("one")).expect("archive directory");
+    set_readonly(&root.join("one"), true);
+    publish(
+        &trunk.segment_writer().expect("writer"),
+        0,
+        100,
+        0x47,
+        0,
+        false,
+    );
+    recorder
+        .poll(Timestamp::ZERO, None)
+        .expect_err("the blocked create fails");
+    assert_eq!(recorder.writer().counters().gaps, 0, "one retry is left");
+    recorder
+        .poll(Timestamp::ZERO, None)
+        .expect_err("the retry fails too");
+    set_readonly(&root.join("one"), false);
+    assert_eq!(recorder.writer().counters().gaps, 1);
+    recorder.poll(Timestamp::ZERO, None).expect("nothing left");
+    assert!(!root.join("one").join("p0.ts").exists());
     cleanup(&root);
 }
 
