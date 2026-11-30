@@ -678,6 +678,26 @@ pub enum AttemptFailure<'a> {
     },
 }
 
+impl AttemptFailure<'_> {
+    /// Stable snake_case label.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::AuthRequired => "auth_required",
+            Self::Forbidden { .. } => "forbidden",
+            Self::Refused { .. } => "refused",
+            Self::NotFound => "not_found",
+            Self::RequestRefused { .. } => "request_refused",
+            Self::ConnectionEnded { .. } => "connection_ended",
+            Self::FetchUnauthorised { .. } => "fetch_unauthorised",
+            Self::Permanent { .. } => "permanent",
+            Self::Fatal { .. } => "fatal",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(AttemptFailure<'_>);
+
 impl Event {
     /// The class of failure this event reports to a host that owns reconnection, or `None` when
     /// the event is not a failure. `session_retries` is `true` for a source that retries each

@@ -130,6 +130,15 @@ pub enum Retry {
 }
 
 impl Retry {
+    /// Stable label of the resource: `manifest` or `fragment`.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Manifest { .. } => "manifest",
+            Self::Fragment { .. } => "fragment",
+        }
+    }
+
     /// Consecutive failures of the same resource including this one, from 1.
     #[must_use]
     pub fn attempt(&self) -> u32 {
@@ -138,6 +147,8 @@ impl Retry {
         }
     }
 }
+
+impl_spec_display!(Retry);
 
 /// One thing the host should act on.
 #[derive(Debug, Clone)]

@@ -211,8 +211,9 @@ impl SmoothSource {
             .backoff
             .delay(retry.attempt())
             .max(self.retry_after.unwrap_or_default());
-        let at = Timestamp::from_micros(self.now_us).saturating_add(wait);
-        self.retries.push((at.as_micros(), retry));
+        if let Some(at) = deadline(Timestamp::from_micros(self.now_us), wait) {
+            self.retries.push((at.as_micros(), retry));
+        }
     }
 
     fn pump(&mut self, now: u64) {
