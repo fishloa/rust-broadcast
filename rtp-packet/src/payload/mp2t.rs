@@ -22,12 +22,26 @@ pub const MAX_PAYLOAD: usize = TS_PACKET_SIZE * TS_PACKETS_PER_PACKET;
 
 /// How strictly a payload's TS packets must start on the sync byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SyncCheck {
     /// The payload's first TS packet starts with the sync byte.
     First,
     /// Every TS packet in the payload starts with the sync byte.
     Every,
 }
+
+impl SyncCheck {
+    /// Spec token.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::First => "first",
+            Self::Every => "every",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(SyncCheck);
 
 /// Whether `payload` is a non-empty whole number of TS packets that start on
 /// the sync byte as `check` requires (RFC 2250 §2).

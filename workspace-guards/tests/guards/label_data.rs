@@ -329,7 +329,7 @@ pub const TABLE: &[Crate] = &[
         scope: Scope::Crate,
         matcher: Matcher::Loose,
         skip: &["SmoothParseError"],
-        expected: Some(&["StreamType"]),
+        expected: Some(&["FourCc", "StreamType"]),
         min_enums: None,
     },
     // The spec enum views (`TrackType`, `LacingKind`, the colour/projection
