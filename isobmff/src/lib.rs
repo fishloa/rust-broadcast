@@ -145,6 +145,7 @@ extern crate alloc;
 
 pub mod ac3;
 pub mod ac4;
+pub mod adobe;
 pub mod alac;
 pub mod audio_boxes;
 pub mod audio_elements;
@@ -158,17 +159,22 @@ pub mod box_support;
 pub mod box_types;
 pub mod cenc;
 pub mod cmaf_brands;
+pub mod codec_entry;
 pub mod compressed;
 pub mod coverage;
 pub mod damage;
 pub mod dece;
+pub mod dims;
 pub mod dovi;
 #[cfg(feature = "std")]
 pub mod driver;
 pub mod dts;
+pub mod dts_uhd;
 pub mod dvb_file;
 pub mod emsg;
 pub mod error;
+pub mod event_track;
+pub mod ffv1;
 pub mod file_delivery;
 pub mod flac;
 pub mod frag_layout;
@@ -176,6 +182,7 @@ pub mod frag_offsets;
 pub mod hdr_boxes;
 pub mod hevc_config;
 pub mod hint;
+pub mod iamf;
 pub mod image;
 pub mod image_brands;
 pub mod image_derived;
@@ -185,6 +192,7 @@ pub mod image_sequence;
 pub mod index_boxes;
 pub mod init_segment;
 pub mod integrity;
+pub mod isma;
 pub mod item;
 pub mod item_reader;
 pub mod item_writer;
@@ -202,6 +210,8 @@ pub mod nalu_substream;
 pub mod nalu_types;
 pub mod oma_drm;
 pub mod opus;
+pub mod pcm;
+pub mod piff;
 pub mod plan;
 pub mod quicktime;
 pub mod reader;
@@ -214,16 +224,23 @@ pub mod sample_table;
 pub mod sample_tables_extra;
 pub mod scheme;
 pub mod segments;
+pub mod smooth;
+pub mod spherical;
 pub mod subtitle_entries;
 pub mod threegpp;
+pub mod threegpp2;
+pub mod timed_text;
 pub mod timing;
 pub mod track_desc;
 pub mod track_id;
 pub mod track_reference;
 pub mod transform;
+pub mod truehd;
 pub mod uncv;
+pub mod vc1;
 pub mod visual_ext;
 pub mod vp9;
+pub mod vp_codec;
 pub mod vvc_config;
 pub mod writer;
 
@@ -290,13 +307,14 @@ pub use index_boxes::{
 };
 pub use init_segment::{
     Ac3SampleEntry, Ac4SampleEntry, AudioSampleEntryV1, ChunkLargeOffsetBox, ChunkOffsetBox,
-    CompactSampleSizeBox, DataEntry, DataEntryImdaBox, DataEntrySeqNumImdaBox, DataEntryUrlBox,
-    DataEntryUrnBox, DataInformationBox, DataReferenceBox, DtsSampleEntry, Ec3SampleEntry, EditBox,
-    FlacSampleEntry, HandlerBox, MediaBox, MediaHeaderBox, MediaInformationBox, MhaSampleEntry,
-    MovieBox, MovieExtendsBox, MovieHeaderBox, Mp4aSampleEntry, OpusSampleEntry,
-    SampleDependencyTypeBox, SampleDescriptionBox, SampleEntryVariant, SampleSizeBox,
-    SampleTableBox, SampleToChunkBox, SamplingRateBox, SoundMediaHeaderBox, StblChild, StscEntry,
-    SyncSampleBox, TrackBox, TrackExtendsBox, TrackHeaderBox, VideoMediaHeaderBox,
+    CompactSampleSizeBox, DataEntry, DataEntryAliasBox, DataEntryImdaBox, DataEntrySeqNumImdaBox,
+    DataEntryUrlBox, DataEntryUrnBox, DataInformationBox, DataReferenceBox, DtsSampleEntry,
+    Ec3SampleEntry, EditBox, FlacSampleEntry, HandlerBox, MediaBox, MediaHeaderBox,
+    MediaInformationBox, MhaSampleEntry, MovieBox, MovieExtendsBox, MovieHeaderBox,
+    Mp4aSampleEntry, OpusSampleEntry, PartialSyncSampleBox, SampleDependencyTypeBox,
+    SampleDescriptionBox, SampleEntryVariant, SampleSizeBox, SampleTableBox, SampleToChunkBox,
+    SamplingRateBox, SoundMediaHeaderBox, StblChild, StscEntry, SyncSampleBox, TrackBox,
+    TrackExtendsBox, TrackHeaderBox, VideoMediaHeaderBox,
 };
 pub use init_segment::{
     HMHD, HintMediaHeaderBox, MediaInformationHeader, MovieExtendsHeaderBox, NMHD,

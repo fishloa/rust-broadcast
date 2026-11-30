@@ -29,7 +29,7 @@
 //! | MPEG-2 extension descriptors (0x3F) | **24** typed `extension_descriptor_tag` bodies (7 MPEG-H 3D audio, plus HEVC/VVC/EVC/LCEVC/JPEG XS timing and structure, green, quality, OD update, timed metadata, media service kind) |
 //! | AIT descriptors (TS 102 809 / MHP) | **21** typed in the separate AIT descriptor namespace |
 //! | INT / UNT / RNT descriptors | **26** typed in their own scoped namespaces (`AnyIntDescriptor`, `AnyUntDescriptor`, `AnyRntDescriptor`) |
-//! | Private / regional descriptors | **10** PDS- or registration-scoped opt-ins (NorDig, EACEM/D-Book, China GY/T + T/AI AVS2/AVS3, T/UWA) |
+//! | Private / regional descriptors | **11** PDS- or registration-scoped opt-ins (NorDig, EACEM/D-Book, China GY/T + T/AI AVS2/AVS3, T/UWA) |
 //! | Text (EN 300 468 Annex A) | **7** charset decoders covering every Table A.3 selector + Annex A.1 control codes |
 //! | DSM-CC carousel | **12** layers: section framing, DSI/DII/DDB, module reassembly, BIOP object carousel, carousel file tree |
 //! | Registries | **171** CA_system_id and **174** private_data_specifier names (TSDuck data, build-time) |
@@ -312,6 +312,7 @@
 //! | `jiff` | on | MJD + BCD time fields also decode to `jiff::Timestamp` (EIT `start_time_utc()`, TDT/TOT `utc_time()`), local time offsets to `jiff::SignedDuration`; the `epg` module. Off → `broadcast_common::time::MjdBcdDateTime` and raw bytes only. |
 //! | `ts` | on | [`demux::SiDemux`] over 188-byte TS packets (framing from the `mpeg-ts` crate). Off → bring your own complete section bytes. |
 //! | `serde` | off | **Serialize-only** — for display/export (JSON via serde_json); parsing FROM JSON is deliberately unsupported, re-parse from wire bytes. `Serialize` on every table/descriptor; [`text::DvbText`] serializes as its **decoded** UTF-8 string (camelCase JSON). |
+//! | `dolby-vision` | off | `descriptors::dovi_video_stream` (Dolby Vision `DOVI_video_stream_descriptor`, tag 0xB0) over `isobmff`'s configuration record, `AnyDescriptor::DoviVideoStream` and `DescriptorRegistry::with_dovi_video_stream`. |
 //! | `yoke` | off | `yoke::Yokeable` on every zero-copy view type + the `owned::Owned` wrapper — own a parsed view past the input buffer's borrow (store/cache/send across threads) without re-parsing or a mirror type. |
 //! | `flate2` | off | zlib decompression of `compressed_module_descriptor` modules in object carousels (implies `std`). |
 //!
@@ -350,6 +351,7 @@ pub mod error;
 pub(crate) mod h222_bits;
 pub mod quality_access_unit;
 mod registry_names;
+pub mod services;
 pub mod table_id;
 pub mod tables;
 pub mod text;
@@ -361,6 +363,8 @@ pub mod owned;
 
 #[cfg(feature = "ts")]
 pub mod demux;
+
+pub mod mux;
 
 pub use descriptor_tag::DescriptorTag;
 pub use error::{Error, Result};

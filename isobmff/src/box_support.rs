@@ -696,7 +696,7 @@ pub(crate) fn same_bytes<T: Serialize<Error = Error>>(value: &T, bytes: &[u8]) -
 
 /// Re-read one captured child as the typed box `T`, when it parses and writes
 /// back to the same bytes; a reader keeps it opaque otherwise.
-pub(crate) fn typed_child<T>(child: &OpaqueBox) -> Option<T>
+pub(crate) fn typed_child<T>(child: &impl Serialize<Error = Error>) -> Option<T>
 where
     T: for<'a> broadcast_core::Parse<'a, Error = Error> + Serialize<Error = Error>,
 {
@@ -704,6 +704,86 @@ where
     child.serialize_into(&mut whole).ok()?;
     let value = T::parse(&whole).ok()?;
     same_bytes(&value, &whole).then_some(value)
+}
+
+/// A `uuid` FullBox split after its extended type (ISO/IEC 14496-12:2026
+/// §4.2): `version`, `flags`, the fields that follow and the header form.
+pub(crate) struct UuidFullBox<'a> {
+    pub(crate) version: u8,
+    pub(crate) flags: u32,
+    pub(crate) body: &'a [u8],
+    pub(crate) largesize: bool,
+}
+
+/// Split a `uuid` FullBox whose extended type is `usertype`. The `size == 0`
+/// form is refused: a rewrite could not keep it.
+pub(crate) fn uuid_full_box<'a>(
+    bytes: &'a [u8],
+    usertype: &[u8; crate::box_types::UUID_TYPE_SIZE],
+    what: &'static str,
+) -> Result<UuidFullBox<'a>> {
+    let item = crate::box_types::parse_box(bytes)?.0;
+    if item.four_cc() != crate::box_types::UUID
+        || item.header.usertype.as_ref() != Some(usertype)
+        || item.to_end()
+    {
+        return Err(Error::InvalidInput(what));
+    }
+    let body = item.body;
+    need_in(body, FULLBOX_EXTRA_SIZE, what)?;
+    Ok(UuidFullBox {
+        version: body[0],
+        flags: u24_at(body, FULLBOX_VERSION_LEN),
+        body: &body[FULLBOX_EXTRA_SIZE..],
+        largesize: item.has_largesize(),
+    })
+}
+
+/// The total length of a `uuid` FullBox whose fields after `flags` take
+/// `fields_len` bytes, in the header form the source used.
+pub(crate) fn uuid_full_box_len(fields_len: usize, largesize: bool) -> usize {
+    box_len_in_form(
+        crate::box_types::UUID_TYPE_SIZE + FULLBOX_EXTRA_SIZE + fields_len,
+        largesize,
+    )
+}
+
+/// Write a `uuid` FullBox header (size, `uuid`, extended type, `version`,
+/// `flags`) for a `need`-byte box, returning the bytes written.
+pub(crate) fn write_uuid_full_box_header(
+    buf: &mut [u8],
+    usertype: &[u8; crate::box_types::UUID_TYPE_SIZE],
+    need: usize,
+    largesize: bool,
+    version: u8,
+    flags: u32,
+) -> Result<usize> {
+    let mut cursor = write_header_in_form(buf, &crate::box_types::UUID, need, largesize)?;
+    need_out(
+        buf,
+        cursor + crate::box_types::UUID_TYPE_SIZE + FULLBOX_EXTRA_SIZE,
+    )?;
+    put(buf, &mut cursor, usertype);
+    put(buf, &mut cursor, &[version]);
+    put_u24(buf, &mut cursor, flags, "flags")?;
+    Ok(cursor)
+}
+
+/// Write a 24-bit big-endian field at `*cursor`, advancing it; a value past
+/// 24 bits is refused rather than truncated.
+pub(crate) fn put_u24(
+    buf: &mut [u8],
+    cursor: &mut usize,
+    value: u32,
+    what: &'static str,
+) -> Result<()> {
+    let value = broadcast_core::len::fit_mask(value, crate::box_types::FULLBOX_FLAGS_MASK, what)?;
+    put(
+        buf,
+        cursor,
+        &value.to_be_bytes()[crate::box_types::FULLBOX_FLAGS_OFFSET..],
+    );
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------

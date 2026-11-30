@@ -1280,6 +1280,7 @@ dependencies = [
  "criterion",
  "encoding_rs",
  "flate2",
+ "isobmff",
  "jiff",
  "mpeg-ts",
  "quick-xml",
@@ -1357,7 +1358,6 @@ dependencies = [
 name = "dvb-tools"
 version = "16.0.1"
 dependencies = [
- "broadcast-common",
  "clap",
  "dvb-si",
  "dvb-t2mi",
@@ -2534,6 +2534,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "mpeg-pes",
+ "mpeg-ts",
  "serde",
  "test-fixtures",
  "thiserror 2.0.21",
@@ -2546,6 +2547,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "bytes",
+ "dvb-si",
  "isobmff",
  "serde",
  "test-alloc",

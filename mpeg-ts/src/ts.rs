@@ -638,7 +638,8 @@ impl<'a> TsPacket<'a> {
 }
 
 // Adaptation-field flag bits, byte 0 (ISO/IEC 13818-1:2007 §2.4.3.4).
-pub(crate) const AF_DISCONTINUITY: u8 = 0x80;
+/// `discontinuity_indicator` bit of the adaptation-field flags byte (§2.4.3.5).
+pub const AF_DISCONTINUITY: u8 = 0x80;
 pub(crate) const AF_RANDOM_ACCESS: u8 = 0x40;
 pub(crate) const AF_ES_PRIORITY: u8 = 0x20;
 /// PCR present flag (bit 4 of adaptation field flags byte — §2.4.3.4).

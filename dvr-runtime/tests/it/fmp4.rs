@@ -146,7 +146,7 @@ pub fn record_into(root: std::path::PathBuf) -> Fmp4Recording {
     now = now.saturating_add(Duration::from_secs(4));
     poll(&mut recorder, &mut segmenter, &trunk, now, &mut last_init);
 
-    let mut archive = FsArchive::open(
+    let archive = FsArchive::open(
         &root,
         &ArchiveName::new("cam").expect("name"),
         ArchiveContainer::Fmp4,
@@ -168,7 +168,7 @@ pub fn record_into(root: std::path::PathBuf) -> Fmp4Recording {
 
 #[test]
 fn a_forced_track_change_rolls_to_a_second_period() {
-    let mut recording = record_into(temp_dir("fmp4"));
+    let recording = record_into(temp_dir("fmp4"));
     assert!(
         recording.periods.len() >= 2,
         "the init change must roll to another period, got {:?}",

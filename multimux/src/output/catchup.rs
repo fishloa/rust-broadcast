@@ -63,13 +63,13 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use broadcast_common::Timestamp;
-use broadcast_hls::PlaylistType;
 use dvr_runtime::PeriodNum;
 use dvr_runtime::fs::FsArchive;
-use dvr_runtime::read::{ArchiveScan, CatchupSegment, InitRef, LiveSegment, ReadError};
+use dvr_runtime::read::{
+    ArchiveScan, CatchupSegment, InitRef, LiveSegment, PlaylistError, ReadError,
+};
 use hls_runtime::server::{DEFAULT_TRACK_ID, Generation, HlsBody, HlsRequest};
 use media_plane::egress::{AwaitPolicy, EgressResponse, ServedEgress};
-use parking_lot::Mutex;
 use serde::Deserialize;
 use transmux::Container;
 
@@ -107,85 +107,32 @@ impl Output for CatchupOutput {
     }
 }
 
-/// Minimum `#EXT-X-TARGETDURATION` (RFC 8216 §4.3.3.1: a positive integer
-/// number of seconds), used when `segments` is empty or every duration
-/// rounds to zero.
-const MIN_TARGET_DURATION_SECS: u32 = 1;
-
-/// The `#EXT-X-MEDIA-SEQUENCE` of an empty playlist (RFC 8216 §4.3.3.2: the
-/// first segment's number is 0 when the tag is absent).
-const DEFAULT_MEDIA_SEQUENCE: u64 = 0;
-
-/// Render `segments` (already ordered and windowed) into a Media Playlist
-/// whose segment URIs are `catchup/seg-{seq}.{ext}`, relative to where both
-/// playlist endpoints are served.
-///
-/// `init_uri` maps a segment's [`InitRef`] to the `#EXT-X-MAP` URI to
-/// advertise (RFC 8216bis §4.4.4.5, required for fMP4); `None` for the
-/// `MpegTs` container. Every segment carries its own run's map:
-/// `broadcast-hls` renders it where it changes, so an archived run is never
-/// decoded with a later run's init.
-///
-/// `playlist_type` is `None` for a playlist that may lose leading segments:
-/// RFC 8216 §6.2.2 forbids `EXT-X-PLAYLIST-TYPE` on a playlist that removes
-/// segments.
-fn render_playlist(
-    segments: &[CatchupSegment<Generation>],
-    ext: &str,
+/// The URIs of a catch-up playlist: segments are `catchup/seg-{seq}.{ext}`,
+/// relative to where both playlist endpoints are served, each carrying the
+/// program's query; the `#EXT-X-MAP` URI of an [`InitRef`] comes from
+/// `init_uri` (RFC 8216bis §4.4.4.5, required for fMP4), `None` for the
+/// `MpegTs` container.
+struct CatchupUris<'a> {
+    ext: &'a str,
     program: ProgramSelector,
-    init_uri: Option<&dyn Fn(InitRef<Generation>) -> String>,
-    playlist_type: Option<PlaylistType>,
-    endlist: bool,
-) -> Result<String, broadcast_hls::Error> {
-    let target_duration = segments
-        .iter()
-        .map(|s| s.duration.as_secs_f64())
-        .fold(0.0_f64, f64::max)
-        .ceil()
-        .clamp(f64::from(MIN_TARGET_DURATION_SECS), f64::from(u32::MAX))
-        as u32;
-    let media_sequence = segments
-        .first()
-        .map(|s| u64::from(s.seq.value()))
-        .unwrap_or(DEFAULT_MEDIA_SEQUENCE);
-    let mut hls_segments: Vec<broadcast_hls::MediaSegment> = segments
-        .iter()
-        .map(|s| broadcast_hls::MediaSegment {
-            uri: format!("catchup/seg-{}.{ext}{}", s.seq, program.uri_query()),
-            duration: broadcast_hls::DecimalSeconds::from_duration(s.duration),
-            discontinuous: s.discontinuous,
-            ..Default::default()
-        })
-        .collect();
-    if let Some(init_uri) = init_uri {
-        for (hls, seg) in hls_segments.iter_mut().zip(segments) {
-            if let Some(init) = seg.init {
-                hls.map = Some(broadcast_hls::MapTag {
-                    uri: init_uri(init),
-                    byte_range: None,
-                    extra_attrs: Vec::new(),
-                });
-            }
-        }
+    init_uri: Option<&'a dyn Fn(InitRef<Generation>) -> Option<String>>,
+}
+
+impl dvr_runtime::read::CatchupUris<Generation> for CatchupUris<'_> {
+    fn segment(&self, seq: media_plane::ids::SegmentSeq, _duration: Duration) -> String {
+        format!("catchup/seg-{seq}.{}{}", self.ext, self.program.uri_query())
     }
-    let playlist = broadcast_hls::MediaPlaylist {
-        target_duration,
-        msn: broadcast_hls::MediaSequence::new(media_sequence),
-        segments: hls_segments,
-        endlist,
-        playlist_type,
-        ..Default::default()
-    };
-    playlist.to_m3u8()
+
+    fn map(&self, init: InitRef<Generation>) -> Option<String> {
+        self.init_uri.and_then(|init_uri| init_uri(init))
+    }
 }
 
 /// The dynamic-filename extension (without the leading `.`) for `route`'s
-/// configured container.
+/// configured container: the one the origin itself names its segments and
+/// parts with.
 fn container_ext(container: Container) -> &'static str {
-    match container {
-        Container::MpegTs => "ts",
-        _ => "m4s",
-    }
+    container.segment_extension()
 }
 
 /// The `#EXT-X-MAP` URI of an [`InitRef`], relative to the catch-up
@@ -194,6 +141,10 @@ fn container_ext(container: Container) -> &'static str {
 /// still in the live origin names the origin's versioned init resource
 /// (`HlsOrigin::init_name`).
 ///
+/// `None` when `archive` serves no init file at all (a non-fMP4 archive): the
+/// segment is then listed without an `#EXT-X-MAP`, which a self-initialising
+/// segment has none of either.
+///
 /// `shared` says whether the route's shared resource route serves the live
 /// program (it serves the default program id only): when it does not, a live
 /// init is named under `catchup/` with the program's query.
@@ -201,8 +152,9 @@ fn init_uri_of(
     ll_hls: Option<&hls_runtime::server::HlsOrigin>,
     shared: bool,
     program: ProgramSelector,
+    archive: dvr_runtime::ArchiveContainer,
     init: InitRef<Generation>,
-) -> String {
+) -> Option<String> {
     let query = program.uri_query();
     let live = |name: String| {
         if shared {
@@ -212,12 +164,13 @@ fn init_uri_of(
         }
     };
     match init {
-        InitRef::Live(generation) => live(ll_hls.map_or_else(
+        InitRef::Live(generation) => Some(live(ll_hls.map_or_else(
             || format!("init-{DEFAULT_TRACK_ID}.mp4"),
             |o| o.init_name(DEFAULT_TRACK_ID, generation),
-        )),
-        InitRef::Archived { period, .. } => format!("catchup/init-p{period}.mp4{query}"),
-        _ => live(format!("init-{DEFAULT_TRACK_ID}.mp4")),
+        ))),
+        InitRef::Archived { period, .. } => dvr_runtime::layout::init_file_name(period, archive)
+            .map(|name| format!("catchup/{name}{query}")),
+        _ => Some(live(format!("init-{DEFAULT_TRACK_ID}.mp4"))),
     }
 }
 
@@ -258,12 +211,24 @@ impl ProgramSelector {
     }
 }
 
-/// `catchup/init-p{N}.mp4` -> `N`.
-fn parse_init_filename(file: &str) -> Option<u32> {
-    file.strip_prefix("init-p")?
-        .strip_suffix(".mp4")?
-        .parse()
-        .ok()
+/// The period file `catchup/init-p{N}.mp4` names: an archived period's init.
+fn parse_init_filename(file: &str) -> Option<PeriodNum> {
+    let digits = file.strip_prefix("init-p")?.strip_suffix(".mp4")?;
+    let number: u32 = digits.parse().ok()?;
+    if number.to_string() != digits {
+        return None;
+    }
+    let period = PeriodNum::new(number);
+    let name = dvr_runtime::layout::init_file_name(period, dvr_runtime::ArchiveContainer::Fmp4)?;
+    (name == file).then_some(period)
+}
+
+/// `p{N}.m3u8` -> `N`.
+fn parse_period_filename(file: &str) -> Option<u32> {
+    match dvr_runtime::layout::classify(file, dvr_runtime::ArchiveContainer::Fmp4) {
+        Some(dvr_runtime::layout::ArchiveFile::Playlist(period)) => Some(period.value()),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -297,12 +262,14 @@ fn report_scan(route: &RouteHandle, scan: &ArchiveScan) {
     }
 }
 
-/// Scan the route's archive on the blocking pool under a scan permit.
+/// Read the newest archive periods covering `window` (the whole archive for
+/// none) on the blocking pool under a scan permit.
 async fn scan_archive(
     route: &RouteHandle,
-    archive: Arc<Mutex<FsArchive>>,
+    archive: Arc<FsArchive>,
+    window: Option<Duration>,
 ) -> Result<ArchiveScan, ScanError> {
-    let scan = run_scan(route, move || archive.lock().scan()).await??;
+    let scan = run_scan(route, move || archive.scan_tail(window)).await??;
     report_scan(route, &scan);
     Ok(scan)
 }
@@ -324,7 +291,8 @@ async fn catchup_playlist(
         };
     };
     let ext = container_ext(route.container());
-    let archived = match scan_archive(&route, archive).await {
+    let window = q.window_secs.map(Duration::from_secs);
+    let archived = match scan_archive(&route, archive, window).await {
         Ok(scan) => scan.segments,
         Err(e) => {
             tracing::error!(error = %e, "catch-up: archive scan failed");
@@ -346,40 +314,33 @@ async fn catchup_playlist(
         .flat_map(|ll_hls| {
             let offset = ll_hls.media_sequence_offset();
             ll_hls.closed_segments().into_iter().filter_map(move |s| {
-                let public =
-                    u32::try_from(offset.checked_add(u64::from(s.sequence_number.value()))?)
-                        .ok()?;
-                Some(
-                    LiveSegment::new(
-                        media_plane::ids::SegmentSeq::new(public),
-                        Timestamp::from_nanos(s.start.0),
-                        s.duration,
-                        s.init_generation,
-                    )
-                    .with_discontinuous(s.discontinuous),
+                LiveSegment::from_trunk(
+                    offset,
+                    s.sequence_number,
+                    Timestamp::from_nanos(s.start.0),
+                    s.duration,
+                    s.init_generation,
                 )
+                .map(|live| live.with_discontinuous(s.discontinuous))
             })
         })
         .collect();
     let combined = dvr_runtime::read::merge(&archived, &live);
-    let windowed = dvr_runtime::read::window(&combined, q.window_secs.map(Duration::from_secs));
-    // Audit run 7, W11: `EVENT` only when nothing can remove the playlist's
-    // leading segments (RFC 8216 §6.2.2).
+    let windowed = dvr_runtime::read::window(&combined, window);
     let removes_leading = q.window_secs.filter(|&w| w > 0).is_some() || dvr.retention_active();
-    let playlist_type = if removes_leading {
-        None
-    } else {
-        Some(PlaylistType::Event)
-    };
     let shared = program.is_default() && serving.as_ref().is_some_and(|s| s.is_default_program());
-    let init_of = |init| init_uri_of(ll_hls.as_deref(), shared, program, init);
-    let Ok(body) = render_playlist(
-        &windowed,
+    let archive = crate::dvr::archive_container(route.container());
+    let init_of = |init| init_uri_of(ll_hls.as_deref(), shared, program, archive, init);
+    let uris = CatchupUris {
         ext,
         program,
-        matches!(route.container(), Container::Fmp4).then_some(&init_of as &dyn Fn(_) -> _),
-        playlist_type,
-        false,
+        init_uri: matches!(route.container(), Container::Fmp4)
+            .then_some(&init_of as &dyn Fn(_) -> _),
+    };
+    let Ok(body) = dvr_runtime::read::render_catchup(
+        &windowed,
+        &uris,
+        dvr_runtime::read::CatchupKind::Live { removes_leading },
     ) else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
@@ -403,46 +364,46 @@ async fn vod_playlist(
         return StatusCode::BAD_REQUEST.into_response();
     };
     let ext = container_ext(route.container());
-    let scan = match scan_archive(&route, archive).await {
-        Ok(scan) => scan,
+    let view = run_scan(&route, move || {
+        let playlist = archive.period(period)?;
+        let closed = archive.period_is_closed(period)?;
+        Ok::<_, ReadError>((playlist, closed))
+    })
+    .await;
+    let (playlist, closed) = match view {
+        Ok(Ok(view)) => view,
+        Ok(Err(ReadError::Playlist(error))) => {
+            if !matches!(error, PlaylistError::NotFound) {
+                tracing::warn!(route = %route.name(), period = period.value(), %error, "catch-up: skipping an unreadable archive period");
+            }
+            return StatusCode::NOT_FOUND.into_response();
+        }
+        Ok(Err(error)) => {
+            tracing::error!(%error, "catch-up: period read failed");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
         Err(e) => {
             tracing::error!(error = %e, "catch-up: period read task failed");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    let segments: Vec<CatchupSegment<Generation>> = scan
-        .segments
-        .iter()
-        .filter(|s| s.period == period)
-        .map(|s| {
-            CatchupSegment::new(s.seq, s.start, s.duration)
-                .with_discontinuous(s.discontinuous)
-                .with_init(s.init.map(|span| InitRef::Archived {
-                    period: s.period,
-                    span,
-                }))
-        })
-        .collect();
+    let segments: Vec<CatchupSegment<Generation>> =
+        playlist.segments.iter().map(CatchupSegment::from).collect();
     if segments.is_empty() {
         return StatusCode::NOT_FOUND.into_response();
     }
-    // A period is never appended to once a later period holds a segment: the
-    // writer closes it with `EXT-X-ENDLIST` in the same plan that writes the
-    // later period's first segment.
-    let finished = scan.segments.iter().any(|s| s.period > period);
-    let playlist_type = if finished {
-        PlaylistType::Vod
-    } else {
-        PlaylistType::Event
-    };
-    let init_of = |init| init_uri_of(None, false, program, init);
-    let Ok(body) = render_playlist(
-        &segments,
+    let archive = crate::dvr::archive_container(route.container());
+    let init_of = |init| init_uri_of(None, false, program, archive, init);
+    let uris = CatchupUris {
         ext,
         program,
-        matches!(route.container(), Container::Fmp4).then_some(&init_of as &dyn Fn(_) -> _),
-        Some(playlist_type),
-        finished,
+        init_uri: matches!(route.container(), Container::Fmp4)
+            .then_some(&init_of as &dyn Fn(_) -> _),
+    };
+    let Ok(body) = dvr_runtime::read::render_catchup(
+        &segments,
+        &uris,
+        dvr_runtime::read::CatchupKind::Period { closed },
     ) else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
@@ -501,10 +462,6 @@ async fn run_scan_on<T: Send + 'static>(
     .await?)
 }
 
-fn parse_period_filename(file: &str) -> Option<u32> {
-    file.strip_prefix('p')?.strip_suffix(".m3u8")?.parse().ok()
-}
-
 /// Answer an archive read: the bytes, `404` for an evicted period, `500`
 /// otherwise.
 fn archive_read_response(
@@ -544,7 +501,7 @@ async fn catchup_resource(
 ) -> Response {
     let ext = container_ext(route.container());
     if let Some(period) = parse_init_filename(&file) {
-        return catchup_init(&route, program.archive(&route), PeriodNum::new(period)).await;
+        return catchup_init(&route, program.archive(&route), period).await;
     }
     if file.starts_with(LIVE_INIT_PREFIX) {
         return live_resource(&route, program.archive(&route), file);
@@ -556,7 +513,6 @@ async fn catchup_resource(
         return StatusCode::NOT_FOUND.into_response();
     };
     let found = run_scan(&route, move || {
-        let mut archive = archive.lock();
         match archive.find(media_plane::ids::SegmentSeq::new(seq)) {
             Ok(found) => found.map(|segment| archive.read(&segment)),
             Err(error) => Some(Err(error)),
@@ -613,27 +569,19 @@ fn live_resource(route: &RouteHandle, program: ProgramArchive, live_name: String
 /// range its playlist's `EXT-X-MAP` names. `404` for a TS route, an unknown
 /// or evicted period, or one with no segment yet.
 async fn catchup_init(route: &RouteHandle, program: ProgramArchive, period: PeriodNum) -> Response {
-    if crate::dvr::archive_container(route.container()) != dvr_runtime::ArchiveContainer::Fmp4 {
+    let container = crate::dvr::archive_container(route.container());
+    let Some(name) = dvr_runtime::layout::init_file_name(period, container) else {
         return StatusCode::NOT_FOUND.into_response();
-    }
+    };
     let Some(archive) = route.catchup_archive(program) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let read = run_scan(route, move || {
-        let mut archive = archive.lock();
-        let scan = match archive.scan() {
-            Ok(scan) => scan,
-            Err(error) => return Some(Err(error)),
-        };
-        let span = scan
-            .segments
-            .iter()
-            .find(|s| s.period == period)
-            .and_then(|s| s.init)?;
-        Some(archive.read_init(period, span))
+    let read = run_scan(route, move || match archive.period_init(period) {
+        Err(ReadError::Playlist(_)) => None,
+        other => other.transpose(),
     })
     .await;
-    archive_read_response(route, &format!("init-p{period}.mp4"), read)
+    archive_read_response(route, &name, read)
 }
 
 fn parse_seg_filename(file: &str, ext: &str) -> Option<u32> {
@@ -1647,8 +1595,8 @@ mod tests {
                 .catchup_archive(ProgramArchive::Default)
                 .expect("DVR is on")
         ));
-        assert_eq!(archive.lock().scan().expect("scan").segments.len(), 1);
-        assert_eq!(archive.lock().cached_periods(), 1);
+        assert_eq!(archive.scan().expect("scan").segments.len(), 1);
+        assert_eq!(archive.cached_periods(), 1);
         let released = Arc::downgrade(&archive);
         drop(archive);
         drop(route);
@@ -1706,6 +1654,97 @@ mod tests {
         cleanup(&tmp);
     }
 
+    /// A TS route advertises no init at all: its segments are
+    /// self-initialising, so no played playlist of it carries an
+    /// `#EXT-X-MAP` with an empty or invented URI.
+    #[tokio::test]
+    async fn a_ts_route_advertises_no_init_map() {
+        let tmp = temp_dir();
+        crate::testutil::record_archive_run(&tmp, "ts-map", Container::MpegTs, 0, &[(1, 0x11)]);
+        let route = Arc::new(
+            RouteHandle::new(
+                RouteConfig::default()
+                    .with_target_duration(std::time::Duration::from_secs(4))
+                    .with_part_target(std::time::Duration::from_millis(500))
+                    .with_window_segments(8)
+                    .with_container(Container::MpegTs),
+            )
+            .with_name("ts-map")
+            .with_dvr(dvr_config(&tmp)),
+        );
+        route.publish_new_program(SPTS_PROGRAM_ID);
+        route
+            .add_segment(SPTS_PROGRAM_ID, seg_bytes(1, 0x11))
+            .expect("add_segment");
+        route.drain_dvr().await;
+        let resp = catchup_playlist(
+            State(Arc::clone(&route)),
+            Query(CatchupPlaylistQuery {
+                window_secs: None,
+                program: None,
+            }),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = body_string(resp).await;
+        assert!(!body.contains("#EXT-X-MAP"), "body: {body}");
+        let resp = vod_playlist(
+            State(route),
+            Path("p0.m3u8".to_string()),
+            Query(ProgramSelector::default()),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = body_string(resp).await;
+        assert!(!body.contains("#EXT-X-MAP"), "body: {body}");
+        cleanup(&tmp);
+    }
+
+    /// The VOD route lists a period's `#EXT-X-MAP` from the archive it reads:
+    /// an fMP4 archive whose period carries an init names
+    /// `catchup/init-p{N}.mp4` for it, and a TS archive names none.
+    #[tokio::test]
+    async fn a_vod_playlist_maps_only_an_archive_that_keeps_an_init() {
+        let tmp = temp_dir();
+        crate::testutil::record_archive_run(&tmp, "vod-map", Container::Fmp4, 0, &[(1, 0x11)]);
+        crate::testutil::record_archive_run(&tmp, "vod-ts", Container::MpegTs, 0, &[(1, 0x11)]);
+        let route_for = |name: &str, container: Container| {
+            Arc::new(
+                RouteHandle::new(
+                    RouteConfig::default()
+                        .with_target_duration(std::time::Duration::from_secs(4))
+                        .with_container(container),
+                )
+                .with_name(name)
+                .with_dvr(dvr_config(&tmp)),
+            )
+        };
+        let fmp4 = route_for("vod-map", Container::Fmp4);
+        let resp = vod_playlist(
+            State(fmp4),
+            Path("p0.m3u8".to_string()),
+            Query(ProgramSelector::default()),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = body_string(resp).await;
+        assert!(
+            body.contains("#EXT-X-MAP:URI=\"catchup/init-p0.mp4\""),
+            "body: {body}"
+        );
+        let ts = route_for("vod-ts", Container::MpegTs);
+        let resp = vod_playlist(
+            State(Arc::clone(&ts)),
+            Path("p0.m3u8".to_string()),
+            Query(ProgramSelector::default()),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = body_string(resp).await;
+        assert!(!body.contains("#EXT-X-MAP"), "body: {body}");
+        cleanup(&tmp);
+    }
+
     /// `pNNN.m3u8` parses to its own period number, and any other name is
     /// refused (period 0 would otherwise serve the wrong segments).
     #[test]
@@ -1714,6 +1753,30 @@ mod tests {
         assert_eq!(parse_period_filename("p0.m3u8"), Some(0));
         assert_eq!(parse_period_filename("x.m3u8"), None);
         assert_eq!(parse_period_filename("p7.m4s"), None);
+    }
+
+    /// A period whose archive holds no init (`Read` reports none) is listed
+    /// without an `#EXT-X-MAP`, never with an empty URI.
+    #[tokio::test]
+    async fn an_archived_init_with_no_file_has_no_map_uri() {
+        let span = broadcast_common::range::ByteSpan::new(
+            0,
+            std::num::NonZeroU64::new(4).expect("nonzero"),
+        );
+        let archived = |program: Option<u16>| {
+            init_uri_of(
+                None,
+                false,
+                ProgramSelector { program },
+                dvr_runtime::ArchiveContainer::Ts,
+                InitRef::Archived {
+                    period: PeriodNum::new(0),
+                    span,
+                },
+            )
+        };
+        assert_eq!(archived(None), None, "a TS archive keeps no init file");
+        assert_eq!(archived(Some(1)), None);
     }
 
     #[tokio::test]
@@ -1737,6 +1800,201 @@ mod tests {
         )
         .await;
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        cleanup(&tmp);
+    }
+
+    fn archive_route(tmp: &std::path::Path, name: &str) -> Arc<RouteHandle> {
+        let route = Arc::new(
+            RouteHandle::new(
+                RouteConfig::default()
+                    .with_target_duration(std::time::Duration::from_secs(4))
+                    .with_part_target(std::time::Duration::from_millis(500))
+                    .with_window_segments(8),
+            )
+            .with_name(name)
+            .with_dvr(dvr_config(tmp)),
+        );
+        route.publish_new_program(SPTS_PROGRAM_ID);
+        route
+    }
+
+    /// The archive names a period `p{N}` with canonical decimal digits only:
+    /// `p01` and `p+1` are no period, though `u32::from_str` reads both as 1.
+    #[tokio::test]
+    async fn a_vod_period_name_must_be_canonical_decimal() {
+        let tmp = temp_dir();
+        crate::testutil::record_archive_run(&tmp, "canon", Container::Fmp4, 0, &[(1, 0x11)]);
+        let route = archive_route(&tmp, "canon");
+        for name in ["p1.m3u8", "p0.m3u8"] {
+            let resp = vod_playlist(
+                State(route.clone()),
+                Path(name.to_string()),
+                Query(ProgramSelector::default()),
+            )
+            .await;
+            assert_ne!(resp.status(), StatusCode::BAD_REQUEST, "{name}");
+        }
+        for name in ["p01.m3u8", "p+1.m3u8", "p00.m3u8", "p-1.m3u8", "p1.m3u"] {
+            let resp = vod_playlist(
+                State(route.clone()),
+                Path(name.to_string()),
+                Query(ProgramSelector::default()),
+            )
+            .await;
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{name}");
+        }
+        cleanup(&tmp);
+    }
+
+    /// A period the writer closed with `EXT-X-ENDLIST` is finished whether or
+    /// not a later period holds a segment yet (a duration or programme roll
+    /// closes it before the next segment arrives).
+    #[tokio::test]
+    async fn a_period_closed_by_endlist_is_vod_before_the_next_period_has_a_segment() {
+        let tmp = temp_dir();
+        crate::testutil::record_archive_run(&tmp, "closed", Container::Fmp4, 0, &[(1, 0x11)]);
+        let playlist = tmp.join("closed").join("p0.m3u8");
+        let mut text = std::fs::read_to_string(&playlist).expect("playlist");
+        assert!(!text.contains("#EXT-X-ENDLIST"), "{text}");
+        text.push_str("#EXT-X-ENDLIST\n");
+        std::fs::write(&playlist, text).expect("close the period as the writer does");
+        let route = archive_route(&tmp, "closed");
+        let resp = vod_playlist(
+            State(route),
+            Path("p0.m3u8".to_string()),
+            Query(ProgramSelector::default()),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = body_string(resp).await;
+        assert!(body.contains("#EXT-X-ENDLIST"), "{body}");
+        assert!(body.contains("#EXT-X-PLAYLIST-TYPE:VOD"), "{body}");
+        cleanup(&tmp);
+    }
+
+    const MANY_PERIODS: u32 = 14;
+
+    fn many_period_route(tag: &str) -> (PathBuf, Arc<RouteHandle>) {
+        let tmp = temp_dir();
+        for seq in 1..=MANY_PERIODS {
+            crate::testutil::record_archive_run(&tmp, tag, Container::Fmp4, 0, &[(seq, 0x11)]);
+        }
+        let route = archive_route(&tmp, tag);
+        (tmp, route)
+    }
+
+    fn playlists_parsed(route: &RouteHandle) -> usize {
+        route
+            .catchup_archive(ProgramArchive::Default)
+            .expect("DVR is on")
+            .cached_periods()
+    }
+
+    /// #4276: a request parses the playlists it answers from, not the
+    /// archive's. Before, every one of these ran `FsArchive::scan`, which
+    /// parsed all `MANY_PERIODS` playlists.
+    #[tokio::test]
+    async fn a_catchup_request_reads_only_the_periods_it_needs() {
+        let (tmp, route) = many_period_route("reads");
+        assert_eq!(
+            route
+                .catchup_archive(ProgramArchive::Default)
+                .expect("DVR is on")
+                .scan()
+                .expect("scan")
+                .segments
+                .len(),
+            MANY_PERIODS as usize,
+            "the fixture archive holds one segment in each of its periods"
+        );
+
+        let fresh = archive_route(&tmp, "reads");
+        let resp = vod_playlist(
+            State(Arc::clone(&fresh)),
+            Path("p5.m3u8".to_string()),
+            Query(ProgramSelector::default()),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(playlists_parsed(&fresh), 1, "one period view, one playlist");
+
+        let fresh = archive_route(&tmp, "reads");
+        let resp = catchup_resource(
+            State(Arc::clone(&fresh)),
+            Path("init-p5.mp4".to_string()),
+            Query(ProgramSelector::default()),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(playlists_parsed(&fresh), 1, "one init, one playlist");
+
+        let fresh = archive_route(&tmp, "reads");
+        let resp = catchup_resource(
+            State(Arc::clone(&fresh)),
+            Path(format!("seg-{MANY_PERIODS}.m4s")),
+            Query(ProgramSelector::default()),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            playlists_parsed(&fresh),
+            1,
+            "the newest segment, one playlist"
+        );
+
+        let fresh = archive_route(&tmp, "reads");
+        let resp = catchup_playlist(
+            State(Arc::clone(&fresh)),
+            Query(CatchupPlaylistQuery {
+                window_secs: Some(6),
+                ..Default::default()
+            }),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = body_string(resp).await;
+        assert_eq!(body.matches("#EXTINF").count(), 3, "{body}");
+        let parsed = playlists_parsed(&fresh);
+        assert!(parsed <= 4, "a 6 s window parsed {parsed} playlists");
+        cleanup(&tmp);
+    }
+
+    /// #4216: a segment whose timing tag is missing is served, not refused
+    /// with the rest of its period.
+    #[tokio::test]
+    async fn a_period_with_an_untimed_segment_is_served_whole() {
+        let tmp = temp_dir();
+        crate::testutil::record_archive_run(
+            &tmp,
+            "untimed",
+            Container::Fmp4,
+            0,
+            &[(1, 0x11), (2, 0x22), (3, 0x33)],
+        );
+        let playlist = tmp.join("untimed").join("p0.m3u8");
+        let text = std::fs::read_to_string(&playlist).expect("playlist");
+        let mut seen = 0;
+        let stripped: String = text
+            .lines()
+            .filter(|line| {
+                let timing = line.starts_with("#EXT-X-RUSTBROADCAST-TIMING:");
+                seen += usize::from(timing);
+                !(timing && seen == 2)
+            })
+            .map(|line| format!("{line}\n"))
+            .collect();
+        assert_eq!(stripped.matches("RUSTBROADCAST-TIMING").count(), 2);
+        std::fs::write(&playlist, stripped).expect("write");
+        let route = archive_route(&tmp, "untimed");
+        let resp = vod_playlist(
+            State(route),
+            Path("p0.m3u8".to_string()),
+            Query(ProgramSelector::default()),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = body_string(resp).await;
+        assert_eq!(body.matches("#EXTINF").count(), 3, "{body}");
         cleanup(&tmp);
     }
 

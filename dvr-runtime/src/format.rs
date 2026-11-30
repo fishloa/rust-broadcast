@@ -131,6 +131,10 @@ pub(crate) fn render_timing(timing: Timing) -> Result<String, broadcast_hls::Err
 
 /// Parse a timing tag line, or `None` when it is not one or lacks an
 /// attribute.
+pub(crate) fn is_timing_tag(line: &str) -> bool {
+    CustomTag::parse_tag_line(line).is_ok_and(|tag| tag.name.as_str() == TIMING_TAG_NAME)
+}
+
 pub(crate) fn parse_timing(line: &str) -> Option<Timing> {
     let tag = CustomTag::parse_tag_line(line).ok()?;
     if tag.name.as_str() != TIMING_TAG_NAME {

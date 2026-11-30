@@ -9,6 +9,81 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- 3GPP timed text (`timed_text`, 3GPP TS 26.245 §5.15 to §5.17): the `tx3g`
+  entry (`TextSampleEntry`, routed as `SampleEntryVariant::TimedText`), its
+  `ftab` font table and optional `disp`, the shared `StyleRecord`/`BoxRecord`/
+  `FontRecord`, the `styl`, `hlit`, `hclr`, `krok`, `dlay`, `href`, `tbox`,
+  `blnk`, `twrp` and `disp` sample modifier boxes, and `TextSample`, a typed
+  view of one text sample (length, text, modifiers; an unknown or damaged
+  modifier stays opaque). Checked against ffmpeg `mov_text` and GPAC TTXT
+  imports.
+- DIMS (`dims`, 3GPP TS 26.142 §7.2.5): the `dims` entry
+  (`SampleEntryVariant::Dims`), `dimC` and `diST`. GPAC writes `dimC` without
+  the FullBox version and flags the clause declares; both forms are read and
+  written back as found (`SceneConfigForm`).
+- 3GPP2 speech (`threegpp2`, 3GPP2 C.S0050-B §8.4.3 to §8.4.8): the `sevc`,
+  `secb`, `secw`, `sqcp`, `ssmv` and `svmr` entries
+  (`SampleEntryVariant::ThreeGpp2Speech`) with their `devc`, `decb`, `decw`,
+  `dqcp`, `dsmv` and `dvmr` boxes, every reserved field carried as read (GPAC
+  writes 1 where the tables print 2). The MP4RA `sample-entries` table counts
+  `sevc`, `sqcp`, `ssmv` and `tx3g` as typed.
+- More QuickTime and Apple boxes (#4258). The Apple TN2162
+  uncompressed Y'CbCr entries `2vuy`, `yuv2`, `v308`, `v408`, `v216`, `v410` and
+  `v210` read as `QuickTimeVideoEntry` with `uncompressed_ycbcr_format()`
+  (`UncompressedYCbCrFormat`: depth, alignment, scheme) and typed extension
+  accessors (`extensions()`, `colr()`, `fiel()`, `pasp()`, `clap()`, `gama()`,
+  `sgbt()`, `chrm()` over `quicktime::video_ext`'s `GammaLevelBox`,
+  `SignificantBitsBox` and `ChromaBox`); an entry missing an extension TN2162
+  makes mandatory is reported as `Warning::UncompressedYCbCrExtensionMissing`
+  in every mode, never refused. `ColourType::Nclc` and `NclcColourInfo` type the
+  QuickTime `nclc` `colr` (the MP4RA colour-types table is now fully typed).
+  The partial sync sample atom `stps` is `StblChild::Stps`
+  (`PartialSyncSampleBox`, bytes past its table carried); the audio channel
+  layout atom `chan` is `AudioChannelLayoutAtom`
+  (`SampleEntryVariant::quicktime_channel_layout`); `WaveAtom::has_terminator`
+  reports `wave`'s terminator; the `gmhd` `text` atom is
+  `TextMediaInformationAtom` (`GmhdAtom::text_media_information`); the
+  self-reference `alis` data entry is `DataEntry::Alias` (de facto, checked
+  against Apple-authored movies; an alias-record `alis` stays opaque); and
+  Apple's stereo video `vexu` with `must`, `eyes`, `stri` and `hero` (Stereo
+  Video ISOBMFF Extensions 1.9.8) is `VideoExtendedUsageBox`, reached through
+  `SampleEntryVariant::video_extended_usage` (MP4RA `vexu` now typed). `chpl`,
+  `tapt`, `gmhd`/`gmin`/`tcmi` and `wave`/`frma` are pinned against real files.
+  `yv12` and `I420` stay untyped: no published or de facto layout exists.
+
+- The protection and streaming boxes GPAC reads that no MP4RA table registers
+  (#4258), each a typed box with private fields, symmetric parse/serialize and
+  every reserved bit and trailing byte carried: `piff` (PIFF 1.1 5.3: the
+  `uuid` Protection System Specific Header, Sample Encryption with the override
+  and sub-sample flags, and Track Encryption boxes, the `piff` brand and
+  scheme), `smooth` (MS-SSTR 2.2.4.4-2.2.4.5: `TfxdBox` and `TfrfBox`, versions
+  0 and 1, the one-byte `tfrf` count real files use), `adobe` (F4V 10.1
+  2.8.8.8 and 2.11: `adkm`, `ahdr`, `aprm`, `aeib`, `akey`, `flxs`, `adaf`,
+  `abst`, `asrt`, `afrt`, `afra`) and `isma` (ISMA E&A 1.1 9.2: `iKMS`,
+  `iSFM`, `iSLT`). The readers reach them through
+  `SchemeInformationBox::{piff_track_encryption, adobe_kms, isma_kms,
+  isma_sample_format, isma_salt}`, `MovieBox::piff_protection_headers`,
+  `TrackFragmentBox::{tfxd, tfrf, piff_sample_encryption}` and
+  `Reader::{bootstrap_info, fragment_random_access}` (a top-level `abst` or
+  `afra` that does not parse is reported and skipped). `registered::Brand::Piff`
+  is typed. Seven Bento4, GPAC and ffmpeg files under `fixtures/mp4/{piff,
+  smooth,adobe,isma}/` pin every box against `MP4Box -diso`.
+- Codec bindings and metadata boxes from #4258: the Google Spherical Video V2
+  boxes (`spherical`: `st3d`, `sv3d`, `svhd`, `proj`, `prhd`, `equi`, `cbmp`,
+  `mshp`, the mesh payload carried coded), reached from any visual entry
+  through `SampleEntryInfo::{stereoscopic_3d, spherical_video}`; the VP
+  binding's `vp08` entry and `SmDm`/`CoLL` (`vp_codec`, also on
+  `Vp9SampleEntry::{mastering_display, content_light_level}` and
+  `SampleEntryInfo::{vp_mastering_display, vp_content_light_level}`); the de
+  facto `FFV1` entry and its `glbl` RFC 9043 Configuration Record, CRC reported
+  not refused (`ffv1`); IAMF `iamf`/`iacb` (`iamf`); DTS-UHD `dtsx`/`dtsy` and
+  `udts` (`dts_uhd`); VC-1 `vc-1`/`dvc1` (`vc1`); Dolby TrueHD `mlpa`/`dmlp`
+  with the 32-bit `format_info` real files carry (`truehd`); PCM
+  `ipcm`/`fpcm`/`pcmC` (`pcm`); and the ISO/IEC 23001-18 event track `evte`,
+  `silb`, `emib`, `emeb` and `EventMessageSample` (`event_track`). The entries
+  route through new `SampleEntryVariant` variants over the generic
+  `codec_entry` sample entries. The MP4RA `sample-entries` and
+  `sample-entries-boxes` tables count 15 more codes as typed.
 - The 41 CMAF brands of ISO/IEC 23000-19 (draft, CD of the 4th edition,
   2026-07-17; each cross-checked against the MP4 registry, `cmfc`/`cmf2` also
   against GPAC-written files) are typed `registered::Brand` values instead of
@@ -159,8 +234,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CursorState::tolerant` (crate-internal) reads a track's sample tables as far
   as they go, reporting each table it had to do without and cutting the sample
   count to the shortest extent every table agrees on.
+- The QuickTime `chan` atom types its whole body (#4258). `AudioChannelDescription`
+  holds one 20-byte record (`ChannelLabel`, `ChannelFlags`, three `f32` coordinates, kept
+  bit for bit); `ChannelLabel` (110 constants of the Core Audio label table),
+  `ChannelLayoutTag` (208 constants, the channel count in its low 16 bits and the
+  published channel order through `channel_order()`), and the bit sets
+  `ChannelBitmap` (27) and `ChannelFlags` (4) carry every published constant, and an
+  unlisted label or tag is `Reserved(u32)`; the tags completed by a channel count are `DiscreteInOrder(u16)`, `HoaAcnSn3d(u16)`, `HoaAcnN3d(u16)` and `Unknown(u16)`. A count that states more descriptions than
+  the atom holds is kept (`declared_description_count()`, `descriptions_truncated()`)
+  and reported as `Warning::ChannelLayoutTruncated`; trailing bytes are kept.
+
+### Fixed
+
+- The fragmented writer no longer drops the `edts` a source `trak` carried
+  when it rewrites that track's init segment (whole-file fuzz, #4280).
+- The progressive writer keeps the version a source `tkhd` or `mdhd` stated: only
+  a version 0 header whose duration no longer fits 32 bits becomes version 1, so
+  an unrecognised version is carried, not rewritten as 1 (#4280).
 
 ### Breaking
+
+- `quicktime::AudioChannelLayoutAtom::new` takes a `ChannelLayoutTag` and a
+  `ChannelBitmap`; `channel_layout_tag()` returns the typed tag (`.value()` is the
+  word), `reserved1()` is `channel_bitmap()`, `reserved2()` is
+  `declared_description_count()`, and `descriptions()` returns typed
+  `AudioChannelDescription` records instead of bytes (the bytes after the last whole
+  description are `trailing()`). `Warning` has the new variant `ChannelLayoutTruncated`.
+- `visual_ext::ColourInformationBox` has a new public field `nclc`
+  (`Option<NclcColourInfo>`); a struct literal must set it. The seven TN2162
+  raw-video codes now parse as `SampleEntryVariant::QuickTimeVideo` instead of
+  an opaque entry, and an `alis` self-reference entry as `DataEntry::Alias`
+  instead of `DataEntry::Other`.
+- A QuickTime `full` `colr` used to serialize without its seven `nclx` bytes;
+  it now writes them back (a fix, listed here because the output changes).
 - Best effort is now the default for **both** readers: `Mode::Permissive` is
   the default of `Reader`/`ReaderConfig` and `Mode::Strict` is the explicit
   opt-in a validator asks for. A caller that relied on strict-by-default must
@@ -370,6 +476,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A QuickTime `full` `colr` wrote back without its seven `nclx` bytes; it now
+  round-trips.
+
+- `cenc::SchemeTypeBox` carries the bytes after `scheme_version` when its
+  `scheme_uri` flag is clear (new public field `trailing`), so a `schm` whose
+  flag was cleared writes back to its own bytes instead of dropping them; the
+  box leaves the past-fields rewrite pin. Found by the box audit on GPAC's ISMA
+  file, whose `schm` carries a URI.
+- `vpcC` read its 24-bit flags as a 32-bit word that swallowed `profile`, so
+  a non-zero profile was written back as flags 1.
 - An `imda` whose declared size cuts its identifier no longer stops the
   reader: it is skipped and reported like any box that only locates media.
 

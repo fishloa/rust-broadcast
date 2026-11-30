@@ -98,7 +98,7 @@ fn a_later_recorder_leaves_earlier_periods_untouched() {
     tail.extend_from_slice(&[0xB1u8; 100]);
     assert_eq!(&p1[init().len()..], tail.as_slice());
 
-    let mut archive = FsArchive::open(
+    let archive = FsArchive::open(
         &root,
         &ArchiveName::new("run").expect("name"),
         ArchiveContainer::Fmp4,
@@ -146,7 +146,7 @@ fn retention_covers_periods_left_by_earlier_runs() {
 fn archive_floor_is_the_highest_archived_sequence() {
     let root = temp_dir("floor");
     let name = ArchiveName::new("floor").expect("name");
-    let mut archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
     assert_eq!(archive.seq_floor().expect("floor"), None, "no archive yet");
     record_run(&root, "floor", periods(10), 0, &[(0, 1), (1, 2), (2, 3)]);
     record_run(&root, "floor", periods(10), 3, &[(0, 4), (1, 5)]);
@@ -185,7 +185,7 @@ fn an_unlistable_archive_is_an_error_not_an_empty_floor() {
     record_run(&root, "route", periods(10), 0, &[(0, 1), (1, 2), (2, 3)]);
     let name = ArchiveName::new("route").expect("name");
     let dir = root.join("route");
-    let mut archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
     assert_eq!(
         archive.seq_floor().expect("floor"),
         Some(SegmentSeq::new(2))
@@ -213,7 +213,7 @@ fn an_unreadable_period_playlist_fails_the_floor() {
     record_run(&root, "route", periods(10), 0, &[(0, 1), (1, 2), (2, 3)]);
     let name = ArchiveName::new("route").expect("name");
     let playlist = root.join("route").join("p0.m3u8");
-    let mut archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
     set_mode(&playlist, 0o000);
     let floor = archive.seq_floor();
     set_mode(&playlist, 0o644);
@@ -280,7 +280,7 @@ fn the_cache_is_invalidated_when_a_playlist_changes() {
             &[InitGeneration::new(SegmentSeq::new(0), init())],
         )
         .expect("init");
-    let mut archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
     for seq in 0..2u32 {
         writer
             .publish_segment(SegmentEntry::new(
@@ -339,7 +339,7 @@ fn the_cache_invalidates_a_same_length_rewrite_with_a_new_inode() {
         .expect("record");
 
     let playlist = root.join("cache").join("p0.m3u8");
-    let mut archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
     assert_eq!(
         archive.scan().expect("scan").segments[0].start,
         Timestamp::from_nanos(2_000_000_000)
@@ -378,12 +378,12 @@ fn each_archive_has_its_own_cache() {
     let second = temp_dir("cache-second");
     record_run(&first, "a", periods(10), 0, &[(0, 1)]);
     record_run(&second, "b", periods(10), 0, &[(0, 2)]);
-    let mut a = FsArchive::open(
+    let a = FsArchive::open(
         &first,
         &ArchiveName::new("a").expect("name"),
         ArchiveContainer::Fmp4,
     );
-    let mut b = FsArchive::open(
+    let b = FsArchive::open(
         &second,
         &ArchiveName::new("b").expect("name"),
         ArchiveContainer::Fmp4,
@@ -418,7 +418,7 @@ fn reading_a_gone_or_short_period_is_typed() {
     let root = temp_dir("gone");
     let name = ArchiveName::new("gone").expect("name");
     record_run(&root, "gone", periods(10), 0, &[(0, 1)]);
-    let mut archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
     let segment = archive
         .find(SegmentSeq::new(0))
         .expect("listing")
@@ -513,7 +513,7 @@ fn a_broken_period_is_reported_and_the_others_still_read() {
     let dir = root.join("broken");
     std::fs::write(dir.join("p1.m3u8"), b"not a playlist\n").expect("write junk");
     std::fs::write(dir.join("p1.m4s"), [0u8; 4]).expect("write junk media");
-    let mut archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
     let scan = archive.scan().expect("scan");
     assert_eq!(scan.segments.len(), 2);
     assert_eq!(scan.unreadable.len(), 1);
@@ -566,7 +566,7 @@ fn a_restart_counts_each_seeded_periods_real_size() {
     );
     assert!(!dir.join("p0.m3u8").exists());
     assert!(dir.join("p1.ts").exists());
-    let mut archive = FsArchive::open(&root, &name, ArchiveContainer::Ts);
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Ts);
     let scan = archive.scan().expect("scan");
     assert_eq!(scan.segments.len(), 1);
     assert_eq!(scan.segments[0].period.value(), 1);
@@ -613,7 +613,7 @@ fn the_lock_file_is_never_scanned_listed_or_evicted() {
     record_run(&root, "route", periods(1), 2, &[(0, 3)]);
     assert!(dir.join(".lock").exists(), "retention never removes it");
     assert!(!dir.join("p0.m4s").exists(), "retention still evicts");
-    let mut archive = FsArchive::open(
+    let archive = FsArchive::open(
         &root,
         &ArchiveName::new("route").expect("name"),
         ArchiveContainer::Fmp4,
@@ -630,7 +630,7 @@ fn a_restart_given_the_seq_floor_produces_no_conflicts() {
     let root = temp_dir("floor-ok");
     record_run(&root, "route", periods(10), 0, &[(0, 1), (1, 2), (2, 3)]);
     let name = ArchiveName::new("route").expect("name");
-    let mut archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
     let floor = archive.seq_floor().expect("floor").expect("archived");
     let offset = u64::from(floor.value()) + 1;
     record_run(&root, "route", periods(10), offset, &[(0, 4), (1, 5)]);
@@ -652,7 +652,7 @@ fn a_restart_without_the_seq_floor_reports_the_conflict() {
     record_run(&root, "route", periods(10), 0, &[(0, 1), (1, 2), (2, 3)]);
     record_run(&root, "route", periods(10), 0, &[(0, 4), (1, 5)]);
     let name = ArchiveName::new("route").expect("name");
-    let mut archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
     let scan = archive.scan().expect("scan");
     assert_eq!(scan.segments.len(), 3, "the later run is hidden");
     let conflicts: Vec<u32> = scan.conflicts.iter().map(|c| c.seq.value()).collect();
@@ -684,7 +684,7 @@ fn a_stale_temp_playlist_is_removed_reported_and_never_an_archive_file() {
         })
     );
     drop(recorder);
-    let mut archive = FsArchive::open(
+    let archive = FsArchive::open(
         &root,
         &ArchiveName::new("route").expect("name"),
         ArchiveContainer::Fmp4,
@@ -745,7 +745,7 @@ fn a_held_cursor_survives_a_locked_directory_and_records_what_closed_meanwhile()
             &[InitGeneration::new(SegmentSeq::new(0), init())],
         )
         .expect("record");
-    let mut archive = FsArchive::open(&root, &name(), ArchiveContainer::Fmp4);
+    let archive = FsArchive::open(&root, &name(), ArchiveContainer::Fmp4);
     let found = archive
         .find(SegmentSeq::new(1))
         .expect("listing")
@@ -855,7 +855,7 @@ fn succeed_takes_the_lock_over_without_releasing_it() {
             &[InitGeneration::new(SegmentSeq::new(0), init())],
         )
         .expect("record");
-    let mut archive = FsArchive::open(&root, &name(), ArchiveContainer::Fmp4);
+    let archive = FsArchive::open(&root, &name(), ArchiveContainer::Fmp4);
     let found = archive
         .find(SegmentSeq::new(1))
         .expect("listing")

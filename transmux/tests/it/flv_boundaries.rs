@@ -655,7 +655,8 @@ fn on_metadata_body_carries_the_avc_track_geometry() {
         Vec::new(),
     );
     let media = Media::new(vec![track], timescale(1000));
-    let body = transmux::on_metadata_body(&specs(&media), Some(1.0)).expect("metadata body");
+    let body =
+        transmux::on_metadata_body(&specs(&media), Some(1.0), None, None).expect("metadata body");
     assert_eq!(metadata_width_height(&body), (1280.0, 720.0));
 }
 

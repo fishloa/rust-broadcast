@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The wire-format contract types now come from `broadcast-core`.
 ### Added
+- `CcData::consumed_len`: the byte length of one structure on the wire (header,
+  `cc_count` triplets, marker byte), the same length `Serialize` writes, so a
+  caller walking a buffer of concatenated `cc_data()` structures advances by
+  the structure's own length instead of recomputing the layout.
 - `decode::NUM_WINDOWS` and `decode::SCREEN_ROWS`, the window and row counts their public accessors return, so a caller can size its own arrays from them.
 
 ## [0.11.0] - 2026-11-22

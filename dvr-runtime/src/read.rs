@@ -6,8 +6,9 @@
 //! [`broadcast_hls::MediaPlaylist::parse_with_options`] with the timing tag
 //! declared segment-scoped, and validates every archive invariant: the marker
 //! tag matches the file, every segment's URI is the period's own media file,
-//! its byte range is explicit, its timing tag is exactly one and its sequence
-//! is continuous, and no segment carries a gap, a key or a part. A failure
+//! its byte range is explicit, it carries at most one timing tag (a segment
+//! without one is read as untimed and counted in
+//! [`PeriodPlaylist::untimed_segments`]) and its sequence is continuous, and no segment carries a gap, a key or a part. A failure
 //! makes that one period unreadable; it never affects another period.
 
 use std::num::NonZeroU64;
@@ -50,6 +51,10 @@ pub struct ArchivedSegment {
     /// The wall-clock time the segment was recorded with, if the host
     /// supplied one.
     pub wall: Option<jiff::Timestamp>,
+    /// Whether the playlist recorded this segment's Trunk timing. An untimed
+    /// segment's duration is its `EXTINF` and its start follows the
+    /// previous segment's end (the first one starts at zero).
+    pub timed: bool,
 }
 
 /// One programme boundary an archive playlist records.
@@ -89,6 +94,9 @@ pub struct PeriodPlaylist {
     /// Incomplete final records discarded (a record whose URI line never
     /// landed): zero or one.
     pub torn_records: usize,
+    /// Segments the playlist carries no timing tag for, read as untimed (see
+    /// [`ArchivedSegment::timed`]).
+    pub untimed_segments: usize,
 }
 
 /// A tag an archive period never carries.
@@ -144,9 +152,9 @@ pub enum PlaylistError {
         /// The file's period number.
         file: u32,
     },
-    /// A segment has no timing tag, or more than one.
-    #[error("segment {index} has no exactly-one timing tag")]
-    MissingTiming {
+    /// A segment carries more than one timing tag.
+    #[error("segment {index} has more than one timing tag")]
+    DuplicateTiming {
         /// The segment's playlist index.
         index: usize,
     },
@@ -273,6 +281,7 @@ impl ArchivedSegment {
             span,
             init: None,
             wall: None,
+            timed: true,
         }
     }
 
@@ -342,6 +351,147 @@ impl<G> CatchupSegment<G> {
     }
 }
 
+impl<G> From<&ArchivedSegment> for CatchupSegment<G> {
+    fn from(s: &ArchivedSegment) -> Self {
+        Self {
+            seq: s.seq,
+            start: s.start,
+            duration: s.duration,
+            discontinuous: s.discontinuous,
+            init: s.init.map(|span| InitRef::Archived {
+                period: s.period,
+                span,
+            }),
+        }
+    }
+}
+
+/// What the caller's catch-up playlist names each of its resources by, on
+/// top of the segment list: the relative URI a segment is listed under and
+/// the `#EXT-X-MAP` URI for an init.
+///
+/// Both are the caller's, because the URIs are routes of the caller's own
+/// HTTP surface (a `/catchup/…` path, a query naming the program) that this
+/// crate neither knows nor ranges over.
+pub trait CatchupUris<G> {
+    /// The URI a segment is listed under (RFC 8216bis §4.4.3). Called once
+    /// per segment, in window order.
+    fn segment(&self, seq: SegmentSeq, duration: Duration) -> String;
+
+    /// The `#EXT-X-MAP` URI for a segment's init (RFC 8216bis §4.4.4.5).
+    /// `None` for a segment with no map: a container whose segments are
+    /// self-initialising (a MPEG-2 TS period), or an init with no URI of its
+    /// own (an archived period whose archive keeps no init file).
+    fn map(&self, init: InitRef<G>) -> Option<String>;
+}
+
+/// What a catch-up playlist covers, which decides its playlist type and
+/// whether it is closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CatchupKind {
+    /// The archive plus the live tail: an open playlist that is never closed.
+    Live {
+        /// Whether anything can remove the playlist's leading segments (a
+        /// window, or archive retention). `EXT-X-PLAYLIST-TYPE` is then left
+        /// off, which RFC 8216 §6.2.2 requires of a playlist that removes
+        /// segments; otherwise it is `EVENT`.
+        removes_leading: bool,
+    },
+    /// One archived period.
+    Period {
+        /// Whether the period takes no more records (see
+        /// `FsArchive::period_is_closed`): `VOD` with `#EXT-X-ENDLIST`, else
+        /// `EVENT`.
+        closed: bool,
+    },
+}
+
+impl CatchupKind {
+    fn playlist_type(self) -> Option<broadcast_hls::PlaylistType> {
+        match self {
+            Self::Live {
+                removes_leading: true,
+            } => None,
+            Self::Live { .. } | Self::Period { closed: false } => {
+                Some(broadcast_hls::PlaylistType::Event)
+            }
+            Self::Period { closed: true } => Some(broadcast_hls::PlaylistType::Vod),
+        }
+    }
+
+    fn endlist(self) -> bool {
+        matches!(self, Self::Period { closed: true })
+    }
+}
+
+/// The minimum `#EXT-X-TARGETDURATION` (RFC 8216bis §4.4.3.1: a positive
+/// integer number of seconds), used when the playlist is empty or every
+/// duration rounds to zero.
+const MIN_TARGET_DURATION_SECS: u32 = 1;
+
+/// The `#EXT-X-MEDIA-SEQUENCE` of an empty playlist (RFC 8216bis §4.4.3.2:
+/// the first segment's number is 0 when the tag is absent).
+const DEFAULT_MEDIA_SEQUENCE: u64 = 0;
+
+/// Render `segments` (already ordered and windowed) as a Media Playlist.
+///
+/// This is a standard playlist: every segment is one `#EXTINF` record under
+/// the URI [`CatchupUris::segment`] gives, carrying the init run it
+/// belongs to as an `#EXT-X-MAP` wherever that run changes, so an archived
+/// run is never decoded with a later run's init. The archive's own period
+/// playlists are another format ([`parse_period_playlist`]); this is the
+/// playlist a catch-up route serves.
+///
+/// # Errors
+///
+/// [`broadcast_hls::Error`] when the playlist cannot be rendered (a URI that
+/// cannot be an attribute value).
+pub fn render_catchup<G: Copy>(
+    segments: &[CatchupSegment<G>],
+    uris: &impl CatchupUris<G>,
+    kind: CatchupKind,
+) -> Result<String, broadcast_hls::Error> {
+    let target_duration = segments
+        .iter()
+        .map(|s| s.duration.as_secs_f64())
+        .fold(0.0_f64, f64::max)
+        .ceil()
+        .clamp(f64::from(MIN_TARGET_DURATION_SECS), f64::from(u32::MAX))
+        as u32;
+    let media_sequence = segments
+        .first()
+        .map(|s| u64::from(s.seq.value()))
+        .unwrap_or(DEFAULT_MEDIA_SEQUENCE);
+    let mut hls_segments: Vec<broadcast_hls::MediaSegment> = segments
+        .iter()
+        .map(|s| broadcast_hls::MediaSegment {
+            uri: uris.segment(s.seq, s.duration),
+            duration: broadcast_hls::DecimalSeconds::from_duration(s.duration),
+            discontinuous: s.discontinuous,
+            ..Default::default()
+        })
+        .collect();
+    for (hls, segment) in hls_segments.iter_mut().zip(segments) {
+        if let Some(init) = segment.init {
+            hls.map = uris.map(init).map(|uri| broadcast_hls::MapTag {
+                uri,
+                byte_range: None,
+                extra_attrs: Vec::new(),
+            });
+        }
+    }
+    let playlist = MediaPlaylist {
+        target_duration,
+        msn: broadcast_hls::MediaSequence::new(media_sequence),
+        segments: hls_segments,
+        endlist: kind.endlist(),
+        playlist_type: kind.playlist_type(),
+        ..Default::default()
+    };
+    playlist.to_m3u8()
+}
+
 /// Where a catch-up segment's init comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -385,6 +535,23 @@ impl<G> LiveSegment<G> {
             discontinuous: false,
             init,
         }
+    }
+
+    /// A live tail segment the Trunk numbers `trunk_seq`, listed under its
+    /// archive sequence number ([`crate::writer::archive_seq`] with
+    /// `seq_offset`, the number the recorder writes it under). `None` when
+    /// that number does not fit the archive's `u32` range: the recorder
+    /// refuses such a segment too, so it has no archive number to list.
+    #[must_use]
+    pub fn from_trunk(
+        seq_offset: u64,
+        trunk_seq: SegmentSeq,
+        start: Timestamp,
+        duration: Duration,
+        init: G,
+    ) -> Option<Self> {
+        let seq = crate::writer::archive_seq(trunk_seq, seq_offset).ok()?;
+        Some(Self::new(seq, start, duration, init))
     }
 
     /// Set whether a discontinuity precedes the segment.
@@ -554,6 +721,8 @@ pub fn parse_period_playlist(
     let mut segments = Vec::with_capacity(playlist.segments.len());
     let mut programmes = Vec::new();
     let mut previous_end = None;
+    let mut previous_timing: Option<(Timestamp, Duration)> = None;
+    let mut untimed_segments = 0usize;
     for (index, segment) in playlist.segments.iter().enumerate() {
         let position = playlist
             .msn
@@ -588,23 +757,39 @@ pub fn parse_period_playlist(
         }
         previous_end = Some(byte_range.offset.saturating_add(byte_range.len.get()));
 
-        let timings: Vec<format::Timing> = segment
+        let timing_tags = segment
             .pre_tags
             .iter()
-            .filter_map(|tag| format::parse_timing(tag))
-            .collect();
-        if timings.len() != 1 {
-            return Err(PlaylistError::MissingTiming { index });
+            .filter(|tag| format::is_timing_tag(tag))
+            .count();
+        if timing_tags > 1 {
+            return Err(PlaylistError::DuplicateTiming { index });
         }
-        let timing = timings[0];
-        if timing.seq != position {
-            return Err(PlaylistError::SequenceMismatch { index });
-        }
-        let nanos = ticks_to_nanos(timing.dts, timing.timescale)
-            .ok_or(PlaylistError::MalformedTiming { index })?;
-        let duration = ticks_to_nanos(timing.dur, timing.timescale)
-            .map(Duration::from_nanos)
-            .ok_or(PlaylistError::MalformedTiming { index })?;
+        let (start, duration, timed) = if timing_tags == 0 {
+            let duration = Duration::try_from_secs_f64(segment.duration.get())
+                .map_err(|_| PlaylistError::MalformedTiming { index })?;
+            let start = previous_timing.map_or(Timestamp::ZERO, |(start, duration)| {
+                start.saturating_add(duration)
+            });
+            (start, duration, false)
+        } else {
+            let timing = segment
+                .pre_tags
+                .iter()
+                .find_map(|tag| format::parse_timing(tag))
+                .ok_or(PlaylistError::MalformedTiming { index })?;
+            if timing.seq != position {
+                return Err(PlaylistError::SequenceMismatch { index });
+            }
+            let nanos = ticks_to_nanos(timing.dts, timing.timescale)
+                .ok_or(PlaylistError::MalformedTiming { index })?;
+            let duration = ticks_to_nanos(timing.dur, timing.timescale)
+                .map(Duration::from_nanos)
+                .ok_or(PlaylistError::MalformedTiming { index })?;
+            (Timestamp::from_nanos(nanos), duration, true)
+        };
+        previous_timing = Some((start, duration));
+        untimed_segments += usize::from(!timed);
         let init = if container == ArchiveContainer::Fmp4 {
             let map = segment
                 .map
@@ -634,13 +819,14 @@ pub fn parse_period_playlist(
         }
         segments.push(ArchivedSegment {
             seq: SegmentSeq::new(seq),
-            start: Timestamp::from_nanos(nanos),
+            start,
             duration,
             discontinuous: segment.discontinuous,
             period,
             span: byte_range,
             init,
             wall: segment.program_date_time.map(|pdt| pdt.timestamp()),
+            timed,
         });
     }
     Ok(PeriodPlaylist {
@@ -649,6 +835,7 @@ pub fn parse_period_playlist(
         closed: playlist.endlist,
         torn_bytes,
         torn_records,
+        untimed_segments,
     })
 }
 
@@ -664,19 +851,7 @@ pub fn merge<G: Copy>(
     live: &[LiveSegment<G>],
 ) -> Vec<CatchupSegment<G>> {
     let archive_max = archived.last().map(|s| s.seq);
-    let mut combined: Vec<CatchupSegment<G>> = archived
-        .iter()
-        .map(|s| CatchupSegment {
-            seq: s.seq,
-            start: s.start,
-            duration: s.duration,
-            discontinuous: s.discontinuous,
-            init: s.init.map(|span| InitRef::Archived {
-                period: s.period,
-                span,
-            }),
-        })
-        .collect();
+    let mut combined: Vec<CatchupSegment<G>> = archived.iter().map(CatchupSegment::from).collect();
     combined.extend(live.iter().filter_map(|s| {
         let is_tail = archive_max.is_none_or(|max| s.seq > max);
         is_tail.then_some(CatchupSegment {

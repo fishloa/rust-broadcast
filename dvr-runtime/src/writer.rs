@@ -41,6 +41,23 @@ use crate::format;
 use crate::layout::{self, ArchiveFile, SeedFile};
 use crate::{ArchiveConfig, ArchiveContainer, ArchiveError, PeriodNum};
 
+/// The archive sequence number of the segment the Trunk numbers `trunk_seq`:
+/// the Trunk's number plus `offset` ([`ArchiveConfig::seq_offset`]). The one
+/// numbering the writer records under and the live tail of a catch-up
+/// playlist is listed under.
+///
+/// # Errors
+///
+/// [`ArchiveError::SeqOverflow`] when the sum does not fit the archive's
+/// `u32` sequence range.
+pub fn archive_seq(trunk_seq: SegmentSeq, offset: u64) -> Result<SegmentSeq, ArchiveError> {
+    offset
+        .checked_add(u64::from(trunk_seq.value()))
+        .and_then(|sum| u32::try_from(sum).ok())
+        .map(SegmentSeq::new)
+        .ok_or(ArchiveError::SeqOverflow { trunk_seq, offset })
+}
+
 /// Store operations a period removal plans: its playlist, then its media.
 const REMOVAL_OPS_PER_PERIOD: usize = 2;
 
@@ -1258,15 +1275,8 @@ impl ArchiveWriter {
         wall: Option<jiff::Timestamp>,
         entry: &SegmentEntry,
     ) -> Result<Step, ArchiveError> {
-        let archive_seq_u64 = self
-            .config
-            .seq_offset
-            .checked_add(u64::from(entry.sequence_number.value()))
-            .filter(|v| u32::try_from(*v).is_ok())
-            .ok_or(ArchiveError::SeqOverflow {
-                trunk_seq: entry.sequence_number,
-                offset: self.config.seq_offset,
-            })?;
+        let archive_seq_u64 =
+            u64::from(archive_seq(entry.sequence_number, self.config.seq_offset)?.value());
         let dur_nanos = u64::try_from(entry.duration.as_nanos()).map_err(|_| {
             ArchiveError::DurationOverflow {
                 seq: entry.sequence_number,

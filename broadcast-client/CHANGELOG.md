@@ -36,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the same redirect and 401 replay DASH and HLS use, instead of a hand-copied version of it.
 - There is one redirect-status table, `redirect::REDIRECT_STATUSES`, shared by the HTTP pulls,
   the session and the RTSP source, instead of a second copy of the same five codes beside it.
+- The random-access-point kind a join reports is `broadcast_bitstream::RapKind`
+  (the classifier moved there with the NAL parsers), not a `transmux` type.
 - The RTSP source completes an in-band AVC config through
   `transmux::complete_avc_config` instead of its own copy of that walk.
 

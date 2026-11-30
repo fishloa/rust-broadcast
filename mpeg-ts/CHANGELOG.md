@@ -5,9 +5,19 @@
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.
+- The section-repetition scheduler moved to `dvb_si::mux` (`SiMux`, `SectionKey`,
+  `RejectedSection`, `SectionRejection`, `SectionInterval`,
+  `SectionIntervalTooShort`, `MIN_SECTION_INTERVAL` and the `*_MAX_INTERVAL`
+  constants), since what it schedules and how often is DVB signalling, not TS
+  framing. `mpeg-ts` keeps the packetiser it emits through
+  (`SectionPacketiser`); `mux::split_sections` is now public, the one
+  section-boundary walk the scheduler checks a caller's bytes with.
 
 ### Added
+- `section::crc_ok`: the strict long-form CRC check (a short-form, too-short or over-declared section is refused, where `validate_crc` passes it), replacing `transmux`'s private copy; `ts::AF_DISCONTINUITY` is public, replacing the copies in `ts-fix` and `transmux` (#4247).
+- `descriptor_loop::RawDescriptorLoop`: the one ISO/IEC 13818-1 §2.6 `descriptor()` tag/length walk (`entries`, `parse_with`, header-only `tags`, `raw`), with `DescriptorEntry`, `frame_at` and `DESCRIPTOR_HEADER_LEN`; a truncated entry is `Error::DescriptorHeaderTruncated`/`DescriptorBodyTruncated`. It was `mpeg_ps::descriptor_loop`; `dvb-si` and `transmux` now frame their raw loops through it (#4238).
 
+- `bitrate::PcrBitrateEstimator` / `PcrBitrate`: the multiplex bitrate from the PCRs of the PCR PID with the most samples, one clock per PID, unwrapped across the PCR wrap. It replaces the two copies in `dvb-tools pids` and the demo (#4240).
 - `reader::PacketReader` (feature `std`): yields the aligned 188-byte packets of any `std::io::Read`, resynchronising through `TsResync` as the stream arrives, so a capture is framed in bounded memory. `reader::READ_CHUNK_LEN` names the read granularity.
 - `ts::DTS_NEXT_AU_FIELD_LEN`: the `seamless_splice` `DTS_next_AU` field width (ISO/IEC 13818-1 §2.4.3.5, Table 2-6) that `SeamlessSplice::to_marked_field` names, so its published signature resolves to a documented constant.
 

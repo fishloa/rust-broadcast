@@ -1847,8 +1847,8 @@ mod tests {
             panic!("expected fragment bytes from {path}, got {response:?}");
         };
         let tfxd = fragment_tfxd(&bytes).expect("fragment carries a tfxd");
-        assert_eq!(tfxd.fragment_absolute_time, 0);
-        assert!(tfxd.fragment_duration > 0);
+        assert_eq!(tfxd.fragment_absolute_time(), 0);
+        assert!(tfxd.fragment_duration() > 0);
     }
 
     /// An AAC track whose `esds` carries no DecoderSpecificInfo has no

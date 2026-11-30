@@ -5,12 +5,12 @@
 
 use broadcast_core::Serialize;
 use broadcast_core::error::BufferTooShort;
+use isobmff::piff::PIFF_SAMPLE_ENCRYPTION_UUID;
+use isobmff::smooth::TfxdBox;
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
 use transmux::Error;
-use transmux::smooth::{SmoothPackager, TfxdBox};
-use transmux::smooth_fragment::{
-    FragmentState, PIFF_SAMPLE_ENCRYPTION_UUID, fragment_state, fragment_tfxd, fragment_track_id,
-};
+use transmux::smooth::SmoothPackager;
+use transmux::smooth_fragment::{FragmentState, fragment_state, fragment_tfxd, fragment_track_id};
 
 fn media() -> Media {
     let ts = test_fixtures::read("ts/h264-aac.ts");
@@ -47,8 +47,8 @@ fn a_packaged_fragment_reports_its_track_id_tfxd_and_clear_state() {
             track.spec.track_id
         );
         let tfxd = fragment_tfxd(&fragment.bytes).expect("tfxd in the fragment");
-        assert_eq!(tfxd.fragment_absolute_time, start);
-        assert_eq!(tfxd.fragment_duration, fragment.summary.duration);
+        assert_eq!(tfxd.fragment_absolute_time(), start);
+        assert_eq!(tfxd.fragment_duration(), fragment.summary.duration);
         assert_eq!(fragment_state(&fragment.bytes), FragmentState::Clear);
         assert_eq!(
             fragment_state(&fragment.bytes[..fragment.bytes.len() - 3]),

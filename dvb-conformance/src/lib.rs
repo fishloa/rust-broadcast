@@ -22,6 +22,12 @@ use core::time::Duration;
 
 use tstd::TstdModel;
 
+pub mod repetition;
+pub mod rules;
+
+/// The default repetition intervals, referenced by the `const` defaults above.
+const REPETITION: repetition::RepetitionTable = repetition::RepetitionTable::STANDARD;
+
 use broadcast_common::units::{MICROS_PER_MILLI, MICROS_PER_SEC, MILLIS_PER_SEC};
 use broadcast_core::Parse;
 use dvb_si::tables::eit::EitSection;
@@ -102,20 +108,20 @@ const DEFAULT_PCR_DISCONTINUITY_LIMIT_MS: u64 = 100;
 const DEFAULT_PTS_REPETITION_LIMIT_MS: u64 = 700;
 
 /// TR 101 290 v1.4.1 Table 5.0c indicator 3.2 — NIT_actual maximum repetition
-/// interval (10 s; EN 300 468 §5.2.1).
-const DEFAULT_SI_NIT_INTERVAL_SECS: u64 = 10;
+/// interval; the table itself is [`repetition::NIT_ACTUAL`].
+const DEFAULT_SI_NIT_INTERVAL_SECS: u64 = REPETITION.nit_actual_max.as_secs();
 
 /// TR 101 290 v1.4.1 Table 5.0c indicator 3.2 — SDT_actual maximum repetition
-/// interval (2 s; EN 300 468 §5.2.2).
-const DEFAULT_SI_SDT_INTERVAL_SECS: u64 = 2;
+/// interval; the table itself is [`repetition::SDT_ACTUAL`].
+const DEFAULT_SI_SDT_INTERVAL_SECS: u64 = REPETITION.sdt_actual_max.as_secs();
 
 /// TR 101 290 v1.4.1 Table 5.0c indicator 3.2 — EIT P/F actual maximum
-/// repetition interval (2 s; EN 300 468 §5.2.4).
-const DEFAULT_SI_EIT_PF_INTERVAL_SECS: u64 = 2;
+/// repetition interval; the table itself is [`repetition::EIT_PF_ACTUAL`].
+const DEFAULT_SI_EIT_PF_INTERVAL_SECS: u64 = REPETITION.eit_pf_actual_max.as_secs();
 
 /// TR 101 290 v1.4.1 Table 5.0c indicator 3.2 — TDT maximum repetition
-/// interval (30 s; EN 300 468 §5.2.5).
-const DEFAULT_SI_TDT_INTERVAL_SECS: u64 = 30;
+/// interval; the table itself is [`repetition::TDT`].
+const DEFAULT_SI_TDT_INTERVAL_SECS: u64 = REPETITION.tdt_max.as_secs();
 
 /// TR 101 290 v1.4.1 Table 5.0c indicator 3.4 / note 1 — Unreferenced_PID
 /// persistence threshold (0,5 s). Transitions shorter than this (e.g. a PID
@@ -125,13 +131,15 @@ const DEFAULT_UNREFERENCED_PID_PERIOD_MS: u64 = 500;
 // ── 25 ms minimum-gap constants (Table 5.0c rows 3.1.a / 3.2 / 3.5.a / 3.6.a / 3.7 / 3.8)
 
 /// TR 101 290 v1.4.1 Table 5.0c — minimum interval between sections of the
-/// same `(table_id, section_number)` on the same PID (25 ms).
-const DEFAULT_SI_MIN_GAP_MS: u64 = 25;
+/// same `(table_id, section_number)` on the same PID; the table itself is
+/// [`repetition::MINIMUM`].
+const DEFAULT_SI_MIN_GAP_MS: u64 = REPETITION.minimum.as_millis() as u64;
 
 /// TR 101 290 v1.4.1 Table 5.0c indicator 3.1.b / 3.5.b / 3.6.b — maximum
 /// interval between `_other` sections with the same `section_number` on the
-/// same PID (10 s per ETSI TR 101 211 §4.4).
-const DEFAULT_SI_OTHER_INTERVAL_SECS: u64 = 10;
+/// same PID (ETSI TR 101 211 §4.4); the table itself is
+/// [`repetition::OTHER_TABLES`].
+const DEFAULT_SI_OTHER_INTERVAL_SECS: u64 = REPETITION.other_tables_max.as_secs();
 
 // ── PCR / PES constants ─────────────────────────────────────────────────────
 

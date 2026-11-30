@@ -727,6 +727,38 @@ impl SampleEntryInfo {
             .and_then(|body| crate::visual_ext::ContentColourVolumeBox::parse(body).ok())
     }
 
+    /// The stereoscopic layout (`st3d`, Spherical Video V2) this visual
+    /// sample description carries, when it carries one.
+    #[must_use]
+    pub fn stereoscopic_3d(&self) -> Option<crate::spherical::Stereoscopic3dBox> {
+        self.entry_child(&crate::spherical::ST3D)
+            .and_then(|bytes| crate::spherical::Stereoscopic3dBox::parse(bytes).ok())
+    }
+
+    /// The spherical video metadata (`sv3d`, Spherical Video V2) this visual
+    /// sample description carries, when it carries one.
+    #[must_use]
+    pub fn spherical_video(&self) -> Option<crate::spherical::SphericalVideoBox> {
+        self.entry_child(&crate::spherical::SV3D)
+            .and_then(|bytes| crate::spherical::SphericalVideoBox::parse(bytes).ok())
+    }
+
+    /// The VP binding's mastering display metadata (`SmDm`) this visual
+    /// sample description carries, when it carries one.
+    #[must_use]
+    pub fn vp_mastering_display(&self) -> Option<crate::vp_codec::VpMasteringDisplayMetadataBox> {
+        self.entry_child(&crate::vp_codec::SMDM)
+            .and_then(|bytes| crate::vp_codec::VpMasteringDisplayMetadataBox::parse(bytes).ok())
+    }
+
+    /// The VP binding's content light level (`CoLL`) this visual sample
+    /// description carries, when it carries one.
+    #[must_use]
+    pub fn vp_content_light_level(&self) -> Option<crate::vp_codec::VpContentLightLevelBox> {
+        self.entry_child(&crate::vp_codec::COLL)
+            .and_then(|bytes| crate::vp_codec::VpContentLightLevelBox::parse(bytes).ok())
+    }
+
     /// One child box of the entry's payload, by four-CC.
     fn entry_body(&self, fourcc: &[u8; BOX_TYPE_SIZE]) -> Option<&[u8]> {
         self.entry_child(fourcc)
@@ -767,7 +799,8 @@ impl SampleEntryInfo {
             | Some(V::Mha(_) | V::Dts(_) | V::RestrictedAudio(_) | V::IncompleteAudio(_)) => {
                 AUDIO_FIXED
             }
-            Some(V::RestrictedVideo(_)) => VISUAL_FIXED,
+            Some(V::RestrictedVideo(_) | V::Vp08(_) | V::Ffv1(_) | V::Vc1(_)) => VISUAL_FIXED,
+            Some(V::Iamf(_) | V::DtsUhd(_) | V::Mlp(_) | V::Pcm(_)) => AUDIO_FIXED,
             Some(V::Transform(entry)) => entry.base().fixed_len(),
             Some(_) => SAMPLE_ENTRY_BASE,
             None => match &self.fourcc {
@@ -1054,6 +1087,26 @@ pub enum Warning {
         /// Absolute offset of the `wave` atom.
         offset: u64,
     },
+    /// An Apple TN2162 uncompressed Y'CbCr sample entry lacked an extension
+    /// TN2162 makes mandatory; the entry was read as it is.
+    UncompressedYCbCrExtensionMissing {
+        /// The entry's four-CC (`2vuy`, `v210`, ...).
+        fourcc: [u8; BOX_TYPE_SIZE],
+        /// What is missing.
+        finding: crate::quicktime::UncompressedYCbCrFinding,
+        /// Absolute offset of the entry.
+        offset: u64,
+    },
+    /// A QuickTime `chan` atom stated more channel descriptions than it holds;
+    /// the atom is kept as it is and the descriptions it holds are read.
+    ChannelLayoutTruncated {
+        /// `mNumberChannelDescriptions` as stated.
+        declared: u32,
+        /// The descriptions the atom holds.
+        held: u32,
+        /// Absolute offset of the sample entry.
+        offset: u64,
+    },
     /// A `moof` carried a `traf` for a track the `moov` never declared; its
     /// samples were left out. One warning per such `traf`, at the fragment.
     UndeclaredTrack {
@@ -1131,6 +1184,10 @@ impl Warning {
             Self::ClampedBox { .. } => "clamped-box",
             Self::UnparseableSampleEntry { .. } => "unparseable-sample-entry",
             Self::WaveWithoutEsds { .. } => "wave-without-esds",
+            Self::UncompressedYCbCrExtensionMissing { .. } => {
+                "uncompressed-ycbcr-extension-missing"
+            }
+            Self::ChannelLayoutTruncated { .. } => "channel-layout-truncated",
             Self::ZeroMovieTimescale { .. } => "zero-movie-timescale",
             Self::TruncatedMdat { .. } => "truncated-mdat",
             Self::TruncatedFragment { .. } => "truncated-fragment",
@@ -1154,6 +1211,8 @@ impl Warning {
             Self::ClampedBox { offset, .. }
             | Self::UnparseableSampleEntry { offset, .. }
             | Self::WaveWithoutEsds { offset }
+            | Self::UncompressedYCbCrExtensionMissing { offset, .. }
+            | Self::ChannelLayoutTruncated { offset, .. }
             | Self::ZeroMovieTimescale { offset }
             | Self::TruncatedMdat { offset }
             | Self::TruncatedFragment { offset }
@@ -1405,6 +1464,8 @@ pub struct Reader {
     brand: Option<FileTypeBox>,
     extended_type: Option<crate::segments::ExtendedTypeBox>,
     original_type: Option<crate::segments::OriginalFileTypeBox>,
+    bootstrap_info: Option<crate::adobe::BootstrapInfoBox>,
+    fragment_random_access: Option<crate::adobe::FragmentRandomAccessBox>,
     identified_media: Vec<IdentifiedMediaData>,
     sample_references: Vec<Vec<DataReferenceBase>>,
     warnings: Vec<Warning>,
@@ -1457,6 +1518,8 @@ impl Reader {
             brand: None,
             extended_type: None,
             original_type: None,
+            bootstrap_info: None,
+            fragment_random_access: None,
             identified_media: Vec::new(),
             sample_references: Vec::new(),
             warnings: Vec::new(),
@@ -1741,6 +1804,20 @@ impl Reader {
     #[must_use]
     pub fn original_type(&self) -> Option<&crate::segments::OriginalFileTypeBox> {
         self.original_type.as_ref()
+    }
+
+    /// The latest Adobe bootstrap info box (`abst`, F4V 10.1 2.11.2) the walk
+    /// has passed at the top level.
+    #[must_use]
+    pub fn bootstrap_info(&self) -> Option<&crate::adobe::BootstrapInfoBox> {
+        self.bootstrap_info.as_ref()
+    }
+
+    /// The latest Adobe fragment random access box (`afra`, F4V 10.1 2.11.1)
+    /// the walk has passed at the top level.
+    #[must_use]
+    pub fn fragment_random_access(&self) -> Option<&crate::adobe::FragmentRandomAccessBox> {
+        self.fragment_random_access.as_ref()
     }
 
     /// Every identified media data box (`imda`, §8.1.4) the walk has passed,
@@ -2873,6 +2950,14 @@ impl Reader {
                 Ok(typed) => self.original_type = Some(typed),
                 Err(err) => self.skip_faulty(*b"otyp", range, err)?,
             },
+            &crate::adobe::ABST => match crate::adobe::BootstrapInfoBox::parse(bytes) {
+                Ok(typed) => self.bootstrap_info = Some(typed),
+                Err(err) => self.skip_faulty(crate::adobe::ABST, range, err)?,
+            },
+            &crate::adobe::AFRA => match crate::adobe::FragmentRandomAccessBox::parse(bytes) {
+                Ok(typed) => self.fragment_random_access = Some(typed),
+                Err(err) => self.skip_faulty(crate::adobe::AFRA, range, err)?,
+            },
             _ => {}
         }
         let carried = OpaqueBox {
@@ -3051,6 +3136,8 @@ impl Reader {
                 .and_then(|raw| {
                     self.check_opaque_stsd(trak, &raw)?;
                     self.check_wave_esds(trak, &raw)?;
+                    self.check_uncompressed_ycbcr(trak, &raw);
+                    self.check_channel_layout(trak, &raw);
                     let crypto = track_crypto(trak, &raw)?;
                     let info = build_track_info(trak, raw, self.config.registry.as_ref())?;
                     Ok((info, crypto))
@@ -4101,6 +4188,59 @@ impl Reader {
             Err(Error::InvalidInput(
                 "a known sample-entry four-CC did not parse",
             ))
+        }
+    }
+
+    /// Report the TN2162 extensions an uncompressed Y'CbCr entry lacks, in
+    /// every mode: a missing extension is a finding, never a refusal.
+    fn check_uncompressed_ycbcr(&mut self, trak: &TrackBox, raw: &[RawEntry]) {
+        let Some(stsd) = trak
+            .mdia
+            .as_ref()
+            .and_then(|mdia| mdia.minf.as_ref())
+            .and_then(|minf| minf.stbl.as_ref())
+            .and_then(sample_description)
+        else {
+            return;
+        };
+        for (index, entry) in stsd.entries.iter().enumerate() {
+            let SampleEntryVariant::QuickTimeVideo(video) = entry else {
+                continue;
+            };
+            let offset = raw.get(index).map_or(0, |entry| entry.offset);
+            for finding in video.uncompressed_ycbcr_findings() {
+                self.warn(Warning::UncompressedYCbCrExtensionMissing {
+                    fourcc: video.codec_type(),
+                    finding,
+                    offset,
+                });
+            }
+        }
+    }
+
+    /// Report a `chan` atom that states more channel descriptions than it
+    /// holds, in every mode: the atom is read as it is.
+    fn check_channel_layout(&mut self, trak: &TrackBox, raw: &[RawEntry]) {
+        let Some(stsd) = trak
+            .mdia
+            .as_ref()
+            .and_then(|mdia| mdia.minf.as_ref())
+            .and_then(|minf| minf.stbl.as_ref())
+            .and_then(sample_description)
+        else {
+            return;
+        };
+        for (index, entry) in stsd.entries.iter().enumerate() {
+            let Some(chan) = entry.quicktime_channel_layout() else {
+                continue;
+            };
+            if chan.descriptions_truncated() {
+                self.warn(Warning::ChannelLayoutTruncated {
+                    declared: chan.declared_description_count(),
+                    held: u32::try_from(chan.descriptions().len()).unwrap_or(u32::MAX),
+                    offset: raw.get(index).map_or(0, |entry| entry.offset),
+                });
+            }
         }
     }
 

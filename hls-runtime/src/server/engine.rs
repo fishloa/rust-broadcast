@@ -98,6 +98,10 @@ use broadcast_core::timescale::Timescale;
 
 /// Whole nanoseconds in one [`timed_metadata::MediaTime`] tick (90 kHz).
 const NANOS_PER_PTS_TICK: u128 = (NANOS_PER_SEC / PTS_HZ) as u128;
+use super::resource::{
+    IFRAME_SEGMENT_PREFIX, InitFile, PART_PREFIX, PartFile, ResourceFile, SEGMENT_PREFIX,
+    SegmentFile,
+};
 use broadcast_common::Timestamp;
 use broadcast_common::stage::Stage;
 use broadcast_hls::{
@@ -303,6 +307,40 @@ pub struct BlockingQuery {
     /// The `_HLS_primary` / `_HLS_primary_id` value (RFC 8216bis Appendix D.4),
     /// carried opaquely; the origin does not alter playlist rendering for it.
     pub hls_primary: Option<String>,
+}
+
+/// A whole segment a caller may still serve ahead of its close, as named by
+/// [`HlsOrigin::stream_in_progress_segment`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct InProgressSegment {
+    /// The request's wire name, exactly as it appeared.
+    pub name: String,
+    /// The served track id the name leads with.
+    pub track: TrackId,
+    /// The segment, numbered as the media playlist numbers it: the number
+    /// its part names carry.
+    pub number: broadcast_hls::MediaSequence,
+}
+
+impl InProgressSegment {
+    /// The name of this segment's part `index`: the request's own segment
+    /// name with its last field (`{seq}.{ext}`) replaced by `{index}.{ext}`.
+    /// Both wire forms keep their fields, so this is
+    /// `part-{track}-{seq}.{index}.{ext}` for the legacy name and
+    /// `part-{track}-{instance}-{seq}.{index}.{ext}` for the instance-named
+    /// one -- the two shapes [`HlsOrigin::resolve`] parses as a part.
+    #[must_use]
+    pub fn part_name(&self, index: PartIndex, ext: &str) -> String {
+        let rest = self.name.strip_prefix(SEGMENT_PREFIX).unwrap_or(&self.name);
+        match rest.rsplit_once('-') {
+            Some((head, tail)) => {
+                let last = tail.strip_suffix(&format!(".{ext}")).unwrap_or(tail);
+                format!("{PART_PREFIX}{head}-{last}.{index}.{ext}")
+            }
+            None => format!("{PART_PREFIX}{}-{}.{index}.{ext}", self.track, self.number),
+        }
+    }
 }
 
 /// [`ServedEgress::Request`] for [`HlsOrigin`]: which wire resource is
@@ -1004,98 +1042,6 @@ fn segment_bandwidth_bps(len: usize, duration: Duration) -> Option<u64> {
     let bits = u128::try_from(len).ok()?.checked_mul(BITS_PER_BYTE)?;
     let bps = bits.checked_mul(NANOS_PER_SEC as u128)?.div_ceil(nanos);
     u64::try_from(bps).ok()
-}
-
-/// Parse `part-{track}-{instance}-{seq}.{idx}.{ext}` (instance-named, the form
-/// the playlist uses) or the legacy `part-{track}-{seq}.{idx}.{ext}` into
-/// `(instance, seq, idx)`; `instance` is `None` for the legacy form. `None` if it
-/// isn't a part filename in `container`'s extension or a field does not parse.
-fn parse_part(file: &str, container: Container) -> Option<(Option<u64>, u64, PartIndex)> {
-    let suffix = format!(".{}", container.segment_extension());
-    let rest = file.strip_prefix("part-")?.strip_suffix(suffix.as_str())?;
-    let (names, idx) = rest.rsplit_once('.')?;
-    let (epoch, seq) = parse_epoch_seq(names)?;
-    Some((epoch, seq, PartIndex::new(idx.parse().ok()?)))
-}
-
-/// `{track}-{seq}` or `{track}-{instance}-{seq}` -> `(instance, seq)`; `{track}` is
-/// validated but unused (an [`HlsOrigin`] holds a single track).
-fn parse_epoch_seq(names: &str) -> Option<(Option<u64>, u64)> {
-    let mut fields = names.split('-');
-    fields.next()?.parse::<u32>().ok()?;
-    let first = fields.next()?;
-    match fields.next() {
-        None => Some((None, first.parse().ok()?)),
-        Some(seq) => {
-            if fields.next().is_some() {
-                return None;
-            }
-            Some((Some(first.parse().ok()?), seq.parse().ok()?))
-        }
-    }
-}
-
-/// Wire prefix for an I-frame (trick-play) segment resource (issue #1422).
-///
-/// An I-frame playlist references its segment bytes under this prefix rather
-/// than the media playlist's `seg-` prefix, so the bytes behind an I-frame
-/// URI are *always* the stored segment bytes: `multimux`'s DASH `emsg`
-/// splice (and the in-progress chunked fallback) key off `seg-` only and
-/// never touch `iframe-seg-` URIs, which keeps the advertised
-/// `#EXT-X-BYTERANGE` length (measured on the stored bytes by
-/// `compute_iframe_len`) from drifting away from the served bytes.
-pub const IFRAME_SEGMENT_PREFIX: &str = "iframe-seg-";
-
-/// What [`parse_immediate`] recognised.
-enum ImmediateResource {
-    /// `init-{track}.mp4`: the current init (changes, never `immutable`).
-    CurrentInit,
-    /// `init-{track}-{instance}-{generation}.mp4` (`epoch` is the instance
-    /// token).
-    VersionedInit { epoch: u64, generation: Generation },
-    /// `seg-{track}-{seq}.{ext}` (`epoch: None`, legacy) or
-    /// `seg-{track}-{instance}-{seq}.{ext}` (`epoch` is the instance token).
-    Segment { epoch: Option<u64>, seq: u64 },
-}
-
-/// Parse an `init-…`/`seg-…` dynamic filename; `part-…` filenames are handled
-/// separately by [`parse_part`] (they can block until available).
-///
-/// The init forms are only recognised under [`Container::Fmp4`] — a `MpegTs`
-/// origin's segments are self-initialising (see [`Container`]'s own doc), so
-/// `init-*.mp4` under `MpegTs` is `None` whether or not
-/// [`HlsOrigin::set_init`] was ever called (issue #873's cross-container
-/// refusal: advertised == servable).
-fn parse_immediate(file: &str, container: Container) -> Option<ImmediateResource> {
-    if container == Container::Fmp4
-        && let Some(rest) = file.strip_prefix("init-")
-    {
-        let rest = rest.strip_suffix(".mp4")?;
-        let mut fields = rest.split('-');
-        fields.next()?.parse::<u32>().ok()?;
-        return match (fields.next(), fields.next(), fields.next()) {
-            (None, ..) => Some(ImmediateResource::CurrentInit),
-            (Some(epoch), Some(generation), None) => Some(ImmediateResource::VersionedInit {
-                epoch: epoch.parse().ok()?,
-                generation: Generation::new(generation.parse().ok()?),
-            }),
-            _ => None,
-        };
-    }
-    // `iframe-seg-…` resolves to the *same* stored segment bytes as
-    // `seg-…` (issue #1422): the I-frame playlist advertises a byte range
-    // measured on the stored bytes, so its URI must never be transformed by
-    // `multimux`'s emsg splice. Recognising the prefix here makes the
-    // origin serve the unmodified bytes for it.
-    let seg_rest = file
-        .strip_prefix("seg-")
-        .or_else(|| file.strip_prefix(IFRAME_SEGMENT_PREFIX));
-    if let Some(rest) = seg_rest {
-        let suffix = format!(".{}", container.segment_extension());
-        let (epoch, seq) = parse_epoch_seq(rest.strip_suffix(suffix.as_str())?)?;
-        return Some(ImmediateResource::Segment { epoch, seq });
-    }
-    None
 }
 
 /// Error returned by [`HlsOrigin::new`] for an invalid configuration — never a
@@ -2730,14 +2676,16 @@ impl HlsOrigin {
 
     /// The wire name of init generation `generation` for `track_id`.
     pub fn init_name(&self, track_id: TrackId, generation: Generation) -> String {
-        format!("init-{track_id}-{}-{generation}.mp4", self.instance)
+        InitFile::versioned_name(track_id, self.instance, generation)
     }
 
     fn segment_name(&self, track_id: TrackId, seq: SegmentSeq, ext: &str) -> String {
-        format!(
-            "seg-{track_id}-{}-{}.{ext}",
+        SegmentFile::name(
+            SEGMENT_PREFIX,
+            track_id,
             self.instance,
-            self.public_msn(seq)
+            self.public_msn(seq).value(),
+            ext,
         )
     }
 
@@ -2747,18 +2695,22 @@ impl HlsOrigin {
     /// [`IFRAME_SEGMENT_PREFIX`] prefix, so the bytes it resolves to are
     /// always the stored segment bytes and never the `emsg`-spliced ones.
     pub fn iframe_segment_name(&self, track_id: TrackId, seq: SegmentSeq, ext: &str) -> String {
-        format!(
-            "iframe-seg-{track_id}-{}-{}.{ext}",
+        SegmentFile::name(
+            IFRAME_SEGMENT_PREFIX,
+            track_id,
             self.instance,
-            self.public_msn(seq)
+            self.public_msn(seq).value(),
+            ext,
         )
     }
 
     fn part_name(&self, track_id: TrackId, seq: SegmentSeq, idx: PartIndex, ext: &str) -> String {
-        format!(
-            "part-{track_id}-{}-{}.{idx}.{ext}",
+        PartFile::name(
+            track_id,
             self.instance,
-            self.public_msn(seq)
+            self.public_msn(seq).value(),
+            idx,
+            ext,
         )
     }
 
@@ -2839,11 +2791,34 @@ impl HlsOrigin {
             HlsRequest::Playlist { .. } | HlsRequest::IFramePlaylist { .. } => {
                 HttpPriority::PLAYLIST
             }
-            HlsRequest::Resource { name } => {
-                let _ = parse_part(name, self.container);
-                HttpPriority::SEGMENT
-            }
+            HlsRequest::Resource { .. } => HttpPriority::SEGMENT,
         }
+    }
+
+    /// The whole segment an in-progress-segment request names: a `seg-…`
+    /// filename that is not (yet) a closed segment of this origin, which a
+    /// caller may serve ahead of its close by streaming the
+    /// [`InProgressSegment::part_name`] parts of its own segment in order. Playlists only ever name a segment that
+    /// exists, so an adapter calls this after its own
+    /// [`resolve`](ServedEgress::resolve) answered `NotFound` with that name.
+    /// `None` for any other resource, or for a segment another instance
+    /// named.
+    pub fn stream_in_progress_segment(&self, request: &HlsRequest) -> Option<InProgressSegment> {
+        let HlsRequest::Resource { name } = request else {
+            return None;
+        };
+        let ResourceFile::Segment(segment) = ResourceFile::parse(name, self.container)? else {
+            return None;
+        };
+        if segment.instance.is_some_and(|e| e != self.instance) {
+            return None;
+        }
+        let number = self.public_msn(SegmentSeq::new(u32::try_from(segment.number).ok()?));
+        Some(InProgressSegment {
+            name: name.clone(),
+            track: segment.track,
+            number,
+        })
     }
 
     /// The Media Sequence Number shown for origin sequence number `seq`.
@@ -4082,13 +4057,15 @@ impl HlsOrigin {
         now: Timestamp,
         await_policy: AwaitPolicy,
     ) -> EgressResponse<HlsBody> {
-        if let Some((epoch, public_seq, idx)) = parse_part(name, self.container) {
+        if let Some(ResourceFile::Part(part)) = ResourceFile::parse(name, self.container) {
+            let epoch = part.instance;
+            let idx = part.index;
             // Another instance's token never resolves here; the legacy
             // (token-less) form resolves but is not `immutable`.
             if epoch.is_some_and(|e| e != self.instance) {
                 return EgressResponse::NotFound;
             }
-            let Some(seq) = self.internal_seq(public_seq) else {
+            let Some(seq) = self.internal_seq(part.number) else {
                 return EgressResponse::NotFound;
             };
             if let Some(bytes) = self.trunk.part_bytes(seq, idx) {
@@ -4148,23 +4125,29 @@ impl HlsOrigin {
         // `Immutable` only where the name can never map to other bytes: the
         // instance-named init/segment forms (see `Self::instance`). The
         // token-less forms and the bare `init-{track}.mp4` can.
-        let (bytes, cache) = match parse_immediate(name, self.container) {
-            Some(ImmediateResource::CurrentInit) => (self.init_bytes(), CachePolicy::NoCache),
-            Some(ImmediateResource::VersionedInit { epoch, generation })
-                if epoch == self.instance =>
-            {
-                (
-                    locked(&self.init).bytes_of(generation),
-                    CachePolicy::Immutable,
-                )
+        let (bytes, cache) = match ResourceFile::parse(name, self.container) {
+            Some(ResourceFile::Init(InitFile::Current { .. })) => {
+                (self.init_bytes(), CachePolicy::NoCache)
             }
-            Some(ImmediateResource::Segment { epoch, seq })
-                if epoch.is_none_or(|e| e == self.instance) =>
+            Some(ResourceFile::Init(InitFile::Versioned {
+                instance,
+                generation,
+                ..
+            })) if instance == self.instance => (
+                locked(&self.init).bytes_of(generation),
+                CachePolicy::Immutable,
+            ),
+            // `iframe-seg-…` resolves to the *same* stored segment bytes as
+            // `seg-…` (issue #1422): the I-frame playlist advertises a byte
+            // range measured on the stored bytes, so its URI is never
+            // transformed by an adapter's `emsg` splice.
+            Some(ResourceFile::Segment(segment) | ResourceFile::IFrameSegment(segment))
+                if segment.instance.is_none_or(|e| e == self.instance) =>
             {
                 (
-                    self.internal_seq(seq)
+                    self.internal_seq(segment.number)
                         .and_then(|s| locked(&self.window).bytes_of(s)),
-                    if epoch.is_some() {
+                    if segment.instance.is_some() {
                         CachePolicy::Immutable
                     } else {
                         CachePolicy::NoCache
@@ -4439,6 +4422,60 @@ mod tests {
             MAX_CACHED_RENDERS,
             "the first {MAX_CACHED_RENDERS} renders are cached, the rest are not"
         );
+    }
+
+    /// A whole segment that has not closed yet is what an adapter asks about
+    /// after its own `NotFound`: the request is named as a streamable segment
+    /// of this instance, and its part names are the origin's own
+    /// `part-{track}-{instance}-{seq}.{idx}.{ext}` names. Any other resource
+    /// family -- including the I-frame one, whose bytes must stay the stored
+    /// bytes -- is not streamable.
+    #[test]
+    fn an_unclosed_whole_segment_is_named_streamable_with_its_own_part_names() {
+        let (_trunk, origin, writer) = make_origin();
+        seg(&writer, 1, Duration::from_secs_f64(4.0), false);
+        let request = HlsRequest::Resource {
+            name: "seg-1-7-2.m4s".to_string(),
+        };
+        assert!(
+            matches!(
+                resolve_now(&origin, request.clone()),
+                EgressResponse::NotFound
+            ),
+            "segment 2 has not closed"
+        );
+        let streamable = origin
+            .stream_in_progress_segment(&request)
+            .expect("an unclosed seg- resource is streamable");
+        assert_eq!(streamable.name, "seg-1-7-2.m4s");
+        assert_eq!(streamable.track, DEFAULT_TRACK_ID);
+        assert_eq!(streamable.number, broadcast_hls::MediaSequence::new(2));
+        let part = streamable.part_name(PartIndex::new(1), "m4s");
+        assert_eq!(part, "part-1-7-2.1.m4s");
+        assert!(
+            matches!(
+                ResourceFile::parse(&part, Container::Fmp4),
+                Some(ResourceFile::Part(PartFile { index, number, .. }))
+                    if index == PartIndex::new(1) && number == 2
+            ),
+            "the part name is the one `HlsOrigin::resolve` itself parses"
+        );
+
+        for other in [
+            "iframe-seg-1-7-2.m4s",
+            "seg-1-8-2.m4s",
+            "part-1-7-2.0.m4s",
+            "init-1-7-1.mp4",
+            "media.m3u8",
+        ] {
+            assert_eq!(
+                origin.stream_in_progress_segment(&HlsRequest::Resource {
+                    name: other.to_string()
+                }),
+                None,
+                "{other}"
+            );
+        }
     }
 
     // Audit 20 finding 52 (#2863): `FUTURE_PART_SEGMENT_BOUND` is the deepest
@@ -5658,14 +5695,17 @@ mod tests {
 
         // advertised == servable: fetch every URI the rendered text itself
         // named, and check its bytes against what was actually published
-        // (via this crate's own `parse_immediate`, not a hard-coded filename).
+        // (via this crate's own `ResourceFile`, not a hard-coded filename).
         let uris = segment_uris(&body);
         assert_eq!(uris, vec!["seg-1-7-1.ts".to_string()]);
         for uri in uris {
-            let ImmediateResource::Segment { seq, .. } = parse_immediate(&uri, Container::MpegTs)
-                .expect("advertised segment URI must parse under MpegTs")
+            let Some(ResourceFile::Segment(SegmentFile {
+                number: seq,
+                instance: Some(7),
+                ..
+            })) = ResourceFile::parse(&uri, Container::MpegTs)
             else {
-                panic!("expected a Segment resource for {uri}");
+                panic!("expected segment {uri} named by instance 7");
             };
             match resolve_now(&origin, HlsRequest::Resource { name: uri.clone() }) {
                 EgressResponse::Ready {
@@ -5711,8 +5751,14 @@ mod tests {
         let parts = part_uris(&body);
         assert!(!parts.is_empty(), "body: {body}");
         for uri in &parts {
-            let (_epoch, seq, idx) = parse_part(uri, Container::MpegTs)
-                .unwrap_or_else(|| panic!("advertised part URI {uri} must parse under MpegTs"));
+            let Some(ResourceFile::Part(PartFile {
+                number: seq,
+                index: idx,
+                ..
+            })) = ResourceFile::parse(uri, Container::MpegTs)
+            else {
+                panic!("advertised part URI {uri} must parse under MpegTs");
+            };
             match resolve_now(&origin, HlsRequest::Resource { name: uri.clone() }) {
                 EgressResponse::Ready {
                     body: HlsBody::Resource(bytes),
@@ -5858,10 +5904,13 @@ mod tests {
             other => panic!("expected Ready(init), got {other:?}"),
         }
         for uri in segment_uris(&body) {
-            let ImmediateResource::Segment { seq, .. } = parse_immediate(&uri, Container::Fmp4)
-                .expect("advertised segment URI must parse under Fmp4")
+            let Some(ResourceFile::Segment(SegmentFile {
+                number: seq,
+                instance: Some(_),
+                ..
+            })) = ResourceFile::parse(&uri, Container::Fmp4)
             else {
-                panic!("expected a Segment resource for {uri}");
+                panic!("expected an instance-named Segment resource for {uri}");
             };
             match resolve_now(&origin, HlsRequest::Resource { name: uri.clone() }) {
                 EgressResponse::Ready {
@@ -5910,10 +5959,13 @@ mod tests {
             other => panic!("expected Ready(init), got {other:?}"),
         }
         for uri in segment_uris(&body) {
-            let ImmediateResource::Segment { seq, .. } = parse_immediate(&uri, Container::Fmp4)
-                .expect("advertised segment URI must parse under Fmp4")
+            let Some(ResourceFile::Segment(SegmentFile {
+                number: seq,
+                instance: Some(_),
+                ..
+            })) = ResourceFile::parse(&uri, Container::Fmp4)
             else {
-                panic!("expected a Segment resource for {uri}");
+                panic!("expected an instance-named Segment resource for {uri}");
             };
             match resolve_now(&origin, HlsRequest::Resource { name: uri.clone() }) {
                 EgressResponse::Ready {
@@ -5924,8 +5976,11 @@ mod tests {
             }
         }
         for uri in part_uris(&body) {
-            let (_epoch, _seq, idx) = parse_part(&uri, Container::Fmp4)
-                .unwrap_or_else(|| panic!("advertised part URI {uri} must parse under Fmp4"));
+            let Some(ResourceFile::Part(PartFile { index: idx, .. })) =
+                ResourceFile::parse(&uri, Container::Fmp4)
+            else {
+                panic!("advertised part URI {uri} must parse under Fmp4");
+            };
             match resolve_now(&origin, HlsRequest::Resource { name: uri.clone() }) {
                 EgressResponse::Ready {
                     body: HlsBody::Resource(bytes),

@@ -5,6 +5,20 @@
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.
+- `ServiceKey` moved from `epg` to the new `services` module (`dvb_si::services::ServiceKey`); `epg` no longer exports it (#4240).
+
+### Added
+- `descriptors::dovi_video_stream::DoviVideoStreamDescriptor`: the Dolby Vision `DOVI_video_stream_descriptor` (tag 0xB0, Dolby Vision Streams Within the MPEG-2 Transport Stream Format Table 3-2), moved from `transmux::dovi_descriptor` and now framed with its tag and length like every other descriptor (`Parse`/`Serialize`/`DescriptorDef`, `AnyDescriptor::DoviVideoStream` as `@no_dispatch`); `find` and `is_registered` walk a PMT ES_info loop, and `DescriptorRegistry::with_dovi_video_stream` opts the tag in, scoped to a loop carrying the `DOVI` `registration_descriptor`. All of it sits behind the new optional feature `dolby-vision` (off by default; it pulls in `isobmff` for the configuration record) (#4238).
+- `DescriptorLoop::raw_tags`, `contains_tag` and the typed/registry/scoped loop walkers frame entries through `mpeg_ts::descriptor_loop` instead of private copies; behaviour and error values are unchanged (#4238).
+
+- `services::ServiceList` (`absorb_sdt`, `absorb_sdt_section`, `absorb_nit`, `sorted`), `ServiceInfo` and `logical_channel_registry`: the SDT service entries joined with the NIT's logical channel numbers, keyed by `ServiceKey`. It replaces the copies in `dvb-tools services` and the demo (#4240).
+- `mux::SiMux`, with `SectionKey`, `RejectedSection`, `SectionRejection`,
+  `SectionInterval`/`SectionIntervalTooShort`, `MIN_SECTION_INTERVAL` and the
+  `*_MAX_INTERVAL` constants, moved from `mpeg-ts`'s `mux` module: the
+  scheduler that re-sends PSI/SI at their TR 101 211 §4.4 intervals now lives
+  beside the tables it schedules and emits through
+  `mpeg_ts::mux::SectionPacketiser`. Behaviour, errors and interval values are
+  unchanged.
 
 ### Changed
 

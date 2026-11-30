@@ -9,6 +9,10 @@ mod recover;
 mod writer;
 
 #[cfg(feature = "fs")]
+mod catchup_reads;
+#[cfg(feature = "fs")]
+mod family;
+#[cfg(feature = "fs")]
 mod fmp4;
 #[cfg(feature = "fs")]
 mod hls_oracle;

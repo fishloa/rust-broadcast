@@ -110,7 +110,7 @@ fn the_rtmp_spoke_carries_the_same_media_as_the_flv_spoke() {
         let tags = flv_tags(&flv_bytes);
         let specs: Vec<transmux::TrackSpec> =
             ground_truth.tracks.iter().map(|t| t.spec.clone()).collect();
-        let live_meta = transmux::on_metadata_body(&specs, None).expect("live body");
+        let live_meta = transmux::on_metadata_body(&specs, None, None, None).expect("live body");
         let mut expected: Vec<(MessageTypeId, u32, Vec<u8>)> =
             vec![(MessageTypeId::DataAmf0, 0, live_meta)];
         expected.extend(messages_of(
@@ -378,7 +378,7 @@ fn a_message_at_the_maximum_round_trips() {
     // The file's `onMetaData` carries the duration a live publish has none of;
     // every media tag crosses at exactly its own length.
     let specs: Vec<transmux::TrackSpec> = media.tracks.iter().map(|t| t.spec.clone()).collect();
-    let live_meta = transmux::on_metadata_body(&specs, None).expect("live body");
+    let live_meta = transmux::on_metadata_body(&specs, None, None, None).expect("live body");
     let mut want: Vec<(MessageTypeId, usize)> = vec![(MessageTypeId::DataAmf0, live_meta.len())];
     want.extend(
         expected

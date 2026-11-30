@@ -259,3 +259,50 @@ pub fn recorder_of(
         }
     }
 }
+
+/// Record `count` consecutive segments numbered from `first_seq` into the
+/// archive `name` under `root`, one period per segment (a one-second period
+/// cap against two-second segments), through the crate's own recorder. The
+/// recorder is dropped on return, so its lock is released.
+#[cfg(feature = "fs")]
+pub fn write_archive(
+    root: &std::path::Path,
+    name: &str,
+    container: dvr_runtime::ArchiveContainer,
+    first_seq: u32,
+    count: u32,
+) {
+    use dvr_runtime::writer::InitGeneration;
+    use media_plane::trunk::{Trunk, TrunkConfig};
+
+    let capacity = std::num::NonZeroUsize::new(16).expect("nonzero");
+    let trunk = Trunk::new(
+        TrunkConfig::default()
+            .with_segment_capacity(capacity)
+            .with_timed_capacity(capacity)
+            .with_sparse_capacity(capacity)
+            .with_event_capacity(capacity)
+            .with_part_capacity(capacity),
+    );
+    let writer = trunk.segment_writer().expect("writer");
+    let config =
+        config(container, 2, periods(1000)).with_period_duration(Some(Duration::from_secs(1)));
+    let mut recorder = recorder_of(root, name, config, &trunk);
+    let inits = [InitGeneration::new(
+        SegmentSeq::new(first_seq),
+        Bytes::from(vec![0x49u8; 64]),
+    )];
+    let inits: &[InitGeneration] = match container {
+        dvr_runtime::ArchiveContainer::Fmp4 => &inits,
+        _ => &[],
+    };
+    for i in 0..count {
+        let at = u64::from(i) * 2_000_000_000;
+        writer
+            .publish_segment(segment_at(first_seq + i, 100, at, false))
+            .expect("publish");
+        recorder
+            .poll(Timestamp::from_nanos(at), |_| None, inits)
+            .expect("poll");
+    }
+}

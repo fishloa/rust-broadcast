@@ -4,10 +4,8 @@
 
 use broadcast_core::Serialize;
 use mpeg_pes::{PesPacket, StreamId};
-use mpeg_ps::{
-    DescriptorLoop, Error, EsMapEntry, PackHeader, ProgramStreamMap, Scr, SystemHeader,
-    program_stream,
-};
+use mpeg_ps::{Error, EsMapEntry, PackHeader, ProgramStreamMap, Scr, SystemHeader, program_stream};
+use mpeg_ts::descriptor_loop::RawDescriptorLoop;
 
 fn pack_header() -> PackHeader<'static> {
     PackHeader {
@@ -43,14 +41,14 @@ fn psm() -> ProgramStreamMap<'static> {
         current_next_indicator: false,
         single_extension_stream_flag: false,
         version: 1,
-        program_stream_info: DescriptorLoop::new(&[]),
+        program_stream_info: RawDescriptorLoop::new(&[]),
         elementary_stream_map: vec![EsMapEntry {
             stream_type: 0x02,
             elementary_stream_id: 0xE0,
             stream_id_extension: None,
             pseudo_descriptor_tag: None,
             pseudo_descriptor_length: None,
-            descriptors: DescriptorLoop::new(&[]),
+            descriptors: RawDescriptorLoop::new(&[]),
         }],
         crc: 0,
     }

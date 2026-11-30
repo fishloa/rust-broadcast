@@ -33,7 +33,6 @@
 //! advertises an in-progress segment's whole-segment URI (RFC 8216bis
 //! §4.4.4.9), so a well-behaved client never requests one.
 
-use broadcast_core::timescale::Timescale;
 use std::sync::Arc;
 
 use axum::Router;
@@ -42,20 +41,9 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use bytes::Bytes;
 use futures_util::stream;
-use hls_runtime::server::{HlsBody, HlsRequest};
-use isobmff::emsg::{EmsgBox, PresentationTime};
-use media_plane::trunk::{EventAnchor, Trunk};
-
-/// The DASH `emsg` `schemeIdUri` for a binary SCTE-35 section — the value
-/// `crate::output::dash` also declares with `<InbandEventStream>`
-/// (ANSI/SCTE 214-3).
-const EMSG_SCHEME_ID_URI: &str = "urn:scte:scte35:2013:bin";
-
-/// The `emsg` `timescale` field: the trunk event ring's 90 kHz clock, which
-/// is also `presentation_time`'s clock (ANSI/SCTE 214-3).
-const EMSG_TIMESCALE: Timescale = broadcast_common::clock33::PTS_TIMESCALE;
+use hls_runtime::server::{HlsBody, HlsRequest, InProgressSegment, PartIndex, ResourceFile};
+use media_plane::trunk::Trunk;
 
 use crate::http::{self, BLOCKING_RELOAD_TIMEOUT};
 use crate::route::{ProgramServing, RouteHandle};
@@ -141,7 +129,9 @@ impl Drop for BlockingRequestGuard {
 /// policy uniformly.
 /// HTTP range requests (RFC 9110 section 13.1.5, 14.1-14.4, 15.3.7,
 /// 15.5.17) are served through the shared helper in `crate::http`
-/// (`range_response`); the normative transcription is
+/// (`range_response`, whose selection is
+/// [`broadcast_common::range_request::select`]'s); the normative
+/// transcription is
 /// `private/specs-verified/hls/broadcast-hls/http-range-requests.md`.
 pub(crate) fn router(route: Arc<RouteHandle>) -> Router {
     Router::new()
@@ -185,12 +175,15 @@ async fn dynamic_file(
     // Route to a sibling audio origin when the filename's leading track id
     // matches one of them (issue #1428 slice 2b).
     let mut container = route.container();
-    let (trunk, ll_hls) = if let Some(tid) = track_id_from_filename(&file)
-        && let Some(audio) = serving.audio_by_track(transmux::TrackId::new(tid))
+    let named_track = ResourceFile::parse(&file, container)
+        .or_else(|| ResourceFile::parse(&file, transmux::Container::WebVtt))
+        .map(|resource| resource.track_id());
+    let (trunk, ll_hls) = if let Some(tid) = named_track
+        && let Some(audio) = serving.audio_by_track(tid)
     {
         (audio.trunk.clone(), audio.origin.clone())
-    } else if let Some(tid) = track_id_from_filename(&file)
-        && let Some(subtitle) = serving.subtitle_by_track(transmux::TrackId::new(tid))
+    } else if let Some(tid) = named_track
+        && let Some(subtitle) = serving.subtitle_by_track(tid)
     {
         container = transmux::Container::WebVtt;
         (subtitle.trunk, subtitle.origin)
@@ -210,16 +203,20 @@ async fn dynamic_file(
     )
     .await;
     let mut resp = match http::into_response(resp, StatusCode::NOT_FOUND, |body| {
-        let body = inject_segment_events(&trunk, &serving.spliced, &file, body);
+        let body = present_segment(&trunk, &serving.spliced, &file, container, body);
         resource_body_response(&headers, body, container, &file)
     }) {
         // A resource that resolved NotFound might still be a whole-segment
         // filename the chunked-transfer path (issue #721) can serve while
         // its segment is still in progress -- try that before giving up.
         resp if resp.status() == StatusCode::NOT_FOUND => {
-            if let Some((track, seq)) = parse_segment_filename(&file)
-                && let Some(resp) =
-                    stream_in_progress_segment(Arc::clone(&serving), track, seq).await
+            if let Some(resp) = stream_in_progress_segment(
+                Arc::clone(&serving),
+                Arc::clone(&trunk),
+                container,
+                &file,
+            )
+            .await
             {
                 let mut resp = resp;
                 if let Some(value) = priority_value.clone() {
@@ -270,7 +267,7 @@ async fn retained_resource(
         .await;
         if matches!(resp, media_plane::egress::EgressResponse::Ready { .. }) {
             return Some(http::into_response(resp, StatusCode::NOT_FOUND, |body| {
-                let body = inject_segment_events(&trunk, &retained.spliced, file, body);
+                let body = present_segment(&trunk, &retained.spliced, file, container, body);
                 resource_body_response(headers, body, container, file)
             }));
         }
@@ -297,297 +294,125 @@ fn resource_body_response(
     }
 }
 
-/// The served track id leading an init/segment/part filename
-/// (`init-{track}-…`, `seg-{track}-…`, `part-{track}-…`, `iframe-seg-{track}-…`),
-/// used to pick the sibling audio origin a split-audio route serves it from.
-fn track_id_from_filename(file: &str) -> Option<u32> {
-    let rest = [
-        "init-",
-        "seg-",
-        "part-",
-        hls_runtime::server::IFRAME_SEGMENT_PREFIX,
-    ]
-    .iter()
-    .find_map(|prefix| file.strip_prefix(prefix))?;
+/// A whole segment resource's `(track as it was named, number)`: the origin
+/// owned by this request ([`ProgramServing::ll_hls`], or a sibling audio or
+/// subtitle origin's) presents a segment's resolved events with it. Parsed by
+/// the crate that names the files (`hls_runtime::server::ResourceFile`), so
+/// this module never spells the grammar again; `iframe-seg-…` is deliberately
+/// not accepted, because the I-frame playlist's byte range is measured on the
+/// stored bytes.
+fn segment_of(file: &str, container: transmux::Container) -> Option<(&str, u32)> {
+    let hls_runtime::server::ResourceFile::Segment(segment) =
+        hls_runtime::server::ResourceFile::parse(file, container)?
+    else {
+        return None;
+    };
+    let rest = file.strip_prefix(hls_runtime::server::SEGMENT_PREFIX)?;
     let end = rest
         .find(|c: char| !c.is_ascii_digit())
         .unwrap_or(rest.len());
-    rest[..end].parse().ok()
+    Some((&rest[..end], u32::try_from(segment.number).ok()?))
 }
 
-/// Parse a whole-segment dynamic filename (`seg-{track}-{seq}.m4s`) into
-/// `(track, seq)`. Mirrors `hls_runtime::server`'s own (private)
-/// `seg-`/`part-` filename parsing, but keeps `track` as a borrowed `&str`
-/// (rather than discarding it once validated) so [`stream_in_progress_segment`]
-/// can reuse it verbatim to build this segment's `part-{track}-{seq}.{idx}.m4s`
-/// filenames -- `{track}` is otherwise unused (the origin holds a single
-/// track's data regardless of the number a client's `$RepresentationID$`
-/// substitution produces, exactly like `HlsOrigin::resolve` itself).
-fn parse_segment_filename(file: &str) -> Option<(&str, u32)> {
-    // Accept both the legacy `seg-{track}-{seq}.m4s` and the instance form
-    // `seg-{track}-{instance}-{seq}.m4s` (issue #1422). `iframe-seg-…` is
-    // deliberately NOT accepted: I-frame URIs resolve to the unmodified
-    // stored bytes and must never be emsg-injected or chunked-served.
-    let rest = file.strip_prefix("seg-")?.strip_suffix(".m4s")?;
-    let mut fields = rest.split('-');
-    let track = fields.next()?;
-    track.parse::<u32>().ok()?;
-    let first = fields.next()?;
-    let seq_str = match fields.next() {
-        None => first,
-        Some(seq) => {
-            if fields.next().is_some() {
-                return None;
-            }
-            // instance token must be numeric; otherwise reject.
-            first.parse::<u64>().ok()?;
-            seq
-        }
-    };
-    Some((track, seq_str.parse().ok()?))
-}
-
-/// A `(scheme, value, id)`-unique `emsg` id for one inband SCTE-35 event
-/// (issue #1083, W9).
-///
-/// A SCTE-35 `splice_insert` carries a `splice_event_id` (`Some`) — the
-/// operator's own identity, kept **verbatim**. Only a `None` event (a
-/// `time_signal` has no id at all) gets a derived id — the pre-fix
-/// `unwrap_or(0)` gave every such event id 0, and DASH clients de-duplicate
-/// by `(scheme, value, id)`, so all but the first were dropped. The derived
-/// id walks upward past a collision with a value already emitted in this
-/// segment's boxes, so uniqueness holds across every box spliced into one
-/// segment.
-fn unique_emsg_id(
-    declared: Option<u32>,
-    media_time_90k: u64,
-    used: &mut std::collections::HashSet<u32>,
-) -> u32 {
-    // A declared `splice_event_id` is kept verbatim — it is the operator's
-    // own identity, and a client keyed on it must see the same value. If it
-    // collides with an already-emitted id in this segment (two events
-    // genuinely sharing a `splice_event_id`), that is the upstream's data,
-    // not something to silently rewrite.
-    if let Some(id) = declared {
-        used.insert(id);
-        return id;
-    }
-    // No declared id: derive one from the presentation time (90 kHz ticks
-    // already), truncating into the id space, and walk upward past any
-    // collision with a value emitted earlier in this segment.
-    let base = u32::try_from(media_time_90k).unwrap_or_else(|_| {
-        // A 33-bit 90 kHz PTS exceeds `u32::MAX` after about 13.2 hours, so
-        // this fold is reachable; wrap the value rather than panic.
-        u32::try_from(media_time_90k % u64::from(u32::MAX)).unwrap_or(u32::MAX)
-    });
-    let mut id = base;
-    while !used.insert(id) {
-        // Wrapping is fine (the derived id is opaque); the walk terminates
-        // because `used` is finite and smaller than the u32 space.
-        id = id.wrapping_add(1);
-    }
-    id
-}
-
-/// Inject DASH `emsg` boxes for a segment's resolved SCTE-35 events into
-/// served fMP4 segment bytes (issue #969) — the inband counterpart to
-/// `crate::output::dash`'s `<InbandEventStream>` MPD declaration.
-///
-/// Per CMAF, event boxes sit between `styp` and `moof`:
-/// `[styp][emsg*][moof][mdat]`. So this splices the serialized `emsg` boxes
-/// in immediately after `styp`. Only **resolved** events (already on this
-/// trunk's 90 kHz absolute clock, [`EventAnchor::Media`]) and only
-/// SCTE-35-sourced events are injected; non-segment resources (init, parts),
-/// segments with no (relevant) events, and non-SCTE-35 events all pass
-/// through unchanged.
-/// Inject DASH `emsg` boxes for a segment's resolved SCTE-35 events into
-/// served fMP4 segment bytes (issue #969) — the inband counterpart to
-/// `crate::output::dash`'s `<InbandEventStream>` MPD declaration.
-///
-/// Per CMAF, event boxes sit between `styp` and `moof`:
-/// `[styp][emsg*][moof][mdat]`. So this splices the serialized `emsg` boxes
-/// in immediately after `styp`. Only **resolved** events (already on this
-/// trunk's 90 kHz absolute clock, [`EventAnchor::Media`]) and only
-/// SCTE-35-sourced events are injected; non-segment resources (init, parts),
-/// segments with no (relevant) events, and non-SCTE-35 events all pass
-/// through unchanged.
-fn inject_segment_events(
+/// `body` as served for `file`: a whole segment of this origin has its
+/// resolved SCTE-35 events spliced in after its `styp` (issue #969), the
+/// inband counterpart to `crate::output::dash`'s `<InbandEventStream>` MPD
+/// declaration. Only a whole `seg-…` resource of this trunk's own origin is
+/// touched: an init, a part, an `iframe-seg-…` (whose advertised byte range
+/// is measured on the stored bytes) and a segment with no resolved event all
+/// pass through unchanged. The work is
+/// [`hls_runtime::server::event`]'s; this only names the segment.
+fn present_segment(
     trunk: &Trunk,
     cache: &SplicedSegments,
     file: &str,
+    container: transmux::Container,
     body: HlsBody,
 ) -> HlsBody {
-    let HlsBody::Resource(bytes) = &body else {
+    let HlsBody::Resource(bytes) = body else {
         return body;
     };
-    let Some((_track, seq)) = parse_segment_filename(file) else {
-        return body;
+    let Some((_track, seq)) = segment_of(file, container) else {
+        return HlsBody::Resource(bytes);
     };
-
-    let events = trunk.events_in_segment(media_plane::ids::SegmentSeq::new(seq));
-    if events.is_empty() {
-        return body;
-    }
-
-    // Build a serialized emsg box per SCTE-35 event. Skip everything else
-    // silently (a non-SCTE-35 event, or an unresolved [EventAnchor] that
-    // can't yet produce a presentation-time).
-    // The raw splice bytes live verbatim in `SourcePayload::Scte35`; we build
-    // the box directly from the raw bytes rather than via
-    // `timed_metadata::Timeline::to_emsg` (which needs an `EmsgConfig`).
-    let mut emsg_bytes = Vec::new();
-    // DASH clients de-duplicate `emsg` boxes by `(scheme_id_uri, value, id)`
-    // (ISO/IEC 23009-1 §5.10.3.3): two events sharing an id means the client
-    // silently drops the later one. A SCTE-35 `time_signal` has no
-    // `splice_event_id` at all (`TimedEvent::id == None`), so the pre-fix
-    // `id.unwrap_or(0)` made every id-less event collide on id 0 (issue
-    // #1083, W9). Derive a stable, presentation-time-based id for those, and
-    // guarantee uniqueness across everything actually emitted below — a real
-    // `splice_event_id` is kept as-is (it is the operator-visible identity),
-    // but a collision is resolved by nudging the derived id rather than
-    // dropping an event.
-    let mut used_ids: std::collections::HashSet<u32> = std::collections::HashSet::new();
-    for entry in &events {
-        let timed_metadata::event::SourcePayload::Scte35 { raw } = &entry.event.source else {
-            continue;
-        };
-        let EventAnchor::Media(media_time) = entry.anchor else {
-            continue;
-        };
-        let id = unique_emsg_id(entry.event.id, media_time.0, &mut used_ids);
-        let emsg = EmsgBox {
-            flags: 0, // mandated 0 for emsg (isobmff::emsg::EMSG_FLAGS)
-            scheme_id_uri: EMSG_SCHEME_ID_URI,
-            value: "",
-            timescale: EMSG_TIMESCALE, // Trunk's 90 kHz event clock
-            presentation_time: PresentationTime::Absolute(media_time.0),
-            // `event_duration` is a u32; saturate an over-long duration rather
-            // than truncating -- a client reading the box wants to know the
-            // break spans the whole segment, not a wrapped-around short value.
-            event_duration: entry
-                .event
-                .duration
-                .map(|d| u32::try_from(d.0).unwrap_or(u32::MAX))
-                .unwrap_or(0),
-            id,
-            message_data: raw,
-        };
-        if let Ok(box_bytes) = emsg.to_vec() {
-            emsg_bytes.extend_from_slice(&box_bytes);
-        }
-    }
-
-    if emsg_bytes.is_empty() {
-        return body;
-    }
-
-    let segment = bytes.as_ref();
-    if let Some(cached) = cache.get(seq, bytes, &emsg_bytes) {
-        return HlsBody::Resource(cached);
-    }
-    #[cfg(test)]
-    cache
-        .splices
-        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let spliced = isobmff::segments::insert_event_message_boxes_after_styp(segment, &emsg_bytes);
-
-    let spliced = Bytes::from(spliced);
-    cache.insert(seq, bytes.clone(), emsg_bytes, spliced.clone());
-    HlsBody::Resource(spliced)
+    HlsBody::Resource(hls_runtime::server::event::present_segment(
+        trunk,
+        media_plane::ids::SegmentSeq::new(seq),
+        bytes,
+        cache,
+    ))
 }
 
 /// How many spliced segments a program keeps: enough for the live edge's
 /// segments across every track, so a request for a segment already spliced
 /// for another viewer copies nothing.
-const SPLICED_SEGMENTS_KEPT: usize = 16;
-
-struct Spliced {
-    seq: u32,
-    /// The segment as served without events; held so its address identifies it.
-    source: Bytes,
-    /// The serialized `emsg` boxes spliced in.
-    events: Vec<u8>,
-    result: Bytes,
-}
+pub(crate) const SPLICED_SEGMENTS_KEPT: usize = 16;
 
 /// Segments with their SCTE-35 `emsg` boxes spliced in, kept per program so a
 /// request does not copy the whole segment again for a segment and event set
 /// already served.
-#[derive(Default)]
-pub(crate) struct SplicedSegments {
-    entries: parking_lot::Mutex<std::collections::VecDeque<Spliced>>,
-    #[cfg(test)]
-    splices: std::sync::atomic::AtomicUsize,
-}
+pub(crate) type SplicedSegments = hls_runtime::server::event::SplicedSegments;
 
-impl SplicedSegments {
-    fn get(&self, seq: u32, source: &Bytes, events: &[u8]) -> Option<Bytes> {
-        self.entries
-            .lock()
-            .iter()
-            .rev()
-            .find(|cached| {
-                cached.seq == seq
-                    && cached.source.as_ptr() == source.as_ptr()
-                    && cached.source.len() == source.len()
-                    && cached.events == events
-            })
-            .map(|cached| cached.result.clone())
-    }
-
-    fn insert(&self, seq: u32, source: Bytes, events: Vec<u8>, result: Bytes) {
-        let mut entries = self.entries.lock();
-        if entries.len() == SPLICED_SEGMENTS_KEPT {
-            entries.pop_front();
-        }
-        entries.push_back(Spliced {
-            seq,
-            source,
-            events,
-            result,
-        });
-    }
+/// A spliced-segment cache keeping this program's [`SPLICED_SEGMENTS_KEPT`].
+pub(crate) fn spliced_segments() -> SplicedSegments {
+    SplicedSegments::new(
+        std::num::NonZeroUsize::new(SPLICED_SEGMENTS_KEPT).unwrap_or(std::num::NonZeroUsize::MIN),
+    )
 }
 
 /// Serve a not-yet-closed whole-segment filename (`seg-{track}-{seq}.m4s`)
-/// over **HTTP chunked transfer-encoding**, streaming `seq`'s
-/// `part-{track}-{seq}.{idx}.m4s` bytes in order as they are produced
-/// (issue #721 -- see this module's docs and `crate::output::ll_dash`).
+/// over **HTTP chunked transfer-encoding**, streaming the parts of the segment
+/// it names in order as they are produced (issue #721 -- see this module's
+/// docs and `crate::output::ll_dash`).
 ///
-/// `None` (caller 404s) if the segment's very first part never arrives
-/// within [`BLOCKING_RELOAD_TIMEOUT`] — a genuinely future segment whose
-/// ingest hasn't reached it yet (or a stalled/dead route), mirroring the
-/// plain closed-segment lookup's own bound. Once the first part is ready,
-/// `Some` commits to a `200 OK` streamed response that keeps pulling
-/// subsequent parts (each wait bounded the same way) until a part index
-/// resolves [`media_plane::egress::EgressResponse::NotFound`] — which only
-/// happens once the segment has actually closed (or been evicted) without
-/// that part, i.e. exactly the segment's end — at which point the stream
-/// ends normally (the response completes; axum/hyper terminate the
-/// chunked-transfer encoding on drop).
+/// The segment, and the part names it streams, are the origin's own
+/// (`HlsOrigin::stream_in_progress_segment` / `InProgressSegment::part_name`);
+/// [`dynamic_file`] asks only after the origin answered `NotFound` for the
+/// name, so `None` here means the name is not a streaming candidate at all and
+/// the caller answers `404`. The first part is fetched first: `None` from it
+/// (a genuinely future segment, or a stalled/dead route) is also a `404`.
+/// Once it arrives, `Some` commits to a `200 OK` streamed response that keeps
+/// pulling subsequent parts (each wait bounded by
+/// [`BLOCKING_RELOAD_TIMEOUT`]) until a part index resolves
+/// [`media_plane::egress::EgressResponse::NotFound`] — which only happens once
+/// the segment has actually closed (or been evicted) without that part, i.e.
+/// exactly the segment's end — at which point the stream ends normally.
 async fn stream_in_progress_segment(
     serving: Arc<ProgramServing>,
-    track: &str,
-    seq: u32,
+    trunk: Arc<Trunk>,
+    container: transmux::Container,
+    file: &str,
 ) -> Option<Response> {
+    let segment = serving
+        .ll_hls()
+        .stream_in_progress_segment(&HlsRequest::Resource {
+            name: file.to_owned(),
+        })?;
     // Abuse/malformed-request bound (see `SEGMENT_ABUSE_FUTURE_BOUND`) --
     // checked before ever registering a blocking wait.
+    let ext = container.segment_extension();
+    let number = segment.number;
+    let part = |idx: u32| segment.part_name(PartIndex::new(idx), ext);
     let (in_progress_seg_seq, _) = serving.latest_progress();
     if in_progress_seg_seq
         .checked_add(SEGMENT_ABUSE_FUTURE_BOUND)
-        .is_some_and(|limit| media_plane::ids::SegmentSeq::new(seq) > limit)
+        .is_some_and(|limit| {
+            u32::try_from(number.value())
+                .is_ok_and(|n| media_plane::ids::SegmentSeq::new(n) > limit)
+        })
     {
         return None;
     }
 
-    let track = track.to_string();
-    let first = fetch_part(&serving, &track, seq, 0).await;
+    eprintln!("TRACE streaming {}", segment.name);
+    let first = fetch_part(&serving, &trunk, part(0)).await;
     let first_bytes = first?;
 
     let cursor = PartCursor {
         serving,
-        track,
-        seq,
+        trunk,
+        segment,
+        ext: ext.to_owned(),
         next_index: 1,
         pending_first: Some(first_bytes),
     };
@@ -595,14 +420,10 @@ async fn stream_in_progress_segment(
         if let Some(bytes) = cursor.pending_first.take() {
             return Some((Ok::<_, std::io::Error>(bytes), cursor));
         }
-        match fetch_part(
-            &cursor.serving,
-            &cursor.track,
-            cursor.seq,
-            cursor.next_index,
-        )
-        .await
-        {
+        let name = cursor
+            .segment
+            .part_name(PartIndex::new(cursor.next_index), &cursor.ext);
+        match fetch_part(&cursor.serving, &cursor.trunk, name).await {
             Some(bytes) => {
                 cursor.next_index += 1;
                 Some((Ok(bytes), cursor))
@@ -624,17 +445,13 @@ async fn stream_in_progress_segment(
 /// closed without it).
 async fn fetch_part(
     serving: &Arc<ProgramServing>,
-    track: &str,
-    seq: u32,
-    idx: u32,
+    trunk: &Arc<Trunk>,
+    name: String,
 ) -> Option<bytes::Bytes> {
-    let trunk = serving.trunk();
-    let ll_hls = serving.ll_hls();
-    let name = format!("part-{track}-{seq}.{idx}.m4s");
     let resp = http::resolve_blocking(
-        &trunk,
+        trunk,
         serving.warms(),
-        &ll_hls,
+        &serving.ll_hls(),
         HlsRequest::Resource { name },
         BLOCKING_RELOAD_TIMEOUT,
         BlockingRequestGuard::new,
@@ -652,8 +469,9 @@ async fn fetch_part(
 /// Streaming state for [`stream_in_progress_segment`]'s `futures_util::stream::unfold`.
 struct PartCursor {
     serving: Arc<ProgramServing>,
-    track: String,
-    seq: u32,
+    trunk: Arc<Trunk>,
+    segment: InProgressSegment,
+    ext: String,
     /// The 0-based index of the next part to fetch once `pending_first` is
     /// drained.
     next_index: u32,
@@ -667,37 +485,50 @@ struct PartCursor {
 mod tests {
     use crate::route::RouteConfig;
     use std::time::Duration;
-    /// `parse_segment_filename` accepts the legacy and the instance-named
+
+    /// How many distinct segments `cache` actually spliced (each splice
+    /// stores exactly one entry, and entries are only ever appended or
+    /// dropped from the front).
+    fn splice_count(cache: &SplicedSegments) -> usize {
+        cache.len()
+    }
+
+    /// `segment_of` accepts the legacy and the instance-named
     /// segment forms (issue #1422: before, only the legacy form parsed, so
     /// SCTE-35 `emsg` injection never ran for the origin's real names) and
     /// refuses everything else — in particular the I-frame family, whose
-    /// bytes must stay the unmodified stored bytes.
+    /// byte range is measured on the unmodified stored bytes.
     #[test]
-    fn parse_segment_filename_forms() {
-        assert_eq!(parse_segment_filename("seg-1-7.m4s"), Some(("1", 7)));
+    fn segment_of_forms() {
+        assert_eq!(segment_of("seg-1-7.m4s", Container::Fmp4), Some(("1", 7)));
         assert_eq!(
-            parse_segment_filename("seg-1-1792634126579-3.m4s"),
+            segment_of("seg-1-1792634126579-3.m4s", Container::Fmp4),
             Some(("1", 3))
         );
-        assert_eq!(parse_segment_filename("seg-2-9-12.m4s"), Some(("2", 12)));
+        assert_eq!(
+            segment_of("seg-2-9-12.m4s", Container::Fmp4),
+            Some(("2", 12))
+        );
         // I-frame resources are a different family and never match.
         assert_eq!(
-            parse_segment_filename("iframe-seg-1-1792634126579-3.m4s"),
+            segment_of("iframe-seg-1-1792634126579-3.m4s", Container::Fmp4),
             None
         );
         // Wrong extension, extra field, non-numeric parts, parts, init.
-        assert_eq!(parse_segment_filename("seg-1-7.ts"), None);
-        assert_eq!(parse_segment_filename("seg-1-2-3-4.m4s"), None);
-        assert_eq!(parse_segment_filename("seg-1-x-3.m4s"), None);
-        assert_eq!(parse_segment_filename("seg-1-2-y.m4s"), None);
-        assert_eq!(parse_segment_filename("seg-x-2.m4s"), None);
-        assert_eq!(parse_segment_filename("part-1-2.0.m4s"), None);
-        assert_eq!(parse_segment_filename("init-1-2-1.mp4"), None);
+        assert_eq!(segment_of("seg-1-7.ts", Container::Fmp4), None);
+        assert_eq!(segment_of("seg-1-2-3-4.m4s", Container::Fmp4), None);
+        assert_eq!(segment_of("seg-1-x-3.m4s", Container::Fmp4), None);
+        assert_eq!(segment_of("seg-1-2-y.m4s", Container::Fmp4), None);
+        assert_eq!(segment_of("seg-x-2.m4s", Container::Fmp4), None);
+        assert_eq!(segment_of("part-1-2.0.m4s", Container::Fmp4), None);
+        assert_eq!(segment_of("init-1-2-1.mp4", Container::Fmp4), None);
     }
 
     use super::*;
     use crate::route::RouteHandle;
-    use media_plane::trunk::TrunkConfig;
+    use bytes::Bytes;
+    use isobmff::emsg::EmsgBox;
+    use media_plane::trunk::{EventAnchor, TrunkConfig};
     use timed_metadata::{MediaTime, TimeAnchor};
     use transmux::Container;
     use transmux::ll_hls::{PartInfo, SegmentInfo};
@@ -1190,22 +1021,25 @@ mod tests {
     fn a_segment_is_spliced_once_for_repeated_requests() {
         const REQUESTS: usize = 8;
         let trunk = event_trunk();
-        let cache = SplicedSegments::default();
+        let cache = spliced_segments();
         let styp = [
             0u8, 0, 0, 12, b's', b't', b'y', b'p', b'm', b's', b'd', b'h',
         ];
         let mut seg = styp.to_vec();
         seg.extend_from_slice(b"moof_placeholder");
         let body = HlsBody::Resource(Bytes::from(seg));
-        let first = inject_segment_events(&trunk, &cache, "seg-1-1.m4s", body.clone());
+        let splice = |body: &HlsBody| {
+            present_segment(&trunk, &cache, "seg-1-1.m4s", Container::Fmp4, body.clone())
+        };
+        let first = splice(&body);
+        assert_ne!(
+            first, body,
+            "the first request splices the segment's event in"
+        );
         for _ in 0..REQUESTS {
-            assert_eq!(
-                inject_segment_events(&trunk, &cache, "seg-1-1.m4s", body.clone()),
-                first
-            );
+            assert_eq!(splice(&body), first);
         }
-        assert_eq!(cache.splices.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert_eq!(cache.entries.lock().len(), 1);
+        assert_eq!(splice_count(&cache), 1);
     }
 
     #[test]
@@ -1227,8 +1061,13 @@ mod tests {
         seg_bytes.extend_from_slice(moof);
 
         let body = HlsBody::Resource(Bytes::from(seg_bytes));
-        let result =
-            inject_segment_events(&trunk, &SplicedSegments::default(), "seg-1-1.m4s", body);
+        let result = present_segment(
+            &trunk,
+            &spliced_segments(),
+            "seg-1-1.m4s",
+            Container::Fmp4,
+            body,
+        );
 
         let HlsBody::Resource(result_bytes) = result else {
             panic!("expected Resource body");
@@ -1298,10 +1137,11 @@ mod tests {
         let mut seg_bytes = Vec::new();
         seg_bytes.extend_from_slice(&styp);
         seg_bytes.extend_from_slice(b"moof_placeholder");
-        let result = inject_segment_events(
+        let result = present_segment(
             &trunk,
-            &SplicedSegments::default(),
+            &spliced_segments(),
             "seg-1-1.m4s",
+            Container::Fmp4,
             HlsBody::Resource(Bytes::from(seg_bytes)),
         );
         let HlsBody::Resource(out) = result else {
@@ -1344,8 +1184,13 @@ mod tests {
         let trunk = event_trunk();
 
         let init_body = HlsBody::Resource(Bytes::from(vec![0xAA; 8]));
-        let init_result =
-            inject_segment_events(&trunk, &SplicedSegments::default(), "init-1.mp4", init_body);
+        let init_result = present_segment(
+            &trunk,
+            &spliced_segments(),
+            "init-1.mp4",
+            Container::Fmp4,
+            init_body,
+        );
         let HlsBody::Resource(init_bytes) = init_result else {
             panic!("init expected Resource body");
         };
@@ -1355,8 +1200,13 @@ mod tests {
         let seg_body = HlsBody::Resource(Bytes::from(vec![
             0x00, 0x00, 0x00, 0x0C, b's', b't', b'y', b'p', 0, 0, 0, 0,
         ]));
-        let seg_result =
-            inject_segment_events(&trunk, &SplicedSegments::default(), "seg-1-2.m4s", seg_body);
+        let seg_result = present_segment(
+            &trunk,
+            &spliced_segments(),
+            "seg-1-2.m4s",
+            Container::Fmp4,
+            seg_body,
+        );
         let HlsBody::Resource(seg_bytes) = seg_result else {
             panic!("segment expected Resource body");
         };
@@ -1640,6 +1490,47 @@ mod tests {
         assert_eq!(body_bytes(resp).await.len(), 100);
     }
 
+    /// A range the request did make is answered exactly: the span's bytes
+    /// with `206` and its `Content-Range`, never an empty body standing in
+    /// for a span outside the resource.
+    #[tokio::test]
+    async fn range_answered_is_the_spans_own_bytes() {
+        let route = range_route();
+        let resp = dynamic_file(
+            State(route),
+            hdr("range", "bytes=90-99"),
+            Path("seg-1-1.m4s".to_string()),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+        let cr = resp
+            .headers()
+            .get(axum::http::header::CONTENT_RANGE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_string();
+        assert_eq!(cr, "bytes 90-99/100");
+        assert_eq!(body_bytes(resp).await, (90..100u8).collect::<Vec<_>>());
+    }
+
+    /// The body handed to a range answer is the resource's whole bytes: a
+    /// short body would answer a span it does not hold.
+    #[tokio::test]
+    async fn a_range_answer_carries_the_span_out_of_the_whole_body() {
+        let body = Bytes::from((0..100u8).collect::<Vec<_>>());
+        let mut h = hdr("range", "bytes=90-99");
+        let resp = http::range_response(&h, body.clone(), "video/mp4");
+        assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(body_bytes(resp).await, (90..100u8).collect::<Vec<_>>());
+
+        h.insert(
+            axum::http::header::RANGE,
+            axum::http::HeaderValue::from_static("bytes=100-199"),
+        );
+        let unsatisfiable = http::range_response(&h, body, "video/mp4");
+        assert_eq!(unsatisfiable.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+    }
+
     #[tokio::test]
     async fn range_404_resource_with_range_still_404() {
         let route = range_route();
@@ -1654,7 +1545,8 @@ mod tests {
 
     #[tokio::test]
     async fn range_applies_to_spliced_bytes() {
-        // Build a route whose segment has events so inject_segment_events changes bytes.
+        // A segment the origin presents with its event boxes spliced in: the
+        // range is measured on the bytes actually served.
         // We test the helper directly with spliced bytes.
         let trunk = event_trunk();
         let styp: [u8; 12] = [0, 0, 0, 12, b's', b't', b'y', b'p', b'm', b's', b'd', b'h'];
@@ -1662,8 +1554,13 @@ mod tests {
         seg_bytes.extend_from_slice(&styp);
         seg_bytes.extend_from_slice(b"moof_placeholder");
         let body = HlsBody::Resource(Bytes::from(seg_bytes.clone()));
-        let spliced =
-            inject_segment_events(&trunk, &SplicedSegments::default(), "seg-1-1.m4s", body);
+        let spliced = present_segment(
+            &trunk,
+            &spliced_segments(),
+            "seg-1-1.m4s",
+            Container::Fmp4,
+            body,
+        );
         let HlsBody::Resource(spliced_bytes) = spliced else {
             panic!("expected resource");
         };
@@ -1728,8 +1625,13 @@ mod tests {
 
         // compute spliced bytes
         let body = HlsBody::Resource(Bytes::from(seg_bytes.clone()));
-        let spliced =
-            inject_segment_events(&trunk, &SplicedSegments::default(), "seg-1-1.m4s", body);
+        let spliced = present_segment(
+            &trunk,
+            &spliced_segments(),
+            "seg-1-1.m4s",
+            Container::Fmp4,
+            body,
+        );
         let HlsBody::Resource(spliced_bytes) = spliced else {
             panic!("expected resource");
         };
@@ -1903,79 +1805,5 @@ mod tests {
             serving.latest_progress(),
             (media_plane::ids::SegmentSeq::new(2), 2)
         );
-    }
-
-    /// A spliced-segment cache hit needs the whole identity: sequence number,
-    /// the source bytes' address and length, and the event set. A hit on
-    /// fewer of those serves bytes spliced for different media.
-    #[test]
-    fn the_spliced_cache_key_is_the_whole_segment_identity() {
-        let cache = SplicedSegments::default();
-        let source = bytes::Bytes::from(vec![1u8, 2, 3, 4]);
-        let events = vec![9u8, 9];
-        let result = bytes::Bytes::from(vec![7u8, 7]);
-        cache.insert(4, source.clone(), events.clone(), result.clone());
-        assert_eq!(cache.get(4, &source, &events), Some(result));
-        assert_eq!(
-            cache.get(4, &bytes::Bytes::from(vec![1u8, 2, 3, 4]), &events),
-            None,
-            "a different allocation of the same bytes is a different source"
-        );
-        assert_eq!(
-            cache.get(4, &source.slice(0..2), &events),
-            None,
-            "a different length at the same address is a different source"
-        );
-        assert_eq!(cache.get(4, &source, &[0u8]), None, "different events");
-        assert_eq!(cache.get(5, &source, &events), None, "different segment");
-    }
-
-    /// The cache keeps at most `SPLICED_SEGMENTS_KEPT` entries, evicting the
-    /// oldest: it must not grow without bound.
-    #[test]
-    fn the_spliced_cache_evicts_its_oldest_entry_at_capacity() {
-        let cache = SplicedSegments::default();
-        let sources: Vec<bytes::Bytes> = (1..=SPLICED_SEGMENTS_KEPT as u32 + 1)
-            .map(|seq| bytes::Bytes::from(vec![seq as u8; 8]))
-            .collect();
-        for (index, source) in sources.iter().enumerate() {
-            cache.insert(
-                index as u32 + 1,
-                source.clone(),
-                Vec::new(),
-                bytes::Bytes::from(vec![0u8; 2]),
-            );
-        }
-        assert_eq!(
-            cache.get(1, &sources[0], &[]),
-            None,
-            "the oldest entry must be evicted"
-        );
-        assert!(
-            cache.get(2, &sources[1], &[]).is_some(),
-            "everything inside the kept window must still hit"
-        );
-        assert!(
-            cache
-                .get(
-                    SPLICED_SEGMENTS_KEPT as u32 + 1,
-                    &sources[SPLICED_SEGMENTS_KEPT],
-                    &[]
-                )
-                .is_some(),
-            "the newest entry must hit"
-        );
-    }
-
-    /// A media time past the 32-bit id space folds into it instead of
-    /// panicking, and the derived id stays unique within the segment.
-    #[test]
-    fn an_over_32_bit_media_time_folds_into_the_id_space() {
-        let mut used = std::collections::HashSet::new();
-        let media_time = u64::from(u32::MAX) * 2;
-        let first = unique_emsg_id(None, media_time, &mut used);
-        assert_eq!(first, 0);
-        let second = unique_emsg_id(None, media_time, &mut used);
-        assert_eq!(second, 1, "the walk moves past an id already emitted");
     }
 }

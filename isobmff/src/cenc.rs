@@ -1031,6 +1031,9 @@ pub struct SchemeTypeBox {
     pub scheme_type: [u8; crate::box_types::BOX_TYPE_SIZE],
     pub scheme_version: u32,
     pub scheme_uri: Option<Vec<u8>>,
+    /// Bytes after `scheme_version` when the `scheme_uri` flag is clear, as
+    /// read, so the box writes back to its own bytes.
+    pub trailing: Vec<u8>,
 }
 
 impl SchemeTypeBox {
@@ -1048,10 +1051,11 @@ impl SchemeTypeBox {
         let mut scheme_type = [0u8; crate::box_types::BOX_TYPE_SIZE];
         scheme_type.copy_from_slice(&bytes[0..crate::box_types::BOX_TYPE_SIZE]);
         let scheme_version = u32_at(bytes, crate::box_types::BOX_TYPE_SIZE);
-        let scheme_uri = if (flags & SCHM_FLAG_HAS_SCHEME_URI) != 0 {
-            Some(bytes[AUX_INFO_LEN..].to_vec())
+        let rest = bytes[AUX_INFO_LEN..].to_vec();
+        let (scheme_uri, trailing) = if (flags & SCHM_FLAG_HAS_SCHEME_URI) != 0 {
+            (Some(rest), Vec::new())
         } else {
-            None
+            (None, rest)
         };
         Ok(Self {
             version: _version,
@@ -1059,6 +1063,7 @@ impl SchemeTypeBox {
             scheme_type,
             scheme_version,
             scheme_uri,
+            trailing,
         })
     }
 }
@@ -1070,6 +1075,7 @@ impl Serialize for SchemeTypeBox {
         if let Some(ref uri) = self.scheme_uri {
             n += uri.len();
         }
+        n += self.trailing.len();
         crate::box_types::box_len(n)
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
@@ -1092,6 +1098,8 @@ impl Serialize for SchemeTypeBox {
             buf[c..c + uri.len()].copy_from_slice(uri);
             c += uri.len();
         }
+        buf[c..c + self.trailing.len()].copy_from_slice(&self.trailing);
+        c += self.trailing.len();
         Ok(c)
     }
 }
@@ -1129,6 +1137,50 @@ impl SchemeInformationBox {
                 b.serialize_into(&mut whole).ok()?;
                 crate::oma_drm::KmsBox::parse(&whole).ok()
             })
+    }
+}
+
+impl SchemeInformationBox {
+    fn typed_extra<T>(&self, fourcc: [u8; crate::box_types::BOX_TYPE_SIZE]) -> Option<T>
+    where
+        T: for<'b> Parse<'b, Error = Error> + Serialize<Error = Error>,
+    {
+        self.extra_boxes
+            .iter()
+            .filter(|b| b.box_type == fourcc)
+            .find_map(crate::box_support::typed_child)
+    }
+
+    /// The PIFF Track Encryption box (PIFF 1.1 5.3.3) a `piff`-scheme
+    /// track's `schi` carries, read from the carried children.
+    #[must_use]
+    pub fn piff_track_encryption(&self) -> Option<crate::piff::PiffTrackEncryptionBox> {
+        self.typed_extra(crate::box_types::UUID)
+    }
+
+    /// The Adobe DRM key management system box (`adkm`, F4V 10.1
+    /// 2.8.8.8.1) an `adkm`-scheme track's `schi` carries.
+    #[must_use]
+    pub fn adobe_kms(&self) -> Option<crate::adobe::AdobeKmsBox> {
+        self.typed_extra(crate::adobe::ADKM)
+    }
+
+    /// The ISMACryp key management system box (`iKMS`, ISMA E&A 1.1 9.2.2).
+    #[must_use]
+    pub fn isma_kms(&self) -> Option<crate::isma::KmsBox> {
+        self.typed_extra(crate::isma::IKMS)
+    }
+
+    /// The ISMACryp sample format box (`iSFM`, ISMA E&A 1.1 9.2.2).
+    #[must_use]
+    pub fn isma_sample_format(&self) -> Option<crate::isma::SampleFormatBox> {
+        self.typed_extra(crate::isma::ISFM)
+    }
+
+    /// The ISMACryp salt box (`iSLT`, ISMA E&A 1.1 9.2.2).
+    #[must_use]
+    pub fn isma_salt(&self) -> Option<crate::isma::SaltBox> {
+        self.typed_extra(crate::isma::ISLT)
     }
 }
 
@@ -2412,6 +2464,7 @@ mod tests {
             scheme_type: *b"cenc",
             scheme_version: 0x0001_0000,
             scheme_uri: None,
+            trailing: alloc::vec::Vec::new(),
         };
         let mut schm_bytes = alloc::vec![0u8; schm.serialized_len()];
         schm.serialize_into(&mut schm_bytes).unwrap();

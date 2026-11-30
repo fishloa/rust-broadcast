@@ -250,6 +250,7 @@ use broadcast_core::damage::{
 };
 use broadcast_core::timescale::Timescale;
 use core::num::NonZeroUsize;
+use mpeg_ts::descriptor_loop::RawDescriptorLoop;
 use mpeg_ts::pid::Pid;
 
 use broadcast_common::{Demand, Stage, Timestamp};
@@ -268,26 +269,29 @@ use crate::nal_params::{ParamKind, parameter_set_is_valid};
 use crate::pipeline::{CodecConfig, DataCarriage, Provenance, Sample, SampleFlags, TrackSpec};
 use broadcast_bitstream::HdrStaticMetadata;
 use broadcast_bitstream::Mpeg2SeqHeader;
-use broadcast_bitstream::MpegAudioFrameHeader;
 use broadcast_bitstream::aac_asc::{
-    ADTS_BLOCK_POSITION_SIZE, ADTS_CRC_SIZE, ADTS_HEADER_SIZE, AdtsHeader, AudioSpecificConfig,
-    SamplingFrequencyIndex, adts_header_len, parse_adts_header,
+    ADTS_HEADER_SIZE, AudioSpecificConfig, SamplingFrequencyIndex, adts_header_len,
 };
 use broadcast_bitstream::ac3_syncframe::{
-    AC3_SAMPLES_PER_SYNCFRAME, AC3_SYNCWORD, Ac3SyncframeInfo, EAC3_STRMTYP_DEPENDENT,
-    Ec3SyncframeInfo, ec3_specific_box_from_syncframes,
+    AC3_SAMPLES_PER_SYNCFRAME, Ac3SyncframeInfo, EAC3_STRMTYP_DEPENDENT, Ec3SyncframeInfo,
+    ec3_specific_box_from_syncframes,
 };
 use broadcast_bitstream::annexb::{
     NAL_LENGTH_SIZE_MINUS_ONE, annexb_to_length_prefixed, iter_annexb_nals,
 };
-use broadcast_bitstream::dts_core::{DTS_CORE_SYNC_WORD, DtsCoreFrameInfo};
+use broadcast_bitstream::dts_core::DtsCoreFrameInfo;
+use broadcast_bitstream::frame::split_frames_with_tail;
+use broadcast_bitstream::frame::{
+    Ac3Sync, AdtsSync, DtsSync, Eac3Sync, FrameScan, FrameSync, MpegAudioSync, SyncParse, find_sync,
+};
 use broadcast_bitstream::mhas::find_mpegh3da_config;
 use broadcast_bitstream::nal::HEVC_PREFIX_SEI_NUT;
 use broadcast_bitstream::nal::{
     AVC_NAL_PPS, AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec, access_unit_is_rap, is_keyframe_nal,
     nal_unit_type,
 };
-use broadcast_core::wire::{be_u16, u16_at};
+use broadcast_core::wire::be_u16;
+use dvb_si::descriptors::dovi_video_stream::DoviVideoStreamDescriptor;
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use isobmff::hevc_config::{HEVCConfigurationBox, HEVCDecoderConfigurationRecord};
 use isobmff::mp4esds::{
@@ -307,10 +311,6 @@ pub(crate) const TABLE_ID_PAT: u8 = 0x00;
 /// `table_id` of a PMT section (§2.4.4.9, Table 2-31).
 #[cfg(test)]
 pub(crate) const TABLE_ID_PMT: u8 = 0x02;
-/// Long-form section header length before the table body: `table_id`(1) +
-/// flags/`section_length`(2) + `table_id_extension`(2) + version/cni(1) +
-/// `section_number`(1) + `last_section_number`(1) = 8 (§2.4.4.1).
-const SECTION_HEADER_LEN: usize = 8;
 /// Mask for the 5-bit `version_number` within a long-form section's byte 5
 /// (§2.4.4.1: `reserved`(2) + `version_number`(5) + `current_next_indicator`(1)),
 /// Bit for `current_next_indicator` within a long-form section's byte 5
@@ -318,20 +318,18 @@ const SECTION_HEADER_LEN: usize = 8;
 /// not-yet-applicable "next" table (parsed, never acted on).
 const CURRENT_NEXT_INDICATOR_BIT: u8 = 0x01;
 /// Trailing `CRC_32` on every long-form PSI section (§2.4.4.1).
+#[cfg(test)]
 const CRC32_LEN: usize = 4;
 /// `section_syntax_indicator` bit within a section's byte 1 (§2.4.4.1). `1`
 /// marks the long form — a `table_id_extension`/`version_number` header **and**
 /// a trailing [`CRC32_LEN`]-byte `CRC_32`. A PAT (§2.4.4.4 Table 2-30) and a
 /// PMT (§2.4.4.9 Table 2-33) both fix it at `1`, so a PAT/PMT section that
 /// clears it is malformed and carries no CRC to check.
+#[cfg(test)]
 const SECTION_SYNTAX_INDICATOR_BIT: u8 = 0x80;
 /// Mask for the 12-bit `section_length` high nibble (byte 1 of a section).
+#[cfg(test)]
 const SECTION_LENGTH_HI_MASK: u8 = 0x0F;
-/// Offset of `section_length`'s low byte in a PSI section header (§2.4.4.1).
-const SECTION_LENGTH_LO_OFFSET: usize = 2;
-/// Bytes a PSI section's `section_length` counts from: `table_id` plus the
-/// 2-byte length field itself (§2.4.4.1).
-const SECTION_LENGTH_FIELD_END: usize = 3;
 /// Offset of the `version_number`/`current_next_indicator` byte in a long-form
 /// PSI section (§2.4.4.1).
 const CURRENT_NEXT_INDICATOR_OFFSET: usize = 5;
@@ -365,9 +363,6 @@ const TS_HEADER_LEN: usize = 4;
 const AF_LENGTH_OFFSET: usize = TS_HEADER_LEN;
 /// Offset of the adaptation-field flags byte.
 const AF_FLAGS_OFFSET: usize = TS_HEADER_LEN + 1;
-/// `discontinuity_indicator` is the top bit of the adaptation-field flags byte
-/// (§2.4.3.5).
-const AF_DISCONTINUITY_INDICATOR: u8 = 0x80;
 /// Offset just past `PES_packet_length` within a PES packet — the first 6
 /// bytes are `packet_start_code_prefix`(3) + `stream_id`(1) +
 /// `PES_packet_length`(2) (ISO/IEC 13818-1 §2.4.3.7, Table 2-21).
@@ -479,10 +474,6 @@ const HVCC_AVG_FRAME_RATE_UNSPEC: u16 = 0;
 /// `min_spatial_segmentation_idc = 0` (no constraint) — §8.3.3.1.2.
 const HVCC_MIN_SPATIAL_SEGMENTATION_UNSPEC: u16 = 0;
 
-/// Bytes of an MPEG-2 descriptor header: `descriptor_tag`(8) +
-/// `descriptor_length`(8) (ISO/IEC 13818-1 §2.6).
-pub(crate) const DESCRIPTOR_HEADER_LEN: usize = 2;
-
 /// `esds` `objectTypeIndication` for MPEG-2 Main Visual (ISO/IEC 14496-1 Table 5).
 /// `pub(crate)`: also used by `ps_demux` (C6, #1009) to build the same `esds`.
 pub(crate) const OTI_MPEG2_VIDEO_MAIN: u8 = 0x61;
@@ -543,31 +534,6 @@ const MPEGH_CONFIG_LEN_MAX: usize = u16::MAX as usize;
 const VIDEO_TIMESCALE: Timescale = broadcast_core::timescale!(crate::rtp::VIDEO_CLOCK_RATE);
 /// Samples per AAC access unit (ISO/IEC 14496-3 — one frame = 1024 samples).
 const AAC_SAMPLES_PER_FRAME: u32 = 1024;
-/// Bytes of an MPEG audio frame header (ISO/IEC 11172-3 §2.4.1.3).
-const MPEG_AUDIO_FRAME_HEADER_LEN: usize = core::mem::size_of::<u32>();
-
-/// MPEG-2 video `picture_start_code` (0x00000100) — ISO/IEC 13818-2 §6.2.3.
-/// `pub(crate)`: also used by `ps_demux` (C6, #1009) to split/flag MPEG-2
-/// pictures the same way this module does.
-pub(crate) const MPEG2_PICTURE_START_CODE: u8 = 0x00;
-/// `picture_coding_type` value for an intra-coded (I) picture — §6.3.9 Table 6-12.
-pub(crate) const MPEG2_PICTURE_CODING_TYPE_I: u8 = 0x01;
-
-/// A `00 00 01` start-code prefix (ITU-T H.264 Annex B).
-const START_CODE_PREFIX: [u8; 3] = [0x00, 0x00, 0x01];
-/// Bytes of a start code: the prefix plus its code byte.
-const START_CODE_LEN: usize = START_CODE_PREFIX.len() + 1;
-/// Offset of `picture_coding_type`'s byte from a `picture_start_code`: the
-/// start code, then `temporal_reference`'s high 8 bits (§6.2.3).
-const PICTURE_CODING_TYPE_OFFSET: usize = START_CODE_LEN + 1;
-/// Bytes from a `picture_start_code` through the byte carrying
-/// `picture_coding_type` (§6.2.3).
-const PICTURE_CODING_TYPE_HEADER_LEN: usize = START_CODE_LEN + 2;
-/// Bit position of `picture_coding_type` in its byte, below the 2-bit tail of
-/// `temporal_reference` (§6.3.9).
-const PICTURE_CODING_TYPE_SHIFT: u32 = 3;
-/// `picture_coding_type` occupies 3 bits (§6.3.9).
-const PICTURE_CODING_TYPE_MASK: u8 = 0x07;
 
 /// 33-bit PTS/DTS modulus, for wrap-around unrolling (§2.4.3.7, 90 kHz clock).
 /// Alias for [`broadcast_common::clock33::WRAP_33BIT`] — the actual
@@ -677,24 +643,20 @@ impl Codec {
             return self;
         }
         if stream_type == STREAM_TYPE_PES_PRIVATE
-            && crate::dovi_descriptor::has_registration_descriptor(descriptors)
-            && let Some(d) = crate::dovi_descriptor::find_video_stream_descriptor(descriptors)
+            && DoviVideoStreamDescriptor::is_registered(descriptors)
+            && let Some(d) = DoviVideoStreamDescriptor::find(descriptors)
             && d.record.bl_present
             && d.record.is_hevc_profile()
         {
             return Codec::Hevc;
         }
-        let mut off = 0usize;
-        while off + DESCRIPTOR_HEADER_LEN <= descriptors.len() {
-            let tag = descriptors[off];
-            let len = descriptors[off + 1] as usize;
+        for tag in RawDescriptorLoop::new(descriptors).tags() {
             match tag {
                 DESC_TAG_AC3 => return Codec::Ac3,
                 DESC_TAG_ENHANCED_AC3 => return Codec::Eac3,
                 DESC_TAG_DTS => return Codec::Dts,
                 _ => {}
             }
-            off += DESCRIPTOR_HEADER_LEN + len;
         }
         self
     }
@@ -767,46 +729,20 @@ fn rescale_to_track(anchor_90k: i128, timescale: broadcast_core::timescale::Time
     ))
 }
 
-/// Whether an MPEG-2 video access unit is a random-access point: it carries a
-/// `sequence_header()` (0x000001B3) or its `picture_header()` codes an I-frame
-/// (`picture_coding_type == 1`) — ISO/IEC 13818-2 §6.2.2.1 / §6.3.9.
-pub(crate) fn mpeg2_is_sync(au: &[u8]) -> bool {
-    let mut i = 0usize;
-    while i + START_CODE_LEN <= au.len() {
-        if au[i..i + START_CODE_PREFIX.len()] == START_CODE_PREFIX {
-            let code = au[i + START_CODE_PREFIX.len()];
-            if code
-                == broadcast_bitstream::SEQUENCE_HEADER_CODE
-                    [broadcast_bitstream::SEQUENCE_HEADER_CODE.len() - 1]
-            {
-                return true;
-            }
-            if code == MPEG2_PICTURE_START_CODE && i + PICTURE_CODING_TYPE_HEADER_LEN <= au.len() {
-                // picture_coding_type = bits [5:3] of the byte after temporal_ref
-                // high byte: header = temporal_reference(10) + coding_type(3).
-                let pct = (au[i + PICTURE_CODING_TYPE_OFFSET] >> PICTURE_CODING_TYPE_SHIFT)
-                    & PICTURE_CODING_TYPE_MASK;
-                return pct == MPEG2_PICTURE_CODING_TYPE_I;
-            }
-        }
-        i += 1;
-    }
-    false
-}
-
 /// Counts one byte-offset probe of a codec-config sync scanner
-/// ([`find_mpeg_audio_sync`] / [`find_adts_sync`]).
+/// ([`find_sync`]).
 ///
 /// Test-only instrumentation for the r04-W47 complexity bound: the codec probes
 /// must scan the *newest* access unit only, so the total probes a demux spends
 /// on a never-resolving PID must stay proportional to the input length, not to
 /// its square. The counter is read by
 /// `probe_sync_scan_work_is_linear_in_the_input_not_quadratic`, which asserts
-/// the bound, and is incremented at the actual scan site (inside the sync loop)
-/// rather than re-derived by the test, so the number it measures is the work
-/// the demux really did. Per-thread because the crate's own test suite runs in
-/// parallel: a process-wide counter would be summed across unrelated tests, so
-/// the bound would measure other tests' demux work instead of this one's.
+/// the bound, and is incremented where the scan really looks at a byte (the
+/// frame walk reports every offset it examines) rather than re-derived by the
+/// test, so the number it measures is the work the demux really did.
+/// Per-thread because the crate's own test suite runs in parallel: a
+/// process-wide counter would be summed across unrelated tests, so the bound
+/// would measure other tests' demux work instead of this one's.
 ///
 /// Compiled only for the test build — the crate is `no_std`, where
 /// `thread_local!` is not available, and nothing outside a test reads it.
@@ -825,17 +761,11 @@ mod probe_counter {
     }
 }
 
-/// Record one scan-site byte probe (see [`probe_counter`]).
-#[cfg(test)]
-fn record_sync_probe() {
-    probe_counter::record();
-}
-
 /// Record one pass of a codec-config probe over an access unit.
 ///
 /// The H.264/HEVC probes have no byte-by-byte *sync* scan — they walk the
 /// access unit's NAL units with [`iter_annexb_nals`], which itself scans for
-/// start codes — so `record_sync_probe` does not see them. This counter does,
+/// start codes — so a counted frame walk does not see them. This counter does,
 /// making the "scan only the newest access unit" bound measurable for every
 /// probe kind (r04-W47 review).
 #[cfg(test)]
@@ -848,37 +778,30 @@ fn record_probe_pass() {
 #[inline(always)]
 fn record_probe_pass() {}
 
-/// Non-test build: nothing to record.
-#[cfg(not(test))]
-#[inline(always)]
-fn record_sync_probe() {}
-
-/// Read this thread's probe total (see [`record_sync_probe`]).
+/// Read this thread's probe total (see [`probe_counter`]).
 #[cfg(test)]
 fn sync_probes() -> u64 {
     probe_counter::read()
 }
 
-/// Scan forward from the start of `data` for the first byte offset carrying a
-/// valid MPEG audio frame header, returning that offset and the parsed
-/// header. A broadcast MP2-in-PES payload is not guaranteed to start on a
-/// frame boundary (issue #638: a real DVB-S multiplexer routinely splits PES
-/// payloads without regard to the ~1253/1254-byte frame length) -- this
-/// resyncs instead of requiring the syncword at offset 0. Bytes before the
-/// returned offset are garbage that no frame header could be found in; the
-/// tail of a frame that began in the previous PES payload is completed by the
-/// per-PID carry buffer ([`AudioAnchor::carry`], issue #1160) before this scan
-/// ever sees it.
-fn find_mpeg_audio_sync(data: &[u8]) -> Option<(usize, MpegAudioFrameHeader)> {
-    let mut off = 0usize;
-    while off + MPEG_AUDIO_FRAME_HEADER_LEN <= data.len() {
-        record_sync_probe();
-        if let Ok(hdr) = MpegAudioFrameHeader::parse(&data[off..]) {
-            return Some((off, hdr));
-        }
-        off += 1;
-    }
-    None
+/// The header walk one codec-config probe runs over `data`, every byte the
+/// walk examines counted by [`probe_counter`] (the bytes it skips and the
+/// header it reads), so a rescan of an accumulated backlog shows up
+/// immediately rather than being absorbed by a per-pass count.
+#[cfg(test)]
+fn counted_scan<T>(_data: &[u8], walk: impl FnOnce(&mut FrameScan<'_>) -> T) -> T {
+    let mut count = || {
+        probe_counter::record();
+        core::ops::ControlFlow::Continue(())
+    };
+    walk(&mut FrameScan::from_probe(&mut count))
+}
+
+/// Non-test build: the walk runs unchanged, its probes going nowhere.
+#[cfg(not(test))]
+#[inline(always)]
+fn counted_scan<T>(_data: &[u8], walk: impl FnOnce(&mut FrameScan<'_>) -> T) -> T {
+    walk(&mut FrameScan::new())
 }
 
 /// Upper bound, in bytes, on one per-PID audio carry buffer (issue #1160).
@@ -894,446 +817,10 @@ fn find_mpeg_audio_sync(data: &[u8]) -> Option<(usize, MpegAudioFrameHeader)> {
 /// hostile input can never grow this buffer.
 const AUDIO_CARRY_MAX_BYTES: usize = 16_384;
 
-/// Outcome of looking for one frame header at the start of a buffer.
-enum SyncParse<H> {
-    /// A valid header, and the whole frame's length in bytes (header included).
-    Frame(H, usize),
-    /// Too few bytes to decide (the buffer may be the front of a header).
-    NeedMore,
-    /// Not a frame start.
-    NotSync,
-}
-
-/// One audio framing's header-walk rules, so [`split_frames_with_tail`] is a
-/// single implementation for every codec whose frames can straddle a PES
-/// boundary (MPEG audio, ADTS, AC-3, E-AC-3, DTS core).
-trait FrameSync {
-    /// Parsed header.
-    type Hdr: Copy;
-    /// Smallest legitimate frame length: a header claiming less is degenerate.
-    const MIN_FRAME_LEN: usize;
-    /// Look for a header at the start of `data`.
-    fn parse(data: &[u8]) -> SyncParse<Self::Hdr>;
-    /// Could `prefix` be the front of a header whose remainder has not arrived?
-    fn is_partial_sync(prefix: &[u8]) -> bool;
-    /// Does a frame with this header belong to the access unit of the frame
-    /// before it (E-AC-3 dependent substreams)?
-    fn folds_into_previous(_hdr: &Self::Hdr) -> bool {
-        false
-    }
-    /// Does an unfinished `tail` (a frame start that runs past the buffer) begin
-    /// a new access unit, as opposed to a dependent substream of the previous
-    /// one? Only E-AC-3 distinguishes them (issue #1186).
-    fn tail_starts_new_unit(_tail: &[u8]) -> bool {
-        true
-    }
-    /// The sample bytes of a whole frame, given the `header_len` bytes the
-    /// caller's shape says to strip. `None` when nothing follows the header.
-    fn payload<'a>(
-        _hdr: &Self::Hdr,
-        frame: &'a [u8],
-        header_len: usize,
-    ) -> Option<alloc::borrow::Cow<'a, [u8]>> {
-        (frame.len() > header_len).then(|| frame[header_len..].into())
-    }
-}
-
-/// Is `prefix` a leading part of (or equal to) `sync`?
-fn is_sync_prefix(prefix: &[u8], sync: &[u8]) -> bool {
-    prefix.iter().zip(sync).all(|(a, b)| a == b)
-}
-
-/// MPEG-1/2 audio framing (ISO/IEC 11172-3 §2.4.1.3).
-struct MpegAudioSync;
-
-impl FrameSync for MpegAudioSync {
-    type Hdr = MpegAudioFrameHeader;
-    const MIN_FRAME_LEN: usize = 4;
-    fn parse(data: &[u8]) -> SyncParse<Self::Hdr> {
-        if data.len() < Self::MIN_FRAME_LEN {
-            return SyncParse::NeedMore;
-        }
-        match MpegAudioFrameHeader::parse(data) {
-            Ok(hdr) => SyncParse::Frame(hdr, hdr.frame_length()),
-            Err(_) => SyncParse::NotSync,
-        }
-    }
-    fn is_partial_sync(prefix: &[u8]) -> bool {
-        // 11-bit all-ones syncword: byte 0 is 0xFF, byte 1's top three bits set.
-        const SYNC_HI_BYTE: u8 = 0xFF;
-        const SYNC_LO_MASK: u8 = 0xE0;
-        prefix.first() == Some(&SYNC_HI_BYTE)
-            && prefix
-                .get(1)
-                .is_none_or(|b| b & SYNC_LO_MASK == SYNC_LO_MASK)
-    }
-}
-
-/// ADTS framing (ISO/IEC 13818-7 §6.2).
-struct AdtsSync;
-
-impl FrameSync for AdtsSync {
-    type Hdr = AdtsHeader;
-    const MIN_FRAME_LEN: usize = ADTS_HEADER_SIZE;
-    fn payload<'a>(
-        hdr: &Self::Hdr,
-        frame: &'a [u8],
-        _header_len: usize,
-    ) -> Option<alloc::borrow::Cow<'a, [u8]>> {
-        adts_frame_payload(hdr, frame)
-    }
-    fn parse(data: &[u8]) -> SyncParse<Self::Hdr> {
-        if data.len() < ADTS_HEADER_SIZE {
-            return SyncParse::NeedMore;
-        }
-        match parse_adts_header(data) {
-            Ok(hdr) => SyncParse::Frame(hdr, hdr.frame_length() as usize),
-            Err(_) => SyncParse::NotSync,
-        }
-    }
-    fn is_partial_sync(prefix: &[u8]) -> bool {
-        // 12-bit all-ones syncword.
-        const SYNC_HI_BYTE: u8 = 0xFF;
-        const SYNC_LO_MASK: u8 = 0xF0;
-        prefix.first() == Some(&SYNC_HI_BYTE)
-            && prefix
-                .get(1)
-                .is_none_or(|b| b & SYNC_LO_MASK == SYNC_LO_MASK)
-    }
-}
-
-/// Map a header-parse result to a [`SyncParse`]: running out of bytes is
-/// "need more", any other error is "not a frame".
-fn sync_from_parse<H>(
-    r: core::result::Result<H, broadcast_bitstream::Error>,
-    frame_len: impl FnOnce(&H) -> Option<usize>,
-) -> SyncParse<H> {
-    match r {
-        Ok(h) => match frame_len(&h) {
-            Some(len) if len != 0 => SyncParse::Frame(h, len),
-            _ => SyncParse::NotSync,
-        },
-        Err(broadcast_bitstream::Error::BufferTooShort(..)) => SyncParse::NeedMore,
-        Err(_) => SyncParse::NotSync,
-    }
-}
-
-/// `syncword` of AC-3 / E-AC-3 as bytes (ETSI TS 102 366 §4.3.1).
-const AC3_SYNC_BYTES: [u8; 2] = AC3_SYNCWORD.to_be_bytes();
-
-/// AC-3 framing (ETSI TS 102 366 §4.3 syncinfo, Table 4.13 frame sizes).
-struct Ac3Sync;
-
-impl FrameSync for Ac3Sync {
-    type Hdr = Ac3SyncframeInfo;
-    const MIN_FRAME_LEN: usize = 8;
-    fn parse(data: &[u8]) -> SyncParse<Self::Hdr> {
-        if data.len() < AC3_SYNC_BYTES.len() {
-            return SyncParse::NeedMore;
-        }
-        if data[..AC3_SYNC_BYTES.len()] != AC3_SYNC_BYTES {
-            return SyncParse::NotSync;
-        }
-        sync_from_parse(Ac3SyncframeInfo::parse_at(data, 0), |i| i.frame_len_bytes())
-    }
-    fn is_partial_sync(prefix: &[u8]) -> bool {
-        is_sync_prefix(prefix, &AC3_SYNC_BYTES)
-    }
-}
-
-/// Bit position of `strmtyp`, the top two bits of the byte after the E-AC-3
-/// syncword (ETSI TS 102 366 §E.1.2.2).
-const EAC3_STRMTYP_SHIFT: u32 = 6;
-/// Bit position of `bsid`, the low 5 bits of an AC-3 syncframe's byte 5
-/// (ETSI TS 102 366 §4.3.1).
-const AC3_BSID_SHIFT: u32 = 3;
-
-/// E-AC-3 framing (ETSI TS 102 366 Annex E §E.1.2.2); a dependent substream
-/// (`strmtyp == 1`) folds into the access unit of the frame before it.
-struct Eac3Sync;
-
-impl FrameSync for Eac3Sync {
-    type Hdr = Ec3SyncframeInfo;
-    const MIN_FRAME_LEN: usize = 8;
-    fn parse(data: &[u8]) -> SyncParse<Self::Hdr> {
-        if data.len() < AC3_SYNC_BYTES.len() {
-            return SyncParse::NeedMore;
-        }
-        if data[..AC3_SYNC_BYTES.len()] != AC3_SYNC_BYTES {
-            return SyncParse::NotSync;
-        }
-        // `frmsiz` = "number of 16-bit words in the syncframe, minus 1".
-        sync_from_parse(Ec3SyncframeInfo::parse_at(data, 0), |i| {
-            Some((i.frmsiz() as usize + 1) * core::mem::size_of::<u16>())
-        })
-    }
-    fn is_partial_sync(prefix: &[u8]) -> bool {
-        is_sync_prefix(prefix, &AC3_SYNC_BYTES)
-    }
-    fn folds_into_previous(hdr: &Self::Hdr) -> bool {
-        hdr.strmtyp() == EAC3_STRMTYP_DEPENDENT
-    }
-    /// `strmtyp` is the top two bits of the byte after the syncword (ETSI TS
-    /// 102 366 §E.1.2.2). Until that byte has arrived the type is unknown and
-    /// the tail is not counted as commencing an access unit: a dependent
-    /// substream must not move the timeline anchor (issue #1186).
-    ///
-    /// An AC-3 syncframe standing as independent substream 0 (`bsid` <= 8,
-    /// byte 5) has `crc1` where an E-AC-3 header has `strmtyp`, so once `bsid`
-    /// is visible it is what decides; before that a byte that *looks* dependent
-    /// is not counted (the conservative reading, as for any unjudged tail).
-    fn tail_starts_new_unit(tail: &[u8]) -> bool {
-        const BSID_BYTE: usize = 5;
-        const AC3_MAX_BSID: u8 = 8;
-        if tail.len() > BSID_BYTE && tail[BSID_BYTE] >> AC3_BSID_SHIFT <= AC3_MAX_BSID {
-            return true;
-        }
-        tail.len() > AC3_SYNC_BYTES.len()
-            && (tail[AC3_SYNC_BYTES.len()] >> EAC3_STRMTYP_SHIFT) != EAC3_STRMTYP_DEPENDENT
-    }
-}
-
-/// `SYNC` of a DTS core frame as bytes (ETSI TS 102 114 Table 5-1).
-const DTS_SYNC_BYTES: [u8; 4] = DTS_CORE_SYNC_WORD.to_be_bytes();
-
-/// DTS core-substream framing (ETSI TS 102 114 §5.3, Table 5-1).
-struct DtsSync;
-
-impl FrameSync for DtsSync {
-    type Hdr = DtsCoreFrameInfo;
-    const MIN_FRAME_LEN: usize = 8;
-    fn parse(data: &[u8]) -> SyncParse<Self::Hdr> {
-        let n = data.len().min(DTS_SYNC_BYTES.len());
-        if !is_sync_prefix(&data[..n], &DTS_SYNC_BYTES) {
-            return SyncParse::NotSync;
-        }
-        if n < DTS_SYNC_BYTES.len() {
-            return SyncParse::NeedMore;
-        }
-        sync_from_parse(DtsCoreFrameInfo::parse_at(data, 0), |i| {
-            Some(i.frame_size())
-        })
-    }
-    fn is_partial_sync(prefix: &[u8]) -> bool {
-        is_sync_prefix(prefix, &DTS_SYNC_BYTES)
-    }
-}
-
-/// The result of cutting one buffer into frames, see [`split_frames_with_tail`].
-struct FrameSplit<'a, H> {
-    /// Whole frames: `(start offset in the buffer, frame bytes, header)`. An
-    /// E-AC-3 dependent substream is folded into the frame before it.
-    frames: Vec<(usize, &'a [u8], H)>,
-    /// Offset where the unconsumed tail begins; `== buf.len()` when none. The
-    /// tail is a *possible* frame start (a valid header whose frame runs past
-    /// the buffer, or a header prefix that cannot be judged yet).
-    tail_start: usize,
-}
-
-/// Cut `buf` into whole frames using the header length field, resyncing past
-/// garbage, and report where the unconsumed tail starts so a caller can carry
-/// it into the next PES payload (issue #1160).
-///
-/// Behaviour on the whole-frame part is the historical (#638) one: a bad sync
-/// resyncs to the next valid header, a `frame_length` below the minimum stops
-/// the split, and the scan stays linear in `buf`.
-fn split_frames_with_tail<'a, F: FrameSync>(
-    buf: &'a [u8],
-    findings: &mut broadcast_bitstream::Findings,
-) -> FrameSplit<'a, F::Hdr> {
-    let mut frames: Vec<(usize, &[u8], F::Hdr)> = Vec::new();
-    let mut at = 0usize;
-    let mut tail_start = buf.len();
-    // Start of the current run of bytes that did not begin a frame header; the
-    // run is reported as one finding when a frame is found (or the buffer
-    // ends), so a garbage payload costs one report, not one per byte.
-    let mut skipped_from: Option<usize> = None;
-    while at < buf.len() {
-        record_sync_probe();
-        match F::parse(&buf[at..]) {
-            SyncParse::Frame(hdr, flen) => {
-                if flen < F::MIN_FRAME_LEN {
-                    // Degenerate header: historical behaviour, stop splitting.
-                    break;
-                }
-                if at + flen > buf.len() {
-                    // A real frame header whose frame runs past the buffer.
-                    tail_start = at;
-                    break;
-                }
-                if let Some(from) = skipped_from.take() {
-                    findings.push(broadcast_bitstream::ParseFinding::audio_frame_header(from));
-                }
-                match frames.last_mut() {
-                    Some(prev) if F::folds_into_previous(&hdr) && prev.0 + prev.1.len() == at => {
-                        prev.1 = &buf[prev.0..at + flen];
-                    }
-                    // An E-AC-3 dependent substream with no contiguous
-                    // independent frame before it (the buffer starts on it
-                    // after a continuity gap / dropped PES / re-anchor, or
-                    // garbage separates them) is an orphan: ETSI TS 102 366
-                    // §E.1.3.1.2 has dependent substreams "immediately follow
-                    // the independent substream with which they are
-                    // associated", so alone it cannot be decoded and must not
-                    // become a sample of its own. Drop it.
-                    _ if F::folds_into_previous(&hdr) => {}
-                    _ => frames.push((at, &buf[at..at + flen], hdr)),
-                }
-                at += flen;
-            }
-            SyncParse::NeedMore if F::is_partial_sync(&buf[at..]) => {
-                tail_start = at;
-                break;
-            }
-            SyncParse::NeedMore | SyncParse::NotSync => {
-                skipped_from.get_or_insert(at);
-                at += 1;
-            }
-        }
-    }
-    if let Some(from) = skipped_from {
-        findings.push(broadcast_bitstream::ParseFinding::audio_frame_header(from));
-    }
-    FrameSplit { frames, tail_start }
-}
-
-/// Scan forward from the start of `data` for the first byte offset carrying a
-/// valid ADTS frame header, returning that offset and the parsed header --
-/// see [`find_mpeg_audio_sync`] for why a broadcast PES payload isn't
-/// guaranteed to start on a frame boundary (issue #638). Bytes before the
-/// returned offset are skipped; a straddling tail is completed by the
-/// per-PID carry buffer ([`AudioAnchor::carry`], issue #1160) beforehand.
-fn find_adts_sync(data: &[u8]) -> Option<(usize, AdtsHeader)> {
-    let mut off = 0usize;
-    while off + ADTS_HEADER_SIZE <= data.len() {
-        record_sync_probe();
-        if let Ok(hdr) = parse_adts_header(&data[off..]) {
-            return Some((off, hdr));
-        }
-        off += 1;
-    }
-    None
-}
-
-/// Split a concatenated ADTS payload into individual frames (whole frame
-/// bytes — fixed+variable header, the CRC when present, and the raw data
-/// block(s) — plus that frame's parsed [`AdtsHeader`]). Resyncs to the next
-/// frame boundary on a bad sync (see [`find_adts_sync`]); stops once no
-/// further sync is found or a frame would run past the end of `payload` (the
-/// tail is carried into the next PES by [`emit_audio_au`], #1160).
-/// `frame_length` (ISO/IEC 13818-7 §6.2) already spans the whole frame
-/// including any CRC, so this boundary-finding needs no change for C11
-/// (#1012) — only the caller's fixed 7-byte strip did.
-#[cfg(test)]
-fn split_adts_frames<'a>(
-    payload: &'a [u8],
-    findings: &mut broadcast_bitstream::Findings,
-) -> Vec<(&'a [u8], AdtsHeader)> {
-    split_frames_with_tail::<AdtsSync>(payload, findings)
-        .frames
-        .into_iter()
-        .map(|(_, f, h)| (f, h))
-        .collect()
-}
-
-/// The AAC sample bytes of one whole ADTS frame: every `raw_data_block()`
-/// with the position table and CRC words removed. Single-block and
-/// `protection_absent == 1` frames are a plain slice (byte-identical to the
-/// pre-#1012 behaviour). A CRC-protected multi-block frame is
-/// `hdr | positions | crc | blk0 | crc | blk1 | crc | ...`; block `i` starts
-/// at `first_block + raw_data_block_position[i]` (a byte offset within the
-/// frame), so block `i-1` ends 2 bytes (its `crc_check`) before it and the
-/// last block ends 2 bytes before the frame end. The blocks are concatenated
-/// into one sample, as `protection_absent == 1` multi-block frames already
-/// are. A malformed position table (non-monotonic or out of range) never
-/// rejects the frame: it degrades to everything after the header-level CRC.
-fn adts_frame_payload<'a>(
-    hdr: &AdtsHeader,
-    frame: &'a [u8],
-) -> Option<alloc::borrow::Cow<'a, [u8]>> {
-    let header_len = adts_header_len(hdr);
-    if frame.len() <= header_len {
-        return None;
-    }
-    let n = hdr.num_raw_data_blocks() as usize;
-    let plain = &frame[header_len..];
-    if hdr.protection_absent() || n == 0 {
-        return Some(plain.into());
-    }
-    let positions = &frame[ADTS_HEADER_SIZE..ADTS_HEADER_SIZE + ADTS_BLOCK_POSITION_SIZE * n];
-    let mut starts = alloc::vec![0usize];
-    starts.extend(
-        positions
-            .chunks_exact(ADTS_BLOCK_POSITION_SIZE)
-            .map(|c| u16_at(c, 0) as usize),
-    );
-    // Block i occupies plain[starts[i] .. end_i - CRC]; end_i = starts[i+1].
-    let ends = starts[1..].iter().copied().chain([plain.len()]);
-    let mut out = Vec::with_capacity(plain.len());
-    let mut prev = 0usize;
-    for (i, end) in ends.enumerate() {
-        let start = starts[i];
-        let ok = start >= prev && end >= start + ADTS_CRC_SIZE && end <= plain.len();
-        if !ok {
-            return Some(plain.into());
-        }
-        out.extend_from_slice(&plain[start..end - ADTS_CRC_SIZE]);
-        prev = end;
-    }
-    Some(out.into())
-}
-
-/// Validate a long-form PSI section's trailing `CRC_32` (ISO/IEC 13818-1
-/// §2.4.4.1) — the gate every PAT/PMT section must clear *before* anything
-/// acts on it.
-///
-/// PMT application is **destructive** (issue #774 turned it into a track-set
-/// diff that tears a live track down and reassigns its `track_id`), and a PAT
-/// entry binds a PID to a `program_number` that every later PMT on that PID is
-/// cross-checked against — so a single flipped bit in a version byte or an ES
-/// loop must never be believed. Both tables fix `section_syntax_indicator` at
-/// `1` (§2.4.4.4 Table 2-30 / §2.4.4.9 Table 2-33), i.e. both always carry the
-/// CRC this checks; a PAT/PMT section that clears the bit is malformed and
-/// carries no checkable trailer, so it is rejected here rather than acted on
-/// unverified.
-///
-/// A rejected section is **dropped silently**: DEMUX is lenient — a corrupt
-/// section is a discarded section, not a stream error — and, critically, it
-/// must not disturb any already-applied state (no `TrackRemoved`, no
-/// `last_applied_version` bump, no PMT-PID rebinding).
-///
-/// The CRC itself comes from [`broadcast_common::crc32_mpeg2`] (the shared
-/// CRC-32/MPEG-2 every PSI trailer in this workspace uses — never hand-rolled
-/// here), computed over `table_id` through the last table byte and compared
-/// against the big-endian trailer.
-fn psi_section_crc_ok(section: &[u8]) -> bool {
-    if section.len() < SECTION_HEADER_LEN + CRC32_LEN {
-        return false;
-    }
-    if section[1] & SECTION_SYNTAX_INDICATOR_BIT == 0 {
-        return false;
-    }
-    // `SectionReassembler` hands out exactly `3 + section_length` bytes, so
-    // the declared length and the slice length already agree; re-deriving it
-    // keeps this correct for any other caller and bounds the slice either way.
-    let section_length = (((section[1] & SECTION_LENGTH_HI_MASK) as usize) << u8::BITS)
-        | section[SECTION_LENGTH_LO_OFFSET] as usize;
-    let total = SECTION_LENGTH_FIELD_END + section_length;
-    if total > section.len() || total < SECTION_HEADER_LEN + CRC32_LEN {
-        return false;
-    }
-    let (covered, trailer) = section[..total].split_at(total - CRC32_LEN);
-    let Ok(declared_bytes) = <[u8; CRC32_LEN]>::try_from(trailer) else {
-        return false;
-    };
-    let declared = u32::from_be_bytes(declared_bytes);
-    broadcast_common::crc32_mpeg2::compute(covered) == declared
-}
-
 /// A long-form PSI section's `current_next_indicator` (§2.4.4.1, byte 5 bit 0):
 /// `true` when the table is applicable now, `false` for a not-yet-applicable
 /// "next" table. Only ever called on a section that already cleared
-/// [`psi_section_crc_ok`], which guarantees byte 5 exists.
+/// [`mpeg_ts::section::crc_ok`], which guarantees byte 5 exists.
 fn section_current_next(section: &[u8]) -> bool {
     section
         .get(CURRENT_NEXT_INDICATOR_OFFSET)
@@ -2656,7 +2143,10 @@ fn video_sample_bytes(codec: VideoCodec, au_data: &[u8]) -> (Vec<u8>, bool) {
             }
             (annexb_to_length_prefixed(au_data), irap)
         }
-        VideoCodec::Mpeg2 => (au_data.to_vec(), mpeg2_is_sync(au_data)),
+        VideoCodec::Mpeg2 => (
+            au_data.to_vec(),
+            broadcast_bitstream::h262::mpeg2_is_sync(au_data),
+        ),
     }
 }
 
@@ -2711,7 +2201,7 @@ fn plan_with<'a, F: FrameSync>(
 ) -> AudioPlan<'a> {
     let split = split_frames_with_tail::<F>(data, findings);
     let carry_ok = carry_len == 0
-        || match split.frames.first() {
+        || match split.frames().first() {
             // The carried frame must start at byte 0 and, when enough bytes
             // follow to tell, be followed by another valid header — otherwise
             // a false sync in the previous payload's last bytes would swallow
@@ -2721,10 +2211,10 @@ fn plan_with<'a, F: FrameSync>(
                 data.len() == f.len() || !matches!(F::parse(&data[f.len()..]), SyncParse::NotSync)
             }
             Some(_) => false,
-            None => split.tail_start == 0,
+            None => split.tail_start() == 0,
         };
     let frames: Vec<PlannedFrame<'a>> = split
-        .frames
+        .frames()
         .iter()
         .map(|&(start, f, ref h)| {
             let (header_len, duration) = shape(h);
@@ -2737,9 +2227,9 @@ fn plan_with<'a, F: FrameSync>(
             }
         })
         .collect();
-    let tail = &data[split.tail_start..];
+    let tail = &data[split.tail_start()..];
     let commences = frames.iter().any(|f| !f.from_carry)
-        || (!tail.is_empty() && split.tail_start >= carry_len && F::tail_starts_new_unit(tail));
+        || (!tail.is_empty() && split.tail_start() >= carry_len && F::tail_starts_new_unit(tail));
     AudioPlan {
         frames,
         tail,
@@ -3384,7 +2874,7 @@ fn reprobe_if_config_changed(
             observe_parameter_sets(stream.codec, data, &mut live.parameter_sets)
         }
         Codec::Aac => {
-            let (_, hdr) = find_adts_sync(data)?;
+            let (_, hdr) = counted_scan(data, |scan| find_sync::<AdtsSync>(data, scan))?;
             // Serializing an ADTS-derived config cannot fail (no `trailing`,
             // buffer sized by `serialized_len`); degrade to "no observation"
             // rather than carry an `unwrap` in library code.
@@ -3520,13 +3010,18 @@ impl ParamSlot {
     }
 }
 
-/// `pic_parameter_set_id` of a PPS NAL (`ue(v)`, the first element of the RBSP
-/// after the NAL header: 1 byte for H.264, 2 for H.265). `u64::MAX` when it
-/// does not decode, so a damaged PPS still compares by its bytes as one slot.
+/// A PPS NAL's rotation slot: its `pic_parameter_set_id` (H.264) or
+/// `pps_pic_parameter_set_id` (H.265), widened for the slot table. `u64::MAX`
+/// when it does not decode, so a damaged PPS still compares by its bytes as
+/// one slot.
+///
+/// One reader for both codecs: each codec's PPS opens with the same `ue(v)`
+/// after its (1- or 2-byte) NAL header, and a slot key needs the whole id, not
+/// the 0..=15 a PPS may code.
 fn pps_id(codec: Codec, nal: &[u8]) -> u64 {
     let header_len = match codec {
-        Codec::Hevc => 2,
-        _ => 1,
+        Codec::Hevc => broadcast_bitstream::nal::HEVC_NAL_HEADER_LEN,
+        _ => broadcast_bitstream::nal::AVC_NAL_HEADER_LEN,
     };
     nal.get(header_len..)
         .and_then(|body| {
@@ -3986,7 +3481,8 @@ fn finalize_probe(
             // Resync within the newest buffered PES payload (issue #638) -- a
             // real broadcast payload is not guaranteed to start on a frame
             // sync.
-            let (sync_offset, first) = find_mpeg_audio_sync(latest)?;
+            let (sync_offset, first) =
+                counted_scan(latest, |scan| find_sync::<MpegAudioSync>(latest, scan))?;
             let lame_window = &latest[sync_offset..];
             if broadcast_bitstream::parse_lame_tag(lame_window).is_err() {
                 findings.push(broadcast_bitstream::ParseFinding::lame_tag(0));
@@ -4040,7 +3536,7 @@ fn finalize_probe(
             // Resync within the newest buffered PES payload (issue #638) -- a
             // real broadcast payload is not guaranteed to start on a frame
             // sync.
-            let (_, first_hdr) = find_adts_sync(latest)?;
+            let (_, first_hdr) = counted_scan(latest, |scan| find_sync::<AdtsSync>(latest, scan))?;
             let asc = AudioSpecificConfig::from_adts_header(&first_hdr);
             let sample_rate =
                 SamplingFrequencyIndex::from(first_hdr.sampling_frequency_index()).table_hz()?;
@@ -4695,7 +4191,7 @@ fn eac3_probe_tail(all: &[u8]) -> Vec<u8> {
     let start = (0..all.len()).find(|&at| match Eac3Sync::parse(&all[at..]) {
         SyncParse::Frame(hdr, _) => hdr.strmtyp() != EAC3_STRMTYP_DEPENDENT,
         SyncParse::NeedMore => Eac3Sync::is_partial_sync(&all[at..]),
-        SyncParse::NotSync => false,
+        _ => false,
     });
     match start {
         Some(start) if all.len() - start <= EAC3_PROBE_TAIL_MAX => all[start..].to_vec(),
@@ -5676,7 +5172,7 @@ impl StreamingTsDemux {
                     *af_len > 0
                         && raw
                             .get(AF_FLAGS_OFFSET)
-                            .is_some_and(|b| b & AF_DISCONTINUITY_INDICATOR != 0)
+                            .is_some_and(|b| b & mpeg_ts::ts::AF_DISCONTINUITY != 0)
                 });
 
             // PCR / discontinuity — independent of PID classification, matches
@@ -5834,8 +5330,8 @@ impl StreamingTsDemux {
                 while let Some(section) = self.pat_reasm.pop_section() {
                     // A corrupt PAT must never rebind a PID: an ES PID wrongly
                     // landing in `pmt_reasm` shadows `streams` for the rest of the
-                    // stream (see `psi_section_crc_ok`).
-                    if !psi_section_crc_ok(&section) {
+                    // stream (see `mpeg_ts::section::crc_ok`).
+                    if !mpeg_ts::section::crc_ok(&section) {
                         continue;
                     }
                     // A "next" PAT (§2.4.4.1) is parsed but not applied — the same
@@ -5867,8 +5363,8 @@ impl StreamingTsDemux {
                     // application is destructive (it can tear a live track down
                     // and reassign track_ids), and even bumping
                     // `last_applied_version` off a corrupt section would suppress
-                    // the genuine version that follows. See `psi_section_crc_ok`.
-                    if !psi_section_crc_ok(section) {
+                    // the genuine version that follows. See `mpeg_ts::section::crc_ok`.
+                    if !mpeg_ts::section::crc_ok(section) {
                         continue;
                     }
                     let Ok(pmt) = dvb_si::tables::pmt::PmtSection::parse(section) else {
@@ -6842,7 +6338,8 @@ impl StreamingTsDemux {
                     }
                     if stream.codec == Codec::Aac
                         && let Some(au) = backlog.last()
-                        && let Some((_, hdr)) = find_adts_sync(&au.data)
+                        && let Some((_, hdr)) =
+                            counted_scan(&au.data, |scan| find_sync::<AdtsSync>(&au.data, scan))
                     {
                         live.config_header = AudioSpecificConfig::from_adts_header(&hdr)
                             .try_to_bytes()
@@ -7363,6 +6860,9 @@ impl Stage for StreamingTsDemux {
 pub(crate) mod tests {
     use super::*;
     use crate::ir::DataIdentity;
+    use broadcast_bitstream::MpegAudioFrameHeader;
+    use broadcast_bitstream::aac_asc::{ADTS_CRC_SIZE, parse_adts_header};
+    use broadcast_bitstream::dts_core::DTS_CORE_SYNC_WORD;
     use broadcast_core::Parse;
 
     use broadcast_core::timescale::Timescale;
@@ -8107,7 +7607,7 @@ pub(crate) mod tests {
     /// Wrap `body` in a long-form PSI section (header + CRC_32) and packetise
     /// it onto `pid` with `pusi` set on the first packet. The CRC_32 is
     /// computed by the workspace's own `CRC-32/MPEG-2` so the section passes
-    /// [`psi_section_crc_ok`].
+    /// [`mpeg_ts::section::crc_ok`].
     pub(crate) fn psi_section_packets(pid: Pid, cc0: u8, table_id: u8, body: &[u8]) -> Vec<u8> {
         psi_section_packets_for(pid, cc0, table_id, PROGRAM_NUMBER_UNDER_TEST, body)
     }
@@ -9327,7 +8827,7 @@ pub(crate) mod tests {
     /// [`finalize_probe`] never returns a config) accumulates every access
     /// unit into its backlog while probing. Before the fix each new access
     /// unit re-walked the whole backlog with [`find_adts_sync`], whose
-    /// byte-by-byte sync scan is counted by [`record_sync_probe`] at its own
+    /// byte-by-byte sync scan is counted by the frame walk at each of its own
     /// scan site -- measured, not re-derived in the test. Each access unit
     /// here is one 1400-byte ADTS frame carrying no second syncword, so a
     /// scan of one access unit stops at its very first probe, while the
@@ -9422,7 +8922,7 @@ pub(crate) mod tests {
 
     /// The same linearity bound for the two probes that walk the access unit
     /// rather than scanning for a syncword — H.264 (a NAL walk) and MPEG audio
-    /// (a header scan counted by [`record_sync_probe`]) — so all three probe
+    /// (a header scan counted by the frame walk) — so all three probe
     /// families are covered, not just ADTS (r04-W47 review).
     ///
     /// A never-resolving PID of each kind is built from real elementary-stream
@@ -9515,11 +9015,14 @@ pub(crate) mod tests {
                     "the H.264 probe must make exactly one pass per access                      unit, never a backlog rescan: {probes} probes over                      {ACCESS_UNITS} access units"
                 );
             } else {
-                // Plus, for the audio probes, the bounded boundary window retried
-                // when the access unit holds no header at all (#1160): at most
-                // two boundary-widths of probes per access unit — still linear.
+                // An audio probe walks at most its own access unit plus the
+                // bounded boundary tail, each byte at most twice: once in the
+                // probe's own walk and (test builds) once more for the sync
+                // the probe uses to re-read a frame's header. A backlog rescan
+                // by contrast costs ~ACCESS_UNITS²/2.
                 let bound = ACCESS_UNITS as u64
-                    * (1 + AU_BYTES as u64 + 2 * AUDIO_PROBE_BOUNDARY_BYTES as u64);
+                    * 2
+                    * (1 + AU_BYTES as u64 + AUDIO_PROBE_BOUNDARY_BYTES as u64);
                 assert!(
                     probes <= bound,
                     "stream_type {stream_type:#04X}: {probes} probes over                      {ACCESS_UNITS} access units of {AU_BYTES} bytes — bound is                      {bound}; a quadratic rescan is ~{}",
@@ -12176,8 +11679,12 @@ pub(crate) mod tests {
         let mut off = 0usize;
         while off < es.len() {
             let end = (off + CHUNK).min(es.len());
-            recovered +=
-                split_adts_frames(&es[off..end], &mut broadcast_bitstream::Findings::new()).len();
+            recovered += split_frames_with_tail::<AdtsSync>(
+                &es[off..end],
+                &mut broadcast_bitstream::Findings::new(),
+            )
+            .frames()
+            .len();
             off = end;
         }
 
@@ -12554,7 +12061,7 @@ pub(crate) mod tests {
             body.extend_from_slice(&(pid << 3).to_be_bytes());
         }
         body.push(0x10);
-        es.push(crate::dovi_descriptor::DOVI_VIDEO_STREAM_DESCRIPTOR_TAG);
+        es.push(dvb_si::descriptors::dovi_video_stream::TAG);
         es.push(body.len() as u8);
         es.extend_from_slice(&body);
         es
@@ -13932,7 +13439,7 @@ pub(crate) mod tests {
         let garbage = alloc::vec![0u8; 1 << 20];
         let mut findings = broadcast_bitstream::Findings::new();
         let split = split_frames_with_tail::<AdtsSync>(&garbage, &mut findings);
-        assert!(split.frames.is_empty());
+        assert!(split.frames().is_empty());
         assert_eq!(findings.len(), 1, "one skipped run, one finding");
     }
 
@@ -13948,8 +13455,8 @@ pub(crate) mod tests {
             &buf,
             &mut broadcast_bitstream::Findings::new(),
         );
-        assert_eq!(s.frames.len(), 1);
-        assert_eq!(s.tail_start, f0.len(), "valid header, frame overruns");
+        assert_eq!(s.frames().len(), 1);
+        assert_eq!(s.tail_start(), f0.len(), "valid header, frame overruns");
 
         for k in 1..4 {
             let mut buf = f0.clone();
@@ -13958,12 +13465,12 @@ pub(crate) mod tests {
                 &buf,
                 &mut broadcast_bitstream::Findings::new(),
             );
-            assert_eq!(s.frames.len(), 1);
-            assert_eq!(s.tail_start, f0.len(), "{k}-byte header prefix is held");
+            assert_eq!(s.frames().len(), 1);
+            assert_eq!(s.tail_start(), f0.len(), "{k}-byte header prefix is held");
         }
         let s =
             split_frames_with_tail::<MpegAudioSync>(&f0, &mut broadcast_bitstream::Findings::new());
-        assert_eq!(s.tail_start, f0.len(), "exact end: nothing to carry");
+        assert_eq!(s.tail_start(), f0.len(), "exact end: nothing to carry");
         let mut buf = f0.clone();
         buf.extend_from_slice(&[0x12, 0x34, 0x56]);
         let s = split_frames_with_tail::<MpegAudioSync>(
@@ -13971,7 +13478,7 @@ pub(crate) mod tests {
             &mut broadcast_bitstream::Findings::new(),
         );
         assert_eq!(
-            s.tail_start,
+            s.tail_start(),
             buf.len(),
             "non-sync trailing bytes are not held"
         );
@@ -14844,47 +14351,6 @@ pub(crate) mod tests {
     // === Audit 21 finding 57: MPEG-2 random-access detection, PSI CRC gate,
     // === and the two DoS caps, pinned at their boundaries.
 
-    /// A `picture_header()`'s `picture_coding_type` byte: `temporal_reference`
-    /// takes the high 10 bits, the type the next 3 (ISO/IEC 13818-2 §6.2.3).
-    const fn picture_header(coding_type: u8) -> [u8; 6] {
-        [
-            0x00,
-            0x00,
-            0x01,
-            MPEG2_PICTURE_START_CODE,
-            0x00,
-            coding_type << 3,
-        ]
-    }
-
-    #[test]
-    fn mpeg2_random_access_needs_a_sequence_header_or_an_i_picture() {
-        // sequence_header() 0x000001B3 is a random-access point (§6.2.2.1).
-        assert!(mpeg2_is_sync(&[0x00, 0x00, 0x01, 0xB3, 0x2D, 0x02]));
-        // picture_coding_type 1 = I (Table 6-12), the other cut-in point.
-        assert!(mpeg2_is_sync(&picture_header(1)));
-        // 2 = P and 3 = B are not: a decoder joining there cannot start.
-        assert!(!mpeg2_is_sync(&picture_header(2)));
-        assert!(!mpeg2_is_sync(&picture_header(3)));
-        // A start code buried in slice data is still found.
-        let mut au = alloc::vec![0x00, 0x00, 0x01, 0x01, 0xFF];
-        au.extend_from_slice(&picture_header(1));
-        assert!(mpeg2_is_sync(&au));
-        // No start code, a truncated picture header, and an empty AU are not.
-        assert!(!mpeg2_is_sync(&[0x00, 0x00, 0x02, 0x00]));
-        assert!(!mpeg2_is_sync(&[0x00, 0x00, 0x01, 0x00, 0x00]));
-        assert!(!mpeg2_is_sync(&[]));
-
-        // A start code is exactly three contiguous bytes (0x00 0x00 0x01): a
-        // byte that is 0x00 or 0x01 out of place is not one, and a sequence
-        // header code two bytes past a stray 0x01 is not a sequence header.
-        assert!(!mpeg2_is_sync(&[0x01, 0x00, 0x00, 0xB3]));
-        assert!(!mpeg2_is_sync(&[0x00, 0xFF, 0x01, 0xB3, 0x00, 0x00, 0x00]));
-        assert!(!mpeg2_is_sync(&[
-            0xAA, 0xAA, 0xAA, 0xAA, 0x00, 0x00, 0xFF, 0xB3, 0x01
-        ]));
-    }
-
     /// An E-AC-3 header whose `frmsiz` is 0 announces a two-byte "frame", below
     /// [`Eac3Sync`]'s eight-byte minimum: the split stops rather than emitting
     /// it as a sample (ETSI TS 102 366 §E.1.2.2 `frmsiz` is words minus one).
@@ -14899,10 +14365,14 @@ pub(crate) mod tests {
         let split =
             split_frames_with_tail::<Eac3Sync>(&buf, &mut broadcast_bitstream::Findings::new());
         assert!(
-            split.frames.is_empty(),
+            split.frames().is_empty(),
             "a frame shorter than the minimum is not emitted"
         );
-        assert_eq!(split.tail_start, buf.len(), "and it is not carried either");
+        assert_eq!(
+            split.tail_start(),
+            buf.len(),
+            "and it is not carried either"
+        );
     }
 
     /// A frame of exactly [`Eac3Sync`]'s minimum length is a frame, not a
@@ -14913,10 +14383,10 @@ pub(crate) mod tests {
         buf.extend_from_slice(&[0u8; 18]);
         let split =
             split_frames_with_tail::<Eac3Sync>(&buf, &mut broadcast_bitstream::Findings::new());
-        assert_eq!(split.frames.len(), 1, "one whole frame");
-        assert_eq!(split.frames[0].1.len(), Eac3Sync::MIN_FRAME_LEN);
-        assert_eq!(split.frames[0].0, 0);
-        assert_eq!(split.tail_start, buf.len(), "nothing carried");
+        assert_eq!(split.frames().len(), 1, "one whole frame");
+        assert_eq!(split.frames()[0].1.len(), Eac3Sync::MIN_FRAME_LEN);
+        assert_eq!(split.frames()[0].0, 0);
+        assert_eq!(split.tail_start(), buf.len(), "nothing carried");
     }
 
     /// `picture_coding_type` and the audio re-anchor threshold are literal
@@ -15715,37 +15185,37 @@ pub(crate) mod tests {
         section.extend_from_slice(&crc.to_be_bytes());
         assert_eq!(section.len(), 12);
         assert!(
-            psi_section_crc_ok(&section),
+            mpeg_ts::section::crc_ok(&section),
             "a correct section is accepted"
         );
 
         let mut flipped = section.clone();
         flipped[8] ^= 0xFF;
         assert!(
-            !psi_section_crc_ok(&flipped),
+            !mpeg_ts::section::crc_ok(&flipped),
             "one flipped CRC byte is refused"
         );
 
         assert!(
-            !psi_section_crc_ok(&section[..11]),
+            !mpeg_ts::section::crc_ok(&section[..11]),
             "one byte short is refused"
         );
         assert!(
-            !psi_section_crc_ok(&section[..7]),
+            !mpeg_ts::section::crc_ok(&section[..7]),
             "shorter than the header + CRC is refused"
         );
 
         let mut no_syntax = section.clone();
         no_syntax[1] &= 0x7F;
         assert!(
-            !psi_section_crc_ok(&no_syntax),
+            !mpeg_ts::section::crc_ok(&no_syntax),
             "section_syntax_indicator 0 has no CRC to check"
         );
 
         let mut long_declared = section.clone();
         long_declared[2] = 0x0A; // one byte more than the slice carries
         assert!(
-            !psi_section_crc_ok(&long_declared),
+            !mpeg_ts::section::crc_ok(&long_declared),
             "a declared length past the slice is refused"
         );
 
@@ -15753,7 +15223,7 @@ pub(crate) mod tests {
         short_declared[1] = 0xB0;
         short_declared[2] = 0x04; // header + CRC minimum is 8
         assert!(
-            !psi_section_crc_ok(&short_declared),
+            !mpeg_ts::section::crc_ok(&short_declared),
             "a section shorter than the header + CRC is refused"
         );
 
@@ -15769,7 +15239,10 @@ pub(crate) mod tests {
             (((long[1] & SECTION_LENGTH_HI_MASK) as usize) << 8) | long[2] as usize,
             259
         );
-        assert!(psi_section_crc_ok(&long), "a 259-byte section is accepted");
+        assert!(
+            mpeg_ts::section::crc_ok(&long),
+            "a 259-byte section is accepted"
+        );
 
         // A section declaring only 5 bytes after the header (8 total, below the
         // 8-byte header + 4-byte CRC minimum) is refused even when the trailer
@@ -15779,7 +15252,7 @@ pub(crate) mod tests {
         tiny.extend_from_slice(&crc.to_be_bytes());
         assert_eq!(tiny.len(), 8);
         assert!(
-            !psi_section_crc_ok(&tiny),
+            !mpeg_ts::section::crc_ok(&tiny),
             "a section shorter than header + CRC is refused, not CRC-checked"
         );
 
@@ -15790,7 +15263,7 @@ pub(crate) mod tests {
         no_syntax_with_crc.extend_from_slice(&crc.to_be_bytes());
         assert_eq!(no_syntax_with_crc.len(), 12);
         assert!(
-            !psi_section_crc_ok(&no_syntax_with_crc),
+            !mpeg_ts::section::crc_ok(&no_syntax_with_crc),
             "no section_syntax_indicator, no CRC to accept"
         );
     }

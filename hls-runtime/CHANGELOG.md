@@ -7,15 +7,24 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Known gaps (issue #4244)
+### Added
 
-- `a_damaged_segment_costs_only_itself` is marked ignored: a body that begins
-  with a damaged fragment makes the shared `transmux::segment_demux::SegmentDemux`
-  replay its init into the next body, so the following clean segment yields no
-  samples (issue #4244).
-- `demuxing_a_segment_allocates_nothing_near_its_length` no longer asserts an
-  allocation bound: the shared stage's 64 KiB pieces make the reader grow its
-  buffer to a segment that is one large sample (issue #4244).
+- `server::resource`: the dynamic resource filenames, parsed and built in one
+  place — `ResourceFile::parse` (`Init`/`Segment`/`IFrameSegment`/`Part`, with
+  the served track id), `InitFile`/`SegmentFile`/`PartFile` with their
+  `parse`/`name` pairs, and the `INIT_`/`SEGMENT_`/`PART_` prefixes. The
+  origin names and resolves every resource through them, so an adapter no
+  longer spells the grammar.
+- `HlsOrigin::stream_in_progress_segment`: the whole segment a `seg-…` request
+  names when the origin answered `NotFound` for it, with
+  `InProgressSegment::part_name` naming the parts a caller streams ahead of
+  the close (both wire forms).
+- `server::event`: `segment_event_boxes` and `present_segment`, the inband
+  SCTE-35 `emsg` step — the resolved events of a segment spliced in after its
+  `styp`, with `SplicedSegments` holding the presentations already produced.
+  `SplicedSegments::new` takes the capacity its owner chose (a
+  `NonZeroUsize`, honoured on every insert) rather than defaulting to this
+  crate's own bound; there is no `Default` and no `SPLICED_SEGMENTS_KEPT`.
 
 ### Breaking
 

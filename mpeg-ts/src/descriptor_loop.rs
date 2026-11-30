@@ -1,14 +1,12 @@
-//! A raw program-stream descriptor loop — the `descriptor()` sequence ISO/IEC
-//! 13818-1 §2.5.4.1/§2.5.4.2 carries inside a Program Stream Map, and whose
-//! generic form is §2.6 (Tables 2-42 through 2-45).
+//! The raw `descriptor()` loop of ISO/IEC 13818-1 §2.6 (Tables 2-42 through
+//! 2-45): one tag/length framing walk for every consumer of a PMT `ES_info`
+//! loop, a Program Stream Map loop or any other descriptor region.
 //!
 //! Zero-copy: the loop wraps the wire bytes and keeps every non-conformant
-//! byte verbatim, so a PSM whose descriptor bytes no known tag explains still
-//! round-trips. Walk the TLV structure with [`DescriptorLoop::entries`], or
-//! decode each entry through `dvb-si`'s descriptor registry with
-//! [`DescriptorLoop::parse_with`] — the caller passes the parser, so mpeg-ps
-//! keeps no dependency on `dvb-si` (`dvb-si` takes `mpeg-ts`, which takes
-//! `dvb-si`; a direct edge would close the workspace cycle).
+//! byte verbatim, so a loop whose descriptor bytes no known tag explains still
+//! round-trips. Walk the TLV structure with [`RawDescriptorLoop::entries`], or
+//! decode each entry through a typed registry (for example `dvb-si`'s) with
+//! [`RawDescriptorLoop::parse_with`], where the caller passes the parser.
 
 /// Bytes of a descriptor header: `descriptor_tag` (1) + `descriptor_length`
 /// (1), ISO/IEC 13818-1 §2.6.
@@ -22,14 +20,47 @@ pub struct DescriptorEntry<'a> {
     pub tag: u8,
     /// `descriptor_body`, `descriptor_length` bytes verbatim.
     pub body: &'a [u8],
+    /// The whole `descriptor()`: header and body, verbatim.
+    pub raw: &'a [u8],
 }
 
-/// A raw `descriptor()` loop, borrowed from the PSM. Zero-copy: the bytes a
-/// serializer writes back are [`DescriptorLoop::raw`], unchanged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct DescriptorLoop<'a>(&'a [u8]);
+/// Frame the `descriptor()` that starts at `offset` in `bytes`: the single
+/// definition of the §2.6 header walk. A header or body that runs past the end
+/// of `bytes` is an `Err` carrying `offset`; `offset` at or past the end is
+/// the caller's end-of-loop test, so `bytes[offset..]` must not be empty.
+pub fn frame_at(bytes: &[u8], offset: usize) -> crate::Result<DescriptorEntry<'_>> {
+    let rem = &bytes[offset..];
+    if rem.len() < DESCRIPTOR_HEADER_LEN {
+        return Err(crate::Error::DescriptorHeaderTruncated {
+            offset,
+            need: DESCRIPTOR_HEADER_LEN,
+            have: rem.len(),
+        });
+    }
+    let tag = rem[0];
+    let len = usize::from(rem[1]);
+    let total = DESCRIPTOR_HEADER_LEN + len;
+    if rem.len() < total {
+        return Err(crate::Error::DescriptorBodyTruncated {
+            offset,
+            tag,
+            declared: len,
+            have: rem.len() - DESCRIPTOR_HEADER_LEN,
+        });
+    }
+    Ok(DescriptorEntry {
+        tag,
+        body: &rem[DESCRIPTOR_HEADER_LEN..total],
+        raw: &rem[..total],
+    })
+}
 
-impl<'a> DescriptorLoop<'a> {
+/// A raw `descriptor()` loop, borrowed from its section. Zero-copy: the bytes a
+/// serializer writes back are [`RawDescriptorLoop::raw`], unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RawDescriptorLoop<'a>(&'a [u8]);
+
+impl<'a> RawDescriptorLoop<'a> {
     /// Wrap a raw descriptor loop (the `descriptor()` bytes only, no
     /// enclosing length field).
     #[must_use]
@@ -54,6 +85,23 @@ impl<'a> DescriptorLoop<'a> {
             pos: 0,
             fused: false,
         }
+    }
+
+    /// Walk the loop's `descriptor_tag` bytes by header only: an entry whose
+    /// body runs past the end of the loop still yields its tag, and the walk
+    /// ends where no header remains. For a presence scan that a malformed
+    /// body must not hide.
+    pub fn tags(&self) -> impl Iterator<Item = u8> + 'a {
+        let bytes = self.0;
+        let mut pos = 0usize;
+        core::iter::from_fn(move || {
+            let tag = *bytes.get(pos)?;
+            pos = match bytes.get(pos + 1) {
+                Some(&len) => pos + DESCRIPTOR_HEADER_LEN + usize::from(len),
+                None => bytes.len(),
+            };
+            Some(tag)
+        })
     }
 
     /// True when the loop is empty.
@@ -89,13 +137,13 @@ impl<'a> DescriptorLoop<'a> {
     }
 }
 
-impl<'a> From<&'a [u8]> for DescriptorLoop<'a> {
+impl<'a> From<&'a [u8]> for RawDescriptorLoop<'a> {
     fn from(raw: &'a [u8]) -> Self {
         Self(raw)
     }
 }
 
-impl core::ops::Deref for DescriptorLoop<'_> {
+impl core::ops::Deref for RawDescriptorLoop<'_> {
     /// Derefs to the raw wire bytes — `len()`/indexing are byte counts for
     /// serialization, not entry counts.
     type Target = [u8];
@@ -104,7 +152,7 @@ impl core::ops::Deref for DescriptorLoop<'_> {
     }
 }
 
-impl<'a> IntoIterator for &DescriptorLoop<'a> {
+impl<'a> IntoIterator for &RawDescriptorLoop<'a> {
     type Item = crate::Result<DescriptorEntry<'a>>;
     type IntoIter = DescriptorEntryIter<'a>;
     fn into_iter(self) -> Self::IntoIter {
@@ -113,7 +161,7 @@ impl<'a> IntoIterator for &DescriptorLoop<'a> {
 }
 
 /// Iterator over a raw descriptor loop with the caller's decoder; see
-/// [`DescriptorLoop::parse_with`].
+/// [`RawDescriptorLoop::parse_with`].
 pub struct ParseWith<'a, F, T> {
     inner: DescriptorEntryIter<'a>,
     parse: F,
@@ -132,7 +180,7 @@ where
     }
 }
 
-/// Iterator over a raw descriptor loop; see [`DescriptorLoop::entries`].
+/// Iterator over a raw descriptor loop; see [`RawDescriptorLoop::entries`].
 #[derive(Debug, Clone)]
 pub struct DescriptorEntryIter<'a> {
     bytes: &'a [u8],
@@ -147,30 +195,12 @@ impl<'a> Iterator for DescriptorEntryIter<'a> {
         if self.fused || self.pos >= self.bytes.len() {
             return None;
         }
-        let rem = &self.bytes[self.pos..];
-        if rem.len() < DESCRIPTOR_HEADER_LEN {
-            self.fused = true;
-            return Some(Err(crate::Error::DescriptorHeaderTruncated {
-                offset: self.pos,
-                need: DESCRIPTOR_HEADER_LEN,
-                have: rem.len(),
-            }));
+        let entry = frame_at(self.bytes, self.pos);
+        match &entry {
+            Ok(e) => self.pos += e.raw.len(),
+            Err(_) => self.fused = true,
         }
-        let tag = rem[0];
-        let len = usize::from(rem[1]);
-        let total = DESCRIPTOR_HEADER_LEN + len;
-        if rem.len() < total {
-            self.fused = true;
-            return Some(Err(crate::Error::DescriptorBodyTruncated {
-                offset: self.pos,
-                tag,
-                declared: len,
-                have: rem.len() - DESCRIPTOR_HEADER_LEN,
-            }));
-        }
-        self.pos += total;
-        let body = &rem[DESCRIPTOR_HEADER_LEN..total];
-        Some(Ok(DescriptorEntry { tag, body }))
+        Some(entry)
     }
 }
 
@@ -184,7 +214,7 @@ mod tests {
 
     #[test]
     fn an_empty_loop_has_no_entries() {
-        let loop_ = DescriptorLoop::new(&[]);
+        let loop_ = RawDescriptorLoop::new(&[]);
         assert!(loop_.is_empty());
         assert_eq!(loop_.entries().count(), 0);
     }
@@ -193,7 +223,7 @@ mod tests {
     fn entries_carry_tag_and_body_verbatim() {
         // registration descriptor (0x05) then an unknown tag (0xC0).
         let raw = [0x05, 0x04, b'H', b'D', b'M', b'V', 0xC0, 0x01, 0x7F];
-        let loop_ = DescriptorLoop::new(&raw);
+        let loop_ = RawDescriptorLoop::new(&raw);
         let entries: Vec<_> = loop_.entries().map(|e| e.unwrap()).collect();
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].tag, 0x05);
@@ -206,7 +236,7 @@ mod tests {
     #[test]
     fn a_truncated_header_is_reported_with_its_offset() {
         let raw = [0x05, 0x01, 0x00, 0x06];
-        let err = DescriptorLoop::new(&raw)
+        let err = RawDescriptorLoop::new(&raw)
             .entries()
             .last()
             .unwrap()
@@ -224,7 +254,7 @@ mod tests {
     #[test]
     fn a_body_running_past_the_loop_is_reported_not_shortened() {
         let raw = [0x05, 0x06, b'H', b'D'];
-        let err = DescriptorLoop::new(&raw)
+        let err = RawDescriptorLoop::new(&raw)
             .entries()
             .last()
             .unwrap()
@@ -243,7 +273,7 @@ mod tests {
     #[test]
     fn a_trailing_zero_length_descriptor_is_an_entry() {
         let raw = [0x05u8, 0x00];
-        let entries: Vec<_> = DescriptorLoop::new(&raw)
+        let entries: Vec<_> = RawDescriptorLoop::new(&raw)
             .entries()
             .map(|e| e.unwrap())
             .collect();
@@ -253,20 +283,35 @@ mod tests {
     }
 
     #[test]
+    fn tags_report_a_truncated_entry_and_stop_without_a_header() {
+        let raw = [0x05u8, 0x01, 0xAA, 0x6A, 0x09, 0x01];
+        assert_eq!(
+            RawDescriptorLoop::new(&raw).tags().collect::<Vec<_>>(),
+            [0x05, 0x6A]
+        );
+        let lone_tag = [0x05u8, 0x00, 0x7B];
+        assert_eq!(
+            RawDescriptorLoop::new(&lone_tag).tags().collect::<Vec<_>>(),
+            [0x05, 0x7B]
+        );
+        assert_eq!(RawDescriptorLoop::new(&[]).tags().count(), 0);
+    }
+
+    #[test]
     fn from_bytes_keeps_the_loop_and_is_empty_tracks_it() {
         let raw = [0x01u8, 0x00];
-        let loop_ = DescriptorLoop::from(&raw[..]);
+        let loop_ = RawDescriptorLoop::from(&raw[..]);
         assert!(!loop_.is_empty());
         assert_eq!(loop_.raw(), &raw[..]);
         assert_eq!(loop_.len(), 2);
         assert_eq!(loop_.entries().count(), 1);
-        assert!(DescriptorLoop::from(&[][..]).is_empty());
+        assert!(RawDescriptorLoop::from(&[][..]).is_empty());
     }
 
     #[test]
     fn a_body_truncated_right_after_its_header_reports_no_body_bytes() {
         let raw = [0x05u8, 0x03];
-        let err = DescriptorLoop::new(&raw)
+        let err = RawDescriptorLoop::new(&raw)
             .entries()
             .last()
             .unwrap()
@@ -286,7 +331,7 @@ mod tests {
     fn parse_with_hands_each_entry_its_own_classification() {
         // registration descriptor (tag 0x05, "HDMV") then an unknown tag.
         let raw = [0x05u8, 0x04, b'H', b'D', b'M', b'V', 0xC0, 0x01, 0x7F];
-        let kinds: Vec<_> = DescriptorLoop::new(&raw)
+        let kinds: Vec<_> = RawDescriptorLoop::new(&raw)
             .parse_with(|tag, _| match tag {
                 0x05 => "registration",
                 0xC0 => "unknown",
@@ -296,7 +341,7 @@ mod tests {
             .collect();
         assert_eq!(kinds, ["registration", "unknown"]);
 
-        let bodies: Vec<&[u8]> = DescriptorLoop::new(&raw)
+        let bodies: Vec<&[u8]> = RawDescriptorLoop::new(&raw)
             .parse_with(|_, body| body)
             .map(|b| b.expect("framed loop"))
             .collect();

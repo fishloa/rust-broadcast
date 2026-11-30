@@ -281,6 +281,19 @@ impl DescriptorRegistry {
         self.register::<crate::descriptors::tuwa_avs3_video::TuwaAvs3VideoDescriptor>()
     }
 
+    /// Register the Dolby Vision `DOVI_video_stream_descriptor` (tag 0xB0)
+    /// for a loop that carries the `registration_descriptor` whose
+    /// `format_identifier` is `DOVI` (Dolby Vision TS specification Table 3-1),
+    /// the scope that spec gives it. Without that registration tag 0xB0 stays
+    /// `Unknown`.
+    #[cfg(feature = "dolby-vision")]
+    pub fn with_dovi_video_stream(&mut self) -> &mut Self {
+        self.register_for_pds::<crate::descriptors::dovi_video_stream::DoviVideoStreamDescriptor>(
+            crate::descriptors::dovi_video_stream::REGISTRATION_SCOPE,
+        );
+        self
+    }
+
     /// Register the China `caption_service_descriptor` (tag 0x86, GY/T 270-2013
     /// clause 6.4 Table 8). The standard gives it no private_data_specifier, so
     /// this is a PDS-agnostic registration of tag 0x86: enable it only for
@@ -414,6 +427,10 @@ fn update_pds(current: &mut Option<u32>, tag: u8, full: &[u8]) {
         if let Ok(reg) = crate::descriptors::registration::RegistrationDescriptor::parse(full) {
             let id = u32::from_be_bytes(reg.format_identifier);
             if id == crate::descriptors::PDS_AVSA || id == crate::descriptors::PDS_AVSV {
+                *current = Some(id);
+            }
+            #[cfg(feature = "dolby-vision")]
+            if id == crate::descriptors::dovi_video_stream::REGISTRATION_SCOPE {
                 *current = Some(id);
             }
         }
@@ -948,6 +965,35 @@ mod tests {
         other.extend_from_slice(&desc);
         let items: Vec<_> = reg.parse_loop(&other).collect::<Result<_, _>>().unwrap();
         assert!(matches!(items[1], AnyDescriptor::Unknown { tag: 0xD2, .. }));
+    }
+
+    #[cfg(feature = "dolby-vision")]
+    #[test]
+    fn dovi_video_stream_descriptor_is_scoped_to_the_dovi_registration() {
+        use crate::descriptors::dovi_video_stream::DoviVideoStreamDescriptor;
+        let desc = [0xB0, 5, 0x01, 0x00, 0x10, 0x1D, 0x10];
+        let registration = [0x05, 4, b'D', b'O', b'V', b'I'];
+        let mut reg = DescriptorRegistry::new();
+        reg.with_dovi_video_stream();
+
+        let mut scoped = registration.to_vec();
+        scoped.extend_from_slice(&desc);
+        let items: Vec<_> = reg.parse_loop(&scoped).collect::<Result<_, _>>().unwrap();
+        match &items[1] {
+            AnyDescriptor::Other { tag, value } => {
+                assert_eq!(*tag, 0xB0);
+                let d = value.downcast_ref::<DoviVideoStreamDescriptor>().unwrap();
+                assert_eq!(d.record.profile, 8);
+            }
+            other => panic!("expected Other (DoviVideoStreamDescriptor), got {other:?}"),
+        }
+
+        let items: Vec<_> = reg.parse_loop(&desc).collect::<Result<_, _>>().unwrap();
+        assert!(matches!(items[0], AnyDescriptor::Unknown { tag: 0xB0, .. }));
+        let mut other = vec![0x05, 4, b'H', b'E', b'V', b'C'];
+        other.extend_from_slice(&desc);
+        let items: Vec<_> = reg.parse_loop(&other).collect::<Result<_, _>>().unwrap();
+        assert!(matches!(items[1], AnyDescriptor::Unknown { tag: 0xB0, .. }));
     }
 
     /// GY/T 270-2013 Table 8: tag 0x86 is the China caption_service_descriptor

@@ -7,7 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+- `smooth::TfxdBox`, `smooth::TFXD_UUID` (and their root re-exports) and
+  `smooth_fragment::PIFF_SAMPLE_ENCRYPTION_UUID`: the boxes are typed in
+  `isobmff` (`isobmff::smooth::{TfxdBox, TFXD_UUID}`,
+  `isobmff::piff::PIFF_SAMPLE_ENCRYPTION_UUID`), which `SmoothSegmenter` and
+  `smooth_fragment::fragment_tfxd` now use. `fragment_tfxd` returns the
+  `isobmff` type, whose times are read through `fragment_absolute_time()` and
+  `fragment_duration()` (#4246, #4258).
+
 ### Added
+
+- `rtp::RtpClockOrigin`: a per-connection RTP clock (SSRC plus start instant),
+  with `timestamp`/`timestamp_after` giving RFC 2250 §2's 90 kHz timestamp
+  from an elapsed `Duration` / an `Instant`, wrapping at 32 bits.
+- `rtp::mp2t_rows`: one send's TS bytes packetised into RFC 2250 §2 rows of at
+  most seven, whole rows sharing the caller's timestamp and a short trailing
+  row taking its own.
+- `rtp::mp2t_rtpmap`: the static MP2T payload type on its 90 kHz clock.
 - `segment_demux`: `SegmentDemux`, one fMP4 Presentation's init followed by its
   media segments, fed one segment at a time through a streaming
   `Mp4Demux` (never concatenating init and segment) and folded into
@@ -17,6 +34,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keeping it (`Keep`); `skipped_from_reason` is the one `SkippedTrack` mapping.
   The DASH, Smooth and HLS clients each carried their own copy of this fold;
   the DASH client's five fold tests moved onto the stage with it (issue #4244).
+### Breaking
+- `flv` keeps only the IR bridge: the FLV tag-body syntax (typed video and
+  audio tag headers, `read_si24`, `OnMetadata`/`parse_on_metadata`) is now
+  `rtmp_runtime::flv`'s (issue #4237). `transmux::on_metadata_body` takes the
+  source's script tag and stated file size as well
+  (`tracks, duration, source, file_size`), and `StreamingFlvDemux::on_metadata`
+  returns `rtmp_runtime::flv::OnMetadata`.
+- `publish_tracks`: the `TrackSpec` to `rtmp_runtime::flv::PublishTrack`
+  conversion an RTMP publish needs, with a typed `FlvError::Codec` when an
+  `avcC` cannot be serialised or an AAC `esds` has no DecoderSpecificInfo
+  (a publish never opens with an empty decoder configuration).
 - `complete_avc_config`: completes an RTP-delivered AVC track's empty `avcC`
   from the SPS/PPS pair carried in band in an access unit (RFC 6184 §5.1), the
   one rule the WHIP and RTSP paths share.
@@ -113,6 +141,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fails on the report stops there with the same `Damage` inside the error.
 
 ### Breaking
+- **Breaking:** `transmux::dovi_descriptor` and the root re-export `DoviVideoStreamDescriptor` are removed; the descriptor is `dvb_si::descriptors::dovi_video_stream::DoviVideoStreamDescriptor`, whose `parse`/`try_to_bytes` take and give the whole `descriptor()` (tag and length included) and whose `find`/`is_registered` replace `find_video_stream_descriptor`/`has_registration_descriptor` (`video_stream_descriptor_bytes` is `try_to_bytes`). The raw descriptor-loop walks in the TS demuxer and muxer are `mpeg_ts::descriptor_loop::RawDescriptorLoop` (#4238).
 
 - The MISB ST 0601 decoder is gone from this crate, together with its
   `motion-imagery-metadata` feature. The `klv` module (the UAS Datalink Local
@@ -124,6 +153,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read-out; the workspace keeps no ST 0601 code. KLV-over-RTP
   (`packetise_klv`/`depacketise_klv`, RFC 6597) and `Error::Klv` are
   unchanged.
+- `live_join::RapKind` moves to `broadcast_bitstream::RapKind` (with its
+  classifier `rap_kind_of_access_unit`, the SEI fields `AvcRecoveryPoint` and
+  `is_leading_picture`); it is no longer re-exported here.
+  `RapKind::RecoveryPoint` becomes a tuple variant holding that `AvcRecoveryPoint`
+  rather than inline fields.
 - `sample_aes::ExtXKey`, `sample_aes::HlsEncryptionMethod` and
   `sample_aes::format_iv` are removed. The `#EXT-X-KEY` tag is HLS playlist
   syntax, so `broadcast-hls` renders it (`MediaKey`, i.e. `SessionKey`, and
@@ -603,6 +637,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cannot map and for a final unit cut short.
 
 ### Changed
+- The PAT/PMT packetiser goes through `mpeg_ts::mux::SectionPacketiser`, the CRC gate is `mpeg_ts::section::crc_ok`, the PCR-PID filter reads `mpeg_ts::ts::TsHeader`, and the adaptation-field discontinuity bit is `mpeg_ts::ts::AF_DISCONTINUITY`; the private copies are gone. Output bytes are unchanged (#4247).
 - Progressive MP4 inputs now report their samples in the track-id baseline; the
   old demuxer reported none for them. Fragmented entries are unchanged.
 - Internal: `ProgressiveMux::package` builds an `isobmff::plan::OwnedPlan` from

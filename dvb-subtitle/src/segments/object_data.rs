@@ -204,22 +204,24 @@ impl<'a> PixelDataSubBlock<'a> {
     /// segment byte-exact depends on preserving it verbatim.
     #[must_use]
     pub fn runs(&self) -> Option<PixelRunIter<'a>> {
-        let depth = match self.data_type {
-            DataType::CodeString2Bit => CodeStringDepth::Two,
-            DataType::CodeString4Bit => CodeStringDepth::Four,
-            DataType::CodeString8Bit => CodeStringDepth::Eight,
-            DataType::MapTable2To4
-            | DataType::MapTable2To8
-            | DataType::MapTable4To8
-            | DataType::EndOfLine
-            | DataType::Reserved(_) => return None,
-        };
+        let depth = self.depth()?;
         Some(PixelRunIter {
             data: self.data,
             bitpos: 0,
             depth,
             done: false,
         })
+    }
+
+    /// The pixel depth of this sub-block, if it is a 2/4/8-bit code string.
+    #[must_use]
+    pub fn depth(&self) -> Option<PixelDepth> {
+        match self.data_type {
+            DataType::CodeString2Bit => Some(PixelDepth::Two),
+            DataType::CodeString4Bit => Some(PixelDepth::Four),
+            DataType::CodeString8Bit => Some(PixelDepth::Eight),
+            _ => None,
+        }
     }
 
     fn serialized_len(&self) -> usize {
@@ -331,13 +333,34 @@ pub struct PixelRun {
     pub run_length: u32,
 }
 
-/// Bit depth of a pixel-data code string (Tables 22, 24, 26).
+/// Bit depth of a pixel-data code string (Tables 22, 24, 26), and so which of
+/// a CLUT entry's `2-bit/entry`, `4-bit/entry` and `8-bit/entry` flags applies
+/// to its pixels (Table 16).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CodeStringDepth {
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub enum PixelDepth {
+    /// 2 bits per pixel.
     Two,
+    /// 4 bits per pixel.
     Four,
+    /// 8 bits per pixel.
     Eight,
 }
+
+impl PixelDepth {
+    /// Human-readable name for this depth.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Two => "2-bit",
+            Self::Four => "4-bit",
+            Self::Eight => "8-bit",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(PixelDepth);
 
 /// A lazy decoder over one 2/4/8-bit pixel-data code string's RLE pixel runs
 /// (Tables 22-26), returned by [`PixelDataSubBlock::runs`]. Stops at the
@@ -347,7 +370,7 @@ enum CodeStringDepth {
 pub struct PixelRunIter<'a> {
     data: &'a [u8],
     bitpos: usize,
-    depth: CodeStringDepth,
+    depth: PixelDepth,
     done: bool,
 }
 
@@ -566,9 +589,9 @@ impl Iterator for PixelRunIter<'_> {
             return None;
         }
         match self.depth {
-            CodeStringDepth::Two => self.next_2bit(),
-            CodeStringDepth::Four => self.next_4bit(),
-            CodeStringDepth::Eight => self.next_8bit(),
+            PixelDepth::Two => self.next_2bit(),
+            PixelDepth::Four => self.next_4bit(),
+            PixelDepth::Eight => self.next_8bit(),
         }
     }
 }
