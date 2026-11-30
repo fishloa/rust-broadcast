@@ -309,17 +309,17 @@ impl ProgressiveWriter {
                     expected: "stsd entry",
                 });
             }
-            if track.tables.sample_count > limits.max_samples_per_track() {
+            if track.tables.sample_count > limits.max_samples_per_track {
                 return Err(Error::LimitExceeded {
                     what: "samples per track",
-                    limit: u64::from(limits.max_samples_per_track()),
+                    limit: u64::from(limits.max_samples_per_track),
                 });
             }
             for index in 0..track.tables.sample_count {
-                if track.tables.size(index)? > limits.max_sample_bytes() {
+                if track.tables.size(index)? > limits.max_sample_bytes {
                     return Err(Error::LimitExceeded {
                         what: "sample size",
-                        limit: u64::from(limits.max_sample_bytes()),
+                        limit: u64::from(limits.max_sample_bytes),
                     });
                 }
             }

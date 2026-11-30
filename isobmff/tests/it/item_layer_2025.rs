@@ -49,7 +49,10 @@ use isobmff::sample_groups::{
 
 fn load(name: &str) -> (Vec<u8>, StillImage) {
     let bytes = test_fixtures::read(name);
-    let image = load_bytes(&bytes, ItemReaderConfig::default());
+    let image = load_bytes(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     (bytes, image)
 }
 
@@ -115,7 +118,10 @@ fn rebuild_matches(name: &str) {
         writer.add_group(group.clone());
     }
     let rebuilt = writer.to_bytes().expect("writer");
-    let reread = load_bytes(&rebuilt, ItemReaderConfig::default());
+    let reread = load_bytes(
+        &rebuilt,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     assert_eq!(reread.items().len(), image.items().len());
     for item in image.items() {
         let other = reread.item(item.id()).expect("rebuilt item");
@@ -283,7 +289,10 @@ fn tone_map_file(inputs: [u32; 2]) -> Vec<u8> {
 #[test]
 fn tone_map_item_reads_base_then_gain_map_and_reemits() {
     let bytes = tone_map_file([1, 2]);
-    let image = load_bytes(&bytes, ItemReaderConfig::default());
+    let image = load_bytes(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     let tmap = image.item(ItemId::new(3)).expect("tmap item");
     match tmap.derived().expect("tmap body") {
         DerivedImage::ToneMap(body) => {
@@ -306,7 +315,7 @@ fn tone_map_item_reads_base_then_gain_map_and_reemits() {
 }
 
 fn rebuild_matches_bytes(bytes: &[u8]) {
-    let image = load_bytes(bytes, ItemReaderConfig::default());
+    let image = load_bytes(bytes, ItemReaderConfig::new(test_harness::isobmff_limits()));
     let brands = image.brands().expect("brands");
     let mut writer = ItemWriter::new(brands.major_brand)
         .with_compatible_brands(brands.compatible_brands.clone());
@@ -337,7 +346,10 @@ fn rebuild_matches_bytes(bytes: &[u8]) {
         writer.add_group(group.clone());
     }
     let rebuilt = writer.to_bytes().expect("writer");
-    let reread = load_bytes(&rebuilt, ItemReaderConfig::default());
+    let reread = load_bytes(
+        &rebuilt,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     assert_eq!(reread.primary(), image.primary());
     for item in image.items() {
         let other = reread.item(item.id()).expect("rebuilt item");
@@ -697,7 +709,10 @@ fn region_file(referenced_regions: usize, mask_references: usize) -> Vec<u8> {
 #[test]
 fn region_item_reads_back_and_its_references_are_checked() {
     let bytes = region_file(1, 1);
-    let image = load_bytes(&bytes, ItemReaderConfig::default());
+    let image = load_bytes(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     let region = image.item(ItemId::new(3)).expect("region");
     let body = region.region().expect("typed region body");
     assert_eq!(body.reference_width(), 160);
@@ -707,7 +722,10 @@ fn region_item_reads_back_and_its_references_are_checked() {
     reemit_and_rebuild(&bytes);
 
     let hostile = region_file(2, 1);
-    let image = load_bytes(&hostile, ItemReaderConfig::default());
+    let image = load_bytes(
+        &hostile,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     assert_eq!(
         image.structure_findings(),
         [ImageFinding::RegionMaskReferenceCount {
@@ -719,7 +737,7 @@ fn region_item_reads_back_and_its_references_are_checked() {
 }
 
 fn reemit_and_rebuild(bytes: &[u8]) {
-    let image = load_bytes(bytes, ItemReaderConfig::default());
+    let image = load_bytes(bytes, ItemReaderConfig::new(test_harness::isobmff_limits()));
     assert_eq!(image.reemit_into(bytes).expect("re-emit"), bytes);
     rebuild_matches_bytes(bytes);
 }
@@ -748,7 +766,10 @@ fn hostile_tone_map_input_count_is_reported() {
         vec![2, 1],
     ));
     let bytes = writer.to_bytes().expect("writer");
-    let image = load_bytes(&bytes, ItemReaderConfig::default());
+    let image = load_bytes(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     assert_eq!(
         image.structure_findings(),
         [ImageFinding::ToneMapWrongInputCount {
@@ -773,7 +794,10 @@ fn a_group_naming_a_missing_entity_is_reported() {
         vec![1, 99],
     ));
     let bytes = writer.to_bytes().expect("writer");
-    let image = load_bytes(&bytes, ItemReaderConfig::default());
+    let image = load_bytes(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     assert_eq!(
         image.structure_findings(),
         [ImageFinding::GroupNamesMissingEntity {
@@ -802,7 +826,10 @@ fn a_region_referencing_a_missing_image_is_reported() {
         .expect("cdsc");
     writer.set_primary(ItemId::new(1)).expect("primary");
     let bytes = writer.to_bytes().expect("writer");
-    let image = load_bytes(&bytes, ItemReaderConfig::default());
+    let image = load_bytes(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     assert!(
         image
             .structure_findings()
@@ -834,7 +861,10 @@ fn capture_information_properties_are_reachable() {
         .expect("pano");
     writer.set_primary(ItemId::new(1)).expect("primary");
     let bytes = writer.to_bytes().expect("writer");
-    let image = load_bytes(&bytes, ItemReaderConfig::default());
+    let image = load_bytes(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     let info = image.capture_info(ItemId::new(1));
     assert_eq!(info.len(), 2);
     assert!(matches!(info[0].property(), ItemProperty::Aebr(_)));
@@ -857,9 +887,12 @@ fn brand_findings_are_typed_and_brand_reader_properties_are_unioned() {
 fn item_limits_still_bound_a_third_edition_file() {
     let bytes = test_fixtures::read("heif/groups.mp4");
     let mut reader = ItemReader::new(
-        ItemReaderConfig::default()
+        ItemReaderConfig::new(test_harness::isobmff_limits())
             .with_total_len(Some(bytes.len() as u64))
-            .with_limits(Limits::default().with_max_items(1)),
+            .with_limits(Limits {
+                max_items: 1,
+                ..test_harness::isobmff_limits()
+            }),
     );
     let outcome = loop {
         match reader.step() {
@@ -1217,7 +1250,10 @@ fn gainmap_zero_denominator_is_a_typed_finding() {
     }
     writer.set_primary(ItemId::new(1)).expect("primary");
     let bytes = writer.to_bytes().expect("writer");
-    let image = load_bytes(&bytes, ItemReaderConfig::default());
+    let image = load_bytes(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     assert_eq!(
         image.structure_findings(),
         [ImageFinding::GainMapZeroDenominator {

@@ -13,8 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Documentation
 - The plain-box parsers (`styl`, `ftab`, `glbl`, `dvc1`, `dimC`, `diST` and the like) state that they write the 32-bit size header form, with a test pinning it (#4466).
 ### Added
+
+- `Writer::init_segment(tracks, movie_timescale)`: the fragmented initialization segment without a writer, so nothing is capped that is never buffered (#4377).
 - `FragmentedWriter::{unindexed_fragments, indexed_fragments}`: the fragments the index no longer describes, and the records held (#4356).
 ### Breaking
+
+- Every bound is the caller's (#4377): `Limits` has no `Default` and no `with_*` builders or accessors: its fields are public and a `Limits` is built by naming all of them, including the new `max_zero_width_trun_samples`, `max_remembered_indexes`, `max_carried_box_bytes`, `max_resync_scan_bytes`, `max_mdat_ranges_per_fragment` and `max_top_level_boxes`. `ReaderConfig` and `ItemReaderConfig` have no `Default`: `ReaderConfig::new(limits)` / `ItemReaderConfig::new(limits)`. `ReaderConfig::{with_carried_boxes, with_resync_scan_limit, carried_boxes, resync_scan_limit}` are gone (the numbers moved into `Limits`; `max_carried_box_bytes: 0` keeps no top-level box). `DEFAULT_*` constants and `movie_fragment::MAX_ZERO_WIDTH_TRUN_SAMPLES` are deleted. `SamplePlan::to_owned_plan` takes the caller's `&Limits`.
+- The `Parse` entry points of the boxes that need a bound (`MovieBox`, `TrackBox`, `Udta`, `Meta`, `Ilst`, the fragment boxes) cannot carry one: they bound byte counts by the slice itself and recursion by a fixed stack-safety depth; a caller that holds a limit uses the `*_with_limits` / reader paths.
 - `FragmentedWriter::with_mfra`/`with_sidx` take `Option<usize>` (the index window in fragments, `None` for no index) and `set_index_layout` takes the window as a second argument: the caller bounds the fragments an index is built over, the oldest fall out of it and are counted, and the unbounded combination cannot be requested (#4356).
 - `FragmentedWriter` kept a record per flushed fragment forever, even with no `sidx`/`mfra` requested. It now keeps nothing unless an index form is set, and only the caller's window when one is (#4356).
 ### Changed

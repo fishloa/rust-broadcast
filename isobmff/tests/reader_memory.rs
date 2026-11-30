@@ -51,7 +51,9 @@ fn fragmented_head() -> (Vec<u8>, u32) {
         end = item.start + item.bytes.len();
     }
     let head = file[..end].to_vec();
-    let mut reader = Reader::new(ReaderConfig::default().with_total_len(Some(end as u64)));
+    let mut reader = Reader::new(
+        ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(Some(end as u64)),
+    );
     let tracks: Vec<TrackInfo> = loop {
         match reader.step().expect("head step") {
             Step::Need(range) => {
@@ -105,9 +107,12 @@ fn queued_moofs_are_charged_by_their_decoded_samples() {
     for sequence in 1..=MOOFS {
         bytes.extend_from_slice(&zero_width_moof(sequence, track_id, SAMPLES_PER_MOOF));
     }
-    let config = ReaderConfig::default()
+    let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(bytes.len() as u64))
-        .with_limits(Limits::default().with_max_fragment_samples(SAMPLE_LIMIT));
+        .with_limits(Limits {
+            max_fragment_samples: SAMPLE_LIMIT,
+            ..test_harness::isobmff_limits()
+        });
     test_alloc::ThreadCapped::<CAP>::reset_peak();
     let before = test_alloc::ThreadCapped::<CAP>::live();
     let error = drive(&bytes, config);
@@ -175,7 +180,8 @@ fn drive_counting(bytes: &[u8], config: ReaderConfig) -> (Vec<String>, usize) {
 #[test]
 fn a_plain_read_keeps_no_top_level_box() {
     let bytes = progressive_with_free_tail();
-    let config = ReaderConfig::default().with_total_len(Some(bytes.len() as u64));
+    let config =
+        ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(Some(bytes.len() as u64));
     let (damages, peak) = drive_counting(&bytes, config);
     assert!(damages.is_empty(), "nothing is skipped: {damages:?}");
     assert!(
@@ -187,9 +193,11 @@ fn a_plain_read_keeps_no_top_level_box() {
 #[test]
 fn carried_boxes_stop_at_the_callers_budget() {
     let bytes = progressive_with_free_tail();
-    let config = ReaderConfig::default()
-        .with_total_len(Some(bytes.len() as u64))
-        .with_carried_boxes(Some(CARRY_BUDGET));
+    let config = ReaderConfig::new(isobmff::Limits {
+        max_carried_box_bytes: CARRY_BUDGET,
+        ..test_harness::isobmff_limits()
+    })
+    .with_total_len(Some(bytes.len() as u64));
     let (damages, peak) = drive_counting(&bytes, config);
     let over = damages
         .iter()
@@ -208,10 +216,12 @@ fn carried_boxes_stop_at_the_callers_budget() {
 #[test]
 fn carried_boxes_past_the_budget_are_an_error_when_strict() {
     let bytes = progressive_with_free_tail();
-    let config = ReaderConfig::default()
-        .with_total_len(Some(bytes.len() as u64))
-        .with_mode(isobmff::Mode::Strict)
-        .with_carried_boxes(Some(CARRY_BUDGET));
+    let config = ReaderConfig::new(isobmff::Limits {
+        max_carried_box_bytes: CARRY_BUDGET,
+        ..test_harness::isobmff_limits()
+    })
+    .with_total_len(Some(bytes.len() as u64))
+    .with_mode(isobmff::Mode::Strict);
     let error = drive(&bytes, config);
     assert!(
         matches!(
@@ -298,7 +308,7 @@ fn still_image(
 }
 
 fn load_image(bytes: &[u8], limits: Limits) -> (StillImage, Vec<String>) {
-    let config = ItemReaderConfig::default()
+    let config = ItemReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(bytes.len() as u64))
         .with_limits(limits);
     let mut reader = ItemReader::new(config);
@@ -359,7 +369,10 @@ fn overlapping_extents_stop_at_the_item_byte_bound() {
     let before = test_alloc::ThreadCapped::<CAP>::live();
     let (image, damages) = load_image(
         &bytes,
-        Limits::default().with_max_metadata_item_bytes(limit),
+        Limits {
+            max_metadata_item_bytes: limit,
+            ..test_harness::isobmff_limits()
+        },
     );
     let peak = test_alloc::ThreadCapped::<CAP>::peak().saturating_sub(before);
     let item = image.item(ItemId::new(1)).expect("item 1");
@@ -398,7 +411,13 @@ fn an_item_construction_chain_resolves_once_within_the_range_bound() {
     );
     test_alloc::ThreadCapped::<CAP>::reset_peak();
     let before = test_alloc::ThreadCapped::<CAP>::live();
-    let (image, damages) = load_image(&bytes, Limits::default().with_max_item_ranges(ITEM_RANGES));
+    let (image, damages) = load_image(
+        &bytes,
+        Limits {
+            max_item_ranges: ITEM_RANGES,
+            ..test_harness::isobmff_limits()
+        },
+    );
     let peak = test_alloc::ThreadCapped::<CAP>::peak().saturating_sub(before);
     let head = image.item(ItemId::new(1)).expect("head item");
     assert!(

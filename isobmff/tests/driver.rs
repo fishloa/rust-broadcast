@@ -38,7 +38,7 @@ fn open(path: &Path) -> File {
 fn count_samples(path: &Path, order: SampleOrder) -> (Vec<(TrackId, u64)>, u64) {
     let mut reader = FileReader::new(
         open(path),
-        ReaderConfig::default()
+        ReaderConfig::new(test_harness::isobmff_limits())
             .with_total_len(None)
             .with_order(order),
     )
@@ -110,7 +110,7 @@ fn a_multi_gigabyte_fragmented_file_holds_one_moof() {
     let (peak, (samples, fragments)) = PEAK.peak_during(|| {
         let mut reader = FileReader::new(
             open(&path),
-            ReaderConfig::default().with_order(SampleOrder::File),
+            ReaderConfig::new(test_harness::isobmff_limits()).with_order(SampleOrder::File),
         )
         .expect("wrap file");
         let mut samples = 0u64;
@@ -145,7 +145,7 @@ fn read_forward(path: &Path, order: SampleOrder) -> (usize, u64, u64) {
     let bytes = std::fs::read(path).expect("read fixture");
     let mut reader = ForwardReader::new(
         ReadOnly(open(path)),
-        ReaderConfig::default().with_order(order),
+        ReaderConfig::new(test_harness::isobmff_limits()).with_order(order),
     );
     let mut tracks = 0usize;
     let mut samples = 0u64;
@@ -222,7 +222,7 @@ fn a_forward_only_source_emits_file_order_whatever_was_asked_for() {
     let path = test_fixtures::path("mp4/cmaf/av-frag.mp4");
     let reader = ForwardReader::new(
         ReadOnly(open(&path)),
-        ReaderConfig::default().with_order(SampleOrder::DecodeTime),
+        ReaderConfig::new(test_harness::isobmff_limits()).with_order(SampleOrder::DecodeTime),
     );
     assert_eq!(reader.order(), SampleOrder::File);
     let (tracks, samples, _) = read_forward(&path, SampleOrder::DecodeTime);
@@ -235,7 +235,7 @@ fn a_moov_last_file_is_a_typed_forward_only_error() {
     let path = test_fixtures::path("mp4/progressive/av-prog.mp4");
     let mut reader = ForwardReader::new(
         ReadOnly(open(&path)),
-        ReaderConfig::default().with_order(SampleOrder::File),
+        ReaderConfig::new(test_harness::isobmff_limits()).with_order(SampleOrder::File),
     );
     loop {
         match reader.step() {
@@ -258,7 +258,7 @@ fn a_seekable_source_reads_every_sample_byte() {
     let bytes = std::fs::read(&path).expect("read fixture");
     let mut reader = FileReader::new(
         open(&path),
-        ReaderConfig::default().with_order(SampleOrder::File),
+        ReaderConfig::new(test_harness::isobmff_limits()).with_order(SampleOrder::File),
     )
     .expect("wrap file");
     let mut out = Vec::new();
@@ -282,7 +282,11 @@ fn a_seekable_source_reads_every_sample_byte() {
 #[test]
 fn a_seekable_source_seeks_to_the_sync_sample_at_or_before_a_time() {
     let path = test_fixtures::path("mp4/progressive/av-faststart.mp4");
-    let mut reader = FileReader::new(open(&path), ReaderConfig::default()).expect("wrap file");
+    let mut reader = FileReader::new(
+        open(&path),
+        ReaderConfig::new(test_harness::isobmff_limits()),
+    )
+    .expect("wrap file");
     let track = loop {
         match reader.step().expect("step") {
             DriverStep::Tracks(tracks) => break tracks.first().map(|info| info.track_id),
@@ -310,7 +314,7 @@ fn a_forward_only_source_refuses_a_sample_behind_its_position() {
     let path = test_fixtures::path("mp4/progressive/av-faststart.mp4");
     let mut reader = ForwardReader::new(
         ReadOnly(open(&path)),
-        ReaderConfig::default().with_order(SampleOrder::File),
+        ReaderConfig::new(test_harness::isobmff_limits()).with_order(SampleOrder::File),
     );
     let first = loop {
         match reader.step().expect("step") {
@@ -335,7 +339,7 @@ fn the_drivers_report_every_go_pro_track_and_its_count() {
     };
     let mut reader = FileReader::new(
         open(&path),
-        ReaderConfig::default().with_order(SampleOrder::File),
+        ReaderConfig::new(test_harness::isobmff_limits()).with_order(SampleOrder::File),
     )
     .expect("wrap gopro");
     let mut per_fourcc: Vec<([u8; 4], TrackId, u64)> = Vec::new();
@@ -383,7 +387,8 @@ fn a_seekable_driver_recovers_its_source() {
     let path = test_fixtures::path("mp4/progressive/av-faststart.mp4");
     let file = open(&path);
     let before = file.metadata().expect("metadata").len();
-    let reader = FileReader::new(file, ReaderConfig::default()).expect("wrap");
+    let reader =
+        FileReader::new(file, ReaderConfig::new(test_harness::isobmff_limits())).expect("wrap");
     let mut file = reader.into_inner();
     let after = file.seek(SeekFrom::End(0)).expect("seek recovered file");
     assert_eq!(before, after);
@@ -393,7 +398,7 @@ fn a_seekable_driver_recovers_its_source() {
 fn metadata_title(path: &Path) -> Option<String> {
     let mut reader = FileReader::new(
         open(path),
-        ReaderConfig::default().with_order(SampleOrder::File),
+        ReaderConfig::new(test_harness::isobmff_limits()).with_order(SampleOrder::File),
     )
     .expect("wrap file");
     loop {
@@ -414,7 +419,7 @@ fn metadata_title(path: &Path) -> Option<String> {
 fn forward_metadata_items(path: &Path) -> Option<Vec<isobmff::metadata::MetadataItem>> {
     let mut reader = ForwardReader::new(
         ReadOnly(open(path)),
-        ReaderConfig::default().with_order(SampleOrder::File),
+        ReaderConfig::new(test_harness::isobmff_limits()).with_order(SampleOrder::File),
     );
     loop {
         match reader.step().expect("forward step") {
@@ -442,7 +447,7 @@ fn a_forward_only_driver_reports_the_movie_metadata() {
     };
     let mut reader = ForwardReader::new(
         ReadOnly(open(&path)),
-        ReaderConfig::default().with_order(SampleOrder::File),
+        ReaderConfig::new(test_harness::isobmff_limits()).with_order(SampleOrder::File),
     );
     let refused = loop {
         match reader.step() {

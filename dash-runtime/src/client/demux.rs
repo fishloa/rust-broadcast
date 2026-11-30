@@ -92,8 +92,8 @@ fn encrypted_data_track(spec: &TrackSpec) -> Option<SkippedTrack> {
 
 /// The track specs of an Initialization Segment, read from the stage as soon
 /// as its `moov` is parsed (no `finish`).
-pub(crate) fn init_info(init: &[u8]) -> Result<InitInfo, transmux::Error> {
-    let (demux, events) = SegmentDemux::new(init)?;
+pub(crate) fn init_info(init: &[u8], limits: isobmff::Limits) -> Result<InitInfo, transmux::Error> {
+    let (demux, events) = SegmentDemux::new(init, limits)?;
     let mut collected = Collected::default();
     collected.take(events, &BTreeSet::new());
     let (specs, encrypted) = split_encrypted(demux.init_tracks().cloned().collect());
@@ -114,8 +114,8 @@ pub(crate) struct SegmentStage {
 
 impl SegmentStage {
     /// A stage with `init` fed, ready for its first media segment.
-    pub(crate) fn new(init: &[u8]) -> Result<Self, transmux::Error> {
-        let (demux, events) = SegmentDemux::new(init)?;
+    pub(crate) fn new(init: &[u8], limits: isobmff::Limits) -> Result<Self, transmux::Error> {
+        let (demux, events) = SegmentDemux::new(init, limits)?;
         let (_specs, encrypted) = split_encrypted(demux.init_tracks().cloned().collect());
         let skipped_tracks: BTreeSet<u32> = encrypted
             .iter()

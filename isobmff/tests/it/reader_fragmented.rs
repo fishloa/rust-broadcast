@@ -53,7 +53,7 @@ fn drive(bytes: &[u8], config: ReaderConfig) -> isobmff::Result<Outcome> {
 }
 
 fn config(bytes: &[u8], order: SampleOrder) -> ReaderConfig {
-    ReaderConfig::default()
+    ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(bytes.len() as u64))
         .with_order(order)
 }
@@ -272,7 +272,10 @@ fn sample_indices_are_contiguous_per_track() {
 #[test]
 fn a_moof_larger_than_the_limit_is_a_typed_error() {
     let bytes = test_fixtures::read("mp4/h264-aac-frag.mp4");
-    let limits = Limits::default().with_max_fragment_bytes(16);
+    let limits = Limits {
+        max_fragment_bytes: 16,
+        ..test_harness::isobmff_limits()
+    };
     let config = config(&bytes, SampleOrder::DecodeTime).with_limits(limits);
     let mut reader = Reader::new(config);
     let mut error = None;
@@ -369,7 +372,7 @@ fn drive_seek(
     decode_time: u64,
     source: Source,
 ) -> isobmff::Result<FragmentInfo> {
-    let config = ReaderConfig::default()
+    let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(bytes.len() as u64))
         .with_order(SampleOrder::DecodeTime)
         .with_source(source);
@@ -511,7 +514,7 @@ fn a_file_with_no_index_reports_no_index() {
         .find(|b| b.header.box_type.is(b"mfra"))
         .expect("the fixture carries an mfra");
     let truncated = &bytes[..mfra.start];
-    let config = ReaderConfig::default()
+    let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(truncated.len() as u64))
         .with_order(SampleOrder::DecodeTime);
     let mut reader = Reader::new(config);
@@ -915,7 +918,7 @@ const UNIT_INIT: &str = "hls/cmaf-fmp4/init.mp4";
 const UNIT_SEGMENTS: [&str; 2] = ["hls/cmaf-fmp4/index0.m4s", "hls/cmaf-fmp4/index1.m4s"];
 
 fn unit_config() -> ReaderConfig {
-    ReaderConfig::default()
+    ReaderConfig::new(test_harness::isobmff_limits())
         .with_order(SampleOrder::File)
         .with_source(Source::ForwardOnly)
 }
@@ -1246,7 +1249,10 @@ fn cmf2_shape_keeps_every_queued_moof_on_both_drivers() {
 fn a_queued_moof_past_max_fragment_bytes_is_the_typed_limit() {
     let bytes = test_fixtures::read("mp4/h264-aac-frag.mp4");
     let (rewritten, first_len) = cmf2_shape(&bytes).expect("CMF2 rewrite");
-    let limits = Limits::default().with_max_fragment_bytes(first_len);
+    let limits = Limits {
+        max_fragment_bytes: first_len,
+        ..test_harness::isobmff_limits()
+    };
     let config = config(&rewritten, SampleOrder::File).with_limits(limits);
     let err = drive(&rewritten, config).expect_err("the second queued moof exceeds the budget");
     assert!(

@@ -115,7 +115,8 @@ fn hint_track_and_movie_sdp_read_back() {
         .find(|child| child.box_type == *b"udta")
         .expect("hint track udta");
     let udta =
-        isobmff::metadata::Udta::parse_body(&track_udta.data, &Default::default()).expect("udta");
+        isobmff::metadata::Udta::parse_body(&track_udta.data, &test_harness::isobmff_limits())
+            .expect("udta");
     let hnti = udta
         .children
         .iter()
@@ -139,8 +140,9 @@ fn hint_track_and_movie_sdp_read_back() {
         .iter()
         .find(|child| child.box_type == *b"udta")
         .expect("movie udta");
-    let udta = isobmff::metadata::Udta::parse_body(&movie_udta.data, &Default::default())
-        .expect("movie udta");
+    let udta =
+        isobmff::metadata::Udta::parse_body(&movie_udta.data, &test_harness::isobmff_limits())
+            .expect("movie udta");
     let hnti = udta
         .children
         .iter()
@@ -219,7 +221,8 @@ fn bit_rate_box_from_a_lavf_file_reads_back() {
 
 fn reader_tracks(file: &[u8]) -> Vec<isobmff::TrackInfo> {
     let total = u64::try_from(file.len()).expect("length");
-    let config = isobmff::ReaderConfig::default().with_total_len(Some(total));
+    let config =
+        isobmff::ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(Some(total));
     let mut reader = isobmff::Reader::new(config);
     let mut tracks = Vec::new();
     loop {
@@ -268,7 +271,8 @@ fn fd_item_information_is_reachable_from_meta() {
         .filter(|child| child.box_type == *b"meta")
     {
         let parsed =
-            isobmff::metadata::Meta::parse_body(&meta.data, &Default::default()).expect("meta");
+            isobmff::metadata::Meta::parse_body(&meta.data, &test_harness::isobmff_limits())
+                .expect("meta");
         assert!(parsed.fd_item_information().is_none());
     }
 }

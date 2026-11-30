@@ -58,6 +58,7 @@ pub struct ProgressiveMuxStage {
     plan: Option<OwnedPlan>,
     layout: Layout,
     movie: MovieHeader,
+    limits: Limits,
     writer: Option<ProgressiveWriter>,
     /// Samples pushed per plan track, in plan order: the index the next sample
     /// of that track must carry.
@@ -90,13 +91,15 @@ impl core::fmt::Debug for ProgressiveMuxStage {
 }
 
 impl ProgressiveMuxStage {
-    /// A muxer over `plan`, laid out as `layout` states and headed by `movie`.
+    /// A muxer over `plan`, laid out as `layout` states and headed by `movie`,
+    /// under the caller's `limits`.
     #[must_use]
-    pub fn new(plan: OwnedPlan, layout: Layout, movie: MovieHeader) -> Self {
+    pub fn new(plan: OwnedPlan, layout: Layout, movie: MovieHeader, limits: Limits) -> Self {
         Self {
             plan: Some(plan),
             layout,
             movie,
+            limits,
             writer: None,
             counts: Vec::new(),
             appended: 0,
@@ -117,13 +120,7 @@ impl ProgressiveMuxStage {
             return Err(Error::InvalidInput("cannot package media with no tracks"));
         }
         self.counts = vec![0; plan.tracks().len()];
-        let writer = Writer::progressive(
-            plan,
-            self.layout,
-            file_type(),
-            self.movie,
-            Limits::default(),
-        )?;
+        let writer = Writer::progressive(plan, self.layout, file_type(), self.movie, self.limits)?;
         for write in writer.header() {
             let bytes = owned_bytes(write.bytes);
             self.emit(write.offset, bytes);

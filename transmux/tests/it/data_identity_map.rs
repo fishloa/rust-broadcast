@@ -267,7 +267,12 @@ fn gopro_gpmd_mp4_ts_mp4_round_trip() {
             sample_entry: sample_entry.clone(),
         },
     );
-    let mut cmaf = CmafMuxStage::new(original.movie_timescale, FragmentCut::OnFlush, 1);
+    let mut cmaf = CmafMuxStage::new(
+        original.movie_timescale,
+        FragmentCut::OnFlush,
+        1,
+        test_harness::isobmff_limits(),
+    );
     let fmp4 = crate::mux_bytes::apply(
         relay(&mut cmaf, to_mp4, carried.spec.clone(), &carried.samples)
             .expect("mux the carried gpmd track to CMAF"),

@@ -54,7 +54,7 @@ fn encrypt(media: &Media, cfg: EncryptConfig) -> Media {
 fn decrypt(bytes: &[u8]) -> Result<Media, transmux::Error> {
     let media =
         test_harness::collect::media_from_mp4(bytes, test_harness::collect::CollectMode::Seekable)?;
-    let mut stage = CencDecryptStage::new(keys());
+    let mut stage = CencDecryptStage::new(keys(), test_harness::isobmff_limits().max_need_bytes());
     crate::cenc_support::run(&mut stage, &media)
 }
 

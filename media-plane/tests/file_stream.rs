@@ -107,7 +107,9 @@ fn drive_passes(
         true,
         passes,
         false,
-        FileStreamLimits::default(),
+        FileStreamLimits::new(transmux::mp4_demux::Mp4DemuxConfig::new(
+            test_harness::isobmff_limits(),
+        )),
     );
     drive(&mut session, bytes, chunk)
 }
@@ -348,7 +350,9 @@ fn a_matroska_file_streams_from_disk_ranges() {
     let limits = FileStreamLimits {
         matroska: transmux::matroska_demux::MatroskaDemuxConfig::default()
             .with_total_len(Some(total)),
-        ..FileStreamLimits::default()
+        ..FileStreamLimits::new(transmux::mp4_demux::Mp4DemuxConfig::new(
+            test_harness::isobmff_limits(),
+        ))
     };
     let mut session = StreamingFileSession::new(
         StreamContainer::Matroska,
@@ -553,7 +557,9 @@ fn events_start_established_then_new_program_then_samples() {
         false,
         None,
         false,
-        FileStreamLimits::default(),
+        FileStreamLimits::new(transmux::mp4_demux::Mp4DemuxConfig::new(
+            test_harness::isobmff_limits(),
+        )),
     );
     let mut events = Vec::new();
     let mut offset = 0usize;
@@ -639,7 +645,9 @@ fn an_untimed_data_track_is_released_in_arrival_order_and_does_not_stall() {
         read_ahead: Duration::from_secs(600),
         start_window: Duration::from_secs(600),
         start_window_bytes: 4 << 10,
-        ..FileStreamLimits::default()
+        ..FileStreamLimits::new(transmux::mp4_demux::Mp4DemuxConfig::new(
+            test_harness::isobmff_limits(),
+        ))
     };
     let chunk = 1 << 10;
     let mut session = StreamingFileSession::new(
@@ -739,7 +747,9 @@ fn no_playable_samples_is_a_typed_error_after_the_first_pass() {
         true,
         Some(2),
         false,
-        FileStreamLimits::default(),
+        FileStreamLimits::new(transmux::mp4_demux::Mp4DemuxConfig::new(
+            test_harness::isobmff_limits(),
+        )),
     );
     session
         .feed(FileInput::Bytes(&bytes), Timestamp::ZERO)
@@ -762,7 +772,9 @@ fn truncated_tail_plays_whole_samples_and_loops_cleanly() {
         true,
         Some(2),
         false,
-        FileStreamLimits::default(),
+        FileStreamLimits::new(transmux::mp4_demux::Mp4DemuxConfig::new(
+            test_harness::isobmff_limits(),
+        )),
     );
     let mut passes: Vec<Vec<Emitted>> = Vec::new();
     let mut current = Vec::new();
@@ -892,7 +904,9 @@ fn demand_is_wait_once_the_read_ahead_is_full_and_bytes_after_draining() {
         false,
         None,
         false,
-        FileStreamLimits::default(),
+        FileStreamLimits::new(transmux::mp4_demux::Mp4DemuxConfig::new(
+            test_harness::isobmff_limits(),
+        )),
     );
     let mut offset = 0usize;
     while session.file_demand() == FileDemand::Bytes {
@@ -924,7 +938,9 @@ fn a_track_set_change_between_passes_is_reannounced() {
         true,
         Some(2),
         false,
-        FileStreamLimits::default(),
+        FileStreamLimits::new(transmux::mp4_demux::Mp4DemuxConfig::new(
+            test_harness::isobmff_limits(),
+        )),
     );
     let mut announced: Vec<Vec<TrackSpec>> = Vec::new();
     let mut bytes: &[u8] = &first;
@@ -1011,7 +1027,9 @@ fn paced_sample_is_not_released_before_it_is_due() {
         false,
         None,
         true,
-        FileStreamLimits::default(),
+        FileStreamLimits::new(transmux::mp4_demux::Mp4DemuxConfig::new(
+            test_harness::isobmff_limits(),
+        )),
     );
     let mut offset = 0usize;
     let mut eof_sent = false;
@@ -1151,12 +1169,15 @@ fn mp4_streaming_session_matches_the_stage() {
     ] {
         let bytes = test_fixtures::read(name);
         let total = u64::try_from(bytes.len()).expect("fixture fits u64");
-        let mp4 = transmux::mp4_demux::Mp4DemuxConfig::default().with_total_len(Some(total));
+        let mp4 = transmux::mp4_demux::Mp4DemuxConfig::new(test_harness::isobmff_limits())
+            .with_total_len(Some(total));
         let limits = FileStreamLimits {
             start_window: Duration::ZERO,
             start_window_bytes: 0,
             mp4,
-            ..FileStreamLimits::default()
+            ..FileStreamLimits::new(transmux::mp4_demux::Mp4DemuxConfig::new(
+                test_harness::isobmff_limits(),
+            ))
         };
         let got = drive_mp4(&bytes, limits);
         let media = test_harness::collect::media_from_mp4(

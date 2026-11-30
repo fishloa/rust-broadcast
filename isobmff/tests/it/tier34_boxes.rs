@@ -147,7 +147,9 @@ fn volumetric_media_header_round_trips() {
 }
 
 fn drive(bytes: &[u8]) -> Reader {
-    let mut reader = Reader::new(ReaderConfig::default().with_total_len(Some(bytes.len() as u64)));
+    let mut reader = Reader::new(
+        ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(Some(bytes.len() as u64)),
+    );
     loop {
         match reader.step().expect("step") {
             Step::Need(range) => {
@@ -292,7 +294,9 @@ fn imda_referenced_progressive_file(payload: &[u8]) -> (Vec<u8>, u64) {
 fn the_reader_addresses_samples_through_an_identified_media_data_box() {
     let payload = [0xDE, 0xAD, 0xBE, 0xEF];
     let (file, payload_start) = imda_referenced_progressive_file(&payload);
-    let mut reader = Reader::new(ReaderConfig::default().with_total_len(Some(file.len() as u64)));
+    let mut reader = Reader::new(
+        ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(Some(file.len() as u64)),
+    );
     let mut samples = Vec::new();
     let mut identified = Vec::new();
     loop {

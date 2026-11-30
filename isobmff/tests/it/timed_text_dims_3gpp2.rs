@@ -26,7 +26,7 @@ fn bytes_of<T: Serialize<Error = isobmff::error::Error>>(value: &T) -> Vec<u8> {
 /// Every sample's bytes, in decode order, through the streaming reader.
 fn samples(path: &str) -> Vec<Vec<u8>> {
     let bytes = fixtures::read(path);
-    let config = ReaderConfig::default()
+    let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(bytes.len() as u64))
         .with_source(Source::Seekable)
         .with_mode(Mode::Strict);

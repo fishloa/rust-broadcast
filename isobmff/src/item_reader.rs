@@ -90,7 +90,7 @@ fn end(offset: u64, length: u64) -> u64 {
 }
 
 /// Configuration for [`ItemReader`].
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ItemReaderConfig {
     limits: Limits,
@@ -100,7 +100,19 @@ pub struct ItemReaderConfig {
 }
 
 impl ItemReaderConfig {
-    /// The caps every count read from the file is checked against.
+    /// A configuration under the caller's caps, which every count read from
+    /// the file is checked against.
+    #[must_use]
+    pub fn new(limits: Limits) -> Self {
+        Self {
+            limits,
+            total_len: None,
+            mode: crate::reader::Mode::default(),
+            damage_policy: broadcast_core::damage::DamagePolicy::default(),
+        }
+    }
+
+    /// Replace the caps.
     #[must_use]
     pub const fn with_limits(mut self, limits: Limits) -> Self {
         self.limits = limits;
@@ -1257,18 +1269,18 @@ impl StillImage {
         let empty_iref = ItemReferenceBox::new();
         let iref = iref.unwrap_or(empty_iref);
         let groups = grpl.unwrap_or_default();
-        check_count("item count", iinf.entries().len(), limits.max_items())?;
-        check_count("iloc item count", iloc.items().len(), limits.max_items())?;
+        check_count("item count", iinf.entries().len(), limits.max_items)?;
+        check_count("iloc item count", iloc.items().len(), limits.max_items)?;
         check_count(
             "item reference count",
             iref.references().len(),
-            limits.max_references(),
+            limits.max_references,
         )?;
         if let Some(properties) = &iprp {
             check_count(
                 "item property count",
                 properties.container().properties().len(),
-                limits.max_properties(),
+                limits.max_properties,
             )?;
         }
         let mut items: Vec<Item> = Vec::new();
@@ -1309,8 +1321,8 @@ impl StillImage {
             idat_offset,
             idat_len,
             total_len,
-            max_bytes: limits.max_metadata_item_bytes(),
-            max_ranges: limits.max_item_ranges(),
+            max_bytes: limits.max_metadata_item_bytes,
+            max_ranges: limits.max_item_ranges,
             done: BTreeMap::new(),
             stack: Vec::new(),
         };
@@ -2125,11 +2137,11 @@ impl ItemReader {
             }
             BodyKind::Meta => {
                 if u64::try_from(bytes.len()).unwrap_or(u64::MAX)
-                    > self.config.limits.max_moov_bytes()
+                    > self.config.limits.max_moov_bytes
                 {
                     return Err(Error::LimitExceeded {
                         what: "meta box size",
-                        limit: self.config.limits.max_moov_bytes(),
+                        limit: self.config.limits.max_moov_bytes,
                     });
                 }
                 if self.meta.is_some() {
@@ -2216,10 +2228,10 @@ impl ItemReader {
                 };
                 let ranges = image.items[item_index].data_ranges().to_vec();
                 let total = ranges.iter().fold(0u64, |acc, r| acc.saturating_add(r.len));
-                if total > self.config.limits.max_metadata_item_bytes() {
+                if total > self.config.limits.max_metadata_item_bytes {
                     return Err(Error::LimitExceeded {
                         what: "derived image item body",
-                        limit: self.config.limits.max_metadata_item_bytes(),
+                        limit: self.config.limits.max_metadata_item_bytes,
                     });
                 }
                 if ranges.is_empty() {

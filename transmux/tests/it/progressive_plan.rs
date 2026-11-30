@@ -48,6 +48,7 @@ fn stage(
         plan,
         layout(faststart, sink),
         MovieHeader::new(media.movie_timescale),
+        test_harness::isobmff_limits(),
     )
 }
 

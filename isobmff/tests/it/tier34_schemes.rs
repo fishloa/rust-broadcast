@@ -227,7 +227,9 @@ pub(crate) fn file_with_sample_entry(fourcc: [u8; 4], fixed: usize, children: &[
 }
 
 pub(crate) fn drive(bytes: &[u8]) -> Vec<isobmff::TrackInfo> {
-    let mut reader = Reader::new(ReaderConfig::default().with_total_len(Some(bytes.len() as u64)));
+    let mut reader = Reader::new(
+        ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(Some(bytes.len() as u64)),
+    );
     let mut tracks = Vec::new();
     loop {
         match reader.step().expect("step") {

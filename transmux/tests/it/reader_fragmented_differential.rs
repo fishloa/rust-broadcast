@@ -152,7 +152,7 @@ fn candidates() -> Vec<(String, Vec<u8>)> {
 }
 
 fn reader_rows(bytes: &[u8]) -> isobmff::Result<(Vec<isobmff::TrackId>, Vec<SampleRef>)> {
-    let config = ReaderConfig::default()
+    let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(bytes.len() as u64))
         .with_order(SampleOrder::DecodeTime);
     let mut reader = Reader::new(config);
@@ -456,7 +456,7 @@ fn synthetic_init() -> Vec<u8> {
     let writer = Writer::fragmented(
         vec![setup],
         Timescale::try_new(1_000).expect("timescale"),
-        isobmff::Limits::default(),
+        test_harness::isobmff_limits(),
     )
     .expect("fragmented writer");
     writer.init().expect("init segment")

@@ -334,7 +334,7 @@ impl FragmentedWriter {
     /// Fails with [`Error::FragmentTooLarge`] before the buffer grows past
     /// [`Limits::max_fragment_bytes`].
     pub fn push(&mut self, track: TrackId, meta: SampleMeta, data: &[u8]) -> Result<()> {
-        let limit = self.limits.max_fragment_bytes();
+        let limit = self.limits.max_fragment_bytes;
         let data_len = u64::try_from(data.len()).map_err(|_| Error::FragmentTooLarge { limit })?;
         let aux_len = meta.aux.as_ref().map_or(0u64, |aux| {
             (aux.initialization_vector.len()

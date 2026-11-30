@@ -1007,7 +1007,7 @@ impl DashClient {
             ));
         };
         if self.periods[pi].lanes[li].reps[ri].demux.is_none() {
-            let stage = SegmentStage::new(init)?;
+            let stage = SegmentStage::new(init, self.cfg.isobmff_limits)?;
             self.periods[pi].lanes[li].reps[ri].demux = Some(stage);
         }
         let result = match self.periods[pi].lanes[li].reps[ri].demux.as_mut() {
@@ -1609,7 +1609,7 @@ impl DashClient {
         if !segment::progressive_movie(bytes) {
             return Err(self.reject(now, id, Rejection::InitUndecodable));
         }
-        let info = match demux::init_info(bytes) {
+        let info = match demux::init_info(bytes, self.cfg.isobmff_limits) {
             Ok(i) => i,
             Err(_) => return Err(self.reject(now, id, Rejection::DemuxFailed)),
         };

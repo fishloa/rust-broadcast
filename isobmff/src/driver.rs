@@ -84,10 +84,10 @@ pub fn sample_read_len(
             offset: sample.offset,
         });
     }
-    if sample.size > limits.max_sample_bytes() {
+    if sample.size > limits.max_sample_bytes {
         return Err(DriverError::Format(Error::LimitExceeded {
             what: "sample size",
-            limit: u64::from(limits.max_sample_bytes()),
+            limit: u64::from(limits.max_sample_bytes),
         }));
     }
     usize::try_from(sample.size).map_err(|_| {

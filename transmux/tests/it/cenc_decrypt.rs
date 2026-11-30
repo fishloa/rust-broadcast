@@ -40,7 +40,10 @@ fn demux(bytes: &[u8]) -> Media {
 }
 
 fn decrypt(media: &Media, keys: &KeyMap) -> Media {
-    let mut stage = CencDecryptStage::new(keys.clone());
+    let mut stage = CencDecryptStage::new(
+        keys.clone(),
+        test_harness::isobmff_limits().max_need_bytes(),
+    );
     crate::cenc_support::run(&mut stage, media).expect("decrypt")
 }
 

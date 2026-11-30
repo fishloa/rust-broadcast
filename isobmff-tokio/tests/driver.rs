@@ -1,6 +1,9 @@
 //! The async driver over a file and over an in-memory cursor: the same
 //! moov-first, fragmented and moov-last cases the blocking driver is held to.
 
+#[path = "../examples/support/mod.rs"]
+mod support;
+
 use std::io::Cursor;
 use std::path::Path;
 
@@ -19,7 +22,7 @@ async fn read_samples<R: AsyncRead + AsyncSeek + Unpin>(
     inner: R,
     fixture: &[u8],
 ) -> (usize, u64, u64) {
-    let config = ReaderConfig::default().with_order(SampleOrder::File);
+    let config = ReaderConfig::new(support::limits()).with_order(SampleOrder::File);
     let mut reader = AsyncFileReader::new(inner, config)
         .await
         .expect("wrap source");
@@ -54,7 +57,7 @@ async fn read_samples<R: AsyncRead + AsyncSeek + Unpin>(
 }
 
 async fn read_moov_last<R: AsyncRead + AsyncSeek + Unpin>(inner: R) -> u64 {
-    let config = ReaderConfig::default().with_order(SampleOrder::File);
+    let config = ReaderConfig::new(support::limits()).with_order(SampleOrder::File);
     let mut reader = AsyncFileReader::new(inner, config)
         .await
         .expect("wrap source");
@@ -131,7 +134,7 @@ async fn an_in_memory_cursor_reaches_a_moov_after_mdat() {
 async fn an_in_memory_cursor_seeks_to_the_sync_sample_at_or_before_a_time() {
     let path = test_fixtures::path("mp4/progressive/av-faststart.mp4");
     let fixture = read_file(&path).await;
-    let config = ReaderConfig::default();
+    let config = ReaderConfig::new(support::limits());
     let mut reader = AsyncFileReader::new(Cursor::new(fixture), config)
         .await
         .expect("wrap source");
@@ -161,7 +164,7 @@ async fn a_tokio_file_reports_the_movie_metadata() {
         return;
     };
     let file = tokio::fs::File::open(&path).await.expect("open fixture");
-    let config = ReaderConfig::default().with_order(SampleOrder::File);
+    let config = ReaderConfig::new(support::limits()).with_order(SampleOrder::File);
     let mut reader = AsyncFileReader::new(file, config)
         .await
         .expect("wrap source");
@@ -188,7 +191,7 @@ async fn the_async_driver_passes_a_warning_through() {
     let mvhd = bytes.windows(4).position(|w| w == b"mvhd").expect("mvhd") - 4;
     let timescale = mvhd + if bytes[mvhd + 8] == 1 { 28 } else { 20 };
     bytes[timescale..timescale + 4].fill(0);
-    let config = ReaderConfig::default().with_order(SampleOrder::File);
+    let config = ReaderConfig::new(support::limits()).with_order(SampleOrder::File);
     let mut reader = AsyncFileReader::new(Cursor::new(bytes), config)
         .await
         .expect("wrap source");

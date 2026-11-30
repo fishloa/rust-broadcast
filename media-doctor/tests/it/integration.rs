@@ -1235,7 +1235,7 @@ fn replace_first_sample_prefix(mut bytes: Vec<u8>) -> Vec<u8> {
 
 fn length_prefix_findings(bytes: &[u8]) -> Vec<media_doctor::Finding> {
     let mut report = Report::with_cap(10_000);
-    media_doctor::check_container_codec(bytes, &mut report);
+    media_doctor::check_container_codec(bytes, &mut report, test_harness::isobmff_limits());
     report
         .findings()
         .iter()

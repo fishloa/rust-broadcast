@@ -88,6 +88,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             target: Duration::from_secs(1),
         },
         1,
+        test_harness::isobmff_limits(),
     );
     let mut bytes = Vec::new();
     for track in announced {

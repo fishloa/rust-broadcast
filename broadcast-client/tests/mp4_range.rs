@@ -47,7 +47,7 @@ impl Server<'_> {
 
 /// Drive one open, returning `(tracks, requests, largest fetch)`.
 fn open(bytes: &[u8], min_fetch: u64) -> (usize, usize, u64) {
-    let config = ReaderConfig::default().with_order(SampleOrder::File);
+    let config = ReaderConfig::new(test_harness::isobmff_limits()).with_order(SampleOrder::File);
     let mut reader = RangeReader::new(config, min_fetch);
     let bound = reader.window_bound();
     let mut server = Server { bytes, requests: 0 };
@@ -128,7 +128,7 @@ fn a_tiny_min_fetch_makes_strictly_more_requests() {
 
 #[test]
 fn a_server_that_ignores_range_is_a_typed_error() {
-    let config = ReaderConfig::default();
+    let config = ReaderConfig::new(test_harness::isobmff_limits());
     let mut reader = RangeReader::new(config, MIN_FETCH);
     match reader.poll().expect("first fetch") {
         RangeAction::Fetch { .. } => {}
@@ -142,7 +142,7 @@ fn a_server_that_ignores_range_is_a_typed_error() {
 
 #[test]
 fn a_416_is_a_typed_error() {
-    let config = ReaderConfig::default();
+    let config = ReaderConfig::new(test_harness::isobmff_limits());
     let mut reader = RangeReader::new(config, MIN_FETCH);
     match reader.poll().expect("first fetch") {
         RangeAction::Fetch { .. } => {}
@@ -158,7 +158,7 @@ fn a_416_is_a_typed_error() {
 fn a_response_at_the_wrong_offset_is_a_typed_error() {
     let path = test_fixtures::path("mp4/progressive/av-prog.mp4");
     let bytes = std::fs::read(&path).expect("read fixture");
-    let config = ReaderConfig::default();
+    let config = ReaderConfig::new(test_harness::isobmff_limits());
     let mut reader = RangeReader::new(config, MIN_FETCH);
     let fetch = match reader.poll().expect("first fetch") {
         RangeAction::Fetch { offset, len } => ByteRange { offset, len },
@@ -181,7 +181,7 @@ fn a_response_at_the_wrong_offset_is_a_typed_error() {
 fn the_window_never_exceeds_the_stated_bound() {
     let path = test_fixtures::path("mp4/progressive/av-prog.mp4");
     let bytes = std::fs::read(&path).expect("read fixture");
-    let config = ReaderConfig::default();
+    let config = ReaderConfig::new(test_harness::isobmff_limits());
     let mut reader = RangeReader::new(config, MIN_FETCH);
     let bound = reader.window_bound();
     let mut server = Server {
@@ -212,7 +212,7 @@ fn a_range_driver_reports_the_movie_metadata() {
     let Some(bytes) = test_fixtures::require_bytes("mp4/tags/lavf-tagged.m4a", "mp4_range") else {
         return;
     };
-    let config = ReaderConfig::default().with_order(SampleOrder::File);
+    let config = ReaderConfig::new(test_harness::isobmff_limits()).with_order(SampleOrder::File);
     let mut reader = RangeReader::new(config, MIN_FETCH);
     let mut server = Server {
         bytes: &bytes,
@@ -276,7 +276,7 @@ fn damaged_files_reach_the_caller_as_damage_reports_and_can_stop_it() {
     for (what, bytes) in cases {
         let mut reports = Vec::new();
         let mut reader = RangeReader::new(
-            ReaderConfig::default().with_order(SampleOrder::File),
+            ReaderConfig::new(test_harness::isobmff_limits()).with_order(SampleOrder::File),
             MIN_FETCH,
         );
         let mut server = Server {
@@ -316,7 +316,7 @@ fn damaged_files_reach_the_caller_as_damage_reports_and_can_stop_it() {
         // The same input under a policy that refuses degraded content stops at
         // the first report, which the error carries.
         let mut reader = RangeReader::new(
-            ReaderConfig::default()
+            ReaderConfig::new(test_harness::isobmff_limits())
                 .with_order(SampleOrder::File)
                 .with_damage_policy(DamagePolicy::new().fail_on(Severity::Degraded)),
             MIN_FETCH,
@@ -382,7 +382,7 @@ fn the_range_driver_passes_a_warning_through() {
     let mvhd = bytes.windows(4).position(|w| w == b"mvhd").expect("mvhd") - 4;
     let timescale = mvhd + if bytes[mvhd + 8] == 1 { 28 } else { 20 };
     bytes[timescale..timescale + 4].fill(0);
-    let config = ReaderConfig::default()
+    let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_order(SampleOrder::File)
         .with_mode(Mode::Permissive);
     let mut reader = RangeReader::new(config, MIN_FETCH);

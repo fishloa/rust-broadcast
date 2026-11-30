@@ -5,6 +5,8 @@
 //! cargo run -p isobmff --example list_metadata_tracks -- some.mp4
 //! ```
 
+mod support;
+
 use std::fs::File;
 
 use isobmff::ReaderConfig;
@@ -28,7 +30,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("usage: list_metadata_tracks <FILE>");
         std::process::exit(2);
     };
-    let mut reader = FileReader::new(File::open(&path)?, ReaderConfig::default())?;
+    let mut reader = FileReader::new(File::open(&path)?, ReaderConfig::new(support::limits()))?;
     loop {
         match reader.step()? {
             DriverStep::Tracks(tracks) => {

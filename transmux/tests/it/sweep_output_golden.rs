@@ -875,7 +875,10 @@ fn cenc_decrypted_output_is_unchanged() {
         fnv1a(media_debug(&media).as_bytes()),
         CENC_GOLDEN[0],
     );
-    let mut stage = CencDecryptStage::new(KeyMap::new().with_key(KID, KEY));
+    let mut stage = CencDecryptStage::new(
+        KeyMap::new().with_key(KID, KEY),
+        test_harness::isobmff_limits().max_need_bytes(),
+    );
     let media = crate::cenc_support::run(&mut stage, &media).unwrap();
     let mut bytes = Vec::new();
     for t in &media.tracks {

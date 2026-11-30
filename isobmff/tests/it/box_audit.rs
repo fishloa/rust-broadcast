@@ -327,7 +327,7 @@ fn moof_body<T: Serialize<Error = Error>>(
     parse: fn(&[u8], &mut usize) -> Result<T, Error>,
 ) -> Result<Vec<u8>, Error> {
     let item = isobmff::box_types::parse_box(bytes)?.0;
-    let mut budget = isobmff::movie_fragment::MAX_ZERO_WIDTH_TRUN_SAMPLES;
+    let mut budget = test_harness::isobmff_limits().max_zero_width_trun_samples;
     parse(item.body, &mut budget)?.try_to_bytes()
 }
 

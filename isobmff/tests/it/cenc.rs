@@ -270,8 +270,11 @@ fn progressive_senc_is_surfaced_per_sample() {
 
     let path = test_fixtures::path("mp4/cenc.mp4");
     let file = std::fs::File::open(&path).expect("open fixture");
-    let mut reader =
-        FileReader::new(file, ReaderConfig::default().with_total_len(None)).expect("wrap file");
+    let mut reader = FileReader::new(
+        file,
+        ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(None),
+    )
+    .expect("wrap file");
     let mut samples = 0usize;
     loop {
         match reader.step().expect("driver step") {
@@ -365,7 +368,7 @@ fn key_rotation_is_carried_per_sample_not_a_dropped_track() {
     use isobmff::{ReaderConfig, SampleOrder};
     use std::io::Cursor;
     let file = cenc_with_key_rotation();
-    let config = ReaderConfig::default()
+    let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(file.len() as u64))
         .with_order(SampleOrder::File);
     let mut reader = FileReader::new(Cursor::new(file), config).expect("reader");

@@ -6,6 +6,7 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Breaking
 
+- `PullLimits::isobmff_limits` and `DashifIngestConfig::isobmff_limits` carry the ISO BMFF reader's caps (default `DEFAULT_ISOBMFF_LIMITS`, today's values, until `Default` is removed here) (#4377).
 - `DashClientConfig::new` takes the required `max_queued_output_bytes: NonZeroUsize` (no default): once the queued output reaches it `poll` issues no fetch and `next_wake` is `None` until `next_output` drains it; the queue exceeds it by at most `max_inflight_segments` bodies of `max_segment_bytes`. `DashClient::queued_output_bytes`/`output_backlogged` report it (#4367).
 - An `https` MPD no longer makes the client fetch an `http` URL (BaseURL, segment, `Location`, `UTCTiming`, a redirect's final URL): the Representation is dropped with the new `DropCause::SchemeDowngrade`, as HLS and Smooth refuse a downgrade. `DashConfig::allow_scheme_downgrade` (default `false`) opts back in. `Location` and `UTCTiming` references also go through the control-character check (#4430).
 - Video selection filters and picks through `broadcast_common::abr::allowed`/`choose_variant`, as HLS and Smooth do: a Representation declaring no `@codecs` is admitted (it cannot be proven unsupported), every codec entry of a Representation must match a `supported_codecs` prefix (not any one), `Some(vec![])` admits only a Representation with no codecs, and a bandwidth tie keeps the first Representation (#4397).

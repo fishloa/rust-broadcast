@@ -69,7 +69,7 @@ fuzz_target!(|data: &[u8]| {
         tenc,
         ConstantIvSenc::default(),
     ));
-    let mut stage = CencDecryptStage::new(KeyMap::new().with_key(kid, key));
+    let mut stage = CencDecryptStage::new(KeyMap::new().with_key(kid, key), 1 << 20);
     let _ = stage.feed(MuxInput::Track(Box::new(spec)), Timestamp::ZERO);
     let mut sample = match Sample::new(data.to_vec(), Some(0), Some(0), Some(1), true) {
         Ok(sample) => sample,

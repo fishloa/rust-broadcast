@@ -1,23 +1,20 @@
 #![no_main]
 
+#[path = "../support/isobmff_limits.rs"]
+mod isobmff_limits;
+
 use isobmff::item_reader::{ItemReader, ItemReaderConfig, ItemStep};
 use isobmff::Limits;
 use libfuzzer_sys::fuzz_target;
 
 fn fuzz_limits() -> Limits {
-    Limits::default()
-        .with_max_moov_bytes(1 << 20)
-        .with_max_metadata_item_bytes(1 << 20)
-        .with_max_items(1 << 12)
-        .with_max_properties(1 << 12)
-        .with_max_references(1 << 12)
-        .with_max_item_ranges(1 << 12)
+    Limits { max_moov_bytes: 1 << 20, max_metadata_item_bytes: 1 << 20, max_items: 1 << 12, max_properties: 1 << 12, max_references: 1 << 12, max_item_ranges: 1 << 12, ..isobmff_limits::base() }
 }
 
 const MAX_STEPS: usize = 1 << 16;
 
 fuzz_target!(|data: &[u8]| {
-    let config = ItemReaderConfig::default()
+    let config = ItemReaderConfig::new(isobmff_limits::base())
         .with_total_len(Some(data.len() as u64))
         .with_limits(fuzz_limits());
     let mut reader = ItemReader::new(config);

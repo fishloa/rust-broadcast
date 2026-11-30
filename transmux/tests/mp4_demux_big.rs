@@ -54,7 +54,7 @@ fn drain(demux: &mut Mp4Demux, samples: &mut u64, last_dts: &mut BTreeMap<u32, i
 fn seekable(path: &std::path::Path, window: Option<NonZeroUsize>) -> u64 {
     let mut file = File::open(path).expect("open generated mp4");
     let length = file.metadata().expect("metadata").len();
-    let config = Mp4DemuxConfig::default()
+    let config = Mp4DemuxConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(length))
         .with_read_window(window);
     let mut demux = Mp4Demux::seekable(config);
@@ -93,7 +93,7 @@ fn seekable(path: &std::path::Path, window: Option<NonZeroUsize>) -> u64 {
 fn sequential(path: &std::path::Path) -> u64 {
     let mut file = File::open(path).expect("open generated mp4");
     let length = file.metadata().expect("metadata").len();
-    let config = Mp4DemuxConfig::default().with_total_len(Some(length));
+    let config = Mp4DemuxConfig::new(test_harness::isobmff_limits()).with_total_len(Some(length));
     let mut demux = Mp4Demux::sequential(config);
     let mut samples = 0u64;
     let mut last_dts = BTreeMap::new();

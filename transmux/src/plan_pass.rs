@@ -137,11 +137,12 @@ pub struct PlanPass {
 
 impl PlanPass {
     /// A plan pass whose movie (`mvhd`) timescale is `movie_timescale`, which
-    /// the edit lists and the presentation durations are expressed in.
-    pub fn new(movie_timescale: impl Into<Timescale>) -> Self {
+    /// the edit lists and the presentation durations are expressed in, under
+    /// the caller's `limits`.
+    pub fn new(movie_timescale: impl Into<Timescale>, limits: Limits) -> Self {
         Self {
             movie_timescale: movie_timescale.into(),
-            limits: Limits::default(),
+            limits,
             tracks: Vec::new(),
             builder: None,
             ready: None,

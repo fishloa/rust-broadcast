@@ -408,18 +408,14 @@ impl TrackFragmentBaseMediaDecodeTimeBox {
     }
 }
 
-/// Ceiling on a `trun`'s `sample_count` when it carries no per-sample fields
-/// (every entry is then zero bytes wide, so the buffer length cannot bound
-/// it). 2^20 samples is ~10x any real single-fragment sample count (a 2-hour
-/// 60 fps movie in one `moof` is ~432 000) and costs at most ~40 MiB.
-pub const MAX_ZERO_WIDTH_TRUN_SAMPLES: usize = 1 << 20;
-
 /// The `trun` samples a parse may still decode: `zero_width` for entries with
-/// no per-sample field (see [`MAX_ZERO_WIDTH_TRUN_SAMPLES`]) and `samples` for
+/// no per-sample field (see
+/// [`Limits::max_zero_width_trun_samples`](crate::Limits::max_zero_width_trun_samples)) and `samples` for
 /// every entry, refused as [`Error::LimitExceeded`] naming `samples_limit`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SampleBudget {
     pub(crate) zero_width: usize,
+    pub(crate) zero_width_limit: usize,
     pub(crate) samples: usize,
     pub(crate) samples_limit: u64,
 }
@@ -428,6 +424,7 @@ impl SampleBudget {
     fn zero_width_only(zero_width: usize) -> Self {
         Self {
             zero_width,
+            zero_width_limit: zero_width,
             samples: usize::MAX,
             samples_limit: u64::MAX,
         }
@@ -547,13 +544,15 @@ impl TrackFragmentRunBox {
     }
 
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        Self::parse_body_budgeted(body, &mut { MAX_ZERO_WIDTH_TRUN_SAMPLES })
+        Self::parse_body_budgeted(body, &mut {
+            crate::limits::SLICE_PARSE_ZERO_WIDTH_TRUN_SAMPLES
+        })
     }
 
     /// [`TrackFragmentRunBox::parse_body`] drawing every zero-width sample
     /// (a `trun` with no per-sample fields, which the buffer length cannot
     /// bound) from `zero_width_budget`, so a caller parsing a whole `moof` (or
-    /// a run of `moof`s) shares ONE [`MAX_ZERO_WIDTH_TRUN_SAMPLES`] allowance
+    /// a run of `moof`s) shares ONE [`Limits::max_zero_width_trun_samples`](crate::Limits::max_zero_width_trun_samples) allowance
     /// rather than getting a fresh one per `trun` (16-byte `trun`s x 2^20
     /// samples x 40 bytes each is a ~40 MiB-per-16-bytes amplification).
     pub fn parse_body_budgeted(body: &[u8], zero_width_budget: &mut usize) -> Result<Self> {
@@ -613,7 +612,7 @@ impl TrackFragmentRunBox {
         if entry_size == 0 {
             if sc > budget.zero_width {
                 return Err(Error::ZeroWidthTrunBudgetExceeded {
-                    limit: MAX_ZERO_WIDTH_TRUN_SAMPLES,
+                    limit: budget.zero_width_limit,
                 });
             }
             budget.zero_width -= sc;
@@ -1063,7 +1062,9 @@ impl TrackFragmentBox {
     }
 
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        Self::parse_body_budgeted(body, &mut { MAX_ZERO_WIDTH_TRUN_SAMPLES })
+        Self::parse_body_budgeted(body, &mut {
+            crate::limits::SLICE_PARSE_ZERO_WIDTH_TRUN_SAMPLES
+        })
     }
 
     /// [`TrackFragmentBox::parse_body`] sharing `zero_width_budget` across its
@@ -1280,7 +1281,9 @@ impl MovieFragmentBox {
     }
 
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        Self::parse_body_budgeted(body, &mut { MAX_ZERO_WIDTH_TRUN_SAMPLES })
+        Self::parse_body_budgeted(body, &mut {
+            crate::limits::SLICE_PARSE_ZERO_WIDTH_TRUN_SAMPLES
+        })
     }
 
     /// [`MovieFragmentBox::parse_body`] drawing zero-width `trun` samples from

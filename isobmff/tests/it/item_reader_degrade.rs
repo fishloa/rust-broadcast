@@ -21,7 +21,8 @@ const TYPE_OFFSET: usize = 4;
 const HEADER_LEN: usize = 8;
 
 fn load(bytes: &[u8]) -> (StillImage, Vec<broadcast_core::damage::Damage>) {
-    let config = ItemReaderConfig::default().with_total_len(Some(bytes.len() as u64));
+    let config = ItemReaderConfig::new(test_harness::isobmff_limits())
+        .with_total_len(Some(bytes.len() as u64));
     let mut reader = ItemReader::new(config);
     let mut damages = Vec::new();
     loop {
@@ -220,7 +221,7 @@ fn a_meta_child_cut_by_the_input_is_carried_and_re_emitted() {
         "the cut child is carried verbatim"
     );
 
-    let strict = ItemReaderConfig::default()
+    let strict = ItemReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(bytes.len() as u64))
         .with_mode(isobmff::reader::Mode::Strict);
     let mut reader = ItemReader::new(strict);

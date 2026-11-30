@@ -20,6 +20,32 @@ use media_doctor::{
 };
 use tokio_util::sync::CancellationToken;
 
+/// Bytes in one mebibyte.
+const MIB: u64 = 1 << 20;
+
+/// The hostile-input caps this binary reads MP4 and HEIF under. The library
+/// supplies none; these are the values it used to default to, and a field
+/// that was unlimited stays unlimited.
+const ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
+    max_depth: 16,
+    max_moov_bytes: 256 * MIB,
+    max_samples_per_track: 50_000_000,
+    max_sample_bytes: 64 << 20,
+    max_fragment_bytes: 64 * MIB,
+    max_metadata_item_bytes: 16 * MIB,
+    max_items: u32::MAX,
+    max_properties: u32::MAX,
+    max_references: u32::MAX,
+    max_fragment_samples: u64::MAX,
+    max_item_ranges: u64::MAX,
+    max_zero_width_trun_samples: 1 << 20,
+    max_remembered_indexes: 16,
+    max_carried_box_bytes: 0,
+    max_resync_scan_bytes: u64::MAX,
+    max_mdat_ranges_per_fragment: 1 << 16,
+    max_top_level_boxes: 1 << 20,
+};
+
 /// A whole HLS playlist: the ceiling `broadcast-hls` itself accepts.
 const PLAYLIST_LIMIT: Limit = Limit::new(
     "HLS playlist",
@@ -249,9 +275,13 @@ fn run_container_input(
     }
     check_mp4_input(file, len, report)?;
     if !registry.is_empty() {
-        media_doctor::payload::decode_mp4(file, len, registry, &mut |sample| {
-            emit_decoded(sample, json)
-        })?;
+        media_doctor::payload::decode_mp4(
+            file,
+            len,
+            registry,
+            &mut |sample| emit_decoded(sample, json),
+            ISOBMFF_LIMITS,
+        )?;
     }
     Ok(())
 }
@@ -288,9 +318,13 @@ fn run_check(
         Routed::Mp4 => {
             check_mp4_input(&mut file, len, &mut report)?;
             if !registry.is_empty() {
-                media_doctor::payload::decode_mp4(&mut file, len, registry, &mut |sample| {
-                    emit_decoded(sample, args.json)
-                })?;
+                media_doctor::payload::decode_mp4(
+                    &mut file,
+                    len,
+                    registry,
+                    &mut |sample| emit_decoded(sample, args.json),
+                    ISOBMFF_LIMITS,
+                )?;
             }
         }
         Routed::Other => {
@@ -408,7 +442,7 @@ fn read_full(file: &mut File, buffer: &mut [u8]) -> io::Result<usize> {
 /// Run the container codec checks over an MP4 by driving the seekable demux
 /// stage with bounded reads.
 fn check_mp4_input(file: &mut File, len: u64, report: &mut Report) -> io::Result<()> {
-    check_mp4_file(file, len, report)
+    check_mp4_file(file, len, report, ISOBMFF_LIMITS)
 }
 
 fn emit_check_report(report: &Report, json: bool) -> Result<(), Box<dyn std::error::Error>> {

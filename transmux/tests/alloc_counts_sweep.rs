@@ -255,8 +255,9 @@ mod cenc_decrypt_copies {
     /// Count one `Mp4Demux` walk's allocations over an already-shared buffer.
     fn demux_tracks(bytes: &bytes::Bytes) -> usize {
         let total_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-        let mut demux =
-            Mp4Demux::seekable(Mp4DemuxConfig::default().with_total_len(Some(total_len)));
+        let mut demux = Mp4Demux::seekable(
+            Mp4DemuxConfig::new(test_harness::isobmff_limits()).with_total_len(Some(total_len)),
+        );
         let mut tracks = 0usize;
         loop {
             while let Some(event) = demux.poll() {

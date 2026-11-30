@@ -682,17 +682,17 @@ impl CursorState {
                 what: "stsz sample_count vs file length",
             }));
         }
-        if u64::from(total_samples) > u64::from(limits.max_samples_per_track()) {
+        if u64::from(total_samples) > u64::from(limits.max_samples_per_track) {
             return Err(Error::LimitExceeded {
                 what: "samples per track",
-                limit: u64::from(limits.max_samples_per_track()),
+                limit: u64::from(limits.max_samples_per_track),
             });
         }
         size_table.walk_sizes(total_samples, |size| {
-            if size > limits.max_sample_bytes() {
+            if size > limits.max_sample_bytes {
                 Err(Error::LimitExceeded {
                     what: "sample size",
-                    limit: u64::from(limits.max_sample_bytes()),
+                    limit: u64::from(limits.max_sample_bytes),
                 })
             } else {
                 Ok(())
@@ -805,16 +805,16 @@ impl CursorState {
             total = covered;
         }
         // The caller's caps bind in every mode.
-        if u64::from(total) > u64::from(limits.max_samples_per_track()) {
+        if u64::from(total) > u64::from(limits.max_samples_per_track) {
             return Err(Error::LimitExceeded {
                 what: "samples per track",
-                limit: u64::from(limits.max_samples_per_track()),
+                limit: u64::from(limits.max_samples_per_track),
             });
         }
         // A sample the caller's cap refuses is not delivered: the track stops
         // before it and the rest is reported, so one hostile size costs its
         // own tail rather than the file.
-        if let Some(first) = first_oversized(size_table, total, limits.max_sample_bytes()) {
+        if let Some(first) = first_oversized(size_table, total, limits.max_sample_bytes) {
             defects.push(SampleTableDefect {
                 fourcc: *b"stsz",
                 kind: SampleTableDefectKind::SamplesDropped,

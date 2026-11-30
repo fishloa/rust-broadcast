@@ -79,7 +79,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let mut demux = MatroskaDemux::sequential(MatroskaDemuxConfig::default());
-    let mut mux = CmafMuxStage::new(IR_TIMESCALE, FragmentCut::OnFlush, 1);
+    let mut mux = CmafMuxStage::new(
+        IR_TIMESCALE,
+        FragmentCut::OnFlush,
+        1,
+        test_harness::isobmff_limits(),
+    );
     let mut tracks: Vec<TrackSummary> = Vec::new();
     let mut log = SegmentSummaryLog::with_capacity(LogCapacity::Unbounded);
     let mut cmaf_len = 0usize;

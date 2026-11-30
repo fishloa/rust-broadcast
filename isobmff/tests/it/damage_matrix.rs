@@ -53,7 +53,7 @@ struct Drive {
 }
 
 fn drive(bytes: &[u8]) -> Drive {
-    let config = ReaderConfig::default()
+    let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(bytes.len() as u64))
         .with_order(SampleOrder::File)
         .with_source(Source::Seekable);
@@ -423,7 +423,8 @@ fn is_still(rel: &str) -> bool {
 }
 
 fn drive_still(bytes: &[u8]) -> (Option<String>, Option<StillImage>, usize) {
-    let config = ItemReaderConfig::default().with_total_len(Some(bytes.len() as u64));
+    let config = ItemReaderConfig::new(test_harness::isobmff_limits())
+        .with_total_len(Some(bytes.len() as u64));
     let mut reader = ItemReader::new(config);
     let mut damages = 0usize;
     loop {

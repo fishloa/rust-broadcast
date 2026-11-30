@@ -172,17 +172,18 @@ impl core::fmt::Debug for CmafMuxStage {
 impl CmafMuxStage {
     /// Create a muxer for `movie_timescale` (the `mvhd` timescale), cutting
     /// fragments as `cut` states and numbering the first `moof` with
-    /// `sequence_number`.
+    /// `sequence_number`; the buffered fragment is capped by `limits`.
     pub fn new(
         movie_timescale: impl Into<Timescale>,
         cut: FragmentCut,
         sequence_number: u32,
+        limits: isobmff::Limits,
     ) -> Self {
         Self {
             movie_timescale: movie_timescale.into(),
             cut,
             sequence_number,
-            limits: isobmff::Limits::default(),
+            limits,
             tracks: Vec::new(),
             writer: None,
             track_started: Vec::new(),

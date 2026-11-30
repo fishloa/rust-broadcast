@@ -204,7 +204,8 @@ fn ipro_sinf_in_the_suite_round_trips_without_a_frma() {
 }
 
 fn load_still(bytes: &[u8]) -> StillImage {
-    let config = ItemReaderConfig::default().with_total_len(Some(bytes.len() as u64));
+    let config = ItemReaderConfig::new(test_harness::isobmff_limits())
+        .with_total_len(Some(bytes.len() as u64));
     let mut reader = ItemReader::new(config);
     loop {
         match reader.step().expect("step") {
@@ -387,7 +388,7 @@ fn kywd_keeps_each_keywords_padding() {
 fn plain_udta_text_keeps_padding_after_its_terminator() {
     let wire = plain(b"udta", &plain(b"titl", b"Name\0\0\0"));
     let udta =
-        Udta::parse_body(&wire[FOURCC_AT * 2..], &isobmff::Limits::default()).expect("parse");
+        Udta::parse_body(&wire[FOURCC_AT * 2..], &test_harness::isobmff_limits()).expect("parse");
     let mut out = vec![0u8; udta.serialized_len()];
     let written = udta.serialize_into(&mut out).expect("serialize");
     assert_eq!(&out[..written], wire);

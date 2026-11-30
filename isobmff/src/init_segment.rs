@@ -5954,7 +5954,7 @@ impl TrackBox {
 impl<'a> Parse<'a> for TrackBox {
     type Error = Error;
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        Self::parse_notes(bytes, None, &Limits::default())
+        Self::parse_notes(bytes, None, &Limits::for_slice(bytes.len()))
     }
 }
 
@@ -6651,7 +6651,7 @@ impl MovieBox {
 impl<'a> Parse<'a> for MovieBox {
     type Error = Error;
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        Self::parse_notes(bytes, None, &Limits::default())
+        Self::parse_notes(bytes, None, &Limits::for_slice(bytes.len()))
     }
 }
 
@@ -7795,7 +7795,7 @@ mod compact_size_and_dependency_tests {
             let mut notes = alloc::vec::Vec::new();
             let movie = {
                 let mut sink = crate::box_support::Notes::new(&moov, 0, true, &mut notes);
-                MovieBox::parse_notes(&moov, Some(&mut sink), &Limits::default())
+                MovieBox::parse_notes(&moov, Some(&mut sink), &Limits::for_slice(moov.len()))
             }
             .unwrap_or_else(|e| panic!("{fixture}: degraded parse: {e}"));
             assert_eq!(
@@ -7813,7 +7813,7 @@ mod compact_size_and_dependency_tests {
                 // strict refusal is the metadata view the reader asks for.
                 let track = &movie.tracks[0];
                 assert!(
-                    track.metadata(&Limits::default()).is_err(),
+                    track.metadata(&Limits::for_slice(moov.len())).is_err(),
                     "{fixture}: the strict metadata view still refuses it"
                 );
             } else {

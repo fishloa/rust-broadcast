@@ -101,7 +101,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let specs = first_pass_specs(&path)?;
-    let mut mux = CmafMuxStage::new(VIDEO_CLOCK_TIMESCALE, FragmentCut::OnFlush, 1);
+    let mut mux = CmafMuxStage::new(
+        VIDEO_CLOCK_TIMESCALE,
+        FragmentCut::OnFlush,
+        1,
+        test_harness::isobmff_limits(),
+    );
     for spec in &specs {
         mux.feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)?;
     }

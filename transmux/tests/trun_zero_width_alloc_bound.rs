@@ -11,9 +11,11 @@
 //! behaviour fails (aborts) instead of exhausting the host.
 use isobmff::movie_fragment::TrackFragmentRunBox;
 use isobmff::movie_fragment::{
-    MAX_ZERO_WIDTH_TRUN_SAMPLES, TRUN_DATA_OFFSET_PRESENT, TRUN_FIRST_SAMPLE_FLAGS_PRESENT,
-    TRUN_SAMPLE_DURATION_PRESENT,
+    TRUN_DATA_OFFSET_PRESENT, TRUN_FIRST_SAMPLE_FLAGS_PRESENT, TRUN_SAMPLE_DURATION_PRESENT,
 };
+
+/// The allowance the limitless `Parse` entry points apply.
+const MAX_ZERO_WIDTH_TRUN_SAMPLES: usize = 1 << 20;
 use test_alloc::ThreadCapped;
 
 #[global_allocator]

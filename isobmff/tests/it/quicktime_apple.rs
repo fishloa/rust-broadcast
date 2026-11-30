@@ -72,7 +72,7 @@ fn damage(path: &str) -> Vec<broadcast_core::damage::Damage> {
 }
 
 fn damage_of(data: &[u8]) -> Vec<broadcast_core::damage::Damage> {
-    let config = ReaderConfig::default()
+    let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(data.len() as u64))
         .with_source(Source::Seekable)
         .with_mode(Mode::Permissive);

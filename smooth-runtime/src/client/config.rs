@@ -31,6 +31,28 @@ pub const DEFAULT_MAX_FRAGMENT_BYTES: usize = 16 * 1024 * 1024;
 /// Most chunks one stream's plan may hold after a live refresh merges the
 /// manifest's new ones.
 pub const DEFAULT_MAX_PLAN_LEN: usize = 10_000;
+/// Default for the ISO BMFF reader's hostile-input caps: the values `isobmff`
+/// used to default to, held here until the crate's own defaults are removed.
+pub const DEFAULT_ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
+    max_depth: 16,
+    max_moov_bytes: 256 << 20,
+    max_samples_per_track: 50_000_000,
+    max_sample_bytes: 64 << 20,
+    max_fragment_bytes: 64 << 20,
+    max_metadata_item_bytes: 16 << 20,
+    max_items: u32::MAX,
+    max_properties: u32::MAX,
+    max_references: u32::MAX,
+    max_fragment_samples: u64::MAX,
+    max_item_ranges: u64::MAX,
+    max_zero_width_trun_samples: 1 << 20,
+    max_remembered_indexes: 16,
+    max_carried_box_bytes: 0,
+    max_resync_scan_bytes: u64::MAX,
+    max_mdat_ranges_per_fragment: 1 << 16,
+    max_top_level_boxes: 1 << 20,
+};
+
 /// Shortest live manifest refresh wait.
 pub const DEFAULT_REFRESH_MIN: Duration = Duration::from_millis(500);
 /// Longest live manifest refresh wait.
@@ -112,6 +134,8 @@ pub struct SmoothClientConfig {
     /// oldest of them and the session reports [`Output::Discontinuity`](super::Output::Discontinuity);
     /// default 10 000.
     pub max_plan_len: usize,
+    /// The ISO BMFF reader's hostile-input caps for every fragment body.
+    pub isobmff_limits: isobmff::Limits,
     /// Lower clamp of the live refresh wait.
     pub refresh_min: Duration,
     /// Upper clamp of the live refresh wait.
@@ -163,6 +187,7 @@ impl SmoothClientConfig {
             max_manifest_bytes: DEFAULT_MAX_MANIFEST_BYTES,
             max_fragment_bytes: DEFAULT_MAX_FRAGMENT_BYTES,
             max_plan_len: DEFAULT_MAX_PLAN_LEN,
+            isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
             refresh_min: DEFAULT_REFRESH_MIN,
             refresh_max: DEFAULT_REFRESH_MAX,
             video_quality: QualitySelector::first(),

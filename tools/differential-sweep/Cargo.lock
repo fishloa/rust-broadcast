@@ -386,6 +386,7 @@ dependencies = [
  "dash-runtime",
  "dvb-si",
  "dvb-t2mi",
+ "isobmff",
  "media-doctor",
  "media-plane",
  "mpeg-ts",

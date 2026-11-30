@@ -5,6 +5,8 @@
 //! cargo run -p isobmff --example build_avif -- fixtures/avif/plain.avif
 //! ```
 
+mod support;
+
 use std::path::Path;
 
 use broadcast_common::bounded::{Limit, read_file_bounded};
@@ -68,7 +70,7 @@ fn main() {
 }
 
 fn load(bytes: &[u8]) -> StillImage {
-    let config = ItemReaderConfig::default().with_total_len(Some(bytes.len() as u64));
+    let config = ItemReaderConfig::new(support::limits()).with_total_len(Some(bytes.len() as u64));
     let mut reader = ItemReader::new(config);
     loop {
         match reader.step().expect("read the file") {

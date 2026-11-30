@@ -100,19 +100,20 @@ pub struct Mp4DemuxConfig {
     mode: isobmff::Mode,
 }
 
-impl Default for Mp4DemuxConfig {
-    fn default() -> Self {
+impl Mp4DemuxConfig {
+    /// A configuration under the caller's hostile-input caps, reading in
+    /// decode order, permissively, with no read window and no known length.
+    #[must_use]
+    pub fn new(limits: Limits) -> Self {
         Self {
-            limits: Limits::default(),
+            limits,
             order: SampleOrder::DecodeTime,
             read_window: None,
             total_len: None,
             mode: isobmff::Mode::Permissive,
         }
     }
-}
 
-impl Mp4DemuxConfig {
     /// Set the hostile-input caps.
     #[must_use]
     pub fn with_limits(mut self, limits: Limits) -> Self {
@@ -252,24 +253,22 @@ impl Mp4Demux {
     /// A stage over a source that can serve any byte range (a file).
     #[must_use]
     pub fn seekable(config: Mp4DemuxConfig) -> Self {
-        let reader_config = ReaderConfig::default()
+        let reader_config = ReaderConfig::new(config.limits)
             .with_total_len(config.total_len)
             .with_order(config.order)
             .with_source(Source::Seekable)
-            .with_mode(config.mode)
-            .with_limits(config.limits);
+            .with_mode(config.mode);
         Self::create(config, SourceMode::Seekable, reader_config)
     }
 
     /// A stage over a source that only moves forward (a pipe or socket).
     #[must_use]
     pub fn sequential(config: Mp4DemuxConfig) -> Self {
-        let reader_config = ReaderConfig::default()
+        let reader_config = ReaderConfig::new(config.limits)
             .with_total_len(config.total_len)
             .with_order(SampleOrder::File)
             .with_source(Source::ForwardOnly)
-            .with_mode(config.mode)
-            .with_limits(config.limits);
+            .with_mode(config.mode);
         Self::create(config, SourceMode::Sequential, reader_config)
     }
 
@@ -758,7 +757,7 @@ impl Mp4Demux {
     }
 
     fn batch_limit(&self) -> usize {
-        usize::try_from(self.config.limits.max_samples_per_track()).unwrap_or(usize::MAX)
+        usize::try_from(self.config.limits.max_samples_per_track).unwrap_or(usize::MAX)
     }
 
     fn emit_batch_from_buffer(&mut self, range: ByteRange) -> Result<bool> {
@@ -1265,7 +1264,8 @@ pub(crate) fn feed_zero_timescale(fourcc: &[u8; 4]) -> Result<()> {
 #[cfg(test)]
 fn zero_timescale_demux(fourcc: &[u8; 4], mode: isobmff::Mode) -> Result<Mp4Demux> {
     let bytes = zero_timescale_init(fourcc);
-    let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::default().with_mode(mode));
+    let mut demux =
+        Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()).with_mode(mode));
     demux.feed(Mp4Input::Next(&bytes), Timestamp::ZERO)?;
     Ok(demux)
 }
@@ -1298,12 +1298,13 @@ mod tests {
     fn a_zero_movie_timescale_is_demuxed_with_damage_when_tolerant() {
         let bytes = zero_timescale_init(b"mvhd");
         let good = test_fixtures::read(INIT);
-        let mut reference = Mp4Demux::sequential(Mp4DemuxConfig::default());
+        let mut reference =
+            Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
         reference
             .feed(Mp4Input::Next(&good), Timestamp::ZERO)
             .expect("feed init");
         let expected: Vec<TrackSpec> = reference.init_tracks().cloned().collect();
-        let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::default());
+        let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
         demux
             .feed(Mp4Input::Next(&bytes), Timestamp::ZERO)
             .expect("a zero movie timescale is read best effort");
@@ -1324,7 +1325,7 @@ mod tests {
     #[test]
     fn init_tracks_are_available_before_finish() {
         let bytes = test_fixtures::read(INIT);
-        let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::default());
+        let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
         demux
             .feed(Mp4Input::Next(&bytes), Timestamp::ZERO)
             .expect("feed init");
@@ -1365,7 +1366,8 @@ mod tests {
         }
         assert_eq!(dropped, 1, "the zero-timescale track is reported dropped");
         let intact = {
-            let mut whole = Mp4Demux::sequential(Mp4DemuxConfig::default());
+            let mut whole =
+                Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
             let bytes = test_fixtures::read(INIT);
             whole
                 .feed(Mp4Input::Next(&bytes), Timestamp::ZERO)
@@ -1378,7 +1380,7 @@ mod tests {
     #[test]
     fn buffered_reports_len_and_capacity() {
         let bytes = test_fixtures::read(INIT);
-        let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::default());
+        let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
         demux
             .feed(Mp4Input::Next(&bytes), Timestamp::ZERO)
             .expect("feed init");

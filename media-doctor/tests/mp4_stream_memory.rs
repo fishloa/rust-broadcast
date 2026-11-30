@@ -40,7 +40,13 @@ fn an_eight_gib_mp4_is_checked_in_bounded_memory() {
     let mut report = Report::with_cap(10_000);
     A.reset();
     let baseline = A.live();
-    check_mp4_file(&mut file, made.bytes, &mut report).expect("streamed container check");
+    check_mp4_file(
+        &mut file,
+        made.bytes,
+        &mut report,
+        test_harness::isobmff_limits(),
+    )
+    .expect("streamed container check");
     let held = A.peak().saturating_sub(baseline);
     eprintln!("media-doctor streamed an 8 GiB MP4 holding {held} bytes above baseline");
     assert!(
