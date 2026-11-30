@@ -40,18 +40,6 @@ const D_LENGTH_OFFSET: usize = 0;
 /// Byte offset of the base-header `Type` field (RFC 4326 §4.2).
 const TYPE_FIELD_OFFSET: usize = D_LENGTH_OFFSET + core::mem::size_of::<u16>();
 
-fn read_u16_at(data: &[u8], at: usize) -> u16 {
-    let mut bytes = [0_u8; core::mem::size_of::<u16>()];
-    bytes.copy_from_slice(&data[at..at + core::mem::size_of::<u16>()]);
-    u16::from_be_bytes(bytes)
-}
-
-fn read_u32_at(data: &[u8], at: usize) -> u32 {
-    let mut bytes = [0_u8; core::mem::size_of::<u32>()];
-    bytes.copy_from_slice(&data[at..at + core::mem::size_of::<u32>()]);
-    u32::from_be_bytes(bytes)
-}
-
 /// A parsed/owned SubNetwork Data Unit (RFC 4326 §4).
 ///
 /// Holds typed header fields plus a borrowed view of the PDU. `Length` and the
@@ -127,10 +115,10 @@ impl<'a> Sndu<'a> {
     /// CRC-32 trailer against a recomputed value (§4.6).
     pub fn parse(data: &'a [u8]) -> Result<Self> {
         need_in(data, BASE_HEADER_LEN, "SNDU base header")?;
-        let first = read_u16_at(data, D_LENGTH_OFFSET);
+        let first = broadcast_core::wire::u16_at(data, D_LENGTH_OFFSET);
         let d_bit = (first & D_BIT_MASK) != 0;
         let length = first & LENGTH_MASK;
-        let raw_type = read_u16_at(data, TYPE_FIELD_OFFSET);
+        let raw_type = broadcast_core::wire::u16_at(data, TYPE_FIELD_OFFSET);
         let type_field = TypeField::from_u16(raw_type);
 
         if first == END_INDICATOR {
@@ -180,7 +168,7 @@ impl<'a> Sndu<'a> {
 
         // CRC covers the whole SNDU from byte 0 up to (not including) the CRC.
         let computed = broadcast_common::crc32_mpeg2::compute(&data[..crc_start]);
-        let found = read_u32_at(data, crc_start);
+        let found = broadcast_core::wire::u32_at(data, crc_start);
         if computed != found {
             return Err(Error::CrcMismatch(broadcast_core::error::CrcMismatch {
                 what: "SNDU",

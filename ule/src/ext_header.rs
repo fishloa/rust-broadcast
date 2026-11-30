@@ -51,13 +51,6 @@ fn optional_body_len(h_len: u8) -> usize {
     usize::from(h_len) * TYPE_FIELD_LEN - TYPE_FIELD_LEN
 }
 
-/// Read the 16-bit Type field at byte offset `at` (RFC 4326 §5).
-fn read_type_at(data: &[u8], at: usize) -> u16 {
-    let mut bytes = [0_u8; TYPE_FIELD_LEN];
-    bytes.copy_from_slice(&data[at..at + TYPE_FIELD_LEN]);
-    u16::from_be_bytes(bytes)
-}
-
 /// Typed H-Type for a Mandatory extension header (`H-LEN = 0`, RFC 4326 §5).
 ///
 /// Mandatory H-Types and Optional H-Types are separate IANA registries; value
@@ -363,7 +356,7 @@ impl<'a> PayloadChain<'a> {
                         h_type,
                         body,
                     });
-                    let next_raw = read_type_at(data, next_type_at);
+                    let next_raw = broadcast_core::wire::u16_at(data, next_type_at);
                     cur = TypeField::from_u16(next_raw);
                     off = next_type_at + TYPE_FIELD_LEN;
                 }
