@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A progressive `senc` whose declared entry count differs from the sample count is refused from its header, before the per-sample IV-size table of a `seig` track is built from the sample count (#4330, partly: the entries are still expanded per sample).
 - The blocking drivers grow their buffers as bytes arrive instead of zero-filling the declared size first: a pipe that declares a 200 MiB `moov` and ends costs what it delivered (`driver::read_up_to`) (#4329).
 - `ItemReader` records at most `Limits::max_top_level_boxes` top-level boxes for the byte-exact re-emit; a file with more is `Error::LimitExceeded` instead of one held record per box (#4332).
 - A queued fragment is resolved again only when an `mdat` has arrived since the last attempt (it was retried on every step, quadratic over a run of empty `mdat` headers), and a fragment keeps at most `Limits::max_mdat_ranges_per_fragment` payload ranges: past it the fragment is ended with what it has (#4327).

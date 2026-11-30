@@ -1543,6 +1543,10 @@ pub(crate) fn stbl_key_groups(stbl: &SampleTableBox) -> Result<Option<crate::sei
     }))
 }
 
+/// Offset of `sample_count` in a `senc` box: after the header and the full-box
+/// version and flags.
+const SENC_SAMPLE_COUNT_OFFSET: usize = BOX_HEADER_MIN_SIZE + crate::box_types::FULLBOX_EXTRA_SIZE;
+
 /// The `stbl`-level `senc` of a progressive protected track, one entry per
 /// declared sample (ISO/IEC 23001-7 §12.3); a sample in a `seig` group carries
 /// that group's IV width.
@@ -1564,6 +1568,15 @@ fn progressive_aux(
     let Some(senc) = senc else {
         return Ok(None);
     };
+    let declared = senc
+        .get(SENC_SAMPLE_COUNT_OFFSET..SENC_SAMPLE_COUNT_OFFSET + core::mem::size_of::<u32>())
+        .and_then(|bytes| <[u8; 4]>::try_from(bytes).ok())
+        .map(u32::from_be_bytes);
+    if declared != Some(total_samples) {
+        return Err(Error::InvalidInput(
+            "progressive senc entry count does not match the sample count",
+        ));
+    }
     let parsed = match keys {
         None => crate::cenc::SampleEncryptionBox::parse_box(senc, per_sample_iv_size)?,
         Some(keys) => {
