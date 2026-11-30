@@ -29,8 +29,8 @@
 pub mod client;
 mod demux;
 pub mod error;
-#[cfg(feature = "std")]
-#[cfg_attr(docsrs, doc(cfg(feature = "std")))]
+#[cfg(feature = "server")]
+#[cfg_attr(docsrs, doc(cfg(feature = "server")))]
 pub mod server;
 
 pub use client::{
@@ -38,7 +38,7 @@ pub use client::{
     Retry, SmoothClient, SmoothClientConfig, StreamId,
 };
 pub use error::SmoothError;
-#[cfg(feature = "std")]
+#[cfg(feature = "server")]
 pub use server::{
     FragmentLocation, SmoothBody, SmoothOrigin, SmoothOriginConfig, SmoothOriginError,
     SmoothRequest, StreamKey,

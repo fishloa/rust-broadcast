@@ -18,9 +18,13 @@ mod common;
 mod damage_report;
 mod dash_mpd_reader;
 mod dashif_ingest_core;
+#[cfg(feature = "server")]
 mod dashif_ingest_gaps;
+#[cfg(feature = "server")]
 mod dashif_ingest_session;
+#[cfg(feature = "server")]
 mod dashif_ingest_session_chunked;
+#[cfg(feature = "server")]
 mod dashif_ingest_session_strict;
 mod datetime;
 mod display_sample;
@@ -47,6 +51,7 @@ mod no_clock_guard;
 mod rule_gaps;
 mod selection;
 mod send_sync;
+#[cfg(feature = "server")]
 mod server_engine;
 mod static_fixtures;
 mod template_match;
