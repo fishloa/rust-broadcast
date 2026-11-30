@@ -159,6 +159,13 @@ pub(crate) const SERVICE_RELOCATED_LEN: usize = 6; // 3 × u16
 pub(crate) const S2X_PRIMARY_LEN: usize = 11;
 pub(crate) const S2X_SCRAMBLING_LEN: usize = 3;
 pub(crate) const TTML_FIXED_LEN: usize = ISO_639_LEN + 2; // ISO_639(3) + 2 packed bytes
+
+/// The 3-byte ISO 639-2 language or country code at `offset` of `bytes`.
+pub(crate) fn decode_lang_code(bytes: &[u8], offset: usize) -> LangCode {
+    let mut code = [0u8; ISO_639_LEN];
+    code.copy_from_slice(&bytes[offset..offset + ISO_639_LEN]);
+    LangCode(code)
+}
 /// Minimum T2MI selector length (Table 158 §6.4.14): 3 fixed bytes before the reserved tail.
 pub(crate) const T2MI_MIN_LEN: usize = 3;
 /// Range header bytes per depth-range entry (Table 160): `range_type` + `range_length`.

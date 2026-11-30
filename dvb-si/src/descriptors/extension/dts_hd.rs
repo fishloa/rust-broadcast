@@ -72,12 +72,6 @@ const BIT_RATE_LOW_MASK: u16 = 0x003F;
 /// Shift of the low 6 bits of `bit_rate`.
 const BIT_RATE_LOW_SHIFT: u16 = 2;
 
-fn decode_lang_code(bytes: &[u8]) -> LangCode {
-    let mut code = [0u8; ISO_639_LEN];
-    code.copy_from_slice(&bytes[..ISO_639_LEN]);
-    LangCode(code)
-}
-
 /// DTS-HD descriptor body (Table G.6, Annex G.3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -499,7 +493,7 @@ fn parse_asset_info(sel: &[u8], pos: &mut usize) -> Result<AssetInfo> {
             },
         ))?;
         *pos += ISO_639_LEN;
-        Some(decode_lang_code(lang_bytes))
+        Some(decode_lang_code(lang_bytes, 0))
     } else {
         None
     };
