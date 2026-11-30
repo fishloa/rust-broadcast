@@ -9,6 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The QuickTime and Apple boxes GPAC reads (#4258). The Apple TN2162
+  uncompressed Y'CbCr entries `2vuy`, `yuv2`, `v308`, `v408`, `v216`, `v410` and
+  `v210` read as `QuickTimeVideoEntry` with `uncompressed_ycbcr_format()`
+  (`UncompressedYCbCrFormat`: depth, alignment, scheme) and typed extension
+  accessors (`extensions()`, `colr()`, `fiel()`, `pasp()`, `clap()`, `gama()`,
+  `sgbt()`, `chrm()` over `quicktime::video_ext`'s `GammaLevelBox`,
+  `SignificantBitsBox` and `ChromaBox`); an entry missing an extension TN2162
+  makes mandatory is reported as `Warning::UncompressedYCbCrExtensionMissing`
+  in every mode, never refused. `ColourType::Nclc` and `NclcColourInfo` type the
+  QuickTime `nclc` `colr` (the MP4RA colour-types table is now fully typed).
+  The partial sync sample atom `stps` is `StblChild::Stps`
+  (`PartialSyncSampleBox`, bytes past its table carried); the audio channel
+  layout atom `chan` is `AudioChannelLayoutAtom`
+  (`SampleEntryVariant::quicktime_channel_layout`); `WaveAtom::has_terminator`
+  reports `wave`'s terminator; the `gmhd` `text` atom is
+  `TextMediaInformationAtom` (`GmhdAtom::text_media_information`); the
+  self-reference `alis` data entry is `DataEntry::Alias` (de facto, checked
+  against Apple-authored movies; an alias-record `alis` stays opaque); and
+  Apple's stereo video `vexu` with `must`, `eyes`, `stri` and `hero` (Stereo
+  Video ISOBMFF Extensions 1.9.8) is `VideoExtendedUsageBox`, reached through
+  `SampleEntryVariant::video_extended_usage` (MP4RA `vexu` now typed). `chpl`,
+  `tapt`, `gmhd`/`gmin`/`tcmi` and `wave`/`frma` are pinned against real files.
+  `yv12` and `I420` stay untyped: no published or de facto layout exists.
+
 - The 41 CMAF brands of ISO/IEC 23000-19 (draft, CD of the 4th edition,
   2026-07-17; each cross-checked against the MP4 registry, `cmfc`/`cmf2` also
   against GPAC-written files) are typed `registered::Brand` values instead of
@@ -161,6 +185,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   count to the shortest extent every table agrees on.
 
 ### Breaking
+
+- `visual_ext::ColourInformationBox` has a new public field `nclc`
+  (`Option<NclcColourInfo>`); a struct literal must set it. The seven TN2162
+  raw-video codes now parse as `SampleEntryVariant::QuickTimeVideo` instead of
+  an opaque entry, and an `alis` self-reference entry as `DataEntry::Alias`
+  instead of `DataEntry::Other`.
+- A QuickTime `full` `colr` used to serialize without its seven `nclx` bytes;
+  it now writes them back (a fix, listed here because the output changes).
 - Best effort is now the default for **both** readers: `Mode::Permissive` is
   the default of `Reader`/`ReaderConfig` and `Mode::Strict` is the explicit
   opt-in a validator asks for. A caller that relied on strict-by-default must
@@ -369,6 +401,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   error.
 
 ### Fixed
+
+- A QuickTime `full` `colr` wrote back without its seven `nclx` bytes; it now
+  round-trips.
 
 - An `imda` whose declared size cuts its identifier no longer stops the
   reader: it is skipped and reported like any box that only locates media.

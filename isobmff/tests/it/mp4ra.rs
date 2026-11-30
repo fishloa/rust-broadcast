@@ -1179,6 +1179,7 @@ fn config_body(bytes: &[u8]) -> &[u8] {
 
 fn config_bytes(code: &str) -> std::result::Result<Vec<u8>, String> {
     let bytes = match code {
+        "vexu" => boxed("vexu", &boxed("eyes", &boxed("stri", &full(0, 0, &[0x03])))),
         "av1C" => boxed("av1C", &[0x80, 0, 0, 0]),
         "vpcC" => {
             let mut body = vec![1, 0, 0, 0];
@@ -1301,6 +1302,14 @@ fn prove_sample_entry_box(code: &str) -> std::result::Result<(), String> {
             .map(|_| ()),
         "m4ds" => isobmff::mp4esds::Mpeg4ExtensionDescriptorsBox::parse_box(&bytes).map(|_| ()),
         "fiel" => isobmff::visual_ext::FieldHandlingBox::parse(config_body(&bytes)).map(|_| ()),
+        "vexu" => {
+            isobmff::quicktime::VideoExtendedUsageBox::parse(config_body(&bytes)).and_then(|vexu| {
+                vexu.stereo_view()
+                    .and_then(|eyes| eyes.information())
+                    .map(|_| ())
+                    .ok_or(isobmff::error::Error::InvalidInput("vexu without stri"))
+            })
+        }
         "auxi" => isobmff::image_sequence::AuxiliaryTypeInfoBox::parse(&bytes).map(|_| ()),
         "clli" => isobmff::hdr_boxes::ContentLightLevel::parse(config_body(&bytes)).map(|_| ()),
         "mdcv" => {
