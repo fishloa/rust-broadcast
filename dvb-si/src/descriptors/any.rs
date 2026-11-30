@@ -61,7 +61,7 @@ macro_rules! declare_descriptors {
     (
         $lt:lifetime;
         $( $variant:ident = $tag:literal => $($path:ident)::+ $(<$plt:lifetime>)? ),+ $(,)?
-        $( ; @no_dispatch $( $nd_variant:ident => $($nd_path:ident)::+ $(<$nd_plt:lifetime>)? ),+ $(,)? )?
+        $( ; @no_dispatch $( $(#[$nd_meta:meta])* $nd_variant:ident => $($nd_path:ident)::+ $(<$nd_plt:lifetime>)? ),+ $(,)? )?
     ) => {
         /// Every crate-implemented descriptor, plus an `Unknown` fallthrough.
         ///
@@ -84,6 +84,7 @@ macro_rules! declare_descriptors {
             $variant($($path)::+ $(<$plt>)?),
             )+
             $($(
+                $(#[$nd_meta])*
                 #[doc = concat!("The `", stringify!($nd_variant), "` descriptor.")]
                 $nd_variant($($nd_path)::+ $(<$nd_plt>)?),
             )+)?
@@ -120,6 +121,7 @@ macro_rules! declare_descriptors {
             }
         )+
         $($(
+            $(#[$nd_meta])*
             impl<$lt> From<$($nd_path)::+ $(<$nd_plt>)?> for AnyDescriptor<$lt> {
                 fn from(d: $($nd_path)::+ $(<$nd_plt>)?) -> Self {
                     Self::$nd_variant(d)
@@ -145,6 +147,7 @@ macro_rules! declare_descriptors {
                             <$($path)::+ as crate::traits::DescriptorDef>::NAME,
                     )+
                     $($(
+                        $(#[$nd_meta])*
                         Self::$nd_variant(_) =>
                             <$($nd_path)::+ as crate::traits::DescriptorDef>::NAME,
                     )+)?
@@ -170,7 +173,7 @@ macro_rules! declare_descriptors {
                 }
                 match self {
                     $( Self::$variant(d) => Some(go(d)), )+
-                    $($( Self::$nd_variant(d) => Some(go(d)), )+)?
+                    $($( $(#[$nd_meta])* Self::$nd_variant(d) => Some(go(d)), )+)?
                     Self::Other { .. } => None,
                     Self::Unknown { tag, body } => {
                         Some(
@@ -219,6 +222,7 @@ macro_rules! declare_descriptors {
                     );
                 )+
                 $($(
+                    $(#[$nd_meta])*
                     assert!(
                         !<$($nd_path)::+ as DescriptorDef>::NAME.is_empty(),
                         concat!("empty NAME for ", stringify!($nd_variant)),
@@ -363,6 +367,7 @@ declare_descriptors! {'a;
     Avs3Video => crate::descriptors::avs3_video::Avs3VideoDescriptor,
     Avs3Audio => crate::descriptors::avs3_audio::Avs3AudioDescriptor,
     Avs2Audio => crate::descriptors::avs2_audio::Avs2AudioDescriptor,
+    #[cfg(feature = "dolby-vision")]
     DoviVideoStream => crate::descriptors::dovi_video_stream::DoviVideoStreamDescriptor,
 }
 

@@ -39,6 +39,9 @@ use mpeg_ts::descriptor_loop::{DESCRIPTOR_HEADER_LEN, RawDescriptorLoop};
 pub const TAG: u8 = 0xB0;
 /// `format_identifier` "DOVI" of the registration descriptor (Table 3-1).
 pub const FORMAT_IDENTIFIER: [u8; 4] = *b"DOVI";
+/// [`FORMAT_IDENTIFIER`] as the scope value a registry walk opens on that
+/// registration.
+pub const REGISTRATION_SCOPE: u32 = u32::from_be_bytes(FORMAT_IDENTIFIER);
 
 fn invalid(field: &'static str, value: u64, reason: &'static str) -> Error {
     Error::InvalidValue(broadcast_core::error::InvalidValue {
