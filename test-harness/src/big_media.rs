@@ -16,6 +16,8 @@ use std::time::Duration;
 
 use crate::collect::{Collected, drive};
 use broadcast_common::Stage as _;
+use broadcast_common::units::NANOS_PER_SEC;
+use broadcast_core::timescale::{Rounding, Timescale, rescale_u64};
 use broadcast_core::{Parse, Serialize};
 use rtmp_runtime::flv::{FlvHeader, FlvTag, TagType};
 use transmux::mux_stage::MuxOutput;
@@ -23,11 +25,6 @@ use transmux::{
     CodecConfig, DEFAULT_PSI_INTERVAL, FlvPayloadKind, Sample, TsMuxStage, flv_frame_payload,
     flv_sequence_header_payloads, on_metadata_body,
 };
-
-/// Nanoseconds in one second: turns a timescale-tick span into a [`Duration`]
-/// without a floating-point round trip that could drift off the written
-/// timestamps.
-const NANOS_PER_SECOND: u64 = 1_000_000_000;
 
 /// Bytes in one MPEG-2 TS packet: a segment boundary that is not on one splits
 /// a packet, which a demuxer fed the segments in order would still resync on but
@@ -297,7 +294,7 @@ impl PassStep {
     fn duration_for(&self, passes: u64) -> Duration {
         let nanos = u128::from(self.ticks)
             .checked_mul(u128::from(passes))
-            .and_then(|product| product.checked_mul(u128::from(NANOS_PER_SECOND)))
+            .and_then(|product| product.checked_mul(u128::from(NANOS_PER_SEC)))
             .map(|product| product / u128::from(self.timescale))
             .and_then(|nanos| u64::try_from(nanos).ok());
         Duration::from_nanos(expect(
@@ -509,7 +506,6 @@ pub struct BigMp4 {
 /// a real `ftyp`, a real `moov` with two tracks and full sample tables, and a
 /// sparse `mdat` whose body is never written.
 pub fn write_big_mp4(path: &Path, opts: &BigMp4Options) -> BigMp4 {
-    use broadcast_core::timescale::Timescale;
     use isobmff::TrackId;
     use isobmff::init_segment::{MovieBox, MovieHeaderBox};
     use isobmff::sample_table::{build_stsc, build_stts};
@@ -537,10 +533,10 @@ pub fn write_big_mp4(path: &Path, opts: &BigMp4Options) -> BigMp4 {
     );
     let mvhd_duration = movie_duration(
         video_duration,
-        opts.video_timescale,
+        expect("video timescale", Timescale::try_new(opts.video_timescale)),
         audio_duration,
-        opts.audio_timescale,
-        BIG_MP4_MOVIE_TIMESCALE,
+        expect("audio timescale", Timescale::try_new(opts.audio_timescale)),
+        movie_timescale,
     );
     let mvhd = MovieHeaderBox {
         version: 0,
@@ -657,7 +653,6 @@ struct BigMp4Track<'a> {
 }
 
 fn big_mp4_track(spec: BigMp4Track<'_>) -> isobmff::init_segment::TrackBox {
-    use broadcast_core::timescale::Timescale;
     use isobmff::init_segment::{
         ChunkLargeOffsetBox, DataEntry, DataEntryUrlBox, DataInformationBox, DataReferenceBox,
         HandlerBox, MediaBox, MediaHeaderBox, MediaInformationBox, SampleSizeBox, SampleTableBox,
@@ -778,23 +773,24 @@ fn big_mp4_track(spec: BigMp4Track<'_>) -> isobmff::init_segment::TrackBox {
 
 fn movie_duration(
     video_duration: u64,
-    video_timescale: u32,
+    video_timescale: Timescale,
     audio_duration: u64,
-    audio_timescale: u32,
-    movie_timescale: u32,
+    audio_timescale: Timescale,
+    movie_timescale: Timescale,
 ) -> u64 {
-    let video = rescale_ceil(video_duration, video_timescale, movie_timescale);
-    let audio = rescale_ceil(audio_duration, audio_timescale, movie_timescale);
+    let video = rescale_u64(
+        video_duration,
+        video_timescale,
+        movie_timescale,
+        Rounding::Ceil,
+    );
+    let audio = rescale_u64(
+        audio_duration,
+        audio_timescale,
+        movie_timescale,
+        Rounding::Ceil,
+    );
     video.max(audio)
-}
-
-fn rescale_ceil(value: u64, from: u32, to: u32) -> u64 {
-    if from == to {
-        return value;
-    }
-    let numerator = u128::from(value) * u128::from(to);
-    let scaled = numerator.div_ceil(u128::from(from));
-    u64::try_from(scaled).unwrap_or(u64::MAX)
 }
 
 fn write_big_mp4_mdat_header(out: &mut impl Write, body_len: u64) -> std::io::Result<()> {
@@ -947,7 +943,6 @@ pub fn write_big_fmp4(path: &Path, opts: &BigFmp4Options) -> BigFmp4 {
 }
 
 fn write_big_fmp4_sparse(path: &Path, opts: &BigFmp4Options) -> BigFmp4 {
-    use broadcast_core::timescale::Timescale;
     use isobmff::init_segment::{MovieExtendsBox, TrackExtendsBox};
     use isobmff::movie_fragment::{
         MovieFragmentBox, MovieFragmentHeaderBox, SAMPLE_FLAGS_SYNC, TFHD_DEFAULT_BASE_IS_MOOF,
@@ -982,7 +977,12 @@ fn write_big_fmp4_sparse(path: &Path, opts: &BigFmp4Options) -> BigFmp4 {
         creation_time: 0,
         modification_time: 0,
         timescale: Some(movie_timescale),
-        duration: rescale_ceil(total_duration, 90_000, BIG_MP4_MOVIE_TIMESCALE),
+        duration: rescale_u64(
+            total_duration,
+            broadcast_core::timescale!(90_000),
+            movie_timescale,
+            Rounding::Ceil,
+        ),
         rate: BIG_MP4_RATE_UNITY,
         volume: BIG_MP4_VOLUME_UNITY,
         reserved: Default::default(),
@@ -1214,7 +1214,6 @@ const BIG_FMP4_BITS_PER_BYTE: u32 = 8;
 /// wrong IV cannot pass a hash comparison.
 fn write_big_fmp4_cenc(path: &Path, opts: &BigFmp4Options) -> BigFmp4 {
     use broadcast_common::stage::{Stage, Timestamp};
-    use broadcast_core::timescale::Timescale;
     use isobmff::cenc::CencScheme;
     use transmux::cenc_encrypt::{CencEncryptStage, EncryptConfig, SubsamplePolicy};
     use transmux::mux_stage::{MuxInput, MuxOutput};

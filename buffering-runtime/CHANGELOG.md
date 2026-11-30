@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.
+- `US_PER_S` is removed; use `broadcast_common::units::MICROS_PER_SEC`, the workspace's one microseconds-per-second constant.
 
 ## [0.5.0] - 2026-11-22
 ### Breaking

@@ -34,7 +34,7 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use broadcast_core::Parse;
-use broadcast_core::timescale::Timescale;
+use broadcast_core::timescale::{Rounding, Timescale, rescale_u64};
 
 use crate::box_support::OpaqueBox;
 use crate::box_types::{
@@ -256,10 +256,11 @@ fn inherit_movie_duration(
         .iter()
         .filter_map(|trak| {
             let mdhd = trak.mdia.as_ref()?.mdhd.as_ref()?;
-            Some(rescale_floor(
+            Some(rescale_u64(
                 crate::sample_table::declared_duration(sample_table(trak)?)?,
                 mdhd.timescale?,
                 movie_timescale,
+                Rounding::Floor,
             ))
         })
         .max();
@@ -1746,7 +1747,7 @@ impl Reader {
                 .tracks
                 .get(slot.track_index)
                 .ok_or(Error::InvalidInput("unknown track"))?;
-            let target = rescale_floor(decode_time, from_timescale, info.timescale);
+            let target = rescale_u64(decode_time, from_timescale, info.timescale, Rounding::Floor);
             let trak = movie
                 .tracks
                 .get(slot.track_index)
@@ -4379,14 +4380,6 @@ fn check_depth(depth: u32, limits: &Limits) -> Result<()> {
         });
     }
     Ok(())
-}
-
-fn rescale_floor(value: u64, from: Timescale, to: Timescale) -> u64 {
-    if from == to {
-        return value;
-    }
-    let scaled = u128::from(value) * u128::from(to.get()) / u128::from(from.get());
-    u64::try_from(scaled).unwrap_or(u64::MAX)
 }
 
 /// Four-CC of the sample description box.

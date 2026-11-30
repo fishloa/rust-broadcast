@@ -8,15 +8,12 @@
 use alloc::collections::VecDeque;
 use core::time::Duration;
 
-use broadcast_common::clock33::{PCR_HZ, pcr_signed_distance};
-use broadcast_common::units::MICROS_PER_SEC;
+use broadcast_common::clock33::{pcr_signed_distance, pcr_ticks_from_duration};
 use broadcast_core::timescale::Timescale;
 
 use crate::buffer::{negative_origin, pts_to_27mhz_from, raw_27mhz};
 use crate::events::ReadAhead;
 
-/// 27 MHz ticks in one microsecond.
-const TICKS_PER_MICRO: u64 = PCR_HZ / MICROS_PER_SEC;
 /// Resume once a measure falls under `cap / RESUME_DIVISOR`; half the cap keeps
 /// a pause and a resume from flapping around the cap.
 const RESUME_DIVISOR: u32 = 2;
@@ -36,11 +33,6 @@ const MIN_READ_AHEAD_SLICES: usize = 2;
 struct Slice {
     end: u64,
     bytes: u64,
-}
-
-fn limit_ticks(limit: Duration) -> u64 {
-    let micros = limit.as_micros().min(u128::from(u64::MAX));
-    u64::try_from(micros).map_or(u64::MAX, |micros| micros.saturating_mul(TICKS_PER_MICRO))
 }
 
 /// The read-ahead measure and its hysteresis state.
@@ -73,16 +65,16 @@ pub(crate) struct ReadAheadTracker {
 impl ReadAheadTracker {
     pub(crate) fn new(read_ahead: ReadAhead) -> Self {
         let (max_time, max_bytes) = read_ahead.bounds();
-        let slice_ticks = limit_ticks(READ_AHEAD_SLICE);
+        let slice_ticks = pcr_ticks_from_duration(READ_AHEAD_SLICE);
         let max_slices = match max_time {
-            Some(cap) => usize::try_from(limit_ticks(cap) / slice_ticks)
+            Some(cap) => usize::try_from(pcr_ticks_from_duration(cap) / slice_ticks)
                 .unwrap_or(MAX_READ_AHEAD_SLICES)
                 .saturating_add(1)
                 .clamp(MIN_READ_AHEAD_SLICES, MAX_READ_AHEAD_SLICES),
             None => MAX_READ_AHEAD_SLICES,
         };
         Self {
-            max_time: max_time.map(limit_ticks),
+            max_time: max_time.map(pcr_ticks_from_duration),
             max_bytes,
             slice_ticks,
             max_slices,

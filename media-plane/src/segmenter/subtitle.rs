@@ -43,6 +43,7 @@ use std::time::{Duration, Instant};
 use broadcast_common::Timestamp;
 use broadcast_common::bcp47_language;
 use broadcast_common::clock33;
+use broadcast_common::units::NANOS_PER_SEC;
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64};
 use caption_convert::{Cue, MediaTime, TeletextToWebVtt, write_mapped_document};
 use dvb_si::descriptors::teletext::{TeletextEntry, TeletextType};
@@ -72,7 +73,6 @@ fn ticks_duration(ticks: i64) -> Duration {
     let nanos = u64::try_from(nanos.max(0)).unwrap_or(u64::MAX);
     Duration::from_nanos(nanos)
 }
-const NANOS_PER_SEC: u64 = 1_000_000_000;
 
 /// `MPEGTS` of every segment's `X-TIMESTAMP-MAP`: the 90 kHz output time the
 /// leader's fMP4 timeline has at the timeline origin, which is its `tfdt` 0.
