@@ -241,7 +241,40 @@ struct Chunk {
 /// One track's chunks and which of its samples have been pushed.
 struct TrackPlacement {
     chunks: Vec<Chunk>,
-    pushed: Vec<bool>,
+    pushed: PushedSet,
+}
+
+/// One bit per planned sample: whether it has been pushed.
+struct PushedSet {
+    words: Vec<u64>,
+    len: usize,
+}
+
+const PUSHED_WORD_BITS: usize = u64::BITS as usize;
+
+impl PushedSet {
+    fn new(len: usize) -> Self {
+        Self {
+            words: vec![0; len.div_ceil(PUSHED_WORD_BITS)],
+            len,
+        }
+    }
+
+    fn contains(&self, index: usize) -> bool {
+        self.words
+            .get(index / PUSHED_WORD_BITS)
+            .is_some_and(|word| word >> (index % PUSHED_WORD_BITS) & 1 == 1)
+    }
+
+    fn insert(&mut self, index: usize) {
+        if let Some(word) = self.words.get_mut(index / PUSHED_WORD_BITS) {
+            *word |= 1 << (index % PUSHED_WORD_BITS);
+        }
+    }
+
+    fn first_missing(&self) -> Option<usize> {
+        (0..self.len).find(|&index| !self.contains(index))
+    }
 }
 
 impl TrackPlacement {
@@ -279,6 +312,7 @@ pub struct ProgressiveWriter {
     sink: SinkState,
     ftyp: Vec<u8>,
     moov: Vec<u8>,
+    moov_len: u64,
     mdat_header: Vec<u8>,
     extras: TopLevelExtras,
     payload_offset: u64,
@@ -399,13 +433,15 @@ impl ProgressiveWriter {
                 + extras.after_mdat_len()
         };
 
+        let moov_len = u64::try_from(moov.len())
+            .map_err(|_| Error::InvalidInput("progressive: moov exceeds the address space"))?;
         let placements = planned
             .tracks
             .into_iter()
             .zip(plan.tracks())
             .map(|(chunks, track)| TrackPlacement {
                 chunks,
-                pushed: vec![false; track.tables.sample_count as usize],
+                pushed: PushedSet::new(track.tables.sample_count as usize),
             })
             .collect();
 
@@ -417,6 +453,7 @@ impl ProgressiveWriter {
                 Sink::AppendOnly { reorder_bytes } => SinkState::AppendOnly { reorder_bytes },
             },
             ftyp,
+            moov_len,
             moov,
             mdat_header,
             extras,
@@ -435,8 +472,11 @@ impl ProgressiveWriter {
     /// Everything the file needs before its first sample byte: `ftyp`, then
     /// `moov` and the `mdat` header under a fast-start layout, or just the
     /// `mdat` header otherwise.
+    ///
+    /// A fast-start `moov` is handed over by value (the writer keeps no copy),
+    /// so the header is taken once.
     #[must_use]
-    pub fn header(&self) -> Vec<Write<'_>> {
+    pub fn header(&mut self) -> Vec<Write<'_>> {
         let capacity = HEADER_WRITES
             .saturating_add(self.extras.after_ftyp.len())
             .saturating_add(self.extras.after_moov.len());
@@ -453,9 +493,9 @@ impl ProgressiveWriter {
         if self.faststart {
             out.push(Write {
                 offset,
-                bytes: Cow::Borrowed(&self.moov),
+                bytes: Cow::Owned(core::mem::take(&mut self.moov)),
             });
-            offset = offset.saturating_add(u64::try_from(self.moov.len()).unwrap_or(u64::MAX));
+            offset = offset.saturating_add(self.moov_len);
             self.extras
                 .append(&self.extras.after_moov, &mut offset, &mut out);
         }
@@ -484,13 +524,17 @@ impl ProgressiveWriter {
     /// does not change it.
     #[must_use]
     pub fn file_len(&self) -> u64 {
-        [self.ftyp.len(), self.moov.len(), self.mdat_header.len()]
-            .into_iter()
-            .try_fold(
-                self.payload_len.saturating_add(self.extras.total_len()),
-                |total, len| total.checked_add(u64::try_from(len).ok()?),
-            )
-            .unwrap_or(u64::MAX)
+        [
+            u64::try_from(self.ftyp.len()).ok(),
+            Some(self.moov_len),
+            u64::try_from(self.mdat_header.len()).ok(),
+        ]
+        .into_iter()
+        .try_fold(
+            self.payload_len.saturating_add(self.extras.total_len()),
+            |total, len| total.checked_add(len?),
+        )
+        .unwrap_or(u64::MAX)
     }
 }
 
@@ -531,13 +575,13 @@ impl ProgressiveWriter {
                 got,
             });
         }
-        if self.placements[track_index].pushed[index as usize] {
+        if self.placements[track_index].pushed.contains(index as usize) {
             return Err(Error::InvalidInput("sample pushed twice"));
         }
         let offset = self.sample_offset(track_index, index)?;
         match self.sink {
             SinkState::Seekable => {
-                self.placements[track_index].pushed[index as usize] = true;
+                self.placements[track_index].pushed.insert(index as usize);
                 Ok(vec![Write {
                     offset,
                     bytes: Cow::Borrowed(data),
@@ -552,7 +596,7 @@ impl ProgressiveWriter {
                     }
                 }
                 let mut out = Vec::new();
-                self.placements[track_index].pushed[index as usize] = true;
+                self.placements[track_index].pushed.insert(index as usize);
                 if position == self.next_file_pos {
                     out.push(Write {
                         offset,
@@ -579,11 +623,7 @@ impl ProgressiveWriter {
     /// trailing `moov` is emitted for a non-fast-start layout.
     pub fn finish(&mut self) -> Result<Vec<Write<'_>>> {
         for (track_index, track) in self.plan.tracks().iter().enumerate() {
-            if let Some(index) = self.placements[track_index]
-                .pushed
-                .iter()
-                .position(|pushed| !pushed)
-            {
+            if let Some(index) = self.placements[track_index].pushed.first_missing() {
                 return Err(Error::PlanIncomplete {
                     track: track.setup.track_id,
                     missing: u32::try_from(index).unwrap_or(u32::MAX),
@@ -605,9 +645,9 @@ impl ProgressiveWriter {
             .append(&self.extras.after_mdat, &mut offset, &mut out);
         out.push(Write {
             offset: self.moov_offset,
-            bytes: Cow::Borrowed(&self.moov),
+            bytes: Cow::Owned(core::mem::take(&mut self.moov)),
         });
-        let mut offset = self.moov_offset.saturating_add(self.moov.len() as u64);
+        let mut offset = self.moov_offset.saturating_add(self.moov_len);
         self.extras
             .append(&self.extras.after_moov, &mut offset, &mut out);
         Ok(out)
