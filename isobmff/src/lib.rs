@@ -215,6 +215,7 @@ pub mod sample_table;
 pub mod sample_tables_extra;
 pub mod scheme;
 pub mod segments;
+pub mod smooth;
 pub mod subtitle_entries;
 pub mod threegpp;
 pub mod timing;
