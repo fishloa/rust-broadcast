@@ -235,6 +235,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as they go, reporting each table it had to do without and cutting the sample
   count to the shortest extent every table agrees on.
 
+### Fixed
+
+- The fragmented writer no longer drops the `edts` a source `trak` carried
+  when it rewrites that track's init segment (whole-file fuzz, #4280).
+- The progressive writer keeps the version a source `tkhd` or `mdhd` stated: only
+  a version 0 header whose duration no longer fits 32 bits becomes version 1, so
+  an unrecognised version is carried, not rewritten as 1 (#4280).
+
 ### Breaking
 
 - `visual_ext::ColourInformationBox` has a new public field `nclc`
