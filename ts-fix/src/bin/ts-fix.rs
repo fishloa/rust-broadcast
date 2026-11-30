@@ -10,13 +10,13 @@
 //! ```
 
 use std::fs::File;
-use std::io::{BufReader, BufWriter, ErrorKind, Read, Write};
+use std::io::{BufWriter, Write};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use clap::Parser;
 use mpeg_ts::pid::Pid;
-use mpeg_ts::resync::TsResync;
-use mpeg_ts::ts::TS_PACKET_SIZE;
+use mpeg_ts::reader::PacketReader;
 use ts_fix::{PcrRestamp, PidFilter, Stuffing, TsFix};
 
 #[derive(Parser)]
@@ -136,17 +136,10 @@ fn parse_pid(s: &str) -> Result<Pid, String> {
 
 /// Read granularity for streaming the input; memory stays flat on a
 /// multi-gigabyte capture.
-const READ_CHUNK: usize = 1 << 20;
-
-/// One `read`, retried on `Interrupted`.
-fn read_chunk(reader: &mut impl Read, buf: &mut [u8]) -> std::io::Result<usize> {
-    loop {
-        match reader.read(buf) {
-            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-            other => return other,
-        }
-    }
-}
+const READ_CHUNK: NonZeroUsize = match NonZeroUsize::new(1 << 20) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
 
 fn main() {
     if let Err(e) = run() {
@@ -192,41 +185,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let input =
         File::open(&cli.input).map_err(|e| format!("cannot read {}: {e}", cli.input.display()))?;
-    let mut reader = BufReader::with_capacity(READ_CHUNK, input);
     let output = File::create(&cli.output)
         .map_err(|e| format!("cannot write {}: {e}", cli.output.display()))?;
-    let mut out = BufWriter::with_capacity(READ_CHUNK, output);
+    let mut out = BufWriter::with_capacity(READ_CHUNK.get(), output);
 
     // Resynchronise the input byte stream rather than assuming it starts
     // packet-aligned and is a clean multiple of 188: a capture that begins
     // mid-packet, carries a corrupted sync byte, or is 204-byte RS-coded
     // must still be repaired, not aborted (#1101 W-TF-5).
-    let mut resync = TsResync::new();
-    let mut chunk = vec![0u8; READ_CHUNK];
-    let mut aligned: Vec<[u8; TS_PACKET_SIZE]> = Vec::new();
+    let mut packets = PacketReader::new(input, READ_CHUNK);
     let mut written_packets: u64 = 0;
     let mut written_bytes: u64 = 0;
 
-    loop {
-        let read = read_chunk(&mut reader, &mut chunk)
-            .map_err(|e| format!("cannot read {}: {e}", cli.input.display()))?;
-        if read == 0 {
-            break;
-        }
-        resync.feed_into(&chunk[..read], &mut aligned);
-        for packet in aligned.drain(..) {
-            push_and_write(
-                &mut engine,
-                &packet,
-                &mut out,
-                &cli.output,
-                &mut written_packets,
-                &mut written_bytes,
-            )?;
-        }
-    }
-    resync.finish();
-    for packet in resync.take_tail_packets() {
+    while let Some(packet) = packets.next() {
+        let packet = packet.map_err(|e| format!("cannot read {}: {e}", cli.input.display()))?;
         push_and_write(
             &mut engine,
             &packet,
@@ -246,7 +218,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     out.flush()
         .map_err(|e| format!("cannot write {}: {e}", cli.output.display()))?;
 
-    let stats = resync.stats();
+    let stats = packets.resync_stats();
     if stats.resyncs != 0 || stats.dropped_bytes != 0 {
         eprintln!(
             "input resynchronised: {} lost-sync events, {} bytes dropped",

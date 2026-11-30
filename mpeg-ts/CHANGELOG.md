@@ -16,6 +16,8 @@
   section-boundary walk the scheduler checks a caller's bytes with.
 
 ### Added
+
+- `reader::PacketReader::resync_stats`; the reader drains the resynchroniser's loss list itself (the spans stay counted in the stats), so it no longer grows on a lossy input (#4401).
 - `section::crc_ok`: the strict long-form CRC check (a short-form, too-short or over-declared section is refused, where `validate_crc` passes it), replacing `transmux`'s private copy; `ts::AF_DISCONTINUITY` is public, replacing the copies in `ts-fix` and `transmux` (#4247).
 - `descriptor_loop::RawDescriptorLoop`: the one ISO/IEC 13818-1 §2.6 `descriptor()` tag/length walk (`entries`, `parse_with`, header-only `tags`, `raw`), with `DescriptorEntry`, `frame_at` and `DESCRIPTOR_HEADER_LEN`; a truncated entry is `Error::DescriptorHeaderTruncated`/`DescriptorBodyTruncated`. It was `mpeg_ps::descriptor_loop`; `dvb-si` and `transmux` now frame their raw loops through it (#4238).
 

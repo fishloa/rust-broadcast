@@ -24,7 +24,7 @@ use std::io::{self, Read};
 
 use alloc::vec::Vec;
 
-use crate::resync::TsResync;
+use crate::resync::{ResyncStats, TsResync};
 use crate::ts::TS_PACKET_SIZE;
 
 /// The aligned 188-byte packets of a byte stream, read in bounded chunks.
@@ -55,6 +55,14 @@ impl<R: Read> PacketReader<R> {
         }
     }
 
+    /// The resynchroniser's counters so far: packets framed, sync losses and
+    /// bytes dropped. Each discarded span is counted here as it happens, so
+    /// the reader keeps no per-loss list.
+    #[must_use]
+    pub fn resync_stats(&self) -> ResyncStats {
+        self.resync.stats()
+    }
+
     /// One `read`, retried on [`io::ErrorKind::Interrupted`].
     fn read_chunk(&mut self) -> io::Result<usize> {
         loop {
@@ -80,11 +88,13 @@ impl<R: Read> Iterator for PacketReader<R> {
             match self.read_chunk() {
                 Ok(0) => {
                     self.resync.finish();
+                    drop(self.resync.take_losses());
                     self.pending = self.resync.take_tail_packets().into_iter();
                     self.done = true;
                 }
                 Ok(read) => {
                     self.pending = self.resync.feed(&self.chunk[..read]).into_iter();
+                    drop(self.resync.take_losses());
                 }
                 Err(e) => {
                     self.done = true;

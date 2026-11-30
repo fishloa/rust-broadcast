@@ -7,13 +7,14 @@
 //! 188-byte packets to stdout, so a caller can `> inner.ts` and pipe them
 //! back into `dvb-tools dump`.
 use mpeg_ts::pid::Pid;
-use std::io::{BufWriter, Write};
+use std::fs::File;
+use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
 
 use dvb_t2mi::inner_ts::InnerTsRecovery;
 use dvb_t2mi::pump::T2miPump;
 
-use crate::util::{PacketReader, READ_CHUNK, open_file, read_chunk};
+use crate::util::{PacketReader, READ_CHUNK, open_file};
 
 /// Default T2-MI PID when none is specified (EN 302 755 V1.4.1 §5.1 — the usual
 /// data-piping PID for T2-MI in TS).
@@ -257,7 +258,7 @@ pub fn run(path: &str, pid_arg: Option<&str>, inner: bool, plp: Option<u8>) -> E
                 Ok(f) => f,
                 Err(code) => return code,
             };
-            let mut chunk = vec![0u8; READ_CHUNK];
+            let mut chunk = vec![0u8; READ_CHUNK.get()];
             loop {
                 let n = match read_chunk(&mut file, &mut chunk) {
                     Ok(0) => break,
@@ -285,6 +286,16 @@ pub fn run(path: &str, pid_arg: Option<&str>, inner: bool, plp: Option<u8>) -> E
         s.ts_packets, s.t2mi_packets, s.crc_failures, s.malformed_packets
     );
     ExitCode::SUCCESS
+}
+
+/// One `read`, retried on `Interrupted`.
+fn read_chunk(file: &mut File, buf: &mut [u8]) -> std::io::Result<usize> {
+    loop {
+        match file.read(buf) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            other => return other,
+        }
+    }
 }
 
 /// A stdout write failed. A closed pipe (`BrokenPipe`: the consumer — `head`,

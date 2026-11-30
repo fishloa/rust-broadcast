@@ -11,6 +11,8 @@
 - `discontinuity::PcrDiscontinuityScanner`, the streaming form of `detect_pcr_discontinuities`: a capture is fed in pieces of any size instead of being held whole.
 
 ### Changed
+
+- the CLI reads its input through `mpeg_ts::reader::PacketReader` instead of driving `TsResync` by hand (#4401).
 - The adaptation-field `discontinuity_indicator` mask is `mpeg_ts::ts::AF_DISCONTINUITY` (now public) in `continuity` and `pcr_honor`, in place of two private copies (#4247).
 
 - The `ts-fix` binary streams its input through `TsResync` and writes repaired packets as they are produced, so a multi-gigabyte capture no longer needs to fit in memory; its output, statistics and end-of-run line are unchanged.
