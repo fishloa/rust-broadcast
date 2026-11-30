@@ -1020,8 +1020,11 @@ impl HlsClient {
                     .collect::<Vec<_>>(),
                 &self.variant_policy,
             );
+            let Some(variant) = variants.get(chosen).map(|v| v.variant.clone()) else {
+                return Err(Error::NoSuchVariant { index: chosen });
+            };
             let selection = MasterSelection {
-                variant: variants[chosen].variant.clone(),
+                variant,
                 variants,
                 chosen,
                 renditions,

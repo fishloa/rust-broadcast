@@ -366,7 +366,7 @@ fn rebuild_progressive_with_plan(bytes: &[u8], run: &Run, plan: OwnedPlan) -> Ve
     };
     let layout = Layout::new(faststart, Interleave::AsPlanned, Sink::Seekable);
     let header = MovieHeader::with_times(
-        shell.mvhd.timescale,
+        shell.mvhd.timescale.expect("a non-zero timescale"),
         shell.mvhd.creation_time,
         shell.mvhd.modification_time,
     );
@@ -440,8 +440,12 @@ fn fragmented_writer(bytes: &[u8], run: &Run) -> isobmff::writer::FragmentedWrit
         .iter()
         .map(|track| track.setup.clone())
         .collect();
-    let mut writer = Writer::fragmented(setups, shell.mvhd.timescale, Limits::default())
-        .expect("fragmented writer");
+    let mut writer = Writer::fragmented(
+        setups,
+        shell.mvhd.timescale.expect("a non-zero timescale"),
+        Limits::default(),
+    )
+    .expect("fragmented writer");
     writer.set_file_type(file_type(bytes));
     writer.set_movie_shell(shell);
     writer.set_index_layout(run.index.clone());

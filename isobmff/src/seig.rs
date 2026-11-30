@@ -1,0 +1,268 @@
+//! Which `seig` sample group entry (ISO/IEC 23001-7) describes a sample's
+//! key and IV parameters: the `sbgp`/`sgpd` mapping of ISO/IEC 14496-12:2026
+//! §8.9.2 to §8.9.4, at track (`stbl`) and fragment (`traf`) level. The
+//! entry's layout is de facto, recorded with its evidence in
+//! `private/specs-verified/de-facto/isobmff/seig-sample-encryption-group.md`.
+
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+
+use crate::cenc::SampleEncryptionGroupEntry;
+use crate::error::{Error, Result};
+use crate::sample_groups::{
+    GROUPING_TYPE_SEIG, SampleGroupDescriptionBox, SampleToGroupBox, SgpdEntry,
+};
+
+/// A `traf` `sbgp` index above this names an entry of the fragment's own
+/// `sgpd`; this value itself names none (§8.9.4).
+const FRAGMENT_LOCAL_BASE: u32 = 0x1_0000;
+
+/// One container's `seig` grouping: its `sgpd` entries, its `sbgp` runs and
+/// the `sgpd`'s default.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct KeyGroups {
+    entries: Vec<Arc<SampleEncryptionGroupEntry>>,
+    /// One past each run's last sample, and the run's
+    /// `group_description_index`.
+    runs: Vec<(u32, u32)>,
+    /// `default_group_description_index` when this container has a `seig`
+    /// `sgpd` (0 below version 2, §8.9.3.3).
+    default_index: Option<u32>,
+}
+
+impl KeyGroups {
+    /// The grouping one container states through its `seig` `sgpd` and the
+    /// first `seig` `sbgp`; `None` when it states neither.
+    pub(crate) fn new(
+        sgpd: Option<SampleGroupDescriptionBox>,
+        sbgp: Option<SampleToGroupBox>,
+    ) -> Result<Option<Self>> {
+        if sgpd.is_none() && sbgp.is_none() {
+            return Ok(None);
+        }
+        let mut groups = Self::default();
+        if let Some(sgpd) = sgpd {
+            groups.default_index = Some(sgpd.default_group_description_index.unwrap_or(0));
+            for entry in &sgpd.entries {
+                let SgpdEntry::Unknown(bytes) = entry else {
+                    return Err(Error::InvalidInput("seig sgpd entry is not a seig entry"));
+                };
+                groups
+                    .entries
+                    .push(Arc::new(SampleEncryptionGroupEntry::parse(bytes)?));
+            }
+        }
+        if let Some(sbgp) = sbgp {
+            let mut end = 0u32;
+            for entry in &sbgp.entries {
+                end = end
+                    .checked_add(entry.sample_count)
+                    .ok_or(Error::InvalidInput("seig sbgp sample counts overflow"))?;
+                groups.runs.push((end, entry.group_description_index));
+            }
+        }
+        Ok(Some(groups))
+    }
+
+    /// The `seig` grouping among `stbl`-style children: whole `sgpd`/`sbgp`
+    /// boxes, header included.
+    pub(crate) fn from_boxes<'a>(boxes: impl Iterator<Item = &'a [u8]>) -> Result<Option<Self>> {
+        let mut sgpd = None;
+        let mut sbgp = None;
+        for bytes in boxes {
+            let Some(fourcc) =
+                bytes.get(crate::box_types::BOX_TYPE_OFFSET..crate::box_types::BOX_HEADER_MIN_SIZE)
+            else {
+                continue;
+            };
+            if fourcc == b"sgpd" && sgpd.is_none() {
+                let parsed = <SampleGroupDescriptionBox as broadcast_core::Parse>::parse(bytes)?;
+                if parsed.grouping_type == GROUPING_TYPE_SEIG {
+                    sgpd = Some(parsed);
+                }
+            } else if fourcc == b"sbgp" && sbgp.is_none() {
+                let parsed = <SampleToGroupBox as broadcast_core::Parse>::parse(bytes)?;
+                if parsed.grouping_type == GROUPING_TYPE_SEIG {
+                    sbgp = Some(parsed);
+                }
+            }
+        }
+        Self::new(sgpd, sbgp)
+    }
+
+    /// The `seig` grouping among `traf`-style children: `sgpd`/`sbgp` bodies,
+    /// after the box header.
+    pub(crate) fn from_bodies<'a>(
+        bodies: impl Iterator<Item = ([u8; crate::box_types::BOX_TYPE_SIZE], &'a [u8])>,
+    ) -> Result<Option<Self>> {
+        let mut sgpd = None;
+        let mut sbgp = None;
+        for (fourcc, body) in bodies {
+            if fourcc == *b"sgpd" && sgpd.is_none() {
+                let parsed = SampleGroupDescriptionBox::parse_body(body)?;
+                if parsed.grouping_type == GROUPING_TYPE_SEIG {
+                    sgpd = Some(parsed);
+                }
+            } else if fourcc == *b"sbgp" && sbgp.is_none() {
+                let parsed = SampleToGroupBox::parse_body(body)?;
+                if parsed.grouping_type == GROUPING_TYPE_SEIG {
+                    sbgp = Some(parsed);
+                }
+            }
+        }
+        Self::new(sgpd, sbgp)
+    }
+
+    /// The container's `seig` entries, in `sgpd` order.
+    pub(crate) fn entries(&self) -> &[Arc<SampleEncryptionGroupEntry>] {
+        &self.entries
+    }
+
+    /// The `group_description_index` the `sbgp` maps `sample` to, `None` past
+    /// its last run.
+    fn mapped(&self, sample: u32) -> Option<u32> {
+        let run = self.runs.partition_point(|&(end, _)| end <= sample);
+        self.runs.get(run).map(|&(_, index)| index)
+    }
+}
+
+/// The `seig` entry of `sample` (zero-based, in its container), or `None`
+/// when the sample belongs to no `seig` group and the track's `tenc` applies.
+///
+/// `fragment` is the `traf` grouping when the sample is in a movie fragment;
+/// `track` is the `stbl` grouping. A fragment's index above 0x10000 names its
+/// own entries, any other index the track's; a sample no `sbgp` run covers
+/// takes the fragment's `sgpd` default, else the track's (§8.9.4).
+pub(crate) fn entry_for<'a>(
+    sample: u32,
+    fragment: Option<&'a KeyGroups>,
+    track: Option<&'a KeyGroups>,
+) -> Result<Option<&'a Arc<SampleEncryptionGroupEntry>>> {
+    let scope = fragment.or(track);
+    let index = scope
+        .and_then(|groups| groups.mapped(sample))
+        .or_else(|| fragment.and_then(|groups| groups.default_index))
+        .or_else(|| track.and_then(|groups| groups.default_index))
+        .unwrap_or(0);
+    if index == 0 || (fragment.is_some() && index == FRAGMENT_LOCAL_BASE) {
+        return Ok(None);
+    }
+    let (entries, position) = match fragment {
+        Some(groups) if index > FRAGMENT_LOCAL_BASE => {
+            (groups.entries(), index - FRAGMENT_LOCAL_BASE - 1)
+        }
+        _ => (track.map_or(&[][..], KeyGroups::entries), index - 1),
+    };
+    usize::try_from(position)
+        .ok()
+        .and_then(|position| entries.get(position))
+        .map(Some)
+        .ok_or(Error::InvalidInput(
+            "seig group_description_index names no sgpd entry",
+        ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sample_groups::SbgpEntry;
+
+    fn entry(kid: u8) -> SampleEncryptionGroupEntry {
+        SampleEncryptionGroupEntry::new(0, 0, 1, 8, [kid; 16], None)
+    }
+
+    fn sgpd(kids: &[u8], default: Option<u32>) -> SampleGroupDescriptionBox {
+        SampleGroupDescriptionBox {
+            version: if default.is_some() { 2 } else { 1 },
+            flags: 0,
+            grouping_type: GROUPING_TYPE_SEIG,
+            default_length: 20,
+            default_group_description_index: default,
+            entries: kids
+                .iter()
+                .map(|&kid| {
+                    let entry = entry(kid);
+                    let mut bytes =
+                        alloc::vec![0u8; broadcast_core::Serialize::serialized_len(&entry)];
+                    broadcast_core::Serialize::serialize_into(&entry, &mut bytes).expect("entry");
+                    SgpdEntry::Unknown(bytes)
+                })
+                .collect(),
+        }
+    }
+
+    fn sbgp(runs: &[(u32, u32)]) -> SampleToGroupBox {
+        SampleToGroupBox {
+            version: 0,
+            flags: 0,
+            grouping_type: GROUPING_TYPE_SEIG,
+            grouping_type_parameter: None,
+            entries: runs
+                .iter()
+                .map(|&(sample_count, group_description_index)| SbgpEntry {
+                    sample_count,
+                    group_description_index,
+                })
+                .collect(),
+        }
+    }
+
+    fn kid_of(found: Option<&Arc<SampleEncryptionGroupEntry>>) -> Option<u8> {
+        found.map(|entry| entry.kid()[0])
+    }
+
+    #[test]
+    fn track_runs_name_track_entries_and_index_zero_is_no_group() {
+        let track = KeyGroups::new(
+            Some(sgpd(&[7, 9], None)),
+            Some(sbgp(&[(2, 1), (1, 0), (2, 2)])),
+        )
+        .expect("groups")
+        .expect("some");
+        let kids: Vec<_> = (0..6)
+            .map(|sample| kid_of(entry_for(sample, None, Some(&track)).expect("resolves")))
+            .collect();
+        assert_eq!(kids, [Some(7), Some(7), None, Some(9), Some(9), None]);
+    }
+
+    #[test]
+    fn fragment_indexes_above_0x10000_name_the_fragment_entries() {
+        let track = KeyGroups::new(Some(sgpd(&[7], Some(1))), None)
+            .expect("groups")
+            .expect("some");
+        let fragment = KeyGroups::new(
+            Some(sgpd(&[3, 4], None)),
+            Some(sbgp(&[(1, 0x1_0002), (1, 1), (1, 0x1_0000)])),
+        )
+        .expect("groups")
+        .expect("some");
+        let kids: Vec<_> = (0..4)
+            .map(|sample| {
+                kid_of(entry_for(sample, Some(&fragment), Some(&track)).expect("resolves"))
+            })
+            .collect();
+        assert_eq!(kids, [Some(4), Some(7), None, None]);
+    }
+
+    #[test]
+    fn an_uncovered_fragment_sample_takes_the_track_default() {
+        let track = KeyGroups::new(Some(sgpd(&[7, 8], Some(2))), None)
+            .expect("groups")
+            .expect("some");
+        let fragment = KeyGroups::new(None, Some(sbgp(&[(1, 1)])))
+            .expect("groups")
+            .expect("some");
+        assert_eq!(
+            kid_of(entry_for(1, Some(&fragment), Some(&track)).expect("resolves")),
+            Some(8)
+        );
+    }
+
+    #[test]
+    fn an_index_past_the_entries_is_an_error() {
+        let track = KeyGroups::new(Some(sgpd(&[7], None)), Some(sbgp(&[(1, 2)])))
+            .expect("groups")
+            .expect("some");
+        assert!(entry_for(0, None, Some(&track)).is_err());
+    }
+}
