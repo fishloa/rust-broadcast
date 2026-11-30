@@ -324,13 +324,13 @@ impl HEVCDecoderConfigurationRecord {
 
         let arrays = parse_nal_arrays(bytes, &mut cursor, num_arrays)?;
 
-        let reserved = HvcCReserved {
-            min_spatial_segmentation: ReservedOnes::from_bits(u64::from(reserved_msid)),
-            parallelism: ReservedOnes::from_bits(u64::from(reserved_pt)),
-            chroma_format: ReservedOnes::from_bits(u64::from(reserved_cf)),
-            bit_depth_luma: ReservedOnes::from_bits(u64::from(reserved_bdl)),
-            bit_depth_chroma: ReservedOnes::from_bits(u64::from(reserved_bdc)),
-        };
+        let reserved = HvcCReserved::new(
+            ReservedOnes::from_bits(u64::from(reserved_msid)),
+            ReservedOnes::from_bits(u64::from(reserved_pt)),
+            ReservedOnes::from_bits(u64::from(reserved_cf)),
+            ReservedOnes::from_bits(u64::from(reserved_bdl)),
+            ReservedOnes::from_bits(u64::from(reserved_bdc)),
+        );
         let record = Self {
             configuration_version,
             general_profile_space,
@@ -394,29 +394,29 @@ impl HEVCDecoderConfigurationRecord {
         cursor += 1;
 
         // reserved(4)=1s + min_spatial_segmentation_idc(12)
-        let msid = ((reserved.min_spatial_segmentation.get() as u16)
+        let msid = ((reserved.min_spatial_segmentation().get() as u16)
             << MIN_SPATIAL_SEGMENTATION_SHIFT)
             | (self.min_spatial_segmentation_idc & MIN_SPATIAL_SEGMENTATION_MASK);
         buf[cursor..cursor + core::mem::size_of::<u16>()].copy_from_slice(&msid.to_be_bytes());
         cursor += core::mem::size_of::<u16>();
 
         // reserved(6)=1s + parallelismType(2)
-        buf[cursor] = ((reserved.parallelism.get() as u8) << PARALLELISM_SHIFT)
+        buf[cursor] = ((reserved.parallelism().get() as u8) << PARALLELISM_SHIFT)
             | (self.parallelism_type & PARALLELISM_MASK);
         cursor += 1;
 
         // reserved(6)=1s + chroma_format_idc(2)
-        buf[cursor] = ((reserved.chroma_format.get() as u8) << CHROMA_FORMAT_SHIFT)
+        buf[cursor] = ((reserved.chroma_format().get() as u8) << CHROMA_FORMAT_SHIFT)
             | (self.chroma_format_idc & CHROMA_FORMAT_MASK);
         cursor += 1;
 
         // reserved(5)=1s + bit_depth_luma_minus8(3)
-        buf[cursor] = ((reserved.bit_depth_luma.get() as u8) << BIT_DEPTH_SHIFT)
+        buf[cursor] = ((reserved.bit_depth_luma().get() as u8) << BIT_DEPTH_SHIFT)
             | (self.bit_depth_luma_minus8 & BIT_DEPTH_MASK);
         cursor += 1;
 
         // reserved(5)=1s + bit_depth_chroma_minus8(3)
-        buf[cursor] = ((reserved.bit_depth_chroma.get() as u8) << BIT_DEPTH_SHIFT)
+        buf[cursor] = ((reserved.bit_depth_chroma().get() as u8) << BIT_DEPTH_SHIFT)
             | (self.bit_depth_chroma_minus8 & BIT_DEPTH_MASK);
         cursor += 1;
 
@@ -495,45 +495,75 @@ pub struct HEVCConfigurationBox {
 /// §8.3.3.1.2), carried as read so a record whose writer left them zero is
 /// written back unchanged. A built record uses the specification's value, all
 /// ones.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct HvcCReserved {
-    min_spatial_segmentation: ReservedOnes<4>,
-    parallelism: ReservedOnes<6>,
-    chroma_format: ReservedOnes<6>,
-    bit_depth_luma: ReservedOnes<5>,
-    bit_depth_chroma: ReservedOnes<5>,
+    min_spatial_segmentation: u8,
+    parallelism: u8,
+    chroma_format: u8,
+    bit_depth_luma: u8,
+    bit_depth_chroma: u8,
+}
+
+impl Default for HvcCReserved {
+    fn default() -> Self {
+        Self::new(
+            ReservedOnes::FILL,
+            ReservedOnes::FILL,
+            ReservedOnes::FILL,
+            ReservedOnes::FILL,
+            ReservedOnes::FILL,
+        )
+    }
 }
 
 impl HvcCReserved {
+    /// Build from the five runs, in the order the record states them.
+    #[must_use]
+    pub const fn new(
+        min_spatial_segmentation: ReservedOnes<4>,
+        parallelism: ReservedOnes<6>,
+        chroma_format: ReservedOnes<6>,
+        bit_depth_luma: ReservedOnes<5>,
+        bit_depth_chroma: ReservedOnes<5>,
+    ) -> Self {
+        Self {
+            min_spatial_segmentation: min_spatial_segmentation.get() as u8,
+            parallelism: parallelism.get() as u8,
+            chroma_format: chroma_format.get() as u8,
+            bit_depth_luma: bit_depth_luma.get() as u8,
+            bit_depth_chroma: bit_depth_chroma.get() as u8,
+        }
+    }
+
     /// The 4 reserved bits above `min_spatial_segmentation_idc`.
     #[must_use]
     pub const fn min_spatial_segmentation(&self) -> ReservedOnes<4> {
-        self.min_spatial_segmentation
+        ReservedOnes::from_bits(self.min_spatial_segmentation as u64)
     }
 
     /// The 6 reserved bits above `parallelismType`.
     #[must_use]
     pub const fn parallelism(&self) -> ReservedOnes<6> {
-        self.parallelism
+        ReservedOnes::from_bits(self.parallelism as u64)
     }
 
     /// The 6 reserved bits above `chroma_format_idc`.
     #[must_use]
     pub const fn chroma_format(&self) -> ReservedOnes<6> {
-        self.chroma_format
+        ReservedOnes::from_bits(self.chroma_format as u64)
     }
 
     /// The 5 reserved bits above `bit_depth_luma_minus8`.
     #[must_use]
     pub const fn bit_depth_luma(&self) -> ReservedOnes<5> {
-        self.bit_depth_luma
+        ReservedOnes::from_bits(self.bit_depth_luma as u64)
     }
 
     /// The 5 reserved bits above `bit_depth_chroma_minus8`.
     #[must_use]
     pub const fn bit_depth_chroma(&self) -> ReservedOnes<5> {
-        self.bit_depth_chroma
+        ReservedOnes::from_bits(self.bit_depth_chroma as u64)
     }
 
     /// Whether every run holds the all-ones value the clause fixes.
