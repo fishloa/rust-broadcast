@@ -204,3 +204,68 @@ fn fu_a_fragments_reassemble_into_the_original_nal() {
     assert_eq!(aus.len(), 1);
     assert_eq!(aus[0].nals, [nal]);
 }
+
+const FU_A_INDICATOR: u8 = 0x7C;
+
+fn fu_a_packet(seq: u16, ts: u32, flags: u8, body: &[u8]) -> Vec<u8> {
+    let mut payload = vec![FU_A_INDICATOR, flags | 1];
+    payload.extend_from_slice(body);
+    rtp(seq, ts, false, &payload)
+}
+
+#[test]
+fn an_empty_packet_between_fragments_is_not_a_loss() {
+    let packets = [
+        fu_a_packet(10, 1, FU_START_MASK, &[0xAA]),
+        rtp(11, 1, false, &[]),
+        fu_a_packet(12, 1, FU_END_MASK, &[0xBB]),
+    ];
+    let aus = reassemble(&packets).expect("reassemble");
+    assert_eq!(aus.len(), 1);
+    assert_eq!(aus[0].nals, [vec![0x61, 0xAA, 0xBB]]);
+}
+
+#[test]
+fn a_keep_alive_between_access_units_does_not_drop_the_next_unit() {
+    let packets = [
+        rtp(1, 1, true, &[0x61, 1]),
+        rtp(2, 1, false, &[]),
+        rtp(3, 2, true, &[0x61, 2]),
+    ];
+    assert_eq!(reassemble(&packets).expect("reassemble").len(), 2);
+}
+
+#[test]
+fn unsupported_packet_types_discard_their_access_unit() {
+    for packet_type in [25u8, 26, 27, 29, 30, 31] {
+        let packets = [
+            rtp(1, 1, true, &[0x61, 1]),
+            rtp(2, 2, false, &[0x61, 2]),
+            rtp(3, 2, false, &[packet_type, 0, 0, 0]),
+            rtp(4, 2, true, &[0x61, 3]),
+            rtp(5, 3, true, &[0x61, 4]),
+        ];
+        let aus = reassemble(&packets).expect("reassemble");
+        let timestamps: Vec<u32> = aus.iter().map(|au| au.timestamp).collect();
+        assert_eq!(timestamps, [1, 3], "type {packet_type}");
+        assert!(
+            aus.iter()
+                .flat_map(|au| &au.nals)
+                .all(|n| n[0] & NAL_TYPE_MASK < 24),
+            "type {packet_type} reached a sample"
+        );
+    }
+}
+
+#[test]
+fn a_gap_keeps_a_complete_marker_less_access_unit() {
+    let packets = [
+        rtp(1, 1, false, &[0x61, 1]),
+        rtp(2, 1, false, &[0x61, 2]),
+        rtp(4, 2, false, &[0x61, 3]),
+        rtp(5, 3, false, &[0x61, 4]),
+    ];
+    let aus = reassemble(&packets).expect("reassemble");
+    assert_eq!(aus[0].timestamp, 1);
+    assert_eq!(aus[0].nals.len(), 2);
+}
