@@ -83,7 +83,7 @@ use bytes::Bytes;
 #[cfg(feature = "rtp")]
 use rtp_packet::RtpPacket as RtpPacketWire;
 #[cfg(feature = "rtp")]
-use rtp_packet::payload::{aac, h264, klv, mp2t};
+use rtp_packet::payload::{aac, h264, klv};
 
 use crate::error::{Error, Result};
 #[cfg(feature = "rtp")]
@@ -1300,7 +1300,7 @@ impl RtpClockOrigin {
     pub fn timestamp_after(&self, elapsed: std::time::Duration) -> u32 {
         let micros = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
         u32::try_from(
-            u128::from(micros) * u128::from(mp2t::CLOCK_RATE)
+            u128::from(micros) * u128::from(rtp_packet::payload::mp2t::CLOCK_RATE)
                 / u128::from(broadcast_common::units::MICROS_PER_SEC as u32),
         )
         .unwrap_or(u32::MAX)
@@ -1445,21 +1445,22 @@ mod tests {
         assert_eq!(origin.ssrc, 0xDEAD_BEEF);
         assert_eq!(
             origin.timestamp_after(std::time::Duration::from_secs(1)),
-            mp2t::CLOCK_RATE
+            rtp_packet::payload::mp2t::CLOCK_RATE
         );
         assert_eq!(
             origin.timestamp_after(std::time::Duration::from_micros(11_111)),
             999,
             "sub-tick time truncates"
         );
-        let late =
-            std::time::Duration::from_secs(u64::from(u32::MAX) / u64::from(mp2t::CLOCK_RATE));
+        let late = std::time::Duration::from_secs(
+            u64::from(u32::MAX) / u64::from(rtp_packet::payload::mp2t::CLOCK_RATE),
+        );
         assert!(origin.timestamp_after(late) < u32::MAX);
         assert!(
             origin
                 .timestamp()
                 .wrapping_sub(origin.timestamp_after(std::time::Duration::ZERO))
-                < mp2t::CLOCK_RATE
+                < rtp_packet::payload::mp2t::CLOCK_RATE
         );
     }
 
