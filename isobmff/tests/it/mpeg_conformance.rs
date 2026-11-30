@@ -99,6 +99,24 @@ const CONTAINERS: [([u8; BOX_TYPE_SIZE], usize); 26] = [
     (*b"dref", FULL_BOX_HEADER + ENTRY_COUNT),
 ];
 const SAMPLE_DESCRIPTION: [u8; BOX_TYPE_SIZE] = *b"stsd";
+const ITEM_REFERENCE: [u8; BOX_TYPE_SIZE] = *b"iref";
+const TIMED_METADATA_ENTRY: [u8; BOX_TYPE_SIZE] = *b"mebx";
+const KEY_TABLE: [u8; BOX_TYPE_SIZE] = *b"keys";
+
+/// Where a four-character code names a different box than the crate's typed
+/// parser for that code (#4308), so the round-trip check does not apply: the
+/// children of `iref` are item reference boxes whose type is the kind of
+/// reference (`iloc` is one), and `keys` inside a `mebx` entry is the
+/// timed-metadata key table, a plain box of key boxes, not the QuickTime
+/// `keys` atom.
+fn typed_in_context(path: &[[u8; BOX_TYPE_SIZE]]) -> bool {
+    let Some((fourcc, parents)) = path.split_last() else {
+        return true;
+    };
+    let parent = parents.last();
+    parent != Some(&ITEM_REFERENCE)
+        && !(*fourcc == KEY_TABLE && parent == Some(&TIMED_METADATA_ENTRY))
+}
 /// Containers whose entry count is 16 or 32 bits wide by version, so their
 /// first child is searched for rather than computed.
 const COUNTED: [[u8; BOX_TYPE_SIZE]; 2] = [*b"iinf", *b"ipro"];
@@ -240,7 +258,7 @@ fn inside(bytes: &[u8], at: u64, top: [u8; BOX_TYPE_SIZE], outcome: &mut Outcome
         let Some(&fourcc) = visit.path.last() else {
             return;
         };
-        if let Some(typed) = typed_parser(&fourcc) {
+        if let Some(typed) = typed_parser(&fourcc).filter(|_| typed_in_context(visit.path)) {
             let want = typed.expected(visit.bytes, visit.body_start);
             match (typed.parser)(visit.bytes) {
                 Ok(out) if out == want => {}
