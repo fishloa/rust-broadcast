@@ -29,7 +29,8 @@
   `timed_metadata::convert::event_emsg`), program archive naming from
   `dvr_runtime::layout::ProgramArchive` and the archive family listing and
   sequence floors from `dvr_runtime::fs::family_seq_floors`, catch-up playlist rendering from
-  `dvr_runtime::read::render_catchup_playlist`, HTTP Range selection from
+  `dvr_runtime::read::render_catchup` and the live tail's archive numbering from
+  `dvr_runtime::read::LiveSegment::from_trunk`, HTTP Range selection from
   `broadcast_common::range_request`, the RFC 2250 row batching and 90 kHz RTP
   timestamp from `transmux::rtp`, and the MP2T announce media section from
   `rtsp_runtime::sdp::MediaDescription`. Behaviour and every golden are

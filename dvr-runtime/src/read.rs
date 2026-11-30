@@ -528,6 +528,23 @@ impl<G> LiveSegment<G> {
         }
     }
 
+    /// A live tail segment the Trunk numbers `trunk_seq`, listed under its
+    /// archive sequence number ([`crate::writer::archive_seq`] with
+    /// `seq_offset`, the number the recorder writes it under). `None` when
+    /// that number does not fit the archive's `u32` range: the recorder
+    /// refuses such a segment too, so it has no archive number to list.
+    #[must_use]
+    pub fn from_trunk(
+        seq_offset: u64,
+        trunk_seq: SegmentSeq,
+        start: Timestamp,
+        duration: Duration,
+        init: G,
+    ) -> Option<Self> {
+        let seq = crate::writer::archive_seq(trunk_seq, seq_offset).ok()?;
+        Some(Self::new(seq, start, duration, init))
+    }
+
     /// Set whether a discontinuity precedes the segment.
     #[must_use]
     pub fn with_discontinuous(mut self, discontinuous: bool) -> Self {

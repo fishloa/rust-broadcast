@@ -8,6 +8,10 @@ All notable changes to this crate are documented here. The format follows
 
 ### Added
 
+- `writer::archive_seq` and `read::LiveSegment::from_trunk`: the one function that
+  numbers a Trunk segment in the archive (`seq_offset` plus the Trunk's number,
+  `ArchiveError::SeqOverflow` past `u32`), used by the writer and by a host
+  listing the live tail of a catch-up playlist, so the two cannot disagree.
 - `fs::family` and `fs::family_seq_floors` (with `fs::FamilyError`): the program
   archives of one route found under an archive root, and the highest archived
   sequence of each (the default archive always present). An unlistable root and
