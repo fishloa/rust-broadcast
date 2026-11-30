@@ -154,7 +154,9 @@ impl Ingest {
             self.stats.malformed = self.stats.malformed.saturating_add(1);
             return;
         };
-        if packet.payload_type != mp2t::PAYLOAD_TYPE || !mp2t::is_aligned_ts(packet.payload, SyncCheck::Every) {
+        if packet.payload_type != mp2t::PAYLOAD_TYPE
+            || !mp2t::is_aligned_ts(packet.payload, SyncCheck::Every)
+        {
             self.stats.malformed = self.stats.malformed.saturating_add(1);
             return;
         }
@@ -530,8 +532,8 @@ impl Datagram {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE};
     use broadcast_core::Serialize;
+    use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE};
     use rtp_packet::Ssrc;
 
     const SSRC_A: u32 = 0xA1A1_A1A1;

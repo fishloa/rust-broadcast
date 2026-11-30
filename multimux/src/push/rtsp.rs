@@ -39,10 +39,10 @@ use rtsp_runtime::Credentials;
 use rtsp_runtime::client::{ClientEvent, ClientSession};
 use rtsp_runtime::sdp::session_description;
 
+use rtp_packet::payload::mp2t::PAYLOAD_TYPE as MP2T_PT;
 use std::time::Instant;
 use tokio::net::TcpStream;
 use transmux::ir::TrackSpec;
-use rtp_packet::payload::mp2t::PAYLOAD_TYPE as MP2T_PT;
 
 /// The sequence number the first RTP packet of a connection carries
 /// (RFC 3550 §5.1 leaves the start to the sender).
@@ -344,7 +344,8 @@ impl RtspTransport {
     /// §2 rows of at most seven ([`rtp_packet::payload::mp2t::Packetiser::rows`]).
     fn packetise(&mut self, data: &[u8]) -> Result<Vec<Vec<u8>>, RtspPushError> {
         let (row_ts, wire) = (self.timestamp, self.wire);
-        self.stream.rows(data, row_ts, || wire.timestamp())
+        self.stream
+            .rows(data, row_ts, || wire.timestamp())
             .map_err(|e| RtspPushError::Protocol(e.into()))
     }
 

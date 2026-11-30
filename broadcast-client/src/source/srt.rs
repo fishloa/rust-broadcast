@@ -18,9 +18,9 @@ use srt_runtime::link::{
 use srt_runtime::packet::EncryptionField;
 use srt_runtime::packet::HandshakeExtensionMessageFlags;
 
-use rtp_packet::payload::mp2t::{SyncCheck, is_aligned_ts};
 use crate::srt::{SrtCallerConfig, SrtKeyLength};
 use crate::udp::DatagramStats;
+use rtp_packet::payload::mp2t::{SyncCheck, is_aligned_ts};
 
 /// What ended a caller attempt, reported once.
 pub(crate) enum Notice {
