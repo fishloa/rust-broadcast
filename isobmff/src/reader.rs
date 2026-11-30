@@ -240,6 +240,16 @@ fn inherit_duration(
     ));
 }
 
+/// The timescale a zero `mvhd` timescale is read as where the reader computes
+/// with it; the stored `mvhd` keeps the wire value.
+const FALLBACK_MOVIE_TIMESCALE: Timescale = broadcast_core::timescale!(1);
+
+/// The movie timescale the reader computes with: the `mvhd` one, or
+/// [`FALLBACK_MOVIE_TIMESCALE`] for a zero one.
+fn movie_timescale_of(movie: &MovieBox) -> Timescale {
+    movie.mvhd.timescale.unwrap_or(FALLBACK_MOVIE_TIMESCALE)
+}
+
 /// Give a movie whose header states no duration one derived from its tracks.
 fn inherit_movie_duration(
     movie: &mut MovieBox,
@@ -248,9 +258,7 @@ fn inherit_movie_duration(
     if movie.mvhd.duration != 0 || movie.mvex.is_some() {
         return;
     }
-    let Some(movie_timescale) = movie.mvhd.timescale else {
-        return;
-    };
+    let movie_timescale = movie_timescale_of(movie);
     let longest = movie
         .tracks
         .iter()
@@ -487,6 +495,7 @@ pub struct ReaderConfig {
     damage_policy: broadcast_core::damage::DamagePolicy,
     resync_scan_limit: Option<u64>,
     registry: Option<crate::registry::BoxRegistry>,
+    carried_boxes: Option<u64>,
 }
 
 impl ReaderConfig {
@@ -539,6 +548,27 @@ impl ReaderConfig {
     pub fn with_resync_scan_limit(mut self, bytes: Option<u64>) -> Self {
         self.resync_scan_limit = bytes;
         self
+    }
+
+    /// Keep, up to `budget` bytes in total, the top-level boxes a rewrite
+    /// reproduces (`free`, `skip`, `uuid`, unknown boxes, a file-level `meta`)
+    /// so [`Reader::plan`] carries them back byte for byte.
+    ///
+    /// `None` (the default) keeps none: a demux reads only their headers. A
+    /// box past the budget is not kept and is reported as
+    /// [`Warning::CarryBudgetExceeded`] (an
+    /// [`Error::LimitExceeded`] under [`Mode::Strict`]).
+    #[must_use]
+    pub fn with_carried_boxes(mut self, budget: Option<u64>) -> Self {
+        self.carried_boxes = budget;
+        self
+    }
+
+    /// The byte budget for carried top-level boxes, when the caller asked for
+    /// them.
+    #[must_use]
+    pub fn carried_boxes(&self) -> Option<u64> {
+        self.carried_boxes
     }
 
     /// The resynchronisation scan bound, when the caller set one.
@@ -1228,6 +1258,17 @@ pub enum Warning {
         /// Absolute offset at which it was expected.
         offset: u64,
     },
+    /// A top-level box the caller asked to carry for a rewrite would take the
+    /// carried bytes past [`ReaderConfig::with_carried_boxes`]; it was not
+    /// kept, so a rewrite from the plan leaves it out.
+    CarryBudgetExceeded {
+        /// The four-CC of the box.
+        box_type: [u8; BOX_TYPE_SIZE],
+        /// Absolute offset of the box.
+        offset: u64,
+        /// The box's size in the file.
+        size: u64,
+    },
     /// A box that is not needed to locate samples was in a form the crate
     /// cannot reproduce. It is kept opaque in its own position, byte-exact,
     /// and reading continues.
@@ -1260,6 +1301,7 @@ impl Warning {
             Self::TrailingBytes { .. } => "trailing-bytes",
             Self::Resynchronised { .. } => "resynchronised",
             Self::SynthesizedBox { .. } => "synthesized-box",
+            Self::CarryBudgetExceeded { .. } => "carry-budget-exceeded",
             Self::UnrepresentableBox { .. } => "unrepresentable-box",
             Self::UndeclaredTrack { .. } => "undeclared-track",
         }
@@ -1285,6 +1327,7 @@ impl Warning {
             | Self::TrailingBytes { offset, .. }
             | Self::Resynchronised { offset }
             | Self::SynthesizedBox { offset, .. }
+            | Self::CarryBudgetExceeded { offset, .. }
             | Self::UnrepresentableBox { offset, .. }
             | Self::UndeclaredTrack { offset, .. } => *offset,
         }
@@ -1581,6 +1624,7 @@ pub struct Reader {
     sample_counts: Vec<u32>,
     fragments: VecDeque<FragmentState>,
     top_level: Vec<TopLevelBox>,
+    carried_bytes: u64,
     ready: Option<ReadyFragment>,
     last_fragment: Option<(u64, Vec<SampleRef>)>,
     open_box: Option<ByteRange>,
@@ -1636,6 +1680,7 @@ impl Reader {
             sample_counts: Vec::new(),
             fragments: VecDeque::new(),
             top_level: Vec::new(),
+            carried_bytes: 0,
             ready: None,
             last_fragment: None,
             open_box: None,
@@ -1995,7 +2040,7 @@ impl Reader {
     /// one is reported and read as 1).
     #[must_use]
     pub fn movie_timescale(&self) -> Option<Timescale> {
-        self.movie.as_ref().and_then(|movie| movie.mvhd.timescale)
+        self.movie.as_ref().map(movie_timescale_of)
     }
 
     /// The forms of the index boxes around the fragments: the `sidx` that
@@ -2449,6 +2494,15 @@ fn carried_top_level(fourcc: &[u8; BOX_TYPE_SIZE]) -> bool {
     fourcc != b"mfra" && fourcc != b"styp" && fourcc != b"emsg"
 }
 
+/// Whether a top-level box is read for its typed form even when nothing is
+/// carried for a rewrite.
+fn typed_top_level(fourcc: &[u8; BOX_TYPE_SIZE]) -> bool {
+    fourcc == b"etyp"
+        || fourcc == b"otyp"
+        || *fourcc == crate::adobe::ABST
+        || *fourcc == crate::adobe::AFRA
+}
+
 /// Whether an opaque `stsd` holds an entry with a body, which means a known
 /// four-CC failed to parse. A header-only entry is a caller's raw sample entry
 /// and stays legal in both modes.
@@ -2480,6 +2534,16 @@ fn opaque_stsd_has_body(stsd: &[u8]) -> bool {
 /// Whether a fragment parse failure is one the permissive mode tolerates.
 ///
 /// A `LimitExceeded` is never tolerated: the caps bind both modes.
+/// The `trun` samples one parsed `moof` holds.
+fn decoded_samples(moof: &MovieFragmentBox) -> u64 {
+    moof.traf
+        .iter()
+        .flat_map(|traf| &traf.trun)
+        .fold(0u64, |total, run| {
+            total.saturating_add(run.samples.len() as u64)
+        })
+}
+
 fn tolerable_fragment_error(error: &Error) -> bool {
     matches!(
         error,
@@ -2963,6 +3027,7 @@ impl Reader {
         if !header.box_type.is(b"mdat")
             && size <= self.config.limits.max_metadata_item_bytes()
             && carried_top_level(&header.box_type.0)
+            && (self.config.carried_boxes.is_some() || typed_top_level(&header.box_type.0))
         {
             let range = ByteRange { offset, len: size };
             self.pending = Some(Pending::TopLevel(range));
@@ -3099,6 +3164,25 @@ impl Reader {
             },
             _ => {}
         }
+        let Some(budget) = self.config.carried_boxes else {
+            return Ok(());
+        };
+        let size = bytes.len() as u64;
+        if self.carried_bytes.saturating_add(size) > budget {
+            if !self.tolerated() {
+                return Err(Error::LimitExceeded {
+                    what: "carried top-level bytes",
+                    limit: budget,
+                });
+            }
+            self.warn(Warning::CarryBudgetExceeded {
+                box_type: item.four_cc(),
+                offset: range.offset,
+                size,
+            });
+            return Ok(());
+        }
+        self.carried_bytes = self.carried_bytes.saturating_add(size);
         let carried = OpaqueBox {
             box_type: item.four_cc(),
             data: item.payload().to_vec(),
@@ -3138,15 +3222,23 @@ impl Reader {
                 ));
             }
         };
+        let samples_limit = self.config.limits.max_fragment_samples();
+        let held = self
+            .fragments
+            .iter()
+            .filter_map(|fragment| fragment.moof.as_ref())
+            .fold(0u64, |total, moof| {
+                total.saturating_add(decoded_samples(moof))
+            });
+        let mut budget = crate::movie_fragment::SampleBudget {
+            zero_width: MAX_ZERO_WIDTH_TRUN_SAMPLES,
+            samples: usize::try_from(samples_limit.saturating_sub(held)).unwrap_or(usize::MAX),
+            samples_limit,
+        };
         let parsed = {
             let mut sink = crate::box_support::Notes::new(bytes, offset, tolerate, &mut notes);
             parse_box(bytes).and_then(|(header, _)| {
-                let mut zero_width_budget = MAX_ZERO_WIDTH_TRUN_SAMPLES;
-                MovieFragmentBox::parse_body_budgeted_notes(
-                    header.body,
-                    &mut zero_width_budget,
-                    Some(&mut sink),
-                )
+                MovieFragmentBox::parse_body_within_notes(header.body, &mut budget, Some(&mut sink))
             })
         };
         self.report_notes(core::mem::take(&mut notes));
@@ -3259,9 +3351,9 @@ impl Reader {
                 return Err(zero_timescale());
             }
             // The movie timescale only scales `mvhd`/`elst` durations; a zero
-            // one is read as 1 and reported, as no duration in it can mean
-            // anything.
-            movie.mvhd.timescale = Some(broadcast_core::timescale!(1));
+            // one is read as 1 where the reader computes with it and reported,
+            // as no duration in it can mean anything. The stored `mvhd` keeps
+            // the zero, so a rewrite from the plan writes it back.
             let offset = parse_box(source)
                 .ok()
                 .and_then(|(movie_box, _)| {
@@ -3916,8 +4008,12 @@ fn fragment_aux(
         let sample = u32::try_from(sample)
             .map_err(|_| Error::InvalidInput("fragment sample count leaves 32 bits"))?;
         groups.push(
-            crate::seig::entry_for(sample, fragment_groups.as_ref(), crypto.groups.as_ref())?
-                .cloned(),
+            crate::seig::fragment_entry_for(
+                sample,
+                fragment_groups.as_ref(),
+                crypto.groups.as_ref(),
+            )?
+            .cloned(),
         );
     }
     let senc = traf.order.iter().find_map(|child| match child {

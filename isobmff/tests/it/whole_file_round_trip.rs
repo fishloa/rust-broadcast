@@ -280,10 +280,12 @@ struct Run {
 
 /// Drive the reader once, in file order, collecting every track and sample.
 fn drive(bytes: &[u8]) -> Run {
+    let length = u64::try_from(bytes.len()).expect("length");
     let mut reader = Reader::new(
         ReaderConfig::default()
-            .with_total_len(Some(u64::try_from(bytes.len()).expect("length")))
-            .with_order(SampleOrder::File),
+            .with_total_len(Some(length))
+            .with_order(SampleOrder::File)
+            .with_carried_boxes(Some(length)),
     );
     let mut tracks = Vec::new();
     let mut samples = Vec::new();

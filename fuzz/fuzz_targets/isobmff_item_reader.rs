@@ -11,6 +11,7 @@ fn fuzz_limits() -> Limits {
         .with_max_items(1 << 12)
         .with_max_properties(1 << 12)
         .with_max_references(1 << 12)
+        .with_max_item_ranges(1 << 12)
 }
 
 const MAX_STEPS: usize = 1 << 16;
@@ -33,6 +34,16 @@ fuzz_target!(|data: &[u8]| {
                 }
             }
             Ok(ItemStep::Loaded(image)) => {
+                // No item's data resolves past the caller's bounds, so copying
+                // it out allocates no more than they allow.
+                let limits = fuzz_limits();
+                for item in image.items() {
+                    assert!(item.data_len() <= limits.max_metadata_item_bytes());
+                    assert!(item.data_ranges().len() as u64 <= limits.max_item_ranges());
+                    if let Ok(bytes) = image.data_bytes(item.id(), data) {
+                        assert!(bytes.len() as u64 <= limits.max_metadata_item_bytes());
+                    }
+                }
                 // What the reader accepts, it re-emits byte for byte. A model
                 // that dropped bytes no box describes refuses to re-emit, and
                 // only after having reported the drop.
