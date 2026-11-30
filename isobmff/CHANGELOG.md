@@ -266,6 +266,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A fragment sample's `seig` group is mapped only by its `traf`'s own `sbgp`,
+  then the `traf` `sgpd` default, then the `stbl` `sgpd` default (ISO/IEC
+  14496-12:2026 §8.9.4). The `stbl` `sbgp` runs, which number the track's
+  samples, were applied to fragment samples by their place in the fragment, so
+  a hybrid file took the wrong key or failed the fragment (#4457).
+
 - The item reader resolves each item's data once, in dependency order, so a
   chain of items built from the previous one (`construction_method` 2) no
   longer costs 2^N calls, and an item's resolved data stays within the

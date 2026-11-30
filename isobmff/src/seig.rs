@@ -126,25 +126,53 @@ impl KeyGroups {
     }
 }
 
-/// The `seig` entry of `sample` (zero-based, in its container), or `None`
-/// when the sample belongs to no `seig` group and the track's `tenc` applies.
+/// The `seig` entry of track sample `sample` (zero-based, in the `stbl`), or
+/// `None` when it belongs to no `seig` group and the track's `tenc` applies.
 ///
-/// `fragment` is the `traf` grouping when the sample is in a movie fragment;
-/// `track` is the `stbl` grouping. A fragment's index above 0x10000 names its
-/// own entries, any other index the track's; a sample no `sbgp` run covers
-/// takes the fragment's `sgpd` default, else the track's (§8.9.4).
+/// The `stbl` `sbgp` maps the sample; one no run covers takes the `stbl`
+/// `sgpd` default (§8.9.3).
 pub(crate) fn entry_for<'a>(
+    sample: u32,
+    track: Option<&'a KeyGroups>,
+) -> Result<Option<&'a Arc<SampleEncryptionGroupEntry>>> {
+    let index = track
+        .and_then(|groups| groups.mapped(sample).or(groups.default_index))
+        .unwrap_or(0);
+    named(index, None, track)
+}
+
+/// The `seig` entry of fragment sample `sample` (zero-based, in its `traf`),
+/// or `None` when it belongs to no `seig` group and the track's `tenc`
+/// applies.
+///
+/// Only the `traf`'s own `sbgp` maps a fragment sample; the `stbl` runs
+/// number the track's samples, not the fragment's. An uncovered sample takes
+/// the `traf` `sgpd` default, else the `stbl` one. An index above 0x10000
+/// names the fragment's own entries, any other index the track's (§8.9.4).
+pub(crate) fn fragment_entry_for<'a>(
     sample: u32,
     fragment: Option<&'a KeyGroups>,
     track: Option<&'a KeyGroups>,
 ) -> Result<Option<&'a Arc<SampleEncryptionGroupEntry>>> {
-    let scope = fragment.or(track);
-    let index = scope
+    let index = fragment
         .and_then(|groups| groups.mapped(sample))
         .or_else(|| fragment.and_then(|groups| groups.default_index))
         .or_else(|| track.and_then(|groups| groups.default_index))
         .unwrap_or(0);
-    if index == 0 || (fragment.is_some() && index == FRAGMENT_LOCAL_BASE) {
+    if index == FRAGMENT_LOCAL_BASE {
+        return Ok(None);
+    }
+    named(index, fragment, track)
+}
+
+/// The entry a `group_description_index` names: 0 is none, above 0x10000 the
+/// fragment's own `sgpd`, otherwise the track's.
+fn named<'a>(
+    index: u32,
+    fragment: Option<&'a KeyGroups>,
+    track: Option<&'a KeyGroups>,
+) -> Result<Option<&'a Arc<SampleEncryptionGroupEntry>>> {
+    if index == 0 {
         return Ok(None);
     }
     let (entries, position) = match fragment {
@@ -220,7 +248,7 @@ mod tests {
         .expect("groups")
         .expect("some");
         let kids: Vec<_> = (0..6)
-            .map(|sample| kid_of(entry_for(sample, None, Some(&track)).expect("resolves")))
+            .map(|sample| kid_of(entry_for(sample, Some(&track)).expect("resolves")))
             .collect();
         assert_eq!(kids, [Some(7), Some(7), None, Some(9), Some(9), None]);
     }
@@ -238,7 +266,7 @@ mod tests {
         .expect("some");
         let kids: Vec<_> = (0..4)
             .map(|sample| {
-                kid_of(entry_for(sample, Some(&fragment), Some(&track)).expect("resolves"))
+                kid_of(fragment_entry_for(sample, Some(&fragment), Some(&track)).expect("resolves"))
             })
             .collect();
         assert_eq!(kids, [Some(4), Some(7), None, None]);
@@ -253,7 +281,7 @@ mod tests {
             .expect("groups")
             .expect("some");
         assert_eq!(
-            kid_of(entry_for(1, Some(&fragment), Some(&track)).expect("resolves")),
+            kid_of(fragment_entry_for(1, Some(&fragment), Some(&track)).expect("resolves")),
             Some(8)
         );
     }
@@ -263,6 +291,17 @@ mod tests {
         let track = KeyGroups::new(Some(sgpd(&[7], None)), Some(sbgp(&[(1, 2)])))
             .expect("groups")
             .expect("some");
-        assert!(entry_for(0, None, Some(&track)).is_err());
+        assert!(entry_for(0, Some(&track)).is_err());
+    }
+
+    #[test]
+    fn a_fragment_sample_never_takes_a_track_run() {
+        let track = KeyGroups::new(Some(sgpd(&[7, 8], Some(2))), Some(sbgp(&[(1, 1), (5, 9)])))
+            .expect("groups")
+            .expect("some");
+        let kids: Vec<_> = (0..4)
+            .map(|sample| kid_of(fragment_entry_for(sample, None, Some(&track)).expect("resolves")))
+            .collect();
+        assert_eq!(kids, [Some(8); 4]);
     }
 }

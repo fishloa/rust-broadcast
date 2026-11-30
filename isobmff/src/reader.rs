@@ -4000,8 +4000,12 @@ fn fragment_aux(
         let sample = u32::try_from(sample)
             .map_err(|_| Error::InvalidInput("fragment sample count leaves 32 bits"))?;
         groups.push(
-            crate::seig::entry_for(sample, fragment_groups.as_ref(), crypto.groups.as_ref())?
-                .cloned(),
+            crate::seig::fragment_entry_for(
+                sample,
+                fragment_groups.as_ref(),
+                crypto.groups.as_ref(),
+            )?
+            .cloned(),
         );
     }
     let senc = traf.order.iter().find_map(|child| match child {
