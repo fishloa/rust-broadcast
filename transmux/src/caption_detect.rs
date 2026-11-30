@@ -138,7 +138,6 @@ pub struct CaptionDetector {
     seen: BTreeSet<DetectedCaption>,
     line21: Cea608Decoder,
     dtvcc: Cea708Decoder,
-    findings: broadcast_bitstream::Findings,
 }
 
 impl CaptionDetector {
@@ -156,17 +155,21 @@ impl CaptionDetector {
             seen: BTreeSet::new(),
             line21: Cea608Decoder::new(),
             dtvcc: Cea708Decoder::new(),
-            findings: broadcast_bitstream::Findings::new(),
         })
     }
 
     /// Examine one video sample's data (length-prefixed NALs for AVC/HEVC, the
     /// elementary-stream picture for MPEG-2). Returns `true` when a caption
     /// stream not seen before was found. Anything the caption SEI walk could
-    /// not parse is kept for [`take_findings`](Self::take_findings).
-    pub fn observe(&mut self, sample_data: &[u8]) -> bool {
+    /// not parse in this sample is added to `findings`, for the caller to
+    /// report with this sample; the detector keeps none of it.
+    pub fn observe(
+        &mut self,
+        sample_data: &[u8],
+        findings: &mut broadcast_bitstream::Findings,
+    ) -> bool {
         let cc_bytes = match self.carriage {
-            Carriage::Sei(codec) => caption_cc_data(codec, sample_data, true, &mut self.findings),
+            Carriage::Sei(codec) => caption_cc_data(codec, sample_data, true, findings),
             Carriage::Mpeg2UserData => broadcast_bitstream::user_data::mpeg2_cc_data(sample_data),
         };
         if cc_bytes.is_empty() {
@@ -181,12 +184,6 @@ impl CaptionDetector {
             rest = rest.get(cc.consumed_len()..).unwrap_or(&[]);
         }
         self.seen.len() > before
-    }
-
-    /// The caption SEI structures the walk could not parse since the last
-    /// call.
-    pub fn take_findings(&mut self) -> broadcast_bitstream::Findings {
-        core::mem::take(&mut self.findings)
     }
 
     /// Every caption stream seen so far, in a stable order.
@@ -258,13 +255,18 @@ mod tests {
         )
     }
 
+    impl CaptionDetector {
+        fn observe_sample(&mut self, sample_data: &[u8]) -> bool {
+            self.observe(sample_data, &mut broadcast_bitstream::Findings::new())
+        }
+    }
+
     fn mpeg2_detector() -> CaptionDetector {
         CaptionDetector {
             carriage: Carriage::Mpeg2UserData,
             seen: BTreeSet::new(),
             line21: Cea608Decoder::new(),
             dtvcc: Cea708Decoder::new(),
-            findings: broadcast_bitstream::Findings::new(),
         }
     }
 
@@ -280,12 +282,12 @@ mod tests {
     fn mpeg2_ga94_text_on_cc1_reports_cc1_only() {
         let mut d = mpeg2_detector();
         let au = atsc_picture(&hi_on(0x14, 0x14, FIELD1));
-        assert!(d.observe(&au));
+        assert!(d.observe_sample(&au));
         assert_eq!(
             d.detected(),
             vec![DetectedCaption::Cea608(Cea608Channel::Cc1)]
         );
-        assert!(!d.observe(&au), "a repeat is not new");
+        assert!(!d.observe_sample(&au), "a repeat is not new");
     }
 
     #[test]
@@ -298,7 +300,7 @@ mod tests {
         ];
         for (field, code, want) in cases {
             let mut d = mpeg2_detector();
-            assert!(d.observe(&atsc_picture(&hi_on(code, code, field))));
+            assert!(d.observe_sample(&atsc_picture(&hi_on(code, code, field))));
             assert_eq!(
                 d.detected(),
                 vec![DetectedCaption::Cea608(want)],
@@ -318,7 +320,7 @@ mod tests {
             pair(FIELD2, b'A', b'B'),
             pair(FIELD2, 0x0F, 0x2C),
         ]);
-        assert!(!d.observe(&au));
+        assert!(!d.observe_sample(&au));
         assert!(d.detected().is_empty());
     }
 
@@ -328,7 +330,7 @@ mod tests {
         let mut au = atsc_picture(&hi_on(0x14, 0x14, FIELD1));
         let first = au.len() - 6;
         au[first] ^= 0x80;
-        assert!(!d.observe(&au));
+        assert!(!d.observe_sample(&au));
         assert!(d.detected().is_empty());
     }
 
@@ -351,7 +353,7 @@ mod tests {
             triplets.push([kind, chunk[0], chunk[1]]);
         }
         let mut d = mpeg2_detector();
-        assert!(d.observe(&atsc_picture(&triplets)));
+        assert!(d.observe_sample(&atsc_picture(&triplets)));
         assert_eq!(
             d.detected(),
             vec![
@@ -365,12 +367,12 @@ mod tests {
     fn mpeg2_other_identifier_or_type_reports_nothing() {
         let mut d = mpeg2_detector();
         let cc = cc_data(&hi_on(0x14, 0x14, FIELD1));
-        assert!(!d.observe(&mpeg2_picture(
+        assert!(!d.observe_sample(&mpeg2_picture(
             *b"DTG1",
             broadcast_bitstream::user_data::GA94_MPEG_CC_DATA_USER_DATA_TYPE_CODE,
             &cc
         )));
-        assert!(!d.observe(&mpeg2_picture(*b"GA94", 0x06, &cc)));
+        assert!(!d.observe_sample(&mpeg2_picture(*b"GA94", 0x06, &cc)));
         assert!(d.detected().is_empty());
     }
 
@@ -385,7 +387,7 @@ mod tests {
         au.extend_from_slice(b"GA94");
         au.push(broadcast_bitstream::user_data::GA94_MPEG_CC_DATA_USER_DATA_TYPE_CODE);
         au.extend_from_slice(&cc_data(&hi_on(0x14, 0x14, FIELD1)));
-        assert!(d.observe(&au));
+        assert!(d.observe_sample(&au));
         assert_eq!(
             d.detected(),
             vec![DetectedCaption::Cea608(Cea608Channel::Cc1)]

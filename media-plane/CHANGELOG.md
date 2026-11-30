@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `ProgramSegmenter` reports the caption SEI structures it could not parse as `SegmenterEvent::Damage` with the sample, instead of the caption detector keeping them for the life of the stream (#4346).
+
 ### Added
 
 - The WebVTT subtitle segmenter writes its document header and `X-TIMESTAMP-MAP` through `caption_convert::write_mapped_document` instead of formatting them itself; the output is unchanged.

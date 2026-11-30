@@ -1141,7 +1141,7 @@ impl Stream {
             }
         }
         let h264 = self.is_h264();
-        self.video.finalize(h264, false, limits);
+        self.video.finalize(h264, false, limits, &mut self.findings);
         self.video.drain_samples(h264, &mut self.pending)
     }
 
@@ -1274,7 +1274,7 @@ impl Stream {
             self.collect_video_units(limits)?;
             if self.config_ready() {
                 let h264 = self.is_h264();
-                self.video.finalize(h264, true, limits);
+                self.video.finalize(h264, true, limits, &mut self.findings);
                 self.video.drain_samples(h264, &mut self.pending)?;
                 self.video.emit_tail(h264, &mut self.pending)?;
             }
@@ -1439,7 +1439,13 @@ impl VideoTiming {
 
     /// Resolve every held access unit's timing once it is knowable, then (when
     /// `force`) everything that is left.
-    fn finalize(&mut self, h264: bool, force: bool, limits: &PsDemuxLimits) {
+    fn finalize(
+        &mut self,
+        h264: bool,
+        force: bool,
+        limits: &PsDemuxLimits,
+        findings: &mut broadcast_bitstream::Findings,
+    ) {
         if self.units.is_empty() {
             return;
         }
@@ -1473,6 +1479,7 @@ impl VideoTiming {
                     continue;
                 };
                 tracker.observe(&au.data);
+                findings.absorb(tracker.take_findings());
                 tracker.state().cloned()
             } else {
                 au.display
@@ -2223,7 +2230,12 @@ mod interpolate_tests {
         timing.note_stamp(6, Some(90_000 + 4 * 3_600));
         assert_eq!(timing.frame_dur, Some(3_600));
 
-        timing.finalize(false, true, &test_limits());
+        timing.finalize(
+            false,
+            true,
+            &test_limits(),
+            &mut broadcast_bitstream::Findings::new(),
+        );
         let dts: Vec<i128> = timing.ready.iter().map(|au| au.dts).collect();
         assert_eq!(dts[0], 90_000 - 2 * 3_600);
         assert_eq!(dts[1], 90_000 - 3_600);
@@ -2243,7 +2255,12 @@ mod interpolate_tests {
         descending.note_stamp(0, Some(90_000));
         descending.note_stamp(2, Some(90_000 - 7_200));
         assert_eq!(descending.frame_dur, None);
-        descending.finalize(false, true, &test_limits());
+        descending.finalize(
+            false,
+            true,
+            &test_limits(),
+            &mut broadcast_bitstream::Findings::new(),
+        );
         let dts: Vec<i128> = descending.ready.iter().map(|au| au.dts).collect();
         assert_eq!(dts[0], 90_000);
         assert_eq!(dts[1], 90_000 + 3_600);
@@ -2255,7 +2272,12 @@ mod interpolate_tests {
         repeated.note_stamp(0, Some(90_000));
         repeated.note_stamp(2, Some(90_000));
         assert_eq!(repeated.frame_dur, None);
-        repeated.finalize(false, true, &test_limits());
+        repeated.finalize(
+            false,
+            true,
+            &test_limits(),
+            &mut broadcast_bitstream::Findings::new(),
+        );
         let dts: Vec<i128> = repeated.ready.iter().map(|au| au.dts).collect();
         assert_eq!(dts[2], 90_000 + 2 * 3_600);
     }

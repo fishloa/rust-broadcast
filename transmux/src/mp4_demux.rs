@@ -887,7 +887,13 @@ impl Mp4Demux {
             && let Some(mapped) = state.mapped.as_mut()
             && let Some(tagger) = mapped.tagger.as_mut()
         {
-            tagger.tag(&mut sample);
+            let findings = tagger.tag(&mut sample);
+            self.events.extend(
+                findings
+                    .into_vec()
+                    .into_iter()
+                    .map(|finding| DemuxEvent::damage(finding.into())),
+            );
         }
         self.events.push_back(DemuxEvent::Sample {
             track_id: sref.track.into(),

@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   feed size stay with the caller). The HLS, DASH and Smooth clients each
   carried their own copy of this fold (issue #4244).
 ### Breaking
+- `CaptionDetector::observe(sample_data, findings)` adds the caption SEI structures it could not parse in that sample to the caller's `findings`; the detector keeps none, and `CaptionDetector::take_findings` is removed (#4346).
 - `StreamingPsDemux::new` takes the caller's `PsDemuxLimits` (`with_limits` and `Default` are removed), and `PsDemuxLimits` has no default: `PsDemuxLimits::new(max_probe_bytes, max_held_samples, max_held_bytes, max_unit_bytes, scanner)` takes every bound. `max_held_bytes` and `max_unit_bytes` are new; the 64 MiB access-unit cap is now `max_unit_bytes`. `ps_demux::PsLimits` re-exports the scanner bounds (#4334, #4335, #4336, #4337).
 - `flv` keeps only the IR bridge: the FLV tag-body syntax (typed video and
   audio tag headers, `read_si24`, `OnMetadata`/`parse_on_metadata`) is now
@@ -107,6 +108,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `FlvMuxStage::with_metadata_body` writes a caller's body back verbatim.
 
 ### Fixed
+- SEI parse findings no longer build up for the life of a stream (#4346): `Mp4Demux` reports an in-band track's per-sample SEI findings as damage with that sample, and `StreamingPsDemux` drains its display tracker's findings with the stream's other damage.
 - `RtpStreamDepacketiser` remembers the presentation times of the newest reorder window plus reorder depth of access units only: a wire timestamp that keeps falling no longer grows that table for the life of the session (#4344).
 - `Mp4Demux` no longer fails the whole demux on a sample in a fragment-level `seig` group: that track is dropped (a `TrackDropped` damage for it, and `TrackRemoved` when it was announced) and the other tracks play on. Rotated keys are still not decrypted (#4461).
 - A PMT ES_info loop ending in one stray `0x6A`/`0x7A`/`0x7B` byte no longer reclassifies a PES-private stream as AC-3/E-AC-3/DTS: a tag without its length byte is not a descriptor, while a header whose body overruns the loop still counts, as before #4291 (#4458).

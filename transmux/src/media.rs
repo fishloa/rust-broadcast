@@ -1154,8 +1154,9 @@ impl InbandDisplayTagger {
         })
     }
 
-    /// Observe one access unit and set its display tag.
-    pub(crate) fn tag(&mut self, sample: &mut Sample) {
+    /// Observe one access unit and set its display tag, returning what the
+    /// SEI walk could not parse in it.
+    pub(crate) fn tag(&mut self, sample: &mut Sample) -> broadcast_bitstream::Findings {
         // Convert length-prefixed -> Annex B for observation only; sample bytes
         // stay unchanged. A malformed length prefix must not panic and leaves
         // the previous tag in place.
@@ -1171,6 +1172,7 @@ impl InbandDisplayTagger {
             }
             let _ = self.tracker.observe(&annexb);
         }
+        let findings = self.tracker.take_findings();
         let raw_state = self.tracker.state().cloned();
         let display_arc = match raw_state {
             None => None,
@@ -1197,6 +1199,7 @@ impl InbandDisplayTagger {
             }
         };
         sample.display = display_arc;
+        findings
     }
 }
 
@@ -2198,5 +2201,45 @@ mod gapless_precedence_tests {
         let (trim, finding) = gapless_padding(&opus(0), &[], timescale, Some(&itunsmpb));
         assert_eq!(trim, GaplessTrim::new(256, Some(32)));
         assert!(finding.is_none());
+    }
+}
+
+#[cfg(test)]
+mod tagger_findings_tests {
+    use super::*;
+    use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
+
+    /// One length-prefixed AVC SEI NAL whose payload size runs past the NAL.
+    const MALFORMED_SEI_SAMPLE: [u8; 8] = [0x00, 0x00, 0x00, 0x04, 0x06, 0x05, 0x10, 0x01];
+
+    /// The tagger hands back what each sample's SEI walk skipped and keeps
+    /// none of it, so a stream with a malformed SEI in every frame holds
+    /// nothing for it (#4346).
+    #[test]
+    fn each_sample_returns_its_findings_and_the_tagger_keeps_none() {
+        let config = CodecConfig::Avc {
+            config: AVCConfigurationBox::new(AVCDecoderConfigurationRecord {
+                configuration_version: 1,
+                profile_indication: 0x42,
+                profile_compatibility: 0,
+                level_indication: 0x1E,
+                length_size_minus_one: 3,
+                sps: Vec::new(),
+                pps: Vec::new(),
+                chroma_format: None,
+                bit_depth_luma_minus8: None,
+                bit_depth_chroma_minus8: None,
+                sps_ext: Vec::new(),
+            }),
+            width: 0,
+            height: 0,
+        };
+        let mut tagger = InbandDisplayTagger::new(&config, &[]).expect("an AVC tagger");
+        for _ in 0..10_000 {
+            let mut sample =
+                Sample::timed_raw(bytes::Bytes::from_static(&MALFORMED_SEI_SAMPLE), 0, 0, None);
+            assert_eq!(tagger.tag(&mut sample).len(), 1);
+            assert!(tagger.tracker.take_findings().is_empty());
+        }
     }
 }
