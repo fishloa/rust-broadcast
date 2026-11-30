@@ -87,7 +87,7 @@ use std::collections::BTreeMap;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::time::Duration;
 
-use dvr_runtime::fs::FsArchive;
+use dvr_runtime::fs::FamilyError;
 use dvr_runtime::{ArchiveConfig, ArchiveContainer, ArchiveName, ConfigError, RetentionLimits};
 use media_plane::trunk::ArchiveOverrun;
 use serde::Deserialize;
@@ -480,53 +480,30 @@ pub(crate) async fn archive_seq_floors(
     let root = std::path::PathBuf::from(&config.archive_root);
     let route_name = route_name.to_owned();
     let container = archive_container(container);
-    floor_from_scan(move || {
-        let mut archives = vec![ProgramArchive::Default];
-        archives.extend(list_program_archives(&root, &route_name)?);
-        let mut floors = ArchiveFloors::new();
-        for archive in archives {
-            let name = program_archive_name(&route_name, archive)?;
-            let floor = FsArchive::open(&root, &name, container)
-                .seq_floor()
-                .map_err(|source| MultimuxError::ArchiveRead {
-                    archive: name.as_str().to_owned(),
-                    source,
-                })?
-                .map_or(0, |seq| seq.value());
-            floors.insert(archive, floor);
-        }
-        Ok(floors)
+    floor_from_scan(move || -> Result<ArchiveFloors, MultimuxError> {
+        let floors = dvr_runtime::fs::family_seq_floors(&root, &route_name, container)
+            .map_err(family_error)?;
+        Ok(floors
+            .into_iter()
+            .map(|(archive, floor)| (archive, floor.map_or(0, |seq| seq.value())))
+            .collect())
     })
     .await?
 }
 
-/// The non-default program archives of `route_name` under `root`; none when
-/// `root` does not exist yet.
-fn list_program_archives(
-    root: &std::path::Path,
-    route_name: &str,
-) -> Result<Vec<ProgramArchive>, MultimuxError> {
-    let listing_error = |source| MultimuxError::ArchiveList {
-        root: root.to_string_lossy().into_owned(),
-        source,
-    };
-    let entries = match std::fs::read_dir(root) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(listing_error(e)),
-    };
-    let mut archives = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(listing_error)?;
-        if let Some(archive) = entry
-            .file_name()
-            .to_str()
-            .and_then(|name| ProgramArchive::from_dir_name(route_name, name))
-        {
-            archives.push(archive);
-        }
+fn family_error(error: FamilyError) -> MultimuxError {
+    match error {
+        FamilyError::Name(error) => config_error(error),
+        FamilyError::List { root, source } => MultimuxError::ArchiveList {
+            root: root.to_string_lossy().into_owned(),
+            source,
+        },
+        FamilyError::Read { archive, source } => MultimuxError::ArchiveRead { archive, source },
+        _ => MultimuxError::ConfigInvalid {
+            field: ConfigField::Dvr,
+            reason: error.to_string(),
+        },
     }
-    Ok(archives)
 }
 
 async fn floor_from_scan<F, T>(scan: F) -> Result<T, MultimuxError>
@@ -724,45 +701,11 @@ mod tests {
     }
 
     #[test]
-    fn program_archive_names_round_trip_and_reject_lookalikes() {
+    fn the_route_name_cap_is_the_archive_layouts() {
         assert_eq!(
-            program_archive_name("cam", ProgramArchive::Default)
-                .expect("default")
-                .as_str(),
-            "cam"
+            MAX_DVR_ROUTE_NAME_LEN,
+            dvr_runtime::layout::MAX_ROUTE_NAME_LEN
         );
-        assert_eq!(
-            program_archive_name("cam", ProgramArchive::Program(1538))
-                .expect("program")
-                .as_str(),
-            "cam@1538"
-        );
-        assert_eq!(
-            ProgramArchive::from_dir_name("cam", "cam@1538"),
-            Some(ProgramArchive::Program(1538))
-        );
-        assert_eq!(
-            ProgramArchive::from_dir_name("cam", "CAM@1538"),
-            Some(ProgramArchive::Program(1538))
-        );
-        assert_eq!(
-            ProgramArchive::from_dir_name("cam", "cam@01538"),
-            None,
-            "only canonical decimal names a program archive"
-        );
-        for other in [
-            "cam",
-            "cam@",
-            "cam@0",
-            "cam@01538",
-            "cam@x",
-            "cama@1",
-            "cam@1@2",
-            "cam@65536",
-        ] {
-            assert_eq!(ProgramArchive::from_dir_name("cam", other), None, "{other}");
-        }
-        assert_eq!(MAX_DVR_ROUTE_NAME_LEN, 249);
     }
 
     #[test]

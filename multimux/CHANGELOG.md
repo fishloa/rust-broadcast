@@ -9,6 +9,19 @@
 - The reconnect state (attempt counter, the instant the current connection came up, and the rule that only a connection that stayed up for a healthy span restarts the series) is now `broadcast_common::backoff::ConnectionState`, the workspace's one such type, and the three state machines this crate kept are gone: `push::ReconnectEngine`, `origin::supervisor::Backoff` and the file reader each drive the shared type. `push::HEALTHY_CONNECTION` is deleted; the span is `Config::healthy_connection` (`healthy_connection_secs`, default `config::DEFAULT_HEALTHY_CONNECTION`, 30 s). `origin::Backoff::new`/`with_seed`/`production_default` take that span as an argument, and `Backoff` gains `mark_connected`. Migration: pass `config.healthy_connection` where a `Backoff` is built, and read `push::ReconnectEngine::attempts()` where the private attempt counter was inspected.
 - `Config` gains `reconnect_first_wait`, `reconnect_max_wait` and `reconnect_growth` (JSON `reconnect_first_wait_secs`, `reconnect_max_wait_secs`, `reconnect_growth`; `with_reconnect_backoff`): a pull route's supervisor reconnect pacing, which the library chose before. The defaults are the values it used to hard-code (`source::DEFAULT_RECONNECT_FIRST_WAIT` 500 ms, `DEFAULT_RECONNECT_MAX_WAIT` 30 s, `DEFAULT_RECONNECT_GROWTH` 2.0).
 
+### Fixed
+
+- A catch-up period view (`/vod/pN.m3u8`) is closed (`VOD`, `#EXT-X-ENDLIST`)
+  when the period's playlist ends with `#EXT-X-ENDLIST`, the archive's own
+  notion of closed. A period the recorder closed on a duration or programme
+  roll was served as `EVENT` until the next period had a segment, and for ever
+  if the route stopped.
+- A catch-up playlist, period view, init or segment request reads only the
+  archive periods it answers from (one period for a period view and an init,
+  the newest ones covering the window for `/catchup.m3u8?window_secs=`), where
+  each ran a whole-archive scan; archive readers take no outer lock, so a
+  segment request does not queue behind a playlist request.
+
 ### Changed
 
 - The protocol pieces the origin and push adapters hand-rolled now come from
@@ -18,6 +31,10 @@
   `timed_metadata::convert::event_emsg`), program archive naming from
   `dvr_runtime::layout::ProgramArchive`, catch-up playlist rendering from
   `dvr_runtime::read::render_catchup_playlist`, HTTP Range selection from
+  `dvr_runtime::layout::ProgramArchive` and the archive family listing and
+  sequence floors from `dvr_runtime::fs::family_seq_floors`, catch-up playlist rendering from
+  `dvr_runtime::read::render_catchup` and the live tail's archive numbering from
+  `dvr_runtime::read::LiveSegment::from_trunk`, HTTP Range selection from
   `broadcast_common::range_request`, the RFC 2250 row batching and 90 kHz RTP
   timestamp from `transmux::rtp`, and the MP2T announce media section from
   `rtsp_runtime::sdp::MediaDescription`. Behaviour and every golden are

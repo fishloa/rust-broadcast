@@ -8,6 +8,14 @@ All notable changes to this crate are documented here. The format follows
 
 ### Added
 
+- `writer::archive_seq` and `read::LiveSegment::from_trunk`: the one function that
+  numbers a Trunk segment in the archive (`seq_offset` plus the Trunk's number,
+  `ArchiveError::SeqOverflow` past `u32`), used by the writer and by a host
+  listing the live tail of a catch-up playlist, so the two cannot disagree.
+- `fs::family` and `fs::family_seq_floors` (with `fs::FamilyError`): the program
+  archives of one route found under an archive root, and the highest archived
+  sequence of each (the default archive always present). An unlistable root and
+  an unreadable member are typed errors, never an empty family or a zero floor.
 - `layout::ProgramArchive`: the program archive naming and selection the host
   used to keep — `dir_name` (`<route>` / `<route>@<program_number>`),
   `from_dir_name` (case-insensitive route prefix, canonical decimal, `None`
@@ -20,9 +28,34 @@ All notable changes to this crate are documented here. The format follows
   `CatchupRender::map_uri` supplies is `Option`: an init with no URI of its
   own (an archive that keeps no init file) lists the segment without a map,
   never with an empty URI.
+- `read::render_catchup` over `read::CatchupUris` (the caller's segment and
+  `#EXT-X-MAP` URIs; the map is `Option`, so an init with no URI of its own
+  lists the segment without a map, never with an empty URI) and
+  `read::CatchupKind`: a windowed `CatchupSegment` list rendered as a Media
+  Playlist, its playlist type and `#EXT-X-ENDLIST` decided here
+  (`Live { removes_leading }` is `EVENT` unless something removes leading
+  segments, `Period { closed }` is `VOD` with an endlist or `EVENT`).
+  `CatchupSegment` converts from an `ArchivedSegment`.
+- `fs::FsArchive::period` (one period's parsed playlist), `period_init` (one
+  period's init bytes), `period_is_closed` (its playlist ends with
+  `#EXT-X-ENDLIST`, or a later period exists) and `scan_tail` (the newest
+  periods that cover a trailing window): a catch-up request reads the periods
+  it answers from, not the whole archive.
 
 ### Breaking
 
+- A segment with no `EXT-X-RUSTBROADCAST-TIMING` tag is read, not refused
+  (#4216): `read::ArchivedSegment::timed` is `false`, its duration is its
+  `EXTINF` and its start follows the previous segment's end (zero for the
+  first), and `read::PeriodPlaylist::untimed_segments` counts them. More
+  than one tag on a segment is `PlaylistError::DuplicateTiming` (was
+  `MissingTiming`, which also covered the missing tag); a malformed tag is
+  still `MalformedTiming`.
+- `fs::FsArchive` methods take `&self`: the parsed-playlist cache sits behind
+  a short lock that is never held across file I/O or a parse, so a host needs
+  no outer lock and a segment read does not wait for a playlist read.
+  `find` tries the newest period first, and `seq_floor` reads only the newest
+  period that holds a segment (sequence numbers rise with the period number).
 - The wire-format contract types now come from `broadcast-core`.
 
 - `recover::scan_fmp4_data` is replaced by the sans-IO `recover::Fmp4Scan`
