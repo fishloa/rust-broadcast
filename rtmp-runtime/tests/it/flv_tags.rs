@@ -349,8 +349,5 @@ fn the_publish_body_reproduces_a_real_publishers_metadata_message() {
     }
     let data = data.expect("a data message");
     let metadata = OnMetadata::parse(&data.payload).expect("the publisher's onMetaData");
-    assert_eq!(
-        metadata.publish_body().expect("publish form"),
-        data.payload
-    );
+    assert_eq!(metadata.publish_body().expect("publish form"), data.payload);
 }
