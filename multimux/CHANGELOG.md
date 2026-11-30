@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A program moved to its own archive archives its backlog against the init each segment was closed under (#4455).
+
 ### Changed
 
 - Every `broadcast-client` pull session (HLS, DASH, Smooth, TS-HTTP, RTSP) is configured with the route's `healthy_connection` span (`ReconnectPacing`), so the client's retry series restarts after the span the multimux configuration names; the default is unchanged (30 s).

@@ -310,3 +310,178 @@ fn retiring_a_finished_slot_prunes_its_archive() {
     drop(holder(&root, "ret"));
     cleanup(&root);
 }
+
+fn truncate_media(root: &std::path::Path, name: &str) {
+    let path = root.join(name).join("p0.ts");
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .expect("open media");
+    let len = file.metadata().expect("meta").len();
+    file.set_len(len / 2).expect("truncate");
+}
+
+/// A media file that no longer has the length the writer expects makes the
+/// final flush's append retry, not succeed: with one attempt the segments
+/// still waiting are counted lost and the period is not closed as complete.
+/// Before, `finish` reported a clean flush with the ENDLIST written and the
+/// retried segment and the whole cursor dropped uncounted.
+#[test]
+fn a_final_flush_that_cannot_append_reports_the_segments_it_dropped() {
+    let root = temp_dir("slot-truncated");
+    let trunk = trunk();
+    let writer = trunk.segment_writer().expect("writer");
+    let mut slot = slot(&root, "trunc", &trunk, false);
+    writer.publish_segment(segment(1)).expect("publish");
+    slot.poll(at(0), None).expect("start and archive");
+    truncate_media(&root, "trunc");
+    for seq in 2..=4 {
+        writer.publish_segment(segment(seq)).expect("publish");
+    }
+    let handover = slot.finish(1, at(1), None);
+    assert!(!handover.is_clean(), "{handover:?}");
+    assert_eq!(handover.lost(), 3, "{handover:?}");
+    let p0 = std::fs::read_to_string(root.join("trunc").join("p0.m3u8")).expect("p0");
+    assert!(!p0.ends_with("#EXT-X-ENDLIST\n"), "{p0}");
+    cleanup(&root);
+}
+
+const TF1: u16 = 0x0601;
+const TF1_EVENT: &str = "X-DVB-EVENT-ID=30807";
+
+fn tf1_capture() -> Vec<u8> {
+    std::fs::read(test_fixtures::path("ts/tnt-5w-12732v-isi6-10s.ts"))
+        .expect("read genuine DVB-T capture")
+}
+
+fn programme_slot(
+    root: &std::path::Path,
+    name: &str,
+    container: ArchiveContainer,
+    trunk: &Arc<Trunk>,
+    feed: &RecorderFeed,
+) -> RecorderSlot {
+    RecorderSlot::new(
+        root,
+        ArchiveName::new(name).expect("name"),
+        config(container, 2, periods(10)).with_programme_service(TF1),
+        trunk,
+        feed.clone(),
+        retry(),
+    )
+}
+
+fn wall(secs: u64) -> Option<jiff::Timestamp> {
+    Some(crate::support::ts_at(secs))
+}
+
+/// A programme the host's ingest detected before the recorder existed is
+/// recorded as the first segment's `EXT-X-DATERANGE`, once.
+#[test]
+fn a_programme_detected_before_the_recorder_starts_is_recorded() {
+    let root = temp_dir("slot-programme");
+    let trunk = trunk();
+    let feed = RecorderFeed::new(Some(TF1));
+    feed.feed_ts(&tf1_capture());
+    let mut slot = programme_slot(&root, "prog", ArchiveContainer::Ts, &trunk, &feed);
+    trunk
+        .segment_writer()
+        .expect("writer")
+        .publish_segment(segment(1))
+        .expect("publish");
+    slot.poll(at(0), wall(10)).expect("record");
+    let playlist = std::fs::read_to_string(root.join("prog").join("p0.m3u8")).expect("playlist");
+    assert_eq!(playlist.matches("#EXT-X-DATERANGE").count(), 1, "{playlist}");
+    assert!(playlist.contains(TF1_EVENT), "{playlist}");
+    cleanup(&root);
+}
+
+/// After an archive move the new archive is given the programme the old
+/// recorder already took from the feed. Before, only a later EIT transition
+/// reached it.
+#[test]
+fn a_moved_archive_starts_with_the_current_programme() {
+    let root = temp_dir("slot-move-programme");
+    let trunk = trunk();
+    let writer = trunk.segment_writer().expect("writer");
+    let feed = RecorderFeed::new(Some(TF1));
+    let mut slot = programme_slot(&root, "old", ArchiveContainer::Ts, &trunk, &feed);
+    slot.poll(at(0), wall(0)).expect("start");
+    feed.feed_ts(&tf1_capture());
+    writer.publish_segment(segment(1)).expect("publish");
+    slot.poll(at(1), wall(2)).expect("record in the old archive");
+    let cursor = trunk.subscribe_segments();
+    let handover = slot.retarget(
+        ArchiveName::new("new").expect("name"),
+        config(ArchiveContainer::Ts, 2, periods(10)).with_programme_service(TF1),
+        cursor,
+        1,
+        at(2),
+        wall(3),
+    );
+    assert!(handover.is_clean(), "{handover:?}");
+    writer.publish_segment(segment(2)).expect("publish");
+    slot.poll(at(3), wall(4)).expect("start the new archive");
+    let playlist = std::fs::read_to_string(root.join("new").join("p0.m3u8")).expect("playlist");
+    assert!(playlist.contains(TF1_EVENT), "{playlist}");
+    cleanup(&root);
+}
+
+fn init_of(tag: u8) -> Bytes {
+    Bytes::from(vec![tag; 64])
+}
+
+/// After an archive move the new archive archives its backlog against the
+/// init each segment was closed under, not against the newest init: the init
+/// generations the old recorder took from the feed are not lost to it.
+#[test]
+fn a_moved_archive_keeps_the_init_of_each_backlog_segment() {
+    let root = temp_dir("slot-move-init");
+    let n = NonZeroUsize::new(CAPACITY).expect("nonzero");
+    let trunk = Trunk::new(
+        TrunkConfig::default()
+            .with_segment_capacity(n)
+            .with_timed_capacity(n)
+            .with_sparse_capacity(n)
+            .with_event_capacity(n)
+            .with_part_capacity(n),
+    );
+    let writer = trunk.segment_writer().expect("writer");
+    let feed = RecorderFeed::new(None);
+    let fmp4 = |name: &str| {
+        RecorderSlot::new(
+            &root,
+            ArchiveName::new(name).expect("name"),
+            config(ArchiveContainer::Fmp4, 2, periods(10)),
+            &trunk,
+            feed.clone(),
+            retry(),
+        )
+    };
+    let mut slot = fmp4("old");
+    slot.poll(at(0), None).expect("start");
+    let cursor = trunk.subscribe_segments();
+    feed.on_init(SegmentSeq::new(0), init_of(0xA1));
+    writer.publish_segment(segment(1)).expect("publish");
+    feed.on_init(SegmentSeq::new(2), init_of(0xB2));
+    writer.publish_segment(segment(2)).expect("publish");
+    slot.poll(at(1), None).expect("record in the old archive");
+    let handover = slot.retarget(
+        ArchiveName::new("new").expect("name"),
+        config(ArchiveContainer::Fmp4, 2, periods(10)),
+        cursor,
+        1,
+        at(2),
+        None,
+    );
+    assert!(handover.is_clean(), "{handover:?}");
+    slot.poll(at(3), None).expect("start the new archive");
+    let dir = root.join("new");
+    let starts = |period: &str| {
+        let bytes = std::fs::read(dir.join(period)).expect("period file");
+        bytes.first().copied()
+    };
+    assert_eq!(starts("p0.m4s"), Some(0xA1));
+    assert_eq!(starts("p1.m4s"), Some(0xB2));
+    cleanup(&root);
+}
