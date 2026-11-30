@@ -114,7 +114,7 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
                     }
                 )
             },
-            "samples per track exceeds the configured limit of 5",
+            "samples per track = 6 exceeds the configured limit of 5",
         ),
         (
             I::FragmentTooLarge { limit: 7 },
