@@ -379,8 +379,8 @@ mod tests {
         trait AmbiguousIfDefault<A> {
             fn some_item() {}
         }
-        impl<T: ?Sized> AmbiguousIfDefault<()> for T {}
-        impl<T: ?Sized + Default> AmbiguousIfDefault<u8> for T {}
+        impl<T> AmbiguousIfDefault<()> for T {}
+        impl<T: Default> AmbiguousIfDefault<u8> for T {}
         <SessionLimits as AmbiguousIfDefault<_>>::some_item();
         <SessionStore as AmbiguousIfDefault<_>>::some_item();
     }

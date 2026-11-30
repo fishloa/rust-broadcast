@@ -737,7 +737,7 @@ impl SrtSocket {
                             reason: "Connected without a received datagram",
                         }))?;
                         let peer_hs = peer_handshake(&received)?;
-                        return Ok(Self::established(
+                        return Self::established(
                             socket,
                             peer,
                             config.initial_seq_number,
@@ -747,7 +747,7 @@ impl SrtSocket {
                             max_datagram,
                             &io,
                             damage_policy,
-                        )?);
+                        );
                     }
                     HandshakeOutput::Rejected(reason) => return Err(Error::Rejected(reason)),
                     HandshakeOutput::TimedOut => {
@@ -956,7 +956,7 @@ impl SrtSocket {
                             field: "handshake",
                             reason: "Connected without having received a peer Handshake packet",
                         }))?;
-                        return Ok(Self::established(
+                        return Self::established(
                             socket,
                             peer,
                             config.initial_seq_number,
@@ -966,7 +966,7 @@ impl SrtSocket {
                             max_datagram,
                             &io,
                             damage_policy,
-                        )?);
+                        );
                     }
                     HandshakeOutput::Rejected(reason) => return Err(Error::Rejected(reason)),
                     HandshakeOutput::TimedOut => {

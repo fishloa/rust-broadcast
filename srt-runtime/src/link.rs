@@ -2565,8 +2565,8 @@ mod link_key_tests {
         trait AmbiguousIfDefault<A> {
             fn some_item() {}
         }
-        impl<T: ?Sized> AmbiguousIfDefault<()> for T {}
-        impl<T: ?Sized + Default> AmbiguousIfDefault<u8> for T {}
+        impl<T> AmbiguousIfDefault<()> for T {}
+        impl<T: Default> AmbiguousIfDefault<u8> for T {}
         <LinkTimers as AmbiguousIfDefault<_>>::some_item();
         <LinkCadence as AmbiguousIfDefault<_>>::some_item();
     }
