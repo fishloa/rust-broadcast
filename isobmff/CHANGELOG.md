@@ -288,6 +288,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the groups in a `traf`, the read ended with `Error::UnsupportedFeature`).
   Its samples carry their group entry, and each `senc` entry is read at its
   group's IV width rather than the `tenc` default (#4300).
+- The hint statistics boxes (`trpy`, `nump`, `tpyl`, `totl`, `npck`, `tpay`,
+  `maxr`, `dmed`, `dimm`, `drep`, `tmin`, `tmax`, `pmax`, `dmax`) and `payt` are
+  plain boxes, as ISO/IEC 14496-12:2026 §9.1.5 declares them, not FullBoxes, so a
+  hinted file's `hinf` and `udta` read and write back byte for byte (#4298).
+- `iods`: the descriptor's serialised length counts the size-field width it was
+  read with, so an `iods` written with the four-byte expanded `sizeOfInstance`
+  form no longer fails to serialise for want of three bytes (#4299).
+- `hvcC`: the five `reserved` runs are read into `HvcCReserved`
+  (`HEVCConfigurationBox::reserved`) and written back as read, so a record whose
+  writer left them zero is no longer rewritten with ones (#4304).
+- `sinf`: a `sinf` without `frma` (the entries of an `ipro`, where §13.4.2 asks
+  for the `frma` only in a protected sample entry) no longer reads its `schm` as
+  the original format and writes it back as a `frma`; the children are read by
+  type, wherever the `frma` sits, and `OriginalFormatBox::parse` refuses a box that
+  is not a `frma` (#4305).
+- `iloc`: an item with several extents and a zero-width extent offset or length is
+  read (the item-construction extents of a derived image carry only an index);
+  only extents that occupy no bytes at all, which cannot be bounded, are refused
+  (#4306).
+- `rtng`: the rating text runs to its terminator (a 16-bit one when the text
+  starts with a UTF-16 byte order mark) and the terminator with any padding after
+  it is kept (`MediaRatingBox::terminator_and_padding`), so a padded or UTF-16
+  rating is typed and written back byte for byte (#4307).
+- `clsf`, `coll`, `kywd` (per keyword) and the plain `udta` text atoms (`titl`,
+  ...) keep the terminator and zero padding after their text and read UTF-16 text
+  (byte order mark first) up to its 16-bit terminator, as `rtng` does, so a padded
+  or UTF-16 text is typed and written back byte for byte. `UdtaText::plain_nul_terminated`
+  is replaced by `plain_tail`.
 
 ### Breaking
 
@@ -351,6 +379,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tables.
 - `Av1SampleEntry::codec_type`: the AV1 entry records its four-CC so the Dolby
   Vision `dav1` code can use it (`dva1`/`dvav` join the AVC entry's dispatch).
+- The hint statistics boxes and `PaytBox` no longer carry `version()` or
+  `flags()`: the clause gives them no version or flags word (#4298).
+- `HEVCConfigurationBox` has a private field (the reserved bits), so it is built
+  with `HEVCConfigurationBox::new`, not a struct literal (#4304).
+- `cenc::ProtectionSchemeInfoBox::original_format` is an `Option`: it is `None` for
+  a `sinf` that carries no `frma` (#4305).
 
 ### Breaking
 

@@ -383,8 +383,6 @@ macro_rules! stat_u64_box {
             #[cfg_attr(feature = "serde", derive(serde::Serialize))]
             #[non_exhaustive]
             pub struct $ty {
-                version: u8,
-                flags: u32,
                 value: u64,
             }
 
@@ -392,19 +390,7 @@ macro_rules! stat_u64_box {
                 /// Build one with the given 64-bit value.
                 #[must_use]
                 pub const fn new(value: u64) -> Self {
-                    Self { version: 0, flags: 0, value }
-                }
-
-                /// The FullBox version.
-                #[must_use]
-                pub const fn version(&self) -> u8 {
-                    self.version
-                }
-
-                /// The FullBox flags.
-                #[must_use]
-                pub const fn flags(&self) -> u32 {
-                    self.flags
+                    Self { value }
                 }
 
                 /// The 64-bit counter.
@@ -415,11 +401,9 @@ macro_rules! stat_u64_box {
 
                 /// Parse the payload after the 8-byte box header.
                 pub fn parse_body(body: &[u8]) -> Result<Self> {
-                    need_in(body, FULLBOX_EXTRA_SIZE + U64_LEN, stringify!($ty))?;
+                    need_in(body, U64_LEN, stringify!($ty))?;
                     Ok(Self {
-                        version: body[0],
-                        flags: u24_at(body, 1) & FULLBOX_FLAGS_MASK,
-                        value: be_u64(body, FULLBOX_EXTRA_SIZE, stringify!($ty))?,
+                        value: be_u64(body, 0, stringify!($ty))?,
                     })
                 }
             }
@@ -437,14 +421,13 @@ macro_rules! stat_u64_box {
                 type Error = Error;
 
                 fn serialized_len(&self) -> usize {
-                    box_len(BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + U64_LEN)
+                    box_len(BOX_HEADER_MIN_SIZE + U64_LEN)
                 }
 
                 fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
                     let need = self.serialized_len();
                     need_out(buf, need)?;
-                    let mut cursor =
-                        write_full_box_header(buf, &$fourcc, need, self.version, self.flags, false)?;
+                    let mut cursor = write_box_header(buf, &$fourcc, need)?;
                     buf[cursor..cursor + U64_LEN].copy_from_slice(&self.value.to_be_bytes());
                     cursor += U64_LEN;
                     Ok(cursor)
@@ -471,8 +454,6 @@ macro_rules! stat_u32_box {
             #[cfg_attr(feature = "serde", derive(serde::Serialize))]
             #[non_exhaustive]
             pub struct $ty {
-                version: u8,
-                flags: u32,
                 value: u32,
             }
 
@@ -480,19 +461,7 @@ macro_rules! stat_u32_box {
                 /// Build one with the given 32-bit value.
                 #[must_use]
                 pub const fn new(value: u32) -> Self {
-                    Self { version: 0, flags: 0, value }
-                }
-
-                /// The FullBox version.
-                #[must_use]
-                pub const fn version(&self) -> u8 {
-                    self.version
-                }
-
-                /// The FullBox flags.
-                #[must_use]
-                pub const fn flags(&self) -> u32 {
-                    self.flags
+                    Self { value }
                 }
 
                 /// The 32-bit value.
@@ -503,11 +472,9 @@ macro_rules! stat_u32_box {
 
                 /// Parse the payload after the 8-byte box header.
                 pub fn parse_body(body: &[u8]) -> Result<Self> {
-                    need_in(body, FULLBOX_EXTRA_SIZE + U32_LEN, stringify!($ty))?;
+                    need_in(body, U32_LEN, stringify!($ty))?;
                     Ok(Self {
-                        version: body[0],
-                        flags: u24_at(body, 1) & FULLBOX_FLAGS_MASK,
-                        value: be_u32(body, FULLBOX_EXTRA_SIZE, stringify!($ty))?,
+                        value: be_u32(body, 0, stringify!($ty))?,
                     })
                 }
             }
@@ -525,14 +492,13 @@ macro_rules! stat_u32_box {
                 type Error = Error;
 
                 fn serialized_len(&self) -> usize {
-                    box_len(BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + U32_LEN)
+                    box_len(BOX_HEADER_MIN_SIZE + U32_LEN)
                 }
 
                 fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
                     let need = self.serialized_len();
                     need_out(buf, need)?;
-                    let mut cursor =
-                        write_full_box_header(buf, &$fourcc, need, self.version, self.flags, false)?;
+                    let mut cursor = write_box_header(buf, &$fourcc, need)?;
                     buf[cursor..cursor + U32_LEN].copy_from_slice(&self.value.to_be_bytes());
                     cursor += U32_LEN;
                     Ok(cursor)
@@ -558,8 +524,6 @@ macro_rules! stat_i32_box {
             #[cfg_attr(feature = "serde", derive(serde::Serialize))]
             #[non_exhaustive]
             pub struct $ty {
-                version: u8,
-                flags: u32,
                 value: i32,
             }
 
@@ -567,19 +531,7 @@ macro_rules! stat_i32_box {
                 /// Build one with the given signed value.
                 #[must_use]
                 pub const fn new(value: i32) -> Self {
-                    Self { version: 0, flags: 0, value }
-                }
-
-                /// The FullBox version.
-                #[must_use]
-                pub const fn version(&self) -> u8 {
-                    self.version
-                }
-
-                /// The FullBox flags.
-                #[must_use]
-                pub const fn flags(&self) -> u32 {
-                    self.flags
+                    Self { value }
                 }
 
                 /// The signed value.
@@ -590,11 +542,9 @@ macro_rules! stat_i32_box {
 
                 /// Parse the payload after the 8-byte box header.
                 pub fn parse_body(body: &[u8]) -> Result<Self> {
-                    need_in(body, FULLBOX_EXTRA_SIZE + U32_LEN, stringify!($ty))?;
+                    need_in(body, U32_LEN, stringify!($ty))?;
                     Ok(Self {
-                        version: body[0],
-                        flags: u24_at(body, 1) & FULLBOX_FLAGS_MASK,
-                        value: be_u32(body, FULLBOX_EXTRA_SIZE, stringify!($ty))? as i32,
+                        value: be_u32(body, 0, stringify!($ty))? as i32,
                     })
                 }
             }
@@ -612,14 +562,13 @@ macro_rules! stat_i32_box {
                 type Error = Error;
 
                 fn serialized_len(&self) -> usize {
-                    box_len(BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + U32_LEN)
+                    box_len(BOX_HEADER_MIN_SIZE + U32_LEN)
                 }
 
                 fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
                     let need = self.serialized_len();
                     need_out(buf, need)?;
-                    let mut cursor =
-                        write_full_box_header(buf, &$fourcc, need, self.version, self.flags, false)?;
+                    let mut cursor = write_box_header(buf, &$fourcc, need)?;
                     buf[cursor..cursor + U32_LEN].copy_from_slice(&self.value.to_be_bytes());
                     cursor += U32_LEN;
                     Ok(cursor)
@@ -639,8 +588,6 @@ stat_i32_box! {
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct MaxrBox {
-    version: u8,
-    flags: u32,
     period: u32,
     bytes: u32,
 }
@@ -649,24 +596,7 @@ impl MaxrBox {
     /// Build one from a period and its byte count.
     #[must_use]
     pub const fn new(period: u32, bytes: u32) -> Self {
-        Self {
-            version: 0,
-            flags: 0,
-            period,
-            bytes,
-        }
-    }
-
-    /// The FullBox version.
-    #[must_use]
-    pub const fn version(&self) -> u8 {
-        self.version
-    }
-
-    /// The FullBox flags.
-    #[must_use]
-    pub const fn flags(&self) -> u32 {
-        self.flags
+        Self { period, bytes }
     }
 
     /// The period in milliseconds.
@@ -683,12 +613,10 @@ impl MaxrBox {
 
     /// Parse the payload after the 8-byte box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        need_in(body, FULLBOX_EXTRA_SIZE + U32_LEN + U32_LEN, "maxr")?;
+        need_in(body, U32_LEN + U32_LEN, "maxr")?;
         Ok(Self {
-            version: body[0],
-            flags: u24_at(body, 1) & FULLBOX_FLAGS_MASK,
-            period: be_u32(body, FULLBOX_EXTRA_SIZE, "maxr period")?,
-            bytes: be_u32(body, FULLBOX_EXTRA_SIZE + U32_LEN, "maxr bytes")?,
+            period: be_u32(body, 0, "maxr period")?,
+            bytes: be_u32(body, U32_LEN, "maxr bytes")?,
         })
     }
 }
@@ -706,13 +634,13 @@ impl Serialize for MaxrBox {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        box_len(BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + U32_LEN + U32_LEN)
+        box_len(BOX_HEADER_MIN_SIZE + U32_LEN + U32_LEN)
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
         need_out(buf, need)?;
-        let mut cursor = write_full_box_header(buf, &MAXR, need, self.version, self.flags, false)?;
+        let mut cursor = write_box_header(buf, &MAXR, need)?;
         buf[cursor..cursor + U32_LEN].copy_from_slice(&self.period.to_be_bytes());
         cursor += U32_LEN;
         buf[cursor..cursor + U32_LEN].copy_from_slice(&self.bytes.to_be_bytes());
@@ -726,8 +654,6 @@ impl Serialize for MaxrBox {
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct PaytBox {
-    version: u8,
-    flags: u32,
     payload_id: u32,
     rtpmap_string: Vec<u8>,
 }
@@ -737,23 +663,9 @@ impl PaytBox {
     #[must_use]
     pub fn new(payload_id: u32, rtpmap_string: &[u8]) -> Self {
         Self {
-            version: 0,
-            flags: 0,
             payload_id,
             rtpmap_string: rtpmap_string.to_vec(),
         }
-    }
-
-    /// The FullBox version.
-    #[must_use]
-    pub const fn version(&self) -> u8 {
-        self.version
-    }
-
-    /// The FullBox flags.
-    #[must_use]
-    pub const fn flags(&self) -> u32 {
-        self.flags
     }
 
     /// The payload identifier.
@@ -770,14 +682,12 @@ impl PaytBox {
 
     /// Parse the payload after the 8-byte box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        need_in(body, FULLBOX_EXTRA_SIZE + U32_LEN + U8_LEN, "payt")?;
-        let count = usize::from(body[FULLBOX_EXTRA_SIZE + U32_LEN]);
-        let start = FULLBOX_EXTRA_SIZE + U32_LEN + U8_LEN;
+        need_in(body, U32_LEN + U8_LEN, "payt")?;
+        let count = usize::from(body[U32_LEN]);
+        let start = U32_LEN + U8_LEN;
         need_in(body, start + count, "payt rtpmap_string")?;
         Ok(Self {
-            version: body[0],
-            flags: u24_at(body, 1) & FULLBOX_FLAGS_MASK,
-            payload_id: be_u32(body, FULLBOX_EXTRA_SIZE, "payt payloadID")?,
+            payload_id: be_u32(body, 0, "payt payloadID")?,
             rtpmap_string: body[start..start + count].to_vec(),
         })
     }
@@ -796,15 +706,13 @@ impl Serialize for PaytBox {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        box_len(
-            BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + U32_LEN + U8_LEN + self.rtpmap_string.len(),
-        )
+        box_len(BOX_HEADER_MIN_SIZE + U32_LEN + U8_LEN + self.rtpmap_string.len())
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
         need_out(buf, need)?;
-        let mut cursor = write_full_box_header(buf, &PAYT, need, self.version, self.flags, false)?;
+        let mut cursor = write_box_header(buf, &PAYT, need)?;
         buf[cursor..cursor + U32_LEN].copy_from_slice(&self.payload_id.to_be_bytes());
         cursor += U32_LEN;
         let count = broadcast_core::len::fit_u8(self.rtpmap_string.len(), "payt rtpmap_string")?;

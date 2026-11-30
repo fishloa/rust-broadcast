@@ -1233,6 +1233,8 @@ impl Serialize for SampleAuxInfoOffsetsBox {
 // frma — Original Format Box (ISO/IEC 14496-12:2026 §13.4.3)
 // ---------------------------------------------------------------------------
 
+const FRMA: [u8; crate::box_types::BOX_TYPE_SIZE] = *b"frma";
+
 /// Original Format Box (`frma`) — §13.4.3.
 ///
 /// Identifies the original (unprotected) codec Four-CC that the protection scheme
@@ -1251,6 +1253,9 @@ impl<'a> Parse<'a> for OriginalFormatBox {
             BOX_HEADER_MIN_SIZE + crate::box_types::BOX_TYPE_SIZE,
             "frma",
         )?;
+        if bytes[crate::box_types::BOX_TYPE_OFFSET..BOX_HEADER_MIN_SIZE] != FRMA {
+            return Err(Error::InvalidInput("expected frma"));
+        }
         let mut df = [0u8; crate::box_types::BOX_TYPE_SIZE];
         df.copy_from_slice(
             &bytes[BOX_HEADER_MIN_SIZE..BOX_HEADER_MIN_SIZE + crate::box_types::BOX_TYPE_SIZE],
@@ -1268,7 +1273,7 @@ impl Serialize for OriginalFormatBox {
         let need = self.serialized_len();
         need_out(buf, need)?;
         buf[..core::mem::size_of::<u32>()].copy_from_slice(&(need as u32).to_be_bytes());
-        buf[core::mem::size_of::<u32>()..BOX_HEADER_MIN_SIZE].copy_from_slice(b"frma");
+        buf[core::mem::size_of::<u32>()..BOX_HEADER_MIN_SIZE].copy_from_slice(&FRMA);
         buf[BOX_HEADER_MIN_SIZE..BOX_HEADER_MIN_SIZE + crate::box_types::BOX_TYPE_SIZE]
             .copy_from_slice(&self.data_format);
         Ok(need)
@@ -1582,7 +1587,7 @@ pub fn clear_sample_entry(entry: &[u8]) -> Option<Vec<u8>> {
         };
     let sinf = sinf_of_sample_entry(entry)?;
     let parsed = ProtectionSchemeInfoBox::parse(sinf).ok()?;
-    let original = parsed.original_format.data_format;
+    let original = parsed.original_format?.data_format;
     let region = entry.get(child_start..)?;
     let item = crate::box_types::BoxIter::new(region)
         .filter_map(|item| item.ok())
@@ -1607,7 +1612,9 @@ pub fn clear_sample_entry(entry: &[u8]) -> Option<Vec<u8>> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct ProtectionSchemeInfoBox {
-    pub original_format: OriginalFormatBox,
+    /// The `frma`: mandatory in a protected sample entry, absent from the
+    /// entries of an `ipro` (§13.4.2).
+    pub original_format: Option<OriginalFormatBox>,
     pub scheme_type: Option<SchemeTypeBox>,
     pub scheme_info: Option<SchemeInformationBox>,
     pub extra_boxes: Vec<crate::box_support::OpaqueBox>,
@@ -1618,26 +1625,9 @@ impl<'a> Parse<'a> for ProtectionSchemeInfoBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, BOX_HEADER_MIN_SIZE, "sinf")?;
         let body = crate::box_types::parse_box(bytes)?.0.body;
-        if body.len() < crate::box_types::BOX_HEADER_MIN_SIZE + crate::box_types::BOX_TYPE_SIZE {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: crate::box_types::BOX_HEADER_MIN_SIZE + crate::box_types::BOX_TYPE_SIZE,
-                have: bytes.len(),
-                what: "sinf (frma)",
-            }));
-        }
-        let frma_sz = u32_at(body, 0) as usize;
-        // The declared frma size is wire-controlled; bound it before slicing
-        // (r05-C2).
-        let frma_bytes = body
-            .get(..frma_sz)
-            .ok_or(Error::BufferTooShort(BufferTooShort {
-                need: frma_sz,
-                have: body.len(),
-                what: "sinf (frma)",
-            }))?;
-        let original_format = OriginalFormatBox::parse(frma_bytes)?;
 
-        let mut off = frma_sz;
+        let mut off = 0usize;
+        let mut original_format = None;
         let mut scheme_type = None;
         let mut scheme_info = None;
         let mut extra_boxes = Vec::new();
@@ -1655,6 +1645,18 @@ impl<'a> Parse<'a> for ProtectionSchemeInfoBox {
             let end = box_end.min(body.len());
             let boxtype = u32_at(body, off + crate::box_types::BOX_TYPE_SIZE).to_be_bytes();
             match &boxtype {
+                b"frma" if original_format.is_none() => {
+                    // The declared frma size is wire-controlled; bound it
+                    // before slicing (r05-C2).
+                    let frma_bytes =
+                        body.get(off..box_end)
+                            .ok_or(Error::BufferTooShort(BufferTooShort {
+                                need: box_end,
+                                have: body.len(),
+                                what: "sinf (frma)",
+                            }))?;
+                    original_format = Some(OriginalFormatBox::parse(frma_bytes)?);
+                }
                 b"schm" => {
                     // A schm needs its FullBox version/flags present before
                     // they are read (r05-C2).
@@ -1700,7 +1702,9 @@ impl Serialize for ProtectionSchemeInfoBox {
     type Error = Error;
     fn serialized_len(&self) -> usize {
         let mut n = BOX_HEADER_MIN_SIZE;
-        n += self.original_format.serialized_len();
+        if let Some(ref frma) = self.original_format {
+            n += frma.serialized_len();
+        }
         if let Some(ref st) = self.scheme_type {
             n += st.serialized_len();
         }
@@ -1717,7 +1721,9 @@ impl Serialize for ProtectionSchemeInfoBox {
         need_out(buf, need)?;
         let mut c = 0usize;
         c += crate::box_types::write_box_header(buf, b"sinf", need)?;
-        c += self.original_format.serialize_into(&mut buf[c..])?;
+        if let Some(ref frma) = self.original_format {
+            c += frma.serialize_into(&mut buf[c..])?;
+        }
         if let Some(ref st) = self.scheme_type {
             c += st.serialize_into(&mut buf[c..])?;
         }
@@ -2785,7 +2791,10 @@ mod tests {
     fn sinf_preserves_extra_boxes() {
         let bytes = sinf_with_extra_boxes();
         let sinf = ProtectionSchemeInfoBox::parse(&bytes).unwrap();
-        assert_eq!(&sinf.original_format.data_format, b"avc1");
+        assert_eq!(
+            &sinf.original_format.as_ref().expect("frma").data_format,
+            b"avc1"
+        );
         assert_eq!(
             sinf.scheme_type.as_ref().map(|s| s.scheme_type),
             Some(*b"cenc")
@@ -2810,7 +2819,10 @@ mod tests {
     fn sinf_with_only_a_frma_child_parses() {
         let bytes = container_box(b"sinf", &container_box(b"frma", b"avc1"));
         let sinf = ProtectionSchemeInfoBox::parse(&bytes).unwrap();
-        assert_eq!(&sinf.original_format.data_format, b"avc1");
+        assert_eq!(
+            &sinf.original_format.as_ref().expect("frma").data_format,
+            b"avc1"
+        );
         assert!(sinf.scheme_type.is_none());
         assert!(sinf.scheme_info.is_none());
         assert!(sinf.extra_boxes.is_empty());
@@ -2821,9 +2833,8 @@ mod tests {
         assert_eq!(out, bytes);
     }
 
-    /// A `sinf` body shorter than `frma` (12 bytes) reports the exact
-    /// shortfall. A loosened `8 + 4` guard would reach the frma slice and
-    /// report a different `have`.
+    /// A `frma` declaring 12 bytes inside a `sinf` body of 8 reports the exact
+    /// shortfall: what the `frma` declares, what the body holds.
     #[test]
     fn sinf_with_a_short_body_reports_the_exact_shortfall() {
         let mut body = 12u32.to_be_bytes().to_vec();
@@ -2831,7 +2842,7 @@ mod tests {
         let bytes = container_box(b"sinf", &body);
         assert_eq!(bytes.len(), 16);
         let b = buffer_too_short(ProtectionSchemeInfoBox::parse(&bytes).unwrap_err());
-        assert_eq!((b.need, b.have, b.what), (12, 16, "sinf (frma)"));
+        assert_eq!((b.need, b.have, b.what), (12, 8, "sinf (frma)"));
     }
 
     /// A `schm` declaring 20 bytes but ending after 10 must be rejected, not

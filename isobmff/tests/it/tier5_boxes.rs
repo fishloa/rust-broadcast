@@ -91,30 +91,26 @@ fn hint_statistics_children_round_trip() {
         let mut body = 96u32.to_be_bytes().to_vec();
         body.push(18);
         body.extend_from_slice(b"MP4V-ES/90000\0\0\0\0\0");
-        boxed(*b"payt", &full(0, 0, &body))
+        boxed(*b"payt", &body)
     };
     let children = [
-        boxed(*b"trpy", &full(0, 0, &12_345u64.to_be_bytes())),
-        boxed(*b"nump", &full(0, 0, &99u64.to_be_bytes())),
-        boxed(*b"tpyl", &full(0, 0, &10_000u64.to_be_bytes())),
-        boxed(*b"totl", &full(0, 0, &9_999u32.to_be_bytes())),
-        boxed(*b"npck", &full(0, 0, &77u32.to_be_bytes())),
-        boxed(*b"tpay", &full(0, 0, &8_888u32.to_be_bytes())),
+        boxed(*b"trpy", &12_345u64.to_be_bytes()),
+        boxed(*b"nump", &99u64.to_be_bytes()),
+        boxed(*b"tpyl", &10_000u64.to_be_bytes()),
+        boxed(*b"totl", &9_999u32.to_be_bytes()),
+        boxed(*b"npck", &77u32.to_be_bytes()),
+        boxed(*b"tpay", &8_888u32.to_be_bytes()),
         boxed(
             *b"maxr",
-            &full(
-                0,
-                0,
-                &[1_000u32.to_be_bytes(), 50_000u32.to_be_bytes()].concat(),
-            ),
+            &[1_000u32.to_be_bytes(), 50_000u32.to_be_bytes()].concat(),
         ),
-        boxed(*b"dmed", &full(0, 0, &7_000u64.to_be_bytes())),
-        boxed(*b"dimm", &full(0, 0, &600u64.to_be_bytes())),
-        boxed(*b"drep", &full(0, 0, &500u64.to_be_bytes())),
-        boxed(*b"tmin", &full(0, 0, &(-5i32).to_be_bytes())),
-        boxed(*b"tmax", &full(0, 0, &250i32.to_be_bytes())),
-        boxed(*b"pmax", &full(0, 0, &1_500u32.to_be_bytes())),
-        boxed(*b"dmax", &full(0, 0, &320u32.to_be_bytes())),
+        boxed(*b"dmed", &7_000u64.to_be_bytes()),
+        boxed(*b"dimm", &600u64.to_be_bytes()),
+        boxed(*b"drep", &500u64.to_be_bytes()),
+        boxed(*b"tmin", &(-5i32).to_be_bytes()),
+        boxed(*b"tmax", &250i32.to_be_bytes()),
+        boxed(*b"pmax", &1_500u32.to_be_bytes()),
+        boxed(*b"dmax", &320u32.to_be_bytes()),
         payt,
     ];
     let body: Vec<u8> = children.concat();

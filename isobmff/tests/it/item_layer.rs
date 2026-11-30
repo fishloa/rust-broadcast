@@ -701,24 +701,42 @@ fn ipma_index_past_the_container_is_carried_and_reported() {
     );
 }
 
-#[test]
-fn zero_width_iloc_field_with_two_extents_is_a_typed_error() {
-    use broadcast_core::Parse;
+fn iloc_two_extents(sizes: u8, extent_bytes: &[u8]) -> Vec<u8> {
     let mut body = vec![1, 0, 0, 0];
-    body.extend_from_slice(&[0x04, 0x00]);
+    body.extend_from_slice(&[sizes, 0x00]);
     body.extend_from_slice(&1u16.to_be_bytes());
     body.extend_from_slice(&1u16.to_be_bytes());
     body.extend_from_slice(&0u16.to_be_bytes());
     body.extend_from_slice(&0u16.to_be_bytes());
     body.extend_from_slice(&2u16.to_be_bytes());
     for _ in 0..2 {
-        body.extend_from_slice(&4u32.to_be_bytes());
+        body.extend_from_slice(extent_bytes);
     }
     let mut boxed = vec![0u8; 8];
     let size = u32::try_from(8 + body.len()).expect("size");
     boxed[..4].copy_from_slice(&size.to_be_bytes());
     boxed[4..8].copy_from_slice(b"iloc");
     boxed.extend_from_slice(&body);
+    boxed
+}
+
+#[test]
+fn zero_width_iloc_offset_with_two_extents_is_read_and_written_back() {
+    use broadcast_core::{Parse, Serialize};
+    let boxed = iloc_two_extents(0x04, &4u32.to_be_bytes());
+    let iloc = isobmff::item::ItemLocationBox::parse(&boxed).expect("read");
+    let extents = iloc.items()[0].extents();
+    assert_eq!(extents.len(), 2);
+    assert!(extents.iter().all(|e| e.offset() == 0 && e.length() == 4));
+    let mut out = vec![0u8; iloc.serialized_len()];
+    iloc.serialize_into(&mut out).expect("write");
+    assert_eq!(out, boxed);
+}
+
+#[test]
+fn iloc_extents_that_occupy_no_bytes_are_a_typed_error() {
+    use broadcast_core::Parse;
+    let boxed = iloc_two_extents(0x00, &[]);
     let err = isobmff::item::ItemLocationBox::parse(&boxed).expect_err("must reject");
     assert!(matches!(err, isobmff::Error::InvalidValue(_)), "{err:?}");
 }
