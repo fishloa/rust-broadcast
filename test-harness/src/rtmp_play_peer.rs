@@ -191,7 +191,7 @@ impl PlayPeer {
             return Ok(());
         }
         if msg.message_type_id == MessageTypeId::CommandAmf0 {
-            let cmd = Command::parse(&msg.payload)?;
+            let cmd = Command::parse(&msg.payload, rtmp_runtime::amf0::DEFAULT_AMF0_LIMITS)?;
             self.seen.push(Seen::Command {
                 name: cmd.name.clone(),
                 args: cmd.arguments.clone(),

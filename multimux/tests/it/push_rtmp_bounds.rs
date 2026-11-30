@@ -82,7 +82,8 @@ fn captured_tc_url(raw: &[u8]) -> String {
         .iter()
         .filter(|m| m.message_type_id == MSG_COMMAND_AMF0)
     {
-        let cmd = Command::parse(&m.payload).expect("amf0 command");
+        let cmd = Command::parse(&m.payload, rtmp_runtime::amf0::DEFAULT_AMF0_LIMITS)
+            .expect("amf0 command");
         if cmd.name != "connect" {
             continue;
         }
