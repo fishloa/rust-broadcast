@@ -1089,7 +1089,12 @@ impl PresentEventTracker {
                     .with_pid(crate::tables::eit::PID),
             ),
             #[cfg(feature = "ts")]
-            resync: mpeg_ts::resync::TsResync::new(),
+            resync: mpeg_ts::resync::TsResync::new(mpeg_ts::resync::ResyncConfig::new(
+                core::num::NonZeroUsize::MIN
+                    .saturating_add(mpeg_ts::resync::LOCK_CONFIRMATIONS - 1),
+                &mpeg_ts::resync::PacketStride::ALL,
+                mpeg_ts::resync::Unlocked::KeepWindow,
+            )),
             #[cfg(feature = "ts")]
             packets: Vec::new(),
         }

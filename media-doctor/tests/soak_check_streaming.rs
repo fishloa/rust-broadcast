@@ -20,6 +20,17 @@ const READ_CHUNK_LEN: std::num::NonZeroUsize = match std::num::NonZeroUsize::new
     Some(n) => n,
     None => std::num::NonZeroUsize::MIN,
 };
+
+/// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride:
+/// this program's choice of how a capture is framed.
+const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new(
+    match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    },
+    &mpeg_ts::resync::PacketStride::ALL,
+    mpeg_ts::resync::Unlocked::KeepWindow,
+);
 use test_alloc::ThreadCapped;
 
 /// Live-byte budget for the whole test: generous enough for generating the
@@ -76,6 +87,7 @@ fn a_big_ts_checks_under_a_fixed_budget() {
     for packet in PacketReader::new(
         File::open(&input).expect("generated file opens"),
         READ_CHUNK_LEN,
+        RESYNC,
     ) {
         collector.feed(&packet.expect("a generated stream reads cleanly"));
     }
@@ -98,6 +110,7 @@ fn a_big_ts_checks_under_a_fixed_budget() {
     for packet in PacketReader::new(
         File::open(&input).expect("generated file opens"),
         READ_CHUNK_LEN,
+        RESYNC,
     ) {
         runner.feed(&packet.expect("a generated stream reads cleanly"));
     }

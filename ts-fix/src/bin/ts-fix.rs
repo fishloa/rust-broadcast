@@ -134,6 +134,17 @@ const READ_CHUNK: NonZeroUsize = match NonZeroUsize::new(1 << 20) {
     None => NonZeroUsize::MIN,
 };
 
+/// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride:
+/// this program's choice of how a capture is framed.
+const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new(
+    match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    },
+    &mpeg_ts::resync::PacketStride::ALL,
+    mpeg_ts::resync::Unlocked::KeepWindow,
+);
+
 fn main() {
     if let Err(e) = run() {
         eprintln!("error: {e}");
@@ -186,7 +197,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // packet-aligned and is a clean multiple of 188: a capture that begins
     // mid-packet, carries a corrupted sync byte, or is 204-byte RS-coded
     // must still be repaired, not aborted (#1101 W-TF-5).
-    let mut packets = PacketReader::new(input, READ_CHUNK);
+    let mut packets = PacketReader::new(input, READ_CHUNK, RESYNC);
     let mut written_packets: u64 = 0;
     let mut written_bytes: u64 = 0;
 

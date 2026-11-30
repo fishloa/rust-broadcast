@@ -15,6 +15,17 @@ pub(crate) const READ_CHUNK: NonZeroUsize = match NonZeroUsize::new(1 << 20) {
     None => NonZeroUsize::MIN,
 };
 
+/// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride:
+/// this program's choice of how a capture is framed.
+const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new(
+    match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    },
+    &mpeg_ts::resync::PacketStride::ALL,
+    mpeg_ts::resync::Unlocked::KeepWindow,
+);
+
 /// Distinct section-gate keys the demux retains: this tool's chosen bound,
 /// kept at the value the library used to impose.
 pub(crate) const SI_GATE_CAPACITY: core::num::NonZeroUsize =
@@ -52,7 +63,7 @@ impl PacketReader {
     /// Open `path` for streaming. On `Err`, prints to stderr.
     pub(crate) fn open(path: &str, tool: &'static str) -> Result<Self, ExitCode> {
         Ok(Self {
-            packets: mpeg_ts::reader::PacketReader::new(open_file(path, tool)?, READ_CHUNK),
+            packets: mpeg_ts::reader::PacketReader::new(open_file(path, tool)?, READ_CHUNK, RESYNC),
             path: path.to_owned(),
             tool,
             error: None,

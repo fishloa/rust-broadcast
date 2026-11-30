@@ -103,6 +103,17 @@ fn conformance_config() -> ConformanceConfig {
     ConformanceConfig::new(SI_KEY_CAPACITY)
 }
 
+/// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride
+/// (the values `TsResync` always used).
+const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new(
+    match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    },
+    &mpeg_ts::resync::PacketStride::ALL,
+    mpeg_ts::resync::Unlocked::KeepWindow,
+);
+
 const SI_GATE_CAPACITY: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(65_536) {
     Some(n) => n,
     None => core::num::NonZeroUsize::MIN,
@@ -297,7 +308,7 @@ impl WatchState {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            resync: TsResync::new(),
+            resync: TsResync::new(RESYNC),
             conformance: ConformanceMonitor::with_config(conformance_config()),
             demux: SiDemux::new(SiDemuxConfig::new(SI_GATE_CAPACITY)),
             es_tracks: BTreeMap::new(),

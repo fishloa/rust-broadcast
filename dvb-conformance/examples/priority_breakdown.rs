@@ -19,6 +19,17 @@ const READ_CHUNK_LEN: std::num::NonZeroUsize = match std::num::NonZeroUsize::new
     Some(n) => n,
     None => std::num::NonZeroUsize::MIN,
 };
+
+/// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride:
+/// this program's choice of how a capture is framed.
+const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new(
+    match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    },
+    &mpeg_ts::resync::PacketStride::ALL,
+    mpeg_ts::resync::Unlocked::KeepWindow,
+);
 use std::collections::BTreeMap;
 
 const INTER_PACKET_US: u64 = 40;
@@ -37,7 +48,7 @@ fn main() {
 
     let mut monitor = ConformanceMonitor::new(MAX_TRACKED_SI_KEYS);
     let mut events: Vec<ConformanceEvent> = Vec::new();
-    for (i, pkt) in PacketReader::new(file, READ_CHUNK_LEN).enumerate() {
+    for (i, pkt) in PacketReader::new(file, READ_CHUNK_LEN, RESYNC).enumerate() {
         let pkt = pkt.unwrap_or_else(|e| panic!("fixture read failed: {e}"));
         let t = Duration::from_micros(i as u64 * INTER_PACKET_US);
         events.extend_from_slice(monitor.feed(&pkt, t));

@@ -20,6 +20,17 @@ const READ_CHUNK_LEN: std::num::NonZeroUsize = match std::num::NonZeroUsize::new
     Some(n) => n,
     None => std::num::NonZeroUsize::MIN,
 };
+
+/// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride:
+/// this program's choice of how a capture is framed.
+const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new(
+    match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    },
+    &mpeg_ts::resync::PacketStride::ALL,
+    mpeg_ts::resync::Unlocked::KeepWindow,
+);
 use mpeg_ts::ts::{ScramblingControl, TsPacket};
 
 fn main() {
@@ -38,7 +49,7 @@ fn main() {
     let mut scrambled = 0u64;
     let mut pid_counts: HashMap<u16, u64> = HashMap::new();
 
-    for packet in PacketReader::new(file, READ_CHUNK_LEN) {
+    for packet in PacketReader::new(file, READ_CHUNK_LEN, RESYNC) {
         let raw = packet.unwrap_or_else(|e| {
             eprintln!("error: cannot read {path}: {e}");
             std::process::exit(1);

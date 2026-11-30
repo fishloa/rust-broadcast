@@ -4,6 +4,8 @@
 
 ### Breaking
 
+- `TsResync::new` and `reader::PacketReader::new` take a caller-supplied `ResyncConfig` (confirmations to lock, strides, and `Unlocked` policy); there is no default. New: `ResyncStats::locks`, `TsResync::open_loss_bytes`, `TsResync::feed_datagram`, `PacketStride::{ALL,TS_ONLY}`. Existing users pass 5 confirmations, all strides, `Unlocked::KeepWindow`, so their behaviour is unchanged (#4399).
+
 - `reader::PacketReader::new` takes the read chunk length from the caller; `READ_CHUNK_LEN` is gone (#4382).
 
 - The wire-format contract types now come from `broadcast-core`.

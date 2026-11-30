@@ -9,8 +9,9 @@
 //! use std::fs::File;
 //! use std::num::NonZeroUsize;
 //! use mpeg_ts::reader::PacketReader;
+//! use mpeg_ts::resync::{PacketStride, ResyncConfig, Unlocked};
 //!
-//! let mut packets = PacketReader::new(File::open("capture.ts")?, NonZeroUsize::new(1 << 20).unwrap());
+//! let mut packets = PacketReader::new(File::open("capture.ts")?, NonZeroUsize::new(1 << 20).unwrap(), ResyncConfig::new(NonZeroUsize::new(5).unwrap(), &PacketStride::ALL, Unlocked::KeepWindow));
 //! while let Some(packet) = packets.next() {
 //!     let packet = packet?;
 //!     // one aligned 188-byte TS packet
@@ -24,7 +25,7 @@ use std::io::{self, Read};
 
 use alloc::vec::Vec;
 
-use crate::resync::{ResyncStats, TsResync};
+use crate::resync::{ResyncConfig, ResyncStats, TsResync};
 use crate::ts::TS_PACKET_SIZE;
 
 /// The aligned 188-byte packets of a byte stream, read in bounded chunks.
@@ -44,11 +45,12 @@ pub struct PacketReader<R> {
 impl<R: Read> PacketReader<R> {
     /// Frame the packets of `reader`, reading `chunk_len` bytes at a time:
     /// the caller's trade between syscall cost and memory, which stays at
-    /// `chunk_len` however long the input is.
-    pub fn new(reader: R, chunk_len: NonZeroUsize) -> Self {
+    /// `chunk_len` however long the input is. `resync` says how the stream
+    /// locks.
+    pub fn new(reader: R, chunk_len: NonZeroUsize, resync: ResyncConfig) -> Self {
         Self {
             reader,
-            resync: TsResync::new(),
+            resync: TsResync::new(resync),
             chunk: alloc::vec![0u8; chunk_len.get()],
             pending: Vec::new().into_iter(),
             done: false,
@@ -111,6 +113,14 @@ mod tests {
 
     const CHUNK: NonZeroUsize = NonZeroUsize::MIN.saturating_add(4095);
 
+    fn resync_config() -> ResyncConfig {
+        ResyncConfig::new(
+            NonZeroUsize::MIN.saturating_add(crate::resync::LOCK_CONFIRMATIONS - 1),
+            &crate::resync::PacketStride::ALL,
+            crate::resync::Unlocked::KeepWindow,
+        )
+    }
+
     /// A source that hands out its bytes `step` at a time, so a packet
     /// boundary can fall anywhere.
     struct Chunked {
@@ -153,7 +163,7 @@ mod tests {
                 step,
             };
             let mut seen = Vec::new();
-            for result in PacketReader::new(reader, CHUNK) {
+            for result in PacketReader::new(reader, CHUNK, resync_config()) {
                 seen.push(result.expect("an in-memory source cannot fail"));
             }
             assert_eq!(seen, expected, "step {step}");
@@ -173,7 +183,7 @@ mod tests {
             step: 64,
         };
         let mut seen = Vec::new();
-        for result in PacketReader::new(reader, CHUNK) {
+        for result in PacketReader::new(reader, CHUNK, resync_config()) {
             seen.push(result.expect("an in-memory source cannot fail"));
         }
         let expected: Vec<[u8; TS_PACKET_SIZE]> = (1u8..8).map(packet).collect();
@@ -193,7 +203,11 @@ mod tests {
                 Ok(count)
             }
         }
-        let mut reader = PacketReader::new(Spy(10_000, 0), NonZeroUsize::MIN.saturating_add(255));
+        let mut reader = PacketReader::new(
+            Spy(10_000, 0),
+            NonZeroUsize::MIN.saturating_add(255),
+            resync_config(),
+        );
         while reader.next().is_some() {}
         assert_eq!(reader.reader.1, 256);
     }

@@ -741,7 +741,7 @@ pub fn mpeg_ts(fx: &Fixture, _: &Cfg) -> Option<Value> {
     let flat: Vec<u8> = packets.iter().flat_map(|p| p.iter().copied()).collect();
     let mut resync_counts = Vec::new();
     for chunk in [flat.len().max(1), 7, 1000] {
-        let mut r = mpeg_ts::resync::TsResync::new();
+        let mut r = mpeg_ts::resync::TsResync::new(mpeg_ts::resync::ResyncConfig::new(core::num::NonZeroUsize::MIN.saturating_add(mpeg_ts::resync::LOCK_CONFIRMATIONS - 1), &mpeg_ts::resync::PacketStride::ALL, mpeg_ts::resync::Unlocked::KeepWindow));
         let mut n = 0usize;
         for c in flat.chunks(chunk) {
             n += r.feed(c).len();
