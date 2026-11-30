@@ -718,3 +718,35 @@ fn a_period_document_renders_the_low_latency_wire_spelling() {
         "{low_latency}"
     );
 }
+
+/// `availabilityStartTime` is the presentation origin the renderer is given,
+/// never a route-level creation time: two origins render two values.
+#[test]
+fn availability_start_time_is_the_presentation_origin() {
+    let state = state(4);
+    state.set_track_specs(vec![video_spec(1)]);
+    drain(&state, vec![media(1)]);
+    let at = |origin: Timestamp| {
+        render_mpd_at(
+            "cam",
+            &state,
+            &state.window_segments(),
+            origin,
+            TARGET,
+            PART,
+            DashFlavour::Standard,
+            None,
+        )
+        .expect("renders")
+    };
+    let first = at(whole_second(1_700_000_000));
+    assert!(
+        first.contains("availabilityStartTime=\"2023-11-14T22:13:20Z\""),
+        "{first}"
+    );
+    let later = at(whole_second(1_700_000_000 + 1_000));
+    assert!(
+        later.contains("availabilityStartTime=\"2023-11-14T22:30:00Z\""),
+        "{later}"
+    );
+}
