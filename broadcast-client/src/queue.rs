@@ -320,8 +320,9 @@ mod tests {
     use super::*;
     use crate::events::{BufferEvent, ErrorKind, Status};
     use crate::tshttp::StarveKind;
+    use broadcast_bitstream::RapKind;
     use core::time::Duration as StdDuration;
-    use transmux::{JoinDecision, RapKind, Sample, TrackId};
+    use transmux::{JoinDecision, Sample, TrackId};
 
     const TRACK: TrackId = TrackId::new(1);
     const BURST: i64 = 100;

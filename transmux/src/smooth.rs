@@ -61,6 +61,7 @@ use crate::units::ROUNDING_DIVISOR;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use broadcast_bitstream::annexb;
 use broadcast_bitstream::nalu_ext::AvcSpsCodecInfo;
 use broadcast_core::error::InvalidValue;
 use broadcast_core::len::{need_in, need_out};
@@ -130,9 +131,6 @@ const STREAM_QUALITY_LEVELS: u32 = 1;
 const FIRST_STREAM_ORDINAL: usize = 1;
 /// Bits-per-sample advertised for AAC audio.
 const AAC_BITS_PER_SAMPLE: u16 = 16;
-
-/// Annex B start code prefixing each parameter-set NAL in `CodecPrivateData`.
-const START_CODE: [u8; 4] = [0x00, 0x00, 0x00, 0x01];
 
 /// Length of one `tfxd` 64-bit time field.
 const TFXD_TIME_LEN: usize = core::mem::size_of::<u64>();
@@ -573,16 +571,9 @@ pub struct SmoothCodec {
 /// The `CodecPrivateData` bytes for a video track: start-code-prefixed
 /// SPS+PPS NAL units (§2.2.2.5).
 fn avc_codec_private_data(config: &isobmff::avc_config::AVCConfigurationBox) -> Vec<u8> {
-    let mut out = Vec::new();
-    for sps in &config.config.sps {
-        out.extend_from_slice(&START_CODE);
-        out.extend_from_slice(&sps.0);
-    }
-    for pps in &config.config.pps {
-        out.extend_from_slice(&START_CODE);
-        out.extend_from_slice(&pps.0);
-    }
-    out
+    let sps = config.config.sps.iter().map(|sps| sps.0.as_slice());
+    let pps = config.config.pps.iter().map(|pps| pps.0.as_slice());
+    annexb::annexb_from_nals(sps.chain(pps))
 }
 
 /// The `CodecPrivateData` bytes for an AAC track: the raw AudioSpecificConfig
