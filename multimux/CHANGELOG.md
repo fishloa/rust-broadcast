@@ -9,6 +9,17 @@
 
 ### Fixed
 
+- Removing a recording route (and shutting multimux down) now finishes its DVR
+  recorders: each archives what it had closed but not archived and ends its
+  open period with `#EXT-X-ENDLIST`, so `/vod/pN.m3u8` serves it as closed. A
+  removal waits for an archive poll in flight rather than racing it.
+- Archives no recorder writes any more were never pruned: the default archive
+  after an MPTS move, a `<route>@<n>` archive of a service that left the mux,
+  and every archive of a removed route kept all their periods. Such an archive
+  is now pruned to the route's retention limits when it is left behind (a
+  move, a service gone after a replace, a route removed) and, for every
+  archive of a route that no recorder holds, when the route starts.
+
 - A DVR recorder that could not take its archive directory's lock (a second
   multimux on the same `archive_root`, or a removed route's recorder still
   alive) kept a pinned Trunk cursor, so under `overrun: "stall"` live segment

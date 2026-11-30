@@ -514,7 +514,9 @@ pub struct ArchiveMismatch {
 /// held (passed to a successor with [`RecorderSlot::take_over`], or released
 /// by [`Handover::retire`] or by dropping it), and what it could not archive.
 pub struct Handover {
+    root: PathBuf,
     name: ArchiveName,
+    config: ArchiveConfig,
     recorder: Option<FsRecorder>,
     lost: u64,
     error: Option<FsError>,
@@ -545,6 +547,73 @@ impl Handover {
     pub fn is_clean(&self) -> bool {
         self.lost == 0 && self.error.is_none()
     }
+
+    /// Release the archive for good, for one no program records any more:
+    /// first bring it within its retention limits (see [`enforce_retention`];
+    /// the period the finish closed now counts as closed), then drop the
+    /// lock. Returns the evicted periods. Blocking.
+    ///
+    /// # Errors
+    ///
+    /// As [`enforce_retention`]; the lock is released either way.
+    pub fn retire(self) -> Result<Vec<PeriodNum>, FsError> {
+        match self.recorder {
+            Some(mut recorder) => prune(&mut recorder.writer, &recorder.dir, recorder.container),
+            None => enforce_retention(&self.root, &self.name, self.config),
+        }
+    }
+}
+
+/// Bring the archive `name` under `root`, which no recorder writes, within
+/// `config`'s retention limits: whole periods are evicted, oldest first,
+/// every period counting as closed. Takes the directory's lock for the
+/// duration, so it never races a recorder. Returns the evicted periods (none
+/// for an archive that does not exist; it is not created). Blocking.
+///
+/// # Errors
+///
+/// [`FsError::Locked`] when a recorder holds the archive (its own retention
+/// applies); [`FsError::Io`] when the directory cannot be listed or a removal
+/// fails (the period is kept); [`FsError::Archive`] for an invalid
+/// configuration.
+pub fn enforce_retention(
+    root: &Path,
+    name: &ArchiveName,
+    config: ArchiveConfig,
+) -> Result<Vec<PeriodNum>, FsError> {
+    let dir = layout::route_dir(root, name);
+    let _lock = match lock_existing_dir(&dir) {
+        Err(FsError::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Vec::new());
+        }
+        other => other?,
+    };
+    let container = config.container;
+    let (existing, _) = list_archive(&dir, container)?;
+    let mut writer = ArchiveWriter::new(config)?;
+    writer.seed(&existing)?;
+    prune(&mut writer, &dir, container)
+}
+
+/// Run the writer's retention plan and return the periods it evicted.
+fn prune(
+    writer: &mut ArchiveWriter,
+    dir: &Path,
+    container: ArchiveContainer,
+) -> Result<Vec<PeriodNum>, FsError> {
+    while writer.poll_event().is_some() {}
+    let step = writer.on_retention()?;
+    let outcome = match step {
+        Step::Execute(plan) => execute_plan(writer, dir, container, plan).map(|_| ()),
+        _ => Ok(()),
+    };
+    let mut evicted = Vec::new();
+    while let Some(event) = writer.poll_event() {
+        if let WriterEvent::Evicted { period } = event {
+            evicted.push(period);
+        }
+    }
+    outcome.map(|()| evicted)
 }
 
 #[derive(Default)]
@@ -763,7 +832,9 @@ impl RecorderSlot {
             Slot::Failed => (None, 0),
         };
         Handover {
+            root: self.root,
             name: self.name,
+            config: self.config,
             recorder,
             lost,
             error,
@@ -804,13 +875,17 @@ impl RecorderSlot {
         match previous.slot {
             Slot::Started(_) => previous.finish(attempts, now, now_wall),
             Slot::Waiting(waiting) => Handover {
+                root: previous.root,
                 name: previous.name,
+                config: previous.config,
                 recorder: waiting.inherited,
                 lost: 0,
                 error: None,
             },
             Slot::Failed => Handover {
+                root: previous.root,
                 name: previous.name,
+                config: previous.config,
                 recorder: None,
                 lost: 0,
                 error: None,
@@ -922,6 +997,11 @@ fn count_unarchived(cursor: &mut SegmentCursor) -> u64 {
 fn lock_dir(dir: &Path) -> Result<File, FsError> {
     fs::create_dir_all(dir)
         .map_err(|e| io_error(dir.to_path_buf(), crate::writer::StoreOpKind::CreateDir, e))?;
+    lock_existing_dir(dir)
+}
+
+/// Take the exclusive single-writer lock of the existing directory `dir`.
+fn lock_existing_dir(dir: &Path) -> Result<File, FsError> {
     let lock_path = dir.join(layout::LOCK_FILE_NAME);
     let lock = OpenOptions::new()
         .create(true)

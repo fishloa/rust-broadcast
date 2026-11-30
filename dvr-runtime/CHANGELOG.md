@@ -8,6 +8,11 @@ All notable changes to this crate are documented here. The format follows
 
 ### Added
 
+- `fs::enforce_retention(root, name, config)` and `Handover::retire`: bring
+  an archive no recorder writes any more within its retention limits (whole
+  periods, oldest first, every period counting as closed), under the
+  directory's lock; a missing archive is not created. Built on the new
+  `ArchiveWriter::on_retention`, the writer's eviction plan without a segment.
 - `fs::RecorderSlot` (with `fs::LockRetry`, `fs::Handover`
   and `fs::ArchiveMismatch`): one archive's recorder through its whole life.
   `new` does no I/O; `poll(now, now_wall)` creates the recorder when due and

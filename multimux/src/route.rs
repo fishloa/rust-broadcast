@@ -878,6 +878,12 @@ impl ProgramServing {
         )
     }
 
+    /// Hold this program's recorder slot as an archive poll does.
+    #[cfg(test)]
+    pub(crate) fn hold_recorder(&self) -> parking_lot::MutexGuard<'_, Option<RecorderSlot>> {
+        self.dvr.lock()
+    }
+
     #[cfg(test)]
     fn init_log_len(&self) -> usize {
         self.dvr_feed
@@ -903,14 +909,38 @@ impl ProgramServing {
         let Some(handover) = predecessor.and_then(|p| p.finish_recorder()) else {
             return;
         };
-        if let Some(slot) = self.dvr.lock().as_mut()
-            && let Err(refused) = slot.take_over(handover)
-        {
-            tracing::info!(
+        let mut guard = self.dvr.lock();
+        match guard.as_mut() {
+            Some(slot) if slot.archive() == handover.archive() => {
+                if let Err(refused) = slot.take_over(handover) {
+                    tracing::error!(route = %self.route_name, error = %refused, "DVR handover refused");
+                }
+            }
+            _ => {
+                drop(guard);
+                self.retire_archive(handover);
+            }
+        }
+    }
+
+    /// Release an archive no program of this route records any more, after
+    /// bringing it within its retention limits.
+    fn retire_archive(&self, handover: dvr_runtime::fs::Handover) {
+        let archive = handover.archive().clone();
+        match handover.retire() {
+            Ok(evicted) if !evicted.is_empty() => tracing::info!(
                 route = %self.route_name,
-                reason = %refused,
-                "DVR released the replaced program's archive"
-            );
+                %archive,
+                evicted = evicted.len(),
+                "DVR retention pruned an archive no program records any more"
+            ),
+            Ok(_) => {}
+            Err(e) => tracing::warn!(
+                route = %self.route_name,
+                %archive,
+                error = %e,
+                "DVR retention could not prune an archive no program records any more"
+            ),
         }
     }
 
@@ -1032,10 +1062,12 @@ impl ProgramServing {
         *archive = Some(to);
     }
 
-    /// Finish and release this program's recorder, for a program that no
-    /// successor continues.
+    /// Finish this program's recorder and release its archive, pruned to its
+    /// retention limits, for a program that no successor continues.
     fn retire_recorder(&self) {
-        drop(self.finish_recorder());
+        if let Some(handover) = self.finish_recorder() {
+            self.retire_archive(handover);
+        }
     }
 
     pub(crate) fn set_audio_init(&self, index: usize, bytes: impl Into<Bytes>) {
@@ -1429,15 +1461,16 @@ impl ProgramServing {
                     Some(jiff::Timestamp::now()),
                 )
             });
-            if let Some(handover) = handover
-                && !handover.is_clean()
-            {
-                tracing::warn!(
-                    route = %self.route_name,
-                    lost = handover.lost(),
-                    error = ?handover.error(),
-                    "DVR could not archive the last segments before moving this program's archive"
-                );
+            if let Some(handover) = handover {
+                if !handover.is_clean() {
+                    tracing::warn!(
+                        route = %self.route_name,
+                        lost = handover.lost(),
+                        error = ?handover.error(),
+                        "DVR could not archive the last segments before moving this program's archive"
+                    );
+                }
+                self.retire_archive(handover);
             }
         }
         self.poll_recorder_blocking();
@@ -3307,6 +3340,32 @@ impl RouteHandle {
         *self.health.lock() = state;
         let up = if state.is_serving() { 1.0 } else { 0.0 };
         metrics::gauge!(crate::prometheus::ROUTE_UP, "route" => self.name.clone()).set(up);
+    }
+
+    /// Finish every recorder of this route for good (a removed route, or the
+    /// process shutting down): each one's final polls archive what it closed
+    /// but had not archived and close its open period with
+    /// `#EXT-X-ENDLIST`, then every archive of the route is brought within
+    /// its retention limits and released. Runs on the blocking pool; call it
+    /// once the route's ingest has stopped.
+    pub(crate) async fn finish_dvr(&self) {
+        let Some(config) = self.dvr_config().filter(|c| c.enabled).cloned() else {
+            return;
+        };
+        let mut servings: Vec<Arc<ProgramServing>> =
+            self.programs.read().values().cloned().collect();
+        servings.extend(std::mem::take(&mut *self.archive_predecessors.lock()).into_values());
+        let name = self.name.clone();
+        let container = self.container;
+        let finish = move || {
+            for serving in &servings {
+                serving.retire_recorder();
+            }
+            crate::dvr::prune_family(&config, &name, container);
+        };
+        if let Err(e) = tokio::task::spawn_blocking(finish).await {
+            tracing::error!("DVR final flush task failed: {e}; recording may be incomplete");
+        }
     }
 
     /// Drain every published program's DVR pinning cursor (if DVR is

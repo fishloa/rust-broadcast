@@ -604,7 +604,7 @@ No `String` reasons (today's `DvrError::Config { reason: String }` at dvr.rs:222
 | A6 | `PlaylistError::{MalformedTiming, RecordAfterEndlist, DuplicateEndlist, NotFound, Io}`, `ReadError::Recover`, `FsError::Locked` | naming each failure the reader can meet: a timing tag that does not decode, RFC 8216bis §4.3.3.4's endlist rule, a playlist evicted between listing and reading, a recovery scan that refused the file, and a second recorder refused the directory |
 | A7 | the `.lock` file (3.1) | one writer per archive directory; the kernel releases it on exit, so there is no stale-lock state |
 
-### 4.8 Recorder lifecycle and lock order (#4272, #4273)
+### 4.8 Recorder lifecycle and lock order (#4272, #4273, #4274)
 
 A3 is superseded. The ingest side talks to a recorder only through its `RecorderFeed` (`on_init`, `feed_ts`): one
 short lock per call, no I/O, so an async ingest task can call it while a poll writes on the blocking pool, and no EIT
@@ -620,6 +620,12 @@ same archive (`Handover`, `take_over`) without a release window. A waiting slot 
 stalls publication whatever the overrun policy; the recorder pins only once it holds the lock, drains the non-pinning
 backlog first and skips what the pin repeats. A segment the live ring evicted before the lock came free is one counted
 `Gap`; a slot finished before it ever started reports every segment it saw in `Handover::lost`.
+
+Retention runs inside the writer's plans while a recorder writes. An archive nothing writes any more is pruned by
+`fs::enforce_retention` (or `Handover::retire`, which reuses the lock the finished recorder holds): multimux retires an
+archive when a move, a gone service or a removed route leaves it behind, and prunes every archive of a route that no
+recorder holds when the route starts. Route removal and shutdown finish every recorder of the route on the blocking pool
+after its ingest stopped, so the open period always gets its `#EXT-X-ENDLIST`.
 
 Lock order (each arrow: the left lock may be held while the right one is taken, never the reverse):
 

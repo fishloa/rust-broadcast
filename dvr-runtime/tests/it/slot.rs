@@ -232,3 +232,80 @@ fn a_slot_that_never_starts_reports_every_segment_lost() {
     assert!(!handover.is_clean());
     cleanup(&root);
 }
+
+fn playlists(root: &std::path::Path, name: &str) -> Vec<String> {
+    let mut found: Vec<String> = std::fs::read_dir(root.join(name))
+        .expect("archive")
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.ends_with(".m3u8"))
+        .collect();
+    found.sort();
+    found
+}
+
+/// An archive no recorder writes any more is brought within its retention
+/// limits, oldest periods first, and an archive a recorder holds is left to
+/// that recorder's own retention.
+#[test]
+fn an_archive_without_a_recorder_is_pruned_to_its_limits() {
+    let root = temp_dir("orphan-retention");
+    crate::support::write_archive(&root, "orphan", ArchiveContainer::Ts, 1, 5);
+    assert_eq!(playlists(&root, "orphan").len(), 5);
+    let name = ArchiveName::new("orphan").expect("name");
+    let limits = config(ArchiveContainer::Ts, 2, periods(2));
+    let holder = holder(&root, "orphan");
+    assert!(matches!(
+        dvr_runtime::fs::enforce_retention(&root, &name, limits.clone()),
+        Err(FsError::Locked { .. })
+    ));
+    drop(holder);
+    let evicted = dvr_runtime::fs::enforce_retention(&root, &name, limits).expect("prune");
+    assert_eq!(evicted.len(), 3, "{evicted:?}");
+    assert_eq!(playlists(&root, "orphan"), ["p3.m3u8", "p4.m3u8"]);
+    let missing = ArchiveName::new("missing").expect("name");
+    let none = dvr_runtime::fs::enforce_retention(
+        &root,
+        &missing,
+        config(ArchiveContainer::Ts, 2, periods(2)),
+    )
+    .expect("a missing archive has nothing to prune");
+    assert!(none.is_empty());
+    assert!(!root.join("missing").exists(), "pruning creates no archive");
+    cleanup(&root);
+}
+
+/// Retiring a finished slot prunes its archive with the lock it already
+/// holds: the period the finish closed counts against the limits.
+#[test]
+fn retiring_a_finished_slot_prunes_its_archive() {
+    let root = temp_dir("retire");
+    let trunk = trunk();
+    let writer = trunk.segment_writer().expect("writer");
+    let mut slot = RecorderSlot::new(
+        &root,
+        ArchiveName::new("ret").expect("name"),
+        config(ArchiveContainer::Ts, 2, periods(1))
+            .with_period_duration(Some(Duration::from_secs(1))),
+        &trunk,
+        RecorderFeed::new(None),
+        retry(),
+    );
+    for seq in 1..=3u32 {
+        writer.publish_segment(segment(seq)).expect("publish");
+        slot.poll(at(u64::from(seq) * 2), None).expect("record");
+    }
+    assert_eq!(
+        playlists(&root, "ret").len(),
+        2,
+        "one closed plus the open one"
+    );
+    let handover = slot.finish(1, at(6), None);
+    assert!(handover.is_clean(), "{handover:?}");
+    let evicted = handover.retire().expect("retire");
+    assert_eq!(evicted.len(), 1, "{evicted:?}");
+    assert_eq!(playlists(&root, "ret"), ["p2.m3u8"]);
+    let p2 = std::fs::read_to_string(root.join("ret").join("p2.m3u8")).expect("p2");
+    assert!(p2.ends_with("#EXT-X-ENDLIST\n"), "{p2}");
+    drop(holder(&root, "ret"));
+    cleanup(&root);
+}

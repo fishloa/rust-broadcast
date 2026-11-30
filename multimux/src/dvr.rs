@@ -455,7 +455,9 @@ fn config_error(error: ConfigError) -> MultimuxError {
     }
 }
 
-/// The highest sequence number each program archive of `route_name` holds
+/// Every archive of `route_name` no recorder holds is first brought within
+/// the route's retention limits ([`prune_family`]). Then: the highest
+/// sequence number each program archive of `route_name` holds
 /// (the default program's always present, `0` for an empty or missing
 /// archive), so a restarted route numbers each program's segments above
 /// everything already in that program's archive and [`FsArchive::scan`] never
@@ -479,8 +481,10 @@ pub(crate) async fn archive_seq_floors(
     archive_name(route_name)?;
     let root = std::path::PathBuf::from(&config.archive_root);
     let route_name = route_name.to_owned();
-    let container = archive_container(container);
+    let config = config.clone();
     floor_from_scan(move || -> Result<ArchiveFloors, MultimuxError> {
+        prune_family(&config, &route_name, container);
+        let container = archive_container(container);
         let floors = dvr_runtime::fs::family_seq_floors(&root, &route_name, container)
             .map_err(family_error)?;
         Ok(floors
@@ -490,6 +494,60 @@ pub(crate) async fn archive_seq_floors(
     })
     .await?
 }
+
+/// Bring every archive of route `route_name` that no recorder holds within
+/// the route's retention limits: an archive a removed program, a removed
+/// route or an MPTS move left behind is never written again, so its own
+/// writer never prunes it. An archive a recorder holds is skipped (its
+/// recorder prunes it). Blocking; failures are logged, never fatal.
+pub(crate) fn prune_family(config: &DvrConfig, route_name: &str, container: Container) {
+    let root = std::path::Path::new(&config.archive_root);
+    let members = match dvr_runtime::fs::family(root, route_name) {
+        Ok(members) => members,
+        Err(e) => {
+            tracing::warn!(route = %route_name, error = %e, "DVR could not list the route's archives to prune them");
+            return;
+        }
+    };
+    for archive in std::iter::once(ProgramArchive::Default).chain(members) {
+        let described = program_archive_name(route_name, archive).and_then(|name| {
+            Ok((
+                name,
+                config.for_program(archive).to_archive_config(
+                    container,
+                    PRUNE_TARGET_DURATION,
+                    0,
+                )?,
+            ))
+        });
+        let (name, archive_config) = match described {
+            Ok(described) => described,
+            Err(e) => {
+                tracing::warn!(route = %route_name, ?archive, error = %e, "DVR cannot describe an archive to prune it");
+                continue;
+            }
+        };
+        match dvr_runtime::fs::enforce_retention(root, &name, archive_config) {
+            Ok(evicted) if !evicted.is_empty() => tracing::info!(
+                route = %route_name,
+                %name,
+                evicted = evicted.len(),
+                "DVR retention pruned an archive no program records"
+            ),
+            Ok(_) | Err(dvr_runtime::fs::FsError::Locked { .. }) => {}
+            Err(e) => tracing::warn!(
+                route = %route_name,
+                %name,
+                error = %e,
+                "DVR retention could not prune an archive no program records"
+            ),
+        }
+    }
+}
+
+/// The target duration an archive is described with for pruning alone: it
+/// shapes only new playlists, and pruning writes none.
+const PRUNE_TARGET_DURATION: Duration = Duration::from_secs(1);
 
 fn family_error(error: FamilyError) -> MultimuxError {
     match error {

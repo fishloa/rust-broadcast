@@ -443,6 +443,7 @@ struct EvictedPeriod {
 enum Commit {
     Segment(SegmentPost),
     Close(ClosePost),
+    Evict(Vec<EvictedPeriod>),
 }
 
 struct SegmentPost {
@@ -786,6 +787,34 @@ impl ArchiveWriter {
         self.close_plan(None, None)
     }
 
+    /// Evict whole periods to bring the archive within its retention limits,
+    /// with no recorder running: for an archive whose writer was only
+    /// [seeded](Self::seed) (one no program records any more), every period
+    /// counts as closed. A failed removal keeps its period and emits
+    /// [`WriterEvent::EvictionFailed`]. `Idle` when the archive is within its
+    /// limits.
+    ///
+    /// # Errors
+    ///
+    /// [`ArchiveError::PlanPending`] while a plan is outstanding.
+    pub fn on_retention(&mut self) -> Result<Step, ArchiveError> {
+        self.guard()?;
+        let open_bytes = self.open.as_ref().map_or(0, |open| open.media_len);
+        let evicted = self.evictions(None, open_bytes);
+        if evicted.is_empty() {
+            return Ok(Step::Idle);
+        }
+        let ops = Self::removal_ops(&evicted);
+        let id = self.next_plan_id();
+        let plan = Plan { id, ops };
+        self.pending = Some(Pending {
+            id,
+            plan: plan.clone(),
+            commit: Commit::Evict(evicted),
+        });
+        Ok(Step::Execute(plan))
+    }
+
     /// Report what the host did with `plan`.
     ///
     /// Every operation **before** the reported failure index is a durable
@@ -907,6 +936,14 @@ impl ArchiveWriter {
                         foreign_new,
                     );
                 }
+            }
+            Commit::Evict(evicted) => {
+                let failed_remove = match failed_op {
+                    Some(StoreOp::Remove { file }) if done == at_op => Some(file.period()),
+                    _ => None,
+                };
+                self.commit_evictions(&evicted, done / REMOVAL_OPS_PER_PERIOD, failed_remove);
+                self.last_input_consumed = true;
             }
             Commit::Close(post) => {
                 if done > 0 {
@@ -1555,6 +1592,7 @@ impl ArchiveWriter {
         match commit {
             Commit::Segment(post) => self.commit_segment(post, applied_removals, failed_remove),
             Commit::Close(post) => self.commit_close(post),
+            Commit::Evict(evicted) => self.commit_evictions(&evicted, evicted.len(), None),
         }
     }
 
@@ -1570,18 +1608,7 @@ impl ArchiveWriter {
                 period: closed.period,
             });
         }
-        for (index, evicted) in post.evicted.iter().enumerate() {
-            if index < applied_removals {
-                self.closed.retain(|c| c.period != evicted.period);
-                self.emit(WriterEvent::Evicted {
-                    period: evicted.period,
-                });
-            } else if failed_remove == Some(evicted.period) {
-                self.emit(WriterEvent::EvictionFailed {
-                    period: evicted.period,
-                });
-            }
-        }
+        self.commit_evictions(&post.evicted, applied_removals, failed_remove);
         if post.rolled {
             self.emit(WriterEvent::PeriodOpened {
                 period: post.opened.period,
@@ -1606,6 +1633,26 @@ impl ArchiveWriter {
         }
         if post.clear_next_reason {
             self.next_reason = None;
+        }
+    }
+
+    fn commit_evictions(
+        &mut self,
+        evicted: &[EvictedPeriod],
+        applied: usize,
+        failed_remove: Option<PeriodNum>,
+    ) {
+        for (index, period) in evicted.iter().enumerate() {
+            if index < applied {
+                self.closed.retain(|c| c.period != period.period);
+                self.emit(WriterEvent::Evicted {
+                    period: period.period,
+                });
+            } else if failed_remove == Some(period.period) {
+                self.emit(WriterEvent::EvictionFailed {
+                    period: period.period,
+                });
+            }
         }
     }
 
