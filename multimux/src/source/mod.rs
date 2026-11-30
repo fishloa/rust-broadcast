@@ -165,6 +165,15 @@ impl Default for ReconnectPacing {
     }
 }
 
+impl ReconnectPacing {
+    /// Hands the healthy-connection span to a `broadcast-client` session, so the client's own
+    /// retry series restarts after the span the multimux configuration names.
+    pub(crate) fn apply_healthy(&self, config: &mut broadcast_client::Config) {
+        config.healthy_connection = self.healthy;
+        config.ts_http.healthy_connection = self.healthy;
+    }
+}
+
 /// The ingest [`Timeouts`] a [`crate::config::Config`] selects (issue #663 P5,
 /// audit-ingest #3), shared by every source kind so `Config` needs two
 /// process-wide knobs rather than one pair per input type: `connect` bounds the

@@ -52,7 +52,6 @@ impl crate::source::pull_target::PullDrive for RtspKind {
 }
 
 const WHAT: &str = "rtsp";
-const DESCRIBE_PHASE: &str = "DESCRIBE";
 
 /// Opens `route` in a relay-mode session and drives it until the connection ends or fails. Never
 /// returns `Ok`: a stream that ends is reported as an error and the route supervisor reconnects.
@@ -90,12 +89,13 @@ pub(crate) async fn run_rtsp_with(
     let mut config = Config::relay();
     config.kind = SourceKind::Rtsp;
     config.max_queued_bytes = crate::source::LIVE_EVENT_QUEUE_BYTES;
-    let config = config.with_timeouts(timeouts);
+    let mut config = config.with_timeouts(timeouts);
+    route.target.reconnect.apply_healthy(&mut config);
     let step = SessionStep::open(
         &route.target.url,
         config,
         route.target.auth.clone(),
-        SessionLabels::new(WHAT, timeouts).not_found_in_phase(DESCRIBE_PHASE),
+        SessionLabels::new(WHAT, timeouts).not_found_in_phase(crate::error::Phase::Describe),
         std::sync::Arc::clone(route_handle),
         false,
     );

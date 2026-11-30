@@ -45,7 +45,7 @@ use broadcast_common::bcp47_language;
 use broadcast_common::clock33;
 use broadcast_common::units::NANOS_PER_SEC;
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64};
-use caption_convert::{Cue, MediaTime, TeletextToWebVtt, cue_block};
+use caption_convert::{Cue, MediaTime, TeletextToWebVtt, write_mapped_document};
 use dvb_si::descriptors::teletext::{TeletextEntry, TeletextType};
 use dvb_si::descriptors::{AnyDescriptor, parse_loop};
 use transmux::TrackId;
@@ -429,15 +429,7 @@ impl<D: CueDecoder> Core<D> {
             });
         }
         cues.sort_by_key(|c| c.start.0);
-        let mut body = format!(
-            "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:{}\n\n",
-            self.mpegts_at_origin % clock33::WRAP_33BIT
-        );
-        for cue in &cues {
-            body.push_str(&cue_block(cue));
-            body.push('\n');
-        }
-        body
+        write_mapped_document(&cues, MediaTime(self.mpegts_at_origin))
     }
 
     fn finish(&mut self, leaders: &LeaderDurations) -> Vec<Ready> {

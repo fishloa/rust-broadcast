@@ -8,7 +8,6 @@ use std::time::Duration;
 use url::Url;
 
 use super::output::QualityInfo;
-use broadcast_common::backoff::BackoffSteps;
 use broadcast_core::timescale::Timescale;
 
 /// Fragments before the live edge a live join starts at.
@@ -31,17 +30,6 @@ pub const DEFAULT_MAX_FRAGMENT_BYTES: usize = 16 * 1024 * 1024;
 /// Most chunks one stream's plan may hold after a live refresh merges the
 /// manifest's new ones.
 pub const DEFAULT_MAX_PLAN_LEN: usize = 10_000;
-/// Backoff after the first failures.
-pub const DEFAULT_BACKOFF_STEPS: [Duration; 4] = [
-    Duration::from_millis(250),
-    Duration::from_millis(500),
-    Duration::from_millis(1_000),
-    Duration::from_millis(2_000),
-];
-/// Backoff once the list is exhausted.
-pub const DEFAULT_BACKOFF_CAP: Duration = Duration::from_millis(4_000);
-/// Default [`SmoothClientConfig::jitter_seed`]; a host that runs more than one client sets its own.
-pub const DEFAULT_JITTER_SEED: u64 = 0;
 /// Shortest live manifest refresh wait.
 pub const DEFAULT_REFRESH_MIN: Duration = Duration::from_millis(500);
 /// Longest live manifest refresh wait.
@@ -123,14 +111,6 @@ pub struct SmoothClientConfig {
     /// oldest of them and the session reports [`Output::Discontinuity`](super::Output::Discontinuity);
     /// default 10 000.
     pub max_plan_len: usize,
-    /// Retry delays by attempt, then the cap.
-    pub backoff: BackoffSteps,
-    /// Seed of the retry jitter ([`broadcast_common::backoff::RetrySchedule`]): the first retry of
-    /// a fragment or manifest waits exactly its step, every later one a term of `[5/6, 1.0)` of its
-    /// step drawn from this seed, so a fleet of clients that fail together does not retry in
-    /// lockstep. The engine reads no clock and no RNG, so a host gives each client its own entropy;
-    /// two clients with the same seed retry identically (which is what makes a replay reproducible).
-    pub jitter_seed: u64,
     /// Lower clamp of the live refresh wait.
     pub refresh_min: Duration,
     /// Upper clamp of the live refresh wait.
@@ -176,11 +156,6 @@ impl Default for SmoothClientConfig {
             max_manifest_bytes: DEFAULT_MAX_MANIFEST_BYTES,
             max_fragment_bytes: DEFAULT_MAX_FRAGMENT_BYTES,
             max_plan_len: DEFAULT_MAX_PLAN_LEN,
-            backoff: BackoffSteps {
-                steps: DEFAULT_BACKOFF_STEPS.to_vec(),
-                cap: DEFAULT_BACKOFF_CAP,
-            },
-            jitter_seed: DEFAULT_JITTER_SEED,
             refresh_min: DEFAULT_REFRESH_MIN,
             refresh_max: DEFAULT_REFRESH_MAX,
             video_quality: QualitySelector::first(),
@@ -252,20 +227,6 @@ impl SmoothClientConfig {
     #[must_use]
     pub fn with_max_plan_len(mut self, max_plan_len: usize) -> Self {
         self.max_plan_len = max_plan_len;
-        self
-    }
-
-    /// Set [`Self::backoff`].
-    #[must_use]
-    pub fn with_backoff(mut self, backoff: BackoffSteps) -> Self {
-        self.backoff = backoff;
-        self
-    }
-
-    /// Set [`Self::jitter_seed`].
-    #[must_use]
-    pub fn with_jitter_seed(mut self, jitter_seed: u64) -> Self {
-        self.jitter_seed = jitter_seed;
         self
     }
 

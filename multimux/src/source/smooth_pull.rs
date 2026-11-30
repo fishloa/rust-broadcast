@@ -60,6 +60,7 @@ fn session_config(route: &SmoothPullRoute) -> Config {
     config.max_queued_bytes = crate::source::SEGMENTED_EVENT_QUEUE_BYTES;
     config.max_manifest_bytes = crate::source::MAX_HTTP_BODY_BYTES;
     config.max_segment_bytes = crate::source::MAX_HTTP_BODY_BYTES;
+    route.target.reconnect.apply_healthy(&mut config);
     config
 }
 
@@ -142,6 +143,20 @@ mod tests {
             crate::source::SEGMENTED_EVENT_QUEUE_BYTES
         );
     }
+    #[test]
+    fn the_configured_healthy_connection_reaches_the_client_session() {
+        let span = Duration::from_secs(7);
+        let route = SmoothPullRoute::new("q", "http://127.0.0.1:1/Manifest").with_reconnect(
+            crate::source::ReconnectPacing {
+                healthy: span,
+                ..crate::source::ReconnectPacing::default()
+            },
+        );
+        let config = session_config(&route);
+        assert_eq!(config.healthy_connection, span);
+        assert_eq!(config.ts_http.healthy_connection, span);
+    }
+
     use axum::Router;
     use axum::extract::{Path as AxumPath, State};
     use axum::http::StatusCode as AxumStatusCode;

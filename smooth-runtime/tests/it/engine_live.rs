@@ -389,7 +389,6 @@ fn a_live_404_schedules_the_next_manifest_fetch_at_once() {
         video.expect("a video fragment fetch"),
         FetchFailure {
             status: Some(http::StatusCode::NOT_FOUND),
-            retry_after: std::time::Duration::ZERO,
         },
     );
     let _refreshing = fetch_manifest(&mut client, 0);
@@ -459,7 +458,6 @@ fn a_fatal_session_polls_nothing_and_has_no_deadline() {
             id,
             FetchFailure {
                 status: Some(http::StatusCode::NOT_FOUND),
-                retry_after: std::time::Duration::ZERO,
             },
         );
     }
@@ -591,12 +589,18 @@ fn a_held_fragment_with_every_stream_abandoned_fails_without_announcing() {
             video,
             FetchFailure {
                 status: Some(http::StatusCode::NOT_FOUND),
-                retry_after: std::time::Duration::ZERO,
             },
         );
         let id = fetch_manifest(&mut client, at);
         client.on_manifest(now(at), id, &live_manifest_without_video());
-        at = client.next_deadline().expect("a fragment retry is due");
+        let retry = std::iter::from_fn(|| client.next_output())
+            .find_map(|o| match o {
+                Output::Retry(retry) => Some(retry),
+                _ => None,
+            })
+            .expect("a fragment retry is due");
+        client.retry(retry);
+        at += 1;
         match client.poll(now(at)) {
             Some(Action::FetchFragment { id, .. }) => video = id,
             other => panic!("expected a fragment retry, got {other:?}"),

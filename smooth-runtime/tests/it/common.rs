@@ -1,7 +1,11 @@
 use std::collections::HashMap;
+use std::time::Duration;
 
+use broadcast_common::backoff::{BackoffSteps, RetrySchedule, mix_seed};
 use broadcast_common::stage::Timestamp;
-use smooth_runtime::{Action, FetchFailure, Output, RequestId, SmoothClient, SmoothClientConfig};
+use smooth_runtime::{
+    Action, FetchFailure, Output, RequestId, Retry, SmoothClient, SmoothClientConfig,
+};
 use transmux::{Sample, TrackId};
 use url::Url;
 
@@ -16,6 +20,31 @@ pub fn now(us: u64) -> Timestamp {
 /// The status type a test's numeric code names.
 pub fn code(status: u16) -> http::StatusCode {
     http::StatusCode::from_u16(status).expect("a test names a real status")
+}
+
+const MIN_BACKOFF: Duration = Duration::from_millis(1);
+const DEFAULT_STEPS_MS: [u64; 4] = [250, 500, 1_000, 2_000];
+const DEFAULT_CAP_MS: u64 = 4_000;
+
+pub fn default_backoff() -> BackoffSteps {
+    BackoffSteps {
+        steps: DEFAULT_STEPS_MS.map(Duration::from_millis).to_vec(),
+        cap: Duration::from_millis(DEFAULT_CAP_MS),
+    }
+}
+
+/// The caller's side of a retry: the wait the engine leaves to it, as a host such as
+/// `broadcast-client` computes it.
+fn schedule(
+    backoff: &BackoffSteps,
+    seed: u64,
+) -> Result<RetrySchedule, broadcast_common::backoff::InvalidBackoff> {
+    let steps: Vec<Duration> = backoff
+        .steps
+        .iter()
+        .map(|d| (*d).max(MIN_BACKOFF))
+        .collect();
+    RetrySchedule::from_steps(&steps, backoff.cap.max(MIN_BACKOFF), mix_seed(seed))
 }
 
 #[derive(Clone)]
@@ -34,6 +63,9 @@ pub struct Host {
     pub request_times: Vec<u64>,
     routes: HashMap<String, Vec<Reply>>,
     hits: HashMap<String, usize>,
+    pacing: RetrySchedule,
+    retry_after_us: u64,
+    pending: Vec<(u64, Retry)>,
 }
 
 pub fn manifest_url() -> Url {
@@ -46,6 +78,10 @@ pub fn fixture(rel: &str) -> Vec<u8> {
 
 impl Host {
     pub fn new(config: SmoothClientConfig) -> Self {
+        Self::paced(config, &default_backoff(), 0)
+    }
+
+    pub fn paced(config: SmoothClientConfig, backoff: &BackoffSteps, seed: u64) -> Self {
         Self {
             client: SmoothClient::new(config.with_manifest_url(manifest_url())),
             now: 0,
@@ -54,6 +90,9 @@ impl Host {
             request_times: Vec::new(),
             routes: HashMap::new(),
             hits: HashMap::new(),
+            pacing: schedule(backoff, seed).expect("a test names a valid backoff"),
+            retry_after_us: 0,
+            pending: Vec::new(),
         }
     }
 
@@ -110,23 +149,47 @@ impl Host {
     }
 
     fn fail(&mut self, id: RequestId, status: Option<http::StatusCode>, retry_after_us: u64) {
-        self.client.on_failure(
-            now(self.now),
-            id,
-            FetchFailure {
-                status,
-                retry_after: core::time::Duration::from_micros(retry_after_us),
-            },
-        );
+        self.retry_after_us = retry_after_us;
+        self.client
+            .on_failure(now(self.now), id, FetchFailure { status });
     }
 
     fn drain(&mut self) {
         while let Some(o) = self.client.next_output() {
-            self.outputs.push(o);
+            match o {
+                Output::Retry(retry) => {
+                    let step = self
+                        .pacing
+                        .delay_for_attempt(retry.attempt().saturating_sub(1));
+                    let step_us = u64::try_from(step.as_micros()).unwrap_or(u64::MAX);
+                    let wait = step_us.max(self.retry_after_us);
+                    self.pending.push((self.now.saturating_add(wait), retry));
+                }
+                other => self.outputs.push(other),
+            }
+        }
+    }
+
+    pub fn next_deadline(&self) -> Option<u64> {
+        let due = self.pending.iter().map(|(at, _)| *at).min();
+        match (self.client.next_deadline(), due) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    fn release_due(&mut self) {
+        let (due, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending)
+            .into_iter()
+            .partition(|(at, _)| *at <= self.now);
+        self.pending = waiting;
+        for (_, retry) in due {
+            self.client.retry(retry);
         }
     }
 
     pub fn step(&mut self) -> bool {
+        self.release_due();
         let Some(action) = self.client.poll(now(self.now)) else {
             return false;
         };
@@ -141,6 +204,7 @@ impl Host {
 
     pub fn run_until(&mut self, stop: impl Fn(&[Output]) -> bool) {
         for _ in 0..STEP_LIMIT {
+            self.release_due();
             while let Some(action) = self.client.poll(now(self.now)) {
                 self.serve(action);
             }
@@ -148,7 +212,7 @@ impl Host {
             if stop(&self.outputs) {
                 return;
             }
-            match self.client.next_deadline() {
+            match self.next_deadline() {
                 Some(t) if t > self.now => self.now = t,
                 Some(_) => {}
                 None => return,
@@ -160,11 +224,12 @@ impl Host {
     pub fn run_for(&mut self, micros: u64) {
         let end = self.now.saturating_add(micros);
         for _ in 0..STEP_LIMIT {
+            self.release_due();
             while let Some(action) = self.client.poll(now(self.now)) {
                 self.serve(action);
             }
             self.drain();
-            match self.client.next_deadline() {
+            match self.next_deadline() {
                 Some(t) if t > end => return,
                 Some(t) if t > self.now => self.now = t,
                 Some(_) => {}

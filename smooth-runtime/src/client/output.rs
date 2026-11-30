@@ -110,6 +110,46 @@ impl Dropped {
     }
 }
 
+/// A failed fetch that is worth another try. The caller decides how long to wait (its backoff
+/// and any `Retry-After`), then hands the value back to [`super::SmoothClient::retry`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Retry {
+    /// The manifest fetch failed.
+    Manifest {
+        /// Consecutive manifest failures including this one, from 1.
+        attempt: u32,
+    },
+    /// A fragment fetch failed.
+    Fragment {
+        /// The stream whose fragment failed.
+        stream: StreamId,
+        /// Consecutive failures of this stream's fragment including this one, from 1.
+        attempt: u32,
+    },
+}
+
+impl Retry {
+    /// Stable label of the resource: `manifest` or `fragment`.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Manifest { .. } => "manifest",
+            Self::Fragment { .. } => "fragment",
+        }
+    }
+
+    /// Consecutive failures of the same resource including this one, from 1.
+    #[must_use]
+    pub fn attempt(&self) -> u32 {
+        match self {
+            Self::Manifest { attempt } | Self::Fragment { attempt, .. } => *attempt,
+        }
+    }
+}
+
+impl_spec_display!(Retry);
+
 /// One thing the host should act on.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -151,6 +191,8 @@ pub enum Output {
     Damage(broadcast_core::damage::Damage),
     /// Carried on without something.
     Dropped(Dropped),
+    /// A fetch failed and is to be tried again after the caller's wait: see [`Retry`].
+    Retry(Retry),
     /// A static presentation played to its end.
     Ended,
     /// The session is over.
