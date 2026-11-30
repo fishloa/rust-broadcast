@@ -96,6 +96,12 @@ use scte35_splice::SpliceTracker;
 /// this probe runs for weeks, so it states a bound.
 const SI_KEY_CAPACITY: usize = 1024;
 
+fn conformance_config() -> ConformanceConfig {
+    let mut config = ConformanceConfig::default();
+    config.max_tracked_si_keys = SI_KEY_CAPACITY;
+    config
+}
+
 const SI_GATE_CAPACITY: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(65_536) {
     Some(n) => n,
     None => core::num::NonZeroUsize::MIN,
@@ -291,10 +297,7 @@ impl WatchState {
     pub fn new() -> Self {
         Self {
             resync: TsResync::new(),
-            conformance: ConformanceMonitor::with_config(ConformanceConfig {
-                max_tracked_si_keys: SI_KEY_CAPACITY,
-                ..ConformanceConfig::default()
-            }),
+            conformance: ConformanceMonitor::with_config(conformance_config()),
             demux: SiDemux::new(SiDemuxConfig::new(SI_GATE_CAPACITY)),
             es_tracks: BTreeMap::new(),
             scte35_tracks: BTreeMap::new(),
