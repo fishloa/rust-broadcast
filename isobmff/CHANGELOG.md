@@ -255,6 +255,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `moof` through an absolute `base_data_offset` (seekable source): every
   fragment of such a file was reported as malformed and the last as truncated,
   and none of their samples played (#4303).
+- A track whose `mdhd` timescale is 0 (or whose `trak` cannot be read for any
+  other single bad field) is dropped and reported as a dropped track, and the
+  read carries on even when it was the movie's only track: a best-effort read
+  no longer ends with "the movie states no track" for a movie whose every
+  `trak` was unreadable (#4302).
 
 ### Breaking
 

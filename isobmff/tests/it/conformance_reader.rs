@@ -58,3 +58,29 @@ fn ten_fragments_reads_without_damage() {
     assert_eq!(read.samples.get(&201), Some(&(250, 146_631)), "video");
     assert_eq!(read.samples.get(&101), Some(&(218, 46_915)), "audio");
 }
+
+/// Issue #4302: every hint track of the FEC files states an `mdhd` timescale
+/// of 0. Each is reported dropped at its `trak` and the read finishes.
+#[test]
+fn a_zero_media_timescale_track_is_dropped_not_the_movie() {
+    for (file, traks) in [
+        ("published/isobmff/compact-no-code-fec-1.iso3", &[136][..]),
+        ("published/isobmff/compact-no-code-fec-2.iso3", &[136][..]),
+        (
+            "published/isobmff/mbms-fec.iso3",
+            &[136, 28_581, 53_018][..],
+        ),
+    ] {
+        let Some(read) = read(file) else {
+            return;
+        };
+        assert!(read.tracks.is_empty(), "{file}: {:?}", read.tracks);
+        let dropped: Vec<_> = read
+            .damages
+            .iter()
+            .filter(|damage| damage.kind() == broadcast_core::damage::DamageKind::TrackDropped)
+            .filter_map(|damage| damage.location().byte_range().map(|range| range.start()))
+            .collect();
+        assert_eq!(dropped, traks, "{file}: {:?}", read.damages);
+    }
+}

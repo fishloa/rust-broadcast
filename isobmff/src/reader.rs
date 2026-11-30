@@ -45,7 +45,7 @@ use crate::cenc::{SampleEncryptionBox, TrackEncryptionBox, sinf_of_sample_entry}
 use crate::error::{Error, Result};
 use crate::frag_offsets::{MdatRange, sample_ranges_in_run, sample_ranges_in_run_until};
 use crate::init_segment::{
-    MediaBox, MovieBox, SampleEntryVariant, StblChild, TrackBox, TrackExtendsBox,
+    MediaBox, MovieBox, SampleEntryVariant, StblChild, TRAK, TrackBox, TrackExtendsBox,
     sample_entry_variant,
 };
 use crate::limits::Limits;
@@ -1460,7 +1460,10 @@ struct ReadyFragment {
 ///
 /// - no `moov` and no `moof` in a file that carries media: there is no track
 ///   table at all;
-/// - a `moov` that states no track;
+/// - a `moov` that states no track (a `trak` that cannot be read, such as one
+///   whose `mdhd` timescale is 0 so none of its sample times mean anything, is
+///   dropped and reported as [`DamageKind::TrackDropped`](broadcast_core::damage::DamageKind::TrackDropped)
+///   instead, even when it was the only one);
 /// - a still image, or a file of type declarations alone, is not this reader's:
 ///   it finishes with [`Step::Done`];
 /// - a caller's [`Limits`] cap, which binds in both modes;
@@ -3151,7 +3154,11 @@ impl Reader {
             &repaired
         };
         self.report_notes(core::mem::take(&mut notes));
-        if movie.tracks.is_empty() && movie.mvex.is_none() {
+        let unreadable_tracks = movie.opaque.iter().any(|child| child.box_type == TRAK);
+        if movie.tracks.is_empty()
+            && movie.mvex.is_none()
+            && !(unreadable_tracks && self.tolerated())
+        {
             // Nothing to play: the input states no track at all.
             return Err(Error::InvalidInput(
                 "the movie states no track, so no sample can be played",
