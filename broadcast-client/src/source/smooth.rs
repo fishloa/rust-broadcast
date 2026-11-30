@@ -4,6 +4,7 @@
 use alloc::collections::VecDeque;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::time::Duration;
 use std::collections::HashMap;
 
 use http::{HeaderMap, StatusCode};
@@ -11,8 +12,8 @@ use http::{HeaderMap, StatusCode};
 use broadcast_common::abr::{self, Variant};
 use hls_runtime::client::{MasterSelection, VariantInfo};
 use smooth_runtime::{
-    Action, Dropped, FetchFailure, Output, QualityInfo, QualitySelector, RequestId, SmoothClient,
-    SmoothClientConfig, SmoothError,
+    Action, Dropped, FetchFailure, Output, QualityInfo, QualitySelector, RequestId, Retry,
+    SmoothClient, SmoothClientConfig, SmoothError,
 };
 use url::Url;
 
@@ -24,6 +25,7 @@ use crate::redirect;
 use crate::source::fetch::conn::ConnAlloc;
 use crate::source::fetch::deadline;
 use crate::source::fetch::duration_us;
+use crate::source::fetch::retry::{Backoff, retry_after};
 use broadcast_auth::{AuthDecision, AuthState};
 use broadcast_common::stage::Timestamp;
 
@@ -61,6 +63,10 @@ pub(crate) struct SmoothSource {
     actions: VecDeque<HostAction>,
     events: VecDeque<Event>,
     armed_wake: Option<u64>,
+    backoff: Backoff,
+    retry_after: Option<Duration>,
+    retries: Vec<(u64, Retry)>,
+    now_us: u64,
 }
 
 fn declaration(q: &QualityInfo) -> Variant {
@@ -73,14 +79,12 @@ fn variant_info(q: &QualityInfo) -> VariantInfo {
         .with_codecs_opt(q.codecs.clone())
 }
 
-fn engine_config(url: &Url, config: &Config, jitter_seed: u64) -> SmoothClientConfig {
+fn engine_config(url: &Url, config: &Config) -> SmoothClientConfig {
     let policy = config.variant_policy.clone();
     SmoothClientConfig::new(url.as_str())
         .with_damage_policy(config.damage_policy.clone())
         .with_max_fragment_failures(config.max_segment_failures)
         .with_max_manifest_failures(config.max_key_failures)
-        .with_backoff(config.backoff.clone())
-        .with_jitter_seed(jitter_seed)
         .with_video_quality(QualitySelector::new(move |qualities| {
             let variants: Vec<Variant> = qualities.iter().map(declaration).collect();
             abr::choose_variant(&variants, &policy)
@@ -105,11 +109,22 @@ fn fatal_error_kind(error: &SmoothError) -> (ErrorKind, bool) {
 }
 
 impl SmoothSource {
-    pub(crate) fn new(url: &Url, config: &Config, conn_alloc: ConnAlloc, jitter_seed: u64) -> Self {
+    /// # Errors
+    ///
+    /// [`Error::InvalidConfig`] when the configured retry schedule is not one a
+    /// [`crate::source::fetch::retry::Backoff`] can run with; reported, never repaired.
+    pub(crate) fn new(
+        url: &Url,
+        config: &Config,
+        conn_alloc: ConnAlloc,
+        jitter_seed: u64,
+    ) -> Result<Self, Error> {
+        let backoff = Backoff::new(&config.backoff, jitter_seed)
+            .map_err(|_| Error::InvalidConfig(crate::error::ConfigField::Backoff))?;
         let mut source = Self {
             config: config.clone(),
             conn_alloc,
-            client: SmoothClient::new(engine_config(url, config, jitter_seed)),
+            client: SmoothClient::new(engine_config(url, config)),
             reqs: HashMap::new(),
             parked: Vec::new(),
             read_paused: false,
@@ -117,10 +132,14 @@ impl SmoothSource {
             actions: VecDeque::new(),
             events: VecDeque::new(),
             armed_wake: None,
+            backoff,
+            retry_after: None,
+            retries: Vec::new(),
+            now_us: 0,
         };
         source.events.push_back(Event::Status(Status::Establishing));
         source.pump(0);
-        source
+        Ok(source)
     }
 
     pub(crate) fn take_actions(&mut self) -> VecDeque<HostAction> {
@@ -179,7 +198,28 @@ impl SmoothSource {
         self.arm_inactivity(now);
     }
 
+    fn run_due_retries(&mut self, now: u64) {
+        let (due, waiting): (Vec<_>, Vec<_>) = core::mem::take(&mut self.retries)
+            .into_iter()
+            .partition(|(at, _)| *at <= now);
+        self.retries = waiting;
+        for (_, retry) in due {
+            self.client.retry(retry);
+        }
+    }
+
+    fn schedule_retry(&mut self, retry: Retry) {
+        let wait = self
+            .backoff
+            .delay(retry.attempt())
+            .max(self.retry_after.unwrap_or_default());
+        let at = Timestamp::from_micros(self.now_us).saturating_add(wait);
+        self.retries.push((at.as_micros(), retry));
+    }
+
     fn pump(&mut self, now: u64) {
+        self.now_us = now;
+        self.run_due_retries(now);
         if !self.read_paused {
             for (id, url) in core::mem::take(&mut self.held) {
                 self.fetch(ReqKind::Fragment, id, url, now);
@@ -200,7 +240,14 @@ impl SmoothSource {
         while let Some(output) = self.client.next_output() {
             self.map_output(output);
         }
-        let deadline = self.client.next_deadline().filter(|&t| t > now);
+        let retry_due = self.retries.iter().map(|(at, _)| *at).min();
+        let deadline = self
+            .client
+            .next_deadline()
+            .into_iter()
+            .chain(retry_due)
+            .min()
+            .filter(|&t| t > now);
         if deadline != self.armed_wake {
             self.armed_wake = deadline;
             if let Some(t) = deadline {
@@ -252,6 +299,7 @@ impl SmoothSource {
             Output::Discontinuity => self.events.push_back(Event::Discontinuity),
             Output::Damage(damage) => self.events.push_back(Event::Damage(damage)),
             Output::Dropped(dropped) => self.map_dropped(&dropped),
+            Output::Retry(retry) => self.schedule_retry(retry),
             Output::Ended => self.events.push_back(Event::Status(Status::Ended)),
             Output::Fatal(error) => {
                 if let SmoothError::Damage(ref refused) = error {
@@ -282,16 +330,18 @@ impl SmoothSource {
         self.events.push_back(Event::Error { kind, fatal: false });
     }
 
-    fn fail_request(&mut self, req: &Req, status: Option<StatusCode>, now: u64) {
-        self.client.on_failure(
-            Timestamp::from_micros(now),
-            req.id,
-            FetchFailure {
-                status,
-                ..FetchFailure::default()
-            },
-        );
+    fn fail_request(
+        &mut self,
+        req: &Req,
+        status: Option<StatusCode>,
+        retry_after: Option<Duration>,
+        now: u64,
+    ) {
+        self.retry_after = retry_after;
+        self.client
+            .on_failure(Timestamp::from_micros(now), req.id, FetchFailure { status });
         self.pump(now);
+        self.retry_after = None;
     }
 
     pub(crate) fn poll(&mut self, now: u64, _auth: &mut AuthState) {
@@ -334,7 +384,7 @@ impl SmoothSource {
         status: StatusCode,
         headers: &HeaderMap,
         now: u64,
-        _wall: Option<&crate::source::fetch::wall::WallClock>,
+        wall: Option<&crate::source::fetch::wall::WallClock>,
         auth: &mut AuthState,
     ) {
         let Some(mut req) = self.reqs.remove(&conn) else {
@@ -355,7 +405,7 @@ impl SmoothSource {
                     let h = auth.request_headers(&req.url, Timestamp::from_micros(now));
                     self.start(req, h, now);
                 }
-                None => self.fail_request(&req, None, now),
+                None => self.fail_request(&req, None, None, now),
             }
             return;
         }
@@ -384,8 +434,8 @@ impl SmoothSource {
         }
         if !status.is_success() {
             self.actions.push_back(HostAction::Close { conn });
-            self.fail_request(&req, Some(status), now);
-            self.pump(now);
+            let wait = retry_after(status, headers, Timestamp::from_micros(now), wall);
+            self.fail_request(&req, Some(status), wait, now);
             return;
         }
         req.status = Some(status);
@@ -413,7 +463,7 @@ impl SmoothSource {
         let ok = req.status.is_some_and(|s| s.is_success());
         if error.is_some() || !ok {
             let http_status = if error.is_some() { None } else { req.status };
-            return self.fail_request(&req, http_status, now);
+            return self.fail_request(&req, http_status, None, now);
         }
         match req.kind {
             ReqKind::Manifest => {

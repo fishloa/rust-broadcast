@@ -37,16 +37,13 @@ pub enum Action {
     },
 }
 
-/// A fetch that produced no usable body.
+/// A fetch that produced no usable body. The wait before the retry is the caller's: it paces
+/// each [`super::Output::Retry`], honouring any `Retry-After` the server sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FetchFailure {
     /// The HTTP status when the server answered with a non-success one; `None`
     /// for a transport error or a timeout.
     pub status: Option<http::StatusCode>,
-    /// The wait the server asked for with `Retry-After` (RFC 9110 §10.2.3);
-    /// zero when it asked for none. The retry waits at least this long, never
-    /// less than the configured backoff.
-    pub retry_after: core::time::Duration,
 }
 
 impl FetchFailure {
@@ -66,7 +63,6 @@ mod tests {
     fn status(code: u16) -> FetchFailure {
         FetchFailure {
             status: Some(http::StatusCode::from_u16(code).expect("a real status")),
-            retry_after: core::time::Duration::ZERO,
         }
     }
 
