@@ -31,7 +31,7 @@ use broadcast_core::len::need_in;
 
 use super::key_material::KeyMaterial;
 use super::number::{SocketId, SrtTimestamp};
-use super::{Error, Result, be16, be32, put_be16, put_be32};
+use super::{Error, Result, put_be16, put_be32};
 use core::time::Duration;
 
 /// Length in bytes of the fixed Handshake CIF core (Version through Peer IP
@@ -439,13 +439,16 @@ impl HsExtMessage {
             }));
         }
         Ok(HsExtMessage {
-            srt_version: be32(bytes, 0),
-            srt_flags: HandshakeExtensionMessageFlags(be32(bytes, HS_EXT_FLAGS_OFFSET)),
-            receiver_tsbpd_delay: Duration::from_millis(u64::from(be16(
+            srt_version: broadcast_core::wire::u32_at(bytes, 0),
+            srt_flags: HandshakeExtensionMessageFlags(broadcast_core::wire::u32_at(
+                bytes,
+                HS_EXT_FLAGS_OFFSET,
+            )),
+            receiver_tsbpd_delay: Duration::from_millis(u64::from(broadcast_core::wire::u16_at(
                 bytes,
                 HS_EXT_RECEIVER_DELAY_OFFSET,
             ))),
-            sender_tsbpd_delay: Duration::from_millis(u64::from(be16(
+            sender_tsbpd_delay: Duration::from_millis(u64::from(broadcast_core::wire::u16_at(
                 bytes,
                 HS_EXT_SENDER_DELAY_OFFSET,
             ))),
@@ -614,8 +617,8 @@ impl GroupMembershipExtension {
                 what: "group membership extension",
             }));
         }
-        let group_id = be32(bytes, 0);
-        let word1 = be32(bytes, GROUP_MEMBERSHIP_FIELDS_OFFSET);
+        let group_id = broadcast_core::wire::u32_at(bytes, 0);
+        let word1 = broadcast_core::wire::u32_at(bytes, GROUP_MEMBERSHIP_FIELDS_OFFSET);
         Ok(GroupMembershipExtension {
             group_id,
             group_type: GroupType::from_bits((word1 >> GROUP_TYPE_SHIFT) as u8),
@@ -795,8 +798,8 @@ impl<'a> HandshakeExtensions<'a> {
                     what: "handshake extension block header",
                 }));
             }
-            let ext_type_bits = be16(rest, 0);
-            let ext_len_words = be16(rest, HS_EXT_BLOCK_LEN_OFFSET);
+            let ext_type_bits = broadcast_core::wire::u16_at(rest, 0);
+            let ext_len_words = broadcast_core::wire::u16_at(rest, HS_EXT_BLOCK_LEN_OFFSET);
             let ext_len_bytes = usize::from(ext_len_words) * HANDSHAKE_EXT_WORD_LEN;
             if rest.len() < HANDSHAKE_EXT_BLOCK_HEADER_LEN + ext_len_bytes {
                 return Err(Error::ExtensionOverrun {
@@ -856,19 +859,20 @@ impl<'a> HandshakePacket<'a> {
         cif: &'a [u8],
     ) -> Result<Self> {
         need_in(cif, HANDSHAKE_CIF_FIXED_LEN, "handshake CIF")?;
-        let version = be32(cif, 0);
-        let word1 = be32(cif, CIF_ENCRYPTION_OFFSET);
+        let version = broadcast_core::wire::u32_at(cif, 0);
+        let word1 = broadcast_core::wire::u32_at(cif, CIF_ENCRYPTION_OFFSET);
         let encryption_field = EncryptionField::from_bits((word1 >> CIF_ENCRYPTION_SHIFT) as u16);
         let extension_field = HandshakeExtensionFlags((word1 & CIF_EXTENSION_MASK) as u16);
-        let initial_seq_number = be32(cif, CIF_INITIAL_SEQ_OFFSET);
-        let mtu = be32(cif, CIF_MTU_OFFSET);
-        let max_flow_window_size = be32(cif, CIF_FLOW_WINDOW_OFFSET);
-        let handshake_type = HandshakeType::from_bits(be32(cif, CIF_HANDSHAKE_TYPE_OFFSET));
-        let srt_socket_id = be32(cif, CIF_SOCKET_ID_OFFSET);
-        let syn_cookie = be32(cif, CIF_SYN_COOKIE_OFFSET);
+        let initial_seq_number = broadcast_core::wire::u32_at(cif, CIF_INITIAL_SEQ_OFFSET);
+        let mtu = broadcast_core::wire::u32_at(cif, CIF_MTU_OFFSET);
+        let max_flow_window_size = broadcast_core::wire::u32_at(cif, CIF_FLOW_WINDOW_OFFSET);
+        let handshake_type =
+            HandshakeType::from_bits(broadcast_core::wire::u32_at(cif, CIF_HANDSHAKE_TYPE_OFFSET));
+        let srt_socket_id = broadcast_core::wire::u32_at(cif, CIF_SOCKET_ID_OFFSET);
+        let syn_cookie = broadcast_core::wire::u32_at(cif, CIF_SYN_COOKIE_OFFSET);
         let mut peer_ip = [0u32; PEER_IP_WORDS];
         for (word, slot) in peer_ip.iter_mut().enumerate() {
-            *slot = be32(cif, CIF_PEER_IP_OFFSET + word * IPV4_ADDR_LEN);
+            *slot = broadcast_core::wire::u32_at(cif, CIF_PEER_IP_OFFSET + word * IPV4_ADDR_LEN);
         }
         let extensions = HandshakeExtensions::parse(&cif[HANDSHAKE_CIF_FIXED_LEN..])?;
         Ok(HandshakePacket {

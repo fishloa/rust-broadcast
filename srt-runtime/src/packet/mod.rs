@@ -83,7 +83,7 @@ pub(crate) fn peek_dest_socket_id(bytes: &[u8]) -> Option<u32> {
     if bytes.len() < SRT_HEADER_LEN {
         return None;
     }
-    Some(be32(bytes, DEST_SOCKET_ID_OFFSET))
+    Some(broadcast_core::wire::u32_at(bytes, DEST_SOCKET_ID_OFFSET))
 }
 
 /// A parsed SRT packet — the payload of one UDP datagram carrying SRT traffic
@@ -104,7 +104,7 @@ impl<'a> SrtPacket<'a> {
     /// header word (§3, Figure 2).
     pub fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, SRT_HEADER_LEN, "SRT header")?;
-        let word0 = be32(bytes, 0);
+        let word0 = broadcast_core::wire::u32_at(bytes, 0);
         if word0 & F_BIT != 0 {
             Ok(SrtPacket::Control(ControlPacket::parse(bytes)?))
         } else {
@@ -149,30 +149,12 @@ impl broadcast_core::Serialize for SrtPacket<'_> {
     }
 }
 
-/// Read a big-endian `u32` at byte offset `off`.
-///
-/// # Panics
-/// Panics if `bytes.len() < off + 4`. Every call site slices/length-checks
-/// first, so this is an internal invariant, not an external input path.
-pub(crate) fn be32(bytes: &[u8], off: usize) -> u32 {
-    let mut field = [0_u8; U32_FIELD_LEN];
-    field.copy_from_slice(&bytes[off..off + U32_FIELD_LEN]);
-    u32::from_be_bytes(field)
-}
-
 /// Write a big-endian `u32` at byte offset `off`.
 ///
 /// # Panics
-/// Panics if `buf.len() < off + 4`; see [`be32`].
+/// Panics if `buf.len() < off + 4`.
 pub(crate) fn put_be32(buf: &mut [u8], off: usize, value: u32) {
     buf[off..off + U32_FIELD_LEN].copy_from_slice(&value.to_be_bytes());
-}
-
-/// Read a big-endian `u16` at byte offset `off`. See [`be32`] on panics.
-pub(crate) fn be16(bytes: &[u8], off: usize) -> u16 {
-    let mut field = [0_u8; U16_FIELD_LEN];
-    field.copy_from_slice(&bytes[off..off + U16_FIELD_LEN]);
-    u16::from_be_bytes(field)
 }
 
 /// Write a big-endian `u16` at byte offset `off`. See [`put_be32`] on panics.

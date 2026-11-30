@@ -15,7 +15,7 @@
 use alloc::vec::Vec;
 
 use super::number::{SeqNo, SocketId, SrtTimestamp};
-use super::{Error, F_BIT, Result, be32, put_be32};
+use super::{Error, F_BIT, Result, put_be32};
 
 /// Bytes of one loss-list entry word; a range is two of them (Appendix A).
 const LOSS_ENTRY_WORD_LEN: usize = 4;
@@ -67,7 +67,7 @@ impl NakPacket {
                     reason: "trailing bytes are not a whole 4-byte entry",
                 });
             }
-            let w0 = be32(rest, 0);
+            let w0 = broadcast_core::wire::u32_at(rest, 0);
             rest = &rest[LOSS_ENTRY_WORD_LEN..];
             if w0 & F_BIT != 0 {
                 let first = SeqNo::from_wire_masked(w0);
@@ -76,7 +76,7 @@ impl NakPacket {
                         reason: "range entry missing its end sequence number",
                     });
                 }
-                let w1 = be32(rest, 0);
+                let w1 = broadcast_core::wire::u32_at(rest, 0);
                 rest = &rest[LOSS_ENTRY_WORD_LEN..];
                 if w1 & F_BIT != 0 {
                     return Err(Error::InvalidLossList {
