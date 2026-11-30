@@ -36,7 +36,10 @@ fn main() {
         )
     });
 
-    let mut probe = Probe::new();
+    let mut probe = Probe::new(compliance_probe::PcrLimits::new(
+        core::time::Duration::from_secs(10),
+        0.1,
+    ));
     for (i, packet) in PacketReader::new(file).enumerate() {
         let packet = packet.unwrap_or_else(|e| panic!("fixture read failed: {e}"));
         let t = Duration::from_micros(i as u64 * INTER_PACKET_MICROS);
