@@ -1357,7 +1357,6 @@ dependencies = [
 name = "dvb-tools"
 version = "16.0.1"
 dependencies = [
- "broadcast-common",
  "clap",
  "dvb-si",
  "dvb-t2mi",
@@ -2546,6 +2545,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "bytes",
+ "dvb-si",
  "isobmff",
  "serde",
  "test-alloc",

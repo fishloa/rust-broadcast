@@ -1,6 +1,7 @@
 //! CLUT Definition Segment — ETSI EN 300 743 §7.2.4, Table 16 (segment_type 0x12).
 
 use crate::error::{Error, Result};
+use crate::segments::object_data::PixelDepth;
 use crate::segments::{
     PAGE_ID_LEN, PAGE_ID_OFFSET, SEGMENT_LENGTH_LEN, SEGMENT_LENGTH_OFFSET, SEGMENT_TYPE_OFFSET,
     be_u16,
@@ -66,6 +67,42 @@ const REDUCED_CR_MASK: u8 = 0x03;
 /// Mask of the packed `T_value` bits in the second byte.
 const REDUCED_T_MASK: u8 = 0x03;
 
+/// `Cr`/`Cb` are offset binary around this value (ITU-R BT.601 digital
+/// component coding, 8 bits).
+const CHROMA_OFFSET: f32 = 128.0;
+/// ITU-R BT.601 `R = Y + 1.402 * (Cr - 128)`.
+const R_FROM_CR: f32 = 1.402;
+/// ITU-R BT.601 `G = Y - 0.344136 * (Cb - 128) - 0.714136 * (Cr - 128)`.
+const G_FROM_CB: f32 = 0.344_136;
+/// See [`G_FROM_CB`].
+const G_FROM_CR: f32 = 0.714_136;
+/// ITU-R BT.601 `B = Y + 1.772 * (Cb - 128)`.
+const B_FROM_CB: f32 = 1.772;
+/// Added before truncation to round a non-negative component to nearest.
+const ROUND_UP_BIAS: f32 = 0.5;
+/// Channels of an [`Rgba`] pixel: red, green, blue, alpha.
+pub const RGBA_CHANNELS: usize = 4;
+
+/// One non-premultiplied RGBA8 pixel.
+pub type Rgba = [u8; RGBA_CHANNELS];
+
+/// Divisor turning `+ max / divisor` into round-to-nearest integer division.
+const ROUND_TO_NEAREST_DIVISOR: u32 = 2;
+
+/// A fully transparent, black RGBA pixel.
+const TRANSPARENT: Rgba = [0; RGBA_CHANNELS];
+
+/// Scale a reduced-range component whose largest value is `max_in` to the
+/// full 8-bit range, rounding to nearest.
+fn scale_to_8bit(value: u8, max_in: u8) -> u8 {
+    let max_in = u32::from(max_in);
+    ((u32::from(value) * u32::from(u8::MAX) + max_in / ROUND_TO_NEAREST_DIVISOR) / max_in) as u8
+}
+
+fn component(v: f32) -> u8 {
+    (v.clamp(0.0, f32::from(u8::MAX)) + ROUND_UP_BIAS) as u8
+}
+
 /// A single CLUT entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -93,6 +130,48 @@ pub struct ClutEntry {
 }
 
 impl ClutEntry {
+    /// Whether this entry loads into the CLUT of `depth` (the entry's
+    /// `2-bit/entry_CLUT_flag`, `4-bit/entry_CLUT_flag` or
+    /// `8-bit/entry_CLUT_flag`, Table 16).
+    #[must_use]
+    pub fn applies_to(&self, depth: PixelDepth) -> bool {
+        match depth {
+            PixelDepth::Two => self.flag_2bit,
+            PixelDepth::Four => self.flag_4bit,
+            PixelDepth::Eight => self.flag_8bit,
+        }
+    }
+
+    /// This entry as non-premultiplied RGBA8: Y/Cr/Cb to RGB by ITU-R BT.601,
+    /// reduced-range components scaled to 8 bits, `T_value` as the inverse of
+    /// alpha. A `Y_value` of 0 means full transparency whatever the other
+    /// components are (EN 300 743 §7.2.4, Table 16).
+    #[must_use]
+    pub fn rgba(&self) -> Rgba {
+        if self.y_value == 0 {
+            return TRANSPARENT;
+        }
+        let (y, cr, cb, t) = if self.full_range_flag {
+            (self.y_value, self.cr_value, self.cb_value, self.t_value)
+        } else {
+            (
+                scale_to_8bit(self.y_value, REDUCED_Y_MAX),
+                scale_to_8bit(self.cr_value, REDUCED_CR_CB_MAX),
+                scale_to_8bit(self.cb_value, REDUCED_CR_CB_MAX),
+                scale_to_8bit(self.t_value, REDUCED_T_MAX),
+            )
+        };
+        let yf = f32::from(y);
+        let crf = f32::from(cr) - CHROMA_OFFSET;
+        let cbf = f32::from(cb) - CHROMA_OFFSET;
+        [
+            component(yf + R_FROM_CR * crf),
+            component(yf - G_FROM_CB * cbf - G_FROM_CR * crf),
+            component(yf + B_FROM_CB * cbf),
+            u8::MAX.saturating_sub(t),
+        ]
+    }
+
     fn serialized_len(&self) -> usize {
         ENTRY_HEADER_LEN
             + if self.full_range_flag {
@@ -226,6 +305,20 @@ pub struct ClutDefinitionSegment {
     /// Trailing bytes after the last successfully-parsed entry (preserved for round-trip).
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) suffix: alloc::vec::Vec<u8>,
+}
+
+impl ClutDefinitionSegment {
+    /// The RGBA8 colour of pixel code `index` for pixels of `depth`: the first
+    /// entry with that `CLUT_entry_id` that loads into the CLUT of that depth.
+    /// A code no entry defines is fully transparent rather than a guessed
+    /// colour.
+    #[must_use]
+    pub fn rgba(&self, index: u8, depth: PixelDepth) -> Rgba {
+        self.entries
+            .iter()
+            .find(|e| e.clut_entry_id == index && e.applies_to(depth))
+            .map_or(TRANSPARENT, ClutEntry::rgba)
+    }
 }
 
 impl<'a> Parse<'a> for ClutDefinitionSegment {

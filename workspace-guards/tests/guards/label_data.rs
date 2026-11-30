@@ -184,8 +184,9 @@ pub const TABLE: &[Crate] = &[
         // `Error` is a structured error. The NAL unit-type enums, `NalCodec`
         // and the coded-fact tables moved from `transmux`'s display module are
         // the spec labels, pinned. `AvcPicture` is a data-carrying
-        // classification ADT (`Field(AvcFieldInfo)`), not a spec-token label.
-        skip: &["Error", "AvcPicture"],
+        // classification ADT (`Field(AvcFieldInfo)`), not a spec-token label;
+        // nor is `SyncParse`, an audio-frame header walk's outcome.
+        skip: &["Error", "AvcPicture", "SyncParse", "PictureMessage"],
         expected: Some(&[
             "ActiveFormatDescription",
             "AfdSignal",
@@ -203,13 +204,14 @@ pub const TABLE: &[Crate] = &[
             "OverlapProcessOption",
             "ParseFinding",
             "PicStruct",
+            "RapKind",
             "SamplingFrequencyIndex",
             "SourceScanType",
             "TransferCharacteristics",
             "VideoFormat",
             "VideoScan",
         ]),
-        min_enums: Some(21),
+        min_enums: Some(22),
     },
     Crate {
         name: "broadcast-codec",
@@ -762,7 +764,11 @@ pub const TABLE: &[Crate] = &[
         name: "dvb-conformance",
         scope: Scope::Crate,
         matcher: Matcher::Loose,
-        skip: &[],
+        // `CcVerdict` (`rules`) has `name()`, and its `Display` spells the
+        // finding a caller reads ("expected CC=1, got CC=5"): that wording is
+        // asserted by media-doctor's caller tests, so `Display` is not the
+        // bare label. Every other enum in the crate uses `impl_spec_display!`.
+        skip: &["CcVerdict"],
         expected: None,
         min_enums: None,
     },

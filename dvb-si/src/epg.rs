@@ -38,7 +38,8 @@
 //! # Quickstart
 //!
 //! ```rust
-//! use dvb_si::epg::{EpgStore, ServiceKey};
+//! use dvb_si::epg::EpgStore;
+//! use dvb_si::services::ServiceKey;
 //! use dvb_si::collect::SectionSetCollector;
 //! use jiff::{civil::date, tz::TimeZone};
 //!
@@ -100,17 +101,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use mpeg_ts::pid::Pid;
 
-/// Logical key identifying a service across the DVB network.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub struct ServiceKey {
-    /// original_network_id from the EIT/SDT.
-    pub original_network_id: u16,
-    /// transport_stream_id from the EIT/SDT.
-    pub transport_stream_id: u16,
-    /// service_id.
-    pub service_id: u16,
-}
+use crate::services::ServiceKey;
 
 /// A parental rating entry from a
 /// [`ParentalRatingDescriptor`](crate::descriptors::parental_rating::ParentalRatingDescriptor).
@@ -387,7 +378,8 @@ pub const DEFAULT_MAX_EVENTS_PER_SERVICE: usize = 8192;
 /// # Example
 ///
 /// ```no_run
-/// use dvb_si::epg::{EpgStore, ServiceKey};
+/// use dvb_si::epg::EpgStore;
+/// use dvb_si::services::ServiceKey;
 ///
 /// let mut store = EpgStore::new();
 /// // store.feed(&eit_section_bytes).unwrap();

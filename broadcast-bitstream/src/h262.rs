@@ -433,6 +433,45 @@ pub fn afd_from_mpeg2_user_data(payload: &[u8]) -> Option<Option<ActiveFormatDes
     )))
 }
 
+/// `picture_coding_type` value for an intra-coded (I) picture — H.262 §6.3.9,
+/// Table 6-12.
+pub const PICTURE_CODING_TYPE_I: u8 = 0x01;
+
+/// Offset of `picture_coding_type`'s byte from a `picture_start_code`: the
+/// start code, then `temporal_reference`'s high 8 bits (§6.2.3).
+const PICTURE_CODING_TYPE_OFFSET: usize = SEQUENCE_HEADER_CODE.len() + 1;
+/// Bytes from a `picture_start_code` through the byte carrying
+/// `picture_coding_type` (§6.2.3).
+const PICTURE_CODING_TYPE_HEADER_LEN: usize = SEQUENCE_HEADER_CODE.len() + 2;
+/// Bit position of `picture_coding_type` in its byte, below the 2-bit tail of
+/// `temporal_reference` (§6.3.9).
+const PICTURE_CODING_TYPE_SHIFT: u32 = 3;
+/// `picture_coding_type` occupies 3 bits (§6.3.9).
+const PICTURE_CODING_TYPE_MASK: u8 = 0x07;
+
+/// Whether a decoded MPEG-2 video access unit is a random-access point: it
+/// carries a `sequence_header()` (`0x000001B3`) or its `picture_header()` codes
+/// an I picture — H.262 §6.2.2.1 (`sequence_header()` opens a sequence) /
+/// §6.3.9 (`picture_coding_type == 1`).
+///
+/// The first of those two start codes decides: a picture header before a
+/// sequence header answers for the picture.
+pub fn mpeg2_is_sync(au: &[u8]) -> bool {
+    let mut from = 0usize;
+    while let Some((at, code)) = find_any_start_code(au, from) {
+        if code == SEQUENCE_HEADER_CODE_BYTE {
+            return true;
+        }
+        if code == PICTURE_START_CODE_BYTE && at + PICTURE_CODING_TYPE_HEADER_LEN <= au.len() {
+            let coding_type = (au[at + PICTURE_CODING_TYPE_OFFSET] >> PICTURE_CODING_TYPE_SHIFT)
+                & PICTURE_CODING_TYPE_MASK;
+            return coding_type == PICTURE_CODING_TYPE_I;
+        }
+        from = at + SEQUENCE_HEADER_CODE.len();
+    }
+    false
+}
+
 /// Split an MPEG-2 access unit into its `extension_and_user_data(2)` user-data
 /// payloads that follow a picture header (each payload starts at the
 /// `user_identifier`), plus whether a `sequence_header()` is present.
@@ -770,5 +809,45 @@ mod tests {
                 "{fixture}"
             );
         }
+    }
+    /// A `picture_header()`'s `picture_coding_type` byte: `temporal_reference`
+    /// takes the high 10 bits, the type the next 3 (ISO/IEC 13818-2 §6.2.3).
+    const fn picture_header(coding_type: u8) -> [u8; 6] {
+        [
+            0x00,
+            0x00,
+            0x01,
+            PICTURE_START_CODE_BYTE,
+            0x00,
+            coding_type << 3,
+        ]
+    }
+
+    #[test]
+    fn mpeg2_random_access_needs_a_sequence_header_or_an_i_picture() {
+        // sequence_header() 0x000001B3 is a random-access point (§6.2.2.1).
+        assert!(mpeg2_is_sync(&[0x00, 0x00, 0x01, 0xB3, 0x2D, 0x02]));
+        // picture_coding_type 1 = I (Table 6-12), the other cut-in point.
+        assert!(mpeg2_is_sync(&picture_header(1)));
+        // 2 = P and 3 = B are not: a decoder joining there cannot start.
+        assert!(!mpeg2_is_sync(&picture_header(2)));
+        assert!(!mpeg2_is_sync(&picture_header(3)));
+        // A start code buried in slice data is still found.
+        let mut au = alloc::vec![0x00, 0x00, 0x01, 0x01, 0xFF];
+        au.extend_from_slice(&picture_header(1));
+        assert!(mpeg2_is_sync(&au));
+        // No start code, a truncated picture header, and an empty AU are not.
+        assert!(!mpeg2_is_sync(&[0x00, 0x00, 0x02, 0x00]));
+        assert!(!mpeg2_is_sync(&[0x00, 0x00, 0x01, 0x00, 0x00]));
+        assert!(!mpeg2_is_sync(&[]));
+
+        // A start code is exactly three contiguous bytes (0x00 0x00 0x01): a
+        // byte that is 0x00 or 0x01 out of place is not one, and a sequence
+        // header code two bytes past a stray 0x01 is not a sequence header.
+        assert!(!mpeg2_is_sync(&[0x01, 0x00, 0x00, 0xB3]));
+        assert!(!mpeg2_is_sync(&[0x00, 0xFF, 0x01, 0xB3, 0x00, 0x00, 0x00]));
+        assert!(!mpeg2_is_sync(&[
+            0xAA, 0xAA, 0xAA, 0xAA, 0x00, 0x00, 0xFF, 0xB3, 0x01
+        ]));
     }
 }

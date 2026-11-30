@@ -43,6 +43,9 @@ types themselves are the one table in `src/coverage.rs`.
 | `flac` | `dfLa`, `fLaC` |
 | `alac` | `alac` entry and its magic cookie (`ALACSpecificConfig`, `ALACChannelLayoutInfo`), boxed in the entry or in a QuickTime `wave` |
 | `dts` | `ddts`, `dtsc`/`dtsh`/`dtsl`/`dtse` |
+| `timed_text` | 3GPP timed text: `tx3g`, `ftab`, the `styl`/`hlit`/`hclr`/`krok`/`dlay`/`href`/`tbox`/`blnk`/`twrp`/`disp` modifier boxes and a `TextSample` view |
+| `dims` | 3GPP DIMS: `dims`, `dimC` (FullBox form and GPAC's form without version and flags), `diST` |
+| `threegpp2` | 3GPP2 speech: `sevc`/`secb`/`secw`/`sqcp`/`ssmv`/`svmr` and `devc`/`decb`/`decw`/`dqcp`/`dsmv`/`dvmr` |
 | `mpegh` | `mhaC`, `mha1`/`mha2`/`mhm1`/`mhm2` |
 | `dovi` | `dvcC`, `dvvC` |
 | `avs2` | `av2c`, `la2c`, `avst`, `lav2` |
@@ -170,7 +173,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `boxes.csv` | 281 | 176 | 16 | 65 | 24 |
 | `boxes-qt.csv` | 16 | 7 | 0 | 2 | 7 |
 | `boxes-udta.csv` | 42 | 24 | 14 | 4 | 0 |
-| `brands.csv` | 291 | 156 | 7 | 128 | 0 |
+| `brands.csv` | 291 | 156 | 8 | 127 | 0 |
 | `checksum-types.csv` | 2 | 0 | 0 | 0 | 2 |
 | `color-types.csv` | 5 | 4 | 0 | 1 | 0 |
 | `data-references.csv` | 4 | 4 | 0 | 0 | 0 |
@@ -183,7 +186,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `knownduplicates.csv` | 0 | 0 | 0 | 0 | 0 |
 | `multiview-attributes.csv` | 14 | 9 | 2 | 0 | 3 |
 | `oti.csv` | 55 | 0 | 0 | 0 | 55 |
-| `sample-entries.csv` | 191 | 120 | 16 | 55 | 0 |
+| `sample-entries.csv` | 191 | 124 | 16 | 51 | 0 |
 | `sample-entries-boxes.csv` | 100 | 49 | 23 | 28 | 0 |
 | `sample-entries-qt.csv` | 59 | 45 | 0 | 14 | 0 |
 | `sample-groups.csv` | 67 | 58 | 3 | 6 | 0 |
@@ -196,7 +199,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 45 | 1 | 8 | 7 |
-| **Total** | 1566 | 922 | 111 | 378 | 155 |
+| **Total** | 1566 | 926 | 112 | 373 | 155 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -232,6 +235,7 @@ being findable free is not the same as that document defining the code.
 | UNCV | 12 |
 | MPEG-H | 4 |
 | ISO-UNCA | 3 |
+| 3GPP2 | 1 |
 | HEIF | 1 |
 | ISO | 1 |
 | JPEG Systems | 1 |
@@ -246,13 +250,26 @@ Codes the crate types that no MP4RA table lists, each explained:
 
 | Kind | Code | Why |
 |---|---|---|
+| SampleEntry | `dims` | 3GPP TS 26.142 7.2.5 DIMS scene sample entry; no MP4RA table registers it |
 | SampleEntry | `NONE` | QuickTime uncompressed sound entry; no MP4RA table registers it |
 | SampleEntry | `lav3` | AVS3 library sample entry the crate types; MP4RA registers the avs3 entry only |
+| SampleEntry | `secb` | 3GPP2 C.S0050-B 8.4.4 EVRC-B sample entry; MP4RA registers the EVRC, 13K and SMV entries but not this one |
+| SampleEntry | `secw` | 3GPP2 C.S0050-B 8.4.5 EVRC-WB sample entry; MP4RA registers the EVRC, 13K and SMV entries but not this one |
 | SampleEntry | `sowt` | QuickTime little-endian PCM entry; common in .mov files but no MP4RA table registers it |
+| SampleEntry | `svmr` | 3GPP2 C.S0050-B 8.4.8 VMR-WB sample entry; MP4RA registers the EVRC, 13K and SMV entries but not this one |
 | SampleEntryBox | `av2c` | AVS2 configuration box the crate types; no MP4RA table registers it |
 | SampleEntryBox | `av3c` | AVS3 configuration box the crate types; no MP4RA table registers it |
+| SampleEntryBox | `decb` | 3GPP2 C.S0050-B 8.4.4.2 EVRC-B decoder-specific box; no MP4RA table registers it |
+| SampleEntryBox | `decw` | 3GPP2 C.S0050-B 8.4.5.2 EVRC-WB decoder-specific box; no MP4RA table registers it |
+| SampleEntryBox | `devc` | 3GPP2 C.S0050-B 8.4.3.2 EVRC decoder-specific box; MP4RA registers the entry but not this box |
+| SampleEntryBox | `diST` | 3GPP TS 26.142 7.2.5 DIMS script types box; no MP4RA table registers it |
+| SampleEntryBox | `dimC` | 3GPP TS 26.142 7.2.5 DIMS scene configuration box; no MP4RA table registers it |
 | SampleEntryBox | `dOps` | Opus decoder configuration box (RFC 7845); no MP4RA table registers it |
 | SampleEntryBox | `ddts` | DTS decoder configuration box; MP4RA registers the DTS sample entries but not this box |
+| SampleEntryBox | `dqcp` | 3GPP2 C.S0050-B 8.4.6.2 13K decoder-specific box; MP4RA registers the entry but not this box |
+| SampleEntryBox | `dsmv` | 3GPP2 C.S0050-B 8.4.7.2 SMV decoder-specific box; MP4RA registers the entry but not this box |
+| SampleEntryBox | `dvmr` | 3GPP2 C.S0050-B 8.4.8.2 VMR-WB decoder-specific box; no MP4RA table registers it |
+| SampleEntryBox | `ftab` | 3GPP TS 26.245 5.16 font table box of the tx3g entry; MP4RA registers the entry but not this box |
 | SampleEntryBox | `la2c` | AVS2 library configuration box the crate types; no MP4RA table registers it |
 | SampleEntryBox | `lavc` | AVS3 library configuration box the crate types; no MP4RA table registers it |
 | ItemProperty | `a1lx` | AVIF layered-image-indexing property the crate types; no MP4RA table registers it |
@@ -595,6 +612,11 @@ all.
 | `sthd` | ISO/IEC 14496-12:2026 §12.6.2 | real: `MP4Box -diso` (Size 12, Version 0, Flags 0) | `mp4/stpp.mp4` |
 | `wide` | QuickTime File Format, Wide atom | real: `MP4Box -diso` (Size 8) | `audio/srat/qt-alac-v1.mov` |
 | `alac` | Apple `ALACMagicCookieDescription.txt`, "MP4/M4A File" and "Compatibility" | real: `MP4Box -diso` (`ALACConfigurationBox`) and `ffprobe -show_data` (extradata) | `mp4/alac/*`, `audio/srat/qt-alac-v1.mov` |
+| `tx3g`, `ftab`, `styl`, `dlay`, `tbox`, `twrp`, `hlit`, `blnk`, `href`, `krok` | 3GPP TS 26.245 §5.15 to §5.17 | real: `MP4Box -diso` and `MP4Box -ttxt` | `mp4/timed-text/*` |
+| `hclr`, `disp` | 3GPP TS 26.245 §5.17.1.2, §5.17.1.9 | clause-assembled: no installed tool writes them | — |
+| `dims`, `dimC`, `diST` | 3GPP TS 26.142 §7.2.5 | real: `MP4Box -diso` (GPAC writes `dimC` without version and flags) | `mp4/dims/gpac-dims.mp4` |
+| `sevc`/`devc`, `ssmv`/`dsmv`, `sqcp`/`dqcp` | 3GPP2 C.S0050-B §8.4.3, §8.4.7, §8.4.6 | real: `MP4Box -diso` | `mp4/3gpp2/*` |
+| `secb`/`decb`, `secw`/`decw`, `svmr`/`dvmr` | 3GPP2 C.S0050-B §8.4.4, §8.4.5, §8.4.8 | clause-assembled: no installed tool writes them | — |
 | `c608` | QuickTime File Format, closed captioning sample description | real: `MP4Box -diso` (Size 16) | private `candidates/shaka/cea608-track-init.mp4` |
 | `tran` | ISO/IEC 14496-15:2010 C.2.10 | clause-assembled: no fixture carries it and no installed tool writes it | — |
 | `Brand`, `HandlerType` | the tables above | real: `MP4Box -diso` (`isom`, `subt`, `qt  `, `soun`) | `mp4/stpp.mp4`, `audio/srat/qt-alac-v1.mov` |

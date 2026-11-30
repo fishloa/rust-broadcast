@@ -21,7 +21,7 @@ use std::process::Command;
 use std::time::Duration as StdDuration;
 
 use broadcast_common::Timestamp;
-use mpeg_ts::mux::{SectionInterval, SiMux};
+use dvb_si::mux::{SectionInterval, SiMux};
 use mpeg_ts::ts::TS_PACKET_SIZE;
 
 fn scratch_dir(name: &str) -> PathBuf {

@@ -13,7 +13,8 @@ use libfuzzer_sys::fuzz_target;
 const FOURCCS: &[&[u8; 4]] = &[
     b"avc1", b"avc3", b"hvc1", b"hev1", b"vvc1", b"mp4v", b"mp4a", b"enca", b"ac-3", b"ec-3",
     b"stpp", b"wvtt", b"av01", b"vp09", b"ac-4", b"Opus", b"fLaC", b"mha1", b"dtsc", b"avs3",
-    b"avst", b"lav3", b"lav2", b"rgan", b"xxxx", b"alac",
+    b"avst", b"lav3", b"lav2", b"rgan", b"xxxx", b"alac", b"tx3g", b"dims", b"sevc", b"sqcp",
+    b"svmr",
 ];
 
 // The NAL-unit sample-entry boxes keep every reserved bit and trailing byte,
@@ -21,6 +22,61 @@ const FOURCCS: &[&[u8; 4]] = &[
 const NALU_BOXES: &[&[u8; 4]] = &[
     b"seib", b"vsib", b"3sib", b"qlif", b"svmC", b"hvtC", b"lhvC", b"vvnC",
 ];
+
+// The timed text, DIMS and 3GPP2 child and modifier boxes write back byte for
+// byte whenever they parse.
+fn trip<T>(fourcc: &[u8; 4], body: &[u8])
+where
+    T: for<'a> Parse<'a, Error = isobmff::Error> + Serialize<Error = isobmff::Error>,
+{
+    let mut bytes = ((8 + body.len()) as u32).to_be_bytes().to_vec();
+    bytes.extend_from_slice(fourcc);
+    bytes.extend_from_slice(body);
+    if let Ok(value) = T::parse(&bytes) {
+        let mut out = vec![0u8; value.serialized_len()];
+        let n = value.serialize_into(&mut out).expect("a parsed box serializes");
+        assert_eq!(&out[..n], &bytes[..], "a parsed box writes back to its bytes");
+    }
+}
+
+fn trip_family(sel: u8, body: &[u8]) {
+    use isobmff::{dims, threegpp2 as t2, timed_text as tt};
+    match sel % 8 {
+        0 => {
+            trip::<tt::FontTableBox>(b"ftab", body);
+            trip::<tt::TextStyleBox>(b"styl", body);
+        }
+        1 => {
+            trip::<tt::TextHighlightBox>(b"hlit", body);
+            trip::<tt::TextHilightColorBox>(b"hclr", body);
+            trip::<tt::BlinkBox>(b"blnk", body);
+        }
+        2 => {
+            trip::<tt::TextKaraokeBox>(b"krok", body);
+            trip::<tt::TextScrollDelayBox>(b"dlay", body);
+        }
+        3 => {
+            trip::<tt::TextHyperTextBox>(b"href", body);
+            trip::<tt::TextboxBox>(b"tbox", body);
+        }
+        4 => {
+            trip::<tt::TextWrapBox>(b"twrp", body);
+            trip::<tt::DisparityBox>(b"disp", body);
+        }
+        5 => {
+            trip::<dims::SceneConfigurationBox>(b"dimC", body);
+            trip::<dims::DimsScriptTypesBox>(b"diST", body);
+        }
+        6 => {
+            trip::<t2::SpeechSpecificBox>(b"devc", body);
+            trip::<t2::SpeechSpecificBox>(b"dvmr", body);
+        }
+        _ => {
+            trip::<t2::SpeechSpecificBox>(b"dqcp", body);
+            trip::<t2::SpeechSpecificBox>(b"decw", body);
+        }
+    }
+}
 
 fn stsd(entry: &[u8]) -> Vec<u8> {
     let mut b = ((16 + entry.len()) as u32).to_be_bytes().to_vec();
@@ -51,6 +107,27 @@ fuzz_target!(|data: &[u8]| {
         && let Ok(entry) = isobmff::AlacSampleEntry::parse(&compact)
     {
         assert_eq!(entry.try_to_bytes().expect("alac entry serializes"), compact);
+    }
+    // The timed text, DIMS and 3GPP2 speech entries keep every child and
+    // every uncovered byte too, and so does one text sample.
+    let typed = match fourcc {
+        b"tx3g" => isobmff::timed_text::TextSampleEntry::parse(&compact)
+            .ok()
+            .map(|e| e.try_to_bytes().expect("tx3g entry serializes")),
+        b"dims" => isobmff::dims::DimsSampleEntry::parse(&compact)
+            .ok()
+            .map(|e| e.try_to_bytes().expect("dims entry serializes")),
+        b"sevc" | b"sqcp" | b"svmr" => isobmff::threegpp2::SpeechSampleEntry::parse(&compact)
+            .ok()
+            .map(|e| e.try_to_bytes().expect("3GPP2 entry serializes")),
+        _ => None,
+    };
+    if let Some(out) = typed {
+        assert_eq!(out, compact);
+    }
+    trip_family(sel, body);
+    if let Ok(sample) = isobmff::timed_text::TextSample::parse(body) {
+        assert_eq!(sample.try_to_bytes().expect("text sample serializes"), body);
     }
     let mut nalu = ((8 + body.len()) as u32).to_be_bytes().to_vec();
     nalu.extend_from_slice(NALU_BOXES[usize::from(sel) % NALU_BOXES.len()]);

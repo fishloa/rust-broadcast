@@ -39,7 +39,7 @@ pub use segments::alternative_clut::{
     AlternativeClutEntry, AlternativeClutSegment, ClutParameters, DynamicRangeColourGamut,
     OutputBitDepth,
 };
-pub use segments::clut_definition::{ClutDefinitionSegment, ClutEntry};
+pub use segments::clut_definition::{ClutDefinitionSegment, ClutEntry, RGBA_CHANNELS, Rgba};
 pub use segments::disparity_signalling::{
     DisparityRegion, DisparityShiftInterval, DisparityShiftUpdateSequence,
     DisparitySignallingSegment, Subregion,
@@ -48,7 +48,7 @@ pub use segments::display_definition::DisplayDefinitionSegment;
 pub use segments::end_of_display_set::EndOfDisplaySetSegment;
 pub use segments::object_data::{
     DataType, InterlacedPixelsData, ObjectCodingMethod, ObjectDataPayload, ObjectDataSegment,
-    PixelDataSubBlock, PixelRun, PixelRunIter, ProgressivePixelBlock,
+    PixelDataSubBlock, PixelDepth, PixelRun, PixelRunIter, ProgressivePixelBlock,
 };
 pub use segments::page_composition::{PageCompositionSegment, PageRegionEntry, PageState};
 pub use segments::region_composition::{

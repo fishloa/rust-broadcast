@@ -35,6 +35,13 @@ pub mod dts_core;
 mod error;
 pub mod facts;
 pub mod findings;
+#[cfg(any(
+    feature = "aac",
+    feature = "ac3",
+    feature = "dts",
+    feature = "mpeg-audio"
+))]
+pub mod frame;
 #[cfg(feature = "mpeg2")]
 pub mod h262;
 #[cfg(all(feature = "hevc", feature = "isobmff"))]
@@ -66,6 +73,8 @@ pub use aac_asc::{
     HeAacSignaling, SamplingFrequencyIndex, aac_channel_count, adts_header_len, build_adts_header,
     parse_adts_header,
 };
+#[cfg(feature = "ac3")]
+pub use ac3_syncframe::AC3_SYNCWORD_WIRE_BYTES;
 #[cfg(all(feature = "ac3", feature = "isobmff"))]
 pub use ac3_syncframe::ec3_specific_box_from_syncframes;
 #[cfg(feature = "ac3")]
@@ -89,6 +98,13 @@ pub use codec_config_ext::avc_config_from_sps_pps;
 pub use dts_core::{DTS_CORE_SYNC_WORD, DtsCoreFrame, DtsCoreFrameInfo, split_dts_core_frames};
 pub use error::{Error, Result};
 pub use findings::{Findings, ParseFinding};
+#[cfg(any(
+    feature = "aac",
+    feature = "ac3",
+    feature = "dts",
+    feature = "mpeg-audio"
+))]
+pub use frame::{FrameScan, FrameSplit, FrameSync, SyncParse, find_sync, split_frames_with_tail};
 #[cfg(feature = "mpeg2")]
 pub use h262::{SequenceDisplayExtension, SequenceHeaderGeometry};
 #[cfg(all(feature = "hevc", feature = "isobmff"))]
@@ -118,10 +134,15 @@ pub use nal::AvcNalUnitType;
 #[cfg(feature = "hevc")]
 pub use nal::HevcNalUnitType;
 pub use nal::{
-    AvcPictureParameterSet, AvcSequenceParameterSet, NalCodec, access_unit_is_idr,
-    access_unit_is_keyframe, access_unit_is_rap, avc_access_unit_parameter_sets, caption_cc_data,
-    is_idr_nal, is_keyframe_nal, nal_unit_type, recovery_point_sei,
+    AvcPictureParameterSet, AvcRecoveryPoint, AvcSequenceParameterSet, NalCodec, RapKind,
+    access_unit_is_idr, access_unit_is_keyframe, access_unit_is_rap,
+    avc_access_unit_parameter_sets, caption_cc_data, is_idr_nal, is_keyframe_nal,
+    is_leading_picture, nal_unit_type, rap_kind_of_access_unit, recovery_point_sei,
 };
+#[cfg(feature = "h264")]
+pub use nal::{avc_pps_ids, avc_slice_pps_id, avc_sps_id};
+#[cfg(feature = "hevc")]
+pub use nal::{hevc_pps_ids, hevc_slice_pps_id, hevc_sps_id};
 #[cfg(feature = "h264")]
 pub use slice_header::{
     AvcFieldInfo, AvcParamSets, AvcPicture, AvcSliceHeader, AvcSlicePps, decode_avc_slice_pps,

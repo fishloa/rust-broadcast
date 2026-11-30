@@ -12,13 +12,13 @@ use broadcast_core::{Parse, Serialize};
 use dvb_subtitle::{AnySegment, PesDataField};
 use mpeg_pes::{PesAssembler, StreamId};
 
-fn m6_bytes() -> Vec<u8> {
+pub(crate) fn m6_bytes() -> Vec<u8> {
     let path = test_fixtures::path("ts/m6-single.ts");
     fs::read(path).expect("fixture m6-single.ts must be present")
 }
 
 const PKT: usize = 188;
-const SUBTITLE_PID: u16 = 0x008C; // component in m6-single.ts carrying DVB subtitle
+pub(crate) const SUBTITLE_PID: u16 = 0x008C; // component in m6-single.ts carrying DVB subtitle
 // DVB subtitle is carried in private_stream_1 with data_identifier 0x20; the same
 // PID also multiplexes padding_stream (0xBE) PES, which are not subtitle.
 const PRIVATE_STREAM_1: StreamId = StreamId::new(0xBD);
@@ -40,7 +40,7 @@ fn ts_payload(p: &[u8]) -> Option<(u16, bool, &[u8])> {
 }
 
 /// Reassemble the subtitle PES packets on `pid` from a TS capture.
-fn subtitle_pes(ts: &[u8], pid: u16) -> Vec<Vec<u8>> {
+pub(crate) fn subtitle_pes(ts: &[u8], pid: u16) -> Vec<Vec<u8>> {
     let mut asm = PesAssembler::new();
     let mut out = Vec::new();
     for pkt in ts.chunks(PKT) {
@@ -66,7 +66,7 @@ fn subtitle_pes(ts: &[u8], pid: u16) -> Vec<Vec<u8>> {
 /// header — the 3 fixed header bytes at offset 6, `PES_header_data_length`
 /// at offset 8, then the payload (ISO/IEC 13818-1 Table 2-21) — so that
 /// payload is read directly here rather than from a packet the parser refuses.
-fn subtitle_payload(raw: &[u8]) -> Option<&[u8]> {
+pub(crate) fn subtitle_payload(raw: &[u8]) -> Option<&[u8]> {
     if raw.get(3) != Some(&PRIVATE_STREAM_1.get()) {
         return None;
     }

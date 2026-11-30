@@ -2,7 +2,8 @@
 //! sync-sample join for the codecs whose random-access points the container already flags
 //! (MPEG-2 video, AV1, VP9, VP8).
 
-use transmux::{CodecConfig, DropReason, JoinDecision, LiveJoin, RapKind, Sample};
+use broadcast_bitstream::RapKind;
+use transmux::{CodecConfig, DropReason, JoinDecision, LiveJoin, Sample};
 
 #[derive(Debug, Clone)]
 pub(crate) enum VideoJoin {
