@@ -29,7 +29,7 @@ fn wrapped(data: &[u8]) -> Vec<u8> {
 fuzz_target!(|data: &[u8]| {
     let stream = wrapped(data);
     let mut demux = StreamingPsDemux::new();
-    let mut mux = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL));
+    let mut mux = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX);
     let shifts = [
         0_i64,
         i64::from(data.get(0).copied().unwrap_or_default()),

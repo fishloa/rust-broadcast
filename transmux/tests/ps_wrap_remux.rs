@@ -56,7 +56,7 @@ fn remux(start_90k: u64, tag: &str) -> Timeline {
         .feed(&data, Timestamp::ZERO)
         .expect("feed the generated PS");
     demux.finish().expect("finish the demuxer");
-    let mut mux = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL));
+    let mut mux = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX);
     let mut timeline = Timeline::new();
     while let Some(event) = demux.poll() {
         match event {

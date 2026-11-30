@@ -450,7 +450,7 @@ fn fragmented_writer(bytes: &[u8], run: &Run) -> isobmff::writer::FragmentedWrit
     .expect("fragmented writer");
     writer.set_file_type(file_type(bytes));
     writer.set_movie_shell(shell);
-    writer.set_index_layout(run.index.clone());
+    writer.set_index_layout(run.index.clone(), run.fragments.len());
     writer
 }
 

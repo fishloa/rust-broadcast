@@ -13,6 +13,10 @@ All notable changes to this crate are documented here. The format follows
 
 ### Added
 
+- `read::{CatchupFold, CatchupSummary, CatchupWriter}`: the catch-up playlist built one chunk (one period) at a time, byte-identical to `render_catchup`; `merge` is now `CatchupFold` over whole lists. `FsArchive::periods` is public (#4358).
+
+### Added
+
 - `fs::enforce_retention(root, name, config)` and `Handover::retire`: bring
   an archive no recorder writes any more within its retention limits (whole
   periods, oldest first, every period counting as closed), under the

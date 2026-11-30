@@ -6,7 +6,7 @@ use test_harness::collect::Collected as Media;
 use transmux::dash::DashPackager;
 use transmux::ir::TrackSpec;
 use transmux::ll_dash::LlDashPackager;
-use transmux::segment_log::SegmentSummaryLog;
+use transmux::segment_log::{LogCapacity, SegmentSummaryLog};
 use transmux::{HlsPackager, SmoothPackager};
 
 /// Every track's spec, in presentation order.
@@ -140,7 +140,7 @@ pub fn smooth_parts(
     );
     let mut segmenter = transmux::SmoothSegmenter::new(specs(media), origin, target)?;
     let outputs = drive(&mut segmenter, media, broadcast_common::Timestamp::ZERO)?;
-    let mut log = SegmentSummaryLog::new();
+    let mut log = SegmentSummaryLog::with_capacity(LogCapacity::Unbounded);
     let mut segments = Vec::new();
     for output in outputs {
         if let MuxOutput::Segment(segment) = output {

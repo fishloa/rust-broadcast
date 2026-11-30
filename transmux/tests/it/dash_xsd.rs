@@ -375,7 +375,7 @@ fn trick_mode_dangling_reference_errors() {
 fn a_multi_period_mpd_validates_and_closes_each_period() {
     use transmux::Segmenter;
     use transmux::mux_stage::MuxOutput;
-    use transmux::segment_log::SegmentSummaryLog;
+    use transmux::segment_log::{LogCapacity, SegmentSummaryLog};
 
     let Some(schema) = test_fixtures::process::xsd::dash_mpd_schema("dc1_multi_period") else {
         return;
@@ -390,7 +390,7 @@ fn a_multi_period_mpd_validates_and_closes_each_period() {
     .expect("segmenter");
     let outputs = crate::discontinuity::drive_fixed(&mut segmenter, &two, None)
         .expect("a forward break is expressible");
-    let mut log = SegmentSummaryLog::new();
+    let mut log = SegmentSummaryLog::with_capacity(LogCapacity::Unbounded);
     for output in outputs {
         if let MuxOutput::Segment(segment) = output {
             log.push(&segment).expect("summary");

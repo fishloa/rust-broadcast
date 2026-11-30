@@ -7,6 +7,8 @@
 - A range reply slices the source `Bytes` instead of copying the span (#4469).
 - The in-progress segment path no longer prints a request-controlled name to stderr, and a guard bans `eprintln!` in production code (#4468).
 - A program moved to its own archive archives its backlog against the init each segment was closed under (#4455).
+- A `Range` reply slices the shared body (`Bytes::slice_ref`) instead of copying the range (#4363).
+- `GET catchup.m3u8` without `window_secs` streamed no longer materialises the whole archive several times: it reads period by period (two passes, the second streaming the body), so a request holds one period plus the response chunk; reads still go through the route's `catchup_concurrent_scans` permits. A sequence number claimed by an out-of-order later period is dropped as a conflict (#4358).
 
 ### Changed
 

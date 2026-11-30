@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Probe::new` and `Probe::with_config` take the caller's `PcrLimits` (`discontinuity_guard`, `ewma_alpha`); `Default for Probe` and the fixed 10 s guard and 0.1 smoothing are gone (#4394).
 
 ### Breaking
-
+- `run_structural_checks(ts, max_findings)` takes the finding cap of `media-doctor`'s `Report`; findings past it are still counted in `compliance_probe_structural_findings_total` (#4357).
 - The wire-format contract types now come from `broadcast-core`.
 
 ## [0.11.0] - 2026-11-22

@@ -80,6 +80,9 @@ pub struct FragmentedWriter {
     position: u64,
     index: FragmentIndex,
     written: Vec<WrittenFragment>,
+    mfra_window: usize,
+    sidx_window: usize,
+    unindexed: u64,
 }
 
 impl FragmentedWriter {
@@ -110,6 +113,9 @@ impl FragmentedWriter {
             position: 0,
             index: FragmentIndex::default(),
             written: Vec::new(),
+            mfra_window: 0,
+            sidx_window: 0,
+            unindexed: 0,
         })
     }
 
@@ -197,9 +203,14 @@ impl FragmentedWriter {
         self.position
     }
 
-    /// Regenerate the index boxes around the fragments from `index`'s forms.
-    pub fn set_index_layout(&mut self, index: FragmentIndex) {
+    /// Regenerate the index boxes around the fragments from `index`'s forms,
+    /// built over the most recent `window` flushed fragments (see
+    /// [`FragmentedWriter::with_mfra`] for what the window means).
+    pub fn set_index_layout(&mut self, index: FragmentIndex, window: usize) {
         self.index = index;
+        self.mfra_window = window;
+        self.sidx_window = window;
+        self.trim_written();
     }
 
     /// The index layout this writer regenerates.
@@ -208,10 +219,64 @@ impl FragmentedWriter {
         &self.index
     }
 
-    /// Emit a trailing `mfra` over the flushed fragments, in one `tfra` per
-    /// track with one-byte variable fields and 64-bit times.
-    pub fn with_mfra(&mut self, enabled: bool) -> &mut Self {
-        self.index.mfra = enabled.then(|| {
+    /// How many flushed fragments the index no longer describes, because they
+    /// fell outside the index window or were
+    /// flushed before an index form was set.
+    #[must_use]
+    pub fn unindexed_fragments(&self) -> u64 {
+        self.unindexed
+    }
+
+    /// How many fragment records the writer holds for its index.
+    #[must_use]
+    pub fn indexed_fragments(&self) -> usize {
+        self.written.len()
+    }
+
+    fn index_window(&self) -> usize {
+        let mfra = if self.index.mfra.is_some() {
+            self.mfra_window
+        } else {
+            0
+        };
+        let sidx = if self.index.sidx.is_some() {
+            self.sidx_window
+        } else {
+            0
+        };
+        mfra.max(sidx)
+    }
+
+    fn record_written(&mut self, written: WrittenFragment) {
+        self.written.push(written);
+        self.trim_written();
+    }
+
+    fn trim_written(&mut self) {
+        let window = self.index_window();
+        if self.written.len() > window {
+            let excess = self.written.len() - window;
+            self.written.drain(..excess);
+            self.unindexed = self
+                .unindexed
+                .saturating_add(u64::try_from(excess).unwrap_or(u64::MAX));
+        }
+    }
+
+    /// Emit a trailing `mfra` over the `window` most recent flushed
+    /// fragments (`None` emits none), in one `tfra` per track with one-byte
+    /// variable fields and 64-bit times.
+    ///
+    /// The writer keeps one small record per fragment of the window and no
+    /// more, so its memory is bounded by the caller's `window`; when more
+    /// fragments have been flushed the oldest fall out of the index, which
+    /// then describes the window, not the whole stream, and are counted in
+    /// [`FragmentedWriter::unindexed_fragments`]. A whole-file index passes
+    /// the file's fragment count. With no index form requested nothing is
+    /// kept.
+    pub fn with_mfra(&mut self, window: Option<usize>) -> &mut Self {
+        self.mfra_window = window.unwrap_or(0);
+        self.index.mfra = window.map(|_| {
             let tracks = self
                 .tracks
                 .iter()
@@ -223,19 +288,24 @@ impl FragmentedWriter {
                 .collect();
             MfraForm { tracks }
         });
+        self.trim_written();
         self
     }
 
-    /// Emit a leading segment index over the flushed fragments, on the first
-    /// track's timeline.
-    pub fn with_sidx(&mut self, enabled: bool) -> &mut Self {
-        self.index.sidx = if enabled {
+    /// Emit a leading segment index over the `window` most recent flushed
+    /// fragments (`None` emits none), on the first track's timeline; the
+    /// window bounds the writer's memory as for
+    /// [`FragmentedWriter::with_mfra`].
+    pub fn with_sidx(&mut self, window: Option<usize>) -> &mut Self {
+        self.sidx_window = window.unwrap_or(0);
+        self.index.sidx = if window.is_some() {
             self.tracks
                 .first()
                 .map(|track| SegmentIndexForm::new(track.setup.track_id, track.setup.timescale))
         } else {
             None
         };
+        self.trim_written();
         self
     }
 
@@ -360,7 +430,7 @@ impl FragmentedWriter {
         let start = self.position;
         let fragment = fragmented_segment(&fragment_tracks, &options)?;
         let written = self.written_fragment(&fragment_tracks, layout.as_ref(), start, &fragment)?;
-        self.written.push(written);
+        self.record_written(written);
         self.position =
             self.position
                 .saturating_add(u64::try_from(fragment.bytes.len()).map_err(|_| {

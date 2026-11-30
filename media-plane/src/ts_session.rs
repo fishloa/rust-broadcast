@@ -599,7 +599,7 @@ pub mod test_support {
     /// Mux a whole `Media` through one TS muxer stage, collecting its bytes.
     #[cfg(test)]
     pub fn mux_ts(media: &test_harness::collect::Collected) -> Vec<u8> {
-        let mut stage = TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL));
+        let mut stage = TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL), u64::MAX);
         let outputs = test_harness::collect::drive(
             &mut stage,
             media,
@@ -703,7 +703,7 @@ pub mod test_support {
         use broadcast_common::stage::Stage;
         use transmux::mux_stage::MuxInput;
 
-        let mut stage = TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL));
+        let mut stage = TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL), u64::MAX);
         stage
             .feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)
             .expect("announce track");

@@ -69,6 +69,15 @@ pub struct ProgressiveMuxStage {
     ready: VecDeque<MuxOutput>,
 }
 
+/// A write's bytes as shared `Bytes`, taking a buffer the writer handed over
+/// by value instead of copying it.
+fn owned_bytes(bytes: Cow<'_, [u8]>) -> Bytes {
+    match bytes {
+        Cow::Owned(buffer) => Bytes::from(buffer),
+        Cow::Borrowed(slice) => Bytes::copy_from_slice(slice),
+    }
+}
+
 impl core::fmt::Debug for ProgressiveMuxStage {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("ProgressiveMuxStage")
@@ -116,7 +125,7 @@ impl ProgressiveMuxStage {
             Limits::default(),
         )?;
         for write in writer.header() {
-            let bytes = Bytes::copy_from_slice(&write.bytes);
+            let bytes = owned_bytes(write.bytes);
             self.emit(write.offset, bytes);
         }
         self.writer = Some(writer);
@@ -199,7 +208,7 @@ impl ProgressiveMuxStage {
             let bytes = if shared {
                 sample.data.clone()
             } else {
-                Bytes::copy_from_slice(&write.bytes)
+                owned_bytes(write.bytes)
             };
             self.emit(write.offset, bytes);
         }
@@ -286,7 +295,7 @@ impl Stage for ProgressiveMuxStage {
             }
         };
         for write in trailer {
-            let bytes = Bytes::copy_from_slice(&write.bytes);
+            let bytes = owned_bytes(write.bytes);
             self.emit(write.offset, bytes);
         }
         self.writer = Some(writer);

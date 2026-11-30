@@ -181,3 +181,31 @@ fn window_log_keeps_exactly_n_segments_and_the_live_mpd_slides() {
         "the slid window's first retained segment duration is now 100"
     );
 }
+
+const BOUNDARY_SEGMENTS: u64 = 100_000;
+const BOUNDARY_WINDOW: usize = 8;
+
+#[test]
+fn window_log_trims_period_boundaries_to_its_window() {
+    let id = TrackId::new(1);
+    let capacity = LogCapacity::Window(NonZeroUsize::new(BOUNDARY_WINDOW).expect("window"));
+    let mut log = SegmentSummaryLog::with_capacity(capacity);
+    for sequence in 0..BOUNDARY_SEGMENTS {
+        let start = sequence * 100;
+        log.push_part(&part(id, start, 100), true).expect("push");
+        log.push_boundary(transmux::segment_log::PeriodBoundary {
+            sequence,
+            track: id,
+            start,
+            timescale: 1000,
+        });
+    }
+    let boundaries = log.period_boundaries();
+    assert!(
+        boundaries.len() <= BOUNDARY_WINDOW + 1,
+        "{} boundaries kept",
+        boundaries.len()
+    );
+    let oldest = log.track(id).and_then(|t| t.runs().next().map(|r| r.start));
+    assert!(boundaries.iter().any(|b| Some(b.start) <= oldest));
+}

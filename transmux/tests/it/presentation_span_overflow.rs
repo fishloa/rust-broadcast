@@ -142,7 +142,9 @@ fn a_finite_enormous_span_renders_and_a_zero_timescale_is_an_error() {
     // absurd but never infinite: the renderer must refuse a span the
     // `DecimalSeconds` constructor cannot represent rather than panic on it.
     let spec = avc_spec();
-    let mut log = transmux::segment_log::SegmentSummaryLog::new();
+    let mut log = transmux::segment_log::SegmentSummaryLog::with_capacity(
+        transmux::segment_log::LogCapacity::Unbounded,
+    );
     log.push_part(
         &transmux::mux_stage::TrackPart {
             track: spec.track_id,
@@ -163,7 +165,9 @@ fn a_finite_enormous_span_renders_and_a_zero_timescale_is_an_error() {
     assert!(playlist.contains("#EXTINF:"), "playlist:\n{playlist}");
     // A zero timescale has no honest seconds value: a typed error, not a
     // division by zero.
-    let mut zero = transmux::segment_log::SegmentSummaryLog::new();
+    let mut zero = transmux::segment_log::SegmentSummaryLog::with_capacity(
+        transmux::segment_log::LogCapacity::Unbounded,
+    );
     zero.push_part(
         &transmux::mux_stage::TrackPart {
             track: spec.track_id,

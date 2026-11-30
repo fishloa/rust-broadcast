@@ -932,7 +932,9 @@ pub fn append_iframe_track(media: &mut Collected, index: usize) -> Result<(), tr
 /// A summary log for a whole [`Collected`] as one segment per track: the bridge
 /// for a caller that still holds the samples.
 pub fn segment_log(media: &Collected) -> transmux::segment_log::SegmentSummaryLog {
-    let mut log = transmux::segment_log::SegmentSummaryLog::new();
+    let mut log = transmux::segment_log::SegmentSummaryLog::with_capacity(
+        transmux::segment_log::LogCapacity::Unbounded,
+    );
     for track in &media.tracks {
         let duration: u64 = track
             .samples

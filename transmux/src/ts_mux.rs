@@ -593,6 +593,7 @@ const PSI_SECTIONS_PER_REPEAT: usize = 2;
 #[derive(Debug, Clone)]
 pub struct TsMuxStage {
     psi_interval: Option<Duration>,
+    held_limit_bytes: u64,
     psi_interval_ticks: Option<u64>,
     /// Announced tracks, in announcement order (the PID / `stream_id`
     /// assignment order).
@@ -672,10 +673,18 @@ impl TsMuxStage {
     /// A muxer repeating PAT/PMT every `psi_interval` of media time (`None`,
     /// or a zero interval, writes them once only). Callers that want the
     /// usual repetition pass [`DEFAULT_PSI_INTERVAL`].
-    pub fn new(psi_interval: Option<Duration>) -> Self {
+    ///
+    /// `held_limit_bytes` is the most the muxer holds back while the PCR
+    /// track has produced nothing to release against (a video track that
+    /// stalls or never starts): past it the oldest held packets are written
+    /// without waiting, so the stream carries no PCR for that stretch rather
+    /// than the muxer growing without bound. The limit is the caller's, with no
+    /// default; a caller muxing a finite input may state `u64::MAX`.
+    pub fn new(psi_interval: Option<Duration>, held_limit_bytes: u64) -> Self {
         let interval = psi_interval.filter(|d| !d.is_zero());
         Self {
             psi_interval: interval,
+            held_limit_bytes,
             psi_interval_ticks: interval.map(psi_interval_ticks),
             tracks: Vec::new(),
             origin: None,
@@ -977,8 +986,14 @@ impl TsMuxStage {
     /// before the first insertion of any gap that could still open (its
     /// insertions start strictly after that bound).
     fn release_ready(&mut self) -> Result<()> {
-        let (Some(fed), Some(previous)) = (self.last_fed_at, self.last_pcr_at) else {
+        let Some(fed) = self.last_fed_at else {
             return Ok(());
+        };
+        let Some(previous) = self.last_pcr_at else {
+            let kept = usize::try_from(self.held_limit_bytes / TS_PACKET_SIZE as u64)
+                .unwrap_or(usize::MAX);
+            let excess = self.pending.len().saturating_sub(kept);
+            return self.emit(excess);
         };
         // A key equal to the one just fed may still be shared by a sample of an
         // earlier track fed next (two tracks can round onto one 90 kHz tick),
@@ -1119,7 +1134,7 @@ impl Stage for TsMuxStage {
 /// test that already holds the IR uses.
 #[cfg(test)]
 pub(crate) fn mux_media_with(media: &Media, psi_interval: Option<Duration>) -> Result<Vec<u8>> {
-    let mut stage = TsMuxStage::new(psi_interval);
+    let mut stage = TsMuxStage::new(psi_interval, u64::MAX);
     let outputs = crate::collect::drive(&mut stage, media, Timestamp::ZERO)?;
     let mut bytes = Vec::new();
     for output in outputs {
@@ -3151,7 +3166,7 @@ mod tests {
         /// the packets of the resulting stream.
         fn play(break_on: Option<TrackId>) -> Vec<Seen> {
             let (tracks, _) = pair();
-            let mut stage = TsMuxStage::new(None);
+            let mut stage = TsMuxStage::new(None, u64::MAX);
             for track in &tracks {
                 stage
                     .feed(

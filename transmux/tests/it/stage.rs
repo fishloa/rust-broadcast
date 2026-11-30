@@ -543,6 +543,7 @@ fn generic_drive_helper_also_spans_segmenter_stages() {
         timescale(1000),
         Duration::from_millis(100),
         4,
+        transmux::segment_log::LogCapacity::Unbounded,
     )
     .unwrap();
     let mut oracle_ll_out: Vec<transmux::mux_stage::MuxOutput> = Vec::new();
@@ -564,6 +565,7 @@ fn generic_drive_helper_also_spans_segmenter_stages() {
         timescale(1000),
         Duration::from_millis(100),
         4,
+        transmux::segment_log::LogCapacity::Unbounded,
     )
     .unwrap();
     let stage_ll_out = drive(&mut stage_ll, mux_inputs(samples.clone()));
@@ -818,6 +820,7 @@ fn ll_segmenter_mixed_api_delivers_each_output_exactly_once() {
         timescale(1000),
         Duration::from_millis(100),
         4,
+        transmux::segment_log::LogCapacity::Unbounded,
     )
     .unwrap();
     let mut oracle_out: Vec<transmux::mux_stage::MuxOutput> = Vec::new();
@@ -833,8 +836,14 @@ fn ll_segmenter_mixed_api_delivers_each_output_exactly_once() {
          than Stage::poll's partial drain can cover"
     );
 
-    let mut mixed =
-        LlSegmenter::new(vec![track], timescale(1000), Duration::from_millis(100), 4).unwrap();
+    let mut mixed = LlSegmenter::new(
+        vec![track],
+        timescale(1000),
+        Duration::from_millis(100),
+        4,
+        transmux::segment_log::LogCapacity::Unbounded,
+    )
+    .unwrap();
     let mut mixed_out: Vec<transmux::mux_stage::MuxOutput> = Vec::new();
     let mut samples = samples.into_iter();
     let batch = 30;

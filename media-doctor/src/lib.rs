@@ -51,7 +51,7 @@ pub use hls_validator::check_hls_playlist;
 #[cfg(feature = "std")]
 pub use mp4_stream::check_mp4_file;
 pub use playlist::check_playlist;
-pub use report::{Finding, Location, Report, Severity, StreamLocator};
+pub use report::{Finding, Location, Report, Severity, StreamLocator, Suppressed};
 pub use watch::{ConformanceSample, PidFlag, WatchSnapshot, WatchState};
 #[cfg(feature = "metrics")]
 pub use watch_metrics::{publish as publish_metrics, render as render_metrics};
@@ -99,7 +99,8 @@ pub trait DiagnosticScan {
 
 /// Run every registered [`Diagnostic`] against a TS buffer.
 pub fn run_all(ts: &[u8], diagnostics: &[&dyn Diagnostic], report: &mut Report) {
-    let mut runner = DiagnosticRunner::new(diagnostics, &pmt_index_for(ts, diagnostics));
+    let mut runner =
+        DiagnosticRunner::new(diagnostics, &pmt_index_for(ts, diagnostics), report.cap());
     for packet in ts.chunks_exact(mpeg_ts::ts::TS_PACKET_SIZE) {
         runner.feed(packet);
     }
@@ -133,12 +134,16 @@ pub struct DiagnosticRunner {
 }
 
 impl DiagnosticRunner {
-    /// Build one scan per diagnostic.
+    /// Build one scan per diagnostic, each keeping at most `finding_cap`
+    /// findings in its own report (the rest are counted per rule).
     #[must_use]
-    pub fn new(diagnostics: &[&dyn Diagnostic], pmt: &PmtStreamIndex) -> Self {
+    pub fn new(diagnostics: &[&dyn Diagnostic], pmt: &PmtStreamIndex, finding_cap: usize) -> Self {
         Self {
             scans: diagnostics.iter().map(|d| d.scan(pmt)).collect(),
-            reports: diagnostics.iter().map(|_| Report::new()).collect(),
+            reports: diagnostics
+                .iter()
+                .map(|_| Report::with_cap(finding_cap))
+                .collect(),
         }
     }
 

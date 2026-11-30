@@ -31,7 +31,7 @@ fn clean_stream() -> Vec<u8> {
 #[test]
 fn clean_stream_does_not_allocate_per_packet() {
     let ts = clean_stream();
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     let (_, snap) = ThreadCounting::measure(|| CcAnomalyCheck.run(&ts, &mut report));
     assert!(report.findings().is_empty(), "stream must be clean");
     assert!(
