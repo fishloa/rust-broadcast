@@ -19,6 +19,7 @@ use bytes::Bytes;
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{SegmentCursor, SegmentCursorItem, SegmentEntry, Trunk};
 
+use crate::feed::RecorderFeed;
 use crate::layout::{self, ArchiveFile, ProgramArchive, SeedFile};
 use crate::read::{
     ArchiveScan, ArchivedSegment, PeriodPlaylist, PlaylistError, ReadError, SeqConflict,
@@ -56,6 +57,14 @@ pub enum FsError {
         #[source]
         source: std::io::Error,
     },
+    /// A programme change's period roll failed; it is retried by the next
+    /// poll.
+    #[error("programme roll failed: {source}")]
+    Programme {
+        /// What stopped the roll.
+        #[source]
+        source: Box<FsError>,
+    },
     /// Another recorder holds the archive directory's single-writer lock.
     #[error("archive directory {} is locked by another recorder", path.display())]
     Locked {
@@ -82,14 +91,16 @@ fn io_error(path: PathBuf, op: crate::writer::StoreOpKind, source: std::io::Erro
 }
 
 /// The blocking archive recorder: one [`ArchiveWriter`], one pinning
-/// [`SegmentCursor`] on the Trunk, and the archive's directory.
+/// [`SegmentCursor`] on the Trunk, the archive's directory, and the
+/// [`RecorderFeed`] the ingest side queues inits and EIT bytes on.
 ///
-/// [`Self::poll`] is the only driver. `FsRecorder` does not implement
-/// `media_plane::egress::SegmentEgress`: that trait hands over one cursor
-/// item with no monotonic time, no wall time and no fMP4 init generations,
-/// so a period could never roll on `period_duration` (and periods-only
-/// retention would never evict) and an fMP4 archive would drop every segment
-/// as arriving before its init.
+/// [`Self::poll`] is the only driver: every disk write, the period roll a
+/// programme change causes included, happens there. `FsRecorder` does not
+/// implement `media_plane::egress::SegmentEgress`: that trait hands over one
+/// cursor item with no monotonic time, no wall time and no fMP4 init
+/// generations, so a period could never roll on `period_duration` (and
+/// periods-only retention would never evict) and an fMP4 archive would drop
+/// every segment as arriving before its init.
 ///
 /// ```compile_fail
 /// fn egress<E: media_plane::egress::SegmentEgress>() {}
@@ -101,10 +112,12 @@ pub struct FsRecorder {
     trunk: Arc<Trunk>,
     dir: PathBuf,
     _lock: File,
-    tracker: Option<dvb_si::epg::PresentEventTracker>,
+    feed: RecorderFeed,
     container: ArchiveContainer,
     retry: Option<(SegmentCursorItem, u8)>,
     programme_retry: Option<dvb_si::epg::PresentEventChange>,
+    init_fed: bool,
+    wall_anchor: Option<(Timestamp, jiff::Timestamp)>,
 }
 
 /// How many times one cursor item is retried after a store failure before it
@@ -122,7 +135,8 @@ enum Execution {
 impl FsRecorder {
     /// Create a recorder for the archive `name` under `root`, adopt the
     /// periods already on disk, and pin a segment cursor on `trunk` with the
-    /// configured overrun policy.
+    /// configured overrun policy. The recorder gets a feed of its own
+    /// ([`Self::feed`]) tracking `config.programme_service`.
     ///
     /// The directory is created if absent and guarded by an exclusive advisory
     /// lock on [`layout::LOCK_FILE_NAME`] (`File::try_lock`), held until the
@@ -156,18 +170,22 @@ impl FsRecorder {
         trunk: &Arc<Trunk>,
     ) -> Result<Self, FsError> {
         let overrun = config.overrun;
+        let feed = RecorderFeed::new(config.programme_service);
         let dir = layout::route_dir(root, &name);
         let lock = Self::lock(&dir)?;
-        Self::open(dir, lock, config, trunk, || trunk.pin_segments(overrun))
+        Self::open(dir, lock, config, trunk, feed, || {
+            trunk.pin_segments(overrun)
+        })
     }
 
     /// As [`Self::new`], but recording from `cursor`, a pinning cursor the
     /// host took on `trunk` earlier (with the configured overrun policy), so
-    /// no segment closed since then is missed. The cursor is taken out of
-    /// `cursor` only when the recorder is created; on an error it stays, so
-    /// the host can retry, for example once the recorder holding the
-    /// directory's lock has been dropped ([`FsError::Locked`]). With `None`
-    /// a fresh cursor is pinned, as [`Self::new`] does.
+    /// no segment closed since then is missed, and taking its inits and
+    /// programme changes from `feed`. The cursor is taken out of `cursor`
+    /// only when the recorder is created; on an error it stays, so the host
+    /// can retry, for example once the recorder holding the directory's lock
+    /// has been dropped ([`FsError::Locked`]). With `None` a fresh cursor is
+    /// pinned, as [`Self::new`] does.
     ///
     /// # Errors
     ///
@@ -178,23 +196,24 @@ impl FsRecorder {
         config: ArchiveConfig,
         trunk: &Arc<Trunk>,
         cursor: &mut Option<SegmentCursor>,
+        feed: RecorderFeed,
     ) -> Result<Self, FsError> {
         let overrun = config.overrun;
         let dir = layout::route_dir(root, &name);
         let lock = Self::lock(&dir)?;
-        Self::open(dir, lock, config, trunk, || {
+        Self::open(dir, lock, config, trunk, feed, || {
             cursor.take().unwrap_or_else(|| trunk.pin_segments(overrun))
         })
     }
 
     /// The recorder of a new run on this recorder's archive (a host replacing
     /// its source, for example after a reconnect), recording from `cursor`
-    /// on `trunk` as [`Self::with_cursor`] does. It takes over this
-    /// recorder's directory lock, which is never released in between: a
-    /// release followed by a fresh [`Self::with_cursor`] can be refused
-    /// while a process the host spawns at that moment briefly shares the
-    /// lock's file description. The archive is re-seeded from disk, so the
-    /// new run opens a new period, as after [`Self::new`].
+    /// on `trunk` and fed by `feed`, as [`Self::with_cursor`] does. It takes
+    /// over this recorder's directory lock, which is never released in
+    /// between: a release followed by a fresh [`Self::with_cursor`] can be
+    /// refused while a process the host spawns at that moment briefly shares
+    /// the lock's file description. The archive is re-seeded from disk, so
+    /// the new run opens a new period, as after [`Self::new`].
     ///
     /// # Errors
     ///
@@ -205,10 +224,11 @@ impl FsRecorder {
         config: ArchiveConfig,
         trunk: &Arc<Trunk>,
         cursor: &mut Option<SegmentCursor>,
+        feed: RecorderFeed,
     ) -> Result<Self, FsError> {
         let overrun = config.overrun;
         let Self { dir, _lock, .. } = self;
-        Self::open(dir, _lock, config, trunk, || {
+        Self::open(dir, _lock, config, trunk, feed, || {
             cursor.take().unwrap_or_else(|| trunk.pin_segments(overrun))
         })
     }
@@ -240,102 +260,99 @@ impl FsRecorder {
         lock: File,
         config: ArchiveConfig,
         trunk: &Arc<Trunk>,
+        feed: RecorderFeed,
         cursor: impl FnOnce() -> SegmentCursor,
     ) -> Result<Self, FsError> {
         let container = config.container;
-        let mut existing = Vec::new();
-        let mut stale_temps = Vec::new();
-        match fs::read_dir(&dir) {
-            Ok(entries) => {
-                for entry in entries {
-                    let entry = entry
-                        .map_err(|e| io_error(dir.clone(), crate::writer::StoreOpKind::List, e))?;
-                    let file_name = entry.file_name();
-                    let Some(file_name) = file_name.to_str() else {
-                        continue;
-                    };
-                    if let Some(period) = layout::classify_playlist_tmp(file_name) {
-                        let path = entry.path();
-                        fs::remove_file(&path)
-                            .map_err(|e| io_error(path, crate::writer::StoreOpKind::Remove, e))?;
-                        stale_temps.push(period);
-                    } else if let Some(file) = layout::classify(file_name, container) {
-                        let bytes = entry
-                            .metadata()
-                            .map_err(|e| {
-                                io_error(dir.clone(), crate::writer::StoreOpKind::List, e)
-                            })?
-                            .len();
-                        existing.push(SeedFile::new(file, bytes));
-                    }
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => {
-                return Err(io_error(dir.clone(), crate::writer::StoreOpKind::List, e));
-            }
-        }
-        let mut writer = ArchiveWriter::new(config.clone())?;
+        let (existing, stale_temps) = list_archive(&dir, container)?;
+        let mut writer = ArchiveWriter::new(config)?;
         writer.seed(&existing)?;
         writer.note_stale_temp_playlists(&stale_temps)?;
         let cursor = cursor();
-        let tracker = config
-            .programme_service
-            .map(dvb_si::epg::PresentEventTracker::new);
         Ok(Self {
             writer,
             cursor,
             trunk: Arc::clone(trunk),
             dir,
             _lock: lock,
-            tracker,
+            feed,
             container,
             retry: None,
             programme_retry: None,
+            init_fed: false,
+            wall_anchor: None,
         })
     }
 
-    /// A cheap "is there anything to do" check; see
-    /// [`ArchiveWriter::needs_poll`].
+    /// The handle the ingest side feeds this recorder through.
     #[must_use]
-    pub fn needs_poll(
-        &self,
-        latest_closed: Option<SegmentSeq>,
-        latest_init: Option<&[u8]>,
-    ) -> bool {
-        self.writer.needs_poll(latest_closed, latest_init)
+    pub fn feed(&self) -> &RecorderFeed {
+        &self.feed
     }
 
-    /// Drain the cursor and execute every plan the writer produces.
+    /// A cheap "is there anything to do" check: a closed segment this
+    /// recorder has not archived (`latest_closed` is the Trunk's newest), an
+    /// init or programme change waiting on the feed, or a retry. When this is
+    /// `false` the host can skip the poll entirely.
+    #[must_use]
+    pub fn needs_poll(&self, latest_closed: Option<SegmentSeq>) -> bool {
+        self.retry.is_some()
+            || self.programme_retry.is_some()
+            || self.feed.has_input()
+            || self
+                .writer
+                .needs_poll(latest_closed, self.feed.current_init().as_deref())
+    }
+
+    /// Take what the feed queued, act on a programme change, and drain the
+    /// cursor, executing every plan the writer produces. Blocking.
     ///
-    /// `wall` supplies a segment's wall-clock time (an
-    /// `EXT-X-PROGRAM-DATE-TIME`), and `inits` the fMP4 init generations
-    /// closed since the last poll. Blocking.
+    /// `now` is the caller's monotonic clock (period age). `now_wall` is the
+    /// wall-clock time now; the first poll that sees a closed segment
+    /// anchors the Trunk timeline to it at the end of the newest closed
+    /// segment, and every archived segment's `EXT-X-PROGRAM-DATE-TIME` is
+    /// placed from that anchor by its timeline position, so a backlog drained
+    /// by a recorder that started late keeps the times its segments closed
+    /// at. With `None` no segment carries a wall-clock time (and a
+    /// configuration that tracks programmes rejects every segment).
     ///
     /// A store failure that leaves its record uncommitted keeps that item and
     /// retries it on the next poll (`MAX_RETRIES` times); after the budget it
     /// is dropped as a counted gap and a [`WriterEvent::Gap`] is emitted. An
     /// I/O error is still returned once so the caller can log it; the item
     /// stays queued. A failure after the record landed consumes the input and
-    /// is not retried.
+    /// is not retried. A programme roll that fails is kept and retried by the
+    /// next poll (a newer change replaces it) and reported as
+    /// [`FsError::Programme`].
     ///
     /// # Errors
     ///
     /// [`FsError::Archive`] when the writer rejects an input; [`FsError::Io`]
-    /// for a store failure (the input is retained for the next poll).
+    /// for a store failure (the input is retained for the next poll);
+    /// [`FsError::Programme`] when the programme roll failed.
     pub fn poll(
         &mut self,
         now: Timestamp,
-        wall: impl Fn(&SegmentEntry) -> Option<jiff::Timestamp>,
-        inits: &[InitGeneration],
+        now_wall: Option<jiff::Timestamp>,
     ) -> Result<(), FsError> {
         self.writer
             .set_latest_closed(self.trunk.last_closed_segment());
-        self.writer.on_inits(inits)?;
+        let taken = self.feed.take();
+        self.feed_inits(taken.inits, taken.current_init)?;
+        if self.wall_anchor.is_none()
+            && let Some(wall) = now_wall
+            && let Some(end) = self.trunk.last_closed_segment_end()
+        {
+            self.wall_anchor = Some((end, wall));
+        }
         let tick = self.writer.on_tick(now)?;
         let _ = self.handle_step(tick)?;
+        let retry = self.programme_retry.take();
+        if let Some(change) = taken.change.or(retry) {
+            self.apply_programme(change)?;
+        }
         if let Some((item, attempts)) = self.retry.take() {
-            match self.process(&item, now, &wall) {
+            match self.process(&item, now) {
                 Ok(Execution::Consumed) => {}
                 Ok(Execution::Retry) => {
                     self.schedule_retry(item, attempts.saturating_add(1), now);
@@ -351,7 +368,7 @@ impl FsRecorder {
             let Some(item) = self.cursor.poll() else {
                 break;
             };
-            match self.process(&item, now, &wall) {
+            match self.process(&item, now) {
                 Ok(Execution::Consumed) => {}
                 Ok(Execution::Retry) => {
                     self.schedule_retry(item, 1, now);
@@ -359,65 +376,6 @@ impl FsRecorder {
                 }
                 Err(error) => {
                     self.schedule_retry(item, 1, now);
-                    return Err(error);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Feed raw MPEG-2 TS bytes for EIT present/following tracking. A no-op
-    /// unless the configuration names a programme service. Blocking (a
-    /// transition rolls the period).
-    ///
-    /// A transition whose close plan fails is kept and retried by the next
-    /// call rather than discarded.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::poll`].
-    pub fn feed_si(&mut self, ts: &[u8]) -> Result<(), FsError> {
-        let Some(mut tracker) = self.tracker.take() else {
-            return Ok(());
-        };
-        tracker.feed_ts(ts);
-        let changes: Vec<dvb_si::epg::PresentEventChange> =
-            std::iter::from_fn(|| tracker.poll_change()).collect();
-        self.tracker = Some(tracker);
-        self.apply_changes(changes)
-    }
-
-    /// Apply a programme change detected outside this recorder, for example
-    /// by a host that tracked the EIT before the recorder could be created.
-    /// It is applied, kept and retried exactly like a change [`Self::feed_si`]
-    /// detects; the same event again changes nothing.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::poll`].
-    pub fn on_programme(&mut self, change: dvb_si::epg::PresentEventChange) -> Result<(), FsError> {
-        self.apply_changes(vec![change])
-    }
-
-    fn apply_changes(
-        &mut self,
-        changes: Vec<dvb_si::epg::PresentEventChange>,
-    ) -> Result<(), FsError> {
-        let mut queue = Vec::new();
-        if let Some(change) = self.programme_retry.take() {
-            queue.push(change);
-        }
-        queue.extend(changes);
-        for change in queue {
-            let retry = change.clone();
-            match self.apply_programme(change) {
-                Ok(Execution::Consumed) => {}
-                Ok(Execution::Retry) => {
-                    self.programme_retry = Some(retry);
-                    break;
-                }
-                Err(error) => {
-                    self.programme_retry = Some(retry);
                     return Err(error);
                 }
             }
@@ -436,26 +394,61 @@ impl FsRecorder {
         &self.writer
     }
 
-    fn process(
+    fn feed_inits(
         &mut self,
-        item: &SegmentCursorItem,
-        now: Timestamp,
-        wall: &impl Fn(&SegmentEntry) -> Option<jiff::Timestamp>,
-    ) -> Result<Execution, FsError> {
+        queued: Vec<InitGeneration>,
+        current: Option<Bytes>,
+    ) -> Result<(), FsError> {
+        if !queued.is_empty() {
+            self.writer.on_inits(&queued)?;
+            self.init_fed = true;
+        } else if !self.init_fed
+            && let Some(current) = current
+        {
+            self.writer
+                .on_inits(&[InitGeneration::new(SegmentSeq::new(0), current)])?;
+            self.init_fed = true;
+        }
+        Ok(())
+    }
+
+    fn wall_of(&self, entry: &SegmentEntry) -> Option<jiff::Timestamp> {
+        let (anchor_position, anchor_wall) = self.wall_anchor?;
+        let delta =
+            i128::from(entry.timeline_position.as_nanos()) - i128::from(anchor_position.as_nanos());
+        let delta = jiff::SignedDuration::from_nanos(i64::try_from(delta).ok()?);
+        anchor_wall.checked_add(delta).ok()
+    }
+
+    fn process(&mut self, item: &SegmentCursorItem, now: Timestamp) -> Result<Execution, FsError> {
         let wall_time = match item {
-            SegmentCursorItem::Segment(entry) => wall(entry),
+            SegmentCursorItem::Segment(entry) => self.wall_of(entry),
             _ => None,
         };
         let step = self.writer.on_item(now, wall_time, item)?;
         self.handle_step(step)
     }
 
-    fn apply_programme(
-        &mut self,
-        change: dvb_si::epg::PresentEventChange,
-    ) -> Result<Execution, FsError> {
-        let step = self.writer.on_programme(change)?;
-        self.handle_step(step)
+    fn apply_programme(&mut self, change: dvb_si::epg::PresentEventChange) -> Result<(), FsError> {
+        let retry = change.clone();
+        let outcome = self
+            .writer
+            .on_programme(change)
+            .map_err(FsError::from)
+            .and_then(|step| self.handle_step(step));
+        match outcome {
+            Ok(Execution::Consumed) => Ok(()),
+            Ok(Execution::Retry) => {
+                self.programme_retry = Some(retry);
+                Ok(())
+            }
+            Err(error) => {
+                self.programme_retry = Some(retry);
+                Err(FsError::Programme {
+                    source: Box::new(error),
+                })
+            }
+        }
     }
 
     fn schedule_retry(&mut self, item: SegmentCursorItem, attempts: u8, now: Timestamp) {
@@ -480,32 +473,82 @@ impl FsRecorder {
     }
 
     fn execute(&mut self, plan: Plan) -> Result<Execution, FsError> {
-        let mut outcome = PlanOutcome::Done;
-        let mut error = None;
-        for (at_op, op) in plan.ops.iter().enumerate() {
-            if let Err(failed) = store_op(&self.dir, self.container, op) {
-                if let Some(source) = failed.source {
-                    error = Some(io_error(
-                        path_of(&self.dir, op, self.container),
-                        op.kind(),
-                        source,
-                    ));
-                }
-                outcome = PlanOutcome::Failed {
-                    at_op,
-                    failure: failed.failure,
-                };
-                break;
-            }
+        execute_plan(&mut self.writer, &self.dir, self.container, plan)
+    }
+}
+
+/// List an archive directory: every archive file with its size, and the
+/// period numbers of the stale temporary playlists removed on the way.
+fn list_archive(
+    dir: &Path,
+    container: ArchiveContainer,
+) -> Result<(Vec<SeedFile>, Vec<PeriodNum>), FsError> {
+    let mut existing = Vec::new();
+    let mut stale_temps = Vec::new();
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((existing, stale_temps)),
+        Err(e) => {
+            return Err(io_error(
+                dir.to_path_buf(),
+                crate::writer::StoreOpKind::List,
+                e,
+            ));
         }
-        self.writer.complete(plan.id, outcome)?;
-        if self.writer.last_input_consumed() {
-            Ok(Execution::Consumed)
-        } else {
-            match error {
-                Some(error) => Err(error),
-                None => Ok(Execution::Retry),
+    };
+    for entry in entries {
+        let entry =
+            entry.map_err(|e| io_error(dir.to_path_buf(), crate::writer::StoreOpKind::List, e))?;
+        let file_name = entry.file_name();
+        let Some(file_name) = file_name.to_str() else {
+            continue;
+        };
+        if let Some(period) = layout::classify_playlist_tmp(file_name) {
+            let path = entry.path();
+            fs::remove_file(&path)
+                .map_err(|e| io_error(path, crate::writer::StoreOpKind::Remove, e))?;
+            stale_temps.push(period);
+        } else if let Some(file) = layout::classify(file_name, container) {
+            let bytes = entry
+                .metadata()
+                .map_err(|e| io_error(dir.to_path_buf(), crate::writer::StoreOpKind::List, e))?
+                .len();
+            existing.push(SeedFile::new(file, bytes));
+        }
+    }
+    Ok((existing, stale_temps))
+}
+
+/// Execute `plan` against the archive directory and report the outcome to
+/// `writer`: whether the input that produced it was consumed, or must be
+/// retried (with the I/O error that stopped it, if any).
+fn execute_plan(
+    writer: &mut ArchiveWriter,
+    dir: &Path,
+    container: ArchiveContainer,
+    plan: Plan,
+) -> Result<Execution, FsError> {
+    let mut outcome = PlanOutcome::Done;
+    let mut error = None;
+    for (at_op, op) in plan.ops.iter().enumerate() {
+        if let Err(failed) = store_op(dir, container, op) {
+            if let Some(source) = failed.source {
+                error = Some(io_error(path_of(dir, op, container), op.kind(), source));
             }
+            outcome = PlanOutcome::Failed {
+                at_op,
+                failure: failed.failure,
+            };
+            break;
+        }
+    }
+    writer.complete(plan.id, outcome)?;
+    if writer.last_input_consumed() {
+        Ok(Execution::Consumed)
+    } else {
+        match error {
+            Some(error) => Err(error),
+            None => Ok(Execution::Retry),
         }
     }
 }

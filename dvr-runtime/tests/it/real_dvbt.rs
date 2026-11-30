@@ -117,9 +117,9 @@ pub fn record_into(root: std::path::PathBuf) -> Recording {
             ))
             .expect("publish a capture slice");
         now = now.saturating_add(Duration::from_secs(2));
-        recorder.poll(now, |_| None, &[]).expect("record the slice");
+        recorder.poll(now, None).expect("record the slice");
     }
-    recorder.poll(now, |_| None, &[]).expect("final poll");
+    recorder.poll(now, None).expect("final poll");
 
     let mut closed = BTreeMap::new();
     while let Some(item) = live.poll() {
@@ -296,7 +296,10 @@ fn the_eit_transition_closes_p0_and_opens_p1_with_the_new_event() {
         &trunk,
     )
     .expect("recorder");
-    recorder.feed_si(&ts_bytes).expect("baseline");
+    recorder.feed().feed_ts(&ts_bytes);
+    recorder
+        .poll(Timestamp::ZERO, Some(crate::support::ts_at(1)))
+        .expect("baseline");
     assert_eq!(
         recorder.writer().programme().map(|p| p.event.event_id),
         Some(0x7857)
@@ -315,12 +318,15 @@ fn the_eit_transition_closes_p0_and_opens_p1_with_the_new_event() {
     };
     publish(1, &ts_bytes[..slice], 0);
     recorder
-        .poll(Timestamp::ZERO, |_| Some(crate::support::ts_at(1)), &[])
+        .poll(Timestamp::ZERO, Some(crate::support::ts_at(1)))
         .expect("p0");
     let p0 = std::fs::read_to_string(root.join("tf1").join("p0.m3u8")).expect("p0");
     assert!(p0.contains("X-DVB-EVENT-ID=30807"), "{p0}");
 
-    recorder.feed_si(&packets).expect("the transition");
+    recorder.feed().feed_ts(&packets);
+    recorder
+        .poll(Timestamp::ZERO, Some(crate::support::ts_at(1)))
+        .expect("the transition");
     assert_eq!(
         recorder.writer().programme().map(|p| p.event.event_id),
         Some(0x7858)
@@ -344,8 +350,7 @@ fn the_eit_transition_closes_p0_and_opens_p1_with_the_new_event() {
     recorder
         .poll(
             Timestamp::from_nanos(2_000_000_000),
-            |_| Some(crate::support::ts_at(61)),
-            &[],
+            Some(crate::support::ts_at(61)),
         )
         .expect("p1");
     let p1 = std::fs::read_to_string(root.join("tf1").join("p1.m3u8")).expect("p1");

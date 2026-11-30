@@ -9,6 +9,20 @@
 
 ### Fixed
 
+- An EIT programme change on an SRT, UDP or HTTP-pull TS ingest no longer
+  closes the DVR period (its `#EXT-X-ENDLIST` append and `fsync`) on the async
+  ingest task while the route's programs lock is held: the ingest path only
+  queues the bytes on the recorder's feed, and the roll runs in the next archive
+  poll on the blocking pool. A failed roll is counted in
+  `multimux_dvr_si_errors_total` per poll that retries it.
+- EIT bytes that arrived while an archive poll held the recorder were dropped,
+  so a programme roll and its `EXT-X-DATERANGE` started late; they are queued
+  now.
+- A recorder that started late (its archive lock still held by the previous
+  run, or a slow predecessor flush) dated every archived segment late by the
+  delay, the newest backlog segment in the future; segments are now dated from
+  the end of the newest closed segment at the recorder's first poll.
+
 - A catch-up period view (`/vod/pN.m3u8`) is closed (`VOD`, `#EXT-X-ENDLIST`)
   when the period's playlist ends with `#EXT-X-ENDLIST`, the archive's own
   notion of closed. A period the recorder closed on a duration or programme

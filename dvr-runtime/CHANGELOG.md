@@ -8,6 +8,13 @@ All notable changes to this crate are documented here. The format follows
 
 ### Added
 
+- `RecorderFeed` (with `ProgrammeLatch`): the ingest side's handle on one
+  recorder. `on_init` queues an fMP4 init (the same bytes again are ignored;
+  the first init covers every segment from sequence `0`) and `feed_ts` feeds
+  the TS bytes the EIT programme is tracked from, each under one short leaf
+  lock with no I/O, so a host calls them from an async task while the recorder
+  writes on a blocking pool and no EIT byte is dropped. The latch keeps the
+  newest change not yet taken.
 - `writer::archive_seq` and `read::LiveSegment::from_trunk`: the one function that
   numbers a Trunk segment in the archive (`seq_offset` plus the Trunk's number,
   `ArchiveError::SeqOverflow` past `u32`), used by the writer and by a host
@@ -43,6 +50,21 @@ All notable changes to this crate are documented here. The format follows
   it answers from, not the whole archive.
 
 ### Breaking
+
+- `FsRecorder::poll(now, now_wall)` replaces `poll(now, wall, inits)`: inits
+  come from the recorder's `RecorderFeed` (`FsRecorder::feed`), and the
+  `EXT-X-PROGRAM-DATE-TIME` of each segment is placed by the recorder from one
+  anchor, taken at its first poll: the end of the Trunk's newest closed segment
+  is `now_wall`. A backlog drained by a recorder that started late is dated by
+  when its segments closed, no longer by the poll.
+- `FsRecorder::feed_si` and `FsRecorder::on_programme` are deleted, with the
+  recorder's second EIT tracker: the one tracker per programme is the feed's
+  `ProgrammeLatch`, and the period roll a programme change causes runs in the
+  next `poll`. A roll that fails is retried by the next poll and reported as
+  the new `FsError::Programme`.
+- `FsRecorder::with_cursor` and `FsRecorder::succeed` take the `RecorderFeed`
+  the recorder reads; `FsRecorder::needs_poll` takes only the newest closed
+  segment (a queued init or programme change counts).
 
 - A segment with no `EXT-X-RUSTBROADCAST-TIMING` tag is read, not refused
   (#4216): `read::ArchivedSegment::timed` is `false`, its duration is its

@@ -81,6 +81,7 @@ use std::time::Duration;
 
 use media_plane::ids::SegmentSeq;
 
+pub mod feed;
 pub mod format;
 pub mod layout;
 pub mod read;
@@ -91,6 +92,7 @@ pub mod writer;
 #[cfg_attr(docsrs, doc(cfg(feature = "fs")))]
 pub mod fs;
 
+pub use feed::{ProgrammeLatch, RecorderFeed};
 pub use writer::{
     ArchiveWriter, InitGeneration, Plan, PlanId, PlanOutcome, RollReason, Step, StoreFailure,
     StoreOp, WriterCounters, WriterEvent,

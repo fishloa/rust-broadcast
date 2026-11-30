@@ -131,11 +131,10 @@ fn a_period_the_writer_closed_before_the_next_segment_is_closed() {
         SegmentSeq::new(1),
         Bytes::from(vec![0x49u8; 64]),
     )];
-    recorder
-        .poll(Timestamp::from_nanos(0), |_| None, &inits)
+    crate::support::poll_fed(&mut recorder, Timestamp::from_nanos(0), None, &inits)
         .expect("segment");
     recorder
-        .poll(Timestamp::from_nanos(5_000_000_000), |_| None, &[])
+        .poll(Timestamp::from_nanos(5_000_000_000), None)
         .expect("tick rolls the period");
     let archive = open(&root, "cam");
     let text = std::fs::read_to_string(root.join("cam").join("p0.m3u8")).expect("playlist");

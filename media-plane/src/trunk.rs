@@ -2198,6 +2198,17 @@ impl Trunk {
             .map(|e| e.sequence_number)
     }
 
+    /// Where the newest closed segment ends on the trunk's timeline (its
+    /// [`SegmentEntry::timeline_position`] plus its duration), or `None` if
+    /// no segment has closed yet.
+    pub fn last_closed_segment_end(&self) -> Option<Timestamp> {
+        self.lock_state()
+            .segments
+            .entries
+            .back()
+            .map(|e| e.timeline_position.saturating_add(e.duration))
+    }
+
     /// This program's current complete track set — see
     /// [`TrunkWriter::set_tracks`] for how it is set/replaced. Empty until
     /// the first `set_tracks` call (a freshly-minted `Trunk` announces no

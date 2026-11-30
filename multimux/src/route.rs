@@ -481,24 +481,15 @@ pub(crate) struct ProgramServing {
     /// before the predecessor's last poll): its cursor is pinned already, so
     /// nothing closed meanwhile is missed.
     dvr_pending: Mutex<Option<PendingRecorder>>,
-    /// The program's one EIT present/following tracker: it runs from the
-    /// program's first TS bytes, before the recorder exists, and hands every
-    /// change to the recorder once it does.
-    eit_tracker: Mutex<Option<dvb_si::epg::PresentEventTracker>>,
+    /// What the ingest side hands this program's recorder (init changes and
+    /// the TS bytes its EIT programme is tracked from), queued without
+    /// waiting for a poll; `None` when the program is not recorded.
+    dvr_feed: Option<dvr_runtime::RecorderFeed>,
     /// The monotonic clock the recorder's period age is measured on.
     dvr_clock: crate::clock::SystemHostClock,
-    /// The first archived segment's timeline position and estimated wall
-    /// time, from which every later segment's `EXT-X-PROGRAM-DATE-TIME` in
-    /// the archive is derived.
-    wall_anchor: Mutex<Option<(broadcast_common::Timestamp, jiff::Timestamp)>>,
     /// Whether `dvr` still holds a recorder; cleared when a persist panic
-    /// drops it, so [`Self::set_init`] stops logging init changes nobody
-    /// will archive.
+    /// drops it.
     dvr_recording: std::sync::atomic::AtomicBool,
-    /// Every init change since the recorder last archived under it, with the
-    /// segment it starts at, so the recorder archives each pending segment
-    /// under the init it was closed under.
-    init_log: Mutex<Vec<dvr_runtime::InitGeneration>>,
     /// The program this one replaced on a reconnect, until the first persist
     /// of this program's recorder has flushed the segments it had closed but
     /// not yet archived (see [`Self::flush_predecessor`]).
@@ -786,10 +777,13 @@ impl ProgramServing {
                 &trunk,
             )
         });
-        let eit_tracker = pending
-            .as_ref()
-            .and_then(|p| p.config.programme_service)
-            .map(dvb_si::epg::PresentEventTracker::new);
+        let dvr_feed = pending.as_ref().map(|p| {
+            let feed = dvr_runtime::RecorderFeed::new(p.config.programme_service);
+            if let Some(init) = previous.and_then(|p| p.init.clone()) {
+                feed.on_init(media_plane::ids::SegmentSeq::new(0), init);
+            }
+            feed
+        });
 
         Ok(Arc::new(ProgramServing {
             warms,
@@ -817,11 +811,9 @@ impl ProgramServing {
             refuse_next_starts: std::sync::atomic::AtomicU32::new(0),
             dvr_recording: std::sync::atomic::AtomicBool::new(pending.is_some()),
             dvr_pending: Mutex::new(pending),
-            eit_tracker: Mutex::new(eit_tracker),
+            dvr_feed,
             dvr: Mutex::new(None),
             dvr_clock: crate::clock::SystemHostClock::new(),
-            wall_anchor: Mutex::new(None),
-            init_log: Mutex::new(Vec::new()),
             predecessor: Mutex::new(None),
             retained: Mutex::new(previous.map(|p| p.servings.clone()).unwrap_or_default()),
             segment_writer: Mutex::new(None),
@@ -866,54 +858,10 @@ impl ProgramServing {
 
     fn set_init_from(&self, bytes: impl Into<Bytes>, first_seq: media_plane::ids::SegmentSeq) {
         let bytes = bytes.into();
-        let current = self.ll_hls.init_bytes();
-        if self.dvr_recording.load(Ordering::SeqCst) && current.as_ref() != Some(&bytes) {
-            // The program's first init also covers any segment closed before
-            // it, as the archive cannot record an fMP4 segment without one.
-            let archived_from = if current.is_none() {
-                media_plane::ids::SegmentSeq::new(0)
-            } else {
-                first_seq
-            };
-            self.init_log.lock().push(dvr_runtime::InitGeneration::new(
-                archived_from,
-                bytes.clone(),
-            ));
+        if let Some(feed) = &self.dvr_feed {
+            feed.on_init(first_seq, bytes.clone());
         }
         self.ll_hls.set_init_from(bytes, first_seq);
-    }
-
-    /// The init changes the recorder has yet to archive under, oldest first;
-    /// with none logged, the current init applies to every pending segment.
-    fn init_generations(&self) -> Vec<dvr_runtime::InitGeneration> {
-        let logged = self.init_log.lock().clone();
-        if !logged.is_empty() {
-            return logged;
-        }
-        self.init_bytes()
-            .map(|init| {
-                dvr_runtime::InitGeneration::new(media_plane::ids::SegmentSeq::new(0), init)
-            })
-            .into_iter()
-            .collect()
-    }
-
-    /// The wall-clock time of `entry`: the first segment the recorder sees is
-    /// taken to have ended now, and every later one is placed by its distance
-    /// on the Trunk timeline from that one.
-    fn wall_of(&self, entry: &SegmentEntry) -> Option<jiff::Timestamp> {
-        let (anchor_position, anchor_wall) = *self.wall_anchor.lock().get_or_insert_with(|| {
-            let ended = jiff::Timestamp::now();
-            let started = jiff::SignedDuration::try_from(entry.duration)
-                .ok()
-                .and_then(|d| ended.checked_sub(d).ok())
-                .unwrap_or(ended);
-            (entry.timeline_position, started)
-        });
-        let delta =
-            i128::from(entry.timeline_position.as_nanos()) - i128::from(anchor_position.as_nanos());
-        let delta = jiff::SignedDuration::from_nanos(i64::try_from(delta).ok()?);
-        anchor_wall.checked_add(delta).ok()
     }
 
     fn dvr_now(&self) -> broadcast_common::Timestamp {
@@ -926,7 +874,17 @@ impl ProgramServing {
 
     #[cfg(test)]
     fn init_log_len(&self) -> usize {
-        self.init_log.lock().len()
+        self.dvr_feed
+            .as_ref()
+            .map_or(0, dvr_runtime::RecorderFeed::queued_inits)
+    }
+
+    /// Stop recording this program for good: nothing more is queued for it.
+    fn stop_recording(&self) {
+        self.dvr_recording.store(false, Ordering::SeqCst);
+        if let Some(feed) = &self.dvr_feed {
+            feed.close();
+        }
     }
 
     /// Archive what the predecessor closed but had not archived (its recorder
@@ -971,8 +929,7 @@ impl ProgramServing {
         let recorder = self.dvr.lock().take();
         let pending = self.dvr_pending.lock().take();
         self.dvr_moving.lock().take();
-        self.eit_tracker.lock().take();
-        self.dvr_recording.store(false, Ordering::SeqCst);
+        self.stop_recording();
         recorder.or_else(|| pending.and_then(|p| p.inherited).map(|(_, held)| held))
     }
 
@@ -1056,47 +1013,20 @@ impl ProgramServing {
             due.refused(&self.route_name, std::path::Path::new("test"), now);
             return;
         }
-        match due.start(&self.route_name, &self.trunk, now) {
+        let Some(feed) = self.dvr_feed.clone() else {
+            return;
+        };
+        match due.start(&self.route_name, &self.trunk, now, feed) {
             RecorderStart::Started(recorder) => {
                 pending.take();
-                let mut recorder = *recorder;
-                let known = self
-                    .eit_tracker
-                    .lock()
-                    .as_ref()
-                    .and_then(|tracker| tracker.current().cloned());
-                if let Some(event) = known
-                    && let Err(e) =
-                        recorder.on_programme(dvb_si::epg::PresentEventChange::Baseline(event))
-                {
-                    tracing::warn!(
-                        route = %self.route_name,
-                        error = %e,
-                        "DVR could not record the programme known before recording started"
-                    );
-                }
-                *slot = Some(recorder);
+                *slot = Some(*recorder);
             }
             RecorderStart::Failed => {
                 pending.take();
-                self.eit_tracker.lock().take();
-                self.dvr_recording.store(false, Ordering::SeqCst);
-                self.init_log.lock().clear();
+                self.stop_recording();
             }
             RecorderStart::Locked => {}
         }
-    }
-
-    /// The queued init generations and how many of them were queued, read
-    /// under one guard so a generation queued meanwhile is neither handed
-    /// over nor drained; with none queued, the current init.
-    fn init_snapshot(&self) -> (Vec<dvr_runtime::InitGeneration>, usize) {
-        let log = self.init_log.lock();
-        if !log.is_empty() {
-            return (log.clone(), log.len());
-        }
-        drop(log);
-        (self.init_generations(), 0)
     }
 
     pub(crate) fn set_audio_init(&self, index: usize, bytes: impl Into<Bytes>) {
@@ -1460,7 +1390,6 @@ impl ProgramServing {
         // persist, never pays for a `spawn_blocking` round-trip (issue #1083,
         // F: the UDP ingest path calls `advance_route` once per datagram).
         let latest = self.trunk.last_closed_segment();
-        let latest_init = self.init_generations().pop().map(|g| g.init);
         {
             // A `try_lock` (not a blocking lock): this runs on the async
             // ingest task, and the lock may be held by `poll_dvr_blocking`
@@ -1482,7 +1411,7 @@ impl ProgramServing {
                     .as_ref()
                     .is_some_and(|p| p.is_due(self.dvr_now())) => {}
                 None => return,
-                Some(recorder) if !recorder.needs_poll(latest, latest_init.as_deref()) => {
+                Some(recorder) if !recorder.needs_poll(latest) => {
                     return;
                 }
                 Some(_) => {}
@@ -1551,12 +1480,12 @@ impl ProgramServing {
         {
             return false;
         }
-        let (inits, logged) = self.init_snapshot();
         #[cfg(test)]
         if let Some(hook) = self.after_init_snapshot.lock().take() {
             hook();
         }
         let now = self.dvr_now();
+        let now_wall = jiff::Timestamp::now();
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             #[cfg(test)]
             if self
@@ -1565,30 +1494,39 @@ impl ProgramServing {
             {
                 panic!("injected DVR persist panic (test)");
             }
-            let result = recorder.poll(now, |entry| self.wall_of(entry), &inits);
+            let result = recorder.poll(now, Some(now_wall));
             log_writer_events(&self.route_name, recorder);
             result
         }));
         match outcome {
-            Ok(result) => {
-                self.init_log.lock().drain(..logged);
-                match result {
-                    Ok(()) => true,
-                    Err(e) => {
-                        tracing::error!(
-                            route = %self.route_name,
-                            error = %e,
-                            "DVR poll failed; the segment is retried on the next poll"
-                        );
-                        false
-                    }
+            Ok(result) => match result {
+                Ok(()) => true,
+                Err(e @ dvr_runtime::fs::FsError::Programme { .. }) => {
+                    metrics::counter!(
+                        crate::prometheus::DVR_SI_ERRORS_TOTAL,
+                        "route" => self.route_name.clone(),
+                    )
+                    .increment(1);
+                    tracing::warn!(
+                        route = %self.route_name,
+                        error = %e,
+                        "DVR could not act on an EIT programme change; retried on the next poll"
+                    );
+                    false
                 }
-            }
+                Err(e) => {
+                    tracing::error!(
+                        route = %self.route_name,
+                        error = %e,
+                        "DVR poll failed; the segment is retried on the next poll"
+                    );
+                    false
+                }
+            },
             Err(payload) => {
                 let _ = payload;
                 *dvr_guard = None;
-                self.dvr_recording.store(false, Ordering::SeqCst);
-                self.init_log.lock().clear();
+                self.stop_recording();
                 tracing::error!(
                     route = %self.route_name,
                     "DVR persist panicked; recording stopped for this program \
@@ -1605,49 +1543,14 @@ impl ProgramServing {
     }
 
     /// Feed raw TS bytes to this program's DVR recorder for EIT p/f
-    /// tracking (issue #903) — a no-op when DVR is disabled, or when
-    /// `DvrConfig::dvb_service_id` was never set. A failure (a programme
-    /// transition whose period roll could not be written) is counted in
-    /// `multimux_dvr_si_errors_total`; the recorder retries the transition on
-    /// the next feed.
+    /// tracking (issue #903): a no-op when DVR is disabled, or when
+    /// `DvrConfig::dvb_service_id` was never set. Only queues the bytes on
+    /// the recorder's feed: a programme change rolls the period in the next
+    /// archive poll, on the blocking pool, never here on the ingest task.
     pub(crate) fn feed_si(&self, ts_bytes: &[u8]) {
-        // Called from an async ingest loop: never block a runtime worker on
-        // the DVR mutex while `poll_dvr_blocking` holds it across a disk
-        // write. EIT feeding is best-effort; the next chunk feeds it.
-        let Some(mut dvr_guard) = self.dvr.try_lock() else {
-            return;
-        };
-        let changes: Vec<dvb_si::epg::PresentEventChange> = {
-            let mut tracker = self.eit_tracker.lock();
-            let Some(tracker) = tracker.as_mut() else {
-                return;
-            };
-            tracker.feed_ts(ts_bytes);
-            std::iter::from_fn(|| tracker.poll_change()).collect()
-        };
-        let Some(recorder) = dvr_guard.as_mut() else {
-            return;
-        };
-        let applied = if changes.is_empty() {
-            recorder.feed_si(&[])
-        } else {
-            changes
-                .into_iter()
-                .try_for_each(|change| recorder.on_programme(change))
-        };
-        if let Err(e) = applied {
-            metrics::counter!(
-                crate::prometheus::DVR_SI_ERRORS_TOTAL,
-                "route" => self.route_name.clone(),
-            )
-            .increment(1);
-            tracing::warn!(
-                route = %self.route_name,
-                error = %e,
-                "DVR could not act on an EIT programme change; retried on the next feed"
-            );
+        if let Some(feed) = &self.dvr_feed {
+            feed.feed_ts(ts_bytes);
         }
-        log_writer_events(&self.route_name, recorder);
     }
 }
 
@@ -1747,6 +1650,7 @@ impl PendingRecorder {
         route_name: &str,
         trunk: &Arc<Trunk>,
         now: broadcast_common::Timestamp,
+        feed: dvr_runtime::RecorderFeed,
     ) -> RecorderStart {
         let inherited = match self.inherited.take() {
             Some((from, previous)) if from != self.archive => {
@@ -1761,13 +1665,16 @@ impl PendingRecorder {
             other => other,
         };
         let created = match inherited {
-            Some((_, previous)) => previous.succeed(self.config.clone(), trunk, &mut self.cursor),
+            Some((_, previous)) => {
+                previous.succeed(self.config.clone(), trunk, &mut self.cursor, feed)
+            }
             None => FsRecorder::with_cursor(
                 &self.root,
                 self.name.clone(),
                 self.config.clone(),
                 trunk,
                 &mut self.cursor,
+                feed,
             ),
         };
         match created {
@@ -4572,7 +4479,7 @@ mod program_registry_tests {
                 .lock()
                 .as_ref()
                 .expect("recorder")
-                .needs_poll(latest, Some(&new_init)),
+                .needs_poll(latest),
             "an unarchived init alone asks for a poll"
         );
         serving.poll_dvr().await;
@@ -4582,7 +4489,7 @@ mod program_registry_tests {
                 .lock()
                 .as_ref()
                 .expect("recorder")
-                .needs_poll(latest, Some(&new_init)),
+                .needs_poll(latest),
             "the poll handed the new init to the recorder"
         );
         route
@@ -4701,9 +4608,9 @@ mod program_registry_tests {
         );
         assert_eq!(
             serving
-                .init_generations()
-                .pop()
-                .map(|generation| generation.init),
+                .dvr_feed
+                .as_ref()
+                .and_then(dvr_runtime::RecorderFeed::current_init),
             Some(Bytes::from(vec![0xBB; 4])),
             "with nothing queued the current init is offered"
         );
@@ -4960,6 +4867,7 @@ mod program_registry_tests {
                 .is_none()
         );
         route.feed_si_ts(&ts_bytes);
+        serving.poll_dvr().await;
         assert_eq!(
             serving
                 .dvr
@@ -5062,18 +4970,143 @@ mod program_registry_tests {
         std::fs::write(&archive, b"not a directory").expect("block the archive");
         let before = si_errors_total("sierr");
         route.feed_si_ts(&eit_transition_packets(&ts_bytes, TF1_SERVICE_ID));
+        serving.poll_dvr().await;
         assert_eq!(
             si_errors_total("sierr"),
             before + 1.0,
             "the failure is counted"
         );
-        route.feed_si_ts(&[]);
+        serving.poll_dvr().await;
         assert_eq!(
             si_errors_total("sierr"),
             before + 2.0,
             "the retried transition fails, and is counted, again"
         );
         let _ = std::fs::remove_file(&archive);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// An EIT programme transition fed on the ingest path writes nothing: the
+    /// period roll (its `#EXT-X-ENDLIST` append and `fsync`) runs in the next
+    /// archive poll on the blocking pool. Before, `feed_si_ts` closed the
+    /// period on the calling async task, under the route's programs lock.
+    #[tokio::test]
+    async fn an_eit_transition_on_the_ingest_path_writes_nothing() {
+        const TF1_SERVICE_ID: u16 = 0x0601;
+        let ts_bytes = std::fs::read(test_fixtures::path("ts/tnt-5w-12732v-isi6-10s.ts"))
+            .expect("read genuine DVB-T capture");
+        let tmp = dvr_test_dir("eit-no-io");
+        let route = RouteHandle::new(
+            RouteConfig::default()
+                .with_target_duration(Duration::from_secs(1))
+                .with_window_segments(8),
+        )
+        .with_name("eitnoio")
+        .with_dvr(dvr_config(&tmp, Some(TF1_SERVICE_ID)));
+        route.publish_new_program(SPTS_PROGRAM_ID);
+        route.set_init(SPTS_PROGRAM_ID, vec![0xAA; 4]);
+        route.feed_si_ts(&ts_bytes);
+        route
+            .add_segment(SPTS_PROGRAM_ID, seg(1, Duration::from_secs(1)))
+            .expect("add_segment");
+        let serving = route.serving(SPTS_PROGRAM_ID).expect("program published");
+        serving.poll_dvr().await;
+        let playlist = tmp.join("eitnoio").join("p0.m3u8");
+        let before = std::fs::read(&playlist).expect("period 0 is open");
+
+        route.feed_si_ts(&eit_transition_packets(&ts_bytes, TF1_SERVICE_ID));
+        assert_eq!(
+            std::fs::read(&playlist).expect("p0"),
+            before,
+            "the ingest path wrote to the archive"
+        );
+        serving.poll_dvr().await;
+        let after = std::fs::read_to_string(&playlist).expect("p0");
+        assert!(
+            after.ends_with("#EXT-X-ENDLIST\n"),
+            "the poll rolls the period: {after}"
+        );
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// EIT bytes that arrive while an archive poll holds the recorder are
+    /// kept and acted on by the next poll. Before, `feed_si` returned early
+    /// when it could not take the recorder's lock and the section was lost.
+    #[tokio::test]
+    async fn eit_fed_while_a_poll_holds_the_recorder_is_kept() {
+        const TF1_SERVICE_ID: u16 = 0x0601;
+        let ts_bytes = std::fs::read(test_fixtures::path("ts/tnt-5w-12732v-isi6-10s.ts"))
+            .expect("read genuine DVB-T capture");
+        let tmp = dvr_test_dir("eit-held");
+        let route = RouteHandle::new(
+            RouteConfig::default()
+                .with_target_duration(Duration::from_secs(1))
+                .with_window_segments(8),
+        )
+        .with_name("eitheld")
+        .with_dvr(dvr_config(&tmp, Some(TF1_SERVICE_ID)));
+        route.publish_new_program(SPTS_PROGRAM_ID);
+        let serving = route.serving(SPTS_PROGRAM_ID).expect("program published");
+        serving.poll_dvr().await;
+        {
+            let _held_by_a_poll = serving.dvr.lock();
+            route.feed_si_ts(&ts_bytes);
+        }
+        serving.poll_dvr().await;
+        assert_eq!(
+            serving
+                .dvr
+                .lock()
+                .as_ref()
+                .expect("recorder")
+                .writer()
+                .programme()
+                .map(|programme| programme.event.event_id),
+            Some(0x7857),
+            "the EIT fed during the poll reached the recorder"
+        );
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// A recorder that starts after segments have closed dates them by when
+    /// they closed: the newest closed segment ends at the poll, the older ones
+    /// before it. Before, the first segment the recorder saw was taken to have
+    /// ended at the poll, so every backlog segment was dated late, the newest
+    /// in the future.
+    #[tokio::test]
+    async fn a_late_recorder_dates_its_backlog_by_when_it_closed() {
+        let tmp = dvr_test_dir("late-pdt");
+        let route = RouteHandle::new(
+            RouteConfig::default()
+                .with_target_duration(Duration::from_secs(1))
+                .with_window_segments(8),
+        )
+        .with_name("latepdt")
+        .with_dvr(dvr_config(&tmp, None));
+        route.publish_new_program(SPTS_PROGRAM_ID);
+        route.set_init(SPTS_PROGRAM_ID, vec![0xAA; 4]);
+        for n in 1..=3 {
+            route
+                .add_segment(SPTS_PROGRAM_ID, seg(n, Duration::from_secs(1)))
+                .expect("add_segment");
+        }
+        let serving = route.serving(SPTS_PROGRAM_ID).expect("program published");
+        serving.poll_dvr().await;
+        let polled = jiff::Timestamp::now();
+        let scan = crate::testutil::scan_archive(&tmp, "latepdt", Container::Fmp4);
+        let ends: Vec<jiff::Timestamp> = scan
+            .segments
+            .iter()
+            .map(|s| {
+                s.wall.expect("dated")
+                    + jiff::SignedDuration::try_from(s.duration).expect("duration")
+            })
+            .collect();
+        assert_eq!(ends.len(), 3);
+        assert!(
+            ends.iter().all(|end| *end <= polled),
+            "a backlog segment is dated after the poll that archived it: {ends:?} > {polled}"
+        );
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
@@ -5277,6 +5310,7 @@ mod program_registry_tests {
         publish_services(&route, &services);
         route.drain_dvr().await;
         route.feed_si_ts(&ts_bytes);
+        route.drain_dvr().await;
         let titles: Vec<(u16, Option<String>)> = (0..3)
             .map(|ordinal| {
                 let serving = route.serving(ProgramId(ordinal)).expect("published");

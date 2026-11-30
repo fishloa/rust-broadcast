@@ -64,10 +64,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             index == 0,
         ))?;
         now = now.saturating_add(Duration::from_secs(2));
-        recorder.poll(now, |_| None, &[])?;
+        recorder.poll(now, None)?;
         index += 1;
     }
-    recorder.poll(now, |_| None, &[])?;
+    recorder.poll(now, None)?;
 
     let dir = layout::route_dir(&root, &ArchiveName::new("capture")?);
     println!("archive: {}", dir.display());

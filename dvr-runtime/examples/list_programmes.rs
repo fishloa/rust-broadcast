@@ -60,7 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     while let Some(chunk) = read_chunk(&mut reader, &mut chunk)? {
         // The EIT the programme boundaries come from is tracked from the same
         // bytes the segment carries, one bounded slice at a time.
-        recorder.feed_si(chunk)?;
+        recorder.feed().feed_ts(chunk);
         let seq = u32::try_from(index)? + 1;
         writer.publish_segment(SegmentEntry::new(
             Bytes::copy_from_slice(chunk),
@@ -72,15 +72,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let wall = jiff::Timestamp::from_second(1_716_055_200 + i64::try_from(index * 2)?)?;
         recorder.poll(
             Timestamp::from_nanos(u64::from(seq) * 2_000_000_000),
-            |_| Some(wall),
-            &[],
+            Some(wall),
         )?;
         index += 1;
     }
     recorder.poll(
         Timestamp::from_nanos(10_000_000_000),
-        |_| jiff::Timestamp::from_second(1_716_055_210).ok(),
-        &[],
+        jiff::Timestamp::from_second(1_716_055_210).ok(),
     )?;
 
     let dir = layout::route_dir(&root, &ArchiveName::new("tf1")?);

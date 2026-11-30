@@ -11,7 +11,7 @@ use dvr_runtime::fs::{FsArchive, FsError, FsRecorder};
 use dvr_runtime::read::ReadError;
 use dvr_runtime::recover::RecoveredBox;
 use dvr_runtime::writer::InitGeneration;
-use dvr_runtime::{ArchiveConfig, ArchiveContainer, ArchiveName, RetentionLimits};
+use dvr_runtime::{ArchiveConfig, ArchiveContainer, ArchiveName, RecorderFeed, RetentionLimits};
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{SegmentEntry, Trunk, TrunkConfig};
 
@@ -47,13 +47,13 @@ fn record_run(
     let writer = trunk.segment_writer().expect("writer");
     let config = config(ArchiveContainer::Fmp4, 2, retention).with_seq_offset(offset);
     let mut recorder = recorder_of(root, name, config, &trunk);
-    recorder
-        .poll(
-            Timestamp::ZERO,
-            |_| None,
-            &[InitGeneration::new(SegmentSeq::new(0), init())],
-        )
-        .expect("init");
+    crate::support::poll_fed(
+        &mut recorder,
+        Timestamp::ZERO,
+        None,
+        &[InitGeneration::new(SegmentSeq::new(0), init())],
+    )
+    .expect("init");
     for &(seq, fill) in segments {
         let entry = SegmentEntry::new(
             Bytes::from(vec![fill; 100]),
@@ -64,9 +64,7 @@ fn record_run(
         );
         writer.publish_segment(entry).expect("publish");
     }
-    recorder
-        .poll(Timestamp::ZERO, |_| None, &[])
-        .expect("record");
+    recorder.poll(Timestamp::ZERO, None).expect("record");
 }
 
 #[test]
@@ -273,13 +271,13 @@ fn the_cache_is_invalidated_when_a_playlist_changes() {
         &trunk,
     )
     .expect("recorder");
-    recorder
-        .poll(
-            Timestamp::ZERO,
-            |_| None,
-            &[InitGeneration::new(SegmentSeq::new(0), init())],
-        )
-        .expect("init");
+    crate::support::poll_fed(
+        &mut recorder,
+        Timestamp::ZERO,
+        None,
+        &[InitGeneration::new(SegmentSeq::new(0), init())],
+    )
+    .expect("init");
     let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
     for seq in 0..2u32 {
         writer
@@ -291,9 +289,7 @@ fn the_cache_is_invalidated_when_a_playlist_changes() {
                 false,
             ))
             .expect("publish");
-        recorder
-            .poll(Timestamp::ZERO, |_| None, &[])
-            .expect("record");
+        recorder.poll(Timestamp::ZERO, None).expect("record");
         assert_eq!(
             archive.scan().expect("scan").segments.len(),
             seq as usize + 1
@@ -318,13 +314,13 @@ fn the_cache_invalidates_a_same_length_rewrite_with_a_new_inode() {
         &trunk,
     )
     .expect("recorder");
-    recorder
-        .poll(
-            Timestamp::ZERO,
-            |_| None,
-            &[InitGeneration::new(SegmentSeq::new(0), init())],
-        )
-        .expect("init");
+    crate::support::poll_fed(
+        &mut recorder,
+        Timestamp::ZERO,
+        None,
+        &[InitGeneration::new(SegmentSeq::new(0), init())],
+    )
+    .expect("init");
     writer
         .publish_segment(SegmentEntry::new(
             Bytes::from(vec![0x11u8; 100]),
@@ -334,9 +330,7 @@ fn the_cache_invalidates_a_same_length_rewrite_with_a_new_inode() {
             false,
         ))
         .expect("publish");
-    recorder
-        .poll(Timestamp::ZERO, |_| None, &[])
-        .expect("record");
+    recorder.poll(Timestamp::ZERO, None).expect("record");
 
     let playlist = root.join("cache").join("p0.m3u8");
     let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
@@ -454,16 +448,16 @@ fn recover_spans_walks_a_recorded_period() {
     let ftyp = boxed(b"ftyp", b"isom0000");
     let moov = boxed(b"moov", &[0x11; 16]);
     let init: Vec<u8> = [ftyp.clone(), moov.clone()].concat();
-    recorder
-        .poll(
-            Timestamp::ZERO,
-            |_| None,
-            &[InitGeneration::new(
-                SegmentSeq::new(0),
-                Bytes::from(init.clone()),
-            )],
-        )
-        .expect("init");
+    crate::support::poll_fed(
+        &mut recorder,
+        Timestamp::ZERO,
+        None,
+        &[InitGeneration::new(
+            SegmentSeq::new(0),
+            Bytes::from(init.clone()),
+        )],
+    )
+    .expect("init");
     let pair = [boxed(b"moof", &[0x22; 8]), boxed(b"mdat", &[0x33; 32])].concat();
     for seq in 0..2u32 {
         writer
@@ -476,9 +470,7 @@ fn recover_spans_walks_a_recorded_period() {
             ))
             .expect("publish");
     }
-    recorder
-        .poll(Timestamp::ZERO, |_| None, &[])
-        .expect("record");
+    recorder.poll(Timestamp::ZERO, None).expect("record");
 
     let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
     let recovered = archive
@@ -555,9 +547,7 @@ fn a_restart_counts_each_seeded_periods_real_size() {
                 false,
             ))
             .expect("publish");
-        recorder
-            .poll(Timestamp::ZERO, |_| None, &[])
-            .expect("record");
+        recorder.poll(Timestamp::ZERO, None).expect("record");
     }
     let dir = root.join("sized");
     assert!(
@@ -711,7 +701,14 @@ fn a_held_cursor_survives_a_locked_directory_and_records_what_closed_meanwhile()
     let first = FsRecorder::new(&root, name(), config(), &trunk).expect("first recorder");
     let mut cursor = Some(trunk.pin_segments(config().overrun));
     assert!(matches!(
-        FsRecorder::with_cursor(&root, name(), config(), &trunk, &mut cursor),
+        FsRecorder::with_cursor(
+            &root,
+            name(),
+            config(),
+            &trunk,
+            &mut cursor,
+            RecorderFeed::new(None)
+        ),
         Err(FsError::Locked { .. })
     ));
     assert!(cursor.is_some(), "a refused create keeps the cursor");
@@ -727,7 +724,14 @@ fn a_held_cursor_survives_a_locked_directory_and_records_what_closed_meanwhile()
         .expect("publish");
     let mut attempts = 0;
     let mut second = loop {
-        match FsRecorder::with_cursor(&root, name(), config(), &trunk, &mut cursor) {
+        match FsRecorder::with_cursor(
+            &root,
+            name(),
+            config(),
+            &trunk,
+            &mut cursor,
+            RecorderFeed::new(None),
+        ) {
             Ok(recorder) => break recorder,
             Err(FsError::Locked { .. }) if attempts < 100 => {
                 assert!(cursor.is_some(), "a refused create keeps the cursor");
@@ -738,13 +742,13 @@ fn a_held_cursor_survives_a_locked_directory_and_records_what_closed_meanwhile()
         }
     };
     assert!(cursor.is_none(), "the recorder took the cursor");
-    second
-        .poll(
-            Timestamp::ZERO,
-            |_| None,
-            &[InitGeneration::new(SegmentSeq::new(0), init())],
-        )
-        .expect("record");
+    crate::support::poll_fed(
+        &mut second,
+        Timestamp::ZERO,
+        None,
+        &[InitGeneration::new(SegmentSeq::new(0), init())],
+    )
+    .expect("record");
     let archive = FsArchive::open(&root, &name(), ArchiveContainer::Fmp4);
     let found = archive
         .find(SegmentSeq::new(1))
@@ -754,62 +758,6 @@ fn a_held_cursor_survives_a_locked_directory_and_records_what_closed_meanwhile()
         archive.read(&found).expect("read"),
         Bytes::from(vec![0x5Au8; 100])
     );
-    cleanup(&root);
-}
-
-/// A programme change the host detected before the recorder existed, handed
-/// over through `on_programme`, is recorded as the next segment's
-/// `EXT-X-DATERANGE`; the same event again changes nothing.
-#[test]
-fn a_programme_handed_over_by_the_host_is_recorded() {
-    let root = temp_dir("on-programme");
-    let trunk = trunk();
-    let writer = trunk.segment_writer().expect("writer");
-    let mut recorder = FsRecorder::new(
-        &root,
-        ArchiveName::new("prog").expect("name"),
-        config(ArchiveContainer::Fmp4, 2, periods(10)).with_programme_service(0x0601),
-        &trunk,
-    )
-    .expect("recorder");
-    let mut tracker = dvb_si::epg::PresentEventTracker::new(0x0601);
-    let change = crate::support::present_event(
-        &mut tracker,
-        0x0601,
-        0x7857,
-        "News",
-        crate::support::ts_at(1_700_000_000),
-        Duration::from_secs(1800),
-    );
-    recorder.on_programme(change.clone()).expect("apply");
-    recorder.on_programme(change).expect("apply again");
-    assert_eq!(
-        recorder.writer().programme().map(|p| p.event.event_id),
-        Some(0x7857)
-    );
-    writer
-        .publish_segment(SegmentEntry::new(
-            Bytes::from(vec![0x11u8; 100]),
-            SegmentSeq::new(1),
-            Duration::from_secs(2),
-            Timestamp::ZERO,
-            false,
-        ))
-        .expect("publish");
-    recorder
-        .poll(
-            Timestamp::ZERO,
-            |_| Some(crate::support::ts_at(1_700_000_010)),
-            &[InitGeneration::new(SegmentSeq::new(0), init())],
-        )
-        .expect("record");
-    let playlist = std::fs::read_to_string(root.join("prog").join("p0.m3u8")).expect("playlist");
-    assert_eq!(
-        playlist.matches("#EXT-X-DATERANGE").count(),
-        1,
-        "{playlist}"
-    );
-    assert!(playlist.contains("X-DVB-EVENT-ID=30807"), "{playlist}");
     cleanup(&root);
 }
 
@@ -835,7 +783,12 @@ fn succeed_takes_the_lock_over_without_releasing_it() {
     let writer = second_trunk.segment_writer().expect("writer");
     let mut cursor = Some(second_trunk.pin_segments(config().overrun));
     let mut second = first
-        .succeed(config(), &second_trunk, &mut cursor)
+        .succeed(
+            config(),
+            &second_trunk,
+            &mut cursor,
+            RecorderFeed::new(None),
+        )
         .expect("succeed");
     assert!(cursor.is_none(), "the successor took the cursor");
     assert!(refused(), "the lock was never released");
@@ -848,13 +801,13 @@ fn succeed_takes_the_lock_over_without_releasing_it() {
             false,
         ))
         .expect("publish");
-    second
-        .poll(
-            Timestamp::ZERO,
-            |_| None,
-            &[InitGeneration::new(SegmentSeq::new(0), init())],
-        )
-        .expect("record");
+    crate::support::poll_fed(
+        &mut second,
+        Timestamp::ZERO,
+        None,
+        &[InitGeneration::new(SegmentSeq::new(0), init())],
+    )
+    .expect("record");
     let archive = FsArchive::open(&root, &name(), ArchiveContainer::Fmp4);
     let found = archive
         .find(SegmentSeq::new(1))

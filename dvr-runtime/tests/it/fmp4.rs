@@ -72,14 +72,18 @@ fn poll(
             let next = trunk
                 .last_closed_segment()
                 .map_or(SegmentSeq::new(0), |seq| seq.saturating_next());
-            recorder
-                .poll(now, |_| None, &[InitGeneration::new(next, init.clone())])
-                .expect("poll with the new init");
+            crate::support::poll_fed(
+                recorder,
+                now,
+                None,
+                &[InitGeneration::new(next, init.clone())],
+            )
+            .expect("poll with the new init");
             *last_init = Some(init);
             return;
         }
     }
-    recorder.poll(now, |_| None, &[]).expect("poll");
+    recorder.poll(now, None).expect("poll");
 }
 
 pub fn record_into(root: std::path::PathBuf) -> Fmp4Recording {

@@ -19,6 +19,8 @@ mod hls_oracle;
 #[cfg(feature = "fs")]
 mod real_dvbt;
 #[cfg(feature = "fs")]
+mod recorder_feed;
+#[cfg(feature = "fs")]
 mod seed;
 #[cfg(feature = "fs")]
 mod writer_reader_round_trip;

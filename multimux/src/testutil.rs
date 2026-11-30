@@ -383,12 +383,11 @@ pub(crate) fn record_archive_run(
             ))
             .expect("publish");
     }
-    let inits = [dvr_runtime::InitGeneration::new(
-        SegmentSeq::new(0),
-        bytes::Bytes::from_static(b"INIT"),
-    )];
     recorder
-        .poll(broadcast_common::Timestamp::ZERO, |_| None, &inits)
+        .feed()
+        .on_init(SegmentSeq::new(0), bytes::Bytes::from_static(b"INIT"));
+    recorder
+        .poll(broadcast_common::Timestamp::ZERO, None)
         .expect("persist");
 }
 

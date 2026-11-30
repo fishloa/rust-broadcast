@@ -121,6 +121,21 @@ pub fn segment_at(seq: u32, len: usize, at_ns: u64, discontinuous: bool) -> Segm
     )
 }
 
+/// Queue `inits` on the recorder's feed, then poll it.
+pub fn poll_fed(
+    recorder: &mut dvr_runtime::fs::FsRecorder,
+    now: Timestamp,
+    wall: Option<jiff::Timestamp>,
+    inits: &[dvr_runtime::writer::InitGeneration],
+) -> Result<(), dvr_runtime::fs::FsError> {
+    for generation in inits {
+        recorder
+            .feed()
+            .on_init(generation.first_seq, generation.init.clone());
+    }
+    recorder.poll(now, wall)
+}
+
 pub fn ts_at(secs: u64) -> jiff::Timestamp {
     jiff::Timestamp::from_second(1_716_055_200 + i64::try_from(secs).expect("secs fit"))
         .expect("timestamp")
@@ -301,8 +316,7 @@ pub fn write_archive(
         writer
             .publish_segment(segment_at(first_seq + i, 100, at, false))
             .expect("publish");
-        recorder
-            .poll(Timestamp::from_nanos(at), |_| None, inits)
+        crate::support::poll_fed(&mut recorder, Timestamp::from_nanos(at), None, inits)
             .expect("poll");
     }
 }
