@@ -123,10 +123,7 @@ fn children_of(path: &[[u8; BOX_TYPE_SIZE]], _bytes: &[u8], body: &[u8]) -> Opti
 type Tree = BTreeMap<String, Vec<u64>>;
 
 fn path_text(path: &[[u8; BOX_TYPE_SIZE]]) -> String {
-    path.iter()
-        .map(|fourcc| fourcc_text(fourcc))
-        .collect::<Vec<_>>()
-        .join("/")
+    path.iter().map(fourcc_text).collect::<Vec<_>>().join("/")
 }
 
 fn is_excluded(root: &Path, file: &Path) -> bool {
