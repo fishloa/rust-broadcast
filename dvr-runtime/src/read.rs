@@ -342,6 +342,101 @@ impl<G> CatchupSegment<G> {
     }
 }
 
+/// What the caller's catch-up playlist names each of its resources by, on
+/// top of the segment list: the relative URI a segment is listed under, the
+/// `#EXT-X-MAP` URI for an init, and whether the playlist may lose leading
+/// segments.
+///
+/// Every field is the caller's, because the URIs are routes of the caller's
+/// own HTTP surface (a `/catchup/…` path, a query naming the program) that
+/// this crate neither knows nor ranges over.
+pub struct CatchupRender<'a, G> {
+    /// The URI a segment is listed under: `(seq, duration)` -> its URI
+    /// (RFC 8216bis §4.4.3). Called once per segment, in window order.
+    pub segment_uri: &'a dyn Fn(SegmentSeq, Duration) -> String,
+    /// The `#EXT-X-MAP` URI for a segment's init (RFC 8216bis §4.4.4.5),
+    /// `None` for a container whose segments are self-initialising (a MPEG-2
+    /// TS period; `init` is then ignored). It answers `None` for an init that
+    /// has no URI of its own -- an archived period whose archive keeps no
+    /// init file -- and the segment is then listed without a map, as a
+    /// self-initialising one is.
+    pub map_uri: Option<&'a dyn Fn(InitRef<G>) -> Option<String>>,
+    /// `Some` sets `#EXT-X-PLAYLIST-TYPE` (RFC 8216bis §4.4.3.3); `None`
+    /// leaves it off a playlist that may lose leading segments, which
+    /// §6.2.2 requires.
+    pub playlist_type: Option<broadcast_hls::PlaylistType>,
+    /// Whether the playlist is closed with `#EXT-X-ENDLIST` (§4.4.3.4).
+    pub endlist: bool,
+}
+
+/// The minimum `#EXT-X-TARGETDURATION` (RFC 8216bis §4.4.3.1: a positive
+/// integer number of seconds), used when the playlist is empty or every
+/// duration rounds to zero.
+const MIN_TARGET_DURATION_SECS: u32 = 1;
+
+/// The `#EXT-X-MEDIA-SEQUENCE` of an empty playlist (RFC 8216bis §4.4.3.2:
+/// the first segment's number is 0 when the tag is absent).
+const DEFAULT_MEDIA_SEQUENCE: u64 = 0;
+
+/// Render `segments` (already ordered and windowed) as a Media Playlist.
+///
+/// This is a standard playlist: every segment is one `#EXTINF` record under
+/// the URI [`CatchupRender::segment_uri`] gives, carrying the init run it
+/// belongs to as an `#EXT-X-MAP` wherever that run changes, so an archived
+/// run is never decoded with a later run's init. The archive's own period
+/// playlists are another format ([`parse_period_playlist`]); this is the
+/// playlist a catch-up route serves.
+///
+/// # Errors
+///
+/// [`broadcast_hls::Error`] when the playlist cannot be rendered (a URI that
+/// cannot be an attribute value).
+pub fn render_catchup_playlist<G: Copy>(
+    segments: &[CatchupSegment<G>],
+    render: &CatchupRender<'_, G>,
+) -> Result<String, broadcast_hls::Error> {
+    let target_duration = segments
+        .iter()
+        .map(|s| s.duration.as_secs_f64())
+        .fold(0.0_f64, f64::max)
+        .ceil()
+        .clamp(f64::from(MIN_TARGET_DURATION_SECS), f64::from(u32::MAX))
+        as u32;
+    let media_sequence = segments
+        .first()
+        .map(|s| u64::from(s.seq.value()))
+        .unwrap_or(DEFAULT_MEDIA_SEQUENCE);
+    let mut hls_segments: Vec<broadcast_hls::MediaSegment> = segments
+        .iter()
+        .map(|s| broadcast_hls::MediaSegment {
+            uri: (render.segment_uri)(s.seq, s.duration),
+            duration: broadcast_hls::DecimalSeconds::from_duration(s.duration),
+            discontinuous: s.discontinuous,
+            ..Default::default()
+        })
+        .collect();
+    if let Some(map_uri) = render.map_uri {
+        for (hls, segment) in hls_segments.iter_mut().zip(segments) {
+            if let Some(init) = segment.init {
+                hls.map = map_uri(init).map(|uri| broadcast_hls::MapTag {
+                    uri,
+                    byte_range: None,
+                    extra_attrs: Vec::new(),
+                });
+            }
+        }
+    }
+    let playlist = MediaPlaylist {
+        target_duration,
+        msn: broadcast_hls::MediaSequence::new(media_sequence),
+        segments: hls_segments,
+        endlist: render.endlist,
+        playlist_type: render.playlist_type,
+        ..Default::default()
+    };
+    playlist.to_m3u8()
+}
+
 /// Where a catch-up segment's init comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]

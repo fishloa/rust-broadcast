@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+
+- `rtp::RtpClockOrigin`: a per-connection RTP clock (SSRC plus start instant),
+  with `timestamp`/`timestamp_after` giving RFC 2250 §2's 90 kHz timestamp
+  from an elapsed `Duration` / an `Instant`, wrapping at 32 bits.
+- `rtp::mp2t_rows`: one send's TS bytes packetised into RFC 2250 §2 rows of at
+  most seven, whole rows sharing the caller's timestamp and a short trailing
+  row taking its own.
+- `rtp::mp2t_rtpmap`: the static MP2T payload type on its 90 kHz clock.
 - `complete_avc_config`: completes an RTP-delivered AVC track's empty `avcC`
   from the SPS/PPS pair carried in band in an access unit (RFC 6184 §5.1), the
   one rule the WHIP and RTSP paths share.

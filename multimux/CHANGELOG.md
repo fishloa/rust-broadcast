@@ -9,6 +9,25 @@
 
 ### Changed
 
+- The protocol pieces the origin and push adapters hand-rolled now come from
+  their owners: resource filenames and in-progress-segment serving from
+  `hls_runtime::server::{resource, HlsOrigin::stream_in_progress_segment}`, the
+  inband SCTE-35 `emsg` splice from `hls_runtime::server::event` (built through
+  `timed_metadata::convert::event_emsg`), program archive naming from
+  `dvr_runtime::layout::ProgramArchive`, catch-up playlist rendering from
+  `dvr_runtime::read::render_catchup_playlist`, HTTP Range selection from
+  `broadcast_common::range_request`, the RFC 2250 row batching and 90 kHz RTP
+  timestamp from `transmux::rtp`, and the MP2T announce media section from
+  `rtsp_runtime::sdp::MediaDescription`. Behaviour and every golden are
+  unchanged.
+  A catch-up playlist names an archived init only when the archive keeps one
+  (`dvr_runtime::layout::init_file_name`), and the init route answers the
+  same question the same way: no invented `init-p{N}.mp4` for an archive
+  that has none.
+- `source::sdp::parse_tracks_multimux` and `source::TrackInit` are deleted: no
+  non-test caller existed and both sources read SDP media sections through
+  `transmux::sdp_track`. The shared SDP golden loses its `multimux.txt` row.
+
 - The DASH live-origin engine (Period planning, MPD assembly, the per-program
   window/track-spec state and the rendered-MPD cache) moved to
   `dash_runtime::server` (issue #4229); `output::dash`/`output::ll_dash` keep
