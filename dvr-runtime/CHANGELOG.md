@@ -8,6 +8,10 @@ All notable changes to this crate are documented here. The format follows
 
 ### Added
 
+- `fs::family` and `fs::family_seq_floors` (with `fs::FamilyError`): the program
+  archives of one route found under an archive root, and the highest archived
+  sequence of each (the default archive always present). An unlistable root and
+  an unreadable member are typed errors, never an empty family or a zero floor.
 - `layout::ProgramArchive`: the program archive naming and selection the host
   used to keep — `dir_name` (`<route>` / `<route>@<program_number>`),
   `from_dir_name` (case-insensitive route prefix, canonical decimal, `None`

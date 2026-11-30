@@ -19,7 +19,7 @@ use bytes::Bytes;
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{SegmentCursor, SegmentCursorItem, SegmentEntry, Trunk};
 
-use crate::layout::{self, ArchiveFile, SeedFile};
+use crate::layout::{self, ArchiveFile, ProgramArchive, SeedFile};
 use crate::read::{
     ArchiveScan, ArchivedSegment, PeriodPlaylist, PlaylistError, ReadError, SeqConflict,
     checked_range, parse_period_playlist,
@@ -28,7 +28,9 @@ use crate::recover::{BOX_HEADER_MAX, Fmp4Scan, RecoverError, RecoveredBox, ScanS
 use crate::writer::{
     ArchiveWriter, InitGeneration, Plan, PlanOutcome, Step, StoreFailure, StoreOp,
 };
-use crate::{ArchiveConfig, ArchiveContainer, ArchiveError, ArchiveName, PeriodNum, WriterEvent};
+use crate::{
+    ArchiveConfig, ArchiveContainer, ArchiveError, ArchiveName, ConfigError, PeriodNum, WriterEvent,
+};
 
 /// Most parsed period playlists one [`FsArchive`] caches.
 pub const INDEX_CACHE_MAX_ENTRIES: usize = 4096;
@@ -918,6 +920,100 @@ impl FsArchive {
             .map_err(|e| ReadError::Io { kind: e.kind() })?;
         Ok(Bytes::from(buf))
     }
+}
+
+/// A failure listing or reading the archives of one route's family.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum FamilyError {
+    /// The route name cannot name an archive.
+    #[error(transparent)]
+    Name(#[from] ConfigError),
+    /// The archive root exists but cannot be listed, so the family's
+    /// membership is unknown.
+    #[error("archive root {} cannot be listed: {source}", root.display())]
+    List {
+        /// The archive root.
+        root: PathBuf,
+        /// Why the listing failed.
+        #[source]
+        source: std::io::Error,
+    },
+    /// A member archive, or one of its period playlists, exists but cannot be
+    /// read.
+    #[error("archive {archive} cannot be read: {source}")]
+    Read {
+        /// The member archive's directory name.
+        archive: String,
+        /// Why the read failed.
+        #[source]
+        source: ReadError,
+    },
+}
+
+/// The non-default program archives of route `route` under `root`; none when
+/// `root` does not exist yet.
+///
+/// # Errors
+///
+/// [`FamilyError::List`] when `root` exists but cannot be listed: an
+/// unlistable root is never reported as an empty family.
+pub fn family(root: &Path, route: &str) -> Result<Vec<ProgramArchive>, FamilyError> {
+    let list_error = |source| FamilyError::List {
+        root: root.to_path_buf(),
+        source,
+    };
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(list_error(e)),
+    };
+    let mut archives = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(list_error)?;
+        if let Some(archive) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| ProgramArchive::from_dir_name(route, name))
+        {
+            archives.push(archive);
+        }
+    }
+    archives.sort_unstable();
+    Ok(archives)
+}
+
+/// The highest archived sequence number of every archive of route `route`:
+/// the default archive (always present, `None` when empty or missing) and each
+/// program archive found under `root`. Each is opened under the route's own
+/// spelling of its name.
+///
+/// # Errors
+///
+/// [`FamilyError::Name`] for a route name that cannot name an archive,
+/// [`FamilyError::List`] as [`family`], and [`FamilyError::Read`] when a
+/// member archive cannot be read: a restarted route must fail rather than
+/// number from `0` over an archive that may hold higher sequences.
+pub fn family_seq_floors(
+    root: &Path,
+    route: &str,
+    container: ArchiveContainer,
+) -> Result<BTreeMap<ProgramArchive, Option<SegmentSeq>>, FamilyError> {
+    ProgramArchive::Default.dir_name(route)?;
+    let mut members = vec![ProgramArchive::Default];
+    members.extend(family(root, route)?);
+    let mut floors = BTreeMap::new();
+    for member in members {
+        let name = member.dir_name(route)?;
+        let floor = FsArchive::open(root, &name, container)
+            .seq_floor()
+            .map_err(|source| FamilyError::Read {
+                archive: name.as_str().to_owned(),
+                source,
+            })?;
+        floors.insert(member, floor);
+    }
+    Ok(floors)
 }
 
 /// The [`Limit`] a period playlist is read under: the maximum playlist size

@@ -14,7 +14,8 @@
   `hls_runtime::server::{resource, HlsOrigin::stream_in_progress_segment}`, the
   inband SCTE-35 `emsg` splice from `hls_runtime::server::event` (built through
   `timed_metadata::convert::event_emsg`), program archive naming from
-  `dvr_runtime::layout::ProgramArchive`, catch-up playlist rendering from
+  `dvr_runtime::layout::ProgramArchive` and the archive family listing and
+  sequence floors from `dvr_runtime::fs::family_seq_floors`, catch-up playlist rendering from
   `dvr_runtime::read::render_catchup_playlist`, HTTP Range selection from
   `broadcast_common::range_request`, the RFC 2250 row batching and 90 kHz RTP
   timestamp from `transmux::rtp`, and the MP2T announce media section from
