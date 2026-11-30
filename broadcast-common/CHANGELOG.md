@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `range_request::select` matches the `bytes=` range unit without regard to case (RFC 9110 §14.1) (#4469).
+
 ### Added
 
 - `url_ref::same_origin`: the one same-origin test (RFC 6454 §4) that `broadcast-auth` and `webrtc-runtime` each defined (#4437).

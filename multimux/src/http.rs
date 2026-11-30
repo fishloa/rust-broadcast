@@ -448,7 +448,7 @@ pub(crate) fn range_response(headers: &HeaderMap, bytes: Bytes, content_type: &s
             let slice_len = slices.len() as u64;
             let cr = headers::ContentRange::bytes(first..=last, total)
                 .unwrap_or_else(|_| headers::ContentRange::unsatisfied_bytes(total));
-            let mut resp = Response::new(Body::from(Bytes::copy_from_slice(slices)));
+            let mut resp = Response::new(Body::from(bytes.slice_ref(slices)));
             *resp.status_mut() = StatusCode::PARTIAL_CONTENT;
             resp.headers_mut()
                 .insert(axum::http::header::CONTENT_TYPE, ct);
@@ -765,6 +765,29 @@ mod tests {
                 .unwrap(),
             "bytes 0-9/10"
         );
+    }
+
+    #[test]
+    fn the_range_unit_is_case_insensitive() {
+        assert_eq!(status_for("Bytes=3-5"), StatusCode::PARTIAL_CONTENT);
+    }
+
+    /// A range reply is a view of the source allocation, not a copy of the
+    /// span.
+    #[tokio::test]
+    async fn a_range_reply_shares_the_source_allocation() {
+        let source = Bytes::from(vec![7u8; 4096]);
+        let mut h = HeaderMap::new();
+        h.insert(
+            axum::http::header::RANGE,
+            "bytes=1000-1999".parse().unwrap(),
+        );
+        let resp = range_response(&h, source.clone(), "video/mp4");
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        assert_eq!(body.len(), 1000);
+        assert_eq!(body.as_ptr(), source[1000..].as_ptr());
     }
 
     struct MissingEgress;

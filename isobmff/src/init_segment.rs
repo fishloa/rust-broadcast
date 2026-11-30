@@ -5280,15 +5280,19 @@ impl MediaInformationBox {
                     sthd = Some(SubtitleMediaHeaderBox::parse(child.bytes)?);
                 }
                 b"gmhd" => {
-                    order.push(child.four_cc());
-                    gmhd = crate::box_support::keep_or_note(
+                    let typed = crate::box_support::keep_or_note(
                         child.bytes,
                         notes.as_deref_mut(),
                         crate::quicktime::gmhd::GmhdAtom::parse_box,
-                    )?;
-                    if gmhd.is_none() {
+                    )?
+                    .filter(|atom| crate::box_support::same_bytes(atom, child.bytes));
+                    if typed.is_some() {
+                        order.push(child.four_cc());
+                    } else {
+                        order.push_opaque(child.four_cc());
                         opaque.push(crate::box_support::opaque_child(&child));
                     }
+                    gmhd = typed;
                 }
                 b"dinf" => {
                     order.push(child.four_cc());

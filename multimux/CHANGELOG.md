@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A range reply slices the source `Bytes` instead of copying the span (#4469).
+- The in-progress segment path no longer prints a request-controlled name to stderr, and a guard bans `eprintln!` in production code (#4468).
+- A program moved to its own archive archives its backlog against the init each segment was closed under (#4455).
+
 ### Changed
 
 - WebRTC transports are built with a clock origin read once and the recommended 100 remote candidates (`webrtc_session::transport_bounds`), as `webrtc-runtime` now takes both from the caller (#4432, #4393).

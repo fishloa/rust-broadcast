@@ -15,6 +15,12 @@
 //! `configuration_record_crc_parity` (section 4.3.2) is typed and the record's
 //! CRC is reported by [`Ffv1ConfigurationBox::crc_is_valid`], never refused:
 //! a record that fails the check still reads and writes back as read.
+//!
+//! These boxes are written in the 32-bit size header form: a box read with a
+//! 64-bit `largesize` header is written back 8 bytes shorter. Inside a sample
+//! entry the reader's byte comparison keeps such a box opaque, so a rewrite
+//! still reproduces it; only a direct `Parse`/`Serialize` caller sees the
+//! shorter form.
 
 use alloc::vec::Vec;
 
