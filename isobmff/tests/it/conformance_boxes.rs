@@ -1,0 +1,101 @@
+//! Box defects the MPEG file-format conformance run found (#4315): each test
+//! reads the real box out of the suite when it is checked out, and a
+//! constructed form of the same layout everywhere.
+
+use broadcast_core::{Parse, Serialize};
+use isobmff::hint::{DmaxBox, MaxrBox, NpckBox, NumpBox, PaytBox, TminBox, TotlBox, TrpyBox};
+
+const WHO: &str = "isobmff conformance_boxes";
+const FOURCC_AT: usize = 4;
+const SIZE_FIELD: usize = 4;
+
+fn corpus(relative: &str) -> Option<Vec<u8>> {
+    let root = test_fixtures::conformance(WHO)?;
+    Some(std::fs::read(root.join("data/file_features").join(relative)).expect("suite file"))
+}
+
+fn box_range(bytes: &[u8], fourcc: &[u8; 4], nth: usize) -> std::ops::Range<usize> {
+    let at = bytes
+        .windows(SIZE_FIELD)
+        .enumerate()
+        .filter(|(at, window)| {
+            *at >= SIZE_FIELD && window == fourcc && {
+                let start = at - FOURCC_AT;
+                let size = u32::from_be_bytes(bytes[start..start + SIZE_FIELD].try_into().unwrap());
+                size as usize >= FOURCC_AT * 2 && start + size as usize <= bytes.len()
+            }
+        })
+        .map(|(at, _)| at - FOURCC_AT)
+        .nth(nth)
+        .expect("box present");
+    let size = u32::from_be_bytes(bytes[at..at + SIZE_FIELD].try_into().unwrap()) as usize;
+    at..at + size
+}
+
+fn round_trip<T>(wire: &[u8]) -> T
+where
+    T: for<'a> Parse<'a, Error = isobmff::Error> + Serialize<Error = isobmff::Error>,
+{
+    let parsed = T::parse(wire).expect("parse");
+    let mut out = vec![0u8; parsed.serialized_len()];
+    let written = parsed.serialize_into(&mut out).expect("serialize");
+    assert_eq!(&out[..written], wire);
+    parsed
+}
+
+fn plain(fourcc: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut wire = ((body.len() + FOURCC_AT * 2) as u32).to_be_bytes().to_vec();
+    wire.extend_from_slice(fourcc);
+    wire.extend_from_slice(body);
+    wire
+}
+
+#[test]
+fn hint_statistics_are_plain_boxes() {
+    let trpy = round_trip::<TrpyBox>(&plain(b"trpy", &0x4e64_u64.to_be_bytes()));
+    assert_eq!(trpy.bytes_sent(), 0x4e64);
+    let numb = round_trip::<NumpBox>(&plain(b"nump", &7_u64.to_be_bytes()));
+    assert_eq!(numb.packets_sent(), 7);
+    let totl = round_trip::<TotlBox>(&plain(b"totl", &0x4e64_u32.to_be_bytes()));
+    assert_eq!(totl.bytes_sent(), 0x4e64);
+    round_trip::<NpckBox>(&plain(b"npck", &9_u32.to_be_bytes()));
+    round_trip::<DmaxBox>(&plain(b"dmax", &9_u32.to_be_bytes()));
+    let tmin = round_trip::<TminBox>(&plain(b"tmin", &(-3_i32).to_be_bytes()));
+    assert_eq!(tmin.time(), -3);
+    let mut maxr = 1000_u32.to_be_bytes().to_vec();
+    maxr.extend_from_slice(&250_150_u32.to_be_bytes());
+    let maxr = round_trip::<MaxrBox>(&plain(b"maxr", &maxr));
+    assert_eq!((maxr.period(), maxr.bytes()), (1000, 250_150));
+    let mut payt = 97_u32.to_be_bytes().to_vec();
+    payt.push(b"a=rtpmap:97 AMR/8000".len() as u8);
+    payt.extend_from_slice(b"a=rtpmap:97 AMR/8000");
+    let payt = round_trip::<PaytBox>(&plain(b"payt", &payt));
+    assert_eq!(payt.payload_id(), 97);
+    assert_eq!(payt.rtpmap_string(), b"a=rtpmap:97 AMR/8000");
+}
+
+#[test]
+fn hinted_files_in_the_suite_hold_their_statistics_as_plain_boxes() {
+    for (file, fourcc, count) in [
+        ("published/3gp/female_amr67DTX_hinted.3gp", b"trpy", 1),
+        ("published/3gp/female_amr67DTX_hinted.3gp", b"totl", 1),
+        ("published/isobmff/a2-foreman-QCIF-hinted.mp4", b"maxr", 2),
+    ] {
+        let Some(bytes) = corpus(file) else { return };
+        for nth in 0..count {
+            let range = box_range(&bytes, fourcc, nth);
+            let wire = &bytes[range];
+            match fourcc {
+                b"trpy" => drop(round_trip::<TrpyBox>(wire)),
+                b"totl" => drop(round_trip::<TotlBox>(wire)),
+                _ => drop(round_trip::<MaxrBox>(wire)),
+            }
+        }
+    }
+    let Some(bytes) = corpus("published/3gp/female_amr67DTX_hinted.3gp") else {
+        return;
+    };
+    let payt = round_trip::<PaytBox>(&bytes[box_range(&bytes, b"payt", 0)]);
+    assert_eq!(payt.payload_id(), 97);
+    assert_eq!(payt.rtpmap_string(), b"a=rtpmap:97 AMR/8000");
+}

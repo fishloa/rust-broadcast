@@ -251,6 +251,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The progressive writer keeps the version a source `tkhd` or `mdhd` stated: only
   a version 0 header whose duration no longer fits 32 bits becomes version 1, so
   an unrecognised version is carried, not rewritten as 1 (#4280).
+- The hint statistics boxes (`trpy`, `nump`, `tpyl`, `totl`, `npck`, `tpay`,
+  `maxr`, `dmed`, `dimm`, `drep`, `tmin`, `tmax`, `pmax`, `dmax`) and `payt` are
+  plain boxes, as ISO/IEC 14496-12:2026 §9.1.5 declares them, not FullBoxes, so a
+  hinted file's `hinf` and `udta` read and write back byte for byte (#4298).
 
 ### Breaking
 
@@ -305,6 +309,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tables.
 - `Av1SampleEntry::codec_type`: the AV1 entry records its four-CC so the Dolby
   Vision `dav1` code can use it (`dva1`/`dvav` join the AVC entry's dispatch).
+- The hint statistics boxes and `PaytBox` no longer carry `version()` or
+  `flags()`: the clause gives them no version or flags word (#4298).
 
 ### Breaking
 

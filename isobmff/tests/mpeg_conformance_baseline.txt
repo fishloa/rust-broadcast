@@ -1,58 +1,6 @@
-published/3gp/female_amr67DTX_hinted.3gp	hinf	reader damage: metadata uninterpreted in buffer-too-short
-published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TrpyBox)
-published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TrpyBox)
-published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/dimm	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing DimmBox)
-published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/dmax	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing DmaxBox)
-published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/dmed	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing DmedBox)
-published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/drep	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing DrepBox)
-published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/npck	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing NpckBox)
-published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/nump	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing NumpBox)
-published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/payt	round-trip: parse refused: buffer too short: need 125 bytes, have 25 (while parsing payt rtpmap_string)
-published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/pmax	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing PmaxBox)
-published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/tmax	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TmaxBox)
-published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/tmin	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TminBox)
-published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/totl	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TotlBox)
-published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/tpay	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TpayBox)
-published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/tpyl	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TpylBox)
-published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hinf/trpy	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TrpyBox)
 published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hnti/sdp 	tree: box in the suite dump not found
-published/3gp/female_amr67_hinted.3gp	hinf	reader damage: metadata uninterpreted in buffer-too-short
-published/3gp/female_amr67_hinted.3gp	moov/trak/udta	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TrpyBox)
-published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TrpyBox)
-published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/dimm	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing DimmBox)
-published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/dmax	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing DmaxBox)
-published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/dmed	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing DmedBox)
-published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/drep	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing DrepBox)
-published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/npck	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing NpckBox)
-published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/nump	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing NumpBox)
-published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/payt	round-trip: parse refused: buffer too short: need 125 bytes, have 25 (while parsing payt rtpmap_string)
-published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/pmax	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing PmaxBox)
-published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/tmax	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TmaxBox)
-published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/tmin	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TminBox)
-published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/totl	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TotlBox)
-published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/tpay	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TpayBox)
-published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/tpyl	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TpylBox)
-published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hinf/trpy	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TrpyBox)
 published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hnti/sdp 	tree: box in the suite dump not found
 published/3gp/pdin_example.3gp	rtng	reader damage: metadata uninterpreted in not-reproducible
-published/3gp/rs_example_r1.3gp	hinf	reader damage: metadata uninterpreted in buffer-too-short
-published/3gp/rs_example_r1.3gp	moov/trak/udta	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TrpyBox)
-published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TrpyBox)
-published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/dimm	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing DimmBox)
-published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/dmax	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing DmaxBox)
-published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/dmed	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing DmedBox)
-published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/drep	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing DrepBox)
-published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/npck	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing NpckBox)
-published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/nump	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing NumpBox)
-published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/payt	round-trip: parse refused: buffer too short: need 61 bytes, have 15 (while parsing payt rtpmap_string)
-published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/payt	round-trip: parse refused: buffer too short: need 74 bytes, have 22 (while parsing payt rtpmap_string)
-published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/pmax	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing PmaxBox)
-published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/tmax	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TmaxBox)
-published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/tmin	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TminBox)
-published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/totl	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TotlBox)
-published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/tpay	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TpayBox)
-published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/tpyl	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TpylBox)
-published/3gp/rs_example_r1.3gp	moov/trak/udta/hinf/trpy	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TrpyBox)
 published/3gp/rs_example_r1.3gp	moov/trak/udta/hnti/sdp 	tree: box in the suite dump not found
 published/3gp/rs_example_r1.3gp	moov/udta/hnti/rtp 	tree: box in the suite dump not found
 published/3gp/rs_example_r1.3gp	rtng	reader damage: metadata uninterpreted in not-reproducible
@@ -81,27 +29,8 @@ published/isobmff/FX-VY-9436R.3_qhd.mp4	moov/udta/A9swr	tree: box in the suite d
 published/isobmff/FX-VY-9436R.3_qhd.mp4	moov/udta/©swr	tree: box not in the suite dump
 published/isobmff/a1-foreman-QCIF.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 30, have 27
 published/isobmff/a10-foreman_QCIF-raw.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 21, have 18
-published/isobmff/a2-foreman-QCIF-hinted.mp4	hinf	reader damage: metadata uninterpreted in buffer-too-short
 published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 30, have 27
-published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TotlBox)
-published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TotlBox)
-published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/dimm	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing DimmBox)
-published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/dmax	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing DmaxBox)
-published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/dmed	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing DmedBox)
-published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/drep	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing DrepBox)
-published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/maxr	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing maxr)
 published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/maxr	tree: box not in the suite dump
-published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/npck	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing NpckBox)
-published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/nump	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing NumpBox)
-published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/payt	round-trip: parse refused: buffer too short: need 112 bytes, have 26 (while parsing payt rtpmap_string)
-published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/payt	round-trip: parse refused: buffer too short: need 95 bytes, have 18 (while parsing payt rtpmap_string)
-published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/pmax	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing PmaxBox)
-published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/tmax	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TmaxBox)
-published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/tmin	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TminBox)
-published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/totl	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TotlBox)
-published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/tpay	round-trip: parse refused: buffer too short: need 8 bytes, have 4 (while parsing TpayBox)
-published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/tpyl	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TpylBox)
-published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/trpy	round-trip: parse refused: buffer too short: need 12 bytes, have 8 (while parsing TrpyBox)
 published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hnti/sdp 	tree: box in the suite dump not found
 published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/udta/hnti/rtp 	tree: box in the suite dump not found
 published/isobmff/a3-tone-protected.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 21, have 18
