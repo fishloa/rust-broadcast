@@ -205,6 +205,12 @@ pub struct PullLimits {
     pub max_segment_failures: u32,
     /// The same for the init and index resources.
     pub max_init_failures: u32,
+    /// Queued [`Output`](super::Output) weight (sample bytes, one for every
+    /// other output) at which the client stops issuing fetches until the
+    /// consumer drains [`DashClient::next_output`](super::DashClient::next_output);
+    /// `None` never stops. A response already in flight still lands, so the
+    /// queue can exceed it by the bodies of the in-flight window.
+    pub max_queued_output_bytes: Option<core::num::NonZeroUsize>,
 }
 
 impl Default for PullLimits {
@@ -217,6 +223,7 @@ impl Default for PullLimits {
             max_inflight_segments: DEFAULT_MAX_INFLIGHT_SEGMENTS,
             max_segment_failures: DEFAULT_MAX_SEGMENT_FAILURES,
             max_init_failures: DEFAULT_MAX_INIT_FAILURES,
+            max_queued_output_bytes: None,
         }
     }
 }

@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SmoothClientConfig::max_queued_output_bytes` (`None` never stops): once the queued output reaches it `poll` issues no fetch and `next_deadline` is `None` until `next_output` drains it; `SmoothClient::queued_output_bytes`/`output_backlogged` (#4367).
 - `Dropped::damage` (public) and one report alongside every drop: a manifest
   that failed to fetch or parse, a fragment skipped after its retries, an
   unresolvable fragment URL, a stream that vanished from the manifest, and a

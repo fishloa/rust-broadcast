@@ -83,6 +83,7 @@ fn engine_config(url: &Url, config: &Config) -> SmoothClientConfig {
         .with_damage_policy(config.damage_policy.clone())
         .with_max_fragment_failures(config.max_segment_failures)
         .with_max_manifest_failures(config.max_key_failures)
+        .with_max_queued_output_bytes(core::num::NonZeroUsize::new(config.max_queued_bytes))
         .with_video_quality(QualitySelector::new(move |qualities| {
             let variants: Vec<Variant> = qualities.iter().map(declaration).collect();
             abr::choose_variant(&variants, &policy)
@@ -224,20 +225,26 @@ impl SmoothSource {
                 self.fetch(ReqKind::Fragment, id, url, now);
             }
         }
-        while let Some(action) = self.client.poll(Timestamp::from_micros(now)) {
-            let (kind, id, url) = match action {
-                Action::FetchManifest { id, url } => (ReqKind::Manifest, id, url),
-                Action::FetchFragment { id, url, .. } => (ReqKind::Fragment, id, url),
-                _ => continue,
-            };
-            if self.read_paused && kind == ReqKind::Fragment {
-                self.held.push((id, url));
-                continue;
+        loop {
+            let backlogged = self.client.output_backlogged();
+            while let Some(action) = self.client.poll(Timestamp::from_micros(now)) {
+                let (kind, id, url) = match action {
+                    Action::FetchManifest { id, url } => (ReqKind::Manifest, id, url),
+                    Action::FetchFragment { id, url, .. } => (ReqKind::Fragment, id, url),
+                    _ => continue,
+                };
+                if self.read_paused && kind == ReqKind::Fragment {
+                    self.held.push((id, url));
+                    continue;
+                }
+                self.fetch(kind, id, url, now);
             }
-            self.fetch(kind, id, url, now);
-        }
-        while let Some(output) = self.client.next_output() {
-            self.map_output(output);
+            while let Some(output) = self.client.next_output() {
+                self.map_output(output);
+            }
+            if !backlogged {
+                break;
+            }
         }
         let retry_due = self.retries.iter().map(|(at, _)| *at).min();
         let deadline = self

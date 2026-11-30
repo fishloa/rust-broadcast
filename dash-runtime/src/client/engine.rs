@@ -28,6 +28,7 @@ use crate::timing::clock::UtcClock;
 use crate::timing::period::{duration_micros, period_timings};
 use broadcast_common::range::ByteSpan;
 use broadcast_common::stage::Timestamp;
+use broadcast_common::weighted_queue::WeightedQueue;
 use broadcast_dash::descriptors::SCHEME_PERIOD_CONTINUITY;
 use broadcast_dash::inherit::{SegmentInfo, effective_common, resolve_segment_info};
 use broadcast_dash::{ByteRange, Descriptor, Mpd, PresentationType};
@@ -263,7 +264,7 @@ pub struct DashClient {
     done: BTreeSet<ResourceId>,
     inits: BTreeMap<InitKey, InitEntry>,
     rep_loc: BTreeMap<RepId, (usize, usize, usize)>,
-    outputs: VecDeque<Output>,
+    outputs: WeightedQueue<Output>,
     /// What each damage report means for this presentation.
     damage_policy: broadcast_core::damage::DamagePolicy,
     announced_tracks: Option<String>,
@@ -279,6 +280,15 @@ pub struct DashClient {
     next_utc_id: u32,
     last_was_discontinuity: bool,
     remembered_done: VecDeque<ResourceId>,
+}
+
+fn output_weight(output: &Output) -> usize {
+    match output {
+        Output::Samples { samples, .. } => samples
+            .iter()
+            .fold(1usize, |sum, s| sum.saturating_add(s.data.len())),
+        _ => 1,
+    }
 }
 
 fn same_origin(a: &Url, b: &Url) -> bool {
@@ -446,7 +456,7 @@ impl DashClient {
             done: BTreeSet::new(),
             inits: BTreeMap::new(),
             rep_loc: BTreeMap::new(),
-            outputs: VecDeque::new(),
+            outputs: WeightedQueue::new(output_weight),
             damage_policy,
             announced_tracks: None,
             prev: None,
@@ -531,6 +541,19 @@ impl DashClient {
     /// The next drained output, if any.
     pub fn next_output(&mut self) -> Option<Output> {
         self.outputs.pop_front()
+    }
+
+    /// Queued [`Output`] weight: sample bytes, one for every other output.
+    #[must_use]
+    pub fn queued_output_bytes(&self) -> usize {
+        self.outputs.weight()
+    }
+
+    /// Whether the queued output has reached the caller's bound, so [`Self::poll`]
+    /// hands out no fetch until [`Self::next_output`] drains it.
+    #[must_use]
+    pub fn output_backlogged(&self) -> bool {
+        self.outputs.is_full(self.cfg.max_queued_output_bytes)
     }
 
     fn stopped(&self) -> bool {
@@ -770,7 +793,7 @@ impl DashClient {
             return None;
         }
         self.tick(now);
-        if self.stopped() {
+        if self.stopped() || self.output_backlogged() {
             return None;
         }
         if let Some(a) = self.mpd_action(now) {

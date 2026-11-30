@@ -206,7 +206,7 @@ impl DashClient {
     #[must_use]
     pub fn next_wake(&self) -> Option<Timestamp> {
         let live = self.live.as_ref()?;
-        if self.stopped() {
+        if self.stopped() || self.output_backlogged() {
             return None;
         }
         let mut best: Option<Timestamp> = None;

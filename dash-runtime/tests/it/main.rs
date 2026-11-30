@@ -3,6 +3,7 @@ mod address_rules;
 mod availability;
 mod base_url;
 mod client_addressing;
+mod client_backpressure;
 mod client_config;
 mod client_engine_gaps;
 mod client_faults;

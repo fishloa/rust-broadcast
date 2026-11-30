@@ -270,6 +270,7 @@ impl DashSource {
         pull.max_inflight_segments = config.max_inflight_segments;
         pull.max_segment_failures = config.max_segment_failures;
         pull.max_init_failures = config.max_key_failures;
+        pull.max_queued_output_bytes = core::num::NonZeroUsize::new(config.max_queued_bytes);
         let client = DashClient::new(
             dash_runtime::client::DashClientConfig::new(url.clone())
                 .with_dash(config.dash)
@@ -948,6 +949,7 @@ impl DashSource {
             }
             self.run_due_retries(now);
             let mut issued = false;
+            let backlogged = self.client.output_backlogged();
             while let Some(action) = self.client.poll(Timestamp::from_micros(now)) {
                 if let DashAction::FetchSegment { id, .. } = &action
                     && (self.read_paused || (self.paced && self.segment_in_flight(*id)))
@@ -962,7 +964,7 @@ impl DashSource {
                 }
             }
             self.drain_outputs();
-            if !issued {
+            if !issued && !backlogged {
                 break;
             }
         }

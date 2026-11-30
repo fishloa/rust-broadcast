@@ -18,6 +18,7 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Added
 
+- `PullLimits::max_queued_output_bytes` (`None` never stops): once the queued output reaches it `poll` issues no fetch and `next_wake` is `None` until `next_output` drains it; `DashClient::queued_output_bytes`/`output_backlogged` (#4367).
 - `server`: the live-origin engine an HTTP origin serves a dynamic MPD from,
   moved out of `multimux`'s DASH routes (issue #4229) so the origin lives in
   the sans-IO DASH crate rather than the tokio/axum adapter.

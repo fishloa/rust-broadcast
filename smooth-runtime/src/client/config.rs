@@ -2,6 +2,7 @@
 //! [`QualitySelector`].
 
 use std::fmt;
+use std::num::NonZeroUsize;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -117,6 +118,10 @@ pub struct SmoothClientConfig {
     pub refresh_max: Duration,
     /// Video quality choice.
     pub video_quality: QualitySelector,
+    /// Queued [`Output`](super::Output) weight (sample bytes, one for every other output) at
+    /// which the engine stops issuing fetches until the consumer drains
+    /// [`SmoothClient::next_output`](super::SmoothClient::next_output); `None` never stops.
+    pub max_queued_output_bytes: Option<NonZeroUsize>,
 }
 
 impl SmoothClientConfig {
@@ -159,6 +164,7 @@ impl Default for SmoothClientConfig {
             refresh_min: DEFAULT_REFRESH_MIN,
             refresh_max: DEFAULT_REFRESH_MAX,
             video_quality: QualitySelector::first(),
+            max_queued_output_bytes: None,
         }
     }
 }
@@ -241,6 +247,13 @@ impl SmoothClientConfig {
     #[must_use]
     pub fn with_refresh_max(mut self, refresh_max: Duration) -> Self {
         self.refresh_max = refresh_max;
+        self
+    }
+
+    /// Set [`Self::max_queued_output_bytes`].
+    #[must_use]
+    pub fn with_max_queued_output_bytes(mut self, bytes: Option<NonZeroUsize>) -> Self {
+        self.max_queued_output_bytes = bytes;
         self
     }
 
