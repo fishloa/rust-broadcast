@@ -4,6 +4,14 @@ All notable changes to `multimux-cli` will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- A route's `dvr` object in `--config` JSON accepts the recorder policy
+  fields multimux now takes from configuration (`store_retries`,
+  `index_cache_entries`, `index_cache_segments`, `lock_retry_first_ms`,
+  `lock_retry_max_ms`, `final_poll_attempts`, `catchup_concurrent_scans`). A
+  config file without them keeps the values the library used before.
+
 ## [0.19.0] - 2026-11-22
 ### Breaking
 

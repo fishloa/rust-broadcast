@@ -1161,7 +1161,12 @@ impl DashClient {
         let Some(mpd) = self.mpd.as_ref() else { return };
         let timing = period_timings(mpd).get(index).copied();
         let start_us = timing.and_then(|t| t.start).map_or(0, duration_micros);
-        let selection = select(mpd, index, &self.cfg.policy);
+        let selection = select(
+            mpd,
+            index,
+            &self.cfg.policy,
+            self.cfg.preferred_audio_language.as_deref(),
+        );
         let period_id = mpd.periods.get(index).and_then(|p| p.id.clone());
         let mut notices = Vec::new();
         let mut encryption = false;

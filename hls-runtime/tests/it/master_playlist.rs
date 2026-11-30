@@ -119,19 +119,27 @@ fn selection_policy_table() {
         let chosen = &sel.variants[sel.chosen];
         match expect {
             Expect::HighestBandwidth => assert_eq!(
-                chosen.bandwidth,
-                sel.variants.iter().map(|v| v.bandwidth).max().unwrap(),
+                chosen.variant.bandwidth,
+                sel.variants
+                    .iter()
+                    .map(|v| v.variant.bandwidth)
+                    .max()
+                    .unwrap(),
                 "{label}"
             ),
             Expect::LowestBandwidth => assert_eq!(
-                chosen.bandwidth,
-                sel.variants.iter().map(|v| v.bandwidth).min().unwrap(),
+                chosen.variant.bandwidth,
+                sel.variants
+                    .iter()
+                    .map(|v| v.variant.bandwidth)
+                    .min()
+                    .unwrap(),
                 "{label}"
             ),
-            Expect::Bandwidth(bw) => assert_eq!(chosen.bandwidth, u64::from(bw), "{label}"),
+            Expect::Bandwidth(bw) => assert_eq!(chosen.variant.bandwidth, u64::from(bw), "{label}"),
             Expect::Chosen(i) => assert_eq!(sel.chosen, i, "{label}"),
             Expect::CodecsContain(needle) => {
-                let codecs = chosen.codecs.as_deref().unwrap_or("");
+                let codecs = chosen.variant.codecs.as_deref().unwrap_or("");
                 assert!(codecs.contains(needle), "{label}: {needle} in {codecs}");
             }
         }

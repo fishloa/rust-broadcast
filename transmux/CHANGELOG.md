@@ -29,6 +29,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   most seven, whole rows sharing the caller's timestamp and a short trailing
   row taking its own.
 - `rtp::mp2t_rtpmap`: the static MP2T payload type on its 90 kHz clock.
+- `segment_demux`: `SegmentDemux`, one fMP4 Initialization Section fed once
+  to a streaming `Mp4Demux` and every media segment after it fed to the same
+  stage (`feed` in the caller's pieces, `end_segment`, or `segment` for one
+  piece), never concatenated with the init. Each unit's events fold into
+  `SegmentEvents` (ordered `TrackChange`s, per-track samples, the count of
+  malformed/truncated units and the reader's damage reports);
+  `skipped_from_reason` is the one `AbandonReason` to `SkippedTrack` labelling.
+  The stage holds no client policy (sample encryption, restart after damage,
+  feed size stay with the caller). The HLS, DASH and Smooth clients each
+  carried their own copy of this fold (issue #4244).
 ### Breaking
 - `flv` keeps only the IR bridge: the FLV tag-body syntax (typed video and
   audio tag headers, `read_si24`, `OnMetadata`/`parse_on_metadata`) is now

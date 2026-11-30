@@ -398,6 +398,38 @@ mod tests {
         );
     }
 
+    /// A config file written before the DVR recorder policy fields existed
+    /// keeps working: each field takes the value the library used to choose.
+    #[test]
+    fn a_config_file_without_the_recorder_policy_fields_keeps_the_former_values() {
+        let path = std::env::temp_dir().join(format!(
+            "multimux-cli-dvr-defaults-{}.json",
+            std::process::id()
+        ));
+        std::fs::write(
+            &path,
+            r#"{
+              "routes": [{
+                "name": "rec",
+                "input": { "type": "rtsp", "url": "rtsp://cam.local/stream" },
+                "dvr": { "enabled": true, "archive_root": "/var/archive", "retention_periods": 4 }
+              }]
+            }"#,
+        )
+        .expect("write config");
+        let cli = Cli::parse_from(["multimux", "--config", path.to_str().expect("utf-8 path")]);
+        let config = build_config(cli);
+        let _ = std::fs::remove_file(&path);
+        let dvr = &config.expect("config").routes[0].dvr;
+        assert_eq!(dvr.store_retries, 3);
+        assert_eq!(dvr.index_cache_entries, 4096);
+        assert_eq!(dvr.index_cache_segments, 65_536);
+        assert_eq!(dvr.lock_retry_first_ms, 250);
+        assert_eq!(dvr.lock_retry_max_ms, 30_000);
+        assert_eq!(dvr.final_poll_attempts, 2);
+        assert_eq!(dvr.catchup_concurrent_scans, 4);
+    }
+
     #[test]
     fn cli_definition_is_valid() {
         // Guards against a malformed clap derive (conflicts/requires wiring).

@@ -3,6 +3,7 @@
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use broadcast_common::abr::{AverageBandwidth, Bandwidth, Resolution, Variant};
 use broadcast_hls::MediaType;
 use transmux::TrackId;
 use url::Url;
@@ -10,42 +11,6 @@ use url::Url;
 use transmux::DisplayInfo;
 use transmux::Sample;
 use transmux::TrackSpec;
-
-/// Policy for choosing a variant from a multivariant (master) playlist.
-#[derive(Debug, Clone, PartialEq, Default)]
-#[non_exhaustive]
-pub struct VariantPolicy {
-    /// Maximum allowed `BANDWIDTH` in bits per second.
-    pub max_bandwidth: Option<u32>,
-    /// Maximum allowed resolution height in pixels.
-    pub max_height: Option<u32>,
-    /// Allowed codec prefixes (e.g. `avc1`, `mp4a`): every comma-separated
-    /// `CODECS` entry must have one of these as a prefix.
-    pub supported_codecs: Option<Vec<String>>,
-}
-
-impl VariantPolicy {
-    /// Set the maximum allowed `BANDWIDTH` in bits per second.
-    #[must_use]
-    pub fn with_max_bandwidth(mut self, max_bandwidth: u32) -> Self {
-        self.max_bandwidth = Some(max_bandwidth);
-        self
-    }
-
-    /// Set the maximum allowed resolution height in pixels.
-    #[must_use]
-    pub fn with_max_height(mut self, max_height: u32) -> Self {
-        self.max_height = Some(max_height);
-        self
-    }
-
-    /// Set the allowed codec prefixes.
-    #[must_use]
-    pub fn with_supported_codecs(mut self, supported_codecs: Vec<String>) -> Self {
-        self.supported_codecs = Some(supported_codecs);
-        self
-    }
-}
 
 /// Information about one variant stream in a master playlist.
 #[derive(Debug, Clone, PartialEq)]
@@ -55,18 +20,8 @@ pub struct VariantInfo {
     /// Representation's Initialization Segment. `None` for a protocol whose variant has no URI
     /// of its own (Smooth, whose fragments live under the manifest's URL).
     pub uri: Option<Url>,
-    /// Its peak bandwidth in bits per second.
-    ///
-    /// [`u64`] because the protocols that report one do not share a width: an HLS
-    /// `BANDWIDTH` and a DASH `@bandwidth` are a `u32` and a `u64` (both range-checked where
-    /// they parse), and every value is carried as given rather than clamped into the narrower.
-    pub bandwidth: u64,
-    /// `AVERAGE-BANDWIDTH`, if present.
-    pub average_bandwidth: Option<u32>,
-    /// `RESOLUTION` as `(width, height)`, if present.
-    pub resolution: Option<(u32, u32)>,
-    /// `CODECS` attribute, if present.
-    pub codecs: Option<String>,
+    /// What it declares ([`Variant`]): peak and average bandwidth, resolution, codecs.
+    pub variant: Variant,
     /// `AUDIO` group id, if any.
     pub audio_group: Option<String>,
     /// `SUBTITLES` group id, if any.
@@ -76,13 +31,10 @@ pub struct VariantInfo {
 impl VariantInfo {
     /// Build a variant description from its URI (when the protocol declares one) and bandwidth.
     #[must_use]
-    pub fn new(uri: Option<Url>, bandwidth: u64) -> Self {
+    pub fn new(uri: Option<Url>, bandwidth: Bandwidth) -> Self {
         Self {
             uri,
-            bandwidth,
-            average_bandwidth: None,
-            resolution: None,
-            codecs: None,
+            variant: Variant::new(bandwidth),
             audio_group: None,
             subtitles_group: None,
         }
@@ -90,22 +42,22 @@ impl VariantInfo {
 
     /// Attach `AVE-RAGE-BANDWIDTH`.
     #[must_use]
-    pub fn with_average_bandwidth(mut self, average_bandwidth: u32) -> Self {
-        self.average_bandwidth = Some(average_bandwidth);
+    pub fn with_average_bandwidth(mut self, average_bandwidth: AverageBandwidth) -> Self {
+        self.variant = self.variant.with_average_bandwidth(average_bandwidth);
         self
     }
 
     /// Attach `RESOLUTION`.
     #[must_use]
-    pub fn with_resolution(mut self, resolution: (u32, u32)) -> Self {
-        self.resolution = Some(resolution);
+    pub fn with_resolution(mut self, resolution: Resolution) -> Self {
+        self.variant = self.variant.with_resolution(resolution);
         self
     }
 
     /// Attach `CODECS`.
     #[must_use]
     pub fn with_codecs(mut self, codecs: String) -> Self {
-        self.codecs = Some(codecs);
+        self.variant = self.variant.with_codecs(codecs);
         self
     }
 
@@ -120,6 +72,27 @@ impl VariantInfo {
     #[must_use]
     pub fn with_subtitles_group(mut self, subtitles_group: String) -> Self {
         self.subtitles_group = Some(subtitles_group);
+        self
+    }
+
+    /// Attach `RESOLUTION` when the manifest declares one.
+    #[must_use]
+    pub fn with_resolution_opt(mut self, resolution: Option<Resolution>) -> Self {
+        self.variant.resolution = resolution;
+        self
+    }
+
+    /// Attach `CODECS` when the manifest declares one.
+    #[must_use]
+    pub fn with_codecs_opt(mut self, codecs: Option<String>) -> Self {
+        self.variant.codecs = codecs;
+        self
+    }
+
+    /// Attach the `AUDIO` group id when the manifest declares one.
+    #[must_use]
+    pub fn with_audio_group_opt(mut self, audio_group: Option<String>) -> Self {
+        self.audio_group = audio_group;
         self
     }
 }
@@ -197,6 +170,8 @@ pub struct MasterSelection {
     pub variants: Vec<VariantInfo>,
     /// Index of the chosen variant in [`Self::variants`].
     pub chosen: usize,
+    /// The chosen variant's declaration ([`Variant`]).
+    pub variant: Variant,
     /// Renditions exposed by the master playlist. Renditions with a `url` are
     /// not fetched by this client; create a second `HlsClient::new(hls_runtime::client::HlsClientConfig::new(rendition.url))`
     /// to play one.

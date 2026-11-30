@@ -519,6 +519,77 @@ mod tests {
     }
 
     #[test]
+    fn complete_avc_config_completes_an_empty_record_to_the_out_of_band_one() {
+        let out_of_band = out_of_band_record(&test_fixtures::read("hls/cmaf-fmp4/init.mp4"));
+        assert!(!out_of_band.sps.is_empty(), "the fixture names its SPS");
+        let media = crate::collect::media_from_mp4(
+            &init_and_segment(
+                &test_fixtures::read("hls/cmaf-fmp4/init.mp4"),
+                &test_fixtures::read("hls/cmaf-fmp4/index0.m4s"),
+            ),
+            crate::collect::CollectMode::Seekable,
+        )
+        .expect("the fragment parses");
+        let track = media
+            .tracks
+            .iter()
+            .find(|t| matches!(t.spec.config, CodecConfig::Avc { .. }))
+            .expect("an AVC fragment");
+        let keyframe = track
+            .samples
+            .iter()
+            .find(|s| s.flags.is_sync)
+            .expect("a keyframe carrying the in-band parameter sets")
+            .clone();
+
+        let mut config = placeholder_avc(0, 0);
+        assert!(complete_avc_config(&mut config, &keyframe));
+        let CodecConfig::Avc {
+            config: completed, ..
+        } = &config
+        else {
+            panic!("an AVC config");
+        };
+        assert_eq!(completed.config.sps, out_of_band.sps);
+        assert_eq!(completed.config.pps, out_of_band.pps);
+        assert_eq!(
+            completed.config.profile_indication,
+            out_of_band.profile_indication
+        );
+        assert_eq!(
+            completed.config.level_indication,
+            out_of_band.level_indication
+        );
+        assert_eq!(
+            avc_sps_dimensions(completed.config.sps[0].0.as_ref()),
+            avc_sps_dimensions(out_of_band.sps[0].0.as_ref()),
+        );
+    }
+
+    /// The `avcC` a real fMP4 init segment carries out of band (ISO/IEC
+    /// 14496-15:2017 §5.3.3.1), for the single AVC track it describes.
+    fn out_of_band_record(init: &[u8]) -> isobmff::AVCDecoderConfigurationRecord {
+        let media = crate::collect::media_from_mp4(init, crate::collect::CollectMode::Seekable)
+            .expect("the init segment parses");
+        let track = media
+            .tracks
+            .iter()
+            .find(|t| matches!(t.spec.config, CodecConfig::Avc { .. }))
+            .expect("an AVC track");
+        match &track.spec.config {
+            CodecConfig::Avc { config, .. } => config.config.clone(),
+            other => panic!("an AVC track, got {other:?}"),
+        }
+    }
+
+    /// The init segment followed by one media segment, as a single fMP4 image.
+    fn init_and_segment(init: &[u8], segment: &[u8]) -> Vec<u8> {
+        let mut image = init.to_vec();
+        image.extend_from_slice(segment);
+        image
+    }
+
+    #[test]
     fn complete_avc_config_refuses_a_pair_that_cannot_build_a_record() {
         let pps = [0x68u8, 0xCE, 0x3C, 0x80];
         // A conforming SPS header with no profile/level bytes behind it.

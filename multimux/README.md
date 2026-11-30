@@ -591,6 +591,20 @@ A route can persist finished segments to disk for catch-up / VOD:
     The archive is lossless, but can stall live output.
   - `"terminate"` — the recorder's pin is dropped; recording stops and
     existing files are kept.
+- `store_retries` (default **3**): how many times a segment whose write
+  failed is retried before it is dropped as a counted gap.
+- `lock_retry_first_ms` / `lock_retry_max_ms` (defaults **250** / **30000**):
+  how long a recorder whose archive directory another recorder holds waits
+  before it tries again, doubling per refusal up to the maximum. A waiting
+  recorder pins nothing, so it never stalls live output.
+- `final_poll_attempts` (default **2**): how many final polls a recorder
+  gets when its program ends (a reconnect, a removed route, shutdown) before
+  what it could not archive is counted as lost.
+- `index_cache_entries` / `index_cache_segments` (defaults **4096** /
+  **65536**): the bounds of one catch-up archive reader's parsed-playlist
+  cache.
+- `catchup_concurrent_scans` (default **4**, at least 1): how many catch-up
+  archive reads of the route run on the blocking pool at once.
 
 #### On-disk layout
 

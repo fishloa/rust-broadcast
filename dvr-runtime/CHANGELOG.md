@@ -8,6 +8,32 @@ All notable changes to this crate are documented here. The format follows
 
 ### Added
 
+- `fs::enforce_retention(root, name, config)` and `Handover::retire`: bring
+  an archive no recorder writes any more within its retention limits (whole
+  periods, oldest first, every period counting as closed), under the
+  directory's lock; a missing archive is not created. Built on the new
+  `ArchiveWriter::on_retention`, the writer's eviction plan without a segment.
+- `fs::RecorderSlot` (with `fs::LockRetry`, `fs::Handover`
+  and `fs::ArchiveMismatch`): one archive's recorder through its whole life.
+  `new` does no I/O; `poll(now, now_wall)` creates the recorder when due and
+  polls it (`is_started`, `retry_at` and `is_failed` say where it is), returning `FsError::Locked` for a refused attempt and backing off by
+  the caller's `LockRetry`; `finish(attempts, now, now_wall)` runs up to
+  `attempts` final polls, closes the open period with `#EXT-X-ENDLIST` and
+  returns a `Handover` (the directory lock, plus what was lost);
+  `take_over(handover)` records from that lock without releasing it (another
+  archive is an `ArchiveMismatch`); `retarget` moves the slot to another
+  archive. A slot that cannot take the lock holds no Trunk pin, so it never
+  stalls publication under `ArchiveOverrun::StallIngest`: it reads a
+  non-pinning cursor, archives what the live ring still holds once it starts,
+  and reports what the ring evicted meanwhile as one `WriterEvent::Gap`.
+- `ArchiveWriter::on_close`: close the open period without opening another.
+- `RecorderFeed` (with `ProgrammeLatch`): the ingest side's handle on one
+  recorder. `on_init` queues an fMP4 init (the same bytes again are ignored;
+  the first init covers every segment from sequence `0`) and `feed_ts` feeds
+  the TS bytes the EIT programme is tracked from, each under one short leaf
+  lock with no I/O, so a host calls them from an async task while the recorder
+  writes on a blocking pool and no EIT byte is dropped. The latch keeps the
+  newest change not yet taken.
 - `writer::archive_seq` and `read::LiveSegment::from_trunk`: the one function that
   numbers a Trunk segment in the archive (`seq_offset` plus the Trunk's number,
   `ArchiveError::SeqOverflow` past `u32`), used by the writer and by a host
@@ -43,6 +69,33 @@ All notable changes to this crate are documented here. The format follows
   it answers from, not the whole archive.
 
 ### Breaking
+
+- The library no longer chooses its own policy numbers. `ArchiveConfig::new`
+  takes `store_retries` (the new `ArchiveConfig::store_retries`: how many
+  times the `fs` recorder retries a segment whose store failed before it is a
+  counted gap; it was a fixed 3). `fs::FsArchive::open` and
+  `fs::family_seq_floors` take an `fs::CacheLimits` (most cached playlists,
+  most cached segments); `fs::INDEX_CACHE_MAX_ENTRIES` and
+  `fs::INDEX_CACHE_MAX_SEGMENTS` are deleted. The recorder's lock backoff is
+  the caller's `fs::LockRetry` and its final-poll count the `attempts` of
+  `RecorderSlot::finish`. None has a default.
+
+- `FsRecorder::poll(now, now_wall)` replaces `poll(now, wall, inits)`: inits
+  come from the recorder's `RecorderFeed` (`FsRecorder::feed`), and the
+  `EXT-X-PROGRAM-DATE-TIME` of each segment is placed by the recorder from one
+  anchor, taken at its first poll: the end of the Trunk's newest closed segment
+  is `now_wall`. A backlog drained by a recorder that started late is dated by
+  when its segments closed, no longer by the poll.
+- `FsRecorder::feed_si` and `FsRecorder::on_programme` are deleted, with the
+  recorder's second EIT tracker: the one tracker per programme is the feed's
+  `ProgrammeLatch`, and the period roll a programme change causes runs in the
+  next `poll`. A roll that fails is retried by the next poll and reported as
+  the new `FsError::Programme`.
+- `FsRecorder::with_cursor` and `FsRecorder::succeed` are deleted: a host
+  that pinned a cursor before the recorder could take its lock, or hands the
+  lock to the next run, uses `fs::RecorderSlot`. `FsRecorder::needs_poll`
+  takes only the newest closed segment (a queued init or programme change
+  counts).
 
 - A segment with no `EXT-X-RUSTBROADCAST-TIMING` tag is read, not refused
   (#4216): `read::ArchivedSegment::timed` is `false`, its duration is its

@@ -414,17 +414,22 @@ async fn vod_playlist(
         .into_response()
 }
 
-/// Bounds how many archive reads of one route run on the blocking pool at
-/// once, held by all three catch-up paths. Sized well below the blocking
-/// pool's own ceiling so the DVR recorder's polls always find a thread.
-const MAX_CONCURRENT_SCANS: usize = 4;
+/// How many archive reads of `route` run on the blocking pool at once, held
+/// by all three catch-up paths: the route's `catchup_concurrent_scans`.
+fn concurrent_scans(route: &RouteHandle) -> usize {
+    route
+        .dvr_config()
+        .map_or(crate::dvr::DEFAULT_CATCHUP_CONCURRENT_SCANS, |config| {
+            config.catchup_concurrent_scans
+        })
+}
 
 /// The route's own scan pool, so one route's slow archive never holds the
 /// permits another route's viewers wait for.
 fn scan_permit(route: &RouteHandle) -> &Arc<tokio::sync::Semaphore> {
     route
         .catchup_scans()
-        .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_SCANS)))
+        .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(concurrent_scans(route))))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -617,7 +622,7 @@ mod tests {
     /// Take every permit from the shared scan semaphore, waiting for permits
     /// held by concurrently running tests.
     async fn scan_permit_wait_all(route: &RouteHandle) -> tokio::sync::SemaphorePermit<'_> {
-        let n = u32::try_from(MAX_CONCURRENT_SCANS).expect("pool size fits u32");
+        let n = u32::try_from(concurrent_scans(route)).expect("pool size fits u32");
         tokio::time::timeout(
             std::time::Duration::from_secs(30),
             scan_permit(route).acquire_many(n),
@@ -640,6 +645,7 @@ mod tests {
             period_duration_secs: 3600,
             overrun: ArchiveOverrunSerde::Gap,
             dvb_service_id: None,
+            ..crate::dvr::DvrConfig::default()
         }
     }
 

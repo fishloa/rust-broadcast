@@ -636,7 +636,9 @@ impl RouteRegistry {
     /// Otherwise removes it from the registry and rebuilds the router
     /// *before* awaiting anything — new requests for `name` 404 immediately
     /// — then drains its supervisor task with no lock held (see this
-    /// module's own "Concurrency" and "What an in-flight viewer sees" docs).
+    /// module's own "Concurrency" and "What an in-flight viewer sees" docs),
+    /// and finishes its DVR recorders: each closes its open period, and the
+    /// route's archives are pruned to their retention limits.
     pub(crate) async fn remove_route(&self, name: &str) -> crate::Result<()> {
         let _name = self.lock_names([name]).await;
         let runtime = {
@@ -659,7 +661,9 @@ impl RouteRegistry {
         // while the old runtime can still write to the archive.
         #[cfg(test)]
         self.hooks.wait_drain_gate(name).await;
+        let store = Arc::clone(&runtime.store);
         drain_route(runtime).await;
+        store.finish_dvr().await;
         // After the drain: the supervisor's own last gauge update cannot race
         // this one back to `1` (audit r07-O5).
         super::supervisor::record_route_removed(name);
@@ -983,7 +987,12 @@ impl RouteRegistry {
             let mut guard = self.inner.write();
             guard.drain().map(|(_, rt)| rt).collect()
         };
-        futures_util::future::join_all(all.into_iter().map(drain_route)).await;
+        futures_util::future::join_all(all.into_iter().map(|runtime| async move {
+            let store = Arc::clone(&runtime.store);
+            drain_route(runtime).await;
+            store.finish_dvr().await;
+        }))
+        .await;
     }
 }
 
@@ -1822,6 +1831,148 @@ mod tests {
 
         let plain = rtsp_route("cam", "rtsp://host/cam");
         assert_eq!(archive_floor_of(&plain).await.expect("floor"), floors(&[]));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn dvr_route(root: &std::path::Path, name: &str) -> Route {
+        let mut route = rtsp_route(name, "rtsp://127.0.0.1:9/none");
+        route.dvr = DvrConfig::default()
+            .with_enabled(true)
+            .with_archive_root(root.to_string_lossy().to_string())
+            .with_retention_periods(2)
+            .with_period_duration_secs(3600);
+        route
+    }
+
+    fn dvr_segment(seq: u32) -> transmux::ll_hls::SegmentInfo {
+        transmux::ll_hls::SegmentInfo::new(vec![0x5A; 8], std::time::Duration::from_secs(1), seq)
+            .with_part_count(1)
+    }
+
+    fn period_playlist(root: &std::path::Path, name: &str) -> String {
+        std::fs::read_to_string(root.join(name).join("p0.m3u8")).expect("p0")
+    }
+
+    fn archived(root: &std::path::Path, name: &str) -> Vec<u32> {
+        crate::testutil::scan_archive(root, name, transmux::Container::Fmp4)
+            .segments
+            .iter()
+            .map(|s| s.seq.value())
+            .collect()
+    }
+
+    /// Removing a recording route finishes its recorder: the segment closed
+    /// after its last archive poll is archived and the open period ends with
+    /// `#EXT-X-ENDLIST`. Before, removal only stopped the ingest; the open
+    /// period never got its endlist and the last segment was lost.
+    #[tokio::test]
+    async fn removing_a_recording_route_closes_its_open_period() {
+        let root =
+            std::env::temp_dir().join(format!("multimux-admin-remove-dvr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let registry = RouteRegistry::new(ctx_for_tests(), None);
+        registry
+            .add_route(dvr_route(&root, "rec"))
+            .await
+            .expect("add");
+        let store = Arc::clone(&registry.inner.read().get("rec").expect("route").store);
+        let program = media_plane::ProgramId(0);
+        store.publish_new_program(program);
+        store.set_init(program, vec![0xAA; 4]);
+        store.add_segment(program, dvr_segment(1)).expect("segment");
+        store.drain_dvr().await;
+        store.add_segment(program, dvr_segment(2)).expect("segment");
+        assert!(!period_playlist(&root, "rec").contains("#EXT-X-ENDLIST"));
+        registry.remove_route("rec").await.expect("remove");
+        let p0 = period_playlist(&root, "rec");
+        assert!(p0.ends_with("#EXT-X-ENDLIST\n"), "{p0}");
+        assert_eq!(archived(&root, "rec"), [1, 2]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A route removed while an archive poll holds its recorder waits for
+    /// that poll and then finishes the recorder: the removal never skips the
+    /// final flush, and never runs it concurrently with the poll.
+    #[tokio::test]
+    async fn a_route_removed_during_a_poll_still_closes_its_period() {
+        let root = std::env::temp_dir().join(format!(
+            "multimux-admin-remove-polling-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let registry = Arc::new(RouteRegistry::new(ctx_for_tests(), None));
+        registry
+            .add_route(dvr_route(&root, "busy"))
+            .await
+            .expect("add");
+        let store = Arc::clone(&registry.inner.read().get("busy").expect("route").store);
+        let program = media_plane::ProgramId(0);
+        store.publish_new_program(program);
+        store.set_init(program, vec![0xAA; 4]);
+        store.add_segment(program, dvr_segment(1)).expect("segment");
+        store.drain_dvr().await;
+        store.add_segment(program, dvr_segment(2)).expect("segment");
+        let serving = store.serving(program).expect("published");
+        let (held_tx, held_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let poll = std::thread::spawn(move || {
+            let _held_by_a_poll = serving.hold_recorder();
+            held_tx.send(()).expect("held");
+            release_rx.recv().expect("release");
+        });
+        held_rx.recv().expect("the poll holds the recorder");
+        let removal = tokio::spawn({
+            let registry = Arc::clone(&registry);
+            async move { registry.remove_route("busy").await }
+        });
+        settle().await;
+        assert!(!removal.is_finished(), "the removal waits for the poll");
+        release_tx.send(()).expect("release");
+        poll.join().expect("poll thread");
+        tokio::time::timeout(std::time::Duration::from_secs(10), removal)
+            .await
+            .expect("the removal finishes once the poll is done")
+            .expect("task")
+            .expect("remove");
+        let p0 = period_playlist(&root, "busy");
+        assert!(p0.ends_with("#EXT-X-ENDLIST\n"), "{p0}");
+        assert_eq!(archived(&root, "busy"), [1, 2]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An archive no program records any more (the default archive after an
+    /// MPTS move, here) is pruned to the route's retention limits when the
+    /// route starts. Before, only a running recorder ever pruned, so such an
+    /// archive kept every period for ever.
+    #[tokio::test]
+    async fn an_archive_no_program_records_is_pruned_when_the_route_starts() {
+        let root = std::env::temp_dir().join(format!(
+            "multimux-admin-orphan-prune-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("temp dir");
+        let container = transmux::Container::Fmp4;
+        for run in 0..4u8 {
+            let seq = u32::from(run) + 1;
+            crate::testutil::record_archive_run(
+                &root,
+                "moved",
+                container,
+                u64::from(run),
+                &[(1, run)],
+            );
+            assert_eq!(
+                archived(&root, "moved").len(),
+                usize::from(run) + 1,
+                "{seq}"
+            );
+        }
+        crate::testutil::record_archive_run(&root, "moved@1538", container, 0, &[(1, 9)]);
+        let route = dvr_route(&root, "moved");
+        archive_floor_of(&route).await.expect("floors");
+        assert_eq!(archived(&root, "moved"), [3, 4], "two periods kept");
+        assert_eq!(archived(&root, "moved@1538"), [1]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
