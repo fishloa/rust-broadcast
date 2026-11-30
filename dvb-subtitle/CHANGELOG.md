@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The wire-format contract types now come from `broadcast-core`.
 
+### Added
+
+- `ClutEntry::rgba` / `ClutEntry::applies_to` and `ClutDefinitionSegment::rgba`: a CLUT entry as non-premultiplied RGBA8 (ITU-R BT.601, reduced-range scaling, `Y_value` 0 transparent), moved from the demo (#4240).
+- `PixelDepth` (now public) and `PixelDataSubBlock::depth`.
+
 ## [0.10.0] - 2026-11-22
 ### Breaking
 

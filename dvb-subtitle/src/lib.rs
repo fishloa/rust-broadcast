@@ -48,7 +48,7 @@ pub use segments::display_definition::DisplayDefinitionSegment;
 pub use segments::end_of_display_set::EndOfDisplaySetSegment;
 pub use segments::object_data::{
     DataType, InterlacedPixelsData, ObjectCodingMethod, ObjectDataPayload, ObjectDataSegment,
-    PixelDataSubBlock, PixelRun, PixelRunIter, ProgressivePixelBlock,
+    PixelDataSubBlock, PixelDepth, PixelRun, PixelRunIter, ProgressivePixelBlock,
 };
 pub use segments::page_composition::{PageCompositionSegment, PageRegionEntry, PageState};
 pub use segments::region_composition::{

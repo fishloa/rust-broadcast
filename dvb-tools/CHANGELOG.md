@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `services` and `pids` use `dvb_si::services::ServiceList` and `mpeg_ts::bitrate::PcrBitrateEstimator` instead of their own copies; output is unchanged (#4240).
+
 ## [16.0.1] - 2026-11-23
 ### Changed
 - Version-only lockstep patch with `dvb-bbframe` 16.0.1; no change in this crate.
