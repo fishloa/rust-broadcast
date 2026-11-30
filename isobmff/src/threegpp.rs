@@ -23,7 +23,7 @@
 //! packed `Pad`/`Language` pair, so a 3GP file round-trips byte for byte.
 
 use alloc::vec::Vec;
-use broadcast_core::bits::BitReader;
+use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::wire::{be_u16, be_u32, u16_at, u32_at};
 use broadcast_core::{Parse, Serialize};
@@ -2080,24 +2080,10 @@ pub struct OrientationInformationBox {
 const ORIE_PREFIX_BITS: usize = 32;
 /// `Pan_indication`(1) + `Pan`(32) + `Rotation`(32) + `Tilt`(32) = 97 bits.
 const ORIE_PACKED_BITS: usize = 1 + 32 + 32 + 32;
-const ORIE_PAN_BIT: usize = ORIE_PREFIX_BITS + 1;
-const ORIE_ROTATION_BIT: usize = ORIE_PAN_BIT + 32;
-const ORIE_TILT_BIT: usize = ORIE_ROTATION_BIT + 32;
 const ORIE_PADDING_BITS: usize = 7;
 /// Whole body length in bytes after the box header.
 const ORIE_BODY_LEN: usize =
     ORIE_PREFIX_BITS / BYTE_BITS + (ORIE_PACKED_BITS + ORIE_PADDING_BITS).div_ceil(BYTE_BITS);
-
-fn write_bits(data: &mut [u8], bit_offset: usize, width: usize, value: u64) {
-    for index in 0..width {
-        let at = bit_offset + index;
-        let bit = u8::try_from((value >> (width - 1 - index)) & 1).unwrap_or(0);
-        if let Some(byte) = data.get_mut(at / BYTE_BITS) {
-            let mask = 1 << (u8::BITS as usize - 1 - (at % BYTE_BITS));
-            *byte = (*byte & !mask) | (bit << (u8::BITS as usize - 1 - (at % BYTE_BITS)));
-        }
-    }
-}
 
 impl OrientationInformationBox {
     /// Build one from the fields; the 7 padding bits are written as zero.
@@ -2203,29 +2189,29 @@ impl Serialize for OrientationInformationBox {
         let need = self.serialized_len();
         need_out(buf, need)?;
         let mut c = write_full_box_header(buf, &ORIE, need, self.version, self.flags, false)?;
-        let packed = &mut buf[c..c + ORIE_BODY_LEN];
-        write_bits(packed, 0, LOWER_U32_BITS, u64::from(self.digital_zoom));
-        write_bits(
-            packed,
+        let mut packed = BitWriter::new(&mut buf[c..c + ORIE_BODY_LEN]);
+        let mut put = |width: usize, value: u64, what: &'static str| -> Result<()> {
+            let width = u32::try_from(width).map_err(|_| Error::InvalidInput(what))?;
+            let value = broadcast_core::len::fit_bits(value, width, what)?;
+            packed
+                .write_bits(value, width)
+                .map_err(|e| crate::error::shared_bit_error(what, e))
+        };
+        put(
             LOWER_U32_BITS,
+            u64::from(self.digital_zoom),
+            "orie digital_zoom",
+        )?;
+        put(
             LOWER_U32_BITS,
             u64::from(self.optical_zoom),
-        );
-        write_bits(packed, ORIE_PREFIX_BITS, 1, u64::from(self.pan_indication));
-        write_bits(packed, ORIE_PAN_BIT, U32_BITS, u64::from(self.pan));
-        write_bits(
-            packed,
-            ORIE_ROTATION_BIT,
-            U32_BITS,
-            u64::from(self.rotation),
-        );
-        write_bits(packed, ORIE_TILT_BIT, U32_BITS, u64::from(self.tilt));
-        write_bits(
-            packed,
-            ORIE_TILT_BIT + U32_BITS,
-            ORIE_PADDING_BITS,
-            u64::from(self.padding),
-        );
+            "orie optical_zoom",
+        )?;
+        put(1, u64::from(self.pan_indication), "orie pan_indication")?;
+        put(U32_BITS, u64::from(self.pan), "orie pan")?;
+        put(U32_BITS, u64::from(self.rotation), "orie rotation")?;
+        put(U32_BITS, u64::from(self.tilt), "orie tilt")?;
+        put(ORIE_PADDING_BITS, u64::from(self.padding), "orie padding")?;
         c += ORIE_BODY_LEN;
         Ok(c)
     }
@@ -2398,5 +2384,14 @@ mod tests {
         assert_eq!(back, orie);
         assert!(back.pan_indication());
         assert_eq!(back.pan(), 0x4000_0000);
+    }
+
+    #[test]
+    fn orientation_padding_wider_than_seven_bits_is_refused() {
+        let mut orie = OrientationInformationBox::new(0, 0, false, 0, 0, 0);
+        orie.padding = 1 << ORIE_PADDING_BITS;
+        let mut out = vec![0u8; orie.serialized_len()];
+        let err = orie.serialize_into(&mut out).unwrap_err();
+        assert!(matches!(err, Error::FieldOverflow(_)), "{err:?}");
     }
 }

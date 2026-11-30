@@ -248,6 +248,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `dac3` and `dec3` serialisation no longer masks a field wider than its bits
+  (`fscod`, `bsid`, `bsmod`, `acmod`, `bit_rate_code`, `data_rate`, ...): it is
+  `Error::FieldOverflow`. The `orie` box writes through the same checked writer.
 - The fragmented writer no longer drops the `edts` a source `trak` carried
   when it rewrites that track's init segment (whole-file fuzz, #4280).
 - The progressive writer keeps the version a source `tkhd` or `mdhd` stated: only
