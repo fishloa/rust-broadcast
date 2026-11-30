@@ -2417,6 +2417,7 @@ pub struct PartialSyncSampleBox {
     version: u8,
     flags: u32,
     entries: Vec<u32>,
+    trailing: Vec<u8>,
 }
 
 impl PartialSyncSampleBox {
@@ -2427,7 +2428,14 @@ impl PartialSyncSampleBox {
             version: 0,
             flags: 0,
             entries,
+            trailing: Vec::new(),
         }
+    }
+
+    /// Bytes after the declared table, kept as read.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.trailing
     }
 
     /// The atom version.
@@ -2459,10 +2467,13 @@ impl<'a> Parse<'a> for PartialSyncSampleBox {
             core::mem::size_of::<u32>(),
             |b| u32_at(b, 0),
         )?;
+        let compact = crate::box_types::compact_form(bytes)?;
+        let table_end = FLAT_TABLE_HEADER_LEN + entries.len() * core::mem::size_of::<u32>();
         Ok(Self {
             version,
             flags,
             entries,
+            trailing: compact.get(table_end..).unwrap_or_default().to_vec(),
         })
     }
 }
@@ -2470,21 +2481,26 @@ impl<'a> Parse<'a> for PartialSyncSampleBox {
 impl Serialize for PartialSyncSampleBox {
     type Error = Error;
     fn serialized_len(&self) -> usize {
-        flat_table_len(self.entries.len(), core::mem::size_of::<u32>())
+        crate::box_types::box_len(
+            FLAT_TABLE_HEADER_LEN
+                + self.entries.len() * core::mem::size_of::<u32>()
+                + self.trailing.len(),
+        )
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        serialize_flat_table(
-            buf,
-            &STPS,
-            (self.version, self.flags),
-            &self.entries,
-            core::mem::size_of::<u32>(),
-            |entry, out| {
-                let u32_len = core::mem::size_of::<u32>();
-                out[..u32_len].copy_from_slice(&entry.to_be_bytes());
-                Ok(u32_len)
-            },
-        )
+        let need = self.serialized_len();
+        need_out(buf, need)?;
+        let mut c = write_full_box_header(buf, &STPS, need, self.version, self.flags, false)?;
+        let u32_len = core::mem::size_of::<u32>();
+        let count = broadcast_core::len::fit_u32(self.entries.len(), "stps.entry_count")?;
+        buf[c..c + u32_len].copy_from_slice(&count.to_be_bytes());
+        c += u32_len;
+        for entry in &self.entries {
+            buf[c..c + u32_len].copy_from_slice(&entry.to_be_bytes());
+            c += u32_len;
+        }
+        buf[c..c + self.trailing.len()].copy_from_slice(&self.trailing);
+        Ok(c + self.trailing.len())
     }
 }
 

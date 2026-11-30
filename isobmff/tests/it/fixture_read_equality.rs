@@ -243,15 +243,18 @@ fn totals() -> Totals {
 /// the two OMA DRM PDCF files under `mp4/oma/` (one GPAC, one Bento4), the DECE
 /// file `mp4/dece/ffmpeg-dece-boxes.mp4` and the seven GPAC `uncvg` files under
 /// `mp4/uncv/` (one `uncv` track, six `unci` items) are the whole difference.
+/// The eleven #4258 QuickTime fixtures (`mp4/quicktime/raw-*`, `qt-mpeg2-*`,
+/// `qt-aac51-*`, `hevc-vexu-*`, `mp4box-chpl.mp4`) add 11 files, 14 tracks and
+/// 9645 samples; without them the previous totals hold unchanged.
 const EXPECTED: Totals = Totals {
-    files: 311,
-    movie_reads: 311,
+    files: 322,
+    movie_reads: 322,
     item_reads: 26,
-    tracks: 244,
-    samples: 259_276,
+    tracks: 258,
+    samples: 268_921,
     items: 56,
     properties: 217,
-    digest: 14_480_195_421_494_310_624,
+    digest: 12_254_163_863_179_699_304,
 };
 
 #[test]

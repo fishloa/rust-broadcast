@@ -33,6 +33,7 @@ mod mp4ra_uncv;
 mod nalu_substream;
 mod permissive;
 mod quicktime;
+mod quicktime_apple;
 mod quicktime_entries;
 mod quicktime_write;
 mod reader_fragmented;

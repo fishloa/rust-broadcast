@@ -454,3 +454,26 @@ MIT OR Apache-2.0; values checked against `MP4Box -diso`.
 | `gpac-unci-bpm.heic` | `c=R8,G8,B8:bpm=c2,r3,4x5:fps=0:dur=0` | `sbpm` with one bad row, column and pixel |
 | `gpac-unci-cloc.heic` | `c=Y8,U8,V8:sampling=420:interleave=comp:cloc=2:fps=0:dur=0` | 4:2:0 planar `uncC` and `cloc` |
 | `gpac-unci-stereo.heic` | `c=R8,G8,B8:stereo:fps=0:dur=0` | `fpac` (packing 3, interpretation 1) |
+## `quicktime/` — QuickTime and Apple boxes (#4258)
+Own work, MIT OR Apache-2.0, made 2026-11-29/30 with ffmpeg 8.1.2 and GPAC
+26.07 (`MP4Box`); values checked against `MP4Box -diso`, `mp4dump` and
+`ffprobe`. Every raw-video file is `ffmpeg -f lavfi -i testsrc=size=48x16:rate=10:duration=0.2
+-vf setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709 -c:v <enc>
+-pix_fmt <fmt> -tag:v <tag> -bitexact` into `.mov` (two frames).
+| File | Command | Proves |
+|---|---|---|
+| `raw-2vuy.mov` | `<enc>` rawvideo, `-pix_fmt uyvy422 -tag:v 2vuy` | a `2vuy` entry with `fiel` (1, 0), `colr` `nclc` 1/1/1, `pasp` 1:1, `clap` 48x16 |
+| `raw-yuv2.mov` | rawvideo, `yuyv422`, `yuv2` | `yuv2`, same extensions |
+| `raw-v308.mov` | `v308`, `yuv444p` | `v308` |
+| `raw-v408.mov` | `v408`, `yuva444p` | `v408` (depth 32) |
+| `raw-v410.mov` | `v410`, `yuv444p10le` | `v410` |
+| `raw-v210.mov` | `v210`, `yuv422p10le` | `v210` |
+| `raw-yuv2-gama-tff.mov` | rawvideo `yuyv422 -tag:v yuv2`, `-vf setparams=field_mode=tff -field_order tt -movflags +write_gama -mov_gamma 2.2` (no colour params) | `gama` 144179 (2.2 in 16.16), `fiel` (2, 9), and no `colr`: the TN2162 missing-`colr` finding |
+| `qt-mpeg2-stps-text-tmcd.mov` | `ffmpeg -f lavfi -i testsrc=size=32x16:rate=10:duration=1.2 -f lavfi -i sine=frequency=440:sample_rate=8000:duration=1.2 -i s.srt -map 0 -map 1 -map 2 -c:v mpeg2video -g 4 -bf 2 -flags -cgop -b:v 20k -c:a pcm_s16le -ac 1 -c:s mov_text -tag:s text -timecode 01:00:00:00 -bitexact` (`s.srt`: one cue "Hi", 0-0.5 s) | `stps` (samples 5, 8, 11), a `sowt` entry with `chan` (tag `(100 << 16) | 1`), a `text` track whose `gmhd` holds `gmin` and the `text` matrix atom, and a `tmcd` track whose `gmhd` holds `tcmi` ("Lucida Grande", size 12) |
+| `qt-aac51-wave-chan.mov` | `ffmpeg -f lavfi -i sine=frequency=440:sample_rate=8000:duration=0.3 -af "pan=5.1\|c0=c0\|c1=c0\|c2=c0\|c3=c0\|c4=c0\|c5=c0" -c:a aac -b:a 32k -bitexact` | a version 1 `mp4a` with `wave` (`frma` mp4a, `mp4a`, `esds`, terminator) and `chan` (tag 0x10000, bitmap 63) |
+| `hevc-vexu-stereo.mov` | `ffmpeg -f lavfi -i testsrc=size=64x32:rate=10:duration=0.2 -c:v libx265 -tag:v hvc1 -metadata:s:v stereo_mode=left_right -bitexact st.mkv`, then `ffmpeg -i st.mkv -c copy -tag:v hvc1 -strict experimental st.mov` | an `hvc1` entry with `vexu` > `eyes` > `stri` (left and right eye views) |
+| `mp4box-chpl.mp4` | `MP4Box -add src.mp4 -chap ch.txt -new` (`src.mp4`: libx264 `testsrc=size=32x16`, 1 s; `ch.txt`: `00:00:00.000 One` / `00:00:00.700 Second chapter`) | a version 1 Nero `chpl` with two chapters |
+
+No installed tool writes `v216`/`sgbt`, `chrm`, `must`, `hero` or `alis`; those
+are covered by constructed-bytes tests and, for `alis` and `tapt`, by the
+private Apple-authored `private/fixtures/mp4/quicktime/iphone-x-live-photo.mov`.
