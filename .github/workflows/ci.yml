@@ -75,11 +75,28 @@ jobs:
           deploy-key: ${{ secrets.PRIVATE_FIXTURES_DEPLOY_KEY }}
           skip: ${{ vars.SKIP_PRIVATE_FIXTURES }}
 
+  # The all-features suite is split in three. Measured on main (run
+  # 46281961235): nextest spent 3 min compiling the `ci` profile and 9 min
+  # running 19 520 tests that are CPU-bound on the 4-vCPU runner (2 164
+  # test-seconds), so the run, not the compile, is what a shard divides. Each
+  # shard compiles for itself rather than downloading a `nextest archive`: the
+  # archive would put a build job, an upload and a download of every test
+  # binary IN SERIES in front of the runs, a longer path than three parallel
+  # 3 min compiles from the same warm cache. `slice:` deals the tests out
+  # round-robin across all binaries (`count:` restarts per binary, which piles
+  # every single-test binary on shard 1; `hash:` is uneven at this size), so
+  # each test runs in exactly one shard. The dev-profile build gate and the
+  # doctests run once, in `test-doc`; `test-result` below reports the old
+  # required check name over all of them.
   test:
-    name: test (MSRV 1.95.0)
+    name: test (MSRV 1.95.0, shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-24.04
     needs: [private-fixtures, changes]
     if: needs.changes.outputs.rust == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v5
       # Restores the private fixtures the `private-fixtures` job prepared (a
@@ -100,26 +117,84 @@ jobs:
       # dvb-conformance are excluded because they are feature-forcing leaf crates
       # that would mask regressions in the library crates' bare
       # --no-default-features build.
+      # nextest enforces the per-test terminate-after timeout (.config/nextest.toml
+      # [profile.ci]) so a hung/runaway test FAILS instead of blocking CI; it does
+      # not run doctests, which get their own bounded lane in `test-doc`.
+      - name: Test (all features, shard ${{ matrix.shard }}/3)
+        run: cargo nextest run --workspace --exclude dvb-tools --exclude dvb-conformance --exclude dvb-stream --all-features --locked --profile ci --cargo-profile ci --partition slice:${{ matrix.shard }}/3
+
+  test-doc:
+    name: test (MSRV 1.95.0, build + doctests)
+    runs-on: ubuntu-24.04
+    needs: [private-fixtures, changes]
+    if: needs.changes.outputs.rust == 'true'
+    steps:
+      - uses: actions/checkout@v5
+      - name: Private fixtures (real-capture tests)
+        uses: ./.github/actions/private-fixtures
+        with:
+          mode: use
+          deploy-key: ${{ secrets.PRIVATE_FIXTURES_DEPLOY_KEY }}
+          skip: ${{ vars.SKIP_PRIVATE_FIXTURES }}
+      - uses: Swatinem/rust-cache@v2
+      # Same excludes as the `test` shards, for the same reasons.
       - name: Build (all features)
         run: cargo build --workspace --exclude dvb-tools --exclude dvb-conformance --exclude dvb-stream --all-features --locked
       # (Examples build + run live in the parallel `examples` job below.)
-      # nextest enforces the per-test terminate-after timeout (.config/nextest.toml
-      # [profile.ci]) so a hung/runaway test FAILS instead of blocking CI; it does
-      # not run doctests, which get their own bounded lane below.
-      - name: Test (all features)
-        run: cargo nextest run --workspace --exclude dvb-tools --exclude dvb-conformance --exclude dvb-stream --all-features --locked --profile ci --cargo-profile ci
       - name: Doctests (all features)
         timeout-minutes: 15
         run: cargo test --workspace --exclude dvb-tools --exclude dvb-conformance --exclude dvb-stream --all-features --locked --profile ci --doc
 
-  # The bare / std-only feature lanes run as their own job in PARALLEL with the
-  # all-features `test` job above (they used to be its serial tail, which made
-  # one job the ~15-minute long pole of every CI run).
+  # The required check `test (MSRV 1.95.0)` is this job: it fails when any shard
+  # or `test-doc` failed or was cancelled, and passes when they were skipped
+  # only because the change set is markdown-only (`rust` is exactly 'false').
+  # `always()` is what makes it report at all after a failed shard: without it
+  # the job would itself be skipped, and a skipped required check passes.
+  test-result:
+    name: test (MSRV 1.95.0)
+    runs-on: ubuntu-24.04
+    needs: [changes, private-fixtures, test, test-doc]
+    if: always()
+    steps:
+      - name: Every shard passed (or the lane was skipped for markdown only)
+        env:
+          RUST: ${{ needs.changes.outputs.rust }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          set -euo pipefail
+          echo "rust=${RUST} results: ${RESULTS}"
+          for r in $RESULTS; do
+            case "$r" in
+              success) ;;
+              skipped)
+                if [ "$RUST" != "false" ]; then
+                  echo "::error::a needed job was skipped although the change set is not markdown-only"
+                  exit 1
+                fi
+                ;;
+              *)
+                echo "::error::a needed job ended '$r'"
+                exit 1
+                ;;
+            esac
+          done
+
+  # The bare / std-only feature lanes run as their own jobs in PARALLEL with the
+  # all-features `test` shards above (they used to be its serial tail, which
+  # made one job the ~15-minute long pole of every CI run). The per-crate
+  # compile gate (8 min serial, measured on run 46281961235) is split across two
+  # shards by tools/check-bare-features.sh --shard, which deals its fixed unit
+  # list round-robin so every unit runs on exactly one shard; the one-off steps
+  # run on shard 0, the lighter half of the split.
   test-no-default:
-    name: test (MSRV 1.95.0, no default features)
+    name: test (MSRV 1.95.0, no default features, shard ${{ matrix.shard }}/2)
     runs-on: ubuntu-24.04
     needs: [private-fixtures, changes]
     if: needs.changes.outputs.rust == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
     steps:
       - uses: actions/checkout@v5
       # Restores the private fixtures the `private-fixtures` job prepared (a
@@ -131,7 +206,11 @@ jobs:
           mode: use
           deploy-key: ${{ secrets.PRIVATE_FIXTURES_DEPLOY_KEY }}
           skip: ${{ vars.SKIP_PRIVATE_FIXTURES }}
+      # The shards check different crates, so each keeps its own cache rather
+      # than racing to save one key that holds only the first finisher's deps.
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: shard-${{ matrix.shard }}
       - uses: taiki-e/install-action@nextest
       # Exclude the feature-forcing leaf crates here. dvb-tools (binary) needs
       # dvb-si's ts/serde/jiff + dvb-t2mi's ts; dvb-conformance needs dvb-si's
@@ -139,6 +218,7 @@ jobs:
       # — via workspace feature unification — force those features on and mask a
       # regression in the library crates' bare --no-default-features build.
       - name: Build (no default features)
+        if: matrix.shard == 0
         run: cargo build --workspace --exclude dvb-tools --exclude dvb-conformance --exclude dvb-stream --no-default-features --locked
       # Every member's tests must COMPILE bare, one `cargo check -p <crate>`
       # per crate so workspace feature unification cannot hide a break (it hid
@@ -150,14 +230,15 @@ jobs:
       # The same script builds each optional multimux feature BY ITSELF: an
       # `--all-features` lane unifies them, so a stale import or an item left
       # dead when one feature is off never failed anywhere else (#4083).
-      - name: Tests compile without default features (per crate)
-        run: tools/check-bare-features.sh
+      - name: Tests compile without default features (per crate, shard ${{ matrix.shard }}/2)
+        run: tools/check-bare-features.sh --shard ${{ matrix.shard }}/2
       # The only runtime alternative arms behind `cfg(not(feature = "serde"))`:
       # the TableObject / DescriptorObject / PayloadObject blanket impls in the
       # dvb-si and dvb-t2mi registries (different trait bounds). One invocation
       # per crate keeps `serde` off (a combined run would unify it back on).
       # `--features std`: libtest needs std, the OTHER optional features stay off.
       - name: Test bare-only code (serde-off registries)
+        if: matrix.shard == 0
         run: |
           cargo nextest run -p dvb-si --no-default-features --features std --locked --profile ci -E 'test(/registry/) | test(/^descriptor_loop::/)'
           cargo nextest run -p dvb-t2mi --no-default-features --features std --locked --profile ci -E 'test(/registry/)'
@@ -165,10 +246,42 @@ jobs:
       # in cc-data, dvb-t2mi, st291); one invocation each, again to avoid
       # unification. dvb-si is deliberately absent: its doctests need `ts`.
       - name: Doctests (bare, feature-gated crates)
+        if: matrix.shard == 0
         timeout-minutes: 15
         run: |
           for c in cc-data dvb-t2mi st291; do
             cargo test -p "$c" --no-default-features --features std --locked --doc
+          done
+
+  # The required check `test (MSRV 1.95.0, no default features)`; same rule as
+  # `test-result`.
+  test-no-default-result:
+    name: test (MSRV 1.95.0, no default features)
+    runs-on: ubuntu-24.04
+    needs: [changes, private-fixtures, test-no-default]
+    if: always()
+    steps:
+      - name: Every shard passed (or the lane was skipped for markdown only)
+        env:
+          RUST: ${{ needs.changes.outputs.rust }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          set -euo pipefail
+          echo "rust=${RUST} results: ${RESULTS}"
+          for r in $RESULTS; do
+            case "$r" in
+              success) ;;
+              skipped)
+                if [ "$RUST" != "false" ]; then
+                  echo "::error::a needed job was skipped although the change set is not markdown-only"
+                  exit 1
+                fi
+                ;;
+              *)
+                echo "::error::a needed job ended '$r'"
+                exit 1
+                ;;
+            esac
           done
 
   examples:
@@ -641,34 +754,47 @@ jobs:
   # available on the pinned 1.95.0 toolchain via rustup (verified locally); the
   # tvOS targets need no nightly / build-std.
   apple-targets:
-    name: apple targets (${{ matrix.target }})
+    name: apple targets
     runs-on: ubuntu-24.04
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        target:
-          - aarch64-apple-tvos
-          - aarch64-apple-tvos-sim
-          - aarch64-apple-ios
-          - aarch64-apple-ios-sim
-          - aarch64-apple-darwin
+    env:
+      APPLE_TARGETS: aarch64-apple-tvos aarch64-apple-tvos-sim aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
     steps:
       - uses: actions/checkout@v5
       - uses: Swatinem/rust-cache@v2
-      - name: Add target
-        run: rustup target add ${{ matrix.target }}
+      # One job checks the five targets in sequence: each check was ~1 min of
+      # work behind ~1 min of runner setup, and five runners queued behind the
+      # rest of the run.
+      - name: Add targets
+        run: |
+          for t in $APPLE_TARGETS; do
+            rustup target add "$t"
+          done
       - name: Check transmux (std, default features)
-        run: cargo check -p transmux --target ${{ matrix.target }} --locked
+        run: |
+          set -euo pipefail
+          for t in $APPLE_TARGETS; do
+            echo "::group::transmux ($t)"
+            cargo check -p transmux --target "$t" --locked
+            echo "::endgroup::"
+          done
       - name: Check the client stack (sans-IO crates, no tokio/reqwest; issue #1454)
         run: |
-          for c in broadcast-auth broadcast-client broadcast-common broadcast-hls buffering-runtime cc-data container-probe dash-runtime dvb-si dvb-vbi hls-runtime media-plane isobmff mpeg-pes mpeg-ps mpeg-ts rtp-packet rtsp-runtime scte35-splice timed-metadata; do
-            cargo check -p "$c" --target ${{ matrix.target }} --locked
+          set -euo pipefail
+          for t in $APPLE_TARGETS; do
+            for c in broadcast-auth broadcast-client broadcast-common broadcast-hls buffering-runtime cc-data container-probe dash-runtime dvb-si dvb-vbi hls-runtime media-plane isobmff mpeg-pes mpeg-ps mpeg-ts rtp-packet rtsp-runtime scte35-splice timed-metadata; do
+              echo "::group::$c ($t)"
+              cargo check -p "$c" --target "$t" --locked
+              echo "::endgroup::"
+            done
           done
       - name: Forbid tokio/reqwest/mio/rustls in broadcast-client normal deps (issue #1454 R14)
         run: |
-          if cargo tree -p broadcast-client -e normal --target ${{ matrix.target }} --locked | grep -E '(tokio|reqwest|mio|rustls) v[0-9]'; then
-            echo "forbidden normal dependency found in broadcast-client (issue #1454 R14)" >&2
-            exit 1
-          fi
+          set -euo pipefail
+          for t in $APPLE_TARGETS; do
+            if cargo tree -p broadcast-client -e normal --target "$t" --locked | grep -E '(tokio|reqwest|mio|rustls) v[0-9]'; then
+              echo "forbidden normal dependency found in broadcast-client for $t (issue #1454 R14)" >&2
+              exit 1
+            fi
+          done

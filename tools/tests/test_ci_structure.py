@@ -12,6 +12,15 @@ NIGHTLY = yaml.safe_load((REPO / ".github" / "workflows" / "nightly.yml").read_t
 JOBS = CI["jobs"]
 SKIP = "needs.changes.outputs.rust == 'true'"
 ALWAYS_ON = {"changes", "private-fixtures", "lint", "docs"}
+# Each sharded lane reports under its old required-check name through one
+# aggregate job, which must run even after a shard failed (`always()`).
+AGGREGATES = {
+    "test-result": ("test (MSRV 1.95.0)", {"changes", "private-fixtures", "test", "test-doc"}),
+    "test-no-default-result": (
+        "test (MSRV 1.95.0, no default features)",
+        {"changes", "private-fixtures", "test-no-default"},
+    ),
+}
 
 
 def _needs(job):
@@ -30,7 +39,7 @@ def test_always_on_jobs_are_never_skipped():
 
 def test_every_other_job_skips_only_on_the_changes_gate():
     for job, spec in JOBS.items():
-        if job in ALWAYS_ON:
+        if job in ALWAYS_ON or job in AGGREGATES:
             continue
         assert spec.get("if") == SKIP, f"{job}: must skip exactly on the changes gate"
         assert "changes" in _needs(job), f"{job}: reads the changes output"
@@ -99,4 +108,37 @@ def test_ci_cargo_profile_keeps_overflow_and_debug_assertions():
 def test_test_jobs_run_under_the_ci_cargo_profile():
     for job in ("test", "dvb-stream"):
         assert "--cargo-profile ci" in _runs(job), job
-    assert "--profile ci --doc" in _runs("test")
+    assert "--profile ci --doc" in _runs("test-doc")
+
+
+def test_aggregates_keep_the_required_check_names_and_fail_on_any_bad_shard():
+    for job, (name, needs) in AGGREGATES.items():
+        spec = JOBS[job]
+        assert spec["name"] == name, job
+        assert spec.get("if") == "always()", f"{job}: a skipped aggregate would pass a failed lane"
+        assert set(_needs(job)) == needs, job
+        run = _runs(job)
+        assert "join(needs.*.result" in str(spec["steps"]), job
+        assert '"$RUST" != "false"' in run and "success)" in run, job
+    names = [spec.get("name") for spec in JOBS.values()]
+    for name, _ in AGGREGATES.values():
+        assert names.count(name) == 1, f"exactly one job may report {name!r}"
+
+
+def test_all_features_suite_is_sliced_once_with_doctests_outside_the_shards():
+    shards = JOBS["test"]["strategy"]["matrix"]["shard"]
+    assert shards == list(range(1, len(shards) + 1)), "nextest partitions are 1-based"
+    run = _runs("test")
+    assert f"--partition slice:${{{{ matrix.shard }}}}/{len(shards)}" in run
+    assert "--doc" not in run, "doctests run once, in test-doc"
+    assert "cargo build --workspace" in _runs("test-doc")
+
+
+def test_bare_features_lane_is_split_by_the_script_with_one_offs_on_shard_zero():
+    spec = JOBS["test-no-default"]
+    shards = spec["strategy"]["matrix"]["shard"]
+    assert shards == list(range(len(shards)))
+    assert f"tools/check-bare-features.sh --shard ${{{{ matrix.shard }}}}/{len(shards)}" in _runs("test-no-default")
+    for step in spec["steps"]:
+        if "run" in step and "check-bare-features" not in step["run"]:
+            assert step.get("if") == "matrix.shard == 0", step.get("name")
