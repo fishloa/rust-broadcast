@@ -21,17 +21,23 @@
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
 
+#[cfg(feature = "aac")]
 use crate::aac_asc::{
     ADTS_BLOCK_POSITION_SIZE, ADTS_CRC_SIZE, ADTS_HEADER_SIZE, AdtsHeader, adts_header_len,
     parse_adts_header,
 };
+#[cfg(feature = "ac3")]
 use crate::ac3_syncframe::{
     AC3_SYNCWORD_WIRE_BYTES, Ac3SyncframeInfo, EAC3_STRMTYP_DEPENDENT, Ec3SyncframeInfo,
 };
+#[cfg(feature = "dts")]
 use crate::dts_core::{DTS_CORE_SYNC_WORD, DtsCoreFrameInfo};
+#[cfg(any(feature = "ac3", feature = "dts"))]
 use crate::error::Error;
 use crate::findings::{Findings, ParseFinding};
+#[cfg(feature = "mpeg-audio")]
 use crate::mpeg_audio::MpegAudioFrameHeader;
+#[cfg(feature = "aac")]
 use broadcast_core::wire::u16_at;
 use core::ops::ControlFlow;
 
@@ -171,17 +177,21 @@ pub trait FrameSync {
     }
 }
 
+#[cfg(any(feature = "ac3", feature = "dts"))]
 /// Is `prefix` a leading part of (or equal to) `sync`?
 fn is_sync_prefix(prefix: &[u8], sync: &[u8]) -> bool {
     prefix.iter().zip(sync).all(|(a, b)| a == b)
 }
 
+#[cfg(feature = "mpeg-audio")]
 /// Bytes of an MPEG audio frame header (32-bit header plus the optional CRC).
 const MPEG_AUDIO_HEADER_BYTES: usize = 4;
 
+#[cfg(feature = "mpeg-audio")]
 /// MPEG-1/2/2.5 audio framing (ISO/IEC 11172-3 §2.4.1.3).
 pub struct MpegAudioSync;
 
+#[cfg(feature = "mpeg-audio")]
 impl FrameSync for MpegAudioSync {
     type Hdr = MpegAudioFrameHeader;
     const MIN_FRAME_LEN: usize = 4;
@@ -208,9 +218,11 @@ impl FrameSync for MpegAudioSync {
     }
 }
 
+#[cfg(feature = "aac")]
 /// ADTS framing (ISO/IEC 13818-7 §6.2).
 pub struct AdtsSync;
 
+#[cfg(feature = "aac")]
 impl FrameSync for AdtsSync {
     type Hdr = AdtsHeader;
     const MIN_FRAME_LEN: usize = ADTS_HEADER_SIZE;
@@ -240,9 +252,11 @@ impl FrameSync for AdtsSync {
     }
 }
 
+#[cfg(feature = "ac3")]
 /// AC-3 framing (ETSI TS 102 366 §4.3 syncinfo, Table 4.13 frame sizes).
 pub struct Ac3Sync;
 
+#[cfg(feature = "ac3")]
 impl FrameSync for Ac3Sync {
     type Hdr = Ac3SyncframeInfo;
     const MIN_FRAME_LEN: usize = 8;
@@ -263,10 +277,12 @@ impl FrameSync for Ac3Sync {
     }
 }
 
+#[cfg(feature = "ac3")]
 /// E-AC-3 framing (ETSI TS 102 366 Annex E §E.1.2.2); a dependent substream
 /// (`strmtyp == 1`) folds into the access unit of the frame before it.
 pub struct Eac3Sync;
 
+#[cfg(feature = "ac3")]
 impl FrameSync for Eac3Sync {
     type Hdr = Ec3SyncframeInfo;
     const MIN_FRAME_LEN: usize = 8;
@@ -311,19 +327,24 @@ impl FrameSync for Eac3Sync {
     }
 }
 
+#[cfg(feature = "ac3")]
 /// Bit position of `strmtyp` within the byte after an E-AC-3 syncword (ETSI
 /// TS 102 366 §E.1.2.2).
 const EAC3_STRMTYP_SHIFT: u32 = 6;
+#[cfg(feature = "ac3")]
 /// Bit position of `bsid`, the low 5 bits of an AC-3 syncframe's byte 5
 /// (ETSI TS 102 366 §4.3.1).
 const AC3_BSID_SHIFT: u32 = 3;
 
+#[cfg(feature = "dts")]
 /// `SYNC` of a DTS core frame as bytes (ETSI TS 102 114 Table 5-1).
 const DTS_SYNC_BYTES: [u8; 4] = DTS_CORE_SYNC_WORD.to_be_bytes();
 
+#[cfg(feature = "dts")]
 /// DTS core-substream framing (ETSI TS 102 114 §5.3, Table 5-1).
 pub struct DtsSync;
 
+#[cfg(feature = "dts")]
 impl FrameSync for DtsSync {
     type Hdr = DtsCoreFrameInfo;
     const MIN_FRAME_LEN: usize = 8;
@@ -347,6 +368,7 @@ impl FrameSync for DtsSync {
     }
 }
 
+#[cfg(any(feature = "ac3", feature = "dts"))]
 /// Map a header-parse result to a [`SyncParse`]: running out of bytes is
 /// "need more", any other error is "not a frame".
 fn sync_from_parse<H>(
@@ -501,6 +523,7 @@ pub fn find_sync<F: FrameSync>(data: &[u8], scan: &mut FrameScan<'_>) -> Option<
     found
 }
 
+#[cfg(feature = "aac")]
 /// The AAC sample bytes of one whole ADTS frame: every `raw_data_block()`
 /// with the position table and CRC words removed. Single-block and
 /// `protection_absent == 1` frames are a plain slice (byte-identical to the
