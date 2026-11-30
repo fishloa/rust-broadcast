@@ -50,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A manifest's protection is read from the parsed `SmoothManifest::protection` instead of a second quick-xml walk, and the codec family uses `broadcast_smooth::FourCc` (#4246). A protected manifest that also fails to parse is now reported as a parse fault rather than as protected.
+
 - The origin packages a fragment through `SmoothPackager::package_track_fragment`
   (now returning a `SegmentOut`) and no longer carries a fragment target
   duration: the packager renders manifests only.

@@ -100,7 +100,7 @@ required-features = ["codec", "std"]
 
 [features]
 default = ["std", "cenc", "flv", "rtp", "ps", "matroska", "hls", "captions"]
-std    = ["broadcast-bitstream/std", "cc-data?/std", "dvb-si/std", "broadcast-common/std", "broadcast-core/std", "broadcast-common/xml", "broadcast-common/lang", "thiserror/std", "serde?/std", "broadcast-hls?/std", "isobmff/std", "broadcast-matroska?/std", "mpeg-ts/std", "mpeg-pes/std", "mpeg-ps?/std", "rtp-packet?/std", "dep:quick-xml", "dep:jiff", "dep:sdp-types", "dep:broadcast-smooth", "broadcast-smooth/manifest", "dep:broadcast-dash"]
+std    = ["broadcast-bitstream/std", "cc-data?/std", "dvb-si/std", "broadcast-common/std", "broadcast-core/std", "broadcast-common/xml", "broadcast-common/lang", "thiserror/std", "serde?/std", "broadcast-hls?/std", "isobmff/std", "broadcast-matroska?/std", "mpeg-ts/std", "mpeg-pes/std", "mpeg-ps?/std", "dep:rtp-packet", "rtp-packet/std", "dep:quick-xml", "dep:jiff", "dep:sdp-types", "dep:broadcast-smooth", "broadcast-smooth/manifest", "dep:broadcast-dash"]
 serde  = ["dep:serde", "broadcast-bitstream/serde", "broadcast-common/serde", "broadcast-core/serde", "broadcast-hls?/serde", "isobmff/serde", "mpeg-ts/serde", "mpeg-pes/serde", "mpeg-ps?/serde", "rtp-packet?/serde"]
 cenc   = ["dep:aes", "dep:ctr", "dep:cbc", "dep:zeroize", "dep:subtle"]
 # `flv` enables the Adobe FLV container spoke: the FLV muxer ([`FlvMuxStage`]), the
@@ -111,7 +111,7 @@ flv    = ["dep:rtmp-runtime"]
 # streaming depayload ([`RtpStreamDepacketiser`]), the RTCP packet types and the
 # A/V alignment helper, all over `rtp-packet`'s wire layer. The payload-format
 # types and clock constants the IR and the SDP path share stay available without
-# it.
+# it (`std` takes `rtp-packet` for the `AAC-hbr` constants the SDP reader checks).
 rtp    = ["dep:rtp-packet"]
 # `ps` enables the MPEG-2 Program Stream demux stage ([`StreamingPsDemux`]): the
 # `mpeg-ps` framing layer and the `StreamingPsDemux` stage over its scanner.

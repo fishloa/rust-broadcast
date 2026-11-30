@@ -9,9 +9,9 @@ fuzz_target!(|data: &[u8]| {
     // Fuzz each with byte-exact round-trip validation.
 
     // Test 1: GenericNack (RFC 4585 §6.2.1)
-    if let Ok(nack) = rist_runtime::GenericNack::parse(data) {
+    if let Ok(nack) = rtp_packet::rtcp::GenericNack::parse(data) {
         let reserialized = nack.try_to_bytes().unwrap();
-        if let Ok(reparsed) = rist_runtime::GenericNack::parse(&reserialized) {
+        if let Ok(reparsed) = rtp_packet::rtcp::GenericNack::parse(&reserialized) {
             assert_eq!(
                 reserialized,
                 reparsed.try_to_bytes().unwrap(),

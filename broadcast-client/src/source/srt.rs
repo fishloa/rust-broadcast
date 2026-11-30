@@ -18,9 +18,9 @@ use srt_runtime::link::{
 use srt_runtime::packet::EncryptionField;
 use srt_runtime::packet::HandshakeExtensionMessageFlags;
 
-use crate::source::datagram::is_aligned_ts;
 use crate::srt::{SrtCallerConfig, SrtKeyLength};
 use crate::udp::DatagramStats;
+use rtp_packet::payload::mp2t::{SyncCheck, is_aligned_ts};
 
 /// What ended a caller attempt, reported once.
 pub(crate) enum Notice {
@@ -130,7 +130,7 @@ impl SrtCaller {
         let params = CallerParams::new(config, 0, 0)
             .with_handshake_timeout(self.config.timeouts.handshake)
             .with_read_idle(self.config.timeouts.read_idle)
-            .with_payload_admits(is_aligned_ts);
+            .with_payload_admits(|payload| is_aligned_ts(payload, SyncCheck::Every));
         match &self.config.encryption {
             Some(enc) => params
                 .with_cleartext_refused()

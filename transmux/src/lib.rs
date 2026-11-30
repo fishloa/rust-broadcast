@@ -333,7 +333,7 @@ pub use rtmp::{RtmpFlvError, RtmpMuxStage};
 pub use rtp::sdp_media;
 pub use rtp::{
     DEFAULT_AAC_CLOCK_RATE, DEFAULT_AUDIO_PT, DEFAULT_KLV_PT, DEFAULT_MTU, DEFAULT_VIDEO_PT,
-    KLV_ENCODING_NAME, NAL_TYPE_IDR, RtpMediaKind, VIDEO_CLOCK_RATE, VIDEO_CLOCK_TIMESCALE,
+    RtpMediaKind, VIDEO_CLOCK_RATE, VIDEO_CLOCK_TIMESCALE,
 };
 #[cfg(feature = "rtp")]
 pub use rtp::{
@@ -364,9 +364,8 @@ pub use segment_cut::{IdrWait, SegmentCutPolicy};
 pub use segmenter::Segmenter;
 #[cfg(feature = "std")]
 pub use smooth::{
-    FOURCC_AACL, FOURCC_H264, SMOOTH_DEFAULT_TIMESCALE, SMOOTH_TIMESCALE, SmoothCodec,
-    SmoothOrigin, SmoothPackager, SmoothSegmenter, SmoothStreamType, resolve_codec,
-    to_smooth_ticks,
+    SMOOTH_DEFAULT_TIMESCALE, SMOOTH_TIMESCALE, SmoothCodec, SmoothOrigin, SmoothPackager,
+    SmoothSegmenter, SmoothStreamType, resolve_codec, to_smooth_ticks,
 };
 pub use timeline::{
     DEFAULT_JUMP_BACKWARD, DEFAULT_JUMP_FORWARD_SLACK, JumpDetector, TimelineJumpConfig,

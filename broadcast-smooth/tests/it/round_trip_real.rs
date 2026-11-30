@@ -23,7 +23,7 @@ fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-fn manifests() -> Vec<(String, String)> {
+pub(crate) fn manifests() -> Vec<(String, String)> {
     let mut paths = Vec::new();
     for dir in ["smooth", "golden/smooth"] {
         walk(&test_fixtures::root().join(dir), &mut paths);

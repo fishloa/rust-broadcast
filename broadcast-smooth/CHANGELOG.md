@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The wire-format contract types now come from `broadcast-core`.
 
+### Added
+
+- `FourCc`: the `QualityLevel@FourCC` values (`H264`, `AVC1`, `AACL`, `AACH`, `stpp`, `wvtt`, and the HEVC spellings) as a typed enum with `name()`, `Display`, case-insensitive `parse`/`matches` and `canonical`, replacing the string constants in `transmux` (#4246).
+
 ## [0.3.0] - 2026-11-22
 ### Breaking
 

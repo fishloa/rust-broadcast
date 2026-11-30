@@ -108,7 +108,8 @@ fn pending_avc_config() -> CodecConfig {
 }
 
 fn track_of_payload(media: &sdp_types::Media, payload_type: &str) -> Option<SdpTrack> {
-    use crate::rtp::{AAC_INDEX_DELTA_LENGTH, AAC_INDEX_LENGTH, AAC_SIZE_LENGTH, RtpMediaKind};
+    use crate::rtp::RtpMediaKind;
+    use rtp_packet::payload::aac::{INDEX_DELTA_LENGTH, INDEX_LENGTH, SIZE_LENGTH};
 
     let fmtp = attribute_of_payload(media, "fmtp", payload_type);
     let rtpmap = attribute_of_payload(media, "rtpmap", payload_type);
@@ -166,9 +167,9 @@ fn track_of_payload(media: &sdp_types::Media, payload_type: &str) -> Option<SdpT
             let size_length: u32 = fmtp_param(fmtp, "sizeLength")?.parse().ok()?;
             let index_length: u32 = fmtp_param(fmtp, "indexLength")?.parse().ok()?;
             let index_delta_length: u32 = fmtp_param(fmtp, "indexDeltaLength")?.parse().ok()?;
-            if size_length != AAC_SIZE_LENGTH
-                || index_length != AAC_INDEX_LENGTH
-                || index_delta_length != AAC_INDEX_DELTA_LENGTH
+            if size_length != SIZE_LENGTH
+                || index_length != INDEX_LENGTH
+                || index_delta_length != INDEX_DELTA_LENGTH
             {
                 return None;
             }

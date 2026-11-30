@@ -3,8 +3,6 @@
 //!
 //! Smooth Streaming: MS-SSTR (`private/specs-verified/mpeg/transmux/smooth/ms-sstr.md`).
 //!
-//! - Manifest `<Protection>` element (the PlayReady/PIFF content-protection header) is found by
-//!   [`manifest_declares_protection`] over a real `quick-xml` reader.
 //! - Fragment Response (§2.2.4): `moof( mfhd traf( tfhd trun tfxd [tfrf] ) ) mdat`.
 //!   [`fragment_state`] classifies a fetched fragment as clear, sample-encrypted
 //!   (`senc`/`saiz`/`saio` or the PIFF sample-encryption `uuid` box in a `traf`, ISO/IEC 14496-12:2026
@@ -15,14 +13,9 @@
 //! The same walkers serve `multimux`'s Smooth-pull and `broadcast-client`'s Smooth source, so a
 //! Smooth fragment is judged by one box walk.
 
-use broadcast_common::xml_chars::{XmlBudget, namespace_of};
-use quick_xml::NsReader;
-use quick_xml::events::Event;
-
 use crate::TrackId;
 use crate::error::{Error, Result};
 use broadcast_core::Parse;
-use broadcast_smooth::default_limits;
 use isobmff::BoxIter;
 use isobmff::box_types::{BOX_HEADER_MIN_SIZE, UUID, parse_box};
 use isobmff::cenc::{SAIO, SAIZ, SENC};
@@ -31,7 +24,6 @@ use isobmff::piff::PIFF_SAMPLE_ENCRYPTION_UUID;
 use isobmff::segments::MOOF;
 use isobmff::smooth::{TFXD_UUID, TfxdBox};
 
-const PROTECTION_ELEMENT: &str = "Protection";
 const BOX_SIZE_LEN: usize = 4;
 
 /// How [`fragment_state`]'s box walk classified a fragment.
@@ -60,53 +52,6 @@ impl FragmentState {
 }
 
 broadcast_core::impl_spec_display!(FragmentState);
-
-/// Whether the manifest carries a `<Protection>` element (PlayReady/PIFF sample encryption)
-/// anywhere, matched on a namespace-aware `quick-xml` pull loop under the same bounds as
-/// [`broadcast_smooth::SmoothManifest::parse`]: only an element in no namespace counts (a
-/// Smooth manifest has none), so a `<ms:Protection>` or default-namespaced look-alike in a
-/// foreign namespace, a comment, an attribute value or a longer name such as `<ProtectionFoo>`
-/// does not.
-///
-/// A document the reader cannot get through reports `false`; the caller goes on to
-/// [`broadcast_smooth::SmoothManifest::parse`], which rejects the same input with its own
-/// error, so nothing unreadable is ever played.
-#[must_use]
-pub fn manifest_declares_protection(xml: &str) -> bool {
-    let mut budget = XmlBudget::new(default_limits());
-    if budget.check_input(xml.len()).is_err() {
-        return false;
-    }
-    let mut reader = NsReader::from_str(xml);
-    loop {
-        match reader.read_resolved_event() {
-            Ok((ns, Event::Start(e))) => {
-                if budget.open_element().is_err() {
-                    return false;
-                }
-                if matches!(namespace_of(ns), Ok(None))
-                    && e.local_name().as_ref() == PROTECTION_ELEMENT
-                {
-                    return true;
-                }
-            }
-            Ok((ns, Event::Empty(e))) => {
-                if budget.open_element().is_err() {
-                    return false;
-                }
-                budget.close_element();
-                if matches!(namespace_of(ns), Ok(None))
-                    && e.local_name().as_ref() == PROTECTION_ELEMENT
-                {
-                    return true;
-                }
-            }
-            Ok((_, Event::End(_))) => budget.close_element(),
-            Ok((_, Event::Eof)) | Err(_) => return false,
-            Ok(_) => {}
-        }
-    }
-}
 
 /// Classify a fetched fragment, distinguishing a genuinely encrypted one from a malformed or
 /// truncated one so the caller's error is accurate.

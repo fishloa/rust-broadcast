@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Removed
+
+- The RTP payload formats moved to `rtp_packet::payload` (#4245): `rtp::{Mp2tPacketiser, mp2t_rows, mp2t_rtpmap, MP2T_PT, MP2T_TS_PACKETS_PER_PACKET, MP2T_CLOCK_RATE, MP2T_MAX_PAYLOAD}` (now `payload::mp2t::{Packetiser, Packetiser::rows, rtpmap, PAYLOAD_TYPE, TS_PACKETS_PER_PACKET, CLOCK_RATE, MAX_PAYLOAD}`), `rtp::{AAC_SIZE_LENGTH, AAC_INDEX_LENGTH, AAC_INDEX_DELTA_LENGTH}` (`payload::aac`), `rtp::KLV_ENCODING_NAME` (`payload::klv::ENCODING_NAME`) and `NAL_TYPE_IDR` (`payload::h264::NAL_TYPE_IDR`, also gone from the root). `RtpPacketiserStage`, `packetise_klv`, `depacketise_klv`, `packetise_video_sample`, `rtp_sdp` and `rtp_align` stay and bridge the IR to those formats; `Mp2tPacketiser` errors are now `rtp_packet::Error`. `RtpClockOrigin` needs both `std` and `rtp`.
+- `smooth::{FOURCC_H264, FOURCC_AVC1, FOURCC_AACL, FOURCC_AACH, FOURCC_STPP, FOURCC_WVTT}` (and the root `FOURCC_AACL`, `FOURCC_H264`): the typed `broadcast_smooth::FourCc` replaces them (#4246).
+- `smooth_fragment::manifest_declares_protection`, a second quick-xml walk of a Smooth manifest: `broadcast_smooth::SmoothManifest::parse(..)`'s `protection` replaces it (#4246).
 - `smooth::TfxdBox`, `smooth::TFXD_UUID` (and their root re-exports) and
   `smooth_fragment::PIFF_SAMPLE_ENCRYPTION_UUID`: the boxes are typed in
   `isobmff` (`isobmff::smooth::{TfxdBox, TFXD_UUID}`,
@@ -638,6 +642,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cannot map and for a final unit cut short.
 
 ### Changed
+
+- `rtp_stream`'s sequence gate holds its out-of-order packets in `rtp_packet::ReorderBuffer` instead of its own vector (#4245); behaviour is unchanged.
+- `std` now takes `rtp-packet` for the `AAC-hbr` constants the SDP reader checks.
 - The PAT/PMT packetiser goes through `mpeg_ts::mux::SectionPacketiser`, the CRC gate is `mpeg_ts::section::crc_ok`, the PCR-PID filter reads `mpeg_ts::ts::TsHeader`, and the adaptation-field discontinuity bit is `mpeg_ts::ts::AF_DISCONTINUITY`; the private copies are gone. Output bytes are unchanged (#4247).
 - Progressive MP4 inputs now report their samples in the track-id baseline; the
   old demuxer reported none for them. Fragmented entries are unchanged.

@@ -2,7 +2,7 @@
 //!
 //! Two NACK formats are defined:
 //!
-//! - [`GenericNack`] — RFC 4585 §6.2.1, PT 205 (Transport-Layer Feedback),
+//! - [`rtp_packet::rtcp::GenericNack`] — RFC 4585 §6.2.1, PT 205 (Transport-Layer Feedback),
 //!   FMT 1. Bitmask-based: each FCI entry names one lost packet and a 16-bit
 //!   bitmask covering the next 16 sequence numbers.
 //!
@@ -12,24 +12,23 @@
 //!   TR-06-1 §5.3.2.2 limits each packet to at most 16 range entries.
 
 use alloc::vec::Vec;
-use broadcast_core::error::{BufferTooShort, UnsupportedVersion};
+use broadcast_core::error::BufferTooShort;
 use broadcast_core::len::need_out;
 
 use broadcast_core::{Parse, Serialize};
 
 use crate::error::{Error, Result};
 use crate::{
-    FMT_GENERIC_NACK, PT_APP, PT_RTPFB, RIST_APP_NAME, RIST_APP_NAME_U32, RTCP_COUNT_MASK,
-    RTCP_HEADER_LEN, RTCP_LENGTH_OFFSET, RTCP_PADDING_MASK, RTCP_VERSION, SUBTYPE_RANGE_NACK,
-    VERSION_SHIFT, WORD_LEN, be_u16, be_u32,
+    PT_APP, RIST_APP_NAME, RIST_APP_NAME_U32, RTCP_HEADER_LEN, SUBTYPE_RANGE_NACK, WORD_LEN, be_u32,
 };
+use rtp_packet::rtcp::{APP_NAME_LEN, CommonHeader};
 
 /// The end of the unpadded body of the `total_len`-byte sub-packet at the
 /// front of `bytes` (RFC 3550 §6.4.1): `total_len` when the P bit is clear,
 /// otherwise `total_len` minus the padding count (RIST-W5, #1086: the bit used
 /// to be ignored, so padding words parsed as FCI entries).
-fn unpadded_end(bytes: &[u8], total_len: usize) -> Result<usize> {
-    if bytes[0] & RTCP_PADDING_MASK == 0 {
+fn unpadded_end(bytes: &[u8], padded: bool, total_len: usize) -> Result<usize> {
+    if !padded {
         return Ok(total_len);
     }
     let count = rtp_packet::rtcp::padding_count(&bytes[RTCP_HEADER_LEN..total_len])?;
@@ -96,8 +95,10 @@ fn serialize_padded(
     if pad > 0 {
         let total = written + pad;
         let length_field = broadcast_core::len::fit_u16(total / WORD_LEN - 1, "RTCP length")?;
-        buf[0] |= RTCP_PADDING_MASK;
-        buf[2..4].copy_from_slice(&length_field.to_be_bytes());
+        let mut hdr = CommonHeader::parse(buf)?;
+        hdr.padding = true;
+        hdr.length = length_field;
+        hdr.write(buf);
         buf[written..total - 1].copy_from_slice(padding);
         buf[total - 1] = pad as u8;
     }
@@ -108,8 +109,6 @@ fn serialize_padded(
 // Wire constants
 // ---------------------------------------------------------------------------
 
-/// APP name field length in bytes.
-const APP_NAME_LEN: usize = 4;
 /// Maximum number of range entries per Range NACK (TR-06-1 §5.3.2.2).
 ///
 /// `pub(crate)` (rather than private) so `crate::arq`'s receiver-side
@@ -117,35 +116,10 @@ const APP_NAME_LEN: usize = 4;
 /// instead of repeating the `16` literal.
 pub(crate) const MAX_RANGE_ENTRIES: usize = 16;
 
-/// Minimum GenericNack packet length: header(4) + SSRC sender(4) +
-/// SSRC media(4) = 12 bytes. The FCI list may be empty: a zero-entry NACK is
-/// accepted and re-serialized as one, so the count round-trips.
-const GENERIC_NACK_MIN_LEN: usize = RTCP_HEADER_LEN + WORD_LEN + WORD_LEN;
-/// Size of one Generic NACK FCI entry: PID(2) + BLP(2) = 4 bytes.
-const NACK_FCI_LEN: usize = 4;
-
-/// Byte offset of a Generic NACK's sender SSRC (RFC 4585 §6.2.1).
-const SSRC_SENDER_OFFSET: usize = 4;
-
-/// Byte offset of a Generic NACK's media-source SSRC.
-const SSRC_MEDIA_OFFSET: usize = 8;
-
 /// Byte offsets of the media SSRC in a range NACK, whose header carries no
 /// sender SSRC, and of the `APP` name after it (TR-06-1 §5.2.1).
 const RANGE_SSRC_MEDIA_OFFSET: usize = 4;
 const RANGE_APP_NAME_OFFSET: usize = 8;
-
-/// Offset of `PID` within a NACK FCI entry.
-const FCI_PID_OFFSET: usize = 0;
-
-/// Offset of `BLP` within a NACK FCI entry.
-const FCI_BLP_OFFSET: usize = 2;
-
-/// Width of the BLP bitmask window: bit *i* (1..=16) signals that `PID + i`
-/// is also lost (RFC 4585 §6.2.1). `pub(crate)` so `crate::arq`'s
-/// bitmask-format conversion helpers (`seqs_to_fci`/`expand_fci`) share this
-/// definition instead of repeating the literal `16`.
-pub(crate) const BLP_BIT_WIDTH: u32 = 16;
 
 /// Minimum RangeNack packet length: header(4) + SSRC(4) + name(4) = 12 bytes.
 const RANGE_NACK_MIN_LEN: usize = RTCP_HEADER_LEN + WORD_LEN + APP_NAME_LEN;
@@ -154,198 +128,6 @@ const RANGE_ENTRY_LEN: usize = 4;
 
 /// Offset of the additional-count field within a range-NACK entry.
 const RANGE_ADDITIONAL_OFFSET: usize = 2;
-
-// ---------------------------------------------------------------------------
-// GenericNack — RFC 4585 §6.2.1, PT 205, FMT 1
-// ---------------------------------------------------------------------------
-
-/// A single Generic NACK Feedback Control Information entry (RFC 4585 §6.2.1).
-///
-/// Each entry identifies a lost RTP packet (`pid`) and a bitmask of up to 16
-/// following lost packets (`blp`): bit *i* (1-indexed, i = 1..16) set means
-/// `pid + i` is also lost.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NackFci {
-    /// Packet ID — the RTP sequence number of the lost packet.
-    pub pid: u16,
-    /// Bitmask of following Lost Packets. Bit *i* (1..16) set means the
-    /// packet with sequence number `pid + i` is also lost.
-    pub blp: u16,
-}
-
-/// Generic NACK — RFC 4585 §6.2.1, RTCP Transport-Layer Feedback (PT 205,
-/// FMT 1).
-///
-/// Used by RIST receivers to request retransmission of lost packets via
-/// bitmask-based loss indication.
-///
-/// # Wire format
-///
-/// ```text
-///  0                   1                   2                   3
-///  0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
-/// +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-/// |V=2|P| FMT=1  |   PT=205     |          length               |
-/// +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-/// |                  SSRC of packet sender                       |
-/// +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-/// |                  SSRC of media source                        |
-/// +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-/// |            PID               |             BLP               |
-/// +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GenericNack {
-    /// SSRC of the packet sender (the RIST receiver sending the NACK).
-    pub ssrc_sender: u32,
-    /// SSRC of the media source whose packets are lost. In RIST, LSB
-    /// distinguishes the original (0) from the retransmission (1) flow.
-    pub ssrc_media: u32,
-    /// One or more FCI entries, each identifying a lost packet and a bitmask.
-    pub nacks: Vec<NackFci>,
-    /// RFC 3550 §6.4.1 padding octets of a padded sub-packet, excluding the
-    /// trailing count byte (re-derived: `padding.len() + 1`). Empty when the
-    /// P bit is clear. Preserved so a padded NACK re-serializes
-    /// byte-identically; non-empty requires `padding.len() + 1` to be a
-    /// multiple of 4 and at most 255.
-    pub padding: Vec<u8>,
-}
-
-impl<'a> Parse<'a> for GenericNack {
-    type Error = Error;
-
-    fn parse(bytes: &'a [u8]) -> Result<Self> {
-        if bytes.len() < RTCP_HEADER_LEN {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: RTCP_HEADER_LEN,
-                have: bytes.len(),
-                what: "RTCP common header",
-            }));
-        }
-
-        let version = bytes[0] >> VERSION_SHIFT;
-        if version != RTCP_VERSION {
-            return Err(Error::UnsupportedVersion(UnsupportedVersion {
-                what: "RTCP",
-                found: version,
-            }));
-        }
-
-        let fmt = bytes[0] & RTCP_COUNT_MASK;
-        if fmt != FMT_GENERIC_NACK {
-            return Err(Error::InvalidFmt {
-                expected: FMT_GENERIC_NACK,
-                got: fmt,
-            });
-        }
-
-        let pt = bytes[1];
-        if pt != PT_RTPFB {
-            return Err(Error::InvalidPacketType {
-                expected: PT_RTPFB,
-                got: pt,
-            });
-        }
-
-        let length_field = usize::from(be_u16(bytes, RTCP_LENGTH_OFFSET));
-        let total_len = (length_field + 1) * WORD_LEN;
-        if bytes.len() < total_len {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: total_len,
-                have: bytes.len(),
-                what: "Generic NACK",
-            }));
-        }
-
-        if total_len < GENERIC_NACK_MIN_LEN {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: GENERIC_NACK_MIN_LEN,
-                have: total_len,
-                what: "Generic NACK",
-            }));
-        }
-
-        let ssrc_sender = be_u32(bytes, SSRC_SENDER_OFFSET);
-        let ssrc_media = be_u32(bytes, SSRC_MEDIA_OFFSET);
-
-        let end = unpadded_end(bytes, total_len)?;
-        if end < GENERIC_NACK_MIN_LEN {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: GENERIC_NACK_MIN_LEN,
-                have: end,
-                what: "Generic NACK",
-            }));
-        }
-        let fci_bytes = end - GENERIC_NACK_MIN_LEN;
-        let fci_count = fci_bytes / NACK_FCI_LEN;
-        let mut nacks = Vec::with_capacity(fci_count);
-        let mut off = GENERIC_NACK_MIN_LEN;
-        for _ in 0..fci_count {
-            let pid = u16::from_be_bytes([bytes[off], bytes[off + 1]]);
-            let blp =
-                u16::from_be_bytes([bytes[off + FCI_BLP_OFFSET], bytes[off + FCI_BLP_OFFSET + 1]]);
-            nacks.push(NackFci { pid, blp });
-            off += NACK_FCI_LEN;
-        }
-
-        let padding = padding_region(bytes, total_len, end, GENERIC_NACK_MIN_LEN, NACK_FCI_LEN)?;
-        Ok(GenericNack {
-            ssrc_sender,
-            ssrc_media,
-            nacks,
-            padding,
-        })
-    }
-}
-
-impl GenericNack {
-    /// Length of the unpadded packet (header, SSRCs, FCI entries); the
-    /// preserved `padding` is not counted. Used by the compound packet
-    /// walkers, which carry padding in their own slot.
-    pub(crate) fn body_len(&self) -> usize {
-        GENERIC_NACK_MIN_LEN + self.nacks.len() * NACK_FCI_LEN
-    }
-}
-
-impl Serialize for GenericNack {
-    type Error = Error;
-
-    fn serialized_len(&self) -> usize {
-        padded_len(self.body_len(), &self.padding)
-    }
-
-    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        serialize_padded(self.body_len(), &self.padding, buf, |b| self.write_body(b))
-    }
-}
-
-impl GenericNack {
-    /// Serialize the unpadded packet (`P = 0`); returns its length.
-    pub(crate) fn write_body(&self, buf: &mut [u8]) -> Result<usize> {
-        let len = self.body_len();
-        need_out(buf, len)?;
-
-        // Header: V=2, P=0, FMT=1.
-        let length_field = broadcast_core::len::fit_u16(len / WORD_LEN - 1, "RTCP length")?;
-        buf[0] = (RTCP_VERSION << VERSION_SHIFT) | FMT_GENERIC_NACK;
-        buf[1] = PT_RTPFB;
-        buf[2..4].copy_from_slice(&length_field.to_be_bytes());
-
-        // SSRC fields.
-        buf[4..8].copy_from_slice(&self.ssrc_sender.to_be_bytes());
-        buf[8..12].copy_from_slice(&self.ssrc_media.to_be_bytes());
-
-        // FCI entries.
-        let mut off = GENERIC_NACK_MIN_LEN;
-        for fci in &self.nacks {
-            buf[off + FCI_PID_OFFSET..off + FCI_BLP_OFFSET].copy_from_slice(&fci.pid.to_be_bytes());
-            buf[off + FCI_BLP_OFFSET..off + NACK_FCI_LEN].copy_from_slice(&fci.blp.to_be_bytes());
-            off += NACK_FCI_LEN;
-        }
-
-        Ok(len)
-    }
-}
 
 // ---------------------------------------------------------------------------
 // RangeNack — TR-06-1 §5.3.2.2, RTCP APP (PT 204), Subtype 0, name "RIST"
@@ -366,7 +148,7 @@ pub struct PacketRange {
 
 /// Range NACK — RIST-specific RTCP APP (PT 204, subtype 0, name `"RIST"`).
 ///
-/// An alternative NACK format to [`GenericNack`] that uses sequence-number
+/// An alternative NACK format to [`rtp_packet::rtcp::GenericNack`] that uses sequence-number
 /// ranges instead of bitmasks, more efficient for large contiguous losses.
 /// TR-06-1 §5.3.2.2 limits each packet to at most 16 range entries.
 ///
@@ -404,37 +186,18 @@ impl<'a> Parse<'a> for RangeNack {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        if bytes.len() < RTCP_HEADER_LEN {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: RTCP_HEADER_LEN,
-                have: bytes.len(),
-                what: "RTCP common header",
-            }));
+        let hdr = CommonHeader::parse(bytes)?;
+        if hdr.count != SUBTYPE_RANGE_NACK {
+            return Err(Error::InvalidSubtype(hdr.count));
         }
-
-        let version = bytes[0] >> VERSION_SHIFT;
-        if version != RTCP_VERSION {
-            return Err(Error::UnsupportedVersion(UnsupportedVersion {
-                what: "RTCP",
-                found: version,
-            }));
-        }
-
-        let subtype = bytes[0] & RTCP_COUNT_MASK;
-        if subtype != SUBTYPE_RANGE_NACK {
-            return Err(Error::InvalidSubtype(subtype));
-        }
-
-        let pt = bytes[1];
-        if pt != PT_APP {
+        if hdr.packet_type != PT_APP {
             return Err(Error::InvalidPacketType {
                 expected: PT_APP,
-                got: pt,
+                got: hdr.packet_type,
             });
         }
 
-        let length_field = usize::from(be_u16(bytes, RTCP_LENGTH_OFFSET));
-        let total_len = (length_field + 1) * WORD_LEN;
+        let total_len = hdr.total_len();
         if bytes.len() < total_len {
             return Err(Error::BufferTooShort(BufferTooShort {
                 need: total_len,
@@ -459,7 +222,7 @@ impl<'a> Parse<'a> for RangeNack {
             return Err(Error::InvalidAppName(name));
         }
 
-        let end = unpadded_end(bytes, total_len)?;
+        let end = unpadded_end(bytes, hdr.padding, total_len)?;
         if end < RANGE_NACK_MIN_LEN {
             return Err(Error::BufferTooShort(BufferTooShort {
                 need: RANGE_NACK_MIN_LEN,
@@ -533,9 +296,7 @@ impl RangeNack {
         // (#1108/RIST-W4) rather than relying on that invariant never
         // changing out from under this cast.
         let length_field = broadcast_core::len::fit_u16(len / WORD_LEN - 1, "RTCP length")?;
-        buf[0] = (RTCP_VERSION << VERSION_SHIFT) | SUBTYPE_RANGE_NACK;
-        buf[1] = PT_APP;
-        buf[2..4].copy_from_slice(&length_field.to_be_bytes());
+        CommonHeader::new(SUBTYPE_RANGE_NACK, PT_APP, length_field).write(buf);
 
         // SSRC of media source.
         buf[4..8].copy_from_slice(&self.ssrc_media.to_be_bytes());
@@ -559,6 +320,8 @@ impl RangeNack {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rtp_packet::Ssrc;
+    use rtp_packet::rtcp::{GenericNack, NackFci, PT_RTPFB, RTCP_VERSION};
 
     /// 65 534 FCI entries push the RTCP `length` field (words - 1) to 65 536,
     /// past its 16-bit wire max (#1129): unfixed, `(len / WORD_LEN - 1) as
@@ -566,20 +329,17 @@ mod tests {
     #[test]
     fn generic_nack_oversized_length_field_errors() {
         let nack = GenericNack {
-            ssrc_sender: 1,
-            ssrc_media: 2,
-            nacks: alloc::vec![NackFci { pid: 0, blp: 0 }; 65534],
-            padding: Vec::new(),
+            sender_ssrc: Ssrc::new(1),
+            media_ssrc: Ssrc::new(2),
+            entries: alloc::vec![NackFci { pid: 0, blp: 0 }; 65534],
+            padding: None,
         };
         let mut buf = alloc::vec![0u8; nack.serialized_len()];
         let err = nack.serialize_into(&mut buf).unwrap_err();
         assert!(
             matches!(
                 err,
-                Error::FieldOverflow(broadcast_core::len::FieldOverflow {
-                    field: "RTCP length",
-                    ..
-                })
+                rtp_packet::rtcp::Error::InvalidValue(v) if v.field == "rtcp_length"
             ),
             "expected FieldOverflow for RTCP length, got {err:?}"
         );
@@ -590,29 +350,29 @@ mod tests {
     #[test]
     fn generic_nack_max_length_field_round_trips() {
         let nack = GenericNack {
-            ssrc_sender: 1,
-            ssrc_media: 2,
-            nacks: alloc::vec![NackFci { pid: 7, blp: 0xAB }; 65533],
-            padding: Vec::new(),
+            sender_ssrc: Ssrc::new(1),
+            media_ssrc: Ssrc::new(2),
+            entries: alloc::vec![NackFci { pid: 7, blp: 0xAB }; 65533],
+            padding: None,
         };
         let mut buf = alloc::vec![0u8; nack.serialized_len()];
         nack.serialize_into(&mut buf).unwrap();
         let length_field = u16::from_be_bytes([buf[2], buf[3]]);
         assert_eq!(length_field, u16::MAX);
         let parsed = GenericNack::parse(&buf).unwrap();
-        assert_eq!(parsed.nacks.len(), 65533);
+        assert_eq!(parsed.entries.len(), 65533);
     }
 
     #[test]
     fn nack_fci_single() {
         let nack = GenericNack {
-            ssrc_sender: 0x1111_2222,
-            ssrc_media: 0x3333_4444,
-            nacks: alloc::vec![NackFci {
+            sender_ssrc: Ssrc::new(0x1111_2222),
+            media_ssrc: Ssrc::new(0x3333_4444),
+            entries: alloc::vec![NackFci {
                 pid: 1000,
                 blp: 0x000F,
             }],
-            padding: Vec::new(),
+            padding: None,
         };
         let bytes = nack.try_to_bytes().unwrap();
         // V=2, P=0, FMT=1 -> 0x81
@@ -664,10 +424,10 @@ mod tests {
     #[test]
     fn generic_nack_rejects_bad_fmt() {
         let nack = GenericNack {
-            ssrc_sender: 1,
-            ssrc_media: 2,
-            nacks: alloc::vec![NackFci { pid: 1, blp: 0 }],
-            padding: Vec::new(),
+            sender_ssrc: Ssrc::new(1),
+            media_ssrc: Ssrc::new(2),
+            entries: alloc::vec![NackFci { pid: 1, blp: 0 }],
+            padding: None,
         };
         let mut bytes = nack.try_to_bytes().unwrap();
         // Change FMT from 1 to 2 (keep V=2, P=0).
@@ -675,7 +435,7 @@ mod tests {
         let err = GenericNack::parse(&bytes).unwrap_err();
         assert!(matches!(
             err,
-            Error::InvalidFmt {
+            rtp_packet::rtcp::Error::InvalidFmt {
                 expected: 1,
                 got: 2
             }
