@@ -14,8 +14,8 @@
 //! signals a discontinuity, are passed through untouched.
 //!
 //! Every track's timescale is a `broadcast_core::timescale::Timescale`
-//! (non-zero by construction: a wire `mdhd.timescale` of `0` is refused when
-//! the box parses), so nothing here can treat a zero as `1`.
+//! (non-zero by construction: a wire `mdhd.timescale` of `0` is refused where
+//! the demuxer reads the track), so nothing here can treat a zero as `1`.
 
 use alloc::collections::BTreeMap;
 
@@ -188,15 +188,16 @@ mod tests {
 
     /// A zero timescale never reaches the stitcher: a track's timescale is a
     /// `Timescale` (non-zero by construction), so the boundary that reads a
-    /// wire `mdhd.timescale` is where a real zero is refused — with a typed
-    /// error naming the field, not a silent 1 Hz fallback.
+    /// wire `mdhd.timescale` (the `Mp4Demux`; the box layer carries the zero
+    /// as read) is where a real zero is refused — with a typed error naming
+    /// the field, not a silent 1 Hz fallback.
     #[test]
     fn a_track_with_a_zero_timescale_is_a_typed_error_not_a_silent_one() {
-        let err = isobmff::init_segment::MediaHeaderBox::parse(&mdhd_v0(0))
-            .expect_err("a wire mdhd.timescale of 0 must not parse");
+        let err = crate::mp4_demux::feed_zero_timescale(b"mdhd")
+            .expect_err("a wire mdhd.timescale of 0 must be refused");
         assert_eq!(
             err,
-            isobmff::Error::InvalidValue(broadcast_core::error::InvalidValue {
+            crate::Error::InvalidValue(broadcast_core::error::InvalidValue {
                 field: "timescale",
                 value: 0,
                 reason: "must be non-zero",
@@ -204,7 +205,7 @@ mod tests {
         );
         let ok = isobmff::init_segment::MediaHeaderBox::parse(&mdhd_v0(90_000))
             .expect("a non-zero mdhd.timescale parses");
-        assert_eq!(ok.timescale, broadcast_core::timescale!(90_000));
+        assert_eq!(ok.timescale, Some(broadcast_core::timescale!(90_000)));
         assert!(Timescale::try_new(0).is_err(), "the type has no zero value");
     }
 

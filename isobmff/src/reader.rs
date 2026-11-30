@@ -41,11 +41,13 @@ use crate::box_types::{
     BOX_HEADER_MIN_SIZE, BOX_TYPE_OFFSET, BOX_TYPE_SIZE, BoxHeader, BoxIter, FULLBOX_EXTRA_SIZE,
     parse_box,
 };
-use crate::cenc::{SampleEncryptionBox, TrackEncryptionBox, sinf_of_sample_entry};
+use crate::cenc::{
+    SampleEncryptionBox, SampleEncryptionGroupEntry, TrackEncryptionBox, sinf_of_sample_entry,
+};
 use crate::error::{Error, Result};
 use crate::frag_offsets::{MdatRange, sample_ranges_in_run, sample_ranges_in_run_until};
 use crate::init_segment::{
-    MediaBox, MovieBox, SampleEntryVariant, StblChild, TrackBox, TrackExtendsBox,
+    MediaBox, MovieBox, SampleEntryVariant, StblChild, TRAK, TrackBox, TrackExtendsBox,
     sample_entry_variant,
 };
 use crate::limits::Limits;
@@ -55,8 +57,8 @@ use crate::movie_fragment::{
     TrafChild, apply_trex_defaults,
 };
 use crate::plan::{BoxPosition, SamplePlan, TopLevelBox, sample_description, sample_table};
-use crate::sample_groups::{GROUPING_TYPE_SEIG, SampleGroupDescriptionBox, SampleToGroupBox};
-use crate::sample_table::{CursorState, SampleRef};
+use crate::sample_groups::{SampleGroupDescriptionBox, SampleToGroupBox};
+use crate::sample_table::{CursorState, SampleLocation, SampleRef};
 use crate::segments::FileTypeBox;
 use crate::timing::{
     EditListEntry, MovieFragmentRandomAccessBox, MovieFragmentRandomAccessOffsetBox,
@@ -131,8 +133,19 @@ const WHAT_TABLE_IGNORED: &str = "table-ignored";
 const WHAT_SAMPLES_DROPPED: &str = "samples-dropped";
 /// What a track with no usable sample table is reported as.
 const WHAT_TRACK_DROPPED: &str = "track-dropped";
+/// What a track whose sample data is in another file is reported as.
+const WHAT_EXTERNAL_DATA: &str = "external-data-reference";
 /// What a duration derived from the samples is reported as.
 const WHAT_DURATION_DERIVED: &str = "duration-derived";
+
+/// A header's zero `timescale`: no time in it can mean anything.
+fn zero_timescale() -> Error {
+    Error::InvalidValue(broadcast_core::error::InvalidValue {
+        field: "timescale",
+        value: 0,
+        reason: "must be non-zero",
+    })
+}
 
 /// The report for a `trak` whose own structure cannot be read.
 fn track_dropped(offset: u64) -> broadcast_core::damage::Damage {
@@ -143,6 +156,18 @@ fn track_dropped(offset: u64) -> broadcast_core::damage::Damage {
     )
     .with_fourcc(*b"trak")
     .at_byte_range(broadcast_core::damage::ByteRange::new(offset, 0))
+}
+
+/// The report for a track whose sample data is in another file: its samples
+/// are yielded as [`SampleLocation::External`], never read from this one.
+fn external_data(track: TrackId) -> broadcast_core::damage::Damage {
+    broadcast_core::damage::Damage::new(
+        broadcast_core::damage::DamageKind::MediaUnitDamaged,
+        broadcast_core::damage::Severity::Informational,
+        WHAT_EXTERNAL_DATA,
+    )
+    .with_fourcc(*b"dref")
+    .for_track(track.value())
 }
 
 /// The report for a duration derived from the samples because the header
@@ -223,7 +248,9 @@ fn inherit_movie_duration(
     if movie.mvhd.duration != 0 || movie.mvex.is_some() {
         return;
     }
-    let movie_timescale = movie.mvhd.timescale;
+    let Some(movie_timescale) = movie.mvhd.timescale else {
+        return;
+    };
     let longest = movie
         .tracks
         .iter()
@@ -231,7 +258,7 @@ fn inherit_movie_duration(
             let mdhd = trak.mdia.as_ref()?.mdhd.as_ref()?;
             Some(rescale_floor(
                 crate::sample_table::declared_duration(sample_table(trak)?)?,
-                mdhd.timescale,
+                mdhd.timescale?,
                 movie_timescale,
             ))
         })
@@ -316,6 +343,9 @@ enum DataReferenceBase {
     /// The data is in the `imda` whose identifier is the fragment's sequence
     /// number (`snim`).
     SequenceNumber,
+    /// The data is in another file: a `url ` or `urn ` entry without the
+    /// self-contained flag.
+    External,
 }
 
 /// The `data_reference_index` at offset 14 of a sample entry's bytes
@@ -352,10 +382,34 @@ fn track_data_references(
                 Some(crate::init_segment::DataEntry::SeqNumImda(_)) => {
                     DataReferenceBase::SequenceNumber
                 }
+                Some(crate::init_segment::DataEntry::Url(url))
+                    if url.flags & crate::init_segment::DATA_ENTRY_SELF_CONTAINED == 0 =>
+                {
+                    DataReferenceBase::External
+                }
+                Some(crate::init_segment::DataEntry::Urn(urn))
+                    if urn.flags & crate::init_segment::DATA_ENTRY_SELF_CONTAINED == 0 =>
+                {
+                    DataReferenceBase::External
+                }
                 _ => DataReferenceBase::SameFile,
             }
         })
         .collect()
+}
+
+/// Which file holds the data of a sample with this description index.
+fn data_reference_location(bases: &[DataReferenceBase], description_index: u32) -> SampleLocation {
+    let external = description_index
+        .checked_sub(1)
+        .and_then(|index| usize::try_from(index).ok())
+        .and_then(|index| bases.get(index))
+        == Some(&DataReferenceBase::External);
+    if external {
+        SampleLocation::External
+    } else {
+        SampleLocation::ThisFile
+    }
 }
 
 /// The byte offset a sample referenced through `base` starts at, or `None`
@@ -371,7 +425,9 @@ fn data_reference_bias(
         .copied()
         .unwrap_or(DataReferenceBase::SameFile)
     {
-        DataReferenceBase::SameFile | DataReferenceBase::SequenceNumber => Some(0),
+        DataReferenceBase::SameFile
+        | DataReferenceBase::SequenceNumber
+        | DataReferenceBase::External => Some(0),
         DataReferenceBase::Identified(identifier) => imda
             .iter()
             .find(|m| m.identifier == identifier)
@@ -888,6 +944,13 @@ pub struct TrackInfo {
     /// The hint statistics (`hinf`, §9.1.5), when the track's `udta` carries
     /// one.
     pub hint_statistics: Option<crate::hint::HintStatisticsBox>,
+    /// The `seig` sample group entries of a protected track's `stbl` (ISO/IEC
+    /// 23001-7): the keys it rotates through, in `sgpd` order, as the
+    /// [`Reader`] resolves them beside the track's `tenc` (empty from
+    /// [`TrackInfo::from_trak`], which reads no protection). Each sample names
+    /// the one that applies to it in [`SampleRef::encryption_group`]; a
+    /// fragment may add its own.
+    pub encryption_groups: Vec<SampleEncryptionGroupEntry>,
 }
 
 impl TrackInfo {
@@ -1010,7 +1073,7 @@ impl TrackInfo {
                 .hdlr
                 .as_ref()
                 .map_or([0u8; BOX_TYPE_SIZE], |hdlr| hdlr.handler_type),
-            timescale: mdhd.timescale,
+            timescale: mdhd.timescale.ok_or_else(zero_timescale)?,
             duration: mdhd.duration,
             header: trak.tkhd.clone(),
             references,
@@ -1030,6 +1093,7 @@ impl TrackInfo {
             itunsmpb: None,
             hint_information: desc.hint_information,
             hint_statistics: desc.hint_statistics,
+            encryption_groups: Vec::new(),
         })
     }
 }
@@ -1311,21 +1375,46 @@ struct RawEntry {
 }
 
 /// One protected track's `tenc` defaults, resolved from the `sinf` of its
-/// sample entry (ISO/IEC 23001-7 §12.2).
+/// sample entry (ISO/IEC 23001-7 §12.2), and the `seig` groups of its `stbl`
+/// that replace them per run of samples.
 #[derive(Debug, Clone)]
 struct TrackCrypto {
     tenc: TrackEncryptionBox,
+    groups: Option<crate::seig::KeyGroups>,
 }
 
 /// The `moof` being read, with the `mdat` payload ranges its runs may address.
+///
+/// `mdats` starts with the payload of the `mdat` just before the `moof`
+/// (seekable source only): `base_data_offset` is an absolute file offset
+/// (ISO/IEC 14496-12:2026 §8.8.7), so a fragment may carry its data ahead of
+/// itself. `preceding` counts those leading entries, so whether the
+/// fragment's own following `mdat` has arrived stays a separate question.
 #[derive(Debug)]
 struct FragmentState {
     offset: u64,
     range: ByteRange,
     moof: Option<MovieFragmentBox>,
     mdats: Vec<MdatRange>,
+    preceding: usize,
+    tried_preceding: bool,
     before: Vec<crate::box_support::OpaqueBox>,
     layout: Option<crate::frag_layout::FragmentLayout>,
+}
+
+impl FragmentState {
+    /// Whether an `mdat` after the `moof` has arrived.
+    fn has_following_mdat(&self) -> bool {
+        self.mdats.len() > self.preceding
+    }
+
+    /// Whether the runs should be tried against the preceding `mdat` alone:
+    /// once, before any following `mdat` arrives.
+    fn try_preceding(&mut self) -> bool {
+        let first = self.preceding > 0 && !self.tried_preceding;
+        self.tried_preceding = true;
+        first
+    }
 }
 
 /// A `sidx` found in the walk, with the byte offset its `first_offset` is
@@ -1437,7 +1526,10 @@ struct ReadyFragment {
 ///
 /// - no `moov` and no `moof` in a file that carries media: there is no track
 ///   table at all;
-/// - a `moov` that states no track;
+/// - a `moov` that states no track (a `trak` that cannot be read, such as one
+///   whose `mdhd` timescale is 0 so none of its sample times mean anything, is
+///   dropped and reported as [`DamageKind::TrackDropped`](broadcast_core::damage::DamageKind::TrackDropped)
+///   instead, even when it was the only one);
 /// - a still image, or a file of type declarations alone, is not this reader's:
 ///   it finishes with [`Step::Done`];
 /// - a caller's [`Limits`] cap, which binds in both modes;
@@ -1494,6 +1586,7 @@ pub struct Reader {
     indexes: Vec<SegmentIndex>,
     index: crate::frag_layout::FragmentIndex,
     between: Vec<crate::box_support::OpaqueBox>,
+    last_mdat: Option<MdatRange>,
     subsegment_index: Option<crate::index_boxes::SubsegmentIndexBox>,
     level_assignment: Option<crate::index_boxes::LevelAssignmentBox>,
     seek: Option<SeekRequest>,
@@ -1548,6 +1641,7 @@ impl Reader {
             indexes: Vec::new(),
             index: crate::frag_layout::FragmentIndex::default(),
             between: Vec::new(),
+            last_mdat: None,
             subsegment_index: None,
             level_assignment: None,
             seek: None,
@@ -1741,6 +1835,7 @@ impl Reader {
         self.open_box = None;
         self.last_fragment = None;
         self.between.clear();
+        self.last_mdat = None;
         self.pending = None;
         self.pos = unit_end;
         self.highest_requested = unit_end;
@@ -1827,6 +1922,38 @@ impl Reader {
         &self.identified_media
     }
 
+    /// The data reference entry (`dref`, ISO/IEC 14496-12:2026 §8.7.2) the
+    /// sample entry `description_index` (one-based) of `track` names, once
+    /// `moov` is parsed: for a [`SampleLocation::External`] sample, the
+    /// `url `/`urn ` entry whose location names the file its data is in.
+    #[must_use]
+    pub fn data_entry(
+        &self,
+        track: TrackId,
+        description_index: u32,
+    ) -> Option<&crate::init_segment::DataEntry> {
+        let info = self.tracks.iter().find(|info| info.track_id == track)?;
+        let entry = info
+            .entries
+            .get(usize::try_from(description_index.checked_sub(1)?).ok()?)?;
+        let index = usize::from(entry_data_reference_index(&entry.body)).checked_sub(1)?;
+        self.movie
+            .as_ref()?
+            .tracks
+            .iter()
+            .find(|trak| trak.tkhd.track_id == track)?
+            .mdia
+            .as_ref()?
+            .minf
+            .as_ref()?
+            .dinf
+            .as_ref()?
+            .dref
+            .as_ref()?
+            .entries
+            .get(index)
+    }
+
     /// The movie's declared whole duration (`mehd.fragment_duration`,
     /// §8.8.2), in the movie timescale, once `moov` is parsed.
     #[must_use]
@@ -1863,10 +1990,11 @@ impl Reader {
         })
     }
 
-    /// The movie timescale (`mvhd.timescale`), once `moov` is parsed.
+    /// The movie timescale (`mvhd.timescale`), once `moov` is parsed (a zero
+    /// one is reported and read as 1).
     #[must_use]
     pub fn movie_timescale(&self) -> Option<Timescale> {
-        self.movie.as_ref().map(|movie| movie.mvhd.timescale)
+        self.movie.as_ref().and_then(|movie| movie.mvhd.timescale)
     }
 
     /// The forms of the index boxes around the fragments: the `sidx` that
@@ -2125,6 +2253,7 @@ impl Reader {
         self.highest_requested = offset;
         self.pending = None;
         self.fragments.clear();
+        self.last_mdat = None;
         self.ready = None;
         self.last_fragment = None;
         self.deferred_warning = None;
@@ -2425,10 +2554,9 @@ impl Reader {
         // in file order, before the walk reads the next header: a forward-only
         // source has not yet passed a payload it can still address.
         if self.ready.is_none()
-            && self
-                .fragments
-                .front()
-                .is_some_and(|fragment| fragment.moof.is_some() && !fragment.mdats.is_empty())
+            && let Some(fragment) = self.fragments.front_mut()
+            && fragment.moof.is_some()
+            && (fragment.has_following_mdat() || fragment.try_preceding())
         {
             self.finish_fragment(Unresolved::Keep)?;
         }
@@ -2741,7 +2869,7 @@ impl Reader {
             while self
                 .fragments
                 .front()
-                .is_some_and(|fragment| !fragment.mdats.is_empty())
+                .is_some_and(FragmentState::has_following_mdat)
             {
                 self.finish_fragment(Unresolved::Fail)?;
             }
@@ -2760,11 +2888,19 @@ impl Reader {
             self.pending = Some(Pending::Moof(fragment));
             self.saw_moof = true;
             self.fragment_truncation_reported = false;
+            let mdats: Vec<MdatRange> = self
+                .last_mdat
+                .take()
+                .filter(|_| self.config.source == Source::Seekable)
+                .into_iter()
+                .collect();
             self.fragments.push_back(FragmentState {
                 offset,
                 range: fragment,
                 moof: None,
-                mdats: Vec::new(),
+                preceding: mdats.len(),
+                tried_preceding: false,
+                mdats,
                 before: core::mem::take(&mut self.between),
                 layout: None,
             });
@@ -2784,6 +2920,7 @@ impl Reader {
         if header.box_type.is(b"mdat") {
             self.saw_mdat = true;
             let payload = offset.saturating_add(header.header_size() as u64);
+            self.last_mdat = Some(MdatRange::new(payload, end));
             for fragment in &mut self.fragments {
                 fragment.mdats.push(MdatRange::new(payload, end));
             }
@@ -2792,6 +2929,7 @@ impl Reader {
             let payload = offset.saturating_add(
                 (header.header_size() + crate::segments::IMDA_IDENTIFIER_LEN) as u64,
             );
+            self.last_mdat = Some(MdatRange::new(payload, end));
             for fragment in &mut self.fragments {
                 fragment.mdats.push(MdatRange::new(payload, end));
             }
@@ -2810,7 +2948,7 @@ impl Reader {
         } else if self
             .fragments
             .front()
-            .is_some_and(|fragment| !fragment.mdats.is_empty())
+            .is_some_and(FragmentState::has_following_mdat)
             && !header.box_type.is(b"free")
         {
             // A box other than `mdat`/`free` after a fragment's media ends that
@@ -3115,7 +3253,30 @@ impl Reader {
             &repaired
         };
         self.report_notes(core::mem::take(&mut notes));
-        if movie.tracks.is_empty() && movie.mvex.is_none() {
+        if movie.mvhd.timescale.is_none() {
+            if !self.tolerated() {
+                return Err(zero_timescale());
+            }
+            // The movie timescale only scales `mvhd`/`elst` durations; a zero
+            // one is read as 1 and reported, as no duration in it can mean
+            // anything.
+            movie.mvhd.timescale = Some(broadcast_core::timescale!(1));
+            let offset = parse_box(source)
+                .ok()
+                .and_then(|(movie_box, _)| {
+                    child(movie_box.body, b"mvhd", TRAK_DEPTH, &self.config.limits)
+                        .ok()
+                        .flatten()
+                })
+                .and_then(|mvhd| range_in(source, mvhd, range.offset))
+                .map_or(range.offset, |located| located.offset);
+            self.warn(Warning::ZeroMovieTimescale { offset });
+        }
+        let unreadable_tracks = movie.opaque.iter().any(|child| child.box_type == TRAK);
+        if movie.tracks.is_empty()
+            && movie.mvex.is_none()
+            && !(unreadable_tracks && self.tolerated())
+        {
             // Nothing to play: the input states no track at all.
             return Err(Error::InvalidInput(
                 "the movie states no track, so no sample can be played",
@@ -3127,6 +3288,7 @@ impl Reader {
         let mut progressive_iv_sizes = Vec::with_capacity(movie.tracks.len());
         let mut decode_times = Vec::with_capacity(movie.tracks.len());
         let mut sample_counts = Vec::with_capacity(movie.tracks.len());
+        let mut sample_references = Vec::with_capacity(movie.tracks.len());
         let mut dropped_tracks: Vec<usize> = Vec::new();
         for (index, trak) in movie.tracks.iter().enumerate() {
             // A track whose own description, sample entries or sample table
@@ -3163,8 +3325,38 @@ impl Reader {
                 }
                 Err(err) => return Err(err),
             };
+            if let Some(groups) = track_crypto
+                .as_ref()
+                .and_then(|crypto| crypto.groups.as_ref())
+            {
+                info.encryption_groups = groups
+                    .entries()
+                    .iter()
+                    .map(|entry| SampleEncryptionGroupEntry::clone(entry))
+                    .collect();
+            }
             let kept_index = tracks.len();
             let mut declared_samples = 0u32;
+            let bases = track_data_references(trak, &info.entries);
+            let external = bases.contains(&DataReferenceBase::External);
+            if external {
+                let mut report = external_data(info.track_id);
+                if let Some(located) = dref_range(source, index, &self.config.limits, range.offset)
+                {
+                    report = report.at_byte_range(broadcast_core::damage::ByteRange::new(
+                        located.offset,
+                        located.len,
+                    ));
+                }
+                self.reports.push_back(report);
+            }
+            // Offsets of another file say nothing about this one's length.
+            let file_len = if external {
+                None
+            } else {
+                self.config.total_len
+            };
+            sample_references.push(bases);
             if let Some(stbl) = sample_table(trak) {
                 let iv_size = track_crypto
                     .as_ref()
@@ -3175,7 +3367,7 @@ impl Reader {
                         stbl,
                         info.track_id,
                         &self.config.limits,
-                        self.config.total_len,
+                        file_len,
                         iv_size,
                     )?
                 } else {
@@ -3184,7 +3376,7 @@ impl Reader {
                             stbl,
                             info.track_id,
                             &self.config.limits,
-                            self.config.total_len,
+                            file_len,
                             iv_size,
                         )?),
                         Vec::new(),
@@ -3263,12 +3455,7 @@ impl Reader {
             apply_itunsmpb(&mut tracks, metadata);
         }
         self.emitted_metadata = false;
-        self.sample_references = movie
-            .tracks
-            .iter()
-            .zip(&tracks)
-            .map(|(trak, info)| track_data_references(trak, &info.entries))
-            .collect();
+        self.sample_references = sample_references;
         self.movie = Some(movie);
         self.tracks = tracks;
         self.cursors = cursors;
@@ -3446,7 +3633,7 @@ impl Reader {
                 .iter()
                 .find(|slot| slot.0 == index)
                 .map_or(self.sample_counts[index], |slot| slot.2);
-            for (range, aux) in ranges.into_iter().zip(auxes) {
+            for (range, (aux, encryption_group)) in ranges.into_iter().zip(auxes) {
                 let composition_offset = i32::try_from(range.composition_offset).map_err(|_| {
                     Error::InvalidInput("sample composition offset leaves the signed 32-bit range")
                 })?;
@@ -3462,6 +3649,13 @@ impl Reader {
                         .map_err(|_| Error::InvalidInput("sample size leaves the 32-bit range"))?,
                     description_index,
                     aux,
+                    encryption_group,
+                    location: data_reference_location(
+                        self.sample_references
+                            .get(index)
+                            .map_or(&[][..], alloc::vec::Vec::as_slice),
+                        description_index,
+                    ),
                 };
                 count = count.saturating_add(1);
                 rows.push((index, sample));
@@ -3562,19 +3756,20 @@ impl Reader {
                 }
                 Err(err) => return Err(err),
             };
-            let Some(base) = data_reference_bias(
-                self.sample_references
-                    .get(slot.track_index)
-                    .map_or(&[], alloc::vec::Vec::as_slice),
-                &self.identified_media,
-                sample.description_index,
-            ) else {
+            let bases = self
+                .sample_references
+                .get(slot.track_index)
+                .map_or(&[][..], alloc::vec::Vec::as_slice);
+            let Some(base) =
+                data_reference_bias(bases, &self.identified_media, sample.description_index)
+            else {
                 // The identified media data box this entry addresses has not
                 // been walked yet; a later `Step::Need` pass will find it.
                 continue;
             };
             let mut sample = sample;
             sample.offset = sample.offset.saturating_add(base);
+            sample.location = data_reference_location(bases, sample.description_index);
             let replace = match &best {
                 None => true,
                 Some((_, best_index, best_timescale, best_sample)) => {
@@ -3657,12 +3852,9 @@ fn extent(sample: &SampleRef) -> u64 {
 /// `trex` names one (ISO/IEC 14496-12:2026 §8.8.7.1).
 const DEFAULT_DESCRIPTION_INDEX: u32 = 1;
 
-/// Resolve a track's CENC defaults from the `sinf` of its sample entries.
-///
-/// A `seig` sample group would override them per run of samples (key rotation),
-/// which this crate does not implement; a protected track that carries one is a
-/// typed [`Error::UnsupportedFeature`] rather than samples decrypted with the
-/// wrong `tenc`.
+/// Resolve a track's CENC defaults from the `sinf` of its sample entries,
+/// with the `seig` sample groups of its `stbl` (ISO/IEC 23001-7): key rotation
+/// is carried per sample, never decrypted here.
 fn track_crypto(trak: &TrackBox, raw: &[RawEntry]) -> Result<Option<TrackCrypto>> {
     let mut tenc = None;
     for entry in raw {
@@ -3682,72 +3874,57 @@ fn track_crypto(trak: &TrackBox, raw: &[RawEntry]) -> Result<Option<TrackCrypto>
     let Some(tenc) = tenc else {
         return Ok(None);
     };
-    if stbl_has_seig_(trak)? {
-        return Err(Error::UnsupportedFeature(
-            "seig sample-group key rotation not implemented",
-        ));
-    }
-    Ok(Some(TrackCrypto { tenc }))
-}
-
-/// Whether a track's `stbl` carries a `seig` sample group (ISO/IEC 23001-7
-/// §12.5): key rotation this crate does not implement.
-fn stbl_has_seig_(trak: &TrackBox) -> Result<bool> {
-    let Some(stbl) = sample_table(trak) else {
-        return Ok(false);
+    let groups = match sample_table(trak) {
+        Some(stbl) => crate::sample_table::stbl_key_groups(stbl)?,
+        None => None,
     };
-    for child in &stbl.children {
-        if let StblChild::Opaque(bytes) = child
-            && let Ok(sgpd) = SampleGroupDescriptionBox::parse(bytes)
-            && sgpd.grouping_type == GROUPING_TYPE_SEIG
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(Some(TrackCrypto { tenc, groups }))
 }
 
-/// Whether one `traf` carries a `seig` sample group, the per-fragment form of
-/// the same key rotation.
-fn traf_has_seig(traf: &TrackFragmentBox) -> Result<bool> {
-    for child in &traf.order {
-        if let TrafChild::Opaque(opaque) = child
-            && opaque.box_type == *b"sgpd"
-            && let Ok(sgpd) = SampleGroupDescriptionBox::parse_body(&opaque.data)
-            && sgpd.grouping_type == GROUPING_TYPE_SEIG
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
+/// One fragment sample's `senc` entry and `seig` group entry.
+type FragmentSampleCrypto = (
+    Option<SampleAux>,
+    Option<alloc::sync::Arc<SampleEncryptionGroupEntry>>,
+);
 
 /// One `traf`'s per-sample CENC auxiliary information, from its `senc` box
-/// (ISO/IEC 23001-7 §12.3), one entry per sample of the track fragment.
+/// (ISO/IEC 23001-7 §12.3), and the `seig` group entry of each sample, one
+/// pair per sample of the track fragment.
 ///
-/// The per-sample IV size is the track's `tenc.default_per_sample_iv_size`
-/// (§12.2), the same rule the decrypt path uses. A constant-IV track has no
-/// `senc` and yields no per-sample data, and an unprotected track yields none
-/// either.
+/// A sample's IV width is its `seig` group's `Per_Sample_IV_Size`, else the
+/// track's `tenc.default_per_sample_iv_size` (§12.2), the same rule the
+/// decrypt path uses. A constant-IV track has no `senc` and yields no
+/// per-sample data, and an unprotected track yields none either.
 fn fragment_aux(
     traf: &TrackFragmentBox,
     crypto: Option<&TrackCrypto>,
     count: usize,
-) -> Result<Vec<Option<SampleAux>>> {
+) -> Result<Vec<FragmentSampleCrypto>> {
     let Some(crypto) = crypto else {
-        return Ok(core::iter::repeat_with(|| None).take(count).collect());
+        return Ok(core::iter::repeat_with(|| (None, None))
+            .take(count)
+            .collect());
     };
-    if traf_has_seig(traf)? {
-        return Err(Error::UnsupportedFeature(
-            "seig sample-group key rotation not implemented",
-        ));
+    let fragment_groups =
+        crate::seig::KeyGroups::from_bodies(traf.order.iter().filter_map(|child| match child {
+            TrafChild::Opaque(opaque) => Some((opaque.box_type, opaque.data.as_slice())),
+            _ => None,
+        }))?;
+    let mut groups = Vec::with_capacity(count);
+    for sample in 0..count {
+        let sample = u32::try_from(sample)
+            .map_err(|_| Error::InvalidInput("fragment sample count leaves 32 bits"))?;
+        groups.push(
+            crate::seig::entry_for(sample, fragment_groups.as_ref(), crypto.groups.as_ref())?
+                .cloned(),
+        );
     }
     let senc = traf.order.iter().find_map(|child| match child {
         TrafChild::Opaque(opaque) if opaque.box_type == crate::cenc::SENC => Some(opaque),
         _ => None,
     });
     let Some(senc) = senc else {
-        return Ok(core::iter::repeat_with(|| None).take(count).collect());
+        return Ok(groups.into_iter().map(|group| (None, group)).collect());
     };
     let data = &senc.data;
     if data.len() < FULLBOX_EXTRA_SIZE {
@@ -3761,11 +3938,21 @@ fn fragment_aux(
     }
     let version = data[0];
     let flags = broadcast_core::wire::u32_at(data, 0) & crate::box_types::FULLBOX_FLAGS_MASK;
-    let parsed = SampleEncryptionBox::parse_body(
+    let default_iv = crypto.tenc.default_per_sample_iv_size;
+    let iv_sizes: Vec<u8> = groups
+        .iter()
+        .map(|group| {
+            group
+                .as_ref()
+                .map_or(default_iv, |entry| entry.per_sample_iv_size())
+        })
+        .collect();
+    let parsed = SampleEncryptionBox::parse_body_sized(
         &data[FULLBOX_EXTRA_SIZE..],
         version,
         flags,
-        crypto.tenc.default_per_sample_iv_size,
+        default_iv,
+        &iv_sizes,
     )?;
     if parsed.entries.len() < count {
         return Err(Error::InvalidInput(
@@ -3775,12 +3962,15 @@ fn fragment_aux(
     Ok(parsed
         .entries
         .into_iter()
-        .take(count)
-        .map(|entry| {
-            Some(SampleAux {
-                initialization_vector: entry.initialization_vector,
-                subsamples: entry.subsamples,
-            })
+        .zip(groups)
+        .map(|(entry, group)| {
+            (
+                Some(SampleAux {
+                    initialization_vector: entry.initialization_vector,
+                    subsamples: entry.subsamples,
+                }),
+                group,
+            )
         })
         .collect())
 }
@@ -3991,7 +4181,7 @@ fn build_track_info(
     Ok(TrackInfo {
         track_id: trak.tkhd.track_id,
         handler: hdlr.handler_type,
-        timescale: mdhd.timescale,
+        timescale: mdhd.timescale.ok_or_else(zero_timescale)?,
         duration: mdhd.duration,
         header: trak.tkhd.clone(),
         references,
@@ -4011,11 +4201,30 @@ fn build_track_info(
         itunsmpb: None,
         hint_information: desc.hint_information,
         hint_statistics: desc.hint_statistics,
+        encryption_groups: Vec::new(),
     })
 }
 
 /// One track's `stbl` box, from the supplied `moov` bytes.
 fn track_stbl<'a>(moov: &'a [u8], track_index: usize, limits: &Limits) -> Result<Option<&'a [u8]>> {
+    track_minf_child(moov, track_index, b"stbl", limits)
+}
+
+/// One track's `dref` box (`minf`/`dinf`/`dref`), bytes in `moov`.
+fn track_dref<'a>(moov: &'a [u8], track_index: usize, limits: &Limits) -> Result<Option<&'a [u8]>> {
+    let Some(dinf) = track_minf_child(moov, track_index, b"dinf", limits)? else {
+        return Ok(None);
+    };
+    child(parse_box(dinf)?.0.body, b"dref", STSD_DEPTH, limits)
+}
+
+/// One child of a track's `minf`, bytes in `moov`.
+fn track_minf_child<'a>(
+    moov: &'a [u8],
+    track_index: usize,
+    fourcc: &[u8; BOX_TYPE_SIZE],
+    limits: &Limits,
+) -> Result<Option<&'a [u8]>> {
     let movie = parse_box(moov)?.0;
     let Some(trak) = nth_child(movie.body, b"trak", track_index, TRAK_DEPTH, limits)? else {
         return Ok(None);
@@ -4029,7 +4238,7 @@ fn track_stbl<'a>(moov: &'a [u8], track_index: usize, limits: &Limits) -> Result
         return Ok(None);
     };
     let minf_body = parse_box(minf)?.0.body;
-    child(minf_body, b"stbl", STBL_DEPTH, limits)
+    child(minf_body, fourcc, STBL_DEPTH, limits)
 }
 
 /// The byte range of one track's `trak` box, for a report that names it.
@@ -4056,12 +4265,34 @@ fn stbl_range(
     limits: &Limits,
     base_offset: u64,
 ) -> Option<ByteRange> {
-    let stbl = track_stbl(moov, track_index, limits).ok()??;
+    range_in(
+        moov,
+        track_stbl(moov, track_index, limits).ok()??,
+        base_offset,
+    )
+}
+
+/// The byte range of one track's `dref` box, for a report that names it.
+fn dref_range(
+    moov: &[u8],
+    track_index: usize,
+    limits: &Limits,
+    base_offset: u64,
+) -> Option<ByteRange> {
+    range_in(
+        moov,
+        track_dref(moov, track_index, limits).ok()??,
+        base_offset,
+    )
+}
+
+/// Where `inner`, a slice of `moov`, lies in the file.
+fn range_in(moov: &[u8], inner: &[u8], base_offset: u64) -> Option<ByteRange> {
     let base = moov.as_ptr() as usize;
-    let delta = (stbl.as_ptr() as usize).checked_sub(base)?;
+    let delta = (inner.as_ptr() as usize).checked_sub(base)?;
     Some(ByteRange {
         offset: base_offset.saturating_add(u64::try_from(delta).unwrap_or(u64::MAX)),
-        len: u64::try_from(stbl.len()).unwrap_or(u64::MAX),
+        len: u64::try_from(inner.len()).unwrap_or(u64::MAX),
     })
 }
 
@@ -4282,10 +4513,6 @@ const SANITIZE_MAX_DEPTH: u32 = 16;
 
 /// Offset of the byte after a `meta` box's FullBox header.
 const META_BODY_START: usize = BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE;
-/// Body offset of the `mvhd` timescale in the version 0 form.
-const MVHD_V0_TIMESCALE_BODY_OFFSET: usize = FULLBOX_EXTRA_SIZE + 8;
-/// Body offset of the `mvhd` timescale in the version 1 form.
-const MVHD_V1_TIMESCALE_BODY_OFFSET: usize = FULLBOX_EXTRA_SIZE + 16;
 
 /// Container four-CCs the permissive `moov` sanitizer descends.
 const SANITIZE_CONTAINERS: &[[u8; BOX_TYPE_SIZE]] = &[
@@ -4316,7 +4543,6 @@ fn sanitize_moov(data: &mut [u8], base: u64, warnings: &mut Vec<Warning>) {
         .map(|header| header.header_size())
         .unwrap_or(BOX_HEADER_MIN_SIZE);
     clamp_children(data, body_start, data.len(), base, warnings, 0);
-    patch_zero_mvhd(data, body_start, base, warnings);
 }
 
 fn clamp_children(
@@ -4367,50 +4593,6 @@ fn clamp_children(
         }
         at = at.saturating_add(size);
     }
-}
-
-fn patch_zero_mvhd(data: &mut [u8], start: usize, base: u64, warnings: &mut Vec<Warning>) {
-    let mut found = None;
-    let mut at = start;
-    while at + BOX_HEADER_MIN_SIZE <= data.len() {
-        let size = usize::try_from(broadcast_core::wire::u32_at(data, at)).unwrap_or(usize::MAX);
-        if size < BOX_HEADER_MIN_SIZE {
-            return;
-        }
-        if data[at + BOX_TYPE_OFFSET..at + BOX_HEADER_MIN_SIZE] == *b"mvhd" {
-            found = Some((at, size));
-            break;
-        }
-        let next = at.saturating_add(size);
-        if next <= at || next > data.len() {
-            return;
-        }
-        at = next;
-    }
-    let Some((at, size)) = found else {
-        return;
-    };
-    let body = at + BOX_HEADER_MIN_SIZE;
-    if body + FULLBOX_EXTRA_SIZE > data.len() || body + FULLBOX_EXTRA_SIZE > at + size {
-        return;
-    }
-    let version = data[body];
-    let timescale_at = if version == 1 {
-        body + MVHD_V1_TIMESCALE_BODY_OFFSET
-    } else {
-        body + MVHD_V0_TIMESCALE_BODY_OFFSET
-    };
-    if timescale_at + core::mem::size_of::<u32>() > data.len() {
-        return;
-    }
-    if broadcast_core::wire::u32_at(data, timescale_at) != 0 {
-        return;
-    }
-    data[timescale_at..timescale_at + core::mem::size_of::<u32>()]
-        .copy_from_slice(&1u32.to_be_bytes());
-    warnings.push(Warning::ZeroMovieTimescale {
-        offset: base.saturating_add(u64::try_from(at).unwrap_or(u64::MAX)),
-    });
 }
 
 /// Locate a child box of a visual sample entry by four-CC. The visual sample

@@ -328,6 +328,125 @@ fn a_zero_movie_timescale_is_reported_with_a_warning() {
     );
 }
 
+/// Every `mdhd` offset of `data`, in file order: one per `trak` of the `moov`.
+fn mdhd_offsets(data: &[u8]) -> Vec<usize> {
+    let (moov, moov_size) = top(data, b"moov");
+    let mut out = Vec::new();
+    let mut at = moov + 8;
+    while at + 8 <= moov + moov_size {
+        let size = usize::try_from(u32::from_be_bytes([
+            data[at],
+            data[at + 1],
+            data[at + 2],
+            data[at + 3],
+        ]))
+        .expect("size");
+        if &data[at + 4..at + 8] == b"trak" {
+            out.push(find_box(data, at + 8, at + size, b"mdhd").expect("mdhd"));
+        }
+        at += size;
+    }
+    out
+}
+
+/// Zero the `mdhd` timescale of the tracks at these `mdhd` offsets.
+fn damage_mdhd_timescales(data: &[u8], mdhds: &[usize]) -> Vec<u8> {
+    let mut damaged = data.to_vec();
+    for &at in mdhds {
+        let timescale = if data[at + 8] == 1 { at + 28 } else { at + 20 };
+        damaged[timescale..timescale + 4].fill(0);
+    }
+    damaged
+}
+
+/// Issue #4302: a zero `mdhd` timescale costs that track (reported as a
+/// dropped track at its `trak`), never the movie: the other track plays.
+#[test]
+fn a_zero_media_timescale_drops_that_track_only() {
+    let data = fixture("progressive/av-faststart.mp4");
+    let mdhds = mdhd_offsets(&data);
+    assert_eq!(mdhds.len(), 2, "two tracks");
+    let damaged = damage_mdhd_timescales(&data, &mdhds[..1]);
+    assert!(strict(&damaged).error.is_some(), "strict refuses");
+    let good = strict(&data);
+    let lenient = permissive(&damaged);
+    assert!(lenient.error.is_none(), "{:?}", lenient.error);
+    assert!(
+        lenient
+            .warnings
+            .iter()
+            .any(|damage| damage.kind() == DamageKind::TrackDropped),
+        "{:?}",
+        lenient.warnings
+    );
+    let dropped = good.samples.first().expect("samples").track;
+    let kept: Vec<_> = good
+        .samples
+        .iter()
+        .filter(|sample| sample.track != dropped)
+        .map(sample_key)
+        .collect();
+    assert!(!kept.is_empty(), "the other track has samples");
+    assert_eq!(
+        lenient.samples.iter().map(sample_key).collect::<Vec<_>>(),
+        kept
+    );
+}
+
+/// Issue #4302: when every track states a zero `mdhd` timescale, best effort
+/// reports each dropped track and finishes; only strict mode fails.
+#[test]
+fn a_movie_whose_every_track_has_a_zero_media_timescale_finishes_with_damage() {
+    let data = fixture("progressive/av-faststart.mp4");
+    let damaged = damage_mdhd_timescales(&data, &mdhd_offsets(&data));
+    assert!(strict(&damaged).error.is_some(), "strict refuses");
+    let lenient = permissive(&damaged);
+    assert!(lenient.error.is_none(), "{:?}", lenient.error);
+    assert!(lenient.samples.is_empty());
+    assert_eq!(
+        lenient
+            .warnings
+            .iter()
+            .filter(|damage| damage.kind() == DamageKind::TrackDropped)
+            .count(),
+        2,
+        "{:?}",
+        lenient.warnings
+    );
+}
+
+/// Issue #4302: a movie whose every `trak` cannot be read at all (here each
+/// lost its `tkhd`) reports each one dropped and finishes; only strict mode
+/// fails, and only a `moov` that states no `trak` is the no-track error.
+#[test]
+fn a_movie_whose_every_trak_is_unreadable_finishes_with_damage() {
+    let data = fixture("progressive/av-faststart.mp4");
+    let (moov, moov_size) = top(&data, b"moov");
+    let mut damaged = data.clone();
+    let mut renamed = 0;
+    for at in moov..moov + moov_size - 4 {
+        if &data[at..at + 4] == b"tkhd" {
+            damaged[at..at + 4].copy_from_slice(b"free");
+            renamed += 1;
+        }
+    }
+    assert_eq!(renamed, 2, "two tracks");
+    assert!(strict(&damaged).error.is_some(), "strict refuses");
+    let lenient = permissive(&damaged);
+    assert!(lenient.error.is_none(), "{:?}", lenient.error);
+    assert!(lenient.samples.is_empty());
+    assert_eq!(
+        lenient
+            .warnings
+            .iter()
+            .filter(|damage| damage.kind() == DamageKind::TrackDropped)
+            .count(),
+        2,
+        "{:?}",
+        lenient.warnings
+    );
+}
+
 #[test]
 fn a_truncated_final_mdat_emits_the_samples_inside_it() {
     let data = fixture("progressive/av-faststart.mp4");
