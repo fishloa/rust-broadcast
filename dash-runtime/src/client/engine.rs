@@ -28,6 +28,7 @@ use crate::timing::clock::UtcClock;
 use crate::timing::period::{duration_micros, period_timings};
 use broadcast_common::range::ByteSpan;
 use broadcast_common::stage::Timestamp;
+use broadcast_common::url_ref;
 use broadcast_common::weighted_queue::WeightedQueue;
 use broadcast_dash::descriptors::SCHEME_PERIOD_CONTINUITY;
 use broadcast_dash::inherit::{SegmentInfo, effective_common, resolve_segment_info};
@@ -292,12 +293,6 @@ fn output_weight(output: &Output) -> usize {
     }
 }
 
-fn same_origin(a: &Url, b: &Url) -> bool {
-    a.scheme() == b.scheme()
-        && a.host_str() == b.host_str()
-        && a.port_or_known_default() == b.port_or_known_default()
-}
-
 pub(crate) fn filter_candidates(
     candidates: Vec<BaseCandidate>,
     doc_url: Option<&Url>,
@@ -318,7 +313,7 @@ pub(crate) fn filter_candidates(
                     crate::mpd::base_url::ResolvedRef::Absolute(u) => Some(u),
                     crate::mpd::base_url::ResolvedRef::Relative(_) => None,
                 })
-                .map(|p| same_origin(doc, &p))
+                .map(|p| url_ref::same_origin(doc, &p))
                 .unwrap_or(false)
         })
         .collect()
@@ -1152,7 +1147,7 @@ impl DashClient {
         }
         if !self.dash.cross_origin_urls
             && let Some(doc) = &self.doc_url
-            && !same_origin(doc, &url)
+            && !url_ref::same_origin(doc, &url)
         {
             return Err(DropCause::CrossOrigin);
         }
@@ -1174,7 +1169,7 @@ impl DashClient {
             && self
                 .doc_url
                 .as_ref()
-                .is_some_and(|d| !same_origin(d, &parsed));
+                .is_some_and(|d| !url_ref::same_origin(d, &parsed));
         (!pinned_elsewhere).then_some(parsed)
     }
 
@@ -1578,7 +1573,7 @@ impl DashClient {
                                     crate::mpd::base_url::ResolvedRef::Absolute(u) => Some(u),
                                     crate::mpd::base_url::ResolvedRef::Relative(_) => None,
                                 })
-                                .map(|p| same_origin(d, &p))
+                                .map(|p| url_ref::same_origin(d, &p))
                                 .unwrap_or(false)
                         });
                     if ok {

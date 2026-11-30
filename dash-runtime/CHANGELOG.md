@@ -114,6 +114,7 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Changed
 
+- The cross-origin pin uses `broadcast_common::url_ref::same_origin` (RFC 6454 origin equality) instead of its own scheme, host and port comparison (#4437); for the http and https URLs the pin sees the two agree.
 - The ingest session's test MPDs render from a summary log, matching the
   packager's new sample-free shape.
 - The client demuxes each Representation through one long-lived streaming MP4 stage (`transmux::mp4_demux::Mp4Demux`) that is fed the Initialization Segment once and then each media segment in turn, instead of a fresh whole-input demux of `init ++ segment` per segment. The init is parsed once and no init-plus-segment buffer is allocated per segment; a damaged segment costs only itself, and a segment the reader refuses leaves the following segments playable. The `ingest` session (`DashifIngestSession`) demuxes through the same per-Representation stage. Outputs are unchanged.

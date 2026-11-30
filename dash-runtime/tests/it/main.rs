@@ -48,6 +48,7 @@ mod live_soak;
 mod live_world;
 mod mpd_fixtures;
 mod no_clock_guard;
+mod origin_pin;
 mod rule_gaps;
 mod selection;
 mod send_sync;
