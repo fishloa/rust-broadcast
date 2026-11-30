@@ -34,13 +34,11 @@ pub enum PublishTrack {
         /// The `AVCDecoderConfigurationRecord` (`avcC`) bytes.
         avc_config: Vec<u8>,
     },
-    /// An AAC audio track: its sample rate and size, channel count and its
+    /// An AAC audio track: its sample rate, channel count and its
     /// `AudioSpecificConfig`.
     Audio {
         /// Sample rate in Hz, as an `onMetaData` `audiosamplerate` states it.
         sample_rate: u32,
-        /// Sample size in bits, as an `onMetaData` `audiosamplesize` states it.
-        sample_size: u16,
         /// Channel count; two or more is sent as `stereo`.
         channel_count: u16,
         /// The raw `AudioSpecificConfig` bytes.
@@ -101,7 +99,9 @@ impl PublishTrack {
 /// frame: the `@setDataFrame`/`onMetaData` stream description, then every
 /// track's sequence header, each at timestamp 0.
 ///
-/// The metadata message states [`OnMetadata`]'s properties; a live stream gives
+/// The metadata message states [`OnMetadata`]'s properties in the publisher's
+/// RTMP form ([`OnMetadata::publish_body`]), where an FLV file writes
+/// [`OnMetadata::script_body`]; a live stream gives
 /// no duration, because there is no length to claim.
 ///
 /// # Errors
@@ -112,14 +112,7 @@ pub fn publish_open(tracks: &[PublishTrack]) -> Result<Vec<PublishMessage>, Rtmp
     let described: Vec<OnMetadataTrack> = tracks.iter().map(PublishTrack::described).collect();
     let metadata = OnMetadata::new(&described, None)?;
     let mut plan = Vec::with_capacity(tracks.len() + 1);
-    let mut body = metadata.script_body()?;
-    if let Some(PublishTrack::Audio { sample_size, .. }) = tracks
-        .iter()
-        .find(|track| matches!(track, PublishTrack::Audio { .. }))
-    {
-        push_sample_size_property(&mut body, *sample_size);
-    }
-    plan.push(PublishMessage::Metadata(body));
+    plan.push(PublishMessage::Metadata(metadata.publish_body()?));
     for track in tracks {
         let (message_type_id, body) = track.sequence_header()?;
         plan.push(PublishMessage::SequenceHeader {
@@ -134,8 +127,9 @@ pub fn publish_open(tracks: &[PublishTrack]) -> Result<Vec<PublishMessage>, Rtmp
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub enum PublishMessage {
-    /// The FLV script tag body (§E.4.1): `onMetaData` and its properties as
-    /// one ECMA array.
+    /// The Data-AMF0 message payload a publisher sends (§7.1.2):
+    /// `@setDataFrame`, `onMetaData` and the properties
+    /// ([`OnMetadata::publish_body`]), ready to frame and write.
     Metadata(Vec<u8>),
     /// One track's AVC/AAC sequence header at timestamp 0.
     SequenceHeader {
@@ -144,65 +138,6 @@ pub enum PublishMessage {
         /// The FLV tag body.
         body: Vec<u8>,
     },
-}
-
-/// Append the `audiosamplesize` property [`OnMetadata`] does not state, in its
-/// place at the end of the property array: the audio track's own sample size.
-///
-/// The AMF0 ECMA-array count and the object-end markers are patched for the one
-/// added key; every other byte is the body [`OnMetadata`] wrote.
-fn push_sample_size_property(body: &mut Vec<u8>, sample_size: u16) {
-    const KEY: &str = "audiosamplesize";
-    let Some(count_at) = ecma_array_count_offset(body) else {
-        return;
-    };
-    let Some(end) = object_end_offset(body) else {
-        return;
-    };
-    let Ok(key_len) = u16::try_from(KEY.len()) else {
-        return;
-    };
-    let mut property = Vec::with_capacity(AMF0_KEY_PREFIX_LEN + KEY.len() + AMF0_NUMBER_LEN);
-    property.extend_from_slice(&key_len.to_be_bytes());
-    property.extend_from_slice(KEY.as_bytes());
-    property.push(AMF0_NUMBER_MARKER);
-    property.extend_from_slice(&f64::from(sample_size).to_be_bytes());
-    property.extend_from_slice(&AMF0_OBJECT_END);
-    body.splice(end..end, property);
-    let Some(count) = read_amf0_count(body, count_at).checked_add(1) else {
-        return;
-    };
-    body[count_at..count_at + AMF0_COUNT_LEN].copy_from_slice(&count.to_be_bytes());
-}
-
-/// Offset of the ECMA array's 4-byte count, after the handler name and its
-/// marker + `u16` length (`onMetaData`).
-fn ecma_array_count_offset(body: &[u8]) -> Option<usize> {
-    let name_len_at = AMF0_HEADER_LEN;
-    let name_len = usize::from(u16::from_be_bytes(
-        body.get(name_len_at..name_len_at + AMF0_STRING_LEN_FIELD)?
-            .try_into()
-            .ok()?,
-    ));
-    let marker_at = AMF0_HEADER_LEN + AMF0_STRING_LEN_FIELD + name_len;
-    (body.get(marker_at) == Some(&AMF0_ECMA_ARRAY_MARKER)).then_some(marker_at + AMF0_MARKER_LEN)
-}
-
-/// Offset of the final object-end marker.
-fn object_end_offset(body: &[u8]) -> Option<usize> {
-    let end = body.len().checked_sub(AMF0_OBJECT_END.len())?;
-    (body.get(end..) == Some(AMF0_OBJECT_END.as_slice())).then_some(end)
-}
-
-/// The count at `offset`, or zero when it does not fit.
-fn read_amf0_count(body: &[u8], offset: usize) -> u32 {
-    match body.get(offset..offset + AMF0_COUNT_LEN) {
-        Some(bytes) => u32::from_be_bytes(match bytes.try_into() {
-            Ok(array) => array,
-            Err(_) => return 0,
-        }),
-        None => 0,
-    }
 }
 
 impl PublishMessage {
@@ -221,8 +156,8 @@ impl PublishMessage {
     /// [`crate::chunk::ChunkWriter::write`].
     ///
     /// An Audio(8)/Video(9) message carries the FLV tag body as written
-    /// (§7.1.4, §7.1.5), and a Data-AMF0(18) message the FLV script tag body
-    /// itself (§E.4.1).
+    /// (§7.1.4, §7.1.5), and a Data-AMF0(18) message the publisher's
+    /// `@setDataFrame` payload (§7.1.2).
     #[must_use]
     pub fn to_message(&self) -> Message {
         let payload = match self {
@@ -313,18 +248,6 @@ mod target_split {
         }
     }
 }
-
-/// AMF0 marker bytes the sample-size patch reads (AMF0 §2.1/§2.10).
-const AMF0_MARKER_LEN: usize = 1;
-/// The handler name's marker + `u16` length, before its bytes.
-const AMF0_HEADER_LEN: usize = AMF0_MARKER_LEN + 2;
-const AMF0_STRING_LEN_FIELD: usize = 2;
-const AMF0_COUNT_LEN: usize = 4;
-const AMF0_KEY_PREFIX_LEN: usize = 2;
-const AMF0_NUMBER_LEN: usize = AMF0_MARKER_LEN + core::mem::size_of::<f64>();
-const AMF0_NUMBER_MARKER: u8 = 0x00;
-const AMF0_ECMA_ARRAY_MARKER: u8 = 0x08;
-const AMF0_OBJECT_END: [u8; 3] = [0x00, 0x00, 0x09];
 
 /// Chunk stream id the publish opening messages travel on: the payload stream's
 /// (audio, data), which is also where [`crate::client::ClientSession::send_audio`]

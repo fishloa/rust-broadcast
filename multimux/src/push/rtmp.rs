@@ -14,10 +14,8 @@
 
 use crate::push::{MuxError, PushTransport, SendMediaError};
 use broadcast_common::stage::{Stage, Timestamp as StageTimestamp};
-use broadcast_core::Serialize;
-use rtmp_runtime::flv::{PublishMessage, PublishTrack, publish_open};
+use rtmp_runtime::flv::{PublishMessage, publish_open};
 use rtmp_runtime::ids::Timestamp;
-use rtmp_runtime::message::MessageTypeId;
 use rtmp_runtime::target::RtmpTarget;
 use tokio::net::TcpStream;
 use transmux::CodecConfig;
@@ -115,82 +113,12 @@ fn publish_chunk_size() -> usize {
         .unwrap_or(usize::MAX)
 }
 
-/// The tracks a publish opening plan describes: the AVC/AAC ones
-/// `transmux::flv_track_kind` admits, with the decoder configuration each
-/// needs (`avcC`, or the `AudioSpecificConfig` inside its `esds`).
-fn publish_tracks(tracks: &[TrackSpec]) -> Vec<PublishTrack> {
-    tracks
-        .iter()
-        .filter_map(|track| match &track.config {
-            CodecConfig::Avc {
-                config,
-                width,
-                height,
-            } => Some(PublishTrack::Video {
-                width: *width,
-                height: *height,
-                avc_config: config.config.try_to_bytes().unwrap_or_default(),
-            }),
-            CodecConfig::Aac {
-                esds,
-                channel_count,
-                sample_rate,
-                sample_size,
-            } => Some(PublishTrack::Audio {
-                sample_rate: *sample_rate,
-                sample_size: *sample_size,
-                channel_count: *channel_count,
-                asc: esds
-                    .es_descriptor
-                    .decoder_config
-                    .as_ref()
-                    .and_then(|dc| dc.decoder_specific_info.as_ref())
-                    .map(|dsi| dsi.data.clone())
-                    .unwrap_or_default(),
-            }),
-            _ => None,
-        })
-        .collect()
-}
-
 /// One opening message, chunk-stream-framed by the connection's own writer.
-///
-/// The metadata message is written in a publisher's own form — the FLV script
-/// tag body re-wrapped as `@setDataFrame`/`onMetaData` plus the properties as a
-/// property array — because that is the body an FMLE publisher sends and an
-/// ingest engine keys on (RTMP 1.0 §7.1.2) within its message stream, and it is
-/// what the RTMP push wire golden pins. The sequence headers go out through the
-/// session's own `send_audio`/`send_video`.
 fn encode_opening(
     client: &mut rtmp_runtime::io::AsyncRtmpClient<TcpStream>,
     message: &PublishMessage,
 ) -> std::io::Result<Vec<u8>> {
-    match message {
-        PublishMessage::Metadata(body) => {
-            let values =
-                rtmp_runtime::amf0::amf0_parse_values(body).map_err(std::io::Error::other)?;
-            let properties = match values.last() {
-                Some(rtmp_runtime::amf0::Amf0Value::EcmaArray(properties)) => properties.clone(),
-                _ => Vec::new(),
-            };
-            client.encode_metadata(&[(
-                "onMetaData".to_string(),
-                rtmp_runtime::amf0::Amf0Value::EcmaArray(properties),
-            )])
-        }
-        PublishMessage::SequenceHeader {
-            message_type_id, ..
-        } => {
-            let body = message.to_message().payload;
-            match message_type_id {
-                MessageTypeId::Audio => client.encode_audio(Timestamp::ZERO, &body),
-                _ => client.encode_video(Timestamp::ZERO, &body),
-            }
-        }
-        _ => Err(std::io::Error::other(
-            "RTMP opening message is not a metadata pair or sequence header",
-        )),
-    }
+    client.encode_publish_message(message)
 }
 
 /// Every message the stage has ready, as wire bytes.
@@ -345,8 +273,11 @@ impl PushTransport for RtmpTransport {
         // plans them (the RTMP publisher's own sequence, RTMP 1.0 §7.1). The
         // muxer then writes only the frame messages, on its own chunk streams,
         // so one writer never inherits another's chunk-header state.
-        let plan = publish_open(&publish_tracks(&flv_tracks))
-            .map_err(|e| RtmpPushError::Protocol(RtmpProtocolError::Publish(e)))?;
+        let plan = publish_open(
+            &transmux::publish_tracks(&flv_tracks)
+                .map_err(|e| RtmpPushError::Protocol(RtmpProtocolError::Flv(e)))?,
+        )
+        .map_err(|e| RtmpPushError::Protocol(RtmpProtocolError::Publish(e)))?;
         for message in plan {
             let bytes = {
                 let client = self

@@ -32,6 +32,7 @@ mod publish_tests;
 #[cfg(feature = "target")]
 pub use publish::PublishTarget;
 pub use publish::{PublishMessage, PublishTrack, publish_open};
+pub(crate) use tag_body::set_data_frame_body;
 pub use tag_body::{
     AAC_PACKET_DATA_OFFSET, AUDIO_TAG_HEADER_LEN, AVC_PACKET_DATA_OFFSET, AacPacketType,
     AudioTagHeader, AvcPacketType, COMPOSITION_TIME_MAX, COMPOSITION_TIME_MIN, CodecId, FrameType,

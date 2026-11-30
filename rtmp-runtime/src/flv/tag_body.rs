@@ -1348,6 +1348,39 @@ impl OnMetadata {
     }
 }
 
+impl OnMetadata {
+    /// This metadata as the RTMP Data-AMF0 message payload a publisher sends
+    /// (Adobe RTMP 1.0 §7.1.2): `@setDataFrame`, `onMetaData`, then one AMF0
+    /// object holding the properties as an ECMA array under `onMetaData`, the
+    /// form this crate's publisher has always sent and an ingest engine
+    /// strips back to the FLV script body ([`strip_set_data_frame`]).
+    ///
+    /// [`script_body`](Self::script_body) is the other wire form of the same
+    /// properties: the FLV file's script tag.
+    ///
+    /// # Errors
+    /// [`RtmpError::FieldOverflow`] when a key exceeds its AMF0 length prefix.
+    pub fn publish_body(&self) -> BodyResult<Vec<u8>> {
+        set_data_frame_body(&[(
+            META_HANDLER_NAME.to_string(),
+            Amf0Value::EcmaArray(self.properties.clone()),
+        )])
+    }
+}
+
+/// The `@setDataFrame`/`onMetaData` data message payload for `metadata`, held
+/// as one AMF0 object (Adobe RTMP 1.0 §7.1.2).
+///
+/// # Errors
+/// [`RtmpError::Amf0StringTooLong`] / [`RtmpError::FieldOverflow`] when a
+/// string or key does not fit its AMF0 length prefix.
+pub(crate) fn set_data_frame_body(metadata: &[(String, Amf0Value)]) -> BodyResult<Vec<u8>> {
+    let mut payload = Amf0Value::String(SET_DATA_FRAME.to_string()).try_to_bytes()?;
+    payload.extend(Amf0Value::String(META_HANDLER_NAME.to_string()).try_to_bytes()?);
+    payload.extend(Amf0Value::Object(metadata.to_vec()).try_to_bytes()?);
+    Ok(payload)
+}
+
 impl Serialize for OnMetadata {
     type Error = RtmpError;
 

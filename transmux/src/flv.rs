@@ -72,7 +72,8 @@ use rtmp_runtime::RtmpError;
 use rtmp_runtime::flv::FlvTag as RtmpFlvTag;
 use rtmp_runtime::flv::{
     AacPacketType, AudioTagHeader, AvcPacketType, CodecId, FlvHeader, FrameType, OnMetadata,
-    OnMetadataTrack, SoundFormat, SoundRate, SoundSize, SoundType, TagType, VideoTagHeader,
+    OnMetadataTrack, PublishTrack, SoundFormat, SoundRate, SoundSize, SoundType, TagType,
+    VideoTagHeader,
 };
 
 use broadcast_common::stage::{Stage, Timestamp};
@@ -1193,12 +1194,7 @@ fn video_sequence_header_body(vt: &TrackSpec) -> core::result::Result<Option<Vec
     let CodecConfig::Avc { config, .. } = &vt.config else {
         return Ok(None);
     };
-    let mut avcc = vec![0u8; config.config.serialized_len()];
-    let n = config
-        .config
-        .serialize_into(&mut avcc)
-        .map_err(|e| FlvError::Codec(e.into()))?;
-    avcc.truncate(n);
+    let avcc = avc_config_bytes(config)?;
     let mut header = VideoTagHeader::new(
         FrameType::Keyframe,
         CodecId::Avc,
@@ -1436,6 +1432,17 @@ pub fn flv_frame_payload(
     }))
 }
 
+/// The `avcC` bytes of an AVC track's configuration record.
+fn avc_config_bytes(config: &AVCConfigurationBox) -> core::result::Result<Vec<u8>, FlvError> {
+    let mut avcc = vec![0u8; config.config.serialized_len()];
+    let n = config
+        .config
+        .serialize_into(&mut avcc)
+        .map_err(|e| FlvError::Codec(e.into()))?;
+    avcc.truncate(n);
+    Ok(avcc)
+}
+
 /// Extract the raw `AudioSpecificConfig` bytes from an `esds`'s DecoderSpecificInfo.
 fn esds_asc_bytes(esds: &EsdsBox) -> core::result::Result<Vec<u8>, FlvError> {
     esds.es_descriptor
@@ -1503,6 +1510,45 @@ pub fn on_metadata_body(
         return Ok(metadata.raw_body().to_vec());
     }
     metadata.try_to_bytes().map_err(flv_codec)
+}
+
+/// The tracks of `tracks` an RTMP publish describes, as
+/// [`rtmp_runtime::flv::PublishTrack`]s: the AVC and AAC ones
+/// ([`flv_track_kind`]) with the decoder configuration each needs (`avcC`, or
+/// the `AudioSpecificConfig` inside its `esds`). Any other track is left out.
+///
+/// # Errors
+///
+/// [`FlvError::Codec`] when an AVC track's configuration record cannot be
+/// serialised, or an AAC track's `esds` carries no DecoderSpecificInfo: a
+/// publish never opens with an empty decoder configuration.
+pub fn publish_tracks(tracks: &[TrackSpec]) -> core::result::Result<Vec<PublishTrack>, FlvError> {
+    let mut out = Vec::new();
+    for track in tracks {
+        match &track.config {
+            CodecConfig::Avc {
+                config,
+                width,
+                height,
+            } => out.push(PublishTrack::Video {
+                width: *width,
+                height: *height,
+                avc_config: avc_config_bytes(config)?,
+            }),
+            CodecConfig::Aac {
+                esds,
+                channel_count,
+                sample_rate,
+                ..
+            } => out.push(PublishTrack::Audio {
+                sample_rate: *sample_rate,
+                channel_count: *channel_count,
+                asc: esds_asc_bytes(esds)?,
+            }),
+            _ => {}
+        }
+    }
+    Ok(out)
 }
 
 /// Whether FLV can carry `config`: AVC video or AAC audio, the two codecs of
@@ -1887,6 +1933,71 @@ mod tests {
                 height: 16,
             },
         )
+    }
+
+    fn aac_track_with(esds: EsdsBox) -> TrackSpec {
+        TrackSpec::new(
+            TrackId::new(2),
+            Timescale::try_new(44_100).expect("a non-zero timescale"),
+            CodecConfig::Aac {
+                esds,
+                channel_count: 2,
+                sample_rate: 44_100,
+                sample_size: 16,
+            },
+        )
+    }
+
+    #[test]
+    fn publish_tracks_carry_each_decoder_configuration() {
+        let video = avc_track(1);
+        let audio = aac_track_with(build_aac_esds(alloc::vec![0x12, 0x10]));
+        let tracks = publish_tracks(&[video.clone(), audio]).expect("both convert");
+        let CodecConfig::Avc { config, .. } = &video.config else {
+            panic!("an AVC track");
+        };
+        assert_eq!(
+            tracks,
+            [
+                PublishTrack::Video {
+                    width: 16,
+                    height: 16,
+                    avc_config: config.config.try_to_bytes().expect("serialises"),
+                },
+                PublishTrack::Audio {
+                    sample_rate: 44_100,
+                    channel_count: 2,
+                    asc: alloc::vec![0x12, 0x10],
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn publish_tracks_refuse_an_aac_esds_without_decoder_specific_info() {
+        let esds = EsdsBox::new(ESDescriptor::new(ESDS_AUDIO_ES_ID, 0, None, None));
+        assert_eq!(
+            publish_tracks(&[aac_track_with(esds)]),
+            Err(FlvError::Codec(Error::InvalidInput(
+                "AAC esds has no AudioSpecificConfig (DecoderSpecificInfo)"
+            )))
+        );
+    }
+
+    /// An SPS longer than its 16-bit length prefix is the one way an `avcC`
+    /// record fails to serialise.
+    #[test]
+    fn publish_tracks_refuse_an_avcc_that_cannot_serialise() {
+        let mut track = avc_track(1);
+        let CodecConfig::Avc { config, .. } = &mut track.config else {
+            panic!("an AVC track");
+        };
+        config.config.sps = alloc::vec![isobmff::AvcSps(alloc::vec![0x67; 65_536])];
+        let refused = publish_tracks(&[track]);
+        assert!(
+            matches!(refused, Err(FlvError::Codec(Error::FieldOverflow(_)))),
+            "{refused:?}"
+        );
     }
 
     fn timed(dts: i64, duration: u32) -> Sample {

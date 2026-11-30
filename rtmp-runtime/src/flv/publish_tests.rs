@@ -3,7 +3,8 @@
 
 use alloc::vec::Vec;
 
-use crate::flv::{OnMetadata, PublishMessage, PublishTrack, publish_open};
+use crate::amf0::{Amf0Value, amf0_parse_values};
+use crate::flv::{OnMetadata, OnMetadataTrack, PublishMessage, PublishTrack, publish_open};
 use crate::message::MessageTypeId;
 
 /// The `avcC` record of the same real file (`flv/av.flv`'s video sequence
@@ -18,13 +19,8 @@ const AVC_CONFIG: &[u8] = &[
 /// header body: AAC-LC, 44.1 kHz, mono).
 const ASC: &[u8] = &[0x12, 0x08];
 
-fn hexify(bytes: &[u8]) -> alloc::string::String {
-    let mut out = alloc::string::String::new();
-    for byte in bytes {
-        let _ = core::fmt::Write::write_fmt(&mut out, format_args!("{byte:02x}"));
-    }
-    out
-}
+/// Bytes of the AMF0 `onMetaData` string: marker, `u16` length, name.
+const AMF0_STRING_ONMETADATA_LEN: usize = 3 + 10;
 
 /// The audio track description a publisher sends on a 44.1 kHz mono AAC
 /// track: the track's own sample rate and the sample size its `AudioSpecificConfig`
@@ -38,7 +34,6 @@ fn av_and_aac() -> Vec<PublishTrack> {
         },
         PublishTrack::Audio {
             sample_rate: 44_100,
-            sample_size: 16,
             channel_count: 1,
             asc: Vec::from(ASC),
         },
@@ -59,24 +54,92 @@ fn the_plan_is_metadata_then_video_then_audio() {
     );
 }
 
+/// The properties of an `onMetaData` AMF0 body (`handler`, then an ECMA array).
+fn script_properties(body: &[u8]) -> Vec<(alloc::string::String, Amf0Value)> {
+    let values = amf0_parse_values(body).expect("the FLV script body parses");
+    match values.as_slice() {
+        [Amf0Value::String(handler), Amf0Value::EcmaArray(properties)] => {
+            assert_eq!(handler, "onMetaData");
+            properties.clone()
+        }
+        other => panic!("not an onMetaData script body: {other:?}"),
+    }
+}
+
 #[test]
-fn the_metadata_message_is_the_flv_script_tag_without_a_duration() {
+fn the_metadata_message_is_the_publishers_data_message_without_a_duration() {
     let plan = publish_open(&av_and_aac()).expect("the plan builds");
     let PublishMessage::Metadata(body) = &plan[0] else {
         panic!("the first message is the metadata body");
     };
-    let parsed = match OnMetadata::parse_body(body, false) {
-        Ok(parsed) => parsed,
-        Err(error) => panic!("{error:?}: {}", hexify(body)),
+    let values = amf0_parse_values(body).expect("the data message parses");
+    let [
+        Amf0Value::String(set),
+        Amf0Value::String(handler),
+        Amf0Value::Object(pairs),
+    ] = values.as_slice()
+    else {
+        panic!("not @setDataFrame, onMetaData, object: {values:?}");
     };
-    assert_eq!(parsed.duration(), None, "a live stream states no length");
-    assert_eq!(parsed.width(), Some(320));
-    assert_eq!(parsed.height(), Some(240));
-    assert_eq!(parsed.audio_codec_id(), Some(10.0));
-    assert_eq!(parsed.stereo(), Some(false));
+    assert_eq!(
+        (set.as_str(), handler.as_str()),
+        ("@setDataFrame", "onMetaData")
+    );
+    let [(key, Amf0Value::EcmaArray(properties))] = pairs.as_slice() else {
+        panic!("the object is not one onMetaData property array: {pairs:?}");
+    };
+    assert_eq!(key, "onMetaData");
+    let names: Vec<&str> = properties.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "width",
+            "height",
+            "videocodecid",
+            "audiocodecid",
+            "audiosamplerate",
+            "stereo"
+        ],
+        "a live stream states no duration"
+    );
+    assert_eq!(properties[0].1, Amf0Value::Number(320.0));
+    assert_eq!(properties[1].1, Amf0Value::Number(240.0));
+    assert_eq!(properties[5].1, Amf0Value::Boolean(false));
+}
+
+/// The FLV file's script tag and the publisher's data message are two wire
+/// forms of one property set.
+#[test]
+fn both_metadata_forms_state_the_same_properties() {
+    let tracks = [
+        OnMetadataTrack::Video {
+            width: 320,
+            height: 240,
+        },
+        OnMetadataTrack::Audio {
+            sample_rate: 44_100,
+            channel_count: 1,
+        },
+    ];
+    let metadata = OnMetadata::new(&tracks, None).expect("builds");
+    let file = metadata.script_body().expect("file form");
     assert!(
-        body.starts_with(&[0x02, 0x00, 0x0A]),
-        "the body begins with the AMF0 onMetaData name (§E.4.1)"
+        file.starts_with(&[0x02, 0x00, 0x0A]),
+        "the file form begins with the AMF0 onMetaData name (§E.4.1)"
+    );
+    let publish = metadata.publish_body().expect("publish form");
+    assert_eq!(
+        crate::flv::strip_set_data_frame(&publish)[..AMF0_STRING_ONMETADATA_LEN],
+        file[..AMF0_STRING_ONMETADATA_LEN],
+        "stripping @setDataFrame leaves the file form's handler name first"
+    );
+    let publish_values = amf0_parse_values(&publish).expect("parses");
+    let Some(Amf0Value::Object(pairs)) = publish_values.last() else {
+        panic!("no object in {publish_values:?}");
+    };
+    assert_eq!(
+        Some(Amf0Value::EcmaArray(script_properties(&file))),
+        pairs.first().map(|(_, value)| value.clone())
     );
 }
 
@@ -105,19 +168,11 @@ fn the_sequence_headers_are_the_files_own_tag_bodies() {
     assert_eq!(body, &alloc::vec![0xAE, 0x00, 0x12, 0x08]);
 }
 
-/// A publisher addresses its server with `@setDataFrame`; the FLV script tag
-/// of §E.4.1 begins with `onMetaData` directly, so that wrapper is the
-/// publisher's, not the plan's.
 #[test]
-fn the_metadata_message_carries_no_publisher_wrapper() {
+fn the_metadata_message_goes_out_as_the_data_message_it_is() {
     let plan = publish_open(&av_and_aac()).expect("the plan builds");
     let message = plan[0].to_message();
     assert_eq!(message.message_type_id, MessageTypeId::DataAmf0);
-    assert_eq!(
-        crate::flv::strip_set_data_frame(&message.payload),
-        &message.payload[..],
-        "there is no @setDataFrame prefix to strip"
-    );
     let PublishMessage::Metadata(body) = &plan[0] else {
         panic!("the first message is the metadata body");
     };
