@@ -4,6 +4,7 @@
 
 use broadcast_core::{Parse, Serialize};
 use isobmff::HEVCConfigurationBox;
+use isobmff::cenc::ProtectionSchemeInfoBox;
 use isobmff::hint::{DmaxBox, MaxrBox, NpckBox, NumpBox, PaytBox, TminBox, TotlBox, TrpyBox};
 use isobmff::mp4esds::ObjectDescriptorBox;
 
@@ -160,4 +161,40 @@ fn hvcc_in_the_suite_keeps_its_zero_reserved_bits() {
     };
     let hvcc = hvcc_round_trip(&bytes[box_range(&bytes, b"hvcC", 0)]);
     assert!(!hvcc.reserved().is_conformant());
+}
+
+fn sinf_round_trip(wire: &[u8]) -> ProtectionSchemeInfoBox {
+    round_trip::<ProtectionSchemeInfoBox>(wire)
+}
+
+#[test]
+fn sinf_without_frma_keeps_its_schm() {
+    let mut schm = vec![0, 0, 0, 0];
+    schm.extend_from_slice(b"cbc1");
+    schm.extend_from_slice(&0x0001_0000_u32.to_be_bytes());
+    let wire = plain(b"sinf", &plain(b"schm", &schm));
+    let sinf = sinf_round_trip(&wire);
+    assert!(sinf.original_format.is_none());
+    assert_eq!(sinf.scheme_type.expect("schm").scheme_type, *b"cbc1");
+}
+
+#[test]
+fn sinf_with_frma_after_schm_still_reads_the_frma() {
+    let mut schm = vec![0, 0, 0, 0];
+    schm.extend_from_slice(b"cenc");
+    schm.extend_from_slice(&0x0001_0000_u32.to_be_bytes());
+    let mut body = plain(b"frma", b"avc1");
+    body.extend(plain(b"schm", &schm));
+    let sinf = sinf_round_trip(&plain(b"sinf", &body));
+    assert_eq!(sinf.original_format.expect("frma").data_format, *b"avc1");
+}
+
+#[test]
+fn ipro_sinf_in_the_suite_round_trips_without_a_frma() {
+    let Some(bytes) = corpus("under_consideration/cenc/image_cbc1.heic") else {
+        return;
+    };
+    let sinf = sinf_round_trip(&bytes[box_range(&bytes, b"sinf", 0)]);
+    assert!(sinf.original_format.is_none());
+    assert_eq!(sinf.scheme_type.expect("schm").scheme_type, *b"cbc1");
 }

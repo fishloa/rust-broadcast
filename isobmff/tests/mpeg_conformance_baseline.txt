@@ -83,19 +83,6 @@ published/nalu/svc/mp4-live-LastTime-depRep-R2-0003.mp4	traf	reader damage: medi
 published/nalu/svc/mp4-live-LastTime-depRep-R3-0001.mp4	traf	reader damage: media unit dropped in undeclared-track
 published/nalu/svc/mp4-live-LastTime-depRep-R3-0002.mp4	traf	reader damage: media unit dropped in undeclared-track
 published/nalu/svc/mp4-live-LastTime-depRep-R3-0003.mp4	traf	reader damage: media unit dropped in undeclared-track
-under_consideration/cenc/image_cbc1.heic	meta/ipro/sinf	round-trip: rewrite differs
-under_consideration/cenc/image_cbcs.heic	meta/ipro/sinf	round-trip: rewrite differs
-under_consideration/cenc/image_cbcs_const_iv.heic	meta/ipro/sinf	round-trip: rewrite differs
-under_consideration/cenc/image_cbcs_const_iv_roll.heic	meta/ipro/sinf	round-trip: rewrite differs
-under_consideration/cenc/image_cbcs_mkey_const_iv_subs.heic	meta/ipro/sinf	round-trip: rewrite differs
-under_consideration/cenc/image_cenc_128iv.heic	meta/ipro/sinf	round-trip: rewrite differs
-under_consideration/cenc/image_cenc_64iv.heic	meta/ipro/sinf	round-trip: rewrite differs
-under_consideration/cenc/image_cenc_mkey_base.heic	meta/ipro/sinf	round-trip: rewrite differs
-under_consideration/cenc/image_cenc_mkey_roll.heic	meta/ipro/sinf	round-trip: rewrite differs
-under_consideration/cenc/image_cenc_mkey_subs.heic	meta/ipro/sinf	round-trip: rewrite differs
-under_consideration/cenc/image_cenc_roll.heic	meta/ipro/sinf	round-trip: rewrite differs
-under_consideration/cenc/image_cens_128iv.heic	meta/ipro/sinf	round-trip: rewrite differs
-under_consideration/cenc/image_cens_64iv.heic	meta/ipro/sinf	round-trip: rewrite differs
 under_consideration/cenc/video_cbcs_const_iv_roll.mp4	trak	reader damage: track dropped in track-dropped
 under_consideration/cenc/video_cbcs_const_iv_roll_frag1s.mp4	traf	reader damage: media unit dropped in undeclared-track
 under_consideration/cenc/video_cbcs_const_iv_roll_frag1s.mp4	trak	reader damage: track dropped in track-dropped

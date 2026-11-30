@@ -196,7 +196,10 @@ fn sinf_round_trip() {
     let sinf_bytes = find_box(&data, b"sinf");
 
     let sinf = ProtectionSchemeInfoBox::parse(sinf_bytes).expect("parse sinf");
-    assert_eq!(&sinf.original_format.data_format, b"avc1");
+    assert_eq!(
+        &sinf.original_format.as_ref().expect("frma").data_format,
+        b"avc1"
+    );
     let schm = sinf.scheme_type.as_ref().expect("sinf must have schm");
     assert_eq!(&schm.scheme_type, b"cenc");
     let schi = sinf.scheme_info.as_ref().expect("sinf must have schi");

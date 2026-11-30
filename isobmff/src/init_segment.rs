@@ -6715,9 +6715,9 @@ pub fn protect_sample_entry(
     scheme_type.copy_from_slice(&scheme_name[..4]);
 
     let sinf = crate::cenc::ProtectionSchemeInfoBox {
-        original_format: crate::cenc::OriginalFormatBox {
+        original_format: Some(crate::cenc::OriginalFormatBox {
             data_format: original_format,
-        },
+        }),
         scheme_type: Some(crate::cenc::SchemeTypeBox {
             version: 0,
             flags: 0,

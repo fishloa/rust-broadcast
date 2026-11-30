@@ -261,6 +261,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `hvcC`: the five `reserved` runs are read into `HvcCReserved`
   (`HEVCConfigurationBox::reserved`) and written back as read, so a record whose
   writer left them zero is no longer rewritten with ones (#4304).
+- `sinf`: a `sinf` without `frma` (the entries of an `ipro`, where §13.4.2 asks
+  for the `frma` only in a protected sample entry) no longer reads its `schm` as
+  the original format and writes it back as a `frma`; the children are read by
+  type, wherever the `frma` sits, and `OriginalFormatBox::parse` refuses a box that
+  is not a `frma` (#4305).
 
 ### Breaking
 
@@ -319,6 +324,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `flags()`: the clause gives them no version or flags word (#4298).
 - `HEVCConfigurationBox` has a private field (the reserved bits), so it is built
   with `HEVCConfigurationBox::new`, not a struct literal (#4304).
+- `cenc::ProtectionSchemeInfoBox::original_format` is an `Option`: it is `None` for
+  a `sinf` that carries no `frma` (#4305).
 
 ### Breaking
 
