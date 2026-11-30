@@ -251,7 +251,7 @@ pub fn step_item_fail(
 
 /// Open a recorder on a directory a previous run used, retrying a `Locked`
 /// refusal for a bounded window: a released lock file can still be shared for
-/// a moment by a process the host spawned (`FsRecorder::succeed` documents
+/// a moment by a process the host spawned (`RecorderSlot::take_over` documents
 /// the same window), so a host that restarts a route retries rather than
 /// failing. `Locked` stays an error past the window.
 #[cfg(feature = "fs")]

@@ -960,7 +960,6 @@ impl ProgramServing {
         self.flush_predecessor();
         let slot = self.dvr.lock().take()?;
         self.dvr_moving.lock().take();
-        self.stop_recording();
         let attempts = self
             .dvr_final_polls
             .saturating_sub(self.injected_failures(&slot));
@@ -968,6 +967,7 @@ impl ProgramServing {
         let finished = catch_unwind(AssertUnwindSafe(|| {
             slot.finish(attempts, now, Some(jiff::Timestamp::now()))
         }));
+        self.stop_recording();
         let Ok(handover) = finished else {
             tracing::error!(
                 route = %self.route_name,
@@ -5373,7 +5373,7 @@ mod program_registry_tests {
             add_service_segment(&route, &[SERVICE_A], SERVICE_A, 1);
             // The previous run's just-released lock can be held a moment
             // longer by a process another test spawns (see
-            // `FsRecorder::succeed`), so the recording is awaited, bounded.
+            // `RecorderSlot::take_over`), so the recording is awaited, bounded.
             let expected = usize::try_from(run + 1).expect("count");
             let recorded = async {
                 loop {
@@ -5653,7 +5653,7 @@ mod program_registry_tests {
             retired.await.expect("retire");
         }
         // A process another test spawns can briefly inherit a just-released
-        // lock descriptor (see `FsRecorder::succeed`), so the release is
+        // lock descriptor (see `RecorderSlot::take_over`), so the release is
         // awaited, bounded, rather than sampled once.
         let released = async {
             while archive_is_locked(&tmp, "rg@1538") {
