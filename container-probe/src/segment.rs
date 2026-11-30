@@ -17,13 +17,12 @@ use crate::isobmff::{
     TYPE_COMPRESSED_MOOF, TYPE_COMPRESSED_MOOV, TYPE_MDAT, TYPE_MOOF, TYPE_MOOV,
 };
 use crate::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE};
+use broadcast_core::wire::Reader;
 
 /// The `uuid` box type, whose header carries a 16-byte extended type (ISO/IEC 14496-12:2026 §4.2).
 const TYPE_UUID: [u8; 4] = *b"uuid";
 /// Length of the extended type following a `uuid` box header (§4.2).
 const UUID_USERTYPE_LEN: usize = 16;
-/// Byte offset of the box type within a box header (§4.2).
-const TYPE_OFFSET: usize = 4;
 
 /// A quorum of lanes: at least half of a long body's positions must be synced.
 const LANE_QUORUM: usize = 2;
@@ -121,16 +120,15 @@ impl Iterator for TopLevelBoxes<'_> {
 /// `bytes`), or `None` when its header is truncated or inconsistent or its payload is not all
 /// present (ISO/IEC 14496-12:2026 §4.2).
 fn next_box(bytes: &[u8]) -> Option<([u8; FOURCC_LEN], usize)> {
-    if bytes.len() < BOX_HEADER_MIN_SIZE {
-        return None;
-    }
-    let raw_size = broadcast_core::wire::u32_at(bytes, 0);
-    let box_type = broadcast_core::wire::fourcc_at(bytes, TYPE_OFFSET);
+    let mut fields = Reader::new(bytes);
+    let raw_size = fields.u32("box size").ok()?;
+    let box_type = fields.fourcc("box type").ok()?;
     let mut header = BOX_HEADER_MIN_SIZE;
     let size = if raw_size == SIZE_INDICATES_LARGESIZE {
-        let large = bytes.get(LARGESIZE_OFFSET..BOX_HEADER_LARGESIZE_SIZE)?;
         header = BOX_HEADER_LARGESIZE_SIZE;
-        u64::from_be_bytes(large.try_into().ok()?)
+        Reader::at(bytes, LARGESIZE_OFFSET)
+            .u64("box largesize")
+            .ok()?
     } else {
         u64::from(raw_size)
     };

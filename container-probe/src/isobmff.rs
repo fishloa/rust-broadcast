@@ -17,6 +17,7 @@
 //!   [`IsobmffLayout`](crate::IsobmffLayout) the walk observed.
 
 use crate::{Confidence, Detail::Isobmff, Evidence, IsobmffLayout, Outcome};
+use broadcast_core::wire::Reader;
 
 /// Header size of the fixed `size`(32) + `type`(32) Box fields (ISO/IEC
 /// 14496-12:2026 §4.2).
@@ -96,7 +97,9 @@ pub(crate) fn probe(data: &[u8], limit: usize) -> Outcome {
         return Outcome::Insufficient(BOX_HEADER_MIN_SIZE);
     }
 
-    let leading_type = broadcast_core::wire::fourcc_at(region, TYPE_OFFSET);
+    let Ok(leading_type) = Reader::at(region, TYPE_OFFSET).fourcc("box type") else {
+        return Outcome::Insufficient(BOX_HEADER_MIN_SIZE);
+    };
     if !LEADING_BOX_TYPES.contains(&leading_type) {
         return Outcome::None;
     }
@@ -162,10 +165,18 @@ pub(crate) fn probe(data: &[u8], limit: usize) -> Outcome {
             BOX_HEADER_MIN_SIZE
         };
         if size_u32 == SIZE_TO_EOF || eff >= min_header {
-            if offset == 0 && leading_is_ftyp && rem.len() >= BRAND_OFFSET + BRAND_LEN {
-                brand = Some(broadcast_core::wire::fourcc_at(rem, BRAND_OFFSET));
+            if offset == 0
+                && leading_is_ftyp
+                && let Ok(major_brand) = Reader::at(rem, BRAND_OFFSET).fourcc("ftyp major brand")
+            {
+                brand = Some(major_brand);
             }
-            let this_type = broadcast_core::wire::fourcc_at(rem, TYPE_OFFSET);
+            let Ok(this_type) = Reader::at(rem, TYPE_OFFSET).fourcc("box type") else {
+                clean = false;
+                ran_out = true;
+                ran_out_need = offset.saturating_add(BOX_HEADER_MIN_SIZE);
+                break;
+            };
             if this_type == TYPE_MOOF || this_type == TYPE_COMPRESSED_MOOF {
                 saw_moof = true;
             } else if this_type == TYPE_MOOV || this_type == TYPE_COMPRESSED_MOOV {
@@ -269,11 +280,11 @@ pub(crate) fn probe(data: &[u8], limit: usize) -> Outcome {
 /// smaller figure for a largesize header asks the caller for bytes that still
 /// leave the header unreadable, so it returns immediately for more.
 fn header_len_required(rem: &[u8]) -> usize {
-    if rem.len() >= BRAND_LEN {
-        let size32 = broadcast_core::wire::u32_at(rem, 0);
-        if size32 == SIZE_INDICATES_LARGESIZE {
-            return BOX_HEADER_LARGESIZE_SIZE;
-        }
+    if Reader::new(rem)
+        .u32("box size")
+        .is_ok_and(|size32| size32 == SIZE_INDICATES_LARGESIZE)
+    {
+        return BOX_HEADER_LARGESIZE_SIZE;
     }
     BOX_HEADER_MIN_SIZE
 }
@@ -309,12 +320,11 @@ fn decode_header(rem: &[u8]) -> Option<(u32, usize)> {
     if rem.len() < BOX_HEADER_MIN_SIZE {
         return None;
     }
-    let size32 = broadcast_core::wire::u32_at(rem, 0);
+    let size32 = Reader::new(rem).u32("box size").ok()?;
     if size32 == SIZE_INDICATES_LARGESIZE {
-        if rem.len() < BOX_HEADER_LARGESIZE_SIZE {
-            return None;
-        }
-        let ls = broadcast_core::wire::u64_at(rem, LARGESIZE_OFFSET);
+        let ls = Reader::at(rem, LARGESIZE_OFFSET)
+            .u64("box largesize")
+            .ok()?;
         Some((size32, largesize_to_len(ls, usize::BITS)?))
     } else if size32 == SIZE_TO_EOF {
         Some((size32, 0))
@@ -583,6 +593,7 @@ mod drift {
     use super::{
         BOX_HEADER_MIN_SIZE, SIZE_INDICATES_LARGESIZE, SIZE_TO_EOF, TYPE_OFFSET, decode_header,
     };
+    use broadcast_core::wire::Reader;
     use isobmff::box_types::BOX_HEADER_MIN_SIZE as UPSTREAM_MIN;
 
     /// Every committed ISO BMFF fixture, workspace-relative under `fixtures/`.
@@ -635,7 +646,9 @@ mod drift {
                 let (size_field, total) = decode_header(&data[start..])
                     .unwrap_or_else(|| panic!("{rel}: prober decodes box {checked}"));
                 assert_eq!(
-                    broadcast_core::wire::fourcc_at(&data[start..], TYPE_OFFSET),
+                    Reader::at(&data[start..], TYPE_OFFSET)
+                        .fourcc("box type")
+                        .expect("a fixture box header holds its type"),
                     boxref.four_cc(),
                     "{rel}: box {checked} type"
                 );
