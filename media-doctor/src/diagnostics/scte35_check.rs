@@ -224,7 +224,7 @@ mod tests {
             pkt[3] = 0x10; // AFC=01, CC=0
             ts.extend_from_slice(&pkt);
         }
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         Scte35Check.run(&ts, &mut report);
         assert!(
             report.is_empty(),
@@ -246,7 +246,7 @@ mod tests {
         payload.extend_from_slice(&in_bytes);
 
         let ts = make_packet(&payload, Pid::from_wire_masked(pid), 0);
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         Scte35Check.run(&ts, &mut report);
         assert!(
             report.is_empty(),
@@ -267,7 +267,7 @@ mod tests {
         payload.extend_from_slice(&out_bytes);
 
         let ts = make_packet(&payload, Pid::from_wire_masked(pid), 0);
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         Scte35Check.run(&ts, &mut report);
         let unbal: Vec<_> = report
             .findings()
@@ -301,7 +301,7 @@ mod tests {
         payload.extend_from_slice(&out2);
 
         let ts = make_packet(&payload, Pid::from_wire_masked(pid), 0);
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         Scte35Check.run(&ts, &mut report);
         let dup: Vec<_> = report
             .findings()
@@ -331,7 +331,7 @@ mod tests {
             payload.extend_from_slice(&out);
         }
         let ts = make_packet(&payload, Pid::from_const(0x01F0), 0);
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         Scte35Check.run(&ts, &mut report);
         assert!(
             report
@@ -356,7 +356,7 @@ mod tests {
         payload.extend_from_slice(&corrupt);
 
         let ts = make_packet(&payload, Pid::from_wire_masked(pid), 0);
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         Scte35Check.run(&ts, &mut report);
         let malformed: Vec<_> = report
             .findings()
@@ -385,7 +385,7 @@ mod tests {
         let packet = make_packet(&payload, Pid::from_wire_masked(0x01F0), 0);
         let mut ts = packet.clone();
         ts.extend_from_slice(&packet);
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         Scte35Check.run(&ts, &mut report);
         assert!(
             report
@@ -408,7 +408,7 @@ mod tests {
         payload.extend_from_slice(&cancel);
 
         let ts = make_packet(&payload, Pid::from_wire_masked(pid), 0);
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         Scte35Check.run(&ts, &mut report);
         assert!(
             report.is_empty(),
@@ -431,7 +431,7 @@ mod tests {
         payload.extend_from_slice(&out);
 
         let ts = make_packet(&payload, Pid::from_wire_masked(pid), 0);
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         Scte35Check.run(&ts, &mut report);
         assert!(
             report.is_empty(),
@@ -455,7 +455,7 @@ mod tests {
         payload.extend_from_slice(&back);
 
         let ts = make_packet(&payload, Pid::from_wire_masked(pid), 0);
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         Scte35Check.run(&ts, &mut report);
         assert!(
             report.is_empty(),
@@ -477,7 +477,7 @@ mod tests {
         payload.extend_from_slice(&out);
 
         let ts = make_packet(&payload, Pid::from_wire_masked(pid), 0);
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         Scte35Check.run(&ts, &mut report);
         let unbal: Vec<_> = report
             .findings()

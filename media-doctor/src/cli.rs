@@ -13,6 +13,11 @@ pub struct CheckHlsArgs {
     /// Emit JSON report on stdout instead of human text.
     #[arg(long = "json")]
     pub json: bool,
+
+    /// Findings kept in the report; further findings of a rule are counted
+    /// and summarised instead of listed.
+    #[arg(long = "max-findings", value_name = "N", default_value_t = DEFAULT_MAX_FINDINGS)]
+    pub max_findings: usize,
 }
 
 /// `media-doctor check-dash` — run DASH MPD validation.
@@ -25,6 +30,11 @@ pub struct CheckDashArgs {
     /// Emit JSON report on stdout instead of human text.
     #[arg(long = "json")]
     pub json: bool,
+
+    /// Findings kept in the report; further findings of a rule are counted
+    /// and summarised instead of listed.
+    #[arg(long = "max-findings", value_name = "N", default_value_t = DEFAULT_MAX_FINDINGS)]
+    pub max_findings: usize,
 }
 
 /// `media-doctor check` — run diagnostics against a TS file.

@@ -65,8 +65,8 @@ fn main() {
         &PcrCheck,
         &PtsCheck,
     ];
-    let mut runner = DiagnosticRunner::new(&checks, &PmtStreamIndex::empty());
-    let mut report = Report::new();
+    let mut runner = DiagnosticRunner::new(&checks, &PmtStreamIndex::empty(), 10_000);
+    let mut report = Report::with_cap(10_000);
     let mut packets = 0usize;
     let mut packet = [0u8; TS_PACKET_LEN];
     loop {

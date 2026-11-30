@@ -215,7 +215,7 @@ fn run_ts_stream(
         &ParamSetsCheck,
         &InterlaceCheck,
     ];
-    let mut runner = DiagnosticRunner::new(diagnostics, &pmt).with_finding_cap(report.cap());
+    let mut runner = DiagnosticRunner::new(diagnostics, &pmt, report.cap());
     let mut emit = |sample: media_doctor::payload::DecodedSample<'_>| emit_decoded(sample, json);
     let mut decoder = (!registry.is_empty())
         .then(|| media_doctor::payload::TsPayloadDecoder::new(registry, &mut emit));
@@ -432,14 +432,14 @@ fn emit_check_report(report: &Report, json: bool) -> Result<(), Box<dyn std::err
 
 fn run_check_hls(args: &CheckHlsArgs) -> Result<(), Box<dyn std::error::Error>> {
     let text = read_file_bounded_string(Path::new(&args.input), PLAYLIST_LIMIT)?;
-    let mut report = Report::new();
+    let mut report = Report::with_cap(args.max_findings);
     check_hls_playlist(&text, &mut report);
     emit_report(&report, args.json)
 }
 
 fn run_check_dash(args: &CheckDashArgs) -> Result<(), Box<dyn std::error::Error>> {
     let text = read_file_bounded_string(Path::new(&args.input), MPD_LIMIT)?;
-    let mut report = Report::new();
+    let mut report = Report::with_cap(args.max_findings);
     check_dash_mpd(&text, &mut report);
     emit_report(&report, args.json)
 }

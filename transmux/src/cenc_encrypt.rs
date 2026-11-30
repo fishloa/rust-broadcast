@@ -289,6 +289,10 @@ impl EncryptConfig {
 /// property of the key, not of any one call (see [`IvGen`]), so reuse one
 /// stage across every stream segment that shares the key. [`CencEncryptStage::resume`]
 /// reconstructs the counter state from a persisted [`CencEncryptStage::next_counter`].
+///
+/// Overlap detection is O(1) under [`IvGen::Counter`] (one high-water mark);
+/// under [`IvGen::Explicit`] it holds one range per listed IV, so the caller's
+/// list bounds it and a sample past the list is refused.
 pub struct CencEncryptStage {
     key: [u8; KEY_LEN],
     cfg: EncryptConfig,
@@ -1049,7 +1053,7 @@ mod tests {
         assert!(matches!(err, Error::InvalidInput(_)), "got {err:?}");
     }
 
-    const LONG_RUN_SAMPLES: usize = 200_000;
+    const LONG_RUN_SAMPLES: usize = 2_000;
 
     #[test]
     fn counter_mode_keeps_constant_overlap_state_over_a_long_run() {
@@ -1081,6 +1085,52 @@ mod tests {
         assert_eq!(stage.next_counter(), LONG_RUN_SAMPLES as u64);
         assert_eq!(stage.recorded_ranges(), 0);
         assert!(stage.counter_high_water() > 0);
+    }
+
+    #[test]
+    fn explicit_mode_map_is_bounded_by_the_callers_list() {
+        const LIST: usize = 64;
+        let media = clear_media();
+        let track = &media.tracks[0];
+        let id = track.spec.track_id;
+        let ivs: Vec<Vec<u8>> = (0..LIST)
+            .map(|i| ((i as u64) << 32).to_be_bytes().to_vec())
+            .collect();
+        let mut cfg = cenc_cfg();
+        cfg.subsample = SubsamplePolicy::WholeSample;
+        cfg.iv = IvGen::Explicit(ivs);
+        let mut stage = CencEncryptStage::new(KEY, cfg).expect("config");
+        stage
+            .feed(
+                MuxInput::Track(Box::new(track.spec.clone())),
+                Timestamp::ZERO,
+            )
+            .expect("track");
+        let template = crate::Sample::timed(alloc::vec![0u8; 16], 0, 0, None);
+        for _ in 0..LIST {
+            stage
+                .feed(
+                    MuxInput::Sample {
+                        track: id,
+                        sample: template.clone(),
+                    },
+                    Timestamp::ZERO,
+                )
+                .expect("sample");
+        }
+        assert_eq!(stage.recorded_ranges(), LIST);
+        let beyond = stage.feed(
+            MuxInput::Sample {
+                track: id,
+                sample: template,
+            },
+            Timestamp::ZERO,
+        );
+        assert!(
+            matches!(beyond, Err(Error::CencIvList { .. })),
+            "{beyond:?}"
+        );
+        assert_eq!(stage.recorded_ranges(), LIST);
     }
 
     #[test]

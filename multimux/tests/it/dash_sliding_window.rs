@@ -148,7 +148,7 @@ async fn slide(output: Arc<dyn Output>, manifest_path: &str) {
             assert_eq!(resp.status(), StatusCode::OK);
             let xml = body_string(resp).await;
 
-            let mut report = media_doctor::Report::new();
+            let mut report = media_doctor::Report::with_cap(10_000);
             media_doctor::check_dash_mpd(&xml, &mut report);
             assert!(
                 report.findings().is_empty(),

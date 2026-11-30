@@ -6,7 +6,7 @@ pub fn check_text(data: &[u8], check: fn(&str, &mut Report)) {
         return;
     }
     if let Ok(s) = core::str::from_utf8(data) {
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         check(s, &mut report);
         let _ = report.len();
         let _ = report.findings();

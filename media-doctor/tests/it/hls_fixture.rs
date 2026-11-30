@@ -28,7 +28,7 @@ fn findings<'a>(report: &'a Report, rule_id: &str) -> Vec<&'a media_doctor::Find
 #[test]
 fn valid_fixture() {
     let text = read_fixture("valid.m3u8");
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_playlist(&text, &mut report);
 
     assert!(
@@ -44,7 +44,7 @@ fn valid_fixture() {
 #[test]
 fn missing_extm3u_fixture() {
     let text = read_fixture("missing-extm3u.m3u8");
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_playlist(&text, &mut report);
 
     let extm3u = findings(&report, "hls-missing-extm3u");
@@ -61,7 +61,7 @@ fn missing_extm3u_fixture() {
 #[test]
 fn bad_extinf_fixture() {
     let text = read_fixture("bad-extinf.m3u8");
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_playlist(&text, &mut report);
 
     let exceeds = findings(&report, "hls-extinf-exceeds-target");
@@ -78,7 +78,7 @@ fn bad_extinf_fixture() {
 #[test]
 fn malformed_daterange_fixture() {
     let text = read_fixture("malformed-daterange.m3u8");
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_playlist(&text, &mut report);
 
     let dr = findings(&report, "hls-malformed-daterange");
@@ -98,7 +98,7 @@ fn malformed_daterange_fixture() {
 #[test]
 fn reference_vod_playlist_clean() {
     let text = read_fixture("reference-vod.m3u8");
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_playlist(&text, &mut report);
     assert!(
         report.is_empty(),
@@ -133,7 +133,7 @@ fn reference_vod_playlist_clean() {
 fn drifted_rules_now_carry_their_clause_citation() {
     // hls-missing-extm3u — §4.4.1.1
     let text = "not-a-playlist\n".to_string();
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_playlist(&text, &mut report);
     let hit = findings(&report, "hls-missing-extm3u");
     assert_eq!(hit.len(), 1, "got {:?}", report.findings());
@@ -145,7 +145,7 @@ fn drifted_rules_now_carry_their_clause_citation() {
 
     // hls-missing-targetduration — §4.4.3.1
     let text = "#EXTM3U\n#EXTINF:1.0,\nseg.ts\n".to_string();
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_playlist(&text, &mut report);
     let hit = findings(&report, "hls-missing-targetduration");
     assert_eq!(hit.len(), 1, "got {:?}", report.findings());
@@ -157,7 +157,7 @@ fn drifted_rules_now_carry_their_clause_citation() {
 
     // hls-extinf-exceeds-target — §4.4.3.1
     let text = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:9.0,\nseg.ts\n".to_string();
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_playlist(&text, &mut report);
     let hit = findings(&report, "hls-extinf-exceeds-target");
     assert_eq!(hit.len(), 1, "got {:?}", report.findings());
@@ -170,7 +170,7 @@ fn drifted_rules_now_carry_their_clause_citation() {
     // hls-malformed-daterange — §4.4.5.1. A DATERANGE without the required
     // ID attribute (§4.4.5.1: ID is REQUIRED).
     let text = "#EXTM3U\n#EXT-X-DATERANGE:START-DATE=\"2020-01-01T00:00:00Z\"\n".to_string();
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_playlist(&text, &mut report);
     let hit = findings(&report, "hls-malformed-daterange");
     assert_eq!(hit.len(), 1, "got {:?}", report.findings());

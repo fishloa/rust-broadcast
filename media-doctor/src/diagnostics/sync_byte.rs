@@ -74,11 +74,11 @@ mod tests {
 
     #[test]
     fn a_correct_sync_byte_is_silent_and_a_wrong_one_is_named() {
-        let mut clean = Report::new();
+        let mut clean = Report::with_cap(10_000);
         SyncByteCheck.run(&packet(0x47, 0x0100), &mut clean);
         assert!(clean.is_empty(), "{clean:?}");
 
-        let mut broken = Report::new();
+        let mut broken = Report::with_cap(10_000);
         SyncByteCheck.run(&packet(0x46, 0x0123), &mut broken);
         let findings = broken.findings();
         assert_eq!(findings.len(), 1, "{findings:?}");

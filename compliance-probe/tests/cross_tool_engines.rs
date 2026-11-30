@@ -227,7 +227,7 @@ fn both_tools_agree_on_the_canonical_cues_splice_state() {
         "the vector's auto-returning out closes at its own duration"
     );
 
-    let mut report = media_doctor::Report::new();
+    let mut report = media_doctor::Report::with_cap(10_000);
     media_doctor::Diagnostic::run(&Scte35Check, &bytes, &mut report);
     assert!(
         report

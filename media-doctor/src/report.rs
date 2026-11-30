@@ -210,20 +210,16 @@ pub struct Suppressed {
 
 /// A collection of [`Finding`]s produced by one or more diagnostics.
 ///
-/// A report built with [`Report::with_cap`] keeps at most that many findings;
+/// A report keeps at most the cap its [`Report::with_cap`] was given;
 /// every later finding is folded into one [`Suppressed`] entry per rule (first
 /// location, last location, count), so memory is bounded by the cap plus the
-/// number of distinct rules. [`Report::new`] is unbounded: the bound is the
-/// caller's to choose.
+/// number of distinct rules. There is no unbounded constructor: the bound is
+/// the caller's to choose.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Report {
     findings: Vec<Finding>,
-    #[cfg_attr(
-        feature = "serde",
-        serde(default, skip_serializing_if = "Option::is_none")
-    )]
-    cap: Option<usize>,
+    cap: usize,
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Vec::is_empty")
@@ -232,33 +228,24 @@ pub struct Report {
 }
 
 impl Report {
-    /// Create a new empty, unbounded report.
-    pub const fn new() -> Self {
-        Self {
-            findings: Vec::new(),
-            cap: None,
-            suppressed: Vec::new(),
-        }
-    }
-
     /// Create an empty report that keeps at most `cap` findings and counts the
     /// rest per rule.
     pub const fn with_cap(cap: usize) -> Self {
         Self {
             findings: Vec::new(),
-            cap: Some(cap),
+            cap,
             suppressed: Vec::new(),
         }
     }
 
-    /// The finding cap, `None` when unbounded.
-    pub const fn cap(&self) -> Option<usize> {
+    /// The finding cap.
+    pub const fn cap(&self) -> usize {
         self.cap
     }
 
     /// Append a finding, or count it when the cap is reached.
     pub fn push(&mut self, finding: Finding) {
-        if self.cap.is_some_and(|cap| self.findings.len() >= cap) {
+        if self.findings.len() >= self.cap {
             self.suppress(finding);
         } else {
             self.findings.push(finding);
@@ -333,12 +320,6 @@ impl Report {
     }
 }
 
-impl Default for Report {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.is_empty() {
@@ -408,8 +389,8 @@ mod tests {
     }
 
     #[test]
-    fn an_unbounded_report_keeps_every_finding() {
-        let mut report = Report::new();
+    fn a_cap_above_the_finding_count_keeps_every_finding() {
+        let mut report = Report::with_cap(CAP * 4);
         for packet in 0..CAP * 2 {
             report.push(finding("sync-byte", packet));
         }
@@ -499,7 +480,7 @@ mod tests {
     /// invisible to every structured caller.
     #[test]
     fn display_counts_each_severity_and_len_counts_findings() {
-        let mut report = Report::new();
+        let mut report = Report::with_cap(CAP);
         for (severity, rule) in [
             (Severity::Error, "e1"),
             (Severity::Error, "e2"),
@@ -516,9 +497,9 @@ mod tests {
             alloc::format!("{report}").lines().next(),
             Some("Findings: 2 error(s), 1 warning(s), 3 info(s)"),
         );
-        assert_eq!(Report::new().len(), 0);
+        assert_eq!(Report::with_cap(CAP).len(), 0);
         assert_eq!(
-            alloc::format!("{}", Report::new()).lines().next(),
+            alloc::format!("{}", Report::with_cap(CAP)).lines().next(),
             Some("No issues found."),
         );
     }
