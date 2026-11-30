@@ -404,7 +404,6 @@ async fn stream_in_progress_segment(
         return None;
     }
 
-    eprintln!("TRACE streaming {}", segment.name);
     let first = fetch_part(&serving, &trunk, part(0)).await;
     let first_bytes = first?;
 

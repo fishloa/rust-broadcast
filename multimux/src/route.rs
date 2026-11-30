@@ -5512,6 +5512,33 @@ mod program_registry_tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    /// A program moved to its own archive mid-stream archives the segments
+    /// closed after the move against the init each was closed under: the
+    /// generations the old recorder took from the feed in its final poll are
+    /// still the new archive's. Before, the new archive knew only the newest
+    /// init, so both segments sat in one period under it.
+    #[tokio::test]
+    async fn a_move_mid_stream_keeps_the_init_of_each_backlog_segment() {
+        let tmp = dvr_test_dir("move-init");
+        let route = mpts_route(&tmp, "pi", None);
+        publish_services(&route, &[SERVICE_B]);
+        for seq in 1..=2 {
+            add_service_segment(&route, &[SERVICE_B], SERVICE_B, seq);
+        }
+        route.drain_dvr().await;
+        let services = [SERVICE_B, SERVICE_C];
+        route.publish_new_service(ProgramId(1), SERVICE_C);
+        add_service_segment(&route, &services, SERVICE_B, 3);
+        route.set_init(ProgramId(0), vec![0xBB; 4]);
+        add_service_segment(&route, &services, SERVICE_B, 4);
+        route.drain_dvr().await;
+        let scan = crate::testutil::scan_archive(&tmp, "pi@1538", Container::Fmp4);
+        let periods: Vec<u32> = scan.segments.iter().map(|s| s.period.value()).collect();
+        assert_eq!(periods.len(), 2, "{periods:?}");
+        assert_ne!(periods[0], periods[1], "{periods:?}");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     /// #3950 (probe P4): a program whose default-archive recorder waits on a
     /// lock another recorder holds, moved meanwhile, records into its own
     /// archive from its first segment. Before, segment 1 was lost.

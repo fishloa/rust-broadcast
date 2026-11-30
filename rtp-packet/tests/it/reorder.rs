@@ -140,3 +140,20 @@ fn restart_forgets_what_was_held_and_set_expected_keeps_it() {
         (0, 7, 0)
     );
 }
+
+/// Skipping past a held packet gives it up too: `drain` is not left stopped on
+/// a key below the expected count for ever, and a packet at or behind the
+/// expected one is not held at all.
+#[test]
+fn a_skip_past_a_held_packet_leaves_the_buffer_drainable() {
+    let mut buffer = ReorderBuffer::<u16>::new();
+    buffer.hold(3, 3);
+    buffer.hold(1, 1);
+    buffer.skip_to(2);
+    buffer.hold(buffer.distance(1), 99);
+    assert_eq!(buffer.held_len(), 1, "only packet 3 is held");
+    buffer.skip_to(3);
+    let mut out = Vec::new();
+    buffer.drain(|held| out.push(held));
+    assert_eq!(out, [3]);
+}

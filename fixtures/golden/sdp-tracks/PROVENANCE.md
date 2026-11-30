@@ -1,5 +1,7 @@
 # sdp-tracks goldens
 
+`transmux.txt` records what `transmux::rtp_sdp::sdp_track` returns for every media section of the same fixtures, the shared reading every RTSP, RTP and WHIP source uses (it replaces the `udp` half of the removed `multimux.txt`); same regeneration switch.
+
 `broadcast-client.txt` records what that crate's SDP media-section interpreter returned over every
 `.sdp` fixture in the repo (`test_fixtures::sdp_track_fixtures`) plus the
 hand-written cases in `in/` (own work, no third-party content; the sprop-parameter-sets are the

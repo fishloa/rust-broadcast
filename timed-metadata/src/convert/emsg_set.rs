@@ -50,7 +50,7 @@ pub fn unique_id(declared: Option<u32>, media_time_90k: u64, used: &mut Vec<u32>
     }
     // The id space is 32-bit and a 33-bit 90 kHz time exceeds it after about
     // 13.2 hours, so fold rather than truncate silently.
-    let mut id = u32::try_from(media_time_90k).unwrap_or(u32::MAX);
+    let mut id = u32::try_from(media_time_90k % u64::from(u32::MAX)).unwrap_or(u32::MAX);
     while used.contains(&id) {
         id = id.wrapping_add(1);
     }
@@ -111,6 +111,46 @@ mod tests {
         let id = unique_id(None, broadcast_common::clock33::WRAP_33BIT - 1, &mut used);
         assert_ne!(id, 0);
         assert!(used.contains(&id));
+    }
+
+    #[test]
+    fn an_over_32_bit_media_time_folds_into_the_id_space() {
+        let mut used = Vec::new();
+        let media_time = u64::from(u32::MAX) * 2;
+        assert_eq!(unique_id(None, media_time, &mut used), 0);
+        assert_eq!(
+            unique_id(None, media_time, &mut used),
+            1,
+            "the walk moves past an id already emitted"
+        );
+    }
+
+    #[test]
+    fn cues_past_the_32_bit_boundary_get_distinct_ids_in_one_window() {
+        let boundary = u64::from(u32::MAX);
+        let mut used = Vec::new();
+        let ids: Vec<u32> = [
+            boundary - 1,
+            boundary + 1,
+            boundary + 1000,
+            boundary * 3 + 7,
+        ]
+        .iter()
+        .map(|time| unique_id(None, *time, &mut used))
+        .collect();
+        let mut distinct = ids.clone();
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert_eq!(distinct.len(), ids.len(), "{ids:?}");
+        assert!(ids.iter().all(|id| *id != u32::MAX), "{ids:?}");
+    }
+
+    #[test]
+    fn two_segments_past_the_boundary_do_not_share_an_id() {
+        let boundary = u64::from(u32::MAX);
+        let first = unique_id(None, boundary + 10, &mut Vec::new());
+        let second = unique_id(None, boundary + 20_000, &mut Vec::new());
+        assert_ne!(first, second);
     }
 
     #[test]
