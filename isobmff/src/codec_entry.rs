@@ -34,9 +34,8 @@ const DATA_REFERENCE_INDEX_SELF: u16 = 1;
 /// A codec's typed view of one sample entry child.
 pub trait EntryChild: Serialize<Error = Error> + Sized {
     /// Type `child` when it is a box this codec models and it writes back to
-    /// its own bytes in the compact header form (a `largesize` child is read
-    /// as the typed boxes of a `moov` are, and rewritten compact); keep it
-    /// opaque otherwise.
+    /// its own bytes; keep it opaque otherwise (a `largesize` or `size == 0`
+    /// child always stays opaque, so its header form survives).
     fn from_opaque(child: OpaqueBox) -> Self;
 }
 
@@ -468,6 +467,13 @@ pub(crate) fn write_field(
         .map_err(bit_error(what))
 }
 
+/// A typed child's bytes in the compact header form, as an opaque child is
+/// written: an entry child takes the 64-bit form only when its size needs it.
+pub(crate) fn compact_child<T: Serialize<Error = Error>>(child: &T) -> Result<Vec<u8>> {
+    let bytes = child.try_to_bytes()?;
+    Ok(crate::box_types::compact_form(&bytes)?.into_owned())
+}
+
 /// Implement [`Parse`] for a codec entry alias accepting `accepted` four-CCs.
 macro_rules! codec_entry_parse {
     ($entry:ident, $child:ty, [$($fourcc:expr),+ $(,)?], $what:literal) => {
@@ -500,13 +506,12 @@ macro_rules! entry_child_impls {
 
         impl crate::codec_entry::EntryChild for $child {
             fn from_opaque(child: crate::box_support::OpaqueBox) -> Self {
-                if child.to_end {
+                if child.to_end || child.largesize {
                     return Self::Other(child);
                 }
-                let compact = crate::box_support::OpaqueBox::new(child.box_type, child.data.clone());
                 $(
                     if child.box_type == $fourcc
-                        && let Some(typed) = crate::box_support::typed_child::<$ty>(&compact)
+                        && let Some(typed) = crate::box_support::typed_child::<$ty>(&child)
                     {
                         return Self::$variant(typed);
                     }
@@ -520,14 +525,20 @@ macro_rules! entry_child_impls {
 
             fn serialized_len(&self) -> usize {
                 match self {
-                    $(Self::$variant(b) => b.serialized_len(),)+
+                    $(Self::$variant(b) => crate::codec_entry::compact_child(b)
+                        .map_or_else(|_| b.serialized_len(), |bytes| bytes.len()),)+
                     Self::Other(b) => b.serialized_len(),
                 }
             }
 
             fn serialize_into(&self, buf: &mut [u8]) -> crate::error::Result<usize> {
                 match self {
-                    $(Self::$variant(b) => b.serialize_into(buf),)+
+                    $(Self::$variant(b) => {
+                        let bytes = crate::codec_entry::compact_child(b)?;
+                        broadcast_core::len::need_out(buf, bytes.len())?;
+                        buf[..bytes.len()].copy_from_slice(&bytes);
+                        Ok(bytes.len())
+                    })+
                     Self::Other(b) => b.serialize_into(buf),
                 }
             }

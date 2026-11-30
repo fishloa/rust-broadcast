@@ -254,7 +254,7 @@ const EXPECTED: Totals = Totals {
     samples: 261_329,
     items: 56,
     properties: 217,
-    digest: 17_616_540_904_003_014_416,
+    digest: 9_864_896_254_619_241_170,
 };
 
 #[test]

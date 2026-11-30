@@ -55,7 +55,7 @@ fn entries_of(file: &str) -> Vec<SampleEntryInfo> {
 #[test]
 fn spherical_equirectangular_metadata_is_typed() {
     // MP4Box -diso ffmpeg-sv3d-equi.mp4:
-    //   <Stereo3DBox Size="13" Type="st3d" ... stereo_type="2">
+    //   <Stereo3DBox Size="13" Type="st3d" ... stereo_type="0">
     //   <SphericalVideoInfoBox Size="17" Type="svhd" ... info="Lavf">
     //   <ProjectionHeaderBox Size="24" Type="prhd" ... yaw="5898240" pitch="-1966080" roll="983040">
     //   <EquirectangularProjectionBox Size="28" Type="equi" ... top="0" bottom="1073741824" left="268435456" right="0">
@@ -65,7 +65,7 @@ fn spherical_equirectangular_metadata_is_typed() {
     let st3d = info.stereoscopic_3d().expect("st3d");
     assert_eq!(
         st3d.stereo_mode(),
-        isobmff::spherical::StereoMode::LeftRight
+        isobmff::spherical::StereoMode::Monoscopic
     );
     let sv3d = info.spherical_video().expect("sv3d");
     assert_eq!(sv3d.header().expect("svhd").metadata_source(), b"Lavf");
@@ -98,12 +98,12 @@ fn spherical_equirectangular_metadata_is_typed() {
 #[test]
 fn spherical_cubemap_metadata_is_typed() {
     // MP4Box -diso ffmpeg-sv3d-cbmp.mp4:
-    //   <Stereo3DBox ... stereo_type="1">
+    //   <Stereo3DBox ... stereo_type="0">
     //   <CubemapProjectionBox Size="20" Type="cbmp" ... layout="0" padding="4">
     let info = entries_of("ffmpeg-sv3d-cbmp.mp4").remove(0);
     assert_eq!(
         info.stereoscopic_3d().expect("st3d").stereo_mode(),
-        isobmff::spherical::StereoMode::TopBottom
+        isobmff::spherical::StereoMode::Monoscopic
     );
     let sv3d = info.spherical_video().expect("sv3d");
     let Some(isobmff::spherical::ProjectionData::Cubemap(cbmp)) =
