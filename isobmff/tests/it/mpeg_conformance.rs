@@ -413,6 +413,26 @@ fn compare(walked: &Tree, dumped: &Tree, outcome: &mut Outcome) {
     }
 }
 
+/// What the reader reports for a media unit whose track no `moov` declares.
+const UNDECLARED_TRACK: &str = "reader damage: media unit dropped in undeclared-track";
+
+/// A file of media segments only (a `moof` and no `moov`; its initialisation
+/// segment is another file of the suite) is read alone, so the reader must
+/// report each fragment's track as undeclared (#4310). That report is the
+/// expected outcome, not a finding; its absence is one.
+fn expect_undeclared_tracks(outcome: &mut Outcome) {
+    let before = outcome.findings.len();
+    outcome
+        .findings
+        .retain(|(_, kind)| kind.as_str() != UNDECLARED_TRACK);
+    if outcome.findings.len() == before {
+        outcome.finding(
+            "-",
+            "segment-only file: the reader did not report an undeclared track".into(),
+        );
+    }
+}
+
 fn dump_path(file: &Path) -> PathBuf {
     let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned());
     file.with_file_name(format!("{}{DUMP_SUFFIX}", stem.unwrap_or_default()))
@@ -432,6 +452,7 @@ fn check_file(file: &Path) -> Outcome {
     }
     let has = |fourcc| outcome.top_level.contains(&fourcc);
     let (movie, items) = (has(MOVIE) || has(FRAGMENT), has(FILE_META));
+    let segment_only = has(FRAGMENT) && !has(MOVIE);
     if movie {
         match File::open(file) {
             Ok(second) => read_movie(second, &mut outcome),
@@ -439,6 +460,9 @@ fn check_file(file: &Path) -> Outcome {
         }
     } else if items {
         read_items(&mut handle, &mut outcome);
+    }
+    if segment_only {
+        expect_undeclared_tracks(&mut outcome);
     }
     let dump = dump_path(file);
     if dump.is_file() {
