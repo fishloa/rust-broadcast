@@ -1,9 +1,7 @@
 published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hnti/sdp 	tree: box in the suite dump not found
 published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hnti/sdp 	tree: box in the suite dump not found
-published/3gp/pdin_example.3gp	rtng	reader damage: metadata uninterpreted in not-reproducible
 published/3gp/rs_example_r1.3gp	moov/trak/udta/hnti/sdp 	tree: box in the suite dump not found
 published/3gp/rs_example_r1.3gp	moov/udta/hnti/rtp 	tree: box in the suite dump not found
-published/3gp/rs_example_r1.3gp	rtng	reader damage: metadata uninterpreted in not-reproducible
 published/green/meta_2500000bps_0.mp4m	moov/trak/mdia/minf/stbl/stsd/depi	tree: sizes differ (walk [19], dump [0])
 published/green/video_2500000bps_0.mp4	mdat	walk: top-level box runs past the file
 published/green/video_2500000bps_0.mp4	moof	reader damage: input truncated in truncated-fragment

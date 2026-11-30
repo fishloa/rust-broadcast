@@ -9,6 +9,7 @@ use isobmff::hint::{DmaxBox, MaxrBox, NpckBox, NumpBox, PaytBox, TminBox, TotlBo
 use isobmff::item::{ItemId, ItemLocationBox};
 use isobmff::item_reader::{ItemReader, ItemReaderConfig, ItemStep, StillImage};
 use isobmff::mp4esds::ObjectDescriptorBox;
+use isobmff::threegpp::MediaRatingBox;
 
 const WHO: &str = "isobmff conformance_boxes";
 const FOURCC_AT: usize = 4;
@@ -275,4 +276,50 @@ fn iloc_of_a_tiled_image_in_the_suite_resolves_the_derived_item() {
         })
         .collect();
     assert_eq!(whole, tiles.as_slice());
+}
+
+fn rtng_wire(text: &[u8]) -> Vec<u8> {
+    let mut body = vec![0, 0, 0, 0];
+    body.extend_from_slice(b"MPAA");
+    body.extend_from_slice(&[0, 0, 0, 0]);
+    body.extend_from_slice(&0x15c7_u16.to_be_bytes());
+    body.extend_from_slice(text);
+    plain(b"rtng", &body)
+}
+
+fn rtng_round_trip(wire: &[u8]) -> MediaRatingBox {
+    let parsed = MediaRatingBox::parse_body(&wire[FOURCC_AT * 2..]).expect("parse");
+    let mut out = vec![0u8; parsed.serialized_len()];
+    let written = parsed.serialize_into(&mut out).expect("serialize");
+    assert_eq!(&out[..written], wire);
+    parsed
+}
+
+#[test]
+fn rtng_keeps_the_padding_after_its_terminator() {
+    let padded = rtng_round_trip(&rtng_wire(b"G\0\0\0\0\0\0"));
+    assert_eq!(padded.rating_info(), b"G");
+    assert_eq!(padded.terminator_and_padding(), [0; 6]);
+    let unterminated = rtng_round_trip(&rtng_wire(b"PG"));
+    assert_eq!(unterminated.rating_info(), b"PG");
+    assert!(unterminated.terminator_and_padding().is_empty());
+}
+
+#[test]
+fn rtng_reads_utf16_text_up_to_its_16_bit_terminator() {
+    let utf16 = rtng_round_trip(&rtng_wire(&[0xFE, 0xFF, 0, b'G', 0, b'1', 0, 0, 0, 0]));
+    assert_eq!(utf16.rating_info(), [0xFE, 0xFF, 0, b'G', 0, b'1']);
+    assert_eq!(utf16.terminator_and_padding(), [0; 4]);
+}
+
+#[test]
+fn rtng_in_the_suite_round_trips() {
+    for file in [
+        "published/3gp/pdin_example.3gp",
+        "published/3gp/rs_example_r1.3gp",
+    ] {
+        let Some(bytes) = corpus(file) else { return };
+        let rtng = rtng_round_trip(&bytes[box_range(&bytes, b"rtng", 0)]);
+        assert_eq!(rtng.rating_info(), b"G");
+    }
 }

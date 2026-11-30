@@ -270,6 +270,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read (the item-construction extents of a derived image carry only an index);
   only extents that occupy no bytes at all, which cannot be bounded, are refused
   (#4306).
+- `rtng`: the rating text runs to its terminator (a 16-bit one when the text
+  starts with a UTF-16 byte order mark) and the terminator with any padding after
+  it is kept (`MediaRatingBox::terminator_and_padding`), so a padded or UTF-16
+  rating is typed and written back byte for byte (#4307).
 
 ### Breaking
 

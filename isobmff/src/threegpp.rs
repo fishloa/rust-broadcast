@@ -133,6 +133,26 @@ fn text_to_end(rest: &[u8]) -> Vec<u8> {
     }
 }
 
+const RATING_TERMINATOR: [u8; 1] = [0];
+const UTF16_UNIT_LEN: usize = 2;
+const UTF16_BOMS: [[u8; UTF16_UNIT_LEN]; 2] = [[0xFE, 0xFF], [0xFF, 0xFE]];
+
+/// Length of the rating text in `text`: up to the first zero byte, or for
+/// UTF-16 (a byte order mark first, TS 26.244 §8.2) up to the first zero
+/// 16-bit unit.
+fn rating_text_len(text: &[u8]) -> usize {
+    if text
+        .get(..UTF16_UNIT_LEN)
+        .is_some_and(|bom| UTF16_BOMS.iter().any(|b| b == bom))
+    {
+        return text
+            .chunks_exact(UTF16_UNIT_LEN)
+            .position(|unit| unit == [0; UTF16_UNIT_LEN])
+            .map_or(text.len(), |unit| unit * UTF16_UNIT_LEN);
+    }
+    text.iter().position(|b| *b == 0).unwrap_or(text.len())
+}
+
 /// An AMR/AMR-WB/AMR-WB+/EVS audio sample entry (`samr`, `sawb`, `sawp`,
 /// `sevs`) — §6.5, §6.9, §6.14.
 ///
@@ -1745,6 +1765,7 @@ pub struct MediaRatingBox {
     rating_entity: [u8; BOX_TYPE_SIZE],
     rating_criteria: [u8; BOX_TYPE_SIZE],
     rating_info: Vec<u8>,
+    terminator_and_padding: Vec<u8>,
 }
 
 impl MediaRatingBox {
@@ -1765,7 +1786,15 @@ impl MediaRatingBox {
             rating_entity,
             rating_criteria,
             rating_info,
+            terminator_and_padding: Vec::from(RATING_TERMINATOR),
         }
+    }
+
+    /// The bytes after the rating text as read: the terminator, then any
+    /// padding the writer added (empty when the text ran to the end of the box).
+    #[must_use]
+    pub fn terminator_and_padding(&self) -> &[u8] {
+        &self.terminator_and_padding
     }
 
     /// The rating entity four-CC.
@@ -1780,7 +1809,8 @@ impl MediaRatingBox {
         self.rating_criteria
     }
 
-    /// The null-terminated rating text, terminator excluded.
+    /// The rating text (UTF-8, or UTF-16 with its byte order mark), terminator
+    /// excluded.
     #[must_use]
     pub fn rating_info(&self) -> &[u8] {
         &self.rating_info
@@ -1800,11 +1830,14 @@ impl MediaRatingBox {
         entity.copy_from_slice(&rest[..BOX_TYPE_SIZE]);
         let mut criteria = [0u8; BOX_TYPE_SIZE];
         criteria.copy_from_slice(&rest[BOX_TYPE_SIZE..U64_LEN]);
+        let text = &rest[U64_LEN..];
+        let (info, tail) = text.split_at(rating_text_len(text));
         Ok(Self {
             prefix,
             rating_entity: entity,
             rating_criteria: criteria,
-            rating_info: text_to_end(&rest[U64_LEN..]),
+            rating_info: info.to_vec(),
+            terminator_and_padding: tail.to_vec(),
         })
     }
 }
@@ -1817,7 +1850,7 @@ impl Serialize for MediaRatingBox {
                 + LanguagePrefix::serialized_len()
                 + U64_LEN
                 + self.rating_info.len()
-                + 1,
+                + self.terminator_and_padding.len(),
         )
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
@@ -1830,8 +1863,8 @@ impl Serialize for MediaRatingBox {
         c += BOX_TYPE_SIZE;
         buf[c..c + self.rating_info.len()].copy_from_slice(&self.rating_info);
         c += self.rating_info.len();
-        buf[c] = 0;
-        Ok(c + 1)
+        buf[c..c + self.terminator_and_padding.len()].copy_from_slice(&self.terminator_and_padding);
+        Ok(c + self.terminator_and_padding.len())
     }
 }
 
