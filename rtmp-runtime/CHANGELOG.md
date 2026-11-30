@@ -27,7 +27,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   for it.
 - `flv::publish_open` plans the messages a publisher sends between `publish`
   and its first frame (`@setDataFrame`/`onMetaData`, then each track's AVC/AAC
-  sequence header), each ready as a chunk-stream `Message`.
+  sequence header), each ready as a chunk-stream `Message`. The metadata
+  message is the publisher's own `@setDataFrame` data message
+  (`OnMetadata::publish_body`), where an FLV file writes
+  `OnMetadata::script_body`: one property set, two wire forms.
+  `ClientSession::send_publish_message` / `AsyncRtmpClient::encode_publish_message`
+  frame one planned message on the session's own chunk and message stream.
 - `flv::PublishTarget::parse` (feature `target`) splits an
   `rtmp://host/app/stream-key` publish URL into its `app` and stream key, the
   inverse of `RtmpTarget::tc_url`.

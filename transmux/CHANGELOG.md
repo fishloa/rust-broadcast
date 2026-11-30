@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returns `rtmp_runtime::flv::OnMetadata`.
 
 ### Added
+- `publish_tracks`: the `TrackSpec` to `rtmp_runtime::flv::PublishTrack`
+  conversion an RTMP publish needs, with a typed `FlvError::Codec` when an
+  `avcC` cannot be serialised or an AAC `esds` has no DecoderSpecificInfo
+  (a publish never opens with an empty decoder configuration).
 - `complete_avc_config`: completes an RTP-delivered AVC track's empty `avcC`
   from the SPS/PPS pair carried in band in an access unit (RFC 6184 §5.1), the
   one rule the WHIP and RTSP paths share.
