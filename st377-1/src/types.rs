@@ -6,6 +6,7 @@ extern crate alloc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use broadcast_core::len::{fit_u32, need_out};
+use broadcast_core::wire::Reader;
 
 use crate::error::{Error, Result};
 
@@ -519,13 +520,18 @@ impl ProductVersion {
                 expected: PRODUCT_VERSION_LEN,
             });
         }
-        let u16_at = |i: usize| be::<U16_LEN>(bytes, i).map(u16::from_be_bytes);
         Ok(ProductVersion {
-            major: u16_at(0)?,
-            minor: u16_at(PRODUCT_VERSION_MINOR_OFFSET)?,
-            tertiary: u16_at(PRODUCT_VERSION_TERTIARY_OFFSET)?,
-            patch: u16_at(PRODUCT_VERSION_PATCH_OFFSET)?,
-            release: ReleaseType::from_u16(u16_at(PRODUCT_VERSION_RELEASE_OFFSET)?),
+            major: Reader::new(bytes).u16("fixed-width big-endian field")?,
+            minor: Reader::at(bytes, PRODUCT_VERSION_MINOR_OFFSET)
+                .u16("fixed-width big-endian field")?,
+            tertiary: Reader::at(bytes, PRODUCT_VERSION_TERTIARY_OFFSET)
+                .u16("fixed-width big-endian field")?,
+            patch: Reader::at(bytes, PRODUCT_VERSION_PATCH_OFFSET)
+                .u16("fixed-width big-endian field")?,
+            release: ReleaseType::from_u16(
+                Reader::at(bytes, PRODUCT_VERSION_RELEASE_OFFSET)
+                    .u16("fixed-width big-endian field")?,
+            ),
         })
     }
 
