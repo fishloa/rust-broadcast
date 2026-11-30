@@ -404,7 +404,7 @@ mod tests {
         assert_eq!(sync.count, (REPEATS - CAP) as u64);
         assert_eq!(sync.first.packet, CAP);
         assert_eq!(sync.last.packet, REPEATS - 1);
-        assert!(report.to_string().contains("more, first at packet"));
+        assert!(alloc::format!("{report}").contains("more, first at packet"));
     }
 
     #[test]
