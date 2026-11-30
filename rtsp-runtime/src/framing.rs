@@ -107,10 +107,10 @@ pub(crate) fn head_end(buf: &[u8], scanned: usize, max_head: usize) -> Result<Op
         return Ok(None);
     };
     let canonical = canonical_head(&buf[..end]);
-    if let Some(canonical) = &canonical {
-        if canonical.len() > max_head {
-            return too_long(canonical.len());
-        }
+    if let Some(canonical) = &canonical
+        && canonical.len() > max_head
+    {
+        return too_long(canonical.len());
     }
     Ok(Some(Head { end, canonical }))
 }
