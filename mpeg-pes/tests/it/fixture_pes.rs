@@ -37,7 +37,7 @@ fn ts_payload(p: &[u8]) -> Option<(u16, bool, &[u8])> {
 #[test]
 fn extracts_video_pts_from_m6_fixture() {
     let ts = m6_bytes();
-    let mut asm = PesAssembler::new();
+    let mut asm = PesAssembler::new(1 << 24);
     let mut pes_bytes: Vec<Vec<u8>> = Vec::new();
 
     for pkt in ts.chunks(PKT) {

@@ -6,7 +6,6 @@ mod display_and_conversions;
 mod hex_parity;
 mod http_date;
 mod ordering_guard;
-mod pusi_accumulator;
 mod review_mjd_after_2100;
 mod seq_space;
 mod time_edges;

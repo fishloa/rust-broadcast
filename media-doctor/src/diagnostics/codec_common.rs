@@ -296,7 +296,10 @@ impl AccessUnitScanner {
             return;
         }
         let pusi = pkt.header.pusi;
-        let assembler = self.assemblers.entry(pid).or_default();
+        let assembler = self
+            .assemblers
+            .entry(pid)
+            .or_insert_with(|| PesAssembler::new(crate::PES_UNIT_BYTES));
         if let Some(pes_bytes) = assembler.feed(pusi, payload)
             && let Ok(pes) = mpeg_pes::PesPacket::parse(&pes_bytes)
         {

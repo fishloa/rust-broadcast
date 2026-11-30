@@ -1577,9 +1577,7 @@ fn initial_carrier(codec: Codec, max_pes_unit_bytes: Option<NonZeroUsize>) -> Ca
         Codec::Data(stream_type) if data_carriage(stream_type) == DataCarriage::Sections => {
             Carrier::Section(SectionReassembler::default())
         }
-        _ => Carrier::Pes(PesAssembler::with_max_unit_size(assembler_unit_limit(
-            max_pes_unit_bytes,
-        ))),
+        _ => Carrier::Pes(PesAssembler::new(assembler_unit_limit(max_pes_unit_bytes))),
     }
 }
 

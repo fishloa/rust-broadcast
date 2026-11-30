@@ -42,6 +42,8 @@ use serde::Serialize;
 /// on (ETSI EN 300 743 §4.2, via ISO/IEC 13818-1 Table 2-22). The same PID
 /// commonly multiplexes `padding_stream` (0xBE) PES too, which are not
 /// subtitle data and must be filtered out by `stream_id` + `data_identifier`.
+/// The most one reassembled PES packet may hold: the demo's own bound.
+pub(crate) const PES_UNIT_BYTES: usize = 16 * 1024 * 1024;
 const PRIVATE_STREAM_1: StreamId = StreamId::new(0xBD);
 
 /// Defensive cap on a single decoded pixel row. Real subtitle regions are
@@ -144,7 +146,7 @@ impl SubtitleState {
             return;
         }
         self.pids.push(pid);
-        self.assemblers.insert(pid, PesAssembler::new());
+        self.assemblers.insert(pid, PesAssembler::new(PES_UNIT_BYTES));
     }
 
     /// Feed one TS packet's payload. A no-op for any PID that wasn't

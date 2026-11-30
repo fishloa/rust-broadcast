@@ -68,7 +68,6 @@ pub mod lang;
 pub mod modular;
 pub mod net;
 pub mod parity;
-pub mod pusi;
 pub mod range;
 pub mod range_request;
 pub mod seq;

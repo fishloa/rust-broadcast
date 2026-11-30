@@ -77,7 +77,7 @@ struct PtsPidState {
 impl Default for PtsPidState {
     fn default() -> Self {
         Self {
-            assembler: mpeg_pes::PesAssembler::new(),
+            assembler: mpeg_pes::PesAssembler::new(crate::PES_UNIT_BYTES),
             prev_decode: TsValue {
                 raw: 0,
                 initialised: false,

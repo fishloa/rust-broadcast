@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `pusi` (`PusiAccumulator`, `DEFAULT_MAX_UNIT_SIZE`) is deleted: its one live user is `mpeg_pes::PesAssembler`, which now owns the rule with a caller-supplied cap (#4383).
+
 ### Fixed
 
 - `range_request::select` matches the `bytes=` range unit without regard to case (RFC 9110 §14.1) (#4469).

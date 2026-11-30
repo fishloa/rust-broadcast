@@ -70,7 +70,7 @@ struct PesAu {
 
 /// Reassemble every PES access unit on `target_pid`, in stream order.
 fn collect_pes(data: &[u8], target_pid: u16) -> Vec<PesAu> {
-    let mut assembler = PesAssembler::new();
+    let mut assembler = PesAssembler::new(1 << 24);
     let mut out = Vec::new();
     for chunk in data.chunks_exact(188) {
         let Ok(pkt) = TsPacket::parse(chunk) else {
@@ -100,7 +100,7 @@ fn collect_pes(data: &[u8], target_pid: u16) -> Vec<PesAu> {
 /// damage flag it was supposed to police — so it could only ever agree with it.
 /// This one is a plain `PesAssembler` walk and knows nothing about gaps.
 fn collect_all_pes(data: &[u8], target_pid: u16) -> Vec<PesAu> {
-    let mut assembler = PesAssembler::new();
+    let mut assembler = PesAssembler::new(1 << 24);
     let mut out = Vec::new();
     for chunk in data.chunks_exact(188) {
         let Ok(pkt) = TsPacket::parse(chunk) else {

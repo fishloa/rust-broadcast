@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `PesAssembler` holds the PUSI accumulation itself (the one live user of `broadcast_common::pusi`, which is deleted) and its cap is the caller's: `PesAssembler::new(max_unit_size)` replaces `new()`, `Default` and `with_max_unit_size`; no 16 MiB default (#4383).
+
 ### Changed
 
 - Every wire field is read (and written) through the checked

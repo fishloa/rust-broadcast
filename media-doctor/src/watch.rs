@@ -156,7 +156,7 @@ impl EsTrack {
     fn new(kind: EsKind) -> Self {
         Self {
             kind,
-            assembler: PesAssembler::new(),
+            assembler: PesAssembler::new(crate::PES_UNIT_BYTES),
             any_au: false,
             structured: false,
             prev_decode: None,
@@ -608,7 +608,7 @@ impl WatchState {
             // after the break, so returning here would drop that access unit
             // and leave the first post-break timestamp unchecked (audit
             // MD-W5).
-            track.assembler = PesAssembler::new();
+            track.assembler = PesAssembler::new(crate::PES_UNIT_BYTES);
             track.prev_decode = None;
         }
 

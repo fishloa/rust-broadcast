@@ -312,8 +312,8 @@ fn real_fixture_remux_is_lossless_and_parseable() {
     let path = test_fixtures::path("ts/h264-aac.ts");
     let ts = std::fs::read(path).expect("fixture exists");
 
-    let mut vid_asm = PesAssembler::new();
-    let mut aud_asm = PesAssembler::new();
+    let mut vid_asm = PesAssembler::new(1 << 24);
+    let mut aud_asm = PesAssembler::new(1 << 24);
     let mut vid: Vec<(Vec<u8>, u64, Option<u64>)> = Vec::new();
     let mut aud: Vec<Vec<u8>> = Vec::new();
 

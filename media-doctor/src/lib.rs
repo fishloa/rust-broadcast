@@ -8,6 +8,10 @@ extern crate alloc;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
+/// The most one reassembled PES packet may hold before it is discarded: this
+/// tool's own documented bound, which `mpeg-pes` does not supply.
+pub(crate) const PES_UNIT_BYTES: usize = 16 * 1024 * 1024;
+
 mod container_codec;
 // `check_dash_mpd` parses the MPD with `broadcast_dash::Mpd`, whose quick-xml
 // parser is `std`-only.
