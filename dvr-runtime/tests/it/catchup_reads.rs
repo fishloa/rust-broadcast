@@ -322,3 +322,49 @@ fn the_playlist_kind_decides_type_and_endlist() {
     assert!(closed.contains("#EXT-X-PLAYLIST-TYPE:VOD"), "{closed}");
     assert!(closed.ends_with("#EXT-X-ENDLIST\n"), "{closed}");
 }
+
+/// A playlist read that is stuck in the filesystem (a stalled disk, here a
+/// named pipe nobody has opened for writing) holds nothing a segment lookup
+/// of the same archive needs.
+#[cfg(unix)]
+#[test]
+fn a_segment_read_completes_while_a_playlist_read_is_in_progress() {
+    const STUCK: u32 = 3;
+    let (root, archive) = long_archive("reads-stuck");
+    let playlist = root.join("cam").join(format!("p{STUCK}.m3u8"));
+    std::fs::remove_file(&playlist).expect("remove");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&playlist)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success());
+
+    let archive = Arc::new(archive);
+    let stuck = {
+        let archive = Arc::clone(&archive);
+        std::thread::spawn(move || archive.period(PeriodNum::new(STUCK)).map(|_| ()))
+    };
+    std::thread::sleep(Duration::from_millis(200));
+
+    let (done, answered) = std::sync::mpsc::channel();
+    let lookup = {
+        let archive = Arc::clone(&archive);
+        std::thread::spawn(move || {
+            let seq = SegmentSeq::new(FIRST_SEQ + PERIODS - 1);
+            let found = archive.find(seq).expect("find").expect("archived");
+            let bytes = archive.read(&found).expect("read");
+            let _ = done.send(bytes.len());
+        })
+    };
+    let answer = answered.recv_timeout(Duration::from_secs(10));
+
+    std::fs::write(&playlist, b"not a playlist").expect("release the reader");
+    assert!(stuck.join().expect("stuck reader").is_err());
+    lookup.join().expect("lookup");
+    assert_eq!(
+        answer,
+        Ok(100),
+        "the segment read waited on the playlist read"
+    );
+    cleanup(&root);
+}
