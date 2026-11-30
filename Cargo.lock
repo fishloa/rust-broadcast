@@ -405,6 +405,7 @@ dependencies = [
  "mpeg-pes",
  "mpeg-ts",
  "serde",
+ "test-alloc",
  "test-fixtures",
  "test-harness",
  "thiserror 2.0.21",
