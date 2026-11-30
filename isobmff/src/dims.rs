@@ -13,7 +13,7 @@
 //! `btrt` is the crate's [`BitRateBox`]. §7.2.5 declares `dimC` a FullBox, but
 //! GPAC writes it with no version and flags (`MP4Box -add` of a DIMS NHML
 //! stream, `fixtures/mp4/dims/gpac-dims.mp4`: an 18-byte box whose body starts
-//! with `profile`), and reads it back the same way. [`SceneConfigurationBox`]
+//! with `profile`). [`SceneConfigurationBox`]
 //! reads both forms, recording which in [`SceneConfigForm`]: the FullBox form
 //! when the body starts with four zero bytes (version 0, flags 0) and is long
 //! enough to hold that form's fields and two string terminators, the form
