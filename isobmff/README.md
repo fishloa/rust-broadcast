@@ -183,8 +183,8 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `knownduplicates.csv` | 0 | 0 | 0 | 0 | 0 |
 | `multiview-attributes.csv` | 14 | 9 | 2 | 0 | 3 |
 | `oti.csv` | 55 | 0 | 0 | 0 | 55 |
-| `sample-entries.csv` | 191 | 120 | 16 | 55 | 0 |
-| `sample-entries-boxes.csv` | 100 | 49 | 23 | 28 | 0 |
+| `sample-entries.csv` | 191 | 130 | 14 | 47 | 0 |
+| `sample-entries-boxes.csv` | 100 | 54 | 22 | 24 | 0 |
 | `sample-entries-qt.csv` | 59 | 45 | 0 | 14 | 0 |
 | `sample-groups.csv` | 67 | 58 | 3 | 6 | 0 |
 | `schemes.csv` | 24 | 8 | 0 | 16 | 0 |
@@ -196,7 +196,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 45 | 1 | 8 | 7 |
-| **Total** | 1566 | 922 | 111 | 378 | 155 |
+| **Total** | 1566 | 937 | 108 | 366 | 155 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -231,7 +231,6 @@ being findable free is not the same as that document defining the code.
 | NALu Video | 23 |
 | UNCV | 12 |
 | MPEG-H | 4 |
-| ISO-UNCA | 3 |
 | HEIF | 1 |
 | ISO | 1 |
 | JPEG Systems | 1 |
