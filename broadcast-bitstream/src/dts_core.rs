@@ -10,6 +10,7 @@ use crate::bitreader::read_bits_checked as read_bits;
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::error::InvalidValue;
+use broadcast_core::wire::Reader;
 #[cfg(feature = "isobmff")]
 use isobmff::dts::DtsSpecificBox;
 
@@ -148,15 +149,12 @@ fn dts_rate_bps(rate: u8) -> u32 {
     DTS_RATE_BPS.get(rate as usize).copied().unwrap_or(0)
 }
 
-/// Read a big-endian `u32` at `offset`, zero when the buffer is too short.
-fn read_be_u32(bytes: &[u8], offset: usize) -> u32 {
-    broadcast_core::wire::be_u32(bytes, offset, "DTS sync word").unwrap_or(0)
-}
-
 /// Find the byte offset of the [`DTS_CORE_SYNC_WORD`] in a buffer.
 fn find_dts_sync(data: &[u8]) -> Result<usize> {
     for i in 0..data.len().saturating_sub(core::mem::size_of::<u32>() - 1) {
-        let word = read_be_u32(data, i);
+        let Ok(word) = Reader::at(data, i).u32("DTS sync word") else {
+            break;
+        };
         if word == DTS_CORE_SYNC_WORD {
             return Ok(i);
         }
@@ -419,7 +417,9 @@ pub fn split_dts_core_frames(payload: &[u8]) -> Vec<DtsCoreFrame<'_>> {
     let mut frames = Vec::new();
     let mut off = 0usize;
     while off + core::mem::size_of::<u32>() <= payload.len() {
-        let word = read_be_u32(payload, off);
+        let Ok(word) = Reader::at(payload, off).u32("DTS sync word") else {
+            break;
+        };
         if word != DTS_CORE_SYNC_WORD {
             break;
         }
