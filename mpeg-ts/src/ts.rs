@@ -1616,15 +1616,43 @@ impl<'a> AdaptationField<'a> {
     }
 }
 
+/// How a PSI/SI section is delimited: `table_id`, then flags and a 12-bit
+/// `section_length` (ISO/IEC 13818-1 §2.4.4); `0xFF` where a `table_id` is
+/// expected is stuffing.
+struct SectionFraming;
+
+impl crate::unit::Framing for SectionFraming {
+    fn length(&self, buf: &[u8]) -> crate::unit::UnitLength {
+        match section_total_len(buf) {
+            None => crate::unit::UnitLength::NeedMore,
+            Some(_) if buf[0] == STUFFING_BYTE => crate::unit::UnitLength::Stuffing,
+            Some(total) => crate::unit::UnitLength::Total(total),
+        }
+    }
+}
+
 /// Reassembles PSI/SI sections from TS packets on a single PID.
 ///
 /// Feed each TS packet's payload with `feed`. Complete sections are
-/// appended to an internal queue; drain them with `pop_section`.
-#[derive(Default)]
+/// appended to an internal queue; drain them with `pop_section`. A
+/// [`crate::unit::UnitReassembler`] with the PSI framing and options.
 pub struct SectionReassembler {
-    buf: bytes::BytesMut,
-    ready: alloc::collections::VecDeque<bytes::Bytes>,
-    last_continuity_counter: Option<ContinuityCounter>,
+    inner: crate::unit::UnitReassembler<SectionFraming>,
+}
+
+impl Default for SectionReassembler {
+    fn default() -> Self {
+        Self {
+            inner: crate::unit::UnitReassembler::new(
+                SectionFraming,
+                crate::unit::UnitOptions::new(
+                    crate::unit::AfterContinuation::DiscardRest,
+                    crate::unit::PointerCheck::Authoritative,
+                    core::num::NonZeroUsize::MIN.saturating_add(MAX_SECTION_SIZE - 1),
+                ),
+            ),
+        }
+    }
 }
 
 impl SectionReassembler {
@@ -1636,23 +1664,22 @@ impl SectionReassembler {
     /// (EN 300 468 §5.1.4; common on EMM PIDs). Drain with a
     /// `while let Some(s) = r.pop_section()` loop, not a single `if let`.
     pub fn feed(&mut self, payload: &[u8], pusi: bool) {
-        self.last_continuity_counter = None;
-        self.feed_payload(payload, pusi);
+        let _ = self.inner.feed(payload, pusi, None);
     }
 
     /// Like [`feed`](Self::feed), additionally taking the packet's
-    /// `continuity_counter` so a legally retransmitted continuation packet is
-    /// discarded rather than appended twice.
+    /// `continuity_counter` so a legally retransmitted packet is discarded
+    /// rather than appended twice.
     ///
     /// ISO/IEC 13818-1 §2.4.3.3 (`continuity_counter` semantics, see
-    /// `private/specs/`) permits a packet to be repeated once with the same
-    /// counter; such a duplicate of the previous packet on this PID is dropped
-    /// when it is a continuation (non-PUSI) packet. Call this for payload-bearing
-    /// packets only: the counter does not advance on packets without payload.
-    /// `discontinuity` is the packet's adaptation-field
-    /// `discontinuity_indicator` (ISO/IEC 13818-1 §2.4.3.5): when it is
-    /// set an unchanged continuity counter is legal and the packet is not a
-    /// duplicate.
+    /// `private/specs-verified/mpeg/mpeg-ts/tables/h222_0/transport_packet.md`)
+    /// permits a packet to be repeated once with the same counter; a packet
+    /// whose counter and payload repeat the previous one is dropped. Call this
+    /// for payload-bearing packets only: the counter does not advance on
+    /// packets without payload. `discontinuity` is the packet's
+    /// adaptation-field `discontinuity_indicator` (ISO/IEC 13818-1 §2.4.3.5):
+    /// when it is set an unchanged continuity counter is legal and the packet
+    /// is not a duplicate.
     pub fn feed_with_continuity(
         &mut self,
         payload: &[u8],
@@ -1660,133 +1687,29 @@ impl SectionReassembler {
         continuity_counter: ContinuityCounter,
         discontinuity: bool,
     ) {
-        let duplicate = !discontinuity && self.last_continuity_counter == Some(continuity_counter);
-        self.last_continuity_counter = Some(continuity_counter);
-        if duplicate && !pusi {
-            return;
-        }
-        self.feed_payload(payload, pusi);
-    }
-
-    fn feed_payload(&mut self, payload: &[u8], pusi: bool) {
-        if pusi {
-            // A PUSI packet whose adaptation field consumed the whole body is
-            // malformed but constructible — drop sync rather than panic.
-            if payload.is_empty() {
-                self.buf.clear();
-                return;
-            }
-            let pointer = payload[0] as usize;
-
-            // The `pointer_field` counts bytes that belong to a section still
-            // in progress from a previous packet (ISO/IEC 13818-1 §2.4.4): the
-            // `pointer` bytes immediately after it are that section's tail and
-            // must complete it BEFORE new sections begin at `1 + pointer`.
-            // Skipping them (or clearing `buf` first) drops any section that
-            // spans into a PUSI packet — silent loss biased toward whichever
-            // section happens to straddle a packet boundary.
-            if !self.buf.is_empty() && pointer > 0 {
-                let avail = payload.len() - 1;
-                let tail_len = pointer.min(avail);
-                if self.buf.len() + tail_len > MAX_SECTION_SIZE {
-                    self.buf.clear();
-                } else {
-                    self.buf.extend_from_slice(&payload[1..1 + tail_len]);
-                    self.drain_complete_sections();
-                }
-            }
-
-            // New sections start at `1 + pointer`; anything still buffered is
-            // an incomplete (corrupt / lost-packet) section — discard it.
-            self.buf.clear();
-
-            let start = 1 + pointer;
-            if start >= payload.len() {
-                // Pointer spans to (or past) the end — no new section here.
-                return;
-            }
-            let new_data = &payload[start..];
-            if new_data.len() > MAX_SECTION_SIZE {
-                return;
-            }
-            self.buf.extend_from_slice(new_data);
-        } else {
-            if self.buf.is_empty() {
-                return;
-            }
-            // Append only the bytes the in-progress section still needs. A new
-            // section cannot start in a continuation (non-PUSI) packet
-            // (ISO/IEC 13818-1 §2.4.4), so once the section's declared length
-            // is satisfied the remaining payload bytes are 0xFF stuffing and
-            // are ignored. Counting that stuffing toward `MAX_SECTION_SIZE`
-            // previously dropped valid near-maximal sections (#148). Because
-            // the 12-bit `section_length` caps a section at `MAX_SECTION_SIZE`,
-            // `take` is inherently bounded and the buffer cannot grow without
-            // limit.
-            let take = if let Some(exp) = section_total_len(&self.buf) {
-                exp.saturating_sub(self.buf.len()).min(payload.len())
-            } else {
-                // Header not yet complete (split across the packet boundary) —
-                // take enough to read `section_length` on the next drain,
-                // bounded by the maximum possible section size.
-                payload.len().min(MAX_SECTION_SIZE - self.buf.len())
-            };
-            self.buf.extend_from_slice(&payload[..take]);
-        }
-
-        self.drain_complete_sections();
-    }
-
-    /// Queue every complete section the buffer currently holds.
-    ///
-    /// A single TS payload may concatenate multiple complete sections after
-    /// the `pointer_field` (legal per ETSI EN 300 468 §5.1.4 and common on
-    /// EMM PIDs, which pack several short messages into one payload). We must
-    /// keep extracting until the buffer holds only a partial (multi-packet
-    /// spanning) section, whose bytes stay buffered for the next packet to
-    /// continue (the expected length is recomputed from the section header on
-    /// each drain). A `0xFF` where a `table_id` is expected marks the rest of
-    /// the payload as stuffing.
-    fn drain_complete_sections(&mut self) {
-        loop {
-            if self.buf.len() < SECTION_HEADER_LEN {
-                // Not enough for a section header yet; keep the partial bytes
-                // and wait for the next packet to complete the header.
-                break;
-            }
-            if self.buf[0] == STUFFING_BYTE {
-                // Stuffing where a table_id is expected — payload tail is fill.
-                self.buf.clear();
-                break;
-            }
-            // `self.buf.len() >= SECTION_HEADER_LEN` was just checked above,
-            // so `section_total_len` cannot return `None` here.
-            let Some(exp) = section_total_len(&self.buf) else {
-                break;
-            };
-            if self.buf.len() >= exp {
-                let section = self.buf.split_to(exp).freeze();
-                self.ready.push_back(section);
-            } else {
-                // Partial section spanning into later packets.
-                break;
-            }
-        }
+        let _ = self.inner.feed(
+            payload,
+            pusi,
+            Some(crate::unit::Continuity::new(
+                continuity_counter,
+                discontinuity,
+            )),
+        );
     }
 
     /// Pop one complete section. Returns `None` when the queue is empty.
     pub fn pop_section(&mut self) -> Option<bytes::Bytes> {
-        self.ready.pop_front()
+        self.inner.pop()
     }
 
     /// Number of bytes currently buffered (incomplete section).
     pub fn len(&self) -> usize {
-        self.buf.len()
+        self.inner.len()
     }
 
     /// True if no bytes are currently buffered.
     pub fn is_empty(&self) -> bool {
-        self.buf.is_empty()
+        self.inner.is_empty()
     }
 }
 
@@ -2036,13 +1959,13 @@ mod tests {
         let payload = build_pusi_payload(0, &[], &head);
         let mut reasm = SectionReassembler::default();
         reasm.feed(&payload, true);
-        assert_eq!(reasm.buf.len(), head.len(), "only the bytes fed");
+        assert_eq!(reasm.len(), head.len(), "only the bytes fed");
         assert!(reasm.pop_section().is_none(), "the section is incomplete");
 
         let continuation = [0xAAu8; 16];
         reasm.feed(&continuation, false);
-        assert_eq!(reasm.buf.len(), head.len() + continuation.len());
-        assert!(reasm.buf.len() <= MAX_SECTION_SIZE);
+        assert_eq!(reasm.len(), head.len() + continuation.len());
+        assert!(reasm.len() <= MAX_SECTION_SIZE);
     }
 
     #[test]

@@ -236,8 +236,26 @@ fn a_same_continuity_counter_packet_after_a_discontinuity_is_not_a_duplicate() {
     assert_eq!(r.len(), 10);
 
     r.feed_with_continuity(&next[10..], false, next_cc, false);
+    assert_eq!(drain(&mut r), [next.clone()]);
+    r.feed_with_continuity(&next[10..], false, next_cc, false);
     assert!(r.pop_section().is_none(), "a true duplicate is dropped");
-    assert_eq!(r.len(), 10);
+    assert!(r.is_empty());
+}
+
+#[test]
+fn a_repeated_counter_with_different_bytes_is_not_a_legal_duplicate() {
+    let sec = section(30, 0x7C, 0xDD);
+    let cc = ContinuityCounter::try_new(5).expect("4-bit");
+    let mut r = SectionReassembler::default();
+    let mut start = vec![0x00u8];
+    start.extend_from_slice(&sec[..10]);
+    r.feed_with_continuity(&start, true, cc, false);
+    r.feed_with_continuity(&sec[10..], false, cc, false);
+    assert_eq!(
+        drain(&mut r),
+        [sec],
+        "ISO/IEC 13818-1 2.4.3.3: only an identical repeat is a duplicate"
+    );
 }
 
 fn packet_with_adaptation(af_len: u8, afc: u8) -> [u8; TS_PACKET_SIZE] {

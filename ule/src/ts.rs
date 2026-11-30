@@ -17,6 +17,12 @@
 
 use alloc::vec::Vec;
 
+use mpeg_ts::ts::ContinuityCounter;
+use mpeg_ts::unit::{
+    AfterContinuation, Continuity, Fed, Framing, PointerCheck, UnitLength, UnitOptions,
+    UnitReassembler,
+};
+
 use crate::sndu::{
     BASE_HEADER_LEN, D_BIT_MASK, END_INDICATOR_LENGTH, LENGTH_MASK, PADDING_BYTE, is_end_indicator,
 };
@@ -25,38 +31,74 @@ use crate::sndu::{
 /// 188-byte packet minus its 4-byte header (RFC 4326 §3).
 pub const TS_PAYLOAD_LEN: usize = 184;
 
+/// How an SNDU is delimited: a `D` bit and a 15-bit `Length` after which the
+/// type field and PDU follow (RFC 4326 §4); the End Indicator and a lone
+/// trailing `0xFF` are padding (§4.3). A bare `0xFF` first byte is not padding
+/// by itself: a `D=1` SNDU with `Length` in `0x7F00..=0x7FFE` also starts with
+/// it (ULE-W3, #1120).
+struct SnduFraming;
+
+impl Framing for SnduFraming {
+    fn length(&self, buf: &[u8]) -> UnitLength {
+        if is_end_indicator(buf) || (buf.len() == 1 && buf[0] == PADDING_BYTE) {
+            return UnitLength::Stuffing;
+        }
+        if buf.len() < BASE_HEADER_LEN {
+            return UnitLength::NeedMore;
+        }
+        let first = u16::from_be_bytes([buf[0], buf[1]]);
+        if (first & LENGTH_MASK) == END_INDICATOR_LENGTH && (first & D_BIT_MASK) != 0 {
+            return UnitLength::Stuffing;
+        }
+        UnitLength::Total(BASE_HEADER_LEN + usize::from(first & LENGTH_MASK))
+    }
+}
+
+/// Largest SNDU: the base header and a full 15-bit `Length`.
+const MAX_SNDU_LEN: usize = BASE_HEADER_LEN + LENGTH_MASK as usize;
+
 /// A de-fragmenting ULE receiver (RFC 4326 §7).
 ///
 /// Stateful across TS packets on one PID. Hand it each packet's payload via
 /// [`UleReceiver::push`]; it returns the complete SNDUs that finished in that
-/// packet. The receiver owns a reassembly buffer for the partial SNDU spanning
-/// packet boundaries.
-#[derive(Debug, Default, Clone)]
+/// packet. The receiver is a [`mpeg_ts::unit::UnitReassembler`] with SNDU
+/// framing; an SNDU may start only at the Payload Pointer of a PUSI=1 packet
+/// ([`AfterContinuation::DiscardRest`], §6/§7) and that pointer must equal the
+/// bytes the SNDU in progress still needs ([`PointerCheck::MatchRemaining`],
+/// §7.2.1).
 pub struct UleReceiver {
-    /// Bytes of an SNDU accumulated so far (header-first); empty when idle.
-    partial: Vec<u8>,
-    /// Total expected SNDU length once known (header + Length region), else 0.
-    expected: usize,
-    /// `true` once we have seen a valid SNDU start (not in the Idle State).
-    started: bool,
+    inner: UnitReassembler<SnduFraming>,
+}
+
+impl Default for UleReceiver {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl UleReceiver {
     /// Create an idle receiver.
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            inner: UnitReassembler::new(
+                SnduFraming,
+                UnitOptions::new(
+                    AfterContinuation::DiscardRest,
+                    PointerCheck::MatchRemaining,
+                    core::num::NonZeroUsize::MIN.saturating_add(MAX_SNDU_LEN - 1),
+                ),
+            ),
+        }
     }
 
     /// Reset to the Idle State (e.g. after a CC discontinuity, §7.3).
     pub fn reset(&mut self) {
-        self.partial.clear();
-        self.expected = 0;
-        self.started = false;
+        self.inner.reset();
     }
 
     /// `true` if the receiver is mid-SNDU (a fragment is buffered).
     pub fn in_reassembly(&self) -> bool {
-        self.started && !self.partial.is_empty()
+        self.inner.is_synced() && !self.inner.is_empty()
     }
 
     /// Feed one TS packet's payload (`payload` = the bytes after the 4-byte TS
@@ -68,158 +110,32 @@ impl UleReceiver {
     /// SNDU is dropped and the receiver re-enters the Idle State (§7), but the
     /// already-completed SNDUs from this packet are still returned.
     pub fn push(&mut self, payload: &[u8], pusi: bool) -> Vec<Vec<u8>> {
-        let mut out = Vec::new();
-
-        if pusi {
-            // PUSI=1: a 1-byte Payload Pointer follows the TS header. It counts
-            // the bytes (excluding itself) up to the first new SNDU start.
-            if payload.is_empty() {
-                return out;
-            }
-            let pp = payload[0] as usize;
-            let pp_region = &payload[1..];
-            if pp > pp_region.len() {
-                // Bad PP: discard any partial and idle.
-                self.reset();
-                return out;
-            }
-            // RFC 4326 §7.2.1 payload-pointer consistency check: when we are
-            // mid-reassembly and a PUSI=1 packet arrives, the PP must equal
-            // exactly the number of bytes remaining in the partial SNDU. If we
-            // already know `expected`, compute `remaining`; if we don't (header
-            // is still partial), accept any PP so the first bytes can complete
-            // the header and let `maybe_finish` sort it out. A mismatch means
-            // the stream is corrupt — discard the partial and start fresh.
-            if self.in_reassembly() {
-                if self.expected != 0 {
-                    let remaining = self.expected.saturating_sub(self.partial.len());
-                    if remaining != 0 && pp != remaining {
-                        // PP inconsistency: corrupt stream. Discard partial (§7.2.1).
-                        self.reset();
-                        // Fall through: still process the new SNDUs after pp_region[pp..].
-                    } else {
-                        self.feed_continuation(&pp_region[..pp], true, &mut out);
-                    }
-                } else {
-                    self.feed_continuation(&pp_region[..pp], true, &mut out);
-                }
-            } else {
-                // Idle: bytes before the pointer belong to no SNDU; skip them.
-                self.partial.clear();
-                self.expected = 0;
-            }
-            self.started = true;
-            self.walk_new_sndus(&pp_region[pp..], &mut out);
-        } else {
-            // PUSI=0: pure continuation of the SNDU in progress. RFC 4326
-            // §6/§7: an SNDU may only start in a PUSI=1 packet (located by
-            // the Payload Pointer), so any leftover bytes after this
-            // continuation completes the partial must not be walked as a new
-            // packed SNDU (ULE-W4, #1120) — `allow_packing = false`.
-            if self.in_reassembly() {
-                self.feed_continuation(payload, false, &mut out);
-            }
-            // else: a continuation with nothing in progress — discard (idle).
-        }
-        out
+        let _ = self.inner.feed(payload, pusi, None);
+        self.completed()
     }
 
-    /// Append continuation bytes to the partial SNDU, emitting it if it
-    /// completes. `chunk` is consumed fully (a continuation never starts a new
-    /// SNDU — packing only happens at a PUSI=1 pointer or right after a
-    /// completed SNDU within the same packet, handled by `walk_new_sndus`).
-    ///
-    /// `allow_packing` gates whether leftover bytes after the partial
-    /// completes may be walked as further packed SNDUs (only legitimate
-    /// within a PUSI=1 packet's Payload-Pointer region) — see
-    /// [`Self::maybe_finish`].
-    fn feed_continuation(&mut self, chunk: &[u8], allow_packing: bool, out: &mut Vec<Vec<u8>>) {
-        self.partial.extend_from_slice(chunk);
-        self.maybe_finish(allow_packing, out);
+    /// Like [`push`](Self::push), additionally taking the packet's
+    /// `continuity_counter` (and adaptation-field `discontinuity_indicator`):
+    /// a legal repeat of the previous packet (same counter, identical payload;
+    /// ISO/IEC 13818-1 §2.4.3.3) is discarded rather than appended twice, and
+    /// reported as [`Fed::Duplicate`] alongside the SNDUs completed (none).
+    pub fn push_with_continuity(
+        &mut self,
+        payload: &[u8],
+        pusi: bool,
+        counter: ContinuityCounter,
+        discontinuity: bool,
+    ) -> (Fed, Vec<Vec<u8>>) {
+        let fed = self
+            .inner
+            .feed(payload, pusi, Some(Continuity::new(counter, discontinuity)));
+        (fed, self.completed())
     }
 
-    /// Walk a region that begins at an SNDU start (a packing region): parse the
-    /// Length, consume whole SNDUs, and buffer the trailing partial for the
-    /// next packet. Stops at an End Indicator or 0xFF padding (§4.3).
-    fn walk_new_sndus(&mut self, mut region: &[u8], out: &mut Vec<Vec<u8>>) {
-        loop {
-            if region.is_empty() {
-                return;
-            }
-            // End Indicator / padding: no more SNDUs in this packet. Only the
-            // 2-byte `0xFFFF` End Indicator, or a single trailing `0xFF` byte
-            // too short to start any SNDU header, are unambiguous padding —
-            // `region[0] == 0xFF` alone is NOT: a legal `D=1` SNDU with
-            // `Length` in `0x7F00..=0x7FFE` also starts with `0xFF` (ULE-W3,
-            // #1120), and must instead be parsed as a real header below.
-            if is_end_indicator(region) || (region[0] == PADDING_BYTE && region.len() == 1) {
-                return;
-            }
-            if region.len() < BASE_HEADER_LEN {
-                // Header straddles the packet boundary — buffer it.
-                self.partial.clear();
-                self.partial.extend_from_slice(region);
-                self.expected = 0;
-                return;
-            }
-            let first = u16::from_be_bytes([region[0], region[1]]);
-            let length = (first & LENGTH_MASK) as usize;
-            if (first & LENGTH_MASK) == END_INDICATOR_LENGTH && (first & D_BIT_MASK) != 0 {
-                // Explicit End Indicator caught even if not 0xFF-leading.
-                return;
-            }
-            let total = BASE_HEADER_LEN + length;
-            if region.len() >= total {
-                // A whole SNDU fits — emit it and continue packing.
-                out.push(region[..total].to_vec());
-                region = &region[total..];
-            } else {
-                // SNDU continues into the next packet — buffer the head.
-                self.partial.clear();
-                self.partial.extend_from_slice(region);
-                self.expected = total;
-                return;
-            }
-        }
-    }
-
-    /// If the buffered partial now holds a complete SNDU, emit it and clear.
-    ///
-    /// `allow_packing = false` (a PUSI=0 continuation) rejects a non-padding
-    /// leftover after the SNDU completes instead of walking it as a new
-    /// packed SNDU: RFC 4326 §6/§7 only lets an SNDU start where the Payload
-    /// Pointer of a PUSI=1 packet says one does — never mid-continuation
-    /// (ULE-W4, #1120).
-    fn maybe_finish(&mut self, allow_packing: bool, out: &mut Vec<Vec<u8>>) {
-        if self.expected == 0 && self.partial.len() >= BASE_HEADER_LEN {
-            // We had buffered only a fragment of the header; now compute length.
-            let first = u16::from_be_bytes([self.partial[0], self.partial[1]]);
-            let length = (first & LENGTH_MASK) as usize;
-            self.expected = BASE_HEADER_LEN + length;
-        }
-        if self.expected != 0 && self.partial.len() >= self.expected {
-            let total = self.expected;
-            // Split the tail off and hand the completed SNDU out by move:
-            // no byte of it is copied (audit ULE-O1, #1120).
-            let rest: Vec<u8> = self.partial.split_off(total);
-            out.push(core::mem::take(&mut self.partial));
-            self.expected = 0;
-            if !rest.is_empty() {
-                if allow_packing {
-                    // Bytes past the completed SNDU are a packed follow-on
-                    // SNDU (only reached via the PUSI=1 pointer-region path).
-                    self.walk_new_sndus(&rest, out);
-                } else if rest.iter().all(|&b| b == PADDING_BYTE) {
-                    // Genuine trailing padding (including the 0xFFFF End
-                    // Indicator) after a PUSI=0 continuation: nothing more to
-                    // do, already idle.
-                } else {
-                    // Non-padding leftover in a PUSI=0 packet: not a legal
-                    // SNDU start. Discard and return to the Idle State.
-                    self.reset();
-                }
-            }
-        }
+    fn completed(&mut self) -> Vec<Vec<u8>> {
+        core::iter::from_fn(|| self.inner.pop())
+            .map(|unit| unit.to_vec())
+            .collect()
     }
 }
 
@@ -472,5 +388,31 @@ mod tests {
             !rx.in_reassembly(),
             "trailing garbage after a PUSI=0 completion must not start a new partial SNDU"
         );
+    }
+
+    /// A legally repeated continuation packet (same counter, identical
+    /// payload) must not be appended twice (ISO/IEC 13818-1 2.4.3.3).
+    #[test]
+    fn a_duplicated_continuation_packet_yields_the_sndu_once() {
+        let sndu = make_sndu(&[0x5A; 40]);
+        let counter = |v| ContinuityCounter::try_new(v).expect("4-bit");
+        let mut rx = UleReceiver::new();
+        let mut first = alloc::vec![0x00u8];
+        first.extend_from_slice(&sndu[..20]);
+        assert!(
+            rx.push_with_continuity(&first, true, counter(0), false)
+                .1
+                .is_empty()
+        );
+        assert!(
+            rx.push_with_continuity(&sndu[20..30], false, counter(1), false)
+                .1
+                .is_empty()
+        );
+        let (fed, done) = rx.push_with_continuity(&sndu[20..30], false, counter(1), false);
+        assert_eq!(fed, Fed::Duplicate);
+        assert!(done.is_empty());
+        let (_, done) = rx.push_with_continuity(&sndu[30..], false, counter(2), false);
+        assert_eq!(done, [sndu]);
     }
 }

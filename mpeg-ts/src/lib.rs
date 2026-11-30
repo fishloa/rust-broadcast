@@ -18,6 +18,7 @@ pub mod resync;
 pub mod section;
 pub mod ts;
 pub mod ts_dup;
+pub mod unit;
 
 pub use error::{Error, Result};
 pub use owned::OwnedTsPacket;

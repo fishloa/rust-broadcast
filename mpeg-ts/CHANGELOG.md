@@ -19,6 +19,8 @@
 
 ### Added
 
+- `unit::UnitReassembler`: the one reassembler of a payload unit across TS packets (PUSI plus `pointer_field`, the legal-duplicate discard, a synced flag, a caller-supplied maximum unit size) with per-format `Framing` and the typed options `AfterContinuation` and `PointerCheck`. `SectionReassembler` is now built on it (#4402).
+
 - `impl FromStr for Pid` (decimal or `0x` hexadecimal, 13-bit checked) with `ParsePidError` (#4405).
 
 - `ts::payload_range`: the payload byte range of a raw 188-byte packet, which `TsPacket::parse` now uses too (#4409).
@@ -34,6 +36,10 @@
 ### Removed
 
 - `pusi::PusiReassembler` and `DEFAULT_MAX_UNIT_SIZE` re-export: no consumer in the workspace (`PesAssembler` wraps `broadcast_common::pusi::PusiAccumulator` directly) (#4404).
+
+### Fixed
+
+- `SectionReassembler::feed_with_continuity` discards a repeat only when the payload is identical as well as the counter (ISO/IEC 13818-1 §2.4.3.3), and also a repeated PUSI packet; a same-counter packet with different bytes is appended (#4402).
 
 
 ## [0.10.0] - 2026-11-22
