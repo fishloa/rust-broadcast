@@ -230,7 +230,9 @@ mod tests {
             step: 500,
         };
         let mut packets = PacketReader::new(reader, CHUNK, resync_config());
-        while packets.next().is_some() {}
+        for _ in 0..150 {
+            assert!(packets.next().is_some());
+        }
         assert!(packets.resync.take_losses().is_empty());
         assert!(packets.resync_stats().resyncs > 3, "the input was lossy");
     }

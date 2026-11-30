@@ -423,10 +423,12 @@ mod tests {
     fn a_legal_duplicate_continuation_is_discarded_once() {
         for after in [AfterContinuation::DiscardRest, AfterContinuation::ParseRest] {
             let mut r = reasm(after, PointerCheck::Authoritative);
-            r.feed(&[0, 5, 1, 2], true, cc(0));
-            r.feed(&[3, 4, 5], false, cc(1));
-            r.feed(&[3, 4, 5], false, cc(1));
-            assert_eq!(drain(&mut r), [[5, 1, 2, 3, 4, 5]], "{after}");
+            r.feed(&[0, 8, 1, 2], true, cc(0));
+            r.feed(&[3, 4], false, cc(1));
+            let repeat = r.feed(&[3, 4], false, cc(1));
+            assert_eq!(repeat, Fed::Duplicate);
+            r.feed(&[5, 6, 7, 8], false, cc(2));
+            assert_eq!(drain(&mut r), [[8, 1, 2, 3, 4, 5, 6, 7, 8]], "{after}");
         }
     }
 
