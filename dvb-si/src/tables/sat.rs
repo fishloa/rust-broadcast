@@ -3818,7 +3818,7 @@ mod tests {
 
     #[test]
     fn serialized_len_is_the_encoded_length_and_an_overlong_body_is_rejected() {
-        let sat = oversize_v3(67_764);
+        let sat = oversize_v3(40_000);
         let encoded = sat_body_bytes(&sat.body).unwrap().len();
         assert_eq!(
             sat.serialized_len(),
