@@ -78,7 +78,10 @@ use broadcast_common::stage::Timestamp;
 use broadcast_core::damage::{ByteRange, Damage, DamageKind, DamagePolicy, Severity};
 use broadcast_core::timescale::Timescale;
 use broadcast_core::wire::u16_at;
-use mpeg_ps::{PsEvent, PsLimits, PsScanner};
+use mpeg_ps::{PsEvent, PsScanner};
+
+/// The PES scanner bounds [`PsDemuxLimits::scanner`] carries.
+pub use mpeg_ps::PsLimits;
 
 use crate::TrackId;
 use crate::demux_damage;
@@ -163,37 +166,54 @@ const DEFAULT_FRAME_DURATION: i128 = 3600;
 
 /// The caller's hostile-input bounds for [`StreamingPsDemux`].
 ///
-/// Every bound is a cap on what one stream may hold while it waits for a
-/// configuration unit. They are not policy: a conformant stream resolves its
-/// config in its first access unit.
+/// Every bound is a cap on what one elementary stream may hold: a conformant
+/// stream resolves its config in its first access unit and announces at
+/// once, so the bounds are reached only by damaged or hostile input. There is
+/// no default: the caller states each one. Reaching a bound is never fatal:
+/// the stream that cannot proceed is reported as a [`Damage`] and dropped, and
+/// the other streams play on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PsDemuxLimits {
-    /// Largest elementary-stream prefix buffered while a video codec / config is
-    /// still undecided. Default 1 MiB.
+    /// Largest elementary-stream prefix examined while a stream's codec or
+    /// config is still undecided: the video probe, and the AC-3 bytes searched
+    /// for a first syncframe. An AC-3 substream with no syncframe within it is
+    /// dropped.
     pub max_probe_bytes: usize,
-    /// Most samples one elementary stream may hold while an earlier stream has
-    /// not yet announced (track order is first-seen order). Default 4096.
+    /// Most samples (access units) one elementary stream may hold before its
+    /// track is announced. Track order is first-seen order, so a stream that
+    /// configures waits for the streams seen before it; past this bound the
+    /// earlier streams that have not configured are dropped, and a stream that
+    /// cannot configure itself is dropped.
     pub max_held_samples: usize,
+    /// Most bytes of access units one elementary stream may hold before its
+    /// track is announced, enforced as [`Self::max_held_samples`] is.
+    pub max_held_bytes: usize,
+    /// Largest single access unit: one H.264 NAL or access unit still open,
+    /// or one MPEG-2 picture without its next `picture_start_code`. A larger
+    /// unit is dropped and the stream resynchronises on the next unit.
+    pub max_unit_bytes: usize,
     /// The PES scanner's own bounds.
     pub scanner: PsLimits,
 }
 
 impl PsDemuxLimits {
-    /// The hostile-input defaults.
+    /// The caller's bounds, one argument per field.
     #[must_use]
-    pub const fn new() -> Self {
+    pub const fn new(
+        max_probe_bytes: usize,
+        max_held_samples: usize,
+        max_held_bytes: usize,
+        max_unit_bytes: usize,
+        scanner: PsLimits,
+    ) -> Self {
         Self {
-            max_probe_bytes: 1 << 20,
-            max_held_samples: 4096,
-            scanner: PsLimits::new(),
+            max_probe_bytes,
+            max_held_samples,
+            max_held_bytes,
+            max_unit_bytes,
+            scanner,
         }
-    }
-}
-
-impl Default for PsDemuxLimits {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -336,22 +356,10 @@ pub struct StreamingPsDemux {
     damage_policy: DamagePolicy,
 }
 
-impl Default for StreamingPsDemux {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl StreamingPsDemux {
-    /// A demuxer with the default [`PsDemuxLimits`].
+    /// A demuxer bounded by the caller's `limits`.
     #[must_use]
-    pub fn new() -> Self {
-        Self::with_limits(PsDemuxLimits::default())
-    }
-
-    /// A demuxer bounded by `limits`.
-    #[must_use]
-    pub fn with_limits(limits: PsDemuxLimits) -> Self {
+    pub fn new(limits: PsDemuxLimits) -> Self {
         Self {
             scanner: PsScanner::new(limits.scanner),
             state: DemuxState::new(limits),
@@ -430,6 +438,9 @@ impl StreamingPsDemux {
         let mut findings = broadcast_bitstream::Findings::new();
         for stream in &mut self.state.streams {
             findings.absorb(stream.take_findings());
+            self.state
+                .events
+                .extend(stream.reports.drain(..).map(DemuxEvent::damage));
         }
         for finding in findings.into_vec() {
             self.state
@@ -602,6 +613,7 @@ impl DemuxState {
                 self.streams[index].findings_base = position;
                 self.streams[index].push_video(pes.payload, pts, dts, &self.limits)?;
                 self.try_announce();
+                self.enforce_hold(index);
                 Ok(())
             }
             Codec::Private => self.on_private_pes(stream_id, &pes, pts, dts),
@@ -662,6 +674,7 @@ impl DemuxState {
             stream.push_ac3(body, pts, dts, &self.limits)?;
         }
         self.try_announce();
+        self.enforce_hold(index);
         Ok(())
     }
 
@@ -714,6 +727,43 @@ impl DemuxState {
         }
     }
 
+    /// Keep what the stream at `index` holds before its announcement within
+    /// the caller's [`PsDemuxLimits`]: past the bound, the earlier streams it
+    /// waits for are dropped, and then the stream itself when it still cannot
+    /// announce.
+    fn enforce_hold(&mut self, index: usize) {
+        let Some(stream) = self.streams.get(index) else {
+            return;
+        };
+        if stream.announced || stream.resolved || !stream.over_hold(&self.limits) {
+            return;
+        }
+        if stream.config_ready() {
+            for blocking in self.announce_cursor..index {
+                let head = &self.streams[blocking];
+                if !head.announced && !head.resolved {
+                    self.abandon(blocking);
+                }
+            }
+            self.try_announce();
+        }
+        let stream = &self.streams[index];
+        if !stream.announced && !stream.resolved && stream.over_hold(&self.limits) {
+            self.abandon(index);
+            self.try_announce();
+        }
+    }
+
+    /// Drop a stream that will not be announced, and say so.
+    fn abandon(&mut self, index: usize) {
+        self.streams[index].abandon();
+        self.events.push_back(DemuxEvent::damage(Damage::new(
+            DamageKind::TrackDropped,
+            Severity::Degraded,
+            "Program Stream elementary stream held past the caller's limit before its track was announced",
+        )));
+    }
+
     fn finish_streams(&mut self) -> Result<()> {
         for stream in &mut self.streams {
             stream.finish(&self.limits)?;
@@ -747,7 +797,7 @@ struct Stream {
     announced: bool,
     /// No track will ever be produced for this stream.
     resolved: bool,
-    pending: VecDeque<Sample>,
+    pending: HeldSamples,
     video: VideoTiming,
     ac3_info: Option<Ac3SyncframeInfo>,
     ac3_timescale: Timescale,
@@ -758,6 +808,44 @@ struct Stream {
     findings: broadcast_bitstream::Findings,
     /// Input position of the PES whose bytes produced the current findings.
     findings_base: u64,
+    /// Damage this stream met that the demuxer has not yet published.
+    reports: Vec<Damage>,
+}
+
+/// The samples one stream holds until its track is announced, with their
+/// byte total.
+struct HeldSamples {
+    samples: VecDeque<Sample>,
+    bytes: usize,
+}
+
+impl HeldSamples {
+    fn new() -> Self {
+        Self {
+            samples: VecDeque::new(),
+            bytes: 0,
+        }
+    }
+
+    fn push_back(&mut self, sample: Sample) {
+        self.bytes = self.bytes.saturating_add(sample.data.len());
+        self.samples.push_back(sample);
+    }
+
+    fn pop_front(&mut self) -> Option<Sample> {
+        let sample = self.samples.pop_front()?;
+        self.bytes = self.bytes.saturating_sub(sample.data.len());
+        Some(sample)
+    }
+
+    fn len(&self) -> usize {
+        self.samples.len()
+    }
+
+    fn clear(&mut self) {
+        self.samples.clear();
+        self.bytes = 0;
+    }
 }
 
 impl Stream {
@@ -772,7 +860,7 @@ impl Stream {
             track_id: None,
             announced: false,
             resolved: false,
-            pending: VecDeque::new(),
+            pending: HeldSamples::new(),
             video: VideoTiming::new(),
             ac3_info: None,
             ac3_timescale: VIDEO_TIMESCALE,
@@ -781,7 +869,43 @@ impl Stream {
             ac3_ticks_since_anchor: 0,
             findings: broadcast_bitstream::Findings::new(),
             findings_base: 0,
+            reports: Vec::new(),
         }
+    }
+
+    /// Whether the stream holds more than the caller allows before its track
+    /// is announced.
+    fn over_hold(&self, limits: &PsDemuxLimits) -> bool {
+        let samples = self
+            .pending
+            .len()
+            .saturating_add(self.video.units.len())
+            .saturating_add(self.video.ready.len());
+        let bytes = self.pending.bytes.saturating_add(self.video.held_bytes);
+        samples > limits.max_held_samples || bytes > limits.max_held_bytes
+    }
+
+    /// Give the stream up: it will produce no track, and nothing it carries
+    /// later is kept.
+    fn abandon(&mut self) {
+        self.codec = Codec::Skipped;
+        self.body = Body::Skipped;
+        self.resolved = true;
+        self.stamps.clear();
+        self.pending.clear();
+        self.video.clear_held();
+    }
+
+    /// Drop every queued stamp at or before `offset` except the first: the
+    /// next unit starts at or after `offset` and takes only the first of them.
+    fn prune_stamps(&mut self, offset: u64) {
+        let mut first = true;
+        self.stamps.retain(|stamp| {
+            if stamp.offset > offset {
+                return true;
+            }
+            core::mem::replace(&mut first, false)
+        });
     }
 
     /// Take what the codec splitters on this stream skipped.
@@ -912,6 +1036,9 @@ impl Stream {
         dts: Option<u64>,
         limits: &PsDemuxLimits,
     ) -> Result<()> {
+        if matches!(self.body, Body::Skipped) {
+            return Ok(());
+        }
         let offset = self.es_len;
         self.push_stamp(offset, pts, dts);
         self.es_len += payload.len() as u64;
@@ -924,29 +1051,44 @@ impl Stream {
                     else {
                         return Ok(());
                     };
-                    self.body = Body::H264(H264State::new(&probe)?);
+                    self.body = Body::H264(H264State::new(limits.max_unit_bytes));
+                    self.push_h264(&probe);
                 }
                 Some(VideoKind::Mpeg2) => {
                     let Body::VideoProbe(probe) = core::mem::replace(&mut self.body, Body::Skipped)
                     else {
                         return Ok(());
                     };
-                    self.body = Body::Mpeg2(Mpeg2State::new(&probe)?);
+                    self.body = Body::Mpeg2(Mpeg2State::new(&probe, limits.max_unit_bytes)?);
                 }
                 None => return Ok(()),
             }
             return self.collect_video_units(limits);
         }
         match &mut self.body {
-            Body::H264(state) => {
-                state.push(payload)?;
-                let findings = core::mem::take(&mut state.findings);
-                self.findings.absorb(findings);
-            }
+            Body::H264(_) => self.push_h264(payload),
             Body::Mpeg2(state) => state.push(payload),
             _ => return Ok(()),
         }
         self.collect_video_units(limits)
+    }
+
+    /// Feed the H.264 splitter. A NAL or access unit past the caller's
+    /// [`PsDemuxLimits::max_unit_bytes`] is dropped and reported, and the
+    /// splitter starts again at the next start code.
+    fn push_h264(&mut self, payload: &[u8]) {
+        let es_len = self.es_len;
+        let Body::H264(state) = &mut self.body else {
+            return;
+        };
+        let overflow = state.push(payload).is_err();
+        let findings = core::mem::take(&mut state.findings);
+        self.findings.absorb(findings);
+        if overflow {
+            let dropped = state.drop_open_unit(es_len);
+            self.stamps.clear();
+            self.reports.push(unit_limit_damage(dropped));
+        }
     }
 
     fn is_h264(&self) -> bool {
@@ -983,6 +1125,7 @@ impl Stream {
                 mpeg2_is_sync(&data)
             };
             self.video.note_stamp(index, dts);
+            self.video.held_bytes = self.video.held_bytes.saturating_add(data.len());
             self.video.units.push_back(PendingAu {
                 index,
                 data,
@@ -992,8 +1135,13 @@ impl Stream {
                 display,
             });
         }
+        if let Body::Mpeg2(state) = &mut self.body {
+            for dropped in state.dropped.drain(..) {
+                self.reports.push(unit_limit_damage(dropped));
+            }
+        }
         let h264 = self.is_h264();
-        self.video.finalize(h264, false, limits.max_held_samples);
+        self.video.finalize(h264, false, limits);
         self.video.drain_samples(h264, &mut self.pending)
     }
 
@@ -1006,6 +1154,9 @@ impl Stream {
         dts: Option<u64>,
         limits: &PsDemuxLimits,
     ) -> Result<()> {
+        if !matches!(self.body, Body::Ac3(_)) {
+            return Ok(());
+        }
         let offset = self.es_len;
         self.push_stamp(offset, pts, dts);
         self.es_len += payload.len() as u64;
@@ -1014,37 +1165,54 @@ impl Stream {
                 return Ok(());
             };
             state.push(payload);
-            if self.ac3_info.is_none() {
-                state.decide()
-            } else {
+            if self.ac3_info.is_some() {
                 Decision::Pending
+            } else {
+                match state.decide() {
+                    Decision::Pending if state.probed > limits.max_probe_bytes => {
+                        self.reports.push(Damage::new(
+                            DamageKind::TrackDropped,
+                            Severity::Degraded,
+                            "AC-3 substream with no syncframe within the caller's probe limit",
+                        ));
+                        Decision::Failed
+                    }
+                    decision => decision,
+                }
             }
         };
         match decision {
             Decision::Failed => {
-                self.resolved = true;
-                self.body = Body::Skipped;
+                self.abandon();
                 return Ok(());
             }
             Decision::Decided(info) if self.ac3_info.is_none() => {
                 self.ac3_info = Some(info);
                 self.ac3_timescale = Timescale::try_new(info.sample_rate())?;
             }
-            Decision::Pending if self.ac3_info.is_none() => return Ok(()),
+            Decision::Pending if self.ac3_info.is_none() => {
+                if let Body::Ac3(state) = &self.body {
+                    let base = state.base;
+                    self.prune_stamps(base);
+                }
+                return Ok(());
+            }
             _ => {}
         }
         let mut frames = Vec::new();
+        let mut base = None;
         if let Body::Ac3(state) = &mut self.body {
             while let Some(frame) = state.pop_frame() {
                 frames.push(frame);
             }
+            base = Some(state.base);
         }
         for (frame_offset, frame) in frames {
             let sample = self.build_ac3_sample(frame_offset, frame);
-            if self.pending.len() >= limits.max_held_samples {
-                return Err(limit_error("AC-3 samples held before track announcement"));
-            }
             self.pending.push_back(sample);
+        }
+        if let Some(base) = base {
+            self.prune_stamps(base);
         }
         Ok(())
     }
@@ -1106,7 +1274,7 @@ impl Stream {
             self.collect_video_units(limits)?;
             if self.config_ready() {
                 let h264 = self.is_h264();
-                self.video.finalize(h264, true, limits.max_held_samples);
+                self.video.finalize(h264, true, limits);
                 self.video.drain_samples(h264, &mut self.pending)?;
                 self.video.emit_tail(h264, &mut self.pending)?;
             }
@@ -1116,8 +1284,7 @@ impl Stream {
         }
         if !self.config_ready() {
             self.resolved = true;
-            self.video.units.clear();
-            self.video.ready.clear();
+            self.video.clear_held();
         }
         Ok(())
     }
@@ -1157,6 +1324,8 @@ struct VideoTiming {
     /// The last decode time resolved from a held access unit, so a stamp that
     /// a resync bound to the wrong unit cannot move the timeline backwards.
     last_resolved: Option<i128>,
+    /// Bytes of the access units in `units` and `ready`.
+    held_bytes: usize,
 }
 
 impl VideoTiming {
@@ -1172,7 +1341,20 @@ impl VideoTiming {
             frame_dur: None,
             last_dts: None,
             last_resolved: None,
+            held_bytes: 0,
         }
+    }
+
+    fn clear_held(&mut self) {
+        self.units.clear();
+        self.ready.clear();
+        self.held_bytes = 0;
+    }
+
+    fn pop_ready(&mut self) -> Option<ReadyAu> {
+        let au = self.ready.pop_front()?;
+        self.held_bytes = self.held_bytes.saturating_sub(au.data.len());
+        Some(au)
     }
 
     fn scan_parameter_sets(&mut self, data: &[u8]) {
@@ -1257,12 +1439,14 @@ impl VideoTiming {
 
     /// Resolve every held access unit's timing once it is knowable, then (when
     /// `force`) everything that is left.
-    fn finalize(&mut self, h264: bool, force: bool, held_limit: usize) {
+    fn finalize(&mut self, h264: bool, force: bool, limits: &PsDemuxLimits) {
         if self.units.is_empty() {
             return;
         }
         let timing_ready = self.first_stamp.is_some() && self.frame_dur.is_some();
-        if !force && !timing_ready && self.units.len() < held_limit {
+        let within_hold =
+            self.units.len() < limits.max_held_samples && self.held_bytes <= limits.max_held_bytes;
+        if !force && !timing_ready && within_hold {
             return;
         }
         if h264 {
@@ -1285,6 +1469,7 @@ impl VideoTiming {
             let pts = au.pts.unwrap_or(dts);
             let display = if h264 {
                 let Some(tracker) = self.tracker.as_mut() else {
+                    self.held_bytes = self.held_bytes.saturating_sub(au.data.len());
                     continue;
                 };
                 tracker.observe(&au.data);
@@ -1304,9 +1489,9 @@ impl VideoTiming {
 
     /// Emit every sample whose duration (the gap to the next decode time) is
     /// now known.
-    fn drain_samples(&mut self, h264: bool, out: &mut VecDeque<Sample>) -> Result<()> {
+    fn drain_samples(&mut self, h264: bool, out: &mut HeldSamples) -> Result<()> {
         while self.ready.len() >= SAMPLES_PER_DURATION {
-            let Some(front) = self.ready.pop_front() else {
+            let Some(front) = self.pop_ready() else {
                 break;
             };
             let next_dts = self.ready.front().map_or(front.dts, |next| next.dts);
@@ -1319,8 +1504,8 @@ impl VideoTiming {
 
     /// Emit the final sample: its duration is the previous decode gap, as the
     /// whole-buffer `frame_duration` did.
-    fn emit_tail(&mut self, h264: bool, out: &mut VecDeque<Sample>) -> Result<()> {
-        let Some(front) = self.ready.pop_front() else {
+    fn emit_tail(&mut self, h264: bool, out: &mut HeldSamples) -> Result<()> {
+        let Some(front) = self.pop_ready() else {
             return Ok(());
         };
         let duration = match self.last_dts {
@@ -1392,40 +1577,32 @@ fn has_valid_avc_sps(data: &[u8]) -> bool {
     })
 }
 
-/// Upper bound `StreamingPsDemux` passes to the Annex B splitter: one still-open
-/// NAL or one assembled access unit may not exceed this before completing. Far
-/// above any real coded picture.
-const MAX_OPEN_NAL_BYTES: usize = 64 * 1024 * 1024;
-
 /// Incremental H.264 Annex B access-unit splitter plus the absolute elementary
 /// stream offset of the next unit.
 struct H264State {
     splitter: AccessUnitSplitter,
+    /// The caller's [`PsDemuxLimits::max_unit_bytes`].
+    max_unit_bytes: usize,
     cursor: Option<u64>,
     /// Bytes from the ES start kept until the first start code is found.
     pre_scan: Vec<u8>,
+    /// Access units completed before the splitter was restarted, with their
+    /// offsets.
+    carried: VecDeque<(u64, Vec<u8>)>,
     /// Access units the splitter could not delimit.
     findings: broadcast_bitstream::Findings,
 }
 
 impl H264State {
-    fn new(probe: &[u8]) -> Result<Self> {
-        let mut splitter =
-            AccessUnitSplitter::with_max_open_nal_bytes(NalCodec::Avc, MAX_OPEN_NAL_BYTES);
-        splitter.push(probe)?;
-        let cursor = first_nal_start(probe).map(|offset| offset as u64);
-        let mut pre_scan = Vec::new();
-        if cursor.is_none() {
-            pre_scan.extend_from_slice(probe);
-        }
-        let mut state = Self {
-            splitter,
-            cursor,
-            pre_scan,
+    fn new(max_unit_bytes: usize) -> Self {
+        Self {
+            splitter: AccessUnitSplitter::with_max_open_nal_bytes(NalCodec::Avc, max_unit_bytes),
+            max_unit_bytes,
+            cursor: None,
+            pre_scan: Vec::new(),
+            carried: VecDeque::new(),
             findings: broadcast_bitstream::Findings::new(),
-        };
-        state.absorb_findings();
-        Ok(state)
+        }
     }
 
     /// Move what the splitter skipped into this stream's findings.
@@ -1436,17 +1613,35 @@ impl H264State {
 
     fn reanchor(&mut self, offset: u64) {
         self.splitter =
-            AccessUnitSplitter::with_max_open_nal_bytes(NalCodec::Avc, MAX_OPEN_NAL_BYTES);
+            AccessUnitSplitter::with_max_open_nal_bytes(NalCodec::Avc, self.max_unit_bytes);
         self.cursor = Some(offset);
         self.pre_scan.clear();
     }
 
+    /// The splitter refused a unit past the caller's bound: keep the units it
+    /// had completed, drop the open one and restart at `es_len`. Returns the
+    /// dropped byte range of the elementary stream.
+    fn drop_open_unit(&mut self, es_len: u64) -> ByteRange {
+        while let Some(unit) = self.pop() {
+            self.carried.push_back(unit);
+        }
+        let from = self.cursor.unwrap_or(0).min(es_len);
+        self.reanchor(es_len);
+        ByteRange::new(from, es_len - from)
+    }
+
     fn push(&mut self, payload: &[u8]) -> Result<()> {
-        self.splitter.push(payload)?;
+        let pushed = self.splitter.push(payload);
         self.absorb_findings();
+        pushed?;
         if self.cursor.is_none() {
+            let from = self.pre_scan.len().saturating_sub(START_CODE_PREFIX.len());
             self.pre_scan.extend_from_slice(payload);
-            if let Some(offset) = first_nal_start(&self.pre_scan) {
+            if let Some(relative) = first_nal_start(&self.pre_scan[from..]) {
+                let mut offset = from + relative;
+                while offset > 0 && self.pre_scan[offset - 1] == 0 {
+                    offset -= 1;
+                }
                 self.cursor = Some(offset as u64);
                 self.pre_scan.clear();
             }
@@ -1455,6 +1650,9 @@ impl H264State {
     }
 
     fn pop(&mut self) -> Option<(u64, Vec<u8>)> {
+        if let Some(unit) = self.carried.pop_front() {
+            return Some(unit);
+        }
         let unit = self.splitter.pop()?;
         let start = self.cursor.unwrap_or(0);
         self.cursor = Some(start.saturating_add(unit.len() as u64));
@@ -1478,12 +1676,21 @@ struct Mpeg2State {
     /// Whether a `picture_start_code` has passed: the prologue before the first
     /// picture belongs to the first unit.
     first_picture: bool,
+    /// Where the next `picture_start_code` search starts: every earlier
+    /// position is known not to begin one.
     search_from: usize,
     flushing: bool,
+    /// The caller's [`PsDemuxLimits::max_unit_bytes`].
+    max_unit_bytes: usize,
+    /// While a unit past the bound is being dropped: the ES offset the drop
+    /// began at. Bytes are discarded up to the next `picture_start_code`.
+    dropping_from: Option<u64>,
+    /// Byte ranges dropped since the stream last collected them.
+    dropped: Vec<ByteRange>,
 }
 
 impl Mpeg2State {
-    fn new(probe: &[u8]) -> Result<Self> {
+    fn new(probe: &[u8], max_unit_bytes: usize) -> Result<Self> {
         let Ok(seq) = Mpeg2SeqHeader::find(probe) else {
             return Err(Error::InvalidInput("ps: MPEG-2 sequence header not found"));
         };
@@ -1500,10 +1707,14 @@ impl Mpeg2State {
             first_picture: false,
             search_from: 0,
             flushing: false,
+            max_unit_bytes,
+            dropping_from: None,
+            dropped: Vec::new(),
         })
     }
 
     fn reanchor(&mut self, offset: u64) {
+        self.finish_drop();
         self.buf.clear();
         self.base = offset;
         self.first_picture = false;
@@ -1514,8 +1725,28 @@ impl Mpeg2State {
         self.buf.extend_from_slice(payload);
     }
 
+    /// Discard the first `len` buffered bytes.
+    fn discard(&mut self, len: usize) {
+        self.buf.drain(..len);
+        self.base = self.base.saturating_add(len as u64);
+        self.search_from = self.search_from.saturating_sub(len);
+    }
+
+    /// Record the range a finished drop covered.
+    fn finish_drop(&mut self) {
+        if let Some(from) = self.dropping_from.take() {
+            self.dropped
+                .push(ByteRange::new(from, self.base.saturating_sub(from)));
+        }
+    }
+
     fn pop(&mut self) -> Option<(u64, Vec<u8>)> {
         if self.flushing {
+            if self.dropping_from.is_some() {
+                let len = self.buf.len();
+                self.discard(len);
+                self.finish_drop();
+            }
             if self.buf.is_empty() {
                 return None;
             }
@@ -1525,7 +1756,20 @@ impl Mpeg2State {
             return Some((start, data));
         }
         loop {
-            let position = find_picture_start(&self.buf, self.search_from)?;
+            let Some(position) = find_picture_start(&self.buf, self.search_from) else {
+                self.search_from = self
+                    .search_from
+                    .max(self.buf.len().saturating_sub(START_CODE_BYTE_OFFSET));
+                self.bound_open_unit();
+                return None;
+            };
+            if self.dropping_from.is_some() {
+                self.discard(position);
+                self.finish_drop();
+                self.first_picture = true;
+                self.search_from = START_CODE_LEN;
+                continue;
+            }
             if !self.first_picture {
                 self.first_picture = true;
                 self.search_from = position.saturating_add(START_CODE_LEN);
@@ -1542,6 +1786,20 @@ impl Mpeg2State {
             self.base = self.base.saturating_add(data.len() as u64);
             return Some((start, data));
         }
+    }
+
+    /// Keep the open unit within the caller's bound: past it, drop what is
+    /// buffered except the bytes a start code split across the next push could
+    /// begin in.
+    fn bound_open_unit(&mut self) {
+        let len = self.buf.len();
+        if self.dropping_from.is_none() && len <= self.max_unit_bytes {
+            return;
+        }
+        if self.dropping_from.is_none() {
+            self.dropping_from = Some(self.base);
+        }
+        self.discard(len.saturating_sub(START_CODE_BYTE_OFFSET));
     }
 
     fn finish(&mut self) {
@@ -1574,6 +1832,8 @@ struct Ac3State {
     base: u64,
     info: Option<Ac3SyncframeInfo>,
     checked: bool,
+    /// Bytes examined for the first syncframe.
+    probed: usize,
 }
 
 impl Ac3State {
@@ -1583,6 +1843,7 @@ impl Ac3State {
             base: 0,
             info: None,
             checked: false,
+            probed: 0,
         }
     }
 
@@ -1592,16 +1853,21 @@ impl Ac3State {
     }
 
     fn push(&mut self, payload: &[u8]) {
+        if self.info.is_none() {
+            self.probed = self.probed.saturating_add(payload.len());
+        }
         self.buf.extend_from_slice(payload);
     }
 
     /// Recover the substream's config from the first syncword, exactly as
-    /// `Ac3SyncframeInfo::from_es` did over the whole buffer.
+    /// `Ac3SyncframeInfo::from_es` did over the whole buffer. Bytes that
+    /// cannot begin a syncword are discarded, so each is searched once.
     fn decide(&mut self) -> Decision {
         if self.checked {
             return self.info.map_or(Decision::Failed, Decision::Decided);
         }
         let Some(offset) = find_ac3_syncword(&self.buf) else {
+            self.skip_to_syncword(0);
             return Decision::Pending;
         };
         match Ac3SyncframeInfo::from_es(&self.buf[offset..]) {
@@ -1624,7 +1890,7 @@ impl Ac3State {
                 return None;
             }
             if !self.buf.starts_with(&AC3_SYNCWORD_WIRE_BYTES) {
-                self.drop_byte();
+                self.skip_to_syncword(0);
                 continue;
             }
             match Ac3SyncframeInfo::parse_at(&self.buf, 0) {
@@ -1638,19 +1904,28 @@ impl Ac3State {
                         self.base = self.base.saturating_add(len as u64);
                         return Some((start, frame));
                     }
-                    _ => self.drop_byte(),
+                    _ => self.skip_to_syncword(1),
                 },
                 Err(broadcast_bitstream::Error::BufferTooShort(_)) => return None,
-                Err(_) => self.drop_byte(),
+                Err(_) => self.skip_to_syncword(1),
             }
         }
     }
 
-    fn drop_byte(&mut self) {
-        if !self.buf.is_empty() {
-            self.buf.drain(..1);
-            self.base = self.base.saturating_add(1);
-        }
+    /// Discard the buffered bytes before the next syncword at or after
+    /// `from`, or, when none is buffered, all but the last byte (which may
+    /// begin one).
+    fn skip_to_syncword(&mut self, from: usize) {
+        let from = from.min(self.buf.len());
+        let len = match find_ac3_syncword(&self.buf[from..]) {
+            Some(position) => from + position,
+            None => self
+                .buf
+                .len()
+                .saturating_sub(AC3_SYNCWORD_WIRE_BYTES.len() - 1),
+        };
+        self.buf.drain(..len);
+        self.base = self.base.saturating_add(len as u64);
     }
 }
 
@@ -1672,8 +1947,14 @@ fn au_is_idr(access_unit: &[u8]) -> bool {
     })
 }
 
-fn limit_error(what: &'static str) -> Error {
-    Error::InvalidInput(what)
+/// The damage a unit past [`PsDemuxLimits::max_unit_bytes`] is reported as.
+fn unit_limit_damage(dropped: ByteRange) -> Damage {
+    Damage::new(
+        DamageKind::LimitReached,
+        Severity::Degraded,
+        "Program Stream access unit past the caller's unit limit",
+    )
+    .at_byte_range(dropped)
 }
 
 #[cfg(test)]
@@ -1767,7 +2048,7 @@ mod h264_config_tests {
 
     /// Drive the stage over `data` and return its events.
     fn drive(data: &[u8]) -> Vec<DemuxEvent> {
-        let mut demux = StreamingPsDemux::new();
+        let mut demux = StreamingPsDemux::new(test_limits());
         demux
             .feed(data, broadcast_common::stage::Timestamp::ZERO)
             .expect("feed");
@@ -1942,7 +2223,7 @@ mod interpolate_tests {
         timing.note_stamp(6, Some(90_000 + 4 * 3_600));
         assert_eq!(timing.frame_dur, Some(3_600));
 
-        timing.finalize(false, true, 4096);
+        timing.finalize(false, true, &test_limits());
         let dts: Vec<i128> = timing.ready.iter().map(|au| au.dts).collect();
         assert_eq!(dts[0], 90_000 - 2 * 3_600);
         assert_eq!(dts[1], 90_000 - 3_600);
@@ -1962,7 +2243,7 @@ mod interpolate_tests {
         descending.note_stamp(0, Some(90_000));
         descending.note_stamp(2, Some(90_000 - 7_200));
         assert_eq!(descending.frame_dur, None);
-        descending.finalize(false, true, 4096);
+        descending.finalize(false, true, &test_limits());
         let dts: Vec<i128> = descending.ready.iter().map(|au| au.dts).collect();
         assert_eq!(dts[0], 90_000);
         assert_eq!(dts[1], 90_000 + 3_600);
@@ -1974,7 +2255,7 @@ mod interpolate_tests {
         repeated.note_stamp(0, Some(90_000));
         repeated.note_stamp(2, Some(90_000));
         assert_eq!(repeated.frame_dur, None);
-        repeated.finalize(false, true, 4096);
+        repeated.finalize(false, true, &test_limits());
         let dts: Vec<i128> = repeated.ready.iter().map(|au| au.dts).collect();
         assert_eq!(dts[2], 90_000 + 2 * 3_600);
     }
@@ -2065,7 +2346,7 @@ mod private1_tests {
 
     /// Drive the stage over `data` and return its events.
     fn drive(data: &[u8]) -> Vec<DemuxEvent> {
-        let mut demux = StreamingPsDemux::new();
+        let mut demux = StreamingPsDemux::new(test_limits());
         demux
             .feed(data, broadcast_common::stage::Timestamp::ZERO)
             .expect("feed");
@@ -2174,6 +2455,9 @@ mod private1_tests {
                 first_picture: false,
                 search_from: 0,
                 flushing: false,
+                max_unit_bytes: usize::MAX,
+                dropping_from: None,
+                dropped: Vec::new(),
             };
             let mut out = Vec::new();
             while let Some((start, unit)) = state.pop() {
@@ -2260,15 +2544,35 @@ mod private1_tests {
     }
 }
 
+/// The bounds the in-crate tests run with: the values the `transmux` CLI uses.
 #[cfg(test)]
-mod tests {
-    use super::MAX_OPEN_NAL_BYTES;
+fn test_limits() -> PsDemuxLimits {
+    PsDemuxLimits::new(1 << 20, 4096, 256 << 20, 64 << 20, PsLimits::new())
+}
 
-    /// The bound the demuxer passes to the splitter is a literal 64 MiB, not
-    /// an accidental ~1 MiB. It moved here from the splitter when the limit
-    /// became the caller's.
+#[cfg(test)]
+mod unit_limit_tests {
+    use super::*;
+
+    /// The caller's `max_unit_bytes` reaches the H.264 splitter: a unit past
+    /// it is dropped and reported, not fatal.
     #[test]
-    fn max_open_nal_bytes_is_sixty_four_mib() {
-        assert_eq!(MAX_OPEN_NAL_BYTES, 64 * 1024 * 1024);
+    fn an_h264_unit_past_the_caller_bound_is_dropped_and_reported() {
+        let limits = PsDemuxLimits::new(1 << 20, 4096, 256 << 20, 64, PsLimits::new());
+        let mut stream = Stream::new(
+            Codec::Video,
+            Body::H264(H264State::new(limits.max_unit_bytes)),
+        );
+        let mut unit = vec![0x00, 0x00, 0x01, 0x65, 0x88];
+        unit.resize(200, 0x11);
+        stream
+            .push_video(&unit, Some(0), None, &limits)
+            .expect("an over-long unit is not an error");
+        assert_eq!(stream.reports.len(), 1);
+        assert_eq!(stream.reports[0].kind(), DamageKind::LimitReached);
+        assert_eq!(
+            stream.reports[0].location().byte_range(),
+            Some(ByteRange::new(0, 200))
+        );
     }
 }

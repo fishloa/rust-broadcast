@@ -42,8 +42,10 @@ fn ps_events(
     policy: Option<DamagePolicy>,
 ) -> Result<Vec<DemuxEvent>, transmux::Error> {
     let mut demux = match policy {
-        Some(policy) => StreamingPsDemux::new().with_damage_policy(policy),
-        None => StreamingPsDemux::new(),
+        Some(policy) => {
+            StreamingPsDemux::new(test_harness::collect::ps_limits()).with_damage_policy(policy)
+        }
+        None => StreamingPsDemux::new(test_harness::collect::ps_limits()),
     };
     let mut events = Vec::new();
     for chunk in bytes.chunks(TS_PACKET_LEN) {

@@ -121,7 +121,7 @@ mod ps_demux_copies {
                 // The streaming demuxer is measured the way it is driven: in
                 // bounded chunks, draining each event as it arrives. Holding
                 // the whole file here would measure the test, not the stage.
-                let mut demux = StreamingPsDemux::new();
+                let mut demux = StreamingPsDemux::new(test_harness::collect::ps_limits());
                 let mut samples = Vec::new();
                 let drain = |demux: &mut StreamingPsDemux, samples: &mut Vec<transmux::Sample>| {
                     while let Some(event) = demux.poll() {

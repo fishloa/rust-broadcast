@@ -91,7 +91,13 @@ fn drive_ts(bytes: &[u8]) {
 fn drive_ps(bytes: &[u8]) {
     use broadcast_common::Stage;
     use broadcast_common::stage::Timestamp;
-    let mut demux = transmux::StreamingPsDemux::new();
+    let mut demux = transmux::StreamingPsDemux::new(transmux::PsDemuxLimits::new(
+        64 << 10,
+        256,
+        16 << 20,
+        1 << 20,
+        mpeg_ps::PsLimits::new(),
+    ));
     for piece in bytes.chunks(4096) {
         let _ = demux.feed(piece, Timestamp::ZERO);
     }

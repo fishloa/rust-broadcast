@@ -507,6 +507,14 @@ fn media_from_stage(
     Ok(media)
 }
 
+/// The Program Stream bounds the test suites run with: the `transmux` CLI's
+/// values (a 1 MiB probe, 4096 samples or 256 MiB held per stream, a 64 MiB
+/// largest access unit, the conformant PES maximum).
+#[must_use]
+pub const fn ps_limits() -> transmux::PsDemuxLimits {
+    transmux::PsDemuxLimits::new(1 << 20, 4096, 256 << 20, 64 << 20, mpeg_ps::PsLimits::new())
+}
+
 /// Drive [`StreamingPsDemux`](transmux::StreamingPsDemux) over a whole
 /// in-memory Program Stream image, feeding it in `chunk`-sized pieces, and fold
 /// its events into a [`Collected`].
@@ -525,7 +533,7 @@ pub fn media_from_ps_with_policy(
     policy: broadcast_core::damage::DamagePolicy,
 ) -> Result<Collected, transmux::Error> {
     let chunk = chunk.max(1);
-    let mut demux = transmux::StreamingPsDemux::new().with_damage_policy(policy);
+    let mut demux = transmux::StreamingPsDemux::new(ps_limits()).with_damage_policy(policy);
     for piece in bytes.chunks(chunk) {
         demux.feed(piece, broadcast_common::stage::Timestamp::ZERO)?;
     }

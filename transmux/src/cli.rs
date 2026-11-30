@@ -44,7 +44,7 @@ use crate::mux_stage::{MuxChain, MuxInput, MuxOutput, SegmentOut, TrackPart};
 use crate::pipeline::{FragmentTrackData, build_init_segment, build_media_segment};
 use crate::plan_pass::PlanPass;
 use crate::progressive::ProgressiveMuxStage;
-use crate::ps_demux::StreamingPsDemux;
+use crate::ps_demux::{PsDemuxLimits, StreamingPsDemux};
 use crate::segment_log::{PeriodBoundary, SegmentSummaryLog};
 use crate::segmenter::{MediaClock, Segmenter, choose_anchor};
 use crate::ts_demux::StreamingTsDemux;
@@ -1702,6 +1702,13 @@ const DEFAULT_MOVIE_TIMESCALE_TS: Timescale = broadcast_core::timescale!(DEFAULT
 /// Bytes read from an input to answer one container probe step.
 const PROBE_STEP_BYTES: usize = 4096;
 
+/// The CLI's Program Stream bounds: a 1 MiB codec probe, 4096 samples or
+/// 256 MiB held per stream before its track is announced, and a 64 MiB
+/// largest access unit (the values the demuxer used before they became the
+/// caller's), with the scanner's conformant PES maximum.
+const CLI_PS_DEMUX_LIMITS: PsDemuxLimits =
+    PsDemuxLimits::new(1 << 20, 4096, 256 << 20, 64 << 20, mpeg_ps::PsLimits::new());
+
 /// Probe `reader`'s leading bytes until the container is decided, returning the
 /// bytes consumed (they are replayed when the input cannot seek).
 fn probe_reader<R: Read>(reader: &mut R) -> CliResult<(Container, Vec<u8>)> {
@@ -1851,7 +1858,7 @@ fn drive_seekable<R: Read + Seek>(
             Ok(())
         }
         Container::MpegPs => {
-            let mut demux = StreamingPsDemux::new();
+            let mut demux = StreamingPsDemux::new(CLI_PS_DEMUX_LIMITS);
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {
@@ -1964,7 +1971,7 @@ fn drive_forward<R: Read>(
             Ok(())
         }
         Container::MpegPs => {
-            let mut demux = StreamingPsDemux::new();
+            let mut demux = StreamingPsDemux::new(CLI_PS_DEMUX_LIMITS);
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {

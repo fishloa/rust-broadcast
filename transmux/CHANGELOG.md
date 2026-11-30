@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   feed size stay with the caller). The HLS, DASH and Smooth clients each
   carried their own copy of this fold (issue #4244).
 ### Breaking
+- `StreamingPsDemux::new` takes the caller's `PsDemuxLimits` (`with_limits` and `Default` are removed), and `PsDemuxLimits` has no default: `PsDemuxLimits::new(max_probe_bytes, max_held_samples, max_held_bytes, max_unit_bytes, scanner)` takes every bound. `max_held_bytes` and `max_unit_bytes` are new; the 64 MiB access-unit cap is now `max_unit_bytes`. `ps_demux::PsLimits` re-exports the scanner bounds (#4334, #4335, #4336, #4337).
 - `flv` keeps only the IR bridge: the FLV tag-body syntax (typed video and
   audio tag headers, `read_si24`, `OnMetadata`/`parse_on_metadata`) is now
   `rtmp_runtime::flv`'s (issue #4237). `transmux::on_metadata_body` takes the
@@ -106,6 +107,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `FlvMuxStage::with_metadata_body` writes a caller's body back verbatim.
 
 ### Fixed
+- `StreamingPsDemux` holds nothing that grows with the input (#4334, #4335, #4336, #4337): an H.264 stream with no valid SPS/PPS, and a stream that waits for an earlier stream that never configures, hold at most `max_held_samples`/`max_held_bytes` before the stream that cannot announce is dropped with a `TrackDropped` damage (the others play); an announced stream with no decode timing resolves its held units at the same bounds; an MPEG-2 picture or H.264 unit past `max_unit_bytes` is dropped with a `LimitReached` damage and the stream resynchronises on the next unit, instead of growing (MPEG-2) or failing the demux (H.264); the `picture_start_code` search resumes where it stopped; an AC-3 substream with no syncframe within `max_probe_bytes` is dropped and reported, bytes that cannot begin a syncword are discarded in one pass, and its queued PES timestamps no longer grow. A failed AC-3 substream no longer queues timestamps for every later PES.
 - `Mp4Demux` keeps its refusal of `seig` key rotation now that `isobmff` reads
   such tracks: a track whose `stbl` lists `seig` entries
   (`TrackInfo::encryption_groups`) is dropped and reported

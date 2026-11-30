@@ -51,7 +51,7 @@ fn remux(start_90k: u64, tag: &str) -> Timeline {
     let data = std::fs::read(&path).expect("read generated PS");
     let _ = std::fs::remove_dir_all(&dir);
 
-    let mut demux = StreamingPsDemux::new();
+    let mut demux = StreamingPsDemux::new(test_harness::collect::ps_limits());
     demux
         .feed(&data, Timestamp::ZERO)
         .expect("feed the generated PS");
