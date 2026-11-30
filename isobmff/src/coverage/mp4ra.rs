@@ -624,6 +624,7 @@ pub const TYPED_SAMPLE_ENTRY_BOXES: &[TypedRow] = &[
     TypedRow { code: "svmC" },
     TypedRow { code: "txtC" },
     TypedRow { code: "uriI" },
+    TypedRow { code: "vexu" },
     TypedRow { code: "vpcC" },
     TypedRow { code: "vsib" },
     TypedRow { code: "vttC" },
@@ -942,6 +943,7 @@ pub const TYPED_AUX_INFO_TYPES: &[TypedRow] =
 /// The ColourType codes a held document defines and this crate types.
 pub const TYPED_COLOUR_TYPES: &[TypedRow] = &[
     TypedRow { code: "full" },
+    TypedRow { code: "nclc" },
     TypedRow { code: "nclx" },
     TypedRow { code: "prof" },
     TypedRow { code: "rICC" },
@@ -1581,7 +1583,7 @@ pub const TABLES: &[Table] = &[
         rows: 5,
         typed: &[TypedKind::ColourType],
         untyped_held: &[],
-        untyped_unheld: &["nclc"],
+        untyped_unheld: &[],
         not_applicable: &[],
     },
     Table {
@@ -1934,8 +1936,7 @@ pub const TABLES: &[Table] = &[
         ],
         untyped_held: &[
             "6vpC", "a3dC", "almo", "clev", "disi", "ecam", "icam", "maeI", "maeM", "mhaD", "mhaP",
-            "mvcC", "mvcP", "mvdC", "pcmC", "snuc", "splz", "svcC", "svcP", "v3cC", "v3tC", "vexu",
-            "vwid",
+            "mvcC", "mvcP", "mvdC", "pcmC", "snuc", "splz", "svcC", "svcP", "v3cC", "v3tC", "vwid",
         ],
         untyped_unheld: &[
             "CoLL", "SmDm", "acxd", "apvC", "ccfg", "cuvv", "dhec", "dmlp", "dvwC", "evcC", "evsC",

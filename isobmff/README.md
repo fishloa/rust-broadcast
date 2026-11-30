@@ -72,7 +72,7 @@ types themselves are the one table in `src/coverage.rs`.
 | `frag_layout` | `FragmentLayout`: the `tfhd`/`trun` field choices, run splits and child order a fragment states, plus the `sidx`/`mfra` forms around it — `reader::FragmentInfo` reports one and `FragmentedWriter::set_fragment_layout` reproduces it byte for byte |
 | `reader` (fragmented) | the same `Reader` reads a fragmented file one `moof` at a time and seeks through `sidx` or the trailing `tfra` |
 | `reader` (best effort) | Best effort is the default: a fault that still leaves media addressable is carried and published as a `broadcast_core::damage::Damage` through `Step::Damage`, with a caller `DamagePolicy` deciding whether that report also stops the read. `Mode::Strict` is the opt-in a validator asks for |
-| `quicktime` | QuickTime atoms, read and written: sound description versions 1/2, `wave`, `gmhd`, `tmcd`, `tapt`, chapter titles, `qt  `/brandless files |
+| `quicktime` | QuickTime atoms, read and written: sound description versions 1/2, `wave` (with its terminator), `chan`, `gmhd` (`gmin`, `tcmi`, the `text` matrix), `tmcd`, `tapt`, `stps`, the Apple TN2162 uncompressed Y'CbCr entries (`2vuy`, `yuv2`, `v308`, `v408`, `v216`, `v410`, `v210`) with `colr` `nclc`, `gama`, `sgbt` and `chrm`, the self-reference `alis` data entry, Apple stereo video `vexu`/`must`/`eyes`/`stri`/`hero`, chapter titles, `qt  `/brandless files |
 | `driver` | blocking drivers over the reader: `FileReader` (`Read + Seek`) and `ForwardReader` (`Read` only), with a bounded reusable buffer |
 | `timing` (random access) | `tfra`, `mfra`, `mfro` |
 | `emsg` | `emsg` (versions 0 and 1, ISO/IEC 23009-1 §5.10.3.3) |
@@ -175,7 +175,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `boxes-udta.csv` | 42 | 24 | 14 | 4 | 0 |
 | `brands.csv` | 291 | 156 | 8 | 127 | 0 |
 | `checksum-types.csv` | 2 | 0 | 0 | 0 | 2 |
-| `color-types.csv` | 5 | 4 | 0 | 1 | 0 |
+| `color-types.csv` | 5 | 5 | 0 | 0 | 0 |
 | `data-references.csv` | 4 | 4 | 0 | 0 | 0 |
 | `entity-groups.csv` | 29 | 24 | 2 | 3 | 0 |
 | `handlers.csv` | 49 | 30 | 9 | 10 | 0 |
@@ -187,7 +187,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `multiview-attributes.csv` | 14 | 9 | 2 | 0 | 3 |
 | `oti.csv` | 55 | 0 | 0 | 0 | 55 |
 | `sample-entries.csv` | 191 | 124 | 16 | 51 | 0 |
-| `sample-entries-boxes.csv` | 100 | 49 | 23 | 28 | 0 |
+| `sample-entries-boxes.csv` | 100 | 50 | 22 | 28 | 0 |
 | `sample-entries-qt.csv` | 59 | 45 | 0 | 14 | 0 |
 | `sample-groups.csv` | 67 | 58 | 3 | 6 | 0 |
 | `schemes.csv` | 24 | 8 | 0 | 16 | 0 |
@@ -199,7 +199,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 45 | 1 | 8 | 7 |
-| **Total** | 1566 | 926 | 112 | 373 | 155 |
+| **Total** | 1566 | 928 | 111 | 372 | 155 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -230,7 +230,7 @@ being findable free is not the same as that document defining the code.
 | Specification | Codes |
 |---|---:|
 | V3C-SYS | 32 |
-| Apple | 30 |
+| Apple | 29 |
 | NALu Video | 23 |
 | UNCV | 12 |
 | MPEG-H | 4 |
@@ -285,7 +285,9 @@ Codes the crate types that no MP4RA table lists, each explained:
 
 Outside every MP4RA table sit the de-facto QuickTime/iTunes atoms the metadata
 layer types: `ilst`, `data`, `mean`, `name`, `----`, `trkn`, `disk`, `covr`,
-`chpl`, `gmhd`, `gmin`, `tapt`, `clef`, `prof`, `enof`, `chan` and every
+`chpl`, `gmhd`, `gmin`, `tcmi`, `tapt`, `clef`, `prof`, `enof`, `chan`, `stps`,
+`gama`, `sgbt`, `chrm`, `alis` (self-reference form), the TN2162 raw-video
+entries, and every
 `©`-prefixed international-text atom (the parser types the whole `©` family
 generically). MP4RA registers none of them, and the `mdir`/`mdta` metadata
 handlers are likewise typed without a registration.

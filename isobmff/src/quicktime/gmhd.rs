@@ -2,14 +2,16 @@
 //!
 //! Source: `private/specs-verified/apple/isobmff/quicktime-file-format-online.md`,
 //! "Base media information header atom ('gmhd')", "Base media info atom" and
-//! "Timecode media information atom ('tcmi')"; the 2001 transcription carries
-//! the same field tables.
+//! "Timecode media information atom ('tcmi')" and "Text media information
+//! atom ('text')" (its matrix structure); the 2001 transcription carries the
+//! same field tables, and the base media atoms are re-extracted in
+//! `private/specs-verified/apple/isobmff/qtff-2026-aperture-gmhd-wave-rawvideo.md`.
 
 use alloc::vec::Vec;
 use broadcast_core::Parse;
 use broadcast_core::Serialize;
 use broadcast_core::len::{fit_u8, need_in, need_out};
-use broadcast_core::wire::{i16_at, u16_at, u24_at};
+use broadcast_core::wire::{i16_at, u16_at, u24_at, u32_at};
 
 use crate::box_support::OpaqueBox;
 use crate::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, BoxIter, FULLBOX_EXTRA_SIZE};
@@ -23,8 +25,81 @@ pub const GMIN: [u8; BOX_TYPE_SIZE] = *b"gmin";
 pub const TCMI: [u8; BOX_TYPE_SIZE] = *b"tcmi";
 /// Four-CC of the wrapper ffmpeg writes around `tcmi`.
 pub const TMCD: [u8; BOX_TYPE_SIZE] = *b"tmcd";
-/// Four-CC of the text media information atom, kept opaque.
+/// Four-CC of the text media information atom.
 pub const TEXT: [u8; BOX_TYPE_SIZE] = *b"text";
+
+/// Entries of a QuickTime matrix structure (a 3x3 matrix).
+pub const MATRIX_ENTRIES: usize = 9;
+/// Bytes of a matrix structure.
+const MATRIX_LEN: usize = MATRIX_ENTRIES * core::mem::size_of::<u32>();
+
+/// The text media information atom (`text` inside `gmhd`): a matrix structure
+/// associated with the text media, which should be the identity matrix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct TextMediaInformationAtom {
+    matrix: [u32; MATRIX_ENTRIES],
+    trailing: Vec<u8>,
+}
+
+impl TextMediaInformationAtom {
+    /// An atom carrying `matrix`, in wire order (a, b, u, c, d, v, x, y, w).
+    #[must_use]
+    pub const fn new(matrix: [u32; MATRIX_ENTRIES]) -> Self {
+        Self {
+            matrix,
+            trailing: Vec::new(),
+        }
+    }
+
+    /// The matrix, in wire order.
+    #[must_use]
+    pub const fn matrix(&self) -> &[u32; MATRIX_ENTRIES] {
+        &self.matrix
+    }
+
+    /// Bytes after the matrix, kept as read.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.trailing
+    }
+}
+
+impl<'a> Parse<'a> for TextMediaInformationAtom {
+    type Error = Error;
+
+    fn parse(body: &'a [u8]) -> Result<Self> {
+        need_in(body, MATRIX_LEN, "text media information matrix")?;
+        let mut matrix = [0u32; MATRIX_ENTRIES];
+        for (index, entry) in matrix.iter_mut().enumerate() {
+            *entry = u32_at(body, index * core::mem::size_of::<u32>());
+        }
+        Ok(Self {
+            matrix,
+            trailing: body[MATRIX_LEN..].to_vec(),
+        })
+    }
+}
+
+impl Serialize for TextMediaInformationAtom {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        MATRIX_LEN + self.trailing.len()
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        let need = self.serialized_len();
+        need_out(buf, need)?;
+        for (index, entry) in self.matrix.iter().enumerate() {
+            let at = index * core::mem::size_of::<u32>();
+            buf[at..at + core::mem::size_of::<u32>()].copy_from_slice(&entry.to_be_bytes());
+        }
+        buf[MATRIX_LEN..need].copy_from_slice(&self.trailing);
+        Ok(need)
+    }
+}
 
 /// Bytes of a `gmin` body after its FullBox header.
 const GMIN_BODY_LEN: usize = 12;
@@ -255,7 +330,7 @@ impl Serialize for TcmiAtom {
 pub struct GmhdAtom {
     /// The required `gmin` child.
     pub gmin: Option<GminAtom>,
-    /// The `text` child, kept opaque.
+    /// The `text` child, verbatim; [`Self::text_media_information`] types it.
     pub text: Option<OpaqueBox>,
     /// The `tcmi` timecode fields, directly or inside ffmpeg's `tmcd`.
     pub timecode: Option<TcmiAtom>,
@@ -269,6 +344,14 @@ pub struct GmhdAtom {
 }
 
 impl GmhdAtom {
+    /// The `text` child typed as a text media information atom; `None` when
+    /// there is none, an error when it does not hold a matrix.
+    pub fn text_media_information(&self) -> Option<Result<TextMediaInformationAtom>> {
+        self.text
+            .as_ref()
+            .map(|text| TextMediaInformationAtom::parse(&text.data))
+    }
+
     /// Parse a whole `gmhd` box, header included.
     pub fn parse_box(bytes: &[u8]) -> Result<Self> {
         let body = crate::box_types::box_body(bytes, 0, "gmhd")?;
@@ -480,4 +563,29 @@ pub fn gmhd_from_box(box_type: [u8; BOX_TYPE_SIZE], body: &[u8]) -> Option<GmhdA
         return None;
     }
     GmhdAtom::parse_body(body).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_media_information_reads_the_matrix_and_round_trips() {
+        // The 36-byte body ffmpeg writes (`MP4Box -diso` shows it as
+        // `data="0x00010000...40000000"`): the identity matrix.
+        let mut body = alloc::vec::Vec::new();
+        for value in [0x0001_0000u32, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000] {
+            body.extend_from_slice(&value.to_be_bytes());
+        }
+        let text = TextMediaInformationAtom::parse(&body).unwrap();
+        assert_eq!(text.matrix()[0], 0x0001_0000);
+        assert_eq!(text.matrix()[4], 0x0001_0000);
+        assert_eq!(text.matrix()[8], 0x4000_0000);
+        assert_eq!(text.try_to_bytes().unwrap(), body);
+        assert!(TextMediaInformationAtom::parse(&body[..35]).is_err());
+        body.push(7);
+        let padded = TextMediaInformationAtom::parse(&body).unwrap();
+        assert_eq!(padded.trailing(), &[7]);
+        assert_eq!(padded.try_to_bytes().unwrap(), body);
+    }
 }

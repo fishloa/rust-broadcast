@@ -1054,6 +1054,16 @@ pub enum Warning {
         /// Absolute offset of the `wave` atom.
         offset: u64,
     },
+    /// An Apple TN2162 uncompressed Y'CbCr sample entry lacked an extension
+    /// TN2162 makes mandatory; the entry was read as it is.
+    UncompressedYCbCrExtensionMissing {
+        /// The entry's four-CC (`2vuy`, `v210`, ...).
+        fourcc: [u8; BOX_TYPE_SIZE],
+        /// What is missing.
+        finding: crate::quicktime::UncompressedYCbCrFinding,
+        /// Absolute offset of the entry.
+        offset: u64,
+    },
     /// A `moof` carried a `traf` for a track the `moov` never declared; its
     /// samples were left out. One warning per such `traf`, at the fragment.
     UndeclaredTrack {
@@ -1131,6 +1141,9 @@ impl Warning {
             Self::ClampedBox { .. } => "clamped-box",
             Self::UnparseableSampleEntry { .. } => "unparseable-sample-entry",
             Self::WaveWithoutEsds { .. } => "wave-without-esds",
+            Self::UncompressedYCbCrExtensionMissing { .. } => {
+                "uncompressed-ycbcr-extension-missing"
+            }
             Self::ZeroMovieTimescale { .. } => "zero-movie-timescale",
             Self::TruncatedMdat { .. } => "truncated-mdat",
             Self::TruncatedFragment { .. } => "truncated-fragment",
@@ -1154,6 +1167,7 @@ impl Warning {
             Self::ClampedBox { offset, .. }
             | Self::UnparseableSampleEntry { offset, .. }
             | Self::WaveWithoutEsds { offset }
+            | Self::UncompressedYCbCrExtensionMissing { offset, .. }
             | Self::ZeroMovieTimescale { offset }
             | Self::TruncatedMdat { offset }
             | Self::TruncatedFragment { offset }
@@ -3051,6 +3065,7 @@ impl Reader {
                 .and_then(|raw| {
                     self.check_opaque_stsd(trak, &raw)?;
                     self.check_wave_esds(trak, &raw)?;
+                    self.check_uncompressed_ycbcr(trak, &raw);
                     let crypto = track_crypto(trak, &raw)?;
                     let info = build_track_info(trak, raw, self.config.registry.as_ref())?;
                     Ok((info, crypto))
@@ -4101,6 +4116,33 @@ impl Reader {
             Err(Error::InvalidInput(
                 "a known sample-entry four-CC did not parse",
             ))
+        }
+    }
+
+    /// Report the TN2162 extensions an uncompressed Y'CbCr entry lacks, in
+    /// every mode: a missing extension is a finding, never a refusal.
+    fn check_uncompressed_ycbcr(&mut self, trak: &TrackBox, raw: &[RawEntry]) {
+        let Some(stsd) = trak
+            .mdia
+            .as_ref()
+            .and_then(|mdia| mdia.minf.as_ref())
+            .and_then(|minf| minf.stbl.as_ref())
+            .and_then(sample_description)
+        else {
+            return;
+        };
+        for (index, entry) in stsd.entries.iter().enumerate() {
+            let SampleEntryVariant::QuickTimeVideo(video) = entry else {
+                continue;
+            };
+            let offset = raw.get(index).map_or(0, |entry| entry.offset);
+            for finding in video.uncompressed_ycbcr_findings() {
+                self.warn(Warning::UncompressedYCbCrExtensionMissing {
+                    fourcc: video.codec_type(),
+                    finding,
+                    offset,
+                });
+            }
         }
     }
 

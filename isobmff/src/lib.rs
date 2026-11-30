@@ -293,13 +293,14 @@ pub use index_boxes::{
 };
 pub use init_segment::{
     Ac3SampleEntry, Ac4SampleEntry, AudioSampleEntryV1, ChunkLargeOffsetBox, ChunkOffsetBox,
-    CompactSampleSizeBox, DataEntry, DataEntryImdaBox, DataEntrySeqNumImdaBox, DataEntryUrlBox,
-    DataEntryUrnBox, DataInformationBox, DataReferenceBox, DtsSampleEntry, Ec3SampleEntry, EditBox,
-    FlacSampleEntry, HandlerBox, MediaBox, MediaHeaderBox, MediaInformationBox, MhaSampleEntry,
-    MovieBox, MovieExtendsBox, MovieHeaderBox, Mp4aSampleEntry, OpusSampleEntry,
-    SampleDependencyTypeBox, SampleDescriptionBox, SampleEntryVariant, SampleSizeBox,
-    SampleTableBox, SampleToChunkBox, SamplingRateBox, SoundMediaHeaderBox, StblChild, StscEntry,
-    SyncSampleBox, TrackBox, TrackExtendsBox, TrackHeaderBox, VideoMediaHeaderBox,
+    CompactSampleSizeBox, DataEntry, DataEntryAliasBox, DataEntryImdaBox, DataEntrySeqNumImdaBox,
+    DataEntryUrlBox, DataEntryUrnBox, DataInformationBox, DataReferenceBox, DtsSampleEntry,
+    Ec3SampleEntry, EditBox, FlacSampleEntry, HandlerBox, MediaBox, MediaHeaderBox,
+    MediaInformationBox, MhaSampleEntry, MovieBox, MovieExtendsBox, MovieHeaderBox,
+    Mp4aSampleEntry, OpusSampleEntry, PartialSyncSampleBox, SampleDependencyTypeBox,
+    SampleDescriptionBox, SampleEntryVariant, SampleSizeBox, SampleTableBox, SampleToChunkBox,
+    SamplingRateBox, SoundMediaHeaderBox, StblChild, StscEntry, SyncSampleBox, TrackBox,
+    TrackExtendsBox, TrackHeaderBox, VideoMediaHeaderBox,
 };
 pub use init_segment::{
     HMHD, HintMediaHeaderBox, MediaInformationHeader, MovieExtendsHeaderBox, NMHD,
