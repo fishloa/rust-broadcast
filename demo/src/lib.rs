@@ -44,6 +44,13 @@ use scte35_splice::SpliceInfoSection;
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
+/// Distinct section-gate keys and wire-keyed conformance entries this demo
+/// keeps: its own bound for an analyser that runs in a browser tab.
+const SI_KEY_CAPACITY: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(65_536) {
+    Some(n) => n,
+    None => core::num::NonZeroUsize::MIN,
+};
+
 mod mp4;
 mod subtitle;
 use mp4::analyze_mp4_impl;
@@ -510,8 +517,8 @@ fn service_type_label(service_type: ServiceType) -> String {
 /// Never panics on malformed input: bad packets, bad sections, bad PES and
 /// bad SCTE-35 sections are all counted and skipped, not raised.
 fn analyze_impl(bytes: &[u8]) -> AnalysisResult {
-    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
-    let mut conformance = ConformanceMonitor::new();
+    let mut demux = SiDemux::new(SiDemuxConfig::new(SI_KEY_CAPACITY));
+    let mut conformance = ConformanceMonitor::new(SI_KEY_CAPACITY);
 
     let mut tables: Vec<TableEntry> = Vec::new();
     let mut pid_stats: BTreeMap<Pid, PidAccum> = BTreeMap::new();

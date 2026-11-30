@@ -63,7 +63,7 @@ fn real_multiplex_raises_no_buffer_error() {
     let (li, lpcr) = last.expect("PCR PID repeats");
     let per_packet = (lpcr - fpcr) as f64 / 27e6 / (li - fi) as f64;
 
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     let mut buffer_errors = Vec::new();
     for i in 0..n {
         let t = Duration::from_secs_f64(i as f64 * per_packet);

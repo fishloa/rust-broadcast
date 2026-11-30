@@ -70,7 +70,7 @@ fn watchdog(bytes: &[u8]) -> WatchState {
 }
 
 fn probe(bytes: &[u8]) -> Probe {
-    let mut probe = Probe::new();
+    let mut probe = Probe::new(core::num::NonZeroUsize::MAX);
     for (i, chunk) in bytes.chunks(TS_PACKET_SIZE).enumerate() {
         let Ok(packet) = <&[u8; TS_PACKET_SIZE]>::try_from(chunk) else {
             break;
@@ -164,7 +164,7 @@ fn indicator_counts_reports_a_stream_that_raises_events() {
     /// sync bytes), so the other sixteen raise the indicator.
     const EXPECTED: u64 = 16;
 
-    let mut probe = Probe::new();
+    let mut probe = Probe::new(core::num::NonZeroUsize::MAX);
     for index in 0..PACKETS {
         let mut packet = [0xFFu8; TS_PACKET_SIZE];
         packet[0] = 0x47;

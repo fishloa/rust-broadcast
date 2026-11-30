@@ -94,12 +94,13 @@ use scte35_splice::SpliceTracker;
 /// bound, kept at the value the library used to impose.
 /// Wire-keyed SI timers and EIT P/F sub-tables the conformance monitor keeps:
 /// this probe runs for weeks, so it states a bound.
-const SI_KEY_CAPACITY: usize = 1024;
+const SI_KEY_CAPACITY: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(1024) {
+    Some(n) => n,
+    None => core::num::NonZeroUsize::MIN,
+};
 
 fn conformance_config() -> ConformanceConfig {
-    let mut config = ConformanceConfig::default();
-    config.max_tracked_si_keys = SI_KEY_CAPACITY;
-    config
+    ConformanceConfig::new(SI_KEY_CAPACITY)
 }
 
 const SI_GATE_CAPACITY: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(65_536) {

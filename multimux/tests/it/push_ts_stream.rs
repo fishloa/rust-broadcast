@@ -332,7 +332,7 @@ async fn check_fixture(rel: &str) {
     }
 
     // 4. Independent TR 101 290 monitor: PAT/PMT/CC/CRC clean.
-    let mut mon = ConformanceMonitor::new();
+    let mut mon = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     let mut now = 0u64;
     let mut bad = Vec::new();
     for p in packets(&got) {

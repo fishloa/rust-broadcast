@@ -4,6 +4,8 @@
 
 ### Breaking
 
+- `Config::new(max_tracked_si_keys)` and `ConformanceMonitor::new(max_tracked_si_keys)` take the caller's bound (a `NonZeroUsize`); `Config::default()`, `ConformanceMonitor::default()` and the unlimited default are gone (#4365).
+
 - The wire-format contract types now come from `broadcast-core`.
 
 ### Added

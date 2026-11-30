@@ -18,6 +18,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::num::NonZeroUsize;
 use core::time::Duration;
 
 use tstd::TstdModel;
@@ -566,13 +567,16 @@ pub struct Config {
     /// minimum-gap timers (the oldest entry is evicted to make room) and the
     /// EIT P/F sub-tables paired for indicator 3.6.c (once full, further
     /// sub-tables go unpaired). A monitor left running on a noisy or hostile
-    /// stream needs a finite value; the default, `usize::MAX`, states no
-    /// bound.
-    pub max_tracked_si_keys: usize,
+    /// stream needs a finite value, which only the caller can judge, so
+    /// [`Config::new`] requires it.
+    pub max_tracked_si_keys: NonZeroUsize,
 }
 
-impl Default for Config {
-    fn default() -> Self {
+impl Config {
+    /// The TR 101 290 v1.4.1 thresholds with the caller's bound on the
+    /// wire-keyed tables ([`max_tracked_si_keys`](Self::max_tracked_si_keys)).
+    #[must_use]
+    pub fn new(max_tracked_si_keys: NonZeroUsize) -> Self {
         Self {
             pat_max_interval: Duration::from_millis(DEFAULT_PAT_MAX_INTERVAL_MS),
             pmt_max_interval: Duration::from_millis(DEFAULT_PMT_MAX_INTERVAL_MS),
@@ -589,7 +593,7 @@ impl Default for Config {
             unreferenced_pid_period: Duration::from_millis(DEFAULT_UNREFERENCED_PID_PERIOD_MS),
             si_min_gap: Duration::from_millis(DEFAULT_SI_MIN_GAP_MS),
             si_other_interval: Duration::from_secs(DEFAULT_SI_OTHER_INTERVAL_SECS),
-            max_tracked_si_keys: usize::MAX,
+            max_tracked_si_keys,
         }
     }
 }
@@ -862,9 +866,10 @@ fn section_crc_valid(section_bytes: &[u8]) -> bool {
 }
 
 impl ConformanceMonitor {
-    /// Create a monitor with default configuration.
-    pub fn new() -> Self {
-        Self::with_config(Config::default())
+    /// Create a monitor with the TR 101 290 thresholds and the caller's bound
+    /// on the wire-keyed tables (see [`Config::max_tracked_si_keys`]).
+    pub fn new(max_tracked_si_keys: NonZeroUsize) -> Self {
+        Self::with_config(Config::new(max_tracked_si_keys))
     }
 
     /// Create a monitor with the given configuration.
@@ -2174,7 +2179,7 @@ impl ConformanceMonitor {
             }
         }
 
-        if self.min_gap_timers.len() >= self.config.max_tracked_si_keys
+        if self.min_gap_timers.len() >= self.config.max_tracked_si_keys.get()
             && !self.min_gap_timers.contains_key(&key)
         {
             let oldest = self
@@ -2279,7 +2284,7 @@ impl ConformanceMonitor {
             original_network_id: eit.original_network_id,
         };
 
-        if self.eit_pf_pairs.len() >= self.config.max_tracked_si_keys
+        if self.eit_pf_pairs.len() >= self.config.max_tracked_si_keys.get()
             && !self.eit_pf_pairs.contains_key(&key)
         {
             return;
@@ -2772,12 +2777,6 @@ impl ConformanceMonitor {
                 ),
             );
         }
-    }
-}
-
-impl Default for ConformanceMonitor {
-    fn default() -> Self {
-        Self::new()
     }
 }
 

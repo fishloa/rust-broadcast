@@ -31,6 +31,12 @@ const READ_CHUNK_LEN: std::num::NonZeroUsize = match std::num::NonZeroUsize::new
 /// why this specific value, and why the choice matters at all.
 const INTER_PACKET_MICROS: u64 = 40;
 
+/// Bound on the probe's wire-keyed tables: this program's choice.
+const PROBE_SI_KEYS: std::num::NonZeroUsize = match std::num::NonZeroUsize::new(1024) {
+    Some(n) => n,
+    None => std::num::NonZeroUsize::MIN,
+};
+
 fn main() {
     // Fixtures live in the workspace-shared `fixtures/` tree, not under a
     // sibling crate — see `dvb-conformance/examples/monitor_stream.rs` for
@@ -43,7 +49,7 @@ fn main() {
         )
     });
 
-    let mut probe = Probe::new();
+    let mut probe = Probe::new(PROBE_SI_KEYS);
     for (i, packet) in PacketReader::new(file, READ_CHUNK_LEN).enumerate() {
         let packet = packet.unwrap_or_else(|e| panic!("fixture read failed: {e}"));
         let t = Duration::from_micros(i as u64 * INTER_PACKET_MICROS);

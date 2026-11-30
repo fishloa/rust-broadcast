@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `Probe::new(max_tracked_si_keys)` takes the bound for the conformance monitor's wire-keyed tables; `Probe::default()` is gone (#4365).
+
 - The wire-format contract types now come from `broadcast-core`.
 
 ## [0.11.0] - 2026-11-22

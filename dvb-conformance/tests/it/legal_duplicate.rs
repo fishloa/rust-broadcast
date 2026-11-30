@@ -58,7 +58,7 @@ fn inert_packet() -> [u8; TS_PACKET_SIZE] {
 /// `dvb-conformance/src/tests.rs`'s own `acquire_sync` helper does, so the
 /// packets under test are actually evaluated.
 fn cc_error_count(packets: &[[u8; TS_PACKET_SIZE]]) -> usize {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     let mut count = 0;
     let preamble = [inert_packet(); 5];
     for (i, pkt) in preamble.iter().chain(packets.iter()).enumerate() {

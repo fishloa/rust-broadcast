@@ -66,7 +66,7 @@ fn unflag_discontinuity(buf: &mut [u8], packet_index: u64) {
 /// independent of ts-fix's own `discontinuity` module) and collect every
 /// `PcrDiscontinuityError` (TR 101 290 §5.2.2 indicator 2.3b) event.
 fn pcr_disc_errors(bytes: &[u8]) -> Vec<(usize, Option<Pid>)> {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     let mut out = Vec::new();
     for (i, p) in bytes.chunks_exact(PKT).enumerate() {
         let t = std::time::Duration::from_micros(i as u64);

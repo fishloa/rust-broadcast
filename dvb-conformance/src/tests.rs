@@ -343,7 +343,7 @@ fn setup_monitor_with_es(monitor: &mut ConformanceMonitor, es_pid: u16) -> u16 {
 
 #[test]
 fn sync_byte_error_trips_on_bad_sync() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     let mut pkt = make_ts_packet(PID_PAT, 0, true, false, &[], &[0x00]);
     pkt[0] = 0x00; // bad sync
 
@@ -353,7 +353,7 @@ fn sync_byte_error_trips_on_bad_sync() {
 
 #[test]
 fn sync_byte_error_absent_on_good_sync() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     for i in 0u8..6 {
         let pkt = make_ts_packet(0x100, i, false, false, &[], &[]);
         let events = monitor.feed(&pkt, ms(i as u64));
@@ -365,7 +365,7 @@ fn sync_byte_error_absent_on_good_sync() {
 
 #[test]
 fn ts_sync_loss_after_bad_run_then_reacquire() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     for i in 0u8..5 {
         let pkt = make_ts_packet(0x100, i, false, false, &[], &[]);
@@ -390,7 +390,7 @@ fn ts_sync_loss_after_bad_run_then_reacquire() {
 
 #[test]
 fn ts_sync_loss_not_emitted_while_in_sync() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     for i in 0u8..10 {
         let pkt = make_ts_packet(0x100, i, false, false, &[], &[]);
         let events = monitor.feed(&pkt, ms(i as u64));
@@ -402,7 +402,7 @@ fn ts_sync_loss_not_emitted_while_in_sync() {
 
 #[test]
 fn cc_error_trips_on_jump() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     // Establish a payload-bearing run on a fresh PID with correctly incrementing
@@ -423,7 +423,7 @@ fn cc_error_trips_on_jump() {
 
 #[test]
 fn cc_correct_increment_no_error() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     for i in 0u8..5 {
         let pkt = make_ts_packet(0x100, i, true, false, &[], &[0xAB]);
         monitor.feed(&pkt, ms(i as u64));
@@ -441,7 +441,7 @@ fn cc_correct_increment_no_error() {
 
 #[test]
 fn cc_single_duplicate_is_legal() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     for i in 0u8..5 {
         let pkt = make_ts_packet(0x100, i, true, false, &[], &[0xAB]);
         monitor.feed(&pkt, ms(i as u64));
@@ -460,7 +460,7 @@ fn cc_same_cc_different_payload_is_error() {
     // packet is byte-identical (PCR excepted). A same-CC repeat whose
     // payload has genuinely changed is a real continuity fault, not a
     // duplicate — this used to be silently accepted.
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     for i in 0u8..5 {
         let pkt = make_ts_packet(0x100, i, true, false, &[], &[0xAB]);
         monitor.feed(&pkt, ms(i as u64));
@@ -480,7 +480,7 @@ fn cc_double_duplicate_is_error() {
     // consecutive transport stream packets of the same PID" — a THIRD
     // repeat of the same (CC, payload) pair is itself an error, even though
     // each individual repeat is byte-identical.
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     for i in 0u8..5 {
         let pkt = make_ts_packet(0x100, i, true, false, &[], &[0xAB]);
         monitor.feed(&pkt, ms(i as u64));
@@ -501,7 +501,7 @@ fn cc_double_duplicate_is_error() {
 
 #[test]
 fn cc_no_payload_holds_cc() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     for i in 0u8..5 {
         let pkt = make_ts_packet(0x100, i, false, false, &[], &[]);
         monitor.feed(&pkt, ms(i as u64));
@@ -513,7 +513,7 @@ fn cc_no_payload_holds_cc() {
 
 #[test]
 fn cc_discontinuity_indicator_skips_check() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     for i in 0u8..5 {
         let pkt = make_ts_packet(0x100, i, false, false, &[], &[]);
         monitor.feed(&pkt, ms(i as u64));
@@ -526,7 +526,7 @@ fn cc_discontinuity_indicator_skips_check() {
 
 #[test]
 fn cc_null_pid_skipped() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     for i in 0u8..5 {
         let pkt = make_ts_packet(0x100, i, false, false, &[], &[]);
         monitor.feed(&pkt, ms(i as u64));
@@ -540,7 +540,7 @@ fn cc_null_pid_skipped() {
 
 #[test]
 fn pat_error_wrong_table_id() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -555,7 +555,7 @@ fn pat_error_wrong_table_id() {
 
 #[test]
 fn pat_error_scrambling() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -568,7 +568,7 @@ fn pat_error_scrambling() {
 
 #[test]
 fn pat_error_timeout() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -587,7 +587,7 @@ fn pat_error_timeout_when_sections_never_complete() {
     // Every packet here starts a section that its continuation packets never
     // deliver, so no section reassembles: 2.2 stays silent (nothing completes,
     // so there is no CRC to mismatch) while 1.3.a must still fire.
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let section = build_pat_section(&[(1, 0x100)]);
@@ -621,7 +621,7 @@ fn pat_error_timeout_when_all_sections_fail_crc() {
     // completes a *valid* PAT section, so 1.3.a must still fire. Previously the
     // timer was reset by any payload-bearing packet on the PID, so a stream no
     // decoder can acquire was never reported.
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let mut section = build_pat_section(&[(1, 0x100)]);
@@ -647,7 +647,7 @@ fn pat_error_timeout_when_sections_carry_wrong_table_id() {
     // W-CONF-1 (#1096): sections completing on PID 0x0000 with a table_id other
     // than 0x00 are not "sections with table_id 0x00", so 1.3.a's presence
     // condition remains unmet.
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     // One table_id 0x01 section at t=5ms trips PAT_error_2 per section (the
@@ -683,7 +683,7 @@ fn pat_error_timeout_when_sections_carry_wrong_table_id() {
 
 #[test]
 fn pat_compliant_no_error() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     let section = build_pat_section(&[(1, 0x100)]);
     let packets = packetise_section(PID_PAT, &section);
@@ -702,7 +702,7 @@ fn pat_compliant_no_error() {
 
 #[test]
 fn pmt_error_timeout() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     let section = build_pat_section(&[(1, 0x100)]);
     let packets = packetise_section(PID_PAT, &section);
@@ -717,7 +717,7 @@ fn pmt_error_timeout() {
 
 #[test]
 fn pmt_error_scrambling() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     let section = build_pat_section(&[(1, 0x100)]);
     let packets = packetise_section(PID_PAT, &section);
@@ -732,7 +732,7 @@ fn pmt_error_scrambling() {
 
 #[test]
 fn pmt_compliant_no_error() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     let pat_section = build_pat_section(&[(1, 0x100)]);
     let pat_packets = packetise_section(PID_PAT, &pat_section);
@@ -752,7 +752,7 @@ fn pmt_compliant_no_error() {
 fn pid_error_timeout() {
     let config = Config {
         pid_error_period: secs(1),
-        ..Config::default()
+        ..Config::new(core::num::NonZeroUsize::MAX)
     };
     let mut monitor = ConformanceMonitor::with_config(config);
 
@@ -775,7 +775,7 @@ fn pid_error_timeout() {
 fn pid_compliant_no_error() {
     let config = Config {
         pid_error_period: secs(5),
-        ..Config::default()
+        ..Config::new(core::num::NonZeroUsize::MAX)
     };
     let mut monitor = ConformanceMonitor::with_config(config);
 
@@ -798,7 +798,7 @@ fn pid_compliant_no_error() {
 
 #[test]
 fn pat_timeout_emits_once_not_per_packet() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -821,7 +821,7 @@ fn pat_timeout_emits_once_not_per_packet() {
 
 #[test]
 fn other_indicators_suppressed_while_not_in_sync() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     let bad = [0u8; TS_PACKET_SIZE]; // sync byte = 0x00
     for i in 0u8..10 {
@@ -840,7 +840,7 @@ fn other_indicators_suppressed_while_not_in_sync() {
 
 #[test]
 fn stats_track_packets_and_events() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     assert_eq!(monitor.stats().packets, 0);
     assert_eq!(monitor.stats().events, 0);
 
@@ -858,7 +858,7 @@ fn stats_track_packets_and_events() {
 
 #[test]
 fn transport_error_trips_on_tei_set() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -869,7 +869,7 @@ fn transport_error_trips_on_tei_set() {
 
 #[test]
 fn transport_error_absent_on_tei_clear() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -882,7 +882,7 @@ fn transport_error_absent_on_tei_clear() {
 
 #[test]
 fn crc_error_trips_on_corrupted_pat() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -901,7 +901,7 @@ fn crc_error_trips_on_corrupted_pat() {
 
 #[test]
 fn crc_error_absent_on_valid_pat() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -915,7 +915,7 @@ fn crc_error_absent_on_valid_pat() {
 
 #[test]
 fn pcr_repetition_error_trips_on_large_gap() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -935,7 +935,7 @@ fn pcr_repetition_error_trips_on_large_gap() {
 
 #[test]
 fn pcr_repetition_error_absent_within_limit() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -955,7 +955,7 @@ fn pcr_repetition_error_absent_within_limit() {
 
 #[test]
 fn pcr_discontinuity_error_trips_on_large_delta_without_indicator() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -975,7 +975,7 @@ fn pcr_discontinuity_error_trips_on_large_delta_without_indicator() {
 
 #[test]
 fn pcr_discontinuity_error_suppressed_with_indicator() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -993,7 +993,7 @@ fn pcr_discontinuity_error_suppressed_with_indicator() {
 
 #[test]
 fn pcr_discontinuity_error_absent_within_range() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -1013,7 +1013,7 @@ fn pcr_discontinuity_error_absent_within_range() {
 
 #[test]
 fn pts_error_trips_on_large_gap() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     let es_pid: u16 = 0x0200;
     setup_monitor_with_es(&mut monitor, es_pid);
@@ -1034,7 +1034,7 @@ fn pts_error_trips_on_large_gap() {
 
 #[test]
 fn pts_error_absent_within_limit() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     let es_pid: u16 = 0x0200;
     setup_monitor_with_es(&mut monitor, es_pid);
@@ -1053,7 +1053,7 @@ fn pts_error_absent_within_limit() {
 
 #[test]
 fn pts_error_not_armed_without_first_pts() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     let es_pid: u16 = 0x0200;
     setup_monitor_with_es(&mut monitor, es_pid);
@@ -1074,7 +1074,7 @@ fn pts_error_not_armed_without_first_pts() {
 
 #[test]
 fn cat_error_wrong_table_id_on_pid_cat() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -1090,7 +1090,7 @@ fn cat_error_wrong_table_id_on_pid_cat() {
 
 #[test]
 fn cat_error_scrambled_without_cat() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -1119,7 +1119,7 @@ fn build_valid_cat_section() -> Vec<u8> {
 
 #[test]
 fn cat_error_absent_when_cat_seen_then_scrambled() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     // Feed a CRC-VALID CAT section on PID 0x0001 — this must mark the CAT as
@@ -1215,7 +1215,7 @@ fn build_rst_section() -> Vec<u8> {
 
 #[test]
 fn si_repetition_sdt_trips_on_timeout() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -1239,7 +1239,7 @@ fn si_repetition_sdt_trips_on_timeout() {
 
 #[test]
 fn si_repetition_sdt_compliant_within_interval() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -1258,7 +1258,7 @@ fn si_repetition_sdt_compliant_within_interval() {
 
 #[test]
 fn si_repetition_tdt_trips_on_timeout() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -1282,7 +1282,7 @@ fn si_repetition_tdt_trips_on_timeout() {
 
 #[test]
 fn si_repetition_tdt_compliant_within_interval() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -1301,7 +1301,7 @@ fn si_repetition_tdt_compliant_within_interval() {
 
 #[test]
 fn si_repetition_nit_trips_on_timeout() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -1325,7 +1325,7 @@ fn si_repetition_nit_trips_on_timeout() {
 
 #[test]
 fn si_repetition_nit_compliant_within_interval() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -1344,7 +1344,7 @@ fn si_repetition_nit_compliant_within_interval() {
 
 #[test]
 fn si_repetition_eit_pf_trips_on_timeout() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -1368,7 +1368,7 @@ fn si_repetition_eit_pf_trips_on_timeout() {
 
 #[test]
 fn si_repetition_eit_pf_compliant_within_interval() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -1387,7 +1387,7 @@ fn si_repetition_eit_pf_compliant_within_interval() {
 
 #[test]
 fn si_repetition_not_armed_before_first_section() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -1407,7 +1407,7 @@ fn si_repetition_not_armed_before_first_section() {
 
 #[test]
 fn si_repetition_emits_once_not_per_packet() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     acquire_sync(&mut monitor);
 
@@ -1438,7 +1438,7 @@ fn si_repetition_emits_once_not_per_packet() {
 
 #[test]
 fn nit_error_trips_on_wrong_table_id() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     // A PMT (table_id 0x02) is not an allowed table_id on PID 0x0010.
@@ -1452,7 +1452,7 @@ fn nit_error_trips_on_wrong_table_id() {
 
 #[test]
 fn nit_error_trips_on_actual_absence_timeout() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let section = build_nit_actual_section();
@@ -1467,7 +1467,7 @@ fn nit_error_trips_on_actual_absence_timeout() {
 
 #[test]
 fn nit_error_absent_on_compliant_stream() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let section = build_nit_actual_section();
@@ -1487,7 +1487,7 @@ fn nit_error_absent_on_compliant_stream() {
 
 #[test]
 fn unreferenced_pid_trips_after_persistence_threshold() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let stray_pid: u16 = 0x0500;
@@ -1510,7 +1510,7 @@ fn unreferenced_pid_trips_after_persistence_threshold() {
 
 #[test]
 fn unreferenced_pid_absent_within_persistence_threshold() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let stray_pid: u16 = 0x0500;
@@ -1532,7 +1532,7 @@ fn unreferenced_pid_absent_within_persistence_threshold() {
 
 #[test]
 fn unreferenced_pid_absent_when_referenced_by_pmt() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     let es_pid: u16 = 0x0500;
     setup_monitor_with_es(&mut monitor, es_pid);
 
@@ -1545,7 +1545,7 @@ fn unreferenced_pid_absent_when_referenced_by_pmt() {
 
 #[test]
 fn unreferenced_pid_absent_for_well_known_si_pids() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     // NOTE: `acquire_sync`'s own helper PID (0x0100) is itself a legitimate
@@ -1573,7 +1573,7 @@ fn unreferenced_pid_absent_for_well_known_si_pids() {
 
 #[test]
 fn sdt_error_trips_on_wrong_table_id() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let mut section = build_sdt_actual_section();
@@ -1586,7 +1586,7 @@ fn sdt_error_trips_on_wrong_table_id() {
 
 #[test]
 fn sdt_error_trips_on_actual_absence_timeout() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let section = build_sdt_actual_section();
@@ -1600,7 +1600,7 @@ fn sdt_error_trips_on_actual_absence_timeout() {
 
 #[test]
 fn sdt_error_absent_on_compliant_stream() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let section = build_sdt_actual_section();
@@ -1619,7 +1619,7 @@ fn sdt_error_absent_on_compliant_stream() {
 
 #[test]
 fn eit_error_trips_on_wrong_table_id() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let mut section = build_eit_pf_actual_section();
@@ -1632,7 +1632,7 @@ fn eit_error_trips_on_wrong_table_id() {
 
 #[test]
 fn eit_error_schedule_table_id_is_allowed() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     // 0x55 is within the EIT-schedule-actual range (0x50..=0x5F) — allowed.
@@ -1646,7 +1646,7 @@ fn eit_error_schedule_table_id_is_allowed() {
 
 #[test]
 fn eit_error_trips_on_pf_actual_absence_timeout() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let section = build_eit_pf_actual_section();
@@ -1660,7 +1660,7 @@ fn eit_error_trips_on_pf_actual_absence_timeout() {
 
 #[test]
 fn eit_error_absent_on_compliant_stream() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let section = build_eit_pf_actual_section();
@@ -1679,7 +1679,7 @@ fn eit_error_absent_on_compliant_stream() {
 
 #[test]
 fn rst_error_trips_on_wrong_table_id() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let mut section = build_rst_section();
@@ -1692,7 +1692,7 @@ fn rst_error_trips_on_wrong_table_id() {
 
 #[test]
 fn rst_error_absent_on_valid_rst() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let section = build_rst_section();
@@ -1703,7 +1703,7 @@ fn rst_error_absent_on_valid_rst() {
 
 #[test]
 fn rst_error_absent_on_stuffing_table_id() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let mut section = build_rst_section();
@@ -1720,7 +1720,7 @@ fn rst_error_absent_on_stuffing_table_id() {
 
 #[test]
 fn tdt_error_trips_on_wrong_table_id() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let mut section = build_tdt_section();
@@ -1733,7 +1733,7 @@ fn tdt_error_trips_on_wrong_table_id() {
 
 #[test]
 fn tdt_error_trips_on_absence_timeout() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let section = build_tdt_section();
@@ -1747,7 +1747,7 @@ fn tdt_error_trips_on_absence_timeout() {
 
 #[test]
 fn tdt_error_absent_on_compliant_stream() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let section = build_tdt_section();
@@ -1791,7 +1791,7 @@ fn build_large_pat_section() -> Vec<u8> {
 
 #[test]
 fn buffer_error_trips_on_tbsys_overflow() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     // Feed a PAT section that is large enough to overflow TBsys when
@@ -1823,7 +1823,7 @@ fn buffer_error_absent_when_large_section_paced_realistically() {
     // must NOT fire. The pre-fix code fed the *whole* reassembled section's
     // length at the single instant it finished reassembling, which
     // overflowed regardless of how realistically the packets were paced.
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let section = build_large_pat_section();
@@ -1850,7 +1850,7 @@ fn buffer_error_absent_when_large_section_paced_realistically() {
 /// `tests/it/tbsys_real_capture.rs`.
 #[test]
 fn buffer_error_absent_for_eit_burst_not_psi() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     // table_id 0x4E long-form header, section_length 900, zero body; TBsys
@@ -1872,7 +1872,7 @@ fn buffer_error_absent_for_eit_burst_not_psi() {
 /// while the buffer stays full (latched like 3.9/3.10).
 #[test]
 fn buffer_error_is_latched_per_overflow_episode() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let section = build_large_pat_section();
@@ -1904,7 +1904,7 @@ fn buffer_error_is_latched_per_overflow_episode() {
 
 #[test]
 fn buffer_error_absent_on_small_sections() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     // A normal PAT section (~16 bytes) should not overflow TBsys
@@ -1923,7 +1923,7 @@ fn buffer_error_absent_on_small_sections() {
 
 #[test]
 fn empty_buffer_error_trips_when_tbsys_never_empties_for_1s() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     // TBsys drains at 125 000 bytes/s (1 Mbit/s). A single large section
@@ -1963,7 +1963,7 @@ fn empty_buffer_error_trips_when_tbsys_never_empties_for_1s() {
 
 #[test]
 fn empty_buffer_error_absent_when_buffer_empties_normally() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     // Feed a small PAT section — TBsys drains at 125 KB/s, so a 20-byte
@@ -1989,7 +1989,7 @@ fn empty_buffer_error_absent_when_buffer_empties_normally() {
 
 #[test]
 fn data_delay_error_trips_when_data_lingers_over_1s() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     // TBsys drains at 125 000 bytes/s. With continuous large-section
@@ -2021,7 +2021,7 @@ fn data_delay_error_trips_when_data_lingers_over_1s() {
 
 #[test]
 fn data_delay_error_absent_with_rapid_drain() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     // Normal PAT section: feeds TBsys, drains at 125 KB/s.
@@ -2140,7 +2140,7 @@ fn build_eit_other_section(section_number: u8) -> Vec<u8> {
 
 #[test]
 fn si_min_gap_trips_when_same_section_number_too_close() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     // Feed an SDT_actual section at t=5ms
@@ -2156,7 +2156,7 @@ fn si_min_gap_trips_when_same_section_number_too_close() {
 
 #[test]
 fn si_min_gap_absent_when_25ms_or_more() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     // Feed an SDT_actual section at t=5ms
@@ -2178,7 +2178,7 @@ fn si_min_gap_trips_for_consecutive_sections_of_one_sub_table() {
     // (pid + table_id + table_id_extension), "same or different
     // section_number", so consecutive section numbers less than 25 ms apart
     // must trip.
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let sec0 = build_nit_actual_section_numbered(0);
@@ -2210,7 +2210,7 @@ fn si_min_gap_absent_for_same_section_number_of_different_sub_tables() {
     // services (one sub-table per service_id) were conflated and falsely
     // flagged. A different `table_id_extension` is a different sub-table, so no
     // gap is measured between them.
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let sec_a = build_eit_pf_actual_section_keyed(0, 0x0100, 1, 1);
@@ -2239,7 +2239,7 @@ fn si_min_gap_absent_for_same_section_number_of_different_sub_tables() {
 
 #[test]
 fn other_repetition_trips_on_interval_exceeded() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     // Feed SDT_other section_number=0 at t=5ms (first occurrence — arms but does not fire)
@@ -2256,7 +2256,7 @@ fn other_repetition_trips_on_interval_exceeded() {
 
 #[test]
 fn other_repetition_silent_when_within_interval() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     // Feed NIT_other at t=5ms
@@ -2274,7 +2274,7 @@ fn other_repetition_silent_when_within_interval() {
 fn other_repetition_no_false_positive_if_table_absent() {
     // If a stream carries no NIT_other (0x41) at all, NitOtherError must NOT fire.
     // A legitimate non-_other stream should be clean.
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     // Feed only NIT_actual sections — no _other ever seen.
@@ -2290,7 +2290,7 @@ fn other_repetition_no_false_positive_if_table_absent() {
 
 #[test]
 fn eit_pf_error_trips_when_only_section_0_present() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     // Feed only EIT P/F section 0 for service 0x42
@@ -2310,7 +2310,7 @@ fn eit_pf_error_trips_when_only_section_0_present() {
 
 #[test]
 fn eit_pf_error_trips_when_only_section_1_present() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     // Feed only EIT P/F section 1 for service 0x99
@@ -2326,7 +2326,7 @@ fn eit_pf_error_trips_when_only_section_1_present() {
 
 #[test]
 fn eit_pf_error_absent_when_both_sections_present() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     // Feed EIT P/F section 0 for service 1
@@ -2349,7 +2349,7 @@ fn eit_pf_error_per_sub_table_not_global() {
     // Service 0x10 has only section 0 → error.
     // Service 0x20 has both sections → no error.
     // If the check were global, both services would look fine.
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let mut all_events = Vec::new();
@@ -2389,7 +2389,7 @@ fn eit_pf_error_per_sub_table_not_global() {
 fn nit_other_on_eit_pid_no_error() {
     // EIT_other on PID 0x0010 is valid — NIT_other goes on PID_NIT.
     // Verify that EitOtherError fires on PID_EIT, not PID_NIT.
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     // Feed EIT_other section on PID_EIT at t=5ms
@@ -2412,7 +2412,7 @@ fn pmt_removed_by_new_pat_version_stops_firing_and_becomes_unreferenced() {
     // version removes a programme, its old program_map_PID must stop firing
     // PMT_error_2, and because it is still on the wire it must instead be
     // classed 3.4 Unreferenced_PID. The tracking map previously only ever grew.
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let removed_pmt_pid: u16 = 0x0400;
@@ -2484,7 +2484,7 @@ fn es_pid_removed_by_new_pmt_version_stops_firing_and_becomes_unreferenced() {
     // Same for 1.6 (PID_error) / 3.4: a PMT version that drops an ES PID must
     // stop reporting it absent, and the still-present PID must be classed
     // Unreferenced_PID.
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     let dropped_es_pid: u16 = 0x0501;
     let kept_es_pid: u16 = 0x0502;
     let pmt_pid: u16 = 0x0100;
@@ -2572,7 +2572,7 @@ fn epoch_based_caller_clock_anchors_all_timers() {
         Duration::from_nanos(EPOCH_BASE_NS + ms_offset * 1_000_000)
     };
 
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
 
     // Acquire sync on the epoch-based clock (5 in-sync packets).
     for i in 0u8..5 {
@@ -2640,7 +2640,7 @@ fn epoch_based_caller_clock_anchors_all_timers() {
 
 #[test]
 fn pcr_pid_that_keeps_sending_without_pcr_raises_repetition_error() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
     let pcr_pid: u16 = 0x0200;
     let af = make_pcr_adaptation(90_000, 0, false, false);
@@ -2674,7 +2674,7 @@ fn pcr_pid_that_keeps_sending_without_pcr_raises_repetition_error() {
 
 #[test]
 fn two_separate_pcr_gaps_raise_two_repetition_errors() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
     let pcr_pid: u16 = 0x0200;
     let af = make_pcr_adaptation(90_000, 0, false, false);
@@ -2726,7 +2726,7 @@ fn two_separate_pcr_gaps_raise_two_repetition_errors() {
 
 #[test]
 fn a_pcr_pid_that_stops_and_resumes_after_the_limit_raises_repetition_error() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
     let pcr_pid: u16 = 0x0200;
     let af = make_pcr_adaptation(90_000, 0, false, false);
@@ -2749,7 +2749,7 @@ fn a_pcr_pid_that_stops_and_resumes_after_the_limit_raises_repetition_error() {
 fn pts_check_ignores_stream_ids_without_an_optional_pes_header() {
     let es_pid: u16 = 0x0200;
     for stream_id in [0xBCu8, 0xBE, 0xBF, 0xF0, 0xF1, 0xF2, 0xF8, 0xFF] {
-        let mut monitor = ConformanceMonitor::new();
+        let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
         setup_monitor_with_es(&mut monitor, es_pid);
         let pes = make_pes_header_with_pts(stream_id, 10);
         monitor.feed(&make_ts_packet(es_pid, 0, true, false, &[], &pes), ms(20));
@@ -2767,8 +2767,8 @@ fn pts_check_ignores_stream_ids_without_an_optional_pes_header() {
 #[test]
 fn eit_pf_pairing_state_is_bounded() {
     let mut monitor = ConformanceMonitor::with_config(Config {
-        max_tracked_si_keys: 1_024,
-        ..Config::default()
+        max_tracked_si_keys: core::num::NonZeroUsize::new(1_024).expect("non-zero"),
+        ..Config::new(core::num::NonZeroUsize::MAX)
     });
     acquire_sync(&mut monitor);
     let distinct = 1_024u16 + 64;
@@ -2804,8 +2804,8 @@ fn eit_pf_pairing_state_is_bounded() {
 fn min_gap_timers_stay_at_the_caller_cap() {
     const CAP: usize = 64;
     let mut monitor = ConformanceMonitor::with_config(Config {
-        max_tracked_si_keys: CAP,
-        ..Config::default()
+        max_tracked_si_keys: core::num::NonZeroUsize::new(CAP).expect("non-zero"),
+        ..Config::new(core::num::NonZeroUsize::MAX)
     });
     acquire_sync(&mut monitor);
     let mut pz = SectionPacketiser::new(Pid::from_const(PID_EIT));
@@ -2833,7 +2833,7 @@ struct Rig {
 impl Rig {
     fn new() -> Self {
         let mut r = Self {
-            m: ConformanceMonitor::new(),
+            m: ConformanceMonitor::new(core::num::NonZeroUsize::MAX),
             events: Vec::new(),
             null_cc: 0,
             t: 0,
@@ -3171,7 +3171,7 @@ fn tbn_packet(pid: u16, cc: u8) -> [u8; TS_PACKET_SIZE] {
 #[test]
 fn empty_buffer_error_trips_once_for_tbn_that_never_empties() {
     let pid: u16 = 0x0200;
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let mut cc = 0u8;
@@ -3227,7 +3227,7 @@ fn empty_buffer_error_trips_once_for_tbn_that_never_empties() {
 #[test]
 fn empty_buffer_error_absent_for_tbn_cbr_that_empties() {
     let pid: u16 = 0x0201;
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let mut cc = 0u8;
@@ -3259,7 +3259,7 @@ fn empty_buffer_error_absent_for_tbn_cbr_that_empties() {
 /// Feed `packets` payload-free 188-byte packets on `pid` `step_us` apart,
 /// starting at 10 ms, on a fresh monitor, and return every event raised.
 fn tbn_cbr_events(pid: u16, step_us: u64, packets: u64) -> Vec<crate::ConformanceEvent> {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
     let mut cc = 0u8;
     let mut events = Vec::new();
@@ -3306,7 +3306,7 @@ fn tbn_clean_cbr_flows_raise_no_buffer_errors() {
 #[test]
 fn tbn_data_delay_trips_once_for_a_burst_after_a_low_leak_estimate() {
     let pid: u16 = 0x0202;
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let mut cc = 0u8;
@@ -3343,7 +3343,7 @@ fn tbn_data_delay_trips_once_for_a_burst_after_a_low_leak_estimate() {
 #[test]
 fn tbn_data_delay_does_not_fire_at_exactly_one_second() {
     let pid: u16 = 0x0203;
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let mut cc = 0u8;
@@ -3387,7 +3387,7 @@ fn tbn_data_delay_does_not_fire_at_exactly_one_second() {
 /// Burst `pid` far above its leak estimate after a slow warm-up that pins the
 /// estimate to its 125 kB/s floor, then return every event raised.
 fn tbn_burst_events(pid: u16) -> Vec<crate::ConformanceEvent> {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
     let mut cc = 0u8;
     let mut events = Vec::new();
@@ -3452,7 +3452,7 @@ fn tbn_is_created_only_for_non_si_non_null_pids() {
 /// old clean test stopped at 0.6 s, before any window was evaluated.
 #[test]
 fn tbsys_empty_interval_absent_over_two_windows_of_repeated_pat() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let section = build_pat_section(&[(1, 0x0100)]);
@@ -3506,7 +3506,7 @@ fn std_buffer_empty_interval_needs_a_non_empty_window_past_its_deadline() {
 /// the occupancy instead of multiplying into a `u64` overflow.
 #[test]
 fn occupied_buffer_drains_across_a_multi_year_gap() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let payload = [0xABu8; 184];
@@ -3544,7 +3544,7 @@ fn std_buffer_clamps_an_oversized_occupancy_across_a_multi_year_gap() {
 fn tbsys_data_delay_trips_only_past_exactly_one_second() {
     let config = Config {
         sync_acquire_packets: 1,
-        ..Config::default()
+        ..Config::new(core::num::NonZeroUsize::MAX)
     };
     let mut monitor = ConformanceMonitor::with_config(config);
 
@@ -3596,7 +3596,7 @@ fn std_buffer_overflow_is_strict_above_capacity() {
 #[test]
 fn tbsys_is_fed_by_cat_and_nit_payloads() {
     for (pid, label) in [(0x0010u16, "NIT"), (0x0001, "CAT")] {
-        let mut monitor = ConformanceMonitor::new();
+        let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
         acquire_sync(&mut monitor);
 
         let payload = [0xABu8; 184];
@@ -3633,7 +3633,7 @@ fn tbsys_is_fed_by_cat_and_nit_payloads() {
 /// still fire; a refreshing timer would stay silent forever.
 #[test]
 fn wrong_table_id_sections_do_not_refresh_pat_or_pmt_presence() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let mut pat = build_pat_section(&[(1, 0x0100)]);
@@ -3658,7 +3658,7 @@ fn wrong_table_id_sections_do_not_refresh_pat_or_pmt_presence() {
         pat_presence.as_millis()
     );
 
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
     let good_pat = build_pat_section(&[(1, 0x0100)]);
     feed_all(
@@ -3697,7 +3697,7 @@ fn wrong_table_id_sections_do_not_refresh_pat_or_pmt_presence() {
 /// PAT raises `CRC_error` twice and a good one re-runs every SI side effect.
 #[test]
 fn pat_sections_are_crc_checked_once() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let mut pat = build_pat_section(&[(1, 0x0100)]);
@@ -3717,7 +3717,7 @@ fn pat_sections_are_crc_checked_once() {
         "a corrupted PAT is one CRC fault: {events:#?}"
     );
 
-    let mut clean = ConformanceMonitor::new();
+    let mut clean = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut clean);
     let good = build_pat_section(&[(1, 0x0100)]);
     let events = feed_all(&mut clean, &packetise_section(PID_PAT, &good), ms(5), ms(1));
@@ -3735,7 +3735,7 @@ fn healthy_stream_events(pcr_bearing: bool) -> Vec<crate::ConformanceEvent> {
     const EPOCH_BASE_NS: u64 = 1_700_000_000_000_000_000;
     let at = |offset_ms: u64| Duration::from_nanos(EPOCH_BASE_NS + offset_ms * 1_000_000);
 
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     for i in 0..5u8 {
         monitor.feed(
             &make_ts_packet(0x0300, i, false, false, &[], &[]),
@@ -3804,7 +3804,7 @@ fn presence_timers_stay_quiet_on_a_healthy_seven_second_stream() {
 /// error, not one per packet. Only the PAT had an emit-once test.
 #[test]
 fn pmt_timeout_emits_once_not_per_packet() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let pat = build_pat_section(&[(1, 0x0100)]);
@@ -3838,7 +3838,7 @@ fn pmt_timeout_emits_once_not_per_packet() {
 /// one error, not one per packet.
 #[test]
 fn pid_timeout_emits_once_not_per_packet() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let pat = build_pat_section(&[(1, 0x0100)]);
@@ -3884,7 +3884,7 @@ fn probe(monitor: &mut ConformanceMonitor, t: Duration) -> Vec<crate::Conformanc
 }
 
 fn pat_presence_fires(probe_ms: u64) -> bool {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
     let pat = build_pat_section(&[(1, 0x0100)]);
     feed_all(
@@ -3903,7 +3903,7 @@ fn pat_presence_is_strict_at_its_limit() {
 }
 
 fn pmt_presence_fires(probe_ms: u64) -> bool {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
     let pat = build_pat_section(&[(1, 0x0100)]);
     feed_all(
@@ -3929,7 +3929,7 @@ fn pmt_presence_is_strict_at_its_limit() {
 }
 
 fn pid_absence_fires(probe_ms: u64) -> bool {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
     let pat = build_pat_section(&[(1, 0x0100)]);
     feed_all(
@@ -3955,7 +3955,7 @@ fn pid_absence_is_strict_at_five_seconds() {
 }
 
 fn si_repetition_fires(probe_ms: u64) -> bool {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
     let nit = build_nit_actual_section();
     feed_all(
@@ -3977,7 +3977,7 @@ fn si_repetition_is_strict_at_ten_seconds() {
 }
 
 fn unreferenced_fires(probe_ms: u64) -> bool {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
     let pkt = make_ts_packet(0x0400, 0, false, false, &[], &[0xAB]);
     monitor.feed(&pkt, ms(5));
@@ -3993,7 +3993,7 @@ fn unreferenced_pid_is_strict_at_its_threshold() {
 }
 
 fn pcr_repetition_fires(gap_ms: u64) -> bool {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
     monitor.feed(&pcr_only_packet(0x0200, 0, 27_000_000), ms(0));
     has_indicator(
@@ -4009,7 +4009,7 @@ fn pcr_repetition_is_strict_at_100_ms() {
 }
 
 fn pcr_discontinuity_fires(second_ticks: u64) -> bool {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
     monitor.feed(&pcr_only_packet(0x0200, 0, 27_000_000), ms(0));
     has_indicator(
@@ -4031,7 +4031,7 @@ fn pcr_discontinuity_is_strict_at_its_limit() {
 }
 
 fn pts_gap_fires(second_ms: u64) -> bool {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     let es_pid: u16 = 0x0200;
     setup_monitor_with_es(&mut monitor, es_pid);
     let pes = make_pes_header_with_pts(0xE0, 10);
@@ -4052,7 +4052,7 @@ fn pts_repetition_is_strict_at_its_limit() {
 }
 
 fn other_repetition_fires(second_ms: u64) -> bool {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
     let section = build_sdt_other_section(0);
     feed_all(
@@ -4082,7 +4082,7 @@ fn other_repetition_is_strict_at_ten_seconds() {
 }
 
 fn eit_pf_pairing_fires(probe_ms: u64) -> bool {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
     let sec0 = build_eit_pf_actual_section_keyed(0, 1, 1, 1);
     feed_all(
@@ -4108,7 +4108,7 @@ fn eit_pf_pairing_is_strict_at_its_limit() {
 /// fires on every perfectly healthy P/F stream.
 #[test]
 fn eit_pf_per_section_absence_absent_when_both_sections_alternate() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let sec0 = build_eit_pf_actual_section_keyed(0, 1, 1, 1);
@@ -4141,7 +4141,7 @@ fn eit_pf_per_section_absence_absent_when_both_sections_alternate() {
 /// blamed.
 #[test]
 fn eit_pf_section_vanishing_is_reported_once_past_the_interval() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let sec0 = build_eit_pf_actual_section_keyed(0, 1, 1, 1);
@@ -4228,7 +4228,7 @@ fn legal_table_ids_on_si_pids_are_not_flagged() {
         (0x0014, 0x73, Indicator::TdtError),
         (0x0014, 0x72, Indicator::TdtError),
     ] {
-        let mut monitor = ConformanceMonitor::new();
+        let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
         acquire_sync(&mut monitor);
 
         let mut section = build_nit_actual_section();
@@ -4252,7 +4252,7 @@ fn legal_table_ids_on_si_pids_are_not_flagged() {
 /// an ordinary unreferenced PID.
 #[test]
 fn reserved_for_future_use_pids_are_exempt_from_unreferenced_pid() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let mut events = Vec::new();
@@ -4292,7 +4292,7 @@ fn reserved_for_future_use_pids_are_exempt_from_unreferenced_pid() {
 /// which an immediate error and a correct one both produce.
 #[test]
 fn pcr_silence_trips_only_past_exactly_100_ms() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     let pid: u16 = 0x0200;
@@ -4345,7 +4345,7 @@ fn pts_check_rejects_short_pes_payloads_without_arming() {
     let es_pid: u16 = 0x0200;
     let full = [0x00u8, 0x00, 0x01, 0xE0, 0x00, 0x00, 0x80, 0x80];
     for n in 0..=7usize {
-        let mut monitor = ConformanceMonitor::new();
+        let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
         setup_monitor_with_es(&mut monitor, es_pid);
         let short = pusi_payload_packet(es_pid, 0, &full[..n]);
         monitor.feed(&short, ms(20));
@@ -4364,7 +4364,7 @@ fn pts_check_rejects_short_pes_payloads_without_arming() {
 #[test]
 fn pts_check_accepts_an_exactly_eight_byte_pes_header() {
     let es_pid: u16 = 0x0200;
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     setup_monitor_with_es(&mut monitor, es_pid);
 
     let header = [0x00u8, 0x00, 0x01, 0xE0, 0x00, 0x00, 0x80, 0x80];
@@ -4382,7 +4382,7 @@ fn pts_check_accepts_an_exactly_eight_byte_pes_header() {
 fn pts_check_rejects_partial_pes_start_codes_without_arming() {
     let es_pid: u16 = 0x0200;
     for prefix in [[0x01u8, 0x00, 0x01], [0x00, 0x01, 0x01], [0x00, 0x00, 0x02]] {
-        let mut monitor = ConformanceMonitor::new();
+        let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
         setup_monitor_with_es(&mut monitor, es_pid);
 
         let mut header = [0x00u8; 8];
@@ -4538,7 +4538,7 @@ fn indicator_clauses_are_literal() {
 /// 1000/27 000 000 scaling and its operand order are pinned by literal text.
 #[test]
 fn pcr_discontinuity_detail_reports_delta_in_ms() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     acquire_sync(&mut monitor);
 
     monitor.feed(&pcr_only_packet(0x0200, 0, 27_000_000), ms(0));
@@ -4576,7 +4576,7 @@ fn other_repetition_details_name_the_table_and_clause() {
             "(3.5.b)",
         ),
     ] {
-        let mut monitor = ConformanceMonitor::new();
+        let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
         acquire_sync(&mut monitor);
         feed_all(
             &mut monitor,

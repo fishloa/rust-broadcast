@@ -18,8 +18,7 @@
 use alloc::collections::BTreeMap;
 
 use broadcast_common::clock33::Clock27;
-use dvb_conformance::Config;
-use dvb_conformance::rules::pcr_discontinuity_exceeds;
+use dvb_conformance::rules::{PCR_DISCONTINUITY_LIMIT, pcr_discontinuity_exceeds};
 use mpeg_ts::pid::Pid;
 use mpeg_ts::ts::TsPacket;
 
@@ -36,7 +35,7 @@ impl PcrDiscDetector {
     pub(crate) fn new() -> Self {
         Self {
             last_pcr: BTreeMap::new(),
-            limit: Config::default().pcr_discontinuity_limit,
+            limit: PCR_DISCONTINUITY_LIMIT,
         }
     }
 

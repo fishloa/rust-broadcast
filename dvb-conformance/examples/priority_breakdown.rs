@@ -9,6 +9,12 @@ use mpeg_ts::reader::PacketReader;
 
 /// Bytes one read asks the source for: this program's trade between syscall
 /// cost and memory.
+/// Bound on the monitor's wire-keyed tables: this program's choice.
+const MAX_TRACKED_SI_KEYS: std::num::NonZeroUsize = match std::num::NonZeroUsize::new(1024) {
+    Some(n) => n,
+    None => std::num::NonZeroUsize::MIN,
+};
+
 const READ_CHUNK_LEN: std::num::NonZeroUsize = match std::num::NonZeroUsize::new(1 << 20) {
     Some(n) => n,
     None => std::num::NonZeroUsize::MIN,
@@ -29,7 +35,7 @@ fn main() {
         )
     });
 
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::new(MAX_TRACKED_SI_KEYS);
     let mut events: Vec<ConformanceEvent> = Vec::new();
     for (i, pkt) in PacketReader::new(file, READ_CHUNK_LEN).enumerate() {
         let pkt = pkt.unwrap_or_else(|e| panic!("fixture read failed: {e}"));

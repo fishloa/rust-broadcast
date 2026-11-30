@@ -38,10 +38,10 @@ fn pat_error_count(probe: &Probe) -> u64 {
 
 #[test]
 fn with_config_applies_the_callers_pat_interval() {
-    let mut tight = Config::default();
+    let mut tight = Config::new(core::num::NonZeroUsize::MAX);
     tight.pat_max_interval = TIGHT_PAT_INTERVAL;
 
-    let mut default_probe = Probe::new();
+    let mut default_probe = Probe::new(core::num::NonZeroUsize::MAX);
     let mut tight_probe = Probe::with_config(tight);
     for index in 0..PACKET_COUNT {
         let at = PACKET_INTERVAL * u32::try_from(index).expect("fits u32");

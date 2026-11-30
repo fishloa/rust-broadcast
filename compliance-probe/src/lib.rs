@@ -33,18 +33,14 @@ pub struct Probe {
     pcr: PcrTracker,
 }
 
-impl Default for Probe {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Probe {
-    /// Build a probe with `dvb-conformance`'s default thresholds.
+    /// Build a probe with `dvb-conformance`'s TR 101 290 thresholds and the
+    /// caller's bound on the monitor's wire-keyed tables
+    /// ([`dvb_conformance::Config::max_tracked_si_keys`]).
     #[must_use]
-    pub fn new() -> Self {
+    pub fn new(max_tracked_si_keys: core::num::NonZeroUsize) -> Self {
         Self {
-            conformance: ConformanceMonitor::new(),
+            conformance: ConformanceMonitor::new(max_tracked_si_keys),
             pcr: PcrTracker::new(),
         }
     }

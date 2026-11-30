@@ -12,7 +12,7 @@
 //!
 //! # The mechanism, measured — not the config
 //!
-//! Both tools construct `dvb_conformance::ConformanceMonitor::new()`, i.e.
+//! Both tools construct `dvb_conformance::ConformanceMonitor::new(core::num::NonZeroUsize::MAX)`, i.e.
 //! the **identical default [`dvb_conformance::Config`]**: same PAT/PMT
 //! intervals, same PCR repetition/discontinuity limits, same SI repetition
 //! intervals. There is no threshold difference to explain anything, and this
@@ -70,7 +70,7 @@ fn fixture() -> Vec<u8> {
 /// a paraphrase) so that if the demo's clock model ever changes, this test's
 /// pinned numbers stop matching it and someone has to reconcile the two.
 fn run_wasm_analyzer_clock(bytes: &[u8]) -> BTreeMap<&'static str, u64> {
-    let mut conformance = ConformanceMonitor::new();
+    let mut conformance = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     let mut acc: BTreeMap<&'static str, u64> = BTreeMap::new();
     let mut clock = Duration::ZERO;
     let mut pcr_anchor: Option<(u64, Duration)> = None;
@@ -111,7 +111,7 @@ fn run_wasm_analyzer_clock(bytes: &[u8]) -> BTreeMap<&'static str, u64> {
 /// a live probe actually has (wall-clock arrival), and what
 /// `examples/fixture_report.rs` uses.
 fn run_fixed_rate(bytes: &[u8], nanos_per_packet: u64) -> BTreeMap<&'static str, u64> {
-    let mut conformance = ConformanceMonitor::new();
+    let mut conformance = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     let mut acc: BTreeMap<&'static str, u64> = BTreeMap::new();
     for (i, chunk) in bytes.chunks(TS_PACKET_SIZE).enumerate() {
         if chunk.len() < TS_PACKET_SIZE {

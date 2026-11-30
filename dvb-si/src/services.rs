@@ -95,6 +95,7 @@ where
 
 /// The decoded `service_name` of the first service descriptor among
 /// `descriptors`.
+#[cfg(feature = "jiff")]
 pub(crate) fn service_name_in<'d, D>(descriptors: impl IntoIterator<Item = D>) -> Option<String>
 where
     D: core::borrow::Borrow<AnyDescriptor<'d>>,

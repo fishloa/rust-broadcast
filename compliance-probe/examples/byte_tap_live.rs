@@ -17,6 +17,12 @@ use compliance_probe::trunk_bridge::TrunkBridge;
 use media_plane::{ByteTap, TapPoint};
 use mpeg_ts::ts::TS_PACKET_SIZE;
 
+/// Bound on the probe's wire-keyed tables: this program's choice.
+const PROBE_SI_KEYS: std::num::NonZeroUsize = match std::num::NonZeroUsize::new(1024) {
+    Some(n) => n,
+    None => std::num::NonZeroUsize::MIN,
+};
+
 fn main() {
     let path = test_fixtures::path("ts/m6-single.ts");
     let file = File::open(&path).unwrap_or_else(|e| {
@@ -35,7 +41,7 @@ fn main() {
     // more than a handful of datagrams at once.
     let mut tap = ByteTap::new(TapPoint::Wire, 16)
         .unwrap_or_else(|e| panic!("a non-zero tap capacity is built: {e}"));
-    let mut probe = Probe::new();
+    let mut probe = Probe::new(PROBE_SI_KEYS);
     let mut bridge = TrunkBridge::default();
     let chunk_size = 7 * TS_PACKET_SIZE;
     let mut reader = BufReader::with_capacity(chunk_size * 2, file);

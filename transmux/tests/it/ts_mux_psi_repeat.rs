@@ -236,7 +236,7 @@ fn tr101290_pat_pmt_and_continuity_checks_pass() {
     for &name in FIXTURES {
         let media = demux(&fixture(name));
         let out = ts_mux_stage::mux(&media);
-        let mut mon = ConformanceMonitor::new();
+        let mut mon = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
         let mut now = 0u64;
         let mut bad: Vec<String> = Vec::new();
         for p in packets(&out) {
