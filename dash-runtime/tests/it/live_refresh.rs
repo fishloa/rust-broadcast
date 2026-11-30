@@ -364,6 +364,7 @@ fn a_304_nobody_asked_for_is_an_error() {
     let mut c = dash_runtime::client::DashClient::new(
         dash_runtime::client::DashClientConfig::new(
             Url::parse(common::synth::MPD_URL).expect("URL"),
+            core::num::NonZeroUsize::MAX,
         )
         .with_dash(DashConfig::default())
         .with_limits(dash_runtime::client::PullLimits::default()),

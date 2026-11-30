@@ -220,6 +220,7 @@ mod sample_table_digest;
 #[cfg(feature = "std")]
 #[path = "support/sdp_session.rs"]
 mod sdp_session;
+mod sdp_track_golden;
 #[cfg(feature = "hls")]
 mod segment_cut_policy;
 mod segment_emsg;

@@ -14,6 +14,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The framing check and the parser share one head terminator, CRLF CRLF: a bare line feed in a header block is refused at once with the new `MessageParseError::BareLineFeed` instead of a head the parser calls incomplete growing the server codec's buffer without limit; an incomplete head past the head cap is `TooLarge` (#4366).
+- `test-seams` feature and the hidden `fuzz_support::ServerFraming`, which the `rtsp_server_codec` fuzz target drives.
+
 - The async adapter no longer discards the report for junk between interleaved
   frames: a send-only pusher's `drain_inbound` kept only `MediaData`, so the
   resync report fell into its catch-all, and `AsyncRtspClient::recv_interleaved`

@@ -112,6 +112,7 @@ fn segments_delivered_out_of_order_still_use_their_own_init() {
     let second = source(HEVC);
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
     ));
     drain(&mut client);
     client
@@ -179,6 +180,7 @@ fn each_init_is_fetched_once_across_reloads() {
     let second = source(HEVC);
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
     ));
     drain(&mut client);
     let text = two_run_playlist(&first, &second, "").replace("#EXT-X-ENDLIST\n", "");
@@ -209,6 +211,7 @@ fn a_failed_init_fetch_is_asked_for_again_without_losing_the_queue() {
     let second = source(HEVC);
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
     ));
     drain(&mut client);
     client
@@ -246,6 +249,7 @@ fn a_map_run_with_its_own_key_decrypts_its_own_init() {
     );
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
     ));
     drain(&mut client);
     client
@@ -307,6 +311,7 @@ fn an_implicit_map_iv_uses_the_maps_first_media_sequence_number() {
     let key_line = "#EXT-X-KEY:METHOD=AES-128,URI=\"k.bin\"\n";
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
     ));
     drain(&mut client);
     client

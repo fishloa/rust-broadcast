@@ -144,7 +144,7 @@ impl HlsSource {
         seed: u64,
     ) -> Result<Self, Error> {
         let client = HlsClient::new(
-            HlsClientConfig::new(url.clone())
+            HlsClientConfig::new(url.clone(), config.output_bound()?)
                 .with_variant_policy(config.variant_policy.clone())
                 .with_limits(config.hls_limits)
                 .with_damage_policy(config.damage_policy.clone())
@@ -1011,6 +1011,15 @@ impl HlsSource {
     }
 
     fn drain_outputs(&mut self) {
+        let backlogged = self.client.output_backlogged();
+        self.drain_queued_outputs();
+        if backlogged {
+            self.pump_core();
+            self.drain_outputs();
+        }
+    }
+
+    fn drain_queued_outputs(&mut self) {
         while let Some(output) = self.client.next_output() {
             match output {
                 Output::Master(selection) => self.events.push_back(Event::Variants(selection)),

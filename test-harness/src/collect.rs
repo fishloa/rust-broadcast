@@ -1469,7 +1469,7 @@ pub fn media_from_rtp_with_events(
         };
         tracks.push(RtpStreamTrack::new(track_id, stream.kind, config, clock));
     }
-    let mut depack = RtpStreamDepacketiser::new(tracks);
+    let mut depack = RtpStreamDepacketiser::new(tracks, core::num::NonZeroUsize::MAX);
     let mut per_track: Vec<Vec<Sample>> = vec![Vec::new(); streams.len()];
     for (index, stream) in streams.iter().enumerate() {
         let track_id = TrackId::new(u32::try_from(index).unwrap_or(u32::MAX).saturating_add(1));

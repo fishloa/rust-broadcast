@@ -50,7 +50,7 @@ let playlist = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA
     #EXT-X-ENDLIST\n";
 
 let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
-    Url::parse("http://origin/live/index.m3u8").unwrap(),
+    Url::parse("http://origin/live/index.m3u8").unwrap(), core::num::NonZeroUsize::MAX,
 ));
 // The first action is always a plain playlist GET.
 assert!(matches!(client.poll(), Some(Action::FetchPlaylist(_))));

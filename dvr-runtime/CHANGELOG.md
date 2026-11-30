@@ -6,6 +6,11 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `RecorderSlot::finish` (and so `retarget`) no longer reports a clean flush while an item waits for a retry or the cursor was not drained: it retries within its attempts, otherwise every unwritten segment is counted in `Handover::lost` and the period is not closed as complete (#4454).
+- A recorder that starts on a feed another recorder already consumed (the successor after an archive move) starts with the feed's current programme and every retained init generation, so its backlog is archived against the init each segment closed under (#4455). The feed keeps the init generations the Trunk's segment ring can still need, no more.
+
 ### Added
 
 - `read::{CatchupFold, CatchupSummary, CatchupWriter}`: the catch-up playlist built one chunk (one period) at a time, byte-identical to `render_catchup`; `merge` is now `CatchupFold` over whole lists. `FsArchive::periods` is public (#4358).

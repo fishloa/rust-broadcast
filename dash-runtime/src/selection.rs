@@ -24,7 +24,6 @@ use broadcast_dash::inherit::{SegmentInfo, effective_common, resolve_segment_inf
 use broadcast_dash::template;
 use broadcast_dash::{AdaptationSet, Mpd, Period, Representation};
 
-const CODEC_SEPARATOR: char = ',';
 const MIME_VIDEO: &str = "video/";
 const MIME_AUDIO: &str = "audio/";
 const MIME_TEXT: &str = "text/";
@@ -300,17 +299,6 @@ pub fn lang_matches(preferred: &str, lang: &str) -> bool {
     broadcast_common::lang::language_matches(preferred, lang)
 }
 
-fn codec_allowed(codecs: Option<&str>, prefixes: Option<&[String]>) -> bool {
-    let Some(prefixes) = prefixes.filter(|p| !p.is_empty()) else {
-        return true;
-    };
-    codecs.is_some_and(|c| {
-        c.split(CODEC_SEPARATOR)
-            .map(str::trim)
-            .any(|tok| prefixes.iter().any(|p| tok.starts_with(p.as_str())))
-    })
-}
-
 fn is_protected(set: &AdaptationSet) -> bool {
     !set.content_protections.is_empty()
         || (!set.representations.is_empty()
@@ -329,13 +317,20 @@ fn is_main(set: &AdaptationSet) -> bool {
         .any(|r| r == Role::Main)
 }
 
-fn rep_allowed(set: &AdaptationSet, rep: &Representation, policy: &abr::Policy) -> bool {
+fn variant_of(set: &AdaptationSet, rep: &Representation) -> abr::Variant {
     let c = effective_common(set, rep);
-    policy.max_bandwidth.is_none_or(|m| rep.bandwidth <= m)
-        && policy
-            .max_height
-            .is_none_or(|h| c.height.is_none_or(|rh| rh <= h))
-        && codec_allowed(c.codecs.as_deref(), policy.supported_codecs.as_deref())
+    let mut variant = abr::Variant::new(rep.bandwidth);
+    if let Some(height) = c.height {
+        variant = variant.with_resolution((c.width.unwrap_or_default(), height));
+    }
+    match c.codecs {
+        Some(codecs) => variant.with_codecs(codecs),
+        None => variant,
+    }
+}
+
+fn rep_allowed(set: &AdaptationSet, rep: &Representation, policy: &abr::Policy) -> bool {
+    abr::allowed(&variant_of(set, rep), policy)
 }
 
 /// Select for `period_idx` of `mpd`.
@@ -457,14 +452,11 @@ pub fn select(
         .or_else(|| video_sets.first().copied());
     if let Some((si, reps)) = chosen_video_set {
         let set = &period.adaptation_sets[*si];
-        let pick = reps
+        let declared: Vec<abr::Variant> = reps
             .iter()
-            .filter(|ri| rep_allowed(set, &set.representations[**ri], policy))
-            .max_by_key(|ri| set.representations[**ri].bandwidth)
-            .or_else(|| {
-                reps.iter()
-                    .min_by_key(|ri| set.representations[**ri].bandwidth)
-            });
+            .map(|ri| variant_of(set, &set.representations[*ri]))
+            .collect();
+        let pick = reps.get(abr::choose_variant(&declared, policy));
         if let Some(ri) = pick {
             out.chosen_variant = out
                 .variants
@@ -524,16 +516,16 @@ pub fn select(
         .or_else(|| audio_candidates.first().copied());
     if let Some(a) = chosen_set {
         let set = &period.adaptation_sets[a.set];
+        let codec_policy = policy
+            .supported_codecs
+            .clone()
+            .map_or_else(abr::Policy::default, |codecs| {
+                abr::Policy::default().with_supported_codecs(codecs)
+            });
         let best = a
             .reps
             .iter()
-            .filter(|r| {
-                let rep = &set.representations[r.rep];
-                codec_allowed(
-                    effective_common(set, rep).codecs.as_deref(),
-                    policy.supported_codecs.as_deref(),
-                )
-            })
+            .filter(|r| rep_allowed(set, &set.representations[r.rep], &codec_policy))
             .max_by_key(|r| set.representations[r.rep].bandwidth)
             .or_else(|| a.reps.first());
         out.chosen_audio = best.copied();

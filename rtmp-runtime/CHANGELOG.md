@@ -6,6 +6,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `VideoTagHeader::serialize_into` enforces the signed 24-bit `CompositionTime` range and the stray-composition-time rule that `to_bytes` did, and `to_bytes` no longer skips its serialisation in a release build (#4463).
+- `OnMetadata` serialises its retained body (an Object-form `onMetaData` re-serialises byte for byte), and a file size stated through `OnMetadata::with_session` for a track-built body is written as a `filesize` Number (#4464).
+
 ### Breaking
 
 - Chunk and AMF0 bounds are the caller's (#4386): `ChunkLimits` (`ChunkAssembler::with_limits`) and `Amf0Limits` (`Amf0Value::parse_with`, `amf0_parse_values_with`); `Command::parse` and `Command::parse_with_diagnostics` take an `Amf0Limits`; `RtmpServerConfig`/`RtmpClientConfig` replace `max_in_progress_bytes` with `chunk_limits` and add `amf0_limits` (their `Default` keeps the values the crate always used, `DEFAULT_CHUNK_LIMITS` and `DEFAULT_AMF0_LIMITS`). `ChunkAssembler::new`, `Parse for Amf0Value` and `amf0_parse_values` remain, bound to the defaults, until their remaining callers (`transmux`, `flv`) take limits.

@@ -29,6 +29,7 @@ struct Declared {
 pub(crate) struct SdpRtp {
     declared: Vec<Declared>,
     depa: RtpStreamDepacketiser,
+    max_loss_events: core::num::NonZeroUsize,
     by_payload_type: BTreeMap<u8, TrackId>,
     announced: bool,
     events: Vec<Event>,
@@ -66,20 +67,25 @@ fn declared(sdp: &str) -> Result<Vec<Declared>, Error> {
     Ok(out)
 }
 
-fn depacketiser(tracks: &[Declared]) -> RtpStreamDepacketiser {
+fn depacketiser(
+    tracks: &[Declared],
+    max_loss_events: core::num::NonZeroUsize,
+) -> RtpStreamDepacketiser {
     RtpStreamDepacketiser::new(
         tracks
             .iter()
             .map(|t| RtpStreamTrack::new(t.track_id, t.kind, t.config.clone(), t.clock_rate))
             .collect(),
+        max_loss_events,
     )
 }
 
 impl SdpRtp {
-    pub(crate) fn new(sdp: &str) -> Result<Self, Error> {
+    pub(crate) fn new(sdp: &str, max_loss_events: core::num::NonZeroUsize) -> Result<Self, Error> {
         let tracks = declared(sdp)?;
         Ok(Self {
-            depa: depacketiser(&tracks),
+            depa: depacketiser(&tracks, max_loss_events),
+            max_loss_events,
             by_payload_type: tracks
                 .iter()
                 .map(|t| (t.payload_type, t.track_id))
@@ -165,7 +171,7 @@ impl SdpRtp {
 
     pub(crate) fn reset(&mut self) {
         self.flush();
-        self.depa = depacketiser(&self.declared);
+        self.depa = depacketiser(&self.declared, self.max_loss_events);
         self.announced = false;
     }
 

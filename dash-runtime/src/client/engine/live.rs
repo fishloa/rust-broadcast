@@ -206,7 +206,7 @@ impl DashClient {
     #[must_use]
     pub fn next_wake(&self) -> Option<Timestamp> {
         let live = self.live.as_ref()?;
-        if self.stopped() {
+        if self.stopped() || self.output_backlogged() {
             return None;
         }
         let mut best: Option<Timestamp> = None;
@@ -540,11 +540,12 @@ impl DashClient {
         if let Some(loc) = mpd.locations.first() {
             let base = self.doc_url.as_ref();
             let resolved = match base {
-                Some(b) => b.join(loc).ok(),
+                Some(b) => broadcast_common::url_ref::resolve(b, loc).ok(),
                 None => Url::parse(loc).ok(),
             };
             if let Some(parsed) = resolved
                 && matches!(parsed.scheme(), "http" | "https")
+                && !self.downgrades(&parsed)
             {
                 let pin = !self.dash.cross_origin_urls;
                 let origin_ok = !pin
@@ -712,15 +713,24 @@ impl DashClient {
         let doc = self.doc_url.clone();
         let pin = !self.dash.cross_origin_urls;
         let mut cross = false;
+        let allow_downgrade = self.dash.allow_scheme_downgrade;
+        let mut downgraded = false;
         let exchange = self
             .live
             .as_ref()
             .map_or(Exchange::new(now, now), |l| l.mpd_exchange);
         let mut accept = |value: &str| -> Option<Url> {
             let url = match &doc {
-                Some(d) => d.join(value).ok()?,
+                Some(d) => broadcast_common::url_ref::resolve(d, value).ok()?,
                 None => Url::parse(value).ok()?,
             };
+            if !allow_downgrade
+                && url.scheme() == "http"
+                && doc.as_ref().is_some_and(|d| d.scheme() == "https")
+            {
+                downgraded = true;
+                return None;
+            }
             if pin
                 && let Some(d) = &doc
                 && !same_origin(d, &url)
@@ -731,7 +741,7 @@ impl DashClient {
             matches!(url.scheme(), "http" | "https").then_some(url)
         };
         let mut sampler = UtcSampler::new(&elements, &mut accept, exchange);
-        if unsupported {
+        if unsupported || downgraded {
             self.notice_once(Notice::UtcSchemeUnsupported);
         }
         if cross {
@@ -1747,9 +1757,12 @@ mod live_decision_tests {
 
     fn fresh(now: Timestamp, text: &str) -> DashClient {
         let mut c = DashClient::new(
-            DashClientConfig::new(Url::parse("http://dash.test/manifest.mpd").unwrap())
-                .with_dash(DashConfig::default())
-                .with_limits(PullLimits::default()),
+            DashClientConfig::new(
+                Url::parse("http://dash.test/manifest.mpd").unwrap(),
+                core::num::NonZeroUsize::MAX,
+            )
+            .with_dash(DashConfig::default())
+            .with_limits(PullLimits::default()),
         );
         c.set_wall_clock(now, wall());
         let _ = c.poll(now);
@@ -1787,9 +1800,12 @@ mod live_decision_tests {
     #[test]
     fn utc_at_is_none_until_a_clock_exists_and_exact_afterwards() {
         let mut c = DashClient::new(
-            DashClientConfig::new(Url::parse("http://dash.test/manifest.mpd").unwrap())
-                .with_dash(DashConfig::default())
-                .with_limits(PullLimits::default()),
+            DashClientConfig::new(
+                Url::parse("http://dash.test/manifest.mpd").unwrap(),
+                core::num::NonZeroUsize::MAX,
+            )
+            .with_dash(DashConfig::default())
+            .with_limits(PullLimits::default()),
         );
         assert_eq!(c.utc_at(mono(0)), None);
         c.set_wall_clock(mono(1_000), wall());
@@ -1829,12 +1845,15 @@ mod live_decision_tests {
     fn prefer_host_drops_the_gating_sampler_and_finishes_the_ladder() {
         let now = mono(0);
         let mut c = DashClient::new(
-            DashClientConfig::new(Url::parse("http://dash.test/manifest.mpd").unwrap())
-                .with_dash(DashConfig {
-                    clock_policy: DashClockPolicy::PreferHost,
-                    ..DashConfig::default()
-                })
-                .with_limits(PullLimits::default()),
+            DashClientConfig::new(
+                Url::parse("http://dash.test/manifest.mpd").unwrap(),
+                core::num::NonZeroUsize::MAX,
+            )
+            .with_dash(DashConfig {
+                clock_policy: DashClockPolicy::PreferHost,
+                ..DashConfig::default()
+            })
+            .with_limits(PullLimits::default()),
         );
         let _ = c.poll(now);
         c.on_mpd(
@@ -1868,9 +1887,12 @@ mod live_decision_tests {
             "no MPD fetch is outstanding"
         );
         let mut static_c = DashClient::new(
-            DashClientConfig::new(Url::parse("http://dash.test/manifest.mpd").unwrap())
-                .with_dash(DashConfig::default())
-                .with_limits(PullLimits::default()),
+            DashClientConfig::new(
+                Url::parse("http://dash.test/manifest.mpd").unwrap(),
+                core::num::NonZeroUsize::MAX,
+            )
+            .with_dash(DashConfig::default())
+            .with_limits(PullLimits::default()),
         );
         let _ = static_c.poll(now);
         assert_eq!(
@@ -1999,9 +2021,12 @@ mod live_decision_tests {
     fn the_fetch_instant_is_the_exchange_midpoint() {
         let now = mono(0);
         let mut c = DashClient::new(
-            DashClientConfig::new(Url::parse("http://dash.test/manifest.mpd").unwrap())
-                .with_dash(DashConfig::default())
-                .with_limits(PullLimits::default()),
+            DashClientConfig::new(
+                Url::parse("http://dash.test/manifest.mpd").unwrap(),
+                core::num::NonZeroUsize::MAX,
+            )
+            .with_dash(DashConfig::default())
+            .with_limits(PullLimits::default()),
         );
         c.set_wall_clock(mono(0), wall());
         let _ = c.poll(now);
@@ -2019,9 +2044,12 @@ mod live_decision_tests {
     fn announce_clock_waits_until_the_ladder_is_ready() {
         let now = mono(0);
         let mut c = DashClient::new(
-            DashClientConfig::new(Url::parse("http://dash.test/manifest.mpd").unwrap())
-                .with_dash(DashConfig::default())
-                .with_limits(PullLimits::default()),
+            DashClientConfig::new(
+                Url::parse("http://dash.test/manifest.mpd").unwrap(),
+                core::num::NonZeroUsize::MAX,
+            )
+            .with_dash(DashConfig::default())
+            .with_limits(PullLimits::default()),
         );
         c.set_wall_clock(now, wall());
         assert_eq!(c.clock.anchor().map(|a| a.source), Some(ClockSource::Host));
@@ -2056,9 +2084,12 @@ mod live_decision_tests {
     fn request_resync_waits_until_the_ladder_is_ready() {
         let now = mono(0);
         let mut c = DashClient::new(
-            DashClientConfig::new(Url::parse("http://dash.test/manifest.mpd").unwrap())
-                .with_dash(DashConfig::default())
-                .with_limits(PullLimits::default()),
+            DashClientConfig::new(
+                Url::parse("http://dash.test/manifest.mpd").unwrap(),
+                core::num::NonZeroUsize::MAX,
+            )
+            .with_dash(DashConfig::default())
+            .with_limits(PullLimits::default()),
         );
         c.set_wall_clock(now, wall());
         let mut l = Live::new(now);
@@ -2081,9 +2112,12 @@ mod live_decision_tests {
     fn an_exhausted_sampler_without_a_clock_is_fatal() {
         let now = mono(0);
         let mut c = DashClient::new(
-            DashClientConfig::new(Url::parse("http://dash.test/manifest.mpd").unwrap())
-                .with_dash(DashConfig::default())
-                .with_limits(PullLimits::default()),
+            DashClientConfig::new(
+                Url::parse("http://dash.test/manifest.mpd").unwrap(),
+                core::num::NonZeroUsize::MAX,
+            )
+            .with_dash(DashConfig::default())
+            .with_limits(PullLimits::default()),
         );
         c.live = Some(Live::new(now));
         c.sampler_exhausted(now);
@@ -2101,9 +2135,12 @@ mod live_decision_tests {
     fn the_speculative_period_is_activated_at_index_len_minus_one() {
         let now = mono(0);
         let mut c = DashClient::new(
-            DashClientConfig::new(Url::parse("http://dash.test/manifest.mpd").unwrap())
-                .with_dash(DashConfig::default())
-                .with_limits(PullLimits::default()),
+            DashClientConfig::new(
+                Url::parse("http://dash.test/manifest.mpd").unwrap(),
+                core::num::NonZeroUsize::MAX,
+            )
+            .with_dash(DashConfig::default())
+            .with_limits(PullLimits::default()),
         );
         c.mpd = Some(Mpd::parse(single_period(true).as_bytes()).expect("MPD parses"));
         c.speculative_activate(now);
@@ -2115,9 +2152,12 @@ mod live_decision_tests {
     fn on_clock_ready_without_a_period_is_a_no_op() {
         let now = mono(0);
         let mut c = DashClient::new(
-            DashClientConfig::new(Url::parse("http://dash.test/manifest.mpd").unwrap())
-                .with_dash(DashConfig::default())
-                .with_limits(PullLimits::default()),
+            DashClientConfig::new(
+                Url::parse("http://dash.test/manifest.mpd").unwrap(),
+                core::num::NonZeroUsize::MAX,
+            )
+            .with_dash(DashConfig::default())
+            .with_limits(PullLimits::default()),
         );
         c.set_wall_clock(now, wall());
         c.on_clock_ready(now);
@@ -2137,12 +2177,15 @@ mod live_decision_tests {
                <Representation id="W" bandwidth="1" codecs="avc1.4d400d"/></AdaptationSet></Period>"#,
         );
         let mut c = DashClient::new(
-            DashClientConfig::new(Url::parse("http://dash.test/manifest.mpd").unwrap())
-                .with_dash(DashConfig {
-                    clock_policy: DashClockPolicy::PreferHost,
-                    ..DashConfig::default()
-                })
-                .with_limits(PullLimits::default()),
+            DashClientConfig::new(
+                Url::parse("http://dash.test/manifest.mpd").unwrap(),
+                core::num::NonZeroUsize::MAX,
+            )
+            .with_dash(DashConfig {
+                clock_policy: DashClockPolicy::PreferHost,
+                ..DashConfig::default()
+            })
+            .with_limits(PullLimits::default()),
         );
         c.set_wall_clock(now, wall());
         let _ = c.poll(now);
@@ -2502,12 +2545,15 @@ mod live_decision_tests {
             r#"<?xml version="1.0"?><MPD xmlns="{NS}" type="dynamic" availabilityStartTime="2026-01-01T00:00:00Z" minimumUpdatePeriod="PT2S" maxSegmentDuration="PT2S" minBufferTime="PT2S"><Period id="P0" start="PT0S" duration="PT10S"><AdaptationSet contentType="video" mimeType="video/mp4"><SegmentTemplate timescale="1000" initialization="seg/init.mp4" media="seg/$Time$.m4s"><SegmentTimeline><S t="0" d="2000" r="1"/></SegmentTimeline></SegmentTemplate><Representation id="V" bandwidth="1" codecs="avc1.4d400d"/></AdaptationSet></Period></MPD>"#
         );
         let mut c = DashClient::new(
-            DashClientConfig::new(Url::parse("http://dash.test/manifest.mpd").unwrap())
-                .with_dash(DashConfig {
-                    clock_policy: DashClockPolicy::PreferHost,
-                    ..DashConfig::default()
-                })
-                .with_limits(PullLimits::default()),
+            DashClientConfig::new(
+                Url::parse("http://dash.test/manifest.mpd").unwrap(),
+                core::num::NonZeroUsize::MAX,
+            )
+            .with_dash(DashConfig {
+                clock_policy: DashClockPolicy::PreferHost,
+                ..DashConfig::default()
+            })
+            .with_limits(PullLimits::default()),
         );
         let at = |us: i64| jiff::Timestamp::from_microsecond(WALL_US + us).unwrap();
         c.set_wall_clock(mono(0), at(13_000_000));
@@ -2621,13 +2667,16 @@ mod live_decision_tests {
                <Representation id="W" bandwidth="1" codecs="avc1.4d400d"/></AdaptationSet></Period>"#,
         );
         let mut c = DashClient::new(
-            DashClientConfig::new(Url::parse("http://dash.test/manifest.mpd").unwrap())
-                .with_dash(DashConfig {
-                    clock_policy: DashClockPolicy::PreferHost,
-                    live_delay: Some(Duration::ZERO),
-                    ..DashConfig::default()
-                })
-                .with_limits(PullLimits::default()),
+            DashClientConfig::new(
+                Url::parse("http://dash.test/manifest.mpd").unwrap(),
+                core::num::NonZeroUsize::MAX,
+            )
+            .with_dash(DashConfig {
+                clock_policy: DashClockPolicy::PreferHost,
+                live_delay: Some(Duration::ZERO),
+                ..DashConfig::default()
+            })
+            .with_limits(PullLimits::default()),
         );
         c.set_wall_clock(now, wall());
         let _ = c.poll(now);
@@ -2664,13 +2713,16 @@ mod live_decision_tests {
                <Representation id="W" bandwidth="1" codecs="avc1.4d400d"/></AdaptationSet></Period>"#,
         );
         let mut c = DashClient::new(
-            DashClientConfig::new(Url::parse("http://dash.test/manifest.mpd").unwrap())
-                .with_dash(DashConfig {
-                    clock_policy: DashClockPolicy::PreferHost,
-                    live_delay: Some(Duration::ZERO),
-                    ..DashConfig::default()
-                })
-                .with_limits(PullLimits::default()),
+            DashClientConfig::new(
+                Url::parse("http://dash.test/manifest.mpd").unwrap(),
+                core::num::NonZeroUsize::MAX,
+            )
+            .with_dash(DashConfig {
+                clock_policy: DashClockPolicy::PreferHost,
+                live_delay: Some(Duration::ZERO),
+                ..DashConfig::default()
+            })
+            .with_limits(PullLimits::default()),
         );
         c.set_wall_clock(now, wall());
         let _ = c.poll(now);

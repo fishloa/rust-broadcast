@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The HLS, DASH and Smooth sources give their engines `Config::max_queued_bytes` as the required output bound, the RTSP and RTP sources give theirs `Config::max_queued_events` as the loss-event cap, and the sources poll again after draining, so a burst larger than the bound resumes (#4367).
 - `Config::healthy_connection` and `Config::ts_http.healthy_connection` share one default constant (`DEFAULT_HEALTHY_CONNECTION`); the TS-HTTP copy is deleted.
 - The Smooth source follows redirects and `401` challenges through `fetch::inflight::route_head` like HLS and DASH (one `Routed` trait for the requests it can route) instead of a hand-copied replay.
 
@@ -65,6 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A Smooth retry whose wait is zero is issued in the same pump instead of waiting for the next one (#4462).
 - The `srt://` source drives `srt_runtime::CallerLink` instead of its own copy of the caller
   handshake, ARQ receiver, TSBPD scheduler and payload cipher (#4232). It now also sends
   Keep-Alives on an idle connection, and reports an unparseable datagram, a refused payload and

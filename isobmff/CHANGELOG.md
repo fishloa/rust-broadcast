@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A `gmhd` whose `tcmi` carries bytes after its font name is kept opaque in its `minf`, so the progressive writer re-emits the source bytes (#4465).
+
+### Documentation
+
+- The plain-box parsers (`styl`, `ftab`, `glbl`, `dvc1`, `dimC`, `diST` and the like) state that they write the 32-bit size header form, with a test pinning it (#4466).
+
 ### Added
 
 - `FragmentedWriter::{unindexed_fragments, indexed_fragments}`: the fragments the index no longer describes, and the records held (#4356).
@@ -376,6 +384,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only what was carried. 64 trailing 1 MiB `free` boxes held 67 MB before, 18 KB
   in a plain read and 3.2 MB under a 4 MiB budget (#4326).
 
+- The hint statistics boxes (`TrpyBox`, `NumpBox`, `TpylBox`, `DmedBox`, `DimmBox`, `DrepBox`, `TotlBox`, `NpckBox`, `TpayBox`, `PmaxBox`, `DmaxBox`, `TminBox`, `TmaxBox`, and the other boxes of the three statistics macros), `MaxrBox` and `PaytBox` are plain boxes: their `version()` and `flags()` accessors are removed (#4319, #4470).
 - `item_reader::HDLR` and `metadata::meta::HDLR` are removed: the `hdlr`
   four-CC is `init_segment::HDLR`.
 - `MovieHeaderBox::timescale` and `MediaHeaderBox::timescale` are

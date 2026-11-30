@@ -124,6 +124,15 @@ use webrtc_runtime::sdp::{
 };
 use webrtc_runtime::whip::server::{Event as WhipEvent, WhipSession};
 
+/// Loss signals the depacketiser keeps between two `feed` calls; the session drains them after
+/// every packet, so this only bounds one packet's worth.
+const MAX_PENDING_LOSS_EVENTS: std::num::NonZeroUsize =
+    match std::num::NonZeroUsize::new(MAX_PENDING_LOSS_EVENTS_COUNT) {
+        Some(count) => count,
+        None => std::num::NonZeroUsize::MIN,
+    };
+const MAX_PENDING_LOSS_EVENTS_COUNT: usize = 64;
+
 /// The `avcC` record's `lengthSizeMinusOne` for the AVCC-style 4-byte NAL
 /// length prefix [`RtpStreamDepacketiser::push`] emits
 /// (ISO/IEC 14496-15:2017 §5.3.4.1.1).
@@ -1206,12 +1215,15 @@ impl WhipIngestSession {
     /// — `test-seams` only, so a golden can drive a real session from real
     /// captured access units without a browser handshake.
     pub fn from_spec(spec: TrackSpec, payload_type: u8) -> Self {
-        let depacketiser = RtpStreamDepacketiser::new(vec![RtpStreamTrack::new(
-            spec.track_id,
-            transmux::rtp::RtpMediaKind::H264,
-            spec.config.clone(),
-            spec.timescale,
-        )]);
+        let depacketiser = RtpStreamDepacketiser::new(
+            vec![RtpStreamTrack::new(
+                spec.track_id,
+                transmux::rtp::RtpMediaKind::H264,
+                spec.config.clone(),
+                spec.timescale,
+            )],
+            MAX_PENDING_LOSS_EVENTS,
+        );
         let control = SessionControl::new();
         WhipIngestSession {
             socket: Arc::new(
@@ -1295,7 +1307,7 @@ impl WhipIngestSession {
         WhipIngestSession {
             socket: admitted.socket,
             media: parking_lot::Mutex::new(Some(admitted.media)),
-            depacketiser: RtpStreamDepacketiser::new(tracks),
+            depacketiser: RtpStreamDepacketiser::new(tracks, MAX_PENDING_LOSS_EVENTS),
             pt_to_track,
             clock_rate_by_track,
             captured,
@@ -1393,6 +1405,23 @@ impl WhipIngestSession {
     }
 }
 
+impl WhipIngestSession {
+    fn report_losses(&mut self) {
+        let mut lost = 0u64;
+        while let Some(event) = self.depacketiser.poll_loss_event() {
+            lost = lost.saturating_add(u64::from(matches!(
+                event,
+                transmux::RtpLossEvent::SequenceGap { .. }
+                    | transmux::RtpLossEvent::DamagedAccessUnit { .. }
+                    | transmux::RtpLossEvent::DroppedAccessUnit { .. }
+            )));
+        }
+        if lost > 0 {
+            tracing::warn!(lost, "whip: RTP loss reported by the depacketiser");
+        }
+    }
+}
+
 impl Stage for WhipIngestSession {
     type In<'a> = &'a [u8];
     type Out = SessionEvent;
@@ -1416,6 +1445,7 @@ impl Stage for WhipIngestSession {
         for sample in samples {
             self.observe_sample(TrackId::new(track_id.value()), sample);
         }
+        self.report_losses();
         Ok(())
     }
 
@@ -1436,6 +1466,7 @@ impl Stage for WhipIngestSession {
                 self.observe_sample(track_id, sample);
             }
         }
+        self.report_losses();
         Ok(())
     }
 
@@ -2001,6 +2032,37 @@ pub(crate) async fn run_whip_with_clock(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "test-seams")]
+    #[tokio::test]
+    async fn the_session_drains_the_depacketisers_loss_events_after_every_packet() {
+        use broadcast_core::Serialize as _;
+        const PAYLOAD_TYPE: u8 = 96;
+        const PACKETS: u16 = 200;
+        const SLICE_NAL: [u8; 4] = [0x41, 1, 2, 3];
+        let spec = TrackSpec::new(TrackId::new(1), timescale(90_000), uncaptured_avc_config());
+        let mut session = WhipIngestSession::from_spec(spec, PAYLOAD_TYPE);
+        for index in 0..PACKETS {
+            let packet = rtp_packet::RtpPacket {
+                marker: true,
+                payload_type: PAYLOAD_TYPE,
+                sequence_number: index.wrapping_mul(2).into(),
+                timestamp: u32::from(index) * 3000,
+                ssrc: 7.into(),
+                csrc: vec![],
+                extension: None,
+                padding: None,
+                payload: &SLICE_NAL,
+            };
+            let mut wire = vec![0u8; packet.serialized_len()];
+            packet.serialize_into(&mut wire).expect("packet fits");
+            Stage::feed(&mut session, &wire, Timestamp::ZERO).expect("feed");
+            assert!(
+                session.depacketiser.poll_loss_event().is_none(),
+                "packet {index}: the loss events were left undrained"
+            );
+        }
+    }
+
     fn timescale(value: u32) -> Timescale {
         Timescale::try_new(value).expect("a non-zero timescale")
     }

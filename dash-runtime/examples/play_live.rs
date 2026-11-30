@@ -164,7 +164,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let true_start = publish + START_AFTER_PUBLISH_US;
 
     let mut client = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(url.clone())
+        dash_runtime::client::DashClientConfig::new(url.clone(), core::num::NonZeroUsize::MAX)
             .with_dash(DashConfig::default())
             .with_limits(PullLimits::default()),
     );

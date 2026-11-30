@@ -199,6 +199,7 @@ pub(crate) struct DashSource {
     mpd_url: Url,
     dash_config: dash_runtime::client::DashConfig,
     pull: PullLimits,
+    output_bound: core::num::NonZeroUsize,
     body_limits: BodyLimits,
     /// The session's damage policy, carried across a Representation rebuild
     /// of the engine.
@@ -270,8 +271,9 @@ impl DashSource {
         pull.max_inflight_segments = config.max_inflight_segments;
         pull.max_segment_failures = config.max_segment_failures;
         pull.max_init_failures = config.max_key_failures;
+        let output_bound = config.output_bound()?;
         let client = DashClient::new(
-            dash_runtime::client::DashClientConfig::new(url.clone())
+            dash_runtime::client::DashClientConfig::new(url.clone(), output_bound)
                 .with_dash(config.dash)
                 .with_damage_policy(config.damage_policy.clone())
                 .with_limits(pull.clone()),
@@ -283,6 +285,7 @@ impl DashSource {
             mpd_url: url.clone(),
             dash_config: config.dash,
             pull,
+            output_bound,
             body_limits: BodyLimits {
                 manifest: config.max_manifest_bytes,
                 segment: config.max_segment_bytes,
@@ -455,7 +458,7 @@ impl DashSource {
         }
         self.reset_in_flight();
         let mut client = DashClient::new(
-            dash_runtime::client::DashClientConfig::new(self.mpd_url.clone())
+            dash_runtime::client::DashClientConfig::new(self.mpd_url.clone(), self.output_bound)
                 .with_damage_policy(self.damage_policy.clone())
                 .with_dash(self.dash_config)
                 .with_limits(self.pull.clone()),
@@ -948,6 +951,7 @@ impl DashSource {
             }
             self.run_due_retries(now);
             let mut issued = false;
+            let backlogged = self.client.output_backlogged();
             while let Some(action) = self.client.poll(Timestamp::from_micros(now)) {
                 if let DashAction::FetchSegment { id, .. } = &action
                     && (self.read_paused || (self.paced && self.segment_in_flight(*id)))
@@ -962,7 +966,7 @@ impl DashSource {
                 }
             }
             self.drain_outputs();
-            if !issued {
+            if !issued && !backlogged {
                 break;
             }
         }

@@ -15,6 +15,7 @@ fn drive_ts(bytes: &[u8]) -> Vec<Output> {
                     #EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:2.0,\nseg.ts\n#EXT-X-ENDLIST\n";
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(PLAYLIST_URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
     ));
     let mut outputs = Vec::new();
     loop {
@@ -41,6 +42,7 @@ fn drive_ts(bytes: &[u8]) -> Vec<Output> {
 fn drive_fmp4(playlist: &str) -> Vec<Output> {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(PLAYLIST_URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
     ));
     let mut outputs = Vec::new();
     loop {
@@ -251,6 +253,7 @@ fn fmp4_new_init_with_changed_specs_re_emits_tracks() {
 
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(PLAYLIST_URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
     ));
     let mut outputs = Vec::new();
 
