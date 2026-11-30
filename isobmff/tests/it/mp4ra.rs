@@ -936,6 +936,30 @@ fn sample_entry_bytes(code: &str) -> Result<Vec<u8>, String> {
         "ixse" | "mlix" => {
             return Ok(bytes_of(&dvb_index_entry(code)));
         }
+        "sevc" | "secb" | "secw" | "sqcp" | "ssmv" | "svmr" => {
+            return Ok(bytes_of(&isobmff::threegpp2::SpeechSampleEntry::new(
+                speech_box(code)?,
+                8000,
+            )));
+        }
+        "dims" => {
+            return Ok(bytes_of(&isobmff::dims::DimsSampleEntry::new(
+                scene_config(),
+            )));
+        }
+        "tx3g" => {
+            use isobmff::timed_text::{
+                BoxRecord, FontRecord, FontTableBox, Justification, StyleRecord, TextSampleEntry,
+            };
+            return Ok(bytes_of(&TextSampleEntry::new(
+                Justification::Centre,
+                Justification::End,
+                [0, 0, 0, 0xFF],
+                BoxRecord::default(),
+                StyleRecord::default(),
+                FontTableBox::new(vec![FontRecord::new(1, b"Serif")]),
+            )));
+        }
         "uncv" => {
             let mut body = vec![0u8; 78];
             body.extend_from_slice(&bytes_of(&isobmff::uncv::ComponentDefinitionBox::new(
@@ -977,6 +1001,40 @@ fn sample_entry_bytes(code: &str) -> Result<Vec<u8>, String> {
         body.extend_from_slice(&boxed(cfg, payload));
     }
     Ok(boxed(code, &body))
+}
+
+fn speech_box(code: &str) -> Result<isobmff::threegpp2::SpeechSpecificBox, String> {
+    use isobmff::threegpp2::{
+        DecSpecificInfo, SpeechCodec, SpeechDecSpecStruc, SpeechSpecificBox, VmrDecSpecStruc,
+        VmrSamplingFrequency,
+    };
+    let fourcc: [u8; 4] = code.as_bytes().try_into().map_err(|_| code.to_string())?;
+    let codec = SpeechCodec::from_entry_fourcc(fourcc)
+        .or_else(|| SpeechCodec::from_decoder_fourcc(fourcc))
+        .ok_or_else(|| format!("{code:?} is not a 3GPP2 code"))?;
+    let info = if codec == SpeechCodec::VmrWb {
+        DecSpecificInfo::Vmr(VmrDecSpecStruc::new(
+            *b"VXYZ",
+            0,
+            0x0007,
+            VmrSamplingFrequency::Wideband16kHz,
+            1,
+        ))
+    } else {
+        DecSpecificInfo::Speech(SpeechDecSpecStruc::new(*b"VXYZ", 0, 1))
+    };
+    SpeechSpecificBox::new(codec, info).map_err(|e| format!("{code}: {e:?}"))
+}
+
+fn scene_config() -> isobmff::dims::SceneConfigurationBox {
+    isobmff::dims::SceneConfigurationBox::new(
+        10,
+        20,
+        0,
+        isobmff::dims::DimsStreamType::Primary,
+        isobmff::dims::ContainsRedundant::Main,
+    )
+    .expect("dimC")
 }
 
 fn prove_sample_entry(code: &str) -> std::result::Result<(), String> {
@@ -1206,6 +1264,14 @@ fn config_bytes(code: &str) -> std::result::Result<Vec<u8>, String> {
                 vec![],
             )),
         ),
+        "devc" | "decb" | "decw" | "dqcp" | "dsmv" | "dvmr" => bytes_of(&speech_box(code)?),
+        "dimC" => bytes_of(&scene_config()),
+        "diST" => bytes_of(&isobmff::dims::DimsScriptTypesBox::new(
+            "application/ecmascript",
+        )),
+        "ftab" => bytes_of(&isobmff::timed_text::FontTableBox::new(vec![
+            isobmff::timed_text::FontRecord::new(1, b"Serif"),
+        ])),
         "esds" => bytes_of(&isobmff::mp4esds::EsdsBox::new(
             isobmff::mp4esds::ESDescriptor::new(1, 0, None, None),
         )),
@@ -1287,6 +1353,12 @@ fn prove_sample_entry_box(code: &str) -> std::result::Result<(), String> {
             isobmff::mpegh::MHADecoderConfigurationRecord::parse(config_body(&bytes)).map(|_| ())
         }
         "esds" => isobmff::mp4esds::EsdsBox::parse_box(&bytes).map(|_| ()),
+        "devc" | "decb" | "decw" | "dqcp" | "dsmv" | "dvmr" => {
+            isobmff::threegpp2::SpeechSpecificBox::parse(&bytes).map(|_| ())
+        }
+        "dimC" => isobmff::dims::SceneConfigurationBox::parse(&bytes).map(|_| ()),
+        "diST" => isobmff::dims::DimsScriptTypesBox::parse(&bytes).map(|_| ()),
+        "ftab" => isobmff::timed_text::FontTableBox::parse(&bytes).map(|_| ()),
         "scrb" => isobmff::scheme::ScrambleSchemeInfoBox::parse(&bytes).map(|_| ()),
         "dvcC" | "dvvC" => {
             isobmff::dovi::DoviDecoderConfigurationRecord::parse(config_body(&bytes)).map(|_| ())
