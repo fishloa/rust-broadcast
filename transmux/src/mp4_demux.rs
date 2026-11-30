@@ -35,7 +35,7 @@ use isobmff::Limits;
 use isobmff::reader::{
     ByteRange, FragmentInfo, Reader, ReaderConfig, SampleOrder, Source, Step, TrackInfo, Warning,
 };
-use isobmff::sample_table::SampleRef;
+use isobmff::sample_table::{SampleLocation, SampleRef};
 
 use crate::error::{Error, Result};
 use crate::ir::{
@@ -433,6 +433,10 @@ impl Mp4Demux {
                 OwnedStep::Tracks(infos) => self.on_tracks(infos)?,
                 OwnedStep::Fragment(info) => self.on_fragment(info),
                 OwnedStep::Sample(sref) => {
+                    // Data in another file was reported at its `dref`.
+                    if sref.location == SampleLocation::External {
+                        continue;
+                    }
                     if !self.on_sample(sref)? {
                         return Ok(());
                     }
