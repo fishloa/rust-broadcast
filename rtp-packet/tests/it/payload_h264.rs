@@ -269,3 +269,11 @@ fn a_gap_keeps_a_complete_marker_less_access_unit() {
     assert_eq!(aus[0].timestamp, 1);
     assert_eq!(aus[0].nals.len(), 2);
 }
+
+#[test]
+fn the_fmtp_value_carries_the_rfc_6184_parameters_in_order() {
+    assert_eq!(
+        rtp_packet::payload::h264::fmtp(96, "640028", "Z2QAKA==,aO48gA=="),
+        "96 packetization-mode=1; profile-level-id=640028; sprop-parameter-sets=Z2QAKA==,aO48gA=="
+    );
+}

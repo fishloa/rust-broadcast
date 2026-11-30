@@ -68,5 +68,8 @@ fn a_lost_first_fragment_discards_the_unit_after_a_marker() {
         rtp(3, 2, true, &[4]),
         rtp(4, 3, true, &[5]),
     ];
-    assert_eq!(reassemble(&packets).expect("reassemble"), [vec![1], vec![5]]);
+    assert_eq!(
+        reassemble(&packets).expect("reassemble"),
+        [vec![1], vec![5]]
+    );
 }

@@ -9,6 +9,8 @@
 
 use crate::error::{Error, Result};
 use crate::header::RtpPacket;
+use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 use broadcast_core::Parse;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
@@ -45,6 +47,17 @@ pub const FU_END_MASK: u8 = 0x40;
 pub const STAP_A_SIZE_LEN: usize = 2;
 /// The FU indicator and FU header that lead every FU-A payload.
 pub const FU_A_HEADER_LEN: usize = 2;
+
+/// The SDP `a=fmtp` value of an H.264 `packetization-mode=1` stream (RFC 6184
+/// §8.1): the payload type, then `packetization-mode`, `profile-level-id` (six
+/// hex digits) and `sprop-parameter-sets` (comma-separated base64 parameter
+/// sets), `; `-joined.
+#[must_use]
+pub fn fmtp(payload_type: u8, profile_level_id: &str, sprop_parameter_sets: &str) -> String {
+    format!(
+        "{payload_type} packetization-mode=1; profile-level-id={profile_level_id}; sprop-parameter-sets={sprop_parameter_sets}"
+    )
+}
 
 /// The payload of a STAP-A packet aggregating `nals` (RFC 6184 §5.7.1).
 ///

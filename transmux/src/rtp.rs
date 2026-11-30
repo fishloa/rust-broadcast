@@ -934,15 +934,7 @@ fn sdp_video(
         pt,
     );
     media.add_attribute(sdp_types::RtpMap::new(pt, "H264", VIDEO_CLOCK_RATE));
-    // fmtp parameter lists are codec payload-format logic (owner decision,
-    // spec §9.2): built as a string, never through `sdp_types::Fmtp`, whose
-    // `Display` joins with `;` and no space and would change the bytes.
-    media.add_attribute_with_value(
-        "fmtp",
-        format!(
-            "{pt} packetization-mode=1; profile-level-id={profile_level_id}; sprop-parameter-sets={sprop}"
-        ),
-    );
+    media.add_attribute_with_value("fmtp", h264::fmtp(pt, &profile_level_id, &sprop));
     media
 }
 
@@ -962,15 +954,7 @@ fn sdp_audio(pt: u8, clock: u32, channels: u16, asc: &[u8]) -> sdp_types::Media 
         clock,
         channels,
     ));
-    media.add_attribute_with_value(
-        "fmtp",
-        format!(
-            "{pt} streamtype=5; profile-level-id=1; mode=AAC-hbr; config={config}; sizeLength={}; indexLength={}; indexDeltaLength={}",
-            rtp_packet::payload::aac::SIZE_LENGTH,
-            rtp_packet::payload::aac::INDEX_LENGTH,
-            rtp_packet::payload::aac::INDEX_DELTA_LENGTH,
-        ),
-    );
+    media.add_attribute_with_value("fmtp", aac::fmtp(pt, &config));
     media
 }
 
