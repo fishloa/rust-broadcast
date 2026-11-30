@@ -35,12 +35,8 @@ use transmux::{CodecConfig, DemuxEvent, StreamingTsDemux, TrackId, TrackSpec};
 
 use crate::report::{Finding, Location, Severity};
 use crate::{Diagnostic, DiagnosticScan, PmtStreamIndex, Report};
+use broadcast_bitstream::nal::HevcNalUnitType;
 use broadcast_bitstream::nalu_ext::{AvcSpsCodecInfo, HevcNalUnitCodecInfo};
-
-/// HEVC `NAL_unit_type` for a sequence parameter set (ITU-T H.265 §7.3.1.2
-/// Table 7-1) — used to pick the SPS array out of `hvcC`'s `numOfArrays`
-/// loop (ISO/IEC 14496-15:2017 §8.3.3).
-const HEVC_NAL_SPS: u8 = 33;
 
 /// Maximum relative difference between declared VUI fps and measured sample
 /// cadence before it is flagged — wide enough to absorb NTSC 1000/1001
@@ -166,7 +162,7 @@ fn check_track(track: &TrackCadence, report: &mut Report) {
             .config
             .arrays
             .iter()
-            .find(|a| a.nal_unit_type == HEVC_NAL_SPS)
+            .find(|a| HevcNalUnitType::from_u8(a.nal_unit_type) == HevcNalUnitType::SpsNut)
             .and_then(|a| a.nalus.first())
             .and_then(|n| n.decode_sps().ok().flatten()?.fps()),
         _ => None,

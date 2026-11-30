@@ -976,7 +976,7 @@ pub(crate) mod tests {
             streams
                 .first()
                 .map(|s| s.elementary_pid)
-                .unwrap_or(Pid::from_const(0x1FFF)),
+                .unwrap_or(mpeg_ts::pid::well_known::NULL),
             DescriptorLoop::new(&[]),
             streams,
         );
