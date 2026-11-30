@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A demux damage report's typed cause is `broadcast_core::error::WireError`
+  (formerly `broadcast_core::damage::DamageCause`).
+
 ### Removed
 
 - The RTP payload formats moved to `rtp_packet::payload` (#4245): `rtp::{Mp2tPacketiser, mp2t_rows, mp2t_rtpmap, MP2T_PT, MP2T_TS_PACKETS_PER_PACKET, MP2T_CLOCK_RATE, MP2T_MAX_PAYLOAD}` (now `payload::mp2t::{Packetiser, Packetiser::rows, rtpmap, PAYLOAD_TYPE, TS_PACKETS_PER_PACKET, CLOCK_RATE, MAX_PAYLOAD}`), `rtp::{AAC_SIZE_LENGTH, AAC_INDEX_LENGTH, AAC_INDEX_DELTA_LENGTH}` (`payload::aac`), `rtp::KLV_ENCODING_NAME` (`payload::klv::ENCODING_NAME`) and `NAL_TYPE_IDR` (`payload::h264::NAL_TYPE_IDR`, also gone from the root). `RtpPacketiserStage`, `packetise_klv`, `depacketise_klv`, `packetise_video_sample`, `rtp_sdp` and `rtp_align` stay and bridge the IR to those formats; `Mp2tPacketiser` errors are now `rtp_packet::Error`. `RtpClockOrigin` needs both `std` and `rtp`.

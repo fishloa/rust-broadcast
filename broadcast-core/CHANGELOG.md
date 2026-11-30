@@ -2,8 +2,22 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `damage::DamageCause` is `error::WireError` (renamed and moved; two new
+  variants).
+
 ### Added
 
+- `error::WireError`: every shared kind as one `#[non_exhaustive]` enum
+  (`From` for each kind, `name()`, `Display` delegating to the kind). It is
+  the former `damage::DamageCause`, moved beside the kinds and widened to the
+  whole vocabulary (`OutputBufferTooSmall`, `LimitExceeded`); `Damage::cause`
+  and `Damage::with_cause` take it. A crate may wrap it as one variant or keep
+  one variant per kind.
+- `error::LimitExceeded { what, limit, value }`: a count or size from the input
+  over a caller-supplied limit, and `len::check_limit(value, limit, what)`, the
+  read-side twin of `fit_bits` that produces it.
 - `wire::Reader`, `wire::Writer` and `wire::field`: the one checked wire
   convention. `Reader` is a cursor over borrowed input with big-endian
   (`u8` … `u64`, `u24`, `u48`, signed `i8` … `i64`, `i24`), little-endian

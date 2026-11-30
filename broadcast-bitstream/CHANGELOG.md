@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
+### Changed
+
+- A finding's typed cause is `broadcast_core::error::WireError` (formerly
+  `broadcast_core::damage::DamageCause`).
+
 ### Breaking
 
 - `bitreader::bit_error`, `bitreader::bytes_needed` and
