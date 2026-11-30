@@ -1357,7 +1357,6 @@ dependencies = [
 name = "dvb-tools"
 version = "16.0.1"
 dependencies = [
- "broadcast-common",
  "clap",
  "dvb-si",
  "dvb-t2mi",
