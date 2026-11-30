@@ -17,6 +17,49 @@ pub(crate) const BITS_PER_BYTE: usize = u8::BITS as usize;
 const MISALIGNED_BYTES: &str = "whole-byte access at a non-byte-aligned bit position";
 pub(crate) const DESCRIPTOR_HEADER_LEN: usize = 2;
 
+/// A bit-field width as callers state it: a `usize`, a `u8`/`u32` constant or
+/// an untyped literal (which Rust types as `i32`).
+pub(crate) trait Width: Copy {
+    fn width(self) -> usize;
+}
+
+macro_rules! impl_width {
+    ($($t:ty),*) => {$(
+        impl Width for $t {
+            fn width(self) -> usize {
+                usize::try_from(self).unwrap_or(usize::MAX)
+            }
+        }
+    )*};
+}
+
+impl_width!(usize, u8, u32, i32);
+
+/// Sign-extend the low `bits` of `raw` (two's complement).
+pub(crate) fn sign_extend(raw: u64, bits: usize) -> i64 {
+    if raw & (1u64 << (bits - 1)) != 0 {
+        (raw as i64) | (!0i64 << bits)
+    } else {
+        raw as i64
+    }
+}
+
+/// `val` as the low `bits` of a two's-complement field, or `FieldOverflow`
+/// when it does not fit.
+pub(crate) fn signed_field(val: i64, bits: usize, field: &'static str) -> Result<u64> {
+    let max = (1i64 << (bits - 1)) - 1;
+    let min = -(1i64 << (bits - 1));
+    if val < min || val > max {
+        return Err(FieldOverflow {
+            field,
+            value: val.unsigned_abs(),
+            max: max as u64,
+        }
+        .into());
+    }
+    Ok(val as u64 & ((1u64 << bits) - 1))
+}
+
 /// MSB-first bit reader over a descriptor body, a thin error-mapping adapter
 /// over [`broadcast_core::bits::BitReader`].
 pub(crate) struct BitReader<'a> {
@@ -59,9 +102,33 @@ impl<'a> BitReader<'a> {
     }
 
     /// Read `n` (1..=64) bits.
-    pub(crate) fn bits64(&mut self, n: usize) -> Result<u64> {
+    pub(crate) fn bits64(&mut self, n: impl Width) -> Result<u64> {
+        let n = n.width();
         let width = u32::try_from(n).unwrap_or(u32::MAX);
         self.inner.read_bits(width).map_err(|_| self.short(n))
+    }
+
+    /// Read an `n`-bit two's-complement signed field.
+    pub(crate) fn signed(&mut self, n: impl Width) -> Result<i64> {
+        let n = n.width();
+        Ok(sign_extend(self.bits64(n)?, n))
+    }
+
+    /// Bits consumed so far.
+    pub(crate) fn bits_consumed(&self) -> usize {
+        self.inner.bits_read()
+    }
+
+    /// Move forward to absolute bit position `target_bits`, stopping at the end.
+    pub(crate) fn seek_forward(&mut self, target_bits: usize) {
+        let target = target_bits.min(self.inner.total_bits());
+        let _ = self.inner.skip_bits(target - self.inner.bits_read());
+    }
+
+    /// Skip `n` bits.
+    pub(crate) fn skip(&mut self, n: impl Width) -> Result<()> {
+        let n = n.width();
+        self.inner.skip_bits(n).map_err(|_| self.short(n))
     }
 
     /// Read `n` (1..=8) bits as a `u8`.
@@ -172,15 +239,15 @@ macro_rules! impl_h222_descriptor {
             fn serialized_len(&self) -> usize {
                 // An unencodable value is reported by `serialize_into`.
                 self.write_body()
-                    .map_or(0, |b| $crate::h222_bits::DESCRIPTOR_HEADER_LEN + b.len())
+                    .map_or(0, |b| $crate::bit_io::DESCRIPTOR_HEADER_LEN + b.len())
             }
 
             fn serialize_into(&self, buf: &mut [u8]) -> crate::error::Result<usize> {
                 let body = self.write_body()?;
-                let len = $crate::h222_bits::DESCRIPTOR_HEADER_LEN + body.len();
+                let len = $crate::bit_io::DESCRIPTOR_HEADER_LEN + body.len();
                 ::broadcast_core::len::need_out(buf, len)?;
                 $crate::descriptors::write_descriptor_header(buf, $tag, body.len())?;
-                buf[$crate::h222_bits::DESCRIPTOR_HEADER_LEN..len].copy_from_slice(&body);
+                buf[$crate::bit_io::DESCRIPTOR_HEADER_LEN..len].copy_from_slice(&body);
                 Ok(len)
             }
         }

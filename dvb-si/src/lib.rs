@@ -340,6 +340,7 @@
 
 extern crate alloc;
 
+pub(crate) mod bit_io;
 pub mod carousel;
 pub mod collect;
 pub mod compatibility;
@@ -348,7 +349,6 @@ pub mod descriptors;
 #[cfg(feature = "jiff")]
 pub mod epg;
 pub mod error;
-pub(crate) mod h222_bits;
 pub mod quality_access_unit;
 mod registry_names;
 pub mod services;

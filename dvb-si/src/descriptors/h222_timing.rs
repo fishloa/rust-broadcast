@@ -15,8 +15,8 @@
 //! info:  90kHz_flag(1) reserved(7) [N(32) K(32) if 90kHz_flag==0] num_units_in_tick(32)
 //! ```
 
+use crate::bit_io::{BitReader, BitWriter};
 use crate::error::Result;
-use crate::h222_bits::{BitReader, BitWriter};
 use alloc::vec::Vec;
 use broadcast_core::reserved::ReservedOnes;
 

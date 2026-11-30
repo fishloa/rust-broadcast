@@ -28,6 +28,8 @@
 
 ### Changed
 
+- the internal bit reader is shared: `h222_bits` is now `bit_io` and gained the signed read, seek and skip the SAT parser used, so `tables::sat` no longer carries its own reader adapter (#4410).
+
 - `carousel::biop::message::decompress_zlib_bounded` takes the `broadcast_common::bounded::Limit` it inflates under instead of a `usize`, and `decompress_zlib` uses the new `MAX_DECOMPRESSED_MODULE_LIMIT`. A stream inflating past the limit now fails with the new `Error::TooLarge { limit_name, limit_bytes }`, naming the limit, instead of an `InvalidField` whose message only said a limit existed.
 
 ### Added
