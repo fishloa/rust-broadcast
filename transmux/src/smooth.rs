@@ -123,7 +123,6 @@ const FIRST_STREAM_ORDINAL: usize = 1;
 /// Bits-per-sample advertised for AAC audio.
 const AAC_BITS_PER_SAMPLE: u16 = 16;
 
-
 /// The `styp` brand emitted ahead of a self-contained Smooth fragment (kept
 /// consistent with the crate's CMAF media segments).
 const STYP_MAJOR_BRAND: [u8; 4] = *b"msdh";
