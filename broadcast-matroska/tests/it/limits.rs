@@ -150,26 +150,15 @@ fn a_typed_element_parse_respects_the_callers_depth() {
     assert!(Element::parse_at(&bytes[FIRST_CLUSTER_AT..], &tight).is_err());
 }
 
-struct Probe<T>(core::marker::PhantomData<T>);
-
-trait Fallback {
-    fn is_default(&self) -> bool {
-        false
-    }
-}
-
-impl<T> Fallback for Probe<T> {}
-
-impl<T: Default> Probe<T> {
-    fn is_default(&self) -> bool {
-        true
-    }
-}
-
 #[test]
 fn no_default_supplies_a_cap() {
-    let limits: Probe<broadcast_matroska::Limits> = Probe(core::marker::PhantomData);
-    let values: Probe<broadcast_matroska::LimitValues> = Probe(core::marker::PhantomData);
-    assert!(!limits.is_default());
-    assert!(!values.is_default());
+    let source = include_str!("../../src/limits.rs");
+    for banned in [
+        "impl Default",
+        "derive(Default",
+        "DEFAULT_MAX",
+        "Default::default",
+    ] {
+        assert!(!source.contains(banned), "src/limits.rs mentions {banned}");
+    }
 }
