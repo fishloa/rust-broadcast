@@ -75,7 +75,7 @@ pub fn run(path: &str) -> ExitCode {
         Err(code) => return code,
     };
 
-    let mut demux = SiDemux::new(SiDemuxConfig::default());
+    let mut demux = SiDemux::new(SiDemuxConfig::new(crate::util::SI_GATE_CAPACITY));
     let mut collector = SectionSetCollector::new();
     let mut services = ServiceList::new();
     let lcn_registry = logical_channel_registry();

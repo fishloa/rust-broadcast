@@ -1068,7 +1068,7 @@ impl PresentEventTracker {
             changes_dropped: 0,
             #[cfg(feature = "ts")]
             si_demux: crate::demux::SiDemux::new(
-                crate::demux::SiDemuxConfig::default()
+                crate::demux::SiDemuxConfig::new(core::num::NonZeroUsize::MAX)
                     .with_dvb_si_pids(false)
                     .with_pid(crate::tables::eit::PID),
             ),

@@ -33,7 +33,7 @@ fn downloaded_streams_parse_without_panic() {
             .to_string_lossy()
             .into_owned();
 
-        let mut demux = SiDemux::new(SiDemuxConfig::default());
+        let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
         let (mut sections, mut errors) = (0usize, 0usize);
         for chunk in data.chunks(TS_PACKET_SIZE) {
             if chunk.len() != TS_PACKET_SIZE || chunk[0] != 0x47 {

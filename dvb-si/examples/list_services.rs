@@ -22,7 +22,7 @@ fn main() {
         )
     });
 
-    let mut demux = SiDemux::new(SiDemuxConfig::default());
+    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
     let mut tables: BTreeMap<&'static str, u32> = BTreeMap::new();
     let mut services = Vec::new();
 

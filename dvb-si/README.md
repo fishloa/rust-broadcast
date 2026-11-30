@@ -159,7 +159,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ))?;
 
     // Follows the PAT to every PMT PID; emits each *changed* CRC-valid section once.
-    let mut demux = SiDemux::new(SiDemuxConfig::default());
+    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
     let mut services = Vec::new();
     for packet in ts.chunks_exact(188) {
         for event in demux.feed(packet) {

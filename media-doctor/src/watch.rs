@@ -90,6 +90,13 @@ use mpeg_ts::resync::TsResync;
 use mpeg_ts::ts::{TS_PACKET_SIZE, TsPacket};
 use scte35_splice::SpliceTracker;
 
+/// Distinct section-gate keys the demux retains: this application's chosen
+/// bound, kept at the value the library used to impose.
+const SI_GATE_CAPACITY: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(65_536) {
+    Some(n) => n,
+    None => core::num::NonZeroUsize::MIN,
+};
+
 /// Half of the 33-bit PTS/DTS range: the threshold distinguishing a genuine
 /// backward jump from a legal wrap (ISO/IEC 13818-1 §2.4.3.7). The modulus
 /// itself comes from [`broadcast_common::clock33`] — the shared owner of this
@@ -281,7 +288,7 @@ impl WatchState {
         Self {
             resync: TsResync::new(),
             conformance: ConformanceMonitor::new(),
-            demux: SiDemux::new(SiDemuxConfig::default()),
+            demux: SiDemux::new(SiDemuxConfig::new(SI_GATE_CAPACITY)),
             es_tracks: BTreeMap::new(),
             scte35_tracks: BTreeMap::new(),
             pmt_generations: BTreeMap::new(),

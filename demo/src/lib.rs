@@ -510,7 +510,7 @@ fn service_type_label(service_type: ServiceType) -> String {
 /// Never panics on malformed input: bad packets, bad sections, bad PES and
 /// bad SCTE-35 sections are all counted and skipped, not raised.
 fn analyze_impl(bytes: &[u8]) -> AnalysisResult {
-    let mut demux = SiDemux::new(SiDemuxConfig::default());
+    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
     let mut conformance = ConformanceMonitor::new();
 
     let mut tables: Vec<TableEntry> = Vec::new();

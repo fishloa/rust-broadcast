@@ -13,6 +13,14 @@ use mpeg_ts::ts::TS_PACKET_SIZE;
 /// full-size `Vec` of every packet).
 pub(crate) const READ_CHUNK: usize = 1 << 20;
 
+/// Distinct section-gate keys the demux retains: this tool's chosen bound,
+/// kept at the value the library used to impose.
+pub(crate) const SI_GATE_CAPACITY: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(65_536) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    };
+
 /// Open `path`. On `Err`, prints to stderr and returns `Err`.
 pub(crate) fn open_file(path: &str, tool: &str) -> Result<File, ExitCode> {
     match File::open(path) {

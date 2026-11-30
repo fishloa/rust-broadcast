@@ -4,6 +4,8 @@
 
 ### Breaking
 
+- `SectionStream::new`, `UdpSectionStream::from_socket`, `bind` and `bind_multicast` take the section-gate capacity (#4384).
+
 - The wire-format contract types now come from `broadcast-core`.
 
 ### Changed

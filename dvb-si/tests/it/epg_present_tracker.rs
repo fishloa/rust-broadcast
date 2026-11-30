@@ -88,7 +88,7 @@ fn feed_in_chunks(tracker: &mut PresentEventTracker, bytes: &[u8]) {
 /// following event, wire bytes (the capture splits present and following
 /// across two sections).
 fn tf1_following_section(ts_bytes: &[u8]) -> Vec<u8> {
-    let mut demux = SiDemux::new(SiDemuxConfig::default());
+    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
     for packet in ts_bytes.chunks_exact(TS_PACKET_SIZE) {
         for event in demux.feed(packet) {
             let section = event.bytes();

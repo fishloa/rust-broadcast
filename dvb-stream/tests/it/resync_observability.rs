@@ -72,7 +72,7 @@ async fn section_stream_clean_resync_stats() {
     }
 
     let cursor = std::io::Cursor::new(data);
-    let mut stream = SectionStream::new(cursor);
+    let mut stream = SectionStream::new(cursor, core::num::NonZeroUsize::MAX);
     drain_section_stream(&mut stream).await;
 
     let stats = stream.resync_stats();
@@ -95,7 +95,7 @@ async fn section_stream_leading_junk_increments_resync_counters() {
     }
 
     let cursor = std::io::Cursor::new(data);
-    let mut stream = SectionStream::new(cursor);
+    let mut stream = SectionStream::new(cursor, core::num::NonZeroUsize::MAX);
     drain_section_stream(&mut stream).await;
 
     let stats = stream.resync_stats();
@@ -110,7 +110,7 @@ async fn section_stream_leading_junk_increments_resync_counters() {
 async fn section_stream_junk_only_discards_all_bytes() {
     let data = vec![0x00u8; 500]; // No 0x47 at all.
     let cursor = std::io::Cursor::new(data);
-    let mut stream = SectionStream::new(cursor);
+    let mut stream = SectionStream::new(cursor, core::num::NonZeroUsize::MAX);
     drain_section_stream(&mut stream).await;
 
     let stats = stream.resync_stats();
@@ -142,7 +142,7 @@ async fn section_stream_mid_stream_corruption_detected() {
 
     // data = 5 * 188 = 940 bytes
     let cursor = std::io::Cursor::new(data);
-    let mut stream = SectionStream::new(cursor);
+    let mut stream = SectionStream::new(cursor, core::num::NonZeroUsize::MAX);
     drain_section_stream(&mut stream).await;
 
     let stats = stream.resync_stats();
@@ -209,7 +209,7 @@ async fn section_stream_slow_reader_corruption_recovers() {
     // data = 7 * 188 = 1316 bytes
 
     let reader = SlowReader { data, pos: 0 };
-    let mut stream = SectionStream::new(reader);
+    let mut stream = SectionStream::new(reader, core::num::NonZeroUsize::MAX);
     drain_section_stream(&mut stream).await;
 
     let stats = stream.resync_stats();

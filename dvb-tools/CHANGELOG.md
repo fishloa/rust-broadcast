@@ -4,6 +4,8 @@
 
 ### Changed
 
+- the SI demux gate capacity is now this application's own constant (65 536, unchanged behaviour) since dvb-si no longer defaults it (#4384).
+
 - `services` and `pids` use `dvb_si::services::ServiceList` and `mpeg_ts::bitrate::PcrBitrateEstimator` instead of their own copies; output is unchanged (#4240).
 
 ## [16.0.1] - 2026-11-23

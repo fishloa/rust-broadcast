@@ -39,7 +39,7 @@
 //! packet[4] = POINTER_FIELD_START;
 //! packet[5..5 + section.len()].copy_from_slice(&section);
 //!
-//! let mut demux = SiDemux::new(SiDemuxConfig::default());
+//! let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
 //! let events: Vec<_> = demux.feed(&packet).collect();
 //! assert_eq!(events.len(), 1);
 //! match events[0].table_section() {
@@ -68,7 +68,7 @@
 //!   change hash. `table_id_extension` and `section_number` collapse to 0 in
 //!   the key.
 //!
-//! The gate is bounded (see [`SiDemuxConfig::with_gate_capacity`]) and its
+//! The gate is bounded (see [`SiDemuxConfig::new`]) and its
 //! eviction is **per PID**: when a new key needs room, the oldest key of the
 //! PID occupying the most of the gate goes first, and a PID that is already
 //! over its equal share pays for its own keys. A single PID flooding distinct
@@ -93,9 +93,6 @@ use bytes::Bytes;
 
 use mpeg_ts::pid::Pid;
 use mpeg_ts::ts::{SectionReassembler, TsPacket};
-
-/// Default number of distinct gate keys [`SiDemuxConfig`] retains.
-pub const GATE_CAPACITY_DEFAULT: usize = 65_536;
 
 /// table_id of the Program Association Table (PAT) — followed for PMT PIDs.
 const PAT_TABLE_ID: u8 = 0x00;
@@ -254,7 +251,7 @@ pub struct Stats {
     pub malformed_packets: u64,
     /// Gate entries evicted because the gate was at capacity (charged to the
     /// PID occupying the most of the gate — see
-    /// [`SiDemuxConfig::with_gate_capacity`]).
+    /// [`SiDemuxConfig::new`]).
     pub gate_evictions: u64,
 }
 
@@ -275,11 +272,12 @@ struct Config {
     gate_capacity: usize,
 }
 
-/// Configuration for [`SiDemux`]: `SiDemuxConfig::default()` plus `with_*`
+/// Configuration for [`SiDemux`]: [`SiDemuxConfig::new`] plus `with_*`
 /// setters, applied with [`SiDemux::new`].
 ///
-/// Defaults: `follow_pat = true`, `dvb_si_pids = true`,
-/// `emit_repeats = false`, `gate_capacity = GATE_CAPACITY_DEFAULT`.
+/// The gate capacity has no default: the caller states how many distinct gate
+/// keys it can afford. Other defaults: `follow_pat = true`,
+/// `dvb_si_pids = true`, `emit_repeats = false`.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SiDemuxConfig {
@@ -290,19 +288,25 @@ pub struct SiDemuxConfig {
     extra_pids: Vec<Pid>,
 }
 
-impl Default for SiDemuxConfig {
-    fn default() -> Self {
+impl SiDemuxConfig {
+    /// A configuration retaining at most `gate_capacity` distinct gate keys.
+    /// At capacity the oldest key of the PID occupying the most of the gate
+    /// is evicted, and a PID already over its equal share
+    /// (`capacity / PIDs with entries`) pays first.
+    ///
+    /// The capacity is a [`NonZeroUsize`], so a gate that retains nothing is
+    /// unrepresentable; `NonZeroUsize::MAX` states no bound.
+    #[must_use]
+    pub fn new(gate_capacity: NonZeroUsize) -> Self {
         Self {
             follow_pat: true,
             dvb_si_pids: true,
             emit_repeats: false,
-            gate_capacity: NonZeroUsize::new(GATE_CAPACITY_DEFAULT).unwrap_or(NonZeroUsize::MIN),
+            gate_capacity,
             extra_pids: Vec::new(),
         }
     }
-}
 
-impl SiDemuxConfig {
     /// When `true` (default), an emitted (changed) PAT auto-adds each
     /// programme's PMT PID to the watch set.
     #[must_use]
@@ -331,19 +335,6 @@ impl SiDemuxConfig {
     #[must_use]
     pub fn with_emit_repeats(mut self, on: bool) -> Self {
         self.emit_repeats = on;
-        self
-    }
-
-    /// Maximum number of distinct gate keys retained. At capacity the oldest
-    /// key of the PID occupying the most of the gate is evicted, and a PID
-    /// already over its equal share (`capacity / PIDs with entries`) pays
-    /// first. Default 65 536.
-    ///
-    /// The capacity is a [`NonZeroUsize`], so a gate that retains nothing is
-    /// unrepresentable.
-    #[must_use]
-    pub fn with_gate_capacity(mut self, cap: NonZeroUsize) -> Self {
-        self.gate_capacity = cap;
         self
     }
 }
@@ -703,12 +694,12 @@ mod tests {
     /// A gate capacity of zero retains nothing, so with the old `usize` setter
     /// `gate_capacity(0)` behaved as capacity 1 (an entry was stored, then
     /// evicted on the next insert). The capacity is now a `NonZeroUsize`:
-    /// `SiDemuxConfig::default().with_gate_capacity(NonZeroUsize::new(0)..)`
+    /// `SiDemuxConfig::new(NonZeroUsize::new(0)..)`
     /// does not type-check, and the only representable capacities are >= 1.
     #[test]
     fn gate_capacity_cannot_be_zero() {
         assert!(NonZeroUsize::new(0).is_none());
-        let cfg = SiDemuxConfig::default().with_gate_capacity(NonZeroUsize::MIN);
+        let cfg = SiDemuxConfig::new(NonZeroUsize::MIN);
         let mut demux = SiDemux::new(cfg);
         let pat = pat_section(0x0001, 0, &[(1, 0x0100)]);
         assert_eq!(demux.feed(&ts_packet(0x0000, &pat)).count(), 1);
@@ -726,11 +717,10 @@ mod tests {
         const LEGIT_PID: u16 = 0x0100;
         const FLOOD_PID: u16 = 0x0200;
         let mut demux = SiDemux::new(
-            SiDemuxConfig::default()
+            SiDemuxConfig::new(NonZeroUsize::new(CAPACITY).expect("a non-zero gate capacity"))
                 .with_dvb_si_pids(false)
                 .with_pid(Pid::from_const(LEGIT_PID))
-                .with_pid(Pid::from_const(FLOOD_PID))
-                .with_gate_capacity(NonZeroUsize::new(CAPACITY).expect("a non-zero gate capacity")),
+                .with_pid(Pid::from_const(FLOOD_PID)),
         );
         let legit = long_section(
             crate::tables::eit::TABLE_ID_PF_ACTUAL,
@@ -782,7 +772,7 @@ mod tests {
             ),
         );
         let mut quiet = SiDemux::new(
-            SiDemuxConfig::default()
+            SiDemuxConfig::new(core::num::NonZeroUsize::MAX)
                 .with_dvb_si_pids(false)
                 .with_emit_repeats(true)
                 .with_pid(crate::tables::eit::PID),
@@ -790,13 +780,14 @@ mod tests {
         assert_eq!(quiet.feed(&pkt).count(), 1);
         assert_eq!(quiet.feed(&pkt).count(), 1, "repeats are emitted");
 
-        let mut elsewhere = SiDemux::new(SiDemuxConfig::default().with_dvb_si_pids(false));
+        let mut elsewhere =
+            SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX).with_dvb_si_pids(false));
         assert_eq!(elsewhere.feed(&pkt).count(), 0, "EIT PID not watched");
     }
 
     #[test]
     fn pat_emits_once_suppresses_repeat_reemits_on_version_change() {
-        let mut demux = SiDemux::new(SiDemuxConfig::default());
+        let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
 
         let pat_v0 = pat_section(0x0001, 0, &[(1, 0x0100)]);
         let pat_v1 = pat_section(0x0001, 1, &[(1, 0x0100)]);
@@ -826,7 +817,7 @@ mod tests {
     #[test]
     fn follow_pat_registers_pmt_pid_and_emits_typed_pmt() {
         use crate::tables::AnyTableSection;
-        let mut demux = SiDemux::new(SiDemuxConfig::default());
+        let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
 
         // PAT maps programme 1 -> PMT on PID 0x0100.
         let pat = pat_section(0x0001, 0, &[(1, 0x0100)]);
@@ -851,7 +842,7 @@ mod tests {
     #[test]
     fn follow_pat_stops_watching_pmt_pid_dropped_by_a_later_pat_version() {
         use crate::tables::AnyTableSection;
-        let mut demux = SiDemux::new(SiDemuxConfig::default());
+        let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
 
         // v0: programme 1 -> PMT on 0x0100.
         let pat_v0 = pat_section(0x0001, 0, &[(1, 0x0100)]);
@@ -883,7 +874,9 @@ mod tests {
     /// version drops.
     #[test]
     fn follow_pat_never_drops_a_protected_pid() {
-        let mut demux = SiDemux::new(SiDemuxConfig::default().with_pid(Pid::from_const(0x0100)));
+        let mut demux = SiDemux::new(
+            SiDemuxConfig::new(core::num::NonZeroUsize::MAX).with_pid(Pid::from_const(0x0100)),
+        );
 
         let pat_v0 = pat_section(0x0001, 0, &[(1, 0x0100)]);
         demux.feed(&ts_packet(0x0000, &pat_v0)).for_each(drop);
@@ -899,7 +892,7 @@ mod tests {
 
     #[test]
     fn corrupted_crc_sdt_dropped_and_counted() {
-        let mut demux = SiDemux::new(SiDemuxConfig::default());
+        let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
         // SDT actual = table_id 0x42, carried on SDT_BAT pid 0x0011.
         let mut sdt = long_section(0x42, 0x0001, 0, 0, &[0xDE, 0xAD, 0xBE, 0xEF]);
         // Corrupt a payload byte AFTER the CRC was computed.
@@ -914,9 +907,7 @@ mod tests {
 
     #[test]
     fn gate_capacity_evicts_fifo_and_reemits() {
-        let mut demux = SiDemux::new(
-            SiDemuxConfig::default().with_gate_capacity(NonZeroUsize::new(2).unwrap()),
-        );
+        let mut demux = SiDemux::new(SiDemuxConfig::new(NonZeroUsize::new(2).unwrap()));
 
         // Three distinct EIT sections (table_id 0x4E) by table_id_extension,
         // all on the EIT pid 0x0012.
@@ -936,7 +927,7 @@ mod tests {
 
     #[test]
     fn garbage_packet_counted_no_panic() {
-        let mut demux = SiDemux::new(SiDemuxConfig::default());
+        let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
         let garbage = [0x00u8; TS_PACKET_SIZE]; // bad sync byte
         let evts: Vec<_> = demux.feed(&garbage).collect();
         assert_eq!(evts.len(), 0);
@@ -946,7 +937,8 @@ mod tests {
 
     #[test]
     fn emit_repeats_bypasses_suppression() {
-        let mut demux = SiDemux::new(SiDemuxConfig::default().with_emit_repeats(true));
+        let mut demux =
+            SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX).with_emit_repeats(true));
         let pat = pat_section(0x0001, 0, &[(1, 0x0100)]);
         let pkt = ts_packet(0x0000, &pat);
         assert_eq!(demux.feed(&pkt).count(), 1);
@@ -975,7 +967,7 @@ mod tests {
             b
         }
 
-        let mut d = SiDemux::new(SiDemuxConfig::default());
+        let mut d = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
         d.feed(&ts_packet(0, &pat_bytes(0, true, 0, 1, 0x0100)))
             .for_each(drop);
         d.feed(&ts_packet(0, &pat_bytes(0, true, 1, 1, 0x0101)))

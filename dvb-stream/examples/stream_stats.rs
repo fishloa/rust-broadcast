@@ -20,7 +20,7 @@ async fn main() {
     };
 
     let reader = tokio::io::BufReader::new(file);
-    let mut stream = SectionStream::new(reader);
+    let mut stream = SectionStream::new(reader, core::num::NonZeroUsize::MAX);
 
     let mut tables: BTreeMap<&'static str, u32> = BTreeMap::new();
     while let Some(event) = stream.next().await {

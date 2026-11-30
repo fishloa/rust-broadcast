@@ -486,7 +486,7 @@ pub fn dvb_si_sections(fx: &Fixture, _: &Cfg) -> Option<Value> {
     // Pass 1: PIDs that carry sections outside the well-known SI set.
     let mut extra: BTreeSet<u16> = BTreeSet::new();
     {
-        let mut d = SiDemux::new(SiDemuxConfig::default());
+        let mut d = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
         for pkt in &packets {
             for ev in d.feed(pkt) {
                 if let Ok(AnyTableSection::PmtSection(pmt)) = ev.table_section() {
@@ -501,7 +501,7 @@ pub fn dvb_si_sections(fx: &Fixture, _: &Cfg) -> Option<Value> {
     }
     let mut out = Map::new();
     for (label, repeats) in [("gated", false), ("all", true)] {
-        let mut b = SiDemuxConfig::default().with_emit_repeats(repeats);
+        let mut b = SiDemuxConfig::new(core::num::NonZeroUsize::MAX).with_emit_repeats(repeats);
         for pid in &extra {
             b = b.with_pid(mpeg_ts::pid::Pid::from_wire_masked(*pid));
         }
@@ -781,7 +781,7 @@ pub fn scte35(fx: &Fixture, _: &Cfg) -> Option<Value> {
         let packets = ts_packets(&fx.data)?;
         let mut pids: BTreeSet<u16> = BTreeSet::new();
         {
-            let mut d = SiDemux::new(SiDemuxConfig::default());
+            let mut d = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
             for pkt in &packets {
                 for ev in d.feed(pkt) {
                     if let Ok(AnyTableSection::PmtSection(pmt)) = ev.table_section() {
@@ -797,7 +797,7 @@ pub fn scte35(fx: &Fixture, _: &Cfg) -> Option<Value> {
         if pids.is_empty() {
             return None;
         }
-        let mut b = SiDemuxConfig::default().with_emit_repeats(true);
+        let mut b = SiDemuxConfig::new(core::num::NonZeroUsize::MAX).with_emit_repeats(true);
         for p in &pids {
             b = b.with_pid(mpeg_ts::pid::Pid::try_new(*p).expect("pid fits the 13-bit field"));
         }

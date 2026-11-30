@@ -56,7 +56,7 @@ pub fn run(path: &str, json: bool) -> ExitCode {
     reg.with_logical_channel_for_pds(PDS_EACEM)
         .with_logical_channel_for_pds(PDS_NORDIG);
 
-    let mut demux = SiDemux::new(SiDemuxConfig::default());
+    let mut demux = SiDemux::new(SiDemuxConfig::new(crate::util::SI_GATE_CAPACITY));
     for packet in packets.by_ref() {
         for event in demux.feed(&packet) {
             match event.table_section() {

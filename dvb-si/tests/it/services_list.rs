@@ -24,7 +24,7 @@ const SHARED_SERVICE_ID: u16 = 0x0301;
 fn list_from_fixture() -> ServiceList {
     let bytes = test_fixtures::read("ts/sdt-nit-two-ts-shared-service-id.ts");
     let registry = logical_channel_registry();
-    let mut demux = SiDemux::new(SiDemuxConfig::default());
+    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
     let mut collector = SectionSetCollector::new();
     let mut list = ServiceList::new();
     for packet in bytes.chunks_exact(TS_PACKET_SIZE) {
@@ -69,7 +69,7 @@ fn a_service_id_shared_by_two_transport_streams_stays_two_services_with_their_ow
 #[test]
 fn without_a_nit_the_services_sort_by_key_and_carry_no_lcn() {
     let bytes = test_fixtures::read("ts/sdt-nit-two-ts-shared-service-id.ts");
-    let mut demux = SiDemux::new(SiDemuxConfig::default());
+    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
     let mut collector = SectionSetCollector::new();
     let mut list = ServiceList::new();
     for packet in bytes.chunks_exact(TS_PACKET_SIZE) {
@@ -95,7 +95,7 @@ fn without_a_nit_the_services_sort_by_key_and_carry_no_lcn() {
 #[test]
 fn section_by_section_absorption_agrees_with_the_complete_table() {
     let bytes = test_fixtures::read("ts/sdt-nit-two-ts-shared-service-id.ts");
-    let mut demux = SiDemux::new(SiDemuxConfig::default());
+    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
     let mut list = ServiceList::new();
     for packet in bytes.chunks_exact(TS_PACKET_SIZE) {
         for event in demux.feed(packet) {
