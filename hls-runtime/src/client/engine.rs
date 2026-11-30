@@ -2485,7 +2485,7 @@ impl HlsClient {
         state.demux = None;
         state.demux_error = None;
         state.init_skipped.clear();
-        match SegmentDemux::new(plain, ProtectedTracks::Keep) {
+        match SegmentDemux::new(plain, ProtectedTracks::Report) {
             Ok(demux) => {
                 state.init_skipped = demux.init_skipped();
                 state.demux = Some(demux);
