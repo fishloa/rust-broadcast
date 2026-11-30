@@ -481,7 +481,7 @@ mod tests {
             num_dep_sub: 0,
             chan_loc: None,
         };
-        let mut bad = sub.clone();
+        let mut bad = sub;
         bad.bsmod = BSMOD_OVERFLOW;
         let make = |s: Ec3Substream| Ec3SpecificBox {
             data_rate: 640,
