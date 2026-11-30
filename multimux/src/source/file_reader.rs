@@ -507,22 +507,35 @@ fn mp4_config(total_len: u64) -> transmux::mp4_demux::Mp4DemuxConfig {
     transmux::mp4_demux::Mp4DemuxConfig::default().with_total_len(Some(total_len))
 }
 
+/// The origin's Matroska hostile-input caps (the library supplies none).
+const MKV_MAX_DEPTH: u32 = 32;
+const MKV_MAX_ELEMENT_BYTES: u64 = 256 * 1024 * 1024;
+const MKV_MAX_CHILDREN: u32 = 1_000_000;
+const MKV_MAX_MASTER_BYTES: u64 = 16 * 1024 * 1024;
+const MKV_MAX_TRACKS: u32 = 256;
+const MKV_MAX_LACE_FRAMES: u32 = 256;
+const MKV_MAX_CUES: u32 = 1_000_000;
+const MKV_MAX_CLUSTERS: u32 = 1_000_000;
+const MKV_MAX_BLOCK_HEADER_BYTES: u64 = 64 * 1024;
+const MKV_MAX_READ_BYTES: u64 = 1024 * 1024;
+const MKV_MAX_RESYNC_BYTES: u64 = 1024 * 1024;
+
 /// The Matroska stage policy for a file of `total_len` bytes, under the
 /// origin's own hostile-input caps (the library supplies none).
 fn matroska_config(total_len: u64) -> transmux::matroska_demux::MatroskaDemuxConfig {
     transmux::matroska_demux::MatroskaDemuxConfig::new(broadcast_matroska::Limits::new(
         broadcast_matroska::LimitValues {
-            max_depth: 32,
-            max_element_bytes: 256 << 20,
-            max_children: 1_000_000,
-            max_master_bytes: 16 << 20,
-            max_tracks: 256,
-            max_lace_frames: 256,
-            max_cues: 1_000_000,
-            max_clusters: 1_000_000,
-            max_block_header_bytes: 64 << 10,
-            max_read_bytes: 1 << 20,
-            max_resync_bytes: 1 << 20,
+            max_depth: MKV_MAX_DEPTH,
+            max_element_bytes: MKV_MAX_ELEMENT_BYTES,
+            max_children: MKV_MAX_CHILDREN,
+            max_master_bytes: MKV_MAX_MASTER_BYTES,
+            max_tracks: MKV_MAX_TRACKS,
+            max_lace_frames: MKV_MAX_LACE_FRAMES,
+            max_cues: MKV_MAX_CUES,
+            max_clusters: MKV_MAX_CLUSTERS,
+            max_block_header_bytes: MKV_MAX_BLOCK_HEADER_BYTES,
+            max_read_bytes: MKV_MAX_READ_BYTES,
+            max_resync_bytes: MKV_MAX_RESYNC_BYTES,
         },
     ))
     .with_total_len(Some(total_len))
