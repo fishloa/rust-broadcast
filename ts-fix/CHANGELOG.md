@@ -12,6 +12,8 @@
 
 ### Changed
 
+- PCR-discontinuity detection uses `dvb_conformance::rules::pcr_discontinuity_exceeds` with its own per-PID PCR memory instead of running a whole `ConformanceMonitor` per packet (#4407).
+
 - the CLI reads its input through `mpeg_ts::reader::PacketReader` instead of driving `TsResync` by hand (#4401).
 - The adaptation-field `discontinuity_indicator` mask is `mpeg_ts::ts::AF_DISCONTINUITY` (now public) in `continuity` and `pcr_honor`, in place of two private copies (#4247).
 

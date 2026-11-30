@@ -1973,13 +1973,15 @@ impl ConformanceMonitor {
 
         // 2.3b: PCR_discontinuity_indicator_error — PCR delta exceeds 100 ms
         // without a signalled discontinuity.
-        let delta = last_pcr_27mhz.signed_distance_to(pcr_27mhz).unsigned_abs();
-        let delta_ms = delta * MILLIS_PER_SEC / CLOCK_27MHZ;
+        let delta_ms = last_pcr_27mhz.signed_distance_to(pcr_27mhz).unsigned_abs() * MILLIS_PER_SEC
+            / CLOCK_27MHZ;
         let limit_ms = self.config.pcr_discontinuity_limit.as_millis() as u64;
-        let limit_ticks = (self.config.pcr_discontinuity_limit.as_micros() as u64)
-            .saturating_mul(CLOCK_27MHZ)
-            / MICROS_PER_SEC;
-        let should_emit_disc = delta > limit_ticks && !discontinuity;
+        let should_emit_disc = !discontinuity
+            && rules::pcr_discontinuity_exceeds(
+                last_pcr_27mhz,
+                pcr_27mhz,
+                self.config.pcr_discontinuity_limit,
+            );
 
         if should_emit_rep {
             self.emit(

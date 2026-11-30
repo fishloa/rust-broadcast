@@ -8,6 +8,8 @@
 
 ### Added
 
+- `rules::pcr_discontinuity_exceeds(previous, current, limit)`, the indicator 2.3b predicate the monitor now calls (#4407).
+
 - `Config::max_tracked_si_keys` (default `usize::MAX`, no bound) caps the SI minimum-gap timers (oldest evicted) and the EIT P/F sub-tables paired for 3.6.c; the fixed 1024 EIT constant is gone (#4365).
 
 ### Changed
