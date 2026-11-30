@@ -413,6 +413,57 @@ fn compare(walked: &Tree, dumped: &Tree, outcome: &mut Outcome) {
     }
 }
 
+/// A suite file that is damaged as published, with the damage the walk and the
+/// reader must report for it (#4311): `(path, finding)` pairs. The damage is
+/// the right outcome, so it is recorded in the baseline as expected; a file
+/// that stops reporting it, or is refused instead, is a finding.
+struct KnownInvalid {
+    file: &'static str,
+    reason: &'static str,
+    damage: &'static [(&'static str, &'static str)],
+}
+
+const KNOWN_INVALID: [KnownInvalid; 2] = [
+    KnownInvalid {
+        file: "published/green/video_2500000bps_0.mp4",
+        reason: "the last mdat declares 654034 bytes and ends 300610 bytes past the end of the file",
+        damage: &[
+            ("mdat", "walk: top-level box runs past the file"),
+            (
+                "moof",
+                "reader damage: input truncated in truncated-fragment",
+            ),
+        ],
+    },
+    KnownInvalid {
+        file: "published/maf/vsaf/1.mp4",
+        reason: "the metadata track's stsz states 248 samples of 1984 bytes where the mdat holds 1984 bytes in all",
+        damage: &[("mdat", "reader damage: input truncated in truncated-mdat")],
+    },
+];
+
+fn expect_known_damage(name: &str, outcome: &mut Outcome) {
+    let Some(known) = KNOWN_INVALID.iter().find(|known| known.file == name) else {
+        return;
+    };
+    for (path, kind) in known.damage {
+        if outcome
+            .findings
+            .remove(&((*path).to_string(), (*kind).to_string()))
+        {
+            outcome.finding(
+                path,
+                format!("expected, the file is invalid ({}): {kind}", known.reason),
+            );
+        } else {
+            outcome.finding(
+                path,
+                format!("known-invalid file no longer reports: {kind}"),
+            );
+        }
+    }
+}
+
 /// What the reader reports for a media unit whose track no `moov` declares.
 const UNDECLARED_TRACK: &str = "reader damage: media unit dropped in undeclared-track";
 
@@ -438,7 +489,7 @@ fn dump_path(file: &Path) -> PathBuf {
     file.with_file_name(format!("{}{DUMP_SUFFIX}", stem.unwrap_or_default()))
 }
 
-fn check_file(file: &Path) -> Outcome {
+fn check_file(file: &Path, name: &str) -> Outcome {
     let mut outcome = Outcome::default();
     let mut handle = match File::open(file) {
         Ok(handle) => handle,
@@ -464,6 +515,7 @@ fn check_file(file: &Path) -> Outcome {
     if segment_only {
         expect_undeclared_tracks(&mut outcome);
     }
+    expect_known_damage(name, &mut outcome);
     let dump = dump_path(file);
     if dump.is_file() {
         match dump_tree(&dump) {
@@ -489,7 +541,7 @@ fn rows(root: &Path) -> (usize, Vec<String>) {
             .to_string_lossy()
             .into_owned();
         tested += 1;
-        match catch_unwind(AssertUnwindSafe(|| check_file(file))) {
+        match catch_unwind(AssertUnwindSafe(|| check_file(file, &name))) {
             Ok(outcome) => {
                 for (path, kind) in outcome.findings {
                     lines.insert(format!("{name}\t{path}\t{kind}"));
