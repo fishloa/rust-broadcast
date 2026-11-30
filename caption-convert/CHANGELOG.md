@@ -4,6 +4,10 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 ## [Unreleased]
 
+### Added
+
+- `write_mapped_document`: an HLS WebVTT document with cue times as given under one `X-TIMESTAMP-MAP`; `write_segment` is built on it.
+
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.

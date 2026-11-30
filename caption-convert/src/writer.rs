@@ -72,15 +72,28 @@ pub fn write_document(cues: &[Cue]) -> String {
 /// segment).
 #[must_use]
 pub fn write_segment(cues: &[Cue], segment_start: MediaTime) -> String {
-    let mpegts = segment_start.0 % timed_metadata::timeline::PTS_WRAP;
-    let mut out = format!("WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:{mpegts}\n\n");
-    for cue in cues {
-        let local = Cue {
+    let local: alloc::vec::Vec<Cue> = cues
+        .iter()
+        .map(|cue| Cue {
             start: MediaTime(cue.start.0.saturating_sub(segment_start.0)),
             end: MediaTime(cue.end.0.saturating_sub(segment_start.0)),
             text: cue.text.clone(),
-        };
-        out.push_str(&cue_block(&local));
+        })
+        .collect();
+    write_mapped_document(&local, segment_start)
+}
+
+/// Render an HLS WebVTT document whose cue times are written as given, under
+/// `X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:<n>` where `<n>` is `mpegts_at_local_zero`
+/// reduced modulo 2^33. For a producer that keeps one cue clock across every
+/// segment and so maps local zero to the same MPEG-2 TS time in each
+/// (RFC 8216 §3.5); [`write_segment`] is the segment-relative form.
+#[must_use]
+pub fn write_mapped_document(cues: &[Cue], mpegts_at_local_zero: MediaTime) -> String {
+    let mpegts = mpegts_at_local_zero.0 % timed_metadata::timeline::PTS_WRAP;
+    let mut out = format!("WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:{mpegts}\n\n");
+    for cue in cues {
+        out.push_str(&cue_block(cue));
         out.push('\n');
     }
     out
@@ -97,6 +110,18 @@ mod tests {
             end: MediaTime(end),
             text: text.to_string(),
         }
+    }
+
+    #[test]
+    fn mapped_document_keeps_cue_times_and_wraps_the_map() {
+        let doc = write_mapped_document(
+            &[cue(180_000, 270_000, "hi")],
+            MediaTime(timed_metadata::timeline::PTS_WRAP + 5),
+        );
+        assert_eq!(
+            doc,
+            "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:5\n\n00:00:02.000 --> 00:00:03.000\nhi\n\n"
+        );
     }
 
     #[test]
