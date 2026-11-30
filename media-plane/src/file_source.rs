@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use broadcast_common::{Demand, Stage, Timestamp};
-use broadcast_core::timescale::Timescale;
+use broadcast_core::timescale::{Rounding, Timescale, rescale_u64};
 use container_probe::{Format, IsobmffLayout, Probe};
 use thiserror::Error;
 use transmux::{DemuxEvent, Sample, StreamingFlvDemux, StreamingTsDemux, TrackId, TrackSpec};
@@ -712,9 +712,6 @@ where
 /// Window size for walking consecutive presentation-timestamp pairs.
 pub(crate) const ADJACENT_PAIR_LEN: usize = 2;
 
-/// Divisor of the rounding term added before a nanosecond conversion.
-const ROUNDING_DIVISOR: u128 = 2;
-
 /// Convert a non-negative seconds value into a wall-clock [`Duration`] without
 /// panicking — `Duration::from_secs_f64` panics on a non-finite, negative, or
 /// overflowing input, and `pts as f64 / timescale` is unbounded for a
@@ -727,14 +724,14 @@ pub fn secs_to_duration(value: f64) -> Result<Duration, FileReaderError> {
 }
 
 /// Convert a non-negative media-timescale tick count to a wall-clock
-/// [`Duration`] (`ticks / timescale`).
+/// [`Duration`] (`ticks / timescale`), rounded to the nearest nanosecond.
 pub(crate) fn ticks_to_duration(ticks: i64, timescale: Timescale) -> Duration {
-    let ticks = u128::try_from(ticks).unwrap_or(0);
-    let denom = u128::from(timescale.get());
-    let nanos = (ticks * u128::from(broadcast_common::units::NANOS_PER_SEC)
-        + denom / ROUNDING_DIVISOR)
-        / denom;
-    Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
+    Duration::from_nanos(rescale_u64(
+        u64::try_from(ticks).unwrap_or(0),
+        timescale,
+        Timescale::NANOS,
+        Rounding::Nearest,
+    ))
 }
 
 /// Advance each track's accumulated PTS offset by `span + one frame` so the
