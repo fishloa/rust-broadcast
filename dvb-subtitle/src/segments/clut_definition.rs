@@ -6,6 +6,7 @@ use crate::segments::{
     PAGE_ID_LEN, PAGE_ID_OFFSET, SEGMENT_LENGTH_LEN, SEGMENT_LENGTH_OFFSET, SEGMENT_TYPE_OFFSET,
 };
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 /// The CLUT_definition_segment segment_type.
@@ -335,8 +336,9 @@ impl<'a> Parse<'a> for ClutDefinitionSegment {
         if bytes[SEGMENT_TYPE_OFFSET] != SEGMENT_TYPE {
             return Err(Error::UnknownSegmentType(bytes[SEGMENT_TYPE_OFFSET]));
         }
-        let page_id = broadcast_core::wire::u16_at(bytes, PAGE_ID_OFFSET);
-        let segment_length = broadcast_core::wire::u16_at(bytes, SEGMENT_LENGTH_OFFSET) as usize;
+        let page_id = Reader::at(bytes, PAGE_ID_OFFSET).u16("PAGE_ID")?;
+        let segment_length =
+            Reader::at(bytes, SEGMENT_LENGTH_OFFSET).u16("SEGMENT_LENGTH")? as usize;
         let total = HEADER_LEN + segment_length;
         need_in(bytes, total, "CLUT_definition_segment data")?;
         let body = &bytes[HEADER_LEN..HEADER_LEN + segment_length];
