@@ -1,20 +1,13 @@
-published/3gp/female_amr67DTX_hinted.3gp	moov/trak/udta/hnti/sdp 	tree: box in the suite dump not found
-published/3gp/female_amr67_hinted.3gp	moov/trak/udta/hnti/sdp 	tree: box in the suite dump not found
-published/3gp/rs_example_r1.3gp	moov/trak/udta/hnti/sdp 	tree: box in the suite dump not found
-published/3gp/rs_example_r1.3gp	moov/udta/hnti/rtp 	tree: box in the suite dump not found
 published/green/meta_2500000bps_0.mp4m	moov/trak/mdia/minf/stbl/stsd/depi	tree: sizes differ (walk [19], dump [0])
 published/green/video_2500000bps_0.mp4	mdat	walk: top-level box runs past the file
 published/green/video_2500000bps_0.mp4	moof	reader damage: input truncated in truncated-fragment
 published/isobmff/02_dref_edts_img.mp4	mdat	reader damage: input truncated in truncated-mdat
 published/isobmff/02_dref_edts_img.mp4	stbl	reader damage: media unit dropped in samples-dropped
-published/isobmff/03_hinted.mp4	moov/trak/udta/hnti/sdp 	tree: box in the suite dump not found
-published/isobmff/03_hinted.mp4	moov/udta/hnti/rtp 	tree: box in the suite dump not found
 published/isobmff/04_bifs_video.mp4	stbl	reader damage: media unit dropped in samples-dropped
 published/isobmff/09_text.mp4	moov/trak/mdia/minf/stbl/stsd/tx3g/ftab	tree: sizes differ (walk [18, 18], dump [18, 18, 18, 18])
 published/isobmff/10_fragments.mp4	moof	reader damage: input truncated in truncated-fragment
 published/isobmff/10_fragments.mp4	moof	reader damage: resynchronised in malformed-fragment
 published/isobmff/18_pssh_v2.mp4	trak	reader damage: track dropped in track-dropped
-published/isobmff/21_segment.mp4	moov/mvex/trep/cslg	tree: box in the suite dump not found
 published/isobmff/22_tx3g.mp4	moov/trak/mdia/minf/stbl/stsd/tx3g/ftab	tree: sizes differ (walk [18], dump [18, 18])
 published/isobmff/FX-VY-9436R.3_qhd-variant.mp4	moov/trak/mdia/minf/stbl/stsd/cvar	tree: sizes differ (walk [44], dump [0])
 published/isobmff/FX-VY-9436R.3_qhd-variant.mp4	moov/udta/A9swr	tree: box in the suite dump not found
@@ -24,42 +17,27 @@ published/isobmff/FX-VY-9436R.3_qhd.mp4	moof	reader damage: resynchronised in ma
 published/isobmff/FX-VY-9436R.3_qhd.mp4	moov/udta/A9swr	tree: box in the suite dump not found
 published/isobmff/FX-VY-9436R.3_qhd.mp4	moov/udta/©swr	tree: box not in the suite dump
 published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hinf/maxr	tree: box not in the suite dump
-published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/trak/udta/hnti/sdp 	tree: box in the suite dump not found
-published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/udta/hnti/rtp 	tree: box in the suite dump not found
 published/isobmff/a6_tone_multifile.mp4	stbl	reader damage: media unit dropped in samples-dropped
-published/isobmff/a8-foreman_QCIF_edit.mp4	moov/trak/tapt/clef	tree: box in the suite dump not found
-published/isobmff/a8-foreman_QCIF_edit.mp4	moov/trak/tapt/enof	tree: box in the suite dump not found
-published/isobmff/a8-foreman_QCIF_edit.mp4	moov/trak/tapt/prof	tree: box in the suite dump not found
 published/isobmff/compact-no-code-fec-1.iso3	-	reader: invalid input: the movie states no track, so no sample can be played
-published/isobmff/compact-no-code-fec-1.iso3	meta/fiin/paen	tree: box in the suite dump not found
-published/isobmff/compact-no-code-fec-1.iso3	meta/fiin/paen/fpar	tree: box in the suite dump not found
-published/isobmff/compact-no-code-fec-1.iso3	meta/fiin/segr	tree: box in the suite dump not found
 published/isobmff/compact-no-code-fec-1.iso3	moov	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
 published/isobmff/compact-no-code-fec-1.iso3	moov/trak	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
 published/isobmff/compact-no-code-fec-1.iso3	moov/trak/mdia	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
 published/isobmff/compact-no-code-fec-1.iso3	moov/trak/mdia/mdhd	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
 published/isobmff/compact-no-code-fec-2.iso3	-	reader: invalid input: the movie states no track, so no sample can be played
-published/isobmff/compact-no-code-fec-2.iso3	meta/fiin/paen	tree: box in the suite dump not found
-published/isobmff/compact-no-code-fec-2.iso3	meta/fiin/paen/fpar	tree: box in the suite dump not found
-published/isobmff/compact-no-code-fec-2.iso3	meta/fiin/segr	tree: box in the suite dump not found
 published/isobmff/compact-no-code-fec-2.iso3	moov	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
 published/isobmff/compact-no-code-fec-2.iso3	moov/trak	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
 published/isobmff/compact-no-code-fec-2.iso3	moov/trak/mdia	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
 published/isobmff/compact-no-code-fec-2.iso3	moov/trak/mdia/mdhd	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
 published/isobmff/mbms-fec.iso3	-	reader: invalid input: the movie states no track, so no sample can be played
-published/isobmff/mbms-fec.iso3	meta/fiin/paen	tree: box in the suite dump not found
-published/isobmff/mbms-fec.iso3	meta/fiin/paen/fecr	tree: box in the suite dump not found
-published/isobmff/mbms-fec.iso3	meta/fiin/paen/fpar	tree: box in the suite dump not found
-published/isobmff/mbms-fec.iso3	meta/fiin/segr	tree: box in the suite dump not found
 published/isobmff/mbms-fec.iso3	moov	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
 published/isobmff/mbms-fec.iso3	moov/trak	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
 published/isobmff/mbms-fec.iso3	moov/trak/mdia	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
 published/isobmff/mbms-fec.iso3	moov/trak/mdia/mdhd	round-trip: parse refused: field timescale value 0 invalid: must be non-zero
 published/isobmff/restricted.mp4	moov/udta/meta/ilst/A9too	tree: box in the suite dump not found
 published/isobmff/restricted.mp4	moov/udta/meta/ilst/A9too/data	tree: box in the suite dump not found
+published/isobmff/restricted.mp4	moov/udta/meta/ilst/©too	tree: box not in the suite dump
+published/isobmff/restricted.mp4	moov/udta/meta/ilst/©too/data	tree: box not in the suite dump
 published/isobmff/rtp_rtcp_reception_hint_tracks_v2.mp4	moov/trak/mdia/minf/stbl/stsd/agsm	tree: sizes differ (walk [36], dump [0])
-published/isobmff/rtp_rtcp_reception_hint_tracks_v2.mp4	moov/trak/udta/hnti/sdp 	tree: box in the suite dump not found
-published/isobmff/rtp_rtcp_reception_hint_tracks_v2.mp4	moov/udta/hnti/rtp 	tree: box in the suite dump not found
 published/isobmff/sg-tl-st.mp4	moov/trak/udta/strk	tree: sizes differ (walk [58, 66], dump [66])
 published/isobmff/sg-tl-st.mp4	moov/trak/udta/strk/stri	tree: sizes differ (walk [28, 32], dump [32])
 published/isobmff/sg-tl-st.mp4	moov/trak/udta/strk/stsg	tree: sizes differ (walk [22, 26], dump [26])
@@ -85,40 +63,4 @@ under_consideration/cenc/video_cbcs_const_iv_roll_frag1s.mp4	trak	reader damage:
 under_consideration/cenc/video_cenc_roll.mp4	trak	reader damage: track dropped in track-dropped
 under_consideration/cenc/video_cenc_roll_frag1s.mp4	traf	reader damage: media unit dropped in undeclared-track
 under_consideration/cenc/video_cenc_roll_frag1s.mp4	trak	reader damage: track dropped in track-dropped
-under_consideration/compressed_boxes/comp_all_otyp.mp4	otyp/ftyp	tree: box in the suite dump not found
-under_consideration/compressed_boxes/comp_moof_otyp.mp4	otyp/ftyp	tree: box in the suite dump not found
-under_consideration/compressed_boxes/comp_moof_sidx_otyp.mp4	otyp/ftyp	tree: box in the suite dump not found
-under_consideration/compressed_boxes/comp_moof_sidx_ssix_otyp.mp4	otyp/ftyp	tree: box in the suite dump not found
-under_consideration/compressed_boxes/comp_moov_otyp.mp4	otyp/ftyp	tree: box in the suite dump not found
-under_consideration/isobmff_nalu/isobmff_updates/sample_group_default_desc.mp4	moov/udta/meta/ilst/©too	tree: box in the suite dump not found
-under_consideration/isobmff_nalu/isobmff_updates/sample_group_default_desc.mp4	moov/udta/meta/ilst/©too/data	tree: box in the suite dump not found
-under_consideration/isobmff_nalu/isobmff_updates/sample_group_default_desc_frag.mp4	moov/udta/meta/ilst/©too	tree: box in the suite dump not found
-under_consideration/isobmff_nalu/isobmff_updates/sample_group_default_desc_frag.mp4	moov/udta/meta/ilst/©too/data	tree: box in the suite dump not found
-under_consideration/isobmff_nalu/isobmff_updates/sample_group_static_group.mp4	moov/udta/meta/ilst/©too	tree: box in the suite dump not found
-under_consideration/isobmff_nalu/isobmff_updates/sample_group_static_group.mp4	moov/udta/meta/ilst/©too/data	tree: box in the suite dump not found
-under_consideration/isobmff_nalu/isobmff_updates/sample_group_static_group_frag.mp4	moov/udta/meta/ilst/©too	tree: box in the suite dump not found
-under_consideration/isobmff_nalu/isobmff_updates/sample_group_static_group_frag.mp4	moov/udta/meta/ilst/©too/data	tree: box in the suite dump not found
-under_consideration/isobmff_nalu/isobmff_updates/sample_group_static_mapping.mp4	moov/udta/meta/ilst/©too	tree: box in the suite dump not found
-under_consideration/isobmff_nalu/isobmff_updates/sample_group_static_mapping.mp4	moov/udta/meta/ilst/©too/data	tree: box in the suite dump not found
-under_consideration/isobmff_nalu/nalu_updates/hevc_tiles_single_track_trif_full_picture_v2.mp4	moov/udta/meta/ilst/©too	tree: box in the suite dump not found
-under_consideration/isobmff_nalu/nalu_updates/hevc_tiles_single_track_trif_full_picture_v2.mp4	moov/udta/meta/ilst/©too/data	tree: box in the suite dump not found
 under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx	tree: sizes differ (walk [373], dump [0])
-under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/blck	tree: box in the suite dump not found
-under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/blck/keyd	tree: box in the suite dump not found
-under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/blck/setu	tree: box in the suite dump not found
-under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/blue	tree: box in the suite dump not found
-under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/blue/keyd	tree: box in the suite dump not found
-under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/blue/setu	tree: box in the suite dump not found
-under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/labl	tree: box in the suite dump not found
-under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/labl/keyd	tree: box in the suite dump not found
-under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/labl/loca	tree: box in the suite dump not found
-under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/labl/setu	tree: box in the suite dump not found
-under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/redd	tree: box in the suite dump not found
-under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/redd/keyd	tree: box in the suite dump not found
-under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/redd/setu	tree: box in the suite dump not found
-under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/whte	tree: box in the suite dump not found
-under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/whte/keyd	tree: box in the suite dump not found
-under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/whte/setu	tree: box in the suite dump not found
-under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/ylow	tree: box in the suite dump not found
-under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/ylow/keyd	tree: box in the suite dump not found
-under_consideration/mebx/test_mebx_me4c.mp4	moov/trak/mdia/minf/stbl/stsd/mebx/keys/ylow/setu	tree: box in the suite dump not found
