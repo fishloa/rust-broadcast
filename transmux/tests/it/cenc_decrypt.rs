@@ -520,10 +520,8 @@ fn fragmented_with_traf_seig() -> (Vec<u8>, u32) {
                 while inner + 8 <= traf + traf_size {
                     let inner_size = be32(&boxed, inner) as usize;
                     match &boxed[inner + 4..inner + 8] {
-                        b"tfhd" => {
-                            if traf == last {
-                                rotated = be32(&boxed, inner + 12);
-                            }
+                        b"tfhd" if traf == last => {
+                            rotated = be32(&boxed, inner + 12);
                         }
                         b"trun" if be32(&boxed, inner + 8) & 1 == 1 => {
                             let offset = be32(&boxed, inner + 16) + grow as u32;
