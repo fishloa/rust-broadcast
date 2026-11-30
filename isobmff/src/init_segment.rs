@@ -3814,6 +3814,8 @@ pub enum SampleEntryVariant {
     /// A 3GPP2 speech entry (`sevc`, `secb`, `secw`, `sqcp`, `ssmv`, `svmr`)
     /// — 3GPP2 C.S0050-B §8.4.3 to §8.4.8.
     ThreeGpp2Speech(Box<crate::threegpp2::SpeechSampleEntry>),
+    /// The DIMS scene entry (`dims`) — 3GPP TS 26.142 §7.2.5.
+    Dims(Box<crate::dims::DimsSampleEntry>),
     Unknown(OpaqueBox),
 }
 
@@ -3936,6 +3938,7 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::DvbIndex(e) => e.serialized_len(),
             SampleEntryVariant::Uncv(e) => e.serialized_len(),
             SampleEntryVariant::ThreeGpp2Speech(e) => e.serialized_len(),
+            SampleEntryVariant::Dims(e) => e.serialized_len(),
             SampleEntryVariant::Mp4AudioEnhancement(e) => e.serialized_len(),
             SampleEntryVariant::Hint(e) => e.serialized_len(),
             SampleEntryVariant::Unknown(u) => u.serialized_len(),
@@ -3985,6 +3988,7 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::DvbIndex(e) => e.serialize_into(buf),
             SampleEntryVariant::Uncv(e) => e.serialize_into(buf),
             SampleEntryVariant::ThreeGpp2Speech(e) => e.serialize_into(buf),
+            SampleEntryVariant::Dims(e) => e.serialize_into(buf),
             SampleEntryVariant::Mp4AudioEnhancement(e) => e.serialize_into(buf),
             SampleEntryVariant::Hint(e) => e.serialize_into(buf),
             SampleEntryVariant::Unknown(u) => Ok(u.serialize_into(buf)?),
@@ -4097,6 +4101,9 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
                 crate::threegpp2::SpeechSampleEntry::parse_box(box_bytes)?,
             ))
         }
+        b"dims" => SampleEntryVariant::Dims(Box::new(crate::dims::DimsSampleEntry::parse_box(
+            box_bytes,
+        )?)),
         b"ixse" | b"mlix" => SampleEntryVariant::DvbIndex(Box::new(
             crate::dvb_file::DvbIndexSampleEntry::parse_box(box_bytes)?,
         )),
@@ -6329,6 +6336,7 @@ fn sample_entry_media_kind(entry: &SampleEntryVariant) -> SampleEntryMediaKind {
         | SampleEntryVariant::ClosedCaption(_)
         | SampleEntryVariant::Hint(_)
         | SampleEntryVariant::DvbIndex(_)
+        | SampleEntryVariant::Dims(_)
         | SampleEntryVariant::ThreeGppCvo(_)
         | SampleEntryVariant::ThreeGppMetadata(_)
         | SampleEntryVariant::Sbtt(_)

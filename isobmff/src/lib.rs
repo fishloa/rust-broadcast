@@ -162,6 +162,7 @@ pub mod compressed;
 pub mod coverage;
 pub mod damage;
 pub mod dece;
+pub mod dims;
 pub mod dovi;
 #[cfg(feature = "std")]
 pub mod driver;
