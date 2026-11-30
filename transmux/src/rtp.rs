@@ -934,7 +934,10 @@ fn sdp_video(
         pt,
     );
     media.add_attribute(sdp_types::RtpMap::new(pt, "H264", VIDEO_CLOCK_RATE));
-    media.add_attribute_with_value("fmtp", h264::fmtp(pt, &profile_level_id, &sprop));
+    media.add_attribute_with_value(
+        "fmtp",
+        rtp_packet::payload::h264::fmtp(pt, &profile_level_id, &sprop),
+    );
     media
 }
 
@@ -954,7 +957,7 @@ fn sdp_audio(pt: u8, clock: u32, channels: u16, asc: &[u8]) -> sdp_types::Media 
         clock,
         channels,
     ));
-    media.add_attribute_with_value("fmtp", aac::fmtp(pt, &config));
+    media.add_attribute_with_value("fmtp", rtp_packet::payload::aac::fmtp(pt, &config));
     media
 }
 
