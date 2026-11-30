@@ -448,7 +448,7 @@ pub(crate) fn range_response(headers: &HeaderMap, bytes: Bytes, content_type: &s
             let slice_len = slices.len() as u64;
             let cr = headers::ContentRange::bytes(first..=last, total)
                 .unwrap_or_else(|_| headers::ContentRange::unsatisfied_bytes(total));
-            let mut resp = Response::new(Body::from(Bytes::copy_from_slice(slices)));
+            let mut resp = Response::new(Body::from(bytes.slice_ref(slices)));
             *resp.status_mut() = StatusCode::PARTIAL_CONTENT;
             resp.headers_mut()
                 .insert(axum::http::header::CONTENT_TYPE, ct);
