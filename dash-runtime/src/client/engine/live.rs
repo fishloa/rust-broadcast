@@ -540,11 +540,12 @@ impl DashClient {
         if let Some(loc) = mpd.locations.first() {
             let base = self.doc_url.as_ref();
             let resolved = match base {
-                Some(b) => b.join(loc).ok(),
+                Some(b) => broadcast_common::url_ref::resolve(b, loc).ok(),
                 None => Url::parse(loc).ok(),
             };
             if let Some(parsed) = resolved
                 && matches!(parsed.scheme(), "http" | "https")
+                && !self.downgrades(&parsed)
             {
                 let pin = !self.dash.cross_origin_urls;
                 let origin_ok = !pin
@@ -712,15 +713,24 @@ impl DashClient {
         let doc = self.doc_url.clone();
         let pin = !self.dash.cross_origin_urls;
         let mut cross = false;
+        let allow_downgrade = self.dash.allow_scheme_downgrade;
+        let mut downgraded = false;
         let exchange = self
             .live
             .as_ref()
             .map_or(Exchange::new(now, now), |l| l.mpd_exchange);
         let mut accept = |value: &str| -> Option<Url> {
             let url = match &doc {
-                Some(d) => d.join(value).ok()?,
+                Some(d) => broadcast_common::url_ref::resolve(d, value).ok()?,
                 None => Url::parse(value).ok()?,
             };
+            if !allow_downgrade
+                && url.scheme() == "http"
+                && doc.as_ref().is_some_and(|d| d.scheme() == "https")
+            {
+                downgraded = true;
+                return None;
+            }
             if pin
                 && let Some(d) = &doc
                 && !same_origin(d, &url)
@@ -731,7 +741,7 @@ impl DashClient {
             matches!(url.scheme(), "http" | "https").then_some(url)
         };
         let mut sampler = UtcSampler::new(&elements, &mut accept, exchange);
-        if unsupported {
+        if unsupported || downgraded {
             self.notice_once(Notice::UtcSchemeUnsupported);
         }
         if cross {

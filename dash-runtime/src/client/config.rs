@@ -110,6 +110,9 @@ pub struct DashConfig {
     /// `false` fails any MPD-derived URL (BaseURL, segment, `UTCTiming`)
     /// whose origin differs from the MPD's, for server-side pulls.
     pub cross_origin_urls: bool,
+    /// `false` (the default) refuses an `http` URL named by, or redirected to from, an `https`
+    /// MPD (BaseURL, segment, `Location`, `UTCTiming`, final URL), as HLS and Smooth do.
+    pub allow_scheme_downgrade: bool,
 }
 
 impl Default for DashConfig {
@@ -128,6 +131,7 @@ impl Default for DashConfig {
             min_mpd_refresh: DEFAULT_MIN_MPD_REFRESH,
             use_availability_time_offset: false,
             cross_origin_urls: true,
+            allow_scheme_downgrade: false,
         }
     }
 }

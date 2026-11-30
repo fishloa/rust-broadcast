@@ -6,6 +6,7 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Breaking
 
+- An `https` MPD no longer makes the client fetch an `http` URL (BaseURL, segment, `Location`, `UTCTiming`, a redirect's final URL): the Representation is dropped with the new `DropCause::SchemeDowngrade`, as HLS and Smooth refuse a downgrade. `DashConfig::allow_scheme_downgrade` (default `false`) opts back in. `Location` and `UTCTiming` references also go through the control-character check (#4430).
 - Video selection filters and picks through `broadcast_common::abr::allowed`/`choose_variant`, as HLS and Smooth do: a Representation declaring no `@codecs` is admitted (it cannot be proven unsupported), every codec entry of a Representation must match a `supported_codecs` prefix (not any one), `Some(vec![])` admits only a Representation with no codecs, and a bandwidth tie keeps the first Representation (#4397).
 - `selection::Policy` is deleted: `select` takes
   `broadcast_common::abr::Policy` (its codec-prefix limit is now

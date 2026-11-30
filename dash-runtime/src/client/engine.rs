@@ -1109,6 +1109,9 @@ impl DashClient {
         if !matches!(url.scheme(), "http" | "https") {
             return Err(DropCause::UnusableUrl);
         }
+        if self.downgrades(&url) {
+            return Err(DropCause::SchemeDowngrade);
+        }
         if !self.dash.cross_origin_urls
             && let Some(doc) = &self.doc_url
             && !same_origin(doc, &url)
@@ -1118,9 +1121,15 @@ impl DashClient {
         Ok(url)
     }
 
+    pub(super) fn downgrades(&self, url: &Url) -> bool {
+        !self.dash.allow_scheme_downgrade
+            && url.scheme() == "http"
+            && self.doc_url.as_ref().is_some_and(|d| d.scheme() == "https")
+    }
+
     pub(super) fn accept_final_url(&self, final_url: &str) -> Option<Url> {
         let parsed = Url::parse(final_url).ok()?;
-        if !matches!(parsed.scheme(), "http" | "https") {
+        if !matches!(parsed.scheme(), "http" | "https") || self.downgrades(&parsed) {
             return None;
         }
         let pinned_elsewhere = !self.dash.cross_origin_urls

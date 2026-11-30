@@ -5,6 +5,7 @@ mod base_url;
 mod client_addressing;
 mod client_backpressure;
 mod client_config;
+mod client_downgrade;
 mod client_engine_gaps;
 mod client_faults;
 mod client_misc;
