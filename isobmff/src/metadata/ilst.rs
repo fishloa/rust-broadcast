@@ -121,8 +121,8 @@ impl Data {
             });
         }
         Ok(Self {
-            data_type: super::u32_at(body, 0),
-            locale: super::u32_at(body, U32_LEN),
+            data_type: broadcast_core::wire::u32_at(body, 0),
+            locale: broadcast_core::wire::u32_at(body, U32_LEN),
             value: body[DATA_MIN_BODY_LEN..].to_vec(),
         })
     }

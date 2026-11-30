@@ -21,8 +21,6 @@ pub const FLAC_FOURCC: [u8; 4] = *b"fLaC";
 const METADATA_BLOCK_HDR: usize = 4;
 /// Offset of the 24-bit FullBox `flags` field after the version byte.
 const FLAGS_OFFSET: usize = 1;
-/// Width of a 24-bit field, the low three bytes of a 32-bit big-endian word.
-const WIDE_FIELD_LEN: usize = 3;
 /// Offset of `METADATA_BLOCK_LENGTH` inside a metadata block header.
 const METADATA_LENGTH_OFFSET: usize = 1;
 /// `LastMetadataBlockFlag` mask in a FLAC metadata block header.
@@ -34,13 +32,6 @@ const LAST_METADATA_BLOCK_SHIFT: u8 = 7;
 
 /// STREAMINFO metadata block type.
 pub const BLOCK_TYPE_STREAMINFO: u8 = 0;
-
-/// Read a 24-bit big-endian field zero-extended to `u32`.
-fn be24(b: &[u8]) -> u32 {
-    let mut word = [0u8; core::mem::size_of::<u32>()];
-    word[core::mem::size_of::<u32>() - WIDE_FIELD_LEN..].copy_from_slice(b);
-    u32::from_be_bytes(word)
-}
 
 /// A single FLAC metadata block (header + raw block data).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,15 +77,14 @@ impl<'a> Parse<'a> for FlacSpecificBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, FULLBOX_EXTRA_SIZE, "dfLa body")?;
         let version = bytes[0];
-        let flags = be24(&bytes[FLAGS_OFFSET..FULLBOX_EXTRA_SIZE]);
+        let flags = broadcast_core::wire::u24_at(bytes, FLAGS_OFFSET);
         let mut blocks = Vec::new();
         let mut off = FULLBOX_EXTRA_SIZE;
         while off + METADATA_BLOCK_HDR <= bytes.len() {
             let hdr = bytes[off];
             let last = (hdr & LAST_METADATA_BLOCK_MASK) != 0;
             let block_type = hdr & METADATA_BLOCK_TYPE_MASK;
-            let length =
-                be24(&bytes[off + METADATA_LENGTH_OFFSET..off + METADATA_BLOCK_HDR]) as usize;
+            let length = broadcast_core::wire::u24_at(bytes, off + METADATA_LENGTH_OFFSET) as usize;
             let data_start = off + METADATA_BLOCK_HDR;
             // A block whose declared `METADATA_BLOCK_LENGTH` runs past the end of
             // the box is truncated input, not a shorter valid block: accepting it

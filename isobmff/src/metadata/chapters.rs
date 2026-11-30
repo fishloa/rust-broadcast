@@ -113,7 +113,7 @@ impl Chpl {
         need_in(body, MIN_BODY_LEN, "chpl body")?;
         let version = body[0];
         let flags = broadcast_core::wire::u24_at(body, FULLBOX_FLAGS_OFFSET);
-        let reserved = super::u32_at(body, FULLBOX_LEN);
+        let reserved = broadcast_core::wire::u32_at(body, FULLBOX_LEN);
         let count = usize::from(body[FULLBOX_LEN + RESERVED_LEN]);
         let remaining = &body[MIN_BODY_LEN..];
         if count > remaining.len() / MIN_CHAPTER_LEN {
@@ -125,7 +125,7 @@ impl Chpl {
         let mut cursor = MIN_BODY_LEN;
         for _ in 0..count {
             need_in(body, cursor + MIN_CHAPTER_LEN, "chpl chapter")?;
-            let start_100ns = super::u64_at(body, cursor);
+            let start_100ns = broadcast_core::wire::u64_at(body, cursor);
             cursor += U64_LEN;
             let title_len = usize::from(body[cursor]);
             cursor += TITLE_LEN_LEN;

@@ -750,8 +750,8 @@ fn push_data(key: &ItemKey, data: &Data, items: &mut Vec<MetadataItem>) {
     {
         items.push(MetadataItem::Pair {
             key: key.clone(),
-            index: u16_at(&data.value, ilst::PAIR_INDEX_OFFSET),
-            total: u16_at(&data.value, ilst::PAIR_TOTAL_OFFSET),
+            index: broadcast_core::wire::u16_at(&data.value, ilst::PAIR_INDEX_OFFSET),
+            total: broadcast_core::wire::u16_at(&data.value, ilst::PAIR_TOTAL_OFFSET),
         });
         return;
     }
@@ -928,19 +928,4 @@ pub(crate) fn is_text_key(fourcc: &[u8; BOX_TYPE_SIZE]) -> bool {
             fourcc,
             b"titl" | b"dscp" | b"cprt" | b"auth" | b"perf" | b"albm" | b"gnre" | b"yrrc" | b"name"
         )
-}
-
-/// Parse a big-endian u16 at `off`, the caller having proved two bytes there.
-pub(crate) fn u16_at(bytes: &[u8], off: usize) -> u16 {
-    broadcast_core::wire::u16_at(bytes, off)
-}
-
-/// Parse a big-endian u32 at `off`, the caller having proved four bytes there.
-pub(crate) fn u32_at(bytes: &[u8], off: usize) -> u32 {
-    broadcast_core::wire::u32_at(bytes, off)
-}
-
-/// Parse a big-endian u64 at `off`, the caller having proved eight bytes there.
-pub(crate) fn u64_at(bytes: &[u8], off: usize) -> u64 {
-    broadcast_core::wire::u64_at(bytes, off)
 }

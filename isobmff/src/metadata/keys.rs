@@ -127,7 +127,7 @@ impl Keys {
         need_in(body, MIN_BODY_LEN, "keys body")?;
         let version = body[0];
         let flags = broadcast_core::wire::u24_at(body, FULLBOX_FLAGS_OFFSET);
-        let count = super::u32_at(body, FULLBOX_EXTRA_SIZE) as usize;
+        let count = broadcast_core::wire::u32_at(body, FULLBOX_EXTRA_SIZE) as usize;
         let remaining = &body[MIN_BODY_LEN..];
         if count > remaining.len() / MIN_ENTRY_LEN {
             return Err(Error::InvalidInput(
@@ -138,7 +138,7 @@ impl Keys {
         let mut cursor = MIN_BODY_LEN;
         for _ in 0..count {
             need_in(body, cursor + ENTRY_PREFIX_LEN, "keys entry")?;
-            let key_size = super::u32_at(body, cursor) as usize;
+            let key_size = broadcast_core::wire::u32_at(body, cursor) as usize;
             if key_size < MIN_ENTRY_LEN {
                 return Err(Error::InvalidInput("keys entry is shorter than its prefix"));
             }
