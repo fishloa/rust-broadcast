@@ -376,6 +376,16 @@ mod drift {
             super::TS_PACKET_SIZE + RS_PARITY
         );
         assert_eq!(
+            super::TS_PACKET_SIZE_M2TS,
+            mpeg_ts::resync::M2TS_PACKET_SIZE,
+            "container-probe's M2TS stride has drifted from mpeg-ts's"
+        );
+        assert_eq!(
+            super::TS_PACKET_SIZE_DVB_RS,
+            mpeg_ts::resync::RS_PACKET_SIZE,
+            "container-probe's Reed-Solomon stride has drifted from mpeg-ts's"
+        );
+        assert_eq!(
             super::TS_PACKET_SIZE_M2TS_RS,
             super::TS_PACKET_SIZE + RS_PARITY + TP_EXTRA_HEADER
         );
