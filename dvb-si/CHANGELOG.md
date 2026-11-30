@@ -12,6 +12,8 @@
 - `ServiceKey` moved from `epg` to the new `services` module (`dvb_si::services::ServiceKey`); `epg` no longer exports it (#4240).
 
 ### Added
+
+- `descriptors::ca::CaDescriptor::from_body`: parse a `CA_descriptor` from the body a structural loop walk yields (#4400).
 - `descriptors::dovi_video_stream::DoviVideoStreamDescriptor`: the Dolby Vision `DOVI_video_stream_descriptor` (tag 0xB0, Dolby Vision Streams Within the MPEG-2 Transport Stream Format Table 3-2), moved from `transmux::dovi_descriptor` and now framed with its tag and length like every other descriptor (`Parse`/`Serialize`/`DescriptorDef`, `AnyDescriptor::DoviVideoStream` as `@no_dispatch`); `find` and `is_registered` walk a PMT ES_info loop, and `DescriptorRegistry::with_dovi_video_stream` opts the tag in, scoped to a loop carrying the `DOVI` `registration_descriptor`. All of it sits behind the new optional feature `dolby-vision` (off by default; it pulls in `isobmff` for the configuration record) (#4238).
 - `DescriptorLoop::raw_tags`, `contains_tag` and the typed/registry/scoped loop walkers frame entries through `mpeg_ts::descriptor_loop` instead of private copies; behaviour and error values are unchanged (#4238).
 
