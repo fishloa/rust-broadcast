@@ -48,6 +48,27 @@ impl Described {
     }
 }
 
+/// The first service descriptor among `descriptors`, decoded: the one place an
+/// SDT entry's descriptors become a service's type and names.
+fn describe<'d, D>(descriptors: impl IntoIterator<Item = D>) -> Option<Described>
+where
+    D: core::borrow::Borrow<AnyDescriptor<'d>>,
+{
+    descriptors.into_iter().find_map(|d| match d.borrow() {
+        AnyDescriptor::Service(sd) => Some(Described::of(sd)),
+        _ => None,
+    })
+}
+
+/// The decoded `service_name` of the first service descriptor among
+/// `descriptors`.
+pub(crate) fn service_name_in<'d, D>(descriptors: impl IntoIterator<Item = D>) -> Option<String>
+where
+    D: core::borrow::Borrow<AnyDescriptor<'d>>,
+{
+    describe(descriptors).map(|d| d.service_name)
+}
+
 /// One service of a [`ServiceList`].
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,16 +145,7 @@ impl ServiceList {
     /// [`ServiceKey`]) replaces the earlier entry.
     pub fn absorb_sdt(&mut self, sdt: &CompleteSdt<'_>) {
         for service in &sdt.services {
-            let described =
-                service
-                    .descriptors
-                    .descriptors()
-                    .iter()
-                    .flatten()
-                    .find_map(|d| match d {
-                        AnyDescriptor::Service(sd) => Some(Described::of(sd)),
-                        _ => None,
-                    });
+            let described = describe(service.descriptors.descriptors().iter().flatten());
             let key = ServiceKey {
                 original_network_id: sdt.original_network_id,
                 transport_stream_id: sdt.transport_stream_id,
@@ -147,10 +159,7 @@ impl ServiceList {
     /// sections itself rather than reassembling a complete table.
     pub fn absorb_sdt_section(&mut self, sdt: &SdtSection<'_>) {
         for service in &sdt.services {
-            let described = service.descriptors.iter().flatten().find_map(|d| match d {
-                AnyDescriptor::Service(sd) => Some(Described::of(&sd)),
-                _ => None,
-            });
+            let described = describe(service.descriptors.iter().flatten());
             let key = ServiceKey {
                 original_network_id: sdt.original_network_id,
                 transport_stream_id: sdt.transport_stream_id,

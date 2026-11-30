@@ -612,7 +612,8 @@ impl EpgStore {
             self.services_touch_order.remove(&entry.last_touch);
             entry.last_touch = now;
             self.services_touch_order.insert(now, key);
-            entry.service_name = extract_service_name(svc.descriptors.descriptors());
+            entry.service_name =
+                crate::services::service_name_in(svc.descriptors.descriptors().iter().flatten());
         }
     }
 
@@ -950,17 +951,6 @@ fn extract_crids(
         }
     }
     Vec::new()
-}
-
-fn extract_service_name(
-    descriptors: &[crate::Result<crate::descriptors::AnyDescriptor<'_>>],
-) -> Option<String> {
-    for desc in descriptors.iter().flatten() {
-        if let crate::descriptors::AnyDescriptor::Service(svc) = desc {
-            return Some(svc.service_name.decode().into_owned());
-        }
-    }
-    None
 }
 
 /// Maximum number of changes [`PresentEventTracker::feed_ts`] retains for
