@@ -61,11 +61,10 @@ published/green/video_2500000bps_0.mp4	mdat	walk: top-level box runs past the fi
 published/green/video_2500000bps_0.mp4	moof	reader damage: input truncated in truncated-fragment
 published/heif/iff_hevc_tile_multiple_items_tbas.heic	meta/iloc	round-trip: parse refused: field iloc field size value 4 invalid: a zero-width offset or length is only meaningful for one extent
 published/heif/iff_hevc_tile_multiple_items_tbas.heic	meta/iref/iloc	round-trip: parse refused: buffer too short: need 22 bytes, have 4 (while parsing iloc item_count)
-published/isobmff/02_dref_edts_img.mp4	mdat	reader damage: input truncated in truncated-mdat
-published/isobmff/02_dref_edts_img.mp4	stbl	reader damage: media unit dropped in samples-dropped
+published/isobmff/02_dref_edts_img.mp4	dref	reader damage: media unit damaged in external-data-reference
 published/isobmff/03_hinted.mp4	moov/trak/udta/hnti/sdp 	tree: box in the suite dump not found
 published/isobmff/03_hinted.mp4	moov/udta/hnti/rtp 	tree: box in the suite dump not found
-published/isobmff/04_bifs_video.mp4	stbl	reader damage: media unit dropped in samples-dropped
+published/isobmff/04_bifs_video.mp4	dref	reader damage: media unit damaged in external-data-reference
 published/isobmff/09_text.mp4	moov/trak/mdia/minf/stbl/stsd/tx3g/ftab	tree: sizes differ (walk [18, 18], dump [18, 18, 18, 18])
 published/isobmff/18_pssh_v2.mp4	trak	reader damage: track dropped in track-dropped
 published/isobmff/21_segment.mp4	moov/mvex/trep/cslg	tree: box in the suite dump not found
@@ -105,8 +104,8 @@ published/isobmff/a2-foreman-QCIF-hinted.mp4	moov/udta/hnti/rtp 	tree: box in th
 published/isobmff/a3-tone-protected.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 21, have 18
 published/isobmff/a3b-tone-deprot.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 21, have 18
 published/isobmff/a4-tone-fragmented.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 21, have 18
+published/isobmff/a6_tone_multifile.mp4	dref	reader damage: media unit damaged in external-data-reference
 published/isobmff/a6_tone_multifile.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 21, have 18
-published/isobmff/a6_tone_multifile.mp4	stbl	reader damage: media unit dropped in samples-dropped
 published/isobmff/a7-tone-oddities.mp4	moov/iods	round-trip: parse refused: output buffer too small: need 21, have 18
 published/isobmff/a8-foreman_QCIF_edit.mp4	moov/trak/tapt/clef	tree: box in the suite dump not found
 published/isobmff/a8-foreman_QCIF_edit.mp4	moov/trak/tapt/enof	tree: box in the suite dump not found

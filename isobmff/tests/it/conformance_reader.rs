@@ -84,3 +84,43 @@ fn a_zero_media_timescale_track_is_dropped_not_the_movie() {
         assert_eq!(dropped, traks, "{file}: {:?}", read.damages);
     }
 }
+
+/// Issue #4301: these tracks name their data in other files through `url `
+/// entries without the self-contained flag. Each is reported once at its
+/// `dref` and its samples are yielded, none read from this file.
+#[test]
+fn external_data_references_are_reported_not_resolved_here() {
+    for (file, expected) in [
+        (
+            "published/isobmff/02_dref_edts_img.mp4",
+            &[(201, 1_286), (101, 1_841)][..],
+        ),
+        ("published/isobmff/04_bifs_video.mp4", &[(3, 1_302)][..]),
+        ("published/isobmff/a6_tone_multifile.mp4", &[(1, 382)][..]),
+    ] {
+        let Some(read) = read(file) else {
+            return;
+        };
+        let external: Vec<_> = read
+            .damages
+            .iter()
+            .filter(|damage| damage.what() == "external-data-reference")
+            .filter_map(|damage| {
+                Some((
+                    damage.location().track()?,
+                    damage.location().byte_range()?.start(),
+                ))
+            })
+            .collect();
+        assert_eq!(external, expected, "{file}: {:?}", read.damages);
+        assert_eq!(
+            read.damages.len(),
+            expected.len(),
+            "{file}: nothing else: {:?}",
+            read.damages
+        );
+        for (track, _) in expected {
+            assert!(read.samples.contains_key(track), "{file}: track {track}");
+        }
+    }
+}

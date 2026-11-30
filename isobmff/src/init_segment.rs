@@ -1437,7 +1437,7 @@ const SEQ_NUM_IMDA_ENTRY_TYPE: [u8; BOX_TYPE_SIZE] = *b"snim";
 /// Four-CC of the QuickTime alias data reference entry.
 pub const ALIS_ENTRY_TYPE: [u8; BOX_TYPE_SIZE] = *b"alis";
 /// The data reference flag meaning the media data is in the same file.
-const DATA_ENTRY_SELF_CONTAINED: u32 = 0x0000_0001;
+pub(crate) const DATA_ENTRY_SELF_CONTAINED: u32 = 0x0000_0001;
 /// Length of the NUL terminator after a `urn ` entry name (§8.7.2.2).
 const URN_NAME_TERMINATOR_LEN: usize = 1;
 

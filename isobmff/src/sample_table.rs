@@ -57,7 +57,39 @@ pub struct SampleRef {
     /// and for a constant-IV track, whose IV is in `tenc` rather than per
     /// sample.
     pub aux: Option<crate::writer::SampleAux>,
+    /// Which file holds the sample's data (ISO/IEC 14496-12:2026 §8.7.2).
+    pub location: SampleLocation,
 }
+
+/// Which file holds a sample's data, from the data reference its sample entry
+/// names (ISO/IEC 14496-12:2026 §8.7.2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SampleLocation {
+    /// This file, at [`SampleRef::offset`]: no data reference, a `url ` or
+    /// `urn ` entry with the self-contained flag, or an identified media data
+    /// box of this file.
+    #[default]
+    ThisFile,
+    /// Another file, the one the `url ` or `urn ` entry without the
+    /// self-contained flag names: [`SampleRef::offset`] is an offset in that
+    /// file and nothing of this file is read for it.
+    /// [`Reader::data_entry`](crate::Reader::data_entry) gives the entry.
+    External,
+}
+
+impl SampleLocation {
+    /// The location's label.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::ThisFile => "this-file",
+            Self::External => "external",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(SampleLocation);
 
 /// The size table a track carries: `stsz` or the compact `stz2` (§8.7.3).
 #[derive(Debug, Clone, Copy)]
@@ -1064,6 +1096,7 @@ impl CursorState {
                 .as_ref()
                 .and_then(|aux| aux.get(self.pos.sample as usize))
                 .cloned(),
+            location: SampleLocation::ThisFile,
         })
     }
 

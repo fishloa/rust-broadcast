@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `sample_table::SampleLocation` and `SampleRef::location`: whether a sample's
+  data is in this file or in the other file a `url `/`urn ` data reference
+  without the self-contained flag names (ISO/IEC 14496-12:2026 §8.7.2).
+  `Reader::data_entry(track, description_index)` returns that `dref` entry, so
+  a caller can resolve the location, and `driver::DriverError::ExternalSample`
+  is what every driver's `read_sample` returns for such a sample (#4301).
 - 3GPP timed text (`timed_text`, 3GPP TS 26.245 §5.15 to §5.17): the `tx3g`
   entry (`TextSampleEntry`, routed as `SampleEntryVariant::TimedText`), its
   `ftab` font table and optional `disp`, the shared `StyleRecord`/`BoxRecord`/
@@ -260,6 +266,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read carries on even when it was the movie's only track: a best-effort read
   no longer ends with "the movie states no track" for a movie whose every
   `trak` was unreadable (#4302).
+- A track whose sample entry names a `url `/`urn ` data reference without the
+  self-contained flag no longer has its offsets resolved against this file:
+  its samples are yielded as `SampleLocation::External`, the track is reported
+  once at its `dref` (`external-data-reference`), and the sample tables are not
+  bounded by this file's length. The samples were dropped, reported as a
+  truncated `mdat`, or read from the wrong box (#4301).
 
 ### Breaking
 
