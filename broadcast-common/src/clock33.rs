@@ -191,6 +191,18 @@ pub const fn pcr_split(ticks: u64) -> (u64, u16) {
     )
 }
 
+/// 27 MHz ticks in one microsecond.
+pub const PCR_TICKS_PER_MICRO: u64 = PCR_HZ / crate::units::MICROS_PER_SEC;
+
+/// `duration` as 27 MHz ticks: whole microseconds (a sub-microsecond remainder is
+/// dropped), saturating at `u64::MAX`.
+#[must_use]
+pub fn pcr_ticks_from_duration(duration: core::time::Duration) -> u64 {
+    u64::try_from(duration.as_micros())
+        .unwrap_or(u64::MAX)
+        .saturating_mul(PCR_TICKS_PER_MICRO)
+}
+
 /// The modular forward distance from `from` to `to` on the 27 MHz PCR clock:
 /// `(to - from) mod 2^33*300`, always in `[0, PCR_WRAP_27MHZ)`. Inputs at or
 /// above the modulus are reduced first. This is the PCR analogue of
@@ -636,6 +648,27 @@ impl core::fmt::Display for Clock27 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pcr_ticks_from_duration_truncates_to_microseconds_and_saturates() {
+        use core::time::Duration;
+        assert_eq!(pcr_ticks_from_duration(Duration::ZERO), 0);
+        assert_eq!(pcr_ticks_from_duration(Duration::from_nanos(999)), 0);
+        assert_eq!(
+            pcr_ticks_from_duration(Duration::from_nanos(1_999)),
+            PCR_TICKS_PER_MICRO
+        );
+        assert_eq!(pcr_ticks_from_duration(Duration::from_secs(1)), PCR_HZ);
+        assert_eq!(
+            pcr_ticks_from_duration(Duration::from_micros(u64::MAX)),
+            u64::MAX
+        );
+        assert_eq!(pcr_ticks_from_duration(Duration::MAX), u64::MAX);
+        assert_eq!(
+            pcr_ticks_from_duration(Duration::from_micros(u64::MAX / PCR_TICKS_PER_MICRO)),
+            u64::MAX / PCR_TICKS_PER_MICRO * PCR_TICKS_PER_MICRO
+        );
+    }
 
     #[test]
     fn unwrap_delta_half_range_step_agrees_with_signed_distance() {

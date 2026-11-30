@@ -428,13 +428,10 @@ impl From<transmux::mux_stage::SegmentOut> for ReadySegment {
 
 /// `ticks` of a segment summary's own `timescale`, as a [`Duration`].
 fn duration_from_ticks(ticks: u64, timescale: u32) -> Duration {
-    const ONE_HZ: Timescale = broadcast_core::timescale!(1);
-    Duration::from_nanos(rescale_u64(
-        ticks,
-        Timescale::new(timescale).unwrap_or(ONE_HZ),
-        Timescale::NANOS,
-        Rounding::Floor,
-    ))
+    let nanos = Timescale::new(timescale.max(1)).map_or(0, |timescale| {
+        rescale_u64(ticks, timescale, Timescale::NANOS, Rounding::Floor)
+    });
+    Duration::from_nanos(nanos)
 }
 
 /// The two segmenter kinds a [`ProgramSegmenter`] can drive, selected by the
