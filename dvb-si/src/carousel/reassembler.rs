@@ -736,4 +736,43 @@ mod tests {
         assert!(!r.slots.contains_key(&(1, 1)), "and takes no more blocks");
         assert_eq!(r.pending_bytes(), r.pending() * SLOT_OVERHEAD);
     }
+
+    /// Rotating-key amplification: a second module's blocks are refused once
+    /// the aggregate budget is full, and completing the first frees its
+    /// budget so the repeat then fits.
+    #[test]
+    fn aggregate_budget_bounds_total_memory_and_completion_frees_it() {
+        let block = 4 + BLOCK_OVERHEAD;
+        let budget = 2 * SLOT_OVERHEAD + 2 * block;
+        let mut r = ModuleReassembler::new(ReassemblerLimits {
+            max_total_bytes: budget,
+            ..roomy()
+        });
+        r.note_dii(&dii(1, 4, vec![module(1, 8, 0)]));
+        r.note_dii(&dii(2, 4, vec![module(1, 8, 0)]));
+        assert!(r.feed_ddb(&ddb(1, 1, 0, 0, &[0; 4])).is_none());
+        assert!(r.feed_ddb(&ddb(2, 1, 0, 0, &[0; 4])).is_none());
+        assert_eq!(r.pending_bytes(), budget, "the exact boundary is accepted");
+        assert!(r.feed_ddb(&ddb(1, 1, 0, 1, &[0; 4])).is_none());
+        assert_eq!(r.refused_blocks(), 1, "one block past the budget");
+        assert_eq!(r.pending_bytes(), budget);
+        r.retain(|download_id, _| download_id != 1);
+        assert_eq!(r.pending_bytes(), SLOT_OVERHEAD + block);
+        assert!(r.feed_ddb(&ddb(2, 1, 0, 1, &[0; 4])).is_some());
+        assert_eq!(r.pending_bytes(), 0, "completion freed everything");
+    }
+
+    /// A version bump releases the old slot's blocks before the new slot is
+    /// charged: the budget is replaced, not doubled.
+    #[test]
+    fn version_replacement_releases_the_old_slots_budget() {
+        let mut r = ModuleReassembler::new(roomy());
+        r.note_dii(&dii(1, 4, vec![module(1, 8, 0)]));
+        assert!(r.feed_ddb(&ddb(1, 1, 0, 0, &[0; 4])).is_none());
+        let held = r.pending_bytes();
+        assert_eq!(held, SLOT_OVERHEAD + 4 + BLOCK_OVERHEAD);
+        r.note_dii(&dii(1, 4, vec![module(1, 8, 1)]));
+        assert_eq!(r.pending(), 1);
+        assert_eq!(r.pending_bytes(), SLOT_OVERHEAD);
+    }
 }
