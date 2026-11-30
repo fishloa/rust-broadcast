@@ -178,8 +178,10 @@ mod damage
 mod error
 mod len
 mod reserved
+mod stage
 mod timescale
 mod traits
+mod units
 mod wire
 reserved::Reserved
 reserved::Reserved::FILL
@@ -188,6 +190,27 @@ reserved::Reserved::from_bits
 reserved::Reserved::get
 reserved::ReservedOnes
 reserved::ReservedZero
+stage::Demand
+stage::Demand::at
+stage::Demand::new
+stage::Demand::offset
+stage::Demand::saturated
+stage::Demand::saturated_if
+stage::Demand::want_bytes
+stage::Instant
+stage::Instant::ZERO
+stage::Instant::as_micros
+stage::Instant::as_millis
+stage::Instant::as_nanos
+stage::Instant::checked_add
+stage::Instant::from_instant
+stage::Instant::from_micros
+stage::Instant::from_millis
+stage::Instant::from_nanos
+stage::Instant::saturating_add
+stage::Instant::saturating_add_nanos
+stage::Instant::saturating_sub
+stage::Stage
 timescale::MICROS_PER_SECOND
 timescale::Rounding
 timescale::Rounding::Ceil
@@ -211,6 +234,12 @@ timescale::rescale_u64
 timescale::to_micros
 traits::Parse
 traits::Serialize
+units::MICROS_PER_MILLI
+units::MICROS_PER_SEC
+units::MILLIS_PER_SEC
+units::NANOS_PER_MICRO
+units::NANOS_PER_MILLI
+units::NANOS_PER_SEC
 wire::U24_LEN
 wire::be_u16
 wire::be_u32

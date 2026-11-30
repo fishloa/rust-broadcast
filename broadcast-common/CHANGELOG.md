@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `stage` and `units` are defined in `broadcast-core` (`stage::Timestamp` is
+  `broadcast_core::stage::Instant` there). `broadcast_common::stage` and
+  `broadcast_common::units` are a temporary re-export bridge, with `Timestamp`
+  an alias of `Instant`, so existing imports compile unchanged; the bridge is
+  removed by the import sweep of #4485 before broadcast-core is released.
+
 ### Added
 
 - `clock33::pcr_ticks_from_duration` and `PCR_TICKS_PER_MICRO`: a `Duration` as 27 MHz ticks (whole microseconds, saturating), the one home of the conversion `broadcast-client` carried twice.

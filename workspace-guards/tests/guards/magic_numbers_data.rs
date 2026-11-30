@@ -33,7 +33,11 @@ pub const TABLE: &[Crate] = &[
     },
     Crate {
         name: "broadcast-core",
-        allow: &[],
+        allow: &[(
+            "src/stage.rs",
+            "pub const ZERO: Instant = Instant(0);",
+            "associated-const idiom; public API, cannot be renamed; moved with `stage` from broadcast-common (#4485)",
+        )],
     },
     Crate {
         name: "broadcast-codec",
@@ -59,11 +63,6 @@ pub const TABLE: &[Crate] = &[
                 "src/clock33.rs",
                 "pub const ZERO: Self = Self(0);",
                 "associated-const idiom (cf. Duration::ZERO); public API, cannot be renamed; public API constant name; renaming would break the published API",
-            ),
-            (
-                "src/stage.rs",
-                "pub const ZERO: Timestamp = Timestamp(0);",
-                "associated-const idiom; public API, cannot be renamed; public API constant name; renaming would break the published API",
             ),
         ],
     },

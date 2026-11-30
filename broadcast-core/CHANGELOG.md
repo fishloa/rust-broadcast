@@ -4,6 +4,15 @@
 
 ### Added
 
+- `stage`: the streaming-stage contract (`Stage`, `Demand`) and the monotonic
+  clock it is driven on, moved from `broadcast-common` so its trait identity
+  survives a `broadcast-common` major. The clock reading is renamed
+  `Instant` (it was `broadcast_common::stage::Timestamp`, which met
+  `jiff::Timestamp` in the same files); behaviour is unchanged. `std` now also
+  enables `Instant::from_instant`.
+- `units`: the decimal time-unit ratios (`MILLIS_PER_SEC`, `MICROS_PER_MILLI`,
+  `MICROS_PER_SEC`, `NANOS_PER_MICRO`, `NANOS_PER_MILLI`, `NANOS_PER_SEC`),
+  moved from `broadcast-common` with `stage`, which needs them.
 - `bits`: the bit-field glue every bit parser had copied. `BitError::into_error`
   converts a bit failure into a crate's own error through the shared kinds (a
   short buffer is `BufferTooShort` by the existing byte-counting conversion,
