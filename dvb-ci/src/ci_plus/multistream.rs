@@ -15,7 +15,6 @@
 use crate::error::{Error, Result};
 use crate::objects;
 use crate::reserved::ReservedZero;
-use crate::wire::be_u16;
 use alloc::vec::Vec;
 use broadcast_core::len::need_in;
 use broadcast_core::{Parse, Serialize};
@@ -76,7 +75,7 @@ impl<'a> Parse<'a> for CicamMultistreamCapability {
         Ok(Self {
             length_form,
             max_local_ts: body[0],
-            max_descramblers: be_u16(body, MAX_DESCRAMBLERS_OFFSET),
+            max_descramblers: broadcast_core::wire::u16_at(body, MAX_DESCRAMBLERS_OFFSET),
         })
     }
 }
@@ -178,7 +177,7 @@ impl<'a> Parse<'a> for PidSelectReq {
         let mut pids = Vec::with_capacity(num_pid);
         for chunk in loop_bytes[..num_pid * PID_ENTRY_LEN].chunks_exact(PID_ENTRY_LEN) {
             let critical = chunk[0] & CRITICAL_FLAG_BIT != 0;
-            let pid = Pid::from_wire_masked(be_u16(chunk, 0) & PID_MASK);
+            let pid = Pid::from_wire_masked(broadcast_core::wire::u16_at(chunk, 0) & PID_MASK);
             pids.push(PidSelectRequest {
                 critical_for_descrambling: critical,
                 pid,
@@ -287,7 +286,7 @@ impl<'a> Parse<'a> for PidSelectReply {
         let mut pids = Vec::with_capacity(num_pid);
         for chunk in loop_bytes[..num_pid * PID_ENTRY_LEN].chunks_exact(PID_ENTRY_LEN) {
             let selected = chunk[0] & PID_SELECTED_FLAG_BIT != 0;
-            let pid = Pid::from_wire_masked(be_u16(chunk, 0) & PID_MASK);
+            let pid = Pid::from_wire_masked(broadcast_core::wire::u16_at(chunk, 0) & PID_MASK);
             pids.push(PidSelectedEntry {
                 pid_selected: selected,
                 pid,

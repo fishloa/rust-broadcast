@@ -75,18 +75,6 @@ pub struct ContentLightLevel {
     pub max_pic_average_light_level: u16,
 }
 
-fn be16(b: &[u8], at: usize) -> u16 {
-    let mut word = [0u8; size_of::<u16>()];
-    word.copy_from_slice(&b[at..at + size_of::<u16>()]);
-    u16::from_be_bytes(word)
-}
-
-fn be32(b: &[u8], at: usize) -> u32 {
-    let mut word = [0u8; size_of::<u32>()];
-    word.copy_from_slice(&b[at..at + size_of::<u32>()]);
-    u32::from_be_bytes(word)
-}
-
 fn check_exact(bytes: &[u8], need: usize, what: &'static str) -> Result<()> {
     if bytes.len() < need {
         return Err(Error::BufferTooShort(BufferTooShort {
@@ -117,18 +105,24 @@ impl<'a> Parse<'a> for MasteringDisplayColourVolume {
         check_exact(bytes, MDCV_PAYLOAD_LEN, "mdcv payload")?;
         let mut display_primaries = [ChromaticityXy { x: 0, y: 0 }; CIE_PRIMARY_COUNT];
         for (c, p) in display_primaries.iter_mut().enumerate() {
-            p.x = be16(bytes, c * PRIMARY_STRIDE);
-            p.y = be16(bytes, c * PRIMARY_STRIDE + PRIMARY_Y_OFFSET);
+            p.x = broadcast_core::wire::u16_at(bytes, c * PRIMARY_STRIDE);
+            p.y = broadcast_core::wire::u16_at(bytes, c * PRIMARY_STRIDE + PRIMARY_Y_OFFSET);
         }
         let wp_at = CIE_PRIMARY_COUNT * PRIMARY_STRIDE;
         Ok(Self {
             display_primaries,
             white_point: ChromaticityXy {
-                x: be16(bytes, wp_at),
-                y: be16(bytes, wp_at + WHITE_POINT_Y_OFFSET),
+                x: broadcast_core::wire::u16_at(bytes, wp_at),
+                y: broadcast_core::wire::u16_at(bytes, wp_at + WHITE_POINT_Y_OFFSET),
             },
-            max_display_mastering_luminance: be32(bytes, wp_at + MAX_MASTERING_LUMINANCE_OFFSET),
-            min_display_mastering_luminance: be32(bytes, wp_at + MIN_MASTERING_LUMINANCE_OFFSET),
+            max_display_mastering_luminance: broadcast_core::wire::u32_at(
+                bytes,
+                wp_at + MAX_MASTERING_LUMINANCE_OFFSET,
+            ),
+            min_display_mastering_luminance: broadcast_core::wire::u32_at(
+                bytes,
+                wp_at + MIN_MASTERING_LUMINANCE_OFFSET,
+            ),
         })
     }
 }
@@ -166,8 +160,11 @@ impl<'a> Parse<'a> for ContentLightLevel {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         check_exact(bytes, CLLI_PAYLOAD_LEN, "clli payload")?;
         Ok(Self {
-            max_content_light_level: be16(bytes, 0),
-            max_pic_average_light_level: be16(bytes, MAX_PIC_AVERAGE_LIGHT_LEVEL_OFFSET),
+            max_content_light_level: broadcast_core::wire::u16_at(bytes, 0),
+            max_pic_average_light_level: broadcast_core::wire::u16_at(
+                bytes,
+                MAX_PIC_AVERAGE_LIGHT_LEVEL_OFFSET,
+            ),
         })
     }
 }

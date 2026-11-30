@@ -111,17 +111,6 @@ impl<'a> Parse<'a> for TargetRegion {
     }
 }
 
-/// Parse the region entry loop (the variable-length sequence of entries
-/// starting at byte offset `start` in `sel`). Shared by
-/// [`TargetRegion::parse`] and
-/// [`ServiceProminence`](super::service_prominence::ServiceProminence)
-/// target_region sub-loop parsing.
-fn decode_lang_code(bytes: &[u8], offset: usize) -> LangCode {
-    let mut code = [0u8; ISO_639_LEN];
-    code.copy_from_slice(&bytes[offset..offset + ISO_639_LEN]);
-    LangCode(code)
-}
-
 pub(crate) fn parse_region_entries(sel: &[u8], start: usize) -> Result<Vec<TargetRegionEntry>> {
     let mut regions = Vec::new();
     let mut pos = start;

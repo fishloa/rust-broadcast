@@ -170,12 +170,6 @@ const SET_CHUNK_SIZE_VALUE_MASK: u32 = 0x7FFF_FFFF;
 /// buffer length, both u32 (RTMP §5.4.3).
 const SET_BUFFER_LENGTH_LEN: usize = 2 * CONTROL_FIELD_LEN;
 
-fn read_u32_be(b: &[u8]) -> u32 {
-    let mut field = [0_u8; CONTROL_FIELD_LEN];
-    field.copy_from_slice(&b[..CONTROL_FIELD_LEN]);
-    u32::from_be_bytes(field)
-}
-
 fn need_u32(bytes: &[u8], what: &'static str) -> Result<u32> {
     if bytes.len() < CONTROL_FIELD_LEN {
         return Err(RtmpError::BufferTooShort(BufferTooShort {
@@ -184,7 +178,7 @@ fn need_u32(bytes: &[u8], what: &'static str) -> Result<u32> {
             what,
         }));
     }
-    Ok(read_u32_be(bytes))
+    Ok(broadcast_core::wire::u32_at(bytes, 0))
 }
 
 // ── Set Peer Bandwidth Limit Type (§5.4.5) ──────────────────────────────
@@ -412,7 +406,7 @@ impl ProtocolControl {
                     SET_PEER_BANDWIDTH_LEN,
                     "set peer bandwidth payload",
                 )?;
-                let ack_window_size = read_u32_be(&payload[0..CONTROL_FIELD_LEN]);
+                let ack_window_size = broadcast_core::wire::u32_at(payload, 0);
                 let limit_type = LimitType::from_u8(payload[CONTROL_FIELD_LEN])?;
                 Ok(Some(ProtocolControl::SetPeerBandwidth {
                     ack_window_size,
@@ -679,9 +673,10 @@ impl<'a> Parse<'a> for UserControl {
             event_type::SET_BUFFER_LENGTH => {
                 need_in(data, SET_BUFFER_LENGTH_LEN, "set buffer length event data")?;
                 Ok(UserControl::SetBufferLength {
-                    stream_id: read_u32_be(&data[0..CONTROL_FIELD_LEN]),
-                    buffer: Duration::from_millis(u64::from(read_u32_be(
-                        &data[CONTROL_FIELD_LEN..SET_BUFFER_LENGTH_LEN],
+                    stream_id: broadcast_core::wire::u32_at(data, 0),
+                    buffer: Duration::from_millis(u64::from(broadcast_core::wire::u32_at(
+                        data,
+                        CONTROL_FIELD_LEN,
                     ))),
                 })
             }

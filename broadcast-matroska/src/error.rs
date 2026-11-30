@@ -15,17 +15,6 @@ pub type Result<T> = core::result::Result<T, Error>;
 #[derive(Debug, Error, PartialEq, Clone)]
 #[non_exhaustive]
 pub enum Error {
-    /// Input ended before a field could be read (RFC 8794 §4).
-    #[error("input too short for {what}: need {need} bytes, have {have}")]
-    Truncated {
-        /// Field being read.
-        what: &'static str,
-        /// Bytes required.
-        need: usize,
-        /// Bytes available.
-        have: usize,
-    },
-
     /// A VINT declared or needs a width outside 1..=8 octets (RFC 8794 §4.3).
     #[error("VINT width {width} is outside 1..=8 octets")]
     VintWidth {

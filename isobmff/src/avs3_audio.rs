@@ -24,45 +24,16 @@
 
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
-use broadcast_core::bits::{BitError, BitReader, BitWriter};
+use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::error::BufferTooShort;
 use broadcast_core::len::{fit_u16, need_out};
 use broadcast_core::{Parse, Serialize};
 
-/// Maps a shared [`BitError`] onto this crate's typed errors.
-fn bit_error(what: &'static str, e: BitError) -> Error {
-    match e {
-        BitError::OutOfBounds { .. } => {
-            let mut short: BufferTooShort = e.into();
-            short.what = what;
-            Error::BufferTooShort(short)
-        }
-        BitError::TooManyBits { requested } => {
-            Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: what,
-                value: u64::from(requested),
-                reason: "field wider than 64 bits",
-            })
-        }
-        BitError::ValueTooWide { value, .. } => {
-            Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: what,
-                value,
-                reason: "value does not fit the field width",
-            })
-        }
-        _ => Error::InvalidValue(broadcast_core::error::InvalidValue {
-            field: what,
-            value: 0,
-            reason: "bit reader error",
-        }),
-    }
-}
-
 /// Writes the low `n` bits of `value` after a `fit_bits` range check.
 fn write_bits_checked(w: &mut BitWriter<'_>, value: u64, n: u32, what: &'static str) -> Result<()> {
     let value = broadcast_core::len::fit_bits(value, n, what)?;
-    w.write_bits(value, n).map_err(|e| bit_error(what, e))
+    w.write_bits(value, n)
+        .map_err(|e| crate::error::shared_bit_error(what, e))
 }
 
 /// FourCC of the Audio Vivid decoder configuration box.

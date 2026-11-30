@@ -8,7 +8,6 @@
 use crate::error::{Error, Result};
 use crate::tag::{self, ApduTag};
 use crate::traits::ApduDef;
-use crate::wire::be_u16;
 use broadcast_core::len::need_in;
 use broadcast_core::{Parse, Serialize};
 
@@ -170,8 +169,9 @@ impl<'a> Parse<'a> for ApplicationInfo<'a> {
             super::parse_apdu_header(bytes, tag::APPLICATION_INFO, "application_info")?;
         need_in(body, APP_INFO_PREFIX, "application_info")?;
         let application_type = ApplicationType::from_u8(body[APPLICATION_TYPE_OFFSET]);
-        let application_manufacturer = be_u16(body, APPLICATION_MANUFACTURER_OFFSET);
-        let manufacturer_code = be_u16(body, MANUFACTURER_CODE_OFFSET);
+        let application_manufacturer =
+            broadcast_core::wire::u16_at(body, APPLICATION_MANUFACTURER_OFFSET);
+        let manufacturer_code = broadcast_core::wire::u16_at(body, MANUFACTURER_CODE_OFFSET);
         let menu_string_length = body[MENU_STRING_LENGTH_OFFSET] as usize;
         let menu_end = APP_INFO_PREFIX + menu_string_length;
         if body.len() < menu_end {

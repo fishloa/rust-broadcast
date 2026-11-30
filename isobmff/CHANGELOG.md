@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Four-CC constants `init_segment::{MDHD, HDLR, MVEX, TREX}` and
+  `movie_fragment::MFHD`, so a consumer no longer redeclares them.
 - `cenc::SampleEncryptionGroupEntry`, the `seig` sample group entry (ISO/IEC
   23001-7, not held: a de facto layout checked against MPEG's conformance files
   and recorded with its evidence in
@@ -264,6 +266,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `dac3` and `dec3` serialisation no longer masks a field wider than its bits
+  (`fscod`, `bsid`, `bsmod`, `acmod`, `bit_rate_code`, `data_rate`, ...): it is
+  `Error::FieldOverflow`. The `orie` box writes through the same checked writer.
 - The fragmented writer no longer drops the `edts` a source `trak` carried
   when it rewrites that track's init segment (whole-file fuzz, #4280).
 - The progressive writer keeps the version a source `tkhd` or `mdhd` stated: only
@@ -319,6 +324,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `item_reader::HDLR` and `metadata::meta::HDLR` are removed: the `hdlr`
+  four-CC is `init_segment::HDLR`.
 - `MovieHeaderBox::timescale` and `MediaHeaderBox::timescale` are
   `Option<Timescale>`: the box layer carries a wire `timescale` of 0 as `None`
   and writes it back byte for byte (it refused the whole box, and with it the

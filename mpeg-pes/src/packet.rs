@@ -158,20 +158,6 @@ const ESCR_EXT_SHIFT_LO: u32 = 1;
 /// field bytes.
 const ESCR_GROUP_SHIFT: u32 = 3;
 
-/// Read the big-endian `u16` at `off`.
-fn read_u16_at(b: &[u8], off: usize) -> u16 {
-    let mut raw = [0_u8; core::mem::size_of::<u16>()];
-    raw.copy_from_slice(&b[off..off + core::mem::size_of::<u16>()]);
-    u16::from_be_bytes(raw)
-}
-
-/// Read the big-endian `u32` at `off`.
-fn read_u32_at(b: &[u8], off: usize) -> u32 {
-    let mut raw = [0_u8; core::mem::size_of::<u32>()];
-    raw.copy_from_slice(&b[off..off + core::mem::size_of::<u32>()]);
-    u32::from_be_bytes(raw)
-}
-
 // ── PES_scrambling_control (ISO/IEC 13818-1 §2.4.3.7, Table 2-21) ──────────
 
 /// 2-bit `PES_scrambling_control` field. Table 2-21 defines only `00` (not
@@ -1330,11 +1316,11 @@ impl<'a> PesPacket<'a> {
             return Err(Error::InvalidSync(broadcast_core::error::InvalidSync {
                 what: "packet_start_code_prefix",
                 expected: PACKET_START_CODE_PREFIX_VALUE,
-                found: read_u32_at(b, 0) >> BYTE_SHIFT,
+                found: broadcast_core::wire::u32_at(b, 0) >> BYTE_SHIFT,
             }));
         }
         let stream_id = StreamId::new(b[STREAM_ID_OFFSET]);
-        let pes_packet_length = read_u16_at(b, PES_PACKET_LENGTH_OFFSET);
+        let pes_packet_length = broadcast_core::wire::u16_at(b, PES_PACKET_LENGTH_OFFSET);
         // Where the payload ends: bounded by PES_packet_length unless 0
         // (unbounded: the packet runs to the end of the buffer).
         let payload_end = if pes_packet_length == 0 {
@@ -1498,7 +1484,7 @@ impl<'a> PesPacket<'a> {
         // PES_CRC (2 bytes).
         let pes_crc = if f2 & F2_PES_CRC != 0 {
             need_in(opt, cursor + core::mem::size_of::<u16>(), "PES_CRC")?;
-            let crc = read_u16_at(opt, cursor);
+            let crc = broadcast_core::wire::u16_at(opt, cursor);
             cursor += core::mem::size_of::<u16>();
             Some(crc)
         } else {

@@ -21,6 +21,7 @@ use crate::box_types::{
     write_box_header,
 };
 use crate::error::{Error, Result};
+use crate::init_segment::HDLR;
 use crate::limits::Limits;
 
 use super::U32_LEN;
@@ -28,8 +29,6 @@ use super::{Ilst, Keys};
 
 /// The `meta` box type.
 pub const META: [u8; 4] = *b"meta";
-/// The `hdlr` box type.
-pub const HDLR: [u8; 4] = *b"hdlr";
 
 /// The `hdlr` fixed body after the full-box header: `pre_defined`,
 /// `handler_type` and three reserved words.
@@ -111,7 +110,7 @@ impl Hdlr {
             .iter_mut()
             .zip(reserved_slice.chunks_exact(U32_LEN))
         {
-            *slot = super::u32_at(chunk, 0);
+            *slot = broadcast_core::wire::u32_at(chunk, 0);
         }
         let handler_type = body[HDLR_HANDLER_OFFSET..HDLR_RESERVED_OFFSET]
             .try_into()
@@ -119,7 +118,7 @@ impl Hdlr {
         Ok(Self {
             version: body[0],
             flags: broadcast_core::wire::u24_at(body, FULLBOX_FLAGS_OFFSET),
-            pre_defined: super::u32_at(body, FULLBOX_EXTRA_SIZE),
+            pre_defined: broadcast_core::wire::u32_at(body, FULLBOX_EXTRA_SIZE),
             handler_type,
             reserved,
             name: body[HDLR_MIN_BODY_LEN..].to_vec(),

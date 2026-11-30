@@ -21,7 +21,6 @@
 
 use crate::error::{Error, Result};
 use crate::objects;
-use crate::wire::be_u16;
 use alloc::vec::Vec;
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::{Parse, Serialize};
@@ -59,10 +58,6 @@ const LENGTH_OUTPUTS_SHIFT: u32 = 8;
 const LENGTH_OUTPUTS_HIGH_MASK: usize = 0x0F;
 /// Mask of one byte of `length_outputs`.
 const LENGTH_OUTPUTS_LOW_MASK: usize = 0xFF;
-
-fn read_u32(b: &[u8]) -> u32 {
-    u32::from_be_bytes([b[0], b[1], b[PORT_PREFIX_LEN], b[PORT_PREFIX_LEN + 1]])
-}
 
 /// `StatusItem` (Table 36) — the host status item a query refers to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,7 +200,7 @@ macro_rules! status_item_object {
                 let (length_form, body) = objects::parse_apdu_header(bytes, $tag, $what)?;
                 need_in(body, STATUS_ITEM_LEN, $what)?;
                 objects::reject_trailing_body(body, STATUS_ITEM_LEN, $what)?;
-                let raw = read_u32(body);
+                let raw = broadcast_core::wire::u32_at(body, 0);
                 Ok(Self {
                     length_form,
                     $field: $decode(raw),
@@ -267,7 +262,7 @@ impl<'a> Parse<'a> for StatusAck<'a> {
         need_in(body, STATUS_ITEM_LEN, "StatusAck")?;
         Ok(Self {
             length_form,
-            status_item: StatusItem::from_u32(read_u32(body)),
+            status_item: StatusItem::from_u32(broadcast_core::wire::u32_at(body, 0)),
             status_bytes: &body[STATUS_ITEM_LEN..],
         })
     }
@@ -583,7 +578,7 @@ impl<'a> Parse<'a> for ViewedService {
     fn parse(body: &'a [u8]) -> Result<Self> {
         // service_id(2) + number_components(1).
         need_in(body, VIEWED_SERVICE_PREFIX_LEN, "ViewedService")?;
-        let service_id = be_u16(body, VIEWED_SERVICE_ID_OFFSET);
+        let service_id = broadcast_core::wire::u16_at(body, VIEWED_SERVICE_ID_OFFSET);
         let n = body[NUMBER_COMPONENTS_OFFSET] as usize;
         need_in(
             body,

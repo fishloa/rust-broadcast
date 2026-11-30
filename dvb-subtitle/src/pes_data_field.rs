@@ -5,7 +5,7 @@
 
 use crate::any::AnySegment;
 use crate::error::{Error, Result};
-use crate::segments::{HEADER_LEN, PAGE_ID_OFFSET, SEGMENT_LENGTH_OFFSET, be_u16};
+use crate::segments::{HEADER_LEN, PAGE_ID_OFFSET, SEGMENT_LENGTH_OFFSET};
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::{Parse, Serialize};
 
@@ -68,7 +68,8 @@ impl<'a> Parse<'a> for PesDataField<'a> {
                 // Truncated segment header — stop and let suffix capture
                 break;
             }
-            let segment_length = be_u16(bytes, pos + SEGMENT_LENGTH_OFFSET) as usize;
+            let segment_length =
+                broadcast_core::wire::u16_at(bytes, pos + SEGMENT_LENGTH_OFFSET) as usize;
             let segment_end = pos + HEADER_LEN + segment_length;
             if segment_end > bytes.len() {
                 // Segment data exceeds available bytes (truncated PES) —
@@ -91,7 +92,7 @@ impl<'a> Parse<'a> for PesDataField<'a> {
                     // segment_type was broken.
                     segments.push(AnySegment::Malformed {
                         segment_type,
-                        page_id: be_u16(seg_bytes, PAGE_ID_OFFSET),
+                        page_id: broadcast_core::wire::u16_at(seg_bytes, PAGE_ID_OFFSET),
                         data: &seg_bytes[HEADER_LEN..],
                         err: e,
                     });
@@ -100,7 +101,7 @@ impl<'a> Parse<'a> for PesDataField<'a> {
                     // Unknown segment_type: preserve as raw
                     segments.push(AnySegment::Unknown {
                         segment_type,
-                        page_id: be_u16(seg_bytes, PAGE_ID_OFFSET),
+                        page_id: broadcast_core::wire::u16_at(seg_bytes, PAGE_ID_OFFSET),
                         data: &seg_bytes[HEADER_LEN..],
                     });
                 }

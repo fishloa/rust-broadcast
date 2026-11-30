@@ -43,7 +43,6 @@ use crate::PREFIX_LEN;
 use crate::pack_header::{PACK_START_CODE, PackHeader};
 use crate::program_stream_map::{MAP_STREAM_ID, ProgramStreamMap, program_stream_map_wire_len};
 use crate::system_header::{SYSTEM_HEADER_START_CODE, SystemHeader};
-use crate::wire::{read_u16_at, read_u32_at};
 use broadcast_core::Parse;
 
 use crate::{PROGRAM_END_CODE, Result};
@@ -216,7 +215,9 @@ impl PsScanner {
         // Re-acquire sync: every unit begins with a start-code prefix.
         if !avail.starts_with(&crate::PACKET_START_CODE_PREFIX[..]) {
             if self.first_error.is_none() && avail.len() >= START_CODE_LEN {
-                self.first_error = Some(crate::Error::BadPackStartCode(read_u32_at(avail, 0)));
+                self.first_error = Some(crate::Error::BadPackStartCode(
+                    broadcast_core::wire::u32_at(avail, 0),
+                ));
             }
             return match resync_skip(avail, self.limits.max_pes_bytes) {
                 Some(skipped) => {
@@ -243,7 +244,7 @@ impl PsScanner {
                 return Ok(None);
             }
         }
-        let word = read_u32_at(avail, 0);
+        let word = broadcast_core::wire::u32_at(avail, 0);
         if word == PROGRAM_END_CODE {
             self.start += START_CODE_LEN;
             self.ended = true;
@@ -438,7 +439,7 @@ fn pes_step<'a>(avail: &'a [u8], limits: &PsLimits, finished: bool) -> Result<Pe
     if avail.len() < PREFIX_LEN {
         return Ok(PesStep::Wait);
     }
-    let declared = usize::from(read_u16_at(avail, LENGTH_OFFSET));
+    let declared = usize::from(broadcast_core::wire::u16_at(avail, LENGTH_OFFSET));
     let total = if declared == 0 {
         // The unbounded form: it ends where the next pack starts. Hold at
         // most `max_pes_bytes` while waiting for that boundary.
@@ -516,13 +517,13 @@ fn declared_unit_len(avail: &[u8]) -> Option<usize> {
     if avail.len() < PREFIX_LEN {
         return None;
     }
-    Some(PREFIX_LEN + usize::from(read_u16_at(avail, LENGTH_OFFSET)))
+    Some(PREFIX_LEN + usize::from(broadcast_core::wire::u16_at(avail, LENGTH_OFFSET)))
 }
 
 /// Offset of the first `pack_start_code` in `data`, if any.
 fn find_pack_start(data: &[u8]) -> Option<usize> {
     data.windows(START_CODE_LEN)
-        .position(|window| read_u32_at(window, 0) == PACK_START_CODE)
+        .position(|window| broadcast_core::wire::u32_at(window, 0) == PACK_START_CODE)
 }
 
 #[cfg(test)]

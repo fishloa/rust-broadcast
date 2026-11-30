@@ -96,7 +96,7 @@ pub(crate) fn probe(data: &[u8], limit: usize) -> Outcome {
         return Outcome::Insufficient(BOX_HEADER_MIN_SIZE);
     }
 
-    let leading_type = crate::fourcc(region, TYPE_OFFSET);
+    let leading_type = broadcast_core::wire::fourcc_at(region, TYPE_OFFSET);
     if !LEADING_BOX_TYPES.contains(&leading_type) {
         return Outcome::None;
     }
@@ -163,9 +163,9 @@ pub(crate) fn probe(data: &[u8], limit: usize) -> Outcome {
         };
         if size_u32 == SIZE_TO_EOF || eff >= min_header {
             if offset == 0 && leading_is_ftyp && rem.len() >= BRAND_OFFSET + BRAND_LEN {
-                brand = Some(crate::fourcc(rem, BRAND_OFFSET));
+                brand = Some(broadcast_core::wire::fourcc_at(rem, BRAND_OFFSET));
             }
-            let this_type = crate::fourcc(rem, TYPE_OFFSET);
+            let this_type = broadcast_core::wire::fourcc_at(rem, TYPE_OFFSET);
             if this_type == TYPE_MOOF || this_type == TYPE_COMPRESSED_MOOF {
                 saw_moof = true;
             } else if this_type == TYPE_MOOV || this_type == TYPE_COMPRESSED_MOOV {
@@ -270,7 +270,7 @@ pub(crate) fn probe(data: &[u8], limit: usize) -> Outcome {
 /// leave the header unreadable, so it returns immediately for more.
 fn header_len_required(rem: &[u8]) -> usize {
     if rem.len() >= BRAND_LEN {
-        let size32 = crate::be_u32(rem, 0);
+        let size32 = broadcast_core::wire::u32_at(rem, 0);
         if size32 == SIZE_INDICATES_LARGESIZE {
             return BOX_HEADER_LARGESIZE_SIZE;
         }
@@ -309,12 +309,12 @@ fn decode_header(rem: &[u8]) -> Option<(u32, usize)> {
     if rem.len() < BOX_HEADER_MIN_SIZE {
         return None;
     }
-    let size32 = crate::be_u32(rem, 0);
+    let size32 = broadcast_core::wire::u32_at(rem, 0);
     if size32 == SIZE_INDICATES_LARGESIZE {
         if rem.len() < BOX_HEADER_LARGESIZE_SIZE {
             return None;
         }
-        let ls = crate::be_u64(rem, LARGESIZE_OFFSET);
+        let ls = broadcast_core::wire::u64_at(rem, LARGESIZE_OFFSET);
         Some((size32, largesize_to_len(ls, usize::BITS)?))
     } else if size32 == SIZE_TO_EOF {
         Some((size32, 0))
@@ -635,7 +635,7 @@ mod drift {
                 let (size_field, total) = decode_header(&data[start..])
                     .unwrap_or_else(|| panic!("{rel}: prober decodes box {checked}"));
                 assert_eq!(
-                    crate::fourcc(&data[start..], TYPE_OFFSET),
+                    broadcast_core::wire::fourcc_at(&data[start..], TYPE_OFFSET),
                     boxref.four_cc(),
                     "{rel}: box {checked} type"
                 );

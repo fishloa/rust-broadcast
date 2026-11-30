@@ -9,7 +9,6 @@ use crate::error::{Error, Result};
 use crate::reserved::ReservedOnes;
 use crate::tag::{self, ApduTag};
 use crate::traits::ApduDef;
-use crate::wire::be_u16;
 use broadcast_core::len::need_in;
 use broadcast_core::{Parse, Serialize};
 use mpeg_ts::pid::Pid;
@@ -54,10 +53,10 @@ impl<'a> Parse<'a> for Tune {
         super::reject_trailing_body(body, TUNE_BODY, "tune")?;
         Ok(Self {
             length_form,
-            network_id: be_u16(body, NETWORK_ID_OFFSET),
-            original_network_id: be_u16(body, ORIGINAL_NETWORK_ID_OFFSET),
-            transport_stream_id: be_u16(body, TRANSPORT_STREAM_ID_OFFSET),
-            service_id: be_u16(body, TUNE_SERVICE_ID_OFFSET),
+            network_id: broadcast_core::wire::u16_at(body, NETWORK_ID_OFFSET),
+            original_network_id: broadcast_core::wire::u16_at(body, ORIGINAL_NETWORK_ID_OFFSET),
+            transport_stream_id: broadcast_core::wire::u16_at(body, TRANSPORT_STREAM_ID_OFFSET),
+            service_id: broadcast_core::wire::u16_at(body, TUNE_SERVICE_ID_OFFSET),
         })
     }
 }

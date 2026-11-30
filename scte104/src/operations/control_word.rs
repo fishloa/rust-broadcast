@@ -27,12 +27,6 @@ const CW_A_OFFSET: usize = 1;
 const CW_B_OFFSET: usize = CW_A_OFFSET + core::mem::size_of::<u64>();
 const CW_C_OFFSET: usize = CW_B_OFFSET + core::mem::size_of::<u64>();
 
-fn read_u64_be(bytes: &[u8], offset: usize) -> u64 {
-    let mut be = [0u8; core::mem::size_of::<u64>()];
-    be.copy_from_slice(&bytes[offset..offset + core::mem::size_of::<u64>()]);
-    u64::from_be_bytes(be)
-}
-
 /// delete_ControlWord_data() — §9.4.4, Table 9-10.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -86,9 +80,9 @@ impl<'a> Parse<'a> for UpdateControlWord {
         need_in(bytes, UPDATE_LEN, "update_ControlWord data")?;
         Ok(Self {
             cw_index: bytes[CW_INDEX_OFFSET],
-            cw_a: read_u64_be(bytes, CW_A_OFFSET),
-            cw_b: read_u64_be(bytes, CW_B_OFFSET),
-            cw_c: read_u64_be(bytes, CW_C_OFFSET),
+            cw_a: broadcast_core::wire::u64_at(bytes, CW_A_OFFSET),
+            cw_b: broadcast_core::wire::u64_at(bytes, CW_B_OFFSET),
+            cw_c: broadcast_core::wire::u64_at(bytes, CW_C_OFFSET),
         })
     }
 }

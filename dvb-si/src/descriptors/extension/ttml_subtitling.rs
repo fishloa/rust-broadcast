@@ -48,12 +48,6 @@ const FONT_RESERVED_SHIFT: u32 = 7;
 /// Width of `qualifier`.
 const QUALIFIER_LEN: usize = core::mem::size_of::<u32>();
 
-fn decode_lang_code(bytes: &[u8]) -> LangCode {
-    let mut code = [0u8; ISO_639_LEN];
-    code.copy_from_slice(&bytes[..ISO_639_LEN]);
-    LangCode(code)
-}
-
 /// One `font_count` loop entry: `reserved_zero_future_use`(1) + `font_id`(7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -138,7 +132,7 @@ impl<'a> Parse<'a> for TtmlSubtitling<'a> {
     type Error = crate::error::Error;
     fn parse(sel: &'a [u8]) -> Result<Self> {
         need_in(sel, TTML_FIXED_LEN, "TTML_subtitling body")?;
-        let iso_639_language_code = decode_lang_code(sel);
+        let iso_639_language_code = decode_lang_code(sel, 0);
         let b3 = sel[ISO_639_LEN];
         let subtitle_purpose = b3 >> SUBTITLE_PURPOSE_SHIFT;
         let tts_suitability = b3 & TTS_SUITABILITY_MASK;

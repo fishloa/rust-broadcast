@@ -11,9 +11,9 @@
 
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
-use broadcast_core::bits::{BitError, BitReader};
-use broadcast_core::error::{BufferTooShort, InvalidValue};
-use broadcast_core::len::{need_in, need_out};
+use broadcast_core::bits::{BitReader, BitWriter};
+use broadcast_core::error::InvalidValue;
+use broadcast_core::len::{fit_bits, need_in, need_out};
 use broadcast_core::{Parse, Serialize};
 
 /// Width of the `fscod` field.
@@ -63,32 +63,6 @@ pub fn acmod_channels(acmod: u8) -> u8 {
     }
 }
 
-/// Maps a shared [`BitError`] onto this crate's typed errors.
-fn bit_error(what: &'static str, e: BitError) -> Error {
-    match e {
-        BitError::OutOfBounds { .. } => {
-            let mut short: BufferTooShort = e.into();
-            short.what = what;
-            Error::BufferTooShort(short)
-        }
-        BitError::TooManyBits { requested } => Error::InvalidValue(InvalidValue {
-            field: what,
-            value: u64::from(requested),
-            reason: "field wider than 64 bits",
-        }),
-        BitError::ValueTooWide { value, .. } => Error::InvalidValue(InvalidValue {
-            field: what,
-            value,
-            reason: "value does not fit the field width",
-        }),
-        _ => Error::InvalidValue(InvalidValue {
-            field: what,
-            value: 0,
-            reason: "bit reader error",
-        }),
-    }
-}
-
 /// Read `n` bits MSB-first from `data` at `*bit_pos`, advancing it.
 fn read_bits(data: &[u8], bit_pos: &mut usize, n: usize, what: &'static str) -> Result<u64> {
     let n_u32 = u32::try_from(n).map_err(|_| {
@@ -98,21 +72,22 @@ fn read_bits(data: &[u8], bit_pos: &mut usize, n: usize, what: &'static str) -> 
             reason: "bit count > 64",
         })
     })?;
-    let mut reader = BitReader::starting_at(data, *bit_pos).map_err(|e| bit_error(what, e))?;
-    let value = reader.read_bits(n_u32).map_err(|e| bit_error(what, e))?;
+    let mut reader = BitReader::starting_at(data, *bit_pos)
+        .map_err(|e| crate::error::shared_bit_error(what, e))?;
+    let value = reader
+        .read_bits(n_u32)
+        .map_err(|e| crate::error::shared_bit_error(what, e))?;
     *bit_pos += n;
     Ok(value)
 }
 
-/// Write `n` bits from `val` MSB-first into `buf` at `bit_pos`, advancing it.
-fn write_bits(buf: &mut [u8], bit_pos: &mut usize, n: usize, val: u64) {
-    for i in (0..n).rev() {
-        let byte_idx = *bit_pos / u8::BITS as usize;
-        let bit_in_byte = u8::BITS as usize - 1 - (*bit_pos % u8::BITS as usize);
-        let bit = ((val >> i) & 1) as u8;
-        buf[byte_idx] = (buf[byte_idx] & !(1 << bit_in_byte)) | (bit << bit_in_byte);
-        *bit_pos += 1;
-    }
+/// Write the low `n` bits of `value` through the shared writer, refusing a value
+/// that does not fit the field.
+fn put_bits(w: &mut BitWriter<'_>, n: usize, value: u64, what: &'static str) -> Result<()> {
+    let width = u32::try_from(n).map_err(|_| Error::InvalidInput(what))?;
+    let value = fit_bits(value, width, what)?;
+    w.write_bits(value, width)
+        .map_err(|e| crate::error::shared_bit_error(what, e))
 }
 
 // ---------------------------------------------------------------------------
@@ -199,19 +174,19 @@ impl Serialize for Ac3SpecificBox {
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         need_out(buf, DAC3_BODY_LEN)?;
-        let mut bit_pos = 0usize;
-        write_bits(buf, &mut bit_pos, FSCOD_BITS, self.fscod as u64);
-        write_bits(buf, &mut bit_pos, BSID_BITS, self.bsid as u64);
-        write_bits(buf, &mut bit_pos, BSMOD_BITS, self.bsmod as u64);
-        write_bits(buf, &mut bit_pos, ACMOD_BITS, self.acmod as u64);
-        write_bits(buf, &mut bit_pos, 1, self.lfeon as u64);
-        write_bits(
-            buf,
-            &mut bit_pos,
+        let mut w = BitWriter::new(buf);
+        put_bits(&mut w, FSCOD_BITS, self.fscod as u64, "dac3 fscod")?;
+        put_bits(&mut w, BSID_BITS, self.bsid as u64, "dac3 bsid")?;
+        put_bits(&mut w, BSMOD_BITS, self.bsmod as u64, "dac3 bsmod")?;
+        put_bits(&mut w, ACMOD_BITS, self.acmod as u64, "dac3 acmod")?;
+        put_bits(&mut w, 1, self.lfeon as u64, "dac3 lfeon")?;
+        put_bits(
+            &mut w,
             BIT_RATE_CODE_BITS,
             self.bit_rate_code as u64,
-        );
-        write_bits(buf, &mut bit_pos, DAC3_RESERVED_BITS, 0); // reserved
+            "dac3 bit_rate_code",
+        )?;
+        put_bits(&mut w, DAC3_RESERVED_BITS, 0, "dac3 reserved")?;
         Ok(DAC3_BODY_LEN)
     }
 }
@@ -422,33 +397,101 @@ impl Serialize for Ec3SpecificBox {
         }
         let need = self.serialized_len();
         need_out(buf, need)?;
-        let mut bit_pos = 0usize;
-        write_bits(buf, &mut bit_pos, DATA_RATE_BITS, self.data_rate as u64);
-        write_bits(buf, &mut bit_pos, NUM_IND_SUB_BITS, self.num_ind_sub as u64);
+        let mut w = BitWriter::new(buf);
+        put_bits(
+            &mut w,
+            DATA_RATE_BITS,
+            self.data_rate as u64,
+            "dec3 data_rate",
+        )?;
+        put_bits(
+            &mut w,
+            NUM_IND_SUB_BITS,
+            self.num_ind_sub as u64,
+            "dec3 num_ind_sub",
+        )?;
         for sub in &self.substreams {
-            write_bits(buf, &mut bit_pos, FSCOD_BITS, sub.fscod as u64);
-            write_bits(buf, &mut bit_pos, BSID_BITS, sub.bsid as u64);
-            write_bits(buf, &mut bit_pos, 1, 0); // reserved
-            write_bits(buf, &mut bit_pos, 1, sub.asvc as u64);
-            write_bits(buf, &mut bit_pos, BSMOD_BITS, sub.bsmod as u64);
-            write_bits(buf, &mut bit_pos, ACMOD_BITS, sub.acmod as u64);
-            write_bits(buf, &mut bit_pos, 1, sub.lfeon as u64);
-            write_bits(buf, &mut bit_pos, EC3_SUBSTREAM_RESERVED_BITS, 0); // reserved
-            write_bits(buf, &mut bit_pos, NUM_DEP_SUB_BITS, sub.num_dep_sub as u64);
+            put_bits(&mut w, FSCOD_BITS, sub.fscod as u64, "dec3 fscod")?;
+            put_bits(&mut w, BSID_BITS, sub.bsid as u64, "dec3 bsid")?;
+            put_bits(&mut w, 1, 0, "dec3 reserved")?;
+            put_bits(&mut w, 1, sub.asvc as u64, "dec3 asvc")?;
+            put_bits(&mut w, BSMOD_BITS, sub.bsmod as u64, "dec3 bsmod")?;
+            put_bits(&mut w, ACMOD_BITS, sub.acmod as u64, "dec3 acmod")?;
+            put_bits(&mut w, 1, sub.lfeon as u64, "dec3 lfeon")?;
+            put_bits(&mut w, EC3_SUBSTREAM_RESERVED_BITS, 0, "dec3 reserved")?;
+            put_bits(
+                &mut w,
+                NUM_DEP_SUB_BITS,
+                sub.num_dep_sub as u64,
+                "dec3 num_dep_sub",
+            )?;
             if sub.num_dep_sub > 0 {
-                write_bits(
-                    buf,
-                    &mut bit_pos,
+                put_bits(
+                    &mut w,
                     CHAN_LOC_BITS,
                     sub.chan_loc.unwrap_or(0) as u64,
-                );
+                    "dec3 chan_loc",
+                )?;
             } else {
-                write_bits(buf, &mut bit_pos, 1, 0); // reserved
+                put_bits(&mut w, 1, 0, "dec3 reserved")?;
             }
         }
         // §F.6.2.14 reserved tail, verbatim.
-        let tail_start = bit_pos.div_ceil(u8::BITS as usize);
+        let tail_start = w.bits_written().div_ceil(u8::BITS as usize);
         buf[tail_start..tail_start + self.reserved_tail.len()].copy_from_slice(&self.reserved_tail);
         Ok(need)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FSCOD_OVERFLOW: u8 = 1 << FSCOD_BITS;
+    const BSMOD_OVERFLOW: u8 = 1 << BSMOD_BITS;
+
+    fn dac3(fscod: u8) -> Ac3SpecificBox {
+        Ac3SpecificBox {
+            fscod,
+            bsid: 8,
+            bsmod: 0,
+            acmod: 7,
+            lfeon: true,
+            bit_rate_code: 10,
+        }
+    }
+
+    #[test]
+    fn dac3_field_wider_than_its_bits_is_refused() {
+        let mut out = [0u8; DAC3_BODY_LEN];
+        assert!(dac3(1).serialize_into(&mut out).is_ok());
+        let err = dac3(FSCOD_OVERFLOW).serialize_into(&mut out).unwrap_err();
+        assert!(matches!(err, Error::FieldOverflow(_)), "{err:?}");
+    }
+
+    #[test]
+    fn dec3_field_wider_than_its_bits_is_refused() {
+        let sub = Ec3Substream {
+            fscod: 0,
+            bsid: 16,
+            asvc: false,
+            bsmod: 0,
+            acmod: 7,
+            lfeon: true,
+            num_dep_sub: 0,
+            chan_loc: None,
+        };
+        let mut bad = sub;
+        bad.bsmod = BSMOD_OVERFLOW;
+        let make = |s: Ec3Substream| Ec3SpecificBox {
+            data_rate: 640,
+            num_ind_sub: 0,
+            substreams: alloc::vec![s],
+            reserved_tail: Vec::new(),
+        };
+        let mut out = [0u8; 16];
+        assert!(make(sub).serialize_into(&mut out).is_ok());
+        let err = make(bad).serialize_into(&mut out).unwrap_err();
+        assert!(matches!(err, Error::FieldOverflow(_)), "{err:?}");
     }
 }

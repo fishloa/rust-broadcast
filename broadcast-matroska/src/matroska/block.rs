@@ -103,17 +103,21 @@ impl BlockHeader {
                 what: "track number is zero",
             });
         }
-        let rest = bytes.get(track_used..).ok_or(Error::Truncated {
-            what: "Block header",
-            need: track_used,
-            have: bytes.len(),
-        })?;
+        let rest = bytes.get(track_used..).ok_or(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort {
+                what: "Block header",
+                need: track_used,
+                have: bytes.len(),
+            },
+        ))?;
         let fixed = TIMESTAMP_OCTETS + FLAGS_OCTETS;
-        let taken = rest.get(..fixed).ok_or(Error::Truncated {
-            what: "Block header",
-            need: track_used + fixed,
-            have: bytes.len(),
-        })?;
+        let taken = rest.get(..fixed).ok_or(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort {
+                what: "Block header",
+                need: track_used + fixed,
+                have: bytes.len(),
+            },
+        ))?;
         let timestamp = i16::from_be_bytes([taken[0], taken[1]]);
         Ok((
             Self {
@@ -363,11 +367,13 @@ impl LaceHeader {
                 for _ in 0..count - 1 {
                     let mut size = 0u64;
                     loop {
-                        let octet = *data.get(position).ok_or(Error::Truncated {
-                            what: "Xiph lace size",
-                            need: position + 1,
-                            have: data.len(),
-                        })?;
+                        let octet = *data.get(position).ok_or(Error::BufferTooShort(
+                            broadcast_core::error::BufferTooShort {
+                                what: "Xiph lace size",
+                                need: position + 1,
+                                have: data.len(),
+                            },
+                        ))?;
                         position += 1;
                         size = size
                             .checked_add(u64::from(octet))
@@ -397,11 +403,13 @@ impl LaceHeader {
                 explicit.push(first);
                 let mut delta_width: Option<VintWidth> = None;
                 for _ in 0..count - MIN_LACED_FRAMES {
-                    let slice = data.get(position..).ok_or(Error::Truncated {
-                        what: "EBML lace delta",
-                        need: position,
-                        have: data.len(),
-                    })?;
+                    let slice = data.get(position..).ok_or(Error::BufferTooShort(
+                        broadcast_core::error::BufferTooShort {
+                            what: "EBML lace delta",
+                            need: position,
+                            have: data.len(),
+                        },
+                    ))?;
                     let (delta, width) = parse_signed_vint(slice)?;
                     match delta_width {
                         Some(previous) if previous != width => {
@@ -552,11 +560,13 @@ impl<'a> Parse<'a> for Block<'a> {
 
     fn parse(payload: &'a [u8]) -> Result<Self> {
         let (header, used) = BlockHeader::parse(payload)?;
-        let rest = payload.get(used..).ok_or(Error::Truncated {
-            what: "Block lacing",
-            need: used,
-            have: payload.len(),
-        })?;
+        let rest = payload.get(used..).ok_or(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort {
+                what: "Block lacing",
+                need: used,
+                have: payload.len(),
+            },
+        ))?;
         let lacing = parse_lacing(rest, header.lacing_kind())?;
         Ok(Self::from_parts(header, lacing))
     }
@@ -594,17 +604,23 @@ fn parse_lacing<'a>(payload: &'a [u8], kind: LacingKind) -> Result<Lacing<'a>> {
 
 /// Read the lace-count byte as a frame count.
 fn parse_lace_count(payload: &[u8]) -> Result<(usize, &[u8])> {
-    let first = *payload.first().ok_or(Error::Truncated {
-        what: "lace count",
-        need: LACE_COUNT_OCTETS,
-        have: 0,
-    })?;
+    let first = *payload.first().ok_or(Error::BufferTooShort(
+        broadcast_core::error::BufferTooShort {
+            what: "lace count",
+            need: LACE_COUNT_OCTETS,
+            have: 0,
+        },
+    ))?;
     let count = usize::from(first) + LACE_COUNT_BIAS;
-    let rest = payload.get(LACE_COUNT_OCTETS..).ok_or(Error::Truncated {
-        what: "lace count",
-        need: LACE_COUNT_OCTETS,
-        have: payload.len(),
-    })?;
+    let rest = payload
+        .get(LACE_COUNT_OCTETS..)
+        .ok_or(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort {
+                what: "lace count",
+                need: LACE_COUNT_OCTETS,
+                have: payload.len(),
+            },
+        ))?;
     Ok((count, rest))
 }
 
@@ -644,11 +660,13 @@ fn parse_xiph<'a>(payload: &'a [u8]) -> Result<Lacing<'a>> {
     for _ in 0..count - 1 {
         let mut size = 0usize;
         loop {
-            let octet = *data.get(position).ok_or(Error::Truncated {
-                what: "Xiph lace size",
-                need: position + 1,
-                have: data.len(),
-            })?;
+            let octet = *data.get(position).ok_or(Error::BufferTooShort(
+                broadcast_core::error::BufferTooShort {
+                    what: "Xiph lace size",
+                    need: position + 1,
+                    have: data.len(),
+                },
+            ))?;
             position += 1;
             size = size
                 .checked_add(usize::from(octet))
@@ -659,11 +677,13 @@ fn parse_xiph<'a>(payload: &'a [u8]) -> Result<Lacing<'a>> {
         }
         sizes.push(size);
     }
-    let frames_data = data.get(position..).ok_or(Error::Truncated {
-        what: "Xiph frame data",
-        need: position,
-        have: data.len(),
-    })?;
+    let frames_data = data.get(position..).ok_or(Error::BufferTooShort(
+        broadcast_core::error::BufferTooShort {
+            what: "Xiph frame data",
+            need: position,
+            have: data.len(),
+        },
+    ))?;
     Ok(Lacing::Xiph {
         frames: split_frames(frames_data, sizes)?,
     })
@@ -687,11 +707,13 @@ fn parse_ebml<'a>(payload: &'a [u8]) -> Result<Lacing<'a>> {
     sizes.push(usize::try_from(first).map_err(|_| Error::SizeOverflow)?);
     let mut delta_width: Option<VintWidth> = None;
     for _ in 0..count - MIN_LACED_FRAMES {
-        let slice = rest.get(position..).ok_or(Error::Truncated {
-            what: "EBML lace delta",
-            need: position,
-            have: rest.len(),
-        })?;
+        let slice = rest.get(position..).ok_or(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort {
+                what: "EBML lace delta",
+                need: position,
+                have: rest.len(),
+            },
+        ))?;
         let (delta, width) = parse_signed_vint(slice)?;
         match delta_width {
             Some(previous_width) if previous_width != width => {
@@ -714,11 +736,13 @@ fn parse_ebml<'a>(payload: &'a [u8]) -> Result<Lacing<'a>> {
         })?;
         sizes.push(next);
     }
-    let frames_data = rest.get(position..).ok_or(Error::Truncated {
-        what: "EBML frame data",
-        need: position,
-        have: rest.len(),
-    })?;
+    let frames_data = rest.get(position..).ok_or(Error::BufferTooShort(
+        broadcast_core::error::BufferTooShort {
+            what: "EBML frame data",
+            need: position,
+            have: rest.len(),
+        },
+    ))?;
     Ok(Lacing::Ebml {
         frames: split_frames(frames_data, sizes)?,
         first_width,

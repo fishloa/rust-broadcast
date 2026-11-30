@@ -654,6 +654,9 @@ const MDHD_V1_QUALITY_OFFSET: usize = MDHD_V1_LANGUAGE_OFFSET + core::mem::size_
 /// `quality` and reserved fields after `language` (§8.4.2.2).
 const MDHD_QUALITY_RESERVED_LEN: usize = 2;
 
+/// Four-CC of the Media Header Box (§8.4.2).
+pub const MDHD: [u8; 4] = *b"mdhd";
+
 /// Media Header Box (`mdhd`) — §8.4.2.
 /// v0: 32-bit creation/modification/duration; v1: 64-bit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -812,6 +815,9 @@ const HDLR_PRE_DEFINED_LEN: usize = 4;
 const HDLR_PRE_DEFINED_OFFSET: usize = 12;
 /// Reserved bytes after `handler_type` (§8.4.3.2).
 pub const HDLR_RESERVED_LEN: usize = 12;
+
+/// Four-CC of the Handler Box (§8.4.3).
+pub const HDLR: [u8; 4] = *b"hdlr";
 
 /// Handler Box (`hdlr`) — §8.4.3.
 /// Declares the media handler type (`vide`, `soun`, etc.) and an optional name.
@@ -5976,6 +5982,9 @@ const TREX_SAMPLE_SIZE_OFFSET: usize = 16;
 /// Offset of `trex` `default_sample_flags` within its body (§8.8.3).
 const TREX_SAMPLE_FLAGS_OFFSET: usize = 20;
 
+/// Four-CC of the Track Extends Box (§8.8.3).
+pub const TREX: [u8; 4] = *b"trex";
+
 /// Track Extends Box (`trex`) — ISO/IEC 14496-12:2026 §8.8.3.
 ///
 /// Declares per-track defaults for the samples carried in movie fragments. A
@@ -6186,6 +6195,9 @@ impl Serialize for MovieExtendsHeaderBox {
         Ok(cursor)
     }
 }
+
+/// Four-CC of the Movie Extends Box (§8.8.1).
+pub const MVEX: [u8; 4] = *b"mvex";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]

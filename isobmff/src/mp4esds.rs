@@ -212,10 +212,6 @@ fn read_u24_be(bytes: &[u8], cursor: &mut usize, what: &'static str) -> Result<u
         .fold(0u32, |acc, &x| (acc << u8::BITS) | u32::from(x)))
 }
 
-fn read_u32_be(bytes: &[u8], cursor: &mut usize, what: &'static str) -> Result<u32> {
-    Ok(read_u32(bytes, cursor, what)?)
-}
-
 // ---------------------------------------------------------------------------
 // Varint: parse/serialize MPEG-4 descriptor size (7-bit-per-byte)
 // ---------------------------------------------------------------------------
@@ -671,10 +667,10 @@ impl<'a> Parse<'a> for DecoderConfigDescriptor {
         let buffer_size_db = read_u24_be(body, &mut cursor, "bufferSizeDB")?;
 
         // maxBitrate (32)
-        let max_bitrate = read_u32_be(body, &mut cursor, "maxBitrate")?;
+        let max_bitrate = read_u32(body, &mut cursor, "maxBitrate")?;
 
         // avgBitrate (32)
-        let avg_bitrate = read_u32_be(body, &mut cursor, "avgBitrate")?;
+        let avg_bitrate = read_u32(body, &mut cursor, "avgBitrate")?;
 
         // Optional sub-descriptors: DecoderSpecificInfo (0x05), profileLevel (0x08)
         let mut decoder_specific_info = None;

@@ -26,18 +26,6 @@ pub(crate) const RFU_BYTE_OFFSET: usize = 3;
 /// Offset of `payload_len_bits` in the T2-MI header.
 pub(crate) const PAYLOAD_LEN_BITS_OFFSET: usize = 4;
 
-/// Read the big-endian 16-bit field at `offset` of `bytes`.
-///
-/// Every multi-byte T2-MI field carries its most-significant byte first
-/// (ETSI TS 102 773 §5.1), so the field is copied into one sized array rather
-/// than read out one index at a time.
-pub(crate) fn be_u16(bytes: &[u8], offset: usize) -> u16 {
-    const FIELD_LEN: usize = core::mem::size_of::<u16>();
-    let mut field = [0u8; FIELD_LEN];
-    field.copy_from_slice(&bytes[offset..offset + FIELD_LEN]);
-    u16::from_be_bytes(field)
-}
-
 wire_enum! {
     /// Packet types per ETSI TS 102 773 Table 1.
     ///
@@ -175,7 +163,7 @@ impl<'a> broadcast_core::Parse<'a> for Header {
             ));
         }
 
-        let payload_len_bits = be_u16(hdr, PAYLOAD_LEN_BITS_OFFSET);
+        let payload_len_bits = broadcast_core::wire::u16_at(hdr, PAYLOAD_LEN_BITS_OFFSET);
 
         Ok(Header {
             packet_type,
@@ -226,7 +214,7 @@ impl Header {
                         what: "T2MI Header",
                     },
                 ))?;
-        let payload_len_bits = be_u16(hdr, PAYLOAD_LEN_BITS_OFFSET);
+        let payload_len_bits = broadcast_core::wire::u16_at(hdr, PAYLOAD_LEN_BITS_OFFSET);
         let payload_len_bytes = (payload_len_bits as usize).div_ceil(u8::BITS as usize);
         let end = HEADER_LEN + payload_len_bytes;
         if packet.len() < end {

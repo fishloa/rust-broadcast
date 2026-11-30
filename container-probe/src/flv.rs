@@ -42,7 +42,7 @@ pub(crate) fn probe(data: &[u8], limit: usize) -> Outcome {
     }
     // DataOffset (bytes 5..9) is the header size; it must be >= the 9-byte
     // header (so the field itself is sane and points at/after the header).
-    let data_offset = crate::be_u32(region, DATA_OFFSET_POS) as usize;
+    let data_offset = broadcast_core::wire::u32_at(region, DATA_OFFSET_POS) as usize;
     if data_offset < FLV_HEADER_LEN {
         return Outcome::None;
     }

@@ -6,7 +6,6 @@
 use crate::error::{Error, Result};
 use crate::tag::{self, ApduTag};
 use crate::traits::ApduDef;
-use crate::wire::be_u16;
 use alloc::vec::Vec;
 use broadcast_core::{Parse, Serialize};
 
@@ -71,7 +70,7 @@ impl<'a> Parse<'a> for CaInfo {
         }
         let ca_system_ids = body
             .chunks_exact(CA_SYSTEM_ID_LEN)
-            .map(|c| be_u16(c, 0))
+            .map(|c| broadcast_core::wire::u16_at(c, 0))
             .collect();
         Ok(Self {
             length_form,

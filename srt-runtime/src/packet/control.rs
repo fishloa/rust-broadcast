@@ -25,7 +25,7 @@ use super::misc::{
 };
 use super::nak::NakPacket;
 use super::number::{AckNumber, SocketId, SrtTimestamp};
-use super::{Error, Result, SRT_HEADER_LEN, be32, put_be32};
+use super::{Error, Result, SRT_HEADER_LEN, put_be32};
 use broadcast_core::error::ReservedBits;
 use broadcast_core::len::{need_in, need_out};
 
@@ -247,7 +247,7 @@ fn check_no_cif_or_libsrt_pad(what: &'static str, cif: &[u8]) -> Result<bool> {
     match cif.len() {
         0 => Ok(false),
         LIBSRT_CIF_PAD_LEN => {
-            let value = be32(cif, 0);
+            let value = broadcast_core::wire::u32_at(cif, 0);
             if value != 0 {
                 return Err(Error::ReservedBits(ReservedBits {
                     field: what,
@@ -270,7 +270,7 @@ impl<'a> ControlPacket<'a> {
     /// packet); type-specific errors from the dispatched CIF parser.
     pub fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, SRT_HEADER_LEN, "SRT control packet header")?;
-        let word0 = be32(bytes, 0);
+        let word0 = broadcast_core::wire::u32_at(bytes, 0);
         if word0 & super::F_BIT == 0 {
             return Err(Error::WrongPacketKind {
                 expected: "control packet (F=1)",
@@ -278,9 +278,13 @@ impl<'a> ControlPacket<'a> {
         }
         let control_type_bits = ((word0 >> CONTROL_TYPE_SHIFT) & CONTROL_TYPE_MASK) as u16;
         let subtype = (word0 & SUBTYPE_MASK) as u16;
-        let type_specific_info = be32(bytes, super::TYPE_FIELD_OFFSET);
-        let timestamp = SrtTimestamp::from_wire(be32(bytes, super::TIMESTAMP_OFFSET));
-        let dest_socket_id = SocketId::from_wire(be32(bytes, super::DEST_SOCKET_ID_OFFSET));
+        let type_specific_info = broadcast_core::wire::u32_at(bytes, super::TYPE_FIELD_OFFSET);
+        let timestamp =
+            SrtTimestamp::from_wire(broadcast_core::wire::u32_at(bytes, super::TIMESTAMP_OFFSET));
+        let dest_socket_id = SocketId::from_wire(broadcast_core::wire::u32_at(
+            bytes,
+            super::DEST_SOCKET_ID_OFFSET,
+        ));
         let cif = &bytes[SRT_HEADER_LEN..];
         let control_type = ControlType::from_bits(control_type_bits);
 

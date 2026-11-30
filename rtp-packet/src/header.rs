@@ -60,20 +60,6 @@ const SSRC_OFFSET: usize = TIMESTAMP_OFFSET + core::mem::size_of::<u32>();
 const PROFILE_ID_OFFSET: usize = 0;
 const EXTENSION_LENGTH_OFFSET: usize = PROFILE_ID_OFFSET + core::mem::size_of::<u16>();
 
-/// Read the big-endian `u16` at `off`.
-fn read_u16_at(bytes: &[u8], off: usize) -> u16 {
-    let mut raw = [0_u8; core::mem::size_of::<u16>()];
-    raw.copy_from_slice(&bytes[off..off + core::mem::size_of::<u16>()]);
-    u16::from_be_bytes(raw)
-}
-
-/// Read the big-endian `u32` at `off`.
-fn read_u32_at(bytes: &[u8], off: usize) -> u32 {
-    let mut raw = [0_u8; core::mem::size_of::<u32>()];
-    raw.copy_from_slice(&bytes[off..off + core::mem::size_of::<u32>()]);
-    u32::from_be_bytes(raw)
-}
-
 /// Maximum padding-octet count — the trailing count byte is 8 bits (§5.1:
 /// "the last octet of the padding contains a count of how many padding
 /// octets should be ignored, including itself").
@@ -198,9 +184,10 @@ impl<'a> Parse<'a> for RtpPacket<'a> {
         let marker = byte1 & MARKER_BIT_MASK != 0;
         let payload_type = byte1 & PAYLOAD_TYPE_MASK;
 
-        let sequence_number = SeqNo::new(read_u16_at(bytes, SEQUENCE_NUMBER_OFFSET));
-        let timestamp = read_u32_at(bytes, TIMESTAMP_OFFSET);
-        let ssrc = Ssrc::new(read_u32_at(bytes, SSRC_OFFSET));
+        let sequence_number =
+            SeqNo::new(broadcast_core::wire::u16_at(bytes, SEQUENCE_NUMBER_OFFSET));
+        let timestamp = broadcast_core::wire::u32_at(bytes, TIMESTAMP_OFFSET);
+        let ssrc = Ssrc::new(broadcast_core::wire::u32_at(bytes, SSRC_OFFSET));
 
         let mut pos = FIXED_HEADER_LEN;
 
@@ -210,7 +197,7 @@ impl<'a> Parse<'a> for RtpPacket<'a> {
         let mut csrc = Vec::with_capacity(cc);
         for i in 0..cc {
             let off = pos + i * CSRC_ITEM_LEN;
-            csrc.push(read_u32_at(bytes, off));
+            csrc.push(broadcast_core::wire::u32_at(bytes, off));
         }
         pos += csrc_bytes_len;
 
@@ -221,8 +208,11 @@ impl<'a> Parse<'a> for RtpPacket<'a> {
                 pos + EXTENSION_HEADER_LEN,
                 "header extension profile-id/length",
             )?;
-            let profile_id = read_u16_at(bytes, pos + PROFILE_ID_OFFSET);
-            let length_words = usize::from(read_u16_at(bytes, pos + EXTENSION_LENGTH_OFFSET));
+            let profile_id = broadcast_core::wire::u16_at(bytes, pos + PROFILE_ID_OFFSET);
+            let length_words = usize::from(broadcast_core::wire::u16_at(
+                bytes,
+                pos + EXTENSION_LENGTH_OFFSET,
+            ));
             let data_len = length_words * EXTENSION_WORD_LEN;
             let data_start = pos + EXTENSION_HEADER_LEN;
             let data_end = data_start + data_len;

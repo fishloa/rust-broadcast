@@ -10,7 +10,6 @@ use broadcast_core::len::{need_in, need_out};
 
 use crate::PREFIX_LEN;
 use crate::error::{Error, Result};
-use crate::wire::{read_u16_at, read_u32_at};
 use broadcast_core::{Parse, Serialize};
 
 /// `system_header_start_code` — `0x000001BB`.
@@ -168,14 +167,13 @@ impl<'a> Parse<'a> for SystemHeader {
     fn parse(b: &'a [u8]) -> Result<Self> {
         need_in(b, PREFIX_LEN, "system_header prefix")?;
 
-        if read_u32_at(b, START_CODE_OFFSET) != SYSTEM_HEADER_START_CODE {
-            return Err(Error::BadSystemHeaderStartCode(read_u32_at(
-                b,
-                START_CODE_OFFSET,
-            )));
+        if broadcast_core::wire::u32_at(b, START_CODE_OFFSET) != SYSTEM_HEADER_START_CODE {
+            return Err(Error::BadSystemHeaderStartCode(
+                broadcast_core::wire::u32_at(b, START_CODE_OFFSET),
+            ));
         }
 
-        let header_length = usize::from(read_u16_at(b, HEADER_LENGTH_OFFSET));
+        let header_length = usize::from(broadcast_core::wire::u16_at(b, HEADER_LENGTH_OFFSET));
         let body_end = PREFIX_LEN + header_length;
         if b.len() < body_end {
             return Err(Error::HeaderLengthOverflow {

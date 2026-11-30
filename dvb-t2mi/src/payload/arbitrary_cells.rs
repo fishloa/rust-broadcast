@@ -4,7 +4,6 @@ use broadcast_core::len::need_out;
 use broadcast_core::{Parse, Serialize};
 
 use super::BYTE_MASK_U32;
-use crate::packet::be_u16;
 
 /// Arbitrary cell insertion payload (type 0x02) per ETSI TS 102 773 §5.2.3.
 ///
@@ -73,7 +72,7 @@ impl<'a> Parse<'a> for ArbitraryCellsPayload<'a> {
         )?;
 
         let frame_idx = hdr[0];
-        let tx_identifier = be_u16(hdr, TX_IDENTIFIER_OFFSET);
+        let tx_identifier = broadcast_core::wire::u16_at(hdr, TX_IDENTIFIER_OFFSET);
 
         // RFU: bytes 3-4 (16 bits) + byte 5 top 2 bits = 18 bits total, must be 0
         if hdr[RFU_FIRST_OFFSET] != 0

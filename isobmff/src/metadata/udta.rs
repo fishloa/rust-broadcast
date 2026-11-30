@@ -497,8 +497,8 @@ fn parse_international_text(key: [u8; BOX_TYPE_SIZE], body: &[u8]) -> Result<Udt
     let mut cursor = 0usize;
     while cursor < body.len() {
         need_in(body, cursor + TRANSLATION_PREFIX_LEN, "udta text prefix")?;
-        let len = usize::from(super::u16_at(body, cursor));
-        let language = super::u16_at(body, cursor + U16_LEN);
+        let len = usize::from(broadcast_core::wire::u16_at(body, cursor));
+        let language = broadcast_core::wire::u16_at(body, cursor + U16_LEN);
         let start = cursor + TRANSLATION_PREFIX_LEN;
         let end = start
             .checked_add(len)

@@ -5,7 +5,6 @@
 use crate::error::{Error, Result};
 use crate::segments::{
     PAGE_ID_LEN, PAGE_ID_OFFSET, SEGMENT_LENGTH_LEN, SEGMENT_LENGTH_OFFSET, SEGMENT_TYPE_OFFSET,
-    be_u16,
 };
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::{Parse, Serialize};
@@ -86,8 +85,8 @@ impl<'a> Parse<'a> for DisplayDefinitionSegment {
         if bytes[SEGMENT_TYPE_OFFSET] != SEGMENT_TYPE {
             return Err(Error::UnknownSegmentType(bytes[SEGMENT_TYPE_OFFSET]));
         }
-        let page_id = be_u16(bytes, PAGE_ID_OFFSET);
-        let segment_length = be_u16(bytes, SEGMENT_LENGTH_OFFSET) as usize;
+        let page_id = broadcast_core::wire::u16_at(bytes, PAGE_ID_OFFSET);
+        let segment_length = broadcast_core::wire::u16_at(bytes, SEGMENT_LENGTH_OFFSET) as usize;
         let total = HEADER_LEN + segment_length;
         need_in(bytes, total, "display_definition_segment data")?;
         let body = &bytes[HEADER_LEN..HEADER_LEN + segment_length];
@@ -96,8 +95,8 @@ impl<'a> Parse<'a> for DisplayDefinitionSegment {
         let dds_version_number = b0 >> DDS_VERSION_SHIFT;
         let display_window_flag = (b0 & DISPLAY_WINDOW_FLAG_MASK) != 0;
         let reserved = b0 & RESERVED_MASK;
-        let display_width = be_u16(body, DISPLAY_WIDTH_OFFSET);
-        let display_height = be_u16(body, DISPLAY_HEIGHT_OFFSET);
+        let display_width = broadcast_core::wire::u16_at(body, DISPLAY_WIDTH_OFFSET);
+        let display_height = broadcast_core::wire::u16_at(body, DISPLAY_HEIGHT_OFFSET);
 
         if display_window_flag {
             need_in(
@@ -113,19 +112,19 @@ impl<'a> Parse<'a> for DisplayDefinitionSegment {
                 reserved,
                 display_width,
                 display_height,
-                display_window_horizontal_position_minimum: Some(be_u16(
+                display_window_horizontal_position_minimum: Some(broadcast_core::wire::u16_at(
                     dw,
                     WINDOW_HORIZONTAL_MIN_OFFSET,
                 )),
-                display_window_horizontal_position_maximum: Some(be_u16(
+                display_window_horizontal_position_maximum: Some(broadcast_core::wire::u16_at(
                     dw,
                     WINDOW_HORIZONTAL_MAX_OFFSET,
                 )),
-                display_window_vertical_position_minimum: Some(be_u16(
+                display_window_vertical_position_minimum: Some(broadcast_core::wire::u16_at(
                     dw,
                     WINDOW_VERTICAL_MIN_OFFSET,
                 )),
-                display_window_vertical_position_maximum: Some(be_u16(
+                display_window_vertical_position_maximum: Some(broadcast_core::wire::u16_at(
                     dw,
                     WINDOW_VERTICAL_MAX_OFFSET,
                 )),

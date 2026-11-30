@@ -27,11 +27,6 @@ const TERTIARY_REGION_DEPTH: u8 = 3;
 /// Width of `tertiary_region_code`.
 const TERTIARY_REGION_CODE_LEN: usize = core::mem::size_of::<u16>();
 
-fn decode_lang_code(bytes: &[u8], offset: usize) -> LangCode {
-    let mut code = [0u8; ISO_639_LEN];
-    code.copy_from_slice(&bytes[offset..offset + ISO_639_LEN]);
-    LangCode(code)
-}
 /// target_region_name body (Table 157, §6.4.13). The region loop is unfolded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]

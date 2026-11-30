@@ -3,7 +3,6 @@
 use crate::error::{Error, Result};
 use crate::segments::{
     PAGE_ID_LEN, PAGE_ID_OFFSET, SEGMENT_LENGTH_LEN, SEGMENT_LENGTH_OFFSET, SEGMENT_TYPE_OFFSET,
-    be_u16,
 };
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::{Parse, Serialize};
@@ -36,8 +35,8 @@ impl<'a> Parse<'a> for EndOfDisplaySetSegment {
         if bytes[SEGMENT_TYPE_OFFSET] != SEGMENT_TYPE {
             return Err(Error::UnknownSegmentType(bytes[SEGMENT_TYPE_OFFSET]));
         }
-        let page_id = be_u16(bytes, PAGE_ID_OFFSET);
-        let segment_length = be_u16(bytes, SEGMENT_LENGTH_OFFSET);
+        let page_id = broadcast_core::wire::u16_at(bytes, PAGE_ID_OFFSET);
+        let segment_length = broadcast_core::wire::u16_at(bytes, SEGMENT_LENGTH_OFFSET);
         if segment_length != 0 {
             return Err(Error::SegmentTooLarge);
         }

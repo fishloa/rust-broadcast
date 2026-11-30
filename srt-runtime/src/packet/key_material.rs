@@ -23,7 +23,7 @@
 //! key-wrap/unwrap. Actual encryption/decryption is an explicit follow-up
 //! (see the crate root docs).
 
-use super::{Error, Result, be32, put_be32};
+use super::{Error, Result, put_be32};
 use broadcast_core::error::BufferTooShort;
 use broadcast_core::len::{need_in, need_out};
 
@@ -367,7 +367,7 @@ impl<'a> KeyMaterial<'a> {
     /// packet's CIF).
     pub fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, FIXED_HEADER_LEN, "key material fixed header")?;
-        let word0 = be32(bytes, 0);
+        let word0 = broadcast_core::wire::u32_at(bytes, 0);
         let s = (word0 >> S_SHIFT) as u8;
         let v = ((word0 >> V_SHIFT) & V_MASK) as u8;
         let pt = ((word0 >> PT_SHIFT) & PT_MASK) as u8;
@@ -418,9 +418,9 @@ impl<'a> KeyMaterial<'a> {
             });
         }
 
-        let keki = be32(bytes, KEKI_OFFSET);
+        let keki = broadcast_core::wire::u32_at(bytes, KEKI_OFFSET);
 
-        let word2 = be32(bytes, FLAGS_OFFSET);
+        let word2 = broadcast_core::wire::u32_at(bytes, FLAGS_OFFSET);
         let cipher = Cipher::from_bits((word2 >> CIPHER_SHIFT) as u8);
         let auth = KmAuth::from_bits((word2 >> AUTH_SHIFT) as u8);
         let se = StreamEncapsulation::from_bits((word2 >> SE_SHIFT) as u8);
@@ -432,7 +432,7 @@ impl<'a> KeyMaterial<'a> {
             });
         }
 
-        let word3 = be32(bytes, LENGTHS_OFFSET);
+        let word3 = broadcast_core::wire::u32_at(bytes, LENGTHS_OFFSET);
         let resv3 = (word3 >> RESV3_SHIFT) as u16;
         let slen4 = ((word3 >> SLEN_SHIFT) & LEN_MASK) as usize;
         let klen4 = (word3 & LEN_MASK) as usize;

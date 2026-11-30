@@ -3,7 +3,7 @@
 //! Drop Request (§3.2.9), and Peer Error (§3.2.10).
 
 use super::number::{AckNumber, MESSAGE_NUMBER_MASK, MessageNumber, SeqNo, SocketId, SrtTimestamp};
-use super::{Error, Result, be32, put_be32};
+use super::{Error, Result, put_be32};
 
 /// Length of a Drop Request CIF and the offset of its Last Packet Sequence
 /// Number (§3.2.5, Figure 15).
@@ -117,8 +117,11 @@ impl DropReqPacket {
             message_number,
             timestamp,
             dest_socket_id,
-            first_seq: SeqNo::from_wire_masked(be32(cif, 0)),
-            last_seq: SeqNo::from_wire_masked(be32(cif, DROP_REQ_LAST_SEQ_OFFSET)),
+            first_seq: SeqNo::from_wire_masked(broadcast_core::wire::u32_at(cif, 0)),
+            last_seq: SeqNo::from_wire_masked(broadcast_core::wire::u32_at(
+                cif,
+                DROP_REQ_LAST_SEQ_OFFSET,
+            )),
         })
     }
 

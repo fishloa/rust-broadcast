@@ -83,12 +83,6 @@ const EXTENSION_LENGTH_BITS: u32 = 5;
 /// Shift of the `reserved_zero_future_use` before `future_extension_length`.
 const EXTENSION_RESERVED_SHIFT: u32 = 5;
 
-fn decode_lang_code(bytes: &[u8], offset: usize) -> LangCode {
-    let mut code = [0u8; ISO_639_LEN];
-    code.copy_from_slice(&bytes[offset..offset + ISO_639_LEN]);
-    LangCode(code)
-}
-
 /// `audio_rendering_indication` (3 bits) — EN 300 468 Table 111 /
 /// GY/T 422-2025 Table 2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

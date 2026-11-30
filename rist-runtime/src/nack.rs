@@ -19,7 +19,7 @@ use broadcast_core::{Parse, Serialize};
 
 use crate::error::{Error, Result};
 use crate::{
-    PT_APP, RIST_APP_NAME, RIST_APP_NAME_U32, RTCP_HEADER_LEN, SUBTYPE_RANGE_NACK, WORD_LEN, be_u32,
+    PT_APP, RIST_APP_NAME, RIST_APP_NAME_U32, RTCP_HEADER_LEN, SUBTYPE_RANGE_NACK, WORD_LEN,
 };
 use rtp_packet::rtcp::{APP_NAME_LEN, CommonHeader};
 
@@ -215,9 +215,9 @@ impl<'a> Parse<'a> for RangeNack {
         }
 
         // SSRC of media source.
-        let ssrc_media = be_u32(bytes, RANGE_SSRC_MEDIA_OFFSET);
+        let ssrc_media = broadcast_core::wire::u32_at(bytes, RANGE_SSRC_MEDIA_OFFSET);
 
-        let name = be_u32(bytes, RANGE_APP_NAME_OFFSET);
+        let name = broadcast_core::wire::u32_at(bytes, RANGE_APP_NAME_OFFSET);
         if name != RIST_APP_NAME_U32 {
             return Err(Error::InvalidAppName(name));
         }

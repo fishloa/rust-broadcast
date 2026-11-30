@@ -174,15 +174,6 @@ const PENDING_BUDGET_FACTOR: usize = 2;
 /// Extended Timestamp.
 const TYPE0_CAPACITY_SLACK: usize = 16;
 
-/// Read a 3-byte big-endian unsigned integer. `b` must have at least
-/// [`U24_LEN`] bytes (caller-checked).
-fn read_u24_be(b: &[u8]) -> u32 {
-    const FIELD_LEN: usize = 3;
-    let mut field = [0_u8; core::mem::size_of::<u32>()];
-    field[core::mem::size_of::<u32>() - FIELD_LEN..].copy_from_slice(&b[..FIELD_LEN]);
-    u32::from_be_bytes(field)
-}
-
 /// Write `v` as a big-endian 24-bit field into `buf`. `buf` must have at
 /// least [`U24_LEN`] bytes (caller-checked). A value that does not fit 24
 /// bits is [`RtmpError::FieldOverflow`], never silently masked (#1129):
@@ -453,8 +444,8 @@ impl MessageHeader {
         match fmt {
             Fmt::Type0 => {
                 need_in(bytes, TYPE0_LEN, "type 0 message header")?;
-                let raw_timestamp = read_u24_be(&bytes[0..U24_LEN]);
-                let message_length = read_u24_be(&bytes[U24_LEN..MESSAGE_TYPE_ID_OFFSET]);
+                let raw_timestamp = broadcast_core::wire::u24_at(bytes, 0);
+                let message_length = broadcast_core::wire::u24_at(bytes, U24_LEN);
                 let message_type_id = MessageTypeId::from_u8(bytes[MESSAGE_TYPE_ID_OFFSET]);
                 let message_stream_id =
                     MessageStreamId::new(crate::le_u32(bytes, MESSAGE_STREAM_ID_OFFSET));
@@ -473,8 +464,8 @@ impl MessageHeader {
             }
             Fmt::Type1 => {
                 need_in(bytes, TYPE1_LEN, "type 1 message header")?;
-                let raw_delta = read_u24_be(&bytes[0..U24_LEN]);
-                let message_length = read_u24_be(&bytes[U24_LEN..MESSAGE_TYPE_ID_OFFSET]);
+                let raw_delta = broadcast_core::wire::u24_at(bytes, 0);
+                let message_length = broadcast_core::wire::u24_at(bytes, U24_LEN);
                 let message_type_id = MessageTypeId::from_u8(bytes[MESSAGE_TYPE_ID_OFFSET]);
 
                 let (timestamp_delta, consumed) = resolve_delta(raw_delta, bytes, TYPE1_LEN)?;
@@ -490,7 +481,7 @@ impl MessageHeader {
             }
             Fmt::Type2 => {
                 need_in(bytes, TYPE2_LEN, "type 2 message header")?;
-                let raw_delta = read_u24_be(&bytes[0..U24_LEN]);
+                let raw_delta = broadcast_core::wire::u24_at(bytes, 0);
                 let (timestamp_delta, consumed) = resolve_delta(raw_delta, bytes, TYPE2_LEN)?;
 
                 Ok((MessageHeader::Type2 { timestamp_delta }, consumed))
@@ -508,7 +499,7 @@ fn resolve_extended(raw: u32, bytes: &[u8], fixed_len: usize) -> Result<(Timesta
     if raw == EXTENDED_TIMESTAMP_MARKER {
         let need = fixed_len + EXTENDED_TIMESTAMP_LEN;
         need_in(bytes, need, "extended timestamp")?;
-        let ext = crate::be_u32(bytes, fixed_len);
+        let ext = broadcast_core::wire::u32_at(bytes, fixed_len);
         Ok((Timestamp::from_millis(ext), need))
     } else {
         Ok((Timestamp::from_millis(raw), fixed_len))
@@ -1718,7 +1709,7 @@ mod tests {
         let mut buf = [0xFFu8; U24_LEN];
         write_u24_be(0, &mut buf, "t").unwrap();
         assert_eq!(buf, [0, 0, 0]);
-        assert_eq!(read_u24_be(&buf), 0);
+        assert_eq!(broadcast_core::wire::u24_at(&buf, 0), 0);
     }
 
     #[test]
@@ -1726,7 +1717,7 @@ mod tests {
         let mut buf = [0u8; U24_LEN];
         write_u24_be(0x00FF_FFFF, &mut buf, "t").unwrap();
         assert_eq!(buf, [0xFF, 0xFF, 0xFF]);
-        assert_eq!(read_u24_be(&buf), 0x00FF_FFFF);
+        assert_eq!(broadcast_core::wire::u24_at(&buf, 0), 0x00FF_FFFF);
     }
 
     /// #2269: a too-small output buffer is an output-buffer error, not a
@@ -1811,7 +1802,7 @@ mod tests {
         let mut buf = [0u8; U24_LEN];
         write_u24_be(0x0012_3456, &mut buf, "t").unwrap();
         assert_eq!(buf, [0x12, 0x34, 0x56]);
-        assert_eq!(read_u24_be(&buf), 0x0012_3456);
+        assert_eq!(broadcast_core::wire::u24_at(&buf, 0), 0x0012_3456);
     }
 
     // ── Fmt ──────────────────────────────────────────────────────────────
@@ -2340,7 +2331,7 @@ mod tests {
 
         // BasicHeader (1 byte, csid 4) + timestamp (3 bytes) precede
         // message_length (3 bytes, §5.3.1.2.1).
-        let message_length = read_u24_be(&bytes[4..7]);
+        let message_length = broadcast_core::wire::u24_at(&bytes, 4);
         assert_eq!(message_length, (1 << 24) - 1);
     }
 

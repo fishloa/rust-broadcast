@@ -124,8 +124,8 @@ fn next_box(bytes: &[u8]) -> Option<([u8; FOURCC_LEN], usize)> {
     if bytes.len() < BOX_HEADER_MIN_SIZE {
         return None;
     }
-    let raw_size = crate::be_u32(bytes, 0);
-    let box_type = crate::fourcc(bytes, TYPE_OFFSET);
+    let raw_size = broadcast_core::wire::u32_at(bytes, 0);
+    let box_type = broadcast_core::wire::fourcc_at(bytes, TYPE_OFFSET);
     let mut header = BOX_HEADER_MIN_SIZE;
     let size = if raw_size == SIZE_INDICATES_LARGESIZE {
         let large = bytes.get(LARGESIZE_OFFSET..BOX_HEADER_LARGESIZE_SIZE)?;

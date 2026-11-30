@@ -196,7 +196,7 @@ fn read_utf8_long(bytes: &[u8]) -> Result<(String, usize)> {
             "AMF0 long string length",
         ));
     }
-    let len = crate::be_u32(bytes, 0) as usize;
+    let len = broadcast_core::wire::u32_at(bytes, 0) as usize;
     // `len` can be up to `u32::MAX`: on a 32-bit target, `U32_LEN + len`
     // wraps `usize` (e.g. `len == usize::MAX - 1`), which would make
     // `bytes.len() < total` compare against a garbage-small wrapped value
@@ -338,7 +338,7 @@ fn parse_value(
             // about the content: a non-zero count that disagrees with what
             // the terminator closes is reported, and a zero count states
             // nothing (several encoders write it that way).
-            let declared = crate::be_u32(body, 0) as usize;
+            let declared = broadcast_core::wire::u32_at(body, 0) as usize;
             let (pairs, len) = parse_pairs(&body[U32_LEN..], depth + 1, values, diagnostics)?;
             if declared != 0 && declared != pairs.len() {
                 diagnostics.push(crate::damage::uninterpreted("AMF0 ECMA-Array count"));
@@ -358,7 +358,7 @@ fn parse_value(
                     "amf0 strict array count",
                 ));
             }
-            let count = crate::be_u32(body, 0);
+            let count = broadcast_core::wire::u32_at(body, 0);
             let mut rest = &body[U32_LEN..];
             let mut elements = Vec::new();
             for _ in 0..count {

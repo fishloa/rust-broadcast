@@ -43,7 +43,6 @@ use broadcast_common::wire_enum;
 use broadcast_core::{Parse, Serialize};
 
 use super::{BYTE_MASK_U16, BYTE_MASK_U32};
-use crate::packet::be_u16;
 
 wire_enum! {
     /// Function tags per §5.2.8.2 Tables 5 & 6.
@@ -784,7 +783,7 @@ fn parse_cell_id(body: &[u8]) -> Result<CellIdBody, crate::Error> {
                 },
             ))?;
     Ok(CellIdBody {
-        cell_id: be_u16(b, TRANSMITTER_ID_HI_OFFSET),
+        cell_id: broadcast_core::wire::u16_at(b, TRANSMITTER_ID_HI_OFFSET),
         wait_for_enable_flag: b[CELL_ID_WAIT_FOR_ENABLE_OFFSET] & CELL_ID_WAIT_FOR_ENABLE_MASK != 0,
         rfu: b[CELL_ID_WAIT_FOR_ENABLE_OFFSET] & CELL_ID_RFU_MASK,
     })
@@ -850,8 +849,8 @@ fn parse_l1_ace_papr(body: &[u8]) -> Result<L1AcePaprBody, crate::Error> {
                 },
             ))?;
     Ok(L1AcePaprBody {
-        l1_ace_max_correction: be_u16(b, 0),
-        rfu: be_u16(b, L1_ACE_PAPR_RFU_OFFSET),
+        l1_ace_max_correction: broadcast_core::wire::u16_at(b, 0),
+        rfu: broadcast_core::wire::u16_at(b, L1_ACE_PAPR_RFU_OFFSET),
     })
 }
 

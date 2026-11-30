@@ -16,7 +16,6 @@ use crate::error::Error;
 use crate::pack_header::{PACK_START_CODE, PackHeader};
 use crate::program_stream_map::{MAP_STREAM_ID, ProgramStreamMap, program_stream_map_wire_len};
 use crate::system_header::{SYSTEM_HEADER_START_CODE, SystemHeader};
-use crate::wire::{read_u16_at, read_u32_at};
 use crate::{PROGRAM_END_CODE, Result};
 
 /// Byte width of a start code (`0x000001` prefix + `stream_id`).
@@ -63,7 +62,7 @@ pub struct Pack<'a> {
 pub fn parse_pack(b: &[u8]) -> Result<(Option<Pack<'_>>, usize)> {
     need_in(b, START_CODE_LEN, "pack start_code or end_code")?;
 
-    let start = read_u32_at(b, 0);
+    let start = broadcast_core::wire::u32_at(b, 0);
     if start == PROGRAM_END_CODE {
         return Ok((None, START_CODE_LEN));
     }
@@ -74,7 +73,7 @@ pub fn parse_pack(b: &[u8]) -> Result<(Option<Pack<'_>>, usize)> {
 
     // Check for optional system header (before any PES)
     let (system_header, pes_start) = if rest.len() >= START_CODE_LEN {
-        let maybe_sh = read_u32_at(rest, 0);
+        let maybe_sh = broadcast_core::wire::u32_at(rest, 0);
         if maybe_sh == SYSTEM_HEADER_START_CODE {
             let sh = SystemHeader::parse(rest)?;
             // W2 (#1119): PES data starts after the *wire* `header_length`
@@ -85,7 +84,10 @@ pub fn parse_pack(b: &[u8]) -> Result<(Option<Pack<'_>>, usize)> {
             // encoder is free to pad with reserved bytes); starting PES
             // parsing early there feeds PES data into the system-header
             // parser's leftover bytes instead.
-            let header_length = usize::from(read_u16_at(rest, SYSTEM_HEADER_LENGTH_OFFSET));
+            let header_length = usize::from(broadcast_core::wire::u16_at(
+                rest,
+                SYSTEM_HEADER_LENGTH_OFFSET,
+            ));
             (Some(sh), SYSTEM_HEADER_PREFIX_LEN + header_length)
         } else {
             (None, 0)
@@ -166,7 +168,7 @@ fn parse_pes_loop(
 
     loop {
         if pos + START_CODE_LEN <= data.len() {
-            let word = read_u32_at(data, pos);
+            let word = broadcast_core::wire::u32_at(data, pos);
             if word == PACK_START_CODE || word == PROGRAM_END_CODE {
                 break;
             }

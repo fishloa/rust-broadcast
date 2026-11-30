@@ -1114,7 +1114,7 @@ impl MatroskaDemux {
         if let Err(err) = self.pump() {
             if !matches!(
                 err,
-                Error::Matroska(broadcast_matroska::Error::Truncated { .. })
+                Error::Matroska(broadcast_matroska::Error::BufferTooShort(_))
             ) {
                 return Err(err);
             }

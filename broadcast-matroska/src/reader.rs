@@ -1064,22 +1064,22 @@ impl Reader {
             return self.truncated(
                 at,
                 offset,
-                Error::Truncated {
+                Error::BufferTooShort(broadcast_core::error::BufferTooShort {
                     what: "side read",
                     need: 0,
                     have: 0,
-                },
+                }),
             );
         }
         match at {
             Where::Group { end } if self.pos < end => self.truncated(
                 at,
                 offset,
-                Error::Truncated {
+                Error::BufferTooShort(broadcast_core::error::BufferTooShort {
                     what: "BlockGroup",
                     need: usize::try_from(end.saturating_sub(self.pos)).unwrap_or(usize::MAX),
                     have: 0,
-                },
+                }),
             ),
             _ => self.close(at),
         }
@@ -1582,11 +1582,11 @@ impl Reader {
             return self.truncated(
                 Where::Segment,
                 offset,
-                Error::Truncated {
+                Error::BufferTooShort(broadcast_core::error::BufferTooShort {
                     what: "master element",
                     need: usize::try_from(body.len).unwrap_or(usize::MAX),
                     have: bytes.len(),
-                },
+                }),
             );
         }
         let full = element_bytes(header, bytes)?;
@@ -1940,11 +1940,11 @@ impl Reader {
             return self.truncated(
                 self.group_where(),
                 offset,
-                Error::Truncated {
+                Error::BufferTooShort(broadcast_core::error::BufferTooShort {
                     what: "signed payload",
                     need: usize::try_from(body.len).unwrap_or(usize::MAX),
                     have: bytes.len(),
-                },
+                }),
             );
         }
         let value = crate::ebml::scalar::Signed::parse(bytes)?.value();
@@ -1974,11 +1974,11 @@ impl Reader {
             return self.truncated(
                 Where::Segment,
                 offset,
-                Error::Truncated {
+                Error::BufferTooShort(broadcast_core::error::BufferTooShort {
                     what: "unsigned payload",
                     need: usize::try_from(body.len).unwrap_or(usize::MAX),
                     have: bytes.len(),
-                },
+                }),
             );
         }
         let value = match crate::ebml::scalar::Unsigned::parse(bytes) {

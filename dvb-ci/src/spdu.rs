@@ -14,7 +14,6 @@
 use crate::error::{Error, Result};
 use crate::length::{self, LengthForm};
 use crate::resource::ResourceId;
-use crate::wire::be_u16;
 use broadcast_core::len::need_out;
 use broadcast_core::{Parse, Serialize};
 
@@ -255,7 +254,7 @@ impl<'a> Parse<'a> for OpenSessionResponse {
             length_form,
             status: SessionStatus::from_u8(v[SESSION_STATUS_OFFSET]),
             resource: ResourceId::parse(&v[RESOURCE_ID_OFFSET..SESSION_NB_OFFSET])?,
-            session_nb: be_u16(v, SESSION_NB_OFFSET),
+            session_nb: broadcast_core::wire::u16_at(v, SESSION_NB_OFFSET),
         })
     }
 }
@@ -307,7 +306,7 @@ impl<'a> Parse<'a> for CreateSession {
         Ok(Self {
             length_form,
             resource: ResourceId::parse(&v[..RESOURCE_ID_LEN])?,
-            session_nb: be_u16(v, RESOURCE_ID_LEN),
+            session_nb: broadcast_core::wire::u16_at(v, RESOURCE_ID_LEN),
         })
     }
 }
@@ -360,7 +359,7 @@ impl<'a> Parse<'a> for CreateSessionResponse {
             length_form,
             status: SessionStatus::from_u8(v[SESSION_STATUS_OFFSET]),
             resource: ResourceId::parse(&v[RESOURCE_ID_OFFSET..SESSION_NB_OFFSET])?,
-            session_nb: be_u16(v, SESSION_NB_OFFSET),
+            session_nb: broadcast_core::wire::u16_at(v, SESSION_NB_OFFSET),
         })
     }
 }
@@ -409,7 +408,7 @@ impl<'a> Parse<'a> for CloseSessionRequest {
         )?;
         Ok(Self {
             length_form,
-            session_nb: be_u16(v, 0),
+            session_nb: broadcast_core::wire::u16_at(v, 0),
         })
     }
 }
@@ -458,7 +457,7 @@ impl<'a> Parse<'a> for CloseSessionResponse {
         Ok(Self {
             length_form,
             status: SessionStatus::from_u8(v[0]),
-            session_nb: be_u16(v, 1),
+            session_nb: broadcast_core::wire::u16_at(v, 1),
         })
     }
 }
@@ -527,7 +526,7 @@ impl<'a> Parse<'a> for SessionNumber {
         )?;
         Ok(Self {
             length_form,
-            session_nb: be_u16(v, 0),
+            session_nb: broadcast_core::wire::u16_at(v, 0),
         })
     }
 }

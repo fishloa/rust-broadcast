@@ -516,11 +516,13 @@ fn parse_unknown_sized<'a>(
     depth: u32,
 ) -> Result<(Element<'a>, usize)> {
     let id = header.id().value();
-    let rest = bytes.get(header_len..).ok_or(Error::Truncated {
-        what: "unknown-size element",
-        need: header_len,
-        have: bytes.len(),
-    })?;
+    let rest = bytes.get(header_len..).ok_or(Error::BufferTooShort(
+        broadcast_core::error::BufferTooShort {
+            what: "unknown-size element",
+            need: header_len,
+            have: bytes.len(),
+        },
+    ))?;
     if id == ids::SEGMENT {
         let (children, used) = parse_children_until(rest, limits, depth + 1, &[])?;
         return Ok((
@@ -561,11 +563,13 @@ fn parse_master_children<'a>(
         if expected_id != ids::SEGMENT && expected_id != ids::CLUSTER {
             return Err(Error::UnknownSizeNotAllowed { id: expected_id });
         }
-        let rest = bytes.get(header_len..).ok_or(Error::Truncated {
-            what: "unknown-size master",
-            need: header_len,
-            have: bytes.len(),
-        })?;
+        let rest = bytes.get(header_len..).ok_or(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort {
+                what: "unknown-size master",
+                need: header_len,
+                have: bytes.len(),
+            },
+        ))?;
         let (children, used) = parse_children_until(rest, limits, 1, stop_ids)?;
         return Ok((header, children, header_len + used));
     };
@@ -1102,11 +1106,13 @@ impl<'a> Parse<'a> for Document<'a> {
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let (header, used) = crate::ebml::document::parse_document_start(bytes)?;
-        let rest = bytes.get(used..).ok_or(Error::Truncated {
-            what: "Segment",
-            need: used,
-            have: bytes.len(),
-        })?;
+        let rest = bytes.get(used..).ok_or(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort {
+                what: "Segment",
+                need: used,
+                have: bytes.len(),
+            },
+        ))?;
         let segment = Segment::parse(rest)?;
         Ok(Self::from_parts(header, segment))
     }

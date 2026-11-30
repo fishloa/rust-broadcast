@@ -17,7 +17,7 @@ use broadcast_core::{Parse, Serialize};
 use crate::error::{Error, Result};
 use crate::{
     PT_APP, RIST_APP_NAME, RIST_APP_NAME_U32, RTCP_HEADER_LEN, SUBTYPE_RTT_ECHO_REQUEST,
-    SUBTYPE_RTT_ECHO_RESPONSE, WORD_LEN, be_u32,
+    SUBTYPE_RTT_ECHO_RESPONSE, WORD_LEN,
 };
 use rtp_packet::rtcp::CommonHeader;
 
@@ -172,20 +172,20 @@ impl<'a> Parse<'a> for RttEcho {
         }
 
         // SSRC of media source.
-        let ssrc_media = be_u32(bytes, SSRC_MEDIA_OFFSET);
+        let ssrc_media = broadcast_core::wire::u32_at(bytes, SSRC_MEDIA_OFFSET);
 
-        let name = be_u32(bytes, NAME_OFFSET);
+        let name = broadcast_core::wire::u32_at(bytes, NAME_OFFSET);
         if name != RIST_APP_NAME_U32 {
             return Err(Error::InvalidAppName(name));
         }
 
         // Timestamp (8 bytes, big-endian u64).
-        let ts_msw = be_u32(bytes, TS_MSW_OFFSET);
-        let ts_lsw = be_u32(bytes, TS_LSW_OFFSET);
+        let ts_msw = broadcast_core::wire::u32_at(bytes, TS_MSW_OFFSET);
+        let ts_lsw = broadcast_core::wire::u32_at(bytes, TS_LSW_OFFSET);
         let timestamp = (u64::from(ts_msw) << WORD_SHIFT) | u64::from(ts_lsw);
 
         // Processing delay (4 bytes).
-        let processing_delay_us = be_u32(bytes, PROCESSING_DELAY_OFFSET);
+        let processing_delay_us = broadcast_core::wire::u32_at(bytes, PROCESSING_DELAY_OFFSET);
 
         // Padding (remaining bytes, if any).
         let padding = if total_len > RTT_ECHO_MIN_LEN {
