@@ -4,6 +4,15 @@
 
 ### Added
 
+- `wire::Reader`, `wire::Writer` and `wire::field`: the one checked wire
+  convention. `Reader` is a cursor over borrowed input with big-endian
+  (`u8` … `u64`, `u24`, `u48`, signed `i8` … `i64`, `i24`), little-endian
+  (`u16_le` … `u64_le`, `u24_le`, signed forms), `bytes`, `array::<N>`,
+  `fourcc`, `skip` and `rest`, each a `BufferTooShort` naming the field;
+  `Writer` is the matching output cursor (`OutputBufferTooSmall`, and a
+  `FieldOverflow` for a 24-bit value wider than its field); `field::<N>`
+  borrows a fixed array at an offset. The panicking `*_at` readers stay
+  until every crate has moved off them.
 - `stage`: the streaming-stage contract (`Stage`, `Demand`) and the monotonic
   clock it is driven on, moved from `broadcast-common` so its trait identity
   survives a `broadcast-common` major. The clock reading is renamed
