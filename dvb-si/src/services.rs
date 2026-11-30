@@ -62,6 +62,19 @@ pub enum Absorbed {
     Nit,
 }
 
+impl Absorbed {
+    /// The table kind, or `"nothing"`.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Nothing => "nothing",
+            Self::Sdt => "SDT",
+            Self::Nit => "NIT",
+        }
+    }
+}
+broadcast_core::impl_spec_display!(Absorbed);
+
 /// Whether `table_id` is an SDT (actual or other transport stream).
 pub(crate) fn is_sdt_table_id(table_id: u8) -> bool {
     table_id == TableId::ServiceDescriptionActual as u8
