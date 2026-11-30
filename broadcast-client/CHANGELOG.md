@@ -7,8 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `Config::healthy_connection` and `TsHttpConfig::healthy_connection` (with `with_healthy_connection`): how long a connection must stay up before its retry series restarts from its first step, defaulting to `events::DEFAULT_HEALTHY_CONNECTION` (30 s). `source::fetch::retry::ReconnectTimer` now drives `broadcast_common::backoff::ConnectionState`, the workspace's one reconnect state, and takes the span.
+
 ### Changed
 
+- The RETRY SERIES ONE OWNER (issue #4243): `source::fetch::retry::ReconnectTimer` now drives
+  `broadcast_common::backoff::ConnectionState`, the workspace's one reconnect state (attempt
+  counter, connection start, the caller's healthy span, the next wait), instead of keeping its
+  own copy of the healthy-reset rule. `Config::healthy_connection` and
+  `TsHttpConfig::healthy_connection` (with `with_healthy_connection`) are the caller's span,
+  defaulting to `DEFAULT_HEALTHY_CONNECTION` (30 s).
+- The Smooth Streaming source routes a response head through `source::fetch::inflight::route_head`,
+  the same redirect and 401 replay DASH and HLS use, instead of a hand-copied version of it.
+- There is one redirect-status table, `redirect::REDIRECT_STATUSES`, shared by the HTTP pulls,
+  the session and the RTSP source, instead of a second copy of the same five codes beside it.
 - The RTSP source completes an in-band AVC config through
   `transmux::complete_avc_config` instead of its own copy of that walk.
 

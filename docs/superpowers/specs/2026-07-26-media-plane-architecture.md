@@ -177,7 +177,7 @@ pub trait IngestSession: Send {
 `descramble_pids ∪ ca_pids ∪ emm_pids ∪ PCR` and **does not carry PAT/PMT** (the CAM gets the PMT
 via the `ca_pmt` APDU). Feeding its output straight to `TsDemux` finds *no tracks*. Order is:
 SI-demux → CAM control (`add_service(&PmtSection)`, `set_cat(&CatSection)` — parsed `dvb-si`
-structs, never bytes) → descrambled bytes → PSI regen (`ts-fix` or `mpeg_ts::mux::SiMux`) → media
+structs, never bytes) → descrambled bytes → PSI regen (`ts-fix` or `dvb_si::mux::SiMux`) → media
 demux. That is a control feedback loop, and `dvb-si` is **not currently a dependency of transmux or
 multimux at all**. `Driver::pump` blocks on a char device ⇒ blocking pool. One slot = one TS path;
 multi-tuner is N byte stages into a remuxer.
@@ -235,7 +235,7 @@ unbounded but live behind a relay.
 
 **TS-out needs DVB SI (G8).** `transmux::ts_mux` emits one PAT + one PMT with hardcoded
 `PMT_PID = 0x1000`, `PROGRAM_NUMBER = 1`, and no SDT/NIT/EIT/TDT/TOT. An SPTS without SI is not
-deliverable to a DVB network. Wire `mpeg_ts::mux::SiMux` (rate-scheduled, TR 101 211 intervals) as
+deliverable to a DVB network. Wire `dvb_si::mux::SiMux` (rate-scheduled, TR 101 211 intervals) as
 the SI scheduler with `dvb-si` building the tables; PIDs and `program_number` become route config.
 This is deadline-driven — hence `now` on `Stage`/`ByteStage`.
 

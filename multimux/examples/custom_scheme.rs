@@ -71,7 +71,7 @@ use media_plane::ingress::{
     Dialer, HandshakePolicy, IngestDriver, IngestSession, ProgramId, SessionEvent,
 };
 use media_plane::trunk::{RetentionClass, TrunkConfig};
-use multimux::config::{Config, InputSpec};
+use multimux::config::{Config, DEFAULT_HEALTHY_CONNECTION, InputSpec};
 use multimux::registry::InputCtx;
 use multimux::source::{DriverProgress, advance_route};
 use multimux::{Backoff, RouteConfig, RouteHandle, SchemeRegistry, supervise_driver};
@@ -276,7 +276,7 @@ fn build_registry() -> SchemeRegistry {
             Ok(tokio::spawn(supervise_driver(
                 run_demo,
                 ctx.store,
-                Backoff::production_default(),
+                Backoff::production_default(DEFAULT_HEALTHY_CONNECTION),
                 ctx.name,
                 ctx.cancel,
             )))

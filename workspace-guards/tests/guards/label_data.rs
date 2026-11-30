@@ -762,7 +762,11 @@ pub const TABLE: &[Crate] = &[
         name: "dvb-conformance",
         scope: Scope::Crate,
         matcher: Matcher::Loose,
-        skip: &[],
+        // `CcVerdict` (`rules`) has `name()`, and its `Display` spells the
+        // finding a caller reads ("expected CC=1, got CC=5"): that wording is
+        // asserted by media-doctor's caller tests, so `Display` is not the
+        // bare label. Every other enum in the crate uses `impl_spec_display!`.
+        skip: &["CcVerdict"],
         expected: None,
         min_enums: None,
     },

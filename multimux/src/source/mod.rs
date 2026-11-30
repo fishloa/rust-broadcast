@@ -128,6 +128,46 @@ pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// within 30 s) while still bounding a genuinely dead connection.
 pub const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// A pull route's first reconnect wait when the configuration sets none: half
+/// a second, so a source that comes back quickly is re-connected quickly.
+pub const DEFAULT_RECONNECT_FIRST_WAIT: Duration = Duration::from_millis(500);
+
+/// The cap on a pull route's reconnect wait when the configuration sets none:
+/// half a minute, long enough that a source that is down stays dialled at a
+/// human pace rather than in a storm.
+pub const DEFAULT_RECONNECT_MAX_WAIT: Duration = Duration::from_secs(30);
+
+/// The factor a pull route's reconnect wait grows by when the configuration
+/// sets none: every failed attempt doubles it, up to
+/// [`DEFAULT_RECONNECT_MAX_WAIT`].
+pub const DEFAULT_RECONNECT_GROWTH: f64 = 2.0;
+
+/// A pull route's supervisor reconnect pacing:
+/// `multimux::Backoff`'s schedule bounds, none of which this crate
+/// chooses for the host.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ReconnectPacing {
+    /// The first reconnect's wait.
+    pub first_wait: Duration,
+    /// The cap on every later wait.
+    pub max_wait: Duration,
+    /// The factor each wait grows by.
+    pub growth: f64,
+    /// How long a connection must stay up before its series restarts.
+    pub healthy: Duration,
+}
+
+impl Default for ReconnectPacing {
+    fn default() -> Self {
+        Self {
+            first_wait: DEFAULT_RECONNECT_FIRST_WAIT,
+            max_wait: DEFAULT_RECONNECT_MAX_WAIT,
+            growth: DEFAULT_RECONNECT_GROWTH,
+            healthy: crate::config::DEFAULT_HEALTHY_CONNECTION,
+        }
+    }
+}
+
 /// The ingest [`Timeouts`] a [`crate::config::Config`] selects (issue #663 P5,
 /// audit-ingest #3), shared by every source kind so `Config` needs two
 /// process-wide knobs rather than one pair per input type: `connect` bounds the
