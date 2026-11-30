@@ -75,6 +75,22 @@ jobs:
           deploy-key: ${{ secrets.PRIVATE_FIXTURES_DEPLOY_KEY }}
           skip: ${{ vars.SKIP_PRIVATE_FIXTURES }}
 
+  # The ONE place a CI run fetches MPEG's file-format conformance suite (the
+  # `third_party/mpeg-ff-conformance` submodule's pinned commit, ~220 MB of Git
+  # LFS media). It is saved to the Actions cache under that commit and every
+  # `test` shard restores it; nothing from it is ever committed here.
+  mpeg-conformance:
+    name: MPEG conformance suite (fetch once)
+    runs-on: ubuntu-24.04
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
+    steps:
+      - uses: actions/checkout@v5
+      - name: Prepare the pinned conformance suite
+        uses: ./.github/actions/mpeg-conformance
+        with:
+          mode: prepare
+
   # The all-features suite is split in three. Measured on main (run
   # 46281961235): nextest spent 3 min compiling the `ci` profile and 9 min
   # running 19 520 tests that are CPU-bound on the 4-vCPU runner (2 164
@@ -91,7 +107,7 @@ jobs:
   test:
     name: test (MSRV 1.95.0, shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-24.04
-    needs: [private-fixtures, changes]
+    needs: [private-fixtures, mpeg-conformance, changes]
     if: needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
@@ -108,6 +124,12 @@ jobs:
           mode: use
           deploy-key: ${{ secrets.PRIVATE_FIXTURES_DEPLOY_KEY }}
           skip: ${{ vars.SKIP_PRIVATE_FIXTURES }}
+      # Restores the conformance suite the `mpeg-conformance` job fetched and
+      # sets REQUIRE_MPEG_CONFORMANCE=1 (a cache miss fails this job).
+      - name: MPEG conformance suite
+        uses: ./.github/actions/mpeg-conformance
+        with:
+          mode: use
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@nextest
       # --locked: the committed Cargo.lock pins MSRV-compatible dependency
