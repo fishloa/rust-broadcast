@@ -966,9 +966,9 @@ fn sdp_audio(pt: u8, clock: u32, channels: u16, asc: &[u8]) -> sdp_types::Media 
         "fmtp",
         format!(
             "{pt} streamtype=5; profile-level-id=1; mode=AAC-hbr; config={config}; sizeLength={}; indexLength={}; indexDeltaLength={}",
-            aac::SIZE_LENGTH,
-            aac::INDEX_LENGTH,
-            aac::INDEX_DELTA_LENGTH,
+            rtp_packet::payload::aac::SIZE_LENGTH,
+            rtp_packet::payload::aac::INDEX_LENGTH,
+            rtp_packet::payload::aac::INDEX_DELTA_LENGTH,
         ),
     );
     media
@@ -1452,7 +1452,8 @@ mod tests {
             999,
             "sub-tick time truncates"
         );
-        let late = std::time::Duration::from_secs(u64::from(u32::MAX) / u64::from(mp2t::CLOCK_RATE));
+        let late =
+            std::time::Duration::from_secs(u64::from(u32::MAX) / u64::from(mp2t::CLOCK_RATE));
         assert!(origin.timestamp_after(late) < u32::MAX);
         assert!(
             origin
@@ -2097,11 +2098,13 @@ mod tests {
 
     #[test]
     fn map_rtp_error_keeps_the_offending_field_and_value() {
-        match map_rtp_error(rtp_packet::Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-            need: 12,
-            have: 10,
-            what: "RTP fixed header",
-        })) {
+        match map_rtp_error(rtp_packet::Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort {
+                need: 12,
+                have: 10,
+                what: "RTP fixed header",
+            },
+        )) {
             Error::BufferTooShort(e) => {
                 assert_eq!((e.need, e.have), (12, 10));
                 assert_eq!(e.what, "RTP fixed header");

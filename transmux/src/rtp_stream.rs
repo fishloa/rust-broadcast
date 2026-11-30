@@ -192,9 +192,7 @@ use broadcast_common::{Demand, Stage, Timestamp};
 use broadcast_core::Parse;
 use broadcast_core::Serialize;
 use broadcast_core::timescale::Timescale;
-use rtp_packet::{
-    MIN_SEQUENTIAL, RTP_SEQ_MOD_PLUS_ONE, ReorderBuffer, SeqValidity, SeqVerdict,
-};
+use rtp_packet::{MIN_SEQUENTIAL, RTP_SEQ_MOD_PLUS_ONE, ReorderBuffer, SeqValidity, SeqVerdict};
 
 /// Number of fractional-second units in the 32.32 fixed-point NTP timestamp
 /// format an RTCP Sender Report's `ntp_msw`/`ntp_lsw` carry (RFC 3550 §6.4.1,
