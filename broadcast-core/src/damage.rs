@@ -11,7 +11,7 @@
 //! - [`Damage`] — plain data: what happened to the content ([`DamageKind`]),
 //!   how bad it is ([`Severity`]), where in the input it happened
 //!   ([`DamageLocation`]), which structure it was ([`Damage::what`]), the
-//!   typed cause where a shared error kind applies ([`WireError`](crate::error::WireError)), and
+//!   typed cause where a shared error kind applies ([`WireError`]), and
 //!   whether the skipped bytes are still available verbatim.
 //! - [`DamagePolicy`] — the caller's decision per severity and, optionally,
 //!   per kind: [`Disposition::Report`] (the default for everything: continue

@@ -1,5 +1,6 @@
 #![no_main]
 
+use broadcast_core::ParsePrefix;
 use libfuzzer_sys::fuzz_target;
 use rmt_flute::{AlcPacket, LctHeader, NormCmd, NormData, NormFeedback, NormInfo};
 
