@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SrtCallerConfig::cadence`: the SRT link's protocol cadence, defaulting to `srt_runtime::link::DEFAULT_CADENCE`; the key-refresh entropy is the existing `entropy_seed` (#4390, #4429).
+
+
+### Added
+
 - `Config::auth_limits` and `DEFAULT_AUTH_LIMITS`: the cookie-jar and challenge bounds handed to `broadcast_auth::AuthState` (#4392).
 
 

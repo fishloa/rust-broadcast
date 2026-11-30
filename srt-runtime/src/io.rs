@@ -87,7 +87,7 @@ use crate::caller::CallerHandshake;
 use crate::error::{Error, Result};
 use crate::handshake_sm::{self, HandshakeConfig, HandshakeOutput, RejectionReason, derive_cookie};
 use crate::link::{
-    CallerParams, HANDSHAKE_RETRANSMIT_PERIOD, KEEPALIVE_PERIOD, Link, LinkSetup, shutdown_datagram,
+    CallerParams, DEFAULT_CADENCE, Link, LinkCadence, LinkSetup, LinkTimers, shutdown_datagram,
 };
 use crate::listener::{ListenerHandshake, ListenerHandshakeState};
 use crate::livecc::MaxBwConfig;
@@ -201,6 +201,11 @@ pub struct IoConfig {
     /// spec-recommended `2^25` / `4000` values. Lower for testing.
     #[cfg(feature = "crypto")]
     pub km_refresh_thresholds: crate::km_refresh::KmRefreshThresholds,
+    /// The link's protocol cadence (handshake retransmit, Keep-Alive, KM resend, KMREQ floor).
+    /// Default [`DEFAULT_CADENCE`].
+    pub cadence: LinkCadence,
+    /// The listener's handshake and cookie bounds. Default [`DEFAULT_LISTENER_LIMITS`].
+    pub listener: ListenerLimits,
 }
 
 impl Default for IoConfig {
@@ -210,6 +215,8 @@ impl Default for IoConfig {
             timeouts: SRT_TIMEOUTS,
             #[cfg(feature = "crypto")]
             km_refresh_thresholds: crate::km_refresh::KmRefreshThresholds::RECOMMENDED,
+            cadence: DEFAULT_CADENCE,
+            listener: DEFAULT_LISTENER_LIMITS,
         }
     }
 }
@@ -349,7 +356,7 @@ const RX_CHANNEL_CAPACITY: usize = 4096;
 /// Capacity of a [`SrtListener`]'s candidate-new-connection queue (datagrams
 /// the routing pump could not match to any accepted connection). Bounded for
 /// the same reason as [`RX_CHANNEL_CAPACITY`] — a handshake flood must not
-/// grow this queue without bound even though [`MAX_PENDING`] already caps how
+/// grow this queue without bound even though [`ListenerLimits::max_pending`] already caps how
 /// many of those candidates get to hold engine state.
 const UNROUTED_CHANNEL_CAPACITY: usize = 1024;
 /// Capacity of the delivered-payload channel from a connection's driver task
@@ -398,20 +405,44 @@ const MIN_WAKE: Duration = Duration::from_millis(1);
 /// source address that sends an INDUCTION allocates a [`PendingListener`]
 /// entry; without a cap, a flood of (possibly spoofed) handshake packets from
 /// many sources exhausts memory before any of them times out.
-const MAX_PENDING: usize = 1024;
+pub const DEFAULT_MAX_PENDING: usize = 1024;
 /// How often [`SrtListener::accept`] drives pending-handshake expiry and
 /// retransmits, independent of receive activity.
-const PENDING_TICK_INTERVAL: Duration = Duration::from_millis(100);
+pub const DEFAULT_PENDING_TICK_INTERVAL: Duration = Duration::from_millis(100);
 /// How often the SYN-cookie key is replaced (§4.3.1.1 buckets the cookie's
 /// time input to one minute).
-const COOKIE_KEY_ROTATION: Duration = Duration::from_secs(60);
+pub const DEFAULT_COOKIE_KEY_ROTATION: Duration = Duration::from_secs(60);
 /// How long an accepted connection's CONCLUSION response is remembered so a
 /// repeated CONCLUSION (the response was lost) can be answered again — a
 /// little longer than the Caller's own default connect budget ([`IoConfig::handshake`]).
-const RECENT_ACCEPT_TTL: Duration = Duration::from_secs(10);
-/// Cap on remembered CONCLUSION responses (one per recently accepted source
-/// address), the same bound as [`MAX_PENDING`].
-const MAX_RECENT_ACCEPTS: usize = MAX_PENDING;
+pub const DEFAULT_RECENT_ACCEPT_TTL: Duration = Duration::from_secs(10);
+/// The listener's own bounds, chosen by the caller of [`SrtListener::bind`] through
+/// [`IoConfig::listener`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ListenerLimits {
+    /// Upper bound on concurrently in-progress handshakes, and on remembered CONCLUSION
+    /// responses (one per recently accepted source address). Every new source address that sends
+    /// an INDUCTION allocates an entry; without a cap a flood of (possibly spoofed) handshake
+    /// packets exhausts memory before any of them times out.
+    pub max_pending: usize,
+    /// How often accept drives pending-handshake expiry and retransmits, independent of receive
+    /// activity.
+    pub pending_tick: Duration,
+    /// How often the SYN-cookie key is replaced (§4.3.1.1 buckets the cookie's time input to one
+    /// minute).
+    pub cookie_key_rotation: Duration,
+    /// How long an accepted connection's CONCLUSION response is remembered so a repeated
+    /// CONCLUSION (the response was lost) can be answered again.
+    pub recent_accept_ttl: Duration,
+}
+
+/// The limits [`IoConfig::default`] carries.
+pub const DEFAULT_LISTENER_LIMITS: ListenerLimits = ListenerLimits {
+    max_pending: DEFAULT_MAX_PENDING,
+    pending_tick: DEFAULT_PENDING_TICK_INTERVAL,
+    cookie_key_rotation: DEFAULT_COOKIE_KEY_ROTATION,
+    recent_accept_ttl: DEFAULT_RECENT_ACCEPT_TTL,
+};
 
 // Release and pacing both live in [`crate::link::Link`]: §5.1.2 paces DATA packets only, so
 // control feedback is never queued behind a not-yet-due DATA packet, and the pacing slot is the
@@ -492,6 +523,9 @@ struct ConnParams {
     damage_policy: DamagePolicy,
     /// KM Refresh thresholds (§6.1.6, key rotation packet counts).
     crypto_thresholds: crate::km_refresh::KmRefreshThresholds,
+    cadence: LinkCadence,
+    handshake: Duration,
+    key_refresh_seed: Vec<u8>,
 }
 
 /// A handle to an established SRT connection over UDP.
@@ -612,10 +646,10 @@ impl SrtSocket {
         )
         .await?;
 
-        // Re-send an unanswered request every `HANDSHAKE_RETRANSMIT_PERIOD`
+        // Re-send an unanswered request every `IoConfig::cadence`
         // (each tick hands the engine its own elapsed time), and give up at
         // `IoConfig::handshake` whatever the retry budget says.
-        let tick_period = HANDSHAKE_RETRANSMIT_PERIOD;
+        let tick_period = io.cadence.handshake_retransmit;
         let mut ticker = tokio::time::interval_at(Instant::now() + tick_period, tick_period);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let deadline = Instant::now() + io.timeouts.handshake;
@@ -713,7 +747,7 @@ impl SrtSocket {
                             max_datagram,
                             &io,
                             damage_policy,
-                        ));
+                        )?);
                     }
                     HandshakeOutput::Rejected(reason) => return Err(Error::Rejected(reason)),
                     HandshakeOutput::TimedOut => {
@@ -740,7 +774,7 @@ impl SrtSocket {
         max_datagram: usize,
         io: &IoConfig,
         damage_policy: DamagePolicy,
-    ) -> SrtSocket {
+    ) -> Result<SrtSocket> {
         // This socket is exclusively this connection's own (bound fresh by
         // the connect/rendezvous call, never shared) - no demux table needed.
         let stats = Arc::new(Counters::default());
@@ -750,7 +784,7 @@ impl SrtSocket {
             Arc::clone(&stats),
             max_datagram,
         );
-        SrtSocket::spawn(ConnParams {
+        Ok(SrtSocket::spawn(ConnParams {
             udp: socket,
             peer_addr: peer,
             rx,
@@ -767,7 +801,10 @@ impl SrtSocket {
             negotiated: params.clone(),
             damage_policy,
             crypto_thresholds: io.km_refresh_thresholds,
-        })
+            cadence: io.cadence,
+            handshake: io.timeouts.handshake,
+            key_refresh_seed: random_seed()?,
+        }))
     }
 
     /// Establish a connection with a peer in **Rendezvous** mode
@@ -834,7 +871,7 @@ impl SrtSocket {
             .map_err(|e| handshake_err("rendezvous start", e))?;
         send_bounded(&socket, &first, peer, io.timeouts.write, "send waveahand").await?;
 
-        let tick_period = HANDSHAKE_RETRANSMIT_PERIOD;
+        let tick_period = io.cadence.handshake_retransmit;
         let mut ticker = tokio::time::interval_at(Instant::now() + tick_period, tick_period);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let deadline = Instant::now() + io.timeouts.handshake;
@@ -929,7 +966,7 @@ impl SrtSocket {
                             max_datagram,
                             &io,
                             damage_policy,
-                        ));
+                        )?);
                     }
                     HandshakeOutput::Rejected(reason) => return Err(Error::Rejected(reason)),
                     HandshakeOutput::TimedOut => {
@@ -1139,6 +1176,8 @@ struct Driver {
     read_idle: Duration,
     /// Longest a single `send_to` may take ([`IoConfig::write`]).
     write_timeout: Duration,
+    /// [`LinkCadence::keepalive`]: how long the run loop may sleep when the link names no deadline.
+    keepalive: Duration,
 
     /// Test hook: counts `tick_engines` calls, so a test can prove the run
     /// loop wakes at deadlines rather than on a fixed tick.
@@ -1161,10 +1200,15 @@ impl Driver {
             HandshakeConfig::default(),
             p.negotiated.own_socket_id,
             p.our_initial_seq,
+            LinkTimers {
+                cadence: p.cadence,
+                handshake_timeout: p.handshake,
+                read_idle: p.read_idle,
+            },
+            p.key_refresh_seed,
         )
         .with_damage_policy(p.damage_policy.clone())
         .with_max_bw(MaxBwConfig::default())
-        .with_read_idle(p.read_idle)
         .with_km_refresh_thresholds(p.crypto_thresholds);
         let link = Link::new(epoch_us, &setup, &params);
         Driver {
@@ -1182,6 +1226,7 @@ impl Driver {
             stopped: false,
             read_idle: p.read_idle,
             write_timeout: p.write,
+            keepalive: p.cadence.keepalive,
             #[cfg(test)]
             tick_counter: None,
         }
@@ -1227,7 +1272,7 @@ impl Driver {
             // sleeps until then or until an event, never on a fixed tick.
             let wake_at = self
                 .poll_timeout()
-                .unwrap_or_else(|| Instant::now() + KEEPALIVE_PERIOD);
+                .unwrap_or_else(|| Instant::now() + self.keepalive);
             // Stop taking application payloads while a full flow window of
             // packets is still unacknowledged: the hand-off channel then
             // fills and `SrtSocket::send` waits, instead of the send buffer
@@ -1517,7 +1562,7 @@ struct ListenerCore {
     /// Per-listener 128-bit key for [`derive_cookie`] (`draft-sharabayko-srt-01`
     /// §4.3.1.1: "a cookie that is crafted based on host, port and current
     /// time"), drawn from the OS at [`SrtListener::bind`] and rotated every
-    /// [`COOKIE_KEY_ROTATION`], so a cookie is neither shared across listeners
+    /// [`ListenerLimits::cookie_key_rotation`], so a cookie is neither shared across listeners
     /// nor valid for the life of the process.
     cookie_keys: CookieKeys,
     pending: std::collections::HashMap<std::net::SocketAddr, PendingListener>,
@@ -1561,14 +1606,16 @@ struct CookieKeys {
     current: u128,
     previous: Option<u128>,
     drawn_at: Instant,
+    rotation: Duration,
 }
 
 impl CookieKeys {
-    fn new(now: Instant) -> Result<Self> {
+    fn new(now: Instant, rotation: Duration) -> Result<Self> {
         Ok(CookieKeys {
             current: random_u128()?,
             previous: None,
             drawn_at: now,
+            rotation,
         })
     }
 
@@ -1582,11 +1629,11 @@ impl CookieKeys {
         core::iter::once(self.current).chain(self.previous)
     }
 
-    /// Replace the key once it is [`COOKIE_KEY_ROTATION`] old. Returns whether
+    /// Replace the key once it is [`ListenerLimits::cookie_key_rotation`] old. Returns whether
     /// it did. A failing OS random source keeps the old key (and is retried on
     /// the next call) rather than ending the listener.
     fn rotate_if_due(&mut self, now: Instant) -> bool {
-        if now.saturating_duration_since(self.drawn_at) < COOKIE_KEY_ROTATION {
+        if now.saturating_duration_since(self.drawn_at) < self.rotation {
             return false;
         }
         match random_u128() {
@@ -1660,7 +1707,7 @@ struct PendingListener {
 }
 
 /// The CONCLUSION response of an accepted connection, kept for
-/// [`RECENT_ACCEPT_TTL`] so that when the Caller repeats its CONCLUSION (our
+/// [`ListenerLimits::recent_accept_ttl`] so that when the Caller repeats its CONCLUSION (our
 /// response was lost, so it never saw the handshake finish) the identical
 /// response is sent again — libsrt re-answers a repeated CONCLUSION the same
 /// way. Without it the repeat reaches a listener that has already forgotten
@@ -1709,7 +1756,7 @@ impl SrtListener {
             config,
             io,
             damage_policy,
-            cookie_keys: CookieKeys::new(Instant::now())?,
+            cookie_keys: CookieKeys::new(Instant::now(), io.listener.cookie_key_rotation)?,
             pending: std::collections::HashMap::new(),
             outbound_queue: std::collections::HashMap::new(),
             recent_accepts: std::collections::HashMap::new(),
@@ -1793,7 +1840,7 @@ impl ListenerCore {
     /// pending (an idle listener has no timer at all).
     fn poll_timeout(&self) -> Option<Instant> {
         (self.accepting && !self.pending.is_empty())
-            .then(|| self.last_pending_tick + PENDING_TICK_INTERVAL)
+            .then(|| self.last_pending_tick + self.io.listener.pending_tick)
     }
 
     /// The handshake task: answer unrouted datagrams, tick pending handshakes
@@ -1895,7 +1942,7 @@ impl ListenerCore {
                 HandshakeType::Conclusion => {
                     if let Some(recent) = self.recent_accepts.get(&src)
                         && recent.peer_socket_id == hp.srt_socket_id
-                        && recent.accepted_at.elapsed() < RECENT_ACCEPT_TTL
+                        && recent.accepted_at.elapsed() < self.io.listener.recent_accept_ttl
                     {
                         let response = recent.response.clone();
                         self.outbound_queue
@@ -1961,7 +2008,7 @@ impl ListenerCore {
             };
             // The cookie proves the round trip but the table is still bounded
             // against a flood of genuinely answered Callers.
-            if self.pending.len() >= MAX_PENDING {
+            if self.pending.len() >= self.io.listener.max_pending {
                 return Ok(());
             }
             let mut per_conn_config = self.config.clone();
@@ -2103,7 +2150,7 @@ impl ListenerCore {
         let mut to_remove = Vec::new();
         for (addr, entry) in self.pending.iter_mut() {
             entry.handshake.set_elapsed(entry.created_at.elapsed());
-            for outcome in entry.handshake.tick(PENDING_TICK_INTERVAL) {
+            for outcome in entry.handshake.tick(self.io.listener.pending_tick) {
                 match outcome {
                     HandshakeOutput::Send(bytes) => {
                         self.outbound_queue
@@ -2126,15 +2173,15 @@ impl ListenerCore {
             self.outbound_queue.remove(&addr);
         }
         self.recent_accepts
-            .retain(|_, r| r.accepted_at.elapsed() < RECENT_ACCEPT_TTL);
+            .retain(|_, r| r.accepted_at.elapsed() < self.io.listener.recent_accept_ttl);
     }
 
     /// Remember an accepted connection's CONCLUSION response (bounded: expired
     /// entries are reaped first, then the oldest is evicted if still full).
     fn remember_accept(&mut self, addr: std::net::SocketAddr, recent: RecentAccept) {
         self.recent_accepts
-            .retain(|_, r| r.accepted_at.elapsed() < RECENT_ACCEPT_TTL);
-        if self.recent_accepts.len() >= MAX_RECENT_ACCEPTS
+            .retain(|_, r| r.accepted_at.elapsed() < self.io.listener.recent_accept_ttl);
+        if self.recent_accepts.len() >= self.io.listener.max_pending
             && let Some(oldest) = self
                 .recent_accepts
                 .iter()
@@ -2229,6 +2276,9 @@ impl ListenerCore {
             negotiated: negotiated.clone(),
             damage_policy: self.damage_policy.clone(),
             crypto_thresholds: self.io.km_refresh_thresholds,
+            cadence: self.io.cadence,
+            handshake: self.io.timeouts.handshake,
+            key_refresh_seed: random_seed().ok()?,
         });
         Some(Ok(conn))
     }
@@ -2459,6 +2509,16 @@ fn random_u64() -> Result<u64> {
         context: "getrandom",
     })?;
     Ok(u64::from_ne_bytes(bytes))
+}
+
+/// Fresh key-refresh entropy for one connection, drawn here because the sans-IO link draws none.
+fn random_seed() -> Result<Vec<u8>> {
+    let mut seed = vec![0u8; crate::link::KEY_LEN];
+    getrandom::fill(&mut seed).map_err(|_| Error::Io {
+        kind: std::io::ErrorKind::Other,
+        context: "getrandom",
+    })?;
+    Ok(seed)
 }
 
 /// A random `u128` (two OS draws).
@@ -2773,7 +2833,17 @@ mod adapter_tests {
 
     /// The caller-side settings a test connection runs with.
     fn test_params(read_idle: Duration) -> CallerParams {
-        CallerParams::new(HandshakeConfig::default(), 2, 0).with_read_idle(read_idle)
+        CallerParams::new(
+            HandshakeConfig::default(),
+            2,
+            0,
+            LinkTimers {
+                cadence: DEFAULT_CADENCE,
+                handshake_timeout: Duration::from_secs(5),
+                read_idle,
+            },
+            vec![7; crate::link::KEY_LEN],
+        )
     }
 
     /// What a test connection settled: these values on both sides, peer ISN 0.
@@ -2858,6 +2928,7 @@ mod adapter_tests {
             stopped: false,
             read_idle,
             write_timeout: IoConfig::default().timeouts.write,
+            keepalive: DEFAULT_CADENCE.keepalive,
             #[cfg(test)]
             tick_counter: None,
         };
@@ -3084,7 +3155,7 @@ mod adapter_tests {
             config,
             io: IoConfig::default(),
             damage_policy: DamagePolicy::new(),
-            cookie_keys: CookieKeys::new(Instant::now()).unwrap(),
+            cookie_keys: CookieKeys::new(Instant::now(), DEFAULT_COOKIE_KEY_ROTATION).unwrap(),
             pending: std::collections::HashMap::new(),
             outbound_queue: std::collections::HashMap::new(),
             recent_accepts: std::collections::HashMap::new(),
@@ -3100,12 +3171,12 @@ mod adapter_tests {
         (core, unrouted_tx, accepted)
     }
 
-    /// #2860: remembered CONCLUSION responses stay at `MAX_RECENT_ACCEPTS`
+    /// #2860: remembered CONCLUSION responses stay at `DEFAULT_MAX_PENDING`
     /// under a flood of accepted addresses.
     #[tokio::test(start_paused = true)]
     async fn recent_accepts_stop_at_the_cap_under_a_flood() {
         let mut core = test_core(HandshakeConfig::default()).await;
-        for i in 0..u32::try_from(MAX_RECENT_ACCEPTS).unwrap() + 64 {
+        for i in 0..u32::try_from(DEFAULT_MAX_PENDING).unwrap() + 64 {
             let addr = format!("127.0.0.1:{}", 10_000 + i).parse().unwrap();
             core.remember_accept(
                 addr,
@@ -3116,7 +3187,7 @@ mod adapter_tests {
                 },
             );
         }
-        assert_eq!(core.recent_accepts.len(), MAX_RECENT_ACCEPTS);
+        assert_eq!(core.recent_accepts.len(), DEFAULT_MAX_PENDING);
     }
 
     #[tokio::test(start_paused = true)]
@@ -3253,7 +3324,7 @@ mod adapter_tests {
         let keepalive = driver
             .link
             .epoch_us()
-            .checked_add(u64::try_from(KEEPALIVE_PERIOD.as_micros()).expect("fits"));
+            .checked_add(u64::try_from(DEFAULT_CADENCE.keepalive.as_micros()).expect("fits"));
         assert!(
             driver.link.next_deadline_us(clock) <= keepalive,
             "the keep-alive must be among the next wake-ups"
@@ -3307,7 +3378,7 @@ mod adapter_tests {
         let keepalive = driver
             .link
             .epoch_us()
-            .checked_add(u64::try_from(KEEPALIVE_PERIOD.as_micros()).expect("fits"));
+            .checked_add(u64::try_from(DEFAULT_CADENCE.keepalive.as_micros()).expect("fits"));
         assert!(
             driver.link.next_deadline_us(clock) <= keepalive,
             "the keep-alive must be among the next wake-ups"
@@ -3317,9 +3388,8 @@ mod adapter_tests {
         send_one(&mut driver, b"queued");
         let clock = driver.link_now_us(Instant::now());
         assert!(
-            driver.link.next_deadline_us(clock).is_some_and(
-                |at| at <= clock + u64::try_from(KEEPALIVE_PERIOD.as_micros()).expect("fits")
-            ),
+            driver.link.next_deadline_us(clock).is_some_and(|at| at
+                <= clock + u64::try_from(DEFAULT_CADENCE.keepalive.as_micros()).expect("fits")),
             "a queued packet must not push the wake-up past the ACK cadence"
         );
     }
@@ -3396,7 +3466,7 @@ mod adapter_tests {
         assert!(core.pending.contains_key(&src));
         assert_eq!(
             core.poll_timeout(),
-            Some(core.last_pending_tick + PENDING_TICK_INTERVAL)
+            Some(core.last_pending_tick + DEFAULT_PENDING_TICK_INTERVAL)
         );
         core.accepting = false;
         assert_eq!(
@@ -3450,7 +3520,7 @@ mod adapter_tests {
         let old_secret = core.cookie_keys.current();
         let old_key_cookie = derive_cookie(peer_key, bucket, old_secret);
 
-        core.cookie_keys.drawn_at = Instant::now() - COOKIE_KEY_ROTATION;
+        core.cookie_keys.drawn_at = Instant::now() - DEFAULT_COOKIE_KEY_ROTATION;
         assert!(core.cookie_keys.rotate_if_due(Instant::now()));
         assert_ne!(core.cookie_keys.current(), old_secret);
 
@@ -3572,7 +3642,13 @@ mod adapter_tests {
             test_driver_with_flags(8192, true, 0, PEER_IDLE_TIMEOUT).await;
         let mut setup = test_setup(8192, true, 0);
         setup.params.latency = Duration::from_millis(LATENCY_MS);
-        let params = CallerParams::new(HandshakeConfig::default(), 2, SEQ_NUMBER_MASK - 1);
+        let params = CallerParams::new(
+            HandshakeConfig::default(),
+            2,
+            SEQ_NUMBER_MASK - 1,
+            crate::link::TEST_TIMERS,
+            vec![7; crate::link::KEY_LEN],
+        );
         let mut link = Link::new(0, &setup, &params);
         link.set_next_message_number(crate::packet::data::MESSAGE_NUMBER_MASK - 1);
 
@@ -4023,7 +4099,7 @@ mod adapter_tests {
         );
         assert_eq!(driver.link.kek_derivations(), 1, "no derivation on a drop");
 
-        tokio::time::advance(crate::link::kmreq_min_interval()).await;
+        tokio::time::advance(DEFAULT_CADENCE.kmreq_min_interval).await;
         ingress(&mut driver, request);
         assert_eq!(
             kmrsp_sent(&pending(&mut driver)),
@@ -4224,7 +4300,7 @@ mod adapter_tests {
 
         assert!(
             listener.pending.len() <= 1024,
-            "pending grew to {} — must be capped at MAX_PENDING",
+            "pending grew to {} — must be capped at DEFAULT_MAX_PENDING",
             listener.pending.len()
         );
         assert_eq!(
@@ -4414,7 +4490,7 @@ mod adapter_tests {
         buf
     }
 
-    /// A connection that has sent nothing for [`KEEPALIVE_PERIOD`] (§3.2.3:
+    /// A connection that has sent nothing for [`DEFAULT_CADENCE.keepalive`] (§3.2.3:
     /// one second) queues a Keep-Alive — not a millisecond earlier — and the
     /// timer restarts from the last packet actually sent.
     #[tokio::test(start_paused = true)]
@@ -4422,7 +4498,7 @@ mod adapter_tests {
         let (mut driver, _rx) = test_driver(8192).await;
         driver.peer_addr = "127.0.0.1:1".parse().unwrap();
 
-        tokio::time::advance(KEEPALIVE_PERIOD - Duration::from_millis(1)).await;
+        tokio::time::advance(DEFAULT_CADENCE.keepalive - Duration::from_millis(1)).await;
         tick(&mut driver).await;
         let early = pending(&mut driver);
         assert!(
@@ -4461,9 +4537,9 @@ mod adapter_tests {
         let now = driver.link_now_us(Instant::now());
         let mut written = Vec::new();
         driver.link.flush(now, &mut written);
-        let clock = driver
-            .link_now_us(Instant::now())
-            .saturating_add(u64::try_from((KEEPALIVE_PERIOD / 2).as_micros()).expect("fits"));
+        let clock = driver.link_now_us(Instant::now()).saturating_add(
+            u64::try_from((DEFAULT_CADENCE.keepalive / 2).as_micros()).expect("fits"),
+        );
         let half = clock;
         let before = driver.link.next_deadline_us(half);
         tick(&mut driver).await;
@@ -4480,7 +4556,7 @@ mod adapter_tests {
     #[tokio::test(start_paused = true)]
     async fn queued_data_suppresses_the_keepalive() {
         let (mut driver, _rx) = test_driver(8192).await;
-        tokio::time::advance(KEEPALIVE_PERIOD).await;
+        tokio::time::advance(DEFAULT_CADENCE.keepalive).await;
         send_one(&mut driver, b"payload");
         tick(&mut driver).await;
         assert!(!control_kinds(&pending(&mut driver)).contains(&"keepalive"));
@@ -5049,14 +5125,18 @@ mod adapter_tests {
         assert!(
             !listener
                 .cookie_keys
-                .rotate_if_due(t0 + COOKIE_KEY_ROTATION - Duration::from_millis(1))
+                .rotate_if_due(t0 + DEFAULT_COOKIE_KEY_ROTATION - Duration::from_millis(1))
         );
         assert_eq!(listener.cookie_keys.current(), first, "not yet due");
 
         let src = peer_addr();
         let before = induction_cookie(&mut listener, src);
         listener.pending.clear();
-        assert!(listener.cookie_keys.rotate_if_due(t0 + COOKIE_KEY_ROTATION));
+        assert!(
+            listener
+                .cookie_keys
+                .rotate_if_due(t0 + DEFAULT_COOKIE_KEY_ROTATION)
+        );
         assert_ne!(
             listener.cookie_keys.current(),
             first,
@@ -5064,7 +5144,7 @@ mod adapter_tests {
         );
         assert_eq!(
             listener.cookie_keys.drawn_at,
-            t0 + COOKIE_KEY_ROTATION,
+            t0 + DEFAULT_COOKIE_KEY_ROTATION,
             "the next rotation is measured from this one"
         );
         let after = induction_cookie(&mut listener, src);
@@ -5093,7 +5173,11 @@ mod adapter_tests {
             .expect("response");
 
         let t0 = listener.cookie_keys.drawn_at;
-        assert!(listener.cookie_keys.rotate_if_due(t0 + COOKIE_KEY_ROTATION));
+        assert!(
+            listener
+                .cookie_keys
+                .rotate_if_due(t0 + DEFAULT_COOKIE_KEY_ROTATION)
+        );
 
         let conclusion = caller
             .feed_bytes(&response)
@@ -5270,7 +5354,7 @@ mod adapter_tests {
     }
 
     /// The remembered CONCLUSION answer is answered while fresh and dropped at
-    /// exactly `RECENT_ACCEPT_TTL`.
+    /// exactly `DEFAULT_RECENT_ACCEPT_TTL`.
     #[tokio::test(start_paused = true)]
     async fn remembered_conclusion_answer_expires_at_the_ttl() {
         let mut core = test_core(HandshakeConfig::default()).await;
@@ -5295,7 +5379,7 @@ mod adapter_tests {
         core.recent_accepts
             .get_mut(&src)
             .expect("entry")
-            .accepted_at = Instant::now() - RECENT_ACCEPT_TTL;
+            .accepted_at = Instant::now() - DEFAULT_RECENT_ACCEPT_TTL;
         core.handle_datagram(src, &conclusion_bytes(7, 123))
             .expect("expired repeat");
         assert!(
@@ -5357,7 +5441,7 @@ mod adapter_tests {
             RecentAccept {
                 peer_socket_id: 1,
                 response: alloc::vec![1],
-                accepted_at: Instant::now() - RECENT_ACCEPT_TTL,
+                accepted_at: Instant::now() - DEFAULT_RECENT_ACCEPT_TTL,
             },
         );
         core.recent_accepts.insert(
@@ -5382,7 +5466,7 @@ mod adapter_tests {
             RecentAccept {
                 peer_socket_id: 1,
                 response: alloc::vec![1],
-                accepted_at: Instant::now() - RECENT_ACCEPT_TTL,
+                accepted_at: Instant::now() - DEFAULT_RECENT_ACCEPT_TTL,
             },
         );
         let fresh: std::net::SocketAddr = "10.0.0.2:9999".parse().unwrap();
