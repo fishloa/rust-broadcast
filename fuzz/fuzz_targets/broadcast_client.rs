@@ -357,7 +357,7 @@ fn packetise(tracks: &[SeedTrack]) -> (Vec<sdp_types::Media>, Vec<Vec<Vec<u8>>>)
 /// Fold a whole TS fixture through the streaming demux into the tracks
 /// `packetise` needs (this fuzz crate is outside the workspace test harness).
 fn seed_tracks(bytes: &[u8]) -> Vec<SeedTrack> {
-    let mut demux = transmux::StreamingTsDemux::new().with_strict_pmt_order();
+    let mut demux = transmux::StreamingTsDemux::new(transmux::TsDemuxLimits::new(core::num::NonZeroUsize::new(1 << 20), 256 << 10, 1 << 20, 256 << 10)).with_strict_pmt_order();
     demux.feed(bytes).expect("feed the TS seed");
     demux.finish().expect("finish the TS seed");
     let mut tracks: Vec<SeedTrack> = Vec::new();

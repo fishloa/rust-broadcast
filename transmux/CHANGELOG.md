@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   feed size stay with the caller). The HLS, DASH and Smooth clients each
   carried their own copy of this fold (issue #4244).
 ### Breaking
+- `StreamingTsDemux::new(limits)` takes the caller's `TsDemuxLimits` (`max_pes_unit_bytes`, `max_probe_backlog_bytes`, `max_probe_backlog_total_bytes`, `max_unattributed_bytes`; no default, `None` PES ceiling only by saying so); `Default for StreamingTsDemux` and `StreamingTsDemux::with_max_pes_unit_bytes` are removed. The 4 MiB per-PID probe backlog and 4 MiB unattributed buffer were library constants; the CLI keeps them, with a 64 MiB total (#4338, #4378).
 - `MatroskaDemuxConfig` has no `Default`: `MatroskaDemuxConfig::new(max_held_bytes)` takes the caller's bound on Blocks held while an earlier-declared track has not been announced (#4339).
 - `CaptionDetector::observe(sample_data, findings)` adds the caption SEI structures it could not parse in that sample to the caller's `findings`; the detector keeps none, and `CaptionDetector::take_findings` is removed (#4346).
 - `StreamingPsDemux::new` takes the caller's `PsDemuxLimits` (`with_limits` and `Default` are removed), and `PsDemuxLimits` has no default: `PsDemuxLimits::new(max_probe_bytes, max_held_samples, max_held_bytes, max_unit_bytes, scanner)` takes every bound. `max_held_bytes` and `max_unit_bytes` are new; the 64 MiB access-unit cap is now `max_unit_bytes`. `ps_demux::PsLimits` re-exports the scanner bounds (#4334, #4335, #4336, #4337).
@@ -109,6 +110,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `FlvMuxStage::with_metadata_body` writes a caller's body back verbatim.
 
 ### Fixed
+- `StreamingTsDemux` bounds the probe/parked backlog of all PIDs together by the caller's `max_probe_backlog_total_bytes`: a PMT naming thousands of PIDs no longer multiplies the per-PID bound; the PID whose backlog takes the total past it is abandoned (`TrackAbandoned { BudgetExceeded }` and a `TrackDropped` damage) (#4338).
 - A forward-only `Mp4Demux` over a progressive (fast-start) MP4 emits as it goes (#4333): a batch is sealed once it spans the caller's `read_window` (or the reader's `max_need_bytes` without one) and as soon as its bytes are buffered and the next sample's are not; its demand asks only for the bytes the next unit needs; the batch span is kept as samples join it instead of being recomputed over the whole batch for every sample. The `transmux` CLI reads standard input with a 1 MiB window.
 - `MatroskaDemux` no longer holds every Block of the later tracks while an earlier-declared track sends nothing (#4339): past the caller's `max_held_bytes` a silent track is announced from its declared config (or dropped with a `TrackDropped` damage when its config needs a frame it has not sent), and the held Blocks flow.
 - SEI parse findings no longer build up for the life of a stream (#4346): `Mp4Demux` reports an in-band track's per-sample SEI findings as damage with that sample, and `StreamingPsDemux` drains its display tracker's findings with the stream's other damage.

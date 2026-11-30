@@ -16,7 +16,10 @@ const URL: &str = "http://example.com/p.m3u8";
 const KEY: [u8; 16] = [0x5a; 16];
 
 fn client() -> HlsClient {
-    HlsClient::new(HlsClientConfig::new(Url::parse(URL).expect("URL")))
+    HlsClient::new(HlsClientConfig::new(
+        Url::parse(URL).expect("URL"),
+        test_harness::collect::ts_limits(),
+    ))
 }
 
 fn drain(client: &mut HlsClient) -> Vec<Action> {

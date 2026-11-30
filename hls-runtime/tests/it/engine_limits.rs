@@ -6,7 +6,10 @@ use hls_runtime::client::{Error, HlsClient, HlsClientConfig, ResourceId};
 use url::Url;
 
 fn config() -> HlsClientConfig {
-    HlsClientConfig::new(Url::parse("http://origin/live/media.m3u8").expect("URL"))
+    HlsClientConfig::new(
+        Url::parse("http://origin/live/media.m3u8").expect("URL"),
+        test_harness::collect::ts_limits(),
+    )
 }
 
 /// One segment playlist carrying an `EXT-X-MAP` (so the segment body is

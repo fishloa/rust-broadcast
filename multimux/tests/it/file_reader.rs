@@ -203,7 +203,7 @@ fn unsupported_fixtures_yield_distinct_format_errors() {
 /// against is this decode order, unsorted.
 fn source_track_dts(rel: &str, track_id: TrackId) -> Vec<i64> {
     let bytes = std::fs::read(fixture(rel)).unwrap();
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     demux.feed(&bytes).expect("valid timing");
     // End of input: the source's own sample set includes the access units the
     // demux holds back until `finish()`.
@@ -263,7 +263,7 @@ async fn ts_with_a_silent_declared_pid_publishes_everything_at_end_of_input() {
         return;
     };
     let bytes = std::fs::read(&path).unwrap();
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     demux.feed(&bytes).expect("valid timing");
     demux.finish().expect("valid timing");
     let mut expected: std::collections::BTreeMap<TrackId, usize> = Default::default();
@@ -475,7 +475,7 @@ async fn loop_preserves_dts_monotonicity_across_boundary() {
 /// Count every sample the source file yields (all tracks).
 fn source_sample_count(rel: &str) -> usize {
     let bytes = std::fs::read(fixture(rel)).unwrap();
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     demux.feed(&bytes).expect("valid timing");
     demux.finish().expect("valid timing");
     let mut n = 0usize;
@@ -637,7 +637,7 @@ async fn random_bytes_yield_a_probe_error_never_panic() {
 /// floor that the pass-1 duration alone would satisfy.
 fn fixture_content_duration_secs(rel: &str) -> f64 {
     let bytes = std::fs::read(fixture(rel)).unwrap();
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     demux.feed(&bytes).expect("valid timing");
     let mut spans: std::collections::HashMap<TrackId, (i64, i64, u32)> =
         std::collections::HashMap::new(); // track_id -> (first, last, timescale)
@@ -905,7 +905,7 @@ async fn count_published(
 
 /// Every timed (PTS-carrying) sample `bytes` demuxes into.
 fn timed_sample_count(bytes: &[u8]) -> usize {
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     demux.feed(bytes).expect("valid timing");
     demux.finish().expect("valid timing");
     let mut count = 0usize;

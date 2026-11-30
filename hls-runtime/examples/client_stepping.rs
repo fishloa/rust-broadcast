@@ -25,6 +25,11 @@ use media_plane::ids::{PartIndex, SegmentSeq};
 use media_plane::trunk::{PartEntry, SegmentEntry, Trunk, TrunkConfig};
 use url::Url;
 
+/// This client's bounds for classic-TS segments: no PES ceiling, 4 MiB of
+/// probe backlog per PID, 64 MiB across PIDs, 4 MiB for unclaimed PIDs.
+const TS_LIMITS: transmux::TsDemuxLimits =
+    transmux::TsDemuxLimits::new(None, 4 << 20, 64 << 20, 4 << 20);
+
 const PLAYLIST_URL: &str = "http://origin/live/media.m3u8";
 
 fn nz(n: usize) -> NonZeroUsize {
@@ -101,6 +106,7 @@ fn main() {
 
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(PLAYLIST_URL).expect("playlist URL"),
+        TS_LIMITS,
     ));
 
     // The client always seeds a plain (non-blocking) GET first — it hasn't

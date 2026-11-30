@@ -123,7 +123,8 @@ fn assemble(mut demux: StreamingTsDemux) -> Media {
 }
 
 fn feed_in_chunks(data: &[u8], chunk_size: usize) -> Media {
-    let mut demux = StreamingTsDemux::new().with_strict_pmt_order();
+    let mut demux =
+        StreamingTsDemux::new(test_harness::collect::ts_limits()).with_strict_pmt_order();
     for chunk in data.chunks(chunk_size.max(1)) {
         demux.feed(chunk).expect("valid timing");
     }
@@ -197,7 +198,7 @@ fn chunk_boundary_equivalence_matches_batch() {
 fn m6_single_track_added_covers_every_live_pid_incl_data_tracks() {
     let data = read(&fixtures_ts_dir().join("m6-single.ts"));
 
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     demux.feed(&data).expect("valid timing");
     demux.finish().expect("valid timing");
     let mut added: Vec<TrackSpec> = Vec::new();
@@ -233,7 +234,7 @@ fn m6_single_track_added_covers_every_live_pid_incl_data_tracks() {
 fn france_discontinuity_fixture_fires_discontinuity_event() {
     let data = read(&fixtures_ts_dir().join("france-pcr-discontinuity.ts"));
 
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     demux.feed(&data).expect("valid timing");
     demux.finish().expect("valid timing");
     let mut saw_discontinuity = false;
@@ -255,7 +256,7 @@ fn h264_aac_pcr_event_count_matches_batch_media_pcr_len() {
         test_harness::collect::media_from_ts(&data).expect("batch demux of h264-aac.ts");
     assert!(!batch.pcr.is_empty(), "h264-aac.ts must carry PCR");
 
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     demux.feed(&data).expect("valid timing");
     demux.finish().expect("valid timing");
     let mut pcr_events = 0usize;
@@ -291,7 +292,7 @@ fn bounded_memory_smoke_double_feed_eager_poll() {
     let single_sample_count: usize = single.tracks.iter().map(|t| t.samples.len()).sum();
     assert!(single_sample_count > 0, "single pass must yield samples");
 
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut sample_count = 0usize;
     for chunk in doubled.chunks(188) {
         demux.feed(chunk).expect("valid timing");
@@ -337,7 +338,7 @@ fn finish_flushes_trailing_partial_access_unit_only_at_finish() {
     let oracle_total: usize = oracle.tracks.iter().map(|t| t.samples.len()).sum();
     assert!(oracle_total > 0, "truncated input must still yield samples");
 
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     demux.feed(&truncated).expect("valid timing");
     let mut before_count = 0usize;
     while let Some(event) = demux.poll_event() {

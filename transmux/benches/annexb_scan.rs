@@ -13,6 +13,11 @@ use broadcast_bitstream::annexb::{annexb_to_length_prefixed, length_prefixed_to_
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use transmux::{CodecConfig, StreamingTsDemux};
 
+/// This program's Transport Stream bounds: no PES ceiling, 4 MiB of probe
+/// backlog per PID, 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed.
+const TS_LIMITS: transmux::TsDemuxLimits =
+    transmux::TsDemuxLimits::new(None, 4 << 20, 64 << 20, 4 << 20);
+
 // ── Fixtures (shared /fixtures/ts/) ─────────────────────────────────────────
 
 /// Real H.264 broadcast captures.
@@ -64,7 +69,7 @@ fn bench_streaming_ts_demux(c: &mut Criterion) {
         group.throughput(Throughput::Bytes(ts.len() as u64));
         group.bench_function(name, |b| {
             b.iter(|| {
-                let mut demux = StreamingTsDemux::new();
+                let mut demux = StreamingTsDemux::new(TS_LIMITS);
                 demux.feed(black_box(&ts)).expect("valid timing");
                 demux.finish().expect("valid timing");
                 let mut events = 0u64;

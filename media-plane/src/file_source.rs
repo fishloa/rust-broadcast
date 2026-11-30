@@ -17,7 +17,9 @@ use broadcast_common::{Demand, Stage, Timestamp};
 use broadcast_core::timescale::{Rounding, Timescale, rescale_u64};
 use container_probe::{Format, IsobmffLayout, Probe};
 use thiserror::Error;
-use transmux::{DemuxEvent, Sample, StreamingFlvDemux, StreamingTsDemux, TrackId, TrackSpec};
+use transmux::{
+    DemuxEvent, Sample, StreamingFlvDemux, StreamingTsDemux, TrackId, TrackSpec, TsDemuxLimits,
+};
 
 use crate::ingress::{IngestSession, ProgramId, SessionEvent};
 use crate::trunk::RetentionClass;
@@ -471,10 +473,11 @@ pub fn select_demuxer(
 /// Identify `bytes` (the whole file, never a prefix) with `container-probe`
 /// and demux it: [`demux_identified`] for a settled verdict, and a distinct
 /// [`FileReaderError`] for every verdict that cannot name a demuxer.
-/// CPU-heavy and synchronous: a host runs it off its async workers.
-pub fn probe_and_demux(bytes: &[u8]) -> Result<ParsedFile, FileReaderError> {
+/// CPU-heavy and synchronous: a host runs it off its async workers. A TS file
+/// is demuxed within the caller's `limits`.
+pub fn probe_and_demux(bytes: &[u8], limits: TsDemuxLimits) -> Result<ParsedFile, FileReaderError> {
     match container_probe::probe_with_budget(bytes, bytes.len()) {
-        Probe::Identified { format, detail, .. } => demux_identified(bytes, format, detail),
+        Probe::Identified { format, detail, .. } => demux_identified(bytes, format, detail, limits),
         Probe::Ambiguous { candidates, .. } => Err(FileReaderError::AmbiguousProbe {
             candidates: candidates
                 .iter()
@@ -569,11 +572,12 @@ pub fn demux_identified(
     bytes: &[u8],
     format: Format,
     detail: container_probe::Detail,
+    limits: TsDemuxLimits,
 ) -> Result<ParsedFile, FileReaderError> {
     // `MpegTs` always carries a `Detail::Ts { .. }`; the format arm below
     // routes by the demuxer selection and the Ts detail is ignored.
     match select_demuxer(format, detail)? {
-        DemuxerKind::StreamingTs => demux_streaming_ts(bytes).map_err(map_demux_error),
+        DemuxerKind::StreamingTs => demux_streaming_ts(bytes, limits).map_err(map_demux_error),
         // An MP4 is streamed by `StreamingFileSession` over
         // `Mp4Demux::seekable`; the whole-buffer path has no arm for it.
         DemuxerKind::Fmp4 | DemuxerKind::Progressive | DemuxerKind::Mp4 => {
@@ -619,8 +623,8 @@ fn map_demux_error(e: DemuxError) -> FileReaderError {
 }
 
 /// Feed a whole TS file through [`StreamingTsDemux`] and collect its tracks.
-fn demux_streaming_ts(bytes: &[u8]) -> Result<ParsedFile, DemuxError> {
-    let mut demux = StreamingTsDemux::new();
+fn demux_streaming_ts(bytes: &[u8], limits: TsDemuxLimits) -> Result<ParsedFile, DemuxError> {
+    let mut demux = StreamingTsDemux::new(limits);
     demux.feed(bytes).map_err(DemuxError::Transmux)?;
     // End of input: without `finish()` the demux never announces a track whose
     // sibling PID stayed silent and never emits each live track's held-back
@@ -1041,7 +1045,7 @@ mod tests {
     /// Demux a real TS fixture into a `ParsedFile`.
     fn demux_fixture() -> ParsedFile {
         let bytes = std::fs::read(test_fixtures::path("ts/h264-aac.ts")).expect("read fixture");
-        probe_and_demux(&bytes).expect("demux fixture")
+        probe_and_demux(&bytes, test_harness::collect::ts_limits()).expect("demux fixture")
     }
 
     /// A pass span is a `Duration` whose value is exactly `span_ticks /
@@ -1603,7 +1607,10 @@ mod tests {
     #[test]
     fn probe_and_demux_reports_a_too_short_file() {
         let bytes = [0u8; 3];
-        match probe_and_demux(&bytes).err().expect("3 bytes cannot demux") {
+        match probe_and_demux(&bytes, test_harness::collect::ts_limits())
+            .err()
+            .expect("3 bytes cannot demux")
+        {
             FileReaderError::FileTooShortToIdentify {
                 need_at_least,
                 file_bytes,
@@ -1634,7 +1641,10 @@ mod tests {
             bytes[o + 4] = ((ADTS_LEN >> 3) & 0xFF) as u8;
             bytes[o + 5] = ((ADTS_LEN & 0x07) as u8) << 5;
         }
-        match probe_and_demux(&bytes).err().expect("the tie cannot demux") {
+        match probe_and_demux(&bytes, test_harness::collect::ts_limits())
+            .err()
+            .expect("the tie cannot demux")
+        {
             FileReaderError::AmbiguousProbe { candidates } => {
                 assert!(
                     candidates.iter().any(|c| c == "MpegTs"),

@@ -36,8 +36,11 @@
 //! use hls_runtime::client::{Action, HlsClient};
 //! use url::Url;
 //!
+//! // The caller's bounds for classic-TS segments.
+//! let ts_limits = transmux::TsDemuxLimits::new(None, 4 << 20, 64 << 20, 4 << 20);
 //! let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
 //!     Url::parse("http://origin/live/stream.m3u8").unwrap(),
+//!     ts_limits,
 //! ));
 //! // The caller performs this GET; here we just inspect the first action.
 //! match client.poll() {

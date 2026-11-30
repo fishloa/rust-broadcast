@@ -38,6 +38,7 @@ fn window(first: u64, entries: &[(&str, u32)]) -> String {
 fn second_window_outputs(first: &str, second: &str) -> Vec<Output> {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        test_harness::collect::ts_limits(),
     ));
     drain(&mut client);
     client.on_playlist(first.as_bytes()).unwrap();
@@ -77,6 +78,7 @@ fn map_playlist(key_lines: &str) -> String {
 fn a_later_identity_key_line_replaces_the_earlier_key_for_the_init() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        test_harness::collect::ts_limits(),
     ));
     drain(&mut client);
     client
@@ -92,6 +94,7 @@ fn a_later_identity_key_line_replaces_the_earlier_key_for_the_init() {
 fn a_non_identity_key_line_leaves_the_identity_key_in_effect() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
+        test_harness::collect::ts_limits(),
     ));
     drain(&mut client);
     client
@@ -116,6 +119,7 @@ fn an_unusable_identity_key_line_fails_the_playlist_instead_of_keeping_the_earli
     ] {
         let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
             Url::parse(URL).expect("URL"),
+            test_harness::collect::ts_limits(),
         ));
         drain(&mut client);
         let result = client.on_playlist(map_playlist(bad).as_bytes());

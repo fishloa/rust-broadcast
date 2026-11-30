@@ -128,7 +128,7 @@ impl TsUdpRoute {
         let mut config = Config::relay();
         config.kind = SourceKind::Udp;
         config.max_queued_bytes = crate::source::LIVE_EVENT_QUEUE_BYTES;
-        config.ts_http.max_pes_unit_bytes = self.max_pes_unit_bytes;
+        config.ts_http.ts_demux = crate::source::ts_demux_limits(self.max_pes_unit_bytes);
         crate::source::udp::apply_socket_options(&mut config, &self.socket)?;
         Ok(config)
     }

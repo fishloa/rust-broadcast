@@ -158,7 +158,7 @@ fn a_cenc_fragmented_mp4_decrypts_to_ts_under_the_budget() {
 fn scan_ts(path: &Path, edges: usize) -> (BTreeMap<u32, u64>, Vec<u32>, Vec<u32>) {
     let mut file = File::open(path).expect("open the output TS");
     let mut buf = vec![0u8; READ_CHUNK_BYTES];
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut counts = BTreeMap::new();
     let mut head = Vec::new();
     let mut tail: VecDeque<u32> = VecDeque::new();

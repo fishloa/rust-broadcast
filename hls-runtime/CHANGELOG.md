@@ -28,6 +28,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- `HlsClientConfig::new(playlist_url, ts_demux)` takes the classic-TS demux bounds (`transmux::TsDemuxLimits`); `HlsClientConfig::max_pes_unit_bytes` and `with_max_pes_unit_bytes` are replaced by the `ts_demux` field. The origin demuxes its own TS segments within bounds taken from the segment's length (#4378).
 - `VariantPolicy` is deleted: the master-playlist limits are
   `broadcast_common::abr::Policy` now (`HlsClientConfig::variant_policy` and
   `with_variant_policy` take it; `max_bandwidth` is a `u64` and

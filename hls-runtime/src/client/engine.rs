@@ -4,7 +4,6 @@ use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use container_probe::segment;
-use core::num::NonZeroUsize;
 use core::time::Duration;
 use mpeg_ts::ts::TS_SYNC_BYTE;
 use transmux::TrackId;
@@ -21,7 +20,7 @@ use broadcast_hls::{
 use isobmff::cenc::KEY_LEN;
 use transmux::sample_aes::{BLOCK_LEN, aes128_decrypt_segment};
 use transmux::segment_demux::{SegmentDemux, SegmentEvents, TrackChange, skipped_from_reason};
-use transmux::{AbandonReason, DemuxEvent, Sample, StreamingTsDemux, TrackSpec};
+use transmux::{AbandonReason, DemuxEvent, Sample, StreamingTsDemux, TrackSpec, TsDemuxLimits};
 
 use super::action::{Action, BlockingReload, KeyId, ResourceId};
 use super::error::{Error, Result};
@@ -427,9 +426,8 @@ pub struct HlsClient {
     base_override: Option<Url>,
     variant_policy: abr::Policy,
     limits: Limits,
-    /// Caller-supplied ceiling on one PID's in-progress PES buffer in the
-    /// classic-TS demuxer; `None` is unlimited.
-    max_pes_unit_bytes: Option<NonZeroUsize>,
+    /// The caller's bounds for the classic-TS demuxer.
+    ts_demux_limits: TsDemuxLimits,
     /// What each damage report means for this client.
     damage_policy: broadcast_core::damage::DamagePolicy,
     /// How far a segment's demuxed media may differ from its `EXTINF` before
@@ -553,10 +551,10 @@ pub struct HlsClientConfig {
     /// parser accepts, and the largest resource body [`HlsClient::on_resource`]
     /// accepts (audit 20 finding 41, issue #2852).
     pub limits: Limits,
-    /// Caller-supplied ceiling on one PID's in-progress PES buffer in the
-    /// classic-TS demuxer; `None` (the default) is unlimited. A caller whose
-    /// segments arrive over a network supplies one.
-    pub max_pes_unit_bytes: Option<NonZeroUsize>,
+    /// The caller's bounds for the classic-TS demuxer (the PES ceiling, the
+    /// probe backlogs and the unattributed buffer). A caller whose segments
+    /// arrive over a network sets a PES ceiling.
+    pub ts_demux: TsDemuxLimits,
     /// What each damage report means: `Report` (the default for everything)
     /// publishes it as [`Output::Damage`] and keeps playing; `Fail` stops the
     /// client at the report and returns [`crate::client::Error::Damage`]
@@ -571,14 +569,15 @@ pub struct HlsClientConfig {
 }
 
 impl HlsClientConfig {
-    /// A config following `playlist_url` with the default [`abr::Policy`].
-    pub fn new(playlist_url: Url) -> Self {
+    /// A config following `playlist_url` with the default [`abr::Policy`],
+    /// demuxing classic-TS segments within the caller's `ts_demux` bounds.
+    pub fn new(playlist_url: Url, ts_demux: TsDemuxLimits) -> Self {
         HlsClientConfig {
             playlist_url,
             variant_policy: abr::Policy::default(),
             playlist_base: None,
             limits: Limits::default(),
-            max_pes_unit_bytes: None,
+            ts_demux,
             damage_policy: broadcast_core::damage::DamagePolicy::new(),
             segment_duration_tolerance: None,
         }
@@ -588,13 +587,6 @@ impl HlsClientConfig {
     #[must_use]
     pub fn with_limits(mut self, limits: Limits) -> Self {
         self.limits = limits;
-        self
-    }
-
-    /// Replace [`HlsClientConfig::max_pes_unit_bytes`].
-    #[must_use]
-    pub fn with_max_pes_unit_bytes(mut self, max_pes_unit_bytes: Option<NonZeroUsize>) -> Self {
-        self.max_pes_unit_bytes = max_pes_unit_bytes;
         self
     }
 
@@ -650,7 +642,7 @@ impl HlsClient {
             base_override: config.playlist_base,
             variant_policy: config.variant_policy,
             limits: config.limits,
-            max_pes_unit_bytes: config.max_pes_unit_bytes,
+            ts_demux_limits: config.ts_demux,
             damage_policy: config.damage_policy,
             segment_duration_tolerance: config.segment_duration_tolerance,
             reported_diagnostics: BTreeSet::new(),
@@ -2723,10 +2715,10 @@ impl HlsClient {
     /// first samples and again whenever the track set (a new PID, a codec
     /// change) makes the re-synthesized init differ from the last one.
     fn demux_and_emit_ts(&mut self, id: ResourceId, bytes: &[u8]) -> Result<()> {
-        let max_pes_unit_bytes = self.max_pes_unit_bytes;
-        let TsDemuxState(demux) = self.ts_demux.get_or_insert_with(|| {
-            TsDemuxState(StreamingTsDemux::new().with_max_pes_unit_bytes(max_pes_unit_bytes))
-        });
+        let limits = self.ts_demux_limits;
+        let TsDemuxState(demux) = self
+            .ts_demux
+            .get_or_insert_with(|| TsDemuxState(StreamingTsDemux::new(limits)));
         demux
             .feed(bytes)
             .map_err(|source| super::Error::Demux { id, source })?;
@@ -3279,7 +3271,10 @@ mod tests {
     use transmux::sample_aes::aes128_encrypt_segment;
 
     fn config(url: &str) -> HlsClientConfig {
-        HlsClientConfig::new(Url::parse(url).expect("test URL"))
+        HlsClientConfig::new(
+            Url::parse(url).expect("test URL"),
+            test_harness::collect::ts_limits(),
+        )
     }
 
     // Audit 20 finding 52 (#2863): the reload cadence is derived from the

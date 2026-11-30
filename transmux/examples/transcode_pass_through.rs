@@ -33,6 +33,11 @@ use transmux::{
     codec_parameters_from_track,
 };
 
+/// This program's Transport Stream bounds: no PES ceiling, 4 MiB of probe
+/// backlog per PID, 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed.
+const TS_LIMITS: transmux::TsDemuxLimits =
+    transmux::TsDemuxLimits::new(None, 4 << 20, 64 << 20, 4 << 20);
+
 /// The audio format the "encoder" claims.
 const OUTPUT_RATE: u32 = 48_000;
 /// Its media timescale, in ticks per second.
@@ -114,7 +119,7 @@ type Demuxed = (Vec<TrackSpec>, Vec<(TrackId, Sample)>);
 
 /// Demux the fixture into its announced tracks and their samples.
 fn demux(ts: &[u8]) -> Result<Demuxed, transmux::Error> {
-    let mut demux = transmux::StreamingTsDemux::new();
+    let mut demux = transmux::StreamingTsDemux::new(TS_LIMITS);
     let mut specs = Vec::new();
     let mut samples = Vec::new();
     demux.feed(ts)?;

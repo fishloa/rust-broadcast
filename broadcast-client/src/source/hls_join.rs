@@ -48,7 +48,7 @@ mod tests {
 
     fn real_video_track() -> Real {
         let bytes = test_fixtures::read(FIXTURE);
-        let mut demux = StreamingTsDemux::new();
+        let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
         demux.feed(&bytes).expect("valid timing");
         let mut spec: Option<TrackSpec> = None;
         let mut rap: Option<Sample> = None;

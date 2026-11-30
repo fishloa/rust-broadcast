@@ -2393,9 +2393,10 @@ pub struct Config {
     /// Ceiling on the in-progress PES unit a network TS source
     /// ([`InputSpec::TsUdp`], [`InputSpec::TsHttp`], [`InputSpec::Srt`],
     /// [`InputSpec::HlsPull`]) may accumulate for one PID — see
-    /// `media_plane::ts_session::TsIngestSession::with_max_pes_unit_bytes`
-    /// and `broadcast_client::tshttp::Config::max_pes_unit_bytes`. `None`
-    /// leaves the demux's unlimited default. Defaults to
+    /// `transmux::TsDemuxLimits::max_pes_unit_bytes`, which this crate
+    /// passes to `media_plane::ts_session::TsIngestSession::new` and
+    /// `broadcast_client::tshttp::Config::ts_demux`. `None` sets no
+    /// ceiling. Defaults to
     /// [`DEFAULT_MAX_INGEST_PES_UNIT_BYTES`] (4 MiB), the bound every
     /// network TS source applied before this field existed, so an existing
     /// config keeps it; a caller may raise it, lower it, or set `None` to

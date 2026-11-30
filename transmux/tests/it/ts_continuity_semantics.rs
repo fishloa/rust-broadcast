@@ -74,7 +74,7 @@ fn pay(pid: u16, cc: u8) -> [u8; TS] {
 
 /// `(pid, packet_index, expected, got)` for every continuity gap raised.
 fn gaps(packets: &[[u8; TS]]) -> Vec<(u16, u64, u8, u8)> {
-    let mut d = StreamingTsDemux::new();
+    let mut d = StreamingTsDemux::new(test_harness::collect::ts_limits());
     for p in packets {
         d.feed(p).expect("valid timing");
     }
@@ -396,7 +396,7 @@ struct DegradationRun {
 }
 
 fn run_degradation(ts: &[u8]) -> DegradationRun {
-    let mut d = StreamingTsDemux::new();
+    let mut d = StreamingTsDemux::new(test_harness::collect::ts_limits());
     d.feed(ts).expect("valid timing");
     d.finish().expect("valid timing");
     let mut video = None;

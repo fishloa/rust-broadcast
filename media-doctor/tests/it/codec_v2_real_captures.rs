@@ -50,7 +50,7 @@ fn mismatch_findings(bytes: &[u8]) -> Vec<media_doctor::Finding> {
     let mut report = Report::new();
     let diagnostics: &[&dyn Diagnostic] = &[
         &CodecSignallingCheck,
-        &FpsCadenceCheck,
+        &FpsCadenceCheck::new(test_harness::collect::ts_limits()),
         &ParamSetsCheck,
         &InterlaceCheck,
     ];

@@ -72,7 +72,8 @@ fn emitted(event: SessionEvent) -> Option<Emitted> {
 
 /// The reference path: demux the whole buffer, then replay it three passes.
 fn old_path(bytes: &[u8]) -> Vec<Emitted> {
-    let parsed = probe_and_demux(bytes).expect("whole-file demux");
+    let parsed =
+        probe_and_demux(bytes, test_harness::collect::ts_limits()).expect("whole-file demux");
     let mut session = FileIngestSession::new(parsed, ProgramId(0), true, false)
         .expect("the fixture has playable samples");
     let mut out = Vec::new();

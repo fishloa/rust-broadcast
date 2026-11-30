@@ -720,7 +720,7 @@ mod tests {
 
             let nz = |n: usize| NonZeroUsize::new(n).unwrap();
             let mut driver = IngestDriver::new(
-                TsIngestSession::new(),
+                TsIngestSession::new(test_harness::collect::ts_limits()),
                 media_plane::IngestConfig::new(HandshakePolicy::establish_by(
                     broadcast_common::Timestamp::from_nanos(u64::MAX),
                 ))

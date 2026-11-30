@@ -79,7 +79,7 @@ fn eac3_cc_gap_in_next_pes_drops_the_held_intact_access_unit() {
     assert_eq!(got.len(), 156, "only the damaged PES's access unit is lost");
 
     // Same through the streaming demuxer.
-    let mut d = StreamingTsDemux::new();
+    let mut d = StreamingTsDemux::new(test_harness::collect::ts_limits());
     d.feed(&damaged).expect("valid timing");
     d.finish().expect("valid timing");
     let mut n = 0;

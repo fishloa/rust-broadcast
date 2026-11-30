@@ -13,7 +13,10 @@ use url::Url;
 const URL: &str = "http://origin/live/media.m3u8";
 
 fn config() -> HlsClientConfig {
-    HlsClientConfig::new(Url::parse(URL).expect("URL"))
+    HlsClientConfig::new(
+        Url::parse(URL).expect("URL"),
+        test_harness::collect::ts_limits(),
+    )
 }
 
 fn playlist(first: u64, count: u64, target: u32, endlist: bool) -> String {

@@ -72,7 +72,7 @@ fn driver_backed_route_serves_real_media_through_ll_hls() {
             .with_window_segments(8),
     );
     let mut driver = IngestDriver::new(
-        TsIngestSession::new(),
+        TsIngestSession::new(test_harness::collect::ts_limits()),
         media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
     );
     let mut published = HashSet::new();
@@ -113,7 +113,7 @@ fn driver_backed_route_serves_real_media_through_ll_hls() {
 fn burst_driver(frames: u32) -> IngestDriver<TsIngestSession> {
     let ring = |n: usize| std::num::NonZeroUsize::new(n).expect("non-zero ring");
     let mut driver = IngestDriver::new(
-        TsIngestSession::new(),
+        TsIngestSession::new(test_harness::collect::ts_limits()),
         media_plane::IngestConfig::new(handshake()).with_trunk(
             media_plane::trunk::TrunkConfig::default()
                 .with_timed_capacity(ring(8192))
@@ -210,7 +210,7 @@ fn drive_program_segmenters_bumps_parts_and_segments_produced_counters() {
     )
     .with_name("segment-metrics-probe-route");
     let mut driver = IngestDriver::new(
-        TsIngestSession::new(),
+        TsIngestSession::new(test_harness::collect::ts_limits()),
         media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
     );
     let mut published = HashSet::new();
@@ -273,7 +273,7 @@ fn samples_published_in_the_same_feed_as_new_program_are_still_segmented() {
             .with_window_segments(8),
     );
     let mut driver = IngestDriver::new(
-        TsIngestSession::new(),
+        TsIngestSession::new(test_harness::collect::ts_limits()),
         media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
     );
     let mut published = HashSet::new();
@@ -310,7 +310,7 @@ fn segmenter_feeds_the_same_trunk_the_driver_writes_samples_into() {
             .with_window_segments(8),
     );
     let mut driver = IngestDriver::new(
-        TsIngestSession::new(),
+        TsIngestSession::new(test_harness::collect::ts_limits()),
         media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
     );
     let mut published = HashSet::new();
@@ -2062,7 +2062,7 @@ fn an_idle_route_creates_no_production_counters() {
     )
     .with_name("segment-idle-metrics-probe");
     let driver = IngestDriver::new(
-        TsIngestSession::new(),
+        TsIngestSession::new(test_harness::collect::ts_limits()),
         media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
     );
     let mut segmenters = HashMap::new();
@@ -2096,7 +2096,7 @@ fn flushing_a_finished_program_counts_its_parts_and_segments() {
     )
     .with_name("segment-flush-metrics-probe");
     let mut driver = IngestDriver::new(
-        TsIngestSession::new(),
+        TsIngestSession::new(test_harness::collect::ts_limits()),
         media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
     );
     let mut published = HashSet::new();

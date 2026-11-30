@@ -47,7 +47,7 @@ use crate::progressive::ProgressiveMuxStage;
 use crate::ps_demux::{PsDemuxLimits, StreamingPsDemux};
 use crate::segment_log::{PeriodBoundary, SegmentSummaryLog};
 use crate::segmenter::{MediaClock, Segmenter, choose_anchor};
-use crate::ts_demux::StreamingTsDemux;
+use crate::ts_demux::{StreamingTsDemux, TsDemuxLimits};
 use crate::ts_hls::StreamingTsHlsSegmenter;
 use crate::ts_mux::{DEFAULT_PSI_INTERVAL, TsMuxStage};
 #[cfg(feature = "cenc")]
@@ -1702,6 +1702,11 @@ const DEFAULT_MOVIE_TIMESCALE_TS: Timescale = broadcast_core::timescale!(DEFAULT
 /// Bytes read from an input to answer one container probe step.
 const PROBE_STEP_BYTES: usize = 4096;
 
+/// The CLI's Transport Stream bounds: no PES ceiling (a file or standard
+/// input, as before), 4 MiB of probe backlog per PID, 64 MiB across all PIDs
+/// and 4 MiB of payload for PIDs no PMT has claimed yet.
+const CLI_TS_DEMUX_LIMITS: TsDemuxLimits = TsDemuxLimits::new(None, 4 << 20, 64 << 20, 4 << 20);
+
 /// The CLI's read window for a forward-only MP4 (standard input): samples are
 /// emitted once their batch spans 1 MiB.
 const CLI_MP4_READ_WINDOW: usize = 1 << 20;
@@ -1808,7 +1813,7 @@ fn drive_seekable<R: Read + Seek>(
     let mut buf = vec![0u8; READ_CHUNK_BYTES];
     match container {
         Container::MpegTs => {
-            let mut demux = StreamingTsDemux::new();
+            let mut demux = StreamingTsDemux::new(CLI_TS_DEMUX_LIMITS);
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {
@@ -1922,7 +1927,7 @@ fn drive_forward<R: Read>(
     let mut buf = vec![0u8; READ_CHUNK_BYTES];
     match container {
         Container::MpegTs => {
-            let mut demux = StreamingTsDemux::new();
+            let mut demux = StreamingTsDemux::new(CLI_TS_DEMUX_LIMITS);
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {

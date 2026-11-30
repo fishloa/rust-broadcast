@@ -50,7 +50,11 @@ fn run(mut demux: StreamingTsDemux, data: &[u8], drain: bool) -> (Vec<DemuxEvent
 #[test]
 fn default_is_unbounded_and_unchanged() {
     let data = lossy_input();
-    let (events, dropped) = run(StreamingTsDemux::new(), &data, false);
+    let (events, dropped) = run(
+        StreamingTsDemux::new(test_harness::collect::ts_limits()),
+        &data,
+        false,
+    );
     let degraded = events.iter().filter(|e| is_degraded(e)).count();
     assert!(
         degraded > 50,
@@ -63,12 +67,16 @@ fn default_is_unbounded_and_unchanged() {
 fn cap_bounds_undrained_queue_and_counts_overflow() {
     const CAP: usize = 10;
     let data = lossy_input();
-    let (all, _) = run(StreamingTsDemux::new(), &data, false);
+    let (all, _) = run(
+        StreamingTsDemux::new(test_harness::collect::ts_limits()),
+        &data,
+        false,
+    );
     let total_degraded = all.iter().filter(|e| is_degraded(e)).count();
     assert!(total_degraded > CAP * 3);
 
     let (capped, dropped) = run(
-        StreamingTsDemux::new().with_max_degraded_events(CAP),
+        StreamingTsDemux::new(test_harness::collect::ts_limits()).with_max_degraded_events(CAP),
         &data,
         false,
     );
@@ -89,9 +97,13 @@ fn cap_bounds_undrained_queue_and_counts_overflow() {
 #[test]
 fn drained_caller_is_unaffected_by_a_generous_cap() {
     let data = lossy_input();
-    let (plain, _) = run(StreamingTsDemux::new(), &data, true);
+    let (plain, _) = run(
+        StreamingTsDemux::new(test_harness::collect::ts_limits()),
+        &data,
+        true,
+    );
     let (capped, dropped) = run(
-        StreamingTsDemux::new().with_max_degraded_events(1000),
+        StreamingTsDemux::new(test_harness::collect::ts_limits()).with_max_degraded_events(1000),
         &data,
         true,
     );

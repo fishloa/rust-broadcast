@@ -168,7 +168,7 @@ pub(crate) async fn ingest_run(
     use media_plane::ts_session::TsIngestSession;
 
     let mut driver = IngestDriver::new(
-        TsIngestSession::new(),
+        TsIngestSession::new(test_harness::collect::ts_limits()),
         media_plane::IngestConfig::new(HandshakePolicy::establish_by(
             broadcast_common::Timestamp::from_nanos(u64::MAX),
         ))

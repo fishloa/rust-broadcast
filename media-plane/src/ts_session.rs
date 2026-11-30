@@ -50,7 +50,6 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
-use std::num::NonZeroUsize;
 use transmux::{ProgramNumber, TrackId};
 
 use crate::ingress::{IngestSession, ProgramId, SessionEvent};
@@ -58,7 +57,7 @@ use crate::trunk::RetentionClass;
 use broadcast_common::{Demand, Stage, Timestamp};
 
 use transmux::pipeline::{Sample, TrackSpec};
-use transmux::{DemuxEvent, StreamingTsDemux};
+use transmux::{DemuxEvent, StreamingTsDemux, TsDemuxLimits};
 
 /// Largest read a transport should hand [`TsIngestSession::feed`] at a time; the session's [`Demand`].
 pub const MAX_TS_READ: usize = 65_536;
@@ -458,20 +457,14 @@ impl TsIngestSession {
         self
     }
 
-    /// Bound one PID's in-progress PES buffer at `max` bytes; `None` (the
-    /// default) is unlimited. A transport whose bytes arrive over a network
-    /// supplies a ceiling here and gets the demux's `BudgetExceeded` event for
-    /// an access unit above it; the library chooses no number.
-    #[must_use]
-    pub fn with_max_pes_unit_bytes(mut self, max: Option<NonZeroUsize>) -> Self {
-        self.demux = StreamingTsDemux::new().with_max_pes_unit_bytes(max);
-        self
-    }
-
-    /// Construct a fresh session — performs no I/O.
-    pub fn new() -> Self {
+    /// Construct a fresh session bounded by the caller's demuxer `limits`
+    /// (the PES ceiling, the probe backlogs and the unattributed buffer); a
+    /// transport whose bytes arrive over a network sets a PES ceiling and
+    /// gets the demux's `BudgetExceeded` event for an access unit above it.
+    /// Performs no I/O.
+    pub fn new(limits: TsDemuxLimits) -> Self {
         TsIngestSession {
-            demux: StreamingTsDemux::new(),
+            demux: StreamingTsDemux::new(limits),
             tracker: ProgramTracker::new(),
             first_fed_at: None,
             silent_heads_released: false,
@@ -503,12 +496,6 @@ impl TsIngestSession {
         &mut self,
     ) -> Vec<std::sync::Arc<crate::file_source::FileReaderError>> {
         self.reader_errors.drain(..).collect()
-    }
-}
-
-impl Default for TsIngestSession {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -992,7 +979,7 @@ mod tests {
         use transmux::ll_hls::LlHlsSegmenter;
 
         let mut driver = IngestDriver::new(
-            TsIngestSession::new(),
+            TsIngestSession::new(test_harness::collect::ts_limits()),
             crate::IngestConfig::new(handshake()).with_trunk(trunk_config()),
         );
 
@@ -1157,7 +1144,7 @@ mod tests {
         use test_support::{handshake, trunk_config};
 
         let ts = stalled_head_ts_bytes();
-        let mut session = TsIngestSession::new();
+        let mut session = TsIngestSession::new(test_harness::collect::ts_limits());
         session
             .feed(&ts, Timestamp::ZERO)
             .expect("TS feed is infallible");
@@ -1184,7 +1171,7 @@ mod tests {
 
         // And through the driver: the programme's Trunk exists.
         let mut driver = IngestDriver::new(
-            TsIngestSession::new(),
+            TsIngestSession::new(test_harness::collect::ts_limits()),
             crate::IngestConfig::new(handshake()).with_trunk(trunk_config()),
         );
         driver.feed(&ts, Timestamp::ZERO);
@@ -1202,7 +1189,7 @@ mod tests {
     /// demux output, in emission order, plus how many samples the demux
     /// emitted *before* its first `TracksResolved`.
     fn raw_demux_samples(ts: &[u8], finish: bool) -> (TrackSamples, usize) {
-        let mut demux = StreamingTsDemux::new();
+        let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
         demux.feed(ts).expect("valid timing");
         if finish {
             demux.finish().expect("valid timing");
@@ -1234,7 +1221,7 @@ mod tests {
     /// way: a `Sample` never precedes its program's `NewProgram`, and a
     /// sample's track is one the program announced.
     fn session_samples(ts: &[u8], finish: bool) -> TrackSamples {
-        let mut session = TsIngestSession::new();
+        let mut session = TsIngestSession::new(test_harness::collect::ts_limits());
         session.feed(ts, Timestamp::ZERO).expect("infallible");
         if finish {
             session.finish().expect("infallible");
@@ -1355,7 +1342,7 @@ mod tests {
         let mut damaged = bytes.clone();
         damaged.drain(victim..victim + 2 * TS_PACKET);
 
-        let mut session = TsIngestSession::new();
+        let mut session = TsIngestSession::new(test_harness::collect::ts_limits());
         session.feed(&damaged, Timestamp::ZERO).expect("infallible");
         session.finish().expect("infallible");
         let mut events = Vec::new();
@@ -1413,7 +1400,7 @@ mod tests {
     fn finish_announces_programme_for_a_silent_declared_pid_synthetic() {
         let ts = stalled_head_ts_bytes_n(100);
         // Before finish nothing is announced (the premise of the bug).
-        let mut session = TsIngestSession::new();
+        let mut session = TsIngestSession::new(test_harness::collect::ts_limits());
         session.feed(&ts, Timestamp::ZERO).expect("infallible");
         let mut announced_before = false;
         while let Some(ev) = session.poll() {
@@ -1432,7 +1419,7 @@ mod tests {
     #[test]
     fn finish_twice_emits_nothing_more() {
         let ts = stalled_head_ts_bytes_n(100);
-        let mut session = TsIngestSession::new();
+        let mut session = TsIngestSession::new(test_harness::collect::ts_limits());
         session.feed(&ts, Timestamp::ZERO).expect("infallible");
         session.finish().expect("infallible");
         let mut first = 0usize;
@@ -1975,8 +1962,8 @@ mod tests {
     #[test]
     fn ts_session_forwards_the_backlog_drop_observer() {
         SESSION_BACKLOG_DROPS.store(0, std::sync::atomic::Ordering::SeqCst);
-        let mut session =
-            TsIngestSession::new().with_backlog_drop_observer(count_session_backlog_drops);
+        let mut session = TsIngestSession::new(test_harness::collect::ts_limits())
+            .with_backlog_drop_observer(count_session_backlog_drops);
         session
             .tracker
             .handle(DemuxEvent::TrackAdded(track_spec(TrackId::new(1))));
@@ -2005,7 +1992,7 @@ mod tests {
     /// `take_reader_errors` and drained by it.
     #[test]
     fn reader_errors_are_surfaced_then_drained() {
-        let mut session = TsIngestSession::new();
+        let mut session = TsIngestSession::new(test_harness::collect::ts_limits());
         session.push_demux_error(transmux::Error::LargesizeBufferTooShort { need: 8, have: 0 });
         let errors = session.take_reader_errors();
         assert_eq!(errors.len(), 1);
@@ -2025,7 +2012,7 @@ mod tests {
     fn silent_pid_release_waits_for_the_settle_time() {
         use test_support::build_ts_bytes;
         let ts = build_ts_bytes(TrackId::new(1), 0xAB, 4);
-        let mut session = TsIngestSession::new();
+        let mut session = TsIngestSession::new(test_harness::collect::ts_limits());
         session.feed(&ts, Timestamp::ZERO).expect("infallible");
         assert!(
             !session.silent_heads_released,
@@ -2050,7 +2037,7 @@ mod tests {
     /// The session's demand is one bounded read, `MAX_TS_READ`.
     #[test]
     fn ts_session_demand_is_one_max_read() {
-        let session = TsIngestSession::new();
+        let session = TsIngestSession::new(test_harness::collect::ts_limits());
         assert_eq!(MAX_TS_READ, 65_536);
         assert_eq!(session.demand(), Demand::new(MAX_TS_READ));
     }
