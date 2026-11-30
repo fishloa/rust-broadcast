@@ -70,6 +70,8 @@ All notable changes to this crate are documented here. The format follows
 
 ### Breaking
 
+- `ArchiveConfig::programme_service` is an `Option<ProgrammeService>` carrying the service id, the EIT section-gate bound and the `ResyncConfig`; `with_programme_service` takes a `ProgrammeService` and `ProgrammeLatch::new` takes one. `mpeg-ts` is now a normal dependency (#4384, #4399).
+
 - The library no longer chooses its own policy numbers. `ArchiveConfig::new`
   takes `store_retries` (the new `ArchiveConfig::store_retries`: how many
   times the `fs` recorder retries a segment whose store failed before it is a

@@ -278,6 +278,35 @@ impl RetentionLimits {
     }
 }
 
+/// The service whose EIT present/following event marks programme boundaries,
+/// and the bounds of the section demux and resynchroniser that follow it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ProgrammeService {
+    /// The service's `service_id`.
+    pub service_id: u16,
+    /// Distinct section-gate keys the EIT demux keeps.
+    pub section_gate_capacity: NonZeroUsize,
+    /// How the raw TS fed to the tracker is resynchronised.
+    pub resync: mpeg_ts::resync::ResyncConfig,
+}
+
+impl ProgrammeService {
+    /// Track `service_id` with the caller's gate and resync bounds.
+    #[must_use]
+    pub const fn new(
+        service_id: u16,
+        section_gate_capacity: NonZeroUsize,
+        resync: mpeg_ts::resync::ResyncConfig,
+    ) -> Self {
+        Self {
+            service_id,
+            section_gate_capacity,
+            resync,
+        }
+    }
+}
+
 /// Per-archive configuration: what the writer needs to know about the route's
 /// container, segmenter and retention policy.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -305,7 +334,7 @@ pub struct ArchiveConfig {
     /// boundaries. When set, the host must supply wall time with every
     /// segment (an `EXT-X-DATERANGE` requires a
     /// `EXT-X-PROGRAM-DATE-TIME`).
-    pub programme_service: Option<u16>,
+    pub programme_service: Option<ProgrammeService>,
     /// How many times the `fs` recorder retries one segment whose store
     /// failed before it drops it as a counted gap.
     pub store_retries: u8,
@@ -354,10 +383,10 @@ impl ArchiveConfig {
         self
     }
 
-    /// Opt into programme alignment for `service_id`.
+    /// Opt into programme alignment for `service`.
     #[must_use]
-    pub fn with_programme_service(mut self, service_id: u16) -> Self {
-        self.programme_service = Some(service_id);
+    pub fn with_programme_service(mut self, service: ProgrammeService) -> Self {
+        self.programme_service = Some(service);
         self
     }
 

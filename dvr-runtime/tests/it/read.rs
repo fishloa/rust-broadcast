@@ -342,7 +342,11 @@ fn a_period_playlist_exposes_its_programmes_and_wall_times() {
         parsed.programmes[0].scheduled_start,
         Some(jiff::Timestamp::from_millisecond(1_716_055_200_000).expect("ts"))
     );
-    let mut tracker = PresentEventTracker::new(1537);
+    let mut tracker = PresentEventTracker::new(
+        1537,
+        std::num::NonZeroUsize::MAX,
+        crate::support::programme(1537).resync,
+    );
     let change = present_event(
         &mut tracker,
         1537,

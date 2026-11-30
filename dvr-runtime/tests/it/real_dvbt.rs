@@ -1,5 +1,6 @@
 //! 8.3: the real DVB-T capture recorded and read back byte-exactly.
 
+use crate::support;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -290,7 +291,7 @@ fn the_eit_transition_closes_p0_and_opens_p1_with_the_new_event() {
         3,
     )
     .with_period_duration(Some(Duration::from_secs(3600)))
-    .with_programme_service(TF1);
+    .with_programme_service(support::programme(TF1));
     let mut recorder = FsRecorder::new(
         &root,
         ArchiveName::new("tf1").expect("name"),
