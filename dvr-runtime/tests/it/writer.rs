@@ -832,3 +832,59 @@ fn roll_reasons_have_stable_labels() {
     assert_eq!(ArchiveContainer::Ts.to_string(), "TS");
     assert_eq!(StoreOpKind::Lock.name(), "lock");
 }
+
+#[test]
+fn the_live_tail_and_the_writer_number_a_trunk_segment_alike() {
+    use dvr_runtime::read::LiveSegment;
+    use dvr_runtime::writer::archive_seq;
+
+    let last = u64::from(u32::MAX);
+    for offset in [0, 116, last - 2, last - 1, last] {
+        for trunk in 0..4u32 {
+            let mut writer = ArchiveWriter::new(
+                config(ArchiveContainer::Fmp4, 3, periods(5)).with_seq_offset(offset),
+            )
+            .expect("writer");
+            with_init(&mut writer, 0);
+            let live = LiveSegment::from_trunk(
+                offset,
+                SegmentSeq::new(trunk),
+                Timestamp::ZERO,
+                Duration::from_secs(2),
+                (),
+            );
+            let step = writer.on_item(Timestamp::ZERO, None, &item(trunk, 100, 0, false));
+            match step {
+                Ok(step) => {
+                    let plan = crate::support::plan(step);
+                    let text = crate::support::playlist_text(&plan.ops);
+                    let parsed = dvr_runtime::read::parse_period_playlist(
+                        PeriodNum::new(0),
+                        ArchiveContainer::Fmp4,
+                        text.as_bytes(),
+                    )
+                    .expect("parses");
+                    let written = parsed.segments[0].seq;
+                    assert_eq!(live.expect("fits").seq, written, "{offset} + {trunk}");
+                    assert_eq!(
+                        archive_seq(SegmentSeq::new(trunk), offset).expect("fits"),
+                        written
+                    );
+                }
+                Err(ArchiveError::SeqOverflow { .. }) => {
+                    assert!(live.is_none(), "{offset} + {trunk}");
+                    assert!(matches!(
+                        archive_seq(SegmentSeq::new(trunk), offset),
+                        Err(ArchiveError::SeqOverflow { .. })
+                    ));
+                }
+                Err(other) => panic!("unexpected {other:?}"),
+            }
+        }
+    }
+    assert_eq!(
+        archive_seq(SegmentSeq::new(1), last - 1).expect("the last number"),
+        SegmentSeq::new(u32::MAX)
+    );
+    assert!(archive_seq(SegmentSeq::new(2), last - 1).is_err());
+}

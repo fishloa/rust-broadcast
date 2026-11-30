@@ -89,7 +89,7 @@ fn fs_recorder_output_reads_back_exactly() {
         .poll(Timestamp::from_nanos(6_000_000_000), |_| None, &[])
         .expect("close p1");
 
-    let mut archive = FsArchive::open(
+    let archive = FsArchive::open(
         &root,
         &ArchiveName::new("cam").expect("name"),
         ArchiveContainer::Fmp4,
@@ -155,7 +155,7 @@ fn fs_recorder_ts_periods_read_back_exactly() {
     recorder
         .poll(Timestamp::from_nanos(2_000_000_000), |_| None, &[])
         .expect("segment 1");
-    let mut archive = FsArchive::open(
+    let archive = FsArchive::open(
         &root,
         &ArchiveName::new("ts").expect("name"),
         ArchiveContainer::Ts,
@@ -202,7 +202,7 @@ fn a_stale_offset_resyncs_and_the_segment_retries() {
         .expect("retry lands");
 
     assert_eq!(std::fs::metadata(&media).expect("meta").len(), 200);
-    let mut archive = FsArchive::open(
+    let archive = FsArchive::open(
         &root,
         &ArchiveName::new("stale").expect("name"),
         ArchiveContainer::Ts,
@@ -244,7 +244,7 @@ fn a_partial_playlist_append_truncates_and_retries() {
     recorder
         .poll(Timestamp::from_nanos(2_000_000_000), |_| None, &[])
         .expect("retry lands");
-    let mut archive = FsArchive::open(
+    let archive = FsArchive::open(
         &root,
         &ArchiveName::new("pl").expect("name"),
         ArchiveContainer::Ts,
@@ -344,7 +344,7 @@ fn retention_removes_the_files_from_disk() {
     }
     assert!(root.join("ret").join("p2.ts").exists());
     assert!(root.join("ret").join("p3.ts").exists());
-    let mut archive = FsArchive::open(&root, &name, ArchiveContainer::Ts);
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Ts);
     assert_eq!(archive.cached_periods(), 0);
     let scan = archive.scan().expect("scan");
     assert_eq!(scan.segments.len(), 2);
