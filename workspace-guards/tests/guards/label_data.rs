@@ -585,6 +585,8 @@ pub const TABLE: &[Crate] = &[
             "ArchiveFile",
             "ScanStep",
             "ProgramArchive",
+            "FamilyError",
+            "CatchupKind",
         ],
         expected: Some(&[
             "ArchiveContainer",
