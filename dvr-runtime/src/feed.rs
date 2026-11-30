@@ -73,6 +73,7 @@ struct FeedState {
 }
 
 /// What one recorder takes from its feed at the start of a poll.
+#[cfg(feature = "fs")]
 #[derive(Debug, Default)]
 pub(crate) struct Taken {
     pub(crate) inits: Vec<InitGeneration>,
@@ -169,6 +170,7 @@ impl RecorderFeed {
         !state.inits.is_empty() || state.latch.as_ref().is_some_and(ProgrammeLatch::is_pending)
     }
 
+    #[cfg(feature = "fs")]
     pub(crate) fn take(&self) -> Taken {
         let mut state = self.lock();
         Taken {

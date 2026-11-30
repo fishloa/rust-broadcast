@@ -122,6 +122,7 @@ pub fn segment_at(seq: u32, len: usize, at_ns: u64, discontinuous: bool) -> Segm
 }
 
 /// Queue `inits` on the recorder's feed, then poll it.
+#[cfg(feature = "fs")]
 pub fn poll_fed(
     recorder: &mut dvr_runtime::fs::FsRecorder,
     now: Timestamp,
