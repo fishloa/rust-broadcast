@@ -1583,7 +1583,9 @@ mod tests {
     /// A summary log for a whole [`Media`] as one segment per track.
     #[cfg(feature = "hls")]
     fn one_segment_log(media: &Media) -> crate::segment_log::SegmentSummaryLog {
-        let mut log = crate::segment_log::SegmentSummaryLog::new();
+        let mut log = crate::segment_log::SegmentSummaryLog::with_capacity(
+            crate::segment_log::LogCapacity::Unbounded,
+        );
         for track in &media.tracks {
             if track.samples.is_empty() {
                 continue;

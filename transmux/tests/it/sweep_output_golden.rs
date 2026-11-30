@@ -669,7 +669,14 @@ fn fragment_writer_outputs_are_unchanged() {
         0x2e13_6cb1_5ae0_1c66,
     );
     let specs: Vec<_> = media.tracks.iter().map(|t| t.spec.clone()).collect();
-    let mut ll = LlSegmenter::new(specs, timescale(1000), Duration::from_secs(2), 5).unwrap();
+    let mut ll = LlSegmenter::new(
+        specs,
+        timescale(1000),
+        Duration::from_secs(2),
+        5,
+        transmux::segment_log::LogCapacity::Unbounded,
+    )
+    .unwrap();
     let chunks = crate::packagers::drive_samples(&mut ll, &media).unwrap();
     let mut chunk_lens = Vec::new();
     let mut chunk_bytes = Vec::new();

@@ -41,7 +41,7 @@ use jiff::Timestamp;
 use media_plane::ids::{Generation, SegmentSeq};
 use media_plane::trunk::SegmentCursorItem;
 use transmux::mux_stage::TrackPart;
-use transmux::segment_log::SegmentSummaryLog;
+use transmux::segment_log::{LogCapacity, SegmentSummaryLog};
 use transmux::{Addressing, DashPackager, TrackId, TrackSegments, TrackSpec};
 
 /// Divisor of the rounding term added before a nanosecond-to-tick conversion.
@@ -511,7 +511,10 @@ pub fn select_representable_track(specs: &[TrackSpec]) -> Option<TrackSpec> {
 /// here, which could silently drift from it.
 fn track_is_representable(spec: &TrackSpec) -> bool {
     DashPackager::default()
-        .render(core::slice::from_ref(spec), &SegmentSummaryLog::new())
+        .render(
+            core::slice::from_ref(spec),
+            &SegmentSummaryLog::with_capacity(LogCapacity::Unbounded),
+        )
         .is_ok()
 }
 
@@ -1246,7 +1249,7 @@ pub fn render_period_document(
     let timescale = spec.timescale;
     let nominal_ticks =
         ((target_duration.as_secs_f64() * f64::from(timescale.get())).round() as u64).max(1);
-    let mut log = SegmentSummaryLog::new();
+    let mut log = SegmentSummaryLog::with_capacity(LogCapacity::Unbounded);
     if has_segments || flavour == DashFlavour::LowLatency {
         log.push_part(
             &TrackPart {

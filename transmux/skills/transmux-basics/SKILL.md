@@ -63,7 +63,7 @@ let cmaf: usize = outputs
     .sum();
 assert!(cmaf > 1000);
 
-let mut log = transmux::segment_log::SegmentSummaryLog::new();
+let mut log = transmux::segment_log::SegmentSummaryLog::with_capacity(transmux::segment_log::LogCapacity::Unbounded);
 for output in &outputs {
     if let transmux::mux_stage::MuxOutput::Segment(segment) = output {
         log.push(segment).unwrap();

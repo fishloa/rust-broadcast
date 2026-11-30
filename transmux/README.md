@@ -231,7 +231,7 @@ let bytes: usize = cmaf
     .sum();
 assert!(bytes > 1000);
 
-let mut log = transmux::segment_log::SegmentSummaryLog::new();
+let mut log = transmux::segment_log::SegmentSummaryLog::with_capacity(transmux::segment_log::LogCapacity::Unbounded);
 for output in &cmaf {
     if let MuxOutput::Segment(segment) = output {
         log.push(segment).unwrap();

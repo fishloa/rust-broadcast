@@ -1480,7 +1480,7 @@ impl DashStream {
             anchor_clock: MediaClock::new(),
             prev_end: 0,
             tracks,
-            log: SegmentSummaryLog::new(),
+            log: SegmentSummaryLog::with_capacity(crate::segment_log::LogCapacity::Unbounded),
             files,
             pending_boundary: false,
         })
