@@ -1993,7 +1993,7 @@ impl Serialize for ObjectDescriptor {
 
     fn serialized_len(&self) -> usize {
         let body = self.body_len().unwrap_or(1);
-        1 + varint_width(body) + body
+        1 + self.size_width + body
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
@@ -2252,7 +2252,7 @@ impl Serialize for InitialObjectDescriptor {
 
     fn serialized_len(&self) -> usize {
         let body = self.body_len().unwrap_or(1);
-        1 + varint_width(body) + body
+        1 + self.size_width + body
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {

@@ -333,28 +333,26 @@ fn resegment_preserves_full_sample_sequence() {
 // ===========================================================================
 
 fn minimal_hevc_config() -> HEVCConfigurationBox {
-    HEVCConfigurationBox {
-        config: HEVCDecoderConfigurationRecord {
-            configuration_version: 1,
-            general_profile_space: 0,
-            general_tier_flag: false,
-            general_profile_idc: 1,
-            general_profile_compatibility_flags: 0,
-            general_constraint_indicator_flags: 0,
-            general_level_idc: 93,
-            min_spatial_segmentation_idc: 0,
-            parallelism_type: 0,
-            chroma_format_idc: 1,
-            bit_depth_luma_minus8: 0,
-            bit_depth_chroma_minus8: 0,
-            avg_frame_rate: 0,
-            constant_frame_rate: 0,
-            num_temporal_layers: 1,
-            temporal_id_nested: false,
-            length_size_minus_one: 3,
-            arrays: vec![],
-        },
-    }
+    HEVCConfigurationBox::new(HEVCDecoderConfigurationRecord {
+        configuration_version: 1,
+        general_profile_space: 0,
+        general_tier_flag: false,
+        general_profile_idc: 1,
+        general_profile_compatibility_flags: 0,
+        general_constraint_indicator_flags: 0,
+        general_level_idc: 93,
+        min_spatial_segmentation_idc: 0,
+        parallelism_type: 0,
+        chroma_format_idc: 1,
+        bit_depth_luma_minus8: 0,
+        bit_depth_chroma_minus8: 0,
+        avg_frame_rate: 0,
+        constant_frame_rate: 0,
+        num_temporal_layers: 1,
+        temporal_id_nested: false,
+        length_size_minus_one: 3,
+        arrays: vec![],
+    })
 }
 
 fn hevc_video_track(track_id: u32) -> TrackSpec {
