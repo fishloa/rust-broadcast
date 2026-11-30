@@ -211,4 +211,27 @@ mod tests {
         while reader.next().is_some() {}
         assert_eq!(reader.reader.1, 256);
     }
+
+    /// A lossy input leaves no per-loss list behind: the reader drains the
+    /// resynchroniser's losses itself and keeps only the counters.
+    #[test]
+    fn a_lossy_input_does_not_accumulate_loss_records() {
+        let mut data = Vec::new();
+        for tag in 1u8..=200 {
+            let mut p = packet(tag);
+            if tag % 20 == 0 {
+                p[0] = 0x00;
+            }
+            data.extend_from_slice(&p);
+        }
+        let reader = Chunked {
+            data,
+            offset: 0,
+            step: 500,
+        };
+        let mut packets = PacketReader::new(reader, CHUNK, resync_config());
+        while packets.next().is_some() {}
+        assert!(packets.resync.take_losses().is_empty());
+        assert!(packets.resync_stats().resyncs > 3, "the input was lossy");
+    }
 }
