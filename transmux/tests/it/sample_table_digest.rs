@@ -180,8 +180,14 @@ fn cursor_matches_the_pre_move_digest_table() {
 }
 
 const DIGESTS: &[(&str, u32, u64)] = &[
+    ("public/3gpp2/gpac-evrc.mp4", 50, 0x456269d7612e10b7),
+    ("public/3gpp2/gpac-qcelp.mp4", 50, 0x67a1f67c7839f61a),
+    ("public/3gpp2/gpac-smv.mp4", 50, 0x456269d7612e10b7),
+    ("public/dims/gpac-dims.mp4", 2, 0xd735ce8e22daabc1),
     ("public/oma/bento4-pdcf-ctr.mp4", 23, 0x8a80792e078f1ac9),
     ("public/oma/gpac-pdcf-ctr.mp4", 23, 0xa28fa62a3a2d2e64),
+    ("public/timed-text/ffmpeg-tx3g-styl.mp4", 4, 0x4a727721d855ae0f),
+    ("public/timed-text/gpac-tx3g-modifiers.mp4", 2, 0x5ef8394f20dbd85a),
     ("public/uncv/gpac-uncv-rgb.mp4", 5, 0x64b735efc25371d0),
     ("public/quicktime/qt-h263.mov", 1, 0xf174416030b74019),
     ("public/quicktime/qt-mjpeg.mov", 1, 0x45ffb90f01490efa),

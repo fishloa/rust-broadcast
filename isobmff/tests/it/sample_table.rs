@@ -186,6 +186,9 @@ fn cursor_matches_the_pre_move_digest_table() {
 }
 
 const DIGESTS: &[(&str, u32, u64)] = &[
+    ("public/3gpp2/gpac-evrc.mp4", 50, 0x456269d7612e10b7),
+    ("public/3gpp2/gpac-qcelp.mp4", 50, 0x67a1f67c7839f61a),
+    ("public/3gpp2/gpac-smv.mp4", 50, 0x456269d7612e10b7),
     ("public/aac-prol.mp4", 131, 0x9f808b3f4836a623),
     ("public/aac-sgpd.mp4", 131, 0x9f808b3f4836a623),
     ("public/alac/afconvert-alac.m4a", 1, 0xee678fbb4b017ba9),
@@ -210,6 +213,7 @@ const DIGESTS: &[(&str, u32, u64)] = &[
     ("public/cenc.mp4", 15, 0x674b95f313189bc1),
     ("public/clap-vs-crop.mp4", 4, 0x3864bcd0a62518e4),
     ("public/colr-hdr.mp4", 8, 0x0f84495876b93c48),
+    ("public/dims/gpac-dims.mp4", 2, 0xd735ce8e22daabc1),
     ("public/flac.mp4", 10, 0x9fb5067e3b6025fb),
     ("public/gpac-iod-mpeg4-aac.mp4", 65, 0xb7a5f65cb7a27c1a),
     ("public/mpeg4/alac.m4a", 4, 0xf32f443516b14a1a),
@@ -235,6 +239,8 @@ const DIGESTS: &[(&str, u32, u64)] = &[
     ),
     ("public/progressive/av-prog.mp4", 206, 0xe001a5530a734e57),
     ("public/stpp.mp4", 1, 0x64901616d0f89f1f),
+    ("public/timed-text/ffmpeg-tx3g-styl.mp4", 4, 0x4a727721d855ae0f),
+    ("public/timed-text/gpac-tx3g-modifiers.mp4", 2, 0x5ef8394f20dbd85a),
     ("public/tref-avcp.mp4", 36, 0x7f966936aab8f361),
     ("public/uncv/gpac-uncv-rgb.mp4", 5, 0x64b735efc25371d0),
     ("public/vp9.mp4", 12, 0xc0b9c868fa5831a4),

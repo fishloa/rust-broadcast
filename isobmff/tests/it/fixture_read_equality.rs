@@ -243,15 +243,19 @@ fn totals() -> Totals {
 /// the two OMA DRM PDCF files under `mp4/oma/` (one GPAC, one Bento4), the DECE
 /// file `mp4/dece/ffmpeg-dece-boxes.mp4` and the seven GPAC `uncvg` files under
 /// `mp4/uncv/` (one `uncv` track, six `unci` items) are the whole difference.
+/// From the 311-file totals: the two `tx3g` files under `mp4/timed-text/`
+/// (four and two samples), `mp4/dims/gpac-dims.mp4` (two samples) and the
+/// three 3GPP2 speech files under `mp4/3gpp2/` (50 samples each) are the
+/// whole difference: six files, six tracks, 158 samples.
 const EXPECTED: Totals = Totals {
-    files: 311,
-    movie_reads: 311,
+    files: 317,
+    movie_reads: 317,
     item_reads: 26,
-    tracks: 244,
-    samples: 259_276,
+    tracks: 250,
+    samples: 259_434,
     items: 56,
     properties: 217,
-    digest: 14_480_195_421_494_310_624,
+    digest: 11_938_296_062_138_076_351,
 };
 
 #[test]
