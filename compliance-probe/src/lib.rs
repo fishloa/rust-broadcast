@@ -20,6 +20,7 @@ pub use structural::run_structural_checks;
 
 use core::time::Duration;
 
+pub use conformance::PcrLimits;
 use conformance::PcrTracker;
 use dvb_conformance::{Config as ConformanceConfig, ConformanceMonitor, Stats as ConformanceStats};
 use mpeg_ts::ts::TsPacket;
@@ -34,14 +35,15 @@ pub struct Probe {
 }
 
 impl Probe {
-    /// Build a probe with `dvb-conformance`'s TR 101 290 thresholds and the
+    /// Build a probe with `dvb-conformance`'s TR 101 290 thresholds, the
     /// caller's bound on the monitor's wire-keyed tables
-    /// ([`dvb_conformance::Config::max_tracked_si_keys`]).
+    /// ([`dvb_conformance::Config::max_tracked_si_keys`]) and the caller's PCR
+    /// drift `pcr` limits.
     #[must_use]
-    pub fn new(max_tracked_si_keys: core::num::NonZeroUsize) -> Self {
+    pub fn new(max_tracked_si_keys: core::num::NonZeroUsize, pcr: PcrLimits) -> Self {
         Self {
             conformance: ConformanceMonitor::new(max_tracked_si_keys),
-            pcr: PcrTracker::new(),
+            pcr: PcrTracker::new(pcr),
         }
     }
 
@@ -50,10 +52,10 @@ impl Probe {
     /// intervals, …) — passed straight through to
     /// [`dvb_conformance::ConformanceMonitor::with_config`].
     #[must_use]
-    pub fn with_config(config: ConformanceConfig) -> Self {
+    pub fn with_config(config: ConformanceConfig, pcr: PcrLimits) -> Self {
         Self {
             conformance: ConformanceMonitor::with_config(config),
-            pcr: PcrTracker::new(),
+            pcr: PcrTracker::new(pcr),
         }
     }
 

@@ -469,3 +469,38 @@ fn track_info_bodies_match_the_file() {
         }
     }
 }
+
+fn wrap(four_cc: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut out = u32::try_from(body.len() + 8)
+        .expect("size")
+        .to_be_bytes()
+        .to_vec();
+    out.extend_from_slice(four_cc);
+    out.extend_from_slice(body);
+    out
+}
+
+/// A `tcmi` that carries bytes after its (empty) font name does not read as
+/// a typed `gmhd` that would write fewer bytes: the `minf` it sits in
+/// re-emits byte for byte.
+#[test]
+fn a_gmhd_whose_tcmi_has_trailing_bytes_re_emits_byte_for_byte() {
+    let tcmi = TcmiAtom {
+        version: 0,
+        flags: 0,
+        text_font: 0,
+        text_face: 0,
+        text_size: 12,
+        text_color: [0, 0, 0],
+        background_color: [0xffff; 3],
+        reserved: 0,
+        font_name: Vec::new(),
+    };
+    let mut tcmi_bytes = tcmi.try_to_bytes().expect("tcmi");
+    tcmi_bytes.extend_from_slice(&[0, 0]);
+    let size = u32::try_from(tcmi_bytes.len()).expect("size");
+    tcmi_bytes[..4].copy_from_slice(&size.to_be_bytes());
+    let minf = wrap(b"minf", &wrap(b"gmhd", &tcmi_bytes));
+    let parsed = isobmff::init_segment::MediaInformationBox::parse(&minf).expect("minf");
+    assert_eq!(parsed.try_to_bytes().expect("serialises"), minf);
+}

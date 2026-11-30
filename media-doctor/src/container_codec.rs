@@ -611,7 +611,7 @@ mod tests {
 
     #[test]
     fn non_isobmff_input_yields_no_findings() {
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         check_container_codec(&[0x47, 0x00, 0x00, 0x10], &mut report);
         assert!(report.is_empty());
     }
@@ -620,7 +620,7 @@ mod tests {
     /// say", never panic.
     #[test]
     fn garbage_isobmff_yields_no_findings() {
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         check_container_codec(b"\x00\x00\x00\x08ftyp", &mut report);
         assert!(report.is_empty());
     }
@@ -664,7 +664,7 @@ mod tests {
         }
         assert!(video_tracks > 0, "fixture must carry an AVC track");
 
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         check_media(&media, &mut report);
         assert!(
             report

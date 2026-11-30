@@ -227,7 +227,7 @@ mod tests {
         let mut ts = build_pat_pmt_ts(&[(VIDEO_PID.value(), StreamType::H264)]);
         ts.extend_from_slice(&make_pes_packet(VIDEO_PID, 0, &build_pes(0xE0, &au)));
 
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         ParamSetsCheck.run(&ts, &mut report);
         assert!(
             report
@@ -250,7 +250,7 @@ mod tests {
         let mut ts = build_pat_pmt_ts(&[(VIDEO_PID.value(), StreamType::H264)]);
         ts.extend_from_slice(&make_pes_packet(VIDEO_PID, 0, &build_pes(0xE0, &au)));
 
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         ParamSetsCheck.run(&ts, &mut report);
         assert!(
             report
@@ -297,7 +297,7 @@ mod tests {
     fn run_avc_au(au: &[u8]) -> Report {
         let mut ts = build_pat_pmt_ts(&[(VIDEO_PID.value(), StreamType::H264)]);
         ts.extend_from_slice(&make_pes_packet(VIDEO_PID, 0, &build_pes(0xE0, au)));
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         ParamSetsCheck.run(&ts, &mut report);
         report
     }
@@ -305,7 +305,7 @@ mod tests {
     fn run_hevc_au(au: &[u8]) -> Report {
         let mut ts = build_pat_pmt_ts(&[(VIDEO_PID.value(), StreamType::Hevc)]);
         ts.extend_from_slice(&make_pes_packet(VIDEO_PID, 0, &build_pes(0xE0, au)));
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         ParamSetsCheck.run(&ts, &mut report);
         report
     }
@@ -355,7 +355,7 @@ mod tests {
         let mut ts = build_pat_pmt_ts(&[(VIDEO_PID.value(), StreamType::H264)]);
         ts.extend_from_slice(&make_pes_packet(VIDEO_PID, 0, &build_pes(0xE0, &au)));
         ts.extend_from_slice(&make_pes_packet(VIDEO_PID, 1, &build_pes(0xE0, &au)));
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         ParamSetsCheck.run(&ts, &mut report);
         assert_eq!(
             count_missing_params(&report),
@@ -409,7 +409,7 @@ mod tests {
         let mut ts = build_pat_pmt_ts(&[(VIDEO_PID.value(), StreamType::Hevc)]);
         ts.extend_from_slice(&make_pes_packet(VIDEO_PID, 0, &build_pes(0xE0, &au)));
         ts.extend_from_slice(&make_pes_packet(VIDEO_PID, 1, &build_pes(0xE0, &au)));
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         ParamSetsCheck.run(&ts, &mut report);
         assert_eq!(
             count_missing_params(&report),

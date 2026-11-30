@@ -131,6 +131,7 @@ pub struct FsRecorder {
     container: ArchiveContainer,
     retry: Option<(SegmentCursorItem, u8)>,
     programme_retry: Option<dvb_si::epg::PresentEventChange>,
+    stalled: bool,
     init_fed: bool,
     wall_anchor: Option<(Timestamp, jiff::Timestamp)>,
     store_retries: u8,
@@ -219,9 +220,21 @@ impl FsRecorder {
         let overrun = config.overrun;
         let store_retries = config.store_retries;
         let (existing, stale_temps) = list_archive(&dir, container)?;
+        let tracks_programme = config.programme_service.is_some();
         let mut writer = ArchiveWriter::new(config)?;
         writer.seed(&existing)?;
         writer.note_stale_temp_playlists(&stale_temps)?;
+        let history = feed.take_history();
+        let init_fed = !history.is_empty();
+        if init_fed {
+            writer.on_inits(&history)?;
+        }
+        let programme_retry = if tracks_programme {
+            feed.programme()
+                .map(dvb_si::epg::PresentEventChange::Baseline)
+        } else {
+            None
+        };
         Ok(Self {
             writer,
             cursor: trunk.pin_segments(overrun),
@@ -233,8 +246,9 @@ impl FsRecorder {
             feed,
             container,
             retry: None,
-            programme_retry: None,
-            init_fed: false,
+            programme_retry,
+            stalled: false,
+            init_fed,
             wall_anchor: None,
             store_retries,
         })
@@ -292,9 +306,15 @@ impl FsRecorder {
         now: Timestamp,
         now_wall: Option<jiff::Timestamp>,
     ) -> Result<(), FsError> {
+        self.stalled = false;
         self.writer
             .set_latest_closed(self.trunk.last_closed_segment());
         let taken = self.feed.take();
+        if let Some(last) = self.trunk.last_closed_segment() {
+            let held = u32::try_from(self.trunk.segment_len()).unwrap_or(u32::MAX);
+            self.feed
+                .prune_history(SegmentSeq::new(last.value().saturating_sub(held)));
+        }
         self.feed_inits(taken.inits, taken.current_init)?;
         if self.wall_anchor.is_none()
             && let Some(wall) = now_wall
@@ -313,6 +333,7 @@ impl FsRecorder {
                 Ok(Execution::Consumed) => {}
                 Ok(Execution::Retry) => {
                     self.schedule_retry(item, attempts.saturating_add(1), now);
+                    self.stalled = true;
                     return Ok(());
                 }
                 Err(error) => {
@@ -326,6 +347,7 @@ impl FsRecorder {
                 Ok(Execution::Consumed) => {}
                 Ok(Execution::Retry) => {
                     self.schedule_retry(item, 1, now);
+                    self.stalled = true;
                     break;
                 }
                 Err(error) => {
@@ -373,6 +395,12 @@ impl FsRecorder {
             }
             return Some(item);
         }
+    }
+
+    /// Whether the last poll left work behind: an item or programme change
+    /// waiting for a retry, or a cursor it stopped draining.
+    fn has_pending_work(&self) -> bool {
+        self.stalled || self.retry.is_some() || self.programme_retry.is_some()
     }
 
     /// Close the open period with its `#EXT-X-ENDLIST`.
@@ -816,6 +844,9 @@ impl RecorderSlot {
             let result = self.start(now).and_then(|()| match &mut self.slot {
                 Slot::Started(recorder) => {
                     recorder.poll(now, now_wall)?;
+                    if recorder.has_pending_work() {
+                        return Err(FsError::Archive(ArchiveError::PlanPending));
+                    }
                     recorder.close_period()
                 }
                 _ => Ok(()),
@@ -1570,7 +1601,13 @@ impl FsArchive {
         self.lock_cache().entries.len()
     }
 
-    fn periods(&self) -> Result<Vec<PeriodNum>, ReadError> {
+    /// The numbers of the periods whose playlists exist, ascending. A missing
+    /// archive directory is an empty archive.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::scan`].
+    pub fn periods(&self) -> Result<Vec<PeriodNum>, ReadError> {
         let entries = match fs::read_dir(&self.dir) {
             Ok(entries) => entries,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),

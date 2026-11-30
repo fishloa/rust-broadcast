@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `SrtCallerConfig::cadence`: the SRT link's protocol cadence, defaulting to `srt_runtime::link::DEFAULT_CADENCE`; the key-refresh entropy is the existing `entropy_seed` (#4390, #4429).
+
+
+### Added
+
+- `Config::auth_limits` and `DEFAULT_AUTH_LIMITS`: the cookie-jar and challenge bounds handed to `broadcast_auth::AuthState` (#4392).
+
+
 ### Breaking
 
 - The Smooth source paces its own retries from `Config::backoff` and the server's `Retry-After` (the engine emits `Output::Retry`), and a backoff the retry schedule refuses is `Error::InvalidConfig(ConfigField::Backoff)` at `Session::open`, like HLS and DASH, instead of a fatal event after open. A `429`/`503` `Retry-After` on a Smooth fetch now delays the retry.
@@ -14,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The HLS, DASH and Smooth sources give their engines `Config::max_queued_bytes` as the required output bound, the RTSP and RTP sources give theirs `Config::max_queued_events` as the loss-event cap, and the sources poll again after draining, so a burst larger than the bound resumes (#4367).
 - the SI demux gate capacity is now this application's own constant (65 536, unchanged behaviour) since dvb-si no longer defaults it (#4384).
 
 - `Config::healthy_connection` and `Config::ts_http.healthy_connection` share one default constant (`DEFAULT_HEALTHY_CONNECTION`); the TS-HTTP copy is deleted.
@@ -57,6 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A Smooth retry whose wait is zero is issued in the same pump instead of waiting for the next one (#4462).
 - The `srt://` source drives `srt_runtime::CallerLink` instead of its own copy of the caller
   handshake, ARQ receiver, TSBPD scheduler and payload cipher (#4232). It now also sends
   Keep-Alives on an idle connection, and reports an unparseable datagram, a refused payload and

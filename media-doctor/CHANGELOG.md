@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `Report::new()` and `Report::default()` are gone: `Report::with_cap(cap)` is the only constructor and the cap is the caller's. A capped report keeps its first findings and folds the rest into one `Suppressed` entry per rule (first location, last location, count). `DiagnosticRunner::new` takes the cap of each diagnostic's report as a third argument. `compliance-probe`'s `run_structural_checks` takes `max_findings` (#4357).
+
+### Added
+
+- `media-doctor check --max-findings <N>` (default 10000, `cli::DEFAULT_MAX_FINDINGS`): the `Findings:` totals still count every finding, the list shows the first N and a summary line per rule.
+
 ### Changed
 
 - `watch` bounds the conformance monitor's wire-keyed tables at 1024 keys (#4365).

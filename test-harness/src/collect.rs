@@ -932,7 +932,9 @@ pub fn append_iframe_track(media: &mut Collected, index: usize) -> Result<(), tr
 /// A summary log for a whole [`Collected`] as one segment per track: the bridge
 /// for a caller that still holds the samples.
 pub fn segment_log(media: &Collected) -> transmux::segment_log::SegmentSummaryLog {
-    let mut log = transmux::segment_log::SegmentSummaryLog::new();
+    let mut log = transmux::segment_log::SegmentSummaryLog::with_capacity(
+        transmux::segment_log::LogCapacity::Unbounded,
+    );
     for track in &media.tracks {
         let duration: u64 = track
             .samples
@@ -1467,7 +1469,7 @@ pub fn media_from_rtp_with_events(
         };
         tracks.push(RtpStreamTrack::new(track_id, stream.kind, config, clock));
     }
-    let mut depack = RtpStreamDepacketiser::new(tracks);
+    let mut depack = RtpStreamDepacketiser::new(tracks, core::num::NonZeroUsize::MAX);
     let mut per_track: Vec<Vec<Sample>> = vec![Vec::new(); streams.len()];
     for (index, stream) in streams.iter().enumerate() {
         let track_id = TrackId::new(u32::try_from(index).unwrap_or(u32::MAX).saturating_add(1));

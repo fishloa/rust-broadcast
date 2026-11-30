@@ -80,14 +80,8 @@ fn challenges_match_golden() {
         "cameras",
     )
     .expect("OS random source");
-    let digest = Verifier::new(
-        Credentials::Digest {
-            username: "admin".into(),
-            password: "12345".into(),
-        },
-        "cameras",
-    )
-    .expect("OS random source");
+    let digest = Verifier::digest("admin", "12345", "cameras", crate::support::DIGEST)
+        .expect("OS random source");
     let bearer = Verifier::new(Credentials::bearer("tok"), "cameras").expect("OS random source");
     let mut out = String::new();
     out.push_str(&format!("basic\t{}\n", basic.challenge()));

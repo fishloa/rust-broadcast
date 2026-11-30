@@ -243,7 +243,12 @@ fn stage_for(spec: &TrackSpec) -> (TranscodeStage, Rc<RefCell<Counts>>) {
         Rc::clone(&counts),
     );
     let encoder = FakeEncoder::new(Rc::clone(&counts));
-    let stage = TranscodeStage::new(spec.track_id, Box::new(decoder), Box::new(encoder));
+    let stage = TranscodeStage::new(
+        spec.track_id,
+        Box::new(decoder),
+        Box::new(encoder),
+        u64::MAX,
+    );
     (stage, counts)
 }
 
@@ -649,7 +654,12 @@ fn an_encoder_error_carries_the_track() {
     );
     let mut encoder = FakeEncoder::new(Rc::clone(&counts));
     encoder.fail_send = true;
-    let mut stage = TranscodeStage::new(spec.track_id, Box::new(decoder), Box::new(encoder));
+    let mut stage = TranscodeStage::new(
+        spec.track_id,
+        Box::new(decoder),
+        Box::new(encoder),
+        u64::MAX,
+    );
     stage
         .feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)
         .expect("a matching source announcement");
@@ -698,6 +708,7 @@ fn a_parameter_set_a_track_spec_cannot_express_is_a_typed_error() {
         spec.track_id,
         Box::new(decoder),
         Box::new(FakeEncoder::reporting(parameters, Rc::clone(&counts))),
+        u64::MAX,
     );
     stage
         .feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)
@@ -741,8 +752,8 @@ fn the_pre_announcement_window_is_the_callers_cap() {
         spec.track_id,
         Box::new(decoder),
         Box::new(FakeEncoder::new(Rc::clone(&counts))),
-    )
-    .pending_limit(1);
+        1,
+    );
     stage
         .feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)
         .expect("a matching source announcement");
@@ -810,7 +821,7 @@ fn drain_cmaf(mux: &mut CmafMuxStage, bytes: &mut Vec<u8>) {
 /// Mux one track set and its samples to MPEG-2 TS, returning the bytes.
 fn mux_ts(inputs: Vec<MuxInput>) -> Vec<u8> {
     let (tracks, rest) = tracks_then_rest(inputs);
-    let mut mux = TsMuxStage::new(None);
+    let mut mux = TsMuxStage::new(None, u64::MAX);
     let mut bytes = Vec::new();
     for track in tracks {
         mux.feed(track, Timestamp::ZERO).expect("announce");
@@ -1239,6 +1250,7 @@ fn a_source_change_is_drained_reconfigured_and_counted() {
         spec.track_id,
         Box::new(decoder),
         Box::new(FakeEncoder::new(Rc::clone(&counts))),
+        u64::MAX,
     );
     let first = audio_samples(&spec, &samples, 3);
     let changed = changed_audio_spec(&spec, 32_000, 5);
@@ -1322,6 +1334,7 @@ fn a_refusing_decoder_is_rebuilt_through_the_factory_and_loses_nothing() {
         spec.track_id,
         Box::new(decoder),
         Box::new(FakeEncoder::new(Rc::clone(&counts))),
+        u64::MAX,
     )
     .factory(factory);
     let audio = audio_samples(&spec, &samples, 5);
@@ -1418,7 +1431,12 @@ fn an_in_band_aac_record_is_derived_from_the_first_access_unit() {
         Rc::new(RefCell::new(0)),
         Rc::clone(&counts),
     );
-    let mut stage = TranscodeStage::new(spec.track_id, Box::new(decoder), Box::new(encoder));
+    let mut stage = TranscodeStage::new(
+        spec.track_id,
+        Box::new(decoder),
+        Box::new(encoder),
+        u64::MAX,
+    );
     stage
         .feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)
         .expect("the source announcement");
@@ -1493,7 +1511,12 @@ fn an_in_band_h264_record_is_derived_from_the_first_access_unit() {
         Rc::new(RefCell::new(0)),
         Rc::clone(&counts),
     );
-    let mut stage = TranscodeStage::new(video.track_id, Box::new(decoder), Box::new(encoder));
+    let mut stage = TranscodeStage::new(
+        video.track_id,
+        Box::new(decoder),
+        Box::new(encoder),
+        u64::MAX,
+    );
     stage
         .feed(MuxInput::Track(Box::new(video.clone())), Timestamp::ZERO)
         .expect("the source announcement");
@@ -1565,6 +1588,7 @@ fn two_real_fixtures_with_different_parameters_concatenate_through_the_stage() {
         first.track_id,
         Box::new(decoder),
         Box::new(FakeEncoder::new(Rc::clone(&counts))),
+        u64::MAX,
     );
     let before = audio_samples(&first, &samples, 3);
 
@@ -1626,7 +1650,12 @@ fn a_samples_own_trim_crosses_the_seam_both_ways() {
         Rc::new(RefCell::new(0)),
         Rc::new(RefCell::new(Counts::default())),
     );
-    let mut stage = TranscodeStage::new(spec.track_id, Box::new(decoder), Box::new(encoder));
+    let mut stage = TranscodeStage::new(
+        spec.track_id,
+        Box::new(decoder),
+        Box::new(encoder),
+        u64::MAX,
+    );
     stage
         .feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)
         .expect("the source announcement");

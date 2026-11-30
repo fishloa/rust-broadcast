@@ -30,7 +30,7 @@ fn findings<'a>(report: &'a Report, rule_id: &str) -> Vec<&'a media_doctor::Find
 #[test]
 fn valid_fixture_clean() {
     let text = read_fixture("valid.m3u8");
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(&text, &mut report);
 
     assert!(
@@ -47,7 +47,7 @@ fn valid_fixture_clean() {
 #[test]
 fn reference_vod_playlist_clean() {
     let text = read_fixture("reference-vod.m3u8");
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(&text, &mut report);
     assert!(
         report.is_empty(),
@@ -65,7 +65,7 @@ fn reference_vod_playlist_clean() {
 #[test]
 fn missing_extm3u_detected() {
     let text = read_fixture("missing-extm3u.m3u8");
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(&text, &mut report);
 
     let hits = findings(&report, "hls-missing-extm3u");
@@ -80,7 +80,7 @@ fn missing_extm3u_detected() {
 #[test]
 fn extinf_exceeds_target_detected() {
     let text = read_fixture("bad-extinf.m3u8");
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(&text, &mut report);
 
     let hits = findings(&report, "hls-extinf-exceeds-target");
@@ -95,7 +95,7 @@ fn extinf_exceeds_target_detected() {
 #[test]
 fn malformed_daterange_detected() {
     let text = read_fixture("malformed-daterange.m3u8");
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(&text, &mut report);
 
     let hits = findings(&report, "hls-malformed-daterange");
@@ -125,7 +125,7 @@ fn preload_hint_with_endlist_detected() {
 seg0.m4s
 #EXT-X-ENDLIST
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
 
     let hits = findings(&report, "hls-preload-hint-with-endlist");
@@ -150,7 +150,7 @@ fn skip_without_can_skip_until_detected() {
 #EXTINF:4.0,
 seg100.m4s
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
 
     let hits = findings(&report, "hls-skip-without-can-skip-until");
@@ -176,7 +176,7 @@ fn part_duration_too_short_detected() {
 #EXTINF:1.0,
 seg0.m4s
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
 
     let hits = findings(&report, "hls-part-duration-range");
@@ -208,7 +208,7 @@ fn short_part_with_independent_accepted() {
 #EXTINF:1.0,
 seg0.m4s
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
 
     let hits = findings(&report, "hls-part-duration-range");
@@ -235,7 +235,7 @@ fn short_part_with_gap_accepted() {
 #EXTINF:1.0,
 seg0.m4s
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
 
     let hits = findings(&report, "hls-part-duration-range");
@@ -262,7 +262,7 @@ fn short_part_before_gap_accepted() {
 #EXTINF:1.0,
 seg0.m4s
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
 
     let hits = findings(&report, "hls-part-duration-range");
@@ -289,7 +289,7 @@ fn short_final_part_of_segment_accepted() {
 #EXTINF:1.0,
 seg0.m4s
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
 
     let hits = findings(&report, "hls-part-duration-range");
@@ -321,7 +321,7 @@ fn part_over_target_with_independent_still_flagged() {
 #EXTINF:1.0,
 seg0.m4s
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
 
     let hits = findings(&report, "hls-part-duration-range");
@@ -355,7 +355,7 @@ fn part_over_target_final_of_segment_still_flagged() {
 #EXTINF:1.0,
 seg0.m4s
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
 
     let hits = findings(&report, "hls-part-duration-range");
@@ -385,7 +385,7 @@ seg0.m4s
 #EXT-X-PART:DURATION=0.333,URI=\"open0.m4s\"
 #EXT-X-PART:DURATION=0.900,URI=\"open1.m4s\"
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
 
     let hits = findings(&report, "hls-part-duration-range");
@@ -416,7 +416,7 @@ seg0.m4s
 #EXT-X-PART:DURATION=0.050,URI=\"open0.m4s\"
 #EXT-X-PART:DURATION=0.333,URI=\"open1.m4s\"
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
 
     let hits = findings(&report, "hls-part-duration-range");
@@ -444,7 +444,7 @@ fn unparseable_media_playlist_is_reported_with_the_parser_reason() {
 #EXTM3U
 #EXTINF:10.0,
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
 
     let parse_errors = findings(&report, "hls-parse-error");
@@ -477,7 +477,7 @@ fn malformed_master_playlist_is_reported_as_multivariant() {
 #EXT-X-STREAM-INF:
 variant.m3u8
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
 
     let parse_errors = findings(&report, "hls-parse-error");
@@ -509,7 +509,7 @@ fn media_tags_route_to_media_rules() {
 seg0.ts
 #EXT-X-ENDLIST
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
     assert!(
         findings(&report, "hls-parse-error").is_empty(),
@@ -531,7 +531,7 @@ fn playlist_with_no_signature_tag_is_reported() {
 #EXT-X-MEDIA-SEQUENCE:0
 #EXT-X-ENDLIST
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
     let hits = findings(&report, "hls-unsupported-playlist");
     assert_eq!(
@@ -563,7 +563,7 @@ fn part_duration_within_epsilon_of_the_floor_is_accepted() {
 #EXTINF:1.0,
 seg0.m4s
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
     assert!(
         findings(&report, "hls-part-duration-range").is_empty(),
@@ -581,7 +581,7 @@ fn unparseable_targetduration_does_not_inflate_extinf_findings() {
     let text =
         read_fixture("valid.m3u8").replace("#EXT-X-TARGETDURATION:10", "#EXT-X-TARGETDURATION:ten");
     assert!(text.contains("TARGETDURATION:ten"), "fixture edit applied");
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(&text, &mut report);
     assert!(
         !findings(&report, "hls-parse-error").is_empty(),
@@ -609,7 +609,7 @@ fn a_bare_date_program_date_time_is_a_warning_at_its_line() {
 seg0.m4s
 #EXT-X-ENDLIST
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
 
     let hits = findings(&report, "hls-program-date-time-invalid");
@@ -640,7 +640,7 @@ fn a_stream_inf_only_master_playlist_is_clean() {
 #EXT-X-STREAM-INF:BANDWIDTH=1000000,CODECS=\"avc1.4d400d,mp4a.40.2\"
 v1.m3u8
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
     assert!(
         report.is_empty(),
@@ -658,7 +658,7 @@ fn an_i_frame_stream_inf_only_master_playlist_is_clean() {
 #EXT-X-VERSION:4
 #EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=1000000,CODECS=\"avc1.4d400d\",URI=\"iframe.m3u8\"
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
     assert!(
         report.is_empty(),
@@ -678,7 +678,7 @@ fn a_master_parse_error_names_the_offending_tag_line() {
 #EXT-X-STREAM-INF:BANDWIDTH=not-a-number
 v2.m3u8
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
     let hits = findings(&report, "hls-parse-error");
     assert_eq!(hits.len(), 1, "{:?}", report.findings());
@@ -697,7 +697,7 @@ fn a_media_parse_error_names_the_offending_tag_line() {
 #EXTINF:4.0,
 seg0.m4s
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
     let hits = findings(&report, "hls-parse-error");
     assert_eq!(hits.len(), 1, "{:?}", report.findings());
@@ -725,7 +725,7 @@ seg1.m4s
 #EXTINF:1.0,
 seg2.m4s
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
     let hits = findings(&report, "hls-part-duration-range");
     assert_eq!(hits.len(), 1, "{:?}", report.findings());
@@ -754,7 +754,7 @@ seg0.m4s
 seg1.m4s
 #EXT-X-PART:DURATION=0.900,URI=\"open0.m4s\"
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
     let hits = findings(&report, "hls-part-duration-range");
     assert_eq!(hits.len(), 1, "{:?}", report.findings());
@@ -779,7 +779,7 @@ seg0.ts
 seg1.ts
 #EXT-X-ENDLIST
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
     let hits = findings(&report, "hls-malformed-daterange");
     assert_eq!(hits.len(), 1, "{:?}", report.findings());
@@ -802,7 +802,7 @@ seg1.ts
 seg2.ts
 #EXT-X-ENDLIST
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
     let hits = findings(&report, "hls-extinf-exceeds-target");
     assert_eq!(hits.len(), 1, "{:?}", report.findings());
@@ -824,7 +824,7 @@ fn extinf_over_target(duration: &str) -> bool {
          seg0.ts\n\
          #EXT-X-ENDLIST\n",
     );
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(&text, &mut report);
     !findings(&report, "hls-extinf-exceeds-target").is_empty()
 }
@@ -855,7 +855,7 @@ fn zero_part_target_disables_the_part_duration_bounds() {
 #EXTINF:1.0,
 seg0.m4s
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
     assert!(
         findings(&report, "hls-part-duration-range").is_empty(),
@@ -880,7 +880,7 @@ fn over_target_part_that_is_not_exempt_gets_no_exemption_note() {
 #EXTINF:1.0,
 seg0.m4s
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
     let hits = findings(&report, "hls-part-duration-range");
     assert_eq!(hits.len(), 1, "{:?}", report.findings());
@@ -907,7 +907,7 @@ fn over_target_independent_part_gets_the_exemption_note() {
 #EXTINF:1.0,
 seg0.m4s
 ";
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_hls_playlist(text, &mut report);
     let hits = findings(&report, "hls-part-duration-range");
     assert_eq!(hits.len(), 1, "{:?}", report.findings());

@@ -365,7 +365,7 @@ mod tests {
             1,
             &build_pes_with_pts_dts(0xE0, 87_000, 93_000, &[0xBB]),
         ));
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PtsCheck.run(&ts, &mut report);
         assert!(
             report.findings().is_empty(),
@@ -390,7 +390,7 @@ mod tests {
             1,
             &build_pes_with_pts_dts(0xE0, 96_000, 84_000, &[0xBB]),
         ));
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PtsCheck.run(&ts, &mut report);
         let dts_back: Vec<_> = report
             .findings()
@@ -428,7 +428,7 @@ mod tests {
         let pid = 0x0100;
         let pes = build_pes_with_pts(0xE0, 90_000, &[0xAA, 0xBB]);
         let ts = make_pes_packet(Pid::from_wire_masked(pid), 0, &pes);
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PtsCheck.run(&ts, &mut report);
         assert!(
             report.is_empty(),
@@ -451,7 +451,7 @@ mod tests {
             1,
             &build_pes_with_pts(0xE0, 93_000, &[0xBB]),
         ));
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PtsCheck.run(&ts, &mut report);
         assert!(
             report.is_empty(),
@@ -474,7 +474,7 @@ mod tests {
             1,
             &build_pes_with_pts(0xE0, 40_000, &[0xBB]),
         ));
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PtsCheck.run(&ts, &mut report);
         let bw: Vec<_> = report
             .findings()
@@ -507,7 +507,7 @@ mod tests {
             1,
             &build_pes_with_pts(0xE0, 1000, &[0xBB]),
         ));
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PtsCheck.run(&ts, &mut report);
         let bw: Vec<_> = report
             .findings()
@@ -539,7 +539,7 @@ mod tests {
                 1,
                 &build_pes_with_pts(0xE0, second, &[0xBB]),
             ));
-            let mut report = Report::new();
+            let mut report = Report::with_cap(10_000);
             PtsCheck.run(&ts, &mut report);
             report
         }
@@ -572,7 +572,7 @@ mod tests {
         let pid = 0x0100;
         let pes = build_pes_forbidden_flags(0xE0, &[0xAA, 0xBB]);
         let ts = make_pes_packet(Pid::from_wire_masked(pid), 0, &pes);
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PtsCheck.run(&ts, &mut report);
         let ff: Vec<_> = report
             .findings()
@@ -618,7 +618,7 @@ mod tests {
         ts.extend_from_slice(&make_disc_pkt(Pid::from_wire_masked(pid), 0, &pes0, false));
         ts.extend_from_slice(&make_disc_pkt(Pid::from_wire_masked(pid), 1, &pes1, true));
         ts.extend_from_slice(&make_disc_pkt(Pid::from_wire_masked(pid), 2, &pes2, false));
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PtsCheck.run(&ts, &mut report);
         let bw: Vec<_> = report
             .findings()
@@ -678,7 +678,7 @@ mod tests {
             false,
         ));
 
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PtsCheck.run(&ts, &mut report);
         let bw: Vec<_> = report
             .findings()
@@ -706,7 +706,7 @@ mod tests {
         // 0xBE bytes that would read as PTS_DTS_flags == 01 are skipped.
         let padding = build_pes_forbidden_flags(0xBE, &[0xAA]);
         let ts = make_pes_packet(Pid::from_wire_masked(0x0100), 0, &padding);
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PtsCheck.run(&ts, &mut report);
         assert!(
             report.findings().is_empty(),
@@ -718,7 +718,7 @@ mod tests {
         // 0xC0..=0xEF); its forbidden-flag bytes must not be parsed as a PES.
         let reserved = build_pes_forbidden_flags(0xF3, &[0xAA]);
         let ts = make_pes_packet(Pid::from_wire_masked(0x0100), 0, &reserved);
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PtsCheck.run(&ts, &mut report);
         assert!(
             report.findings().is_empty(),
@@ -738,7 +738,7 @@ mod tests {
             1,
             &build_pes_with_pts_dts(0xBD, 96_000, 84_000, &[0xBB]),
         ));
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PtsCheck.run(&ts, &mut report);
         assert_eq!(
             report
@@ -763,7 +763,7 @@ mod tests {
             1,
             &build_pes_with_pts_dts(0xF0, 96_000, 84_000, &[0xBB]),
         ));
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PtsCheck.run(&ts, &mut report);
         assert!(
             report.findings().is_empty(),
@@ -815,7 +815,7 @@ mod tests {
             ts.extend_from_slice(&make_short_pes_packet(pid, cc, payload));
         }
 
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PtsCheck.run(&ts, &mut report);
         assert_eq!(
             report

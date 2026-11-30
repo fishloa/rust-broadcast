@@ -74,11 +74,11 @@ mod tests {
 
     #[test]
     fn a_correct_sync_byte_is_silent_and_a_wrong_one_is_named() {
-        let mut clean = Report::new();
+        let mut clean = Report::with_cap(10_000);
         SyncByteCheck.run(&packet(0x47, 0x0100), &mut clean);
         assert!(clean.is_empty(), "{clean:?}");
 
-        let mut broken = Report::new();
+        let mut broken = Report::with_cap(10_000);
         SyncByteCheck.run(&packet(0x46, 0x0123), &mut broken);
         let findings = broken.findings();
         assert_eq!(findings.len(), 1, "{findings:?}");
@@ -88,5 +88,19 @@ mod tests {
             "the finding must name the byte it found: {:?}",
             findings[0].message
         );
+    }
+
+    #[test]
+    fn a_capped_run_summarises_a_long_run_of_bad_packets() {
+        const BAD_PACKETS: usize = 5_000;
+        const CAP: usize = 8;
+        let ts: Vec<u8> = (0..BAD_PACKETS)
+            .flat_map(|_| packet(0x00, 0x0100))
+            .collect();
+        let mut report = Report::with_cap(CAP);
+        crate::run_all(&ts, &[&SyncByteCheck], &mut report);
+        assert_eq!(report.len(), CAP);
+        assert_eq!(report.suppressed()[0].count, (BAD_PACKETS - CAP) as u64);
+        assert_eq!(report.suppressed()[0].last.packet, BAD_PACKETS - 1);
     }
 }

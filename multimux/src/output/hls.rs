@@ -564,7 +564,7 @@ mod tests {
         let after = broadcast_hls::MediaPlaylist::parse(&after_text).expect("parses");
 
         for (name, text) in [("before", &before_text), ("after", &after_text)] {
-            let mut report = media_doctor::Report::new();
+            let mut report = media_doctor::Report::with_cap(10_000);
             media_doctor::check_hls_playlist(text, &mut report);
             assert!(
                 report.findings().is_empty(),

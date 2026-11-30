@@ -226,7 +226,7 @@ mod tests {
     const ONE_PACKET_PAYLOAD_OFFSET: usize = 4;
 
     fn check(ts: &[u8]) -> Report {
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PatPmtVersionCheck.run(ts, &mut report);
         report
     }
@@ -485,7 +485,7 @@ mod tests {
     }
 
     fn pmt_version_findings(ts: &[u8]) -> usize {
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PatPmtVersionCheck.run(ts, &mut report);
         report
             .findings()

@@ -217,8 +217,7 @@ fn media_transport_config_debug_hides_the_ice_passwords() {
         "remote-ice-password-123456".into(),
         SetupRole::Passive,
         "sha-256 00".into(),
-    )
-    .with_max_remote_candidates(8);
+    );
     let text = format!("{cfg:?}");
     assert!(!text.contains("local-ice-password"), "{text}");
     assert!(!text.contains("remote-ice-password"), "{text}");

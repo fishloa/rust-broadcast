@@ -87,6 +87,8 @@ pub enum DropCause {
     CrossOrigin,
     /// A URL used a scheme this client does not fetch.
     Unsupported(Unsupported),
+    /// An `https` MPD named an `http` URL and `allow_scheme_downgrade` is off.
+    SchemeDowngrade,
 }
 
 impl DropCause {
@@ -101,6 +103,7 @@ impl DropCause {
             Self::UnusableUrl => "unusable_url",
             Self::CrossOrigin => "cross_origin",
             Self::Unsupported(u) => u.name(),
+            Self::SchemeDowngrade => "scheme_downgrade",
         }
     }
 }

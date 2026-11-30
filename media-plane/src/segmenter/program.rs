@@ -385,7 +385,7 @@ impl SiblingTrunks for () {
 /// [`AnySegmenter::take_ready_segments`]), so [`ProgramSegmenter::publish_ready`]
 /// works against this one shape regardless of which segmenter produced it.
 pub(crate) struct ReadySegment {
-    bytes: Vec<u8>,
+    bytes: bytes::Bytes,
     /// 1-based, matching [`media_plane::trunk::SegmentEntry::sequence_number`]'s
     /// own convention (which in turn mirrors
     /// [`transmux::ll_hls::SegmentInfo::segment_seq`]) — a
@@ -399,7 +399,7 @@ pub(crate) struct ReadySegment {
 impl From<transmux::ll_hls::SegmentInfo> for ReadySegment {
     fn from(info: transmux::ll_hls::SegmentInfo) -> Self {
         ReadySegment {
-            bytes: info.bytes,
+            bytes: bytes::Bytes::from(info.bytes),
             segment_seq: SegmentSeq::new(info.segment_seq),
             duration: info.duration,
             // `LlHlsSegmenter` marks the segment that opens a new timeline
@@ -414,7 +414,7 @@ impl From<transmux::mux_stage::SegmentOut> for ReadySegment {
     fn from(seg: transmux::mux_stage::SegmentOut) -> Self {
         let summary = seg.summary;
         ReadySegment {
-            bytes: seg.bytes.to_vec(),
+            bytes: seg.bytes,
             segment_seq: SegmentSeq::new(
                 u32::try_from(summary.sequence)
                     .unwrap_or(u32::MAX)
@@ -2174,6 +2174,29 @@ fn rescale_to_90k(pts: i64, timescale: broadcast_core::timescale::Timescale) -> 
 
 #[cfg(test)]
 mod segmenter_tests {
+    /// #4363: a finished TS-HLS segment's bytes reach the trunk entry as the
+    /// segmenter's own shared buffer, not a copy of it.
+    #[test]
+    fn a_ready_segment_shares_the_segmenters_buffer() {
+        let bytes = bytes::Bytes::from(vec![7u8; 1024]);
+        let out = transmux::mux_stage::SegmentOut {
+            bytes: bytes.clone(),
+            summary: transmux::mux_stage::SegmentSummary {
+                track: transmux::TrackId::new(1),
+                sequence: 0,
+                start: 0,
+                duration: 90_000,
+                timescale: 90_000,
+                bytes: 1024,
+                independent: true,
+                discontinuous: false,
+            },
+            tracks: Vec::new(),
+        };
+        let ready = ReadySegment::from(out);
+        assert_eq!(ready.bytes.as_ptr(), bytes.as_ptr());
+    }
+
     use super::*;
     use crate::ids::PartIndex;
     use crate::publish_queue::{PENDING_PUBLISH_MAX_WAIT, PENDING_PUBLISH_QUEUE_CAP};
@@ -2781,7 +2804,7 @@ mod segmenter_tests {
         // Close segment 1 (duration 1 s == 90000 ticks) -> the pending anchor
         // is promoted, offset by that segment's duration.
         segmenter.queue_segment(ReadySegment {
-            bytes: vec![0u8; 8],
+            bytes: vec![0u8; 8].into(),
             segment_seq: SegmentSeq::new(1),
             duration: Duration::from_secs(1),
             discontinuous: false,
@@ -3296,7 +3319,7 @@ mod segmenter_tests {
             .with_independent(true),
         ];
         let segments = vec![ReadySegment {
-            bytes: vec![1u8; 4],
+            bytes: vec![1u8; 4].into(),
             segment_seq: SegmentSeq::new(1),
             duration: Duration::from_secs(1),
             discontinuous: false,
@@ -5065,7 +5088,7 @@ mod segmenter_tests {
         let (_trunk, _writer, _audio, _siblings, mut segmenter) = audio_follower_segmenter();
         let segments: Vec<ReadySegment> = (1..=513u32)
             .map(|seq| ReadySegment {
-                bytes: vec![0u8; 4],
+                bytes: vec![0u8; 4].into(),
                 segment_seq: SegmentSeq::new(seq),
                 duration: Duration::from_millis(u64::from(seq)),
                 discontinuous: false,
@@ -5091,7 +5114,7 @@ mod segmenter_tests {
         let mut segmenter = segmenter_for(&trunk, fmp4_config());
         let mut cursor = trunk.subscribe_segments();
         let ready = |seq: u32, discontinuous: bool| ReadySegment {
-            bytes: vec![seq as u8; 4],
+            bytes: vec![seq as u8; 4].into(),
             segment_seq: SegmentSeq::new(seq),
             duration: Duration::from_secs(1),
             discontinuous,
@@ -5827,7 +5850,7 @@ mod transform_property_tests {
                     && self.chain.is_none()
                 {
                     let expected: Vec<TrackId> = tracks.iter().map(|spec| spec.track_id).collect();
-                    let mut chain = MuxChain::new(Doubling::new(), expected);
+                    let mut chain = MuxChain::new(Doubling::new(), expected, u64::MAX);
                     for spec in tracks {
                         chain.feed(MuxInput::Track(Box::new(spec.clone())))?;
                     }

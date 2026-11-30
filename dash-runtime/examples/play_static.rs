@@ -126,9 +126,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     config.max_inflight_segments = args.window;
     config.validate()?;
     let mut client = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(Url::parse(&url).expect("URL"))
-            .with_dash(DashConfig::default())
-            .with_limits(config),
+        dash_runtime::client::DashClientConfig::new(
+            Url::parse(&url).expect("URL"),
+            core::num::NonZeroUsize::MAX,
+        )
+        .with_dash(DashConfig::default())
+        .with_limits(config),
     );
 
     let mut pending: VecDeque<Action> = VecDeque::new();

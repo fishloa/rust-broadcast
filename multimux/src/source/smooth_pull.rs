@@ -215,7 +215,9 @@ mod tests {
             SmoothSegmenter::new(specs.clone(), origin, std::time::Duration::from_secs(2))
                 .expect("segmenter");
         let mut fragments = Vec::new();
-        let mut log = transmux::segment_log::SegmentSummaryLog::new();
+        let mut log = transmux::segment_log::SegmentSummaryLog::with_capacity(
+            transmux::segment_log::LogCapacity::Unbounded,
+        );
         for output in
             test_harness::collect::drive(&mut segmenter, &media, broadcast_common::Timestamp::ZERO)
                 .expect("drive smooth")

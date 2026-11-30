@@ -39,7 +39,7 @@ const STRUCTURAL_DIAGNOSTIC_COUNT: usize = 7;
 /// of the stream), recording
 /// `compliance_probe_structural_findings_total` for every [`media_doctor::Finding`]
 /// raised, then returning the full [`Report`] for direct inspection.
-pub fn run_structural_checks(ts: &[u8]) -> Report {
+pub fn run_structural_checks(ts: &[u8], max_findings: usize) -> Report {
     let checks: [&dyn Diagnostic; STRUCTURAL_DIAGNOSTIC_COUNT] = [
         &SyncByteCheck,
         &PatPmtVersionCheck,
@@ -49,7 +49,7 @@ pub fn run_structural_checks(ts: &[u8]) -> Report {
         &CodecSignallingCheck,
         &Scte35Check,
     ];
-    let mut report = Report::new();
+    let mut report = Report::with_cap(max_findings);
     media_doctor::run_all(ts, &checks, &mut report);
 
     for finding in report.findings() {
@@ -57,6 +57,15 @@ pub fn run_structural_checks(ts: &[u8]) -> Report {
             crate::metric_names::STRUCTURAL_FINDINGS_TOTAL,
             "rule_id" => finding.rule_id.clone(),
             "severity" => finding.severity.name(),
+        );
+    }
+    #[cfg(feature = "std")]
+    for entry in report.suppressed() {
+        crate::record::record_counter_by!(
+            crate::metric_names::STRUCTURAL_FINDINGS_TOTAL,
+            entry.count,
+            "rule_id" => entry.rule_id.clone(),
+            "severity" => entry.severity.name(),
         );
     }
 
@@ -74,7 +83,7 @@ mod tests {
     #[test]
     fn bad_sync_byte_is_flagged() {
         let bad_packet = [0x00u8; 188];
-        let report = run_structural_checks(&bad_packet);
+        let report = run_structural_checks(&bad_packet, 10_000);
         assert!(
             !report.findings().is_empty(),
             "expected at least one finding for a non-0x47 sync byte"
@@ -86,7 +95,7 @@ mod tests {
     /// non-crashing) empty result.
     #[test]
     fn empty_buffer_never_panics() {
-        let report = run_structural_checks(&[]);
+        let report = run_structural_checks(&[], 10_000);
         assert_eq!(report.len(), 0);
     }
 }

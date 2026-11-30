@@ -17,7 +17,19 @@ macro_rules! converter_tail {
             self.extractor.finalize(end_pts_90k);
         }
 
-        /// The cues extracted so far.
+        /// Remove and return every cue whose end is already known. A live
+        /// session drains this after every frame so only the open cue is held.
+        pub fn take_closed_cues(&mut self) -> alloc::vec::Vec<crate::Cue> {
+            self.extractor.take_closed_cues()
+        }
+
+        /// The cue currently on screen, if any, without removing it.
+        #[must_use]
+        pub fn open_cue(&self) -> Option<crate::OpenCue> {
+            self.extractor.open_cue()
+        }
+
+        /// The cues extracted so far, excluding any already taken.
         #[must_use]
         pub fn cues(&self) -> &[crate::Cue] {
             self.extractor.cues()
@@ -75,12 +87,14 @@ pub use writer::{
 
 #[cfg(any(feature = "cc-data", feature = "teletext"))]
 pub use cue::Cue;
+#[cfg(any(feature = "cc-data", feature = "teletext"))]
+pub use cue::OpenCue;
+#[cfg(feature = "teletext")]
+#[cfg_attr(docsrs, doc(cfg(feature = "teletext")))]
+pub use cue::TeletextCueExtractor;
 #[cfg(feature = "cc-data")]
 #[cfg_attr(docsrs, doc(cfg(feature = "cc-data")))]
 pub use cue::{Cea608CueExtractor, Cea708CueExtractor};
-#[cfg(feature = "teletext")]
-#[cfg_attr(docsrs, doc(cfg(feature = "teletext")))]
-pub use cue::{OpenCue, TeletextCueExtractor};
 pub use webvtt::{ParsedWebVtt, parse_webvtt};
 
 #[cfg(feature = "cc-data")]

@@ -152,7 +152,7 @@ struct TrackState {
 /// #         .expect("valid timing")
 /// # }
 /// // 2 s target segments, one video frame per chunk (per-frame LL).
-/// let mut seg = LlSegmenter::new(vec![spec()], broadcast_core::timescale::Timescale::try_new(1000).expect("non-zero timescale"), core::time::Duration::from_secs(2), 1).unwrap();
+/// let mut seg = LlSegmenter::new(vec![spec()], broadcast_core::timescale::Timescale::try_new(1000).expect("non-zero timescale"), core::time::Duration::from_secs(2), 1, transmux::segment_log::LogCapacity::Unbounded).unwrap();
 /// let init = seg.init_segment().unwrap();       // ftyp + moov
 /// assert_eq!(&init[4..8], b"ftyp");
 /// seg.push(transmux::TrackId::new(1), au(true)).unwrap();               // keyframe
@@ -207,7 +207,9 @@ impl LlSegmenter {
     /// [`crate::segmenter::choose_anchor`] — the first **video**
     /// track (any codec, not just AVC), falling back to the first
     /// anchor-capable track — exactly as [`crate::segmenter::Segmenter`].
-    /// `movie_timescale` matches [`build_init_segment`].
+    /// `movie_timescale` matches [`build_init_segment`]. `log_capacity` is how
+    /// many segments [`Self::segment_log`] keeps: the caller's, with no default
+    /// (a live presentation passes its manifest window).
     ///
     /// # Errors
     /// [`Error::InvalidInput`] if `tracks` is empty, has duplicate `track_id`s,
@@ -218,6 +220,7 @@ impl LlSegmenter {
         movie_timescale: impl Into<broadcast_core::timescale::Timescale>,
         target_duration: core::time::Duration,
         chunk_samples: usize,
+        log_capacity: crate::segment_log::LogCapacity,
     ) -> Result<Self> {
         let movie_timescale = movie_timescale.into();
         if tracks.is_empty() {
@@ -283,7 +286,7 @@ impl LlSegmenter {
             ready: VecDeque::new(),
             pending_discontinuity: false,
             segment_independent: false,
-            log: SegmentSummaryLog::new(),
+            log: SegmentSummaryLog::with_capacity(log_capacity),
         })
     }
 
@@ -358,18 +361,6 @@ impl LlSegmenter {
             self.finish_segment()?;
         }
         Ok(())
-    }
-
-    /// Keep at most `capacity` segments of [`Self::segment_log`].
-    ///
-    /// The default is [`LogCapacity::Unbounded`](crate::segment_log::LogCapacity::Unbounded);
-    /// a live presentation bounds its manifest window by choosing a
-    /// [`LogCapacity::Window`](crate::segment_log::LogCapacity::Window).
-    #[must_use]
-    pub fn with_log_capacity(mut self, capacity: crate::segment_log::LogCapacity) -> Self {
-        let mut log = SegmentSummaryLog::with_capacity(capacity);
-        core::mem::swap(&mut self.log, &mut log);
-        self
     }
 
     /// The per-segment timing this segmenter has closed so far, in the shape

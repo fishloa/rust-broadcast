@@ -18,7 +18,9 @@ pub mod time;
 pub mod tracks;
 pub mod window;
 
-pub use config::{ControllerConfig, JitterConfig, PolicyConfig};
+pub use config::{
+    ControllerConfig, DEFAULT_EVENT_QUEUE_CAP, DEFAULT_MAX_TRACKS, JitterConfig, PolicyConfig,
+};
 pub use controller::BufferController;
 pub use error::{ConfigField, Error};
 pub use events::{Event, EventRecord, Hint, Reason, State, Stats, kind};

@@ -120,9 +120,12 @@ fn an_index_outside_the_audio_list_is_refused_and_changes_nothing() {
 #[test]
 fn nothing_can_be_selected_before_the_period_plays() {
     let mut c = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(Url::parse(URL).expect("URL"))
-            .with_dash(dash_runtime::client::DashConfig::default())
-            .with_limits(PullLimits::default()),
+        dash_runtime::client::DashClientConfig::new(
+            Url::parse(URL).expect("URL"),
+            core::num::NonZeroUsize::MAX,
+        )
+        .with_dash(dash_runtime::client::DashConfig::default())
+        .with_limits(PullLimits::default()),
     );
     assert_eq!(c.select_audio(Some(0)), Err(Error::NotSwitchable));
     assert_eq!(c.select_audio(None), Err(Error::NotSwitchable));

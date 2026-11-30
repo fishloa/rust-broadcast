@@ -51,7 +51,7 @@ pub fn write_big_ts(path: &Path, source_fixture: &Path, target_bytes: u64) -> Bi
         crate::collect::media_from_ts(source.as_slice()),
     );
     let step = pass_step(&media);
-    let mut mux = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL));
+    let mut mux = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX);
     let mut out = BufWriter::new(expect("create output", File::create(path)));
     let mut written = 0u64;
     let mut passes = 0u64;
@@ -142,7 +142,7 @@ impl TsSegmentStream {
         Self {
             media,
             step,
-            mux: TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL)),
+            mux: TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX),
             segments,
             segment_bytes: (segment_bytes / TS_PACKET * TS_PACKET).max(TS_PACKET),
             emitted: 0,

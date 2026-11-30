@@ -28,7 +28,7 @@ fn pcr_errors(report: &Report) -> Vec<&media_doctor::Finding> {
 #[test]
 fn pcr_clean_real_stream_no_errors() {
     let ts = read("ts/france-tnt-pcr.ts");
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     PcrCheck.run(&ts, &mut report);
     let errs = pcr_errors(&report);
     assert!(
@@ -46,7 +46,7 @@ fn pcr_clean_real_stream_no_errors() {
 #[test]
 fn pcr_signalled_discontinuity_not_flagged() {
     let ts = read("ts/france-pcr-discontinuity.ts");
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     PcrCheck.run(&ts, &mut report);
     let errs = pcr_errors(&report);
     assert!(
@@ -220,7 +220,7 @@ fn pcr_indicators_match_the_tr101290_definition_on_every_fixture() {
                 && (s.max_forward_ms > TR290_PCR_DISCONTINUITY_MS || s.max_backward_ms > 0.0)
         });
 
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PcrCheck.run(&ts, &mut report);
         let got_discontinuity = report
             .findings()
@@ -309,7 +309,7 @@ fn real_pcr_value_gap_is_still_reported() {
         out.extend_from_slice(packet);
     }
 
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     PcrCheck.run(&out, &mut report);
     assert!(
         report
@@ -361,7 +361,7 @@ fn discontinuity_step_is_one_finding_and_no_other_pcr_rule() {
         "the fixture must carry PCRs after the midpoint"
     );
 
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     PcrCheck.run(&out, &mut report);
     let discontinuity: Vec<_> = report
         .findings()
@@ -416,7 +416,7 @@ fn backward_pcr_step_is_a_discontinuity() {
     ]
     .concat();
 
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     PcrCheck.run(&ts, &mut report);
     let discontinuity: Vec<_> = report
         .findings()

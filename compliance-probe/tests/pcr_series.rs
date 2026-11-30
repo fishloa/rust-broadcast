@@ -97,7 +97,10 @@ fn pmt_section() -> Vec<u8> {
 #[test]
 fn pcr_gauges_are_exported_only_for_pmt_declared_pcr_pids() {
     let handle = install();
-    let mut probe = Probe::new(core::num::NonZeroUsize::MAX);
+    let mut probe = Probe::new(
+        core::num::NonZeroUsize::MAX,
+        compliance_probe::PcrLimits::new(core::time::Duration::from_secs(10), 0.1),
+    );
 
     for cc in 0..6u8 {
         probe.feed_ts_packet(&null_packet(cc), Duration::from_millis(u64::from(cc)));

@@ -38,6 +38,7 @@
 //!
 //! let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
 //!     Url::parse("http://origin/live/stream.m3u8").unwrap(),
+//!     core::num::NonZeroUsize::MAX,
 //! ));
 //! // The caller performs this GET; here we just inspect the first action.
 //! match client.poll() {

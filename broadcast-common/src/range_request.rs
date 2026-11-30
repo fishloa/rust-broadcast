@@ -124,11 +124,17 @@ enum Spec {
     Suffix(u64),
 }
 
+/// The range unit and its `=`, matched without regard to case (RFC 9110 §14.1).
+const BYTES_PREFIX: &str = "bytes=";
+
 /// Parse a `Range` field value into its `bytes=` specs; `None` for any other
 /// unit or a malformed value (§14.1.1's grammar: `bytes=<spec>[,...]`, each
 /// spec `first-last`, `first-` or `-suffix`).
 fn specs(value: &str) -> Option<Vec<Spec>> {
-    let list = value.trim().strip_prefix("bytes=")?;
+    let (unit, list) = value.trim().split_at_checked(BYTES_PREFIX.len())?;
+    if !unit.eq_ignore_ascii_case(BYTES_PREFIX) {
+        return None;
+    }
     let mut out = Vec::new();
     for item in list.split(',') {
         let item = item.trim();
@@ -225,6 +231,14 @@ mod tests {
             select(Some("bytes=0-9"), Some("\"v1\""), 100),
             Selection::Full
         );
+    }
+
+    #[test]
+    fn the_range_unit_is_matched_without_regard_to_case() {
+        assert_eq!(select(Some("Bytes=0-9"), None, 100), partial(0, 9));
+        assert_eq!(select(Some("BYTES=0-9"), None, 100), partial(0, 9));
+        assert_eq!(select(Some("bytes =0-9"), None, 100), Selection::Full);
+        assert_eq!(select(Some("é=0-9"), None, 100), Selection::Full);
     }
 
     #[test]

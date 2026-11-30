@@ -220,12 +220,15 @@ mod rtp_stream_copies {
         );
         let packets: Vec<Vec<u8>> = streams.into_iter().flatten().collect();
         let total: usize = packets.iter().map(Vec::len).sum();
-        let mut d = RtpStreamDepacketiser::new(vec![RtpStreamTrack::new(
-            TrackId::new(1),
-            RtpMediaKind::H264,
-            video.spec.config.clone(),
-            video.spec.timescale,
-        )]);
+        let mut d = RtpStreamDepacketiser::new(
+            vec![RtpStreamTrack::new(
+                TrackId::new(1),
+                RtpMediaKind::H264,
+                video.spec.config.clone(),
+                video.spec.timescale,
+            )],
+            core::num::NonZeroUsize::MAX,
+        );
         let (samples, allocated) = bytes_allocated(|| {
             let mut n = 0;
             for pkt in &packets {
@@ -324,7 +327,7 @@ mod muxer_buffering {
 
     /// Mux a whole `Media` through a fresh TS stage and collect its bytes.
     fn mux_ts(media: &test_harness::collect::Collected) -> Vec<u8> {
-        let mut stage = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL));
+        let mut stage = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX);
         let outputs =
             drive(&mut stage, media, broadcast_common::stage::Timestamp::ZERO).expect("mux to TS");
         let total: usize = outputs

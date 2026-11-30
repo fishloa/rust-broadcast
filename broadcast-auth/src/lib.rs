@@ -15,14 +15,14 @@ pub mod signed_url;
 mod trusted_proxy;
 mod userinfo;
 
-pub use auth::{AuthDecision, AuthEvent, AuthState, CookieWatch, carries_credentials};
+pub use auth::{AuthDecision, AuthEvent, AuthLimits, AuthState, CookieWatch, carries_credentials};
 pub use authenticator::{Authenticator, respond};
 pub use challenge::{BearerError, Challenge, ParsedChallenges, Scheme, parse_challenges};
 pub use constant_time::constant_time_eq;
 pub use credentials::Credentials;
 pub use error::{Error, HttpAuthError, Result};
 pub use request::RequestContext;
-pub use server::{AuthResult, DIGEST_NC_TRACK_CAP, DIGEST_NONCE_LIFETIME, NC_WINDOW, Verifier};
+pub use server::{AuthResult, DigestLimits, NC_WINDOW, Verifier};
 pub use signed_url::SignedUrlKeySet;
 pub use trusted_proxy::TrustedProxy;
 pub use userinfo::{credentials_from_url, strip_userinfo};

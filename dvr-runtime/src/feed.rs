@@ -71,6 +71,7 @@ impl ProgrammeLatch {
 #[derive(Debug, Default)]
 struct FeedState {
     inits: Vec<InitGeneration>,
+    history: Vec<InitGeneration>,
     current_init: Option<Bytes>,
     latch: Option<ProgrammeLatch>,
     closed: bool,
@@ -121,7 +122,9 @@ impl RecorderFeed {
             first_seq
         };
         state.current_init = Some(init.clone());
-        state.inits.push(InitGeneration::new(first_seq, init));
+        let generation = InitGeneration::new(first_seq, init);
+        state.history.push(generation.clone());
+        state.inits.push(generation);
     }
 
     /// Feed raw MPEG-2 TS bytes for EIT programme tracking. A no-op when the
@@ -143,6 +146,7 @@ impl RecorderFeed {
         let mut state = self.lock();
         state.closed = true;
         state.inits.clear();
+        state.history.clear();
         state.latch = None;
     }
 
@@ -172,6 +176,29 @@ impl RecorderFeed {
     pub fn has_input(&self) -> bool {
         let state = self.lock();
         !state.inits.is_empty() || state.latch.as_ref().is_some_and(ProgrammeLatch::is_pending)
+    }
+
+    /// Forget the init generations no segment from `base` on can need: every
+    /// one older than the generation in force at `base`. What stays is bounded
+    /// by the segments the Trunk still holds.
+    #[cfg(feature = "fs")]
+    pub(crate) fn prune_history(&self, base: SegmentSeq) {
+        let mut state = self.lock();
+        let in_force = state
+            .history
+            .iter()
+            .rposition(|generation| generation.first_seq <= base)
+            .unwrap_or(0);
+        state.history.drain(..in_force);
+    }
+
+    /// Every retained init generation, and drop the queue they duplicate, for
+    /// a recorder that starts on this feed after another consumed it.
+    #[cfg(feature = "fs")]
+    pub(crate) fn take_history(&self) -> Vec<InitGeneration> {
+        let mut state = self.lock();
+        state.inits.clear();
+        state.history.clone()
     }
 
     #[cfg(feature = "fs")]

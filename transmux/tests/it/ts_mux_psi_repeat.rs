@@ -131,7 +131,7 @@ fn default_repeats_pat_and_pmt_within_the_interval() {
             assert!(occ.len() > 2, "{name} pid {pid:#x}: only {} PSI", occ.len());
             let gap = max_gap(&occ);
             assert!(
-                gap <= TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL))
+                gap <= TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX)
                     .psi_interval_ticks()
                     .unwrap_or(u64::MAX)
                     + crate::ts_mux_psi_repeat::SAMPLE_SLACK_TICKS,

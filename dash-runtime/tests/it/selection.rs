@@ -328,3 +328,54 @@ fn codec_policy_is_applied_across_adaptation_sets() {
     let r = sa.chosen_audio.unwrap().resolve(&ma).unwrap().2.id.clone();
     assert_eq!(r, "aac");
 }
+
+#[test]
+fn the_codec_filter_answers_as_the_shared_abr_policy_does() {
+    use broadcast_common::abr::{Variant, choose_variant};
+    const REPS: [(&str, Option<&str>, u64); 4] = [
+        ("r0", Some("avc1.4d401f,mp4a.40.2"), 1_000_000),
+        ("r1", Some("hvc1.1.6.L93,mp4a.40.2"), 4_000_000),
+        ("r2", None, 2_000_000),
+        ("r3", Some("avc1.640028,hvc1.1.6.L93"), 5_000_000),
+    ];
+    let attrs = |codecs: Option<&str>| codecs.map_or(String::new(), |c| format!(r#"codecs="{c}""#));
+    let reps: Vec<(&str, u64, String)> = REPS
+        .iter()
+        .map(|(id, codecs, bw)| (*id, *bw, attrs(*codecs)))
+        .collect();
+    let borrowed: Vec<(&str, u64, &str)> =
+        reps.iter().map(|(i, b, e)| (*i, *b, e.as_str())).collect();
+    let m = mpd(&set(
+        r#"contentType="video" mimeType="video/mp4""#,
+        "",
+        &borrowed,
+    ));
+    let declared: Vec<Variant> = REPS
+        .iter()
+        .map(|(_, codecs, bw)| {
+            codecs.map_or_else(
+                || Variant::new(*bw),
+                |c| Variant::new(*bw).with_codecs((*c).to_owned()),
+            )
+        })
+        .collect();
+    let policies: [(Option<Vec<&str>>, usize); 5] = [
+        (None, 3),
+        (Some(vec!["avc1"]), 2),
+        (Some(vec!["avc1", "mp4a"]), 2),
+        (Some(vec!["avc1", "hvc1", "mp4a"]), 3),
+        (Some(vec![]), 2),
+    ];
+    for (supported, want) in policies {
+        let mut policy = Policy::default();
+        policy.supported_codecs = supported
+            .as_ref()
+            .map(|s| s.iter().map(|p| (*p).to_owned()).collect());
+        assert_eq!(choose_variant(&declared, &policy), want, "{supported:?}");
+        assert_eq!(
+            select(&m, 0, &policy, None).chosen_variant,
+            Some(want),
+            "{supported:?}"
+        );
+    }
+}

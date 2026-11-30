@@ -132,6 +132,7 @@ fn chunks_for(media: &Media, chunk_samples: usize) -> Vec<ChunkView> {
         media.movie_timescale,
         Duration::from_millis(500),
         chunk_samples,
+        transmux::segment_log::LogCapacity::Unbounded,
     )
     .expect("LlSegmenter");
     let outputs = crate::packagers::drive_samples(&mut seg, media).expect("drive chunks");
@@ -317,6 +318,7 @@ fn chunk_concat_equals_whole_segment_samples() {
             media.movie_timescale,
             Duration::from_millis(500),
             3,
+            transmux::segment_log::LogCapacity::Unbounded,
         )
         .unwrap();
         seg.init_segment().unwrap()
@@ -376,6 +378,7 @@ fn full_stream_video_nal_sequence_preserved() {
             media.movie_timescale,
             Duration::from_millis(500),
             2,
+            transmux::segment_log::LogCapacity::Unbounded,
         )
         .unwrap();
         seg.init_segment().unwrap()
@@ -894,6 +897,7 @@ fn chunk_takes_the_sample_that_lands_exactly_on_its_target() {
         ninety_k(1000),
         Duration::from_secs(10),
         2,
+        transmux::segment_log::LogCapacity::Unbounded,
     )
     .expect("LlSegmenter constructor");
 
@@ -937,6 +941,7 @@ fn chunk_target_one_tick_past_the_fit_still_takes_two_samples() {
         ninety_k(1000),
         Duration::from_secs(10),
         2,
+        transmux::segment_log::LogCapacity::Unbounded,
     )
     .expect("LlSegmenter constructor");
     let video = TrackId::new(1);
@@ -957,6 +962,7 @@ fn chunk_target_one_tick_short_of_the_fit_takes_one_sample() {
         ninety_k(1000),
         Duration::from_secs(10),
         2,
+        transmux::segment_log::LogCapacity::Unbounded,
     )
     .expect("LlSegmenter constructor");
     let video = TrackId::new(1);
@@ -981,6 +987,7 @@ fn ll_dash_demand_is_saturated_exactly_at_the_pending_bound() {
         ninety_k(90_000),
         Duration::from_secs(3600),
         usize::MAX,
+        transmux::segment_log::LogCapacity::Unbounded,
     )
     .expect("LlSegmenter constructor");
     let video = TrackId::new(1);
@@ -1050,6 +1057,7 @@ fn a_break_is_handed_to_the_caller_as_a_period_boundary() {
         broadcast_core::timescale::Timescale::try_new(1000).expect("non-zero timescale"),
         core::time::Duration::from_secs(2),
         1,
+        transmux::segment_log::LogCapacity::Unbounded,
     )
     .expect("LL-DASH segmenter");
     let outputs = crate::discontinuity::drive_fixed(&mut segmenter, &two, None)
@@ -1093,6 +1101,7 @@ fn a_break_renders_a_new_period_from_the_segment_log() {
         broadcast_core::timescale::Timescale::try_new(1000).expect("non-zero timescale"),
         core::time::Duration::from_secs(2),
         1,
+        transmux::segment_log::LogCapacity::Unbounded,
     )
     .expect("LL-DASH segmenter");
     crate::discontinuity::drive_fixed(&mut segmenter, &two, None)

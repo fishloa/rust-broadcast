@@ -142,6 +142,17 @@ impl Warning {
                 Some(DamageByteRange::new(offset, 0)),
                 true,
             ),
+            Self::CarryBudgetExceeded {
+                box_type,
+                offset,
+                size,
+            } => (
+                DamageKind::MetadataSkipped,
+                Severity::Degraded,
+                Some(box_type),
+                Some(DamageByteRange::new(offset, size)),
+                false,
+            ),
         };
         let mut damage = Damage::new(kind, severity, what).with_recoverable_bytes(recoverable);
         if let Some(range) = range {

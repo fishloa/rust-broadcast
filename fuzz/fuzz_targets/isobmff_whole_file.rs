@@ -61,6 +61,7 @@ fn drive(data: &[u8]) -> Option<Run> {
             .with_total_len(Some(data.len() as u64))
             .with_order(SampleOrder::File)
             .with_mode(isobmff::Mode::Strict)
+            .with_carried_boxes(Some(data.len() as u64))
             .with_limits(fuzz_limits()),
     );
     let mut tracks = Vec::new();
@@ -236,7 +237,7 @@ fn rewrite_fragmented(data: &[u8], run: &Run) -> Option<Vec<u8>> {
     if init.len() as u64 > MAX_FILE_BYTES {
         return None;
     }
-    writer.set_index_layout(run.index.clone());
+    writer.set_index_layout(run.index.clone(), run.fragments.len());
     writer.set_position(init.len() as u64);
     let mut out = init;
     for fragment in &run.fragments {

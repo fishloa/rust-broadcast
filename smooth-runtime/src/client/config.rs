@@ -2,6 +2,7 @@
 //! [`QualitySelector`].
 
 use std::fmt;
+use std::num::NonZeroUsize;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -36,7 +37,7 @@ pub const DEFAULT_REFRESH_MIN: Duration = Duration::from_millis(500);
 pub const DEFAULT_REFRESH_MAX: Duration = Duration::from_secs(5);
 /// `mvhd` timescale of each synthesized init segment (ISO/IEC 14496-12:2026 §8.2.2).
 pub const SYNTHETIC_MOVIE_TIMESCALE: Timescale = transmux::VIDEO_CLOCK_TIMESCALE;
-/// [`SmoothClientConfig::default`]'s placeholder manifest URL: a default has no
+/// The placeholder manifest URL of an unparsable [`SmoothClientConfig::new`] argument: it has no
 /// real manifest, so a client built from one is only useful after
 /// [`SmoothClientConfig::new`] or `with_manifest_url`.
 static DEFAULT_MANIFEST_URL: LazyLock<Url> = LazyLock::new(|| {
@@ -117,17 +118,23 @@ pub struct SmoothClientConfig {
     pub refresh_max: Duration,
     /// Video quality choice.
     pub video_quality: QualitySelector,
+    /// Queued [`Output`](super::Output) weight (sample bytes, one for every other output) at
+    /// which the engine stops issuing fetches until the consumer drains
+    /// [`SmoothClient::next_output`](super::SmoothClient::next_output). Fetches already handed
+    /// out still land, so the queue exceeds it by at most one fragment per stream
+    /// ([`Self::max_fragment_bytes`] each).
+    pub max_queued_output_bytes: NonZeroUsize,
 }
 
 impl SmoothClientConfig {
     /// A client for the manifest at `manifest_url` (an absolute URL, e.g.
     /// `http://origin/live/Manifest`), with every engine tunable at its
     /// default. A string that does not parse leaves
-    /// [`SmoothClientConfig::manifest_url`] at [`SmoothClientConfig::default`]'s
-    /// placeholder, which no origin serves; [`SmoothClientConfig::with_manifest_url`]
+    /// [`SmoothClientConfig::manifest_url`] at a placeholder that no origin
+    /// serves; [`SmoothClientConfig::with_manifest_url`]
     /// takes a `Url` already parsed.
-    pub fn new(manifest_url: impl Into<String>) -> Self {
-        let mut config = SmoothClientConfig::default();
+    pub fn new(manifest_url: impl Into<String>, max_queued_output_bytes: NonZeroUsize) -> Self {
+        let mut config = Self::with_placeholder_url(max_queued_output_bytes);
         let Ok(url) = Url::parse(&manifest_url.into()) else {
             return config;
         };
@@ -143,8 +150,8 @@ impl SmoothClientConfig {
     }
 }
 
-impl Default for SmoothClientConfig {
-    fn default() -> Self {
+impl SmoothClientConfig {
+    fn with_placeholder_url(max_queued_output_bytes: NonZeroUsize) -> Self {
         Self {
             manifest_url: DEFAULT_MANIFEST_URL.clone(),
             damage_policy: broadcast_core::damage::DamagePolicy::new(),
@@ -159,6 +166,7 @@ impl Default for SmoothClientConfig {
             refresh_min: DEFAULT_REFRESH_MIN,
             refresh_max: DEFAULT_REFRESH_MAX,
             video_quality: QualitySelector::first(),
+            max_queued_output_bytes,
         }
     }
 }
@@ -244,6 +252,13 @@ impl SmoothClientConfig {
         self
     }
 
+    /// Set [`Self::max_queued_output_bytes`].
+    #[must_use]
+    pub fn with_max_queued_output_bytes(mut self, bytes: NonZeroUsize) -> Self {
+        self.max_queued_output_bytes = bytes;
+        self
+    }
+
     /// Set [`Self::video_quality`].
     #[must_use]
     pub fn with_video_quality(mut self, video_quality: QualitySelector) -> Self {
@@ -258,7 +273,10 @@ mod tests {
 
     #[test]
     fn new_carries_the_manifest_url_bytes_for_bytes() {
-        let config = SmoothClientConfig::new("http://origin.example/live/Manifest?token=a%20b");
+        let config = SmoothClientConfig::new(
+            "http://origin.example/live/Manifest?token=a%20b",
+            core::num::NonZeroUsize::MAX,
+        );
         assert_eq!(
             config.manifest_url.as_str(),
             "http://origin.example/live/Manifest?token=a%20b"
@@ -267,31 +285,38 @@ mod tests {
 
     #[test]
     fn with_manifest_url_replaces_the_url_and_keeps_the_tunables() {
-        let config = SmoothClientConfig::new("http://a.example/Manifest")
-            .with_live_join_fragments(7)
-            .with_manifest_url(Url::parse("http://b.example/Manifest").expect("URL"));
+        let config =
+            SmoothClientConfig::new("http://a.example/Manifest", core::num::NonZeroUsize::MAX)
+                .with_live_join_fragments(7)
+                .with_manifest_url(Url::parse("http://b.example/Manifest").expect("URL"));
         assert_eq!(config.manifest_url.as_str(), "http://b.example/Manifest");
         assert_eq!(config.live_join_fragments, 7);
     }
 
     #[test]
     fn the_default_carries_a_parsed_placeholder_manifest() {
-        assert!(SmoothClientConfig::default().manifest_url.has_host());
+        assert!(
+            SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
+                .manifest_url
+                .has_host()
+        );
     }
 
     #[test]
     fn the_default_size_caps_are_32_and_16_mib() {
-        let config = SmoothClientConfig::default();
+        let config =
+            SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX);
         assert_eq!(config.max_held_bytes, 33_554_432);
         assert_eq!(config.max_fragment_bytes, 16_777_216);
     }
 
     #[test]
     fn every_timing_setter_reads_back() {
-        let config = SmoothClientConfig::default()
-            .with_max_refresh_misses(7)
-            .with_refresh_min(Duration::from_millis(150))
-            .with_refresh_max(Duration::from_secs(9));
+        let config =
+            SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
+                .with_max_refresh_misses(7)
+                .with_refresh_min(Duration::from_millis(150))
+                .with_refresh_max(Duration::from_secs(9));
         assert_eq!(config.max_refresh_misses, 7);
         assert_eq!(config.refresh_min, Duration::from_millis(150));
         assert_eq!(config.refresh_max, Duration::from_secs(9));

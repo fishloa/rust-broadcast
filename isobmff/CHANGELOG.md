@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A `gmhd` whose `tcmi` carries bytes after its font name is kept opaque in its `minf`, so the progressive writer re-emits the source bytes (#4465).
+
+### Documentation
+
+- The plain-box parsers (`styl`, `ftab`, `glbl`, `dvc1`, `dimC`, `diST` and the like) state that they write the 32-bit size header form, with a test pinning it (#4466).
+
+### Added
+
+- `FragmentedWriter::{unindexed_fragments, indexed_fragments}`: the fragments the index no longer describes, and the records held (#4356).
+
+### Breaking
+
+- `FragmentedWriter::with_mfra`/`with_sidx` take `Option<usize>` (the index window in fragments, `None` for no index) and `set_index_layout` takes the window as a second argument: the caller bounds the fragments an index is built over, the oldest fall out of it and are counted, and the unbounded combination cannot be requested (#4356).
+
+### Fixed
+
+- `FragmentedWriter` kept a record per flushed fragment forever, even with no `sidx`/`mfra` requested. It now keeps nothing unless an index form is set, and only the caller's window when one is (#4356).
+
 ### Added
 
 - Four-CC constants `init_segment::{MDHD, HDLR, MVEX, TREX}` and
@@ -266,6 +286,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A zero `mvhd` timescale read best effort is computed with as 1 only where
+  the reader uses it (`Reader::movie_timescale`, the derived movie duration);
+  the stored `mvhd`, and so the plan's `MovieShell::mvhd`, keeps the wire zero,
+  so a rewrite from the plan writes it back instead of a timescale of 1 (#4456).
+
+- A fragment sample's `seig` group is mapped only by its `traf`'s own `sbgp`,
+  then the `traf` `sgpd` default, then the `stbl` `sgpd` default (ISO/IEC
+  14496-12:2026 §8.9.4). The `stbl` `sbgp` runs, which number the track's
+  samples, were applied to fragment samples by their place in the fragment, so
+  a hybrid file took the wrong key or failed the fragment (#4457).
+
+- The item reader resolves each item's data once, in dependency order, so a
+  chain of items built from the previous one (`construction_method` 2) no
+  longer costs 2^N calls, and an item's resolved data stays within the
+  caller's `Limits::max_metadata_item_bytes` (summed length) and the new
+  `Limits::with_max_item_ranges` (range count, unlimited by default). An item
+  past either is dropped and reported as `ImageFinding::ItemDataDropped`; the
+  rest of the image stays readable, and `StillImage::data_bytes` never
+  allocates past the bound. 65 535 overlapping extents resolved to 268 MB
+  before; a 20-item doubling chain held 524 288 ranges in its head item (#4459).
+
+- The reader charges the `moof`s waiting for their `mdat` by the `trun`
+  samples they decode to, not by their size in the file, against the caller's
+  new `Limits::with_max_fragment_samples` (unlimited by default). The count is
+  checked before a `trun`'s samples are allocated, and a run past it is
+  `Error::LimitExceeded { what: "fragment samples" }`: 48 queued 30-byte
+  `moof`s of 65 536 zero-width samples held 126 MB before and stop at 5 MB
+  under a two-`moof` bound (#4325).
+
 - `dac3` and `dec3` serialisation no longer masks a field wider than its bits
   (`fscod`, `bsid`, `bsmod`, `acmod`, `bit_rate_code`, `data_rate`, ...): it is
   `Error::FieldOverflow`. The `orie` box writes through the same checked writer.
@@ -324,6 +373,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- The reader no longer copies the top-level boxes outside `ftyp`/`moov`/`mdat`
+  (`free`, `skip`, `uuid`, unknown boxes, a file-level `meta`) by default: a
+  demux reads only their headers, so their count no longer grows what it holds.
+  A rewrite that must reproduce them asks for them with
+  `ReaderConfig::with_carried_boxes(Some(budget))`; the carried bytes stop at
+  that budget, a box past it is reported as the new
+  `Warning::CarryBudgetExceeded` (`Error::LimitExceeded` under `Mode::Strict`),
+  and the plan's `MovieShell::top_level` and a fragment's `layout.before` hold
+  only what was carried. 64 trailing 1 MiB `free` boxes held 67 MB before, 18 KB
+  in a plain read and 3.2 MB under a 4 MiB budget (#4326).
+
+- The hint statistics boxes (`TrpyBox`, `NumpBox`, `TpylBox`, `DmedBox`, `DimmBox`, `DrepBox`, `TotlBox`, `NpckBox`, `TpayBox`, `PmaxBox`, `DmaxBox`, `TminBox`, `TmaxBox`, and the other boxes of the three statistics macros), `MaxrBox` and `PaytBox` are plain boxes: their `version()` and `flags()` accessors are removed (#4319, #4470).
 - `item_reader::HDLR` and `metadata::meta::HDLR` are removed: the `hdlr`
   four-CC is `init_segment::HDLR`.
 - `MovieHeaderBox::timescale` and `MediaHeaderBox::timescale` are

@@ -1115,3 +1115,26 @@ fn restored_stall_memory_keeps_its_age_when_the_clock_starts_small() {
         held.as_micros()
     );
 }
+
+#[test]
+fn the_event_queue_cap_is_the_callers() {
+    let mut s = Synth::new(120 * SEC);
+    s.jitter_us = 1_000;
+    s.ramp_to_us = Some(1_000_000);
+    let chunks = s.generate();
+    let mut cfg = ControllerConfig::DEFAULT;
+    cfg.event_queue_cap = 4;
+    let mut c = BufferController::new(cfg, None).unwrap();
+    for ch in &chunks {
+        c.on_chunk(dur(ch.arrival_us), ch.bytes, ch.pcr.map(clock27));
+        c.on_media(dur(ch.arrival_us), clock27(ch.pcr.unwrap()));
+        c.on_tick(dur(ch.arrival_us), None);
+    }
+    let mut held = 0;
+    while c.poll_event().is_some() {
+        held += 1;
+    }
+    assert!(held <= 5, "{held} events held under a cap of 4");
+    cfg.event_queue_cap = 0;
+    assert!(BufferController::new(cfg, None).is_err());
+}
