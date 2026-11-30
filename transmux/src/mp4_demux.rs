@@ -438,15 +438,16 @@ impl Mp4Demux {
                 OwnedStep::Sample(sref) => {
                     // Data in another file was reported at its `dref`; a
                     // dropped track's samples are not read.
-                    if sref.location == SampleLocation::External
-                        || self.track_position(sref.track).is_none()
+                    let Some(position) = self.track_position(sref.track) else {
+                        continue;
+                    };
+                    if sref.location == SampleLocation::External || self.tracks[position].abandoned
                     {
                         continue;
                     }
                     if sref.encryption_group.is_some() {
-                        return Err(Error::UnsupportedFeature(
-                            "seig sample-group key rotation is not decrypted",
-                        ));
+                        self.drop_rotated_key_track(position);
+                        continue;
                     }
                     if !self.on_sample(sref)? {
                         return Ok(());
@@ -893,6 +894,33 @@ impl Mp4Demux {
             sample,
         });
         Ok(())
+    }
+
+    /// A fragment put a track's samples in a `seig` group: key rotation is
+    /// not decrypted, so the track is dropped and reported, and the others
+    /// play on.
+    fn drop_rotated_key_track(&mut self, position: usize) {
+        let state = &mut self.tracks[position];
+        let was_live = state.is_live();
+        let id = state.id;
+        state.mapped = None;
+        state.abandoned = true;
+        self.batch.retain(|sref| sref.track != id);
+        self.push_damage(
+            broadcast_core::damage::Damage::new(
+                broadcast_core::damage::DamageKind::TrackDropped,
+                broadcast_core::damage::Severity::Degraded,
+                WHAT_KEY_ROTATION_DROPPED,
+            )
+            .for_track(id.value()),
+        );
+        if was_live {
+            self.events.push_back(DemuxEvent::track_removed(
+                id.into(),
+                crate::ir::EventProvenance::default(),
+            ));
+        }
+        self.maybe_resolve();
     }
 
     fn track_position(&self, id: isobmff::TrackId) -> Option<usize> {
