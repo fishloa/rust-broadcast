@@ -32,6 +32,11 @@ fuzz_target!(|data: &[u8]| {
                 rendered,
                 "render(parse(render(x))) must equal render(x)"
             );
+            let mut again = playlist.clone();
+            let mut back = reparsed;
+            again.version = again.computed_version().unwrap_or(0);
+            back.version = back.computed_version().unwrap_or(0);
+            assert_eq!(back, again, "parse(render(parse(x))) must equal parse(x)");
         }
 
         let parts: Vec<&str> = s.lines().collect();
