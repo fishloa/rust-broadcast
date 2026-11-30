@@ -76,6 +76,10 @@ const DEFAULT_MAX_RETRIES: u32 = 3;
 /// Default interval between those attempts.
 const DEFAULT_RETRY_INTERVAL: Duration = Duration::from_millis(500);
 
+/// The growth factor of a read-failure retry series: one leaves every attempt
+/// at `retry_interval`.
+const RETRY_GROWTH: f64 = 1.0;
+
 /// Bytes read from the file per streaming feed: 64 KiB. Large enough that the
 /// demuxer always has whole TS packets or FLV tags to work on, small enough
 /// that the read buffer never dominates a bounded-memory playout.
@@ -87,6 +91,7 @@ const FILE_READ_CHUNK: usize = 64 << 10;
 const STANDALONE_PROGRAM: media_plane::ingress::ProgramId = media_plane::ingress::ProgramId(0);
 
 use broadcast_common::Stage as _;
+use broadcast_common::stage::Timestamp;
 use container_probe::DEFAULT_BUDGET;
 use media_plane::file_source::{
     DemuxerKind, FILE_TIMED_RING, FileReaderError, PROBE_PREFIX_MAX, ProbeStep, probe_prefix,
@@ -226,26 +231,45 @@ impl FileReader {
     /// samples, looping per `loop_file`/`max_loops`. Returns success when the
     /// pass(es) ended cleanly, or the first unrecoverable `FileReaderError`.
     pub async fn run(self) -> Result<(), FileReaderError> {
-        let schedule = broadcast_common::backoff::RetrySchedule::new(
-            self.config.retry_interval,
-            self.config.retry_interval,
-            1.0,
-            crate::source::seed_entropy(),
-        )
-        .ok();
-        for attempt in 0..self.config.max_retries {
+        let mut connection = broadcast_common::backoff::ConnectionState::new(
+            self.retry_schedule(),
+            crate::config::DEFAULT_HEALTHY_CONNECTION,
+        );
+        let epoch = tokio::time::Instant::now();
+        for _ in 0..self.config.max_retries {
             match self.run_once().await {
                 Ok(()) => return Ok(()),
                 Err(FileReaderError::Read { .. }) => {
-                    let interval = schedule
-                        .as_ref()
-                        .map_or(self.config.retry_interval, |s| s.delay_for_attempt(attempt));
-                    tokio::time::sleep(interval).await;
+                    let now = tokio::time::Instant::now();
+                    let since = now.saturating_duration_since(epoch);
+                    let retry = connection.disconnected(Timestamp::from_micros(
+                        u64::try_from(since.as_micros()).unwrap_or(u64::MAX),
+                    ));
+                    tokio::time::sleep(retry.delay).await;
                 }
                 Err(e) => return Err(e),
             }
         }
         self.run_once().await
+    }
+
+    /// The fixed retry series a read failure waits out: `retry_interval` at
+    /// every attempt (a local file that fails to read fails identically on
+    /// retry, so the series neither grows nor jitters), shared with every
+    /// other reconnect through
+    /// [`ConnectionState`](broadcast_common::backoff::ConnectionState). A
+    /// configuration no schedule accepts waits `retry_interval` with no
+    /// schedule.
+    fn retry_schedule(&self) -> broadcast_common::backoff::RetrySchedule {
+        broadcast_common::backoff::RetrySchedule::new(
+            self.config.retry_interval,
+            self.config.retry_interval,
+            RETRY_GROWTH,
+            crate::source::seed_entropy(),
+        )
+        .unwrap_or_else(|_| {
+            broadcast_common::backoff::RetrySchedule::no_delay(crate::source::seed_entropy())
+        })
     }
 
     /// Spawn the reader as an independent tokio task; returns a

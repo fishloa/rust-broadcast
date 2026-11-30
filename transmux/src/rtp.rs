@@ -33,10 +33,10 @@
 //! - **SDP** (RFC 4566 + `fmtp`; the media section is built with `sdp-types`,
 //!   so [`sdp_media`] is `std`-only): `sprop-parameter-sets` carries base64
 //!   SPS,PPS for video; `config` carries the hex AudioSpecificConfig for audio.
-//! - **KLV** (RFC 6597, `smpte336m`): a SMPTE ST 336 KLV unit ([`crate::klv`])
-//!   carried directly after the fixed header — no payload header — fragmented
-//!   across sequential packets sharing one timestamp, marker on the last
-//!   ([`packetise_klv`] / [`depacketise_klv`]).
+//! - **KLV** (RFC 6597, `smpte336m`): a SMPTE ST 336 KLV unit carried directly
+//!   after the fixed header — no payload header — fragmented across sequential
+//!   packets sharing one timestamp, marker on the last ([`packetise_klv`] /
+//!   [`depacketise_klv`]).
 //!
 //! See `private/specs-verified/mpeg/transmux/rtp/rtp-payload-formats.md` for the full transcription.
 //!
@@ -1679,7 +1679,7 @@ fn map_rtp_error(e: rtp_packet::Error) -> Error {
 // KLV-over-RTP (RFC 6597) — SMPTE ST 336 KLV units
 // ---------------------------------------------------------------------------
 
-/// Packetise one KLV unit ([`crate::klv`]) into RTP packets (RFC 6597).
+/// Packetise one KLV unit into RTP packets (RFC 6597).
 ///
 /// The KLV unit bytes are placed directly after the 12-byte fixed header (no
 /// payload header). A unit larger than the MTU payload budget is fragmented in

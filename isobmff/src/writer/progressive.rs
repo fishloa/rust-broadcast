@@ -1158,6 +1158,7 @@ fn stbl_four_cc(child: &StblChild) -> [u8; crate::box_types::BOX_TYPE_SIZE] {
         StblChild::Stco(_) => *b"stco",
         StblChild::Co64(_) => *b"co64",
         StblChild::Stss(_) => *b"stss",
+        StblChild::Stps(_) => crate::init_segment::STPS,
         StblChild::Stdp(_) => *b"stdp",
         StblChild::Padb(_) => *b"padb",
         StblChild::Csgp(_) => *b"csgp",

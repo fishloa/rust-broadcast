@@ -85,8 +85,7 @@
 //! - **Payload plug-ins:** a caller-owned [`payload::PayloadRegistry`] of
 //!   object-safe [`payload::PayloadDecoder`]s turns one opaque data-track
 //!   sample into named values (a decoding crate registers itself; each plug-in
-//!   is a cargo feature). [`payload::St0601Decoder`] decodes a MISB ST 0601
-//!   UAS Datalink Local Set under `motion-imagery-metadata`.
+//!   is a cargo feature).
 //! - **Conformance:** structural fMP4/CMAF validator ([`validate_init_segment`]
 //!   / [`validate_media_segment`] / [`validate_cmaf_track`]).
 //! - **Utilities:** NAL keyframe classification
@@ -194,7 +193,6 @@ pub mod flv;
 pub mod flv_stream;
 pub mod interlace;
 pub mod ir;
-pub mod klv;
 pub mod live_join;
 pub mod ll_dash;
 #[cfg(feature = "hls")]
@@ -298,11 +296,7 @@ pub use ir::{
     INFERRED_VIDEO_FORMAT, MPEG2_INFERRED_COLOUR_CODE, MixType, ProgramNumber, SampleTrim,
     SupplementaryAudio, TrackId, UserDataCarriage,
 };
-pub use klv::{
-    CHECKSUM_LEN, LocalSetItem, PRECISION_TIMESTAMP_LEN, TAG_CHECKSUM, TAG_PRECISION_TIMESTAMP,
-    UAS_LS_KEY, UasLocalSet, ber_oid, checksum_bcc16, encode_ber_oid,
-};
-pub use live_join::{DropReason, JoinDecision, JoinPolicy, JoinState, LiveJoin, RapKind};
+pub use live_join::{DropReason, JoinDecision, JoinPolicy, JoinState, LiveJoin};
 #[cfg(feature = "std")]
 pub use ll_dash::LlDashPackager;
 pub use ll_dash::LlSegmenter;
@@ -371,8 +365,8 @@ pub use segmenter::Segmenter;
 #[cfg(feature = "std")]
 pub use smooth::{
     FOURCC_AACL, FOURCC_H264, SMOOTH_DEFAULT_TIMESCALE, SMOOTH_TIMESCALE, SmoothCodec,
-    SmoothOrigin, SmoothPackager, SmoothSegmenter, SmoothStreamType, TFXD_UUID, TfxdBox,
-    resolve_codec, to_smooth_ticks,
+    SmoothOrigin, SmoothPackager, SmoothSegmenter, SmoothStreamType, resolve_codec,
+    to_smooth_ticks,
 };
 pub use timeline::{
     DEFAULT_JUMP_BACKWARD, DEFAULT_JUMP_FORWARD_SLACK, JumpDetector, TimelineJumpConfig,

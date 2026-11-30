@@ -49,7 +49,7 @@ in the private repo: `private/specs` set (ISO/IEC 23009-1) the edition is marked
 | `metrics` | no | `render_metrics` / `publish_metrics`: the `metrics` facade and `metrics-exporter-prometheus` (implies `std`) |
 | `net` | no | `metrics_server` (`hyper` http1 `GET /metrics`) and `udp` (`socket2` bind); implies `metrics` |
 | `cli` | no | The `media-doctor` binary (`clap`), including `watch`; implies `std`, `net` and `serde`, and pulls in `container-probe` |
-| `motion-imagery-metadata` | no | The MISB ST 0601 payload plug-in: `check --plugin motion-imagery-metadata` decodes data-track KLV samples through `transmux`'s `St0601Decoder` |
+| `motion-imagery-metadata` | no | The MISB ST 0601 payload plug-in: `check --plugin motion-imagery-metadata` decodes data-track KLV samples with the `misb` crate alone (`src/st0601.rs`) |
 
 `serde` and `cli` are opt-in and off by default; enable them explicitly. A
 library dependency therefore costs no `clap`/`hyper`/`tokio` unless asked for:

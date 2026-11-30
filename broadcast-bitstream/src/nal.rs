@@ -84,6 +84,23 @@ pub const HEVC_NAL_TYPE_MASK: u8 = 0x3F;
 const HEVC_IRAP_FIRST: u8 = 16;
 /// Last HEVC IRAP `nal_unit_type` (`RSV_IRAP_VCL23`) — Table 7-1.
 const HEVC_IRAP_LAST: u8 = 23;
+/// Last VCL `nal_unit_type` (`RSV_VCL31`) — Table 7-1.
+#[cfg(feature = "hevc")]
+const HEVC_LAST_VCL: u8 = 31;
+/// HEVC `BLA_W_LP` `nal_unit_type` — Table 7-1.
+const HEVC_BLA_W_LP: u8 = 16;
+/// HEVC `BLA_W_RADL` `nal_unit_type` — Table 7-1.
+const HEVC_BLA_W_RADL: u8 = 17;
+/// HEVC `BLA_N_LP` `nal_unit_type` — Table 7-1.
+const HEVC_BLA_N_LP: u8 = 18;
+/// HEVC `CRA_NUT` `nal_unit_type` — Table 7-1.
+const HEVC_CRA_NUT: u8 = 21;
+/// HEVC `RASL_N` `nal_unit_type` — Table 7-1.
+const HEVC_RASL_N: u8 = 8;
+/// HEVC `RASL_R` `nal_unit_type` — Table 7-1.
+const HEVC_RASL_R: u8 = 9;
+/// First H.265 non-VCL `nal_unit_type` (`VPS_NUT`, Table 7-1).
+const HEVC_FIRST_NON_VCL: u8 = 32;
 /// HEVC `IDR_W_RADL` `nal_unit_type` — Table 7-1.
 const HEVC_NAL_IDR_W_RADL: u8 = 19;
 /// HEVC `IDR_N_LP` `nal_unit_type` — Table 7-1.
@@ -455,6 +472,168 @@ pub fn nal_unit_type(codec: NalCodec, nal: &[u8]) -> Option<u8> {
     })
 }
 
+/// `u(8)` `profile_idc` at the start of an H.264 SPS (ITU-T H.264 §7.3.2.1.1).
+#[cfg(feature = "h264")]
+const AVC_PROFILE_IDC_BITS: usize = 8;
+/// `constraint_set0..5_flags` (6) and `reserved_zero_2bits` (2), which together
+/// are `u(8)` (§7.3.2.1.1).
+#[cfg(feature = "h264")]
+const AVC_CONSTRAINT_FLAGS_BITS: usize = 8;
+/// `u(8)` `level_idc` (§7.3.2.1.1).
+#[cfg(feature = "h264")]
+const AVC_LEVEL_IDC_BITS: usize = 8;
+/// RBSP bytes of an H.264 SPS prefix that are unescaped to reach
+/// `seq_parameter_set_id`: 24 fixed bits then three Exp-Golomb codes, none of
+/// which looks past bit 130.
+#[cfg(feature = "h264")]
+const AVC_SPS_ID_PREFIX_BYTES: usize = 32;
+/// RBSP bytes of an H.264 slice NAL prefix that are unescaped to reach
+/// `pic_parameter_set_id`: three Exp-Golomb codes, at most bit 130 (the bound
+/// `slice_header` uses).
+#[cfg(feature = "h264")]
+const AVC_SLICE_HEADER_PREFIX_BYTES: usize = 64;
+/// RBSP bytes of an H.264 PPS prefix that are unescaped to reach
+/// `seq_parameter_set_id`: two Exp-Golomb codes, at most bit 66.
+#[cfg(feature = "h264")]
+const AVC_PPS_ID_PREFIX_BYTES: usize = 16;
+/// Largest `sps_seq_parameter_set_id` / `pps_pic_parameter_set_id` /
+/// `pps_seq_parameter_set_id` an H.265 stream codes in `ue(v)` (§7.4.3.2.1:
+/// 0..=15).
+#[cfg(feature = "hevc")]
+const HEVC_PARAMETER_SET_ID_MAX: u64 = 15;
+/// Bytes of an H.265 parameter set's RBSP prefix that are unescaped to reach
+/// its first two Exp-Golomb codes: they never look past bit 130.
+#[cfg(feature = "hevc")]
+const HEVC_ID_PREFIX_BYTES: usize = 32;
+/// `u(4)` `sps_video_parameter_set_id` (H.265 §7.3.2.2.1).
+#[cfg(feature = "hevc")]
+const HEVC_SPS_VPS_ID_BITS: usize = 4;
+/// `u(3)` `sps_max_sub_layers_minus1` (H.265 §7.3.2.2.1).
+#[cfg(feature = "hevc")]
+const HEVC_SPS_MAX_SUB_LAYERS_MINUS1_BITS: usize = 3;
+/// `nuh_layer_id` of the base layer: only it is read, because a higher layer's
+/// parameter-set header interleaves the layer's own fields (§7.3.1.2).
+#[cfg(feature = "hevc")]
+const HEVC_BASE_LAYER_ID: u8 = 0;
+/// The bit of header byte 0 that is the low bit of `nuh_layer_id`.
+#[cfg(feature = "hevc")]
+const HEVC_NAL_LAYER_ID_LOW_BIT: u8 = 0x01;
+
+/// One `ue(v)` parameter-set id as a `u8`, `None` above its codec's maximum
+/// (H.264's ids are 0..=255, which a `u8` holds whole; H.265's are 0..=15).
+#[cfg(feature = "hevc")]
+fn parameter_set_id(value: u64) -> Option<u8> {
+    (value <= HEVC_PARAMETER_SET_ID_MAX)
+        .then(|| u8::try_from(value).ok())
+        .flatten()
+}
+
+/// `seq_parameter_set_id` of an H.264 SPS NAL unit (header included), read
+/// from the SPS's own RBSP prefix; `None` when it does not decode (ITU-T H.264
+/// §7.3.2.1.1).
+///
+/// `profile_idc`(8), `constraint_set0..5_flags`(6), `reserved_zero_2bits`(2)
+/// and `level_idc`(8) precede the id, so only the first 32 RBSP bytes are
+/// read.
+#[cfg(feature = "h264")]
+pub fn avc_sps_id(nal: &[u8]) -> Option<u8> {
+    let end = nal.len().min(AVC_NAL_HEADER_LEN + AVC_SPS_ID_PREFIX_BYTES);
+    let body = nal.get(AVC_NAL_HEADER_LEN..end)?;
+    let mut r = BitReader::with_unescape(body, "H.264 SPS").ok()?;
+    r.read_bits(AVC_PROFILE_IDC_BITS, "profile_idc").ok()?;
+    r.read_bits(AVC_CONSTRAINT_FLAGS_BITS, "constraint_set_flags")
+        .ok()?;
+    r.read_bits(AVC_LEVEL_IDC_BITS, "level_idc").ok()?;
+    u8::try_from(r.read_ue("seq_parameter_set_id").ok()?).ok()
+}
+
+/// `(pps_id, sps_id)` — `pic_parameter_set_id` and `seq_parameter_set_id`, the
+/// first two `ue(v)`s of an H.264 PPS NAL unit (header included) — or `None`
+/// when they do not decode (ITU-T H.264 §7.3.2.2).
+#[cfg(feature = "h264")]
+pub fn avc_pps_ids(nal: &[u8]) -> Option<(u8, u8)> {
+    let end = nal.len().min(AVC_NAL_HEADER_LEN + AVC_PPS_ID_PREFIX_BYTES);
+    let body = nal.get(AVC_NAL_HEADER_LEN..end)?;
+    let mut r = BitReader::with_unescape(body, "H.264 PPS").ok()?;
+    let pps_id = u8::try_from(r.read_ue("pic_parameter_set_id").ok()?).ok()?;
+    let sps_id = u8::try_from(r.read_ue("seq_parameter_set_id").ok()?).ok()?;
+    Some((pps_id, sps_id))
+}
+
+/// `pic_parameter_set_id` of an H.264 coded slice NAL unit (header included):
+/// the third `ue(v)` of the slice header, after `first_mb_in_slice` and
+/// `slice_type` (ITU-T H.264 §7.3.3). `None` when it does not decode.
+#[cfg(feature = "h264")]
+pub fn avc_slice_pps_id(nal: &[u8]) -> Option<u8> {
+    let end = nal
+        .len()
+        .min(AVC_NAL_HEADER_LEN + AVC_SLICE_HEADER_PREFIX_BYTES);
+    let body = nal.get(AVC_NAL_HEADER_LEN..end)?;
+    let mut r = BitReader::with_unescape(body, "H.264 slice header").ok()?;
+    r.read_ue("first_mb_in_slice").ok()?;
+    r.read_ue("slice_type").ok()?;
+    u8::try_from(r.read_ue("pic_parameter_set_id").ok()?).ok()
+}
+
+/// `sps_seq_parameter_set_id` of an H.265 SPS NAL unit (2-byte header
+/// included), or `None` when it does not decode or the NAL is not base-layer
+/// (ITU-T H.265 §7.3.2.2.1).
+#[cfg(feature = "hevc")]
+pub fn hevc_sps_id(nal: &[u8]) -> Option<u8> {
+    if nal.first()? & HEVC_NAL_LAYER_ID_LOW_BIT != HEVC_BASE_LAYER_ID {
+        return None;
+    }
+    let body = nal.get(HEVC_NAL_HEADER_LEN..)?;
+    let mut r = BitReader::with_unescape(body, "H.265 SPS").ok()?;
+    r.read_bits(HEVC_SPS_VPS_ID_BITS, "sps_video_parameter_set_id")
+        .ok()?;
+    let max_sub_layers_minus1 = r
+        .read_bits(
+            HEVC_SPS_MAX_SUB_LAYERS_MINUS1_BITS,
+            "sps_max_sub_layers_minus1",
+        )
+        .ok()? as u8;
+    r.read_flag("sps_temporal_id_nesting_flag").ok()?;
+    crate::sps::decode_ptl(&mut r, true, max_sub_layers_minus1).ok()?;
+    parameter_set_id(r.read_ue("sps_seq_parameter_set_id").ok()?)
+}
+
+/// `(pps_pic_parameter_set_id, pps_seq_parameter_set_id)` of an H.265 PPS NAL
+/// unit (2-byte header included), or `None` when it does not decode or the NAL
+/// is not base-layer (ITU-T H.265 §7.3.2.3.1).
+#[cfg(feature = "hevc")]
+pub fn hevc_pps_ids(nal: &[u8]) -> Option<(u8, u8)> {
+    if nal.first()? & HEVC_NAL_LAYER_ID_LOW_BIT != HEVC_BASE_LAYER_ID {
+        return None;
+    }
+    let body = nal.get(HEVC_NAL_HEADER_LEN..)?;
+    let mut r = BitReader::with_unescape(body, "H.265 PPS").ok()?;
+    let pps_id = parameter_set_id(r.read_ue("pps_pic_parameter_set_id").ok()?)?;
+    let sps_id = parameter_set_id(r.read_ue("pps_seq_parameter_set_id").ok()?)?;
+    Some((pps_id, sps_id))
+}
+
+/// `slice_pic_parameter_set_id` of an H.265 base-layer, independent slice
+/// segment (2-byte header included); `None` for anything else — a dependent
+/// segment carries overrides instead of the id (§7.3.6.1).
+#[cfg(feature = "hevc")]
+pub fn hevc_slice_pps_id(nal: &[u8]) -> Option<u8> {
+    let t = nal_unit_type(NalCodec::Hevc, nal)?;
+    if t > HEVC_LAST_VCL || nal[0] & HEVC_NAL_LAYER_ID_LOW_BIT != HEVC_BASE_LAYER_ID {
+        return None;
+    }
+    let end = nal.len().min(HEVC_NAL_HEADER_LEN + HEVC_ID_PREFIX_BYTES);
+    let mut r =
+        BitReader::with_unescape(nal.get(HEVC_NAL_HEADER_LEN..end)?, "H.265 slice header").ok()?;
+    if !r.read_flag("first_slice_segment_in_pic_flag").ok()? {
+        return None;
+    }
+    if (HEVC_IRAP_FIRST..=HEVC_LAST_VCL).contains(&t) {
+        r.read_flag("no_output_of_prior_pics_flag").ok()?;
+    }
+    parameter_set_id(r.read_ue("slice_pic_parameter_set_id").ok()?)
+}
+
 /// One H.264 sequence parameter set NAL unit (type 7), NAL header included.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -700,6 +879,220 @@ pub fn recovery_point_sei(nal: &[u8]) -> bool {
             return false;
         }
     }
+}
+
+/// The `recovery_point` SEI message's fields — ITU-T H.264 §D.1.8 (syntax) /
+/// §D.2.8 (semantics): the open-GOP random-access point signal broadcast
+/// encoders send instead of an IDR.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AvcRecoveryPoint {
+    recovery_frame_cnt: u32,
+    exact_match: bool,
+    broken_link: bool,
+}
+
+impl AvcRecoveryPoint {
+    /// A recovery point from its decoded fields.
+    #[must_use]
+    pub fn new(recovery_frame_cnt: u32, exact_match: bool, broken_link: bool) -> Self {
+        Self {
+            recovery_frame_cnt,
+            exact_match,
+            broken_link,
+        }
+    }
+
+    /// `recovery_frame_cnt`: `frame_num` increments until the pictures are
+    /// correct.
+    #[must_use]
+    pub fn recovery_frame_cnt(&self) -> u32 {
+        self.recovery_frame_cnt
+    }
+
+    /// `exact_match_flag`: decoding from the recovery point reproduces the
+    /// stream exactly.
+    #[must_use]
+    pub fn exact_match(&self) -> bool {
+        self.exact_match
+    }
+
+    /// `broken_link_flag`: pictures between the broken link and the recovery
+    /// point are not output.
+    #[must_use]
+    pub fn broken_link(&self) -> bool {
+        self.broken_link
+    }
+}
+
+/// The kind of random-access point a coded access unit opens at.
+///
+/// One classification for a consumer that must start decoding mid-stream (a
+/// live join): which NAL types and SEI signals each codec uses are
+/// [the module's](self) RAP rules, so this reads a canonical (4-byte
+/// length-prefixed) access unit once and answers with the strongest signal it
+/// carries, in this order: an IDR, a recovery point, an H.265 BLA, an H.265 /
+/// H.266 CRA, then the SPS+intra fallback [`access_unit_is_rap`] uses.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RapKind {
+    /// An IDR picture (H.264 type 5; H.265 types 19/20; H.266 types 7/8):
+    /// self-contained.
+    Idr,
+    /// An H.265 BLA picture (types 16..=18): self-contained; its RASL
+    /// pictures are dropped.
+    Bla,
+    /// An H.265 CRA (21) or H.266 CRA (9) picture: self-contained; its RASL
+    /// pictures are dropped.
+    Cra,
+    /// An H.264 access unit announced by a `recovery_point` SEI (Annex
+    /// D.2.8). Decoding from here may reference unavailable pictures, and
+    /// correct output is only guaranteed from the recovery point in output
+    /// order.
+    RecoveryPoint(AvcRecoveryPoint),
+    /// An H.264 access unit with an SPS and an I slice but neither an IDR nor
+    /// a recovery-point SEI: [`access_unit_is_rap`]'s open-GOP fallback.
+    SpsIntra,
+}
+
+impl RapKind {
+    /// Whether decoding from this point needs no earlier picture: IDR, BLA and
+    /// CRA (once RASL pictures are dropped). A recovery point and the SPS+I
+    /// fallback are not self-contained.
+    #[must_use]
+    pub fn is_self_contained(&self) -> bool {
+        matches!(self, RapKind::Idr | RapKind::Bla | RapKind::Cra)
+    }
+
+    /// The short spec-token label.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            RapKind::Idr => "IDR",
+            RapKind::Bla => "BLA",
+            RapKind::Cra => "CRA",
+            RapKind::RecoveryPoint(_) => "recovery_point",
+            RapKind::SpsIntra => "SPS+I",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(RapKind);
+
+/// The random-access-point kind of one canonical (4-byte length-prefixed)
+/// access unit, or `None` when it opens none.
+pub fn rap_kind_of_access_unit(codec: NalCodec, au: &[u8]) -> Option<RapKind> {
+    let nals = iter_length_prefixed_nals(au).ok()?;
+    rap_kind_of_nals(codec, &nals, au)
+}
+
+/// The random-access-point kind of an access unit given its own NAL units
+/// (4-byte length-prefixed ones, so the H.264 SPS+I check reads the same
+/// buffer).
+fn rap_kind_of_nals(codec: NalCodec, nals: &[&[u8]], au: &[u8]) -> Option<RapKind> {
+    match codec {
+        NalCodec::Avc => {
+            if nals
+                .iter()
+                .any(|nal| nal_unit_type(NalCodec::Avc, nal) == Some(AVC_NAL_IDR))
+            {
+                return Some(RapKind::Idr);
+            }
+            if let Some(point) = nals.iter().find_map(|nal| avc_recovery_point(nal)) {
+                return Some(RapKind::RecoveryPoint(point));
+            }
+            access_unit_is_rap(NalCodec::Avc, au, true).then_some(RapKind::SpsIntra)
+        }
+        NalCodec::Hevc | NalCodec::Vvc => nals
+            .iter()
+            .filter_map(|nal| nal_unit_type(codec, nal))
+            .find(|&t| is_rap_kind_type(codec, t))
+            .map(|t| rap_kind_from_type(codec, t)),
+    }
+}
+
+/// Whether `nal_unit_type` `t` opens a [`RapKind`] of its own (IDR, BLA or
+/// CRA) for `codec`; reserved IRAP types do not (decoders ignore them).
+fn is_rap_kind_type(codec: NalCodec, t: u8) -> bool {
+    matches!(
+        (codec, t),
+        (
+            NalCodec::Hevc,
+            HEVC_BLA_W_LP
+                | HEVC_BLA_W_RADL
+                | HEVC_BLA_N_LP
+                | HEVC_NAL_IDR_W_RADL
+                | HEVC_NAL_IDR_N_LP
+                | HEVC_CRA_NUT
+        ) | (
+            NalCodec::Vvc,
+            VVC_NAL_IDR_W_RADL | VVC_NAL_IDR_N_LP | VVC_NAL_CRA
+        )
+    )
+}
+
+/// The kind an IDR, BLA or CRA `nal_unit_type` (see [`is_rap_kind_type`])
+/// opens.
+fn rap_kind_from_type(codec: NalCodec, t: u8) -> RapKind {
+    match (codec, t) {
+        (NalCodec::Hevc, HEVC_NAL_IDR_W_RADL | HEVC_NAL_IDR_N_LP)
+        | (NalCodec::Vvc, VVC_NAL_IDR_W_RADL | VVC_NAL_IDR_N_LP) => RapKind::Idr,
+        (NalCodec::Hevc, HEVC_CRA_NUT) | (NalCodec::Vvc, VVC_NAL_CRA) => RapKind::Cra,
+        _ => RapKind::Bla,
+    }
+}
+
+/// Whether the access unit is a leading picture of the join point: an H.265
+/// picture whose coded slices are all RASL (types 8, 9) — the pictures a CRA
+/// or BLA leaves undecodable when decoding starts there (H.265 §3.126); for
+/// the other codecs a picture that precedes the join point in output order,
+/// `pts < rap_pts`.
+pub fn is_leading_picture(
+    codec: NalCodec,
+    au: &[u8],
+    pts: Option<i64>,
+    rap_pts: Option<i64>,
+) -> bool {
+    match codec {
+        NalCodec::Hevc => {
+            let Ok(nals) = iter_length_prefixed_nals(au) else {
+                return false;
+            };
+            let vcl: Vec<u8> = nals
+                .iter()
+                .filter_map(|nal| nal_unit_type(NalCodec::Hevc, nal))
+                .filter(|&t| t < HEVC_FIRST_NON_VCL)
+                .collect();
+            !vcl.is_empty() && vcl.iter().all(|&t| t == HEVC_RASL_N || t == HEVC_RASL_R)
+        }
+        NalCodec::Avc | NalCodec::Vvc => match (pts, rap_pts) {
+            (Some(p), Some(r)) => p < r,
+            _ => false,
+        },
+    }
+}
+
+/// The fields of the first `recovery_point` SEI message in an H.264 SEI NAL
+/// unit (header included), by the same walk as [`recovery_point_sei`].
+pub fn avc_recovery_point(nal: &[u8]) -> Option<AvcRecoveryPoint> {
+    if nal_unit_type(NalCodec::Avc, nal) != Some(AVC_NAL_SEI) {
+        return None;
+    }
+    let (_, payload) = sei_messages(
+        &nal[AVC_NAL_HEADER_LEN..],
+        &mut crate::findings::Findings::new(),
+    )
+    .into_iter()
+    .find(|(payload_type, _)| *payload_type == AVC_SEI_PAYLOAD_TYPE_RECOVERY_POINT)?;
+    let mut r = BitReader::from_rbsp(&payload, "recovery_point").ok()?;
+    let recovery_frame_cnt = u32::try_from(r.read_ue("recovery_frame_cnt").ok()?).ok()?;
+    let exact_match = r.read_flag("exact_match_flag").ok()?;
+    let broken_link = r.read_flag("broken_link_flag").ok()?;
+    Some(AvcRecoveryPoint {
+        recovery_frame_cnt,
+        exact_match,
+        broken_link,
+    })
 }
 
 /// `rbsp_trailing_bits()` as one byte when byte-aligned: stop bit then zeros

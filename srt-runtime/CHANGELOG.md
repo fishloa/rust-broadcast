@@ -22,6 +22,17 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `link` (feature `link`, implied by `tokio`): the sans-IO SRT connection engine every host
+  drives (#4232). `Link` is one established connection fed datagrams (`on_datagram`, or
+  `on_owned_datagram` to keep each payload in the received datagram's allocation) and the
+  caller's clock (`poll`, `next_deadline_us`), returning `Delivered` items (`Payload`, `Damage`,
+  `Refused`, `Ended`) and the datagrams to send (`take_sent`, or `flush` with pacing);
+  `LinkCounts` totals unparseable, refused, undecryptable, late, duplicate and lost packets.
+  `CallerLink` adds the caller handshake, its budget and retransmit timer, deriving the Socket ID,
+  ISN, Salt and stream key from the host's seed per attempt; `CallerParams` carries the
+  handshake, time bounds, payload check, damage policy and `with_cleartext_refused`. The tokio
+  adapter in `io` is now a thin driver over `Link`, and `broadcast-client`'s SRT source an
+  adapter over `CallerLink`, so the ARQ, TSBPD, crypto and pacing glue exists once.
 - The SRT delivery engine reports what the viewer lost through
   `broadcast_core::damage::Damage`: every contiguous run of sequence numbers
   TSBPD gave up on (§4.6 too-late, rule 21 gap skip, §3.2.9 DROPREQ — one

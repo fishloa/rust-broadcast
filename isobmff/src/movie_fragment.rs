@@ -1102,6 +1102,45 @@ impl TrackFragmentBox {
         })
     }
 
+    fn uuid_children(&self) -> impl Iterator<Item = &OpaqueChild> {
+        self.order.iter().filter_map(|child| match child {
+            TrafChild::Opaque(o) if o.box_type == crate::box_types::UUID => Some(o),
+            _ => None,
+        })
+    }
+
+    /// The Smooth `TfxdBox` (MS-SSTR 2.2.4.4) among this fragment's children.
+    #[must_use]
+    pub fn tfxd(&self) -> Option<crate::smooth::TfxdBox> {
+        self.uuid_children()
+            .find_map(crate::box_support::typed_child)
+    }
+
+    /// The Smooth `TfrfBox` (MS-SSTR 2.2.4.5) among this fragment's children.
+    #[must_use]
+    pub fn tfrf(&self) -> Option<crate::smooth::TfrfBox> {
+        self.uuid_children()
+            .find_map(crate::box_support::typed_child)
+    }
+
+    /// The PIFF Sample Encryption box (PIFF 1.1 5.3.2) among this fragment's
+    /// children, read with `track_iv_size`, the track's PIFF
+    /// `default_IV_size`.
+    #[must_use]
+    pub fn piff_sample_encryption(
+        &self,
+        track_iv_size: u8,
+    ) -> Option<crate::piff::PiffSampleEncryptionBox> {
+        self.uuid_children().find_map(|child| {
+            let mut whole = alloc::vec![0u8; child.serialized_len()];
+            child.serialize_into(&mut whole).ok()?;
+            let value =
+                crate::piff::PiffSampleEncryptionBox::parse_with_iv_size(&whole, track_iv_size)
+                    .ok()?;
+            crate::box_support::same_bytes(&value, &whole).then_some(value)
+        })
+    }
+
     /// The children to serialize, in order: the recorded wire order when this
     /// `traf` was parsed, else the conventional `tfhd`, `tfdt`, `trun`…
     /// sequence of a built one.

@@ -19,7 +19,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use broadcast_common::Timestamp;
-use mpeg_ts::mux::{SectionInterval, SectionPacketiser, SiMux};
+use dvb_si::mux::{SectionInterval, SiMux};
+use mpeg_ts::mux::SectionPacketiser;
 use mpeg_ts::pid::{Pid, PidOutOfRange, well_known};
 use mpeg_ts::pusi::PusiReassembler;
 use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE, TsHeader, TsPacket};

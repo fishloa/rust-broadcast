@@ -127,8 +127,6 @@ mod ir_timing;
 mod isobmff_bridge;
 mod issue_952_avcc_no_trailer;
 mod key_hygiene;
-#[cfg(feature = "rtp")]
-mod klv;
 mod live_join_boundaries;
 mod live_join_fixtures;
 mod ll_dash;
@@ -162,8 +160,6 @@ mod opengop_anchor;
 #[path = "support/packagers.rs"]
 mod packagers;
 mod paff_pairing;
-#[cfg(feature = "motion-imagery-metadata")]
-mod payload_plugins;
 mod pcr_off_clock_extension;
 mod pipeline;
 mod pmt_version_diff;

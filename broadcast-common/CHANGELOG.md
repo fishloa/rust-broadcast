@@ -24,6 +24,7 @@
 
 ### Added
 
+- `backoff::ConnectionState`: the workspace's one reconnect state (the attempt counter, the instant the current connection came up, the caller's healthy span, and the next wait), with `connected`/`disconnected`/`reset`/`attempts`, `set_attempts` and `backoff::Retry` (the wait and the attempt it is for). The origin supervisor, the push engine, the client adapters and the file reader each carried their own copy of this rule and each chose its own healthy span; the span is now always the caller's (issue #4243).
 - `clock33::Clock33::from_ticks_wrapping`: the 33-bit field position a raw clock sample names (`ticks mod 2^33`), so a muxer stamping a value from an unrolled timeline writes the same field a reader on the wire sees.
 - `stage::Demand::at(offset, want_bytes)` and its `Demand::offset` field name the absolute input offset a stage wants next, so one driver loop can serve a seekable stage that asks for a range as well as a forward-only one.
 - `bounded` (feature `std`): `read_bounded`, `read_file_bounded` and `read_file_bounded_string` read one whole document (a config, a playlist, an MPD, a key file) under a named `Limit` and fail with a typed `BoundedReadError::TooLarge { limit_name, limit_bytes }` rather than allocating past it. Replaces the unreleased `capped` module: one capped whole-document read, with the limit named in the error.

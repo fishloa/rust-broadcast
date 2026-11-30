@@ -40,6 +40,7 @@ fn scheme_type(scheme_type: [u8; 4], version: u32) -> SchemeTypeBox {
         scheme_type,
         scheme_version: version,
         scheme_uri: None,
+        trailing: Vec::new(),
     }
 }
 

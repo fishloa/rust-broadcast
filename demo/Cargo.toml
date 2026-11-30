@@ -17,7 +17,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.0", default-features = false, features = ["h264", "hevc", "aac", "isobmff"] }
-broadcast-common = { path = "../broadcast-common", version = "14.0.0", default-features = false }
+broadcast-common = { path = "../broadcast-common", version = "14.0.0", default-features = false, features = ["base64"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
 dvb-si           = { path = "../dvb-si",           features = ["ts", "serde", "jiff"] }
 mpeg-ts          = { path = "../mpeg-ts",          version = "0.10.0", default-features = false }

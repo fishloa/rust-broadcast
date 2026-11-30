@@ -8,6 +8,10 @@
 //! a genuine backward step (33-bit-wrap-aware). `PTS_DTS_flags` is a 2-bit code
 //! (`00`=none, `10`=PTS, `11`=PTS+DTS); `01` is forbidden.
 //!
+//! The timestamp values and their order come from `mpeg-pes`'s typed header;
+//! the 33-bit wrap judgement is `broadcast_common::clock33`, shared with every
+//! other user of that clock.
+//!
 //! Only real PES PIDs are examined: a reassembled unit is treated as a PES only
 //! when it starts with the `00 00 01` prefix + a PES stream_id with an optional
 //! header (0xBD / 0xC0-0xEF). PSI/SI PIDs (PAT/PMT/EIT/SDT) carry table sections,
@@ -32,12 +36,6 @@ use crate::{Diagnostic, DiagnosticScan, PmtStreamIndex, Report};
 use mpeg_pes::PesPacket;
 use mpeg_ts::ts::TsPacket;
 
-/// 33-bit PTS/DTS modulus (2^33). Alias for
-/// [`broadcast_common::clock33::WRAP_33BIT`] — the shared owner of the
-/// wrap-vs-genuine-past threshold this module, `compliance_probe::scte35`,
-/// and `transmux`'s demux-edge unroller all apply.
-const PTS_MODULUS: u64 = broadcast_common::clock33::WRAP_33BIT;
-
 /// `private_stream_1`, which carries a PES optional header
 /// (ISO/IEC 13818-1 §2.4.3.7 Table 2-22).
 const STREAM_ID_PRIVATE_STREAM_1: u8 = 0xBD;
@@ -60,11 +58,7 @@ const PES_STREAM_ID_OFFSET: usize = 3;
 /// (ISO/IEC 13818-1 §2.4.3.6).
 const PES_MIN_HEADER_LEN: usize = 9;
 
-/// Half of the 33-bit range — used as the threshold to distinguish a genuine
-/// backward jump from a legal 33-bit wrap.
-const PTS_WRAP_MIDPOINT: u64 = broadcast_common::clock33::WRAP_33BIT_HALF;
-
-/// Which timestamp kinds we track per PID.
+/// Which timestamp kind we track per PID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct TsValue {
     raw: u64,
@@ -241,38 +235,51 @@ fn check_pes(
         return;
     }
 
-    if prev_decode.initialised {
-        // Wrap-aware forward-distance on the 33-bit clock: a legal step is a
-        // small positive modular delta; a backward jump is a large one.
-        let delta = broadcast_common::clock33::wrapping_forward_distance(prev_decode.raw, raw);
-        if delta != 0 && delta > PTS_WRAP_MIDPOINT {
-            let rule = if kind == "DTS" {
-                "dts-backward"
-            } else {
-                "pts-backward"
-            };
-            report.push(Finding::new(
-                Severity::Error,
-                Location::at_pid(packet_index, pid),
-                rule,
-                alloc::format!(
-                    "Non-monotonic {} (decode order) on PID 0x{:04X}: raw {} → {} (backward delta {})",
-                    kind,
-                    pid,
-                    prev_decode.raw,
-                    raw,
-                    PTS_MODULUS - delta,
-                ),
-            ));
-        }
+    if prev_decode.initialised
+        && let Some(delta) = backward_step(prev_decode.raw, raw)
+    {
+        let rule = if kind == "DTS" {
+            "dts-backward"
+        } else {
+            "pts-backward"
+        };
+        report.push(Finding::new(
+            Severity::Error,
+            Location::at_pid(packet_index, pid),
+            rule,
+            alloc::format!(
+                "Non-monotonic {} (decode order) on PID 0x{:04X}: raw {} → {} (backward delta {})",
+                kind,
+                pid,
+                prev_decode.raw,
+                raw,
+                delta,
+            ),
+        ));
     }
     prev_decode.raw = raw;
     prev_decode.initialised = true;
 }
 
+/// The size of a backward step on the 33-bit decode clock, or `None` for a
+/// legal step (including a wrap): a genuine backward jump is a forward
+/// distance past half the range, and its size is the rest of the range.
+fn backward_step(previous: u64, current: u64) -> Option<u64> {
+    let delta = broadcast_common::clock33::wrapping_forward_distance(previous, current);
+    if delta == 0 || delta <= broadcast_common::clock33::WRAP_33BIT_HALF {
+        return None;
+    }
+    Some(broadcast_common::clock33::WRAP_33BIT - delta)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Half of the 33-bit range — the threshold that separates a genuine backward
+    /// jump from a legal wrap (owned by `broadcast_common::clock33`).
+    const PTS_WRAP_MIDPOINT: u64 = broadcast_common::clock33::WRAP_33BIT_HALF;
+
     use crate::report::Report;
     use alloc::{vec, vec::Vec};
 
