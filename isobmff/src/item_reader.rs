@@ -76,8 +76,6 @@ const LARGESIZE_OFFSET: usize = BOX_HEADER_MIN_SIZE;
 pub const FTYP: [u8; BOX_TYPE_SIZE] = *b"ftyp";
 /// Four-CC of the Meta Box (§8.11.1).
 pub const META: [u8; BOX_TYPE_SIZE] = *b"meta";
-/// Four-CC of a handler reference box (§8.4.3).
-pub const HDLR: [u8; BOX_TYPE_SIZE] = *b"hdlr";
 /// Four-CC of the Item Data Box (§8.11.11).
 pub const IDAT: [u8; BOX_TYPE_SIZE] = *b"idat";
 /// Four-CC of the Groups List Box (§8.15.2).

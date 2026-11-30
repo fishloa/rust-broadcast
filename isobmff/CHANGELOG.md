@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Four-CC constants `init_segment::{MDHD, HDLR, MVEX, TREX}` and
+  `movie_fragment::MFHD`, so a consumer no longer redeclares them.
 - 3GPP timed text (`timed_text`, 3GPP TS 26.245 §5.15 to §5.17): the `tx3g`
   entry (`TextSampleEntry`, routed as `SampleEntryVariant::TimedText`), its
   `ftab` font table and optional `disp`, the shared `StyleRecord`/`BoxRecord`/
@@ -282,6 +284,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `item_reader::HDLR` and `metadata::meta::HDLR` are removed: the `hdlr`
+  four-CC is `init_segment::HDLR`.
 - `quicktime::AudioChannelLayoutAtom::new` takes a `ChannelLayoutTag` and a
   `ChannelBitmap`; `channel_layout_tag()` returns the typed tag (`.value()` is the
   word), `reserved1()` is `channel_bitmap()`, `reserved2()` is
