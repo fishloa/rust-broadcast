@@ -273,6 +273,20 @@ layer types: `ilst`, `data`, `mean`, `name`, `----`, `trkn`, `disk`, `covr`,
 generically). MP4RA registers none of them, and the `mdir`/`mdta` metadata
 handlers are likewise typed without a registration.
 
+The protection and streaming boxes outside the registry (#4258) are typed too,
+each proved on a real file: the PIFF 1.1 `uuid` boxes (`piff`: PSSH, sample
+encryption, TENC, told apart by their extended type), the MS-SSTR `tfxd` and
+`tfrf` `uuid` boxes (`smooth`), the Adobe F4V 10.1 DRM boxes `adkm`, `ahdr`,
+`aprm`, `aeib`, `akey`, `flxs`, `adaf` and HTTP streaming boxes `abst`,
+`asrt`, `afrt`, `afra` (`adobe`), and the ISMACryp `iKMS`, `iSFM`, `iSLT`
+(`isma`). `SchemeInformationBox::{piff_track_encryption, adobe_kms, isma_kms,
+isma_sample_format, isma_salt}`, `MovieBox::piff_protection_headers`,
+`TrackFragmentBox::{tfxd, tfrf, piff_sample_encryption}` and
+`Reader::{bootstrap_info, fragment_random_access}` reach them; a box that does
+not parse stays opaque. `afra`, `iSLT`, a version-0 `tfxd`/`tfrf`, a version-1
+`iKMS` and the PIFF sample-encryption override flag have no writer among the
+installed tools and are proved on bytes built from the transcriptions.
+
 OPEN (§9.2.4.5): the `FDitemconstructorLarge` (constructor type 5) syntax sums
 to 20 bytes (1 + 4 + 4 + 8 + 3) while the same clause states every constructor
 is 16 bytes, so the two statements cannot both hold. That one constructor is
@@ -597,6 +611,7 @@ all.
 | `alac` | Apple `ALACMagicCookieDescription.txt`, "MP4/M4A File" and "Compatibility" | real: `MP4Box -diso` (`ALACConfigurationBox`) and `ffprobe -show_data` (extradata) | `mp4/alac/*`, `audio/srat/qt-alac-v1.mov` |
 | `c608` | QuickTime File Format, closed captioning sample description | real: `MP4Box -diso` (Size 16) | private `candidates/shaka/cea608-track-init.mp4` |
 | `tran` | ISO/IEC 14496-15:2010 C.2.10 | clause-assembled: no fixture carries it and no installed tool writes it | — |
+| `piff` | PIFF 1.1 5.2.1 | real: `MP4Box -diso` (`BrandEntry AlternateBrand="piff"`) | `mp4/piff/bento4-piff-ctr.mp4` |
 | `Brand`, `HandlerType` | the tables above | real: `MP4Box -diso` (`isom`, `subt`, `qt  `, `soun`) | `mp4/stpp.mp4`, `audio/srat/qt-alac-v1.mov` |
 | `SampleGroupType` | ISO/IEC 14496-12:2026 §10 | real: `MP4Box -diso` (`grouping_type="roll"`, sample_count 87) | `dash/multiperiod-restart/p1_dash_track2_1.m4s` |
 | `TrackReferenceType` | ISO/IEC 14496-12:2026 §8.3.3 | real: `MP4Box -diso` (`hint`, TrackID 1/2) | `mp4/boxes/hint-hmhd.mp4` |
