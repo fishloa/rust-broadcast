@@ -185,6 +185,7 @@ pub mod image_sequence;
 pub mod index_boxes;
 pub mod init_segment;
 pub mod integrity;
+pub mod isma;
 pub mod item;
 pub mod item_reader;
 pub mod item_writer;
