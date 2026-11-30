@@ -109,6 +109,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `FlvMuxStage::with_metadata_body` writes a caller's body back verbatim.
 
 ### Fixed
+- A forward-only `Mp4Demux` over a progressive (fast-start) MP4 emits as it goes (#4333): a batch is sealed once it spans the caller's `read_window` (or the reader's `max_need_bytes` without one) and as soon as its bytes are buffered and the next sample's are not; its demand asks only for the bytes the next unit needs; the batch span is kept as samples join it instead of being recomputed over the whole batch for every sample. The `transmux` CLI reads standard input with a 1 MiB window.
 - `MatroskaDemux` no longer holds every Block of the later tracks while an earlier-declared track sends nothing (#4339): past the caller's `max_held_bytes` a silent track is announced from its declared config (or dropped with a `TrackDropped` damage when its config needs a frame it has not sent), and the held Blocks flow.
 - SEI parse findings no longer build up for the life of a stream (#4346): `Mp4Demux` reports an in-band track's per-sample SEI findings as damage with that sample, and `StreamingPsDemux` drains its display tracker's findings with the stream's other damage.
 - `RtpStreamDepacketiser` remembers the presentation times of the newest reorder window plus reorder depth of access units only: a wire timestamp that keeps falling no longer grows that table for the life of the session (#4344).

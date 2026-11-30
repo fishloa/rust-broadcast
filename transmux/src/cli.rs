@@ -1702,6 +1702,10 @@ const DEFAULT_MOVIE_TIMESCALE_TS: Timescale = broadcast_core::timescale!(DEFAULT
 /// Bytes read from an input to answer one container probe step.
 const PROBE_STEP_BYTES: usize = 4096;
 
+/// The CLI's read window for a forward-only MP4 (standard input): samples are
+/// emitted once their batch spans 1 MiB.
+const CLI_MP4_READ_WINDOW: usize = 1 << 20;
+
 /// The CLI's bound on Matroska Blocks held behind an earlier track that has
 /// not been announced: 64 MiB.
 const CLI_MATROSKA_MAX_HELD_BYTES: usize = 64 << 20;
@@ -1957,7 +1961,10 @@ fn drive_forward<R: Read>(
             Ok(())
         }
         Container::Mp4 => {
-            let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::default());
+            let mut demux = Mp4Demux::sequential(
+                Mp4DemuxConfig::default()
+                    .with_read_window(core::num::NonZeroUsize::new(CLI_MP4_READ_WINDOW)),
+            );
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {
