@@ -1022,7 +1022,7 @@ fn gain_map(name: &str) -> (Vec<u8>, StillImage, ItemId) {
 
 fn item_hash(image: &StillImage, id: ItemId, source: &[u8]) -> u64 {
     let mut hash = 14_695_981_039_346_656_037u64;
-    for byte in test_harness::still_image::data_bytes(&image, id, source).expect("item bytes") {
+    for byte in test_harness::still_image::data_bytes(image, id, source).expect("item bytes") {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(1_099_511_628_211);
     }

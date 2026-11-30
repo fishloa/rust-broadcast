@@ -334,20 +334,79 @@ fn gpac_3gpp2_speech_entries() {
     }
 }
 
-/// The plain boxes read a 64-bit `largesize` header but write the 32-bit
-/// form; the module docs state it, this pins it.
-#[test]
-fn a_largesize_styl_is_written_in_the_32_bit_form() {
-    let mut large = 1u32.to_be_bytes().to_vec();
-    large.extend_from_slice(b"styl");
-    large.extend_from_slice(&18u64.to_be_bytes());
-    large.extend_from_slice(&0u16.to_be_bytes());
-    let parsed = isobmff::timed_text::TextStyleBox::parse(&large).expect("a largesize styl");
-    let written = bytes_of(&parsed);
-    assert_eq!(written.len(), large.len() - 8);
-    assert_eq!(&written[4..8], b"styl");
-    assert_eq!(
-        isobmff::timed_text::TextStyleBox::parse(&written).expect("the short form"),
-        parsed
+/// One box of a family, as its 32-bit form: `size`, four-CC, payload.
+fn compact_box(fourcc: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+    let mut out = u32::try_from(payload.len() + 8)
+        .expect("small box")
+        .to_be_bytes()
+        .to_vec();
+    out.extend_from_slice(fourcc);
+    out.extend_from_slice(payload);
+    out
+}
+
+/// The same box in the `size = 1` + `largesize` form.
+fn largesize_box(fourcc: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+    let mut out = 1u32.to_be_bytes().to_vec();
+    out.extend_from_slice(fourcc);
+    out.extend_from_slice(
+        &u64::try_from(payload.len() + 16)
+            .expect("small")
+            .to_be_bytes(),
     );
+    out.extend_from_slice(payload);
+    out
+}
+
+/// The same box in the `size = 0` (to the end) form.
+fn to_end_box(fourcc: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+    let mut out = 0u32.to_be_bytes().to_vec();
+    out.extend_from_slice(fourcc);
+    out.extend_from_slice(payload);
+    out
+}
+
+/// Every typed box, read with any of the three header forms, is written back
+/// with the header it was read with, byte for byte: the form is carried once,
+/// by `Framed`, not by each box type.
+#[test]
+fn every_header_form_round_trips_for_typed_boxes_of_six_families() {
+    use isobmff::framed::{Framed, HeaderForm};
+
+    fn check<T>(fourcc: &[u8; 4], payload: &[u8])
+    where
+        T: for<'a> Parse<'a, Error = isobmff::error::Error>
+            + Serialize<Error = isobmff::error::Error>
+            + core::fmt::Debug,
+    {
+        for (form, bytes) in [
+            (HeaderForm::Compact, compact_box(fourcc, payload)),
+            (HeaderForm::Largesize, largesize_box(fourcc, payload)),
+            (HeaderForm::ToEnd, to_end_box(fourcc, payload)),
+        ] {
+            let name = String::from_utf8_lossy(fourcc).into_owned();
+            let parsed = Framed::<T>::parse(&bytes)
+                .unwrap_or_else(|err| panic!("{name} {form}: parse: {err}"));
+            assert_eq!(parsed.form(), form, "{name}: the form read");
+            assert_eq!(bytes_of(&parsed), bytes, "{name} {form}: written bytes");
+        }
+    }
+
+    check::<isobmff::timed_text::TextStyleBox>(b"styl", &[0, 0]);
+    check::<isobmff::timed_text::FontTableBox>(b"ftab", &[0, 0]);
+    check::<isobmff::timed_text::TextHilightColorBox>(b"hclr", &[1, 2, 3, 4]);
+    check::<isobmff::timed_text::TextboxBox>(b"tbox", &[0; 8]);
+    check::<isobmff::dims::DimsScriptTypesBox>(b"diST", b"text/plain\0");
+    check::<isobmff::ffv1::Ffv1ConfigurationBox>(b"glbl", &[0; 12]);
+    check::<isobmff::sample_entries::BitRateBox>(b"btrt", &[0; 12]);
+    check::<isobmff::timing::SegmentIndexBox>(
+        b"sidx",
+        &[
+            0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ],
+    );
+    check::<isobmff::timing::TimeToSampleBox>(b"stts", &[0; 8]);
+    check::<isobmff::timing::CompositionOffsetBox>(b"ctts", &[0; 8]);
+    check::<isobmff::init_segment::SyncSampleBox>(b"stss", &[0; 8]);
+    check::<isobmff::init_segment::ChunkOffsetBox>(b"stco", &[0; 8]);
 }

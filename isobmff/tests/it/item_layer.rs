@@ -81,7 +81,7 @@ fn expect_load_error(bytes: &[u8], config: ItemReaderConfig) -> isobmff::Error {
 }
 
 fn hash_ranges(image: &StillImage, id: ItemId, source: &[u8]) -> u64 {
-    fnv(&test_harness::still_image::data_bytes(&image, id, source).expect("item bytes"))
+    fnv(&test_harness::still_image::data_bytes(image, id, source).expect("item bytes"))
 }
 
 fn property_codes(image: &StillImage, id: ItemId) -> Vec<([u8; 4], bool)> {

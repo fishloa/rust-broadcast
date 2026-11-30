@@ -15,10 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A queued fragment is resolved again only when an `mdat` has arrived since the last attempt (it was retried on every step, quadratic over a run of empty `mdat` headers), and a fragment keeps at most `Limits::max_mdat_ranges_per_fragment` payload ranges: past it the fragment is ended with what it has (#4327).
 - `Reader::identified_media` is released at the first `moof` and no later `imda` is kept, so a long fragmented stream no longer grows it by one entry per fragment (#4328).
 - A `gmhd` whose `tcmi` carries bytes after its font name is kept opaque in its `minf`, so the progressive writer re-emits the source bytes (#4465).
-### Documentation
-- The plain-box parsers (`styl`, `ftab`, `glbl`, `dvc1`, `dimC`, `diST` and the like) state that they write the 32-bit size header form, with a test pinning it (#4466).
 ### Added
 
+- `Framed<T>` and `HeaderForm`: the header form a box was read with (32-bit `size`, `size = 1` + `largesize`, or `size = 0`) carried once, at the header level, beside any typed box that parses and serialises whole, so a box read with a 64-bit or to-the-end header is written back byte for byte; round-trip tests across six box families (#4466).
 - `Writer::init_segment(tracks, movie_timescale)`: the fragmented initialization segment without a writer, so nothing is capped that is never buffered (#4377).
 - `FragmentedWriter::{unindexed_fragments, indexed_fragments}`: the fragments the index no longer describes, and the records held (#4356).
 ### Breaking

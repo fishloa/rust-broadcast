@@ -265,7 +265,7 @@ fn item_reader_keeps_a_largesize_meta_child_form() {
             }
             ItemStep::Loaded(image) => {
                 assert_eq!(
-                    test_harness::still_image::reemit_into(&image, data).expect("re-emit"),
+                    test_harness::still_image::reemit_into(image, data).expect("re-emit"),
                     data,
                     "the largesize form is written back"
                 );
@@ -309,7 +309,7 @@ fn item_reader_keeps_a_meta_child_it_cannot_reproduce() {
             }
             ItemStep::Loaded(image) => {
                 assert_eq!(
-                    test_harness::still_image::reemit_into(&image, data).expect("re-emit"),
+                    test_harness::still_image::reemit_into(image, data).expect("re-emit"),
                     data,
                     "a child the typed form would rewrite is carried verbatim"
                 );
@@ -499,7 +499,7 @@ fn item_reader_over(data: &[u8]) -> (Vec<String>, Option<Vec<u8>>) {
             ItemStep::Damage(damage) => reports.push(damage.what().to_owned()),
             ItemStep::Loaded(image) => {
                 reemitted =
-                    Some(test_harness::still_image::reemit_into(&image, data).expect("re-emit"));
+                    Some(test_harness::still_image::reemit_into(image, data).expect("re-emit"));
             }
             ItemStep::Done => break,
             _ => {}
