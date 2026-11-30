@@ -38,7 +38,7 @@
 //! # Response amplification (#977 continued)
 //!
 //! Bounding per-lookup *cost* still left the *response* itself unbounded: a
-//! [`RangeNack`]/[`GenericNack`] can repeat the same range across many of
+//! [`RangeNack`]/[`rtp_packet::rtcp::GenericNack`] can repeat the same range across many of
 //! its (up to 16) ranges, or simply be re-sent by the peer moments after the
 //! last response. Neither is deduplicated by [`Self::on_range_nack`]/
 //! [`Self::on_generic_nack`] on their own, so one small wire message can
@@ -184,7 +184,7 @@ impl Sender {
         self.resolve(ranges.iter().flat_map(|r| expand_range(*r)), now)
     }
 
-    /// Look up every sequence number named by a [`GenericNack`] (bitmask
+    /// Look up every sequence number named by a [`rtp_packet::rtcp::GenericNack`] (bitmask
     /// format), same lookup/bounding semantics as [`Self::on_range_nack`].
     pub fn on_generic_nack(
         &mut self,

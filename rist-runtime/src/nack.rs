@@ -2,7 +2,7 @@
 //!
 //! Two NACK formats are defined:
 //!
-//! - [`GenericNack`] — RFC 4585 §6.2.1, PT 205 (Transport-Layer Feedback),
+//! - [`rtp_packet::rtcp::GenericNack`] — RFC 4585 §6.2.1, PT 205 (Transport-Layer Feedback),
 //!   FMT 1. Bitmask-based: each FCI entry names one lost packet and a 16-bit
 //!   bitmask covering the next 16 sequence numbers.
 //!
@@ -148,7 +148,7 @@ pub struct PacketRange {
 
 /// Range NACK — RIST-specific RTCP APP (PT 204, subtype 0, name `"RIST"`).
 ///
-/// An alternative NACK format to [`GenericNack`] that uses sequence-number
+/// An alternative NACK format to [`rtp_packet::rtcp::GenericNack`] that uses sequence-number
 /// ranges instead of bitmasks, more efficient for large contiguous losses.
 /// TR-06-1 §5.3.2.2 limits each packet to at most 16 range entries.
 ///
