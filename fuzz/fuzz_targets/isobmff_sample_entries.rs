@@ -166,7 +166,23 @@ fuzz_target!(|data: &[u8]| {
         2 => round_trips::<isobmff::quicktime::StereoViewInformationBox>(body),
         3 => round_trips::<isobmff::quicktime::HeroStereoEyeDescriptionBox>(body),
         4 => round_trips::<isobmff::quicktime::RequiredBoxTypesBox>(body),
-        5 => round_trips::<isobmff::quicktime::AudioChannelLayoutAtom>(body),
+        5 => {
+            if let Ok(chan) = isobmff::quicktime::AudioChannelLayoutAtom::parse(body) {
+                let _ = chan.channel_layout_tag().to_string();
+                let _ = chan.channel_layout_tag().channel_order();
+                let _ = chan.channel_bitmap().undefined_bits();
+                let _ = chan.descriptions_truncated();
+                for description in chan.descriptions() {
+                    let _ = description.label().to_string();
+                    let _ = description.flags().undefined_bits();
+                    assert_eq!(
+                        isobmff::quicktime::ChannelLabel::from_value(description.label().value()),
+                        description.label()
+                    );
+                }
+            }
+            round_trips::<isobmff::quicktime::AudioChannelLayoutAtom>(body)
+        }
         6 => round_trips::<isobmff::quicktime::GammaLevelBox>(body),
         _ => round_trips::<isobmff::quicktime::TextMediaInformationAtom>(body),
     }

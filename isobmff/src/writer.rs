@@ -435,7 +435,6 @@ fn uniform_sample_size(template: Option<&[StblChild]>) -> u32 {
 pub(crate) fn track_box(t: &TrackSetup, stbl: SampleTableBox) -> Result<TrackBox> {
     if let Some(shell) = &t.shell {
         let mut trak = shell.clone();
-        trak.edts = None;
         let minf = trak
             .mdia
             .as_mut()
