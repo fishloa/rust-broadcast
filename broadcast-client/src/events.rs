@@ -1280,6 +1280,28 @@ pub const DEFAULT_SEGMENT_INACTIVITY_TIMEOUT: Duration = Duration::from_secs(10)
 pub const DEFAULT_HLS_KEY_TIMEOUT: Duration = Duration::from_secs(20);
 /// Default maximum accepted HLS key response body size.
 pub const DEFAULT_MAX_KEY_BYTES: usize = 4096;
+
+const HLS_PENDING_BYTES: usize = 64 * 1024 * 1024;
+const HLS_PENDING_ERRORS: usize = 256;
+const HLS_INIT_SLOTS: usize = 64;
+const HLS_REPORTED_DIAGNOSTICS: usize = 4096;
+const HLS_RELOAD_WAIT: Duration = Duration::from_secs(60);
+const HLS_DEMUX_FEED_BYTES: usize = 64 * 1024;
+
+/// The `hls-runtime` bounds [`Config::default`] carries (the values the engine fixed before they
+/// became the caller's).
+pub const DEFAULT_HLS_BOUNDS: hls_runtime::client::ClientBounds =
+    hls_runtime::client::ClientBounds {
+        max_pending_keyed_bytes: HLS_PENDING_BYTES,
+        max_pending_demux_bytes: HLS_PENDING_BYTES,
+        max_pending_errors: HLS_PENDING_ERRORS,
+        max_init_slots: HLS_INIT_SLOTS,
+        max_init_bytes: HLS_PENDING_BYTES,
+        max_reported_diagnostics: HLS_REPORTED_DIAGNOSTICS,
+        max_reload_wait: HLS_RELOAD_WAIT,
+        reload_divisor: core::num::NonZeroU32::MIN.saturating_add(1),
+        demux_feed_bytes: core::num::NonZeroUsize::MIN.saturating_add(HLS_DEMUX_FEED_BYTES - 1),
+    };
 /// Default number of consecutive key/decrypt failures before the session gives up.
 pub const DEFAULT_MAX_KEY_FAILURES: u32 = 8;
 /// Default number of consecutive failures of one HLS segment before it is given up on, see
@@ -1384,6 +1406,9 @@ pub struct Config {
     /// retried. [`Config::max_manifest_bytes`] still bounds the response body
     /// before it reaches the parser.
     pub hls_limits: broadcast_hls::limits::Limits,
+    /// HLS pull: the memory and pacing bounds of the `hls-runtime` engine (pending key and demux
+    /// bytes, error queue, init slots and size, diagnostic memory, reload cadence, demux piece).
+    pub hls_bounds: hls_runtime::client::ClientBounds,
     /// Segment-pull sources: manifest request timeout; must be non-zero.
     pub request_timeout: Duration,
     /// Segment-pull sources: media resource request timeout; must be non-zero.
@@ -1762,6 +1787,7 @@ impl Default for Config {
             max_manifest_bytes: DEFAULT_MAX_MANIFEST_BYTES,
             max_segment_bytes: DEFAULT_MAX_SEGMENT_BYTES,
             hls_limits: broadcast_hls::limits::Limits::default(),
+            hls_bounds: DEFAULT_HLS_BOUNDS,
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
             segment_timeout: DEFAULT_SEGMENT_TIMEOUT,
             segment_inactivity_timeout: DEFAULT_SEGMENT_INACTIVITY_TIMEOUT,
@@ -1814,6 +1840,7 @@ impl core::fmt::Debug for Config {
             .field("max_manifest_bytes", &self.max_manifest_bytes)
             .field("max_segment_bytes", &self.max_segment_bytes)
             .field("hls_limits", &self.hls_limits)
+            .field("hls_bounds", &self.hls_bounds)
             .field("request_timeout", &self.request_timeout)
             .field("segment_timeout", &self.segment_timeout)
             .field(

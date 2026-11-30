@@ -19,6 +19,8 @@ fn client() -> HlsClient {
     HlsClient::new(HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ))
 }
 

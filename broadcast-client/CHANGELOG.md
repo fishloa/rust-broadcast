@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Config::hls_bounds` (`hls_runtime::client::ClientBounds`), carried through to the HLS engine; `DEFAULT_HLS_BOUNDS` holds the values the engine used to fix.
+
+### Added
+
 - `SrtCallerConfig::cadence`: the SRT link's protocol cadence, defaulting to `srt_runtime::link::DEFAULT_CADENCE`; the key-refresh entropy is the existing `entropy_seed` (#4390, #4429).
 
 

@@ -39,6 +39,18 @@
 //! let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
 //!     Url::parse("http://origin/live/stream.m3u8").unwrap(),
 //!     core::num::NonZeroUsize::MAX,
+//!     broadcast_hls::limits::Limits::default(),
+//!     hls_runtime::client::ClientBounds {
+//!         max_pending_keyed_bytes: 1 << 20,
+//!         max_pending_demux_bytes: 1 << 20,
+//!         max_pending_errors: 16,
+//!         max_init_slots: 8,
+//!         max_init_bytes: 1 << 20,
+//!         max_reported_diagnostics: 64,
+//!         max_reload_wait: core::time::Duration::from_secs(10),
+//!         reload_divisor: core::num::NonZeroU32::MIN.saturating_add(1),
+//!         demux_feed_bytes: core::num::NonZeroUsize::MIN.saturating_add(65_535),
+//!     },
 //! ));
 //! // The caller performs this GET; here we just inspect the first action.
 //! match client.poll() {
@@ -59,6 +71,6 @@ mod url;
 pub use action::{Action, BlockingReload, KeyId, PlaylistRequest, ResourceId};
 pub use broadcast_common::abr::Policy as VariantPolicy;
 pub use broadcast_common::abr::choose_variant;
-pub use engine::{HlsClient, HlsClientConfig, SkipReason};
+pub use engine::{ClientBounds, HlsClient, HlsClientConfig, SkipReason};
 pub use error::{Error, Result};
 pub use output::{MasterSelection, Output, RenditionInfo, VariantInfo};

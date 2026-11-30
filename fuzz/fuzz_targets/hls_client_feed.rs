@@ -10,7 +10,20 @@ const SPLIT_SEED: usize = 3;
 
 fuzz_target!(|data: &[u8]| {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
-        url::Url::parse(PLAYLIST_URL).expect("URL"), core::num::NonZeroUsize::MAX
+        url::Url::parse(PLAYLIST_URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
+        broadcast_hls::limits::Limits::default(),
+        hls_runtime::client::ClientBounds {
+            max_pending_keyed_bytes: 1 << 20,
+            max_pending_demux_bytes: 1 << 20,
+            max_pending_errors: 64,
+            max_init_slots: 8,
+            max_init_bytes: 1 << 20,
+            max_reported_diagnostics: 64,
+            max_reload_wait: core::time::Duration::from_secs(60),
+            reload_divisor: core::num::NonZeroU32::MIN.saturating_add(1),
+            demux_feed_bytes: core::num::NonZeroUsize::MIN.saturating_add(4095),
+        },
     ));
     let mut rest = data;
     for round in 0..MAX_ROUNDS {

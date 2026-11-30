@@ -39,6 +39,8 @@ fn a_segment_reference_with_a_tab_is_never_fetched() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     let _ = fetched_urls(&mut client);
     client.on_playlist(playlist.as_bytes()).unwrap();
@@ -60,6 +62,8 @@ fn a_segment_reference_with_a_crlf_is_never_fetched() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     let _ = fetched_urls(&mut client);
     let err = client.on_playlist(playlist.as_bytes()).unwrap_err();
@@ -79,6 +83,8 @@ fn an_aes_key_reference_with_a_tab_is_never_fetched() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     let _ = fetched_urls(&mut client);
     let err = client.on_playlist(playlist.as_bytes()).unwrap_err();
@@ -101,6 +107,8 @@ fn a_master_playlist_variant_with_a_tab_is_not_selected() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     let _ = fetched_urls(&mut client);
     client.on_playlist(playlist.as_bytes()).unwrap();

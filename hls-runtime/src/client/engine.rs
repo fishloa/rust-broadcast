@@ -53,42 +53,57 @@ const TS_MOVIE_TIMESCALE: Timescale = transmux::VIDEO_CLOCK_TIMESCALE;
 /// durations from the end of the Playlist file").
 const LIVE_EDGE_TARGET_DURATIONS: f64 = 3.0;
 
-/// Ceiling on ciphertext held while its key is still missing (total bytes).
-const MAX_PENDING_KEYED_BYTES: usize = 64 * 1024 * 1024;
+/// The memory and pacing bounds of one [`HlsClient`], all the caller's: the
+/// library supplies no number, so there is no `Default`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClientBounds {
+    /// Ceiling on ciphertext held while its key is still missing (total bytes).
+    pub max_pending_keyed_bytes: usize,
+    /// Ceiling on Part/Segment bodies held until their init segment is ready
+    /// (total bytes): the oldest waiting body is dropped past it and reported
+    /// as [`Error::PendingDemuxOverflow`].
+    pub max_pending_demux_bytes: usize,
+    /// Ceiling on errors queued for [`HlsClient::next_error`]; the final slot
+    /// coalesces any further report into one counted
+    /// [`Error::UnresolvableReferences`].
+    pub max_pending_errors: usize,
+    /// Ceiling on held Media Initialization Section slots; the oldest slot no
+    /// segment refers to is evicted past it.
+    pub max_init_slots: usize,
+    /// Largest Media Initialization Section body accepted, in bytes; a larger
+    /// one is refused as [`Error::ResourceTooLarge`] and not requested again.
+    pub max_init_bytes: usize,
+    /// Ceiling on playlist diagnostics remembered as already reported; the
+    /// memory is cleared when it fills, so an old defect may be reported once
+    /// more.
+    pub max_reported_diagnostics: usize,
+    /// Longest the non-blocking reload cadence may wait, however large the
+    /// untrusted `EXT-X-TARGETDURATION` says the target duration is.
+    pub max_reload_wait: Duration,
+    /// The non-blocking reload cadence is the Target Duration divided by this
+    /// (RFC 8216 section 4.3.3.1 allows no more than one reload per Target
+    /// Duration).
+    pub reload_divisor: core::num::NonZeroU32,
+    /// Bytes handed to one streaming `feed` of a Part/Segment body: the stage
+    /// holds this piece plus the unit it is resolving, so the client's own
+    /// buffer never grows to the body's length.
+    pub demux_feed_bytes: NonZeroUsize,
+}
 
-/// Ceiling on Part/Segment bodies held until their init segment is ready
-/// (total bytes). A playlist whose `EXT-X-MAP` never becomes ready while media
-/// keeps arriving would otherwise copy every segment into
-/// [`HlsClient::pending_demux`] for the life of the pull (audit 20 finding 3,
-/// issue #2814), so the oldest waiting body is dropped past this cap and
-/// reported as [`Error::PendingDemuxOverflow`].
-const MAX_PENDING_DEMUX_BYTES: usize = 64 * 1024 * 1024;
+const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+const KEY_SEPARATOR: u8 = 0xff;
 
-/// Ceiling on errors queued for [`HlsClient::next_error`]. The final slot
-/// coalesces any further report into one counted
-/// [`Error::UnresolvableReferences`], so a playlist naming an unbounded number
-/// of bad references cannot grow the queue without bound even when the host
-/// never drains it.
-const MAX_PENDING_ERRORS: usize = 256;
-
-/// Ceiling on held Media Initialization Section slots. A playlist may name a
-/// new `EXT-X-MAP` per segment (and a failing fetch leaves a slot stuck
-/// non-`Ready`), so without a bound the map grows for the life of the pull and
-/// `init_slot_for`'s linear scan gets slower with it (audit 20 finding 4,
-/// issue #2815).
-const MAX_INIT_SLOTS: usize = 64;
-
-/// Bytes handed to one streaming MP4 `feed` of a Part/Segment body: the stage
-/// holds this piece plus the one fragment it is resolving, so the client's own
-/// buffer never grows to the body's length.
-const DEMUX_FEED_BYTES: usize = 64 * 1024;
-
-/// Longest the non-blocking reload cadence may wait, however large the
-/// untrusted `EXT-X-TARGETDURATION` says the target duration is.
-const MAX_RELOAD_WAIT_MS: u64 = 60_000;
-/// Half the Target Duration: the non-blocking reload cadence (RFC 8216
-/// §4.3.3.1), expressed as the divisor of the Target Duration.
-const RELOAD_WAIT_DIVISOR: u64 = 2;
+/// A 64-bit FNV-1a digest of a diagnostic's kind and line text: the memory of
+/// what was already reported holds eight bytes per entry whatever the line.
+fn diagnostic_key(kind: &str, line: &str) -> u64 {
+    kind.bytes()
+        .chain(core::iter::once(KEY_SEPARATOR))
+        .chain(line.bytes())
+        .fold(FNV_OFFSET_BASIS, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME)
+        })
+}
 
 /// [`StreamingTsDemux`] with a `Debug` impl (the transmux type has none), so
 /// [`HlsClient`] can keep deriving it.
@@ -127,11 +142,10 @@ fn index_u64(i: usize) -> u64 {
 /// Half the Target Duration, the non-blocking reload cadence (RFC 8216
 /// §4.3.3.1: no more often than once per Target Duration), clamped because
 /// the Target Duration is untrusted.
-fn reload_wait(target_duration: u32) -> Duration {
-    let ms = (u64::from(target_duration.max(1)).saturating_mul(MILLIS_PER_SEC)
-        / RELOAD_WAIT_DIVISOR)
-        .min(MAX_RELOAD_WAIT_MS);
-    Duration::from_millis(ms)
+fn reload_wait(target_duration: u32, bounds: &ClientBounds) -> Duration {
+    let ms = u64::from(target_duration.max(1)).saturating_mul(MILLIS_PER_SEC)
+        / u64::from(bounds.reload_divisor.get());
+    Duration::from_millis(ms).min(bounds.max_reload_wait)
 }
 
 /// `uri` up to its query string: a CDN that re-signs a segment URL on every
@@ -447,7 +461,8 @@ pub struct HlsClient {
     segment_duration_tolerance: Option<core::time::Duration>,
     /// Playlist diagnostics already reported, so a live reload of the same
     /// malformed tag is one report rather than one per reload.
-    reported_diagnostics: BTreeSet<String>,
+    reported_diagnostics: BTreeSet<u64>,
+    bounds: ClientBounds,
     master: Option<MasterSelection>,
 
     pending_actions: VecDeque<Action>,
@@ -585,21 +600,30 @@ pub struct HlsClientConfig {
     /// lands, so the queue can exceed it by the bodies of the fetches already
     /// handed out (each bounded by the playlist limits' `max_segment_bytes`).
     pub max_queued_output_bytes: NonZeroUsize,
+    /// The memory and pacing bounds; see [`ClientBounds`].
+    pub bounds: ClientBounds,
 }
 
 impl HlsClientConfig {
     /// A config following `playlist_url` with the default [`abr::Policy`] and the
-    /// caller's output bound ([`HlsClientConfig::max_queued_output_bytes`]).
-    pub fn new(playlist_url: Url, max_queued_output_bytes: NonZeroUsize) -> Self {
+    /// caller's output bound ([`HlsClientConfig::max_queued_output_bytes`]),
+    /// parser `limits` and [`ClientBounds`].
+    pub fn new(
+        playlist_url: Url,
+        max_queued_output_bytes: NonZeroUsize,
+        limits: Limits,
+        bounds: ClientBounds,
+    ) -> Self {
         HlsClientConfig {
             playlist_url,
             variant_policy: abr::Policy::default(),
             playlist_base: None,
-            limits: Limits::default(),
+            limits,
             max_pes_unit_bytes: None,
             damage_policy: broadcast_core::damage::DamagePolicy::new(),
             segment_duration_tolerance: None,
             max_queued_output_bytes,
+            bounds,
         }
     }
 
@@ -680,6 +704,7 @@ impl HlsClient {
             damage_policy: config.damage_policy,
             segment_duration_tolerance: config.segment_duration_tolerance,
             reported_diagnostics: BTreeSet::new(),
+            bounds: config.bounds,
             master: None,
             pending_actions,
             pending_errors: VecDeque::new(),
@@ -868,7 +893,10 @@ impl HlsClient {
                     "HLS playlist tag",
                 ),
             };
-            let key = alloc::format!("{}|{}", diagnostic.kind.name(), diagnostic.line);
+            let key = diagnostic_key(diagnostic.kind.name(), &diagnostic.line);
+            if self.reported_diagnostics.len() >= self.bounds.max_reported_diagnostics {
+                self.reported_diagnostics.clear();
+            }
             if !self.reported_diagnostics.insert(key) {
                 continue;
             }
@@ -1300,8 +1328,10 @@ impl HlsClient {
                     skip,
                 }));
             if blocking.is_none() {
-                self.pending_actions
-                    .push_back(Action::Wait(reload_wait(playlist.target_duration)));
+                self.pending_actions.push_back(Action::Wait(reload_wait(
+                    playlist.target_duration,
+                    &self.bounds,
+                )));
             }
         }
 
@@ -1320,8 +1350,10 @@ impl HlsClient {
     /// longer covers the skipped range). Returns the error to report.
     fn request_full_playlist(&mut self, delta: &MediaPlaylist) -> Error {
         if self.full_reload_requested {
-            self.pending_actions
-                .push_back(Action::Wait(reload_wait(delta.target_duration)));
+            self.pending_actions.push_back(Action::Wait(reload_wait(
+                delta.target_duration,
+                &self.bounds,
+            )));
         }
         self.full_reload_requested = true;
         self.pending_actions
@@ -1675,7 +1707,14 @@ impl HlsClient {
             return Err(Error::DuplicateResource { id });
         }
         self.outstanding_fetches = self.outstanding_fetches.saturating_sub(1);
-        if bytes.len() > self.limits.max_segment_bytes {
+        let max_bytes = if id == ResourceId::Init {
+            self.limits
+                .max_segment_bytes
+                .min(self.bounds.max_init_bytes)
+        } else {
+            self.limits.max_segment_bytes
+        };
+        if bytes.len() > max_bytes {
             self.requested.remove(&id);
             if let Some(slot) = self.init_target.and_then(|t| self.inits.get_mut(&t)) {
                 slot.fetch = InitFetch::Failed;
@@ -1683,7 +1722,7 @@ impl HlsClient {
             return Err(Error::ResourceTooLarge {
                 id,
                 len: bytes.len(),
-                max: self.limits.max_segment_bytes,
+                max: max_bytes,
             });
         }
         if id != ResourceId::Init {
@@ -1836,18 +1875,18 @@ impl HlsClient {
     }
 
     /// Hold ciphertext until its key arrives, within
-    /// [`MAX_PENDING_KEYED_BYTES`]: the oldest waiting segments are dropped
+    /// [`ClientBounds::max_pending_keyed_bytes`]: the oldest waiting segments are dropped
     /// (and become requestable again) to make room, reported as
     /// [`Error::PendingKeyedOverflow`].
     fn buffer_until_keyed(&mut self, id: ResourceId, bytes: &[u8]) -> Result<()> {
-        if bytes.len() > MAX_PENDING_KEYED_BYTES {
+        if bytes.len() > self.bounds.max_pending_keyed_bytes {
             self.fulfilled.remove(&id);
             self.requested.remove(&id);
             return Err(Error::PendingKeyedOverflow { dropped: id });
         }
         let mut held: usize = self.pending_keyed.iter().map(|(_, b)| b.len()).sum();
         let mut dropped: Option<ResourceId> = None;
-        while held.saturating_add(bytes.len()) > MAX_PENDING_KEYED_BYTES
+        while held.saturating_add(bytes.len()) > self.bounds.max_pending_keyed_bytes
             && !self.pending_keyed.is_empty()
         {
             let (old_id, old) = self.pending_keyed.remove(0);
@@ -1886,18 +1925,18 @@ impl HlsClient {
     }
 
     /// Hold a Part/Segment body until its init becomes ready, within
-    /// [`MAX_PENDING_DEMUX_BYTES`]: the oldest waiting bodies are dropped (and
+    /// [`ClientBounds::max_pending_demux_bytes`]: the oldest waiting bodies are dropped (and
     /// become requestable again) to make room, reported as
     /// [`Error::PendingDemuxOverflow`].
     fn buffer_until_init(&mut self, id: ResourceId, bytes: &[u8]) -> Result<()> {
-        if bytes.len() > MAX_PENDING_DEMUX_BYTES {
+        if bytes.len() > self.bounds.max_pending_demux_bytes {
             self.fulfilled.remove(&id);
             self.requested.remove(&id);
             return Err(Error::PendingDemuxOverflow { dropped: id });
         }
         let mut held: usize = self.pending_demux.iter().map(|(_, b)| b.len()).sum();
         let mut dropped: Option<ResourceId> = None;
-        while held.saturating_add(bytes.len()) > MAX_PENDING_DEMUX_BYTES {
+        while held.saturating_add(bytes.len()) > self.bounds.max_pending_demux_bytes {
             let Some((old_id, old)) = self.pending_demux.pop_front() else {
                 break;
             };
@@ -2444,12 +2483,12 @@ impl HlsClient {
         });
     }
 
-    /// Queue an error for [`Self::next_error`] within [`MAX_PENDING_ERRORS`].
+    /// Queue an error for [`Self::next_error`] within [`ClientBounds::max_pending_errors`].
     /// Once the real slots are full the last one becomes a counted
     /// [`Error::UnresolvableReferences`] and every further report increments
     /// it, so the queue is bounded whether or not the host drains it.
     fn push_pending_error(&mut self, error: Error) {
-        if self.pending_errors.len() < MAX_PENDING_ERRORS - 1 {
+        if self.pending_errors.len() < self.bounds.max_pending_errors.saturating_sub(1) {
             self.pending_errors.push_back(error);
             return;
         }
@@ -2576,7 +2615,7 @@ impl HlsClient {
     }
 
     /// Feed one Part/Segment body to `slot`'s stage and close the unit: the
-    /// body goes in [`DEMUX_FEED_BYTES`] pieces, so the stage's buffer holds a
+    /// body goes in [`ClientBounds::demux_feed_bytes`] pieces, so the stage's buffer holds a
     /// piece plus the one fragment it is resolving, never the whole body.
     fn feed_segment(
         &mut self,
@@ -2594,7 +2633,7 @@ impl HlsClient {
                 "no streaming MP4 stage for the init",
             ));
         };
-        for chunk in bytes.chunks(DEMUX_FEED_BYTES) {
+        for chunk in bytes.chunks(self.bounds.demux_feed_bytes.get()) {
             demux.feed(chunk)?;
         }
         demux.end_segment()
@@ -2768,13 +2807,20 @@ impl HlsClient {
     /// change) makes the re-synthesized init differ from the last one.
     fn demux_and_emit_ts(&mut self, id: ResourceId, bytes: &[u8]) -> Result<()> {
         let max_pes_unit_bytes = self.max_pes_unit_bytes;
-        let TsDemuxState(demux) = self.ts_demux.get_or_insert_with(|| {
+        self.ts_demux.get_or_insert_with(|| {
             TsDemuxState(StreamingTsDemux::new().with_max_pes_unit_bytes(max_pes_unit_bytes))
         });
-        demux
-            .feed(bytes)
-            .map_err(|source| super::Error::Demux { id, source })?;
-        self.drain_ts_demux(id)
+        let piece = self.bounds.demux_feed_bytes.get();
+        for chunk in bytes.chunks(piece) {
+            let Some(TsDemuxState(demux)) = self.ts_demux.as_mut() else {
+                return Ok(());
+            };
+            demux
+                .feed(chunk)
+                .map_err(|source| super::Error::Demux { id, source })?;
+            self.drain_ts_demux(id)?;
+        }
+        Ok(())
     }
 
     /// A whole media segment has been fed: a PID its PMT declares that sent
@@ -3089,7 +3135,7 @@ impl HlsClient {
 
     /// Drop every held init no segment still being fetched refers to and no
     /// map of the current playlist names, keeping the newest; then enforce
-    /// [`MAX_INIT_SLOTS`], evicting the oldest slot no segment refers to (and,
+    /// [`ClientBounds::max_init_slots`], evicting the oldest slot no segment refers to (and,
     /// if every remaining slot is referred to, the oldest one anyway, so the
     /// bound always holds).
     fn prune_inits(&mut self) {
@@ -3102,7 +3148,7 @@ impl HlsClient {
                 || live.contains(&&slot.map)
                 || slot.fetch == InitFetch::Ready
         });
-        while self.inits.len() > MAX_INIT_SLOTS {
+        while self.inits.len() > self.bounds.max_init_slots {
             let unreferenced = self
                 .inits
                 .iter()
@@ -3322,10 +3368,32 @@ mod tests {
     use alloc::vec;
     use transmux::sample_aes::aes128_encrypt_segment;
 
+    const MAX_PENDING_KEYED_BYTES: usize = 64 * 1024 * 1024;
+    const MAX_PENDING_DEMUX_BYTES: usize = 64 * 1024 * 1024;
+    const MAX_PENDING_ERRORS: usize = 256;
+    const MAX_INIT_SLOTS: usize = 64;
+    const MAX_RELOAD_WAIT_MS: u64 = 60_000;
+
+    fn tests_bounds() -> ClientBounds {
+        ClientBounds {
+            max_pending_keyed_bytes: MAX_PENDING_KEYED_BYTES,
+            max_pending_demux_bytes: MAX_PENDING_DEMUX_BYTES,
+            max_pending_errors: MAX_PENDING_ERRORS,
+            max_init_slots: MAX_INIT_SLOTS,
+            max_init_bytes: MAX_PENDING_KEYED_BYTES,
+            max_reported_diagnostics: 4096,
+            max_reload_wait: Duration::from_millis(MAX_RELOAD_WAIT_MS),
+            reload_divisor: core::num::NonZeroU32::MIN.saturating_add(1),
+            demux_feed_bytes: NonZeroUsize::MIN.saturating_add(64 * 1024 - 1),
+        }
+    }
+
     fn config(url: &str) -> HlsClientConfig {
         HlsClientConfig::new(
             Url::parse(url).expect("test URL"),
             core::num::NonZeroUsize::MAX,
+            Limits::default(),
+            tests_bounds(),
         )
     }
 
@@ -3334,11 +3402,14 @@ mod tests {
     #[test]
     fn reload_wait_is_clamped_for_a_hostile_target_duration() {
         assert_eq!(
-            reload_wait(u32::MAX),
+            reload_wait(u32::MAX, &tests_bounds()),
             Duration::from_millis(MAX_RELOAD_WAIT_MS)
         );
-        assert_eq!(reload_wait(4), Duration::from_millis(2_000));
-        assert_eq!(reload_wait(0), Duration::from_millis(500));
+        assert_eq!(
+            reload_wait(4, &tests_bounds()),
+            Duration::from_millis(2_000)
+        );
+        assert_eq!(reload_wait(0, &tests_bounds()), Duration::from_millis(500));
     }
 
     const EMPTY_FRAGMENT: &[u8] = &[
@@ -4069,6 +4140,52 @@ mod tests {
                 tracks_known: false,
             },
         );
+    }
+
+    #[test]
+    fn the_reload_cadence_follows_the_callers_divisor_and_ceiling() {
+        let bounds = ClientBounds {
+            max_reload_wait: Duration::from_secs(3),
+            reload_divisor: core::num::NonZeroU32::MIN.saturating_add(3),
+            ..tests_bounds()
+        };
+        assert_eq!(reload_wait(8, &bounds), Duration::from_secs(2));
+        assert_eq!(reload_wait(100, &bounds), Duration::from_secs(3));
+    }
+
+    #[test]
+    fn the_error_queue_coalesces_at_the_callers_size() {
+        let mut client = HlsClient::new(config("http://example.com/p.m3u8"));
+        client.bounds.max_pending_errors = 3;
+        for _ in 0..10 {
+            client.push_pending_error(Error::InitUndecodable);
+        }
+        assert_eq!(client.pending_errors.len(), 3);
+        assert!(matches!(
+            client.pending_errors.back(),
+            Some(Error::UnresolvableReferences { count: 8 })
+        ));
+    }
+
+    #[test]
+    fn reported_diagnostics_never_pass_the_callers_cap_over_many_reloads() {
+        const CAP: usize = 8;
+        const RELOADS: u32 = 20_000;
+        let mut cfg = config("http://example.com/p.m3u8");
+        cfg.bounds.max_reported_diagnostics = CAP;
+        let mut client = HlsClient::new(cfg);
+        let mut peak = 0;
+        for id in 0..RELOADS {
+            let playlist = format!(
+                "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n\
+                 #EXT-X-DATERANGE:ID=\"ad-{id}\",CLASS=\"x\"\n#EXTINF:2.0,\nseg.ts\n"
+            );
+            client.on_playlist(playlist.as_bytes()).expect("parses");
+            while client.next_output().is_some() {}
+            while client.poll().is_some() {}
+            peak = peak.max(client.reported_diagnostics.len());
+        }
+        assert!(peak <= CAP, "peak {peak}");
     }
 
     // Audit 20 finding 4 (#2815): a failing or never-completing EXT-X-MAP

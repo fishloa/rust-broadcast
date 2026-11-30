@@ -95,6 +95,8 @@ fn consecutive_delta_reloads_keep_numbering_and_the_aes_iv_after_the_window_slid
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     drain(&mut client);
 
@@ -153,6 +155,8 @@ fn consecutive_delta_reloads_keep_numbering_and_the_aes_iv_after_the_window_slid
     let mut baseline = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     drain(&mut baseline);
     baseline
@@ -190,6 +194,8 @@ fn an_unmergeable_delta_requests_a_full_playlist_instead_of_misnumbering() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     drain(&mut client);
     client
@@ -234,6 +240,8 @@ fn a_repeated_playlist_does_not_request_the_preload_hinted_part_twice() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     drain(&mut client);
     client.on_playlist(ll_hint_playlist().as_bytes()).unwrap();
@@ -258,6 +266,8 @@ fn a_wrong_length_key_response_lets_the_next_reload_request_the_key_again() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     drain(&mut client);
     let text = keyed_live("", "#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"");
@@ -288,6 +298,8 @@ fn a_failed_init_never_ends_the_stream_cleanly_and_can_be_retried() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     drain(&mut client);
     client.on_playlist(vod_with_init().as_bytes()).unwrap();
@@ -322,6 +334,8 @@ fn a_re_signed_segment_url_is_not_an_origin_restart() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     drain(&mut client);
     let pl = |first: u64, token: u32, names: &[&str]| {
@@ -351,6 +365,8 @@ fn a_different_path_or_duration_at_a_shared_msn_is_still_an_origin_restart() {
         let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
             Url::parse(URL).expect("URL"),
             core::num::NonZeroUsize::MAX,
+            crate::client_bounds::limits(),
+            crate::client_bounds::bounds(),
         ));
         drain(&mut client);
         client
@@ -381,6 +397,8 @@ fn a_hostile_target_duration_cannot_park_the_reload_for_days() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     drain(&mut client);
     client
@@ -404,6 +422,8 @@ fn a_changed_map_byte_range_on_the_same_uri_requests_the_new_init() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     drain(&mut client);
     let head = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n";
@@ -447,6 +467,8 @@ fn one_unsupported_encrypted_segment_fails_only_that_segment() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     drain(&mut client);
     let text = "#EXTM3U\n#EXT-X-VERSION:5\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n\
@@ -477,6 +499,8 @@ fn aes_128_segments_with_a_map_declared_before_the_key_are_accepted() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     drain(&mut client);
     let text = keyed_live(
@@ -503,6 +527,8 @@ fn an_aes_128_encrypted_map_is_decrypted_with_the_key_that_precedes_it() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     drain(&mut client);
     let text = format!(
@@ -541,6 +567,8 @@ fn a_map_encrypted_with_an_unsupported_method_fails_with_a_typed_error() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     drain(&mut client);
     let text = keyed_live(
@@ -559,6 +587,8 @@ fn a_key_unreferenced_by_the_window_is_fetched_again_when_its_uri_returns() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     drain(&mut client);
     let pl = |first: u64| {

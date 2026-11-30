@@ -33,7 +33,12 @@ struct Host {
 
 impl Host {
     fn new(bound: NonZeroUsize) -> Self {
-        let config = HlsClientConfig::new(Url::parse(URL).expect("URL"), bound);
+        let config = HlsClientConfig::new(
+            Url::parse(URL).expect("URL"),
+            bound,
+            crate::client_bounds::limits(),
+            crate::client_bounds::bounds(),
+        );
         let mut host = Self {
             client: HlsClient::new(config),
             body: segment(),

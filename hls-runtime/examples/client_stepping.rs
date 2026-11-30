@@ -108,6 +108,8 @@ fn main() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(PLAYLIST_URL).expect("playlist URL"),
         core::num::NonZeroUsize::MAX,
+        broadcast_hls::limits::Limits::default(),
+        bounds(),
     ));
 
     // The client always seeds a plain (non-blocking) GET first — it hasn't
@@ -168,4 +170,20 @@ fn main() {
         "this crate's own origin renderer defaults CAN-BLOCK-RELOAD=YES, so the \
          next reload the client schedules must be a blocking one"
     );
+}
+
+fn bounds() -> hls_runtime::client::ClientBounds {
+    use core::num::{NonZeroU32, NonZeroUsize};
+    const BYTES_64_MIB: usize = 64 * 1024 * 1024;
+    hls_runtime::client::ClientBounds {
+        max_pending_keyed_bytes: BYTES_64_MIB,
+        max_pending_demux_bytes: BYTES_64_MIB,
+        max_pending_errors: 256,
+        max_init_slots: 64,
+        max_init_bytes: BYTES_64_MIB,
+        max_reported_diagnostics: 4096,
+        max_reload_wait: core::time::Duration::from_secs(60),
+        reload_divisor: NonZeroU32::new(2).expect("non-zero"),
+        demux_feed_bytes: NonZeroUsize::new(64 * 1024).expect("non-zero"),
+    }
 }

@@ -16,6 +16,8 @@ fn drive_ts(bytes: &[u8]) -> Vec<Output> {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(PLAYLIST_URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     let mut outputs = Vec::new();
     loop {
@@ -43,6 +45,8 @@ fn drive_fmp4(playlist: &str) -> Vec<Output> {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(PLAYLIST_URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     let mut outputs = Vec::new();
     loop {
@@ -158,15 +162,29 @@ fn ts_display_changed_in_sample_order() {
         );
     }
 
-    // Mid-stream change: some Samples, then DisplayChanged, then Samples again.
+    // Mid-stream change: on one track's own output sequence, some Samples,
+    // then DisplayChanged, then Samples again (a segment is demuxed in pieces,
+    // so another track's Samples may sit between them).
     let mut found = false;
-    for i in 1..outputs.len().saturating_sub(1) {
+    for (i, output) in outputs.iter().enumerate() {
         if let Output::DisplayChanged {
             track_id: dc_track, ..
-        } = &outputs[i]
+        } = output
         {
-            let prev_is_samples = matches!(&outputs[i - 1], Output::Samples { track_id, .. } if *track_id == *dc_track);
-            let next_is_samples = matches!(&outputs[i + 1], Output::Samples { track_id, .. } if *track_id == *dc_track);
+            let own = |o: &&Output| matches!(o, Output::Samples { track_id, .. } if *track_id == *dc_track);
+            let prev_is_samples = outputs[..i]
+                .iter()
+                .rev()
+                .find(|o| {
+                    matches!(o, Output::Samples { track_id, .. } | Output::DisplayChanged { track_id, .. } if *track_id == *dc_track)
+                })
+                .is_some_and(|o| own(&o));
+            let next_is_samples = outputs[i + 1..]
+                .iter()
+                .find(|o| {
+                    matches!(o, Output::Samples { track_id, .. } | Output::DisplayChanged { track_id, .. } if *track_id == *dc_track)
+                })
+                .is_some_and(|o| own(&o));
             if prev_is_samples && next_is_samples {
                 found = true;
                 break;
@@ -254,6 +272,8 @@ fn fmp4_new_init_with_changed_specs_re_emits_tracks() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(PLAYLIST_URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     let mut outputs = Vec::new();
 
