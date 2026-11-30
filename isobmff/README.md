@@ -170,7 +170,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `boxes.csv` | 281 | 176 | 16 | 65 | 24 |
 | `boxes-qt.csv` | 16 | 7 | 0 | 2 | 7 |
 | `boxes-udta.csv` | 42 | 24 | 14 | 4 | 0 |
-| `brands.csv` | 291 | 156 | 7 | 128 | 0 |
+| `brands.csv` | 291 | 157 | 7 | 127 | 0 |
 | `checksum-types.csv` | 2 | 0 | 0 | 0 | 2 |
 | `color-types.csv` | 5 | 4 | 0 | 1 | 0 |
 | `data-references.csv` | 4 | 4 | 0 | 0 | 0 |
@@ -196,7 +196,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 45 | 1 | 8 | 7 |
-| **Total** | 1566 | 922 | 111 | 378 | 155 |
+| **Total** | 1566 | 923 | 111 | 377 | 155 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
