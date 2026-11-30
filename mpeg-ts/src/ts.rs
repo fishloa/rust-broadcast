@@ -567,6 +567,21 @@ pub(crate) fn clock_reference_slot(pkt: &[u8], flag: u8) -> ClockReferenceSlot {
     ClockReferenceSlot::Field(start..end)
 }
 
+/// Byte range of the payload within a 188-byte TS packet, or `None` when the
+/// packet carries none (`adaptation_field_control` without the payload bit,
+/// or an adaptation field that fills the packet). Lets a caller that must
+/// write into its own buffer find the payload without a second walk of the
+/// adaptation field.
+#[must_use]
+pub fn payload_range(raw: &[u8; TS_PACKET_SIZE]) -> Option<core::ops::Range<usize>> {
+    let header = TsHeader::parse(&raw[..TsHeader::serialized_len()]).ok()?;
+    if !header.has_payload() {
+        return None;
+    }
+    let start = TsHeader::serialized_len() + adaptation_field_skip(raw, header.has_adaptation());
+    (start < TS_PACKET_SIZE).then_some(start..TS_PACKET_SIZE)
+}
+
 impl<'a> TsPacket<'a> {
     /// Parse a single 188-byte TS packet from a buffer.
     ///
@@ -593,7 +608,6 @@ impl<'a> TsPacket<'a> {
 
         let header = TsHeader::parse(&raw[..TsHeader::serialized_len()])?;
 
-        let mut cursor = TsHeader::serialized_len();
         let mut payload = None;
 
         // Capture the adaptation field if present, then skip it (the section
@@ -609,14 +623,8 @@ impl<'a> TsPacket<'a> {
         // truncate: leave `adaptation` as `None` for an over-long field, same
         // as `OwnedTsPacket`.
         let adaptation = adaptation_field_body_range(raw, header.has_adaptation()).map(|r| &raw[r]);
-        // W18 (#1074): shared with `extract_ts_payload`, which used to
-        // re-derive this same "skip past the adaptation field" walk from
-        // scratch (with its own `adaptation_field_control` bit-mask) instead
-        // of reusing this one.
-        cursor += adaptation_field_skip(raw, header.has_adaptation());
-
-        if header.has_payload() && cursor < TS_PACKET_SIZE {
-            payload = Some(&raw[cursor..]);
+        if let Some(range) = payload_range(raw) {
+            payload = Some(&raw[range]);
         }
 
         Ok(TsPacket {
@@ -1832,6 +1840,42 @@ pub fn extract_ts_payload(pkt: &[u8]) -> Option<&[u8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn payload_range_follows_adaptation_field_control() {
+        let mut raw = [0u8; TS_PACKET_SIZE];
+        raw[0] = TS_SYNC_BYTE;
+        raw[3] = 0x10;
+        assert_eq!(payload_range(&raw), Some(4..TS_PACKET_SIZE));
+        raw[3] = 0x20;
+        assert_eq!(payload_range(&raw), None);
+        raw[3] = 0x30;
+        raw[4] = 7;
+        assert_eq!(payload_range(&raw), Some(12..TS_PACKET_SIZE));
+        raw[4] = 183;
+        assert_eq!(payload_range(&raw), None);
+        raw[4] = 0;
+        assert_eq!(payload_range(&raw), Some(5..TS_PACKET_SIZE));
+        raw[3] = 0x00;
+        assert_eq!(payload_range(&raw), None);
+    }
+
+    #[test]
+    fn payload_range_agrees_with_the_parsed_payload() {
+        let mut raw = [0x55u8; TS_PACKET_SIZE];
+        raw[0] = TS_SYNC_BYTE;
+        for control in [0x10u8, 0x20, 0x30] {
+            for af_len in [0u8, 1, 50, 182, 183, 184, 255] {
+                raw[3] = control;
+                raw[4] = af_len;
+                let parsed = TsPacket::parse(&raw).expect("sync byte present");
+                let expected = parsed
+                    .payload
+                    .map(|p| TS_PACKET_SIZE - p.len()..TS_PACKET_SIZE);
+                assert_eq!(payload_range(&raw), expected, "{control:#x}/{af_len}");
+            }
+        }
+    }
 
     fn cc(v: u8) -> ContinuityCounter {
         ContinuityCounter::try_new(v).expect("4-bit counter")
