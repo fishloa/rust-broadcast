@@ -74,19 +74,23 @@ number itself from `0` over it.
 ## The `fs` adapter
 
 `fs::FsRecorder` executes the writer's plans on `std::fs` and is the only
-driver of the writer: `poll` passes monotonic time, the wall clock and the
-fMP4 init generations, which one `media_plane` cursor item does not carry. It
-holds an exclusive `.lock` on its directory, taken by `new`, moved to the next
-run by `succeed` and kept by `with_cursor` when the lock still refuses the
-create, so a host that reconnects misses no segment; `on_programme` applies a
-programme change the host detected before the recorder existed.
-`fs::FsArchive` is the read half with its own bounded parsed-playlist cache.
+driver of the writer: `poll(now, now_wall)` passes monotonic time and the wall
+clock, and takes the fMP4 inits and the EIT bytes the ingest side queued on its
+`RecorderFeed` (no I/O there, so an async task can feed it while a poll
+writes). `fs::RecorderSlot` owns one archive's recorder through its life: it
+takes the directory's exclusive `.lock` on a poll, backs off by the caller's
+`LockRetry` while another recorder holds it (pinning nothing on the Trunk
+meanwhile), finishes with final polls and an `#EXT-X-ENDLIST`, and hands the
+lock to the next run of the same archive without releasing it.
+`fs::enforce_retention` prunes an archive no recorder writes any more.
+`fs::FsArchive` is the read half with its own parsed-playlist cache, bounded
+by the caller's `CacheLimits`.
 
 ## Features
 
 | Feature | Adds |
 |---|---|
-| `fs` | `fs::FsRecorder` (executes plans on `std::fs`) and `fs::FsArchive` (the read half plus a bounded per-archive parsed-playlist cache). Blocking. |
+| `fs` | `fs::FsRecorder` (executes plans on `std::fs`), `fs::RecorderSlot` (the recorder's lock, backoff, handover and final flush), `fs::enforce_retention`, and `fs::FsArchive` (the read half plus a per-archive parsed-playlist cache bounded by the caller). Blocking. |
 
 The core is `std` but performs no I/O. No tokio, tracing, metrics, serde or
 JSON, and no clock reads: every instant is an argument.
@@ -111,7 +115,7 @@ use media_plane::trunk::SegmentCursorItem;
 
 let retention = RetentionLimits::new()
     .with_periods(std::num::NonZeroUsize::new(8).unwrap());
-let config = ArchiveConfig::new(ArchiveContainer::Ts, Duration::from_secs(2), retention)
+let config = ArchiveConfig::new(ArchiveContainer::Ts, Duration::from_secs(2), retention, 3)
     .with_period_duration(Some(Duration::from_secs(3600)));
 let _name = ArchiveName::new("cam-1").unwrap();
 let mut writer = ArchiveWriter::new(config).unwrap();
@@ -132,7 +136,7 @@ loop {
 }
 ```
 
-With the `fs` feature the loop is `FsRecorder::poll(now, wall, &inits)`, which
+With the `fs` feature the loop is `FsRecorder::poll(now, now_wall)`, which
 builds and executes the plan for you.
 
 ## Examples

@@ -383,12 +383,11 @@ pub(crate) fn record_archive_run(
             ))
             .expect("publish");
     }
-    let inits = [dvr_runtime::InitGeneration::new(
-        SegmentSeq::new(0),
-        bytes::Bytes::from_static(b"INIT"),
-    )];
     recorder
-        .poll(broadcast_common::Timestamp::ZERO, |_| None, &inits)
+        .feed()
+        .on_init(SegmentSeq::new(0), bytes::Bytes::from_static(b"INIT"));
+    recorder
+        .poll(broadcast_common::Timestamp::ZERO, None)
         .expect("persist");
 }
 
@@ -402,6 +401,7 @@ pub(crate) fn scan_archive(
         root,
         &crate::dvr::archive_name(name).expect("archive name"),
         crate::dvr::archive_container(container),
+        crate::dvr::DvrConfig::default().cache_limits(),
     )
     .scan()
     .expect("scan")

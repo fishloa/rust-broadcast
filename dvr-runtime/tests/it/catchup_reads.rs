@@ -24,6 +24,7 @@ fn open(root: &std::path::Path, name: &str) -> FsArchive {
         root,
         &ArchiveName::new(name).expect("name"),
         ArchiveContainer::Fmp4,
+        crate::support::CACHE,
     )
 }
 
@@ -94,6 +95,7 @@ fn a_ts_period_has_no_init() {
         &root,
         &ArchiveName::new("cam").expect("name"),
         ArchiveContainer::Ts,
+        crate::support::CACHE,
     );
     assert_eq!(archive.period_init(PeriodNum::new(0)).expect("init"), None);
     cleanup(&root);
@@ -131,11 +133,10 @@ fn a_period_the_writer_closed_before_the_next_segment_is_closed() {
         SegmentSeq::new(1),
         Bytes::from(vec![0x49u8; 64]),
     )];
-    recorder
-        .poll(Timestamp::from_nanos(0), |_| None, &inits)
+    crate::support::poll_fed(&mut recorder, Timestamp::from_nanos(0), None, &inits)
         .expect("segment");
     recorder
-        .poll(Timestamp::from_nanos(5_000_000_000), |_| None, &[])
+        .poll(Timestamp::from_nanos(5_000_000_000), None)
         .expect("tick rolls the period");
     let archive = open(&root, "cam");
     let text = std::fs::read_to_string(root.join("cam").join("p0.m3u8")).expect("playlist");

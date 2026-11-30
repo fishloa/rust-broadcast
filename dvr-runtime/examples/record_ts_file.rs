@@ -37,6 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ArchiveContainer::Ts,
         Duration::from_secs(2),
         RetentionLimits::new().with_periods(std::num::NonZeroUsize::new(4).unwrap()),
+        3,
     )
     .with_period_duration(Some(Duration::from_secs(4)));
     let name = ArchiveName::new("capture")?;
@@ -64,10 +65,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             index == 0,
         ))?;
         now = now.saturating_add(Duration::from_secs(2));
-        recorder.poll(now, |_| None, &[])?;
+        recorder.poll(now, None)?;
         index += 1;
     }
-    recorder.poll(now, |_| None, &[])?;
+    recorder.poll(now, None)?;
 
     let dir = layout::route_dir(&root, &ArchiveName::new("capture")?);
     println!("archive: {}", dir.display());

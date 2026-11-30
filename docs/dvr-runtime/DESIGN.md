@@ -521,50 +521,103 @@ inside the archive as well as at the archive-to-live boundary.
 
 ### 4.5 `fs` feature
 
-```rust
-pub struct FsRecorder { /* ArchiveWriter, SegmentCursor, Arc<Trunk>, dir, lock file, Option<PresentEventTracker> */ }
-impl FsRecorder {
-    pub fn new(root: &Path, name: ArchiveName, config: ArchiveConfig, trunk: &Arc<Trunk>) -> Result<Self, FsError>;
-    pub fn with_cursor(root: &Path, name: ArchiveName, config: ArchiveConfig, trunk: &Arc<Trunk>,
-                       cursor: &mut Option<SegmentCursor>) -> Result<Self, FsError>;
-    pub fn succeed(self, config: ArchiveConfig, trunk: &Arc<Trunk>,
-                   cursor: &mut Option<SegmentCursor>) -> Result<Self, FsError>;
-    pub fn needs_poll(&self, latest_closed: Option<SegmentSeq>, latest_init: Option<&[u8]>) -> bool;
-    pub fn poll(&mut self, now: Timestamp, wall: impl Fn(&SegmentEntry) -> Option<jiff::Timestamp>,
-                inits: &[InitGeneration]) -> Result<(), FsError>;           // blocking
-    pub fn feed_si(&mut self, ts: &[u8]) -> Result<(), FsError>;             // blocking (may roll)
-    pub fn on_programme(&mut self, change: PresentEventChange) -> Result<(), FsError>;
-    pub fn poll_event(&mut self) -> Option<WriterEvent>;
-    pub fn writer(&self) -> &ArchiveWriter;
-}
+The `fs` feature is the blocking `std::fs` adapter. Nothing in it is async and nothing in it reads a clock: every
+time it needs comes from the caller. Each piece below is public API of `dvr_runtime::fs` (or the crate root, where
+noted).
 
-pub struct FsArchive { /* dir, container, owned LRU cache keyed by (mtime, len, inode) */ }
-impl FsArchive {
-    pub fn open(root: &Path, name: &ArchiveName, container: ArchiveContainer) -> Self;
-    pub fn scan(&mut self) -> Result<ArchiveScan, ReadError>;
-    pub fn find(&mut self, seq: SegmentSeq) -> Result<Option<ArchivedSegment>, ReadError>;
-    pub fn read(&self, segment: &ArchivedSegment) -> Result<Bytes, ReadError>;
-    pub fn read_init(&self, period: PeriodNum, span: ByteSpan) -> Result<Bytes, ReadError>;
-    pub fn seq_floor(&mut self) -> Result<Option<SegmentSeq>, ReadError>;
-    pub fn recover_spans(&self, period: PeriodNum) -> Result<Vec<RecoveredBox>, ReadError>;
-    pub fn cached_periods(&self) -> usize;
-}
+**`FsRecorder`** writes one archive. It owns the writer, a pinning `SegmentCursor` on the Trunk, the archive directory
+and its `.lock` file, and a `RecorderFeed`. It is created with
+
+```rust
+pub fn new(root: &Path, name: ArchiveName, config: ArchiveConfig, trunk: &Arc<Trunk>) -> Result<Self, FsError>;
 ```
 
-The directory is guarded by an exclusive advisory lock on `.lock` (`File::try_lock`), taken by `new` and held until
-the recorder drops; `succeed` moves it to the successor run without releasing it, and `with_cursor` keeps the host's
-cursor when the lock refuses the create. `poll` is the only driver: `FsRecorder` deliberately does not implement
-`media_plane::egress::SegmentEgress`, because one cursor item carries no monotonic time, wall time or init
-generation, so a period could never roll on `period_duration` and an fMP4 archive would drop every segment as
-arriving before its init.
+which takes the directory lock (`FsError::Locked` when another recorder holds it). Its driver is
 
-A listing or a period playlist that exists but cannot be read is a typed `ReadError`, never an empty archive or a
-zero floor: a restarted route that could not list its archive must not number over it. `seq_floor` is `None` for an
-archive with no segment, and fails when a period playlist could not be read. Period playlists are read at most
-`MAX_PLAYLIST_BYTES + 1` bytes.
+```rust
+pub fn poll(&mut self, now: Timestamp, now_wall: Option<jiff::Timestamp>) -> Result<(), FsError>; // blocking
+```
 
-multimux holds one `FsArchive` per route in a `parking_lot::Mutex` on `RouteHandle` and locks it inside `run_scan`'s
-blocking closure. `wall` is how multimux supplies PDT (its existing `ProgramDateTimeSource`).
+`now` is the monotonic clock (period age) and `now_wall` anchors `EXT-X-PROGRAM-DATE-TIME` at the first poll that sees
+a closed segment. `poll` is the only place disk work happens. `needs_poll(&self, latest_closed: Option<SegmentSeq>)`
+is a cheap check the host may use to skip a poll, and `feed(&self) -> &RecorderFeed` returns the ingest handle. The
+recorder does not implement `media_plane::egress::SegmentEgress`: that trait carries no monotonic or wall time and no
+init generation, so a period could never roll on its duration.
+
+**`RecorderFeed`** is the ingest side's shared handle (`Clone` shares one state). Its methods take one short leaf lock,
+do no I/O and never block on the recorder:
+
+```rust
+pub fn on_init(&self, first_seq: SegmentSeq, init: Bytes);  // an fMP4 init from `first_seq` on
+pub fn feed_ts(&self, ts: &[u8]);                           // TS bytes for EIT programme tracking
+pub fn close(&self);                                        // stop accepting input, drop what is queued
+```
+
+together with `has_input`, `current_init`, `programme` and `queued_inits`. The feed holds a **`ProgrammeLatch`**: one
+service's EIT present/following tracker (`ProgrammeLatch::new(service_id: u16)`, `feed_ts`, `take`, `is_pending`,
+`current`) plus the newest programme change the recorder has not taken. A later change replaces one not yet taken, so
+the recorder rolls at most once per poll, to the programme present then. The ingest path therefore only queues input;
+the period roll a programme change causes runs in the recorder's next `poll`.
+
+**`RecorderSlot`** owns one archive's recorder across its life. It is created with
+
+```rust
+pub fn new(root: &Path, name: ArchiveName, config: ArchiveConfig, trunk: &Arc<Trunk>,
+           feed: RecorderFeed, retry: LockRetry) -> Self;
+```
+
+and does no I/O until its first `poll(now, now_wall)`. While another recorder holds the directory, the slot waits
+`LockRetry` (`LockRetry::new(first: Duration, max: Duration, growth: u32)`) before each new attempt, and `retry_at`
+says when. A waiting slot reads a non-pinning cursor, so it never stalls publication; it pins only once it holds the
+lock. `poll_event` drains the recorder's `WriterEvent`s (including `Gap` for segments the live ring evicted).
+
+Moving a directory lock between runs goes through **`Handover`**. `finish(self, attempts: u8, now, now_wall) -> Handover`
+runs up to `attempts` final polls and closes the open period with its `#EXT-X-ENDLIST`; `retarget(&mut self, name,
+config, cursor, attempts, now, now_wall) -> Handover` does the same and moves the slot to another archive. A
+`Handover` reports `archive()`, `lost()` (segments not archived), `error()` and `is_clean()`. `RecorderSlot::take_over`
+passes its lock to the next run of the same archive without a release window, and returns `ArchiveMismatch` when the
+handover names another archive. `Handover::retire(self) -> Result<Vec<PeriodNum>, FsError>` releases an archive no
+programme records any more, after enforcing its retention, and returns the evicted periods.
+
+**`enforce_retention`** prunes an archive that has no recorder:
+
+```rust
+pub fn enforce_retention(root: &Path, name: &ArchiveName, config: ArchiveConfig) -> Result<Vec<PeriodNum>, FsError>;
+```
+
+It takes the directory lock, evicts whole periods oldest first (every period counts as closed) and returns the evicted
+periods. It never creates an archive that does not exist.
+
+**`FsArchive`** is the blocking read half of one archive. It is opened with `open(root, name, container, limits:
+CacheLimits) -> Self`, which does no I/O, and its methods take `&self`. `period(period)` and `period_is_closed(period)`
+read a single period playlist, `period_init(period)` reads that period's init segment, and `read_init` and `read` fetch
+the bytes of a span or a segment. `find(seq)` searches the newest periods first. `scan()` lists every period, while
+`scan_tail(window: Option<Duration>)` reads only the newest periods covering a trailing window. `seq_floor()` gives the
+highest archived sequence, and `recover_spans(period)` lists a period's boxes for recovery. `cached_periods()` reports the
+cache's size.
+
+**`CacheLimits`** is the caller's bound on the parsed-playlist cache: `CacheLimits::new(entries: usize, segments:
+usize)`. The least recently used playlist is dropped while either bound is exceeded.
+
+**`family`** lists the non-default program archives of one route under an archive root:
+
+```rust
+pub fn family(root: &Path, route: &str) -> Result<Vec<ProgramArchive>, FamilyError>;
+```
+
+**`family_seq_floors`** gives the highest archived sequence of the default archive and of every program archive of a
+route, so a restarted route numbers above everything already on disk:
+
+```rust
+pub fn family_seq_floors(root: &Path, route: &str, container: ArchiveContainer, limits: CacheLimits)
+    -> Result<BTreeMap<ProgramArchive, Option<SegmentSeq>>, FamilyError>;
+```
+
+A member archive that cannot be read is a `FamilyError::Read`, never a floor of `None`.
+
+Every limit and retry count is supplied by the caller and has no default in this crate: `ArchiveConfig::store_retries`,
+the `CacheLimits` of an `FsArchive`, the `LockRetry` and the `attempts` of a finish. multimux's `DvrConfig` holds the
+values it uses. The lock order that these types must respect is in section 4.8.
 
 ### 4.6 Errors
 
@@ -603,6 +656,42 @@ No `String` reasons (today's `DvrError::Config { reason: String }` at dvr.rs:222
 | A5 | `ArchiveScan::conflicts` / `SeqConflict` | a run that restarted below `seq_floor` collided with archived sequences; the collision is reported instead of hiding segments |
 | A6 | `PlaylistError::{MalformedTiming, RecordAfterEndlist, DuplicateEndlist, NotFound, Io}`, `ReadError::Recover`, `FsError::Locked` | naming each failure the reader can meet: a timing tag that does not decode, RFC 8216bis §4.3.3.4's endlist rule, a playlist evicted between listing and reading, a recovery scan that refused the file, and a second recorder refused the directory |
 | A7 | the `.lock` file (3.1) | one writer per archive directory; the kernel releases it on exit, so there is no stale-lock state |
+
+### 4.8 Recorder lifecycle and lock order (#4272 to #4275)
+
+A3 is superseded. The ingest side talks to a recorder only through its `RecorderFeed` (`on_init`, `feed_ts`): one
+short lock per call, no I/O, so an async ingest task can call it while a poll writes on the blocking pool, and no EIT
+byte is dropped. The feed holds the programme's one EIT tracker (`ProgrammeLatch`); the period roll a change causes
+runs in the recorder's next `poll`. The recorder anchors `EXT-X-PROGRAM-DATE-TIME` itself: at its first poll the end
+of the Trunk's newest closed segment is the caller's `now_wall`, so a backlog drained late keeps the times its
+segments closed at.
+
+`fs::RecorderSlot` owns one archive's recorder through its life: created on a poll (never at construction), backed
+off by the caller's `LockRetry` while another recorder holds the directory, finished with up to `attempts` final polls
+and an `#EXT-X-ENDLIST`, moved to another archive with `retarget`, and its directory lock passed to the next run of the
+same archive (`Handover`, `take_over`) without a release window. A waiting slot reads a non-pinning cursor, so it never
+stalls publication whatever the overrun policy; the recorder pins only once it holds the lock, drains the non-pinning
+backlog first and skips what the pin repeats. A segment the live ring evicted before the lock came free is one counted
+`Gap`; a slot finished before it ever started reports every segment it saw in `Handover::lost`.
+
+Retention runs inside the writer's plans while a recorder writes. An archive nothing writes any more is pruned by
+`fs::enforce_retention` (or `Handover::retire`, which reuses the lock the finished recorder holds): multimux retires an
+archive when a move, a gone service or a removed route leaves it behind, and prunes every archive of a route that no
+recorder holds when the route starts. Route removal and shutdown finish every recorder of the route on the blocking pool
+after its ingest stopped, so the open period always gets its `#EXT-X-ENDLIST`.
+
+Every policy number is the caller's, with no default in this crate (#4275): `ArchiveConfig::store_retries`, the
+`CacheLimits` of an `FsArchive`, the `LockRetry` and the final-poll `attempts`. multimux's `DvrConfig` owns the values
+it used before as documented defaults.
+
+Lock order (each arrow: the left lock may be held while the right one is taken, never the reverse):
+
+- dvr-runtime: the slot (held by the host) → the feed's lock → the Trunk's state lock. The feed's lock is a leaf: no
+  other lock is taken under it and nothing under it does I/O. `FsArchive`'s cache lock is never held with any of them.
+- multimux: the route's `programs` lock → a program's `archive`/`dvr_moving` locks or its feed's lock (the ingest
+  path and an archive move queue work there, without I/O). The program's slot lock (`dvr`) is taken only on the
+  blocking pool, with no route lock held; an async caller only `try_lock`s it. A predecessor's slot lock is released
+  before the successor's is taken.
 
 ## 5. dvb-si EIT programme tracker (`dvb_si::epg`, feature `jiff`; `feed_ts` also needs `ts`)
 

@@ -68,31 +68,32 @@ fn fs_recorder_output_reads_back_exactly() {
     let mut recorder = recorder(&root, "cam", config, &trunk);
     let init = Bytes::from(vec![0x49u8; 812]);
     let now = Timestamp::ZERO;
-    recorder
-        .poll(
-            now,
-            |_| None,
-            &[InitGeneration::new(SegmentSeq::new(0), init.clone())],
-        )
-        .expect("poll init");
+    crate::support::poll_fed(
+        &mut recorder,
+        now,
+        None,
+        &[InitGeneration::new(SegmentSeq::new(0), init.clone())],
+    )
+    .expect("poll init");
     publish(&writer, 0, 100, 0xA0, 0, false);
-    recorder.poll(now, |_| None, &[]).expect("p0 segment 0");
+    recorder.poll(now, None).expect("p0 segment 0");
     publish(&writer, 1, 200, 0xA1, 2_000_000_000, true);
     recorder
-        .poll(Timestamp::from_nanos(2_000_000_000), |_| None, &[])
+        .poll(Timestamp::from_nanos(2_000_000_000), None)
         .expect("p0 segment 1");
     publish(&writer, 2, 300, 0xA2, 4_000_000_000, false);
     recorder
-        .poll(Timestamp::from_nanos(4_000_000_000), |_| None, &[])
+        .poll(Timestamp::from_nanos(4_000_000_000), None)
         .expect("p1 segment 2");
     recorder
-        .poll(Timestamp::from_nanos(6_000_000_000), |_| None, &[])
+        .poll(Timestamp::from_nanos(6_000_000_000), None)
         .expect("close p1");
 
     let archive = FsArchive::open(
         &root,
         &ArchiveName::new("cam").expect("name"),
         ArchiveContainer::Fmp4,
+        crate::support::CACHE,
     );
     let scan = archive.scan().expect("scan");
     assert!(scan.unreadable.is_empty(), "{:?}", scan.unreadable);
@@ -148,17 +149,16 @@ fn fs_recorder_ts_periods_read_back_exactly() {
     config.period_duration = Some(Duration::from_secs(1));
     let mut recorder = recorder(&root, "ts", config, &trunk);
     publish(&writer, 0, 188, 0x47, 0, false);
-    recorder
-        .poll(Timestamp::ZERO, |_| None, &[])
-        .expect("segment 0");
+    recorder.poll(Timestamp::ZERO, None).expect("segment 0");
     publish(&writer, 1, 376, 0x47, 2_000_000_000, true);
     recorder
-        .poll(Timestamp::from_nanos(2_000_000_000), |_| None, &[])
+        .poll(Timestamp::from_nanos(2_000_000_000), None)
         .expect("segment 1");
     let archive = FsArchive::open(
         &root,
         &ArchiveName::new("ts").expect("name"),
         ArchiveContainer::Ts,
+        crate::support::CACHE,
     );
     let scan = archive.scan().expect("scan");
     assert_eq!(scan.segments.len(), 2);
@@ -180,9 +180,7 @@ fn a_stale_offset_resyncs_and_the_segment_retries() {
     config.period_duration = Some(Duration::from_secs(86400));
     let mut recorder = recorder(&root, "stale", config, &trunk);
     publish(&writer, 0, 100, 0x11, 0, false);
-    recorder
-        .poll(Timestamp::ZERO, |_| None, &[])
-        .expect("segment 0");
+    recorder.poll(Timestamp::ZERO, None).expect("segment 0");
 
     let media = root.join("stale").join("p0.ts");
     {
@@ -195,10 +193,10 @@ fn a_stale_offset_resyncs_and_the_segment_retries() {
     }
     publish(&writer, 1, 100, 0x22, 2_000_000_000, false);
     recorder
-        .poll(Timestamp::from_nanos(2_000_000_000), |_| None, &[])
+        .poll(Timestamp::from_nanos(2_000_000_000), None)
         .expect("mismatch retried");
     recorder
-        .poll(Timestamp::from_nanos(2_000_000_000), |_| None, &[])
+        .poll(Timestamp::from_nanos(2_000_000_000), None)
         .expect("retry lands");
 
     assert_eq!(std::fs::metadata(&media).expect("meta").len(), 200);
@@ -206,6 +204,7 @@ fn a_stale_offset_resyncs_and_the_segment_retries() {
         &root,
         &ArchiveName::new("stale").expect("name"),
         ArchiveContainer::Ts,
+        crate::support::CACHE,
     );
     let scan = archive.scan().expect("scan");
     assert_eq!(scan.segments.len(), 2);
@@ -223,9 +222,7 @@ fn a_partial_playlist_append_truncates_and_retries() {
     config.period_duration = Some(Duration::from_secs(86400));
     let mut recorder = recorder(&root, "pl", config, &trunk);
     publish(&writer, 0, 100, 0x11, 0, false);
-    recorder
-        .poll(Timestamp::ZERO, |_| None, &[])
-        .expect("segment 0");
+    recorder.poll(Timestamp::ZERO, None).expect("segment 0");
     let playlist = root.join("pl").join("p0.m3u8");
     let created = std::fs::metadata(&playlist).expect("meta").len();
     {
@@ -238,16 +235,17 @@ fn a_partial_playlist_append_truncates_and_retries() {
     }
     publish(&writer, 1, 100, 0x22, 2_000_000_000, false);
     recorder
-        .poll(Timestamp::from_nanos(2_000_000_000), |_| None, &[])
+        .poll(Timestamp::from_nanos(2_000_000_000), None)
         .expect("mismatch retried");
     assert_eq!(std::fs::metadata(&playlist).expect("meta").len(), created);
     recorder
-        .poll(Timestamp::from_nanos(2_000_000_000), |_| None, &[])
+        .poll(Timestamp::from_nanos(2_000_000_000), None)
         .expect("retry lands");
     let archive = FsArchive::open(
         &root,
         &ArchiveName::new("pl").expect("name"),
         ArchiveContainer::Ts,
+        crate::support::CACHE,
     );
     let scan = archive.scan().expect("scan");
     assert_eq!(scan.segments.len(), 2);
@@ -264,20 +262,20 @@ fn a_failed_roll_leaves_the_next_period_starting_with_the_init() {
     config.period_duration = Some(Duration::from_secs(1));
     let mut recorder = recorder(&root, "r", config, &trunk);
     let init = Bytes::from(vec![0x49u8; 812]);
-    recorder
-        .poll(
-            Timestamp::ZERO,
-            |_| None,
-            &[InitGeneration::new(SegmentSeq::new(0), init.clone())],
-        )
-        .expect("init");
+    crate::support::poll_fed(
+        &mut recorder,
+        Timestamp::ZERO,
+        None,
+        &[InitGeneration::new(SegmentSeq::new(0), init.clone())],
+    )
+    .expect("init");
     publish(&writer, 0, 100, 0x11, 0, false);
-    recorder.poll(Timestamp::ZERO, |_| None, &[]).expect("p0");
+    recorder.poll(Timestamp::ZERO, None).expect("p0");
 
     set_readonly(&root.join("r"), true);
     publish(&writer, 1, 100, 0x22, 2_000_000_000, false);
     let error = recorder
-        .poll(Timestamp::from_nanos(2_000_000_000), |_| None, &[])
+        .poll(Timestamp::from_nanos(2_000_000_000), None)
         .expect_err("the roll must fail");
     set_readonly(&root.join("r"), false);
     assert!(matches!(
@@ -290,7 +288,7 @@ fn a_failed_roll_leaves_the_next_period_starting_with_the_init() {
 
     publish(&writer, 2, 100, 0x33, 4_000_000_000, false);
     recorder
-        .poll(Timestamp::from_nanos(4_000_000_000), |_| None, &[])
+        .poll(Timestamp::from_nanos(4_000_000_000), None)
         .expect("the retried roll works");
     let p1 = std::fs::read(root.join("r").join("p1.m4s")).expect("p1");
     assert!(p1.starts_with(&init), "p1 must start with the init");
@@ -325,11 +323,9 @@ fn retention_removes_the_files_from_disk() {
             &trunk,
         );
         publish(&writer, 0, 100, 0x10 + round as u8, 0, false);
+        recorder.poll(Timestamp::ZERO, None).expect("segment");
         recorder
-            .poll(Timestamp::ZERO, |_| None, &[])
-            .expect("segment");
-        recorder
-            .poll(Timestamp::from_nanos(2_000_000_000), |_| None, &[])
+            .poll(Timestamp::from_nanos(2_000_000_000), None)
             .expect("close");
     }
     for n in [0u32, 1] {
@@ -344,7 +340,7 @@ fn retention_removes_the_files_from_disk() {
     }
     assert!(root.join("ret").join("p2.ts").exists());
     assert!(root.join("ret").join("p3.ts").exists());
-    let archive = FsArchive::open(&root, &name, ArchiveContainer::Ts);
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Ts, crate::support::CACHE);
     assert_eq!(archive.cached_periods(), 0);
     let scan = archive.scan().expect("scan");
     assert_eq!(scan.segments.len(), 2);
@@ -376,7 +372,7 @@ fn a_persistently_failing_item_becomes_a_counted_gap() {
     );
     for _ in 0..4 {
         let error = recorder
-            .poll(Timestamp::ZERO, |_| None, &[])
+            .poll(Timestamp::ZERO, None)
             .expect_err("the blocked create fails");
         assert!(matches!(error, dvr_runtime::fs::FsError::Io { .. }));
     }
@@ -388,9 +384,41 @@ fn a_persistently_failing_item_becomes_a_counted_gap() {
         events.contains(&WriterEvent::Gap { skipped: 1 }),
         "{events:?}"
     );
+    recorder.poll(Timestamp::ZERO, None).expect("nothing left");
+    cleanup(&root);
+}
+
+/// The retry budget is the caller's `ArchiveConfig::store_retries`: with
+/// one retry the item is a counted gap after its second failure.
+#[test]
+fn the_retry_budget_is_the_configured_store_retries() {
+    let root = temp_dir("retry-configured");
+    let trunk = trunk();
+    let mut config = config(ArchiveContainer::Ts, 2, periods(10));
+    config.period_duration = Some(Duration::from_secs(86400));
+    config.store_retries = 1;
+    let mut recorder = recorder(&root, "one", config, &trunk);
+    std::fs::create_dir_all(root.join("one")).expect("archive directory");
+    set_readonly(&root.join("one"), true);
+    publish(
+        &trunk.segment_writer().expect("writer"),
+        0,
+        100,
+        0x47,
+        0,
+        false,
+    );
     recorder
-        .poll(Timestamp::ZERO, |_| None, &[])
-        .expect("nothing left");
+        .poll(Timestamp::ZERO, None)
+        .expect_err("the blocked create fails");
+    assert_eq!(recorder.writer().counters().gaps, 0, "one retry is left");
+    recorder
+        .poll(Timestamp::ZERO, None)
+        .expect_err("the retry fails too");
+    set_readonly(&root.join("one"), false);
+    assert_eq!(recorder.writer().counters().gaps, 1);
+    recorder.poll(Timestamp::ZERO, None).expect("nothing left");
+    assert!(!root.join("one").join("p0.ts").exists());
     cleanup(&root);
 }
 
@@ -412,7 +440,7 @@ fn a_store_failure_keeps_the_os_error_it_saw() {
         false,
     );
     let error = recorder
-        .poll(Timestamp::ZERO, |_| None, &[])
+        .poll(Timestamp::ZERO, None)
         .expect_err("the blocked create fails");
     set_readonly(&root.join("src"), false);
     match error {

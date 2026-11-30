@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Trunk::last_closed_segment_end`: where the newest closed segment ends on
+  the trunk's timeline, so a DVR recorder that starts late can place the
+  backlog it drains at the right wall-clock time.
 - `ProgramTracker::with_deferred_establishment` and
   `ProgramTracker::holds_samples`: a source with no programme declaration of
   its own (FLV, WebRTC) decides when its track set is complete and calls

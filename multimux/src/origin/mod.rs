@@ -1535,6 +1535,7 @@ async fn serve_with_registry_impl(
     let part_target = config.part_target;
     let cancel = tokio_util::sync::CancellationToken::new();
     let mut supervisor_handles: Vec<(String, tokio::task::JoinHandle<()>)> = Vec::new();
+    let mut stores: Vec<Arc<RouteHandle>> = Vec::new();
 
     // Resolved once, ahead of the per-route loop, so `spawn_whep_outputs`
     // gates viewers with the same `Verifier` `AppState::output_auth` holds
@@ -1587,6 +1588,7 @@ async fn serve_with_registry_impl(
             .map(|k| build_output(k, &config.playlist_name, &registry))
             .collect::<crate::Result<Vec<_>>>()?;
         streams.insert(route.name.clone(), (store.clone(), outputs));
+        stores.push(Arc::clone(&store));
 
         let push_handles = spawn_push_outputs(route, Arc::clone(&store), &cancel);
         for h in push_handles {
@@ -1657,6 +1659,10 @@ async fn serve_with_registry_impl(
             );
             abort_handle.abort();
         }
+    }
+
+    for store in stores {
+        store.finish_dvr().await;
     }
 
     serve_result?;
