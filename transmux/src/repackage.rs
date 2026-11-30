@@ -122,7 +122,7 @@ impl Repackage {
     /// window's leading hold passes the caller's cap. Propagates [`Mp4Demux`]
     /// errors and [`Segmenter`] errors.
     pub fn run(&self, fmp4: &[u8]) -> Result<RepackageOutput> {
-        self.run_inner::<Passthrough>(fmp4, None)
+        self.run_inner::<Passthrough>(fmp4, None, 0)
     }
 
     /// [`Repackage::run`] with `transform` inserted between the demux events
@@ -144,14 +144,24 @@ impl Repackage {
     /// # Errors
     /// As [`Repackage::run`], plus the transform's own errors and
     /// [`Error::TransformHoldExceeded`].
-    pub fn run_transformed<T>(&self, fmp4: &[u8], transform: T) -> Result<RepackageOutput>
+    pub fn run_transformed<T>(
+        &self,
+        fmp4: &[u8],
+        transform: T,
+        hold_limit: u64,
+    ) -> Result<RepackageOutput>
     where
         T: for<'a> Stage<In<'a> = MuxInput, Out = MuxInput, Error = Error>,
     {
-        self.run_inner(fmp4, Some(transform))
+        self.run_inner(fmp4, Some(transform), hold_limit)
     }
 
-    fn run_inner<T>(&self, fmp4: &[u8], transform: Option<T>) -> Result<RepackageOutput>
+    fn run_inner<T>(
+        &self,
+        fmp4: &[u8],
+        transform: Option<T>,
+        hold_limit: u64,
+    ) -> Result<RepackageOutput>
     where
         T: for<'a> Stage<In<'a> = MuxInput, Out = MuxInput, Error = Error>,
     {
@@ -160,6 +170,7 @@ impl Repackage {
             Mp4Demux::seekable(Mp4DemuxConfig::default().with_total_len(Some(total_len)));
         let mut sink = RepackageSink::new(self);
         sink.transform = transform;
+        sink.hold_limit = hold_limit;
         loop {
             let demand = demux.demand();
             let Some(offset) = demand.offset else {
@@ -508,6 +519,8 @@ struct RepackageSink<T> {
     /// The caller's transform, until [`RepackageSink::announce_init`] knows
     /// the track set it must settle.
     transform: Option<T>,
+    /// The most the transform's chain holds before the track set settles.
+    hold_limit: u64,
     /// The transform's chain, once the `moov`'s track set is known.
     chain: Option<MuxChain<T>>,
     /// A break that arrived before the segmenter existed, to forward as soon
@@ -536,6 +549,7 @@ where
                 .trim
                 .map(|(start, end)| WindowHold::new(start, end, repackage.hold)),
             transform: None,
+            hold_limit: 0,
             chain: None,
             pending_discontinuity: None,
         }
@@ -597,7 +611,11 @@ where
         }
         self.init_announced = true;
         if let Some(transform) = self.transform.take() {
-            let mut chain = MuxChain::new(transform, specs.iter().map(|spec| spec.track_id));
+            let mut chain = MuxChain::new(
+                transform,
+                specs.iter().map(|spec| spec.track_id),
+                self.hold_limit,
+            );
             for spec in specs {
                 chain.feed(MuxInput::Track(Box::new(spec)))?;
             }

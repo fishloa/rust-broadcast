@@ -2237,12 +2237,19 @@ pub fn run_bytes(input: &[u8], opts: &Opts) -> CliResult<Output> {
 /// `--decrypt` stage: a stage the caller owns, standing between the demux
 /// events and the mux path. A progressive output replays the input twice
 /// against a recorded sample plan, so it cannot take a transform and says so.
+/// `hold_limit` is the most the chain holds before the transform has
+/// re-announced its tracks (see [`MuxChain::new`]).
 ///
 /// # Errors
 /// [`CliError::TransformNeedsReplayableInput`] for a progressive output;
 /// otherwise as [`run_bytes`], plus the transform's own errors and
 /// [`crate::Error::TransformHoldExceeded`].
-pub fn run_bytes_with<T>(input: &[u8], opts: &Opts, transform: T) -> CliResult<Output>
+pub fn run_bytes_with<T>(
+    input: &[u8],
+    opts: &Opts,
+    transform: T,
+    hold_limit: u64,
+) -> CliResult<Output>
 where
     T: for<'a> Stage<In<'a> = MuxInput, Out = MuxInput, Error = crate::Error> + 'static,
 {
@@ -2257,6 +2264,7 @@ where
         &mut emit,
         no_keys(),
         transform,
+        hold_limit,
     )?;
     Ok(emit.output())
 }
@@ -2275,8 +2283,17 @@ where
     T: for<'a> Stage<In<'a> = MuxInput, Out = MuxInput, Error = crate::Error>,
 {
     /// Chain `transform`, expecting `specs` — the tracks `opts` keeps.
-    fn new(transform: T, specs: &[TrackSpec], movie: Timescale) -> CliResult<Self> {
-        let mut chain = MuxChain::new(transform, specs.iter().map(|spec| spec.track_id));
+    fn new(
+        transform: T,
+        specs: &[TrackSpec],
+        movie: Timescale,
+        hold_limit: u64,
+    ) -> CliResult<Self> {
+        let mut chain = MuxChain::new(
+            transform,
+            specs.iter().map(|spec| spec.track_id),
+            hold_limit,
+        );
         for spec in specs {
             chain.feed(MuxInput::Track(Box::new(spec.clone())))?;
         }
@@ -2368,6 +2385,7 @@ fn run_seekable_with<R: Read + Seek, T>(
     emit: &mut dyn Emit,
     keys: DecryptKeys,
     transform: T,
+    hold_limit: u64,
 ) -> CliResult<()>
 where
     T: for<'a> Stage<In<'a> = MuxInput, Out = MuxInput, Error = crate::Error>,
@@ -2386,7 +2404,7 @@ where
     }
     let (specs, movie) = discover_seekable(reader, container, total_len, opts)?;
     rewind(reader)?;
-    let mut transformed = Transformed::new(transform, &specs, movie)?;
+    let mut transformed = Transformed::new(transform, &specs, movie, hold_limit)?;
     drive_seekable(reader, container, total_len, &mut |event, _| {
         transformed.event(event, opts, emit)
     })?;

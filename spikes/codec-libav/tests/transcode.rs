@@ -370,7 +370,7 @@ fn the_stage_transcodes_the_aac_track_with_libavs_decoder_and_encoder() {
                 .with_bit_rate(NonZeroU64::new(AAC_BIT_RATE).expect("a bit rate")),
         )
         .expect("a libav AAC encoder");
-    let mut stage = TranscodeStage::new(audio.track_id, decoder, encoder);
+    let mut stage = TranscodeStage::new(audio.track_id, decoder, encoder, u64::MAX);
 
     let outputs = drive(&mut stage, &specs, &samples).expect("the stage transcodes");
     let packets = packets_for(&outputs, audio.track_id);
@@ -475,7 +475,7 @@ fn the_stage_transcodes_the_video_track_to_mpeg2_and_the_output_decodes() {
                 .with_gop(NonZeroU32::new(MPEG2_GOP).expect("a group length")),
         )
         .expect("a libav MPEG-2 encoder");
-    let mut stage = TranscodeStage::new(video.track_id, decoder, encoder);
+    let mut stage = TranscodeStage::new(video.track_id, decoder, encoder, u64::MAX);
 
     let outputs = drive(&mut stage, &specs, &samples).expect("the stage transcodes");
     let track = announced(&outputs, video.track_id);

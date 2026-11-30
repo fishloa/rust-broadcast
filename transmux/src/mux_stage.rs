@@ -225,9 +225,9 @@ impl Stage for Passthrough {
 /// re-announces every track immediately, so the chain releases everything at
 /// once; nothing is special-cased for a codec change.
 ///
-/// The held window holds whole samples, so it is bounded by the caller's
-/// [`MuxChain::hold_limit`] and unbounded by default (no library-chosen
-/// number). It ends as soon as the last expected track settles; a transform
+/// The held window holds whole samples, so it is bounded by the
+/// `hold_limit` the caller gives [`MuxChain::new`] (no library-chosen number;
+/// `u64::MAX` states that the input is known to be small). It ends as soon as the last expected track settles; a transform
 /// that never announces an expected track leaves the chain holding until
 /// [`MuxChain::finish`].
 #[non_exhaustive]
@@ -243,7 +243,7 @@ pub struct MuxChain<T> {
     held_tracks: Vec<MuxInput>,
     held: VecDeque<MuxInput>,
     held_bytes: u64,
-    limit: Option<u64>,
+    limit: u64,
     ready: VecDeque<MuxInput>,
     finished: bool,
 }
@@ -260,8 +260,12 @@ where
     ///
     /// `transform` is any stage over the mux vocabulary
     /// (`Stage<In = MuxInput, Out = MuxInput, Error = Error>`), taken by value.
+    /// Before the track set settles the chain holds at most `hold_limit` bytes
+    /// (every held item counts, a sample by its data, anything else by its
+    /// size); past it [`MuxChain::feed`] fails with
+    /// [`crate::Error::TransformHoldExceeded`].
     #[must_use]
-    pub fn new(transform: T, expected: impl IntoIterator<Item = TrackId>) -> Self {
+    pub fn new(transform: T, expected: impl IntoIterator<Item = TrackId>, hold_limit: u64) -> Self {
         let mut expected: Vec<TrackId> = expected.into_iter().collect();
         expected.dedup();
         let announced = expected.iter().map(|_| None).collect();
@@ -276,19 +280,10 @@ where
             held_tracks: Vec::new(),
             held: VecDeque::new(),
             held_bytes: 0,
-            limit: None,
+            limit: hold_limit,
             ready: VecDeque::new(),
             finished: false,
         }
-    }
-
-    /// Bound the sample bytes held before the track set settles, in whole
-    /// samples. Past `max_bytes` [`MuxChain::feed`] fails with
-    /// [`crate::Error::TransformHoldExceeded`]. Unset means unbounded.
-    #[must_use]
-    pub fn hold_limit(mut self, max_bytes: u64) -> Self {
-        self.limit = Some(max_bytes);
-        self
     }
 
     /// The announced track set, in the order the upstream announced it, with
@@ -414,18 +409,17 @@ where
                 self.ready.push_back(output);
                 continue;
             }
-            match &output {
+            let cost = match &output {
+                MuxInput::Sample { sample, .. } => sample.data.len() as u64,
+                _ => core::mem::size_of::<MuxInput>() as u64,
+            };
+            self.held_bytes = self.held_bytes.saturating_add(cost);
+            if self.held_bytes > self.limit {
+                return Err(crate::Error::TransformHoldExceeded { limit: self.limit });
+            }
+            match output {
                 MuxInput::Track(_) => self.held_tracks.push(output),
-                MuxInput::Sample { sample, .. } => {
-                    self.held_bytes = self.held_bytes.saturating_add(sample.data.len() as u64);
-                    if let Some(limit) = self.limit
-                        && self.held_bytes > limit
-                    {
-                        return Err(crate::Error::TransformHoldExceeded { limit });
-                    }
-                    self.held.push_back(output);
-                }
-                _ => self.held.push_back(output),
+                other => self.held.push_back(other),
             }
         }
         if !self.open && self.settled() {

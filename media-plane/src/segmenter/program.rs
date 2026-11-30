@@ -5827,7 +5827,7 @@ mod transform_property_tests {
                     && self.chain.is_none()
                 {
                     let expected: Vec<TrackId> = tracks.iter().map(|spec| spec.track_id).collect();
-                    let mut chain = MuxChain::new(Doubling::new(), expected);
+                    let mut chain = MuxChain::new(Doubling::new(), expected, u64::MAX);
                     for spec in tracks {
                         chain.feed(MuxInput::Track(Box::new(spec.clone())))?;
                     }
