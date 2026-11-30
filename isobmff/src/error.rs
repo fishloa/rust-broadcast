@@ -131,13 +131,8 @@ pub enum Error {
 
     /// A count or size read from the input exceeded a configured
     /// [`Limits`](crate::Limits) cap before anything was allocated from it.
-    #[error("{what} exceeds the configured limit of {limit}")]
-    LimitExceeded {
-        /// Which quantity exceeded its cap.
-        what: &'static str,
-        /// The cap it exceeded.
-        limit: u64,
-    },
+    #[error(transparent)]
+    LimitExceeded(#[from] broadcast_core::error::LimitExceeded),
 
     /// A buffered fragment would exceed
     /// [`Limits::max_fragment_bytes`](crate::Limits::max_fragment_bytes), so
@@ -329,6 +324,13 @@ pub enum Error {
     },
 }
 
+impl Error {
+    /// A count or size `value` that passed the caller's `limit`.
+    pub(crate) const fn limit_exceeded(what: &'static str, limit: u64, value: u64) -> Self {
+        Self::LimitExceeded(broadcast_core::error::LimitExceeded { what, limit, value })
+    }
+}
+
 /// Why a box the reader could not type was kept as an opaque child instead of
 /// failing the whole file.
 ///
@@ -368,7 +370,7 @@ impl OpaqueReason {
             Error::InvalidInput(_) => Self::InvalidInput,
             Error::UnsupportedVersion(_) => Self::UnsupportedVersion,
             Error::UnexpectedBox { .. } => Self::UnexpectedBox,
-            Error::LimitExceeded { .. } => Self::LimitExceeded,
+            Error::LimitExceeded(_) => Self::LimitExceeded,
             _ => Self::Other,
         }
     }

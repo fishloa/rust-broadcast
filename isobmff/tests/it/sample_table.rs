@@ -469,10 +469,10 @@ fn a_sample_count_above_the_limit_is_rejected_without_allocating() {
         stco(&[0]),
     ]);
     match cursor(&stbl, Some(1 << 40)) {
-        Err(Error::LimitExceeded {
+        Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
             what: "samples per track",
             ..
-        }) => {}
+        })) => {}
         other => panic!("expected a samples-per-track limit error, got {other:?}"),
     }
     // A lower cap rejects a count that is legal under the default.
@@ -488,10 +488,11 @@ fn a_sample_count_above_the_limit_is_rejected_without_allocating() {
     ]);
     assert!(matches!(
         TrackCursor::new(&stbl, TrackId::new(1), &limits, Some(100)),
-        Err(Error::LimitExceeded {
+        Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
             what: "samples per track",
-            limit: 3
-        })
+            limit: 3,
+            ..
+        }))
     ));
 }
 
@@ -504,10 +505,10 @@ fn a_sample_size_above_the_limit_is_rejected() {
         stco(&[0]),
     ]);
     match cursor(&stbl, Some(1 << 40)) {
-        Err(Error::LimitExceeded {
+        Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
             what: "sample size",
             ..
-        }) => {}
+        })) => {}
         other => panic!("expected a sample-size limit error, got {other:?}"),
     }
 }

@@ -301,10 +301,12 @@ fn a_moof_larger_than_the_limit_is_a_typed_error() {
     assert!(
         matches!(
             error,
-            Some(isobmff::Error::LimitExceeded {
-                what: "fragment size",
-                ..
-            })
+            Some(isobmff::Error::LimitExceeded(
+                broadcast_core::error::LimitExceeded {
+                    what: "fragment size",
+                    ..
+                }
+            ))
         ),
         "a fragment past the cap is a typed limit error, got {error:?}"
     );
@@ -1261,10 +1263,10 @@ fn a_queued_moof_past_max_fragment_bytes_is_the_typed_limit() {
     assert!(
         matches!(
             err,
-            isobmff::Error::LimitExceeded {
+            isobmff::Error::LimitExceeded(broadcast_core::error::LimitExceeded {
                 what: "fragment size",
                 ..
-            }
+            })
         ),
         "got {err:?}"
     );

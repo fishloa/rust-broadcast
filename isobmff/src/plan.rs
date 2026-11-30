@@ -520,15 +520,19 @@ impl PlanBuilder {
             .iter_mut()
             .find(|t| t.plan.setup.track_id == track)
             .ok_or(Error::NoPlan { what: "track" })?;
-        let index = u32::try_from(pending.sizes.len()).map_err(|_| Error::LimitExceeded {
-            what: "samples per track",
-            limit: u64::from(limits.max_samples_per_track),
+        let index = u32::try_from(pending.sizes.len()).map_err(|_| {
+            Error::limit_exceeded(
+                "samples per track",
+                u64::from(limits.max_samples_per_track),
+                u64::try_from(pending.sizes.len()).unwrap_or(u64::MAX),
+            )
         })?;
         if index >= limits.max_samples_per_track {
-            return Err(Error::LimitExceeded {
-                what: "samples per track",
-                limit: u64::from(limits.max_samples_per_track),
-            });
+            return Err(Error::limit_exceeded(
+                "samples per track",
+                u64::from(limits.max_samples_per_track),
+                u64::from(index).saturating_add(1),
+            ));
         }
         append_stts(&mut pending.stts, sample.duration);
         append_ctts(&mut pending.ctts, sample.composition_offset);
@@ -582,11 +586,13 @@ impl PlanBuilder {
                 return Err(Error::InvalidInput("duplicate track id in a plan builder"));
             }
             seen.push(id);
-            let sample_count =
-                u32::try_from(pending.sizes.len()).map_err(|_| Error::LimitExceeded {
-                    what: "samples per track",
-                    limit: u64::from(self.limits.max_samples_per_track),
-                })?;
+            let sample_count = u32::try_from(pending.sizes.len()).map_err(|_| {
+                Error::limit_exceeded(
+                    "samples per track",
+                    u64::from(self.limits.max_samples_per_track),
+                    u64::try_from(pending.sizes.len()).unwrap_or(u64::MAX),
+                )
+            })?;
             let has_ctts = pending.ctts.iter().any(|entry| entry.sample_offset != 0);
             let ctts = has_ctts.then_some(CompositionOffsetBox {
                 version: 1,

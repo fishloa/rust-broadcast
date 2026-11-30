@@ -1336,10 +1336,11 @@ impl StillImage {
 
 fn check_count(what: &'static str, count: usize, limit: u32) -> Result<()> {
     if u64::try_from(count).unwrap_or(u64::MAX) > u64::from(limit) {
-        return Err(Error::LimitExceeded {
+        return Err(Error::limit_exceeded(
             what,
-            limit: u64::from(limit),
-        });
+            u64::from(limit),
+            u64::try_from(count).unwrap_or(u64::MAX),
+        ));
     }
     Ok(())
 }
@@ -1445,19 +1446,21 @@ impl DataResolver<'_> {
     fn admit(&self, out: &mut Vec<ByteRange>, held: &mut u64, ranges: &[ByteRange]) -> Result<()> {
         let count = u64::try_from(out.len().saturating_add(ranges.len())).unwrap_or(u64::MAX);
         if count > self.max_ranges {
-            return Err(Error::LimitExceeded {
-                what: "item data ranges",
-                limit: self.max_ranges,
-            });
+            return Err(Error::limit_exceeded(
+                "item data ranges",
+                self.max_ranges,
+                count,
+            ));
         }
         let bytes = ranges
             .iter()
             .fold(*held, |acc, range| acc.saturating_add(range.len));
         if bytes > self.max_bytes {
-            return Err(Error::LimitExceeded {
-                what: "item data bytes",
-                limit: self.max_bytes,
-            });
+            return Err(Error::limit_exceeded(
+                "item data bytes",
+                self.max_bytes,
+                bytes,
+            ));
         }
         *held = bytes;
         out.extend_from_slice(ranges);
@@ -1866,10 +1869,11 @@ impl ItemReader {
     fn push_top_level(&mut self, top: TopLevelBox) -> Result<()> {
         let limit = self.config.limits.max_top_level_boxes;
         if u64::try_from(self.top_level.len()).unwrap_or(u64::MAX) >= limit {
-            return Err(Error::LimitExceeded {
-                what: "top-level boxes",
+            return Err(Error::limit_exceeded(
+                "top-level boxes",
                 limit,
-            });
+                u64::try_from(self.top_level.len()).unwrap_or(u64::MAX),
+            ));
         }
         self.top_level.push(top);
         Ok(())
@@ -2125,10 +2129,11 @@ impl ItemReader {
                 if u64::try_from(bytes.len()).unwrap_or(u64::MAX)
                     > self.config.limits.max_moov_bytes
                 {
-                    return Err(Error::LimitExceeded {
-                        what: "meta box size",
-                        limit: self.config.limits.max_moov_bytes,
-                    });
+                    return Err(Error::limit_exceeded(
+                        "meta box size",
+                        self.config.limits.max_moov_bytes,
+                        u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+                    ));
                 }
                 if self.meta.is_some() {
                     // One file-level `meta` describes the item model (§8.11.1).
@@ -2215,10 +2220,11 @@ impl ItemReader {
                 let ranges = image.items[item_index].data_ranges().to_vec();
                 let total = ranges.iter().fold(0u64, |acc, r| acc.saturating_add(r.len));
                 if total > self.config.limits.max_metadata_item_bytes {
-                    return Err(Error::LimitExceeded {
-                        what: "derived image item body",
-                        limit: self.config.limits.max_metadata_item_bytes,
-                    });
+                    return Err(Error::limit_exceeded(
+                        "derived image item body",
+                        self.config.limits.max_metadata_item_bytes,
+                        total,
+                    ));
                 }
                 if ranges.is_empty() {
                     self.parse_derived_body(item_index, &[])?;
@@ -2366,7 +2372,7 @@ fn reproducible(parsed: &MetaChild, child: &crate::box_types::BoxItem<'_>) -> bo
 /// One `item::DegradedChild` as the finding the item reader reports.
 /// Whether an error is a caller limit, which binds in every mode.
 fn limit(error: &Error) -> bool {
-    matches!(error, Error::LimitExceeded { .. })
+    matches!(error, Error::LimitExceeded(_))
 }
 
 fn unrepresentable_finding(child: crate::item::DegradedChild) -> ImageFinding {

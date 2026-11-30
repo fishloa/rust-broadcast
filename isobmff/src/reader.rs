@@ -2863,10 +2863,11 @@ impl Reader {
         self.open_box = Some(ByteRange { offset, len: size });
         if header.box_type.is(b"ftyp") {
             if size > self.config.limits.max_moov_bytes {
-                return Err(Error::LimitExceeded {
-                    what: "ftyp size",
-                    limit: self.config.limits.max_moov_bytes,
-                });
+                return Err(Error::limit_exceeded(
+                    "ftyp size",
+                    self.config.limits.max_moov_bytes,
+                    size,
+                ));
             }
             let range = ByteRange { offset, len: size };
             self.request(offset, size)?;
@@ -2879,10 +2880,11 @@ impl Reader {
                 return Err(Error::MoovAfterMdatForwardOnly);
             }
             if size > self.config.limits.max_moov_bytes {
-                return Err(Error::LimitExceeded {
-                    what: "moov size",
-                    limit: self.config.limits.max_moov_bytes,
-                });
+                return Err(Error::limit_exceeded(
+                    "moov size",
+                    self.config.limits.max_moov_bytes,
+                    size,
+                ));
             }
             let range = ByteRange { offset, len: size };
             self.request(offset, size)?;
@@ -2892,10 +2894,11 @@ impl Reader {
         }
         if header.box_type.is(b"ssix") {
             if size > self.config.limits.max_moov_bytes {
-                return Err(Error::LimitExceeded {
-                    what: "subsegment index size",
-                    limit: self.config.limits.max_moov_bytes,
-                });
+                return Err(Error::limit_exceeded(
+                    "subsegment index size",
+                    self.config.limits.max_moov_bytes,
+                    size,
+                ));
             }
             let index = ByteRange { offset, len: size };
             self.request(offset, size)?;
@@ -2905,10 +2908,11 @@ impl Reader {
         }
         if header.box_type.is(b"sidx") {
             if size > self.config.limits.max_moov_bytes {
-                return Err(Error::LimitExceeded {
-                    what: "index size",
-                    limit: self.config.limits.max_moov_bytes,
-                });
+                return Err(Error::limit_exceeded(
+                    "index size",
+                    self.config.limits.max_moov_bytes,
+                    size,
+                ));
             }
             let index = ByteRange { offset, len: size };
             self.request(offset, size)?;
@@ -2941,10 +2945,11 @@ impl Reader {
                 total.saturating_add(fragment.range.len)
             });
             if held.saturating_add(size) > limit {
-                return Err(Error::LimitExceeded {
-                    what: "fragment size",
+                return Err(Error::limit_exceeded(
+                    "fragment size",
                     limit,
-                });
+                    held.saturating_add(size),
+                ));
             }
             let fragment = ByteRange { offset, len: size };
             self.request(offset, size)?;
@@ -3193,10 +3198,11 @@ impl Reader {
         let size = bytes.len() as u64;
         if self.carried_bytes.saturating_add(size) > budget {
             if !self.tolerated() {
-                return Err(Error::LimitExceeded {
-                    what: "carried top-level bytes",
-                    limit: budget,
-                });
+                return Err(Error::limit_exceeded(
+                    "carried top-level bytes",
+                    budget,
+                    self.carried_bytes.saturating_add(size),
+                ));
             }
             self.warn(Warning::CarryBudgetExceeded {
                 box_type: item.four_cc(),
@@ -3424,7 +3430,7 @@ impl Reader {
             let (mut info, track_crypto) = match built {
                 Ok(built) => built,
                 // A caller's cap binds in every mode.
-                Err(err) if self.tolerated() && !matches!(err, Error::LimitExceeded { .. }) => {
+                Err(err) if self.tolerated() && !matches!(err, Error::LimitExceeded(_)) => {
                     let located = stbl_range(source, index, &self.config.limits, range.offset)
                         .or_else(|| trak_range(source, index, &self.config.limits, range.offset));
                     let mut report = track_dropped(located.map_or(0, |range| range.offset));
@@ -4504,10 +4510,11 @@ fn nth_child<'a>(
 
 fn check_depth(depth: u32, limits: &Limits) -> Result<()> {
     if depth > limits.max_depth {
-        return Err(Error::LimitExceeded {
-            what: "box tree depth",
-            limit: u64::from(limits.max_depth),
-        });
+        return Err(Error::limit_exceeded(
+            "box tree depth",
+            u64::from(limits.max_depth),
+            u64::from(depth),
+        ));
     }
     Ok(())
 }

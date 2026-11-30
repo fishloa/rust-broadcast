@@ -59,10 +59,11 @@ pub fn need_read_len(
     };
     let cap = max_need_bytes(limits);
     if available > cap {
-        return Err(DriverError::Format(Error::LimitExceeded {
-            what: "structure need",
-            limit: cap,
-        }));
+        return Err(DriverError::Format(Error::limit_exceeded(
+            "structure need",
+            cap,
+            available,
+        )));
     }
     usize::try_from(available).map_err(|_| {
         DriverError::Format(Error::InvalidInput(
@@ -85,10 +86,11 @@ pub fn sample_read_len(
         });
     }
     if sample.size > limits.max_sample_bytes {
-        return Err(DriverError::Format(Error::LimitExceeded {
-            what: "sample size",
-            limit: u64::from(limits.max_sample_bytes),
-        }));
+        return Err(DriverError::Format(Error::limit_exceeded(
+            "sample size",
+            u64::from(limits.max_sample_bytes),
+            u64::from(sample.size),
+        )));
     }
     usize::try_from(sample.size).map_err(|_| {
         DriverError::Format(Error::InvalidInput(

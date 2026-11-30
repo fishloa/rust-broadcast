@@ -683,17 +683,19 @@ impl CursorState {
             }));
         }
         if u64::from(total_samples) > u64::from(limits.max_samples_per_track) {
-            return Err(Error::LimitExceeded {
-                what: "samples per track",
-                limit: u64::from(limits.max_samples_per_track),
-            });
+            return Err(Error::limit_exceeded(
+                "samples per track",
+                u64::from(limits.max_samples_per_track),
+                u64::from(total_samples),
+            ));
         }
         size_table.walk_sizes(total_samples, |size| {
             if size > limits.max_sample_bytes {
-                Err(Error::LimitExceeded {
-                    what: "sample size",
-                    limit: u64::from(limits.max_sample_bytes),
-                })
+                Err(Error::limit_exceeded(
+                    "sample size",
+                    u64::from(limits.max_sample_bytes),
+                    u64::from(size),
+                ))
             } else {
                 Ok(())
             }
@@ -806,10 +808,11 @@ impl CursorState {
         }
         // The caller's caps bind in every mode.
         if u64::from(total) > u64::from(limits.max_samples_per_track) {
-            return Err(Error::LimitExceeded {
-                what: "samples per track",
-                limit: u64::from(limits.max_samples_per_track),
-            });
+            return Err(Error::limit_exceeded(
+                "samples per track",
+                u64::from(limits.max_samples_per_track),
+                u64::from(total),
+            ));
         }
         // A sample the caller's cap refuses is not delivered: the track stops
         // before it and the rest is reported, so one hostile size costs its

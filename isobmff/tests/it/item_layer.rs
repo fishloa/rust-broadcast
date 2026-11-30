@@ -788,10 +788,10 @@ fn a_huge_item_count_under_a_small_limit_is_a_typed_error() {
     assert!(
         matches!(
             err,
-            isobmff::Error::LimitExceeded {
+            isobmff::Error::LimitExceeded(broadcast_core::error::LimitExceeded {
                 what: "item count",
                 ..
-            }
+            })
         ),
         "{err:?}"
     );

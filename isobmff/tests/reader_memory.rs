@@ -120,10 +120,13 @@ fn queued_moofs_are_charged_by_their_decoded_samples() {
     assert!(
         matches!(
             error,
-            Some(isobmff::Error::LimitExceeded {
-                what: "fragment samples",
-                limit: SAMPLE_LIMIT,
-            })
+            Some(isobmff::Error::LimitExceeded(
+                broadcast_core::error::LimitExceeded {
+                    what: "fragment samples",
+                    limit: SAMPLE_LIMIT,
+                    ..
+                }
+            ))
         ),
         "queued moofs past the caller's sample bound are a typed limit error, got {error:?} (peak {peak} bytes)"
     );
@@ -226,10 +229,13 @@ fn carried_boxes_past_the_budget_are_an_error_when_strict() {
     assert!(
         matches!(
             error,
-            Some(isobmff::Error::LimitExceeded {
-                what: "carried top-level bytes",
-                limit: CARRY_BUDGET,
-            })
+            Some(isobmff::Error::LimitExceeded(
+                broadcast_core::error::LimitExceeded {
+                    what: "carried top-level bytes",
+                    limit: CARRY_BUDGET,
+                    ..
+                }
+            ))
         ),
         "got {error:?}"
     );
@@ -551,10 +557,11 @@ fn top_level_boxes_stop_at_the_callers_count() {
     assert!(
         matches!(
             error,
-            isobmff::Error::LimitExceeded {
+            isobmff::Error::LimitExceeded(broadcast_core::error::LimitExceeded {
                 what: "top-level boxes",
-                limit: TOP_LEVEL_CAP
-            }
+                limit: TOP_LEVEL_CAP,
+                ..
+            })
         ),
         "{error:?}"
     );

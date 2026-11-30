@@ -573,10 +573,10 @@ fn a_limits_violation_fails_identically_in_both_modes() {
         );
         assert!(matches!(
             drive.error,
-            Some(Error::LimitExceeded {
+            Some(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
                 what: "moov size",
                 ..
-            })
+            }))
         ));
         assert!(drive.warnings.is_empty());
     }

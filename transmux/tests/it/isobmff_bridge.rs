@@ -90,7 +90,7 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
         (
             I::ZeroWidthTrunBudgetExceeded { limit: 5 },
             |e| matches!(e, T::ZeroWidthTrunBudgetExceeded { limit: 5 }),
-            "trun sample_count with no per-sample fields exceeds MAX_ZERO_WIDTH_TRUN_SAMPLES \
+            "trun sample_count with no per-sample fields exceeds the zero-width trun allowance \
              (5, aggregate per moof)",
         ),
         (
@@ -100,16 +100,17 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
              (overlapping chunks, runs or fragments?)",
         ),
         (
-            I::LimitExceeded {
+            I::LimitExceeded(broadcast_core::error::LimitExceeded {
                 what: "samples per track",
                 limit: 5,
-            },
+                value: 6,
+            }),
             |e| {
                 matches!(
                     e,
                     T::LimitExceeded {
                         what: "samples per track",
-                        limit: 5
+                        limit: 5,
                     }
                 )
             },

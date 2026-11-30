@@ -618,10 +618,11 @@ impl TrackFragmentRunBox {
             budget.zero_width -= sc;
         }
         if sc > budget.samples {
-            return Err(Error::LimitExceeded {
-                what: "fragment samples",
-                limit: budget.samples_limit,
-            });
+            return Err(Error::limit_exceeded(
+                "fragment samples",
+                budget.samples_limit,
+                sc as u64,
+            ));
         }
         budget.samples -= sc;
         let mut samples = Vec::with_capacity(crate::box_support::bounded_entry_count(

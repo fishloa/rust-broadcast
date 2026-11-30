@@ -299,16 +299,16 @@ pub enum Error {
     /// The zero-width `trun`s (no per-sample fields, so the buffer length cannot
     /// bound their `sample_count`) of one `moof` — or of the run of `moof`s a
     /// demuxer holds before their `mdat` — declare more samples in total than
-    /// [`MAX_ZERO_WIDTH_TRUN_SAMPLES`](isobmff::movie_fragment::MAX_ZERO_WIDTH_TRUN_SAMPLES)
+    /// [`isobmff::Limits::max_zero_width_trun_samples`]
     /// allows. The allowance is aggregate: a 16-byte `trun` may legally declare
     /// 2^20 samples, so a per-`trun` cap would let N such `trun`s allocate
     /// N x 40 MiB.
     #[error(
-        "trun sample_count with no per-sample fields exceeds MAX_ZERO_WIDTH_TRUN_SAMPLES \
+        "trun sample_count with no per-sample fields exceeds the zero-width trun allowance \
          ({limit}, aggregate per moof)"
     )]
     ZeroWidthTrunBudgetExceeded {
-        /// The aggregate allowance (`MAX_ZERO_WIDTH_TRUN_SAMPLES`).
+        /// The aggregate allowance (`isobmff::Limits::max_zero_width_trun_samples`).
         limit: usize,
     },
 
@@ -639,7 +639,10 @@ impl From<isobmff::Error> for Error {
                 Error::ZeroWidthTrunBudgetExceeded { limit }
             }
             I::SampleDataBudgetExceeded { limit } => Error::SampleDataBudgetExceeded { limit },
-            I::LimitExceeded { what, limit } => Error::LimitExceeded { what, limit },
+            I::LimitExceeded(exceeded) => Error::LimitExceeded {
+                what: exceeded.what,
+                limit: exceeded.limit,
+            },
             I::FragmentTooLarge { limit } => Error::FragmentTooLarge { limit },
             I::MoovAfterMdatForwardOnly => {
                 Error::UnsupportedFeature("moov after mdat over a forward-only source")

@@ -6594,7 +6594,7 @@ impl MovieBox {
                     // readable; the walk's notes report what was replaced.
                     Err(err)
                         if notes.as_deref().is_some_and(|notes| notes.degrades())
-                            && !matches!(err, Error::LimitExceeded { .. }) =>
+                            && !matches!(err, Error::LimitExceeded(_)) =>
                     {
                         if let Some(notes) = &mut notes {
                             notes.missing(child.bytes, *b"mvhd");
@@ -6615,7 +6615,7 @@ impl MovieBox {
                     // is never a fault to read past.
                     Err(err)
                         if notes.as_deref().is_some_and(|notes| notes.degrades())
-                            && !matches!(err, Error::LimitExceeded { .. }) =>
+                            && !matches!(err, Error::LimitExceeded(_)) =>
                     {
                         if let Some(notes) = notes.as_deref_mut() {
                             notes.unrepresentable(child.bytes, &err);
@@ -6634,7 +6634,7 @@ impl MovieBox {
                     // fragments that need one report it themselves.
                     Err(err)
                         if notes.as_deref().is_some_and(|notes| notes.degrades())
-                            && !matches!(err, Error::LimitExceeded { .. }) =>
+                            && !matches!(err, Error::LimitExceeded(_)) =>
                     {
                         if let Some(notes) = notes.as_deref_mut() {
                             notes.unrepresentable(child.bytes, &err);
