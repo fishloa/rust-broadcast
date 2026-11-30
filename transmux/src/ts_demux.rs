@@ -650,7 +650,14 @@ impl Codec {
         {
             return Codec::Hevc;
         }
-        for tag in RawDescriptorLoop::new(descriptors).tags() {
+        let tags = RawDescriptorLoop::new(descriptors)
+            .entries()
+            .map_while(|entry| match entry {
+                Ok(entry) => Some(entry.tag),
+                Err(mpeg_ts::Error::DescriptorBodyTruncated { tag, .. }) => Some(tag),
+                Err(_) => None,
+            });
+        for tag in tags {
             match tag {
                 DESC_TAG_AC3 => return Codec::Ac3,
                 DESC_TAG_ENHANCED_AC3 => return Codec::Eac3,
@@ -12051,6 +12058,22 @@ pub(crate) mod tests {
                 .refine_with_descriptors(STREAM_TYPE_PES_PRIVATE, &subtitle_desc),
             Codec::Data(STREAM_TYPE_PES_PRIVATE)
         );
+    }
+
+    /// An ES_info loop ending in one stray Dolby/DTS tag byte (no length
+    /// byte) carries no such descriptor: the stream stays private data
+    /// (#4458).
+    #[test]
+    fn a_lone_trailing_audio_tag_byte_does_not_reclassify_the_stream() {
+        for tag in [DESC_TAG_AC3, DESC_TAG_ENHANCED_AC3, DESC_TAG_DTS] {
+            let es_info = [0x0A, 4, b'e', b'n', b'g', 0x00, tag];
+            assert_eq!(
+                Codec::Data(STREAM_TYPE_PES_PRIVATE)
+                    .refine_with_descriptors(STREAM_TYPE_PES_PRIVATE, &es_info),
+                Codec::Data(STREAM_TYPE_PES_PRIVATE),
+                "tag 0x{tag:02X}"
+            );
+        }
     }
 
     fn dovi_es_info(profile_word: u16, flags: u16, dependency: Option<u16>) -> Vec<u8> {
