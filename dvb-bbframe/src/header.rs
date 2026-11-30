@@ -4,6 +4,7 @@
 //! per EN 302 755 v1.4.1 §5.1.7.
 
 use broadcast_core::len::need_out;
+use broadcast_core::wire::field;
 use broadcast_core::{Parse, Serialize};
 
 use crate::crc::crc8;
@@ -30,11 +31,6 @@ const SYNCD_HI_OFFSET: usize = 7;
 const SYNCD_LO_OFFSET: usize = 8;
 const CRC_OFFSET: usize = 9;
 
-fn be_u16_at(hdr: &[u8], off: usize) -> u16 {
-    hdr.get(off..off + U16_LEN)
-        .and_then(|s| s.first_chunk::<U16_LEN>())
-        .map_or(0, |b| u16::from_be_bytes(*b))
-}
 /// Index of ISSY_1LSB within the 3-byte ISSY field — EN 302 755 §5.1.7.
 /// Loosest valid DFL upper bound in bits across the standards this crate parses.
 ///
@@ -308,8 +304,8 @@ impl<'a> Parse<'a> for Bbheader {
             .try_into()
             .unwrap_or_default();
         let matype = Matype::try_from(matype_bytes)?;
-        let dfl = be_u16_at(hdr, DFL_HI_OFFSET);
-        let syncd = be_u16_at(hdr, SYNCD_HI_OFFSET);
+        let dfl = u16::from_be_bytes(*field::<U16_LEN>(hdr, DFL_HI_OFFSET, "BBHEADER")?);
+        let syncd = u16::from_be_bytes(*field::<U16_LEN>(hdr, SYNCD_HI_OFFSET, "BBHEADER")?);
         let crc_stored = hdr[CRC_OFFSET];
 
         if dfl > DFL_MAX_BITS {
@@ -330,7 +326,11 @@ impl<'a> Parse<'a> for Bbheader {
         let mode = Mode::try_from(mode_val)?;
 
         let (upl, sync, issy_in_header) = match mode {
-            Mode::Normal => (be_u16_at(hdr, UPL_HI_OFFSET), hdr[SYNC_OFFSET], None),
+            Mode::Normal => (
+                u16::from_be_bytes(*field::<U16_LEN>(hdr, UPL_HI_OFFSET, "BBHEADER")?),
+                hdr[SYNC_OFFSET],
+                None,
+            ),
             Mode::HighEfficiency => {
                 // In HEM, bytes[2..4] are ISSY_2MSB, byte[6] is ISSY_1LSB —
                 // UPL and SYNC are repurposed for ISSY.
