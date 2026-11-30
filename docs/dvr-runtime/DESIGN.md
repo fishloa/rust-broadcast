@@ -604,6 +604,32 @@ No `String` reasons (today's `DvrError::Config { reason: String }` at dvr.rs:222
 | A6 | `PlaylistError::{MalformedTiming, RecordAfterEndlist, DuplicateEndlist, NotFound, Io}`, `ReadError::Recover`, `FsError::Locked` | naming each failure the reader can meet: a timing tag that does not decode, RFC 8216bis §4.3.3.4's endlist rule, a playlist evicted between listing and reading, a recovery scan that refused the file, and a second recorder refused the directory |
 | A7 | the `.lock` file (3.1) | one writer per archive directory; the kernel releases it on exit, so there is no stale-lock state |
 
+### 4.8 Recorder lifecycle and lock order (#4272, #4273)
+
+A3 is superseded. The ingest side talks to a recorder only through its `RecorderFeed` (`on_init`, `feed_ts`): one
+short lock per call, no I/O, so an async ingest task can call it while a poll writes on the blocking pool, and no EIT
+byte is dropped. The feed holds the programme's one EIT tracker (`ProgrammeLatch`); the period roll a change causes
+runs in the recorder's next `poll`. The recorder anchors `EXT-X-PROGRAM-DATE-TIME` itself: at its first poll the end
+of the Trunk's newest closed segment is the caller's `now_wall`, so a backlog drained late keeps the times its
+segments closed at.
+
+`fs::RecorderSlot` owns one archive's recorder through its life: created on a poll (never at construction), backed
+off by the caller's `LockRetry` while another recorder holds the directory, finished with up to `attempts` final polls
+and an `#EXT-X-ENDLIST`, moved to another archive with `retarget`, and its directory lock passed to the next run of the
+same archive (`Handover`, `take_over`) without a release window. A waiting slot reads a non-pinning cursor, so it never
+stalls publication whatever the overrun policy; the recorder pins only once it holds the lock, drains the non-pinning
+backlog first and skips what the pin repeats. A segment the live ring evicted before the lock came free is one counted
+`Gap`; a slot finished before it ever started reports every segment it saw in `Handover::lost`.
+
+Lock order (each arrow: the left lock may be held while the right one is taken, never the reverse):
+
+- dvr-runtime: the slot (held by the host) → the feed's lock → the Trunk's state lock. The feed's lock is a leaf: no
+  other lock is taken under it and nothing under it does I/O. `FsArchive`'s cache lock is never held with any of them.
+- multimux: the route's `programs` lock → a program's `archive`/`dvr_moving` locks or its feed's lock (the ingest
+  path and an archive move queue work there, without I/O). The program's slot lock (`dvr`) is taken only on the
+  blocking pool, with no route lock held; an async caller only `try_lock`s it. A predecessor's slot lock is released
+  before the successor's is taken.
+
 ## 5. dvb-si EIT programme tracker (`dvb_si::epg`, feature `jiff`; `feed_ts` also needs `ts`)
 
 ```rust

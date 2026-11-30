@@ -8,6 +8,20 @@ All notable changes to this crate are documented here. The format follows
 
 ### Added
 
+- `fs::RecorderSlot` (with `fs::LockRetry`, `fs::Handover`
+  and `fs::ArchiveMismatch`): one archive's recorder through its whole life.
+  `new` does no I/O; `poll(now, now_wall)` creates the recorder when due and
+  polls it (`is_started`, `retry_at` and `is_failed` say where it is), returning `FsError::Locked` for a refused attempt and backing off by
+  the caller's `LockRetry`; `finish(attempts, now, now_wall)` runs up to
+  `attempts` final polls, closes the open period with `#EXT-X-ENDLIST` and
+  returns a `Handover` (the directory lock, plus what was lost);
+  `take_over(handover)` records from that lock without releasing it (another
+  archive is an `ArchiveMismatch`); `retarget` moves the slot to another
+  archive. A slot that cannot take the lock holds no Trunk pin, so it never
+  stalls publication under `ArchiveOverrun::StallIngest`: it reads a
+  non-pinning cursor, archives what the live ring still holds once it starts,
+  and reports what the ring evicted meanwhile as one `WriterEvent::Gap`.
+- `ArchiveWriter::on_close`: close the open period without opening another.
 - `RecorderFeed` (with `ProgrammeLatch`): the ingest side's handle on one
   recorder. `on_init` queues an fMP4 init (the same bytes again are ignored;
   the first init covers every segment from sequence `0`) and `feed_ts` feeds
@@ -62,9 +76,11 @@ All notable changes to this crate are documented here. The format follows
   `ProgrammeLatch`, and the period roll a programme change causes runs in the
   next `poll`. A roll that fails is retried by the next poll and reported as
   the new `FsError::Programme`.
-- `FsRecorder::with_cursor` and `FsRecorder::succeed` take the `RecorderFeed`
-  the recorder reads; `FsRecorder::needs_poll` takes only the newest closed
-  segment (a queued init or programme change counts).
+- `FsRecorder::with_cursor` and `FsRecorder::succeed` are deleted: a host
+  that pinned a cursor before the recorder could take its lock, or hands the
+  lock to the next run, uses `fs::RecorderSlot`. `FsRecorder::needs_poll`
+  takes only the newest closed segment (a queued init or programme change
+  counts).
 
 - A segment with no `EXT-X-RUSTBROADCAST-TIMING` tag is read, not refused
   (#4216): `read::ArchivedSegment::timed` is `false`, its duration is its

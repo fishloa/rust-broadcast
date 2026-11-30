@@ -690,7 +690,7 @@ impl ArchiveWriter {
             return Ok(Step::Idle);
         };
         if now.saturating_sub(open.opened_at) >= limit {
-            return self.close_plan(RollReason::Duration, None);
+            return self.close_plan(Some(RollReason::Duration), None);
         }
         Ok(Step::Idle)
     }
@@ -765,11 +765,25 @@ impl ArchiveWriter {
             return Ok(Step::Idle);
         }
         if transition && self.open.is_some() {
-            return self.close_plan(RollReason::Programme, Some(current.clone()));
+            return self.close_plan(Some(RollReason::Programme), Some(current.clone()));
         }
         self.programme = Some(current.clone());
         self.attach_programme = true;
         Ok(Step::Idle)
+    }
+
+    /// Close the open period (append its `#EXT-X-ENDLIST`) without opening
+    /// another, for a recorder that stops; a later segment opens a new period
+    /// as after a restart. `Idle` when no period is open.
+    ///
+    /// # Errors
+    ///
+    /// [`ArchiveError::PlanPending`] while a plan is outstanding,
+    /// [`ArchiveError::PeriodNumbersExhausted`] at the end of the number
+    /// range.
+    pub fn on_close(&mut self) -> Result<Step, ArchiveError> {
+        self.guard()?;
+        self.close_plan(None, None)
     }
 
     /// Report what the host did with `plan`.
@@ -1050,7 +1064,7 @@ impl ArchiveWriter {
 
     fn close_plan(
         &mut self,
-        reason: RollReason,
+        reason: Option<RollReason>,
         next_programme: Option<dvb_si::epg::PresentEvent>,
     ) -> Result<Step, ArchiveError> {
         let Some(open) = &self.open else {
@@ -1084,7 +1098,7 @@ impl ArchiveWriter {
                     file_bytes: Some(open_media_len),
                 },
                 next_period,
-                next_reason: Some(reason),
+                next_reason: reason,
                 next_programme,
             }),
         });

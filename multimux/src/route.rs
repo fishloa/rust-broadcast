@@ -131,7 +131,7 @@ use media_plane::{ProgramId, Trunk};
 use transmux::Container;
 use transmux::TrackSpec;
 
-use dvr_runtime::fs::FsRecorder;
+use dvr_runtime::fs::RecorderSlot;
 
 /// Ring capacities [`ProgramServing::new`] gives each program's `Trunk`,
 /// beyond [`crate::config::Config::window_segments`] (which becomes the
@@ -469,18 +469,13 @@ pub(crate) struct ProgramServing {
     /// `dvb_service_id` turns out to carry several programs
     /// ([`Self::move_archive`]).
     archive: Mutex<Option<crate::dvr::ProgramArchive>>,
-    /// The recorder of the archive this program moves to, taken over at its
-    /// next archive poll.
-    dvr_moving: Mutex<Option<PendingRecorder>>,
-    /// DVR durable segment archive (issue #746) — `None` when this route
-    /// does not have DVR enabled. Owns a pinning `SegmentCursor`, drained
-    /// by [`Self::poll_dvr`].
-    dvr: Mutex<Option<FsRecorder>>,
-    /// A recorder that could not be created yet because the previous
-    /// recorder of the same archive still holds its directory (a reconnect,
-    /// before the predecessor's last poll): its cursor is pinned already, so
-    /// nothing closed meanwhile is missed.
-    dvr_pending: Mutex<Option<PendingRecorder>>,
+    /// The archive this program moves to, taken over at its next archive
+    /// poll.
+    dvr_moving: Mutex<Option<ArchiveMove>>,
+    /// DVR durable segment archive (issue #746): this program's recorder
+    /// slot, `None` when the program is not recorded. Driven by
+    /// [`Self::poll_dvr`] on the blocking pool.
+    dvr: Mutex<Option<RecorderSlot>>,
     /// What the ingest side hands this program's recorder (init changes and
     /// the TS bytes its EIT programme is tracked from), queued without
     /// waiting for a poll; `None` when the program is not recorded.
@@ -766,24 +761,36 @@ impl ProgramServing {
                 "DVR: this program has no program_number to name its archive by; not recorded"
             );
         }
-        let pending = dvr_config.zip(archive).and_then(|(cfg, archive)| {
-            PendingRecorder::new(
-                &cfg.for_program(archive),
+        let described = dvr_config.as_ref().zip(archive).and_then(|(cfg, archive)| {
+            describe_archive(
+                cfg,
                 route_name,
                 archive,
                 container,
                 target_duration,
                 media_sequence_offset,
-                &trunk,
             )
+            .map(|(name, config)| (cfg.archive_root.clone(), name, config))
         });
-        let dvr_feed = pending.as_ref().map(|p| {
-            let feed = dvr_runtime::RecorderFeed::new(p.config.programme_service);
+        let dvr_feed = described.as_ref().map(|(_, _, config)| {
+            let feed = dvr_runtime::RecorderFeed::new(config.programme_service);
             if let Some(init) = previous.and_then(|p| p.init.clone()) {
                 feed.on_init(media_plane::ids::SegmentSeq::new(0), init);
             }
             feed
         });
+        let slot = described
+            .zip(dvr_feed.clone())
+            .map(|((root, name, config), feed)| {
+                RecorderSlot::new(
+                    std::path::Path::new(&root),
+                    name,
+                    config,
+                    &trunk,
+                    feed,
+                    DVR_LOCK_RETRY,
+                )
+            });
 
         Ok(Arc::new(ProgramServing {
             warms,
@@ -809,10 +816,9 @@ impl ProgramServing {
             fail_next_polls: std::sync::atomic::AtomicU32::new(0),
             #[cfg(test)]
             refuse_next_starts: std::sync::atomic::AtomicU32::new(0),
-            dvr_recording: std::sync::atomic::AtomicBool::new(pending.is_some()),
-            dvr_pending: Mutex::new(pending),
+            dvr_recording: std::sync::atomic::AtomicBool::new(slot.is_some()),
             dvr_feed,
-            dvr: Mutex::new(None),
+            dvr: Mutex::new(slot),
             dvr_clock: crate::clock::SystemHostClock::new(),
             predecessor: Mutex::new(None),
             retained: Mutex::new(previous.map(|p| p.servings.clone()).unwrap_or_default()),
@@ -887,50 +893,98 @@ impl ProgramServing {
         }
     }
 
-    /// Archive what the predecessor closed but had not archived (its recorder
-    /// is started even while its retry backs off), then take its recorder
-    /// over when it recorded the same archive: the archive directory's lock
-    /// passes straight to this program's recorder ([`FsRecorder::succeed`])
-    /// and is never released in between. A predecessor of another archive
-    /// (this program moved away from the default archive) is released. A
-    /// final poll that fails is retried once; a second failure is logged and
-    /// counted, and what it left unarchived is lost.
+    /// Archive what the predecessor closed but had not archived, then take
+    /// its directory lock over when it recorded the same archive: the lock
+    /// passes straight to this program's recorder slot and is never released
+    /// in between. A predecessor of another archive (this program moved away
+    /// from the default archive) is released.
     fn flush_predecessor(&self) {
         let predecessor = self.predecessor.lock().take();
-        let Some(predecessor) = predecessor else {
+        let Some(handover) = predecessor.and_then(|p| p.finish_recorder()) else {
             return;
         };
-        if !predecessor.poll_dvr_blocking(true) && !predecessor.poll_dvr_blocking(true) {
+        if let Some(slot) = self.dvr.lock().as_mut()
+            && let Err(refused) = slot.take_over(handover)
+        {
+            tracing::info!(
+                route = %self.route_name,
+                reason = %refused,
+                "DVR released the replaced program's archive"
+            );
+        }
+    }
+
+    /// Finish this program's recorder for good: its final polls archive what
+    /// it closed but had not archived and close its open period. A flush that
+    /// leaves segments unarchived is logged and counted. Returns what the
+    /// slot leaves (the archive's lock, for a successor of the same archive).
+    fn finish_recorder(&self) -> Option<dvr_runtime::fs::Handover> {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        self.flush_predecessor();
+        let slot = self.dvr.lock().take()?;
+        self.dvr_moving.lock().take();
+        self.stop_recording();
+        let attempts = FINAL_POLL_ATTEMPTS.saturating_sub(self.injected_failures(&slot));
+        let now = self.dvr_now();
+        let finished = catch_unwind(AssertUnwindSafe(|| {
+            slot.finish(attempts, now, Some(jiff::Timestamp::now()))
+        }));
+        let Ok(handover) = finished else {
             tracing::error!(
                 route = %self.route_name,
-                "DVR could not archive the replaced program's last segments; they are lost"
+                "DVR final flush panicked; its archive is released as it stands"
+            );
+            metrics::counter!(
+                crate::prometheus::DVR_FAILED_TOTAL,
+                "route" => self.route_name.clone(),
+            )
+            .increment(1);
+            return None;
+        };
+        if !handover.is_clean() {
+            tracing::error!(
+                route = %self.route_name,
+                archive = %handover.archive(),
+                lost = handover.lost(),
+                error = ?handover.error(),
+                "DVR could not archive a finished program's last segments; they are lost"
             );
             metrics::counter!(
                 crate::prometheus::DVR_PREDECESSOR_FLUSH_FAILED_TOTAL,
                 "route" => self.route_name.clone(),
             )
             .increment(1);
+            metrics::counter!(
+                crate::prometheus::DVR_GAP_SEGMENTS_TOTAL,
+                "route" => self.route_name.clone(),
+            )
+            .increment(handover.lost());
         }
-        let from = predecessor.archive();
-        let held = predecessor.release_recorder();
-        if let Some(held) = held
-            && let Some(from) = from
-            && let Some(pending) = self.dvr_pending.lock().as_mut()
-            && from == pending.archive
-        {
-            pending.inherited = Some((from, held));
-        }
+        Some(handover)
     }
 
-    /// Drop this program's pending recorder and EIT tracker and hand back its
-    /// recorder (or the one its pending recorder was to take over), which
-    /// holds the archive directory's lock.
-    fn release_recorder(&self) -> Option<FsRecorder> {
-        let recorder = self.dvr.lock().take();
-        let pending = self.dvr_pending.lock().take();
-        self.dvr_moving.lock().take();
-        self.stop_recording();
-        recorder.or_else(|| pending.and_then(|p| p.inherited).map(|(_, held)| held))
+    /// How many of `slot`'s final polls a test made fail.
+    #[cfg(test)]
+    fn injected_failures(&self, slot: &RecorderSlot) -> u8 {
+        let waiting = slot.retry_at().is_some();
+        let take = |counter: &std::sync::atomic::AtomicU32| {
+            counter
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .is_ok()
+        };
+        let mut failed = 0;
+        for _ in 0..FINAL_POLL_ATTEMPTS {
+            if take(&self.fail_next_polls) || (waiting && take(&self.refuse_next_starts)) {
+                failed += 1;
+            }
+        }
+        failed
+    }
+
+    #[cfg(not(test))]
+    fn injected_failures(&self, _slot: &RecorderSlot) -> u8 {
+        0
     }
 
     /// Whether the route's shared resource route (which serves the default
@@ -945,9 +999,11 @@ impl ProgramServing {
     }
 
     /// Move this recording program from the default archive to `to`: the
-    /// recorder of `to` pins its cursor now and takes over at the next
-    /// archive poll, after a final poll of the current recorder; what was
-    /// recorded in the default archive stays there.
+    /// move is queued here (no I/O, so it can run under the programs lock)
+    /// with a cursor taken now, so nothing closed from here on is missed, and
+    /// the slot moves at the next archive poll, after a final poll of the
+    /// current recorder; what was recorded in the default archive stays
+    /// there.
     fn move_archive(
         &self,
         to: crate::dvr::ProgramArchive,
@@ -958,75 +1014,28 @@ impl ProgramServing {
         if *archive == Some(to) || !self.dvr_recording.load(Ordering::SeqCst) {
             return;
         }
-        let Some(pending) = PendingRecorder::new(
-            &config.for_program(to),
+        let Some((name, config)) = describe_archive(
+            config,
             &self.route_name,
             to,
             container,
             self.sibling_params.target_duration,
             self.ll_hls.media_sequence_offset(),
-            &self.trunk,
         ) else {
             return;
         };
-        *self.dvr_moving.lock() = Some(pending);
+        *self.dvr_moving.lock() = Some(ArchiveMove {
+            name,
+            config,
+            cursor: self.trunk.subscribe_segments(),
+        });
         *archive = Some(to);
     }
 
-    /// Archive what this program closed but had not archived and release its
-    /// recorder, for a program that no successor continues: a final poll that
-    /// fails is retried once, as in [`Self::flush_predecessor`].
+    /// Finish and release this program's recorder, for a program that no
+    /// successor continues.
     fn retire_recorder(&self) {
-        if !self.poll_dvr_blocking(true) && !self.poll_dvr_blocking(true) {
-            tracing::error!(
-                route = %self.route_name,
-                archive = ?self.archive(),
-                "DVR could not archive a program gone after a replace; its last segments are lost"
-            );
-            metrics::counter!(
-                crate::prometheus::DVR_PREDECESSOR_FLUSH_FAILED_TOTAL,
-                "route" => self.route_name.clone(),
-            )
-            .increment(1);
-        }
-        drop(self.release_recorder());
-    }
-
-    /// Create the recorder still pending, if any and if its retry is due (or
-    /// `force`); one that cannot be created because the directory is locked
-    /// stays pending until its backoff elapses.
-    fn start_pending_recorder(&self, slot: &mut Option<FsRecorder>, force: bool) {
-        if slot.is_some() {
-            return;
-        }
-        let now = self.dvr_now();
-        let mut pending = self.dvr_pending.lock();
-        let Some(due) = pending.as_mut().filter(|p| force || p.is_due(now)) else {
-            return;
-        };
-        #[cfg(test)]
-        if self
-            .refuse_next_starts
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
-            .is_ok()
-        {
-            due.refused(&self.route_name, std::path::Path::new("test"), now);
-            return;
-        }
-        let Some(feed) = self.dvr_feed.clone() else {
-            return;
-        };
-        match due.start(&self.route_name, &self.trunk, now, feed) {
-            RecorderStart::Started(recorder) => {
-                pending.take();
-                *slot = Some(*recorder);
-            }
-            RecorderStart::Failed => {
-                pending.take();
-                self.stop_recording();
-            }
-            RecorderStart::Locked => {}
-        }
+        drop(self.finish_recorder());
     }
 
     pub(crate) fn set_audio_init(&self, index: usize, bytes: impl Into<Bytes>) {
@@ -1375,102 +1384,81 @@ impl ProgramServing {
         }
     }
 
-    /// Drain this program's DVR pinning cursor (if DVR is enabled) and
-    /// persist any new finished segments to disk. Called by the route's
-    /// supervise loop after `drive_program_segmenters`.
+    /// Poll this program's DVR recorder slot (if DVR is enabled) and persist
+    /// any new finished segments to disk. Called by the route's supervise
+    /// loop after `drive_program_segmenters`.
     ///
     /// Async and `spawn_blocking`-dispatched (issue #1083, W3): persisting a
-    /// segment is `File::write_all` + `fs::rename`, real synchronous disk
-    /// I/O. Run on the caller (a shared tokio worker, in production) it could
-    /// stall every other task on that worker for the duration of a slow
-    /// write. Taking the DVR mutex inside the blocking closure also keeps
-    /// the ingest task from holding it across the I/O.
+    /// segment is real synchronous disk I/O. Taking the slot's mutex inside
+    /// the blocking closure keeps the ingest task from holding it across the
+    /// I/O.
     pub(crate) async fn poll_dvr(self: &Arc<Self>) {
-        // Cheap pre-checks so a route with no DVR, or with nothing new to
-        // persist, never pays for a `spawn_blocking` round-trip (issue #1083,
-        // F: the UDP ingest path calls `advance_route` once per datagram).
         let latest = self.trunk.last_closed_segment();
         {
-            // A `try_lock` (not a blocking lock): this runs on the async
-            // ingest task, and the lock may be held by `poll_dvr_blocking`
-            // across a disk write. If it is, there is nothing useful to do
-            // here anyway — the in-flight poll covers this segment.
-            // `parking_lot` has no poisoning (SP6.6), so `try_lock` is a
-            // plain `Option`: `None` means the lock is held (the in-flight
-            // poll covers this segment), and there is no poison arm to fail
-            // closed on any more.
+            // A `try_lock`: a poll in flight on the blocking pool covers this
+            // segment.
             let Some(guard) = self.dvr.try_lock() else {
                 return;
             };
             let moving = self.dvr_moving.lock().is_some();
             match guard.as_ref() {
                 _ if moving => {}
-                None if self
-                    .dvr_pending
-                    .lock()
-                    .as_ref()
-                    .is_some_and(|p| p.is_due(self.dvr_now())) => {}
                 None => return,
-                Some(recorder) if !recorder.needs_poll(latest) => {
-                    return;
-                }
+                Some(slot) if !slot.needs_poll(self.dvr_now(), latest) => return,
                 Some(_) => {}
             }
         }
         let this = Arc::clone(self);
-        if let Err(e) = tokio::task::spawn_blocking(move || this.poll_dvr_blocking(false)).await {
+        if let Err(e) = tokio::task::spawn_blocking(move || this.poll_dvr_blocking()).await {
             tracing::error!("DVR persist task failed: {e}; recording may be incomplete");
         }
     }
 
-    /// The synchronous body of [`Self::poll_dvr`], run on the blocking pool.
+    /// The synchronous body of [`Self::poll_dvr`], run on the blocking pool:
+    /// a queued archive move first, then one poll.
+    fn poll_dvr_blocking(&self) {
+        if let Some(next) = self.dvr_moving.lock().take() {
+            let now = self.dvr_now();
+            let handover = self.dvr.lock().as_mut().map(|slot| {
+                slot.retarget(
+                    next.name,
+                    next.config,
+                    next.cursor,
+                    FINAL_POLL_ATTEMPTS,
+                    now,
+                    Some(jiff::Timestamp::now()),
+                )
+            });
+            if let Some(handover) = handover
+                && !handover.is_clean()
+            {
+                tracing::warn!(
+                    route = %self.route_name,
+                    lost = handover.lost(),
+                    error = ?handover.error(),
+                    "DVR could not archive the last segments before moving this program's archive"
+                );
+            }
+        }
+        self.poll_recorder_blocking();
+    }
+
+    /// One archive poll of this program's recorder slot.
     ///
     /// **Fail closed on a panic (I1).** The recorder holds multi-step state;
     /// `parking_lot` guards release without poisoning, so a panic inside the
     /// poll would otherwise leave the next poll writing through a half-updated
-    /// recorder. The poll is caught with `catch_unwind`; on a panic the
-    /// recorder is dropped (recording stops for this program for good), the
+    /// recorder. The poll is caught with `catch_unwind`; on a panic the slot
+    /// is dropped (recording stops for this program for good), the
     /// `multimux_dvr_failed_total` counter is incremented and an error is
     /// logged.
-    fn poll_dvr_blocking(&self, force_start: bool) -> bool {
-        let Some(next) = self.dvr_moving.lock().take() else {
-            return self.poll_recorder_blocking(force_start);
-        };
-        let mut next = next;
-        let started = self.dvr.lock().is_some();
-        if started && !self.poll_recorder_blocking(false) {
-            tracing::warn!(
-                route = %self.route_name,
-                "DVR could not archive the last segments before moving this program's archive"
-            );
-        }
-        let previous = self.dvr.lock().take();
-        drop(previous);
-        // A recorder that never started has recorded nothing: the moved one
-        // starts from its cursor, so the segments closed before the move are
-        // recorded too.
-        if let Some(cursor) = self
-            .dvr_pending
-            .lock()
-            .take()
-            .and_then(|mut unstarted| unstarted.cursor.take())
-        {
-            next.cursor = Some(cursor);
-        }
-        *self.dvr_pending.lock() = Some(next);
-        self.poll_recorder_blocking(true)
-    }
-
-    /// One archive poll of this program's current recorder (see
-    /// [`Self::poll_dvr_blocking`]).
-    fn poll_recorder_blocking(&self, force_start: bool) -> bool {
+    fn poll_recorder_blocking(&self) {
         use std::panic::{AssertUnwindSafe, catch_unwind};
 
         self.flush_predecessor();
         let mut dvr_guard = self.dvr.lock();
-        self.start_pending_recorder(&mut dvr_guard, force_start);
-        let Some(recorder) = dvr_guard.as_mut() else {
-            return self.dvr_pending.lock().is_none();
+        let Some(slot) = dvr_guard.as_mut() else {
+            return;
         };
         #[cfg(test)]
         if self
@@ -1478,7 +1466,16 @@ impl ProgramServing {
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
             .is_ok()
         {
-            return false;
+            return;
+        }
+        #[cfg(test)]
+        if slot.retry_at().is_some()
+            && self
+                .refuse_next_starts
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .is_ok()
+        {
+            return;
         }
         #[cfg(test)]
         if let Some(hook) = self.after_init_snapshot.lock().take() {
@@ -1486,6 +1483,7 @@ impl ProgramServing {
         }
         let now = self.dvr_now();
         let now_wall = jiff::Timestamp::now();
+        let was_started = slot.is_started();
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             #[cfg(test)]
             if self
@@ -1494,35 +1492,12 @@ impl ProgramServing {
             {
                 panic!("injected DVR persist panic (test)");
             }
-            let result = recorder.poll(now, Some(now_wall));
-            log_writer_events(&self.route_name, recorder);
+            let result = slot.poll(now, Some(now_wall));
+            log_writer_events(&self.route_name, slot);
             result
         }));
-        match outcome {
-            Ok(result) => match result {
-                Ok(()) => true,
-                Err(e @ dvr_runtime::fs::FsError::Programme { .. }) => {
-                    metrics::counter!(
-                        crate::prometheus::DVR_SI_ERRORS_TOTAL,
-                        "route" => self.route_name.clone(),
-                    )
-                    .increment(1);
-                    tracing::warn!(
-                        route = %self.route_name,
-                        error = %e,
-                        "DVR could not act on an EIT programme change; retried on the next poll"
-                    );
-                    false
-                }
-                Err(e) => {
-                    tracing::error!(
-                        route = %self.route_name,
-                        error = %e,
-                        "DVR poll failed; the segment is retried on the next poll"
-                    );
-                    false
-                }
-            },
+        let result = match outcome {
+            Ok(result) => result,
             Err(payload) => {
                 let _ = payload;
                 *dvr_guard = None;
@@ -1537,7 +1512,55 @@ impl ProgramServing {
                     "route" => self.route_name.clone(),
                 )
                 .increment(1);
-                false
+                return;
+            }
+        };
+        if !was_started && slot.is_started() {
+            tracing::info!(route = %self.route_name, "DVR recording started");
+        }
+        match result {
+            Ok(_) => {}
+            Err(dvr_runtime::fs::FsError::Locked { path }) => {
+                metrics::counter!(
+                    crate::prometheus::DVR_ARCHIVE_LOCKED_TOTAL,
+                    "route" => self.route_name.clone(),
+                )
+                .increment(1);
+                let retry_in = slot.retry_at().map(|retry_at| retry_at.saturating_sub(now));
+                tracing::warn!(
+                    route = %self.route_name,
+                    lock = %path.display(),
+                    ?retry_in,
+                    "DVR archive is locked by another recorder; recording waits for it"
+                );
+            }
+            Err(e @ dvr_runtime::fs::FsError::Programme { .. }) => {
+                metrics::counter!(
+                    crate::prometheus::DVR_SI_ERRORS_TOTAL,
+                    "route" => self.route_name.clone(),
+                )
+                .increment(1);
+                tracing::warn!(
+                    route = %self.route_name,
+                    error = %e,
+                    "DVR could not act on an EIT programme change; retried on the next poll"
+                );
+            }
+            Err(e) if slot.is_failed() => {
+                *dvr_guard = None;
+                self.stop_recording();
+                tracing::error!(
+                    route = %self.route_name,
+                    error = %e,
+                    "DVR recorder creation failed; recording disabled for this program"
+                );
+            }
+            Err(e) => {
+                tracing::error!(
+                    route = %self.route_name,
+                    error = %e,
+                    "DVR poll failed; the segment is retried on the next poll"
+                );
             }
         }
     }
@@ -1554,179 +1577,62 @@ impl ProgramServing {
     }
 }
 
-/// The outcome of one attempt to create a program's recorder.
-enum RecorderStart {
-    Started(Box<FsRecorder>),
-    /// Another recorder holds the archive directory; retry later.
-    Locked,
-    /// Recording cannot start (logged).
-    Failed,
-}
-
-/// What one program's DVR recorder is created from, with its pinning cursor
-/// taken as the program is built.
-struct PendingRecorder {
-    root: std::path::PathBuf,
+/// An archive move queued by [`ProgramServing::move_archive`].
+struct ArchiveMove {
     name: dvr_runtime::ArchiveName,
     config: dvr_runtime::ArchiveConfig,
-    cursor: Option<media_plane::trunk::SegmentCursor>,
-    /// When the next create may be attempted, on the program's monotonic
-    /// clock.
-    retry_at: broadcast_common::Timestamp,
-    /// The wait after the next `Locked` refusal.
-    backoff: Duration,
-    /// The archive this recorder records.
+    cursor: media_plane::trunk::SegmentCursor,
+}
+
+/// How long a recorder waits before it tries again to take an archive
+/// directory another recorder holds: 250 ms, doubled per refusal, at most
+/// 30 s.
+const DVR_LOCK_RETRY: dvr_runtime::fs::LockRetry = dvr_runtime::fs::LockRetry::new(
+    Duration::from_millis(250),
+    Duration::from_secs(30),
+    BACKOFF_EXPANSION,
+);
+
+/// How many final polls a finished recorder gets before what it could not
+/// archive is counted as lost.
+const FINAL_POLL_ATTEMPTS: u8 = 2;
+
+/// The archive name and configuration of `archive` of route `route_name`;
+/// `None`, logged, when the configuration cannot name or describe it.
+fn describe_archive(
+    config: &crate::dvr::DvrConfig,
+    route_name: &str,
     archive: crate::dvr::ProgramArchive,
-    /// The predecessor's recorder and the archive it records, whose
-    /// directory lock this one takes over.
-    inherited: Option<(crate::dvr::ProgramArchive, FsRecorder)>,
-}
-
-/// A recorder may take over ([`FsRecorder::succeed`]) only the recorder of
-/// its own archive: succeeding across archives would keep writing the
-/// predecessor's directory.
-#[derive(Debug, thiserror::Error)]
-#[error("a recorder of archive {to:?} cannot take over the recorder of archive {from:?}")]
-struct ArchiveMismatch {
-    from: crate::dvr::ProgramArchive,
-    to: crate::dvr::ProgramArchive,
-}
-
-/// The first wait after a create refused because another recorder holds the
-/// archive directory; doubled per refusal up to [`LOCKED_RETRY_MAX`].
-const LOCKED_RETRY_MIN: Duration = Duration::from_millis(250);
-
-/// The longest wait between two create attempts on a locked archive.
-const LOCKED_RETRY_MAX: Duration = Duration::from_secs(30);
-
-impl PendingRecorder {
-    /// `None`, logged, when the configuration cannot name or describe an
-    /// archive.
-    fn new(
-        config: &crate::dvr::DvrConfig,
-        route_name: &str,
-        archive: crate::dvr::ProgramArchive,
-        container: Container,
-        target_duration: Duration,
-        seq_offset: u64,
-        trunk: &Arc<Trunk>,
-    ) -> Option<Self> {
-        let archive_id = archive;
-        let described = crate::dvr::program_archive_name(route_name, archive).and_then(|name| {
-            Ok((
-                name,
-                config.to_archive_config(container, target_duration, seq_offset)?,
-            ))
-        });
-        match described {
-            Ok((name, archive)) => Some(Self {
-                root: std::path::PathBuf::from(&config.archive_root),
-                cursor: Some(trunk.pin_segments(archive.overrun)),
-                name,
-                config: archive,
-                retry_at: broadcast_common::Timestamp::ZERO,
-                backoff: LOCKED_RETRY_MIN,
-                archive: archive_id,
-                inherited: None,
-            }),
-            Err(e) => {
-                tracing::error!(
-                    route = %route_name,
-                    ?archive,
-                    error = %e,
-                    "DVR configuration rejected; recording disabled for this program"
-                );
-                None
-            }
+    container: Container,
+    target_duration: Duration,
+    seq_offset: u64,
+) -> Option<(dvr_runtime::ArchiveName, dvr_runtime::ArchiveConfig)> {
+    let described = crate::dvr::program_archive_name(route_name, archive).and_then(|name| {
+        Ok((
+            name,
+            config.for_program(archive).to_archive_config(
+                container,
+                target_duration,
+                seq_offset,
+            )?,
+        ))
+    });
+    match described {
+        Ok(described) => Some(described),
+        Err(e) => {
+            tracing::error!(
+                route = %route_name,
+                ?archive,
+                error = %e,
+                "DVR configuration rejected; recording disabled for this program"
+            );
+            None
         }
-    }
-
-    fn is_due(&self, now: broadcast_common::Timestamp) -> bool {
-        now >= self.retry_at
-    }
-
-    fn start(
-        &mut self,
-        route_name: &str,
-        trunk: &Arc<Trunk>,
-        now: broadcast_common::Timestamp,
-        feed: dvr_runtime::RecorderFeed,
-    ) -> RecorderStart {
-        let inherited = match self.inherited.take() {
-            Some((from, previous)) if from != self.archive => {
-                let refused = ArchiveMismatch {
-                    from,
-                    to: self.archive,
-                };
-                tracing::error!(route = %route_name, error = %refused, "DVR handover refused");
-                drop(previous);
-                None
-            }
-            other => other,
-        };
-        let created = match inherited {
-            Some((_, previous)) => {
-                previous.succeed(self.config.clone(), trunk, &mut self.cursor, feed)
-            }
-            None => FsRecorder::with_cursor(
-                &self.root,
-                self.name.clone(),
-                self.config.clone(),
-                trunk,
-                &mut self.cursor,
-                feed,
-            ),
-        };
-        match created {
-            Ok(recorder) => {
-                tracing::info!(route = %route_name, "DVR recording started");
-                RecorderStart::Started(Box::new(recorder))
-            }
-            Err(dvr_runtime::fs::FsError::Locked { path }) => {
-                self.refused(route_name, &path, now);
-                RecorderStart::Locked
-            }
-            Err(e) => {
-                tracing::error!(
-                    route = %route_name,
-                    error = %e,
-                    "DVR recorder creation failed; recording disabled for this program"
-                );
-                RecorderStart::Failed
-            }
-        }
-    }
-
-    /// Count and log a create refused because another recorder holds the
-    /// archive directory's lock, and back the next attempt off.
-    fn refused(
-        &mut self,
-        route_name: &str,
-        lock: &std::path::Path,
-        now: broadcast_common::Timestamp,
-    ) {
-        metrics::counter!(
-            crate::prometheus::DVR_ARCHIVE_LOCKED_TOTAL,
-            "route" => route_name.to_string(),
-        )
-        .increment(1);
-        tracing::warn!(
-            route = %route_name,
-            lock = %lock.display(),
-            retry_in = ?self.backoff,
-            "DVR archive is locked by another recorder; recording waits for it"
-        );
-        self.retry_at =
-            now.saturating_add_nanos(u64::try_from(self.backoff.as_nanos()).unwrap_or(u64::MAX));
-        self.backoff = self
-            .backoff
-            .saturating_mul(BACKOFF_EXPANSION)
-            .min(LOCKED_RETRY_MAX);
     }
 }
 
 /// Log, and count where a metric exists, every decision the recorder queued.
-fn log_writer_events(route: &str, recorder: &mut FsRecorder) {
+fn log_writer_events(route: &str, recorder: &mut RecorderSlot) {
     use dvr_runtime::WriterEvent;
     while let Some(event) = recorder.poll_event() {
         match event {
@@ -4479,7 +4385,7 @@ mod program_registry_tests {
                 .lock()
                 .as_ref()
                 .expect("recorder")
-                .needs_poll(latest),
+                .needs_poll(serving.dvr_now(), latest),
             "an unarchived init alone asks for a poll"
         );
         serving.poll_dvr().await;
@@ -4489,7 +4395,7 @@ mod program_registry_tests {
                 .lock()
                 .as_ref()
                 .expect("recorder")
-                .needs_poll(latest),
+                .needs_poll(serving.dvr_now(), latest),
             "the poll handed the new init to the recorder"
         );
         route
@@ -4862,6 +4768,8 @@ mod program_registry_tests {
                 .lock()
                 .as_ref()
                 .expect("recorder")
+                .recorder()
+                .expect("started")
                 .writer()
                 .programme()
                 .is_none()
@@ -4874,6 +4782,8 @@ mod program_registry_tests {
                 .lock()
                 .as_ref()
                 .expect("recorder")
+                .recorder()
+                .expect("started")
                 .writer()
                 .programme()
                 .map(|programme| programme.event.event_id),
@@ -5059,6 +4969,8 @@ mod program_registry_tests {
                 .lock()
                 .as_ref()
                 .expect("recorder")
+                .recorder()
+                .expect("started")
                 .writer()
                 .programme()
                 .map(|programme| programme.event.event_id),
@@ -5315,7 +5227,13 @@ mod program_registry_tests {
             .map(|ordinal| {
                 let serving = route.serving(ProgramId(ordinal)).expect("published");
                 let guard = serving.dvr.lock();
-                let programme = guard.as_ref().expect("recorder").writer().programme();
+                let programme = guard
+                    .as_ref()
+                    .expect("recorder")
+                    .recorder()
+                    .expect("started")
+                    .writer()
+                    .programme();
                 (
                     programme.map_or(0, |p| p.service_id),
                     programme.and_then(|p| p.event.event_name.clone()),
@@ -5545,7 +5463,7 @@ mod program_registry_tests {
         let config = dvr_config(&tmp, None)
             .to_archive_config(Container::Fmp4, Duration::from_secs(1), 0)
             .expect("archive config");
-        let foreign = FsRecorder::new(
+        let foreign = dvr_runtime::fs::FsRecorder::new(
             &tmp,
             crate::dvr::archive_name("pf").expect("archive name"),
             config,
@@ -5644,7 +5562,7 @@ mod program_registry_tests {
             .to_archive_config(Container::Fmp4, Duration::from_secs(1), 0)
             .expect("archive config");
         matches!(
-            FsRecorder::new(
+            dvr_runtime::fs::FsRecorder::new(
                 root,
                 crate::dvr::archive_name(name).expect("archive name"),
                 config,
@@ -5925,6 +5843,72 @@ mod program_registry_tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    /// A recorder that cannot take its archive's lock holds no pin: under
+    /// `overrun: "stall"` segment publication never waits for it. Once the
+    /// lock is free, what the live ring still holds is archived and what it
+    /// evicted meanwhile is counted in `multimux_dvr_gap_segments_total`.
+    /// Before, the waiting recorder's cursor was pinned at program creation
+    /// and publication stalled once the ring filled.
+    #[tokio::test]
+    async fn a_locked_recorder_never_stalls_publication() {
+        let tmp = dvr_test_dir("locked-stall");
+        let config = dvr_config(&tmp, None).with_overrun(crate::dvr::ArchiveOverrunSerde::Stall);
+        let foreign = dvr_runtime::fs::FsRecorder::new(
+            &tmp,
+            crate::dvr::archive_name("stalled").expect("name"),
+            config
+                .to_archive_config(Container::Fmp4, Duration::from_secs(1), 0)
+                .expect("config"),
+            &test_trunk(),
+        )
+        .expect("the foreign recorder holds the archive");
+        let route = RouteHandle::new(
+            RouteConfig::default()
+                .with_target_duration(Duration::from_secs(1))
+                .with_window_segments(2),
+        )
+        .with_name("stalled")
+        .with_dvr(config);
+        route.publish_new_program(SPTS_PROGRAM_ID);
+        route.set_init(SPTS_PROGRAM_ID, vec![0xAA; 4]);
+        let serving = route.serving(SPTS_PROGRAM_ID).expect("program published");
+        let before = counter_total("multimux_dvr_gap_segments_total", "stalled");
+        const PUBLISHED: u32 = 40;
+        for n in 1..=PUBLISHED {
+            route
+                .add_segment(SPTS_PROGRAM_ID, seg(n, Duration::from_secs(1)))
+                .expect("publication is never held by a recorder waiting on a lock");
+            serving.poll_dvr().await;
+        }
+        drop(foreign);
+        let recorded = async {
+            loop {
+                serving.poll_dvr().await;
+                if serving
+                    .dvr
+                    .lock()
+                    .as_ref()
+                    .is_some_and(dvr_runtime::fs::RecorderSlot::is_started)
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), recorded)
+            .await
+            .expect("the recorder starts once the lock is free");
+        let skipped = counter_total("multimux_dvr_gap_segments_total", "stalled") - before;
+        let archived = archived_seqs(&tmp, "stalled");
+        assert!(!archived.is_empty(), "what the ring kept is archived");
+        assert_eq!(
+            skipped as usize + archived.len(),
+            PUBLISHED as usize,
+            "every segment is either archived or counted: {archived:?}"
+        );
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     /// A recorder held off by a foreign holder of the archive lock warns and
     /// counts `multimux_dvr_archive_locked_total`, retries on a bounded
     /// backoff rather than on every poll, and once the lock is free records
@@ -5936,7 +5920,7 @@ mod program_registry_tests {
             .expect("read genuine DVB-T capture");
         let tmp = dvr_test_dir("foreign-lock");
         let foreign_trunk = Arc::new(Trunk::new(TrunkConfig::default()));
-        let foreign = FsRecorder::new(
+        let foreign = dvr_runtime::fs::FsRecorder::new(
             &tmp,
             crate::dvr::archive_name("held").expect("name"),
             dvr_config(&tmp, None)
@@ -5978,6 +5962,8 @@ mod program_registry_tests {
                 .lock()
                 .as_ref()
                 .expect("recorder")
+                .recorder()
+                .expect("started")
                 .writer()
                 .programme()
                 .map(|programme| programme.event.event_id),

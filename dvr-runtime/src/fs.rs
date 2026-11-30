@@ -109,6 +109,8 @@ fn io_error(path: PathBuf, op: crate::writer::StoreOpKind, source: std::io::Erro
 pub struct FsRecorder {
     writer: ArchiveWriter,
     cursor: SegmentCursor,
+    backlog: Option<SegmentCursor>,
+    last_seen: Option<SegmentSeq>,
     trunk: Arc<Trunk>,
     dir: PathBuf,
     _lock: File,
@@ -169,109 +171,51 @@ impl FsRecorder {
         config: ArchiveConfig,
         trunk: &Arc<Trunk>,
     ) -> Result<Self, FsError> {
-        let overrun = config.overrun;
         let feed = RecorderFeed::new(config.programme_service);
         let dir = layout::route_dir(root, &name);
-        let lock = Self::lock(&dir)?;
-        Self::open(dir, lock, config, trunk, feed, || {
-            trunk.pin_segments(overrun)
-        })
+        let lock = lock_dir(&dir)?;
+        Self::open(dir, lock, config, trunk, feed, None)
     }
 
-    /// As [`Self::new`], but recording from `cursor`, a pinning cursor the
-    /// host took on `trunk` earlier (with the configured overrun policy), so
-    /// no segment closed since then is missed, and taking its inits and
-    /// programme changes from `feed`. The cursor is taken out of `cursor`
-    /// only when the recorder is created; on an error it stays, so the host
-    /// can retry, for example once the recorder holding the directory's lock
-    /// has been dropped ([`FsError::Locked`]). With `None` a fresh cursor is
-    /// pinned, as [`Self::new`] does.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::new`].
-    pub fn with_cursor(
-        root: &Path,
-        name: ArchiveName,
-        config: ArchiveConfig,
-        trunk: &Arc<Trunk>,
-        cursor: &mut Option<SegmentCursor>,
-        feed: RecorderFeed,
-    ) -> Result<Self, FsError> {
-        let overrun = config.overrun;
-        let dir = layout::route_dir(root, &name);
-        let lock = Self::lock(&dir)?;
-        Self::open(dir, lock, config, trunk, feed, || {
-            cursor.take().unwrap_or_else(|| trunk.pin_segments(overrun))
-        })
-    }
-
-    /// The recorder of a new run on this recorder's archive (a host replacing
-    /// its source, for example after a reconnect), recording from `cursor`
-    /// on `trunk` and fed by `feed`, as [`Self::with_cursor`] does. It takes
-    /// over this recorder's directory lock, which is never released in
-    /// between: a release followed by a fresh [`Self::with_cursor`] can be
-    /// refused while a process the host spawns at that moment briefly shares
-    /// the lock's file description. The archive is re-seeded from disk, so
-    /// the new run opens a new period, as after [`Self::new`].
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::new`], except [`FsError::Locked`]; on an error this
-    /// recorder and its lock are dropped.
-    pub fn succeed(
+    /// The recorder of a new run on this recorder's archive, keeping this
+    /// recorder's directory lock: it is never released in between, so a
+    /// process the host spawns at that moment cannot briefly share it and
+    /// refuse the new run. The archive is re-seeded, so the new run opens a
+    /// new period. On an error the lock is dropped.
+    fn succeed(
         self,
         config: ArchiveConfig,
         trunk: &Arc<Trunk>,
-        cursor: &mut Option<SegmentCursor>,
         feed: RecorderFeed,
+        backlog: Option<SegmentCursor>,
     ) -> Result<Self, FsError> {
-        let overrun = config.overrun;
         let Self { dir, _lock, .. } = self;
-        Self::open(dir, _lock, config, trunk, feed, || {
-            cursor.take().unwrap_or_else(|| trunk.pin_segments(overrun))
-        })
+        Self::open(dir, _lock, config, trunk, feed, backlog)
     }
 
-    fn lock(dir: &Path) -> Result<File, FsError> {
-        fs::create_dir_all(dir)
-            .map_err(|e| io_error(dir.to_path_buf(), crate::writer::StoreOpKind::CreateDir, e))?;
-        let lock_path = dir.join(layout::LOCK_FILE_NAME);
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&lock_path)
-            .map_err(|e| io_error(lock_path.clone(), crate::writer::StoreOpKind::Lock, e))?;
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(fs::TryLockError::WouldBlock) => {
-                return Err(FsError::Locked { path: lock_path });
-            }
-            Err(fs::TryLockError::Error(e)) => {
-                return Err(io_error(lock_path, crate::writer::StoreOpKind::Lock, e));
-            }
-        }
-        Ok(lock)
-    }
-
+    /// Seed the writer from the directory and pin the recording cursor now.
+    /// `backlog`, a non-pinning cursor taken earlier, is drained first, so a
+    /// segment that closed before the pin is still archived while the live
+    /// ring holds it; one it already evicted is a counted gap.
     fn open(
         dir: PathBuf,
         lock: File,
         config: ArchiveConfig,
         trunk: &Arc<Trunk>,
         feed: RecorderFeed,
-        cursor: impl FnOnce() -> SegmentCursor,
+        backlog: Option<SegmentCursor>,
     ) -> Result<Self, FsError> {
         let container = config.container;
+        let overrun = config.overrun;
         let (existing, stale_temps) = list_archive(&dir, container)?;
         let mut writer = ArchiveWriter::new(config)?;
         writer.seed(&existing)?;
         writer.note_stale_temp_playlists(&stale_temps)?;
-        let cursor = cursor();
         Ok(Self {
             writer,
-            cursor,
+            cursor: trunk.pin_segments(overrun),
+            backlog,
+            last_seen: None,
             trunk: Arc::clone(trunk),
             dir,
             _lock: lock,
@@ -364,10 +308,7 @@ impl FsRecorder {
                 }
             }
         }
-        loop {
-            let Some(item) = self.cursor.poll() else {
-                break;
-            };
+        while let Some(item) = self.next_item() {
             match self.process(&item, now) {
                 Ok(Execution::Consumed) => {}
                 Ok(Execution::Retry) => {
@@ -392,6 +333,62 @@ impl FsRecorder {
     #[must_use]
     pub fn writer(&self) -> &ArchiveWriter {
         &self.writer
+    }
+
+    /// The next item to archive: the backlog first, then the pinned cursor,
+    /// skipping a segment the backlog already yielded.
+    fn next_item(&mut self) -> Option<SegmentCursorItem> {
+        loop {
+            let item = match self.backlog.as_mut() {
+                Some(backlog) => match backlog.poll() {
+                    Some(item) => item,
+                    None => {
+                        self.backlog = None;
+                        continue;
+                    }
+                },
+                None => self.cursor.poll()?,
+            };
+            if let SegmentCursorItem::Segment(entry) = &item {
+                if self
+                    .last_seen
+                    .is_some_and(|seen| entry.sequence_number <= seen)
+                {
+                    continue;
+                }
+                self.last_seen = Some(entry.sequence_number);
+            }
+            return Some(item);
+        }
+    }
+
+    /// Close the open period with its `#EXT-X-ENDLIST`.
+    fn close_period(&mut self) -> Result<(), FsError> {
+        let step = self.writer.on_close()?;
+        match self.handle_step(step)? {
+            Execution::Consumed => Ok(()),
+            Execution::Retry => Err(FsError::Archive(ArchiveError::PlanPending)),
+        }
+    }
+
+    /// Count, and drop, every segment this recorder has not archived: the
+    /// retried item and whatever its cursors still hold.
+    fn drop_unarchived(&mut self) -> u64 {
+        let mut lost = 0u64;
+        let mut count = |item: &SegmentCursorItem| match item {
+            SegmentCursorItem::Segment(_) => lost = lost.saturating_add(1),
+            SegmentCursorItem::Gap { skipped } | SegmentCursorItem::Lagged { skipped } => {
+                lost = lost.saturating_add(*skipped);
+            }
+            _ => {}
+        };
+        if let Some((item, _)) = self.retry.take() {
+            count(&item);
+        }
+        while let Some(item) = self.next_item() {
+            count(&item);
+        }
+        lost
     }
 
     fn feed_inits(
@@ -474,6 +471,470 @@ impl FsRecorder {
 
     fn execute(&mut self, plan: Plan) -> Result<Execution, FsError> {
         execute_plan(&mut self.writer, &self.dir, self.container, plan)
+    }
+}
+
+/// How long a [`RecorderSlot`] waits before it tries again to take an
+/// archive directory another recorder holds: `first` after the first refusal,
+/// multiplied by `growth` after each further one, never more than `max`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LockRetry {
+    /// The wait after the first refusal.
+    pub first: Duration,
+    /// The longest wait.
+    pub max: Duration,
+    /// The factor each further refusal multiplies the wait by.
+    pub growth: u32,
+}
+
+impl LockRetry {
+    /// A backoff starting at `first`, multiplied by `growth` per refusal, up
+    /// to `max`.
+    #[must_use]
+    pub const fn new(first: Duration, max: Duration, growth: u32) -> Self {
+        Self { first, max, growth }
+    }
+}
+
+/// A [`Handover`] offered to a [`RecorderSlot`] of another archive: taking
+/// it over would keep writing the predecessor's directory, so it is refused
+/// and the predecessor's lock released.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("a recorder of archive {to} cannot take over the recorder of archive {from}")]
+#[non_exhaustive]
+pub struct ArchiveMismatch {
+    /// The archive the handover records.
+    pub from: ArchiveName,
+    /// The archive the slot records.
+    pub to: ArchiveName,
+}
+
+/// What a finished [`RecorderSlot`] leaves: the directory lock its recorder
+/// held (passed to a successor with [`RecorderSlot::take_over`], or released
+/// by [`Handover::retire`] or by dropping it), and what it could not archive.
+pub struct Handover {
+    name: ArchiveName,
+    recorder: Option<FsRecorder>,
+    lost: u64,
+    error: Option<FsError>,
+}
+
+impl Handover {
+    /// The archive the finished slot recorded.
+    #[must_use]
+    pub fn archive(&self) -> &ArchiveName {
+        &self.name
+    }
+
+    /// How many segments the slot dropped unarchived: those still queued when
+    /// its final polls failed, or every segment of a slot that never started.
+    #[must_use]
+    pub fn lost(&self) -> u64 {
+        self.lost
+    }
+
+    /// The error that stopped the final flush, if one did.
+    #[must_use]
+    pub fn error(&self) -> Option<&FsError> {
+        self.error.as_ref()
+    }
+
+    /// Whether every segment was archived and the open period closed.
+    #[must_use]
+    pub fn is_clean(&self) -> bool {
+        self.lost == 0 && self.error.is_none()
+    }
+}
+
+#[derive(Default)]
+enum Slot {
+    Waiting(Box<Waiting>),
+    Started(Box<FsRecorder>),
+    #[default]
+    Failed,
+}
+
+struct Waiting {
+    backlog: SegmentCursor,
+    retry_at: Timestamp,
+    backoff: Duration,
+    inherited: Option<FsRecorder>,
+}
+
+/// One archive's recorder through its whole life: created on a poll, never
+/// at construction; backed off while another recorder holds the archive
+/// directory; finished with a final flush; its directory lock handed to the
+/// next run of the same archive. Blocking, like [`FsRecorder`].
+///
+/// A slot that cannot take the directory's lock holds no pin on the Trunk,
+/// so it never stalls live publication, whatever the overrun policy: it
+/// reads a non-pinning cursor instead. When it starts, every segment the live
+/// ring still holds is archived; any the ring evicted meanwhile is one
+/// [`WriterEvent::Gap`] with their count. A slot finished before it ever
+/// started archives nothing and reports every segment in [`Handover::lost`].
+pub struct RecorderSlot {
+    root: PathBuf,
+    name: ArchiveName,
+    config: ArchiveConfig,
+    trunk: Arc<Trunk>,
+    feed: RecorderFeed,
+    retry: LockRetry,
+    slot: Slot,
+}
+
+impl RecorderSlot {
+    /// A slot for the archive `name` under `root`, recording `trunk` from now
+    /// and fed by `feed`. Does no I/O: the recorder is created by the first
+    /// [`Self::poll`].
+    #[must_use]
+    pub fn new(
+        root: &Path,
+        name: ArchiveName,
+        config: ArchiveConfig,
+        trunk: &Arc<Trunk>,
+        feed: RecorderFeed,
+        retry: LockRetry,
+    ) -> Self {
+        let backlog = trunk.subscribe_segments();
+        Self {
+            root: root.to_path_buf(),
+            name,
+            config,
+            trunk: Arc::clone(trunk),
+            feed,
+            retry,
+            slot: Slot::Waiting(Box::new(Waiting {
+                backlog,
+                retry_at: Timestamp::ZERO,
+                backoff: retry.first,
+                inherited: None,
+            })),
+        }
+    }
+
+    /// The archive this slot records.
+    #[must_use]
+    pub fn archive(&self) -> &ArchiveName {
+        &self.name
+    }
+
+    /// Whether the recorder holds the directory and records.
+    #[must_use]
+    pub fn is_started(&self) -> bool {
+        matches!(self.slot, Slot::Started(_))
+    }
+
+    /// While the recorder is not created yet (the directory is locked, or no
+    /// poll has run), when its next attempt is due on the caller's monotonic
+    /// clock.
+    #[must_use]
+    pub fn retry_at(&self) -> Option<Timestamp> {
+        match &self.slot {
+            Slot::Waiting(waiting) => Some(waiting.retry_at),
+            _ => None,
+        }
+    }
+
+    /// Whether recording cannot start or was stopped for good.
+    #[must_use]
+    pub fn is_failed(&self) -> bool {
+        matches!(self.slot, Slot::Failed)
+    }
+
+    /// The recorder, once started.
+    #[must_use]
+    pub fn recorder(&self) -> Option<&FsRecorder> {
+        match &self.slot {
+            Slot::Started(recorder) => Some(recorder),
+            _ => None,
+        }
+    }
+
+    /// A cheap "is there anything to do" check: a start attempt that is due
+    /// at `now`, or [`FsRecorder::needs_poll`] once started.
+    #[must_use]
+    pub fn needs_poll(&self, now: Timestamp, latest_closed: Option<SegmentSeq>) -> bool {
+        match &self.slot {
+            Slot::Waiting(waiting) => now >= waiting.retry_at,
+            Slot::Started(recorder) => recorder.needs_poll(latest_closed),
+            Slot::Failed => false,
+        }
+    }
+
+    /// Create the recorder if it is due at `now`, then poll it (see
+    /// [`FsRecorder::poll`]). Blocking.
+    ///
+    /// # Errors
+    ///
+    /// [`FsError::Locked`] when this attempt was refused because another
+    /// recorder holds the directory: the slot waits [`LockRetry`] before the
+    /// next one ([`Self::retry_at`] names when). Any other error creating the
+    /// recorder fails the slot for good (the feed is closed). Once started,
+    /// as [`FsRecorder::poll`].
+    pub fn poll(
+        &mut self,
+        now: Timestamp,
+        now_wall: Option<jiff::Timestamp>,
+    ) -> Result<(), FsError> {
+        if let Slot::Waiting(waiting) = &self.slot
+            && now >= waiting.retry_at
+        {
+            self.start(now)?;
+        }
+        if let Slot::Started(recorder) = &mut self.slot {
+            recorder.poll(now, now_wall)?;
+        }
+        Ok(())
+    }
+
+    /// The next queued writer event of the recorder, if any.
+    pub fn poll_event(&mut self) -> Option<WriterEvent> {
+        match &mut self.slot {
+            Slot::Started(recorder) => recorder.poll_event(),
+            _ => None,
+        }
+    }
+
+    /// Record from the directory lock `handover` holds, without releasing it
+    /// in between; the start is due at once.
+    ///
+    /// # Errors
+    ///
+    /// [`ArchiveMismatch`] when `handover` records another archive; its lock
+    /// is released.
+    pub fn take_over(&mut self, handover: Handover) -> Result<(), ArchiveMismatch> {
+        if handover.name != self.name {
+            return Err(ArchiveMismatch {
+                from: handover.name,
+                to: self.name.clone(),
+            });
+        }
+        if let Slot::Waiting(waiting) = &mut self.slot {
+            waiting.inherited = handover.recorder;
+            waiting.retry_at = Timestamp::ZERO;
+        }
+        Ok(())
+    }
+
+    /// Finish the slot: up to `attempts` final polls (each starts the
+    /// recorder if it is not started yet, regardless of the backoff), then
+    /// close the open period with its `#EXT-X-ENDLIST`. With `0` attempts
+    /// nothing is written. What could not be archived is counted in
+    /// [`Handover::lost`]. Blocking.
+    pub fn finish(
+        mut self,
+        attempts: u8,
+        now: Timestamp,
+        now_wall: Option<jiff::Timestamp>,
+    ) -> Handover {
+        let mut error = None;
+        let mut flushed = false;
+        for _ in 0..attempts {
+            let result = self.start(now).and_then(|()| match &mut self.slot {
+                Slot::Started(recorder) => {
+                    recorder.poll(now, now_wall)?;
+                    recorder.close_period()
+                }
+                _ => Ok(()),
+            });
+            match result {
+                Ok(()) => {
+                    error = None;
+                    flushed = matches!(self.slot, Slot::Started(_));
+                    break;
+                }
+                Err(e) => error = Some(e),
+            }
+        }
+        let (recorder, lost) = match std::mem::take(&mut self.slot) {
+            Slot::Started(mut recorder) => {
+                let lost = if flushed {
+                    0
+                } else {
+                    recorder.drop_unarchived()
+                };
+                (Some(*recorder), lost)
+            }
+            Slot::Waiting(mut waiting) => {
+                let lost = count_unarchived(&mut waiting.backlog);
+                (waiting.inherited, lost)
+            }
+            Slot::Failed => (None, 0),
+        };
+        Handover {
+            name: self.name,
+            recorder,
+            lost,
+            error,
+        }
+    }
+
+    /// Move this slot to the archive `name`: the current recorder is
+    /// finished (see [`Self::finish`]) and a new one, recording from
+    /// `cursor` (a non-pinning cursor the host took when it decided the
+    /// move), starts at the next poll. A slot that never started keeps its
+    /// own older cursor, so the segments closed before the move are recorded
+    /// in the new archive. Returns what the old archive's recorder left.
+    pub fn retarget(
+        &mut self,
+        name: ArchiveName,
+        config: ArchiveConfig,
+        cursor: SegmentCursor,
+        attempts: u8,
+        now: Timestamp,
+        now_wall: Option<jiff::Timestamp>,
+    ) -> Handover {
+        let backlog = match &mut self.slot {
+            Slot::Waiting(old) => std::mem::replace(&mut old.backlog, cursor),
+            _ => cursor,
+        };
+        let mut next = Self::new(
+            &self.root,
+            name,
+            config,
+            &self.trunk,
+            self.feed.clone(),
+            self.retry,
+        );
+        if let Slot::Waiting(new) = &mut next.slot {
+            new.backlog = backlog;
+        }
+        let previous = std::mem::replace(self, next);
+        match previous.slot {
+            Slot::Started(_) => previous.finish(attempts, now, now_wall),
+            Slot::Waiting(waiting) => Handover {
+                name: previous.name,
+                recorder: waiting.inherited,
+                lost: 0,
+                error: None,
+            },
+            Slot::Failed => Handover {
+                name: previous.name,
+                recorder: None,
+                lost: 0,
+                error: None,
+            },
+        }
+    }
+
+    fn start(&mut self, now: Timestamp) -> Result<(), FsError> {
+        let Slot::Waiting(waiting) = &mut self.slot else {
+            return Ok(());
+        };
+        let created = match waiting.inherited.take() {
+            Some(previous) => {
+                let Slot::Waiting(waiting) = std::mem::take(&mut self.slot) else {
+                    return Ok(());
+                };
+                previous.succeed(
+                    self.config.clone(),
+                    &self.trunk,
+                    self.feed.clone(),
+                    Some(waiting.backlog),
+                )
+            }
+            None => {
+                let dir = layout::route_dir(&self.root, &self.name);
+                let lock = match lock_dir(&dir) {
+                    Ok(lock) => lock,
+                    Err(e @ FsError::Locked { .. }) => {
+                        waiting.retry_at = now.saturating_add(waiting.backoff);
+                        waiting.backoff = waiting
+                            .backoff
+                            .saturating_mul(self.retry.growth)
+                            .min(self.retry.max);
+                        return Err(e);
+                    }
+                    Err(e) => {
+                        self.fail();
+                        return Err(e);
+                    }
+                };
+                let Slot::Waiting(waiting) = std::mem::take(&mut self.slot) else {
+                    return Ok(());
+                };
+                FsRecorder::open(
+                    dir,
+                    lock,
+                    self.config.clone(),
+                    &self.trunk,
+                    self.feed.clone(),
+                    Some(waiting.backlog),
+                )
+            }
+        };
+        match created {
+            Ok(recorder) => {
+                self.slot = Slot::Started(Box::new(recorder));
+                Ok(())
+            }
+            Err(e) => {
+                self.fail();
+                Err(e)
+            }
+        }
+    }
+
+    fn fail(&mut self) {
+        self.slot = Slot::Failed;
+        self.feed.close();
+    }
+}
+
+impl std::fmt::Debug for Handover {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Handover")
+            .field("name", &self.name)
+            .field("holds_lock", &self.recorder.is_some())
+            .field("lost", &self.lost)
+            .field("error", &self.error)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for RecorderSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RecorderSlot")
+            .field("name", &self.name)
+            .field("started", &self.is_started())
+            .field("retry_at", &self.retry_at())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Drain a cursor that was never archived, counting what it held.
+fn count_unarchived(cursor: &mut SegmentCursor) -> u64 {
+    let mut lost = 0u64;
+    while let Some(item) = cursor.poll() {
+        match item {
+            SegmentCursorItem::Segment(_) => lost = lost.saturating_add(1),
+            SegmentCursorItem::Gap { skipped } | SegmentCursorItem::Lagged { skipped } => {
+                lost = lost.saturating_add(skipped);
+            }
+            _ => {}
+        }
+    }
+    lost
+}
+
+/// Create `dir` if absent and take its exclusive single-writer lock.
+fn lock_dir(dir: &Path) -> Result<File, FsError> {
+    fs::create_dir_all(dir)
+        .map_err(|e| io_error(dir.to_path_buf(), crate::writer::StoreOpKind::CreateDir, e))?;
+    let lock_path = dir.join(layout::LOCK_FILE_NAME);
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)
+        .map_err(|e| io_error(lock_path.clone(), crate::writer::StoreOpKind::Lock, e))?;
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(fs::TryLockError::WouldBlock) => Err(FsError::Locked { path: lock_path }),
+        Err(fs::TryLockError::Error(e)) => {
+            Err(io_error(lock_path, crate::writer::StoreOpKind::Lock, e))
+        }
     }
 }
 

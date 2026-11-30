@@ -23,4 +23,6 @@ mod recorder_feed;
 #[cfg(feature = "fs")]
 mod seed;
 #[cfg(feature = "fs")]
+mod slot;
+#[cfg(feature = "fs")]
 mod writer_reader_round_trip;

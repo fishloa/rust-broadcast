@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use broadcast_common::Timestamp;
 use bytes::Bytes;
-use dvr_runtime::fs::{FsArchive, FsRecorder};
+use dvr_runtime::fs::{FsArchive, LockRetry, RecorderSlot};
 use dvr_runtime::{ArchiveContainer, ArchiveName, ProgrammeLatch, RecorderFeed};
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{SegmentEntry, Trunk, TrunkConfig};
@@ -67,7 +67,15 @@ fn a_late_first_poll_dates_the_backlog_from_the_newest_close() {
     let root = temp_dir("late-anchor");
     let trunk = trunk();
     let config = config(ArchiveContainer::Ts, 2, periods(4));
-    let mut cursor = Some(trunk.pin_segments(config.overrun));
+    let name = ArchiveName::new("late").expect("name");
+    let mut slot = RecorderSlot::new(
+        &root,
+        name.clone(),
+        config,
+        &trunk,
+        RecorderFeed::new(None),
+        LockRetry::new(Duration::from_secs(1), Duration::from_secs(1), 1),
+    );
     let writer = trunk.segment_writer().expect("writer");
     let publish = |seq: u32| {
         writer
@@ -83,23 +91,10 @@ fn a_late_first_poll_dates_the_backlog_from_the_newest_close() {
     for seq in 1..=3 {
         publish(seq);
     }
-    let name = ArchiveName::new("late").expect("name");
-    let mut recorder = FsRecorder::with_cursor(
-        &root,
-        name.clone(),
-        config,
-        &trunk,
-        &mut cursor,
-        RecorderFeed::new(None),
-    )
-    .expect("recorder");
-    recorder
-        .poll(Timestamp::ZERO, Some(ts_at(100)))
+    slot.poll(Timestamp::ZERO, Some(ts_at(100)))
         .expect("backlog");
     publish(4);
-    recorder
-        .poll(Timestamp::ZERO, Some(ts_at(500)))
-        .expect("live");
+    slot.poll(Timestamp::ZERO, Some(ts_at(500))).expect("live");
     let archive = FsArchive::open(&root, &name, ArchiveContainer::Ts);
     let walls: Vec<_> = archive
         .scan()

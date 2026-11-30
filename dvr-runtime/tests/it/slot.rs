@@ -1,0 +1,234 @@
+//! `RecorderSlot`: the recorder's lock, backoff, handover and final flush.
+
+use std::num::NonZeroUsize;
+use std::sync::Arc;
+use std::time::Duration;
+
+use broadcast_common::Timestamp;
+use bytes::Bytes;
+use dvr_runtime::fs::{FsArchive, FsError, FsRecorder, LockRetry, RecorderSlot};
+use dvr_runtime::{ArchiveContainer, ArchiveName, RecorderFeed, WriterEvent};
+use media_plane::ids::SegmentSeq;
+use media_plane::trunk::{ArchiveOverrun, SegmentEntry, Trunk, TrunkConfig};
+
+use crate::support::{cleanup, config, periods, temp_dir};
+
+const CAPACITY: usize = 4;
+
+fn trunk() -> Arc<Trunk> {
+    let n = NonZeroUsize::new(CAPACITY).expect("nonzero");
+    Trunk::new(
+        TrunkConfig::default()
+            .with_segment_capacity(n)
+            .with_timed_capacity(n)
+            .with_sparse_capacity(n)
+            .with_event_capacity(n)
+            .with_part_capacity(n),
+    )
+}
+
+fn retry() -> LockRetry {
+    LockRetry::new(Duration::from_secs(1), Duration::from_secs(3), 2)
+}
+
+fn at(secs: u64) -> Timestamp {
+    Timestamp::from_nanos(secs * 1_000_000_000)
+}
+
+fn segment(seq: u32) -> SegmentEntry {
+    SegmentEntry::new(
+        Bytes::from(vec![u8::try_from(seq).expect("byte"); 188]),
+        SegmentSeq::new(seq),
+        Duration::from_secs(2),
+        Timestamp::from_nanos(u64::from(seq) * 2_000_000_000),
+        false,
+    )
+}
+
+fn slot(root: &std::path::Path, name: &str, trunk: &Arc<Trunk>, stall: bool) -> RecorderSlot {
+    let mut config = config(ArchiveContainer::Ts, 2, periods(10));
+    if stall {
+        config = config.with_overrun(ArchiveOverrun::StallIngest);
+    }
+    RecorderSlot::new(
+        root,
+        ArchiveName::new(name).expect("name"),
+        config,
+        trunk,
+        RecorderFeed::new(None),
+        retry(),
+    )
+}
+
+fn archived(root: &std::path::Path, name: &str) -> Vec<u32> {
+    let archive = FsArchive::open(
+        root,
+        &ArchiveName::new(name).expect("name"),
+        ArchiveContainer::Ts,
+    );
+    archive
+        .scan()
+        .expect("scan")
+        .segments
+        .iter()
+        .map(|s| s.seq.value())
+        .collect()
+}
+
+fn holder(root: &std::path::Path, name: &str) -> FsRecorder {
+    FsRecorder::new(
+        root,
+        ArchiveName::new(name).expect("name"),
+        config(ArchiveContainer::Ts, 2, periods(10)),
+        &trunk(),
+    )
+    .expect("the holder takes the lock")
+}
+
+/// A slot whose archive another recorder holds pins nothing: under the stall
+/// policy live publication goes on past the ring's capacity. Once the lock is
+/// free, what the ring still holds is archived and what it evicted is one
+/// counted gap. Before, the waiting recorder's cursor was pinned and
+/// publication stalled.
+#[test]
+fn a_locked_slot_never_stalls_publication_and_records_what_the_ring_kept() {
+    let root = temp_dir("slot-locked");
+    let foreign = holder(&root, "held");
+    let trunk = trunk();
+    let writer = trunk.segment_writer().expect("writer");
+    let mut slot = slot(&root, "held", &trunk, true);
+    assert!(matches!(
+        slot.poll(at(0), None),
+        Err(FsError::Locked { .. })
+    ));
+    assert_eq!(slot.retry_at(), Some(at(1)));
+    let published = u32::try_from(CAPACITY * 2).expect("count");
+    for seq in 1..=published {
+        writer
+            .try_publish_segment(segment(seq))
+            .expect("publication is never held by a waiting recorder");
+    }
+    drop(foreign);
+    slot.poll(at(1), None).expect("start");
+    assert!(slot.is_started());
+    let kept: Vec<u32> =
+        (published - u32::try_from(CAPACITY).expect("cap") + 1..=published).collect();
+    assert_eq!(archived(&root, "held"), kept);
+    let mut gaps = 0;
+    while let Some(event) = slot.poll_event() {
+        if let WriterEvent::Gap { skipped } = event {
+            gaps += skipped;
+        }
+    }
+    assert_eq!(gaps, u64::try_from(CAPACITY).expect("cap"));
+    cleanup(&root);
+}
+
+/// The lock backoff starts at `first`, grows by `growth` and stops at `max`;
+/// a poll before the attempt is due makes none.
+#[test]
+fn the_lock_backoff_grows_to_its_cap() {
+    let root = temp_dir("slot-backoff");
+    let _foreign = holder(&root, "back");
+    let trunk = trunk();
+    let mut slot = slot(&root, "back", &trunk, false);
+    assert!(slot.needs_poll(at(0), None));
+    assert!(slot.poll(at(0), None).is_err());
+    assert!(!slot.needs_poll(at(0), None));
+    slot.poll(at(0), None).expect("not due");
+    assert_eq!(slot.retry_at(), Some(at(1)));
+    assert!(slot.poll(at(1), None).is_err());
+    assert_eq!(slot.retry_at(), Some(at(3)));
+    assert!(slot.poll(at(3), None).is_err());
+    assert_eq!(slot.retry_at(), Some(at(6)));
+    assert!(slot.poll(at(6), None).is_err());
+    assert_eq!(slot.retry_at(), Some(at(9)));
+    cleanup(&root);
+}
+
+/// `finish` closes the open period and hands the directory lock to the next
+/// run of the same archive without releasing it: a third recorder is refused
+/// before, during and after the handover, and the new run records into a new
+/// period.
+#[test]
+fn finish_hands_the_lock_to_the_next_run_without_releasing_it() {
+    let root = temp_dir("slot-handover");
+    let refused = || {
+        matches!(
+            FsRecorder::new(
+                &root,
+                ArchiveName::new("succ").expect("name"),
+                config(ArchiveContainer::Ts, 2, periods(10)),
+                &trunk(),
+            ),
+            Err(FsError::Locked { .. })
+        )
+    };
+    let first_trunk = trunk();
+    let mut first = slot(&root, "succ", &first_trunk, false);
+    first.poll(at(0), None).expect("start");
+    first_trunk
+        .segment_writer()
+        .expect("writer")
+        .publish_segment(segment(1))
+        .expect("publish");
+    assert!(refused());
+    let handover = first.finish(1, at(0), None);
+    assert!(handover.is_clean(), "{handover:?}");
+    let p0 = std::fs::read_to_string(root.join("succ").join("p0.m3u8")).expect("p0");
+    assert!(p0.ends_with("#EXT-X-ENDLIST\n"), "{p0}");
+    assert!(refused(), "the lock was never released");
+
+    let second_trunk = trunk();
+    let mut second = slot(&root, "succ", &second_trunk, false);
+    second.take_over(handover).expect("same archive");
+    assert!(refused(), "the lock was never released");
+    second_trunk
+        .segment_writer()
+        .expect("writer")
+        .publish_segment(segment(2))
+        .expect("publish");
+    second.poll(at(0), None).expect("start");
+    assert!(second.is_started());
+    assert!(root.join("succ").join("p1.m3u8").exists());
+    assert_eq!(archived(&root, "succ"), [1, 2]);
+    assert!(refused());
+    drop(second);
+    assert!(!refused(), "dropping the slot releases the lock");
+    cleanup(&root);
+}
+
+/// A handover of another archive is refused, and its lock released.
+#[test]
+fn a_handover_of_another_archive_is_refused() {
+    let root = temp_dir("slot-mismatch");
+    let trunk = trunk();
+    let mut first = slot(&root, "one", &trunk, false);
+    first.poll(at(0), None).expect("start");
+    let handover = first.finish(1, at(0), None);
+    let mut other = slot(&root, "two", &trunk, false);
+    let refused = other.take_over(handover).expect_err("another archive");
+    assert_eq!(refused.from.as_str(), "one");
+    assert_eq!(refused.to.as_str(), "two");
+    drop(holder(&root, "one"));
+    cleanup(&root);
+}
+
+/// A slot finished while another recorder still holds its archive archives
+/// nothing and reports every segment it saw as lost, never silently.
+#[test]
+fn a_slot_that_never_starts_reports_every_segment_lost() {
+    let root = temp_dir("slot-never");
+    let _foreign = holder(&root, "never");
+    let trunk = trunk();
+    let writer = trunk.segment_writer().expect("writer");
+    let slot = slot(&root, "never", &trunk, false);
+    for seq in 1..=3 {
+        writer.publish_segment(segment(seq)).expect("publish");
+    }
+    let handover = slot.finish(2, at(0), None);
+    assert_eq!(handover.lost(), 3);
+    assert!(matches!(handover.error(), Some(FsError::Locked { .. })));
+    assert!(!handover.is_clean());
+    cleanup(&root);
+}

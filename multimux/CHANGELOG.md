@@ -9,6 +9,15 @@
 
 ### Fixed
 
+- A DVR recorder that could not take its archive directory's lock (a second
+  multimux on the same `archive_root`, or a removed route's recorder still
+  alive) kept a pinned Trunk cursor, so under `overrun: "stall"` live segment
+  publication stalled until the media plane force-expired the pin. A waiting
+  recorder now pins nothing: once it holds the lock it archives what the live
+  ring still holds, and what the ring evicted meanwhile is counted in
+  `multimux_dvr_gap_segments_total`. A recorder finished before it ever started
+  counts every segment it saw there too.
+
 - An EIT programme change on an SRT, UDP or HTTP-pull TS ingest no longer
   closes the DVR period (its `#EXT-X-ENDLIST` append and `fsync`) on the async
   ingest task while the route's programs lock is held: the ingest path only
