@@ -1959,6 +1959,45 @@ mod tests {
         cleanup(&tmp);
     }
 
+    /// #4216: a segment whose timing tag is missing is served, not refused
+    /// with the rest of its period.
+    #[tokio::test]
+    async fn a_period_with_an_untimed_segment_is_served_whole() {
+        let tmp = temp_dir();
+        crate::testutil::record_archive_run(
+            &tmp,
+            "untimed",
+            Container::Fmp4,
+            0,
+            &[(1, 0x11), (2, 0x22), (3, 0x33)],
+        );
+        let playlist = tmp.join("untimed").join("p0.m3u8");
+        let text = std::fs::read_to_string(&playlist).expect("playlist");
+        let mut seen = 0;
+        let stripped: String = text
+            .lines()
+            .filter(|line| {
+                let timing = line.starts_with("#EXT-X-RUSTBROADCAST-TIMING:");
+                seen += usize::from(timing);
+                !(timing && seen == 2)
+            })
+            .map(|line| format!("{line}\n"))
+            .collect();
+        assert_eq!(stripped.matches("RUSTBROADCAST-TIMING").count(), 2);
+        std::fs::write(&playlist, stripped).expect("write");
+        let route = archive_route(&tmp, "untimed");
+        let resp = vod_playlist(
+            State(route),
+            Path("p0.m3u8".to_string()),
+            Query(ProgramSelector::default()),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = body_string(resp).await;
+        assert_eq!(body.matches("#EXTINF").count(), 3, "{body}");
+        cleanup(&tmp);
+    }
+
     #[tokio::test]
     async fn catchup_resource_unmatched_filename_404() {
         let route = Arc::new(

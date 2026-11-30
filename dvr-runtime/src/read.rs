@@ -6,8 +6,9 @@
 //! [`broadcast_hls::MediaPlaylist::parse_with_options`] with the timing tag
 //! declared segment-scoped, and validates every archive invariant: the marker
 //! tag matches the file, every segment's URI is the period's own media file,
-//! its byte range is explicit, its timing tag is exactly one and its sequence
-//! is continuous, and no segment carries a gap, a key or a part. A failure
+//! its byte range is explicit, it carries at most one timing tag (a segment
+//! without one is read as untimed and counted in
+//! [`PeriodPlaylist::untimed_segments`]) and its sequence is continuous, and no segment carries a gap, a key or a part. A failure
 //! makes that one period unreadable; it never affects another period.
 
 use std::num::NonZeroU64;
@@ -50,6 +51,10 @@ pub struct ArchivedSegment {
     /// The wall-clock time the segment was recorded with, if the host
     /// supplied one.
     pub wall: Option<jiff::Timestamp>,
+    /// Whether the playlist recorded this segment's Trunk timing. An untimed
+    /// segment's duration is its `EXTINF` and its start follows the
+    /// previous segment's end (the first one starts at zero).
+    pub timed: bool,
 }
 
 /// One programme boundary an archive playlist records.
@@ -89,6 +94,9 @@ pub struct PeriodPlaylist {
     /// Incomplete final records discarded (a record whose URI line never
     /// landed): zero or one.
     pub torn_records: usize,
+    /// Segments the playlist carries no timing tag for, read as untimed (see
+    /// [`ArchivedSegment::timed`]).
+    pub untimed_segments: usize,
 }
 
 /// A tag an archive period never carries.
@@ -144,9 +152,9 @@ pub enum PlaylistError {
         /// The file's period number.
         file: u32,
     },
-    /// A segment has no timing tag, or more than one.
-    #[error("segment {index} has no exactly-one timing tag")]
-    MissingTiming {
+    /// A segment carries more than one timing tag.
+    #[error("segment {index} has more than one timing tag")]
+    DuplicateTiming {
         /// The segment's playlist index.
         index: usize,
     },
@@ -273,6 +281,7 @@ impl ArchivedSegment {
             span,
             init: None,
             wall: None,
+            timed: true,
         }
     }
 
@@ -712,6 +721,8 @@ pub fn parse_period_playlist(
     let mut segments = Vec::with_capacity(playlist.segments.len());
     let mut programmes = Vec::new();
     let mut previous_end = None;
+    let mut previous_timing: Option<(Timestamp, Duration)> = None;
+    let mut untimed_segments = 0usize;
     for (index, segment) in playlist.segments.iter().enumerate() {
         let position = playlist
             .msn
@@ -746,23 +757,39 @@ pub fn parse_period_playlist(
         }
         previous_end = Some(byte_range.offset.saturating_add(byte_range.len.get()));
 
-        let timings: Vec<format::Timing> = segment
+        let timing_tags = segment
             .pre_tags
             .iter()
-            .filter_map(|tag| format::parse_timing(tag))
-            .collect();
-        if timings.len() != 1 {
-            return Err(PlaylistError::MissingTiming { index });
+            .filter(|tag| format::is_timing_tag(tag))
+            .count();
+        if timing_tags > 1 {
+            return Err(PlaylistError::DuplicateTiming { index });
         }
-        let timing = timings[0];
-        if timing.seq != position {
-            return Err(PlaylistError::SequenceMismatch { index });
-        }
-        let nanos = ticks_to_nanos(timing.dts, timing.timescale)
-            .ok_or(PlaylistError::MalformedTiming { index })?;
-        let duration = ticks_to_nanos(timing.dur, timing.timescale)
-            .map(Duration::from_nanos)
-            .ok_or(PlaylistError::MalformedTiming { index })?;
+        let (start, duration, timed) = if timing_tags == 0 {
+            let duration = Duration::try_from_secs_f64(segment.duration.get())
+                .map_err(|_| PlaylistError::MalformedTiming { index })?;
+            let start = previous_timing.map_or(Timestamp::ZERO, |(start, duration)| {
+                start.saturating_add(duration)
+            });
+            (start, duration, false)
+        } else {
+            let timing = segment
+                .pre_tags
+                .iter()
+                .find_map(|tag| format::parse_timing(tag))
+                .ok_or(PlaylistError::MalformedTiming { index })?;
+            if timing.seq != position {
+                return Err(PlaylistError::SequenceMismatch { index });
+            }
+            let nanos = ticks_to_nanos(timing.dts, timing.timescale)
+                .ok_or(PlaylistError::MalformedTiming { index })?;
+            let duration = ticks_to_nanos(timing.dur, timing.timescale)
+                .map(Duration::from_nanos)
+                .ok_or(PlaylistError::MalformedTiming { index })?;
+            (Timestamp::from_nanos(nanos), duration, true)
+        };
+        previous_timing = Some((start, duration));
+        untimed_segments += usize::from(!timed);
         let init = if container == ArchiveContainer::Fmp4 {
             let map = segment
                 .map
@@ -792,13 +819,14 @@ pub fn parse_period_playlist(
         }
         segments.push(ArchivedSegment {
             seq: SegmentSeq::new(seq),
-            start: Timestamp::from_nanos(nanos),
+            start,
             duration,
             discontinuous: segment.discontinuous,
             period,
             span: byte_range,
             init,
             wall: segment.program_date_time.map(|pdt| pdt.timestamp()),
+            timed,
         });
     }
     Ok(PeriodPlaylist {
@@ -807,6 +835,7 @@ pub fn parse_period_playlist(
         closed: playlist.endlist,
         torn_bytes,
         torn_records,
+        untimed_segments,
     })
 }
 

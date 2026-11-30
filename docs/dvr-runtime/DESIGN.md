@@ -248,7 +248,7 @@ reads them.
 - `DTS`: `SegmentEntry::timeline_position` in `TIMESCALE` ticks.
 - `DUR`: `SegmentEntry::duration` in `TIMESCALE` ticks; a duration that does not fit `u64` ticks is refused at write.
 - `TIMESCALE`: `1000000000` in version 1 (the Trunk timeline is nanoseconds, so this is exact); non-zero required.
-A segment without exactly one timing tag is `PlaylistError::MissingTiming { index }`.
+A segment without a timing tag is read as untimed (its duration is its `EXTINF`, its start follows the previous segment's end) and counted in `PeriodPlaylist::untimed_segments`; more than one tag is `PlaylistError::DuplicateTiming { index }`.
 
 ### 3.5 Programme boundaries
 
@@ -578,7 +578,7 @@ pub enum ArchiveError { Config(#[from] ConfigError), PlanPending, UnknownPlan { 
                         Render(#[from] broadcast_hls::Error) }
 pub enum PlaylistError { Hls(#[from] broadcast_hls::Error), NotAnArchive, UnsupportedVersion { found: u64 },
                          ContainerMismatch, PeriodMismatch { tag: u32, file: u32 },
-                         MissingTiming { index: usize }, MalformedTiming { index: usize },
+                         DuplicateTiming { index: usize }, MalformedTiming { index: usize },
                          SequenceMismatch { index: usize }, ForeignUri { index: usize },
                          MissingOffset { index: usize }, Overlap { index: usize }, MissingMap { index: usize },
                          Unsupported { index: usize, tag: UnsupportedTag }, RecordAfterEndlist, DuplicateEndlist,

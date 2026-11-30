@@ -38,6 +38,13 @@ All notable changes to this crate are documented here. The format follows
 
 ### Breaking
 
+- A segment with no `EXT-X-RUSTBROADCAST-TIMING` tag is read, not refused
+  (#4216): `read::ArchivedSegment::timed` is `false`, its duration is its
+  `EXTINF` and its start follows the previous segment's end (zero for the
+  first), and `read::PeriodPlaylist::untimed_segments` counts them. More
+  than one tag on a segment is `PlaylistError::DuplicateTiming` (was
+  `MissingTiming`, which also covered the missing tag); a malformed tag is
+  still `MalformedTiming`.
 - `fs::FsArchive` methods take `&self`: the parsed-playlist cache sits behind
   a short lock that is never held across file I/O or a parse, so a host needs
   no outer lock and a segment read does not wait for a playlist read.

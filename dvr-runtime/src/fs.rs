@@ -1198,6 +1198,7 @@ mod tests {
             closed: true,
             torn_bytes: 0,
             torn_records: 0,
+            untimed_segments: 0,
         })
     }
 

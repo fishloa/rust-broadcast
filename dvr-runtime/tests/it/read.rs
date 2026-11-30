@@ -224,14 +224,29 @@ fn a_sequence_mismatch_and_a_foreign_uri_are_typed() {
         ),
         Err(PlaylistError::ForeignUri { index: 0 })
     ));
-    let no_timing = golden.replace("#EXT-X-RUSTBROADCAST-TIMING:SEQ=120,DTS=240000000000,DUR=2000000000,TIMESCALE=1000000000\n", "");
+    let doubled = golden.replace(
+        "#EXT-X-RUSTBROADCAST-TIMING:SEQ=121",
+        "#EXT-X-RUSTBROADCAST-TIMING:SEQ=121,DTS=1,DUR=1,TIMESCALE=1\n#EXT-X-RUSTBROADCAST-TIMING:SEQ=121",
+    );
     assert!(matches!(
         parse_period_playlist(
             PeriodNum::new(4),
             ArchiveContainer::Fmp4,
-            no_timing.as_bytes()
+            doubled.as_bytes()
         ),
-        Err(PlaylistError::MissingTiming { index: 0 })
+        Err(PlaylistError::DuplicateTiming { index: 1 })
+    ));
+    let malformed = golden.replace(
+        "DUR=2000000000,TIMESCALE=1000000000\n#EXT-X-DISCONTINUITY",
+        "DUR=2000000000,TIMESCALE=0\n#EXT-X-DISCONTINUITY",
+    );
+    assert!(matches!(
+        parse_period_playlist(
+            PeriodNum::new(4),
+            ArchiveContainer::Fmp4,
+            malformed.as_bytes()
+        ),
+        Err(PlaylistError::MalformedTiming { index: 0 | 1 })
     ));
     let gap = golden.replace(
         "#EXT-X-RUSTBROADCAST-TIMING:SEQ=121",
@@ -466,4 +481,55 @@ fn a_playlist_with_typed_tags_renders_into_one_it_reads_back() {
             "{line} is written once:\n{rendered}"
         );
     }
+}
+
+fn untimed_middle() -> String {
+    let golden = test_fixtures::read_to_string("golden/dvr-runtime/p4.m3u8");
+    let untimed = golden.replace(
+        "#EXT-X-RUSTBROADCAST-TIMING:SEQ=121,DTS=242000000000,DUR=2000000000,TIMESCALE=1000000000\n",
+        "",
+    );
+    let third = "#EXT-X-RUSTBROADCAST-TIMING:SEQ=122,DTS=250000000000,DUR=2000000000,TIMESCALE=1000000000\n#EXTINF:2,\n#EXT-X-BYTERANGE:100@200000\np4.m4s\n#EXT-X-ENDLIST";
+    untimed.replace("#EXT-X-ENDLIST", third)
+}
+
+/// A segment with no timing tag is read, not refused: its duration is its
+/// `EXTINF`, its start follows the previous segment's end, and the playlist
+/// reports it. The timed segments around it keep their recorded timing.
+#[test]
+fn an_untimed_segment_between_timed_ones_is_read_and_reported() {
+    let text = untimed_middle();
+    let parsed = parse_period_playlist(PeriodNum::new(4), ArchiveContainer::Fmp4, text.as_bytes())
+        .expect("an untimed segment is readable");
+    assert_eq!(parsed.untimed_segments, 1);
+    let [first, middle, last] = parsed.segments.as_slice() else {
+        panic!("three segments, got {:?}", parsed.segments);
+    };
+    assert!(first.timed && !middle.timed && last.timed);
+    assert_eq!(first.start, Timestamp::from_nanos(240_000_000_000));
+    assert_eq!(middle.start, Timestamp::from_nanos(242_000_000_000));
+    assert_eq!(middle.duration, Duration::from_secs(2));
+    assert_eq!(last.start, Timestamp::from_nanos(250_000_000_000));
+    assert_eq!(
+        middle.seq,
+        SegmentSeq::new(121),
+        "the position still numbers it"
+    );
+}
+
+/// Catch-up planning lists the untimed segment in sequence like any other:
+/// the merge and the window use sequence numbers and durations, which an
+/// untimed segment has.
+#[test]
+fn catch_up_plans_over_an_untimed_segment() {
+    let text = untimed_middle();
+    let parsed = parse_period_playlist(PeriodNum::new(4), ArchiveContainer::Fmp4, text.as_bytes())
+        .expect("readable");
+    let planned = merge::<u8>(&parsed.segments, &[]);
+    let seqs: Vec<u32> = planned.iter().map(|s| s.seq.value()).collect();
+    assert_eq!(seqs, [120, 121, 122]);
+    assert_eq!(planned[1].duration, Duration::from_secs(2));
+    assert!(!planned[2].discontinuous, "a gap-free chain");
+    let windowed = window(&planned, Some(Duration::from_secs(3)));
+    assert_eq!(windowed.len(), 2);
 }
