@@ -307,38 +307,13 @@ impl Resource for ConditionalAccess {
     // No state carried between calls — the default `reset()` no-op applies.
 }
 
-const SECS_PER_DAY: u64 = 86_400;
-/// Seconds in one hour.
-const SECS_PER_HOUR: u64 = 3_600;
-/// Seconds in one minute.
-const SECS_PER_MINUTE: u64 = 60;
-/// Modified Julian Date of the Unix epoch (1970-01-01).
-const MJD_UNIX_EPOCH: u64 = 40_587;
-/// Shift placing the high byte of the 16-bit `MJD`.
-const MJD_HIGH_SHIFT: u32 = 8;
-/// Radix of a BCD digit.
-const BCD_RADIX: u64 = 10;
-/// Shift placing a BCD tens digit in its byte.
-const BCD_TENS_SHIFT: u32 = 4;
-
-fn bcd(v: u64) -> u8 {
-    (((v / BCD_RADIX) << BCD_TENS_SHIFT) | (v % BCD_RADIX)) as u8
-}
-
 /// Encode a Unix timestamp as the 5-byte DVB `UTC_time` (MJD `[15:0]` + BCD
 /// HH:MM:SS), per EN 300 468 Annex C. `None` outside the 16-bit MJD range
 /// (before 1858-11-17, or from MJD 65536 = 2141-09-10 on), which the wire
 /// format cannot express.
 fn unix_to_mjd_bcd(unix_secs: u64) -> Option<[u8; UTC_TIME_LEN]> {
-    let mjd = u16::try_from(MJD_UNIX_EPOCH + unix_secs / SECS_PER_DAY).ok()?;
-    let sod = unix_secs % SECS_PER_DAY;
-    Some([
-        (mjd >> MJD_HIGH_SHIFT) as u8,
-        mjd as u8,
-        bcd(sod / SECS_PER_HOUR),
-        bcd((sod % SECS_PER_HOUR) / SECS_PER_MINUTE),
-        bcd(sod % SECS_PER_MINUTE),
-    ])
+    let secs = i64::try_from(unix_secs).ok()?;
+    broadcast_common::time::encode_mjd_bcd_utc(jiff::Timestamp::from_second(secs).ok()?)
 }
 
 /// The host clock as a 5-byte DVB `UTC_time`, or `None` when the clock reads
@@ -1199,11 +1174,25 @@ mod tests {
 
     #[test]
     fn mjd_bcd_encoding_is_correct() {
+        const SECS_PER_DAY: u64 = 86_400;
         // Unix epoch 1970-01-01 00:00:00 → MJD 40587 (0x9E8B), 00:00:00.
         assert_eq!(unix_to_mjd_bcd(0), Some([0x9E, 0x8B, 0x00, 0x00, 0x00]));
         // 1970-01-02 13:45:09 → MJD 40588 (0x9E8C), BCD 13 45 09.
         let secs = SECS_PER_DAY + 13 * 3600 + 45 * 60 + 9;
         assert_eq!(unix_to_mjd_bcd(secs), Some([0x9E, 0x8C, 0x13, 0x45, 0x09]));
+    }
+
+    #[test]
+    fn mjd_bcd_encoding_matches_day_arithmetic_across_the_range() {
+        const SECS_PER_DAY: u64 = 86_400;
+        const MJD_UNIX_EPOCH: u64 = 40_587;
+        const LAST_DAY: u64 = 65_535 - MJD_UNIX_EPOCH;
+        for day in (0..=LAST_DAY).step_by(37).chain([LAST_DAY]) {
+            let out = unix_to_mjd_bcd(day * SECS_PER_DAY + 86_399).unwrap();
+            let mjd = u16::from_be_bytes([out[0], out[1]]);
+            assert_eq!(u64::from(mjd), MJD_UNIX_EPOCH + day);
+            assert_eq!(out[2..], [0x23, 0x59, 0x59]);
+        }
     }
 
     #[test]
