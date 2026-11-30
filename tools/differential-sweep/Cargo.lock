@@ -842,6 +842,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "broadcast-hls",
+ "broadcast-matroska",
  "bytes",
  "caption-convert",
  "container-probe",
