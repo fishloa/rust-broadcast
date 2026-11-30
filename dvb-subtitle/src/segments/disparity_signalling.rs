@@ -6,7 +6,6 @@
 use crate::error::{Error, Result};
 use crate::segments::{
     PAGE_ID_LEN, PAGE_ID_OFFSET, SEGMENT_LENGTH_LEN, SEGMENT_LENGTH_OFFSET, SEGMENT_TYPE_OFFSET,
-    be_u16,
 };
 
 /// Offsets of the three bytes of `interval_duration`.
@@ -331,8 +330,8 @@ impl<'a> Parse<'a> for DisparitySignallingSegment {
         if bytes[SEGMENT_TYPE_OFFSET] != SEGMENT_TYPE {
             return Err(Error::UnknownSegmentType(bytes[SEGMENT_TYPE_OFFSET]));
         }
-        let page_id = be_u16(bytes, PAGE_ID_OFFSET);
-        let segment_length = be_u16(bytes, SEGMENT_LENGTH_OFFSET) as usize;
+        let page_id = broadcast_core::wire::u16_at(bytes, PAGE_ID_OFFSET);
+        let segment_length = broadcast_core::wire::u16_at(bytes, SEGMENT_LENGTH_OFFSET) as usize;
         let total = HEADER_LEN + segment_length;
         need_in(bytes, total, "disparity_signalling_segment data")?;
         let body = &bytes[HEADER_LEN..HEADER_LEN + segment_length];
@@ -380,8 +379,8 @@ impl<'a> Parse<'a> for DisparitySignallingSegment {
                 need_in(body, pos + entry_len, "subregion entry")?;
 
                 let (hpos, width) = if has_pos {
-                    let h = be_u16(body, pos);
-                    let w = be_u16(body, pos + SUBREGION_WIDTH_OFFSET);
+                    let h = broadcast_core::wire::u16_at(body, pos);
+                    let w = broadcast_core::wire::u16_at(body, pos + SUBREGION_WIDTH_OFFSET);
                     pos += SUBREGION_POSITION_LEN;
                     (Some(h), Some(w))
                 } else {
