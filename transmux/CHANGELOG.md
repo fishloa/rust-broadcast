@@ -15,8 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reader's damage reports and the init's track set). `ProtectedTracks` is the
   caller's choice between reporting a sample-encrypted track (`Report`) and
   keeping it (`Keep`); `skipped_from_reason` is the one `SkippedTrack` mapping.
-  The DASH, Smooth and HLS clients each carried their own copy of this fold
-  (issue #4244).
+  The DASH, Smooth and HLS clients each carried their own copy of this fold;
+  the DASH client's five fold tests moved onto the stage with it (issue #4244).
 - `complete_avc_config`: completes an RTP-delivered AVC track's empty `avcC`
   from the SPS/PPS pair carried in band in an access unit (RFC 6184 §5.1), the
   one rule the WHIP and RTSP paths share.
