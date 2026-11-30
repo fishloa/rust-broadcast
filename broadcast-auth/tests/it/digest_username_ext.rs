@@ -1,5 +1,5 @@
 //! Digest `username*` (RFC 7616 §3.4.4, RFC 8187 ext-value).
-use broadcast_auth::{AuthResult, Credentials, RequestContext, Verifier};
+use broadcast_auth::{AuthResult, RequestContext, Verifier};
 use md5::{Digest as _, Md5};
 
 const REALM: &str = "cameras";
@@ -12,14 +12,7 @@ fn md5_hex(s: &str) -> String {
 }
 
 fn verifier(user: &str) -> Verifier {
-    Verifier::new(
-        Credentials::Digest {
-            username: user.into(),
-            password: "pw".into(),
-        },
-        REALM,
-    )
-    .expect("OS random source")
+    Verifier::digest(user, "pw", REALM, crate::support::DIGEST).expect("OS random source")
 }
 
 /// A correctly-hashed header whose username parameter text is `user_param`

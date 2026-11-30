@@ -82,7 +82,7 @@
 //! HMAC-SHA256(secret, issue-time ‖ issue-sequence)`, hex-encoded, where
 //! `secret` is drawn from the OS RNG once per verifier. A nonce is accepted
 //! only if its HMAC checks out and it is younger than
-//! [`DIGEST_NONCE_LIFETIME`]. Expiry is absolute; a correctly answered but
+//! [`DigestLimits::nonce_lifetime`]. Expiry is absolute; a correctly answered but
 //! expired nonce is reported via [`Verifier::challenge_for`], whose challenge
 //! then carries `stale=true`, so a compliant client retries with the new
 //! nonce without re-prompting (RFC 7616 §3.3). Callers should answer a `401`
@@ -93,8 +93,7 @@
 //! RFC 4303 §3.4.3 anti-replay window), so requests pipelined on one pair may
 //! arrive out of order, but no `nc` is accepted twice and one more than
 //! [`NC_WINDOW`] below the highest is refused. At most
-//! [`DIGEST_NC_TRACK_CAP`] pairs are tracked by default
-//! ([`Verifier::with_digest_nc_capacity`] changes it); past that the
+//! [`DigestLimits::nc_capacity`] pairs are tracked; past that the
 //! least-recently-used pair is dropped, and any pair not in the table whose
 //! nonce was issued no later than a dropped live one is answered as stale, so
 //! a dropped pair can never be replayed.
@@ -199,17 +198,22 @@ pub struct Verifier {
 /// The time source a [`Verifier`] reads nonce ages from.
 type Clock = Box<dyn Fn() -> jiff::Timestamp + Send + Sync>;
 
-/// How long an issued Digest nonce is accepted, measured from issue (RFC 7616
-/// §5.4 leaves the lifetime to the server). An older nonce is refused, and
-/// [`Verifier::challenge_for`] answers it with `stale=true` so the client
-/// retries silently with a fresh nonce.
-pub const DIGEST_NONCE_LIFETIME: Duration = Duration::from_secs(3600);
-
-/// Default number of `(nonce, cnonce)` pairs a Digest [`Verifier`] tracks
-/// (see [`Verifier::with_digest_nc_capacity`]). Each tracked pair costs about
-/// 128 bytes (a 32-byte key hash stored twice, 28 bytes of counters, and
-/// hash-map/B-tree overhead), so the default is roughly 8 MiB at most.
-pub const DIGEST_NC_TRACK_CAP: usize = 65_536;
+/// The two numbers a Digest [`Verifier`] needs, both chosen by the caller
+/// (RFC 7616 §5.4 leaves the nonce lifetime to the server).
+///
+/// `nonce_lifetime` is how long an issued nonce is accepted, measured from
+/// issue: an older nonce is refused, and [`Verifier::challenge_for`] answers
+/// it with `stale=true` so the client retries silently with a fresh nonce.
+/// `nc_capacity` is how many `(nonce, cnonce)` pairs are tracked for replay
+/// protection (minimum 1); each costs about 128 bytes (a 32-byte key hash
+/// stored twice, 28 bytes of counters, and hash-map/B-tree overhead).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DigestLimits {
+    /// How long an issued nonce is accepted.
+    pub nonce_lifetime: Duration,
+    /// How many `(nonce, cnonce)` pairs are tracked.
+    pub nc_capacity: usize,
+}
 
 /// Width of the per-pair `nc` anti-replay window: how far below the highest
 /// accepted `nc` a not-yet-seen `nc` is still accepted (RFC 4303 §3.4.3).
@@ -246,6 +250,7 @@ const PCT_SECOND_DIGIT_OFFSET: usize = 2;
 /// Digest nonce secret plus the per-`(nonce, cnonce)` `nc` table.
 struct DigestNonces {
     secret: [u8; NONCE_SECRET_LEN],
+    lifetime_secs: u64,
     seen: Mutex<NcTable>,
 }
 
@@ -336,20 +341,26 @@ fn pair_key(nonce: &str, cnonce: &str) -> PairKey {
 }
 
 impl DigestNonces {
-    fn new() -> crate::Result<Self> {
-        Self::from_source(|bytes| getrandom::fill(bytes).map_err(|_| crate::Error::RandomSource))
+    fn new(limits: DigestLimits) -> crate::Result<Self> {
+        Self::from_source(limits, |bytes| {
+            getrandom::fill(bytes).map_err(|_| crate::Error::RandomSource)
+        })
     }
 
     /// A table whose nonce-signing secret `fill` writes; a failing source is the typed error,
     /// never a fixed or partial secret.
-    fn from_source(fill: impl FnOnce(&mut [u8]) -> crate::Result<()>) -> crate::Result<Self> {
+    fn from_source(
+        limits: DigestLimits,
+        fill: impl FnOnce(&mut [u8]) -> crate::Result<()>,
+    ) -> crate::Result<Self> {
         let mut secret = [0u8; NONCE_SECRET_LEN];
         fill(&mut secret)?;
         Ok(DigestNonces {
             secret,
+            lifetime_secs: limits.nonce_lifetime.as_secs(),
             seen: Mutex::new(NcTable {
                 entries: LruCache::unbounded(),
-                capacity: DIGEST_NC_TRACK_CAP,
+                capacity: limits.nc_capacity.max(1),
                 floor_seq: 0,
                 next_seq: 0,
                 latest_issue_time: 0,
@@ -359,10 +370,6 @@ impl DigestNonces {
 
     fn table(&self) -> std::sync::MutexGuard<'_, NcTable> {
         self.seen.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn set_capacity(&self, capacity: usize) {
-        self.table().capacity = capacity.max(1);
     }
 
     /// `clock_secs`, clamped so it never runs behind a nonce already issued.
@@ -418,8 +425,8 @@ impl DigestNonces {
         })
     }
 
-    fn is_expired(issued: u64, now_secs: u64) -> bool {
-        now_secs.saturating_sub(issued) >= DIGEST_NONCE_LIFETIME.as_secs()
+    fn is_expired(&self, issued: u64, now_secs: u64) -> bool {
+        now_secs.saturating_sub(issued) >= self.lifetime_secs
     }
 
     /// Records `nc` for `key`; `false` when it was already seen, falls below
@@ -440,7 +447,7 @@ impl DigestNonces {
             let Some((_, dropped)) = table.entries.pop_lru() else {
                 break;
             };
-            if !Self::is_expired(dropped.stamp.time, now_secs) {
+            if !self.is_expired(dropped.stamp.time, now_secs) {
                 table.floor_seq = table.floor_seq.max(dropped.stamp.seq.saturating_add(1));
             }
         }
@@ -480,14 +487,12 @@ impl Verifier {
     /// no realm parameter in this crate's minimal challenge, see
     /// [`Self::challenge`]).
     ///
-    /// For `Credentials::Digest`, a random nonce-signing secret is generated
-    /// now; every [`Self::challenge`] then issues a fresh, time-limited nonce
-    /// (see the module docs' nonce handling).
+    /// `Credentials::Digest` needs the caller's nonce limits: build it with
+    /// [`Self::digest`] (see the module docs' nonce handling).
     ///
     /// # Errors
     ///
-    /// [`crate::Error::RandomSource`] when the OS random source is unavailable (Digest only: the
-    /// other schemes draw no randomness); no verifier is built with a predictable secret.
+    /// [`crate::Error::DigestLimitsRequired`] for `Credentials::Digest`.
     pub fn new(credentials: Credentials, realm: impl Into<String>) -> crate::Result<Self> {
         // Stored in the form it is rendered in, so the realm a client echoes
         // back (and hashes into HA1) is the realm the server compares.
@@ -502,18 +507,38 @@ impl Verifier {
                 password: core::mem::take(password),
                 realm,
             },
-            Credentials::Digest { username, password } => VerifierScheme::Digest {
-                username: core::mem::take(username),
-                password: core::mem::take(password),
-                realm,
-                nonces: DigestNonces::new()?,
-            },
+            Credentials::Digest { .. } => return Err(crate::Error::DigestLimitsRequired),
             Credentials::Bearer { token } => VerifierScheme::Bearer {
                 token: core::mem::take(token),
             },
         };
         Ok(Verifier {
             scheme,
+            clock: default_clock(),
+        })
+    }
+
+    /// Builds a Digest verifier for `username`/`password` and `realm`, with the
+    /// nonce lifetime and replay-table size the caller chose (see
+    /// [`DigestLimits`]). A random nonce-signing secret is generated now.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::Error::RandomSource`] when the OS random source is unavailable;
+    /// no verifier is built with a predictable secret.
+    pub fn digest(
+        username: impl Into<String>,
+        password: impl Into<String>,
+        realm: impl Into<String>,
+        limits: DigestLimits,
+    ) -> crate::Result<Self> {
+        Ok(Verifier {
+            scheme: VerifierScheme::Digest {
+                username: username.into(),
+                password: password.into(),
+                realm: sanitize_realm(&realm.into()),
+                nonces: DigestNonces::new(limits)?,
+            },
             clock: default_clock(),
         })
     }
@@ -530,16 +555,6 @@ impl Verifier {
 
     fn now_secs(&self) -> u64 {
         unix_secs((self.clock)())
-    }
-
-    /// Sets how many `(nonce, cnonce)` pairs a Digest verifier tracks
-    /// (default [`DIGEST_NC_TRACK_CAP`], minimum 1; see the module docs).
-    /// No effect on other schemes.
-    pub fn with_digest_nc_capacity(self, capacity: usize) -> Self {
-        if let VerifierScheme::Digest { nonces, .. } = &self.scheme {
-            nonces.set_capacity(capacity);
-        }
-        self
     }
 
     /// Builds a verifier for the reverse-proxy forwarded-auth scheme (see the
@@ -698,7 +713,7 @@ impl Verifier {
                 trusted_proxies,
                 ..
             } => verify_forwarded(ctx, user_header, trusted_proxies),
-            VerifierScheme::SignedUrl { keys } => signed_url::verify(ctx, keys),
+            VerifierScheme::SignedUrl { keys } => signed_url::verify(ctx, keys, self.now_secs()),
         };
         if ok {
             AuthResult::Ok
@@ -970,7 +985,7 @@ fn check_digest(
         return DigestCheck::Reject;
     }
     let key = pair_key(nonce, cnonce);
-    if DigestNonces::is_expired(stamp.time, now_secs) || nonces.below_floor(&key, stamp) {
+    if nonces.is_expired(stamp.time, now_secs) || nonces.below_floor(&key, stamp) {
         return DigestCheck::Stale;
     }
     DigestCheck::Accept { key, stamp, nc }
@@ -1067,6 +1082,11 @@ fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
 
 #[cfg(test)]
 mod tests {
+    const TEST_DIGEST: DigestLimits = DigestLimits {
+        nonce_lifetime: Duration::from_secs(3600),
+        nc_capacity: 65_536,
+    };
+
     use super::*;
     use crate::{Credentials, RequestContext, respond};
 
@@ -1077,8 +1097,11 @@ mod tests {
     /// touching an old pair must protect it.
     #[test]
     fn recently_used_pair_survives_eviction() {
-        let nonces = DigestNonces::new().expect("OS random source");
-        nonces.set_capacity(2);
+        let nonces = DigestNonces::new(DigestLimits {
+            nc_capacity: 2,
+            ..TEST_DIGEST
+        })
+        .expect("OS random source");
         let stamp = |seq| NonceStamp { time: 100, seq };
         let (a, b, c) = (
             pair_key("n1", "c"),
@@ -1103,7 +1126,7 @@ mod tests {
 
     #[test]
     fn nonce_is_96_lowercase_hex_and_round_trips() {
-        let nonces = DigestNonces::new().expect("OS random source");
+        let nonces = DigestNonces::new(TEST_DIGEST).expect("OS random source");
         let nonce = nonces.issue(1_000);
         assert_eq!(nonce.len(), NONCE_LEN * 2);
         assert!(
@@ -1131,7 +1154,7 @@ mod tests {
     /// nonces issued before and after the change verify against each other.
     #[test]
     fn nonce_mac_matches_variable_length_keying() {
-        let nonces = DigestNonces::new().expect("OS random source");
+        let nonces = DigestNonces::new(TEST_DIGEST).expect("OS random source");
         let signed = b"issue-time||issue-seq";
         let reference = {
             let mut m = <Hmac<Sha256> as KeyInit>::new_from_slice(&nonces.secret).unwrap();
@@ -1187,14 +1210,7 @@ mod tests {
 
     #[test]
     fn digest_challenge_carries_realm_nonce_qop_algorithm() {
-        let v = Verifier::new(
-            Credentials::Digest {
-                username: "admin".into(),
-                password: "12345".into(),
-            },
-            REALM,
-        )
-        .expect("OS random source");
+        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST).expect("OS random source");
         let challenge = v.challenge();
         assert!(challenge.starts_with("Digest "), "got: {challenge}");
         for needle in [
@@ -1218,14 +1234,7 @@ mod tests {
 
     #[test]
     fn digest_challenges_issue_distinct_nonces() {
-        let v = Verifier::new(
-            Credentials::Digest {
-                username: "admin".into(),
-                password: "12345".into(),
-            },
-            REALM,
-        )
-        .expect("OS random source");
+        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST).expect("OS random source");
         assert_ne!(v.challenge(), v.challenge());
     }
 
@@ -1255,14 +1264,7 @@ mod tests {
 
     #[test]
     fn digest_respond_to_challenge_verifies_ok() {
-        let v = Verifier::new(
-            Credentials::Digest {
-                username: "admin".into(),
-                password: "12345".into(),
-            },
-            REALM,
-        )
-        .expect("OS random source");
+        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST).expect("OS random source");
         let ctx = RequestContext::new("DESCRIBE", "rtsp://cam/live");
         let header = respond(&v.challenge(), &ctx, Credentials::new("admin", "12345")).unwrap();
         assert_eq!(
@@ -1312,14 +1314,7 @@ mod tests {
 
     #[test]
     fn digest_wrong_password_is_unauthorized() {
-        let v = Verifier::new(
-            Credentials::Digest {
-                username: "admin".into(),
-                password: "12345".into(),
-            },
-            REALM,
-        )
-        .expect("OS random source");
+        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST).expect("OS random source");
         let ctx = RequestContext::new("DESCRIBE", "rtsp://cam/live");
         let header = respond(&v.challenge(), &ctx, Credentials::new("admin", "WRONG")).unwrap();
         assert_eq!(
@@ -1333,14 +1328,7 @@ mod tests {
         // A digest response computed for one URI must not verify against a
         // different URI the caller passes to `verify` (RFC 7616 SHOULD-check
         // that the header's `uri` matches the actual request).
-        let v = Verifier::new(
-            Credentials::Digest {
-                username: "admin".into(),
-                password: "12345".into(),
-            },
-            REALM,
-        )
-        .expect("OS random source");
+        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST).expect("OS random source");
         let ctx = RequestContext::new("DESCRIBE", "rtsp://cam/live");
         let header = respond(&v.challenge(), &ctx, Credentials::new("admin", "12345")).unwrap();
         assert_eq!(
@@ -1361,14 +1349,7 @@ mod tests {
     /// the true client computation.
     #[test]
     fn digest_accepts_absolute_form_client_uri_matching_request_path() {
-        let v = Verifier::new(
-            Credentials::Digest {
-                username: "admin".into(),
-                password: "12345".into(),
-            },
-            REALM,
-        )
-        .expect("OS random source");
+        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST).expect("OS random source");
         let client_ctx = RequestContext::new("GET", "http://cam.local/stream/media.m3u8");
         let header = respond(
             &v.challenge(),
@@ -1405,14 +1386,7 @@ mod tests {
     /// — this test must fail if that guard is ever dropped.
     #[test]
     fn digest_rejects_absolute_form_uri_with_wrong_path() {
-        let v = Verifier::new(
-            Credentials::Digest {
-                username: "admin".into(),
-                password: "12345".into(),
-            },
-            REALM,
-        )
-        .expect("OS random source");
+        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST).expect("OS random source");
         let client_ctx = RequestContext::new("GET", "http://cam.local/other/path");
         let header = respond(
             &v.challenge(),
@@ -1430,14 +1404,7 @@ mod tests {
     /// all): a client claiming a different path outright must be rejected.
     #[test]
     fn digest_rejects_origin_form_uri_with_wrong_path() {
-        let v = Verifier::new(
-            Credentials::Digest {
-                username: "admin".into(),
-                password: "12345".into(),
-            },
-            REALM,
-        )
-        .expect("OS random source");
+        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST).expect("OS random source");
         let client_ctx = RequestContext::new("GET", "/other/path");
         let header = respond(
             &v.challenge(),
@@ -1740,14 +1707,7 @@ mod tests {
                 REALM,
             )
             .expect("OS random source"),
-            Verifier::new(
-                Credentials::Digest {
-                    username: "u".into(),
-                    password: "p".into(),
-                },
-                REALM,
-            )
-            .expect("OS random source"),
+            Verifier::digest("u", "p", REALM, TEST_DIGEST).expect("OS random source"),
         ];
         let headers: &[(&str, &str)] = &[
             ("Authorization", "Bearer tok"),
@@ -1794,14 +1754,7 @@ mod tests {
     // `verify_digest` is ever removed.
     #[test]
     fn oversized_digest_header_is_rejected_not_parsed() {
-        let v = Verifier::new(
-            Credentials::Digest {
-                username: "admin".into(),
-                password: "12345".into(),
-            },
-            REALM,
-        )
-        .expect("OS random source");
+        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST).expect("OS random source");
         let mut huge = String::from("Digest ");
         for i in 0..(MAX_DIGEST_FIELDS + 1) {
             if i > 0 {
@@ -1817,20 +1770,21 @@ mod tests {
     }
 
     fn digest_verifier_at(now: std::sync::Arc<std::sync::atomic::AtomicU64>) -> Verifier {
-        Verifier::new(
-            Credentials::Digest {
-                username: "admin".into(),
-                password: "12345".into(),
-            },
-            REALM,
-        )
-        .expect("OS random source")
-        .with_clock(move || {
-            jiff::Timestamp::from_second(
-                i64::try_from(now.load(std::sync::atomic::Ordering::SeqCst)).unwrap_or(0),
-            )
-            .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
-        })
+        digest_verifier_with(now, TEST_DIGEST)
+    }
+
+    fn digest_verifier_with(
+        now: std::sync::Arc<std::sync::atomic::AtomicU64>,
+        limits: DigestLimits,
+    ) -> Verifier {
+        Verifier::digest("admin", "12345", REALM, limits)
+            .expect("OS random source")
+            .with_clock(move || {
+                jiff::Timestamp::from_second(
+                    i64::try_from(now.load(std::sync::atomic::Ordering::SeqCst)).unwrap_or(0),
+                )
+                .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+            })
     }
 
     fn digest_header(challenge: &str, uri: &str) -> String {
@@ -2040,7 +1994,7 @@ mod tests {
         let uri = "/stream/index.m3u8";
         let header = digest_header(&v.challenge(), uri);
         now.fetch_add(
-            DIGEST_NONCE_LIFETIME.as_secs(),
+            TEST_DIGEST.nonce_lifetime.as_secs(),
             std::sync::atomic::Ordering::SeqCst,
         );
         assert_eq!(
@@ -2062,7 +2016,7 @@ mod tests {
         )
         .unwrap();
         now.fetch_add(
-            DIGEST_NONCE_LIFETIME.as_secs(),
+            TEST_DIGEST.nonce_lifetime.as_secs(),
             std::sync::atomic::Ordering::SeqCst,
         );
         let headers = [("authorization", wrong.as_str())];
@@ -2072,14 +2026,7 @@ mod tests {
 
     #[test]
     fn digest_nonce_with_wrong_mac_is_rejected() {
-        let v = Verifier::new(
-            Credentials::Digest {
-                username: "admin".into(),
-                password: "12345".into(),
-            },
-            REALM,
-        )
-        .expect("OS random source");
+        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST).expect("OS random source");
         let uri = "/stream/index.m3u8";
         let challenge = v.challenge();
         let start = challenge.find("nonce=\"").unwrap() + "nonce=\"".len();
@@ -2096,14 +2043,8 @@ mod tests {
             AuthResult::Unauthorized
         );
         // A nonce from a different verifier (different secret) is rejected too.
-        let other = Verifier::new(
-            Credentials::Digest {
-                username: "admin".into(),
-                password: "12345".into(),
-            },
-            REALM,
-        )
-        .expect("OS random source");
+        let other =
+            Verifier::digest("admin", "12345", REALM, TEST_DIGEST).expect("OS random source");
         let header = digest_header(&other.challenge(), uri);
         assert_eq!(
             verify_auth(&v, Some(&header), "GET", uri),
@@ -2149,7 +2090,13 @@ mod tests {
     #[test]
     fn digest_nc_table_evicts_least_recently_used_pair() {
         let now = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1_000_000));
-        let v = digest_verifier_at(now).with_digest_nc_capacity(4);
+        let v = digest_verifier_with(
+            now,
+            DigestLimits {
+                nc_capacity: 4,
+                ..TEST_DIGEST
+            },
+        );
         let uri = "/s";
         let headers: Vec<String> = (0..4).map(|_| digest_header(&v.challenge(), uri)).collect();
         for h in &headers {
@@ -2199,7 +2146,7 @@ mod tests {
         let before = digest_header(&v.challenge(), uri);
         // Step the clock back by more than a nonce lifetime.
         now.store(
-            start - 2 * DIGEST_NONCE_LIFETIME.as_secs(),
+            start - 2 * TEST_DIGEST.nonce_lifetime.as_secs(),
             std::sync::atomic::Ordering::SeqCst,
         );
         let during = digest_header(&v.challenge(), uri);
@@ -2207,7 +2154,7 @@ mod tests {
         assert_eq!(verify_auth(&v, Some(&before), "GET", uri), AuthResult::Ok);
         // When the clock returns, the nonce issued meanwhile is still young.
         now.store(
-            start + DIGEST_NONCE_LIFETIME.as_secs() - 1,
+            start + TEST_DIGEST.nonce_lifetime.as_secs() - 1,
             std::sync::atomic::Ordering::SeqCst,
         );
         let again = with_nc(&during, 2, uri);
@@ -2216,14 +2163,7 @@ mod tests {
 
     #[test]
     fn digest_replayed_request_is_rejected() {
-        let v = Verifier::new(
-            Credentials::Digest {
-                username: "admin".into(),
-                password: "12345".into(),
-            },
-            REALM,
-        )
-        .expect("OS random source");
+        let v = Verifier::digest("admin", "12345", REALM, TEST_DIGEST).expect("OS random source");
         let ctx = RequestContext::new("GET", "/stream/index.m3u8");
         let header = respond(&v.challenge(), &ctx, Credentials::new("admin", "12345")).unwrap();
         assert_eq!(
@@ -2239,14 +2179,8 @@ mod tests {
 
     #[test]
     fn debug_never_leaks_password_or_token() {
-        let v = Verifier::new(
-            Credentials::Digest {
-                username: "admin".into(),
-                password: "supersecret".into(),
-            },
-            REALM,
-        )
-        .expect("OS random source");
+        let v =
+            Verifier::digest("admin", "supersecret", REALM, TEST_DIGEST).expect("OS random source");
         let debug = format!("{v:?}");
         assert!(!debug.contains("supersecret"), "debug: {debug}");
 
@@ -2317,9 +2251,9 @@ mod tests {
 
     #[test]
     fn an_unavailable_random_source_is_a_typed_error_not_a_secret_or_a_panic() {
-        let failed = DigestNonces::from_source(|_| Err(crate::Error::RandomSource));
+        let failed = DigestNonces::from_source(TEST_DIGEST, |_| Err(crate::Error::RandomSource));
         assert!(matches!(failed, Err(crate::Error::RandomSource)));
-        let filled = DigestNonces::from_source(|bytes| {
+        let filled = DigestNonces::from_source(TEST_DIGEST, |bytes| {
             bytes.fill(7);
             Ok(())
         });

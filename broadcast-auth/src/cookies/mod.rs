@@ -17,10 +17,8 @@ use http::HeaderMap;
 use http::header::SET_COOKIE;
 use url::{Origin, Url};
 
-const MAX_COOKIE_BYTES: usize = 4096;
-const MAX_COOKIES: usize = 50;
-const MAX_PATH_BYTES: usize = 1024;
-const MAX_HEADER_BYTES: usize = 16 * 1024;
+use crate::AuthLimits;
+
 const SECURE_PREFIX: &str = "__secure-";
 const HOST_PREFIX: &str = "__host-";
 const ROOT_PATH: &str = "/";
@@ -48,6 +46,7 @@ pub(crate) struct CookieJar {
     host_only: CookieDomain,
     root: CookiePath,
     cookies: Arc<Mutex<Vec<Stored>>>,
+    limits: AuthLimits,
 }
 
 /// A second handle on this jar: what one writes, the other reads (an
@@ -60,24 +59,26 @@ impl Clone for CookieJar {
             host_only: self.host_only.clone(),
             root: self.root.clone(),
             cookies: Arc::clone(&self.cookies),
+            limits: self.limits,
         }
     }
 }
 
 impl CookieJar {
-    pub(crate) fn new(origin: &Url) -> Self {
+    pub(crate) fn new(origin: &Url, limits: AuthLimits) -> Self {
         Self {
             origin: origin.origin(),
             host_only: CookieDomain::host_only(origin).unwrap_or(CookieDomain::NotPresent),
             root: CookiePath::new(ROOT_PATH, origin),
             cookies: Arc::new(Mutex::new(Vec::new())),
+            limits,
         }
     }
 
     pub(crate) fn seed(&mut self, pairs: &[(String, String)]) {
         let https = matches!(&self.origin, Origin::Tuple(scheme, _, _) if scheme == HTTPS);
         for (name, value) in pairs {
-            if name.len().saturating_add(value.len()) > MAX_COOKIE_BYTES {
+            if name.len().saturating_add(value.len()) > self.limits.max_cookie_bytes {
                 continue;
             }
             let prefixed = has_prefix(name, SECURE_PREFIX) || has_prefix(name, HOST_PREFIX);
@@ -112,7 +113,7 @@ impl CookieJar {
             return;
         };
         let (name, value) = parsed.name_value_trimmed();
-        if name.len().saturating_add(value.len()) > MAX_COOKIE_BYTES {
+        if name.len().saturating_add(value.len()) > self.limits.max_cookie_bytes {
             return;
         }
         let secure = parsed.secure().unwrap_or(false);
@@ -133,7 +134,7 @@ impl CookieJar {
             _ => return,
         };
         let path = CookiePath::new(parsed.path().unwrap_or_default(), url);
-        if path.len() > MAX_PATH_BYTES {
+        if path.len() > self.limits.max_path_bytes {
             return;
         }
         let expires_us = match parsed.max_age() {
@@ -184,7 +185,7 @@ impl CookieJar {
             return;
         }
         store.push(cookie);
-        if store.len() > MAX_COOKIES {
+        if store.len() > self.limits.max_cookies {
             store.remove(0);
         }
     }
@@ -216,7 +217,7 @@ impl CookieJar {
                 .len()
                 .saturating_add(separator)
                 .saturating_add(pair.len())
-                > MAX_HEADER_BYTES
+                > self.limits.max_header_bytes
             {
                 continue;
             }

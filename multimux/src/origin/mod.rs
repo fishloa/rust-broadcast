@@ -3924,12 +3924,11 @@ mod tests {
     #[tokio::test]
     async fn output_auth_digest_missing_creds_401_with_challenge() {
         let app = app_with_output_auth(
-            Verifier::new(
-                Credentials::Digest {
-                    username: "admin".into(),
-                    password: "hunter2".into(),
-                },
+            broadcast_auth::Verifier::digest(
+                "admin",
+                "hunter2",
                 OUTPUT_AUTH_REALM,
+                crate::config::DEFAULT_DIGEST_LIMITS,
             )
             .expect("OS random source"),
         );
@@ -3951,12 +3950,11 @@ mod tests {
     /// real production `Verifier`, not a hand-rolled header), must `200`.
     #[tokio::test]
     async fn output_auth_digest_correct_creds_200() {
-        let verifier = Verifier::new(
-            Credentials::Digest {
-                username: "admin".into(),
-                password: "hunter2".into(),
-            },
+        let verifier = broadcast_auth::Verifier::digest(
+            "admin",
+            "hunter2",
             OUTPUT_AUTH_REALM,
+            crate::config::DEFAULT_DIGEST_LIMITS,
         )
         .expect("OS random source");
         let challenge = verifier.challenge();
@@ -3979,12 +3977,11 @@ mod tests {
     /// Wrong Digest credentials must `401`.
     #[tokio::test]
     async fn output_auth_digest_wrong_creds_401() {
-        let verifier = Verifier::new(
-            Credentials::Digest {
-                username: "admin".into(),
-                password: "hunter2".into(),
-            },
+        let verifier = broadcast_auth::Verifier::digest(
+            "admin",
+            "hunter2",
             OUTPUT_AUTH_REALM,
+            crate::config::DEFAULT_DIGEST_LIMITS,
         )
         .expect("OS random source");
         let challenge = verifier.challenge();
@@ -4027,12 +4024,11 @@ mod tests {
                 .as_secs(),
         ));
         let clock_now = Arc::clone(&now);
-        let verifier = Verifier::new(
-            Credentials::Digest {
-                username: "admin".into(),
-                password: "hunter2".into(),
-            },
+        let verifier = broadcast_auth::Verifier::digest(
+            "admin",
+            "hunter2",
             OUTPUT_AUTH_REALM,
+            crate::config::DEFAULT_DIGEST_LIMITS,
         )
         .expect("OS random source")
         .with_clock(move || {
@@ -4051,7 +4047,10 @@ mod tests {
         // Advance the clock past the nonce lifetime before the client's
         // (otherwise-correct) answer ever reaches the server.
         now.fetch_add(
-            broadcast_auth::DIGEST_NONCE_LIFETIME.as_secs() + 1,
+            crate::config::DEFAULT_DIGEST_LIMITS
+                .nonce_lifetime
+                .as_secs()
+                + 1,
             Ordering::SeqCst,
         );
 

@@ -16,7 +16,7 @@ use scte35_splice::SpliceInfoSection;
 use scte35_splice::commands::AnyCommand;
 use ssai_runtime::decision::{AdBreakDecision, AdDecisionProvider, BreakContext, RestrictMode};
 use ssai_runtime::playlist::{InterstitialDateRange, render_session_playlist};
-use ssai_runtime::session::{BreakState, SessionStore};
+use ssai_runtime::session::{BreakState, SessionLimits, SessionStore};
 use ssai_runtime::splice::condition_splice_point;
 
 /// One `emsg` box: a v1 message whose `message_data` carries one SCTE-35
@@ -89,7 +89,11 @@ fn main() {
     .expect("real cue is within a 111ms tolerance");
     println!("conditioned splice point: {conditioned:?}");
 
-    let mut sessions = SessionStore::new();
+    let mut sessions = SessionStore::new(SessionLimits {
+        max_sessions: 1024,
+        max_decision_items: 16,
+        max_decision_text_bytes: 4096,
+    });
     sessions
         .begin_break(
             ctx.session_id.clone(),

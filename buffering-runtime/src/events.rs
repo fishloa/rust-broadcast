@@ -11,9 +11,6 @@ use crate::jitter::JitterEstimate;
 use crate::time::{Clock27, instant_micros};
 use alloc::collections::VecDeque;
 
-/// Event queue capacity (oldest non-critical event dropped first).
-pub(crate) const EVENT_QUEUE_CAP: usize = 16;
-
 /// Controller state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -418,19 +415,21 @@ pub(crate) struct EventQueue {
     q: VecDeque<Event>,
     dropped_pending: u32,
     dropped_total: u32,
+    cap: usize,
 }
 
 impl EventQueue {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(cap: usize) -> Self {
         Self {
-            q: VecDeque::with_capacity(EVENT_QUEUE_CAP + 1),
+            cap,
+            q: VecDeque::with_capacity(cap.saturating_add(1)),
             dropped_pending: 0,
             dropped_total: 0,
         }
     }
 
     pub(crate) fn push(&mut self, e: Event) {
-        if self.q.len() >= EVENT_QUEUE_CAP {
+        if self.q.len() >= self.cap {
             let victim = self.q.iter().position(|x| !x.is_critical());
             match victim {
                 Some(i) => {
@@ -492,7 +491,7 @@ mod tests {
 
     #[test]
     fn clearing_the_queue_discards_every_queued_event() {
-        let mut q = EventQueue::new();
+        let mut q = EventQueue::new(crate::DEFAULT_EVENT_QUEUE_CAP);
         q.push(Event::StartPlaying {
             media_27mhz: zero(),
             lead: Duration::ZERO,

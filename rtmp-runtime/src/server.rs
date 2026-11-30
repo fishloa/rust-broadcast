@@ -87,8 +87,8 @@ use broadcast_core::Parse;
 use broadcast_core::error::BufferTooShort;
 
 use crate::RtmpError;
-use crate::amf0::{Amf0Value, Command};
-use crate::chunk::{ChunkAssembler, ChunkWriter, DEFAULT_MAX_IN_PROGRESS_BYTES, Message};
+use crate::amf0::{Amf0Limits, Amf0Value, Command, DEFAULT_AMF0_LIMITS};
+use crate::chunk::{ChunkAssembler, ChunkLimits, ChunkWriter, DEFAULT_CHUNK_LIMITS, Message};
 use crate::flv::{FlvTagWriter, unpack_aggregate};
 use crate::handshake::Handshake;
 use crate::ids::{ChunkStreamId, MessageStreamId, SequenceNumber, Timestamp};
@@ -177,12 +177,13 @@ pub struct RtmpServerConfig {
     /// from an untrusted network must set a key (or authenticate the
     /// publisher some other way before handing bytes to this session).
     pub expected_stream_key: Option<String>,
-    /// Ceiling on the total payload bytes this session's
-    /// [`ChunkAssembler`] may buffer across **all** in-progress messages
-    /// at once (#1108/RTMP-W1). Per-message and per-csid bounds alone
-    /// allowed `MAX_MESSAGE_LEN × MAX_CSIDS` (512 MiB) of incomplete,
-    /// never-completing bytes per connection; this bounds the product.
-    pub max_in_progress_bytes: usize,
+    /// The chunk reassembly bounds this session holds its peer to (message length, chunk
+    /// streams, total in-progress bytes; #1108/RTMP-W1); see
+    /// [`crate::chunk::DEFAULT_CHUNK_LIMITS`] for the defaults.
+    pub chunk_limits: ChunkLimits,
+    /// The AMF0 depth and value-count bounds command parsing is held to; see
+    /// [`crate::amf0::DEFAULT_AMF0_LIMITS`] for the defaults.
+    pub amf0_limits: Amf0Limits,
     /// What each [`ServerEvent::Damage`] report means: `Report` (the default
     /// for everything) publishes it and keeps reading; `Fail` ends the
     /// session with [`RtmpError::Damage`] carrying the same report.
@@ -201,7 +202,8 @@ impl core::fmt::Debug for RtmpServerConfig {
                 "expected_stream_key",
                 &self.expected_stream_key.as_ref().map(|_| "<redacted>"),
             )
-            .field("max_in_progress_bytes", &self.max_in_progress_bytes)
+            .field("chunk_limits", &self.chunk_limits)
+            .field("amf0_limits", &self.amf0_limits)
             .field("damage_policy", &self.damage_policy)
             .finish()
     }
@@ -214,7 +216,8 @@ impl Default for RtmpServerConfig {
             window_ack_size: DEFAULT_WINDOW_ACK_SIZE,
             peer_bandwidth: DEFAULT_PEER_BANDWIDTH,
             expected_stream_key: None,
-            max_in_progress_bytes: DEFAULT_MAX_IN_PROGRESS_BYTES,
+            chunk_limits: DEFAULT_CHUNK_LIMITS,
+            amf0_limits: DEFAULT_AMF0_LIMITS,
             damage_policy: broadcast_core::damage::DamagePolicy::new(),
         }
     }
@@ -238,10 +241,10 @@ impl RtmpServerConfig {
         self
     }
 
-    /// Set [`RtmpServerConfig::max_in_progress_bytes`].
+    /// Set [`RtmpServerConfig::chunk_limits`].
     #[must_use]
     pub fn with_max_in_progress_bytes(mut self, max_in_progress_bytes: usize) -> Self {
-        self.max_in_progress_bytes = max_in_progress_bytes;
+        self.chunk_limits.max_in_progress_bytes = max_in_progress_bytes;
         self
     }
 
@@ -429,12 +432,12 @@ impl ServerSession {
     #[must_use]
     pub fn new(config: RtmpServerConfig) -> Self {
         let ack_threshold = config.window_ack_size;
-        let max_in_progress_bytes = config.max_in_progress_bytes;
+        let chunk_limits = config.chunk_limits;
         Self {
             config,
             handshake: Handshake::new(),
             handshake_buf: Vec::new(),
-            assembler: ChunkAssembler::new().with_max_in_progress_bytes(max_in_progress_bytes),
+            assembler: ChunkAssembler::with_limits(chunk_limits),
             writer: ChunkWriter::new(),
             state: State::Init,
             app: None,
@@ -615,7 +618,8 @@ impl ServerSession {
                 }
             }
             MessageTypeId::CommandAmf0 => {
-                let (command, diagnostics) = Command::parse_with_diagnostics(&msg.payload)?;
+                let (command, diagnostics) =
+                    Command::parse_with_diagnostics(&msg.payload, self.config.amf0_limits)?;
                 self.publish_amf0_diagnostics(diagnostics, events)?;
                 self.handle_command(&command, msg, out, events)
             }
@@ -634,7 +638,8 @@ impl ServerSession {
                             have: msg.payload.len(),
                             what: "AMF3 command encoding marker byte",
                         }))?;
-                let (command, diagnostics) = Command::parse_with_diagnostics(body)?;
+                let (command, diagnostics) =
+                    Command::parse_with_diagnostics(body, self.config.amf0_limits)?;
                 self.publish_amf0_diagnostics(diagnostics, events)?;
                 self.handle_command(&command, msg, out, events)
             }
@@ -1208,7 +1213,9 @@ mod tests {
         decode_messages(bytes)
             .iter()
             .filter(|m| m.message_type_id == MessageTypeId::CommandAmf0)
-            .map(|m| Command::parse(&m.payload).expect("well-formed command reply"))
+            .map(|m| {
+                Command::parse(&m.payload, DEFAULT_AMF0_LIMITS).expect("well-formed command reply")
+            })
             .collect()
     }
 

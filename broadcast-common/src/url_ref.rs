@@ -61,6 +61,14 @@ pub fn first_forbidden_char(s: &str) -> Option<char> {
     s.chars().find(|c| c.is_ascii_control() || *c == ' ')
 }
 
+/// Whether `a` and `b` share an origin (scheme, host and port; RFC 6454 §4),
+/// the test a credential or cookie must pass before it is sent to another URL.
+/// A scheme's default port equals the explicit one, scheme and host compare
+/// case-insensitively, and userinfo, path and query play no part.
+pub fn same_origin(a: &Url, b: &Url) -> bool {
+    a.origin() == b.origin()
+}
+
 /// Resolve `reference` against `base`, per RFC 3986 §5.2.
 ///
 /// # Errors
@@ -116,6 +124,26 @@ pub fn resolve_http(base: &Url, reference: &str) -> Result<Url> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_origin_compares_scheme_host_and_port_only() {
+        let url = |s: &str| Url::parse(s).expect("parses");
+        let table = [
+            ("http://h/a", "http://h/b?q=1", true),
+            ("http://h/a", "http://h:80/b", true),
+            ("https://h/a", "https://h:443/b", true),
+            ("http://h/a", "http://h:8080/b", false),
+            ("HTTP://H/a", "http://h/b", true),
+            ("http://h/a", "https://h/a", false),
+            ("http://h/a", "http://other/a", false),
+            ("http://u:p@h/a", "http://h/a", true),
+            ("http://h/a", "http://sub.h/a", false),
+        ];
+        for (a, b, expected) in table {
+            assert_eq!(same_origin(&url(a), &url(b)), expected, "{a} vs {b}");
+            assert_eq!(same_origin(&url(b), &url(a)), expected, "{b} vs {a}");
+        }
+    }
 
     fn base() -> Url {
         Url::parse("http://h/a/b/playlist.mpd").expect("base parses")

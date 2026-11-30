@@ -52,7 +52,7 @@ per-session ad breaks without per-viewer media copies.
 ```rust
 use broadcast_common::clock33::Clock33;
 use ssai_runtime::{
-    AdBreakDecision, BreakState, InterstitialDateRange, SessionStore, condition_splice_point,
+    AdBreakDecision, BreakState, InterstitialDateRange, SessionLimits, SessionStore, condition_splice_point,
 };
 use std::time::Duration;
 
@@ -73,7 +73,11 @@ assert_eq!(point.delta_ticks, 3_000);
 let decision = AdBreakDecision::single_asset("ad-1", "https://ads.example/ad-1.m3u8");
 
 // Track the break for one viewer session ...
-let mut store = SessionStore::new();
+let mut store = SessionStore::new(SessionLimits {
+    max_sessions: 1024,
+    max_decision_items: 16,
+    max_decision_text_bytes: 4096,
+});
 store
     .begin_break("viewer-42", BreakState::new(decision.clone(), point))
     .unwrap();
@@ -91,9 +95,9 @@ assert!(tag.contains("X-ASSET-URI=\"https://ads.example/ad-1.m3u8\""));
 
 - **`session`**: `SessionStore` maps a session id to one `BreakState` (the
   decision being rendered, plus the conditioned splice point it entered and
-  resumed at): `begin_break`, `resume`, `get`, `end`, `len`. It is bounded by
-  `DEFAULT_MAX_SESSIONS` (65536) by default, changeable with
-  `with_max_sessions` (`Error::SessionStoreFull` at the bound), and idle
+  resumed at): `begin_break`, `resume`, `get`, `end`, `len`. It is bounded
+  by the caller's `SessionLimits` (`Error::SessionStoreFull` at the session
+  bound, `Error::DecisionTooLarge` past a decision's size bound), and idle
   sessions are evicted with `expire_idle(ttl)` after `advance(now)`
   feeds the store a clock.
 - **`decision`**: `AdDecisionProvider`, the one extension point for "which ad

@@ -50,8 +50,16 @@ fn digest_field(header: &str, name: &str) -> String {
 
 #[test]
 fn digest_uri_is_the_origin_form_request_target_for_http() {
-    let verifier =
-        Verifier::new(Credentials::new("user", "pass"), REALM).expect("OS random source");
+    let verifier = Verifier::digest(
+        "user",
+        "pass",
+        REALM,
+        broadcast_auth::DigestLimits {
+            nonce_lifetime: std::time::Duration::from_secs(3600),
+            nc_capacity: 65_536,
+        },
+    )
+    .expect("OS random source");
     let mut session = Session::open(Url::parse(TS_URL).unwrap(), Config::default(), ts(0)).unwrap();
     session
         .set_credentials(ts(0), Credentials::new("user", "pass"))

@@ -241,6 +241,10 @@ async fn main() {
             remote_fingerprint,
         ),
         now(),
+        webrtc_runtime::media::MediaTransportBounds {
+            epoch: std::time::Instant::now(),
+            max_remote_candidates: webrtc_runtime::media::MAX_REMOTE_CANDIDATES,
+        },
     )
     .expect("build media transport");
     println!(
