@@ -2,7 +2,7 @@ use std::num::NonZeroUsize;
 
 use broadcast_common::stage::Timestamp;
 use dash_runtime::client::{
-    Action, DashClient, DashClientConfig, Error, FailureClass, Output, PullLimits, ResourceId,
+    DashClient, DashClientConfig, Error, FailureClass, Output, PullLimits, ResourceId,
 };
 use test_harness::dash::loopback::{HOST, Origin, Req};
 use url::Url;
