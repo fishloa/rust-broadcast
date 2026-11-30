@@ -190,7 +190,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut written_packets: u64 = 0;
     let mut written_bytes: u64 = 0;
 
-    while let Some(packet) = packets.next() {
+    for packet in packets.by_ref() {
         let packet = packet.map_err(|e| format!("cannot read {}: {e}", cli.input.display()))?;
         push_and_write(
             &mut engine,
