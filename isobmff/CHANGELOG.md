@@ -274,6 +274,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   starts with a UTF-16 byte order mark) and the terminator with any padding after
   it is kept (`MediaRatingBox::terminator_and_padding`), so a padded or UTF-16
   rating is typed and written back byte for byte (#4307).
+- `clsf`, `coll`, `kywd` (per keyword) and the plain `udta` text atoms (`titl`,
+  ...) keep the terminator and zero padding after their text and read UTF-16 text
+  (byte order mark first) up to its 16-bit terminator, as `rtng` does, so a padded
+  or UTF-16 text is typed and written back byte for byte. `UdtaText::plain_nul_terminated`
+  is replaced by `plain_tail`.
 
 ### Breaking
 

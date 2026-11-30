@@ -8,8 +8,9 @@ use isobmff::cenc::ProtectionSchemeInfoBox;
 use isobmff::hint::{DmaxBox, MaxrBox, NpckBox, NumpBox, PaytBox, TminBox, TotlBox, TrpyBox};
 use isobmff::item::{ItemId, ItemLocationBox};
 use isobmff::item_reader::{ItemReader, ItemReaderConfig, ItemStep, StillImage};
+use isobmff::metadata::{Udta, UdtaChild};
 use isobmff::mp4esds::ObjectDescriptorBox;
-use isobmff::threegpp::MediaRatingBox;
+use isobmff::threegpp::{CollectionNameBox, KeywordsBox, MediaClassificationBox, MediaRatingBox};
 
 const WHO: &str = "isobmff conformance_boxes";
 const FOURCC_AT: usize = 4;
@@ -322,4 +323,73 @@ fn rtng_in_the_suite_round_trips() {
         let rtng = rtng_round_trip(&bytes[box_range(&bytes, b"rtng", 0)]);
         assert_eq!(rtng.rating_info(), b"G");
     }
+}
+
+fn language_prefixed(fourcc: &[u8; 4], after_prefix: &[u8]) -> Vec<u8> {
+    let mut body = vec![0, 0, 0, 0];
+    body.extend_from_slice(&0x15c7_u16.to_be_bytes());
+    body.extend_from_slice(after_prefix);
+    plain(fourcc, &body)
+}
+
+fn body_round_trip<T>(wire: &[u8], parse: fn(&[u8]) -> isobmff::Result<T>) -> T
+where
+    T: Serialize<Error = isobmff::Error>,
+{
+    let parsed = parse(&wire[FOURCC_AT * 2..]).expect("parse");
+    let mut out = vec![0u8; parsed.serialized_len()];
+    let written = parsed.serialize_into(&mut out).expect("serialize");
+    assert_eq!(&out[..written], wire);
+    parsed
+}
+
+#[test]
+fn clsf_and_coll_keep_padding_and_read_utf16() {
+    let mut clsf = b"ENTY".to_vec();
+    clsf.extend_from_slice(&7_u16.to_be_bytes());
+    let mut padded = clsf.clone();
+    padded.extend_from_slice(b"drama\0\0\0");
+    let parsed = body_round_trip(
+        &language_prefixed(b"clsf", &padded),
+        MediaClassificationBox::parse_body,
+    );
+    assert_eq!(parsed.classification_info(), b"drama");
+    assert_eq!(parsed.terminator_and_padding(), [0; 3]);
+    clsf.extend_from_slice(&[0xFE, 0xFF, 0, b'a', 0, 0, 0, 0]);
+    let utf16 = body_round_trip(
+        &language_prefixed(b"clsf", &clsf),
+        MediaClassificationBox::parse_body,
+    );
+    assert_eq!(utf16.classification_info(), [0xFE, 0xFF, 0, b'a']);
+
+    let coll = body_round_trip(
+        &language_prefixed(b"coll", b"Set\0\0\0\0"),
+        CollectionNameBox::parse_body,
+    );
+    assert_eq!(coll.collection_name(), b"Set");
+    assert_eq!(coll.terminator_and_padding(), [0; 4]);
+    let utf16 = body_round_trip(
+        &language_prefixed(b"coll", &[0xFF, 0xFE, b'S', 0, 0, 0, 0, 0]),
+        CollectionNameBox::parse_body,
+    );
+    assert_eq!(utf16.collection_name(), [0xFF, 0xFE, b'S', 0]);
+}
+
+#[test]
+fn kywd_keeps_each_keywords_padding() {
+    let after = [2, 4, b'a', b'b', 0, 0, 3, b'c', 0, 0];
+    let parsed = body_round_trip(&language_prefixed(b"kywd", &after), KeywordsBox::parse_body);
+    assert_eq!(parsed.keywords(), [b"ab".to_vec(), b"c".to_vec()]);
+    assert_eq!(parsed.terminators_and_padding(), [vec![0, 0], vec![0, 0]]);
+}
+
+#[test]
+fn plain_udta_text_keeps_padding_after_its_terminator() {
+    let wire = plain(b"udta", &plain(b"titl", b"Name\0\0\0"));
+    let udta =
+        Udta::parse_body(&wire[FOURCC_AT * 2..], &isobmff::Limits::default()).expect("parse");
+    let mut out = vec![0u8; udta.serialized_len()];
+    let written = udta.serialize_into(&mut out).expect("serialize");
+    assert_eq!(&out[..written], wire);
+    assert!(matches!(&udta.children[0], UdtaChild::Text(t) if t.plain_tail == [0, 0, 0]));
 }
