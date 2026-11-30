@@ -38,11 +38,13 @@ impl ElementHeader {
     /// and the octets consumed.
     pub fn parse(bytes: &[u8]) -> Result<(Self, usize)> {
         let (id, id_len) = ElementId::parse(bytes)?;
-        let rest = bytes.get(id_len..).ok_or(Error::Truncated {
-            what: "Element Data Size",
-            need: id_len,
-            have: bytes.len(),
-        })?;
+        let rest = bytes.get(id_len..).ok_or(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort {
+                what: "Element Data Size",
+                need: id_len,
+                have: bytes.len(),
+            },
+        ))?;
         let (size, size_len) = VintSize::parse(rest)?;
         Ok((Self { id, size }, id_len + size_len))
     }
@@ -102,11 +104,13 @@ impl ElementHeader {
     pub fn write(&self, out: &mut [u8]) -> Result<usize> {
         let id_len = self.id.write(out)?;
         let have = out.len();
-        let rest = out.get_mut(id_len..).ok_or(Error::Truncated {
-            what: "Element header output",
-            need: id_len,
-            have,
-        })?;
+        let rest = out.get_mut(id_len..).ok_or(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort {
+                what: "Element header output",
+                need: id_len,
+                have,
+            },
+        ))?;
         Ok(id_len + self.size.write(rest)?)
     }
 }

@@ -105,11 +105,13 @@ impl ElementId {
     /// Parse an Element ID from the front of `bytes`, returning it and the
     /// octets consumed.
     pub fn parse(bytes: &[u8]) -> Result<(Self, usize)> {
-        let first = *bytes.first().ok_or(Error::Truncated {
-            what: "Element ID",
-            need: 1,
-            have: 0,
-        })?;
+        let first = *bytes.first().ok_or(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort {
+                what: "Element ID",
+                need: 1,
+                have: 0,
+            },
+        ))?;
         if first == 0 {
             return Err(Error::VintZeroStart);
         }
@@ -117,11 +119,13 @@ impl ElementId {
         if width > MAX_ELEMENT_ID_OCTETS {
             return Err(Error::ElementIdWidth { width });
         }
-        let taken = bytes.get(..width).ok_or(Error::Truncated {
-            what: "Element ID",
-            need: width,
-            have: bytes.len(),
-        })?;
+        let taken = bytes.get(..width).ok_or(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort {
+                what: "Element ID",
+                need: width,
+                have: bytes.len(),
+            },
+        ))?;
         let mut value = 0u32;
         for &octet in taken {
             value = (value << OCTET_BITS) | u32::from(octet);
@@ -133,11 +137,13 @@ impl ElementId {
     pub fn write(self, out: &mut [u8]) -> Result<usize> {
         let width = self.octets();
         let have = out.len();
-        let target = out.get_mut(..width).ok_or(Error::Truncated {
-            what: "Element ID output",
-            need: width,
-            have,
-        })?;
+        let target = out.get_mut(..width).ok_or(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort {
+                what: "Element ID output",
+                need: width,
+                have,
+            },
+        ))?;
         for (index, slot) in target.iter_mut().enumerate() {
             let shift = OCTET_BITS * (width - index - 1) as u32;
             *slot = (self.0 >> shift) as u8;
@@ -208,20 +214,24 @@ impl VintSize {
     /// Parse an Element Data Size from the front of `bytes`, returning it and
     /// the octets consumed.
     pub fn parse(bytes: &[u8]) -> Result<(Self, usize)> {
-        let first = *bytes.first().ok_or(Error::Truncated {
-            what: "Element Data Size",
-            need: 1,
-            have: 0,
-        })?;
+        let first = *bytes.first().ok_or(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort {
+                what: "Element Data Size",
+                need: 1,
+                have: 0,
+            },
+        ))?;
         if first == 0 {
             return Err(Error::VintZeroStart);
         }
         let width = VintWidth::try_new(vint_width_from_first(first))?;
-        let taken = bytes.get(..width.get()).ok_or(Error::Truncated {
-            what: "Element Data Size",
-            need: width.get(),
-            have: bytes.len(),
-        })?;
+        let taken = bytes.get(..width.get()).ok_or(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort {
+                what: "Element Data Size",
+                need: width.get(),
+                have: bytes.len(),
+            },
+        ))?;
         let first_data = first & (VINT_FIRST_DATA_MASK >> (width.get() - 1));
         let mut value = u64::from(first_data);
         for &octet in &taken[1..] {
@@ -260,11 +270,13 @@ impl VintSize {
         let width = self.width();
         let octets = width.get();
         let have = out.len();
-        let target = out.get_mut(..octets).ok_or(Error::Truncated {
-            what: "Element Data Size output",
-            need: octets,
-            have,
-        })?;
+        let target = out.get_mut(..octets).ok_or(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort {
+                what: "Element Data Size output",
+                need: octets,
+                have,
+            },
+        ))?;
         let raw = match self {
             Self::Known { value, .. } => {
                 if value > data_mask(width) {

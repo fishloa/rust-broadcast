@@ -21,6 +21,9 @@ All notable changes to this crate are documented here. The format follows
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.
+- `Error::Truncated { what, need, have }` is removed: a short input is the shared
+  `Error::BufferTooShort` kind (`broadcast_core::error::BufferTooShort`, same
+  three fields).
 - `reader::BlockStep` gains `discard_padding: Option<i64>` (nanoseconds): a
   `BlockGroup`'s `DiscardPadding` (RFC 9559 §5.1.3.5.7), positive for silence
   at the end of the Block and negative at its start. A caller that builds a
