@@ -131,10 +131,10 @@ impl KeyGroups {
 ///
 /// The `stbl` `sbgp` maps the sample; one no run covers takes the `stbl`
 /// `sgpd` default (§8.9.3).
-pub(crate) fn entry_for<'a>(
+pub(crate) fn entry_for(
     sample: u32,
-    track: Option<&'a KeyGroups>,
-) -> Result<Option<&'a Arc<SampleEncryptionGroupEntry>>> {
+    track: Option<&KeyGroups>,
+) -> Result<Option<&Arc<SampleEncryptionGroupEntry>>> {
     let index = track
         .and_then(|groups| groups.mapped(sample).or(groups.default_index))
         .unwrap_or(0);
