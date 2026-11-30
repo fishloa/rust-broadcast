@@ -236,7 +236,7 @@ fn a_same_continuity_counter_packet_after_a_discontinuity_is_not_a_duplicate() {
     assert_eq!(r.len(), 10);
 
     r.feed_with_continuity(&next[10..], false, next_cc, false);
-    assert_eq!(drain(&mut r), [next.clone()]);
+    assert_eq!(drain(&mut r), std::slice::from_ref(&next));
     r.feed_with_continuity(&next[10..], false, next_cc, false);
     assert!(r.pop_section().is_none(), "a true duplicate is dropped");
     assert!(r.is_empty());

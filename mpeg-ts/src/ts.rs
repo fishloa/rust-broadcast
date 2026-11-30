@@ -1637,20 +1637,20 @@ impl crate::unit::Framing for SectionFraming {
 /// appended to an internal queue; drain them with `pop_section`. A
 /// [`crate::unit::UnitReassembler`] with the PSI framing and options.
 pub struct SectionReassembler {
-    inner: crate::unit::UnitReassembler<SectionFraming>,
+    inner: alloc::boxed::Box<crate::unit::UnitReassembler<SectionFraming>>,
 }
 
 impl Default for SectionReassembler {
     fn default() -> Self {
         Self {
-            inner: crate::unit::UnitReassembler::new(
+            inner: alloc::boxed::Box::new(crate::unit::UnitReassembler::new(
                 SectionFraming,
                 crate::unit::UnitOptions::new(
                     crate::unit::AfterContinuation::DiscardRest,
                     crate::unit::PointerCheck::Authoritative,
                     core::num::NonZeroUsize::MIN.saturating_add(MAX_SECTION_SIZE - 1),
                 ),
-            ),
+            )),
         }
     }
 }
