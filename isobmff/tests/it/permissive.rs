@@ -328,6 +328,44 @@ fn a_zero_movie_timescale_is_reported_with_a_warning() {
     );
 }
 
+/// Issue #4456: the tolerant read computes with a zero movie timescale as 1,
+/// but the plan's movie shell keeps the wire zero, so a rewrite writes it back.
+#[test]
+fn a_zero_movie_timescale_stays_zero_in_the_plan() {
+    let data = fixture("progressive/av-faststart.mp4");
+    let damaged = damage_mvhd_timescale(&data);
+    let mut reader =
+        Reader::new(ReaderConfig::default().with_total_len(Some(damaged.len() as u64)));
+    loop {
+        match reader.step().expect("reader step") {
+            Step::Need(range) => {
+                let start = usize::try_from(range.offset).expect("offset");
+                let end = usize::try_from(range.end())
+                    .expect("end")
+                    .min(damaged.len());
+                reader
+                    .supply(range.offset, &damaged[start..end])
+                    .expect("supply");
+            }
+            Step::Tracks(_) => break,
+            Step::Done => panic!("no track table"),
+            _ => {}
+        }
+    }
+    assert_eq!(
+        reader.movie_timescale(),
+        Some(broadcast_core::timescale!(1)),
+        "the reader computes with 1"
+    );
+    let plan = reader
+        .plan()
+        .expect("plan")
+        .to_owned_plan()
+        .expect("owned plan");
+    let shell = plan.shell().expect("a read plan carries its shell");
+    assert_eq!(shell.mvhd.timescale, None, "the shell keeps the wire zero");
+}
+
 /// Every `mdhd` offset of `data`, in file order: one per `trak` of the `moov`.
 fn mdhd_offsets(data: &[u8]) -> Vec<usize> {
     let (moov, moov_size) = top(data, b"moov");

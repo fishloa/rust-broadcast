@@ -32,10 +32,13 @@ None. The crate has no Cargo features, is `std`, and has `#![forbid(unsafe_code)
 A loopback of the whole flow: an origin issues a Digest challenge, a client answers it, the origin verifies.
 
 ```rust
-use broadcast_auth::{AuthResult, Authenticator, Credentials, RequestContext, Verifier};
+use broadcast_auth::{AuthResult, Authenticator, Credentials, DigestLimits, RequestContext, Verifier};
+use std::time::Duration;
 
 let creds = Credentials::new("admin", "12345");
-let verifier = Verifier::new(creds.clone(), "cameras").unwrap();
+// The origin states how long a nonce lives and how many it tracks.
+let limits = DigestLimits { nonce_lifetime: Duration::from_secs(60), nc_capacity: 1024 };
+let verifier = Verifier::digest("admin", "12345", "cameras", limits).unwrap();
 
 // 401 response: the server renders the challenge.
 let challenge = verifier.challenge();

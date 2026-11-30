@@ -30,7 +30,7 @@
 //! 6.6.2.4-6.6.2.5 and 11.3.4; `private/specs/aom_av1_avif_image_file_format.html`
 //! (AVIF v1.2.0).
 
-use alloc::collections::VecDeque;
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 
 use broadcast_core::wire::u32_at;
@@ -1303,16 +1303,19 @@ impl StillImage {
         let (idat_offset, idat_len) = idat.unwrap_or((0, 0));
         let mut resolved: Vec<Vec<ByteRange>> = Vec::with_capacity(items.len());
         let mut degraded = degraded;
+        let mut resolver = DataResolver {
+            iloc: &iloc,
+            iref: &iref,
+            idat_offset,
+            idat_len,
+            total_len,
+            max_bytes: limits.max_metadata_item_bytes(),
+            max_ranges: limits.max_item_ranges(),
+            done: BTreeMap::new(),
+            stack: Vec::new(),
+        };
         for item in &items {
-            match resolve_item_data(
-                item.id,
-                &iloc,
-                &iref,
-                idat_offset,
-                idat_len,
-                total_len,
-                &mut Vec::new(),
-            ) {
+            match resolver.resolve(item.id) {
                 Ok(data) => resolved.push(data),
                 // An extent outside the file, or a data reference this reader
                 // cannot follow, costs that item's data and nothing else.
@@ -1430,97 +1433,137 @@ fn iloc_target(iref: &ItemReferenceBox, item: ItemId, index: u32) -> Option<Item
     None
 }
 
-fn resolve_item_data(
-    id: ItemId,
-    iloc: &ItemLocationBox,
-    iref: &ItemReferenceBox,
+/// Resolves each item's data ranges once (ISO/IEC 14496-12:2026 §8.11.3),
+/// keeping every item within the caller's byte and range-count bounds.
+struct DataResolver<'a> {
+    iloc: &'a ItemLocationBox,
+    iref: &'a ItemReferenceBox,
     idat_offset: u64,
     idat_len: usize,
     total_len: Option<u64>,
-    stack: &mut Vec<ItemId>,
-) -> Result<Vec<ByteRange>> {
-    if stack.contains(&id) {
-        return Err(Error::ReferenceCycle { item: id.get() });
+    max_bytes: u64,
+    max_ranges: u64,
+    done: BTreeMap<ItemId, Result<Vec<ByteRange>>>,
+    stack: Vec<ItemId>,
+}
+
+impl DataResolver<'_> {
+    fn resolve(&mut self, id: ItemId) -> Result<Vec<ByteRange>> {
+        if let Some(done) = self.done.get(&id) {
+            return done.clone();
+        }
+        if self.stack.contains(&id) {
+            return Err(Error::ReferenceCycle { item: id.get() });
+        }
+        self.stack.push(id);
+        let resolved = self.resolve_once(id);
+        self.stack.pop();
+        self.done.insert(id, resolved.clone());
+        resolved
     }
-    let Some(location) = iloc.item(id) else {
-        return Ok(Vec::new());
-    };
-    stack.push(id);
-    let mut out = Vec::with_capacity(location.extents().len());
-    for extent in location.extents() {
-        let range = match location.construction_method() {
-            crate::item::ConstructionMethod::File => {
-                if location.data_reference_index() != 0 {
-                    return Err(Error::DataReferenceUnsupported {
-                        item: id.get(),
-                        index: location.data_reference_index(),
-                    });
-                }
-                let offset = location.base_offset().saturating_add(extent.offset());
-                let length = if extent.length() == 0 {
-                    match total_len {
-                        Some(total) => total.saturating_sub(offset),
-                        None => 0,
-                    }
-                } else {
-                    extent.length()
-                };
-                ByteRange {
-                    offset,
-                    len: length,
-                }
-            }
-            crate::item::ConstructionMethod::Idat => {
-                let data_len =
-                    u64::try_from(idat_len).map_err(|_| Error::InvalidInput("idat length"))?;
-                let offset = idat_offset
-                    .saturating_add(location.base_offset())
-                    .saturating_add(extent.offset());
-                let length = if extent.length() == 0 {
-                    data_len.saturating_sub(offset.saturating_sub(idat_offset))
-                } else {
-                    extent.length()
-                };
-                ByteRange {
-                    offset,
-                    len: length,
-                }
-            }
-            crate::item::ConstructionMethod::Item => {
-                let index = extent.item_reference_index().unwrap_or(1);
-                let target = iloc_target(iref, id, index)
-                    .ok_or(Error::InvalidInput("iloc item reference is missing"))?;
-                let target_ranges =
-                    resolve_item_data(target, iloc, iref, idat_offset, idat_len, total_len, stack)?;
-                let target_len = target_ranges
-                    .iter()
-                    .fold(0u64, |acc, r| acc.saturating_add(r.len));
-                let offset = location.base_offset().saturating_add(extent.offset());
-                let length = if extent.length() == 0 {
-                    target_len.saturating_sub(offset)
-                } else {
-                    extent.length()
-                };
-                let sliced = slice_ranges(&target_ranges, offset, length)
-                    .ok_or(Error::InvalidInput("iloc extent is past its source item"))?;
-                out.extend_from_slice(&sliced);
-                continue;
-            }
-        };
-        if let Some(total) = total_len
-            && end(range.offset, range.len) > total
-        {
-            return Err(Error::ExtentOutOfRange {
-                item: id.get(),
-                offset: range.offset,
-                length: range.len,
-                file_len: total,
+
+    fn admit(&self, out: &mut Vec<ByteRange>, held: &mut u64, ranges: &[ByteRange]) -> Result<()> {
+        let count = u64::try_from(out.len().saturating_add(ranges.len())).unwrap_or(u64::MAX);
+        if count > self.max_ranges {
+            return Err(Error::LimitExceeded {
+                what: "item data ranges",
+                limit: self.max_ranges,
             });
         }
-        out.push(range);
+        let bytes = ranges
+            .iter()
+            .fold(*held, |acc, range| acc.saturating_add(range.len));
+        if bytes > self.max_bytes {
+            return Err(Error::LimitExceeded {
+                what: "item data bytes",
+                limit: self.max_bytes,
+            });
+        }
+        *held = bytes;
+        out.extend_from_slice(ranges);
+        Ok(())
     }
-    stack.pop();
-    Ok(out)
+
+    fn resolve_once(&mut self, id: ItemId) -> Result<Vec<ByteRange>> {
+        let Some(location) = self.iloc.item(id) else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::new();
+        let mut held = 0u64;
+        for extent in location.extents() {
+            let range = match location.construction_method() {
+                crate::item::ConstructionMethod::File => {
+                    if location.data_reference_index() != 0 {
+                        return Err(Error::DataReferenceUnsupported {
+                            item: id.get(),
+                            index: location.data_reference_index(),
+                        });
+                    }
+                    let offset = location.base_offset().saturating_add(extent.offset());
+                    let length = if extent.length() == 0 {
+                        match self.total_len {
+                            Some(total) => total.saturating_sub(offset),
+                            None => 0,
+                        }
+                    } else {
+                        extent.length()
+                    };
+                    ByteRange {
+                        offset,
+                        len: length,
+                    }
+                }
+                crate::item::ConstructionMethod::Idat => {
+                    let data_len = u64::try_from(self.idat_len)
+                        .map_err(|_| Error::InvalidInput("idat length"))?;
+                    let offset = self
+                        .idat_offset
+                        .saturating_add(location.base_offset())
+                        .saturating_add(extent.offset());
+                    let length = if extent.length() == 0 {
+                        data_len.saturating_sub(offset.saturating_sub(self.idat_offset))
+                    } else {
+                        extent.length()
+                    };
+                    ByteRange {
+                        offset,
+                        len: length,
+                    }
+                }
+                crate::item::ConstructionMethod::Item => {
+                    let index = extent.item_reference_index().unwrap_or(1);
+                    let target = iloc_target(self.iref, id, index)
+                        .ok_or(Error::InvalidInput("iloc item reference is missing"))?;
+                    let target_ranges = self.resolve(target)?;
+                    let target_len = target_ranges
+                        .iter()
+                        .fold(0u64, |acc, r| acc.saturating_add(r.len));
+                    let offset = location.base_offset().saturating_add(extent.offset());
+                    let length = if extent.length() == 0 {
+                        target_len.saturating_sub(offset)
+                    } else {
+                        extent.length()
+                    };
+                    let sliced = slice_ranges(&target_ranges, offset, length)
+                        .ok_or(Error::InvalidInput("iloc extent is past its source item"))?;
+                    self.admit(&mut out, &mut held, &sliced)?;
+                    continue;
+                }
+            };
+            if let Some(total) = self.total_len
+                && end(range.offset, range.len) > total
+            {
+                return Err(Error::ExtentOutOfRange {
+                    item: id.get(),
+                    offset: range.offset,
+                    length: range.len,
+                    file_len: total,
+                });
+            }
+            self.admit(&mut out, &mut held, &[range])?;
+        }
+        Ok(out)
+    }
 }
 
 fn slice_ranges(ranges: &[ByteRange], offset: u64, length: u64) -> Option<Vec<ByteRange>> {

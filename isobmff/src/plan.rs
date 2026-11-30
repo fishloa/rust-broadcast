@@ -217,7 +217,10 @@ pub struct MovieShell {
     pub opaque: Vec<OpaqueBox>,
     /// The `moov` wire order the opaque children belong to.
     pub order: ChildOrder,
-    /// The top-level boxes outside `ftyp`/`moov`/`mdat`, in source order.
+    /// The top-level boxes outside `ftyp`/`moov`/`mdat`, in source order:
+    /// those the reader was asked to carry
+    /// ([`ReaderConfig::with_carried_boxes`](crate::reader::ReaderConfig::with_carried_boxes)),
+    /// none otherwise.
     pub top_level: Vec<TopLevelBox>,
 }
 
