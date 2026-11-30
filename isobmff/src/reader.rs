@@ -487,6 +487,7 @@ pub struct ReaderConfig {
     damage_policy: broadcast_core::damage::DamagePolicy,
     resync_scan_limit: Option<u64>,
     registry: Option<crate::registry::BoxRegistry>,
+    carried_boxes: Option<u64>,
 }
 
 impl ReaderConfig {
@@ -539,6 +540,27 @@ impl ReaderConfig {
     pub fn with_resync_scan_limit(mut self, bytes: Option<u64>) -> Self {
         self.resync_scan_limit = bytes;
         self
+    }
+
+    /// Keep, up to `budget` bytes in total, the top-level boxes a rewrite
+    /// reproduces (`free`, `skip`, `uuid`, unknown boxes, a file-level `meta`)
+    /// so [`Reader::plan`] carries them back byte for byte.
+    ///
+    /// `None` (the default) keeps none: a demux reads only their headers. A
+    /// box past the budget is not kept and is reported as
+    /// [`Warning::CarryBudgetExceeded`] (an
+    /// [`Error::LimitExceeded`] under [`Mode::Strict`]).
+    #[must_use]
+    pub fn with_carried_boxes(mut self, budget: Option<u64>) -> Self {
+        self.carried_boxes = budget;
+        self
+    }
+
+    /// The byte budget for carried top-level boxes, when the caller asked for
+    /// them.
+    #[must_use]
+    pub fn carried_boxes(&self) -> Option<u64> {
+        self.carried_boxes
     }
 
     /// The resynchronisation scan bound, when the caller set one.
@@ -1228,6 +1250,17 @@ pub enum Warning {
         /// Absolute offset at which it was expected.
         offset: u64,
     },
+    /// A top-level box the caller asked to carry for a rewrite would take the
+    /// carried bytes past [`ReaderConfig::with_carried_boxes`]; it was not
+    /// kept, so a rewrite from the plan leaves it out.
+    CarryBudgetExceeded {
+        /// The four-CC of the box.
+        box_type: [u8; BOX_TYPE_SIZE],
+        /// Absolute offset of the box.
+        offset: u64,
+        /// The box's size in the file.
+        size: u64,
+    },
     /// A box that is not needed to locate samples was in a form the crate
     /// cannot reproduce. It is kept opaque in its own position, byte-exact,
     /// and reading continues.
@@ -1260,6 +1293,7 @@ impl Warning {
             Self::TrailingBytes { .. } => "trailing-bytes",
             Self::Resynchronised { .. } => "resynchronised",
             Self::SynthesizedBox { .. } => "synthesized-box",
+            Self::CarryBudgetExceeded { .. } => "carry-budget-exceeded",
             Self::UnrepresentableBox { .. } => "unrepresentable-box",
             Self::UndeclaredTrack { .. } => "undeclared-track",
         }
@@ -1285,6 +1319,7 @@ impl Warning {
             | Self::TrailingBytes { offset, .. }
             | Self::Resynchronised { offset }
             | Self::SynthesizedBox { offset, .. }
+            | Self::CarryBudgetExceeded { offset, .. }
             | Self::UnrepresentableBox { offset, .. }
             | Self::UndeclaredTrack { offset, .. } => *offset,
         }
@@ -1581,6 +1616,7 @@ pub struct Reader {
     sample_counts: Vec<u32>,
     fragments: VecDeque<FragmentState>,
     top_level: Vec<TopLevelBox>,
+    carried_bytes: u64,
     ready: Option<ReadyFragment>,
     last_fragment: Option<(u64, Vec<SampleRef>)>,
     open_box: Option<ByteRange>,
@@ -1636,6 +1672,7 @@ impl Reader {
             sample_counts: Vec::new(),
             fragments: VecDeque::new(),
             top_level: Vec::new(),
+            carried_bytes: 0,
             ready: None,
             last_fragment: None,
             open_box: None,
@@ -2449,6 +2486,15 @@ fn carried_top_level(fourcc: &[u8; BOX_TYPE_SIZE]) -> bool {
     fourcc != b"mfra" && fourcc != b"styp" && fourcc != b"emsg"
 }
 
+/// Whether a top-level box is read for its typed form even when nothing is
+/// carried for a rewrite.
+fn typed_top_level(fourcc: &[u8; BOX_TYPE_SIZE]) -> bool {
+    fourcc == b"etyp"
+        || fourcc == b"otyp"
+        || *fourcc == crate::adobe::ABST
+        || *fourcc == crate::adobe::AFRA
+}
+
 /// Whether an opaque `stsd` holds an entry with a body, which means a known
 /// four-CC failed to parse. A header-only entry is a caller's raw sample entry
 /// and stays legal in both modes.
@@ -2973,6 +3019,7 @@ impl Reader {
         if !header.box_type.is(b"mdat")
             && size <= self.config.limits.max_metadata_item_bytes()
             && carried_top_level(&header.box_type.0)
+            && (self.config.carried_boxes.is_some() || typed_top_level(&header.box_type.0))
         {
             let range = ByteRange { offset, len: size };
             self.pending = Some(Pending::TopLevel(range));
@@ -3109,6 +3156,25 @@ impl Reader {
             },
             _ => {}
         }
+        let Some(budget) = self.config.carried_boxes else {
+            return Ok(());
+        };
+        let size = bytes.len() as u64;
+        if self.carried_bytes.saturating_add(size) > budget {
+            if !self.tolerated() {
+                return Err(Error::LimitExceeded {
+                    what: "carried top-level bytes",
+                    limit: budget,
+                });
+            }
+            self.warn(Warning::CarryBudgetExceeded {
+                box_type: item.four_cc(),
+                offset: range.offset,
+                size,
+            });
+            return Ok(());
+        }
+        self.carried_bytes = self.carried_bytes.saturating_add(size);
         let carried = OpaqueBox {
             box_type: item.four_cc(),
             data: item.payload().to_vec(),

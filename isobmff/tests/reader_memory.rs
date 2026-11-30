@@ -124,3 +124,100 @@ fn queued_moofs_are_charged_by_their_decoded_samples() {
         "peak {peak} bytes held for {MOOFS} queued moofs of {SAMPLES_PER_MOOF} samples"
     );
 }
+
+/// `free` boxes appended after the media.
+const FREE_BOXES: usize = 64;
+/// Payload bytes of each appended `free` box.
+const FREE_PAYLOAD: usize = 1 << 20;
+/// The caller's carry budget in the opted-in run: four boxes' worth.
+const CARRY_BUDGET: u64 = 4 << 20;
+/// Peak live bytes either run may reach beyond the input.
+const CARRY_PEAK_BOUND: usize = 8 << 20;
+
+/// A real progressive file followed by [`FREE_BOXES`] `free` boxes.
+fn progressive_with_free_tail() -> Vec<u8> {
+    let mut bytes = test_fixtures::read("mp4/progressive/av-prog.mp4");
+    let payload = vec![0u8; FREE_PAYLOAD];
+    for _ in 0..FREE_BOXES {
+        bytes.extend_from_slice(&boxed(b"free", &payload));
+    }
+    bytes
+}
+
+/// Drive `bytes` to the end, returning the damage labels it reported and the
+/// peak live bytes beyond those held before it started.
+fn drive_counting(bytes: &[u8], config: ReaderConfig) -> (Vec<String>, usize) {
+    test_alloc::ThreadCapped::<CAP>::reset_peak();
+    let before = test_alloc::ThreadCapped::<CAP>::live();
+    let mut reader = Reader::new(config);
+    let mut damages = Vec::new();
+    loop {
+        match reader.step().expect("reader step") {
+            Step::Need(range) => {
+                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
+                reader
+                    .supply(range.offset, bytes.get(start..end).unwrap_or(&[]))
+                    .expect("supply");
+            }
+            Step::Damage(damage) => damages.push(damage.what().to_string()),
+            Step::Done => break,
+            _ => {}
+        }
+    }
+    let peak = test_alloc::ThreadCapped::<CAP>::peak().saturating_sub(before);
+    (damages, peak)
+}
+
+#[test]
+fn a_plain_read_keeps_no_top_level_box() {
+    let bytes = progressive_with_free_tail();
+    let config = ReaderConfig::default().with_total_len(Some(bytes.len() as u64));
+    let (damages, peak) = drive_counting(&bytes, config);
+    assert!(damages.is_empty(), "nothing is skipped: {damages:?}");
+    assert!(
+        peak < CARRY_PEAK_BOUND,
+        "peak {peak} bytes for {FREE_BOXES} free boxes of {FREE_PAYLOAD} bytes"
+    );
+}
+
+#[test]
+fn carried_boxes_stop_at_the_callers_budget() {
+    let bytes = progressive_with_free_tail();
+    let config = ReaderConfig::default()
+        .with_total_len(Some(bytes.len() as u64))
+        .with_carried_boxes(Some(CARRY_BUDGET));
+    let (damages, peak) = drive_counting(&bytes, config);
+    let over = damages
+        .iter()
+        .filter(|what| *what == "carry-budget-exceeded")
+        .count();
+    assert!(
+        over >= FREE_BOXES - 4,
+        "each box past the budget is reported, got {damages:?}"
+    );
+    assert!(
+        peak < CARRY_PEAK_BOUND,
+        "peak {peak} bytes under a {CARRY_BUDGET}-byte carry budget"
+    );
+}
+
+#[test]
+fn carried_boxes_past_the_budget_are_an_error_when_strict() {
+    let bytes = progressive_with_free_tail();
+    let config = ReaderConfig::default()
+        .with_total_len(Some(bytes.len() as u64))
+        .with_mode(isobmff::Mode::Strict)
+        .with_carried_boxes(Some(CARRY_BUDGET));
+    let error = drive(&bytes, config);
+    assert!(
+        matches!(
+            error,
+            Some(isobmff::Error::LimitExceeded {
+                what: "carried top-level bytes",
+                limit: CARRY_BUDGET,
+            })
+        ),
+        "got {error:?}"
+    );
+}

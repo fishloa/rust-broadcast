@@ -332,6 +332,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- The reader no longer copies the top-level boxes outside `ftyp`/`moov`/`mdat`
+  (`free`, `skip`, `uuid`, unknown boxes, a file-level `meta`) by default: a
+  demux reads only their headers, so their count no longer grows what it holds.
+  A rewrite that must reproduce them asks for them with
+  `ReaderConfig::with_carried_boxes(Some(budget))`; the carried bytes stop at
+  that budget, a box past it is reported as the new
+  `Warning::CarryBudgetExceeded` (`Error::LimitExceeded` under `Mode::Strict`),
+  and the plan's `MovieShell::top_level` and a fragment's `layout.before` hold
+  only what was carried. 64 trailing 1 MiB `free` boxes held 67 MB before, 18 KB
+  in a plain read and 3.2 MB under a 4 MiB budget (#4326).
+
 - `item_reader::HDLR` and `metadata::meta::HDLR` are removed: the `hdlr`
   four-CC is `init_segment::HDLR`.
 - `MovieHeaderBox::timescale` and `MediaHeaderBox::timescale` are
