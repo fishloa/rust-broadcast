@@ -25,6 +25,9 @@ pub(crate) struct PullTarget {
     /// What each damage report from this route's input means (set from the
     /// route's config; the default reports everything and fails on nothing).
     pub(crate) damage_policy: broadcast_core::damage::DamagePolicy,
+    /// The route's supervisor reconnect pacing: the first wait, its cap and
+    /// the factor it grows by (the route configuration's values).
+    pub(crate) reconnect: crate::source::ReconnectPacing,
 }
 
 impl PullTarget {
@@ -36,7 +39,13 @@ impl PullTarget {
             auth: None,
             max_pes_unit_bytes: None,
             damage_policy: broadcast_core::damage::DamagePolicy::new(),
+            reconnect: crate::source::ReconnectPacing::default(),
         }
+    }
+
+    pub(crate) fn with_reconnect(mut self, reconnect: crate::source::ReconnectPacing) -> Self {
+        self.reconnect = reconnect;
+        self
     }
 
     pub(crate) fn with_timeouts(mut self, timeouts: Timeouts) -> Self {
@@ -152,6 +161,14 @@ impl<K: PullKind> PullRoute<K> {
     #[must_use]
     pub fn with_max_pes_unit_bytes(mut self, max: Option<NonZeroUsize>) -> Self {
         self.target = self.target.with_max_pes_unit_bytes(max);
+        self
+    }
+
+    /// Sets this route's supervisor reconnect pacing, from the route's
+    /// configuration.
+    #[must_use]
+    pub fn with_reconnect(mut self, reconnect: crate::source::ReconnectPacing) -> Self {
+        self.target = self.target.with_reconnect(reconnect);
         self
     }
 

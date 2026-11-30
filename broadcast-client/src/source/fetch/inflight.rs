@@ -293,13 +293,6 @@ impl<P: PurposeKind + PartialEq, X> InFlight<P, X> {
     }
 }
 
-pub(crate) const REDIRECT_STATUSES: [StatusCode; 5] = [
-    StatusCode::MOVED_PERMANENTLY,
-    StatusCode::FOUND,
-    StatusCode::SEE_OTHER,
-    StatusCode::TEMPORARY_REDIRECT,
-    StatusCode::PERMANENT_REDIRECT,
-];
 pub(crate) const STATUS_UNAUTHORIZED: StatusCode = StatusCode::UNAUTHORIZED;
 pub(crate) const STATUS_PROXY_AUTH_REQUIRED: StatusCode = StatusCode::PROXY_AUTHENTICATION_REQUIRED;
 
@@ -336,7 +329,7 @@ pub(crate) fn route_head<P: PurposeKind, X>(
         headers,
     } = head;
     let Outbox { actions, events } = out;
-    if REDIRECT_STATUSES.contains(&status) {
+    if redirect::REDIRECT_STATUSES.contains(&status.as_u16()) {
         actions.push_back(Action::Close { conn });
         return match redirect::resolve(&req.url, headers, req.redirects, max_redirects) {
             Some(target) => {

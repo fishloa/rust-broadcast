@@ -428,6 +428,7 @@ mod instant {
     };
     use media_plane::trunk::{RetentionClass, TrunkConfig};
 
+    use multimux::config::DEFAULT_HEALTHY_CONNECTION;
     use multimux::route::RouteHandle;
     use multimux::source::{DriverProgress, advance_route};
     use multimux::{Backoff, InputCtx, InputFactory, SchemeRegistry};
@@ -551,7 +552,7 @@ mod instant {
                 Ok(tokio::spawn(multimux::supervise_driver(
                     run,
                     ctx.store,
-                    Backoff::production_default(),
+                    Backoff::production_default(DEFAULT_HEALTHY_CONNECTION),
                     ctx.name,
                     ctx.cancel,
                 )))

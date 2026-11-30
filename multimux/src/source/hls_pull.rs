@@ -638,6 +638,7 @@ mod tests {
                 Duration::from_millis(20),
                 Duration::from_millis(40),
                 2.0,
+                crate::config::DEFAULT_HEALTHY_CONNECTION,
             ),
             "vod".to_string(),
             cancel.clone(),

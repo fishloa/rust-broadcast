@@ -48,18 +48,14 @@
 
 use std::future::Future;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use broadcast_common::backoff::{InvalidBackoff, RetrySchedule, mix_seed};
+use broadcast_common::backoff::{ConnectionState, InvalidBackoff, RetrySchedule, mix_seed};
+use broadcast_common::stage::Timestamp;
 
 use crate::MultimuxError;
 use crate::error::{Phase, ProtocolFailure};
 use crate::route::{HealthState, RouteHandle};
-
-/// How long a connection must stay up before the supervisor restarts the
-/// retry series from its floor: a route that connects and drops a second later,
-/// repeatedly, is failing, so the backoff only restarts after a healthy life.
-const HEALTHY_CONNECTION: Duration = Duration::from_secs(30);
 
 /// Production default backoff: starts at 500 ms, doubles, caps at 30 s.
 const DEFAULT_BACKOFF_MIN: Duration = Duration::from_millis(500);
@@ -150,34 +146,45 @@ pub(crate) fn is_invalid_config(err: &MultimuxError) -> bool {
 
 /// The supervisor's reconnect pacing: `broadcast_common`'s one capped,
 /// jittered [`RetrySchedule`] (issue #2471 — the workspace keeps this rule in
-/// one place), carrying its own attempt counter.
+/// one place) driven through the workspace's one connection state
+/// ([`ConnectionState`], issue #4243), which owns the attempt counter and the
+/// healthy-reset rule.
 ///
 /// [`Backoff::next_delay`] reports the wait for *this* attempt, then grows the
 /// series (capped at `max`) for the next; [`Backoff::reset`] returns it to the
-/// floor after a healthy life so a long outage does not permanently slow down
-/// subsequent quick recoveries.
+/// floor (and marks the connection healthy) so a long outage does not
+/// permanently slow down subsequent quick recoveries.
 ///
 /// The jitter is deliberately part of the delay (a fleet of inputs pointed at
 /// one server must not reconnect in lockstep): the first delay is exactly
 /// `min`, and every later one is within a sixth below its step.
 #[derive(Debug, Clone)]
 pub struct Backoff {
-    schedule: RetrySchedule,
-    attempt: u32,
+    connection: ConnectionState,
     min: Duration,
     max: Duration,
     factor: f64,
+    connected_at: Option<Instant>,
+    /// The instant the shared state's microsecond clock is measured from.
+    epoch: Instant,
 }
 
 impl Backoff {
     /// A backoff starting at `min`, growing by `factor` on every
-    /// [`next_delay`](Backoff::next_delay), never exceeding `max`.
+    /// [`next_delay`](Backoff::next_delay), never exceeding `max`, whose series
+    /// restarts after a connection that stayed up for `healthy` (the caller's
+    /// value: this crate's route configuration supplies it).
     ///
     /// # Errors
     ///
     /// [`InvalidBackoff`] exactly as [`RetrySchedule::new`] rejects the bounds.
-    pub fn new(min: Duration, max: Duration, factor: f64) -> Result<Self, InvalidBackoff> {
-        Self::with_seed(min, max, factor, fresh_seed())
+    pub fn new(
+        min: Duration,
+        max: Duration,
+        factor: f64,
+        healthy: Duration,
+    ) -> Result<Self, InvalidBackoff> {
+        Self::with_seed(min, max, factor, healthy, fresh_seed())
     }
 
     /// Exact form of [`Self::new`], for a caller that supplies the jitter seed.
@@ -189,40 +196,76 @@ impl Backoff {
         min: Duration,
         max: Duration,
         factor: f64,
+        healthy: Duration,
         seed: u64,
     ) -> Result<Self, InvalidBackoff> {
         let schedule = RetrySchedule::new(min, max, factor, seed)?;
         Ok(Self {
-            schedule,
-            attempt: 0,
+            connection: ConnectionState::new(schedule, healthy),
             min,
             max,
             factor,
+            connected_at: None,
+            epoch: Instant::now(),
         })
     }
 
-    /// Reasonable production defaults: 500 ms min, 30 s max, factor 2.0.
+    /// Reasonable production defaults: 500 ms min, 30 s max, factor 2.0, and a
+    /// series that restarts after `healthy` (the route configuration's own
+    /// value, [`crate::config::DEFAULT_HEALTHY_CONNECTION`] by default).
     ///
     /// # Errors
     ///
     /// Never in practice: the defaults are a nonzero floor under a larger cap
     /// with a factor of two, which [`RetrySchedule::new`] accepts; the `Result`
     /// is [`Self::with_seed`]'s.
-    pub fn production_default() -> Result<Self, InvalidBackoff> {
+    pub fn production_default(healthy: Duration) -> Result<Self, InvalidBackoff> {
         Self::with_seed(
             DEFAULT_BACKOFF_MIN,
             DEFAULT_BACKOFF_MAX,
             DEFAULT_BACKOFF_FACTOR,
+            healthy,
             fresh_seed(),
         )
     }
 
+    /// The healthy span this backoff was built with.
+    pub fn healthy(&self) -> Duration {
+        self.connection.healthy()
+    }
+
+    /// The connection this backoff paces came up at `now`, as of the previous
+    /// [`next_delay`](Self::next_delay) or [`reset`](Self::reset).
+    pub fn mark_connected(&mut self, now: Instant) {
+        self.connected_at = Some(now);
+    }
+
+    /// The span from `base` to `at` in whole microseconds, saturating instead
+    /// of wrapping (a clock that went backwards reads as no time passed).
+    fn micros_since(base: Instant, at: Instant) -> u64 {
+        u64::try_from(at.saturating_duration_since(base).as_micros()).unwrap_or(u64::MAX)
+    }
+
     /// Returns the delay to wait for *this* attempt, then grows the
-    /// internal delay (capped at `max`) for the next call.
+    /// internal delay (capped at `max`) for the next call. A connection that
+    /// had stayed up for the healthy span since [`mark_connected`](Self::mark_connected)
+    /// first restarts the series.
     pub fn next_delay(&mut self) -> Duration {
-        let attempt = self.attempt;
-        self.attempt = self.attempt.saturating_add(1);
-        self.schedule.delay_for_attempt(attempt)
+        let now = self.connected_at.unwrap_or_else(Instant::now);
+        let retry = self.connection.disconnected(self.stamp(now));
+        retry.delay
+    }
+
+    /// How many consecutive failures the current series has counted.
+    pub fn attempts(&self) -> u32 {
+        self.connection.attempts()
+    }
+
+    /// The state's own microsecond clock position for `at`: measured from the
+    /// instant this backoff was built, which every `Instant` it is given is
+    /// ordered against.
+    fn stamp(&self, at: Instant) -> Timestamp {
+        Timestamp::from_micros(Self::micros_since(self.epoch, at))
     }
 
     /// The delay for attempt number `attempt` (0-based) without touching the
@@ -230,7 +273,7 @@ impl Backoff {
     /// which shares the one capped-exponential [`RetrySchedule`] rather than a
     /// shift-based copy beside it (audit r07-O1).
     pub fn delay_for_attempt(&self, attempt: u32) -> Duration {
-        self.schedule.raw_delay_for_attempt(attempt)
+        self.connection.schedule().raw_delay_for_attempt(attempt)
     }
 
     /// Resets the delay back to `min` — call after a successful connect so
@@ -238,9 +281,9 @@ impl Backoff {
     pub fn reset(&mut self) {
         let seed = fresh_seed();
         if let Ok(schedule) = RetrySchedule::new(self.min, self.max, self.factor, seed) {
-            self.schedule = schedule;
+            self.connection = ConnectionState::new(schedule, self.connection.healthy());
         }
-        self.attempt = 0;
+        self.connected_at = None;
     }
 }
 
@@ -418,12 +461,14 @@ pub async fn supervise_driver<F, Fut>(
         }
 
         if reached_live {
-            if attempt_started.elapsed() >= HEALTHY_CONNECTION {
+            if attempt_started.elapsed() >= backoff.healthy() {
                 attempt_no = 0;
                 backoff.reset();
             } else {
                 attempt_no += 1;
             }
+        } else {
+            backoff.mark_connected(Instant::now());
         }
         route_handle.set_health(HealthState::Reconnecting);
         record_route_up(&name, HealthState::Reconnecting);
@@ -463,8 +508,14 @@ mod tests {
     /// schedule. This asserts the bound and totality instead.
     #[test]
     fn delay_for_attempt_stays_in_band_and_is_total() {
-        let backoff =
-            Backoff::new(Duration::from_millis(500), Duration::from_secs(30), 2.0).unwrap();
+        let healthy = crate::config::DEFAULT_HEALTHY_CONNECTION;
+        let backoff = Backoff::new(
+            Duration::from_millis(500),
+            Duration::from_secs(30),
+            2.0,
+            healthy,
+        )
+        .unwrap();
         for attempt in 0..40u32 {
             let d = backoff.delay_for_attempt(attempt);
             assert!(
@@ -476,12 +527,24 @@ mod tests {
         // series, and so is a minimum above the cap.
         for factor in [f64::NAN, f64::NEG_INFINITY, -2.0, 0.5] {
             assert!(
-                Backoff::new(Duration::from_secs(1), Duration::from_secs(60), factor).is_err(),
+                Backoff::new(
+                    Duration::from_secs(1),
+                    Duration::from_secs(60),
+                    factor,
+                    healthy
+                )
+                .is_err(),
                 "{factor}"
             );
         }
         assert_eq!(
-            Backoff::new(Duration::from_secs(90), Duration::from_secs(60), 2.0).err(),
+            Backoff::new(
+                Duration::from_secs(90),
+                Duration::from_secs(60),
+                2.0,
+                healthy
+            )
+            .err(),
             Some(InvalidBackoff::CapBelowFloor {
                 floor: Duration::from_secs(90),
                 cap: Duration::from_secs(60),
@@ -493,7 +556,13 @@ mod tests {
     /// cap is answered without stepping a four-billion-item iterator.
     #[test]
     fn the_underlying_schedule_is_deterministic_under_a_seed() {
-        let bl = Backoff::new(Duration::from_millis(500), Duration::from_secs(30), 2.0).unwrap();
+        let bl = Backoff::new(
+            Duration::from_millis(500),
+            Duration::from_secs(30),
+            2.0,
+            crate::config::DEFAULT_HEALTHY_CONNECTION,
+        )
+        .unwrap();
         assert!(bl.delay_for_attempt(u32::MAX) <= Duration::from_secs(30));
         assert!(bl.delay_for_attempt(6) <= Duration::from_secs(30));
         // The floor is honoured exactly on attempt 0.
@@ -507,8 +576,13 @@ mod tests {
     fn fresh_backoffs_do_not_share_a_jitter_sequence() {
         let mut second_steps = std::collections::HashSet::new();
         for _ in 0..8 {
-            let mut b =
-                Backoff::new(Duration::from_millis(500), Duration::from_secs(30), 2.0).unwrap();
+            let mut b = Backoff::new(
+                Duration::from_millis(500),
+                Duration::from_secs(30),
+                2.0,
+                crate::config::DEFAULT_HEALTHY_CONNECTION,
+            )
+            .unwrap();
             assert_eq!(b.next_delay(), Duration::from_millis(500));
             second_steps.insert(b.next_delay());
         }
@@ -523,7 +597,13 @@ mod tests {
     /// Tiny backoff for tests: keeps the whole suite fast regardless of how
     /// many reconnect cycles a test drives through.
     fn tiny_backoff() -> Backoff {
-        Backoff::new(Duration::from_millis(1), Duration::from_millis(20), 2.0).unwrap()
+        Backoff::new(
+            Duration::from_millis(1),
+            Duration::from_millis(20),
+            2.0,
+            crate::config::DEFAULT_HEALTHY_CONNECTION,
+        )
+        .unwrap()
     }
 
     /// Polls `f` every millisecond until it returns `true` or `timeout`
@@ -546,8 +626,13 @@ mod tests {
     /// the assertions are bounds, not exact values.
     #[test]
     fn backoff_grows_and_caps() {
-        let mut b =
-            Backoff::new(Duration::from_millis(10), Duration::from_millis(100), 2.0).unwrap();
+        let mut b = Backoff::new(
+            Duration::from_millis(10),
+            Duration::from_millis(100),
+            2.0,
+            crate::config::DEFAULT_HEALTHY_CONNECTION,
+        )
+        .unwrap();
         for i in 0..8 {
             let d = b.next_delay();
             assert!(
@@ -570,8 +655,13 @@ mod tests {
     /// `min` again.
     #[test]
     fn backoff_reset_returns_to_min() {
-        let mut b =
-            Backoff::new(Duration::from_millis(10), Duration::from_millis(100), 2.0).unwrap();
+        let mut b = Backoff::new(
+            Duration::from_millis(10),
+            Duration::from_millis(100),
+            2.0,
+            crate::config::DEFAULT_HEALTHY_CONNECTION,
+        )
+        .unwrap();
         let _ = b.next_delay();
         let _ = b.next_delay();
         b.reset();
@@ -1149,7 +1239,13 @@ mod tests {
         // A backoff far larger than the shutdown-stops-it assertion window
         // below: if shutdown didn't cancel the sleep, the timeout on the
         // join would fire first and this test would fail.
-        let backoff = Backoff::new(Duration::from_secs(60), Duration::from_secs(90), 2.0).unwrap();
+        let backoff = Backoff::new(
+            Duration::from_secs(60),
+            Duration::from_secs(90),
+            2.0,
+            crate::config::DEFAULT_HEALTHY_CONNECTION,
+        )
+        .unwrap();
         let cancel = tokio_util::sync::CancellationToken::new();
 
         let handle = tokio::spawn(supervise_driver(
@@ -1194,8 +1290,13 @@ mod tests {
         let handle = tokio::spawn(supervise_driver(
             attempt,
             route,
-            Backoff::new(Duration::from_secs(1), Duration::from_secs(30), 2.0)
-                .map_err(|_| unreachable!()),
+            Backoff::new(
+                Duration::from_secs(1),
+                Duration::from_secs(30),
+                2.0,
+                crate::config::DEFAULT_HEALTHY_CONNECTION,
+            )
+            .map_err(|_| unreachable!()),
             "test-route".to_string(),
             cancel.clone(),
         ));
@@ -1246,8 +1347,13 @@ mod tests {
         let handle = tokio::spawn(supervise_driver(
             scripted_lives(lives.clone(), starts.clone()),
             route,
-            Backoff::new(Duration::from_secs(1), Duration::from_secs(8), 2.0)
-                .map_err(|_| unreachable!()),
+            Backoff::new(
+                Duration::from_secs(1),
+                Duration::from_secs(8),
+                2.0,
+                crate::config::DEFAULT_HEALTHY_CONNECTION,
+            )
+            .map_err(|_| unreachable!()),
             "test-route".to_string(),
             cancel.clone(),
         ));
@@ -1394,8 +1500,13 @@ mod tests {
         let handle = tokio::spawn(supervise_driver(
             attempt,
             route.clone(),
-            Backoff::new(Duration::from_secs(1), Duration::from_secs(8), 2.0)
-                .map_err(|_| unreachable!()),
+            Backoff::new(
+                Duration::from_secs(1),
+                Duration::from_secs(8),
+                2.0,
+                crate::config::DEFAULT_HEALTHY_CONNECTION,
+            )
+            .map_err(|_| unreachable!()),
             "test-route".to_string(),
             cancel.clone(),
         ));
