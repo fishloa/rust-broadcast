@@ -3,6 +3,8 @@
 //! `tstables`: SDT actual onid 1 / tsid 6 service 0x0301 "Service A", SDT other
 //! tsid 7 service 0x0301 "Service B", NIT LCN 101 and 202).
 
+#![cfg(feature = "ts")]
+
 use dvb_si::TableId;
 use dvb_si::collect::SectionSetCollector;
 use dvb_si::demux::{SiDemux, SiDemuxConfig};
