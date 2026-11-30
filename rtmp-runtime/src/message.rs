@@ -11,8 +11,8 @@
 //! ([`ProtocolControl`], §4/§5.4), and the streaming-layer user control events
 //! ([`UserControl`], §5.3/§6.2/§6.7).
 
-use broadcast_core::error::BufferTooShort;
 use broadcast_core::len::need_in;
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 use core::time::Duration;
 
@@ -171,14 +171,7 @@ const SET_CHUNK_SIZE_VALUE_MASK: u32 = 0x7FFF_FFFF;
 const SET_BUFFER_LENGTH_LEN: usize = 2 * CONTROL_FIELD_LEN;
 
 fn need_u32(bytes: &[u8], what: &'static str) -> Result<u32> {
-    if bytes.len() < CONTROL_FIELD_LEN {
-        return Err(RtmpError::BufferTooShort(BufferTooShort {
-            need: CONTROL_FIELD_LEN,
-            have: bytes.len(),
-            what,
-        }));
-    }
-    Ok(broadcast_core::wire::u32_at(bytes, 0))
+    Ok(Reader::new(bytes).u32(what)?)
 }
 
 // ── Set Peer Bandwidth Limit Type (§5.4.5) ──────────────────────────────
@@ -406,7 +399,7 @@ impl ProtocolControl {
                     SET_PEER_BANDWIDTH_LEN,
                     "set peer bandwidth payload",
                 )?;
-                let ack_window_size = broadcast_core::wire::u32_at(payload, 0);
+                let ack_window_size = Reader::new(payload).u32("set peer bandwidth payload")?;
                 let limit_type = LimitType::from_u8(payload[CONTROL_FIELD_LEN])?;
                 Ok(Some(ProtocolControl::SetPeerBandwidth {
                     ack_window_size,
@@ -672,12 +665,12 @@ impl<'a> Parse<'a> for UserControl {
             )?)),
             event_type::SET_BUFFER_LENGTH => {
                 need_in(data, SET_BUFFER_LENGTH_LEN, "set buffer length event data")?;
+                let mut r = Reader::new(data);
+                let stream_id = r.u32("set buffer length event data")?;
+                let buffer = r.u32("set buffer length event data")?;
                 Ok(UserControl::SetBufferLength {
-                    stream_id: broadcast_core::wire::u32_at(data, 0),
-                    buffer: Duration::from_millis(u64::from(broadcast_core::wire::u32_at(
-                        data,
-                        CONTROL_FIELD_LEN,
-                    ))),
+                    stream_id,
+                    buffer: Duration::from_millis(u64::from(buffer)),
                 })
             }
             event_type::STREAM_IS_RECORDED => Ok(UserControl::StreamIsRecorded(need_u32(
@@ -742,6 +735,7 @@ impl Serialize for UserControl {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use broadcast_core::error::BufferTooShort;
 
     fn message(message_type_id: MessageTypeId, payload: Vec<u8>) -> Message {
         Message {

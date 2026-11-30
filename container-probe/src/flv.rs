@@ -8,6 +8,7 @@
 //! region. Magic plus these structural header checks score `STRONG`.
 
 use crate::{Confidence, Detail, Evidence, Outcome};
+use broadcast_core::wire::Reader;
 
 /// The FLV signature, `"FLV"` (Adobe FLV v10.1 §E.2).
 const FLV_SIGNATURE: [u8; 3] = *b"FLV";
@@ -42,7 +43,10 @@ pub(crate) fn probe(data: &[u8], limit: usize) -> Outcome {
     }
     // DataOffset (bytes 5..9) is the header size; it must be >= the 9-byte
     // header (so the field itself is sane and points at/after the header).
-    let data_offset = broadcast_core::wire::u32_at(region, DATA_OFFSET_POS) as usize;
+    let Ok(data_offset) = Reader::at(region, DATA_OFFSET_POS).u32("FLV DataOffset") else {
+        return Outcome::Insufficient(FLV_HEADER_LEN);
+    };
+    let data_offset = data_offset as usize;
     if data_offset < FLV_HEADER_LEN {
         return Outcome::None;
     }

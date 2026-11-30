@@ -16,6 +16,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use broadcast_core::error::BufferTooShort;
+use broadcast_core::wire::{Reader, Writer};
 use broadcast_core::{Parse, Serialize};
 
 use crate::RtmpError;
@@ -339,12 +340,10 @@ impl<'a> VideoTagHeader<'a> {
                 what: "FLV CompositionTime for a codec without AVCVIDEOPACKET",
             });
         }
-        if self.avc_packet_type().is_some() {
-            check_si24(self.composition_time(), "FLV CompositionTime")?;
-        }
         let len = self.serialized_len();
         let mut out = alloc::vec![0u8; len];
-        debug_assert_eq!(self.serialize_into(&mut out)?, len);
+        let written = self.serialize_into(&mut out)?;
+        debug_assert_eq!(written, len);
         Ok(out)
     }
 }
@@ -382,9 +381,9 @@ impl<'a> Parse<'a> for VideoTagHeader<'a> {
             frame_type,
             codec_id,
             avc_packet_type: Some(AvcPacketType::from_code(bytes[AVC_PACKET_TYPE_AT])),
-            composition_time: Some(read_si24(
-                &bytes[COMPOSITION_TIME_AT..AVC_PACKET_DATA_OFFSET],
-            )),
+            composition_time: Some(
+                Reader::at(bytes, COMPOSITION_TIME_AT).i24("FLV AVCVIDEOPACKET")?,
+            ),
             data: &bytes[AVC_PACKET_DATA_OFFSET..],
         })
     }
@@ -411,16 +410,14 @@ impl Serialize for VideoTagHeader<'_> {
                 },
             ));
         }
-        buf[0] = (self.frame_type.to_code() << FRAME_TYPE_SHIFT)
-            | (self.codec_id.to_code() & CODEC_ID_MASK);
-        let mut offset = VIDEO_TAG_HEADER_LEN;
+        let mut w = Writer::new(buf);
+        w.u8((self.frame_type.to_code() << FRAME_TYPE_SHIFT)
+            | (self.codec_id.to_code() & CODEC_ID_MASK))?;
         if let Some(packet_type) = self.avc_packet_type() {
-            buf[AVC_PACKET_TYPE_AT] = packet_type.to_code();
-            buf[COMPOSITION_TIME_AT..AVC_PACKET_DATA_OFFSET]
-                .copy_from_slice(&si24_bytes(self.composition_time()));
-            offset = AVC_PACKET_DATA_OFFSET;
+            w.u8(packet_type.to_code())?;
+            w.i24::<RtmpError>(self.composition_time(), "FLV CompositionTime")?;
         }
-        buf[offset..len].copy_from_slice(self.data);
+        w.bytes(self.data)?;
         Ok(len)
     }
 }
@@ -435,47 +432,6 @@ impl core::fmt::Debug for VideoTagHeader<'_> {
             .field("data_len", &self.data.len())
             .finish()
     }
-}
-
-/// Read a signed 24-bit big-endian integer (FLV `CompositionTime`, §E.4.3.2).
-pub fn read_si24(bytes: &[u8]) -> i32 {
-    const MIDDLE_AT: usize = 1;
-    const LAST_AT: usize = 2;
-    let raw = (u32::from(bytes[0]) << TOP_BYTE_SHIFT)
-        | (u32::from(bytes[MIDDLE_AT]) << MIDDLE_BYTE_SHIFT)
-        | u32::from(bytes[LAST_AT]);
-    // Sign-extend from the 24 significant bits the field carries.
-    ((raw << SIGN_EXTEND_SHIFT) as i32) >> SIGN_EXTEND_SHIFT
-}
-
-/// Bit positions of the three bytes of the signed 24-bit field: the most
-/// significant byte's shift, the middle byte's, and the sign-extension shift
-/// into a 32-bit word.
-const TOP_BYTE_SHIFT: u32 = 16;
-/// Middle byte shift of the signed 24-bit field.
-const MIDDLE_BYTE_SHIFT: u32 = 8;
-/// Shift that puts the field's sign bit at bit 31 before arithmetic shifting.
-const SIGN_EXTEND_SHIFT: u32 = 8;
-
-/// A `CompositionTime`'s three wire bytes, refusing a value outside `SI24`.
-fn si24_bytes(value: i32) -> [u8; COMPOSITION_TIME_LEN] {
-    let raw = value.to_be_bytes();
-    let [_, low_three @ ..] = raw;
-    low_three
-}
-
-/// Refuse a `CompositionTime` outside `SI24` rather than truncating it.
-fn check_si24(value: i32, field: &'static str) -> BodyResult<()> {
-    if !(COMPOSITION_TIME_MIN..=COMPOSITION_TIME_MAX).contains(&value) {
-        return Err(RtmpError::FieldOverflow(
-            broadcast_core::error::FieldOverflow {
-                field,
-                value: value.unsigned_abs().into(),
-                max: COMPOSITION_TIME_MAX as u64,
-            },
-        ));
-    }
-    Ok(())
 }
 
 // ── AudioTagHeader (§E.4.2) ─────────────────────────────────────────────

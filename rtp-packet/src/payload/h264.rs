@@ -12,7 +12,7 @@ use crate::header::RtpPacket;
 use alloc::vec::Vec;
 use broadcast_core::Parse;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
-use broadcast_core::wire::u16_at;
+use broadcast_core::wire::Reader;
 use core::ops::Range;
 
 /// `nal_unit_type` mask of a NAL header octet (RFC 6184 §1.3).
@@ -220,7 +220,7 @@ pub fn reassemble(packets: &[Vec<u8>]) -> Result<Vec<AccessUnit>> {
                             what: "STAP-A size prefix",
                         }));
                     }
-                    let size = u16_at(payload, off) as usize;
+                    let size = Reader::at(payload, off).u16("STAP-A size prefix")? as usize;
                     off += STAP_A_SIZE_LEN;
                     let end = off + size;
                     if end > payload.len() {
