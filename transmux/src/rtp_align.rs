@@ -77,6 +77,7 @@ broadcast_core::impl_spec_display!(AvSync);
 /// audio/video offset is still read as in sync, so a correction up to that size is absorbed
 /// quietly and anything larger is reported to the host.
 pub const SR_SWITCH_TOLERANCE_US: i128 = 100_000;
+#[cfg(test)]
 const MAX_HELD_SAMPLES: usize = 256;
 const SLEW_DIVISOR: i64 = 2;
 
@@ -113,6 +114,8 @@ pub struct TrackAligner {
     sr_dirty: bool,
     skew_rejections: u64,
     sender_reports_refused: bool,
+    /// The caller's bound on samples held before placement.
+    max_held_samples: usize,
 }
 
 fn rescale(ticks: i64, from: Timescale, to: Timescale) -> i64 {
@@ -126,9 +129,10 @@ fn wrapped_gap(rtptime: u32, reference: i64) -> i64 {
 
 impl TrackAligner {
     /// `tracks` is `(track id, is the video track, RTP clock rate)`; fewer than two tracks
-    /// pass every sample through untouched.
+    /// pass every sample through untouched. At most `max_held_samples` samples are held while
+    /// the tracks are placed; past it the oldest are released unaligned.
     #[must_use]
-    pub fn new(tracks: &[(TrackId, bool, Timescale)]) -> Self {
+    pub fn new(tracks: &[(TrackId, bool, Timescale)], max_held_samples: usize) -> Self {
         let lanes = tracks
             .iter()
             .map(|&(id, _, timescale)| {
@@ -148,6 +152,7 @@ impl TrackAligner {
             active: tracks.len() > 1,
             video: tracks.iter().find(|t| t.1).map(|t| t.0),
             lanes,
+            max_held_samples,
             ..Self::default()
         }
     }
@@ -209,7 +214,7 @@ impl TrackAligner {
                 self.anchor = Some((track, pts));
             } else {
                 self.held.push((track, sample));
-                if self.held.len() > MAX_HELD_SAMPLES {
+                if self.held.len() > self.max_held_samples {
                     self.anchor_on_earliest_held();
                     self.release_held(depa, &mut out);
                 }
@@ -505,21 +510,27 @@ mod tests {
         fn new(other_rate: u32, other_base: u32) -> Self {
             let track = |id, rate| RtpStreamTrack::new(id, RtpMediaKind::H264, dummy_avc(), rate);
             Self {
-                depa: RtpStreamDepacketiser::new(alloc::vec![
-                    track(
-                        VIDEO,
-                        Timescale::try_new(VIDEO_RATE).expect("non-zero timescale")
-                    ),
-                    track(OTHER, Timescale::try_new(other_rate).expect("rate"))
-                ]),
-                aligner: TrackAligner::new(&[
-                    (
-                        VIDEO,
-                        true,
-                        Timescale::try_new(VIDEO_RATE).expect("non-zero timescale"),
-                    ),
-                    (OTHER, false, Timescale::try_new(other_rate).expect("rate")),
-                ]),
+                depa: RtpStreamDepacketiser::new(
+                    alloc::vec![
+                        track(
+                            VIDEO,
+                            Timescale::try_new(VIDEO_RATE).expect("non-zero timescale")
+                        ),
+                        track(OTHER, Timescale::try_new(other_rate).expect("rate"))
+                    ],
+                    crate::rtp_stream::test_rtp_limits(),
+                ),
+                aligner: TrackAligner::new(
+                    &[
+                        (
+                            VIDEO,
+                            true,
+                            Timescale::try_new(VIDEO_RATE).expect("non-zero timescale"),
+                        ),
+                        (OTHER, false, Timescale::try_new(other_rate).expect("rate")),
+                    ],
+                    MAX_HELD_SAMPLES,
+                ),
                 other_rate,
                 other_base,
                 video: Vec::new(),
@@ -773,11 +784,17 @@ mod tests {
         let track =
             |id, rate| RtpStreamTrack::new(id, RtpMediaKind::H264, dummy_avc(), scale(rate));
         (
-            RtpStreamDepacketiser::new(alloc::vec![track(VIDEO, VIDEO_RATE), track(OTHER, 48_000)]),
-            TrackAligner::new(&[
-                (VIDEO, true, scale(VIDEO_RATE)),
-                (OTHER, false, scale(48_000)),
-            ]),
+            RtpStreamDepacketiser::new(
+                alloc::vec![track(VIDEO, VIDEO_RATE), track(OTHER, 48_000)],
+                crate::rtp_stream::test_rtp_limits(),
+            ),
+            TrackAligner::new(
+                &[
+                    (VIDEO, true, scale(VIDEO_RATE)),
+                    (OTHER, false, scale(48_000)),
+                ],
+                MAX_HELD_SAMPLES,
+            ),
         )
     }
 
@@ -826,11 +843,14 @@ mod tests {
         // Three lanes, two times: an `id != time_id` test would accept it.
         let third = TrackId::new(3);
         let scale = |rate| Timescale::try_new(rate).expect("rate");
-        let mut three = TrackAligner::new(&[
-            (VIDEO, true, scale(VIDEO_RATE)),
-            (OTHER, false, scale(VIDEO_RATE)),
-            (third, false, scale(VIDEO_RATE)),
-        ]);
+        let mut three = TrackAligner::new(
+            &[
+                (VIDEO, true, scale(VIDEO_RATE)),
+                (OTHER, false, scale(VIDEO_RATE)),
+                (third, false, scale(VIDEO_RATE)),
+            ],
+            MAX_HELD_SAMPLES,
+        );
         three.note_rtp_info(&[(VIDEO, 1_000), (OTHER, 5_000)]);
         assert!(
             three.rtp_info.is_empty(),
@@ -928,10 +948,13 @@ mod tests {
 
     fn placement_aligner() -> TrackAligner {
         let scale = |rate| Timescale::try_new(rate).expect("rate");
-        TrackAligner::new(&[
-            (VIDEO, true, scale(VIDEO_RATE)),
-            (OTHER, false, scale(VIDEO_RATE)),
-        ])
+        TrackAligner::new(
+            &[
+                (VIDEO, true, scale(VIDEO_RATE)),
+                (OTHER, false, scale(VIDEO_RATE)),
+            ],
+            MAX_HELD_SAMPLES,
+        )
     }
 
     fn placement_step(target: i64, duration: u32) -> (bool, i64) {

@@ -220,12 +220,15 @@ mod rtp_stream_copies {
         );
         let packets: Vec<Vec<u8>> = streams.into_iter().flatten().collect();
         let total: usize = packets.iter().map(Vec::len).sum();
-        let mut d = RtpStreamDepacketiser::new(vec![RtpStreamTrack::new(
-            TrackId::new(1),
-            RtpMediaKind::H264,
-            video.spec.config.clone(),
-            video.spec.timescale,
-        )]);
+        let mut d = RtpStreamDepacketiser::new(
+            vec![RtpStreamTrack::new(
+                TrackId::new(1),
+                RtpMediaKind::H264,
+                video.spec.config.clone(),
+                video.spec.timescale,
+            )],
+            test_harness::collect::rtp_limits(),
+        );
         let (samples, allocated) = bytes_allocated(|| {
             let mut n = 0;
             for pkt in &packets {

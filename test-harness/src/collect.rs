@@ -507,6 +507,18 @@ fn media_from_stage(
     Ok(media)
 }
 
+/// The RTP depacketiser bounds the test suites run with: the 4 MiB access-unit
+/// buffer, 256-unit reorder window and 16-packet reorder depth the
+/// depacketiser used before they became the caller's.
+#[must_use]
+pub const fn rtp_limits() -> transmux::RtpStreamLimits {
+    transmux::RtpStreamLimits::new(4 << 20, 256, 16)
+}
+
+/// The RTP aligner's hold bound the test suites run with: the 256 samples it
+/// used before it became the caller's.
+pub const ALIGN_HELD_SAMPLES: usize = 256;
+
 /// The Transport Stream bounds the test suites run with: no PES ceiling, the
 /// 4 MiB per-PID probe backlog and 4 MiB unattributed buffer the demuxer used
 /// before they became the caller's, and no total across PIDs.
@@ -1483,7 +1495,7 @@ pub fn media_from_rtp_with_events(
         };
         tracks.push(RtpStreamTrack::new(track_id, stream.kind, config, clock));
     }
-    let mut depack = RtpStreamDepacketiser::new(tracks);
+    let mut depack = RtpStreamDepacketiser::new(tracks, rtp_limits());
     let mut per_track: Vec<Vec<Sample>> = vec![Vec::new(); streams.len()];
     for (index, stream) in streams.iter().enumerate() {
         let track_id = TrackId::new(u32::try_from(index).unwrap_or(u32::MAX).saturating_add(1));

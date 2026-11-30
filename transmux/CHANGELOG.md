@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   feed size stay with the caller). The HLS, DASH and Smooth clients each
   carried their own copy of this fold (issue #4244).
 ### Breaking
+- `RtpStreamDepacketiser::new(tracks, limits)` takes the caller's `RtpStreamLimits` (`max_au_bytes`, `max_reorder_window`, `reorder_depth`; no default): the 4 MiB access-unit cap and the 256-unit reorder window were library constants, and `DEFAULT_REORDER_DEPTH` is removed (a track without `with_reorder_depth` takes `RtpStreamLimits::reorder_depth`). `TrackAligner::new(tracks, max_held_samples)` takes the hold bound that was a 256-sample constant (#4378).
 - `StreamingTsDemux::new(limits)` takes the caller's `TsDemuxLimits` (`max_pes_unit_bytes`, `max_probe_backlog_bytes`, `max_probe_backlog_total_bytes`, `max_unattributed_bytes`; no default, `None` PES ceiling only by saying so); `Default for StreamingTsDemux` and `StreamingTsDemux::with_max_pes_unit_bytes` are removed. The 4 MiB per-PID probe backlog and 4 MiB unattributed buffer were library constants; the CLI keeps them, with a 64 MiB total (#4338, #4378).
 - `MatroskaDemuxConfig` has no `Default`: `MatroskaDemuxConfig::new(max_held_bytes)` takes the caller's bound on Blocks held while an earlier-declared track has not been announced (#4339).
 - `CaptionDetector::observe(sample_data, findings)` adds the caption SEI structures it could not parse in that sample to the caller's `findings`; the detector keeps none, and `CaptionDetector::take_findings` is removed (#4346).

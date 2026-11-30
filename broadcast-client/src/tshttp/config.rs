@@ -5,7 +5,7 @@ use broadcast_common::backoff::{BackoffSteps, MAX_FLOOR};
 use broadcast_common::timeouts::Timeouts;
 
 use crate::events::ReadAhead;
-use transmux::TsDemuxLimits;
+use transmux::{RtpStreamLimits, TsDemuxLimits};
 
 /// Session configuration (defaults per DESIGN.md).
 ///
@@ -51,6 +51,15 @@ pub struct Config {
     /// here because this configuration carries the knobs every pull source
     /// shares.
     pub ts_demux: TsDemuxLimits,
+    /// The RTP depacketiser bounds of every RTP-carrying source (RTSP, RTP
+    /// with an SDP): the access-unit buffer, the reorder window and the
+    /// packet reorder depth. The default keeps the values the depacketiser
+    /// used before they became the caller's: 4 MiB, 256 units, 16 packets.
+    pub rtp: RtpStreamLimits,
+    /// Samples the RTSP A/V aligner holds while it places the tracks; past it
+    /// the oldest are released unaligned. Default 256, the value the aligner
+    /// used before it became the caller's.
+    pub rtp_align_held_samples: usize,
     /// What each damage report means: `Report` (the default for everything)
     /// keeps playing and publishes [`crate::Event::Damage`]; `Fail`
     /// ends the session with a [`transmux::Error::Damage`] carrying the same
@@ -71,6 +80,13 @@ const MIB: usize = 1 << 20;
 /// Default [`Config::ts_demux`]: the values the TS demuxer used before they
 /// became the caller's.
 const DEFAULT_TS_DEMUX: TsDemuxLimits = TsDemuxLimits::new(None, 4 * MIB, usize::MAX, 4 * MIB);
+
+/// Default [`Config::rtp`]: the values the RTP depacketiser used before they
+/// became the caller's.
+const DEFAULT_RTP: RtpStreamLimits = RtpStreamLimits::new(4 * MIB, 256, 16);
+
+/// Default [`Config::rtp_align_held_samples`].
+const DEFAULT_RTP_ALIGN_HELD_SAMPLES: usize = 256;
 
 /// Smallest start timeout [`Config::with_timeouts`] produces.
 /// Default start timeout: how long a pull waits for the first byte.
@@ -200,6 +216,8 @@ impl Default for Config {
             min_reconnect_interval: DEFAULT_MIN_RECONNECT_INTERVAL,
             read_ahead: ReadAhead::Unlimited,
             ts_demux: DEFAULT_TS_DEMUX,
+            rtp: DEFAULT_RTP,
+            rtp_align_held_samples: DEFAULT_RTP_ALIGN_HELD_SAMPLES,
             damage_policy: broadcast_core::damage::DamagePolicy::new(),
             max_reconnect_attempts: None,
         }

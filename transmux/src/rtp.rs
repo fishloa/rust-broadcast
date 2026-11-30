@@ -1524,14 +1524,15 @@ mod tests {
             })
             .collect();
         let track_id = crate::TrackId::new(1);
-        let mut depack = crate::rtp_stream::RtpStreamDepacketiser::new(alloc::vec![
-            crate::rtp_stream::RtpStreamTrack::new(
+        let mut depack = crate::rtp_stream::RtpStreamDepacketiser::new(
+            alloc::vec![crate::rtp_stream::RtpStreamTrack::new(
                 track_id,
                 RtpMediaKind::H264,
                 test_placeholder_avc_config(),
                 VIDEO_CLOCK_TIMESCALE,
-            ),
-        ]);
+            ),],
+            crate::rtp_stream::test_rtp_limits(),
+        );
         let mut samples = alloc::vec::Vec::new();
         for packet in &packets {
             samples.extend(depack.push(track_id, packet).expect("depacketise"));

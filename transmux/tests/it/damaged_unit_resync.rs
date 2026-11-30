@@ -127,12 +127,15 @@ fn depacketise(kind: RtpMediaKind, packets: Vec<Vec<u8>>, media: &Media) -> Medi
         })
         .expect("the packetised IR carries the stream's config");
     let track_id = TrackId::new(1);
-    let mut depack = RtpStreamDepacketiser::new(vec![RtpStreamTrack::new(
-        track_id,
-        kind,
-        spec.spec.config.clone(),
-        spec.spec.timescale,
-    )]);
+    let mut depack = RtpStreamDepacketiser::new(
+        vec![RtpStreamTrack::new(
+            track_id,
+            kind,
+            spec.spec.config.clone(),
+            spec.spec.timescale,
+        )],
+        test_harness::collect::rtp_limits(),
+    );
     let mut samples = Vec::new();
     let mut degraded = Vec::new();
     for (index, packet) in packets.iter().enumerate() {

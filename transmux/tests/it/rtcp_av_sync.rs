@@ -210,7 +210,7 @@ fn tracks() -> Vec<RtpStreamTrack> {
 #[test]
 fn rtcp_sr_recovers_true_av_sync_negative_control_without_sr_is_wrong() {
     // ---- WITH SR ------------------------------------------------------
-    let mut with_sr = RtpStreamDepacketiser::new(tracks());
+    let mut with_sr = RtpStreamDepacketiser::new(tracks(), test_harness::collect::rtp_limits());
     let video_samples = feed_track(
         &mut with_sr,
         VIDEO_TRACK,
@@ -284,7 +284,7 @@ fn rtcp_sr_recovers_true_av_sync_negative_control_without_sr_is_wrong() {
     // independent-rebase-to-0 model (`start_decode_time = 0` for both
     // tracks) must reproduce the real ~1s misalignment RTP timestamps alone
     // cannot see.
-    let mut without_sr = RtpStreamDepacketiser::new(tracks());
+    let mut without_sr = RtpStreamDepacketiser::new(tracks(), test_harness::collect::rtp_limits());
     let video_samples_v1 = feed_track(
         &mut without_sr,
         VIDEO_TRACK,

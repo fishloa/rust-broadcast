@@ -342,7 +342,12 @@ pub(crate) struct Datagram {
 }
 
 impl Datagram {
-    pub(crate) fn udp(url: &Url, config: &UdpConfig, rtp: bool) -> Result<Self, Error> {
+    pub(crate) fn udp(
+        url: &Url,
+        config: &UdpConfig,
+        rtp: bool,
+        rtp_limits: transmux::RtpStreamLimits,
+    ) -> Result<Self, Error> {
         let scheme = if rtp { "rtp" } else { "udp" };
         let ip = match url.host() {
             Some(Host::Ipv4(a)) => IpAddr::V4(a),
@@ -383,7 +388,9 @@ impl Datagram {
             })
         })?;
         let kind = match config.sdp.as_deref() {
-            Some(sdp) if rtp => Kind::Sdp(Box::new(crate::source::rtp_sdp::SdpRtp::new(sdp)?)),
+            Some(sdp) if rtp => Kind::Sdp(Box::new(crate::source::rtp_sdp::SdpRtp::new(
+                sdp, rtp_limits,
+            )?)),
             Some(_) => return Err(Error::InvalidConfig(crate::error::ConfigField::UdpSdp)),
             None => Kind::Udp(Ingest::new(rtp, config)),
         };

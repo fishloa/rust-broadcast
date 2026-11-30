@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `tshttp::Config` gains `rtp: transmux::RtpStreamLimits` and `rtp_align_held_samples`, used by the RTSP and SDP-described RTP sources; the defaults keep the previous values (4 MiB, 256 units, 16 packets; 256 samples) (#4378).
 - `tshttp::Config::max_pes_unit_bytes` and `with_max_pes_unit_bytes` are replaced by `ts_demux: transmux::TsDemuxLimits` and `with_ts_demux`, applied to every TS-carrying source; the default keeps the values the demuxer used before (no PES ceiling, 4 MiB per PID, no total, 4 MiB unattributed) (#4378).
 - The Smooth source paces its own retries from `Config::backoff` and the server's `Retry-After` (the engine emits `Output::Retry`), and a backoff the retry schedule refuses is `Error::InvalidConfig(ConfigField::Backoff)` at `Session::open`, like HLS and DASH, instead of a fatal event after open. A `429`/`503` `Retry-After` on a Smooth fetch now delays the retry.
 - `ErrorKind::RequestRefused::method` is a `RequestPhase` (`Describe`/`Setup`/`Play`, `name()` gives the method token) instead of a `&'static str`.

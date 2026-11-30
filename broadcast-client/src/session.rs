@@ -217,6 +217,7 @@ impl Session {
                 &parsed,
                 &config.udp,
                 is_rtp_scheme,
+                config.ts_http.rtp,
             )?))
         } else if is_srt_scheme {
             Some(Box::new(Datagram::srt(&parsed, &config.srt)?))

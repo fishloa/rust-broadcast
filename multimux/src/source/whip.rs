@@ -1205,12 +1205,15 @@ impl WhipIngestSession {
     /// — `test-seams` only, so a golden can drive a real session from real
     /// captured access units without a browser handshake.
     pub fn from_spec(spec: TrackSpec, payload_type: u8) -> Self {
-        let depacketiser = RtpStreamDepacketiser::new(vec![RtpStreamTrack::new(
-            spec.track_id,
-            transmux::rtp::RtpMediaKind::H264,
-            spec.config.clone(),
-            spec.timescale,
-        )]);
+        let depacketiser = RtpStreamDepacketiser::new(
+            vec![RtpStreamTrack::new(
+                spec.track_id,
+                transmux::rtp::RtpMediaKind::H264,
+                spec.config.clone(),
+                spec.timescale,
+            )],
+            crate::source::RTP_LIMITS,
+        );
         let control = SessionControl::new();
         WhipIngestSession {
             socket: Arc::new(
@@ -1294,7 +1297,7 @@ impl WhipIngestSession {
         WhipIngestSession {
             socket: admitted.socket,
             media: parking_lot::Mutex::new(Some(admitted.media)),
-            depacketiser: RtpStreamDepacketiser::new(tracks),
+            depacketiser: RtpStreamDepacketiser::new(tracks, crate::source::RTP_LIMITS),
             pt_to_track,
             clock_rate_by_track,
             captured,

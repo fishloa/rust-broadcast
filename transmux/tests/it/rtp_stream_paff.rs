@@ -133,12 +133,15 @@ fn config() -> CodecConfig {
 #[test]
 fn field_pictures_use_a_depth_widened_for_fields() {
     let id = TrackId::new(1);
-    let mut d = RtpStreamDepacketiser::new(vec![RtpStreamTrack::new(
-        id,
-        RtpMediaKind::H264,
-        config(),
-        timescale(90_000),
-    )]);
+    let mut d = RtpStreamDepacketiser::new(
+        vec![RtpStreamTrack::new(
+            id,
+            RtpMediaKind::H264,
+            config(),
+            timescale(90_000),
+        )],
+        test_harness::collect::rtp_limits(),
+    );
     let mut samples = Vec::new();
     let mut seq = 0u16;
     for (k, &frame) in FRAME_ORDER.iter().enumerate() {

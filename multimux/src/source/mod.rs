@@ -109,6 +109,12 @@ const TS_PROBE_BACKLOG_TOTAL_BYTES: usize = 64 * 1024 * 1024;
 /// value the demuxer used before it became the caller's.
 const TS_UNATTRIBUTED_BYTES: usize = 4 * 1024 * 1024;
 
+/// The RTP depacketiser bounds of every RTP input (WHIP): a 4 MiB access-unit
+/// buffer, a 256-unit reorder window and a 16-packet reorder depth, the values
+/// the depacketiser used before they became the caller's.
+pub(crate) const RTP_LIMITS: transmux::RtpStreamLimits =
+    transmux::RtpStreamLimits::new(4 * 1024 * 1024, 256, 16);
+
 /// The TS demux bounds of every TS-carrying input: the route's PES ceiling
 /// (`max_ingest_pes_unit_bytes`) and this crate's backlog bounds.
 pub(crate) fn ts_demux_limits(

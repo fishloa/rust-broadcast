@@ -352,7 +352,7 @@ pub use rtp_sdp::{
 };
 #[cfg(feature = "rtp")]
 pub use rtp_stream::{
-    DEFAULT_REORDER_DEPTH, RtpLossEvent, RtpStreamDepacketiser, RtpStreamTrack, WallSkewExceeded,
+    RtpLossEvent, RtpStreamDepacketiser, RtpStreamLimits, RtpStreamTrack, WallSkewExceeded,
 };
 #[cfg(feature = "sample-aes")]
 pub use sample_aes::{
