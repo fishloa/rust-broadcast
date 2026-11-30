@@ -228,6 +228,7 @@ impl Session {
         let buffer_cfg = config.buffer;
         let start_pending_wait = config.start_pending_track_wait;
         let start_pending_hard_cap = config.start_pending_track_hard_cap;
+        let max_reorder_ahead = config.max_reorder_ahead;
         let read_ahead = ReadAheadTracker::new(config.ts_http.read_ahead);
         let jump = JumpDetector::new(config.timeline_jump);
         let event_cap = config.max_queued_events;
@@ -324,6 +325,7 @@ impl Session {
                     seed,
                     start_pending_wait,
                     start_pending_hard_cap,
+                    max_reorder_ahead,
                 );
                 feeder.set_recording(record_inputs, record_cap);
                 feeder

@@ -18,6 +18,7 @@ mod queue;
 mod read_ahead;
 pub(crate) mod redirect;
 mod rendered;
+mod report_once;
 pub mod session;
 pub mod source;
 pub mod srt;

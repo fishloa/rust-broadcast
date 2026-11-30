@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Config::max_reorder_ahead` bounds the pictures the video join tracker holds ahead of the decodable run; past it the run's end advances to the oldest held picture (#4372). `Config::max_reported_notices` bounds the HLS and DASH report-once memories of skipped and dropped tracks, cleared when full (#4374). `DEFAULT_MAX_REORDER_AHEAD` and `DEFAULT_MAX_REPORTED_NOTICES` are the values `Config::default` carries.
 - `Config::hls_bounds` (`hls_runtime::client::ClientBounds`), carried through to the HLS engine; `DEFAULT_HLS_BOUNDS` holds the values the engine used to fix.
 
 ### Added

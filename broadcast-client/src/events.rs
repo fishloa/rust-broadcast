@@ -1345,6 +1345,12 @@ pub const DEFAULT_START_PENDING_TRACK_WAIT: Duration = Duration::from_millis(1_5
 /// Default cap on the wait above, see
 /// [`Config::start_pending_track_hard_cap`].
 pub const DEFAULT_START_PENDING_TRACK_HARD_CAP: Duration = Duration::from_secs(4);
+
+/// The [`Config::max_reorder_ahead`] [`Config::default`] carries.
+pub const DEFAULT_MAX_REORDER_AHEAD: usize = 1024;
+
+/// The [`Config::max_reported_notices`] [`Config::default`] carries.
+pub const DEFAULT_MAX_REPORTED_NOTICES: usize = 1024;
 /// Default cap on events queued for the host, see [`Config::max_queued_events`].
 pub const DEFAULT_MAX_QUEUED_EVENTS: usize = 100_000;
 /// Default cap on the sample bytes queued for the host, see [`Config::max_queued_bytes`].
@@ -1541,6 +1547,14 @@ pub struct Config {
     /// only [`Config::start_pending_track_wait`] applies. Any value is accepted and
     /// [`Duration::MAX`] waits until the first `Start`.
     pub start_pending_track_hard_cap: Duration,
+    /// Most pictures per video track the join tracker holds ahead of the contiguous decodable run
+    /// while it works out where that run ends (a reorder depth). A stream whose presentation
+    /// timestamps run further ahead of its decode timestamps than this advances the run's end to
+    /// the oldest held picture instead of holding more.
+    pub max_reorder_ahead: usize,
+    /// Most distinct skipped or dropped tracks an HLS or DASH source remembers as already reported;
+    /// when it fills the memory is cleared, so an old one is reported once more if it returns.
+    pub max_reported_notices: usize,
     /// DASH-specific knobs (clock ladder, `UTCTiming` timeouts, early-request cadence, MPD refresh
     /// floor); the knobs every segment-pull source shares stay on this struct. A value
     /// [`DashConfig::validate`] rejects fails [`crate::Session::open`] with
@@ -1814,6 +1828,8 @@ impl Default for Config {
             tracks_hold_max_wall: Some(DEFAULT_TRACKS_HOLD_MAX_WALL),
             start_pending_track_wait: DEFAULT_START_PENDING_TRACK_WAIT,
             start_pending_track_hard_cap: DEFAULT_START_PENDING_TRACK_HARD_CAP,
+            max_reorder_ahead: DEFAULT_MAX_REORDER_AHEAD,
+            max_reported_notices: DEFAULT_MAX_REPORTED_NOTICES,
             dash: DashConfig::default(),
             udp: crate::udp::UdpConfig::default(),
             srt: crate::srt::SrtCallerConfig::default(),
@@ -1874,6 +1890,8 @@ impl core::fmt::Debug for Config {
             .field("tracks_hold_max_media", &self.tracks_hold_max_media)
             .field("tracks_hold_max_wall", &self.tracks_hold_max_wall)
             .field("start_pending_track_wait", &self.start_pending_track_wait)
+            .field("max_reorder_ahead", &self.max_reorder_ahead)
+            .field("max_reported_notices", &self.max_reported_notices)
             .field(
                 "start_pending_track_hard_cap",
                 &self.start_pending_track_hard_cap,
