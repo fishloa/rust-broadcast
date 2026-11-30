@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- `Report::with_cap`/`cap`/`suppressed` and `Suppressed`: a capped report keeps its first findings and folds the rest into one entry per rule (first location, last location, count); `DiagnosticRunner::with_finding_cap` bounds each diagnostic's own report the same way. `Report::new()` stays unbounded; the bound is the caller's (#4357).
+- `media-doctor check --max-findings <N>` (default 10000, `cli::DEFAULT_MAX_FINDINGS`): the `Findings:` totals still count every finding, the list shows the first N and a summary line per rule.
+
 ### Changed
 
 - The `motion-imagery-metadata` payload plug-in is this crate's own now

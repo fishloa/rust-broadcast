@@ -44,7 +44,15 @@ pub struct CheckArgs {
     /// decoded values go to stderr so the report on stdout stays valid JSON.
     #[arg(long = "plugin", value_name = "NAME")]
     pub plugin: Vec<String>,
+
+    /// Findings kept in the report; further findings of a rule are counted
+    /// and summarised (first packet, last packet, count) instead of listed.
+    #[arg(long = "max-findings", value_name = "N", default_value_t = DEFAULT_MAX_FINDINGS)]
+    pub max_findings: usize,
 }
+
+/// The `check` report's default finding cap.
+pub const DEFAULT_MAX_FINDINGS: usize = 10_000;
 
 /// `media-doctor watch` — continuously ingest a live UDP MPEG-TS feed and
 /// expose Prometheus metrics (issue #665). **UDP only** in this release: SRT

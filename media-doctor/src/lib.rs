@@ -51,7 +51,7 @@ pub use hls_validator::check_hls_playlist;
 #[cfg(feature = "std")]
 pub use mp4_stream::check_mp4_file;
 pub use playlist::check_playlist;
-pub use report::{Finding, Location, Report, Severity, StreamLocator};
+pub use report::{Finding, Location, Report, Severity, StreamLocator, Suppressed};
 pub use watch::{ConformanceSample, PidFlag, WatchSnapshot, WatchState};
 #[cfg(feature = "metrics")]
 pub use watch_metrics::{publish as publish_metrics, render as render_metrics};
@@ -99,7 +99,8 @@ pub trait DiagnosticScan {
 
 /// Run every registered [`Diagnostic`] against a TS buffer.
 pub fn run_all(ts: &[u8], diagnostics: &[&dyn Diagnostic], report: &mut Report) {
-    let mut runner = DiagnosticRunner::new(diagnostics, &pmt_index_for(ts, diagnostics));
+    let mut runner = DiagnosticRunner::new(diagnostics, &pmt_index_for(ts, diagnostics))
+        .with_finding_cap(report.cap());
     for packet in ts.chunks_exact(mpeg_ts::ts::TS_PACKET_SIZE) {
         runner.feed(packet);
     }
@@ -140,6 +141,16 @@ impl DiagnosticRunner {
             scans: diagnostics.iter().map(|d| d.scan(pmt)).collect(),
             reports: diagnostics.iter().map(|_| Report::new()).collect(),
         }
+    }
+
+    /// Bound each diagnostic's own report to `cap` findings (`None` keeps
+    /// every one), so the findings held while the stream runs are bounded too.
+    #[must_use]
+    pub fn with_finding_cap(mut self, cap: Option<usize>) -> Self {
+        if let Some(cap) = cap {
+            self.reports = self.reports.iter().map(|_| Report::with_cap(cap)).collect();
+        }
+        self
     }
 
     /// Feed one TS packet to every scan.

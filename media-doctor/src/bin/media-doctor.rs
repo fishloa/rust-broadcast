@@ -215,7 +215,7 @@ fn run_ts_stream(
         &ParamSetsCheck,
         &InterlaceCheck,
     ];
-    let mut runner = DiagnosticRunner::new(diagnostics, &pmt);
+    let mut runner = DiagnosticRunner::new(diagnostics, &pmt).with_finding_cap(report.cap());
     let mut emit = |sample: media_doctor::payload::DecodedSample<'_>| emit_decoded(sample, json);
     let mut decoder = (!registry.is_empty())
         .then(|| media_doctor::payload::TsPayloadDecoder::new(registry, &mut emit));
@@ -267,7 +267,7 @@ fn run_check(
         None => Routed::Other,
     };
     let prefix = read_probe_prefix(&mut file, len)?;
-    let mut report = Report::new();
+    let mut report = Report::with_cap(args.max_findings);
 
     match routed {
         Routed::Ts => match ts_lattice(&prefix) {

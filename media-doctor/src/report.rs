@@ -191,30 +191,119 @@ impl fmt::Display for Finding {
     }
 }
 
+/// The repeats of one rule that a capped [`Report`] counted instead of keeping.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct Suppressed {
+    /// The rule whose findings were counted.
+    pub rule_id: String,
+    /// Severity of the first suppressed finding.
+    pub severity: Severity,
+    /// Location of the first suppressed finding.
+    pub first: Location,
+    /// Location of the last suppressed finding.
+    pub last: Location,
+    /// How many findings of this rule were counted instead of kept.
+    pub count: u64,
+}
+
 /// A collection of [`Finding`]s produced by one or more diagnostics.
+///
+/// A report built with [`Report::with_cap`] keeps at most that many findings;
+/// every later finding is folded into one [`Suppressed`] entry per rule (first
+/// location, last location, count), so memory is bounded by the cap plus the
+/// number of distinct rules. [`Report::new`] is unbounded: the bound is the
+/// caller's to choose.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Report {
     findings: Vec<Finding>,
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none"))]
+    cap: Option<usize>,
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Vec::is_empty"))]
+    suppressed: Vec<Suppressed>,
 }
 
 impl Report {
-    /// Create a new empty report.
+    /// Create a new empty, unbounded report.
     pub const fn new() -> Self {
         Self {
             findings: Vec::new(),
+            cap: None,
+            suppressed: Vec::new(),
         }
     }
 
-    /// Append a finding.
+    /// Create an empty report that keeps at most `cap` findings and counts the
+    /// rest per rule.
+    pub const fn with_cap(cap: usize) -> Self {
+        Self {
+            findings: Vec::new(),
+            cap: Some(cap),
+            suppressed: Vec::new(),
+        }
+    }
+
+    /// The finding cap, `None` when unbounded.
+    pub const fn cap(&self) -> Option<usize> {
+        self.cap
+    }
+
+    /// Append a finding, or count it when the cap is reached.
     pub fn push(&mut self, finding: Finding) {
-        self.findings.push(finding);
+        if self.cap.is_some_and(|cap| self.findings.len() >= cap) {
+            self.suppress(finding);
+        } else {
+            self.findings.push(finding);
+        }
+    }
+
+    fn suppress(&mut self, finding: Finding) {
+        match self
+            .suppressed
+            .iter_mut()
+            .find(|entry| entry.rule_id == finding.rule_id)
+        {
+            Some(entry) => {
+                entry.last = finding.location;
+                entry.count = entry.count.saturating_add(1);
+            }
+            None => self.suppressed.push(Suppressed {
+                rule_id: finding.rule_id,
+                severity: finding.severity,
+                first: finding.location,
+                last: finding.location,
+                count: 1,
+            }),
+        }
     }
 
     /// Move every finding of `other` into this report, keeping `other`'s
-    /// order after the findings already here.
-    pub fn append(&mut self, mut other: Report) {
-        self.findings.append(&mut other.findings);
+    /// order after the findings already here, and fold its suppressed counts
+    /// into this report's.
+    pub fn append(&mut self, other: Report) {
+        let Report {
+            findings,
+            suppressed,
+            ..
+        } = other;
+        for finding in findings {
+            self.push(finding);
+        }
+        for entry in suppressed {
+            match self
+                .suppressed
+                .iter_mut()
+                .find(|mine| mine.rule_id == entry.rule_id)
+            {
+                Some(mine) => {
+                    mine.last = entry.last;
+                    mine.count = mine.count.saturating_add(entry.count);
+                }
+                None => self.suppressed.push(entry),
+            }
+        }
     }
 
     /// Iterate over findings.
@@ -222,14 +311,19 @@ impl Report {
         &self.findings
     }
 
-    /// Number of findings.
+    /// The findings a cap turned into counts, one entry per rule.
+    pub fn suppressed(&self) -> &[Suppressed] {
+        &self.suppressed
+    }
+
+    /// Number of findings kept.
     pub fn len(&self) -> usize {
         self.findings.len()
     }
 
-    /// True if no findings.
+    /// True if no findings were kept or counted.
     pub fn is_empty(&self) -> bool {
-        self.findings.is_empty()
+        self.findings.is_empty() && self.suppressed.is_empty()
     }
 }
 
@@ -241,31 +335,35 @@ impl Default for Report {
 
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.findings.is_empty() {
+        if self.is_empty() {
             writeln!(f, "No issues found.")?;
             return Ok(());
         }
-        let errs = self
-            .findings
-            .iter()
-            .filter(|x| x.severity == Severity::Error)
-            .count();
-        let warns = self
-            .findings
-            .iter()
-            .filter(|x| x.severity == Severity::Warning)
-            .count();
-        let infos = self
-            .findings
-            .iter()
-            .filter(|x| x.severity == Severity::Info)
-            .count();
+        let count = |severity: Severity| {
+            let kept = self.findings.iter().filter(|x| x.severity == severity).count() as u64;
+            self.suppressed
+                .iter()
+                .filter(|x| x.severity == severity)
+                .fold(kept, |total, x| total.saturating_add(x.count))
+        };
+        let (errs, warns, infos) = (
+            count(Severity::Error),
+            count(Severity::Warning),
+            count(Severity::Info),
+        );
         writeln!(
             f,
             "Findings: {errs} error(s), {warns} warning(s), {infos} info(s)"
         )?;
         for (i, finding) in self.findings.iter().enumerate() {
             writeln!(f, "{:>4}. {}", i + 1, finding)?;
+        }
+        for entry in &self.suppressed {
+            writeln!(
+                f,
+                "      [{}] [{}] {} more, first at packet {}, last at packet {}",
+                entry.severity, entry.rule_id, entry.count, entry.first.packet, entry.last.packet
+            )?;
         }
         Ok(())
     }
@@ -274,6 +372,53 @@ impl fmt::Display for Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const REPEATS: usize = 100_000;
+    const CAP: usize = 16;
+
+    fn finding(rule: &str, packet: usize) -> Finding {
+        Finding::new(Severity::Error, Location::new(packet), rule, "x")
+    }
+
+    #[test]
+    fn a_capped_report_aggregates_repeats_in_constant_memory() {
+        let mut report = Report::with_cap(CAP);
+        for packet in 0..REPEATS {
+            report.push(finding("sync-byte", packet));
+        }
+        report.push(finding("other", REPEATS));
+        assert_eq!(report.len(), CAP);
+        assert_eq!(report.suppressed().len(), 2);
+        let sync = &report.suppressed()[0];
+        assert_eq!(sync.rule_id, "sync-byte");
+        assert_eq!(sync.count, (REPEATS - CAP) as u64);
+        assert_eq!(sync.first.packet, CAP);
+        assert_eq!(sync.last.packet, REPEATS - 1);
+        assert!(report.to_string().contains("more, first at packet"));
+    }
+
+    #[test]
+    fn an_unbounded_report_keeps_every_finding() {
+        let mut report = Report::new();
+        for packet in 0..CAP * 2 {
+            report.push(finding("sync-byte", packet));
+        }
+        assert_eq!(report.len(), CAP * 2);
+        assert!(report.suppressed().is_empty());
+    }
+
+    #[test]
+    fn appending_a_capped_report_folds_its_counts() {
+        let mut part = Report::with_cap(1);
+        for packet in 0..4 {
+            part.push(finding("r", packet));
+        }
+        let mut whole = Report::with_cap(1);
+        whole.append(part.clone());
+        whole.append(part);
+        assert_eq!(whole.len(), 1);
+        assert_eq!(whole.suppressed()[0].count, 3 + 1 + 3);
+    }
 
     #[test]
     fn at_pid_keeps_a_typed_pid_and_at_track_keeps_32_bits() {
