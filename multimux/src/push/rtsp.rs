@@ -39,11 +39,10 @@ use rtsp_runtime::Credentials;
 use rtsp_runtime::client::{ClientEvent, ClientSession};
 use rtsp_runtime::sdp::session_description;
 
-use broadcast_common::units::MICROS_PER_SEC;
 use std::time::Instant;
 use tokio::net::TcpStream;
 use transmux::ir::TrackSpec;
-use transmux::rtp::{MP2T_CLOCK_RATE, MP2T_MAX_PAYLOAD, MP2T_PT, MP2T_TS_PACKETS_PER_PACKET};
+use transmux::rtp::MP2T_PT;
 
 /// The sequence number the first RTP packet of a connection carries
 /// (RFC 3550 §5.1 leaves the start to the sender).
@@ -76,23 +75,14 @@ pub struct RtspTransportConfig {
 /// A fresh per-connection SSRC and clock origin: the SSRC from the OS random
 /// source, as a push never negotiates one over RTCP.
 fn per_connection_wire() -> RtpWireState {
-    RtpWireState {
-        ssrc: crate::secure_random::ssrc(),
-        started: Instant::now(),
-    }
+    RtpWireState::new(crate::secure_random::ssrc(), Instant::now())
 }
 
 /// The per-connection SSRC and RTP clock origin (RFC 3550 §5.1, RFC 2250
 /// §2's 90 kHz clock). Production draws both per connection; a recorded wire
 /// golden pins both.
 #[cfg_attr(not(feature = "test-hooks"), doc(hidden))]
-#[derive(Debug, Clone, Copy)]
-pub struct RtpWireState {
-    /// The fixed RTP SSRC (RFC 3550 §5.1).
-    pub ssrc: u32,
-    /// The RTP timestamp origin (RFC 2250 §2's 90 kHz clock).
-    pub started: std::time::Instant,
-}
+pub type RtpWireState = transmux::rtp::RtpClockOrigin;
 
 /// Manual `Debug`: the username/password pair never renders (issue #1142).
 impl std::fmt::Debug for RtspTransportConfig {
@@ -351,44 +341,19 @@ fn map_rtsp_error(e: rtsp_runtime::Error) -> RtspPushError {
 
 impl RtspTransport {
     /// The RTP packets one `send` payload becomes: its TS packets in RFC 2250
-    /// §2 rows of at most seven, packetised by
-    /// [`transmux::rtp::Mp2tPacketiser`].
-    ///
-    /// A row that is not exactly seven TS packets is sent on its own: RFC 2250
-    /// §2 lets a packet carry up to seven, but a row's timestamp is the
-    /// instant of its first TS packet, so a short row appended to a full one
-    /// would misdate the TS packets after it. Rows that are a whole number of
-    /// seven TS packets share the connection's one clock read, which is what a
-    /// TS muxer's batches are.
+    /// §2 rows of at most seven ([`transmux::rtp::mp2t_rows`]).
     fn packetise(&mut self, data: &[u8]) -> Result<Vec<Vec<u8>>, RtspPushError> {
-        let row_ts = self.timestamp;
-        let mut packets: Vec<Vec<u8>> = Vec::with_capacity(data.len().div_ceil(MP2T_MAX_PAYLOAD));
-        for row in data.chunks(MP2T_TS_PACKETS_PER_PACKET * mpeg_ts::ts::TS_PACKET_SIZE) {
-            let timestamp = if row.len() == MP2T_MAX_PAYLOAD {
-                row_ts
-            } else {
-                self.rtp_timestamp()
-            };
-            packets.extend(
-                self.stream
-                    .packetise(row, timestamp)
-                    .map_err(|e| RtspPushError::Protocol(e.into()))?,
-            );
-        }
-        Ok(packets)
+        let (row_ts, wire) = (self.timestamp, self.wire);
+        transmux::rtp::mp2t_rows(&mut self.stream, data, row_ts, || wire.timestamp())
+            .map_err(|e| RtspPushError::Protocol(e.into()))
     }
 
     /// The RTP timestamp for the packets sent from now on: RFC 2250 §2's
-    /// 90 kHz clock, counted from the connection's start and wrapped at 32
-    /// bits (RFC 3550 §5.1). This is the push path's one wall-clock read, and
-    /// every RTP packet of one `send` row carries the value it returned, as
-    /// RFC 2250 §2 stamps a packet with the instant of its first TS packet.
+    /// 90 kHz clock, counted from the connection's start. This is the push
+    /// path's one wall-clock read, and every RTP packet of one `send` row
+    /// carries the value it returned ([`transmux::rtp::RtpClockOrigin`]).
     fn rtp_timestamp(&self) -> u32 {
-        let micros = u64::try_from(self.wire.started.elapsed().as_micros()).unwrap_or(u64::MAX);
-        u32::try_from(
-            u128::from(micros) * u128::from(MP2T_CLOCK_RATE) / u128::from(MICROS_PER_SEC as u32),
-        )
-        .unwrap_or(u32::MAX)
+        self.wire.timestamp()
     }
 }
 
@@ -410,8 +375,11 @@ pub fn control_url_for_test(url: &str) -> Result<String, rtsp_runtime::Error> {
 /// this transport actually uses, not one `m=` line per elementary track.
 ///
 /// The session-level lines come from `rtsp_runtime::sdp::session_description`
-/// (the one session builder in the workspace, issue #2357); this transport
-/// supplies only the media description.
+/// (the one session builder in the workspace, issue #2357) and the media
+/// section from `rtsp_runtime::sdp::MediaDescription`; the payload format's
+/// own attributes are transmux's (`mp2t_rtpmap`), and the `control` value is
+/// `rtsp_runtime::sdp::TRACK_CONTROL`, the one control URL `SETUP`
+/// addresses.
 fn build_sdp() -> Result<String, RtspPushError> {
     let origin = sdp_types::Origin::new(
         "0",
@@ -430,20 +398,19 @@ fn build_sdp() -> Result<String, RtspPushError> {
 /// static MP2T payload type on its fixed 90 kHz clock, and the `control`
 /// attribute matching the one control URL `SETUP` addresses.
 fn push_media() -> sdp_types::Media {
-    use sdp_types::{Attribute, Media, MediaType, TransportProto};
-
-    let mut media = Media::new(
-        MediaType::Video,
-        0,
-        TransportProto::RtpAvp,
-        MP2T_PT.to_string(),
-    );
-    media.add_attribute(Attribute::with_value(
-        "rtpmap",
-        format!("{MP2T_PT} MP2T/{MP2T_CLOCK_RATE}"),
-    ));
-    media.add_attribute(Attribute::with_value("control", "trackID=0"));
-    media
+    let attributes = [
+        ("rtpmap".to_owned(), transmux::rtp::mp2t_rtpmap()),
+        (
+            "control".to_owned(),
+            rtsp_runtime::sdp::TRACK_CONTROL.to_owned(),
+        ),
+    ];
+    rtsp_runtime::sdp::MediaDescription::new(
+        sdp_types::MediaType::Video,
+        &MP2T_PT.to_string(),
+        &attributes,
+    )
+    .media()
 }
 
 /// `test-seams` hook: the SDP the push announces, so the golden recorded in
@@ -526,6 +493,7 @@ pub enum RtspProtocolError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use transmux::rtp::MP2T_MAX_PAYLOAD;
 
     /// A fixed SSRC and a fresh clock origin, so a test can assert the exact
     /// bytes (the timestamp itself is the one field a wall clock sets).

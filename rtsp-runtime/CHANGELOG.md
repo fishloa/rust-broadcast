@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `sdp::MediaDescription`: one media description (RFC 4566 §5.14) built from a
+  payload format crate's own `a=rtpmap`/`a=control` attributes, as the
+  `sdp-types` section `sdp::session_description` writes.
+
 ### Fixed
 
 - The async adapter no longer discards the report for junk between interleaved

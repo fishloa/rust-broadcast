@@ -261,6 +261,7 @@ registered_code_enum! {
         Ccff => b"ccff", "ccff", "DECE Common File Format brand (DECE CFF 2.2 2.3.1)";
         Uvvu => b"uvvu", "uvvu", "DECE UltraViolet file brand (DECE CFF 2.2 Annex E.1.2.1)";
         Odcf => b"odcf", "odcf", "OMA DRM Content Format brand (OMA-TS-DRM-DCF-V2_0_1 6.2.2)";
+        Piff => b"piff", "piff", "Protected Interoperable File Format brand (PIFF 1.1 5.2.1)";
     }
 }
 

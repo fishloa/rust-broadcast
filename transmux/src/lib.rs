@@ -283,7 +283,7 @@ pub use error::{Error, Result};
 #[cfg(feature = "flv")]
 pub use flv::{
     FlvError, FlvMuxStage, FlvPayload, FlvPayloadKind, flv_frame_payload,
-    flv_sequence_header_payloads, flv_track_kind, on_metadata_body,
+    flv_sequence_header_payloads, flv_track_kind, on_metadata_body, publish_tracks,
 };
 #[cfg(feature = "flv")]
 pub use flv_stream::StreamingFlvDemux;
@@ -364,8 +364,8 @@ pub use segmenter::Segmenter;
 #[cfg(feature = "std")]
 pub use smooth::{
     FOURCC_AACL, FOURCC_H264, SMOOTH_DEFAULT_TIMESCALE, SMOOTH_TIMESCALE, SmoothCodec,
-    SmoothOrigin, SmoothPackager, SmoothSegmenter, SmoothStreamType, TFXD_UUID, TfxdBox,
-    resolve_codec, to_smooth_ticks,
+    SmoothOrigin, SmoothPackager, SmoothSegmenter, SmoothStreamType, resolve_codec,
+    to_smooth_ticks,
 };
 pub use timeline::{
     DEFAULT_JUMP_BACKWARD, DEFAULT_JUMP_FORWARD_SLACK, JumpDetector, TimelineJumpConfig,

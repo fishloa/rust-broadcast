@@ -36,6 +36,16 @@ impl ByteSpan {
         ByteSpan { offset, len }
     }
 
+    /// The span of the inclusive byte positions `first..=last`. `None` when
+    /// `first > last` (an empty span, which a byte range cannot be).
+    #[must_use]
+    pub fn from_inclusive(first: u64, last: u64) -> Option<Self> {
+        last.checked_sub(first)
+            .and_then(|span| span.checked_add(1))
+            .and_then(NonZeroU64::new)
+            .map(|len| Self::new(first, len))
+    }
+
     /// The inclusive last byte position: `offset + len - 1`.
     #[must_use]
     pub fn last(&self) -> u64 {
@@ -65,6 +75,22 @@ mod tests {
         let span = ByteSpan::new(0, NonZeroU64::new(10).expect("nonzero"));
         assert_eq!(span.range_header(), "bytes=0-9");
         assert_eq!(alloc::format!("{span}"), "0-9");
+    }
+
+    #[test]
+    fn an_inclusive_span_is_built_from_its_two_ends() {
+        let span = ByteSpan::from_inclusive(90, 99).expect("a byte span");
+        assert_eq!((span.offset, span.len.get()), (90, 10));
+        assert_eq!(
+            ByteSpan::from_inclusive(7, 7),
+            ByteSpan::new(7, NonZeroU64::new(1).expect("nonzero")).into()
+        );
+        assert_eq!(ByteSpan::from_inclusive(9, 0), None);
+        assert_eq!(
+            ByteSpan::from_inclusive(0, u64::MAX),
+            None,
+            "a span longer than u64 is not one"
+        );
     }
 
     #[test]

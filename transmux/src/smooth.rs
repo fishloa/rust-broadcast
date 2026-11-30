@@ -18,7 +18,7 @@
 //!   `n` = ordinal).
 //! - **Fragment response** (§2.2.4): `moof`(`mfhd` `traf`(`tfhd` `trun`
 //!   **`tfxd`**)) `mdat`. The `tfxd` box (§2.2.4.4) is a `uuid` box with
-//!   extended-type [`TFXD_UUID`] carrying `FragmentAbsoluteTime` +
+//!   extended-type [`isobmff::smooth::TFXD_UUID`] carrying `FragmentAbsoluteTime` +
 //!   `FragmentDuration` (both in the manifest [`SMOOTH_TIMESCALE`]).
 //! - **`tfrf`** look-ahead (§2.2.4.5) is live-only; omitted for VOD output.
 //!
@@ -64,7 +64,6 @@ use alloc::vec::Vec;
 use broadcast_bitstream::annexb;
 use broadcast_bitstream::nalu_ext::AvcSpsCodecInfo;
 use broadcast_core::error::InvalidValue;
-use broadcast_core::len::{need_in, need_out};
 
 use broadcast_common::{Demand, Stage, Timestamp};
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64, rescale_u64};
@@ -78,26 +77,18 @@ use crate::rebase::BreakRebase;
 use crate::segment_log::{SegmentSummaryLog, TrackSummary};
 use crate::segmenter::MAX_PENDING_SAMPLES_PER_TRACK;
 use broadcast_bitstream::aac_asc::AudioSpecificConfig;
-use broadcast_core::wire::{be_u32, be_u64};
+use broadcast_core::wire::be_u32;
 use broadcast_smooth::{C, QualityLevel, SmoothManifest, StreamIndex};
-use isobmff::box_types::{
-    BOX_HEADER_MIN_SIZE, BOX_TYPE_OFFSET, BoxHeader, BoxType, FULLBOX_EXTRA_SIZE, UUID,
-    UUID_TYPE_SIZE,
-};
+use isobmff::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_OFFSET, BoxHeader, BoxType};
 use isobmff::movie_fragment::{MovieFragmentBox, MovieFragmentHeaderBox, TRAF, TrackFragmentBox};
 use isobmff::segments::{MDAT, MediaDataBox, SegmentTypeBox, starts_with_moof};
+use isobmff::smooth::TfxdBox;
 use isobmff::writer::{RunSample, media_fragment_run};
 
 /// The Smooth Streaming default manifest time scale — 10 MHz (100 ns ticks),
 /// [MS-SSTR] §2.2.2 (`SmoothStreamingMedia@TimeScale`); the single definition
 /// lives in `broadcast-smooth`, which owns the manifest syntax.
 pub use broadcast_smooth::{SMOOTH_DEFAULT_TIMESCALE, SMOOTH_TIMESCALE};
-
-/// The `tfxd` `uuid` extended-type — [MS-SSTR] §2.2.4.4
-/// (`6d1d9b05-42d5-44e6-80e2-141daff757b2`).
-pub const TFXD_UUID: [u8; UUID_TYPE_SIZE] = [
-    0x6d, 0x1d, 0x9b, 0x05, 0x42, 0xd5, 0x44, 0xe6, 0x80, 0xe2, 0x14, 0x1d, 0xaf, 0xf7, 0x57, 0xb2,
-];
 
 /// Video FourCC in the Smooth `QualityLevel` (§2.2.2.5) — H.264/AVC.
 pub const FOURCC_H264: &str = "H264";
@@ -132,9 +123,6 @@ const FIRST_STREAM_ORDINAL: usize = 1;
 /// Bits-per-sample advertised for AAC audio.
 const AAC_BITS_PER_SAMPLE: u16 = 16;
 
-/// Length of one `tfxd` 64-bit time field.
-const TFXD_TIME_LEN: usize = core::mem::size_of::<u64>();
-
 /// The `styp` brand emitted ahead of a self-contained Smooth fragment (kept
 /// consistent with the crate's CMAF media segments).
 const STYP_MAJOR_BRAND: [u8; 4] = *b"msdh";
@@ -167,79 +155,6 @@ impl SmoothStreamType {
 }
 
 broadcast_core::impl_spec_display!(SmoothStreamType);
-
-// ---------------------------------------------------------------------------
-// tfxd uuid box — [MS-SSTR] §2.2.4.4
-// ---------------------------------------------------------------------------
-
-/// The Smooth `TfxdBox` (§2.2.4.4): a `uuid` FullBox (version 1) carrying the
-/// fragment's `FragmentAbsoluteTime` + `FragmentDuration`, both in the manifest
-/// [`SMOOTH_TIMESCALE`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub struct TfxdBox {
-    /// Fragment absolute (start) time, in [`SMOOTH_TIMESCALE`] ticks.
-    pub fragment_absolute_time: u64,
-    /// Fragment duration, in [`SMOOTH_TIMESCALE`] ticks.
-    pub fragment_duration: u64,
-}
-
-impl TfxdBox {
-    /// FullBox version — 1 selects the 64-bit time/duration fields (§2.2.4.4).
-    const VERSION: u8 = 1;
-    /// Payload after the FullBox header: two 64-bit fields.
-    const PAYLOAD_LEN: usize = 16;
-
-    /// Build a `tfxd` box for a fragment.
-    pub fn new(fragment_absolute_time: u64, fragment_duration: u64) -> Self {
-        Self {
-            fragment_absolute_time,
-            fragment_duration,
-        }
-    }
-
-    /// Parse a `tfxd` `uuid` box *body* (the bytes after the 8-byte box header
-    /// and the 16-byte `usertype`, i.e. the FullBox header + payload).
-    pub fn parse_body(body: &[u8]) -> Result<Self> {
-        // version(1) + flags(3) + AbsoluteTime(8) + Duration(8)
-        let need = FULLBOX_EXTRA_SIZE + Self::PAYLOAD_LEN;
-        need_in(body, need, "tfxd body")?;
-        let p = &body[FULLBOX_EXTRA_SIZE..];
-        let fragment_absolute_time = be_u64(p, 0, "tfxd body")?;
-        let fragment_duration = be_u64(p, TFXD_TIME_LEN, "tfxd body")?;
-        Ok(Self {
-            fragment_absolute_time,
-            fragment_duration,
-        })
-    }
-}
-
-impl Serialize for TfxdBox {
-    type Error = Error;
-
-    fn serialized_len(&self) -> usize {
-        // box header(8) + usertype(16) + FullBox version/flags(4) + payload(16).
-        let hdr = BoxHeader::new(0, BoxType::from_bytes(UUID), Some(TFXD_UUID));
-        hdr.serialized_len() + FULLBOX_EXTRA_SIZE + Self::PAYLOAD_LEN
-    }
-
-    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let need = self.serialized_len();
-        need_out(buf, need)?;
-        // uuid box header (size, "uuid", usertype = TFXD_UUID).
-        let hdr = BoxHeader::new(need as u64, BoxType::from_bytes(UUID), Some(TFXD_UUID));
-        let mut c = hdr.serialize_into(buf)?;
-        // FullBox header: version + 24-bit flags(0).
-        let fullbox = [Self::VERSION, 0, 0, 0];
-        buf[c..c + fullbox.len()].copy_from_slice(&fullbox);
-        c += fullbox.len();
-        buf[c..c + TFXD_TIME_LEN].copy_from_slice(&self.fragment_absolute_time.to_be_bytes());
-        c += TFXD_TIME_LEN;
-        buf[c..c + TFXD_TIME_LEN].copy_from_slice(&self.fragment_duration.to_be_bytes());
-        c += TFXD_TIME_LEN;
-        Ok(c)
-    }
-}
 
 // ---------------------------------------------------------------------------
 // SmoothPackager
@@ -1272,20 +1187,6 @@ mod tests {
     use broadcast_core::timescale::Timescale;
 
     #[test]
-    fn tfxd_round_trip() {
-        let t = TfxdBox::new(0x0011_2233_4455_6677, 0x0089_ABCD);
-        let bytes = t.try_to_bytes().unwrap();
-        // 8 (box hdr) + 16 (usertype) + 4 (fullbox) + 16 (payload) = 44.
-        assert_eq!(bytes.len(), 44);
-        assert_eq!(&bytes[4..8], b"uuid");
-        assert_eq!(&bytes[8..24], &TFXD_UUID);
-        // body = everything after box header(8) + usertype(16) = offset 24.
-        let p = TfxdBox::parse_body(&bytes[24..]).unwrap();
-        assert_eq!(p, t);
-        assert_eq!(p.try_to_bytes().unwrap(), bytes);
-    }
-
-    #[test]
     fn to_smooth_ticks_scales() {
         // 1 second at media timescale 90000 → 10_000_000 smooth ticks.
         assert_eq!(to_smooth_ticks(90_000, timescale(90_000)), 10_000_000);
@@ -1320,15 +1221,6 @@ mod tests {
             })
             .collect();
         Track::new(data_spec(track_id, rate), samples)
-    }
-
-    #[test]
-    fn tfxd_serialize_reports_the_full_box_length() {
-        let t = TfxdBox::new(0x0011_2233_4455_6677, 0x0089_ABCD);
-        let mut buf = alloc::vec![0u8; t.serialized_len()];
-        let n = t.serialize_into(&mut buf).unwrap();
-        assert_eq!(n, t.serialized_len(), "returned count must match the box");
-        assert_eq!(n, 44, "8 hdr + 16 usertype + 4 fullbox + 16 times");
     }
 
     #[test]

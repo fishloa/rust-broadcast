@@ -14,8 +14,19 @@ const FOURCCS: &[&[u8; 4]] = &[
     b"avc1", b"avc3", b"hvc1", b"hev1", b"vvc1", b"mp4v", b"mp4a", b"enca", b"ac-3", b"ec-3",
     b"stpp", b"wvtt", b"av01", b"vp09", b"ac-4", b"Opus", b"fLaC", b"mha1", b"dtsc", b"avs3",
     b"avst", b"lav3", b"lav2", b"rgan", b"xxxx", b"alac", b"tx3g", b"dims", b"sevc", b"sqcp",
-    b"svmr",
+    b"svmr", b"2vuy", b"yuv2", b"v308", b"v408", b"v216", b"v410", b"v210", b"vp08", b"FFV1",
+    b"vc-1", b"iamf", b"dtsx", b"dtsy", b"mlpa", b"ipcm", b"fpcm", b"evte",
 ];
+
+// The QuickTime extension, channel layout and stereo video boxes keep every
+// field and trailing byte, so whatever parses comes back byte for byte.
+fn round_trips<T: for<'a> Parse<'a, Error = isobmff::Error> + Serialize<Error = isobmff::Error>>(
+    body: &[u8],
+) {
+    if let Ok(parsed) = T::parse(body) {
+        assert_eq!(parsed.try_to_bytes().expect("serializes"), body);
+    }
+}
 
 // The NAL-unit sample-entry boxes keep every reserved bit and trailing byte,
 // so whatever parses comes back byte for byte.
@@ -141,6 +152,23 @@ fuzz_target!(|data: &[u8]| {
         let mut out = vec![0u8; entry.body_len()];
         entry.serialize_into(&mut out).expect("trif entry serializes");
         assert_eq!(out, body);
+    }
+    if let Ok(entry) = isobmff::quicktime::QuickTimeVideoEntry::parse_box(&compact) {
+        let _ = entry.uncompressed_ycbcr_findings();
+        for extension in entry.extensions().flatten() {
+            let _ = extension.to_body();
+        }
+        assert_eq!(entry.try_to_bytes().expect("QuickTime video entry serializes"), compact);
+    }
+    match sel % 8 {
+        0 => round_trips::<isobmff::quicktime::VideoExtendedUsageBox>(body),
+        1 => round_trips::<isobmff::quicktime::StereoViewBox>(body),
+        2 => round_trips::<isobmff::quicktime::StereoViewInformationBox>(body),
+        3 => round_trips::<isobmff::quicktime::HeroStereoEyeDescriptionBox>(body),
+        4 => round_trips::<isobmff::quicktime::RequiredBoxTypesBox>(body),
+        5 => round_trips::<isobmff::quicktime::AudioChannelLayoutAtom>(body),
+        6 => round_trips::<isobmff::quicktime::GammaLevelBox>(body),
+        _ => round_trips::<isobmff::quicktime::TextMediaInformationAtom>(body),
     }
     let _ = isobmff::TrackExtendsBox::parse(data);
     let _ = isobmff::cenc::SchemeInformationBox::parse(data);

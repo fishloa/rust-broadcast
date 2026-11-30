@@ -17,6 +17,26 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `flv` owns the FLV tag-body syntax, moved here from `transmux` (issue
+  #4237): `VideoTagHeader` (`FrameType`, `CodecId`, `AvcPacketType`, the
+  signed 24-bit `CompositionTime`), `AudioTagHeader` (`SoundFormat`,
+  `SoundRate`, `SoundSize`, `SoundType`, `AacPacketType`), `read_si24`, and
+  the `OnMetadata` script body with its typed properties and
+  `OnMetadataTrack` builder. Each parses and serializes symmetrically and
+  keeps a codec's own bytes opaque when this crate models no packet header
+  for it.
+- `flv::publish_open` plans the messages a publisher sends between `publish`
+  and its first frame (`@setDataFrame`/`onMetaData`, then each track's AVC/AAC
+  sequence header), each ready as a chunk-stream `Message`. The metadata
+  message is the publisher's own `@setDataFrame` data message
+  (`OnMetadata::publish_body`), where an FLV file writes
+  `OnMetadata::script_body`: one property set, two wire forms.
+  `ClientSession::send_publish_message` / `AsyncRtmpClient::encode_publish_message`
+  frame one planned message on the session's own chunk and message stream.
+- `flv::PublishTarget::parse` (feature `target`) splits an
+  `rtmp://host/app/stream-key` publish URL into its `app` and stream key, the
+  inverse of `RtmpTarget::tc_url`.
+
 - `ServerEvent::Damage`/`ClientEvent::Damage` and a `damage_policy` on both
   configs: every message, command, user control event, AMF0 value, aggregate
   sub-message and out-of-stream media packet the session passes over is

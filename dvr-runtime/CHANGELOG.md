@@ -6,6 +6,21 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `layout::ProgramArchive`: the program archive naming and selection the host
+  used to keep — `dir_name` (`<route>` / `<route>@<program_number>`),
+  `from_dir_name` (case-insensitive route prefix, canonical decimal, `None`
+  for lookalikes and for the default archive) and `MAX_ROUTE_NAME_LEN`; plus
+  `layout::init_file_name`, the `init-p{N}.mp4` name a catch-up playlist
+  addresses an archived period's init as.
+- `read::render_catchup_playlist` over `read::CatchupRender`: a windowed
+  `CatchupSegment` list rendered as a Media Playlist, with the caller's
+  segment and `#EXT-X-MAP` URIs, playlist type and endlist. The map URI a
+  `CatchupRender::map_uri` supplies is `Option`: an init with no URI of its
+  own (an archive that keeps no init file) lists the segment without a map,
+  never with an empty URI.
+
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.

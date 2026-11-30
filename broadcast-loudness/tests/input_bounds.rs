@@ -110,20 +110,34 @@ fn every_rate_from_1_hz_to_384_khz_is_rejected_or_yields_finite_results() {
     const TONE_SECONDS: f64 = 5.0;
     const TONE_AMPLITUDE: f64 = 0.5;
 
+    const INTERIOR_STRIDE: usize = 40;
+    const STANDARD_RATES: [u32; 11] = [
+        8_000, 11_025, 16_000, 22_050, 32_000, 44_100, 48_000, 88_200, 96_000, 176_400, 192_000,
+    ];
+
+    let soak = std::env::var_os("RUST_BROADCAST_SOAK").is_some();
+    let stride = if soak { 1 } else { INTERIOR_STRIDE };
     let mut rates: Vec<u32> = (0..SWEEP_POINTS)
+        .step_by(stride)
         .map(|i| {
             SWEEP_MAX_HZ
                 .powf(i as f64 / (SWEEP_POINTS - 1) as f64)
                 .round() as u32
         })
         .collect();
+    rates.extend(STANDARD_RATES);
     rates.extend([
+        0,
         1,
+        MIN_SAMPLE_RATE - 2,
         MIN_SAMPLE_RATE - 1,
         MIN_SAMPLE_RATE,
         MIN_SAMPLE_RATE + 1,
+        MIN_SAMPLE_RATE + 2,
         MAX_SAMPLE_RATE,
+        MAX_SAMPLE_RATE + 1,
     ]);
+    rates.sort_unstable();
     rates.dedup();
 
     let (mut accepted, mut rejected) = (0, 0);

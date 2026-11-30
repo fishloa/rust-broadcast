@@ -152,6 +152,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Fixed
 
+- `frame` compiles under every feature combination: each framing's `FrameSync`
+  implementation, helper and import is gated on its own codec feature, so a
+  build with only `aac` and `mpeg-audio` (as `container-probe` takes) no longer
+  fails on the AC-3 and DTS modules.
 - `Ec3SyncframeInfo::parse_at` rejects a buffer that ends one byte short of the
   syncword with `BufferTooShort` instead of panicking on the byte past its end.
   Found by the new `broadcast_bitstream_rap` fuzz smoke run.

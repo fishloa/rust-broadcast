@@ -3,6 +3,15 @@
 All notable changes to this crate. Format: [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
+### Added
+
+- `convert::{event_emsg, unique_id, event_timescale}`: one timed event as the
+  `emsg` box that carries it (ANSI/SCTE 214-3 §8.3.3) over the same
+  `EmsgConfig` as `scte35_to_emsg`, with the `(scheme, value, id)` uniqueness a
+  deduplicating DASH client (ISO/IEC 23009-1 §5.10.3.3) requires: a declared
+  `splice_event_id` kept verbatim, an undeclared one derived from the
+  presentation time and walked past every id already emitted in the segment.
+
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.

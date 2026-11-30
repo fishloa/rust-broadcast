@@ -218,7 +218,10 @@ fn write_flv_preamble(out: &mut impl Write, media: &Collected) -> u64 {
     expect("write FLV header", out.write_all(&header));
     let mut written = expect("sum FLV header length", u64::try_from(header.len()));
     let specs: Vec<_> = media.tracks.iter().map(|t| t.spec.clone()).collect();
-    let meta = expect("build onMetaData", on_metadata_body(&specs, None));
+    let meta = expect(
+        "build onMetaData",
+        on_metadata_body(&specs, None, None, None),
+    );
     written += write_flv_tag(out, TagType::Script, 0, &meta);
     for payload in expect(
         "build FLV sequence headers",

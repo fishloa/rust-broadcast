@@ -17,9 +17,10 @@ use broadcast_bitstream::aac_asc::AudioSpecificConfig;
 use broadcast_core::Parse;
 use broadcast_smooth::{SmoothManifest, StreamType};
 use isobmff::box_types::parse_box;
+use isobmff::smooth::TFXD_UUID;
 use test_harness::collect::Collected as Media;
 use transmux::pipeline::{CodecConfig, build_init_segment};
-use transmux::smooth::{FOURCC_AACL, FOURCC_H264, SmoothPackager, TFXD_UUID};
+use transmux::smooth::{FOURCC_AACL, FOURCC_H264, SmoothPackager};
 use transmux::track_spec_from_quality_level;
 
 fn timescale(value: u32) -> Timescale {
@@ -653,10 +654,11 @@ fn a_forward_break_states_the_jump_in_tfxd_and_the_manifest() {
     for segment in &broken {
         let tfxd = fragment_tfxd(&segment.bytes).expect("every Smooth fragment carries tfxd");
         assert_eq!(
-            tfxd.fragment_absolute_time, segment.summary.start,
+            tfxd.fragment_absolute_time(),
+            segment.summary.start,
             "the fragment's tfxd states the same post-break start as its summary"
         );
-        assert_eq!(tfxd.fragment_duration, segment.summary.duration);
+        assert_eq!(tfxd.fragment_duration(), segment.summary.duration);
         // A forward jump is stated as given, never rebased away: the fragment
         // after the break opens a real gap after the one before it.
         let previous = all
@@ -792,10 +794,11 @@ fn a_backward_break_continues_the_fragment_timeline() {
             .expect("the break marks the first fragment after it");
         let tfxd = fragment_tfxd(&seam.bytes).expect("every Smooth fragment carries tfxd");
         assert_eq!(
-            tfxd.fragment_absolute_time, seam.summary.start,
+            tfxd.fragment_absolute_time(),
+            seam.summary.start,
             "the rebased fragment states its continuing start in tfxd"
         );
-        assert_eq!(tfxd.fragment_duration, seam.summary.duration);
+        assert_eq!(tfxd.fragment_duration(), seam.summary.duration);
         seam_starts.push(seam.summary.start);
     }
     // Each track continues from its *own* last end, so the two seams differ:
