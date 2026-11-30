@@ -147,10 +147,6 @@ const DEFAULT_SI_OTHER_INTERVAL_SECS: u64 = REPETITION.other_tables_max.as_secs(
 /// and the 27 MHz clock rate: both owned by `broadcast_common::clock33`.
 use broadcast_common::clock33::{Clock27, PCR_HZ as CLOCK_27MHZ};
 
-/// Upper bound on tracked EIT P/F sub-tables, so a noisy or hostile EIT PID
-/// cannot grow the pairing map without limit; further sub-tables go unpaired.
-const MAX_EIT_PF_SUBTABLES: usize = 1024;
-
 /// EIT P/F sections that carry a presence requirement: '0' (present) and '1'
 /// (following).
 const EIT_PF_SECTIONS: usize = 2;
@@ -602,6 +598,13 @@ pub struct Config {
     /// `section_number` (Table 5.0c indicators 3.1.b / 3.5.b / 3.6.b).
     /// Default: 10 s per ETSI TR 101 211 §4.4.
     pub si_other_interval: Duration,
+    /// Upper bound on each wire-keyed table the monitor keeps: the SI
+    /// minimum-gap timers (the oldest entry is evicted to make room) and the
+    /// EIT P/F sub-tables paired for indicator 3.6.c (once full, further
+    /// sub-tables go unpaired). A monitor left running on a noisy or hostile
+    /// stream needs a finite value; the default, `usize::MAX`, states no
+    /// bound.
+    pub max_tracked_si_keys: usize,
 }
 
 impl Default for Config {
@@ -622,6 +625,7 @@ impl Default for Config {
             unreferenced_pid_period: Duration::from_millis(DEFAULT_UNREFERENCED_PID_PERIOD_MS),
             si_min_gap: Duration::from_millis(DEFAULT_SI_MIN_GAP_MS),
             si_other_interval: Duration::from_secs(DEFAULT_SI_OTHER_INTERVAL_SECS),
+            max_tracked_si_keys: usize::MAX,
         }
     }
 }
@@ -2225,6 +2229,18 @@ impl ConformanceMonitor {
             }
         }
 
+        if self.min_gap_timers.len() >= self.config.max_tracked_si_keys
+            && !self.min_gap_timers.contains_key(&key)
+        {
+            let oldest = self
+                .min_gap_timers
+                .iter()
+                .min_by_key(|(_, seen)| **seen)
+                .map(|(k, _)| *k);
+            if let Some(oldest) = oldest {
+                self.min_gap_timers.remove(&oldest);
+            }
+        }
         self.min_gap_timers.insert(key, t);
     }
 
@@ -2318,7 +2334,8 @@ impl ConformanceMonitor {
             original_network_id: eit.original_network_id,
         };
 
-        if self.eit_pf_pairs.len() >= MAX_EIT_PF_SUBTABLES && !self.eit_pf_pairs.contains_key(&key)
+        if self.eit_pf_pairs.len() >= self.config.max_tracked_si_keys
+            && !self.eit_pf_pairs.contains_key(&key)
         {
             return;
         }

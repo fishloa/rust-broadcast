@@ -81,7 +81,7 @@ use mpeg_ts::pid::Pid;
 
 use crate::diagnostics::codec_common::has_adts_sync;
 use broadcast_bitstream::iter_annexb_nals;
-use dvb_conformance::ConformanceMonitor;
+use dvb_conformance::{Config as ConformanceConfig, ConformanceMonitor};
 use dvb_si::demux::{SiDemux, SiDemuxConfig};
 use dvb_si::tables::AnyTableSection;
 use dvb_si::tables::pmt::StreamType;
@@ -92,6 +92,10 @@ use scte35_splice::SpliceTracker;
 
 /// Distinct section-gate keys the demux retains: this application's chosen
 /// bound, kept at the value the library used to impose.
+/// Wire-keyed SI timers and EIT P/F sub-tables the conformance monitor keeps:
+/// this probe runs for weeks, so it states a bound.
+const SI_KEY_CAPACITY: usize = 1024;
+
 const SI_GATE_CAPACITY: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(65_536) {
     Some(n) => n,
     None => core::num::NonZeroUsize::MIN,
@@ -287,7 +291,10 @@ impl WatchState {
     pub fn new() -> Self {
         Self {
             resync: TsResync::new(),
-            conformance: ConformanceMonitor::new(),
+            conformance: ConformanceMonitor::with_config(ConformanceConfig {
+                max_tracked_si_keys: SI_KEY_CAPACITY,
+                ..ConformanceConfig::default()
+            }),
             demux: SiDemux::new(SiDemuxConfig::new(SI_GATE_CAPACITY)),
             es_tracks: BTreeMap::new(),
             scte35_tracks: BTreeMap::new(),

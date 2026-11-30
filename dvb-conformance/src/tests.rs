@@ -2766,7 +2766,10 @@ fn pts_check_ignores_stream_ids_without_an_optional_pes_header() {
 
 #[test]
 fn eit_pf_pairing_state_is_bounded() {
-    let mut monitor = ConformanceMonitor::new();
+    let mut monitor = ConformanceMonitor::with_config(Config {
+        max_tracked_si_keys: 1_024,
+        ..Config::default()
+    });
     acquire_sync(&mut monitor);
     let distinct = 1_024u16 + 64;
     let mut pz = SectionPacketiser::new(Pid::from_const(PID_EIT));
@@ -2795,6 +2798,27 @@ fn eit_pf_pairing_state_is_bounded() {
         pf_errors, 1_024,
         "only the first 1024 sub-tables are tracked; the rest cannot raise 3.6.c"
     );
+}
+
+#[test]
+fn min_gap_timers_stay_at_the_caller_cap() {
+    const CAP: usize = 64;
+    let mut monitor = ConformanceMonitor::with_config(Config {
+        max_tracked_si_keys: CAP,
+        ..Config::default()
+    });
+    acquire_sync(&mut monitor);
+    let mut pz = SectionPacketiser::new(Pid::from_const(PID_EIT));
+    let mut t = 5u64;
+    for service_id in 1..=2_000u16 {
+        let section = build_eit_pf_actual_section_keyed(0, service_id, 1, 1);
+        for pkt in pz.packetise(&[&section[..]]) {
+            monitor.feed(&pkt, ms(t));
+        }
+        t += 30;
+    }
+    assert_eq!(monitor.min_gap_timers.len(), CAP);
+    assert_eq!(monitor.eit_pf_pairs.len(), CAP);
 }
 
 // ── Scenario rig: whole-monitor behaviour over packetised sections ────────

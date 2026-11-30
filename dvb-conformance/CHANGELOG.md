@@ -6,6 +6,11 @@
 
 - The wire-format contract types now come from `broadcast-core`.
 
+### Added
+
+- `Config::max_tracked_si_keys` (default `usize::MAX`, no bound) caps the SI minimum-gap timers (oldest evicted) and the EIT P/F sub-tables paired for 3.6.c; the fixed 1024 EIT constant is gone (#4365).
+
+
 ## [16.0.1] - 2026-11-23
 ### Changed
 - Version-only lockstep patch with `dvb-bbframe` 16.0.1; no change in this crate.
