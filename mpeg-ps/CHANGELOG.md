@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Breaking
+- `mpeg_ps::descriptor_loop` (`DescriptorLoop`, `DescriptorEntry`, `DescriptorEntryIter`, `DESCRIPTOR_HEADER_LEN`) moved to `mpeg_ts::descriptor_loop::RawDescriptorLoop` and friends, which `ProgramStreamMap::program_stream_info` and `EsMapEntry::descriptors` now use; `mpeg-ps` depends on `mpeg-ts`. `Error::DescriptorHeaderTruncated` and `DescriptorBodyTruncated` are replaced by `Error::Descriptor(mpeg_ts::Error)` carrying the same `mpeg_ts::Error` variants (#4238).
 
 - The wire-format contract types now come from `broadcast-core`.
 

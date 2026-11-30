@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `BRAND_LEN`: the byte length of an ISO/IEC 14496-12 major brand, already the type of `Detail::Isobmff`'s `major_brand` field, is now public so callers can name it.
 
+### Changed
+
+- The drift guard pins the M2TS (192) and Reed-Solomon (204) strides to `mpeg_ts::resync` as well as the sync byte and 188-byte packet; the constants stay private because `mpeg-ts` would be a new runtime dependency (#4247).
+
 ## [0.6.0] - 2026-11-22
 ### Breaking
 

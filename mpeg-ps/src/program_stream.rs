@@ -301,10 +301,10 @@ fn find_pack_start(data: &[u8]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::parse_pack;
-    use crate::DescriptorLoop;
     use crate::program_stream_map::{EsMapEntry, ProgramStreamMap};
     use alloc::{vec, vec::Vec};
     use broadcast_core::Serialize;
+    use mpeg_ts::descriptor_loop::RawDescriptorLoop;
 
     /// W5 (#1119): a PSM (`stream_id 0xBC`) within a pack must be surfaced
     /// via `Pack::psm`, typed (`stream_type` per elementary stream), not
@@ -315,14 +315,14 @@ mod tests {
             current_next_indicator: true,
             single_extension_stream_flag: false,
             version: 1,
-            program_stream_info: DescriptorLoop::new(&[]),
+            program_stream_info: RawDescriptorLoop::new(&[]),
             elementary_stream_map: vec![EsMapEntry {
                 stream_type: 0x02, // MPEG-2 video
                 elementary_stream_id: 0xE0,
                 stream_id_extension: None,
                 pseudo_descriptor_tag: None,
                 pseudo_descriptor_length: None,
-                descriptors: DescriptorLoop::new(&[]),
+                descriptors: RawDescriptorLoop::new(&[]),
             }],
             crc: 0,
         };

@@ -20,6 +20,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 broadcast-common = { path = "../broadcast-common", version = "14.0.0", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
 mpeg-pes   = { path = "../mpeg-pes",   version = "0.10.0", default-features = false }
+mpeg-ts    = { path = "../mpeg-ts",    version = "0.10.0", default-features = false }
 thiserror  = { version = "2", default-features = false }
 serde      = { version = "1", default-features = false, optional = true, features = ["derive", "alloc"] }
 
@@ -30,8 +31,8 @@ test-fixtures = { path = "../test-fixtures" }
 default = ["std"]
 # `std` links the standard library. Without it the crate is `#![no_std]` and
 # needs only `alloc`.
-std = ["broadcast-common/std", "broadcast-core/std", "mpeg-pes/std", "thiserror/std", "serde?/std"]
-serde = ["dep:serde"]
+std = ["broadcast-common/std", "broadcast-core/std", "mpeg-pes/std", "mpeg-ts/std", "thiserror/std", "serde?/std"]
+serde = ["dep:serde", "mpeg-ts/serde"]
 
 [lints]
 workspace = true

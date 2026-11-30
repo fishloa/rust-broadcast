@@ -7,6 +7,7 @@ extern crate alloc;
 extern crate std;
 
 pub mod bitrate;
+pub mod descriptor_loop;
 pub mod error;
 pub mod mux;
 pub mod owned;

@@ -31,14 +31,10 @@
 //! ISO/IEC 13818-1 (= ITU-T H.222.0) §2.4.3.5 (`discontinuity_indicator`);
 //! ETSI TR 101 290 v1.4.1 §5.2.2, Table 5.0b, indicator 2.3b.
 
-use mpeg_ts::ts::TS_PACKET_SIZE;
+use mpeg_ts::ts::{AF_DISCONTINUITY, TS_PACKET_SIZE};
 
 use crate::ops::pcr_conformance::PcrDiscDetector;
 use crate::ops::{Op, StreamModel};
-
-/// Bit mask for `discontinuity_indicator` in the adaptation field flags byte
-/// (ISO/IEC 13818-1 §2.4.3.5), at byte offset 5 of the 188-byte packet.
-const AF_DISCONTINUITY: u8 = 0x80;
 
 /// Byte offset of the adaptation field flags byte, which carries
 /// `discontinuity_indicator` (ISO/IEC 13818-1 §2.4.3.5).

@@ -3,7 +3,7 @@
 //! Implements the `DOVIDecoderConfigurationRecord`, the profile/compatibility
 //! enums and the sample-entry FourCCs of the Dolby Vision profiles/levels
 //! specification. The MPEG-2 TS `DOVI_video_stream_descriptor` lives in
-//! `transmux::dovi_descriptor`.
+//! `dvb_si::descriptors::dovi_video_stream`.
 
 use crate::box_types::BOX_TYPE_SIZE;
 use crate::error::{Error, Result};

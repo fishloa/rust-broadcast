@@ -718,14 +718,14 @@ mod tests {
             current_next_indicator: true,
             single_extension_stream_flag: false,
             version: 1,
-            program_stream_info: crate::DescriptorLoop::new(&[]),
+            program_stream_info: mpeg_ts::descriptor_loop::RawDescriptorLoop::new(&[]),
             elementary_stream_map: vec![crate::EsMapEntry {
                 stream_type: 0x02,
                 elementary_stream_id: 0xE0,
                 stream_id_extension: None,
                 pseudo_descriptor_tag: None,
                 pseudo_descriptor_length: None,
-                descriptors: crate::DescriptorLoop::new(&[]),
+                descriptors: mpeg_ts::descriptor_loop::RawDescriptorLoop::new(&[]),
             }],
             crc: 0,
         };

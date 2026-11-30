@@ -250,6 +250,7 @@ use broadcast_core::damage::{
 };
 use broadcast_core::timescale::Timescale;
 use core::num::NonZeroUsize;
+use mpeg_ts::descriptor_loop::RawDescriptorLoop;
 use mpeg_ts::pid::Pid;
 
 use broadcast_common::{Demand, Stage, Timestamp};
@@ -290,6 +291,7 @@ use broadcast_bitstream::nal::{
     nal_unit_type,
 };
 use broadcast_core::wire::be_u16;
+use dvb_si::descriptors::dovi_video_stream::DoviVideoStreamDescriptor;
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use isobmff::hevc_config::{HEVCConfigurationBox, HEVCDecoderConfigurationRecord};
 use isobmff::mp4esds::{
@@ -309,10 +311,6 @@ pub(crate) const TABLE_ID_PAT: u8 = 0x00;
 /// `table_id` of a PMT section (§2.4.4.9, Table 2-31).
 #[cfg(test)]
 pub(crate) const TABLE_ID_PMT: u8 = 0x02;
-/// Long-form section header length before the table body: `table_id`(1) +
-/// flags/`section_length`(2) + `table_id_extension`(2) + version/cni(1) +
-/// `section_number`(1) + `last_section_number`(1) = 8 (§2.4.4.1).
-const SECTION_HEADER_LEN: usize = 8;
 /// Mask for the 5-bit `version_number` within a long-form section's byte 5
 /// (§2.4.4.1: `reserved`(2) + `version_number`(5) + `current_next_indicator`(1)),
 /// Bit for `current_next_indicator` within a long-form section's byte 5
@@ -320,20 +318,18 @@ const SECTION_HEADER_LEN: usize = 8;
 /// not-yet-applicable "next" table (parsed, never acted on).
 const CURRENT_NEXT_INDICATOR_BIT: u8 = 0x01;
 /// Trailing `CRC_32` on every long-form PSI section (§2.4.4.1).
+#[cfg(test)]
 const CRC32_LEN: usize = 4;
 /// `section_syntax_indicator` bit within a section's byte 1 (§2.4.4.1). `1`
 /// marks the long form — a `table_id_extension`/`version_number` header **and**
 /// a trailing [`CRC32_LEN`]-byte `CRC_32`. A PAT (§2.4.4.4 Table 2-30) and a
 /// PMT (§2.4.4.9 Table 2-33) both fix it at `1`, so a PAT/PMT section that
 /// clears it is malformed and carries no CRC to check.
+#[cfg(test)]
 const SECTION_SYNTAX_INDICATOR_BIT: u8 = 0x80;
 /// Mask for the 12-bit `section_length` high nibble (byte 1 of a section).
+#[cfg(test)]
 const SECTION_LENGTH_HI_MASK: u8 = 0x0F;
-/// Offset of `section_length`'s low byte in a PSI section header (§2.4.4.1).
-const SECTION_LENGTH_LO_OFFSET: usize = 2;
-/// Bytes a PSI section's `section_length` counts from: `table_id` plus the
-/// 2-byte length field itself (§2.4.4.1).
-const SECTION_LENGTH_FIELD_END: usize = 3;
 /// Offset of the `version_number`/`current_next_indicator` byte in a long-form
 /// PSI section (§2.4.4.1).
 const CURRENT_NEXT_INDICATOR_OFFSET: usize = 5;
@@ -367,9 +363,6 @@ const TS_HEADER_LEN: usize = 4;
 const AF_LENGTH_OFFSET: usize = TS_HEADER_LEN;
 /// Offset of the adaptation-field flags byte.
 const AF_FLAGS_OFFSET: usize = TS_HEADER_LEN + 1;
-/// `discontinuity_indicator` is the top bit of the adaptation-field flags byte
-/// (§2.4.3.5).
-const AF_DISCONTINUITY_INDICATOR: u8 = 0x80;
 /// Offset just past `PES_packet_length` within a PES packet — the first 6
 /// bytes are `packet_start_code_prefix`(3) + `stream_id`(1) +
 /// `PES_packet_length`(2) (ISO/IEC 13818-1 §2.4.3.7, Table 2-21).
@@ -480,10 +473,6 @@ const HVCC_PARALLELISM_TYPE_UNKNOWN: u8 = 0;
 const HVCC_AVG_FRAME_RATE_UNSPEC: u16 = 0;
 /// `min_spatial_segmentation_idc = 0` (no constraint) — §8.3.3.1.2.
 const HVCC_MIN_SPATIAL_SEGMENTATION_UNSPEC: u16 = 0;
-
-/// Bytes of an MPEG-2 descriptor header: `descriptor_tag`(8) +
-/// `descriptor_length`(8) (ISO/IEC 13818-1 §2.6).
-pub(crate) const DESCRIPTOR_HEADER_LEN: usize = 2;
 
 /// `esds` `objectTypeIndication` for MPEG-2 Main Visual (ISO/IEC 14496-1 Table 5).
 /// `pub(crate)`: also used by `ps_demux` (C6, #1009) to build the same `esds`.
@@ -654,24 +643,20 @@ impl Codec {
             return self;
         }
         if stream_type == STREAM_TYPE_PES_PRIVATE
-            && crate::dovi_descriptor::has_registration_descriptor(descriptors)
-            && let Some(d) = crate::dovi_descriptor::find_video_stream_descriptor(descriptors)
+            && DoviVideoStreamDescriptor::is_registered(descriptors)
+            && let Some(d) = DoviVideoStreamDescriptor::find(descriptors)
             && d.record.bl_present
             && d.record.is_hevc_profile()
         {
             return Codec::Hevc;
         }
-        let mut off = 0usize;
-        while off + DESCRIPTOR_HEADER_LEN <= descriptors.len() {
-            let tag = descriptors[off];
-            let len = descriptors[off + 1] as usize;
+        for tag in RawDescriptorLoop::new(descriptors).tags() {
             match tag {
                 DESC_TAG_AC3 => return Codec::Ac3,
                 DESC_TAG_ENHANCED_AC3 => return Codec::Eac3,
                 DESC_TAG_DTS => return Codec::Dts,
                 _ => {}
             }
-            off += DESCRIPTOR_HEADER_LEN + len;
         }
         self
     }
@@ -832,57 +817,10 @@ fn counted_scan<T>(_data: &[u8], walk: impl FnOnce(&mut FrameScan<'_>) -> T) -> 
 /// hostile input can never grow this buffer.
 const AUDIO_CARRY_MAX_BYTES: usize = 16_384;
 
-/// Validate a long-form PSI section's trailing `CRC_32` (ISO/IEC 13818-1
-/// §2.4.4.1) — the gate every PAT/PMT section must clear *before* anything
-/// acts on it.
-///
-/// PMT application is **destructive** (issue #774 turned it into a track-set
-/// diff that tears a live track down and reassigns its `track_id`), and a PAT
-/// entry binds a PID to a `program_number` that every later PMT on that PID is
-/// cross-checked against — so a single flipped bit in a version byte or an ES
-/// loop must never be believed. Both tables fix `section_syntax_indicator` at
-/// `1` (§2.4.4.4 Table 2-30 / §2.4.4.9 Table 2-33), i.e. both always carry the
-/// CRC this checks; a PAT/PMT section that clears the bit is malformed and
-/// carries no checkable trailer, so it is rejected here rather than acted on
-/// unverified.
-///
-/// A rejected section is **dropped silently**: DEMUX is lenient — a corrupt
-/// section is a discarded section, not a stream error — and, critically, it
-/// must not disturb any already-applied state (no `TrackRemoved`, no
-/// `last_applied_version` bump, no PMT-PID rebinding).
-///
-/// The CRC itself comes from [`broadcast_common::crc32_mpeg2`] (the shared
-/// CRC-32/MPEG-2 every PSI trailer in this workspace uses — never hand-rolled
-/// here), computed over `table_id` through the last table byte and compared
-/// against the big-endian trailer.
-fn psi_section_crc_ok(section: &[u8]) -> bool {
-    if section.len() < SECTION_HEADER_LEN + CRC32_LEN {
-        return false;
-    }
-    if section[1] & SECTION_SYNTAX_INDICATOR_BIT == 0 {
-        return false;
-    }
-    // `SectionReassembler` hands out exactly `3 + section_length` bytes, so
-    // the declared length and the slice length already agree; re-deriving it
-    // keeps this correct for any other caller and bounds the slice either way.
-    let section_length = (((section[1] & SECTION_LENGTH_HI_MASK) as usize) << u8::BITS)
-        | section[SECTION_LENGTH_LO_OFFSET] as usize;
-    let total = SECTION_LENGTH_FIELD_END + section_length;
-    if total > section.len() || total < SECTION_HEADER_LEN + CRC32_LEN {
-        return false;
-    }
-    let (covered, trailer) = section[..total].split_at(total - CRC32_LEN);
-    let Ok(declared_bytes) = <[u8; CRC32_LEN]>::try_from(trailer) else {
-        return false;
-    };
-    let declared = u32::from_be_bytes(declared_bytes);
-    broadcast_common::crc32_mpeg2::compute(covered) == declared
-}
-
 /// A long-form PSI section's `current_next_indicator` (§2.4.4.1, byte 5 bit 0):
 /// `true` when the table is applicable now, `false` for a not-yet-applicable
 /// "next" table. Only ever called on a section that already cleared
-/// [`psi_section_crc_ok`], which guarantees byte 5 exists.
+/// [`mpeg_ts::section::crc_ok`], which guarantees byte 5 exists.
 fn section_current_next(section: &[u8]) -> bool {
     section
         .get(CURRENT_NEXT_INDICATOR_OFFSET)
@@ -5234,7 +5172,7 @@ impl StreamingTsDemux {
                     *af_len > 0
                         && raw
                             .get(AF_FLAGS_OFFSET)
-                            .is_some_and(|b| b & AF_DISCONTINUITY_INDICATOR != 0)
+                            .is_some_and(|b| b & mpeg_ts::ts::AF_DISCONTINUITY != 0)
                 });
 
             // PCR / discontinuity — independent of PID classification, matches
@@ -5392,8 +5330,8 @@ impl StreamingTsDemux {
                 while let Some(section) = self.pat_reasm.pop_section() {
                     // A corrupt PAT must never rebind a PID: an ES PID wrongly
                     // landing in `pmt_reasm` shadows `streams` for the rest of the
-                    // stream (see `psi_section_crc_ok`).
-                    if !psi_section_crc_ok(&section) {
+                    // stream (see `mpeg_ts::section::crc_ok`).
+                    if !mpeg_ts::section::crc_ok(&section) {
                         continue;
                     }
                     // A "next" PAT (§2.4.4.1) is parsed but not applied — the same
@@ -5425,8 +5363,8 @@ impl StreamingTsDemux {
                     // application is destructive (it can tear a live track down
                     // and reassign track_ids), and even bumping
                     // `last_applied_version` off a corrupt section would suppress
-                    // the genuine version that follows. See `psi_section_crc_ok`.
-                    if !psi_section_crc_ok(section) {
+                    // the genuine version that follows. See `mpeg_ts::section::crc_ok`.
+                    if !mpeg_ts::section::crc_ok(section) {
                         continue;
                     }
                     let Ok(pmt) = dvb_si::tables::pmt::PmtSection::parse(section) else {
@@ -7669,7 +7607,7 @@ pub(crate) mod tests {
     /// Wrap `body` in a long-form PSI section (header + CRC_32) and packetise
     /// it onto `pid` with `pusi` set on the first packet. The CRC_32 is
     /// computed by the workspace's own `CRC-32/MPEG-2` so the section passes
-    /// [`psi_section_crc_ok`].
+    /// [`mpeg_ts::section::crc_ok`].
     pub(crate) fn psi_section_packets(pid: Pid, cc0: u8, table_id: u8, body: &[u8]) -> Vec<u8> {
         psi_section_packets_for(pid, cc0, table_id, PROGRAM_NUMBER_UNDER_TEST, body)
     }
@@ -12123,7 +12061,7 @@ pub(crate) mod tests {
             body.extend_from_slice(&(pid << 3).to_be_bytes());
         }
         body.push(0x10);
-        es.push(crate::dovi_descriptor::DOVI_VIDEO_STREAM_DESCRIPTOR_TAG);
+        es.push(dvb_si::descriptors::dovi_video_stream::TAG);
         es.push(body.len() as u8);
         es.extend_from_slice(&body);
         es
@@ -15247,37 +15185,37 @@ pub(crate) mod tests {
         section.extend_from_slice(&crc.to_be_bytes());
         assert_eq!(section.len(), 12);
         assert!(
-            psi_section_crc_ok(&section),
+            mpeg_ts::section::crc_ok(&section),
             "a correct section is accepted"
         );
 
         let mut flipped = section.clone();
         flipped[8] ^= 0xFF;
         assert!(
-            !psi_section_crc_ok(&flipped),
+            !mpeg_ts::section::crc_ok(&flipped),
             "one flipped CRC byte is refused"
         );
 
         assert!(
-            !psi_section_crc_ok(&section[..11]),
+            !mpeg_ts::section::crc_ok(&section[..11]),
             "one byte short is refused"
         );
         assert!(
-            !psi_section_crc_ok(&section[..7]),
+            !mpeg_ts::section::crc_ok(&section[..7]),
             "shorter than the header + CRC is refused"
         );
 
         let mut no_syntax = section.clone();
         no_syntax[1] &= 0x7F;
         assert!(
-            !psi_section_crc_ok(&no_syntax),
+            !mpeg_ts::section::crc_ok(&no_syntax),
             "section_syntax_indicator 0 has no CRC to check"
         );
 
         let mut long_declared = section.clone();
         long_declared[2] = 0x0A; // one byte more than the slice carries
         assert!(
-            !psi_section_crc_ok(&long_declared),
+            !mpeg_ts::section::crc_ok(&long_declared),
             "a declared length past the slice is refused"
         );
 
@@ -15285,7 +15223,7 @@ pub(crate) mod tests {
         short_declared[1] = 0xB0;
         short_declared[2] = 0x04; // header + CRC minimum is 8
         assert!(
-            !psi_section_crc_ok(&short_declared),
+            !mpeg_ts::section::crc_ok(&short_declared),
             "a section shorter than the header + CRC is refused"
         );
 
@@ -15301,7 +15239,10 @@ pub(crate) mod tests {
             (((long[1] & SECTION_LENGTH_HI_MASK) as usize) << 8) | long[2] as usize,
             259
         );
-        assert!(psi_section_crc_ok(&long), "a 259-byte section is accepted");
+        assert!(
+            mpeg_ts::section::crc_ok(&long),
+            "a 259-byte section is accepted"
+        );
 
         // A section declaring only 5 bytes after the header (8 total, below the
         // 8-byte header + 4-byte CRC minimum) is refused even when the trailer
@@ -15311,7 +15252,7 @@ pub(crate) mod tests {
         tiny.extend_from_slice(&crc.to_be_bytes());
         assert_eq!(tiny.len(), 8);
         assert!(
-            !psi_section_crc_ok(&tiny),
+            !mpeg_ts::section::crc_ok(&tiny),
             "a section shorter than header + CRC is refused, not CRC-checked"
         );
 
@@ -15322,7 +15263,7 @@ pub(crate) mod tests {
         no_syntax_with_crc.extend_from_slice(&crc.to_be_bytes());
         assert_eq!(no_syntax_with_crc.len(), 12);
         assert!(
-            !psi_section_crc_ok(&no_syntax_with_crc),
+            !mpeg_ts::section::crc_ok(&no_syntax_with_crc),
             "no section_syntax_indicator, no CRC to accept"
         );
     }
