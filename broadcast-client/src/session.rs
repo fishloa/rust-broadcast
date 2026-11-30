@@ -1847,16 +1847,8 @@ fn is_smooth_manifest(url: &Url) -> bool {
     if !seg.eq_ignore_ascii_case("Manifest") {
         return false;
     }
-    if let Some(q) = url.query() {
-        for pair in q.split('&') {
-            if let Some((k, _)) = pair.split_once('=')
-                && k.eq_ignore_ascii_case("format")
-            {
-                return false;
-            }
-        }
-    }
-    true
+    !url.query_pairs()
+        .any(|(key, _)| key.eq_ignore_ascii_case("format"))
 }
 
 impl core::fmt::Debug for Session {
@@ -1872,6 +1864,21 @@ impl core::fmt::Debug for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_manifest_url_with_a_format_query_is_not_smooth_even_when_encoded() {
+        for (url, smooth) in [
+            ("http://h/a.ism/Manifest", true),
+            ("http://h/a.ism/Manifest?x=1", true),
+            ("http://h/a.ism/Manifest?format=mpd-time-csf", false),
+            ("http://h/a.ism/Manifest?x=1&Format=m3u8", false),
+            ("http://h/a.ism/Manifest?%66ormat=mpd", false),
+            ("http://h/a.ism/Manifest?x=format%3Dmpd", true),
+        ] {
+            let url = Url::parse(url).expect("URL");
+            assert_eq!(is_smooth_manifest(&url), smooth, "{url}");
+        }
+    }
 
     #[test]
     fn an_unauthenticated_replay_lineage_is_capped() {
