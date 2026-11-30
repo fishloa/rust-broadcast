@@ -91,7 +91,6 @@ use broadcast_core::timescale::{Rounding, Timescale, rescale_i64, rescale_u64};
 use mpeg_pes::{Dts, PesHeader, PesPacket, Pts, StreamId};
 use mpeg_ts::mux::SectionPacketiser;
 #[cfg(feature = "hls")]
-use mpeg_ts::ts::PID_MASK_HI;
 use mpeg_ts::ts::{
     AdaptationField, AdaptationFieldControl, CC_MASK, ContinuityCounter, Pcr, ScramblingControl,
     TS_PACKET_SIZE, TsHeader,
@@ -320,7 +319,6 @@ const AF_FLAGS_OFFSET: usize = TS_HEADER_LEN + 1;
 
 /// Offset of the PID's low byte in the TS header (§2.4.3.2).
 #[cfg(feature = "hls")]
-const PID_LO_OFFSET: usize = 2;
 /// Stamps per gap when scanning consecutive PCR stamps (`windows(2)`).
 #[cfg(feature = "hls")]
 const PCR_STAMP_PAIR_LEN: usize = 2;
@@ -1870,7 +1868,7 @@ fn emit_pcr_only_packets(pcr_pid: Pid, pcr_stamps: &mut [u64], tagged: &mut Vec<
     // own predecessor up.
     let mut cc_at: Vec<(u64, u8)> = tagged
         .iter()
-        .filter(|tp| pid_of_packet(&tp.packet) == pcr_pid.value())
+        .filter(|tp| TsHeader::parse(&tp.packet).is_ok_and(|h| h.pid == pcr_pid))
         .map(|tp| (tp.order, tp.packet[CC_OFFSET] & CC_MASK))
         .collect();
     cc_at.sort_by_key(|&(k, _)| k);
@@ -1897,12 +1895,6 @@ fn emit_pcr_only_packets(pcr_pid: Pid, pcr_stamps: &mut [u64], tagged: &mut Vec<
             packet: pkt,
         });
     }
-}
-
-/// Read the 13-bit PID from a TS packet's header.
-#[cfg(feature = "hls")]
-fn pid_of_packet(pkt: &[u8; TS_PACKET_SIZE]) -> u16 {
-    (((pkt[1] & PID_MASK_HI) as u16) << u8::BITS) | pkt[PID_LO_OFFSET] as u16
 }
 
 /// Write a PCR-only TS packet: an adaptation field with the PCR and no payload
@@ -2241,37 +2233,8 @@ fn build_pmt_section(pcr_pid: Pid, plans: &[EsPlan], version: u8) -> Result<Vec<
 /// (all this crate's sections fit one packet); multi-packet continuation is
 /// handled by the generic loop for safety. ISO/IEC 13818-1 §2.4.4.
 fn packetise_section(pid: Pid, section: &[u8], start_cc: u8) -> Vec<[u8; TS_PACKET_SIZE]> {
-    let mut packets = Vec::new();
-    let mut cc: u8 = start_cc & CC_MASK;
-    let mut pos = 0usize;
-    let mut first = true;
-    while pos < section.len() || first {
-        let mut pkt = [STUFFING_BYTE; TS_PACKET_SIZE];
-        let hdr = TsHeader {
-            tei: false,
-            pusi: first,
-            pid,
-            scrambling: ScramblingControl::NotScrambled,
-            adaptation_field_control: AdaptationFieldControl::PayloadOnly,
-            continuity_counter: ContinuityCounter::from_wire_masked(cc),
-        };
-        hdr.serialize_into(&mut pkt[..4]).expect("4-byte TS header");
-        cc = (cc + 1) & CC_MASK;
-        let mut w = TS_HEADER_LEN;
-        let cap = if first {
-            pkt[w] = 0; // pointer_field
-            w += 1;
-            TS_PACKET_SIZE - w
-        } else {
-            TS_PACKET_SIZE - w
-        };
-        let take = (section.len() - pos).min(cap);
-        pkt[w..w + take].copy_from_slice(&section[pos..pos + take]);
-        pos += take;
-        packets.push(pkt);
-        first = false;
-    }
-    packets
+    SectionPacketiser::with_continuity(pid, ContinuityCounter::from_wire_masked(start_cc))
+        .packetise(&[section])
 }
 
 /// Bytes of a packet's payload region an adaptation field costs: its

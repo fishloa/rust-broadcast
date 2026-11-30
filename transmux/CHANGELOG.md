@@ -600,6 +600,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cannot map and for a final unit cut short.
 
 ### Changed
+- The PAT/PMT packetiser goes through `mpeg_ts::mux::SectionPacketiser`, the CRC gate is `mpeg_ts::section::crc_ok`, the PCR-PID filter reads `mpeg_ts::ts::TsHeader`, and the adaptation-field discontinuity bit is `mpeg_ts::ts::AF_DISCONTINUITY`; the private copies are gone. Output bytes are unchanged (#4247).
 - Progressive MP4 inputs now report their samples in the track-id baseline; the
   old demuxer reported none for them. Fragmented entries are unchanged.
 - Internal: `ProgressiveMux::package` builds an `isobmff::plan::OwnedPlan` from
