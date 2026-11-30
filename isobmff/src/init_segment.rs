@@ -3811,6 +3811,22 @@ pub enum SampleEntryVariant {
     /// An uncompressed video entry (`uncv`) — ISO/IEC 23001-17 draft, DIS
     /// w22011 4.2.
     Uncv(Box<crate::uncv::UncompressedVideoSampleEntry>),
+    /// The VP8 sample entry (`vp08`) — VP Codec ISO Media File Format Binding v1.0.
+    Vp08(Box<crate::vp_codec::Vp8SampleEntry>),
+    /// The FFV1 sample entry (`FFV1`) — de facto, RFC 9043 section 4.3.3.2.
+    Ffv1(Box<crate::ffv1::Ffv1SampleEntry>),
+    /// The VC-1 sample entry (`vc-1`) — SMPTE RP 2025-2007 section 6.
+    Vc1(Box<crate::vc1::Vc1SampleEntry>),
+    /// The IAMF sample entry (`iamf`) — AOMedia IAMF v2.0.0.
+    Iamf(Box<crate::iamf::IaSampleEntry>),
+    /// A DTS-UHD sample entry (`dtsx`, `dtsy`) — ETSI TS 103 491 B.2.2.2.
+    DtsUhd(Box<crate::dts_uhd::DtsUhdSampleEntry>),
+    /// The Dolby TrueHD sample entry (`mlpa`).
+    Mlp(Box<crate::truehd::MlpSampleEntry>),
+    /// An uncompressed PCM sample entry (`ipcm`, `fpcm`) — ISO/IEC 23003-5 5.1.
+    Pcm(Box<crate::pcm::PcmSampleEntry>),
+    /// The event message sample entry (`evte`) — ISO/IEC 23001-18 7.2.
+    EventMessage(Box<crate::event_track::EventMessageSampleEntry>),
     Unknown(OpaqueBox),
 }
 
@@ -3932,6 +3948,14 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::Mp4s(e) => e.serialized_len(),
             SampleEntryVariant::DvbIndex(e) => e.serialized_len(),
             SampleEntryVariant::Uncv(e) => e.serialized_len(),
+            SampleEntryVariant::Vp08(e) => e.serialized_len(),
+            SampleEntryVariant::Ffv1(e) => e.serialized_len(),
+            SampleEntryVariant::Vc1(e) => e.serialized_len(),
+            SampleEntryVariant::Iamf(e) => e.serialized_len(),
+            SampleEntryVariant::DtsUhd(e) => e.serialized_len(),
+            SampleEntryVariant::Mlp(e) => e.serialized_len(),
+            SampleEntryVariant::Pcm(e) => e.serialized_len(),
+            SampleEntryVariant::EventMessage(e) => e.serialized_len(),
             SampleEntryVariant::Mp4AudioEnhancement(e) => e.serialized_len(),
             SampleEntryVariant::Hint(e) => e.serialized_len(),
             SampleEntryVariant::Unknown(u) => u.serialized_len(),
@@ -3980,6 +4004,14 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::Mp4s(e) => e.serialize_into(buf),
             SampleEntryVariant::DvbIndex(e) => e.serialize_into(buf),
             SampleEntryVariant::Uncv(e) => e.serialize_into(buf),
+            SampleEntryVariant::Vp08(e) => e.serialize_into(buf),
+            SampleEntryVariant::Ffv1(e) => e.serialize_into(buf),
+            SampleEntryVariant::Vc1(e) => e.serialize_into(buf),
+            SampleEntryVariant::Iamf(e) => e.serialize_into(buf),
+            SampleEntryVariant::DtsUhd(e) => e.serialize_into(buf),
+            SampleEntryVariant::Mlp(e) => e.serialize_into(buf),
+            SampleEntryVariant::Pcm(e) => e.serialize_into(buf),
+            SampleEntryVariant::EventMessage(e) => e.serialize_into(buf),
             SampleEntryVariant::Mp4AudioEnhancement(e) => e.serialize_into(buf),
             SampleEntryVariant::Hint(e) => e.serialize_into(buf),
             SampleEntryVariant::Unknown(u) => Ok(u.serialize_into(buf)?),
@@ -4084,6 +4116,28 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
         b"mp4s" => SampleEntryVariant::Mp4s(Box::new(crate::mp4esds::Mp4sSampleEntry::parse_box(
             box_bytes,
         )?)),
+        b"vp08" => {
+            SampleEntryVariant::Vp08(Box::new(crate::vp_codec::Vp8SampleEntry::parse(box_bytes)?))
+        }
+        b"FFV1" => {
+            SampleEntryVariant::Ffv1(Box::new(crate::ffv1::Ffv1SampleEntry::parse(box_bytes)?))
+        }
+        b"vc-1" => SampleEntryVariant::Vc1(Box::new(crate::vc1::Vc1SampleEntry::parse(box_bytes)?)),
+        b"iamf" => {
+            SampleEntryVariant::Iamf(Box::new(crate::iamf::IaSampleEntry::parse(box_bytes)?))
+        }
+        b"dtsx" | b"dtsy" => SampleEntryVariant::DtsUhd(Box::new(
+            crate::dts_uhd::DtsUhdSampleEntry::parse(box_bytes)?,
+        )),
+        b"mlpa" => {
+            SampleEntryVariant::Mlp(Box::new(crate::truehd::MlpSampleEntry::parse(box_bytes)?))
+        }
+        b"ipcm" | b"fpcm" => {
+            SampleEntryVariant::Pcm(Box::new(crate::pcm::PcmSampleEntry::parse(box_bytes)?))
+        }
+        b"evte" => SampleEntryVariant::EventMessage(Box::new(
+            crate::event_track::EventMessageSampleEntry::parse(box_bytes)?,
+        )),
         b"uncv" => SampleEntryVariant::Uncv(Box::new(
             crate::uncv::UncompressedVideoSampleEntry::parse_box(box_bytes)?,
         )),
@@ -6289,6 +6343,9 @@ fn sample_entry_media_kind(entry: &SampleEntryVariant) -> SampleEntryMediaKind {
         | SampleEntryVariant::RestrictedVideo(_)
         | SampleEntryVariant::Mjpeg(_)
         | SampleEntryVariant::Uncv(_)
+        | SampleEntryVariant::Vp08(_)
+        | SampleEntryVariant::Ffv1(_)
+        | SampleEntryVariant::Vc1(_)
         | SampleEntryVariant::NaluVideo(_) => SampleEntryMediaKind::Video,
         SampleEntryVariant::Mp4a(_)
         | SampleEntryVariant::Ac3(_)
@@ -6296,6 +6353,10 @@ fn sample_entry_media_kind(entry: &SampleEntryVariant) -> SampleEntryMediaKind {
         | SampleEntryVariant::Opus(_)
         | SampleEntryVariant::Flac(_)
         | SampleEntryVariant::Alac(_)
+        | SampleEntryVariant::Iamf(_)
+        | SampleEntryVariant::DtsUhd(_)
+        | SampleEntryVariant::Mlp(_)
+        | SampleEntryVariant::Pcm(_)
         | SampleEntryVariant::Mha(_)
         | SampleEntryVariant::Dts(_)
         | SampleEntryVariant::Ac4(_)
@@ -6318,6 +6379,7 @@ fn sample_entry_media_kind(entry: &SampleEntryVariant) -> SampleEntryMediaKind {
         | SampleEntryVariant::ClosedCaption(_)
         | SampleEntryVariant::Hint(_)
         | SampleEntryVariant::DvbIndex(_)
+        | SampleEntryVariant::EventMessage(_)
         | SampleEntryVariant::ThreeGppCvo(_)
         | SampleEntryVariant::ThreeGppMetadata(_)
         | SampleEntryVariant::Sbtt(_)

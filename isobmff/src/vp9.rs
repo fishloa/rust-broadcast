@@ -529,6 +529,12 @@ impl Serialize for Vp9SampleEntry {
         vp_entry_len(&self.visual, &self.config, &self.children)
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        write_vp_entry(&VP09_FOURCC, &self.visual, &self.config, &self.children, buf)
+        write_vp_entry(
+            &VP09_FOURCC,
+            &self.visual,
+            &self.config,
+            &self.children,
+            buf,
+        )
     }
 }

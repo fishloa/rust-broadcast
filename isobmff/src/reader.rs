@@ -767,7 +767,8 @@ impl SampleEntryInfo {
             | Some(V::Mha(_) | V::Dts(_) | V::RestrictedAudio(_) | V::IncompleteAudio(_)) => {
                 AUDIO_FIXED
             }
-            Some(V::RestrictedVideo(_)) => VISUAL_FIXED,
+            Some(V::RestrictedVideo(_) | V::Vp08(_) | V::Ffv1(_) | V::Vc1(_)) => VISUAL_FIXED,
+            Some(V::Iamf(_) | V::DtsUhd(_) | V::Mlp(_) | V::Pcm(_)) => AUDIO_FIXED,
             Some(V::Transform(entry)) => entry.base().fixed_len(),
             Some(_) => SAMPLE_ENTRY_BASE,
             None => match &self.fourcc {

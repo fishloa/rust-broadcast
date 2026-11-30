@@ -439,7 +439,9 @@ mod tests {
 
     #[test]
     fn coll_keeps_bytes_past_its_fields() {
-        let bytes = [0, 0, 0, 17, b'C', b'o', b'L', b'L', 0, 0, 0, 0, 3, 0xE8, 1, 0x90, 9];
+        let bytes = [
+            0, 0, 0, 17, b'C', b'o', b'L', b'L', 0, 0, 0, 0, 3, 0xE8, 1, 0x90, 9,
+        ];
         let coll = VpContentLightLevelBox::parse(&bytes).unwrap();
         assert_eq!((coll.max_cll(), coll.max_fall()), (1000, 400));
         assert_eq!(coll.trailing(), &[9]);

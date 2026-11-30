@@ -1181,7 +1181,9 @@ mod tests {
 
     #[test]
     fn extra_bytes_after_fields_are_kept() {
-        let bytes = [0, 0, 0, 15, b's', b't', b'3', b'd', 0, 0, 0, 0, 7, 0xAB, 0xCD];
+        let bytes = [
+            0, 0, 0, 15, b's', b't', b'3', b'd', 0, 0, 0, 0, 7, 0xAB, 0xCD,
+        ];
         let st3d = Stereoscopic3dBox::parse(&bytes).unwrap();
         assert_eq!(st3d.stereo_mode(), StereoMode::Reserved(7));
         assert_eq!(st3d.trailing(), &[0xAB, 0xCD]);
