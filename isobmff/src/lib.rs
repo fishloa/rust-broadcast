@@ -145,6 +145,7 @@ extern crate alloc;
 
 pub mod ac3;
 pub mod ac4;
+pub mod adobe;
 pub mod alac;
 pub mod audio_boxes;
 pub mod audio_elements;
