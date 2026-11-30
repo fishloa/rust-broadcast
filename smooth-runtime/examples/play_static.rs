@@ -82,13 +82,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     id,
                     FetchFailure {
                         status: Some(http::StatusCode::NOT_FOUND),
-                        ..FetchFailure::default()
                     },
                 ),
             }
         }
+        let mut retried = false;
         while let Some(output) = client.next_output() {
             match output {
+                Output::Retry(retry) => {
+                    client.retry(retry);
+                    retried = true;
+                }
                 Output::Tracks(tracks) => {
                     for t in &tracks {
                         println!(
@@ -105,6 +109,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         if client.is_ended() {
             break;
+        }
+        if retried {
+            continue;
         }
         match client.next_deadline() {
             Some(t) => now_us = now_us.max(t),

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- The client no longer owns retry pacing. A failed fetch emits `Output::Retry(Retry)` (`Retry::Manifest`/`Retry::Fragment`, each with its 1-based `attempt`); the caller waits as long as its own backoff and the server's `Retry-After` ask and hands the value back to `SmoothClient::retry`. Removed: `SmoothClientConfig::backoff`/`jitter_seed` (`with_backoff`, `with_jitter_seed`), `DEFAULT_BACKOFF_STEPS`, `DEFAULT_BACKOFF_CAP`, `DEFAULT_JITTER_SEED`, `FetchFailure::retry_after` and `SmoothError::InvalidBackoff`. `next_deadline` now covers only the live manifest refresh. `broadcast-client` paces Smooth retries with the same backoff arithmetic it uses for HLS and DASH.
+
 ### Changed
 
 - The Smooth fragment demux drives `transmux::segment_demux::SegmentDemux`:

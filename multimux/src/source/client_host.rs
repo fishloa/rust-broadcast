@@ -18,7 +18,8 @@ use std::time::Duration;
 use url::Url;
 
 use broadcast_client::{
-    Action, Config, ConnId, Error, ErrorKind, Event, Session, Status, TransportError,
+    Action, AttemptFailure, Config, ConnId, Error, Event, RequestPhase, Session, Status,
+    TransportError,
 };
 use broadcast_common::{Demand, Stage, Timestamp};
 use futures_util::StreamExt;
@@ -182,7 +183,7 @@ pub(crate) struct SessionLabels {
     what: &'static str,
     connect: Duration,
     read: Duration,
-    not_found_phase: Option<&'static str>,
+    not_found_phase: Option<Phase>,
     session_retries: bool,
 }
 
@@ -199,7 +200,7 @@ impl SessionLabels {
 
     /// Reports a "not found" answer as the protocol error of `phase` that the route supervisor
     /// treats as permanent after repeated attempts, instead of an ordinary connect failure.
-    pub(crate) fn not_found_in_phase(mut self, phase: &'static str) -> Self {
+    pub(crate) fn not_found_in_phase(mut self, phase: Phase) -> Self {
         self.not_found_phase = Some(phase);
         self
     }
@@ -576,94 +577,54 @@ impl SessionStep {
                 }
                 Event::Finite { .. } => self.finite = true,
                 Event::Status(Status::Ended) => verdict = verdict.max(Verdict::Ended),
-                Event::Status(Status::NotFound) if !self.labels.session_retries => {
-                    verdict = verdict.max(Verdict::Failed(match self.labels.not_found_phase {
-                        Some(phase) => MultimuxError::Protocol {
-                            phase: match phase {
-                                "DESCRIBE" => Phase::Describe,
-                                "SETUP" => Phase::Setup,
-                                "PLAY" => Phase::Play,
-                                "recv" => Phase::Recv,
-                                other => Phase::Other(other),
-                            },
-                            kind: ProtocolFailure::Status(http::StatusCode::NOT_FOUND),
-                        },
-                        None => self.http_error(http::StatusCode::NOT_FOUND),
-                    }));
+                other => {
+                    if let Some(class) = other.attempt_failure(self.labels.session_retries) {
+                        verdict = verdict.max(Verdict::Failed(self.failure_error(class)));
+                    }
                 }
-                Event::Forbidden { status } if self.labels.session_retries => {
-                    verdict = verdict.max(Verdict::Failed(MultimuxError::Auth(
-                        broadcast_auth::Error::ChallengeParse(broadcast_auth::HttpAuthError(
-                            format!("{}: HTTP {status}", self.labels.what),
-                        )),
-                    )));
-                }
-                Event::ServerRefused { status, .. } if !self.labels.session_retries => {
-                    verdict = verdict.max(Verdict::Failed(self.http_error(status)));
-                }
-                Event::Forbidden { status } | Event::AuthRejected { status } => {
-                    verdict = verdict.max(Verdict::Failed(self.http_error(status)));
-                }
-                Event::AuthRequired { .. } => {
-                    verdict = verdict.max(Verdict::Failed(MultimuxError::Auth(
-                        broadcast_auth::Error::ChallengeParse(broadcast_auth::HttpAuthError(
-                            format!("{}: authentication required", self.labels.what),
-                        )),
-                    )));
-                }
-                Event::Error {
-                    kind: ErrorKind::RequestRefused { method, status },
-                    fatal: false,
-                } => {
-                    verdict = verdict.max(Verdict::Failed(MultimuxError::Protocol {
-                        phase: match method {
-                            "DESCRIBE" => Phase::Describe,
-                            "SETUP" => Phase::Setup,
-                            "PLAY" => Phase::Play,
-                            "recv" => Phase::Recv,
-                            other => Phase::Other(other),
-                        },
-                        kind: ProtocolFailure::Other {
-                            reason: format!("non-success status {status}"),
-                        },
-                    }));
-                }
-                Event::Error { kind, fatal: false } if kind.ends_connection() => {
-                    verdict = verdict.max(Verdict::Failed(MultimuxError::Connect {
-                        reason: format!("{}: {}", self.labels.what, kind.name()),
-                    }));
-                }
-                Event::Error { kind, fatal: false }
-                    if self.labels.session_retries
-                        && matches!(
-                            kind.refusal_status(),
-                            Some(http::StatusCode::UNAUTHORIZED | http::StatusCode::FORBIDDEN)
-                        ) =>
-                {
-                    verdict = verdict.max(Verdict::Failed(MultimuxError::Auth(
-                        broadcast_auth::Error::ChallengeParse(broadcast_auth::HttpAuthError(
-                            format!("{}: {}", self.labels.what, kind.name()),
-                        )),
-                    )));
-                }
-                Event::Error { kind, fatal: false }
-                    if self.labels.session_retries && kind.is_permanent() =>
-                {
-                    verdict = verdict.max(Verdict::Failed(MultimuxError::Session {
-                        what: self.labels.what,
-                        kind,
-                    }));
-                }
-                Event::Error { kind, fatal: true } => {
-                    verdict = verdict.max(Verdict::Failed(MultimuxError::Session {
-                        what: self.labels.what,
-                        kind,
-                    }));
-                }
-                _ => {}
             }
         }
         verdict
+    }
+
+    fn failure_error(&self, class: AttemptFailure<'_>) -> MultimuxError {
+        let what = self.labels.what;
+        let auth = |detail: String| {
+            MultimuxError::Auth(broadcast_auth::Error::ChallengeParse(
+                broadcast_auth::HttpAuthError(format!("{what}: {detail}")),
+            ))
+        };
+        match class {
+            AttemptFailure::NotFound => match self.labels.not_found_phase {
+                Some(phase) => MultimuxError::Protocol {
+                    phase,
+                    kind: ProtocolFailure::Status(http::StatusCode::NOT_FOUND),
+                },
+                None => self.http_error(http::StatusCode::NOT_FOUND),
+            },
+            AttemptFailure::Forbidden { status } => auth(format!("HTTP {status}")),
+            AttemptFailure::Refused { status } => self.http_error(status),
+            AttemptFailure::AuthRequired => auth("authentication required".to_owned()),
+            AttemptFailure::RequestRefused { phase, status } => MultimuxError::Protocol {
+                phase: request_phase(phase),
+                kind: ProtocolFailure::Other {
+                    reason: format!("non-success status {status}"),
+                },
+            },
+            AttemptFailure::ConnectionEnded { kind } => MultimuxError::Connect {
+                reason: format!("{what}: {}", kind.name()),
+            },
+            AttemptFailure::FetchUnauthorised { kind } => auth(kind.name().to_owned()),
+            AttemptFailure::Permanent { kind } | AttemptFailure::Fatal { kind } => {
+                MultimuxError::Session {
+                    what,
+                    kind: kind.clone(),
+                }
+            }
+            _ => MultimuxError::Connect {
+                reason: format!("{what}: attempt failed"),
+            },
+        }
     }
 
     fn http_error(&self, status: http::StatusCode) -> MultimuxError {
@@ -708,6 +669,15 @@ impl Drop for SessionStep {
         for task in self.requests.values() {
             task.abort();
         }
+    }
+}
+
+fn request_phase(phase: RequestPhase) -> Phase {
+    match phase {
+        RequestPhase::Describe => Phase::Describe,
+        RequestPhase::Setup => Phase::Setup,
+        RequestPhase::Play => Phase::Play,
+        _ => Phase::Other(phase.name()),
     }
 }
 
@@ -1041,6 +1011,7 @@ impl TlsHost {
 mod tests {
     use super::*;
     use crate::route::RouteConfig;
+    use broadcast_client::ErrorKind;
 
     #[test]
     fn a_config_the_session_refuses_is_the_route_config_error_with_its_field() {

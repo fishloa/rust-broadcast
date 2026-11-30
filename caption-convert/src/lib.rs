@@ -69,7 +69,9 @@ pub use timed_metadata::MediaTime;
 /// The shared cue type (start/end 90 kHz [`timed_metadata::MediaTime`] plus
 /// plain display text) every WebVTT/SRT/CEA/Teletext path in this crate
 /// speaks.
-pub use writer::{cue_block, format_timestamp, write_document, write_segment};
+pub use writer::{
+    cue_block, format_timestamp, write_document, write_mapped_document, write_segment,
+};
 
 #[cfg(any(feature = "cc-data", feature = "teletext"))]
 pub use cue::Cue;

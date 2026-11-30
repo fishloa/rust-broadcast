@@ -1,5 +1,6 @@
 use broadcast_client::{
-    ErrorKind, PauseReason, ResumeMode, StarveKind, Status, StreamKind, TrackId,
+    AttemptFailure, ErrorKind, Event, PauseReason, RequestPhase, ResumeMode, StarveKind, Status,
+    StreamKind, TrackId,
 };
 
 #[test]
@@ -76,7 +77,7 @@ fn ends_connection_is_true_only_for_link_ending_kinds() {
         ErrorKind::SrtHandshakeTimeout,
         ErrorKind::SrtPeerIdle,
         ErrorKind::RequestRefused {
-            method: "DESCRIBE",
+            method: broadcast_client::RequestPhase::Describe,
             status: "Service Unavailable".into(),
         },
     ] {
@@ -92,4 +93,63 @@ fn ends_connection_is_true_only_for_link_ending_kinds() {
     ] {
         assert!(!kind.ends_connection(), "{kind:?}");
     }
+}
+
+#[test]
+fn attempt_failure_classifies_by_who_owns_the_retries() {
+    let not_found = Event::Status(Status::NotFound);
+    assert_eq!(
+        not_found.attempt_failure(false),
+        Some(AttemptFailure::NotFound)
+    );
+    assert_eq!(not_found.attempt_failure(true), None);
+
+    let forbidden = Event::Forbidden {
+        status: http::StatusCode::FORBIDDEN,
+    };
+    assert_eq!(
+        forbidden.attempt_failure(true),
+        Some(AttemptFailure::Forbidden {
+            status: http::StatusCode::FORBIDDEN
+        })
+    );
+    assert_eq!(
+        forbidden.attempt_failure(false),
+        Some(AttemptFailure::Refused {
+            status: http::StatusCode::FORBIDDEN
+        })
+    );
+
+    let refused = Event::Error {
+        kind: ErrorKind::RequestRefused {
+            method: RequestPhase::Setup,
+            status: "Service Unavailable".into(),
+        },
+        fatal: false,
+    };
+    assert_eq!(
+        refused.attempt_failure(false),
+        Some(AttemptFailure::RequestRefused {
+            phase: RequestPhase::Setup,
+            status: "Service Unavailable"
+        })
+    );
+
+    let permanent = Event::Error {
+        kind: ErrorKind::DecryptFailed,
+        fatal: false,
+    };
+    assert!(matches!(
+        permanent.attempt_failure(true),
+        Some(AttemptFailure::Permanent { .. })
+    ));
+    assert_eq!(permanent.attempt_failure(false), None);
+    assert!(matches!(
+        Event::Error {
+            kind: ErrorKind::BadKey,
+            fatal: true
+        }
+        .attempt_failure(false),
+        Some(AttemptFailure::Fatal { .. })
+    ));
 }

@@ -16,7 +16,7 @@ pub(crate) type Chunk = (u64, u64);
 pub(crate) enum Cursor {
     Idle,
     InFlight { id: RequestId, chunk: Chunk },
-    Backoff { until: u64, chunk: Chunk },
+    RetryWait { chunk: Chunk },
 }
 
 pub(crate) struct HeldFragment {

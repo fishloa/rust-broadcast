@@ -1,7 +1,7 @@
 use smooth_runtime::{Action, Output, SmoothClient, SmoothClientConfig};
 use url::Url;
 
-use crate::common::{Host, Reply, fixture, is_ended, is_fatal, now};
+use crate::common::{Host, Reply, fixture, is_ended, now};
 
 #[test]
 fn the_lifecycle_accessors_track_a_static_presentation() {
@@ -36,21 +36,6 @@ fn a_live_presentation_reports_live_and_never_ends() {
     assert!(host.client.is_started());
     assert!(host.client.is_live());
     assert!(!host.client.is_ended());
-}
-
-#[test]
-fn a_fatal_construction_reports_fatal_without_starting() {
-    let cap = broadcast_common::backoff::MAX_FLOOR + std::time::Duration::from_secs(1);
-    let mut host = Host::new(SmoothClientConfig::default().with_backoff(
-        broadcast_common::backoff::BackoffSteps {
-            steps: vec![std::time::Duration::from_millis(1_000)],
-            cap,
-        },
-    ));
-    host.run_until(|o| o.iter().any(is_fatal));
-    assert!(host.client.is_fatal());
-    assert!(!host.client.is_started());
-    assert!(!host.client.is_live());
 }
 
 #[test]

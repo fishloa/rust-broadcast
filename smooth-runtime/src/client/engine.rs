@@ -10,21 +10,18 @@ use transmux::smooth_fragment::{FragmentState, fragment_state, fragment_track_id
 use transmux::{TrackId, TrackSpec, track_spec_from_quality_level};
 use url::Url;
 
-use broadcast_common::backoff::{RetrySchedule, mix_seed};
 use broadcast_common::stage::Timestamp;
 use broadcast_common::url_ref;
 use broadcast_core::timescale::Timescale;
 
 use super::action::{Action, FetchFailure, RequestId, StreamId};
 use super::config::{SYNTHETIC_MOVIE_TIMESCALE, SmoothClientConfig};
-use super::output::{Dropped, ManifestFault, Output, QualityInfo};
+use super::output::{Dropped, ManifestFault, Output, QualityInfo, Retry};
 use super::stream::{Chunk, Cursor, HeldFragment, Stream, live_join};
 use crate::demux::SegmentDemux;
 use crate::error::SmoothError;
 use broadcast_common::units::MICROS_PER_SEC;
 
-/// The shortest retry delay: a zero step must never become a burst of retries at one instant.
-const MIN_BACKOFF: Duration = Duration::from_millis(1);
 const REFRESH_DIVISOR: u64 = 2;
 const FIRST_TRACK_ID: TrackId = TrackId::new(1);
 
@@ -36,11 +33,6 @@ fn micros(d: Duration) -> u64 {
 /// The caller's [`Timestamp`] on this engine's microsecond clock.
 fn micros_now(now: Timestamp) -> u64 {
     now.as_micros()
-}
-
-/// A fetch failure's `Retry-After` as the engine's microsecond wait.
-fn retry_after_us(failure: FetchFailure) -> u64 {
-    u64::try_from(failure.retry_after.as_micros()).unwrap_or(u64::MAX)
 }
 
 fn codec_family(four_cc: &str) -> String {
@@ -72,6 +64,7 @@ fn primary_video(manifest: &SmoothManifest) -> Option<&StreamIndex> {
 enum ManifestCursor {
     Idle,
     InFlight(RequestId),
+    RetryWait,
 }
 
 /// The Smooth Streaming client engine. See the [crate docs](crate).
@@ -89,7 +82,6 @@ pub struct SmoothClient {
     manifest: ManifestCursor,
     manifest_at: Option<u64>,
     manifest_failures: u32,
-    retry: RetrySchedule,
     next_request: u64,
     actions: VecDeque<Action>,
     outputs: VecDeque<Output>,
@@ -101,22 +93,8 @@ impl SmoothClient {
     /// A client for the manifest [`SmoothClientConfig::manifest_url`] names
     /// ([`SmoothClientConfig::new`]); the first [`Action`] is its fetch.
     pub fn new(config: SmoothClientConfig) -> Self {
-        let backoff = &config.backoff;
-        let steps = backoff
-            .steps
-            .iter()
-            .map(|d| (*d).max(MIN_BACKOFF))
-            .collect::<Vec<_>>();
-        let (retry, invalid) = match RetrySchedule::from_steps(
-            &steps,
-            backoff.cap.max(MIN_BACKOFF),
-            mix_seed(config.jitter_seed),
-        ) {
-            Ok(retry) => (retry, None),
-            Err(error) => (Self::plain_schedule(), Some(error)),
-        };
         let damage_policy = config.damage_policy.clone();
-        let mut client = Self {
+        Self {
             config,
             damage_policy,
             streams: Vec::new(),
@@ -130,29 +108,10 @@ impl SmoothClient {
             manifest: ManifestCursor::Idle,
             manifest_at: Some(0),
             manifest_failures: 0,
-            retry,
             next_request: 0,
             actions: VecDeque::new(),
             outputs: VecDeque::new(),
-        };
-        if let Some(error) = invalid {
-            client.fail(SmoothError::InvalidBackoff(error));
         }
-        client
-    }
-
-    /// The schedule an invalid configuration is paired with: a valid one (the
-    /// engine still has to hold something) the client never consults, since it
-    /// fails at construction.
-    fn plain_schedule() -> RetrySchedule {
-        RetrySchedule::from_steps(&[], MIN_BACKOFF, 0)
-            .unwrap_or_else(|_| Self::no_delay_schedule(0))
-    }
-
-    /// The schedule no bound can refuse: a zero cap with no step table.
-    fn no_delay_schedule(seed: u64) -> RetrySchedule {
-        RetrySchedule::from_steps(&[], Duration::ZERO, seed)
-            .unwrap_or_else(|_| Self::no_delay_schedule(0))
     }
 
     /// Re-base relative fragment URLs on `url`, after a redirect of the manifest.
@@ -229,11 +188,7 @@ impl SmoothClient {
         if self.fatal || self.ended {
             return None;
         }
-        let backoffs = self.streams.iter().filter_map(|s| match s.cursor {
-            Cursor::Backoff { until, .. } => Some(until),
-            _ => None,
-        });
-        backoffs.chain(self.manifest_at).min()
+        self.manifest_at
     }
 
     /// The next fetch the host should perform, if any.
@@ -259,10 +214,10 @@ impl SmoothClient {
             return;
         }
         if bytes.len() > self.config.max_manifest_bytes {
-            return self.manifest_failed(now, ManifestFault::TooLarge, 0);
+            return self.manifest_failed(now, ManifestFault::TooLarge);
         }
         let Ok(text) = std::str::from_utf8(bytes) else {
-            return self.manifest_failed(now, ManifestFault::Utf8, 0);
+            return self.manifest_failed(now, ManifestFault::Utf8);
         };
         let mut limits = broadcast_smooth::default_limits();
         limits.max_bytes = self.config.max_manifest_bytes;
@@ -271,7 +226,7 @@ impl SmoothClient {
                 return self.fail(SmoothError::ManifestProtected);
             }
             Ok(manifest) => self.accept_manifest(&manifest),
-            Err(_) => self.manifest_failed(now, ManifestFault::Parse, 0),
+            Err(_) => self.manifest_failed(now, ManifestFault::Parse),
         }
         self.advance(now);
     }
@@ -292,12 +247,12 @@ impl SmoothClient {
         match fragment_state(bytes) {
             FragmentState::Clear => {}
             FragmentState::Encrypted => return self.fail(SmoothError::FragmentEncrypted),
-            _ => return self.fragment_failed(now, si, chunk, None, 0),
+            _ => return self.fragment_failed(now, si, chunk, None),
         }
         if self.streams[si].local_track_id.is_none() {
             match fragment_track_id(bytes) {
                 Ok(tid) => self.streams[si].local_track_id = Some(tid),
-                Err(_) => return self.fragment_failed(now, si, chunk, None, 0),
+                Err(_) => return self.fragment_failed(now, si, chunk, None),
             }
         }
         self.streams[si].failures = 0;
@@ -320,6 +275,29 @@ impl SmoothClient {
         self.advance(now);
     }
 
+    /// The wait [`Output::Retry`] asked for is over: issue the fetch again. A retry that no
+    /// longer applies (the session ended, or the request was already reissued) is ignored.
+    pub fn retry(&mut self, retry: Retry) {
+        if self.fatal || self.ended {
+            return;
+        }
+        match retry {
+            Retry::Manifest { .. } => {
+                if matches!(self.manifest, ManifestCursor::RetryWait) {
+                    self.manifest = ManifestCursor::Idle;
+                    self.manifest_at = Some(0);
+                }
+            }
+            Retry::Fragment { stream, .. } => {
+                if let Some(Cursor::RetryWait { chunk }) =
+                    self.streams.get(stream.0).map(|s| s.cursor)
+                {
+                    self.issue_fragment(stream.0, chunk);
+                }
+            }
+        }
+    }
+
     /// The fetch for request `id` produced no usable body.
     pub fn on_failure(&mut self, now: Timestamp, id: RequestId, failure: FetchFailure) {
         let now = micros_now(now);
@@ -327,10 +305,10 @@ impl SmoothClient {
             if failure.is_not_found() {
                 self.outputs.push_back(Output::ManifestNotFound);
             }
-            return self.manifest_failed(now, ManifestFault::Fetch, retry_after_us(failure));
+            return self.manifest_failed(now, ManifestFault::Fetch);
         }
         if let Some((si, chunk)) = self.take_fragment(id) {
-            self.fragment_failed(now, si, chunk, failure.status, retry_after_us(failure));
+            self.fragment_failed(now, si, chunk, failure.status);
             self.advance(now);
         }
     }
@@ -366,27 +344,7 @@ impl SmoothClient {
             })
     }
 
-    /// The wait before retry number `attempt` (1-based: the first failure is attempt 1). The
-    /// shared [`RetrySchedule`] counts retries from 0, so the first failure takes its first step
-    /// exactly and every later one a jittered step.
-    fn backoff_us(&self, attempt: u32) -> u64 {
-        let delay = self.retry.delay_for_attempt(attempt.saturating_sub(1));
-        u64::try_from(delay.as_micros()).unwrap_or(u64::MAX)
-    }
-
     fn fire_timers(&mut self, now: u64) {
-        let due: Vec<usize> = self
-            .streams
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| matches!(s.cursor, Cursor::Backoff { until, .. } if until <= now))
-            .map(|(i, _)| i)
-            .collect();
-        for si in due {
-            if let Cursor::Backoff { chunk, .. } = self.streams[si].cursor {
-                self.issue_fragment(si, chunk);
-            }
-        }
         if self.manifest_at.is_some_and(|t| t <= now)
             && matches!(self.manifest, ManifestCursor::Idle)
         {
@@ -450,14 +408,17 @@ impl SmoothClient {
         });
     }
 
-    fn manifest_failed(&mut self, now: u64, fault: ManifestFault, wait_us: u64) {
+    fn manifest_failed(&mut self, _now: u64, fault: ManifestFault) {
         self.manifest_failures += 1;
         if self.manifest_failures >= self.config.max_manifest_failures {
             return self.fail(SmoothError::Manifest(fault));
         }
         self.dropped(Dropped::Manifest(fault));
-        self.manifest_at =
-            Some(now.saturating_add(self.backoff_us(self.manifest_failures).max(wait_us)));
+        self.manifest_at = None;
+        self.manifest = ManifestCursor::RetryWait;
+        self.outputs.push_back(Output::Retry(Retry::Manifest {
+            attempt: self.manifest_failures,
+        }));
     }
 
     fn fragment_failed(
@@ -466,7 +427,6 @@ impl SmoothClient {
         si: usize,
         chunk: Chunk,
         status: Option<http::StatusCode>,
-        wait_us: u64,
     ) {
         self.streams[si].failures += 1;
         if self.streams[si].failures >= self.config.max_fragment_failures {
@@ -484,16 +444,15 @@ impl SmoothClient {
             self.outputs.push_back(Output::Discontinuity);
             return;
         }
-        let missing = FetchFailure {
-            status,
-            retry_after: core::time::Duration::ZERO,
-        }
-        .is_not_found();
+        let missing = FetchFailure { status }.is_not_found();
         if self.is_live && missing && matches!(self.manifest, ManifestCursor::Idle) {
             self.manifest_at = Some(now);
         }
-        let until = now.saturating_add(self.backoff_us(self.streams[si].failures).max(wait_us));
-        self.streams[si].cursor = Cursor::Backoff { until, chunk };
+        self.streams[si].cursor = Cursor::RetryWait { chunk };
+        self.outputs.push_back(Output::Retry(Retry::Fragment {
+            stream: StreamId(si),
+            attempt: self.streams[si].failures,
+        }));
     }
 
     fn accept_manifest(&mut self, manifest: &SmoothManifest) {

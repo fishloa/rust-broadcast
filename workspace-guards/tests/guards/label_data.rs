@@ -555,7 +555,7 @@ pub const TABLE: &[Crate] = &[
             "SmoothRequest",
             "SmoothBody",
         ],
-        expected: Some(&["ManifestFault"]),
+        expected: Some(&["ManifestFault", "Retry"]),
         min_enums: None,
     },
     // `ConfigError`, `ArchiveError`, `PlaylistError`, `ReadError`, `FsError`:

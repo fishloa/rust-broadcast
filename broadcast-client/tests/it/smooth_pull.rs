@@ -1178,3 +1178,135 @@ fn a_request_that_received_bytes_stalls_from_the_last_byte_not_from_its_start() 
         "a byte 1 ms into the request moves its inactivity deadline to 101 ms"
     );
 }
+
+const VIDEO_0: &str = "http://origin.test/QualityLevels(64528)/Fragments(video=0)";
+const SECOND_US: u64 = 1_000_000;
+
+fn paced_config(step: std::time::Duration) -> Config {
+    let mut config = smooth_config();
+    config.backoff = broadcast_common::backoff::BackoffSteps {
+        steps: vec![step],
+        cap: step,
+    };
+    config
+}
+
+fn run_to_end(h: &mut Host) {
+    h.run_until(
+        |evs| {
+            evs.iter()
+                .any(|e| matches!(e, Event::Status(Status::Ended)))
+        },
+        100_000,
+    );
+}
+
+fn retry_after_headers(seconds: &str) -> http::HeaderMap {
+    let mut headers = http::HeaderMap::new();
+    headers.insert(
+        http::header::RETRY_AFTER,
+        http::HeaderValue::from_str(seconds).unwrap(),
+    );
+    headers
+}
+
+#[test]
+fn smooth_retries_wait_out_the_configured_backoff() {
+    let mut h = Host::new(
+        manifest_url(),
+        paced_config(std::time::Duration::from_secs(1)),
+    );
+    route_av(&mut h);
+    h.route(
+        VIDEO_0,
+        vec![
+            hls_host::Reply::TransportError,
+            hls_host::Reply::Ok(body("smooth/av/QualityLevels(64528)/Fragments(video=0)")),
+        ],
+    );
+    run_to_end(&mut h);
+    let times: Vec<u64> = h.requests_to(VIDEO_0).iter().map(|s| s.at_us).collect();
+    assert_eq!(times.len(), 2);
+    assert_eq!(times[1] - times[0], SECOND_US);
+}
+
+#[test]
+fn smooth_fragment_retry_waits_out_the_server_retry_after_over_the_backoff() {
+    let mut h = Host::new(
+        manifest_url(),
+        paced_config(std::time::Duration::from_secs(1)),
+    );
+    route_av(&mut h);
+    h.route(
+        VIDEO_0,
+        vec![
+            hls_host::status_with(503, retry_after_headers("2")),
+            hls_host::Reply::Ok(body("smooth/av/QualityLevels(64528)/Fragments(video=0)")),
+        ],
+    );
+    run_to_end(&mut h);
+    let times: Vec<u64> = h.requests_to(VIDEO_0).iter().map(|s| s.at_us).collect();
+    assert_eq!(times.len(), 2);
+    assert_eq!(times[1] - times[0], 2 * SECOND_US);
+}
+
+#[test]
+fn smooth_manifest_retry_waits_out_the_server_retry_after_over_the_backoff() {
+    let mut h = Host::new(
+        manifest_url(),
+        paced_config(std::time::Duration::from_secs(1)),
+    );
+    h.route(
+        manifest_url(),
+        vec![
+            hls_host::status_with(429, retry_after_headers("3")),
+            hls_host::Reply::Ok(body("smooth/av/Manifest")),
+        ],
+    );
+    route_fragments(&mut h);
+    run_to_end(&mut h);
+    let times: Vec<u64> = h
+        .requests_to(manifest_url())
+        .iter()
+        .map(|s| s.at_us)
+        .collect();
+    assert_eq!(times.len(), 2);
+    assert_eq!(times[1] - times[0], 3 * SECOND_US);
+}
+
+#[test]
+fn smooth_backoff_beyond_the_ceiling_is_refused_before_any_request() {
+    let config =
+        paced_config(broadcast_common::backoff::MAX_FLOOR + std::time::Duration::from_secs(1));
+    let opened = Session::open(Url::parse(manifest_url()).unwrap(), config, ts(0));
+    assert!(matches!(
+        opened,
+        Err(broadcast_client::Error::InvalidConfig(
+            broadcast_client::ConfigField::Backoff
+        ))
+    ));
+}
+
+#[test]
+fn smooth_fragments_resolve_against_the_redirected_manifest() {
+    let moved = "http://cdn.test/Manifest";
+    let mut h = Host::new(manifest_url(), smooth_config());
+    h.route(
+        manifest_url(),
+        vec![hls_host::Reply::Redirect(moved.to_string())],
+    );
+    h.ok(moved, body("smooth/av/Manifest"));
+    h.ok(
+        "http://cdn.test/QualityLevels(64528)/Fragments(video=0)",
+        body("smooth/av/QualityLevels(64528)/Fragments(video=0)"),
+    );
+    h.run_until(
+        |evs| evs.iter().any(|e| matches!(e, Event::Sample { .. })),
+        10_000,
+    );
+    assert_eq!(
+        h.hits("http://cdn.test/QualityLevels(64528)/Fragments(video=0)"),
+        1
+    );
+    assert_eq!(h.hits(VIDEO_0), 0);
+}

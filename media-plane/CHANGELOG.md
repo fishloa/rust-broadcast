@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The WebVTT subtitle segmenter writes its document header and `X-TIMESTAMP-MAP` through `caption_convert::write_mapped_document` instead of formatting them itself; the output is unchanged.
+
 - `Trunk::last_closed_segment_end`: where the newest closed segment ends on
   the trunk's timeline, so a DVR recorder that starts late can place the
   backlog it drains at the right wall-clock time.

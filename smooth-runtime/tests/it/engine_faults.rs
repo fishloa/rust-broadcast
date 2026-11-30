@@ -1,12 +1,16 @@
-use broadcast_common::backoff::{RetrySchedule, mix_seed};
+use broadcast_common::backoff::{BackoffSteps, RetrySchedule, mix_seed};
 use smooth_runtime::{Dropped, ManifestFault, Output, SmoothClientConfig, SmoothError};
 
-use crate::common::{Host, Reply, fixture, is_ended, is_fatal};
+use crate::common::{Host, Reply, default_backoff, fixture, is_ended, is_fatal};
 
 const FIRST_VIDEO: &str = "QualityLevels(64528)/Fragments(video=0)";
 
 fn av_host(config: SmoothClientConfig) -> Host {
-    let mut host = Host::new(config);
+    paced_av_host(config, &default_backoff(), 0)
+}
+
+fn paced_av_host(config: SmoothClientConfig, backoff: &BackoffSteps, seed: u64) -> Host {
+    let mut host = Host::paced(config, backoff, seed);
     host.serve_dir("av");
     host
 }
@@ -25,28 +29,9 @@ fn a_transient_fragment_failure_is_retried_and_playback_completes() {
 }
 
 #[test]
-fn a_backoff_cap_beyond_the_ceiling_fails_at_construction() {
-    let cap = broadcast_common::backoff::MAX_FLOOR + std::time::Duration::from_secs(1);
-    let config =
-        SmoothClientConfig::default().with_backoff(broadcast_common::backoff::BackoffSteps {
-            steps: vec![std::time::Duration::from_millis(1_000)],
-            cap,
-        });
-    let mut host = av_host(config);
-    host.run_until(|o| o.iter().any(is_fatal));
-    assert!(host.outputs.iter().any(|o| matches!(
-        o,
-        Output::Fatal(SmoothError::InvalidBackoff(
-            broadcast_common::backoff::InvalidBackoff::FloorAboveCeiling { .. }
-        ))
-    )));
-    assert_eq!(host.count_requests(FIRST_VIDEO), 0, "no request goes out");
-}
-
-#[test]
 fn retries_wait_out_the_configured_backoff() {
     let good = fixture(&format!("av/{FIRST_VIDEO}"));
-    let mut host = av_host(SmoothClientConfig::default().with_backoff(steps(&[1_000], 1_000)));
+    let mut host = paced_av_host(SmoothClientConfig::default(), &steps(&[1_000], 1_000), 0);
     host.route(FIRST_VIDEO, vec![Reply::Transport, Reply::Body(good)]);
     host.run_until(|o| o.iter().any(is_ended));
     let times = host.times_of(FIRST_VIDEO);
@@ -71,10 +56,10 @@ fn steps(steps_ms: &[u64], cap_ms: u64) -> broadcast_common::backoff::BackoffSte
 /// The waits between the attempts of a fragment that fails `failures` times before it is served.
 fn retry_waits_us(seed: u64, failures: usize) -> Vec<u64> {
     let good = fixture(&format!("av/{FIRST_VIDEO}"));
-    let mut host = av_host(
-        SmoothClientConfig::default()
-            .with_backoff(steps(&STEPS_MS, CAP_MS))
-            .with_jitter_seed(seed),
+    let mut host = paced_av_host(
+        SmoothClientConfig::default(),
+        &steps(&STEPS_MS, CAP_MS),
+        seed,
     );
     let mut replies = vec![Reply::Transport; failures];
     replies.push(Reply::Body(good));
@@ -130,7 +115,7 @@ fn retries_follow_the_shared_retry_schedule() {
 #[test]
 fn a_fragment_retry_waits_out_the_server_retry_after_over_the_backoff() {
     let good = fixture(&format!("av/{FIRST_VIDEO}"));
-    let mut host = av_host(SmoothClientConfig::default().with_backoff(steps(&[1_000], 1_000)));
+    let mut host = paced_av_host(SmoothClientConfig::default(), &steps(&[1_000], 1_000), 0);
     host.route(
         FIRST_VIDEO,
         vec![Reply::Throttled(503, 2_000_000), Reply::Body(good)],
@@ -143,7 +128,7 @@ fn a_fragment_retry_waits_out_the_server_retry_after_over_the_backoff() {
 
 #[test]
 fn a_manifest_retry_waits_out_the_server_retry_after_over_the_backoff() {
-    let mut host = av_host(SmoothClientConfig::default().with_backoff(steps(&[1_000], 1_000)));
+    let mut host = paced_av_host(SmoothClientConfig::default(), &steps(&[1_000], 1_000), 0);
     host.route(
         "Manifest",
         vec![

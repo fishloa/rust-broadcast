@@ -7,7 +7,7 @@
 //! fetch and live refresh, `<Protection>` refusal, `StreamIndex` identity across a
 //! refresh, stream/quality selection, chunk enumeration, fragment URL resolution,
 //! first-fragment track-id discovery, the synthetic init segment, the `tfxd`
-//! timestamp base, the encrypted-fragment probe, retry/backoff, live join
+//! timestamp base, the encrypted-fragment probe, retry requests (the caller paces them), live join
 //! look-ahead and discontinuity. Manifest syntax is `broadcast-smooth`'s; codec
 //! glue and fMP4 demux are `transmux`'s.
 //!
@@ -35,7 +35,7 @@ pub mod server;
 
 pub use client::{
     Action, Dropped, FetchFailure, ManifestFault, Output, QualityInfo, QualitySelector, RequestId,
-    SmoothClient, SmoothClientConfig, StreamId,
+    Retry, SmoothClient, SmoothClientConfig, StreamId,
 };
 pub use error::SmoothError;
 #[cfg(feature = "std")]

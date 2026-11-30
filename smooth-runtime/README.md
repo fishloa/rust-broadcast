@@ -25,13 +25,13 @@ Use it to build a Smooth player or ingest without taking a dependency on an HTTP
 ## What it does / what it does not
 
 **Does.**
-- Fetches and refreshes the manifest, retrying a failed fetch with backoff and reporting a 404/410 on it.
+- Fetches and refreshes the manifest, asking the caller to retry a failed fetch ([`Output::Retry`]; the caller owns the wait) and reporting a 404/410 on it.
 - Refuses a manifest with a `Protection` element and a fragment carrying PIFF/CENC sample-encryption boxes, as typed fatal errors.
 - Matches each stream across a refresh by its full identity (`Type`, `Name`, `Url`), abandons one that stays missing, and reports a window that moved past the last fragment as a discontinuity.
 - Selects every video and audio stream, with the video `QualityLevel` chosen by a caller-supplied `QualitySelector`.
 - Enumerates the `c` timeline, resolves fragment URLs and joins a live presentation a configurable number of fragments behind the edge, never before the DVR window.
 - Discovers each stream's wire track id from its first fragment, synthesizes the init segment from `CodecPrivateData`, announces one track per stream (ids `1..`), and rebases every fragment's samples onto its `tfxd` start.
-- Retries a failed fragment with backoff; skips it with a discontinuity on a live presentation, ends a static one.
+- Asks for a failed fragment to be retried (the caller owns the wait and any `Retry-After`); skips it with a discontinuity on a live presentation, ends a static one.
 
 **Does not.**
 - Perform I/O, read a clock or sleep: every instant is an argument in microseconds and `next_deadline` says when to call back.

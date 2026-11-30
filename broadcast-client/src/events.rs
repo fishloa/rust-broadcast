@@ -562,8 +562,8 @@ pub enum ErrorKind {
     /// on (other than the authentication, forbidden and DESCRIBE-not-found answers, which have
     /// their own events). Non-fatal: the session reconnects with backoff.
     RequestRefused {
-        /// The refused method: `DESCRIBE`, `SETUP` or `PLAY`.
-        method: &'static str,
+        /// The refused request.
+        method: RequestPhase,
         /// The status as the server sent it, for example `Service Unavailable`.
         status: String,
     },
@@ -601,6 +601,148 @@ pub enum ErrorKind {
     /// The report itself was published as [`Event::Damage`] first, so the
     /// player has everything the policy stopped on.
     DamageRefused,
+}
+
+/// The RTSP request an answer refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RequestPhase {
+    /// `DESCRIBE`.
+    Describe,
+    /// `SETUP`.
+    Setup,
+    /// `PLAY`.
+    Play,
+}
+
+impl RequestPhase {
+    /// The RTSP method token.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Describe => "DESCRIBE",
+            Self::Setup => "SETUP",
+            Self::Play => "PLAY",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(RequestPhase);
+
+/// Why a host that owns reconnection should end the current attempt, as the
+/// session classifies an [`Event`]. The host maps a class to its own error and
+/// its own retry decision; the class is the session's, never a string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AttemptFailure<'a> {
+    /// The server asked for authentication the session has no credentials for.
+    AuthRequired,
+    /// A permission refusal (`403`) on a source whose session retries itself.
+    Forbidden {
+        /// The status.
+        status: StatusCode,
+    },
+    /// An authentication rejection, or a refusal on a host-retried source.
+    Refused {
+        /// The status.
+        status: StatusCode,
+    },
+    /// The resource does not exist.
+    NotFound,
+    /// An RTSP request was answered with a status the session cannot proceed on.
+    RequestRefused {
+        /// The refused request.
+        phase: RequestPhase,
+        /// The status as the server sent it.
+        status: &'a str,
+    },
+    /// The link the session was reading from ended.
+    ConnectionEnded {
+        /// The error that ended it.
+        kind: &'a ErrorKind,
+    },
+    /// A fetch the server answered `401` or `403`.
+    FetchUnauthorised {
+        /// The error carrying the refusal.
+        kind: &'a ErrorKind,
+    },
+    /// Retrying cannot help: the content or its codec is wrong.
+    Permanent {
+        /// The error.
+        kind: &'a ErrorKind,
+    },
+    /// The session gave up.
+    Fatal {
+        /// The error.
+        kind: &'a ErrorKind,
+    },
+}
+
+impl AttemptFailure<'_> {
+    /// Stable snake_case label.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::AuthRequired => "auth_required",
+            Self::Forbidden { .. } => "forbidden",
+            Self::Refused { .. } => "refused",
+            Self::NotFound => "not_found",
+            Self::RequestRefused { .. } => "request_refused",
+            Self::ConnectionEnded { .. } => "connection_ended",
+            Self::FetchUnauthorised { .. } => "fetch_unauthorised",
+            Self::Permanent { .. } => "permanent",
+            Self::Fatal { .. } => "fatal",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(AttemptFailure<'_>);
+
+impl Event {
+    /// The class of failure this event reports to a host that owns reconnection, or `None` when
+    /// the event is not a failure. `session_retries` is `true` for a source that retries each
+    /// request itself (a segmented source), where a refused request or a not-found answer does
+    /// not end the attempt.
+    #[must_use]
+    pub fn attempt_failure(&self, session_retries: bool) -> Option<AttemptFailure<'_>> {
+        match self {
+            Self::Status(Status::NotFound) if !session_retries => Some(AttemptFailure::NotFound),
+            Self::Forbidden { status } if session_retries => {
+                Some(AttemptFailure::Forbidden { status: *status })
+            }
+            Self::ServerRefused { status, .. } if !session_retries => {
+                Some(AttemptFailure::Refused { status: *status })
+            }
+            Self::Forbidden { status } | Self::AuthRejected { status } => {
+                Some(AttemptFailure::Refused { status: *status })
+            }
+            Self::AuthRequired { .. } => Some(AttemptFailure::AuthRequired),
+            Self::Error {
+                kind: ErrorKind::RequestRefused { method, status },
+                fatal: false,
+            } => Some(AttemptFailure::RequestRefused {
+                phase: *method,
+                status,
+            }),
+            Self::Error { kind, fatal: false } if kind.ends_connection() => {
+                Some(AttemptFailure::ConnectionEnded { kind })
+            }
+            Self::Error { kind, fatal: false }
+                if session_retries
+                    && matches!(
+                        kind.refusal_status(),
+                        Some(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
+                    ) =>
+            {
+                Some(AttemptFailure::FetchUnauthorised { kind })
+            }
+            Self::Error { kind, fatal: false } if session_retries && kind.is_permanent() => {
+                Some(AttemptFailure::Permanent { kind })
+            }
+            Self::Error { kind, fatal: true } => Some(AttemptFailure::Fatal { kind }),
+            _ => None,
+        }
+    }
 }
 
 impl ErrorKind {
