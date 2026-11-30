@@ -112,6 +112,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A master playlist none of whose variants has a usable URI returned `Error::NoSuchVariant` until the shared selection model went in, and then panicked on an empty list. It is `Error::NoSuchVariant` again (found by the `hls_client_feed` fuzz target).
 - A damaged segment reaches the player as exactly one report: the
   streaming MP4 reader's own `DemuxEvent::Damage`, forwarded as it arrived,
   instead of that report plus one derived from the demuxer's degradation
