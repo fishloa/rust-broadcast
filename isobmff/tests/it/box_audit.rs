@@ -50,11 +50,11 @@ const FULLBOX_HEADER: usize = 4;
 
 /// A parser that takes a whole box and writes either the whole box or just its
 /// payload back, matching the type's own `Serialize`.
-type Parser = fn(&[u8]) -> Result<Vec<u8>, Error>;
+pub(super) type Parser = fn(&[u8]) -> Result<Vec<u8>, Error>;
 
 /// Whether a parser's output is the whole box or only its payload.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Shape {
+pub(super) enum Shape {
     /// `Serialize` writes `size`, `type` and the body.
     Whole,
     /// `Serialize` writes only the body (a box whose `Parse` is over the
@@ -64,9 +64,19 @@ enum Shape {
 
 /// One typed box and how its parser's output relates to the input.
 #[derive(Clone, Copy)]
-struct Typed {
-    parser: Parser,
-    shape: Shape,
+pub(super) struct Typed {
+    pub parser: Parser,
+    pub shape: Shape,
+}
+
+impl Typed {
+    /// The bytes a parse of the box `bytes` (body at `body_start`) must write.
+    pub fn expected<'a>(&self, bytes: &'a [u8], body_start: usize) -> &'a [u8] {
+        match self.shape {
+            Shape::Whole => bytes,
+            Shape::Body => &bytes[body_start..],
+        }
+    }
 }
 
 fn whole<T: for<'a> Parse<'a, Error = Error> + Serialize<Error = Error>>(
@@ -416,7 +426,7 @@ fn custom_parser(fourcc: &[u8; BOX_TYPE_SIZE]) -> Option<Typed> {
 }
 
 /// The parser this audit uses for `fourcc`.
-fn typed_parser(fourcc: &[u8; BOX_TYPE_SIZE]) -> Option<Typed> {
+pub(super) fn typed_parser(fourcc: &[u8; BOX_TYPE_SIZE]) -> Option<Typed> {
     whole_parser(fourcc)
         .or_else(|| payload_parser(fourcc))
         .or_else(|| custom_parser(fourcc))
@@ -437,7 +447,11 @@ struct Occurrence {
 
 /// One box header at `at` inside `end`: its total length, where its body
 /// starts, and its four-CC (ISO/IEC 14496-12:2026 §4.2).
-fn header(bytes: &[u8], at: usize, end: usize) -> Option<(usize, usize, [u8; BOX_TYPE_SIZE])> {
+pub(super) fn header(
+    bytes: &[u8],
+    at: usize,
+    end: usize,
+) -> Option<(usize, usize, [u8; BOX_TYPE_SIZE])> {
     if at.checked_add(BOX_HEADER_MIN_SIZE)? > end {
         return None;
     }
@@ -466,7 +480,7 @@ fn header(bytes: &[u8], at: usize, end: usize) -> Option<(usize, usize, [u8; BOX
 /// Whether a box's body may hold children this crate types: a box it types
 /// itself, or a sample entry (whose child region it reads through
 /// `sample_entry_variant`). Anything else is payload, never a child region.
-fn descendable(fourcc: &[u8; BOX_TYPE_SIZE], bytes: &[u8]) -> bool {
+pub(super) fn descendable(fourcc: &[u8; BOX_TYPE_SIZE], bytes: &[u8]) -> bool {
     typed_parser(fourcc).is_some() || isobmff::init_segment::sample_entry_variant(bytes).is_ok()
 }
 
@@ -474,7 +488,7 @@ fn descendable(fourcc: &[u8; BOX_TYPE_SIZE], bytes: &[u8]) -> bool {
 /// may descend into it without a per-container table. Every child's four-CC
 /// must look like one, which is what keeps a payload whose bytes happen to
 /// frame another box from being walked as a container.
-fn is_child_region(body: &[u8]) -> bool {
+pub(super) fn is_child_region(body: &[u8]) -> bool {
     let mut at = 0usize;
     let mut count = 0usize;
     while at < body.len() {
@@ -495,7 +509,7 @@ fn is_child_region(body: &[u8]) -> bool {
 
 /// A four-CC is printable ASCII with space padding (`uri `, `rtp `), or a
 /// QuickTime `©` atom.
-fn plausible(fourcc: &[u8; BOX_TYPE_SIZE]) -> bool {
+pub(super) fn plausible(fourcc: &[u8; BOX_TYPE_SIZE]) -> bool {
     fourcc.iter().all(|byte| {
         byte.is_ascii_graphic() || *byte == FOURCC_PADDING || *byte == QUICKTIME_COPYRIGHT
     })
@@ -506,7 +520,34 @@ const QUICKTIME_COPYRIGHT: u8 = 0xA9;
 /// The space a four-CC pads a short code with (`uri `, `xml `).
 const FOURCC_PADDING: u8 = b' ';
 
-fn collect(bytes: &[u8], base: u64, fixture: &str, depth: u32, out: &mut Vec<Occurrence>) {
+/// Where a box's children start inside its body: the first offset within
+/// [`SEARCH_WINDOW`] from which the rest of the body is exactly child boxes
+/// and `accept` allows that offset.
+pub(super) fn find_child_region(body: &[u8], accept: impl Fn(usize) -> bool) -> Option<usize> {
+    let window = SEARCH_WINDOW.min(body.len());
+    (0..=window).find(|&skip| accept(skip) && is_child_region(&body[skip..]))
+}
+
+/// One box met by [`walk`]: where it is, what it is, and where its children
+/// start inside its body (`None` for a leaf).
+pub(super) struct Visit<'a> {
+    pub path: &'a [[u8; BOX_TYPE_SIZE]],
+    pub offset: u64,
+    pub bytes: &'a [u8],
+    pub body_start: usize,
+    pub child_start: Option<usize>,
+}
+
+/// Walk every box in `bytes`, parents before their children, descending into
+/// each region [`descendable`] and [`is_child_region`] accept.
+pub(super) fn walk(
+    bytes: &[u8],
+    base: u64,
+    depth: u32,
+    path: &mut Vec<[u8; BOX_TYPE_SIZE]>,
+    children: &impl Fn(&[[u8; BOX_TYPE_SIZE]], &[u8], &[u8]) -> Option<usize>,
+    visit: &mut impl FnMut(&Visit<'_>),
+) {
     if depth > MAX_DEPTH {
         return;
     }
@@ -517,45 +558,67 @@ fn collect(bytes: &[u8], base: u64, fixture: &str, depth: u32, out: &mut Vec<Occ
         };
         let box_bytes = &bytes[at..at + len];
         let body = &box_bytes[body_start..];
-        let mut child_start = None;
-        if descendable(&fourcc, box_bytes) && !CONTEXT_TYPED.contains(&fourcc) {
-            let window = SEARCH_WINDOW.min(body.len());
-            for skip in 0..=window {
-                let children = &body[skip..];
-                if is_child_region(children) {
-                    child_start = Some(skip);
-                    collect(
-                        children,
-                        base + u64::try_from(at + body_start + skip).unwrap_or(u64::MAX),
-                        fixture,
-                        depth + 1,
-                        out,
-                    );
-                    break;
-                }
-            }
+        path.push(fourcc);
+        let child_start = children(path, box_bytes, body);
+        let offset = base + u64::try_from(at).unwrap_or(u64::MAX);
+        visit(&Visit {
+            path,
+            offset,
+            bytes: box_bytes,
+            body_start,
+            child_start,
+        });
+        if let Some(skip) = child_start {
+            walk(
+                &body[skip..],
+                base + u64::try_from(at + body_start + skip).unwrap_or(u64::MAX),
+                depth + 1,
+                path,
+                children,
+                visit,
+            );
         }
-        if let Some(typed) = typed_parser(&fourcc) {
-            out.push(Occurrence {
-                fixture: fixture.to_string(),
-                offset: base + u64::try_from(at).unwrap_or(u64::MAX),
-                fourcc,
-                typed,
-                bytes: box_bytes.to_vec(),
-                body_start,
-                fixed_len: child_start.unwrap_or(body.len()),
-            });
-        }
+        path.pop();
         at += len;
     }
 }
 
+fn collect(bytes: &[u8], base: u64, fixture: &str, depth: u32, out: &mut Vec<Occurrence>) {
+    walk(
+        bytes,
+        base,
+        depth,
+        &mut Vec::new(),
+        &|path, bytes, body| {
+            let fourcc = path.last()?;
+            (descendable(fourcc, bytes) && !CONTEXT_TYPED.contains(fourcc))
+                .then(|| find_child_region(body, |_| true))
+                .flatten()
+        },
+        &mut |visit| {
+            let Some(&fourcc) = visit.path.last() else {
+                return;
+            };
+            if let Some(typed) = typed_parser(&fourcc) {
+                out.push(Occurrence {
+                    fixture: fixture.to_string(),
+                    offset: visit.offset,
+                    fourcc,
+                    typed,
+                    bytes: visit.bytes.to_vec(),
+                    body_start: visit.body_start,
+                    fixed_len: visit
+                        .child_start
+                        .unwrap_or(visit.bytes.len() - visit.body_start),
+                });
+            }
+        },
+    );
+}
+
 /// The bytes a parse of `bytes` must reproduce for this occurrence.
 fn expected<'a>(occurrence: &Occurrence, bytes: &'a [u8]) -> &'a [u8] {
-    match occurrence.typed.shape {
-        Shape::Whole => bytes,
-        Shape::Body => &bytes[occurrence.body_start..],
-    }
+    occurrence.typed.expected(bytes, occurrence.body_start)
 }
 
 /// Flip every audited byte of one occurrence's body.
@@ -603,8 +666,8 @@ fn audit(occurrence: &Occurrence, defects: &mut Vec<String>) -> usize {
     checked
 }
 
-fn fourcc_text(fourcc: &[u8; BOX_TYPE_SIZE]) -> String {
-    String::from_utf8_lossy(fourcc).into_owned()
+pub(super) fn fourcc_text(fourcc: &[u8; BOX_TYPE_SIZE]) -> String {
+    fourcc.iter().map(|&byte| char::from(byte)).collect()
 }
 
 /// Every committed media fixture, as (path relative to `fixtures/`, path).

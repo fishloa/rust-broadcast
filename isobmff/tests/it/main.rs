@@ -31,6 +31,7 @@ mod mp4ra_fixtures;
 mod mp4ra_jp2;
 mod mp4ra_oma;
 mod mp4ra_uncv;
+mod mpeg_conformance;
 mod nalu_substream;
 mod permissive;
 mod protection_uuid_boxes;

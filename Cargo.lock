@@ -2086,6 +2086,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "serde",
+ "serde_json",
  "test-alloc",
  "test-fixtures",
  "test-harness",
