@@ -188,6 +188,7 @@ fn cursor_matches_the_pre_move_digest_table() {
 const DIGESTS: &[(&str, u32, u64)] = &[
     ("public/aac-prol.mp4", 131, 0x9f808b3f4836a623),
     ("public/aac-sgpd.mp4", 131, 0x9f808b3f4836a623),
+    ("public/adobe/gpac-adobe-drm.mp4", 10, 0x9b734ffe15b648d5),
     ("public/alac/afconvert-alac.m4a", 1, 0xee678fbb4b017ba9),
     ("public/alac/ffmpeg-alac.m4a", 1, 0x4455b8e82cf43856),
     ("public/alac/quicktime-wave-alac.mov", 1, 0x1549cb7da0f3d791),
@@ -212,6 +213,7 @@ const DIGESTS: &[(&str, u32, u64)] = &[
     ("public/colr-hdr.mp4", 8, 0x0f84495876b93c48),
     ("public/flac.mp4", 10, 0x9fb5067e3b6025fb),
     ("public/gpac-iod-mpeg4-aac.mp4", 65, 0xb7a5f65cb7a27c1a),
+    ("public/isma/gpac-isma.mp4", 10, 0x048afca2dd465097),
     ("public/mpeg4/alac.m4a", 4, 0xf32f443516b14a1a),
     ("public/mpeg4/mpeg4-visual.mp4", 2, 0x3de4ef969f0b5dba),
     ("public/mpeg4/sub-movtext.mp4", 2, 0x5b33dc1cd8b94b4c),
@@ -233,6 +235,7 @@ const DIGESTS: &[(&str, u32, u64)] = &[
         206,
         0xede504f0a9d21e8a,
     ),
+    ("public/piff/gpac-piff.mp4", 10, 0xc05185858bb63d17),
     ("public/progressive/av-prog.mp4", 206, 0xe001a5530a734e57),
     ("public/stpp.mp4", 1, 0x64901616d0f89f1f),
     ("public/tref-avcp.mp4", 36, 0x7f966936aab8f361),
