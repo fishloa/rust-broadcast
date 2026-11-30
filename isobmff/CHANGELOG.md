@@ -266,6 +266,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The reader charges the `moof`s waiting for their `mdat` by the `trun`
+  samples they decode to, not by their size in the file, against the caller's
+  new `Limits::with_max_fragment_samples` (unlimited by default). The count is
+  checked before a `trun`'s samples are allocated, and a run past it is
+  `Error::LimitExceeded { what: "fragment samples" }`: 48 queued 30-byte
+  `moof`s of 65 536 zero-width samples held 126 MB before and stop at 5 MB
+  under a two-`moof` bound (#4325).
+
 - `dac3` and `dec3` serialisation no longer masks a field wider than its bits
   (`fscod`, `bsid`, `bsmod`, `acmod`, `bit_rate_code`, `data_rate`, ...): it is
   `Error::FieldOverflow`. The `orie` box writes through the same checked writer.

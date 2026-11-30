@@ -2480,6 +2480,16 @@ fn opaque_stsd_has_body(stsd: &[u8]) -> bool {
 /// Whether a fragment parse failure is one the permissive mode tolerates.
 ///
 /// A `LimitExceeded` is never tolerated: the caps bind both modes.
+/// The `trun` samples one parsed `moof` holds.
+fn decoded_samples(moof: &MovieFragmentBox) -> u64 {
+    moof.traf
+        .iter()
+        .flat_map(|traf| &traf.trun)
+        .fold(0u64, |total, run| {
+            total.saturating_add(run.samples.len() as u64)
+        })
+}
+
 fn tolerable_fragment_error(error: &Error) -> bool {
     matches!(
         error,
@@ -3138,15 +3148,23 @@ impl Reader {
                 ));
             }
         };
+        let samples_limit = self.config.limits.max_fragment_samples();
+        let held = self
+            .fragments
+            .iter()
+            .filter_map(|fragment| fragment.moof.as_ref())
+            .fold(0u64, |total, moof| {
+                total.saturating_add(decoded_samples(moof))
+            });
+        let mut budget = crate::movie_fragment::SampleBudget {
+            zero_width: MAX_ZERO_WIDTH_TRUN_SAMPLES,
+            samples: usize::try_from(samples_limit.saturating_sub(held)).unwrap_or(usize::MAX),
+            samples_limit,
+        };
         let parsed = {
             let mut sink = crate::box_support::Notes::new(bytes, offset, tolerate, &mut notes);
             parse_box(bytes).and_then(|(header, _)| {
-                let mut zero_width_budget = MAX_ZERO_WIDTH_TRUN_SAMPLES;
-                MovieFragmentBox::parse_body_budgeted_notes(
-                    header.body,
-                    &mut zero_width_budget,
-                    Some(&mut sink),
-                )
+                MovieFragmentBox::parse_body_within_notes(header.body, &mut budget, Some(&mut sink))
             })
         };
         self.report_notes(core::mem::take(&mut notes));
