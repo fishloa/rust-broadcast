@@ -8,7 +8,7 @@ use core::time::Duration;
 use crate::Event;
 use crate::events::MAX_SERVER_REFUSED_REASON_BYTES;
 
-use broadcast_common::backoff::{BackoffSteps, InvalidBackoff, RetrySchedule};
+use broadcast_common::backoff::{BackoffSteps, ConnectionState, InvalidBackoff, RetrySchedule};
 use broadcast_common::http_date::parse_http_date;
 use broadcast_common::stage::Timestamp;
 
@@ -103,70 +103,62 @@ pub(crate) fn retry_after(
     Some(Duration::from_micros(u64::try_from(capped).unwrap_or(0)))
 }
 
-/// How long a connection must stay up before the retry series restarts from its floor: a peer
-/// that accepts a connection and drops it seconds later, repeatedly, is a failing peer, so the
-/// backoff (and the attempt counter) only restarts after a connection at least this long.
-pub(crate) const HEALTHY_CONNECTION: Duration = Duration::from_secs(30);
-
-/// The reconnect timer (issue #2471: the workspace carried this rule once in multimux's origin
-/// supervisor and again in its push engine): a [`RetrySchedule`] plus the attempt counter, the
-/// instant the current connection came up, and the rule that only a connection that stayed up for
-/// [`HEALTHY_CONNECTION`] restarts the series.
+/// The retry series every broadcast-client adapter paces a reconnect from: `broadcast-common`'s
+/// [`ConnectionState`] (attempt counter, the instant the current connection came up, and the rule
+/// that only a connection that stayed up for the healthy span restarts the series), which is the
+/// workspace's one such state (issue #4243: this file and multimux's supervisor and push engine
+/// each carried a copy).
 ///
 /// The caller drives it with its own clock: [`on_connected`](Self::on_connected) and
 /// [`on_disconnected`](Self::on_disconnected) take the instant, and the latter returns the wait to
 /// arm. Nothing here reads a clock or sleeps.
 #[derive(Debug, Clone)]
 pub(crate) struct ReconnectTimer {
-    schedule: RetrySchedule,
-    attempts: u32,
-    connected_at: Option<Timestamp>,
+    state: ConnectionState,
 }
 
 impl ReconnectTimer {
-    /// A timer over a step table (then the cap), jittered from `seed`.
+    /// A timer over a step table (then the cap), jittered from `seed`, whose series restarts after
+    /// a connection that stayed up for `healthy` (the session configuration's value).
     ///
     /// # Errors
     ///
     /// [`InvalidBackoff`] exactly as [`RetrySchedule::from_steps`] rejects the table (a cap
     /// above [`MAX_FLOOR`]); never a schedule the caller did not configure.
-    pub fn new(steps: &BackoffSteps, seed: u64) -> Result<Self, InvalidBackoff> {
+    pub fn new(steps: &BackoffSteps, healthy: Duration, seed: u64) -> Result<Self, InvalidBackoff> {
         Ok(Self {
-            schedule: RetrySchedule::from_steps(&steps.steps, steps.cap, seed)?,
-            attempts: 0,
-            connected_at: None,
+            state: ConnectionState::new(
+                RetrySchedule::from_steps(&steps.steps, steps.cap, seed)?,
+                healthy,
+            ),
         })
     }
 
     /// A timer whose every attempt waits nothing, for a field a caller cannot
     /// build fallibly: the TS-over-HTTP policy's; it never waits longer than
     /// configured, and its source has no way to refuse one.
-    pub fn no_delay() -> Self {
+    pub fn no_delay(healthy: Duration) -> Self {
         Self {
-            schedule: RetrySchedule::no_delay(0),
-            attempts: 0,
-            connected_at: None,
+            state: ConnectionState::new(RetrySchedule::no_delay(0), healthy),
         }
     }
 
     /// A connection came up at `now`. The attempt counter is not reset here: it restarts only
-    /// if this connection stays up for [`HEALTHY_CONNECTION`] and then ends.
+    /// if this connection stays up for the healthy span and then ends.
     pub fn on_connected(&mut self, now: Timestamp) {
-        self.connected_at = Some(now);
+        self.state.connected(now);
     }
 
     /// Restart the series from its floor — call after a success, so the next
     /// outage waits the first step again. The jitter sequence starts over too,
     /// so the restarted series is the one a fresh timer would draw.
     pub fn reset(&mut self) {
-        self.attempts = 0;
-        self.connected_at = None;
-        self.schedule = self.schedule.clone().with_offset(0);
+        self.state.reset();
     }
 
     /// How many attempts the current series has taken since it last restarted.
     pub fn attempts(&self) -> u32 {
-        self.attempts
+        self.state.attempts()
     }
 
     /// A connection ended (or a dial-out failed) at `now`: start the next wait and return its
@@ -175,16 +167,7 @@ impl ReconnectTimer {
     /// The delay is the schedule's `[raw*5/6, raw]` band, the first retry being the raw delay
     /// itself.
     pub fn on_disconnected(&mut self, now: Timestamp) -> Duration {
-        let healthy = self
-            .connected_at
-            .take()
-            .is_some_and(|since| now.saturating_sub(since) >= HEALTHY_CONNECTION);
-        if healthy {
-            self.attempts = 0;
-        }
-        let attempt = self.attempts;
-        self.attempts = self.attempts.saturating_add(1);
-        self.schedule.delay_for_attempt(attempt)
+        self.state.disconnected(now).delay
     }
 }
 
@@ -364,6 +347,7 @@ fn sanitize_refused_reason(content_type: Option<&str>, body: &[u8]) -> Option<St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::events::DEFAULT_HEALTHY_CONNECTION;
     use broadcast_common::backoff::MAX_FLOOR;
 
     fn header(name: &str, value: &str) -> HeaderMap {
@@ -447,7 +431,7 @@ mod tests {
             error,
             InvalidBackoff::FloorAboveCeiling { ceiling, .. } if ceiling == MAX_FLOOR
         ));
-        assert!(ReconnectTimer::new(&above_ceiling, 0x5EED).is_err());
+        assert!(ReconnectTimer::new(&above_ceiling, DEFAULT_HEALTHY_CONNECTION, 0x5EED).is_err());
     }
 
     /// The schedule is jittered (issue #2471): every attempt draws in
@@ -900,6 +884,7 @@ mod tests {
                 &[Duration::from_secs(2), Duration::from_secs(4)],
                 Duration::from_secs(10),
             ),
+            DEFAULT_HEALTHY_CONNECTION,
             0x5EED,
         )
         .expect("a two-step table under a larger cap");
@@ -921,6 +906,7 @@ mod tests {
     fn only_a_connection_that_stayed_up_for_the_healthy_span_restarts_the_series() {
         let mut timer = ReconnectTimer::new(
             &steps(&[Duration::from_secs(1)], Duration::from_secs(30)),
+            DEFAULT_HEALTHY_CONNECTION,
             0x5EED,
         )
         .expect("a one-step table under a larger cap");
@@ -934,13 +920,14 @@ mod tests {
             "a connection that drops at once keeps counting up: {last:?}"
         );
         timer.on_connected(Timestamp::ZERO);
-        let restarted = timer.on_disconnected(Timestamp::ZERO.saturating_add(HEALTHY_CONNECTION));
+        let restarted =
+            timer.on_disconnected(Timestamp::ZERO.saturating_add(DEFAULT_HEALTHY_CONNECTION));
         assert!(
             restarted >= Duration::from_millis(500) && restarted < Duration::from_secs(2),
             "a healthy connection restarts the series at its first step: {restarted:?}"
         );
-        timer.on_connected(Timestamp::ZERO.saturating_add(HEALTHY_CONNECTION));
-        let wait = timer.on_disconnected(ts_ago(HEALTHY_CONNECTION.as_micros() as u64));
+        timer.on_connected(Timestamp::ZERO.saturating_add(DEFAULT_HEALTHY_CONNECTION));
+        let wait = timer.on_disconnected(ts_ago(DEFAULT_HEALTHY_CONNECTION.as_micros() as u64));
         assert!(
             wait < Duration::from_secs(2),
             "a connection that stayed up past the healthy span restarts the series: {wait:?}"
@@ -951,10 +938,13 @@ mod tests {
     fn an_exhausted_attempt_series_saturates_instead_of_wrapping_to_a_fresh_series() {
         let mut timer = ReconnectTimer::new(
             &steps(&[Duration::from_secs(1)], Duration::from_secs(30)),
+            DEFAULT_HEALTHY_CONNECTION,
             0x5EED,
         )
         .expect("a one-step table under a larger cap");
-        timer.attempts = u32::MAX;
+        // The field is private to this module, so the test may place the counter anywhere it
+        // needs to prove the series saturates there.
+        timer.state.set_attempts(u32::MAX);
         let _ = timer.on_disconnected(Timestamp::ZERO);
         assert_eq!(
             timer.attempts(),

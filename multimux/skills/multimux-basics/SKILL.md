@@ -217,7 +217,7 @@ fn build_registry() -> SchemeRegistry {
             Ok(tokio::spawn(supervise_driver(
                 run_demo,
                 ctx.store,
-                Backoff::production_default(),
+                Backoff::production_default(DEFAULT_HEALTHY_CONNECTION),
                 ctx.name,
                 ctx.cancel,
             )))

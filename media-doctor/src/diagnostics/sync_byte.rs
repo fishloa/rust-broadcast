@@ -32,27 +32,61 @@ struct SyncByteScan {
 impl DiagnosticScan for SyncByteScan {
     fn feed(&mut self, packet: &[u8], report: &mut Report) {
         use mpeg_ts::pid::Pid;
-        use mpeg_ts::ts::TS_SYNC_BYTE as SYNC;
 
         let i = self.index;
         self.index += 1;
-        if packet[0] != SYNC {
-            report.push(Finding::new(
-                Severity::Error,
-                Location::at_pid(
-                    i,
-                    Pid::from_wire_masked(u16::from_be_bytes([
-                        packet[TS_PID_HIGH_OFFSET],
-                        packet[TS_PID_LOW_OFFSET],
-                    ])),
-                ),
-                "sync-byte",
-                alloc::format!(
-                    "Expected sync byte 0x47 at start of packet {}, found 0x{:02X}",
-                    i,
-                    packet[0]
-                ),
-            ));
+        let Some(&found) = packet.first() else {
+            return;
+        };
+        if !dvb_conformance::rules::sync_byte_error(packet) {
+            return;
         }
+        let sync = dvb_conformance::rules::SYNC_BYTE;
+        report.push(Finding::new(
+            Severity::Error,
+            Location::at_pid(
+                i,
+                Pid::from_wire_masked(u16::from_be_bytes([
+                    packet[TS_PID_HIGH_OFFSET],
+                    packet[TS_PID_LOW_OFFSET],
+                ])),
+            ),
+            "sync-byte",
+            alloc::format!(
+                "Expected sync byte 0x{sync:02X} at start of packet {i}, found 0x{found:02X}"
+            ),
+        ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+    use alloc::vec::Vec;
+
+    fn packet(sync: u8, pid: u16) -> Vec<u8> {
+        let mut pkt = vec![sync; 188];
+        pkt[TS_PID_HIGH_OFFSET] = (pid >> 8) as u8 & 0x1F;
+        pkt[TS_PID_LOW_OFFSET] = pid as u8;
+        pkt
+    }
+
+    #[test]
+    fn a_correct_sync_byte_is_silent_and_a_wrong_one_is_named() {
+        let mut clean = Report::new();
+        SyncByteCheck.run(&packet(0x47, 0x0100), &mut clean);
+        assert!(clean.is_empty(), "{clean:?}");
+
+        let mut broken = Report::new();
+        SyncByteCheck.run(&packet(0x46, 0x0123), &mut broken);
+        let findings = broken.findings();
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].rule_id, "sync-byte");
+        assert!(
+            findings[0].message.contains("found 0x46"),
+            "the finding must name the byte it found: {:?}",
+            findings[0].message
+        );
     }
 }

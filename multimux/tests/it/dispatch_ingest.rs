@@ -71,7 +71,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use transmux::TrackId;
 
-use multimux::config::{Config, InputSpec, Route};
+use multimux::config::{Config, DEFAULT_HEALTHY_CONNECTION, InputSpec, Route};
 use multimux::dvr::DvrConfig;
 use multimux::output::OutputKind;
 use multimux::registry::SchemeRegistry;
@@ -627,7 +627,7 @@ mod custom_dispatch_driver_backed {
                 Ok(tokio::spawn(supervise_driver(
                     move |route_handle| run_real_ts(route_handle, spec.clone(), samples.clone()),
                     ctx.store,
-                    Backoff::production_default(),
+                    Backoff::production_default(DEFAULT_HEALTHY_CONNECTION),
                     ctx.name,
                     ctx.cancel,
                 )))
@@ -820,7 +820,7 @@ mod custom_dispatch_driver_backed {
                 Ok(tokio::spawn(supervise_driver(
                     run_two_prog,
                     ctx.store,
-                    Backoff::production_default(),
+                    Backoff::production_default(DEFAULT_HEALTHY_CONNECTION),
                     ctx.name,
                     ctx.cancel,
                 )))

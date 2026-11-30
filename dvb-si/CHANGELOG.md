@@ -6,6 +6,16 @@
 
 - The wire-format contract types now come from `broadcast-core`.
 
+### Added
+
+- `mux::SiMux`, with `SectionKey`, `RejectedSection`, `SectionRejection`,
+  `SectionInterval`/`SectionIntervalTooShort`, `MIN_SECTION_INTERVAL` and the
+  `*_MAX_INTERVAL` constants, moved from `mpeg-ts`'s `mux` module: the
+  scheduler that re-sends PSI/SI at their TR 101 211 §4.4 intervals now lives
+  beside the tables it schedules and emits through
+  `mpeg_ts::mux::SectionPacketiser`. Behaviour, errors and interval values are
+  unchanged.
+
 ### Changed
 
 - `carousel::biop::message::decompress_zlib_bounded` takes the `broadcast_common::bounded::Limit` it inflates under instead of a `usize`, and `decompress_zlib` uses the new `MAX_DECOMPRESSED_MODULE_LIMIT`. A stream inflating past the limit now fails with the new `Error::TooLarge { limit_name, limit_bytes }`, naming the limit, instead of an `InvalidField` whose message only said a limit existed.

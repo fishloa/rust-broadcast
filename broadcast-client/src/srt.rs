@@ -42,14 +42,6 @@ impl SrtKeyLength {
             Self::Aes256 => "aes-256",
         }
     }
-
-    pub(crate) fn bytes(self) -> usize {
-        match self {
-            Self::Aes128 => 16,
-            Self::Aes192 => 24,
-            Self::Aes256 => 32,
-        }
-    }
 }
 
 broadcast_core::impl_spec_display!(SrtKeyLength);

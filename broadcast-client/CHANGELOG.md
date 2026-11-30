@@ -7,8 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `Config::healthy_connection` and `TsHttpConfig::healthy_connection` (with `with_healthy_connection`): how long a connection must stay up before its retry series restarts from its first step, defaulting to `events::DEFAULT_HEALTHY_CONNECTION` (30 s). `source::fetch::retry::ReconnectTimer` now drives `broadcast_common::backoff::ConnectionState`, the workspace's one reconnect state, and takes the span.
+
 ### Changed
 
+- The RETRY SERIES ONE OWNER (issue #4243): `source::fetch::retry::ReconnectTimer` now drives
+  `broadcast_common::backoff::ConnectionState`, the workspace's one reconnect state (attempt
+  counter, connection start, the caller's healthy span, the next wait), instead of keeping its
+  own copy of the healthy-reset rule. `Config::healthy_connection` and
+  `TsHttpConfig::healthy_connection` (with `with_healthy_connection`) are the caller's span,
+  defaulting to `DEFAULT_HEALTHY_CONNECTION` (30 s).
+- The Smooth Streaming source routes a response head through `source::fetch::inflight::route_head`,
+  the same redirect and 401 replay DASH and HLS use, instead of a hand-copied version of it.
+- There is one redirect-status table, `redirect::REDIRECT_STATUSES`, shared by the HTTP pulls,
+  the session and the RTSP source, instead of a second copy of the same five codes beside it.
 - The random-access-point kind a join reports is `broadcast_bitstream::RapKind`
   (the classifier moved there with the NAL parsers), not a `transmux` type.
 - The RTSP source completes an in-band AVC config through
@@ -16,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The `srt://` source drives `srt_runtime::CallerLink` instead of its own copy of the caller
+  handshake, ARQ receiver, TSBPD scheduler and payload cipher (#4232). It now also sends
+  Keep-Alives on an idle connection, and reports an unparseable datagram, a refused payload and
+  an undecryptable packet as `Damage` once per cause.
 - An MP4 opened over HTTP ranges now tells the reader the representation's
   total length as soon as the first `Content-Range` states it, so a truncated
   representation is reported as truncated instead of quietly ending early.

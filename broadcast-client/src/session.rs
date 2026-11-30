@@ -22,9 +22,7 @@ use crate::source::adaptive::Adaptive;
 use crate::source::dash::DashSource;
 use crate::source::datagram::Datagram;
 use crate::source::fetch::conn::ConnAlloc;
-use crate::source::fetch::inflight::{
-    REDIRECT_STATUSES, STATUS_PROXY_AUTH_REQUIRED, STATUS_UNAUTHORIZED,
-};
+use crate::source::fetch::inflight::{STATUS_PROXY_AUTH_REQUIRED, STATUS_UNAUTHORIZED};
 use crate::source::fetch::wall::WallClock;
 use crate::source::hls_session::HlsSession;
 use crate::source::rtmp::{RtmpSource, SCHEME_RTMP, SCHEME_RTMPS};
@@ -421,7 +419,7 @@ impl Session {
             .receive_cookies(&req_url, headers, Timestamp::from_micros(self.now_us));
         let lineage = self.conn_auth.get(&conn).copied().unwrap_or_default();
 
-        if REDIRECT_STATUSES.contains(&status) {
+        if crate::redirect::REDIRECT_STATUSES.contains(&status.as_u16()) {
             if let Some(target) = redirect::resolve(
                 &req_url,
                 headers,
