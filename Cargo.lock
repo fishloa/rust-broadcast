@@ -4549,7 +4549,6 @@ dependencies = [
  "clap",
  "dvb-conformance",
  "dvb-si",
- "mpeg-pes",
  "mpeg-ts",
  "scte35-splice",
  "test-alloc",

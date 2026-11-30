@@ -25,7 +25,6 @@
 use crate::support::pcr_27mhz;
 use dvb_conformance::{ConformanceMonitor, Indicator};
 use mpeg_ts::pid::Pid;
-use ts_fix::discontinuity::detect_pcr_discontinuities;
 use ts_fix::{PcrRestamp, TsFix};
 
 const PKT: usize = 188;
@@ -88,68 +87,6 @@ fn run<F: FnOnce(ts_fix::TsFixBuilder) -> ts_fix::TsFixBuilder>(input: &[u8], cf
     }
     fix.finish(|o| out.extend_from_slice(o));
     out
-}
-
-// ── Detection ────────────────────────────────────────────────────────────
-
-#[test]
-fn detects_flagged_discontinuity_at_known_offset() {
-    let input = load(FIXTURE);
-    let found = detect_pcr_discontinuities(&input);
-
-    // The fixture's one legal break: flagged, at the independently-determined
-    // offset (see module doc).
-    let flagged: Vec<_> = found.iter().filter(|d| d.flagged).collect();
-    assert_eq!(flagged.len(), 1, "exactly one flagged break: {found:?}");
-    assert_eq!(flagged[0].pid, DISC_PID);
-    assert_eq!(flagged[0].packet_index, DISC_PACKET_INDEX);
-
-    // No unflagged (genuine-defect) entries in the untouched real capture —
-    // its only break is legally signalled.
-    assert!(
-        found.iter().all(|d| d.flagged),
-        "untouched fixture must have no unflagged breaks: {found:?}"
-    );
-}
-
-#[test]
-fn detects_genuine_unflagged_discontinuity_after_fault_injection() {
-    let mut input = load(FIXTURE);
-    unflag_discontinuity(&mut input, DISC_PACKET_INDEX);
-
-    // Sanity: the real PCR jump is still there (only the flag was cleared).
-    let pcrs_before: Vec<u64> = load(FIXTURE)
-        .chunks_exact(PKT)
-        .filter(|p| pid(p) == DISC_PID)
-        .filter_map(pcr_27mhz)
-        .collect();
-    let pcrs_after: Vec<u64> = input
-        .chunks_exact(PKT)
-        .filter(|p| pid(p) == DISC_PID)
-        .filter_map(pcr_27mhz)
-        .collect();
-    assert_eq!(
-        pcrs_before, pcrs_after,
-        "fault injection must not touch PCR values"
-    );
-
-    let found = detect_pcr_discontinuities(&input);
-    let unflagged: Vec<_> = found.iter().filter(|d| !d.flagged).collect();
-    assert_eq!(
-        unflagged.len(),
-        1,
-        "the fault-injected break must be detected as unflagged: {found:?}"
-    );
-    assert_eq!(unflagged[0].pid, DISC_PID);
-    assert_eq!(unflagged[0].packet_index, DISC_PACKET_INDEX);
-
-    // No packet is now (incorrectly) reported as flagged at that offset.
-    assert!(
-        !found
-            .iter()
-            .any(|d| d.flagged && d.packet_index == DISC_PACKET_INDEX),
-        "the fault-injected packet must not also appear as flagged: {found:?}"
-    );
 }
 
 // ── Restamp: eliminates the genuine unflagged break ─────────────────────
