@@ -3,6 +3,11 @@
 All notable changes to this crate. Format: [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
+
+### Changed
+
+- `PtsUnroller` is built on `broadcast_common::modular::Unwrapper`; its
+  results are unchanged.
 ### Added
 
 - `convert::{event_emsg, unique_id, event_timescale}`: one timed event as the

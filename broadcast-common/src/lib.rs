@@ -65,6 +65,7 @@ pub mod http_date;
 pub mod klv;
 #[cfg(feature = "lang")]
 pub mod lang;
+pub mod modular;
 pub mod net;
 pub mod parity;
 pub mod pusi;
