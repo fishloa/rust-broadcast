@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- A range reply slices the source `Bytes` instead of copying the span (#4469).
+- The in-progress segment path no longer prints a request-controlled name to stderr, and a guard bans `eprintln!` in production code (#4468).
 - A program moved to its own archive archives its backlog against the init each segment was closed under (#4455).
 
 ### Changed

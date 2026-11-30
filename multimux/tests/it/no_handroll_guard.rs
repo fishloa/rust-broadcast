@@ -251,3 +251,26 @@ fn the_clock_guard_bites_on_production_code_only() {
         assert_eq!(clock_reads_in(&one).len(), 1, "{needle} must be caught");
     }
 }
+
+#[test]
+fn production_code_never_prints_to_stderr() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut hits = Vec::new();
+    for path in workspace_guards::rs_files(&src) {
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        if stem == "tests" || stem == "testutil" || stem.ends_with("_tests") {
+            continue;
+        }
+        let text = fs::read_to_string(&path).expect("read source");
+        for (n, line) in non_test_source(&text).lines().enumerate() {
+            if !line.trim_start().starts_with("//") && line.contains("eprintln!") {
+                hits.push(format!("{}:{}", path.display(), n + 1));
+            }
+        }
+    }
+    assert!(
+        hits.is_empty(),
+        "log through tracing, not eprintln!:\n{}",
+        hits.join("\n")
+    );
+}

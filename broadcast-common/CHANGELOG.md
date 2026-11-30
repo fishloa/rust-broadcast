@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `range_request::select` matches the `bytes=` range unit without regard to case (RFC 9110 §14.1) (#4469).
+
 ### Added
 
 - `clock33::pcr_ticks_from_duration` and `PCR_TICKS_PER_MICRO`: a `Duration` as 27 MHz ticks (whole microseconds, saturating), the one home of the conversion `broadcast-client` carried twice.
