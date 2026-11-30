@@ -355,3 +355,17 @@ fn full_flow_master_to_samples() {
     assert!(init_pos < samples_pos);
     assert!(sample_count >= 1);
 }
+
+#[test]
+fn a_master_playlist_with_no_usable_variant_is_an_error_not_a_panic() {
+    let master_url = Url::parse("http://example.com/unusable/master.m3u8").expect("URL");
+    let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(master_url));
+    let master = b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=86000\nftp://elsewhere.example/v.m3u8\n";
+    let err = client
+        .on_playlist(master)
+        .expect_err("no variant can be chosen");
+    assert!(
+        matches!(err, Error::NoSuchVariant { index: 0 }),
+        "unexpected error: {err:?}"
+    );
+}
