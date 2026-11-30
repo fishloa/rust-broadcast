@@ -50,6 +50,7 @@ const TABLE: &[(&str, &[&str])] = &[
     ("mp4/quicktime/hevc-vexu-stereo.mov", &[]),
     ("mp4/quicktime/mp4box-chpl.mp4", &[]),
     ("mp4/quicktime/qt-aac51-wave-chan.mov", &[]),
+    ("mp4/quicktime/qt-pcm-chan-descriptions.mov", &[]),
     ("mp4/quicktime/qt-mpeg2-stps-text-tmcd.mov", &[]),
     ("mp4/quicktime/raw-2vuy.mov", &[]),
     ("mp4/quicktime/raw-v210.mov", &[]),

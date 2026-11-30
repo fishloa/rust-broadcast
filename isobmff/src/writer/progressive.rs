@@ -1242,9 +1242,9 @@ fn stsd_template_version(track: &PlannedTrack) -> Option<u8> {
 /// in `mvhd`/`tkhd`/`mdhd` (§8.2.2.2, §8.3.2.2, §8.4.2.2, §8.6.6).
 fn apply_durations(trak: &mut crate::init_segment::TrackBox, track: &PlannedTrack) {
     // A source header keeps the version the file stated (a QuickTime or
-    // out-of-spec version is not this writer's to normalize); only a duration
-    // that no longer fits the 32-bit form forces the 64-bit one.
-    if !duration_fits_v0(track.presentation_duration) {
+    // out-of-spec version is not this writer's to normalize); only a version 0
+    // header whose duration no longer fits the 32-bit form takes the 64-bit one.
+    if trak.tkhd.version == 0 && !duration_fits_v0(track.presentation_duration) {
         trak.tkhd.version = 1;
     }
     trak.tkhd.duration = track.presentation_duration;
@@ -1259,7 +1259,7 @@ fn apply_durations(trak: &mut crate::init_segment::TrackBox, track: &PlannedTrac
         trak.order = order;
     }
     if let Some(mdhd) = trak.mdia.as_mut().and_then(|media| media.mdhd.as_mut()) {
-        if !duration_fits_v0(track.media_duration) {
+        if mdhd.version == 0 && !duration_fits_v0(track.media_duration) {
             mdhd.version = 1;
         }
         mdhd.duration = track.media_duration;

@@ -247,6 +247,11 @@ const DIGESTS: &[(&str, u32, u64)] = &[
         4,
         0x896d6b5b47952b9e,
     ),
+    (
+        "public/quicktime/qt-pcm-chan-descriptions.mov",
+        400,
+        0xc0b5202f56934f04,
+    ),
     ("public/quicktime/qt-h263.mov", 1, 0xf174416030b74019),
     ("public/quicktime/qt-mjpeg.mov", 1, 0x45ffb90f01490efa),
     (
