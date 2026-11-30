@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `rtcp::RtcpPadding::{with_fill, fill, is_zero_fill}`: a padding region from caller fill octets and the typed view of them, for `rist-runtime`'s compound (#4435).
 - `payload::h264::fmtp` and `payload::aac::fmtp`: the SDP `a=fmtp` values of the H.264 and `AAC-hbr` payload formats, moved from `transmux`'s SDP builder (#4424).
 - `payload::h264::{NAL_TYPE_STAP_B, NAL_TYPE_MTAP16, NAL_TYPE_MTAP24, NAL_TYPE_FU_B}` (#4481).
 

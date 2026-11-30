@@ -221,6 +221,39 @@ impl RtcpPadding {
         }
     }
 
+    /// A padding region of `fill.len() + 1` octets: the `fill` octets as
+    /// given, then the count octet.
+    ///
+    /// # Errors
+    /// [`Error::InvalidValue`] when the count exceeds 255.
+    pub fn with_fill(fill: &[u8]) -> Result<Self> {
+        let count =
+            broadcast_core::len::fit_u8(fill.len() + 1, "rtcp_padding_count").map_err(|e| {
+                Error::InvalidValue(broadcast_core::error::InvalidValue {
+                    field: e.field,
+                    value: e.value,
+                    reason: "exceeds 8-bit RTCP padding count",
+                })
+            })?;
+        let mut octets = Vec::with_capacity(fill.len() + 1);
+        octets.extend_from_slice(fill);
+        octets.push(count);
+        Ok(Self { octets })
+    }
+
+    /// The octets before the count octet: RFC 3550 §6.4.1 leaves their
+    /// content unspecified, a sender normally writes zero.
+    #[must_use]
+    pub fn fill(&self) -> &[u8] {
+        &self.octets[..self.octets.len().saturating_sub(1)]
+    }
+
+    /// Whether every fill octet is zero.
+    #[must_use]
+    pub fn is_zero_fill(&self) -> bool {
+        self.fill().iter().all(|&octet| octet == 0)
+    }
+
     /// The padding octets exactly as they travel on the wire, the count octet
     /// (last) included.
     #[must_use]
@@ -1877,6 +1910,21 @@ impl Serialize for CompoundPacket {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn padding_with_fill_keeps_the_fill_and_derives_the_count() {
+        let padding = RtcpPadding::with_fill(&[0, 0, 7]).expect("fill");
+        assert_eq!(padding.octets(), [0, 0, 7, 4]);
+        assert_eq!(padding.fill(), [0, 0, 7]);
+        assert!(!padding.is_zero_fill());
+        assert!(
+            RtcpPadding::with_fill(&[0, 0, 0])
+                .expect("zero")
+                .is_zero_fill()
+        );
+        assert!(RtcpPadding::with_fill(&[0; 255]).is_err());
+    }
+
     use alloc::string::ToString;
     use alloc::vec;
 
