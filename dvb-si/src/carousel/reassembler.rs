@@ -336,6 +336,8 @@ mod tests {
     use super::super::messages::DiiModule;
     use super::*;
     use crate::compatibility::CompatibilityDescriptor;
+    use alloc::vec;
+    use alloc::vec::Vec;
 
     fn roomy() -> ReassemblerLimits {
         ReassemblerLimits {
