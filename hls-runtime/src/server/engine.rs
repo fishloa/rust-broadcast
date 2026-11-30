@@ -2633,8 +2633,8 @@ impl HlsOrigin {
     }
 
     /// This origin's instance token: a number that differs for every origin
-    /// built, in this process and across restarts (see
-    /// [`HlsOriginConfig::with_instance`]), and is part of **every resource name
+    /// built, in this process and across restarts (the caller supplies it to
+    /// [`HlsOriginConfig::new`]), and is part of **every resource name
     /// served `immutable`** — `init-{track}-{instance}-{generation}.mp4`,
     /// `seg-{track}-{instance}-{msn}.{ext}`,
     /// `part-{track}-{instance}-{msn}.{idx}.{ext}`. A name therefore maps to

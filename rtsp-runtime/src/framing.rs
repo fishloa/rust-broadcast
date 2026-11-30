@@ -64,7 +64,7 @@ fn canonical_head(head: &[u8]) -> Option<Vec<u8>> {
         match head[i] {
             b'\r' if head.get(i + 1) == Some(&b'\n') => {
                 out.extend_from_slice(CRLF);
-                i += 2;
+                i += CRLF.len();
             }
             b'\r' | b'\n' => {
                 out.extend_from_slice(CRLF);
