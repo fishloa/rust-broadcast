@@ -6059,6 +6059,17 @@ impl MovieBox {
             .and_then(|b| crate::quicktime::gmhd::GmhdAtom::parse_body(&b.data).ok())
     }
 
+    /// The PIFF Protection System Specific Header boxes (PIFF 1.1 5.3.1)
+    /// among this movie's children, in wire order.
+    #[must_use]
+    pub fn piff_protection_headers(&self) -> Vec<crate::piff::PiffProtectionSystemHeaderBox> {
+        self.opaque
+            .iter()
+            .filter(|b| b.box_type == crate::box_types::UUID)
+            .filter_map(crate::box_support::typed_child)
+            .collect()
+    }
+
     /// The container's typed children, in declaration order — the input
     /// [`ChildOrder::resolve`] maps a wire order onto.
     fn typed_children(&self) -> Vec<&dyn SerializeBox<Error = crate::Error>> {

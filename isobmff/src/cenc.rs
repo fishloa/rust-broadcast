@@ -1132,6 +1132,50 @@ impl SchemeInformationBox {
     }
 }
 
+impl SchemeInformationBox {
+    fn typed_extra<T>(&self, fourcc: [u8; crate::box_types::BOX_TYPE_SIZE]) -> Option<T>
+    where
+        T: for<'b> Parse<'b, Error = Error> + Serialize<Error = Error>,
+    {
+        self.extra_boxes
+            .iter()
+            .filter(|b| b.box_type == fourcc)
+            .find_map(crate::box_support::typed_child)
+    }
+
+    /// The PIFF Track Encryption box (PIFF 1.1 5.3.3) a `piff`-scheme
+    /// track's `schi` carries, read from the carried children.
+    #[must_use]
+    pub fn piff_track_encryption(&self) -> Option<crate::piff::PiffTrackEncryptionBox> {
+        self.typed_extra(crate::box_types::UUID)
+    }
+
+    /// The Adobe DRM key management system box (`adkm`, F4V 10.1
+    /// 2.8.8.8.1) an `adkm`-scheme track's `schi` carries.
+    #[must_use]
+    pub fn adobe_kms(&self) -> Option<crate::adobe::AdobeKmsBox> {
+        self.typed_extra(crate::adobe::ADKM)
+    }
+
+    /// The ISMACryp key management system box (`iKMS`, ISMA E&A 1.1 9.2.2).
+    #[must_use]
+    pub fn isma_kms(&self) -> Option<crate::isma::KmsBox> {
+        self.typed_extra(crate::isma::IKMS)
+    }
+
+    /// The ISMACryp sample format box (`iSFM`, ISMA E&A 1.1 9.2.2).
+    #[must_use]
+    pub fn isma_sample_format(&self) -> Option<crate::isma::SampleFormatBox> {
+        self.typed_extra(crate::isma::ISFM)
+    }
+
+    /// The ISMACryp salt box (`iSLT`, ISMA E&A 1.1 9.2.2).
+    #[must_use]
+    pub fn isma_salt(&self) -> Option<crate::isma::SaltBox> {
+        self.typed_extra(crate::isma::ISLT)
+    }
+}
+
 impl<'a> Parse<'a> for SchemeInformationBox {
     type Error = Error;
     fn parse(bytes: &'a [u8]) -> Result<Self> {
