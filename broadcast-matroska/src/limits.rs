@@ -6,42 +6,42 @@
 //! hostile header can only ever produce a typed
 //! [`Error::LimitExceeded`](crate::Error), never an allocation it dictates.
 //!
-//! These are hostile-input caps, not caller policy: their defaults are named
-//! `DEFAULT_MAX_*` constants and a caller that knows better raises them
-//! through the [`with_*`](Limits::with_max_depth) builders.
+//! Every number is the caller's: [`Limits::new`] takes a [`LimitValues`] with no
+//! default for any field, and the [`with_*`](Limits::with_max_depth) builders
+//! adjust one afterwards.
 
-/// Bytes in one kibibyte.
-const KIB: u64 = 1024;
-/// Bytes in one mebibyte.
-const MIB: u64 = KIB * KIB;
-
-/// Default maximum element-tree depth (the Segment, its masters, nested
-/// `ChapterAtom`/`SimpleTag`, and their leaves).
-pub const DEFAULT_MAX_DEPTH: u32 = 32;
-/// Default maximum size of one element's payload, in bytes (256 MiB).
-pub const DEFAULT_MAX_ELEMENT_BYTES: u64 = 256 * MIB;
-/// Default maximum children in one master element.
-pub const DEFAULT_MAX_CHILDREN: u32 = 1_000_000;
-/// Default maximum bytes of one buffered level-1 master element (16 MiB).
-pub const DEFAULT_MAX_MASTER_BYTES: u64 = 16 * MIB;
-/// Default maximum tracks in one Segment.
-pub const DEFAULT_MAX_TRACKS: u32 = 256;
-/// Default maximum frames one laced Block may carry (RFC 9559 §12: the count
-/// byte caps it at 256).
-pub const DEFAULT_MAX_LACE_FRAMES: u32 = 256;
-/// Default maximum `CuePoint` entries held for seeking.
-pub const DEFAULT_MAX_CUES: u32 = 1_000_000;
-/// Default maximum `CuePoint` entries held for seeking.
-pub const DEFAULT_MAX_CLUSTERS: u32 = 1_000_000;
-/// Default maximum bytes of one Block header prefetch: enough for a 256-frame
-/// EBML lace of eight-octet sizes.
-pub const DEFAULT_MAX_BLOCK_HEADER_BYTES: u64 = 64 * KIB;
-/// Default maximum bytes one reader demand may ask a driver to hand over at
-/// once.
-pub const DEFAULT_MAX_READ_BYTES: u64 = MIB;
-/// Default maximum bytes a permissive reader scans for the next level-1 id
-/// before it gives up.
-pub const DEFAULT_MAX_RESYNC_BYTES: u64 = MIB;
+/// The value of every cap. A caller states each one: this crate holds no
+/// default for any of them, because what a hostile download may cost is the
+/// application's policy, not a number a library can choose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LimitValues {
+    /// Maximum element-tree depth (the Segment, its masters, nested
+    /// `ChapterAtom`/`SimpleTag`, and their leaves).
+    pub max_depth: u32,
+    /// Maximum size of one element's payload, in bytes.
+    pub max_element_bytes: u64,
+    /// Maximum children in one master element.
+    pub max_children: u32,
+    /// Maximum bytes of one buffered level-1 master element.
+    pub max_master_bytes: u64,
+    /// Maximum tracks in one Segment.
+    pub max_tracks: u32,
+    /// Maximum frames one laced Block may carry (RFC 9559 §12: the count byte
+    /// caps it at 256).
+    pub max_lace_frames: u32,
+    /// Maximum `CuePoint` entries held for seeking.
+    pub max_cues: u32,
+    /// Maximum Cluster headers retained for a cue-less seek of a seekable
+    /// source (a forward-only source retains none).
+    pub max_clusters: u32,
+    /// Maximum bytes of one Block header prefetch.
+    pub max_block_header_bytes: u64,
+    /// Maximum bytes one reader demand may ask a driver to hand over at once.
+    pub max_read_bytes: u64,
+    /// Maximum bytes a permissive reader scans for the next level-1 id before
+    /// it gives up.
+    pub max_resync_bytes: u64,
+}
 
 /// Hostile-input caps for the element walker and typed parsers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,40 +60,22 @@ pub struct Limits {
     max_resync_bytes: u64,
 }
 
-impl Default for Limits {
-    fn default() -> Self {
-        Self {
-            max_depth: DEFAULT_MAX_DEPTH,
-            max_element_bytes: DEFAULT_MAX_ELEMENT_BYTES,
-            max_children: DEFAULT_MAX_CHILDREN,
-            max_master_bytes: DEFAULT_MAX_MASTER_BYTES,
-            max_tracks: DEFAULT_MAX_TRACKS,
-            max_lace_frames: DEFAULT_MAX_LACE_FRAMES,
-            max_cues: DEFAULT_MAX_CUES,
-            max_clusters: DEFAULT_MAX_CLUSTERS,
-            max_block_header_bytes: DEFAULT_MAX_BLOCK_HEADER_BYTES,
-            max_read_bytes: DEFAULT_MAX_READ_BYTES,
-            max_resync_bytes: DEFAULT_MAX_RESYNC_BYTES,
-        }
-    }
-}
-
 impl Limits {
-    /// An empty cap set carrying the documented hostile-input defaults.
+    /// The cap set the caller states.
     #[must_use]
-    pub const fn new() -> Self {
+    pub const fn new(values: LimitValues) -> Self {
         Self {
-            max_depth: DEFAULT_MAX_DEPTH,
-            max_element_bytes: DEFAULT_MAX_ELEMENT_BYTES,
-            max_children: DEFAULT_MAX_CHILDREN,
-            max_master_bytes: DEFAULT_MAX_MASTER_BYTES,
-            max_tracks: DEFAULT_MAX_TRACKS,
-            max_lace_frames: DEFAULT_MAX_LACE_FRAMES,
-            max_cues: DEFAULT_MAX_CUES,
-            max_clusters: DEFAULT_MAX_CLUSTERS,
-            max_block_header_bytes: DEFAULT_MAX_BLOCK_HEADER_BYTES,
-            max_read_bytes: DEFAULT_MAX_READ_BYTES,
-            max_resync_bytes: DEFAULT_MAX_RESYNC_BYTES,
+            max_depth: values.max_depth,
+            max_element_bytes: values.max_element_bytes,
+            max_children: values.max_children,
+            max_master_bytes: values.max_master_bytes,
+            max_tracks: values.max_tracks,
+            max_lace_frames: values.max_lace_frames,
+            max_cues: values.max_cues,
+            max_clusters: values.max_clusters,
+            max_block_header_bytes: values.max_block_header_bytes,
+            max_read_bytes: values.max_read_bytes,
+            max_resync_bytes: values.max_resync_bytes,
         }
     }
 
@@ -239,4 +221,21 @@ impl Limits {
     pub const fn max_resync_bytes(&self) -> u64 {
         self.max_resync_bytes
     }
+}
+
+#[cfg(test)]
+pub(crate) fn test_limits() -> Limits {
+    Limits::new(LimitValues {
+        max_depth: 32,
+        max_element_bytes: 1 << 20,
+        max_children: 1 << 10,
+        max_master_bytes: 1 << 20,
+        max_tracks: 16,
+        max_lace_frames: 256,
+        max_cues: 1 << 10,
+        max_clusters: 1 << 10,
+        max_block_header_bytes: 1 << 10,
+        max_read_bytes: 1 << 10,
+        max_resync_bytes: 1 << 10,
+    })
 }

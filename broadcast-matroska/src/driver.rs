@@ -77,7 +77,7 @@ pub enum Advance {
     /// One Block frame.
     Block(BlockStep),
     /// The Segment's `Cues`.
-    Cues(std::vec::Vec<CueEntry>),
+    Cues,
     /// A `Chapters` element.
     Chapters(ElementRef),
     /// A `Tags` element.
@@ -100,7 +100,7 @@ pub fn advance(step: Step<'_>) -> Result<Advance, DriverError> {
             element,
         },
         Step::Block(block) => Advance::Block(block),
-        Step::Cues(cues) => Advance::Cues(cues.to_vec()),
+        Step::Cues(_) => Advance::Cues,
         Step::Chapters(element) => Advance::Chapters(element),
         Step::Tags(element) => Advance::Tags(element),
         Step::Attachments(element) => Advance::Attachments(element),
@@ -148,10 +148,13 @@ pub enum DriverStep<'a> {
 /// master cap so the driver's reusable buffer stays bounded.
 fn need_read_len(range: ByteRange, limits: &Limits) -> Result<usize, DriverError> {
     if range.len > limits.max_master_bytes() {
-        return Err(DriverError::Format(Error::LimitExceeded {
-            limit: "master read",
-            value: range.len,
-        }));
+        return Err(DriverError::Format(Error::LimitExceeded(
+            broadcast_core::error::LimitExceeded {
+                what: "master read",
+                limit: limits.max_master_bytes(),
+                value: range.len,
+            },
+        )));
     }
     usize::try_from(range.len).map_err(|_| {
         DriverError::Format(Error::InvalidField(broadcast_core::error::InvalidField {
@@ -164,10 +167,13 @@ fn need_read_len(range: ByteRange, limits: &Limits) -> Result<usize, DriverError
 /// A frame range's read length under the reader's element cap.
 fn frame_read_len(range: ByteRange, limits: &Limits) -> Result<usize, DriverError> {
     if range.len > limits.max_element_bytes() {
-        return Err(DriverError::Format(Error::LimitExceeded {
-            limit: "max_element_bytes",
-            value: range.len,
-        }));
+        return Err(DriverError::Format(Error::LimitExceeded(
+            broadcast_core::error::LimitExceeded {
+                what: "max_element_bytes",
+                limit: limits.max_element_bytes(),
+                value: range.len,
+            },
+        )));
     }
     usize::try_from(range.len).map_err(|_| {
         DriverError::Format(Error::InvalidField(broadcast_core::error::InvalidField {
@@ -203,7 +209,6 @@ pub struct FileReader<R> {
     reader: Reader,
     limits: Limits,
     tracks: std::vec::Vec<TrackInfo>,
-    cues: std::vec::Vec<CueEntry>,
     buffer: std::vec::Vec<u8>,
 }
 
@@ -217,7 +222,6 @@ impl<R: Read + Seek> FileReader<R> {
             reader: Reader::new(Source::Seekable { len }, mode, limits),
             limits,
             tracks: std::vec::Vec::new(),
-            cues: std::vec::Vec::new(),
             buffer: std::vec::Vec::new(),
         })
     }
@@ -237,10 +241,7 @@ impl<R: Read + Seek> FileReader<R> {
                     });
                 }
                 Advance::Block(block) => return Ok(DriverStep::Block(block)),
-                Advance::Cues(cues) => {
-                    self.cues = cues;
-                    return Ok(DriverStep::Cues(&self.cues));
-                }
+                Advance::Cues => return Ok(DriverStep::Cues(self.reader.cues())),
                 Advance::Chapters(element) => return Ok(DriverStep::Chapters(element)),
                 Advance::Tags(element) => return Ok(DriverStep::Tags(element)),
                 Advance::Attachments(element) => return Ok(DriverStep::Attachments(element)),
@@ -326,12 +327,26 @@ pub struct ForwardReader<R> {
     reader: Reader,
     limits: Limits,
     tracks: std::vec::Vec<TrackInfo>,
-    cues: std::vec::Vec<CueEntry>,
     pos: u64,
     rewind: usize,
     buffer: std::vec::Vec<u8>,
     scratch: std::vec::Vec<u8>,
     tail: std::vec::Vec<u8>,
+}
+
+/// Keep the last `rewind` bytes of `tail` followed by `fresh`, copying only
+/// what is kept.
+fn remember(tail: &mut std::vec::Vec<u8>, fresh: &[u8], rewind: usize) {
+    if fresh.len() >= rewind {
+        tail.clear();
+        tail.extend_from_slice(&fresh[fresh.len() - rewind..]);
+        return;
+    }
+    tail.extend_from_slice(fresh);
+    let excess = tail.len().saturating_sub(rewind);
+    if excess > 0 {
+        tail.drain(..excess);
+    }
 }
 
 impl<R: Read> ForwardReader<R> {
@@ -346,7 +361,6 @@ impl<R: Read> ForwardReader<R> {
             reader: Reader::new(Source::ForwardOnly, mode, limits),
             limits,
             tracks: std::vec::Vec::new(),
-            cues: std::vec::Vec::new(),
             pos: 0,
             rewind,
             buffer: std::vec::Vec::new(),
@@ -370,10 +384,7 @@ impl<R: Read> ForwardReader<R> {
                     });
                 }
                 Advance::Block(block) => return Ok(DriverStep::Block(block)),
-                Advance::Cues(cues) => {
-                    self.cues = cues;
-                    return Ok(DriverStep::Cues(&self.cues));
-                }
+                Advance::Cues => return Ok(DriverStep::Cues(self.reader.cues())),
                 Advance::Chapters(element) => return Ok(DriverStep::Chapters(element)),
                 Advance::Tags(element) => return Ok(DriverStep::Tags(element)),
                 Advance::Attachments(element) => return Ok(DriverStep::Attachments(element)),
@@ -452,11 +463,7 @@ impl<R: Read> ForwardReader<R> {
             self.inner.read_exact(&mut out[prefix..])?;
             let extra = len - prefix;
             self.pos = physical.saturating_add(u64::try_from(extra).unwrap_or(u64::MAX));
-            self.tail.extend_from_slice(&out[prefix..]);
-            let excess = self.tail.len().saturating_sub(self.rewind);
-            if excess > 0 {
-                self.tail.drain(..excess);
-            }
+            remember(&mut self.tail, &out[prefix..], self.rewind);
         }
         Ok(())
     }
@@ -500,11 +507,7 @@ impl<R: Read> ForwardReader<R> {
         let extra = self.buffer.len().saturating_sub(prefix);
         self.pos = physical.saturating_add(u64::try_from(extra).unwrap_or(u64::MAX));
         if extra > 0 {
-            self.tail.extend_from_slice(&self.buffer[prefix..]);
-            let excess = self.tail.len().saturating_sub(self.rewind);
-            if excess > 0 {
-                self.tail.drain(..excess);
-            }
+            remember(&mut self.tail, &self.buffer[prefix..], self.rewind);
         }
         let buffer = core::mem::take(&mut self.buffer);
         let supplied = self.reader.supply(range.offset, &buffer);

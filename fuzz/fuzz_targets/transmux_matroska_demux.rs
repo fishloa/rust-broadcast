@@ -6,7 +6,21 @@ use libfuzzer_sys::fuzz_target;
 use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
 
 fuzz_target!(|data: &[u8]| {
-    let mut demux = MatroskaDemux::sequential(MatroskaDemuxConfig::default());
+    let mut demux = MatroskaDemux::sequential(MatroskaDemuxConfig::new(
+        broadcast_matroska::Limits::new(broadcast_matroska::LimitValues {
+            max_depth: 32,
+            max_element_bytes: 256 << 20,
+            max_children: 1_000_000,
+            max_master_bytes: 16 << 20,
+            max_tracks: 256,
+            max_lace_frames: 256,
+            max_cues: 1_000_000,
+            max_clusters: 1_000_000,
+            max_block_header_bytes: 64 << 10,
+            max_read_bytes: 1 << 20,
+            max_resync_bytes: 1 << 20,
+        }),
+    ));
     let _ = demux.feed(MatroskaInput::Next(data), Timestamp::ZERO);
     let _ = demux.feed(MatroskaInput::Eof, Timestamp::ZERO);
     let _ = demux.finish();

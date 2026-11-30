@@ -1874,8 +1874,7 @@ fn drive_seekable<R: Read + Seek>(
             Ok(())
         }
         Container::WebM => {
-            let mut demux =
-                MatroskaDemux::seekable(MatroskaDemuxConfig::default().with_total_len(total_len));
+            let mut demux = MatroskaDemux::seekable(matroska_config().with_total_len(total_len));
             loop {
                 while let Some(event) = demux.poll() {
                     sink(event, Some(IR_TIMESCALE))?;
@@ -1987,7 +1986,7 @@ fn drive_forward<R: Read>(
             Ok(())
         }
         Container::WebM => {
-            let mut demux = MatroskaDemux::sequential(MatroskaDemuxConfig::default());
+            let mut demux = MatroskaDemux::sequential(matroska_config());
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {
@@ -2933,6 +2932,26 @@ fn parse_hex16(s: &str) -> Option<[u8; KEY_ID_LEN]> {
     let mut out = [0u8; KEY_ID_LEN];
     broadcast_common::hex::hex_decode_into(s.trim(), &mut out).ok()?;
     Some(out)
+}
+
+/// The command line's Matroska hostile-input caps: its own documented
+/// defaults, which the library does not supply.
+fn matroska_config() -> MatroskaDemuxConfig {
+    MatroskaDemuxConfig::new(broadcast_matroska::Limits::new(
+        broadcast_matroska::LimitValues {
+            max_depth: 32,
+            max_element_bytes: 256 << 20,
+            max_children: 1_000_000,
+            max_master_bytes: 16 << 20,
+            max_tracks: 256,
+            max_lace_frames: 256,
+            max_cues: 1_000_000,
+            max_clusters: 1_000_000,
+            max_block_header_bytes: 64 << 10,
+            max_read_bytes: 1 << 20,
+            max_resync_bytes: 1 << 20,
+        },
+    ))
 }
 
 #[cfg(test)]

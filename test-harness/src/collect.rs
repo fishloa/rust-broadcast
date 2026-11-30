@@ -1257,6 +1257,25 @@ pub fn media_from_matroska(bytes: &[u8], mode: CollectMode) -> Result<Collected,
     media_from_matroska_with_policy(bytes, mode, broadcast_core::damage::DamagePolicy::new())
 }
 
+/// The Matroska caps the test rig reads under: generous, stated here.
+pub fn matroska_config() -> transmux::matroska_demux::MatroskaDemuxConfig {
+    transmux::matroska_demux::MatroskaDemuxConfig::new(broadcast_matroska::Limits::new(
+        broadcast_matroska::LimitValues {
+            max_depth: 32,
+            max_element_bytes: 256 << 20,
+            max_children: 1_000_000,
+            max_master_bytes: 16 << 20,
+            max_tracks: 256,
+            max_lace_frames: 256,
+            max_cues: 1_000_000,
+            max_clusters: 1_000_000,
+            max_block_header_bytes: 64 << 10,
+            max_read_bytes: 1 << 20,
+            max_resync_bytes: 1 << 20,
+        },
+    ))
+}
+
 /// [`media_from_matroska`] with the caller's damage policy, so a test can drive
 /// the fail-on-damage path.
 pub fn media_from_matroska_with_policy(
@@ -1264,9 +1283,9 @@ pub fn media_from_matroska_with_policy(
     mode: CollectMode,
     policy: broadcast_core::damage::DamagePolicy,
 ) -> Result<Collected, transmux::Error> {
-    use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
+    use transmux::matroska_demux::{MatroskaDemux, MatroskaInput};
     let total_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    let config = MatroskaDemuxConfig::default().with_total_len(Some(total_len));
+    let config = matroska_config().with_total_len(Some(total_len));
     let mut demux = match mode {
         CollectMode::Seekable => MatroskaDemux::seekable(config),
         CollectMode::Sequential { .. } => MatroskaDemux::sequential(config),

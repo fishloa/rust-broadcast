@@ -1,7 +1,7 @@
 #![no_main]
 
-use broadcast_common::stage::Timestamp;
 use broadcast_common::Stage;
+use broadcast_common::stage::Timestamp;
 use libfuzzer_sys::fuzz_target;
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::{DEFAULT_PSI_INTERVAL, DemuxEvent, StreamingPsDemux, TsMuxStage};
@@ -34,7 +34,10 @@ fuzz_target!(|data: &[u8]| {
         0_i64,
         i64::from(data.get(0).copied().unwrap_or_default()),
         i64::from(data.get(1).copied().unwrap_or_default()) * -1,
-        i64::from((u32::from(data.get(2).copied().unwrap_or_default()) << 8) | u32::from(data.get(3).copied().unwrap_or_default())) << 15,
+        i64::from(
+            (u32::from(data.get(2).copied().unwrap_or_default()) << 8)
+                | u32::from(data.get(3).copied().unwrap_or_default()),
+        ) << 15,
     ];
     // A framed unit the demuxer refuses is a typed error, never a panic.
     let _ = demux.feed(&stream, Timestamp::ZERO);

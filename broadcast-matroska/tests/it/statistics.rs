@@ -13,7 +13,7 @@
 //! and for `mkv/h264-aac.mkv` `DURATION` 00:00:03.023000000 and
 //! 00:00:03.042000000. Those are the SimpleTag values this module reads.
 
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::Serialize;
 use broadcast_matroska::matroska::Document;
 
 /// The fixture whose per-track statistics the first tests read.
@@ -32,7 +32,7 @@ const AAC_DURATION_NS: u64 = 3_042_000_000;
 /// Read one fixture and hand its bytes to `f` with the parsed document.
 fn with_document<R>(fixture: &str, f: impl FnOnce(&[u8], &Document<'_>) -> R) -> R {
     let bytes = test_fixtures::read(fixture);
-    let document = Document::parse(&bytes).expect("fixture parses");
+    let document = Document::parse_with(&bytes, &crate::caps::limits()).expect("fixture parses");
     f(&bytes, &document)
 }
 
@@ -133,7 +133,8 @@ fn damage_duration(bytes: &mut [u8]) -> bool {
 fn a_damaged_tag_value_is_a_finding_and_the_file_still_reads() {
     let mut bytes = test_fixtures::read(TAGGED);
     assert!(damage_duration(&mut bytes), "{TAGGED}: duration present");
-    let document = Document::parse(&bytes).expect("a damaged value is not a damaged element");
+    let document = Document::parse_with(&bytes, &crate::caps::limits())
+        .expect("a damaged value is not a damaged element");
     let per_track = statistics_per_track(&document);
     let video = &per_track[0].1[0];
     assert_eq!(
@@ -164,7 +165,7 @@ fn a_mutated_duration_fails_the_fixture_value() {
         .position(|window| window == needle)
         .expect("duration present");
     bytes[at..at + needle.len()].copy_from_slice(b"00:00:05.000000000");
-    let document = Document::parse(&bytes).expect("fixture parses");
+    let document = Document::parse_with(&bytes, &crate::caps::limits()).expect("fixture parses");
     let per_track = statistics_per_track(&document);
     assert_ne!(
         per_track[0].1[0].duration_nanoseconds(),

@@ -1,14 +1,29 @@
 #![no_main]
 
-use broadcast_core::Parse;
 use libfuzzer_sys::fuzz_target;
+
+fn limits() -> broadcast_matroska::Limits {
+    broadcast_matroska::Limits::new(broadcast_matroska::LimitValues {
+        max_depth: 32,
+        max_element_bytes: 1 << 24,
+        max_children: 1 << 16,
+        max_master_bytes: 1 << 20,
+        max_tracks: 256,
+        max_lace_frames: 256,
+        max_cues: 1 << 16,
+        max_clusters: 1 << 16,
+        max_block_header_bytes: 1 << 16,
+        max_read_bytes: 1 << 20,
+        max_resync_bytes: 1 << 20,
+    })
+}
 
 // The de-facto structures a real file carries, on arbitrary bytes: a
 // Matroska `Tags` element and its typed statistics, and the iTunes
 // `iTunSMPB` value. Each is a pure read, so any input must either be
 // refused or yield a value.
 fuzz_target!(|data: &[u8]| {
-    if let Ok(tags) = broadcast_matroska::matroska::Tags::parse(data) {
+    if let Ok(tags) = broadcast_matroska::matroska::Tags::parse_with(data, &limits()) {
         for tag in tags.tags() {
             let statistics = tag.statistics();
             let _ = statistics.duration_nanoseconds();

@@ -98,7 +98,6 @@ fn payload_kind(payload: &str) -> Option<ElementKind> {
 
 #[test]
 fn every_master_has_a_typed_variant() {
-    use broadcast_matroska::Limits;
     use broadcast_matroska::ebml::{ElementId, VintSize};
     use broadcast_matroska::matroska::Element;
 
@@ -114,7 +113,7 @@ fn every_master_has_a_typed_variant() {
             .write(&mut bytes[id_len..])
             .unwrap();
         bytes.truncate(id_len + size_len);
-        let (element, used) = Element::parse_at(&bytes, &Limits::new())
+        let (element, used) = Element::parse_at(&bytes, &crate::caps::limits())
             .unwrap_or_else(|error| panic!("{} (0x{:X}): {error}", def.name, def.id));
         assert_eq!(used, bytes.len());
         assert_eq!(element.id(), def.id, "{}", def.name);

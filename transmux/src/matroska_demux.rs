@@ -232,13 +232,23 @@ pub enum MatroskaInput<'a> {
 
 /// Configuration for [`MatroskaDemux`].
 #[non_exhaustive]
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct MatroskaDemuxConfig {
     limits: Limits,
     total_len: Option<u64>,
 }
 
 impl MatroskaDemuxConfig {
+    /// A configuration under the caller's hostile-input caps; the library
+    /// holds no default for any of them.
+    #[must_use]
+    pub fn new(limits: Limits) -> Self {
+        Self {
+            limits,
+            total_len: None,
+        }
+    }
+
     /// Set the hostile-input caps.
     #[must_use]
     pub fn with_limits(mut self, limits: Limits) -> Self {
@@ -1568,11 +1578,26 @@ mod tests {
         out
     }
 
+    fn test_config() -> MatroskaDemuxConfig {
+        MatroskaDemuxConfig::new(Limits::new(broadcast_matroska::LimitValues {
+            max_depth: 32,
+            max_element_bytes: 256 << 20,
+            max_children: 1_000_000,
+            max_master_bytes: 16 << 20,
+            max_tracks: 256,
+            max_lace_frames: 256,
+            max_cues: 1_000_000,
+            max_clusters: 1_000_000,
+            max_block_header_bytes: 64 << 10,
+            max_read_bytes: 1 << 20,
+            max_resync_bytes: 1 << 20,
+        }))
+    }
+
     /// Drive the stage over a whole in-memory file and fold its events.
     fn media_of(bytes: &[u8]) -> Media {
         let total = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-        let mut demux =
-            MatroskaDemux::seekable(MatroskaDemuxConfig::default().with_total_len(Some(total)));
+        let mut demux = MatroskaDemux::seekable(test_config().with_total_len(Some(total)));
         loop {
             let demand = demux.demand();
             let Some(offset) = demand.offset else {

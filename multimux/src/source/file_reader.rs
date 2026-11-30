@@ -507,9 +507,25 @@ fn mp4_config(total_len: u64) -> transmux::mp4_demux::Mp4DemuxConfig {
     transmux::mp4_demux::Mp4DemuxConfig::default().with_total_len(Some(total_len))
 }
 
-/// The Matroska stage policy for a file of `total_len` bytes.
+/// The Matroska stage policy for a file of `total_len` bytes, under the
+/// origin's own hostile-input caps (the library supplies none).
 fn matroska_config(total_len: u64) -> transmux::matroska_demux::MatroskaDemuxConfig {
-    transmux::matroska_demux::MatroskaDemuxConfig::default().with_total_len(Some(total_len))
+    transmux::matroska_demux::MatroskaDemuxConfig::new(broadcast_matroska::Limits::new(
+        broadcast_matroska::LimitValues {
+            max_depth: 32,
+            max_element_bytes: 256 << 20,
+            max_children: 1_000_000,
+            max_master_bytes: 16 << 20,
+            max_tracks: 256,
+            max_lace_frames: 256,
+            max_cues: 1_000_000,
+            max_clusters: 1_000_000,
+            max_block_header_bytes: 64 << 10,
+            max_read_bytes: 1 << 20,
+            max_resync_bytes: 1 << 20,
+        },
+    ))
+    .with_total_len(Some(total_len))
 }
 
 /// Read exactly `len` bytes at absolute `offset`, or fewer only at end of
@@ -1073,8 +1089,7 @@ mod playout_tests {
             None,
             false,
             FileStreamLimits {
-                matroska: transmux::matroska_demux::MatroskaDemuxConfig::default()
-                    .with_total_len(Some(total)),
+                matroska: matroska_config(total),
                 ..FileStreamLimits::default()
             },
         );
@@ -1105,8 +1120,7 @@ mod playout_tests {
             None,
             true,
             FileStreamLimits {
-                matroska: transmux::matroska_demux::MatroskaDemuxConfig::default()
-                    .with_total_len(Some(total)),
+                matroska: matroska_config(total),
                 ..FileStreamLimits::default()
             },
         );

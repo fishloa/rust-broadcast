@@ -50,9 +50,9 @@ fn mutate(seed: &[u8], script: &[u8]) -> Vec<u8> {
     }
     let at = usize::try_from(be(&script[..4])).unwrap_or(usize::MAX) % (out.len() + 1);
     let kind = script.get(4).copied().unwrap_or(0) % 5;
-    let len = script
-        .get(5..7)
-        .map_or(16, |bytes| (usize::try_from(be(bytes)).unwrap_or(16) % 4096).max(1));
+    let len = script.get(5..7).map_or(16, |bytes| {
+        (usize::try_from(be(bytes)).unwrap_or(16) % 4096).max(1)
+    });
     match kind {
         0 => out.truncate(at),
         1 => {
@@ -112,8 +112,24 @@ fn drive_mkv(bytes: &[u8]) {
     use broadcast_common::stage::Timestamp;
     use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
     let total = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    let mut demux =
-        MatroskaDemux::seekable(MatroskaDemuxConfig::default().with_total_len(Some(total)));
+    let mut demux = MatroskaDemux::seekable(
+        MatroskaDemuxConfig::new(broadcast_matroska::Limits::new(
+            broadcast_matroska::LimitValues {
+                max_depth: 32,
+                max_element_bytes: 256 << 20,
+                max_children: 1_000_000,
+                max_master_bytes: 16 << 20,
+                max_tracks: 256,
+                max_lace_frames: 256,
+                max_cues: 1_000_000,
+                max_clusters: 1_000_000,
+                max_block_header_bytes: 64 << 10,
+                max_read_bytes: 1 << 20,
+                max_resync_bytes: 1 << 20,
+            },
+        ))
+        .with_total_len(Some(total)),
+    );
     for _ in 0..64 {
         let demand = demux.demand();
         let Some(offset) = demand.offset else {

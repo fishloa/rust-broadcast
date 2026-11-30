@@ -2,7 +2,6 @@
 //! re-serialises byte for byte, element by element.
 
 use broadcast_core::{Parse, Serialize};
-use broadcast_matroska::Limits;
 use broadcast_matroska::ebml::document::parse_document_start;
 use broadcast_matroska::matroska::{Block, Document, Element, ids};
 
@@ -19,9 +18,10 @@ const FIXTURES: &[&str] = &[
 fn every_fixture_round_trips_byte_for_byte() {
     for fixture in FIXTURES {
         let bytes = test_fixtures::read(fixture);
-        let document = Document::parse(&bytes).unwrap_or_else(|error| {
-            panic!("{fixture}: document parse failed: {error}");
-        });
+        let document =
+            Document::parse_with(&bytes, &crate::caps::limits()).unwrap_or_else(|error| {
+                panic!("{fixture}: document parse failed: {error}");
+            });
         let serialized = document.try_to_bytes().unwrap();
         assert_eq!(serialized, bytes, "{fixture}: document round trip");
     }
@@ -31,8 +31,8 @@ fn every_fixture_round_trips_byte_for_byte() {
 fn every_element_round_trips_against_its_source_bytes() {
     for fixture in FIXTURES {
         let bytes = test_fixtures::read(fixture);
-        let limits = Limits::new();
-        let (header, header_used) = parse_document_start(&bytes).unwrap();
+        let limits = crate::caps::limits();
+        let (header, header_used) = parse_document_start(&bytes, &limits).unwrap();
         assert_eq!(
             header.try_to_bytes().unwrap(),
             &bytes[..header_used],
@@ -93,7 +93,7 @@ fn check_element(element: &Element<'_>, source: &[u8], fixture: &str) {
 fn every_cluster_block_round_trips() {
     for fixture in FIXTURES {
         let bytes = test_fixtures::read(fixture);
-        let document = Document::parse(&bytes).unwrap();
+        let document = Document::parse_with(&bytes, &crate::caps::limits()).unwrap();
         let mut blocks = 0usize;
         for cluster in document.segment().clusters() {
             for element in cluster.children() {
@@ -157,7 +157,7 @@ fn unknown_sized_segment_and_cluster_round_trip() {
     file.extend_from_slice(&framed(ids::SIMPLE_BLOCK, &[0x81, 0x00, 0x00, 0x80, 0xAA]));
     file.extend_from_slice(&framed(ids::CUES, &[]));
 
-    let document = Document::parse(&file).unwrap();
+    let document = Document::parse_with(&file, &crate::caps::limits()).unwrap();
     assert_eq!(document.try_to_bytes().unwrap(), file);
     let segment = document.segment();
     assert_eq!(

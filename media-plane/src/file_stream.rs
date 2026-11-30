@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use broadcast_common::clock33::{WRAP_33BIT, unwrap_delta};
 use broadcast_common::{Demand, Stage, Timestamp};
+use broadcast_matroska::{LimitValues, Limits};
 use bytes::Bytes;
 use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
@@ -135,7 +136,19 @@ impl Default for FileStreamLimits {
             start_window_bytes: DEFAULT_START_WINDOW_BYTES,
             pts_window: DEFAULT_PTS_WINDOW,
             mp4: Mp4DemuxConfig::default(),
-            matroska: MatroskaDemuxConfig::default(),
+            matroska: MatroskaDemuxConfig::new(Limits::new(LimitValues {
+                max_depth: 32,
+                max_element_bytes: 256 << 20,
+                max_children: 1_000_000,
+                max_master_bytes: 16 << 20,
+                max_tracks: 256,
+                max_lace_frames: 256,
+                max_cues: 1_000_000,
+                max_clusters: 1_000_000,
+                max_block_header_bytes: 64 << 10,
+                max_read_bytes: 1 << 20,
+                max_resync_bytes: 1 << 20,
+            })),
         }
     }
 }
