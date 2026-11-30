@@ -70,7 +70,7 @@ const MAX_BOX_READ: u64 = 256 * 1024 * 1024;
 
 /// Boxes whose body is a run of child boxes (ISO/IEC 14496-12:2026), with the
 /// bytes of FullBox header and entry count that precede the first child.
-const CONTAINERS: [([u8; BOX_TYPE_SIZE], usize); 26] = [
+const CONTAINERS: [([u8; BOX_TYPE_SIZE], usize); 33] = [
     (*b"moov", 0),
     (*b"trak", 0),
     (*b"mdia", 0),
@@ -93,23 +93,60 @@ const CONTAINERS: [([u8; BOX_TYPE_SIZE], usize); 26] = [
     (*b"grpl", 0),
     (*b"strk", 0),
     (*b"hinf", 0),
+    (*b"hnti", 0),
+    (*b"ilst", 0),
+    (*b"otyp", 0),
+    (*b"paen", 0),
+    (*b"tapt", 0),
+    (*b"fiin", FULL_BOX_HEADER + ENTRY_COUNT_16),
+    (*b"trep", FULL_BOX_HEADER + TRACK_ID),
     (*b"iref", FULL_BOX_HEADER),
     (*b"meta", FULL_BOX_HEADER),
     (*b"stsd", FULL_BOX_HEADER + ENTRY_COUNT),
     (*b"dref", FULL_BOX_HEADER + ENTRY_COUNT),
 ];
 const SAMPLE_DESCRIPTION: [u8; BOX_TYPE_SIZE] = *b"stsd";
+const ITEM_REFERENCE: [u8; BOX_TYPE_SIZE] = *b"iref";
+const TIMED_METADATA_ENTRY: [u8; BOX_TYPE_SIZE] = *b"mebx";
+const KEY_TABLE: [u8; BOX_TYPE_SIZE] = *b"keys";
+const ITEM_LIST: [u8; BOX_TYPE_SIZE] = *b"ilst";
+
+/// The `keys` table of a `mebx` entry and the key boxes inside it (`redd`,
+/// `labl`, ...): plain boxes whose body is a run of children.
+fn is_key_table_part(path: &[[u8; BOX_TYPE_SIZE]]) -> bool {
+    let table_at = path.iter().rposition(|fourcc| *fourcc == KEY_TABLE);
+    table_at
+        .is_some_and(|at| at > 0 && path[at - 1] == TIMED_METADATA_ENTRY && path.len() <= at + 2)
+}
+
+/// Where a four-character code names a different box than the crate's typed
+/// parser for that code (#4308), so the round-trip check does not apply: the
+/// children of `iref` are item reference boxes whose type is the kind of
+/// reference (`iloc` is one), and `keys` inside a `mebx` entry is the
+/// timed-metadata key table, a plain box of key boxes (`labl` is one), not the
+/// QuickTime `keys` atom.
+fn typed_in_context(path: &[[u8; BOX_TYPE_SIZE]]) -> bool {
+    let Some((_, parents)) = path.split_last() else {
+        return true;
+    };
+    parents.last() != Some(&ITEM_REFERENCE) && !is_key_table_part(path)
+}
 /// Containers whose entry count is 16 or 32 bits wide by version, so their
 /// first child is searched for rather than computed.
 const COUNTED: [[u8; BOX_TYPE_SIZE]; 2] = [*b"iinf", *b"ipro"];
 const FULL_BOX_HEADER: usize = 4;
 const SIZE_FIELD: usize = 4;
 const ENTRY_COUNT: usize = 4;
+const ENTRY_COUNT_16: usize = 2;
+const TRACK_ID: usize = 4;
 
 fn children_of(path: &[[u8; BOX_TYPE_SIZE]], _bytes: &[u8], body: &[u8]) -> Option<usize> {
     let (fourcc, parents) = path.split_last()?;
     if let Some((_, skip)) = CONTAINERS.iter().find(|(known, _)| known == fourcc) {
         return Some(*skip);
+    }
+    if is_key_table_part(path) || parents.last() == Some(&ITEM_LIST) {
+        return Some(0);
     }
     (parents.last() == Some(&SAMPLE_DESCRIPTION) || COUNTED.contains(fourcc))
         .then(|| {
@@ -240,7 +277,7 @@ fn inside(bytes: &[u8], at: u64, top: [u8; BOX_TYPE_SIZE], outcome: &mut Outcome
         let Some(&fourcc) = visit.path.last() else {
             return;
         };
-        if let Some(typed) = typed_parser(&fourcc) {
+        if let Some(typed) = typed_parser(&fourcc).filter(|_| typed_in_context(visit.path)) {
             let want = typed.expected(visit.bytes, visit.body_start);
             match (typed.parser)(visit.bytes) {
                 Ok(out) if out == want => {}
@@ -326,6 +363,35 @@ fn read_items(file: &mut File, outcome: &mut Outcome) {
     }
 }
 
+const UNKNOWN_SPEC: &str = "unknown";
+
+/// The dump spells the byte 0xA9 that opens a four-character code (`(c)swr`,
+/// `(c)too`) as the two characters `A9`; the walk shows the byte (#4314).
+const DUMP_COPYRIGHT_SPELLING: &str = "A9";
+const COPYRIGHT_BYTE: char = '\u{a9}';
+const DUMP_SPELT_FOURCC_LEN: usize = BOX_TYPE_SIZE - 1 + DUMP_COPYRIGHT_SPELLING.len();
+
+fn dump_fourcc(text: &str) -> String {
+    match text.strip_prefix(DUMP_COPYRIGHT_SPELLING) {
+        Some(rest) if text.len() == DUMP_SPELT_FOURCC_LEN => format!("{COPYRIGHT_BYTE}{rest}"),
+        _ => text.to_string(),
+    }
+}
+
+/// The size the dump gives a box of a type it does not know: `0` next to
+/// `"@Specification": "unknown"`, meaning it did not measure the box (#4313).
+const NOT_MEASURED: u64 = u64::MAX;
+
+/// Box types the dump does not model at all, so it never lists them (#4313):
+/// `maxr` (ISO/IEC 14496-12:2026 §9.1.5, hint statistics).
+const DUMP_OMITS: [&str; 1] = ["maxr"];
+
+fn dump_omits(path: &str) -> bool {
+    DUMP_OMITS
+        .iter()
+        .any(|fourcc| path.rsplit('/').next() == Some(fourcc))
+}
+
 fn dump_boxes(value: &Value, path: &mut Vec<String>, out: &mut Tree) {
     match value {
         Value::Array(items) => items.iter().for_each(|item| dump_boxes(item, path, out)),
@@ -336,7 +402,10 @@ fn dump_boxes(value: &Value, path: &mut Vec<String>, out: &mut Tree) {
                     .and_then(|s| s.parse::<u64>().ok()),
             );
             if let Some((fourcc, size)) = boxed {
-                path.push(fourcc.to_string());
+                let unmeasured = size == 0
+                    && map.get("@Specification").and_then(Value::as_str) == Some(UNKNOWN_SPEC);
+                let size = if unmeasured { NOT_MEASURED } else { size };
+                path.push(dump_fourcc(fourcc));
                 out.entry(path.join("/")).or_default().push(size);
             }
             for (key, child) in map {
@@ -360,11 +429,42 @@ fn dump_tree(dump: &Path) -> Result<Tree, String> {
     Ok(tree)
 }
 
+/// Places where the suite's dump does not list every box of a type under one
+/// parent (#4312): it lists a repeated `ftab` twice over (inside its
+/// `DefaultBox` element), only one of two `colr` boxes, and only the second of
+/// two `strk` sub-track boxes with their children. For these the dump must
+/// still list the box and every size it lists must be one the file has.
+const DUMP_LISTS_SOME: [&str; 5] = [
+    "tx3g/ftab",
+    "hev1/colr",
+    "udta/strk",
+    "strk/stri",
+    "strk/stsg",
+];
+
+fn dump_lists_some(path: &str) -> bool {
+    DUMP_LISTS_SOME
+        .iter()
+        .any(|suffix| path.ends_with(suffix) && path.len() > suffix.len())
+}
+
+fn sizes_agree(path: &str, walked: &[u64], dumped: &[u64]) -> bool {
+    if dump_lists_some(path) {
+        return !dumped.is_empty() && dumped.iter().all(|size| walked.contains(size));
+    }
+    walked.len() == dumped.len()
+        && walked
+            .iter()
+            .zip(dumped)
+            .all(|(walk, dump)| walk == dump || *dump == NOT_MEASURED)
+}
+
 fn compare(walked: &Tree, dumped: &Tree, outcome: &mut Outcome) {
     for (path, sizes) in walked {
         match dumped.get(path) {
+            None if dump_omits(path) => {}
             None => outcome.finding(path, "tree: box not in the suite dump".into()),
-            Some(want) if want != sizes => outcome.finding(
+            Some(want) if !sizes_agree(path, sizes, want) => outcome.finding(
                 path,
                 format!("tree: sizes differ (walk {sizes:?}, dump {want:?})"),
             ),
@@ -376,12 +476,83 @@ fn compare(walked: &Tree, dumped: &Tree, outcome: &mut Outcome) {
     }
 }
 
+/// A suite file that is damaged as published, with the damage the walk and the
+/// reader must report for it (#4311): `(path, finding)` pairs. The damage is
+/// the right outcome, so it is recorded in the baseline as expected; a file
+/// that stops reporting it, or is refused instead, is a finding.
+struct KnownInvalid {
+    file: &'static str,
+    reason: &'static str,
+    damage: &'static [(&'static str, &'static str)],
+}
+
+const KNOWN_INVALID: [KnownInvalid; 2] = [
+    KnownInvalid {
+        file: "published/green/video_2500000bps_0.mp4",
+        reason: "the last mdat declares 654034 bytes and ends 300610 bytes past the end of the file",
+        damage: &[
+            ("mdat", "walk: top-level box runs past the file"),
+            (
+                "moof",
+                "reader damage: input truncated in truncated-fragment",
+            ),
+        ],
+    },
+    KnownInvalid {
+        file: "published/maf/vsaf/1.mp4",
+        reason: "the metadata track's stsz states 248 samples of 1984 bytes where the mdat holds 1984 bytes in all",
+        damage: &[("mdat", "reader damage: input truncated in truncated-mdat")],
+    },
+];
+
+fn expect_known_damage(name: &str, outcome: &mut Outcome) {
+    let Some(known) = KNOWN_INVALID.iter().find(|known| known.file == name) else {
+        return;
+    };
+    for (path, kind) in known.damage {
+        if outcome
+            .findings
+            .remove(&((*path).to_string(), (*kind).to_string()))
+        {
+            outcome.finding(
+                path,
+                format!("expected, the file is invalid ({}): {kind}", known.reason),
+            );
+        } else {
+            outcome.finding(
+                path,
+                format!("known-invalid file no longer reports: {kind}"),
+            );
+        }
+    }
+}
+
+/// What the reader reports for a media unit whose track no `moov` declares.
+const UNDECLARED_TRACK: &str = "reader damage: media unit dropped in undeclared-track";
+
+/// A file of media segments only (a `moof` and no `moov`; its initialisation
+/// segment is another file of the suite) is read alone, so the reader must
+/// report each fragment's track as undeclared (#4310). That report is the
+/// expected outcome, not a finding; its absence is one.
+fn expect_undeclared_tracks(outcome: &mut Outcome) {
+    let before = outcome.findings.len();
+    outcome
+        .findings
+        .retain(|(_, kind)| kind.as_str() != UNDECLARED_TRACK);
+    if outcome.findings.len() == before {
+        outcome.finding(
+            "-",
+            "segment-only file: the reader did not report an undeclared track".into(),
+        );
+    }
+}
+
 fn dump_path(file: &Path) -> PathBuf {
     let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned());
     file.with_file_name(format!("{}{DUMP_SUFFIX}", stem.unwrap_or_default()))
 }
 
-fn check_file(file: &Path) -> Outcome {
+fn check_file(file: &Path, name: &str) -> Outcome {
     let mut outcome = Outcome::default();
     let mut handle = match File::open(file) {
         Ok(handle) => handle,
@@ -395,6 +566,7 @@ fn check_file(file: &Path) -> Outcome {
     }
     let has = |fourcc| outcome.top_level.contains(&fourcc);
     let (movie, items) = (has(MOVIE) || has(FRAGMENT), has(FILE_META));
+    let segment_only = has(FRAGMENT) && !has(MOVIE);
     if movie {
         match File::open(file) {
             Ok(second) => read_movie(second, &mut outcome),
@@ -403,6 +575,10 @@ fn check_file(file: &Path) -> Outcome {
     } else if items {
         read_items(&mut handle, &mut outcome);
     }
+    if segment_only {
+        expect_undeclared_tracks(&mut outcome);
+    }
+    expect_known_damage(name, &mut outcome);
     let dump = dump_path(file);
     if dump.is_file() {
         match dump_tree(&dump) {
@@ -428,7 +604,7 @@ fn rows(root: &Path) -> (usize, Vec<String>) {
             .to_string_lossy()
             .into_owned();
         tested += 1;
-        match catch_unwind(AssertUnwindSafe(|| check_file(file))) {
+        match catch_unwind(AssertUnwindSafe(|| check_file(file, &name))) {
             Ok(outcome) => {
                 for (path, kind) in outcome.findings {
                     lines.insert(format!("{name}\t{path}\t{kind}"));

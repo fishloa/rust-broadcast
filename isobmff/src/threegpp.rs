@@ -125,12 +125,24 @@ impl LanguagePrefix {
     }
 }
 
-/// Read a null-terminated text field that runs to the end of the box.
-fn text_to_end(rest: &[u8]) -> Vec<u8> {
-    match rest.iter().position(|b| *b == 0) {
-        Some(end) => rest[..end].to_vec(),
-        None => rest.to_vec(),
+const TEXT_TERMINATOR: [u8; 1] = [0];
+const UTF16_UNIT_LEN: usize = 2;
+const UTF16_BOMS: [[u8; UTF16_UNIT_LEN]; 2] = [[0xFE, 0xFF], [0xFF, 0xFE]];
+
+/// Length of the text in `text`: up to the first zero byte, or for
+/// UTF-16 (a byte order mark first, TS 26.244 §8.2) up to the first zero
+/// 16-bit unit.
+pub(crate) fn text_len(text: &[u8]) -> usize {
+    if text
+        .get(..UTF16_UNIT_LEN)
+        .is_some_and(|bom| UTF16_BOMS.iter().any(|b| b == bom))
+    {
+        return text
+            .chunks_exact(UTF16_UNIT_LEN)
+            .position(|unit| unit == [0; UTF16_UNIT_LEN])
+            .map_or(text.len(), |unit| unit * UTF16_UNIT_LEN);
     }
+    text.iter().position(|b| *b == 0).unwrap_or(text.len())
 }
 
 /// An AMR/AMR-WB/AMR-WB+/EVS audio sample entry (`samr`, `sawb`, `sawp`,
@@ -1482,6 +1494,7 @@ pub struct MediaClassificationBox {
     classification_entity: [u8; BOX_TYPE_SIZE],
     classification_table: u16,
     classification_info: Vec<u8>,
+    terminator_and_padding: Vec<u8>,
 }
 
 impl MediaClassificationBox {
@@ -1502,6 +1515,7 @@ impl MediaClassificationBox {
             classification_entity,
             classification_table,
             classification_info,
+            terminator_and_padding: Vec::from(TEXT_TERMINATOR),
         }
     }
 
@@ -1515,6 +1529,13 @@ impl MediaClassificationBox {
     #[must_use]
     pub const fn classification_table(&self) -> u16 {
         self.classification_table
+    }
+
+    /// The bytes after the classification text as read: the terminator, then
+    /// any padding.
+    #[must_use]
+    pub fn terminator_and_padding(&self) -> &[u8] {
+        &self.terminator_and_padding
     }
 
     /// The null-terminated classification text, terminator excluded.
@@ -1533,13 +1554,16 @@ impl MediaClassificationBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         let (prefix, rest) = LanguagePrefix::parse(body, "clsf")?;
         need_in(rest, BOX_TYPE_SIZE + U16_LEN, "clsf")?;
+        let text = &rest[BOX_TYPE_SIZE + U16_LEN..];
+        let (info, tail) = text.split_at(text_len(text));
         let mut entity = [0u8; BOX_TYPE_SIZE];
         entity.copy_from_slice(&rest[..BOX_TYPE_SIZE]);
         Ok(Self {
             prefix,
             classification_entity: entity,
             classification_table: be_u16(rest, BOX_TYPE_SIZE, "clsf table")?,
-            classification_info: text_to_end(&rest[BOX_TYPE_SIZE + 2..]),
+            classification_info: info.to_vec(),
+            terminator_and_padding: tail.to_vec(),
         })
     }
 }
@@ -1553,7 +1577,7 @@ impl Serialize for MediaClassificationBox {
                 + BOX_TYPE_SIZE
                 + U16_LEN
                 + self.classification_info.len()
-                + 1,
+                + self.terminator_and_padding.len(),
         )
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
@@ -1566,8 +1590,8 @@ impl Serialize for MediaClassificationBox {
         c += U16_LEN;
         buf[c..c + self.classification_info.len()].copy_from_slice(&self.classification_info);
         c += self.classification_info.len();
-        buf[c] = 0;
-        Ok(c + 1)
+        buf[c..c + self.terminator_and_padding.len()].copy_from_slice(&self.terminator_and_padding);
+        Ok(c + self.terminator_and_padding.len())
     }
 }
 
@@ -1578,6 +1602,7 @@ impl Serialize for MediaClassificationBox {
 pub struct CollectionNameBox {
     prefix: LanguagePrefix,
     name: Vec<u8>,
+    terminator_and_padding: Vec<u8>,
 }
 
 impl CollectionNameBox {
@@ -1592,7 +1617,14 @@ impl CollectionNameBox {
                 language: 0,
             },
             name,
+            terminator_and_padding: Vec::from(TEXT_TERMINATOR),
         }
+    }
+
+    /// The bytes after the name as read: the terminator, then any padding.
+    #[must_use]
+    pub fn terminator_and_padding(&self) -> &[u8] {
+        &self.terminator_and_padding
     }
 
     /// The null-terminated collection name, terminator excluded.
@@ -1610,9 +1642,11 @@ impl CollectionNameBox {
     /// Parse the payload after the box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         let (prefix, rest) = LanguagePrefix::parse(body, "coll")?;
+        let (name, tail) = rest.split_at(text_len(rest));
         Ok(Self {
             prefix,
-            name: text_to_end(rest),
+            name: name.to_vec(),
+            terminator_and_padding: tail.to_vec(),
         })
     }
 }
@@ -1620,7 +1654,12 @@ impl CollectionNameBox {
 impl Serialize for CollectionNameBox {
     type Error = Error;
     fn serialized_len(&self) -> usize {
-        box_len(BOX_HEADER_MIN_SIZE + LanguagePrefix::serialized_len() + self.name.len() + 1)
+        box_len(
+            BOX_HEADER_MIN_SIZE
+                + LanguagePrefix::serialized_len()
+                + self.name.len()
+                + self.terminator_and_padding.len(),
+        )
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
@@ -1628,8 +1667,8 @@ impl Serialize for CollectionNameBox {
         let mut c = self.prefix.write(buf, &COLL, need)?;
         buf[c..c + self.name.len()].copy_from_slice(&self.name);
         c += self.name.len();
-        buf[c] = 0;
-        Ok(c + 1)
+        buf[c..c + self.terminator_and_padding.len()].copy_from_slice(&self.terminator_and_padding);
+        Ok(c + self.terminator_and_padding.len())
     }
 }
 
@@ -1640,6 +1679,7 @@ impl Serialize for CollectionNameBox {
 pub struct KeywordsBox {
     prefix: LanguagePrefix,
     keywords: Vec<Vec<u8>>,
+    terminators_and_padding: Vec<Vec<u8>>,
 }
 
 impl KeywordsBox {
@@ -1653,8 +1693,18 @@ impl KeywordsBox {
                 pad: false,
                 language: 0,
             },
+            terminators_and_padding: keywords
+                .iter()
+                .map(|_| Vec::from(TEXT_TERMINATOR))
+                .collect(),
             keywords,
         }
+    }
+
+    /// The bytes after each keyword as read: its terminator, then any padding.
+    #[must_use]
+    pub fn terminators_and_padding(&self) -> &[Vec<u8>] {
+        &self.terminators_and_padding
     }
 
     /// The keyword texts, terminators excluded.
@@ -1680,6 +1730,7 @@ impl KeywordsBox {
             1,
             count,
         ));
+        let mut tails = Vec::with_capacity(keywords.capacity());
         for _ in 0..count {
             let Some(&size) = rest.get(cursor) else {
                 return Err(Error::BufferTooShort(
@@ -1701,17 +1752,28 @@ impl KeywordsBox {
                     },
                 ));
             };
-            keywords.push(text_to_end(slice));
+            let (keyword, tail) = slice.split_at(text_len(slice));
+            keywords.push(keyword.to_vec());
+            tails.push(tail.to_vec());
             cursor = end;
         }
-        Ok(Self { prefix, keywords })
+        Ok(Self {
+            prefix,
+            keywords,
+            terminators_and_padding: tails,
+        })
     }
 }
 
 impl Serialize for KeywordsBox {
     type Error = Error;
     fn serialized_len(&self) -> usize {
-        let entries: usize = self.keywords.iter().map(|k| 1 + k.len() + 1).sum();
+        let entries: usize = self
+            .keywords
+            .iter()
+            .zip(&self.terminators_and_padding)
+            .map(|(k, tail)| 1 + k.len() + tail.len())
+            .sum();
         box_len(BOX_HEADER_MIN_SIZE + LanguagePrefix::serialized_len() + 1 + entries)
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
@@ -1722,15 +1784,15 @@ impl Serialize for KeywordsBox {
             .map_err(|_| Error::InvalidInput("kywd keyword count does not fit in 8 bits"))?;
         buf[c] = count;
         c += 1;
-        for keyword in &self.keywords {
-            let size = u8::try_from(keyword.len() + 1)
+        for (keyword, tail) in self.keywords.iter().zip(&self.terminators_and_padding) {
+            let size = u8::try_from(keyword.len() + tail.len())
                 .map_err(|_| Error::InvalidInput("kywd keyword does not fit in 8 bits"))?;
             buf[c] = size;
             c += 1;
             buf[c..c + keyword.len()].copy_from_slice(keyword);
             c += keyword.len();
-            buf[c] = 0;
-            c += 1;
+            buf[c..c + tail.len()].copy_from_slice(tail);
+            c += tail.len();
         }
         Ok(c)
     }
@@ -1745,6 +1807,7 @@ pub struct MediaRatingBox {
     rating_entity: [u8; BOX_TYPE_SIZE],
     rating_criteria: [u8; BOX_TYPE_SIZE],
     rating_info: Vec<u8>,
+    terminator_and_padding: Vec<u8>,
 }
 
 impl MediaRatingBox {
@@ -1765,7 +1828,15 @@ impl MediaRatingBox {
             rating_entity,
             rating_criteria,
             rating_info,
+            terminator_and_padding: Vec::from(TEXT_TERMINATOR),
         }
+    }
+
+    /// The bytes after the rating text as read: the terminator, then any
+    /// padding the writer added (empty when the text ran to the end of the box).
+    #[must_use]
+    pub fn terminator_and_padding(&self) -> &[u8] {
+        &self.terminator_and_padding
     }
 
     /// The rating entity four-CC.
@@ -1780,7 +1851,8 @@ impl MediaRatingBox {
         self.rating_criteria
     }
 
-    /// The null-terminated rating text, terminator excluded.
+    /// The rating text (UTF-8, or UTF-16 with its byte order mark), terminator
+    /// excluded.
     #[must_use]
     pub fn rating_info(&self) -> &[u8] {
         &self.rating_info
@@ -1800,11 +1872,14 @@ impl MediaRatingBox {
         entity.copy_from_slice(&rest[..BOX_TYPE_SIZE]);
         let mut criteria = [0u8; BOX_TYPE_SIZE];
         criteria.copy_from_slice(&rest[BOX_TYPE_SIZE..U64_LEN]);
+        let text = &rest[U64_LEN..];
+        let (info, tail) = text.split_at(text_len(text));
         Ok(Self {
             prefix,
             rating_entity: entity,
             rating_criteria: criteria,
-            rating_info: text_to_end(&rest[U64_LEN..]),
+            rating_info: info.to_vec(),
+            terminator_and_padding: tail.to_vec(),
         })
     }
 }
@@ -1817,7 +1892,7 @@ impl Serialize for MediaRatingBox {
                 + LanguagePrefix::serialized_len()
                 + U64_LEN
                 + self.rating_info.len()
-                + 1,
+                + self.terminator_and_padding.len(),
         )
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
@@ -1830,8 +1905,8 @@ impl Serialize for MediaRatingBox {
         c += BOX_TYPE_SIZE;
         buf[c..c + self.rating_info.len()].copy_from_slice(&self.rating_info);
         c += self.rating_info.len();
-        buf[c] = 0;
-        Ok(c + 1)
+        buf[c..c + self.terminator_and_padding.len()].copy_from_slice(&self.terminator_and_padding);
+        Ok(c + self.terminator_and_padding.len())
     }
 }
 

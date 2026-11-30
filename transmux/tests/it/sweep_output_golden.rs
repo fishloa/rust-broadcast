@@ -117,6 +117,30 @@ fn sample_timing_debug(s: &str) -> String {
 /// itself is unchanged. `degraded` is the last field; the TS demux now fills
 /// it (continuity gaps on `m6-single.ts`), which is pinned by
 /// `ts_sync_loss_degraded.rs` instead.
+/// `HEVCConfigurationBox` gained `reserved: HvcCReserved { .. }` (the hvcC
+/// reserved runs carried as read, #4304), which renders in `Debug`. The
+/// goldens were captured before the field existed, and every source file these
+/// goldens read carries the all-ones runs the field defaults to, so dropping
+/// the field keeps each hash proving the demux output itself is unchanged.
+fn no_hvcc_reserved_debug(s: &str) -> String {
+    const FIELD: &str = ", reserved: HvcCReserved { ";
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(at) = rest.find(FIELD) {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + FIELD.len()..];
+        match after.find(" }") {
+            Some(end) => rest = &after[end + " }".len()..],
+            None => {
+                rest = &rest[at..];
+                break;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn media_debug(media: &test_harness::collect::Collected) -> String {
     // The collected form moved out of the library and was renamed; the goldens
     // were captured with the old type names in `Debug`, so normalise them back
@@ -124,6 +148,7 @@ fn media_debug(media: &test_harness::collect::Collected) -> String {
     let rendered = format!("{media:?}")
         .replace("CollectedTrack", "Track")
         .replace("Collected", "Media");
+    let rendered = no_hvcc_reserved_debug(&rendered);
     let s = legacy_pcr_debug(&legacy_pid_debug(&no_track_encryption_debug(
         &no_protection_debug(&no_display_debug(&sample_timing_debug(&no_trim_debug(
             &legacy_data_config_debug(&rendered),

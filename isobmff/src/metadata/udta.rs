@@ -57,13 +57,12 @@ pub struct UdtaText {
     pub key: [u8; BOX_TYPE_SIZE],
     /// The language-tagged strings, in wire order.
     pub translations: Vec<UdtaTextTranslation>,
-    /// Whether a plain (non-`©`) atom's text carried its NUL terminator.
+    /// The bytes after a plain (non-`©`) atom's text as read: the terminator
+    /// and any padding after it, empty when the file omitted the terminator.
     ///
     /// The international form's translations each carry their own length, so
-    /// this is unread there; a plain atom is a single NUL-terminated string
-    /// (the module doc), and a file that omitted the NUL must not gain one on
-    /// a rewrite.
-    pub plain_nul_terminated: bool,
+    /// this is unread there.
+    pub plain_tail: Vec<u8>,
 }
 
 impl UdtaText {
@@ -83,7 +82,7 @@ impl UdtaText {
             self.translations
                 .first()
                 .map_or(0, |translation| translation.value.len())
-                + usize::from(self.plain_nul_terminated)
+                + self.plain_tail.len()
         }
     }
 }
@@ -113,10 +112,8 @@ impl Serialize for UdtaText {
         } else if let Some(translation) = self.translations.first() {
             buf[cursor..cursor + translation.value.len()].copy_from_slice(&translation.value);
             cursor += translation.value.len();
-            if self.plain_nul_terminated {
-                buf[cursor] = 0;
-                cursor += 1;
-            }
+            buf[cursor..cursor + self.plain_tail.len()].copy_from_slice(&self.plain_tail);
+            cursor += self.plain_tail.len();
         }
         Ok(cursor)
     }
@@ -474,15 +471,23 @@ fn parse_text(key: [u8; BOX_TYPE_SIZE], body: &[u8]) -> Result<UdtaText> {
     if key[0] == super::COPYRIGHT_SIGN {
         parse_international_text(key, body)
     } else {
-        let terminator = body.iter().position(|byte| *byte == 0);
-        let text = terminator.map_or(body, |end| &body[..end]);
+        let (text, tail) = body.split_at(crate::threegpp::text_len(body));
+        // Only zero padding after the terminator is carried; any other
+        // trailing byte means this is not a plain text atom (a language-tagged
+        // 3GPP form, say), so the tail is cut to the terminator and the atom
+        // stays opaque because it does not reproduce.
+        let tail = if tail.iter().all(|byte| *byte == 0) {
+            tail
+        } else {
+            &tail[..tail.len().min(1)]
+        };
         Ok(UdtaText {
             key,
             translations: alloc::vec![UdtaTextTranslation {
                 language: 0,
                 value: text.to_vec(),
             }],
-            plain_nul_terminated: terminator.is_some(),
+            plain_tail: tail.to_vec(),
         })
     }
 }
@@ -511,7 +516,7 @@ fn parse_international_text(key: [u8; BOX_TYPE_SIZE], body: &[u8]) -> Result<Udt
     Ok(UdtaText {
         key,
         translations,
-        plain_nul_terminated: false,
+        plain_tail: Vec::new(),
     })
 }
 

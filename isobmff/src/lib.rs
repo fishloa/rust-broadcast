@@ -291,7 +291,7 @@ pub use flac::{
 pub use hdr_boxes::{
     CLLI_FOURCC, ChromaticityXy, ContentLightLevel, MDCV_FOURCC, MasteringDisplayColourVolume,
 };
-pub use hevc_config::{HEVCConfigurationBox, HEVCDecoderConfigurationRecord};
+pub use hevc_config::{HEVCConfigurationBox, HEVCDecoderConfigurationRecord, HvcCReserved};
 pub use image::{
     AuxiliaryTypeProperty, Av1LayeredImageIndexingProperty, DerivedImage, GainMapChannel,
     GainMapField, GainMapMetadata, IdentityDerivation, ImageGrid, ImageMirror, ImageMirrorAxis,
