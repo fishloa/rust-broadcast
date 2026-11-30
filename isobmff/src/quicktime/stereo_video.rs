@@ -282,8 +282,8 @@ impl<'a> Parse<'a> for StereoViewInformationBox {
         let fixed = FULLBOX_EXTRA_SIZE + STRI_FLAGS_LEN;
         need_in(body, fixed, "stri flag byte")?;
         let mut bits = BitReader::new(&body[FULLBOX_EXTRA_SIZE..fixed]);
-        let reserved =
-            u8::try_from(bits.read_bits(STRI_RESERVED_BITS).map_err(stri_bits)?).unwrap_or(u8::MAX);
+        let reserved = u8::try_from(bits.read_bits(STRI_RESERVED_BITS).map_err(stri_bits)?)
+            .map_err(|_| Error::InvalidInput("stri reserved bits"))?;
         Ok(Self {
             version,
             flags,
@@ -474,6 +474,17 @@ pub enum StereoViewChild {
 }
 
 impl StereoViewChild {
+    /// The child's box type as text (`"other"` for a verbatim child).
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Must(_) => "must",
+            Self::Stri(_) => "stri",
+            Self::Hero(_) => "hero",
+            Self::Other(_) => "other",
+        }
+    }
+
     fn from_child(child: OpaqueBox) -> Self {
         if !plain_header(&child) {
             return Self::Other(child);
@@ -505,6 +516,8 @@ impl StereoViewChild {
         }
     }
 }
+
+broadcast_core::impl_spec_display!(StereoViewChild);
 
 /// The stereo view box (`eyes`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -618,6 +631,16 @@ pub enum VideoExtendedUsageChild {
 }
 
 impl VideoExtendedUsageChild {
+    /// The child's box type as text (`"other"` for a verbatim child).
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Must(_) => "must",
+            Self::Eyes(_) => "eyes",
+            Self::Other(_) => "other",
+        }
+    }
+
     fn from_child(child: OpaqueBox) -> Self {
         if !plain_header(&child) {
             return Self::Other(child);
@@ -654,6 +677,8 @@ impl VideoExtendedUsageChild {
         }
     }
 }
+
+broadcast_core::impl_spec_display!(VideoExtendedUsageChild);
 
 /// The video extended usage box (`vexu`), a visual sample entry extension.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

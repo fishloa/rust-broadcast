@@ -274,6 +274,20 @@ impl VideoExtension {
         })
     }
 
+    /// The extension's box type as text.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Colr(_) => "colr",
+            Self::Fiel(_) => "fiel",
+            Self::Pasp(_) => "pasp",
+            Self::Clap(_) => "clap",
+            Self::Gama(_) => "gama",
+            Self::Sgbt(_) => "sgbt",
+            Self::Chrm(_) => "chrm",
+        }
+    }
+
     /// The extension's four-CC.
     #[must_use]
     pub const fn fourcc(&self) -> [u8; BOX_TYPE_SIZE] {
@@ -306,6 +320,8 @@ impl VideoExtension {
         Ok(OpaqueBox::new(self.fourcc(), self.to_body()?))
     }
 }
+
+broadcast_core::impl_spec_display!(VideoExtension);
 
 #[cfg(test)]
 mod tests {
