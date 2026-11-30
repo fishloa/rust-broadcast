@@ -6,6 +6,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- The cookie jar, challenge and nonce limits are the caller's, with no library default (#4392): `AuthState::new` takes an `AuthLimits` (cookie bytes, cookie count, path bytes, `Cookie` header bytes, challenges per response); `parse_challenges` takes `max_challenges` (`challenge::MAX_CHALLENGES` is gone); Digest verifiers are built with `Verifier::digest(username, password, realm, DigestLimits { nonce_lifetime, nc_capacity })`, `Verifier::new` refuses `Credentials::Digest` with `Error::DigestLimitsRequired`, and `DIGEST_NONCE_LIFETIME`, `DIGEST_NC_TRACK_CAP` and `with_digest_nc_capacity` are deleted.
+
+### Changed
+
+- The same-origin test is `broadcast_common::url_ref::same_origin` (#4437).
+
+
 ### Fixed
 
 - Signed-URL expiry is decided by the `Verifier`'s clock (`with_clock`) instead of a second read of the system clock (#4428).

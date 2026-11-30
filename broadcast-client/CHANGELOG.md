@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `Config::auth_limits` and `DEFAULT_AUTH_LIMITS`: the cookie-jar and challenge bounds handed to `broadcast_auth::AuthState` (#4392).
+
+
 ### Breaking
 
 - The Smooth source paces its own retries from `Config::backoff` and the server's `Retry-After` (the engine emits `Output::Retry`), and a backoff the retry schedule refuses is `Error::InvalidConfig(ConfigField::Backoff)` at `Session::open`, like HLS and DASH, instead of a fatal event after open. A `429`/`503` `Retry-After` on a Smooth fetch now delays the retry.

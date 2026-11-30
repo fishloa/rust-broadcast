@@ -184,15 +184,6 @@ pub(crate) fn etag_of(h: &HeaderMap) -> Option<String> {
         .map(|e| etag_opaque(&e))
 }
 
-/// Whether `target` (an absolute URL, or a relative reference such as a
-/// `Location` value) addresses the same origin (scheme, host, port; RFC 6454
-/// §4) as `endpoint`. A bearer token configured for `endpoint` must never be
-/// sent anywhere else (issue #1142), so anything that does not parse is
-/// treated as a different origin.
-pub(crate) fn same_origin(base: &url::Url, target: &url::Url) -> bool {
-    base.origin() == target.origin()
-}
-
 /// A `Retry-After: <seconds>` typed header.
 pub(crate) fn retry_after(delay: Duration) -> RetryAfter {
     RetryAfter::delay(delay)
@@ -285,7 +276,7 @@ mod tests {
             HeaderValue::from_static("/resource"),
         );
         let resolved = location_of(&endpoint, &headers).expect("a relative Location resolves");
-        assert!(same_origin(&endpoint, &resolved));
+        assert!(broadcast_common::url_ref::same_origin(&endpoint, &resolved));
         let mut bad = HeaderMap::new();
         if let Ok(value) = HeaderValue::from_str("/re\nsource") {
             bad.insert(http::header::LOCATION, value);

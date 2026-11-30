@@ -4,6 +4,11 @@
 
 ### Changed
 
+- Digest verifiers are built with `config::DEFAULT_DIGEST_LIMITS` (one hour nonce lifetime, 65 536 replay pairs: the values the library used to fix), as `broadcast-auth` now takes them from the caller (#4392).
+
+
+### Changed
+
 - Every `broadcast-client` pull session (HLS, DASH, Smooth, TS-HTTP, RTSP) is configured with the route's `healthy_connection` span (`ReconnectPacing`), so the client's retry series restarts after the span the multimux configuration names; the default is unchanged (30 s).
 - The pull-session verdict maps `broadcast_client::AttemptFailure` to a `MultimuxError`; the event matching and the `"DESCRIBE"`/`"SETUP"`/`"PLAY"` string matching are gone.
 

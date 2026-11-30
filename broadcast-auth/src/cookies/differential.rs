@@ -4,6 +4,8 @@ use alloc::vec::Vec;
 
 use url::Url;
 
+use crate::auth::TEST_LIMITS;
+
 use super::{CookieJar, legacy::CookieJar as LegacyJar};
 
 const SECOND_US: u64 = 1_000_000;
@@ -509,7 +511,7 @@ fn run(c: &Case) -> (Option<String>, Option<String>) {
     let response = parse(c.response);
     let probe = parse(c.probe);
     let mut old = LegacyJar::new(origin.origin());
-    let mut new = CookieJar::new(&origin);
+    let mut new = CookieJar::new(&origin, TEST_LIMITS);
     old.receive(&response, &headers(c.line), 0);
     new.receive(&response, &headers(c.line), 0);
     (
@@ -625,7 +627,7 @@ fn every_decision_is_exercised_and_really_differs() {
 #[test]
 fn foreign_domain_cookie_is_refused_not_merely_unmatched() {
     let origin = parse("http://example.com/");
-    let mut jar = CookieJar::new(&origin);
+    let mut jar = CookieJar::new(&origin, TEST_LIMITS);
     jar.receive(&origin, &headers("a=1; Domain=other.com"), 0);
     jar.receive(&origin, &headers("b=2; Domain=example.com"), 0);
     assert_eq!(

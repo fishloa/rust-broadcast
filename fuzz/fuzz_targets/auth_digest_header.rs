@@ -1,6 +1,7 @@
 #![no_main]
 
-use broadcast_auth::{Credentials, RequestContext, Verifier};
+use broadcast_auth::{DigestLimits, RequestContext, Verifier};
+use std::time::Duration;
 use libfuzzer_sys::fuzz_target;
 
 // Fuzz `broadcast-auth`'s server-side Digest `Authorization` header parser:
@@ -12,12 +13,14 @@ fuzz_target!(|data: &[u8]| {
     let Ok(header) = core::str::from_utf8(data) else {
         return;
     };
-    let Ok(verifier) = Verifier::new(
-        Credentials::Digest {
-            username: "admin".into(),
-            password: "pw".into(),
-        },
+    let Ok(verifier) = Verifier::digest(
+        "admin",
+        "pw",
         "r",
+        DigestLimits {
+            nonce_lifetime: Duration::from_secs(3600),
+            nc_capacity: 65_536,
+        },
     ) else {
         return;
     };
