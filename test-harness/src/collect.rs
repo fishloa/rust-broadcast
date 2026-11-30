@@ -1272,7 +1272,7 @@ pub fn media_from_matroska_with_policy(
 ) -> Result<Collected, transmux::Error> {
     use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
     let total_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    let config = MatroskaDemuxConfig::default().with_total_len(Some(total_len));
+    let config = MatroskaDemuxConfig::new(64 << 20).with_total_len(Some(total_len));
     let mut demux = match mode {
         CollectMode::Seekable => MatroskaDemux::seekable(config),
         CollectMode::Sequential { .. } => MatroskaDemux::sequential(config),

@@ -1702,6 +1702,10 @@ const DEFAULT_MOVIE_TIMESCALE_TS: Timescale = broadcast_core::timescale!(DEFAULT
 /// Bytes read from an input to answer one container probe step.
 const PROBE_STEP_BYTES: usize = 4096;
 
+/// The CLI's bound on Matroska Blocks held behind an earlier track that has
+/// not been announced: 64 MiB.
+const CLI_MATROSKA_MAX_HELD_BYTES: usize = 64 << 20;
+
 /// The CLI's Program Stream bounds: a 1 MiB codec probe, 4096 samples or
 /// 256 MiB held per stream before its track is announced, and a 64 MiB
 /// largest access unit (the values the demuxer used before they became the
@@ -1876,8 +1880,9 @@ fn drive_seekable<R: Read + Seek>(
             Ok(())
         }
         Container::WebM => {
-            let mut demux =
-                MatroskaDemux::seekable(MatroskaDemuxConfig::default().with_total_len(total_len));
+            let mut demux = MatroskaDemux::seekable(
+                MatroskaDemuxConfig::new(CLI_MATROSKA_MAX_HELD_BYTES).with_total_len(total_len),
+            );
             loop {
                 while let Some(event) = demux.poll() {
                     sink(event, Some(IR_TIMESCALE))?;
@@ -1989,7 +1994,8 @@ fn drive_forward<R: Read>(
             Ok(())
         }
         Container::WebM => {
-            let mut demux = MatroskaDemux::sequential(MatroskaDemuxConfig::default());
+            let mut demux =
+                MatroskaDemux::sequential(MatroskaDemuxConfig::new(CLI_MATROSKA_MAX_HELD_BYTES));
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {

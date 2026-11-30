@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   feed size stay with the caller). The HLS, DASH and Smooth clients each
   carried their own copy of this fold (issue #4244).
 ### Breaking
+- `MatroskaDemuxConfig` has no `Default`: `MatroskaDemuxConfig::new(max_held_bytes)` takes the caller's bound on Blocks held while an earlier-declared track has not been announced (#4339).
 - `CaptionDetector::observe(sample_data, findings)` adds the caption SEI structures it could not parse in that sample to the caller's `findings`; the detector keeps none, and `CaptionDetector::take_findings` is removed (#4346).
 - `StreamingPsDemux::new` takes the caller's `PsDemuxLimits` (`with_limits` and `Default` are removed), and `PsDemuxLimits` has no default: `PsDemuxLimits::new(max_probe_bytes, max_held_samples, max_held_bytes, max_unit_bytes, scanner)` takes every bound. `max_held_bytes` and `max_unit_bytes` are new; the 64 MiB access-unit cap is now `max_unit_bytes`. `ps_demux::PsLimits` re-exports the scanner bounds (#4334, #4335, #4336, #4337).
 - `flv` keeps only the IR bridge: the FLV tag-body syntax (typed video and
@@ -108,6 +109,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `FlvMuxStage::with_metadata_body` writes a caller's body back verbatim.
 
 ### Fixed
+- `MatroskaDemux` no longer holds every Block of the later tracks while an earlier-declared track sends nothing (#4339): past the caller's `max_held_bytes` a silent track is announced from its declared config (or dropped with a `TrackDropped` damage when its config needs a frame it has not sent), and the held Blocks flow.
 - SEI parse findings no longer build up for the life of a stream (#4346): `Mp4Demux` reports an in-band track's per-sample SEI findings as damage with that sample, and `StreamingPsDemux` drains its display tracker's findings with the stream's other damage.
 - `RtpStreamDepacketiser` remembers the presentation times of the newest reorder window plus reorder depth of access units only: a wire timestamp that keeps falling no longer grows that table for the life of the session (#4344).
 - `Mp4Demux` no longer fails the whole demux on a sample in a fragment-level `seig` group: that track is dropped (a `TrackDropped` damage for it, and `TrackRemoved` when it was announced) and the other tracks play on. Rotated keys are still not decrypted (#4461).

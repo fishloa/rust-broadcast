@@ -59,6 +59,10 @@ const DEFAULT_START_WINDOW_BYTES: usize = 16 * BYTES_PER_MIB;
 /// above the deepest decoder reorder (16 frames).
 const DEFAULT_PTS_WINDOW: usize = 64;
 
+/// Default bound on Matroska Blocks held behind an earlier track that has not
+/// been announced ([`MatroskaDemuxConfig::new`]).
+const DEFAULT_MATROSKA_MAX_HELD_BYTES: usize = 64 * BYTES_PER_MIB;
+
 /// Default [`FileStreamLimits::ps`].
 const DEFAULT_PS_LIMITS: PsDemuxLimits = PsDemuxLimits::new(
     BYTES_PER_MIB,
@@ -149,7 +153,7 @@ impl Default for FileStreamLimits {
             start_window_bytes: DEFAULT_START_WINDOW_BYTES,
             pts_window: DEFAULT_PTS_WINDOW,
             mp4: Mp4DemuxConfig::default(),
-            matroska: MatroskaDemuxConfig::default(),
+            matroska: MatroskaDemuxConfig::new(DEFAULT_MATROSKA_MAX_HELD_BYTES),
             ps: DEFAULT_PS_LIMITS,
         }
     }
