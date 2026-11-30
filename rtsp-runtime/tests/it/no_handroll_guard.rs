@@ -35,8 +35,8 @@ const ALLOW: &[(&str, &str, usize, usize, &str)] = &[
     (
         "src/framing.rs",
         "\\r\\n\\r\\n",
-        27,
-        27,
+        29,
+        29,
         "bounded framing check (finds the header terminator to enforce the 64 KiB cap and parse once); all header/body interpretation stays in rtsp_types",
     ),
 ];

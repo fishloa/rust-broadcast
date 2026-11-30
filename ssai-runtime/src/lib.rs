@@ -18,5 +18,5 @@ pub use error::{Error, Result};
 pub use playlist::{
     INTERSTITIAL_CLASS, InterstitialDateRange, SessionPlaylistBase, render_session_playlist,
 };
-pub use session::{BreakState, DEFAULT_MAX_SESSIONS, SessionStore};
+pub use session::{BreakState, SessionLimits, SessionStore};
 pub use splice::{ConditionedSplicePoint, SnapDirection, condition_splice_point};

@@ -289,6 +289,10 @@ impl EncryptConfig {
 /// property of the key, not of any one call (see [`IvGen`]), so reuse one
 /// stage across every stream segment that shares the key. [`CencEncryptStage::resume`]
 /// reconstructs the counter state from a persisted [`CencEncryptStage::next_counter`].
+///
+/// Overlap detection is O(1) under [`IvGen::Counter`] (one high-water mark);
+/// under [`IvGen::Explicit`] it holds one range per listed IV, so the caller's
+/// list bounds it and a sample past the list is refused.
 pub struct CencEncryptStage {
     key: [u8; KEY_LEN],
     cfg: EncryptConfig,
@@ -296,6 +300,7 @@ pub struct CencEncryptStage {
     next_counter: u64,
     explicit_pos: usize,
     ranges: BTreeMap<u128, u128>,
+    counter_end: u128,
     tracks: BTreeMap<TrackId, Option<NalCodec>>,
     ready: VecDeque<MuxInput>,
 }
@@ -365,6 +370,7 @@ impl CencEncryptStage {
             next_counter,
             explicit_pos: 0,
             ranges: BTreeMap::new(),
+            counter_end: 0,
             tracks: BTreeMap::new(),
             ready: VecDeque::new(),
         })
@@ -491,6 +497,13 @@ impl CencEncryptStage {
         let end = start.checked_add(blocks).ok_or(Error::InvalidInput(
             "CENC AES-CTR counter block range overflows 128 bits",
         ))?;
+        if matches!(self.cfg.iv, IvGen::Counter) {
+            if self.counter_end > start {
+                return Err(Error::InvalidInput(CTR_OVERLAP));
+            }
+            self.counter_end = end;
+            return Ok(());
+        }
         if let Some((_, previous_end)) = self.ranges.range(..=start).next_back()
             && *previous_end > start
         {
@@ -503,6 +516,16 @@ impl CencEncryptStage {
         }
         self.ranges.insert(start, end);
         Ok(())
+    }
+
+    #[cfg(test)]
+    fn recorded_ranges(&self) -> usize {
+        self.ranges.len()
+    }
+
+    #[cfg(test)]
+    fn counter_high_water(&self) -> u128 {
+        self.counter_end
     }
 }
 
@@ -1028,6 +1051,100 @@ mod tests {
         let mut stage = CencEncryptStage::new(KEY, cfg).expect("config");
         let err = drive(&mut stage, &media).expect_err("overlapping ranges");
         assert!(matches!(err, Error::InvalidInput(_)), "got {err:?}");
+    }
+
+    const LONG_RUN_SAMPLES: usize = 2_000;
+
+    #[test]
+    fn counter_mode_keeps_constant_overlap_state_over_a_long_run() {
+        let media = clear_media();
+        let track = &media.tracks[0];
+        let id = track.spec.track_id;
+        let template = crate::Sample::timed(alloc::vec![0u8; 16], 0, 0, None);
+        let mut cfg = cenc_cfg();
+        cfg.subsample = SubsamplePolicy::WholeSample;
+        let mut stage = CencEncryptStage::new(KEY, cfg).expect("config");
+        stage
+            .feed(
+                MuxInput::Track(Box::new(track.spec.clone())),
+                Timestamp::ZERO,
+            )
+            .expect("track");
+        for _ in 0..LONG_RUN_SAMPLES {
+            stage
+                .feed(
+                    MuxInput::Sample {
+                        track: id,
+                        sample: template.clone(),
+                    },
+                    Timestamp::ZERO,
+                )
+                .expect("sample");
+            while stage.poll().is_some() {}
+        }
+        assert_eq!(stage.next_counter(), LONG_RUN_SAMPLES as u64);
+        assert_eq!(stage.recorded_ranges(), 0);
+        assert!(stage.counter_high_water() > 0);
+    }
+
+    #[test]
+    fn explicit_mode_map_is_bounded_by_the_callers_list() {
+        const LIST: usize = 64;
+        let media = clear_media();
+        let track = &media.tracks[0];
+        let id = track.spec.track_id;
+        let ivs: Vec<Vec<u8>> = (0..LIST)
+            .map(|i| ((i as u64) << 32).to_be_bytes().to_vec())
+            .collect();
+        let mut cfg = cenc_cfg();
+        cfg.subsample = SubsamplePolicy::WholeSample;
+        cfg.iv = IvGen::Explicit(ivs);
+        let mut stage = CencEncryptStage::new(KEY, cfg).expect("config");
+        stage
+            .feed(
+                MuxInput::Track(Box::new(track.spec.clone())),
+                Timestamp::ZERO,
+            )
+            .expect("track");
+        let template = crate::Sample::timed(alloc::vec![0u8; 16], 0, 0, None);
+        for _ in 0..LIST {
+            stage
+                .feed(
+                    MuxInput::Sample {
+                        track: id,
+                        sample: template.clone(),
+                    },
+                    Timestamp::ZERO,
+                )
+                .expect("sample");
+        }
+        assert_eq!(stage.recorded_ranges(), LIST);
+        let beyond = stage.feed(
+            MuxInput::Sample {
+                track: id,
+                sample: template,
+            },
+            Timestamp::ZERO,
+        );
+        assert!(
+            matches!(beyond, Err(Error::CencIvList { .. })),
+            "{beyond:?}"
+        );
+        assert_eq!(stage.recorded_ranges(), LIST);
+    }
+
+    #[test]
+    fn counter_mode_still_refuses_a_reused_counter_range() {
+        let mut stage = CencEncryptStage::new(KEY, cenc_cfg()).expect("config");
+        let iv = 5u64.to_be_bytes();
+        stage.check_ctr_range(&iv, 32, &[]).expect("first");
+        let earlier = 4u64.to_be_bytes();
+        stage
+            .check_ctr_range(&earlier, 32, &[])
+            .expect_err("a counter behind the high-water mark");
+        stage
+            .check_ctr_range(&iv, 32, &[])
+            .expect_err("the same counter again");
     }
 
     #[test]

@@ -123,7 +123,7 @@ const FINGERPRINT_LEN: usize = 32;
 /// per checklist set, "specifically to bound" the amplification-style issue
 /// in §19.5.1). The spec requires this limit be configurable, so it is not
 /// hardcoded: it is only the default a caller passes as
-/// [`MediaTransportConfig::max_remote_candidates`]. `rtc-ice` 0.20.0 has no
+/// [`MediaTransportBounds::max_remote_candidates`]. `rtc-ice` 0.20.0 has no
 /// pair cap of its own, so it is enforced here on remote candidates instead:
 /// since local candidates are the small, fixed set this crate gathers per
 /// transport (host + at most one server-reflexive candidate), bounding
@@ -348,11 +348,19 @@ pub struct MediaTransportConfig {
     /// A STUN server to gather a server-reflexive candidate from, if any
     /// (RFC 8445 §5.1.1.2). `None` gathers a host candidate only.
     pub stun_server: Option<SocketAddr>,
-    /// The cap on remote ICE candidates [`MediaTransport::add_remote_candidate`]
-    /// admits before it starts rejecting further ones (RFC 8445 §6.1.2.5,
-    /// which requires a configurable, enforced limit — see
-    /// [`MAX_REMOTE_CANDIDATES`] for the recommended default and the
-    /// amplification concern it bounds).
+}
+
+/// What a [`MediaTransport`] is built against, both chosen by the caller: the clock origin its
+/// [`Timestamp`]s count from, and the cap on remote ICE candidates
+/// [`MediaTransport::add_remote_candidate`] admits before it rejects further ones (RFC 8445
+/// §6.1.2.5 requires a configurable, enforced limit; see [`MAX_REMOTE_CANDIDATES`] for the
+/// recommended value and the amplification concern it bounds).
+#[derive(Debug, Clone, Copy)]
+pub struct MediaTransportBounds {
+    /// The `Instant` a caller's [`Timestamp`] counts from. `rtc-ice` needs `std::time::Instant`,
+    /// so the transport bridges the caller's `now` against this origin; it reads no clock itself.
+    pub epoch: Instant,
+    /// The cap on admitted remote ICE candidates.
     pub max_remote_candidates: usize,
 }
 
@@ -370,15 +378,13 @@ impl core::fmt::Debug for MediaTransportConfig {
             .field("local_setup", &self.local_setup)
             .field("remote_fingerprint", &self.remote_fingerprint)
             .field("stun_server", &self.stun_server)
-            .field("max_remote_candidates", &self.max_remote_candidates)
             .finish()
     }
 }
 
 impl MediaTransportConfig {
     /// Build the transport config from the fields with no sensible default;
-    /// `is_controlling` (`false`), `stun_server` (`None`) and
-    /// `max_remote_candidates` ([`MAX_REMOTE_CANDIDATES`]) default via the
+    /// `is_controlling` (`false`) and `stun_server` (`None`) default via the
     /// `with_*` setters.
     #[must_use]
     pub fn new(
@@ -400,7 +406,6 @@ impl MediaTransportConfig {
             local_setup,
             remote_fingerprint,
             stun_server: None,
-            max_remote_candidates: MAX_REMOTE_CANDIDATES,
         }
     }
 
@@ -415,13 +420,6 @@ impl MediaTransportConfig {
     #[must_use]
     pub fn with_stun_server(mut self, stun_server: SocketAddr) -> Self {
         self.stun_server = Some(stun_server);
-        self
-    }
-
-    /// Set the cap on admitted remote ICE candidates.
-    #[must_use]
-    pub fn with_max_remote_candidates(mut self, max_remote_candidates: usize) -> Self {
-        self.max_remote_candidates = max_remote_candidates;
         self
     }
 }
@@ -724,7 +722,7 @@ pub struct MediaTransport {
     /// with [`Self::stamp_at`]; the `rtc-ice`/`rtc-dtls`/`rtc-stun` core keeps
     /// its own `Instant` arithmetic behind this boundary.
     epoch: Instant,
-    /// This transport's copy of [`MediaTransportConfig::max_remote_candidates`]
+    /// This transport's copy of [`MediaTransportBounds::max_remote_candidates`]
     /// (RFC 8445 §6.1.2.5's configurable cap).
     max_remote_candidates: usize,
     /// Every distinct remote `SocketAddr` already counted toward
@@ -807,7 +805,11 @@ impl MediaTransport {
     /// concrete transport can be built with — see
     /// [`MediaTransportConfig::local_setup`]), or if certificate generation
     /// or ICE/DTLS setup fails.
-    pub fn new(config: MediaTransportConfig, now: Timestamp) -> Result<Self, Error> {
+    pub fn new(
+        config: MediaTransportConfig,
+        now: Timestamp,
+        bounds: MediaTransportBounds,
+    ) -> Result<Self, Error> {
         let remote_fingerprint_digest = parse_fingerprint_value(&config.remote_fingerprint)
             .map_err(|e| Error::Media(e.into()))?;
         if config.local_setup == SetupRole::ActPass {
@@ -842,6 +844,7 @@ impl MediaTransport {
             certificate,
             crypto_provider,
             now,
+            bounds,
         )
     }
 
@@ -863,6 +866,7 @@ impl MediaTransport {
         config: MediaTransportConfig,
         certificate: Certificate,
         now: Timestamp,
+        bounds: MediaTransportBounds,
     ) -> Result<Self, Error> {
         let crypto_provider = default_provider().map_err(|e| {
             Error::Media(MediaError::Other(format!(
@@ -877,6 +881,7 @@ impl MediaTransport {
             certificate,
             crypto_provider,
             now,
+            bounds,
         )
     }
 
@@ -891,11 +896,9 @@ impl MediaTransport {
         certificate: Certificate,
         crypto_provider: Arc<dyn RTCCryptoProvider>,
         now: Timestamp,
+        bounds: MediaTransportBounds,
     ) -> Result<Self, Error> {
-        // The transport's epoch is the real clock at construction and the caller's `now` is read
-        // against it, so a caller's reading (however far ahead it is) is exactly the instant
-        // every internal timer is scheduled from.
-        let epoch = Instant::now();
+        let epoch = bounds.epoch;
         let now = instant_at(epoch, now);
         let is_client = config.local_setup == SetupRole::Active;
 
@@ -1017,7 +1020,7 @@ impl MediaTransport {
             crypto_provider,
             remote_candidate_count: 0,
             epoch,
-            max_remote_candidates: config.max_remote_candidates,
+            max_remote_candidates: bounds.max_remote_candidates,
             known_remote_addrs: HashSet::new(),
             #[cfg(feature = "test-seams")]
             pending_timer_error: None,
@@ -1056,7 +1059,7 @@ impl MediaTransport {
     /// # Errors
     ///
     /// Also returns [`Error::Media`] once
-    /// [`MediaTransportConfig::max_remote_candidates`] remote candidates
+    /// [`MediaTransportBounds::max_remote_candidates`] remote candidates
     /// have already been admitted (RFC 8445 §6.1.2.5) — every candidate past
     /// the cap is rejected, never silently dropped.
     pub fn add_remote_candidate(&mut self, candidate: &str) -> Result<(), Error> {
@@ -1093,7 +1096,7 @@ impl MediaTransport {
     /// candidates are kept (the socket is unchanged); the caller adds the
     /// peer's new remote candidates afterwards with
     /// [`Self::add_remote_candidate`], whose
-    /// [`MediaTransportConfig::max_remote_candidates`] budget starts over.
+    /// [`MediaTransportBounds::max_remote_candidates`] budget starts over.
     ///
     /// `local_ufrag`/`local_pwd` are the credentials this side now
     /// advertises; `remote_ufrag`/`remote_pwd` are the peer's new ones.
@@ -2053,11 +2056,39 @@ mod tests {
     use super::*;
 
     /// The test's own monotonic reading, a second past the transport's epoch.
+    fn test_bounds() -> MediaTransportBounds {
+        MediaTransportBounds {
+            epoch: Instant::now(),
+            max_remote_candidates: MAX_REMOTE_CANDIDATES,
+        }
+    }
+
     fn test_now() -> Timestamp {
         Timestamp::from_micros(TEST_EPOCH_ELAPSED_US)
     }
 
     const TEST_EPOCH_ELAPSED_US: u64 = 1_000_000;
+
+    #[test]
+    fn timers_are_scheduled_from_the_callers_epoch_not_the_clock() {
+        let epoch = Instant::now()
+            .checked_sub(Duration::from_secs(3600))
+            .expect("an hour ago is representable");
+        let mut mt = MediaTransport::new(
+            test_config(SetupRole::Passive),
+            test_now(),
+            MediaTransportBounds {
+                epoch,
+                ..test_bounds()
+            },
+        )
+        .expect("Passive role must build");
+        let due = mt.poll_timeout().expect("ICE schedules a timer");
+        assert!(
+            due < Instant::now(),
+            "{due:?} is not from the caller's epoch"
+        );
+    }
 
     #[test]
     fn setup_role_display_matches_sdp_token() {
@@ -2104,7 +2135,6 @@ mod tests {
             local_setup,
             stun_server: None,
             remote_fingerprint: DUMMY_REMOTE_FINGERPRINT.into(),
-            max_remote_candidates: MAX_REMOTE_CANDIDATES,
         }
     }
 
@@ -2118,7 +2148,7 @@ mod tests {
         );
         let mut cfg = test_config(SetupRole::Active);
         cfg.stun_server = Some("127.0.0.1:3478".parse().unwrap());
-        let mut mt = MediaTransport::new(cfg, t0).unwrap();
+        let mut mt = MediaTransport::new(cfg, t0, test_bounds()).unwrap();
         let d = mt
             .poll_timeout()
             .expect("ICE connectivity checks and the STUN gatherer have timers");
@@ -2138,7 +2168,7 @@ mod tests {
         let t0 = test_now();
         let mut cfg = test_config(SetupRole::Active);
         cfg.stun_server = Some("127.0.0.1:3478".parse().unwrap());
-        let mut mt = MediaTransport::new(cfg, t0).unwrap();
+        let mut mt = MediaTransport::new(cfg, t0, test_bounds()).unwrap();
         let mut last = mt.now_at(t0);
         for _ in 0..6 {
             let Some(d) = mt.poll_timeout() else { return };
@@ -2158,7 +2188,7 @@ mod tests {
     fn local_candidates_lists_the_host_candidate_as_an_attribute_body() {
         let cfg = test_config(SetupRole::Passive);
         let addr = cfg.local_addr;
-        let mt = MediaTransport::new(cfg, test_now()).unwrap();
+        let mt = MediaTransport::new(cfg, test_now(), test_bounds()).unwrap();
         let c = mt.local_candidates();
         assert_eq!(c.len(), 1);
         assert!(
@@ -2181,7 +2211,7 @@ mod tests {
     fn the_host_candidate_line_carries_component_one_and_the_local_address() {
         let cfg = test_config(SetupRole::Passive);
         let addr = cfg.local_addr;
-        let mt = MediaTransport::new(cfg, test_now()).unwrap();
+        let mt = MediaTransport::new(cfg, test_now(), test_bounds()).unwrap();
         let c = mt.local_candidates();
         let fields: Vec<&str> = c[0].split_whitespace().collect();
         // `<foundation> <component> <transport> <priority> <address> <port>
@@ -2198,7 +2228,7 @@ mod tests {
     fn a_gathered_server_reflexive_candidate_carries_the_mapped_address() {
         let cfg = test_config(SetupRole::Passive);
         let local = cfg.local_addr;
-        let mut mt = MediaTransport::new(cfg, test_now()).unwrap();
+        let mut mt = MediaTransport::new(cfg, test_now(), test_bounds()).unwrap();
         let mapped: SocketAddr = "203.0.113.9:51000".parse().unwrap();
         let stun_server: SocketAddr = "192.0.2.1:3478".parse().unwrap();
 
@@ -2231,7 +2261,7 @@ mod tests {
         use rtc_ice::candidate::candidate_relay::CandidateRelayConfig;
 
         let cfg = test_config(SetupRole::Passive);
-        let mut mt = MediaTransport::new(cfg, test_now()).unwrap();
+        let mut mt = MediaTransport::new(cfg, test_now(), test_bounds()).unwrap();
         let relay = CandidateRelayConfig {
             base_config: CandidateConfig {
                 network: "udp".to_string(),
@@ -2270,7 +2300,7 @@ mod tests {
         )
         .unwrap();
         let expected = sha256_fingerprint(cert.certificate[0].as_ref());
-        let mt = transport_with_certificate(cfg, cert);
+        let mt = transport_with_certificate(cfg, cert, MAX_REMOTE_CANDIDATES);
 
         let fingerprint = mt.local_fingerprint();
         assert_eq!(fingerprint, expected);
@@ -2315,7 +2345,7 @@ mod tests {
         for bad in ["md5 00:11", "sha-256 00:11", "", "sha-256"] {
             let mut cfg = test_config(SetupRole::Passive);
             cfg.remote_fingerprint = bad.to_string();
-            match MediaTransport::new(cfg, test_now()) {
+            match MediaTransport::new(cfg, test_now(), test_bounds()) {
                 Err(Error::Media(MediaError::Other(_))) => {}
                 Err(other) => panic!("expected Error::Media for {bad:?}, got {other:?}"),
                 Ok(_) => panic!("remote_fingerprint {bad:?} must be rejected by new()"),
@@ -2452,7 +2482,7 @@ mod tests {
 
     #[test]
     fn rejects_actpass_setup_role() {
-        match MediaTransport::new(test_config(SetupRole::ActPass), test_now()) {
+        match MediaTransport::new(test_config(SetupRole::ActPass), test_now(), test_bounds()) {
             Err(Error::Media(MediaError::Other(_))) => {}
             Err(other) => panic!("expected Error::Media, got {other:?}"),
             Ok(_) => panic!("expected an error for local_setup: ActPass"),
@@ -2464,7 +2494,7 @@ mod tests {
         // Issue #948 item 2: SetupRole::Active used to be rejected
         // unconditionally. `Endpoint::connect` (rtc-dtls) genuinely
         // supports the DTLS-client role sans-IO, so this must now build.
-        let mt = MediaTransport::new(test_config(SetupRole::Active), test_now())
+        let mt = MediaTransport::new(test_config(SetupRole::Active), test_now(), test_bounds())
             .expect("Active (DTLS client) role must now be buildable");
         assert!(
             mt.dtls_client_config.is_some(),
@@ -2474,7 +2504,7 @@ mod tests {
 
     #[test]
     fn accepts_passive_setup_role_with_no_client_config() {
-        let mt = MediaTransport::new(test_config(SetupRole::Passive), test_now())
+        let mt = MediaTransport::new(test_config(SetupRole::Passive), test_now(), test_bounds())
             .expect("Passive (DTLS server) role must still build");
         assert!(
             mt.dtls_client_config.is_none(),
@@ -2488,8 +2518,9 @@ mod tests {
         // more than MAX_REMOTE_CANDIDATES distinct, well-formed host
         // candidate lines and check every one past the cap is rejected, and
         // that the transport's admitted count never exceeds the cap.
-        let mut mt = MediaTransport::new(test_config(SetupRole::Passive), test_now())
-            .expect("Passive role must build");
+        let mut mt =
+            MediaTransport::new(test_config(SetupRole::Passive), test_now(), test_bounds())
+                .expect("Passive role must build");
 
         let extra = 5;
         let mut accepted = 0usize;
@@ -2526,10 +2557,17 @@ mod tests {
         // a fixed default: a caller that sets a stricter
         // `max_remote_candidates` than [`MAX_REMOTE_CANDIDATES`] must have
         // it enforced, not silently widened back to the default.
-        let mut config = test_config(SetupRole::Passive);
+        let config = test_config(SetupRole::Passive);
         let small_cap = 3;
-        config.max_remote_candidates = small_cap;
-        let mut mt = MediaTransport::new(config, test_now()).expect("Passive role must build");
+        let mut mt = MediaTransport::new(
+            config,
+            test_now(),
+            MediaTransportBounds {
+                max_remote_candidates: small_cap,
+                ..test_bounds()
+            },
+        )
+        .expect("Passive role must build");
 
         let mut accepted = 0usize;
         let mut rejected = 0usize;
@@ -2761,7 +2799,9 @@ mod tests {
     /// handshake, which `select_read_write_material`'s own test above
     /// already covers independently.
     fn transport_with_appendix_b3_write_context() -> MediaTransport {
-        let mut mt = MediaTransport::new(test_config(SetupRole::Passive), test_now()).unwrap();
+        let mut mt =
+            MediaTransport::new(test_config(SetupRole::Passive), test_now(), test_bounds())
+                .unwrap();
         mt.srtp_write = Some(
             SrtpContext::new(
                 &APPENDIX_B3_MASTER_KEY,
@@ -2893,7 +2933,9 @@ mod tests {
 
     #[test]
     fn encrypt_rtp_before_handshake_errors() {
-        let mut mt = MediaTransport::new(test_config(SetupRole::Passive), test_now()).unwrap();
+        let mut mt =
+            MediaTransport::new(test_config(SetupRole::Passive), test_now(), test_bounds())
+                .unwrap();
         let packet = rtp_packet::RtpPacket {
             marker: false,
             payload_type: 96,
@@ -2956,7 +2998,7 @@ mod tests {
     /// `transport_with_appendix_b3_write_context` already does for the
     /// write-only tests above.
     fn transport_with_completed_handshake(setup: SetupRole) -> (MediaTransport, SocketAddr) {
-        let mut mt = MediaTransport::new(test_config(setup), test_now()).unwrap();
+        let mut mt = MediaTransport::new(test_config(setup), test_now(), test_bounds()).unwrap();
         let peer: SocketAddr = "127.0.0.1:5000".parse().unwrap();
         mt.dtls_peer = Some(peer);
         mt.srtp_read = Some(b3_srtp_context());
@@ -2989,7 +3031,9 @@ mod tests {
 
     #[test]
     fn needs_rekey_reports_threshold_crossing_on_every_counter() {
-        let mut mt = MediaTransport::new(test_config(SetupRole::Passive), test_now()).unwrap();
+        let mut mt =
+            MediaTransport::new(test_config(SetupRole::Passive), test_now(), test_bounds())
+                .unwrap();
         assert!(!mt.needs_rekey());
 
         mt.write_rtp_count = MAXIMUM_LIFETIME_PACKETS - 1;
@@ -3244,7 +3288,9 @@ mod tests {
 
     #[test]
     fn rekey_before_any_handshake_errors() {
-        let mut mt = MediaTransport::new(test_config(SetupRole::Passive), test_now()).unwrap();
+        let mut mt =
+            MediaTransport::new(test_config(SetupRole::Passive), test_now(), test_bounds())
+                .unwrap();
         match mt.rekey(test_now()) {
             Err(Error::Media(MediaError::Other(_))) => {}
             Err(other) => panic!("expected Error::Media, got {other:?}"),
@@ -3465,7 +3511,7 @@ mod tests {
     }
 
     /// Same as [`loopback_pair`], but with both sides'
-    /// [`MediaTransportConfig::max_remote_candidates`] set to `cap` instead
+    /// [`MediaTransportBounds::max_remote_candidates`] set to `cap` instead
     /// of the default — for tests that need to exhaust a small cap (e.g.
     /// the STUN-source-address one below).
     /// Build one transport through the private certificate constructor, so a
@@ -3475,10 +3521,21 @@ mod tests {
     fn transport_with_certificate(
         config: MediaTransportConfig,
         certificate: Certificate,
+        cap: usize,
     ) -> MediaTransport {
         let digest = parse_fingerprint_value(&config.remote_fingerprint).unwrap();
-        MediaTransport::with_certificate(config, digest, certificate, test_crypto(), test_now())
-            .unwrap()
+        MediaTransport::with_certificate(
+            config,
+            digest,
+            certificate,
+            test_crypto(),
+            test_now(),
+            MediaTransportBounds {
+                max_remote_candidates: cap,
+                ..test_bounds()
+            },
+        )
+        .unwrap()
     }
 
     fn loopback_pair_with_max_remote(cap: usize) -> LoopbackPair {
@@ -3507,9 +3564,9 @@ mod tests {
                 local_setup: SetupRole::Active,
                 stun_server: None,
                 remote_fingerprint: format!("sha-256 {fp_b}"),
-                max_remote_candidates: cap,
             },
             cert_a,
+            cap,
         );
         let mut b = transport_with_certificate(
             MediaTransportConfig {
@@ -3522,9 +3579,9 @@ mod tests {
                 local_setup: SetupRole::Passive,
                 stun_server: None,
                 remote_fingerprint: format!("sha-256 {fp_a}"),
-                max_remote_candidates: cap,
             },
             cert_b,
+            cap,
         );
         a.add_remote_candidate(&b.local_candidates()[0]).unwrap();
         b.add_remote_candidate(&a.local_candidates()[0]).unwrap();
@@ -3793,7 +3850,8 @@ mod tests {
     #[test]
     fn ice_restart_refuses_a_half_supplied_remote_credential() {
         let mut transport =
-            MediaTransport::new(test_config(SetupRole::Passive), test_now()).unwrap();
+            MediaTransport::new(test_config(SetupRole::Passive), test_now(), test_bounds())
+                .unwrap();
         let local_ufrag = transport.ice.get_local_credentials().ufrag.clone();
         let local_pwd = transport.ice.get_local_credentials().pwd.clone();
         let remote_ufrag = transport
@@ -3862,7 +3920,9 @@ mod tests {
 
         // And before any pair is selected at all, DTLS datagrams are dropped
         // too — a fresh transport never even starts an association.
-        let mut fresh = MediaTransport::new(test_config(SetupRole::Passive), test_now()).unwrap();
+        let mut fresh =
+            MediaTransport::new(test_config(SetupRole::Passive), test_now(), test_bounds())
+                .unwrap();
         let events = fresh
             .handle_datagram(test_now(), pair.b_addr, &a_dtls_datagrams[0])
             .unwrap();
@@ -3913,9 +3973,9 @@ mod tests {
                     local_setup: SetupRole::Active,
                     stun_server: None,
                     remote_fingerprint: format!("sha-256 {fp_b}"),
-                    max_remote_candidates: MAX_REMOTE_CANDIDATES,
                 },
                 cert_a,
+                MAX_REMOTE_CANDIDATES,
             ),
             b: transport_with_certificate(
                 MediaTransportConfig {
@@ -3928,9 +3988,9 @@ mod tests {
                     local_setup: SetupRole::Passive,
                     stun_server: None,
                     remote_fingerprint: format!("sha-256 {fp_a}"),
-                    max_remote_candidates: MAX_REMOTE_CANDIDATES,
                 },
                 cert_b.clone(),
+                MAX_REMOTE_CANDIDATES,
             ),
             a_addr,
             b_addr,
@@ -3956,9 +4016,9 @@ mod tests {
                 local_setup: SetupRole::Passive,
                 stun_server: None,
                 remote_fingerprint: format!("sha-256 {fp_a}"),
-                max_remote_candidates: MAX_REMOTE_CANDIDATES,
             },
             cert_b,
+            MAX_REMOTE_CANDIDATES,
         );
 
         // ICE has re-nominated the second 5-tuple on both sides; DTLS follows
@@ -4117,7 +4177,9 @@ mod tests {
     fn stun_authentication_accepts_only_an_authenticated_binding_request() {
         use rtc_stun::message::{BINDING_SUCCESS, CLASS_REQUEST, METHOD_ALLOCATE, MessageType};
 
-        let transport = MediaTransport::new(test_config(SetupRole::Passive), test_now()).unwrap();
+        let transport =
+            MediaTransport::new(test_config(SetupRole::Passive), test_now(), test_bounds())
+                .unwrap();
         let username = "localufrag0:remoteufrag0";
         let pwd = "localicepassword1234567";
 

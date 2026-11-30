@@ -101,6 +101,7 @@ fn main() {
 
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(PLAYLIST_URL).expect("playlist URL"),
+        core::num::NonZeroUsize::MAX,
     ));
 
     // The client always seeds a plain (non-blocking) GET first — it hasn't

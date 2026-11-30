@@ -25,8 +25,8 @@ use broadcast_core::len::need_in;
 use broadcast_core::{Parse, Serialize};
 
 use crate::RtmpError;
-use crate::amf0::{Amf0Value, Command};
-use crate::chunk::{ChunkAssembler, ChunkWriter, DEFAULT_MAX_IN_PROGRESS_BYTES, Message};
+use crate::amf0::{Amf0Limits, Amf0Value, Command, DEFAULT_AMF0_LIMITS};
+use crate::chunk::{ChunkAssembler, ChunkLimits, ChunkWriter, DEFAULT_CHUNK_LIMITS, Message};
 use crate::flv::{FlvTagWriter, unpack_aggregate};
 use crate::handshake::{
     EchoPacket, HANDSHAKE_PACKET_LEN, HandshakePacket, RANDOM_LEN, RTMP_VERSION, VERSION_LEN,
@@ -122,11 +122,13 @@ pub struct RtmpClientConfig {
     pub stream_key: String,
     /// `tcUrl` for the `connect` command (e.g. `rtmp://host/app`).
     pub tc_url: Option<String>,
-    /// Ceiling on the total payload bytes this session's
-    /// [`ChunkAssembler`] may buffer across **all** in-progress messages
-    /// at once (#1108/RTMP-W1); see
-    /// [`crate::chunk::DEFAULT_MAX_IN_PROGRESS_BYTES`] for the default.
-    pub max_in_progress_bytes: usize,
+    /// The chunk reassembly bounds this session holds its peer to (message length, chunk
+    /// streams, total in-progress bytes; #1108/RTMP-W1); see
+    /// [`crate::chunk::DEFAULT_CHUNK_LIMITS`] for the defaults.
+    pub chunk_limits: ChunkLimits,
+    /// The AMF0 depth and value-count bounds command parsing is held to; see
+    /// [`crate::amf0::DEFAULT_AMF0_LIMITS`] for the defaults.
+    pub amf0_limits: Amf0Limits,
     /// What each [`ClientEvent::Damage`] report means: `Report` (the default
     /// for everything) publishes it and keeps reading; `Fail` ends the
     /// session with [`RtmpError::Damage`] carrying the same report.
@@ -145,7 +147,8 @@ impl core::fmt::Debug for RtmpClientConfig {
             .field("app", &self.app)
             .field("stream_key", &"<redacted>")
             .field("tc_url", &self.tc_url)
-            .field("max_in_progress_bytes", &self.max_in_progress_bytes)
+            .field("chunk_limits", &self.chunk_limits)
+            .field("amf0_limits", &self.amf0_limits)
             .field("damage_policy", &self.damage_policy)
             .finish()
     }
@@ -161,7 +164,8 @@ impl Default for RtmpClientConfig {
             app: String::new(),
             stream_key: String::new(),
             tc_url: None,
-            max_in_progress_bytes: DEFAULT_MAX_IN_PROGRESS_BYTES,
+            chunk_limits: DEFAULT_CHUNK_LIMITS,
+            amf0_limits: DEFAULT_AMF0_LIMITS,
             damage_policy: broadcast_core::damage::DamagePolicy::new(),
         }
     }
@@ -344,12 +348,12 @@ impl ClientSession {
     pub fn new(config: RtmpClientConfig) -> Self {
         let ack_threshold = config.window_ack_size;
         let advertised_window_ack_size = config.window_ack_size;
-        let max_in_progress_bytes = config.max_in_progress_bytes;
+        let chunk_limits = config.chunk_limits;
         Self {
             config,
             handshake: ClientHandshake::new(),
             handshake_buf: Vec::new(),
-            assembler: ChunkAssembler::new().with_max_in_progress_bytes(max_in_progress_bytes),
+            assembler: ChunkAssembler::with_limits(chunk_limits),
             writer: ChunkWriter::new(),
             state: ClientState::Init,
             stream_id: None,
@@ -789,7 +793,8 @@ impl ClientSession {
             return Ok(());
         }
         if msg.message_type_id == MessageTypeId::CommandAmf0 {
-            let (cmd, diagnostics) = Command::parse_with_diagnostics(&msg.payload)?;
+            let (cmd, diagnostics) =
+                Command::parse_with_diagnostics(&msg.payload, self.config.amf0_limits)?;
             self.publish_diagnostics(diagnostics, events)?;
             self.handle_command(&cmd, out, events)?;
         }
@@ -802,7 +807,8 @@ impl ClientSession {
                     have: msg.payload.len(),
                     what: "AMF3 command encoding marker byte",
                 }))?;
-            let (cmd, diagnostics) = Command::parse_with_diagnostics(body)?;
+            let (cmd, diagnostics) =
+                Command::parse_with_diagnostics(body, self.config.amf0_limits)?;
             self.publish_diagnostics(diagnostics, events)?;
             self.handle_command(&cmd, out, events)?;
         }
@@ -1099,7 +1105,7 @@ mod tests {
             );
             for m in sniff.push(&to_server[skip..]).unwrap() {
                 if m.message_type_id == MessageTypeId::CommandAmf0 {
-                    let c = Command::parse(&m.payload).unwrap();
+                    let c = Command::parse(&m.payload, DEFAULT_AMF0_LIMITS).unwrap();
                     if c.name == "connect" {
                         connect_has_flash_ver = matches!(
                             c.arguments.first(),
@@ -1626,7 +1632,7 @@ mod tests {
         decode_client_messages(bytes)
             .iter()
             .filter(|m| m.message_type_id == MessageTypeId::CommandAmf0)
-            .map(|m| Command::parse(&m.payload).unwrap())
+            .map(|m| Command::parse(&m.payload, DEFAULT_AMF0_LIMITS).unwrap())
             .collect()
     }
 

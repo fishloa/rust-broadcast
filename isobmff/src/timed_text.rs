@@ -25,6 +25,12 @@
 //! parse, is kept opaque, as §5.17 says an unrecognised box is skipped; every
 //! box keeps bytes after its last field, so a real sample writes back byte for
 //! byte.
+//!
+//! These boxes are written in the 32-bit size header form: a box read with a
+//! 64-bit `largesize` header is written back 8 bytes shorter. Inside a sample
+//! entry the reader's byte comparison keeps such a box opaque, so a rewrite
+//! still reproduces it; only a direct `Parse`/`Serialize` caller sees the
+//! shorter form.
 
 use alloc::vec::Vec;
 use broadcast_core::len::{fit_u8, fit_u16, need_in, need_out};

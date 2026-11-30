@@ -551,12 +551,15 @@ fn rtp_stream_depacketiser_output_is_unchanged() {
         .iter()
         .find(|s| s.kind == RtpMediaKind::H264)
         .unwrap();
-    let mut d = RtpStreamDepacketiser::new(vec![RtpStreamTrack::new(
-        TrackId::new(1),
-        RtpMediaKind::H264,
-        config,
-        timescale(90_000),
-    )]);
+    let mut d = RtpStreamDepacketiser::new(
+        vec![RtpStreamTrack::new(
+            TrackId::new(1),
+            RtpMediaKind::H264,
+            config,
+            timescale(90_000),
+        )],
+        core::num::NonZeroUsize::MAX,
+    );
     let mut samples = Vec::new();
     for p in &stream.packets {
         samples.extend(d.push(TrackId::new(1), &p.as_contiguous()).unwrap());
@@ -669,7 +672,14 @@ fn fragment_writer_outputs_are_unchanged() {
         0x2e13_6cb1_5ae0_1c66,
     );
     let specs: Vec<_> = media.tracks.iter().map(|t| t.spec.clone()).collect();
-    let mut ll = LlSegmenter::new(specs, timescale(1000), Duration::from_secs(2), 5).unwrap();
+    let mut ll = LlSegmenter::new(
+        specs,
+        timescale(1000),
+        Duration::from_secs(2),
+        5,
+        transmux::segment_log::LogCapacity::Unbounded,
+    )
+    .unwrap();
     let chunks = crate::packagers::drive_samples(&mut ll, &media).unwrap();
     let mut chunk_lens = Vec::new();
     let mut chunk_bytes = Vec::new();

@@ -173,7 +173,7 @@ mod tests {
     fn single_pcr_no_findings() {
         let pid = 0x0100u16;
         let ts = make_pcr_packet(Pid::from_wire_masked(pid), 0, 0, false);
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PcrCheck.run(&ts, &mut report);
         assert!(report.is_empty(), "unexpected findings: {report:?}");
     }
@@ -191,7 +191,7 @@ mod tests {
             1,
             false,
         ));
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PcrCheck.run(&ts, &mut report);
         assert!(
             report.is_empty(),
@@ -214,7 +214,7 @@ mod tests {
             1,
             false,
         ));
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PcrCheck.run(&ts, &mut report);
 
         let disc: Vec<_> = report
@@ -255,7 +255,7 @@ mod tests {
             1,
             false,
         ));
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PcrCheck.run(&ts, &mut report);
         assert!(
             report.is_empty(),
@@ -290,7 +290,7 @@ mod tests {
             false,
         ));
 
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PcrCheck.run(&ts, &mut report);
         assert!(
             report.is_empty(),
@@ -320,7 +320,7 @@ mod tests {
             false,
         ));
 
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PcrCheck.run(&ts, &mut report);
         let disc: Vec<_> = report
             .findings()
@@ -356,7 +356,7 @@ mod tests {
             1,
             false,
         ));
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PcrCheck.run(&ts, &mut report);
         let disc: Vec<_> = report
             .findings()
@@ -385,7 +385,7 @@ mod tests {
             1,
             true,
         ));
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PcrCheck.run(&ts, &mut report);
         let disc: Vec<_> = report
             .findings()
@@ -419,7 +419,7 @@ mod tests {
             1,
             false,
         ));
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PcrCheck.run(&ts, &mut report);
         assert!(
             report.is_empty(),
@@ -451,7 +451,7 @@ mod tests {
             2,
             false,
         ));
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PcrCheck.run(&ts, &mut report);
         assert!(
             report.is_empty(),
@@ -479,7 +479,7 @@ mod tests {
             1,
             false,
         ));
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PcrCheck.run(&ts, &mut report);
         let disc: Vec<_> = report
             .findings()
@@ -511,7 +511,7 @@ mod tests {
                 1,
                 false,
             ));
-            let mut report = Report::new();
+            let mut report = Report::with_cap(10_000);
             PcrCheck.run(&ts, &mut report);
             report
                 .findings()

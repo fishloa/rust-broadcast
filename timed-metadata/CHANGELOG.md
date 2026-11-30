@@ -3,9 +3,12 @@
 All notable changes to this crate. Format: [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
+### Fixed
 
+- `convert::unique_id` folds a media time past the 32-bit id space into it
+  (`% u32::MAX`) again instead of saturating at `0xFFFFFFFF`, so cues without
+  their own id keep distinct ids after about 13 hours of live stream.
 ### Changed
-
 - `PtsUnroller` is built on `broadcast_common::modular::Unwrapper`; its
   results are unchanged.
 ### Added

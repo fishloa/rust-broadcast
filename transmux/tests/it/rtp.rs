@@ -753,12 +753,15 @@ fn streaming_depacketiser_reports_reordered_timestamps() {
         .iter()
         .map(|p| p.as_contiguous().to_vec())
         .collect();
-    let mut d = transmux::RtpStreamDepacketiser::new(vec![transmux::RtpStreamTrack::new(
-        TrackId::new(1),
-        RtpMediaKind::H264,
-        config,
-        timescale(VIDEO_CLOCK_RATE),
-    )]);
+    let mut d = transmux::RtpStreamDepacketiser::new(
+        vec![transmux::RtpStreamTrack::new(
+            TrackId::new(1),
+            RtpMediaKind::H264,
+            config,
+            timescale(VIDEO_CLOCK_RATE),
+        )],
+        core::num::NonZeroUsize::MAX,
+    );
     let mut samples = Vec::new();
     for pkt in &packets {
         samples.extend(d.push(TrackId::new(1), pkt).unwrap());

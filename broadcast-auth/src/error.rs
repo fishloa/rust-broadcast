@@ -71,7 +71,12 @@ pub enum Error {
     #[error("invalid resource_metadata URL")]
     InvalidResourceMetadata,
 
-    /// More challenges than [`crate::challenge::MAX_CHALLENGES`] were supplied.
+    /// [`crate::Verifier::new`] was given Digest credentials, which need the
+    /// caller's [`crate::DigestLimits`]: use [`crate::Verifier::digest`].
+    #[error("a Digest verifier needs DigestLimits: build it with Verifier::digest")]
+    DigestLimitsRequired,
+
+    /// More challenges than the `max_challenges` given to [`crate::parse_challenges`] were supplied.
     #[error("more than {max} challenges")]
     TooManyChallenges {
         /// The cap.

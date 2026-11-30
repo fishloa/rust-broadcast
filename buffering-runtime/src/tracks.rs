@@ -73,8 +73,9 @@ use crate::time::{
 use alloc::vec::Vec;
 use broadcast_common::clock33::pcr_signed_distance;
 
-/// Most tracks tracked at once; deliveries for further tracks are ignored.
-pub const MAX_TRACKS: usize = 16;
+/// The default for [`ControllerConfig::max_tracks`](crate::ControllerConfig::max_tracks): deliveries
+/// for tracks beyond the configured count are ignored.
+pub const MAX_TRACKS: usize = crate::config::DEFAULT_MAX_TRACKS;
 
 /// The track `BufferController::on_media` reports as.
 pub const DEFAULT_TRACK: u32 = 0;
@@ -213,6 +214,7 @@ pub(crate) struct TrackSet {
     v: Vec<Track>,
     gran_hold: Duration,
     gran_decay: Duration,
+    max_tracks: usize,
     /// Arrival time of the most recent delivery on any track; the clock the
     /// silence rule measures against. `None` until a delivery.
     last_delivery: Option<Duration>,
@@ -224,8 +226,9 @@ pub(crate) struct TrackSet {
 }
 
 impl TrackSet {
-    pub(crate) fn new(gran_hold: Duration, gran_decay: Duration) -> Self {
+    pub(crate) fn new(gran_hold: Duration, gran_decay: Duration, max_tracks: usize) -> Self {
         Self {
+            max_tracks,
             v: Vec::new(),
             gran_hold,
             gran_decay,
@@ -248,7 +251,7 @@ impl TrackSet {
         let i = match self.v.iter().position(|t| t.id == id) {
             Some(i) => i,
             None => {
-                if self.v.len() >= MAX_TRACKS {
+                if self.v.len() >= self.max_tracks {
                     return None;
                 }
                 self.v.push(Track {
@@ -433,7 +436,11 @@ mod tests {
     use core::time::Duration;
 
     fn set() -> TrackSet {
-        TrackSet::new(Duration::from_secs(30), Duration::from_secs(30))
+        TrackSet::new(
+            Duration::from_secs(30),
+            Duration::from_secs(30),
+            crate::MAX_TRACKS,
+        )
     }
 
     fn rules(

@@ -21,6 +21,7 @@ use super::stream::{Chunk, Cursor, HeldFragment, Stream, live_join};
 use crate::demux::SegmentDemux;
 use crate::error::SmoothError;
 use broadcast_common::units::MICROS_PER_SEC;
+use broadcast_common::weighted_queue::WeightedQueue;
 
 const REFRESH_DIVISOR: u64 = 2;
 const FIRST_TRACK_ID: TrackId = TrackId::new(1);
@@ -60,6 +61,13 @@ fn primary_video(manifest: &SmoothManifest) -> Option<&StreamIndex> {
         .find(|s| s.stream_type == StreamType::Video && !s.qualities.is_empty())
 }
 
+fn output_weight(output: &Output) -> usize {
+    match output {
+        Output::Sample { sample, .. } => sample.data.len().max(1),
+        _ => 1,
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 enum ManifestCursor {
     Idle,
@@ -84,7 +92,7 @@ pub struct SmoothClient {
     manifest_failures: u32,
     next_request: u64,
     actions: VecDeque<Action>,
-    outputs: VecDeque<Output>,
+    outputs: WeightedQueue<Output>,
     /// What each damage report means for this session.
     damage_policy: broadcast_core::damage::DamagePolicy,
 }
@@ -110,7 +118,7 @@ impl SmoothClient {
             manifest_failures: 0,
             next_request: 0,
             actions: VecDeque::new(),
-            outputs: VecDeque::new(),
+            outputs: WeightedQueue::new(output_weight),
         }
     }
 
@@ -185,18 +193,32 @@ impl SmoothClient {
     /// The earliest instant, in microseconds, at which [`Self::poll`] has more to do
     /// without any new input.
     pub fn next_deadline(&self) -> Option<u64> {
-        if self.fatal || self.ended {
+        if self.fatal || self.ended || self.output_backlogged() {
             return None;
         }
         self.manifest_at
+    }
+
+    /// Queued [`Output`] weight: sample bytes, one for every other output.
+    pub fn queued_output_bytes(&self) -> usize {
+        self.outputs.weight()
+    }
+
+    /// Whether the queued output has reached the caller's bound, so [`Self::poll`]
+    /// hands out no fetch until [`Self::next_output`] drains it.
+    #[must_use]
+    pub fn output_backlogged(&self) -> bool {
+        self.outputs.is_full(self.config.max_queued_output_bytes)
     }
 
     /// The next fetch the host should perform, if any.
     pub fn poll(&mut self, now: Timestamp) -> Option<Action> {
         let now = micros_now(now);
         if !self.fatal && !self.ended {
-            self.fire_timers(now);
-            self.schedule();
+            if !self.output_backlogged() {
+                self.fire_timers(now);
+                self.schedule();
+            }
             self.advance(now);
         }
         self.actions.pop_front()

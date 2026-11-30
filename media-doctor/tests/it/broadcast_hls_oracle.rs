@@ -57,7 +57,7 @@ fn broadcast_hls_media_playlist_validates_clean() {
 
     let m3u8 = pl.to_m3u8().unwrap();
 
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     media_doctor::check_playlist(&m3u8, &mut report);
     assert!(
         report.is_empty(),
@@ -89,7 +89,7 @@ fn broadcast_hls_playlist_invalid_target_duration_reported() {
 
     let m3u8 = pl.to_m3u8().unwrap();
 
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     media_doctor::check_playlist(&m3u8, &mut report);
     assert!(
         !report.is_empty(),

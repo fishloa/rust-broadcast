@@ -365,7 +365,8 @@ fn demand_saturated_flips_true_at_the_unattributed_bytes_bound() {
 /// [`Mp4Demux`]'s sequential buffer is bounded by the reader's hostile-input
 /// caps: feeding more than `max_need_bytes` in small chunks must be rejected
 /// with a typed [`Error::LimitExceeded`] rather than growing the buffer past
-/// the cap.
+/// the cap. The box is an `etyp`, which the reader reads for its typed form;
+/// a `free` box is skipped by header alone and is never buffered.
 #[test]
 fn sequential_stage_rejects_input_past_its_byte_cap() {
     const MAX_BYTES: u64 = 4096;
@@ -379,7 +380,7 @@ fn sequential_stage_rejects_input_past_its_byte_cap() {
     let mut chunk = vec![0u8; CHUNK];
     let declared = u32::try_from(1usize << 20).expect("box size");
     chunk[..4].copy_from_slice(&declared.to_be_bytes());
-    chunk[4..8].copy_from_slice(b"free");
+    chunk[4..8].copy_from_slice(b"etyp");
     let mut err = None;
     let mut saw_saturated = false;
     for _ in 0..(usize::try_from(MAX_BYTES).unwrap() / CHUNK + 4) {
@@ -542,6 +543,7 @@ fn generic_drive_helper_also_spans_segmenter_stages() {
         timescale(1000),
         Duration::from_millis(100),
         4,
+        transmux::segment_log::LogCapacity::Unbounded,
     )
     .unwrap();
     let mut oracle_ll_out: Vec<transmux::mux_stage::MuxOutput> = Vec::new();
@@ -563,6 +565,7 @@ fn generic_drive_helper_also_spans_segmenter_stages() {
         timescale(1000),
         Duration::from_millis(100),
         4,
+        transmux::segment_log::LogCapacity::Unbounded,
     )
     .unwrap();
     let stage_ll_out = drive(&mut stage_ll, mux_inputs(samples.clone()));
@@ -817,6 +820,7 @@ fn ll_segmenter_mixed_api_delivers_each_output_exactly_once() {
         timescale(1000),
         Duration::from_millis(100),
         4,
+        transmux::segment_log::LogCapacity::Unbounded,
     )
     .unwrap();
     let mut oracle_out: Vec<transmux::mux_stage::MuxOutput> = Vec::new();
@@ -832,8 +836,14 @@ fn ll_segmenter_mixed_api_delivers_each_output_exactly_once() {
          than Stage::poll's partial drain can cover"
     );
 
-    let mut mixed =
-        LlSegmenter::new(vec![track], timescale(1000), Duration::from_millis(100), 4).unwrap();
+    let mut mixed = LlSegmenter::new(
+        vec![track],
+        timescale(1000),
+        Duration::from_millis(100),
+        4,
+        transmux::segment_log::LogCapacity::Unbounded,
+    )
+    .unwrap();
     let mut mixed_out: Vec<transmux::mux_stage::MuxOutput> = Vec::new();
     let mut samples = samples.into_iter();
     let batch = 30;

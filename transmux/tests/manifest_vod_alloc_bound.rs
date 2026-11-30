@@ -15,7 +15,7 @@ use test_alloc::ThreadCapped;
 use transmux::dash::DashPackager;
 use transmux::ir::{CodecConfig, TrackId, TrackSpec};
 use transmux::mux_stage::{SegmentOut, SegmentSummary, TrackPart};
-use transmux::segment_log::SegmentSummaryLog;
+use transmux::segment_log::{LogCapacity, SegmentSummaryLog};
 
 #[global_allocator]
 static ALLOC: ThreadCapped<{ 2 << 20 }> = ThreadCapped::new();
@@ -79,7 +79,7 @@ fn segment(track: TrackId, sequence: u64) -> SegmentOut {
 #[test]
 fn ten_thousand_segment_vod_mpd_is_constant_memory() {
     let spec = aac_spec();
-    let mut log = SegmentSummaryLog::new();
+    let mut log = SegmentSummaryLog::with_capacity(LogCapacity::Unbounded);
     for sequence in 0..SEGMENTS {
         let out = segment(spec.track_id, sequence);
         log.push(&out).expect("push one segment summary");

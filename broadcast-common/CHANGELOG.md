@@ -2,16 +2,18 @@
 
 ## [Unreleased]
 
-### Changed
+### Fixed
 
+- `range_request::select` matches the `bytes=` range unit without regard to case (RFC 9110 §14.1) (#4469).
+### Added
+- `url_ref::same_origin`: the one same-origin test (RFC 6454 §4) that `broadcast-auth` and `webrtc-runtime` each defined (#4437).
+- `weighted_queue::WeightedQueue`: a FIFO that tracks the summed weight of its items; `is_full` takes the caller's bound (no default), so an engine can stop issuing work while its output is undrained.
+### Changed
 - `stage` and `units` are defined in `broadcast-core` (`stage::Timestamp` is
   `broadcast_core::stage::Instant` there). `broadcast_common::stage` and
   `broadcast_common::units` are a temporary re-export bridge, with `Timestamp`
   an alias of `Instant`, so existing imports compile unchanged; the bridge is
   removed by the import sweep of #4485 before broadcast-core is released.
-
-### Added
-
 - `modular`: wrap-safe arithmetic on 1..=63-bit counters (`Modulus`:
   `forward`, `signed` with the half-range rule and a forward tie, `add`,
   `add_signed`, the ordering predicates, `in_closed_range`, `extend_near`;
@@ -19,7 +21,6 @@
   functions and `seq::SeqSpace` are built on it, with unchanged results for
   in-range values; `clock33::unwrap_delta` now reduces its raw inputs modulo
   2^33 first.
-
 - `clock33::pcr_ticks_from_duration` and `PCR_TICKS_PER_MICRO`: a `Duration` as 27 MHz ticks (whole microseconds, saturating), the one home of the conversion `broadcast-client` carried twice.
 - `range_request::select`: the byte range an HTTP `GET` selects (RFC 9110
   §13.1.5, §14.1-14.4, §15.3.7, §15.5.17) — `Range`/`If-Range` field values

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `probe_within(data, budget, max_prefix)`: `probe_with_budget` that answers `Unknown` when `need_at_least` passes the caller's `max_prefix`, so a header (an ID3 size field) cannot make the documented read-more loop read hundreds of MiB. The README loop uses it (#4350).
+
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.

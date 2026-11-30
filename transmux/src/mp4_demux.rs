@@ -1259,6 +1259,21 @@ impl Stage for Mp4Demux {
 /// the boundary where a wire zero timescale meets this crate.
 #[cfg(test)]
 pub(crate) fn feed_zero_timescale(fourcc: &[u8; 4]) -> Result<()> {
+    zero_timescale_demux(fourcc, isobmff::Mode::Strict)?.finish()
+}
+
+#[cfg(test)]
+fn zero_timescale_demux(fourcc: &[u8; 4], mode: isobmff::Mode) -> Result<Mp4Demux> {
+    let bytes = zero_timescale_init(fourcc);
+    let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::default().with_mode(mode));
+    demux.feed(Mp4Input::Next(&bytes), Timestamp::ZERO)?;
+    Ok(demux)
+}
+
+/// The CMAF init fixture with the timescale of its first `fourcc` header set
+/// to 0.
+#[cfg(test)]
+fn zero_timescale_init(fourcc: &[u8; 4]) -> Vec<u8> {
     let mut bytes = test_fixtures::read("hls/cmaf-fmp4/init.mp4");
     let at = bytes
         .windows(fourcc.len())
@@ -1267,10 +1282,7 @@ pub(crate) fn feed_zero_timescale(fourcc: &[u8; 4]) -> Result<()> {
         - 4;
     let timescale = if bytes[at + 8] == 1 { at + 28 } else { at + 20 };
     bytes[timescale..timescale + 4].fill(0);
-    let mut demux =
-        Mp4Demux::sequential(Mp4DemuxConfig::default().with_mode(isobmff::Mode::Strict));
-    demux.feed(Mp4Input::Next(&bytes), Timestamp::ZERO)?;
-    demux.finish()
+    bytes
 }
 
 #[cfg(test)]
@@ -1279,6 +1291,35 @@ mod tests {
     use crate::ir::DemuxEvent;
 
     const INIT: &str = "hls/cmaf-fmp4/init.mp4";
+
+    /// Issue #4456: the default best-effort demux of a zero movie timescale
+    /// announces every track and reports the fault instead of refusing.
+    #[test]
+    fn a_zero_movie_timescale_is_demuxed_with_damage_when_tolerant() {
+        let bytes = zero_timescale_init(b"mvhd");
+        let good = test_fixtures::read(INIT);
+        let mut reference = Mp4Demux::sequential(Mp4DemuxConfig::default());
+        reference
+            .feed(Mp4Input::Next(&good), Timestamp::ZERO)
+            .expect("feed init");
+        let expected: Vec<TrackSpec> = reference.init_tracks().cloned().collect();
+        let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::default());
+        demux
+            .feed(Mp4Input::Next(&bytes), Timestamp::ZERO)
+            .expect("a zero movie timescale is read best effort");
+        demux.finish().expect("finish");
+        let mut announced = Vec::new();
+        let mut damaged = false;
+        while let Some(event) = demux.poll() {
+            match event {
+                DemuxEvent::TrackAdded(spec) => announced.push(spec),
+                DemuxEvent::Damage(damage) => damaged |= damage.what() == "zero-movie-timescale",
+                _ => {}
+            }
+        }
+        assert_eq!(announced, expected, "every track is announced as before");
+        assert!(damaged, "the zero timescale is reported");
+    }
 
     #[test]
     fn init_tracks_are_available_before_finish() {
@@ -1298,6 +1339,40 @@ mod tests {
             }
         }
         assert_eq!(announced, before, "TrackAdded carries the init's own specs");
+    }
+
+    /// In the default (tolerant) mode a wire zero `mdhd` timescale drops that
+    /// track with a reported `TrackDropped` and ends the movie without an
+    /// error, where `Mode::Strict` refuses it; the dropped track is never
+    /// announced with a made-up 1 Hz clock.
+    #[test]
+    fn a_zero_mdhd_timescale_drops_the_track_with_a_report_when_tolerant() {
+        let mut demux =
+            zero_timescale_demux(b"mdhd", isobmff::Mode::Permissive).expect("tolerant feed");
+        demux.finish().expect("an unreadable track is not an error");
+        let mut dropped = 0;
+        let mut announced = 0;
+        while let Some(event) = demux.poll() {
+            match event {
+                DemuxEvent::TrackAdded(_) => announced += 1,
+                DemuxEvent::Damage(damage)
+                    if damage.kind() == broadcast_core::damage::DamageKind::TrackDropped =>
+                {
+                    dropped += 1;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(dropped, 1, "the zero-timescale track is reported dropped");
+        let intact = {
+            let mut whole = Mp4Demux::sequential(Mp4DemuxConfig::default());
+            let bytes = test_fixtures::read(INIT);
+            whole
+                .feed(Mp4Input::Next(&bytes), Timestamp::ZERO)
+                .expect("feed");
+            whole.init_tracks().count()
+        };
+        assert_eq!(announced + dropped, intact, "every other track still plays");
     }
 
     #[test]

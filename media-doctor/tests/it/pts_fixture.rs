@@ -24,7 +24,7 @@ fn pts_errors(report: &Report) -> Vec<&media_doctor::Finding> {
 #[test]
 fn pts_backward_detected() {
     let ts = read("ts/pts-backward.ts");
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     PtsCheck.run(&ts, &mut report);
     let errors = pts_errors(&report);
     let backward: Vec<_> = errors
@@ -48,7 +48,7 @@ fn pts_backward_detected() {
 #[test]
 fn pts_wrap_not_flagged() {
     let ts = read("ts/pts-wrap.ts");
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     PtsCheck.run(&ts, &mut report);
     let backward: Vec<_> = report
         .findings()
@@ -88,7 +88,7 @@ fn forbidden_pts_dts_flags_detected() {
     let copy_len = pes.len().min(184);
     ts[4..4 + copy_len].copy_from_slice(&pes[..copy_len]);
 
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     PtsCheck.run(&ts, &mut report);
     let ff: Vec<_> = report
         .findings()
@@ -116,7 +116,7 @@ fn forbidden_pts_dts_flags_detected() {
 #[test]
 fn real_h264_aac_no_false_positives() {
     let ts = read("ts/h264-aac.ts");
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     PtsCheck.run(&ts, &mut report);
     let errs = pts_errors(&report);
     assert!(
@@ -134,7 +134,7 @@ fn real_h264_aac_no_false_positives() {
 #[test]
 fn real_france_capture_no_false_positives() {
     let ts = read("ts/france-tnt-pcr.ts");
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     PtsCheck.run(&ts, &mut report);
     let errs = pts_errors(&report);
     assert!(

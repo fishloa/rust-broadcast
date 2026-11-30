@@ -52,6 +52,14 @@ pub enum Error {
         /// The store's bound.
         max: usize,
     },
+    /// A break's decision is larger than the store's limits allow.
+    #[error("decision {what} exceed the limit of {max}")]
+    DecisionTooLarge {
+        /// Which measure went over.
+        what: &'static str,
+        /// The caller's limit for it.
+        max: usize,
+    },
     /// An Interstitial `EXT-X-DATERANGE` tag line failed to parse.
     #[error("interstitial DATERANGE parse: {0}")]
     TagParse(String),

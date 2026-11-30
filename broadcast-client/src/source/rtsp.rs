@@ -90,6 +90,7 @@ enum Phase {
 
 pub(crate) struct RtspSource {
     original_url: Url,
+    max_loss_events: core::num::NonZeroUsize,
     max_redirects: u32,
     redirects: u32,
     credentials_in_scope: bool,
@@ -173,6 +174,7 @@ impl RtspSource {
         cfg: &TsConfig,
         max_redirects: u32,
         now: Timestamp,
+        max_loss_events: core::num::NonZeroUsize,
     ) -> Result<Self, crate::Error> {
         let now_us = now.as_micros();
         let tls = url.scheme() == SCHEME_RTSPS;
@@ -192,6 +194,7 @@ impl RtspSource {
         let _ = request_url.set_password(None);
         let mut me = Self {
             original_url: request_url.clone(),
+            max_loss_events,
             max_redirects,
             redirects: 0,
             credentials_in_scope: true,
@@ -942,6 +945,7 @@ impl RtspSource {
                 .filter(|t| !t.dropped)
                 .map(|t| RtpStreamTrack::new(t.track_id, t.kind, t.config.clone(), t.clock_rate))
                 .collect(),
+            self.max_loss_events,
         ));
         self.malformed_rtcp_reported = false;
         self.provisional_reported = false;
@@ -1381,8 +1385,14 @@ mod tests {
     use super::*;
 
     fn rtsp_source(url: &Url) -> RtspSource {
-        RtspSource::new(url, &TsConfig::default(), 0, Timestamp::ZERO)
-            .unwrap_or_else(|_| panic!("the default schedule is accepted"))
+        RtspSource::new(
+            url,
+            &TsConfig::default(),
+            0,
+            Timestamp::ZERO,
+            core::num::NonZeroUsize::MAX,
+        )
+        .unwrap_or_else(|_| panic!("the default schedule is accepted"))
     }
 
     /// A reconnect timer that would land past the end of the clock is no timer
@@ -1402,7 +1412,7 @@ mod tests {
         assert_eq!(source.next_deadline(), None);
         source.reconnect_if_due(
             Timestamp::from_micros(u64::MAX),
-            &AuthState::new(url.clone(), Vec::new()),
+            &AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS),
         );
         assert_eq!(source.phase, Phase::Backoff(None));
     }
@@ -1508,7 +1518,7 @@ mod tests {
         let mut source = rtsp_source(&url);
         source.take_actions();
         source.phase = Phase::Awaiting(Req::Describe);
-        let mut auth = AuthState::new(url.clone(), Vec::new());
+        let mut auth = AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS);
         auth.set_credentials(broadcast_auth::Credentials::new("admin", "s3cret"));
         let retry = || ClientEvent::AuthRetry {
             method: Method::Describe,
@@ -1542,7 +1552,7 @@ mod tests {
         source.challenge =
             Some("Digest realm=\"cam\", nonce=\"n1\", qop=\"auth\", stale=true".to_string());
         source.take_actions();
-        let mut auth = AuthState::new(url.clone(), Vec::new());
+        let mut auth = AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS);
         auth.set_credentials(broadcast_auth::Credentials::new("admin", "s3cret"));
         source.on_unauthorized(
             STATUS_PROXY_AUTH_REQUIRED,
@@ -1576,7 +1586,7 @@ mod tests {
         source.phase = Phase::Awaiting(Req::Describe);
         source.challenge = Some("Digest realm=\"cam\", nonce=\"n1\", qop=\"auth\"".to_string());
         source.take_actions();
-        let mut auth = AuthState::new(url.clone(), Vec::new());
+        let mut auth = AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS);
         auth.set_credentials(broadcast_auth::Credentials::new("admin", "s3cret"));
         source.on_unauthorized(
             STATUS_UNAUTHORIZED,
@@ -1663,12 +1673,15 @@ mod tests {
         source.take_actions();
         source.phase = Phase::Playing;
         source.tracks.push(track_init());
-        source.depa = Some(RtpStreamDepacketiser::new(vec![RtpStreamTrack::new(
-            TrackId::new(1),
-            transmux::rtp::RtpMediaKind::H264,
-            placeholder_avc(),
-            broadcast_core::timescale::Timescale::try_new(90_000).expect("timescale"),
-        )]));
+        source.depa = Some(RtpStreamDepacketiser::new(
+            vec![RtpStreamTrack::new(
+                TrackId::new(1),
+                transmux::rtp::RtpMediaKind::H264,
+                placeholder_avc(),
+                broadcast_core::timescale::Timescale::try_new(90_000).expect("timescale"),
+            )],
+            core::num::NonZeroUsize::MAX,
+        ));
         source.cfg.stall_notice = Duration::from_secs(5);
         source.cfg.stall_reconnect = Duration::from_secs(1_000_000);
         source
@@ -1701,12 +1714,15 @@ mod tests {
         let mut source = rtsp_source(&url);
         source.take_actions();
         source.take_events();
-        source.depa = Some(RtpStreamDepacketiser::new(vec![RtpStreamTrack::new(
-            TrackId::new(1),
-            transmux::rtp::RtpMediaKind::H264,
-            placeholder_avc(),
-            broadcast_core::timescale::Timescale::try_new(90_000).expect("timescale"),
-        )]));
+        source.depa = Some(RtpStreamDepacketiser::new(
+            vec![RtpStreamTrack::new(
+                TrackId::new(1),
+                transmux::rtp::RtpMediaKind::H264,
+                placeholder_avc(),
+                broadcast_core::timescale::Timescale::try_new(90_000).expect("timescale"),
+            )],
+            core::num::NonZeroUsize::MAX,
+        ));
         source.tracks_dirty = true;
         source.announce_tracks();
         assert!(

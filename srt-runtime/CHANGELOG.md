@@ -8,6 +8,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- The sans-IO link draws no randomness and keeps no timer default (#4429, #4390): `CallerParams::new` takes `LinkTimers` (`LinkCadence` of handshake retransmit, Keep-Alive, key-material resend and KMREQ floor, plus the handshake and peer-idle bounds) and the key-refresh entropy `key_refresh_seed`; `link::kmreq_min_interval`, `HANDSHAKE_RETRANSMIT_PERIOD` and `KEEPALIVE_PERIOD` are deleted (`link::DEFAULT_CADENCE` names libsrt's values for callers that want them); the `link` feature no longer pulls `getrandom`. `IoConfig` gains `cadence` and `listener` (`ListenerLimits`: pending handshakes, pending tick, cookie rotation, accept TTL), defaulting to the values the adapter used to fix.
+
+### Fixed
+
+- A key refresh that cannot be announced was skipped silently, leaving the session on the old key; it is now counted in `LinkCounts::key_refresh_failed`, reported as damage, and retried on the next send. Refreshed keys derive from the caller's seed, so a seeded run is deterministic.
+
+
+### Breaking
+
 - The wire-format contract types now come from `broadcast-core`.
 - `tsbpd::TickOutcome::dropped` is a `Vec<DroppedPacket>` (the sequence
   number plus a `DropReason` and the play time it was due at), not a

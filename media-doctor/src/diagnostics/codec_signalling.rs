@@ -195,7 +195,7 @@ mod tests {
     #[test]
     fn declared_pid_with_no_es_at_all_not_flagged() {
         let ts = build_pat_pmt_ts(&[(0x101, StreamType::H264)]);
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         CodecSignallingCheck.run(&ts, &mut report);
         assert!(
             report
@@ -217,7 +217,7 @@ mod tests {
         let mut ts = build_pat_pmt_ts(&[(VIDEO_PID.value(), StreamType::H264)]);
         ts.extend_from_slice(&make_pes_packet(VIDEO_PID, 0, &build_pes(0xE0, garbage)));
 
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         CodecSignallingCheck.run(&ts, &mut report);
         assert!(
             report
@@ -249,7 +249,7 @@ mod tests {
         let mut ts = build_pat_pmt_ts(&[(VIDEO_PID.value(), StreamType::H264)]);
         ts.extend_from_slice(&make_pes_packet(VIDEO_PID, 0, &build_pes(0xE0, &au)));
 
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         CodecSignallingCheck.run(&ts, &mut report);
         assert!(
             report
@@ -270,7 +270,7 @@ mod tests {
         let mut ts = build_pat_pmt_ts(&[(AUDIO_PID.value(), StreamType::AacAdts)]);
         ts.extend_from_slice(&make_pes_packet(AUDIO_PID, 0, &build_pes(0xC0, garbage)));
 
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         CodecSignallingCheck.run(&ts, &mut report);
         assert!(
             report
@@ -294,7 +294,7 @@ mod tests {
         let mut ts = build_pat_pmt_ts(&[(AUDIO_PID.value(), StreamType::AacAdts)]);
         ts.extend_from_slice(&make_pes_packet(AUDIO_PID, 0, &build_pes(0xC0, &mp3)));
 
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         CodecSignallingCheck.run(&ts, &mut report);
         assert!(
             report
@@ -318,7 +318,7 @@ mod tests {
         let mut ts = build_pat_pmt_ts(&[(AUDIO_PID.value(), StreamType::AacAdts)]);
         ts.extend_from_slice(&make_pes_packet(AUDIO_PID, 0, &build_pes(0xC0, &header)));
 
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         CodecSignallingCheck.run(&ts, &mut report);
         assert!(
             report
@@ -346,7 +346,7 @@ mod tests {
             let path = test_fixtures::path(rel);
             let ts = std::fs::read(&path)
                 .unwrap_or_else(|e| panic!("read fixture {}: {e}", path.display()));
-            let mut report = Report::new();
+            let mut report = Report::with_cap(10_000);
             CodecSignallingCheck.run(&ts, &mut report);
             assert!(
                 report

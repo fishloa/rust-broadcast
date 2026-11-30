@@ -414,6 +414,26 @@ impl TrackFragmentBaseMediaDecodeTimeBox {
 /// 60 fps movie in one `moof` is ~432 000) and costs at most ~40 MiB.
 pub const MAX_ZERO_WIDTH_TRUN_SAMPLES: usize = 1 << 20;
 
+/// The `trun` samples a parse may still decode: `zero_width` for entries with
+/// no per-sample field (see [`MAX_ZERO_WIDTH_TRUN_SAMPLES`]) and `samples` for
+/// every entry, refused as [`Error::LimitExceeded`] naming `samples_limit`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SampleBudget {
+    pub(crate) zero_width: usize,
+    pub(crate) samples: usize,
+    pub(crate) samples_limit: u64,
+}
+
+impl SampleBudget {
+    fn zero_width_only(zero_width: usize) -> Self {
+        Self {
+            zero_width,
+            samples: usize::MAX,
+            samples_limit: u64::MAX,
+        }
+    }
+}
+
 impl Serialize for TrackFragmentBaseMediaDecodeTimeBox {
     type Error = Error;
     fn serialized_len(&self) -> usize {
@@ -537,6 +557,16 @@ impl TrackFragmentRunBox {
     /// rather than getting a fresh one per `trun` (16-byte `trun`s x 2^20
     /// samples x 40 bytes each is a ~40 MiB-per-16-bytes amplification).
     pub fn parse_body_budgeted(body: &[u8], zero_width_budget: &mut usize) -> Result<Self> {
+        let mut budget = SampleBudget::zero_width_only(*zero_width_budget);
+        let parsed = Self::parse_body_within(body, &mut budget)?;
+        *zero_width_budget = budget.zero_width;
+        Ok(parsed)
+    }
+
+    /// [`TrackFragmentRunBox::parse_body_budgeted`] also drawing every sample,
+    /// whatever its width, from `budget.samples` before anything is allocated
+    /// for it.
+    pub(crate) fn parse_body_within(body: &[u8], budget: &mut SampleBudget) -> Result<Self> {
         let (ver, tr_flags) = read_ver_flags(body)?;
         let payload = &body[FULLBOX_EXTRA_SIZE..];
         need_in(payload, core::mem::size_of::<u32>(), "trun.sc")?;
@@ -581,13 +611,20 @@ impl TrackFragmentRunBox {
         // (#1130). Such a `trun` is legal (sizes/durations come from `tfhd`),
         // so cap the count at a generous real-world ceiling instead.
         if entry_size == 0 {
-            if sc > *zero_width_budget {
+            if sc > budget.zero_width {
                 return Err(Error::ZeroWidthTrunBudgetExceeded {
                     limit: MAX_ZERO_WIDTH_TRUN_SAMPLES,
                 });
             }
-            *zero_width_budget -= sc;
+            budget.zero_width -= sc;
         }
+        if sc > budget.samples {
+            return Err(Error::LimitExceeded {
+                what: "fragment samples",
+                limit: budget.samples_limit,
+            });
+        }
+        budget.samples -= sc;
         let mut samples = Vec::with_capacity(crate::box_support::bounded_entry_count(
             payload.len().saturating_sub(c),
             entry_size,
@@ -1032,14 +1069,17 @@ impl TrackFragmentBox {
     /// [`TrackFragmentBox::parse_body`] sharing `zero_width_budget` across its
     /// `trun`s (see [`TrackFragmentRunBox::parse_body_budgeted`]).
     pub fn parse_body_budgeted(body: &[u8], zero_width_budget: &mut usize) -> Result<Self> {
-        Self::parse_body_budgeted_notes(body, zero_width_budget, None)
+        let mut budget = SampleBudget::zero_width_only(*zero_width_budget);
+        let parsed = Self::parse_body_within_notes(body, &mut budget, None)?;
+        *zero_width_budget = budget.zero_width;
+        Ok(parsed)
     }
 
-    /// [`TrackFragmentBox::parse_body_budgeted`], reporting the bytes a `tfhd`
-    /// or `trun` carried past its declared fields.
-    pub(crate) fn parse_body_budgeted_notes(
+    /// [`TrackFragmentBox::parse_body_budgeted`] drawing from `budget`,
+    /// reporting the bytes a `tfhd` or `trun` carried past its declared fields.
+    pub(crate) fn parse_body_within_notes(
         body: &[u8],
-        zero_width_budget: &mut usize,
+        budget: &mut SampleBudget,
         mut notes: Option<&mut crate::box_support::Notes<'_>>,
     ) -> Result<Self> {
         let mut tfhd: Option<TrackFragmentHeaderBox> = None;
@@ -1065,8 +1105,7 @@ impl TrackFragmentBox {
                 )?);
                 order.push(TrafChild::Tfdt);
             } else if child.header.box_type.is(b"trun") {
-                let parsed =
-                    TrackFragmentRunBox::parse_body_budgeted(child.payload(), zero_width_budget)?;
+                let parsed = TrackFragmentRunBox::parse_body_within(child.payload(), budget)?;
                 if let Some(notes) = notes.as_deref_mut() {
                     notes.trailing(child.bytes, parsed.trailing().len());
                 }
@@ -1249,14 +1288,17 @@ impl MovieFragmentBox {
     /// `trun` of every `traf` of this `moof`, and a demuxer holding several
     /// `moof`s before their `mdat` passes the same budget to each.
     pub fn parse_body_budgeted(body: &[u8], zero_width_budget: &mut usize) -> Result<Self> {
-        Self::parse_body_budgeted_notes(body, zero_width_budget, None)
+        let mut budget = SampleBudget::zero_width_only(*zero_width_budget);
+        let parsed = Self::parse_body_within_notes(body, &mut budget, None)?;
+        *zero_width_budget = budget.zero_width;
+        Ok(parsed)
     }
 
-    /// [`MovieFragmentBox::parse_body_budgeted`], reporting the bytes a `tfhd`
-    /// or `trun` carried past its declared fields.
-    pub(crate) fn parse_body_budgeted_notes(
+    /// [`MovieFragmentBox::parse_body_budgeted`] drawing from `budget`,
+    /// reporting the bytes a `tfhd` or `trun` carried past its declared fields.
+    pub(crate) fn parse_body_within_notes(
         body: &[u8],
-        zero_width_budget: &mut usize,
+        budget: &mut SampleBudget,
         mut notes: Option<&mut crate::box_support::Notes<'_>>,
     ) -> Result<Self> {
         let mut mfhd: Option<MovieFragmentHeaderBox> = None;
@@ -1269,9 +1311,9 @@ impl MovieFragmentBox {
                 mfhd = Some(MovieFragmentHeaderBox::parse_body(child.payload())?);
                 order.push(MoofChild::Mfhd);
             } else if child.header.box_type.is(b"traf") {
-                let parsed = TrackFragmentBox::parse_body_budgeted_notes(
+                let parsed = TrackFragmentBox::parse_body_within_notes(
                     child.payload(),
-                    zero_width_budget,
+                    budget,
                     notes.as_deref_mut(),
                 )?;
                 order.push(MoofChild::Traf(traf.len()));

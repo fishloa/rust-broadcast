@@ -37,7 +37,7 @@ fn an_eight_gib_mp4_is_checked_in_bounded_memory() {
     assert!(made.bytes >= FILE_BYTES, "the generated file is 8 GiB");
 
     let mut file = File::open(&path).expect("open generated file");
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     A.reset();
     let baseline = A.live();
     check_mp4_file(&mut file, made.bytes, &mut report).expect("streamed container check");

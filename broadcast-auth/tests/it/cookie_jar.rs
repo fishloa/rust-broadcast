@@ -14,7 +14,11 @@ fn now() -> Timestamp {
 }
 
 fn state(origin: &str) -> AuthState {
-    AuthState::new(Url::parse(origin).unwrap(), Vec::new())
+    AuthState::new(
+        Url::parse(origin).unwrap(),
+        Vec::new(),
+        crate::support::LIMITS,
+    )
 }
 
 fn receive(state: &mut AuthState, url: &str, lines: &[&str]) {

@@ -157,7 +157,7 @@ mod tests {
         let mut ts = build_pat_pmt_ts(&[(VIDEO_PID.value(), StreamType::H264)]);
         ts.extend_from_slice(&make_pes_packet(VIDEO_PID, 0, &build_pes(0xE0, &au)));
 
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         InterlaceCheck.run(&ts, &mut report);
         assert!(
             report
@@ -213,7 +213,7 @@ mod tests {
         let mut ts = build_pat_pmt_ts(&[(VIDEO_PID.value(), StreamType::H264)]);
         ts.extend_from_slice(&make_pes_packet(VIDEO_PID, 0, &build_pes(0xE0, &au)));
 
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         InterlaceCheck.run(&ts, &mut report);
         assert!(
             report

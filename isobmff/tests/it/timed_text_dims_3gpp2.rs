@@ -333,3 +333,21 @@ fn gpac_3gpp2_speech_entries() {
         );
     }
 }
+
+/// The plain boxes read a 64-bit `largesize` header but write the 32-bit
+/// form; the module docs state it, this pins it.
+#[test]
+fn a_largesize_styl_is_written_in_the_32_bit_form() {
+    let mut large = 1u32.to_be_bytes().to_vec();
+    large.extend_from_slice(b"styl");
+    large.extend_from_slice(&18u64.to_be_bytes());
+    large.extend_from_slice(&0u16.to_be_bytes());
+    let parsed = isobmff::timed_text::TextStyleBox::parse(&large).expect("a largesize styl");
+    let written = bytes_of(&parsed);
+    assert_eq!(written.len(), large.len() - 8);
+    assert_eq!(&written[4..8], b"styl");
+    assert_eq!(
+        isobmff::timed_text::TextStyleBox::parse(&written).expect("the short form"),
+        parsed
+    );
+}

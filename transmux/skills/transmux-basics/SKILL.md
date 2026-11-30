@@ -63,7 +63,7 @@ let cmaf: usize = outputs
     .sum();
 assert!(cmaf > 1000);
 
-let mut log = transmux::segment_log::SegmentSummaryLog::new();
+let mut log = transmux::segment_log::SegmentSummaryLog::with_capacity(transmux::segment_log::LogCapacity::Unbounded);
 for output in &outputs {
     if let transmux::mux_stage::MuxOutput::Segment(segment) = output {
         log.push(segment).unwrap();
@@ -74,7 +74,7 @@ let mpd: String = DashPackager::default().render(&specs, &log).unwrap();
 assert!(mpd.contains("<MPD"));
 
 // And back: the TS muxer stage is the byte-level inverse of TsDemux.
-let mut stage = transmux::TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL));
+let mut stage = transmux::TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL), u64::MAX);
 let out = transmux::mux_stage::drive_media(
     &mut stage,
     &media,

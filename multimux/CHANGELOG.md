@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A range reply slices the source `Bytes` instead of copying the span (#4469).
+- The in-progress segment path no longer prints a request-controlled name to stderr, and a guard bans `eprintln!` in production code (#4468).
+- A program moved to its own archive archives its backlog against the init each segment was closed under (#4455).
+- A `Range` reply slices the shared body (`Bytes::slice_ref`) instead of copying the range (#4363).
+- `GET catchup.m3u8` without `window_secs` streamed no longer materialises the whole archive several times: it reads period by period (two passes, the second streaming the body), so a request holds one period plus the response chunk; reads still go through the route's `catchup_concurrent_scans` permits. A sequence number claimed by an out-of-order later period is dropped as a conflict (#4358).
+
+### Changed
+
+- WebRTC transports are built with a clock origin read once and the recommended 100 remote candidates (`webrtc_session::transport_bounds`), as `webrtc-runtime` now takes both from the caller (#4432, #4393).
+
+### Changed
+
+- Digest verifiers are built with `config::DEFAULT_DIGEST_LIMITS` (one hour nonce lifetime, 65 536 replay pairs: the values the library used to fix), as `broadcast-auth` now takes them from the caller (#4392).
+
+
 ### Changed
 
 - Every `broadcast-client` pull session (HLS, DASH, Smooth, TS-HTTP, RTSP) is configured with the route's `healthy_connection` span (`ReconnectPacing`), so the client's retry series restarts after the span the multimux configuration names; the default is unchanged (30 s).
@@ -16,6 +33,7 @@
 
 ### Fixed
 
+- The WHIP source drains the depacketiser's loss signals after every packet and logs the loss, and caps what it keeps (#4345).
 - Removing a recording route (and shutting multimux down) now finishes its DVR
   recorders: each archives what it had closed but not archived and ends its
   open period with `#EXT-X-ENDLIST`, so `/vod/pN.m3u8` serves it as closed. A

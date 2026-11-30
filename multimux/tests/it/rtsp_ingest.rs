@@ -675,12 +675,11 @@ async fn run_config_digest_auth_success() {
         .expect("bind loopback");
     let addr = listener.local_addr().expect("local addr");
 
-    let verifier = Verifier::new(
-        Credentials::Digest {
-            username: "camuser".into(),
-            password: "camsecret".into(),
-        },
+    let verifier = broadcast_auth::Verifier::digest(
+        "camuser",
+        "camsecret",
         "IP Camera",
+        multimux::config::DEFAULT_DIGEST_LIMITS,
     )
     .expect("OS random source");
     let server = tokio::spawn(async move {
@@ -723,12 +722,11 @@ async fn run_config_digest_auth_wrong_password() {
         .expect("bind loopback");
     let addr = listener.local_addr().expect("local addr");
 
-    let verifier = Verifier::new(
-        Credentials::Digest {
-            username: "camuser".into(),
-            password: "camsecret".into(),
-        },
+    let verifier = broadcast_auth::Verifier::digest(
+        "camuser",
+        "camsecret",
         "IP Camera",
+        multimux::config::DEFAULT_DIGEST_LIMITS,
     )
     .expect("OS random source");
     let server = tokio::spawn(async move {

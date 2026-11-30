@@ -91,16 +91,45 @@ pub const MAX_AMF0_DEPTH: usize = 32;
 /// [`RtmpError::Amf0TooManyValues`].
 pub const MAX_AMF0_VALUES: usize = 4096;
 
+/// The two bounds AMF0 decoding needs, both chosen by the caller (see [`MAX_AMF0_DEPTH`] and
+/// [`MAX_AMF0_VALUES`] for the values the crate's own sessions use by default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Amf0Limits {
+    /// Deepest container nesting a decode descends into.
+    pub max_depth: usize,
+    /// Most values one byte sequence may decode into, at any nesting level.
+    pub max_values: usize,
+}
+
+/// The limits the `Parse` impl (which has no room for a parameter) and a default session use.
+pub const DEFAULT_AMF0_LIMITS: Amf0Limits = Amf0Limits {
+    max_depth: MAX_AMF0_DEPTH,
+    max_values: MAX_AMF0_VALUES,
+};
+
+/// The running value count of one decode, with the limits it is held to.
+pub(crate) struct Budget {
+    count: usize,
+    limits: Amf0Limits,
+}
+
+impl Budget {
+    pub(crate) fn new(limits: Amf0Limits) -> Self {
+        Budget { count: 0, limits }
+    }
+}
+
 /// Count one more decoded value against `values`, rejecting the sequence once
-/// it passes [`MAX_AMF0_VALUES`].
-fn count_value(values: &mut usize) -> Result<()> {
-    *values = values.checked_add(1).ok_or(RtmpError::Amf0TooManyValues {
-        max: MAX_AMF0_VALUES,
-    })?;
-    if *values > MAX_AMF0_VALUES {
-        return Err(RtmpError::Amf0TooManyValues {
-            max: MAX_AMF0_VALUES,
-        });
+/// it passes the caller's `max_values`.
+fn count_value(values: &mut Budget) -> Result<()> {
+    let max = values.limits.max_values;
+    values.count = values
+        .count
+        .checked_add(1)
+        .ok_or(RtmpError::Amf0TooManyValues { max })?;
+    if values.count > max {
+        return Err(RtmpError::Amf0TooManyValues { max });
     }
     Ok(())
 }
@@ -228,7 +257,7 @@ fn read_utf8_long(bytes: &[u8]) -> Result<(String, usize)> {
 fn parse_pairs(
     bytes: &[u8],
     depth: usize,
-    values: &mut usize,
+    values: &mut Budget,
     diagnostics: &mut Vec<broadcast_core::damage::Damage>,
 ) -> Result<(Vec<(String, Amf0Value)>, usize)> {
     let mut consumed = 0;
@@ -280,7 +309,7 @@ fn parse_pairs(
 fn parse_value(
     bytes: &[u8],
     depth: usize,
-    values: &mut usize,
+    values: &mut Budget,
     diagnostics: &mut Vec<broadcast_core::damage::Damage>,
 ) -> Result<(Amf0Value, usize)> {
     if bytes.is_empty() {
@@ -311,9 +340,9 @@ fn parse_value(
             Ok((Amf0Value::String(s), MARKER_LEN + len))
         }
         marker::OBJECT => {
-            if depth >= MAX_AMF0_DEPTH {
+            if depth >= values.limits.max_depth {
                 return Err(RtmpError::Amf0DepthExceeded {
-                    max: MAX_AMF0_DEPTH,
+                    max: values.limits.max_depth,
                 });
             }
             let (pairs, len) = parse_pairs(body, depth + 1, values, diagnostics)?;
@@ -322,9 +351,9 @@ fn parse_value(
         marker::NULL => Ok((Amf0Value::Null, MARKER_LEN)),
         marker::UNDEFINED => Ok((Amf0Value::Undefined, MARKER_LEN)),
         marker::ECMA_ARRAY => {
-            if depth >= MAX_AMF0_DEPTH {
+            if depth >= values.limits.max_depth {
                 return Err(RtmpError::Amf0DepthExceeded {
-                    max: MAX_AMF0_DEPTH,
+                    max: values.limits.max_depth,
                 });
             }
             if body.len() < U32_LEN {
@@ -347,9 +376,9 @@ fn parse_value(
             Ok((Amf0Value::EcmaArray(pairs), MARKER_LEN + U32_LEN + len))
         }
         marker::STRICT_ARRAY => {
-            if depth >= MAX_AMF0_DEPTH {
+            if depth >= values.limits.max_depth {
                 return Err(RtmpError::Amf0DepthExceeded {
-                    max: MAX_AMF0_DEPTH,
+                    max: values.limits.max_depth,
                 });
             }
             if body.len() < U32_LEN {
@@ -465,7 +494,18 @@ impl<'a> Parse<'a> for Amf0Value {
     type Error = RtmpError;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let mut values = 0usize;
+        Self::parse_with(bytes, DEFAULT_AMF0_LIMITS)
+    }
+}
+
+impl Amf0Value {
+    /// Parse one value from `bytes` under the caller's `limits`.
+    ///
+    /// # Errors
+    /// As [`Parse::parse`], with [`RtmpError::Amf0DepthExceeded`] and
+    /// [`RtmpError::Amf0TooManyValues`] naming `limits`.
+    pub fn parse_with(bytes: &[u8], limits: Amf0Limits) -> Result<Self> {
+        let mut values = Budget::new(limits);
         let mut diagnostics = Vec::new();
         let (value, _) = parse_value(bytes, 0, &mut values, &mut diagnostics)?;
         Ok(value)
@@ -587,8 +627,8 @@ impl Command {
     /// String, [`RtmpError::CommandTransactionIdNotNumber`] if the second is
     /// not a Number; the remaining variants are propagated from
     /// [`Amf0Value::parse`].
-    pub fn parse(payload: &[u8]) -> Result<Self> {
-        Self::parse_with_diagnostics(payload).map(|(command, _)| command)
+    pub fn parse(payload: &[u8], limits: Amf0Limits) -> Result<Self> {
+        Self::parse_with_diagnostics(payload, limits).map(|(command, _)| command)
     }
 
     /// Parse a Command Message body, also returning every AMF0 metadata
@@ -600,8 +640,9 @@ impl Command {
     /// Exactly as [`Command::parse`].
     pub fn parse_with_diagnostics(
         payload: &[u8],
+        limits: Amf0Limits,
     ) -> Result<(Self, Vec<broadcast_core::damage::Damage>)> {
-        let mut values = 0usize;
+        let mut values = Budget::new(limits);
         let mut diagnostics = Vec::new();
         let (name_value, name_len) = parse_value(payload, 0, &mut values, &mut diagnostics)?;
         let mut offset = name_len;
@@ -679,9 +720,18 @@ impl Command {
 /// [`RtmpError::BufferTooShort`] when a value runs past `body`, and the
 /// object/array limits [`Amf0Value::parse`] applies.
 pub fn amf0_parse_values(body: &[u8]) -> Result<Vec<Amf0Value>> {
+    amf0_parse_values_with(body, DEFAULT_AMF0_LIMITS)
+}
+
+/// [`amf0_parse_values`] under the caller's `limits`.
+///
+/// # Errors
+///
+/// As [`amf0_parse_values`].
+pub fn amf0_parse_values_with(body: &[u8], limits: Amf0Limits) -> Result<Vec<Amf0Value>> {
     let mut values_out = Vec::new();
     let mut offset = 0usize;
-    let mut count = 0usize;
+    let mut count = Budget::new(limits);
     let mut diagnostics = Vec::new();
     while offset < body.len() {
         let (value, used) = parse_value(&body[offset..], 0, &mut count, &mut diagnostics)?;
@@ -796,7 +846,8 @@ mod tests {
             payload.extend([marker::BOOLEAN, i]);
         }
 
-        let command = Command::parse(&payload).expect("any boolean byte is legal AMF0");
+        let command =
+            Command::parse(&payload, DEFAULT_AMF0_LIMITS).expect("any boolean byte is legal AMF0");
         assert_eq!(
             command.arguments,
             (0..8u8)
@@ -1023,7 +1074,7 @@ mod tests {
         );
         payload.extend(core::iter::repeat_n(marker::NULL, MAX_AMF0_VALUES));
 
-        let result = Command::parse(&payload);
+        let result = Command::parse(&payload, DEFAULT_AMF0_LIMITS);
         assert!(matches!(
             result,
             Err(RtmpError::Amf0TooManyValues { max }) if max == MAX_AMF0_VALUES
@@ -1140,7 +1191,7 @@ mod tests {
     fn connect_command_round_trips_byte_identically() {
         let cmd = connect_command();
         let bytes = cmd.to_body().unwrap();
-        let parsed = Command::parse(&bytes).expect("parse connect");
+        let parsed = Command::parse(&bytes, DEFAULT_AMF0_LIMITS).expect("parse connect");
         assert_eq!(parsed, cmd);
         assert_eq!(parsed.to_body().unwrap(), bytes);
     }
@@ -1149,7 +1200,7 @@ mod tests {
     fn publish_command_round_trips_byte_identically() {
         let cmd = publish_command();
         let bytes = cmd.to_body().unwrap();
-        let parsed = Command::parse(&bytes).expect("parse publish");
+        let parsed = Command::parse(&bytes, DEFAULT_AMF0_LIMITS).expect("parse publish");
         assert_eq!(parsed, cmd);
         assert_eq!(parsed.to_body().unwrap(), bytes);
     }
@@ -1158,7 +1209,7 @@ mod tests {
     fn command_name_must_be_string() {
         let bytes = Amf0Value::Number(1.0).try_to_bytes().unwrap();
         assert!(matches!(
-            Command::parse(&bytes),
+            Command::parse(&bytes, DEFAULT_AMF0_LIMITS),
             Err(RtmpError::CommandNameNotString { .. })
         ));
     }
@@ -1174,7 +1225,7 @@ mod tests {
                 .unwrap(),
         );
         assert!(matches!(
-            Command::parse(&bytes),
+            Command::parse(&bytes, DEFAULT_AMF0_LIMITS),
             Err(RtmpError::CommandTransactionIdNotNumber { .. })
         ));
     }
@@ -1287,7 +1338,7 @@ mod tests {
         );
         assert_eq!(bytes.len(), long_end + 24);
 
-        let mut values = 0usize;
+        let mut values = Budget::new(DEFAULT_AMF0_LIMITS);
         let mut diagnostics = Vec::new();
         let (parsed, consumed) =
             parse_value(&bytes, 0, &mut values, &mut diagnostics).expect("parse");
@@ -1316,7 +1367,7 @@ mod tests {
                 value.serialize_into(&mut buf).unwrap(),
                 value.serialized_len()
             );
-            let mut values = 0usize;
+            let mut values = Budget::new(DEFAULT_AMF0_LIMITS);
             let mut diagnostics = Vec::new();
             let (parsed, consumed) = parse_value(&buf, 0, &mut values, &mut diagnostics).unwrap();
             assert_eq!(consumed, buf.len());

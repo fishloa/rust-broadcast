@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `ControllerConfig::event_queue_cap` and `max_tracks` (with `ConfigField::EventQueue`/`MaxTracks`, and `event_queue_cap`/`max_tracks` input-log config rows): the event queue length and tracked-track count are the caller's; `DEFAULT_EVENT_QUEUE_CAP` and `DEFAULT_MAX_TRACKS` (16, as before) are what `ControllerConfig::DEFAULT` carries. A log without the rows replays under those defaults (#4395).
+
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.

@@ -1123,8 +1123,7 @@ impl CursorState {
                 .and_then(|aux| aux.get(self.pos.sample as usize))
                 .cloned(),
             location: SampleLocation::ThisFile,
-            encryption_group: crate::seig::entry_for(self.pos.sample, None, self.keys.as_ref())?
-                .cloned(),
+            encryption_group: crate::seig::entry_for(self.pos.sample, self.keys.as_ref())?.cloned(),
         })
     }
 
@@ -1570,7 +1569,7 @@ fn progressive_aux(
         Some(keys) => {
             let sizes = (0..total_samples)
                 .map(|sample| {
-                    Ok(crate::seig::entry_for(sample, None, Some(keys))?
+                    Ok(crate::seig::entry_for(sample, Some(keys))?
                         .map_or(per_sample_iv_size, |entry| entry.per_sample_iv_size()))
                 })
                 .collect::<Result<Vec<u8>>>()?;

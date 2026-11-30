@@ -217,6 +217,7 @@ impl Session {
                 &parsed,
                 &config.udp,
                 is_rtp_scheme,
+                config.loss_event_bound()?,
             )?))
         } else if is_srt_scheme {
             Some(Box::new(Datagram::srt(&parsed, &config.srt)?))
@@ -234,7 +235,11 @@ impl Session {
         let record_inputs = config.record_buffer_inputs;
         let record_cap = config.max_recorded_buffer_inputs;
         let mut playout = Playout::new(config.playout);
-        let mut auth = AuthState::new(parsed.clone(), config.extra_headers.clone());
+        let mut auth = AuthState::new(
+            parsed.clone(),
+            config.extra_headers.clone(),
+            config.auth_limits,
+        );
         auth.seed_cookies(&config.initial_cookies);
         if let Some(creds) = userinfo {
             auth.set_credentials(creds);
@@ -280,6 +285,7 @@ impl Session {
                 &config.ts_http.clamped(),
                 config.max_redirects,
                 now,
+                config.loss_event_bound()?,
             )?))
         } else {
             None

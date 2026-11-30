@@ -46,6 +46,10 @@ pub mod rtmp;
 pub mod rtsp;
 pub mod srt;
 
+/// What a push session's TS muxer holds back while the PCR track is silent:
+/// 64 MiB, multimux's own default.
+const TS_MUX_HELD_LIMIT_BYTES: u64 = 64 << 20;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -189,7 +193,7 @@ pub(crate) struct TsPushMux {
 impl TsPushMux {
     fn new() -> Self {
         Self {
-            stage: TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL)),
+            stage: TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), TS_MUX_HELD_LIMIT_BYTES),
             announced: Vec::new(),
         }
     }

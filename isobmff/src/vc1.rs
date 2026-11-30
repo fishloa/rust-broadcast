@@ -9,6 +9,12 @@
 //! Every reserved bit is carried as read. A profile other than Simple (0),
 //! Main (4) or Advanced (12) has no defined structure; its bytes are kept
 //! verbatim. `seqhdr_ephdr` holds VC-1 EBDUs and is carried as read.
+//!
+//! These boxes are written in the 32-bit size header form: a box read with a
+//! 64-bit `largesize` header is written back 8 bytes shorter. Inside a sample
+//! entry the reader's byte comparison keeps such a box opaque, so a rewrite
+//! still reproduces it; only a direct `Parse`/`Serialize` caller sees the
+//! shorter form.
 
 use alloc::vec::Vec;
 

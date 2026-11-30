@@ -26,7 +26,7 @@ fn sync_byte_clean_packets() {
         pkt[3] = 0x10; // AFC=01 (no adaptation), CC=0
         ts.extend_from_slice(&pkt);
     }
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     SyncByteCheck.run(&ts, &mut report);
     assert!(
         report.is_empty(),
@@ -54,7 +54,7 @@ fn sync_byte_one_bad_packet() {
     pkt3[3] = 0x10;
     ts.extend_from_slice(&pkt3);
 
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     SyncByteCheck.run(&ts, &mut report);
     assert_eq!(report.len(), 1);
     let f = &report.findings()[0];
@@ -81,7 +81,7 @@ fn sync_byte_findings_carry_packet_and_pid() {
     ts.extend_from_slice(&packet(0x47));
     ts.extend_from_slice(&packet(0x12)); // packet 3 corrupted
 
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     SyncByteCheck.run(&ts, &mut report);
     let hits: Vec<_> = report
         .findings()
@@ -114,12 +114,12 @@ fn sync_byte_findings_carry_packet_and_pid() {
 #[test]
 fn report_text_format() {
     // Empty
-    let r = Report::new();
+    let r = Report::with_cap(10_000);
     let text = r.to_string();
     assert!(text.contains("No issues found"));
 
     // Populated
-    let mut r = Report::new();
+    let mut r = Report::with_cap(10_000);
     r.push(Finding::new(
         Severity::Error,
         Location::at_pid(0, Pid::from_const(0x0100)),
@@ -142,7 +142,7 @@ fn report_text_format() {
 #[cfg(feature = "serde")]
 #[test]
 fn report_json_roundtrip() {
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     report.push(Finding::new(
         Severity::Error,
         Location::at_pid(42, Pid::from_const(0x0100)),
@@ -187,7 +187,7 @@ fn cc_anomaly_clean_stream() {
         ts.extend_from_slice(&pkt);
     }
 
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     CcAnomalyCheck.run(&ts, &mut report);
     let cc_findings: Vec<_> = report
         .findings()
@@ -219,7 +219,7 @@ fn cc_anomaly_wrong_cc() {
     pkt2[3] = 0x10 | 5; // CC=5 (expected 1) — anomaly
     ts.extend_from_slice(&pkt2);
 
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     CcAnomalyCheck.run(&ts, &mut report);
     let cc_findings: Vec<_> = report
         .findings()
@@ -255,7 +255,7 @@ fn cc_anomaly_legal_duplicate_not_flagged() {
     pkt2[4..].fill(0xAB); // same payload
     ts.extend_from_slice(&pkt2);
 
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     CcAnomalyCheck.run(&ts, &mut report);
     let cc_findings: Vec<_> = report
         .findings()
@@ -290,7 +290,7 @@ fn cc_anomaly_discontinuity_not_flagged() {
     pkt2[6] = 0xFF; // stuffing
     ts.extend_from_slice(&pkt2);
 
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     CcAnomalyCheck.run(&ts, &mut report);
     let cc_findings: Vec<_> = report
         .findings()
@@ -311,7 +311,7 @@ fn cc_anomaly_discontinuity_not_flagged() {
 #[test]
 fn cc_anomaly_m6_single_has_many_errors() {
     let ts = fixture("m6-single.ts");
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     CcAnomalyCheck.run(&ts, &mut report);
     let cc_findings: Vec<_> = report
         .findings()
@@ -365,7 +365,7 @@ fn cc_anomaly_m6_duplicate_legal_dups_not_flagged() {
         "expected 0 illegal third-repeats in m6-duplicate.ts"
     );
 
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     CcAnomalyCheck.run(&ts, &mut report);
     let cc_findings: Vec<_> = report
         .findings()
@@ -478,7 +478,7 @@ fn cc_anomaly_non_payload_does_not_advance_cc() {
     pkt3[3] = 0x10 | 1; // AFC=01, CC=1
     ts.extend_from_slice(&pkt3);
 
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     CcAnomalyCheck.run(&ts, &mut report);
     let cc_findings: Vec<_> = report
         .findings()
@@ -507,7 +507,7 @@ fn pat_pmt_version_no_changes() {
         ts.extend_from_slice(&one);
     }
 
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     PatPmtVersionCheck.run(&ts, &mut report);
     assert!(
         report
@@ -524,7 +524,7 @@ fn pat_pmt_version_no_changes() {
     changed.extend_from_slice(&one);
     changed.extend_from_slice(&one);
     changed.extend_from_slice(&pat_pmt_ts(&[(0x0101, StreamType::H264)], 1, true));
-    let mut report2 = Report::new();
+    let mut report2 = Report::with_cap(10_000);
     PatPmtVersionCheck.run(&changed, &mut report2);
     let versions: Vec<_> = report2
         .findings()
@@ -633,7 +633,7 @@ fn pat_pmt_version_real_capture_tracks_the_tsduck_pmt_pid() {
     const TSDUCK_PMT_PID: u16 = 0x0064;
 
     let ts = fixture("m6-single.ts");
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     PatPmtVersionCheck.run(&ts, &mut report);
     assert!(
         report
@@ -686,7 +686,7 @@ fn pat_pmt_version_real_capture_tracks_the_tsduck_pmt_pid() {
 
     let mut with_bump = original;
     with_bump.extend_from_slice(&mutated);
-    let mut report2 = Report::new();
+    let mut report2 = Report::with_cap(10_000);
     PatPmtVersionCheck.run(&with_bump, &mut report2);
     let versions: Vec<_> = report2
         .findings()
@@ -783,7 +783,7 @@ fn corrupt_pat_payload_registers_no_pmt_pid() {
         stream.extend_from_slice(&one);
     }
 
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     PatPmtVersionCheck.run(&stream, &mut report);
     // The valid generation is constant, so no version finding is due; the
     // corrupt one must not have introduced a phantom change.
@@ -838,7 +838,7 @@ fn nit_and_null_pids_are_not_tracked() {
         ts.extend_from_slice(&packet);
     }
 
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     PatPmtVersionCheck.run(&ts, &mut report);
     assert!(
         report.findings().is_empty(),
@@ -854,7 +854,7 @@ fn hostile_pat_pmt_inputs_do_not_panic() {
     // A PAT packet truncated to a few bytes.
     for len in [0usize, 1, 3, 4, 5, 7, 12, 100, 187] {
         let packet = vec![0x47u8; len];
-        let mut report = Report::new();
+        let mut report = Report::with_cap(10_000);
         PatPmtVersionCheck.run(&packet, &mut report);
     }
 
@@ -867,7 +867,7 @@ fn hostile_pat_pmt_inputs_do_not_panic() {
     packet[5] = 0x00; // table_id PAT
     packet[6] = 0xBF; // section_syntax=1, section_length high = 0xFFF
     packet[7] = 0xFF;
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     PatPmtVersionCheck.run(&packet, &mut report);
     assert!(
         report.findings().is_empty(),
@@ -884,7 +884,7 @@ fn hostile_pat_pmt_inputs_do_not_panic() {
     packet[5] = 0x00; // table_id PAT
     packet[6] = 0xB0; // section_length = 0
     packet[7] = 0x00;
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     PatPmtVersionCheck.run(&packet, &mut report);
 }
 
@@ -906,7 +906,7 @@ fn pes_on_a_pmt_pid_is_not_read_as_a_section() {
         packet[5..9].copy_from_slice(&[0x00, 0x00, 0x01, 0xE0]);
         ts.extend_from_slice(&packet);
     }
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     PatPmtVersionCheck.run(&ts, &mut report);
     assert!(
         report.findings().is_empty(),
@@ -928,7 +928,7 @@ fn fixture_pcr(name: &str) -> Vec<u8> {
 #[test]
 fn pcr_check_clean_fixture_no_errors() {
     let ts = fixture_pcr("ts/france-tnt-pcr.ts");
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     PcrCheck.run(&ts, &mut report);
 
     let pcr_findings: Vec<_> = report
@@ -951,7 +951,7 @@ fn pcr_check_clean_fixture_no_errors() {
 #[test]
 fn pcr_check_discontinuity_not_flagged() {
     let ts = fixture("france-pcr-discontinuity.ts");
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     PcrCheck.run(&ts, &mut report);
 
     let pcr_on_0208: Vec<_> = report
@@ -1007,7 +1007,7 @@ fn pcr_check_corrupted_pcr_produces_finding() {
         "could not find a PCR packet on PID 0x0208 to corrupt"
     );
 
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     PcrCheck.run(&ts, &mut report);
 
     // The corrupted PCR should produce a pcr-discontinuity Error on PID 0x0208.
@@ -1042,7 +1042,7 @@ fn cc_anomaly_adaptation_only_packet_with_incremented_cc_is_flagged() {
     };
     let mut ts = packet(0x10);
     ts.extend_from_slice(&packet(0x20 | 1));
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     CcAnomalyCheck.run(&ts, &mut report);
     let hits: Vec<_> = report
         .findings()
@@ -1093,7 +1093,7 @@ fn cc_anomaly_adaptation_only_cc_rules() {
     let mut ts = cc_payload_packet(pid, 0, 0xAA);
     ts.extend_from_slice(&cc_payload_packet(pid, 1, 0xBB));
     ts.extend_from_slice(&cc_raw_packet(pid, 0x20 | 1, 0, 0));
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     CcAnomalyCheck.run(&ts, &mut report);
     assert!(
         report.findings().is_empty(),
@@ -1105,7 +1105,7 @@ fn cc_anomaly_adaptation_only_cc_rules() {
     let mut ts = cc_payload_packet(pid, 0, 0xAA);
     ts.extend_from_slice(&cc_payload_packet(pid, 1, 0xBB));
     ts.extend_from_slice(&cc_raw_packet(pid, 0x20 | 2, 0, 0));
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     CcAnomalyCheck.run(&ts, &mut report);
     let hits = cc_hits(&report);
     assert_eq!(hits.len(), 1, "{hits:?}");
@@ -1120,7 +1120,7 @@ fn cc_anomaly_adaptation_only_cc_rules() {
     let mut ts = cc_payload_packet(pid, 0, 0xAA);
     ts.extend_from_slice(&cc_raw_packet(pid, 0x20 | 7, 1, 0x80));
     ts.extend_from_slice(&cc_payload_packet(pid, 8, 0xCC));
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     CcAnomalyCheck.run(&ts, &mut report);
     assert!(
         report.findings().is_empty(),
@@ -1133,7 +1133,7 @@ fn cc_anomaly_adaptation_only_cc_rules() {
     let mut ts = cc_payload_packet(pid, 0, 0xAA);
     ts.extend_from_slice(&cc_payload_packet(pid, 1, 0xBB));
     ts.extend_from_slice(&cc_raw_packet(pid, 0x20 | 7, 0, 0x80));
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     CcAnomalyCheck.run(&ts, &mut report);
     assert_eq!(
         cc_hits(&report).len(),
@@ -1147,7 +1147,7 @@ fn cc_anomaly_adaptation_only_cc_rules() {
     let mut ts = cc_payload_packet(pid, 0, 0xAA);
     ts.extend_from_slice(&cc_payload_packet(pid, 1, 0xBB));
     ts.extend_from_slice(&cc_raw_packet(pid, 0x20 | 7, 1, 0x40));
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     CcAnomalyCheck.run(&ts, &mut report);
     assert_eq!(
         cc_hits(&report).len(),
@@ -1168,7 +1168,7 @@ fn cc_anomaly_zero_length_adaptation_field_payload_checked() {
     pkt[5] = 0x80; // first payload byte, not a flags byte
     ts.extend_from_slice(&pkt);
 
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     CcAnomalyCheck.run(&ts, &mut report);
     let hits = cc_hits(&report);
     assert_eq!(
@@ -1193,7 +1193,7 @@ fn cc_anomaly_third_consecutive_repeat_flagged() {
     // Two byte-identical packets: the one legal repeat, no finding.
     let mut ts = cc_payload_packet(pid, 0, 0xAB);
     ts.extend_from_slice(&cc_payload_packet(pid, 0, 0xAB));
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     CcAnomalyCheck.run(&ts, &mut report);
     assert!(
         report.findings().is_empty(),
@@ -1205,7 +1205,7 @@ fn cc_anomaly_third_consecutive_repeat_flagged() {
     let mut ts = cc_payload_packet(pid, 0, 0xAB);
     ts.extend_from_slice(&cc_payload_packet(pid, 0, 0xAB));
     ts.extend_from_slice(&cc_payload_packet(pid, 0, 0xAB));
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     CcAnomalyCheck.run(&ts, &mut report);
     let hits = cc_hits(&report);
     assert_eq!(hits.len(), 1, "the third repeat is one finding: {hits:?}");
@@ -1234,7 +1234,7 @@ fn replace_first_sample_prefix(mut bytes: Vec<u8>) -> Vec<u8> {
 }
 
 fn length_prefix_findings(bytes: &[u8]) -> Vec<media_doctor::Finding> {
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     media_doctor::check_container_codec(bytes, &mut report);
     report
         .findings()

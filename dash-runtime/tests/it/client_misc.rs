@@ -323,9 +323,12 @@ fn an_absolute_segment_template_cannot_escape_the_pin() {
 fn the_pin_follows_the_base_set_after_a_redirect() {
     let dash = pinned();
     let mut client = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(Url::parse(URL).expect("URL"))
-            .with_dash(dash)
-            .with_limits(PullLimits::default()),
+        dash_runtime::client::DashClientConfig::new(
+            Url::parse(URL).expect("URL"),
+            core::num::NonZeroUsize::MAX,
+        )
+        .with_dash(dash)
+        .with_limits(PullLimits::default()),
     );
     client.set_mpd_base(
         Url::parse("http://cdn.test/timeline-ffmpeg-quirk/manifest.mpd").expect("URL"),
@@ -555,9 +558,12 @@ fn a_representation_switch_continues_on_the_new_representation_and_reannounces()
 #[test]
 fn switching_to_an_unknown_variant_or_before_the_start_is_an_error() {
     let mut c = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(Url::parse(URL).expect("URL"))
-            .with_dash(DashConfig::default())
-            .with_limits(PullLimits::default()),
+        dash_runtime::client::DashClientConfig::new(
+            Url::parse(URL).expect("URL"),
+            core::num::NonZeroUsize::MAX,
+        )
+        .with_dash(DashConfig::default())
+        .with_limits(PullLimits::default()),
     );
     assert_eq!(c.select_representation(0), Err(Error::NotSwitchable));
     let Some(Action::FetchMpd { .. }) = c.poll(now(0)) else {
@@ -570,9 +576,12 @@ fn switching_to_an_unknown_variant_or_before_the_start_is_an_error() {
 #[test]
 fn protocol_misuse_is_a_typed_error_and_changes_nothing() {
     let mut c = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(Url::parse(URL).expect("URL"))
-            .with_dash(DashConfig::default())
-            .with_limits(PullLimits::default()),
+        dash_runtime::client::DashClientConfig::new(
+            Url::parse(URL).expect("URL"),
+            core::num::NonZeroUsize::MAX,
+        )
+        .with_dash(DashConfig::default())
+        .with_limits(PullLimits::default()),
     );
     let mpd = base_text();
     assert_eq!(c.on_mpd(now(0), mpd.as_bytes()), Err(Error::MpdNotAwaited));
@@ -616,9 +625,12 @@ fn after_a_fatal_everything_is_ignored() {
     let mut cfg = PullLimits::default();
     cfg.max_init_failures = 0;
     let mut c = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(Url::parse(URL).expect("URL"))
-            .with_dash(DashConfig::default())
-            .with_limits(cfg),
+        dash_runtime::client::DashClientConfig::new(
+            Url::parse(URL).expect("URL"),
+            core::num::NonZeroUsize::MAX,
+        )
+        .with_dash(DashConfig::default())
+        .with_limits(cfg),
     );
     let _ = c.poll(now(0));
     c.on_mpd(now(0), base_text().as_bytes()).unwrap();
@@ -641,9 +653,12 @@ fn after_a_fatal_everything_is_ignored() {
 #[test]
 fn accessors_report_the_presentation() {
     let mut c = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(Url::parse(URL).expect("URL"))
-            .with_dash(DashConfig::default())
-            .with_limits(PullLimits::default()),
+        dash_runtime::client::DashClientConfig::new(
+            Url::parse(URL).expect("URL"),
+            core::num::NonZeroUsize::MAX,
+        )
+        .with_dash(DashConfig::default())
+        .with_limits(PullLimits::default()),
     );
     assert_eq!(c.mpd_url().as_str(), URL);
     assert_eq!(c.is_static(), None);
@@ -763,9 +778,12 @@ fn a_switch_that_is_not_segment_aligned_is_marked_with_a_discontinuity() {
 fn a_retried_resource_is_requested_before_anything_queued_behind_it() {
     use dash_runtime::client::Failure;
     let mut c = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(Url::parse(URL).expect("URL"))
-            .with_dash(DashConfig::default())
-            .with_limits(PullLimits::default()),
+        dash_runtime::client::DashClientConfig::new(
+            Url::parse(URL).expect("URL"),
+            core::num::NonZeroUsize::MAX,
+        )
+        .with_dash(DashConfig::default())
+        .with_limits(PullLimits::default()),
     );
     let _ = c.poll(now(0));
     c.on_mpd(now(0), base_text().as_bytes()).unwrap();

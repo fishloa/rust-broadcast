@@ -307,3 +307,50 @@ fn a_session_body_keeps_the_source_bytes_and_the_file_size() {
     .expect_err("a handler that is not onMetaData is refused");
     assert!(matches!(err, RtmpError::Malformed { .. }));
 }
+
+/// The public `Serialize` impl enforces the same ranges as `to_bytes`: an
+/// out-of-range or stray `CompositionTime` is an error, not a silently
+/// truncated or dropped field.
+#[test]
+fn serialize_into_refuses_an_out_of_range_or_stray_composition_time() {
+    let mut buf = [0u8; 16];
+    let past = VideoTagHeader::new(
+        FrameType::Keyframe,
+        CodecId::Avc,
+        Some(AvcPacketType::Nalu),
+        Some(0x0100_0000),
+    );
+    assert!(matches!(
+        past.serialize_into(&mut buf),
+        Err(RtmpError::FieldOverflow(_))
+    ));
+    let stray = VideoTagHeader::new(FrameType::Keyframe, CodecId::SorensonH263, None, Some(5));
+    assert!(matches!(
+        stray.serialize_into(&mut buf),
+        Err(RtmpError::Malformed { .. })
+    ));
+}
+
+/// A parsed Object-form `onMetaData` re-serialises to the bytes it came from
+/// (not as an ECMA array), and a file size stated for a track-built body is
+/// written as a `filesize` Number a file can patch.
+#[test]
+fn on_metadata_serialises_its_retained_body_and_a_stated_file_size() {
+    let object_form = [
+        0x02, 0x00, 0x0A, 0x6F, 0x6E, 0x4D, 0x65, 0x74, 0x61, 0x44, 0x61, 0x74, 0x61, 0x03, 0x00,
+        0x05, 0x77, 0x69, 0x64, 0x74, 0x68, 0x00, 0x40, 0x74, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x09,
+    ];
+    let parsed = OnMetadata::parse_body(&object_form, true).expect("parses");
+    assert_eq!(parsed.width(), Some(320));
+    assert_eq!(parsed.try_to_bytes().expect("serialises"), object_form);
+
+    let tracks = [OnMetadataTrack::Video {
+        width: 320,
+        height: 240,
+    }];
+    let built = OnMetadata::with_session(&tracks, None, None, Some(62_474)).expect("builds");
+    let reparsed =
+        OnMetadata::parse_body(&built.try_to_bytes().expect("serialises"), false).expect("parses");
+    assert_eq!(reparsed.file_size(), Some(62_474));
+}

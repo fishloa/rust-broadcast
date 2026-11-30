@@ -5,7 +5,7 @@ fn compressed_moov_fixture_reports_no_codec_findings() {
     let mut bytes = test_fixtures::read("mp4/h264-aac-prog.mp4");
     let pos = bytes.windows(4).position(|w| w == b"moov").expect("moov");
     bytes[pos..pos + 4].copy_from_slice(b"!mov");
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_container_codec(&bytes, &mut report);
     let codec_findings: Vec<_> = report
         .findings()

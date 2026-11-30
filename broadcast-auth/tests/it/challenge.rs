@@ -2,7 +2,7 @@ use broadcast_auth::challenge::{BearerError, Challenge, Scheme, parse_challenges
 use broadcast_auth::{Authenticator, Credentials, Error, RequestContext};
 
 fn ok(lines: &[&str]) -> Vec<Challenge> {
-    let parsed = parse_challenges(lines);
+    let parsed = parse_challenges(lines, 16);
     assert!(
         parsed.errors.is_empty(),
         "unexpected errors: {:?}",
@@ -12,7 +12,7 @@ fn ok(lines: &[&str]) -> Vec<Challenge> {
 }
 
 fn first_err(lines: &[&str]) -> Error {
-    let mut parsed = parse_challenges(lines);
+    let mut parsed = parse_challenges(lines, 16);
     assert!(!parsed.errors.is_empty(), "expected an error");
     parsed.errors.remove(0)
 }
@@ -212,7 +212,7 @@ fn resource_metadata_non_https_rejected() {
         "javascript:alert(1)",
     ] {
         let line = format!(r#"Bearer resource_metadata="{bad}""#);
-        let parsed = parse_challenges(&[line.as_str()]);
+        let parsed = parse_challenges(&[line.as_str()], 16);
         assert!(
             parsed.challenges.is_empty(),
             "{bad} must not yield a challenge"
@@ -228,11 +228,14 @@ fn resource_metadata_non_https_rejected() {
 #[test]
 /// RFC 9110 §11.6.1: a recipient ignoring one bad challenge still honours the rest.
 fn bad_challenge_does_not_discard_valid_ones() {
-    let parsed = parse_challenges(&[
-        r#"Basic realm="ok""#,
-        r#"Bearer realm="a", realm="b""#,
-        r#"Digest realm="d""#,
-    ]);
+    let parsed = parse_challenges(
+        &[
+            r#"Basic realm="ok""#,
+            r#"Bearer realm="a", realm="b""#,
+            r#"Digest realm="d""#,
+        ],
+        16,
+    );
     assert_eq!(parsed.challenges.len(), 2);
     assert_eq!(parsed.challenges[0].scheme, Scheme::Basic);
     assert_eq!(parsed.challenges[1].scheme, Scheme::Digest);
@@ -246,7 +249,7 @@ fn bad_challenge_does_not_discard_valid_ones() {
 /// RFC 9110 §11.6.1: the token68 form is unsupported by `http-auth`; it is
 /// reported as an error and never discards challenges on other lines.
 fn token68_form_is_reported_and_other_lines_survive() {
-    let parsed = parse_challenges(&["Bearer abc123==", r#"Basic realm="ok""#]);
+    let parsed = parse_challenges(&["Bearer abc123==", r#"Basic realm="ok""#], 16);
     assert_eq!(parsed.challenges.len(), 1);
     assert_eq!(parsed.challenges[0].scheme, Scheme::Basic);
     assert!(matches!(
@@ -259,14 +262,11 @@ fn token68_form_is_reported_and_other_lines_survive() {
 fn challenge_count_is_capped() {
     let lines: Vec<String> = (0..17).map(|i| format!(r#"Basic realm="r{i}""#)).collect();
     let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
-    let parsed = parse_challenges(&refs);
-    assert_eq!(
-        parsed.challenges.len(),
-        broadcast_auth::challenge::MAX_CHALLENGES
-    );
+    let parsed = parse_challenges(&refs, 16);
+    assert_eq!(parsed.challenges.len(), 16);
     assert!(matches!(
         parsed.errors.as_slice(),
         [Error::TooManyChallenges { max: 16 }]
     ));
-    assert_eq!(parse_challenges(&refs[..16]).errors.len(), 0);
+    assert_eq!(parse_challenges(&refs[..16], 16).errors.len(), 0);
 }

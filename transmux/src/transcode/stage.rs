@@ -46,7 +46,7 @@ pub struct TranscodeStage {
     /// parameters.
     pending: VecDeque<Sample>,
     pending_bytes: u64,
-    pending_limit: Option<u64>,
+    pending_limit: u64,
     /// Whether the source ever delivered a sample for this track.
     saw_samples: bool,
     removed: bool,
@@ -64,8 +64,18 @@ impl TranscodeStage {
     /// to [`Decoder::reconfigure`]; without [a factory](Self::factory), a
     /// decoder that refuses it leaves the change
     /// [`Error::TranscodeSourceChanged`].
+    ///
+    /// `pending_limit` bounds, in bytes, the output samples held before the
+    /// encoder reports its parameters: past it [`Stage::feed`] fails with
+    /// [`Error::TranscodePendingLimit`]. It is the caller's, with no default
+    /// (`u64::MAX` states an input known to be small).
     #[must_use]
-    pub fn new(track: TrackId, decoder: Box<dyn Decoder>, encoder: Box<dyn Encoder>) -> Self {
+    pub fn new(
+        track: TrackId,
+        decoder: Box<dyn Decoder>,
+        encoder: Box<dyn Encoder>,
+        pending_limit: u64,
+    ) -> Self {
         Self {
             track,
             source: decoder.parameters().clone(),
@@ -76,7 +86,7 @@ impl TranscodeStage {
             announced: None,
             pending: VecDeque::new(),
             pending_bytes: 0,
-            pending_limit: None,
+            pending_limit,
             saw_samples: false,
             removed: false,
             ready: VecDeque::new(),
@@ -95,16 +105,6 @@ impl TranscodeStage {
     #[must_use]
     pub fn factory(mut self, factory: DecoderFactory) -> Self {
         self.factory = Some(factory);
-        self
-    }
-
-    /// Bound the output samples held before the encoder reports its
-    /// parameters, in bytes. Past `max_bytes` [`Stage::feed`] fails with
-    /// [`Error::TranscodePendingLimit`]. Unset means unbounded: no
-    /// library-chosen number.
-    #[must_use]
-    pub fn pending_limit(mut self, max_bytes: u64) -> Self {
-        self.pending_limit = Some(max_bytes);
         self
     }
 
@@ -215,10 +215,10 @@ impl TranscodeStage {
                 });
             } else {
                 self.pending_bytes = self.pending_bytes.saturating_add(sample.data.len() as u64);
-                if let Some(limit) = self.pending_limit
-                    && self.pending_bytes > limit
-                {
-                    return Err(Error::TranscodePendingLimit { limit });
+                if self.pending_bytes > self.pending_limit {
+                    return Err(Error::TranscodePendingLimit {
+                        limit: self.pending_limit,
+                    });
                 }
                 self.pending.push_back(sample);
             }

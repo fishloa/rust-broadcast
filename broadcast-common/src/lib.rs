@@ -78,6 +78,7 @@ pub mod timeouts;
 pub mod units;
 #[cfg(feature = "url")]
 pub mod url_ref;
+pub mod weighted_queue;
 mod wire_enum;
 #[cfg(feature = "xml")]
 pub mod xml;

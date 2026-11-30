@@ -108,7 +108,7 @@ fn findings_match_the_golden_corpus() {
 /// The golden rows for one MPD: `fixture<TAB>rule<TAB>severity`, or
 /// `fixture<TAB>clean` when it has no findings.
 fn recorded(name: &str, text: &str) -> Vec<String> {
-    let mut report = Report::new();
+    let mut report = Report::with_cap(10_000);
     check_dash_mpd(text, &mut report);
     let mut lines: Vec<String> = report
         .findings()

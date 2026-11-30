@@ -142,12 +142,14 @@ const KEY: [u8; 16] = [
 /// - 68 / 4_808 / 105 (2026-11-27) — `TrackSpec` gained an
 ///   `Option<DecoderPreRoll>` (the container's decoder pre-roll requirement),
 ///   so the one spec clone is 8 bytes wider.
+/// - 65 / 3_608 / 102 (2026-11-30) — #4355: the counter-range overlap check
+///   keeps one high-water integer instead of a `BTreeMap` node.
 ///
 /// Re-measure and update these (with a fresh date) if a legitimate change
 /// moves them; do not widen a tolerance instead.
-const CENC_MEASURED_ALLOCS: usize = 68;
-const CENC_MEASURED_ALLOC_BYTES: usize = 4_808;
-const CENC_MEASURED_DEALLOCS: usize = 105;
+const CENC_MEASURED_ALLOCS: usize = 65;
+const CENC_MEASURED_ALLOC_BYTES: usize = 3_608;
+const CENC_MEASURED_DEALLOCS: usize = 102;
 // NOTE: the three pinned metrics (allocs/alloc_bytes/deallocs) are asserted
 // with `assert_eq!` below, not a tolerance band. A tolerance multiple (e.g.
 // "within 2x") is wide enough that short-circuiting the `CencEncryptStage` feed

@@ -44,6 +44,9 @@ macro_rules! record_counter_by {
     ($name:expr, $n:expr) => {
         ::metrics::counter!($name).increment($n)
     };
+    ($name:expr, $n:expr, $($k:expr => $v:expr),+ $(,)?) => {
+        ::metrics::counter!($name, $($k => $v),+).increment($n)
+    };
 }
 #[cfg(feature = "std")]
 pub(crate) use record_counter_by;

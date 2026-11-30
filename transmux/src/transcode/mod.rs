@@ -35,7 +35,7 @@
 //! It is bounded by construction: what it holds is what the decoder and encoder
 //! hold plus the samples that arrive before the encoder reports its parameters,
 //! and the caller may cap that window
-//! ([`TranscodeStage::pending_limit`](TranscodeStage::pending_limit), unlimited by default — no library-chosen
+//! ([`TranscodeStage::new`](TranscodeStage::new)'s `pending_limit` argument, no library-chosen
 //! number).
 
 mod bridge;

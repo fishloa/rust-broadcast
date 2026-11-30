@@ -263,8 +263,14 @@ fn c1_zero_duration_anchor_tfdt_advances_across_segments() {
 #[test]
 fn c1_zero_duration_anchor_still_cuts_segments_in_ll_dash() {
     // chunk_samples = 10 so chunking is exercised alongside the segment cuts.
-    let mut seg = LlSegmenter::new(vec![avc_track(1)], TS_TIMESCALE, Duration::from_secs(1), 10)
-        .expect("construct");
+    let mut seg = LlSegmenter::new(
+        vec![avc_track(1)],
+        TS_TIMESCALE,
+        Duration::from_secs(1),
+        10,
+        transmux::segment_log::LogCapacity::Unbounded,
+    )
+    .expect("construct");
     for s in zero_duration_stream(C1_FRAMES) {
         seg.push(TrackId::new(1), s).expect("push");
     }
@@ -350,7 +356,13 @@ fn section_only_track_set_is_rejected_by_every_segmenter() {
     );
     assert!(
         matches!(
-            LlSegmenter::new(tracks(), TS_TIMESCALE, Duration::from_secs(1), 1),
+            LlSegmenter::new(
+                tracks(),
+                TS_TIMESCALE,
+                Duration::from_secs(1),
+                1,
+                transmux::segment_log::LogCapacity::Unbounded
+            ),
             Err(transmux::error::Error::InvalidInput(..))
         ),
         "LL-DASH LlSegmenter must refuse it too"
@@ -455,6 +467,7 @@ fn c2_infinite_gop_is_bounded_in_ll_dash() {
         TS_TIMESCALE,
         Duration::from_secs(1),
         MAX_PENDING_SAMPLES_PER_TRACK * 2,
+        transmux::segment_log::LogCapacity::Unbounded,
     )
     .expect("construct");
     let (accepted, saw_saturated) = drive_until_rejected(&mut seg, samples.len(), |s, i| {
@@ -488,6 +501,7 @@ fn ll_dash_demand_flips_at_the_pending_bound_not_before() {
         TS_TIMESCALE,
         Duration::from_secs(3600),
         usize::MAX,
+        transmux::segment_log::LogCapacity::Unbounded,
     )
     .expect("construct");
     for i in 0..MAX_PENDING_SAMPLES_PER_TRACK - 1 {
@@ -647,6 +661,7 @@ fn hevc_video_after_audio_is_still_the_anchor_and_parts_report_real_independence
         TS_TIMESCALE,
         Duration::from_secs(1),
         4,
+        transmux::segment_log::LogCapacity::Unbounded,
     )
     .expect("construct");
     // `part_target_secs`-free check: the anchor is the video track iff pushing

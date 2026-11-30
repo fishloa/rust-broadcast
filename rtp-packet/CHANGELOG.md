@@ -7,13 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
+### Fixed
 
+- `ReorderBuffer::skip_to` gives up the held packets before the new expected count, so `drain` is never left stopped on one; `ReorderBuffer::hold` ignores a packet at or behind the expected one instead of storing it at the expected slot (#4467).
+### Changed
 - Every wire field is read (and written) through the checked
   `broadcast_core::wire` family (`Reader`, `Writer`, `field`) instead of the
   panicking `*_at` readers; accepted input and error values are
   unchanged (owner decision Q5).
-
 - The AV3A header reader converts a bit failure with
   `broadcast_core::bits::BitError::into_error` instead of a private copy (#4248).
 

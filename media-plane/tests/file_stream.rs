@@ -39,7 +39,7 @@ struct Emitted {
 
 /// Mux a whole `Media` through one TS muxer stage.
 fn mux_ts(media: &Media) -> Vec<u8> {
-    let mut stage = transmux::TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL));
+    let mut stage = transmux::TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL), u64::MAX);
     let out =
         test_harness::collect::drive(&mut stage, media, broadcast_common::stage::Timestamp::ZERO)
             .expect("mux to TS");

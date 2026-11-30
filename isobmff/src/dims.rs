@@ -20,6 +20,12 @@
 //! without version and flags otherwise. Each string keeps whether it ended in
 //! its NUL, and bytes after the last field are kept, so either form writes
 //! back byte for byte.
+//!
+//! These boxes are written in the 32-bit size header form: a box read with a
+//! 64-bit `largesize` header is written back 8 bytes shorter. Inside a sample
+//! entry the reader's byte comparison keeps such a box opaque, so a rewrite
+//! still reproduces it; only a direct `Parse`/`Serialize` caller sees the
+//! shorter form.
 
 use alloc::vec::Vec;
 use broadcast_core::bits::{BitBuf, BitReader};

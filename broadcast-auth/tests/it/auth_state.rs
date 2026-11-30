@@ -43,7 +43,7 @@ fn digest_credentials() -> Credentials {
 }
 
 fn state_with(creds: Option<Credentials>) -> AuthState {
-    let mut state = AuthState::new(origin(), Vec::new());
+    let mut state = AuthState::new(origin(), Vec::new(), crate::support::LIMITS);
     if let Some(creds) = creds {
         state.set_credentials(creds);
     }
@@ -240,7 +240,7 @@ fn carries_credentials_sees_either_header() {
 fn accessors_return_the_seeded_session() {
     let now = Timestamp::from_micros(1_700_000_000_000_000);
     let creds = Credentials::bearer("tok");
-    let mut state = AuthState::new(origin(), Vec::new());
+    let mut state = AuthState::new(origin(), Vec::new(), crate::support::LIMITS);
     state.seed_cookies(&[
         ("sid".to_string(), "abc".to_string()),
         ("theme".to_string(), "dark".to_string()),

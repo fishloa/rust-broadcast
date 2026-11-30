@@ -107,12 +107,15 @@ fn a_configured_token_with_surrounding_spaces_verifies() {
 #[test]
 fn a_bearer_challenge_error_code_maps_to_its_variant() {
     use broadcast_auth::{BearerError, parse_challenges};
-    let parsed = parse_challenges(&[
-        "Bearer error=\"invalid_request\"",
-        "Bearer error=\"invalid_token\"",
-        "Bearer error=\"insufficient_scope\"",
-        "Bearer error=\"x-ext\"",
-    ]);
+    let parsed = parse_challenges(
+        &[
+            "Bearer error=\"invalid_request\"",
+            "Bearer error=\"invalid_token\"",
+            "Bearer error=\"insufficient_scope\"",
+            "Bearer error=\"x-ext\"",
+        ],
+        16,
+    );
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
     let codes: Vec<_> = parsed
         .challenges

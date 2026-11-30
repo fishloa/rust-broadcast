@@ -24,7 +24,7 @@ fn base_text() -> String {
 
 fn client(url: &str, dash: DashConfig) -> DashClient {
     DashClient::new(
-        DashClientConfig::new(Url::parse(url).expect("URL"))
+        DashClientConfig::new(Url::parse(url).expect("URL"), core::num::NonZeroUsize::MAX)
             .with_dash(dash)
             .with_limits(PullLimits::default()),
     )
