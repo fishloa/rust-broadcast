@@ -7,7 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `payload::h264::fmtp` and `payload::aac::fmtp`: the SDP `a=fmtp` values of the H.264 and `AAC-hbr` payload formats, moved from `transmux`'s SDP builder (#4424).
+- `payload::h264::{NAL_TYPE_STAP_B, NAL_TYPE_MTAP16, NAL_TYPE_MTAP24, NAL_TYPE_FU_B}` (#4481).
+
 ### Fixed
+
+- `h264::reassemble`: an empty-payload packet counts as received (no false gap, #4480); STAP-B, MTAP16, MTAP24, FU-B and the unspecified types 30 and 31 are skipped and their access unit discarded instead of being delivered as a corrupt NAL (#4481); a gap keeps an access unit that is already complete (a timestamp other than the arriving packet's, no FU-A run open) instead of clearing it (#4483).
+- `klv::reassemble` reads the sequence number: a gap discards the unit under construction and the rest of its timestamp, so a unit with a lost fragment is never returned as complete (#4482).
+- `ReorderBuffer::distance` uses `broadcast_common::modular` instead of its own `as i16` compare (#4436).
 
 - `ReorderBuffer::skip_to` gives up the held packets before the new expected count, so `drain` is never left stopped on one; `ReorderBuffer::hold` ignores a packet at or behind the expected one instead of storing it at the expected slot (#4467).
 ### Changed
