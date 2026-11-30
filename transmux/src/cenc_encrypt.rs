@@ -296,6 +296,7 @@ pub struct CencEncryptStage {
     next_counter: u64,
     explicit_pos: usize,
     ranges: BTreeMap<u128, u128>,
+    counter_end: u128,
     tracks: BTreeMap<TrackId, Option<NalCodec>>,
     ready: VecDeque<MuxInput>,
 }
@@ -365,6 +366,7 @@ impl CencEncryptStage {
             next_counter,
             explicit_pos: 0,
             ranges: BTreeMap::new(),
+            counter_end: 0,
             tracks: BTreeMap::new(),
             ready: VecDeque::new(),
         })
@@ -491,6 +493,13 @@ impl CencEncryptStage {
         let end = start.checked_add(blocks).ok_or(Error::InvalidInput(
             "CENC AES-CTR counter block range overflows 128 bits",
         ))?;
+        if matches!(self.cfg.iv, IvGen::Counter) {
+            if self.counter_end > start {
+                return Err(Error::InvalidInput(CTR_OVERLAP));
+            }
+            self.counter_end = end;
+            return Ok(());
+        }
         if let Some((_, previous_end)) = self.ranges.range(..=start).next_back()
             && *previous_end > start
         {
@@ -501,16 +510,6 @@ impl CencEncryptStage {
         {
             return Err(Error::InvalidInput(CTR_OVERLAP));
         }
-        if matches!(self.cfg.iv, IvGen::Counter) {
-            if self
-                .ranges
-                .values()
-                .any(|previous_end| *previous_end > start)
-            {
-                return Err(Error::InvalidInput(CTR_OVERLAP));
-            }
-            self.ranges.clear();
-        }
         self.ranges.insert(start, end);
         Ok(())
     }
@@ -518,6 +517,11 @@ impl CencEncryptStage {
     #[cfg(test)]
     fn recorded_ranges(&self) -> usize {
         self.ranges.len()
+    }
+
+    #[cfg(test)]
+    fn counter_high_water(&self) -> u128 {
+        self.counter_end
     }
 }
 
@@ -1075,7 +1079,8 @@ mod tests {
             while stage.poll().is_some() {}
         }
         assert_eq!(stage.next_counter(), LONG_RUN_SAMPLES as u64);
-        assert_eq!(stage.recorded_ranges(), 1);
+        assert_eq!(stage.recorded_ranges(), 0);
+        assert!(stage.counter_high_water() > 0);
     }
 
     #[test]
