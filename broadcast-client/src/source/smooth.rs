@@ -219,13 +219,13 @@ impl SmoothSource {
 
     fn pump(&mut self, now: u64) {
         self.now_us = now;
-        self.run_due_retries(now);
         if !self.read_paused {
             for (id, url) in core::mem::take(&mut self.held) {
                 self.fetch(ReqKind::Fragment, id, url, now);
             }
         }
         loop {
+            self.run_due_retries(now);
             let backlogged = self.client.output_backlogged();
             while let Some(action) = self.client.poll(Timestamp::from_micros(now)) {
                 let (kind, id, url) = match action {

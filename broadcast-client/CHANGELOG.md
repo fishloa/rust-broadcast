@@ -56,6 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A Smooth retry whose wait is zero is issued in the same pump instead of waiting for the next one (#4462).
 - The `srt://` source drives `srt_runtime::CallerLink` instead of its own copy of the caller
   handshake, ARQ receiver, TSBPD scheduler and payload cipher (#4232). It now also sends
   Keep-Alives on an idle connection, and reports an unparseable datagram, a refused payload and
