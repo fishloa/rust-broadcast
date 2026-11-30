@@ -23,6 +23,7 @@
 //! packed `Pad`/`Language` pair, so a 3GP file round-trips byte for byte.
 
 use alloc::vec::Vec;
+use broadcast_core::bits::BitReader;
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::wire::{be_u16, be_u32, u16_at, u32_at};
 use broadcast_core::{Parse, Serialize};
@@ -2087,18 +2088,6 @@ const ORIE_PADDING_BITS: usize = 7;
 const ORIE_BODY_LEN: usize =
     ORIE_PREFIX_BITS / BYTE_BITS + (ORIE_PACKED_BITS + ORIE_PADDING_BITS).div_ceil(BYTE_BITS);
 
-fn read_bits(data: &[u8], bit_offset: usize, width: usize) -> u64 {
-    let mut value = 0u64;
-    for index in 0..width {
-        let at = bit_offset + index;
-        let bit = data.get(at / BYTE_BITS).map_or(0, |byte| {
-            (byte >> (u8::BITS as usize - 1 - (at % BYTE_BITS))) & 1
-        });
-        value = value << 1 | u64::from(bit);
-    }
-    value
-}
-
 fn write_bits(data: &mut [u8], bit_offset: usize, width: usize, value: u64) {
     for index in 0..width {
         let at = bit_offset + index;
@@ -2173,23 +2162,23 @@ impl OrientationInformationBox {
     /// Parse the payload after the box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE + ORIE_BODY_LEN, "orie")?;
-        let packed = &body[FULLBOX_EXTRA_SIZE..];
+        let mut packed = BitReader::new(&body[FULLBOX_EXTRA_SIZE..]);
+        let mut take = |width: usize| -> Result<u64> {
+            let width = u32::try_from(width).map_err(|_| Error::InvalidInput("orie"))?;
+            packed
+                .read_bits(width)
+                .map_err(|e| crate::error::shared_bit_error("orie", e))
+        };
         Ok(Self {
             version: body[0],
             flags: broadcast_core::wire::u24_at(body, 1),
-            digital_zoom: u16::try_from(read_bits(packed, 0, LOWER_U32_BITS)).unwrap_or(0),
-            optical_zoom: u16::try_from(read_bits(packed, LOWER_U32_BITS, LOWER_U32_BITS))
-                .unwrap_or(0),
-            pan_indication: read_bits(packed, ORIE_PREFIX_BITS, 1) != 0,
-            pan: u32::try_from(read_bits(packed, ORIE_PAN_BIT, U32_BITS)).unwrap_or(0),
-            rotation: u32::try_from(read_bits(packed, ORIE_ROTATION_BIT, U32_BITS)).unwrap_or(0),
-            tilt: u32::try_from(read_bits(packed, ORIE_TILT_BIT, U32_BITS)).unwrap_or(0),
-            padding: u8::try_from(read_bits(
-                packed,
-                ORIE_TILT_BIT + U32_BITS,
-                ORIE_PADDING_BITS,
-            ))
-            .unwrap_or(0),
+            digital_zoom: u16::try_from(take(LOWER_U32_BITS)?).unwrap_or(0),
+            optical_zoom: u16::try_from(take(LOWER_U32_BITS)?).unwrap_or(0),
+            pan_indication: take(1)? != 0,
+            pan: u32::try_from(take(U32_BITS)?).unwrap_or(0),
+            rotation: u32::try_from(take(U32_BITS)?).unwrap_or(0),
+            tilt: u32::try_from(take(U32_BITS)?).unwrap_or(0),
+            padding: u8::try_from(take(ORIE_PADDING_BITS)?).unwrap_or(0),
         })
     }
 }
