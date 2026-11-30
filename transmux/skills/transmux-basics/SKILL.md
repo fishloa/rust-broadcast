@@ -74,7 +74,7 @@ let mpd: String = DashPackager::default().render(&specs, &log).unwrap();
 assert!(mpd.contains("<MPD"));
 
 // And back: the TS muxer stage is the byte-level inverse of TsDemux.
-let mut stage = transmux::TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL));
+let mut stage = transmux::TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL), u64::MAX);
 let out = transmux::mux_stage::drive_media(
     &mut stage,
     &media,

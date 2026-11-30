@@ -810,7 +810,7 @@ fn drain_cmaf(mux: &mut CmafMuxStage, bytes: &mut Vec<u8>) {
 /// Mux one track set and its samples to MPEG-2 TS, returning the bytes.
 fn mux_ts(inputs: Vec<MuxInput>) -> Vec<u8> {
     let (tracks, rest) = tracks_then_rest(inputs);
-    let mut mux = TsMuxStage::new(None);
+    let mut mux = TsMuxStage::new(None, u64::MAX);
     let mut bytes = Vec::new();
     for track in tracks {
         mux.feed(track, Timestamp::ZERO).expect("announce");

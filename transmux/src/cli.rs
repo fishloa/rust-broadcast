@@ -70,6 +70,10 @@ use std::time::Duration;
 
 /// Default segment duration in seconds when `--segment-duration` is omitted.
 const DEFAULT_SEGMENT_DURATION_SECS: u32 = 6;
+
+/// What the `transmux` binary lets its TS muxer hold back while the PCR track
+/// is silent: 64 MiB, its own documented default.
+const TS_MUX_HELD_LIMIT_BYTES: u64 = 64 << 20;
 /// Chunks per segment in the LL-DASH profile: the chunk is half a segment.
 const LL_DASH_CHUNKS_PER_SEGMENT: u32 = 2;
 /// Hex digits in the KID half of a `--key` argument.
@@ -1120,7 +1124,8 @@ impl CliStream {
                 Kind::Cmaf(Box::new(stage))
             }
             OutputFormat::Ts => {
-                let mut stage = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL));
+                let mut stage =
+                    TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), TS_MUX_HELD_LIMIT_BYTES);
                 for spec in &specs {
                     stage.feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)?;
                 }

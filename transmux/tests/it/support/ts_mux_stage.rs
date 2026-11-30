@@ -28,7 +28,7 @@ pub fn try_mux_with(
     media: &Media,
     psi_interval: Option<Duration>,
 ) -> Result<Vec<u8>, transmux::Error> {
-    let mut stage = TsMuxStage::new(psi_interval);
+    let mut stage = TsMuxStage::new(psi_interval, u64::MAX);
     try_drive(&mut stage, media)
 }
 
