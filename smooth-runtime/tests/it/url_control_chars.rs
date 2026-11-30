@@ -30,7 +30,10 @@ fn manifest_with_video_url(url: &str) -> Vec<u8> {
 }
 
 fn av_host(manifest: Vec<u8>) -> Host {
-    let mut host = Host::new(SmoothClientConfig::default());
+    let mut host = Host::new(SmoothClientConfig::new(
+        "http://localhost/Manifest",
+        core::num::NonZeroUsize::MAX,
+    ));
     host.serve_dir("av");
     host.route("Manifest", vec![Reply::Body(manifest)]);
     host
@@ -134,7 +137,10 @@ fn an_https_to_http_fragment_downgrade_is_never_fetched() {
     let manifest = manifest_with_video_url(
         "http://cdn.example/QualityLevels({bitrate})/Fragments(video={start time})",
     );
-    let mut client = SmoothClient::new(SmoothClientConfig::new("https://origin.test/Manifest"));
+    let mut client = SmoothClient::new(SmoothClientConfig::new(
+        "https://origin.test/Manifest",
+        core::num::NonZeroUsize::MAX,
+    ));
     let Some(Action::FetchManifest { id, .. }) = client.poll(now(0)) else {
         panic!("the first action is the manifest fetch");
     };

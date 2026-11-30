@@ -31,6 +31,7 @@
 
 ### Fixed
 
+- The WHIP source drains the depacketiser's loss signals after every packet and logs the loss, and caps what it keeps (#4345).
 - Removing a recording route (and shutting multimux down) now finishes its DVR
   recorders: each archives what it had closed but not archived and ends its
   open period with `#EXT-X-ENDLIST`, so `/vod/pN.m3u8` serves it as closed. A

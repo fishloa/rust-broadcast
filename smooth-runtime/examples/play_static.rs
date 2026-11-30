@@ -47,7 +47,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let config = SmoothClientConfig::new(format!("{ORIGIN}{MANIFEST_FILE}"));
+    let config = SmoothClientConfig::new(
+        format!("{ORIGIN}{MANIFEST_FILE}"),
+        core::num::NonZeroUsize::MAX,
+    );
     assert_eq!(
         config.manifest_url,
         Url::parse(&format!("{ORIGIN}{MANIFEST_FILE}"))?,

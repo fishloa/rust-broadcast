@@ -505,13 +505,16 @@ mod tests {
         fn new(other_rate: u32, other_base: u32) -> Self {
             let track = |id, rate| RtpStreamTrack::new(id, RtpMediaKind::H264, dummy_avc(), rate);
             Self {
-                depa: RtpStreamDepacketiser::new(alloc::vec![
-                    track(
-                        VIDEO,
-                        Timescale::try_new(VIDEO_RATE).expect("non-zero timescale")
-                    ),
-                    track(OTHER, Timescale::try_new(other_rate).expect("rate"))
-                ]),
+                depa: RtpStreamDepacketiser::new(
+                    alloc::vec![
+                        track(
+                            VIDEO,
+                            Timescale::try_new(VIDEO_RATE).expect("non-zero timescale")
+                        ),
+                        track(OTHER, Timescale::try_new(other_rate).expect("rate"))
+                    ],
+                    core::num::NonZeroUsize::MAX,
+                ),
                 aligner: TrackAligner::new(&[
                     (
                         VIDEO,
@@ -773,7 +776,10 @@ mod tests {
         let track =
             |id, rate| RtpStreamTrack::new(id, RtpMediaKind::H264, dummy_avc(), scale(rate));
         (
-            RtpStreamDepacketiser::new(alloc::vec![track(VIDEO, VIDEO_RATE), track(OTHER, 48_000)]),
+            RtpStreamDepacketiser::new(
+                alloc::vec![track(VIDEO, VIDEO_RATE), track(OTHER, 48_000)],
+                core::num::NonZeroUsize::MAX,
+            ),
             TrackAligner::new(&[
                 (VIDEO, true, scale(VIDEO_RATE)),
                 (OTHER, false, scale(48_000)),

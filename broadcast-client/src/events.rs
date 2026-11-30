@@ -1639,6 +1639,18 @@ impl Config {
         )
     }
 
+    pub(crate) fn output_bound(&self) -> Result<core::num::NonZeroUsize, crate::Error> {
+        core::num::NonZeroUsize::new(self.max_queued_bytes).ok_or(crate::Error::InvalidConfig(
+            crate::error::ConfigField::MaxQueuedBytes,
+        ))
+    }
+
+    pub(crate) fn loss_event_bound(&self) -> Result<core::num::NonZeroUsize, crate::Error> {
+        core::num::NonZeroUsize::new(self.max_queued_events).ok_or(crate::Error::InvalidConfig(
+            crate::error::ConfigField::MaxQueuedEvents,
+        ))
+    }
+
     pub(crate) fn validate(&self) -> Result<(), crate::Error> {
         use crate::error::ConfigField;
         let invalid = |field| Err(crate::Error::InvalidConfig(field));
