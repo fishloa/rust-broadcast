@@ -9,17 +9,17 @@
 //! be appended for path-MTU probing.
 
 use alloc::vec::Vec;
-use broadcast_core::error::{BufferTooShort, UnsupportedVersion};
+use broadcast_core::error::BufferTooShort;
 use broadcast_core::len::need_out;
 
 use broadcast_core::{Parse, Serialize};
 
 use crate::error::{Error, Result};
 use crate::{
-    PT_APP, RIST_APP_NAME, RIST_APP_NAME_U32, RTCP_COUNT_MASK, RTCP_HEADER_LEN, RTCP_LENGTH_OFFSET,
-    RTCP_PADDING_MASK, RTCP_VERSION, SUBTYPE_RTT_ECHO_REQUEST, SUBTYPE_RTT_ECHO_RESPONSE,
-    VERSION_SHIFT, WORD_LEN, be_u16, be_u32,
+    PT_APP, RIST_APP_NAME, RIST_APP_NAME_U32, RTCP_HEADER_LEN, SUBTYPE_RTT_ECHO_REQUEST,
+    SUBTYPE_RTT_ECHO_RESPONSE, WORD_LEN, be_u32,
 };
+use rtp_packet::rtcp::CommonHeader;
 
 // ---------------------------------------------------------------------------
 // Wire constants
@@ -137,42 +137,24 @@ impl<'a> Parse<'a> for RttEcho {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        if bytes.len() < RTCP_HEADER_LEN {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: RTCP_HEADER_LEN,
-                have: bytes.len(),
-                what: "RTCP common header",
-            }));
-        }
-
-        let version = bytes[0] >> VERSION_SHIFT;
-        if version != RTCP_VERSION {
-            return Err(Error::UnsupportedVersion(UnsupportedVersion {
-                what: "RTCP",
-                found: version,
-            }));
-        }
+        let hdr = CommonHeader::parse(bytes)?;
 
         // TR-06-1 §5.2.6 fixes P = 0: the packet's padding is its own opaque
         // field, so a set P bit would be silently cleared on re-serialize.
-        if bytes[0] & RTCP_PADDING_MASK != 0 {
+        if hdr.padding {
             return Err(Error::PaddingBitSet);
         }
 
-        // Subtype from low 5 bits of byte 0.
-        let subtype = bytes[0] & RTCP_COUNT_MASK;
-        let kind = RttEchoKind::from_subtype(subtype)?;
+        let kind = RttEchoKind::from_subtype(hdr.count)?;
 
-        let pt = bytes[1];
-        if pt != PT_APP {
+        if hdr.packet_type != PT_APP {
             return Err(Error::InvalidPacketType {
                 expected: PT_APP,
-                got: pt,
+                got: hdr.packet_type,
             });
         }
 
-        let length_field = usize::from(be_u16(bytes, RTCP_LENGTH_OFFSET));
-        let total_len = (length_field + 1) * WORD_LEN;
+        let total_len = hdr.total_len();
         if bytes.len() < total_len {
             return Err(Error::BufferTooShort(BufferTooShort {
                 need: total_len,
@@ -238,9 +220,7 @@ impl Serialize for RttEcho {
 
         // Header: V=2, P=0, Subtype.
         let length_field = broadcast_core::len::fit_u16(len / WORD_LEN - 1, "RTCP length")?;
-        buf[0] = (RTCP_VERSION << VERSION_SHIFT) | self.kind.subtype();
-        buf[1] = PT_APP;
-        buf[2..4].copy_from_slice(&length_field.to_be_bytes());
+        CommonHeader::new(self.kind.subtype(), PT_APP, length_field).write(buf);
 
         // SSRC of media source.
         buf[4..8].copy_from_slice(&self.ssrc_media.to_be_bytes());
@@ -268,6 +248,7 @@ impl Serialize for RttEcho {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rtp_packet::rtcp::RTCP_VERSION;
 
     /// 262 124 bytes of padding push the RTCP `length` field to 65 536, past
     /// its 16-bit wire max (#1129): unfixed, `(len / WORD_LEN - 1) as u16`

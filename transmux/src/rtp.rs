@@ -71,13 +71,7 @@ use alloc::collections::VecDeque;
 #[cfg(feature = "std")]
 use alloc::format;
 use alloc::vec::Vec;
-#[cfg(feature = "rtp")]
-use broadcast_bitstream::nal::NAL_TYPE_MASK;
-#[cfg(feature = "rtp")]
-use broadcast_core::error::BufferTooShort;
 use broadcast_core::error::InvalidValue;
-#[cfg(feature = "rtp")]
-use broadcast_core::wire::u16_at;
 
 #[cfg(feature = "rtp")]
 use broadcast_common::stage::{Stage, Timestamp};
@@ -88,6 +82,8 @@ use broadcast_core::{Parse, Serialize};
 use bytes::Bytes;
 #[cfg(feature = "rtp")]
 use rtp_packet::RtpPacket as RtpPacketWire;
+#[cfg(feature = "rtp")]
+use rtp_packet::payload::{aac, h264, klv};
 
 use crate::error::{Error, Result};
 #[cfg(feature = "rtp")]
@@ -144,60 +140,10 @@ pub const DEFAULT_AAC_CLOCK_RATE: u32 = 48_000;
 
 /// Default dynamic payload type for a KLV metadata stream (RFC 6597).
 pub const DEFAULT_KLV_PT: u8 = 98;
-/// RFC 6597 SDP encoding name for SMPTE ST 336 KLV.
-pub const KLV_ENCODING_NAME: &str = "smpte336m";
 
-// --- H.264 NAL / packetisation (RFC 6184 §5.2, §5.6, §5.7, §5.8) -----------
-
-/// NAL unit `F|NRI` field mask (top 3 bits of the NAL octet).
-#[cfg(feature = "rtp")]
-const NAL_FNRI_MASK: u8 = 0xE0;
-#[cfg(feature = "rtp")]
-const NAL_NRI_MASK: u8 = 0x60;
-#[cfg(feature = "rtp")]
-const NAL_FORBIDDEN_MASK: u8 = 0x80;
-#[cfg(feature = "rtp")]
-const FU_HEADER_PAIR_LEN: usize = 2;
-const PAIR_WINDOW_LEN: usize = 2;
 #[cfg(feature = "rtp")]
 const DEFAULT_SSRC: u32 = 0x1234_5678;
-/// STAP-A aggregation NAL type (RFC 6184 §5.7.1).
-#[cfg(feature = "rtp")]
-const NAL_TYPE_STAP_A: u8 = 24;
-/// FU-A fragmentation NAL type (RFC 6184 §5.8).
-#[cfg(feature = "rtp")]
-const NAL_TYPE_FU_A: u8 = 28;
-/// FU header `S` (start) bit (RFC 6184 §5.8).
-#[cfg(feature = "rtp")]
-const FU_START_MASK: u8 = 0x80;
-/// FU header `E` (end) bit (RFC 6184 §5.8).
-#[cfg(feature = "rtp")]
-const FU_END_MASK: u8 = 0x40;
-/// STAP-A per-NAL size-prefix width (16-bit, RFC 6184 §5.7.1).
-#[cfg(feature = "rtp")]
-const STAP_A_SIZE_LEN: usize = 2;
-
-/// H.264 NAL type: coded slice of an IDR picture (a keyframe VCL NAL).
-///
-/// Referenced by the FU-A gate to assert the reconstructed NAL type of the
-/// fragmented (large) IDR slice.
-pub const NAL_TYPE_IDR: u8 = 5;
-
-// --- AAC AU header section (RFC 3640 §3.3.6, mode AAC-hbr) ------------------
-
-/// `sizeLength` for AAC-hbr — AU-size field width in bits (RFC 3640 §3.3.6).
-pub const AAC_SIZE_LENGTH: u32 = 13;
-/// `indexLength` for AAC-hbr — AU-index field width in bits (RFC 3640 §3.3.6).
-pub const AAC_INDEX_LENGTH: u32 = 3;
-/// `indexDeltaLength` for AAC-hbr — AU-index-delta field width in bits.
-#[cfg(feature = "std")]
-pub const AAC_INDEX_DELTA_LENGTH: u32 = 3;
-/// One AAC-hbr AU-header is `sizeLength + indexLength = 16` bits = 2 bytes.
-#[cfg(feature = "rtp")]
-const AAC_AU_HEADER_LEN: usize = 2;
-/// Width of the AU-headers-length prefix (16-bit, RFC 3640 §3.2.1).
-#[cfg(feature = "rtp")]
-const AAC_AU_HEADERS_LENGTH_LEN: usize = 2;
+const PAIR_WINDOW_LEN: usize = 2;
 
 // ---------------------------------------------------------------------------
 // RtpMediaKind — which payload format a stream carries
@@ -561,43 +507,32 @@ impl RtpPacketiserStage {
         let sample_data = &sample.data;
         let per_packet = self
             .mtu
-            .checked_sub(RTP_HEADER_LEN + AAC_AU_HEADERS_LENGTH_LEN + AAC_AU_HEADER_LEN)
+            .checked_sub(RTP_HEADER_LEN + aac::SINGLE_AU_SECTION_LEN)
             .filter(|&b| b > 0)
             .ok_or(Error::InvalidInput(
                 "MTU too small for an AAC-hbr packet header",
             ))?;
         let au = sample_data;
-        if au.len() >= (1usize << AAC_SIZE_LENGTH) {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "aac_au_size",
-                value: au.len() as u64,
-                reason: "exceeds 13-bit AAC-hbr AU-size field",
-            }));
-        }
+        let section = aac::au_headers_section(au.len()).map_err(map_rtp_error)?;
         let clock = self.tracks[index].spec.timescale;
         let talkspurt = core::mem::take(&mut self.tracks[index].mark_talkspurt);
         let timestamp = self.tracks[index].timestamp(sample, clock);
         let mut packets = Vec::new();
-        let au_headers_len_bits = (AAC_AU_HEADER_LEN * u8::BITS as usize) as u16;
-        let hdr = (au.len() as u16) << AAC_INDEX_LENGTH;
-        let num_frags = au.len().div_ceil(per_packet).max(1);
-        for f in 0..num_frags {
-            let start = f * per_packet;
-            let end = (start + per_packet).min(au.len());
-            let is_last = f == num_frags - 1;
+        let fragments = aac::fragments(au.len(), per_packet).map_err(map_rtp_error)?;
+        let last_fragment = fragments.len() - 1;
+        for (f, range) in fragments.into_iter().enumerate() {
             let seq = self.tracks[index].seq.next();
-            let marker = is_last || (talkspurt && f == 0);
+            let marker = f == last_fragment || (talkspurt && f == 0);
             let rtp_hdr = rtp_header(pt, marker, seq, timestamp, self.ssrc);
-            let frag = &au[start..end];
+            let frag = &au[range];
             let mut buf = bytes::BytesMut::with_capacity(
-                rtp_hdr.len() + AAC_AU_HEADERS_LENGTH_LEN + AAC_AU_HEADER_LEN + frag.len(),
+                rtp_hdr.len() + aac::SINGLE_AU_SECTION_LEN + frag.len(),
             );
             buf.extend_from_slice(&rtp_hdr);
-            buf.extend_from_slice(&au_headers_len_bits.to_be_bytes());
-            buf.extend_from_slice(&hdr.to_be_bytes());
+            buf.extend_from_slice(&section);
             buf.extend_from_slice(frag);
             let full = buf.freeze();
-            let header_len = rtp_hdr.len() + AAC_AU_HEADERS_LENGTH_LEN + AAC_AU_HEADER_LEN;
+            let header_len = rtp_hdr.len() + aac::SINGLE_AU_SECTION_LEN;
             packets.push(RtpPacket {
                 header: full.slice(0..header_len),
                 payload: full.slice(header_len..),
@@ -867,10 +802,6 @@ fn split_length_prefixed(data: &[u8]) -> Result<Vec<&[u8]>> {
 }
 
 /// Build a STAP-A packet aggregating several (small) NALs (RFC 6184 §5.7.1).
-/// STAP-A aggregation interleaves headers (NRI + type, per-NAL size
-/// prefixes) with the parameter-set NAL payloads, so the whole packet is
-/// built in a `BytesMut` (which copies). The parameter-set NALs are small
-/// (SPS+PPS typically <1 kB), so this is negligible.
 #[cfg(feature = "rtp")]
 fn build_stap_a(
     pt: u8,
@@ -879,46 +810,16 @@ fn build_stap_a(
     timestamp: u32,
     ssrc: u32,
 ) -> Result<RtpPacket> {
-    // The STAP-A NAL header's F/NRI is the max NRI over the aggregated NALs
-    // (RFC 6184 §5.7.1); type = 24. Marker is 0 (parameter sets, not an AU end).
-    let mut max_nri = 0u8;
-    let mut forbidden = 0u8;
-    for nal in nals {
-        if let Some(&octet) = nal.first() {
-            max_nri = max_nri.max(octet & NAL_NRI_MASK);
-            forbidden |= octet & NAL_FORBIDDEN_MASK;
-        }
-    }
-    let stap_hdr = forbidden | max_nri | NAL_TYPE_STAP_A;
-    let total_nal_bytes: usize = nals.iter().map(|n| n.len() + STAP_A_SIZE_LEN).sum();
-    let rtp_hdr = rtp_header(pt, false, seq.next(), timestamp, ssrc);
-    let total = rtp_hdr.len() + 1 + total_nal_bytes;
-    let mut buf = bytes::BytesMut::with_capacity(total);
-    buf.extend_from_slice(&rtp_hdr);
-    buf.extend_from_slice(&[stap_hdr]);
-    for nal in nals {
-        if nal.len() > u16::MAX as usize {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "stap_a_nal_size",
-                value: nal.len() as u64,
-                reason: "exceeds 16-bit STAP-A size prefix",
-            }));
-        }
-        buf.extend_from_slice(&(nal.len() as u16).to_be_bytes());
-        buf.extend_from_slice(nal);
-    }
-    // The STAP-A packet is fully built; no clean zero-copy split possible.
-    let full = buf.freeze();
-    let header = full.slice(0..rtp_hdr.len());
-    let payload = full.slice(rtp_hdr.len()..);
-    Ok(RtpPacket { header, payload })
+    let stap = h264::stap_a(nals).map_err(map_rtp_error)?;
+    let header = rtp_header(pt, false, seq.next(), timestamp, ssrc);
+    Ok(RtpPacket {
+        header,
+        payload: Bytes::from(stap),
+    })
 }
 
-/// Fragment one large NAL into FU-A packets (RFC 6184 §5.8).
-/// Each FU-A fragment's payload is a zero-copy [`Bytes::slice`] of the
-/// original sample data (the NAL body bytes after the first octet) —
-/// the common case where this crate's move to `Sample.data: Bytes` pays
-/// off on the RTP egress path.
+/// Fragment one large NAL into FU-A packets (RFC 6184 §5.8). Each fragment's
+/// payload is a zero-copy [`Bytes::slice`] of the sample data.
 #[cfg(feature = "rtp")]
 fn fragment_fu_a(
     nal: &[u8],
@@ -934,48 +835,21 @@ fn fragment_fu_a(
     if nal.is_empty() {
         return Err(Error::InvalidInput("cannot FU-A fragment an empty NAL"));
     }
-    let nal_octet = nal[0];
-    let fnri = nal_octet & NAL_FNRI_MASK;
-    let nal_type = nal_octet & NAL_TYPE_MASK;
-    let fu_indicator = fnri | NAL_TYPE_FU_A;
-    let payload = &nal[1..]; // NAL body (the first octet is reconstructed).
-
-    // Payload budget per packet: MTU minus RTP header, FU indicator, FU header.
     let per_packet = mtu
-        .checked_sub(RTP_HEADER_LEN + FU_HEADER_PAIR_LEN)
+        .checked_sub(RTP_HEADER_LEN + h264::FU_A_HEADER_LEN)
         .filter(|&b| b > 0)
         .ok_or(Error::InvalidInput("MTU too small for FU-A fragmentation"))?;
-
-    let base_offset = nal.as_ptr() as usize - sample_data.as_ptr() as usize + 1;
-
-    let total = payload.len();
-    let num_frags = total.div_ceil(per_packet).max(1);
-    for f in 0..num_frags {
-        let start = f * per_packet;
-        let end = (start + per_packet).min(total);
-        let is_start = f == 0;
-        let is_end = f == num_frags - 1;
-        let mut fu_header = nal_type;
-        if is_start {
-            fu_header |= FU_START_MASK;
-        }
-        if is_end {
-            fu_header |= FU_END_MASK;
-        }
-        // Marker set only on the last fragment of the AU's last NAL.
-        let marker = is_end && au_is_last_nal;
+    let nal_offset = nal.as_ptr() as usize - sample_data.as_ptr() as usize;
+    for fragment in h264::fu_a(nal, per_packet).map_err(map_rtp_error)? {
+        let marker = fragment.last && au_is_last_nal;
         let rtp_hdr = rtp_header(pt, marker, seq.next(), timestamp, ssrc);
-        let mut header_buf = bytes::BytesMut::with_capacity(rtp_hdr.len() + FU_HEADER_PAIR_LEN);
-        header_buf.extend_from_slice(&rtp_hdr);
-        header_buf.extend_from_slice(&[fu_indicator, fu_header]);
-        let header = header_buf.freeze();
-        // Payload: zero-copy slice into the sample's backing buffer.
-        let slice_start = base_offset + start;
-        let slice_end = base_offset + end;
-        let payload_slice = sample_data.slice(slice_start..slice_end);
+        let mut header = bytes::BytesMut::with_capacity(rtp_hdr.len() + h264::FU_A_HEADER_LEN);
+        header.extend_from_slice(&rtp_hdr);
+        header.extend_from_slice(&[fragment.indicator, fragment.header]);
         out.push(RtpPacket {
-            header,
-            payload: payload_slice,
+            header: header.freeze(),
+            payload: sample_data
+                .slice(nal_offset + fragment.range.start..nal_offset + fragment.range.end),
         });
     }
     Ok(())
@@ -1091,7 +965,10 @@ fn sdp_audio(pt: u8, clock: u32, channels: u16, asc: &[u8]) -> sdp_types::Media 
     media.add_attribute_with_value(
         "fmtp",
         format!(
-            "{pt} streamtype=5; profile-level-id=1; mode=AAC-hbr; config={config}; sizeLength={AAC_SIZE_LENGTH}; indexLength={AAC_INDEX_LENGTH}; indexDeltaLength={AAC_INDEX_DELTA_LENGTH}"
+            "{pt} streamtype=5; profile-level-id=1; mode=AAC-hbr; config={config}; sizeLength={}; indexLength={}; indexDeltaLength={}",
+            rtp_packet::payload::aac::SIZE_LENGTH,
+            rtp_packet::payload::aac::INDEX_LENGTH,
+            rtp_packet::payload::aac::INDEX_DELTA_LENGTH,
         ),
     );
     media
@@ -1247,356 +1124,34 @@ pub(crate) struct ReassembledAu {
     pub data: Vec<u8>,
 }
 
-/// H.264 FU-A/STAP-A/single-NAL reassembly (RFC 6184 §5.7/§5.8), preserving
-/// the RTP timestamp and marking IDR access units as sync points.
+/// H.264 access-unit reassembly (RFC 6184 §5.7/§5.8) from [`rtp_packet::payload::h264`],
+/// each unit's NALs length-prefixed into an IR video sample.
 #[cfg(feature = "rtp")]
 pub(crate) fn reassemble_video(packets: &[Vec<u8>]) -> Result<Vec<ReassembledAu>> {
-    reassemble_video_impl(packets)
+    Ok(h264::reassemble(packets)
+        .map_err(map_rtp_error)?
+        .into_iter()
+        .map(|au| ReassembledAu {
+            timestamp: au.timestamp,
+            is_sync: au.is_sync,
+            data: length_prefix_nals(&au.nals),
+        })
+        .collect())
 }
 
-#[cfg(feature = "rtp")]
-fn reassemble_video_impl(packets: &[Vec<u8>]) -> Result<Vec<ReassembledAu>> {
-    let mut aus: Vec<ReassembledAu> = Vec::new();
-    let mut cur_nals: Vec<Vec<u8>> = Vec::new();
-    let mut cur_ts: Option<u32> = None;
-    let mut fu_buf: Vec<u8> = Vec::new();
-    let mut fu_active = false;
-    // Sequence number of the previous packet. Every packet of a stream
-    // increments this by one (RFC 3550 §5.1: "sequence number: increments by 1
-    // per packet"), so a jump means a packet of the access unit under
-    // construction never arrived — whether it was a single-NAL packet, a
-    // STAP-A, or a fragment of an FU-A run.
-    let mut last_seq: Option<u16> = None;
-
-    fn flush_au(aus: &mut Vec<ReassembledAu>, nals: &mut Vec<Vec<u8>>, ts: u32) {
-        if nals.is_empty() {
-            return;
-        }
-        let is_sync = nals
-            .iter()
-            .any(|n| !n.is_empty() && (n[0] & NAL_TYPE_MASK) == NAL_TYPE_IDR);
-        aus.push(ReassembledAu {
-            timestamp: ts,
-            is_sync,
-            data: length_prefix_nals(nals),
-        });
-        nals.clear();
-    }
-
-    for pkt in packets {
-        macro_rules! bad {
-            ($e:expr) => {{
-                return Err($e);
-            }};
-        }
-        let hdr = match parse_rtp_header(pkt) {
-            Ok(h) => h,
-            Err(e) => bad!(e),
-        };
-        let payload = hdr.payload;
-        if payload.is_empty() {
-            continue;
-        }
-
-        // A sequence-number gap means a packet of this access unit never
-        // arrived. The check runs *before* the timestamp flush below, so the AU
-        // being closed is the one marked damaged (it is missing a NAL) rather
-        // than the *new* AU's first packet being discarded with it: RTP is
-        // untrusted UDP input, and one lost packet must cost exactly the AU it
-        // damaged.
-        //
-        // Three shapes, all of which leave the AU under construction
-        // incomplete:
-        //  - the gap falls between two packets of the current AU (any kind);
-        //  - an FU-A run was open and the next packet is not its continuation
-        //    (the `fu_active` case, handled in the FU-A arm);
-        //  - the gap falls immediately *before* an FU-A start, which means the
-        //    run that start belongs to lost its first fragment (or the AU
-        //    before it lost its last one) — either way this AU is incomplete.
-        let gap = last_seq.is_some_and(|previous| previous.wrapping_add(1) != hdr.sequence);
-        last_seq = Some(hdr.sequence);
-        if gap {
-            //  Drop the NALs collected for the AU under construction, and mark
-            //  the open FU-A run damaged so its continuation cannot join a
-            //  later run.
-            cur_nals.clear();
-            fu_buf.clear();
-            fu_active = false;
-        }
-        if let Some(ts) = cur_ts
-            && ts != hdr.timestamp
-            && !cur_nals.is_empty()
-        {
-            flush_au(&mut aus, &mut cur_nals, ts);
-        }
-        cur_ts = Some(hdr.timestamp);
-
-        let nal_type = payload[0] & NAL_TYPE_MASK;
-        match nal_type {
-            NAL_TYPE_STAP_A => {
-                let mut off = 1usize;
-                // Collected apart so a malformed aggregate contributes none
-                // of its NALs (a half-parsed STAP-A would be a torn AU).
-                let mut stap_nals: Vec<Vec<u8>> = Vec::new();
-                while off < payload.len() {
-                    if off + STAP_A_SIZE_LEN > payload.len() {
-                        bad!(Error::BufferTooShort(BufferTooShort {
-                            need: off + STAP_A_SIZE_LEN,
-                            have: payload.len(),
-                            what: "STAP-A size prefix",
-                        }));
-                    }
-                    let size = u16_at(payload, off) as usize;
-                    off += STAP_A_SIZE_LEN;
-                    let end = off + size;
-                    if end > payload.len() {
-                        bad!(Error::BufferTooShort(BufferTooShort {
-                            need: end,
-                            have: payload.len(),
-                            what: "STAP-A NAL",
-                        }));
-                    }
-                    stap_nals.push(payload[off..end].to_vec());
-                    off = end;
-                }
-                cur_nals.extend(stap_nals);
-            }
-            NAL_TYPE_FU_A => {
-                if payload.len() < FU_HEADER_PAIR_LEN {
-                    bad!(Error::BufferTooShort(BufferTooShort {
-                        need: FU_HEADER_PAIR_LEN,
-                        have: payload.len(),
-                        what: "FU-A header",
-                    }));
-                }
-                let fu_indicator = payload[0];
-                let fu_header = payload[1];
-                let is_start = fu_header & FU_START_MASK != 0;
-                let is_end = fu_header & FU_END_MASK != 0;
-                let orig_type = fu_header & NAL_TYPE_MASK;
-                let fnri = fu_indicator & NAL_FNRI_MASK;
-                if is_start {
-                    fu_buf.clear();
-                    fu_buf.push(fnri | orig_type);
-                    fu_active = true;
-                }
-                if !fu_active {
-                    // A continuation fragment with no preceding start: a
-                    // mid-stream capture (the run began before the first
-                    // packet we saw) or one lost start packet — or a hole in
-                    // the run detected just above. RFC 6184 §5.8 gives no way
-                    // to recover the missing NAL header or body, so this
-                    // fragment cannot be turned into a NAL — but it is *this
-                    // NAL* that is unusable, not the stream: skip it and
-                    // carry on, exactly as
-                    // [`crate::rtp_stream::RtpStreamDepacketiser`] does (which
-                    // records `DamagedAccessUnit`). Failing the whole input
-                    // meant one lost packet made every packet after it
-                    // unreadable too.
-                    continue;
-                }
-                fu_buf.extend_from_slice(&payload[2..]);
-                if is_end {
-                    cur_nals.push(core::mem::take(&mut fu_buf));
-                    fu_active = false;
-                }
-            }
-            _ => cur_nals.push(payload.to_vec()),
-        }
-
-        if hdr.marker && !cur_nals.is_empty() && !fu_active {
-            let ts = hdr.timestamp;
-            flush_au(&mut aus, &mut cur_nals, ts);
-            cur_ts = None;
-        }
-    }
-    if let Some(ts) = cur_ts {
-        flush_au(&mut aus, &mut cur_nals, ts);
-    }
-    Ok(aus)
-}
-
-/// RFC 3640 AAC-hbr AU-header reassembly, preserving the RTP timestamp.
-/// Audio AUs are always sync points.
-///
-/// Handles RFC 3640 §3.2.3.1 fragmentation: an access unit larger than the
-/// payload budget is split across packets that **share one RTP timestamp**,
-/// with the marker bit set on the last fragment (§3.1). Each fragment's
-/// AU-header carries its `AU-size` as the size of the *entire* AU, not of the
-/// fragment (§3.2.3.2) — "the AU size indicates the size of the entire AU and
-/// not the size of the fragment ... particularly useful after losing a packet
-/// carrying the last fragment of an AU". A 640 kb/s 5.1 AAC stream has ~3.7 kB
-/// frames, far over a typical MTU, so this is the ordinary case for
-/// high-rate audio, not an exotic one: before this, such a packet was rejected
-/// as `BufferTooShort` and the whole input failed.
-///
-/// A fragment run is only accepted when it is **contiguous**: every fragment
-/// must be the next sequence number (RFC 3550 §5.1: "sequence number:
-/// increments by 1 per packet"), and the accumulated bytes must equal the
-/// declared `AU-size` exactly. A run with a hole is discarded rather than
-/// emitted with its middle missing, and a run whose bytes exceed the declared
-/// size (duplicated fragments) is discarded too — the header states the size,
-/// so a mismatch means the run is not the AU it claims to be. Either way
-/// reassembly resumes at the next access unit.
+/// AAC-hbr access-unit reassembly (RFC 3640 §3.2) from [`rtp_packet::payload::aac`].
+/// Audio access units are always sync points.
 #[cfg(feature = "rtp")]
 pub(crate) fn reassemble_audio(packets: &[Vec<u8>]) -> Result<Vec<ReassembledAu>> {
-    reassemble_audio_impl(packets)
-}
-
-#[cfg(feature = "rtp")]
-fn reassemble_audio_impl(packets: &[Vec<u8>]) -> Result<Vec<ReassembledAu>> {
-    let mut aus = Vec::new();
-    /// One AU under reassembly from fragments (RFC 3640 §3.2.3.1).
-    struct PendingAu {
-        timestamp: u32,
-        /// The AU's full size, from any fragment's AU-header.
-        size: usize,
-        /// Sequence number of the fragment most recently appended, so the next
-        /// one can be required to follow it (RFC 3550 §5.1).
-        seq: u16,
-        /// Whether a hole was seen, making this run unusable even if enough
-        /// bytes eventually accumulate.
-        gap: bool,
-        data: Vec<u8>,
-    }
-    let mut pending: Option<PendingAu> = None;
-
-    /// Push the AU under reassembly, but only if it is exactly the AU it
-    /// declares itself to be: no hole in the fragment run, and the bytes
-    /// accumulated equal the AU-header's `AU-size` (§3.2.3.2). Anything else
-    /// is dropped rather than handed to a decoder as a partial frame.
-    fn complete_if_exact(aus: &mut Vec<ReassembledAu>, pending: &mut Option<PendingAu>) {
-        if pending
-            .as_ref()
-            .is_some_and(|p| !p.gap && !p.data.is_empty() && p.data.len() == p.size)
-            && let Some(p) = pending.take()
-        {
-            aus.push(ReassembledAu {
-                timestamp: p.timestamp,
-                is_sync: true,
-                data: p.data,
-            });
-        }
-    }
-
-    /// Drop the AU under reassembly whatever its state — used when a new AU
-    /// begins, since its remaining fragments are never coming.
-    fn discard(pending: &mut Option<PendingAu>) {
-        pending.take();
-    }
-
-    for pkt in packets {
-        macro_rules! bad {
-            ($e:expr) => {{
-                return Err($e);
-            }};
-        }
-        let hdr = match parse_rtp_header(pkt) {
-            Ok(h) => h,
-            Err(e) => bad!(e),
-        };
-        let payload = hdr.payload;
-        if payload.len() < AAC_AU_HEADERS_LENGTH_LEN {
-            bad!(Error::BufferTooShort(BufferTooShort {
-                need: AAC_AU_HEADERS_LENGTH_LEN,
-                have: payload.len(),
-                what: "AAC AU-headers-length",
-            }));
-        }
-        let au_headers_len_bits = u16_at(payload, 0) as usize;
-        let header_bytes = au_headers_len_bits.div_ceil(u8::BITS as usize);
-        let num_headers = au_headers_len_bits / (AAC_AU_HEADER_LEN * u8::BITS as usize);
-        let mut off = AAC_AU_HEADERS_LENGTH_LEN;
-        if off + header_bytes > payload.len() {
-            bad!(Error::BufferTooShort(BufferTooShort {
-                need: off + header_bytes,
-                have: payload.len(),
-                what: "AAC AU headers",
-            }));
-        }
-        // A packet carries complete AUs or a single fragment of one (§3.2.3),
-        // so more than one header means each header is a whole AU.
-        let mut sizes = Vec::with_capacity(num_headers);
-        for h in 0..num_headers {
-            let hoff = off + h * AAC_AU_HEADER_LEN;
-            let ah = u16_at(payload, hoff);
-            sizes.push((ah >> AAC_INDEX_LENGTH) as usize);
-        }
-        off += header_bytes;
-
-        // A different timestamp ends any AU under reassembly (§3.1: one
-        // timestamp only ever refers to fragments of one AU).
-        if pending
-            .as_ref()
-            .is_some_and(|p| p.timestamp != hdr.timestamp)
-        {
-            complete_if_exact(&mut aus, &mut pending);
-            discard(&mut pending);
-        }
-
-        for size in sizes {
-            let available = payload.len().saturating_sub(off);
-            let take = size.min(available);
-            match pending.as_mut() {
-                Some(p) if p.size == size => {
-                    // An ordinary continuation fragment of the AU in flight —
-                    // provided it really is the next packet of the run.
-                    if p.seq.wrapping_add(1) == hdr.sequence {
-                        p.data.extend_from_slice(&payload[off..off + take]);
-                        p.seq = hdr.sequence;
-                    } else {
-                        // A hole: this fragment does not follow the last one,
-                        // so the AU's middle is missing. Mark the run unusable
-                        // and keep it as the new (partial) run of this packet
-                        // so a later contiguous run can still be recognised.
-                        complete_if_exact(&mut aus, &mut pending);
-                        discard(&mut pending);
-                        pending = Some(PendingAu {
-                            timestamp: hdr.timestamp,
-                            size,
-                            seq: hdr.sequence,
-                            gap: true,
-                            data: payload[off..off + take].to_vec(),
-                        });
-                    }
-                }
-                Some(_) => {
-                    // A fragment whose declared AU-size disagrees with the one
-                    // in flight: it belongs to a different AU.
-                    complete_if_exact(&mut aus, &mut pending);
-                    discard(&mut pending);
-                    pending = Some(PendingAu {
-                        timestamp: hdr.timestamp,
-                        size,
-                        seq: hdr.sequence,
-                        gap: false,
-                        data: payload[off..off + take].to_vec(),
-                    });
-                }
-                None => {
-                    pending = Some(PendingAu {
-                        timestamp: hdr.timestamp,
-                        size,
-                        seq: hdr.sequence,
-                        gap: false,
-                        data: payload[off..off + take].to_vec(),
-                    });
-                }
-            }
-            off += take;
-
-            complete_if_exact(&mut aus, &mut pending);
-        }
-        // The marker marks the last fragment of an AU (§3.1). A complete AU
-        // was already pushed above; what is left here is a run that ended
-        // short, which is dropped.
-        if hdr.marker {
-            complete_if_exact(&mut aus, &mut pending);
-            discard(&mut pending);
-        }
-    }
-    complete_if_exact(&mut aus, &mut pending);
-    Ok(aus)
+    Ok(aac::reassemble(packets)
+        .map_err(map_rtp_error)?
+        .into_iter()
+        .map(|au| ReassembledAu {
+            timestamp: au.timestamp,
+            is_sync: true,
+            data: au.data,
+        })
+        .collect())
 }
 
 /// 4-byte length-prefix a list of NALs into an IR video sample.
@@ -1609,13 +1164,13 @@ fn length_prefix_nals(nals: &[Vec<u8>]) -> Vec<u8> {
 /// A parsed RTP fixed header (RFC 3550 §5.1) — the fields the spoke needs.
 /// Delegates the wire decode to [`rtp_packet::RtpPacket`]; transmux only ever
 /// depacketises the simple `P=0 X=0 CC=0` case it itself emits, so only
-/// `marker`/`sequence`/`timestamp`/`ssrc`/`payload` are read at call sites —
+/// `marker`/`sequence`/`timestamp`/`ssrc` are read at call sites —
 /// see #646. `sequence`/`ssrc` were dead until issue #779 gave
 /// [`crate::rtp_stream::RtpStreamDepacketiser`] a reason to read them (loss
 /// and reorder detection).
 #[derive(Debug, Clone, Copy)]
 #[cfg(feature = "rtp")]
-pub(crate) struct RtpHeader<'a> {
+pub(crate) struct RtpHeader {
     pub(crate) marker: bool,
     /// 16-bit sequence number (RFC 3550 §5.1), incrementing by one per
     /// packet and wrapping mod 65536 — read by
@@ -1628,23 +1183,17 @@ pub(crate) struct RtpHeader<'a> {
     /// restart (a new SSRC is a new source, not a sequence gap; RFC 3550
     /// §8.2).
     pub(crate) ssrc: u32,
-    /// The payload after the fixed header, CSRC list, and header extension
-    /// (if a non-conforming sender added either — `rtp_packet` correctly
-    /// skips them; the hand-rolled decode this replaces always assumed
-    /// neither was present).
-    payload: &'a [u8],
 }
 
 /// Parse and validate the RTP fixed header, rejecting bad versions.
 #[cfg(feature = "rtp")]
-pub(crate) fn parse_rtp_header(pkt: &[u8]) -> Result<RtpHeader<'_>> {
+pub(crate) fn parse_rtp_header(pkt: &[u8]) -> Result<RtpHeader> {
     let parsed = RtpPacketWire::parse(pkt).map_err(map_rtp_error)?;
     Ok(RtpHeader {
         marker: parsed.marker,
         sequence: parsed.sequence_number.get(),
         timestamp: parsed.timestamp,
         ssrc: parsed.ssrc.get(),
-        payload: parsed.payload,
     })
 }
 
@@ -1701,151 +1250,34 @@ pub fn packetise_klv(
     if klv_unit.is_empty() {
         return Err(Error::InvalidInput("cannot packetise an empty KLV unit"));
     }
-    // Payload budget per packet: MTU minus the fixed RTP header.
     let per_packet = mtu
         .checked_sub(RTP_HEADER_LEN)
         .filter(|&b| b > 0)
         .ok_or(Error::InvalidInput("MTU too small for KLV-over-RTP"))?;
-
-    let total = klv_unit.len();
-    let num_frags = total.div_ceil(per_packet).max(1);
+    let fragments = klv::fragments(klv_unit.len(), per_packet).map_err(map_rtp_error)?;
+    let last = fragments.len() - 1;
     let mut seq = SeqCounter::new(seq_start);
-    let mut packets = Vec::with_capacity(num_frags);
-    for f in 0..num_frags {
-        let start = f * per_packet;
-        let end = (start + per_packet).min(total);
-        let is_last = f == num_frags - 1;
-        // All fragments of one KLV unit share the timestamp; marker on the last.
-        let header = rtp_header(pt, is_last, seq.next(), timestamp, ssrc);
-        let payload = klv_unit.slice(start..end);
-        packets.push(RtpPacket { header, payload });
+    let mut packets = Vec::with_capacity(fragments.len());
+    for (f, range) in fragments.into_iter().enumerate() {
+        let header = rtp_header(pt, f == last, seq.next(), timestamp, ssrc);
+        packets.push(RtpPacket {
+            header,
+            payload: klv_unit.slice(range),
+        });
     }
     Ok(packets)
 }
 
-/// Reassemble KLV units from a stream of RTP packets (RFC 6597).
-///
-/// Fragments are concatenated in arrival order; a KLV unit is complete at the
-/// packet whose marker bit is set (or, defensively, at a timestamp change).
-/// Returns one `Vec<u8>` per reassembled KLV unit.
+/// Reassemble KLV units from a stream of RTP packets (RFC 6597), one `Vec<u8>`
+/// per unit; see [`rtp_packet::payload::klv::reassemble`].
 #[cfg(feature = "rtp")]
 pub fn depacketise_klv(packets: &[Vec<u8>]) -> Result<Vec<Vec<u8>>> {
-    let mut units: Vec<Vec<u8>> = Vec::new();
-    let mut cur: Vec<u8> = Vec::new();
-    let mut cur_ts: Option<u32> = None;
-
-    for pkt in packets {
-        let hdr = parse_rtp_header(pkt)?;
-        // A timestamp change with buffered bytes ends the previous unit (a
-        // dropped final/marker packet still flushes the accumulated fragments).
-        if let Some(ts) = cur_ts
-            && ts != hdr.timestamp
-            && !cur.is_empty()
-        {
-            units.push(core::mem::take(&mut cur));
-        }
-        cur_ts = Some(hdr.timestamp);
-        cur.extend_from_slice(hdr.payload);
-        if hdr.marker {
-            units.push(core::mem::take(&mut cur));
-            cur_ts = None;
-        }
-    }
-    if !cur.is_empty() {
-        units.push(cur);
-    }
-    Ok(units)
-}
-
-// ---------------------------------------------------------------------------
-// MPEG-2 TS over RTP (RFC 2250 §2) — MP2T
-// ---------------------------------------------------------------------------
-
-/// RFC 3551 §6 static payload type for a MPEG-2 transport stream (RFC 2250
-/// §2 binds MP2T to it).
-pub const MP2T_PT: u8 = 33;
-
-/// RFC 2250 §2: a MP2T packet carries "no more than seven" whole TS packets.
-pub const MP2T_TS_PACKETS_PER_PACKET: usize = 7;
-
-/// RFC 2250 §2's fixed RTP clock rate for MP2T.
-pub const MP2T_CLOCK_RATE: u32 = 90_000;
-
-/// The largest payload one MP2T RTP packet may carry
-/// ([`MP2T_TS_PACKETS_PER_PACKET`] whole TS packets).
-pub const MP2T_MAX_PAYLOAD: usize = mpeg_ts::ts::TS_PACKET_SIZE * MP2T_TS_PACKETS_PER_PACKET;
-
-/// Packetise a run of whole MPEG-2 TS packets into MP2T RTP packets
-/// (RFC 2250 §2).
-///
-/// Each packet carries up to [`MP2T_TS_PACKETS_PER_PACKET`] whole TS packets
-/// at the caller's 90 kHz timestamp, which is the same for every packet of
-/// one run: RFC 2250 §2 has the timestamp advance with the media clock, which
-/// is the caller's (an RTSP push reads its own `Instant`) and never this
-/// crate's. Sequence numbers advance from [`initial_seq`](Self::new) and wrap
-/// at 16 bits; the SSRC is fixed per packetiser.
-///
-/// A `ts_packets` slice that is not a whole number of TS packets is an error
-/// rather than being split across packets: RFC 2250 §2 permits only whole TS
-/// packets as the payload, so a split one would be undecodable.
-#[derive(Debug, Clone)]
-#[cfg(feature = "rtp")]
-pub struct Mp2tPacketiser {
-    ssrc: u32,
-    seq: u16,
-}
-
-#[cfg(feature = "rtp")]
-impl Mp2tPacketiser {
-    /// Start sending from `initial_seq` under `ssrc` (RFC 3550 §5.1).
-    #[must_use]
-    pub fn new(ssrc: u32, initial_seq: u16) -> Self {
-        Self {
-            ssrc,
-            seq: initial_seq,
-        }
-    }
-
-    /// The sequence number the next packet will carry.
-    #[must_use]
-    pub fn next_seq(&self) -> u16 {
-        self.seq
-    }
-
-    /// The serialized RTP packets carrying `ts_packets` at `timestamp`.
-    pub fn packetise(&mut self, ts_packets: &[u8], timestamp: u32) -> Result<Vec<Vec<u8>>> {
-        if !ts_packets.len().is_multiple_of(mpeg_ts::ts::TS_PACKET_SIZE) {
-            return Err(Error::InvalidInput(
-                "MP2T payload is not a whole number of 188-byte TS packets",
-            ));
-        }
-        let count = ts_packets.len().div_ceil(MP2T_MAX_PAYLOAD);
-        let mut packets = Vec::with_capacity(count);
-        for payload in ts_packets.chunks(MP2T_MAX_PAYLOAD) {
-            let wire = RtpPacketWire {
-                marker: false,
-                payload_type: MP2T_PT,
-                sequence_number: self.seq.into(),
-                timestamp,
-                ssrc: self.ssrc.into(),
-                csrc: Vec::new(),
-                extension: None,
-                padding: None,
-                payload,
-            };
-            let mut out = alloc::vec![0u8; wire.serialized_len()];
-            wire.serialize_into(&mut out)
-                .map_err(|_| Error::InvalidInput("RTP packet did not fit its own length"))?;
-            packets.push(out);
-            self.seq = self.seq.wrapping_add(1);
-        }
-        Ok(packets)
-    }
+    klv::reassemble(packets).map_err(map_rtp_error)
 }
 
 /// A per-connection RTP clock origin: the SSRC a sender stamps on every
 /// packet, and the instant its 90 kHz timestamp (RFC 2250 §2) counts from.
-#[cfg(feature = "std")]
+#[cfg(all(feature = "std", feature = "rtp"))]
 #[derive(Debug, Clone, Copy)]
 pub struct RtpClockOrigin {
     /// The fixed RTP SSRC (RFC 3550 §5.1).
@@ -1854,7 +1286,7 @@ pub struct RtpClockOrigin {
     pub started: std::time::Instant,
 }
 
-#[cfg(feature = "std")]
+#[cfg(all(feature = "std", feature = "rtp"))]
 impl RtpClockOrigin {
     /// A clock origin under `ssrc`, counting from `started`.
     #[must_use]
@@ -1868,7 +1300,7 @@ impl RtpClockOrigin {
     pub fn timestamp_after(&self, elapsed: std::time::Duration) -> u32 {
         let micros = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
         u32::try_from(
-            u128::from(micros) * u128::from(MP2T_CLOCK_RATE)
+            u128::from(micros) * u128::from(rtp_packet::payload::mp2t::CLOCK_RATE)
                 / u128::from(broadcast_common::units::MICROS_PER_SEC as u32),
         )
         .unwrap_or(u32::MAX)
@@ -1879,43 +1311,6 @@ impl RtpClockOrigin {
     pub fn timestamp(&self) -> u32 {
         self.timestamp_after(self.started.elapsed())
     }
-}
-
-/// One send's worth of a TS muxer's output packetised as MP2T RTP packets
-/// (RFC 2250 §2).
-///
-/// A row that is exactly [`MP2T_MAX_PAYLOAD`] (seven whole TS packets)
-/// shares a `timestamp` the caller read once; a short row is sent on its own
-/// at `short_timestamp`, because a row's timestamp is the instant of its
-/// first TS packet, so a short row appended to a full one would misdate the
-/// TS packets after it. A TS muxer's batches are whole rows, so the one
-/// clock read is what they see.
-#[cfg(feature = "rtp")]
-pub fn mp2t_rows(
-    packetiser: &mut Mp2tPacketiser,
-    data: &[u8],
-    timestamp: u32,
-    short_timestamp: impl FnMut() -> u32,
-) -> Result<Vec<Vec<u8>>> {
-    let mut short_timestamp = short_timestamp;
-    let mut packets: Vec<Vec<u8>> = Vec::with_capacity(data.len().div_ceil(MP2T_MAX_PAYLOAD));
-    for row in data.chunks(MP2T_MAX_PAYLOAD) {
-        let row_timestamp = if row.len() == MP2T_MAX_PAYLOAD {
-            timestamp
-        } else {
-            short_timestamp()
-        };
-        packets.extend(packetiser.packetise(row, row_timestamp)?);
-    }
-    Ok(packets)
-}
-
-/// The `a=rtpmap` value of a session's MP2T media section: the static
-/// payload type on its fixed 90 kHz clock (RFC 2250 §2 over RFC 3551 §6).
-#[cfg(feature = "rtp")]
-#[must_use]
-pub fn mp2t_rtpmap() -> alloc::string::String {
-    format!("{MP2T_PT} MP2T/{MP2T_CLOCK_RATE}")
 }
 
 // ---------------------------------------------------------------------------
@@ -2020,17 +1415,6 @@ mod tests {
 
     use super::*;
 
-    /// `n` whole TS packets, each led by its own sync byte and numbered so a
-    /// reordered or split packet shows up.
-    fn ts_packets(n: usize) -> alloc::vec::Vec<u8> {
-        let mut out = alloc::vec![0u8; n * mpeg_ts::ts::TS_PACKET_SIZE];
-        for (i, packet) in out.chunks_mut(mpeg_ts::ts::TS_PACKET_SIZE).enumerate() {
-            packet[0] = 0x47;
-            packet[1] = u8::try_from(i).unwrap_or(0);
-        }
-        out
-    }
-
     #[test]
     fn pt_allocator_hands_out_127_as_the_last_type_and_then_exhausts() {
         let mut allocator = PtAllocator::new(DYNAMIC_PT_MIN);
@@ -2054,46 +1438,6 @@ mod tests {
         assert_eq!(allocator.allocate(), None);
     }
 
-    /// A whole number of rows shares the one timestamp the caller read; a
-    /// short trailing row is sent at its own, because RFC 2250 §2 stamps a
-    /// packet with the instant of its first TS packet.
-    #[test]
-    fn mp2t_rows_share_one_timestamp_and_date_a_short_row_separately() {
-        let mut packetiser = Mp2tPacketiser::new(1, 0);
-        let mut short_reads = 0u32;
-        let whole = ts_packets(MP2T_TS_PACKETS_PER_PACKET * 2);
-        let packets = mp2t_rows(&mut packetiser, &whole, 777, || {
-            short_reads += 1;
-            0
-        })
-        .expect("packetise");
-        assert_eq!(packets.len(), 2);
-        assert_eq!(short_reads, 0, "whole rows share the caller's timestamp");
-        for packet in &packets {
-            assert_eq!(RtpPacketWire::parse(packet).expect("parse").timestamp, 777);
-        }
-
-        let mut packetiser = Mp2tPacketiser::new(1, 0);
-        let mut short_reads = 0u32;
-        let mut data = ts_packets(MP2T_TS_PACKETS_PER_PACKET);
-        data.extend_from_slice(&ts_packets(1)[..mpeg_ts::ts::TS_PACKET_SIZE]);
-        let packets = mp2t_rows(&mut packetiser, &data, 777, || {
-            short_reads += 1;
-            900
-        })
-        .expect("packetise");
-        assert_eq!(short_reads, 1, "the short row reads its own timestamp");
-        assert_eq!(
-            RtpPacketWire::parse(&packets[0]).expect("parse").timestamp,
-            777
-        );
-        assert_eq!(
-            RtpPacketWire::parse(&packets[1]).expect("parse").timestamp,
-            900,
-            "the short row is not dated by the row before it"
-        );
-    }
-
     #[test]
     fn a_clock_origin_counts_ninety_kilohertz_and_wraps_at_32_bits() {
         let started = std::time::Instant::now();
@@ -2101,100 +1445,23 @@ mod tests {
         assert_eq!(origin.ssrc, 0xDEAD_BEEF);
         assert_eq!(
             origin.timestamp_after(std::time::Duration::from_secs(1)),
-            MP2T_CLOCK_RATE
+            rtp_packet::payload::mp2t::CLOCK_RATE
         );
         assert_eq!(
             origin.timestamp_after(std::time::Duration::from_micros(11_111)),
             999,
             "sub-tick time truncates"
         );
-        let late = std::time::Duration::from_secs(u64::from(u32::MAX) / u64::from(MP2T_CLOCK_RATE));
+        let late = std::time::Duration::from_secs(
+            u64::from(u32::MAX) / u64::from(rtp_packet::payload::mp2t::CLOCK_RATE),
+        );
         assert!(origin.timestamp_after(late) < u32::MAX);
         assert!(
             origin
                 .timestamp()
                 .wrapping_sub(origin.timestamp_after(std::time::Duration::ZERO))
-                < MP2T_CLOCK_RATE
+                < rtp_packet::payload::mp2t::CLOCK_RATE
         );
-    }
-
-    #[test]
-    fn mp2t_rtpmap_is_the_static_type_on_its_ninety_kilohertz_clock() {
-        assert_eq!(mp2t_rtpmap(), "33 MP2T/90000");
-    }
-
-    #[test]
-    fn mp2t_packs_seven_ts_packets_into_one_rtp_packet() {
-        let mut packetiser = Mp2tPacketiser::new(0xDEAD_BEEF, 0x1234);
-        let ts = ts_packets(MP2T_TS_PACKETS_PER_PACKET);
-        let packets = packetiser.packetise(&ts, 0x0100_0000).expect("packetise");
-        assert_eq!(packets.len(), 1);
-        let packet = RtpPacketWire::parse(&packets[0]).expect("parse");
-        assert_eq!(packet.payload_type, MP2T_PT);
-        assert!(!packet.marker, "RFC 2250 §2 has no marker bit");
-        assert_eq!(packet.sequence_number.get(), 0x1234);
-        assert_eq!(packet.timestamp, 0x0100_0000);
-        assert_eq!(packet.ssrc.get(), 0xDEAD_BEEF);
-        assert_eq!(packet.payload, &ts[..]);
-        assert_eq!(packetiser.next_seq(), 0x1235);
-    }
-
-    #[test]
-    fn mp2t_payload_type_is_the_static_mp2t_one() {
-        assert_eq!(MP2T_PT, 33, "RFC 3551 §6 static MP2T payload type");
-    }
-
-    #[test]
-    fn mp2t_splits_eight_ts_packets_into_two_rtp_packets_in_order() {
-        let mut packetiser = Mp2tPacketiser::new(0xDEAD_BEEF, 0);
-        let ts = ts_packets(MP2T_TS_PACKETS_PER_PACKET + 1);
-        let packets = packetiser.packetise(&ts, 9000).expect("packetise");
-        assert_eq!(packets.len(), 2);
-        let first = RtpPacketWire::parse(&packets[0]).expect("parse");
-        let second = RtpPacketWire::parse(&packets[1]).expect("parse");
-        assert_eq!(
-            first.payload.len(),
-            MP2T_MAX_PAYLOAD,
-            "a full packet carries the maximum"
-        );
-        assert_eq!(
-            second.payload.len(),
-            mpeg_ts::ts::TS_PACKET_SIZE,
-            "the remainder is one whole TS packet"
-        );
-        let mut reassembled = first.payload.to_vec();
-        reassembled.extend_from_slice(second.payload);
-        assert_eq!(reassembled, ts);
-        assert_eq!(
-            (first.sequence_number.get(), second.sequence_number.get()),
-            (0, 1)
-        );
-        assert_eq!(first.timestamp, second.timestamp);
-    }
-
-    #[test]
-    fn mp2t_rejects_a_partial_ts_packet() {
-        let mut packetiser = Mp2tPacketiser::new(1, 0);
-        let err = packetiser
-            .packetise(&ts_packets(1)[..100], 0)
-            .expect_err("a partial TS packet must be an error");
-        assert!(matches!(err, Error::InvalidInput(_)), "{err:?}");
-        assert_eq!(packetiser.next_seq(), 0, "nothing may be consumed");
-    }
-
-    #[test]
-    fn mp2t_sequence_number_wraps_at_sixteen_bits() {
-        let mut packetiser = Mp2tPacketiser::new(1, u16::MAX);
-        let packets = packetiser
-            .packetise(&ts_packets(MP2T_TS_PACKETS_PER_PACKET + 1), 0)
-            .expect("packetise");
-        let first = RtpPacketWire::parse(&packets[0]).expect("parse");
-        let second = RtpPacketWire::parse(&packets[1]).expect("parse");
-        assert_eq!(
-            (first.sequence_number.get(), second.sequence_number.get()),
-            (u16::MAX, 0)
-        );
-        assert_eq!(packetiser.next_seq(), 1, "wraps, never panics");
     }
 
     /// A real 23.976 fps H.264 stream at the 90 kHz RTP clock presents its
@@ -2615,7 +1882,7 @@ mod tests {
         let at_max = alloc::vec![alloc::vec![0x67u8; 65_535]];
         let mut seq = SeqCounter::new(0);
         let pkt = build_stap_a(96, &at_max, &mut seq, 0, 0).expect("65535 fits the u16 prefix");
-        assert_eq!(pkt.payload.len(), 1 + STAP_A_SIZE_LEN + 65_535);
+        assert_eq!(pkt.payload.len(), 1 + h264::STAP_A_SIZE_LEN + 65_535);
 
         let over = alloc::vec![alloc::vec![0x67u8; 65_536]];
         let mut seq = SeqCounter::new(0);
@@ -2774,7 +2041,7 @@ mod tests {
     fn reassemble_audio_reads_every_au_header() {
         let payload = audio_payload(
             48,
-            &[(2u16) << AAC_INDEX_LENGTH; 3],
+            &[(2u16) << aac::INDEX_LENGTH; 3],
             &[0x00, 0x10, 0x21, 0x22, 0x31, 0x32, 0x41, 0x42],
         );
         let aus = reassemble_audio(&[rtp(0, 1, true, &payload)]).expect("three AUs");
@@ -2798,7 +2065,7 @@ mod tests {
 
     #[test]
     fn reassemble_audio_accepts_headers_exactly_filling_the_payload() {
-        let payload = audio_payload(16, &[(2u16) << AAC_INDEX_LENGTH], &[]);
+        let payload = audio_payload(16, &[(2u16) << aac::INDEX_LENGTH], &[]);
         assert_eq!(payload.len(), 4);
         let aus = reassemble_audio(&[rtp(0, 1, true, &payload)])
             .expect("headers ending exactly at the payload end are valid");
@@ -2807,8 +2074,8 @@ mod tests {
 
     #[test]
     fn reassemble_audio_restarts_on_a_size_mismatch() {
-        let first = audio_payload(16, &[(100u16) << AAC_INDEX_LENGTH], &[0xAA; 60]);
-        let second = audio_payload(16, &[(80u16) << AAC_INDEX_LENGTH], &[0xBB; 80]);
+        let first = audio_payload(16, &[(100u16) << aac::INDEX_LENGTH], &[0xAA; 60]);
+        let second = audio_payload(16, &[(80u16) << aac::INDEX_LENGTH], &[0xBB; 80]);
         let aus = reassemble_audio(&[rtp(0, 1, false, &first), rtp(1, 1, true, &second)])
             .expect("reassemble");
         assert_eq!(
@@ -2821,8 +2088,8 @@ mod tests {
 
     #[test]
     fn reassemble_audio_drops_a_partial_au_when_the_timestamp_changes() {
-        let partial = audio_payload(16, &[(4u16) << AAC_INDEX_LENGTH], &[0xAA; 2]);
-        let complete = audio_payload(16, &[(4u16) << AAC_INDEX_LENGTH], &[0xBB; 4]);
+        let partial = audio_payload(16, &[(4u16) << aac::INDEX_LENGTH], &[0xAA; 2]);
+        let complete = audio_payload(16, &[(4u16) << aac::INDEX_LENGTH], &[0xBB; 4]);
         let aus = reassemble_audio(&[rtp(0, 1, false, &partial), rtp(1, 2, true, &complete)])
             .expect("reassemble");
         assert_eq!(aus.len(), 1);
@@ -2832,11 +2099,13 @@ mod tests {
 
     #[test]
     fn map_rtp_error_keeps_the_offending_field_and_value() {
-        match map_rtp_error(rtp_packet::Error::BufferTooShort(BufferTooShort {
-            need: 12,
-            have: 10,
-            what: "RTP fixed header",
-        })) {
+        match map_rtp_error(rtp_packet::Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort {
+                need: 12,
+                have: 10,
+                what: "RTP fixed header",
+            },
+        )) {
             Error::BufferTooShort(e) => {
                 assert_eq!((e.need, e.have), (12, 10));
                 assert_eq!(e.what, "RTP fixed header");

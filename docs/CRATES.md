@@ -108,7 +108,7 @@ builds (see the table above against the in-tree versions below).
 | [`cc-data`](#cc-data) | Subtitles, captions, teletext, VBI and ancillary data | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/cc-data.svg)](https://crates.io/crates/cc-data) | yes | 2 | on crates.io |
 | [`dvb-vbi`](#dvb-vbi) | Subtitles, captions, teletext, VBI and ancillary data | 0.9.0 | [![crates.io](https://img.shields.io/crates/v/dvb-vbi.svg)](https://crates.io/crates/dvb-vbi) | yes | 2 | on crates.io |
 | [`ttml-subtitle`](#ttml-subtitle) | Subtitles, captions, teletext, VBI and ancillary data | 0.9.0 | [![crates.io](https://img.shields.io/crates/v/ttml-subtitle.svg)](https://crates.io/crates/ttml-subtitle) | yes | 2 | on crates.io |
-| [`st291`](#st291) | Subtitles, captions, teletext, VBI and ancillary data | 0.9.0 | [![crates.io](https://img.shields.io/crates/v/st291.svg)](https://crates.io/crates/st291) | yes | 3 | on crates.io |
+| [`st291`](#st291) | Subtitles, captions, teletext, VBI and ancillary data | 0.9.0 | [![crates.io](https://img.shields.io/crates/v/st291.svg)](https://crates.io/crates/st291) | yes | 4 | on crates.io |
 | [`caption-convert`](#caption-convert) | Subtitles, captions, teletext, VBI and ancillary data | 0.8.0 | [![crates.io](https://img.shields.io/crates/v/caption-convert.svg)](https://crates.io/crates/caption-convert) | yes | 5 | on crates.io |
 | [`scte104`](#scte104) | Metadata and ad-insertion signalling | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/scte104.svg)](https://crates.io/crates/scte104) | yes | 1 | on crates.io |
 | [`scte35-splice`](#scte35-splice) | Metadata and ad-insertion signalling | 8.0.0 | [![crates.io](https://img.shields.io/crates/v/scte35-splice.svg)](https://crates.io/crates/scte35-splice) | yes | 3 | on crates.io |
@@ -124,12 +124,12 @@ builds (see the table above against the in-tree versions below).
 | [`broadcast-dash`](#broadcast-dash) | Live transport protocols | 0.3.0 | — | no | 2 | not on crates.io |
 | [`buffering-runtime`](#buffering-runtime) | Live transport protocols | 0.5.0 | [![crates.io](https://img.shields.io/crates/v/buffering-runtime.svg)](https://crates.io/crates/buffering-runtime) | yes | 2 | on crates.io |
 | [`rtmp-runtime`](#rtmp-runtime) | Live transport protocols | 0.12.0 | [![crates.io](https://img.shields.io/crates/v/rtmp-runtime.svg)](https://crates.io/crates/rtmp-runtime) | yes | 2 | on crates.io |
-| [`rtp-packet`](#rtp-packet) | Live transport protocols | 0.9.0 | [![crates.io](https://img.shields.io/crates/v/rtp-packet.svg)](https://crates.io/crates/rtp-packet) | yes | 2 | on crates.io |
 | [`srt-runtime`](#srt-runtime) | Live transport protocols | 0.12.0 | [![crates.io](https://img.shields.io/crates/v/srt-runtime.svg)](https://crates.io/crates/srt-runtime) | yes | 2 | on crates.io |
 | [`st2022`](#st2022) | Live transport protocols | 0.6.0 | [![crates.io](https://img.shields.io/crates/v/st2022.svg)](https://crates.io/crates/st2022) | yes | 2 | on crates.io |
-| [`rist-runtime`](#rist-runtime) | Live transport protocols | 0.9.0 | [![crates.io](https://img.shields.io/crates/v/rist-runtime.svg)](https://crates.io/crates/rist-runtime) | yes | 3 | on crates.io |
+| [`rtp-packet`](#rtp-packet) | Live transport protocols | 0.9.0 | [![crates.io](https://img.shields.io/crates/v/rtp-packet.svg)](https://crates.io/crates/rtp-packet) | yes | 3 | on crates.io |
 | [`rtsp-runtime`](#rtsp-runtime) | Live transport protocols | 0.14.0 | [![crates.io](https://img.shields.io/crates/v/rtsp-runtime.svg)](https://crates.io/crates/rtsp-runtime) | no | 3 | on crates.io |
-| [`webrtc-runtime`](#webrtc-runtime) | Live transport protocols | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/webrtc-runtime.svg)](https://crates.io/crates/webrtc-runtime) | no | 3 | on crates.io |
+| [`rist-runtime`](#rist-runtime) | Live transport protocols | 0.9.0 | [![crates.io](https://img.shields.io/crates/v/rist-runtime.svg)](https://crates.io/crates/rist-runtime) | yes | 4 | on crates.io |
+| [`webrtc-runtime`](#webrtc-runtime) | Live transport protocols | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/webrtc-runtime.svg)](https://crates.io/crates/webrtc-runtime) | no | 4 | on crates.io |
 | [`dash-runtime`](#dash-runtime) | Live transport protocols | 0.7.0 | — | no | 7 | not on crates.io |
 | [`dvr-runtime`](#dvr-runtime) | Live transport protocols | 0.1.0 | — | no | 7 | not on crates.io |
 | [`hls-runtime`](#hls-runtime) | Live transport protocols | 0.16.0 | [![crates.io](https://img.shields.io/crates/v/hls-runtime.svg)](https://crates.io/crates/hls-runtime) | yes | 7 | on crates.io |
@@ -241,7 +241,7 @@ Generic MPEG-2 Transport Stream framing: zero-copy and owned 188-byte packets, t
 - **Cargo description:** MPEG-2 Transport Stream framing (ITU-T H.222.0 / ISO/IEC 13818-1): TS packet, adaptation field, PCR, PSI section reassembly + packetisation, resync. no_std.
 - **Version (in-tree):** 0.10.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 2
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core)
-- **Used by (workspace):** 17 workspace crates
+- **Used by (workspace):** 18 workspace crates
 - **Links:** [README](../mpeg-ts/README.md) · [CHANGELOG](../mpeg-ts/CHANGELOG.md) · [crates.io](https://crates.io/crates/mpeg-ts) · [docs.rs](https://docs.rs/mpeg-ts)
 
 #### mpeg-ps
@@ -416,7 +416,7 @@ Parses and builds ANC data packets (DID/SDID, user data words, parity and checks
 
 - **Standards:** SMPTE ST 291-1:2011; ST 2038:2021 (`ts` feature); RFC 8331 / ST 2110-40:2023 (`rtp` feature)
 - **Cargo description:** SMPTE ST 291-1 ancillary (ANC) data content — typed parse/serialize for its transports: ST 2038:2021 MPEG-2 TS carriage (anc_data_descriptor + ANC data PES packet) and RFC 8331 / ST 2110-40 RTP carriage.
-- **Version (in-tree):** 0.9.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 3
+- **Version (in-tree):** 0.9.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 4
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`mpeg-pes`](#mpeg-pes), [`rtp-packet`](#rtp-packet)
 - **Used by (workspace):** none
 - **Links:** [README](../st291/README.md) · [CHANGELOG](../st291/CHANGELOG.md) · [crates.io](https://crates.io/crates/st291) · [docs.rs](https://docs.rs/st291)
@@ -598,17 +598,6 @@ Server-side publish session engine (`connect` -> `createStream` -> `publish`) ov
 - **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`multimux`](#multimux), [`test-harness`](#test-harness), [`transmux`](#transmux)
 - **Links:** [README](../rtmp-runtime/README.md) · [CHANGELOG](../rtmp-runtime/CHANGELOG.md) · [crates.io](https://crates.io/crates/rtmp-runtime) · [docs.rs](https://docs.rs/rtmp-runtime)
 
-#### rtp-packet
-
-Spec-complete parse and serialize of the RTP packet header and its extension and (module `rtcp`) every RFC 3550 RTCP packet type and the compound packet, with optional one-byte/two-byte extension multiplexing and the AVS3 audio (Audio Vivid) RTP payload.
-
-- **Standards:** RFC 3550 §5.1 / §5.3.1 and §6 (RTCP, `rtcp`); RFC 8285 (`rfc8285`); T/AI 109.7-2024 §10.1 AV3A-AATF payload (`av3a`)
-- **Cargo description:** RTP fixed header + CSRC list + generic header extension (RFC 3550 §5.1/§5.3.1) and RTCP control packets (§6) — spec-complete parse/serialize, no_std.
-- **Version (in-tree):** 0.9.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 2
-- **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core)
-- **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`dvb-stream`](#dvb-stream), [`multimux`](#multimux), [`rist-runtime`](#rist-runtime), [`st291`](#st291), [`transmux`](#transmux), [`webrtc-runtime`](#webrtc-runtime)
-- **Links:** [README](../rtp-packet/README.md) · [CHANGELOG](../rtp-packet/CHANGELOG.md) · [crates.io](https://crates.io/crates/rtp-packet) · [docs.rs](https://docs.rs/rtp-packet)
-
 #### srt-runtime
 
 Sans-IO SRT: packet codecs, the HSv5 handshake state machines, an ARQ reliability engine, a TSBPD delivery scheduler, LiveCC pacing and FileCC congestion control, optional payload encryption (`crypto`) and an optional tokio UDP adapter (`tokio`). The core is `no_std`.
@@ -631,16 +620,16 @@ Parses and serializes the HBRMT payload header that carries uncompressed SDI ove
 - **Used by (workspace):** none
 - **Links:** [README](../st2022/README.md) · [CHANGELOG](../st2022/CHANGELOG.md) · [crates.io](https://crates.io/crates/st2022) · [docs.rs](https://docs.rs/st2022)
 
-#### rist-runtime
+#### rtp-packet
 
-Wire codecs for the RIST Simple Profile RTCP messages on top of `rtp-packet`'s `rtcp` module, compound-packet builders that enforce the §5.2.1 structure, and a sans-IO sender/receiver ARQ engine (§5.3). TR-06-1 leaves most ARQ timing to the implementer, so several of the engine's numbers are this crate's own design choice, documented in the `arq` module. No socket adapter.
+Spec-complete parse and serialize of the RTP packet header and its extension and (module `rtcp`) every RFC 3550 RTCP packet type and the compound packet, with optional one-byte/two-byte extension multiplexing and the AVS3 audio (Audio Vivid) RTP payload.
 
-- **Standards:** VSF TR-06-1:2020 (RIST Simple Profile); RFC 4585 §6.2.1
-- **Cargo description:** RIST Simple Profile (VSF TR-06-1:2020) RTCP message types: Generic NACK (RFC 4585), Range NACK, RTT Echo, and compound packet builders.
+- **Standards:** RFC 3550 §5.1 / §5.3.1 and §6 (RTCP, `rtcp`); RFC 4585 §6.2.1 (`rtcp::GenericNack`); RFC 6184, RFC 3640, RFC 6597, RFC 2250 (`payload`); RFC 8285 (`rfc8285`); T/AI 109.7-2024 §10.1 AV3A-AATF payload (`payload::av3a`)
+- **Cargo description:** RTP fixed header + CSRC list + generic header extension (RFC 3550 §5.1/§5.3.1) and RTCP control packets (§6) — spec-complete parse/serialize, no_std.
 - **Version (in-tree):** 0.9.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 3
-- **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`rtp-packet`](#rtp-packet)
-- **Used by (workspace):** none
-- **Links:** [README](../rist-runtime/README.md) · [CHANGELOG](../rist-runtime/CHANGELOG.md) · [crates.io](https://crates.io/crates/rist-runtime) · [docs.rs](https://docs.rs/rist-runtime)
+- **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`mpeg-ts`](#mpeg-ts)
+- **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`dvb-stream`](#dvb-stream), [`multimux`](#multimux), [`rist-runtime`](#rist-runtime), [`st291`](#st291), [`transmux`](#transmux), [`webrtc-runtime`](#webrtc-runtime)
+- **Links:** [README](../rtp-packet/README.md) · [CHANGELOG](../rtp-packet/CHANGELOG.md) · [crates.io](https://crates.io/crates/rtp-packet) · [docs.rs](https://docs.rs/rtp-packet)
 
 #### rtsp-runtime
 
@@ -653,13 +642,24 @@ Driveable client and server state machines with CSeq correlation, Transport nego
 - **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`multimux`](#multimux)
 - **Links:** [README](../rtsp-runtime/README.md) · [CHANGELOG](../rtsp-runtime/CHANGELOG.md) · [crates.io](https://crates.io/crates/rtsp-runtime) · [docs.rs](https://docs.rs/rtsp-runtime)
 
+#### rist-runtime
+
+Wire codecs for the RIST Simple Profile RTCP messages on top of `rtp-packet`'s `rtcp` module, compound-packet builders that enforce the §5.2.1 structure, and a sans-IO sender/receiver ARQ engine (§5.3). TR-06-1 leaves most ARQ timing to the implementer, so several of the engine's numbers are this crate's own design choice, documented in the `arq` module. No socket adapter.
+
+- **Standards:** VSF TR-06-1:2020 (RIST Simple Profile); RFC 4585 §6.2.1
+- **Cargo description:** RIST Simple Profile (VSF TR-06-1:2020) RTCP message types: Generic NACK (RFC 4585), Range NACK, RTT Echo, and compound packet builders.
+- **Version (in-tree):** 0.9.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 4
+- **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`rtp-packet`](#rtp-packet)
+- **Used by (workspace):** none
+- **Links:** [README](../rist-runtime/README.md) · [CHANGELOG](../rist-runtime/CHANGELOG.md) · [crates.io](https://crates.io/crates/rist-runtime) · [docs.rs](https://docs.rs/rist-runtime)
+
 #### webrtc-runtime
 
 WHIP ingest and WHEP egress session establishment as state machines over `http` crate types; the caller drives HTTP. The optional `media` feature adds ICE + DTLS-SRTP transport (via the `rtc-*` crates), which `multimux`'s `whip`/`whep` features build on. Requires `std`.
 
 - **Standards:** RFC 9725 (WHIP); draft-ietf-wish-whep-04; optional ICE/DTLS-SRTP transport (`media`)
 - **Cargo description:** Sans-IO WHIP (RFC 9725) + WHEP (draft-ietf-wish-whep) HTTP signalling engine — SDP offer/answer, Trickle ICE, ICE restart, session lifecycle. No IO adapter; caller drives HTTP.
-- **Version (in-tree):** 0.10.0 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 3
+- **Version (in-tree):** 0.10.0 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 4
 - **Depends on (workspace):** [`broadcast-auth`](#broadcast-auth), [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`rtp-packet`](#rtp-packet)
 - **Used by (workspace):** [`multimux`](#multimux)
 - **Links:** [README](../webrtc-runtime/README.md) · [CHANGELOG](../webrtc-runtime/CHANGELOG.md) · [crates.io](https://crates.io/crates/webrtc-runtime) · [docs.rs](https://docs.rs/webrtc-runtime)
@@ -995,9 +995,9 @@ Layer 0 has no workspace dependencies; every other crate sits one layer above it
 ```text
 layer 0: broadcast-core, test-alloc
 layer 1: broadcast-codec, broadcast-common, broadcast-loudness, dvb-subtitle, isobmff, scte104, test-fixtures, workspace-guards
-layer 2: atsc3, broadcast-auth, broadcast-bitstream, broadcast-dash, broadcast-hls, broadcast-matroska, broadcast-smooth, buffering-runtime, cc-data, dvb-bbframe, dvb-mabr, dvb-simulcrypt, dvb-vbi, isobmff-private-format, isobmff-tokio, mpeg-pes, mpeg-ts, rdd29, rmt-flute, rtmp-runtime, rtp-packet, srt-runtime, st12-1, st2022, st337, st377-1, ttml-subtitle, ule
-layer 3: atsc3-route, container-probe, dvb-csa, dvb-si, dvb-t2mi, mpeg-ps, rist-runtime, rtsp-runtime, scte35-splice, ssai-runtime, st291, webrtc-runtime
-layer 4: dvb-ci, dvb-conformance, dvb-stream, dvb-tools, playout-runtime, timed-metadata, transmux
+layer 2: atsc3, broadcast-auth, broadcast-bitstream, broadcast-dash, broadcast-hls, broadcast-matroska, broadcast-smooth, buffering-runtime, cc-data, dvb-bbframe, dvb-mabr, dvb-simulcrypt, dvb-vbi, isobmff-private-format, isobmff-tokio, mpeg-pes, mpeg-ts, rdd29, rmt-flute, rtmp-runtime, srt-runtime, st12-1, st2022, st337, st377-1, ttml-subtitle, ule
+layer 3: atsc3-route, container-probe, dvb-csa, dvb-si, dvb-t2mi, mpeg-ps, rtp-packet, rtsp-runtime, scte35-splice, ssai-runtime
+layer 4: dvb-ci, dvb-conformance, dvb-stream, dvb-tools, playout-runtime, rist-runtime, st291, timed-metadata, transmux, webrtc-runtime
 layer 5: caption-convert, dvb-ci-runtime, media-doctor, ts-fix
 layer 6: media-plane
 layer 7: compliance-probe, dash-runtime, dvr-runtime, hls-runtime, smooth-runtime
@@ -1036,7 +1036,6 @@ flowchart BT
     rdd29["rdd29"]
     rmt_flute["rmt-flute"]
     rtmp_runtime["rtmp-runtime"]
-    rtp_packet["rtp-packet"]
     srt_runtime["srt-runtime"]
     st12_1["st12-1"]
     st2022["st2022"]
@@ -1052,12 +1051,10 @@ flowchart BT
     dvb_si["dvb-si"]
     dvb_t2mi["dvb-t2mi"]
     mpeg_ps["mpeg-ps"]
-    rist_runtime["rist-runtime"]
+    rtp_packet["rtp-packet"]
     rtsp_runtime["rtsp-runtime"]
     scte35_splice["scte35-splice"]
     ssai_runtime["ssai-runtime"]
-    st291["st291"]
-    webrtc_runtime["webrtc-runtime"]
   end
   subgraph L4["layer 4"]
     dvb_ci["dvb-ci"]
@@ -1065,8 +1062,11 @@ flowchart BT
     dvb_stream["dvb-stream"]
     dvb_tools["dvb-tools"]
     playout_runtime["playout-runtime"]
+    rist_runtime["rist-runtime"]
+    st291["st291"]
     timed_metadata["timed-metadata"]
     transmux["transmux"]
+    webrtc_runtime["webrtc-runtime"]
   end
   subgraph L5["layer 5"]
     caption_convert["caption-convert"]
@@ -1163,7 +1163,7 @@ flowchart BT
   rist_runtime --> rtp_packet
   rmt_flute --> broadcast_common
   rtmp_runtime --> broadcast_common
-  rtp_packet --> broadcast_common
+  rtp_packet --> mpeg_ts
   rtsp_runtime --> broadcast_auth
   scte104 --> broadcast_core
   scte35_splice --> mpeg_ts

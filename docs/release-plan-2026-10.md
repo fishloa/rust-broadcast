@@ -150,55 +150,55 @@ Computed from `cargo metadata` over normal + build edges **and versioned dev-dep
    needs live first: `broadcast-common`
 14. `rtmp-runtime-v0.8.0`  
    needs live first: `broadcast-common`
-15. `rtp-packet-v0.5.0`  
+15. `srt-runtime-v0.6.0`  
    needs live first: `broadcast-common`
-16. `srt-runtime-v0.6.0`  
+16. `st12-1-v0.4.0`  
    needs live first: `broadcast-common`
-17. `st12-1-v0.4.0`  
+17. `st2022-v0.2.0`  
    needs live first: `broadcast-common`
-18. `st2022-v0.2.0`  
+18. `st337-v0.4.0`  
    needs live first: `broadcast-common`
-19. `st337-v0.4.0`  
+19. `st377-1-v0.5.0`  
    needs live first: `broadcast-common`
-20. `st377-1-v0.5.0`  
+20. `ttml-subtitle-v0.4.0`  
    needs live first: `broadcast-common`
-21. `ttml-subtitle-v0.4.0`  
+21. `ule-v0.5.0`  
    needs live first: `broadcast-common`
-22. `ule-v0.5.0`  
-   needs live first: `broadcast-common`
-23. `atsc3-route-v0.3.0`  
+22. `atsc3-route-v0.3.0`  
    needs live first: `broadcast-common`, `rmt-flute`
-24. `dvb-csa-v0.4.0`  
+23. `dvb-csa-v0.4.0`  
    needs live first: `mpeg-ts`
-25. `dvb-subtitle-v0.6.0`  
-   needs live first: `broadcast-common`, `mpeg-pes`
-26. `mpeg-ps-v0.6.0`  
-   needs live first: `broadcast-common`, `mpeg-pes`
-27. `rist-runtime-v0.4.0`  
-   needs live first: `broadcast-common`, `rtp-packet`
-28. `rtsp-runtime-v0.8.0`  
-   needs live first: `broadcast-auth`, `broadcast-common`
-29. `scte35-splice-v4.0.0`  
+24. `dvb-subtitle-v0.6.0`  
+   needs live first: `mpeg-pes`
+25. `mpeg-ps-v0.6.0`  
+   needs live first: `broadcast-common`, `mpeg-pes`, `mpeg-ts`
+26. `rtp-packet-v0.5.0`  
    needs live first: `broadcast-common`, `mpeg-ts`
-30. `st291-v0.5.0`  
-   needs live first: `broadcast-common`, `mpeg-pes`, `rtp-packet`
-31. `v12.0.0`  
+27. `rtsp-runtime-v0.8.0`  
+   needs live first: `broadcast-auth`, `broadcast-common`
+28. `scte35-splice-v4.0.0`  
+   needs live first: `broadcast-common`, `mpeg-ts`
+29. `v12.0.0`  
    needs live first: `broadcast-common`, `mpeg-ts`  
    five crates in one lane, publishes bbframe -> si -> conformance -> t2mi -> tools; **push by hand** (`push-release-tags.sh` refuses `v*` in explicit-tag mode; `--plan` stops here, exit 2)
-32. `webrtc-runtime-v0.4.0`  
-   needs live first: `broadcast-auth`, `broadcast-common`, `rtp-packet`
-33. `container-probe-v0.2.0`  
+30. `container-probe-v0.2.0`  
    needs live first: `mpeg-ps`, `mpeg-ts`, `st377-1`
-34. `dvb-ci-v0.10.0`  
+31. `dvb-ci-v0.10.0`  
    needs live first: `v12.0.0`, `broadcast-common`, `mpeg-ts`
-35. `dvb-stream-v0.7.0`  
+32. `dvb-stream-v0.7.0`  
    needs live first: `v12.0.0`, `broadcast-common`, `mpeg-ts`, `rtp-packet`
-36. `ssai-runtime-v0.3.0`  
+33. `rist-runtime-v0.4.0`  
+   needs live first: `broadcast-common`, `rtp-packet`
+34. `ssai-runtime-v0.3.0`  
    needs live first: `broadcast-common`, `broadcast-hls`, `scte35-splice`
-37. `timed-metadata-v0.7.0`  
-   needs live first: `broadcast-common`, `broadcast-hls`, `cc-data`, `dvb-vbi`, `scte35-splice`
-38. `ts-fix-v0.7.0`  
+35. `st291-v0.5.0`  
+   needs live first: `broadcast-common`, `mpeg-pes`, `rtp-packet`
+36. `timed-metadata-v0.7.0`  
+   needs live first: `broadcast-common`, `broadcast-hls`, `scte35-splice`
+37. `ts-fix-v0.7.0`  
    needs live first: `v12.0.0`, `broadcast-common`, `mpeg-pes`, `mpeg-ts`, `scte35-splice`
+38. `webrtc-runtime-v0.4.0`  
+   needs live first: `broadcast-auth`, `broadcast-common`, `rtp-packet`
 39. `caption-convert-v0.3.0`  
    needs live first: `broadcast-common`, `cc-data`, `dvb-vbi`, `timed-metadata`
 40. `dvb-ci-runtime-v0.18.0`  

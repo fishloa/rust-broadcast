@@ -139,3 +139,49 @@ fn parse_error_display_pins_every_remaining_variant() {
         "manifest exceeds the depth limit of 32"
     );
 }
+
+fn declares_protection(xml: &str) -> bool {
+    SmoothManifest::parse(xml).is_ok_and(|m| m.protection.is_some())
+}
+
+#[test]
+fn protection_is_matched_on_the_tag_boundary_not_the_substring() {
+    assert!(declares_protection(
+        "<SmoothStreamingMedia><Protection></Protection></SmoothStreamingMedia>"
+    ));
+    assert!(declares_protection(
+        "<SmoothStreamingMedia><Protection/></SmoothStreamingMedia>"
+    ));
+    assert!(!declares_protection(
+        "<SmoothStreamingMedia><ProtectionFoo/></SmoothStreamingMedia>"
+    ));
+    assert!(!declares_protection(
+        "<SmoothStreamingMedia></SmoothStreamingMedia>"
+    ));
+}
+
+#[test]
+fn a_look_alike_in_a_foreign_namespace_comment_or_attribute_is_not_protection() {
+    assert!(!declares_protection(
+        "<SmoothStreamingMedia xmlns:ms=\"urn:x\"><ms:Protection/></SmoothStreamingMedia>"
+    ));
+    assert!(!declares_protection(
+        "<SmoothStreamingMedia><Protection xmlns=\"urn:x\"/></SmoothStreamingMedia>"
+    ));
+    assert!(!declares_protection(
+        "<SmoothStreamingMedia><!-- <Protection> --></SmoothStreamingMedia>"
+    ));
+    assert!(!declares_protection(
+        "<SmoothStreamingMedia note=\"<Protection>\"/>"
+    ));
+}
+
+#[test]
+fn protection_past_the_depth_bound_is_not_reported() {
+    let deep = format!(
+        "<SmoothStreamingMedia>{}<Protection/>{}</SmoothStreamingMedia>",
+        "<x>".repeat(100),
+        "</x>".repeat(100)
+    );
+    assert!(!declares_protection(&deep));
+}

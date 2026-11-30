@@ -85,28 +85,12 @@ use isobmff::segments::{MDAT, MediaDataBox, SegmentTypeBox, starts_with_moof};
 use isobmff::smooth::TfxdBox;
 use isobmff::writer::{RunSample, media_fragment_run};
 
+use broadcast_smooth::FourCc;
 /// The Smooth Streaming default manifest time scale — 10 MHz (100 ns ticks),
 /// [MS-SSTR] §2.2.2 (`SmoothStreamingMedia@TimeScale`); the single definition
 /// lives in `broadcast-smooth`, which owns the manifest syntax.
 pub use broadcast_smooth::{SMOOTH_DEFAULT_TIMESCALE, SMOOTH_TIMESCALE};
 
-/// Video FourCC in the Smooth `QualityLevel` (§2.2.2.5) — H.264/AVC.
-pub const FOURCC_H264: &str = "H264";
-/// Video FourCC alias in the Smooth `QualityLevel` (§2.2.2.5) — H.264/AVC is
-/// spelled `AVC1` by some encoders (`H264` is the primary name).
-pub const FOURCC_AVC1: &str = "AVC1";
-/// Audio FourCC in the Smooth `QualityLevel` (§2.2.2.5) — AAC-LC.
-pub const FOURCC_AACL: &str = "AACL";
-/// Audio FourCC in the Smooth `QualityLevel` (§2.2.2.5) — HE-AAC.
-pub const FOURCC_AACH: &str = "AACH";
-/// Text FourCC in the Smooth `QualityLevel` for a TTML/IMSC track: the ISOBMFF
-/// `stpp` sample-entry code. [MS-SSTR] §2.2.2.5 reserves no text FourCC and
-/// allows "a vendor extension value ... registered with MPEG4-RA"; `stpp`
-/// (ISO/IEC 14496-30) is such a registered code and names the sample format.
-pub const FOURCC_STPP: &str = "stpp";
-/// Text FourCC in the Smooth `QualityLevel` for a WebVTT track: the ISOBMFF
-/// `wvtt` sample-entry code (ISO/IEC 14496-30), a registered MPEG4-RA code.
-pub const FOURCC_WVTT: &str = "wvtt";
 /// `StreamIndex@Subtype` this packager writes for a text stream: `SUBT`,
 /// "Subtitles that are used for foreign-language audio" ([MS-SSTR] §2.2.2.3).
 /// The IR does not say whether a track is a caption service for the deaf
@@ -535,7 +519,7 @@ pub fn resolve_codec(config: &CodecConfig) -> Result<SmoothCodec> {
                 ))?;
             Ok(SmoothCodec {
                 stream_type: SmoothStreamType::Video,
-                fourcc: FOURCC_H264,
+                fourcc: FourCc::H264.name(),
                 codec_private_data: avc_codec_private_data(config),
                 width: Some(width),
                 height: Some(height),
@@ -556,7 +540,7 @@ pub fn resolve_codec(config: &CodecConfig) -> Result<SmoothCodec> {
                 .unwrap_or(*sample_rate);
             Ok(SmoothCodec {
                 stream_type: SmoothStreamType::Audio,
-                fourcc: FOURCC_AACL,
+                fourcc: FourCc::Aacl.name(),
                 codec_private_data,
                 width: None,
                 height: None,
@@ -572,8 +556,8 @@ pub fn resolve_codec(config: &CodecConfig) -> Result<SmoothCodec> {
             ..
         } => {
             let fourcc = match entry {
-                crate::pipeline::SubtitleSampleEntry::Ttml(_) => FOURCC_STPP,
-                crate::pipeline::SubtitleSampleEntry::WebVtt(_) => FOURCC_WVTT,
+                crate::pipeline::SubtitleSampleEntry::Ttml(_) => FourCc::Stpp.name(),
+                crate::pipeline::SubtitleSampleEntry::WebVtt(_) => FourCc::Wvtt.name(),
             };
             Ok(SmoothCodec {
                 stream_type: SmoothStreamType::Text,
@@ -1243,7 +1227,7 @@ mod tests {
     fn quality_level_audio_attributes_only_on_audio_streams() {
         let video = StreamInfo {
             stream_type: SmoothStreamType::Video,
-            fourcc: FOURCC_H264,
+            fourcc: FourCc::H264.name(),
             codec_private_data: alloc::vec![1, 2],
             bitrate: 1_000_000,
             width: Some(640),

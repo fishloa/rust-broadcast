@@ -26,7 +26,9 @@ rtp-packet = "0.9"
 | T/AI 109.3-2023 Annex A Tables A.4 to A.7 (AATF frame header) | T/AI 109.3-2023, vendored (English and Chinese editions in `private/specs/`) | General high-rate (0), lossless (1, partial) and general full-rate (2) headers | Partial, behind `av3a` | Same gaps as above |
 | IETF RFC 3550 "RTP", RTCP (`rtcp` module) | RFC 3550 | §6.1 compound packets, §6.4.1 SR, §6.4.2 RR, §6.4.1 report block (24-bit signed `cumulative_lost`), §6.5 SDES (CNAME, NAME, EMAIL, PHONE, LOC, TOOL, NOTE, PRIV), §6.6 BYE, §6.7 APP, §6.4.1 profile-specific extensions | Full | SDES PRIV's internal `prefix`/`value` split is not separately typed (the text is kept flat and round-trips). See `private/specs-verified/rtp/rtcp-packet/rtcp.md` |
 | IETF RFC 5506 "Reduced-Size RTCP" | RFC 5506 (not vendored) | A compound that starts with a non-SR/RR packet is accepted | Partial | Only the leading-packet relaxation, no feedback semantics |
-| IETF RFC 4585 / RFC 5104 / RFC 3611 / REMB draft | n/a | PT 205, 206, 207 and XR | Typed-opaque | Preserved as `rtcp::RtcpPacket::Unknown` |
+| IETF RFC 4585 §6.2.1 Generic NACK | RFC 4585 (not vendored) | RTPFB FMT 1 | Implemented | Typed standalone as `rtcp::GenericNack`; inside a compound it is `RtcpPacket::Unknown` |
+| IETF RFC 4585 / RFC 5104 / RFC 3611 / REMB draft | n/a | other PT 205, 206, 207 and XR | Typed-opaque | Preserved as `rtcp::RtcpPacket::Unknown` |
+| IETF RFC 6184 / RFC 3640 / RFC 6597 / RFC 2250 | RFC 6184, RFC 3640, RFC 6597, RFC 2250 (not vendored) | H.264 STAP-A/FU-A, AAC-hbr, KLV, MP2T payloads | Implemented | Module `payload`, bytes in and out, no media model |
 | IETF RFC 3551 (RTP A/V profile) | RFC 3551 | Static payload type numbers | Not implemented | The payload type is a plain `u8` (max 127) |
 
 ## Features
@@ -36,7 +38,7 @@ rtp-packet = "0.9"
 | `std` | yes | Links the standard library. Without it the crate is `#![no_std]` and needs only `alloc`. |
 | `serde` | no | `serde::Serialize` on the public types. |
 | `rfc8285` | no | The `rfc8285` module: decode and encode one-byte and two-byte header-extension elements. |
-| `av3a` | no | The `av3a` module: AATF frame codec, `packetize` / `Av3aDepacketizer`, SDP `Av3aFmtp`. |
+| `av3a` | no | The `payload::av3a` module: AATF frame codec, `packetize` / `Av3aDepacketizer`, SDP `Av3aFmtp`. |
 
 ## Quick start
 
@@ -101,7 +103,10 @@ Runnable programs: `build_packet`, `parse_packet`, `build_sender_report`, `parse
 - Limits as named constants: `RTP_VERSION`, `FIXED_HEADER_LEN`, `MAX_CSRC_COUNT` (15), `MAX_PADDING_COUNT`, `MAX_PAYLOAD_TYPE`.
 - `rtcp`: `SenderReport` / `ReceiverReport` (constructors `new` and `with_profile_extensions`) and `ReportBlock`; `SourceDescription`, `SdesChunk`, `SdesItem`, `SdesItemType` with 32-bit chunk padding; `Bye`; `App`; `RtcpPacket` / `RtcpPacketType` for PT dispatch; `CompoundPacket` with byte-exact round-trip. Typed packets validate and strip padding on parse and write `P = 0`; `Unknown` keeps it verbatim. A `cumulative_lost` outside the 24-bit signed range is `rtcp::Error::InvalidValue`, and SDES/BYE text is UTF-8 validated before allocation. `rtcp` has its own `Error`/`Result`, separate from the RTP header ones.
 - `rfc8285`: `parse_extensions` returning `ExtensionElements::{OneByte, TwoByte}`, with validated `OneByteId` / `TwoByteId`.
-- `av3a`: `AatfFrame`, `AatfFrameHeader`, `packetize`, `Av3aDepacketizer` (capped at 1 MiB by default, `with_max_frame_bytes` to change), `Av3aFmtp`, `CodecNnId`.
+- `payload`: `h264` (`stap_a`, `fu_a`, `reassemble`), `aac` (`au_headers_section`, `fragments`, `reassemble`), `klv` (`fragments`, `reassemble`), `mp2t` (`Packetiser`, `is_aligned_ts`, `ts_payload`, `SyncCheck`, `rtpmap`); the packet bridge to a container's samples belongs to the adapter (`transmux`).
+- `ReorderBuffer<T>` / `Skipped`: the RTP reorder and gap-skip core; the caller owns every policy (waiting, limits, source adoption).
+- `rtcp::CommonHeader` (the §6.1 header codec) and `rtcp::GenericNack` / `rtcp::NackFci`.
+- `payload::av3a`: `AatfFrame`, `AatfFrameHeader`, `packetize`, `Av3aDepacketizer` (capped at 1 MiB by default, `with_max_frame_bytes` to change), `Av3aFmtp`, `CodecNnId`.
 
 ## Design notes
 

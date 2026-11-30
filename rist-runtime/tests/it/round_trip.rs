@@ -4,11 +4,13 @@
 use broadcast_core::error::OutputBufferTooSmall;
 use broadcast_core::{Parse, Serialize};
 use rist_runtime::{
-    Error, GenericNack, NackFci, PacketRange, RangeNack, ReportPart, RistReceiverCompound,
-    RistSenderCompound, RttEcho, RttEchoKind,
+    Error, PacketRange, RangeNack, ReportPart, RistReceiverCompound, RistSenderCompound, RttEcho,
+    RttEchoKind,
 };
+use rtp_packet::ExtendedSeqNo;
+use rtp_packet::Ssrc;
+use rtp_packet::rtcp::{GenericNack, NackFci, RtcpPadding};
 use rtp_packet::rtcp::{ReceiverReport, ReportBlock, SenderReport};
-use rtp_packet::{ExtendedSeqNo, Ssrc};
 
 // ---------------------------------------------------------------------------
 // GenericNack round-trips
@@ -17,13 +19,13 @@ use rtp_packet::{ExtendedSeqNo, Ssrc};
 #[test]
 fn generic_nack_single_fci_round_trip() {
     let nack = GenericNack {
-        ssrc_sender: 0x0102_0304,
-        ssrc_media: 0x0506_0708,
-        nacks: vec![NackFci {
+        sender_ssrc: Ssrc::new(0x0102_0304),
+        media_ssrc: Ssrc::new(0x0506_0708),
+        entries: vec![NackFci {
             pid: 42,
             blp: 0xABCD,
         }],
-        padding: Vec::new(),
+        padding: None,
     };
     let bytes = nack.try_to_bytes().unwrap();
     let parsed = GenericNack::parse(&bytes).unwrap();
@@ -34,9 +36,9 @@ fn generic_nack_single_fci_round_trip() {
 #[test]
 fn generic_nack_multiple_fci_round_trip() {
     let nack = GenericNack {
-        ssrc_sender: 0xDEAD_BEEF,
-        ssrc_media: 0xCAFE_BABE,
-        nacks: vec![
+        sender_ssrc: Ssrc::new(0xDEAD_BEEF),
+        media_ssrc: Ssrc::new(0xCAFE_BABE),
+        entries: vec![
             NackFci {
                 pid: 100,
                 blp: 0xFFFC,
@@ -50,7 +52,7 @@ fn generic_nack_multiple_fci_round_trip() {
                 blp: 0x0000,
             },
         ],
-        padding: Vec::new(),
+        padding: None,
     };
     let bytes = nack.try_to_bytes().unwrap();
     assert_eq!(bytes.len() % 4, 0);
@@ -62,10 +64,10 @@ fn generic_nack_multiple_fci_round_trip() {
 #[test]
 fn generic_nack_empty_blp_round_trip() {
     let nack = GenericNack {
-        ssrc_sender: 1,
-        ssrc_media: 2,
-        nacks: vec![NackFci { pid: 0, blp: 0 }],
-        padding: Vec::new(),
+        sender_ssrc: Ssrc::new(1),
+        media_ssrc: Ssrc::new(2),
+        entries: vec![NackFci { pid: 0, blp: 0 }],
+        padding: None,
     };
     let bytes = nack.try_to_bytes().unwrap();
     let parsed = GenericNack::parse(&bytes).unwrap();
@@ -126,10 +128,10 @@ fn range_nack_multiple_ranges_round_trip() {
 #[test]
 fn zero_entry_nacks_round_trip() {
     let nack = GenericNack {
-        ssrc_sender: 0x0102_0304,
-        ssrc_media: 0x0506_0708,
-        nacks: vec![],
-        padding: Vec::new(),
+        sender_ssrc: Ssrc::new(0x0102_0304),
+        media_ssrc: Ssrc::new(0x0506_0708),
+        entries: vec![],
+        padding: None,
     };
     let bytes = nack.try_to_bytes().unwrap();
     assert_eq!(bytes.len(), 12);
@@ -141,7 +143,7 @@ fn zero_entry_nacks_round_trip() {
     );
 
     let padded_nack = GenericNack {
-        padding: vec![0, 0, 0],
+        padding: Some(RtcpPadding::new(4).unwrap()),
         ..nack
     };
     let bytes = padded_nack.try_to_bytes().unwrap();
@@ -367,10 +369,10 @@ fn receiver_compound_rr_sdes_nack_round_trip() {
         report_padding: vec![],
         cname: "receiver@example.com".to_string(),
         nacks: vec![GenericNack {
-            ssrc_sender: 0xAAAA_BBBB,
-            ssrc_media: 0xCCCC_DDDD,
-            nacks: vec![NackFci { pid: 500, blp: 0 }],
-            padding: Vec::new(),
+            sender_ssrc: Ssrc::new(0xAAAA_BBBB),
+            media_ssrc: Ssrc::new(0xCCCC_DDDD),
+            entries: vec![NackFci { pid: 500, blp: 0 }],
+            padding: None,
         }],
         range_nacks: vec![],
         rtt_echo: None,
@@ -426,19 +428,19 @@ fn receiver_compound_full_round_trip() {
         cname: "full@example.com".to_string(),
         nacks: vec![
             GenericNack {
-                ssrc_sender: 0xAAAA_BBBB,
-                ssrc_media: 0xCCCC_DDDD,
-                nacks: vec![NackFci { pid: 500, blp: 0 }],
-                padding: Vec::new(),
+                sender_ssrc: Ssrc::new(0xAAAA_BBBB),
+                media_ssrc: Ssrc::new(0xCCCC_DDDD),
+                entries: vec![NackFci { pid: 500, blp: 0 }],
+                padding: None,
             },
             GenericNack {
-                ssrc_sender: 0xAAAA_BBBB,
-                ssrc_media: 0xCCCC_DDDD,
-                nacks: vec![NackFci {
+                sender_ssrc: Ssrc::new(0xAAAA_BBBB),
+                media_ssrc: Ssrc::new(0xCCCC_DDDD),
+                entries: vec![NackFci {
                     pid: 700,
                     blp: 0x00FF,
                 }],
-                padding: Vec::new(),
+                padding: None,
             },
         ],
         range_nacks: vec![
@@ -561,10 +563,10 @@ fn compound_serialized_len_is_the_bytes_actually_written() {
         report_padding: vec![],
         cname: "receiver@example.com".to_string(),
         nacks: vec![GenericNack {
-            ssrc_sender: 0xAAAA_BBBB,
-            ssrc_media: 0xCCCC_DDDD,
-            nacks: vec![NackFci { pid: 500, blp: 0 }],
-            padding: Vec::new(),
+            sender_ssrc: Ssrc::new(0xAAAA_BBBB),
+            media_ssrc: Ssrc::new(0xCCCC_DDDD),
+            entries: vec![NackFci { pid: 500, blp: 0 }],
+            padding: None,
         }],
         range_nacks: vec![RangeNack {
             ssrc_media: 0xCCCC_DDDD,
@@ -593,19 +595,19 @@ fn compound_serialized_len_is_the_bytes_actually_written() {
 #[test]
 fn generic_nack_mutation_bites_pid() {
     let nack = GenericNack {
-        ssrc_sender: 1,
-        ssrc_media: 2,
-        nacks: vec![NackFci {
+        sender_ssrc: Ssrc::new(1),
+        media_ssrc: Ssrc::new(2),
+        entries: vec![NackFci {
             pid: 1000,
             blp: 0xAAAA,
         }],
-        padding: Vec::new(),
+        padding: None,
     };
     let mut bytes = nack.try_to_bytes().unwrap();
     // PID is at offset 12-13.
     bytes[12] ^= 0xFF;
     let mutated = GenericNack::parse(&bytes).unwrap();
-    assert_ne!(mutated.nacks[0].pid, 1000);
+    assert_ne!(mutated.entries[0].pid, 1000);
     assert_eq!(mutated.try_to_bytes().unwrap(), bytes);
 }
 

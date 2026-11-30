@@ -6,6 +6,10 @@
 
 - The wire-format contract types now come from `broadcast-core`.
 
+### Changed
+
+- The RTP-to-aligned-TS payload check is `rtp_packet::payload::mp2t::ts_payload`, the one helper `broadcast-client` shares (#4245).
+
 ## [0.11.0] - 2026-11-22
 ### Breaking
 

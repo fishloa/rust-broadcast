@@ -31,8 +31,10 @@ use core::time::Duration;
 
 use rtp_packet::RtpPacket;
 
-use crate::nack::{BLP_BIT_WIDTH, MAX_RANGE_ENTRIES};
-use crate::{NackFci, PacketRange};
+use crate::PacketRange;
+use crate::nack::MAX_RANGE_ENTRIES;
+use rtp_packet::rtcp::BLP_BIT_WIDTH;
+use rtp_packet::rtcp::NackFci;
 
 use super::ArqConfig;
 use super::rtt::RttEstimator;

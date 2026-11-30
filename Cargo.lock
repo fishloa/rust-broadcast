@@ -3495,6 +3495,7 @@ version = "0.9.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
+ "mpeg-ts",
  "serde",
  "test-alloc",
  "test-fixtures",

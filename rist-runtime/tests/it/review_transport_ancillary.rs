@@ -9,7 +9,8 @@
 //! whole FCI / range entry, which are silently dropped.
 
 use broadcast_core::{Parse, Serialize};
-use rist_runtime::{GenericNack, RangeNack};
+use rist_runtime::RangeNack;
+use rtp_packet::rtcp::GenericNack;
 
 const SSRC: u32 = 0xD561_5604;
 
@@ -61,7 +62,7 @@ fn padding_leaving_a_partial_fci_entry_is_rejected() {
     assert!(
         matches!(
             GenericNack::parse(&padded_generic_nack(2)),
-            Err(rist_runtime::error::Error::InvalidPaddingCount { .. })
+            Err(rtp_packet::rtcp::Error::InvalidPaddingCount(_))
         ),
         "2 orphan FCI bytes silently dropped"
     );

@@ -14,10 +14,11 @@ use crate::sdp_session;
 use broadcast_common::base64::base64_decode_lenient as base64_decode;
 use broadcast_core::Serialize;
 use broadcast_core::timescale::Timescale;
+use rtp_packet::payload::h264::NAL_TYPE_IDR;
 use test_harness::collect::Collected as Media;
 use transmux::TrackId;
 use transmux::pipeline::CodecConfig;
-use transmux::{NAL_TYPE_IDR, RtpMediaKind, RtpPacket, RtpPacketiserStage, VIDEO_CLOCK_RATE};
+use transmux::{RtpMediaKind, RtpPacket, RtpPacketiserStage, VIDEO_CLOCK_RATE};
 
 const MTU: usize = 1400;
 const SSRC: u32 = 0x1234_5678;

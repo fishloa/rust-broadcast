@@ -2,42 +2,10 @@
 //! hand-damaged fragments.
 
 use isobmff::piff::PIFF_SAMPLE_ENCRYPTION_UUID;
-use transmux::smooth_fragment::{
-    FragmentState, fragment_state, fragment_track_id, manifest_declares_protection,
-};
+use transmux::smooth_fragment::{FragmentState, fragment_state, fragment_track_id};
 
 fn fragment_looks_encrypted(bytes: &[u8]) -> bool {
     fragment_state(bytes) != FragmentState::Clear
-}
-
-#[test]
-fn manifest_declares_protection_matches_tag_boundary_not_substring() {
-    assert!(manifest_declares_protection(
-        "<SmoothStreamingMedia><Protection></Protection></SmoothStreamingMedia>"
-    ));
-    assert!(manifest_declares_protection(
-        "<SmoothStreamingMedia><Protection/></SmoothStreamingMedia>"
-    ));
-    assert!(!manifest_declares_protection(
-        "<SmoothStreamingMedia><ProtectionFoo/></SmoothStreamingMedia>"
-    ));
-    assert!(!manifest_declares_protection(
-        "<SmoothStreamingMedia></SmoothStreamingMedia>"
-    ));
-    // A look-alike in a foreign namespace, a comment, or an attribute value
-    // that merely mentions the tag does not count.
-    assert!(!manifest_declares_protection(
-        "<SmoothStreamingMedia xmlns:ms=\"urn:x\"><ms:Protection/></SmoothStreamingMedia>"
-    ));
-    assert!(!manifest_declares_protection(
-        "<SmoothStreamingMedia><Protection xmlns=\"urn:x\"/></SmoothStreamingMedia>"
-    ));
-    assert!(!manifest_declares_protection(
-        "<SmoothStreamingMedia><!-- <Protection> --></SmoothStreamingMedia>"
-    ));
-    assert!(!manifest_declares_protection(
-        "<SmoothStreamingMedia note=\"<Protection>\"/>"
-    ));
 }
 
 /// Serialize one ISOBMFF box (`type` + `body`) using the crate's own
