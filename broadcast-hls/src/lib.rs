@@ -1921,37 +1921,25 @@ impl MediaPlaylist {
         Ok(keys)
     }
 
-    /// The `#EXT-X-KEY` line segment `index` itself carries, as the typed key
-    /// writes it, or empty when the segment opens no key period.
-    ///
-    /// The key in effect is the identity-`KEYFORMAT` tag seen at or before
-    /// the segment (RFC 8216bis §4.4.4.4) and its wire line, which the
-    /// renderer writes once: the key's typed copy replaces the opaque
-    /// [`MediaSegment::pre_tags`] line on the segment that set it, and a
-    /// later segment that inherits the key renders neither (issue #4214).
+    /// Check that the `#EXT-X-KEY` tags up to segment `index` are well formed
+    /// (RFC 8216 §4.3.2.4), so a render never writes a key line `segment_keys`
+    /// would refuse. The line itself is written from
+    /// [`MediaSegment::pre_tags`], its one copy.
     ///
     /// # Errors
     ///
     /// [`Error::SegmentIndexOutOfRange`] when the playlist has no segment at
     /// `index`, and the key errors of [`Self::segment_keys`].
-    fn key_lines(&self, index: usize) -> Result<Vec<String>> {
+    fn validate_keys(&self, index: usize) -> Result<()> {
         let len = self.segments.len();
         self.segments
             .get(index)
             .ok_or(Error::SegmentIndexOutOfRange { index, len })?;
         let mut state = KeyState::default();
-        let mut source = None;
         for seg in &self.segments[..=index] {
-            state.apply_tags_with_source(&seg.pre_tags, &mut source)?;
+            state.apply_tags(&seg.pre_tags)?;
         }
-        let Some(key) = &state.identity else {
-            return Ok(Vec::new());
-        };
-        let mut rendered = Vec::new();
-        push_media_key_line(&mut rendered, key)?;
-        let here = self.segments[index].pre_tags.as_slice();
-        let from_here = source.as_ref().is_some_and(|line| here.contains(line));
-        Ok(if from_here { rendered } else { Vec::new() })
+        Ok(())
     }
 
     /// The key in effect for the open (in-progress) segment, if any, under
@@ -2146,6 +2134,11 @@ impl MediaPlaylist {
     /// `#EXT-X-BYTERANGE` and its URI line. This is the unit an append-only
     /// writer appends; [`Self::to_m3u8`] is the concatenation.
     ///
+    /// A hand-built segment is rendered as the model holds it: one with no
+    /// tags at all is just its `#EXTINF` and URI, and no timing or other
+    /// tag is required of it. A key tag in [`MediaSegment::pre_tags`] is
+    /// written verbatim, once, where the segment carries it.
+    ///
     /// # Errors
     ///
     /// [`Error::SegmentIndexOutOfRange`] when the playlist has no segment at
@@ -2164,38 +2157,18 @@ impl MediaPlaylist {
         }
         let mut s = String::new();
         // Segment-scoped tags in their original position (audit BH-W5).
-        // Each is written exactly once (issue #4214): a key tag this segment
-        // sets and its program date time are dropped here and written from
-        // their typed copy below, so parse, render and re-parse agree.
-        let keys = self.key_lines(i)?;
+        // A key tag is written from its one copy here, and its program date
+        // time from the typed copy below (issues #4214, #4215).
+        self.validate_keys(i)?;
         let pdt_line = seg
             .program_date_time
             .as_ref()
             .map(|pdt| format!("#EXT-X-PROGRAM-DATE-TIME:{pdt}"));
         for tag in &seg.pre_tags {
-            let mut typed = false;
-            for line in &keys {
-                if line.as_str() == tag.as_str() {
-                    typed = true;
-                }
-            }
             if pdt_line.as_ref() == Some(tag) {
-                typed = true;
-            }
-            if typed {
                 continue;
             }
             s.push_str(tag);
-            s.push('\n');
-        }
-        for line in &keys {
-            s.push_str(line);
-            s.push('\n');
-        }
-        if let Some(line) = &pdt_line
-            && seg.pre_tags.contains(line)
-        {
-            s.push_str(line);
             s.push('\n');
         }
         if seg.discontinuous {
@@ -3542,14 +3515,6 @@ fn parse_session_data(rest: &str, line_no: usize, line: &str) -> Result<SessionD
         language,
         extra_attrs,
     })
-}
-
-/// Render one `#EXT-X-KEY:...` line (RFC 8216 §4.3.2.4), the exact line that
-/// set the key in effect for a segment, so a parsed key tag emits the line it
-/// came from and a key set in code emits one line.
-fn push_media_key_line(out: &mut Vec<String>, key: &MediaKey) -> Result<()> {
-    out.push(key.to_tag_line()?);
-    Ok(())
 }
 
 /// The `IV` attribute value: `0x` then the 128-bit value as hexadecimal.
