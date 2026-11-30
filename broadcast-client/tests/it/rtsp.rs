@@ -791,7 +791,7 @@ fn a_refused_request_reports_the_method_and_the_status_the_server_sent() {
             Event::Error {
                 kind: broadcast_client::ErrorKind::RequestRefused { method, status },
                 fatal: false,
-            } => Some((*method, status.clone())),
+            } => Some((method.name(), status.clone())),
             _ => None,
         });
         assert_eq!(refused, Some((method, status.to_string())), "{method}");

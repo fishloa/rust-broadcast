@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- `ErrorKind::RequestRefused::method` is a `RequestPhase` (`Describe`/`Setup`/`Play`, `name()` gives the method token) instead of a `&'static str`.
+
+### Added
+
+- `Event::attempt_failure` and `AttemptFailure`: the typed class of failure an event reports to a host that owns reconnection (not found, refused, auth required, request refused by phase, connection ended, permanent, fatal). A host maps a class to its own error and retry decision instead of matching events and method strings.
+
 ### Changed
 
 - ABR selection is `broadcast_common::abr`: `Config::variant_policy` is an

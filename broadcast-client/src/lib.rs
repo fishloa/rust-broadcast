@@ -31,9 +31,9 @@ pub use dash_runtime::client::config::{DashClockPolicy, DashConfig};
 pub use dash_runtime::timing::clock::ClockSource;
 pub use error::{ConfigField, Error, TransportError};
 pub use events::{
-    AUDIO_TRACK_ID_OFFSET, Action, AvSync, BufferEvent, BufferStats, Config, ErrorKind, Event,
-    MAX_SERVER_REFUSED_REASON_BYTES, PauseReason, ReadAhead, ResumeMode, SourceKind, Status,
-    StreamKind,
+    AUDIO_TRACK_ID_OFFSET, Action, AttemptFailure, AvSync, BufferEvent, BufferStats, Config,
+    ErrorKind, Event, MAX_SERVER_REFUSED_REASON_BYTES, PauseReason, ReadAhead, RequestPhase,
+    ResumeMode, SourceKind, Status, StreamKind,
 };
 pub use identity::{ClientIdentity, ClientIdentityScope};
 pub use playout::PlayoutConfig;
