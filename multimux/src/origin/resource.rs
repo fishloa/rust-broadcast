@@ -1490,6 +1490,47 @@ mod tests {
         assert_eq!(body_bytes(resp).await.len(), 100);
     }
 
+    /// A range the request did make is answered exactly: the span's bytes
+    /// with `206` and its `Content-Range`, never an empty body standing in
+    /// for a span outside the resource.
+    #[tokio::test]
+    async fn range_answered_is_the_spans_own_bytes() {
+        let route = range_route();
+        let resp = dynamic_file(
+            State(route),
+            hdr("range", "bytes=90-99"),
+            Path("seg-1-1.m4s".to_string()),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+        let cr = resp
+            .headers()
+            .get(axum::http::header::CONTENT_RANGE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_string();
+        assert_eq!(cr, "bytes 90-99/100");
+        assert_eq!(body_bytes(resp).await, (90..100u8).collect::<Vec<_>>());
+    }
+
+    /// The body handed to a range answer is the resource's whole bytes: a
+    /// short body would answer a span it does not hold.
+    #[tokio::test]
+    async fn a_range_answer_carries_the_span_out_of_the_whole_body() {
+        let body = Bytes::from((0..100u8).collect::<Vec<_>>());
+        let mut h = hdr("range", "bytes=90-99");
+        let resp = http::range_response(&h, body.clone(), "video/mp4");
+        assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(body_bytes(resp).await, (90..100u8).collect::<Vec<_>>());
+
+        h.insert(
+            axum::http::header::RANGE,
+            axum::http::HeaderValue::from_static("bytes=100-199"),
+        );
+        let unsatisfiable = http::range_response(&h, body, "video/mp4");
+        assert_eq!(unsatisfiable.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+    }
+
     #[tokio::test]
     async fn range_404_resource_with_range_still_404() {
         let route = range_route();

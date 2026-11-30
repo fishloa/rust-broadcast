@@ -77,20 +77,38 @@ impl Selection {
         }
     }
 
-    /// The bytes to send from `representation`: all of it, the selected span,
-    /// or none.
+    /// The bytes to send from `representation`.
+    ///
+    /// `None` when a [`Selection::Partial`] span does not lie wholly inside
+    /// `representation` — the caller passed a length other than the one this
+    /// selection was made against (every selection [`select`] returns is
+    /// resolved against the length it was given). A partial answer is then
+    /// served as the whole representation
+    /// ([`Selection::over`]).
     #[must_use]
-    pub fn bytes<'a>(&self, representation: &'a [u8]) -> &'a [u8] {
+    pub fn bytes<'a>(&self, representation: &'a [u8]) -> Option<&'a [u8]> {
         match self {
-            Self::Full => representation,
+            Self::Full => Some(representation),
             Self::Partial(span) => {
-                let start = usize::try_from(span.offset).unwrap_or(usize::MAX);
-                let len = usize::try_from(span.len.get()).unwrap_or(usize::MAX);
-                representation
-                    .get(start..start.saturating_add(len))
-                    .unwrap_or_default()
+                let start = usize::try_from(span.offset).ok()?;
+                let len = usize::try_from(span.len.get()).ok()?;
+                representation.get(start..start.checked_add(len)?)
             }
-            Self::Unsatisfiable => &[],
+            Self::Unsatisfiable => Some(&[]),
+        }
+    }
+
+    /// `self` resolved against `representation`'s own length: a partial span
+    /// that does not lie inside it answers [`Selection::Full`], exactly as a
+    /// range the request did not make would.
+    #[must_use]
+    pub fn over<B>(self, representation: &B) -> Self
+    where
+        B: AsRef<[u8]> + ?Sized,
+    {
+        match self {
+            Self::Partial(_) if self.bytes(representation.as_ref()).is_none() => Self::Full,
+            other => other,
         }
     }
 }
@@ -259,10 +277,28 @@ mod tests {
     #[test]
     fn the_selected_bytes_are_the_span_and_each_status_is_its_own() {
         let body = [0u8, 1, 2, 3, 4, 5, 6, 7, 8, 9];
-        assert_eq!(Selection::Full.bytes(&body), &body[..]);
+        assert_eq!(Selection::Full.bytes(&body), Some(&body[..]));
         assert_eq!(Selection::Full.status().code(), 200);
-        assert_eq!(partial(2, 5).bytes(&body), &body[2..=5]);
+        assert_eq!(partial(2, 5).bytes(&body), Some(&body[2..=5]));
         assert_eq!(partial(2, 5).status().code(), 206);
-        assert_eq!(Selection::Unsatisfiable.bytes(&body), &[]);
+        assert_eq!(Selection::Unsatisfiable.bytes(&body), Some(&[][..]));
+    }
+
+    /// A span resolved against one length is `None` against a shorter
+    /// representation rather than an empty slice, and `over` answers `Full`
+    /// when its bytes do not lie inside it.
+    #[test]
+    fn a_partial_span_outside_the_representation_is_not_an_empty_slice() {
+        let selection = select(Some("bytes=90-99"), None, 100);
+        assert_eq!(selection, partial(90, 99));
+        assert_eq!(selection.bytes(&[0u8; 100]), Some(&[0u8; 10][..]));
+        assert_eq!(
+            selection.bytes(&[0u8; 50]),
+            None,
+            "a span past the representation has no bytes in it"
+        );
+        let short = [0u8; 50];
+        assert_eq!(selection.over(&short), Selection::Full);
+        assert_eq!(selection.over(&[0u8; 100]), partial(90, 99));
     }
 }

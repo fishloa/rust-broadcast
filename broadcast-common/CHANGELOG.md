@@ -9,7 +9,10 @@
   and a representation length in, a `Selection` (`Full` / `Partial(ByteSpan)` /
   `Unsatisfiable`) out, with `RangeStatus` and `Selection::bytes`. Sans-IO: an
   HTTP adapter renders the answer. `ByteSpan::from_inclusive` builds a span
-  from its two ends.
+  from its two ends. `Selection::bytes` answers `Option<&[u8]>` (`None` when a
+  partial span does not lie inside the representation it is asked about, never
+  an empty slice), and `Selection::over` resolves a selection against the
+  representation actually being served.
 
 ### Breaking
 

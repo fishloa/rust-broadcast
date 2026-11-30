@@ -430,7 +430,8 @@ pub(crate) fn range_response(headers: &HeaderMap, bytes: Bytes, content_type: &s
         field(axum::http::header::RANGE.as_str()).as_deref(),
         field(axum::http::header::IF_RANGE.as_str()).as_deref(),
         total,
-    );
+    )
+    .over(&bytes);
 
     match selection {
         broadcast_common::range_request::Selection::Full => {
@@ -443,7 +444,7 @@ pub(crate) fn range_response(headers: &HeaderMap, bytes: Bytes, content_type: &s
         broadcast_common::range_request::Selection::Partial(span) => {
             let first = span.offset;
             let last = span.last();
-            let slices = selection.bytes(&bytes);
+            let slices = selection.bytes(&bytes).unwrap_or(&bytes);
             let slice_len = slices.len() as u64;
             let cr = headers::ContentRange::bytes(first..=last, total)
                 .unwrap_or_else(|_| headers::ContentRange::unsatisfied_bytes(total));
