@@ -2,7 +2,8 @@
 
 use dash_runtime::address::{PlanOptions, plan_representation};
 use dash_runtime::mpd::Mpd;
-use dash_runtime::selection::{Policy, RepRef, select};
+use broadcast_common::abr::Policy;
+use dash_runtime::selection::{RepRef, select};
 use dash_runtime::timing::live_edge::{join_index, newest_complete, window};
 use dash_runtime::timing::period::period_timings;
 use libfuzzer_sys::fuzz_target;
@@ -21,7 +22,7 @@ fuzz_target!(|data: &[u8]| {
     let Ok(mpd) = Mpd::parse(data) else { return };
     let _ = period_timings(&mpd);
     for (pi, period) in mpd.periods.iter().enumerate() {
-        let _ = select(&mpd, pi, &Policy::default());
+        let _ = select(&mpd, pi, &Policy::default(), None);
         for (si, set) in period.adaptation_sets.iter().enumerate() {
             for ri in 0..set.representations.len() {
                 let Ok(planned) =

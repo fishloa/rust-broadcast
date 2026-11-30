@@ -3,12 +3,13 @@
 
 use crate::common;
 
+use broadcast_common::abr::Policy;
 use common::Rng;
 use dash_runtime::address::{PlanOptions, plan_representation};
 use dash_runtime::error::{Limit, MpdError};
 use dash_runtime::limits::Limits;
 use dash_runtime::mpd::{Mpd, PresentationType};
-use dash_runtime::selection::{Policy, RepRef, select};
+use dash_runtime::selection::{RepRef, select};
 
 const NS: &str = "urn:mpeg:dash:schema:mpd:2011";
 
@@ -446,7 +447,7 @@ fn mutated_fixtures_never_panic() {
             let Ok(mpd) = Mpd::parse(&m) else { continue };
             parsed += 1;
             for (pi, p) in mpd.periods.iter().enumerate() {
-                let _ = select(&mpd, pi, &Policy::default());
+                let _ = select(&mpd, pi, &Policy::default(), None);
                 for (si, s) in p.adaptation_sets.iter().enumerate() {
                     for ri in 0..s.representations.len() {
                         if let Ok(pl) = plan_representation(
