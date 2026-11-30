@@ -184,6 +184,42 @@ const DIGESTS: &[(&str, u32, u64)] = &[
     ("public/3gpp2/gpac-qcelp.mp4", 50, 0x67a1f67c7839f61a),
     ("public/3gpp2/gpac-smv.mp4", 50, 0x456269d7612e10b7),
     ("public/dims/gpac-dims.mp4", 2, 0xd735ce8e22daabc1),
+    (
+        "public/codecs-4258/ffmpeg-ffv1-v3.mp4",
+        2,
+        0x08bd7ee922617b15,
+    ),
+    (
+        "public/codecs-4258/ffmpeg-fpcm-f32be.mp4",
+        960,
+        0xa108a38c25cda679,
+    ),
+    (
+        "public/codecs-4258/ffmpeg-iamf-flac.mp4",
+        2,
+        0xb093e7ca29b3320d,
+    ),
+    (
+        "public/codecs-4258/ffmpeg-ipcm-s16le.mp4",
+        960,
+        0xa108a38c25cda679,
+    ),
+    (
+        "public/codecs-4258/ffmpeg-sv3d-cbmp.mp4",
+        2,
+        0xce68f5b3ef750c53,
+    ),
+    (
+        "public/codecs-4258/ffmpeg-sv3d-equi.mp4",
+        2,
+        0xce68f5b3ef750c53,
+    ),
+    (
+        "public/codecs-4258/ffmpeg-truehd.mp4",
+        120,
+        0xda6f3689d98770b1,
+    ),
+    ("public/codecs-4258/gpac-vp08.mp4", 5, 0xde3b515df12717cd),
     ("public/oma/bento4-pdcf-ctr.mp4", 23, 0x8a80792e078f1ac9),
     ("public/oma/gpac-pdcf-ctr.mp4", 23, 0xa28fa62a3a2d2e64),
     (

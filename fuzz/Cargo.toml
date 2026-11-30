@@ -374,6 +374,12 @@ test = false
 doc  = false
 
 [[bin]]
+name = "isobmff_codecs_4258"
+path = "fuzz_targets/isobmff_codecs_4258.rs"
+test = false
+doc  = false
+
+[[bin]]
 name = "isobmff_sample_entries"
 path = "fuzz_targets/isobmff_sample_entries.rs"
 test = false

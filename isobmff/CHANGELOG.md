@@ -68,6 +68,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `afra` that does not parse is reported and skipped). `registered::Brand::Piff`
   is typed. Seven Bento4, GPAC and ffmpeg files under `fixtures/mp4/{piff,
   smooth,adobe,isma}/` pin every box against `MP4Box -diso`.
+- Codec bindings and metadata boxes from #4258: the Google Spherical Video V2
+  boxes (`spherical`: `st3d`, `sv3d`, `svhd`, `proj`, `prhd`, `equi`, `cbmp`,
+  `mshp`, the mesh payload carried coded), reached from any visual entry
+  through `SampleEntryInfo::{stereoscopic_3d, spherical_video}`; the VP
+  binding's `vp08` entry and `SmDm`/`CoLL` (`vp_codec`, also on
+  `Vp9SampleEntry::{mastering_display, content_light_level}` and
+  `SampleEntryInfo::{vp_mastering_display, vp_content_light_level}`); the de
+  facto `FFV1` entry and its `glbl` RFC 9043 Configuration Record, CRC reported
+  not refused (`ffv1`); IAMF `iamf`/`iacb` (`iamf`); DTS-UHD `dtsx`/`dtsy` and
+  `udts` (`dts_uhd`); VC-1 `vc-1`/`dvc1` (`vc1`); Dolby TrueHD `mlpa`/`dmlp`
+  with the 32-bit `format_info` real files carry (`truehd`); PCM
+  `ipcm`/`fpcm`/`pcmC` (`pcm`); and the ISO/IEC 23001-18 event track `evte`,
+  `silb`, `emib`, `emeb` and `EventMessageSample` (`event_track`). The entries
+  route through new `SampleEntryVariant` variants over the generic
+  `codec_entry` sample entries. The MP4RA `sample-entries` and
+  `sample-entries-boxes` tables count 15 more codes as typed.
 - The 41 CMAF brands of ISO/IEC 23000-19 (draft, CD of the 4th edition,
   2026-07-17; each cross-checked against the MP4 registry, `cmfc`/`cmf2` also
   against GPAC-written files) are typed `registered::Brand` values instead of
@@ -445,6 +461,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   flag was cleared writes back to its own bytes instead of dropping them; the
   box leaves the past-fields rewrite pin. Found by the box audit on GPAC's ISMA
   file, whose `schm` carries a URI.
+- `vpcC` read its 24-bit flags as a 32-bit word that swallowed `profile`, so
+  a non-zero profile was written back as flags 1.
 - An `imda` whose declared size cuts its identifier no longer stops the
   reader: it is skipped and reported like any box that only locates media.
 

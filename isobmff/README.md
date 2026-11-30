@@ -39,6 +39,15 @@ types themselves are the one table in `src/coverage.rs`.
 | `ac4` | `dac4` (`ac-4` entry) |
 | `av1` | `av1C`, `av01` |
 | `vp9` | `vpcC`, `vp09` |
+| `vp_codec` | `vp08`, `SmDm`, `CoLL` |
+| `spherical` | `st3d`, `sv3d`, `svhd`, `proj`, `prhd`, `equi`, `cbmp`, `mshp` (Spherical Video V2) |
+| `ffv1` | `FFV1` entry and `glbl` (de facto; RFC 9043 Configuration Record, CRC reported) |
+| `iamf` | `iacb`, `iamf` |
+| `dts_uhd` | `udts`, `dtsx`/`dtsy` |
+| `vc1` | `dvc1`, `vc-1` |
+| `truehd` | `dmlp`, `mlpa` |
+| `pcm` | `pcmC`, `ipcm`/`fpcm` |
+| `event_track` | `evte`, `silb`, `emib`, `emeb` (ISO/IEC 23001-18) |
 | `opus` | `dOps`, `Opus` |
 | `flac` | `dfLa`, `fLaC` |
 | `alac` | `alac` entry and its magic cookie (`ALACSpecificConfig`, `ALACChannelLayoutInfo`), boxed in the entry or in a QuickTime `wave` |
@@ -186,8 +195,8 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `knownduplicates.csv` | 0 | 0 | 0 | 0 | 0 |
 | `multiview-attributes.csv` | 14 | 9 | 2 | 0 | 3 |
 | `oti.csv` | 55 | 0 | 0 | 0 | 55 |
-| `sample-entries.csv` | 191 | 124 | 16 | 51 | 0 |
-| `sample-entries-boxes.csv` | 100 | 50 | 22 | 28 | 0 |
+| `sample-entries.csv` | 191 | 134 | 14 | 43 | 0 |
+| `sample-entries-boxes.csv` | 100 | 55 | 21 | 24 | 0 |
 | `sample-entries-qt.csv` | 59 | 45 | 0 | 14 | 0 |
 | `sample-groups.csv` | 67 | 58 | 3 | 6 | 0 |
 | `schemes.csv` | 24 | 8 | 0 | 16 | 0 |
@@ -199,7 +208,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 45 | 1 | 8 | 7 |
-| **Total** | 1566 | 929 | 111 | 371 | 155 |
+| **Total** | 1566 | 944 | 108 | 359 | 155 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -234,7 +243,6 @@ being findable free is not the same as that document defining the code.
 | NALu Video | 23 |
 | UNCV | 12 |
 | MPEG-H | 4 |
-| ISO-UNCA | 3 |
 | 3GPP2 | 1 |
 | HEIF | 1 |
 | ISO | 1 |

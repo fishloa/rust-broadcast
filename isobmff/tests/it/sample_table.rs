@@ -213,6 +213,42 @@ const DIGESTS: &[(&str, u32, u64)] = &[
     ("public/cenc-mixed-tracks.mp4", 55, 0xe5ba35ce954f4cbe),
     ("public/cenc.mp4", 15, 0x674b95f313189bc1),
     ("public/clap-vs-crop.mp4", 4, 0x3864bcd0a62518e4),
+    (
+        "public/codecs-4258/ffmpeg-ffv1-v3.mp4",
+        2,
+        0x08bd7ee922617b15,
+    ),
+    (
+        "public/codecs-4258/ffmpeg-fpcm-f32be.mp4",
+        960,
+        0xa108a38c25cda679,
+    ),
+    (
+        "public/codecs-4258/ffmpeg-iamf-flac.mp4",
+        2,
+        0xb093e7ca29b3320d,
+    ),
+    (
+        "public/codecs-4258/ffmpeg-ipcm-s16le.mp4",
+        960,
+        0xa108a38c25cda679,
+    ),
+    (
+        "public/codecs-4258/ffmpeg-sv3d-cbmp.mp4",
+        2,
+        0xce68f5b3ef750c53,
+    ),
+    (
+        "public/codecs-4258/ffmpeg-sv3d-equi.mp4",
+        2,
+        0xce68f5b3ef750c53,
+    ),
+    (
+        "public/codecs-4258/ffmpeg-truehd.mp4",
+        120,
+        0xda6f3689d98770b1,
+    ),
+    ("public/codecs-4258/gpac-vp08.mp4", 5, 0xde3b515df12717cd),
     ("public/colr-hdr.mp4", 8, 0x0f84495876b93c48),
     ("public/dims/gpac-dims.mp4", 2, 0xd735ce8e22daabc1),
     ("public/flac.mp4", 10, 0x9fb5067e3b6025fb),
