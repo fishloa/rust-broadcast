@@ -79,19 +79,28 @@ const G_FROM_CR: f32 = 0.714_136;
 /// ITU-R BT.601 `B = Y + 1.772 * (Cb - 128)`.
 const B_FROM_CB: f32 = 1.772;
 /// Added before truncation to round a non-negative component to nearest.
-const ROUND_HALF: f32 = 0.5;
+const ROUND_UP_BIAS: f32 = 0.5;
+/// Channels of an [`Rgba`] pixel: red, green, blue, alpha.
+pub const RGBA_CHANNELS: usize = 4;
+
+/// One non-premultiplied RGBA8 pixel.
+pub type Rgba = [u8; RGBA_CHANNELS];
+
+/// Divisor turning `+ max / divisor` into round-to-nearest integer division.
+const ROUND_TO_NEAREST_DIVISOR: u32 = 2;
+
 /// A fully transparent, black RGBA pixel.
-const TRANSPARENT: [u8; 4] = [0; 4];
+const TRANSPARENT: Rgba = [0; RGBA_CHANNELS];
 
 /// Scale a reduced-range component whose largest value is `max_in` to the
 /// full 8-bit range, rounding to nearest.
 fn scale_to_8bit(value: u8, max_in: u8) -> u8 {
     let max_in = u32::from(max_in);
-    ((u32::from(value) * u32::from(u8::MAX) + max_in / 2) / max_in) as u8
+    ((u32::from(value) * u32::from(u8::MAX) + max_in / ROUND_TO_NEAREST_DIVISOR) / max_in) as u8
 }
 
 fn component(v: f32) -> u8 {
-    (v.clamp(0.0, f32::from(u8::MAX)) + ROUND_HALF) as u8
+    (v.clamp(0.0, f32::from(u8::MAX)) + ROUND_UP_BIAS) as u8
 }
 
 /// A single CLUT entry.
@@ -138,7 +147,7 @@ impl ClutEntry {
     /// alpha. A `Y_value` of 0 means full transparency whatever the other
     /// components are (EN 300 743 §7.2.4, Table 16).
     #[must_use]
-    pub fn rgba(&self) -> [u8; 4] {
+    pub fn rgba(&self) -> Rgba {
         if self.y_value == 0 {
             return TRANSPARENT;
         }
@@ -304,7 +313,7 @@ impl ClutDefinitionSegment {
     /// A code no entry defines is fully transparent rather than a guessed
     /// colour.
     #[must_use]
-    pub fn rgba(&self, index: u8, depth: PixelDepth) -> [u8; 4] {
+    pub fn rgba(&self, index: u8, depth: PixelDepth) -> Rgba {
         self.entries
             .iter()
             .find(|e| e.clut_entry_id == index && e.applies_to(depth))

@@ -39,7 +39,7 @@ pub use segments::alternative_clut::{
     AlternativeClutEntry, AlternativeClutSegment, ClutParameters, DynamicRangeColourGamut,
     OutputBitDepth,
 };
-pub use segments::clut_definition::{ClutDefinitionSegment, ClutEntry};
+pub use segments::clut_definition::{ClutDefinitionSegment, ClutEntry, RGBA_CHANNELS, Rgba};
 pub use segments::disparity_signalling::{
     DisparityRegion, DisparityShiftInterval, DisparityShiftUpdateSequence,
     DisparitySignallingSegment, Subregion,
