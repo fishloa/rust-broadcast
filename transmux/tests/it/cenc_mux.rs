@@ -255,7 +255,8 @@ fn protect_init_segment_emits_encv_sinf() {
         .expect("sinf child present");
     let sinf = ProtectionSchemeInfoBox::parse(sinf_bytes).expect("parse sinf");
     assert_eq!(
-        &sinf.original_format.data_format, b"avc1",
+        &sinf.original_format.as_ref().expect("frma").data_format,
+        b"avc1",
         "frma keeps the original codec four-CC"
     );
     let schm = sinf.scheme_type.expect("schm present");
@@ -1167,5 +1168,8 @@ fn protect_init_segment_accepts_an_init_only_buffer() {
     let (_, sinf_bytes) = find_child_box(&entry.data[VISUAL_SAMPLE_ENTRY_FIXED_LEN..], b"sinf")
         .expect("sinf child present");
     let sinf = ProtectionSchemeInfoBox::parse(sinf_bytes).expect("parse sinf");
-    assert_eq!(&sinf.original_format.data_format, b"avc1");
+    assert_eq!(
+        &sinf.original_format.as_ref().expect("frma").data_format,
+        b"avc1"
+    );
 }
