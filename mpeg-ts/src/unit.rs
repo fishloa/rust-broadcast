@@ -14,9 +14,10 @@
 //!
 //! The rules each format's specification states, and which option follows:
 //! - *Duplicate packets* (ISO/IEC 13818-1 §2.4.3.3: exactly two consecutive
-//!   packets of one PID with the same counter): a legal repeat carries
-//!   nothing new, so all three discard it. T2-MI and ULE had no such rule in
-//!   their reassemblers; sections discarded on the counter alone.
+//!   packets of one PID with the same counter and the same bytes): a legal
+//!   repeat carries nothing new, so all three discard it. ULE had no such rule
+//!   in its reassembler; sections discarded on the counter alone and only a
+//!   continuation ([`Duplicates::ContinuationOnly`]).
 //! - *Stuffing*: PSI allows `0xFF` after the last section of a payload
 //!   (§2.4.4); ULE pads with `0xFF`/End Indicator (RFC 4326 §3, §4.3); T2-MI
 //!   forbids it and uses adaptation-field stuffing instead (TS 102 773
@@ -141,6 +142,31 @@ impl PointerCheck {
 }
 broadcast_core::impl_spec_display!(PointerCheck);
 
+/// Which legal duplicates (ISO/IEC 13818-1 §2.4.3.3) are discarded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Duplicates {
+    /// Every duplicate packet.
+    Any,
+    /// Only a duplicate continuation (non-PUSI) packet: a repeated unit start
+    /// is processed again, which is harmless where a repeated whole unit is
+    /// (PSI sections are version-gated downstream) and keeps a looping or
+    /// synthetic source that repeats a start packet working.
+    ContinuationOnly,
+}
+
+impl Duplicates {
+    /// The option's name.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Any => "any",
+            Self::ContinuationOnly => "continuation_only",
+        }
+    }
+}
+broadcast_core::impl_spec_display!(Duplicates);
+
 /// A packet's continuity information, for the duplicate discard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Continuity {
@@ -165,6 +191,7 @@ impl Continuity {
 pub struct UnitOptions {
     after_continuation: AfterContinuation,
     pointer_check: PointerCheck,
+    duplicates: Duplicates,
     max_unit_size: NonZeroUsize,
 }
 
@@ -175,11 +202,13 @@ impl UnitOptions {
     pub const fn new(
         after_continuation: AfterContinuation,
         pointer_check: PointerCheck,
+        duplicates: Duplicates,
         max_unit_size: NonZeroUsize,
     ) -> Self {
         Self {
             after_continuation,
             pointer_check,
+            duplicates,
             max_unit_size,
         }
     }
@@ -222,7 +251,7 @@ impl<F: Framing> UnitReassembler<F> {
                         .as_ref()
                         .is_some_and(|(counter, bytes)| *counter == c.counter && bytes == payload);
                 self.last = Some((c.counter, payload.to_vec()));
-                if duplicate {
+                if duplicate && (!pusi || self.options.duplicates == Duplicates::Any) {
                     return Fed::Duplicate;
                 }
             }
@@ -393,7 +422,12 @@ mod tests {
     fn reasm(after: AfterContinuation, check: PointerCheck) -> UnitReassembler<Lengthed> {
         UnitReassembler::new(
             Lengthed,
-            UnitOptions::new(after, check, NonZeroUsize::MIN.saturating_add(63)),
+            UnitOptions::new(
+                after,
+                check,
+                Duplicates::Any,
+                NonZeroUsize::MIN.saturating_add(63),
+            ),
         )
     }
 

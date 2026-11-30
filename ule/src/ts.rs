@@ -19,7 +19,7 @@ use alloc::vec::Vec;
 
 use mpeg_ts::ts::ContinuityCounter;
 use mpeg_ts::unit::{
-    AfterContinuation, Continuity, Fed, Framing, PointerCheck, UnitLength, UnitOptions,
+    AfterContinuation, Continuity, Duplicates, Fed, Framing, PointerCheck, UnitLength, UnitOptions,
     UnitReassembler,
 };
 
@@ -85,6 +85,7 @@ impl UleReceiver {
                 UnitOptions::new(
                     AfterContinuation::DiscardRest,
                     PointerCheck::MatchRemaining,
+                    Duplicates::Any,
                     core::num::NonZeroUsize::MIN.saturating_add(MAX_SNDU_LEN - 1),
                 ),
             ),

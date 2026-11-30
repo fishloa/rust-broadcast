@@ -44,6 +44,7 @@ impl Default for PacketReassembler {
                 mpeg_ts::unit::UnitOptions::new(
                     mpeg_ts::unit::AfterContinuation::ParseRest,
                     mpeg_ts::unit::PointerCheck::Authoritative,
+                    mpeg_ts::unit::Duplicates::Any,
                     core::num::NonZeroUsize::MIN.saturating_add(MAX_PACKET_LEN - 1),
                 ),
             ),

@@ -39,7 +39,7 @@
 
 ### Fixed
 
-- `SectionReassembler::feed_with_continuity` discards a repeat only when the payload is identical as well as the counter (ISO/IEC 13818-1 §2.4.3.3), and also a repeated PUSI packet; a same-counter packet with different bytes is appended (#4402).
+- `SectionReassembler::feed_with_continuity` discards a repeat only when the payload is identical as well as the counter (ISO/IEC 13818-1 §2.4.3.3); a same-counter packet with different bytes is appended (#4402).
 
 
 ## [0.10.0] - 2026-11-22

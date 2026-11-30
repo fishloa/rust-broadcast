@@ -1648,6 +1648,7 @@ impl Default for SectionReassembler {
                 crate::unit::UnitOptions::new(
                     crate::unit::AfterContinuation::DiscardRest,
                     crate::unit::PointerCheck::Authoritative,
+                    crate::unit::Duplicates::ContinuationOnly,
                     core::num::NonZeroUsize::MIN.saturating_add(MAX_SECTION_SIZE - 1),
                 ),
             )),
@@ -1673,8 +1674,9 @@ impl SectionReassembler {
     ///
     /// ISO/IEC 13818-1 §2.4.3.3 (`continuity_counter` semantics, see
     /// `private/specs-verified/mpeg/mpeg-ts/tables/h222_0/transport_packet.md`)
-    /// permits a packet to be repeated once with the same counter; a packet
-    /// whose counter and payload repeat the previous one is dropped. Call this
+    /// permits a packet to be repeated once with the same counter; a
+    /// continuation packet whose counter and payload repeat the previous one
+    /// is dropped. Call this
     /// for payload-bearing packets only: the counter does not advance on
     /// packets without payload. `discontinuity` is the packet's
     /// adaptation-field `discontinuity_indicator` (ISO/IEC 13818-1 §2.4.3.5):
