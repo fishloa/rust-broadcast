@@ -1051,16 +1051,20 @@ fn on_metadata_body_is_the_tag_flv_mux_writes_minus_the_live_duration() {
         .find(|tag| tag.tag_type == rtmp_runtime::flv::TagType::Script)
         .expect("FlvMuxStage writes an onMetaData script tag");
 
-    let file_body =
-        transmux::on_metadata_body(&specs(&media), Some(script_duration_seconds(&media)))
-            .expect("file body");
+    let file_body = transmux::on_metadata_body(
+        &specs(&media),
+        Some(script_duration_seconds(&media)),
+        None,
+        None,
+    )
+    .expect("file body");
     assert_eq!(
         script.body.to_vec(),
         file_body,
         "FlvMuxStage's script tag is the shared onMetaData body"
     );
 
-    let live = transmux::on_metadata_body(&specs(&media), None).expect("live body");
+    let live = transmux::on_metadata_body(&specs(&media), None, None, None).expect("live body");
     assert_eq!(
         live.len() + script_duration_key_len(),
         script.body.len(),
@@ -1123,7 +1127,7 @@ fn on_metadata_body_carries_the_flv_e5_audio_properties() {
         panic!("the fixture must carry an AAC track");
     };
 
-    let body = transmux::on_metadata_body(&specs(&media), None).expect("live body");
+    let body = transmux::on_metadata_body(&specs(&media), None, None, None).expect("live body");
     let Amf0Value::String(handler) = Amf0Value::parse(&body).expect("handler name") else {
         panic!("the body must start with a handler name");
     };

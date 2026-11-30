@@ -445,15 +445,15 @@ impl ClientSession {
 
     /// Encode a metadata message (`@setDataFrame`/`onMetaData`, type 18).
     pub fn send_metadata(&mut self, metadata: &[(String, Amf0Value)]) -> Result<Vec<u8>> {
+        self.send_data_payload(crate::flv::set_data_frame_body(metadata)?)
+    }
+
+    fn send_data_payload(&mut self, payload: Vec<u8>) -> Result<Vec<u8>> {
         if self.state != ClientState::Publishing {
             return Err(RtmpError::UnexpectedState {
                 what: "send_metadata requires the Publishing state",
             });
         }
-        let mut payload = Amf0Value::String("@setDataFrame".to_string()).try_to_bytes()?;
-        payload.extend(Amf0Value::String("onMetaData".to_string()).try_to_bytes()?);
-        let obj = Amf0Value::Object(metadata.to_vec());
-        payload.extend(obj.try_to_bytes()?);
         let msg = Message {
             chunk_stream_id: ChunkStreamId::new(PAYLOAD_CHUNK_STREAM_ID),
             timestamp: Timestamp::ZERO,
@@ -462,6 +462,27 @@ impl ClientSession {
             payload,
         };
         self.writer.write(&msg)
+    }
+
+    /// Encode one message of a [`crate::flv::publish_open`] plan on this
+    /// session's payload chunk stream and message stream, at timestamp 0.
+    /// Only valid in `Publishing` state.
+    pub fn send_publish_message(
+        &mut self,
+        message: &crate::flv::PublishMessage,
+    ) -> Result<Vec<u8>> {
+        match message {
+            crate::flv::PublishMessage::Metadata(payload) => {
+                self.send_data_payload(payload.clone())
+            }
+            crate::flv::PublishMessage::SequenceHeader {
+                message_type_id: MessageTypeId::Audio,
+                body,
+            } => self.send_audio(Timestamp::ZERO, body),
+            crate::flv::PublishMessage::SequenceHeader { body, .. } => {
+                self.send_video(Timestamp::ZERO, body)
+            }
+        }
     }
 
     /// Whether the session has reached `Publishing` state.
@@ -1408,6 +1429,40 @@ mod tests {
             matches!(r, Err(RtmpError::Amf0StringTooLong { .. })),
             "{r:?}"
         );
+    }
+
+    #[test]
+    fn a_planned_message_is_framed_as_the_session_sends_it() {
+        use crate::flv::{PublishMessage, PublishTrack, publish_open};
+        let plan = publish_open(&[PublishTrack::Audio {
+            sample_rate: 44_100,
+            channel_count: 2,
+            asc: vec![0x12, 0x10],
+        }])
+        .unwrap();
+        let publishing = || {
+            let mut client = ClientSession::new(RtmpClientConfig::default());
+            client.state = ClientState::Publishing;
+            client.stream_id = Some(MessageStreamId::new(1));
+            client
+        };
+        let planned = publishing().send_publish_message(&plan[0]).unwrap();
+        let PublishMessage::Metadata(body) = &plan[0] else {
+            panic!("the plan opens with the metadata message");
+        };
+        let by_hand = publishing().send_data_payload(body.clone()).unwrap();
+        assert_eq!(planned, by_hand);
+        let header = publishing().send_publish_message(&plan[1]).unwrap();
+        assert_eq!(
+            header,
+            publishing()
+                .send_audio(Timestamp::ZERO, &[0xAF, 0x00, 0x12, 0x10])
+                .unwrap()
+        );
+        assert!(matches!(
+            ClientSession::new(RtmpClientConfig::default()).send_publish_message(&plan[0]),
+            Err(RtmpError::UnexpectedState { .. })
+        ));
     }
 
     #[test]

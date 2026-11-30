@@ -17,7 +17,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `fragment_duration()` (#4246, #4258).
 
 ### Added
-
 - `rtp::RtpClockOrigin`: a per-connection RTP clock (SSRC plus start instant),
   with `timestamp`/`timestamp_after` giving RFC 2250 §2's 90 kHz timestamp
   from an elapsed `Duration` / an `Instant`, wrapping at 32 bits.
@@ -25,6 +24,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   most seven, whole rows sharing the caller's timestamp and a short trailing
   row taking its own.
 - `rtp::mp2t_rtpmap`: the static MP2T payload type on its 90 kHz clock.
+### Breaking
+- `flv` keeps only the IR bridge: the FLV tag-body syntax (typed video and
+  audio tag headers, `read_si24`, `OnMetadata`/`parse_on_metadata`) is now
+  `rtmp_runtime::flv`'s (issue #4237). `transmux::on_metadata_body` takes the
+  source's script tag and stated file size as well
+  (`tracks, duration, source, file_size`), and `StreamingFlvDemux::on_metadata`
+  returns `rtmp_runtime::flv::OnMetadata`.
+- `publish_tracks`: the `TrackSpec` to `rtmp_runtime::flv::PublishTrack`
+  conversion an RTMP publish needs, with a typed `FlvError::Codec` when an
+  `avcC` cannot be serialised or an AAC `esds` has no DecoderSpecificInfo
+  (a publish never opens with an empty decoder configuration).
 - `complete_avc_config`: completes an RTP-delivered AVC track's empty `avcC`
   from the SPS/PPS pair carried in band in an access unit (RFC 6184 §5.1), the
   one rule the WHIP and RTSP paths share.

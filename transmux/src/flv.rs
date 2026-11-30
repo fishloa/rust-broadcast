@@ -39,6 +39,12 @@
 //! - **Script data** (§E.4.1, `TagType == 18`): `onMetaData`; informational,
 //!   parsed leniently (skipped) on demux and emitted minimally on mux.
 //!
+//! The tag *body* syntax itself — `VideoTagHeader`/`AVCVIDEOPACKET`,
+//! `AudioTagHeader`/`AACAUDIODATA`, the signed 24-bit `CompositionTime` and the
+//! `onMetaData` body — is [`rtmp_runtime::flv`]'s (issue #4237). This module is
+//! the IR bridge: which tag a track's sample becomes, and how the sample's own
+//! timescale is rescaled into FLV's millisecond clock.
+//!
 //! # Timeline discontinuity
 //!
 //! FLV has one monotonic millisecond `Timestamp` per tag (§E.4.1) and no
@@ -55,7 +61,6 @@
 
 use crate::TrackId;
 use alloc::collections::VecDeque;
-use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 #[cfg(test)]
@@ -64,10 +69,12 @@ use broadcast_core::error::BufferTooShort;
 #[cfg(test)]
 use broadcast_core::len::need_in;
 use rtmp_runtime::RtmpError;
-use rtmp_runtime::amf0::{Amf0Value, amf0_parse_values, amf0_values};
-use rtmp_runtime::flv::FlvHeader;
 use rtmp_runtime::flv::FlvTag as RtmpFlvTag;
-use rtmp_runtime::flv::TagType;
+use rtmp_runtime::flv::{
+    AacPacketType, AudioTagHeader, AvcPacketType, CodecId, FlvHeader, FrameType, OnMetadata,
+    OnMetadataTrack, PublishTrack, SoundFormat, SoundRate, SoundSize, SoundType, TagType,
+    VideoTagHeader,
+};
 
 use broadcast_common::stage::{Stage, Timestamp};
 use broadcast_core::Serialize;
@@ -126,63 +133,25 @@ pub(crate) const MAX_FLV_HEADER_LEN: usize = 1024;
 /// rather than a bad-signature report for a stream whose signature is `FLV`.
 pub(crate) const FLV_DATA_OFFSET: &str = "FLV header DataOffset";
 
-/// `TagType` values (§E.4.1).
+/// `TagType` values (§E.4.1) as the shared codec names them.
 ///
 /// `pub(crate)`: reused by [`crate::flv_stream::StreamingFlvDemux`] (#738).
 pub(crate) mod tag_type {
+    use rtmp_runtime::flv::TagType;
+
     /// Audio tag (`AudioTagHeader` + AACAUDIODATA).
-    pub const AUDIO: u8 = 8;
+    pub const AUDIO: TagType = TagType::Audio;
     /// Video tag (`VideoTagHeader` + AVCVIDEOPACKET).
-    pub const VIDEO: u8 = 9;
+    pub const VIDEO: TagType = TagType::Video;
     /// Script-data tag (`onMetaData`); informational.
-    pub const SCRIPT: u8 = 18;
+    pub const SCRIPT: TagType = TagType::Script;
 }
 
-/// `CodecID` for AVC/H.264 in a `VideoTagHeader` (§E.4.3).
-///
-/// `pub(crate)`: reused by [`crate::flv_stream::StreamingFlvDemux`] (#738).
-pub(crate) const CODEC_ID_AVC: u8 = 7;
-/// `FrameType` for a keyframe / seekable frame (§E.4.3).
-///
-/// `pub(crate)`: reused by [`crate::flv_stream::StreamingFlvDemux`] (#738).
-pub(crate) const FRAME_TYPE_KEYFRAME: u8 = 1;
-/// `FrameType` for an inter frame (non-seekable) (§E.4.3).
-const FRAME_TYPE_INTER: u8 = 2;
-
-/// `AVCPacketType` values (§E.4.3.2).
-///
-/// `pub(crate)`: reused by [`crate::flv_stream::StreamingFlvDemux`] (#738).
-pub(crate) mod avc_packet_type {
-    /// AVC sequence header — the `AVCDecoderConfigurationRecord` (`avcC`).
-    pub const SEQUENCE_HEADER: u8 = 0;
-    /// One or more length-prefixed NAL units.
-    pub const NALU: u8 = 1;
-    /// End of sequence (empty body).
-    pub const END_OF_SEQUENCE: u8 = 2;
-}
-
-/// `SoundFormat` for AAC in an `AudioTagHeader` (§E.4.2).
-///
-/// `pub(crate)`: reused by [`crate::flv_stream::StreamingFlvDemux`] (#738).
-pub(crate) const SOUND_FORMAT_AAC: u8 = 10;
-/// `SoundRate` code 3 = 44 kHz — always used for AAC (real rate is in the ASC) (§E.4.2).
-const SOUND_RATE_44K: u8 = 3;
+/// `SoundRate` code 3 = 44 kHz — always used for AAC (the real rate is in the
+/// ASC) (§E.4.2).
+const SOUND_RATE_44K: SoundRate = SoundRate::Khz44;
 /// `SoundSize` code 1 = 16-bit samples (§E.4.2).
-const SOUND_SIZE_16BIT: u8 = 1;
-/// `SoundType` code 1 = stereo (§E.4.2).
-const SOUND_TYPE_STEREO: u8 = 1;
-/// `SoundType` code 0 = mono (§E.4.2).
-const SOUND_TYPE_MONO: u8 = 0;
-
-/// `AACPacketType` values (§E.4.2.2).
-///
-/// `pub(crate)`: reused by [`crate::flv_stream::StreamingFlvDemux`] (#738).
-pub(crate) mod aac_packet_type {
-    /// AAC sequence header — the `AudioSpecificConfig`.
-    pub const SEQUENCE_HEADER: u8 = 0;
-    /// One raw AAC access unit.
-    pub const RAW: u8 = 1;
-}
+const SOUND_SIZE_16BIT: SoundSize = SoundSize::Bits16;
 
 /// The IR timescale FLV uses: milliseconds (FLV tag timestamps are in ms, §E.4.1),
 /// so sample durations / composition offsets round-trip losslessly.
@@ -192,49 +161,10 @@ pub(crate) const FLV_TIMESCALE: Timescale = broadcast_core::timescale!(1000);
 
 /// Smallest `CompositionTime` representable as the signed 24-bit field
 /// `SI24` of an `AVCVIDEOPACKET` (§E.4.3.2).
-const SI24_MIN: i32 = -(1 << 23);
+const SI24_MIN: i32 = rtmp_runtime::flv::COMPOSITION_TIME_MIN;
 /// Largest `CompositionTime` representable as the signed 24-bit field
 /// `SI24` of an `AVCVIDEOPACKET` (§E.4.3.2).
-const SI24_MAX: i32 = (1 << 23) - 1;
-/// Byte offset of the `L` of the FLV signature (§E.4.1).
-const SIGNATURE_L_OFFSET: usize = 1;
-/// Byte offset of the `V` of the FLV signature (§E.4.1).
-#[cfg(test)]
-const SIGNATURE_V_OFFSET: usize = 2;
-/// `FrameType` shift in the first `VideoTagHeader` byte (§E.4.3).
-const FRAME_TYPE_SHIFT: u32 = 4;
-/// `CodecID` mask in the first `VideoTagHeader` byte (§E.4.3).
-/// `SoundFormat` shift in the first `AudioTagHeader` byte (§E.4.2).
-const SOUND_FORMAT_SHIFT: u32 = 4;
-/// `SoundRate` shift in the first `AudioTagHeader` byte (§E.4.2).
-const SOUND_RATE_SHIFT: u32 = 2;
-/// `SoundSize` shift in the first `AudioTagHeader` byte (§E.4.2).
-const SOUND_SIZE_SHIFT: u32 = 1;
-/// `SoundType` mask in the first `AudioTagHeader` byte (§E.4.2).
-const SOUND_TYPE_MASK: u8 = 0x01;
-/// `AudioTagHeader` before `AACAUDIODATA`: sound fields byte + `AACPacketType`.
-const AUDIO_TAG_HEADER_LEN: usize = 2;
-/// Bytes needed before both `CodecID` and `AVCPacketType` are readable.
-/// Whole AVC video tag body header: `Videodata` byte + `AVCPacketType` +
-/// `CompositionTime` (§E.4.3.2).
-const VIDEO_TAG_BODY_HEADER_LEN: usize = AVC_PACKET_DATA_OFFSET;
-/// Byte offset of `CompositionTime` in `Videodata`.
-const COMPOSITION_TIME_OFFSET: usize = 2;
-/// `CompositionTime` is a signed 24-bit field (§E.4.3.2).
-const COMPOSITION_TIME_LEN: usize = 3;
-/// Byte offset of the first coded byte after the AVC packet header.
-const AVC_PACKET_DATA_OFFSET: usize = COMPOSITION_TIME_OFFSET + COMPOSITION_TIME_LEN;
-
-/// Shift of the most significant byte of the signed 24-bit `CompositionTime`.
-const SI24_TOP_BYTE_SHIFT: u32 = 16;
-/// Shift of the middle byte of the signed 24-bit `CompositionTime`.
-const SI24_MIDDLE_BYTE_SHIFT: u32 = 8;
-/// Index of the least significant byte of the signed 24-bit `CompositionTime`.
-const SI24_LAST_BYTE: usize = 2;
-/// Sign bit of the signed 24-bit `CompositionTime`.
-const SI24_SIGN_BIT: u32 = 0x0080_0000;
-/// Mask that sign-extends the signed 24-bit `CompositionTime` to 32 bits.
-const SI24_SIGN_EXTEND_MASK: u32 = 0xFF00_0000;
+const SI24_MAX: i32 = rtmp_runtime::flv::COMPOSITION_TIME_MAX;
 
 // `esds` construction constants (mirroring `ts_demux`).
 /// `ES_ID` assigned to the single audio elementary stream.
@@ -412,11 +342,11 @@ fn iter_tags(input: &[u8]) -> Result<TagWalk<'_>> {
             need: w.need,
             have: w.have,
         })),
-        _ => Error::from(FlvErrorAsError(FlvError::BadSignature([
-            input[0],
-            input[SIGNATURE_L_OFFSET],
-            input[SIGNATURE_V_OFFSET],
-        ]))),
+        _ => {
+            let mut signature = [0u8; FLV_SIGNATURE_LEN];
+            signature.copy_from_slice(&input[..FLV_SIGNATURE_LEN]);
+            Error::from(FlvErrorAsError(FlvError::BadSignature(signature)))
+        }
     })?;
     let overrun = |need| {
         Error::from(FlvErrorAsError(FlvError::TagOverrun {
@@ -474,6 +404,7 @@ impl From<FlvErrorAsError> for Error {
                 FlvError::HeaderTooLarge { .. } => "FLV header DataOffset too large",
                 FlvError::Header(_) => "FLV header DataOffset below the header",
                 FlvError::Tag(_) => "FLV tag parse error",
+                FlvError::Codec(Error::FieldOverflow(_)) => "FLV field overflow",
                 _ => "FLV error",
             }),
         }
@@ -668,22 +599,6 @@ mod walk_golden {
     }
 }
 
-/// Read a signed 24-bit big-endian integer (FLV `CompositionTime`, §E.4.3.2).
-///
-/// `pub(crate)`: reused by [`crate::flv_stream::StreamingFlvDemux`] (#738) so
-/// the two demuxers agree byte-for-byte on `CompositionTime` decoding.
-pub(crate) fn read_si24(b: &[u8]) -> i32 {
-    let raw = ((b[0] as u32) << SI24_TOP_BYTE_SHIFT)
-        | ((b[SIGNATURE_L_OFFSET] as u32) << SI24_MIDDLE_BYTE_SHIFT)
-        | (b[SI24_LAST_BYTE] as u32);
-    // Sign-extend from 24 bits.
-    if raw & SI24_SIGN_BIT != 0 {
-        (raw | SI24_SIGN_EXTEND_MASK) as i32
-    } else {
-        raw as i32
-    }
-}
-
 /// Build an AAC `esds` from a raw `AudioSpecificConfig` byte slice (mirrors the
 /// `ts_demux` AAC path).
 ///
@@ -794,7 +709,7 @@ impl FlvMuxStage {
 
     /// Write `body` as the `onMetaData` script tag instead of the body this
     /// crate generates, so a remux of a file whose tag it read through
-    /// [`parse_on_metadata`] keeps that tag byte for byte.
+    /// [`rtmp_runtime::flv::OnMetadata`] keeps that tag byte for byte.
     #[must_use]
     pub fn with_metadata_body(mut self, body: Vec<u8>) -> Self {
         self.metadata_body = Some(body);
@@ -959,7 +874,7 @@ impl FlvTagStream {
     /// taken from `duration` (`None` for a live stream, which has no length to
     /// state).
     fn meta_body(&self, duration: Option<f64>) -> core::result::Result<Vec<u8>, FlvError> {
-        on_metadata_body(&self.specs(), duration)
+        on_metadata_body(&self.specs(), duration, None, None)
     }
 
     /// The tags a file writes before its first frame tag: `onMetaData`, then
@@ -1154,7 +1069,7 @@ impl FlvTagStream {
                 Ok(OutTag {
                     tag_type: TagType::Video,
                     timestamp,
-                    body: video_frame_body(sample.flags.is_sync, comp, &sample.data),
+                    body: video_frame_body(sample.flags.is_sync, comp, &sample.data)?,
                 })
             }
             FlvPayloadKind::Audio => Ok(OutTag {
@@ -1213,6 +1128,25 @@ impl OutTag {
     }
 }
 
+/// The message an `onMetaData` refusal carries into
+/// [`FlvError::Codec`]: the AMF0 body was usable but describes no track, or a
+/// `source` body is not an `onMetaData` body.
+fn metadata_refusal(error: &RtmpError) -> &'static str {
+    match error {
+        RtmpError::Malformed { .. } => "FLV onMetaData body is not an onMetaData script tag",
+        _ => "FLV onMetaData without an AVC video or AAC audio track",
+    }
+}
+
+/// A header/body serialize error from the shared FLV codec: the field that did
+/// not fit, or any other structural refusal, reaches the caller typed.
+fn flv_codec(error: RtmpError) -> FlvError {
+    match error {
+        RtmpError::FieldOverflow(overflow) => FlvError::Codec(Error::FieldOverflow(overflow)),
+        other => FlvError::Tag(other),
+    }
+}
+
 /// The `FieldOverflow` behind a shared-codec serialize error: the only failure
 /// a tag or header serializer can have is a field that did not fit.
 fn field_overflow(error: RtmpError) -> broadcast_core::len::FieldOverflow {
@@ -1260,26 +1194,25 @@ fn video_sequence_header_body(vt: &TrackSpec) -> core::result::Result<Option<Vec
     let CodecConfig::Avc { config, .. } = &vt.config else {
         return Ok(None);
     };
-    let mut avcc = vec![0u8; config.config.serialized_len()];
-    let n = config
-        .config
-        .serialize_into(&mut avcc)
-        .map_err(|e| FlvError::Codec(e.into()))?;
-    avcc.truncate(n);
-    let mut body = Vec::with_capacity(VIDEO_TAG_BODY_HEADER_LEN + avcc.len());
-    body.push((FRAME_TYPE_KEYFRAME << FRAME_TYPE_SHIFT) | CODEC_ID_AVC);
-    body.push(avc_packet_type::SEQUENCE_HEADER);
-    body.extend_from_slice(&[0, 0, 0]);
-    body.extend_from_slice(&avcc);
-    Ok(Some(body))
+    let avcc = avc_config_bytes(config)?;
+    let mut header = VideoTagHeader::new(
+        FrameType::Keyframe,
+        CodecId::Avc,
+        Some(AvcPacketType::SequenceHeader),
+        Some(0),
+    );
+    header.data = &avcc;
+    Ok(Some(header.to_bytes().map_err(flv_codec)?))
 }
 
 /// This audio track's `SoundType` (mono/stereo, §E.4.2) from its channel
 /// count. Defensive default (stereo) if `at` isn't [`CodecConfig::Aac`].
-fn audio_sound_type(at: &TrackSpec) -> u8 {
+fn audio_sound_type(at: &TrackSpec) -> SoundType {
     match &at.config {
-        CodecConfig::Aac { channel_count, .. } if *channel_count <= 1 => SOUND_TYPE_MONO,
-        _ => SOUND_TYPE_STEREO,
+        CodecConfig::Aac { channel_count, .. } => {
+            AudioTagHeader::sound_type_for_channels(*channel_count)
+        }
+        _ => SoundType::Stereo,
     }
 }
 
@@ -1291,39 +1224,56 @@ fn audio_sequence_header_body(at: &TrackSpec) -> core::result::Result<Option<Vec
         return Ok(None);
     };
     let asc = esds_asc_bytes(esds)?;
-    let mut body = Vec::with_capacity(AUDIO_TAG_HEADER_LEN + asc.len());
-    body.push(audio_tag_header_byte(audio_sound_type(at)));
-    body.push(aac_packet_type::SEQUENCE_HEADER);
-    body.extend_from_slice(&asc);
-    Ok(Some(body))
+    let mut header = AudioTagHeader::new(
+        SoundFormat::Aac,
+        SOUND_RATE_44K,
+        SOUND_SIZE_16BIT,
+        audio_sound_type(at),
+        Some(AacPacketType::SequenceHeader),
+    );
+    header.data = &asc;
+    Ok(Some(header.to_bytes().map_err(flv_codec)?))
 }
 
 /// Build one AVC `VideoTagHeader`+`AVCVIDEOPACKET` frame body (§E.4.3):
 /// `FrameType`/`CodecID` nibble + `AVCPacketType::NALU` + `CompositionTime`
 /// (`SI24`, already in FLV's millisecond clock) + the coded NAL data.
-fn video_frame_body(is_sync: bool, composition_time_ms: i32, data: &[u8]) -> Vec<u8> {
-    let mut body = Vec::with_capacity(VIDEO_TAG_BODY_HEADER_LEN + data.len());
-    let ft = if is_sync {
-        FRAME_TYPE_KEYFRAME
+fn video_frame_body(
+    is_sync: bool,
+    composition_time_ms: i32,
+    data: &[u8],
+) -> core::result::Result<Vec<u8>, FlvError> {
+    let frame_type = if is_sync {
+        FrameType::Keyframe
     } else {
-        FRAME_TYPE_INTER
+        FrameType::Inter
     };
-    body.push((ft << FRAME_TYPE_SHIFT) | CODEC_ID_AVC);
-    body.push(avc_packet_type::NALU);
-    body.push((composition_time_ms >> SI24_TOP_BYTE_SHIFT) as u8);
-    body.push((composition_time_ms >> SI24_MIDDLE_BYTE_SHIFT) as u8);
-    body.push(composition_time_ms as u8);
-    body.extend_from_slice(data);
-    body
+    let mut header = VideoTagHeader::new(
+        frame_type,
+        CodecId::Avc,
+        Some(AvcPacketType::Nalu),
+        Some(composition_time_ms),
+    );
+    header.data = data;
+    header.to_bytes().map_err(flv_codec)
 }
 
 /// Build one AAC `AudioTagHeader`+`AACAUDIODATA` frame body (§E.4.2):
 /// `AudioTagHeader` byte + `AACPacketType::RAW` + the raw AAC access unit.
-fn audio_frame_body(sound_type: u8, data: &[u8]) -> Vec<u8> {
-    let mut body = Vec::with_capacity(AUDIO_TAG_HEADER_LEN + data.len());
-    body.push(audio_tag_header_byte(sound_type));
-    body.push(aac_packet_type::RAW);
-    body.extend_from_slice(data);
+fn audio_frame_body(sound_type: SoundType, data: &[u8]) -> Vec<u8> {
+    let mut header = AudioTagHeader::new(
+        SoundFormat::Aac,
+        SOUND_RATE_44K,
+        SOUND_SIZE_16BIT,
+        sound_type,
+        Some(AacPacketType::Raw),
+    );
+    header.data = data;
+    let len = header.serialized_len();
+    let mut body = alloc::vec![0u8; len];
+    if let Ok(written) = header.serialize_into(&mut body) {
+        body.truncate(written);
+    }
     body
 }
 
@@ -1471,7 +1421,7 @@ pub fn flv_frame_payload(
                 sample.composition_offset()?.map_or(0, i64::from),
                 spec.timescale,
             )?;
-            video_frame_body(sample.flags.is_sync, comp, &sample.data)
+            video_frame_body(sample.flags.is_sync, comp, &sample.data)?
         }
         FlvPayloadKind::Audio => audio_frame_body(audio_sound_type(spec), &sample.data),
     };
@@ -1482,13 +1432,15 @@ pub fn flv_frame_payload(
     }))
 }
 
-/// The `AudioTagHeader` first byte for AAC (§E.4.2): SoundFormat(4)=10,
-/// SoundRate(2)=3, SoundSize(1)=1, SoundType(1).
-fn audio_tag_header_byte(sound_type: u8) -> u8 {
-    (SOUND_FORMAT_AAC << SOUND_FORMAT_SHIFT)
-        | (SOUND_RATE_44K << SOUND_RATE_SHIFT)
-        | (SOUND_SIZE_16BIT << SOUND_SIZE_SHIFT)
-        | (sound_type & SOUND_TYPE_MASK)
+/// The `avcC` bytes of an AVC track's configuration record.
+fn avc_config_bytes(config: &AVCConfigurationBox) -> core::result::Result<Vec<u8>, FlvError> {
+    let mut avcc = vec![0u8; config.config.serialized_len()];
+    let n = config
+        .config
+        .serialize_into(&mut avcc)
+        .map_err(|e| FlvError::Codec(e.into()))?;
+    avcc.truncate(n);
+    Ok(avcc)
 }
 
 /// Extract the raw `AudioSpecificConfig` bytes from an `esds`'s DecoderSpecificInfo.
@@ -1503,50 +1455,20 @@ fn esds_asc_bytes(esds: &EsdsBox) -> core::result::Result<Vec<u8>, FlvError> {
         )))
 }
 
-// --- onMetaData (Adobe FLV v10.1 §E.4.1, AMF0 §2), encoded by rtmp-runtime -----
+// --- onMetaData (Adobe FLV v10.1 §E.4.1) — the IR bridge to rtmp-runtime's body --
 
-/// FLV `videocodecid` for AVC (= `CodecID` 7).
-const META_VIDEOCODECID_AVC: f64 = 7.0;
-/// FLV `audiocodecid` for AAC (= `SoundFormat` 10).
-const META_AUDIOCODECID_AAC: f64 = 10.0;
-/// The handler name an `onMetaData` script body starts with (§E.4.1).
-const META_HANDLER_NAME: &str = "onMetaData";
-/// The `duration` property name.
-const META_DURATION: &str = "duration";
-/// The `width` property name.
-const META_WIDTH: &str = "width";
-/// The `height` property name.
-const META_HEIGHT: &str = "height";
-/// The `framerate` property name.
-const META_FRAME_RATE: &str = "framerate";
-/// The `videocodecid` property name.
-const META_VIDEO_CODEC_ID: &str = "videocodecid";
-/// The `audiosamplerate` property name.
-const META_AUDIO_SAMPLE_RATE: &str = "audiosamplerate";
-/// The `audiosamplesize` property name.
-const META_AUDIO_SAMPLE_SIZE: &str = "audiosamplesize";
-/// The `stereo` property name.
-const META_STEREO: &str = "stereo";
-/// The `audiocodecid` property name.
-const META_AUDIO_CODEC_ID: &str = "audiocodecid";
-/// The `filesize` property name.
-const META_FILE_SIZE: &str = "filesize";
-/// The AAC channel count `onMetaData`'s `stereo` flag stands for (§E.5: the
-/// same two-channel answer the FLV `SoundType` bit gives).
-const AAC_CHANNELS_STEREO: u32 = 2;
-
-/// The `onMetaData` body — the AMF0 `onMetaData` name followed by one ECMA
-/// array of the informational properties FLV players read, in the order they
-/// are written (Adobe FLV v10.1 §E.4.1, AMF0 §2) — that every FLV/RTMP writer
-/// in the workspace emits, so a file muxed by [`FlvMuxStage`] and a stream
+/// The `onMetaData` body (Adobe FLV v10.1 §E.4.1, AMF0 §2) every FLV/RTMP
+/// writer in the workspace emits: the property list
+/// [`rtmp_runtime::flv::OnMetadata`] builds from `tracks` (the tag-body
+/// owner, issue #4237), so a file muxed by [`FlvMuxStage`] and a stream
 /// published over RTMP describe the same tracks with the same bytes.
 ///
-/// `duration` is the only property a caller decides: a file knows its own
-/// length ([`FlvMuxStage`] passes the media's), a live publisher does not and
-/// passes `None`, which omits the key rather than claiming a length. A caller
-/// that must carry the file's tag bytes must also read the properties back:
-/// one written as an AMF0 Object re-reads as one, so re-encoding its value
-/// writes an extra end-of-object marker the file never had.
+/// `duration` is the only property a caller decides: a file passes the media's
+/// own length, a live publisher passes `None`, which omits the key rather than
+/// claiming a length. A caller re-reading a file passes the source's script
+/// tag as `source` (written back byte for byte) and the source's stated file
+/// size as `file_size` (a fixed-width AMF0 `Number`, so a file can patch it to
+/// its final byte count in place).
 ///
 /// Tracks FLV cannot carry ([`flv_track_kind`]) contribute nothing, but the
 /// media must still hold at least one AVC video or AAC audio track.
@@ -1555,38 +1477,78 @@ const AAC_CHANNELS_STEREO: u32 = 2;
 ///
 /// [`FlvError::NoSupportedTrack`] when no track is carryable, and
 /// [`FlvError::Codec`] wrapping the AMF0 field overflow when a key exceeds
-/// its length prefix.
+/// its length prefix or a `source` body is not an `onMetaData` body.
 pub fn on_metadata_body(
     tracks: &[TrackSpec],
     duration: Option<f64>,
+    source: Option<&[u8]>,
+    file_size: Option<u64>,
 ) -> core::result::Result<Vec<u8>, FlvError> {
-    let video = tracks
-        .iter()
-        .find(|t| matches!(t.config, CodecConfig::Avc { .. }));
-    let audio = tracks
-        .iter()
-        .find(|t| matches!(t.config, CodecConfig::Aac { .. }));
-    if video.is_none() && audio.is_none() {
-        return Err(FlvError::NoSupportedTrack);
+    let (video, audio) = locate_av_tracks(tracks)?;
+    let described: Vec<OnMetadataTrack> = [video, audio]
+        .into_iter()
+        .flatten()
+        .filter_map(|track| match &track.config {
+            CodecConfig::Avc { width, height, .. } => Some(OnMetadataTrack::Video {
+                width: *width,
+                height: *height,
+            }),
+            CodecConfig::Aac {
+                sample_rate,
+                channel_count,
+                ..
+            } => Some(OnMetadataTrack::Audio {
+                sample_rate: *sample_rate,
+                channel_count: *channel_count,
+            }),
+            _ => None,
+        })
+        .collect();
+    let metadata = OnMetadata::with_session(&described, duration, source, file_size)
+        .map_err(|e| FlvError::Codec(Error::InvalidInput(metadata_refusal(&e))))?;
+    if source.is_some() {
+        return Ok(metadata.raw_body().to_vec());
     }
-    let (width, height) = match video.map(|t| &t.config) {
-        Some(CodecConfig::Avc { width, height, .. }) => (*width, *height),
-        _ => (0, 0),
-    };
-    let audio = match audio.map(|t| &t.config) {
-        Some(CodecConfig::Aac {
-            sample_rate,
-            channel_count,
-            ..
-        }) => Some((*sample_rate, *channel_count)),
-        _ => None,
-    };
-    let props = onmetadata_properties(duration, width, height, video.is_some(), audio);
-    amf0_values(&[
-        Amf0Value::String(META_HANDLER_NAME.to_string()),
-        Amf0Value::EcmaArray(props),
-    ])
-    .map_err(|e| FlvError::Codec(Error::FieldOverflow(field_overflow(e))))
+    metadata.try_to_bytes().map_err(flv_codec)
+}
+
+/// The tracks of `tracks` an RTMP publish describes, as
+/// [`rtmp_runtime::flv::PublishTrack`]s: the AVC and AAC ones
+/// ([`flv_track_kind`]) with the decoder configuration each needs (`avcC`, or
+/// the `AudioSpecificConfig` inside its `esds`). Any other track is left out.
+///
+/// # Errors
+///
+/// [`FlvError::Codec`] when an AVC track's configuration record cannot be
+/// serialised, or an AAC track's `esds` carries no DecoderSpecificInfo: a
+/// publish never opens with an empty decoder configuration.
+pub fn publish_tracks(tracks: &[TrackSpec]) -> core::result::Result<Vec<PublishTrack>, FlvError> {
+    let mut out = Vec::new();
+    for track in tracks {
+        match &track.config {
+            CodecConfig::Avc {
+                config,
+                width,
+                height,
+            } => out.push(PublishTrack::Video {
+                width: *width,
+                height: *height,
+                avc_config: avc_config_bytes(config)?,
+            }),
+            CodecConfig::Aac {
+                esds,
+                channel_count,
+                sample_rate,
+                ..
+            } => out.push(PublishTrack::Audio {
+                sample_rate: *sample_rate,
+                channel_count: *channel_count,
+                asc: esds_asc_bytes(esds)?,
+            }),
+            _ => {}
+        }
+    }
+    Ok(out)
 }
 
 /// Whether FLV can carry `config`: AVC video or AAC audio, the two codecs of
@@ -1602,259 +1564,6 @@ pub fn flv_track_kind(config: &CodecConfig) -> Option<FlvPayloadKind> {
     }
 }
 
-/// The onMetaData property list of one media (AMF0 §2.10).
-fn onmetadata_properties(
-    duration: Option<f64>,
-    width: u16,
-    height: u16,
-    has_video: bool,
-    audio: Option<(u32, u16)>,
-) -> Vec<(String, Amf0Value)> {
-    let mut props: Vec<(String, Amf0Value)> = Vec::new();
-    if let Some(duration) = duration {
-        props.push(("duration".to_string(), Amf0Value::Number(duration)));
-    }
-    if has_video {
-        props.push(("width".to_string(), Amf0Value::Number(f64::from(width))));
-        props.push(("height".to_string(), Amf0Value::Number(f64::from(height))));
-        props.push((
-            "videocodecid".to_string(),
-            Amf0Value::Number(META_VIDEOCODECID_AVC),
-        ));
-    }
-    if let Some((sample_rate, channel_count)) = audio {
-        props.push((
-            "audiocodecid".to_string(),
-            Amf0Value::Number(META_AUDIOCODECID_AAC),
-        ));
-        props.push((
-            "audiosamplerate".to_string(),
-            Amf0Value::Number(f64::from(sample_rate)),
-        ));
-        props.push((
-            "stereo".to_string(),
-            Amf0Value::Boolean(u32::from(channel_count) == AAC_CHANNELS_STEREO),
-        ));
-    }
-    props
-}
-
-/// The handler name RTMP publishers put before `onMetaData` (Adobe FLV v10.1
-/// §E.4.1; the FLV file form starts with `onMetaData` directly).
-const META_HANDLER_SET_DATA_FRAME: &str = "@setDataFrame";
-
-/// The informational properties an `onMetaData` script tag states, typed.
-///
-/// Adobe FLV v10.1 §E.4.1 defines the script-data tag and the `onMetaData`
-/// handler but not the property list
-/// (`private/specs-verified/mpeg/transmux/codec/flv.md` §E.4.1). The
-/// property names are the de-facto set FFmpeg's `libavformat/flvdec.c` and
-/// ExifTool's Flash tag table agree on (`duration`, `width`, `height`, `framerate`,
-/// `videocodecid`, `audiosamplerate`, `audiosamplesize`, `stereo`,
-/// `audiocodecid`, `filesize`, `encoder`); a property the writer stated that
-/// this crate does not name stays in [`properties`](Self::properties) as the
-/// AMF0 value the file carried.
-#[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub struct OnMetadata {
-    body: Vec<u8>,
-    properties: Vec<(String, Amf0Value)>,
-    duration: Option<f64>,
-    width: Option<u16>,
-    height: Option<u16>,
-    frame_rate: Option<f64>,
-    video_codec_id: Option<f64>,
-    audio_sample_rate: Option<u32>,
-    audio_sample_size: Option<u16>,
-    stereo: Option<bool>,
-    audio_codec_id: Option<f64>,
-    file_size: Option<u64>,
-    encoder: Option<String>,
-}
-
-impl OnMetadata {
-    /// The whole-stream duration in seconds, when the writer stated it.
-    #[must_use]
-    pub const fn duration(&self) -> Option<f64> {
-        self.duration
-    }
-
-    /// The coded picture width in pixels.
-    #[must_use]
-    pub const fn width(&self) -> Option<u16> {
-        self.width
-    }
-
-    /// The coded picture height in pixels.
-    #[must_use]
-    pub const fn height(&self) -> Option<u16> {
-        self.height
-    }
-
-    /// The frame rate in frames per second.
-    #[must_use]
-    pub const fn frame_rate(&self) -> Option<f64> {
-        self.frame_rate
-    }
-
-    /// The `videocodecid` the writer stated.
-    #[must_use]
-    pub const fn video_codec_id(&self) -> Option<f64> {
-        self.video_codec_id
-    }
-
-    /// The audio sample rate in Hz.
-    #[must_use]
-    pub const fn audio_sample_rate(&self) -> Option<u32> {
-        self.audio_sample_rate
-    }
-
-    /// The audio sample size in bits.
-    #[must_use]
-    pub const fn audio_sample_size(&self) -> Option<u16> {
-        self.audio_sample_size
-    }
-
-    /// Whether the writer stated a two-channel stream.
-    #[must_use]
-    pub const fn stereo(&self) -> Option<bool> {
-        self.stereo
-    }
-
-    /// The `audiocodecid` the writer stated.
-    #[must_use]
-    pub const fn audio_codec_id(&self) -> Option<f64> {
-        self.audio_codec_id
-    }
-
-    /// The file size the writer stated, in bytes.
-    #[must_use]
-    pub const fn file_size(&self) -> Option<u64> {
-        self.file_size
-    }
-
-    /// The encoding application's name.
-    #[must_use]
-    pub fn encoder(&self) -> Option<&str> {
-        self.encoder.as_deref()
-    }
-
-    /// The script-data body exactly as the file carried it, so a remux can
-    /// write the same bytes back rather than re-encoding the properties.
-    #[must_use]
-    pub fn raw_body(&self) -> &[u8] {
-        &self.body
-    }
-
-    /// Every property the script tag carried, in the order it carried them.
-    #[must_use]
-    pub fn properties(&self) -> &[(String, Amf0Value)] {
-        &self.properties
-    }
-
-    /// One property by name, as the file carried it.
-    #[must_use]
-    pub fn property(&self, name: &str) -> Option<&Amf0Value> {
-        self.properties
-            .iter()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value)
-    }
-}
-
-impl OnMetadata {
-    /// Read the typed view out of a property list.
-    fn from_properties(body: &[u8], properties: Vec<(String, Amf0Value)>) -> Self {
-        let number = |name: &str| match find_property(&properties, name) {
-            Some(Amf0Value::Number(value)) => Some(*value),
-            _ => None,
-        };
-        let whole16 = |name: &str| {
-            number(name)
-                .and_then(whole_number)
-                .and_then(|n| u16::try_from(n).ok())
-        };
-        let whole32 = |name: &str| {
-            number(name)
-                .and_then(whole_number)
-                .and_then(|n| u32::try_from(n).ok())
-        };
-        let whole64 = |name: &str| number(name).and_then(whole_number);
-        let encoder = match find_property(&properties, "encoder") {
-            Some(Amf0Value::String(encoder) | Amf0Value::LongString(encoder)) => {
-                Some(encoder.clone())
-            }
-            _ => None,
-        };
-        Self {
-            body: body.to_vec(),
-            duration: number(META_DURATION),
-            width: whole16(META_WIDTH),
-            height: whole16(META_HEIGHT),
-            frame_rate: number(META_FRAME_RATE),
-            video_codec_id: number(META_VIDEO_CODEC_ID),
-            audio_sample_rate: whole32(META_AUDIO_SAMPLE_RATE),
-            audio_sample_size: whole16(META_AUDIO_SAMPLE_SIZE),
-            stereo: match find_property(&properties, META_STEREO) {
-                Some(Amf0Value::Boolean(stereo)) => Some(*stereo),
-                _ => None,
-            },
-            audio_codec_id: number(META_AUDIO_CODEC_ID),
-            file_size: whole64(META_FILE_SIZE),
-            encoder,
-            properties,
-        }
-    }
-}
-
-/// A property's value by name.
-fn find_property<'a>(properties: &'a [(String, Amf0Value)], name: &str) -> Option<&'a Amf0Value> {
-    properties
-        .iter()
-        .find(|(key, _)| key == name)
-        .map(|(_, value)| value)
-}
-
-/// A finite, non-negative number with no fractional part, as an integer.
-fn whole_number(value: f64) -> Option<u64> {
-    if !value.is_finite() || value < 0.0 || value.trunc() != value {
-        return None;
-    }
-    if value > u64::MAX as f64 {
-        return None;
-    }
-    Some(value as u64)
-}
-
-/// Read an `onMetaData` script-data body (Adobe FLV v10.1 §E.4.1, AMF0 §2).
-///
-/// The body is the handler name followed by one property object or ECMA
-/// array; an RTMP `@setDataFrame` wrapper is accepted. Anything else, or a
-/// body that does not parse as AMF0, is not interpretation: `None`.
-#[must_use]
-pub fn parse_on_metadata(body: &[u8]) -> Option<OnMetadata> {
-    let values = amf0_parse_values(body).ok()?;
-    let mut values = values.into_iter();
-    let mut handler = match values.next()? {
-        Amf0Value::String(handler) => handler,
-        _ => return None,
-    };
-    if handler == META_HANDLER_SET_DATA_FRAME {
-        handler = match values.next()? {
-            Amf0Value::String(handler) => handler,
-            _ => return None,
-        };
-    }
-    if handler != META_HANDLER_NAME {
-        return None;
-    }
-    let properties = match values.next()? {
-        Amf0Value::EcmaArray(properties) | Amf0Value::Object(properties) => properties,
-        _ => return None,
-    };
-    Some(OnMetadata::from_properties(body, properties))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1862,19 +1571,17 @@ mod tests {
     use isobmff::avc_config::AVCDecoderConfigurationRecord;
 
     #[test]
-    fn si24_sign_extends() {
-        assert_eq!(read_si24(&[0x00, 0x00, 0x50]), 80);
-        assert_eq!(read_si24(&[0x00, 0x00, 0x00]), 0);
-        // 0xFFFFFF = -1
-        assert_eq!(read_si24(&[0xFF, 0xFF, 0xFF]), -1);
-    }
-
-    #[test]
     fn audio_header_byte_layout() {
         // SoundFormat 10, rate 3, size 1, type stereo(1): 1010_11_1_1 = 0xAF.
-        assert_eq!(audio_tag_header_byte(SOUND_TYPE_STEREO), 0xAF);
+        assert_eq!(
+            audio_frame_body(SoundType::Stereo, &[]),
+            alloc::vec![0xAF, 0x01]
+        );
         // mono: 1010_11_1_0 = 0xAE.
-        assert_eq!(audio_tag_header_byte(SOUND_TYPE_MONO), 0xAE);
+        assert_eq!(
+            audio_frame_body(SoundType::Mono, &[0xAA]),
+            alloc::vec![0xAE, 0x01, 0xAA]
+        );
     }
 
     /// A 16 MiB (2^24) tag body cannot fit the 24-bit `DataSize` field
@@ -1951,11 +1658,11 @@ mod tests {
         flv.extend_from_slice(&[0, 0, 0, 0]); // PreviousTagSize0
         let mut seq = alloc::vec![0x17, 0x00, 0x00, 0x00, 0x00];
         seq.extend_from_slice(&avcc_length_size_2());
-        write_flv_tag(&mut flv, tag_type::VIDEO, &seq);
+        write_flv_tag(&mut flv, tag_type::VIDEO.to_byte(), &seq);
         let mut nalu = alloc::vec![0x17, 0x01, 0x00, 0x00, 0x00];
         nalu.extend_from_slice(&[0x00, 0x05, 0x65, 0x88, 0x84, 0x00, 0x21]);
         nalu.extend_from_slice(&[0x00, 0x01, 0x41]);
-        write_flv_tag(&mut flv, tag_type::VIDEO, &nalu);
+        write_flv_tag(&mut flv, tag_type::VIDEO.to_byte(), &nalu);
 
         let media = crate::collect::media_from_flv(&flv).expect("FLV -> IR");
         let track = &media.tracks[0];
@@ -2226,6 +1933,71 @@ mod tests {
                 height: 16,
             },
         )
+    }
+
+    fn aac_track_with(esds: EsdsBox) -> TrackSpec {
+        TrackSpec::new(
+            TrackId::new(2),
+            Timescale::try_new(44_100).expect("a non-zero timescale"),
+            CodecConfig::Aac {
+                esds,
+                channel_count: 2,
+                sample_rate: 44_100,
+                sample_size: 16,
+            },
+        )
+    }
+
+    #[test]
+    fn publish_tracks_carry_each_decoder_configuration() {
+        let video = avc_track(1);
+        let audio = aac_track_with(build_aac_esds(alloc::vec![0x12, 0x10]));
+        let tracks = publish_tracks(&[video.clone(), audio]).expect("both convert");
+        let CodecConfig::Avc { config, .. } = &video.config else {
+            panic!("an AVC track");
+        };
+        assert_eq!(
+            tracks,
+            [
+                PublishTrack::Video {
+                    width: 16,
+                    height: 16,
+                    avc_config: config.config.try_to_bytes().expect("serialises"),
+                },
+                PublishTrack::Audio {
+                    sample_rate: 44_100,
+                    channel_count: 2,
+                    asc: alloc::vec![0x12, 0x10],
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn publish_tracks_refuse_an_aac_esds_without_decoder_specific_info() {
+        let esds = EsdsBox::new(ESDescriptor::new(ESDS_AUDIO_ES_ID, 0, None, None));
+        assert_eq!(
+            publish_tracks(&[aac_track_with(esds)]),
+            Err(FlvError::Codec(Error::InvalidInput(
+                "AAC esds has no AudioSpecificConfig (DecoderSpecificInfo)"
+            )))
+        );
+    }
+
+    /// An SPS longer than its 16-bit length prefix is the one way an `avcC`
+    /// record fails to serialise.
+    #[test]
+    fn publish_tracks_refuse_an_avcc_that_cannot_serialise() {
+        let mut track = avc_track(1);
+        let CodecConfig::Avc { config, .. } = &mut track.config else {
+            panic!("an AVC track");
+        };
+        config.config.sps = alloc::vec![isobmff::AvcSps(alloc::vec![0x67; 65_536])];
+        let refused = publish_tracks(&[track]);
+        assert!(
+            matches!(refused, Err(FlvError::Codec(Error::FieldOverflow(_)))),
+            "{refused:?}"
+        );
     }
 
     fn timed(dts: i64, duration: u32) -> Sample {

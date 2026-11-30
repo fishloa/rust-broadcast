@@ -45,7 +45,7 @@
 //! carries every other `stream_type` as an opaque `Data` track so nothing is
 //! dropped), a video tag whose `CodecID` isn't AVC, or an audio tag whose
 //! `SoundFormat` isn't AAC, is **silently skipped** here too — no track, no
-//! error (see the `CODEC_ID_AVC`/`SOUND_FORMAT_AAC` checks in the
+//! error (see the `codec_id_avc()`/`SOUND_FORMAT_AAC` checks in the
 //! `process_video_tag`/`process_audio_tag` helpers).
 //!
 //! # Ordering assumption (encoder conformance)
@@ -91,12 +91,15 @@ use broadcast_common::{Demand, Stage, Timestamp};
 use broadcast_core::Parse;
 use broadcast_core::damage::{ByteRange, Damage, DamageKind, DamagePolicy, Severity};
 use rtmp_runtime::RtmpError;
+use rtmp_runtime::flv::{
+    AacPacketType, AudioTagHeader, AvcPacketType, CodecId, OnMetadata, SoundFormat, TagType,
+    VideoTagHeader,
+};
 
 use crate::demux_damage;
 use crate::flv::{
-    CODEC_ID_AVC, FLV_HEADER_LEN, FLV_TIMESCALE, FRAME_TYPE_KEYFRAME, FlvError, MAX_FLV_HEADER_LEN,
-    OnMetadata, PREV_TAG_SIZE_LEN, TAG_HEADER_LEN, aac_packet_type, asc_rate_hz, avc_dimensions,
-    avc_packet_type, build_aac_esds, parse_on_metadata, read_si24, tag_type,
+    FLV_HEADER_LEN, FLV_TIMESCALE, FlvError, MAX_FLV_HEADER_LEN, PREV_TAG_SIZE_LEN, TAG_HEADER_LEN,
+    asc_rate_hz, avc_dimensions, build_aac_esds, tag_type,
 };
 use crate::ir::{AUDIO_SAMPLE_SIZE_BITS, DemuxEvent, SampleTiming};
 use crate::pipeline::{CodecConfig, Sample, TrackSpec};
@@ -131,24 +134,6 @@ const MIN_SAMPLE_SPAN: NonZeroU32 = NonZeroU32::MIN;
 const SIGNATURE_F_OFFSET: usize = 0;
 const SIGNATURE_L_OFFSET: usize = 1;
 const SIGNATURE_V_OFFSET: usize = 2;
-/// `FrameType` occupies the high four bits of the first `Videodata` byte.
-const FRAME_TYPE_SHIFT: u32 = 4;
-/// `CodecID` occupies the low four bits of the first `Videodata` byte.
-const CODEC_ID_MASK: u8 = 0x0F;
-/// `SoundFormat` occupies the high four bits of the first `Audiodata` byte.
-const SOUND_FORMAT_SHIFT: u32 = 4;
-/// Byte offset of `AVCPacketType` in `Videodata`.
-const AVC_PACKET_TYPE_OFFSET: usize = 1;
-/// Byte offset of `CompositionTime` in `Videodata`.
-const COMPOSITION_TIME_OFFSET: usize = 2;
-/// `CompositionTime` is a signed 24-bit value.
-const COMPOSITION_TIME_LEN: usize = 3;
-/// Byte offset of the first coded byte after the AVC packet header.
-const AVC_PACKET_DATA_OFFSET: usize = COMPOSITION_TIME_OFFSET + COMPOSITION_TIME_LEN;
-/// Byte offset of `AACPacketType` in `Audiodata`.
-const AAC_PACKET_TYPE_OFFSET: usize = 1;
-/// Byte offset of the first coded byte after the AAC packet header.
-const AAC_PACKET_DATA_OFFSET: usize = AAC_PACKET_TYPE_OFFSET + 1;
 
 /// Unrolls the 32-bit millisecond FLV tag timestamp (`Timestamp` +
 /// `TimestampExtended`, FLV spec §E.4.1) into a monotonic 64-bit clock: a
@@ -625,7 +610,7 @@ impl StreamingFlvDemux {
                 }
             };
             self.tags_seen = true;
-            let (tag_type_byte, timestamp) = (tag.tag_type.to_byte(), tag_header.timestamp);
+            let (tag_type, timestamp) = (tag.tag_type, tag_header.timestamp);
             let body = tag.body;
             // The tag is fully present, so it is consumed either way: advance
             // the cursor *before* parsing, so a structural failure (a corrupt
@@ -635,7 +620,7 @@ impl StreamingFlvDemux {
             // discarding them is what lets the ingest continue.
             let tag_offset = self.consumed + u64::try_from(*cursor).unwrap_or(u64::MAX);
             *cursor += total;
-            let timestamp = match tag_type_byte {
+            let timestamp = match tag_type {
                 tag_type::VIDEO | tag_type::AUDIO => self.clock.unroll(timestamp),
                 _ => i64::from(timestamp),
             };
@@ -643,7 +628,7 @@ impl StreamingFlvDemux {
                 &mut self.video,
                 &mut self.audio,
                 &mut self.next_track_id,
-                tag_type_byte,
+                tag_type,
                 timestamp,
                 body,
                 tag_offset,
@@ -848,8 +833,8 @@ impl StreamingFlvDemux {
         let Ok(tag) = rtmp_runtime::flv::FlvTag::parse(&self.pending) else {
             return Ok(());
         };
-        let tag_type_byte = tag.tag_type.to_byte();
-        let timestamp = match tag_type_byte {
+        let tag_type = tag.tag_type;
+        let timestamp = match tag_type {
             tag_type::VIDEO | tag_type::AUDIO => self.clock.unroll(header.timestamp),
             _ => i64::from(header.timestamp),
         };
@@ -858,7 +843,7 @@ impl StreamingFlvDemux {
             &mut self.video,
             &mut self.audio,
             &mut self.next_track_id,
-            tag_type_byte,
+            tag_type,
             timestamp,
             tag.body,
             offset,
@@ -943,7 +928,7 @@ impl StreamingFlvDemux {
         video: &mut TrackState,
         audio: &mut TrackState,
         next_track_id: &mut TrackId,
-        tag_type_byte: u8,
+        tag_type_byte: TagType,
         timestamp: i64,
         body: &[u8],
         offset: u64,
@@ -975,7 +960,7 @@ impl StreamingFlvDemux {
             ),
             tag_type::SCRIPT => {
                 if on_metadata.is_none() {
-                    *on_metadata = parse_on_metadata(body);
+                    *on_metadata = OnMetadata::parse_body(body, true).ok();
                 }
                 Ok(())
             }
@@ -993,23 +978,19 @@ impl StreamingFlvDemux {
         events: &mut VecDeque<DemuxEvent>,
         announced: &mut bool,
     ) -> Result<(), FlvError> {
-        if body.len() < AVC_PACKET_TYPE_OFFSET + 1 {
+        // A body too short for its packet header is dropped, and any video tag
+        // that is not AVC is out of scope — both skipped leniently, as before
+        // the tag-body syntax moved to `rtmp_runtime::flv` (issue #4237).
+        let Ok(header) = VideoTagHeader::parse(body) else {
+            return Ok(());
+        };
+        if header.codec_id != CodecId::Avc {
             return Ok(());
         }
-        let frame_type = body[0] >> FRAME_TYPE_SHIFT;
-        let codec_id = body[0] & CODEC_ID_MASK;
-        if codec_id != CODEC_ID_AVC {
-            return Ok(()); // non-AVC video is out of scope
-        }
-        let avc_packet_type_byte = body[AVC_PACKET_TYPE_OFFSET];
-        // AVCVIDEOPACKET: AVCPacketType(1) + CompositionTime(SI24=3) + Data.
-        if body.len() < AVC_PACKET_DATA_OFFSET {
-            return Ok(());
-        }
-        let composition_time = read_si24(&body[COMPOSITION_TIME_OFFSET..AVC_PACKET_DATA_OFFSET]);
-        let data = &body[AVC_PACKET_DATA_OFFSET..];
-        match avc_packet_type_byte {
-            avc_packet_type::SEQUENCE_HEADER if !data.is_empty() => {
+        let data = header.data;
+        let composition_time = header.composition_time.unwrap_or(0);
+        match header.avc_packet_type {
+            Some(AvcPacketType::SequenceHeader) if !data.is_empty() => {
                 let Ok(mut record) = AVCDecoderConfigurationRecord::parse(data) else {
                     Self::report_tag_damage(
                         events,
@@ -1090,7 +1071,7 @@ impl StreamingFlvDemux {
             // Dropped (not buffered) if the sequence header hasn't
             // resolved the track yet — see the module `# Ordering
             // assumption` note.
-            avc_packet_type::NALU => {
+            Some(AvcPacketType::Nalu) => {
                 // Absolute dts/pts (media plane step 2c): the FLV tag
                 // timestamp is already an absolute wire clock
                 // (milliseconds, `FLV_TIMESCALE`); `CompositionTime`
@@ -1118,7 +1099,7 @@ impl StreamingFlvDemux {
                 let sample = Sample {
                     data: data.into(),
                     timing: Some(crate::ir::SampleTiming::timed(dts_abs, pts_abs)),
-                    flags: crate::ir::SampleFlags::new(frame_type == FRAME_TYPE_KEYFRAME),
+                    flags: crate::ir::SampleFlags::new(header.frame_type.is_keyframe()),
                     provenance: None,
                     display: None,
                     protection: None,
@@ -1133,7 +1114,7 @@ impl StreamingFlvDemux {
                     )?;
                 }
             }
-            avc_packet_type::END_OF_SEQUENCE => {}
+            Some(AvcPacketType::EndOfSequence) => {}
             _ => {}
         }
         Ok(())
@@ -1149,21 +1130,18 @@ impl StreamingFlvDemux {
         events: &mut VecDeque<DemuxEvent>,
         announced: &mut bool,
     ) -> Result<(), FlvError> {
-        if body.is_empty() {
+        // A body too short for its packet header is dropped, and any audio tag
+        // that is not AAC is out of scope — both skipped leniently, as before
+        // the tag-body syntax moved to `rtmp_runtime::flv` (issue #4237).
+        let Ok(header) = AudioTagHeader::parse(body) else {
+            return Ok(());
+        };
+        if header.sound_format != SoundFormat::Aac {
             return Ok(());
         }
-        let sound_format = body[0] >> SOUND_FORMAT_SHIFT;
-        if sound_format != crate::flv::SOUND_FORMAT_AAC {
-            return Ok(()); // non-AAC audio is out of scope
-        }
-        // AACAUDIODATA: AACPacketType(1) + Data.
-        if body.len() < AAC_PACKET_DATA_OFFSET {
-            return Ok(());
-        }
-        let aac_pkt_type = body[AAC_PACKET_TYPE_OFFSET];
-        let data = &body[AAC_PACKET_DATA_OFFSET..];
-        match aac_pkt_type {
-            aac_packet_type::SEQUENCE_HEADER if !data.is_empty() => {
+        let data = header.data;
+        match header.aac_packet_type {
+            Some(AacPacketType::SequenceHeader) if !data.is_empty() => {
                 let Ok(asc) = AudioSpecificConfig::parse(data) else {
                     Self::report_tag_damage(
                         events,
@@ -1222,7 +1200,7 @@ impl StreamingFlvDemux {
             }
             // Dropped (not buffered) if the sequence header hasn't resolved
             // the track yet — see the module `# Ordering assumption` note.
-            aac_packet_type::RAW => {
+            Some(AacPacketType::Raw) => {
                 let dts_abs = timestamp;
                 let sample = Sample {
                     data: data.to_vec().into(),
@@ -1341,12 +1319,41 @@ mod tests {
         out
     }
 
-    fn write_tag(out: &mut Vec<u8>, tag_type: u8, timestamp: u32, body: &[u8]) {
-        let tag = rtmp_runtime::flv::FlvTag::new(
-            rtmp_runtime::flv::TagType::from_byte(tag_type),
-            timestamp,
-            body,
-        );
+    /// `CodecID` 7, AVC (§E.4.3): the fixtures' video tags.
+    fn codec_id_avc() -> u8 {
+        CodecId::Avc.to_code()
+    }
+
+    /// `AVCPacketType` values as the shared codec names them (§E.4.3.2).
+    mod avc_packet_type {
+        use rtmp_runtime::flv::AvcPacketType;
+
+        /// AVC sequence header.
+        pub fn sequence_header() -> u8 {
+            AvcPacketType::SequenceHeader.to_code()
+        }
+        /// One or more length-prefixed NAL units.
+        pub fn nalu() -> u8 {
+            AvcPacketType::Nalu.to_code()
+        }
+    }
+
+    /// `AACPacketType` values as the shared codec names them (§E.4.2.2).
+    mod aac_packet_type {
+        use rtmp_runtime::flv::AacPacketType;
+
+        /// AAC sequence header.
+        pub fn sequence_header() -> u8 {
+            AacPacketType::SequenceHeader.to_code()
+        }
+        /// One raw AAC access unit.
+        pub fn raw() -> u8 {
+            AacPacketType::Raw.to_code()
+        }
+    }
+
+    fn write_tag(out: &mut Vec<u8>, tag_type: TagType, timestamp: u32, body: &[u8]) {
+        let tag = rtmp_runtime::flv::FlvTag::new(tag_type, timestamp, body);
         out.extend_from_slice(&tag.try_to_bytes().expect("tag framing"));
     }
 
@@ -1410,7 +1417,10 @@ mod tests {
     fn synthetic_avc_flv(n: u32, step: u32) -> Vec<u8> {
         let mut out = flv_header();
         // Sequence header tag.
-        let mut seq_body = vec![(1u8 << 4) | CODEC_ID_AVC, avc_packet_type::SEQUENCE_HEADER];
+        let mut seq_body = vec![
+            (1u8 << 4) | codec_id_avc(),
+            avc_packet_type::sequence_header(),
+        ];
         seq_body.extend_from_slice(&[0, 0, 0]); // CompositionTime = 0
         seq_body.extend_from_slice(&minimal_avcc_bytes());
         write_tag(&mut out, tag_type::VIDEO, 0, &seq_body);
@@ -1419,7 +1429,7 @@ mod tests {
         // so the demuxer's framing validation accepts it.
         for i in 0..n {
             let ts = i * step;
-            let mut body = vec![(1u8 << 4) | CODEC_ID_AVC, avc_packet_type::NALU];
+            let mut body = vec![(1u8 << 4) | codec_id_avc(), avc_packet_type::nalu()];
             body.extend_from_slice(&[0, 0, 0]); // CompositionTime = 0
             body.extend_from_slice(&1u32.to_be_bytes()); // NAL length = 1
             body.push(i as u8); // the 1-byte NAL, tags the sample
@@ -1455,12 +1465,15 @@ mod tests {
     #[test]
     fn two_byte_nal_lengths_are_normalised_to_four() {
         let mut out = flv_header();
-        let mut seq_body = vec![(1u8 << 4) | CODEC_ID_AVC, avc_packet_type::SEQUENCE_HEADER];
+        let mut seq_body = vec![
+            (1u8 << 4) | codec_id_avc(),
+            avc_packet_type::sequence_header(),
+        ];
         seq_body.extend_from_slice(&[0, 0, 0]);
         seq_body.extend_from_slice(&avcc_bytes_length_size_2());
         write_tag(&mut out, tag_type::VIDEO, 0, &seq_body);
         // One NALU tag carrying two 2-byte-length-prefixed NALs.
-        let mut body = vec![(1u8 << 4) | CODEC_ID_AVC, avc_packet_type::NALU];
+        let mut body = vec![(1u8 << 4) | codec_id_avc(), avc_packet_type::nalu()];
         body.extend_from_slice(&[0, 0, 0]); // CompositionTime = 0
         body.extend_from_slice(&[0x00, 0x03, 0xAA, 0xBB, 0xCC]); // NAL: len 3
         body.extend_from_slice(&[0x00, 0x02, 0xDD, 0xEE]); // NAL: len 2
@@ -1502,15 +1515,18 @@ mod tests {
     #[test]
     fn two_byte_nal_length_past_tag_is_error_not_panic() {
         let mut out = flv_header();
-        let mut seq_body = vec![(1u8 << 4) | CODEC_ID_AVC, avc_packet_type::SEQUENCE_HEADER];
+        let mut seq_body = vec![
+            (1u8 << 4) | codec_id_avc(),
+            avc_packet_type::sequence_header(),
+        ];
         seq_body.extend_from_slice(&[0, 0, 0]);
         seq_body.extend_from_slice(&avcc_bytes_length_size_2());
         write_tag(&mut out, tag_type::VIDEO, 0, &seq_body);
-        let mut body = vec![(1u8 << 4) | CODEC_ID_AVC, avc_packet_type::NALU];
+        let mut body = vec![(1u8 << 4) | codec_id_avc(), avc_packet_type::nalu()];
         body.extend_from_slice(&[0, 0, 0]);
         body.extend_from_slice(&[0xFF, 0xFF, 0xAA]); // length 65535, 1 byte present
         write_tag(&mut out, tag_type::VIDEO, 0, &body);
-        write_tag(&mut out, 0x12, 1, &[0, 0, 0, 0]);
+        write_tag(&mut out, tag_type::SCRIPT, 1, &[0, 0, 0, 0]);
 
         let mut demux = StreamingFlvDemux::new();
         let events = feed_and_drain(&mut demux, &out)
@@ -1671,11 +1687,14 @@ mod tests {
         // AVCPacketType=0 (sequence header) with a single garbage byte body
         // that is not a valid AVCDecoderConfigurationRecord (needs >= 6
         // bytes; configurationVersion must be 1).
-        let mut seq_body = vec![(1u8 << 4) | CODEC_ID_AVC, avc_packet_type::SEQUENCE_HEADER];
+        let mut seq_body = vec![
+            (1u8 << 4) | codec_id_avc(),
+            avc_packet_type::sequence_header(),
+        ];
         seq_body.extend_from_slice(&[0, 0, 0]); // CompositionTime
         seq_body.push(0xFF); // garbage avcC byte — too short to parse
         write_tag(&mut out, tag_type::VIDEO, 0, &seq_body);
-        write_tag(&mut out, 0x12, 1, &[0, 0, 0, 0]);
+        write_tag(&mut out, tag_type::SCRIPT, 1, &[0, 0, 0, 0]);
 
         let mut demux = StreamingFlvDemux::new();
         let events = feed_and_drain(&mut demux, &out).expect("a corrupt avcC is damage");
@@ -1710,11 +1729,14 @@ mod tests {
         // `require_sps`; this proves it surfaces as a clean `Err`, with no
         // index-panic reachable through `feed`.
         let mut out = flv_header();
-        let mut seq_body = vec![(1u8 << 4) | CODEC_ID_AVC, avc_packet_type::SEQUENCE_HEADER];
+        let mut seq_body = vec![
+            (1u8 << 4) | codec_id_avc(),
+            avc_packet_type::sequence_header(),
+        ];
         seq_body.extend_from_slice(&[0, 0, 0]); // CompositionTime = 0
         seq_body.extend_from_slice(&zero_sps_avcc_bytes());
         write_tag(&mut out, tag_type::VIDEO, 0, &seq_body);
-        write_tag(&mut out, 0x12, 1, &[0, 0, 0, 0]);
+        write_tag(&mut out, tag_type::SCRIPT, 1, &[0, 0, 0, 0]);
 
         let mut demux = StreamingFlvDemux::new();
         let events = feed_and_drain(&mut demux, &out).expect("a 0-SPS avcC is damage");
@@ -1821,11 +1843,7 @@ mod tests {
     #[test]
     fn a_tag_declaring_a_huge_body_retains_only_the_bytes_supplied() {
         let mut out = flv_header();
-        let tag = rtmp_runtime::flv::FlvTag::new(
-            rtmp_runtime::flv::TagType::from_byte(tag_type::SCRIPT),
-            0,
-            &[],
-        );
+        let tag = rtmp_runtime::flv::FlvTag::new(tag_type::SCRIPT, 0, &[]);
         let mut header = tag.try_to_bytes().expect("tag framing");
         header.truncate(TAG_HEADER_LEN);
         header[1..4].copy_from_slice(&[0xFF, 0xFF, 0xFF]); // DataSize = 0xFFFFFF
@@ -1849,7 +1867,7 @@ mod tests {
     fn unknown_tag_type_is_skipped_leniently() {
         let mut out = flv_header();
         // An unrecognised tag type (not 8/9/18) with an arbitrary body.
-        write_tag(&mut out, 0xAA, 0, &[1, 2, 3]);
+        write_tag(&mut out, TagType::Reserved(0xAA), 0, &[1, 2, 3]);
         let mut demux = StreamingFlvDemux::new();
         demux.feed(&out).unwrap();
         assert!(
@@ -1861,13 +1879,16 @@ mod tests {
     #[test]
     fn timestamps_past_2_pow_32_ms_keep_stepping_forward() {
         let mut out = flv_header();
-        let mut seq_body = vec![(1u8 << 4) | CODEC_ID_AVC, avc_packet_type::SEQUENCE_HEADER];
+        let mut seq_body = vec![
+            (1u8 << 4) | codec_id_avc(),
+            avc_packet_type::sequence_header(),
+        ];
         seq_body.extend_from_slice(&[0, 0, 0]);
         seq_body.extend_from_slice(&minimal_avcc_bytes());
         let start = u32::MAX - 31;
         write_tag(&mut out, tag_type::VIDEO, start, &seq_body);
         for i in 0..3u32 {
-            let mut body = vec![(1u8 << 4) | CODEC_ID_AVC, avc_packet_type::NALU];
+            let mut body = vec![(1u8 << 4) | codec_id_avc(), avc_packet_type::nalu()];
             body.extend_from_slice(&[0, 0, 0]);
             body.extend_from_slice(&1u32.to_be_bytes());
             body.push(i as u8);
@@ -2026,8 +2047,8 @@ mod tests {
     #[test]
     fn bad_previous_tag_size_is_a_typed_error_and_stays_bounded() {
         let mut flv = flv_header();
-        write_tag(&mut flv, 0x12, 0, &[]);
-        write_tag(&mut flv, 0x12, 1, &[]);
+        write_tag(&mut flv, tag_type::SCRIPT, 0, &[]);
+        write_tag(&mut flv, tag_type::SCRIPT, 1, &[]);
         let trailer = flv.len() - 4;
         flv[trailer..trailer + 4].copy_from_slice(&0xDEAD_BEEFu32.to_be_bytes());
         flv.extend_from_slice(&vec![0u8; 1024]);
@@ -2059,7 +2080,7 @@ mod tests {
     #[test]
     fn a_tag_split_across_feeds_waits_without_error() {
         let mut flv = flv_header();
-        write_tag(&mut flv, 0x12, 0, &[]);
+        write_tag(&mut flv, tag_type::SCRIPT, 0, &[]);
         let mut demux = StreamingFlvDemux::new();
         // feed only part of the (single) tag body region: header + a few bytes
         let partial = &flv[..flv.len().min(FLV_HEADER_LEN + 3)];
@@ -2074,19 +2095,22 @@ mod tests {
     #[test]
     fn a_backwards_tag_timestamp_is_a_typed_error() {
         let mut out = flv_header();
-        let mut seq_body = vec![(1u8 << 4) | CODEC_ID_AVC, avc_packet_type::SEQUENCE_HEADER];
+        let mut seq_body = vec![
+            (1u8 << 4) | codec_id_avc(),
+            avc_packet_type::sequence_header(),
+        ];
         seq_body.extend_from_slice(&[0, 0, 0]); // CompositionTime = 0
         seq_body.extend_from_slice(&minimal_avcc_bytes());
         write_tag(&mut out, tag_type::VIDEO, 0, &seq_body);
         for (i, ts) in [1u32, 0].into_iter().enumerate() {
-            let mut body = vec![(1u8 << 4) | CODEC_ID_AVC, avc_packet_type::NALU];
+            let mut body = vec![(1u8 << 4) | codec_id_avc(), avc_packet_type::nalu()];
             body.extend_from_slice(&[0, 0, 0]); // CompositionTime = 0
             body.extend_from_slice(&1u32.to_be_bytes()); // NAL length = 1
             body.push(i as u8);
             write_tag(&mut out, tag_type::VIDEO, ts, &body);
         }
 
-        write_tag(&mut out, 0x12, 2, &[0, 0, 0, 0]);
+        write_tag(&mut out, tag_type::SCRIPT, 2, &[0, 0, 0, 0]);
         let mut demux = StreamingFlvDemux::new();
         assert_eq!(
             demux.feed(&out),
@@ -2139,7 +2163,7 @@ mod tests {
     fn bytes_moved_is_exactly_the_partial_tag_remainder() {
         let mut flv = synthetic_avc_flv(4, 25);
         let mut tail = Vec::new();
-        write_tag(&mut tail, 0x12, 0, &[0xAA; 8]);
+        write_tag(&mut tail, tag_type::SCRIPT, 0, &[0xAA; 8]);
         let partial = &tail[..TAG_HEADER_LEN + 5];
         assert_eq!(partial.len(), 16);
         flv.extend_from_slice(partial);
@@ -2158,7 +2182,7 @@ mod tests {
     #[test]
     fn a_header_at_the_maximum_data_offset_is_accepted() {
         let mut flv = header_with_data_offset(u32::try_from(MAX_FLV_HEADER_LEN).unwrap());
-        write_tag(&mut flv, 0x12, 0, &[]);
+        write_tag(&mut flv, tag_type::SCRIPT, 0, &[]);
         let mut demux = StreamingFlvDemux::new();
         demux.feed(&flv).expect("a 1024-byte header is legal");
         assert!(demux.header_seen, "the maximum-size header is consumed");
@@ -2194,7 +2218,7 @@ mod tests {
         assert_eq!(Stage::demand(&demux).want_bytes, TAG_HEADER_LEN);
 
         let mut tag = Vec::new();
-        write_tag(&mut tag, 0x12, 0, &[0, 0, 0, 0]);
+        write_tag(&mut tag, tag_type::SCRIPT, 0, &[0, 0, 0, 0]);
         demux.feed(&tag).expect("one complete tag");
         assert_eq!(demux.pending.len(), 0, "a complete tag is consumed");
     }
@@ -2228,7 +2252,7 @@ mod tests {
 
         // A tag whose `DataSize` is 10: 11 header + 10 body + 4 prev = 25.
         let mut tag = Vec::new();
-        write_tag(&mut tag, 0x12, 0, &[0u8; 10]);
+        write_tag(&mut tag, tag_type::SCRIPT, 0, &[0u8; 10]);
         assert_eq!(tag.len(), 25);
         demux.feed(&tag[..4]).expect("4 bytes of a tag header");
         assert_eq!(Stage::demand(&demux).want_bytes, 7, "11 - 4");
@@ -2324,10 +2348,15 @@ mod tests {
 
         // A real sequence header, then an AAC raw tag with no payload.
         let mut out = flv_header();
-        let mut seq = vec![0xAFu8, 0x00];
+        let mut seq = vec![0xAFu8, aac_packet_type::sequence_header()];
         seq.extend_from_slice(&[0x12, 0x10]); // AAC-LC, 44.1 kHz, stereo ASC
         write_tag(&mut out, tag_type::AUDIO, 0, &seq);
-        write_tag(&mut out, tag_type::AUDIO, 0, &[0xAF, 0x01]);
+        write_tag(
+            &mut out,
+            tag_type::AUDIO,
+            0,
+            &[0xAF, aac_packet_type::raw()],
+        );
 
         let mut demux = StreamingFlvDemux::new();
         let mut events = feed_and_drain(&mut demux, &out).expect("an empty AAC raw tag");

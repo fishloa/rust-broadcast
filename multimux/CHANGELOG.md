@@ -28,6 +28,15 @@
   non-test caller existed and both sources read SDP media sections through
   `transmux::sdp_track`. The shared SDP golden loses its `multimux.txt` row.
 
+- The RTMP push opening sequence and the publish URL split come from
+  `rtmp-runtime`: `rtmp_runtime::flv::publish_open` plans the messages and
+  `rtmp_runtime::flv::PublishTarget::parse` names the `app` and stream key
+  (`origin`'s `rtmp_app_and_stream_key` is deleted). The bytes written and the
+  RTMP push wire golden are unchanged. The tracks come from
+  `transmux::publish_tracks`: a track whose `avcC` cannot be serialised or whose
+  AAC `esds` carries no AudioSpecificConfig now fails the setup with
+  `RtmpProtocolError::Flv` instead of publishing an empty sequence header, and
+  multimux only frames and writes each planned message.
 - The DASH live-origin engine (Period planning, MPD assembly, the per-program
   window/track-spec state and the rendered-MPD cache) moved to
   `dash_runtime::server` (issue #4229); `output::dash`/`output::ll_dash` keep

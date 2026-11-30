@@ -284,7 +284,7 @@ pub use error::{Error, Result};
 #[cfg(feature = "flv")]
 pub use flv::{
     FlvError, FlvMuxStage, FlvPayload, FlvPayloadKind, flv_frame_payload,
-    flv_sequence_header_payloads, flv_track_kind, on_metadata_body,
+    flv_sequence_header_payloads, flv_track_kind, on_metadata_body, publish_tracks,
 };
 #[cfg(feature = "flv")]
 pub use flv_stream::StreamingFlvDemux;
