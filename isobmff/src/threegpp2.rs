@@ -195,7 +195,11 @@ impl SpeechDecSpecStruc {
     /// A structure for `vendor`'s decoder version `decoder_version` with
     /// `frames_per_sample` frames per sample.
     #[must_use]
-    pub const fn new(vendor: [u8; BOX_TYPE_SIZE], decoder_version: u8, frames_per_sample: u8) -> Self {
+    pub const fn new(
+        vendor: [u8; BOX_TYPE_SIZE],
+        decoder_version: u8,
+        frames_per_sample: u8,
+    ) -> Self {
         Self {
             vendor,
             decoder_version,
@@ -584,11 +588,10 @@ impl<'a> Parse<'a> for SpeechSpecificBox {
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let (item, _) = crate::box_types::parse_box(bytes)?;
-        let codec = SpeechCodec::from_decoder_fourcc(item.four_cc()).ok_or(
-            Error::UnexpectedBox {
+        let codec =
+            SpeechCodec::from_decoder_fourcc(item.four_cc()).ok_or(Error::UnexpectedBox {
                 expected: "a 3GPP2 decoder-specific box",
-            },
-        )?;
+            })?;
         Self::parse_body(codec, item.payload())
     }
 }
@@ -762,11 +765,10 @@ impl SpeechSampleEntry {
     /// a child that does not parse is kept as [`SpeechEntryChild::Other`].
     pub fn parse_box(bytes: &[u8]) -> Result<Self> {
         let header = crate::box_types::BoxHeader::parse(bytes)?;
-        let codec = SpeechCodec::from_entry_fourcc(header.box_type.0).ok_or(
-            Error::UnexpectedBox {
+        let codec =
+            SpeechCodec::from_entry_fourcc(header.box_type.0).ok_or(Error::UnexpectedBox {
                 expected: "a 3GPP2 speech sample entry",
-            },
-        )?;
+            })?;
         let entry = parse_audio_sample_entry(bytes, "3GPP2 speech sample entry")?;
         let children = entry
             .config_boxes
@@ -863,9 +865,7 @@ mod tests {
 
     #[test]
     fn constructed_dvmr_reads_every_field() {
-        let body = [
-            b'V', b'X', b'Y', b'Z', 0x02, 0x00, 0x07, 0xFF, 0x0A,
-        ];
+        let body = [b'V', b'X', b'Y', b'Z', 0x02, 0x00, 0x07, 0xFF, 0x0A];
         let mut bytes = alloc::vec![0, 0, 0, 17];
         bytes.extend_from_slice(&DVMR);
         bytes.extend_from_slice(&body);

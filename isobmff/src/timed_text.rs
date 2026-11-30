@@ -567,10 +567,18 @@ impl FontTableBox {
     }
 
     fn write_body(&self, buf: &mut [u8], c: &mut usize) -> Result<()> {
-        put(buf, c, &fit_u16(self.entries.len(), "ftab entry-count")?.to_be_bytes());
+        put(
+            buf,
+            c,
+            &fit_u16(self.entries.len(), "ftab entry-count")?.to_be_bytes(),
+        );
         for entry in &self.entries {
             put(buf, c, &entry.font_id.to_be_bytes());
-            put(buf, c, &[fit_u8(entry.font.len(), "ftab font-name-length")?]);
+            put(
+                buf,
+                c,
+                &[fit_u8(entry.font.len(), "ftab font-name-length")?],
+            );
             put(buf, c, &entry.font);
         }
         put(buf, c, &self.trailing);
@@ -631,7 +639,11 @@ impl TextStyleBox {
     }
 
     fn write_body(&self, buf: &mut [u8], c: &mut usize) -> Result<()> {
-        put(buf, c, &fit_u16(self.styles.len(), "styl entry-count")?.to_be_bytes());
+        put(
+            buf,
+            c,
+            &fit_u16(self.styles.len(), "styl entry-count")?.to_be_bytes(),
+        );
         for style in &self.styles {
             style.write(buf, c);
         }
@@ -792,7 +804,11 @@ impl KaraokeEntry {
     /// An event highlighting `start_char_offset` up to `end_char_offset` until
     /// `highlight_end_time` (track timescale, from the sample's start).
     #[must_use]
-    pub const fn new(highlight_end_time: u32, start_char_offset: u16, end_char_offset: u16) -> Self {
+    pub const fn new(
+        highlight_end_time: u32,
+        start_char_offset: u16,
+        end_char_offset: u16,
+    ) -> Self {
         Self {
             highlight_end_time,
             start_char_offset,
@@ -864,7 +880,12 @@ impl TextKaraokeBox {
         let mut c = 0usize;
         let highlight_start_time = read_u32(body, &mut c, what)?;
         let count = usize::from(read_u16(body, &mut c, what)?);
-        check_entry_count(body.len() - c, KARAOKE_RECORD_LEN, count, "krok entry-count")?;
+        check_entry_count(
+            body.len() - c,
+            KARAOKE_RECORD_LEN,
+            count,
+            "krok entry-count",
+        )?;
         let mut entries = Vec::with_capacity(count);
         for _ in 0..count {
             entries.push(KaraokeEntry {
@@ -886,7 +907,11 @@ impl TextKaraokeBox {
 
     fn write_body(&self, buf: &mut [u8], c: &mut usize) -> Result<()> {
         put(buf, c, &self.highlight_start_time.to_be_bytes());
-        put(buf, c, &fit_u16(self.entries.len(), "krok entry-count")?.to_be_bytes());
+        put(
+            buf,
+            c,
+            &fit_u16(self.entries.len(), "krok entry-count")?.to_be_bytes(),
+        );
         for entry in &self.entries {
             put(buf, c, &entry.highlight_end_time.to_be_bytes());
             put(buf, c, &entry.start_char_offset.to_be_bytes());
@@ -1394,7 +1419,11 @@ impl Serialize for TextSample {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         need_out(buf, self.serialized_len())?;
         let mut c = 0usize;
-        put(buf, &mut c, &fit_u16(self.text.len(), "text-length")?.to_be_bytes());
+        put(
+            buf,
+            &mut c,
+            &fit_u16(self.text.len(), "text-length")?.to_be_bytes(),
+        );
         put(buf, &mut c, &self.text);
         for modifier in &self.modifiers {
             c += modifier.serialize_into(&mut buf[c..])?;
@@ -1554,7 +1583,9 @@ impl TextSampleEntry {
     /// The scroll direction.
     #[must_use]
     pub const fn scroll_direction(&self) -> ScrollDirection {
-        ScrollDirection::from_code((self.display_flags & SCROLL_DIRECTION_MASK) >> SCROLL_DIRECTION_SHIFT)
+        ScrollDirection::from_code(
+            (self.display_flags & SCROLL_DIRECTION_MASK) >> SCROLL_DIRECTION_SHIFT,
+        )
     }
 
     /// The continuous-karaoke flag.
@@ -1746,7 +1777,10 @@ mod tests {
             &bytes[16..28],
             &[0, 0, 0, 12, b'h', b'c', b'l', b'r', 0, 0xFF, 0, 0xFF]
         );
-        assert_eq!(&bytes[28..], &[0, 0, 0, 10, b'd', b'i', b's', b'p', 0xFF, 0xE8]);
+        assert_eq!(
+            &bytes[28..],
+            &[0, 0, 0, 10, b'd', b'i', b's', b'p', 0xFF, 0xE8]
+        );
         let parsed = TextSample::parse(&bytes).expect("sample");
         assert_eq!(parsed, sample);
         let TextModifier::Disparity(disp) = &parsed.modifiers()[2] else {
@@ -1758,8 +1792,8 @@ mod tests {
     #[test]
     fn an_unknown_or_short_modifier_stays_opaque() {
         let bytes = [
-            0, 1, b'x', 0, 0, 0, 9, b'h', b'l', b'i', b't', 0, 0, 0, 0, 10, b'z', b'z', b'z',
-            b'z', 1, 2,
+            0, 1, b'x', 0, 0, 0, 9, b'h', b'l', b'i', b't', 0, 0, 0, 0, 10, b'z', b'z', b'z', b'z',
+            1, 2,
         ];
         let parsed = TextSample::parse(&bytes).expect("sample");
         assert!(matches!(parsed.modifiers()[0], TextModifier::Other(_)));

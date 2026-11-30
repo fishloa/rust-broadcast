@@ -43,8 +43,8 @@ TYPED={
  'Box': set(TB) | {'ftyp','styp','mvex','emsg','senc','pssh','tenc','sthd','ccst','md5i','url','wide','tran','!mov','!mof','!six','!ssx','ttyp','tfad','tfma','spdb','3gau','rtpo','sroc','tOD','prfl','levl','ilvi','elvi','rtvi','vwdi','mvci','ldep','svdr','svip','rrgn','tiri','tibr','mvcg','mvra','buff','svpr','dstg','dsgd','srmc','srmb','ohdr','grpi','odaf','odhe','odda','odrm','icnu','infu','odtt','odrb','mdri','coin','avcn','trik','bloc','ainf','jP','jp2h','ihdr','bpcc','pclr','cmap','cdef','res','resc','resd','jp2c','uinf','ulst'},
  'QtAtom': {'albm','auth','cprt','elng','load'},
  'UdtaAtom': {'albm','alou','auth','cprt','dscp','gnre','hinf','hnti','kind','loci','ludt','perf','strk','titl','tlou','tsel','yrrc','clsf','coll','kywd','orie','rtng','thmb','urat'},
- 'SampleEntry': {'avc1','avc2','avc3','avc4','avcp','hvc1','hev1','dvh1','dvhe','vvc1','vvi1','mp4v','mp4a','mp4s','m4ae','enca','encv','ac-3','ec-3','ac-4','stpp','wvtt','av01','vp09','Opus','fLaC','mha1','mha2','mhm1','mhm2','dtsc','dtsh','dtsl','dtse','tmcd','metx','mett','stxt','urim','mebx','rgan','avs3','lav3','alac','c608','c708','lpcm','in24','in32','sowt','twos','raw','fl32','fl64','ima4','ulaw','alaw','NONE','rtp','srtp','rrtp','rsrp','rtcp','stcp','prtp','rm2t','sm2t','pm2t','fdp','PNTG','QDM2','QDMC','Qclp','SVQ1','SVQ3','WRLE','agsm','ap4h','ap4x','apch','apcn','apco','apcs','aprh','aprn','civd','dvh5','dvh6','dvhp','dvi','flic','gif','h261','h263','jpeg','mjpa','mjpb','png','rle','rpza','tga','tiff','vdva','samr','sawb','sawp','sevs','s263','3glo','3gor','3gvo','resv','resa','sbtt','mjpg','dav1','mvc1','mvc2','mvc3','mvc4','svc1','svc2','svcM','mvd1','mvd2','mvd3','mvd4','a3d1','a3d2','a3d3','a3d4','hvc2','hev2','hvt1','lhv1','lht1','hvc3','hev3','hvt2','hvt3','lhe1','evc1','evm1','evs1','evs2','dva1','dvav','enc3','encf','encm','encp','encs','enct','encu','icpa','icp3','icpm','icpp','icps','icpt','icpv','ixse','mlix','uncv','vvs1','vvcN'},
- 'SampleEntryBox': {'avcC','hvcC','vvcC','av1C','vpcC','dac3','dec3','dac4','dOps','dfLa','ddts','mhaC','dca3','av2c','la2c','lavc','av3c','esds','m4ds','fiel','btrt','pasp','clap','colr','clli','mdcv','chnl','dmix','amve','cclv','srat','dvcC','dvvC','txtC','uriI','vttC','scrb','ccst','damr','d263','dawp','jpgC','auxi','hvtC','lhvC','vvnC','seib','vsib','3sib','qlif','svmC'},
+ 'SampleEntry': {'avc1','avc2','avc3','avc4','avcp','hvc1','hev1','dvh1','dvhe','vvc1','vvi1','mp4v','mp4a','mp4s','m4ae','enca','encv','ac-3','ec-3','ac-4','stpp','wvtt','av01','vp09','Opus','fLaC','mha1','mha2','mhm1','mhm2','dtsc','dtsh','dtsl','dtse','tmcd','metx','mett','stxt','urim','mebx','rgan','avs3','lav3','alac','c608','c708','lpcm','in24','in32','sowt','twos','raw','fl32','fl64','ima4','ulaw','alaw','NONE','rtp','srtp','rrtp','rsrp','rtcp','stcp','prtp','rm2t','sm2t','pm2t','fdp','PNTG','QDM2','QDMC','Qclp','SVQ1','SVQ3','WRLE','agsm','ap4h','ap4x','apch','apcn','apco','apcs','aprh','aprn','civd','dvh5','dvh6','dvhp','dvi','flic','gif','h261','h263','jpeg','mjpa','mjpb','png','rle','rpza','tga','tiff','vdva','samr','sawb','sawp','sevs','s263','3glo','3gor','3gvo','resv','resa','sbtt','mjpg','dav1','mvc1','mvc2','mvc3','mvc4','svc1','svc2','svcM','mvd1','mvd2','mvd3','mvd4','a3d1','a3d2','a3d3','a3d4','hvc2','hev2','hvt1','lhv1','lht1','hvc3','hev3','hvt2','hvt3','lhe1','evc1','evm1','evs1','evs2','dva1','dvav','enc3','encf','encm','encp','encs','enct','encu','icpa','icp3','icpm','icpp','icps','icpt','icpv','ixse','mlix','uncv','vvs1','vvcN','sevc','secb','secw','sqcp','ssmv','svmr','dims','tx3g'},
+ 'SampleEntryBox': {'avcC','hvcC','vvcC','av1C','vpcC','dac3','dec3','dac4','dOps','dfLa','ddts','mhaC','dca3','av2c','la2c','lavc','av3c','esds','m4ds','fiel','btrt','pasp','clap','colr','clli','mdcv','chnl','dmix','amve','cclv','srat','dvcC','dvvC','txtC','uriI','vttC','scrb','ccst','damr','d263','dawp','jpgC','auxi','hvtC','lhvC','vvnC','seib','vsib','3sib','qlif','svmC','devc','decb','decw','dqcp','dsmv','dvmr','dimC','diST','ftab'},
  'ItemProperty': {'vvcC','ispe','pasp','colr','pixi','rloc','auxC','clap','irot','lsel','imir','hvcC','avcC','av1C','a1op','a1lx','mdcv','clli','brnd','hdlp','scrb','amve','cclv','iscl','rref','crtt','mdft','udes','altt','aebr','wbbr','fobr','afbr','dobr','pano','tols','wipe','zoom','fade','splt','stpe','ssld','prdi','sstr','cmex','cmin','cexg','dadj','stag','reve','ndwt','mskC','subs','stvi','jpgC','cmpd','uncC','cpal','cpat','sbpm','cloc','fpac'},
  'ItemType': {'hvc1','avc1','av01','vvc1','evc1','hvt1','lhv1','jpeg','auvd','grid','iovl','iden','tmap','cfen','sato','Exif','mime','uri','fdel','it35','mint','mski','rgan','unci'},
  'Reference': {'thmb','auxl','dimg','cdsc','base','tbas','exbl','iloc','font','fdel','mint','pred','prem','dpnd','mask','eroi','drgn','rpds','anot','evir'},
@@ -74,7 +74,7 @@ for ty,key in [('Brand','Brand'),('HandlerType','Handler'),('TrackReferenceType'
 TYPED['Brand']=TYPED['Brand']|TYPED.pop('ImageBrand')|TYPED.pop('MiafBrand')  # combined for KNOWN_BRANDS
 
 # spec map -------------------------------------------------------------------------
-HELD={'ISO','NALu Video','HEIF','3GPP','QT','DASH','AVIF','AV1-ISOBMFF','Dolby Vision','ETSI AC-3','ETSI AC-4','DTS','Event Message','MP4v2','CMAF','DVB','OMA DRM 2.0','DECE','JPEG2000','MIAF','ISO-Text','MPEG-H','UNCV','V3C-SYS','Apple','JPM','JPX','JPXR','JPSearch','JPEG Systems','ISO-UNCA'}
+HELD={'ISO','NALu Video','HEIF','3GPP','QT','DASH','AVIF','AV1-ISOBMFF','Dolby Vision','ETSI AC-3','ETSI AC-4','DTS','Event Message','MP4v2','CMAF','DVB','OMA DRM 2.0','DECE','JPEG2000','MIAF','ISO-Text','MPEG-H','UNCV','V3C-SYS','Apple','JPM','JPX','JPXR','JPSearch','JPEG Systems','ISO-UNCA','3GPP2'}
 NALU_POST_2017={'acgl','amgl','vvcb','evir','evc1','evcC','evs1','evs2','evsC','evm1','nnr1','nnrC','dcfi','lbli','minp','oinf','opth','pss1','rror','spid','spli','spor','sulm','trif','tsas','vopi','pprr','nfas','nfcs','nnet','mixn','recr','subp','vref','vreg','vvcN','supm','evcr','snut','cstg','alte','swtk'}
 def held(table,code,spec):
     if spec=='NALu Video' and code in NALU_POST_2017: return False
@@ -180,7 +180,7 @@ all_codes=set()
 for t in TABLES:
     for c,_ in rows[t]: all_codes.add(c)
 
-FORCE_UNHELD={('boxes-qt','csgm'),('boxes-udta','diap'),('sample-entries','tx3g'),('sample-entries','dts+'),('sample-entries','dts-'),('sample-entries','evte'),('sample-entries-boxes','dvwC'),('sample-entries-boxes','silb'),('sample-entries','hvc3'),('sample-entries','hev3'),('sample-entries','hvt2'),('sample-entries','hvt3'),('sample-entries','lhe1'),('sample-entries','lvc1'),('sample-entries','vvs1'),('boxes','mini'),('item-properties','evcC'),('item-properties','lhvC'),('sample-entries-boxes','dhec'),('sample-entries-boxes','lvcC'),('sample-entries-boxes','vvnC'),('sample-entries-boxes','lhvC'),('aux-info-types','stai'),('item-properties','taic'),('item-properties','itai'),('sample-entries-boxes','taic'),('brands','v3mp'),('brands','v3st')}
+FORCE_UNHELD={('boxes-qt','csgm'),('boxes-udta','diap'),('sample-entries','dts+'),('sample-entries','dts-'),('sample-entries','evte'),('sample-entries-boxes','dvwC'),('sample-entries-boxes','silb'),('sample-entries','hvc3'),('sample-entries','hev3'),('sample-entries','hvt2'),('sample-entries','hvt3'),('sample-entries','lhe1'),('sample-entries','lvc1'),('sample-entries','vvs1'),('boxes','mini'),('item-properties','evcC'),('item-properties','lhvC'),('sample-entries-boxes','dhec'),('sample-entries-boxes','lvcC'),('sample-entries-boxes','vvnC'),('sample-entries-boxes','lhvC'),('aux-info-types','stai'),('item-properties','taic'),('item-properties','itai'),('sample-entries-boxes','taic'),('brands','v3mp'),('brands','v3st')}
 
 def classify(t):
     typed=set()
@@ -249,6 +249,19 @@ NOT_REG_REASONS={
  ('Brand','MiHR'):'ISO/IEC 23000-22:2019 Annex A HEVC extended HDR profile brand; not yet in MP4RA',
  ('Brand','MiHH'):'ISO/IEC 23000-22:2019 Annex A HEVC advanced high profile brand; not yet in MP4RA',
  ('Brand','MiHX'):'ISO/IEC 23000-22:2019 Annex A HEVC extended high profile brand; not yet in MP4RA',
+ ('SampleEntry','secb'):'3GPP2 C.S0050-B 8.4.4 EVRC-B sample entry; MP4RA registers the EVRC, 13K and SMV entries but not this one',
+ ('SampleEntry','secw'):'3GPP2 C.S0050-B 8.4.5 EVRC-WB sample entry; MP4RA registers the EVRC, 13K and SMV entries but not this one',
+ ('SampleEntry','svmr'):'3GPP2 C.S0050-B 8.4.8 VMR-WB sample entry; MP4RA registers the EVRC, 13K and SMV entries but not this one',
+ ('SampleEntry','dims'):'3GPP TS 26.142 7.2.5 DIMS scene sample entry; no MP4RA table registers it',
+ ('SampleEntryBox','devc'):'3GPP2 C.S0050-B 8.4.3.2 EVRC decoder-specific box; MP4RA registers the entry but not this box',
+ ('SampleEntryBox','decb'):'3GPP2 C.S0050-B 8.4.4.2 EVRC-B decoder-specific box; no MP4RA table registers it',
+ ('SampleEntryBox','decw'):'3GPP2 C.S0050-B 8.4.5.2 EVRC-WB decoder-specific box; no MP4RA table registers it',
+ ('SampleEntryBox','dqcp'):'3GPP2 C.S0050-B 8.4.6.2 13K decoder-specific box; MP4RA registers the entry but not this box',
+ ('SampleEntryBox','dsmv'):'3GPP2 C.S0050-B 8.4.7.2 SMV decoder-specific box; MP4RA registers the entry but not this box',
+ ('SampleEntryBox','dvmr'):'3GPP2 C.S0050-B 8.4.8.2 VMR-WB decoder-specific box; no MP4RA table registers it',
+ ('SampleEntryBox','dimC'):'3GPP TS 26.142 7.2.5 DIMS scene configuration box; no MP4RA table registers it',
+ ('SampleEntryBox','diST'):'3GPP TS 26.142 7.2.5 DIMS script types box; no MP4RA table registers it',
+ ('SampleEntryBox','ftab'):'3GPP TS 26.245 5.16 font table box of the tx3g entry; MP4RA registers the entry but not this box',
  ('Box','iods'):'ISO/IEC 14496-14:2003 5.1 object descriptor box; no ISO/IEC 14496-12:2026 registry table lists it',
 }
 

@@ -97,12 +97,9 @@ fn ffmpeg_mov_text_entry_and_styl_samples() {
     let fonts = entry.font_table().expect("ftab").entries();
     assert_eq!(fonts.len(), 1);
     assert_eq!((fonts[0].font_id(), fonts[0].font()), (1, &b"Arial"[..]));
-    assert!(
-        entry
-            .children()
-            .iter()
-            .any(|c| matches!(c, isobmff::timed_text::TextEntryChild::BitRate(b) if b.avg_bitrate() == 300))
-    );
+    assert!(entry.children().iter().any(
+        |c| matches!(c, isobmff::timed_text::TextEntryChild::BitRate(b) if b.avg_bitrate() == 300)
+    ));
 
     // MP4Box -ttxt 1 (TTXT export) of the same file:
     //   <TextSample sampleTime="00:00:00.000" ...>Plain bold and italic
@@ -149,7 +146,12 @@ fn gpac_ttxt_import_carries_every_modifier_it_writes() {
     assert_eq!(entry.background_color_rgba(), [0, 0, 0, 0x80]);
     let text_box = entry.default_text_box();
     assert_eq!(
-        (text_box.top(), text_box.left(), text_box.bottom(), text_box.right()),
+        (
+            text_box.top(),
+            text_box.left(),
+            text_box.bottom(),
+            text_box.right()
+        ),
         (0, 0, 60, 320)
     );
     let fonts: Vec<_> = entry
@@ -193,7 +195,10 @@ fn gpac_ttxt_import_carries_every_modifier_it_writes() {
                 let s = b.styles()[0];
                 assert_eq!((s.start_char(), s.end_char(), s.font_id()), (0, 5, 2));
                 assert!(s.is_bold() && s.is_italic());
-                assert_eq!((s.font_size(), s.text_color_rgba()), (20, [0xFF, 0, 0, 0xFF]));
+                assert_eq!(
+                    (s.font_size(), s.text_color_rgba()),
+                    (20, [0xFF, 0, 0, 0xFF])
+                );
             }
             TextModifier::ScrollDelay(b) => assert_eq!(b.scroll_delay(), 0),
             TextModifier::TextBox(b) => {
@@ -270,7 +275,11 @@ fn gpac_dims_entry_without_dimc_version_and_flags() {
     );
     let btrt = entry.bit_rate().expect("btrt");
     assert_eq!(
-        (btrt.buffer_size_db(), btrt.max_bitrate(), btrt.avg_bitrate()),
+        (
+            btrt.buffer_size_db(),
+            btrt.max_bitrate(),
+            btrt.avg_bitrate()
+        ),
         (13, 208, 208)
     );
 }
@@ -301,7 +310,11 @@ fn gpac_3gpp2_speech_entries() {
         assert_eq!(entry.codec(), codec);
         assert_eq!(entry.data_reference_index(), 1);
         assert_eq!(entry.time_scale(), 8000);
-        assert_eq!(entry.channelcount(), 1, "GPAC writes 1 where the table prints 2");
+        assert_eq!(
+            entry.channelcount(),
+            1,
+            "GPAC writes 1 where the table prints 2"
+        );
         assert_eq!(entry.samplesize(), 16);
         assert_eq!(entry.reserved_after_time_scale(), 0);
         let specific = entry.specific_box().expect("decoder box");

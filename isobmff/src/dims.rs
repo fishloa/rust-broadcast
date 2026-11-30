@@ -24,7 +24,7 @@
 use alloc::vec::Vec;
 use broadcast_core::bits::{BitBuf, BitReader};
 use broadcast_core::len::need_out;
-use broadcast_core::wire::{read_u8, u24_at, u16_at};
+use broadcast_core::wire::{read_u8, u16_at, u24_at};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{
@@ -366,8 +366,8 @@ impl SceneConfigurationBox {
     /// documentation describes.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         let what = "dimC";
-        let full = body.len() >= FULL_FORM_MIN_LEN
-            && body[..FULLBOX_EXTRA_SIZE].iter().all(|b| *b == 0);
+        let full =
+            body.len() >= FULL_FORM_MIN_LEN && body[..FULLBOX_EXTRA_SIZE].iter().all(|b| *b == 0);
         let (form, mut c) = if full {
             (
                 SceneConfigForm::FullBox {
@@ -798,8 +798,8 @@ mod tests {
     #[test]
     fn the_form_without_version_and_flags_is_kept() {
         let bytes = [
-            0, 0, 0, 18, b'd', b'i', b'm', b'C', 0x0A, 0x14, 0x3D, b'U', b'T', b'F', b'-', b'8',
-            0, 0,
+            0, 0, 0, 18, b'd', b'i', b'm', b'C', 0x0A, 0x14, 0x3D, b'U', b'T', b'F', b'-', b'8', 0,
+            0,
         ];
         let parsed = SceneConfigurationBox::parse(&bytes).expect("dimC");
         assert_eq!(parsed.form(), SceneConfigForm::NoVersionFlags);

@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- 3GPP timed text (`timed_text`, 3GPP TS 26.245 §5.15 to §5.17): the `tx3g`
+  entry (`TextSampleEntry`, routed as `SampleEntryVariant::TimedText`), its
+  `ftab` font table and optional `disp`, the shared `StyleRecord`/`BoxRecord`/
+  `FontRecord`, the `styl`, `hlit`, `hclr`, `krok`, `dlay`, `href`, `tbox`,
+  `blnk`, `twrp` and `disp` sample modifier boxes, and `TextSample`, a typed
+  view of one text sample (length, text, modifiers; an unknown or damaged
+  modifier stays opaque). Checked against ffmpeg `mov_text` and GPAC TTXT
+  imports.
+- DIMS (`dims`, 3GPP TS 26.142 §7.2.5): the `dims` entry
+  (`SampleEntryVariant::Dims`), `dimC` and `diST`. GPAC writes `dimC` without
+  the FullBox version and flags the clause declares; both forms are read and
+  written back as found (`SceneConfigForm`).
+- 3GPP2 speech (`threegpp2`, 3GPP2 C.S0050-B §8.4.3 to §8.4.8): the `sevc`,
+  `secb`, `secw`, `sqcp`, `ssmv` and `svmr` entries
+  (`SampleEntryVariant::ThreeGpp2Speech`) with their `devc`, `decb`, `decw`,
+  `dqcp`, `dsmv` and `dvmr` boxes, every reserved field carried as read (GPAC
+  writes 1 where the tables print 2). The MP4RA `sample-entries` table counts
+  `sevc`, `sqcp`, `ssmv` and `tx3g` as typed.
 - The 41 CMAF brands of ISO/IEC 23000-19 (draft, CD of the 4th edition,
   2026-07-17; each cross-checked against the MP4 registry, `cmfc`/`cmf2` also
   against GPAC-written files) are typed `registered::Brand` values instead of

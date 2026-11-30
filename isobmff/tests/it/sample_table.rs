@@ -239,8 +239,16 @@ const DIGESTS: &[(&str, u32, u64)] = &[
     ),
     ("public/progressive/av-prog.mp4", 206, 0xe001a5530a734e57),
     ("public/stpp.mp4", 1, 0x64901616d0f89f1f),
-    ("public/timed-text/ffmpeg-tx3g-styl.mp4", 4, 0x4a727721d855ae0f),
-    ("public/timed-text/gpac-tx3g-modifiers.mp4", 2, 0x5ef8394f20dbd85a),
+    (
+        "public/timed-text/ffmpeg-tx3g-styl.mp4",
+        4,
+        0x4a727721d855ae0f,
+    ),
+    (
+        "public/timed-text/gpac-tx3g-modifiers.mp4",
+        2,
+        0x5ef8394f20dbd85a,
+    ),
     ("public/tref-avcp.mp4", 36, 0x7f966936aab8f361),
     ("public/uncv/gpac-uncv-rgb.mp4", 5, 0x64b735efc25371d0),
     ("public/vp9.mp4", 12, 0xc0b9c868fa5831a4),
