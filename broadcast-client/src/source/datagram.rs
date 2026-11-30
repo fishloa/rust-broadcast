@@ -12,7 +12,7 @@ use core::time::Duration;
 
 use broadcast_common::stage::Timestamp;
 use broadcast_core::Parse;
-use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE};
+use rtp_packet::payload::mp2t::{self, SyncCheck};
 use rtp_packet::{RtpPacket, SeqValidity, SeqVerdict};
 
 use url::{Host, Url};
@@ -22,19 +22,6 @@ use crate::srt::SrtCallerConfig;
 use crate::udp::{DatagramStats, SSRC_PROBATION, UdpConfig};
 use crate::{Action, Error};
 use broadcast_common::net::{JoinMismatch, MulticastJoin, UdpOptions};
-
-/// RFC 3551 Table 5: static payload type 33 is MP2T, the only RTP payload this source plays.
-pub(crate) const RTP_PAYLOAD_TYPE_MP2T: u8 = 33;
-
-/// `true` when `payload` is a non-empty whole number of TS packets that each start with the sync
-/// byte.
-pub(crate) fn is_aligned_ts(payload: &[u8]) -> bool {
-    !payload.is_empty()
-        && payload.len().is_multiple_of(TS_PACKET_SIZE)
-        && payload
-            .chunks_exact(TS_PACKET_SIZE)
-            .all(|p| p[0] == TS_SYNC_BYTE)
-}
 
 struct Held {
     arrived: Timestamp,
@@ -117,7 +104,7 @@ impl Ingest {
         let mut out = Vec::new();
         if self.rtp {
             self.push_rtp(datagram, now_us, &mut out);
-        } else if is_aligned_ts(datagram) {
+        } else if mp2t::is_aligned_ts(datagram, SyncCheck::Every) {
             out.push(datagram.to_vec());
         } else {
             self.stats.malformed = self.stats.malformed.saturating_add(1);
@@ -172,7 +159,7 @@ impl Ingest {
             self.stats.malformed = self.stats.malformed.saturating_add(1);
             return;
         };
-        if packet.payload_type != RTP_PAYLOAD_TYPE_MP2T || !is_aligned_ts(packet.payload) {
+        if packet.payload_type != mp2t::PAYLOAD_TYPE || !mp2t::is_aligned_ts(packet.payload, SyncCheck::Every) {
             self.stats.malformed = self.stats.malformed.saturating_add(1);
             return;
         }
@@ -563,6 +550,7 @@ impl Datagram {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE};
     use broadcast_core::Serialize;
     use rtp_packet::Ssrc;
 
@@ -578,7 +566,7 @@ mod tests {
     fn rtp(seq: u16, ssrc: u32, payload: &[u8]) -> Vec<u8> {
         let packet = RtpPacket {
             marker: false,
-            payload_type: RTP_PAYLOAD_TYPE_MP2T,
+            payload_type: mp2t::PAYLOAD_TYPE,
             sequence_number: seq.into(),
             timestamp: u32::from(seq) * 90,
             ssrc: Ssrc::new(ssrc),
