@@ -31,9 +31,12 @@ use std::time::Duration;
 use broadcast_core::Parse;
 use dvb_conformance::{ConformanceEvent, ConformanceMonitor, Priority};
 use dvb_si::demux::{SiDemux, SiDemuxConfig};
+use dvb_si::descriptors::service::ServiceType;
+use dvb_si::services::ServiceList;
 use dvb_si::tables::AnyTableSection;
 use dvb_si::tables::pmt::StreamType;
 use mpeg_pes::{PesAssembler, PesPacket};
+use mpeg_ts::bitrate::PcrBitrateEstimator;
 use mpeg_ts::pid::well_known as wk;
 use mpeg_ts::resync::TsResync;
 use mpeg_ts::ts::{SectionReassembler, TS_PACKET_SIZE, TsPacket};
@@ -209,11 +212,11 @@ struct PidEntry {
     stream_type: Option<&'static str>,
     /// Whether this PID has been observed carrying an adaptation-field PCR.
     has_pcr: bool,
-    /// `packets * 188 bytes * 8 / stream_duration_seconds` — the stream
-    /// duration is the PCR/synthetic reference clock at end of capture (the
-    /// same clock the conformance monitor and timing panel use), so this is
-    /// an average over the whole file, not an instantaneous rate. `0.0` when
-    /// the duration is `0` (e.g. a capture too short to advance the clock).
+    /// `packets * 188 bytes * 8 / pcr_span_seconds`, the span being the time
+    /// between the first and last PCR of the PCR PID with the most samples
+    /// (`mpeg_ts::bitrate::PcrBitrateEstimator`), so this is an average over
+    /// the whole file, not an instantaneous rate. `0.0` when no PID has two
+    /// advancing PCRs.
     bitrate_bps: f64,
 }
 
@@ -476,78 +479,28 @@ fn push_timestamp(
 
 // ───────────────────────────── service extraction ─────────────────────────
 
-/// Walk the collected table entries and extract service info from SDT sections.
-///
-/// The JSON shape produced by dvb-si's serde for an SDT is:
-/// `{"sdtSection": { "services": [ { "serviceId": N, "descriptors": [...] } ] }}`
-/// We navigate that structure to pull out service_descriptor fields.
-fn extract_services(tables: &[TableEntry]) -> Vec<ServiceEntry> {
-    let mut services = Vec::new();
+fn service_entries(list: &ServiceList) -> Vec<ServiceEntry> {
+    list.sorted()
+        .into_iter()
+        .filter_map(|info| {
+            Some(ServiceEntry {
+                service_id: info.key.service_id,
+                provider_name: info.provider_name.unwrap_or_default(),
+                service_name: info.service_name.unwrap_or_default(),
+                service_type: service_type_label(info.service_type?),
+            })
+        })
+        .collect()
+}
 
-    for entry in tables {
-        // Only SDT sections (actual or other).
-        let sdt_obj = match entry.section.get("sdtSection") {
-            Some(v) => v,
-            None => continue,
-        };
-
-        let svc_list = match sdt_obj.get("services").and_then(|v| v.as_array()) {
-            Some(a) => a,
-            None => continue,
-        };
-
-        for svc in svc_list {
-            let service_id = svc.get("service_id").and_then(|v| v.as_u64()).unwrap_or(0) as u16;
-
-            let descriptors = match svc.get("descriptors").and_then(|v| v.as_array()) {
-                Some(a) => a,
-                None => continue,
-            };
-
-            for desc in descriptors {
-                // dvb-si serializes ServiceDescriptor as `{"service": {...}}`
-                // (camelCase external tag from the AnyDescriptor enum).
-                let svc_desc = match desc.get("service") {
-                    Some(v) => v,
-                    None => continue,
-                };
-
-                let provider_name = svc_desc
-                    .get("provider_name")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-
-                let service_name = svc_desc
-                    .get("service_name")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-
-                // ServiceType serializes as the Rust variant name by dvb-si serde.
-                let service_type = svc_desc
-                    .get("service_type")
-                    .map(|v| {
-                        if let Some(s) = v.as_str() {
-                            s.to_string()
-                        } else {
-                            v.to_string()
-                        }
-                    })
-                    .unwrap_or_default();
-
-                services.push(ServiceEntry {
-                    service_id,
-                    provider_name,
-                    service_name,
-                    service_type,
-                });
-                break; // one service_descriptor per service entry is enough
-            }
-        }
+/// `ServiceType` as dvb-si's serde shape renders it: the variant name for a
+/// named type, the JSON text of the value otherwise.
+fn service_type_label(service_type: ServiceType) -> String {
+    match serde_json::to_value(service_type) {
+        Ok(serde_json::Value::String(name)) => name,
+        Ok(other) => other.to_string(),
+        Err(_) => String::new(),
     }
-
-    services
 }
 
 // ───────────────────────────── analysis pass ──────────────────────────────
@@ -568,6 +521,8 @@ fn analyze_impl(bytes: &[u8]) -> AnalysisResult {
     let mut subtitles = SubtitleState::new();
 
     let mut pcr_samples: Vec<PcrSample> = Vec::new();
+    let mut pcr_bitrate = PcrBitrateEstimator::new();
+    let mut service_list = ServiceList::new();
     let mut pts_samples: Vec<TimestampSample> = Vec::new();
     let mut scte35_events: Vec<Scte35Entry> = Vec::new();
 
@@ -644,6 +599,7 @@ fn analyze_impl(bytes: &[u8]) -> AnalysisResult {
             && let Some(pcr) = af.pcr
         {
             let pcr_27mhz = pcr.as_27mhz();
+            pcr_bitrate.push(pid, idx, pcr_27mhz);
             pid_stats.entry(pid).or_default().has_pcr = true;
 
             if let Some((anchor_val, anchor_t)) = pcr_anchor
@@ -726,6 +682,7 @@ fn analyze_impl(bytes: &[u8]) -> AnalysisResult {
                         }
                     }
                 }
+                Ok(AnyTableSection::SdtSection(sdt)) => service_list.absorb_sdt_section(sdt),
                 _ => {}
             }
 
@@ -830,37 +787,22 @@ fn analyze_impl(bytes: &[u8]) -> AnalysisResult {
 
     let demux_stats = demux.stats();
     let conformance_stats = conformance.stats();
-    let services = extract_services(&tables);
+    let services = service_entries(&service_list);
 
-    // Bitrate is only meaningful against a REAL elapsed-time duration. When
-    // the capture carries no PCR at all, `clock` never advances from an
-    // actual reference clock — it only ticks forward by a synthetic 1ns
-    // per-packet nudge (just enough to keep the conformance monitor's clock
-    // strictly monotonic, see the loop above), so `clock_seconds` in that
-    // case is on the order of a few microseconds for a whole file. Dividing
-    // real packet bits by that non-duration produces a bitrate off by many
-    // orders of magnitude (observed: ~40 Gbps on a real ~1 Mbps capture) —
-    // reporting it would be actively misleading, not an honest degrade, so
-    // every PID's bitrate is `0.0` (rendered as "—" by the UI) unless at
-    // least one real PCR sample anchored the clock.
-    let has_real_clock = !pcr_samples.is_empty();
+    // Bitrate is only meaningful against a real elapsed time: a capture with
+    // no PCR advancing on any PID has none, so every PID reports 0.0 (the UI
+    // renders "—") rather than a figure derived from the synthetic per-packet
+    // clock nudge above.
+    let pcr_bitrate = pcr_bitrate.best();
     let pid_map: Vec<PidEntry> = pid_stats
         .into_iter()
-        .map(|(pid, acc)| {
-            const TS_PACKET_BITS: f64 = TS_PACKET_SIZE as f64 * 8.0;
-            let bitrate_bps = if has_real_clock && clock_seconds > 0.0 {
-                (acc.packets as f64 * TS_PACKET_BITS) / clock_seconds
-            } else {
-                0.0
-            };
-            PidEntry {
-                pid,
-                packets: acc.packets,
-                kind: acc.role.unwrap_or(PidRole::Other).label(),
-                stream_type: acc.stream_type_name,
-                has_pcr: acc.has_pcr,
-                bitrate_bps,
-            }
+        .map(|(pid, acc)| PidEntry {
+            pid,
+            packets: acc.packets,
+            kind: acc.role.unwrap_or(PidRole::Other).label(),
+            stream_type: acc.stream_type_name,
+            has_pcr: acc.has_pcr,
+            bitrate_bps: pcr_bitrate.map_or(0.0, |b| b.bits_per_second_for(acc.packets)),
         })
         .collect();
 
@@ -1394,7 +1336,8 @@ mod tests {
         // and at least one pixel must be non-fully-transparent — proving the
         // CLUT color mapping actually produced visible pixels, not a blank
         // (all-transparent) buffer.
-        let raw = base64_decode(&preview.rgba_base64);
+        let raw = broadcast_common::base64::base64_decode_strict(&preview.rgba_base64)
+            .expect("canonical base64");
         assert_eq!(raw.len(), (preview.width * preview.height * 4) as usize);
         assert!(
             raw.chunks(4).any(|px| px[3] != 0),
@@ -1406,34 +1349,5 @@ mod tests {
         let value: serde_json::Value =
             serde_json::from_str(&json).expect("analyze() must produce valid JSON");
         assert!(value["subtitles"]["preview"]["width"].as_u64().unwrap() > 0);
-    }
-
-    /// Minimal base64 decoder for the test above only (the encoder lives in
-    /// `subtitle.rs`; std has no built-in base64, and pulling in a crate for
-    /// one test assertion isn't worth it).
-    fn base64_decode(s: &str) -> Vec<u8> {
-        fn val(c: u8) -> Option<u8> {
-            match c {
-                b'A'..=b'Z' => Some(c - b'A'),
-                b'a'..=b'z' => Some(c - b'a' + 26),
-                b'0'..=b'9' => Some(c - b'0' + 52),
-                b'+' => Some(62),
-                b'/' => Some(63),
-                _ => None,
-            }
-        }
-        let mut out = Vec::new();
-        let mut buf = 0u32;
-        let mut bits = 0u32;
-        for &c in s.as_bytes() {
-            let Some(v) = val(c) else { continue };
-            buf = (buf << 6) | u32::from(v);
-            bits += 6;
-            if bits >= 8 {
-                bits -= 8;
-                out.push((buf >> bits) as u8);
-            }
-        }
-        out
     }
 }
