@@ -52,7 +52,7 @@ fn summarize(ev: &DemuxEvent) -> String {
 /// Feed `ts` in chunks of the given sizes (cycled), draining after each feed
 /// (`drain_each`) or only at the end, then `finish()`.
 fn run(ts: &[u8], mut sizes: impl FnMut() -> usize, drain_each: bool) -> Vec<String> {
-    let mut d = StreamingTsDemux::new();
+    let mut d = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut out = Vec::new();
     let mut pos = 0;
     while pos < ts.len() {

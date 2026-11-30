@@ -13,7 +13,9 @@ use rtsp_runtime::MAX_TRACKS;
 use sdp_types::Session as SdpSession;
 use transmux::pipeline::CodecConfig;
 use transmux::rtp::RtpMediaKind;
-use transmux::{RtpLossEvent, RtpStreamDepacketiser, RtpStreamTrack, TrackId, sdp_track};
+use transmux::{
+    RtpLossEvent, RtpStreamDepacketiser, RtpStreamLimits, RtpStreamTrack, TrackId, sdp_track,
+};
 
 use crate::{Error, Event};
 
@@ -29,7 +31,8 @@ struct Declared {
 pub(crate) struct SdpRtp {
     declared: Vec<Declared>,
     depa: RtpStreamDepacketiser,
-    max_loss_events: core::num::NonZeroUsize,
+    /// The caller's depacketiser bounds, kept for a reset.
+    limits: RtpStreamLimits,
     by_payload_type: BTreeMap<u8, TrackId>,
     announced: bool,
     events: Vec<Event>,
@@ -67,25 +70,22 @@ fn declared(sdp: &str) -> Result<Vec<Declared>, Error> {
     Ok(out)
 }
 
-fn depacketiser(
-    tracks: &[Declared],
-    max_loss_events: core::num::NonZeroUsize,
-) -> RtpStreamDepacketiser {
+fn depacketiser(tracks: &[Declared], limits: RtpStreamLimits) -> RtpStreamDepacketiser {
     RtpStreamDepacketiser::new(
         tracks
             .iter()
             .map(|t| RtpStreamTrack::new(t.track_id, t.kind, t.config.clone(), t.clock_rate))
             .collect(),
-        max_loss_events,
+        limits,
     )
 }
 
 impl SdpRtp {
-    pub(crate) fn new(sdp: &str, max_loss_events: core::num::NonZeroUsize) -> Result<Self, Error> {
+    pub(crate) fn new(sdp: &str, limits: RtpStreamLimits) -> Result<Self, Error> {
         let tracks = declared(sdp)?;
         Ok(Self {
-            depa: depacketiser(&tracks, max_loss_events),
-            max_loss_events,
+            depa: depacketiser(&tracks, limits),
+            limits,
             by_payload_type: tracks
                 .iter()
                 .map(|t| (t.payload_type, t.track_id))
@@ -171,7 +171,7 @@ impl SdpRtp {
 
     pub(crate) fn reset(&mut self) {
         self.flush();
-        self.depa = depacketiser(&self.declared, self.max_loss_events);
+        self.depa = depacketiser(&self.declared, self.limits);
         self.announced = false;
     }
 

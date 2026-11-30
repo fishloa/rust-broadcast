@@ -144,6 +144,7 @@ fn client_ingests_classic_ts_segment_hls_end_to_end() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(PLAYLIST_URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
     ));
     let outputs = drive_to_end(&mut client);
 
@@ -343,6 +344,7 @@ fn drive_in_memory(playlist: &str, segments: &[(&str, Vec<u8>)]) -> Vec<Output> 
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(PLAYLIST_URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
     ));
     let mut outputs = Vec::new();
     loop {
@@ -548,6 +550,7 @@ fn duplicate_ts_segment_delivery_emits_samples_once() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(PLAYLIST_URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
     ));
     while client.poll().is_some() {}
     client
@@ -719,6 +722,7 @@ fn an_unsupported_stream_is_reported_dropped_and_contributes_no_samples() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse("http://fixture/one.m3u8").expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
     ));
     let id = one_segment_request(&mut client, "index0.ts");
     client.on_resource(id, &patched).expect("demux");
@@ -768,6 +772,7 @@ fn a_pid_the_pmt_declares_but_the_segment_never_sends_is_released_at_its_end() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse("http://fixture/two.m3u8").expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
     ));
     let playlist = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n\
 #EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:2.0,\nindex0.ts\n#EXTINF:1.0,\nindex1.ts\n";

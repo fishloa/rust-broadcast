@@ -51,7 +51,7 @@ fn bare_demuxer_oracle() {
     else {
         return;
     };
-    let mut d = transmux::StreamingTsDemux::new();
+    let mut d = transmux::StreamingTsDemux::new(test_harness::collect::ts_limits());
     let _ = d.feed(&bytes);
     let mut total = 0;
     let mut tracks = std::collections::BTreeSet::new();

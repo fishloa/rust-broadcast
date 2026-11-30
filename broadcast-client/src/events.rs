@@ -1639,6 +1639,12 @@ impl Config {
         )
     }
 
+    pub(crate) fn rtp_limits(&self) -> Result<transmux::RtpStreamLimits, crate::Error> {
+        let mut limits = self.ts_http.rtp;
+        limits.max_loss_events = self.loss_event_bound()?;
+        Ok(limits)
+    }
+
     pub(crate) fn output_bound(&self) -> Result<core::num::NonZeroUsize, crate::Error> {
         core::num::NonZeroUsize::new(self.max_queued_bytes).ok_or(crate::Error::InvalidConfig(
             crate::error::ConfigField::MaxQueuedBytes,

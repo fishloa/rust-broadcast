@@ -186,7 +186,7 @@ fn synth_ts(params: &ParamSets, idr: &[u8], steps: &[u32]) -> Vec<u8> {
 
 fn check(ts: &[u8]) -> Vec<media_doctor::Finding> {
     let mut report = Report::with_cap(10_000);
-    FpsCadenceCheck.run(ts, &mut report);
+    FpsCadenceCheck::new(test_harness::collect::ts_limits()).run(ts, &mut report);
     report
         .findings()
         .iter()

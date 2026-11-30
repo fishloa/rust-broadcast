@@ -426,7 +426,7 @@ fn mid_gop_afd_change_through_the_demuxer() {
         assert_eq!(display.sample_aspect_ratio(), Some((64, 45)));
     }
 
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(crate::ts_demux::test_limits());
     demux.feed(&ts).expect("valid timing");
     demux.finish().expect("valid timing");
     let mut events = Vec::new();

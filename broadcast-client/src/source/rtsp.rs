@@ -16,8 +16,8 @@ use crate::tshttp::StarveKind;
 use crate::tshttp::TsHttpConfig as TsConfig;
 use rtsp_runtime::{ClientEvent, ClientSession, Credentials, Method, PlayPlan, StatusCode};
 use transmux::{
-    AlignOut, CodecConfig, RtpLossEvent, RtpStreamDepacketiser, RtpStreamTrack, Sample,
-    TrackAligner, TrackId,
+    AlignOut, CodecConfig, RtpLossEvent, RtpStreamDepacketiser, RtpStreamLimits, RtpStreamTrack,
+    Sample, TrackAligner, TrackId,
 };
 use url::{Host, Url};
 
@@ -89,8 +89,11 @@ enum Phase {
 }
 
 pub(crate) struct RtspSource {
+    /// The caller's depacketiser bounds.
+    rtp_limits: RtpStreamLimits,
+    /// The caller's bound on samples the aligner holds.
+    align_held_samples: usize,
     original_url: Url,
-    max_loss_events: core::num::NonZeroUsize,
     max_redirects: u32,
     redirects: u32,
     credentials_in_scope: bool,
@@ -193,8 +196,13 @@ impl RtspSource {
         let _ = request_url.set_username("");
         let _ = request_url.set_password(None);
         let mut me = Self {
+            rtp_limits: {
+                let mut limits = cfg.rtp;
+                limits.max_loss_events = max_loss_events;
+                limits
+            },
+            align_held_samples: cfg.rtp_align_held_samples,
             original_url: request_url.clone(),
-            max_loss_events,
             max_redirects,
             redirects: 0,
             credentials_in_scope: true,
@@ -945,7 +953,7 @@ impl RtspSource {
                 .filter(|t| !t.dropped)
                 .map(|t| RtpStreamTrack::new(t.track_id, t.kind, t.config.clone(), t.clock_rate))
                 .collect(),
-            self.max_loss_events,
+            self.rtp_limits,
         ));
         self.malformed_rtcp_reported = false;
         self.provisional_reported = false;
@@ -962,6 +970,7 @@ impl RtspSource {
                     )
                 })
                 .collect::<Vec<_>>(),
+            self.align_held_samples,
         );
         self.send(Req::Play)
     }
@@ -1680,7 +1689,7 @@ mod tests {
                 placeholder_avc(),
                 broadcast_core::timescale::Timescale::try_new(90_000).expect("timescale"),
             )],
-            core::num::NonZeroUsize::MAX,
+            test_harness::collect::rtp_limits(),
         ));
         source.cfg.stall_notice = Duration::from_secs(5);
         source.cfg.stall_reconnect = Duration::from_secs(1_000_000);
@@ -1721,7 +1730,7 @@ mod tests {
                 placeholder_avc(),
                 broadcast_core::timescale::Timescale::try_new(90_000).expect("timescale"),
             )],
-            core::num::NonZeroUsize::MAX,
+            test_harness::collect::rtp_limits(),
         ));
         source.tracks_dirty = true;
         source.announce_tracks();

@@ -432,7 +432,7 @@ fn avc_ts(spec: TrackSpec, access_units: &[Vec<u8>]) -> Vec<u8> {
 
 /// Every video `DisplayChanged`, as `(initial, coded width)`.
 fn display_changes(ts: &[u8]) -> Vec<(bool, Option<u32>)> {
-    let mut demux = transmux::StreamingTsDemux::new();
+    let mut demux = transmux::StreamingTsDemux::new(test_harness::collect::ts_limits());
     demux.feed(ts).expect("feed");
     demux.finish().expect("finish");
     let mut out = Vec::new();

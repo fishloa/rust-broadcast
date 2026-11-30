@@ -232,13 +232,35 @@ pub enum MatroskaInput<'a> {
 
 /// Configuration for [`MatroskaDemux`].
 #[non_exhaustive]
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct MatroskaDemuxConfig {
     limits: Limits,
     total_len: Option<u64>,
+    max_held_bytes: usize,
 }
 
 impl MatroskaDemuxConfig {
+    /// A configuration with the caller's `max_held_bytes`: the most bytes of
+    /// Blocks the tracks may hold while an earlier-declared track has not
+    /// been announced (announcements follow declaration order). Past it the
+    /// silent tracks are announced from their declared config, or dropped
+    /// and reported when their config needs a frame they have not sent, and
+    /// the held Blocks flow.
+    #[must_use]
+    pub fn new(max_held_bytes: usize) -> Self {
+        Self {
+            limits: Limits::default(),
+            total_len: None,
+            max_held_bytes,
+        }
+    }
+
+    /// The caller's bound on Blocks held before an earlier track announces.
+    #[must_use]
+    pub fn max_held_bytes(&self) -> usize {
+        self.max_held_bytes
+    }
+
     /// Set the hostile-input caps.
     #[must_use]
     pub fn with_limits(mut self, limits: Limits) -> Self {
@@ -323,6 +345,8 @@ struct TrackState {
     announced: bool,
     emitted: bool,
     abandoned: bool,
+    /// Announced without a frame: the hold bound released it.
+    released: bool,
     nominal: Option<u64>,
     blocks: VecDeque<HeldBlock>,
     held_bytes: usize,
@@ -670,6 +694,7 @@ impl MatroskaDemux {
                 announced: false,
                 emitted: false,
                 abandoned: false,
+                released: false,
                 nominal: (default_duration_ir > 0).then_some(default_duration_ir),
                 blocks: VecDeque::new(),
                 held_bytes: 0,
@@ -744,7 +769,9 @@ impl MatroskaDemux {
                 self.tracks[index].emitted = true;
                 continue;
             }
-            if !self.tracks[index].announced || !self.tracks[index].has_frames() {
+            if !self.tracks[index].announced
+                || !(self.tracks[index].has_frames() || self.tracks[index].released)
+            {
                 break;
             }
             let track = &mut self.tracks[index];
@@ -810,7 +837,42 @@ impl MatroskaDemux {
         self.tracks[index].push_frame(&block, data, cap, &mut self.events)?;
         self.flush_announcements();
         self.tracks[index].drain(cap, true, &mut self.events)?;
+        self.bound_hold()?;
         self.maybe_resolve();
+        Ok(())
+    }
+
+    /// Keep the Blocks held behind a silent earlier track within the caller's
+    /// [`MatroskaDemuxConfig::max_held_bytes`]: past it, every track not yet
+    /// emitted is announced from what it declared, or dropped when it cannot
+    /// be, and every track drains.
+    fn bound_hold(&mut self) -> Result<()> {
+        let held = self
+            .tracks
+            .iter()
+            .filter(|track| !track.emitted)
+            .fold(0usize, |sum, track| sum.saturating_add(track.held_bytes));
+        if held <= self.config.max_held_bytes {
+            return Ok(());
+        }
+        for index in 0..self.tracks.len() {
+            let track = &mut self.tracks[index];
+            if track.emitted || track.abandoned {
+                continue;
+            }
+            if track.announced {
+                track.released = true;
+            } else {
+                track.blocks.clear();
+                track.held_bytes = 0;
+                self.abandon(index, AbandonReason::BudgetExceeded);
+            }
+        }
+        self.flush_announcements();
+        let cap = self.config.limits.max_element_bytes();
+        for index in 0..self.tracks.len() {
+            self.tracks[index].drain(cap, true, &mut self.events)?;
+        }
         Ok(())
     }
 
@@ -1572,7 +1634,7 @@ mod tests {
     fn media_of(bytes: &[u8]) -> Media {
         let total = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         let mut demux =
-            MatroskaDemux::seekable(MatroskaDemuxConfig::default().with_total_len(Some(total)));
+            MatroskaDemux::seekable(MatroskaDemuxConfig::new(64 << 20).with_total_len(Some(total)));
         loop {
             let demand = demux.demand();
             let Some(offset) = demand.offset else {

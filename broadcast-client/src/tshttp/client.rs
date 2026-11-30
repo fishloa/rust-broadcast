@@ -1,10 +1,9 @@
 use alloc::collections::VecDeque;
 use alloc::string::String;
-use core::num::NonZeroUsize;
 use core::time::Duration;
 
 use broadcast_core::damage::DamagePolicy;
-use transmux::{DemuxEvent, StreamingTsDemux};
+use transmux::{DemuxEvent, StreamingTsDemux, TsDemuxLimits};
 
 use crate::tshttp::config::Config;
 use crate::tshttp::events::{Action, Event};
@@ -19,7 +18,7 @@ pub struct TsHttpClient {
     demux: StreamingTsDemux,
     opens: u64,
     /// The caller's PES unit ceiling, carried across a reconnect's fresh demux.
-    max_pes_unit_bytes: Option<NonZeroUsize>,
+    ts_demux: TsDemuxLimits,
     /// The caller's decision about each damage report, kept here so a drain
     /// applies it without borrowing the event queue as well.
     damage_policy: DamagePolicy,
@@ -76,15 +75,15 @@ impl TsHttpClient {
         now: Timestamp,
         seed: u64,
     ) -> Self {
-        let max_pes_unit_bytes = config.max_pes_unit_bytes;
+        let ts_demux = config.ts_demux;
         let damage_policy = config.damage_policy.clone();
         let policy = TsHttpPolicy::with_seed(url, config, now, seed);
         let opens = policy.open_count();
         Self {
             policy,
-            demux: StreamingTsDemux::new().with_max_pes_unit_bytes(max_pes_unit_bytes),
+            demux: StreamingTsDemux::new(ts_demux),
             opens,
-            max_pes_unit_bytes,
+            ts_demux,
             damage_policy,
         }
     }
@@ -93,7 +92,7 @@ impl TsHttpClient {
         let opens = self.policy.open_count();
         if opens != self.opens {
             self.opens = opens;
-            self.demux = StreamingTsDemux::new().with_max_pes_unit_bytes(self.max_pes_unit_bytes);
+            self.demux = StreamingTsDemux::new(self.ts_demux);
         }
     }
 

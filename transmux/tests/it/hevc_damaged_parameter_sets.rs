@@ -90,7 +90,7 @@ fn clean_config() -> CodecConfig {
 }
 
 fn feed(ts: &[u8]) -> (usize, Vec<CodecConfig>, bool) {
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut invalid = 0usize;
     let mut configs = Vec::new();
     let drain = |demux: &mut StreamingTsDemux,

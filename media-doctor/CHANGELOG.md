@@ -31,6 +31,7 @@
 
 ### Breaking
 
+- `FpsCadenceCheck::new(limits)`, `payload::TsPayloadDecoder::new(limits, ..)` and `payload::decode_ts(ts, limits, ..)` take the TS demux bounds (`transmux::TsDemuxLimits`); the CLI uses no PES ceiling, 4 MiB per PID, 64 MiB across PIDs and 4 MiB unattributed (#4378).
 - The NAL and Annex B helpers (`NalCodec`, `nal_unit_type`, `is_keyframe_nal`, `iter_annexb_nals`, `iter_length_prefixed_nals_with`) now come from `broadcast-bitstream`, the new codec-bitstream layer below the muxing hub; the crate gains that dependency.
 - The wire-format contract types now come from `broadcast-core`.
 

@@ -27,7 +27,7 @@ fn detect(fixture: &str, test: &str) -> Option<Vec<DetectedCaption>> {
         .expect("fixture has an H.264 track");
     let mut detector = CaptionDetector::for_config(video.config()).expect("AVC has a detector");
     for sample in &video.samples {
-        detector.observe(&sample.data);
+        detector.observe(&sample.data, &mut broadcast_bitstream::Findings::new());
     }
     Some(detector.detected())
 }
@@ -278,9 +278,25 @@ fn for_config_selects_each_caption_carriage_and_refuses_others() {
 fn hevc_for_config_detects_cc1_through_a_real_prefix_sei() {
     let config = hevc_config();
     let mut detector = CaptionDetector::for_config(&config).expect("HEVC has a detector");
-    assert!(detector.observe(&hevc_cc1_sample()));
+    assert!(detector.observe(
+        &hevc_cc1_sample(),
+        &mut broadcast_bitstream::Findings::new()
+    ));
     assert_eq!(
         detector.detected(),
         vec![DetectedCaption::Cea608(Cea608Channel::Cc1)]
     );
+}
+
+/// The detector keeps no finding: each sample's malformed caption SEI goes to
+/// the caller's sink with that sample (#4346).
+#[test]
+fn each_malformed_sei_is_handed_back_with_its_sample() {
+    let mut detector = CaptionDetector::for_config(&hevc_config()).expect("HEVC has a detector");
+    let malformed = [0x00, 0x00, 0x00, 0x05, 0x4E, 0x01, 0x04, 0x10, 0x01];
+    for _ in 0..10_000 {
+        let mut findings = broadcast_bitstream::Findings::new();
+        detector.observe(&malformed, &mut findings);
+        assert_eq!(findings.len(), 1);
+    }
 }

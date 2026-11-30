@@ -37,7 +37,7 @@ fn event_is_serialize_only() {
 
 #[test]
 fn demux_event_serializes_as_its_bare_tag() {
-    let mut d = StreamingTsDemux::new();
+    let mut d = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let _ = d.feed(&test_fixtures::read("ts/h264-aac.ts"));
     let ev = std::iter::from_fn(|| d.poll_event())
         .next()

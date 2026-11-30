@@ -507,6 +507,34 @@ fn media_from_stage(
     Ok(media)
 }
 
+/// The RTP depacketiser bounds the test suites run with: the 4 MiB access-unit
+/// buffer, 256-unit reorder window and 16-packet reorder depth the
+/// depacketiser used before they became the caller's.
+#[must_use]
+pub const fn rtp_limits() -> transmux::RtpStreamLimits {
+    transmux::RtpStreamLimits::new(4 << 20, 256, 16, core::num::NonZeroUsize::MAX)
+}
+
+/// The RTP aligner's hold bound the test suites run with: the 256 samples it
+/// used before it became the caller's.
+pub const ALIGN_HELD_SAMPLES: usize = 256;
+
+/// The Transport Stream bounds the test suites run with: no PES ceiling, the
+/// 4 MiB per-PID probe backlog and 4 MiB unattributed buffer the demuxer used
+/// before they became the caller's, and no total across PIDs.
+#[must_use]
+pub const fn ts_limits() -> transmux::TsDemuxLimits {
+    transmux::TsDemuxLimits::new(None, 4 << 20, usize::MAX, 4 << 20)
+}
+
+/// The Program Stream bounds the test suites run with: the `transmux` CLI's
+/// values (a 1 MiB probe, 4096 samples or 256 MiB held per stream, a 64 MiB
+/// largest access unit, the conformant PES maximum).
+#[must_use]
+pub const fn ps_limits() -> transmux::PsDemuxLimits {
+    transmux::PsDemuxLimits::new(1 << 20, 4096, 256 << 20, 64 << 20, mpeg_ps::PsLimits::new())
+}
+
 /// Drive [`StreamingPsDemux`](transmux::StreamingPsDemux) over a whole
 /// in-memory Program Stream image, feeding it in `chunk`-sized pieces, and fold
 /// its events into a [`Collected`].
@@ -525,7 +553,7 @@ pub fn media_from_ps_with_policy(
     policy: broadcast_core::damage::DamagePolicy,
 ) -> Result<Collected, transmux::Error> {
     let chunk = chunk.max(1);
-    let mut demux = transmux::StreamingPsDemux::new().with_damage_policy(policy);
+    let mut demux = transmux::StreamingPsDemux::new(ps_limits()).with_damage_policy(policy);
     for piece in bytes.chunks(chunk) {
         demux.feed(piece, broadcast_common::stage::Timestamp::ZERO)?;
     }
@@ -578,7 +606,7 @@ pub fn media_from_ts_with_policy(
     afd: AfdPersistence,
     policy: broadcast_core::damage::DamagePolicy,
 ) -> Result<Collected, transmux::Error> {
-    let mut demux = StreamingTsDemux::new()
+    let mut demux = StreamingTsDemux::new(ts_limits())
         .with_afd_persistence(afd)
         .with_strict_pmt_order()
         .with_damage_policy(policy);
@@ -1266,7 +1294,7 @@ pub fn media_from_matroska_with_policy(
 ) -> Result<Collected, transmux::Error> {
     use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
     let total_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    let config = MatroskaDemuxConfig::default().with_total_len(Some(total_len));
+    let config = MatroskaDemuxConfig::new(64 << 20).with_total_len(Some(total_len));
     let mut demux = match mode {
         CollectMode::Seekable => MatroskaDemux::seekable(config),
         CollectMode::Sequential { .. } => MatroskaDemux::sequential(config),
@@ -1469,7 +1497,7 @@ pub fn media_from_rtp_with_events(
         };
         tracks.push(RtpStreamTrack::new(track_id, stream.kind, config, clock));
     }
-    let mut depack = RtpStreamDepacketiser::new(tracks, core::num::NonZeroUsize::MAX);
+    let mut depack = RtpStreamDepacketiser::new(tracks, rtp_limits());
     let mut per_track: Vec<Vec<Sample>> = vec![Vec::new(); streams.len()];
     for (index, stream) in streams.iter().enumerate() {
         let track_id = TrackId::new(u32::try_from(index).unwrap_or(u32::MAX).saturating_add(1));

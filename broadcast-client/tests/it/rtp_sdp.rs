@@ -105,7 +105,7 @@ fn three_access_units_yield_two_completed_samples_idr_first() {
 }
 
 /// Packets after a gap that exhaust the depacketiser's reorder window
-/// (`DEFAULT_REORDER_DEPTH`), the point where a lost sequence number is decided.
+/// (`RtpStreamLimits::reorder_depth`), the point where a lost sequence number is decided.
 const WINDOW_PAST_THE_GAP: u16 = 20;
 
 fn damage_of(host: &UdpHost) -> Vec<broadcast_core::damage::Damage> {

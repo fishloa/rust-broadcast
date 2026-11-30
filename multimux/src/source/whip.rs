@@ -133,6 +133,12 @@ const MAX_PENDING_LOSS_EVENTS: std::num::NonZeroUsize =
     };
 const MAX_PENDING_LOSS_EVENTS_COUNT: usize = 64;
 
+/// The depacketiser bounds of a WHIP input: a 4 MiB access-unit buffer, a
+/// 256-unit reorder window, a 16-packet reorder depth, and
+/// [`MAX_PENDING_LOSS_EVENTS`] pending loss signals.
+const RTP_LIMITS: transmux::RtpStreamLimits =
+    transmux::RtpStreamLimits::new(4 * 1024 * 1024, 256, 16, MAX_PENDING_LOSS_EVENTS);
+
 /// The `avcC` record's `lengthSizeMinusOne` for the AVCC-style 4-byte NAL
 /// length prefix [`RtpStreamDepacketiser::push`] emits
 /// (ISO/IEC 14496-15:2017 §5.3.4.1.1).
@@ -1222,7 +1228,7 @@ impl WhipIngestSession {
                 spec.config.clone(),
                 spec.timescale,
             )],
-            MAX_PENDING_LOSS_EVENTS,
+            RTP_LIMITS,
         );
         let control = SessionControl::new();
         WhipIngestSession {
@@ -1307,7 +1313,7 @@ impl WhipIngestSession {
         WhipIngestSession {
             socket: admitted.socket,
             media: parking_lot::Mutex::new(Some(admitted.media)),
-            depacketiser: RtpStreamDepacketiser::new(tracks, MAX_PENDING_LOSS_EVENTS),
+            depacketiser: RtpStreamDepacketiser::new(tracks, RTP_LIMITS),
             pt_to_track,
             clock_rate_by_track,
             captured,

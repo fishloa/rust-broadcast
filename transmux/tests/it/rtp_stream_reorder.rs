@@ -37,7 +37,7 @@ fn video_durations(skip_aus: usize) -> (Vec<(i64, u32)>, Vec<i64>) {
             track.spec.config.clone(),
             timescale(VIDEO_CLOCK_RATE),
         )],
-        core::num::NonZeroUsize::MAX,
+        test_harness::collect::rtp_limits(),
     );
     let mut samples = Vec::new();
     let mut au_index = 0usize;
