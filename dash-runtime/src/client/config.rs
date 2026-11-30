@@ -185,7 +185,8 @@ pub struct PullLimitsError {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct PullLimits {
-    /// Video Representation selection limits ([`abr::Policy`]).
+    /// Video Representation selection limits
+    /// ([`broadcast_common::abr::Policy`]).
     pub policy: broadcast_common::abr::Policy,
     /// Preferred audio language (BCP 47); the first AdaptationSet whose
     /// `@lang` matches by prefix and whose Role is not
