@@ -9,6 +9,7 @@ fn config() -> HlsClientConfig {
     HlsClientConfig::new(
         Url::parse("http://origin/live/media.m3u8").expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
     )

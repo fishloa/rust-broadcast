@@ -346,7 +346,7 @@ impl Datagram {
         url: &Url,
         config: &UdpConfig,
         rtp: bool,
-        max_loss_events: core::num::NonZeroUsize,
+        rtp_limits: transmux::RtpStreamLimits,
     ) -> Result<Self, Error> {
         let scheme = if rtp { "rtp" } else { "udp" };
         let ip = match url.host() {
@@ -389,8 +389,7 @@ impl Datagram {
         })?;
         let kind = match config.sdp.as_deref() {
             Some(sdp) if rtp => Kind::Sdp(Box::new(crate::source::rtp_sdp::SdpRtp::new(
-                sdp,
-                max_loss_events,
+                sdp, rtp_limits,
             )?)),
             Some(_) => return Err(Error::InvalidConfig(crate::error::ConfigField::UdpSdp)),
             None => Kind::Udp(Ingest::new(rtp, config)),

@@ -31,7 +31,7 @@ struct Run {
 }
 
 fn run(data: &[u8]) -> Run {
-    let mut d = StreamingTsDemux::new();
+    let mut d = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut r = Run {
         first_sample_byte: None,
         before_finish_samples: 0,
@@ -111,7 +111,7 @@ fn test_062_delivers_before_finish() {
 type PerPid = BTreeMap<u16, Vec<(Option<i64>, Vec<u8>)>>;
 
 fn per_source_pid(data: &[u8], strict: bool, chunk: usize) -> PerPid {
-    let mut d = StreamingTsDemux::new();
+    let mut d = StreamingTsDemux::new(test_harness::collect::ts_limits());
     if strict {
         d = d.with_strict_pmt_order();
     }
@@ -171,7 +171,7 @@ fn strict_pmt_order_keeps_the_head_of_line_wait() {
     else {
         return;
     };
-    let mut d = StreamingTsDemux::new().with_strict_pmt_order();
+    let mut d = StreamingTsDemux::new(test_harness::collect::ts_limits()).with_strict_pmt_order();
     let mut before_finish = 0usize;
     for ch in data.chunks(CHUNK) {
         d.feed(ch).expect("valid timing");
@@ -196,7 +196,7 @@ fn release_silent_heads_unblocks_a_unit_whose_declared_video_never_came() {
         let data = test_fixtures::read(rel);
         let data = &data[..data.len() / 188 * 188];
 
-        let mut waiting = StreamingTsDemux::new();
+        let mut waiting = StreamingTsDemux::new(test_harness::collect::ts_limits());
         waiting.feed(data).expect("valid timing");
         assert_eq!(
             samples_after(&mut waiting),
@@ -204,7 +204,7 @@ fn release_silent_heads_unblocks_a_unit_whose_declared_video_never_came() {
             "{rel}: nothing before finish"
         );
 
-        let mut released = StreamingTsDemux::new();
+        let mut released = StreamingTsDemux::new(test_harness::collect::ts_limits());
         released.feed(data).expect("valid timing");
         released.release_silent_heads().expect("valid timing");
         assert!(
@@ -221,7 +221,7 @@ fn restart_timeline_keeps_tracks_and_ids_across_the_seam() {
     let half = data.len() / 188 / 2 * 188;
 
     let collect = |restart: bool| {
-        let mut d = StreamingTsDemux::new();
+        let mut d = StreamingTsDemux::new(test_harness::collect::ts_limits());
         let mut added = Vec::new();
         let mut samples: BTreeMap<u32, usize> = BTreeMap::new();
         let mut drain = |d: &mut StreamingTsDemux| {

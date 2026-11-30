@@ -147,12 +147,12 @@ impl HlsSource {
             HlsClientConfig::new(
                 url.clone(),
                 config.output_bound()?,
+                config.ts_http.ts_demux,
                 config.hls_limits,
                 config.hls_bounds,
             )
             .with_variant_policy(config.variant_policy.clone())
-            .with_damage_policy(config.damage_policy.clone())
-            .with_max_pes_unit_bytes(config.ts_http.max_pes_unit_bytes),
+            .with_damage_policy(config.damage_policy.clone()),
         );
         let backoff = Backoff::new(&config.backoff, seed)
             .map_err(|_| Error::InvalidConfig(crate::error::ConfigField::Backoff))?;

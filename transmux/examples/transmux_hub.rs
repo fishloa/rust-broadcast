@@ -35,6 +35,11 @@ use transmux::{
     CmafMuxStage, DemuxEvent, FragmentCut, StreamingTsDemux, TrackSpec, VIDEO_CLOCK_TIMESCALE,
 };
 
+/// This program's Transport Stream bounds: no PES ceiling, 4 MiB of probe
+/// backlog per PID, 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed.
+const TS_LIMITS: transmux::TsDemuxLimits =
+    transmux::TsDemuxLimits::new(None, 4 << 20, 64 << 20, 4 << 20);
+
 /// Size of one bounded read from the input file.
 const READ_BUF: usize = 64 * 1024;
 
@@ -105,7 +110,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for spec in &specs {
         mux.feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)?;
     }
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(TS_LIMITS);
     let mut tracks: Vec<TrackSummary> = specs
         .iter()
         .map(|spec| TrackSummary {
@@ -219,7 +224,7 @@ fn pump(
 /// first sample (and, when it emits `TracksResolved` early, just that far).
 fn first_pass_specs(path: &PathBuf) -> Result<Vec<TrackSpec>, Box<dyn std::error::Error>> {
     let mut file = std::fs::File::open(path)?;
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(TS_LIMITS);
     let mut specs: Vec<TrackSpec> = Vec::new();
     let mut buf = [0u8; READ_BUF];
     loop {

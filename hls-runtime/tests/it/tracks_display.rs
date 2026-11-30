@@ -16,6 +16,7 @@ fn drive_ts(bytes: &[u8]) -> Vec<Output> {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(PLAYLIST_URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
     ));
@@ -45,6 +46,7 @@ fn drive_fmp4(playlist: &str) -> Vec<Output> {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(PLAYLIST_URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
     ));
@@ -105,7 +107,7 @@ fn ts_tracks_match_oracle() {
         None => panic!("no Tracks emitted"),
     };
 
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     demux.feed(&bytes).expect("valid timing");
     demux.finish().expect("valid timing");
     let mut oracle: Vec<(TrackId, String, u32)> = Vec::new();
@@ -272,6 +274,7 @@ fn fmp4_new_init_with_changed_specs_re_emits_tracks() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(PLAYLIST_URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
     ));

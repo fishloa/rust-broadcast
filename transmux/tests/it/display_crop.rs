@@ -148,7 +148,7 @@ fn read(fixture: &str) -> Option<Vec<u8>> {
 
 fn streaming_specs(data: &[u8]) -> Vec<transmux::TrackSpec> {
     use transmux::ts_demux::{DemuxEvent, StreamingTsDemux};
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut specs = Vec::new();
     for chunk in data.chunks(188 * 512) {
         demux.feed(chunk).expect("valid timing");

@@ -78,6 +78,7 @@ fn demuxing_a_segment_allocates_nothing_near_its_length() {
     let mut client = HlsClient::new(HlsClientConfig::new(
         Url::parse(PLAYLIST_URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
         broadcast_hls::limits::Limits::default(),
         bounds(),
     ));

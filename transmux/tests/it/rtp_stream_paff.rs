@@ -140,7 +140,7 @@ fn field_pictures_use_a_depth_widened_for_fields() {
             config(),
             timescale(90_000),
         )],
-        core::num::NonZeroUsize::MAX,
+        test_harness::collect::rtp_limits(),
     );
     let mut samples = Vec::new();
     let mut seq = 0u16;

@@ -24,6 +24,7 @@ fn relative_uris_resolve_against_the_playlist_base_not_the_request_url() {
     let mut control = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(ORIGIN_URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
     ));
@@ -41,6 +42,7 @@ fn relative_uris_resolve_against_the_playlist_base_not_the_request_url() {
         hls_runtime::client::HlsClientConfig::new(
             Url::parse(ORIGIN_URL).expect("URL"),
             core::num::NonZeroUsize::MAX,
+            test_harness::collect::ts_limits(),
             crate::client_bounds::limits(),
             crate::client_bounds::bounds(),
         )

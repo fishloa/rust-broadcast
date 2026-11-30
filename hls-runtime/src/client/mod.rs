@@ -36,9 +36,12 @@
 //! use hls_runtime::client::{Action, HlsClient};
 //! use url::Url;
 //!
+//! // The caller's bounds for classic-TS segments.
+//! let ts_limits = transmux::TsDemuxLimits::new(None, 4 << 20, 64 << 20, 4 << 20);
 //! let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
 //!     Url::parse("http://origin/live/stream.m3u8").unwrap(),
 //!     core::num::NonZeroUsize::MAX,
+//!     ts_limits,
 //!     broadcast_hls::limits::Limits::default(),
 //!     hls_runtime::client::ClientBounds {
 //!         max_pending_keyed_bytes: 1 << 20,

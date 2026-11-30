@@ -130,7 +130,9 @@ impl Mp4DemuxConfig {
 
     /// Set the largest byte range one sample request may cover. `None` (the
     /// default) requests exactly one sample at a time; the library never picks
-    /// a window itself.
+    /// a window itself. A sequential stage emits a batch of samples once it
+    /// spans this window (or the reader's `max_need_bytes` when `None`), and
+    /// as soon as the batch is buffered and the next sample is not.
     #[must_use]
     pub fn with_read_window(mut self, read_window: Option<NonZeroUsize>) -> Self {
         self.read_window = read_window;
@@ -238,6 +240,8 @@ pub struct Mp4Demux {
     staged: Option<OwnedStep>,
     structure: Option<ByteRange>,
     batch: Vec<SampleRef>,
+    /// The byte span of `batch`, kept as samples join it.
+    batch_span: Option<(u64, u64)>,
     batch_range: Option<ByteRange>,
     buf: BytesMut,
     buf_start: u64,
@@ -287,6 +291,7 @@ impl Mp4Demux {
             staged: None,
             structure: None,
             batch: Vec::new(),
+            batch_span: None,
             batch_range: None,
             buf: BytesMut::new(),
             buf_start: 0,
@@ -354,7 +359,7 @@ impl Mp4Demux {
         self.staged = None;
         self.structure = None;
         self.batch_range = None;
-        self.batch.clear();
+        self.clear_batch();
         let result = self.reader.end_of_unit(unit_end).map_err(Error::from);
         let pumped = result.and_then(|()| self.pump());
         self.buf = BytesMut::with_capacity(SEGMENT_END_RETAINED_CAPACITY);
@@ -392,7 +397,7 @@ impl Mp4Demux {
                     SourceMode::Seekable => {
                         if self.eof {
                             self.push_truncated(range.offset);
-                            self.batch.clear();
+                            self.clear_batch();
                             continue;
                         }
                         self.batch_range = Some(range);
@@ -438,15 +443,16 @@ impl Mp4Demux {
                 OwnedStep::Sample(sref) => {
                     // Data in another file was reported at its `dref`; a
                     // dropped track's samples are not read.
-                    if sref.location == SampleLocation::External
-                        || self.track_position(sref.track).is_none()
+                    let Some(position) = self.track_position(sref.track) else {
+                        continue;
+                    };
+                    if sref.location == SampleLocation::External || self.tracks[position].abandoned
                     {
                         continue;
                     }
                     if sref.encryption_group.is_some() {
-                        return Err(Error::UnsupportedFeature(
-                            "seig sample-group key rotation is not decrypted",
-                        ));
+                        self.drop_rotated_key_track(position);
+                        continue;
                     }
                     if !self.on_sample(sref)? {
                         return Ok(());
@@ -678,7 +684,7 @@ impl Mp4Demux {
         match self.source {
             SourceMode::Seekable => {
                 if self.batch.is_empty() {
-                    self.batch.push(sref);
+                    self.push_batch(sref);
                     if self.config.read_window.is_none() {
                         self.seal_batch();
                         return Ok(false);
@@ -686,7 +692,7 @@ impl Mp4Demux {
                     return Ok(true);
                 }
                 if self.can_merge(&sref) {
-                    self.batch.push(sref);
+                    self.push_batch(sref);
                     if self.batch.len() >= self.batch_limit() {
                         self.seal_batch();
                         return Ok(false);
@@ -699,7 +705,7 @@ impl Mp4Demux {
             }
             SourceMode::Sequential => {
                 if self.batch.is_empty() {
-                    self.batch.push(sref);
+                    self.push_batch(sref);
                     return Ok(true);
                 }
                 let (start, end) = self
@@ -708,12 +714,16 @@ impl Mp4Demux {
                 let union_start = start.min(sref.offset);
                 let union_end = end.max(sample_end(&sref));
                 let cap = self.config.limits.max_need_bytes();
-                if union_end.saturating_sub(union_start) > cap {
+                let window = self.config.read_window.map_or(cap, |window| {
+                    u64::try_from(window.get()).unwrap_or(u64::MAX)
+                });
+                let buffered = end <= self.buf_end() && sample_end(&sref) > self.buf_end();
+                if buffered || union_end.saturating_sub(union_start) > window.min(cap) {
                     self.staged = Some(OwnedStep::Sample(sref));
                     self.seal_batch();
                     return Ok(false);
                 }
-                self.batch.push(sref);
+                self.push_batch(sref);
                 Ok(true)
             }
         }
@@ -737,14 +747,26 @@ impl Mp4Demux {
     }
 
     fn batch_bounds(&self) -> Option<(u64, u64)> {
-        let first = self.batch.first()?;
-        let mut start = first.offset;
-        let mut end = sample_end(first);
-        for sref in self.batch.iter().skip(1) {
-            start = start.min(sref.offset);
-            end = end.max(sample_end(sref));
-        }
-        Some((start, end))
+        self.batch_span
+    }
+
+    fn push_batch(&mut self, sref: SampleRef) {
+        let (start, end) = (sref.offset, sample_end(&sref));
+        self.batch_span = Some(match self.batch_span {
+            Some((first, last)) => (first.min(start), last.max(end)),
+            None => (start, end),
+        });
+        self.batch.push(sref);
+    }
+
+    fn clear_batch(&mut self) {
+        self.batch.clear();
+        self.batch_span = None;
+    }
+
+    fn take_batch(&mut self) -> Vec<SampleRef> {
+        self.batch_span = None;
+        core::mem::take(&mut self.batch)
     }
 
     fn seal_batch(&mut self) {
@@ -766,7 +788,7 @@ impl Mp4Demux {
         if range.offset > available_end {
             if self.eof {
                 self.push_truncated(range.offset);
-                self.batch.clear();
+                self.clear_batch();
                 self.done = true;
                 return Ok(true);
             }
@@ -787,7 +809,7 @@ impl Mp4Demux {
             self.truncate_batch();
             return Ok(true);
         }
-        let samples = core::mem::take(&mut self.batch);
+        let samples = self.take_batch();
         for sref in samples {
             let start = usize::try_from(sref.offset.saturating_sub(self.buf_start)).unwrap_or(0);
             let size = usize::try_from(sref.size).unwrap_or(0);
@@ -805,7 +827,7 @@ impl Mp4Demux {
     }
 
     fn truncate_batch(&mut self) {
-        let samples = core::mem::take(&mut self.batch);
+        let samples = self.take_batch();
         for sref in samples {
             if sample_end(&sref) <= self.buf_end() {
                 let start =
@@ -886,13 +908,47 @@ impl Mp4Demux {
             && let Some(mapped) = state.mapped.as_mut()
             && let Some(tagger) = mapped.tagger.as_mut()
         {
-            tagger.tag(&mut sample);
+            let findings = tagger.tag(&mut sample);
+            self.events.extend(
+                findings
+                    .into_vec()
+                    .into_iter()
+                    .map(|finding| DemuxEvent::damage(finding.into())),
+            );
         }
         self.events.push_back(DemuxEvent::Sample {
             track_id: sref.track.into(),
             sample,
         });
         Ok(())
+    }
+
+    /// A fragment put a track's samples in a `seig` group: key rotation is
+    /// not decrypted, so the track is dropped and reported, and the others
+    /// play on.
+    fn drop_rotated_key_track(&mut self, position: usize) {
+        let state = &mut self.tracks[position];
+        let was_live = state.is_live();
+        let id = state.id;
+        state.mapped = None;
+        state.abandoned = true;
+        self.batch.retain(|sref| sref.track != id);
+        self.batch_span = span_of(&self.batch);
+        self.push_damage(
+            broadcast_core::damage::Damage::new(
+                broadcast_core::damage::DamageKind::TrackDropped,
+                broadcast_core::damage::Severity::Degraded,
+                WHAT_KEY_ROTATION_DROPPED,
+            )
+            .for_track(id.value()),
+        );
+        if was_live {
+            self.events.push_back(DemuxEvent::track_removed(
+                id.into(),
+                crate::ir::EventProvenance::default(),
+            ));
+        }
+        self.maybe_resolve();
     }
 
     fn track_position(&self, id: isobmff::TrackId) -> Option<usize> {
@@ -902,6 +958,19 @@ impl Mp4Demux {
 
 fn sample_end(sref: &SampleRef) -> u64 {
     sref.offset.saturating_add(u64::from(sref.size))
+}
+
+/// The byte span of `samples`.
+fn span_of(samples: &[SampleRef]) -> Option<(u64, u64)> {
+    let first = samples.first()?;
+    Some(
+        samples
+            .iter()
+            .skip(1)
+            .fold((first.offset, sample_end(first)), |(start, end), sref| {
+                (start.min(sref.offset), end.max(sample_end(sref)))
+            }),
+    )
 }
 
 impl Mp4Demux {
@@ -1054,7 +1123,7 @@ impl Mp4Demux {
     }
 
     fn emit_batch_bytes(&mut self, range: ByteRange, bytes: Bytes) -> Result<()> {
-        let samples = core::mem::take(&mut self.batch);
+        let samples = self.take_batch();
         for sref in samples {
             let start = sref.offset.saturating_sub(range.offset);
             let end = start.saturating_add(u64::from(sref.size));
@@ -1123,7 +1192,14 @@ impl Mp4Demux {
                 if self.done || self.finished || self.eof {
                     return Demand::saturated();
                 }
-                Demand::new(usize::try_from(cap - buffered).unwrap_or(usize::MAX))
+                let room = cap - buffered;
+                let wanted = self
+                    .structure
+                    .or(self.batch_range)
+                    .map(|range| range.end().saturating_sub(self.buf_end()))
+                    .filter(|&wanted| wanted > 0);
+                let ask = wanted.map_or(room, |wanted| wanted.min(room));
+                Demand::new(usize::try_from(ask).unwrap_or(usize::MAX))
             }
         }
     }

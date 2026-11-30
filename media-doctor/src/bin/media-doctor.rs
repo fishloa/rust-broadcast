@@ -20,6 +20,12 @@ use media_doctor::{
 };
 use tokio_util::sync::CancellationToken;
 
+/// The CLI's Transport Stream bounds: no PES ceiling (a file, as before),
+/// 4 MiB of probe backlog per PID, 64 MiB across PIDs, 4 MiB for PIDs no PMT
+/// has claimed.
+const CLI_TS_DEMUX_LIMITS: transmux::TsDemuxLimits =
+    transmux::TsDemuxLimits::new(None, 4 << 20, 64 << 20, 4 << 20);
+
 /// A whole HLS playlist: the ceiling `broadcast-hls` itself accepts.
 const PLAYLIST_LIMIT: Limit = Limit::new(
     "HLS playlist",
@@ -211,14 +217,15 @@ fn run_ts_stream(
         &PtsCheck,
         &Scte35Check,
         &CodecSignallingCheck,
-        &FpsCadenceCheck,
+        &FpsCadenceCheck::new(CLI_TS_DEMUX_LIMITS),
         &ParamSetsCheck,
         &InterlaceCheck,
     ];
     let mut runner = DiagnosticRunner::new(diagnostics, &pmt, report.cap());
     let mut emit = |sample: media_doctor::payload::DecodedSample<'_>| emit_decoded(sample, json);
-    let mut decoder = (!registry.is_empty())
-        .then(|| media_doctor::payload::TsPayloadDecoder::new(registry, &mut emit));
+    let mut decoder = (!registry.is_empty()).then(|| {
+        media_doctor::payload::TsPayloadDecoder::new(CLI_TS_DEMUX_LIMITS, registry, &mut emit)
+    });
     for_each_packet(path, stride, phase, |packet| {
         runner.feed(packet);
         if let Some(decoder) = decoder.as_mut() {

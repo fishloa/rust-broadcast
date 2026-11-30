@@ -176,7 +176,8 @@ fn run_stream(ts: &[u8], policy: AfdPersistence) -> Vec<Seen> {
         .expect("video track")
         .spec
         .track_id;
-    let mut demux = StreamingTsDemux::new().with_afd_persistence(policy);
+    let mut demux =
+        StreamingTsDemux::new(test_harness::collect::ts_limits()).with_afd_persistence(policy);
     let mut out = Vec::new();
     let drain = |demux: &mut StreamingTsDemux, out: &mut Vec<Seen>| {
         while let Some(ev) = demux.poll_event() {
@@ -519,7 +520,7 @@ fn hevc_prefix_sei_afd_works() {
         .unwrap()
         .spec
         .track_id;
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut changed_count = 0;
     let mut afd0 = None;
     let mut drain = |demux: &mut StreamingTsDemux| {
@@ -557,7 +558,7 @@ fn hevc_suffix_sei_ignored() {
         .unwrap()
         .spec
         .track_id;
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut afd0 = None;
     let mut drain = |demux: &mut StreamingTsDemux| {
         while let Some(ev) = demux.poll_event() {
@@ -595,7 +596,7 @@ fn hevc_prefix_plus_suffix_keeps_prefix() {
         .unwrap()
         .spec
         .track_id;
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut afd0 = None;
     let mut drain = |demux: &mut StreamingTsDemux| {
         while let Some(ev) = demux.poll_event() {

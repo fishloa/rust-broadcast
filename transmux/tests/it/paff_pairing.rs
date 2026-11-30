@@ -70,7 +70,7 @@ fn streaming(ts: &[u8], chunk: usize) -> Vec<S> {
         .expect("AVC track")
         .spec
         .track_id;
-    let mut d = StreamingTsDemux::new();
+    let mut d = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut out = Vec::new();
     let mut drain = |d: &mut StreamingTsDemux| {
         while let Some(e) = d.poll_event() {

@@ -90,6 +90,7 @@ fn run_vod(
     let mut client = HlsClient::new(HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
     ));
@@ -232,6 +233,7 @@ fn segment_waits_for_key_then_decrypts_in_order() {
     let mut client = HlsClient::new(HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
     ));
@@ -306,6 +308,7 @@ fn bad_key_length_is_error() {
     let mut client = HlsClient::new(HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
     ));
@@ -359,6 +362,7 @@ fn wrong_key_gives_decrypt_failed_not_garbage_samples() {
     let mut client = HlsClient::new(HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
     ));
@@ -405,6 +409,7 @@ fn segment_not_multiple_of_16_is_decrypt_failed() {
         let mut client = HlsClient::new(HlsClientConfig::new(
             Url::parse(URL).expect("URL"),
             core::num::NonZeroUsize::MAX,
+            test_harness::collect::ts_limits(),
             crate::client_bounds::limits(),
             crate::client_bounds::bounds(),
         ));
@@ -461,6 +466,7 @@ fn unsupported_encryption_is_an_error_never_plaintext() {
         let mut client = HlsClient::new(HlsClientConfig::new(
             Url::parse(URL).expect("URL"),
             core::num::NonZeroUsize::MAX,
+            test_harness::collect::ts_limits(),
             crate::client_bounds::limits(),
             crate::client_bounds::bounds(),
         ));
@@ -486,6 +492,7 @@ fn plaintext_playlist_unchanged_no_key_actions() {
     let mut client = HlsClient::new(HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
     ));
@@ -544,6 +551,7 @@ fn on_key_error_then_reload_requests_key_again() {
     let mut client = HlsClient::new(HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
     ));
@@ -607,6 +615,7 @@ fn client_debug_never_prints_key_octets() {
     let mut client = HlsClient::new(HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
     ));

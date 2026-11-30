@@ -71,7 +71,7 @@ fn corrupt_sps_in_first_au(bytes: &[u8]) -> Vec<u8> {
 }
 
 fn first_track_added_packet(bytes: &[u8]) -> Option<usize> {
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut first = None;
     for (i, chunk) in bytes.chunks(188).enumerate() {
         demux.feed(chunk).expect("valid timing");
@@ -91,7 +91,7 @@ fn first_track_added_packet(bytes: &[u8]) -> Option<usize> {
 }
 
 fn count_invalid_param_sets(bytes: &[u8]) -> usize {
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut n = 0usize;
     for chunk in bytes.chunks(188) {
         demux.feed(chunk).expect("valid timing");

@@ -81,7 +81,12 @@ fn mutate(seed: &[u8], script: &[u8]) -> Vec<u8> {
 }
 
 fn drive_ts(bytes: &[u8]) {
-    let mut demux = transmux::StreamingTsDemux::new();
+    let mut demux = transmux::StreamingTsDemux::new(transmux::TsDemuxLimits::new(
+        core::num::NonZeroUsize::new(1 << 20),
+        256 << 10,
+        1 << 20,
+        256 << 10,
+    ));
     let _ = demux.feed(bytes);
     while demux.poll_event().is_some() {}
     let _ = demux.finish();
@@ -91,7 +96,13 @@ fn drive_ts(bytes: &[u8]) {
 fn drive_ps(bytes: &[u8]) {
     use broadcast_common::Stage;
     use broadcast_common::stage::Timestamp;
-    let mut demux = transmux::StreamingPsDemux::new();
+    let mut demux = transmux::StreamingPsDemux::new(transmux::PsDemuxLimits::new(
+        64 << 10,
+        256,
+        16 << 20,
+        1 << 20,
+        mpeg_ps::PsLimits::new(),
+    ));
     for piece in bytes.chunks(4096) {
         let _ = demux.feed(piece, Timestamp::ZERO);
     }
@@ -113,7 +124,7 @@ fn drive_mkv(bytes: &[u8]) {
     use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
     let total = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     let mut demux =
-        MatroskaDemux::seekable(MatroskaDemuxConfig::default().with_total_len(Some(total)));
+        MatroskaDemux::seekable(MatroskaDemuxConfig::new(16 << 20).with_total_len(Some(total)));
     for _ in 0..64 {
         let demand = demux.demand();
         let Some(offset) = demand.offset else {

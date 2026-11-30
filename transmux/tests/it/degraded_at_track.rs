@@ -122,7 +122,7 @@ fn a_pid_without_a_track_stays_none() {
 
 #[test]
 fn streaming_event_carries_no_track_before_the_track_is_announced() {
-    let mut d = StreamingTsDemux::new();
+    let mut d = StreamingTsDemux::new(test_harness::collect::ts_limits());
     d.feed(&stream()).expect("valid timing");
     d.finish().expect("valid timing");
     let mut seen = 0;

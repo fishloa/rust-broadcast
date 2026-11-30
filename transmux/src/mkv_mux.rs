@@ -634,7 +634,7 @@ mod tests {
         let bytes = test_fixtures::read("mkv/vp9-opus.mkv");
         let total = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         let mut demux = crate::matroska_demux::MatroskaDemux::seekable(
-            crate::matroska_demux::MatroskaDemuxConfig::default().with_total_len(Some(total)),
+            crate::matroska_demux::MatroskaDemuxConfig::new(64 << 20).with_total_len(Some(total)),
         );
         loop {
             let demand = demux.demand();

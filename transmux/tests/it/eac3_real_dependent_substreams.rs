@@ -207,7 +207,7 @@ fn assert_ts_recovers_the_stream(name: &str) {
 
     // The streaming demuxer, fed in uneven chunks, yields the same access units.
     for chunk in [188usize, 1000, 4096, ts.len()] {
-        let mut d = StreamingTsDemux::new();
+        let mut d = StreamingTsDemux::new(test_harness::collect::ts_limits());
         let mut out: Vec<Vec<u8>> = Vec::new();
         let mut drain = |d: &mut StreamingTsDemux| {
             while let Some(e) = d.poll_event() {

@@ -66,7 +66,7 @@ fn live_run(bytes: &[u8]) -> Run {
 }
 
 fn reference_samples(bytes: &[u8]) -> Vec<(TrackId, Option<i64>, usize)> {
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut out = Vec::new();
     for chunk in bytes.chunks(CHUNK) {
         demux.feed(chunk).expect("valid timing");
@@ -87,7 +87,7 @@ fn reference_samples(bytes: &[u8]) -> Vec<(TrackId, Option<i64>, usize)> {
 }
 
 fn final_track_set(bytes: &[u8]) -> Vec<TrackId> {
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut ids = Vec::new();
     for chunk in bytes.chunks(CHUNK) {
         demux.feed(chunk).expect("valid timing");

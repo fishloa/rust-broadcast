@@ -65,7 +65,7 @@ where
 }
 
 fn demux_ts(bytes: &[u8]) -> Media {
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     demux.feed(bytes).expect("valid TS");
     demux.finish().expect("valid TS");
     let mut events = Vec::new();

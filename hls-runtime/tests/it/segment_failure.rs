@@ -75,6 +75,7 @@ fn a_body_that_is_not_media_is_not_media_and_can_be_retried_without_a_playlist()
         let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
             Url::parse(URL).expect("URL"),
             core::num::NonZeroUsize::MAX,
+            test_harness::collect::ts_limits(),
             crate::client_bounds::limits(),
             crate::client_bounds::bounds(),
         ));
@@ -118,6 +119,7 @@ fn media_that_yields_no_samples_is_accepted_and_never_retried() {
         let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
             Url::parse(URL).expect("URL"),
             core::num::NonZeroUsize::MAX,
+            test_harness::collect::ts_limits(),
             crate::client_bounds::limits(),
             crate::client_bounds::bounds(),
         ));
@@ -136,6 +138,7 @@ fn a_lane_lattice_below_half_sync_is_not_media() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
     ));
@@ -153,6 +156,7 @@ fn retry_resource_has_nothing_for_unknown_or_delivered_ids_and_never_for_init() 
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
     ));
@@ -173,6 +177,7 @@ fn a_retried_byte_range_is_requested_with_its_original_range() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
     ));
@@ -197,6 +202,7 @@ fn skipping_a_segment_signals_a_discontinuity_and_it_is_never_requested_again() 
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
     ));
@@ -231,6 +237,7 @@ fn skipping_the_last_open_segment_of_an_ended_playlist_ends_the_stream() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
     ));
@@ -252,6 +259,7 @@ fn init_cannot_be_skipped() {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
     ));
@@ -269,6 +277,7 @@ fn accepted(body: &[u8]) -> bool {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
     ));
@@ -286,6 +295,7 @@ fn samples_of(body: &[u8]) -> usize {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
     ));
@@ -381,6 +391,7 @@ fn fmp4_client() -> HlsClient {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
     ));

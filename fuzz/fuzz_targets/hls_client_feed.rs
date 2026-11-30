@@ -12,6 +12,12 @@ fuzz_target!(|data: &[u8]| {
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         url::Url::parse(PLAYLIST_URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        transmux::TsDemuxLimits::new(
+            core::num::NonZeroUsize::new(1 << 20),
+            256 << 10,
+            1 << 20,
+            256 << 10,
+        ),
         broadcast_hls::limits::Limits::default(),
         hls_runtime::client::ClientBounds {
             max_pending_keyed_bytes: 1 << 20,

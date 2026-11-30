@@ -34,7 +34,7 @@ pub fn transmux_stream(fx: &Fixture, _: &Cfg) -> Option<Value> {
         return None;
     }
     let packets = ts_packets(&fx.data)?;
-    let mut d = transmux::ts_demux::StreamingTsDemux::new();
+    let mut d = new_ts_demux();
     let mut events: Vec<Value> = Vec::new();
     let mut agg: BTreeMap<String, TrackAgg> = BTreeMap::new();
     let mut counters: BTreeMap<String, u64> = BTreeMap::new();
@@ -139,7 +139,7 @@ pub fn multimux_ts_ingest(fx: &Fixture, _: &Cfg) -> Option<Value> {
         return None;
     }
     let packets = ts_packets(&fx.data)?;
-    let mut s = media_plane::ts_session::TsIngestSession::new();
+    let mut s = new_ts_session();
     let mut agg: BTreeMap<String, TrackAgg> = BTreeMap::new();
     let mut programs: Vec<Value> = Vec::new();
     // Announce order with the `ProgramId` of each programme (run 3: after #1332
@@ -221,7 +221,7 @@ pub fn transmux_batch(fx: &Fixture, _: &Cfg) -> Option<Value> {
     let packets = ts_packets(&fx.data)?;
     let flat: Vec<u8> = packets.iter().flat_map(|p| p.iter().copied()).collect();
 
-    let mut demux = transmux::StreamingTsDemux::new().with_strict_pmt_order();
+    let mut demux = new_ts_demux().with_strict_pmt_order();
     if let Err(e) = demux.feed(&flat).and_then(|()| demux.finish()) {
         return Some(json!({ "err": format!("{e}") }));
     }
@@ -327,6 +327,31 @@ use broadcast_core::Serialize;
 use dvb_si::demux::{SiDemux, SiDemuxConfig};
 use dvb_si::descriptors::{AnyDescriptor, DescriptorLoop, parse_loop};
 use dvb_si::tables::AnyTableSection;
+
+/// This program's Transport Stream bounds: no PES ceiling, 4 MiB of probe
+/// backlog per PID, no total, 4 MiB for PIDs no PMT has claimed (the values
+/// the baseline's demuxer used).
+#[cfg(feature = "head")]
+const TS_LIMITS: transmux::TsDemuxLimits =
+    transmux::TsDemuxLimits::new(None, 4 << 20, usize::MAX, 4 << 20);
+
+#[cfg(feature = "head")]
+fn new_ts_demux() -> transmux::StreamingTsDemux {
+    transmux::StreamingTsDemux::new(TS_LIMITS)
+}
+#[cfg(feature = "baseline")]
+fn new_ts_demux() -> transmux::StreamingTsDemux {
+    transmux::StreamingTsDemux::new()
+}
+
+#[cfg(feature = "head")]
+fn new_ts_session() -> media_plane::ts_session::TsIngestSession {
+    media_plane::ts_session::TsIngestSession::new(TS_LIMITS)
+}
+#[cfg(feature = "baseline")]
+fn new_ts_session() -> media_plane::ts_session::TsIngestSession {
+    media_plane::ts_session::TsIngestSession::new()
+}
 
 fn reserialize_section(t: &AnyTableSection<'_>) -> Option<Result<Vec<u8>, String>> {
     macro_rules! ser {
@@ -873,6 +898,10 @@ pub fn media_doctor(fx: &Fixture, _: &Cfg) -> Option<Value> {
         let packets = ts_packets(&fx.data)?;
         let flat: Vec<u8> = packets.iter().flat_map(|p| p.iter().copied()).collect();
         let mut report = sweep_report();
+        #[cfg(feature = "head")]
+        let fps = FpsCadenceCheck::new(TS_LIMITS);
+        #[cfg(feature = "baseline")]
+        let fps = FpsCadenceCheck;
         let diags: [&dyn Diagnostic; 10] = [
             &SyncByteCheck,
             &PcrCheck,
@@ -882,7 +911,7 @@ pub fn media_doctor(fx: &Fixture, _: &Cfg) -> Option<Value> {
             &PatPmtVersionCheck,
             &ParamSetsCheck,
             &InterlaceCheck,
-            &FpsCadenceCheck,
+            &fps,
             &CodecSignallingCheck,
         ];
         run_all(&flat, &diags, &mut report);

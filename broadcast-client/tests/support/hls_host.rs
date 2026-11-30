@@ -381,6 +381,7 @@ pub fn oracle_events(playlist_url: &str, bodies: &HashMap<String, Vec<u8>>) -> V
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         url::Url::parse(playlist_url).expect("URL"),
         core::num::NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
         broadcast_hls::limits::Limits::default(),
         broadcast_client::DEFAULT_HLS_BOUNDS,
     ));

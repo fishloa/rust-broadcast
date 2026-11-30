@@ -87,11 +87,11 @@
 //!   packet later than §A.1's own count would suggest.
 //! - **In order**: reassembled immediately, as before.
 //! - **Reordered within a small window**: held in a bounded buffer
-//!   (`RtpStreamTrack::with_reorder_depth`, default [`DEFAULT_REORDER_DEPTH`])
+//!   (`RtpStreamTrack::with_reorder_depth`, default [`RtpStreamLimits::reorder_depth`])
 //!   keyed by wire sequence number, and replayed in the correct order once
 //!   the gap fills — reassembly then sees exactly the in-order byte stream.
 //!   The buffer is a **hard bound**: this project has already shipped four
-//!   unbounded-allocation vectors from RTP/TS input (`MAX_AU_BUFFER_BYTES`
+//!   unbounded-allocation vectors from RTP/TS input (`RtpStreamLimits::max_au_bytes`
 //!   above is one of the fixes), so the reorder buffer never grows past its
 //!   configured depth (momentarily `depth + 1` while a just-arrived packet
 //!   is considered for the "closest to the hole" resume choice, then
@@ -200,36 +200,59 @@ use rtp_packet::{MIN_SEQUENTIAL, RTP_SEQ_MOD_PLUS_ONE, ReorderBuffer, SeqValidit
 /// citing RFC 5905 §6 for the NTP timestamp format itself): `2^32`.
 const NTP_FRACTION_SCALE: f64 = 4_294_967_296.0;
 
-/// Hard cap, in bytes, on one track's in-progress access-unit buffer
-/// (`TrackState::cur_pkts`, the raw RTP packets accumulated since the last
-/// completed AU) — the same buffer that ultimately feeds
-/// [`crate::rtp::reassemble_video`]'s FU-A `fu_buf`, so bounding it here
-/// transitively bounds that too. A real access unit (even a 4K IDR frame)
-/// is at most a few hundred KB; this is comfortably above that, but far
-/// below what a malformed/hostile stream — a dropped final FU-A fragment
-/// (`E=1` never seen) or a marker bit that's never set — would otherwise
-/// accumulate for the life of the (indefinitely long, per the P0 reconnect
-/// loop) session: an unbounded-memory DoS (audit-ingest #4). On overflow the
-/// in-progress AU is dropped and [`RtpStreamDepacketiser::push`] returns a
-/// recoverable [`Error::BufferCapExceeded`]; internal state is already reset
-/// so the next packet starts a fresh AU (resync on the next timestamp change
-/// or marker bit).
-const MAX_AU_BUFFER_BYTES: usize = 4 * 1024 * 1024;
+/// The bounds the in-crate tests run with: the values the depacketiser used
+/// before they became the caller's.
+#[cfg(test)]
+pub(crate) fn test_rtp_limits() -> RtpStreamLimits {
+    RtpStreamLimits::new(4 << 20, 256, 16, NonZeroUsize::MAX)
+}
 
-/// Default depth (in packets) of the bounded out-of-order reorder buffer
-/// (see the module docs' "Loss and reorder detection" section and
-/// `SeqState`), used unless a track is built with
-/// [`RtpStreamTrack::with_reorder_depth`].
-///
-/// Chosen generously above the reorder distances a real RTSP/RTP session on
-/// a managed network produces (typically a handful of packet positions at
-/// most) while keeping the worst case tiny: `DEFAULT_REORDER_DEPTH + 1`
-/// packets at the network MTU (a few KB) sit in the buffer at any instant,
-/// nowhere near `MAX_AU_BUFFER_BYTES`. This is deliberate — this project
-/// has already shipped four unbounded-allocation DoS vectors from RTP/TS
-/// input (audit-ingest #4; `MAX_AU_BUFFER_BYTES` above is one of the fixes),
-/// and RTP is untrusted remote input over UDP, so a fifth was not an option.
-pub const DEFAULT_REORDER_DEPTH: usize = 16;
+/// The caller's memory bounds for [`RtpStreamDepacketiser`]. RTP is
+/// untrusted remote input; there is no default: the caller states each one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct RtpStreamLimits {
+    /// Bytes one track's in-progress access unit (the raw RTP packets since
+    /// the last completed AU, which feed the FU-A reassembly) may reach. A
+    /// dropped final FU-A fragment or a marker bit that never arrives would
+    /// otherwise grow it for the life of the session. On overflow the AU is
+    /// dropped, [`RtpStreamDepacketiser::push`] returns the recoverable
+    /// [`Error::BufferCapExceeded`], and the next packet starts a fresh AU.
+    pub max_au_bytes: usize,
+    /// Access units one video track may hold while their presentation order
+    /// or decode-step durations are resolved. Past it the oldest are
+    /// released.
+    pub max_reorder_window: usize,
+    /// Packets the per-track sequence reorder buffer holds (see the module
+    /// docs' "Loss and reorder detection") unless a track sets its own with
+    /// [`RtpStreamTrack::with_reorder_depth`]. `0` treats any out-of-order
+    /// arrival as a gap.
+    pub reorder_depth: usize,
+    /// Pending loss/reorder signals the depacketiser holds. Past it the oldest
+    /// is dropped and counted in [`RtpStreamDepacketiser::dropped_loss_events`],
+    /// so a caller that never calls [`RtpStreamDepacketiser::poll_loss_event`]
+    /// holds a bounded queue.
+    pub max_loss_events: NonZeroUsize,
+}
+
+impl RtpStreamLimits {
+    /// The caller's bounds, one argument per field.
+    #[must_use]
+    pub const fn new(
+        max_au_bytes: usize,
+        max_reorder_window: usize,
+        reorder_depth: usize,
+        max_loss_events: NonZeroUsize,
+    ) -> Self {
+        Self {
+            max_au_bytes,
+            max_reorder_window,
+            reorder_depth,
+            max_loss_events,
+        }
+    }
+}
 
 /// Second octet of the fixed RTP header (RFC 3550 §5.1): its high bit is the
 /// marker.
@@ -343,13 +366,14 @@ pub struct RtpStreamTrack {
     pub config: CodecConfig,
     /// RTP clock rate (Hz) — also used as the IR track timescale.
     pub clock_rate: Timescale,
-    /// Bounded reorder-buffer depth (packets) — see [`DEFAULT_REORDER_DEPTH`].
-    reorder_depth: usize,
+    /// This track's reorder-buffer depth (packets), or `None` for
+    /// [`RtpStreamLimits::reorder_depth`].
+    reorder_depth: Option<usize>,
 }
 
 impl RtpStreamTrack {
-    /// Build a track config from its fields, with the default reorder-buffer
-    /// depth ([`DEFAULT_REORDER_DEPTH`]).
+    /// Build a track config from its fields, with the depacketiser's
+    /// reorder-buffer depth ([`RtpStreamLimits::reorder_depth`]).
     pub fn new(
         track_id: TrackId,
         kind: RtpMediaKind,
@@ -361,16 +385,16 @@ impl RtpStreamTrack {
             kind,
             config,
             clock_rate,
-            reorder_depth: DEFAULT_REORDER_DEPTH,
+            reorder_depth: None,
         }
     }
 
     /// Override the bounded reorder-buffer depth (packets) for this track —
-    /// see [`DEFAULT_REORDER_DEPTH`] and the module docs' "Loss and reorder
+    /// see [`RtpStreamLimits::reorder_depth`] and the module docs' "Loss and reorder
     /// detection" section. `0` disables reordering entirely (any
     /// out-of-order arrival is immediately treated as a gap).
     pub fn with_reorder_depth(mut self, reorder_depth: usize) -> Self {
-        self.reorder_depth = reorder_depth;
+        self.reorder_depth = Some(reorder_depth);
         self
     }
 }
@@ -609,7 +633,7 @@ struct TrackState {
     /// Packets accumulated for the current (not-yet-complete) RTP timestamp.
     cur_pkts: Vec<Vec<u8>>,
     /// Total bytes across `cur_pkts` — tracked incrementally so
-    /// [`MAX_AU_BUFFER_BYTES`] can be enforced without re-summing the vec on
+    /// [`RtpStreamLimits::max_au_bytes`] can be enforced without re-summing the vec on
     /// every packet.
     cur_bytes: usize,
     /// RTP timestamp of an access unit a sequence gap already cut in two: the
@@ -645,8 +669,12 @@ struct TrackState {
     reordered: bool,
     /// Presentation timestamps of the reorder window and of recently resolved
     /// AUs, so an AU's presentation successor is found even when it was sent
-    /// (and resolved) before it. Pruned below the oldest unresolved AU.
+    /// (and resolved) before it, keyed to the AU's wire index. Pruned below
+    /// the oldest unresolved AU, and to the newest reorder window plus [`MAX_REORDER_DEPTH`] AUs in
+    /// wire order.
     seen_pts: BTreeMap<u64, u64>,
+    /// The caller's [`RtpStreamLimits`].
+    limits: RtpStreamLimits,
     /// Wire-order index the next AU of this track takes.
     next_seq: u64,
     /// Largest number of wire-order positions by which an AU's presentation
@@ -661,7 +689,7 @@ struct TrackState {
     /// fed via [`RtpStreamDepacketiser::push_sender_report`].
     sr_anchor: Option<SrAnchor>,
     /// Bounded reorder-buffer depth for this track (packets) — see
-    /// [`DEFAULT_REORDER_DEPTH`] / [`RtpStreamTrack::with_reorder_depth`].
+    /// [`RtpStreamLimits::reorder_depth`] / [`RtpStreamTrack::with_reorder_depth`].
     reorder_depth: usize,
     /// RFC 3550 §5.1 sequence-number tracking state (issue #779) — see the
     /// module docs' "Loss and reorder detection" section.
@@ -673,6 +701,23 @@ struct TrackState {
     param_sets: AvcParamSets,
     /// Decode-step duration assignment for the emitted video samples.
     timing: DecodeStepDurations,
+}
+
+impl TrackState {
+    /// Remember AU `seq`'s presentation time, forgetting the AUs that fell
+    /// out of the reorder window plus [`MAX_REORDER_DEPTH`].
+    fn remember_pts(&mut self, ts: u64, seq: u64) {
+        self.seen_pts.insert(ts, seq);
+        let seen_window = self
+            .limits
+            .max_reorder_window
+            .saturating_add(MAX_REORDER_DEPTH);
+        if self.seen_pts.len() > seen_window {
+            let window = u64::try_from(seen_window).unwrap_or(u64::MAX);
+            let oldest = seq.saturating_sub(window);
+            self.seen_pts.retain(|_, &mut index| index > oldest);
+        }
+    }
 }
 
 /// One track's RTCP Sender Report wallclock anchor (RFC 3550 §6.4.1): the NTP
@@ -834,11 +879,6 @@ fn to_ticks(uw: u64) -> i64 {
 /// timestamp series cannot grow either past this.
 pub(crate) const MAX_REORDER_DEPTH: usize = 16;
 
-/// Hard bound on a reorder window whose oldest AU cannot be given a truthful
-/// duration (no later timestamp, no known frame period): beyond it the oldest
-/// is dropped rather than letting the window grow with the stream.
-const MAX_REORDER_WINDOW: usize = 256;
-
 /// Per-AU duration, in `clock_rate` ticks, that the stream's own config
 /// declares. H.264: the SPS VUI `timing_info` frame period
 /// `2 * num_units_in_tick / time_scale` (ITU-T H.264 §E.2.1); with
@@ -923,9 +963,10 @@ fn sample_is_field_picture(param_sets: &mut AvcParamSets, sample: &Sample) -> bo
 /// the final one — the rule the batch demuxer applied. One sample is held until
 /// the step to its successor is known; a run of zero steps waits for the first
 /// positive step to seed it (the batch path's `previous_nonzero_duration`),
-/// bounded by [`MAX_REORDER_WINDOW`].
-#[derive(Default)]
+/// bounded by [`RtpStreamLimits::max_reorder_window`].
 struct DecodeStepDurations {
+    /// The caller's [`RtpStreamLimits::max_reorder_window`].
+    window: usize,
     held: Vec<Sample>,
     last_step: Option<u32>,
     min_step: Option<u32>,
@@ -955,7 +996,7 @@ impl DecodeStepDurations {
             }
         }
         self.held.push(sample);
-        if self.held.len() > MAX_REORDER_WINDOW {
+        if self.held.len() > self.window {
             let held = self.held.remove(0);
             out.push(with_duration(held, self.fallback()));
         }
@@ -1067,11 +1108,9 @@ fn known_duration(st: &TrackState) -> Option<u32> {
 }
 
 impl RtpStreamDepacketiser {
-    /// Build a depayloader for the given tracks (kind, config, clock rate).
-    /// `max_loss_events` caps the pending loss/reorder signals: past it the oldest is
-    /// dropped and counted in [`Self::dropped_loss_events`], so a caller that never calls
-    /// [`Self::poll_loss_event`] holds a bounded queue.
-    pub fn new(tracks: Vec<RtpStreamTrack>, max_loss_events: NonZeroUsize) -> Self {
+    /// Build a depayloader for the given tracks (kind, config, clock rate),
+    /// bounded by the caller's `limits`.
+    pub fn new(tracks: Vec<RtpStreamTrack>, limits: RtpStreamLimits) -> Self {
         let tracks = tracks
             .into_iter()
             .map(|t| {
@@ -1097,15 +1136,21 @@ impl RtpStreamDepacketiser {
                         declared_duration,
                         reordered: false,
                         seen_pts: BTreeMap::new(),
+                        limits,
                         next_seq: 0,
                         au_window: 0,
                         min_positive_step: None,
                         sr_anchor: None,
-                        reorder_depth: t.reorder_depth,
+                        reorder_depth: t.reorder_depth.unwrap_or(limits.reorder_depth),
                         seq: SeqState::default(),
                         dts: DtsDeriver::new(reorder_depth),
                         param_sets,
-                        timing: DecodeStepDurations::default(),
+                        timing: DecodeStepDurations {
+                            window: limits.max_reorder_window,
+                            held: Vec::new(),
+                            last_step: None,
+                            min_step: None,
+                        },
                     },
                 )
             })
@@ -1113,7 +1158,7 @@ impl RtpStreamDepacketiser {
         Self {
             tracks,
             stage_ready: VecDeque::new(),
-            loss_events: LossLog::new(max_loss_events),
+            loss_events: LossLog::new(limits.max_loss_events),
             rejected_sender_reports: 0,
         }
     }
@@ -1415,7 +1460,7 @@ impl RtpStreamDepacketiser {
     }
 
     /// The original single-packet accumulation logic (RTP timestamp /
-    /// marker-bit AU boundaries, [`MAX_AU_BUFFER_BYTES`]) — factored out so
+    /// marker-bit AU boundaries, [`RtpStreamLimits::max_au_bytes`]) — factored out so
     /// [`Self::push`] can feed it zero, one, or many packets released by
     /// [`SeqState::admit`] in a single call (a drained reordered run). Only
     /// [`Error::BufferCapExceeded`] escapes as a hard error; a reassembly
@@ -1462,16 +1507,16 @@ impl RtpStreamDepacketiser {
 
         // Runaway AU — a dropped final FU-A fragment or a marker bit that
         // never arrives would otherwise grow `cur_pkts` forever (see
-        // `MAX_AU_BUFFER_BYTES`). Drop the partial unit and resync: the next
+        // `RtpStreamLimits::max_au_bytes`). Drop the partial unit and resync: the next
         // packet starts a fresh AU exactly as if this were the first packet
         // ever seen for this track.
-        if st.cur_bytes > MAX_AU_BUFFER_BYTES {
+        if st.cur_bytes > st.limits.max_au_bytes {
             st.cur_pkts.clear();
             st.cur_bytes = 0;
             st.cur_ts = None;
             return Err(Error::BufferCapExceeded {
                 what: "RTP access-unit reassembly",
-                cap: MAX_AU_BUFFER_BYTES,
+                cap: st.limits.max_au_bytes,
             });
         }
 
@@ -1677,8 +1722,8 @@ impl RtpStreamDepacketiser {
                 p.is_sync,
             )?);
         }
-        if st.pending.len() > MAX_REORDER_WINDOW {
-            let excess = st.pending.len() - MAX_REORDER_WINDOW;
+        if st.pending.len() > st.limits.max_reorder_window {
+            let excess = st.pending.len() - st.limits.max_reorder_window;
             for p in st.pending.drain(..excess) {
                 loss_events.push_back(RtpLossEvent::DroppedAccessUnit {
                     track_id,
@@ -1753,8 +1798,9 @@ impl RtpStreamDepacketiser {
             {
                 if !st.reordered {
                     let first = st.next_seq - st.pending.len() as u64;
-                    for (i, p) in st.pending.iter().enumerate() {
-                        st.seen_pts.insert(p.unwrapped_ts, first + i as u64);
+                    let held: Vec<u64> = st.pending.iter().map(|p| p.unwrapped_ts).collect();
+                    for (i, ts) in held.into_iter().enumerate() {
+                        st.remember_pts(ts, first + i as u64);
                     }
                 }
                 st.reordered = true;
@@ -1762,7 +1808,8 @@ impl RtpStreamDepacketiser {
                     let lag = usize::try_from(st.next_seq - pred).unwrap_or(usize::MAX);
                     st.au_window = st.au_window.max(lag.min(MAX_REORDER_DEPTH));
                 }
-                st.seen_pts.insert(unwrapped, st.next_seq);
+                let seq = st.next_seq;
+                st.remember_pts(unwrapped, seq);
                 st.next_seq += 1;
                 st.pending.push(PendingAu {
                     unwrapped_ts: unwrapped,
@@ -1805,7 +1852,7 @@ impl RtpStreamDepacketiser {
                             p.is_sync,
                         )?);
                     }
-                } else if st.pending.len() > MAX_REORDER_WINDOW {
+                } else if st.pending.len() > st.limits.max_reorder_window {
                     let p = st.pending.remove(0);
                     let ts = to_ticks(p.unwrapped_ts);
                     out.push(Sample::new(p.data, Some(ts), Some(ts), Some(1), p.is_sync)?);
@@ -1948,13 +1995,13 @@ impl Stage for RtpStreamDepacketiser {
     }
 
     /// Honest against the one real bound this type enforces:
-    /// `MAX_AU_BUFFER_BYTES`, the in-progress access-unit buffer a runaway
+    /// `RtpStreamLimits::max_au_bytes`, the in-progress access-unit buffer a runaway
     /// (never-terminated) AU would otherwise grow without limit.
     fn demand(&self) -> Demand {
         let saturated = self
             .tracks
             .first()
-            .map(|(_, st)| st.cur_bytes >= MAX_AU_BUFFER_BYTES)
+            .map(|(_, st)| st.cur_bytes >= st.limits.max_au_bytes)
             .unwrap_or(false);
         if saturated {
             Demand::saturated()
@@ -2059,7 +2106,7 @@ mod tests {
     ) -> RtpStreamDepacketiser {
         RtpStreamDepacketiser::new(
             alloc::vec![RtpStreamTrack::new(TrackId::new(1), kind, config, clock,)],
-            core::num::NonZeroUsize::MAX,
+            crate::rtp_stream::test_rtp_limits(),
         )
     }
 
@@ -2225,7 +2272,7 @@ mod tests {
                 dummy_avc(),
                 timescale(48_000),
             )],
-            core::num::NonZeroUsize::MAX,
+            crate::rtp_stream::test_rtp_limits(),
         );
         let aus: [&[u8]; 4] = [&[1, 1], &[2, 2], &[3, 3], &[4, 4]];
         assert!(d.push(id, &aac_packet(1, 10_000, &aus)).unwrap().is_empty());
@@ -2273,7 +2320,7 @@ mod tests {
                 dummy_avc(),
                 timescale(90_000),
             )],
-            core::num::NonZeroUsize::MAX,
+            crate::rtp_stream::test_rtp_limits(),
         );
         declare_reorder_depth(&mut d, 0);
 
@@ -2326,7 +2373,7 @@ mod tests {
                 dummy_avc(),
                 timescale(90_000),
             )],
-            core::num::NonZeroUsize::MAX,
+            crate::rtp_stream::test_rtp_limits(),
         );
         let mut oracle_samples: Vec<Sample> = Vec::new();
         for pkt in &packets {
@@ -2342,7 +2389,7 @@ mod tests {
                 dummy_avc(),
                 timescale(90_000),
             )],
-            core::num::NonZeroUsize::MAX,
+            crate::rtp_stream::test_rtp_limits(),
         );
         let mut staged_samples: Vec<Sample> = Vec::new();
         for pkt in &packets {
@@ -2395,7 +2442,7 @@ mod tests {
                     timescale(90_000)
                 ),
             ],
-            core::num::NonZeroUsize::MAX,
+            crate::rtp_stream::test_rtp_limits(),
         );
         let err = Stage::feed(&mut d, &vpkt(1, 1000, true, &[0x65]), Timestamp::ZERO).unwrap_err();
         assert!(matches!(err, Error::InvalidInput(_)));
@@ -2424,9 +2471,33 @@ mod tests {
     /// A never-terminating FU-A run (end bit never set, marker bit never
     /// set, same RTP timestamp throughout — exactly a dropped/corrupted
     /// final fragment or a hostile encoder) must not grow `cur_pkts`
-    /// without bound: [`MAX_AU_BUFFER_BYTES`] must trip, dropping the
+    /// without bound: [`RtpStreamLimits::max_au_bytes`] must trip, dropping the
     /// partial AU, and the depacketiser must keep working normally
     /// afterward (resync proof) rather than being wedged or OOMing.
+    /// The access-unit cap is the caller's: a 16 KiB `max_au_bytes` trips
+    /// within nine 2 KiB fragments (#4378).
+    #[test]
+    fn the_access_unit_cap_is_the_callers() {
+        const FILLER: usize = 2048;
+        let mut d = RtpStreamDepacketiser::new(
+            alloc::vec![RtpStreamTrack::new(
+                TrackId::new(1),
+                RtpMediaKind::H264,
+                dummy_avc(),
+                timescale(90_000),
+            )],
+            RtpStreamLimits::new(16 << 10, 256, 0, NonZeroUsize::MAX),
+        );
+        let tripped = (0..9u16).position(|i| {
+            d.push(
+                TrackId::new(1),
+                &vpkt(i, 1000, false, &fu_a_fragment(i == 0, FILLER)),
+            )
+            .is_err()
+        });
+        assert_eq!(tripped, Some(7), "the eighth fragment passes 16 KiB");
+    }
+
     #[test]
     fn runaway_fu_a_without_end_bit_is_bounded_not_unbounded() {
         let mut d = RtpStreamDepacketiser::new(
@@ -2436,7 +2507,7 @@ mod tests {
                 dummy_avc(),
                 timescale(90_000),
             )],
-            core::num::NonZeroUsize::MAX,
+            crate::rtp_stream::test_rtp_limits(),
         );
         declare_reorder_depth(&mut d, 0);
 
@@ -2515,7 +2586,7 @@ mod tests {
                 dummy_avc(),
                 timescale(90_000),
             )],
-            core::num::NonZeroUsize::MAX,
+            crate::rtp_stream::test_rtp_limits(),
         );
         let specs = d.track_specs();
         assert_eq!(specs.len(), 1);
@@ -2568,6 +2639,32 @@ mod tests {
 
         let none: Vec<u32> = (0..12).collect();
         assert_eq!(max_hold_in_aus(&none, 0).0, 1);
+    }
+
+    /// A wire timestamp that falls by one tick per AU for the whole session
+    /// kept every AU's presentation time; the memory is now the
+    /// reorder window plus [`MAX_REORDER_DEPTH`] (#4344).
+    #[test]
+    fn remembered_presentation_times_stay_within_the_window() {
+        const AUS: u32 = 200_000;
+        let id = TrackId::new(1);
+        let mut d = single_track(
+            RtpMediaKind::H264,
+            avc_with_sps(SPS_25FPS_FIXED),
+            timescale(90_000),
+        );
+        let start = 1_000_000u32;
+        for n in 0..AUS {
+            let nal: &[u8] = if n == 0 { &[0x65, 0xAA] } else { &[0x41, 0xBB] };
+            let _ = d.push(id, &vpkt(n as u16, start - n, true, nal));
+        }
+        let st = d.tracks.iter().map(|(_, st)| st).next().unwrap();
+        assert!(st.reordered, "the falling series took the reorder path");
+        assert!(
+            st.seen_pts.len() <= st.limits.max_reorder_window + MAX_REORDER_DEPTH,
+            "{} presentation times remembered",
+            st.seen_pts.len()
+        );
     }
 
     #[test]

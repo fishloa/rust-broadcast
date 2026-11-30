@@ -13,6 +13,7 @@ fn client(bounds: ClientBounds) -> HlsClient {
     HlsClient::new(HlsClientConfig::new(
         Url::parse(PLAYLIST_URL).expect("URL"),
         NonZeroUsize::MAX,
+        test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         bounds,
     ))

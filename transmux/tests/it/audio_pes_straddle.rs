@@ -195,7 +195,7 @@ type Sample = (Vec<u8>, Option<i64>, Option<i64>, Option<u32>);
 
 /// Samples per track id, driving [`StreamingTsDemux`] in `chunk`-byte feeds.
 fn observe(ts: &[u8], chunk: usize) -> BTreeMap<TrackId, Vec<Sample>> {
-    let mut d = StreamingTsDemux::new();
+    let mut d = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut out: BTreeMap<TrackId, Vec<Sample>> = BTreeMap::new();
     let mut drain = |d: &mut StreamingTsDemux| {
         while let Some(e) = d.poll_event() {
