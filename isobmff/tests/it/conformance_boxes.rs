@@ -6,6 +6,8 @@ use broadcast_core::{Parse, Serialize};
 use isobmff::HEVCConfigurationBox;
 use isobmff::cenc::ProtectionSchemeInfoBox;
 use isobmff::hint::{DmaxBox, MaxrBox, NpckBox, NumpBox, PaytBox, TminBox, TotlBox, TrpyBox};
+use isobmff::item::{ItemId, ItemLocationBox};
+use isobmff::item_reader::{ItemReader, ItemReaderConfig, ItemStep, StillImage};
 use isobmff::mp4esds::ObjectDescriptorBox;
 
 const WHO: &str = "isobmff conformance_boxes";
@@ -197,4 +199,80 @@ fn ipro_sinf_in_the_suite_round_trips_without_a_frma() {
     let sinf = sinf_round_trip(&bytes[box_range(&bytes, b"sinf", 0)]);
     assert!(sinf.original_format.is_none());
     assert_eq!(sinf.scheme_type.expect("schm").scheme_type, *b"cbc1");
+}
+
+fn load_still(bytes: &[u8]) -> StillImage {
+    let config = ItemReaderConfig::default().with_total_len(Some(bytes.len() as u64));
+    let mut reader = ItemReader::new(config);
+    loop {
+        match reader.step().expect("step") {
+            ItemStep::Need(range) => {
+                let start = usize::try_from(range.offset).expect("offset");
+                let len = usize::try_from(range.len).expect("length");
+                reader
+                    .supply(range.offset, &bytes[start..start + len])
+                    .expect("supply");
+            }
+            ItemStep::Loaded(image) => return image.clone(),
+            ItemStep::Damage(_) => {}
+            other => panic!("unexpected step {other:?}"),
+        }
+    }
+}
+
+fn iloc_with_derived_item() -> Vec<u8> {
+    let mut body = vec![1, 0, 0, 0, 0x04, 0x44];
+    body.extend_from_slice(&3_u16.to_be_bytes());
+    let mut entry = |id: u16, method: u16, base: u32, extents: &[(u32, u32)]| {
+        body.extend_from_slice(&id.to_be_bytes());
+        body.extend_from_slice(&method.to_be_bytes());
+        body.extend_from_slice(&0_u16.to_be_bytes());
+        body.extend_from_slice(&base.to_be_bytes());
+        body.extend_from_slice(&(extents.len() as u16).to_be_bytes());
+        for (index, length) in extents {
+            body.extend_from_slice(&index.to_be_bytes());
+            body.extend_from_slice(&length.to_be_bytes());
+        }
+    };
+    entry(1, 2, 0, &[(1, 0), (2, 0)]);
+    entry(2, 0, 0x28, &[(0, 100)]);
+    entry(3, 0, 0x90, &[(0, 50)]);
+    plain(b"iloc", &body)
+}
+
+#[test]
+fn iloc_item_with_several_extents_and_no_offset_field_round_trips() {
+    let wire = iloc_with_derived_item();
+    let iloc = round_trip::<ItemLocationBox>(&wire);
+    let first = iloc.item(ItemId::new(1)).expect("item 1");
+    assert_eq!(first.extents().len(), 2);
+    assert_eq!(first.extents()[1].item_reference_index(), Some(2));
+    assert_eq!(
+        (first.extents()[1].offset(), first.extents()[1].length()),
+        (0, 0)
+    );
+}
+
+#[test]
+fn iloc_of_a_tiled_image_in_the_suite_resolves_the_derived_item() {
+    let Some(bytes) = corpus("published/heif/iff_hevc_tile_multiple_items_tbas.heic") else {
+        return;
+    };
+    let iloc = round_trip::<ItemLocationBox>(&bytes[box_range(&bytes, b"iloc", 0)]);
+    assert_eq!(
+        iloc.item(ItemId::new(1)).expect("item 1").extents().len(),
+        4
+    );
+    let image = load_still(&bytes);
+    let whole = image.item(ItemId::new(1)).expect("item 1").data_ranges();
+    let tiles: Vec<_> = (2..=5)
+        .flat_map(|id| {
+            image
+                .item(ItemId::new(id))
+                .expect("tile")
+                .data_ranges()
+                .to_vec()
+        })
+        .collect();
+    assert_eq!(whole, tiles.as_slice());
 }

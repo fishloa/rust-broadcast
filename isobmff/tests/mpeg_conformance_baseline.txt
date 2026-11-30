@@ -7,7 +7,6 @@ published/3gp/rs_example_r1.3gp	rtng	reader damage: metadata uninterpreted in no
 published/green/meta_2500000bps_0.mp4m	moov/trak/mdia/minf/stbl/stsd/depi	tree: sizes differ (walk [19], dump [0])
 published/green/video_2500000bps_0.mp4	mdat	walk: top-level box runs past the file
 published/green/video_2500000bps_0.mp4	moof	reader damage: input truncated in truncated-fragment
-published/heif/iff_hevc_tile_multiple_items_tbas.heic	meta/iloc	round-trip: parse refused: field iloc field size value 4 invalid: a zero-width offset or length is only meaningful for one extent
 published/heif/iff_hevc_tile_multiple_items_tbas.heic	meta/iref/iloc	round-trip: parse refused: buffer too short: need 22 bytes, have 4 (while parsing iloc item_count)
 published/isobmff/02_dref_edts_img.mp4	mdat	reader damage: input truncated in truncated-mdat
 published/isobmff/02_dref_edts_img.mp4	stbl	reader damage: media unit dropped in samples-dropped

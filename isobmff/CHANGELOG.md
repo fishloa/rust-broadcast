@@ -266,6 +266,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the original format and writes it back as a `frma`; the children are read by
   type, wherever the `frma` sits, and `OriginalFormatBox::parse` refuses a box that
   is not a `frma` (#4305).
+- `iloc`: an item with several extents and a zero-width extent offset or length is
+  read (the item-construction extents of a derived image carry only an index);
+  only extents that occupy no bytes at all, which cannot be bounded, are refused
+  (#4306).
 
 ### Breaking
 

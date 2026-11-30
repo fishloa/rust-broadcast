@@ -711,11 +711,11 @@ impl ItemLocationBox {
                     reason: "an item shall have at least one extent",
                 }));
             }
-            if (offset_size == 0 || length_size == 0) && extent_count > 1 {
+            if this.extent_len() == 0 && extent_count > 1 {
                 return Err(Error::InvalidValue(InvalidValue {
-                    field: "iloc field size",
+                    field: "iloc extent_count",
                     value: extent_count as u64,
-                    reason: "a zero-width offset or length is only meaningful for one extent",
+                    reason: "extents that occupy no bytes cannot be told apart or bounded",
                 }));
             }
             crate::box_support::check_entry_count(
