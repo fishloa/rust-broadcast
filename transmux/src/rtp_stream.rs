@@ -644,12 +644,10 @@ struct TrackState {
     reordered: bool,
     /// Presentation timestamps of the reorder window and of recently resolved
     /// AUs, so an AU's presentation successor is found even when it was sent
-    /// (and resolved) before it. Pruned below the oldest unresolved AU, and to
-    /// the newest [`SEEN_PTS_WINDOW`] AUs in wire order (`seen_order`).
+    /// (and resolved) before it, keyed to the AU's wire index. Pruned below
+    /// the oldest unresolved AU, and to the newest [`SEEN_PTS_WINDOW`] AUs in
+    /// wire order.
     seen_pts: BTreeMap<u64, u64>,
-    /// `(wire index, presentation time)` of each `seen_pts` insertion, oldest
-    /// first.
-    seen_order: VecDeque<(u64, u64)>,
     /// Wire-order index the next AU of this track takes.
     next_seq: u64,
     /// Largest number of wire-order positions by which an AU's presentation
@@ -683,14 +681,10 @@ impl TrackState {
     /// out of the [`SEEN_PTS_WINDOW`].
     fn remember_pts(&mut self, ts: u64, seq: u64) {
         self.seen_pts.insert(ts, seq);
-        self.seen_order.push_back((seq, ts));
-        while self.seen_order.len() > SEEN_PTS_WINDOW {
-            let Some((old_seq, old_ts)) = self.seen_order.pop_front() else {
-                break;
-            };
-            if self.seen_pts.get(&old_ts) == Some(&old_seq) {
-                self.seen_pts.remove(&old_ts);
-            }
+        if self.seen_pts.len() > SEEN_PTS_WINDOW {
+            let window = u64::try_from(SEEN_PTS_WINDOW).unwrap_or(u64::MAX);
+            let oldest = seq.saturating_sub(window);
+            self.seen_pts.retain(|_, &mut index| index > oldest);
         }
     }
 }
@@ -1089,7 +1083,6 @@ impl RtpStreamDepacketiser {
                         declared_duration,
                         reordered: false,
                         seen_pts: BTreeMap::new(),
-                        seen_order: VecDeque::new(),
                         next_seq: 0,
                         au_window: 0,
                         min_positive_step: None,
@@ -1354,7 +1347,6 @@ impl RtpStreamDepacketiser {
             st.sr_anchor = None;
             st.reordered = false;
             st.seen_pts.clear();
-            st.seen_order.clear();
             st.next_seq = 0;
             st.au_window = 0;
             st.min_positive_step = None;
