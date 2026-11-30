@@ -72,7 +72,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             id,
                             FetchFailure {
                                 status: Some(http::StatusCode::NOT_FOUND),
-                                ..FetchFailure::default()
                             },
                         ),
                     }
@@ -80,10 +79,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 _ => {}
             }
         }
+        let mut retried = false;
         while let Some(output) = client.next_output() {
-            if let Output::Fatal(error) = output {
-                return Err(error.into());
+            match output {
+                Output::Fatal(error) => return Err(error.into()),
+                Output::Retry(retry) => {
+                    client.retry(retry);
+                    retried = true;
+                }
+                _ => {}
             }
+        }
+        if retried {
+            continue;
         }
         match client.next_deadline() {
             Some(t) => now_us = now_us.max(t),

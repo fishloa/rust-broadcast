@@ -188,7 +188,7 @@ fn rewrite_progressive(data: &[u8], run: &Run) -> Option<Vec<u8>> {
     let shell = plan.shell()?;
     let layout = Layout::new(true, Interleave::AsPlanned, Sink::Seekable);
     let header = MovieHeader::with_times(
-        shell.mvhd.timescale,
+        shell.mvhd.timescale?,
         shell.mvhd.creation_time,
         shell.mvhd.modification_time,
     );
@@ -229,7 +229,7 @@ fn rewrite_fragmented(data: &[u8], run: &Run) -> Option<Vec<u8>> {
         .iter()
         .map(|track| track.setup.clone())
         .collect();
-    let mut writer = Writer::fragmented(setups, shell.mvhd.timescale, fuzz_limits()).ok()?;
+    let mut writer = Writer::fragmented(setups, shell.mvhd.timescale?, fuzz_limits()).ok()?;
     writer.set_file_type(file_type(data));
     writer.set_movie_shell(shell);
     let init = writer.init().ok()?;

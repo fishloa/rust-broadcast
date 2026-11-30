@@ -97,6 +97,7 @@ fn session_config(route: &HlsPullRoute) -> Config {
     config.max_inflight_segments = crate::source::MAX_INFLIGHT_FETCHES;
     config.max_segment_failures = MAX_RESOURCE_ATTEMPTS;
     config.backoff = retry_schedule();
+    route.target.reconnect.apply_healthy(&mut config);
     config
 }
 

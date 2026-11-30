@@ -118,8 +118,11 @@ pub struct MovieHeaderBox {
     pub flags: u32,
     pub creation_time: u64,
     pub modification_time: u64,
+    /// `timescale` as read: `None` when the box states 0, which no time in
+    /// this timescale can mean (the box layer carries it; its users decide).
+    /// [`Self::raw_timescale`] is the wire value.
     #[cfg_attr(feature = "serde", serde(serialize_with = "crate::ser_timescale"))]
-    pub timescale: Timescale,
+    pub timescale: Option<Timescale>,
     pub duration: u64,
     pub rate: u32,
     pub volume: u16,
@@ -154,7 +157,7 @@ impl MovieHeaderBox {
             flags: 0,
             creation_time: 0,
             modification_time: 0,
-            timescale: broadcast_core::timescale!(SYNTHESIZED_MVHD_TIMESCALE),
+            timescale: Some(broadcast_core::timescale!(SYNTHESIZED_MVHD_TIMESCALE)),
             duration: 0,
             rate: MVHD_UNITY_RATE,
             volume: MVHD_UNITY_VOLUME,
@@ -163,6 +166,14 @@ impl MovieHeaderBox {
             pre_defined: [0u8; MVHD_PRE_DEFINED_LEN],
             next_track_id: crate::track_id::TrackId::new(1),
         }
+    }
+}
+
+impl MovieHeaderBox {
+    /// The wire `timescale`, 0 included.
+    #[must_use]
+    pub fn raw_timescale(&self) -> u32 {
+        self.timescale.map_or(0, Timescale::get)
     }
 }
 
@@ -179,7 +190,7 @@ impl<'a> Parse<'a> for MovieHeaderBox {
                 flags,
                 creation_time: u64::from(u32_at(bytes, MVHD_V0_CREATION_TIME_OFFSET)),
                 modification_time: u64::from(u32_at(bytes, MVHD_V0_MODIFICATION_TIME_OFFSET)),
-                timescale: Timescale::try_new(u32_at(bytes, MVHD_V0_TIMESCALE_OFFSET))?,
+                timescale: Timescale::try_new(u32_at(bytes, MVHD_V0_TIMESCALE_OFFSET)).ok(),
                 duration: u64::from(u32_at(bytes, MVHD_V0_DURATION_OFFSET)),
                 rate: u32_at(bytes, MVHD_V0_RATE_OFFSET),
                 volume: u16_at(bytes, MVHD_V0_VOLUME_OFFSET),
@@ -218,7 +229,7 @@ impl<'a> Parse<'a> for MovieHeaderBox {
                     MVHD_V1_MODIFICATION_TIME_OFFSET,
                     "mvhd v1",
                 )?,
-                timescale: Timescale::try_new(u32_at(bytes, MVHD_V1_TIMESCALE_OFFSET))?,
+                timescale: Timescale::try_new(u32_at(bytes, MVHD_V1_TIMESCALE_OFFSET)).ok(),
                 duration: broadcast_core::wire::be_u64(bytes, MVHD_V1_DURATION_OFFSET, "mvhd v1")?,
                 rate: u32_at(bytes, MVHD_V1_RATE_OFFSET),
                 volume: u16_at(bytes, MVHD_V1_VOLUME_OFFSET),
@@ -291,7 +302,7 @@ impl Serialize for MovieHeaderBox {
             "mvhd modification_time",
         )?;
         c += mt_sz;
-        buf[c..c + u32_len].copy_from_slice(&self.timescale.get().to_be_bytes());
+        buf[c..c + u32_len].copy_from_slice(&self.raw_timescale().to_be_bytes());
         c += u32_len;
         write_u64(buf, c, dur_sz, self.duration, "mvhd duration")?;
         c += dur_sz;
@@ -655,13 +666,24 @@ pub struct MediaHeaderBox {
     pub flags: u32,
     pub creation_time: u64,
     pub modification_time: u64,
+    /// `timescale` as read: `None` when the box states 0, which no time in
+    /// this timescale can mean (the box layer carries it; its users decide).
+    /// [`Self::raw_timescale`] is the wire value.
     #[cfg_attr(feature = "serde", serde(serialize_with = "crate::ser_timescale"))]
-    pub timescale: Timescale,
+    pub timescale: Option<Timescale>,
     pub duration: u64,
     pub language: u16,
     /// The trailing `quality`/`pre_defined` field (§8.4.2.2), carried
     /// verbatim.
     pub quality: u16,
+}
+
+impl MediaHeaderBox {
+    /// The wire `timescale`, 0 included.
+    #[must_use]
+    pub fn raw_timescale(&self) -> u32 {
+        self.timescale.map_or(0, Timescale::get)
+    }
 }
 
 impl<'a> Parse<'a> for MediaHeaderBox {
@@ -677,7 +699,7 @@ impl<'a> Parse<'a> for MediaHeaderBox {
                 flags,
                 creation_time: u64::from(u32_at(bytes, MDHD_V0_CREATION_TIME_OFFSET)),
                 modification_time: u64::from(u32_at(bytes, MDHD_V0_MODIFICATION_TIME_OFFSET)),
-                timescale: Timescale::try_new(u32_at(bytes, MDHD_V0_TIMESCALE_OFFSET))?,
+                timescale: Timescale::try_new(u32_at(bytes, MDHD_V0_TIMESCALE_OFFSET)).ok(),
                 duration: u64::from(u32_at(bytes, MDHD_V0_DURATION_OFFSET)),
                 language: u16_at(bytes, MDHD_V0_LANGUAGE_OFFSET),
                 quality: u16_at(bytes, MDHD_V0_QUALITY_OFFSET),
@@ -697,7 +719,7 @@ impl<'a> Parse<'a> for MediaHeaderBox {
                     MDHD_V1_MODIFICATION_TIME_OFFSET,
                     "mdhd v1",
                 )?,
-                timescale: Timescale::try_new(u32_at(bytes, MDHD_V1_TIMESCALE_OFFSET))?,
+                timescale: Timescale::try_new(u32_at(bytes, MDHD_V1_TIMESCALE_OFFSET)).ok(),
                 duration: broadcast_core::wire::be_u64(bytes, MDHD_V1_DURATION_OFFSET, "mdhd v1")?,
                 language: u16_at(bytes, MDHD_V1_LANGUAGE_OFFSET),
                 quality: u16_at(bytes, MDHD_V1_QUALITY_OFFSET),
@@ -749,7 +771,7 @@ impl Serialize for MediaHeaderBox {
                     .to_be_bytes(),
             );
             c += u32_len;
-            buf[c..c + u32_len].copy_from_slice(&self.timescale.get().to_be_bytes());
+            buf[c..c + u32_len].copy_from_slice(&self.raw_timescale().to_be_bytes());
             c += u32_len;
             buf[c..c + u32_len].copy_from_slice(
                 &(broadcast_core::len::fit_bits(self.duration, u32::BITS, "mdhd duration")? as u32)
@@ -763,7 +785,7 @@ impl Serialize for MediaHeaderBox {
             c += u64_len;
             buf[c..c + u64_len].copy_from_slice(&self.modification_time.to_be_bytes());
             c += u64_len;
-            buf[c..c + u32_len].copy_from_slice(&self.timescale.get().to_be_bytes());
+            buf[c..c + u32_len].copy_from_slice(&self.raw_timescale().to_be_bytes());
             c += u32_len;
             buf[c..c + u64_len].copy_from_slice(&self.duration.to_be_bytes());
             c += u64_len;
@@ -1443,7 +1465,7 @@ const SEQ_NUM_IMDA_ENTRY_TYPE: [u8; BOX_TYPE_SIZE] = *b"snim";
 /// Four-CC of the QuickTime alias data reference entry.
 pub const ALIS_ENTRY_TYPE: [u8; BOX_TYPE_SIZE] = *b"alis";
 /// The data reference flag meaning the media data is in the same file.
-const DATA_ENTRY_SELF_CONTAINED: u32 = 0x0000_0001;
+pub(crate) const DATA_ENTRY_SELF_CONTAINED: u32 = 0x0000_0001;
 /// Length of the NUL terminator after a `urn ` entry name (§8.7.2.2).
 const URN_NAME_TERMINATOR_LEN: usize = 1;
 
@@ -6775,13 +6797,39 @@ mod tests {
     use broadcast_core::Serialize;
 
     /// Build a small mvhd v0 for unit testing.
+    /// Issue #4302: a zero `mdhd`/`mvhd` timescale is syntax the box layer
+    /// carries as read (`None`, raw 0) and writes back byte for byte, in both
+    /// versions; its meaning is checked by the box's users.
+    #[test]
+    fn a_zero_header_timescale_is_carried_and_written_back() {
+        for version in [0u8, 1] {
+            let wide = version == 1;
+            let mut mdhd = alloc::vec![0u8; if wide { MDHD_V1_LEN } else { MDHD_V0_LEN }];
+            let len = u32::try_from(mdhd.len()).expect("len");
+            mdhd[..4].copy_from_slice(&len.to_be_bytes());
+            mdhd[4..8].copy_from_slice(b"mdhd");
+            mdhd[8] = version;
+            let parsed = MediaHeaderBox::parse(&mdhd).expect("a zero mdhd timescale parses");
+            assert_eq!((parsed.timescale, parsed.raw_timescale()), (None, 0));
+            assert_eq!(parsed.try_to_bytes().expect("write"), mdhd);
+
+            let mut mvhd = sample_mvhd_v0();
+            mvhd.version = version;
+            mvhd.timescale = None;
+            let bytes = mvhd.try_to_bytes().expect("write");
+            let parsed = MovieHeaderBox::parse(&bytes).expect("a zero mvhd timescale parses");
+            assert_eq!((parsed.timescale, parsed.raw_timescale()), (None, 0));
+            assert_eq!(parsed.try_to_bytes().expect("rewrite"), bytes);
+        }
+    }
+
     fn sample_mvhd_v0() -> MovieHeaderBox {
         MovieHeaderBox {
             version: 0,
             flags: 0,
             creation_time: 0,
             modification_time: 0,
-            timescale: timescale(1000),
+            timescale: Some(timescale(1000)),
             duration: 2000,
             rate: 0x00010000,
             volume: 0x0100,
@@ -6805,7 +6853,7 @@ mod tests {
         let m = sample_mvhd_v0();
         let orig = m.try_to_bytes().unwrap();
         let mut m2 = m.clone();
-        m2.timescale = broadcast_core::timescale!(30000);
+        m2.timescale = Some(broadcast_core::timescale!(30000));
         let mutated = m2.try_to_bytes().unwrap();
         assert_ne!(orig, mutated);
         // Verify the right field changed
@@ -7421,7 +7469,7 @@ mod tests {
                 flags: 0,
                 creation_time: 1,
                 modification_time: 2,
-                timescale: timescale(90_000),
+                timescale: Some(timescale(90_000)),
                 duration: 180_000,
                 language: 0x55C4,
                 quality: Default::default(),

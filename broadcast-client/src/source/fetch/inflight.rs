@@ -296,11 +296,48 @@ impl<P: PurposeKind + PartialEq, X> InFlight<P, X> {
 pub(crate) const STATUS_UNAUTHORIZED: StatusCode = StatusCode::UNAUTHORIZED;
 pub(crate) const STATUS_PROXY_AUTH_REQUIRED: StatusCode = StatusCode::PROXY_AUTHENTICATION_REQUIRED;
 
-pub(crate) enum HeadRoute<P, X> {
-    Send(Req<P, X>),
-    RedirectsExhausted(Req<P, X>),
+/// A request [`route_head`] can follow through a redirect or an authentication challenge.
+pub(crate) trait Routed {
+    fn url(&self) -> &Url;
+    fn follow(&mut self, target: Url);
+    fn redirects(&self) -> u32;
+    fn authed(&self) -> bool;
+    fn stale_replayed(&self) -> bool;
+    fn mark_stale_replayed(&mut self);
+}
+
+impl<P, X> Routed for Req<P, X> {
+    fn url(&self) -> &Url {
+        &self.url
+    }
+
+    fn follow(&mut self, target: Url) {
+        self.redirects = self.redirects.saturating_add(1);
+        self.url = target;
+    }
+
+    fn redirects(&self) -> u32 {
+        self.redirects
+    }
+
+    fn authed(&self) -> bool {
+        self.authed
+    }
+
+    fn stale_replayed(&self) -> bool {
+        self.stale_replayed
+    }
+
+    fn mark_stale_replayed(&mut self) {
+        self.stale_replayed = true;
+    }
+}
+
+pub(crate) enum HeadRoute<R> {
+    Send(R),
+    RedirectsExhausted(R),
     Parked,
-    Other(Req<P, X>),
+    Other(R),
 }
 
 pub(crate) struct Outbox<'a> {
@@ -315,14 +352,14 @@ pub(crate) struct ResponseHead<'a> {
     pub(crate) headers: &'a HeaderMap,
 }
 
-pub(crate) fn route_head<P: PurposeKind, X>(
-    mut req: Req<P, X>,
+pub(crate) fn route_head<R: Routed>(
+    mut req: R,
     head: ResponseHead<'_>,
     max_redirects: u32,
     auth: &mut AuthState,
     out: Outbox<'_>,
-    parked: &mut Vec<Req<P, X>>,
-) -> HeadRoute<P, X> {
+    parked: &mut Vec<R>,
+) -> HeadRoute<R> {
     let ResponseHead {
         conn,
         status,
@@ -331,23 +368,22 @@ pub(crate) fn route_head<P: PurposeKind, X>(
     let Outbox { actions, events } = out;
     if redirect::REDIRECT_STATUSES.contains(&status.as_u16()) {
         actions.push_back(Action::Close { conn });
-        return match redirect::resolve(&req.url, headers, req.redirects, max_redirects) {
+        return match redirect::resolve(req.url(), headers, req.redirects(), max_redirects) {
             Some(target) => {
-                req.redirects = req.redirects.saturating_add(1);
-                req.url = target;
+                req.follow(target);
                 HeadRoute::Send(req)
             }
             None => HeadRoute::RedirectsExhausted(req),
         };
     }
     if (status == STATUS_UNAUTHORIZED || status == STATUS_PROXY_AUTH_REQUIRED)
-        && req.url.origin() == auth.origin().origin()
+        && req.url().origin() == auth.origin().origin()
     {
         actions.push_back(Action::Close { conn });
-        return match auth.handle_unauthorized(status, headers, req.authed, req.stale_replayed) {
+        return match auth.handle_unauthorized(status, headers, req.authed(), req.stale_replayed()) {
             AuthDecision::Replay => HeadRoute::Send(req),
             AuthDecision::ReplayStale => {
-                req.stale_replayed = true;
+                req.mark_stale_replayed();
                 HeadRoute::Send(req)
             }
             AuthDecision::Wait(wait) => {

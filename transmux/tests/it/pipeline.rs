@@ -75,6 +75,7 @@ fn track_timescale(moov: &MovieBox, track_idx: usize) -> Timescale {
         .as_ref()
         .unwrap()
         .timescale
+        .expect("a non-zero timescale")
 }
 
 /// Build the two [`TrackSpec`]s from the fixture's real avcC + esds.

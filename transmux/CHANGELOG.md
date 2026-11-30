@@ -106,6 +106,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `FlvMuxStage::with_metadata_body` writes a caller's body back verbatim.
 
 ### Fixed
+- `Mp4Demux` keeps its refusal of `seig` key rotation now that `isobmff` reads
+  such tracks: a track whose `stbl` lists `seig` entries
+  (`TrackInfo::encryption_groups`) is dropped and reported
+  (`key-rotation-track-dropped`), and a fragment sample in a `seig` group is
+  `Error::UnsupportedFeature`, so no sample is decrypted with the `tenc` key
+  alone (#4300).
+- `Mp4Demux` reads no byte of the input for a sample whose data `isobmff`
+  reports in another file (`SampleLocation::External`, a `url `/`urn ` data
+  reference without the self-contained flag); the reader's
+  `external-data-reference` damage says so, where those samples used to be
+  dropped or read from the wrong offsets (#4301).
 - `TsMuxStage` frames a PES header through `mpeg-pes` (`PesPacket` with a
   `PesHeader`) instead of hand-building it, so the muxer and the demuxer share
   one implementation of the header and of the `PES_packet_length` form

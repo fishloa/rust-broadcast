@@ -1323,3 +1323,63 @@ fn a_sidx_cut_in_its_last_reference_is_reported_and_every_sample_still_plays() {
         "every sample of the intact read is delivered"
     );
 }
+
+/// Rewrite the first fragment of `bytes` so its `mdat` comes before its
+/// `moof`, every run addressed through an absolute `base_data_offset`
+/// (ISO/IEC 14496-12:2026 §8.8.7), and the file ends with that `moof`.
+fn data_before_moof_shape(bytes: &[u8]) -> Option<Vec<u8>> {
+    use isobmff::movie_fragment::{TFHD_BASE_DATA_OFFSET_PRESENT, TFHD_DEFAULT_BASE_IS_MOOF};
+    let (moof_start, _, mut moof, mdat_start, mdat_end) = first_fragment(bytes)?;
+    let old_payload = i64::try_from(mdat_start + 8).ok()?;
+    let new_payload = u64::try_from(moof_start + 8).ok()?;
+    for traf in &mut moof.traf {
+        traf.tfhd.flags &= !TFHD_DEFAULT_BASE_IS_MOOF;
+        traf.tfhd.flags |= TFHD_BASE_DATA_OFFSET_PRESENT;
+        traf.tfhd.base_data_offset = Some(new_payload);
+        for trun in &mut traf.trun {
+            let old = i64::from(trun.data_offset?);
+            let moved = i64::try_from(moof_start).ok()? + old - old_payload;
+            trun.data_offset = Some(i32::try_from(moved).ok()?);
+        }
+    }
+    let mut serialized = vec![0u8; broadcast_core::Serialize::serialized_len(&moof)];
+    broadcast_core::Serialize::serialize_into(&moof, &mut serialized).ok()?;
+    let mut out = bytes[..moof_start].to_vec();
+    out.extend_from_slice(&bytes[mdat_start..mdat_end]);
+    out.extend_from_slice(&serialized);
+    Some(out)
+}
+
+/// Issue #4303: a `moof` whose runs address the `mdat` just before it through
+/// an absolute `base_data_offset` plays every sample, with no damage.
+#[test]
+fn a_fragment_whose_data_precedes_its_moof_plays_every_sample() {
+    let bytes = test_fixtures::read("mp4/h264-aac-frag.mp4");
+    let (moof_start, _, moof, mdat_start, mdat_end) = first_fragment(&bytes).expect("fragment");
+    let budget = isobmff::frag_offsets::sample_bytes_budget(bytes.len() as u64);
+    let mdats = [MdatRange::new(mdat_start as u64 + 8, mdat_end as u64)];
+    let mut expected: BTreeMap<u32, Vec<Vec<u8>>> = BTreeMap::new();
+    for traf in &moof.traf {
+        let ranges = sample_ranges_in(moof_start as u64, &moof, traf.tfhd.track_id, &mdats, budget)
+            .expect("original ranges");
+        expected.insert(
+            traf.tfhd.track_id.value(),
+            ranges
+                .iter()
+                .map(|range| bytes[range.start as usize..range.end as usize].to_vec())
+                .collect(),
+        );
+    }
+    let rewritten = data_before_moof_shape(&bytes).expect("rewrite");
+    let outcome = drive(&rewritten, config(&rewritten, SampleOrder::File)).expect("drive");
+    assert!(
+        outcome.damages.is_empty(),
+        "no damage: {:?}",
+        outcome.damages
+    );
+    let mut by_track: BTreeMap<u32, Vec<Vec<u8>>> = BTreeMap::new();
+    for (track, data) in sample_bytes_from_file(&rewritten) {
+        by_track.entry(track).or_default().push(data);
+    }
+    assert_eq!(by_track, expected, "every sample, byte for byte");
+}

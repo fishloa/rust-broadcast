@@ -960,7 +960,6 @@ mod tests {
     use crate::ir::CodecConfig;
     use crate::pipeline::Sample;
     use alloc::vec;
-    use broadcast_core::Parse;
 
     /// A track with `count` samples one tick apart, at `timescale`.
     fn track(timescale: u32, count: usize) -> Track {
@@ -1004,16 +1003,6 @@ mod tests {
             timescales.iter().map(|&t| track(t, 4)).collect(),
             Timescale::try_new(1000).expect("non-zero timescale"),
         )
-    }
-
-    /// A minimal `mdhd` **v0** box carrying `timescale` (ISO/IEC 14496-12:2026
-    /// §8.4.2). The demux boundary is where a real wire zero is read.
-    fn mdhd_v0(timescale: u32) -> alloc::vec::Vec<u8> {
-        let mut body = alloc::vec![0u8; 32];
-        body[4..8].copy_from_slice(b"mdhd");
-        body[20..24].copy_from_slice(&timescale.to_be_bytes());
-        body[28..30].copy_from_slice(&0x55C4u16.to_be_bytes()); // "und"
-        body
     }
 
     /// `dts[i]` is the running decode time *per track index*; `cursors` names
@@ -1113,35 +1102,24 @@ mod tests {
     }
 
     /// A zero timescale is an error at the boundary that reads it, never a
-    /// silent 1 Hz: a wire `mdhd.timescale` of `0` makes the box fail to parse
-    /// with a typed error naming the field, and a zero movie timescale
-    /// (`mvhd.timescale`) is refused the same way — so the interleave
-    /// comparison and `trim` can never see a zero denominator.
+    /// silent 1 Hz: a wire `mdhd.timescale` of `0` is refused by the
+    /// `Mp4Demux` (the box layer carries it as read) with a typed error naming
+    /// the field, and a zero movie timescale (`mvhd.timescale`) is refused the
+    /// same way — so the interleave comparison and `trim` can never see a zero
+    /// denominator.
     #[test]
     fn a_zero_timescale_media_is_a_typed_error_not_flattened_to_one() {
-        let err = isobmff::init_segment::MediaHeaderBox::parse(&mdhd_v0(0))
-            .expect_err("a wire mdhd.timescale of 0 must not parse");
-        assert_eq!(
-            err,
-            isobmff::Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "timescale",
-                value: 0,
-                reason: "must be non-zero",
-            })
-        );
-        let mut mvhd = alloc::vec![0u8; 108];
-        mvhd[4..8].copy_from_slice(b"mvhd");
-        mvhd[20..24].copy_from_slice(&0u32.to_be_bytes()); // timescale = 0
-        mvhd[104..108].copy_from_slice(&2u32.to_be_bytes()); // next_track_id
-        let err = isobmff::init_segment::MovieHeaderBox::parse(&mvhd)
-            .expect_err("a wire mvhd.timescale of 0 must not parse");
-        assert_eq!(
-            err,
-            isobmff::Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "timescale",
-                value: 0,
-                reason: "must be non-zero",
-            })
-        );
+        for header in [b"mdhd", b"mvhd"] {
+            let err = crate::mp4_demux::feed_zero_timescale(header)
+                .expect_err("a wire zero timescale must be refused");
+            assert_eq!(
+                err,
+                crate::Error::InvalidValue(broadcast_core::error::InvalidValue {
+                    field: "timescale",
+                    value: 0,
+                    reason: "must be non-zero",
+                })
+            );
+        }
     }
 }

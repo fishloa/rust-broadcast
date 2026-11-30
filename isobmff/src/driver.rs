@@ -72,11 +72,18 @@ pub fn need_read_len(
 }
 
 /// Convert a [`SampleRef`] size into a checked buffer length under the
-/// reader's sample-size cap.
+/// reader's sample-size cap; a sample whose data is in another file is
+/// [`DriverError::ExternalSample`], so no driver reads this file for it.
 pub fn sample_read_len(
     sample: &SampleRef,
     limits: &Limits,
 ) -> core::result::Result<usize, DriverError> {
+    if sample.location == crate::sample_table::SampleLocation::External {
+        return Err(DriverError::ExternalSample {
+            track: sample.track,
+            offset: sample.offset,
+        });
+    }
     if sample.size > limits.max_sample_bytes() {
         return Err(DriverError::Format(Error::LimitExceeded {
             what: "sample size",
@@ -108,6 +115,15 @@ pub enum DriverError {
         offset: u64,
         /// The byte offset the forward-only source has reached.
         position: u64,
+    },
+    /// The sample's data is in another file (a `url `/`urn ` data reference
+    /// without the self-contained flag), which this driver does not open.
+    #[error("sample at offset {offset} of track {track} is in another file")]
+    ExternalSample {
+        /// The sample's track.
+        track: crate::TrackId,
+        /// Its offset in that other file.
+        offset: u64,
     },
 }
 

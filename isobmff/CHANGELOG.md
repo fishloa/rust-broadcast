@@ -11,6 +11,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Four-CC constants `init_segment::{MDHD, HDLR, MVEX, TREX}` and
   `movie_fragment::MFHD`, so a consumer no longer redeclares them.
+- `cenc::SampleEncryptionGroupEntry`, the `seig` sample group entry (ISO/IEC
+  23001-7, not held: a de facto layout checked against MPEG's conformance files
+  and recorded with its evidence in
+  `private/specs-verified/de-facto/isobmff/seig-sample-encryption-group.md`;
+  crypt/skip pattern, `isProtected`, per-sample IV size, KID, constant IV,
+  trailing bytes carried), parsed and written back byte for byte; the
+  multi-key form, not evidenced, is refused as unsupported. `SampleRef::encryption_group`
+  names the entry whose key replaces the track's `tenc` for that sample, from
+  the `sbgp`/`sgpd` of the `stbl` or `traf` (fragment-local indexes above
+  0x10000, `default_group_description_index`, ISO/IEC 14496-12:2026 §8.9.4),
+  and `TrackInfo::encryption_groups` lists a protected track's `stbl` entries
+  (#4300).
+- `sample_table::SampleLocation` and `SampleRef::location`: whether a sample's
+  data is in this file or in the other file a `url `/`urn ` data reference
+  without the self-contained flag names (ISO/IEC 14496-12:2026 §8.7.2).
+  `Reader::data_entry(track, description_index)` returns that `dref` entry, so
+  a caller can resolve the location, and `driver::DriverError::ExternalSample`
+  is what every driver's `read_sample` returns for such a sample (#4301).
 - 3GPP timed text (`timed_text`, 3GPP TS 26.245 §5.15 to §5.17): the `tx3g`
   entry (`TextSampleEntry`, routed as `SampleEntryVariant::TimedText`), its
   `ftab` font table and optional `disp`, the shared `StyleRecord`/`BoxRecord`/
@@ -256,6 +274,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The progressive writer keeps the version a source `tkhd` or `mdhd` stated: only
   a version 0 header whose duration no longer fits 32 bits becomes version 1, so
   an unrecognised version is carried, not rewritten as 1 (#4280).
+- The reader resolves a fragment whose runs address the `mdat` just before its
+  `moof` through an absolute `base_data_offset` (seekable source): every
+  fragment of such a file was reported as malformed and the last as truncated,
+  and none of their samples played (#4303).
+- A track whose `mdhd` timescale is 0 (or whose `trak` cannot be read for any
+  other single bad field) is dropped and reported as a dropped track, and the
+  read carries on even when it was the movie's only track: a best-effort read
+  no longer ends with "the movie states no track" for a movie whose every
+  `trak` was unreadable (#4302).
+- A track whose sample entry names a `url `/`urn ` data reference without the
+  self-contained flag no longer has its offsets resolved against this file:
+  its samples are yielded as `SampleLocation::External`, the track is reported
+  once at its `dref` (`external-data-reference`), and the sample tables are not
+  bounded by this file's length. The samples were dropped, reported as a
+  truncated `mdat`, or read from the wrong box (#4301).
+- A protected track with `seig` key rotation is read: it was dropped (or, with
+  the groups in a `traf`, the read ended with `Error::UnsupportedFeature`).
+  Its samples carry their group entry, and each `senc` entry is read at its
+  group's IV width rather than the `tenc` default (#4300).
 - The hint statistics boxes (`trpy`, `nump`, `tpyl`, `totl`, `npck`, `tpay`,
   `maxr`, `dmed`, `dimm`, `drep`, `tmin`, `tmax`, `pmax`, `dmax`) and `payt` are
   plain boxes, as ISO/IEC 14496-12:2026 §9.1.5 declares them, not FullBoxes, so a
@@ -289,6 +326,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `item_reader::HDLR` and `metadata::meta::HDLR` are removed: the `hdlr`
   four-CC is `init_segment::HDLR`.
+- `MovieHeaderBox::timescale` and `MediaHeaderBox::timescale` are
+  `Option<Timescale>`: the box layer carries a wire `timescale` of 0 as `None`
+  and writes it back byte for byte (it refused the whole box, and with it the
+  `trak`/`moov`), and `raw_timescale()` returns the wire value. The meaning check
+  moved to the users: the reader drops a track whose `mdhd` timescale is 0 with
+  a dropped-track report (`Mode::Strict`: the same `InvalidValue` error), and
+  reads a zero `mvhd` timescale as 1 with `Warning::ZeroMovieTimescale`.
+  `ser_timescale` takes `&Option<Timescale>` and serialises 0 for `None`. The
+  `emsg` and `sidx` timescales still refuse 0 at parse (#4302).
 - `quicktime::AudioChannelLayoutAtom::new` takes a `ChannelLayoutTag` and a
   `ChannelBitmap`; `channel_layout_tag()` returns the typed tag (`.value()` is the
   word), `reserved1()` is `channel_bitmap()`, `reserved2()` is

@@ -21,7 +21,7 @@ use transmux::{
 };
 use url::{Host, Url};
 
-use crate::events::{Action, ErrorKind, Event, Status};
+use crate::events::{Action, ErrorKind, Event, RequestPhase, Status};
 use crate::redirect;
 use crate::source::fetch::retry::ReconnectTimer;
 use crate::source::rtsp_sdp::{ParsedSdp, SdpError, SkippedMedia, TrackInit, parse_tracks};
@@ -61,11 +61,11 @@ enum Req {
 }
 
 impl Req {
-    fn method_name(self) -> &'static str {
+    fn phase(self) -> RequestPhase {
         match self {
-            Self::Describe => "DESCRIBE",
-            Self::Setup(_) => "SETUP",
-            Self::Play => "PLAY",
+            Self::Describe => RequestPhase::Describe,
+            Self::Setup(_) => RequestPhase::Setup,
+            Self::Play => RequestPhase::Play,
         }
     }
 
@@ -697,7 +697,7 @@ impl RtspSource {
             }
             self.events.push_back(Event::Error {
                 kind: ErrorKind::RequestRefused {
-                    method: req.method_name(),
+                    method: req.phase(),
                     status: status.to_string(),
                 },
                 fatal: false,

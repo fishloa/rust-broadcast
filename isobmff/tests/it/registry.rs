@@ -170,7 +170,7 @@ fn shell() -> MovieShell {
             flags: 0,
             creation_time: 0,
             modification_time: 0,
-            timescale: timescale(TIMESCALE),
+            timescale: Some(timescale(TIMESCALE)),
             duration: MOVIE_DURATION,
             rate: MVHD_RATE_UNITY,
             volume: MVHD_VOLUME_UNITY,

@@ -75,7 +75,7 @@ fn parse_source(file: &[u8], limits: &Limits) -> Vec<SourceTrack> {
             track_id,
             hdlr.handler_type,
             hdlr.name.clone(),
-            mdhd.timescale,
+            mdhd.timescale.expect("a non-zero timescale"),
             SampleEntry::Raw { fourcc, body },
         );
         setup.width = trak.tkhd.width;
@@ -103,7 +103,7 @@ fn parse_source(file: &[u8], limits: &Limits) -> Vec<SourceTrack> {
             .collect();
         tracks.push(SourceTrack {
             setup,
-            timescale: mdhd.timescale.get(),
+            timescale: mdhd.raw_timescale(),
             samples,
         });
     }

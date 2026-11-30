@@ -290,3 +290,109 @@ fn progressive_senc_is_surfaced_per_sample() {
     }
     assert_eq!(samples, 15, "every senc entry reached its sample");
 }
+
+/// `cenc.mp4` with a `seig` `sgpd` of two keys and an `sbgp` mapping samples
+/// 0-4 to the first, 5-9 to no group and 10-14 to the second, appended to the
+/// protected track's `stbl` (the `moov` follows the `mdat`, so no chunk
+/// offset moves).
+fn cenc_with_key_rotation() -> Vec<u8> {
+    use isobmff::cenc::SampleEncryptionGroupEntry;
+    use isobmff::sample_groups::{
+        GROUPING_TYPE_SEIG, SampleGroupDescriptionBox, SampleToGroupBox, SbgpEntry, SgpdEntry,
+    };
+    let data = test_fixtures::read("mp4/cenc.mp4");
+    let entry = |kid: u8| {
+        let entry = SampleEncryptionGroupEntry::new(0, 0, 1, 8, [kid; 16], None);
+        let mut bytes = vec![0u8; entry.serialized_len()];
+        entry.serialize_into(&mut bytes).expect("seig entry");
+        SgpdEntry::Unknown(bytes)
+    };
+    let sgpd = SampleGroupDescriptionBox {
+        version: 1,
+        flags: 0,
+        grouping_type: GROUPING_TYPE_SEIG,
+        default_length: 20,
+        default_group_description_index: None,
+        entries: vec![entry(0xAA), entry(0xBB)],
+    };
+    let sbgp = SampleToGroupBox {
+        version: 0,
+        flags: 0,
+        grouping_type: GROUPING_TYPE_SEIG,
+        grouping_type_parameter: None,
+        entries: [(5, 1), (5, 0), (5, 2)]
+            .into_iter()
+            .map(|(sample_count, group_description_index)| SbgpEntry {
+                sample_count,
+                group_description_index,
+            })
+            .collect(),
+    };
+    let mut extra = sgpd.try_to_bytes().expect("sgpd");
+    extra.extend_from_slice(&sbgp.try_to_bytes().expect("sbgp"));
+    let mut out = data.clone();
+    let mut at = 0usize;
+    let mut end = data.len();
+    let mut stbl_end = None;
+    while at + 8 <= end {
+        let size = u32::from_be_bytes(data[at..at + 4].try_into().expect("size")) as usize;
+        let fourcc = &data[at + 4..at + 8];
+        if matches!(fourcc, b"moov" | b"trak" | b"mdia" | b"minf" | b"stbl") {
+            let grown = u32::try_from(size + extra.len()).expect("size fits");
+            out[at..at + 4].copy_from_slice(&grown.to_be_bytes());
+            if fourcc == b"stbl" {
+                stbl_end = Some(at + size);
+                break;
+            }
+            end = at + size;
+            at += 8;
+            continue;
+        }
+        at += size;
+    }
+    let stbl_end = stbl_end.expect("a stbl");
+    out.splice(stbl_end..stbl_end, extra);
+    out
+}
+
+/// Issue #4300: a protected track with `seig` key rotation is read, not
+/// dropped. Each sample carries the group entry that names its key (none for
+/// a sample in no group), its per-sample IV is still read from `senc`, and the
+/// track lists the keys it rotates through. Nothing is decrypted.
+#[test]
+fn key_rotation_is_carried_per_sample_not_a_dropped_track() {
+    use isobmff::driver::{DriverStep, FileReader};
+    use isobmff::{ReaderConfig, SampleOrder};
+    use std::io::Cursor;
+    let file = cenc_with_key_rotation();
+    let config = ReaderConfig::default()
+        .with_total_len(Some(file.len() as u64))
+        .with_order(SampleOrder::File);
+    let mut reader = FileReader::new(Cursor::new(file), config).expect("reader");
+    let mut kids = Vec::new();
+    let mut groups = 0;
+    let mut damages = Vec::new();
+    loop {
+        match reader.step().expect("step") {
+            DriverStep::Tracks(tracks) => {
+                groups = tracks
+                    .iter()
+                    .map(|track| track.encryption_groups.len())
+                    .sum();
+            }
+            DriverStep::Sample(sample) => {
+                assert!(sample.aux.is_some(), "the per-sample IV is still read");
+                kids.push(sample.encryption_group.map(|group| group.kid()[0]));
+            }
+            DriverStep::Damage(damage) => damages.push(damage),
+            DriverStep::Done => break,
+            _ => {}
+        }
+    }
+    assert!(damages.is_empty(), "{damages:?}");
+    assert_eq!(groups, 2, "the track lists both keys");
+    let mut expected = vec![Some(0xAA); 5];
+    expected.extend([None; 5]);
+    expected.extend([Some(0xBB); 5]);
+    assert_eq!(kids, expected);
+}

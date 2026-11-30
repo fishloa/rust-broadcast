@@ -457,7 +457,7 @@ fn tiny_mp4() -> Vec<u8> {
             flags: 0,
             creation_time: 0,
             modification_time: 0,
-            timescale,
+            timescale: Some(timescale),
             duration: 120,
             language: 0x55c4,
             quality: Default::default(),
@@ -500,7 +500,7 @@ fn tiny_mp4() -> Vec<u8> {
         flags: 0,
         creation_time: 0,
         modification_time: 0,
-        timescale,
+        timescale: Some(timescale),
         duration: 120,
         rate: 0x0001_0000,
         volume: 0x0100,
@@ -793,4 +793,90 @@ fn heic_image_sequence_fixture_reads_its_track() {
         .map(|sample| u64::from(sample.size))
         .sum();
     assert_eq!(total, 2880);
+}
+
+/// Issue #4301: a sample entry whose data reference is a `url ` entry without
+/// the self-contained flag (ISO/IEC 14496-12:2026 §8.7.2) has its data in
+/// another file. Its samples are yielded as external, reported once for the
+/// track, and no byte of this file is read for them; the other track is
+/// untouched.
+#[test]
+fn a_track_whose_data_is_in_another_file_is_yielded_as_external() {
+    use broadcast_core::damage::Damage;
+    use isobmff::driver::{DriverError, DriverStep, FileReader};
+    use isobmff::init_segment::DataEntry;
+    use isobmff::sample_table::SampleLocation;
+    use std::io::Cursor;
+
+    let bytes = test_fixtures::read("mp4/progressive/av-faststart.mp4");
+    let url = bytes
+        .windows(4)
+        .position(|window| window == b"url ")
+        .expect("a url entry");
+    let mut external = bytes.clone();
+    external[url + 7] = 0;
+    let config = ReaderConfig::default()
+        .with_total_len(Some(external.len() as u64))
+        .with_order(SampleOrder::File);
+    let mut reader = FileReader::new(Cursor::new(external), config).expect("reader");
+    let mut first_track = None;
+    let mut samples: Vec<SampleRef> = Vec::new();
+    let mut damages: Vec<Damage> = Vec::new();
+    loop {
+        match reader.step().expect("step") {
+            DriverStep::Tracks(tracks) => first_track = tracks.first().map(|track| track.track_id),
+            DriverStep::Sample(sample) => samples.push(sample),
+            DriverStep::Damage(damage) => damages.push(damage),
+            DriverStep::Done => break,
+            _ => {}
+        }
+    }
+    let first_track = first_track.expect("tracks");
+    let whole = drive(
+        &bytes,
+        ReaderConfig::default().with_order(SampleOrder::File),
+    )
+    .expect("the intact file");
+    assert_eq!(
+        samples.len(),
+        whole.samples.len(),
+        "every sample is yielded"
+    );
+    let (outside, inside): (Vec<_>, Vec<_>) = samples
+        .iter()
+        .partition(|sample| sample.track == first_track);
+    assert!(!outside.is_empty() && !inside.is_empty());
+    assert!(
+        outside
+            .iter()
+            .all(|sample| sample.location == SampleLocation::External),
+        "the first track's data is in another file"
+    );
+    assert!(
+        inside
+            .iter()
+            .all(|sample| sample.location == SampleLocation::ThisFile)
+    );
+    assert_eq!(
+        damages
+            .iter()
+            .filter(|damage| damage.what() == "external-data-reference")
+            .map(|damage| damage.location().track())
+            .collect::<Vec<_>>(),
+        [Some(first_track.value())],
+        "{damages:?}"
+    );
+    assert!(matches!(
+        reader.reader().data_entry(first_track, outside[0].description_index),
+        Some(DataEntry::Url(url)) if url.flags == 0
+    ));
+    let mut out = Vec::new();
+    assert!(matches!(
+        reader.read_sample(outside[0], &mut out),
+        Err(DriverError::ExternalSample { track, .. }) if track == first_track
+    ));
+    reader
+        .read_sample(inside[0], &mut out)
+        .expect("this file's sample");
+    assert_eq!(out.len(), inside[0].size as usize);
 }

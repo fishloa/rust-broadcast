@@ -167,7 +167,7 @@ fn header_of(bytes: &[u8]) -> Header {
     Header {
         file_type: file_type(bytes, &ftyp),
         movie: MovieHeader::with_times(
-            movie_box.mvhd.timescale,
+            movie_box.mvhd.timescale.expect("a non-zero timescale"),
             movie_box.mvhd.creation_time,
             movie_box.mvhd.modification_time,
         ),

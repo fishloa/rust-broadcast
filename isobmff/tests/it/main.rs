@@ -7,6 +7,7 @@ mod cenc;
 mod codec_config_boxes;
 mod codecs_4258;
 mod conformance_boxes;
+mod conformance_reader;
 mod container_child_order;
 mod coverage;
 mod damage_matrix;
