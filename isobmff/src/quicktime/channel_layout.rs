@@ -26,7 +26,7 @@
 
 use alloc::vec::Vec;
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{u24_at, u32_at};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use super::channel_bits::{ChannelBitmap, ChannelFlags};
@@ -109,15 +109,21 @@ impl AudioChannelDescription {
         self.coordinates
     }
 
-    fn parse(bytes: &[u8]) -> Self {
-        let coordinate = |index: usize| {
-            f32::from_bits(u32_at(bytes, DESCRIPTION_COORDINATES_OFFSET + index * WORD))
-        };
-        Self {
-            label: ChannelLabel::from_value(u32_at(bytes, 0)),
-            flags: ChannelFlags::from_bits(u32_at(bytes, DESCRIPTION_FLAGS_OFFSET)),
-            coordinates: core::array::from_fn(coordinate),
+    fn parse(bytes: &[u8]) -> Result<Self> {
+        let mut coordinates = [0.0_f32; COORDINATES];
+        for (index, slot) in coordinates.iter_mut().enumerate() {
+            *slot = f32::from_bits(
+                Reader::at(bytes, DESCRIPTION_COORDINATES_OFFSET + index * WORD)
+                    .u32("coordinate")?,
+            );
         }
+        Ok(Self {
+            label: ChannelLabel::from_value(Reader::at(bytes, 0).u32("label")?),
+            flags: ChannelFlags::from_bits(
+                Reader::at(bytes, DESCRIPTION_FLAGS_OFFSET).u32("description_flags")?,
+            ),
+            coordinates,
+        })
     }
 
     fn write(&self, out: &mut [u8]) {
@@ -244,7 +250,7 @@ impl<'a> Parse<'a> for AudioChannelLayoutAtom {
 
     fn parse(body: &'a [u8]) -> Result<Self> {
         need_in(body, FIXED_LEN, "chan body")?;
-        let declared_descriptions = u32_at(body, COUNT_OFFSET);
+        let declared_descriptions = Reader::at(body, COUNT_OFFSET).u32("declared_descriptions")?;
         let tail = &body[FIXED_LEN..];
         let held = usize::try_from(declared_descriptions)
             .map_or(tail.len() / DESCRIPTION_LEN, |declared| {
@@ -254,12 +260,16 @@ impl<'a> Parse<'a> for AudioChannelLayoutAtom {
             .chunks_exact(DESCRIPTION_LEN)
             .take(held)
             .map(AudioChannelDescription::parse)
-            .collect();
+            .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             version: body[0],
-            flags: u24_at(body, FLAGS_OFFSET),
-            channel_layout_tag: ChannelLayoutTag::from_value(u32_at(body, TAG_OFFSET)),
-            channel_bitmap: ChannelBitmap::from_bits(u32_at(body, BITMAP_OFFSET)),
+            flags: Reader::at(body, FLAGS_OFFSET).u24("flags")?,
+            channel_layout_tag: ChannelLayoutTag::from_value(
+                Reader::at(body, TAG_OFFSET).u32("tag")?,
+            ),
+            channel_bitmap: ChannelBitmap::from_bits(
+                Reader::at(body, BITMAP_OFFSET).u32("bitmap")?,
+            ),
             declared_descriptions,
             descriptions,
             trailing: tail[held * DESCRIPTION_LEN..].to_vec(),

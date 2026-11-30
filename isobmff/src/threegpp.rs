@@ -25,7 +25,7 @@
 use alloc::vec::Vec;
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{be_u16, be_u32, u16_at, u32_at};
+use broadcast_core::wire::{Reader, be_u16, be_u32};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
@@ -101,11 +101,11 @@ struct LanguagePrefix {
 impl LanguagePrefix {
     fn parse<'a>(body: &'a [u8], what: &'static str) -> Result<(Self, &'a [u8])> {
         need_in(body, FULLBOX_EXTRA_SIZE + LANGUAGE_LEN, what)?;
-        let padded = u16_at(body, FULLBOX_EXTRA_SIZE);
+        let padded = Reader::at(body, FULLBOX_EXTRA_SIZE).u16("padded")?;
         Ok((
             Self {
                 version: body[0],
-                flags: broadcast_core::wire::u24_at(body, 1),
+                flags: Reader::at(body, 1).u24("flags")?,
                 pad: padded >> PAD_SHIFT != 0,
                 language: padded & LANGUAGE_MASK,
             },
@@ -467,7 +467,8 @@ impl ThreeGppSimpleEntry {
         Ok(Self {
             codec_type,
             reserved,
-            data_reference_index: u16_at(body, SAMPLE_ENTRY_RESERVED_LEN),
+            data_reference_index: Reader::at(body, SAMPLE_ENTRY_RESERVED_LEN)
+                .u16("data_reference_index")?,
             children,
             trailing,
         })
@@ -561,7 +562,8 @@ impl CvoSampleEntry {
             crate::box_support::capture_children(&body[CVO_FIXED..]).into_parts();
         Ok(Self {
             reserved,
-            data_reference_index: u16_at(body, SAMPLE_ENTRY_RESERVED_LEN),
+            data_reference_index: Reader::at(body, SAMPLE_ENTRY_RESERVED_LEN)
+                .u16("data_reference_index")?,
             granularity: body[CVO_FIXED - 1],
             children,
             trailing,
@@ -1124,8 +1126,8 @@ impl TrackFragmentMediaAdjustmentBox {
             "tfma",
         )?;
         let version = body[0];
-        let flags = broadcast_core::wire::u24_at(body, 1);
-        let count = u32_at(body, FULLBOX_EXTRA_SIZE) as usize;
+        let flags = Reader::at(body, 1).u24("flags")?;
+        let count = Reader::at(body, FULLBOX_EXTRA_SIZE).u32("count")? as usize;
         let entry_len = if version == 1 {
             TFMA_V1_ENTRY_LEN
         } else {
@@ -1296,7 +1298,7 @@ impl ServiceProtectionDescriptionBox {
         need_in(body, FULLBOX_EXTRA_SIZE, "spdb")?;
         Ok(Self {
             version: body[0],
-            flags: broadcast_core::wire::u24_at(body, 1),
+            flags: Reader::at(body, 1).u24("flags")?,
             security_description: body[FULLBOX_EXTRA_SIZE..].to_vec(),
         })
     }
@@ -1401,7 +1403,7 @@ impl ApplicationDataUnitInfoBox {
     /// Parse the payload after the box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, core::mem::size_of::<u16>(), "3gau")?;
-        let count = usize::from(u16_at(body, 0));
+        let count = usize::from(Reader::at(body, 0).u16("count")?);
         let remaining = body.len().saturating_sub(core::mem::size_of::<u16>());
         crate::box_support::check_entry_count(remaining, GAU_ENTRY_LEN, count, "3gau.entrycount")?;
         let mut entries = Vec::with_capacity(crate::box_support::bounded_entry_count(
@@ -1947,7 +1949,7 @@ impl UserRatingBox {
         padding.copy_from_slice(&body[FULLBOX_EXTRA_SIZE..FULLBOX_EXTRA_SIZE + PAD_LEN]);
         Ok(Self {
             version: body[0],
-            flags: broadcast_core::wire::u24_at(body, 1),
+            flags: Reader::at(body, 1).u24("flags")?,
             padding,
             star_rating: body[FULLBOX_EXTRA_SIZE + PAD_LEN],
         })
@@ -2023,7 +2025,7 @@ impl ThumbnailBox {
         format.copy_from_slice(&body[FULLBOX_EXTRA_SIZE..FULLBOX_EXTRA_SIZE + BOX_TYPE_SIZE]);
         Ok(Self {
             version: body[0],
-            flags: broadcast_core::wire::u24_at(body, 1),
+            flags: Reader::at(body, 1).u24("flags")?,
             format,
             data: body[FULLBOX_EXTRA_SIZE + BOX_TYPE_SIZE..].to_vec(),
         })
@@ -2157,7 +2159,7 @@ impl OrientationInformationBox {
         };
         Ok(Self {
             version: body[0],
-            flags: broadcast_core::wire::u24_at(body, 1),
+            flags: Reader::at(body, 1).u24("flags")?,
             digital_zoom: u16::try_from(take(LOWER_U32_BITS)?).unwrap_or(0),
             optical_zoom: u16::try_from(take(LOWER_U32_BITS)?).unwrap_or(0),
             pan_indication: take(1)? != 0,

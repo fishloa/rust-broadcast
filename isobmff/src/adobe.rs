@@ -23,7 +23,7 @@ use alloc::vec::Vec;
 
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::len::{fit_u8, fit_u16, fit_u32, need_out};
-use broadcast_core::wire::{take, u16_at, u32_at, u64_at};
+use broadcast_core::wire::{Reader, take};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{
@@ -956,7 +956,7 @@ impl<'a> Parse<'a> for SegmentRunTableBox {
         let mut cursor = 0usize;
         let quality_count = usize::from(take(body, &mut cursor, U8_LEN, what)?[0]);
         let quality_segment_url_modifiers = read_strings(body, &mut cursor, quality_count, what)?;
-        let count = u32_at(take(body, &mut cursor, U32_LEN, what)?, 0) as usize;
+        let count = Reader::at(take(body, &mut cursor, U32_LEN, what)?, 0).u32("count")? as usize;
         let rows = take(
             body,
             &mut cursor,
@@ -965,8 +965,13 @@ impl<'a> Parse<'a> for SegmentRunTableBox {
         )?;
         let entries = rows
             .chunks_exact(SEGMENT_RUN_ENTRY_LEN)
-            .map(|row| SegmentRunEntry::new(u32_at(row, 0), u32_at(row, U32_LEN)))
-            .collect();
+            .map(|row| {
+                Ok(SegmentRunEntry::new(
+                    Reader::at(row, 0).u32("quality_segment_url_modifiers")?,
+                    Reader::at(row, U32_LEN).u32("segment_run_entry")?,
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             version,
             flags,
@@ -1162,10 +1167,11 @@ impl<'a> Parse<'a> for FragmentRunTableBox {
         let what = "afrt";
         let (version, flags, body) = full_box_body(bytes, &AFRT, what)?;
         let mut cursor = 0usize;
-        let time_scale = u32_at(take(body, &mut cursor, U32_LEN, what)?, 0);
+        let time_scale =
+            Reader::at(take(body, &mut cursor, U32_LEN, what)?, 0).u32("time_scale")?;
         let quality_count = usize::from(take(body, &mut cursor, U8_LEN, what)?[0]);
         let quality_segment_url_modifiers = read_strings(body, &mut cursor, quality_count, what)?;
-        let count = u32_at(take(body, &mut cursor, U32_LEN, what)?, 0) as usize;
+        let count = Reader::at(take(body, &mut cursor, U32_LEN, what)?, 0).u32("count")? as usize;
         if count.saturating_mul(FRAGMENT_RUN_ENTRY_MIN_LEN) > body.len() - cursor {
             return Err(Error::InvalidInput(
                 "afrt FragmentRunEntryCount exceeds the box",
@@ -1174,15 +1180,16 @@ impl<'a> Parse<'a> for FragmentRunTableBox {
         let mut entries = Vec::with_capacity(count);
         for _ in 0..count {
             let row = take(body, &mut cursor, FRAGMENT_RUN_ENTRY_MIN_LEN, what)?;
-            let fragment_duration = u32_at(row, U32_LEN + U64_LEN);
+            let fragment_duration = Reader::at(row, U32_LEN + U64_LEN).u32("fragment_duration")?;
             let discontinuity_indicator = if fragment_duration == 0 {
                 Some(take(body, &mut cursor, U8_LEN, what)?[0])
             } else {
                 None
             };
             entries.push(FragmentRunEntry {
-                first_fragment: u32_at(row, 0),
-                first_fragment_timestamp: u64_at(row, U32_LEN),
+                first_fragment: Reader::at(row, 0).u32("first_fragment")?,
+                first_fragment_timestamp: Reader::at(row, U32_LEN)
+                    .u64("first_fragment_timestamp")?,
                 fragment_duration,
                 discontinuity_indicator,
             });
@@ -1453,7 +1460,8 @@ impl<'a> Parse<'a> for BootstrapInfoBox {
         let what = "abst";
         let (version, flags, body) = full_box_body(bytes, &ABST, what)?;
         let mut cursor = 0usize;
-        let bootstrap_info_version = u32_at(take(body, &mut cursor, U32_LEN, what)?, 0);
+        let bootstrap_info_version =
+            Reader::at(take(body, &mut cursor, U32_LEN, what)?, 0).u32("bootstrap_info_version")?;
         let mut bits = BitReader::new(take(body, &mut cursor, U8_LEN, what)?);
         let profile = narrow_u8(bits.read_bits(PROFILE_BITS).map_err(bit_error(what))?, what)?;
         let live = bits.read_bool().map_err(bit_error(what))?;
@@ -1463,9 +1471,12 @@ impl<'a> Parse<'a> for BootstrapInfoBox {
                 .map_err(bit_error(what))?,
             what,
         )?;
-        let time_scale = u32_at(take(body, &mut cursor, U32_LEN, what)?, 0);
-        let current_media_time = u64_at(take(body, &mut cursor, U64_LEN, what)?, 0);
-        let smpte_time_code_offset = u64_at(take(body, &mut cursor, U64_LEN, what)?, 0);
+        let time_scale =
+            Reader::at(take(body, &mut cursor, U32_LEN, what)?, 0).u32("time_scale")?;
+        let current_media_time =
+            Reader::at(take(body, &mut cursor, U64_LEN, what)?, 0).u64("current_media_time")?;
+        let smpte_time_code_offset =
+            Reader::at(take(body, &mut cursor, U64_LEN, what)?, 0).u64("smpte_time_code_offset")?;
         let movie_identifier = AdobeString::read(body, &mut cursor, what)?;
         let server_count = usize::from(take(body, &mut cursor, U8_LEN, what)?[0]);
         let server_entries = read_strings(body, &mut cursor, server_count, what)?;
@@ -1794,18 +1805,18 @@ impl FragmentRandomAccessBox {
     fn read_id(&self, body: &[u8], cursor: &mut usize, what: &'static str) -> Result<u32> {
         let field = take(body, cursor, self.id_len(), what)?;
         Ok(if self.long_ids {
-            u32_at(field, 0)
+            Reader::at(field, 0).u32("field")?
         } else {
-            u32::from(u16_at(field, 0))
+            u32::from(Reader::at(field, 0).u16("field")?)
         })
     }
 
     fn read_offset(&self, body: &[u8], cursor: &mut usize, what: &'static str) -> Result<u64> {
         let field = take(body, cursor, self.offset_len(), what)?;
         Ok(if self.long_offsets {
-            u64_at(field, 0)
+            Reader::at(field, 0).u64("field")?
         } else {
-            u64::from(u32_at(field, 0))
+            u64::from(Reader::at(field, 0).u32("field")?)
         })
     }
 
@@ -1858,7 +1869,8 @@ impl<'a> Parse<'a> for FragmentRandomAccessBox {
                 .map_err(bit_error(what))?,
             what,
         )?;
-        let time_scale = u32_at(take(body, &mut cursor, U32_LEN, what)?, 0);
+        let time_scale =
+            Reader::at(take(body, &mut cursor, U32_LEN, what)?, 0).u32("time_scale")?;
         let mut shell = Self {
             version,
             flags,
@@ -1871,19 +1883,20 @@ impl<'a> Parse<'a> for FragmentRandomAccessBox {
             global_entries: Vec::new(),
             trailing: Vec::new(),
         };
-        let count = u32_at(take(body, &mut cursor, U32_LEN, what)?, 0) as usize;
+        let count = Reader::at(take(body, &mut cursor, U32_LEN, what)?, 0).u32("count")? as usize;
         if count.saturating_mul(U64_LEN + shell.offset_len()) > body.len() - cursor {
             return Err(Error::InvalidInput("afra EntryCount exceeds the box"));
         }
         let mut entries = Vec::with_capacity(count);
         for _ in 0..count {
-            let time = u64_at(take(body, &mut cursor, U64_LEN, what)?, 0);
+            let time = Reader::at(take(body, &mut cursor, U64_LEN, what)?, 0).u64("time")?;
             let offset = shell.read_offset(body, &mut cursor, what)?;
             entries.push(AfraEntry::new(time, offset));
         }
         let mut global_entries = Vec::new();
         if global_entries_present {
-            let count = u32_at(take(body, &mut cursor, U32_LEN, what)?, 0) as usize;
+            let count =
+                Reader::at(take(body, &mut cursor, U32_LEN, what)?, 0).u32("count")? as usize;
             let min =
                 U64_LEN + shell.id_len() + shell.id_len() + shell.offset_len() + shell.offset_len();
             if count.saturating_mul(min) > body.len() - cursor {
@@ -1891,7 +1904,7 @@ impl<'a> Parse<'a> for FragmentRandomAccessBox {
             }
             global_entries.reserve(count);
             for _ in 0..count {
-                let time = u64_at(take(body, &mut cursor, U64_LEN, what)?, 0);
+                let time = Reader::at(take(body, &mut cursor, U64_LEN, what)?, 0).u64("time")?;
                 let segment = shell.read_id(body, &mut cursor, what)?;
                 let fragment = shell.read_id(body, &mut cursor, what)?;
                 let afra_offset = shell.read_offset(body, &mut cursor, what)?;

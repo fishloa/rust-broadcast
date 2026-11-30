@@ -23,7 +23,7 @@ use alloc::vec::Vec;
 
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::{fit_u32, need_in, need_out};
-use broadcast_core::wire::{be_u16, be_u32, be_u64, fourcc_at, u24_at, u32_at};
+use broadcast_core::wire::{Reader, be_u16, be_u32, be_u64};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
@@ -122,7 +122,7 @@ fn body_of<'a>(bytes: &'a [u8], min_body: usize, what: &'static str) -> Result<&
 /// Check that a whole box carries `fourcc` at `[4:8]`.
 fn expect_type(bytes: &[u8], fourcc: &[u8; BOX_TYPE_SIZE], what: &'static str) -> Result<()> {
     need_in(bytes, BOX_HEADER_MIN_SIZE, what)?;
-    if u32_at(bytes, BOX_TYPE_OFFSET) != u32::from_be_bytes(*fourcc) {
+    if Reader::at(bytes, BOX_TYPE_OFFSET).u32("box_type")? != u32::from_be_bytes(*fourcc) {
         return Err(Error::InvalidInput(what));
     }
     Ok(())
@@ -617,7 +617,8 @@ impl ItemLocationBox {
             "iloc body",
         )?;
         let version = body[0];
-        let flags = u24_at(body, crate::box_types::FULLBOX_FLAGS_OFFSET) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, crate::box_types::FULLBOX_FLAGS_OFFSET).u24("flags")?
+            & FULLBOX_FLAGS_MASK;
         let mut cursor = FULLBOX_EXTRA_SIZE;
         let offset_size = body[cursor] >> NIBBLE_BITS;
         let length_size = body[cursor] & NIBBLE_MASK;
@@ -1441,7 +1442,8 @@ impl ItemInfoEntry {
                 0
             };
         need_in(body, fixed, "infe entry header")?;
-        let flags = u24_at(body, crate::box_types::FULLBOX_FLAGS_OFFSET) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, crate::box_types::FULLBOX_FLAGS_OFFSET).u24("flags")?
+            & FULLBOX_FLAGS_MASK;
         let mut cursor = FULLBOX_EXTRA_SIZE;
         let item_id = if version == INFE_VERSION_WIDE_ID {
             let value = be_u32(body, cursor, "infe item_ID")?;
@@ -1788,7 +1790,8 @@ impl<'a> Parse<'a> for ItemInfoBox {
         expect_type(bytes, &IINF, "expected iinf")?;
         let body = body_of(bytes, FULLBOX_EXTRA_SIZE + U16_LEN, "iinf")?;
         let version = body[0];
-        let flags = u24_at(body, crate::box_types::FULLBOX_FLAGS_OFFSET) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, crate::box_types::FULLBOX_FLAGS_OFFSET).u24("flags")?
+            & FULLBOX_FLAGS_MASK;
         let mut cursor = FULLBOX_EXTRA_SIZE;
         let count_width = if version == 0 { U16_LEN } else { U32_LEN };
         need_in(body, cursor + count_width, "iinf entry_count")?;
@@ -1903,7 +1906,8 @@ impl<'a> Parse<'a> for PrimaryItemBox {
         let version = body[0];
         let id_width = if version == 0 { U16_LEN } else { U32_LEN };
         need_in(body, FULLBOX_EXTRA_SIZE + id_width, "pitm item_ID")?;
-        let flags = u24_at(body, crate::box_types::FULLBOX_FLAGS_OFFSET) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, crate::box_types::FULLBOX_FLAGS_OFFSET).u24("flags")?
+            & FULLBOX_FLAGS_MASK;
         let item_id = if version == 0 {
             ItemId::new(u32::from(be_u16(body, FULLBOX_EXTRA_SIZE, "pitm item_ID")?))
         } else {
@@ -2020,7 +2024,8 @@ impl ItemReferenceBox {
         expect_type(bytes, &IREF, "expected iref")?;
         let body = body_of(bytes, FULLBOX_EXTRA_SIZE, "iref")?;
         let version = body[0];
-        let flags = u24_at(body, crate::box_types::FULLBOX_FLAGS_OFFSET) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, crate::box_types::FULLBOX_FLAGS_OFFSET).u24("flags")?
+            & FULLBOX_FLAGS_MASK;
         let mut this = Self {
             version,
             flags,
@@ -2059,7 +2064,7 @@ impl ItemReferenceBox {
                     opaque.largesize = item.has_largesize();
                     this.opaque.push((position, opaque));
                     if let Some(base) = base {
-                        degraded.push(child_report(bytes, item.bytes, base, &err));
+                        degraded.push(child_report(bytes, item.bytes, base, &err)?);
                     }
                 }
             }
@@ -2399,7 +2404,8 @@ impl<'a> Parse<'a> for ItemProtectionBox {
         expect_type(bytes, &IPRO, "expected ipro")?;
         let body = body_of(bytes, FULLBOX_EXTRA_SIZE + U16_LEN, "ipro")?;
         let version = body[0];
-        let flags = u24_at(body, crate::box_types::FULLBOX_FLAGS_OFFSET) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, crate::box_types::FULLBOX_FLAGS_OFFSET).u24("flags")?
+            & FULLBOX_FLAGS_MASK;
         let count = usize::from(be_u16(body, FULLBOX_EXTRA_SIZE, "ipro protection_count")?);
         let cursor = FULLBOX_EXTRA_SIZE + U16_LEN;
         crate::box_support::check_entry_count(
@@ -2769,7 +2775,8 @@ impl<'a> Parse<'a> for EntityToGroupBox {
             "entity group",
         )?;
         let version = body[0];
-        let flags = u24_at(body, crate::box_types::FULLBOX_FLAGS_OFFSET) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, crate::box_types::FULLBOX_FLAGS_OFFSET).u24("flags")?
+            & FULLBOX_FLAGS_MASK;
         let group_id = GroupId::new(be_u32(body, FULLBOX_EXTRA_SIZE, "group_id")?);
         let count = be_u32(body, FULLBOX_EXTRA_SIZE + U32_LEN, "num_entities_in_group")? as usize;
         let mut cursor = FULLBOX_EXTRA_SIZE + ENTITY_GROUP_FIXED_LEN;
@@ -2924,7 +2931,7 @@ impl GroupsListBox {
                     opaque.largesize = item.has_largesize();
                     this.opaque.push((position, opaque));
                     if let Some(base) = base {
-                        degraded.push(child_report(bytes, item.bytes, base, &err));
+                        degraded.push(child_report(bytes, item.bytes, base, &err)?);
                     }
                 }
             }
@@ -3082,7 +3089,8 @@ impl<'a> Parse<'a> for HandlerProperty {
         handler_type.copy_from_slice(&body[FULLBOX_EXTRA_SIZE..FULLBOX_EXTRA_SIZE + BOX_TYPE_SIZE]);
         Ok(Self {
             version: body[0],
-            flags: u24_at(body, crate::box_types::FULLBOX_FLAGS_OFFSET) & FULLBOX_FLAGS_MASK,
+            flags: Reader::at(body, crate::box_types::FULLBOX_FLAGS_OFFSET).u24("flags")?
+                & FULLBOX_FLAGS_MASK,
             handler_type,
         })
     }
@@ -3304,7 +3312,8 @@ impl<'a> Parse<'a> for ItemPropertyAssociationBox {
         expect_type(bytes, &IPMA, "expected ipma")?;
         let body = body_of(bytes, FULLBOX_EXTRA_SIZE + U32_LEN, "ipma")?;
         let version = body[0];
-        let flags = u24_at(body, crate::box_types::FULLBOX_FLAGS_OFFSET) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, crate::box_types::FULLBOX_FLAGS_OFFSET).u24("flags")?
+            & FULLBOX_FLAGS_MASK;
         let mut cursor = FULLBOX_EXTRA_SIZE;
         let count = be_u32(body, cursor, "ipma entry_count")? as usize;
         cursor += U32_LEN;
@@ -3474,13 +3483,13 @@ impl DegradedChild {
 /// The report for one child the typed parse refused, at its absolute offset:
 /// `bytes` is the container the child was sliced from and `base` that
 /// container's own absolute offset.
-fn child_report(container: &[u8], child: &[u8], base: u64, error: &Error) -> DegradedChild {
+fn child_report(container: &[u8], child: &[u8], base: u64, error: &Error) -> Result<DegradedChild> {
     let delta = (child.as_ptr() as usize).saturating_sub(container.as_ptr() as usize);
-    DegradedChild {
-        box_type: fourcc_at(child, BOX_TYPE_OFFSET),
+    Ok(DegradedChild {
+        box_type: Reader::at(child, BOX_TYPE_OFFSET).fourcc("child box type")?,
         offset: base.saturating_add(u64::try_from(delta).unwrap_or(u64::MAX)),
         reason: crate::error::OpaqueReason::of(error),
-    }
+    })
 }
 
 /// Item Property Container Box (`ipco`) — ISO/IEC 14496-12:2026 §8.11.14.

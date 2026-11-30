@@ -21,7 +21,7 @@ use alloc::vec::Vec;
 use broadcast_core::error::BufferTooShort;
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::timescale::Timescale;
-use broadcast_core::wire::{fourcc_at, i16_at, u16_at, u24_at, u32_at, u64_at};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{
@@ -182,18 +182,25 @@ impl<'a> Parse<'a> for MovieHeaderBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, MVHD_MIN_LEN, "mvhd")?;
         let ver = bytes[FULLBOX_VERSION_OFFSET];
-        let flags = u24_at(bytes, FULLBOX_FLAGS_WIRE_OFFSET);
+        let flags = Reader::at(bytes, FULLBOX_FLAGS_WIRE_OFFSET).u24("flags")?;
         if ver == 0 {
             need_in(bytes, MVHD_V0_LEN, "mvhd v0")?;
             Ok(Self {
                 version: ver,
                 flags,
-                creation_time: u64::from(u32_at(bytes, MVHD_V0_CREATION_TIME_OFFSET)),
-                modification_time: u64::from(u32_at(bytes, MVHD_V0_MODIFICATION_TIME_OFFSET)),
-                timescale: Timescale::try_new(u32_at(bytes, MVHD_V0_TIMESCALE_OFFSET)).ok(),
-                duration: u64::from(u32_at(bytes, MVHD_V0_DURATION_OFFSET)),
-                rate: u32_at(bytes, MVHD_V0_RATE_OFFSET),
-                volume: u16_at(bytes, MVHD_V0_VOLUME_OFFSET),
+                creation_time: u64::from(
+                    Reader::at(bytes, MVHD_V0_CREATION_TIME_OFFSET).u32("creation_time")?,
+                ),
+                modification_time: u64::from(
+                    Reader::at(bytes, MVHD_V0_MODIFICATION_TIME_OFFSET).u32("modification_time")?,
+                ),
+                timescale: Timescale::try_new(
+                    Reader::at(bytes, MVHD_V0_TIMESCALE_OFFSET).u32("mvhd_v0_timescale")?,
+                )
+                .ok(),
+                duration: u64::from(Reader::at(bytes, MVHD_V0_DURATION_OFFSET).u32("duration")?),
+                rate: Reader::at(bytes, MVHD_V0_RATE_OFFSET).u32("rate")?,
+                volume: Reader::at(bytes, MVHD_V0_VOLUME_OFFSET).u16("volume")?,
                 reserved: bytes_for::<MVHD_RESERVED_LEN>(
                     bytes,
                     MVHD_V0_RESERVED_OFFSET,
@@ -201,13 +208,15 @@ impl<'a> Parse<'a> for MovieHeaderBox {
                 )?,
                 matrix: matrix_from_bytes(
                     &bytes[MVHD_V0_MATRIX_OFFSET..MVHD_V0_MATRIX_OFFSET + MATRIX_WIRE_LEN],
-                ),
+                )?,
                 pre_defined: bytes_for::<MVHD_PRE_DEFINED_LEN>(
                     bytes,
                     MVHD_V0_PRE_DEFINED_OFFSET,
                     "mvhd pre_defined",
                 )?,
-                next_track_id: TrackId::new(u32_at(bytes, MVHD_V0_NEXT_TRACK_ID_OFFSET)),
+                next_track_id: TrackId::new(
+                    Reader::at(bytes, MVHD_V0_NEXT_TRACK_ID_OFFSET).u32("mvhd_v0_next_track_id")?,
+                ),
             })
         } else {
             // v1 body (ISO/IEC 14496-12:2026 §8.2.2.2): the 8-byte creation/
@@ -229,10 +238,13 @@ impl<'a> Parse<'a> for MovieHeaderBox {
                     MVHD_V1_MODIFICATION_TIME_OFFSET,
                     "mvhd v1",
                 )?,
-                timescale: Timescale::try_new(u32_at(bytes, MVHD_V1_TIMESCALE_OFFSET)).ok(),
+                timescale: Timescale::try_new(
+                    Reader::at(bytes, MVHD_V1_TIMESCALE_OFFSET).u32("mvhd_v1_timescale")?,
+                )
+                .ok(),
                 duration: broadcast_core::wire::be_u64(bytes, MVHD_V1_DURATION_OFFSET, "mvhd v1")?,
-                rate: u32_at(bytes, MVHD_V1_RATE_OFFSET),
-                volume: u16_at(bytes, MVHD_V1_VOLUME_OFFSET),
+                rate: Reader::at(bytes, MVHD_V1_RATE_OFFSET).u32("rate")?,
+                volume: Reader::at(bytes, MVHD_V1_VOLUME_OFFSET).u16("volume")?,
                 reserved: bytes_for::<MVHD_RESERVED_LEN>(
                     bytes,
                     MVHD_V1_RESERVED_OFFSET,
@@ -240,13 +252,15 @@ impl<'a> Parse<'a> for MovieHeaderBox {
                 )?,
                 matrix: matrix_from_bytes(
                     &bytes[MVHD_V1_MATRIX_OFFSET..MVHD_V1_MATRIX_OFFSET + MATRIX_WIRE_LEN],
-                ),
+                )?,
                 pre_defined: bytes_for::<MVHD_PRE_DEFINED_LEN>(
                     bytes,
                     MVHD_V1_PRE_DEFINED_OFFSET,
                     "mvhd pre_defined",
                 )?,
-                next_track_id: TrackId::new(u32_at(bytes, MVHD_V1_NEXT_TRACK_ID_OFFSET)),
+                next_track_id: TrackId::new(
+                    Reader::at(bytes, MVHD_V1_NEXT_TRACK_ID_OFFSET).u32("mvhd_v1_next_track_id")?,
+                ),
             })
         }
     }
@@ -428,13 +442,13 @@ impl<'a> Parse<'a> for TrackHeaderBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, TKHD_MIN_LEN, "tkhd")?;
         let ver = bytes[FULLBOX_VERSION_OFFSET];
-        let flags = u24_at(bytes, FULLBOX_FLAGS_WIRE_OFFSET);
+        let flags = Reader::at(bytes, FULLBOX_FLAGS_WIRE_OFFSET).u24("flags")?;
         if ver == 0 {
             need_in(bytes, TKHD_V0_LEN, "tkhd v0")?;
-            let ct = u64::from(u32_at(bytes, TKHD_V0_CREATION_TIME_OFFSET));
-            let mt = u64::from(u32_at(bytes, TKHD_V0_MODIFICATION_TIME_OFFSET));
-            let tid = u32_at(bytes, TKHD_V0_TRACK_ID_OFFSET);
-            let dur = u64::from(u32_at(bytes, TKHD_V0_DURATION_OFFSET));
+            let ct = u64::from(Reader::at(bytes, TKHD_V0_CREATION_TIME_OFFSET).u32("ct")?);
+            let mt = u64::from(Reader::at(bytes, TKHD_V0_MODIFICATION_TIME_OFFSET).u32("mt")?);
+            let tid = Reader::at(bytes, TKHD_V0_TRACK_ID_OFFSET).u32("tid")?;
+            let dur = u64::from(Reader::at(bytes, TKHD_V0_DURATION_OFFSET).u32("dur")?);
             Ok(Self {
                 version: ver,
                 flags,
@@ -452,9 +466,10 @@ impl<'a> Parse<'a> for TrackHeaderBox {
                     TKHD_V0_RESERVED_PAIR_OFFSET,
                     "tkhd reserved_2",
                 )?,
-                layer: i16_at(bytes, TKHD_V0_LAYER_OFFSET),
-                alternate_group: i16_at(bytes, TKHD_V0_ALTERNATE_GROUP_OFFSET),
-                volume: i16_at(bytes, TKHD_V0_VOLUME_OFFSET),
+                layer: Reader::at(bytes, TKHD_V0_LAYER_OFFSET).i16("layer")?,
+                alternate_group: Reader::at(bytes, TKHD_V0_ALTERNATE_GROUP_OFFSET)
+                    .i16("alternate_group")?,
+                volume: Reader::at(bytes, TKHD_V0_VOLUME_OFFSET).i16("volume")?,
                 reserved_3: bytes_for::<TKHD_TRAILING_RESERVED_LEN>(
                     bytes,
                     TKHD_V0_TRAILING_RESERVED_OFFSET,
@@ -462,9 +477,9 @@ impl<'a> Parse<'a> for TrackHeaderBox {
                 )?,
                 matrix: matrix_from_bytes(
                     &bytes[TKHD_V0_MATRIX_OFFSET..TKHD_V0_MATRIX_OFFSET + MATRIX_WIRE_LEN],
-                ),
-                width: u32_at(bytes, TKHD_V0_WIDTH_OFFSET),
-                height: u32_at(bytes, TKHD_V0_HEIGHT_OFFSET),
+                )?,
+                width: Reader::at(bytes, TKHD_V0_WIDTH_OFFSET).u32("width")?,
+                height: Reader::at(bytes, TKHD_V0_HEIGHT_OFFSET).u32("height")?,
             })
         } else {
             need_in(bytes, TKHD_V1_LEN, "tkhd v1")?;
@@ -476,7 +491,7 @@ impl<'a> Parse<'a> for TrackHeaderBox {
             let ct = broadcast_core::wire::be_u64(bytes, TKHD_V1_CREATION_TIME_OFFSET, "tkhd v1")?;
             let mt =
                 broadcast_core::wire::be_u64(bytes, TKHD_V1_MODIFICATION_TIME_OFFSET, "tkhd v1")?;
-            let tid = u32_at(bytes, TKHD_V1_TRACK_ID_OFFSET);
+            let tid = Reader::at(bytes, TKHD_V1_TRACK_ID_OFFSET).u32("tid")?;
             let dur = broadcast_core::wire::be_u64(bytes, TKHD_V1_DURATION_OFFSET, "tkhd v1")?;
             Ok(Self {
                 version: ver,
@@ -495,9 +510,10 @@ impl<'a> Parse<'a> for TrackHeaderBox {
                     TKHD_V1_RESERVED_PAIR_OFFSET,
                     "tkhd reserved_2",
                 )?,
-                layer: i16_at(bytes, TKHD_V1_LAYER_OFFSET),
-                alternate_group: i16_at(bytes, TKHD_V1_ALTERNATE_GROUP_OFFSET),
-                volume: i16_at(bytes, TKHD_V1_VOLUME_OFFSET),
+                layer: Reader::at(bytes, TKHD_V1_LAYER_OFFSET).i16("layer")?,
+                alternate_group: Reader::at(bytes, TKHD_V1_ALTERNATE_GROUP_OFFSET)
+                    .i16("alternate_group")?,
+                volume: Reader::at(bytes, TKHD_V1_VOLUME_OFFSET).i16("volume")?,
                 reserved_3: bytes_for::<TKHD_TRAILING_RESERVED_LEN>(
                     bytes,
                     TKHD_V1_TRAILING_RESERVED_OFFSET,
@@ -505,20 +521,20 @@ impl<'a> Parse<'a> for TrackHeaderBox {
                 )?,
                 matrix: matrix_from_bytes(
                     &bytes[TKHD_V1_MATRIX_OFFSET..TKHD_V1_MATRIX_OFFSET + MATRIX_WIRE_LEN],
-                ),
-                width: u32_at(bytes, TKHD_V1_WIDTH_OFFSET),
-                height: u32_at(bytes, TKHD_V1_HEIGHT_OFFSET),
+                )?,
+                width: Reader::at(bytes, TKHD_V1_WIDTH_OFFSET).u32("width")?,
+                height: Reader::at(bytes, TKHD_V1_HEIGHT_OFFSET).u32("height")?,
             })
         }
     }
 }
 
-fn matrix_from_bytes(b: &[u8]) -> [i32; MATRIX_VALUES] {
+fn matrix_from_bytes(b: &[u8]) -> Result<[i32; MATRIX_VALUES]> {
     let mut m = [0i32; MATRIX_VALUES];
     for (i, slot) in m.iter_mut().enumerate() {
-        *slot = broadcast_core::wire::i32_at(b, i * MATRIX_VALUE_LEN);
+        *slot = Reader::at(b, i * MATRIX_VALUE_LEN).i32("matrix")?;
     }
-    m
+    Ok(m)
 }
 
 impl Serialize for TrackHeaderBox {
@@ -691,18 +707,25 @@ impl<'a> Parse<'a> for MediaHeaderBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, MDHD_MIN_LEN, "mdhd")?;
         let ver = bytes[FULLBOX_VERSION_OFFSET];
-        let flags = u24_at(bytes, FULLBOX_FLAGS_WIRE_OFFSET);
+        let flags = Reader::at(bytes, FULLBOX_FLAGS_WIRE_OFFSET).u24("flags")?;
         if ver == 0 {
             need_in(bytes, MDHD_V0_LEN, "mdhd v0")?;
             Ok(Self {
                 version: ver,
                 flags,
-                creation_time: u64::from(u32_at(bytes, MDHD_V0_CREATION_TIME_OFFSET)),
-                modification_time: u64::from(u32_at(bytes, MDHD_V0_MODIFICATION_TIME_OFFSET)),
-                timescale: Timescale::try_new(u32_at(bytes, MDHD_V0_TIMESCALE_OFFSET)).ok(),
-                duration: u64::from(u32_at(bytes, MDHD_V0_DURATION_OFFSET)),
-                language: u16_at(bytes, MDHD_V0_LANGUAGE_OFFSET),
-                quality: u16_at(bytes, MDHD_V0_QUALITY_OFFSET),
+                creation_time: u64::from(
+                    Reader::at(bytes, MDHD_V0_CREATION_TIME_OFFSET).u32("creation_time")?,
+                ),
+                modification_time: u64::from(
+                    Reader::at(bytes, MDHD_V0_MODIFICATION_TIME_OFFSET).u32("modification_time")?,
+                ),
+                timescale: Timescale::try_new(
+                    Reader::at(bytes, MDHD_V0_TIMESCALE_OFFSET).u32("mdhd_v0_timescale")?,
+                )
+                .ok(),
+                duration: u64::from(Reader::at(bytes, MDHD_V0_DURATION_OFFSET).u32("duration")?),
+                language: Reader::at(bytes, MDHD_V0_LANGUAGE_OFFSET).u16("language")?,
+                quality: Reader::at(bytes, MDHD_V0_QUALITY_OFFSET).u16("quality")?,
             })
         } else {
             need_in(bytes, MDHD_V1_LEN, "mdhd v1")?;
@@ -719,10 +742,13 @@ impl<'a> Parse<'a> for MediaHeaderBox {
                     MDHD_V1_MODIFICATION_TIME_OFFSET,
                     "mdhd v1",
                 )?,
-                timescale: Timescale::try_new(u32_at(bytes, MDHD_V1_TIMESCALE_OFFSET)).ok(),
+                timescale: Timescale::try_new(
+                    Reader::at(bytes, MDHD_V1_TIMESCALE_OFFSET).u32("mdhd_v1_timescale")?,
+                )
+                .ok(),
                 duration: broadcast_core::wire::be_u64(bytes, MDHD_V1_DURATION_OFFSET, "mdhd v1")?,
-                language: u16_at(bytes, MDHD_V1_LANGUAGE_OFFSET),
-                quality: u16_at(bytes, MDHD_V1_QUALITY_OFFSET),
+                language: Reader::at(bytes, MDHD_V1_LANGUAGE_OFFSET).u16("language")?,
+                quality: Reader::at(bytes, MDHD_V1_QUALITY_OFFSET).u16("quality")?,
             })
         }
     }
@@ -853,9 +879,9 @@ impl<'a> Parse<'a> for HandlerBox {
         let bytes: &[u8] = &compact;
         need_in(bytes, HDLR_MIN_LEN, "hdlr")?;
         let ver = bytes[FULLBOX_VERSION_OFFSET];
-        let flags = u24_at(bytes, FULLBOX_FLAGS_WIRE_OFFSET);
-        let pre_defined = u32_at(bytes, HDLR_PRE_DEFINED_OFFSET);
-        let handler_type = fourcc_at(bytes, HDLR_HANDLER_TYPE_OFFSET);
+        let flags = Reader::at(bytes, FULLBOX_FLAGS_WIRE_OFFSET).u24("flags")?;
+        let pre_defined = Reader::at(bytes, HDLR_PRE_DEFINED_OFFSET).u32("pre_defined")?;
+        let handler_type = Reader::at(bytes, HDLR_HANDLER_TYPE_OFFSET).fourcc("handler_type")?;
         let mut reserved = [0u8; HDLR_RESERVED_LEN];
         reserved.copy_from_slice(
             bytes
@@ -948,15 +974,16 @@ impl<'a> Parse<'a> for VideoMediaHeaderBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, VMHD_MIN_LEN, "vmhd")?;
         let ver = bytes[FULLBOX_VERSION_OFFSET];
-        let flags = u24_at(bytes, FULLBOX_FLAGS_WIRE_OFFSET);
+        let flags = Reader::at(bytes, FULLBOX_FLAGS_WIRE_OFFSET).u24("flags")?;
         let mut opcolor = [0u16; OPCOLOR_VALUES];
         for (i, slot) in opcolor.iter_mut().enumerate() {
-            *slot = u16_at(bytes, VMHD_OPCOLOR_OFFSET + i * core::mem::size_of::<u16>());
+            *slot = Reader::at(bytes, VMHD_OPCOLOR_OFFSET + i * core::mem::size_of::<u16>())
+                .u16("vmhd_opcolor")?;
         }
         Ok(Self {
             version: ver,
             flags,
-            graphicsmode: u16_at(bytes, VMHD_GRAPHICSMODE_OFFSET),
+            graphicsmode: Reader::at(bytes, VMHD_GRAPHICSMODE_OFFSET).u16("graphicsmode")?,
             opcolor,
         })
     }
@@ -1021,11 +1048,11 @@ impl<'a> Parse<'a> for SoundMediaHeaderBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, SMHD_MIN_LEN, "smhd")?;
         let ver = bytes[FULLBOX_VERSION_OFFSET];
-        let flags = u24_at(bytes, FULLBOX_FLAGS_WIRE_OFFSET);
+        let flags = Reader::at(bytes, FULLBOX_FLAGS_WIRE_OFFSET).u24("flags")?;
         Ok(Self {
             version: ver,
             flags,
-            balance: i16_at(bytes, SMHD_BALANCE_OFFSET),
+            balance: Reader::at(bytes, SMHD_BALANCE_OFFSET).i16("balance")?,
             reserved: bytes_for::<SMHD_RESERVED_LEN>(bytes, SMHD_RESERVED_OFFSET, "smhd reserved")?,
         })
     }
@@ -1116,7 +1143,7 @@ impl NullMediaHeaderBox {
         need_in(body, FULLBOX_EXTRA_SIZE, "nmhd")?;
         Ok(Self {
             version: body[0],
-            flags: u24_at(body, 1) & FULLBOX_FLAGS_MASK,
+            flags: Reader::at(body, 1).u24("flags")? & FULLBOX_FLAGS_MASK,
         })
     }
 }
@@ -1184,7 +1211,7 @@ impl SubtitleMediaHeaderBox {
         need_in(body, FULLBOX_EXTRA_SIZE, "sthd")?;
         Ok(Self {
             version: body[0],
-            flags: u24_at(body, 1) & FULLBOX_FLAGS_MASK,
+            flags: Reader::at(body, 1).u24("flags")? & FULLBOX_FLAGS_MASK,
         })
     }
 }
@@ -1296,12 +1323,13 @@ impl HintMediaHeaderBox {
         let cursor = FULLBOX_EXTRA_SIZE;
         Ok(Self {
             version: body[0],
-            flags: u24_at(body, 1) & FULLBOX_FLAGS_MASK,
-            max_pdu_size: u16_at(body, cursor),
-            avg_pdu_size: u16_at(body, cursor + core::mem::size_of::<u16>()),
-            max_bitrate: u32_at(body, cursor + HMHD_MAX_BITRATE_OFFSET),
-            avg_bitrate: u32_at(body, cursor + HMHD_AVG_BITRATE_OFFSET),
-            reserved: u32_at(body, cursor + HMHD_RESERVED_OFFSET),
+            flags: Reader::at(body, 1).u24("flags")? & FULLBOX_FLAGS_MASK,
+            max_pdu_size: Reader::at(body, cursor).u16("max_pdu_size")?,
+            avg_pdu_size: Reader::at(body, cursor + core::mem::size_of::<u16>())
+                .u16("avg_pdu_size")?,
+            max_bitrate: Reader::at(body, cursor + HMHD_MAX_BITRATE_OFFSET).u32("max_bitrate")?,
+            avg_bitrate: Reader::at(body, cursor + HMHD_AVG_BITRATE_OFFSET).u32("avg_bitrate")?,
+            reserved: Reader::at(body, cursor + HMHD_RESERVED_OFFSET).u32("reserved")?,
         })
     }
 }
@@ -1384,7 +1412,7 @@ impl VolumetricVisualMediaHeaderBox {
         need_in(body, FULLBOX_EXTRA_SIZE, "vvhd")?;
         Ok(Self {
             version: body[0],
-            flags: u24_at(body, 1) & FULLBOX_FLAGS_MASK,
+            flags: Reader::at(body, 1).u24("flags")? & FULLBOX_FLAGS_MASK,
         })
     }
 }
@@ -1538,13 +1566,13 @@ impl From<DataEntryUrlBox> for DataEntry {
 impl DataEntry {
     fn parse(bytes: &[u8]) -> Result<Self> {
         need_in(bytes, BOX_HEADER_MIN_SIZE, "dref entry")?;
-        let ty = fourcc_at(bytes, BOX_TYPE_OFFSET);
+        let ty = Reader::at(bytes, BOX_TYPE_OFFSET).fourcc("ty")?;
         match ty {
             URL_ENTRY_TYPE => Ok(Self::Url(DataEntryUrlBox::parse(bytes)?)),
             URN_ENTRY_TYPE => Ok(Self::Urn(DataEntryUrnBox::parse(bytes)?)),
             IMDA_ENTRY_TYPE => Ok(Self::Imda(DataEntryImdaBox::parse(bytes)?)),
             SEQ_NUM_IMDA_ENTRY_TYPE => Ok(Self::SeqNumImda(DataEntrySeqNumImdaBox::parse(bytes)?)),
-            ALIS_ENTRY_TYPE if DataEntryAliasBox::is_self_reference(bytes) => {
+            ALIS_ENTRY_TYPE if DataEntryAliasBox::is_self_reference(bytes)? => {
                 Ok(Self::Alias(DataEntryAliasBox::parse(bytes)?))
             }
             _ => {
@@ -1590,8 +1618,8 @@ impl<'a> Parse<'a> for DataReferenceBox {
         let bytes: &[u8] = &compact;
         need_in(bytes, FLAT_TABLE_HEADER_LEN, "dref")?;
         let ver = bytes[FLAT_TABLE_VERSION_OFFSET];
-        let flags = u24_at(bytes, FLAT_TABLE_FLAGS_OFFSET);
-        let count = u32_at(bytes, FLAT_TABLE_COUNT_OFFSET) as usize;
+        let flags = Reader::at(bytes, FLAT_TABLE_FLAGS_OFFSET).u24("flags")?;
+        let count = Reader::at(bytes, FLAT_TABLE_COUNT_OFFSET).u32("count")? as usize;
         check_entry_count(
             bytes.len().saturating_sub(FLAT_TABLE_HEADER_LEN),
             BOX_HEADER_MIN_SIZE,
@@ -1680,7 +1708,7 @@ impl<'a> Parse<'a> for DataEntryUrlBox {
         let bytes: &[u8] = &compact;
         need_in(bytes, FULLBOX_BODY_OFFSET, "url")?;
         let ver = bytes[FULLBOX_VERSION_OFFSET];
-        let flags = u24_at(bytes, FULLBOX_FLAGS_WIRE_OFFSET);
+        let flags = Reader::at(bytes, FULLBOX_FLAGS_WIRE_OFFSET).u24("flags")?;
         let location = if bytes.len() > FULLBOX_BODY_OFFSET {
             bytes[FULLBOX_BODY_OFFSET..].to_vec()
         } else {
@@ -1734,11 +1762,11 @@ fn parse_data_entry_header(
     if compact[BOX_TYPE_OFFSET..BOX_HEADER_MIN_SIZE] != expected {
         return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
             field: "box_type",
-            value: u64::from(u32_at(&compact, BOX_TYPE_OFFSET)),
+            value: u64::from(Reader::at(&compact, BOX_TYPE_OFFSET).u32("value")?),
             reason: what,
         }));
     }
-    let flags = u24_at(&compact, FULLBOX_FLAGS_WIRE_OFFSET);
+    let flags = Reader::at(&compact, FULLBOX_FLAGS_WIRE_OFFSET).u24("flags")?;
     Ok((
         compact[FULLBOX_VERSION_OFFSET],
         flags,
@@ -1842,7 +1870,7 @@ impl<'a> Parse<'a> for DataEntryImdaBox {
         Ok(Self {
             version,
             flags,
-            imda_ref_identifier: u32_at(&rest, 0),
+            imda_ref_identifier: Reader::at(&rest, 0).u32("imda_ref_identifier")?,
         })
     }
 }
@@ -1944,15 +1972,19 @@ impl DataEntryAliasBox {
 
     /// Whether `bytes` (a whole `alis` box) is the self-reference form: a
     /// compact header, the self-contained flag and no data after the flags.
-    fn is_self_reference(bytes: &[u8]) -> bool {
+    fn is_self_reference(bytes: &[u8]) -> Result<bool> {
         let Ok((item, used)) = crate::box_types::parse_box(bytes) else {
-            return false;
+            return Ok(false);
         };
-        used == bytes.len()
-            && !item.has_largesize()
-            && !item.to_end()
-            && item.body.len() == FULLBOX_EXTRA_SIZE
-            && u24_at(item.body, FULLBOX_VERSION_LEN) & DATA_ENTRY_SELF_CONTAINED != 0
+        if used != bytes.len()
+            || item.has_largesize()
+            || item.to_end()
+            || item.body.len() != FULLBOX_EXTRA_SIZE
+        {
+            return Ok(false);
+        }
+        let flags = Reader::at(item.body, FULLBOX_VERSION_LEN).u24("alis flags")?;
+        Ok(flags & DATA_ENTRY_SELF_CONTAINED != 0)
     }
 }
 
@@ -2021,8 +2053,8 @@ impl<'a> Parse<'a> for SampleToChunkBox {
         let bytes: &[u8] = &compact;
         need_in(bytes, FLAT_TABLE_HEADER_LEN, "stsc")?;
         let ver = bytes[FLAT_TABLE_VERSION_OFFSET];
-        let flags = u24_at(bytes, FLAT_TABLE_FLAGS_OFFSET);
-        let count = u32_at(bytes, FLAT_TABLE_COUNT_OFFSET) as usize;
+        let flags = Reader::at(bytes, FLAT_TABLE_FLAGS_OFFSET).u24("flags")?;
+        let count = Reader::at(bytes, FLAT_TABLE_COUNT_OFFSET).u32("count")? as usize;
         check_entry_count(
             bytes.len().saturating_sub(FLAT_TABLE_HEADER_LEN),
             STSC_ENTRY_LEN,
@@ -2040,9 +2072,14 @@ impl<'a> Parse<'a> for SampleToChunkBox {
                 break;
             }
             entries.push(StscEntry {
-                first_chunk: u32_at(bytes, off + STSC_FIRST_CHUNK_OFFSET),
-                samples_per_chunk: u32_at(bytes, off + STSC_SAMPLES_PER_CHUNK_OFFSET),
-                sample_description_index: u32_at(bytes, off + STSC_SAMPLE_DESCRIPTION_INDEX_OFFSET),
+                first_chunk: Reader::at(bytes, off + STSC_FIRST_CHUNK_OFFSET).u32("first_chunk")?,
+                samples_per_chunk: Reader::at(bytes, off + STSC_SAMPLES_PER_CHUNK_OFFSET)
+                    .u32("samples_per_chunk")?,
+                sample_description_index: Reader::at(
+                    bytes,
+                    off + STSC_SAMPLE_DESCRIPTION_INDEX_OFFSET,
+                )
+                .u32("sample_description_index")?,
             });
             off += STSC_ENTRY_LEN;
         }
@@ -2165,9 +2202,9 @@ impl<'a> Parse<'a> for SampleSizeBox {
         let bytes: &[u8] = &compact;
         need_in(bytes, STSZ_PREFIX_LEN, "stsz")?;
         let ver = bytes[FULLBOX_VERSION_OFFSET];
-        let flags = u24_at(bytes, FULLBOX_FLAGS_WIRE_OFFSET);
-        let sample_size = u32_at(bytes, STSZ_SAMPLE_SIZE_OFFSET);
-        let count = u32_at(bytes, STSZ_SAMPLE_COUNT_OFFSET) as usize;
+        let flags = Reader::at(bytes, FULLBOX_FLAGS_WIRE_OFFSET).u24("flags")?;
+        let sample_size = Reader::at(bytes, STSZ_SAMPLE_SIZE_OFFSET).u32("sample_size")?;
+        let count = Reader::at(bytes, STSZ_SAMPLE_COUNT_OFFSET).u32("count")? as usize;
         if sample_size == 0 {
             check_entry_count(
                 bytes.len().saturating_sub(STSZ_PREFIX_LEN),
@@ -2197,7 +2234,7 @@ impl<'a> Parse<'a> for SampleSizeBox {
                 if off + entry_len > bytes.len() {
                     break;
                 }
-                entries.push(u32_at(bytes, off));
+                entries.push(Reader::at(bytes, off).u32("field")?);
                 off += entry_len;
             }
             bytes[off..].to_vec()
@@ -2280,8 +2317,11 @@ impl<'a> Parse<'a> for ChunkOffsetBox {
             "stco",
             "ChunkOffsetBox.entry_count",
             core::mem::size_of::<u32>(),
-            |b| u32_at(b, 0),
+            |b| Reader::new(b).u32("entry"),
         )?;
+        let entries = entries
+            .into_iter()
+            .collect::<core::result::Result<Vec<_>, _>>()?;
         Ok(Self {
             version,
             flags,
@@ -2336,8 +2376,11 @@ impl<'a> Parse<'a> for ChunkLargeOffsetBox {
             "co64",
             "ChunkLargeOffsetBox.entry_count",
             core::mem::size_of::<u64>(),
-            |b| u64_at(b, 0),
+            |b| Reader::new(b).u64("entry"),
         )?;
+        let entries = entries
+            .into_iter()
+            .collect::<core::result::Result<Vec<_>, _>>()?;
         Ok(Self {
             version,
             flags,
@@ -2393,8 +2436,11 @@ impl<'a> Parse<'a> for SyncSampleBox {
             "stss",
             "SyncSampleBox.entry_count",
             core::mem::size_of::<u32>(),
-            |b| u32_at(b, 0),
+            |b| Reader::new(b).u32("entry"),
         )?;
+        let entries = entries
+            .into_iter()
+            .collect::<core::result::Result<Vec<_>, _>>()?;
         Ok(Self {
             version,
             flags,
@@ -2493,8 +2539,11 @@ impl<'a> Parse<'a> for PartialSyncSampleBox {
             "stps",
             "PartialSyncSampleBox.entry_count",
             core::mem::size_of::<u32>(),
-            |b| u32_at(b, 0),
+            |b| Reader::new(b).u32("entry"),
         )?;
+        let entries = entries
+            .into_iter()
+            .collect::<core::result::Result<Vec<_>, _>>()?;
         let compact = crate::box_types::compact_form(bytes)?;
         let table_end = FLAT_TABLE_HEADER_LEN + entries.len() * core::mem::size_of::<u32>();
         Ok(Self {
@@ -2616,10 +2665,10 @@ impl<'a> Parse<'a> for CompactSampleSizeBox {
         let bytes: &[u8] = &compact;
         need_in(bytes, STZ2_PREFIX_LEN, "stz2")?;
         let version = bytes[FLAT_TABLE_VERSION_OFFSET];
-        let flags = u24_at(bytes, FULLBOX_FLAGS_WIRE_OFFSET);
+        let flags = Reader::at(bytes, FULLBOX_FLAGS_WIRE_OFFSET).u24("flags")?;
         let field_size = bytes[STZ2_FIELD_SIZE_OFFSET];
         let size = CompactFieldSize::parse(field_size)?;
-        let count = u32_at(bytes, STZ2_SAMPLE_COUNT_OFFSET) as usize;
+        let count = Reader::at(bytes, STZ2_SAMPLE_COUNT_OFFSET).u32("count")? as usize;
         let payload = &bytes[STZ2_PREFIX_LEN..];
         let needed = size.packed_len(count);
         if needed > payload.len() {
@@ -2813,7 +2862,7 @@ impl<'a> Parse<'a> for SampleDependencyTypeBox {
         need_in(bytes, SDTP_MIN_LEN, "sdtp")?;
         Ok(Self {
             version: bytes[FLAT_TABLE_VERSION_OFFSET],
-            flags: u24_at(bytes, FULLBOX_FLAGS_WIRE_OFFSET),
+            flags: Reader::at(bytes, FULLBOX_FLAGS_WIRE_OFFSET).u24("flags")?,
             entries: bytes[SDTP_MIN_LEN..].to_vec(),
         })
     }
@@ -2959,8 +3008,8 @@ impl<'a> Parse<'a> for SamplingRateBox {
             return Err(Error::InvalidInput("SamplingRateBox: not an 'srat' box"));
         }
         let version = bytes[FULLBOX_VERSION_OFFSET];
-        let flags = u24_at(bytes, FULLBOX_FLAGS_WIRE_OFFSET);
-        let sampling_rate = u32_at(bytes, FULLBOX_BODY_OFFSET);
+        let flags = Reader::at(bytes, FULLBOX_FLAGS_WIRE_OFFSET).u24("flags")?;
+        let sampling_rate = Reader::at(bytes, FULLBOX_BODY_OFFSET).u32("sampling_rate")?;
         Ok(Self {
             version,
             flags,
@@ -3687,21 +3736,22 @@ pub(crate) fn parse_audio_sample_entry(
     let body = crate::box_types::box_body(bytes, AUDIO_SAMPLE_ENTRY_FIXED_LEN, what)?;
     let mut reserved = [0u8; SAMPLE_ENTRY_RESERVED_LEN];
     reserved.copy_from_slice(&body[..SAMPLE_ENTRY_RESERVED_LEN]);
-    let entry_version = u16_at(body, AUDIO_SAMPLE_ENTRY_ENTRY_VERSION_OFFSET);
+    let entry_version =
+        Reader::at(body, AUDIO_SAMPLE_ENTRY_ENTRY_VERSION_OFFSET).u16("entry_version")?;
     let mut reserved_1 = [0u8; AUDIO_SAMPLE_ENTRY_RESERVED_LEN];
     reserved_1.copy_from_slice(
         &body[AUDIO_SAMPLE_ENTRY_RESERVED_OFFSET
             ..AUDIO_SAMPLE_ENTRY_RESERVED_OFFSET + AUDIO_SAMPLE_ENTRY_RESERVED_LEN],
     );
-    let dri = u16_at(body, AUDIO_SAMPLE_ENTRY_DATA_REFERENCE_INDEX_OFFSET);
-    let chan = u16_at(body, AUDIO_SAMPLE_ENTRY_CHANNELCOUNT_OFFSET);
-    let samp_sz = u16_at(body, AUDIO_SAMPLE_ENTRY_SAMPLESIZE_OFFSET);
+    let dri = Reader::at(body, AUDIO_SAMPLE_ENTRY_DATA_REFERENCE_INDEX_OFFSET).u16("dri")?;
+    let chan = Reader::at(body, AUDIO_SAMPLE_ENTRY_CHANNELCOUNT_OFFSET).u16("chan")?;
+    let samp_sz = Reader::at(body, AUDIO_SAMPLE_ENTRY_SAMPLESIZE_OFFSET).u16("samp_sz")?;
     let mut compression_id_and_packet_size = [0u8; core::mem::size_of::<u32>()];
     compression_id_and_packet_size.copy_from_slice(
         &body[AUDIO_SAMPLE_ENTRY_COMPRESSION_OFFSET
             ..AUDIO_SAMPLE_ENTRY_COMPRESSION_OFFSET + core::mem::size_of::<u32>()],
     );
-    let sr = u32_at(body, AUDIO_SAMPLE_ENTRY_SAMPLERATE_OFFSET);
+    let sr = Reader::at(body, AUDIO_SAMPLE_ENTRY_SAMPLERATE_OFFSET).u32("sr")?;
     let (quicktime, children_at) = crate::quicktime::sound::parse_extension(bytes, body)?;
 
     let (config_boxes, trailing) =
@@ -4552,8 +4602,8 @@ impl<'a> Parse<'a> for SampleDescriptionBox {
         let bytes: &[u8] = &compact;
         need_in(bytes, FLAT_TABLE_HEADER_LEN, "stsd")?;
         let ver = bytes[FLAT_TABLE_VERSION_OFFSET];
-        let flags = u24_at(bytes, FLAT_TABLE_FLAGS_OFFSET);
-        let count = u32_at(bytes, FLAT_TABLE_COUNT_OFFSET) as usize;
+        let flags = Reader::at(bytes, FLAT_TABLE_FLAGS_OFFSET).u24("flags")?;
+        let count = Reader::at(bytes, FLAT_TABLE_COUNT_OFFSET).u32("count")? as usize;
         check_entry_count(
             bytes.len().saturating_sub(FLAT_TABLE_HEADER_LEN),
             BOX_HEADER_MIN_SIZE,
@@ -6013,15 +6063,22 @@ impl<'a> Parse<'a> for TrackExtendsBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let body = crate::box_types::box_body(bytes, TREX_BODY_LEN, "trex")?;
         let version = body[0];
-        let flags = u24_at(body, TREX_FLAGS_OFFSET);
+        let flags = Reader::at(body, TREX_FLAGS_OFFSET).u24("flags")?;
         Ok(Self {
             version,
             flags,
-            track_id: TrackId::new(u32_at(body, TREX_TRACK_ID_OFFSET)),
-            default_sample_description_index: u32_at(body, TREX_SAMPLE_DESCRIPTION_INDEX_OFFSET),
-            default_sample_duration: u32_at(body, TREX_SAMPLE_DURATION_OFFSET),
-            default_sample_size: u32_at(body, TREX_SAMPLE_SIZE_OFFSET),
-            default_sample_flags: u32_at(body, TREX_SAMPLE_FLAGS_OFFSET),
+            track_id: TrackId::new(Reader::at(body, TREX_TRACK_ID_OFFSET).u32("trex_track_id")?),
+            default_sample_description_index: Reader::at(
+                body,
+                TREX_SAMPLE_DESCRIPTION_INDEX_OFFSET,
+            )
+            .u32("default_sample_description_index")?,
+            default_sample_duration: Reader::at(body, TREX_SAMPLE_DURATION_OFFSET)
+                .u32("default_sample_duration")?,
+            default_sample_size: Reader::at(body, TREX_SAMPLE_SIZE_OFFSET)
+                .u32("default_sample_size")?,
+            default_sample_flags: Reader::at(body, TREX_SAMPLE_FLAGS_OFFSET)
+                .u32("default_sample_flags")?,
         })
     }
 }
@@ -6150,7 +6207,7 @@ impl MovieExtendsHeaderBox {
         };
         Ok(Self {
             version,
-            flags: u24_at(body, 1) & FULLBOX_FLAGS_MASK,
+            flags: Reader::at(body, 1).u24("flags")? & FULLBOX_FLAGS_MASK,
             fragment_duration,
         })
     }

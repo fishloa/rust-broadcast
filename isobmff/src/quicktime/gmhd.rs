@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 use broadcast_core::Parse;
 use broadcast_core::Serialize;
 use broadcast_core::len::{fit_u8, need_in, need_out};
-use broadcast_core::wire::{i16_at, u16_at, u24_at, u32_at};
+use broadcast_core::wire::Reader;
 
 use crate::box_support::OpaqueBox;
 use crate::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, BoxIter, FULLBOX_EXTRA_SIZE};
@@ -73,7 +73,7 @@ impl<'a> Parse<'a> for TextMediaInformationAtom {
         need_in(body, MATRIX_LEN, "text media information matrix")?;
         let mut matrix = [0u32; MATRIX_ENTRIES];
         for (index, entry) in matrix.iter_mut().enumerate() {
-            *entry = u32_at(body, index * core::mem::size_of::<u32>());
+            *entry = Reader::at(body, index * core::mem::size_of::<u32>()).u32("field")?;
         }
         Ok(Self {
             matrix,
@@ -178,15 +178,20 @@ impl<'a> Parse<'a> for GminAtom {
         let body = crate::box_types::box_body(bytes, FULLBOX_EXTRA_SIZE + GMIN_BODY_LEN, "gmin")?;
         Ok(Self {
             version: body[0],
-            flags: u24_at(body, 1),
-            graphics_mode: u16_at(body, FULLBOX_EXTRA_SIZE + GMIN_GRAPHICS_MODE_OFFSET),
+            flags: Reader::at(body, 1).u24("flags")?,
+            graphics_mode: Reader::at(body, FULLBOX_EXTRA_SIZE + GMIN_GRAPHICS_MODE_OFFSET)
+                .u16("graphics_mode")?,
             opcolor: [
-                u16_at(body, FULLBOX_EXTRA_SIZE + GMIN_OPCOLOR_RED_OFFSET),
-                u16_at(body, FULLBOX_EXTRA_SIZE + GMIN_OPCOLOR_GREEN_OFFSET),
-                u16_at(body, FULLBOX_EXTRA_SIZE + GMIN_OPCOLOR_BLUE_OFFSET),
+                Reader::at(body, FULLBOX_EXTRA_SIZE + GMIN_OPCOLOR_RED_OFFSET)
+                    .u16("fullbox_extra_size")?,
+                Reader::at(body, FULLBOX_EXTRA_SIZE + GMIN_OPCOLOR_GREEN_OFFSET)
+                    .u16("fullbox_extra_size")?,
+                Reader::at(body, FULLBOX_EXTRA_SIZE + GMIN_OPCOLOR_BLUE_OFFSET)
+                    .u16("fullbox_extra_size")?,
             ],
-            balance: i16_at(body, FULLBOX_EXTRA_SIZE + GMIN_BALANCE_OFFSET),
-            reserved: u16_at(body, FULLBOX_EXTRA_SIZE + GMIN_RESERVED_OFFSET),
+            balance: Reader::at(body, FULLBOX_EXTRA_SIZE + GMIN_BALANCE_OFFSET).i16("balance")?,
+            reserved: Reader::at(body, FULLBOX_EXTRA_SIZE + GMIN_RESERVED_OFFSET)
+                .u16("reserved")?,
         })
     }
 }
@@ -258,7 +263,7 @@ impl<'a> Parse<'a> for TcmiAtom {
         )?;
         let body = crate::box_types::box_body(bytes, FULLBOX_EXTRA_SIZE + TCMI_BODY_LEN, "tcmi")?;
         let version = body[0];
-        let flags = u24_at(body, 1);
+        let flags = Reader::at(body, 1).u24("flags")?;
         let base = FULLBOX_EXTRA_SIZE;
         let name_len = usize::from(body[base + TCMI_NAME_LEN_OFFSET]);
         let name_at = base + TCMI_NAME_LEN_OFFSET + 1;
@@ -269,20 +274,21 @@ impl<'a> Parse<'a> for TcmiAtom {
         Ok(Self {
             version,
             flags,
-            text_font: u16_at(body, base + TCMI_FONT_OFFSET),
-            text_face: u16_at(body, base + TCMI_FACE_OFFSET),
-            text_size: u16_at(body, base + TCMI_SIZE_OFFSET),
+            text_font: Reader::at(body, base + TCMI_FONT_OFFSET).u16("text_font")?,
+            text_face: Reader::at(body, base + TCMI_FACE_OFFSET).u16("text_face")?,
+            text_size: Reader::at(body, base + TCMI_SIZE_OFFSET).u16("text_size")?,
             text_color: [
-                u16_at(body, base + TCMI_TEXT_RED_OFFSET),
-                u16_at(body, base + TCMI_TEXT_GREEN_OFFSET),
-                u16_at(body, base + TCMI_TEXT_BLUE_OFFSET),
+                Reader::at(body, base + TCMI_TEXT_RED_OFFSET).u16("tcmi_text_red")?,
+                Reader::at(body, base + TCMI_TEXT_GREEN_OFFSET).u16("tcmi_text_green")?,
+                Reader::at(body, base + TCMI_TEXT_BLUE_OFFSET).u16("tcmi_text_blue")?,
             ],
             background_color: [
-                u16_at(body, base + TCMI_BACKGROUND_RED_OFFSET),
-                u16_at(body, base + TCMI_BACKGROUND_GREEN_OFFSET),
-                u16_at(body, base + TCMI_BACKGROUND_BLUE_OFFSET),
+                Reader::at(body, base + TCMI_BACKGROUND_RED_OFFSET).u16("tcmi_background_red")?,
+                Reader::at(body, base + TCMI_BACKGROUND_GREEN_OFFSET)
+                    .u16("tcmi_background_green")?,
+                Reader::at(body, base + TCMI_BACKGROUND_BLUE_OFFSET).u16("tcmi_background_blue")?,
             ],
-            reserved: u16_at(body, base + TCMI_RESERVED_OFFSET),
+            reserved: Reader::at(body, base + TCMI_RESERVED_OFFSET).u16("reserved")?,
             font_name,
         })
     }

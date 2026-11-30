@@ -30,7 +30,7 @@ use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::error::BufferTooShort;
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{u16_at, u32_at, u64_at};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 /// Width of an AES-128 content key in bytes (ISO/IEC 23001-7 AES-128 content
@@ -542,7 +542,7 @@ impl SampleEncryptionBox {
             )));
         }
         need_in(bytes, SENC_SAMPLE_COUNT_LEN, "senc sample_count")?;
-        let sample_count = u32_at(bytes, 0) as usize;
+        let sample_count = Reader::at(bytes, 0).u32("sample_count")? as usize;
         let offset = SENC_SAMPLE_COUNT_LEN;
         let iv_sz = per_sample_iv_size as usize;
         let use_subs = (flags & SENC_FLAG_USE_SUBSAMPLE_ENCRYPTION) != 0;
@@ -601,7 +601,7 @@ impl SampleEncryptionBox {
             return Self::parse_body(bytes, version, flags, per_sample_iv_size);
         }
         need_in(bytes, SENC_SAMPLE_COUNT_LEN, "senc sample_count")?;
-        let count = (u32_at(bytes, 0) as usize).min(iv_sizes.len());
+        let count = (Reader::at(bytes, 0).u32("count")? as usize).min(iv_sizes.len());
         let use_subs = (flags & SENC_FLAG_USE_SUBSAMPLE_ENCRYPTION) != 0;
         let entries = read_senc_entries(bytes, SENC_SAMPLE_COUNT_LEN, use_subs, count, |i| {
             usize::from(iv_sizes.get(i).copied().unwrap_or(per_sample_iv_size))
@@ -650,13 +650,13 @@ fn read_senc_entries(
                 offset + SENC_SUBSAMPLE_COUNT_LEN,
                 "senc subsample_count",
             )?;
-            let sub_count = u16_at(bytes, offset) as usize;
+            let sub_count = Reader::at(bytes, offset).u16("sub_count")? as usize;
             offset += SENC_SUBSAMPLE_COUNT_LEN;
             for _ in 0..sub_count {
                 need_in(bytes, offset + SENC_SUBSAMPLE_LEN, "senc subsample")?;
-                let bytes_clear = u16_at(bytes, offset);
+                let bytes_clear = Reader::at(bytes, offset).u16("bytes_clear")?;
                 offset += SENC_SUBSAMPLE_CLEAR_LEN;
-                let bytes_protected = u32_at(bytes, offset);
+                let bytes_protected = Reader::at(bytes, offset).u32("bytes_protected")?;
                 offset += SENC_SUBSAMPLE_PROTECTED_LEN;
                 subsamples.push(SubSampleEntry {
                     bytes_of_clear_data: bytes_clear,
@@ -776,7 +776,7 @@ impl ProtectionSystemSpecificHeaderBox {
         let mut kids = Vec::new();
         if version > 0 {
             need_in(bytes, offset + COUNT_FIELD_LEN, "pssh KID_count")?;
-            let kid_count = u32_at(bytes, offset) as usize;
+            let kid_count = Reader::at(bytes, offset).u32("kid_count")? as usize;
             offset += COUNT_FIELD_LEN;
             // KID_count is wire-controlled: checked arithmetic before the
             // length check so no wrap past it and no huge allocation (r05-C3).
@@ -798,7 +798,7 @@ impl ProtectionSystemSpecificHeaderBox {
         // A v1 body can end right after the KID table, leaving no DataSize
         // field to read (r05-C3).
         need_in(bytes, offset + COUNT_FIELD_LEN, "pssh DataSize")?;
-        let data_size = u32_at(bytes, offset) as usize;
+        let data_size = Reader::at(bytes, offset).u32("data_size")? as usize;
         offset += COUNT_FIELD_LEN;
         let data_end = offset
             .checked_add(data_size)
@@ -981,8 +981,8 @@ impl SampleAuxInfoSizesBox {
         let mut offset = 0usize;
         let (aux_info_type, aux_info_type_parameter) = if (flags & AUX_INFO_TYPE_FLAG) != 0 {
             need_in(bytes, AUX_INFO_LEN, "saiz aux_info_type")?;
-            let ty = u32_at(bytes, 0);
-            let param = u32_at(bytes, core::mem::size_of::<u32>());
+            let ty = Reader::at(bytes, 0).u32("ty")?;
+            let param = Reader::at(bytes, core::mem::size_of::<u32>()).u32("param")?;
             offset = AUX_INFO_LEN;
             (Some(ty), Some(param))
         } else {
@@ -996,7 +996,7 @@ impl SampleAuxInfoSizesBox {
         )?;
         let default_size = read_be(&bytes[offset..offset + width]);
         offset += width;
-        let sample_count_wire = u32_at(bytes, offset);
+        let sample_count_wire = Reader::at(bytes, offset).u32("sample_count_wire")?;
         offset += COUNT_FIELD_LEN;
         let (sample_info_sizes, trailing) = if default_size == 0 {
             let sample_count = sample_count_wire as usize;
@@ -1131,15 +1131,15 @@ impl SampleAuxInfoOffsetsBox {
         let mut offset = 0usize;
         let (aux_info_type, aux_info_type_parameter) = if (flags & AUX_INFO_TYPE_FLAG) != 0 {
             need_in(bytes, AUX_INFO_LEN, "saio aux_info_type")?;
-            let ty = u32_at(bytes, 0);
-            let param = u32_at(bytes, core::mem::size_of::<u32>());
+            let ty = Reader::at(bytes, 0).u32("ty")?;
+            let param = Reader::at(bytes, core::mem::size_of::<u32>()).u32("param")?;
             offset = AUX_INFO_LEN;
             (Some(ty), Some(param))
         } else {
             (None, None)
         };
         need_in(bytes, offset + COUNT_FIELD_LEN, "saio entry_count")?;
-        let entry_count = u32_at(bytes, offset) as usize;
+        let entry_count = Reader::at(bytes, offset).u32("entry_count")? as usize;
         offset += COUNT_FIELD_LEN;
         let offset_sz = if version == 0 {
             core::mem::size_of::<u32>()
@@ -1156,9 +1156,9 @@ impl SampleAuxInfoOffsetsBox {
         let mut offsets = Vec::with_capacity(entry_count);
         for i in 0..entry_count {
             let o = if version == 0 {
-                u64::from(u32_at(bytes, offset + i * core::mem::size_of::<u32>()))
+                u64::from(Reader::at(bytes, offset + i * core::mem::size_of::<u32>()).u32("field")?)
             } else {
-                u64_at(bytes, offset + i * core::mem::size_of::<u64>())
+                Reader::at(bytes, offset + i * core::mem::size_of::<u64>()).u64("field")?
             };
             offsets.push(o);
         }
@@ -1314,7 +1314,8 @@ impl SchemeTypeBox {
         need_in(bytes, AUX_INFO_LEN, "schm body")?;
         let mut scheme_type = [0u8; crate::box_types::BOX_TYPE_SIZE];
         scheme_type.copy_from_slice(&bytes[0..crate::box_types::BOX_TYPE_SIZE]);
-        let scheme_version = u32_at(bytes, crate::box_types::BOX_TYPE_SIZE);
+        let scheme_version =
+            Reader::at(bytes, crate::box_types::BOX_TYPE_SIZE).u32("scheme_version")?;
         let rest = bytes[AUX_INFO_LEN..].to_vec();
         let (scheme_uri, trailing) = if (flags & SCHM_FLAG_HAS_SCHEME_URI) != 0 {
             (Some(rest), Vec::new())
@@ -1459,12 +1460,14 @@ impl<'a> Parse<'a> for SchemeInformationBox {
         let mut extra_boxes = Vec::new();
         let mut off = 0usize;
         while off + crate::box_types::BOX_HEADER_MIN_SIZE <= body.len() {
-            let sz = u32_at(body, off) as usize;
+            let sz = Reader::at(body, off).u32("sz")? as usize;
             if sz < crate::box_types::BOX_HEADER_MIN_SIZE {
                 break;
             }
             let end = off.saturating_add(sz).min(body.len());
-            let boxtype = u32_at(body, off + crate::box_types::BOX_TYPE_SIZE).to_be_bytes();
+            let boxtype = Reader::at(body, off + crate::box_types::BOX_TYPE_SIZE)
+                .u32("boxtype")?
+                .to_be_bytes();
             if &boxtype == b"tenc" {
                 tenc = Some(TrackEncryptionBox::parse_box(&body[off..end])?);
             } else if &boxtype == b"stvi" {
@@ -1633,7 +1636,7 @@ impl<'a> Parse<'a> for ProtectionSchemeInfoBox {
         let mut extra_boxes = Vec::new();
 
         while off + crate::box_types::BOX_HEADER_MIN_SIZE <= body.len() {
-            let sz = u32_at(body, off) as usize;
+            let sz = Reader::at(body, off).u32("sz")? as usize;
             if sz < crate::box_types::BOX_HEADER_MIN_SIZE {
                 break;
             }
@@ -1643,7 +1646,9 @@ impl<'a> Parse<'a> for ProtectionSchemeInfoBox {
                 break;
             };
             let end = box_end.min(body.len());
-            let boxtype = u32_at(body, off + crate::box_types::BOX_TYPE_SIZE).to_be_bytes();
+            let boxtype = Reader::at(body, off + crate::box_types::BOX_TYPE_SIZE)
+                .u32("boxtype")?
+                .to_be_bytes();
             match &boxtype {
                 b"frma" if original_format.is_none() => {
                     // The declared frma size is wire-controlled; bound it
