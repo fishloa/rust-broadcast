@@ -20,6 +20,8 @@
 use alloc::vec::Vec;
 use core::str::FromStr;
 
+use broadcast_common::units::NANOS_PER_SEC;
+
 use crate::matroska::element::{SimpleTag, Tag, Tags};
 
 /// `DURATION`, the total duration of the targeted part.
@@ -47,8 +49,6 @@ pub const MOVIE_TARGET_TYPE_VALUE: u64 = 50;
 const SECONDS_PER_MINUTE: u64 = 60;
 /// Minutes in an hour.
 const MINUTES_PER_HOUR: u64 = 60;
-/// Nanoseconds in a second.
-const NANOS_PER_SECOND: u64 = 1_000_000_000;
 /// The most fractional-second digits a duration may carry.
 const MAX_FRACTION_DIGITS: u32 = 9;
 /// The digits a four-digit year carries.
@@ -330,14 +330,14 @@ fn parse_duration_nanoseconds(text: &str) -> Option<u64> {
         .checked_add(minutes)?
         .checked_mul(SECONDS_PER_MINUTE)?
         .checked_add(seconds)?
-        .checked_mul(NANOS_PER_SECOND)?;
+        .checked_mul(NANOS_PER_SEC)?;
     if let Some(fraction) = fraction {
         if fraction.len() > MAX_FRACTION_DIGITS as usize
             || !fraction.bytes().all(|b| b.is_ascii_digit())
         {
             return None;
         }
-        let mut scale = NANOS_PER_SECOND;
+        let mut scale = NANOS_PER_SEC;
         let mut value = 0u64;
         for byte in fraction.bytes() {
             value = value

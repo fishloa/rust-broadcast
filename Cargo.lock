@@ -1228,6 +1228,7 @@ dependencies = [
  "clap",
  "dvb-ci",
  "dvb-si",
+ "jiff",
  "mpeg-ts",
  "rustix",
  "test-alloc",

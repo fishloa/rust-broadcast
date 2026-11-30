@@ -42,10 +42,6 @@ pub struct Stitcher {
     pending: bool,
 }
 
-fn ticks_to_us(ticks: i64, timescale: Timescale) -> i128 {
-    to_micros(i128::from(ticks), timescale, Rounding::TowardZero)
-}
-
 /// `us` microseconds as ticks at `timescale`, saturating at the `i64` range.
 /// Uses `broadcast_core::timescale` so the conversion lives in one place;
 /// `us_to_ticks_agrees_with_the_old_arithmetic` pins the rounding.
@@ -89,7 +85,8 @@ impl Stitcher {
                 self.pending = false;
                 let stitch = self.tracks.values().filter_map(|t| t.end_us).max();
                 if let Some(stitch) = stitch {
-                    self.offset_us = stitch - ticks_to_us(first, timescale);
+                    self.offset_us =
+                        stitch - to_micros(i128::from(first), timescale, Rounding::TowardZero);
                     self.generation += 1;
                 }
             }
@@ -107,7 +104,7 @@ impl Stitcher {
             if let Some(dts) = sample.timing.and_then(|t| t.dts()) {
                 let dur = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
                 let end = dts.saturating_add(i64::from(dur));
-                clock.end_us = Some(ticks_to_us(end, timescale));
+                clock.end_us = Some(to_micros(i128::from(end), timescale, Rounding::TowardZero));
             }
         }
     }
