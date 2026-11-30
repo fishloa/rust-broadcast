@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `ReorderBuffer::skip_to` gives up the held packets before the new expected count, so `drain` is never left stopped on one; `ReorderBuffer::hold` ignores a packet at or behind the expected one instead of storing it at the expected slot (#4467).
+
 ### Breaking
 
 - The `av3a` module is `payload::av3a` (feature `av3a` unchanged).
