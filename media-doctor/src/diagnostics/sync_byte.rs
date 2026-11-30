@@ -94,7 +94,9 @@ mod tests {
     fn a_capped_run_summarises_a_long_run_of_bad_packets() {
         const BAD_PACKETS: usize = 5_000;
         const CAP: usize = 8;
-        let ts: Vec<u8> = (0..BAD_PACKETS).flat_map(|_| packet(0x00, 0x0100)).collect();
+        let ts: Vec<u8> = (0..BAD_PACKETS)
+            .flat_map(|_| packet(0x00, 0x0100))
+            .collect();
         let mut report = Report::with_cap(CAP);
         crate::run_all(&ts, &[&SyncByteCheck], &mut report);
         assert_eq!(report.len(), CAP);

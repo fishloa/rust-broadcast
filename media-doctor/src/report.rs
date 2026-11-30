@@ -219,9 +219,15 @@ pub struct Suppressed {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Report {
     findings: Vec<Finding>,
-    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none"))]
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     cap: Option<usize>,
-    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Vec::is_empty"))]
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
     suppressed: Vec<Suppressed>,
 }
 
@@ -340,7 +346,11 @@ impl fmt::Display for Report {
             return Ok(());
         }
         let count = |severity: Severity| {
-            let kept = self.findings.iter().filter(|x| x.severity == severity).count() as u64;
+            let kept = self
+                .findings
+                .iter()
+                .filter(|x| x.severity == severity)
+                .count() as u64;
             self.suppressed
                 .iter()
                 .filter(|x| x.severity == severity)

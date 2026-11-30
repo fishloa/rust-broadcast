@@ -502,7 +502,11 @@ impl CencEncryptStage {
             return Err(Error::InvalidInput(CTR_OVERLAP));
         }
         if matches!(self.cfg.iv, IvGen::Counter) {
-            if self.ranges.values().any(|previous_end| *previous_end > start) {
+            if self
+                .ranges
+                .values()
+                .any(|previous_end| *previous_end > start)
+            {
                 return Err(Error::InvalidInput(CTR_OVERLAP));
             }
             self.ranges.clear();

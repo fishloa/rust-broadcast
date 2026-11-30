@@ -1147,7 +1147,7 @@ mod stream_tests {
                     seq: SegmentSeq::new(seq),
                     start: Timestamp::ZERO,
                     duration: Duration::from_millis(2000 + u64::from(seq % 7) * 100),
-                    discontinuous: i == 0 && period % 5 == 0,
+                    discontinuous: i == 0 && period.is_multiple_of(5),
                     period: PeriodNum::new(period),
                     span,
                     init: Some(span),
