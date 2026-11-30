@@ -6,6 +6,19 @@
 //! constant of the first); a value that table does not list is `Reserved`. The
 //! low 16 bits state the channel count and the high 16 bits identify the layout.
 
+/// Shift of the layout family in a tag.
+const FAMILY_SHIFT: u32 = u16::BITS;
+/// The channel count in a tag's low half.
+const COUNT_MASK: u32 = 0xFFFF;
+/// The family word of `HoaAcnSn3d`.
+const HOA_ACN_SN3D_FAMILY: u32 = 0x00BE;
+/// The family word of `HoaAcnN3d`.
+const HOA_ACN_N3D_FAMILY: u32 = 0x00BF;
+/// The family word of `DiscreteInOrder`.
+const DISCRETE_IN_ORDER_FAMILY: u32 = 0x0093;
+/// The family word of `Unknown`.
+const UNKNOWN_FAMILY: u32 = 0xFFFF;
+
 /// A channel layout tag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -193,10 +206,10 @@ pub enum ChannelLayoutTag {
     Wave6_1,
     /// `0x00BD0008` (`WAVE_7_1`).
     Wave7_1,
-    /// `0x00BE0000` (`HOA_ACN_SN3D`).
-    HoaAcnSn3d,
-    /// `0x00BF0000` (`HOA_ACN_N3D`).
-    HoaAcnN3d,
+    /// `HOA_ACN_SN3D`: the family `0x00BE`, completed by a channel count in the low 16 bits.
+    HoaAcnSn3d(u16),
+    /// `HOA_ACN_N3D`: the family `0x00BF`, completed by a channel count in the low 16 bits.
+    HoaAcnN3d(u16),
     /// `0x00C20008` (`Atmos_5_1_2`).
     Atmos5_1_2,
     /// `0x00C3000A` (`Atmos_5_1_4`).
@@ -221,8 +234,8 @@ pub enum ChannelLayoutTag {
     LogicAtmos7_1_4B,
     /// `0x00CB000E` (`Logic_Atmos_7_1_6`).
     LogicAtmos7_1_6,
-    /// `0x00930000` (`DiscreteInOrder`).
-    DiscreteInOrder,
+    /// `DiscreteInOrder`: the family `0x0093`, completed by a channel count in the low 16 bits.
+    DiscreteInOrder(u16),
     /// `0x00CC0018` (`CICP_13`).
     Cicp13,
     /// `0x00CD0008` (`CICP_14`).
@@ -259,8 +272,8 @@ pub enum ChannelLayoutTag {
     BeginReserved,
     /// `0xFFFEFFFF` (`EndReserved`).
     EndReserved,
-    /// `0xFFFF0000` (`Unknown`).
-    Unknown,
+    /// `Unknown`: the family `0xFFFF`, completed by a channel count in the low 16 bits.
+    Unknown(u16),
     /// A value Table H5 does not list.
     Reserved(u32),
 }
@@ -437,6 +450,18 @@ impl ChannelLayoutTag {
     #[must_use]
     pub const fn from_value(value: u32) -> Self {
         match value {
+            _ if value >> FAMILY_SHIFT == HOA_ACN_SN3D_FAMILY => {
+                Self::HoaAcnSn3d((value & COUNT_MASK) as u16)
+            }
+            _ if value >> FAMILY_SHIFT == HOA_ACN_N3D_FAMILY => {
+                Self::HoaAcnN3d((value & COUNT_MASK) as u16)
+            }
+            _ if value >> FAMILY_SHIFT == DISCRETE_IN_ORDER_FAMILY => {
+                Self::DiscreteInOrder((value & COUNT_MASK) as u16)
+            }
+            _ if value >> FAMILY_SHIFT == UNKNOWN_FAMILY => {
+                Self::Unknown((value & COUNT_MASK) as u16)
+            }
             0x00000000 => Self::UseChannelDescriptions,
             0x00010000 => Self::UseChannelBitmap,
             0x00640001 => Self::Mono,
@@ -528,8 +553,6 @@ impl ChannelLayoutTag {
             0x00BB0006 => Self::Wave5_1B,
             0x00BC0007 => Self::Wave6_1,
             0x00BD0008 => Self::Wave7_1,
-            0x00BE0000 => Self::HoaAcnSn3d,
-            0x00BF0000 => Self::HoaAcnN3d,
             0x00C20008 => Self::Atmos5_1_2,
             0x00C3000A => Self::Atmos5_1_4,
             0x00C4000A => Self::Atmos7_1_2,
@@ -542,7 +565,6 @@ impl ChannelLayoutTag {
             0x00C90008 => Self::Logic7_1B,
             0x00CA000C => Self::LogicAtmos7_1_4B,
             0x00CB000E => Self::LogicAtmos7_1_6,
-            0x00930000 => Self::DiscreteInOrder,
             0x00CC0018 => Self::Cicp13,
             0x00CD0008 => Self::Cicp14,
             0x00CE000C => Self::Cicp15,
@@ -561,7 +583,6 @@ impl ChannelLayoutTag {
             0x00DB0008 => Self::Mpeg7_1D,
             0xF0000000 => Self::BeginReserved,
             0xFFFEFFFF => Self::EndReserved,
-            0xFFFF0000 => Self::Unknown,
             other => Self::Reserved(other),
         }
     }
@@ -661,8 +682,8 @@ impl ChannelLayoutTag {
             Self::Wave5_1B => 0x00BB0006,
             Self::Wave6_1 => 0x00BC0007,
             Self::Wave7_1 => 0x00BD0008,
-            Self::HoaAcnSn3d => 0x00BE0000,
-            Self::HoaAcnN3d => 0x00BF0000,
+            Self::HoaAcnSn3d(count) => (HOA_ACN_SN3D_FAMILY << FAMILY_SHIFT) | count as u32,
+            Self::HoaAcnN3d(count) => (HOA_ACN_N3D_FAMILY << FAMILY_SHIFT) | count as u32,
             Self::Atmos5_1_2 => 0x00C20008,
             Self::Atmos5_1_4 => 0x00C3000A,
             Self::Atmos7_1_2 => 0x00C4000A,
@@ -675,7 +696,9 @@ impl ChannelLayoutTag {
             Self::Logic7_1B => 0x00C90008,
             Self::LogicAtmos7_1_4B => 0x00CA000C,
             Self::LogicAtmos7_1_6 => 0x00CB000E,
-            Self::DiscreteInOrder => 0x00930000,
+            Self::DiscreteInOrder(count) => {
+                (DISCRETE_IN_ORDER_FAMILY << FAMILY_SHIFT) | count as u32
+            }
             Self::Cicp13 => 0x00CC0018,
             Self::Cicp14 => 0x00CD0008,
             Self::Cicp15 => 0x00CE000C,
@@ -694,7 +717,7 @@ impl ChannelLayoutTag {
             Self::Mpeg7_1D => 0x00DB0008,
             Self::BeginReserved => 0xF0000000,
             Self::EndReserved => 0xFFFEFFFF,
-            Self::Unknown => 0xFFFF0000,
+            Self::Unknown(count) => (UNKNOWN_FAMILY << FAMILY_SHIFT) | count as u32,
             Self::Reserved(value) => value,
         }
     }
@@ -794,8 +817,8 @@ impl ChannelLayoutTag {
             Self::Wave5_1B => "WAVE_5_1_B",
             Self::Wave6_1 => "WAVE_6_1",
             Self::Wave7_1 => "WAVE_7_1",
-            Self::HoaAcnSn3d => "HOA_ACN_SN3D",
-            Self::HoaAcnN3d => "HOA_ACN_N3D",
+            Self::HoaAcnSn3d(_) => "HOA_ACN_SN3D",
+            Self::HoaAcnN3d(_) => "HOA_ACN_N3D",
             Self::Atmos5_1_2 => "Atmos_5_1_2",
             Self::Atmos5_1_4 => "Atmos_5_1_4",
             Self::Atmos7_1_2 => "Atmos_7_1_2",
@@ -808,7 +831,7 @@ impl ChannelLayoutTag {
             Self::Logic7_1B => "Logic_7_1_B",
             Self::LogicAtmos7_1_4B => "Logic_Atmos_7_1_4_B",
             Self::LogicAtmos7_1_6 => "Logic_Atmos_7_1_6",
-            Self::DiscreteInOrder => "DiscreteInOrder",
+            Self::DiscreteInOrder(_) => "DiscreteInOrder",
             Self::Cicp13 => "CICP_13",
             Self::Cicp14 => "CICP_14",
             Self::Cicp15 => "CICP_15",
@@ -827,9 +850,15 @@ impl ChannelLayoutTag {
             Self::Mpeg7_1D => "MPEG_7_1_D",
             Self::BeginReserved => "BeginReserved",
             Self::EndReserved => "EndReserved",
-            Self::Unknown => "Unknown",
+            Self::Unknown(_) => "Unknown",
             Self::Reserved(_) => "reserved",
         }
+    }
+
+    /// The channel count: the tag's low 16 bits.
+    #[must_use]
+    pub const fn channel_count(self) -> u16 {
+        (self.value() & COUNT_MASK) as u16
     }
 
     /// The channel order the header states for the layout, when it states one.
@@ -1164,4 +1193,5 @@ impl ChannelLayoutTag {
     ];
 }
 
-broadcast_core::impl_spec_display!(ChannelLayoutTag, Reserved);
+#[rustfmt::skip]
+broadcast_core::impl_spec_display!(ChannelLayoutTag, Reserved, HoaAcnSn3d, HoaAcnN3d, DiscreteInOrder, Unknown);

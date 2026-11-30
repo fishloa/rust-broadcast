@@ -197,9 +197,35 @@ fn a_layout_tag_states_the_channel_order_the_table_gives() {
     );
 }
 
+const COUNT_FAMILIES: [(u32, &str); 4] = [
+    (0x0093, "DiscreteInOrder"),
+    (0x00BE, "HOA_ACN_SN3D"),
+    (0x00BF, "HOA_ACN_N3D"),
+    (0xFFFF, "Unknown"),
+];
+
 #[test]
-fn a_tag_completed_by_a_channel_count_is_not_a_listed_value() {
-    let tag = ChannelLayoutTag::from_value(ChannelLayoutTag::DiscreteInOrder.value() | 5);
-    assert_eq!(tag, ChannelLayoutTag::Reserved(0x0093_0005));
-    assert_eq!(tag.value() & CHANNELS_MASK, 5);
+fn a_tag_completed_by_a_channel_count_keeps_family_and_count() {
+    for (family, name) in COUNT_FAMILIES {
+        for count in [0u32, 1, 2, 16, 0xFFFF] {
+            let value = (family << 16) | count;
+            let tag = ChannelLayoutTag::from_value(value);
+            assert!(
+                !matches!(tag, ChannelLayoutTag::Reserved(_)),
+                "{name} {count}"
+            );
+            assert_eq!(tag.value(), value, "{name} {count}");
+            assert_eq!(u32::from(tag.channel_count()), count, "{name} {count}");
+            assert_eq!(tag.name(), name);
+            assert_eq!(tag.to_string(), format!("{name}(0x{count:02X})"));
+        }
+    }
+    assert_eq!(
+        ChannelLayoutTag::from_value(0x0093_0005),
+        ChannelLayoutTag::DiscreteInOrder(5)
+    );
+    assert_eq!(
+        ChannelLayoutTag::from_value(0x0001_0002),
+        ChannelLayoutTag::Reserved(0x0001_0002)
+    );
 }

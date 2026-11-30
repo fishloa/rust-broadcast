@@ -240,7 +240,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ChannelLayoutTag` (208 constants, the channel count in its low 16 bits and the
   published channel order through `channel_order()`), and the bit sets
   `ChannelBitmap` (27) and `ChannelFlags` (4) carry every published constant, and an
-  unlisted label or tag is `Reserved(u32)`. A count that states more descriptions than
+  unlisted label or tag is `Reserved(u32)`; the tags completed by a channel count are `DiscreteInOrder(u16)`, `HoaAcnSn3d(u16)`, `HoaAcnN3d(u16)` and `Unknown(u16)`. A count that states more descriptions than
   the atom holds is kept (`declared_description_count()`, `descriptions_truncated()`)
   and reported as `Warning::ChannelLayoutTruncated`; trailing bytes are kept.
 
