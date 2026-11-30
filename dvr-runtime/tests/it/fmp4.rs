@@ -72,14 +72,18 @@ fn poll(
             let next = trunk
                 .last_closed_segment()
                 .map_or(SegmentSeq::new(0), |seq| seq.saturating_next());
-            recorder
-                .poll(now, |_| None, &[InitGeneration::new(next, init.clone())])
-                .expect("poll with the new init");
+            crate::support::poll_fed(
+                recorder,
+                now,
+                None,
+                &[InitGeneration::new(next, init.clone())],
+            )
+            .expect("poll with the new init");
             *last_init = Some(init);
             return;
         }
     }
-    recorder.poll(now, |_| None, &[]).expect("poll");
+    recorder.poll(now, None).expect("poll");
 }
 
 pub fn record_into(root: std::path::PathBuf) -> Fmp4Recording {
@@ -105,6 +109,7 @@ pub fn record_into(root: std::path::PathBuf) -> Fmp4Recording {
         ArchiveContainer::Fmp4,
         Duration::from_secs(2),
         RetentionLimits::new().with_periods(nz(10)),
+        3,
     )
     .with_period_duration(Some(Duration::from_secs(3600)));
     let mut recorder = FsRecorder::new(
@@ -150,6 +155,7 @@ pub fn record_into(root: std::path::PathBuf) -> Fmp4Recording {
         &root,
         &ArchiveName::new("cam").expect("name"),
         ArchiveContainer::Fmp4,
+        crate::support::CACHE,
     );
     let scan = archive.scan().expect("scan");
     assert!(scan.unreadable.is_empty(), "{:?}", scan.unreadable);

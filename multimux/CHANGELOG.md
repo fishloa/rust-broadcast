@@ -11,6 +11,40 @@
 
 ### Fixed
 
+- Removing a recording route (and shutting multimux down) now finishes its DVR
+  recorders: each archives what it had closed but not archived and ends its
+  open period with `#EXT-X-ENDLIST`, so `/vod/pN.m3u8` serves it as closed. A
+  removal waits for an archive poll in flight rather than racing it.
+- Archives no recorder writes any more were never pruned: the default archive
+  after an MPTS move, a `<route>@<n>` archive of a service that left the mux,
+  and every archive of a removed route kept all their periods. Such an archive
+  is now pruned to the route's retention limits when it is left behind (a
+  move, a service gone after a replace, a route removed) and, for every
+  archive of a route that no recorder holds, when the route starts.
+
+- A DVR recorder that could not take its archive directory's lock (a second
+  multimux on the same `archive_root`, or a removed route's recorder still
+  alive) kept a pinned Trunk cursor, so under `overrun: "stall"` live segment
+  publication stalled until the media plane force-expired the pin. A waiting
+  recorder now pins nothing: once it holds the lock it archives what the live
+  ring still holds, and what the ring evicted meanwhile is counted in
+  `multimux_dvr_gap_segments_total`. A recorder finished before it ever started
+  counts every segment it saw there too.
+
+- An EIT programme change on an SRT, UDP or HTTP-pull TS ingest no longer
+  closes the DVR period (its `#EXT-X-ENDLIST` append and `fsync`) on the async
+  ingest task while the route's programs lock is held: the ingest path only
+  queues the bytes on the recorder's feed, and the roll runs in the next archive
+  poll on the blocking pool. A failed roll is counted in
+  `multimux_dvr_si_errors_total` per poll that retries it.
+- EIT bytes that arrived while an archive poll held the recorder were dropped,
+  so a programme roll and its `EXT-X-DATERANGE` started late; they are queued
+  now.
+- A recorder that started late (its archive lock still held by the previous
+  run, or a slow predecessor flush) dated every archived segment late by the
+  delay, the newest backlog segment in the future; segments are now dated from
+  the end of the newest closed segment at the recorder's first poll.
+
 - A catch-up period view (`/vod/pN.m3u8`) is closed (`VOD`, `#EXT-X-ENDLIST`)
   when the period's playlist ends with `#EXT-X-ENDLIST`, the archive's own
   notion of closed. A period the recorder closed on a duration or programme
@@ -85,6 +119,16 @@
   bytes, the same `200`/`204`/`4xx` answers and the same goldens.
 
 ### Added
+
+- `DvrConfig` takes the DVR recorder's policy numbers from configuration,
+  each defaulting to the value the library used to choose:
+  `store_retries` (3), `index_cache_entries` (4096), `index_cache_segments`
+  (65 536), `lock_retry_first_ms` (250) and `lock_retry_max_ms` (30 000),
+  `final_poll_attempts` (2) and `catchup_concurrent_scans` (4, at least 1;
+  formerly a fixed per-route pool). Their defaults are the new
+  `dvr::DEFAULT_*` constants; `validate` rejects a zero scan pool and a lock
+  retry maximum below its first wait. A config file without them behaves as
+  before.
 
 - `Route::damage_policy` (JSON, default-report): what each damage report from
   that route's input means. `{"degraded": "fail"}` ends *that input's* run at

@@ -61,26 +61,33 @@ fn config_validation_names_each_rule() {
         ArchiveContainer::Ts,
         Duration::from_secs(2),
         RetentionLimits::new(),
+        3,
     );
     assert!(matches!(
         no_retention.validate(),
         Err(ConfigError::NoRetention)
     ));
 
-    let unbounded = ArchiveConfig::new(ArchiveContainer::Ts, Duration::from_secs(2), retention());
+    let unbounded =
+        ArchiveConfig::new(ArchiveContainer::Ts, Duration::from_secs(2), retention(), 3);
     assert!(matches!(
         unbounded.validate(),
         Err(ConfigError::UnboundedPeriod)
     ));
 
-    let zero_target = ArchiveConfig::new(ArchiveContainer::Ts, Duration::ZERO, retention())
+    let zero_target = ArchiveConfig::new(ArchiveContainer::Ts, Duration::ZERO, retention(), 3)
         .with_period_duration(Some(Duration::from_secs(10)));
     assert!(matches!(
         zero_target.validate(),
         Err(ConfigError::ZeroTargetDuration)
     ));
 
-    let mut ok = ArchiveConfig::new(ArchiveContainer::Fmp4, Duration::from_secs(2), retention());
+    let mut ok = ArchiveConfig::new(
+        ArchiveContainer::Fmp4,
+        Duration::from_secs(2),
+        retention(),
+        3,
+    );
     assert!(matches!(ok.validate(), Err(ConfigError::UnboundedPeriod)));
     ok = ok.with_period_duration(Some(Duration::from_secs(10)));
     ok.validate().expect("a time roll bounds the period");
@@ -89,6 +96,7 @@ fn config_validation_names_each_rule() {
         ArchiveContainer::Fmp4,
         Duration::from_secs(2),
         RetentionLimits::new().with_bytes(NonZeroU64::new(1).expect("nonzero")),
+        3,
     );
     byte_bounded
         .validate()

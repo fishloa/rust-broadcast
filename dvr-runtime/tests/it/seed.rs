@@ -47,13 +47,13 @@ fn record_run(
     let writer = trunk.segment_writer().expect("writer");
     let config = config(ArchiveContainer::Fmp4, 2, retention).with_seq_offset(offset);
     let mut recorder = recorder_of(root, name, config, &trunk);
-    recorder
-        .poll(
-            Timestamp::ZERO,
-            |_| None,
-            &[InitGeneration::new(SegmentSeq::new(0), init())],
-        )
-        .expect("init");
+    crate::support::poll_fed(
+        &mut recorder,
+        Timestamp::ZERO,
+        None,
+        &[InitGeneration::new(SegmentSeq::new(0), init())],
+    )
+    .expect("init");
     for &(seq, fill) in segments {
         let entry = SegmentEntry::new(
             Bytes::from(vec![fill; 100]),
@@ -64,9 +64,7 @@ fn record_run(
         );
         writer.publish_segment(entry).expect("publish");
     }
-    recorder
-        .poll(Timestamp::ZERO, |_| None, &[])
-        .expect("record");
+    recorder.poll(Timestamp::ZERO, None).expect("record");
 }
 
 #[test]
@@ -102,6 +100,7 @@ fn a_later_recorder_leaves_earlier_periods_untouched() {
         &root,
         &ArchiveName::new("run").expect("name"),
         ArchiveContainer::Fmp4,
+        crate::support::CACHE,
     );
     let scan = archive.scan().expect("scan");
     assert!(scan.unreadable.is_empty());
@@ -146,7 +145,7 @@ fn retention_covers_periods_left_by_earlier_runs() {
 fn archive_floor_is_the_highest_archived_sequence() {
     let root = temp_dir("floor");
     let name = ArchiveName::new("floor").expect("name");
-    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4, crate::support::CACHE);
     assert_eq!(archive.seq_floor().expect("floor"), None, "no archive yet");
     record_run(&root, "floor", periods(10), 0, &[(0, 1), (1, 2), (2, 3)]);
     record_run(&root, "floor", periods(10), 3, &[(0, 4), (1, 5)]);
@@ -185,7 +184,7 @@ fn an_unlistable_archive_is_an_error_not_an_empty_floor() {
     record_run(&root, "route", periods(10), 0, &[(0, 1), (1, 2), (2, 3)]);
     let name = ArchiveName::new("route").expect("name");
     let dir = root.join("route");
-    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4, crate::support::CACHE);
     assert_eq!(
         archive.seq_floor().expect("floor"),
         Some(SegmentSeq::new(2))
@@ -213,7 +212,7 @@ fn an_unreadable_period_playlist_fails_the_floor() {
     record_run(&root, "route", periods(10), 0, &[(0, 1), (1, 2), (2, 3)]);
     let name = ArchiveName::new("route").expect("name");
     let playlist = root.join("route").join("p0.m3u8");
-    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4, crate::support::CACHE);
     set_mode(&playlist, 0o000);
     let floor = archive.seq_floor();
     set_mode(&playlist, 0o644);
@@ -273,14 +272,14 @@ fn the_cache_is_invalidated_when_a_playlist_changes() {
         &trunk,
     )
     .expect("recorder");
-    recorder
-        .poll(
-            Timestamp::ZERO,
-            |_| None,
-            &[InitGeneration::new(SegmentSeq::new(0), init())],
-        )
-        .expect("init");
-    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
+    crate::support::poll_fed(
+        &mut recorder,
+        Timestamp::ZERO,
+        None,
+        &[InitGeneration::new(SegmentSeq::new(0), init())],
+    )
+    .expect("init");
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4, crate::support::CACHE);
     for seq in 0..2u32 {
         writer
             .publish_segment(SegmentEntry::new(
@@ -291,9 +290,7 @@ fn the_cache_is_invalidated_when_a_playlist_changes() {
                 false,
             ))
             .expect("publish");
-        recorder
-            .poll(Timestamp::ZERO, |_| None, &[])
-            .expect("record");
+        recorder.poll(Timestamp::ZERO, None).expect("record");
         assert_eq!(
             archive.scan().expect("scan").segments.len(),
             seq as usize + 1
@@ -318,13 +315,13 @@ fn the_cache_invalidates_a_same_length_rewrite_with_a_new_inode() {
         &trunk,
     )
     .expect("recorder");
-    recorder
-        .poll(
-            Timestamp::ZERO,
-            |_| None,
-            &[InitGeneration::new(SegmentSeq::new(0), init())],
-        )
-        .expect("init");
+    crate::support::poll_fed(
+        &mut recorder,
+        Timestamp::ZERO,
+        None,
+        &[InitGeneration::new(SegmentSeq::new(0), init())],
+    )
+    .expect("init");
     writer
         .publish_segment(SegmentEntry::new(
             Bytes::from(vec![0x11u8; 100]),
@@ -334,12 +331,10 @@ fn the_cache_invalidates_a_same_length_rewrite_with_a_new_inode() {
             false,
         ))
         .expect("publish");
-    recorder
-        .poll(Timestamp::ZERO, |_| None, &[])
-        .expect("record");
+    recorder.poll(Timestamp::ZERO, None).expect("record");
 
     let playlist = root.join("cache").join("p0.m3u8");
-    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4, crate::support::CACHE);
     assert_eq!(
         archive.scan().expect("scan").segments[0].start,
         Timestamp::from_nanos(2_000_000_000)
@@ -382,11 +377,13 @@ fn each_archive_has_its_own_cache() {
         &first,
         &ArchiveName::new("a").expect("name"),
         ArchiveContainer::Fmp4,
+        crate::support::CACHE,
     );
     let b = FsArchive::open(
         &second,
         &ArchiveName::new("b").expect("name"),
         ArchiveContainer::Fmp4,
+        crate::support::CACHE,
     );
     assert_eq!(a.scan().expect("scan").segments.len(), 1);
     assert_eq!(a.cached_periods(), 1);
@@ -403,6 +400,7 @@ fn each_archive_has_its_own_cache() {
         &first,
         &ArchiveName::new("a").expect("name"),
         ArchiveContainer::Fmp4,
+        crate::support::CACHE,
     );
     assert_eq!(
         a.cached_periods(),
@@ -418,7 +416,7 @@ fn reading_a_gone_or_short_period_is_typed() {
     let root = temp_dir("gone");
     let name = ArchiveName::new("gone").expect("name");
     record_run(&root, "gone", periods(10), 0, &[(0, 1)]);
-    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4, crate::support::CACHE);
     let segment = archive
         .find(SegmentSeq::new(0))
         .expect("listing")
@@ -454,16 +452,16 @@ fn recover_spans_walks_a_recorded_period() {
     let ftyp = boxed(b"ftyp", b"isom0000");
     let moov = boxed(b"moov", &[0x11; 16]);
     let init: Vec<u8> = [ftyp.clone(), moov.clone()].concat();
-    recorder
-        .poll(
-            Timestamp::ZERO,
-            |_| None,
-            &[InitGeneration::new(
-                SegmentSeq::new(0),
-                Bytes::from(init.clone()),
-            )],
-        )
-        .expect("init");
+    crate::support::poll_fed(
+        &mut recorder,
+        Timestamp::ZERO,
+        None,
+        &[InitGeneration::new(
+            SegmentSeq::new(0),
+            Bytes::from(init.clone()),
+        )],
+    )
+    .expect("init");
     let pair = [boxed(b"moof", &[0x22; 8]), boxed(b"mdat", &[0x33; 32])].concat();
     for seq in 0..2u32 {
         writer
@@ -476,11 +474,9 @@ fn recover_spans_walks_a_recorded_period() {
             ))
             .expect("publish");
     }
-    recorder
-        .poll(Timestamp::ZERO, |_| None, &[])
-        .expect("record");
+    recorder.poll(Timestamp::ZERO, None).expect("record");
 
-    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4, crate::support::CACHE);
     let recovered = archive
         .recover_spans(dvr_runtime::PeriodNum::new(0))
         .expect("recover");
@@ -513,7 +509,7 @@ fn a_broken_period_is_reported_and_the_others_still_read() {
     let dir = root.join("broken");
     std::fs::write(dir.join("p1.m3u8"), b"not a playlist\n").expect("write junk");
     std::fs::write(dir.join("p1.m4s"), [0u8; 4]).expect("write junk media");
-    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4, crate::support::CACHE);
     let scan = archive.scan().expect("scan");
     assert_eq!(scan.segments.len(), 2);
     assert_eq!(scan.unreadable.len(), 1);
@@ -534,6 +530,7 @@ fn a_restart_counts_each_seeded_periods_real_size() {
         Duration::from_secs(2),
         dvr_runtime::RetentionLimits::new()
             .with_bytes(std::num::NonZeroU64::new(2000).expect("nonzero")),
+        3,
     )
     .with_period_duration(Some(Duration::from_secs(3600)));
     for fill in [0x11u8, 0x22] {
@@ -555,9 +552,7 @@ fn a_restart_counts_each_seeded_periods_real_size() {
                 false,
             ))
             .expect("publish");
-        recorder
-            .poll(Timestamp::ZERO, |_| None, &[])
-            .expect("record");
+        recorder.poll(Timestamp::ZERO, None).expect("record");
     }
     let dir = root.join("sized");
     assert!(
@@ -566,7 +561,7 @@ fn a_restart_counts_each_seeded_periods_real_size() {
     );
     assert!(!dir.join("p0.m3u8").exists());
     assert!(dir.join("p1.ts").exists());
-    let archive = FsArchive::open(&root, &name, ArchiveContainer::Ts);
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Ts, crate::support::CACHE);
     let scan = archive.scan().expect("scan");
     assert_eq!(scan.segments.len(), 1);
     assert_eq!(scan.segments[0].period.value(), 1);
@@ -617,6 +612,7 @@ fn the_lock_file_is_never_scanned_listed_or_evicted() {
         &root,
         &ArchiveName::new("route").expect("name"),
         ArchiveContainer::Fmp4,
+        crate::support::CACHE,
     );
     let scan = archive.scan().expect("scan");
     assert!(scan.unreadable.is_empty());
@@ -630,7 +626,7 @@ fn a_restart_given_the_seq_floor_produces_no_conflicts() {
     let root = temp_dir("floor-ok");
     record_run(&root, "route", periods(10), 0, &[(0, 1), (1, 2), (2, 3)]);
     let name = ArchiveName::new("route").expect("name");
-    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4, crate::support::CACHE);
     let floor = archive.seq_floor().expect("floor").expect("archived");
     let offset = u64::from(floor.value()) + 1;
     record_run(&root, "route", periods(10), offset, &[(0, 4), (1, 5)]);
@@ -652,7 +648,7 @@ fn a_restart_without_the_seq_floor_reports_the_conflict() {
     record_run(&root, "route", periods(10), 0, &[(0, 1), (1, 2), (2, 3)]);
     record_run(&root, "route", periods(10), 0, &[(0, 4), (1, 5)]);
     let name = ArchiveName::new("route").expect("name");
-    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4);
+    let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4, crate::support::CACHE);
     let scan = archive.scan().expect("scan");
     assert_eq!(scan.segments.len(), 3, "the later run is hidden");
     let conflicts: Vec<u32> = scan.conflicts.iter().map(|c| c.seq.value()).collect();
@@ -688,183 +684,10 @@ fn a_stale_temp_playlist_is_removed_reported_and_never_an_archive_file() {
         &root,
         &ArchiveName::new("route").expect("name"),
         ArchiveContainer::Fmp4,
+        crate::support::CACHE,
     );
     let scan = archive.scan().expect("scan");
     assert!(scan.unreadable.is_empty());
     assert_eq!(scan.segments.len(), 1);
-    cleanup(&root);
-}
-
-/// A host that pins its cursor before the previous recorder of the archive
-/// has released the directory keeps the cursor through the `Locked` refusal
-/// and, once it can create the recorder, archives the segment that closed in
-/// between. (A child process another test forks can briefly share the
-/// dropped lock's file description, so the second create retries `Locked`
-/// as a host does.)
-#[test]
-fn a_held_cursor_survives_a_locked_directory_and_records_what_closed_meanwhile() {
-    let root = temp_dir("held-cursor");
-    let name = || ArchiveName::new("held").expect("name");
-    let config = || config(ArchiveContainer::Fmp4, 2, periods(10));
-    let trunk = trunk();
-    let writer = trunk.segment_writer().expect("writer");
-    let first = FsRecorder::new(&root, name(), config(), &trunk).expect("first recorder");
-    let mut cursor = Some(trunk.pin_segments(config().overrun));
-    assert!(matches!(
-        FsRecorder::with_cursor(&root, name(), config(), &trunk, &mut cursor),
-        Err(FsError::Locked { .. })
-    ));
-    assert!(cursor.is_some(), "a refused create keeps the cursor");
-    drop(first);
-    writer
-        .publish_segment(SegmentEntry::new(
-            Bytes::from(vec![0x5Au8; 100]),
-            SegmentSeq::new(1),
-            Duration::from_secs(2),
-            Timestamp::ZERO,
-            false,
-        ))
-        .expect("publish");
-    let mut attempts = 0;
-    let mut second = loop {
-        match FsRecorder::with_cursor(&root, name(), config(), &trunk, &mut cursor) {
-            Ok(recorder) => break recorder,
-            Err(FsError::Locked { .. }) if attempts < 100 => {
-                assert!(cursor.is_some(), "a refused create keeps the cursor");
-                attempts += 1;
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(other) => panic!("second recorder: {other}"),
-        }
-    };
-    assert!(cursor.is_none(), "the recorder took the cursor");
-    second
-        .poll(
-            Timestamp::ZERO,
-            |_| None,
-            &[InitGeneration::new(SegmentSeq::new(0), init())],
-        )
-        .expect("record");
-    let archive = FsArchive::open(&root, &name(), ArchiveContainer::Fmp4);
-    let found = archive
-        .find(SegmentSeq::new(1))
-        .expect("listing")
-        .expect("seq 1 archived");
-    assert_eq!(
-        archive.read(&found).expect("read"),
-        Bytes::from(vec![0x5Au8; 100])
-    );
-    cleanup(&root);
-}
-
-/// A programme change the host detected before the recorder existed, handed
-/// over through `on_programme`, is recorded as the next segment's
-/// `EXT-X-DATERANGE`; the same event again changes nothing.
-#[test]
-fn a_programme_handed_over_by_the_host_is_recorded() {
-    let root = temp_dir("on-programme");
-    let trunk = trunk();
-    let writer = trunk.segment_writer().expect("writer");
-    let mut recorder = FsRecorder::new(
-        &root,
-        ArchiveName::new("prog").expect("name"),
-        config(ArchiveContainer::Fmp4, 2, periods(10)).with_programme_service(0x0601),
-        &trunk,
-    )
-    .expect("recorder");
-    let mut tracker = dvb_si::epg::PresentEventTracker::new(0x0601);
-    let change = crate::support::present_event(
-        &mut tracker,
-        0x0601,
-        0x7857,
-        "News",
-        crate::support::ts_at(1_700_000_000),
-        Duration::from_secs(1800),
-    );
-    recorder.on_programme(change.clone()).expect("apply");
-    recorder.on_programme(change).expect("apply again");
-    assert_eq!(
-        recorder.writer().programme().map(|p| p.event.event_id),
-        Some(0x7857)
-    );
-    writer
-        .publish_segment(SegmentEntry::new(
-            Bytes::from(vec![0x11u8; 100]),
-            SegmentSeq::new(1),
-            Duration::from_secs(2),
-            Timestamp::ZERO,
-            false,
-        ))
-        .expect("publish");
-    recorder
-        .poll(
-            Timestamp::ZERO,
-            |_| Some(crate::support::ts_at(1_700_000_010)),
-            &[InitGeneration::new(SegmentSeq::new(0), init())],
-        )
-        .expect("record");
-    let playlist = std::fs::read_to_string(root.join("prog").join("p0.m3u8")).expect("playlist");
-    assert_eq!(
-        playlist.matches("#EXT-X-DATERANGE").count(),
-        1,
-        "{playlist}"
-    );
-    assert!(playlist.contains("X-DVB-EVENT-ID=30807"), "{playlist}");
-    cleanup(&root);
-}
-
-/// `succeed` hands the directory lock from one run's recorder to the next
-/// without releasing it: a third recorder is refused before, during and after
-/// the hand-over, and the new run records into a new period.
-#[test]
-fn succeed_takes_the_lock_over_without_releasing_it() {
-    let root = temp_dir("succeed");
-    let name = || ArchiveName::new("succ").expect("name");
-    let config = || config(ArchiveContainer::Fmp4, 2, periods(10));
-    let refused = || {
-        let other = trunk();
-        matches!(
-            FsRecorder::new(&root, name(), config(), &other),
-            Err(FsError::Locked { .. })
-        )
-    };
-    let first_trunk = trunk();
-    let first = FsRecorder::new(&root, name(), config(), &first_trunk).expect("first");
-    assert!(refused());
-    let second_trunk = trunk();
-    let writer = second_trunk.segment_writer().expect("writer");
-    let mut cursor = Some(second_trunk.pin_segments(config().overrun));
-    let mut second = first
-        .succeed(config(), &second_trunk, &mut cursor)
-        .expect("succeed");
-    assert!(cursor.is_none(), "the successor took the cursor");
-    assert!(refused(), "the lock was never released");
-    writer
-        .publish_segment(SegmentEntry::new(
-            Bytes::from(vec![0x22u8; 100]),
-            SegmentSeq::new(1),
-            Duration::from_secs(2),
-            Timestamp::ZERO,
-            false,
-        ))
-        .expect("publish");
-    second
-        .poll(
-            Timestamp::ZERO,
-            |_| None,
-            &[InitGeneration::new(SegmentSeq::new(0), init())],
-        )
-        .expect("record");
-    let archive = FsArchive::open(&root, &name(), ArchiveContainer::Fmp4);
-    let found = archive
-        .find(SegmentSeq::new(1))
-        .expect("listing")
-        .expect("archived");
-    assert_eq!(
-        archive.read(&found).expect("read"),
-        Bytes::from(vec![0x22u8; 100])
-    );
-    drop(second);
-    drop(recorder_of(&root, "succ", config(), &trunk()));
     cleanup(&root);
 }
