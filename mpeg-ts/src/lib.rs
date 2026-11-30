@@ -12,7 +12,6 @@ pub mod error;
 pub mod mux;
 pub mod owned;
 pub mod pid;
-pub mod pusi;
 #[cfg(feature = "std")]
 pub mod reader;
 pub mod resync;

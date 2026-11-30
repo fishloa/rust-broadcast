@@ -25,6 +25,11 @@
 - `reader::PacketReader` (feature `std`): yields the aligned 188-byte packets of any `std::io::Read`, resynchronising through `TsResync` as the stream arrives, so a capture is framed in bounded memory. `reader::READ_CHUNK_LEN` names the read granularity.
 - `ts::DTS_NEXT_AU_FIELD_LEN`: the `seamless_splice` `DTS_next_AU` field width (ISO/IEC 13818-1 §2.4.3.5, Table 2-6) that `SeamlessSplice::to_marked_field` names, so its published signature resolves to a documented constant.
 
+### Removed
+
+- `pusi::PusiReassembler` and `DEFAULT_MAX_UNIT_SIZE` re-export: no consumer in the workspace (`PesAssembler` wraps `broadcast_common::pusi::PusiAccumulator` directly) (#4404).
+
+
 ## [0.10.0] - 2026-11-22
 ### Breaking
 

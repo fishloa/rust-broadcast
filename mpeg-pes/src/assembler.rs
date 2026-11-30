@@ -17,7 +17,7 @@ use broadcast_common::pusi::PusiAccumulator;
 /// The returned `Vec<u8>` is ready for [`crate::PesPacket::parse`].
 ///
 /// A thin wrapper over the shared [`broadcast_common::pusi::PusiAccumulator`]
-/// (the same rule `mpeg-ts`'s `PusiReassembler` uses), so a PES that never
+/// so a PES that never
 /// sees another PUSI — legal for `PES_packet_length == 0` video — is bounded
 /// by [`DEFAULT_MAX_UNIT_SIZE`](broadcast_common::pusi::DEFAULT_MAX_UNIT_SIZE)
 /// rather than growing without limit (audit r01-W13, #1074). A PES past the
