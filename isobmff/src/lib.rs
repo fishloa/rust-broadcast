@@ -202,6 +202,7 @@ pub mod nalu_substream;
 pub mod nalu_types;
 pub mod oma_drm;
 pub mod opus;
+pub mod piff;
 pub mod plan;
 pub mod quicktime;
 pub mod reader;
