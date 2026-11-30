@@ -1,53 +1,118 @@
 //! Bounded header-framing check shared by the client core and the server codec.
 //!
 //! This is NOT protocol parsing: it only finds where a header block ends (the
-//! blank line) so that (a) the 64 KiB header cap can be enforced on the bytes
-//! buffered *before* the terminator, whatever shape they have, and (b)
+//! blank line) so that (a) the head cap can be enforced on the bytes buffered
+//! *before* the terminator, whatever shape they have, and (b)
 //! `rtsp_types::Message::parse` runs once per message instead of once per
-//! read. The terminator is CRLF CRLF, the only one `rtsp_types` parses, so a head
-//! accepted here is never one the parser calls incomplete for want of a terminator.
+//! read. A line ends in CRLF, a lone LF or a lone CR (RFC 2326 section 4,
+//! `private/specs-verified/rtp/rtsp-runtime/rfc2326.md`: "receivers should be
+//! prepared to also interpret CR and LF by themselves as line terminators");
+//! `rtsp_types` parses only CRLF, so a head that uses another terminator is
+//! rewritten to CRLF here, inside the same cap, before it reaches the parser.
 //! All header and body interpretation stays in `rtsp_types`.
 
 use memchr::memmem;
 
 use crate::error::{Error, MessageKind, Result};
-use crate::limits::MAX_HEAD_BYTES;
 
-/// Longest terminator (`\r\n\r\n`); a resumed scan reaches back this much minus one.
+/// Longest terminator pair (`\r\n\r\n`); a resumed scan reaches back this much
+/// minus one.
 const TERMINATOR_MAX_LEN: usize = 4;
 
-/// Index just past the blank line ending the header block in `buf`, scanning
-/// only bytes not yet scanned (`scanned` = how much of `buf` earlier calls
-/// already covered). `Ok(None)` = no terminator yet; the caller stores
-/// `buf.len()` as the new `scanned`. Errors when the head exceeds
-/// [`MAX_HEAD_BYTES`], terminated or not.
-pub(crate) fn head_end(buf: &[u8], scanned: usize) -> Result<Option<usize>> {
+const CRLF: &[u8] = b"\r\n";
+
+/// A complete header block found in a buffer.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Head {
+    /// Index just past the blank line, in the buffer as received.
+    pub(crate) end: usize,
+    /// The head rewritten with CRLF line ends, when it was not already.
+    pub(crate) canonical: Option<Vec<u8>>,
+}
+
+fn blank_line_end(buf: &[u8], from: usize) -> Option<usize> {
+    let mut i = from;
+    let mut after_terminator = false;
+    while i < buf.len() {
+        let len = match buf[i] {
+            b'\n' => 1,
+            b'\r' => match buf.get(i + 1) {
+                Some(b'\n') => 2,
+                Some(_) => 1,
+                None => return None,
+            },
+            _ => {
+                after_terminator = false;
+                i += 1;
+                continue;
+            }
+        };
+        if after_terminator {
+            return Some(i + len);
+        }
+        after_terminator = true;
+        i += len;
+    }
+    None
+}
+
+fn canonical_head(head: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(head.len());
+    let mut rewritten = false;
+    let mut i = 0;
+    while i < head.len() {
+        match head[i] {
+            b'\r' if head.get(i + 1) == Some(&b'\n') => {
+                out.extend_from_slice(CRLF);
+                i += 2;
+            }
+            b'\r' | b'\n' => {
+                out.extend_from_slice(CRLF);
+                rewritten = true;
+                i += 1;
+            }
+            byte => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    rewritten.then_some(out)
+}
+
+/// The header block ending the first message in `buf`, scanning only bytes not
+/// yet scanned (`scanned` = how much of `buf` earlier calls already covered).
+/// `Ok(None)` = no blank line yet; the caller stores `buf.len()` as the new
+/// `scanned`. Errors when the head, as received or once rewritten to CRLF,
+/// exceeds `max_head`, terminated or not.
+pub(crate) fn head_end(buf: &[u8], scanned: usize, max_head: usize) -> Result<Option<Head>> {
     let from = scanned
         .saturating_sub(TERMINATOR_MAX_LEN - 1)
         .min(buf.len());
-    let window = &buf[from..];
-    let end = memmem::find(window, b"\r\n\r\n").map(|i| from + i + b"\r\n\r\n".len());
+    let end = blank_line_end(buf, from);
     let head_len = end.unwrap_or(buf.len());
-    let fresh = &buf[scanned.min(head_len)..head_len];
-    if let Some(at) = memchr::memchr_iter(b'\n', fresh)
-        .map(|i| scanned.min(head_len) + i)
-        .find(|&at| at == 0 || buf[at - 1] != b'\r')
-    {
-        return Err(Error::MessageParse {
-            what: MessageKind::Framing,
-            source: crate::error::MessageParseError::BareLineFeed { at },
-        });
-    }
-    if head_len > MAX_HEAD_BYTES {
-        return Err(Error::MessageParse {
+    let too_long = |at_least| {
+        Err(Error::MessageParse {
             what: MessageKind::Framing,
             source: crate::error::MessageParseError::HeaderUnterminated {
-                at_least: head_len,
-                limit: MAX_HEAD_BYTES,
+                at_least,
+                limit: max_head,
             },
-        });
+        })
+    };
+    if head_len > max_head {
+        return too_long(head_len);
     }
-    Ok(end)
+    let Some(end) = end else {
+        return Ok(None);
+    };
+    let canonical = canonical_head(&buf[..end]);
+    if let Some(canonical) = &canonical {
+        if canonical.len() > max_head {
+            return too_long(canonical.len());
+        }
+    }
+    Ok(Some(Head { end, canonical }))
 }
 
 /// The version token every RTSP start line carries (`RTSP/x.y`, RFC 2326
@@ -106,57 +171,110 @@ pub(crate) fn start_line_is_message(buf: &[u8]) -> Option<bool> {
 mod tests {
     use super::*;
 
+    const MAX_HEAD: usize = 64 * 1024;
+
+    fn end_of(buf: &[u8], scanned: usize) -> Option<usize> {
+        head_end(buf, scanned, MAX_HEAD)
+            .expect("within the cap")
+            .map(|head| head.end)
+    }
+
     #[test]
-    fn finds_crlf_and_lf_terminators_and_resumes_across_a_split() {
-        assert_eq!(head_end(b"A: b\r\n\r\nbody", 0).unwrap(), Some(8));
-        assert!(matches!(
-            head_end(b"A: b\n\nbody", 0),
-            Err(crate::error::Error::MessageParse {
-                source: crate::error::MessageParseError::BareLineFeed { at: 4 },
-                ..
-            })
-        ));
+    fn finds_the_terminator_and_resumes_across_a_split() {
+        assert_eq!(end_of(b"A: b\r\n\r\nbody", 0), Some(8));
         let buf = b"A: b\r\n\r\n";
-        // terminator split across the resume point
-        assert_eq!(head_end(&buf[..6], 0).unwrap(), None);
-        assert_eq!(head_end(buf, 6).unwrap(), Some(8));
+        assert_eq!(end_of(&buf[..6], 0), None);
+        assert_eq!(end_of(buf, 6), Some(8));
+    }
+
+    #[test]
+    fn a_head_with_bare_line_feeds_is_rewritten_to_crlf() {
+        let head = head_end(b"A: b\n\nbody", 0, MAX_HEAD)
+            .expect("accepted")
+            .expect("complete");
+        assert_eq!(head.end, 6);
+        assert_eq!(head.canonical.as_deref(), Some(&b"A: b\r\n\r\n"[..]));
+    }
+
+    #[test]
+    fn mixed_and_lone_cr_line_ends_are_rewritten_and_crlf_is_left_alone() {
+        let mixed = head_end(b"OPTIONS * RTSP/1.0\nCSeq: 1\r\n\n", 0, MAX_HEAD)
+            .expect("accepted")
+            .expect("complete");
+        assert_eq!(
+            mixed.canonical.as_deref(),
+            Some(&b"OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\n"[..])
+        );
+        let cr = head_end(b"A: b\r\rbody", 0, MAX_HEAD)
+            .expect("accepted")
+            .expect("complete");
+        assert_eq!(cr.canonical.as_deref(), Some(&b"A: b\r\n\r\n"[..]));
+        let plain = head_end(b"A: b\r\n\r\n", 0, MAX_HEAD)
+            .expect("accepted")
+            .expect("complete");
+        assert_eq!(plain.canonical, None);
+    }
+
+    #[test]
+    fn a_trailing_cr_is_undecided_until_the_next_byte_arrives() {
+        assert_eq!(end_of(b"A: b\r\n\r", 0), None);
+        assert_eq!(end_of(b"A: b\r\n\r\n", 7), Some(8));
     }
 
     #[test]
     fn the_cap_applies_to_any_unterminated_shape() {
         let a = vec![b'A'; 70 * 1024];
         assert!(matches!(
-            head_end(&a, 0),
+            head_end(&a, 0, MAX_HEAD),
             Err(crate::error::Error::MessageParse { .. })
         ));
         let lines = b"X-A: b\r\n".repeat(9000);
         assert!(matches!(
-            head_end(&lines, 0),
+            head_end(&lines, 0, MAX_HEAD),
             Err(crate::error::Error::MessageParse { .. })
         ));
-        assert!(head_end(&a[..1000], 0).unwrap().is_none());
+        assert!(head_end(&a[..1000], 0, MAX_HEAD).unwrap().is_none());
+    }
+
+    #[test]
+    fn the_cap_applies_to_the_head_once_rewritten() {
+        let mut head = b"X: a\n".repeat(12_000);
+        head.push(b'\n');
+        assert!(head.len() <= MAX_HEAD);
+        assert!(matches!(
+            head_end(&head, 0, MAX_HEAD),
+            Err(crate::error::Error::MessageParse {
+                source: crate::error::MessageParseError::HeaderUnterminated { at_least, .. },
+                ..
+            }) if at_least > MAX_HEAD
+        ));
     }
 
     #[test]
     fn a_chunked_head_is_found_whatever_the_chunk_boundary() {
-        let buf = b"OPTIONS rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\n\r\nbody";
-        let end = buf.len() - 4;
-        for chunk in 1..=buf.len() {
-            let mut scanned = 0;
-            let mut found = None;
-            let mut upto = 0;
-            while upto < buf.len() {
-                upto = (upto + chunk).min(buf.len());
-                match head_end(&buf[..upto], scanned) {
-                    Ok(Some(end)) => {
-                        found = Some(end);
-                        break;
+        for buf in [
+            &b"OPTIONS rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\n\r\nbody"[..],
+            &b"OPTIONS rtsp://h/s RTSP/1.0\nCSeq: 1\n\nbody"[..],
+            &b"OPTIONS rtsp://h/s RTSP/1.0\r\nCSeq: 1\n\r\nbody"[..],
+        ] {
+            let end = buf.len() - 4;
+            for chunk in 1..=buf.len() {
+                let mut scanned = 0;
+                let mut found = None;
+                let mut upto = 0;
+                while upto < buf.len() {
+                    upto = (upto + chunk).min(buf.len());
+                    match head_end(&buf[..upto], scanned, MAX_HEAD) {
+                        Ok(Some(head)) => {
+                            found = Some(head.end);
+                            break;
+                        }
+                        Ok(None) => scanned = upto,
+                        Err(e) => panic!("chunk {chunk} at {upto}: {e:?}"),
                     }
-                    Ok(None) => scanned = upto,
-                    Err(e) => panic!("chunk {chunk} at {upto}: {e:?}"),
                 }
+                assert_eq!(found, Some(end), "chunk size {chunk}");
             }
-            assert_eq!(found, Some(end), "chunk size {chunk}");
         }
     }
 
@@ -186,23 +304,23 @@ mod tests {
     }
 
     #[test]
-    fn the_head_cap_is_64_kib_including_the_terminator() {
+    fn the_head_cap_includes_the_terminator() {
         let mut head = Vec::new();
         head.extend_from_slice(b"OPTIONS rtsp://h/s RTSP/1.0\r\nX-Pad: ");
-        head.resize(65_536 - 4, b'a');
+        head.resize(MAX_HEAD - 4, b'a');
         head.extend_from_slice(b"\r\n\r\n");
-        assert_eq!(head.len(), 65_536);
-        assert_eq!(head_end(&head, 0).unwrap(), Some(65_536));
+        assert_eq!(head.len(), MAX_HEAD);
+        assert_eq!(end_of(&head, 0), Some(MAX_HEAD));
 
-        head.insert(65_536 - 4, b'a');
-        assert_eq!(head.len(), 65_537);
-        match head_end(&head, 0) {
+        head.insert(MAX_HEAD - 4, b'a');
+        assert_eq!(head.len(), MAX_HEAD + 1);
+        match head_end(&head, 0, MAX_HEAD) {
             Err(crate::error::Error::MessageParse {
                 source: crate::error::MessageParseError::HeaderUnterminated { at_least, limit },
                 ..
             }) => {
-                assert_eq!(at_least, 65_537);
-                assert_eq!(limit, 65_536);
+                assert_eq!(at_least, MAX_HEAD + 1);
+                assert_eq!(limit, MAX_HEAD);
             }
             other => panic!("expected HeaderUnterminated, got {other:?}"),
         }
