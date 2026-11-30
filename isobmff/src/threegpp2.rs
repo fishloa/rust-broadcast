@@ -72,7 +72,7 @@ const DATA_REFERENCE_INDEX_SELF: u16 = 1;
 /// helper reads; the trailing `Reserved_2` is the low half.
 const TIME_SCALE_SHIFT: u32 = u16::BITS;
 /// The low half of that field.
-const LOW_HALF_MASK: u32 = 0xFFFF;
+const RESERVED_AFTER_TIME_SCALE_MASK: u32 = 0xFFFF;
 
 /// `media_sampling_frequency` value for 16 kHz media (Table 8-21 semantics).
 const SAMPLING_16_KHZ: u8 = 0x00;
@@ -85,8 +85,8 @@ const MODE_1_BIT: u32 = 1;
 const MODE_2_BIT: u32 = 2;
 const MODE_3_BIT: u32 = 3;
 const MODE_4_BIT: u32 = 4;
-const MODE_2_HALF_RATE_BIT: u32 = 5;
-const MODE_4_HALF_RATE_BIT: u32 = 6;
+const MODE_2_MAX_HR_BIT: u32 = 5;
+const MODE_4_MAX_HR_BIT: u32 = 6;
 
 /// Bytes of the common decoder structure: `vendor`, `decoder_version`,
 /// `frames_per_sample`.
@@ -284,8 +284,8 @@ impl VmrWbMode {
             Self::Mode2 => MODE_2_BIT,
             Self::Mode3 => MODE_3_BIT,
             Self::Mode4 => MODE_4_BIT,
-            Self::Mode2MaxHalfRate => MODE_2_HALF_RATE_BIT,
-            Self::Mode4MaxHalfRate => MODE_4_HALF_RATE_BIT,
+            Self::Mode2MaxHalfRate => MODE_2_MAX_HR_BIT,
+            Self::Mode4MaxHalfRate => MODE_4_MAX_HR_BIT,
         }
     }
 
@@ -737,7 +737,7 @@ impl SpeechSampleEntry {
     /// The `Reserved_2` after `TimeScale`, as written.
     #[must_use]
     pub const fn reserved_after_time_scale(&self) -> u16 {
-        (self.time_scale_field & LOW_HALF_MASK) as u16
+        (self.time_scale_field & RESERVED_AFTER_TIME_SCALE_MASK) as u16
     }
 
     /// The entry's children in wire order.

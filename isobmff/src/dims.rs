@@ -52,10 +52,10 @@ const DATA_REFERENCE_INDEX_SELF: u16 = 1;
 /// Bytes of `profile`, `level` and the packed byte.
 const CONFIG_FIXED_LEN: usize = 3;
 /// Two empty strings: one NUL each.
-const TWO_EMPTY_STRINGS_LEN: usize = 2;
+const STRING_TERMINATORS_LEN: usize = 2;
 /// The shortest FullBox-form body: version and flags, the fixed fields, two
 /// empty strings.
-const FULL_FORM_MIN_LEN: usize = FULLBOX_EXTRA_SIZE + CONFIG_FIXED_LEN + TWO_EMPTY_STRINGS_LEN;
+const FULL_FORM_MIN_LEN: usize = FULLBOX_EXTRA_SIZE + CONFIG_FIXED_LEN + STRING_TERMINATORS_LEN;
 /// Bits of `pathComponents`.
 const PATH_COMPONENTS_BITS: u32 = 4;
 /// Bits of `contains_redundant`.
@@ -439,7 +439,7 @@ fn bits(reader: &mut BitReader<'_>, n: u32) -> Result<u8> {
     let value = reader
         .read_bits(n)
         .map_err(|_| Error::InvalidInput("dimC packed field"))?;
-    Ok(u8::try_from(value).unwrap_or(u8::MAX))
+    u8::try_from(value).map_err(|_| Error::InvalidInput("dimC packed field"))
 }
 
 impl<'a> Parse<'a> for SceneConfigurationBox {
