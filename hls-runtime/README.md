@@ -49,8 +49,12 @@ let playlist = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA
     #EXTINF:1.000000,\nindex0.m4s\n#EXTINF:1.000000,\nindex1.m4s\n#EXTINF:1.000000,\nindex2.m4s\n\
     #EXT-X-ENDLIST\n";
 
+// The caller's bounds for classic-TS segments: no PES ceiling, 4 MiB of probe
+// backlog per PID, 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed.
+let ts_limits = transmux::TsDemuxLimits::new(None, 4 << 20, 64 << 20, 4 << 20);
 let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
     Url::parse("http://origin/live/index.m3u8").unwrap(),
+    ts_limits,
 ));
 // The first action is always a plain playlist GET.
 assert!(matches!(client.poll(), Some(Action::FetchPlaylist(_))));
