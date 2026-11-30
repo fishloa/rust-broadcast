@@ -7,7 +7,7 @@
 
 #![cfg(feature = "av3a")]
 
-use rtp_packet::av3a::{AatfFrame, AatfFrameHeader, CodecNnId, GaContent};
+use rtp_packet::payload::av3a::{AatfFrame, AatfFrameHeader, CodecNnId, GaContent};
 
 fn round_trip(bytes: &[u8]) -> AatfFrame<'_> {
     let frame = AatfFrame::parse(bytes).expect("parse spec-derived header vector");

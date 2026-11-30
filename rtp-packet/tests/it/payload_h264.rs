@@ -1,0 +1,206 @@
+//! `payload::h264` against a real RTP/H.264 capture
+//! (`private/fixtures/rtp/ippp.rtpdump`: 258 packets, 2-byte length-prefixed,
+//! single-NAL, STAP-A and FU-A) and the RFC 6184 edge cases.
+
+use rtp_packet::Error;
+use rtp_packet::payload::h264::{
+    FU_END_MASK, FU_START_MASK, NAL_TYPE_FU_A, NAL_TYPE_IDR, NAL_TYPE_MASK, NAL_TYPE_STAP_A,
+    STAP_A_SIZE_LEN, fu_a, reassemble, stap_a,
+};
+
+const LEN_PREFIX: usize = 2;
+const MARKER_BIT: u8 = 0x80;
+const CAPTURE_PACKETS: usize = 258;
+const CAPTURE_ACCESS_UNITS: usize = 180;
+
+fn rtp(seq: u16, ts: u32, marker: bool, payload: &[u8]) -> Vec<u8> {
+    let mut p = vec![0x80u8, if marker { 0x80 | 96 } else { 96 }];
+    p.extend_from_slice(&seq.to_be_bytes());
+    p.extend_from_slice(&ts.to_be_bytes());
+    p.extend_from_slice(&[0, 0, 0, 0]);
+    p.extend_from_slice(payload);
+    p
+}
+
+fn capture() -> Option<Vec<Vec<u8>>> {
+    let dump = test_fixtures::require_bytes("rtp/ippp.rtpdump", "payload_h264")?;
+    let mut packets = Vec::new();
+    let mut at = 0;
+    while at < dump.len() {
+        let len = usize::from(u16::from_be_bytes([dump[at], dump[at + 1]]));
+        packets.push(dump[at + LEN_PREFIX..at + LEN_PREFIX + len].to_vec());
+        at += LEN_PREFIX + len;
+    }
+    Some(packets)
+}
+
+#[test]
+fn a_real_capture_reassembles_one_access_unit_per_marker() {
+    let Some(packets) = capture() else { return };
+    assert_eq!(packets.len(), CAPTURE_PACKETS);
+    let markers = packets.iter().filter(|p| p[1] & MARKER_BIT != 0).count();
+    assert_eq!(markers, CAPTURE_ACCESS_UNITS);
+    let aus = reassemble(&packets).expect("reassemble");
+    assert_eq!(aus.len(), CAPTURE_ACCESS_UNITS);
+    assert!(aus[0].is_sync, "the stream opens on an IDR");
+    assert!(
+        aus[0]
+            .nals
+            .iter()
+            .any(|n| n[0] & NAL_TYPE_MASK == NAL_TYPE_IDR)
+    );
+    assert!(aus.iter().all(|au| au.nals.iter().all(|n| !n.is_empty())));
+    assert!(
+        aus.windows(2).all(|w| w[0].timestamp != w[1].timestamp),
+        "each unit has its own timestamp"
+    );
+}
+
+#[test]
+fn a_real_capture_fu_a_run_is_the_concatenation_of_its_fragments() {
+    let Some(packets) = capture() else { return };
+    let aus = reassemble(&packets).expect("reassemble");
+    let largest = aus
+        .iter()
+        .flat_map(|au| au.nals.iter())
+        .max_by_key(|n| n.len())
+        .expect("a NAL");
+    let fragments = fu_a(largest, 500).expect("fragment");
+    let mut rebuilt = vec![largest[0]];
+    for f in &fragments {
+        rebuilt.extend_from_slice(&largest[f.range.clone()]);
+    }
+    assert_eq!(&rebuilt, largest);
+    assert!(fragments.last().unwrap().last);
+}
+
+#[test]
+fn stap_a_carries_forbidden_and_max_nri_and_type_24() {
+    let out = stap_a(&[[0x27u8, 0xAA], [0x47u8, 0xBB]]).expect("STAP-A");
+    assert_eq!(out[0], 0x58, "F=0, NRI=max(1,2)=2, type 24");
+    assert_eq!(&out[1..], [0, 2, 0x27, 0xAA, 0, 2, 0x47, 0xBB]);
+    let out = stap_a(&[[0x87u8, 0xCC]]).expect("STAP-A");
+    assert_eq!(out[0], 0x98, "F=1, NRI=0, type 24");
+}
+
+#[test]
+fn stap_a_bounds_the_16_bit_nal_size_prefix() {
+    let at_max = stap_a(&[vec![0x67u8; 65_535]]).expect("65535 fits the u16 prefix");
+    assert_eq!(at_max.len(), 1 + STAP_A_SIZE_LEN + 65_535);
+    match stap_a(&[vec![0x67u8; 65_536]]) {
+        Err(Error::InvalidValue(e)) => {
+            assert_eq!(e.field, "stap_a_nal_size");
+            assert_eq!(e.value, 65_536);
+        }
+        other => panic!("expected a 16-bit overflow, got {other:?}"),
+    }
+}
+
+#[test]
+fn fu_a_splits_to_the_budget_with_start_and_end_bits() {
+    let mut nal = vec![0x65u8];
+    nal.extend((0..499u16).map(|i| i as u8));
+    let fragments = fu_a(&nal, 86).expect("fragment");
+    let sizes: Vec<usize> = fragments.iter().map(|f| f.range.len()).collect();
+    assert_eq!(sizes, [86, 86, 86, 86, 86, 69]);
+    assert_eq!(
+        fragments[0].range.start, 1,
+        "the NAL header is not repeated"
+    );
+    assert_eq!(fragments[0].indicator, 0x60 | NAL_TYPE_FU_A);
+    assert_eq!(fragments[0].header, FU_START_MASK | NAL_TYPE_IDR);
+    assert_eq!(fragments[2].header, NAL_TYPE_IDR);
+    assert_eq!(fragments[5].header, FU_END_MASK | NAL_TYPE_IDR);
+    assert!(fragments[5].last && !fragments[4].last);
+
+    assert!(matches!(fu_a(&[], 10), Err(Error::InvalidValue(_))));
+    assert!(matches!(fu_a(&nal, 0), Err(Error::InvalidValue(_))));
+}
+
+#[test]
+fn a_lone_nal_header_is_one_start_and_end_fragment() {
+    let fragments = fu_a(&[0x65], 10).expect("fragment");
+    assert_eq!(fragments.len(), 1);
+    assert_eq!(
+        fragments[0].header,
+        FU_START_MASK | FU_END_MASK | NAL_TYPE_IDR
+    );
+    assert!(fragments[0].range.is_empty());
+}
+
+#[test]
+fn a_timestamp_change_closes_the_unit_without_a_marker() {
+    let packets = [
+        rtp(0, 1, false, &[0x41, 0x11]),
+        rtp(1, 2, true, &[0x41, 0x22]),
+    ];
+    let aus = reassemble(&packets).expect("reassemble");
+    assert_eq!(aus.len(), 2);
+    assert_eq!((aus[0].timestamp, aus[1].timestamp), (1, 2));
+    assert!(!aus[0].is_sync);
+}
+
+#[test]
+fn a_sequence_gap_drops_only_the_unit_it_damaged() {
+    let packets = [
+        rtp(0, 1, false, &[0x41, 0x11]),
+        rtp(2, 1, true, &[0x41, 0x22]),
+        rtp(3, 2, true, &[0x41, 0x33]),
+    ];
+    let aus = reassemble(&packets).expect("reassemble");
+    assert_eq!(aus.len(), 2);
+    assert_eq!(
+        aus[0].nals,
+        [vec![0x41, 0x22]],
+        "the gap cleared the first NAL"
+    );
+    assert_eq!(aus[1].nals, [vec![0x41, 0x33]]);
+}
+
+#[test]
+fn a_zero_size_stap_a_entry_is_accepted_and_its_prefix_bounded() {
+    let aus = reassemble(&[rtp(0, 1, true, &[NAL_TYPE_STAP_A, 0x00, 0x00])]).expect("accepted");
+    assert_eq!(aus.len(), 1);
+    assert_eq!(aus[0].nals, [Vec::<u8>::new()]);
+    match reassemble(&[rtp(0, 1, true, &[NAL_TYPE_STAP_A, 0x00])]) {
+        Err(Error::BufferTooShort(e)) => assert_eq!(e.what, "STAP-A size prefix"),
+        other => panic!("expected the truncated prefix, got {other:?}"),
+    }
+    match reassemble(&[rtp(0, 1, true, &[NAL_TYPE_STAP_A, 0x00, 0x05, 0x41])]) {
+        Err(Error::BufferTooShort(e)) => assert_eq!(e.what, "STAP-A NAL"),
+        other => panic!("expected the truncated NAL, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_fu_header_is_bounded_and_an_orphan_continuation_is_skipped() {
+    let aus = reassemble(&[rtp(0, 1, true, &[0x7C, 0xC5])]).expect("start+end, empty body");
+    assert_eq!(aus[0].nals, [vec![0x65]]);
+    assert!(aus[0].is_sync);
+    match reassemble(&[rtp(0, 1, true, &[0x7C])]) {
+        Err(Error::BufferTooShort(e)) => assert_eq!(e.what, "FU-A header"),
+        other => panic!("expected the missing FU header, got {other:?}"),
+    }
+    let aus = reassemble(&[
+        rtp(0, 1, false, &[0x7C, 0x05, 0xAA]),
+        rtp(1, 1, true, &[0x41, 0x01]),
+    ])
+    .expect("orphan continuation");
+    assert_eq!(aus[0].nals, [vec![0x41, 0x01]]);
+}
+
+#[test]
+fn fu_a_fragments_reassemble_into_the_original_nal() {
+    let mut nal = vec![0x61u8];
+    nal.extend((0..300u16).map(|i| (i * 7) as u8));
+    let mut packets = Vec::new();
+    let fragments = fu_a(&nal, 64).expect("fragment");
+    for (n, f) in fragments.iter().enumerate() {
+        let mut payload = vec![f.indicator, f.header];
+        payload.extend_from_slice(&nal[f.range.clone()]);
+        packets.push(rtp(n as u16, 9, f.last, &payload));
+    }
+    let aus = reassemble(&packets).expect("reassemble");
+    assert_eq!(aus.len(), 1);
+    assert_eq!(aus[0].nals, [nal]);
+}

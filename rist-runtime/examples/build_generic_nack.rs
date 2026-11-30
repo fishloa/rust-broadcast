@@ -3,13 +3,14 @@
 //! Usage: cargo run -p rist-runtime --example build_generic_nack
 
 use broadcast_core::{Parse, Serialize};
-use rist_runtime::{GenericNack, NackFci};
+use rtp_packet::Ssrc;
+use rtp_packet::rtcp::{GenericNack, NackFci};
 
 fn main() {
     let nack = GenericNack {
-        ssrc_sender: 0x1111_2222,
-        ssrc_media: 0x3333_4444,
-        nacks: vec![
+        sender_ssrc: Ssrc::new(0x1111_2222),
+        media_ssrc: Ssrc::new(0x3333_4444),
+        entries: vec![
             NackFci {
                 pid: 100,
                 blp: 0x0000,
@@ -19,7 +20,7 @@ fn main() {
                 blp: 0x0003,
             },
         ],
-        padding: Vec::new(),
+        padding: None,
     };
 
     let bytes = nack.try_to_bytes().unwrap();
@@ -30,9 +31,9 @@ fn main() {
     assert_eq!(parsed, nack, "round-trip mismatch");
 
     println!("\nGeneric NACK:");
-    println!("  SSRC sender: 0x{:08X}", parsed.ssrc_sender);
-    println!("  SSRC media:  0x{:08X}", parsed.ssrc_media);
-    for (i, fci) in parsed.nacks.iter().enumerate() {
+    println!("  SSRC sender: 0x{:08X}", parsed.sender_ssrc.get());
+    println!("  SSRC media:  0x{:08X}", parsed.media_ssrc.get());
+    for (i, fci) in parsed.entries.iter().enumerate() {
         println!("  NACK[{i}]: PID={}, BLP=0x{:04X}", fci.pid, fci.blp);
     }
 }

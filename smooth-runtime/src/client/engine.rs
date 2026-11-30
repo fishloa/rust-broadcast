@@ -3,12 +3,10 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use broadcast_smooth::{SmoothManifest, StreamIndex, StreamType};
+use broadcast_smooth::{FourCc, SmoothManifest, StreamIndex, StreamType};
 use transmux::dash::rfc6381_track_codec_string;
 use transmux::pipeline::build_init_segment;
-use transmux::smooth_fragment::{
-    FragmentState, fragment_state, fragment_track_id, manifest_declares_protection,
-};
+use transmux::smooth_fragment::{FragmentState, fragment_state, fragment_track_id};
 use transmux::{TrackId, TrackSpec, track_spec_from_quality_level};
 use url::Url;
 
@@ -29,9 +27,6 @@ use broadcast_common::units::MICROS_PER_SEC;
 const MIN_BACKOFF: Duration = Duration::from_millis(1);
 const REFRESH_DIVISOR: u64 = 2;
 const FIRST_TRACK_ID: TrackId = TrackId::new(1);
-const FOURCC_AVC: [&str; 2] = ["H264", "AVC1"];
-const FOURCC_HEVC: [&str; 3] = ["H265", "HEVC", "HVC1"];
-const FOURCC_HEVC_ALT: &str = "HEV1";
 
 /// A wait as whole microseconds, saturating instead of wrapping.
 fn micros(d: Duration) -> u64 {
@@ -49,13 +44,16 @@ fn retry_after_us(failure: FetchFailure) -> u64 {
 }
 
 fn codec_family(four_cc: &str) -> String {
-    let upper = four_cc.to_ascii_uppercase();
-    if FOURCC_AVC.contains(&upper.as_str()) {
-        FOURCC_AVC[0].to_string()
-    } else if FOURCC_HEVC.contains(&upper.as_str()) || upper == FOURCC_HEVC_ALT {
-        FOURCC_HEVC[0].to_string()
-    } else {
-        upper
+    match FourCc::parse(four_cc) {
+        Some(
+            known @ (FourCc::H264
+            | FourCc::Avc1
+            | FourCc::H265
+            | FourCc::Hevc
+            | FourCc::Hvc1
+            | FourCc::Hev1),
+        ) => known.canonical().name().to_string(),
+        _ => four_cc.to_ascii_uppercase(),
     }
 }
 
@@ -266,12 +264,12 @@ impl SmoothClient {
         let Ok(text) = std::str::from_utf8(bytes) else {
             return self.manifest_failed(now, ManifestFault::Utf8, 0);
         };
-        if manifest_declares_protection(text) {
-            return self.fail(SmoothError::ManifestProtected);
-        }
         let mut limits = broadcast_smooth::default_limits();
         limits.max_bytes = self.config.max_manifest_bytes;
         match SmoothManifest::parse_with_limits(text, limits) {
+            Ok(manifest) if manifest.protection.is_some() => {
+                return self.fail(SmoothError::ManifestProtected);
+            }
             Ok(manifest) => self.accept_manifest(&manifest),
             Err(_) => self.manifest_failed(now, ManifestFault::Parse, 0),
         }

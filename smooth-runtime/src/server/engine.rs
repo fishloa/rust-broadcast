@@ -1884,7 +1884,7 @@ mod tests {
         let level = &manifest.streams[0].qualities[0];
         assert_eq!(level.width, Some(SPROP_WIDTH));
         assert_eq!(level.height, Some(SPROP_HEIGHT));
-        assert_eq!(level.four_cc, transmux::FOURCC_H264);
+        assert_eq!(level.four_cc, broadcast_smooth::FourCc::H264.name());
         assert!(!level.codec_private_data.is_empty());
     }
 
@@ -1915,7 +1915,10 @@ mod tests {
             .find(|s| s.stream_type == StreamType::Text)
             .expect("the subtitle track is advertised");
         assert_eq!(text.subtype.as_deref(), Some(SUBTYPE_SUBT));
-        assert_eq!(text.qualities[0].four_cc, transmux::smooth::FOURCC_STPP);
+        assert_eq!(
+            text.qualities[0].four_cc,
+            broadcast_smooth::FourCc::Stpp.name()
+        );
         assert!(!text.enumerate_chunks().expect("chunks").is_empty());
     }
 

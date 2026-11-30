@@ -9,7 +9,7 @@
 //! every method that needs the current time takes a caller-supplied
 //! `now: core::time::Duration` (elapsed time since a fixed epoch the caller
 //! owns). Nothing here touches a socket; the wire codecs
-//! ([`crate::RangeNack`] / [`crate::GenericNack`] / [`crate::RttEcho`] /
+//! ([`crate::RangeNack`] / [`rtp_packet::rtcp::GenericNack`] / [`crate::RttEcho`] /
 //! [`crate::RistReceiverCompound`]) live in [`crate::nack`] /
 //! [`crate::rtt_echo`] / [`crate::compound`], and this module only decides
 //! *when* to build one and *what* to do with one received.

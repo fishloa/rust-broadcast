@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The datagram ingest's reorder, gap-skip and drain arithmetic is `rtp_packet::ReorderBuffer`, and its aligned-TS check is `rtp_packet::payload::mp2t::is_aligned_ts`; behaviour is unchanged (#4245).
+
 - The RETRY SERIES ONE OWNER (issue #4243): `source::fetch::retry::ReconnectTimer` now drives
   `broadcast_common::backoff::ConnectionState`, the workspace's one reconnect state (attempt
   counter, connection start, the caller's healthy span, the next wait), instead of keeping its

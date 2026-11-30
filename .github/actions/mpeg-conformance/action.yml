@@ -1,0 +1,74 @@
+name: MPEG conformance suite
+description: >-
+  Make the pinned MPEG file-format conformance suite (the read-only submodule
+  `third_party/mpeg-ff-conformance`, media in Git LFS, ~220 MB) available to a
+  job. CI clones skip submodules, so the suite is fetched straight from its
+  upstream at the superproject's pinned commit. `mode: prepare` fetches it once
+  and saves it to the Actions cache under that commit's sha; `mode: use`
+  restores that entry (a miss is a hard failure, never a skip) and tells the
+  tests where it is. The suite is public, so a fork PR needs no secret.
+
+inputs:
+  mode:
+    description: >-
+      `prepare` - fetch the pinned suite once and save it to the cache.
+      `use` - restore that cache entry and point the tests at it.
+    required: true
+
+outputs:
+  sha:
+    description: The pinned suite commit.
+    value: ${{ steps.pin.outputs.sha }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the mode
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+      run: |
+        case "$MODE" in
+          prepare|use) ;;
+          *)
+            echo "::error::mpeg-conformance: unknown mode '$MODE' (expected prepare or use)"
+            exit 1
+            ;;
+        esac
+
+    - name: Pinned suite commit
+      id: pin
+      shell: bash
+      run: echo "sha=$(git ls-tree HEAD third_party/mpeg-ff-conformance | awk '{print $3}')" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the pinned suite from the cache
+      id: cache
+      uses: actions/cache/restore@v5
+      with:
+        path: mpeg-conformance/data
+        key: mpeg-conformance-v1-${{ steps.pin.outputs.sha }}
+        fail-on-cache-miss: ${{ inputs.mode == 'use' }}
+
+    - name: Check out the suite with Git LFS
+      if: inputs.mode == 'prepare' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/checkout@v5
+      with:
+        repository: MPEGGroup/FileFormatConformance
+        ref: ${{ steps.pin.outputs.sha }}
+        path: mpeg-conformance
+        lfs: true
+        persist-credentials: false
+
+    - name: Save the pinned suite to the cache
+      if: inputs.mode == 'prepare' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: mpeg-conformance/data
+        key: mpeg-conformance-v1-${{ steps.pin.outputs.sha }}
+
+    - name: Point tests at the suite
+      if: inputs.mode == 'use'
+      shell: bash
+      run: |
+        echo "MPEG_FF_CONFORMANCE=$GITHUB_WORKSPACE/mpeg-conformance" >> "$GITHUB_ENV"
+        echo "REQUIRE_MPEG_CONFORMANCE=1" >> "$GITHUB_ENV"

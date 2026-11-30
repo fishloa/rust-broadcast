@@ -1,5 +1,7 @@
-//! Tripwire: test fixtures live in exactly two homes — `fixtures/` (public) and
-//! `private/fixtures/` (private submodule). Rules:
+//! Tripwire: test fixtures live in exactly three homes — `fixtures/` (public),
+//! `private/fixtures/` (private submodule) and the read-only third-party suites
+//! under `third_party/` (submodules whose media is used in place, never copied
+//! into either repository). Rules:
 //! 1. no tracked file under `<crate>/tests/fixtures/`;
 //! 2. no `.rs` outside test-fixtures reads the retired `.test-streams/` tier;
 //! 3. no `.rs` outside test-fixtures include_bytes!/include_str!s a fixture;
@@ -8,7 +10,9 @@
 //! 5. the directories directly under `fixtures/` and `private/fixtures/` are
 //!    a subset of `TOPIC_DIRS` (see `docs/FIXTURES.md`);
 //! 6. no tracked file matches `*/tests/golden/*` (goldens live under
-//!    `fixtures/golden/<topic>/`).
+//!    `fixtures/golden/<topic>/`);
+//! 7. `third_party/` tracks only submodule pointers (and its README): a suite
+//!    is checked out in place, so any other tracked file there is a copy.
 
 use std::fs;
 use std::path::Path;
@@ -69,6 +73,7 @@ fn skip_dir(name: &str) -> bool {
             | ".git"
             | "node_modules"
             | "private"
+            | "third_party"
             | "test-fixtures"
             | ".claude"
             | "workspace-guards"
@@ -387,6 +392,61 @@ fn no_tracked_file_under_tests_golden() {
         "no tracked file may match */tests/golden/* (goldens live under fixtures/golden/<topic>/):\n{}",
         bad.join("\n")
     );
+}
+
+const SUBMODULE_MODE: &str = "160000";
+const THIRD_PARTY_README: &str = "third_party/README.md";
+
+/// The tracked entries (`mode`, `path`) under `third_party/` that are neither
+/// a submodule pointer nor the README.
+pub fn scan_third_party(entries: &[(String, String)]) -> Vec<String> {
+    let mut bad: Vec<String> = entries
+        .iter()
+        .filter(|(mode, path)| mode != SUBMODULE_MODE && path != THIRD_PARTY_README)
+        .map(|(_, path)| path.clone())
+        .collect();
+    bad.sort();
+    bad
+}
+
+fn tracked_third_party(root: &Path) -> Vec<(String, String)> {
+    let out = std::process::Command::new("git")
+        .args(["ls-files", "-s", "third_party"])
+        .current_dir(root)
+        .output()
+        .expect("git ls-files");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let (meta, path) = line.split_once('\t')?;
+            let mode = meta.split_whitespace().next()?;
+            Some((mode.to_string(), path.to_string()))
+        })
+        .collect()
+}
+
+#[test]
+fn third_party_tracks_only_submodule_pointers() {
+    let root = workspace_guards::workspace_root();
+    let bad = scan_third_party(&tracked_third_party(&root));
+    assert!(
+        bad.is_empty(),
+        "third_party/ may track only submodule pointers (suites are used in place, never copied):\n{}",
+        bad.join("\n")
+    );
+}
+
+#[test]
+fn detector_bites_third_party_copy() {
+    let entries = [
+        ("160000".to_string(), "third_party/suite".to_string()),
+        ("100644".to_string(), THIRD_PARTY_README.to_string()),
+        (
+            "100644".to_string(),
+            "third_party/suite/data/a.mp4".to_string(),
+        ),
+    ];
+    assert_eq!(scan_third_party(&entries), ["third_party/suite/data/a.mp4"]);
 }
 
 #[test]
