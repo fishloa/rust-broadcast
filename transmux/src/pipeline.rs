@@ -325,6 +325,7 @@ fn push_display_boxes(
         let colr = ColourInformationBox {
             colour_type: *b"nclx",
             nclx: Some(nclx),
+            nclc: None,
             icc_profile: alloc::vec::Vec::new(),
         };
         let mut body = alloc::vec![0u8; colr.serialized_len()];

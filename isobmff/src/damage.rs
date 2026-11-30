@@ -59,6 +59,13 @@ impl Warning {
                 Some(DamageByteRange::new(offset, 0)),
                 true,
             ),
+            Self::UncompressedYCbCrExtensionMissing { fourcc, offset, .. } => (
+                DamageKind::MetadataUninterpreted,
+                Severity::Informational,
+                Some(fourcc),
+                Some(DamageByteRange::new(offset, 0)),
+                true,
+            ),
             Self::UndeclaredTrack { offset, .. } => (
                 DamageKind::MediaUnitDropped,
                 Severity::Degraded,
@@ -297,9 +304,37 @@ impl From<CmafBrandFinding> for Damage {
     }
 }
 
+impl crate::quicktime::UncompressedYCbCrFinding {
+    /// This finding as the workspace's one report, about the extension it
+    /// names.
+    #[must_use]
+    pub fn to_damage(self) -> Damage {
+        Damage::new(
+            DamageKind::MetadataUninterpreted,
+            Severity::Informational,
+            self.name(),
+        )
+        .with_fourcc(self.extension())
+    }
+}
+
+impl From<crate::quicktime::UncompressedYCbCrFinding> for Damage {
+    fn from(finding: crate::quicktime::UncompressedYCbCrFinding) -> Self {
+        finding.to_damage()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_uncompressed_ycbcr_finding_names_the_missing_extension() {
+        let damage = crate::quicktime::UncompressedYCbCrFinding::MissingColr.to_damage();
+        assert_eq!(damage.what(), "missing-colr");
+        assert_eq!(damage.fourcc(), Some(*b"colr"));
+        assert_eq!(damage.kind(), DamageKind::MetadataUninterpreted);
+    }
     use crate::error::OpaqueReason;
 
     #[test]

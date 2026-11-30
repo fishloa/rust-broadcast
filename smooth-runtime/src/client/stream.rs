@@ -125,7 +125,7 @@ impl Stream {
         if segment.damaged {
             return Err(FragmentFault::Demux);
         }
-        let desired = fragment_tfxd(body).map_or(start, |t| t.fragment_absolute_time);
+        let desired = fragment_tfxd(body).map_or(start, |t| t.fragment_absolute_time());
         let desired = i64::try_from(desired).map_err(|_| FragmentFault::TimeOutOfRange)?;
         let mut out = Vec::new();
         for track in segment
