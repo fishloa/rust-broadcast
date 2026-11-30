@@ -397,11 +397,37 @@ fn dump_tree(dump: &Path) -> Result<Tree, String> {
     Ok(tree)
 }
 
+/// Places where the suite's dump does not list every box of a type under one
+/// parent (#4312): it lists a repeated `ftab` twice over (inside its
+/// `DefaultBox` element), only one of two `colr` boxes, and only the second of
+/// two `strk` sub-track boxes with their children. For these the dump must
+/// still list the box and every size it lists must be one the file has.
+const DUMP_LISTS_SOME: [&str; 5] = [
+    "tx3g/ftab",
+    "hev1/colr",
+    "udta/strk",
+    "strk/stri",
+    "strk/stsg",
+];
+
+fn dump_lists_some(path: &str) -> bool {
+    DUMP_LISTS_SOME
+        .iter()
+        .any(|suffix| path.ends_with(suffix) && path.len() > suffix.len())
+}
+
+fn sizes_agree(path: &str, walked: &[u64], dumped: &[u64]) -> bool {
+    if dump_lists_some(path) {
+        return !dumped.is_empty() && dumped.iter().all(|size| walked.contains(size));
+    }
+    walked == dumped
+}
+
 fn compare(walked: &Tree, dumped: &Tree, outcome: &mut Outcome) {
     for (path, sizes) in walked {
         match dumped.get(path) {
             None => outcome.finding(path, "tree: box not in the suite dump".into()),
-            Some(want) if want != sizes => outcome.finding(
+            Some(want) if !sizes_agree(path, sizes, want) => outcome.finding(
                 path,
                 format!("tree: sizes differ (walk {sizes:?}, dump {want:?})"),
             ),
