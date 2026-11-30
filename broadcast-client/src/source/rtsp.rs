@@ -1412,7 +1412,7 @@ mod tests {
         assert_eq!(source.next_deadline(), None);
         source.reconnect_if_due(
             Timestamp::from_micros(u64::MAX),
-            &AuthState::new(url.clone(), Vec::new()),
+            &AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS),
         );
         assert_eq!(source.phase, Phase::Backoff(None));
     }
@@ -1518,7 +1518,7 @@ mod tests {
         let mut source = rtsp_source(&url);
         source.take_actions();
         source.phase = Phase::Awaiting(Req::Describe);
-        let mut auth = AuthState::new(url.clone(), Vec::new());
+        let mut auth = AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS);
         auth.set_credentials(broadcast_auth::Credentials::new("admin", "s3cret"));
         let retry = || ClientEvent::AuthRetry {
             method: Method::Describe,
@@ -1552,7 +1552,7 @@ mod tests {
         source.challenge =
             Some("Digest realm=\"cam\", nonce=\"n1\", qop=\"auth\", stale=true".to_string());
         source.take_actions();
-        let mut auth = AuthState::new(url.clone(), Vec::new());
+        let mut auth = AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS);
         auth.set_credentials(broadcast_auth::Credentials::new("admin", "s3cret"));
         source.on_unauthorized(
             STATUS_PROXY_AUTH_REQUIRED,
@@ -1586,7 +1586,7 @@ mod tests {
         source.phase = Phase::Awaiting(Req::Describe);
         source.challenge = Some("Digest realm=\"cam\", nonce=\"n1\", qop=\"auth\"".to_string());
         source.take_actions();
-        let mut auth = AuthState::new(url.clone(), Vec::new());
+        let mut auth = AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS);
         auth.set_credentials(broadcast_auth::Credentials::new("admin", "s3cret"));
         source.on_unauthorized(
             STATUS_UNAUTHORIZED,

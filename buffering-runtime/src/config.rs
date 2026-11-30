@@ -243,6 +243,12 @@ pub struct ControllerConfig {
     /// Linear decay of a held delivery step to zero after the hold (30 s).
     #[cfg_attr(feature = "serde", serde(default = "default_granularity_decay"))]
     pub granularity_decay: Duration,
+    /// Events held for the caller before the oldest non-critical one is dropped (16).
+    #[cfg_attr(feature = "serde", serde(default = "default_event_queue_cap"))]
+    pub event_queue_cap: usize,
+    /// Distinct tracks tracked at once; a track beyond it is ignored (16).
+    #[cfg_attr(feature = "serde", serde(default = "default_max_tracks"))]
+    pub max_tracks: usize,
 }
 
 /// Default of [`ControllerConfig::track_silence_timeout`].
@@ -253,6 +259,18 @@ pub const DEFAULT_TRACK_GRANULARITY: bool = true;
 pub const DEFAULT_GRANULARITY_HOLD: Duration = Duration::from_secs(30);
 /// Default of [`ControllerConfig::granularity_decay`].
 pub const DEFAULT_GRANULARITY_DECAY: Duration = Duration::from_secs(30);
+/// Default of [`ControllerConfig::event_queue_cap`].
+pub const DEFAULT_EVENT_QUEUE_CAP: usize = 16;
+/// Default of [`ControllerConfig::max_tracks`].
+pub const DEFAULT_MAX_TRACKS: usize = 16;
+#[cfg(feature = "serde")]
+fn default_event_queue_cap() -> usize {
+    DEFAULT_EVENT_QUEUE_CAP
+}
+#[cfg(feature = "serde")]
+fn default_max_tracks() -> usize {
+    DEFAULT_MAX_TRACKS
+}
 
 #[cfg(feature = "serde")]
 fn default_track_silence_timeout() -> Duration {
@@ -282,6 +300,8 @@ impl ControllerConfig {
         track_granularity: DEFAULT_TRACK_GRANULARITY,
         granularity_hold: DEFAULT_GRANULARITY_HOLD,
         granularity_decay: DEFAULT_GRANULARITY_DECAY,
+        event_queue_cap: DEFAULT_EVENT_QUEUE_CAP,
+        max_tracks: DEFAULT_MAX_TRACKS,
     };
 
     /// Build and validate a configuration (the per-track silence timeout takes
@@ -305,6 +325,8 @@ impl ControllerConfig {
             track_granularity: DEFAULT_TRACK_GRANULARITY,
             granularity_hold: DEFAULT_GRANULARITY_HOLD,
             granularity_decay: DEFAULT_GRANULARITY_DECAY,
+            event_queue_cap: DEFAULT_EVENT_QUEUE_CAP,
+            max_tracks: DEFAULT_MAX_TRACKS,
         };
         c.validate()?;
         Ok(c)
@@ -361,6 +383,12 @@ impl ControllerConfig {
         }
         if self.granularity_decay.is_zero() {
             return Err(Error::InvalidConfig(ConfigField::GranularityDecay));
+        }
+        if self.event_queue_cap == 0 {
+            return Err(Error::InvalidConfig(ConfigField::EventQueue));
+        }
+        if self.max_tracks == 0 {
+            return Err(Error::InvalidConfig(ConfigField::MaxTracks));
         }
         Ok(())
     }

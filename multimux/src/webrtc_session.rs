@@ -100,6 +100,15 @@ const RESOURCE_ID_LEN: usize = 32;
 /// buffer more than the transport would ever admit.
 const MAX_PENDING_CANDIDATES: usize = webrtc_runtime::media::MAX_REMOTE_CANDIDATES;
 
+/// The clock origin and remote-candidate cap every multimux WebRTC transport is built with: the
+/// real clock read once, and RFC 8445 §6.1.2.5's recommended 100 remote candidates.
+pub(crate) fn transport_bounds() -> webrtc_runtime::media::MediaTransportBounds {
+    webrtc_runtime::media::MediaTransportBounds {
+        epoch: std::time::Instant::now(),
+        max_remote_candidates: webrtc_runtime::media::MAX_REMOTE_CANDIDATES,
+    }
+}
+
 /// The first `name` attribute value, taken from the media section (media
 /// level) and falling back to the session level (RFC 8839 §5.4). The typed
 /// sdp-types attribute accessors make this resolve `Option<Option<&str>>`.
@@ -1297,7 +1306,7 @@ mod tests {
                 webrtc_runtime::media::SetupRole::Passive,
                 "sha-256 5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A:5A".into(),
             ),
-            Timestamp::from_instant(start, start),
+            Timestamp::from_instant(start, start), transport_bounds()
         )
         .expect("a transport for the timer tests")
     }

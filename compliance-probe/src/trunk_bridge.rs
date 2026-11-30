@@ -291,7 +291,10 @@ mod tests {
             Timestamp::from_nanos(0),
         );
 
-        let mut probe = Probe::new();
+        let mut probe = Probe::new(crate::PcrLimits::new(
+            core::time::Duration::from_secs(10),
+            0.1,
+        ));
         let mut bridge = TrunkBridge::default();
         probe.drain_byte_tap(&mut bridge, &mut tap, Timestamp::ZERO);
 
@@ -319,7 +322,10 @@ mod tests {
             Timestamp::ZERO,
         );
 
-        let mut probe = Probe::new();
+        let mut probe = Probe::new(crate::PcrLimits::new(
+            core::time::Duration::from_secs(10),
+            0.1,
+        ));
         let mut bridge = TrunkBridge::default();
         probe.drain_byte_tap(&mut bridge, &mut tap, Timestamp::ZERO);
         assert_eq!(probe.conformance_stats().packets, 20);
@@ -350,7 +356,10 @@ mod tests {
         for i in 0..5u64 {
             tap.record(bytes::Bytes::from_static(b"x"), Timestamp::from_nanos(i));
         }
-        let mut probe = Probe::new();
+        let mut probe = Probe::new(crate::PcrLimits::new(
+            core::time::Duration::from_secs(10),
+            0.1,
+        ));
         let mut bridge = TrunkBridge::default();
         // Draining must not panic on the Lagged report mixed into the
         // stream, and must proceed to drain what remains.
@@ -390,7 +399,10 @@ mod tests {
         );
 
         let mut cursor = trunk.subscribe_events();
-        let mut probe = Probe::new();
+        let mut probe = Probe::new(crate::PcrLimits::new(
+            core::time::Duration::from_secs(10),
+            0.1,
+        ));
         let mut bridge = TrunkBridge::default();
         probe.note_media_time(&mut bridge, MediaTime(500));
         probe.drain_event_cursor(&mut bridge, &mut cursor);

@@ -1207,7 +1207,7 @@ mod tests {
 
     fn source_with_auth() -> (HlsSource, AuthState, Url) {
         let url = Url::parse("http://o.test/p.m3u8").unwrap();
-        let auth = AuthState::new(url.clone(), Vec::new());
+        let auth = AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS);
         let source = HlsSource::new(
             &url,
             &Config::default(),

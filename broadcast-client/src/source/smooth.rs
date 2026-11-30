@@ -572,7 +572,11 @@ mod tests {
             },
             ..Config::default()
         };
-        let mut auth = AuthState::new(url.clone(), config.extra_headers.clone());
+        let mut auth = AuthState::new(
+            url.clone(),
+            config.extra_headers.clone(),
+            config.auth_limits,
+        );
         let mut source = SmoothSource::new(&url, &config, ConnAlloc::new(), 0).expect("source");
         source.poll(0, &mut auth);
         let first = requests(&source.take_actions());

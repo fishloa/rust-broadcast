@@ -185,12 +185,11 @@ async fn serve() -> Origin {
     let log = Arc::new(Log::default());
     let (addr, tcp) = bind_tcp();
     let verifier = Arc::new(
-        Verifier::new(
-            Credentials::Digest {
-                username: DIGEST_USER.to_string(),
-                password: DIGEST_PASSWORD.to_string(),
-            },
+        broadcast_auth::Verifier::digest(
+            DIGEST_USER,
+            DIGEST_PASSWORD,
             DIGEST_REALM,
+            multimux::config::DEFAULT_DIGEST_LIMITS,
         )
         .expect("OS random source"),
     );

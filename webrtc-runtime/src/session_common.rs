@@ -210,7 +210,7 @@ impl SessionCore {
         if replayed {
             return Err(refuse(AuthFailure::Rejected));
         }
-        if !http_util::same_origin(&self.endpoint_url, &request.url) {
+        if !broadcast_common::url_ref::same_origin(&self.endpoint_url, &request.url) {
             return Err(refuse(AuthFailure::CrossOrigin));
         }
         let credentials = match &self.credentials {
@@ -241,7 +241,7 @@ impl SessionCore {
     /// only once a challenge has been answered.
     fn send(&mut self, kind: PendingRequest, req: HttpRequest) -> Result<HttpRequest, Error> {
         let mut out = req.clone();
-        if http_util::same_origin(&self.endpoint_url, &out.url)
+        if broadcast_common::url_ref::same_origin(&self.endpoint_url, &out.url)
             && let Some(authenticator) = self.authenticator_for_request()?
         {
             let value = authorization(authenticator, &out)?;

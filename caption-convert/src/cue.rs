@@ -67,8 +67,7 @@ pub struct Cue {
 
 /// The cue currently on screen: its start and text, not yet closed by an
 /// erase or replace.
-#[cfg(feature = "teletext")]
-#[cfg_attr(docsrs, doc(cfg(feature = "teletext")))]
+#[cfg(any(feature = "cc-data", feature = "teletext"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct OpenCue {
@@ -119,7 +118,6 @@ impl DiffState {
         }
     }
 
-    #[cfg(feature = "teletext")]
     fn open_cue(&self) -> Option<OpenCue> {
         self.open.as_ref().map(|(start, text)| OpenCue {
             start_pts_90k: *start,
@@ -229,7 +227,22 @@ impl Cea608CueExtractor {
         self.state.finalize(ticks, &mut self.cues);
     }
 
-    /// The cues extracted so far, in order.
+    /// Remove and return every cue whose end is already known, in start-time
+    /// order. Each cue is returned exactly once. A live session calls this
+    /// after every frame so it holds only the open cue; one that never does
+    /// accumulates every cue since the start.
+    pub fn take_closed_cues(&mut self) -> Vec<Cue> {
+        core::mem::take(&mut self.cues)
+    }
+
+    /// The cue currently on screen, if any, without removing it.
+    #[must_use]
+    pub fn open_cue(&self) -> Option<OpenCue> {
+        self.state.open_cue()
+    }
+
+    /// The cues extracted so far, in order, excluding any already taken with
+    /// [`take_closed_cues`](Self::take_closed_cues).
     #[must_use]
     pub fn cues(&self) -> &[Cue] {
         &self.cues
@@ -290,7 +303,22 @@ impl Cea708CueExtractor {
         self.state.finalize(ticks, &mut self.cues);
     }
 
-    /// The cues extracted so far, in order.
+    /// Remove and return every cue whose end is already known, in start-time
+    /// order. Each cue is returned exactly once. A live session calls this
+    /// after every frame so it holds only the open cue; one that never does
+    /// accumulates every cue since the start.
+    pub fn take_closed_cues(&mut self) -> Vec<Cue> {
+        core::mem::take(&mut self.cues)
+    }
+
+    /// The cue currently on screen, if any, without removing it.
+    #[must_use]
+    pub fn open_cue(&self) -> Option<OpenCue> {
+        self.state.open_cue()
+    }
+
+    /// The cues extracted so far, in order, excluding any already taken with
+    /// [`take_closed_cues`](Self::take_closed_cues).
     #[must_use]
     pub fn cues(&self) -> &[Cue] {
         &self.cues
@@ -452,6 +480,24 @@ mod tests {
             cc_data_1: b1,
             cc_data_2: b2,
         }
+    }
+
+    #[test]
+    fn a_drained_608_extractor_holds_only_the_open_cue() {
+        let mut ex = Cea608CueExtractor::new(cc_data::decode::Cea608Channel::Cc1);
+        let mut drained = 0usize;
+        for i in 0..50_000u64 {
+            let c = b'A' + u8::try_from(i % 26).unwrap();
+            let base = i * 10;
+            ex.push_frame(base, &[t608(0x14, 0x20)]);
+            ex.push_frame(base + 1, &[t608(0x14, 0x70)]);
+            ex.push_frame(base + 2, &[t608(c, c)]);
+            ex.push_frame(base + 3, &[t608(0x14, 0x2F)]);
+            drained += ex.take_closed_cues().len();
+            assert!(ex.cues().is_empty());
+        }
+        assert!(drained >= 49_000, "{drained}");
+        assert!(ex.open_cue().is_some());
     }
 
     /// Paint-on text that changes twice under one PTS: the intermediate text
