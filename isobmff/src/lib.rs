@@ -224,6 +224,7 @@ pub mod sample_table;
 pub mod sample_tables_extra;
 pub mod scheme;
 pub mod segments;
+pub(crate) mod seig;
 pub mod smooth;
 pub mod spherical;
 pub mod subtitle_entries;
@@ -407,13 +408,13 @@ pub use vvc_config::{
     VvcConfigurationBox, VvcDecoderConfigurationRecord, VvcNalArray, VvcNalUnitType, VvcPtlRecord,
 };
 
-/// Serialize a [`Timescale`](broadcast_core::timescale::Timescale) as the
-/// plain ticks-per-second integer it wraps, so a serde-JSON consumer sees the
-/// same number the wire box carries (not a `NonZeroU32` newtype object).
+/// Serialize a header's wire timescale as the plain ticks-per-second integer
+/// the box carries, 0 for a zero timescale, so a serde-JSON consumer sees the
+/// number on the wire (not a `NonZeroU32` newtype object).
 #[cfg(feature = "serde")]
 pub fn ser_timescale<S: serde::Serializer>(
-    timescale: &broadcast_core::timescale::Timescale,
+    timescale: &Option<broadcast_core::timescale::Timescale>,
     serializer: S,
 ) -> core::result::Result<S::Ok, S::Error> {
-    serializer.serialize_u32(timescale.get())
+    serializer.serialize_u32(timescale.map_or(0, broadcast_core::timescale::Timescale::get))
 }

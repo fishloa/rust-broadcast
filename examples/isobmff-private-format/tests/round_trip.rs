@@ -438,7 +438,7 @@ fn without_the_registry_they_are_opaque_and_the_file_still_round_trips() {
         layout,
         FileType::default(),
         MovieHeader::with_times(
-            shell.mvhd.timescale,
+            shell.mvhd.timescale.expect("a non-zero movie timescale"),
             shell.mvhd.creation_time,
             shell.mvhd.modification_time,
         ),
@@ -483,8 +483,12 @@ fn the_fragmented_file_round_trips_too() {
         .iter()
         .map(|track| track.setup.clone())
         .collect();
-    let mut writer = Writer::fragmented(setups, shell.mvhd.timescale, Limits::default())
-        .expect("fragmented writer");
+    let mut writer = Writer::fragmented(
+        setups,
+        shell.mvhd.timescale.expect("a non-zero movie timescale"),
+        Limits::default(),
+    )
+    .expect("fragmented writer");
     writer.set_movie_shell(shell);
     let mut out = writer.init().expect("init");
     for (index, fragment) in read.fragments.iter().enumerate() {
