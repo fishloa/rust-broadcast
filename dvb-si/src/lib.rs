@@ -362,6 +362,8 @@ pub mod owned;
 #[cfg(feature = "ts")]
 pub mod demux;
 
+pub mod mux;
+
 pub use descriptor_tag::DescriptorTag;
 pub use error::{Error, Result};
 pub use table_id::TableId;

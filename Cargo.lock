@@ -2546,6 +2546,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "bytes",
+ "dvb-si",
  "isobmff",
  "serde",
  "test-alloc",
