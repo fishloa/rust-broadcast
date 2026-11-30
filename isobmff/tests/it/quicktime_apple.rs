@@ -8,12 +8,18 @@
 //! independent oracle. Every file's `moov` re-serializes byte for byte.
 
 use broadcast_core::{Parse, Serialize};
+use isobmff::box_types::BOX_TYPE_SIZE;
 use isobmff::init_segment::{DataEntry, MovieBox, SampleEntryVariant, StblChild, TrackBox};
 use isobmff::quicktime::{
-    HeroEye, UncompressedYCbCrFinding, UncompressedYCbCrFormat, VideoExtension,
+    ChannelBitmap, ChannelFlags, ChannelLabel, ChannelLayoutTag, HeroEye, UncompressedYCbCrFinding,
+    UncompressedYCbCrFormat, VideoExtension,
 };
 use isobmff::reader::{ByteRange, Mode, Reader, ReaderConfig, Source, Step};
 use isobmff::visual_ext::ColourType;
+
+/// Offset of `mNumberChannelDescriptions` after a `chan` four-CC: version and
+/// flags, the layout tag and the bitmap.
+const CHAN_COUNT_OFFSET: usize = 12;
 use test_fixtures as fixtures;
 
 /// The `moov` box bytes of a whole file.
@@ -62,7 +68,10 @@ fn first_entry(path: &str) -> SampleEntryVariant {
 }
 
 fn damage(path: &str) -> Vec<broadcast_core::damage::Damage> {
-    let data = fixtures::read(path);
+    damage_of(&fixtures::read(path))
+}
+
+fn damage_of(data: &[u8]) -> Vec<broadcast_core::damage::Damage> {
     let config = ReaderConfig::default()
         .with_total_len(Some(data.len() as u64))
         .with_source(Source::Seekable)
@@ -223,9 +232,11 @@ fn stps_chan_and_the_gmhd_atoms_read_from_an_ffmpeg_movie() {
 
     let sound = entries(&movie.tracks[1]).remove(0);
     let chan = sound.quicktime_channel_layout().expect("chan");
-    assert_eq!(chan.channel_layout_tag(), 6_553_601);
+    assert_eq!(chan.channel_layout_tag().value(), 6_553_601);
+    assert_eq!(chan.channel_layout_tag(), ChannelLayoutTag::Mono);
     assert_eq!((chan.layout_family(), chan.tag_channel_count()), (100, 1));
-    assert_eq!(chan.reserved1(), 0);
+    assert_eq!(chan.channel_bitmap().bits(), 0);
+    assert_eq!(chan.declared_description_count(), 0);
 
     let mut saw_text = false;
     let mut saw_tcmi = false;
@@ -271,8 +282,72 @@ fn an_aac_wave_has_its_terminator_and_chan() {
     assert!(wave.esds.is_some());
     assert!(wave.has_terminator());
     let chan = entry.quicktime_channel_layout().expect("chan");
-    assert_eq!(chan.channel_layout_tag(), 65_536);
-    assert_eq!(chan.reserved1(), 63);
+    assert_eq!(chan.channel_layout_tag().value(), 65_536);
+    assert_eq!(
+        chan.channel_layout_tag(),
+        ChannelLayoutTag::UseChannelBitmap
+    );
+    assert_eq!(chan.channel_bitmap().bits(), 63);
+    assert!(
+        chan.channel_bitmap()
+            .contains(ChannelBitmap::LEFT.union(ChannelBitmap::RIGHT))
+    );
+    assert_eq!(chan.declared_description_count(), 0);
+}
+
+/// `MP4Box -diso`: `<ChannelLayoutInfoBox Size="104" Type="chan" ... layout="0"
+/// bitmap="0">` holding four `<AudioChannelDescription label="1" ...>`, labels
+/// 1, 10, 6 and 16, each `flags="00000000" coordinates="0.000000 0.000000
+/// 0.000000"`.
+#[test]
+fn an_ffmpeg_chan_with_descriptions_reads_every_label() {
+    let entry = first_entry("mp4/quicktime/qt-pcm-chan-descriptions.mov");
+    let chan = entry.quicktime_channel_layout().expect("chan");
+    assert_eq!(
+        chan.channel_layout_tag(),
+        ChannelLayoutTag::UseChannelDescriptions
+    );
+    assert_eq!(chan.channel_bitmap().bits(), 0);
+    assert_eq!(chan.declared_description_count(), 4);
+    assert!(!chan.descriptions_truncated());
+    let labels: Vec<ChannelLabel> = chan.descriptions().iter().map(|d| d.label()).collect();
+    assert_eq!(
+        labels,
+        [
+            ChannelLabel::Left,
+            ChannelLabel::LeftSurroundDirect,
+            ChannelLabel::RightSurround,
+            ChannelLabel::TopBackLeft
+        ]
+    );
+    for description in chan.descriptions() {
+        assert_eq!(description.flags(), ChannelFlags::ALL_OFF);
+        assert_eq!(description.coordinates(), [0.0; 3]);
+    }
+}
+
+/// The descriptions fixture with its count raised to nine: the atom holds four.
+#[test]
+fn a_chan_count_past_its_descriptions_is_reported_and_kept() {
+    let mut data = fixtures::read("mp4/quicktime/qt-pcm-chan-descriptions.mov");
+    let chan = data
+        .windows(BOX_TYPE_SIZE)
+        .position(|window| window == b"chan")
+        .expect("chan");
+    let count_at = chan + BOX_TYPE_SIZE + CHAN_COUNT_OFFSET;
+    assert_eq!(data[count_at..count_at + 4], 4u32.to_be_bytes());
+    data[count_at..count_at + 4].copy_from_slice(&9u32.to_be_bytes());
+    let reports: Vec<_> = damage_of(&data)
+        .into_iter()
+        .filter(|report| report.what() == "channel-layout-truncated")
+        .collect();
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    let moov = MovieBox::parse(moov_bytes(&data)).expect("moov parses");
+    let entry = entries(&moov.tracks[0]).remove(0);
+    let atom = entry.quicktime_channel_layout().expect("chan");
+    assert_eq!(atom.declared_description_count(), 9);
+    assert_eq!(atom.descriptions().len(), 4);
+    assert!(atom.descriptions_truncated());
 }
 
 /// `MP4Box -diso`: `<VexuBox Size="29" Type="vexu">` holding `<EyesBox

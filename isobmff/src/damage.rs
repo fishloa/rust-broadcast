@@ -66,6 +66,13 @@ impl Warning {
                 Some(DamageByteRange::new(offset, 0)),
                 true,
             ),
+            Self::ChannelLayoutTruncated { offset, .. } => (
+                DamageKind::MetadataUninterpreted,
+                Severity::Informational,
+                Some(*b"chan"),
+                Some(DamageByteRange::new(offset, 0)),
+                true,
+            ),
             Self::UndeclaredTrack { offset, .. } => (
                 DamageKind::MediaUnitDropped,
                 Severity::Degraded,
