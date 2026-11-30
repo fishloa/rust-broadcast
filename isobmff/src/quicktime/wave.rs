@@ -20,6 +20,8 @@ use crate::mp4esds::EsdsBox;
 pub const WAVE: [u8; BOX_TYPE_SIZE] = *b"wave";
 /// Four-CC of the format atom inside `wave`.
 pub const FRMA: [u8; BOX_TYPE_SIZE] = *b"frma";
+/// Type of the terminator atom that closes a `wave` (all zero bytes).
+pub const TERMINATOR: [u8; BOX_TYPE_SIZE] = [0; BOX_TYPE_SIZE];
 /// Four-CC of the elementary stream descriptor inside `wave`.
 pub const ESDS: [u8; BOX_TYPE_SIZE] = *b"esds";
 
@@ -40,6 +42,16 @@ pub struct WaveAtom {
 }
 
 impl WaveAtom {
+    /// Whether the atom ends with the terminator atom: an empty atom whose
+    /// type is all zero bytes (QuickTime File Format, "siDecompressionParam
+    /// atom", `private/specs-verified/apple/isobmff/qtff-2026-aperture-gmhd-wave-rawvideo.md`).
+    #[must_use]
+    pub fn has_terminator(&self) -> bool {
+        self.others
+            .last()
+            .is_some_and(|last| last.box_type == TERMINATOR && last.data.is_empty())
+    }
+
     /// Parse a whole `wave` box, header included.
     pub fn parse_box(bytes: &[u8]) -> Result<Self> {
         need_in(bytes, BOX_HEADER_MIN_SIZE, "wave")?;

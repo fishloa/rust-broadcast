@@ -2306,6 +2306,98 @@ impl Serialize for SyncSampleBox {
 }
 
 // ---------------------------------------------------------------------------
+// PartialSyncSampleBox — stps (QuickTime)
+// ---------------------------------------------------------------------------
+
+/// Four-CC of the QuickTime partial sync sample atom.
+pub const STPS: [u8; BOX_TYPE_SIZE] = *b"stps";
+
+/// Partial Sync Sample atom (`stps`) — QuickTime File Format, "Partial sync
+/// sample atom", `private/specs-verified/apple/isobmff/qtff-2026-aperture-gmhd-wave-rawvideo.md`.
+///
+/// Lists the 1-based numbers of the samples that are partial sync samples
+/// (for example an open-GOP MPEG-2 I-frame). Such samples are not listed in
+/// `stss`. The layout is that of `stss`: version, flags, an entry count and
+/// one 32-bit sample number per entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct PartialSyncSampleBox {
+    version: u8,
+    flags: u32,
+    entries: Vec<u32>,
+}
+
+impl PartialSyncSampleBox {
+    /// A version-0 atom listing `entries`.
+    #[must_use]
+    pub fn new(entries: Vec<u32>) -> Self {
+        Self {
+            version: 0,
+            flags: 0,
+            entries,
+        }
+    }
+
+    /// The atom version.
+    #[must_use]
+    pub const fn version(&self) -> u8 {
+        self.version
+    }
+
+    /// The atom flags.
+    #[must_use]
+    pub const fn flags(&self) -> u32 {
+        self.flags
+    }
+
+    /// The 1-based sample numbers of the partial sync samples.
+    #[must_use]
+    pub fn entries(&self) -> &[u32] {
+        &self.entries
+    }
+}
+
+impl<'a> Parse<'a> for PartialSyncSampleBox {
+    type Error = Error;
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        let (version, flags, entries) = parse_flat_table(
+            bytes,
+            "stps",
+            "PartialSyncSampleBox.entry_count",
+            core::mem::size_of::<u32>(),
+            |b| u32_at(b, 0),
+        )?;
+        Ok(Self {
+            version,
+            flags,
+            entries,
+        })
+    }
+}
+
+impl Serialize for PartialSyncSampleBox {
+    type Error = Error;
+    fn serialized_len(&self) -> usize {
+        flat_table_len(self.entries.len(), core::mem::size_of::<u32>())
+    }
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        serialize_flat_table(
+            buf,
+            &STPS,
+            (self.version, self.flags),
+            &self.entries,
+            core::mem::size_of::<u32>(),
+            |entry, out| {
+                let u32_len = core::mem::size_of::<u32>();
+                out[..u32_len].copy_from_slice(&entry.to_be_bytes());
+                Ok(u32_len)
+            },
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
 // CompactSampleSizeBox — stz2 (ISO/IEC 14496-12:2026 §8.7.3.3)
 // ---------------------------------------------------------------------------
 
@@ -3844,6 +3936,16 @@ impl SampleEntryVariant {
         crate::audio_boxes::ChannelLayoutBox::parse_body(&child.data).ok()
     }
 
+    /// The QuickTime audio channel layout atom (`chan`) this audio sample entry
+    /// carries, when present and well formed.
+    #[must_use]
+    pub fn quicktime_channel_layout(&self) -> Option<crate::quicktime::AudioChannelLayoutAtom> {
+        self.audio_config_boxes()?
+            .iter()
+            .find_map(crate::quicktime::AudioChannelLayoutAtom::from_child)?
+            .ok()
+    }
+
     /// The out-of-stream downmix instructions (`dmix`) this audio sample entry
     /// carries, parsed against the entry's base channel count.
     #[must_use]
@@ -4148,7 +4250,8 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
         b"PNTG" | b"SVQ1" | b"SVQ3" | b"WRLE" | b"ap4h" | b"ap4x" | b"apch" | b"apcn" | b"apco"
         | b"apcs" | b"aprh" | b"aprn" | b"civd" | b"dvh5" | b"dvh6" | b"dvhp" | b"dvi "
         | b"flic" | b"gif " | b"h261" | b"h263" | b"jpeg" | b"mjpa" | b"mjpb" | b"png "
-        | b"rle " | b"rpza" | b"tga " | b"tiff" => SampleEntryVariant::QuickTimeVideo(Box::new(
+        | b"rle " | b"rpza" | b"tga " | b"tiff" | b"2vuy" | b"yuv2" | b"v308" | b"v408"
+        | b"v216" | b"v410" | b"v210" => SampleEntryVariant::QuickTimeVideo(Box::new(
             crate::quicktime::QuickTimeVideoEntry::parse_box(box_bytes)?,
         )),
         b"samr" | b"sawb" | b"sawp" | b"sevs" => SampleEntryVariant::ThreeGppAudio(Box::new(
@@ -4302,6 +4405,8 @@ pub enum StblChild {
     Stco(ChunkOffsetBox),
     Co64(ChunkLargeOffsetBox),
     Stss(SyncSampleBox),
+    /// QuickTime partial sync sample atom (`stps`).
+    Stps(PartialSyncSampleBox),
     Stdp(crate::sample_tables_extra::DegradationPriorityBox),
     Padb(crate::sample_tables_extra::PaddingBitsBox),
     Csgp(crate::sample_groups::CompactSampleToGroupBox),
@@ -4384,6 +4489,10 @@ fn parse_stbl_children_notes(
                 Ok(b) => StblChild::Stss(b),
                 Err(_) => StblChild::Opaque(box_bytes.to_vec()),
             },
+            b"stps" => match PartialSyncSampleBox::parse(box_bytes) {
+                Ok(b) => StblChild::Stps(b),
+                Err(_) => StblChild::Opaque(box_bytes.to_vec()),
+            },
             b"stdp" => match crate::sample_tables_extra::DegradationPriorityBox::parse(box_bytes) {
                 Ok(b) => StblChild::Stdp(b),
                 Err(_) => StblChild::Opaque(box_bytes.to_vec()),
@@ -4431,6 +4540,7 @@ fn serialize_stbl_children(children: &[StblChild], buf: &mut [u8], off: &mut usi
             StblChild::Stco(b) => *off += b.serialize_into(&mut buf[*off..])?,
             StblChild::Co64(b) => *off += b.serialize_into(&mut buf[*off..])?,
             StblChild::Stss(b) => *off += b.serialize_into(&mut buf[*off..])?,
+            StblChild::Stps(b) => *off += b.serialize_into(&mut buf[*off..])?,
             StblChild::Stdp(b) => *off += b.serialize_into(&mut buf[*off..])?,
             StblChild::Padb(b) => *off += b.serialize_into(&mut buf[*off..])?,
             StblChild::Csgp(b) => *off += b.serialize_into(&mut buf[*off..])?,
@@ -4460,6 +4570,7 @@ fn stbl_children_len(children: &[StblChild]) -> usize {
             StblChild::Stco(b) => b.serialized_len(),
             StblChild::Co64(b) => b.serialized_len(),
             StblChild::Stss(b) => b.serialized_len(),
+            StblChild::Stps(b) => b.serialized_len(),
             StblChild::Stdp(b) => b.serialized_len(),
             StblChild::Padb(b) => b.serialized_len(),
             StblChild::Csgp(b) => b.serialized_len(),

@@ -59,6 +59,13 @@ impl Warning {
                 Some(DamageByteRange::new(offset, 0)),
                 true,
             ),
+            Self::UncompressedYCbCrExtensionMissing { fourcc, offset, .. } => (
+                DamageKind::MetadataUninterpreted,
+                Severity::Informational,
+                Some(fourcc),
+                Some(DamageByteRange::new(offset, 0)),
+                true,
+            ),
             Self::UndeclaredTrack { offset, .. } => (
                 DamageKind::MediaUnitDropped,
                 Severity::Degraded,
