@@ -16,16 +16,12 @@
 //! a segment with no such event.
 
 use std::collections::VecDeque;
+use std::num::NonZeroUsize;
 use std::sync::Mutex;
 
 use bytes::Bytes;
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{EventAnchor, Trunk};
-
-/// How many spliced segments one origin keeps: enough for the live edge's
-/// segments across every track, so a request for a segment already spliced
-/// for another viewer copies nothing.
-pub const SPLICED_SEGMENTS_KEPT: usize = 16;
 
 struct Spliced {
     seq: u32,
@@ -37,38 +33,44 @@ struct Spliced {
     result: Bytes,
 }
 
-/// Segments presented with their event boxes spliced in, kept per origin.
+/// Segments presented with their event boxes spliced in, kept per origin up
+/// to the capacity its owner chose.
 ///
 /// The cache never decides what a segment *is*: it only answers "this exact
-/// stored byte string, with these exact event boxes" again.
+/// stored byte string, with these exact event boxes" again. How many
+/// presentations it keeps is the caller's policy ([`Self::new`]), never this
+/// crate's.
 pub struct SplicedSegments {
     entries: Mutex<VecDeque<Spliced>>,
-}
-
-impl Default for SplicedSegments {
-    fn default() -> Self {
-        Self::with_capacity(SPLICED_SEGMENTS_KEPT)
-    }
+    capacity: NonZeroUsize,
 }
 
 impl SplicedSegments {
-    /// A cache keeping at most `capacity` segments.
+    /// A cache keeping at most `capacity` presentations, evicting the oldest
+    /// once it holds that many.
     #[must_use]
-    pub fn with_capacity(capacity: usize) -> Self {
-        let mut entries = VecDeque::new();
-        entries.reserve_exact(capacity.min(SPLICED_SEGMENTS_KEPT));
+    pub fn new(capacity: NonZeroUsize) -> Self {
         Self {
-            entries: Mutex::new(entries),
+            entries: Mutex::new(VecDeque::with_capacity(capacity.get())),
+            capacity,
         }
     }
 
-    /// How many segments the cache currently holds.
+    /// The most presentations this cache keeps.
+    #[must_use]
+    pub fn capacity(&self) -> NonZeroUsize {
+        self.capacity
+    }
+
+    /// How many presentations the cache currently holds; never more than
+    /// [`Self::capacity`].
     #[must_use]
     pub fn len(&self) -> usize {
         lock(&self.entries).len()
     }
 
-    /// Always `false`: a cache may legitimately hold nothing.
+    /// Whether the cache holds nothing: `true` before its first
+    /// [`present_segment`] and for a segment with no event to present.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -92,7 +94,7 @@ impl SplicedSegments {
 
     fn insert(&self, seq: u32, segment: Bytes, events: Vec<u8>, result: Bytes) {
         let mut entries = lock(&self.entries);
-        if entries.len() >= SPLICED_SEGMENTS_KEPT {
+        if entries.len() >= self.capacity.get() {
             entries.pop_front();
         }
         entries.push_back(Spliced {
@@ -169,6 +171,10 @@ mod tests {
     use std::sync::Arc;
     use timed_metadata::{MediaDuration, MediaTime};
 
+    /// Presentations the tests' caches keep: more than any test holds, so
+    /// eviction is only ever what a test asks for.
+    const SPLICED_TESTS_KEPT: usize = 16;
+
     fn nz(n: usize) -> NonZeroUsize {
         NonZeroUsize::new(n).expect("test capacity must be non-zero")
     }
@@ -222,13 +228,9 @@ mod tests {
     fn a_segment_without_a_resolved_scte35_event_is_served_byte_identical() {
         let trunk = trunk_with_event_capacity(4);
         let source = segment();
+        let cache = SplicedSegments::new(nz(SPLICED_TESTS_KEPT));
         assert_eq!(
-            present_segment(
-                &trunk,
-                SegmentSeq::new(1),
-                source.clone(),
-                &Default::default()
-            ),
+            present_segment(&trunk, SegmentSeq::new(1), source.clone(), &cache),
             source
         );
     }
@@ -245,7 +247,7 @@ mod tests {
         push_event(&writer, &raw);
         push_event(&writer, &raw);
         let source = segment();
-        let cache = SplicedSegments::default();
+        let cache = SplicedSegments::new(nz(SPLICED_TESTS_KEPT));
         let presented = present_segment(&trunk, SegmentSeq::new(1), source.clone(), &cache);
         assert_ne!(presented, source);
         let boundary = styp_end(&source);
@@ -278,6 +280,110 @@ mod tests {
             presented,
             "a repeated request answers from the cache with the same bytes"
         );
+    }
+
+    /// A cache hit needs the whole identity: the segment number, the exact
+    /// source bytes and the exact event set. A hit on fewer of those serves
+    /// bytes spliced for different media.
+    #[test]
+    fn the_spliced_cache_key_is_the_whole_segment_identity() {
+        let cache = SplicedSegments::new(nz(SPLICED_TESTS_KEPT));
+        let source = Bytes::from(vec![1u8, 2, 3, 4]);
+        let events = vec![9u8, 9];
+        let result = Bytes::from(vec![7u8, 7]);
+        cache.insert(4, source.clone(), events.clone(), result.clone());
+        assert_eq!(cache.get(4, &source, &events), Some(result.clone()));
+        assert_eq!(
+            cache.get(4, &Bytes::from(vec![9u8, 9, 9, 9]), &events),
+            None,
+            "the same length with different bytes is a different segment"
+        );
+        assert_eq!(
+            cache.get(4, &Bytes::from(vec![1u8, 2, 3, 4]), &events),
+            Some(result),
+            "the cache answers by value: the same bytes in another allocation hit"
+        );
+        assert_eq!(
+            cache.get(4, &source[..2], &events),
+            None,
+            "a shorter byte string is a different segment"
+        );
+        assert_eq!(cache.get(4, &source, &[0u8]), None, "different events");
+        assert_eq!(cache.get(5, &source, &events), None, "different segment");
+    }
+
+    /// The cache keeps at most `capacity` entries, evicting the oldest: it
+    /// must not grow without bound.
+    #[test]
+    fn the_spliced_cache_evicts_its_oldest_entry_at_capacity() {
+        let cache = SplicedSegments::new(nz(SPLICED_TESTS_KEPT));
+        let capacity = cache.capacity().get();
+        let sources: Vec<Bytes> = (1..=capacity as u32 + 1)
+            .map(|seq| Bytes::from(vec![seq as u8; 8]))
+            .collect();
+        for (index, source) in sources.iter().enumerate() {
+            cache.insert(
+                index as u32 + 1,
+                source.clone(),
+                Vec::new(),
+                Bytes::from(vec![0u8; 2]),
+            );
+        }
+        assert_eq!(
+            cache.get(1, &sources[0], &[]),
+            None,
+            "the oldest entry must be evicted"
+        );
+        assert!(
+            cache.get(2, &sources[1], &[]).is_some(),
+            "everything inside the kept window must still hit"
+        );
+        assert!(
+            cache
+                .get(capacity as u32 + 1, &sources[capacity], &[])
+                .is_some(),
+            "the newest entry must hit"
+        );
+        assert_eq!(
+            cache.len(),
+            capacity,
+            "the cache never exceeds its capacity"
+        );
+    }
+
+    /// The capacity is the caller's, and it is honoured: a cache holding two
+    /// evicts its oldest on the third insert.
+    #[test]
+    fn a_caller_capacity_of_two_evicts_on_the_third_insert() {
+        let cache = SplicedSegments::new(nz(2));
+        assert!(cache.is_empty(), "a fresh cache holds nothing");
+        for seq in 1..=2u32 {
+            cache.insert(
+                seq,
+                Bytes::from(vec![seq as u8; 4]),
+                Vec::new(),
+                Bytes::from(vec![0u8; 2]),
+            );
+        }
+        assert_eq!(cache.len(), 2);
+        assert!(
+            cache.get(1, &[1u8; 4], &[]).is_some(),
+            "both entries are inside a capacity of two"
+        );
+        cache.insert(
+            3,
+            Bytes::from(vec![3u8; 4]),
+            Vec::new(),
+            Bytes::from(vec![0u8; 2]),
+        );
+        assert_eq!(cache.len(), 2, "the third insert evicts before it stores");
+        assert_eq!(
+            cache.get(1, &[1u8; 4], &[]),
+            None,
+            "the oldest is the one evicted"
+        );
+        assert!(cache.get(2, &[2u8; 4], &[]).is_some());
+        assert!(cache.get(3, &[3u8; 4], &[]).is_some());
     }
 
     #[test]

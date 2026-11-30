@@ -22,6 +22,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `server::event`: `segment_event_boxes` and `present_segment`, the inband
   SCTE-35 `emsg` step — the resolved events of a segment spliced in after its
   `styp`, with `SplicedSegments` holding the presentations already produced.
+  `SplicedSegments::new` takes the capacity its owner chose (a
+  `NonZeroUsize`, honoured on every insert) rather than defaulting to this
+  crate's own bound; there is no `Default` and no `SPLICED_SEGMENTS_KEPT`.
 
 ### Changed
 

@@ -343,10 +343,22 @@ fn present_segment(
     ))
 }
 
+/// How many spliced segments a program keeps: enough for the live edge's
+/// segments across every track, so a request for a segment already spliced
+/// for another viewer copies nothing.
+pub(crate) const SPLICED_SEGMENTS_KEPT: usize = 16;
+
 /// Segments with their SCTE-35 `emsg` boxes spliced in, kept per program so a
 /// request does not copy the whole segment again for a segment and event set
 /// already served.
 pub(crate) type SplicedSegments = hls_runtime::server::event::SplicedSegments;
+
+/// A spliced-segment cache keeping this program's [`SPLICED_SEGMENTS_KEPT`].
+pub(crate) fn spliced_segments() -> SplicedSegments {
+    SplicedSegments::new(
+        std::num::NonZeroUsize::new(SPLICED_SEGMENTS_KEPT).unwrap_or(std::num::NonZeroUsize::MIN),
+    )
+}
 
 /// Serve a not-yet-closed whole-segment filename (`seg-{track}-{seq}.m4s`)
 /// over **HTTP chunked transfer-encoding**, streaming the parts of the segment
@@ -1009,7 +1021,7 @@ mod tests {
     fn a_segment_is_spliced_once_for_repeated_requests() {
         const REQUESTS: usize = 8;
         let trunk = event_trunk();
-        let cache = SplicedSegments::default();
+        let cache = spliced_segments();
         let styp = [
             0u8, 0, 0, 12, b's', b't', b'y', b'p', b'm', b's', b'd', b'h',
         ];
@@ -1051,7 +1063,7 @@ mod tests {
         let body = HlsBody::Resource(Bytes::from(seg_bytes));
         let result = present_segment(
             &trunk,
-            &SplicedSegments::default(),
+            &spliced_segments(),
             "seg-1-1.m4s",
             Container::Fmp4,
             body,
@@ -1127,7 +1139,7 @@ mod tests {
         seg_bytes.extend_from_slice(b"moof_placeholder");
         let result = present_segment(
             &trunk,
-            &SplicedSegments::default(),
+            &spliced_segments(),
             "seg-1-1.m4s",
             Container::Fmp4,
             HlsBody::Resource(Bytes::from(seg_bytes)),
@@ -1174,7 +1186,7 @@ mod tests {
         let init_body = HlsBody::Resource(Bytes::from(vec![0xAA; 8]));
         let init_result = present_segment(
             &trunk,
-            &SplicedSegments::default(),
+            &spliced_segments(),
             "init-1.mp4",
             Container::Fmp4,
             init_body,
@@ -1190,7 +1202,7 @@ mod tests {
         ]));
         let seg_result = present_segment(
             &trunk,
-            &SplicedSegments::default(),
+            &spliced_segments(),
             "seg-1-2.m4s",
             Container::Fmp4,
             seg_body,
@@ -1503,7 +1515,7 @@ mod tests {
         let body = HlsBody::Resource(Bytes::from(seg_bytes.clone()));
         let spliced = present_segment(
             &trunk,
-            &SplicedSegments::default(),
+            &spliced_segments(),
             "seg-1-1.m4s",
             Container::Fmp4,
             body,
@@ -1574,7 +1586,7 @@ mod tests {
         let body = HlsBody::Resource(Bytes::from(seg_bytes.clone()));
         let spliced = present_segment(
             &trunk,
-            &SplicedSegments::default(),
+            &spliced_segments(),
             "seg-1-1.m4s",
             Container::Fmp4,
             body,

@@ -799,7 +799,7 @@ impl ProgramServing {
             ll_hls,
             dash,
             dash_cursor: Mutex::new(dash_cursor),
-            spliced: Default::default(),
+            spliced: crate::origin::resource::spliced_segments(),
             smooth: std::sync::OnceLock::new(),
             tracks_active: std::sync::atomic::AtomicBool::new(true),
             route_name: route_name.to_string(),
