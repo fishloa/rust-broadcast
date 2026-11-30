@@ -49,3 +49,5 @@ mod tls_provider;
 mod tls_provider_data;
 mod truncation;
 mod truncation_data;
+mod unreferenced_deps;
+mod unreferenced_deps_data;
