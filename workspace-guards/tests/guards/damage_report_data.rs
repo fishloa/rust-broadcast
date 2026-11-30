@@ -81,7 +81,8 @@ pub const READERS: &[Reader] = &[
     // Lane rz2 converted the ISO BMFF readers: `Warning`, `ImageFinding` and
     // `BrandFinding` convert to a `Damage`, `Reader::step` publishes
     // `Step::Damage` and `ItemReader::step` publishes `ItemStep::Damage`.
-    // `CmafBrandFinding` (lane fb) converts the same way as `BrandFinding`.
+    // `CmafBrandFinding` (lane fb) converts the same way as `BrandFinding`, and
+    // so does `UncompressedYCbCrFinding` (#4258, lane g1).
     Reader {
         name: "isobmff",
         reports: &[
@@ -89,6 +90,7 @@ pub const READERS: &[Reader] = &[
             "ImageFinding",
             "BrandFinding",
             "CmafBrandFinding",
+            "UncompressedYCbCrFinding",
         ],
     },
     // Lane rz1 converted the Matroska/WebM reader: `Warning` converts to a

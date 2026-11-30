@@ -21,6 +21,9 @@ pub mod handshake_sm;
 #[cfg(feature = "crypto")]
 #[cfg_attr(docsrs, doc(cfg(feature = "crypto")))]
 pub mod km_refresh;
+#[cfg(feature = "link")]
+#[cfg_attr(docsrs, doc(cfg(feature = "link")))]
+pub mod link;
 pub mod listener;
 pub mod livecc;
 pub mod packet;
@@ -38,6 +41,12 @@ pub mod io;
 pub use caller::{CallerHandshake, CallerHandshakeState};
 pub use error::{Error, Result};
 pub use handshake_sm::{HandshakeConfig, HandshakeOutput, NegotiatedParams, RejectionReason};
+#[cfg(feature = "link")]
+#[cfg_attr(docsrs, doc(cfg(feature = "link")))]
+pub use link::{
+    CallerLink, CallerParams, Delivered, DeliveredItem, Link, LinkCounts, LinkEnd, LinkSetup,
+    Payload,
+};
 pub use listener::{ListenerHandshake, ListenerHandshakeState};
 pub use packet::SrtPacket;
 pub use rendezvous::{RendezvousHandshake, RendezvousHandshakeState, RendezvousRole};

@@ -733,7 +733,79 @@ fn prove_jp2_box(code: &str) -> Option<std::result::Result<(), String>> {
     })
 }
 
+/// One minimal instance of each #4258 lane g4 box, parsed and written back.
+fn g4_box_bytes(code: &str) -> Option<Vec<u8>> {
+    Some(match code {
+        "SmDm" => boxed("SmDm", &full(0, 0, &[0u8; 24])),
+        "CoLL" => boxed("CoLL", &full(0, 0, &[0u8; 4])),
+        "dmlp" => boxed("dmlp", &[0u8; 10]),
+        "pcmC" => boxed("pcmC", &full(0, 0, &[1, 16])),
+        "silb" => boxed("silb", &full(0, 0, &[0, 0, 0, 0, 0])),
+        "st3d" => boxed("st3d", &full(0, 0, &[0])),
+        "sv3d" => boxed("sv3d", &boxed("svhd", &full(0, 0, b"x\0"))),
+        "udts" => boxed("udts", &[0, 0, 0, 0, 0, 0, 0, 0]),
+        "dvc1" => boxed("dvc1", &[0xC0, 0, 0, 0, 0, 0, 0]),
+        "iacb" => boxed("iacb", &[1, 0]),
+        "glbl" => boxed("glbl", &[0, 0, 0, 0]),
+        "svhd" => boxed("svhd", &full(0, 0, b"x\0")),
+        "proj" => boxed("proj", &boxed("prhd", &full(0, 0, &[0u8; 12]))),
+        "prhd" => boxed("prhd", &full(0, 0, &[0u8; 12])),
+        "equi" => boxed("equi", &full(0, 0, &[0u8; 16])),
+        "cbmp" => boxed("cbmp", &full(0, 0, &[0u8; 8])),
+        "mshp" => boxed("mshp", &full(0, 0, &[0, 0, 0, 0, b'r', b'a', b'w', b' '])),
+        "emib" => boxed(
+            "emib",
+            &full(0, 0, &[&[0u8; 20][..], b"urn:x\0\0"].concat()),
+        ),
+        "emeb" => boxed("emeb", &[]),
+        _ => return None,
+    })
+}
+
+fn g4_round_trip<T>(bytes: &[u8]) -> std::result::Result<(), String>
+where
+    T: for<'a> broadcast_core::Parse<'a, Error = isobmff::error::Error>
+        + broadcast_core::Serialize<Error = isobmff::error::Error>,
+{
+    let parsed = T::parse(bytes).map_err(|e| format!("{e:?}"))?;
+    if bytes_of(&parsed) != bytes {
+        return Err("no byte-exact round trip".to_string());
+    }
+    Ok(())
+}
+
+fn prove_g4_box(code: &str) -> std::result::Result<(), String> {
+    use isobmff::{dts_uhd, event_track, ffv1, iamf, pcm, spherical, truehd, vc1, vp_codec};
+    let bytes = g4_box_bytes(code).ok_or_else(|| format!("no g4 builder for {code:?}"))?;
+    match code {
+        "SmDm" => g4_round_trip::<vp_codec::VpMasteringDisplayMetadataBox>(&bytes),
+        "CoLL" => g4_round_trip::<vp_codec::VpContentLightLevelBox>(&bytes),
+        "dmlp" => g4_round_trip::<truehd::MlpSpecificBox>(&bytes),
+        "pcmC" => g4_round_trip::<pcm::PcmConfigBox>(&bytes),
+        "silb" => g4_round_trip::<event_track::SchemeIdListBox>(&bytes),
+        "st3d" => g4_round_trip::<spherical::Stereoscopic3dBox>(&bytes),
+        "sv3d" => g4_round_trip::<spherical::SphericalVideoBox>(&bytes),
+        "udts" => g4_round_trip::<dts_uhd::DtsUhdSpecificBox>(&bytes),
+        "dvc1" => g4_round_trip::<vc1::Vc1SpecificBox>(&bytes),
+        "iacb" => g4_round_trip::<iamf::IaConfigurationBox>(&bytes),
+        "glbl" => g4_round_trip::<ffv1::Ffv1ConfigurationBox>(&bytes),
+        "svhd" => g4_round_trip::<spherical::SphericalVideoHeaderBox>(&bytes),
+        "proj" => g4_round_trip::<spherical::ProjectionBox>(&bytes),
+        "prhd" => g4_round_trip::<spherical::ProjectionHeaderBox>(&bytes),
+        "equi" => g4_round_trip::<spherical::EquirectangularProjectionBox>(&bytes),
+        "cbmp" => g4_round_trip::<spherical::CubemapProjectionBox>(&bytes),
+        "mshp" => g4_round_trip::<spherical::MeshProjectionBox>(&bytes),
+        "emib" => g4_round_trip::<event_track::EventMessageInstanceBox>(&bytes),
+        "emeb" => g4_round_trip::<event_track::EventMessageEmptyBox>(&bytes),
+        other => Err(format!("no g4 proof for {other:?}")),
+    }
+    .map_err(|e| format!("{code}: {e}"))
+}
+
 fn prove_box(code: &str) -> std::result::Result<(), String> {
+    if g4_box_bytes(code).is_some() {
+        return prove_g4_box(code);
+    }
     if let Some(result) = prove_jp2_box(code) {
         return result;
     }
@@ -861,12 +933,13 @@ const VISUAL_ENTRIES: &[&str] = &[
     "icpv", "dav1", "dva1", "dvav", "mvc1", "mvc2", "mvc3", "mvc4", "svc1", "svc2", "svcM", "mvd1",
     "mvd2", "mvd3", "mvd4", "a3d1", "a3d2", "a3d3", "a3d4", "hvc2", "hev2", "hvt1", "lhv1", "lht1",
     "hvc3", "hev3", "hvt2", "hvt3", "lhe1", "evc1", "evm1", "evs1", "evs2", "mjpg", "vvs1", "vvcN",
+    "vp08", "FFV1", "vc-1",
 ];
 const AUDIO_ENTRIES: &[&str] = &[
     "mp4a", "enca", "ac-3", "ec-3", "ac-4", "Opus", "fLaC", "mha1", "mha2", "mhm1", "mhm2", "dtsc",
     "dtsh", "dtsl", "dtse", "lpcm", "in24", "in32", "sowt", "twos", "raw", "fl32", "fl64", "ima4",
     "ulaw", "alaw", "NONE", "QDM2", "QDMC", "Qclp", "agsm", "vdva", "samr", "sawb", "sawp", "sevs",
-    "resa", "icpa",
+    "resa", "icpa", "iamf", "dtsx", "dtsy", "mlpa", "ipcm", "fpcm",
 ];
 const HINT_ENTRIES: &[&str] = &[
     "rtp", "srtp", "rrtp", "rsrp", "rtcp", "stcp", "prtp", "rm2t", "sm2t", "pm2t", "fdp",
@@ -936,6 +1009,30 @@ fn sample_entry_bytes(code: &str) -> Result<Vec<u8>, String> {
         "ixse" | "mlix" => {
             return Ok(bytes_of(&dvb_index_entry(code)));
         }
+        "sevc" | "secb" | "secw" | "sqcp" | "ssmv" | "svmr" => {
+            return Ok(bytes_of(&isobmff::threegpp2::SpeechSampleEntry::new(
+                speech_box(code)?,
+                8000,
+            )));
+        }
+        "dims" => {
+            return Ok(bytes_of(&isobmff::dims::DimsSampleEntry::new(
+                scene_config(),
+            )));
+        }
+        "tx3g" => {
+            use isobmff::timed_text::{
+                BoxRecord, FontRecord, FontTableBox, Justification, StyleRecord, TextSampleEntry,
+            };
+            return Ok(bytes_of(&TextSampleEntry::new(
+                Justification::Centre,
+                Justification::End,
+                [0, 0, 0, 0xFF],
+                BoxRecord::default(),
+                StyleRecord::default(),
+                FontTableBox::new(vec![FontRecord::new(1, b"Serif")]),
+            )));
+        }
         "uncv" => {
             let mut body = vec![0u8; 78];
             body.extend_from_slice(&bytes_of(&isobmff::uncv::ComponentDefinitionBox::new(
@@ -958,7 +1055,7 @@ fn sample_entry_bytes(code: &str) -> Result<Vec<u8>, String> {
             "hvc1" | "hev1" | "dvh1" | "dvhe" => boxed("hvcC", &[0u8; 23]),
             "vvc1" | "vvi1" => boxed("vvcC", &[0u8; 32]),
             "av01" | "dav1" => boxed("av1C", &[0x80, 0, 0, 0]),
-            "vp09" => boxed("vpcC", &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            "vp09" | "vp08" => boxed("vpcC", &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
             "rgan" => bytes_of(&isobmff::region::RegionTrackConfigBox::new(1, 1)),
             "mp4v" => bytes_of(&isobmff::mp4esds::EsdsBox::new(
                 isobmff::mp4esds::ESDescriptor::new(1, 0, None, None),
@@ -977,6 +1074,40 @@ fn sample_entry_bytes(code: &str) -> Result<Vec<u8>, String> {
         body.extend_from_slice(&boxed(cfg, payload));
     }
     Ok(boxed(code, &body))
+}
+
+fn speech_box(code: &str) -> Result<isobmff::threegpp2::SpeechSpecificBox, String> {
+    use isobmff::threegpp2::{
+        DecSpecificInfo, SpeechCodec, SpeechDecSpecStruc, SpeechSpecificBox, VmrDecSpecStruc,
+        VmrSamplingFrequency,
+    };
+    let fourcc: [u8; 4] = code.as_bytes().try_into().map_err(|_| code.to_string())?;
+    let codec = SpeechCodec::from_entry_fourcc(fourcc)
+        .or_else(|| SpeechCodec::from_decoder_fourcc(fourcc))
+        .ok_or_else(|| format!("{code:?} is not a 3GPP2 code"))?;
+    let info = if codec == SpeechCodec::VmrWb {
+        DecSpecificInfo::Vmr(VmrDecSpecStruc::new(
+            *b"VXYZ",
+            0,
+            0x0007,
+            VmrSamplingFrequency::Wideband16kHz,
+            1,
+        ))
+    } else {
+        DecSpecificInfo::Speech(SpeechDecSpecStruc::new(*b"VXYZ", 0, 1))
+    };
+    SpeechSpecificBox::new(codec, info).map_err(|e| format!("{code}: {e:?}"))
+}
+
+fn scene_config() -> isobmff::dims::SceneConfigurationBox {
+    isobmff::dims::SceneConfigurationBox::new(
+        10,
+        20,
+        0,
+        isobmff::dims::DimsStreamType::Primary,
+        isobmff::dims::ContainsRedundant::Main,
+    )
+    .expect("dimC")
 }
 
 fn prove_sample_entry(code: &str) -> std::result::Result<(), String> {
@@ -1114,6 +1245,7 @@ fn property_bytes(code: &str) -> Option<Vec<u8>> {
                 scheme_type: *b"cenc",
                 scheme_version: 0,
                 scheme_uri: None,
+                trailing: Vec::new(),
             },
         )),
         "stvi" => bytes_of(&isobmff::track_desc::StereoVideoBox::new(0, vec![])),
@@ -1179,6 +1311,7 @@ fn config_body(bytes: &[u8]) -> &[u8] {
 
 fn config_bytes(code: &str) -> std::result::Result<Vec<u8>, String> {
     let bytes = match code {
+        "vexu" => boxed("vexu", &boxed("eyes", &boxed("stri", &full(0, 0, &[0x03])))),
         "av1C" => boxed("av1C", &[0x80, 0, 0, 0]),
         "vpcC" => {
             let mut body = vec![1, 0, 0, 0];
@@ -1206,6 +1339,14 @@ fn config_bytes(code: &str) -> std::result::Result<Vec<u8>, String> {
                 vec![],
             )),
         ),
+        "devc" | "decb" | "decw" | "dqcp" | "dsmv" | "dvmr" => bytes_of(&speech_box(code)?),
+        "dimC" => bytes_of(&scene_config()),
+        "diST" => bytes_of(&isobmff::dims::DimsScriptTypesBox::new(
+            "application/ecmascript",
+        )),
+        "ftab" => bytes_of(&isobmff::timed_text::FontTableBox::new(vec![
+            isobmff::timed_text::FontRecord::new(1, b"Serif"),
+        ])),
         "esds" => bytes_of(&isobmff::mp4esds::EsdsBox::new(
             isobmff::mp4esds::ESDescriptor::new(1, 0, None, None),
         )),
@@ -1216,6 +1357,7 @@ fn config_bytes(code: &str) -> std::result::Result<Vec<u8>, String> {
                 scheme_type: *b"cenc",
                 scheme_version: 0,
                 scheme_uri: None,
+                trailing: Vec::new(),
             },
         )),
         "dvcC" | "dvvC" => boxed(code, &[0u8; 24]),
@@ -1287,6 +1429,12 @@ fn prove_sample_entry_box(code: &str) -> std::result::Result<(), String> {
             isobmff::mpegh::MHADecoderConfigurationRecord::parse(config_body(&bytes)).map(|_| ())
         }
         "esds" => isobmff::mp4esds::EsdsBox::parse_box(&bytes).map(|_| ()),
+        "devc" | "decb" | "decw" | "dqcp" | "dsmv" | "dvmr" => {
+            isobmff::threegpp2::SpeechSpecificBox::parse(&bytes).map(|_| ())
+        }
+        "dimC" => isobmff::dims::SceneConfigurationBox::parse(&bytes).map(|_| ()),
+        "diST" => isobmff::dims::DimsScriptTypesBox::parse(&bytes).map(|_| ()),
+        "ftab" => isobmff::timed_text::FontTableBox::parse(&bytes).map(|_| ()),
         "scrb" => isobmff::scheme::ScrambleSchemeInfoBox::parse(&bytes).map(|_| ()),
         "dvcC" | "dvvC" => {
             isobmff::dovi::DoviDecoderConfigurationRecord::parse(config_body(&bytes)).map(|_| ())
@@ -1301,6 +1449,14 @@ fn prove_sample_entry_box(code: &str) -> std::result::Result<(), String> {
             .map(|_| ()),
         "m4ds" => isobmff::mp4esds::Mpeg4ExtensionDescriptorsBox::parse_box(&bytes).map(|_| ()),
         "fiel" => isobmff::visual_ext::FieldHandlingBox::parse(config_body(&bytes)).map(|_| ()),
+        "vexu" => {
+            isobmff::quicktime::VideoExtendedUsageBox::parse(config_body(&bytes)).and_then(|vexu| {
+                vexu.stereo_view()
+                    .and_then(|eyes| eyes.information())
+                    .map(|_| ())
+                    .ok_or(isobmff::error::Error::InvalidInput("vexu without stri"))
+            })
+        }
         "auxi" => isobmff::image_sequence::AuxiliaryTypeInfoBox::parse(&bytes).map(|_| ()),
         "clli" => isobmff::hdr_boxes::ContentLightLevel::parse(config_body(&bytes)).map(|_| ()),
         "mdcv" => {
@@ -1309,6 +1465,8 @@ fn prove_sample_entry_box(code: &str) -> std::result::Result<(), String> {
         "hvtC" | "lhvC" | "vvnC" | "seib" | "vsib" | "3sib" | "qlif" | "svmC" => {
             return prove_nalu_entry_box(code, &bytes);
         }
+        "SmDm" | "CoLL" | "dmlp" | "pcmC" | "silb" | "st3d" | "sv3d" | "udts" | "dvc1" | "iacb"
+        | "glbl" => return prove_g4_box(code),
         _ => Err(isobmff::error::Error::InvalidInput(
             "no sample-entry-box proof",
         )),

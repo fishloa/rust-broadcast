@@ -268,7 +268,7 @@ fn real_fixture_pat_pmt_schedule_round_trips_through_simux() {
     // Every PMT and the PAT a real mux carries, scheduled by `SiMux` and
     // reassembled, must come out byte-identical (#2763).
     let buf = fs::read(fixture_path()).expect("read fixture");
-    let mut mux = mpeg_ts::mux::SiMux::new();
+    let mut mux = dvb_si::mux::SiMux::new();
     let mut registered = 0usize;
     for raw_pid in [0x0000u16, 0x1000] {
         let pid = Pid::try_new(raw_pid).expect("13-bit pid");
@@ -282,7 +282,7 @@ fn real_fixture_pat_pmt_schedule_round_trips_through_simux() {
             }
         }
         if let Some(bytes) = reasm.pop_section() {
-            mux.upsert(pid, bytes.to_vec(), mpeg_ts::mux::PAT_MAX_INTERVAL)
+            mux.upsert(pid, bytes.to_vec(), dvb_si::mux::PAT_MAX_INTERVAL)
                 .expect("fixture section is schedulable");
             registered += 1;
         }

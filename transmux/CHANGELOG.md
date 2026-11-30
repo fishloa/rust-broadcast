@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+- `smooth::TfxdBox`, `smooth::TFXD_UUID` (and their root re-exports) and
+  `smooth_fragment::PIFF_SAMPLE_ENCRYPTION_UUID`: the boxes are typed in
+  `isobmff` (`isobmff::smooth::{TfxdBox, TFXD_UUID}`,
+  `isobmff::piff::PIFF_SAMPLE_ENCRYPTION_UUID`), which `SmoothSegmenter` and
+  `smooth_fragment::fragment_tfxd` now use. `fragment_tfxd` returns the
+  `isobmff` type, whose times are read through `fragment_absolute_time()` and
+  `fragment_duration()` (#4246, #4258).
+
+### Added
+- `rtp::RtpClockOrigin`: a per-connection RTP clock (SSRC plus start instant),
+  with `timestamp`/`timestamp_after` giving RFC 2250 §2's 90 kHz timestamp
+  from an elapsed `Duration` / an `Instant`, wrapping at 32 bits.
+- `rtp::mp2t_rows`: one send's TS bytes packetised into RFC 2250 §2 rows of at
+  most seven, whole rows sharing the caller's timestamp and a short trailing
+  row taking its own.
+- `rtp::mp2t_rtpmap`: the static MP2T payload type on its 90 kHz clock.
 ### Breaking
 - `flv` keeps only the IR bridge: the FLV tag-body syntax (typed video and
   audio tag headers, `read_si24`, `OnMetadata`/`parse_on_metadata`) is now
@@ -14,8 +31,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   source's script tag and stated file size as well
   (`tracks, duration, source, file_size`), and `StreamingFlvDemux::on_metadata`
   returns `rtmp_runtime::flv::OnMetadata`.
-
-### Added
 - `publish_tracks`: the `TrackSpec` to `rtmp_runtime::flv::PublishTrack`
   conversion an RTMP publish needs, with a typed `FlvError::Codec` when an
   `avcC` cannot be serialised or an AAC `esds` has no DecoderSpecificInfo
@@ -117,6 +132,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- The MISB ST 0601 decoder is gone from this crate, together with its
+  `motion-imagery-metadata` feature. The `klv` module (the UAS Datalink Local
+  Set type, its item type, the Universal Label and tag constants, the checksum
+  and the BER-OID key codec) and its crate-root re-exports, the ST 0601 payload
+  plug-in and the typed item-value accessor on the item type are removed.
+  ST 0601 now comes from the third-party `misb` crate alone (the framing and
+  the local-set decode), reached through `media-doctor`'s plugin for the
+  read-out; the workspace keeps no ST 0601 code. KLV-over-RTP
+  (`packetise_klv`/`depacketise_klv`, RFC 6597) and `Error::Klv` are
+  unchanged.
+- `live_join::RapKind` moves to `broadcast_bitstream::RapKind` (with its
+  classifier `rap_kind_of_access_unit`, the SEI fields `AvcRecoveryPoint` and
+  `is_leading_picture`); it is no longer re-exported here.
+  `RapKind::RecoveryPoint` becomes a tuple variant holding that `AvcRecoveryPoint`
+  rather than inline fields.
 - `sample_aes::ExtXKey`, `sample_aes::HlsEncryptionMethod` and
   `sample_aes::format_iv` are removed. The `#EXT-X-KEY` tag is HLS playlist
   syntax, so `broadcast-hls` renders it (`MediaKey`, i.e. `SessionKey`, and

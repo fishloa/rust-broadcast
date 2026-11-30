@@ -58,9 +58,6 @@ pub mod whip;
 
 use broadcast_common::timeouts::Timeouts;
 use std::time::Duration;
-use transmux::TrackId;
-use transmux::pipeline::CodecConfig;
-use transmux::rtp::RtpMediaKind;
 
 pub(crate) use crate::secure_random::seed_entropy;
 
@@ -127,6 +124,46 @@ pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// normal packet cadence (even a low-bitrate stream sends *something* well
 /// within 30 s) while still bounding a genuinely dead connection.
 pub const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// A pull route's first reconnect wait when the configuration sets none: half
+/// a second, so a source that comes back quickly is re-connected quickly.
+pub const DEFAULT_RECONNECT_FIRST_WAIT: Duration = Duration::from_millis(500);
+
+/// The cap on a pull route's reconnect wait when the configuration sets none:
+/// half a minute, long enough that a source that is down stays dialled at a
+/// human pace rather than in a storm.
+pub const DEFAULT_RECONNECT_MAX_WAIT: Duration = Duration::from_secs(30);
+
+/// The factor a pull route's reconnect wait grows by when the configuration
+/// sets none: every failed attempt doubles it, up to
+/// [`DEFAULT_RECONNECT_MAX_WAIT`].
+pub const DEFAULT_RECONNECT_GROWTH: f64 = 2.0;
+
+/// A pull route's supervisor reconnect pacing:
+/// `multimux::Backoff`'s schedule bounds, none of which this crate
+/// chooses for the host.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ReconnectPacing {
+    /// The first reconnect's wait.
+    pub first_wait: Duration,
+    /// The cap on every later wait.
+    pub max_wait: Duration,
+    /// The factor each wait grows by.
+    pub growth: f64,
+    /// How long a connection must stay up before its series restarts.
+    pub healthy: Duration,
+}
+
+impl Default for ReconnectPacing {
+    fn default() -> Self {
+        Self {
+            first_wait: DEFAULT_RECONNECT_FIRST_WAIT,
+            max_wait: DEFAULT_RECONNECT_MAX_WAIT,
+            growth: DEFAULT_RECONNECT_GROWTH,
+            healthy: crate::config::DEFAULT_HEALTHY_CONNECTION,
+        }
+    }
+}
 
 /// The ingest [`Timeouts`] a [`crate::config::Config`] selects (issue #663 P5,
 /// audit-ingest #3), shared by every source kind so `Config` needs two
@@ -454,6 +491,7 @@ mod driver_progress_tests {
     };
     use media_plane::trunk::TrunkConfig;
     use std::collections::HashSet;
+    use transmux::TrackId;
 
     fn nz(n: usize) -> std::num::NonZeroUsize {
         std::num::NonZeroUsize::new(n).unwrap()
@@ -776,6 +814,7 @@ mod advance_route_tests {
     use media_plane::ingress::IngestDriver;
     use media_plane::ts_session::TsIngestSession;
     use media_plane::ts_session::test_support::{build_ts_bytes, handshake, trunk_config};
+    use transmux::TrackId;
 
     /// MUTATION VERIFIED: changing `advance_route`'s body to call only
     /// `report_driver_progress` (dropping the
@@ -822,34 +861,6 @@ mod advance_route_tests {
             "advance_route must also turn samples into a real, servable init segment"
         );
     }
-}
-
-/// Per-track init derived from an SDP (RTSP's DESCRIBE body, or the
-/// out-of-band SDP configured for [`rtp_udp::RtpUdpRoute`]).
-#[derive(Debug, Clone)]
-pub struct TrackInit {
-    /// 1-based track id used across the segmenter + playlist URIs.
-    pub track_id: TrackId,
-    /// Payload kind (H.264 / AAC).
-    pub kind: RtpMediaKind,
-    /// Codec config built from the SDP fmtp.
-    pub config: CodecConfig,
-    /// RTP clock rate (Hz) = IR timescale.
-    pub clock_rate: broadcast_core::timescale::Timescale,
-    /// Per-media `a=control` URL suffix for SETUP (RTSP only; unused by
-    /// [`rtp_udp::RtpUdpRoute`], which has no control plane).
-    pub control: Option<String>,
-    /// Interleaved RTP channel assigned to this media (RTCP = channel + 1).
-    /// RTSP-only framing; unused by [`rtp_udp::RtpUdpRoute`].
-    pub channel: u8,
-    /// The media's declared RTP payload type (`m=<kind> <port> <proto>
-    /// <fmt>`, RFC 4566 §5.14) — the only signal a raw RTP/UDP source has to
-    /// route an incoming packet to its track (there is no interleaved
-    /// channel framing outside RTSP). RTSP ignores this field today (it
-    /// routes by interleaved channel instead) but it is populated
-    /// identically for both ingest paths since both go through the same
-    /// [`sdp::parse_tracks_multimux`].
-    pub payload_type: u8,
 }
 
 /// An ingest source that can be identified by name (e.g. for logging/metrics).

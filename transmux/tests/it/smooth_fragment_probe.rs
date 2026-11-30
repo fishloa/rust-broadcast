@@ -1,9 +1,9 @@
 //! Encrypted-fragment and track-id probes (`transmux::smooth_fragment`) on real and
 //! hand-damaged fragments.
 
+use isobmff::piff::PIFF_SAMPLE_ENCRYPTION_UUID;
 use transmux::smooth_fragment::{
-    FragmentState, PIFF_SAMPLE_ENCRYPTION_UUID, fragment_state, fragment_track_id,
-    manifest_declares_protection,
+    FragmentState, fragment_state, fragment_track_id, manifest_declares_protection,
 };
 
 fn fragment_looks_encrypted(bytes: &[u8]) -> bool {

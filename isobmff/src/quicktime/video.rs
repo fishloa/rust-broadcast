@@ -7,7 +7,10 @@
 //! once here and records which code the entry carried.
 //!
 //! Source: `private/specs-verified/apple/isobmff/quicktime-file-format-2001.md`,
-//! "Video Sample Description" and "Video sample data".
+//! "Video Sample Description" and "Video sample data", and
+//! `private/specs-verified/apple/isobmff/qtff-2026-aperture-gmhd-wave-rawvideo.md`,
+//! "video sample description" and "video sample description extensions"; the
+//! uncompressed Y'CbCr codes follow Apple TN2162 (see [`super::raw_video`]).
 
 use alloc::vec::Vec;
 use broadcast_core::Serialize;
@@ -18,8 +21,13 @@ use crate::box_types::{
     BOX_HEADER_MIN_SIZE, BOX_TYPE_OFFSET, BOX_TYPE_SIZE, box_len, compact_form, write_box_header,
 };
 use crate::error::{Error, Result};
+use crate::quicktime::raw_video::{UncompressedYCbCrFinding, UncompressedYCbCrFormat};
+use crate::quicktime::video_ext::{ChromaBox, GammaLevelBox, SignificantBitsBox, VideoExtension};
 use crate::sample_entries::{
     SAMPLE_ENTRY_RESERVED_LEN, VISUAL_SAMPLE_ENTRY_SIZE, VisualSampleEntryFields,
+};
+use crate::visual_ext::{
+    CleanApertureBox, ColourInformationBox, FieldHandlingBox, PixelAspectRatioBox,
 };
 
 /// Fewest bytes a QuickTime video entry can have: the box header and the
@@ -95,6 +103,117 @@ impl QuickTimeVideoEntry {
             visual,
             children,
         })
+    }
+
+    /// Each child that is a video sample description extension (`colr`,
+    /// `fiel`, `pasp`, `clap`, `gama`, `sgbt`, `chrm`), typed on demand in
+    /// child order; a child that does not follow its syntax yields its error
+    /// and stays verbatim in [`Self::children`].
+    pub fn extensions(&self) -> impl Iterator<Item = Result<VideoExtension>> + '_ {
+        self.children.iter().filter_map(VideoExtension::from_child)
+    }
+
+    fn first_extension<T>(&self, pick: impl Fn(VideoExtension) -> Option<T>) -> Option<T> {
+        self.extensions().filter_map(|ext| ext.ok()).find_map(pick)
+    }
+
+    /// The first well-formed `colr`.
+    #[must_use]
+    pub fn colr(&self) -> Option<ColourInformationBox> {
+        self.first_extension(|ext| match ext {
+            VideoExtension::Colr(b) => Some(b),
+            _ => None,
+        })
+    }
+
+    /// The first well-formed `fiel`.
+    #[must_use]
+    pub fn fiel(&self) -> Option<FieldHandlingBox> {
+        self.first_extension(|ext| match ext {
+            VideoExtension::Fiel(b) => Some(b),
+            _ => None,
+        })
+    }
+
+    /// The first well-formed `pasp`.
+    #[must_use]
+    pub fn pasp(&self) -> Option<PixelAspectRatioBox> {
+        self.first_extension(|ext| match ext {
+            VideoExtension::Pasp(b) => Some(b),
+            _ => None,
+        })
+    }
+
+    /// The first well-formed `clap`.
+    #[must_use]
+    pub fn clap(&self) -> Option<CleanApertureBox> {
+        self.first_extension(|ext| match ext {
+            VideoExtension::Clap(b) => Some(b),
+            _ => None,
+        })
+    }
+
+    /// The first well-formed `gama`.
+    #[must_use]
+    pub fn gama(&self) -> Option<GammaLevelBox> {
+        self.first_extension(|ext| match ext {
+            VideoExtension::Gama(b) => Some(b),
+            _ => None,
+        })
+    }
+
+    /// The first well-formed `sgbt`.
+    #[must_use]
+    pub fn sgbt(&self) -> Option<SignificantBitsBox> {
+        self.first_extension(|ext| match ext {
+            VideoExtension::Sgbt(b) => Some(b),
+            _ => None,
+        })
+    }
+
+    /// The first well-formed `chrm`.
+    #[must_use]
+    pub fn chrm(&self) -> Option<ChromaBox> {
+        self.first_extension(|ext| match ext {
+            VideoExtension::Chrm(b) => Some(b),
+            _ => None,
+        })
+    }
+
+    /// The Apple TN2162 uncompressed Y'CbCr format this entry's code names.
+    #[must_use]
+    pub const fn uncompressed_ycbcr_format(&self) -> Option<UncompressedYCbCrFormat> {
+        UncompressedYCbCrFormat::from_fourcc(self.codec_type)
+    }
+
+    /// The TN2162 extensions an uncompressed Y'CbCr entry lacks; empty for
+    /// any other entry. A missing extension is a finding, never a refusal.
+    #[must_use]
+    pub fn uncompressed_ycbcr_findings(&self) -> Vec<UncompressedYCbCrFinding> {
+        let Some(format) = self.uncompressed_ycbcr_format() else {
+            return Vec::new();
+        };
+        let mut findings = Vec::new();
+        if self.colr().is_none() {
+            findings.push(UncompressedYCbCrFinding::MissingColr);
+        }
+        if self.fiel().is_none() {
+            findings.push(UncompressedYCbCrFinding::MissingFiel);
+        }
+        if self.clap().is_none() {
+            findings.push(UncompressedYCbCrFinding::MissingClap);
+        }
+        if format.requires_significant_bits() && self.sgbt().is_none() {
+            findings.push(UncompressedYCbCrFinding::MissingSgbt);
+        }
+        findings
+    }
+
+    /// Add a child after the existing ones.
+    #[must_use]
+    pub fn with_child(mut self, child: OpaqueBox) -> Self {
+        self.children.push(child);
+        self
     }
 
     /// The SampleEntry `reserved[6]` bytes, carried verbatim.

@@ -33,10 +33,10 @@
 //! - **SDP** (RFC 4566 + `fmtp`; the media section is built with `sdp-types`,
 //!   so [`sdp_media`] is `std`-only): `sprop-parameter-sets` carries base64
 //!   SPS,PPS for video; `config` carries the hex AudioSpecificConfig for audio.
-//! - **KLV** (RFC 6597, `smpte336m`): a SMPTE ST 336 KLV unit ([`crate::klv`])
-//!   carried directly after the fixed header — no payload header — fragmented
-//!   across sequential packets sharing one timestamp, marker on the last
-//!   ([`packetise_klv`] / [`depacketise_klv`]).
+//! - **KLV** (RFC 6597, `smpte336m`): a SMPTE ST 336 KLV unit carried directly
+//!   after the fixed header — no payload header — fragmented across sequential
+//!   packets sharing one timestamp, marker on the last ([`packetise_klv`] /
+//!   [`depacketise_klv`]).
 //!
 //! See `private/specs-verified/mpeg/transmux/rtp/rtp-payload-formats.md` for the full transcription.
 //!
@@ -1679,7 +1679,7 @@ fn map_rtp_error(e: rtp_packet::Error) -> Error {
 // KLV-over-RTP (RFC 6597) — SMPTE ST 336 KLV units
 // ---------------------------------------------------------------------------
 
-/// Packetise one KLV unit ([`crate::klv`]) into RTP packets (RFC 6597).
+/// Packetise one KLV unit into RTP packets (RFC 6597).
 ///
 /// The KLV unit bytes are placed directly after the 12-byte fixed header (no
 /// payload header). A unit larger than the MTU payload budget is fragmented in
@@ -1843,6 +1843,81 @@ impl Mp2tPacketiser {
     }
 }
 
+/// A per-connection RTP clock origin: the SSRC a sender stamps on every
+/// packet, and the instant its 90 kHz timestamp (RFC 2250 §2) counts from.
+#[cfg(feature = "std")]
+#[derive(Debug, Clone, Copy)]
+pub struct RtpClockOrigin {
+    /// The fixed RTP SSRC (RFC 3550 §5.1).
+    pub ssrc: u32,
+    /// The RTP timestamp origin (RFC 2250 §2's 90 kHz clock).
+    pub started: std::time::Instant,
+}
+
+#[cfg(feature = "std")]
+impl RtpClockOrigin {
+    /// A clock origin under `ssrc`, counting from `started`.
+    #[must_use]
+    pub fn new(ssrc: u32, started: std::time::Instant) -> Self {
+        Self { ssrc, started }
+    }
+
+    /// The 90 kHz timestamp `elapsed` after the origin, wrapping at 32 bits
+    /// (RFC 3550 §5.1).
+    #[must_use]
+    pub fn timestamp_after(&self, elapsed: std::time::Duration) -> u32 {
+        let micros = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
+        u32::try_from(
+            u128::from(micros) * u128::from(MP2T_CLOCK_RATE)
+                / u128::from(broadcast_common::units::MICROS_PER_SEC as u32),
+        )
+        .unwrap_or(u32::MAX)
+    }
+
+    /// The 90 kHz timestamp for packets sent now.
+    #[must_use]
+    pub fn timestamp(&self) -> u32 {
+        self.timestamp_after(self.started.elapsed())
+    }
+}
+
+/// One send's worth of a TS muxer's output packetised as MP2T RTP packets
+/// (RFC 2250 §2).
+///
+/// A row that is exactly [`MP2T_MAX_PAYLOAD`] (seven whole TS packets)
+/// shares a `timestamp` the caller read once; a short row is sent on its own
+/// at `short_timestamp`, because a row's timestamp is the instant of its
+/// first TS packet, so a short row appended to a full one would misdate the
+/// TS packets after it. A TS muxer's batches are whole rows, so the one
+/// clock read is what they see.
+#[cfg(feature = "rtp")]
+pub fn mp2t_rows(
+    packetiser: &mut Mp2tPacketiser,
+    data: &[u8],
+    timestamp: u32,
+    short_timestamp: impl FnMut() -> u32,
+) -> Result<Vec<Vec<u8>>> {
+    let mut short_timestamp = short_timestamp;
+    let mut packets: Vec<Vec<u8>> = Vec::with_capacity(data.len().div_ceil(MP2T_MAX_PAYLOAD));
+    for row in data.chunks(MP2T_MAX_PAYLOAD) {
+        let row_timestamp = if row.len() == MP2T_MAX_PAYLOAD {
+            timestamp
+        } else {
+            short_timestamp()
+        };
+        packets.extend(packetiser.packetise(row, row_timestamp)?);
+    }
+    Ok(packets)
+}
+
+/// The `a=rtpmap` value of a session's MP2T media section: the static
+/// payload type on its fixed 90 kHz clock (RFC 2250 §2 over RFC 3551 §6).
+#[cfg(feature = "rtp")]
+#[must_use]
+pub fn mp2t_rtpmap() -> alloc::string::String {
+    format!("{MP2T_PT} MP2T/{MP2T_CLOCK_RATE}")
+}
+
 // ---------------------------------------------------------------------------
 // base64 + hex (RFC 4648) via the `base64` and `hex` crates
 // ---------------------------------------------------------------------------
@@ -1977,6 +2052,75 @@ mod tests {
             assert!(allocator.allocate().is_some());
         }
         assert_eq!(allocator.allocate(), None);
+    }
+
+    /// A whole number of rows shares the one timestamp the caller read; a
+    /// short trailing row is sent at its own, because RFC 2250 §2 stamps a
+    /// packet with the instant of its first TS packet.
+    #[test]
+    fn mp2t_rows_share_one_timestamp_and_date_a_short_row_separately() {
+        let mut packetiser = Mp2tPacketiser::new(1, 0);
+        let mut short_reads = 0u32;
+        let whole = ts_packets(MP2T_TS_PACKETS_PER_PACKET * 2);
+        let packets = mp2t_rows(&mut packetiser, &whole, 777, || {
+            short_reads += 1;
+            0
+        })
+        .expect("packetise");
+        assert_eq!(packets.len(), 2);
+        assert_eq!(short_reads, 0, "whole rows share the caller's timestamp");
+        for packet in &packets {
+            assert_eq!(RtpPacketWire::parse(packet).expect("parse").timestamp, 777);
+        }
+
+        let mut packetiser = Mp2tPacketiser::new(1, 0);
+        let mut short_reads = 0u32;
+        let mut data = ts_packets(MP2T_TS_PACKETS_PER_PACKET);
+        data.extend_from_slice(&ts_packets(1)[..mpeg_ts::ts::TS_PACKET_SIZE]);
+        let packets = mp2t_rows(&mut packetiser, &data, 777, || {
+            short_reads += 1;
+            900
+        })
+        .expect("packetise");
+        assert_eq!(short_reads, 1, "the short row reads its own timestamp");
+        assert_eq!(
+            RtpPacketWire::parse(&packets[0]).expect("parse").timestamp,
+            777
+        );
+        assert_eq!(
+            RtpPacketWire::parse(&packets[1]).expect("parse").timestamp,
+            900,
+            "the short row is not dated by the row before it"
+        );
+    }
+
+    #[test]
+    fn a_clock_origin_counts_ninety_kilohertz_and_wraps_at_32_bits() {
+        let started = std::time::Instant::now();
+        let origin = RtpClockOrigin::new(0xDEAD_BEEF, started);
+        assert_eq!(origin.ssrc, 0xDEAD_BEEF);
+        assert_eq!(
+            origin.timestamp_after(std::time::Duration::from_secs(1)),
+            MP2T_CLOCK_RATE
+        );
+        assert_eq!(
+            origin.timestamp_after(std::time::Duration::from_micros(11_111)),
+            999,
+            "sub-tick time truncates"
+        );
+        let late = std::time::Duration::from_secs(u64::from(u32::MAX) / u64::from(MP2T_CLOCK_RATE));
+        assert!(origin.timestamp_after(late) < u32::MAX);
+        assert!(
+            origin
+                .timestamp()
+                .wrapping_sub(origin.timestamp_after(std::time::Duration::ZERO))
+                < MP2T_CLOCK_RATE
+        );
+    }
+
+    #[test]
+    fn mp2t_rtpmap_is_the_static_type_on_its_ninety_kilohertz_clock() {
+        assert_eq!(mp2t_rtpmap(), "33 MP2T/90000");
     }
 
     #[test]

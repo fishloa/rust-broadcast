@@ -89,8 +89,8 @@ impl TsHttpPolicy {
     pub fn with_seed(url: impl Into<String>, config: Config, now: Timestamp, seed: u64) -> Self {
         let config = config.clamped();
         // `clamped` caps the schedule at its ceiling, so it is accepted.
-        let retry = ReconnectTimer::new(&config.backoff, seed)
-            .unwrap_or_else(|_| ReconnectTimer::no_delay());
+        let retry = ReconnectTimer::new(&config.backoff, config.healthy_connection, seed)
+            .unwrap_or_else(|_| ReconnectTimer::no_delay(config.healthy_connection));
         let mut c = Self {
             url: url.into(),
             config,

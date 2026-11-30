@@ -9,7 +9,12 @@
 //! |------|---------|-------------|-------------|
 //! | [`PixelAspectRatioBox`] | `pasp` | §12.1.4.2 | Pixel aspect ratio (hSpacing / vSpacing) |
 //! | [`CleanApertureBox`] | `clap` | §12.1.4.2 | Clean aperture dimensions + offsets |
-//! | [`ColourInformationBox`] | `colr` | §12.1.5.2 | Colour info (nclx / rICC / prof) |
+//! | [`ColourInformationBox`] | `colr` | §12.1.5.2 | Colour info (nclx / rICC / prof; QuickTime nclc / full) |
+//!
+//! The QuickTime `nclc` colour type (three 16-bit indexes, no range byte) is
+//! defined by Apple TN2162, `private/specs-verified/apple/isobmff/tn2162-uncompressed-ycbcr.md`
+//! ("Extension boxes", `colr`), and the QuickTime File Format "Color parameter
+//! atom", `private/specs-verified/apple/isobmff/qtff-2026-aperture-gmhd-wave-rawvideo.md`.
 //!
 //! All types implement [`Parse`] + [`Serialize`] (round-trip symmetric).
 //! `no_std` + `alloc`.
@@ -347,6 +352,9 @@ pub enum ColourType {
     Nclx,
     /// QuickTime `full` — the `nclx` parameters with the full-range flag set.
     Full,
+    /// QuickTime `nclc` — primaries, transfer function and matrix indexes,
+    /// with no range byte (Apple TN2162).
+    Nclc,
     RIcc,
     Prof,
     Unknown([u8; BOX_TYPE_SIZE]),
@@ -359,6 +367,7 @@ impl ColourType {
         match &code {
             b"nclx" => Self::Nclx,
             b"full" => Self::Full,
+            b"nclc" => Self::Nclc,
             b"rICC" => Self::RIcc,
             b"prof" => Self::Prof,
             _ => Self::Unknown(code),
@@ -371,6 +380,7 @@ impl ColourType {
         match self {
             Self::Nclx => *b"nclx",
             Self::Full => *b"full",
+            Self::Nclc => *b"nclc",
             Self::RIcc => *b"rICC",
             Self::Prof => *b"prof",
             Self::Unknown(code) => code,
@@ -383,6 +393,7 @@ impl ColourType {
         match self {
             ColourType::Nclx => "nclx",
             ColourType::Full => "full",
+            ColourType::Nclc => "nclc",
             ColourType::RIcc => "rICC",
             ColourType::Prof => "prof",
             ColourType::Unknown(_) => "reserved",
@@ -418,6 +429,9 @@ impl core::fmt::Display for ColourType {
 /// `transfer_characteristics(16)`, `matrix_coefficients(16)`,
 /// `full_range_flag(1)` + `reserved(7)`.
 const NCLX_PARAMS_LEN: usize = 7;
+/// Length of the `nclc` body after the 4-byte `colour_type` (Apple TN2162):
+/// `primaries`, `transferFunction` and `matrix`, 16 bits each.
+const NCLC_PARAMS_LEN: usize = core::mem::size_of::<u16>() * 3;
 const PASP_BODY_LEN: usize = core::mem::size_of::<u32>() * 2;
 /// `fiel`'s two 8-bit integers: the field count and the field ordering.
 const FIEL_BODY_LEN: usize = 2;
@@ -489,15 +503,65 @@ impl NclxColourInfo {
     }
 }
 
+/// QuickTime video colour parameters for colour_type `nclc` — Apple TN2162,
+/// "Extension boxes" (`colr`): three indexes into the primaries, transfer
+/// function and matrix tables, carrying the MPEG-2 sequence display extension
+/// values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct NclcColourInfo {
+    primaries_index: u16,
+    transfer_function_index: u16,
+    matrix_index: u16,
+}
+
+impl NclcColourInfo {
+    /// The three table indexes.
+    #[must_use]
+    pub const fn new(
+        primaries_index: u16,
+        transfer_function_index: u16,
+        matrix_index: u16,
+    ) -> Self {
+        Self {
+            primaries_index,
+            transfer_function_index,
+            matrix_index,
+        }
+    }
+
+    /// `primaries`: the white point and primaries table index.
+    #[must_use]
+    pub const fn primaries_index(&self) -> u16 {
+        self.primaries_index
+    }
+
+    /// `transferFunction`: the transfer function table index.
+    #[must_use]
+    pub const fn transfer_function_index(&self) -> u16 {
+        self.transfer_function_index
+    }
+
+    /// `matrix`: the RGB to Y'CbCr matrix table index.
+    #[must_use]
+    pub const fn matrix_index(&self) -> u16 {
+        self.matrix_index
+    }
+}
+
 /// Colour Information Box (`colr`) — ISO/IEC 14496-12:2026 §12.1.5.2.
 ///
 /// Carries colour type info: `nclx` (on-screen), `rICC` (restricted ICC),
-/// `prof` (unrestricted ICC), or unknown (opaque payload).
+/// `prof` (unrestricted ICC), the QuickTime `nclc` and `full` forms, or
+/// unknown (opaque payload).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct ColourInformationBox {
     pub colour_type: [u8; BOX_TYPE_SIZE],
     pub nclx: Option<NclxColourInfo>,
+    /// The QuickTime `nclc` indexes, when `colour_type` is `nclc`.
+    pub nclc: Option<NclcColourInfo>,
     /// Every byte after the type-specific body. For `rICC`/`prof`/unknown that
     /// is the ICC profile or opaque payload; for `nclx` it is trailing padding
     /// some writers emit past the 7 spec'd bytes (`NCLX_PARAMS_LEN`), kept so
@@ -525,6 +589,7 @@ impl<'a> Parse<'a> for ColourInformationBox {
                 let reserved = rest[NCLX_RANGE_BYTE_OFFSET] & NCLX_RESERVED_MASK;
                 Ok(Self {
                     colour_type,
+                    nclc: None,
                     nclx: Some(NclxColourInfo::with_reserved(
                         colour_primaries,
                         transfer_characteristics,
@@ -538,14 +603,23 @@ impl<'a> Parse<'a> for ColourInformationBox {
                     icc_profile: rest[NCLX_PARAMS_LEN..].to_vec(),
                 })
             }
-            b"rICC" | b"prof" => Ok(Self {
-                colour_type,
-                nclx: None,
-                icc_profile: rest.to_vec(),
-            }),
+            b"nclc" => {
+                need_in(rest, NCLC_PARAMS_LEN, "colr nclc params")?;
+                Ok(Self {
+                    colour_type,
+                    nclx: None,
+                    nclc: Some(NclcColourInfo::new(
+                        be_u16(rest, 0, "colr nclc params")?,
+                        be_u16(rest, NCLX_TRANSFER_OFFSET, "colr nclc params")?,
+                        be_u16(rest, NCLX_MATRIX_OFFSET, "colr nclc params")?,
+                    )),
+                    icc_profile: rest[NCLC_PARAMS_LEN..].to_vec(),
+                })
+            }
             _ => Ok(Self {
                 colour_type,
                 nclx: None,
+                nclc: None,
                 icc_profile: rest.to_vec(),
             }),
         }
@@ -559,7 +633,8 @@ impl Serialize for ColourInformationBox {
         // 4-byte `colour_type`, then either the 7 spec'd `nclx` bytes plus any
         // trailing pad, or the opaque payload.
         match &self.colour_type {
-            b"nclx" => BOX_TYPE_SIZE + NCLX_PARAMS_LEN + self.icc_profile.len(),
+            b"nclx" | b"full" => BOX_TYPE_SIZE + NCLX_PARAMS_LEN + self.icc_profile.len(),
+            b"nclc" => BOX_TYPE_SIZE + NCLC_PARAMS_LEN + self.icc_profile.len(),
             _ => BOX_TYPE_SIZE + self.icc_profile.len(),
         }
     }
@@ -570,7 +645,24 @@ impl Serialize for ColourInformationBox {
         let mut c = 0usize;
         buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&self.colour_type);
         c += core::mem::size_of::<u32>();
-        if &self.colour_type == b"nclx" {
+        if &self.colour_type == b"nclc" {
+            let Some(nclc) = &self.nclc else {
+                return Err(Error::InvalidValue(InvalidValue {
+                    field: "colr nclc",
+                    value: 0,
+                    reason: "colour_type is nclc but no nclc indexes are set",
+                }));
+            };
+            for value in [
+                nclc.primaries_index,
+                nclc.transfer_function_index,
+                nclc.matrix_index,
+            ] {
+                buf[c..c + core::mem::size_of::<u16>()].copy_from_slice(&value.to_be_bytes());
+                c += core::mem::size_of::<u16>();
+            }
+        }
+        if matches!(&self.colour_type, b"nclx" | b"full") {
             // `serialized_len` always budgets the 7 `nclx` bytes for a `nclx`
             // colour type, so a missing `nclx` must be an error — otherwise the
             // box is written 7 bytes short of its declared length (r04-W39).
@@ -852,6 +944,58 @@ mod tests {
         assert_eq!(colr.try_to_bytes().unwrap(), body);
     }
 
+    /// `colr` with `nclc` as ffmpeg writes it into a raw-video `.mov`
+    /// (`MP4Box -diso`: `colour_type="nclc" colour_primaries="1"
+    /// transfer_characteristics="1" matrix_coefficients="1"`).
+    const COLR_NCLC: [u8; 10] = [b'n', b'c', b'l', b'c', 0x00, 0x01, 0x00, 0x01, 0x00, 0x06];
+
+    #[test]
+    fn colr_nclc_reads_three_indexes_and_round_trips() {
+        let colr = ColourInformationBox::parse(&COLR_NCLC).unwrap();
+        assert_eq!(ColourType::from_fourcc(colr.colour_type), ColourType::Nclc);
+        assert!(colr.nclx.is_none());
+        let nclc = colr.nclc.unwrap();
+        assert_eq!(nclc.primaries_index(), 1);
+        assert_eq!(nclc.transfer_function_index(), 1);
+        assert_eq!(nclc.matrix_index(), 6);
+        assert!(colr.icc_profile.is_empty());
+        assert_eq!(colr.serialized_len(), COLR_NCLC.len());
+        assert_eq!(colr.try_to_bytes().unwrap(), COLR_NCLC);
+    }
+
+    #[test]
+    fn colr_nclc_mutation_is_written() {
+        let mut colr = ColourInformationBox::parse(&COLR_NCLC).unwrap();
+        colr.nclc = Some(NclcColourInfo::new(5, 1, 6));
+        let bytes = colr.try_to_bytes().unwrap();
+        assert_eq!(&bytes[4..6], &[0x00, 0x05]);
+        assert_eq!(&bytes[8..10], &[0x00, 0x06]);
+    }
+
+    #[test]
+    fn colr_nclc_short_is_an_error_and_pad_is_kept() {
+        assert!(ColourInformationBox::parse(&COLR_NCLC[..8]).is_err());
+        let mut padded = COLR_NCLC.to_vec();
+        padded.extend_from_slice(&[0, 0]);
+        let colr = ColourInformationBox::parse(&padded).unwrap();
+        assert_eq!(colr.icc_profile, vec![0, 0]);
+        assert_eq!(colr.try_to_bytes().unwrap(), padded);
+    }
+
+    /// A QuickTime `full` colour type carries the `nclx` fields; they must be
+    /// written back, not dropped.
+    #[test]
+    fn colr_full_round_trips_its_nclx_fields() {
+        let body = [
+            b'f', b'u', b'l', b'l', 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x80,
+        ];
+        let colr = ColourInformationBox::parse(&body).unwrap();
+        assert_eq!(ColourType::from_fourcc(colr.colour_type), ColourType::Full);
+        assert!(colr.nclx.unwrap().full_range_flag);
+        assert_eq!(colr.serialized_len(), body.len());
+        assert_eq!(colr.try_to_bytes().unwrap(), body);
+    }
+
     /// r04-W39: `serialized_len` always budgets the 7 `nclx` bytes for a `nclx`
     /// colour type, so serializing one with no `nclx` params must error rather
     /// than write 7 bytes short of its declared length and return 4.
@@ -860,6 +1004,7 @@ mod tests {
         let colr = ColourInformationBox {
             colour_type: *b"nclx",
             nclx: None,
+            nclc: None,
             icc_profile: Vec::new(),
         };
         assert_eq!(colr.serialized_len(), 4 + NCLX_PARAMS_LEN);
@@ -879,6 +1024,7 @@ mod tests {
         let prof = ColourInformationBox {
             colour_type: *b"prof",
             nclx: None,
+            nclc: None,
             icc_profile: vec![1, 2, 3],
         };
         assert_eq!(prof.serialized_len(), 7);

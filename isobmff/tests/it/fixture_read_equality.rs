@@ -243,15 +243,27 @@ fn totals() -> Totals {
 /// the two OMA DRM PDCF files under `mp4/oma/` (one GPAC, one Bento4), the DECE
 /// file `mp4/dece/ffmpeg-dece-boxes.mp4` and the seven GPAC `uncvg` files under
 /// `mp4/uncv/` (one `uncv` track, six `unci` items) are the whole difference.
+/// From the 311-file totals: the two `tx3g` files under `mp4/timed-text/`
+/// (four and two samples), `mp4/dims/gpac-dims.mp4` (two samples) and the
+/// three 3GPP2 speech files under `mp4/3gpp2/` (50 samples each) are the
+/// whole difference: six files, six tracks, 158 samples.
+/// The six #4258 protection and streaming files (`mp4/piff/` Bento4 CTR and CBC and
+/// GPAC, `mp4/smooth/`, `mp4/adobe/`, `mp4/isma/`; nine tracks, 566 samples)
+/// add to that. The eleven #4258 QuickTime fixtures (`mp4/quicktime/raw-*`, `qt-mpeg2-*`,
+/// `qt-aac51-*`, `hevc-vexu-*`, `mp4box-chpl.mp4`) add 11 files, 14 tracks and
+/// 9645 samples.
+/// The eight #4258 codec files under `mp4/codecs-4258/` (`st3d` and `sv3d` twice,
+/// `vp08`, `FFV1`, `iamf`, `mlpa`, `ipcm`, `fpcm`) add 8 files, 8 tracks and
+/// 2053 samples.
 const EXPECTED: Totals = Totals {
-    files: 311,
-    movie_reads: 311,
+    files: 342,
+    movie_reads: 342,
     item_reads: 26,
-    tracks: 244,
-    samples: 259_276,
+    tracks: 281,
+    samples: 271_698,
     items: 56,
     properties: 217,
-    digest: 14_480_195_421_494_310_624,
+    digest: 6_564_504_133_604_665_734,
 };
 
 #[test]

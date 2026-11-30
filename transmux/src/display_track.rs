@@ -56,9 +56,7 @@ use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use broadcast_bitstream::annexb::iter_annexb_nals;
-use broadcast_bitstream::bitreader::BitReader;
-use broadcast_bitstream::nal::{HEVC_NAL_HEADER_LEN, NAL_TYPE_MASK, NalCodec};
-use broadcast_bitstream::sps::decode_avc_slice_sps;
+use broadcast_bitstream::nal::{NAL_TYPE_MASK, NalCodec};
 use broadcast_bitstream::user_data;
 use isobmff::nalu_types::HEVC_SPS_NUT;
 
@@ -70,16 +68,13 @@ const AVC_IDR: u8 = 5;
 const AVC_SPS: u8 = 7;
 /// `nal_unit_type` of a PPS (H.264 Table 7-1).
 const AVC_PPS: u8 = 8;
-/// Bytes of a slice NAL whose RBSP prefix is walked: the slice-header prefix
-/// is a handful of Exp-Golomb codes, and a multi-megabyte I slice must not be
-/// unescaped and copied per access unit (the bound `slice_header.rs` uses).
-const SLICE_PREFIX_BYTES: usize = 64;
 
 /// `nal_unit_type` of a PPS (H.265 Table 7-1, `PPS_NUT`).
 const HEVC_PPS: u8 = 34;
 /// Last VCL `nal_unit_type` (`RSV_VCL31`, H.265 Table 7-1).
 const HEVC_LAST_VCL: u8 = 31;
 /// First IRAP `nal_unit_type` (`BLA_W_LP`, H.265 Table 7-1).
+#[cfg(test)]
 const HEVC_FIRST_IRAP: u8 = 16;
 /// `nal_unit_type` `BLA_N_LP` (H.265 Table 7-1).
 const HEVC_BLA_N_LP: u8 = 18;
@@ -88,19 +83,13 @@ const HEVC_IDR_W_RADL: u8 = 19;
 /// `nal_unit_type` `IDR_N_LP` (H.265 Table 7-1).
 const HEVC_IDR_N_LP: u8 = 20;
 
-/// `nuh_layer_id` of the base layer. The parameter-set ids are read only for
-/// it: a non-base-layer SPS carries `u(4)` `sps_video_parameter_set_id`,
-/// `u(3)` `sps_max_sub_layers_minus1`, the nesting flag and (for a slice) the
-/// base-layer 2-D id and reference counts before the id.
+/// `nuh_layer_id` of the base layer. The parameter sets are tracked only for
+/// it: a non-base-layer slice is not what selects the picture's geometry.
 const BASE_LAYER: u8 = 0;
 
 /// Bit of the H.265 NAL header byte 0 carrying the low bit of `nuh_layer_id`
 /// (ITU-T H.265 §7.3.1.2).
 const HEVC_NAL_LAYER_ID_BIT_MASK: u8 = 0x01;
-/// Width of `sps_video_parameter_set_id` (H.265 §7.3.2.2).
-const SPS_VIDEO_PARAMETER_SET_ID_BITS: usize = 4;
-/// Width of `sps_max_sub_layers_minus1` (H.265 §7.3.2.2).
-const SPS_MAX_SUB_LAYERS_MINUS1_BITS: usize = 3;
 
 /// How a slice's parameter sets resolved.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -158,75 +147,6 @@ pub enum ActivationOutcome {
     /// state stays and the reference is remembered (module docs, "unseen
     /// PPS").
     Unseen,
-}
-
-/// `seq_parameter_set_id` of an H.264 SPS; `None` if it does not decode.
-fn avc_sps_id(nal: &[u8]) -> Option<u8> {
-    decode_avc_slice_sps(nal).ok().map(|s| s.sps_id())
-}
-
-/// `(pps_id, sps_id)` of an H.264 PPS; `None` if it does not decode.
-fn avc_pps_ids(nal: &[u8]) -> Option<(u8, u8)> {
-    broadcast_bitstream::slice_header::decode_avc_slice_pps(nal)
-        .ok()
-        .map(|p| (p.pps_id(), p.sps_id()))
-}
-
-/// `sps_seq_parameter_set_id` (H.265 §7.3.2.2) of a base-layer SPS.
-fn hevc_sps_id(nal: &[u8]) -> Option<u8> {
-    let mut r = BitReader::with_unescape(nal.get(HEVC_NAL_HEADER_LEN..)?, "H.265 SPS").ok()?;
-    r.read_bits(
-        SPS_VIDEO_PARAMETER_SET_ID_BITS,
-        "sps_video_parameter_set_id",
-    )
-    .ok()?;
-    let max_sub = r
-        .read_bits(SPS_MAX_SUB_LAYERS_MINUS1_BITS, "sps_max_sub_layers_minus1")
-        .ok()? as u8;
-    r.read_flag("sps_temporal_id_nesting_flag").ok()?;
-    let _ = broadcast_bitstream::sps::decode_ptl(&mut r, true, max_sub).ok()?;
-    u8::try_from(r.read_ue("sps_seq_parameter_set_id").ok()?).ok()
-}
-
-/// `(pps_pic_parameter_set_id, pps_seq_parameter_set_id)` (H.265
-/// §7.3.2.2 / §7.3.2.3) of a base-layer PPS.
-fn hevc_pps_ids(nal: &[u8]) -> Option<(u8, u8)> {
-    let mut r = BitReader::with_unescape(nal.get(2..)?, "H.265 PPS").ok()?;
-    let pps_id = u8::try_from(r.read_ue("pps_pic_parameter_set_id").ok()?).ok()?;
-    let sps_id = u8::try_from(r.read_ue("pps_seq_parameter_set_id").ok()?).ok()?;
-    Some((pps_id, sps_id))
-}
-
-/// `slice_pic_parameter_set_id` (H.265 §7.3.6.1) of a base-layer,
-/// independent slice segment; `None` for anything else.
-fn hevc_slice_pps_id(nal: &[u8]) -> Option<u8> {
-    let t = broadcast_bitstream::nal::nal_unit_type(NalCodec::Hevc, nal)?;
-    if t > HEVC_LAST_VCL || (nal[0] & HEVC_NAL_LAYER_ID_BIT_MASK) != BASE_LAYER {
-        return None;
-    }
-    let end = nal.len().min(HEVC_NAL_HEADER_LEN + SLICE_PREFIX_BYTES);
-    let mut r =
-        BitReader::with_unescape(nal.get(HEVC_NAL_HEADER_LEN..end)?, "H.265 slice header").ok()?;
-    if !r.read_flag("first_slice_segment_in_pic_flag").ok()? {
-        // A dependent segment carries overrides instead of the 2-D id and the
-        // reference counts (H.265 §7.3.6.1). The picture's first segment is
-        // always present in the access unit and is what selects the PPS.
-        return None;
-    }
-    if (HEVC_FIRST_IRAP..=HEVC_LAST_VCL).contains(&t) {
-        r.read_flag("no_output_of_prior_pics_flag").ok()?;
-    }
-    u8::try_from(r.read_ue("slice_pic_parameter_set_id").ok()?).ok()
-}
-
-/// `pic_parameter_set_id` of an H.264 slice header (§7.3.3: the third
-/// `ue(v)`, after `first_mb_in_slice` and `slice_type`).
-fn avc_slice_pps_id(nal: &[u8]) -> Option<u8> {
-    let end = nal.len().min(1 + SLICE_PREFIX_BYTES);
-    let mut r = BitReader::with_unescape(nal.get(1..end)?, "H.264 slice header").ok()?;
-    r.read_ue("first_mb_in_slice").ok()?;
-    r.read_ue("slice_type").ok()?;
-    u8::try_from(r.read_ue("pic_parameter_set_id").ok()?).ok()
 }
 
 /// Read the SPS geometry of an H.264 SPS NAL.
@@ -356,18 +276,20 @@ impl SpsTracker {
         };
         match header & NAL_TYPE_MASK {
             AVC_SPS => {
-                if let (Some(id), Some(g)) = (avc_sps_id(nal), avc_geometry(nal)) {
+                if let (Some(id), Some(g)) =
+                    (broadcast_bitstream::nal::avc_sps_id(nal), avc_geometry(nal))
+                {
                     self.sps.insert(id, g);
                 }
             }
             AVC_PPS => {
-                if let Some((pps_id, sps_id)) = avc_pps_ids(nal) {
+                if let Some((pps_id, sps_id)) = broadcast_bitstream::nal::avc_pps_ids(nal) {
                     self.pps.insert(pps_id, PpsBinding { sps_id });
                 }
             }
             AVC_SLICE | AVC_IDR => {
                 activation.random_access |= header & NAL_TYPE_MASK == AVC_IDR;
-                slice_pps.push(avc_slice_pps_id(nal));
+                slice_pps.push(broadcast_bitstream::nal::avc_slice_pps_id(nal));
             }
             // SEI: collect AFD / bar data (first wins).
             6 => {
@@ -391,12 +313,15 @@ impl SpsTracker {
         }
         match t {
             HEVC_SPS_NUT => {
-                if let (Some(id), Some(g)) = (hevc_sps_id(nal), hevc_geometry(nal)) {
+                if let (Some(id), Some(g)) = (
+                    broadcast_bitstream::nal::hevc_sps_id(nal),
+                    hevc_geometry(nal),
+                ) {
                     self.sps.insert(id, g);
                 }
             }
             HEVC_PPS => {
-                if let Some((pps_id, sps_id)) = hevc_pps_ids(nal) {
+                if let Some((pps_id, sps_id)) = broadcast_bitstream::nal::hevc_pps_ids(nal) {
                     self.pps.insert(pps_id, PpsBinding { sps_id });
                 }
             }
@@ -410,7 +335,7 @@ impl SpsTracker {
                 // is not claimed (`random_access` stays false).
                 activation.random_access |=
                     matches!(t, HEVC_IDR_W_RADL | HEVC_IDR_N_LP | HEVC_BLA_N_LP);
-                slice_pps.push(hevc_slice_pps_id(nal));
+                slice_pps.push(broadcast_bitstream::nal::hevc_slice_pps_id(nal));
             }
             _ => {}
         }

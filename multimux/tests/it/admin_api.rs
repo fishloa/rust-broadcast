@@ -32,7 +32,9 @@ use media_plane::ingress::{
     Dialer, HandshakePolicy, IngestDriver, IngestSession, ProgramId, SessionEvent,
 };
 use media_plane::trunk::{RetentionClass, TrunkConfig};
-use multimux::config::{AdminSpec, Config, InputSpec, OutputAuthSpec, Route};
+use multimux::config::{
+    AdminSpec, Config, DEFAULT_HEALTHY_CONNECTION, InputSpec, OutputAuthSpec, Route,
+};
 use multimux::dvr::DvrConfig;
 use multimux::output::OutputKind;
 use multimux::registry::{InputCtx, InputFactory};
@@ -331,7 +333,7 @@ fn instant_registry() -> SchemeRegistry {
             Ok(tokio::spawn(multimux::supervise_driver(
                 run_instant,
                 ctx.store,
-                Backoff::production_default(),
+                Backoff::production_default(DEFAULT_HEALTHY_CONNECTION),
                 ctx.name,
                 ctx.cancel,
             )))
@@ -343,7 +345,7 @@ fn instant_registry() -> SchemeRegistry {
             Ok(tokio::spawn(multimux::supervise_driver(
                 run_ticker,
                 ctx.store,
-                Backoff::production_default(),
+                Backoff::production_default(DEFAULT_HEALTHY_CONNECTION),
                 ctx.name,
                 ctx.cancel,
             )))
@@ -355,7 +357,7 @@ fn instant_registry() -> SchemeRegistry {
             Ok(tokio::spawn(multimux::supervise_driver(
                 |route_handle| run_ticker_variant(route_handle, 1),
                 ctx.store,
-                Backoff::production_default(),
+                Backoff::production_default(DEFAULT_HEALTHY_CONNECTION),
                 ctx.name,
                 ctx.cancel,
             )))
@@ -367,7 +369,7 @@ fn instant_registry() -> SchemeRegistry {
             Ok(tokio::spawn(multimux::supervise_driver(
                 run_hold,
                 ctx.store,
-                Backoff::production_default(),
+                Backoff::production_default(DEFAULT_HEALTHY_CONNECTION),
                 ctx.name,
                 ctx.cancel,
             )))
@@ -2822,7 +2824,7 @@ async fn a_failed_route_does_not_leak_its_push_or_whep_tasks() {
             tokio::spawn(multimux::supervise_driver(
                 run_instant,
                 ctx.store,
-                Backoff::production_default(),
+                Backoff::production_default(DEFAULT_HEALTHY_CONNECTION),
                 ctx.name,
                 ctx.cancel,
             ));

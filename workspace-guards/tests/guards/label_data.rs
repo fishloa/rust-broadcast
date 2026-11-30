@@ -154,7 +154,7 @@ pub const TABLE: &[Crate] = &[
     // check transitively enforces the whole convention (issue #806).
     //
     // Skip list:
-    // SKIP is empty: both public enums (`BitError`, `klv::KlvError`) already
+    // SKIP is empty: both public enums (`BitError`, `ber::KlvError`) already
     // carry a hand-written `Display` impl (a structured error message), which
     // this guard's `has_impl` check recognizes directly.
     Crate {
@@ -184,8 +184,9 @@ pub const TABLE: &[Crate] = &[
         // `Error` is a structured error. The NAL unit-type enums, `NalCodec`
         // and the coded-fact tables moved from `transmux`'s display module are
         // the spec labels, pinned. `AvcPicture` is a data-carrying
-        // classification ADT (`Field(AvcFieldInfo)`), not a spec-token label.
-        skip: &["Error", "AvcPicture"],
+        // classification ADT (`Field(AvcFieldInfo)`), not a spec-token label;
+        // nor is `SyncParse`, an audio-frame header walk's outcome.
+        skip: &["Error", "AvcPicture", "SyncParse", "PictureMessage"],
         expected: Some(&[
             "ActiveFormatDescription",
             "AfdSignal",
@@ -203,13 +204,14 @@ pub const TABLE: &[Crate] = &[
             "OverlapProcessOption",
             "ParseFinding",
             "PicStruct",
+            "RapKind",
             "SamplingFrequencyIndex",
             "SourceScanType",
             "TransferCharacteristics",
             "VideoFormat",
             "VideoScan",
         ]),
-        min_enums: Some(21),
+        min_enums: Some(22),
     },
     Crate {
         name: "broadcast-codec",
@@ -269,6 +271,11 @@ pub const TABLE: &[Crate] = &[
             "MulticastInterface",
             "JoinMismatch",
             "InvalidBackoff",
+            // `RangeStatus` and `Selection`: how an HTTP adapter answers a
+            // byte-range request (a status class and the span it selects),
+            // not a wire field.
+            "RangeStatus",
+            "Selection",
             // `thiserror` error whose `#[error]` text carries the offending
             // input; `name()` is the reason without it.
             "InterfaceError",
@@ -555,7 +562,8 @@ pub const TABLE: &[Crate] = &[
     // thiserror errors. `WriterEvent`, `Step`, `StoreOp`, `PlanOutcome`,
     // `StoreFailure`, `RecoveredBox`, `RecoverError`, `InitRef`, `ArchiveFile`,
     // `ScanStep`: data-carrying protocol messages whose payload a static label
-    // would drop.
+    // would drop. `ProgramArchive`: the directory a program records into, a
+    // host naming choice rather than a wire field.
     Crate {
         name: "dvr-runtime",
         scope: Scope::Crate,
@@ -576,6 +584,7 @@ pub const TABLE: &[Crate] = &[
             "InitRef",
             "ArchiveFile",
             "ScanStep",
+            "ProgramArchive",
         ],
         expected: Some(&[
             "ArchiveContainer",
@@ -762,7 +771,11 @@ pub const TABLE: &[Crate] = &[
         name: "dvb-conformance",
         scope: Scope::Crate,
         matcher: Matcher::Loose,
-        skip: &[],
+        // `CcVerdict` (`rules`) has `name()`, and its `Display` spells the
+        // finding a caller reads ("expected CC=1, got CC=5"): that wording is
+        // asserted by media-doctor's caller tests, so `Display` is not the
+        // bare label. Every other enum in the crate uses `impl_spec_display!`.
+        skip: &["CcVerdict"],
         expected: None,
         min_enums: None,
     },
@@ -1025,6 +1038,11 @@ pub const TABLE: &[Crate] = &[
             "HlsBody",
             "HlsOriginBuildError",
             "HlsMasterError",
+            // `ResourceFile` and `InitFile`: which resource a wire *name*
+            // addresses (a data-carrying dispatch over the filename grammar),
+            // not a field value the protocol defines.
+            "ResourceFile",
+            "InitFile",
         ],
         expected: None,
         min_enums: None,

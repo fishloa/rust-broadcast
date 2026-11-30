@@ -11,6 +11,9 @@
 //! data track's samples are decoded one at a time rather than by holding the
 //! whole file. Other containers are not demuxed by `media-doctor` today, so
 //! they yield no payload output.
+//!
+//! The one plug-in is [`crate::st0601::St0601Decoder`], MISB ST 0601 (feature
+//! `motion-imagery-metadata`).
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -21,14 +24,14 @@ use transmux::StreamingTsDemux;
 use transmux::ir::{DemuxEvent, TrackId, TrackSpec};
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 pub use transmux::payload::PayloadRegistry;
-use transmux::payload::PayloadValue;
+pub use transmux::payload::PayloadValue;
 
 use crate::mp4_stream::read_range;
 
 /// The payload plug-ins compiled into this build.
 pub const PLUGINS: &[&str] = &[
     #[cfg(feature = "motion-imagery-metadata")]
-    transmux::payload::St0601Decoder::NAME,
+    crate::st0601::NAME,
 ];
 
 /// Build a registry holding the plug-ins named in `names`.
@@ -50,7 +53,7 @@ pub fn registry(names: &[String]) -> Result<PayloadRegistry, String> {
 fn decoder_for(name: &str) -> Option<Box<dyn transmux::payload::PayloadDecoder>> {
     match name {
         #[cfg(feature = "motion-imagery-metadata")]
-        transmux::payload::St0601Decoder::NAME => Some(Box::new(transmux::payload::St0601Decoder)),
+        crate::st0601::NAME => Some(Box::new(crate::st0601::St0601Decoder)),
         _ => None,
     }
 }

@@ -26,6 +26,9 @@ pub struct Config {
     pub stall_reconnect: Duration,
     /// Backoff schedule (T9); the step table must not be empty.
     pub backoff: BackoffSteps,
+    /// How long a connection must stay up before its retry series restarts from its first step
+    /// (see [`broadcast_common::backoff::ConnectionState`]).
+    pub healthy_connection: Duration,
     /// Minimum spacing between two consecutive `Open`s after a connection
     /// that played and then ended (T8); a floor only when that connection
     /// lasted less than this interval, so a long-lived stream still
@@ -77,6 +80,9 @@ const DEFAULT_BACKOFF_STEPS: [Duration; 3] = [
 const DEFAULT_BACKOFF_CAP: Duration = Duration::from_millis(10_000);
 /// Default minimum interval between reconnect attempts.
 const DEFAULT_MIN_RECONNECT_INTERVAL: Duration = Duration::from_millis(1_000);
+/// Default healthy-connection span: how long a connection must stay up before its retry series
+/// restarts.
+const DEFAULT_HEALTHY_CONNECTION: Duration = Duration::from_secs(30);
 
 const MIN_START_TIMEOUT: Duration = Duration::from_millis(1);
 /// Smallest stall-reconnect threshold [`Config::with_timeouts`] produces; the
@@ -124,6 +130,13 @@ impl Config {
     #[must_use]
     pub fn with_backoff(mut self, backoff: BackoffSteps) -> Self {
         self.backoff = backoff;
+        self
+    }
+
+    /// Set the healthy-connection span.
+    #[must_use]
+    pub fn with_healthy_connection(mut self, healthy_connection: Duration) -> Self {
+        self.healthy_connection = healthy_connection;
         self
     }
 
@@ -178,6 +191,7 @@ impl Default for Config {
                 steps: DEFAULT_BACKOFF_STEPS.to_vec(),
                 cap: DEFAULT_BACKOFF_CAP,
             },
+            healthy_connection: DEFAULT_HEALTHY_CONNECTION,
             min_reconnect_interval: DEFAULT_MIN_RECONNECT_INTERVAL,
             read_ahead: ReadAhead::Unlimited,
             max_pes_unit_bytes: None,

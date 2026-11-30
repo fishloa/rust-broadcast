@@ -47,6 +47,7 @@ mod serde_round_trip;
 mod serialize_field_width_guard;
 mod serialize_mask_overflow;
 mod serializer_length_truncation;
+mod services_list;
 mod spec_drift;
 mod spec_labels;
 mod table_dispatch;

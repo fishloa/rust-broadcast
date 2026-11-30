@@ -9,6 +9,56 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Added
 
+- The random-access-point classification, moved from `transmux`'s live-join
+  helper: `nal::RapKind` (IDR / BLA / CRA / recovery point / SPS+I, with
+  `is_self_contained()` and `name()`), `nal::rap_kind_of_access_unit` (the kind
+  a canonical 4-byte length-prefixed access unit opens, or `None`),
+  `nal::AvcRecoveryPoint` (with `new` and accessors) and `nal::avc_recovery_point`
+  (the fields of an H.264 SEI NAL's `recovery_point` message, found by
+  `recovery_point_sei`'s own walk), and `nal::is_leading_picture` (an H.265
+  RASL-only picture, or a picture preceding the join point in output order).
+  The demuxers and `broadcast-client` share them.
+- `h262::mpeg2_is_sync` and `h262::PICTURE_CODING_TYPE_I`, moved from
+  `transmux`'s transport demuxer: whether a decoded MPEG-2 video access unit is
+  a random-access point (it opens a `sequence_header()`, or its
+  `picture_header()` codes an I picture — H.262 §6.2.2.1 / §6.3.9). Both
+  demuxers, and the display tracker, now ask this one scan.
+- `nal` gains the parameter-set and slice-id readers, moved from `transmux`'s
+  display tracker: `avc_sps_id`, `avc_pps_ids`, `avc_slice_pps_id` (`h264`),
+  `hevc_sps_id`, `hevc_pps_ids` and `hevc_slice_pps_id` (`hevc`), each
+  `None` when the NAL does not decode (or, for H.265, is not base-layer), and
+  `AVC_NAL_HEADER_LEN`. They read only the RBSP prefix a few Exp-Golomb codes
+  need, so an id costs no copy of the slice that carries it.
+- A `split_audio_frames` example that cuts `fixtures/audio/aac.adts` and one
+  committed AC-3 stream with the shared sync walk.
+- `frame`, the one audio-frame sync walk, moved from `transmux`'s transport
+  demuxer: `split_frames_with_tail` / `split_frames_with_tail_scanning` (cut a
+  payload into whole frames by each framing's own header length, resyncing
+  past garbage, and report the unfinished tail a caller carries into the next
+  payload), `find_sync` (the first frame header in a buffer, for a config
+  probe), `adts_frame_payload` (a whole ADTS frame's `raw_data_block()` bytes,
+  the CRC and position table removed) and the `FrameSync` implementations
+  `MpegAudioSync`, `AdtsSync`, `Ac3Sync`, `Eac3Sync` and `DtsSync`
+  (`mpeg-audio` / `aac` / `ac3` / `dts`). `FrameScan` is the byte-probe
+  channel a walk reports through and a caller can stop; `SyncParse` and
+  `FrameSplit` (with `frames()`/`tail_start()` accessors, private fields) are
+  its vocabulary. `adts_frame_payload` and `FrameScan` are also re-exported at
+  the crate root.
+- `ac3_syncframe::AC3_SYNCWORD_WIRE_BYTES` (re-exported at the crate root):
+  the `0x0B77` syncword in the byte form a buffer walk matches.
+- `annexb::annexb_from_nals`: the Annex B byte stream for a codec's parameter
+  sets (a 4-byte start code before each NAL, in the order given), the wire form
+  of an `avcC`/`hvcC` parameter-set array. `transmux`'s Smooth
+  `CodecPrivateData` builder and its empty NAL-list case share the start code.
+- `user_data` owns the `'GA94'` MPEG-2 picture user-data messages
+  (`mpeg2` feature), moved from `transmux`'s caption and display paths:
+  `mpeg2_cc_data` (every `MPEG_cc_data()` of an access unit's picture user
+  data, concatenated), `ga94_cc_data` (one payload's `MPEG_cc_data()`) and
+  `bar_data_from_picture_user_data` (one payload's `bar_data()`, `Some(None)`
+  for a message with no bar flag set), plus the
+  `GA94_MPEG_CC_DATA_USER_DATA_TYPE_CODE` constant. Both walks go through
+  `h262::picture_user_data_payloads`, and `transmux`'s own copies are deleted.
+
 - `findings`: the report of what a tolerant parser skipped, in the workspace's
   one damage vocabulary. `ParseFinding` names the class (a rejected parameter
   set, a malformed SEI, unparsable HDR metadata, an access unit the splitter
@@ -102,6 +152,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Fixed
 
+- `frame` compiles under every feature combination: each framing's `FrameSync`
+  implementation, helper and import is gated on its own codec feature, so a
+  build with only `aac` and `mpeg-audio` (as `container-probe` takes) no longer
+  fails on the AC-3 and DTS modules.
+- `Ec3SyncframeInfo::parse_at` rejects a buffer that ends one byte short of the
+  syncword with `BufferTooShort` instead of panicking on the byte past its end.
+  Found by the new `broadcast_bitstream_rap` fuzz smoke run.
+- The frame walk no longer extends an E-AC-3 access unit past the buffer when a
+  dependent substream it folds in runs short: the unit is reported as the
+  unfinished tail instead. Found by the new `broadcast_bitstream_frame` fuzz
+  smoke run, whose inputs are pinned in `tests/frame_fuzz_regression.rs`.
+- `nal::hevc_sps_id`/`hevc_pps_ids` return `None` for an empty input instead of
+  panicking. Found by the new `broadcast_bitstream_rap` fuzz smoke run.
+
 - An MPEG-2 video `sequence_header()` carrying a zero `horizontal_size_value`
   or `vertical_size_value` is rejected with `Error::InvalidValue` instead of
   yielding a zero geometry no decoder can use. H.262 §6.3.3 forbids either
@@ -112,6 +176,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Changed
 
+- `annexb::annexb_from_nals` is behind the `h264` feature (its caller is the
+  H.264 path), so a build without it neither carries the helper nor its
+  constant.
 - The Annex B start-code scan (`annexb::find_start_code_prefix`) finds each `01`
   byte with `memchr` again, so a scan over a multi-megabyte access unit stays
   vectorised. The crate now depends on `memchr` (`default-features = false`).

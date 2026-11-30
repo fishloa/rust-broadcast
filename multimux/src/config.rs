@@ -31,6 +31,35 @@ fn default_file_loop() -> bool {
     true
 }
 
+/// The healthy-connection span a config gets when it omits
+/// `healthy_connection_secs`: half a minute, long enough that a route
+/// connecting and dropping a second later keeps climbing its series rather
+/// than starting over on every drop.
+pub const DEFAULT_HEALTHY_CONNECTION: Duration = Duration::from_secs(30);
+
+/// Default [`Config::healthy_connection`]: [`DEFAULT_HEALTHY_CONNECTION`].
+fn default_healthy_connection() -> Duration {
+    DEFAULT_HEALTHY_CONNECTION
+}
+
+/// Default [`Config::reconnect_first_wait`]:
+/// [`crate::source::DEFAULT_RECONNECT_FIRST_WAIT`].
+fn default_reconnect_first_wait() -> Duration {
+    crate::source::DEFAULT_RECONNECT_FIRST_WAIT
+}
+
+/// Default [`Config::reconnect_max_wait`]:
+/// [`crate::source::DEFAULT_RECONNECT_MAX_WAIT`].
+fn default_reconnect_max_wait() -> Duration {
+    crate::source::DEFAULT_RECONNECT_MAX_WAIT
+}
+
+/// Default [`Config::reconnect_growth`]:
+/// [`crate::source::DEFAULT_RECONNECT_GROWTH`].
+fn default_reconnect_growth() -> f64 {
+    crate::source::DEFAULT_RECONNECT_GROWTH
+}
+
 /// One route's ingest transport (issue #663 P3a/P3c): tagged so a JSON
 /// config can name which transport a route uses (`"type": "rtsp" | "rtp" |
 /// "ts_udp" | "ts_http" | "hls_pull"`).
@@ -1630,7 +1659,7 @@ fn validate_multicast_group(group: &str) -> Result<()> {
 /// non-emptiness of the path itself: the file may not exist yet at
 /// config-validation time (mirrors how an RTSP URL's reachability is never
 /// checked here either), and is read + parsed fresh at connect time by
-/// [`crate::source::sdp::load_sdp`]/`parse_tracks_multimux`.
+/// [`crate::source::sdp::load_sdp`] and `transmux::sdp_track`.
 fn validate_sdp(sdp: &str) -> Result<()> {
     if sdp.is_empty() {
         return Err(MultimuxError::ConfigInvalid {
@@ -2395,6 +2424,45 @@ pub struct Config {
     /// stays seconds.
     #[serde(rename = "ingest_read_timeout_secs", with = "seconds_duration")]
     pub ingest_read_timeout: Duration,
+    /// How long an ingest connection, or a push connection, must stay up
+    /// before it counts as healthy and restarts its reconnect series from its
+    /// first step (issue #4243) — see
+    /// [`broadcast_common::backoff::ConnectionState`]. A route that connects
+    /// and drops a second later, repeatedly, is failing; only a life at least
+    /// this long earns a fresh schedule. Defaults to
+    /// [`DEFAULT_HEALTHY_CONNECTION`]; the JSON value stays seconds.
+    #[serde(
+        rename = "healthy_connection_secs",
+        default = "default_healthy_connection",
+        with = "seconds_duration"
+    )]
+    pub healthy_connection: Duration,
+    /// A pull route's first reconnect wait, in seconds: its supervisor
+    /// restarts at this delay and grows it by
+    /// [`Self::reconnect_growth`] on every failed attempt, never past
+    /// [`Self::reconnect_max_wait`]. Defaults to
+    /// [`crate::source::DEFAULT_RECONNECT_FIRST_WAIT`]; the JSON value stays
+    /// seconds.
+    #[serde(
+        rename = "reconnect_first_wait_secs",
+        default = "default_reconnect_first_wait",
+        with = "seconds_duration"
+    )]
+    pub reconnect_first_wait: Duration,
+    /// The cap on a pull route's reconnect wait, in seconds. Defaults to
+    /// [`crate::source::DEFAULT_RECONNECT_MAX_WAIT`]; the JSON value stays
+    /// seconds.
+    #[serde(
+        rename = "reconnect_max_wait_secs",
+        default = "default_reconnect_max_wait",
+        with = "seconds_duration"
+    )]
+    pub reconnect_max_wait: Duration,
+    /// A pull route's reconnect growth factor: each wait is the previous one
+    /// grown by this, up to [`Self::reconnect_max_wait`]. Defaults to
+    /// [`crate::source::DEFAULT_RECONNECT_GROWTH`].
+    #[serde(rename = "reconnect_growth", default = "default_reconnect_growth")]
+    pub reconnect_growth: f64,
     /// The media-playlist filename served at `/{stream}/{playlist_name}`
     /// (issue #663 "configurable `playlist_name`") — `master.m3u8`'s
     /// `#EXT-X-STREAM-INF` reference follows suit
@@ -2603,6 +2671,10 @@ impl Default for Config {
             concurrency_queue: crate::origin::DEFAULT_QUEUE_TIMEOUT,
             ingest_connect_timeout: crate::source::DEFAULT_CONNECT_TIMEOUT,
             ingest_read_timeout: crate::source::DEFAULT_READ_TIMEOUT,
+            healthy_connection: default_healthy_connection(),
+            reconnect_first_wait: default_reconnect_first_wait(),
+            reconnect_max_wait: default_reconnect_max_wait(),
+            reconnect_growth: default_reconnect_growth(),
             playlist_name: default_playlist_name(),
             program_date_time: default_program_date_time(),
             hold_cold_playlist: default_hold_cold_playlist(),
@@ -2732,6 +2804,28 @@ impl Config {
     #[must_use]
     pub fn with_ingest_read_timeout(mut self, ingest_read_timeout: Duration) -> Self {
         self.ingest_read_timeout = ingest_read_timeout;
+        self
+    }
+
+    /// Set the healthy-connection span a reconnect series restarts after.
+    #[must_use]
+    pub fn with_healthy_connection(mut self, healthy_connection: Duration) -> Self {
+        self.healthy_connection = healthy_connection;
+        self
+    }
+
+    /// Set a pull route's first reconnect wait, its cap and the factor it
+    /// grows by.
+    #[must_use]
+    pub fn with_reconnect_backoff(
+        mut self,
+        first_wait: Duration,
+        max_wait: Duration,
+        growth: f64,
+    ) -> Self {
+        self.reconnect_first_wait = first_wait;
+        self.reconnect_max_wait = max_wait;
+        self.reconnect_growth = growth;
         self
     }
 
@@ -2984,6 +3078,24 @@ impl Config {
             self.ingest_connect_timeout,
         )?;
         validate_timeout(ConfigField::IngestReadTimeoutSecs, self.ingest_read_timeout)?;
+        validate_timeout(ConfigField::HealthyConnectionSecs, self.healthy_connection)?;
+        validate_timeout(
+            ConfigField::ReconnectFirstWaitSecs,
+            self.reconnect_first_wait,
+        )?;
+        validate_timeout(ConfigField::ReconnectMaxWaitSecs, self.reconnect_max_wait)?;
+        if self.reconnect_max_wait < self.reconnect_first_wait {
+            return Err(MultimuxError::ConfigInvalid {
+                field: ConfigField::ReconnectMaxWaitSecs,
+                reason: "must not be below reconnect_first_wait_secs".into(),
+            });
+        }
+        if !self.reconnect_growth.is_finite() || self.reconnect_growth < 1.0 {
+            return Err(MultimuxError::ConfigInvalid {
+                field: ConfigField::ReconnectGrowth,
+                reason: "must be a finite factor of at least 1".into(),
+            });
+        }
         if self.concurrency_queue.is_zero() || self.concurrency_queue > max_timeout() {
             return Err(MultimuxError::ConfigInvalid {
                 field: ConfigField::ConcurrencyQueueTimeoutSecs,

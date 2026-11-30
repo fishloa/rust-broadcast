@@ -113,7 +113,7 @@ paths; every one of them is private-only now.
 | SMPTE ST 12-1 | Time and control code (LTC) | 2014 §9 | `st12-1` | Full (codeword) | `private/specs-verified/smpte/st12-1/st12-1.md` | ST 12-2 / 12-3 vendored for context only. |
 | SMPTE ST 337 | Non-PCM audio and data in AES3 | 2015 | `st337` | Full (burst framing; payload opaque) | `private/specs-verified/smpte/st337/st337.md` | |
 | SMPTE ST 377-1 | MXF file format | 2019 | `st377-1`, `container-probe` | Partial | `private/specs-verified/smpte/st377-1/st377-1.md` | Backbone (KLV, partitions, primer, structural metadata, RIP). Essence mappings and DM plug-ins out of scope. |
-| SMPTE ST 336 | KLV data encoding | 2017 | `st377-1`, `transmux` | Partial | — | KLV framing. |
+| SMPTE ST 336 | KLV data encoding | 2017 | `st377-1`, `broadcast-common`, `transmux` | Partial | — | KLV framing (`broadcast_common::klv`); RFC 6597 carriage over RTP in `transmux`. |
 | SMPTE ST 378 | MXF Operational Pattern 1a | 378M-2004 | `st377-1` | Partial | `private/specs-verified/smpte/st377-1/st378-op1a.md` | |
 | SMPTE ST 2022-6 | HBRMT (SDI over IP) | 2012 | `st2022` | Full (payload header) | `private/specs-verified/smpte/st2022/st2022-6-framing.md` | |
 | SMPTE ST 2022-7 | Seamless protection switching | ST 2022-7:2019 (revision of ST 2022-7:2013), vendored | — | Not implemented | `private/specs-verified/smpte/st2022/st2022-7-hitless.md` | |
@@ -123,7 +123,7 @@ paths; every one of them is private-only now.
 | EBU Tech 3342 | Loudness range | November 2023 | `broadcast-loudness` | Full | `private/specs-verified/loudness/broadcast-loudness/tech3342-lra.md` | |
 | VSF TR-06-1 | RIST Simple Profile | 2020 | `rist-runtime` | Partial | `private/specs-verified/vsf/rist-runtime/tr-06-1-simple-profile.md` | RTCP messages and ARQ engine; no socket layer. |
 | VSF TR-06-2 | RIST Main Profile | 2024 | — | Not implemented | `private/specs-verified/vsf/rist-runtime/tr-06-2-main-profile-timing.md` | Transcription only. |
-| MISB ST 0601 | UAS datalink local set | 0601.19 (02 March 2023) | `transmux` | Partial | `private/specs-verified/misc/misb/st0601-tag-table.md` | §7 Table 1 + §8 items 1–143; KLV framing, the UAS Local Set, BER-OID tags and the running-sum checksum; item values stay raw. |
+| MISB ST 0601 | UAS datalink local set | 0601.19 (02 March 2023) | — (`media-doctor` reads it through the third-party `misb` crate) | Reference | `private/specs-verified/misc/misb/st0601-tag-table.md` | No workspace implementation: `media-doctor`'s payload plug-in maps the `misb` crate's decode onto its read-out. |
 
 ## IETF
 

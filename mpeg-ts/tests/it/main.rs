@@ -4,6 +4,7 @@ mod fixture_af_fields;
 mod fixture_roundtrip;
 mod labels_and_counters;
 mod owned_mutators;
+mod pcr_bitrate_fixture;
 mod pid_typed;
 mod pusi_emsg;
 mod resync_accounting;

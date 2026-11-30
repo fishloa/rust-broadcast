@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- `range_request::select`: the byte range an HTTP `GET` selects (RFC 9110
+  §13.1.5, §14.1-14.4, §15.3.7, §15.5.17) — `Range`/`If-Range` field values
+  and a representation length in, a `Selection` (`Full` / `Partial(ByteSpan)` /
+  `Unsatisfiable`) out, with `RangeStatus` and `Selection::bytes`. Sans-IO: an
+  HTTP adapter renders the answer. `ByteSpan::from_inclusive` builds a span
+  from its two ends. `Selection::bytes` answers `Option<&[u8]>` (`None` when a
+  partial span does not lie inside the representation it is asked about, never
+  an empty slice), and `Selection::over` resolves a selection against the
+  representation actually being served.
+
 ### Breaking
 
 - The `traits` (`Parse`, `Serialize`), `len`, `bits`, `error`, `reserved`, `timescale` and `cenc` modules and the `impl_spec_display!` macro moved to the new `broadcast-core` crate; this crate re-exports nothing from them. Import them from `broadcast_core::…`.
@@ -12,6 +24,7 @@
 
 ### Added
 
+- `backoff::ConnectionState`: the workspace's one reconnect state (the attempt counter, the instant the current connection came up, the caller's healthy span, and the next wait), with `connected`/`disconnected`/`reset`/`attempts`, `set_attempts` and `backoff::Retry` (the wait and the attempt it is for). The origin supervisor, the push engine, the client adapters and the file reader each carried their own copy of this rule and each chose its own healthy span; the span is now always the caller's (issue #4243).
 - `clock33::Clock33::from_ticks_wrapping`: the 33-bit field position a raw clock sample names (`ticks mod 2^33`), so a muxer stamping a value from an unrolled timeline writes the same field a reader on the wire sees.
 - `stage::Demand::at(offset, want_bytes)` and its `Demand::offset` field name the absolute input offset a stage wants next, so one driver loop can serve a seekable stage that asks for a range as well as a forward-only one.
 - `bounded` (feature `std`): `read_bounded`, `read_file_bounded` and `read_file_bounded_string` read one whole document (a config, a playlist, an MPD, a key file) under a named `Limit` and fail with a typed `BoundedReadError::TooLarge { limit_name, limit_bytes }` rather than allocating past it. Replaces the unreleased `capped` module: one capped whole-document read, with the limit named in the error.

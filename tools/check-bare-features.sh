@@ -14,9 +14,51 @@
 # genuinely needs another declares it in [features] rather than being skipped
 # here (multimux's `test-hooks` implies `whip`, whose seams it re-exports).
 #
-# Usage: tools/check-bare-features.sh [crate...]   (default: every member)
+# Usage: tools/check-bare-features.sh [--shard I/N] [--dry-run] [crate...]
+#   (default: every member, all in this one invocation)
+#
+# The work is a fixed, ordered list of units: one per crate (its lib, tests and
+# no-std checks, kept together so the crate's own build is not repeated across
+# shards) and one per (crate, feature) of `each_feature_alone`. `--shard I/N`
+# runs the units whose position modulo N is I, so N shards with I = 0..N-1 run
+# every unit exactly once; CI splits the lane this way. `--dry-run` prints each
+# unit's cargo commands prefixed with its shard instead of running them.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
+
+shard_index=0
+shard_count=1
+dry_run=0
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --shard)
+            [[ "${2:-}" =~ ^([0-9]+)/([1-9][0-9]*)$ ]] || { echo "--shard needs I/N" >&2; exit 2; }
+            shard_index=${BASH_REMATCH[1]}
+            shard_count=${BASH_REMATCH[2]}
+            [ "$shard_index" -lt "$shard_count" ] || { echo "--shard I/N needs I < N" >&2; exit 2; }
+            shift 2
+            ;;
+        --dry-run)
+            dry_run=1
+            shift
+            ;;
+        *) break ;;
+    esac
+done
+
+unit=-1
+mine() {
+    unit=$((unit + 1))
+    [ $((unit % shard_count)) -eq "$shard_index" ]
+}
+
+run() {
+    if [ "$dry_run" = 1 ]; then
+        echo "unit $unit: $*"
+    else
+        "$@"
+    fi
+}
 
 each_feature_alone=(broadcast-bitstream multimux transmux)
 
@@ -47,6 +89,7 @@ while read -r c has_std is_nostd; do
     if [ "$#" -gt 0 ]; then
         case " $* " in *" $c "*) ;; *) continue ;; esac
     fi
+    mine || continue
     # `cargo check` with no `--tests` builds the crate's examples and benches
     # too, and an example is rarely `no_std` (multimux's serve a tokio server):
     # gating it would fail every http crate for a reason that has nothing to do
@@ -54,22 +97,22 @@ while read -r c has_std is_nostd; do
     # test modules, which are the thing this gate exists for.
     if [ "$has_std" = "std" ]; then
         echo "::group::$c (--no-default-features --features std, lib)"
-        cargo check -p "$c" --lib --no-default-features --features std --locked || { echo "::error::$c fails bare"; fail=1; }
+        run cargo check -p "$c" --lib --no-default-features --features std --locked || { echo "::error::$c fails bare"; fail=1; }
         echo "::endgroup::"
         echo "::group::$c (--no-default-features --features std, tests)"
-        cargo check -p "$c" --tests --no-default-features --features std --locked || { echo "::error::$c test modules fail bare"; fail=1; }
+        run cargo check -p "$c" --tests --no-default-features --features std --locked || { echo "::error::$c test modules fail bare"; fail=1; }
         echo "::endgroup::"
     else
         echo "::group::$c (--no-default-features, lib)"
-        cargo check -p "$c" --lib --no-default-features --locked || { echo "::error::$c fails bare"; fail=1; }
+        run cargo check -p "$c" --lib --no-default-features --locked || { echo "::error::$c fails bare"; fail=1; }
         echo "::endgroup::"
         echo "::group::$c (--no-default-features, tests)"
-        cargo check -p "$c" --tests --no-default-features --locked || { echo "::error::$c test modules fail bare"; fail=1; }
+        run cargo check -p "$c" --tests --no-default-features --locked || { echo "::error::$c test modules fail bare"; fail=1; }
         echo "::endgroup::"
     fi
     if [ "$is_nostd" = "nostd" ] && [ "$has_std" = "std" ]; then
         echo "::group::$c (--no-default-features, no std)"
-        cargo check -p "$c" --lib --tests --no-default-features --locked || { echo "::error::$c fails bare without std"; fail=1; }
+        run cargo check -p "$c" --lib --tests --no-default-features --locked || { echo "::error::$c fails bare without std"; fail=1; }
         echo "::endgroup::"
     fi
 done <<< "$members"
@@ -87,8 +130,9 @@ for p in json.load(sys.stdin)["packages"]:
         print("\n".join(sorted(f for f in p["features"] if f != "default")))
 ' "$c")
     for f in ${feats[@]+"${feats[@]}"}; do
+        mine || continue
         echo "::group::$c (--no-default-features --features $f)"
-        cargo check -p "$c" --lib --tests --no-default-features --features "$f" --locked \
+        run cargo check -p "$c" --lib --tests --no-default-features --features "$f" --locked \
             || { echo "::error::$c fails with only '$f'"; fail=1; }
         echo "::endgroup::"
     done

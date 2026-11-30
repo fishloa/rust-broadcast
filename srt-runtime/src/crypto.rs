@@ -151,11 +151,11 @@ pub fn derive_kek(
 /// connection). A peer can re-send the same Key Material message, and deriving
 /// the KEK costs a full 2048-iteration PBKDF2 run every time; the cache makes
 /// a repeat cost a comparison instead (#2840).
+#[derive(Default)]
 pub(crate) struct KekCache {
     entry: Option<CachedKek>,
     /// Derivation count, so a test can prove a repeat is served from the
     /// cache.
-    #[cfg(test)]
     derivations: u64,
 }
 
@@ -169,7 +169,6 @@ impl KekCache {
     pub(crate) const fn new() -> Self {
         KekCache {
             entry: None,
-            #[cfg(test)]
             derivations: 0,
         }
     }
@@ -197,10 +196,7 @@ impl KekCache {
             klen,
             kek: kek.clone(),
         });
-        #[cfg(test)]
-        {
-            self.derivations = self.derivations.saturating_add(1);
-        }
+        self.derivations = self.derivations.saturating_add(1);
         Ok(kek)
     }
 

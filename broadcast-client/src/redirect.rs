@@ -9,6 +9,11 @@ const SCHEME_HTTPS: &str = "https";
 const SCHEME_RTSP: &str = "rtsp";
 const SCHEME_RTSPS: &str = "rtsps";
 
+/// The status codes that carry a redirect (RFC 9110 §15.4), whichever transport delivered
+/// them: a live stream follows the same five whether the reply arrives over HTTP, RTSP or the
+/// Smooth Streaming HTTP pulls.
+pub const REDIRECT_STATUSES: [u16; 5] = [301, 302, 303, 307, 308];
+
 /// Resolve a redirect target. Only `http` and `https` targets are followed, and an `https`
 /// request is never redirected to `http`.
 pub fn resolve(req_url: &Url, headers: &HeaderMap, taken: u32, max: u32) -> Option<Url> {
