@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `AsyncFileReader` grows its structure and sample buffers as bytes arrive instead of zero-filling the declared size first (#4329).
+
+
 ### Breaking
 
 - The wrapped `isobmff::ReaderConfig` has no `Default`: its caps come from the caller's `isobmff::Limits` (#4377).

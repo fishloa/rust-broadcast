@@ -97,6 +97,37 @@ pub fn sample_read_len(
     })
 }
 
+/// Append up to `len` bytes from `reader` to `out`, growing it as bytes
+/// arrive: a source that ends early costs only what it delivered, never the
+/// declared `len`. Returns the bytes read, fewer than `len` only at the end of
+/// the source.
+pub fn read_up_to<R: Read>(
+    reader: &mut R,
+    out: &mut Vec<u8>,
+    len: usize,
+) -> std::io::Result<usize> {
+    let before = out.len();
+    reader
+        .by_ref()
+        .take(u64::try_from(len).unwrap_or(u64::MAX))
+        .read_to_end(out)?;
+    Ok(out.len() - before)
+}
+
+fn read_exactly<R: Read>(
+    reader: &mut R,
+    out: &mut Vec<u8>,
+    len: usize,
+) -> core::result::Result<(), DriverError> {
+    if read_up_to(reader, out, len)? < len {
+        return Err(DriverError::Io(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "input ended inside the requested range",
+        )));
+    }
+    Ok(())
+}
+
 /// Failure of a blocking driver.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -247,9 +278,8 @@ impl<R: Read + Seek> FileReader<R> {
     ) -> core::result::Result<(), DriverError> {
         let len = sample_read_len(sample, self.config.limits())?;
         out.clear();
-        out.resize(len, 0);
         self.inner.seek(SeekFrom::Start(sample.offset))?;
-        self.inner.read_exact(out)?;
+        read_exactly(&mut self.inner, out, len)?;
         Ok(())
     }
 
@@ -293,10 +323,9 @@ impl<R: Read + Seek> FileReader<R> {
     fn serve(&mut self, range: ByteRange) -> core::result::Result<(), DriverError> {
         let len = need_read_len(range, self.config.total_len(), self.config.limits())?;
         self.buffer.clear();
-        self.buffer.resize(len, 0);
-        if !self.buffer.is_empty() {
+        if len > 0 {
             self.inner.seek(SeekFrom::Start(range.offset))?;
-            self.inner.read_exact(&mut self.buffer)?;
+            read_exactly(&mut self.inner, &mut self.buffer, len)?;
         }
         self.reader.supply(range.offset, &self.buffer)?;
         Ok(())
@@ -386,8 +415,7 @@ impl<R: Read> ForwardReader<R> {
         let len = sample_read_len(sample, self.config.limits())?;
         self.skip_to(sample.offset)?;
         out.clear();
-        out.resize(len, 0);
-        self.inner.read_exact(out)?;
+        read_exactly(&mut self.inner, out, len)?;
         self.pos = sample.offset.saturating_add(u64::from(sample.size));
         self.tail.clear();
         Ok(())
@@ -445,16 +473,7 @@ impl<R: Read> ForwardReader<R> {
         }
         let prefix = self.buffer.len();
         if prefix < total {
-            let mut filled = prefix;
-            self.buffer.resize(total, 0);
-            while filled < total {
-                let read = self.inner.read(&mut self.buffer[filled..])?;
-                if read == 0 {
-                    break;
-                }
-                filled = filled.saturating_add(read);
-            }
-            self.buffer.truncate(filled);
+            read_up_to(&mut self.inner, &mut self.buffer, total - prefix)?;
         }
         let extra = self.buffer.len().saturating_sub(prefix);
         self.pos = physical.saturating_add(u64::try_from(extra).unwrap_or(u64::MAX));

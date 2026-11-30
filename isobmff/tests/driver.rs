@@ -478,3 +478,37 @@ fn a_forward_only_driver_reports_the_movie_metadata() {
         "{items:?}"
     );
 }
+
+/// A `moov` the header declares at this size and the source never delivers.
+const DECLARED_MOOV_BYTES: u32 = 200 << 20;
+/// Bytes the source delivers before it ends.
+const DELIVERED_MOOV_BYTES: usize = 1024;
+/// Peak live bytes allowed: proportional to what arrived, not to what was declared.
+const TRUNCATED_PEAK_BOUND: usize = 1 << 20;
+
+#[test]
+fn a_pipe_that_declares_a_huge_moov_and_ends_costs_what_arrived() {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&[0, 0, 0, 16]);
+    bytes.extend_from_slice(b"ftypisom\0\0\0\0");
+    bytes.extend_from_slice(&DECLARED_MOOV_BYTES.to_be_bytes());
+    bytes.extend_from_slice(b"moov");
+    bytes.extend_from_slice(&vec![0u8; DELIVERED_MOOV_BYTES]);
+    let mut reader = ForwardReader::new(
+        std::io::Cursor::new(bytes),
+        ReaderConfig::new(test_harness::isobmff_limits()),
+    );
+    PEAK.reset();
+    let (peak, ()) = PEAK.peak_during(|| {
+        for _ in 0..16 {
+            match reader.step() {
+                Ok(DriverStep::Done) | Err(_) => break,
+                Ok(_) => {}
+            }
+        }
+    });
+    assert!(
+        peak < TRUNCATED_PEAK_BOUND,
+        "peak {peak} bytes for a {DELIVERED_MOOV_BYTES}-byte delivery of a declared {DECLARED_MOOV_BYTES}-byte moov"
+    );
+}
