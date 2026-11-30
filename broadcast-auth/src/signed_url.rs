@@ -238,14 +238,6 @@ fn query_get<'q>(query: &'q str, key: &str) -> Option<Cow<'q, str>> {
         .map(|(_, v)| v)
 }
 
-/// The current wall-clock time as Unix seconds. `unwrap_or(0)` on a
-/// pre-epoch clock is unreachable on any real system but is not itself a
-/// security-relevant fallback: it can only make [`verify`] *stricter*
-/// (`0` fails every non-zero `exp` as already expired), never laxer.
-fn current_unix_time() -> u64 {
-    crate::server::unix_secs(jiff::Timestamp::now())
-}
-
 /// Verifies a signed-URL token carried in `ctx.uri`'s query string against
 /// `keys` — the implementation behind
 /// [`crate::Verifier::verify`]'s `SignedUrl` arm. See the module docs for
@@ -257,7 +249,7 @@ fn current_unix_time() -> u64 {
 /// `bool`s) before being combined — neither is allowed to gate access on its
 /// own; a correctly-signed-but-expired token and a fresh-but-wrongly-signed
 /// token are both rejected.
-pub(crate) fn verify(ctx: &RequestContext<'_>, keys: &SignedUrlKeySet) -> bool {
+pub(crate) fn verify(ctx: &RequestContext<'_>, keys: &SignedUrlKeySet, now_secs: u64) -> bool {
     let (path, query) = split_path_and_query(ctx.uri);
 
     let Some(exp) = query_get(query, "exp").and_then(|s| s.parse::<u64>().ok()) else {
@@ -285,7 +277,7 @@ pub(crate) fn verify(ctx: &RequestContext<'_>, keys: &SignedUrlKeySet) -> bool {
 
     let expected = hmac_sha256(secret, &canonical_string(path, exp, ip));
     let sig_ok = constant_time_eq(decoded_sig.as_slice(), expected.as_slice());
-    let not_expired = current_unix_time() <= exp;
+    let not_expired = now_secs <= exp;
     let ip_ok = match ip {
         Some(bound_ip) => {
             ctx.peer_addr.map(|p| p.ip().to_canonical()) == Some(bound_ip.to_canonical())
@@ -310,6 +302,10 @@ mod tests {
             ("key-b".to_string(), SECRET_B.to_vec()),
         ])
         .unwrap()
+    }
+
+    fn current_unix_time() -> u64 {
+        crate::server::unix_secs(jiff::Timestamp::now())
     }
 
     fn far_future() -> u64 {
@@ -600,6 +596,25 @@ mod tests {
         assert!(
             !debug.contains(std::str::from_utf8(SECRET_A).unwrap()),
             "secret leaked: {debug}"
+        );
+    }
+
+    #[test]
+    fn expiry_is_decided_by_the_injected_clock_alone() {
+        const EXP: u64 = 1_893_456_000;
+        let at = |secs: i64| {
+            Verifier::signed_url(keyset())
+                .with_clock(move || jiff::Timestamp::from_second(secs).unwrap())
+        };
+        let query = keyset()
+            .sign("key-a", "/stream/media.m3u8", EXP, None)
+            .unwrap();
+        let uri = format!("/stream/media.m3u8?{query}");
+        assert_eq!(at(EXP as i64 - 1).verify(&ctx_for(&uri)), AuthResult::Ok);
+        assert_eq!(at(EXP as i64).verify(&ctx_for(&uri)), AuthResult::Ok);
+        assert_eq!(
+            at(EXP as i64 + 1).verify(&ctx_for(&uri)),
+            AuthResult::Unauthorized
         );
     }
 }

@@ -1,6 +1,5 @@
 #![no_main]
 
-use broadcast_core::Parse;
 use libfuzzer_sys::fuzz_target;
 use rtmp_runtime::amf0::Amf0Value;
 use rtmp_runtime::chunk::ChunkAssembler;
@@ -15,5 +14,5 @@ fuzz_target!(|data: &[u8]| {
     let mut assembler = ChunkAssembler::new();
     let _ = assembler.push(data);
 
-    let _ = Amf0Value::parse(data);
+    let _ = Amf0Value::parse_with(data, rtmp_runtime::amf0::DEFAULT_AMF0_LIMITS);
 });

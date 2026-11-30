@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `Probe::new` and `Probe::with_config` take the caller's `PcrLimits` (`discontinuity_guard`, `ewma_alpha`); `Default for Probe` and the fixed 10 s guard and 0.1 smoothing are gone (#4394).
+
+### Breaking
+
 - The wire-format contract types now come from `broadcast-core`.
 
 ## [0.11.0] - 2026-11-22

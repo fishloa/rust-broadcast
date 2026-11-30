@@ -6,6 +6,10 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 ### Added
 
+- `take_closed_cues` and `open_cue` on `Cea608CueExtractor`, `Cea708CueExtractor`, `Cea608ToWebVtt` and `Cea708ToWebVtt`, as the Teletext extractor already had: a live session drains after every frame and holds only the open cue (#4369). `OpenCue` is now available with `cc-data` alone.
+
+### Added
+
 - `write_mapped_document`: an HLS WebVTT document with cue times as given under one `X-TIMESTAMP-MAP`; `write_segment` is built on it.
 
 ### Breaking

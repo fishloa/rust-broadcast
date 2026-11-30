@@ -119,9 +119,6 @@ pub struct Challenge {
 
 const RESOURCE_METADATA_SCHEME: &str = "https";
 
-/// Maximum number of challenges accepted from one [`parse_challenges`] call.
-pub const MAX_CHALLENGES: usize = 16;
-
 /// Outcome of [`parse_challenges`]: every challenge that parsed, plus one
 /// error per challenge (or header line) that did not.
 ///
@@ -139,18 +136,18 @@ pub struct ParsedChallenges {
 /// Parse one or more `WWW-Authenticate` header lines into challenges.
 ///
 /// A malformed challenge never discards the valid ones around it. After
-/// [`MAX_CHALLENGES`] challenges, [`Error::TooManyChallenges`] is recorded and
+/// `max_challenges` challenges, [`Error::TooManyChallenges`] is recorded and
 /// the rest are ignored.
-pub fn parse_challenges(lines: &[&str]) -> ParsedChallenges {
+pub fn parse_challenges(lines: &[&str], max_challenges: usize) -> ParsedChallenges {
     let mut out = ParsedChallenges::default();
     for line in lines {
         if line.trim().is_empty() {
             continue;
         }
         for item in ChallengeParser::new(line) {
-            if out.challenges.len() >= MAX_CHALLENGES {
+            if out.challenges.len() >= max_challenges {
                 out.errors.push(Error::TooManyChallenges {
-                    max: MAX_CHALLENGES,
+                    max: max_challenges,
                 });
                 return out;
             }

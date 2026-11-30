@@ -36,6 +36,10 @@ pub enum ConfigField {
     TrackSilence,
     /// `granularity_decay` is zero.
     GranularityDecay,
+    /// `event_queue_cap` is zero.
+    EventQueue,
+    /// `max_tracks` is zero.
+    MaxTracks,
 }
 
 impl ConfigField {
@@ -58,6 +62,8 @@ impl ConfigField {
             Self::Slew => "slew",
             Self::TrackSilence => "track_silence",
             Self::GranularityDecay => "granularity_decay",
+            Self::EventQueue => "event_queue_cap",
+            Self::MaxTracks => "max_tracks",
         }
     }
 }

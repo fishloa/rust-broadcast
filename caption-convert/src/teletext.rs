@@ -8,7 +8,7 @@
 //! documented losses (no enhancement packets, no styling, no sub-code page
 //! selection).
 
-use crate::cue::{Cue, OpenCue, TeletextCueExtractor};
+use crate::cue::TeletextCueExtractor;
 use crate::error::Error;
 use alloc::vec::Vec;
 use dvb_vbi::{DataField, DataUnitId, DataUnitPayload, TeletextDataField};
@@ -85,20 +85,6 @@ impl TeletextToWebVtt {
             .collect();
         self.extractor.push_frame(pts_90k, &fields);
         Ok(())
-    }
-
-    /// Remove and return every cue whose end is already known, in start-time
-    /// order, each exactly once. Cues taken here no longer appear in
-    /// [`cues`](Self::cues), [`into_cues`](Self::into_cues),
-    /// [`into_webvtt`](Self::into_webvtt) or [`into_srt`](Self::into_srt).
-    pub fn take_closed_cues(&mut self) -> Vec<Cue> {
-        self.extractor.take_closed_cues()
-    }
-
-    /// The cue currently on screen, if any, without removing it.
-    #[must_use]
-    pub fn open_cue(&self) -> Option<OpenCue> {
-        self.extractor.open_cue()
     }
 
     converter_tail!();

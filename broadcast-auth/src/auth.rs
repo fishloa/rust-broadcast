@@ -13,6 +13,33 @@ use crate::{Authenticator, Credentials};
 
 use crate::cookies::CookieJar;
 
+/// The numbers an [`AuthState`] needs, all chosen by the caller: the cookie
+/// jar's bounds (RFC 6265 §6.1 asks for at least 4096 bytes per cookie and 50
+/// cookies per domain; a user agent may hold more) and how many
+/// `WWW-Authenticate` challenges one response may carry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuthLimits {
+    /// Largest accepted cookie, name plus value, in bytes.
+    pub max_cookie_bytes: usize,
+    /// Most cookies kept; the oldest is dropped past it.
+    pub max_cookies: usize,
+    /// Longest accepted cookie `Path`, in bytes.
+    pub max_path_bytes: usize,
+    /// Longest `Cookie` request header built, in bytes.
+    pub max_header_bytes: usize,
+    /// Most challenges read from one response; the rest are ignored.
+    pub max_challenges: usize,
+}
+
+#[cfg(test)]
+pub(crate) const TEST_LIMITS: AuthLimits = AuthLimits {
+    max_cookie_bytes: 4096,
+    max_cookies: 50,
+    max_path_bytes: 1024,
+    max_header_bytes: 16 * 1024,
+    max_challenges: 16,
+};
+
 const COOKIE: &str = "Cookie";
 const AUTHORIZATION: &str = "Authorization";
 const PROXY_AUTHORIZATION: &str = "Proxy-Authorization";
@@ -125,6 +152,7 @@ pub struct AuthState {
     proxy: bool,
     waiting: bool,
     jar: CookieJar,
+    max_challenges: usize,
 }
 
 /// Clones the origin, extra headers, credentials and last challenge, and shares the cookie jar.
@@ -146,14 +174,15 @@ impl Clone for AuthState {
             proxy: self.proxy,
             waiting: self.waiting,
             jar: self.jar.clone(),
+            max_challenges: self.max_challenges,
         }
     }
 }
 
 impl AuthState {
     /// Create auth state.
-    pub fn new(origin: Url, extra_headers: Vec<(String, String)>) -> Self {
-        let jar = CookieJar::new(&origin);
+    pub fn new(origin: Url, extra_headers: Vec<(String, String)>, limits: AuthLimits) -> Self {
+        let jar = CookieJar::new(&origin, limits);
         Self {
             origin,
             extra_headers,
@@ -163,6 +192,7 @@ impl AuthState {
             proxy: false,
             waiting: false,
             jar,
+            max_challenges: limits.max_challenges,
         }
     }
 
@@ -241,7 +271,7 @@ impl AuthState {
     /// Request headers for a URL.
     pub fn request_headers(&mut self, url: &Url, now: Timestamp) -> Vec<(String, String)> {
         let now_us = now.as_micros();
-        let same_origin = url.origin() == self.origin.origin();
+        let same_origin = broadcast_common::url_ref::same_origin(url, &self.origin);
         let mut headers: Vec<(String, String)> = if same_origin {
             self.extra_headers
                 .iter()
@@ -305,9 +335,10 @@ impl AuthState {
             challenge_lines = select(&[WWW_AUTHENTICATE, PROXY_AUTHENTICATE]);
         }
 
+        let max_challenges = self.max_challenges;
         let challenges: Vec<crate::Challenge> = challenge_lines
             .iter()
-            .flat_map(|l| parse_challenges(&[l.as_str()]).challenges)
+            .flat_map(|l| parse_challenges(&[l.as_str()], max_challenges).challenges)
             .collect();
 
         if !challenge_lines.is_empty() {
@@ -396,7 +427,7 @@ mod tests {
     #[test]
     fn origin_scoped_request_headers() {
         let origin = Url::parse("http://example/live.ts").unwrap();
-        let mut auth = AuthState::new(origin.clone(), vec![]);
+        let mut auth = AuthState::new(origin.clone(), vec![], TEST_LIMITS);
         auth.set_credentials(Credentials::bearer("secret-token"));
         let same = Url::parse("http://example/other.ts").unwrap();
         let h = auth.request_headers(&same, Timestamp::from_micros(0));
@@ -412,7 +443,7 @@ mod tests {
     #[test]
     fn basic_is_sent_on_the_first_request_only_to_its_origin_once_preauthorized() {
         let origin = Url::parse("http://example/live.ts").unwrap();
-        let mut auth = AuthState::new(origin.clone(), vec![]);
+        let mut auth = AuthState::new(origin.clone(), vec![], TEST_LIMITS);
         auth.set_credentials(Credentials::Basic {
             username: "user".into(),
             password: "pass".into(),
@@ -441,7 +472,7 @@ mod tests {
     #[test]
     fn clone_keeps_credentials_but_not_the_negotiated_authenticator() {
         let origin = Url::parse("http://example/live.ts").unwrap();
-        let mut auth = AuthState::new(origin.clone(), vec![]);
+        let mut auth = AuthState::new(origin.clone(), vec![], TEST_LIMITS);
         auth.set_credentials(Credentials::Basic {
             username: "user".into(),
             password: "pass".into(),
@@ -462,6 +493,7 @@ mod tests {
         let mut auth = AuthState::new(
             origin,
             vec![("X-Api-Key".to_string(), "HEADERSECRET".to_string())],
+            TEST_LIMITS,
         );
         auth.set_credentials(Credentials::bearer("supersecret-token"));
         let dbg = format!("{:?}", auth);
@@ -479,6 +511,7 @@ mod tests {
                 ("authorization".to_string(), "Bearer evil".to_string()),
                 ("X-Keep".to_string(), "1".to_string()),
             ],
+            TEST_LIMITS,
         );
         auth.seed_cookies(&[("sid".to_string(), "real".to_string())]);
         auth.set_credentials(Credentials::bearer("tok"));
@@ -497,6 +530,7 @@ mod tests {
         let mut no_creds = AuthState::new(
             origin.clone(),
             vec![("Authorization".to_string(), "Bearer evil".to_string())],
+            TEST_LIMITS,
         );
         assert!(
             no_creds

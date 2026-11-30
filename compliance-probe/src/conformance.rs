@@ -19,17 +19,29 @@ use broadcast_common::clock33::{PCR_HZ, pcr_forward_distance};
 use core::time::Duration;
 use mpeg_ts::pid::Pid;
 
-/// A discontinuity guard, not a spec value: an inter-PCR gap this large
-/// (wall-clock or PCR-derived) is treated as a legitimate discontinuity
-/// (stream cut, encoder restart, or a caller-clock jump) rather than measured
-/// as drift — the alternative is reporting an implausible multi-million-ppm
-/// spike across a gap that was never a rate error to begin with.
-const DISCONTINUITY_GUARD: Duration = Duration::from_secs(10);
+/// The two numbers PCR drift measurement needs, both chosen by the caller.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PcrLimits {
+    /// A discontinuity guard, not a spec value: an inter-PCR gap this large (wall-clock or
+    /// PCR-derived) is treated as a legitimate discontinuity (stream cut, encoder restart, or a
+    /// caller-clock jump) rather than measured as drift: the alternative is an implausible
+    /// multi-million-ppm spike across a gap that was never a rate error.
+    pub discontinuity_guard: Duration,
+    /// Exponential-moving-average smoothing factor for the drift signal, in `(0, 1]`: the weight
+    /// a new interval carries against history. An engineering choice, not a spec constant.
+    pub ewma_alpha: f64,
+}
 
-/// Exponential-moving-average smoothing factor for the drift signal — an
-/// engineering choice (heavier weight on history, so a single noisy interval
-/// does not swing the reported drift), not a spec constant.
-const DRIFT_EWMA_ALPHA: f64 = 0.1;
+impl PcrLimits {
+    /// Limits with the given guard and smoothing factor.
+    #[must_use]
+    pub const fn new(discontinuity_guard: Duration, ewma_alpha: f64) -> Self {
+        Self {
+            discontinuity_guard,
+            ewma_alpha,
+        }
+    }
+}
 
 /// One PID's running PCR/arrival state.
 struct PidState {
@@ -56,14 +68,17 @@ pub struct PcrSample {
 
 /// Per-PID PCR interval-error tracker. See the module docs for what this
 /// does and does not measure.
-#[derive(Default)]
 pub(crate) struct PcrTracker {
     pids: BTreeMap<Pid, PidState>,
+    limits: PcrLimits,
 }
 
 impl PcrTracker {
-    pub(crate) fn new() -> Self {
-        Self::default()
+    pub(crate) fn new(limits: PcrLimits) -> Self {
+        Self {
+            pids: BTreeMap::new(),
+            limits,
+        }
     }
 
     /// Drop `pid`'s baseline so the next [`Self::observe`] starts fresh
@@ -71,7 +86,7 @@ impl PcrTracker {
     /// when the adaptation field's `discontinuity_indicator` is set (ISO/IEC
     /// 13818-1 §2.4.3.4) — a broadcaster sets it precisely to say "the PCR
     /// series is not continuous here" (ad-insertion splice, channel switch),
-    /// and without this a forward jump under [`DISCONTINUITY_GUARD`] is
+    /// and without this a forward jump under [`PcrLimits::discontinuity_guard`] is
     /// measured as tens of millions of ppm of "drift" (W-CP-2).
     pub(crate) fn reset(&mut self, pid: Pid) {
         self.pids.remove(&pid);
@@ -81,7 +96,7 @@ impl PcrTracker {
     /// `pid`, arriving at wall-clock `t`. Returns `None` on the first PCR
     /// seen for this PID (nothing to compare against yet), or when the
     /// interval since the last PCR looks like a discontinuity rather than a
-    /// measurable rate — see [`DISCONTINUITY_GUARD`].
+    /// measurable rate — see [`PcrLimits::discontinuity_guard`].
     pub(crate) fn observe(&mut self, pid: Pid, pcr_27mhz: u64, t: Duration) -> Option<PcrSample> {
         let state = self.pids.entry(pid).or_insert(PidState {
             last_pcr_27mhz: pcr_27mhz,
@@ -105,8 +120,8 @@ impl PcrTracker {
         state.last_arrival = t;
 
         if wall_delta.is_zero()
-            || wall_delta > DISCONTINUITY_GUARD
-            || pcr_delta > DISCONTINUITY_GUARD
+            || wall_delta > self.limits.discontinuity_guard
+            || pcr_delta > self.limits.discontinuity_guard
         {
             // Non-monotonic/zero caller clock, or a gap wide enough to be a
             // real discontinuity rather than a rate to measure — do not
@@ -115,6 +130,7 @@ impl PcrTracker {
             return None;
         }
 
+        let alpha = self.limits.ewma_alpha;
         let error_ppm = (pcr_delta.as_secs_f64() - wall_delta.as_secs_f64())
             / wall_delta.as_secs_f64()
             * 1_000_000.0;
@@ -125,7 +141,7 @@ impl PcrTracker {
             0.0
         };
         state.drift_ewma_ppm = if state.have_drift {
-            DRIFT_EWMA_ALPHA * error_ppm + (1.0 - DRIFT_EWMA_ALPHA) * state.drift_ewma_ppm
+            alpha * error_ppm + (1.0 - alpha) * state.drift_ewma_ppm
         } else {
             error_ppm
         };
@@ -145,11 +161,13 @@ mod tests {
     use alloc::vec::Vec;
     use broadcast_common::clock33::PCR_WRAP_27MHZ;
 
+    const TEST_LIMITS: PcrLimits = PcrLimits::new(Duration::from_secs(10), 0.1);
+
     /// A perfectly steady 27 MHz PCR advancing in lock-step with wall-clock
     /// arrival must settle to ~0 ppm drift and ~0 jitter.
     #[test]
     fn steady_pcr_settles_near_zero_drift() {
-        let mut tracker = PcrTracker::new();
+        let mut tracker = PcrTracker::new(TEST_LIMITS);
         let pid = 0x0100;
         let mut pcr = 0u64;
         let mut t = Duration::ZERO;
@@ -179,7 +197,7 @@ mod tests {
     /// archived capture is >26 h long, so this is a spec-derived vector.)
     #[test]
     fn steady_pcr_across_the_wrap_keeps_zero_drift() {
-        let mut tracker = PcrTracker::new();
+        let mut tracker = PcrTracker::new(TEST_LIMITS);
         let pid = Pid::from_const(0x0100);
         let step = PCR_HZ / 10;
         // Start 5 steps before the wrap so the series crosses it.
@@ -205,7 +223,7 @@ mod tests {
     /// this number.
     #[test]
     fn fast_pcr_reports_positive_drift_of_expected_magnitude() {
-        let mut tracker = PcrTracker::new();
+        let mut tracker = PcrTracker::new(TEST_LIMITS);
         let pid = 0x0100;
         // 27,002,700 Hz signalled against a 27,000,000 Hz wall-clock
         // reference: exactly +100 ppm high.
@@ -230,7 +248,7 @@ mod tests {
     /// not fabricate a sample.
     #[test]
     fn first_observation_yields_no_sample() {
-        let mut tracker = PcrTracker::new();
+        let mut tracker = PcrTracker::new(TEST_LIMITS);
         assert_eq!(
             tracker.observe(Pid::from_const(0x0100), 12_345, Duration::from_millis(1)),
             None
@@ -241,7 +259,7 @@ mod tests {
     /// discontinuity, not measured as an implausible drift spike.
     #[test]
     fn large_gap_is_treated_as_discontinuity_not_drift() {
-        let mut tracker = PcrTracker::new();
+        let mut tracker = PcrTracker::new(TEST_LIMITS);
         let pid = 0x0100;
         assert_eq!(
             tracker.observe(Pid::from_wire_masked(pid), 0, Duration::ZERO),
@@ -262,13 +280,13 @@ mod tests {
 
     /// W-CP-2: a signalled discontinuity (the broadcaster explicitly
     /// declaring the PCR series is not continuous, e.g. an ad-insertion
-    /// splice) followed by a forward jump *under* [`DISCONTINUITY_GUARD`]
+    /// splice) followed by a forward jump *under* [`PcrLimits::discontinuity_guard`]
     /// must not be measured as drift once `reset` has been called for it —
     /// without the reset, a 2s jump over a 40ms interval reports roughly
     /// 5×10^7 ppm.
     #[test]
     fn reset_suppresses_drift_across_a_signalled_discontinuity() {
-        let mut tracker = PcrTracker::new();
+        let mut tracker = PcrTracker::new(TEST_LIMITS);
         let pid = 0x0100;
         let mut pcr = 0u64;
         let mut t = Duration::ZERO;
@@ -309,7 +327,7 @@ mod tests {
     /// influence each other's drift.
     #[test]
     fn pids_are_tracked_independently() {
-        let mut tracker = PcrTracker::new();
+        let mut tracker = PcrTracker::new(TEST_LIMITS);
         let steady_pid = 0x0100;
         let fast_pid = 0x0200;
         let mut steady_pcr = 0u64;
@@ -343,7 +361,7 @@ mod tests {
     /// invisible.
     #[test]
     fn repeated_pcr_at_a_later_arrival_reports_full_negative_drift() {
-        let mut tracker = PcrTracker::new();
+        let mut tracker = PcrTracker::new(TEST_LIMITS);
         let pid = Pid::from_const(0x0100);
         assert_eq!(tracker.observe(pid, 1_000, Duration::from_millis(1)), None);
         let sample = tracker
@@ -362,7 +380,7 @@ mod tests {
     /// the next real interval is measured from it (audit a23cp #3425).
     #[test]
     fn same_arrival_time_with_new_pcr_rebaselines_without_a_sample() {
-        let mut tracker = PcrTracker::new();
+        let mut tracker = PcrTracker::new(TEST_LIMITS);
         let pid = Pid::from_const(0x0100);
         let mut pcr = 0u64;
         let mut t = Duration::ZERO;
@@ -400,7 +418,7 @@ mod tests {
     /// absorbed as a normal interval (audit a23cp #3425).
     #[test]
     fn exact_duplicate_observation_restarts_the_drift_ewma() {
-        let mut tracker = PcrTracker::new();
+        let mut tracker = PcrTracker::new(TEST_LIMITS);
         let pid = Pid::from_const(0x0100);
         let mut pcr = 0u64;
         let mut t = Duration::ZERO;
@@ -432,7 +450,7 @@ mod tests {
     /// measured from it (audit a23cp #3425).
     #[test]
     fn different_pcr_at_the_same_arrival_time_becomes_the_new_baseline() {
-        let mut tracker = PcrTracker::new();
+        let mut tracker = PcrTracker::new(TEST_LIMITS);
         let pid = Pid::from_const(0x0100);
         assert_eq!(tracker.observe(pid, 0, Duration::ZERO), None);
         assert_eq!(
@@ -456,7 +474,7 @@ mod tests {
     /// be ~2x10^8 ppm of "drift" (audit a23cp #3426).
     #[test]
     fn forward_pcr_jump_beyond_the_guard_is_a_discontinuity() {
-        let mut tracker = PcrTracker::new();
+        let mut tracker = PcrTracker::new(TEST_LIMITS);
         let pid = Pid::from_const(0x0100);
         assert_eq!(tracker.observe(pid, 0, Duration::ZERO), None);
         assert_eq!(
@@ -466,12 +484,12 @@ mod tests {
         );
     }
 
-    /// An advance of exactly [`DISCONTINUITY_GUARD`] is still measurable: the
+    /// An advance of exactly [`PcrLimits::discontinuity_guard`] is still measurable: the
     /// guard is exclusive, and a PCR and wall delta that both sit exactly on
     /// 10 s must produce a real ~0 ppm sample (audit a23cp #3426).
     #[test]
     fn pcr_advance_of_exactly_the_guard_is_still_measured() {
-        let mut tracker = PcrTracker::new();
+        let mut tracker = PcrTracker::new(TEST_LIMITS);
         let pid = Pid::from_const(0x0100);
         assert_eq!(tracker.observe(pid, 0, Duration::from_secs(1)), None);
         let sample = tracker.observe(pid, 10 * PCR_HZ, Duration::from_secs(11));
@@ -487,7 +505,7 @@ mod tests {
     /// is `>`, not `==` (audit a23cp #3426).
     #[test]
     fn pcr_advance_one_tick_beyond_the_guard_is_a_discontinuity() {
-        let mut tracker = PcrTracker::new();
+        let mut tracker = PcrTracker::new(TEST_LIMITS);
         let pid = Pid::from_const(0x0100);
         assert_eq!(tracker.observe(pid, 0, Duration::from_secs(1)), None);
         assert_eq!(
@@ -503,7 +521,7 @@ mod tests {
     /// (audit a23cp #3427).
     #[test]
     fn steady_offset_clock_has_near_zero_jitter_and_an_outlier_shows_its_distance() {
-        let mut tracker = PcrTracker::new();
+        let mut tracker = PcrTracker::new(TEST_LIMITS);
         let pid = Pid::from_const(0x0100);
         let signalled_hz = PCR_HZ + 2_700; // +100 ppm
         let mut pcr = 0u64;
@@ -535,5 +553,38 @@ mod tests {
             "jitter is |300 - 100| = 200 ppm, got {}",
             outlier.jitter_ppm
         );
+    }
+
+    #[test]
+    fn the_discontinuity_guard_is_the_callers() {
+        let pid = Pid::from_const(0x0100);
+        for (guard, measured) in [
+            (Duration::from_secs(1), false),
+            (Duration::from_secs(5), true),
+        ] {
+            let mut tracker = PcrTracker::new(PcrLimits::new(guard, 0.1));
+            tracker.observe(pid, 0, Duration::ZERO);
+            tracker.observe(pid, PCR_HZ / 10, Duration::from_millis(100));
+            let sample =
+                tracker.observe(pid, PCR_HZ / 10 + 2 * PCR_HZ, Duration::from_millis(2_100));
+            assert_eq!(sample.is_some(), measured, "guard {guard:?}");
+        }
+    }
+
+    #[test]
+    fn the_smoothing_factor_is_the_callers() {
+        let pid = Pid::from_const(0x0100);
+        let run = |alpha: f64| {
+            let mut tracker = PcrTracker::new(PcrLimits::new(Duration::from_secs(10), alpha));
+            tracker.observe(pid, 0, Duration::ZERO);
+            tracker.observe(pid, PCR_HZ / 10, Duration::from_millis(100));
+            let drifting = PCR_HZ / 10 + PCR_HZ / 10 + PCR_HZ / 1000;
+            tracker
+                .observe(pid, drifting, Duration::from_millis(200))
+                .expect("measured")
+                .drift_ppm
+        };
+        assert!((run(1.0) - 10_000.0).abs() < 1.0, "{}", run(1.0));
+        assert!((run(0.5) - 5_000.0).abs() < 1.0, "{}", run(0.5));
     }
 }

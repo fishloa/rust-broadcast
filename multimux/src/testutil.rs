@@ -71,8 +71,13 @@ impl MockAuthScheme {
                 username,
                 password,
                 realm,
-            } => Verifier::new(Credentials::Digest { username, password }, realm)
-                .expect("OS random source"),
+            } => Verifier::digest(
+                username,
+                password,
+                realm,
+                crate::config::DEFAULT_DIGEST_LIMITS,
+            )
+            .expect("OS random source"),
             MockAuthScheme::Bearer { token } => {
                 Verifier::new(Credentials::bearer(token), "mock").expect("OS random source")
             }

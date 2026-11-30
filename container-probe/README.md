@@ -92,11 +92,13 @@ caller that grows the buffer but leaves `probe`'s fixed `DEFAULT_BUDGET` can
 stall once the budget caps the read. Feed the buffer length back as the budget:
 
 ```rust,no_run
-use container_probe::{probe_with_budget, Probe, DEFAULT_BUDGET};
+use container_probe::{probe_within, Probe, DEFAULT_BUDGET};
 # fn read_at_least(_n: usize) -> Vec<u8> { Vec::new() }
+// The most the caller will ever read; a header can ask for far more.
+const MAX_PREFIX: usize = 1 << 20;
 let mut buf = read_at_least(DEFAULT_BUDGET);
 let verdict = loop {
-    match probe_with_budget(&buf, buf.len()) {
+    match probe_within(&buf, buf.len(), MAX_PREFIX) {
         Probe::Insufficient { need_at_least, .. } if need_at_least > buf.len() => {
             let grown = read_at_least(need_at_least);
             // EOF with nothing conclusive: stop; no further read will change it.
@@ -111,7 +113,8 @@ let verdict = loop {
 # let _ = verdict;
 ```
 
-The `grown.len() <= buf.len()` arm is the caller's own termination guarantee at
+`max_prefix` is the caller's own cap: once a header asks for more than it, the
+answer is `Unknown`, not another `Insufficient`. The `grown.len() <= buf.len()` arm is the caller's own termination guarantee at
 EOF; the crate cannot know whether more bytes exist. `need_at_least` grows
 geometrically when no structural need can be named, so the loop converges in
 O(log n) reads.

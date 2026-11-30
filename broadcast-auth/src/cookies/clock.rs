@@ -2,6 +2,8 @@ extern crate alloc;
 
 use url::Url;
 
+use crate::auth::TEST_LIMITS;
+
 use super::CookieJar;
 
 const SECOND_US: u64 = 1_000_000;
@@ -21,7 +23,7 @@ fn set_cookie(line: &str) -> http::HeaderMap {
 
 fn jar_with(line: &str, base: u64) -> (CookieJar, Url) {
     let url = Url::parse("http://example.com/").unwrap();
-    let mut jar = CookieJar::new(&url);
+    let mut jar = CookieJar::new(&url, TEST_LIMITS);
     jar.receive(&url, &set_cookie(line), base);
     (jar, url)
 }

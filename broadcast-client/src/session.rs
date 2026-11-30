@@ -234,7 +234,11 @@ impl Session {
         let record_inputs = config.record_buffer_inputs;
         let record_cap = config.max_recorded_buffer_inputs;
         let mut playout = Playout::new(config.playout);
-        let mut auth = AuthState::new(parsed.clone(), config.extra_headers.clone());
+        let mut auth = AuthState::new(
+            parsed.clone(),
+            config.extra_headers.clone(),
+            config.auth_limits,
+        );
         auth.seed_cookies(&config.initial_cookies);
         if let Some(creds) = userinfo {
             auth.set_credentials(creds);

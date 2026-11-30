@@ -814,3 +814,22 @@ mod chunked {
         assert_eq!(s.c.stats().discontinuities, 0);
     }
 }
+
+#[test]
+fn the_track_limit_is_the_callers() {
+    let mut cfg = cfg();
+    cfg.max_tracks = 2;
+    let mut c = BufferController::new(cfg, None).unwrap();
+    c.on_track_media(us(1_000_000), 0, at(BASE, 10_000_000));
+    c.on_track_media(us(1_000_000), 1, at(BASE, 10_000_000));
+    c.register_track(7);
+    c.on_track_media(us(1_000_000), 7, at(BASE, 0));
+    c.on_tick(us(1_100_000), None);
+    let limiting = c.stats().limiting_track;
+    assert!(
+        matches!(limiting, Some(t) if t < 2),
+        "a third track must not be tracked, limiting_track = {limiting:?}"
+    );
+    cfg.max_tracks = 0;
+    assert!(BufferController::new(cfg, None).is_err());
+}

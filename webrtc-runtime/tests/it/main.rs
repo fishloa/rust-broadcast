@@ -10,6 +10,7 @@ mod session_state;
 mod srtp_rfc3711_vectors;
 #[cfg(feature = "media")]
 mod stun_rfc5769_vectors;
+mod support;
 mod test_seams_is_gated;
 #[cfg(all(feature = "media", feature = "test-seams"))]
 mod test_seams_timers;
