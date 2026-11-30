@@ -33,7 +33,7 @@
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 
-use broadcast_core::wire::u32_at;
+use broadcast_core::wire::Reader as WireReader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
@@ -1955,7 +1955,10 @@ impl ItemReader {
         }
         match &self.phase {
             Phase::Header { prefix, .. } => {
-                let size32 = u32_at(prefix, SIZE_OFFSET);
+                let Ok(size32) = WireReader::at(prefix, SIZE_OFFSET).u32("top-level box size")
+                else {
+                    return TOP_HEADER_LEN;
+                };
                 let fourcc = fourcc_of(prefix);
                 let mut target = TOP_HEADER_LEN;
                 if size32 == SIZE_INDICATES_LARGESIZE {
@@ -1982,7 +1985,7 @@ impl ItemReader {
         if prefix.len() < *target {
             return Ok(());
         }
-        let size32 = u32_at(prefix, SIZE_OFFSET);
+        let size32 = WireReader::at(prefix, SIZE_OFFSET).u32("top-level box size")?;
         let fourcc = fourcc_of(prefix);
         let header_len = prefix.len();
         let (size, to_end) = match size32 {
@@ -1998,7 +2001,7 @@ impl ItemReader {
                 true,
             ),
             SIZE_INDICATES_LARGESIZE => (
-                broadcast_core::wire::u64_at(prefix, LARGESIZE_OFFSET),
+                WireReader::at(prefix, LARGESIZE_OFFSET).u64("top-level largesize")?,
                 false,
             ),
             size => (u64::from(size), false),
@@ -2401,7 +2404,7 @@ fn parse_meta(
         ));
     }
     let version = body[0];
-    let flags = broadcast_core::wire::u24_at(body, crate::box_types::FULLBOX_FLAGS_OFFSET)
+    let flags = WireReader::at(body, crate::box_types::FULLBOX_FLAGS_OFFSET).u24("meta flags")?
         & crate::box_types::FULLBOX_FLAGS_MASK;
     let mut children = Vec::new();
     let mut forms = Vec::new();

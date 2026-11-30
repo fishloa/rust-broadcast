@@ -2504,13 +2504,20 @@ fn opaque_stsd_has_body(stsd: &[u8]) -> bool {
     if body.len() < FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>() {
         return false;
     }
-    let count = broadcast_core::wire::u32_at(body, FULLBOX_EXTRA_SIZE);
+    let Ok(count) =
+        broadcast_core::wire::Reader::at(body, FULLBOX_EXTRA_SIZE).u32("stsd entry count")
+    else {
+        return false;
+    };
     let mut at = FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>();
     for _ in 0..count {
         let Some(header) = body.get(at..at + BOX_HEADER_MIN_SIZE) else {
             return false;
         };
-        let size = usize::try_from(broadcast_core::wire::u32_at(header, 0)).unwrap_or(0);
+        let Ok(size) = broadcast_core::wire::Reader::at(header, 0).u32("stsd entry size") else {
+            return false;
+        };
+        let size = usize::try_from(size).unwrap_or(0);
         if size > BOX_HEADER_MIN_SIZE {
             return true;
         }
@@ -2749,7 +2756,7 @@ impl Reader {
                 },
             ));
         }
-        let raw_size = broadcast_core::wire::u32_at(bytes, 0);
+        let raw_size = broadcast_core::wire::Reader::at(bytes, 0).u32("top-level box size")?;
         let uuid = &bytes[4..8] == b"uuid";
         let largesize = raw_size == crate::box_types::SIZE_INDICATES_LARGESIZE;
         let required = MIN_BOX_HEADER_BYTES
@@ -3115,7 +3122,10 @@ impl Reader {
             if !resync_type(&fourcc) {
                 continue;
             }
-            let raw = broadcast_core::wire::u32_at(window, 0);
+            let Ok(raw) = broadcast_core::wire::Reader::at(window, 0).u32("candidate box size")
+            else {
+                continue;
+            };
             let size = match raw {
                 0 => total.saturating_sub(candidate),
                 1 => {
@@ -4054,7 +4064,8 @@ fn fragment_aux(
         ));
     }
     let version = data[0];
-    let flags = broadcast_core::wire::u32_at(data, 0) & crate::box_types::FULLBOX_FLAGS_MASK;
+    let flags = broadcast_core::wire::Reader::at(data, 0).u32("senc version and flags")?
+        & crate::box_types::FULLBOX_FLAGS_MASK;
     let default_iv = crypto.tenc.default_per_sample_iv_size;
     let iv_sizes: Vec<u8> = groups
         .iter()
@@ -4639,7 +4650,9 @@ fn sanitize_moov(data: &mut [u8], base: u64, warnings: &mut Vec<Warning>) {
     // The `moov`'s own size field may be the damaged one: the walk clamped the
     // box to the bytes the input holds, so the bytes are made to say the same.
     if data.len() >= BOX_HEADER_MIN_SIZE {
-        let declared = broadcast_core::wire::u32_at(data, 0);
+        let Ok(declared) = broadcast_core::wire::Reader::at(data, 0).u32("moov size") else {
+            return;
+        };
         let len = u32::try_from(data.len()).unwrap_or(u32::MAX);
         if declared != 0 && declared != 1 && declared > len {
             let mut fourcc = [0u8; BOX_TYPE_SIZE];
@@ -4670,7 +4683,9 @@ fn clamp_children(
     }
     let mut at = start;
     while at + BOX_HEADER_MIN_SIZE <= end {
-        let size = broadcast_core::wire::u32_at(data, at);
+        let Ok(size) = broadcast_core::wire::Reader::at(data, at).u32("box size") else {
+            return;
+        };
         if size == 0 {
             return;
         }
@@ -4715,7 +4730,12 @@ fn find_entry_child(entry: &[u8], fourcc: &[u8; BOX_TYPE_SIZE]) -> Option<Vec<u8
         BOX_HEADER_MIN_SIZE + crate::sample_entries::VisualSampleEntryFields::serialized_len();
     let mut cursor = start;
     while cursor + BOX_HEADER_MIN_SIZE <= entry.len() {
-        let size = usize::try_from(broadcast_core::wire::u32_at(entry, cursor)).ok()?;
+        let size = usize::try_from(
+            broadcast_core::wire::Reader::at(entry, cursor)
+                .u32("entry child size")
+                .ok()?,
+        )
+        .ok()?;
         if size < BOX_HEADER_MIN_SIZE || cursor + size > entry.len() {
             return None;
         }

@@ -388,7 +388,9 @@ fn parse_schm(bytes: &[u8]) -> Result<Vec<u8>, Error> {
         .get(..FULLBOX_HEADER)
         .ok_or(Error::InvalidInput("schm header"))?;
     let version = header[0];
-    let flags = broadcast_core::wire::u24_at(header, 1);
+    let flags = broadcast_core::wire::Reader::at(header, 1)
+        .u24("flags")
+        .expect("flags");
     isobmff::cenc::SchemeTypeBox::parse_body(&body[FULLBOX_HEADER..], version, flags)?
         .try_to_bytes()
 }
