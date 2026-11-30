@@ -12,7 +12,10 @@
 //! stuffing) and three typed options: [`AfterContinuation`], [`PointerCheck`]
 //! and the maximum size.
 //!
-//! The rules each format's specification states, and which option follows:
+//! The rules each format's specification states, and which option follows
+//! (T2-MI: `private/specs-verified/dvb/dvb-t2mi/ts-102-773-6-1-1-ts-carriage.md`, which
+//! also records that the duplicate discard is ISO/IEC 13818-1's, not clause
+//! 6.1.1's):
 //! - *Duplicate packets* (ISO/IEC 13818-1 §2.4.3.3: exactly two consecutive
 //!   packets of one PID with the same counter and the same bytes): a legal
 //!   repeat carries nothing new, so all three discard it. ULE had no such rule
@@ -20,8 +23,8 @@
 //!   continuation ([`Duplicates::ContinuationOnly`]).
 //! - *Stuffing*: PSI allows `0xFF` after the last section of a payload
 //!   (§2.4.4); ULE pads with `0xFF`/End Indicator (RFC 4326 §3, §4.3); T2-MI
-//!   forbids it and uses adaptation-field stuffing instead (TS 102 773
-//!   §6.1.1). This is the [`Framing`]'s [`UnitLength::Stuffing`].
+//!   has "no need for unnecessary stuffing" in the payload and pads in the
+//!   adaptation field instead (TS 102 773 §6.1.1). This is the [`Framing`]'s [`UnitLength::Stuffing`].
 //! - *Where a unit may start*: only at the pointer of a PUSI packet for PSI
 //!   and ULE ([`AfterContinuation::DiscardRest`]); T2-MI packets are packed
 //!   back to back and a lenient receiver keeps parsing after one ends inside
