@@ -698,7 +698,7 @@ impl Verifier {
                 trusted_proxies,
                 ..
             } => verify_forwarded(ctx, user_header, trusted_proxies),
-            VerifierScheme::SignedUrl { keys } => signed_url::verify(ctx, keys),
+            VerifierScheme::SignedUrl { keys } => signed_url::verify(ctx, keys, self.now_secs()),
         };
         if ok {
             AuthResult::Ok

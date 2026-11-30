@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Signed-URL expiry is decided by the `Verifier`'s clock (`with_clock`) instead of a second read of the system clock (#4428).
+
 ## [0.9.0] - 2026-11-22
 ### Breaking
 
