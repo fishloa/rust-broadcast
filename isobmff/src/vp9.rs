@@ -429,60 +429,106 @@ pub struct Vp9SampleEntry {
 impl Vp9SampleEntry {
     /// Parse from full box bytes (including the 8-byte header).
     pub fn parse_entry(bytes: &[u8]) -> Result<Self> {
-        let visual = VisualSampleEntryFields::parse_body(bytes, "vp09")?;
-        let region = VisualSampleEntryFields::children_region(bytes, "vp09")?;
-        let vpcc = crate::sample_entries::find_config_box(region, &VPCC_FOURCC).ok_or(
-            Error::BufferTooShort(BufferTooShort {
-                need: 0,
-                have: 0,
-                what: "vp09 missing vpcC",
-            }),
-        )?;
-        let config = Vp9ConfigurationBox::parse(crate::box_types::parse_box(vpcc)?.0.body)?;
-        let children = crate::sample_entries::entry_children(region, &VPCC_FOURCC)?;
+        let (visual, config, children) = parse_vp_entry(bytes, "vp09")?;
         Ok(Self {
             visual,
             config,
             children,
         })
     }
+
+    /// The `SmDm` child, when the entry carries one that parses.
+    #[must_use]
+    pub fn mastering_display(&self) -> Option<crate::vp_codec::VpMasteringDisplayMetadataBox> {
+        crate::vp_codec::child_of(&self.children)
+    }
+
+    /// The `CoLL` child, when the entry carries one that parses.
+    #[must_use]
+    pub fn content_light_level(&self) -> Option<crate::vp_codec::VpContentLightLevelBox> {
+        crate::vp_codec::child_of(&self.children)
+    }
+}
+
+/// The parts of a `vp08`/`vp09` entry: fixed fields, `vpcC` and the children
+/// in wire order.
+pub(crate) type VpEntryParts = (
+    VisualSampleEntryFields,
+    Vp9ConfigurationBox,
+    Vec<crate::sample_entries::SampleEntryChild>,
+);
+
+/// Read a VP sample entry, box header included.
+pub(crate) fn parse_vp_entry(bytes: &[u8], what: &'static str) -> Result<VpEntryParts> {
+    let visual = VisualSampleEntryFields::parse_body(bytes, what)?;
+    let region = VisualSampleEntryFields::children_region(bytes, what)?;
+    let vpcc = crate::sample_entries::find_config_box(region, &VPCC_FOURCC).ok_or(
+        Error::BufferTooShort(BufferTooShort {
+            need: 0,
+            have: 0,
+            what: "VP sample entry missing vpcC",
+        }),
+    )?;
+    let config = Vp9ConfigurationBox::parse(crate::box_types::parse_box(vpcc)?.0.body)?;
+    let children = crate::sample_entries::entry_children(region, &VPCC_FOURCC)?;
+    Ok((visual, config, children))
+}
+
+/// The length of a VP sample entry built from its parts.
+pub(crate) fn vp_entry_len(
+    visual: &VisualSampleEntryFields,
+    config: &Vp9ConfigurationBox,
+    children: &[crate::sample_entries::SampleEntryChild],
+) -> usize {
+    let config_len = BOX_HEADER_MIN_SIZE + config.serialized_len();
+    crate::box_types::box_len(
+        BOX_HEADER_MIN_SIZE
+            + VisualSampleEntryFields::serialized_len()
+            + visual.trailing.len()
+            + crate::sample_entries::entry_children_len(children, config_len),
+    )
+}
+
+/// Write a VP sample entry of type `fourcc` from its parts.
+pub(crate) fn write_vp_entry(
+    fourcc: &[u8; 4],
+    visual: &VisualSampleEntryFields,
+    config: &Vp9ConfigurationBox,
+    children: &[crate::sample_entries::SampleEntryChild],
+    buf: &mut [u8],
+) -> Result<usize> {
+    let need = vp_entry_len(visual, config, children);
+    need_out(buf, need)?;
+    let mut c = 0usize;
+    c += crate::box_types::write_box_header(buf, fourcc, need)?;
+    c += visual.serialize_body_into(&mut buf[c..])?;
+    // The config box keeps its wire position: a real `vp09`/`av01` entry
+    // often carries `pasp` *before* it (audit item 3, round 3).
+    let write_config = |buf: &mut [u8], c: &mut usize| -> Result<()> {
+        let len = BOX_HEADER_MIN_SIZE + config.serialized_len();
+        let len = broadcast_core::len::fit_u32(len, "config box size")?;
+        buf[*c..*c + core::mem::size_of::<u32>()].copy_from_slice(&len.to_be_bytes());
+        *c += core::mem::size_of::<u32>();
+        buf[*c..*c + VPCC_FOURCC.len()].copy_from_slice(&VPCC_FOURCC);
+        *c += VPCC_FOURCC.len();
+        *c += config.serialize_into(&mut buf[*c..])?;
+        Ok(())
+    };
+    crate::sample_entries::serialize_entry_children(children, write_config, buf, &mut c)?;
+    if c != need {
+        return Err(Error::InvalidInput(
+            "sample entry child layout does not account for the whole box",
+        ));
+    }
+    Ok(c)
 }
 
 impl Serialize for Vp9SampleEntry {
     type Error = Error;
     fn serialized_len(&self) -> usize {
-        let config_len = BOX_HEADER_MIN_SIZE + self.config.serialized_len();
-        crate::box_types::box_len(
-            BOX_HEADER_MIN_SIZE
-                + VisualSampleEntryFields::serialized_len()
-                + self.visual.trailing.len()
-                + crate::sample_entries::entry_children_len(&self.children, config_len),
-        )
+        vp_entry_len(&self.visual, &self.config, &self.children)
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let need = self.serialized_len();
-        need_out(buf, need)?;
-        let mut c = 0usize;
-        c += crate::box_types::write_box_header(buf, &VP09_FOURCC, need)?;
-        c += self.visual.serialize_body_into(&mut buf[c..])?;
-        // The config box keeps its wire position: a real `vp09`/`av01` entry
-        // often carries `pasp` *before* it (audit item 3, round 3).
-        let write_config = |buf: &mut [u8], c: &mut usize| -> Result<()> {
-            let len = BOX_HEADER_MIN_SIZE + self.config.serialized_len();
-            let len = broadcast_core::len::fit_u32(len, "config box size")?;
-            buf[*c..*c + core::mem::size_of::<u32>()].copy_from_slice(&len.to_be_bytes());
-            *c += core::mem::size_of::<u32>();
-            buf[*c..*c + VPCC_FOURCC.len()].copy_from_slice(&VPCC_FOURCC);
-            *c += VPCC_FOURCC.len();
-            *c += self.config.serialize_into(&mut buf[*c..])?;
-            Ok(())
-        };
-        crate::sample_entries::serialize_entry_children(&self.children, write_config, buf, &mut c)?;
-        if c != need {
-            return Err(Error::InvalidInput(
-                "sample entry child layout does not account for the whole box",
-            ));
-        }
-        Ok(c)
+        write_vp_entry(&VP09_FOURCC, &self.visual, &self.config, &self.children, buf)
     }
 }

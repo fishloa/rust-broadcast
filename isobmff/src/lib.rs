@@ -214,6 +214,7 @@ pub mod sample_table;
 pub mod sample_tables_extra;
 pub mod scheme;
 pub mod segments;
+pub mod spherical;
 pub mod subtitle_entries;
 pub mod threegpp;
 pub mod timing;
@@ -224,6 +225,7 @@ pub mod transform;
 pub mod uncv;
 pub mod visual_ext;
 pub mod vp9;
+pub mod vp_codec;
 pub mod vvc_config;
 pub mod writer;
 
