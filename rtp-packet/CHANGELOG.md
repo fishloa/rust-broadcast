@@ -9,7 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- The `av3a` module is `payload::av3a` (feature `av3a` unchanged).
+
 - The wire-format contract types now come from `broadcast-core`.
+
+### Added
+
+- `payload`: the RTP payload formats, sans-IO and codec-agnostic, moved here from `transmux` (#4245): `payload::h264` (RFC 6184 STAP-A `stap_a`, FU-A `fu_a`, access-unit `reassemble`), `payload::aac` (RFC 3640 `AAC-hbr` AU-headers section, `fragments`, `reassemble`), `payload::klv` (RFC 6597 `fragments`, `reassemble`) and `payload::mp2t` (RFC 2250 §2 `Packetiser`, `rows`, `rtpmap`, `is_aligned_ts`, `ts_payload`, `SyncCheck`). `av3a` is now `payload::av3a`.
+- `ReorderBuffer<T>` and `Skipped`: the one RTP reorder and gap-skip core (extended count, held packets, in-order drain, skip), under `broadcast-client`'s datagram ingest and `transmux`'s depacketiser.
+- `rtcp::CommonHeader` (public codec for the RFC 3550 §6.1 header), `rtcp::GenericNack` / `rtcp::NackFci` (RFC 4585 §6.2.1, standalone typed read and write) and the constants `RTCP_VERSION`, `RTCP_HEADER_LEN`, `WORD_LEN`, `PT_RTPFB`, `FMT_GENERIC_NACK`, `NACK_FCI_LEN`.
+- Depends on `mpeg-ts` (no default features) for the TS packet length and sync byte of `payload::mp2t`.
 
 ## [0.9.0] - 2026-11-22
 ### Breaking

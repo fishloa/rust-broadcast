@@ -377,8 +377,8 @@ lifecycle = "active"
 
 [crate.rtp-packet]
 domain = "live"
-summary = "RTP fixed header, CSRC list, generic header extension, RTCP SR/RR/SDES/BYE/APP and compound packets; optional RFC 8285 extensions and AV3A payload."
-standards = "RFC 3550 §5.1 / §5.3.1 and §6 (RTCP, `rtcp`); RFC 8285 (`rfc8285`); T/AI 109.7-2024 §10.1 AV3A-AATF payload (`av3a`)"
+summary = "RTP fixed header, CSRC list, generic header extension, RTCP SR/RR/SDES/BYE/APP, Generic NACK and compound packets, RTP payload formats (H.264, AAC-hbr, KLV, MP2T) and a reorder buffer; optional RFC 8285 extensions and AV3A payload."
+standards = "RFC 3550 §5.1 / §5.3.1 and §6 (RTCP, `rtcp`); RFC 4585 §6.2.1 (`rtcp::GenericNack`); RFC 6184, RFC 3640, RFC 6597, RFC 2250 (`payload`); RFC 8285 (`rfc8285`); T/AI 109.7-2024 §10.1 AV3A-AATF payload (`payload::av3a`)"
 what = "Spec-complete parse and serialize of the RTP packet header and its extension and (module `rtcp`) every RFC 3550 RTCP packet type and the compound packet, with optional one-byte/two-byte extension multiplexing and the AVS3 audio (Audio Vivid) RTP payload."
 crates_io = true
 lifecycle = "active"
