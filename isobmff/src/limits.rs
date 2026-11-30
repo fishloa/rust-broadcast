@@ -112,7 +112,7 @@ impl Limits {
             max_references: count,
             max_fragment_samples: bytes,
             max_item_ranges: bytes,
-            max_zero_width_trun_samples: SLICE_PARSE_ZERO_WIDTH_TRUN_SAMPLES,
+            max_zero_width_trun_samples: SLICE_PARSE_TRUN_SAMPLES_WITHOUT_FIELDS,
             max_remembered_indexes: input_len,
             max_carried_box_bytes: bytes,
             max_resync_scan_bytes: bytes,
@@ -122,6 +122,9 @@ impl Limits {
     }
 }
 
+/// Bytes in one kibibyte.
+const KIB: usize = 1024;
+
 /// Recursion bound of the `Parse` entry points, which carry no [`Limits`]:
 /// it protects the stack, not memory.
 pub(crate) const SLICE_PARSE_DEPTH: u32 = 16;
@@ -129,4 +132,4 @@ pub(crate) const SLICE_PARSE_DEPTH: u32 = 16;
 /// Zero-width `trun` allowance of the `Parse` entry points, which carry no
 /// [`Limits`]. A reader takes the caller's
 /// [`Limits::max_zero_width_trun_samples`] instead.
-pub(crate) const SLICE_PARSE_ZERO_WIDTH_TRUN_SAMPLES: usize = 1 << 20;
+pub(crate) const SLICE_PARSE_TRUN_SAMPLES_WITHOUT_FIELDS: usize = KIB * KIB;

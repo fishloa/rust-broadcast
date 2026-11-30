@@ -545,7 +545,7 @@ impl TrackFragmentRunBox {
 
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         Self::parse_body_budgeted(body, &mut {
-            crate::limits::SLICE_PARSE_ZERO_WIDTH_TRUN_SAMPLES
+            crate::limits::SLICE_PARSE_TRUN_SAMPLES_WITHOUT_FIELDS
         })
     }
 
@@ -1063,7 +1063,7 @@ impl TrackFragmentBox {
 
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         Self::parse_body_budgeted(body, &mut {
-            crate::limits::SLICE_PARSE_ZERO_WIDTH_TRUN_SAMPLES
+            crate::limits::SLICE_PARSE_TRUN_SAMPLES_WITHOUT_FIELDS
         })
     }
 
@@ -1282,7 +1282,7 @@ impl MovieFragmentBox {
 
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         Self::parse_body_budgeted(body, &mut {
-            crate::limits::SLICE_PARSE_ZERO_WIDTH_TRUN_SAMPLES
+            crate::limits::SLICE_PARSE_TRUN_SAMPLES_WITHOUT_FIELDS
         })
     }
 

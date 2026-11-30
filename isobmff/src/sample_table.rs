@@ -1570,7 +1570,7 @@ fn progressive_aux(
     };
     let declared = senc
         .get(SENC_SAMPLE_COUNT_OFFSET..SENC_SAMPLE_COUNT_OFFSET + core::mem::size_of::<u32>())
-        .and_then(|bytes| <[u8; 4]>::try_from(bytes).ok())
+        .and_then(|bytes| bytes.try_into().ok())
         .map(u32::from_be_bytes);
     if declared != Some(total_samples) {
         return Err(Error::InvalidInput(

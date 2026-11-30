@@ -78,6 +78,13 @@ fn contains_path(text: &str, needle: &str) -> bool {
     false
 }
 
+/// Whether `text` contains `needle` not glued to a longer identifier before it
+/// (`source: &[u8]`, not `metadata_source: &[u8]`).
+fn contains_path_start(text: &str, needle: &str) -> bool {
+    text.match_indices(needle)
+        .any(|(at, _)| at == 0 || !is_ident(text.as_bytes()[at - 1]))
+}
+
 /// Whether `text` contains `word` as a whole identifier.
 fn contains_word(text: &str, word: &str) -> bool {
     let bytes = text.as_bytes();
@@ -149,7 +156,7 @@ fn scan_text(text: &str, include_test_harness: bool) -> Vec<(usize, String)> {
                 }
             }
         }
-        if !reported && line.contains("pub fn") && line.contains(WHOLE_SOURCE_PARAM) {
+        if !reported && line.contains("pub fn") && contains_path_start(line, WHOLE_SOURCE_PARAM) {
             hits.push((n, format!("`{WHOLE_SOURCE_PARAM}` in a public function")));
             reported = true;
         }
@@ -300,6 +307,7 @@ fn a_public_function_taking_the_whole_source_is_caught() {
     let planted = "pub fn data_bytes(&self, id: ItemId, source: &[u8]) -> Vec<u8> {}\n";
     assert_eq!(scan_text(planted, true).len(), 1);
     assert!(scan_text("fn private(source: &[u8]) {}\n", true).is_empty());
+    assert!(scan_text("pub fn new(metadata_source: &[u8]) -> Self {}\n", true).is_empty());
 }
 
 #[test]
