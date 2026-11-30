@@ -48,6 +48,8 @@ pub const DEFAULT_UNLIMITED_REFERENCE_COUNT: u32 = u32::MAX;
 /// Default maximum `trun` samples held across the `moof`s waiting for their
 /// `mdat` — unlimited; the caller supplies the bound.
 pub const DEFAULT_UNLIMITED_FRAGMENT_SAMPLES: u64 = u64::MAX;
+/// Default maximum byte ranges one item's data resolves to — unlimited.
+pub const DEFAULT_UNLIMITED_ITEM_RANGES: u64 = u64::MAX;
 
 /// Hostile-input caps for the reader and writer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +64,7 @@ pub struct Limits {
     max_properties: u32,
     max_references: u32,
     max_fragment_samples: u64,
+    max_item_ranges: u64,
 }
 
 impl Default for Limits {
@@ -77,6 +80,7 @@ impl Default for Limits {
             max_properties: DEFAULT_UNLIMITED_PROPERTY_COUNT,
             max_references: DEFAULT_UNLIMITED_REFERENCE_COUNT,
             max_fragment_samples: DEFAULT_UNLIMITED_FRAGMENT_SAMPLES,
+            max_item_ranges: DEFAULT_UNLIMITED_ITEM_RANGES,
         }
     }
 }
@@ -160,6 +164,16 @@ impl Limits {
         self
     }
 
+    /// Set the maximum number of byte ranges one item's data may resolve to
+    /// through its `iloc` extents and the items it is constructed from
+    /// (unlimited by default). The summed length of those ranges is bounded by
+    /// [`Limits::with_max_metadata_item_bytes`].
+    #[must_use]
+    pub const fn with_max_item_ranges(mut self, max_item_ranges: u64) -> Self {
+        self.max_item_ranges = max_item_ranges;
+        self
+    }
+
     /// The maximum box-tree walk depth.
     #[must_use]
     pub const fn max_depth(&self) -> u32 {
@@ -220,6 +234,12 @@ impl Limits {
         self.max_fragment_samples
     }
 
+    /// The maximum number of byte ranges one item's data resolves to.
+    #[must_use]
+    pub const fn max_item_ranges(&self) -> u64 {
+        self.max_item_ranges
+    }
+
     /// The largest structure range the reader can demand: the larger of a
     /// whole `moov`/index box and a whole fragment.
     #[must_use]
@@ -249,6 +269,7 @@ mod tests {
         assert_eq!(limits.max_properties(), u32::MAX);
         assert_eq!(limits.max_references(), u32::MAX);
         assert_eq!(limits.max_fragment_samples(), u64::MAX);
+        assert_eq!(limits.max_item_ranges(), u64::MAX);
     }
 
     #[test]
@@ -263,7 +284,8 @@ mod tests {
             .with_max_items(15)
             .with_max_properties(17)
             .with_max_references(19)
-            .with_max_fragment_samples(21);
+            .with_max_fragment_samples(21)
+            .with_max_item_ranges(23);
         assert_eq!(limits.max_depth(), 3);
         assert_eq!(limits.max_moov_bytes(), 1024);
         assert_eq!(limits.max_samples_per_track(), 7);
@@ -274,5 +296,6 @@ mod tests {
         assert_eq!(limits.max_properties(), 17);
         assert_eq!(limits.max_references(), 19);
         assert_eq!(limits.max_fragment_samples(), 21);
+        assert_eq!(limits.max_item_ranges(), 23);
     }
 }

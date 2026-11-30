@@ -266,6 +266,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The item reader resolves each item's data once, in dependency order, so a
+  chain of items built from the previous one (`construction_method` 2) no
+  longer costs 2^N calls, and an item's resolved data stays within the
+  caller's `Limits::max_metadata_item_bytes` (summed length) and the new
+  `Limits::with_max_item_ranges` (range count, unlimited by default). An item
+  past either is dropped and reported as `ImageFinding::ItemDataDropped`; the
+  rest of the image stays readable, and `StillImage::data_bytes` never
+  allocates past the bound. 65 535 overlapping extents resolved to 268 MB
+  before; a 20-item doubling chain held 524 288 ranges in its head item (#4459).
+
 - The reader charges the `moof`s waiting for their `mdat` by the `trun`
   samples they decode to, not by their size in the file, against the caller's
   new `Limits::with_max_fragment_samples` (unlimited by default). The count is
