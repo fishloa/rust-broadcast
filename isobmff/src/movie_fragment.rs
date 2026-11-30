@@ -80,6 +80,9 @@ fn read_ver_flags(body: &[u8]) -> Result<(u8, u32)> {
     Ok((ver, flags))
 }
 
+/// Four-CC of the Movie Fragment Header Box (§8.8.5).
+pub const MFHD: [u8; 4] = *b"mfhd";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct MovieFragmentHeaderBox {

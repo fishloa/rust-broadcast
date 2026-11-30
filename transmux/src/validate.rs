@@ -98,7 +98,10 @@ use alloc::vec::Vec;
 use isobmff::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, BoxItem, BoxIter};
 use isobmff::cmaf_brands::{CmafBrandFinding, CmafBrandKind, CmafBrands};
 use isobmff::init_segment::EDTS;
-use isobmff::init_segment::{MDIA, MINF, MOOV, MVHD, STBL, STSD, TKHD, TRAK};
+use isobmff::init_segment::{
+    HDLR, MDHD, MDIA, MINF, MOOV, MVEX, MVHD, STBL, STSD, TKHD, TRAK, TREX,
+};
+use isobmff::movie_fragment::MFHD;
 use isobmff::movie_fragment::{
     MovieFragmentBox, MovieFragmentHeaderBox, TFDT, TFHD, TFHD_DEFAULT_BASE_IS_MOOF, TRAF, TRUN,
     TrackFragmentBaseMediaDecodeTimeBox, TrackFragmentHeaderBox, TrackFragmentRunBox,
@@ -106,15 +109,6 @@ use isobmff::movie_fragment::{
 use isobmff::registered::Brand;
 use isobmff::segments::{FTYP, FileTypeBox, MDAT, MOOF, STYP, SegmentTypeBox};
 
-// ---------------------------------------------------------------------------
-// Box four-CCs not exported by isobmff
-// ---------------------------------------------------------------------------
-
-const MDHD: [u8; 4] = *b"mdhd";
-const HDLR: [u8; 4] = *b"hdlr";
-const MVEX: [u8; 4] = *b"mvex";
-const TREX: [u8; 4] = *b"trex";
-const MFHD: [u8; 4] = *b"mfhd";
 const PAIR_WINDOW_LEN: usize = 2;
 
 /// CMAF/DASH segment brands accepted for the `styp` box: the DASH segment

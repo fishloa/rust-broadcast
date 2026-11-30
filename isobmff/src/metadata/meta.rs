@@ -21,6 +21,7 @@ use crate::box_types::{
     write_box_header,
 };
 use crate::error::{Error, Result};
+use crate::init_segment::HDLR;
 use crate::limits::Limits;
 
 use super::U32_LEN;
@@ -28,8 +29,6 @@ use super::{Ilst, Keys};
 
 /// The `meta` box type.
 pub const META: [u8; 4] = *b"meta";
-/// The `hdlr` box type.
-pub const HDLR: [u8; 4] = *b"hdlr";
 
 /// The `hdlr` fixed body after the full-box header: `pre_defined`,
 /// `handler_type` and three reserved words.
