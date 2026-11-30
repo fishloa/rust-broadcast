@@ -242,12 +242,12 @@ fn inherit_duration(
 
 /// The timescale a zero `mvhd` timescale is read as where the reader computes
 /// with it; the stored `mvhd` keeps the wire value.
-const ZERO_MOVIE_TIMESCALE_READ_AS: Timescale = broadcast_core::timescale!(1);
+const FALLBACK_MOVIE_TIMESCALE: Timescale = broadcast_core::timescale!(1);
 
 /// The movie timescale the reader computes with: the `mvhd` one, or
-/// [`ZERO_MOVIE_TIMESCALE_READ_AS`] for a zero one.
+/// [`FALLBACK_MOVIE_TIMESCALE`] for a zero one.
 fn movie_timescale_of(movie: &MovieBox) -> Timescale {
-    movie.mvhd.timescale.unwrap_or(ZERO_MOVIE_TIMESCALE_READ_AS)
+    movie.mvhd.timescale.unwrap_or(FALLBACK_MOVIE_TIMESCALE)
 }
 
 /// Give a movie whose header states no duration one derived from its tracks.
