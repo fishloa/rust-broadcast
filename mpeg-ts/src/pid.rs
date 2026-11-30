@@ -95,6 +95,35 @@ impl TryFrom<u16> for Pid {
     }
 }
 
+/// Why [`Pid`]'s `FromStr` rejected a string.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ParsePidError {
+    /// Not a decimal or `0x`-prefixed hexadecimal number.
+    #[error("PID is not a decimal or 0x-prefixed hexadecimal number: {0}")]
+    Number(#[from] core::num::ParseIntError),
+    /// A number above the 13-bit range.
+    #[error(transparent)]
+    OutOfRange(#[from] PidOutOfRange),
+}
+
+/// Radix of a `0x`-prefixed PID.
+const HEX_RADIX: u32 = 16;
+
+impl core::str::FromStr for Pid {
+    type Err = ParsePidError;
+
+    /// A PID as a decimal number or `0x`-prefixed hexadecimal, within the
+    /// 13-bit range.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let value = match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+            Some(hex) => u16::from_str_radix(hex, HEX_RADIX)?,
+            None => s.parse::<u16>()?,
+        };
+        Ok(Self::try_new(value)?)
+    }
+}
+
 impl From<Pid> for u16 {
     fn from(pid: Pid) -> Self {
         pid.0
@@ -176,6 +205,26 @@ pub mod well_known {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn from_str_accepts_decimal_and_hex_within_13_bits() {
+        assert_eq!("256".parse::<Pid>(), Ok(Pid::from_const(0x100)));
+        assert_eq!("0x100".parse::<Pid>(), Ok(Pid::from_const(0x100)));
+        assert_eq!("0X1FFF".parse::<Pid>(), Ok(Pid::from_const(0x1FFF)));
+        assert!(matches!(
+            "8192".parse::<Pid>(),
+            Err(ParsePidError::OutOfRange(_))
+        ));
+        assert!(matches!(
+            "0x2000".parse::<Pid>(),
+            Err(ParsePidError::OutOfRange(_))
+        ));
+        assert!(matches!(
+            "pat".parse::<Pid>(),
+            Err(ParsePidError::Number(_))
+        ));
+        assert!(matches!("".parse::<Pid>(), Err(ParsePidError::Number(_))));
+    }
+
     use super::*;
 
     #[test]

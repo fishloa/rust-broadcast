@@ -15,39 +15,13 @@
 //!
 //! Empty streams (no SDT seen) are not an error — note to stderr and exit
 //! successfully.
-use mpeg_ts::pid::Pid;
 use std::process::ExitCode;
 
-use dvb_si::TableId;
 use dvb_si::collect::SectionSetCollector;
 use dvb_si::demux::{SiDemux, SiDemuxConfig};
-use dvb_si::services::{ServiceInfo, ServiceList, logical_channel_registry};
+use dvb_si::services::{Absorbed, ServiceInfo, ServiceList, logical_channel_registry};
 
 use crate::util::PacketReader;
-
-/// `table_id`s carrying a Service Description Table (actual + other transport).
-const SDT_TABLE_IDS: [u8; 2] = [
-    TableId::ServiceDescriptionActual as u8,
-    TableId::ServiceDescriptionOther as u8,
-];
-/// `table_id`s carrying a Network Information Table (actual + other network).
-const NIT_TABLE_IDS: [u8; 2] = [
-    TableId::NetworkInformationActual as u8,
-    TableId::NetworkInformationOther as u8,
-];
-
-/// Push one demux event into the collector. Errors (CRC, short-form) are
-/// silently dropped — we only want valid long-form SDT/NIT sections.
-fn collect_event(
-    collector: &mut SectionSetCollector,
-    pid: Pid,
-    bytes: &[u8],
-) -> Option<dvb_si::collect::CompleteSectionSet> {
-    collector
-        .push_section_with_pid(Some(pid), bytes)
-        .ok()
-        .flatten()
-}
 
 /// Render one service line for stdout.
 fn print_row(row: &ServiceInfo) {
@@ -84,24 +58,10 @@ pub fn run(path: &str) -> ExitCode {
 
     for packet in packets.by_ref() {
         for event in demux.feed(&packet) {
-            let table_id = event.table_id();
-            let bytes = event.bytes().to_vec();
-            // SDT (other/current) — table_id 0x42 / 0x46. NIT — 0x40 / 0x41.
-            let pid = event.pid();
-            if SDT_TABLE_IDS.contains(&table_id) {
-                if let Some(complete) = collect_event(&mut collector, pid, &bytes) {
-                    sdt_seen += 1;
-                    if let Ok(sdt) = complete.sdt() {
-                        services.absorb_sdt(&sdt);
-                    }
-                }
-            } else if NIT_TABLE_IDS.contains(&table_id)
-                && let Some(complete) = collect_event(&mut collector, pid, &bytes)
-            {
-                nit_seen += 1;
-                if let Ok(nit) = complete.nit_with_registry(&lcn_registry) {
-                    services.absorb_nit(&nit);
-                }
+            match services.feed_section(&mut collector, &lcn_registry, event.pid(), event.bytes()) {
+                Absorbed::Sdt => sdt_seen += 1,
+                Absorbed::Nit => nit_seen += 1,
+                _ => {}
             }
         }
     }

@@ -17,6 +17,8 @@
 
 ### Added
 
+- `impl FromStr for Pid` (decimal or `0x` hexadecimal, 13-bit checked) with `ParsePidError` (#4405).
+
 - `ts::payload_range`: the payload byte range of a raw 188-byte packet, which `TsPacket::parse` now uses too (#4409).
 
 - `reader::PacketReader::resync_stats`; the reader drains the resynchroniser's loss list itself (the spans stay counted in the stats), so it no longer grows on a lossy input (#4401).

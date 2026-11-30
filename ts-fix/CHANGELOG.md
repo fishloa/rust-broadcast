@@ -12,6 +12,8 @@
 
 ### Changed
 
+- `--keep-pids` accepts `0x` hexadecimal as well as decimal, through `Pid::from_str` (#4405).
+
 - PCR-discontinuity detection uses `dvb_conformance::rules::pcr_discontinuity_exceeds` with its own per-PID PCR memory instead of running a whole `ConformanceMonitor` per packet (#4407).
 
 - the CLI reads its input through `mpeg_ts::reader::PacketReader` instead of driving `TsResync` by hand (#4401).

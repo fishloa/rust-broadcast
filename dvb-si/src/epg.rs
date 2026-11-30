@@ -617,6 +617,32 @@ impl EpgStore {
         }
     }
 
+    /// Feed one section as the demux emits it: an SDT section goes to
+    /// `collector`, and a set it completes attaches its service names through
+    /// [`feed_sdt`](Self::feed_sdt). Returns whether a complete SDT set was
+    /// folded in; any other table, an invalid section or an incomplete set
+    /// returns `false`, so a caller names no `table_id`.
+    pub fn feed_sdt_section(
+        &mut self,
+        collector: &mut crate::collect::SectionSetCollector,
+        pid: mpeg_ts::pid::Pid,
+        bytes: &[u8],
+    ) -> bool {
+        if !bytes
+            .first()
+            .is_some_and(|&t| crate::services::is_sdt_table_id(t))
+        {
+            return false;
+        }
+        let Ok(Some(complete)) = collector.push_section_with_pid(Some(pid), bytes) else {
+            return false;
+        };
+        if let Ok(sdt) = complete.sdt() {
+            self.feed_sdt(&sdt);
+        }
+        true
+    }
+
     /// Get the "now" and "next" events for a service.
     ///
     /// Searches the event list for the given service and returns the event
