@@ -234,9 +234,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CursorState::tolerant` (crate-internal) reads a track's sample tables as far
   as they go, reporting each table it had to do without and cutting the sample
   count to the shortest extent every table agrees on.
+- The QuickTime `chan` atom types its whole body (#4258). `AudioChannelDescription`
+  holds one 20-byte record (`ChannelLabel`, `ChannelFlags`, three `f32` coordinates, kept
+  bit for bit); `ChannelLabel` (110 constants of the Core Audio label table),
+  `ChannelLayoutTag` (208 constants, the channel count in its low 16 bits and the
+  published channel order through `channel_order()`), and the bit sets
+  `ChannelBitmap` (27) and `ChannelFlags` (4) carry every published constant, and an
+  unlisted label or tag is `Reserved(u32)`; the tags completed by a channel count are `DiscreteInOrder(u16)`, `HoaAcnSn3d(u16)`, `HoaAcnN3d(u16)` and `Unknown(u16)`. A count that states more descriptions than
+  the atom holds is kept (`declared_description_count()`, `descriptions_truncated()`)
+  and reported as `Warning::ChannelLayoutTruncated`; trailing bytes are kept.
+
+### Fixed
+
+- The fragmented writer no longer drops the `edts` a source `trak` carried
+  when it rewrites that track's init segment (whole-file fuzz, #4280).
+- The progressive writer keeps the version a source `tkhd` or `mdhd` stated: only
+  a version 0 header whose duration no longer fits 32 bits becomes version 1, so
+  an unrecognised version is carried, not rewritten as 1 (#4280).
 
 ### Breaking
 
+- `quicktime::AudioChannelLayoutAtom::new` takes a `ChannelLayoutTag` and a
+  `ChannelBitmap`; `channel_layout_tag()` returns the typed tag (`.value()` is the
+  word), `reserved1()` is `channel_bitmap()`, `reserved2()` is
+  `declared_description_count()`, and `descriptions()` returns typed
+  `AudioChannelDescription` records instead of bytes (the bytes after the last whole
+  description are `trailing()`). `Warning` has the new variant `ChannelLayoutTruncated`.
 - `visual_ext::ColourInformationBox` has a new public field `nclc`
   (`Option<NclcColourInfo>`); a struct literal must set it. The seven TN2162
   raw-video codes now parse as `SampleEntryVariant::QuickTimeVideo` instead of

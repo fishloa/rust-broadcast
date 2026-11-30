@@ -1097,6 +1097,16 @@ pub enum Warning {
         /// Absolute offset of the entry.
         offset: u64,
     },
+    /// A QuickTime `chan` atom stated more channel descriptions than it holds;
+    /// the atom is kept as it is and the descriptions it holds are read.
+    ChannelLayoutTruncated {
+        /// `mNumberChannelDescriptions` as stated.
+        declared: u32,
+        /// The descriptions the atom holds.
+        held: u32,
+        /// Absolute offset of the sample entry.
+        offset: u64,
+    },
     /// A `moof` carried a `traf` for a track the `moov` never declared; its
     /// samples were left out. One warning per such `traf`, at the fragment.
     UndeclaredTrack {
@@ -1177,6 +1187,7 @@ impl Warning {
             Self::UncompressedYCbCrExtensionMissing { .. } => {
                 "uncompressed-ycbcr-extension-missing"
             }
+            Self::ChannelLayoutTruncated { .. } => "channel-layout-truncated",
             Self::ZeroMovieTimescale { .. } => "zero-movie-timescale",
             Self::TruncatedMdat { .. } => "truncated-mdat",
             Self::TruncatedFragment { .. } => "truncated-fragment",
@@ -1201,6 +1212,7 @@ impl Warning {
             | Self::UnparseableSampleEntry { offset, .. }
             | Self::WaveWithoutEsds { offset }
             | Self::UncompressedYCbCrExtensionMissing { offset, .. }
+            | Self::ChannelLayoutTruncated { offset, .. }
             | Self::ZeroMovieTimescale { offset }
             | Self::TruncatedMdat { offset }
             | Self::TruncatedFragment { offset }
@@ -3125,6 +3137,7 @@ impl Reader {
                     self.check_opaque_stsd(trak, &raw)?;
                     self.check_wave_esds(trak, &raw)?;
                     self.check_uncompressed_ycbcr(trak, &raw);
+                    self.check_channel_layout(trak, &raw);
                     let crypto = track_crypto(trak, &raw)?;
                     let info = build_track_info(trak, raw, self.config.registry.as_ref())?;
                     Ok((info, crypto))
@@ -4200,6 +4213,32 @@ impl Reader {
                     fourcc: video.codec_type(),
                     finding,
                     offset,
+                });
+            }
+        }
+    }
+
+    /// Report a `chan` atom that states more channel descriptions than it
+    /// holds, in every mode: the atom is read as it is.
+    fn check_channel_layout(&mut self, trak: &TrackBox, raw: &[RawEntry]) {
+        let Some(stsd) = trak
+            .mdia
+            .as_ref()
+            .and_then(|mdia| mdia.minf.as_ref())
+            .and_then(|minf| minf.stbl.as_ref())
+            .and_then(sample_description)
+        else {
+            return;
+        };
+        for (index, entry) in stsd.entries.iter().enumerate() {
+            let Some(chan) = entry.quicktime_channel_layout() else {
+                continue;
+            };
+            if chan.descriptions_truncated() {
+                self.warn(Warning::ChannelLayoutTruncated {
+                    declared: chan.declared_description_count(),
+                    held: u32::try_from(chan.descriptions().len()).unwrap_or(u32::MAX),
+                    offset: raw.get(index).map_or(0, |entry| entry.offset),
                 });
             }
         }

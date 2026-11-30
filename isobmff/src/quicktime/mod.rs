@@ -15,7 +15,10 @@
 //! and `private/specs-verified/apple/isobmff/tn2162-uncompressed-ycbcr.md`.
 
 pub mod aperture;
+pub mod channel_bits;
+pub mod channel_label;
 pub mod channel_layout;
+pub mod channel_tag;
 pub mod chapter;
 pub mod gmhd;
 pub mod preload;
@@ -28,7 +31,10 @@ pub mod video_ext;
 pub mod wave;
 
 pub use aperture::{ApertureDimensions, TrackApertureModeDimensionsBox};
-pub use channel_layout::AudioChannelLayoutAtom;
+pub use channel_bits::{ChannelBitmap, ChannelFlags};
+pub use channel_label::ChannelLabel;
+pub use channel_layout::{AudioChannelDescription, AudioChannelLayoutAtom};
+pub use channel_tag::ChannelLayoutTag;
 pub use chapter::chapter_title;
 pub use gmhd::{GmhdAtom, GminAtom, TcmiAtom, TextMediaInformationAtom};
 pub use preload::PreloadBox;
