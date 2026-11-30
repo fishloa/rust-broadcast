@@ -1149,6 +1149,7 @@ mod tests {
     use super::*;
     use alloc::string::ToString;
     use alloc::vec;
+    use broadcast_core::ParsePrefix;
 
     fn common(ty: NormMessageType) -> NormCommonHeader {
         NormCommonHeader {
@@ -1245,7 +1246,7 @@ mod tests {
             0x40u8, 0x04, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, // het|hel|object_size
             0x00, 0x01, 0x02, 0x00, 0x04, 0x00, 0x00, 0x10, // scheme-specific
         ];
-        let (ext_fti, used) = HeaderExtension::parse(&fti).unwrap();
+        let (ext_fti, used) = HeaderExtension::parse_prefix(&fti).unwrap();
         assert_eq!(used, 16);
         let fpid = FecPayloadId::new(&[0u8; 8]);
         let d = NormData {
@@ -1581,7 +1582,7 @@ mod tests {
             0x40u8, 0x04, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x01, 0x02, 0x00, 0x04, 0x00,
             0x00, 0x10,
         ];
-        let (ext_fti, _) = HeaderExtension::parse(&fti).unwrap();
+        let (ext_fti, _) = HeaderExtension::parse_prefix(&fti).unwrap();
         let payload = [0xAB, 0xCDu8];
         let info = NormInfo {
             common: common(NormMessageType::Info),

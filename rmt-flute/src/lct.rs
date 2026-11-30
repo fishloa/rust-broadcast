@@ -17,6 +17,7 @@
 //! the space up to `HDR_LEN` words ([`crate::ext`]).
 
 use alloc::vec::Vec;
+use broadcast_core::ParsePrefix;
 use broadcast_core::error::UnsupportedVersion;
 use broadcast_core::len::{need_in, need_out};
 
@@ -221,10 +222,70 @@ impl<'a> LctHeader<'a> {
         self.serialized_len() / WORD
     }
 
+    /// Serialize the LCT header into `out`, recomputing the flag bits and
+    /// `HDR_LEN` from the typed fields. Returns bytes written.
+    pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
+        let total = self.serialized_len();
+        need_out(out, total)?;
+        broadcast_core::len::fit_bits(self.version as u64, VERSION_BITS, "version")?;
+        if self.version != LCT_VERSION {
+            return Err(Error::UnsupportedVersion(UnsupportedVersion {
+                what: "LCT",
+                found: self.version,
+            }));
+        }
+        broadcast_core::len::fit_bits(self.psi as u64, PSI_BITS, "PSI")?;
+        broadcast_core::len::fit_bits(self.reserved as u64, RES_BITS, "Res")?;
+        // Validate the flag-derived widths (also yields C/S/O/H).
+        let (c, s, o, h) = flags_from_lengths(self.cci.len(), self.tsi.len(), self.toi.len())?;
+
+        let words = total / WORD;
+        if !total.is_multiple_of(WORD) {
+            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
+                field: "HDR_LEN",
+                reason: "total LCT header length is not a multiple of 4 bytes",
+            }));
+        }
+        broadcast_core::len::fit_bits(words as u64, HDR_LEN_BITS, "HDR_LEN")?;
+
+        // Pack the first 16-bit word MSB-first:
+        // V(4) C(2) PSI(2) S(1) O(2) H(1) Res(2) A(1) B(1).
+        let mut w: u16 = 0;
+        w |= (self.version as u16 & VERSION_MASK) << VERSION_SHIFT;
+        w |= (c as u16 & C_FLAG_MASK) << C_FLAG_SHIFT;
+        w |= (self.psi as u16 & PSI_MASK) << PSI_SHIFT;
+        w |= (s as u16 & S_FLAG_MASK) << S_FLAG_SHIFT;
+        w |= (o as u16 & O_FLAG_MASK) << O_FLAG_SHIFT;
+        w |= (h as u16 & H_FLAG_MASK) << H_FLAG_SHIFT;
+        w |= (self.reserved as u16 & RES_MASK) << RES_SHIFT;
+        if self.close_session {
+            w |= FLAG_A;
+        }
+        if self.close_object {
+            w |= FLAG_B;
+        }
+        out[..HDR_LEN_OFFSET].copy_from_slice(&w.to_be_bytes());
+        out[HDR_LEN_OFFSET] = words as u8;
+        out[CODEPOINT_OFFSET] = self.codepoint;
+
+        let mut off = FIXED_HEADER_LEN;
+        out[off..off + self.cci.len()].copy_from_slice(self.cci);
+        off += self.cci.len();
+        off += self.tsi.serialize_into(&mut out[off..])?;
+        off += self.toi.serialize_into(&mut out[off..])?;
+
+        off += ext::serialize_chain(&self.extensions, &mut out[off..])?;
+        Ok(off)
+    }
+}
+
+impl<'a> ParsePrefix<'a> for LctHeader<'a> {
+    type Error = Error;
+
     /// Parse an LCT header from the start of `data`. Reads `HDR_LEN` to find the
     /// end of the header (incl. extensions); trailing bytes (FEC Payload ID /
     /// payload) are left for the caller. Returns the header and bytes consumed.
-    pub fn parse(data: &'a [u8]) -> Result<(Self, usize)> {
+    fn parse_prefix(data: &'a [u8]) -> Result<(Self, usize)> {
         need_in(data, FIXED_HEADER_LEN, "LCT fixed header")?;
         // First 16 bits: V(4) C(2) PSI(2) S(1) O(2) H(1) Res(2) A(1) B(1).
         let mut first = [0_u8; core::mem::size_of::<u16>()];
@@ -294,62 +355,6 @@ impl<'a> LctHeader<'a> {
             total,
         ))
     }
-
-    /// Serialize the LCT header into `out`, recomputing the flag bits and
-    /// `HDR_LEN` from the typed fields. Returns bytes written.
-    pub fn serialize_into(&self, out: &mut [u8]) -> Result<usize> {
-        let total = self.serialized_len();
-        need_out(out, total)?;
-        broadcast_core::len::fit_bits(self.version as u64, VERSION_BITS, "version")?;
-        if self.version != LCT_VERSION {
-            return Err(Error::UnsupportedVersion(UnsupportedVersion {
-                what: "LCT",
-                found: self.version,
-            }));
-        }
-        broadcast_core::len::fit_bits(self.psi as u64, PSI_BITS, "PSI")?;
-        broadcast_core::len::fit_bits(self.reserved as u64, RES_BITS, "Res")?;
-        // Validate the flag-derived widths (also yields C/S/O/H).
-        let (c, s, o, h) = flags_from_lengths(self.cci.len(), self.tsi.len(), self.toi.len())?;
-
-        let words = total / WORD;
-        if !total.is_multiple_of(WORD) {
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "HDR_LEN",
-                reason: "total LCT header length is not a multiple of 4 bytes",
-            }));
-        }
-        broadcast_core::len::fit_bits(words as u64, HDR_LEN_BITS, "HDR_LEN")?;
-
-        // Pack the first 16-bit word MSB-first:
-        // V(4) C(2) PSI(2) S(1) O(2) H(1) Res(2) A(1) B(1).
-        let mut w: u16 = 0;
-        w |= (self.version as u16 & VERSION_MASK) << VERSION_SHIFT;
-        w |= (c as u16 & C_FLAG_MASK) << C_FLAG_SHIFT;
-        w |= (self.psi as u16 & PSI_MASK) << PSI_SHIFT;
-        w |= (s as u16 & S_FLAG_MASK) << S_FLAG_SHIFT;
-        w |= (o as u16 & O_FLAG_MASK) << O_FLAG_SHIFT;
-        w |= (h as u16 & H_FLAG_MASK) << H_FLAG_SHIFT;
-        w |= (self.reserved as u16 & RES_MASK) << RES_SHIFT;
-        if self.close_session {
-            w |= FLAG_A;
-        }
-        if self.close_object {
-            w |= FLAG_B;
-        }
-        out[..HDR_LEN_OFFSET].copy_from_slice(&w.to_be_bytes());
-        out[HDR_LEN_OFFSET] = words as u8;
-        out[CODEPOINT_OFFSET] = self.codepoint;
-
-        let mut off = FIXED_HEADER_LEN;
-        out[off..off + self.cci.len()].copy_from_slice(self.cci);
-        off += self.cci.len();
-        off += self.tsi.serialize_into(&mut out[off..])?;
-        off += self.toi.serialize_into(&mut out[off..])?;
-
-        off += ext::serialize_chain(&self.extensions, &mut out[off..])?;
-        Ok(off)
-    }
 }
 
 impl broadcast_core::Serialize for LctHeader<'_> {
@@ -368,7 +373,7 @@ impl<'a> broadcast_core::Parse<'a> for LctHeader<'a> {
     type Error = crate::Error;
 
     fn parse(bytes: &'a [u8]) -> core::result::Result<Self, Self::Error> {
-        Ok(LctHeader::parse(bytes)?.0)
+        Ok(LctHeader::parse_prefix(bytes)?.0)
     }
 }
 
@@ -401,7 +406,7 @@ mod tests {
         // First word: V=1 (0x1000), all flags 0 → 0x1000. HDR_LEN=2, CP=0.
         assert_eq!(&out[0..4], &[0x10, 0x00, 0x02, 0x00]);
         assert_eq!(&out[4..8], &cci);
-        let (re, used) = LctHeader::parse(&out).unwrap();
+        let (re, used) = LctHeader::parse_prefix(&out).unwrap();
         assert_eq!(used, 8);
         assert_eq!(re, hdr);
     }
@@ -445,7 +450,7 @@ mod tests {
         assert_eq!(hdr.o_flag(), 1);
         let mut out = vec![0u8; hdr.serialized_len()];
         hdr.serialize_into(&mut out).unwrap();
-        let (re, _) = LctHeader::parse(&out).unwrap();
+        let (re, _) = LctHeader::parse_prefix(&out).unwrap();
         assert_eq!(re, hdr);
         assert_eq!(re.toi.len(), 4);
     }
@@ -489,7 +494,7 @@ mod tests {
         assert_eq!(out[2], 6); // HDR_LEN
         assert_eq!(out[3], 0x42); // CP
 
-        let (re, used) = LctHeader::parse(&out).unwrap();
+        let (re, used) = LctHeader::parse_prefix(&out).unwrap();
         assert_eq!(used, 24);
         assert_eq!(re, hdr);
         // The reparse must recover the exact widths.
@@ -526,7 +531,7 @@ mod tests {
         assert_eq!(hdr.hdr_len(), 3);
         let mut out = vec![0u8; hdr.serialized_len()];
         hdr.serialize_into(&mut out).unwrap();
-        let (re, _) = LctHeader::parse(&out).unwrap();
+        let (re, _) = LctHeader::parse_prefix(&out).unwrap();
         assert_eq!(re, hdr);
     }
 
@@ -566,12 +571,12 @@ mod tests {
         out[0] = LCT_VERSION << 4;
         out[2] = 2;
         out[4..].copy_from_slice(&cci);
-        assert!(LctHeader::parse(&out).is_ok());
+        assert!(LctHeader::parse_prefix(&out).is_ok());
 
         // Version 2: the V field is the top nibble of the first byte.
         out[0] = 2 << 4;
         assert!(matches!(
-            LctHeader::parse(&out),
+            LctHeader::parse_prefix(&out),
             Err(Error::UnsupportedVersion(UnsupportedVersion {
                 found: 2,
                 ..
@@ -581,7 +586,7 @@ mod tests {
         // Version 0.
         out[0] = 0;
         assert!(matches!(
-            LctHeader::parse(&out),
+            LctHeader::parse_prefix(&out),
             Err(Error::UnsupportedVersion(UnsupportedVersion {
                 found: 0,
                 ..
@@ -638,7 +643,7 @@ mod tests {
         assert_eq!(hdr.hdr_len(), 5);
         let mut out = vec![0u8; hdr.serialized_len()];
         hdr.serialize_into(&mut out).unwrap();
-        let (re, used) = LctHeader::parse(&out).unwrap();
+        let (re, used) = LctHeader::parse_prefix(&out).unwrap();
         assert_eq!(used, 20);
         assert_eq!(re, hdr);
         assert_eq!(re.extensions.len(), 2);

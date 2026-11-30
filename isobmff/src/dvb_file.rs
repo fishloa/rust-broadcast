@@ -22,7 +22,7 @@ use alloc::vec::Vec;
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::len::{fit_u8, fit_u16, fit_u32, need_out};
 use broadcast_core::wire::{Reader, be_u16, be_u32, take};
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{Parse, ParsePrefix, Serialize};
 
 use crate::box_support::{
     OpaqueBox, bounded_entry_count, capture_children, check_entry_count, full_box_body, put,
@@ -244,9 +244,40 @@ impl IndexInaccuracy {
             }
     }
 
+    fn write(&self, buf: &mut [u8], cursor: &mut usize) -> Result<()> {
+        let what = "IndexInaccuracy";
+        put(
+            buf,
+            cursor,
+            &[(self.sample_accuracy.value() << ACCURACY_BITS) | self.time_accuracy.value()],
+        );
+        if self.sample_accuracy.provides_maximum() {
+            let value = self
+                .max_sample_inaccuracy
+                .ok_or(Error::InvalidInput(what))?;
+            if value > MAX_SAMPLE_INACCURACY_MAX {
+                return Err(Error::InvalidInput(
+                    "max_sample_inaccuracy wider than 24 bits",
+                ));
+            }
+            put(buf, cursor, &value.to_be_bytes()[U8_LEN..]);
+        }
+        if self.time_accuracy.provides_maximum() {
+            let value = self
+                .max_timing_inaccuracy
+                .ok_or(Error::InvalidInput(what))?;
+            put(buf, cursor, &value.to_be_bytes());
+        }
+        Ok(())
+    }
+}
+
+impl<'a> ParsePrefix<'a> for IndexInaccuracy {
+    type Error = Error;
+
     /// Parse the structure from the front of `bytes`, returning it and the
     /// bytes it used.
-    pub fn parse_prefix(bytes: &[u8]) -> Result<(Self, usize)> {
+    fn parse_prefix(bytes: &'a [u8]) -> Result<(Self, usize)> {
         let what = "IndexInaccuracy";
         let first = *bytes.first().ok_or(Error::InvalidInput(what))?;
         let sample_accuracy = Accuracy::from_value(first >> ACCURACY_BITS);
@@ -275,33 +306,6 @@ impl IndexInaccuracy {
             },
             cursor,
         ))
-    }
-
-    fn write(&self, buf: &mut [u8], cursor: &mut usize) -> Result<()> {
-        let what = "IndexInaccuracy";
-        put(
-            buf,
-            cursor,
-            &[(self.sample_accuracy.value() << ACCURACY_BITS) | self.time_accuracy.value()],
-        );
-        if self.sample_accuracy.provides_maximum() {
-            let value = self
-                .max_sample_inaccuracy
-                .ok_or(Error::InvalidInput(what))?;
-            if value > MAX_SAMPLE_INACCURACY_MAX {
-                return Err(Error::InvalidInput(
-                    "max_sample_inaccuracy wider than 24 bits",
-                ));
-            }
-            put(buf, cursor, &value.to_be_bytes()[U8_LEN..]);
-        }
-        if self.time_accuracy.provides_maximum() {
-            let value = self
-                .max_timing_inaccuracy
-                .ok_or(Error::InvalidInput(what))?;
-            put(buf, cursor, &value.to_be_bytes());
-        }
-        Ok(())
     }
 }
 

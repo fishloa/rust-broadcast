@@ -8,6 +8,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- `flv::tag_body::read_si24` is deleted: read a signed 24-bit field with
+  `broadcast_core::wire::Reader::i24`. The local `le_u32`, `write_u24_be`,
+  `ui24`, `si24_bytes` and `check_si24` copies are gone; every wire field goes
+  through the checked `broadcast_core::wire` family (owner decision Q5).
+- `VideoTagHeader::serialize_into` refuses a `CompositionTime` outside the
+  signed 24-bit range with `FieldOverflow` instead of truncating it (the value
+  `to_bytes` already returned).
+
 - The wire-format contract types now come from `broadcast-core`.
 - `ServerEvent` derives `serde::Serialize` only, not `serde::Deserialize`: a
   `ServerEvent::Damage` carries a `broadcast_core::damage::Damage`, whose typed
@@ -64,6 +72,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   is still a `ChunkStreamState` error.
 
 ### Fixed
+
+- `VideoTagHeader::to_bytes` serialized inside a `debug_assert_eq!`, so a
+  release build returned zeros; it now always serializes.
 - `flv::resync_decision` at end of input no longer answers `Need` forever for
   a plausible tag header whose declared body cannot arrive: it scans for a
   complete tag chain and, when none exists, consumes the damaged tail

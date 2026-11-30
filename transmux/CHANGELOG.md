@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Test support reads an EBML element header through
+  `broadcast_core::ParsePrefix`.
+
 - A demux damage report's typed cause is `broadcast_core::error::WireError`
   (formerly `broadcast_core::damage::DamageCause`).
 

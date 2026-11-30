@@ -9,9 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Every wire field is read (and written) through the checked
+  `broadcast_core::wire` family (`Reader`, `Writer`, `field`) instead of the
+  panicking `*_at` readers; accepted input and error values are
+  unchanged (owner decision Q5).
+
 - Tests call `KlvItem::parse_prefix` through `broadcast_core::ParsePrefix`.
 
 ### Breaking
+
+- `LocalSet::parse_prefix`, `PrimerPack::parse_prefix` and
+  `RandomIndexPack::parse_prefix` are `broadcast_core::ParsePrefix`
+  implementations (bring the trait into scope to call them).
 
 - The wire-format contract types now come from `broadcast-core`.
 ### Added

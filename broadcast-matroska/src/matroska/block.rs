@@ -91,45 +91,6 @@ impl BlockHeader {
         })
     }
 
-    /// Parse the header from the front of a Block payload, returning it and the
-    /// octets consumed.
-    pub fn parse(bytes: &[u8]) -> Result<(Self, usize)> {
-        let (track_size, track_used) = VintSize::parse_prefix(bytes)?;
-        let track = track_size.value().ok_or(Error::InvalidBlock {
-            what: "track number has the unknown size",
-        })?;
-        if track == 0 {
-            return Err(Error::InvalidBlock {
-                what: "track number is zero",
-            });
-        }
-        let rest = bytes.get(track_used..).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                what: "Block header",
-                need: track_used,
-                have: bytes.len(),
-            },
-        ))?;
-        let fixed = TIMESTAMP_OCTETS + FLAGS_OCTETS;
-        let taken = rest.get(..fixed).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                what: "Block header",
-                need: track_used + fixed,
-                have: bytes.len(),
-            },
-        ))?;
-        let timestamp = i16::from_be_bytes([taken[0], taken[1]]);
-        Ok((
-            Self {
-                track,
-                track_width: track_size.width(),
-                relative_timestamp: timestamp,
-                flags: taken[TIMESTAMP_OCTETS],
-            },
-            track_used + fixed,
-        ))
-    }
-
     /// The track number.
     #[must_use]
     pub const fn track(&self) -> u64 {
@@ -203,6 +164,49 @@ impl BlockHeader {
         rest[..TIMESTAMP_OCTETS].copy_from_slice(&self.relative_timestamp.to_be_bytes());
         rest[TIMESTAMP_OCTETS] = self.flags;
         Ok(used + TIMESTAMP_OCTETS + FLAGS_OCTETS)
+    }
+}
+
+impl<'a> ParsePrefix<'a> for BlockHeader {
+    type Error = Error;
+
+    /// Parse the header from the front of a Block payload, returning it and the
+    /// octets consumed.
+    fn parse_prefix(bytes: &'a [u8]) -> Result<(Self, usize)> {
+        let (track_size, track_used) = VintSize::parse_prefix(bytes)?;
+        let track = track_size.value().ok_or(Error::InvalidBlock {
+            what: "track number has the unknown size",
+        })?;
+        if track == 0 {
+            return Err(Error::InvalidBlock {
+                what: "track number is zero",
+            });
+        }
+        let rest = bytes.get(track_used..).ok_or(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort {
+                what: "Block header",
+                need: track_used,
+                have: bytes.len(),
+            },
+        ))?;
+        let fixed = TIMESTAMP_OCTETS + FLAGS_OCTETS;
+        let taken = rest.get(..fixed).ok_or(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort {
+                what: "Block header",
+                need: track_used + fixed,
+                have: bytes.len(),
+            },
+        ))?;
+        let timestamp = i16::from_be_bytes([taken[0], taken[1]]);
+        Ok((
+            Self {
+                track,
+                track_width: track_size.width(),
+                relative_timestamp: timestamp,
+                flags: taken[TIMESTAMP_OCTETS],
+            },
+            track_used + fixed,
+        ))
     }
 }
 
@@ -559,7 +563,7 @@ impl<'a> Parse<'a> for Block<'a> {
     type Error = Error;
 
     fn parse(payload: &'a [u8]) -> Result<Self> {
-        let (header, used) = BlockHeader::parse(payload)?;
+        let (header, used) = BlockHeader::parse_prefix(payload)?;
         let rest = payload.get(used..).ok_or(Error::BufferTooShort(
             broadcast_core::error::BufferTooShort {
                 what: "Block lacing",

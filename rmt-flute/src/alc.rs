@@ -17,6 +17,7 @@
 use crate::error::Result;
 use crate::id::FecPayloadId;
 use crate::lct::LctHeader;
+use broadcast_core::ParsePrefix;
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::wire::Reader;
 
@@ -72,7 +73,7 @@ impl<'a> AlcPacket<'a> {
     /// of the FEC Payload ID in bytes (use `0` for a data-less packet that
     /// carries no FEC Payload ID and no payload).
     pub fn parse(data: &'a [u8], fec_payload_id_len: usize) -> Result<Self> {
-        let (lct, used) = LctHeader::parse(data)?;
+        let (lct, used) = LctHeader::parse_prefix(data)?;
         let rest = &data[used..];
         let fec_payload_id = FecPayloadId::parse(rest, fec_payload_id_len)?;
         let payload = &rest[fec_payload_id_len..];

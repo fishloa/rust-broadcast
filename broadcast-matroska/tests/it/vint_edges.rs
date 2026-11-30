@@ -77,7 +77,7 @@ fn a_zero_first_octet_is_not_a_vint() {
 #[test]
 fn element_header_round_trips_through_parse_and_serialize() {
     let bytes = [0x18u8, 0x53, 0x80, 0x67, 0x01, 0, 0, 0, 0, 0x01, 0x67, 0x02];
-    let (header, used) = ElementHeader::parse(&bytes).unwrap();
+    let (header, used) = ElementHeader::parse_prefix(&bytes).unwrap();
     assert_eq!(used, bytes.len());
     let mut out = [0u8; 12];
     let written = header.write(&mut out).unwrap();

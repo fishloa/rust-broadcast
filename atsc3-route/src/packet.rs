@@ -9,7 +9,7 @@
 //! hand-driven [`rmt_flute::AlcPacket`].
 
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{Parse, ParsePrefix, Serialize};
 use rmt_flute::{LctHeader, PSI_SPI};
 
 use crate::codepoint::Codepoint;
@@ -116,7 +116,7 @@ impl<'a> Parse<'a> for RoutePacket<'a> {
     /// Payload ID (decoded per the SPI bit), then the remaining bytes as the
     /// opaque payload.
     fn parse(data: &'a [u8]) -> Result<Self> {
-        let (lct, used) = LctHeader::parse(data)?;
+        let (lct, used) = LctHeader::parse_prefix(data)?;
         validate_route_lct(&lct)?;
 
         let rest = &data[used..];

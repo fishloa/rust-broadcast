@@ -2,6 +2,7 @@
 //! plus the unknown-size, lacing and Cues-seek gates (streaming-first Phase 5,
 //! slice 3).
 
+use broadcast_core::ParsePrefix;
 use std::time::Duration;
 
 use broadcast_core::Serialize;
@@ -201,14 +202,14 @@ fn a_forward_only_source_refuses_a_backwards_seek() {
 fn unknown_sizes(bytes: &[u8]) -> Vec<u8> {
     let (_, header_used) = parse_document_start(bytes).unwrap();
     let mut out = bytes[..header_used].to_vec();
-    let (segment, used) = ElementHeader::parse(&bytes[header_used..]).unwrap();
+    let (segment, used) = ElementHeader::parse_prefix(&bytes[header_used..]).unwrap();
     assert_eq!(segment.id().value(), ids::SEGMENT);
     let payload_start = header_used + used;
     let payload_end = payload_start + usize::try_from(segment.payload_len().unwrap()).unwrap();
     write_header(&mut out, ids::SEGMENT, VintSize::unknown_max());
     let mut position = payload_start;
     while position < payload_end {
-        let (header, header_len) = ElementHeader::parse(&bytes[position..]).unwrap();
+        let (header, header_len) = ElementHeader::parse_prefix(&bytes[position..]).unwrap();
         let len = usize::try_from(header.payload_len().unwrap()).unwrap();
         let end = position + header_len + len;
         if header.id().value() == ids::CLUSTER {
@@ -357,14 +358,14 @@ fn apply(writes: Vec<Write>, out: &mut Vec<u8>) {
 
 fn strip_cues(bytes: &[u8]) -> Vec<u8> {
     let (_, header_used) = parse_document_start(bytes).unwrap();
-    let (_segment, used) = ElementHeader::parse(&bytes[header_used..]).unwrap();
+    let (_segment, used) = ElementHeader::parse_prefix(&bytes[header_used..]).unwrap();
     let payload_start = header_used + used;
     let payload_end = bytes.len();
     let mut out = bytes[..header_used].to_vec();
     write_header(&mut out, ids::SEGMENT, VintSize::unknown_max());
     let mut position = payload_start;
     while position < payload_end {
-        let (header, header_len) = ElementHeader::parse(&bytes[position..]).unwrap();
+        let (header, header_len) = ElementHeader::parse_prefix(&bytes[position..]).unwrap();
         let len = usize::try_from(header.payload_len().unwrap()).unwrap();
         let end = position + header_len + len;
         if header.id().value() != ids::CUES {

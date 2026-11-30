@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Every wire field is read (and written) through the checked
+  `broadcast_core::wire` family (`Reader`, `Writer`, `field`) instead of the
+  panicking `*_at` readers and its local 24-bit, 16/32/64-bit reader and writer copies (`dvb_file`, `mp4esds`, `nalu_substream`, `emsg`, `box_support::put_u24`, `alac`'s `put`) are gone; accepted input and error values are
+  unchanged (owner decision Q5).
+
 - The `BitError` mapping and the checked bit writer of `ac3`, `avs3_audio`,
   `threegpp` and `vvc_config` are `broadcast_core::bits`'s
   `BitError::into_error`, `BitWriter::write_field` and `bytes_needed`; the
@@ -330,6 +335,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is replaced by `plain_tail`.
 
 ### Breaking
+
+- `IndexInaccuracy::parse_prefix` is the `broadcast_core::ParsePrefix`
+  implementation.
 
 - `item_reader::HDLR` and `metadata::meta::HDLR` are removed: the `hdlr`
   four-CC is `init_segment::HDLR`.

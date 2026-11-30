@@ -20,6 +20,9 @@ All notable changes to this crate are documented here. The format follows
 
 ### Breaking
 
+- `ElementHeader::parse` and `BlockHeader::parse` (the `(value, octets)`
+  forms) are `broadcast_core::ParsePrefix::parse_prefix`.
+
 - `ElementId::parse` and `VintSize::parse` (the `(value, octets)` forms) are
   `broadcast_core::ParsePrefix::parse_prefix`; `VintSize`'s `Parse` impl is
   unchanged.

@@ -30,6 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Every wire field is read (and written) through the checked
+  `broadcast_core::wire` family (`Reader`, `Writer`, `field`) instead of the
+  panicking `*_at` readers; accepted input and error values are
+  unchanged (owner decision Q5).
+
 - The drift guard pins the M2TS (192) and Reed-Solomon (204) strides to `mpeg_ts::resync` as well as the sync byte and 188-byte packet; the constants stay private because `mpeg-ts` would be a new runtime dependency (#4247).
 
 ## [0.6.0] - 2026-11-22

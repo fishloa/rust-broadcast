@@ -7,6 +7,11 @@
 - The wire-format contract types now come from `broadcast-core`.
 
 ### Changed
+
+- Every wire field is read (and written) through the checked
+  `broadcast_core::wire` family (`Reader`, `Writer`, `field`) instead of the
+  panicking `*_at` readers (the local `be_u16_at` is gone); accepted input and error values are
+  unchanged (owner decision Q5).
 - Internal: the BBHEADER's multi-byte fields are read and written through their slices instead of byte-by-byte offset pairs. No output byte change.
 
 ## [16.0.1] - 2026-11-23

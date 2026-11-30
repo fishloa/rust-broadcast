@@ -482,7 +482,7 @@ impl<'a> Element<'a> {
                 value: u64::from(depth),
             });
         }
-        let (header, header_len) = ElementHeader::parse(bytes)?;
+        let (header, header_len) = ElementHeader::parse_prefix(bytes)?;
         let id = header.id().value();
         let Some(payload_len) = header.payload_len() else {
             return parse_unknown_sized(bytes, header, header_len, limits, depth);
@@ -547,7 +547,7 @@ fn parse_master_children<'a>(
     expected_id: u32,
     limits: &Limits,
 ) -> Result<(ElementHeader, Vec<Element<'a>>, usize)> {
-    let (header, header_len) = ElementHeader::parse(bytes)?;
+    let (header, header_len) = ElementHeader::parse_prefix(bytes)?;
     if header.id().value() != expected_id {
         return Err(Error::UnexpectedElement {
             expected: expected_id,

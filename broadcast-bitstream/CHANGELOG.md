@@ -9,6 +9,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Changed
 
+- Every wire field is read (and written) through the checked
+  `broadcast_core::wire` family (`Reader`, `Writer`, `field`) instead of the
+  panicking `*_at` readers (`dts_core`'s local `read_be_u32` is gone); accepted input and error values are
+  unchanged (owner decision Q5).
+
 - A finding's typed cause is `broadcast_core::error::WireError` (formerly
   `broadcast_core::damage::DamageCause`).
 
