@@ -41,4 +41,24 @@ pub enum Error {
     /// with SR/RR per RFC 3550 §6.1).
     #[error("invalid input: {0}")]
     InvalidInput(&'static str),
+    /// A padded packet's padding count (RFC 3550 §6.4.1) is zero, larger than
+    /// the body, or leaves a partial entry behind.
+    #[error(transparent)]
+    InvalidPaddingCount(#[from] PaddingCountError),
+    /// A feedback packet's `FMT` was not the one its type requires.
+    #[error("invalid FMT: expected {expected}, got {got}")]
+    InvalidFmt {
+        /// The `FMT` the packet type requires.
+        expected: u8,
+        /// The `FMT` found.
+        got: u8,
+    },
+    /// The packet type byte was not the one the type requires.
+    #[error("invalid packet type: expected {expected}, got {got}")]
+    InvalidPacketType {
+        /// The packet type required.
+        expected: u8,
+        /// The packet type found.
+        got: u8,
+    },
 }

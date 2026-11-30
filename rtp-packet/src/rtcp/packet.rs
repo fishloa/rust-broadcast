@@ -96,6 +96,9 @@ const GENERIC_NACK_FIXED_LEN: usize = RTCP_HEADER_LEN + 2 * WORD_LEN;
 /// Length of one Generic NACK feedback control information entry: `PID` and
 /// `BLP`.
 pub const NACK_FCI_LEN: usize = 4;
+/// Width of a Generic NACK `BLP` bitmask: bit *i* (1 to 16) signals that
+/// `PID + i` is also lost (RFC 4585 §6.2.1).
+pub const BLP_BIT_WIDTH: u32 = 16;
 /// Byte offsets within a Generic NACK (RFC 4585 §6.2.1).
 const NACK_SENDER_SSRC_OFFSET: usize = RTCP_HEADER_LEN;
 const NACK_MEDIA_SSRC_OFFSET: usize = NACK_SENDER_SSRC_OFFSET + WORD_LEN;
@@ -1699,46 +1702,39 @@ impl<'a> Parse<'a> for GenericNack {
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let hdr = CommonHeader::parse(bytes)?;
-        if hdr.packet_type != PT_RTPFB {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "rtcp_pt",
-                value: u64::from(hdr.packet_type),
-                reason: "expected RTPFB (205)",
-            }));
-        }
         if hdr.count != FMT_GENERIC_NACK {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "rtcp_fmt",
-                value: u64::from(hdr.count),
-                reason: "expected Generic NACK (FMT 1)",
-            }));
+            return Err(Error::InvalidFmt {
+                expected: FMT_GENERIC_NACK,
+                got: hdr.count,
+            });
+        }
+        if hdr.packet_type != PT_RTPFB {
+            return Err(Error::InvalidPacketType {
+                expected: PT_RTPFB,
+                got: hdr.packet_type,
+            });
         }
         let total = hdr.total_len();
-        need_in(bytes, total, "RTCP Generic NACK")?;
+        need_in(bytes, total, "Generic NACK")?;
+        need_in(&bytes[..total], GENERIC_NACK_FIXED_LEN, "Generic NACK")?;
+        let end = if hdr.padding {
+            total - padding_count(&bytes[RTCP_HEADER_LEN..total])?
+        } else {
+            total
+        };
+        need_in(&bytes[..end], GENERIC_NACK_FIXED_LEN, "Generic NACK")?;
+        let fci = &bytes[GENERIC_NACK_FIXED_LEN..end];
+        if hdr.padding && !fci.len().is_multiple_of(NACK_FCI_LEN) {
+            return Err(Error::InvalidPaddingCount(PaddingCountError {
+                count: total - end,
+                body: total - RTCP_HEADER_LEN,
+            }));
+        }
         let padding = RtcpPadding::from_wire(
             &bytes[RTCP_HEADER_LEN..total],
             hdr.padding,
-            "RTCP Generic NACK padding",
+            "Generic NACK padding",
         )?;
-        let (body, padding) = split_padding(
-            &bytes[RTCP_HEADER_LEN..total],
-            padding.as_ref(),
-            "RTCP Generic NACK padding",
-        )?;
-        let unpadded = RTCP_HEADER_LEN + body.len();
-        need_in(
-            &bytes[..unpadded],
-            GENERIC_NACK_FIXED_LEN,
-            "RTCP Generic NACK",
-        )?;
-        let fci = &bytes[GENERIC_NACK_FIXED_LEN..unpadded];
-        if !fci.len().is_multiple_of(NACK_FCI_LEN) {
-            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "nack_fci_len",
-                value: fci.len() as u64,
-                reason: "not a whole number of 4-byte FCI entries",
-            }));
-        }
         let entries = fci
             .chunks_exact(NACK_FCI_LEN)
             .map(|entry| NackFci {

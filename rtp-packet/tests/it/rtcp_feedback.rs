@@ -126,20 +126,28 @@ fn a_padded_generic_nack_keeps_its_padding() {
 fn the_wrong_packet_type_fmt_or_fci_length_is_refused() {
     let mut wire = nack_wire();
     wire[1] = 0xCE;
-    assert!(
-        matches!(GenericNack::parse(&wire), Err(Error::InvalidValue(e)) if e.field == "rtcp_pt")
-    );
+    assert!(matches!(
+        GenericNack::parse(&wire),
+        Err(Error::InvalidPacketType {
+            expected: 205,
+            got: 206
+        })
+    ));
     let mut wire = nack_wire();
     wire[0] = 0x82;
-    assert!(
-        matches!(GenericNack::parse(&wire), Err(Error::InvalidValue(e)) if e.field == "rtcp_fmt")
-    );
+    assert!(matches!(
+        GenericNack::parse(&wire),
+        Err(Error::InvalidFmt {
+            expected: 1,
+            got: 2
+        })
+    ));
     let mut wire = nack_wire();
     wire[0] |= 0x20;
     let last = wire.len() - 1;
     wire[last] = 2;
     assert!(
-        matches!(GenericNack::parse(&wire), Err(Error::InvalidValue(e)) if e.field == "nack_fci_len")
+        matches!(GenericNack::parse(&wire), Err(Error::InvalidPaddingCount(e)) if e.count == 2)
     );
     assert_eq!(NACK_FCI_LEN, 4);
 }
