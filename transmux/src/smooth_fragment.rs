@@ -21,22 +21,18 @@ use quick_xml::events::Event;
 
 use crate::TrackId;
 use crate::error::{Error, Result};
-use crate::smooth::{TFXD_UUID, TfxdBox};
+use broadcast_core::Parse;
 use broadcast_smooth::default_limits;
 use isobmff::BoxIter;
 use isobmff::box_types::{BOX_HEADER_MIN_SIZE, UUID, parse_box};
 use isobmff::cenc::{SAIO, SAIZ, SENC};
 use isobmff::movie_fragment::{MovieFragmentBox, TRAF};
+use isobmff::piff::PIFF_SAMPLE_ENCRYPTION_UUID;
 use isobmff::segments::MOOF;
+use isobmff::smooth::{TFXD_UUID, TfxdBox};
 
 const PROTECTION_ELEMENT: &str = "Protection";
 const BOX_SIZE_LEN: usize = 4;
-
-/// The PIFF "UUID Sample Encryption Box" extended type
-/// (`A2394F52-5A9B-4F14-A244-6C427C648DF4`).
-pub const PIFF_SAMPLE_ENCRYPTION_UUID: [u8; 16] = [
-    0xA2, 0x39, 0x4F, 0x52, 0x5A, 0x9B, 0x4F, 0x14, 0xA2, 0x44, 0x6C, 0x42, 0x7C, 0x64, 0x8D, 0xF4,
-];
 
 /// How [`fragment_state`]'s box walk classified a fragment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -230,7 +226,7 @@ pub fn fragment_tfxd(fragment: &[u8]) -> Option<TfxdBox> {
             for grandchild in BoxIter::new(traf.body) {
                 let g = grandchild.ok()?;
                 if g.header.box_type.is(&UUID) && g.header.usertype.as_ref() == Some(&TFXD_UUID) {
-                    return TfxdBox::parse_body(g.body).ok();
+                    return TfxdBox::parse(g.bytes).ok();
                 }
             }
             return None;
