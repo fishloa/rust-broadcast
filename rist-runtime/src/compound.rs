@@ -20,7 +20,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use broadcast_core::error::{BufferTooShort, UnsupportedVersion};
+use broadcast_core::error::BufferTooShort;
 use broadcast_core::len::need_out;
 
 use broadcast_core::{Parse, Serialize};
@@ -30,85 +30,21 @@ use rtp_packet::rtcp::{
 };
 
 use crate::error::{Error, Result};
-use crate::nack::{GenericNack, RangeNack};
+use crate::nack::RangeNack;
 use crate::rtt_echo::RttEcho;
 use crate::{
-    FMT_GENERIC_NACK, PT_APP, PT_RTPFB, RTCP_COUNT_MASK, RTCP_HEADER_LEN, RTCP_LENGTH_OFFSET,
-    RTCP_PADDING_MASK, RTCP_VERSION, SUBTYPE_RANGE_NACK, SUBTYPE_RTT_ECHO_REQUEST,
-    SUBTYPE_RTT_ECHO_RESPONSE, VERSION_SHIFT, WORD_LEN, be_u16,
+    FMT_GENERIC_NACK, PT_APP, PT_RTPFB, RTCP_HEADER_LEN, SUBTYPE_RANGE_NACK,
+    SUBTYPE_RTT_ECHO_REQUEST, SUBTYPE_RTT_ECHO_RESPONSE, WORD_LEN,
 };
+use rtp_packet::rtcp::{CommonHeader, GenericNack};
 
 // ---------------------------------------------------------------------------
 // Wire constants
 // ---------------------------------------------------------------------------
 
-/// Byte offset of the packet-type field within the common header.
-const PT_OFFSET: usize = 1;
-
 // ---------------------------------------------------------------------------
 // Common-header helpers (shared by every sub-packet in a compound)
 // ---------------------------------------------------------------------------
-
-/// Read the total wire length (bytes) of the RTCP sub-packet at the front of
-/// `bytes`, from its 4-byte common header `length` field (RFC 3550 §6.1):
-/// `(length + 1) * 4`.
-fn peek_total_len(bytes: &[u8]) -> Result<usize> {
-    if bytes.len() < RTCP_HEADER_LEN {
-        return Err(Error::BufferTooShort(BufferTooShort {
-            need: RTCP_HEADER_LEN,
-            have: bytes.len(),
-            what: "RTCP common header",
-        }));
-    }
-    let length_field = usize::from(be_u16(bytes, RTCP_LENGTH_OFFSET));
-    let total = length_field
-        .checked_add(1)
-        .and_then(|words| words.checked_mul(WORD_LEN))
-        .ok_or(Error::BufferTooShort(BufferTooShort {
-            need: usize::MAX,
-            have: bytes.len(),
-            what: "RTCP sub-packet",
-        }))?;
-    // `bytes` is the *rest of the compound* when walking, so a sub-packet is
-    // valid as long as the compound has at least its minimum content (the
-    // 4-byte common header); the exact fit is enforced per-type afterwards
-    // (typed parsers require their own full length).
-    if bytes.len() < total {
-        return Err(Error::BufferTooShort(BufferTooShort {
-            need: total,
-            have: bytes.len(),
-            what: "RTCP sub-packet",
-        }));
-    }
-    let version = bytes[0] >> VERSION_SHIFT;
-    if version != RTCP_VERSION {
-        return Err(Error::UnsupportedVersion(UnsupportedVersion {
-            what: "RTCP",
-            found: version,
-        }));
-    }
-    Ok(total)
-}
-
-/// Decode and validate the common header of the sub-packet at the front of
-/// `bytes` (RFC 3550 §6.4.1).
-///
-/// Returns `(padding count, packet type, total sub-packet length)`. When the
-/// P bit is set the last byte of the sub-packet gives the padding count: the
-/// number of bytes to strip from the end of the body. A padding count of 0
-/// (a set P bit must carry at least one padding byte) or one larger than the
-/// body (everything after the common header) is rejected with
-/// [`Error::InvalidPaddingCount`].
-fn header_of(bytes: &[u8]) -> Result<(usize, u8, usize)> {
-    let total = peek_total_len(bytes)?;
-    let packet_type = bytes[PT_OFFSET];
-    let padding = if bytes[0] & RTCP_PADDING_MASK != 0 {
-        rtp_packet::rtcp::padding_count(&bytes[RTCP_HEADER_LEN..total])?
-    } else {
-        0
-    };
-    Ok((padding, packet_type, total))
-}
 
 /// The parsed view of a sub-packet's common header, with the wire offsets
 /// the padding region lives at.
@@ -128,10 +64,23 @@ struct Head {
 impl Head {
     /// Parse the header of the sub-packet at the front of `bytes`.
     fn parse(bytes: &[u8]) -> Result<Self> {
-        let (padding, packet_type, total) = header_of(bytes)?;
+        let hdr = CommonHeader::parse(bytes)?;
+        let total = hdr.total_len();
+        if bytes.len() < total {
+            return Err(Error::BufferTooShort(BufferTooShort {
+                need: total,
+                have: bytes.len(),
+                what: "RTCP sub-packet",
+            }));
+        }
+        let padding = if hdr.padding {
+            rtp_packet::rtcp::padding_count(&bytes[RTCP_HEADER_LEN..total])?
+        } else {
+            0
+        };
         Ok(Head {
-            count: bytes[0] & RTCP_COUNT_MASK,
-            packet_type,
+            count: hdr.count,
+            packet_type: hdr.packet_type,
             total,
             padding,
         })
@@ -158,10 +107,9 @@ fn write_header(
     need_out(buf, total)?;
     let length_words =
         broadcast_core::len::fit_u16(total / WORD_LEN - 1, "rtcp common-header length field")?;
-    let p_bit = if padding > 0 { RTCP_PADDING_MASK } else { 0 };
-    buf[0] = (RTCP_VERSION << VERSION_SHIFT) | p_bit | byte0_low;
-    buf[PT_OFFSET] = packet_type;
-    buf[2..4].copy_from_slice(&length_words.to_be_bytes());
+    let mut hdr = CommonHeader::new(byte0_low, packet_type, length_words);
+    hdr.padding = padding > 0;
+    hdr.write(buf);
     if padding > 0 {
         buf[total - 1] = broadcast_core::len::fit_u8(padding, "rtcp padding count")?;
     }
@@ -558,7 +506,7 @@ impl TrailingValue {
     fn body_len(&self) -> usize {
         match self {
             TrailingValue::Sdes(sdes) => sdes.serialized_len(),
-            TrailingValue::GenericNack(nack) => nack.body_len(),
+            TrailingValue::GenericNack(nack) => nack.serialized_len(),
             TrailingValue::RangeNack(rn) => rn.body_len(),
             TrailingValue::RttEcho(echo) => echo.serialized_len(),
             TrailingValue::Unknown(unk) => RTCP_HEADER_LEN + unk.payload.len(),
@@ -615,7 +563,7 @@ impl TrailingSlot {
         // (P bit + padding count byte for the padding case).
         let written = match &self.value {
             TrailingValue::Sdes(sdes) => sdes.serialize_into(buf).map_err(Error::Rtcp)?,
-            TrailingValue::GenericNack(nack) => nack.write_body(buf)?,
+            TrailingValue::GenericNack(nack) => nack.serialize_into(buf).map_err(Error::Rtcp)?,
             TrailingValue::RangeNack(rn) => rn.write_body(buf)?,
             TrailingValue::RttEcho(echo) => echo.serialize_into(buf)?,
             TrailingValue::Unknown(unk) => {
@@ -735,7 +683,9 @@ fn next_sub_packet(
                     got: head.count,
                 });
             }
-            TrailingValue::GenericNack(parse_body::<GenericNack>(full_sub)?)
+            let mut nack = parse_body::<GenericNack>(full_sub)?;
+            nack.padding = None;
+            TrailingValue::GenericNack(nack)
         }
         PT_APP if head.count == SUBTYPE_RANGE_NACK => {
             TrailingValue::RangeNack(parse_body::<RangeNack>(full_sub)?)
@@ -999,10 +949,16 @@ impl RistReceiverCompound {
             padding: Vec::new(),
         });
         for nack in &self.nacks {
+            let mut value = nack.clone();
+            let padding = value
+                .padding
+                .take()
+                .map(|p| p.octets()[..p.octets().len() - 1].to_vec())
+                .unwrap_or_default();
             slots.push(TrailingSlot {
                 position: free.next(),
-                value: TrailingValue::GenericNack(nack.clone()),
-                padding: nack.padding.clone(),
+                value: TrailingValue::GenericNack(value),
+                padding,
             });
         }
         for rn in &self.range_nacks {

@@ -3,7 +3,9 @@
 
 use broadcast_core::Serialize;
 use broadcast_core::error::OutputBufferTooSmall;
-use rist_runtime::{Error, GenericNack, NackFci, PacketRange, RangeNack, RttEcho, RttEchoKind};
+use rist_runtime::{Error, PacketRange, RangeNack, RttEcho, RttEchoKind};
+use rtp_packet::Ssrc;
+use rtp_packet::rtcp::{GenericNack, NackFci};
 
 fn too_small(e: &Error) -> Option<(usize, usize)> {
     match e {
@@ -12,24 +14,33 @@ fn too_small(e: &Error) -> Option<(usize, usize)> {
     }
 }
 
+fn rtcp_too_small(e: &rtp_packet::rtcp::Error) -> Option<(usize, usize)> {
+    match e {
+        rtp_packet::rtcp::Error::OutputBufferTooSmall(OutputBufferTooSmall { need, have }) => {
+            Some((*need, *have))
+        }
+        _ => None,
+    }
+}
+
 #[test]
 fn generic_nack_rejects_every_short_buffer() {
     let nack = GenericNack {
-        ssrc_sender: 0x0102_0304,
-        ssrc_media: 0x0506_0708,
-        nacks: vec![
+        sender_ssrc: Ssrc::new(0x0102_0304),
+        media_ssrc: Ssrc::new(0x0506_0708),
+        entries: vec![
             NackFci {
                 pid: 42,
                 blp: 0xABCD,
             },
             NackFci { pid: 99, blp: 0 },
         ],
-        padding: Vec::new(),
+        padding: None,
     };
     test_fixtures::assert_short_buffers_rejected(
         nack.serialized_len(),
         |buf| nack.serialize_into(buf),
-        too_small,
+        rtcp_too_small,
     );
 }
 

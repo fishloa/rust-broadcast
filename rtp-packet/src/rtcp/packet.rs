@@ -240,6 +240,23 @@ impl RtcpPadding {
         Ok(Self { octets })
     }
 
+    /// Wrap padding octets exactly as they travel on the wire, the count octet
+    /// last. The fill octets before it are kept as given.
+    ///
+    /// # Errors
+    /// [`Error::InvalidValue`] when `octets` is empty or its last octet is not
+    /// its own length.
+    pub fn from_octets(octets: Vec<u8>) -> Result<Self> {
+        match octets.last() {
+            Some(&count) if usize::from(count) == octets.len() => Ok(Self { octets }),
+            _ => Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
+                field: "rtcp_padding_count",
+                value: octets.last().map_or(0, |&c| u64::from(c)),
+                reason: "the last octet must equal the padding length",
+            })),
+        }
+    }
+
     /// The padding octets exactly as they travel on the wire, the count octet
     /// (last) included.
     #[must_use]
@@ -1763,6 +1780,14 @@ impl Serialize for GenericNack {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
         need_out(buf, len)?;
+        if let Some(padding) = &self.padding
+            && !padding.octets().len().is_multiple_of(WORD_LEN)
+        {
+            return Err(Error::InvalidPaddingCount(PaddingCountError {
+                count: padding.octets().len(),
+                body: len - padding.octets().len() - RTCP_HEADER_LEN,
+            }));
+        }
         let mut hdr = CommonHeader::new(FMT_GENERIC_NACK, PT_RTPFB, length_words_minus_one(len)?);
         hdr.padding = self.padding.is_some();
         hdr.write(&mut buf[..RTCP_HEADER_LEN]);

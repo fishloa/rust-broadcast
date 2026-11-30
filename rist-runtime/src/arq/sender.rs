@@ -57,8 +57,9 @@ use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec::Vec;
 use core::time::Duration;
 
-use crate::nack::BLP_BIT_WIDTH;
-use crate::{GenericNack, NackFci, PacketRange, RangeNack};
+use crate::{PacketRange, RangeNack};
+use rtp_packet::rtcp::BLP_BIT_WIDTH;
+use rtp_packet::rtcp::{GenericNack, NackFci};
 
 use super::MAX_RANGE_EXPANSION;
 use super::seq;
@@ -190,7 +191,7 @@ impl Sender {
         nack: &GenericNack,
         now: Duration,
     ) -> Vec<Retransmission<'_>> {
-        let fcis = &nack.nacks;
+        let fcis = &nack.entries;
         self.resolve(fcis.iter().flat_map(|f| expand_fci(*f)), now)
     }
 
@@ -269,7 +270,8 @@ fn expand_fci(fci: NackFci) -> Vec<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::NackFci;
+    use rtp_packet::Ssrc;
+    use rtp_packet::rtcp::NackFci;
 
     const T0: Duration = Duration::ZERO;
 
@@ -363,16 +365,16 @@ mod tests {
         }
         // PID=100 signals 100 lost, BLP bit3 (=103) also lost.
         let nack = GenericNack {
-            ssrc_sender: 0,
-            ssrc_media: 1,
-            nacks: alloc::vec![
+            sender_ssrc: Ssrc::new(0),
+            media_ssrc: Ssrc::new(1),
+            entries: alloc::vec![
                 NackFci {
                     pid: 100,
                     blp: 0b0000_0000_0000_0100
                 },
                 NackFci { pid: 117, blp: 0 },
             ],
-            padding: Vec::new(),
+            padding: None,
         };
         let out = s.on_generic_nack(&nack, T0);
         let seqs: Vec<u16> = out.iter().map(|r| r.seq).collect();
@@ -587,13 +589,13 @@ mod tests {
             s.on_sent(seq, u32::from(seq), b"x");
         }
         let nack = GenericNack {
-            ssrc_sender: 0,
-            ssrc_media: 1,
-            nacks: alloc::vec![NackFci {
+            sender_ssrc: Ssrc::new(0),
+            media_ssrc: Ssrc::new(1),
+            entries: alloc::vec![NackFci {
                 pid: 100,
                 blp: 0b0000_0000_0000_0101,
             }],
-            padding: Vec::new(),
+            padding: None,
         };
         let out = s.on_generic_nack(&nack, T0);
         let seqs: Vec<u16> = out.iter().map(|r| r.seq).collect();
