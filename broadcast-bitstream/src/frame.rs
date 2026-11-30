@@ -38,7 +38,6 @@ use crate::findings::{Findings, ParseFinding};
 #[cfg(feature = "mpeg-audio")]
 use crate::mpeg_audio::MpegAudioFrameHeader;
 #[cfg(feature = "aac")]
-use broadcast_core::wire::u16_at;
 use core::ops::ControlFlow;
 
 /// Outcome of looking for one frame header at the start of a buffer.
@@ -549,8 +548,10 @@ pub fn adts_frame_payload<'a>(hdr: &AdtsHeader, frame: &'a [u8]) -> Option<Cow<'
     let mut starts = alloc::vec![0usize];
     starts.extend(
         positions
-            .chunks_exact(ADTS_BLOCK_POSITION_SIZE)
-            .map(|c| u16_at(c, 0) as usize),
+            .as_chunks::<ADTS_BLOCK_POSITION_SIZE>()
+            .0
+            .iter()
+            .map(|c| usize::from(u16::from_be_bytes(*c))),
     );
     // Block i occupies plain[starts[i] .. end_i - CRC]; end_i = starts[i+1].
     let ends = starts[1..].iter().copied().chain([plain.len()]);

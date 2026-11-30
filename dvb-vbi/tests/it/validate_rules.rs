@@ -4,6 +4,7 @@
 //! Every case deviates from a passing unit by exactly one field, so an
 //! `||`/`&&`/comparison mutation in one rule cannot hide behind another.
 
+use broadcast_core::ParsePrefix;
 use dvb_vbi::{
     ClosedCaptioningDataField, DataUnit, DataUnitId, FRAMING_CODE_EBU, LineHeader,
     MonochromeDataField, TXT_DATA_BLOCK_LEN, TeletextDataField, WSS_RESERVED_TAIL, WssDataField,
@@ -156,7 +157,7 @@ fn conformant_units_round_trip_and_validate() {
         monochrome(719, &ONE_SAMPLE),
     ] {
         let bytes = broadcast_core::Serialize::try_to_bytes(&unit).unwrap();
-        let (back, used) = DataUnit::parse(&bytes).unwrap();
+        let (back, used) = DataUnit::parse_prefix(&bytes).unwrap();
         assert_eq!(used, bytes.len());
         assert_eq!(back, unit);
         back.validate(NON_TELETEXT_DI).unwrap();

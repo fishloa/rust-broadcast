@@ -30,6 +30,10 @@
 //!
 //! Kinds whose meaning differs per crate (unknown tag, invalid length, UTF-8,
 //! unexpected table id) are deliberately absent.
+//!
+//! [`WireError`] is the whole vocabulary as one enum: the cause a
+//! [`Damage`](crate::damage::Damage) report carries, and the one variant a
+//! crate may wrap instead of one variant per kind.
 
 /// An input buffer held fewer bytes than the structure being parsed needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,6 +144,167 @@ pub struct LengthMismatch {
     /// The length actually found or computed.
     pub actual: usize,
 }
+
+/// A count or size read from the input exceeded a limit the caller supplied.
+///
+/// Checked before anything is allocated from the value (see
+/// [`check_limit`](crate::len::check_limit)); a limit hit is an error, not a
+/// [`Damage`](crate::damage::Damage) report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LimitExceeded {
+    /// The quantity that exceeded its limit, e.g. "samples per track".
+    pub what: &'static str,
+    /// The caller's limit.
+    pub limit: u64,
+    /// The value the input asked for.
+    pub value: u64,
+}
+
+/// Every shared kind as one enum.
+///
+/// A reader whose own error carries one of these kinds passes it through
+/// here, so a caller can match on the cause without parsing text; a failure
+/// with no shared kind (a format-specific parse error) has none rather than
+/// an invented one.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WireError {
+    /// The input was shorter than the structure it declared.
+    BufferTooShort(BufferTooShort),
+    /// The output buffer was too small for the serialized form.
+    OutputBufferTooSmall(OutputBufferTooSmall),
+    /// A value did not fit the field it belonged in.
+    FieldOverflow(FieldOverflow),
+    /// A protected block's CRC disagreed.
+    CrcMismatch(CrcMismatch),
+    /// A fixed marker did not match.
+    InvalidSync(InvalidSync),
+    /// A reserved field held a value the format does not allow.
+    ReservedBits(ReservedBits),
+    /// A field held a value the format does not allow.
+    InvalidValue(InvalidValue),
+    /// A field was structurally invalid.
+    InvalidField(InvalidField),
+    /// A version the reader does not support.
+    UnsupportedVersion(UnsupportedVersion),
+    /// The unit declared a length the input did not hold.
+    LengthMismatch(LengthMismatch),
+    /// A count or size exceeded the caller's limit.
+    LimitExceeded(LimitExceeded),
+}
+
+impl WireError {
+    /// A short, stable label for the kind.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            WireError::BufferTooShort(_) => "buffer too short",
+            WireError::OutputBufferTooSmall(_) => "output buffer too small",
+            WireError::FieldOverflow(_) => "field overflow",
+            WireError::CrcMismatch(_) => "crc mismatch",
+            WireError::InvalidSync(_) => "invalid sync",
+            WireError::ReservedBits(_) => "reserved bits",
+            WireError::InvalidValue(_) => "invalid value",
+            WireError::InvalidField(_) => "invalid field",
+            WireError::UnsupportedVersion(_) => "unsupported version",
+            WireError::LengthMismatch(_) => "length mismatch",
+            WireError::LimitExceeded(_) => "limit exceeded",
+        }
+    }
+}
+
+impl core::fmt::Display for WireError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            WireError::BufferTooShort(e) => e.fmt(f),
+            WireError::OutputBufferTooSmall(e) => e.fmt(f),
+            WireError::FieldOverflow(e) => e.fmt(f),
+            WireError::CrcMismatch(e) => e.fmt(f),
+            WireError::InvalidSync(e) => e.fmt(f),
+            WireError::ReservedBits(e) => e.fmt(f),
+            WireError::InvalidValue(e) => e.fmt(f),
+            WireError::InvalidField(e) => e.fmt(f),
+            WireError::UnsupportedVersion(e) => e.fmt(f),
+            WireError::LengthMismatch(e) => e.fmt(f),
+            WireError::LimitExceeded(e) => e.fmt(f),
+        }
+    }
+}
+impl core::error::Error for WireError {}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for WireError {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl From<BufferTooShort> for WireError {
+    fn from(e: BufferTooShort) -> Self {
+        WireError::BufferTooShort(e)
+    }
+}
+impl From<OutputBufferTooSmall> for WireError {
+    fn from(e: OutputBufferTooSmall) -> Self {
+        WireError::OutputBufferTooSmall(e)
+    }
+}
+impl From<FieldOverflow> for WireError {
+    fn from(e: FieldOverflow) -> Self {
+        WireError::FieldOverflow(e)
+    }
+}
+impl From<CrcMismatch> for WireError {
+    fn from(e: CrcMismatch) -> Self {
+        WireError::CrcMismatch(e)
+    }
+}
+impl From<InvalidSync> for WireError {
+    fn from(e: InvalidSync) -> Self {
+        WireError::InvalidSync(e)
+    }
+}
+impl From<ReservedBits> for WireError {
+    fn from(e: ReservedBits) -> Self {
+        WireError::ReservedBits(e)
+    }
+}
+impl From<InvalidValue> for WireError {
+    fn from(e: InvalidValue) -> Self {
+        WireError::InvalidValue(e)
+    }
+}
+impl From<InvalidField> for WireError {
+    fn from(e: InvalidField) -> Self {
+        WireError::InvalidField(e)
+    }
+}
+impl From<UnsupportedVersion> for WireError {
+    fn from(e: UnsupportedVersion) -> Self {
+        WireError::UnsupportedVersion(e)
+    }
+}
+impl From<LengthMismatch> for WireError {
+    fn from(e: LengthMismatch) -> Self {
+        WireError::LengthMismatch(e)
+    }
+}
+impl From<LimitExceeded> for WireError {
+    fn from(e: LimitExceeded) -> Self {
+        WireError::LimitExceeded(e)
+    }
+}
+
+impl core::fmt::Display for LimitExceeded {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "{} = {} exceeds the configured limit of {}",
+            self.what, self.value, self.limit
+        )
+    }
+}
+impl core::error::Error for LimitExceeded {}
 
 impl core::fmt::Display for BufferTooShort {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -373,6 +538,123 @@ mod tests {
     }
 
     #[test]
+    fn limit_exceeded_names_the_quantity_value_and_limit() {
+        assert_eq!(
+            LimitExceeded {
+                what: "moov bytes",
+                limit: 4,
+                value: 5
+            }
+            .to_string(),
+            "moov bytes = 5 exceeds the configured limit of 4"
+        );
+    }
+
+    #[test]
+    fn every_kind_converts_into_wire_error_and_keeps_its_display() {
+        let short = BufferTooShort {
+            need: 2,
+            have: 1,
+            what: "x",
+        };
+        let cases: [(WireError, &str); 11] = [
+            (short.into(), "buffer too short"),
+            (
+                OutputBufferTooSmall { need: 2, have: 1 }.into(),
+                "output buffer too small",
+            ),
+            (
+                FieldOverflow {
+                    field: "f",
+                    value: 2,
+                    max: 1,
+                }
+                .into(),
+                "field overflow",
+            ),
+            (
+                CrcMismatch {
+                    what: "s",
+                    computed: 1,
+                    expected: 2,
+                }
+                .into(),
+                "crc mismatch",
+            ),
+            (
+                InvalidSync {
+                    what: "s",
+                    expected: 1,
+                    found: 2,
+                }
+                .into(),
+                "invalid sync",
+            ),
+            (
+                ReservedBits {
+                    field: "r",
+                    expected: 1,
+                    found: 0,
+                }
+                .into(),
+                "reserved bits",
+            ),
+            (
+                InvalidValue {
+                    field: "v",
+                    value: 1,
+                    reason: "r",
+                }
+                .into(),
+                "invalid value",
+            ),
+            (
+                InvalidField {
+                    field: "f",
+                    reason: "r",
+                }
+                .into(),
+                "invalid field",
+            ),
+            (
+                UnsupportedVersion {
+                    what: "w",
+                    found: 9,
+                }
+                .into(),
+                "unsupported version",
+            ),
+            (
+                LengthMismatch {
+                    what: "w",
+                    declared: 1,
+                    actual: 2,
+                }
+                .into(),
+                "length mismatch",
+            ),
+            (
+                LimitExceeded {
+                    what: "w",
+                    limit: 1,
+                    value: 2,
+                }
+                .into(),
+                "limit exceeded",
+            ),
+        ];
+        for (error, name) in cases {
+            assert_eq!(error.name(), name);
+            assert!(!error.to_string().is_empty());
+        }
+        assert_eq!(
+            WireError::from(short).to_string(),
+            short.to_string(),
+            "Display delegates to the kind"
+        );
+    }
+
+    #[test]
     fn kinds_are_core_errors() {
         fn is_error<E: core::error::Error + Copy + Send + Sync + 'static>() {}
         is_error::<BufferTooShort>();
@@ -383,5 +665,7 @@ mod tests {
         is_error::<InvalidField>();
         is_error::<UnsupportedVersion>();
         is_error::<LengthMismatch>();
+        is_error::<LimitExceeded>();
+        is_error::<WireError>();
     }
 }

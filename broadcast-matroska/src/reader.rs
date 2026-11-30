@@ -26,6 +26,7 @@
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
+use broadcast_core::ParsePrefix;
 
 use crate::ebml::document::EbmlHeader;
 use crate::ebml::vint::{MAX_ELEMENT_ID_OCTETS, MAX_VINT_OCTETS};
@@ -1044,7 +1045,7 @@ impl Reader {
         if bytes.is_empty() {
             return self.end_of_input(at, range.offset);
         }
-        let (header, used) = match ElementHeader::parse(bytes) {
+        let (header, used) = match ElementHeader::parse_prefix(bytes) {
             Ok(parsed) => parsed,
             Err(error) => {
                 if self.short_supply(range, bytes) {
@@ -1664,7 +1665,8 @@ impl Reader {
                         id: ids::TRACK_ENTRY,
                         offset: entry_offset,
                     });
-                    let Ok((entry_header, used)) = ElementHeader::parse(&payload[pos..]) else {
+                    let Ok((entry_header, used)) = ElementHeader::parse_prefix(&payload[pos..])
+                    else {
                         break;
                     };
                     let Some(len) = entry_header.payload_len() else {
@@ -1690,7 +1692,7 @@ impl Reader {
         bytes: &'a [u8],
         offset: u64,
     ) -> Option<(crate::matroska::TrackEntry<'a>, usize)> {
-        let (header, header_len) = ElementHeader::parse(bytes).ok()?;
+        let (header, header_len) = ElementHeader::parse_prefix(bytes).ok()?;
         if header.id().value() != ids::TRACK_ENTRY {
             return None;
         }
@@ -2098,7 +2100,7 @@ impl Reader {
         payload: ByteRange,
         bytes: &[u8],
     ) -> Result<(BlockHeader, Vec<ByteRange>)> {
-        let (header, used) = BlockHeader::parse(bytes).map_err(|error| {
+        let (header, used) = BlockHeader::parse_prefix(bytes).map_err(|error| {
             if u64::try_from(bytes.len()).unwrap_or(u64::MAX) < payload.len {
                 Error::LimitExceeded {
                     limit: "max_block_header_bytes",
@@ -2272,7 +2274,7 @@ fn is_level_one(id: u32) -> bool {
 fn find_resync(window: &[u8], at: Where, children: bool) -> Option<usize> {
     for index in 0..window.len() {
         let rest = window.get(index..)?;
-        let Some((header, _)) = ElementHeader::parse(rest).ok() else {
+        let Some((header, _)) = ElementHeader::parse_prefix(rest).ok() else {
             continue;
         };
         let id = header.id().value();

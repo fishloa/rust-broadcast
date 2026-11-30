@@ -1,6 +1,7 @@
 //! VINT edge cases: every width, the unknown size at every width, and the
 //! reserved all-one identifiers (RFC 8794 §4–§6).
 
+use broadcast_core::ParsePrefix;
 use broadcast_matroska::Error;
 use broadcast_matroska::ebml::{ElementHeader, ElementId, VintSize, VintWidth};
 
@@ -11,7 +12,7 @@ fn every_element_id_width_round_trips() {
         let mut out = [0u8; 4];
         let written = id.write(&mut out).unwrap();
         assert_eq!(written, id.octets());
-        let (back, used) = ElementId::parse(&out[..written]).unwrap();
+        let (back, used) = ElementId::parse_prefix(&out[..written]).unwrap();
         assert_eq!(used, written);
         assert_eq!(back, id);
     }
@@ -29,7 +30,7 @@ fn reserved_all_ones_ids_are_refused() {
     assert!(ElementId::try_from_raw(0x80).is_ok());
     // A five-octet id is outside the four octets this crate reads.
     assert_eq!(
-        ElementId::parse(&[0x08, 0, 0, 0, 0x01]),
+        ElementId::parse_prefix(&[0x08, 0, 0, 0, 0x01]),
         Err(Error::ElementIdWidth { width: 5 })
     );
 }
@@ -43,7 +44,7 @@ fn unknown_size_is_preserved_at_every_width() {
         let mut out = [0u8; 8];
         let written = size.write(&mut out).unwrap();
         assert_eq!(written, width);
-        let (back, used) = VintSize::parse(&out[..width]).unwrap();
+        let (back, used) = VintSize::parse_prefix(&out[..width]).unwrap();
         assert_eq!(used, width);
         assert_eq!(back, size);
         assert!(back.is_unknown());
@@ -61,7 +62,7 @@ fn known_sizes_keep_their_encoded_width() {
         let mut out = [0u8; 8];
         let written = size.write(&mut out).unwrap();
         assert_eq!(written, width);
-        let (back, _) = VintSize::parse(&out[..width]).unwrap();
+        let (back, _) = VintSize::parse_prefix(&out[..width]).unwrap();
         assert_eq!(back, size);
         assert_eq!(back.value(), Some(value));
     }
@@ -69,14 +70,14 @@ fn known_sizes_keep_their_encoded_width() {
 
 #[test]
 fn a_zero_first_octet_is_not_a_vint() {
-    assert_eq!(ElementId::parse(&[0x00]), Err(Error::VintZeroStart));
-    assert_eq!(VintSize::parse(&[0x00]), Err(Error::VintZeroStart));
+    assert_eq!(ElementId::parse_prefix(&[0x00]), Err(Error::VintZeroStart));
+    assert_eq!(VintSize::parse_prefix(&[0x00]), Err(Error::VintZeroStart));
 }
 
 #[test]
 fn element_header_round_trips_through_parse_and_serialize() {
     let bytes = [0x18u8, 0x53, 0x80, 0x67, 0x01, 0, 0, 0, 0, 0x01, 0x67, 0x02];
-    let (header, used) = ElementHeader::parse(&bytes).unwrap();
+    let (header, used) = ElementHeader::parse_prefix(&bytes).unwrap();
     assert_eq!(used, bytes.len());
     let mut out = [0u8; 12];
     let written = header.write(&mut out).unwrap();

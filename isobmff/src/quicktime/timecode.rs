@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use broadcast_core::Parse;
 use broadcast_core::Serialize;
 use broadcast_core::len::{fit_u16, need_in, need_out};
-use broadcast_core::wire::{u16_at, u32_at};
+use broadcast_core::wire::Reader;
 
 use crate::box_support::{OpaqueBox, capture_children};
 use crate::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE};
@@ -133,18 +133,19 @@ impl<'a> Parse<'a> for TimecodeEntry {
             capture_children(body.get(child_at..).unwrap_or(&[])).into_parts();
         for child in children {
             if child.box_type == NAME {
-                name = Some(pascal_or_short_string(&child.data));
+                name = Some(pascal_or_short_string(&child.data)?);
             } else {
                 others.push(child);
             }
         }
         Ok(Self {
             reserved,
-            data_reference_index: u16_at(body, DATA_REFERENCE_INDEX_OFFSET),
-            reserved_1: u32_at(body, RESERVED_1_OFFSET),
-            flags: u32_at(body, FLAGS_OFFSET),
-            timescale: u32_at(body, TIMESCALE_OFFSET),
-            frame_duration: u32_at(body, FRAME_DURATION_OFFSET),
+            data_reference_index: Reader::at(body, DATA_REFERENCE_INDEX_OFFSET)
+                .u16("data_reference_index")?,
+            reserved_1: Reader::at(body, RESERVED_1_OFFSET).u32("reserved_1")?,
+            flags: Reader::at(body, FLAGS_OFFSET).u32("flags")?,
+            timescale: Reader::at(body, TIMESCALE_OFFSET).u32("timescale")?,
+            frame_duration: Reader::at(body, FRAME_DURATION_OFFSET).u32("frame_duration")?,
             number_of_frames: body[NUMBER_OF_FRAMES_OFFSET],
             reserved_tail,
             name,
@@ -242,7 +243,7 @@ pub fn timecode_from_sample(entry: &TimecodeEntry, sample: &[u8]) -> Result<Time
         && (sample[1] & MINUTES_MASK) <= MAX_MINUTES
         && (entry.number_of_frames == 0 || sample[FRAMES_BYTE_OFFSET] < entry.number_of_frames);
     if entry.counter() || !record_is_valid {
-        return counter_timecode(entry, u32_at(sample, 0));
+        return counter_timecode(entry, Reader::at(sample, 0).u32("field")?);
     }
     Ok(Timecode {
         hours: sample[0],
@@ -284,13 +285,13 @@ fn counter_timecode(entry: &TimecodeEntry, value: u32) -> Result<Timecode> {
 }
 
 /// A `name` atom string: a 16-bit length then the bytes.
-fn pascal_or_short_string(payload: &[u8]) -> Vec<u8> {
+fn pascal_or_short_string(payload: &[u8]) -> Result<Vec<u8>> {
     if payload.len() < LENGTH_PREFIX_LEN {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let len = usize::from(u16_at(payload, 0));
-    payload
+    let len = usize::from(Reader::at(payload, 0).u16("len")?);
+    Ok(payload
         .get(LENGTH_PREFIX_LEN..LENGTH_PREFIX_LEN + len)
         .map(<[u8]>::to_vec)
-        .unwrap_or_default()
+        .unwrap_or_default())
 }

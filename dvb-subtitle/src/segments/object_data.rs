@@ -8,6 +8,7 @@ use crate::segments::{
     PAGE_ID_LEN, PAGE_ID_OFFSET, SEGMENT_LENGTH_LEN, SEGMENT_LENGTH_OFFSET, SEGMENT_TYPE_OFFSET,
 };
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 /// The object_data_segment segment_type.
@@ -841,13 +842,14 @@ impl<'a> Parse<'a> for ObjectDataSegment<'a> {
         if bytes[SEGMENT_TYPE_OFFSET] != SEGMENT_TYPE {
             return Err(Error::UnknownSegmentType(bytes[SEGMENT_TYPE_OFFSET]));
         }
-        let page_id = broadcast_core::wire::u16_at(bytes, PAGE_ID_OFFSET);
-        let segment_length = broadcast_core::wire::u16_at(bytes, SEGMENT_LENGTH_OFFSET) as usize;
+        let page_id = Reader::at(bytes, PAGE_ID_OFFSET).u16("PAGE_ID")?;
+        let segment_length =
+            Reader::at(bytes, SEGMENT_LENGTH_OFFSET).u16("SEGMENT_LENGTH")? as usize;
         let total = HEADER_LEN + segment_length;
         need_in(bytes, total, "object_data_segment data")?;
         let body = &bytes[HEADER_LEN..HEADER_LEN + segment_length];
         need_in(body, FIXED_LEN, "object_data_segment body")?;
-        let object_id = broadcast_core::wire::u16_at(body, OBJECT_ID_OFFSET);
+        let object_id = Reader::at(body, OBJECT_ID_OFFSET).u16("OBJECT_ID")?;
         let object_version_number = body[OBJECT_FLAGS_OFFSET] >> OBJECT_VERSION_SHIFT;
         let coding_method_bits =
             (body[OBJECT_FLAGS_OFFSET] >> CODING_METHOD_SHIFT) & CODING_METHOD_MASK;
@@ -874,9 +876,9 @@ impl<'a> Parse<'a> for ObjectDataSegment<'a> {
                     "object_data interlace lengths",
                 )?;
                 let top_len =
-                    broadcast_core::wire::u16_at(payload_data, TOP_FIELD_LEN_OFFSET) as usize;
-                let bottom_len =
-                    broadcast_core::wire::u16_at(payload_data, BOTTOM_FIELD_LEN_OFFSET) as usize;
+                    Reader::at(payload_data, TOP_FIELD_LEN_OFFSET).u16("TOP_FIELD_LEN")? as usize;
+                let bottom_len = Reader::at(payload_data, BOTTOM_FIELD_LEN_OFFSET)
+                    .u16("BOTTOM_FIELD_LEN")? as usize;
 
                 let top_start = INTERLACE_LEN_LEN;
                 let top_end = top_start + top_len;
@@ -929,7 +931,7 @@ impl<'a> Parse<'a> for ObjectDataSegment<'a> {
                 let mut codes = alloc::vec::Vec::with_capacity(number_of_codes);
                 for i in 0..number_of_codes {
                     let ci = CHARACTER_CODE_COUNT_LEN + i * CHARACTER_CODE_LEN;
-                    codes.push(broadcast_core::wire::u16_at(payload_data, ci));
+                    codes.push(Reader::at(payload_data, ci).u16("ci")?);
                 }
                 ObjectDataPayload::Characters {
                     character_codes: codes,
@@ -941,11 +943,12 @@ impl<'a> Parse<'a> for ObjectDataSegment<'a> {
                     PROGRESSIVE_HEADER_LEN,
                     "progressive pixel block",
                 )?;
-                let bitmap_width = broadcast_core::wire::u16_at(payload_data, BITMAP_WIDTH_OFFSET);
+                let bitmap_width =
+                    Reader::at(payload_data, BITMAP_WIDTH_OFFSET).u16("BITMAP_WIDTH")?;
                 let bitmap_height =
-                    broadcast_core::wire::u16_at(payload_data, BITMAP_HEIGHT_OFFSET);
+                    Reader::at(payload_data, BITMAP_HEIGHT_OFFSET).u16("BITMAP_HEIGHT")?;
                 let compressed_len =
-                    broadcast_core::wire::u16_at(payload_data, COMPRESSED_LEN_OFFSET) as usize;
+                    Reader::at(payload_data, COMPRESSED_LEN_OFFSET).u16("COMPRESSED_LEN")? as usize;
                 need_in(
                     payload_data,
                     PROGRESSIVE_HEADER_LEN + compressed_len,

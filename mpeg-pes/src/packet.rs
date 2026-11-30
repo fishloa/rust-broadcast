@@ -6,6 +6,7 @@ use crate::stream_id::StreamId;
 use crate::timestamp::{self, Dts, Pts};
 use broadcast_common::clock33::{Clock27, ClockOutOfRange};
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::wire::Reader;
 
 const MIN_LEN: usize = 6; // start_code(3) + stream_id(1) + PES_packet_length(2)
 const HEADER_FIXED: usize = 3; // 2 flag bytes + PES_header_data_length
@@ -1339,11 +1340,11 @@ impl<'a> PesPacket<'a> {
             return Err(Error::InvalidSync(broadcast_core::error::InvalidSync {
                 what: "packet_start_code_prefix",
                 expected: PACKET_START_CODE_PREFIX_VALUE,
-                found: broadcast_core::wire::u32_at(b, 0) >> BYTE_SHIFT,
+                found: Reader::new(b).u32("packet_start_code")? >> BYTE_SHIFT,
             }));
         }
         let stream_id = StreamId::new(b[STREAM_ID_OFFSET]);
-        let pes_packet_length = broadcast_core::wire::u16_at(b, PES_PACKET_LENGTH_OFFSET);
+        let pes_packet_length = Reader::at(b, PES_PACKET_LENGTH_OFFSET).u16("PES_packet_length")?;
         // Where the payload ends: bounded by PES_packet_length unless 0
         // (unbounded: the packet runs to the end of the buffer).
         let payload_end = if pes_packet_length == 0 {
@@ -1507,7 +1508,7 @@ impl<'a> PesPacket<'a> {
         // PES_CRC (2 bytes).
         let pes_crc = if f2 & F2_PES_CRC != 0 {
             need_in(opt, cursor + core::mem::size_of::<u16>(), "PES_CRC")?;
-            let crc = broadcast_core::wire::u16_at(opt, cursor);
+            let crc = Reader::at(opt, cursor).u16("PES_CRC")?;
             cursor += core::mem::size_of::<u16>();
             Some(crc)
         } else {

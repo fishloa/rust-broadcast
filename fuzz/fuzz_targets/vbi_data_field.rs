@@ -1,10 +1,11 @@
 #![no_main]
 
+use broadcast_core::ParsePrefix;
 use dvb_vbi::{DataField, DataUnit};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    let _ = DataUnit::parse(data);
+    let _ = DataUnit::parse_prefix(data);
     let Ok(parsed) = DataField::parse(data) else {
         return;
     };

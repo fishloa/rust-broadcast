@@ -8,7 +8,7 @@
 use broadcast_core::Parse;
 use broadcast_core::Serialize;
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{u24_at, u32_at};
+use broadcast_core::wire::Reader;
 
 use crate::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, BoxIter, FULLBOX_EXTRA_SIZE};
 use crate::error::{Error, Result};
@@ -61,9 +61,9 @@ impl<'a> Parse<'a> for ApertureDimensions {
         Ok(Self {
             fourcc,
             version: body[0],
-            flags: u24_at(body, 1),
-            width: u32_at(body, FULLBOX_EXTRA_SIZE),
-            height: u32_at(body, FULLBOX_EXTRA_SIZE + HEIGHT_OFFSET),
+            flags: Reader::at(body, 1).u24("flags")?,
+            width: Reader::at(body, FULLBOX_EXTRA_SIZE).u32("width")?,
+            height: Reader::at(body, FULLBOX_EXTRA_SIZE + HEIGHT_OFFSET).u32("height")?,
         })
     }
 }

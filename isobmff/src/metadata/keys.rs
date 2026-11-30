@@ -11,6 +11,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use broadcast_core::wire::Reader;
 
 use broadcast_core::len::{fit_u32, need_in, need_out};
 use broadcast_core::{Parse, Serialize};
@@ -126,8 +127,8 @@ impl Keys {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, MIN_BODY_LEN, "keys body")?;
         let version = body[0];
-        let flags = broadcast_core::wire::u24_at(body, FULLBOX_FLAGS_OFFSET);
-        let count = broadcast_core::wire::u32_at(body, FULLBOX_EXTRA_SIZE) as usize;
+        let flags = Reader::at(body, FULLBOX_FLAGS_OFFSET).u24("u24 field")?;
+        let count = Reader::at(body, FULLBOX_EXTRA_SIZE).u32("u32 field")? as usize;
         let remaining = &body[MIN_BODY_LEN..];
         if count > remaining.len() / MIN_ENTRY_LEN {
             return Err(Error::InvalidInput(
@@ -138,7 +139,7 @@ impl Keys {
         let mut cursor = MIN_BODY_LEN;
         for _ in 0..count {
             need_in(body, cursor + ENTRY_PREFIX_LEN, "keys entry")?;
-            let key_size = broadcast_core::wire::u32_at(body, cursor) as usize;
+            let key_size = Reader::at(body, cursor).u32("u32 field")? as usize;
             if key_size < MIN_ENTRY_LEN {
                 return Err(Error::InvalidInput("keys entry is shorter than its prefix"));
             }

@@ -10,6 +10,7 @@
 use crate::ebml::vint::{ElementId, VintSize};
 use crate::error::{Error, Result};
 use crate::limits::Limits;
+use broadcast_core::ParsePrefix;
 
 /// An element's id and encoded size (RFC 8794 §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -34,26 +35,11 @@ impl ElementHeader {
         })
     }
 
-    /// Parse an id and a size from the front of `bytes`, returning the header
-    /// and the octets consumed.
-    pub fn parse(bytes: &[u8]) -> Result<(Self, usize)> {
-        let (id, id_len) = ElementId::parse(bytes)?;
-        let rest = bytes.get(id_len..).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                what: "Element Data Size",
-                need: id_len,
-                have: bytes.len(),
-            },
-        ))?;
-        let (size, size_len) = VintSize::parse(rest)?;
-        Ok((Self { id, size }, id_len + size_len))
-    }
-
     /// Parse a header and its payload from a slice that may continue past the
     /// element, returning the header, the payload and the octets the element
     /// occupies.
     pub fn split(bytes: &[u8]) -> Result<(Self, &[u8], usize)> {
-        let (header, used) = Self::parse(bytes)?;
+        let (header, used) = Self::parse_prefix(bytes)?;
         let declared = header.payload_len().ok_or(Error::UnknownSizeNotAllowed {
             id: header.id().value(),
         })?;
@@ -115,11 +101,30 @@ impl ElementHeader {
     }
 }
 
+impl<'a> ParsePrefix<'a> for ElementHeader {
+    type Error = Error;
+
+    /// Parse an id and a size from the front of `bytes`, returning the header
+    /// and the octets consumed.
+    fn parse_prefix(bytes: &'a [u8]) -> Result<(Self, usize)> {
+        let (id, id_len) = ElementId::parse_prefix(bytes)?;
+        let rest = bytes.get(id_len..).ok_or(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort {
+                what: "Element Data Size",
+                need: id_len,
+                have: bytes.len(),
+            },
+        ))?;
+        let (size, size_len) = VintSize::parse_prefix(rest)?;
+        Ok((Self { id, size }, id_len + size_len))
+    }
+}
+
 impl<'a> broadcast_core::Parse<'a> for ElementHeader {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        Ok(Self::parse(bytes)?.0)
+        Ok(Self::parse_prefix(bytes)?.0)
     }
 }
 
@@ -208,7 +213,7 @@ impl<'a> ElementIter<'a> {
 
     /// Read one element from `rest` and advance past it.
     fn read_element(&mut self, rest: &'a [u8]) -> Result<RawElement<'a>> {
-        let (header, header_len) = ElementHeader::parse(rest)?;
+        let (header, header_len) = ElementHeader::parse_prefix(rest)?;
         let payload_len = header.payload_len().ok_or(Error::UnknownSizeNotAllowed {
             id: header.id().value(),
         })?;
@@ -266,7 +271,7 @@ mod tests {
     #[test]
     fn header_round_trips() {
         let bytes = [0x18u8, 0x53, 0x80, 0x67, 0x01, 0, 0, 0, 0, 0x01, 0x67, 0x02];
-        let (parsed, used) = ElementHeader::parse(&bytes).unwrap();
+        let (parsed, used) = ElementHeader::parse_prefix(&bytes).unwrap();
         assert_eq!(used, bytes.len());
         assert_eq!(parsed.id().value(), 0x1853_8067);
         assert_eq!(parsed.size().width(), VintWidth::MAX);

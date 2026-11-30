@@ -34,7 +34,7 @@
 
 use alloc::vec::Vec;
 use broadcast_core::len::{fit_u8, fit_u16, need_in, need_out};
-use broadcast_core::wire::{i16_at, read_u8, read_u16, read_u32, take, u16_at};
+use broadcast_core::wire::{Reader, read_u8, read_u16, read_u32, take};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{OpaqueBox, capture_children, check_entry_count, put, typed_child};
@@ -312,10 +312,10 @@ impl BoxRecord {
     fn read(bytes: &[u8], c: &mut usize) -> Result<Self> {
         let b = take(bytes, c, BOX_RECORD_LEN, "BoxRecord")?;
         Ok(Self {
-            top: i16_at(b, 0),
-            left: i16_at(b, BOX_LEFT_AT),
-            bottom: i16_at(b, BOX_BOTTOM_AT),
-            right: i16_at(b, BOX_RIGHT_AT),
+            top: Reader::at(b, 0).i16("i16 field")?,
+            left: Reader::at(b, BOX_LEFT_AT).i16("i16 field")?,
+            bottom: Reader::at(b, BOX_BOTTOM_AT).i16("i16 field")?,
+            right: Reader::at(b, BOX_RIGHT_AT).i16("i16 field")?,
         })
     }
 
@@ -1218,7 +1218,7 @@ impl DisparityBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, U16_LEN, "disp")?;
         Ok(Self {
-            disparity_shift_in_16th_pel: i16_at(body, 0),
+            disparity_shift_in_16th_pel: Reader::at(body, 0).i16("i16 field")?,
             trailing: rest(body, U16_LEN),
         })
     }
@@ -1683,7 +1683,7 @@ impl TextSampleEntry {
         let body = crate::box_types::box_body(bytes, BASE_ENTRY_FIXED + TEXT_ENTRY_FIXED, "tx3g")?;
         let mut reserved = [0u8; SAMPLE_ENTRY_RESERVED_LEN];
         reserved.copy_from_slice(&body[..SAMPLE_ENTRY_RESERVED_LEN]);
-        let data_reference_index = u16_at(body, SAMPLE_ENTRY_RESERVED_LEN);
+        let data_reference_index = Reader::at(body, SAMPLE_ENTRY_RESERVED_LEN).u16("u16 field")?;
         let what = "tx3g";
         let mut c = BASE_ENTRY_FIXED;
         let display_flags = read_u32(body, &mut c, what)?;

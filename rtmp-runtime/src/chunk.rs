@@ -17,6 +17,7 @@ use alloc::collections::BTreeMap;
 use broadcast_core::len::{need_in, need_out};
 use core::time::Duration;
 
+use broadcast_core::wire::{Reader, Writer};
 use broadcast_core::{Parse, Serialize};
 
 use crate::RtmpError;
@@ -105,9 +106,6 @@ pub const DEFAULT_CHUNK_LIMITS: ChunkLimits = ChunkLimits {
 /// `>= EXTENDED_TIMESTAMP_MARKER` is encoded this way.
 pub const EXTENDED_TIMESTAMP_MARKER: u32 = 0x00FF_FFFF;
 
-/// Byte width of a 24-bit (`u24`) wire field (`timestamp`, `timestamp delta`,
-/// `message length`).
-const U24_LEN: usize = 3;
 /// Byte width of the Extended Timestamp field (§5.3.1.3).
 const EXTENDED_TIMESTAMP_LEN: usize = 4;
 
@@ -166,28 +164,8 @@ const BASIC_HEADER_3BYTE_MIN_CSID: u32 = 320;
 /// out here).
 const BASIC_HEADER_3BYTE_MAX_CSID: u32 = 65599;
 
-// ── u24 helpers ─────────────────────────────────────────────────────────
-
-/// Shifts of a 24-bit big-endian field's three bytes.
-const U24_SHIFT_HIGH: u32 = 16;
-const U24_SHIFT_LOW: u32 = 8;
-
-/// Bits in a u24 field, for the range check in [`write_u24_be`].
-const U24_BITS: u32 = 24;
-
-/// Index of a u24 field's least significant byte.
-const U24_LOW_BYTE: usize = 2;
-
-/// Byte shifts of a multi-byte field's second byte.
+/// Byte shift of a multi-byte field's second byte.
 const BYTE_SHIFT: u32 = 8;
-
-/// Offset of `message type id` in a Type 0/1 message header: right after the
-/// two u24 fields (RTMP §5.3.1.2).
-const MESSAGE_TYPE_ID_OFFSET: usize = 2 * U24_LEN;
-
-/// Byte offset of `message stream id`, the Type 0 header's trailing
-/// little-endian u32 (RTMP §5.3.1.2).
-const MESSAGE_STREAM_ID_OFFSET: usize = 7;
 
 /// Factor giving the not-yet-parsed `pending` budget its backstop.
 const PENDING_BUDGET_FACTOR: usize = 2;
@@ -195,18 +173,6 @@ const PENDING_BUDGET_FACTOR: usize = 2;
 /// Capacity slack over a Type 0 message's payload for its header and an
 /// Extended Timestamp.
 const TYPE0_CAPACITY_SLACK: usize = 16;
-
-/// Write `v` as a big-endian 24-bit field into `buf`. `buf` must have at
-/// least [`U24_LEN`] bytes (caller-checked). A value that does not fit 24
-/// bits is [`RtmpError::FieldOverflow`], never silently masked (#1129):
-/// `message length` is a caller-supplied `u32`, so it really can overflow.
-fn write_u24_be(v: u32, buf: &mut [u8], field: &'static str) -> Result<()> {
-    let v = broadcast_core::len::fit_bits(u64::from(v), U24_BITS, field)? as u32;
-    buf[0] = (v >> U24_SHIFT_HIGH) as u8;
-    buf[1] = (v >> U24_SHIFT_LOW) as u8;
-    buf[U24_LOW_BYTE] = v as u8;
-    Ok(())
-}
 
 // ── fmt (chunk type) ────────────────────────────────────────────────────
 
@@ -466,11 +432,11 @@ impl MessageHeader {
         match fmt {
             Fmt::Type0 => {
                 need_in(bytes, TYPE0_LEN, "type 0 message header")?;
-                let raw_timestamp = broadcast_core::wire::u24_at(bytes, 0);
-                let message_length = broadcast_core::wire::u24_at(bytes, U24_LEN);
-                let message_type_id = MessageTypeId::from_u8(bytes[MESSAGE_TYPE_ID_OFFSET]);
-                let message_stream_id =
-                    MessageStreamId::new(crate::le_u32(bytes, MESSAGE_STREAM_ID_OFFSET));
+                let mut r = Reader::new(bytes);
+                let raw_timestamp = r.u24("type 0 message header")?;
+                let message_length = r.u24("type 0 message header")?;
+                let message_type_id = MessageTypeId::from_u8(r.u8("type 0 message header")?);
+                let message_stream_id = MessageStreamId::new(r.u32_le("type 0 message header")?);
 
                 let (timestamp, consumed) = resolve_extended(raw_timestamp, bytes, TYPE0_LEN)?;
 
@@ -486,9 +452,10 @@ impl MessageHeader {
             }
             Fmt::Type1 => {
                 need_in(bytes, TYPE1_LEN, "type 1 message header")?;
-                let raw_delta = broadcast_core::wire::u24_at(bytes, 0);
-                let message_length = broadcast_core::wire::u24_at(bytes, U24_LEN);
-                let message_type_id = MessageTypeId::from_u8(bytes[MESSAGE_TYPE_ID_OFFSET]);
+                let mut r = Reader::new(bytes);
+                let raw_delta = r.u24("type 1 message header")?;
+                let message_length = r.u24("type 1 message header")?;
+                let message_type_id = MessageTypeId::from_u8(r.u8("type 1 message header")?);
 
                 let (timestamp_delta, consumed) = resolve_delta(raw_delta, bytes, TYPE1_LEN)?;
 
@@ -503,7 +470,7 @@ impl MessageHeader {
             }
             Fmt::Type2 => {
                 need_in(bytes, TYPE2_LEN, "type 2 message header")?;
-                let raw_delta = broadcast_core::wire::u24_at(bytes, 0);
+                let raw_delta = Reader::new(bytes).u24("type 2 message header")?;
                 let (timestamp_delta, consumed) = resolve_delta(raw_delta, bytes, TYPE2_LEN)?;
 
                 Ok((MessageHeader::Type2 { timestamp_delta }, consumed))
@@ -521,7 +488,7 @@ fn resolve_extended(raw: u32, bytes: &[u8], fixed_len: usize) -> Result<(Timesta
     if raw == EXTENDED_TIMESTAMP_MARKER {
         let need = fixed_len + EXTENDED_TIMESTAMP_LEN;
         need_in(bytes, need, "extended timestamp")?;
-        let ext = broadcast_core::wire::u32_at(bytes, fixed_len);
+        let ext = Reader::at(bytes, fixed_len).u32("extended timestamp")?;
         Ok((Timestamp::from_millis(ext), need))
     } else {
         Ok((Timestamp::from_millis(raw), fixed_len))
@@ -568,16 +535,13 @@ impl Serialize for MessageHeader {
                 } else {
                     millis
                 };
-                write_u24_be(field, &mut buf[0..U24_LEN], "timestamp")?;
-                write_u24_be(
-                    message_length,
-                    &mut buf[U24_LEN..MESSAGE_TYPE_ID_OFFSET],
-                    "message length",
-                )?;
-                buf[MESSAGE_TYPE_ID_OFFSET] = message_type_id.to_u8();
-                buf[7..11].copy_from_slice(&message_stream_id.get().to_le_bytes());
+                let mut w = Writer::new(buf);
+                w.u24::<RtmpError>(field, "timestamp")?;
+                w.u24::<RtmpError>(message_length, "message length")?;
+                w.u8(message_type_id.to_u8())?;
+                w.u32_le(message_stream_id.get())?;
                 if extended {
-                    buf[11..15].copy_from_slice(&millis.to_be_bytes());
+                    w.u32(millis)?;
                 }
                 Ok(written)
             }
@@ -595,15 +559,12 @@ impl Serialize for MessageHeader {
                 } else {
                     millis
                 };
-                write_u24_be(field, &mut buf[0..U24_LEN], "timestamp")?;
-                write_u24_be(
-                    message_length,
-                    &mut buf[U24_LEN..MESSAGE_TYPE_ID_OFFSET],
-                    "message length",
-                )?;
-                buf[MESSAGE_TYPE_ID_OFFSET] = message_type_id.to_u8();
+                let mut w = Writer::new(buf);
+                w.u24::<RtmpError>(field, "timestamp")?;
+                w.u24::<RtmpError>(message_length, "message length")?;
+                w.u8(message_type_id.to_u8())?;
                 if extended {
-                    buf[7..11].copy_from_slice(&millis.to_be_bytes());
+                    w.u32(millis)?;
                 }
                 Ok(written)
             }
@@ -617,9 +578,10 @@ impl Serialize for MessageHeader {
                 } else {
                     millis
                 };
-                write_u24_be(field, &mut buf[0..U24_LEN], "timestamp")?;
+                let mut w = Writer::new(buf);
+                w.u24::<RtmpError>(field, "timestamp")?;
                 if extended {
-                    buf[3..7].copy_from_slice(&millis.to_be_bytes());
+                    w.u32(millis)?;
                 }
                 Ok(written)
             }
@@ -1731,6 +1693,7 @@ fn payload_bytes_copied_for_test() -> usize {
 #[cfg(test)]
 mod tests {
     use broadcast_core::error::BufferTooShort;
+    use broadcast_core::wire::U24_LEN;
 
     use super::*;
 
@@ -1739,17 +1702,19 @@ mod tests {
     #[test]
     fn u24_round_trip_zero() {
         let mut buf = [0xFFu8; U24_LEN];
-        write_u24_be(0, &mut buf, "t").unwrap();
+        Writer::new(&mut buf).u24::<RtmpError>(0, "t").unwrap();
         assert_eq!(buf, [0, 0, 0]);
-        assert_eq!(broadcast_core::wire::u24_at(&buf, 0), 0);
+        assert_eq!(Reader::new(&buf).u24("t").unwrap(), 0);
     }
 
     #[test]
     fn u24_round_trip_max() {
         let mut buf = [0u8; U24_LEN];
-        write_u24_be(0x00FF_FFFF, &mut buf, "t").unwrap();
+        Writer::new(&mut buf)
+            .u24::<RtmpError>(0x00FF_FFFF, "t")
+            .unwrap();
         assert_eq!(buf, [0xFF, 0xFF, 0xFF]);
-        assert_eq!(broadcast_core::wire::u24_at(&buf, 0), 0x00FF_FFFF);
+        assert_eq!(Reader::new(&buf).u24("t").unwrap(), 0x00FF_FFFF);
     }
 
     /// #2269: a too-small output buffer is an output-buffer error, not a
@@ -1832,9 +1797,11 @@ mod tests {
     #[test]
     fn u24_round_trip_mid_value() {
         let mut buf = [0u8; U24_LEN];
-        write_u24_be(0x0012_3456, &mut buf, "t").unwrap();
+        Writer::new(&mut buf)
+            .u24::<RtmpError>(0x0012_3456, "t")
+            .unwrap();
         assert_eq!(buf, [0x12, 0x34, 0x56]);
-        assert_eq!(broadcast_core::wire::u24_at(&buf, 0), 0x0012_3456);
+        assert_eq!(Reader::new(&buf).u24("t").unwrap(), 0x0012_3456);
     }
 
     // ── Fmt ──────────────────────────────────────────────────────────────
@@ -2363,7 +2330,7 @@ mod tests {
 
         // BasicHeader (1 byte, csid 4) + timestamp (3 bytes) precede
         // message_length (3 bytes, §5.3.1.2.1).
-        let message_length = broadcast_core::wire::u24_at(&bytes, 4);
+        let message_length = Reader::at(&bytes, 4).u24("message length").unwrap();
         assert_eq!(message_length, (1 << 24) - 1);
     }
 

@@ -2,12 +2,13 @@
 
 use alloc::vec::Vec;
 
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::RtmpError;
 use crate::flv::{
     AacPacketType, AudioTagHeader, AvcPacketType, CodecId, FrameType, OnMetadata, OnMetadataTrack,
-    SET_DATA_FRAME, SoundFormat, SoundRate, SoundSize, SoundType, VideoTagHeader, read_si24,
+    SET_DATA_FRAME, SoundFormat, SoundRate, SoundSize, SoundType, VideoTagHeader,
 };
 
 /// The 320x240 AVC + 44.1 kHz mono AAC `onMetaData` body a real FFmpeg FLV
@@ -36,10 +37,13 @@ const FLV_AV_METADATA: &[u8] = &[
 
 #[test]
 fn si24_is_signed() {
-    assert_eq!(read_si24(&[0x00, 0x00, 0x50]), 80);
-    assert_eq!(read_si24(&[0x00, 0x00, 0x00]), 0);
-    assert_eq!(read_si24(&[0xFF, 0xFF, 0xFF]), -1);
-    assert_eq!(read_si24(&[0x80, 0x00, 0x00]), -8_388_608);
+    assert_eq!(Reader::new(&[0x00, 0x00, 0x50]).i24("si24").unwrap(), 80);
+    assert_eq!(Reader::new(&[0x00, 0x00, 0x00]).i24("si24").unwrap(), 0);
+    assert_eq!(Reader::new(&[0xFF, 0xFF, 0xFF]).i24("si24").unwrap(), -1);
+    assert_eq!(
+        Reader::new(&[0x80, 0x00, 0x00]).i24("si24").unwrap(),
+        -8_388_608
+    );
 }
 
 #[test]

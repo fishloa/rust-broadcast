@@ -13,7 +13,8 @@
 //! not want the findings passes a collector it drops.
 
 use alloc::vec::Vec;
-use broadcast_core::damage::{ByteRange, Damage, DamageCause, DamageKind, Severity};
+use broadcast_core::damage::{ByteRange, Damage, DamageKind, Severity};
+use broadcast_core::error::WireError;
 use core::fmt;
 
 use crate::error::Error;
@@ -31,7 +32,7 @@ pub enum ParseFinding {
         /// The structure in the codec's own terms, e.g. `"SPS"`.
         what: &'static str,
         /// The shared failure kind, when the parser reported one of them.
-        cause: Option<DamageCause>,
+        cause: Option<WireError>,
     },
     /// A SEI NAL unit's messages could not be walked to its end.
     MalformedSei {
@@ -67,9 +68,9 @@ impl ParseFinding {
     #[must_use]
     pub fn parameter_set(what: &'static str, error: &Error) -> Self {
         let cause = match error {
-            Error::BufferTooShort(e) => Some(DamageCause::BufferTooShort(*e)),
-            Error::InvalidValue(e) => Some(DamageCause::InvalidValue(*e)),
-            Error::FieldOverflow(e) => Some(DamageCause::FieldOverflow(*e)),
+            Error::BufferTooShort(e) => Some(WireError::BufferTooShort(*e)),
+            Error::InvalidValue(e) => Some(WireError::InvalidValue(*e)),
+            Error::FieldOverflow(e) => Some(WireError::FieldOverflow(*e)),
             Error::OutputBufferTooSmall(_) => None,
             #[cfg(feature = "isobmff")]
             Error::Isobmff(_) => None,

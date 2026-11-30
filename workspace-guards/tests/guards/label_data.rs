@@ -162,12 +162,12 @@ pub const TABLE: &[Crate] = &[
         scope: Scope::Crate,
         matcher: Matcher::Strict,
         // `BitError` is a structured error (hand-written `Display`), not a
-        // spec/field label; `DamageCause` is a typed cause carrying the shared
-        // error kinds (also hand-written `Display`, no single static token per
+        // spec/field label; `WireError` is the enum of the shared
+        // error kinds (hand-written `Display` delegating to each kind, no single static token per
         // variant). `CencScheme`, `Rounding`, `DamageKind`, `Severity` and
         // `Disposition` carry `name()` + `impl_spec_display!`, so the set is
         // pinned below.
-        skip: &["BitError", "DamageCause"],
+        skip: &["BitError", "WireError"],
         expected: Some(&[
             "CencScheme",
             "Rounding",

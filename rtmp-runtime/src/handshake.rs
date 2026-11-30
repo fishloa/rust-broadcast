@@ -28,6 +28,7 @@
 //! pulled in to generate them.
 
 use broadcast_core::len::need_in;
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::RtmpError;
@@ -109,8 +110,9 @@ impl<'a> Parse<'a> for HandshakePacket {
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, HANDSHAKE_PACKET_LEN, "C1/S1")?;
-        let time = broadcast_core::wire::u32_at(bytes, 0);
-        let zero = broadcast_core::wire::u32_at(bytes, FIELD_LEN);
+        let mut r = Reader::new(bytes);
+        let time = r.u32("C1/S1")?;
+        let zero = r.u32("C1/S1")?;
         let mut random = [0u8; RANDOM_LEN];
         random.copy_from_slice(&bytes[RANDOM_OFFSET..HANDSHAKE_PACKET_LEN]);
         Ok(HandshakePacket { time, zero, random })
@@ -165,8 +167,9 @@ impl<'a> Parse<'a> for EchoPacket {
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, HANDSHAKE_PACKET_LEN, "C2/S2")?;
-        let time = broadcast_core::wire::u32_at(bytes, 0);
-        let time2 = broadcast_core::wire::u32_at(bytes, FIELD_LEN);
+        let mut r = Reader::new(bytes);
+        let time = r.u32("C2/S2")?;
+        let time2 = r.u32("C2/S2")?;
         let mut random_echo = [0u8; RANDOM_LEN];
         random_echo.copy_from_slice(&bytes[RANDOM_OFFSET..HANDSHAKE_PACKET_LEN]);
         Ok(EchoPacket {

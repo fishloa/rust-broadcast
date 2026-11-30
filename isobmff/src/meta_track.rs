@@ -33,7 +33,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{be_u16, u24_at, u32_at};
+use broadcast_core::wire::{Reader, be_u16};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{OpaqueBox, take_c_string, write_c_string};
@@ -125,7 +125,7 @@ fn expect_type(bytes: &[u8], fourcc: &[u8; BOX_TYPE_SIZE], what: &'static str) -
 fn parse_string_body(body: &[u8], what: &'static str) -> Result<(u8, u32, Vec<u8>)> {
     need_in(body, FULLBOX_EXTRA_SIZE, what)?;
     let version = body[0];
-    let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+    let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
     let mut cursor = FULLBOX_EXTRA_SIZE;
     let value = take_c_string(body, &mut cursor, what)?;
     Ok((version, flags, value))
@@ -430,7 +430,7 @@ impl UriInitBox {
         need_in(body, FULLBOX_EXTRA_SIZE, "uriI")?;
         Ok(Self {
             version: body[0],
-            flags: u24_at(body, 1) & FULLBOX_FLAGS_MASK,
+            flags: Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK,
             data: body[FULLBOX_EXTRA_SIZE..].to_vec(),
         })
     }
@@ -573,7 +573,7 @@ impl XmlBox {
         let (xml, terminator) = split_utfstring(&body[FULLBOX_EXTRA_SIZE..]);
         Ok(Self {
             version: body[0],
-            flags: u24_at(body, 1) & FULLBOX_FLAGS_MASK,
+            flags: Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK,
             xml,
             terminator,
         })
@@ -658,7 +658,7 @@ impl BinaryXmlBox {
         need_in(body, FULLBOX_EXTRA_SIZE, "bxml")?;
         Ok(Self {
             version: body[0],
-            flags: u24_at(body, 1) & FULLBOX_FLAGS_MASK,
+            flags: Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK,
             data: body[FULLBOX_EXTRA_SIZE..].to_vec(),
         })
     }
@@ -765,7 +765,7 @@ impl CopyrightBox {
         let (notice, terminator) = split_utfstring(&body[offset + U16_LEN..]);
         Ok(Self {
             version: body[0],
-            flags: u24_at(body, 1) & FULLBOX_FLAGS_MASK,
+            flags: Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK,
             language: be_u16(body, offset, "cprt language")?,
             notice,
             terminator,
@@ -856,7 +856,7 @@ impl MetadataKeyDeclarationBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, U32_LEN, "keyd")?;
         Ok(Self {
-            key_namespace: u32_at(body, 0),
+            key_namespace: Reader::at(body, 0).u32("u32 field")?,
             key_value: body[U32_LEN..].to_vec(),
         })
     }

@@ -6,6 +6,7 @@
 //! [`FieldOverflow`] instead, so the caller's serializer maps it into its own
 //! error type rather than emitting a corrupt frame.
 
+use crate::error::LimitExceeded;
 pub use crate::error::{BufferTooShort, FieldOverflow, OutputBufferTooSmall};
 
 /// `Ok` if `buf` holds at least `need` bytes, else [`BufferTooShort`] carrying
@@ -119,8 +120,43 @@ pub fn fit_u32(value: usize, field: &'static str) -> Result<u32, FieldOverflow> 
     Ok(fitted as u32)
 }
 
+/// `value` if it is within the caller's `limit`, else [`LimitExceeded`]
+/// naming `what`: the read-side twin of [`fit_bits`] for a count or size
+/// taken from the input, checked before anything is allocated from it. A
+/// value equal to the limit is accepted.
+pub const fn check_limit(value: u64, limit: u64, what: &'static str) -> Result<u64, LimitExceeded> {
+    if value <= limit {
+        Ok(value)
+    } else {
+        Err(LimitExceeded { what, limit, value })
+    }
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn check_limit_accepts_up_to_the_limit_and_names_the_excess() {
+        assert_eq!(check_limit(0, 0, "n"), Ok(0));
+        assert_eq!(check_limit(7, 7, "n"), Ok(7));
+        assert_eq!(check_limit(u64::MAX, u64::MAX, "n"), Ok(u64::MAX));
+        assert_eq!(
+            check_limit(8, 7, "samples"),
+            Err(LimitExceeded {
+                what: "samples",
+                limit: 7,
+                value: 8
+            })
+        );
+        assert_eq!(
+            check_limit(1, 0, "n"),
+            Err(LimitExceeded {
+                what: "n",
+                limit: 0,
+                value: 1
+            })
+        );
+    }
     use super::*;
     use alloc::string::ToString;
 

@@ -22,7 +22,7 @@ use crate::findings::{Findings, ParseFinding};
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::need_in;
-use broadcast_core::wire::u16_at;
+use broadcast_core::wire::Reader;
 #[cfg(feature = "isobmff")]
 use isobmff::ac3::{Ac3SpecificBox, Ec3SpecificBox, Ec3Substream};
 
@@ -447,7 +447,10 @@ pub fn split_ac3_syncframe_ranges(
     let mut off = 0usize;
     let mut skipped_from: Option<usize> = None;
     while off + AC3_SYNCWORD_BYTES <= payload.len() {
-        if u16_at(payload, off) != AC3_SYNCWORD {
+        if !Reader::at(payload, off)
+            .u16("AC-3 syncword")
+            .is_ok_and(|word| word == AC3_SYNCWORD)
+        {
             if !resync {
                 break;
             }
@@ -620,7 +623,7 @@ impl Ec3SyncframeInfo {
     /// (§E.1.2.2/E.1.3.1). An AC-3 frame there is read as independent
     /// substream 0 (§E.1.3.1.2).
     pub fn parse_at(data: &[u8], off: usize) -> Result<Self> {
-        // Reads the syncword at `off` as `u16_at` does: one byte short of it is
+        // Reads the syncword at `off` as `Reader::u16` does: one byte short of it is
         // a short buffer, never an offset past the end.
         need_in(data, off + AC3_SYNCWORD_BYTES, "E-AC-3 syncword")?;
         Self::parse_at_with_bsmod_presence(data, off).map(|(info, _)| info)
@@ -837,7 +840,9 @@ impl Ec3SyncframeInfo {
     pub fn first_crc_verified_bsmod(data: &[u8], substreamid: u8) -> Option<u8> {
         let mut off = 0usize;
         while off + AC3_SYNCWORD_BYTES <= data.len() {
-            if u16_at(data, off) == AC3_SYNCWORD
+            if Reader::at(data, off)
+                .u16("AC-3 syncword")
+                .is_ok_and(|word| word == AC3_SYNCWORD)
                 && let Ok((info, true)) = Self::parse_at_with_bsmod_presence(data, off)
                 && info.strmtyp != EAC3_STRMTYP_DEPENDENT
                 && info.substreamid == substreamid
@@ -900,7 +905,10 @@ impl Ec3SyncframeInfo {
         let mut out = Vec::new();
         let mut off = 0usize;
         while off + AC3_SYNCWORD_BYTES <= data.len() {
-            if u16_at(data, off) != AC3_SYNCWORD {
+            if !Reader::at(data, off)
+                .u16("AC-3 syncword")
+                .is_ok_and(|word| word == AC3_SYNCWORD)
+            {
                 return (out, true);
             }
             let info = match Self::parse_at(data, off) {
@@ -1007,7 +1015,10 @@ pub fn split_eac3_syncframes(payload: &[u8], findings: &mut Findings) -> Vec<Ec3
     let mut out: Vec<Ec3SplitFrame> = Vec::new();
     let mut off = 0usize;
     while off + AC3_SYNCWORD_BYTES <= payload.len() {
-        if u16_at(payload, off) != AC3_SYNCWORD {
+        if !Reader::at(payload, off)
+            .u16("AC-3 syncword")
+            .is_ok_and(|word| word == AC3_SYNCWORD)
+        {
             findings.push(ParseFinding::audio_frame_header(off));
             break;
         }
@@ -1055,7 +1066,10 @@ pub fn split_eac3_syncframe_ranges(payload: &[u8], findings: &mut Findings) -> V
     let mut ranges = Vec::new();
     let mut off = 0usize;
     while off + AC3_SYNCWORD_BYTES <= payload.len() {
-        if u16_at(payload, off) != AC3_SYNCWORD {
+        if !Reader::at(payload, off)
+            .u16("AC-3 syncword")
+            .is_ok_and(|word| word == AC3_SYNCWORD)
+        {
             findings.push(ParseFinding::audio_frame_header(off));
             break;
         }
@@ -1300,8 +1314,10 @@ fn skip_eac3_bits(es: &[u8], bit_pos: &mut usize, n: usize) -> Result<()> {
 /// Find the byte offset of the `0x0B77` syncword in a buffer.
 fn find_syncword(data: &[u8]) -> Result<usize> {
     for i in 0..data.len().saturating_sub(1) {
-        let word = u16_at(data, i);
-        if word == AC3_SYNCWORD {
+        if Reader::at(data, i)
+            .u16("AC-3 syncword")
+            .is_ok_and(|word| word == AC3_SYNCWORD)
+        {
             return Ok(i);
         }
     }

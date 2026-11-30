@@ -11,7 +11,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u8, need_in, need_out};
-use broadcast_core::wire::{be_u32, u24_at};
+use broadcast_core::wire::{Reader, be_u32};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
@@ -143,7 +143,7 @@ impl SubsegmentIndexBox {
             "ssix body",
         )?;
         let version = body[0];
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let mut c = FULLBOX_EXTRA_SIZE;
         let count = be_u32(body, c, "ssix subsegment_count")? as usize;
         c += core::mem::size_of::<u32>();
@@ -164,7 +164,7 @@ impl SubsegmentIndexBox {
             for _ in 0..range_count {
                 need_in(body, c + SSIX_RANGE_LEN, "ssix range")?;
                 let level = body[c];
-                let range_size = u24_at(body, c + 1);
+                let range_size = Reader::at(body, c + 1).u24("u24 field")?;
                 c += SSIX_RANGE_LEN;
                 ranges.push(SubsegmentRange { level, range_size });
             }
@@ -411,7 +411,7 @@ impl LevelAssignmentBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE + 1, "leva body")?;
         let version = body[0];
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let mut c = FULLBOX_EXTRA_SIZE;
         let count = body[c] as usize;
         c += 1;
@@ -620,7 +620,7 @@ impl ProgressiveDownloadInfoBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE, "pdin body")?;
         let version = body[0];
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let rest = &body[FULLBOX_EXTRA_SIZE..];
         let mut entries = Vec::with_capacity(rest.len() / PDIN_ENTRY_LEN);
         for chunk in rest.chunks_exact(PDIN_ENTRY_LEN) {
@@ -757,7 +757,7 @@ impl TrackExtensionPropertiesBox {
             "trep body",
         )?;
         let version = body[0];
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let track_id = be_u32(body, FULLBOX_EXTRA_SIZE, "trep track_ID")?;
         let mut children = Vec::new();
         let mut alternative_startup = None;
@@ -954,11 +954,11 @@ impl AlternativeStartupSequencePropertiesBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE, "assp")?;
         let version = body[0];
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let mut cursor = FULLBOX_EXTRA_SIZE;
         if version == 0 {
             need_in(body, cursor + core::mem::size_of::<i32>(), "assp offset")?;
-            let offset = broadcast_core::wire::i32_at(body, cursor);
+            let offset = Reader::at(body, cursor).i32("i32 field")?;
             return Ok(Self {
                 version,
                 flags,
@@ -990,10 +990,11 @@ impl AlternativeStartupSequencePropertiesBox {
         for _ in 0..count {
             entries.push(AlternativeStartupEntry {
                 grouping_type_parameter: be_u32(body, cursor, "assp grouping_type_parameter")?,
-                min_initial_alt_startup_offset: broadcast_core::wire::i32_at(
+                min_initial_alt_startup_offset: Reader::at(
                     body,
                     cursor + core::mem::size_of::<u32>(),
-                ),
+                )
+                .i32("i32 field")?,
             });
             cursor += ASSP_ENTRY_LEN;
         }

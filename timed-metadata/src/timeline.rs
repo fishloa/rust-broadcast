@@ -5,6 +5,7 @@ use crate::convert::{EmsgConfig, scte35_to_daterange, scte35_to_emsg};
 use crate::error::{Error, Result};
 use crate::event::{MediaTime, TimedEvent};
 use alloc::vec::Vec;
+use broadcast_common::modular::{Modulus, Unwrapper};
 use broadcast_core::traits::Parse;
 use broadcast_hls::DateRange;
 use scte35_splice::SpliceInfoSection;
@@ -33,7 +34,7 @@ impl Timeline {
     /// Set or replace the wall-clock anchor, keeping the PTS unroll state of the
     /// events already pushed.
     pub fn set_anchor(&mut self, anchor: TimeAnchor) {
-        if self.unroller.state.is_none() {
+        if self.unroller.timeline.position().is_none() {
             self.unroller = PtsUnroller::seeded(anchor.pts_90k);
         }
         self.anchor = Some(anchor);
@@ -82,10 +83,20 @@ impl Timeline {
 /// sample to wrap from), so `unroll` never sees a negative accumulator in
 /// practice; the `max(0)` below is a defensive clamp against malformed input
 /// rather than a real code path.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct PtsUnroller {
-    /// `(previous raw 33-bit value, previous unwrapped accumulator)`.
-    state: Option<(u64, i128)>,
+    timeline: Unwrapper,
+}
+
+/// The 33-bit PTS counter space.
+const PTS_SPACE: Modulus = Modulus::new::<{ PTS_WRAP.trailing_zeros() }>();
+
+impl Default for PtsUnroller {
+    fn default() -> Self {
+        PtsUnroller {
+            timeline: Unwrapper::new(PTS_SPACE),
+        }
+    }
 }
 
 impl PtsUnroller {
@@ -93,20 +104,13 @@ impl PtsUnroller {
     #[must_use]
     pub fn seeded(origin: u64) -> Self {
         PtsUnroller {
-            state: Some((origin % PTS_WRAP, i128::from(origin))),
+            timeline: Unwrapper::seeded(PTS_SPACE, i128::from(origin)),
         }
     }
 
     /// Unroll one raw 33-bit PTS onto this unroller's ever-growing timeline.
     pub fn unroll(&mut self, raw33: u64) -> u64 {
-        let unwrapped = match self.state {
-            Some((prev_raw, prev_unwrapped)) => {
-                broadcast_common::clock33::unwrap_delta(prev_unwrapped, prev_raw, raw33)
-            }
-            None => raw33 as i128,
-        };
-        self.state = Some((raw33, unwrapped));
-        unwrapped.max(0) as u64
+        self.timeline.unwrap(raw33).max(0) as u64
     }
 }
 
@@ -175,18 +179,14 @@ mod tests {
     #[test]
     fn wrap_unroll_adds_one_epoch() {
         // A near-max previous value then a small next value crosses one wrap.
-        let mut u = PtsUnroller {
-            state: Some(((1u64 << 33) - 10, ((1u64 << 33) - 10) as i128)),
-        };
+        let mut u = PtsUnroller::seeded((1u64 << 33) - 10);
         assert_eq!(u.unroll(5), 5 + (1u64 << 33));
     }
 
     #[test]
     fn wrap_unroll_forward_delta_keeps_epoch() {
         // A normal forward delta within range must NOT bump the epoch.
-        let mut u = PtsUnroller {
-            state: Some((1_000, 1_000)),
-        };
+        let mut u = PtsUnroller::seeded(1_000);
         assert_eq!(u.unroll(2_000), 2_000);
         // First call (no prior pts) returns the raw value.
         let mut u2 = PtsUnroller::default();

@@ -7,6 +7,7 @@ use crate::any::AnySegment;
 use crate::error::{Error, Result};
 use crate::segments::{HEADER_LEN, PAGE_ID_OFFSET, SEGMENT_LENGTH_OFFSET};
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 /// The required `data_identifier` value for DVB subtitles.
@@ -69,7 +70,7 @@ impl<'a> Parse<'a> for PesDataField<'a> {
                 break;
             }
             let segment_length =
-                broadcast_core::wire::u16_at(bytes, pos + SEGMENT_LENGTH_OFFSET) as usize;
+                Reader::at(bytes, pos + SEGMENT_LENGTH_OFFSET).u16("SEGMENT_LENGTH")? as usize;
             let segment_end = pos + HEADER_LEN + segment_length;
             if segment_end > bytes.len() {
                 // Segment data exceeds available bytes (truncated PES) —
@@ -92,7 +93,7 @@ impl<'a> Parse<'a> for PesDataField<'a> {
                     // segment_type was broken.
                     segments.push(AnySegment::Malformed {
                         segment_type,
-                        page_id: broadcast_core::wire::u16_at(seg_bytes, PAGE_ID_OFFSET),
+                        page_id: Reader::at(seg_bytes, PAGE_ID_OFFSET).u16("PAGE_ID")?,
                         data: &seg_bytes[HEADER_LEN..],
                         err: e,
                     });
@@ -101,7 +102,7 @@ impl<'a> Parse<'a> for PesDataField<'a> {
                     // Unknown segment_type: preserve as raw
                     segments.push(AnySegment::Unknown {
                         segment_type,
-                        page_id: broadcast_core::wire::u16_at(seg_bytes, PAGE_ID_OFFSET),
+                        page_id: Reader::at(seg_bytes, PAGE_ID_OFFSET).u16("PAGE_ID")?,
                         data: &seg_bytes[HEADER_LEN..],
                     });
                 }

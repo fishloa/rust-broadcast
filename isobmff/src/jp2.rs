@@ -19,7 +19,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u16, need_out};
-use broadcast_core::wire::{be_u16, be_u32, take};
+use broadcast_core::wire::{Reader, be_u16, be_u32, take};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{OpaqueBox, capture_children, put, same_bytes, typed_child};
@@ -859,12 +859,14 @@ impl<'a> Parse<'a> for ComponentMappingBox {
         let trailing = chunks.remainder().to_vec();
         Ok(Self {
             channels: chunks
-                .map(|c| ComponentMapping {
-                    component: broadcast_core::wire::u16_at(c, 0),
-                    mapping_type: MappingType::from_value(c[U16_LEN]),
-                    palette_column: c[U16_LEN + 1],
+                .map(|c| {
+                    Ok(ComponentMapping {
+                        component: Reader::new(c).u16("cmap component")?,
+                        mapping_type: MappingType::from_value(c[U16_LEN]),
+                        palette_column: c[U16_LEN + 1],
+                    })
                 })
-                .collect(),
+                .collect::<Result<_>>()?,
             trailing,
         })
     }
@@ -1025,12 +1027,15 @@ impl<'a> Parse<'a> for ChannelDefinitionBox {
         Ok(Self {
             definitions: table
                 .chunks_exact(CDEF_ENTRY_LEN)
-                .map(|c| ChannelDefinition {
-                    channel: broadcast_core::wire::u16_at(c, 0),
-                    channel_type: ChannelType::from_value(broadcast_core::wire::u16_at(c, U16_LEN)),
-                    association: broadcast_core::wire::u16_at(c, U16_LEN + U16_LEN),
+                .map(|c| {
+                    let mut fields = Reader::new(c);
+                    Ok(ChannelDefinition {
+                        channel: fields.u16("cdef channel")?,
+                        channel_type: ChannelType::from_value(fields.u16("cdef type")?),
+                        association: fields.u16("cdef association")?,
+                    })
                 })
-                .collect(),
+                .collect::<Result<_>>()?,
             trailing: body[cursor..].to_vec(),
         })
     }
@@ -1182,13 +1187,13 @@ impl<'a> Parse<'a> for GridResolutionBox {
         let body = item.body;
         let mut cursor = 0usize;
         let f = take(body, &mut cursor, RESOLUTION_LEN, what)?;
-        let mut at = 0usize;
-        let mut next = || {
-            let v = broadcast_core::wire::u16_at(f, at);
-            at += U16_LEN;
-            v
-        };
-        let (vn, vd, hn, hd) = (next(), next(), next(), next());
+        let mut fields = Reader::new(f);
+        let (vn, vd, hn, hd) = (
+            fields.u16(what)?,
+            fields.u16(what)?,
+            fields.u16(what)?,
+            fields.u16(what)?,
+        );
         let exponents = &f[U16_LEN * RESOLUTION_U16_FIELDS..];
         Ok(Self {
             kind,

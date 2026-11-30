@@ -2,8 +2,53 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `damage::DamageCause` is `error::WireError` (renamed and moved; two new
+  variants).
+
 ### Added
 
+- `ParsePrefix<'a>` (re-exported at the root): parse one length-delimited
+  structure from the front of the input and return the bytes it took, the
+  shape a loop walker needs. `Parse::parse` now states the extent rule.
+- `error::WireError`: every shared kind as one `#[non_exhaustive]` enum
+  (`From` for each kind, `name()`, `Display` delegating to the kind). It is
+  the former `damage::DamageCause`, moved beside the kinds and widened to the
+  whole vocabulary (`OutputBufferTooSmall`, `LimitExceeded`); `Damage::cause`
+  and `Damage::with_cause` take it. A crate may wrap it as one variant or keep
+  one variant per kind.
+- `error::LimitExceeded { what, limit, value }`: a count or size from the input
+  over a caller-supplied limit, and `len::check_limit(value, limit, what)`, the
+  read-side twin of `fit_bits` that produces it.
+- `wire::Reader`, `wire::Writer` and `wire::field`: the one checked wire
+  convention. `Reader` is a cursor over borrowed input with big-endian
+  (`u8` … `u64`, `u24`, `u48`, signed `i8` … `i64`, `i24`), little-endian
+  (`u16_le` … `u64_le`, `u24_le`, signed forms), `bytes`, `array::<N>`,
+  `fourcc`, `skip` and `rest`, each a `BufferTooShort` naming the field;
+  `Writer` is the matching output cursor (`OutputBufferTooSmall`, and a
+  `FieldOverflow` for a 24-bit value wider than its field); `field::<N>`
+  borrows a fixed array at an offset. The panicking `*_at` readers stay
+  until every crate has moved off them.
+- `stage`: the streaming-stage contract (`Stage`, `Demand`) and the monotonic
+  clock it is driven on, moved from `broadcast-common` so its trait identity
+  survives a `broadcast-common` major. The clock reading is renamed
+  `Instant` (it was `broadcast_common::stage::Timestamp`, which met
+  `jiff::Timestamp` in the same files); behaviour is unchanged. `std` now also
+  enables `Instant::from_instant`.
+- `units`: the decimal time-unit ratios (`MILLIS_PER_SEC`, `MICROS_PER_MILLI`,
+  `MICROS_PER_SEC`, `NANOS_PER_MICRO`, `NANOS_PER_MILLI`, `NANOS_PER_SEC`),
+  moved from `broadcast-common` with `stage`, which needs them.
+- `bits`: the bit-field glue every bit parser had copied. `BitError::into_error`
+  converts a bit failure into a crate's own error through the shared kinds (a
+  short buffer is `BufferTooShort` by the existing byte-counting conversion,
+  with `what` filled in; an over-wide read or value is `InvalidValue`), so a
+  crate that wraps both kinds with `#[from]` needs no mapping of its own.
+  `BitWriter::write_field` writes a value into a named `n`-bit field after the
+  `fit_bits` range check, and `bytes_needed` gives the
+  whole-buffer size a bit read needs (`ceil((bit_pos + n) / 8)`, saturating).
+  They replace the copies in `broadcast-bitstream`, `isobmff` and `rtp-packet`
+  (#4248).
 - `damage`: the workspace's one report of content a reader skipped
   (`Damage`, `DamageKind`, `Severity`, `DamageLocation`, `ByteRange`,
   `MediaTimeRange`, `DamageCause`), the caller's `DamagePolicy` and

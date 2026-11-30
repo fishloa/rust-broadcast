@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Every wire field is read (and written) through the checked
+  `broadcast_core::wire` family (`Reader`, `Writer`, `field`) instead of the
+  panicking `*_at` readers; accepted input and error values are
+  unchanged (owner decision Q5).
+
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.

@@ -96,14 +96,6 @@ const FMTP_CONFIG_SLOT: usize = 3;
 /// Radix of the hexadecimal `codec-nn-id` value.
 const HEX_RADIX: u32 = 16;
 
-/// Convert a bit-level read failure into a [`BufferTooShort`] carrying the
-/// real byte counts, naming `what` (the field being read).
-fn short_bit(what: &'static str, error: broadcast_core::bits::BitError) -> Error {
-    let mut too_short = broadcast_core::error::BufferTooShort::from(error);
-    too_short.what = what;
-    Error::BufferTooShort(too_short)
-}
-
 fn bad(field: &'static str, value: u64, reason: &'static str) -> Error {
     Error::InvalidValue(broadcast_core::error::InvalidValue {
         field,
@@ -287,7 +279,7 @@ pub struct AatfFrame<'a> {
 }
 
 fn rd(r: &mut BitReader<'_>, n: u32, what: &'static str) -> Result<u64> {
-    r.read_bits(n).map_err(|e| short_bit(what, e))
+    r.read_bits(n).map_err(|e| e.into_error(what))
 }
 
 impl<'a> AatfFrame<'a> {

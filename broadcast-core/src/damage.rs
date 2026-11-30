@@ -11,7 +11,7 @@
 //! - [`Damage`] — plain data: what happened to the content ([`DamageKind`]),
 //!   how bad it is ([`Severity`]), where in the input it happened
 //!   ([`DamageLocation`]), which structure it was ([`Damage::what`]), the
-//!   typed cause where a shared error kind applies ([`DamageCause`]), and
+//!   typed cause where a shared error kind applies ([`WireError`]), and
 //!   whether the skipped bytes are still available verbatim.
 //! - [`DamagePolicy`] — the caller's decision per severity and, optionally,
 //!   per kind: [`Disposition::Report`] (the default for everything: continue
@@ -29,7 +29,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use crate::cenc::FOURCC_LEN;
-use crate::error;
+use crate::error::WireError;
 use crate::timescale::Timescale;
 
 /// A byte range in the input, as far as the reader knows it.
@@ -302,96 +302,6 @@ impl Severity {
 
 crate::impl_spec_display!(Severity);
 
-/// The typed cause of a [`Damage`], as the workspace's shared error kinds.
-///
-/// A reader whose own error type carries one of [`crate::error`]'s kinds
-/// passes it through here, so a caller can match on the cause without parsing
-/// text. A failure with no shared kind (a format-specific parse error) leaves
-/// [`Damage::cause`] `None` rather than inventing one.
-#[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DamageCause {
-    /// The unit was shorter than the structure it declared.
-    BufferTooShort(error::BufferTooShort),
-    /// The unit declared a length the input did not hold.
-    LengthMismatch(error::LengthMismatch),
-    /// A fixed marker did not match.
-    InvalidSync(error::InvalidSync),
-    /// A protected block's CRC disagreed.
-    CrcMismatch(error::CrcMismatch),
-    /// A reserved field held a value the format does not allow.
-    ReservedBits(error::ReservedBits),
-    /// A field held a value the format does not allow.
-    InvalidValue(error::InvalidValue),
-    /// A field was structurally invalid.
-    InvalidField(error::InvalidField),
-    /// A version the reader does not support.
-    UnsupportedVersion(error::UnsupportedVersion),
-    /// A value did not fit the field it belonged in.
-    FieldOverflow(error::FieldOverflow),
-}
-
-impl DamageCause {
-    /// A short, stable label for this cause — used by `Display`.
-    #[must_use]
-    pub const fn name(&self) -> &'static str {
-        match self {
-            DamageCause::BufferTooShort(_) => "buffer too short",
-            DamageCause::LengthMismatch(_) => "length mismatch",
-            DamageCause::InvalidSync(_) => "invalid sync",
-            DamageCause::CrcMismatch(_) => "crc mismatch",
-            DamageCause::ReservedBits(_) => "reserved bits",
-            DamageCause::InvalidValue(_) => "invalid value",
-            DamageCause::InvalidField(_) => "invalid field",
-            DamageCause::UnsupportedVersion(_) => "unsupported version",
-            DamageCause::FieldOverflow(_) => "field overflow",
-        }
-    }
-}
-
-impl core::fmt::Display for DamageCause {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            DamageCause::BufferTooShort(e) => e.fmt(f),
-            DamageCause::LengthMismatch(e) => e.fmt(f),
-            DamageCause::InvalidSync(e) => e.fmt(f),
-            DamageCause::CrcMismatch(e) => e.fmt(f),
-            DamageCause::ReservedBits(e) => e.fmt(f),
-            DamageCause::InvalidValue(e) => e.fmt(f),
-            DamageCause::InvalidField(e) => e.fmt(f),
-            DamageCause::UnsupportedVersion(e) => e.fmt(f),
-            DamageCause::FieldOverflow(e) => e.fmt(f),
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-impl serde::Serialize for DamageCause {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
-macro_rules! cause_from {
-    ($ty:ty, $variant:ident) => {
-        impl From<$ty> for DamageCause {
-            fn from(value: $ty) -> Self {
-                DamageCause::$variant(value)
-            }
-        }
-    };
-}
-
-cause_from!(error::BufferTooShort, BufferTooShort);
-cause_from!(error::LengthMismatch, LengthMismatch);
-cause_from!(error::InvalidSync, InvalidSync);
-cause_from!(error::CrcMismatch, CrcMismatch);
-cause_from!(error::ReservedBits, ReservedBits);
-cause_from!(error::InvalidValue, InvalidValue);
-cause_from!(error::InvalidField, InvalidField);
-cause_from!(error::UnsupportedVersion, UnsupportedVersion);
-cause_from!(error::FieldOverflow, FieldOverflow);
-
 /// One thing a reader skipped, with everything it knows about it.
 ///
 /// Plain data, private fields, builder-style construction:
@@ -414,7 +324,7 @@ pub struct Damage {
     location: DamageLocation,
     what: &'static str,
     fourcc: Option<[u8; FOURCC_LEN]>,
-    cause: Option<DamageCause>,
+    cause: Option<WireError>,
     recoverable_bytes: bool,
 }
 
@@ -468,7 +378,7 @@ impl Damage {
     /// The typed cause, when the reader's failure is one of the workspace's
     /// shared error kinds.
     #[must_use]
-    pub const fn cause(&self) -> Option<DamageCause> {
+    pub const fn cause(&self) -> Option<WireError> {
         self.cause
     }
 
@@ -526,7 +436,7 @@ impl Damage {
 
     /// Record the typed cause.
     #[must_use]
-    pub const fn with_cause(mut self, cause: DamageCause) -> Self {
+    pub const fn with_cause(mut self, cause: WireError) -> Self {
         self.cause = Some(cause);
         self
     }
@@ -721,6 +631,7 @@ impl core::error::Error for DamageError {}
 mod tests {
     extern crate alloc;
     use super::*;
+    use crate::error;
     use alloc::string::ToString;
 
     fn dropped() -> Damage {
@@ -739,7 +650,7 @@ mod tests {
     fn builders_compose_and_accessors_read_back() {
         let damage = dropped()
             .with_fourcc(*b"trun")
-            .with_cause(DamageCause::InvalidSync(error::InvalidSync {
+            .with_cause(WireError::InvalidSync(error::InvalidSync {
                 what: "PES start code",
                 expected: 1,
                 found: 9,
@@ -818,45 +729,45 @@ mod tests {
     #[test]
     fn every_shared_error_kind_converts_to_a_cause() {
         let cases = [
-            DamageCause::from(error::BufferTooShort {
+            WireError::from(error::BufferTooShort {
                 need: 4,
                 have: 1,
                 what: "unit",
             }),
-            DamageCause::from(error::LengthMismatch {
+            WireError::from(error::LengthMismatch {
                 what: "unit",
                 declared: 9,
                 actual: 7,
             }),
-            DamageCause::from(error::InvalidSync {
+            WireError::from(error::InvalidSync {
                 what: "sync",
                 expected: 1,
                 found: 0,
             }),
-            DamageCause::from(error::CrcMismatch {
+            WireError::from(error::CrcMismatch {
                 what: "section",
                 computed: 1,
                 expected: 2,
             }),
-            DamageCause::from(error::ReservedBits {
+            WireError::from(error::ReservedBits {
                 field: "r",
                 expected: 1,
                 found: 0,
             }),
-            DamageCause::from(error::InvalidValue {
+            WireError::from(error::InvalidValue {
                 field: "v",
                 value: 9,
                 reason: "out of range",
             }),
-            DamageCause::from(error::InvalidField {
+            WireError::from(error::InvalidField {
                 field: "f",
                 reason: "missing",
             }),
-            DamageCause::from(error::UnsupportedVersion {
+            WireError::from(error::UnsupportedVersion {
                 what: "RTP",
                 found: 9,
             }),
-            DamageCause::from(error::FieldOverflow {
+            WireError::from(error::FieldOverflow {
                 field: "l",
                 value: 9,
                 max: 1,
@@ -870,7 +781,7 @@ mod tests {
 
     #[test]
     fn display_names_the_content_the_place_and_the_cause() {
-        let damage = dropped().with_cause(DamageCause::InvalidSync(error::InvalidSync {
+        let damage = dropped().with_cause(WireError::InvalidSync(error::InvalidSync {
             what: "PES start code",
             expected: 1,
             found: 9,

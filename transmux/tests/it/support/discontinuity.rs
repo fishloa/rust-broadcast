@@ -9,6 +9,7 @@
 //! stage sees the exact order a live origin produces when it switches sources.
 
 use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_core::ParsePrefix;
 use test_harness::collect::{Collected, CollectedTrack};
 use transmux::ir::SampleTiming;
 use transmux::mux_stage::MuxInput;
@@ -260,7 +261,8 @@ pub fn cluster_timestamps(bytes: &[u8]) -> Vec<i64> {
 
     let (_, _, ebml_end) = broadcast_matroska::ElementHeader::split(bytes).expect("EBML header");
     let rest = &bytes[ebml_end..];
-    let (segment, used) = broadcast_matroska::ElementHeader::parse(rest).expect("Segment header");
+    let (segment, used) =
+        broadcast_matroska::ElementHeader::parse_prefix(rest).expect("Segment header");
     assert_eq!(
         segment.id().value(),
         ids::SEGMENT,

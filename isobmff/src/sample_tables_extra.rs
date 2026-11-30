@@ -12,7 +12,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u16, fit_u32, need_in, need_out};
-use broadcast_core::wire::{be_u16, be_u32, u24_at};
+use broadcast_core::wire::{Reader, be_u16, be_u32};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_types::{
@@ -91,7 +91,7 @@ impl DegradationPriorityBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE, "stdp body")?;
         let version = body[0];
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let rest = &body[FULLBOX_EXTRA_SIZE..];
         let mut priorities = Vec::with_capacity(rest.len() / STDP_ENTRY_LEN);
         for chunk in rest.chunks_exact(STDP_ENTRY_LEN) {
@@ -198,7 +198,7 @@ impl PaddingBitsBox {
             "padb body",
         )?;
         let version = body[0];
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let sample_count = be_u32(body, FULLBOX_EXTRA_SIZE, "padb sample_count")? as usize;
         let bytes_needed = sample_count.div_ceil(PADB_PER_BYTE);
         let start = FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>();
@@ -313,7 +313,7 @@ impl SubTrackSampleGroupBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE + STSG_HEADER_LEN, "stsg body")?;
         let version = body[0];
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let grouping_type = be_u32(body, FULLBOX_EXTRA_SIZE, "stsg grouping_type")?;
         let item_count = be_u16(
             body,
@@ -477,7 +477,7 @@ impl ShadowSyncSampleBox {
             "stsh",
         )?;
         let version = body[0];
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let count = be_u32(body, FULLBOX_EXTRA_SIZE, "stsh entry_count")? as usize;
         let body_start = FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>();
         crate::box_support::check_entry_count(

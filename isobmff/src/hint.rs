@@ -30,7 +30,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u16, fit_u32, need_in, need_out};
-use broadcast_core::wire::{be_u16, be_u32, be_u64, u24_at};
+use broadcast_core::wire::{Reader, be_u16, be_u32, be_u64};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
@@ -1457,7 +1457,7 @@ impl SrtpProcessBox {
                 SrtpProcessChild::SchemeType(crate::cenc::SchemeTypeBox::parse_body(
                     &payload[FULLBOX_EXTRA_SIZE..],
                     payload[0],
-                    u24_at(payload, 1) & FULLBOX_FLAGS_MASK,
+                    Reader::at(payload, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK,
                 )?)
             } else if child.four_cc() == *b"schi" {
                 SrtpProcessChild::SchemeInformation(crate::cenc::SchemeInformationBox::parse(
@@ -1469,7 +1469,7 @@ impl SrtpProcessBox {
         }
         Ok(Self {
             version: body[0],
-            flags: u24_at(body, 1) & FULLBOX_FLAGS_MASK,
+            flags: Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK,
             encryption_algorithm_rtp,
             encryption_algorithm_rtcp,
             integrity_algorithm_rtp,

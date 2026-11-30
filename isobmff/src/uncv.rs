@@ -26,7 +26,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u16, fit_u32, need_out};
-use broadcast_core::wire::{be_u16, be_u32, take};
+use broadcast_core::wire::{Reader, be_u16, be_u32, take};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{full_box_body, put, take_c_string_terminated};
@@ -480,22 +480,24 @@ impl<'a> Parse<'a> for UncompressedFrameConfigBox {
         let count = count_u32(body, &mut cursor, UNCC_COMPONENT_LEN, what)?;
         let components = take(body, &mut cursor, count * UNCC_COMPONENT_LEN, what)?
             .chunks_exact(UNCC_COMPONENT_LEN)
-            .map(|c| FrameComponent {
-                component_index: broadcast_core::wire::u16_at(c, 0),
-                bit_depth_minus_one: c[U16_LEN],
-                format: c[U16_LEN + 1],
-                align_size: c[UNCC_COMPONENT_LEN - 1],
+            .map(|c| {
+                Ok(FrameComponent {
+                    component_index: Reader::new(c).u16(what)?,
+                    bit_depth_minus_one: c[U16_LEN],
+                    format: c[U16_LEN + 1],
+                    align_size: c[UNCC_COMPONENT_LEN - 1],
+                })
             })
-            .collect();
+            .collect::<Result<_>>()?;
         let tail = take(body, &mut cursor, UNCC_TAIL_LEN, what)?;
-        let mut at = UNCC_TAIL_BYTES_LEN;
-        let mut next = || {
-            let v = broadcast_core::wire::u32_at(tail, at);
-            at += U32_LEN;
-            v
-        };
-        let (pixel_size, row_align_size, tile_align_size, cols, rows) =
-            (next(), next(), next(), next(), next());
+        let mut fields = Reader::at(tail, UNCC_TAIL_BYTES_LEN);
+        let (pixel_size, row_align_size, tile_align_size, cols, rows) = (
+            fields.u32(what)?,
+            fields.u32(what)?,
+            fields.u32(what)?,
+            fields.u32(what)?,
+            fields.u32(what)?,
+        );
         Ok(Self {
             version,
             flags,
@@ -664,12 +666,14 @@ impl<'a> Parse<'a> for ComponentPaletteBox {
         let components: Vec<PaletteComponent> =
             take(body, &mut cursor, count * CPAL_COMPONENT_LEN, what)?
                 .chunks_exact(CPAL_COMPONENT_LEN)
-                .map(|c| PaletteComponent {
-                    component_index: broadcast_core::wire::u32_at(c, 0),
-                    bit_depth_minus_one: c[U32_LEN],
-                    format: c[U32_LEN + 1],
+                .map(|c| {
+                    Ok(PaletteComponent {
+                        component_index: Reader::new(c).u32(what)?,
+                        bit_depth_minus_one: c[U32_LEN],
+                        format: c[U32_LEN + 1],
+                    })
                 })
-                .collect();
+                .collect::<Result<_>>()?;
         if components
             .iter()
             .any(|c| c.value_len() > PALETTE_VALUE_MAX_LEN)
@@ -875,11 +879,14 @@ impl<'a> Parse<'a> for ComponentPatternBox {
             height,
             cells: table
                 .chunks_exact(CPAT_CELL_LEN)
-                .map(|c| PatternCell {
-                    component_index: broadcast_core::wire::u32_at(c, 0),
-                    gain_bits: broadcast_core::wire::u32_at(c, U32_LEN),
+                .map(|c| {
+                    let mut fields = Reader::new(c);
+                    Ok(PatternCell {
+                        component_index: fields.u32(what)?,
+                        gain_bits: fields.u32(what)?,
+                    })
                 })
-                .collect(),
+                .collect::<Result<_>>()?,
             trailing: body[cursor..].to_vec(),
         })
     }
@@ -1009,12 +1016,12 @@ impl<'a> Parse<'a> for SensorBadPixelsMapBox {
         let (version, flags, body) = full_box_body(bytes, &SBPM, what)?;
         let mut cursor = 0usize;
         let count = count_u32(body, &mut cursor, U32_LEN, what)?;
-        let words = |b: &[u8]| -> Vec<u32> {
+        let words = |b: &[u8]| -> Result<Vec<u32>> {
             b.chunks_exact(U32_LEN)
-                .map(|c| broadcast_core::wire::u32_at(c, 0))
+                .map(|c| Ok(Reader::new(c).u32(what)?))
                 .collect()
         };
-        let component_indices = words(take(body, &mut cursor, count * U32_LEN, what)?);
+        let component_indices = words(take(body, &mut cursor, count * U32_LEN, what)?)?;
         let flag_byte = take(body, &mut cursor, U8_LEN, what)?[0];
         let read_count = |cursor: &mut usize| -> Result<usize> {
             let v = be_u32(body, *cursor, what)? as usize;
@@ -1028,14 +1035,14 @@ impl<'a> Parse<'a> for SensorBadPixelsMapBox {
             .saturating_add(cols)
             .saturating_add(pixels.saturating_mul(BAD_PIXEL_COORDS));
         crate::box_support::check_entry_count(body.len() - cursor, U32_LEN, total, what)?;
-        let bad_rows = words(take(body, &mut cursor, rows * U32_LEN, what)?);
-        let bad_columns = words(take(body, &mut cursor, cols * U32_LEN, what)?);
+        let bad_rows = words(take(body, &mut cursor, rows * U32_LEN, what)?)?;
+        let bad_columns = words(take(body, &mut cursor, cols * U32_LEN, what)?)?;
         let flat = words(take(
             body,
             &mut cursor,
             pixels * U32_LEN * BAD_PIXEL_COORDS,
             what,
-        )?);
+        )?)?;
         let bad_pixels = flat
             .chunks_exact(BAD_PIXEL_COORDS)
             .map(|p| (p[0], p[1]))

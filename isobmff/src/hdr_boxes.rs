@@ -8,6 +8,7 @@
 use crate::error::{Error, Result};
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::need_out;
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 use core::mem::size_of;
 
@@ -105,24 +106,26 @@ impl<'a> Parse<'a> for MasteringDisplayColourVolume {
         check_exact(bytes, MDCV_PAYLOAD_LEN, "mdcv payload")?;
         let mut display_primaries = [ChromaticityXy { x: 0, y: 0 }; CIE_PRIMARY_COUNT];
         for (c, p) in display_primaries.iter_mut().enumerate() {
-            p.x = broadcast_core::wire::u16_at(bytes, c * PRIMARY_STRIDE);
-            p.y = broadcast_core::wire::u16_at(bytes, c * PRIMARY_STRIDE + PRIMARY_Y_OFFSET);
+            p.x = Reader::at(bytes, c * PRIMARY_STRIDE).u16("u16 field")?;
+            p.y = Reader::at(bytes, c * PRIMARY_STRIDE + PRIMARY_Y_OFFSET).u16("u16 field")?;
         }
         let wp_at = CIE_PRIMARY_COUNT * PRIMARY_STRIDE;
         Ok(Self {
             display_primaries,
             white_point: ChromaticityXy {
-                x: broadcast_core::wire::u16_at(bytes, wp_at),
-                y: broadcast_core::wire::u16_at(bytes, wp_at + WHITE_POINT_Y_OFFSET),
+                x: Reader::at(bytes, wp_at).u16("u16 field")?,
+                y: Reader::at(bytes, wp_at + WHITE_POINT_Y_OFFSET).u16("u16 field")?,
             },
-            max_display_mastering_luminance: broadcast_core::wire::u32_at(
+            max_display_mastering_luminance: Reader::at(
                 bytes,
                 wp_at + MAX_MASTERING_LUMINANCE_OFFSET,
-            ),
-            min_display_mastering_luminance: broadcast_core::wire::u32_at(
+            )
+            .u32("u32 field")?,
+            min_display_mastering_luminance: Reader::at(
                 bytes,
                 wp_at + MIN_MASTERING_LUMINANCE_OFFSET,
-            ),
+            )
+            .u32("u32 field")?,
         })
     }
 }
@@ -160,11 +163,9 @@ impl<'a> Parse<'a> for ContentLightLevel {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         check_exact(bytes, CLLI_PAYLOAD_LEN, "clli payload")?;
         Ok(Self {
-            max_content_light_level: broadcast_core::wire::u16_at(bytes, 0),
-            max_pic_average_light_level: broadcast_core::wire::u16_at(
-                bytes,
-                MAX_PIC_AVERAGE_LIGHT_LEVEL_OFFSET,
-            ),
+            max_content_light_level: Reader::at(bytes, 0).u16("u16 field")?,
+            max_pic_average_light_level: Reader::at(bytes, MAX_PIC_AVERAGE_LIGHT_LEVEL_OFFSET)
+                .u16("u16 field")?,
         })
     }
 }

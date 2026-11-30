@@ -29,7 +29,6 @@
 //! re-emitted unchanged.
 
 use crate::annexb::iter_annexb_nals;
-use crate::bitreader::{bit_error, write_bits_checked};
 use crate::error::{Error, Result};
 use crate::findings::{Findings, ParseFinding};
 use crate::nal::{
@@ -111,7 +110,7 @@ const BEZIER_ANCHOR_BITS: u32 = 10;
 const COLOR_SATURATION_WEIGHT_BITS: u32 = 6;
 
 fn read(r: &mut BitReader<'_>, bits: u32, what: &'static str) -> Result<u64> {
-    r.read_bits(bits).map_err(|e| bit_error(what, e))
+    r.read_bits(bits).map_err(|e| e.into_error(what))
 }
 
 /// `overlap_process_option` (ST 2094-40 clause 6.7): how the rendered pixels
@@ -780,7 +779,7 @@ fn write_lut(
     lut: &Option<PeakLuminanceTable>,
     what: &'static str,
 ) -> Result<()> {
-    write_bits_checked(w, u64::from(lut.is_some()), FLAG_BITS, what)?;
+    w.write_field::<Error>(u64::from(lut.is_some()), FLAG_BITS, what)?;
     let Some(l) = lut else { return Ok(()) };
     if l.rows > LUT_MAX_DIMENSION
         || l.columns > LUT_MAX_DIMENSION
@@ -792,10 +791,10 @@ fn write_lut(
             reason: "table size disagrees with rows x columns or exceeds 25x25",
         }));
     }
-    write_bits_checked(w, u64::from(l.rows), LUT_DIMENSION_BITS, what)?;
-    write_bits_checked(w, u64::from(l.columns), LUT_DIMENSION_BITS, what)?;
+    w.write_field::<Error>(u64::from(l.rows), LUT_DIMENSION_BITS, what)?;
+    w.write_field::<Error>(u64::from(l.columns), LUT_DIMENSION_BITS, what)?;
     for v in &l.values {
-        write_bits_checked(w, u64::from(*v), LUT_VALUE_BITS, what)?;
+        w.write_field::<Error>(u64::from(*v), LUT_VALUE_BITS, what)?;
     }
     Ok(())
 }
@@ -849,36 +848,31 @@ fn color_volume_bits(c: &ColorVolumeTransform) -> usize {
 
 fn write_color_volume(w: &mut BitWriter<'_>, c: &ColorVolumeTransform) -> Result<()> {
     for v in c.max_scl {
-        write_bits_checked(w, u64::from(v), MAXSCL_BITS, "maxscl")?;
+        w.write_field::<Error>(u64::from(v), MAXSCL_BITS, "maxscl")?;
     }
-    write_bits_checked(
-        w,
+    w.write_field::<Error>(
         u64::from(c.average_max_rgb),
         AVERAGE_MAXRGB_BITS,
         "average_maxrgb",
     )?;
-    write_bits_checked(
-        w,
+    w.write_field::<Error>(
         c.distribution_max_rgb.len() as u64,
         DISTRIBUTION_COUNT_BITS,
         "num_distribution_maxrgb_percentiles",
     )?;
     for p in &c.distribution_max_rgb {
-        write_bits_checked(
-            w,
+        w.write_field::<Error>(
             u64::from(p.percentage),
             DISTRIBUTION_PERCENTAGE_BITS,
             "distribution_maxrgb_percentages",
         )?;
-        write_bits_checked(
-            w,
+        w.write_field::<Error>(
             u64::from(p.percentile),
             DISTRIBUTION_PERCENTILE_BITS,
             "distribution_maxrgb_percentiles",
         )?;
     }
-    write_bits_checked(
-        w,
+    w.write_field::<Error>(
         u64::from(c.fraction_bright_pixels),
         FRACTION_BRIGHT_PIXELS_BITS,
         "fraction_bright_pixels",
@@ -921,44 +915,30 @@ fn transform_tail_bits(c: &ColorVolumeTransform) -> usize {
 }
 
 fn write_transform_tail(w: &mut BitWriter<'_>, c: &ColorVolumeTransform) -> Result<()> {
-    write_bits_checked(
-        w,
+    w.write_field::<Error>(
         u64::from(c.tone_mapping.is_some()),
         FLAG_BITS,
         "tone_mapping_flag",
     )?;
     if let Some(t) = &c.tone_mapping {
-        write_bits_checked(
-            w,
-            u64::from(t.knee_point_x),
-            KNEE_POINT_BITS,
-            "knee_point_x",
-        )?;
-        write_bits_checked(
-            w,
-            u64::from(t.knee_point_y),
-            KNEE_POINT_BITS,
-            "knee_point_y",
-        )?;
-        write_bits_checked(
-            w,
+        w.write_field::<Error>(u64::from(t.knee_point_x), KNEE_POINT_BITS, "knee_point_x")?;
+        w.write_field::<Error>(u64::from(t.knee_point_y), KNEE_POINT_BITS, "knee_point_y")?;
+        w.write_field::<Error>(
             t.anchors.len() as u64,
             BEZIER_ANCHOR_COUNT_BITS,
             "num_bezier_curve_anchors",
         )?;
         for a in &t.anchors {
-            write_bits_checked(w, u64::from(*a), BEZIER_ANCHOR_BITS, "bezier_curve_anchors")?;
+            w.write_field::<Error>(u64::from(*a), BEZIER_ANCHOR_BITS, "bezier_curve_anchors")?;
         }
     }
-    write_bits_checked(
-        w,
+    w.write_field::<Error>(
         u64::from(c.color_saturation_weight.is_some()),
         FLAG_BITS,
         "color_saturation_mapping_flag",
     )?;
     if let Some(weight) = c.color_saturation_weight {
-        write_bits_checked(
-            w,
+        w.write_field::<Error>(
             u64::from(weight),
             COLOR_SATURATION_WEIGHT_BITS,
             "color_saturation_weight",
@@ -1004,68 +984,57 @@ const REGION_BITS: usize = 4 * WINDOW_CORNER_BITS as usize
     + OVERLAP_PROCESS_OPTION_BITS as usize;
 
 fn write_region(w: &mut BitWriter<'_>, g: &WindowRegion) -> Result<()> {
-    write_bits_checked(
-        w,
+    w.write_field::<Error>(
         u64::from(g.upper_left_corner_x),
         WINDOW_CORNER_BITS,
         "window_upper_left_corner_x",
     )?;
-    write_bits_checked(
-        w,
+    w.write_field::<Error>(
         u64::from(g.upper_left_corner_y),
         WINDOW_CORNER_BITS,
         "window_upper_left_corner_y",
     )?;
-    write_bits_checked(
-        w,
+    w.write_field::<Error>(
         u64::from(g.lower_right_corner_x),
         WINDOW_CORNER_BITS,
         "window_lower_right_corner_x",
     )?;
-    write_bits_checked(
-        w,
+    w.write_field::<Error>(
         u64::from(g.lower_right_corner_y),
         WINDOW_CORNER_BITS,
         "window_lower_right_corner_y",
     )?;
-    write_bits_checked(
-        w,
+    w.write_field::<Error>(
         u64::from(g.center_of_ellipse_x),
         ELLIPSE_CENTER_BITS,
         "center_of_ellipse_x",
     )?;
-    write_bits_checked(
-        w,
+    w.write_field::<Error>(
         u64::from(g.center_of_ellipse_y),
         ELLIPSE_CENTER_BITS,
         "center_of_ellipse_y",
     )?;
-    write_bits_checked(
-        w,
+    w.write_field::<Error>(
         u64::from(g.rotation_angle),
         ROTATION_ANGLE_BITS,
         "rotation_angle",
     )?;
-    write_bits_checked(
-        w,
+    w.write_field::<Error>(
         u64::from(g.semimajor_axis_internal_ellipse),
         ELLIPSE_AXIS_BITS,
         "semimajor_axis_internal_ellipse",
     )?;
-    write_bits_checked(
-        w,
+    w.write_field::<Error>(
         u64::from(g.semimajor_axis_external_ellipse),
         ELLIPSE_AXIS_BITS,
         "semimajor_axis_external_ellipse",
     )?;
-    write_bits_checked(
-        w,
+    w.write_field::<Error>(
         u64::from(g.semiminor_axis_external_ellipse),
         ELLIPSE_AXIS_BITS,
         "semiminor_axis_external_ellipse",
     )?;
-    write_bits_checked(
-        w,
+    w.write_field::<Error>(
         u64::from(g.overlap_process_option.code()),
         OVERLAP_PROCESS_OPTION_BITS,
         "overlap_process_option",
@@ -1333,17 +1302,11 @@ impl Serialize for Hdr10PlusMetadata {
         let body = &mut buf[T35_HEADER_LEN..need];
         body.fill(0);
         let mut w = BitWriter::new(body);
-        write_bits_checked(
-            &mut w,
-            self.num_windows() as u64,
-            NUM_WINDOWS_BITS,
-            "num_windows",
-        )?;
+        w.write_field::<Error>(self.num_windows() as u64, NUM_WINDOWS_BITS, "num_windows")?;
         for extra in &self.additional_windows {
             write_region(&mut w, &extra.region)?;
         }
-        write_bits_checked(
-            &mut w,
+        w.write_field::<Error>(
             u64::from(self.targeted_system_display_maximum_luminance),
             TARGETED_MAX_LUMINANCE_BITS,
             "targeted_system_display_maximum_luminance",
@@ -1366,12 +1329,7 @@ impl Serialize for Hdr10PlusMetadata {
         }
         let pad = self.padding_bits();
         if pad > 0 {
-            write_bits_checked(
-                &mut w,
-                u64::from(self.alignment_padding),
-                pad,
-                "alignment padding",
-            )?;
+            w.write_field::<Error>(u64::from(self.alignment_padding), pad, "alignment padding")?;
         } else if self.alignment_padding != 0 {
             return Err(Error::InvalidValue(InvalidValue {
                 field: "alignment padding",

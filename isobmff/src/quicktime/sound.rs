@@ -12,7 +12,7 @@
 
 use alloc::vec::Vec;
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{i16_at, u16_at, u32_at, u64_at};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{OpaqueBox, capture_children};
@@ -257,7 +257,7 @@ impl<'a> Parse<'a> for SoundEntry {
         let body = crate::box_types::box_body(bytes, V0_FIXED_LEN, "QuickTime sound entry")?;
         let mut reserved = [0u8; SAMPLE_ENTRY_RESERVED_LEN];
         reserved.copy_from_slice(&body[..SAMPLE_ENTRY_RESERVED_LEN]);
-        let entry_version = u16_at(body, VERSION_OFFSET);
+        let entry_version = Reader::at(body, VERSION_OFFSET).u16("entry_version")?;
         let mut reserved_1 = [0u8; QT_RESERVED_LEN];
         reserved_1.copy_from_slice(&body[RESERVED_OFFSET..RESERVED_OFFSET + QT_RESERVED_LEN]);
         let mut compression = [0u8; COMPRESSION_LEN];
@@ -271,7 +271,7 @@ impl<'a> Parse<'a> for SoundEntry {
                     BOX_HEADER_MIN_SIZE + V2_FIXED_LEN,
                     "QuickTime v2 sound entry",
                 )?;
-                (Some(parse_v2(body)), V2_FIXED_LEN)
+                (Some(parse_v2(body)?), V2_FIXED_LEN)
             }
             _ => (None, V0_FIXED_LEN),
         };
@@ -282,11 +282,12 @@ impl<'a> Parse<'a> for SoundEntry {
             reserved,
             entry_version,
             reserved_1,
-            data_reference_index: u16_at(body, DATA_REFERENCE_INDEX_OFFSET),
-            channelcount: u16_at(body, CHANNELCOUNT_OFFSET),
-            samplesize: u16_at(body, SAMPLESIZE_OFFSET),
+            data_reference_index: Reader::at(body, DATA_REFERENCE_INDEX_OFFSET)
+                .u16("data_reference_index")?,
+            channelcount: Reader::at(body, CHANNELCOUNT_OFFSET).u16("channelcount")?,
+            samplesize: Reader::at(body, SAMPLESIZE_OFFSET).u16("samplesize")?,
             compression_id_and_packet_size: compression,
-            samplerate: u32_at(body, SAMPLERATE_OFFSET),
+            samplerate: Reader::at(body, SAMPLERATE_OFFSET).u32("samplerate")?,
             quicktime,
             config_boxes,
             trailing,
@@ -432,7 +433,7 @@ pub(crate) fn parse_extension(
     _bytes: &[u8],
     body: &[u8],
 ) -> Result<(Option<QuickTimeSound>, usize)> {
-    match u16_at(body, VERSION_OFFSET) {
+    match Reader::at(body, VERSION_OFFSET).u16("version")? {
         QUICKTIME_VERSION_1 => v1_extension(body),
         QUICKTIME_VERSION_2 => {
             if body.len() < V2_FIXED_LEN {
@@ -440,7 +441,7 @@ pub(crate) fn parse_extension(
                 // fields: keep the ISO layout rather than rejecting the file.
                 return Ok((None, V0_FIXED_LEN));
             }
-            Ok((Some(parse_v2(body)), V2_FIXED_LEN))
+            Ok((Some(parse_v2(body)?), V2_FIXED_LEN))
         }
         _ => Ok((None, V0_FIXED_LEN)),
     }
@@ -453,7 +454,7 @@ pub(crate) fn parse_extension(
 /// entry puts four 32-bit fields there instead. A child box whose type is a
 /// printable four-CC and whose size fits the entry is the discriminator.
 fn v1_extension(body: &[u8]) -> Result<(Option<QuickTimeSound>, usize)> {
-    if plausible_child_at(body, V0_FIXED_LEN) {
+    if plausible_child_at(body, V0_FIXED_LEN)? {
         return Ok((None, V0_FIXED_LEN));
     }
     if body.len() < V1_FIXED_LEN {
@@ -461,47 +462,57 @@ fn v1_extension(body: &[u8]) -> Result<(Option<QuickTimeSound>, usize)> {
     }
     Ok((
         Some(QuickTimeSound::V1(SoundDescriptionV1 {
-            samples_per_packet: u32_at(body, V1_SAMPLES_PER_PACKET_OFFSET),
-            bytes_per_packet: u32_at(body, V1_BYTES_PER_PACKET_OFFSET),
-            bytes_per_frame: u32_at(body, V1_BYTES_PER_FRAME_OFFSET),
-            bytes_per_sample: u32_at(body, V1_BYTES_PER_SAMPLE_OFFSET),
+            samples_per_packet: Reader::at(body, V1_SAMPLES_PER_PACKET_OFFSET)
+                .u32("samples_per_packet")?,
+            bytes_per_packet: Reader::at(body, V1_BYTES_PER_PACKET_OFFSET)
+                .u32("bytes_per_packet")?,
+            bytes_per_frame: Reader::at(body, V1_BYTES_PER_FRAME_OFFSET).u32("bytes_per_frame")?,
+            bytes_per_sample: Reader::at(body, V1_BYTES_PER_SAMPLE_OFFSET)
+                .u32("bytes_per_sample")?,
         })),
         V1_FIXED_LEN,
     ))
 }
 
-fn parse_v2(body: &[u8]) -> QuickTimeSound {
-    QuickTimeSound::V2(SoundDescriptionV2 {
-        always3: u16_at(body, V2_ALWAYS3_OFFSET),
-        always16: u16_at(body, V2_ALWAYS16_OFFSET),
-        always_minus2: i16_at(body, V2_ALWAYS_MINUS2_OFFSET),
-        always0: u16_at(body, V2_ALWAYS0_OFFSET),
-        always65536: u32_at(body, V2_ALWAYS65536_OFFSET),
-        size_of_struct_only: u32_at(body, V2_SIZE_OF_STRUCT_ONLY_OFFSET),
-        audio_sample_rate_bits: u64_at(body, V2_AUDIO_SAMPLE_RATE_OFFSET),
-        num_audio_channels: u32_at(body, V2_NUM_AUDIO_CHANNELS_OFFSET),
-        always_7f000000: u32_at(body, V2_ALWAYS_7F000000_OFFSET),
-        const_bits_per_channel: u32_at(body, V2_CONST_BITS_PER_CHANNEL_OFFSET),
-        format_specific_flags: u32_at(body, V2_FORMAT_SPECIFIC_FLAGS_OFFSET),
-        const_bytes_per_audio_packet: u32_at(body, V2_CONST_BYTES_PER_AUDIO_PACKET_OFFSET),
-        const_lpcm_frames_per_audio_packet: u32_at(
+fn parse_v2(body: &[u8]) -> Result<QuickTimeSound> {
+    Ok(QuickTimeSound::V2(SoundDescriptionV2 {
+        always3: Reader::at(body, V2_ALWAYS3_OFFSET).u16("always3")?,
+        always16: Reader::at(body, V2_ALWAYS16_OFFSET).u16("always16")?,
+        always_minus2: Reader::at(body, V2_ALWAYS_MINUS2_OFFSET).i16("always_minus2")?,
+        always0: Reader::at(body, V2_ALWAYS0_OFFSET).u16("always0")?,
+        always65536: Reader::at(body, V2_ALWAYS65536_OFFSET).u32("always65536")?,
+        size_of_struct_only: Reader::at(body, V2_SIZE_OF_STRUCT_ONLY_OFFSET)
+            .u32("size_of_struct_only")?,
+        audio_sample_rate_bits: Reader::at(body, V2_AUDIO_SAMPLE_RATE_OFFSET)
+            .u64("audio_sample_rate_bits")?,
+        num_audio_channels: Reader::at(body, V2_NUM_AUDIO_CHANNELS_OFFSET)
+            .u32("num_audio_channels")?,
+        always_7f000000: Reader::at(body, V2_ALWAYS_7F000000_OFFSET).u32("always_7f000000")?,
+        const_bits_per_channel: Reader::at(body, V2_CONST_BITS_PER_CHANNEL_OFFSET)
+            .u32("const_bits_per_channel")?,
+        format_specific_flags: Reader::at(body, V2_FORMAT_SPECIFIC_FLAGS_OFFSET)
+            .u32("format_specific_flags")?,
+        const_bytes_per_audio_packet: Reader::at(body, V2_CONST_BYTES_PER_AUDIO_PACKET_OFFSET)
+            .u32("const_bytes_per_audio_packet")?,
+        const_lpcm_frames_per_audio_packet: Reader::at(
             body,
             V2_CONST_LPCM_FRAMES_PER_AUDIO_PACKET_OFFSET,
-        ),
-    })
+        )
+        .u32("const_lpcm_frames_per_audio_packet")?,
+    }))
 }
 
 /// Whether a box header at `offset` has a printable type and a size that fits.
-fn plausible_child_at(body: &[u8], offset: usize) -> bool {
+fn plausible_child_at(body: &[u8], offset: usize) -> Result<bool> {
     let Some(header) = body.get(offset..offset + BOX_HEADER_MIN_SIZE) else {
-        return false;
+        return Ok(false);
     };
-    let size = u32_at(header, 0);
+    let size = Reader::at(header, 0).u32("child size")?;
     let ty = &header[crate::box_types::BOX_TYPE_OFFSET..BOX_HEADER_MIN_SIZE];
     if !ty.iter().all(|b| is_graphic(*b)) || ty == [0u8; BOX_TYPE_SIZE] {
-        return false;
+        return Ok(false);
     }
-    match size {
+    Ok(match size {
         0 => true,
         1 => false,
         size => {
@@ -511,7 +522,7 @@ fn plausible_child_at(body: &[u8], offset: usize) -> bool {
                     .checked_add(size)
                     .is_some_and(|end| end <= body.len())
         }
-    }
+    })
 }
 
 fn is_graphic(byte: u8) -> bool {

@@ -38,11 +38,12 @@ pub use tag_body::{
     AudioTagHeader, AvcPacketType, COMPOSITION_TIME_MAX, COMPOSITION_TIME_MIN, CodecId, FrameType,
     ON_METADATA_AUDIO_CODEC_ID_AAC, ON_METADATA_VIDEO_CODEC_ID_AVC, OnMetadata, OnMetadataTrack,
     SET_DATA_FRAME, SoundFormat, SoundRate, SoundSize, SoundType, VIDEO_TAG_HEADER_LEN,
-    VideoTagHeader, read_si24, strip_set_data_frame,
+    VideoTagHeader, strip_set_data_frame,
 };
 
 use broadcast_core::error::OutputBufferTooSmall;
 use broadcast_core::len::{fit_u24, fit_u32, need_in, need_out};
+use broadcast_core::wire::{Reader, Writer};
 use broadcast_core::{Parse, Serialize};
 
 use crate::RtmpError;
@@ -107,8 +108,9 @@ pub(crate) fn unpack_aggregate(
         }
         let header = &body[offset..offset + AGG_SUB_MESSAGE_HEADER_LEN];
         let tag_type = MessageTypeId::from_u8(header[0]);
-        let data_size = broadcast_core::wire::u24_at(header, TAG_DATA_SIZE_AT) as usize;
-        let ts_low24 = broadcast_core::wire::u24_at(header, TAG_TIMESTAMP_AT);
+        let data_size =
+            Reader::at(header, TAG_DATA_SIZE_AT).u24("FLV aggregate sub-message")? as usize;
+        let ts_low24 = Reader::at(header, TAG_TIMESTAMP_AT).u24("FLV aggregate sub-message")?;
         // Same layout `flv_tag` writes (Annex E.4.1): the 24-bit
         // `Timestamp` field holds bits 0..=23, `TimestampExtended`
         // holds the top 8.
@@ -129,7 +131,7 @@ pub(crate) fn unpack_aggregate(
                 return Ok(());
             }
         };
-        let back_pointer = broadcast_core::wire::u32_at(body, back_end - AGG_BACK_POINTER_LEN);
+        let back_pointer = Reader::at(body, back_end - AGG_BACK_POINTER_LEN).u32("Back Pointer")?;
         let expected_back_pointer = match broadcast_core::len::fit_u32(
             AGG_SUB_MESSAGE_HEADER_LEN + data_size,
             "Back Pointer",
@@ -426,7 +428,7 @@ impl<'a> FlvTag<'a> {
     /// [`RtmpError::BufferTooShort`] if `bytes` does not hold a full header.
     pub fn data_size(bytes: &'a [u8]) -> FlvResult<usize> {
         need_in(bytes, FLV_TAG_HEADER_LEN, "FLV tag header")?;
-        let data_size = broadcast_core::wire::u24_at(bytes, TAG_DATA_SIZE_AT);
+        let data_size = Reader::at(bytes, TAG_DATA_SIZE_AT).u24("FLV tag header")?;
         usize::try_from(data_size).map_err(|_| RtmpError::Malformed {
             what: "FLV tag DataSize",
         })
@@ -524,10 +526,10 @@ impl FlvTagHeader {
     pub fn parse(bytes: &[u8]) -> FlvResult<Self> {
         need_in(bytes, FLV_TAG_HEADER_LEN, "FLV tag header")?;
         let field = |at: usize| bytes.get(at).copied().unwrap_or_default();
-        let data_size = broadcast_core::wire::u24_at(bytes, TAG_DATA_SIZE_AT);
-        let ts_low24 = broadcast_core::wire::u24_at(bytes, TAG_TIMESTAMP_AT);
+        let data_size = Reader::at(bytes, TAG_DATA_SIZE_AT).u24("FLV tag header")?;
+        let ts_low24 = Reader::at(bytes, TAG_TIMESTAMP_AT).u24("FLV tag header")?;
         let ts_extended = u32::from(field(TAG_TIMESTAMP_EXTENDED_AT));
-        let stream_id = broadcast_core::wire::u24_at(bytes, TAG_STREAM_ID_AT);
+        let stream_id = Reader::at(bytes, TAG_STREAM_ID_AT).u24("FLV tag header")?;
         Ok(Self {
             tag_type: TagType::from_byte(field(0)),
             data_size,
@@ -556,25 +558,18 @@ impl Serialize for FlvTagHeader {
 
     fn serialize_into(&self, buf: &mut [u8]) -> FlvResult<usize> {
         need_out(buf, FLV_TAG_HEADER_LEN)?;
-        let size = ui24(self.data_size, "FLV tag DataSize")?;
-        let low = ui24(self.timestamp & TIMESTAMP_LOW24_MASK, "FLV tag Timestamp")?;
+        let mut w = Writer::new(buf);
+        w.u8(self.tag_type.to_byte())?;
+        w.u24::<RtmpError>(self.data_size, "FLV tag DataSize")?;
+        w.u24::<RtmpError>(self.timestamp & TIMESTAMP_LOW24_MASK, "FLV tag Timestamp")?;
         let extended = self.timestamp >> FLV_TIMESTAMP_EXTENDED_SHIFT;
         let Some(extended) = u8::try_from(extended).ok() else {
             return Err(RtmpError::Malformed {
                 what: "FLV tag TimestampExtended",
             });
         };
-        let stream_id = ui24(self.stream_id, "FLV tag StreamID")?;
-        let Some(header) = buf.get_mut(..FLV_TAG_HEADER_LEN) else {
-            return Err(RtmpError::Malformed {
-                what: "FLV tag header",
-            });
-        };
-        header[0] = self.tag_type.to_byte();
-        header[TAG_DATA_SIZE_AT..TAG_TIMESTAMP_AT].copy_from_slice(&size);
-        header[TAG_TIMESTAMP_AT..TAG_TIMESTAMP_EXTENDED_AT].copy_from_slice(&low);
-        header[TAG_TIMESTAMP_EXTENDED_AT] = extended;
-        header[TAG_STREAM_ID_AT..FLV_TAG_HEADER_LEN].copy_from_slice(&stream_id);
+        w.u8(extended)?;
+        w.u24::<RtmpError>(self.stream_id, "FLV tag StreamID")?;
         Ok(FLV_TAG_HEADER_LEN)
     }
 }
@@ -591,42 +586,22 @@ impl Serialize for FlvTag<'_> {
     fn serialize_into(&self, buf: &mut [u8]) -> FlvResult<usize> {
         let len = self.serialized_len();
         need_out(buf, len)?;
-        let data_size = ui24(fit_u24(self.body.len(), "DataSize")?, "FLV tag DataSize")?;
-        let timestamp_low = ui24(self.timestamp & TIMESTAMP_LOW24_MASK, "FLV tag Timestamp")?;
+        let data_size = fit_u24(self.body.len(), "DataSize")?;
+        let mut w = Writer::new(buf);
+        w.u8(self.tag_type.to_byte())?;
+        w.u24::<RtmpError>(data_size, "FLV tag DataSize")?;
+        w.u24::<RtmpError>(self.timestamp & TIMESTAMP_LOW24_MASK, "FLV tag Timestamp")?;
         let timestamp_extended = self.timestamp >> FLV_TIMESTAMP_EXTENDED_SHIFT;
         let Some(extended) = u8::try_from(timestamp_extended).ok() else {
             return Err(RtmpError::Malformed {
                 what: "FLV tag TimestampExtended",
             });
         };
-        let stream_id = ui24(self.stream_id, "FLV tag StreamID")?;
-        let previous_tag_size = self.previous_tag_size()?.to_be_bytes();
-        let Some(out) = buf.get_mut(..len) else {
-            return Err(RtmpError::Malformed {
-                what: "FLV tag output buffer",
-            });
-        };
-        let (header, rest) = out.split_at_mut(FLV_TAG_HEADER_LEN);
-        let Some(tag_type) = header.first_mut() else {
-            return Err(RtmpError::Malformed {
-                what: "FLV tag header",
-            });
-        };
-        *tag_type = self.tag_type.to_byte();
-        let mut write = |at: usize, bytes: &[u8]| {
-            if let Some(slot) = header.get_mut(at..at.saturating_add(bytes.len())) {
-                slot.copy_from_slice(bytes);
-            }
-        };
-        write(TAG_DATA_SIZE_AT, &data_size);
-        write(TAG_TIMESTAMP_AT, &timestamp_low);
-        write(TAG_TIMESTAMP_EXTENDED_AT, &[extended]);
-        write(TAG_STREAM_ID_AT, &stream_id);
-        let (body, trailer) = rest.split_at_mut(self.body.len());
-        body.copy_from_slice(self.body);
-        if let Some(slot) = trailer.get_mut(..FLV_PREV_TAG_SIZE_LEN) {
-            slot.copy_from_slice(&previous_tag_size);
-        }
+        w.u8(extended)?;
+        w.u24::<RtmpError>(self.stream_id, "FLV tag StreamID")?;
+        let previous_tag_size = self.previous_tag_size()?;
+        w.bytes(self.body)?;
+        w.u32(previous_tag_size)?;
         Ok(len)
     }
 }
@@ -639,23 +614,11 @@ const TAG_TIMESTAMP_AT: usize = 4;
 const TAG_TIMESTAMP_EXTENDED_AT: usize = 7;
 /// Offset of `StreamID` inside a tag header (§E.4.1).
 const TAG_STREAM_ID_AT: usize = 8;
-/// Byte width of a UI24 field.
-const U24_LEN: usize = 3;
 /// Byte width of a u32 field.
 const U32_LEN: usize = core::mem::size_of::<u32>();
 /// The low 24 bits of a tag's `Timestamp` (§E.4.1), the part the UI24 field
 /// carries.
 const TIMESTAMP_LOW24_MASK: u32 = 0x00FF_FFFF;
-
-/// The three low big-endian bytes of a value that must fit a UI24 field.
-fn ui24(value: u32, field: &'static str) -> FlvResult<[u8; U24_LEN]> {
-    let widened = fit_u24(usize::try_from(value).unwrap_or(usize::MAX), field)?;
-    let bytes = widened.to_be_bytes();
-    let Some(low) = bytes.get(1..) else {
-        return Err(RtmpError::Malformed { what: field });
-    };
-    <[u8; U24_LEN]>::try_from(low).map_err(|_| RtmpError::Malformed { what: field })
-}
 
 // ── Tag walk ────────────────────────────────────────────────────────────
 

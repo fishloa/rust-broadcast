@@ -15,7 +15,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u8, need_out};
-use broadcast_core::wire::{take, u32_at, u64_at};
+use broadcast_core::wire::{Reader, take};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{
@@ -89,11 +89,14 @@ impl FragmentTime {
     fn read(body: &[u8], cursor: &mut usize, version: u8, what: &'static str) -> Result<Self> {
         let fields = take(body, cursor, Self::len(version), what)?;
         Ok(if version == VERSION_64 {
-            Self::new(u64_at(fields, 0), u64_at(fields, U64_LEN))
+            Self::new(
+                Reader::at(fields, 0).u64("u64 field")?,
+                Reader::at(fields, U64_LEN).u64("u64 field")?,
+            )
         } else {
             Self::new(
-                u64::from(u32_at(fields, 0)),
-                u64::from(u32_at(fields, U32_LEN)),
+                u64::from(Reader::at(fields, 0).u32("u32 field")?),
+                u64::from(Reader::at(fields, U32_LEN).u32("u32 field")?),
             )
         })
     }

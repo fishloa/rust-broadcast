@@ -15,7 +15,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u8, need_out};
-use broadcast_core::wire::{be_u32, take};
+use broadcast_core::wire::{Reader, be_u32, take};
 use broadcast_core::{Parse, Serialize};
 
 use crate::avc_config::AVCDecoderConfigurationRecord;
@@ -353,14 +353,13 @@ impl<'a> Parse<'a> for ContentInformationBox {
         let brands = take(body, &mut cursor, brand_count * BRAND_ENTRY_LEN, what)?
             .chunks_exact(BRAND_ENTRY_LEN)
             .map(|entry| {
-                let mut iso_brand = [0u8; BOX_TYPE_SIZE];
-                iso_brand.copy_from_slice(&entry[..BOX_TYPE_SIZE]);
-                BrandEntry {
-                    iso_brand,
-                    version: broadcast_core::wire::u32_at(entry, BOX_TYPE_SIZE),
-                }
+                let mut entry = Reader::new(entry);
+                Ok(BrandEntry {
+                    iso_brand: entry.fourcc(what)?,
+                    version: entry.u32(what)?,
+                })
             })
-            .collect();
+            .collect::<Result<_>>()?;
         let ids = Self::read_ids(body, &mut cursor, what)?;
         let dependent_ids = Self::read_ids(body, &mut cursor, what)?;
         Ok(Self {

@@ -10,7 +10,7 @@ use crate::error::{Error, Result};
 use alloc::string::String;
 use broadcast_core::error::InvalidValue;
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::u16_at;
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 /// FourCC of the Dolby Vision configuration box for `dv_profile <= 7`.
@@ -310,7 +310,7 @@ impl<'a> Parse<'a> for DoviDecoderConfigurationRecord {
                 "longer than the defined syntax",
             ));
         }
-        let word = u16_at(bytes, CONFIG_WORD_OFFSET);
+        let word = Reader::at(bytes, CONFIG_WORD_OFFSET).u16("u16 field")?;
         let mut reserved = [0u8; DOVI_RESERVED_LEN];
         reserved.copy_from_slice(&bytes[RESERVED_OFFSET..]);
         reserved[0] &= CCID_MASK;

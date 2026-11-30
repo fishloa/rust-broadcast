@@ -13,7 +13,7 @@ use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::error::InvalidValue;
-use broadcast_core::len::{fit_bits, need_in, need_out};
+use broadcast_core::len::{need_in, need_out};
 use broadcast_core::{Parse, Serialize};
 
 /// Width of the `fscod` field.
@@ -72,11 +72,11 @@ fn read_bits(data: &[u8], bit_pos: &mut usize, n: usize, what: &'static str) -> 
             reason: "bit count > 64",
         })
     })?;
-    let mut reader = BitReader::starting_at(data, *bit_pos)
-        .map_err(|e| crate::error::shared_bit_error(what, e))?;
+    let mut reader =
+        BitReader::starting_at(data, *bit_pos).map_err(|e| e.into_error::<Error>(what))?;
     let value = reader
         .read_bits(n_u32)
-        .map_err(|e| crate::error::shared_bit_error(what, e))?;
+        .map_err(|e| e.into_error::<Error>(what))?;
     *bit_pos += n;
     Ok(value)
 }
@@ -85,9 +85,7 @@ fn read_bits(data: &[u8], bit_pos: &mut usize, n: usize, what: &'static str) -> 
 /// that does not fit the field.
 fn put_bits(w: &mut BitWriter<'_>, n: usize, value: u64, what: &'static str) -> Result<()> {
     let width = u32::try_from(n).map_err(|_| Error::InvalidInput(what))?;
-    let value = fit_bits(value, width, what)?;
-    w.write_bits(value, width)
-        .map_err(|e| crate::error::shared_bit_error(what, e))
+    w.write_field::<Error>(value, width, what)
 }
 
 // ---------------------------------------------------------------------------

@@ -29,13 +29,6 @@ use broadcast_core::error::BufferTooShort;
 use broadcast_core::len::{fit_u16, need_out};
 use broadcast_core::{Parse, Serialize};
 
-/// Writes the low `n` bits of `value` after a `fit_bits` range check.
-fn write_bits_checked(w: &mut BitWriter<'_>, value: u64, n: u32, what: &'static str) -> Result<()> {
-    let value = broadcast_core::len::fit_bits(value, n, what)?;
-    w.write_bits(value, n)
-        .map_err(|e| crate::error::shared_bit_error(what, e))
-}
-
 /// FourCC of the Audio Vivid decoder configuration box.
 pub const DCA3_FOURCC: [u8; 4] = *b"dca3";
 /// FourCC of the Audio Vivid audio sample entry.
@@ -501,24 +494,21 @@ impl Serialize for Ca3SpecificBox {
         }
         buf[..need].fill(0);
         let mut w = BitWriter::new(&mut buf[..need]);
-        write_bits_checked(
-            &mut w,
+        w.write_field::<Error>(
             u64::from(self.config.audio_codec_id()),
             AUDIO_CODEC_ID_BITS,
             "audio_codec_id",
         )?;
         match &self.config {
             Ca3Config::GeneralBitrate(g) => {
-                write_bits_checked(
-                    &mut w,
+                w.write_field::<Error>(
                     u64::from(g.sampling_frequency_index),
                     SAMPLING_FREQUENCY_INDEX_BITS,
                     "sampling_frequency_index",
                 )?;
-                write_bits_checked(&mut w, u64::from(g.nn_type), NN_TYPE_BITS, "nn_type")?;
-                write_bits_checked(&mut w, u64::from(g.reserved), 1, "reserved")?;
-                write_bits_checked(
-                    &mut w,
+                w.write_field::<Error>(u64::from(g.nn_type), NN_TYPE_BITS, "nn_type")?;
+                w.write_field::<Error>(u64::from(g.reserved), 1, "reserved")?;
+                w.write_field::<Error>(
                     u64::from(g.content.content_type()),
                     CONTENT_TYPE_BITS,
                     "content_type",
@@ -528,25 +518,23 @@ impl Serialize for Ca3SpecificBox {
                         channel_number_index,
                         reserved,
                     } => {
-                        write_bits_checked(
-                            &mut w,
+                        w.write_field::<Error>(
                             u64::from(channel_number_index),
                             CHANNEL_NUMBER_INDEX_BITS,
                             "channel_number_index",
                         )?;
-                        write_bits_checked(&mut w, u64::from(reserved), 1, "reserved")?;
+                        w.write_field::<Error>(u64::from(reserved), 1, "reserved")?;
                     }
                     Avs3AudioContent::Object {
                         number_objects,
                         reserved,
                     } => {
-                        write_bits_checked(
-                            &mut w,
+                        w.write_field::<Error>(
                             u64::from(number_objects),
                             NUMBER_OBJECTS_BITS,
                             "number_objects",
                         )?;
-                        write_bits_checked(&mut w, u64::from(reserved), 1, "reserved")?;
+                        w.write_field::<Error>(u64::from(reserved), 1, "reserved")?;
                     }
                     Avs3AudioContent::ChannelAndObject {
                         channel_number_index,
@@ -554,61 +542,46 @@ impl Serialize for Ca3SpecificBox {
                         number_objects,
                         reserved_object,
                     } => {
-                        write_bits_checked(
-                            &mut w,
+                        w.write_field::<Error>(
                             u64::from(channel_number_index),
                             CHANNEL_NUMBER_INDEX_BITS,
                             "channel_number_index",
                         )?;
-                        write_bits_checked(&mut w, u64::from(reserved_channel), 1, "reserved")?;
-                        write_bits_checked(
-                            &mut w,
+                        w.write_field::<Error>(u64::from(reserved_channel), 1, "reserved")?;
+                        w.write_field::<Error>(
                             u64::from(number_objects),
                             NUMBER_OBJECTS_BITS,
                             "number_objects",
                         )?;
-                        write_bits_checked(&mut w, u64::from(reserved_object), 1, "reserved")?;
+                        w.write_field::<Error>(u64::from(reserved_object), 1, "reserved")?;
                     }
                     Avs3AudioContent::Hoa { hoa_order } => {
-                        write_bits_checked(
-                            &mut w,
-                            u64::from(hoa_order),
-                            HOA_ORDER_BITS,
-                            "hoa_order",
-                        )?;
+                        w.write_field::<Error>(u64::from(hoa_order), HOA_ORDER_BITS, "hoa_order")?;
                     }
                     Avs3AudioContent::Reserved(_) => {}
                 }
-                write_bits_checked(
-                    &mut w,
+                w.write_field::<Error>(
                     u64::from(g.total_bitrate),
                     TOTAL_BITRATE_BITS,
                     "total_bitrate",
                 )?;
-                write_bits_checked(
-                    &mut w,
-                    u64::from(g.resolution),
-                    RESOLUTION_BITS,
-                    "resolution",
-                )?;
+                w.write_field::<Error>(u64::from(g.resolution), RESOLUTION_BITS, "resolution")?;
                 let tail_bits = if g.content.content_type() == CONTENT_TYPE_HOA {
                     GA_TAIL_HOA_BITS
                 } else {
                     GA_TAIL_OTHER_BITS
                 };
-                write_bits_checked(&mut w, u64::from(g.reserved_tail), tail_bits, "reserved")?;
+                w.write_field::<Error>(u64::from(g.reserved_tail), tail_bits, "reserved")?;
             }
             Ca3Config::Lossless(l) => {
                 let explicit = l.sampling_frequency_index == SAMPLING_FREQUENCY_INDEX_EXPLICIT;
-                write_bits_checked(
-                    &mut w,
+                w.write_field::<Error>(
                     u64::from(l.sampling_frequency_index),
                     SAMPLING_FREQUENCY_INDEX_BITS,
                     "sampling_frequency_index",
                 )?;
                 match (explicit, l.sampling_frequency) {
-                    (true, Some(f)) => write_bits_checked(
-                        &mut w,
+                    (true, Some(f)) => w.write_field::<Error>(
                         u64::from(f),
                         SAMPLING_FREQUENCY_BITS,
                         "sampling_frequency",
@@ -620,97 +593,76 @@ impl Serialize for Ca3SpecificBox {
                         ));
                     }
                 }
-                write_bits_checked(&mut w, u64::from(l.anc_data_index), 1, "anc_data_index")?;
-                write_bits_checked(
-                    &mut w,
+                w.write_field::<Error>(u64::from(l.anc_data_index), 1, "anc_data_index")?;
+                w.write_field::<Error>(
                     u64::from(l.coding_profile),
                     CODING_PROFILE_BITS,
                     "coding_profile",
                 )?;
-                write_bits_checked(
-                    &mut w,
+                w.write_field::<Error>(
                     u64::from(l.channel_number),
                     CHANNEL_NUMBER_BITS,
                     "channel_number",
                 )?;
-                write_bits_checked(
-                    &mut w,
-                    u64::from(l.resolution),
-                    RESOLUTION_BITS,
-                    "resolution",
-                )?;
+                w.write_field::<Error>(u64::from(l.resolution), RESOLUTION_BITS, "resolution")?;
                 let n = fit_u16(l.addition_info.len(), "addition_info_length")?;
-                write_bits_checked(
-                    &mut w,
+                w.write_field::<Error>(
                     u64::from(n),
                     ADDITION_INFO_LENGTH_BITS,
                     "addition_info_length",
                 )?;
                 for b in &l.addition_info {
-                    write_bits_checked(
-                        &mut w,
+                    w.write_field::<Error>(
                         u64::from(*b),
                         u8::BITS as usize as u32,
                         "addition_info",
                     )?;
                 }
-                write_bits_checked(&mut w, u64::from(l.reserved), LL_RESERVED_BITS, "reserved")?;
+                w.write_field::<Error>(u64::from(l.reserved), LL_RESERVED_BITS, "reserved")?;
             }
             Ca3Config::GeneralHigh(g) => {
-                write_bits_checked(
-                    &mut w,
+                w.write_field::<Error>(
                     u64::from(g.sampling_frequency_index),
                     SAMPLING_FREQUENCY_INDEX_BITS,
                     "sampling_frequency_index",
                 )?;
-                write_bits_checked(&mut w, u64::from(g.anc_data_index), 1, "anc_data_index")?;
-                write_bits_checked(
-                    &mut w,
+                w.write_field::<Error>(u64::from(g.anc_data_index), 1, "anc_data_index")?;
+                w.write_field::<Error>(
                     u64::from(g.coding_profile),
                     CODING_PROFILE_BITS,
                     "coding_profile",
                 )?;
-                write_bits_checked(&mut w, u64::from(g.bitstream_type), 1, "bitstream_type")?;
-                write_bits_checked(
-                    &mut w,
+                w.write_field::<Error>(u64::from(g.bitstream_type), 1, "bitstream_type")?;
+                w.write_field::<Error>(
                     u64::from(g.channel_number_index),
                     CHANNEL_NUMBER_INDEX_BITS,
                     "channel_number_index",
                 )?;
-                write_bits_checked(
-                    &mut w,
+                w.write_field::<Error>(
                     u64::from(g.bitrate_index),
                     BITRATE_INDEX_BITS,
                     "bitrate_index",
                 )?;
-                write_bits_checked(
-                    &mut w,
+                w.write_field::<Error>(
                     u64::from(g.raw_frame_length),
                     RAW_FRAME_LENGTH_BITS,
                     "raw_frame_length",
                 )?;
-                write_bits_checked(
-                    &mut w,
-                    u64::from(g.resolution),
-                    RESOLUTION_BITS,
-                    "resolution",
-                )?;
+                w.write_field::<Error>(u64::from(g.resolution), RESOLUTION_BITS, "resolution")?;
                 let n = fit_u16(g.addition_info.len(), "addition_info_length")?;
-                write_bits_checked(
-                    &mut w,
+                w.write_field::<Error>(
                     u64::from(n),
                     ADDITION_INFO_LENGTH_BITS,
                     "addition_info_length",
                 )?;
                 for b in &g.addition_info {
-                    write_bits_checked(
-                        &mut w,
+                    w.write_field::<Error>(
                         u64::from(*b),
                         u8::BITS as usize as u32,
                         "addition_info",
                     )?;
                 }
-                write_bits_checked(&mut w, u64::from(g.reserved), GH_RESERVED_BITS, "reserved")?;
+                w.write_field::<Error>(u64::from(g.reserved), GH_RESERVED_BITS, "reserved")?;
             }
             Ca3Config::Other { .. } => {}
         }

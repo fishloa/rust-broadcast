@@ -12,7 +12,7 @@
 //! F.7.3 and F.8.
 
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{be_u16, u32_at};
+use broadcast_core::wire::{Reader, be_u16};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, box_len, write_box_header};
@@ -92,7 +92,7 @@ impl ProfileLevelAttribute {
         need_in(body, PROFILE_LEVEL_LEN, "prfl/levl")?;
         Ok(Self {
             box_type: codec_type,
-            reserved: u32_at(body, 0) >> u8::BITS,
+            reserved: Reader::at(body, 0).u32("u32 field")? >> u8::BITS,
             indication: body[PROFILE_LEVEL_OFFSET],
         })
     }
@@ -391,7 +391,7 @@ impl MultiviewInformationBox {
         need_in(body, crate::box_types::FULLBOX_EXTRA_SIZE, "mvci")?;
         Ok(Self {
             version: body[0],
-            flags: broadcast_core::wire::u24_at(body, 1),
+            flags: Reader::at(body, 1).u24("u24 field")?,
         })
     }
 

@@ -14,6 +14,7 @@
 //! is carried verbatim, not decoded into vertices.
 
 use alloc::vec::Vec;
+use broadcast_core::wire::Reader;
 
 use broadcast_core::len::need_out;
 use broadcast_core::wire::read_u32;
@@ -493,9 +494,9 @@ impl<'a> Parse<'a> for ProjectionHeaderBox {
         let (tail, f) = split_full(bytes, &PRHD, PRHD_FIELDS_LEN, "prhd")?;
         Ok(Self {
             tail,
-            pose_yaw_degrees: broadcast_core::wire::i32_at(f, 0),
-            pose_pitch_degrees: broadcast_core::wire::i32_at(f, I32_LEN),
-            pose_roll_degrees: broadcast_core::wire::i32_at(f, PRHD_ROLL_OFFSET),
+            pose_yaw_degrees: Reader::at(f, 0).i32("i32 field")?,
+            pose_pitch_degrees: Reader::at(f, I32_LEN).i32("i32 field")?,
+            pose_roll_degrees: Reader::at(f, PRHD_ROLL_OFFSET).i32("i32 field")?,
         })
     }
 }
