@@ -2653,6 +2653,49 @@ mod tests {
         (0..len).map(|i| i as u8).collect()
     }
 
+    #[cfg(feature = "hls")]
+    #[test]
+    fn pcr_only_packets_repeat_the_counter_of_the_pcr_pid_not_another_pid() {
+        const PCR_PID_CC: u8 = 5;
+        const OTHER_PID_CC: u8 = 9;
+        const GAP_START: u64 = 0;
+        const GAP_END: u64 = 2 * MAX_PCR_INTERVAL_TICKS + 1;
+        let pcr_pid = Pid::from_const(0x0101);
+        let other_pid = Pid::from_const(0x0102);
+        let payload_packet = |pid: Pid, cc: u8| {
+            let mut pkt = [STUFFING_BYTE; TS_PACKET_SIZE];
+            TsHeader {
+                tei: false,
+                pusi: false,
+                pid,
+                scrambling: ScramblingControl::NotScrambled,
+                adaptation_field_control: AdaptationFieldControl::PayloadOnly,
+                continuity_counter: ContinuityCounter::from_wire_masked(cc),
+            }
+            .serialize_into(&mut pkt[..TS_HEADER_LEN])
+            .expect("4-byte TS header");
+            pkt
+        };
+        let mut tagged = alloc::vec![
+            TaggedPacket {
+                order: GAP_START,
+                track_index: 0,
+                packet: payload_packet(pcr_pid, PCR_PID_CC),
+            },
+            TaggedPacket {
+                order: GAP_START,
+                track_index: 1,
+                packet: payload_packet(other_pid, OTHER_PID_CC),
+            },
+        ];
+        emit_pcr_only_packets(pcr_pid, &mut [GAP_START, GAP_END], &mut tagged);
+        let inserted: Vec<_> = tagged.iter().filter(|t| t.track_index == TIELESS).collect();
+        assert_eq!(inserted.len(), 2, "two PCR-only packets fill the gap");
+        for t in inserted {
+            assert_eq!(t.packet[CC_OFFSET] & CC_MASK, PCR_PID_CC);
+        }
+    }
+
     #[test]
     fn packetise_section_fits_183_bytes_in_one_packet() {
         let section = numbered_section(ONE_PACKET_SECTION);
