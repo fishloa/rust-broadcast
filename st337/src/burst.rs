@@ -18,6 +18,7 @@
 //! practice) fails with [`Error::InvalidSync`].
 
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::error::{Error, Result};
@@ -64,21 +65,6 @@ const PC_WORD_OFFSET: usize = 2 * PREAMBLE_WORD_LEN;
 const LENGTH_CODE_OFFSET: usize = 3 * PREAMBLE_WORD_LEN;
 const PE_WORD_OFFSET: usize = 4 * PREAMBLE_WORD_LEN;
 const PF_WORD_OFFSET: usize = 5 * PREAMBLE_WORD_LEN;
-
-/// Copy `N` little-endian bytes at `offset` into an array.
-fn le<const N: usize>(bytes: &[u8], offset: usize) -> Result<[u8; N]> {
-    bytes
-        .get(offset..offset + N)
-        .and_then(|s| s.first_chunk::<N>())
-        .copied()
-        .ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: offset + N,
-                have: bytes.len(),
-                what: "ST 337 preamble word",
-            },
-        ))
-}
 
 /// Byte length of the four-word preamble (`Pa`,`Pb`,`Pc`,`Pd`).
 const BASE_PREAMBLE_LEN: usize = 4 * PREAMBLE_WORD_LEN;
@@ -414,7 +400,7 @@ impl<'a> Parse<'a> for Burst<'a> {
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, BASE_PREAMBLE_LEN, "burst_preamble (Pa-Pd)")?;
-        let pa = u16::from_le_bytes(le::<PREAMBLE_WORD_LEN>(bytes, 0)?);
+        let pa = Reader::at(bytes, 0).u16_le("ST 337 preamble word")?;
         if pa != SYNC_WORD_PA {
             return Err(Error::InvalidSync(broadcast_core::error::InvalidSync {
                 what: "Pa",
@@ -422,7 +408,7 @@ impl<'a> Parse<'a> for Burst<'a> {
                 found: u32::from(pa),
             }));
         }
-        let pb = u16::from_le_bytes(le::<PREAMBLE_WORD_LEN>(bytes, PB_WORD_OFFSET)?);
+        let pb = Reader::at(bytes, PB_WORD_OFFSET).u16_le("ST 337 preamble word")?;
         if pb != SYNC_WORD_PB {
             return Err(Error::InvalidSync(broadcast_core::error::InvalidSync {
                 what: "Pb",
@@ -430,13 +416,13 @@ impl<'a> Parse<'a> for Burst<'a> {
                 found: u32::from(pb),
             }));
         }
-        let pc = u16::from_le_bytes(le::<PREAMBLE_WORD_LEN>(bytes, PC_WORD_OFFSET)?);
+        let pc = Reader::at(bytes, PC_WORD_OFFSET).u16_le("ST 337 preamble word")?;
         let (data_type, data_mode, error_flag, data_type_dependent, data_stream_number) =
             BurstPreamble::unpack_pc(pc);
         if data_mode != DataMode::Mode16 {
             return Err(Error::UnsupportedDataMode(data_mode));
         }
-        let length_code = u16::from_le_bytes(le::<PREAMBLE_WORD_LEN>(bytes, LENGTH_CODE_OFFSET)?);
+        let length_code = Reader::at(bytes, LENGTH_CODE_OFFSET).u16_le("ST 337 preamble word")?;
 
         let is_extended = data_type == EXTENDED_DATA_TYPE_MARKER;
         let (extended, preamble_len) = if is_extended {
@@ -445,8 +431,8 @@ impl<'a> Parse<'a> for Burst<'a> {
                 EXTENDED_PREAMBLE_LEN,
                 "burst_preamble (Pa-Pf, six-word form)",
             )?;
-            let pe = u16::from_le_bytes(le::<PREAMBLE_WORD_LEN>(bytes, PE_WORD_OFFSET)?);
-            let pf = u16::from_le_bytes(le::<PREAMBLE_WORD_LEN>(bytes, PF_WORD_OFFSET)?);
+            let pe = Reader::at(bytes, PE_WORD_OFFSET).u16_le("ST 337 preamble word")?;
+            let pf = Reader::at(bytes, PF_WORD_OFFSET).u16_le("ST 337 preamble word")?;
             (
                 Some(ExtendedPreamble {
                     extended_data_type: pe,
