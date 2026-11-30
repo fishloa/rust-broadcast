@@ -86,13 +86,6 @@ const USE_RESERVED_MASK: u16 = 0x0F00;
 /// Byte length of the EXT_TIME Use field (RFC 5651 §5.2.2).
 const USE_FIELD_LEN: usize = 2;
 
-/// Read the big-endian `u32` at `off`.
-fn read_u32_at(content: &[u8], off: usize) -> u32 {
-    let mut raw = [0_u8; core::mem::size_of::<u32>()];
-    raw.copy_from_slice(&content[off..off + core::mem::size_of::<u32>()]);
-    u32::from_be_bytes(raw)
-}
-
 /// A decoded EXT_TIME header extension (RFC 5651 §5.2.2, HET = 2).
 ///
 /// Carries 0..4 32-bit time values selected by the 16-bit `Use` bit field. When
@@ -189,7 +182,7 @@ impl ExtTime {
                 return Ok(None);
             }
             need_in(content, off + WORD, "EXT_TIME time value")?;
-            let v = read_u32_at(content, off);
+            let v = broadcast_core::wire::u32_at(content, off);
             off += WORD;
             Ok(Some(v))
         };

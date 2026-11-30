@@ -129,20 +129,6 @@ const SOURCE_BLOCK_NUMBER_OFFSET: usize = 0;
 const SOURCE_BLOCK_LENGTH_OFFSET: usize = SOURCE_BLOCK_NUMBER_OFFSET + core::mem::size_of::<u32>();
 const ENCODING_SYMBOL_ID_OFFSET: usize = SOURCE_BLOCK_LENGTH_OFFSET + core::mem::size_of::<u16>();
 
-/// Read the big-endian `u16` at `off`.
-fn read_u16_at(data: &[u8], off: usize) -> u16 {
-    let mut raw = [0_u8; core::mem::size_of::<u16>()];
-    raw.copy_from_slice(&data[off..off + core::mem::size_of::<u16>()]);
-    u16::from_be_bytes(raw)
-}
-
-/// Read the big-endian `u32` at `off`.
-fn read_u32_at(data: &[u8], off: usize) -> u32 {
-    let mut raw = [0_u8; core::mem::size_of::<u32>()];
-    raw.copy_from_slice(&data[off..off + core::mem::size_of::<u32>()]);
-    u32::from_be_bytes(raw)
-}
-
 impl FecPayloadId128 {
     /// Serialized length (always [`FEC_PAYLOAD_ID_128_LEN`]).
     pub fn serialized_len(&self) -> usize {
@@ -157,9 +143,9 @@ impl FecPayloadId128 {
             "FEC Payload ID (fec_id 128/129)",
         )?;
         Ok(FecPayloadId128 {
-            source_block_number: read_u32_at(data, SOURCE_BLOCK_NUMBER_OFFSET),
-            source_block_length: read_u16_at(data, SOURCE_BLOCK_LENGTH_OFFSET),
-            encoding_symbol_id: read_u16_at(data, ENCODING_SYMBOL_ID_OFFSET),
+            source_block_number: broadcast_core::wire::u32_at(data, SOURCE_BLOCK_NUMBER_OFFSET),
+            source_block_length: broadcast_core::wire::u16_at(data, SOURCE_BLOCK_LENGTH_OFFSET),
+            encoding_symbol_id: broadcast_core::wire::u16_at(data, ENCODING_SYMBOL_ID_OFFSET),
         })
     }
 
