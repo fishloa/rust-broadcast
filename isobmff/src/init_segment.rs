@@ -3811,6 +3811,9 @@ pub enum SampleEntryVariant {
     /// An uncompressed video entry (`uncv`) — ISO/IEC 23001-17 draft, DIS
     /// w22011 4.2.
     Uncv(Box<crate::uncv::UncompressedVideoSampleEntry>),
+    /// A 3GPP2 speech entry (`sevc`, `secb`, `secw`, `sqcp`, `ssmv`, `svmr`)
+    /// — 3GPP2 C.S0050-B §8.4.3 to §8.4.8.
+    ThreeGpp2Speech(Box<crate::threegpp2::SpeechSampleEntry>),
     Unknown(OpaqueBox),
 }
 
@@ -3932,6 +3935,7 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::Mp4s(e) => e.serialized_len(),
             SampleEntryVariant::DvbIndex(e) => e.serialized_len(),
             SampleEntryVariant::Uncv(e) => e.serialized_len(),
+            SampleEntryVariant::ThreeGpp2Speech(e) => e.serialized_len(),
             SampleEntryVariant::Mp4AudioEnhancement(e) => e.serialized_len(),
             SampleEntryVariant::Hint(e) => e.serialized_len(),
             SampleEntryVariant::Unknown(u) => u.serialized_len(),
@@ -3980,6 +3984,7 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::Mp4s(e) => e.serialize_into(buf),
             SampleEntryVariant::DvbIndex(e) => e.serialize_into(buf),
             SampleEntryVariant::Uncv(e) => e.serialize_into(buf),
+            SampleEntryVariant::ThreeGpp2Speech(e) => e.serialize_into(buf),
             SampleEntryVariant::Mp4AudioEnhancement(e) => e.serialize_into(buf),
             SampleEntryVariant::Hint(e) => e.serialize_into(buf),
             SampleEntryVariant::Unknown(u) => Ok(u.serialize_into(buf)?),
@@ -4087,6 +4092,11 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
         b"uncv" => SampleEntryVariant::Uncv(Box::new(
             crate::uncv::UncompressedVideoSampleEntry::parse_box(box_bytes)?,
         )),
+        b"sevc" | b"secb" | b"secw" | b"sqcp" | b"ssmv" | b"svmr" => {
+            SampleEntryVariant::ThreeGpp2Speech(Box::new(
+                crate::threegpp2::SpeechSampleEntry::parse_box(box_bytes)?,
+            ))
+        }
         b"ixse" | b"mlix" => SampleEntryVariant::DvbIndex(Box::new(
             crate::dvb_file::DvbIndexSampleEntry::parse_box(box_bytes)?,
         )),
@@ -6300,6 +6310,7 @@ fn sample_entry_media_kind(entry: &SampleEntryVariant) -> SampleEntryMediaKind {
         | SampleEntryVariant::Dts(_)
         | SampleEntryVariant::Ac4(_)
         | SampleEntryVariant::ThreeGppAudio(_)
+        | SampleEntryVariant::ThreeGpp2Speech(_)
         | SampleEntryVariant::RestrictedAudio(_)
         | SampleEntryVariant::IncompleteAudio(_) => SampleEntryMediaKind::Audio,
         SampleEntryVariant::Mp4s(_) | SampleEntryVariant::Mp4AudioEnhancement(_) => {
