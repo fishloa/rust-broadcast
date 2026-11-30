@@ -124,10 +124,6 @@ fn wrapped_gap(rtptime: u32, reference: i64) -> i64 {
     i64::from(i32::from_ne_bytes(rtptime.wrapping_sub(low).to_ne_bytes()))
 }
 
-fn ticks_to_us(ticks: i64, timescale: Timescale) -> i128 {
-    to_micros(i128::from(ticks), timescale, Rounding::TowardZero)
-}
-
 impl TrackAligner {
     /// `tracks` is `(track id, is the video track, RTP clock rate)`; fewer than two tracks
     /// pass every sample through untouched.
@@ -361,7 +357,9 @@ impl TrackAligner {
                 && target != lane.delta
             {
                 let diff = target.saturating_sub(lane.delta);
-                if ticks_to_us(diff, lane.timescale).abs() > SR_SWITCH_TOLERANCE_US {
+                if to_micros(i128::from(diff), lane.timescale, Rounding::TowardZero).abs()
+                    > SR_SWITCH_TOLERANCE_US
+                {
                     lane.delta = target;
                     discontinuity = true;
                 } else if diff > 0 {
@@ -804,8 +802,14 @@ mod tests {
         let scale = |rate| Timescale::try_new(rate).expect("rate");
         assert_eq!(rescale(48_000, scale(48_000), scale(90_000)), 90_000);
         assert_eq!(rescale(90_000, scale(90_000), scale(44_100)), 44_100);
-        assert_eq!(ticks_to_us(48_000, scale(48_000)), 1_000_000);
-        assert_eq!(ticks_to_us(90_000, scale(90_000)), 1_000_000);
+        assert_eq!(
+            to_micros(i128::from(48_000), scale(48_000), Rounding::TowardZero),
+            1_000_000
+        );
+        assert_eq!(
+            to_micros(i128::from(90_000), scale(90_000), Rounding::TowardZero),
+            1_000_000
+        );
     }
 
     #[test]
