@@ -148,16 +148,6 @@ const CP_ID_LEN: usize = 3;
 const CP_ID_BITS: u32 = 24;
 /// Shifts placing the ID's top and middle bytes.
 const CP_ID_TOP_OFFSET: usize = 0;
-const CP_ID_MID_OFFSET: usize = 1;
-const CP_ID_LOW_OFFSET: usize = CP_ID_LEN - 1;
-const CP_ID_TOP_SHIFT: u32 = 16;
-const CP_ID_MID_SHIFT: u32 = 8;
-
-fn read_cp_id(body: &[u8]) -> u32 {
-    (u32::from(body[CP_ID_TOP_OFFSET]) << CP_ID_TOP_SHIFT)
-        | (u32::from(body[CP_ID_MID_OFFSET]) << CP_ID_MID_SHIFT)
-        | u32::from(body[CP_ID_LOW_OFFSET])
-}
 
 /// Write the 24-bit `CopyProtectionID`, rejecting a `u32` that does not fit
 /// instead of silently dropping its top byte (audit r10-O-8).
@@ -178,7 +168,7 @@ impl<'a> Parse<'a> for CpQuery {
         objects::reject_trailing_body(body, CP_ID_LEN, "cp_query")?;
         Ok(Self {
             length_form,
-            copy_protection_id: read_cp_id(body),
+            copy_protection_id: broadcast_core::wire::u24_at(body, CP_ID_TOP_OFFSET),
         })
     }
 }
@@ -207,7 +197,7 @@ impl<'a> Parse<'a> for CpReply {
         crate::objects::reject_trailing_body(body, CP_REPLY_BODY, "cp_reply")?;
         Ok(Self {
             length_form,
-            copy_protection_id: read_cp_id(body),
+            copy_protection_id: broadcast_core::wire::u24_at(body, CP_ID_TOP_OFFSET),
             status: CpStatus::from_u8(body[CP_ID_LEN]),
         })
     }
@@ -234,7 +224,7 @@ impl<'a> Parse<'a> for CpCommand<'a> {
         need_in(body, CP_ID_LEN, "cp_command")?;
         Ok(Self {
             length_form,
-            copy_protection_id: read_cp_id(body),
+            copy_protection_id: broadcast_core::wire::u24_at(body, CP_ID_TOP_OFFSET),
             command_bytes: &body[CP_ID_LEN..],
         })
     }
@@ -264,7 +254,7 @@ impl<'a> Parse<'a> for CpResponse<'a> {
         need_in(body, CP_ID_LEN, "cp_response")?;
         Ok(Self {
             length_form,
-            copy_protection_id: read_cp_id(body),
+            copy_protection_id: broadcast_core::wire::u24_at(body, CP_ID_TOP_OFFSET),
             response_bytes: &body[CP_ID_LEN..],
         })
     }

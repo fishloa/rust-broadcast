@@ -18,7 +18,6 @@ use crate::error::{Error, Result};
 use crate::reserved::ReservedOnes;
 use crate::tag::{self, ApduTag};
 use crate::traits::ApduDef;
-use crate::wire::be_u16;
 use alloc::vec::Vec;
 use broadcast_core::len::need_in;
 use broadcast_core::{Parse, Serialize};
@@ -425,8 +424,9 @@ pub struct DisplayReply {
 impl DisplayReply {
     fn parse_graphics(b: &[u8]) -> Result<GraphicsCharacteristics> {
         need_in(b, GFX_FIXED, "display_reply graphics")?;
-        let display_horizontal_size = be_u16(b, DISPLAY_HORIZONTAL_SIZE_OFFSET);
-        let display_vertical_size = be_u16(b, DISPLAY_VERTICAL_SIZE_OFFSET);
+        let display_horizontal_size =
+            broadcast_core::wire::u16_at(b, DISPLAY_HORIZONTAL_SIZE_OFFSET);
+        let display_vertical_size = broadcast_core::wire::u16_at(b, DISPLAY_VERTICAL_SIZE_OFFSET);
         let aspect_ratio_information =
             (b[GFX_FLAGS_OFFSET] >> ASPECT_RATIO_SHIFT) & ASPECT_RATIO_MASK;
         let graphics_relation_to_video =
@@ -1409,7 +1409,7 @@ impl<'a> Parse<'a> for DownloadReply {
         super::reject_trailing_body(body, DOWNLOAD_REPLY_BODY, "download_reply")?;
         Ok(Self {
             length_form,
-            object_id: be_u16(body, 0),
+            object_id: broadcast_core::wire::u16_at(body, 0),
             reply_id: DownloadReplyId::from_u8(body[DOWNLOAD_REPLY_ID_OFFSET]),
         })
     }

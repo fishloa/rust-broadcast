@@ -14,7 +14,6 @@ use crate::error::{Error, Result};
 use crate::reserved::ReservedOnes;
 use crate::tag::{self, ApduTag};
 use crate::traits::ApduDef;
-use crate::wire::be_u16;
 use alloc::vec::Vec;
 use broadcast_core::len::need_in;
 use broadcast_core::{Parse, Serialize};
@@ -168,7 +167,7 @@ impl<'a> Parse<'a> for CaPmtReply {
         let (length_form, body) =
             super::parse_apdu_header(bytes, tag::CA_PMT_REPLY, "ca_pmt_reply")?;
         need_in(body, REPLY_PREFIX, "ca_pmt_reply prefix")?;
-        let program_number = be_u16(body, REPLY_PROGRAM_NUMBER_OFFSET);
+        let program_number = broadcast_core::wire::u16_at(body, REPLY_PROGRAM_NUMBER_OFFSET);
         let version_number =
             (body[VERSION_BYTE_OFFSET] >> VERSION_NUMBER_SHIFT) & VERSION_NUMBER_MASK;
         let current_next_indicator = (body[VERSION_BYTE_OFFSET] & CURRENT_NEXT_INDICATOR_MASK) != 0;

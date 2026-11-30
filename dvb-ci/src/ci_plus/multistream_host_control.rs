@@ -41,7 +41,6 @@ use crate::error::{Error, Result};
 use crate::objects;
 use crate::reserved::ReservedZero;
 use crate::tag::ApduTag;
-use crate::wire::be_u16;
 use alloc::vec::Vec;
 use broadcast_core::len::need_in;
 use broadcast_core::{Parse, Serialize};
@@ -219,9 +218,9 @@ impl<'a> Parse<'a> for TuneTripletReq {
             background_tune: flags & TRIPLET_BACKGROUND_BIT != 0,
             tune_quietly: flags & TRIPLET_QUIETLY_BIT != 0,
             keep_app_running: flags & TRIPLET_KEEP_BIT != 0,
-            original_network_id: be_u16(body, TRIPLET_ONID_OFFSET),
-            transport_stream_id: be_u16(body, TRIPLET_TSID_OFFSET),
-            service_id: be_u16(body, TRIPLET_SID_OFFSET),
+            original_network_id: broadcast_core::wire::u16_at(body, TRIPLET_ONID_OFFSET),
+            transport_stream_id: broadcast_core::wire::u16_at(body, TRIPLET_TSID_OFFSET),
+            service_id: broadcast_core::wire::u16_at(body, TRIPLET_SID_OFFSET),
             delivery_system_descriptor_tag: dsd_tag,
             descriptor_tag_extension,
             reserved: ReservedZero::from_bits(u64::from(flags >> TRIPLET_RESERVED_SHIFT)),
@@ -318,7 +317,7 @@ impl<'a> Parse<'a> for TuneLcnReq {
         let background_tune = body[LCN_FLAGS_OFFSET] & LCN_BACKGROUND_BIT != 0;
         let tune_quietly = body[LCN_HIGH_OFFSET] & LCN_QUIETLY_BIT != 0;
         let keep_app_running = body[LCN_HIGH_OFFSET] & LCN_KEEP_BIT != 0;
-        let logical_channel_number = be_u16(body, LCN_HIGH_OFFSET) & LCN_MASK;
+        let logical_channel_number = broadcast_core::wire::u16_at(body, LCN_HIGH_OFFSET) & LCN_MASK;
         Ok(Self {
             length_form,
             background_tune,

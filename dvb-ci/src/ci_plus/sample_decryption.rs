@@ -19,7 +19,6 @@
 use crate::error::{Error, Result};
 use crate::objects;
 use crate::reserved::ReservedZero;
-use crate::wire::be_u16;
 use alloc::vec::Vec;
 use broadcast_core::len::need_in;
 use broadcast_core::{Parse, Serialize};
@@ -810,7 +809,7 @@ impl<'a> Reader<'a> {
     }
     fn u16(&mut self) -> Result<u16> {
         let s = self.take(DRM_SYSTEM_ID_LEN)?;
-        Ok(be_u16(s, 0))
+        Ok(broadcast_core::wire::u16_at(s, 0))
     }
     /// Reject any body bytes the typed fields did not consume (they would be
     /// dropped on re-serialize).

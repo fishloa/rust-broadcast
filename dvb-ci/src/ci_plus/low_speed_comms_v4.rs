@@ -36,7 +36,6 @@
 use crate::error::{Error, Result};
 use crate::objects;
 use crate::reserved::ReservedZero;
-use crate::wire::be_u16;
 use alloc::vec::Vec;
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::{Parse, Serialize};
@@ -273,9 +272,9 @@ impl<'a> Parse<'a> for CommsInfoReply {
         let status = body[STATUS_OFFSET] & STATUS_BIT != 0;
         let mut source_ip_address = [0u8; IP_ADDR_LEN];
         source_ip_address.copy_from_slice(&body[SOURCE_IP_OFFSET..SOURCE_PORT_OFFSET]);
-        let source_port = be_u16(body, SOURCE_PORT_OFFSET);
+        let source_port = broadcast_core::wire::u16_at(body, SOURCE_PORT_OFFSET);
         let input_delivery_pid = Pid::from_wire_masked(
-            be_u16(body, INPUT_DELIVERY_PID_OFFSET) & INPUT_DELIVERY_PID_MASK,
+            broadcast_core::wire::u16_at(body, INPUT_DELIVERY_PID_OFFSET) & INPUT_DELIVERY_PID_MASK,
         );
         Ok(Self {
             length_form,
@@ -719,7 +718,7 @@ impl MulticastDescriptor {
         need_in(data, MULTICAST_FIXED, "multicast_descriptor")?;
         let ip_protocol_version = IpProtocolVersion::from_u8(data[IP_PROTOCOL_VERSION_OFFSET]);
         let ip_address = read_addr(data, 1);
-        let multicast_port = be_u16(data, MULTICAST_PORT_OFFSET);
+        let multicast_port = broadcast_core::wire::u16_at(data, MULTICAST_PORT_OFFSET);
         let include_sources = data[MULTICAST_FLAGS_OFFSET] & INCLUDE_SOURCES_BIT != 0;
         let n = data[MULTICAST_COUNT_OFFSET] as usize;
         let mut pos = MULTICAST_FIXED;

@@ -39,7 +39,6 @@ use crate::objects::ca_pmt_reply::{
 };
 use crate::reserved::ReservedOnes;
 use crate::tag::{CA_PMT, CA_PMT_REPLY};
-use crate::wire::be_u16;
 use alloc::vec::Vec;
 use broadcast_core::len::need_in;
 use broadcast_core::{Parse, Serialize};
@@ -146,7 +145,7 @@ impl<'a> Parse<'a> for MsCaPmt<'a> {
         need_in(body, MS_CA_PMT_PREFIX, "ms ca_pmt prefix")?;
         let lts_id = body[MS_SET_LTS_ID_OFFSET];
         let list_management = CaPmtListManagement::from_u8(body[MS_SET_LIST_MANAGEMENT_OFFSET]);
-        let program_number = be_u16(body, MS_SET_PROGRAM_NUMBER_OFFSET);
+        let program_number = broadcast_core::wire::u16_at(body, MS_SET_PROGRAM_NUMBER_OFFSET);
         // reserved(3) + PMT_PID(13).
         let pmt_pid = Pid::from_wire_masked(
             (u16::from(body[MS_SET_PMT_PID_HIGH_OFFSET] & PMT_PID_HIGH_MASK) << u8::BITS)
@@ -299,7 +298,7 @@ impl<'a> Parse<'a> for MsCaPmtReply {
             crate::objects::parse_apdu_header(bytes, CA_PMT_REPLY, "ms ca_pmt_reply")?;
         need_in(body, MS_REPLY_PREFIX, "ms ca_pmt_reply prefix")?;
         let lts_id = body[MS_REPLY_LTS_ID_OFFSET];
-        let program_number = be_u16(body, MS_REPLY_PROGRAM_NUMBER_OFFSET);
+        let program_number = broadcast_core::wire::u16_at(body, MS_REPLY_PROGRAM_NUMBER_OFFSET);
         let version_number =
             (body[MS_REPLY_VERSION_OFFSET] >> VERSION_NUMBER_SHIFT) & VERSION_NUMBER_MASK;
         let current_next_indicator =
