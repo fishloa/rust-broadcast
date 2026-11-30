@@ -138,6 +138,9 @@ pub struct SrtCallerConfig {
     /// connection is dropped. `connect` and `write` are unused (the session
     /// performs no I/O of its own). Defaults: 3 s handshake, 5 s peer idle.
     pub timeouts: Timeouts,
+    /// The link's protocol cadence (handshake retransmit, Keep-Alive, key-material resend and
+    /// floor); default `srt_runtime::link::DEFAULT_CADENCE`.
+    pub cadence: srt_runtime::link::LinkCadence,
 }
 
 impl Default for SrtCallerConfig {
@@ -150,6 +153,7 @@ impl Default for SrtCallerConfig {
             timeouts: Timeouts::default()
                 .with_handshake(DEFAULT_HANDSHAKE_TIMEOUT)
                 .with_read_idle(DEFAULT_PEER_IDLE_TIMEOUT),
+            cadence: srt_runtime::link::DEFAULT_CADENCE,
         }
     }
 }

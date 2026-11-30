@@ -4,6 +4,8 @@ use alloc::vec::Vec;
 
 use url::Url;
 
+use crate::auth::TEST_LIMITS;
+
 use crate::auth::AuthState;
 use broadcast_common::stage::Timestamp;
 
@@ -20,7 +22,7 @@ fn set_cookie(line: &str) -> http::HeaderMap {
 
 fn state_with(origin: &str, line: &str) -> AuthState {
     let url = Url::parse(origin).unwrap();
-    let mut auth = AuthState::new(url.clone(), Vec::new());
+    let mut auth = AuthState::new(url.clone(), Vec::new(), TEST_LIMITS);
     auth.receive_cookies(&url, &set_cookie(line), Timestamp::from_micros(0));
     auth
 }
@@ -88,7 +90,7 @@ fn secure_domain_cookie_is_not_sent_over_http() {
 #[test]
 fn foreign_domain_cookie_is_refused() {
     let url = Url::parse(ORIGIN).unwrap();
-    let mut auth = AuthState::new(url.clone(), Vec::new());
+    let mut auth = AuthState::new(url.clone(), Vec::new(), TEST_LIMITS);
     for line in [
         "a=1; Domain=other.com",
         "a=1; Domain=b.example.com",
@@ -112,7 +114,7 @@ fn path_scope_still_applies_at_the_origin() {
 #[test]
 fn seeded_cookies_stay_host_only() {
     let url = Url::parse(ORIGIN).unwrap();
-    let mut auth = AuthState::new(url, Vec::new());
+    let mut auth = AuthState::new(url, Vec::new(), TEST_LIMITS);
     auth.seed_cookies(&[("s".to_string(), "1".to_string())]);
     assert_eq!(cookie_to(&mut auth, ORIGIN).as_deref(), Some("s=1"));
     assert_eq!(cookie_to(&mut auth, "https://b.example.com/"), None);

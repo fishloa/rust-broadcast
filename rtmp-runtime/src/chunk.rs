@@ -76,6 +76,28 @@ pub const MAX_CSIDS: usize = 64;
 /// completed bytes at a predictable number.
 pub const DEFAULT_MAX_IN_PROGRESS_BYTES: usize = 16 * 1024 * 1024;
 
+/// The three bounds [`ChunkAssembler`] holds a peer to, all chosen by the caller (see
+/// [`MAX_MESSAGE_LEN`], [`MAX_CSIDS`] and [`DEFAULT_MAX_IN_PROGRESS_BYTES`] for the values the
+/// crate's own sessions use by default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ChunkLimits {
+    /// Largest `message_length` (§5.3.1.2) buffered for one reassembled message; a larger one is
+    /// consumed without being buffered and reported through [`ChunkAssembler::take_damage`].
+    pub max_message_len: u32,
+    /// Most distinct chunk stream ids tracked at once.
+    pub max_csids: usize,
+    /// Total payload bytes buffered across every in-progress message (#1108/RTMP-W1).
+    pub max_in_progress_bytes: usize,
+}
+
+/// The limits [`ChunkAssembler::new`] and a default session use.
+pub const DEFAULT_CHUNK_LIMITS: ChunkLimits = ChunkLimits {
+    max_message_len: MAX_MESSAGE_LEN,
+    max_csids: MAX_CSIDS,
+    max_in_progress_bytes: DEFAULT_MAX_IN_PROGRESS_BYTES,
+};
+
 /// The 24-bit sentinel value that, in a Type 0/1/2 message header's
 /// `timestamp`/`timestamp delta` field, signals that the field does not carry
 /// the real value: the full 32-bit value instead follows in a 4-byte
@@ -736,9 +758,8 @@ pub struct ChunkAssembler {
     /// recomputed per chunk, and checked against `max_in_progress_bytes`
     /// before any reservation is made.
     in_progress_bytes: usize,
-    /// Ceiling for `in_progress_bytes` — see
-    /// [`DEFAULT_MAX_IN_PROGRESS_BYTES`].
-    max_in_progress_bytes: usize,
+    /// The caller's bounds, `max_in_progress_bytes` being the ceiling for `in_progress_bytes`.
+    limits: ChunkLimits,
     /// Reports for content this assembler skipped, in the order the skips
     /// happened. The caller drains them with [`Self::take_damage`] after
     /// each parse and hands each to its own policy: reassembly itself never
@@ -753,16 +774,23 @@ impl Default for ChunkAssembler {
 }
 
 impl ChunkAssembler {
-    /// New assembler, chunk size at the §5.3 default (128 bytes).
+    /// New assembler, chunk size at the §5.3 default (128 bytes), held to
+    /// [`DEFAULT_CHUNK_LIMITS`].
     #[must_use]
     pub fn new() -> Self {
+        Self::with_limits(DEFAULT_CHUNK_LIMITS)
+    }
+
+    /// New assembler, chunk size at the §5.3 default (128 bytes), held to the caller's `limits`.
+    #[must_use]
+    pub fn with_limits(limits: ChunkLimits) -> Self {
         Self {
             chunk_size: DEFAULT_CHUNK_SIZE,
             csids: BTreeMap::new(),
             pending: Vec::new(),
             cursor: 0,
             in_progress_bytes: 0,
-            max_in_progress_bytes: DEFAULT_MAX_IN_PROGRESS_BYTES,
+            limits,
             damage: Vec::new(),
         }
     }
@@ -791,7 +819,7 @@ impl ChunkAssembler {
     /// [`DEFAULT_MAX_IN_PROGRESS_BYTES`] for the default and its rationale.
     #[must_use]
     pub fn with_max_in_progress_bytes(mut self, max_in_progress_bytes: usize) -> Self {
-        self.max_in_progress_bytes = max_in_progress_bytes;
+        self.limits.max_in_progress_bytes = max_in_progress_bytes;
         self
     }
 
@@ -988,7 +1016,8 @@ impl ChunkAssembler {
     /// # Errors
     /// Same as [`push`](Self::push).
     pub fn next_message(&mut self) -> Result<Option<Message>> {
-        let max_in_progress_bytes = self.max_in_progress_bytes;
+        let limits = self.limits;
+        let max_in_progress_bytes = limits.max_in_progress_bytes;
         // #1108/RTMP-W1 defence-in-depth: cap the not-yet-parsed `pending`
         // receive buffer at twice the in-progress budget. The primary bound
         // is in `try_parse_one` below, which never buffers more than the
@@ -1018,7 +1047,7 @@ impl ChunkAssembler {
                     &mut self.csids,
                     self.chunk_size,
                     &mut self.in_progress_bytes,
-                    max_in_progress_bytes,
+                    limits,
                     &mut self.damage,
                 ) {
                     Ok(Some(parsed)) => {
@@ -1132,9 +1161,10 @@ impl ChunkAssembler {
         states: &mut BTreeMap<ChunkStreamId, CsidState>,
         chunk_size: ChunkSize,
         in_progress_bytes: &mut usize,
-        max_in_progress_bytes: usize,
+        limits: ChunkLimits,
         damage: &mut Vec<broadcast_core::damage::Damage>,
     ) -> Result<Option<ParsedChunk>> {
+        let max_in_progress_bytes = limits.max_in_progress_bytes;
         let bh = match BasicHeader::parse(buf) {
             Ok(bh) => bh,
             Err(RtmpError::BufferTooShort(..)) => return Ok(None),
@@ -1173,8 +1203,10 @@ impl ChunkAssembler {
         // unseen csids would otherwise grow `states` without bound (one
         // `CsidState`, each with its own payload buffer, per bogus csid).
         // Reject before the caller ever inserts a new entry for this csid.
-        if existing.is_none() && states.len() >= MAX_CSIDS {
-            return Err(RtmpError::TooManyChunkStreams { max: MAX_CSIDS });
+        if existing.is_none() && states.len() >= limits.max_csids {
+            return Err(RtmpError::TooManyChunkStreams {
+                max: limits.max_csids,
+            });
         }
 
         let rest = &buf[header_len..];
@@ -1393,7 +1425,7 @@ impl ChunkAssembler {
                 .saturating_add(resolved.message_length as usize)
                 > max_in_progress_bytes;
         let opens_discard =
-            starts_new && (resolved.message_length > MAX_MESSAGE_LEN || over_budget);
+            starts_new && (resolved.message_length > limits.max_message_len || over_budget);
         let continuing_discard = !starts_new && existing.is_some_and(|s| s.discarding != 0);
         if opens_discard || continuing_discard {
             let remaining = if opens_discard {

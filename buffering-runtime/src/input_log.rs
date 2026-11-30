@@ -530,6 +530,8 @@ config_keys! {
     TrackGranularity => "track_granularity", track_granularity: bool, flag_out, flag_in, "track_granularity";
     GranularityHold => "granularity_hold", granularity_hold: Duration, span_out, span_in, "granularity_hold_us";
     GranularityDecay => "granularity_decay", granularity_decay: Duration, span_out, span_in, "granularity_decay_us";
+    EventQueueCap => "event_queue_cap", event_queue_cap: usize, id_out, id_in, "event_queue_cap";
+    MaxTracks => "max_tracks", max_tracks: usize, id_out, id_in, "max_tracks";
 }
 broadcast_core::impl_spec_display!(ConfigKey);
 

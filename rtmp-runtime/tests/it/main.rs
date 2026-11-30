@@ -1,3 +1,4 @@
+mod caller_limits;
 mod chunk_size_ceiling;
 mod client_adapter;
 mod damage_report;

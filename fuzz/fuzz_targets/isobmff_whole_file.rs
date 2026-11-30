@@ -61,6 +61,7 @@ fn drive(data: &[u8]) -> Option<Run> {
             .with_total_len(Some(data.len() as u64))
             .with_order(SampleOrder::File)
             .with_mode(isobmff::Mode::Strict)
+            .with_carried_boxes(Some(data.len() as u64))
             .with_limits(fuzz_limits()),
     );
     let mut tracks = Vec::new();

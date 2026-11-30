@@ -4,6 +4,15 @@ All notable changes to this crate will be documented in this file.
 
 ## [Unreleased]
 
+### Breaking
+
+- `MediaTransport::new` takes a `MediaTransportBounds { epoch, max_remote_candidates }`: the clock origin the transport's timers count from is the caller's (it no longer reads `Instant::now()` at construction, #4432) and the remote-candidate cap is the caller's (`MediaTransportConfig::max_remote_candidates` and `with_max_remote_candidates` are gone, #4393). `MAX_REMOTE_CANDIDATES` remains as RFC 8445's recommended value.
+
+### Changed
+
+- The same-origin check is `broadcast_common::url_ref::same_origin` (#4437).
+
+
 ### Added
 
 - `ice_fragment`, the one model of the Trickle-ICE and ICE-restart SDP fragments a WHIP/WHEP `PATCH` carries (RFC 8840 §4.4, RFC 9725 §4.3): `parse_fragment` reads a fragment against `sdp::fragment_prelude`, `validate_trickle` decides whether it is an acceptable update for the session's ICE generation, `validate_restart` returns the peer's new credentials (refusing an empty or unchanged one before the `200` is sent, RFC 9725 §4.3.3), `render_restart_fragment` renders this side's answer, and `plan_restart` works the whole change out — peer credentials, candidates, this side's fresh credentials from a caller-supplied token source, and the answer — as a `RestartPlan`. `IceFragment` and `IceRestart` name the ufrags but never render a password in `Debug`; `ICE_UFRAG_LEN`/`ICE_PWD_LEN` are the lengths `plan_restart` asks for.

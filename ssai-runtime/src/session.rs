@@ -46,8 +46,16 @@ impl BreakState {
     }
 }
 
-/// The default bound on tracked sessions (see [`SessionStore::with_max_sessions`]).
-pub const DEFAULT_MAX_SESSIONS: usize = 65_536;
+/// The bounds a [`SessionStore`] holds, all chosen by the caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionLimits {
+    /// Sessions tracked at once (at least 1 is enforced).
+    pub max_sessions: usize,
+    /// `X-SNAP` plus `X-RESTRICT` identifiers one break's decision may carry.
+    pub max_decision_items: usize,
+    /// Bytes of the decision's `ID` and asset URI taken together.
+    pub max_decision_text_bytes: usize,
+}
 
 /// Per-session ad-break records.
 ///
@@ -55,8 +63,7 @@ pub const DEFAULT_MAX_SESSIONS: usize = 65_536;
 /// [`BreakState`] per session, per the module's design decision), so there
 /// is no per-peer *media* state to bound with a cursor count the way
 /// `media-plane`'s `Trunk` must. The store is nonetheless bounded: it holds at
-/// most [`DEFAULT_MAX_SESSIONS`] sessions (or the bound set by
-/// [`Self::with_max_sessions`]), and [`Self::begin_break`] for a new session id
+/// most [`SessionLimits::max_sessions`] sessions, and [`Self::begin_break`] for a new session id
 /// past that is [`Error::SessionStoreFull`], so a flood of distinct ids cannot
 /// grow it forever. This crate has no clock of its own: the caller feeds the
 /// time in with [`Self::advance`] and calls [`Self::expire_idle`] to drop
@@ -64,7 +71,7 @@ pub const DEFAULT_MAX_SESSIONS: usize = 65_536;
 #[derive(Debug, Clone)]
 pub struct SessionStore {
     sessions: BTreeMap<String, Tracked>,
-    max_sessions: usize,
+    limits: SessionLimits,
     now_us: u64,
 }
 
@@ -74,26 +81,17 @@ struct Tracked {
     touched_us: u64,
 }
 
-impl Default for SessionStore {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl SessionStore {
-    /// An empty store bounded at [`DEFAULT_MAX_SESSIONS`].
-    pub fn new() -> Self {
+    /// An empty store held to the caller's `limits`.
+    pub fn new(limits: SessionLimits) -> Self {
         SessionStore {
             sessions: BTreeMap::new(),
-            max_sessions: DEFAULT_MAX_SESSIONS,
+            limits: SessionLimits {
+                max_sessions: limits.max_sessions.max(1),
+                ..limits
+            },
             now_us: 0,
         }
-    }
-
-    /// Bounds the store at `max_sessions` tracked sessions (at least 1).
-    pub fn with_max_sessions(mut self, max_sessions: usize) -> Self {
-        self.max_sessions = max_sessions.max(1);
-        self
     }
 
     /// Moves the store's clock to `now` (the caller's own monotonic clock, the
@@ -120,16 +118,35 @@ impl SessionStore {
     /// [`Error::BreakAlreadyActive`] if the session already has an
     /// unresumed break — call [`Self::resume`] or [`Self::end`] first — and
     /// with [`Error::SessionStoreFull`] if `session_id` is new and the store
-    /// is at its bound.
+    /// is at its bound, and with [`Error::DecisionTooLarge`] if `state`'s
+    /// decision exceeds [`SessionLimits::max_decision_items`] or
+    /// [`SessionLimits::max_decision_text_bytes`].
     pub fn begin_break(&mut self, session_id: impl Into<String>, state: BreakState) -> Result<()> {
         let session_id = session_id.into();
+        let decision = &state.decision;
+        let items = decision.snap.len().saturating_add(decision.restrict.len());
+        if items > self.limits.max_decision_items {
+            return Err(Error::DecisionTooLarge {
+                what: "snap and restrict identifiers",
+                max: self.limits.max_decision_items,
+            });
+        }
+        let uri = match &decision.asset {
+            crate::decision::AssetSource::Uri(u) | crate::decision::AssetSource::List(u) => u,
+        };
+        if decision.id.len().saturating_add(uri.len()) > self.limits.max_decision_text_bytes {
+            return Err(Error::DecisionTooLarge {
+                what: "id and asset uri bytes",
+                max: self.limits.max_decision_text_bytes,
+            });
+        }
         match self.sessions.get(&session_id) {
             Some(existing) if !existing.state.is_resumed() => {
                 return Err(Error::BreakAlreadyActive(session_id));
             }
-            None if self.sessions.len() >= self.max_sessions => {
+            None if self.sessions.len() >= self.limits.max_sessions => {
                 return Err(Error::SessionStoreFull {
-                    max: self.max_sessions,
+                    max: self.limits.max_sessions,
                 });
             }
             _ => {}
@@ -191,6 +208,12 @@ mod tests {
     use crate::splice::condition_splice_point;
     use broadcast_common::clock33::Clock33;
 
+    const TEST_LIMITS: SessionLimits = SessionLimits {
+        max_sessions: 65_536,
+        max_decision_items: 64,
+        max_decision_text_bytes: 4096,
+    };
+
     fn splice_point() -> ConditionedSplicePoint {
         condition_splice_point(
             Clock33::try_new(1_000).unwrap(),
@@ -202,7 +225,7 @@ mod tests {
 
     #[test]
     fn begin_get_resume_end_lifecycle() {
-        let mut store = SessionStore::new();
+        let mut store = SessionStore::new(TEST_LIMITS);
         assert!(store.is_empty());
 
         let decision = AdBreakDecision::single_asset("b1", "https://x/a.m3u8");
@@ -223,7 +246,7 @@ mod tests {
 
     #[test]
     fn cannot_begin_a_break_while_one_is_already_active() {
-        let mut store = SessionStore::new();
+        let mut store = SessionStore::new(TEST_LIMITS);
         let decision = AdBreakDecision::single_asset("b1", "https://x/a.m3u8");
         store
             .begin_break("s1", BreakState::new(decision.clone(), splice_point()))
@@ -237,7 +260,7 @@ mod tests {
 
     #[test]
     fn begin_break_is_allowed_again_after_resume() {
-        let mut store = SessionStore::new();
+        let mut store = SessionStore::new(TEST_LIMITS);
         let decision = AdBreakDecision::single_asset("b1", "https://x/a.m3u8");
         store
             .begin_break("s1", BreakState::new(decision.clone(), splice_point()))
@@ -253,14 +276,14 @@ mod tests {
 
     #[test]
     fn resume_without_an_active_break_errors() {
-        let mut store = SessionStore::new();
+        let mut store = SessionStore::new(TEST_LIMITS);
         let err = store.resume("nope", splice_point()).unwrap_err();
         assert!(matches!(err, Error::NoActiveBreak(ref s) if s == "nope"));
     }
 
     #[test]
     fn resume_on_an_already_resumed_break_keeps_the_first_point() {
-        let mut store = SessionStore::new();
+        let mut store = SessionStore::new(TEST_LIMITS);
         let decision = AdBreakDecision::single_asset("b1", "https://x/a.m3u8");
         store
             .begin_break("s1", BreakState::new(decision, splice_point()))
@@ -279,7 +302,10 @@ mod tests {
 
     #[test]
     fn the_store_is_bounded_and_existing_sessions_still_begin_breaks() {
-        let mut store = SessionStore::new().with_max_sessions(2);
+        let mut store = SessionStore::new(SessionLimits {
+            max_sessions: 2,
+            ..TEST_LIMITS
+        });
         let decision = AdBreakDecision::single_asset("b1", "https://x/a.m3u8");
         for id in ["a", "b"] {
             store
@@ -299,7 +325,7 @@ mod tests {
 
     #[test]
     fn expire_idle_drops_only_sessions_untouched_for_longer_than_the_ttl() {
-        let mut store = SessionStore::new();
+        let mut store = SessionStore::new(TEST_LIMITS);
         let decision = AdBreakDecision::single_asset("b1", "https://x/a.m3u8");
         store.advance(Timestamp::from_micros(1_000));
         store
@@ -319,5 +345,43 @@ mod tests {
             0,
             "the clock never goes backwards"
         );
+    }
+
+    #[test]
+    fn the_decision_size_limits_are_the_callers() {
+        let mut store = SessionStore::new(SessionLimits {
+            max_decision_items: 1,
+            max_decision_text_bytes: 12,
+            ..TEST_LIMITS
+        });
+        let mut snapped = AdBreakDecision::single_asset("b", "u");
+        snapped.snap = alloc::vec![crate::SnapMode::Out, crate::SnapMode::In];
+        assert!(matches!(
+            store.begin_break("a", BreakState::new(snapped, splice_point())),
+            Err(Error::DecisionTooLarge { max: 1, .. })
+        ));
+        let long = AdBreakDecision::single_asset("b", "https://x/a.m3u8");
+        assert!(matches!(
+            store.begin_break("a", BreakState::new(long, splice_point())),
+            Err(Error::DecisionTooLarge { max: 12, .. })
+        ));
+        let fits = AdBreakDecision::single_asset("b", "https://x/a");
+        assert!(
+            store
+                .begin_break("a", BreakState::new(fits, splice_point()))
+                .is_ok()
+        );
+        assert!(store.is_empty() || store.len() == 1);
+    }
+
+    #[test]
+    fn no_session_limits_default() {
+        trait AmbiguousIfDefault<A> {
+            fn some_item() {}
+        }
+        impl<T> AmbiguousIfDefault<()> for T {}
+        impl<T: Default> AmbiguousIfDefault<u8> for T {}
+        <SessionLimits as AmbiguousIfDefault<_>>::some_item();
+        <SessionStore as AmbiguousIfDefault<_>>::some_item();
     }
 }

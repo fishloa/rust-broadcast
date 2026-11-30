@@ -34,7 +34,16 @@ fn digest() -> Credentials {
 }
 
 fn digest_verifier() -> Verifier {
-    Verifier::new(digest(), REALM).expect("OS random source")
+    Verifier::digest(
+        USER,
+        PASSWORD,
+        REALM,
+        broadcast_auth::DigestLimits {
+            nonce_lifetime: std::time::Duration::from_secs(3600),
+            nc_capacity: 65_536,
+        },
+    )
+    .expect("OS random source")
 }
 
 fn config(credentials: Credentials) -> WebRtcClientConfig {

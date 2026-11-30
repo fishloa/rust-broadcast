@@ -725,6 +725,7 @@ async fn whep_post_inner(
             parsed.remote_fingerprint.clone(),
         ),
         Timestamp::ZERO,
+        crate::webrtc_session::transport_bounds(),
     )
     .map_err(|e| MultimuxError::Connect {
         reason: format!("whep: build media transport: {e}"),
@@ -2052,6 +2053,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
                 OFFER_FINGERPRINT.into(),
             ),
             Timestamp::ZERO,
+            crate::webrtc_session::transport_bounds(),
         )
         .unwrap();
         let control = SessionControl::new();
@@ -2381,6 +2383,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
                 OFFER_FINGERPRINT.into(),
             ),
             Timestamp::ZERO,
+            crate::webrtc_session::transport_bounds(),
         )
         .unwrap();
         let from: SocketAddr = "127.0.0.1:9".parse().unwrap();

@@ -341,7 +341,9 @@ async fn adapter_sends_the_configured_tc_url_in_connect() {
                 if message.message_type_id != MessageTypeId::CommandAmf0 {
                     continue;
                 }
-                let command = Command::parse(&message.payload).expect("command");
+                let command =
+                    Command::parse(&message.payload, rtmp_runtime::amf0::DEFAULT_AMF0_LIMITS)
+                        .expect("command");
                 if command.name == "connect" {
                     return Some(command);
                 }
