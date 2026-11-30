@@ -257,6 +257,7 @@ const SERDE_FIELDS: usize = 12;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::string::ToString;
     use isobmff::dovi::*;
 
     fn framed(body: &[u8]) -> Vec<u8> {
