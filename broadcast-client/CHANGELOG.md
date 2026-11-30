@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- ABR selection is `broadcast_common::abr`: `Config::variant_policy` is an
+  `abr::Policy`, and the DASH and Smooth sources convert their qualities into
+  `abr::Variant` for the one `choose_variant`. The HTTP/RTSP/WHIP AVC
+  completion is `transmux::complete_avc_config` and the fMP4 segment demux
+  `transmux::segment_demux::SegmentDemux` (issue #4244).
+
 ### Added
 
 - `Config::healthy_connection` and `TsHttpConfig::healthy_connection` (with `with_healthy_connection`): how long a connection must stay up before its retry series restarts from its first step, defaulting to `events::DEFAULT_HEALTHY_CONNECTION` (30 s). `source::fetch::retry::ReconnectTimer` now drives `broadcast_common::backoff::ConnectionState`, the workspace's one reconnect state, and takes the span.

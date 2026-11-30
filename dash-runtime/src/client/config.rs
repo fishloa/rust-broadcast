@@ -185,8 +185,12 @@ pub struct PullLimitsError {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct PullLimits {
-    /// Representation and AdaptationSet selection policy.
-    pub policy: crate::selection::Policy,
+    /// Video Representation selection limits ([`abr::Policy`]).
+    pub policy: broadcast_common::abr::Policy,
+    /// Preferred audio language (BCP 47); the first AdaptationSet whose
+    /// `@lang` matches by prefix and whose Role is not
+    /// `commentary`/`description` is chosen, else Role `main`, else the first.
+    pub preferred_audio_language: Option<String>,
     /// MPD parse bounds; `limits.max_bytes` is the MPD body cap.
     pub limits: broadcast_dash::limits::Limits,
     /// Largest accepted init, index or segment body, bytes.
@@ -205,7 +209,8 @@ pub struct PullLimits {
 impl Default for PullLimits {
     fn default() -> Self {
         Self {
-            policy: crate::selection::Policy::default(),
+            policy: broadcast_common::abr::Policy::default(),
+            preferred_audio_language: None,
             limits: broadcast_dash::limits::Limits::default(),
             max_segment_bytes: DEFAULT_MAX_SEGMENT_BYTES,
             max_inflight_segments: DEFAULT_MAX_INFLIGHT_SEGMENTS,

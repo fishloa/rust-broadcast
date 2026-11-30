@@ -9,12 +9,10 @@
 //! the player as the reader's one [`DemuxEvent::Damage`]; the demuxer's
 //! [`DemuxEvent::InputDegraded`] signal only marks the segment as damaged.
 
-use broadcast_common::stage::{Stage, Timestamp};
-use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
-use transmux::{DemuxEvent, InputDegradation, Sample, TrackId, TrackSpec};
+use transmux::segment_demux::{ProtectedTracks, SegmentOutput};
+use transmux::{Sample, TrackId, TrackSpec};
 
-/// One demuxed track: its identity/config plus the segment's samples. Smooth
-/// owns this per-segment shape; `transmux` has no whole-track type.
+/// One demuxed track: its identity/config plus the segment's samples.
 pub(crate) struct Track {
     pub(crate) spec: TrackSpec,
     pub(crate) samples: Vec<Sample>,
@@ -26,15 +24,11 @@ impl Track {
     }
 }
 
-/// A stream's demux stage, with the track set it has resolved so far.
+/// A stream's demux stage: [`SegmentDemux`] over this module's [`Track`]
+/// shape, with the track set it has resolved so far.
 pub(crate) struct SegmentDemux {
-    init: Vec<u8>,
-    stage: Mp4Demux,
-    specs: Vec<(TrackId, TrackSpec)>,
-    poisoned: Option<transmux::Error>,
-    /// Reports the reader published while the init segment was read; they
-    /// belong to the first media segment's output.
-    init_damage: Vec<broadcast_core::damage::Damage>,
+    demux: transmux::segment_demux::SegmentDemux,
+    specs: Vec<TrackSpec>,
 }
 
 /// The tracks and samples one fed segment produced.
@@ -49,13 +43,10 @@ impl SegmentDemux {
     /// A stage fed `init` once, as one unit. Every later [`Self::segment`]
     /// call feeds one media segment under that init.
     pub(crate) fn new(init: &[u8]) -> Result<Self, transmux::Error> {
-        let (stage, init_damage) = Self::open_with_damage(init)?;
+        let demux = transmux::segment_demux::SegmentDemux::new(init, ProtectedTracks::Keep)?;
         Ok(Self {
-            init: init.to_vec(),
-            stage,
-            specs: Vec::new(),
-            poisoned: None,
-            init_damage,
+            specs: demux.init_tracks(),
+            demux,
         })
     }
 
@@ -65,113 +56,37 @@ impl SegmentDemux {
     /// stage is rebuilt from the same init, so the next segment demuxes
     /// normally.
     pub(crate) fn segment(&mut self, body: &[u8]) -> Result<DemuxedSegment, transmux::Error> {
-        if let Some(error) = &self.poisoned {
-            return Err(error.clone());
-        }
-        let fed = self
-            .stage
-            .feed(Mp4Input::Next(body), Timestamp::ZERO)
-            .and_then(|()| self.stage.feed(Mp4Input::SegmentEnd, Timestamp::ZERO));
-        match fed {
-            Ok(()) => {
-                let segment = self.collect();
-                if segment.damaged {
-                    self.restart();
-                }
-                Ok(segment)
-            }
-            Err(error) => {
-                self.restart();
-                Err(error)
-            }
-        }
+        let SegmentOutput {
+            tracks,
+            damaged,
+            damage,
+            ..
+        } = self.demux.segment(body)?;
+        self.observe(tracks, damaged, damage)
     }
 
-    fn open(init: &[u8]) -> Result<Mp4Demux, transmux::Error> {
-        Self::open_with_damage(init).map(|(stage, _)| stage)
-    }
-
-    /// Like [`Self::open`], but keeps the damage the reader reported while it
-    /// read the init instead of discarding it.
-    fn open_with_damage(
-        init: &[u8],
-    ) -> Result<(Mp4Demux, Vec<broadcast_core::damage::Damage>), transmux::Error> {
-        let mut stage = Mp4Demux::sequential(Mp4DemuxConfig::default());
-        stage.feed(Mp4Input::Next(init), Timestamp::ZERO)?;
-        stage.feed(Mp4Input::SegmentEnd, Timestamp::ZERO)?;
-        let mut damage = Vec::new();
-        while let Some(event) = stage.poll() {
-            if let DemuxEvent::Damage(report) = event {
-                damage.push(report);
-            }
-        }
-        Ok((stage, damage))
-    }
-
-    fn restart(&mut self) {
-        match Self::open(&self.init) {
-            Ok(stage) => {
-                self.stage = stage;
-                self.specs.clear();
-            }
-            Err(error) => self.poisoned = Some(error),
-        }
-    }
-
-    fn collect(&mut self) -> DemuxedSegment {
-        let mut samples: Vec<(TrackId, Vec<Sample>)> = Vec::new();
-        let mut damaged = false;
-        let mut damage = core::mem::take(&mut self.init_damage);
-        while let Some(event) = self.stage.poll() {
-            match event {
-                DemuxEvent::TrackAdded(spec) => match self.position(spec.track_id) {
-                    Some(at) => self.specs[at].1 = spec,
-                    None => self.specs.push((spec.track_id, spec)),
-                },
-                DemuxEvent::TrackUpdated(spec) => {
-                    if let Some(at) = self.position(spec.track_id) {
-                        self.specs[at].1 = spec;
-                    }
-                }
-                DemuxEvent::Sample {
-                    track_id, sample, ..
-                } => match samples.iter_mut().find(|(id, _)| *id == track_id) {
-                    Some((_, track_samples)) => track_samples.push(sample),
-                    None => samples.push((track_id, vec![sample])),
-                },
-                DemuxEvent::InputDegraded { kind, .. } => {
-                    if matches!(
-                        kind,
-                        InputDegradation::MalformedUnit { .. }
-                            | InputDegradation::TruncatedUnit { .. }
-                    ) {
-                        damaged = true;
-                    }
-                }
-                DemuxEvent::Damage(report) => damage.push(report),
-                _ => {}
-            }
-        }
+    fn observe(
+        &mut self,
+        samples: Vec<(TrackId, Vec<Sample>)>,
+        damaged: usize,
+        damage: Vec<broadcast_core::damage::Damage>,
+    ) -> Result<DemuxedSegment, transmux::Error> {
         let tracks = self
             .specs
             .iter()
-            .map(|(id, spec)| {
+            .map(|spec| {
                 let taken = samples
                     .iter()
-                    .position(|(sample_id, _)| sample_id == id)
-                    .map(|at| samples.swap_remove(at).1)
+                    .position(|(id, _)| *id == spec.track_id)
+                    .map(|at| samples[at].1.clone())
                     .unwrap_or_default();
                 Track::new(spec.clone(), taken)
             })
             .collect();
-        DemuxedSegment {
+        Ok(DemuxedSegment {
             tracks,
-            damaged,
+            damaged: damaged > 0,
             damage,
-        }
-    }
-
-    fn position(&self, id: TrackId) -> Option<usize> {
-        self.specs.iter().position(|(spec_id, _)| *spec_id == id)
+        })
     }
 }

@@ -7,6 +7,22 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- `VariantPolicy` is deleted: the master-playlist limits are
+  `broadcast_common::abr::Policy` now (`HlsClientConfig::variant_policy` and
+  `with_variant_policy` take it; `max_bandwidth` is a `u64` and
+  `supported_codecs` an `Option<Vec<String>>`), and `hls_runtime::client::VariantPolicy`
+  is a one-release alias of it. `choose_variant` moved to
+  `broadcast_common::abr::choose_variant` over `[abr::Variant]` (re-exported
+  from `hls_runtime::client` unchanged).
+- `VariantInfo` carries its declaration as `abr::Variant` in a `variant` field
+  instead of the `bandwidth`, `average_bandwidth`, `resolution` and `codecs`
+  fields (`with_resolution_opt`/`with_codecs_opt`/`with_audio_group_opt` attach
+  an optional declaration); `MasterSelection` adds `variant`, the chosen
+  variant's declaration, and the fMP4 path demuxes through
+  `transmux::segment_demux::SegmentDemux` instead of its own stage (issue #4244).
+
 ### Changed
 
 - The client reads HLS syntax only through `broadcast-hls` (#4233): the key in effect at each `#EXT-X-MAP` comes from `MediaPlaylist::keys_at_maps`, the `KEYFORMAT` of a carried key tag from `SessionKey::effective_keyformat` over `MediaSegment::key_tags`, and the Multivariant-or-Media decision from `PlaylistKind::of`. The line scans and the one-segment probe playlists they parsed are deleted; behaviour is unchanged.

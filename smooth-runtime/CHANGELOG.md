@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The Smooth fragment demux is `transmux::segment_demux::SegmentDemux`: this
+  crate's own `Mp4Demux` event fold is deleted and the stage's output adapted
+  to the origin's and client's track shape (issue #4244).
+
 ### Added
 
 - `Dropped::damage` (public) and one report alongside every drop: a manifest

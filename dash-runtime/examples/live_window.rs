@@ -15,10 +15,11 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use broadcast_common::abr::Policy;
 use broadcast_common::bounded::{Limit, read_file_bounded};
 use dash_runtime::address::{PlanOptions, plan_representation};
 use dash_runtime::mpd::{Mpd, PresentationType};
-use dash_runtime::selection::{Policy, select};
+use dash_runtime::selection::select;
 use dash_runtime::timing::datetime::parse_xs_datetime;
 use dash_runtime::timing::live_edge::{join_index, newest_complete, presentation_delay, window};
 
@@ -51,7 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(t) => parse_xs_datetime(&t)?.unix,
         None => mpd.publish_time.ok_or("no publishTime; pass --utc")?,
     };
-    let sel = select(&mpd, 0, &Policy::default());
+    let sel = select(&mpd, 0, &Policy::default(), None);
     let max_segment = mpd.max_segment_duration.unwrap_or(FALLBACK_SEGMENT);
     let tsb = mpd.time_shift_buffer_depth;
     let delay = presentation_delay(mpd.suggested_presentation_delay, max_segment, tsb, None);

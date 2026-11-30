@@ -22,7 +22,7 @@ use dash_runtime::client::{
 };
 use dash_runtime::error::MpdError;
 use dash_runtime::limits::Limits;
-use dash_runtime::selection::{DropReason, Policy};
+use dash_runtime::selection::DropReason;
 use hls_runtime::client::{MasterSelection, RenditionInfo, VariantInfo};
 use transmux::{TrackId, TrackSpec};
 use url::Url;
@@ -262,15 +262,8 @@ impl DashSource {
         seed: u64,
     ) -> Result<Self, crate::Error> {
         let mut pull = PullLimits::default();
-        pull.policy = Policy::default();
-        pull.policy.max_bandwidth = config.variant_policy.max_bandwidth.map(u64::from);
-        pull.policy.max_height = config.variant_policy.max_height;
-        pull.policy.codec_prefixes = config
-            .variant_policy
-            .supported_codecs
-            .clone()
-            .unwrap_or_default();
-        pull.policy.preferred_audio_language = config.preferred_audio_language.clone();
+        pull.policy = config.variant_policy.clone();
+        pull.preferred_audio_language = config.preferred_audio_language.clone();
         pull.limits = Limits::default();
         pull.limits.max_bytes = config.max_manifest_bytes;
         pull.max_segment_bytes = config.max_segment_bytes;
@@ -1461,7 +1454,7 @@ fn skipped_kind(track_id: Option<u32>, fourcc: String) -> ErrorKind {
 }
 
 fn master_selection(selection: &ManifestSelection) -> MasterSelection {
-    let variants = selection
+    let variants: Vec<VariantInfo> = selection
         .variants
         .iter()
         .filter(|v| {
@@ -1471,12 +1464,10 @@ fn master_selection(selection: &ManifestSelection) -> MasterSelection {
         })
         .map(|v| {
             let uri = v.init_url.as_deref().and_then(|url| Url::parse(url).ok());
-            let mut info = VariantInfo::new(uri, v.bandwidth);
-            info.resolution = v.resolution;
-            info.codecs = v.codecs.clone();
-            info.audio_group = v.audio_group.clone();
-            info.subtitles_group = None;
-            info
+            VariantInfo::new(uri, v.bandwidth)
+                .with_resolution_opt(v.resolution)
+                .with_codecs_opt(v.codecs.clone())
+                .with_audio_group_opt(v.audio_group.clone())
         })
         .collect();
     let renditions = selection
@@ -1495,9 +1486,14 @@ fn master_selection(selection: &ManifestSelection) -> MasterSelection {
             info
         })
         .collect();
+    let chosen = selection.chosen.unwrap_or(0);
     MasterSelection {
+        chosen,
+        variant: variants
+            .get(chosen)
+            .map(|v| v.variant.clone())
+            .unwrap_or_default(),
         variants,
-        chosen: selection.chosen.unwrap_or(0),
         renditions,
     }
 }

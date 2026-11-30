@@ -1862,6 +1862,9 @@ pub const TABLE: &[Crate] = &[
         // a data-carrying ADT whose variants hold arbitrary payloads (a static label
         // would be lossy and add nothing — use the typed variant instead).
         skip: &[
+            // `segment_demux::ProtectedTracks`: the caller's policy for a sample-encrypted
+            // track (`Report`/`Keep`), a library option, not a spec code.
+            "ProtectedTracks",
             // `mp4_demux::Mp4Input`: a data-carrying input ADT (`At { offset, bytes }`,
             // `Next(&[u8])`, `Eof`), the stage's own drive vocabulary, not a spec code.
             "Mp4Input",

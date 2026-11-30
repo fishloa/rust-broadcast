@@ -56,6 +56,8 @@ mod output;
 mod url;
 
 pub use action::{Action, BlockingReload, KeyId, PlaylistRequest, ResourceId};
-pub use engine::{HlsClient, HlsClientConfig, SkipReason, choose_variant};
+pub use broadcast_common::abr::Policy as VariantPolicy;
+pub use broadcast_common::abr::choose_variant;
+pub use engine::{HlsClient, HlsClientConfig, SkipReason};
 pub use error::{Error, Result};
-pub use output::{MasterSelection, Output, RenditionInfo, VariantInfo, VariantPolicy};
+pub use output::{MasterSelection, Output, RenditionInfo, VariantInfo};

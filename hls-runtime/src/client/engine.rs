@@ -1,7 +1,6 @@
 //! [`HlsClient`] — the sans-IO caller-driven engine.
 
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
-use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use container_probe::segment;
@@ -20,15 +19,16 @@ use broadcast_hls::{
     MediaSegment, OpenSegment, ParseDiagnosticKind, PlaylistKind, PreloadHintType,
 };
 use isobmff::cenc::KEY_LEN;
-use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 use transmux::sample_aes::{BLOCK_LEN, aes128_decrypt_segment};
-use transmux::{AbandonReason, DemuxEvent, InputDegradation, Sample, StreamingTsDemux, TrackSpec};
+use transmux::segment_demux::{ProtectedTracks, SegmentDemux, SegmentOutput};
+use transmux::{DemuxEvent, Sample, StreamingTsDemux, TrackSpec};
 
 use super::action::{Action, BlockingReload, KeyId, ResourceId};
 use super::error::{Error, Result};
-use super::output::{MasterSelection, Output, RenditionInfo, VariantInfo, VariantPolicy};
+use super::output::{MasterSelection, Output, RenditionInfo, VariantInfo};
 use super::url;
-use broadcast_common::stage::{Stage, Timestamp};
+use broadcast_common::abr;
+use broadcast_common::stage::Timestamp;
 use broadcast_common::units::MILLIS_PER_SEC;
 
 /// Movie timescale of the init segment synthesized for classic TS-segment
@@ -68,11 +68,6 @@ const MAX_PENDING_ERRORS: usize = 256;
 /// issue #2815).
 const MAX_INIT_SLOTS: usize = 64;
 
-/// Bytes handed to one streaming MP4 `feed` of a Part/Segment body: the stage
-/// holds this piece plus the one fragment it is resolving, so the client's own
-/// buffer never grows to the body's length.
-const DEMUX_FEED_BYTES: usize = 64 * 1024;
-
 /// Longest the non-blocking reload cadence may wait, however large the
 /// untrusted `EXT-X-TARGETDURATION` says the target duration is.
 const MAX_RELOAD_WAIT_MS: u64 = 60_000;
@@ -88,69 +83,6 @@ impl core::fmt::Debug for TsDemuxState {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("TsDemuxState(StreamingTsDemux)")
     }
-}
-
-/// [`Mp4Demux`] with a `Debug` impl (the transmux type has none), so
-/// [`HlsClient`] can keep deriving it.
-struct Mp4DemuxState(Mp4Demux);
-
-impl core::fmt::Debug for Mp4DemuxState {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str("Mp4DemuxState(Mp4Demux)")
-    }
-}
-
-/// A forward-only streaming MP4 stage holding `plain`, the Media
-/// Initialization Section every following Part/Segment continues.
-fn start_demux(plain: &[u8]) -> core::result::Result<Mp4Demux, transmux::Error> {
-    let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::default());
-    demux.feed(Mp4Input::Next(plain), Timestamp::ZERO)?;
-    demux.feed(Mp4Input::SegmentEnd, Timestamp::ZERO)?;
-    Ok(demux)
-}
-
-/// The sample-entry four-CC and reason [`Output::TrackSkipped`] reports for a
-/// track the demuxer abandoned.
-fn abandoned_track(reason: AbandonReason) -> (String, String) {
-    match reason {
-        AbandonReason::UnsupportedSampleEntry { fourcc, detail } => {
-            let fourcc = String::from_utf8_lossy(&fourcc).into_owned();
-            let text = match detail {
-                Some(detail) => format!("sample entry '{fourcc}' rejected: {detail}"),
-                None => format!(
-                    "sample entry '{fourcc}' has no CodecConfig reconstruction in this crate"
-                ),
-            };
-            (fourcc, text)
-        }
-        AbandonReason::UnsupportedCodec => (
-            String::from("unknown"),
-            String::from("sample entry 'unknown' has no CodecConfig reconstruction in this crate"),
-        ),
-        AbandonReason::MalformedTrack { expected } => (
-            String::from("unknown"),
-            format!("unexpected box: expected {expected}"),
-        ),
-        other => (String::from("unknown"), String::from(other.name())),
-    }
-}
-
-/// A track with `TrackSpec::protection` is CENC/CBCS-protected: this client
-/// decrypts AES-128 HLS segments only, never sample-level encryption, so the
-/// track is reported and left out.
-fn encrypted_data_track(spec: &transmux::TrackSpec) -> Option<AbandonReason> {
-    spec.protection.as_ref()?;
-    let fourcc = if spec.config.is_audio() {
-        *b"enca"
-    } else {
-        *b"encv"
-    };
-    Some(AbandonReason::UnsupportedSampleEntry {
-        fourcc,
-        detail: Some(String::from(
-            "CENC/CBCS sample encryption is not supported by this client",
-        )),
-    })
 }
 
 /// `usize` index -> `u64` (lossless on every supported target; saturates
@@ -246,10 +178,7 @@ struct InitSlot {
     skipped_reported: BTreeSet<(Option<u32>, String)>,
     /// The one streaming MP4 stage this init feeds, kept across every Part and
     /// Segment of its map-run.
-    demux: Option<Mp4DemuxState>,
-    /// Events the stage produced while it was fed this init, replayed before
-    /// the first Part/Segment's own.
-    init_events: Vec<DemuxEvent>,
+    demux: Option<SegmentDemux>,
     /// The stage's error from reading this init, if it could not.
     demux_error: Option<transmux::Error>,
     /// Track specs the stage has announced for this init.
@@ -470,7 +399,7 @@ broadcast_core::impl_spec_display!(SkipReason);
 pub struct HlsClient {
     playlist_url: Url,
     base_override: Option<Url>,
-    variant_policy: VariantPolicy,
+    variant_policy: abr::Policy,
     limits: Limits,
     /// Caller-supplied ceiling on one PID's in-progress PES buffer in the
     /// classic-TS demuxer; `None` is unlimited.
@@ -582,66 +511,6 @@ pub struct HlsClient {
     draining_msn: Option<broadcast_hls::MediaSequence>,
 }
 
-/// Choose a variant index according to the policy: the highest-bandwidth variant the policy
-/// allows, else the lowest-bandwidth one when it allows none; `0` for an empty list.
-#[must_use]
-pub fn choose_variant(variants: &[VariantInfo], policy: &VariantPolicy) -> usize {
-    if variants.is_empty() {
-        return 0;
-    }
-    let mut candidates: Vec<usize> = Vec::new();
-    for (i, v) in variants.iter().enumerate() {
-        let mut ok = true;
-        if let Some(max_bw) = policy.max_bandwidth
-            && v.bandwidth > u64::from(max_bw)
-        {
-            ok = false;
-        }
-        if ok
-            && let Some(max_h) = policy.max_height
-            && let Some(res) = v.resolution
-            && res.1 > max_h
-        {
-            ok = false;
-        }
-        if ok
-            && let Some(supported) = &policy.supported_codecs
-            && let Some(codecs) = &v.codecs
-        {
-            for entry in codecs.split(',') {
-                let entry = entry.trim();
-                if entry.is_empty() {
-                    continue;
-                }
-                if !supported.iter().any(|s| entry.starts_with(s)) {
-                    ok = false;
-                    break;
-                }
-            }
-        }
-        if ok {
-            candidates.push(i);
-        }
-    }
-    if !candidates.is_empty() {
-        let mut best = candidates[0];
-        for &i in &candidates[1..] {
-            if variants[i].bandwidth > variants[best].bandwidth {
-                best = i;
-            }
-        }
-        best
-    } else {
-        let mut best = 0usize;
-        for i in 1..variants.len() {
-            if variants[i].bandwidth < variants[best].bandwidth {
-                best = i;
-            }
-        }
-        best
-    }
-}
-
 /// What an [`HlsClient`] is configured by: the playlist it follows and how it
 /// chooses variants.
 #[derive(Debug, Clone)]
@@ -650,7 +519,7 @@ pub struct HlsClientConfig {
     /// The Media (or Master) Playlist URL to follow.
     pub playlist_url: Url,
     /// How a Master Playlist's variant is chosen.
-    pub variant_policy: VariantPolicy,
+    pub variant_policy: abr::Policy,
     /// The URL relative playlist URIs resolve against until the first playlist
     /// response says otherwise; `None` resolves against `playlist_url`.
     pub playlist_base: Option<Url>,
@@ -676,11 +545,11 @@ pub struct HlsClientConfig {
 }
 
 impl HlsClientConfig {
-    /// A config following `playlist_url` with the default [`VariantPolicy`].
+    /// A config following `playlist_url` with the default [`abr::Policy`].
     pub fn new(playlist_url: Url) -> Self {
         HlsClientConfig {
             playlist_url,
-            variant_policy: VariantPolicy::default(),
+            variant_policy: abr::Policy::default(),
             playlist_base: None,
             limits: Limits::default(),
             max_pes_unit_bytes: None,
@@ -705,7 +574,7 @@ impl HlsClientConfig {
 
     /// Replace [`HlsClientConfig::variant_policy`].
     #[must_use]
-    pub fn with_variant_policy(mut self, variant_policy: VariantPolicy) -> Self {
+    pub fn with_variant_policy(mut self, variant_policy: abr::Policy) -> Self {
         self.variant_policy = variant_policy;
         self
     }
@@ -1093,10 +962,12 @@ impl HlsClient {
                 };
                 variants.push(VariantInfo {
                     uri: Url::parse(&resolved).ok(),
-                    bandwidth: u64::from(v.bandwidth),
-                    average_bandwidth: v.average_bandwidth,
-                    resolution: v.resolution,
-                    codecs: v.codecs.clone(),
+                    variant: abr::Variant::new_declared(
+                        abr::Bandwidth::from(v.bandwidth),
+                        v.average_bandwidth,
+                        v.resolution,
+                        v.codecs.clone(),
+                    ),
                     audio_group: v.audio.clone(),
                     subtitles_group: v.subtitles.clone(),
                 });
@@ -1116,8 +987,15 @@ impl HlsClient {
                     },
                 });
             }
-            let chosen = choose_variant(&variants, &self.variant_policy);
+            let chosen = abr::choose_variant(
+                &variants
+                    .iter()
+                    .map(|v| v.variant.clone())
+                    .collect::<Vec<_>>(),
+                &self.variant_policy,
+            );
             let selection = MasterSelection {
+                variant: variants[chosen].variant.clone(),
                 variants,
                 chosen,
                 renditions,
@@ -1631,7 +1509,6 @@ impl HlsClient {
                 bytes: None,
                 skipped_reported: BTreeSet::new(),
                 demux: None,
-                init_events: Vec::new(),
                 demux_error: None,
                 specs: Vec::new(),
                 tracks_known: false,
@@ -2596,60 +2473,17 @@ impl HlsClient {
         self.resolve_byte_range(url, &Some(br))
     }
 
-    /// Start a fresh streaming MP4 stage on `plain` for `slot`, replaying the
-    /// track announcements a re-read of the init makes.
+    /// Start a fresh streaming MP4 stage on `plain` for `slot`.
     fn install_demux(&mut self, slot: InitId, plain: &[u8]) {
         let Some(state) = self.inits.get_mut(&slot) else {
             return;
         };
         state.demux = None;
         state.demux_error = None;
-        state.init_events.clear();
-        match start_demux(plain) {
-            Ok(mut demux) => {
-                while let Some(event) = demux.poll() {
-                    if !matches!(event, DemuxEvent::InputDegraded { .. }) {
-                        state.init_events.push(event);
-                    }
-                }
-                state.demux = Some(Mp4DemuxState(demux));
-            }
+        match SegmentDemux::new(plain, ProtectedTracks::Keep) {
+            Ok(demux) => state.demux = Some(demux),
             Err(err) => state.demux_error = Some(err),
         }
-    }
-
-    /// Replace the stage of `slot` with a fresh one over its held init, so a
-    /// segment that could not be demuxed costs only itself.
-    fn restart_demux(&mut self, slot: InitId) {
-        let Some(plain) = self.inits.get(&slot).and_then(|s| s.bytes.clone()) else {
-            return;
-        };
-        self.install_demux(slot, &plain);
-    }
-
-    /// Feed one Part/Segment body to `slot`'s stage and close the unit: the
-    /// body goes in [`DEMUX_FEED_BYTES`] pieces, so the stage's buffer holds a
-    /// piece plus the one fragment it is resolving, never the whole body.
-    fn feed_segment(
-        &mut self,
-        slot: InitId,
-        bytes: &[u8],
-    ) -> core::result::Result<(), transmux::Error> {
-        let Some(state) = self.inits.get_mut(&slot) else {
-            return Err(transmux::Error::InvalidInput("no init slot for the stage"));
-        };
-        if let Some(source) = state.demux_error.clone() {
-            return Err(source);
-        }
-        let Some(demux) = state.demux.as_mut() else {
-            return Err(transmux::Error::InvalidInput(
-                "no streaming MP4 stage for the init",
-            ));
-        };
-        for chunk in bytes.chunks(DEMUX_FEED_BYTES) {
-            demux.0.feed(Mp4Input::Next(chunk), Timestamp::ZERO)?;
-        }
-        demux.0.feed(Mp4Input::SegmentEnd, Timestamp::ZERO)
     }
 
     fn demux_and_emit(&mut self, id: ResourceId, bytes: &[u8]) -> Result<()> {
@@ -2661,75 +2495,55 @@ impl HlsClient {
         if segment::progressive_movie(bytes) {
             return Err(Error::NotFragmented { id });
         }
-        let fed = self.feed_segment(slot, bytes);
-        if let Err(source) = fed {
-            self.restart_demux(slot);
-            return Err(Error::Demux { id, source });
-        }
+        let folded = {
+            let state = self
+                .inits
+                .get_mut(&slot)
+                .ok_or(Error::InitNotYetAvailable { id })?;
+            if let Some(source) = state.demux_error.clone() {
+                return Err(Error::Demux { id, source });
+            }
+            let Some(demux) = state.demux.as_mut() else {
+                return Err(Error::Demux {
+                    id,
+                    source: transmux::Error::InvalidInput("no streaming MP4 stage for the init"),
+                });
+            };
+            match demux.segment(bytes) {
+                Ok(folded) => folded,
+                Err(source) => return Err(Error::Demux { id, source }),
+            }
+        };
         let (specs, damaged, abandoned, samples, damage_reports) = {
             let state = self
                 .inits
                 .get_mut(&slot)
                 .ok_or(Error::InitNotYetAvailable { id })?;
-            let mut events = core::mem::take(&mut state.init_events);
-            if let Some(demux) = state.demux.as_mut() {
-                while let Some(event) = demux.0.poll() {
-                    events.push(event);
-                }
-            }
-            let mut samples: BTreeMap<TrackId, Vec<Sample>> = BTreeMap::new();
-            let mut damaged = 0usize;
-            let mut damage_reports: Vec<broadcast_core::damage::Damage> = Vec::new();
-            let mut abandoned: Vec<(Option<TrackId>, AbandonReason)> = Vec::new();
-            for event in events {
-                match event {
-                    DemuxEvent::TrackAdded(spec) | DemuxEvent::TrackUpdated(spec) => {
-                        state.tracks_known = true;
-                        if let Some(reason) = encrypted_data_track(&spec) {
-                            state
-                                .specs
-                                .retain(|existing| existing.track_id != spec.track_id);
-                            abandoned.push((Some(spec.track_id), reason));
-                            continue;
-                        }
-                        match state
-                            .specs
-                            .iter_mut()
-                            .find(|existing| existing.track_id == spec.track_id)
-                        {
-                            Some(existing) => *existing = spec,
-                            None => state.specs.push(spec),
-                        }
-                    }
-                    DemuxEvent::TrackAbandoned {
-                        track_id, reason, ..
-                    } => {
-                        state.tracks_known = true;
-                        abandoned.push((track_id, reason));
-                    }
-                    DemuxEvent::Sample {
-                        track_id, sample, ..
-                    } => {
-                        samples.entry(track_id).or_default().push(sample);
-                    }
-                    DemuxEvent::InputDegraded { kind, .. } => {
-                        if matches!(
-                            kind,
-                            InputDegradation::MalformedUnit { .. }
-                                | InputDegradation::TruncatedUnit { .. }
-                        ) {
-                            damaged = damaged.saturating_add(1);
-                        }
-                    }
-                    // The one report the reader publishes, forwarded as it
-                    // arrived so its location, track and cause survive.
-                    DemuxEvent::Damage(damage) => damage_reports.push(damage),
-                    _ => {}
+            let SegmentOutput {
+                tracks,
+                damaged,
+                skipped: abandoned,
+                damage: damage_reports,
+                init_tracks,
+                ..
+            } = folded;
+            for spec in init_tracks {
+                state.tracks_known = true;
+                match state
+                    .specs
+                    .iter_mut()
+                    .find(|existing| existing.track_id == spec.track_id)
+                {
+                    Some(existing) => *existing = spec,
+                    None => state.specs.push(spec),
                 }
             }
             let mut specs = state.specs.clone();
             specs.sort_by_key(|spec| spec.track_id);
-            samples.retain(|track_id, _| specs.iter().any(|spec| spec.track_id == *track_id));
+            let samples: BTreeMap<TrackId, Vec<Sample>> = tracks
+                .into_iter()
+                .filter(|(track_id, _)| specs.iter().any(|spec| spec.track_id == *track_id))
+                .collect();
             (specs, damaged, abandoned, samples, damage_reports)
         };
         self.note_durations(&samples, &specs);
@@ -2742,9 +2556,9 @@ impl HlsClient {
                 skipped: damaged,
             });
         }
-        for (track_id, reason) in abandoned {
-            let (fourcc, reason) = abandoned_track(reason);
-            let key = (track_id.map(TrackId::value), fourcc.clone());
+        for skipped in abandoned {
+            let track_id = skipped.track_id;
+            let key = (track_id.map(TrackId::value), skipped.fourcc.clone());
             let first = self
                 .inits
                 .get_mut(&slot)
@@ -2752,8 +2566,8 @@ impl HlsClient {
             if first {
                 self.pending_outputs.push_back(Output::TrackSkipped {
                     track_id,
-                    fourcc,
-                    reason,
+                    fourcc: skipped.fourcc,
+                    reason: skipped.reason,
                 });
             }
         }
@@ -3379,6 +3193,7 @@ impl HlsClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::format;
     use alloc::vec;
     use transmux::sample_aes::aes128_encrypt_segment;
 
@@ -4120,7 +3935,6 @@ mod tests {
                 bytes: None,
                 skipped_reported: BTreeSet::new(),
                 demux: None,
-                init_events: Vec::new(),
                 demux_error: None,
                 specs: Vec::new(),
                 tracks_known: false,

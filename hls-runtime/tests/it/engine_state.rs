@@ -1,12 +1,12 @@
 //! Audit 21 finding 55 (issue #2950): the scheduling accessors, variant
 //! choice at its bandwidth boundary, origin-restart detection and the
 //! preload-hint prefetch, driven purely through the public API.
+use broadcast_common::abr::Variant;
 use broadcast_common::range::ByteSpan;
 use broadcast_hls::MediaSequence;
 use core::num::NonZeroU64;
 use hls_runtime::client::{
-    Action, HlsClient, HlsClientConfig, Output, ResourceId, VariantInfo, VariantPolicy,
-    choose_variant,
+    Action, HlsClient, HlsClientConfig, Output, ResourceId, VariantPolicy, choose_variant,
 };
 use url::Url;
 
@@ -133,12 +133,11 @@ fn set_playlist_base_governs_relative_segment_resolution() {
 #[test]
 fn choose_variant_treats_the_bandwidth_cap_as_inclusive() {
     let variants = [
-        VariantInfo::new(None, 1_000_000),
-        VariantInfo::new(None, 2_000_000),
-        VariantInfo::new(None, 4_000_000),
+        Variant::new(1_000_000),
+        Variant::new(2_000_000),
+        Variant::new(4_000_000),
     ];
-    let cap =
-        |bits: u64| VariantPolicy::default().with_max_bandwidth(u32::try_from(bits).expect("fits"));
+    let cap = |bits: u64| VariantPolicy::default().with_max_bandwidth(bits);
     assert_eq!(
         choose_variant(&variants, &cap(2_000_000)),
         1,
@@ -151,10 +150,7 @@ fn choose_variant_treats_the_bandwidth_cap_as_inclusive() {
     );
     assert_eq!(choose_variant(&variants, &cap(4_000_000)), 2);
 
-    let none_allowed = [
-        VariantInfo::new(None, 4_000_000),
-        VariantInfo::new(None, 4_000_000),
-    ];
+    let none_allowed = [Variant::new(4_000_000), Variant::new(4_000_000)];
     assert_eq!(
         choose_variant(&none_allowed, &cap(1)),
         0,

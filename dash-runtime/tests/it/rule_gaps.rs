@@ -5,10 +5,11 @@
 
 use core::time::Duration;
 
+use broadcast_common::abr::Policy;
 use dash_runtime::client::{DashConfig, PullLimits};
 use dash_runtime::mpd::Mpd;
 use dash_runtime::mpd::urls::BaseCandidate;
-use dash_runtime::selection::{DropReason, Policy, SetClass, classify, select};
+use dash_runtime::selection::{DropReason, SetClass, classify, select};
 use dash_runtime::timing::live_edge::{join_time, oldest_in_window};
 use dash_runtime::timing::period::{PeriodKind, period_timings};
 use dash_runtime::timing::utc_timing::{Exchange, UTC_BODY_MAX_BYTES, UtcScheme, sample_from_body};
@@ -228,7 +229,7 @@ fn a_protected_set_needs_an_unprotected_alternative_in_the_same_group_and_class(
                 set(sibling, &[("plain", 2, "")])
             )),
         );
-        let s = select(&m, 0, &Policy::default());
+        let s = select(&m, 0, &Policy::default(), None);
         assert_eq!(
             s.dropped.iter().find(|d| d.set == 0).map(|d| d.reason),
             Some(expected),
@@ -252,7 +253,7 @@ fn a_protected_set_without_a_group_has_no_alternative() {
             )
         )),
     );
-    let s = select(&m, 0, &Policy::default());
+    let s = select(&m, 0, &Policy::default(), None);
     assert!(
         s.dropped
             .iter()
