@@ -124,6 +124,10 @@ use webrtc_runtime::sdp::{
 };
 use webrtc_runtime::whip::server::{Event as WhipEvent, WhipSession};
 
+/// Loss signals the depacketiser keeps between two `feed` calls; the session drains them after
+/// every packet, so this only bounds one packet's worth.
+const MAX_PENDING_LOSS_EVENTS: usize = 64;
+
 /// The `avcC` record's `lengthSizeMinusOne` for the AVCC-style 4-byte NAL
 /// length prefix [`RtpStreamDepacketiser::push`] emits
 /// (ISO/IEC 14496-15:2017 §5.3.4.1.1).
@@ -1210,7 +1214,8 @@ impl WhipIngestSession {
             transmux::rtp::RtpMediaKind::H264,
             spec.config.clone(),
             spec.timescale,
-        )]);
+        )])
+        .with_max_loss_events(std::num::NonZeroUsize::new(MAX_PENDING_LOSS_EVENTS));
         let control = SessionControl::new();
         WhipIngestSession {
             socket: Arc::new(
@@ -1294,7 +1299,8 @@ impl WhipIngestSession {
         WhipIngestSession {
             socket: admitted.socket,
             media: parking_lot::Mutex::new(Some(admitted.media)),
-            depacketiser: RtpStreamDepacketiser::new(tracks),
+            depacketiser: RtpStreamDepacketiser::new(tracks)
+                .with_max_loss_events(std::num::NonZeroUsize::new(MAX_PENDING_LOSS_EVENTS)),
             pt_to_track,
             clock_rate_by_track,
             captured,
@@ -1392,6 +1398,23 @@ impl WhipIngestSession {
     }
 }
 
+impl WhipIngestSession {
+    fn report_losses(&mut self) {
+        let mut lost = 0u64;
+        while let Some(event) = self.depacketiser.poll_loss_event() {
+            lost = lost.saturating_add(u64::from(matches!(
+                event,
+                transmux::RtpLossEvent::SequenceGap { .. }
+                    | transmux::RtpLossEvent::DamagedAccessUnit { .. }
+                    | transmux::RtpLossEvent::DroppedAccessUnit { .. }
+            )));
+        }
+        if lost > 0 {
+            tracing::warn!(lost, "whip: RTP loss reported by the depacketiser");
+        }
+    }
+}
+
 impl Stage for WhipIngestSession {
     type In<'a> = &'a [u8];
     type Out = SessionEvent;
@@ -1415,6 +1438,7 @@ impl Stage for WhipIngestSession {
         for sample in samples {
             self.observe_sample(TrackId::new(track_id.value()), sample);
         }
+        self.report_losses();
         Ok(())
     }
 
@@ -1435,6 +1459,7 @@ impl Stage for WhipIngestSession {
                 self.observe_sample(track_id, sample);
             }
         }
+        self.report_losses();
         Ok(())
     }
 

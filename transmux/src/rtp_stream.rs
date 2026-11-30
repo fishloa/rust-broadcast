@@ -192,6 +192,7 @@ use broadcast_common::{Demand, Stage, Timestamp};
 use broadcast_core::Parse;
 use broadcast_core::Serialize;
 use broadcast_core::timescale::Timescale;
+use core::num::NonZeroUsize;
 use rtp_packet::{MIN_SEQUENTIAL, RTP_SEQ_MOD_PLUS_ONE, ReorderBuffer, SeqValidity, SeqVerdict};
 
 /// Number of fractional-second units in the 32.32 fixed-point NTP timestamp
@@ -752,8 +753,31 @@ pub struct RtpStreamDepacketiser {
     /// Loss/reorder signals raised by [`Self::push`]/[`Self::flush`],
     /// drained via [`Self::poll_loss_event`] — see the module docs' "Loss
     /// and reorder detection" section.
-    loss_events: VecDeque<RtpLossEvent>,
+    loss_events: LossLog,
     rejected_sender_reports: u64,
+}
+
+/// The pending [`RtpLossEvent`]s, optionally capped by the caller: past the cap the oldest
+/// event goes and is counted, never lost without trace.
+#[derive(Debug, Default)]
+struct LossLog {
+    events: VecDeque<RtpLossEvent>,
+    max: Option<NonZeroUsize>,
+    dropped: u64,
+}
+
+impl LossLog {
+    fn push_back(&mut self, event: RtpLossEvent) {
+        if self.max.is_some_and(|max| self.events.len() >= max.get()) {
+            self.events.pop_front();
+            self.dropped = self.dropped.saturating_add(1);
+        }
+        self.events.push_back(event);
+    }
+
+    fn pop_front(&mut self) -> Option<RtpLossEvent> {
+        self.events.pop_front()
+    }
 }
 
 /// Unwrap a 32-bit wire RTP timestamp against the last unwrapped value.
@@ -965,7 +989,7 @@ fn with_duration(mut sample: Sample, duration: Option<u32>) -> Sample {
 /// derivation (video only; see [`crate::rtp_dts`]).
 fn derive_dts(
     st: &mut TrackState,
-    loss_events: &mut VecDeque<RtpLossEvent>,
+    loss_events: &mut LossLog,
     track_id: TrackId,
     raw: Vec<Sample>,
     finish: bool,
@@ -1078,7 +1102,7 @@ impl RtpStreamDepacketiser {
         Self {
             tracks,
             stage_ready: VecDeque::new(),
-            loss_events: VecDeque::new(),
+            loss_events: LossLog::default(),
             rejected_sender_reports: 0,
         }
     }
@@ -1109,6 +1133,20 @@ impl RtpStreamDepacketiser {
             .iter_mut()
             .find(|(id, _)| *id == track_id)
             .map(|(_, st)| st)
+    }
+
+    /// Cap the pending loss/reorder signals at `max` (`None`, the default, keeps every one):
+    /// past it the oldest is dropped and counted in [`Self::dropped_loss_events`], so a
+    /// caller that never calls [`Self::poll_loss_event`] holds a bounded queue.
+    #[must_use]
+    pub fn with_max_loss_events(mut self, max: Option<NonZeroUsize>) -> Self {
+        self.loss_events.max = max;
+        self
+    }
+
+    /// How many loss/reorder signals the [`Self::with_max_loss_events`] cap discarded.
+    pub fn dropped_loss_events(&self) -> u64 {
+        self.loss_events.dropped
     }
 
     /// Drain the next pending loss/reorder signal, if any (FIFO across every
@@ -1383,7 +1421,7 @@ impl RtpStreamDepacketiser {
     /// one bad packet in a released batch never aborts the packets after it.
     fn push_one(
         st: &mut TrackState,
-        loss_events: &mut VecDeque<RtpLossEvent>,
+        loss_events: &mut LossLog,
         track_id: TrackId,
         rtp_packet: Vec<u8>,
         out: &mut Vec<Sample>,
@@ -1459,7 +1497,7 @@ impl RtpStreamDepacketiser {
     /// caller's processing of any packets still to come.
     fn drain_complete_or_discard(
         st: &mut TrackState,
-        loss_events: &mut VecDeque<RtpLossEvent>,
+        loss_events: &mut LossLog,
         track_id: TrackId,
         out: &mut Vec<Sample>,
     ) {
@@ -1518,7 +1556,7 @@ impl RtpStreamDepacketiser {
 
     fn drain_pending(
         st: &mut TrackState,
-        loss_events: &mut VecDeque<RtpLossEvent>,
+        loss_events: &mut LossLog,
         track_id: TrackId,
         out: &mut Vec<Sample>,
     ) -> Result<()> {
@@ -1580,7 +1618,7 @@ impl RtpStreamDepacketiser {
     /// the window can resolve.
     fn resolve_window(
         st: &mut TrackState,
-        loss_events: &mut VecDeque<RtpLossEvent>,
+        loss_events: &mut LossLog,
         track_id: TrackId,
         out: &mut Vec<Sample>,
         drain_all: bool,
@@ -1654,7 +1692,7 @@ impl RtpStreamDepacketiser {
     /// delta to this AU's timestamp.
     fn drain_complete(
         st: &mut TrackState,
-        loss_events: &mut VecDeque<RtpLossEvent>,
+        loss_events: &mut LossLog,
         track_id: TrackId,
         out: &mut Vec<Sample>,
     ) -> Result<()> {
