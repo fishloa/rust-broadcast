@@ -16,7 +16,6 @@ use broadcast_common::wire_enum;
 use broadcast_core::{Parse, Serialize};
 
 use super::BYTE_MASK_U32;
-use crate::packet::be_u16;
 
 wire_enum! {
     /// Sub-part variety per §5.2.12 Table 13.
@@ -185,7 +184,7 @@ impl<'a> Parse<'a> for FefSubPartPayload<'a> {
             ));
         }
 
-        let variety = SubpartVariety::try_from(be_u16(hdr, VARIETY_OFFSET))?;
+        let variety = SubpartVariety::try_from(broadcast_core::wire::u16_at(hdr, VARIETY_OFFSET))?;
 
         // rfu2: byte 11 (8 bits) + byte 12 [7:6] (2 bits) = 10 bits — must be 0
         if hdr[RFU2_BYTE_OFFSET] != 0 || (hdr[LENGTH_HIGH_OFFSET] & RFU2_PREFIX_MASK != 0) {
@@ -207,8 +206,8 @@ impl<'a> Parse<'a> for FefSubPartPayload<'a> {
 
         Ok(FefSubPartPayload {
             fef_idx: hdr[0],
-            tx_identifier: be_u16(hdr, TX_IDENTIFIER_OFFSET),
-            subpart_idx: be_u16(hdr, SUBPART_IDX_OFFSET),
+            tx_identifier: broadcast_core::wire::u16_at(hdr, TX_IDENTIFIER_OFFSET),
+            subpart_idx: broadcast_core::wire::u16_at(hdr, SUBPART_IDX_OFFSET),
             subpart_variety: variety,
             subpart_length,
             subpart_data: rest,

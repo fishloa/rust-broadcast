@@ -13,7 +13,6 @@ use super::fef_null::{
     S1_MASK, S1_S2_RFU_MASK, S1_SHIFT, S1Field, S2_FIELD1_SHIFT, S2_MASK, S2_MIXED_FLAG_MASK,
     S2Field1,
 };
-use crate::packet::be_u16;
 
 /// FEF part: composite payload (type 0x32) per ETSI TS 102 773 §5.2.11.
 ///
@@ -110,7 +109,7 @@ impl<'a> Parse<'a> for FefCompositePayload {
             fef_idx: hdr[0],
             s1_field: S1Field::try_from((hdr[S1_S2_BYTE_OFFSET] >> S1_SHIFT) & S1_MASK)?,
             s2_field: hdr[S1_S2_BYTE_OFFSET] & S2_MASK,
-            num_subparts: be_u16(hdr, NUM_SUBPARTS_OFFSET),
+            num_subparts: broadcast_core::wire::u16_at(hdr, NUM_SUBPARTS_OFFSET),
         })
     }
 }
