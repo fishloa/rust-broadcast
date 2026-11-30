@@ -224,14 +224,14 @@ impl Serialize for TrackEncryptionBox {
 /// grouping type `seig` maps to it, in place of the track's `tenc` defaults
 /// (key rotation).
 ///
-/// The entry repeats the `tenc` fields after its own reserved byte (no
-/// transcription of this entry is in `private/specs-verified/`; the `tenc`
-/// syntax is `private/specs-verified/mpeg/transmux/codec/cenc-23001-7.md`):
-/// `reserved`, `crypt_byte_block`/`skip_byte_block`, `isProtected`,
-/// `Per_Sample_IV_Size`, `KID`, then `constant_IV_size` and `constant_IV`
-/// when `isProtected` is 1 and `Per_Sample_IV_Size` is 0. Layout checked
-/// against the `seig` entries of MPEG's file-format conformance files and the
-/// suite's own dumps of them. Bytes past the last field are carried.
+/// De facto layout; no published definition held. ISO/IEC 23001-7 is not
+/// held, so the layout is the one recorded, with its evidence, in
+/// `private/specs-verified/de-facto/isobmff/seig-sample-encryption-group.md`
+/// (section 1): checked against real files of MPEG's file-format conformance
+/// suite and the suite's own dumps of them. After a reserved byte, its field
+/// order matches `tenc`'s. Only the single-key form is read: an entry whose
+/// first byte has bit 7 set (the multi-key form, not evidenced) is refused.
+/// Bytes past the last field are carried.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
@@ -396,8 +396,8 @@ impl Serialize for SampleEncryptionGroupEntry {
 }
 
 /// The top bit of a `seig` entry's first byte: set in the multi-key form,
-/// whose keys follow as a counted list (checked against the conformance
-/// suite's `mkey` files), which this crate does not type.
+/// which this crate does not type (not evidenced; see the de facto note
+/// cited on [`SampleEncryptionGroupEntry`], section 4).
 const SEIG_MULTI_KEY_FLAG: u8 = 0x80;
 /// Offset of the crypt/skip byte in a `seig` entry.
 const SEIG_PATTERN_OFFSET: usize = 1;

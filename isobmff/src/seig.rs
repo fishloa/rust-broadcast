@@ -1,6 +1,8 @@
 //! Which `seig` sample group entry (ISO/IEC 23001-7) describes a sample's
 //! key and IV parameters: the `sbgp`/`sgpd` mapping of ISO/IEC 14496-12:2026
-//! §8.9.2 to §8.9.4, at track (`stbl`) and fragment (`traf`) level.
+//! §8.9.2 to §8.9.4, at track (`stbl`) and fragment (`traf`) level. The
+//! entry's layout is de facto, recorded with its evidence in
+//! `private/specs-verified/de-facto/isobmff/seig-sample-encryption-group.md`.
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;

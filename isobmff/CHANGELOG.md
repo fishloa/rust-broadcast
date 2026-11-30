@@ -10,9 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `cenc::SampleEncryptionGroupEntry`, the `seig` sample group entry (ISO/IEC
-  23001-7: crypt/skip pattern, `isProtected`, per-sample IV size, KID,
-  constant IV, trailing bytes carried), parsed and written back byte for byte;
-  the multi-key form is refused as unsupported. `SampleRef::encryption_group`
+  23001-7, not held: a de facto layout checked against MPEG's conformance files
+  and recorded with its evidence in
+  `private/specs-verified/de-facto/isobmff/seig-sample-encryption-group.md`;
+  crypt/skip pattern, `isProtected`, per-sample IV size, KID, constant IV,
+  trailing bytes carried), parsed and written back byte for byte; the
+  multi-key form, not evidenced, is refused as unsupported. `SampleRef::encryption_group`
   names the entry whose key replaces the track's `tenc` for that sample, from
   the `sbgp`/`sgpd` of the `stbl` or `traf` (fragment-local indexes above
   0x10000, `default_group_description_index`, ISO/IEC 14496-12:2026 §8.9.4),
