@@ -1156,20 +1156,15 @@ impl InbandDisplayTagger {
 
     /// Observe one access unit and set its display tag.
     pub(crate) fn tag(&mut self, sample: &mut Sample) {
-        // Convert length-prefixed -> Annex B for observation only; sample bytes
-        // stay unchanged. A malformed length prefix must not panic and leaves
+        // Observe the length-prefixed NAL units in place; sample bytes stay
+        // unchanged. A malformed length prefix must not panic and leaves
         // the previous tag in place.
         let length_size =
             nal_length_size(&self.config).unwrap_or(broadcast_bitstream::annexb::NAL_LENGTH_SIZE);
         if let Ok(nals) =
             broadcast_bitstream::annexb::iter_length_prefixed_nals_with(&sample.data, length_size)
         {
-            let mut annexb = Vec::with_capacity(sample.data.len());
-            for nal in nals {
-                annexb.extend_from_slice(&[0, 0, 0, 1]);
-                annexb.extend_from_slice(nal);
-            }
-            let _ = self.tracker.observe(&annexb);
+            let _ = self.tracker.observe_nals(nals);
         }
         let raw_state = self.tracker.state().cloned();
         let display_arc = match raw_state {
@@ -1518,7 +1513,7 @@ pub(crate) fn normalise_nal_lengths(length_size: usize, sample: &mut Sample) -> 
         return Ok(());
     }
     let data = broadcast_bitstream::annexb::normalise_nal_length_size(&sample.data, length_size)?;
-    sample.data = data.into();
+    sample.data = data.into_owned().into();
     Ok(())
 }
 

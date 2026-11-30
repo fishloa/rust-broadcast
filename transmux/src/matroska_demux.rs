@@ -451,7 +451,8 @@ impl TrackState {
             let duration = u32::try_from(delta.max(0)).unwrap_or(u32::MAX);
             let data = match self.nal_length_size {
                 Some(size) => match normalise_nal_length_size(&data, size) {
-                    Ok(normalised) => Bytes::from(normalised),
+                    Ok(alloc::borrow::Cow::Borrowed(_)) => data.clone(),
+                    Ok(alloc::borrow::Cow::Owned(normalised)) => Bytes::from(normalised),
                     Err(_) => {
                         out.push_back(DemuxEvent::input_degraded(
                             Some(id),

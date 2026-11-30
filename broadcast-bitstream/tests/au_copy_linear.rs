@@ -30,7 +30,9 @@ fn a_large_open_nal_is_not_copied_on_every_push() {
         }
         splitter.finish();
     });
-    let produced: usize = core::iter::from_fn(|| splitter.pop()).map(|au| au.len()).sum();
+    let produced: usize = core::iter::from_fn(|| splitter.pop())
+        .map(|au| au.len())
+        .sum();
     assert!(produced >= NAL_BYTES - START_CODE.len());
     assert!(
         snapshot.bytes <= COPY_FACTOR * NAL_BYTES,

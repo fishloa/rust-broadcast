@@ -12,6 +12,7 @@
 //! `rbsp_stop_one_bit`, so it is non-zero) are dropped, making the length form
 //! canonical and the length→Annex B→length round-trip byte-identical.
 
+use alloc::borrow::Cow;
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::need_in;
@@ -239,20 +240,19 @@ pub fn iter_length_prefixed_nals_with(lp: &[u8], length_size: usize) -> Result<V
 /// The size-4 case is not a blind pass-through: the framing is still walked
 /// ([`iter_length_prefixed_nals_with`]), so a sample whose declared lengths
 /// overrun the buffer is an error for every length size — the caller can then
-/// trust that a `Ok` result is a well-formed access unit. The bytes are
-/// re-emitted (a copy, as the return type requires); no length size is
-/// special-cased away.
+/// trust that a `Ok` result is a well-formed access unit. A 4-byte input is
+/// already canonical and is returned borrowed; only a 1- or 2-byte input is
+/// rewritten into a new buffer.
 ///
 /// `length_size` must be 1, 2 or 4 — 3 (a 3-byte length) is reserved by
 /// §5.3.3 and is rejected.
 ///
 /// Recorded exception to the no-raw-byte rule: a stream-format converter
 /// produces bytes.
-pub fn normalise_nal_length_size(au: &[u8], length_size: usize) -> Result<Vec<u8>> {
+pub fn normalise_nal_length_size(au: &[u8], length_size: usize) -> Result<Cow<'_, [u8]>> {
     let nals = iter_length_prefixed_nals_with(au, length_size)?;
     if length_size == NAL_LENGTH_SIZE {
-        // Already canonical, but the framing walk above has validated it.
-        return Ok(au.to_vec());
+        return Ok(Cow::Borrowed(au));
     }
     let total: usize = nals.iter().map(|n| NAL_LENGTH_SIZE + n.len()).sum();
     let mut out = Vec::with_capacity(total);
@@ -262,7 +262,7 @@ pub fn normalise_nal_length_size(au: &[u8], length_size: usize) -> Result<Vec<u8
         out.extend_from_slice(&len.to_be_bytes());
         out.extend_from_slice(nal);
     }
-    Ok(out)
+    Ok(Cow::Owned(out))
 }
 
 /// Convert a length-prefixed (4-byte) buffer back into an Annex B byte stream,
@@ -511,7 +511,7 @@ mod tests {
         let au = [0x00, 0x03, 0xAA, 0xBB, 0xCC, 0x00, 0x02, 0xDD, 0xEE];
         let out = normalise_nal_length_size(&au, 2).expect("2-byte AU normalises");
         assert_eq!(
-            out,
+            &*out,
             [
                 0x00, 0x00, 0x00, 0x03, 0xAA, 0xBB, 0xCC, // NAL 1
                 0x00, 0x00, 0x00, 0x02, 0xDD, 0xEE, // NAL 2
@@ -542,7 +542,7 @@ mod tests {
     fn normalise_one_byte_lengths_to_four() {
         let au = [0x02, 0xAA, 0xBB];
         let out = normalise_nal_length_size(&au, 1).expect("1-byte AU normalises");
-        assert_eq!(out, [0x00, 0x00, 0x00, 0x02, 0xAA, 0xBB]);
+        assert_eq!(&*out, [0x00, 0x00, 0x00, 0x02, 0xAA, 0xBB]);
     }
 
     /// A 4-byte source is returned byte-identical, but its framing is still
@@ -551,9 +551,11 @@ mod tests {
     #[test]
     fn normalise_four_byte_validates_framing() {
         let well_formed = [0x00, 0x00, 0x00, 0x02, 0xAA, 0xBB];
-        assert_eq!(
-            normalise_nal_length_size(&well_formed, 4).unwrap(),
-            well_formed
+        let out = normalise_nal_length_size(&well_formed, 4).unwrap();
+        assert_eq!(&*out, well_formed);
+        assert!(
+            matches!(&out, Cow::Borrowed(borrowed) if core::ptr::eq(*borrowed, &well_formed[..])),
+            "a canonical access unit is borrowed, not copied"
         );
         // Declared length 0xFFFF with only 3 bytes present.
         assert!(matches!(
@@ -591,7 +593,7 @@ mod tests {
         ));
         // A zero-length NAL is legal framing (an empty NAL), not an error.
         let out = normalise_nal_length_size(&[0x00, 0x00], 2).unwrap();
-        assert_eq!(out, [0x00, 0x00, 0x00, 0x00]);
+        assert_eq!(&*out, [0x00, 0x00, 0x00, 0x00]);
     }
 
     /// `iter_length_prefixed_nals_with` accepts only 1, 2 and 4 (3 is reserved
