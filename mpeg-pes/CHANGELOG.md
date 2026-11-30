@@ -8,6 +8,8 @@
 
 ### Added
 
+- `PesPacket::announces_pts(bytes)`: whether a PES unit's flag bytes announce a PTS, answerable on the first transport packet of a PES whose header runs past it (#4398).
+
 - `ESCR_FIELD_LEN`: the 6-byte `ESCR` field width (ISO/IEC 13818-1 §2.4.3.7, Table 2-21) that `Escr`'s public constructors name, so their published signatures resolve to a documented constant.
 - `PesLength` (`Exact`/`Unbounded`) and `PesPacket::length`: the form `PES_packet_length` takes on the wire (ISO/IEC 13818-1 §2.4.3.7), set by the parser from the field and read by a caller that wants to reproduce it.
 - `PesPacket::set_unbounded_length`: write the unbounded `PES_packet_length = 0` form a transport-stream muxer uses for video, so a muxer frames its own PES headers through this crate instead of hand-building them.

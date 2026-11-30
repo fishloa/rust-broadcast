@@ -1242,6 +1242,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "dvb-si",
+ "mpeg-pes",
  "mpeg-ts",
  "serde",
  "test-fixtures",

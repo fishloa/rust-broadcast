@@ -11,6 +11,13 @@ use core::time::Duration;
 use dvb_conformance::ConformanceMonitor;
 use mpeg_ts::reader::PacketReader;
 
+/// Bytes one read asks the source for: this program's trade between syscall
+/// cost and memory.
+const READ_CHUNK_LEN: std::num::NonZeroUsize = match std::num::NonZeroUsize::new(1 << 20) {
+    Some(n) => n,
+    None => std::num::NonZeroUsize::MIN,
+};
+
 const INTER_PACKET_US: u64 = 40; // ~nominal spacing for the timing checks
 
 fn main() {
@@ -27,7 +34,7 @@ fn main() {
 
     let mut monitor = ConformanceMonitor::new();
     let mut total_events = 0usize;
-    for (i, pkt) in PacketReader::new(file).enumerate() {
+    for (i, pkt) in PacketReader::new(file, READ_CHUNK_LEN).enumerate() {
         let pkt = pkt.unwrap_or_else(|e| panic!("fixture read failed: {e}"));
         let t = Duration::from_micros(i as u64 * INTER_PACKET_US);
         total_events += monitor.feed(&pkt, t).len();

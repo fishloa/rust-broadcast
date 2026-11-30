@@ -13,6 +13,13 @@ use media_doctor::{
     Report, Scte35Check, SyncByteCheck,
 };
 use mpeg_ts::reader::PacketReader;
+
+/// Bytes one read asks the source for: this program's trade between syscall
+/// cost and memory.
+const READ_CHUNK_LEN: std::num::NonZeroUsize = match std::num::NonZeroUsize::new(1 << 20) {
+    Some(n) => n,
+    None => std::num::NonZeroUsize::MIN,
+};
 use test_alloc::ThreadCapped;
 
 /// Live-byte budget for the whole test: generous enough for generating the
@@ -66,7 +73,10 @@ fn a_big_ts_checks_under_a_fixed_budget() {
     // The two passes `media-doctor check` runs for a TS input: the PMT-declared
     // stream set, then every diagnostic fed one packet at a time.
     let mut collector = PmtStreamCollector::new();
-    for packet in PacketReader::new(File::open(&input).expect("generated file opens")) {
+    for packet in PacketReader::new(
+        File::open(&input).expect("generated file opens"),
+        READ_CHUNK_LEN,
+    ) {
         collector.feed(&packet.expect("a generated stream reads cleanly"));
     }
     let pmt = collector.finish();
@@ -85,7 +95,10 @@ fn a_big_ts_checks_under_a_fixed_budget() {
     ];
     let mut runner = DiagnosticRunner::new(diagnostics, &pmt);
     let mut report = Report::new();
-    for packet in PacketReader::new(File::open(&input).expect("generated file opens")) {
+    for packet in PacketReader::new(
+        File::open(&input).expect("generated file opens"),
+        READ_CHUNK_LEN,
+    ) {
         runner.feed(&packet.expect("a generated stream reads cleanly"));
     }
     runner.finish(&mut report);

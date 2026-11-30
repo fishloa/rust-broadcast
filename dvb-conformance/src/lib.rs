@@ -163,42 +163,6 @@ const INITIAL_TB_LEAK_RATE_BYTES_PER_SEC: u64 = 1_000_000;
 /// history, before the effective bitrate estimate exists (bytes per second).
 const BOOTSTRAP_TB_LEAK_RATE_BYTES_PER_SEC: u64 = 5_000_000;
 
-/// `stream_id`s whose PES packet has no optional header after
-/// `PES_packet_length` (ISO/IEC 13818-1 §2.4.3.7): program_stream_map,
-/// padding_stream, private_stream_2, ECM, EMM, DSMCC_stream,
-/// ITU-T H.222.1 type E and program_stream_directory.
-const PES_STREAM_IDS_WITHOUT_HEADER: [u8; 8] = [0xBC, 0xBE, 0xBF, 0xF0, 0xF1, 0xF2, 0xF8, 0xFF];
-/// Offset of `stream_id` within a PES packet.
-const PES_STREAM_ID_OFFSET: usize = 3;
-
-/// PES start-code prefix byte 0 (ISO/IEC 13818-1 §2.4.3.6, Table 2-21).
-const PES_PREFIX_0: u8 = 0x00;
-/// PES start-code prefix byte 1.
-const PES_PREFIX_1: u8 = 0x00;
-/// PES start-code prefix byte 2.
-const PES_PREFIX_2: u8 = 0x01;
-
-/// Offset of the PES header `marker_bits + flags` byte relative to the PES
-/// packet start (byte 6: `'10' + PES_scrambling_control + …`).
-const PES_FLAGS_OFFSET: usize = 6;
-
-/// Offset of `PTS_DTS_flags` within a PES packet (ISO/IEC 13818-1 §2.4.3.7,
-/// Table 2-21).
-const PES_PTS_DTS_FLAGS_OFFSET: usize = PES_FLAGS_OFFSET + 1;
-
-/// Shift extracting the `'10'` marker prefix from the PES flags byte.
-const PES_FLAGS_PREFIX_SHIFT: u32 = 6;
-
-/// The `'10'` marker prefix value of the PES flags byte.
-const PES_FLAGS_PREFIX: u8 = 0b10;
-
-/// Mask for the `PTS_DTS_flags` field within the PES header byte at offset 7
-/// (bits `[7:6]` — `0b10` means PTS present, `0b11` means PTS+DTS).
-const PES_PTS_DTS_FLAGS_MASK: u8 = 0b1100_0000;
-
-/// Value indicating PTS is present in `PTS_DTS_flags` (bit 7 set).
-const PES_PTS_PRESENT: u8 = 0b1000_0000;
-
 /// CAT `table_id` value (ISO/IEC 13818-1 §2.4.4.7).
 const CAT_TABLE_ID: u8 = dvb_si::table_id::TableId::Cat as u8;
 
@@ -2077,28 +2041,7 @@ impl ConformanceMonitor {
     /// Peeks the PES header on an elementary-stream PID for PTS_DTS_flags.
     /// Only checks PIDs that have been "armed" by seeing at least one PTS.
     fn check_pts(&mut self, pid: Pid, payload: &[u8], t: Duration) {
-        // PES start-code prefix: 00 00 01.
-        if payload.len() <= PES_PTS_DTS_FLAGS_OFFSET {
-            return;
-        }
-        if !payload.starts_with(&[PES_PREFIX_0, PES_PREFIX_1, PES_PREFIX_2]) {
-            return;
-        }
-
-        if PES_STREAM_IDS_WITHOUT_HEADER.contains(&payload[PES_STREAM_ID_OFFSET]) {
-            return;
-        }
-
-        // Byte 6: `'10' + flags` — the top two bits must be `10`.
-        let flags_byte = payload[PES_FLAGS_OFFSET];
-        if (flags_byte >> PES_FLAGS_PREFIX_SHIFT) != PES_FLAGS_PREFIX {
-            return;
-        }
-
-        // Byte 7: PTS_DTS_flags in bits `[7:6]`.
-        let pts_dts_flags = payload[PES_PTS_DTS_FLAGS_OFFSET] & PES_PTS_DTS_FLAGS_MASK;
-        let pts_present = (pts_dts_flags & PES_PTS_PRESENT) != 0;
-        if !pts_present {
+        if !mpeg_pes::PesPacket::announces_pts(payload) {
             return;
         }
 
