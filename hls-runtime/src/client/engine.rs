@@ -583,7 +583,7 @@ pub struct HlsClientConfig {
     /// which [`HlsClient::poll`] stops handing out fetches until the consumer
     /// drains [`HlsClient::next_output`]. A response already in flight still
     /// lands, so the queue can exceed it by the bodies of the fetches already
-    /// handed out (each at most [`Limits::max_resource_bytes`]-bounded).
+    /// handed out (each bounded by the playlist limits' `max_segment_bytes`).
     pub max_queued_output_bytes: NonZeroUsize,
 }
 

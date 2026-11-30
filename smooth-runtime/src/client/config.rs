@@ -130,8 +130,8 @@ impl SmoothClientConfig {
     /// A client for the manifest at `manifest_url` (an absolute URL, e.g.
     /// `http://origin/live/Manifest`), with every engine tunable at its
     /// default. A string that does not parse leaves
-    /// [`SmoothClientConfig::manifest_url`] at [`SmoothClientConfig::default`]'s
-    /// placeholder, which no origin serves; [`SmoothClientConfig::with_manifest_url`]
+    /// [`SmoothClientConfig::manifest_url`] at a placeholder that no origin
+    /// serves; [`SmoothClientConfig::with_manifest_url`]
     /// takes a `Url` already parsed.
     pub fn new(manifest_url: impl Into<String>, max_queued_output_bytes: NonZeroUsize) -> Self {
         let mut config = Self::with_placeholder_url(max_queued_output_bytes);
