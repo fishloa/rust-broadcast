@@ -218,6 +218,7 @@ pub mod segments;
 pub mod subtitle_entries;
 pub mod threegpp;
 pub mod threegpp2;
+pub mod timed_text;
 pub mod timing;
 pub mod track_desc;
 pub mod track_id;
