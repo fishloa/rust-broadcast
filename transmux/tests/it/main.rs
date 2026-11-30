@@ -206,6 +206,7 @@ mod rtp;
 #[path = "support/rtp_run.rs"]
 mod rtp_run;
 mod rtp_sdp;
+mod sdp_track_golden;
 #[cfg(feature = "rtp")]
 mod rtp_stream;
 #[cfg(feature = "rtp")]
