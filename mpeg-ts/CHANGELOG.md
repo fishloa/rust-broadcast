@@ -14,6 +14,7 @@
   section-boundary walk the scheduler checks a caller's bytes with.
 
 ### Added
+- `descriptor_loop::RawDescriptorLoop`: the one ISO/IEC 13818-1 §2.6 `descriptor()` tag/length walk (`entries`, `parse_with`, header-only `tags`, `raw`), with `DescriptorEntry`, `frame_at` and `DESCRIPTOR_HEADER_LEN`; a truncated entry is `Error::DescriptorHeaderTruncated`/`DescriptorBodyTruncated`. It was `mpeg_ps::descriptor_loop`; `dvb-si` and `transmux` now frame their raw loops through it (#4238).
 
 - `bitrate::PcrBitrateEstimator` / `PcrBitrate`: the multiplex bitrate from the PCRs of the PCR PID with the most samples, one clock per PID, unwrapped across the PCR wrap. It replaces the two copies in `dvb-tools pids` and the demo (#4240).
 - `reader::PacketReader` (feature `std`): yields the aligned 188-byte packets of any `std::io::Read`, resynchronising through `TsResync` as the stream arrives, so a capture is framed in bounded memory. `reader::READ_CHUNK_LEN` names the read granularity.

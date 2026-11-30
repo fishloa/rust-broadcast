@@ -250,6 +250,7 @@ use broadcast_core::damage::{
 };
 use broadcast_core::timescale::Timescale;
 use core::num::NonZeroUsize;
+use mpeg_ts::descriptor_loop::RawDescriptorLoop;
 use mpeg_ts::pid::Pid;
 
 use broadcast_common::{Demand, Stage, Timestamp};
@@ -290,6 +291,7 @@ use broadcast_bitstream::nal::{
     nal_unit_type,
 };
 use broadcast_core::wire::be_u16;
+use dvb_si::descriptors::dovi_video_stream::DoviVideoStreamDescriptor;
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use isobmff::hevc_config::{HEVCConfigurationBox, HEVCDecoderConfigurationRecord};
 use isobmff::mp4esds::{
@@ -481,10 +483,6 @@ const HVCC_AVG_FRAME_RATE_UNSPEC: u16 = 0;
 /// `min_spatial_segmentation_idc = 0` (no constraint) — §8.3.3.1.2.
 const HVCC_MIN_SPATIAL_SEGMENTATION_UNSPEC: u16 = 0;
 
-/// Bytes of an MPEG-2 descriptor header: `descriptor_tag`(8) +
-/// `descriptor_length`(8) (ISO/IEC 13818-1 §2.6).
-pub(crate) const DESCRIPTOR_HEADER_LEN: usize = 2;
-
 /// `esds` `objectTypeIndication` for MPEG-2 Main Visual (ISO/IEC 14496-1 Table 5).
 /// `pub(crate)`: also used by `ps_demux` (C6, #1009) to build the same `esds`.
 pub(crate) const OTI_MPEG2_VIDEO_MAIN: u8 = 0x61;
@@ -654,24 +652,20 @@ impl Codec {
             return self;
         }
         if stream_type == STREAM_TYPE_PES_PRIVATE
-            && crate::dovi_descriptor::has_registration_descriptor(descriptors)
-            && let Some(d) = crate::dovi_descriptor::find_video_stream_descriptor(descriptors)
+            && DoviVideoStreamDescriptor::is_registered(descriptors)
+            && let Some(d) = DoviVideoStreamDescriptor::find(descriptors)
             && d.record.bl_present
             && d.record.is_hevc_profile()
         {
             return Codec::Hevc;
         }
-        let mut off = 0usize;
-        while off + DESCRIPTOR_HEADER_LEN <= descriptors.len() {
-            let tag = descriptors[off];
-            let len = descriptors[off + 1] as usize;
+        for tag in RawDescriptorLoop::new(descriptors).tags() {
             match tag {
                 DESC_TAG_AC3 => return Codec::Ac3,
                 DESC_TAG_ENHANCED_AC3 => return Codec::Eac3,
                 DESC_TAG_DTS => return Codec::Dts,
                 _ => {}
             }
-            off += DESCRIPTOR_HEADER_LEN + len;
         }
         self
     }
@@ -12123,7 +12117,7 @@ pub(crate) mod tests {
             body.extend_from_slice(&(pid << 3).to_be_bytes());
         }
         body.push(0x10);
-        es.push(crate::dovi_descriptor::DOVI_VIDEO_STREAM_DESCRIPTOR_TAG);
+        es.push(dvb_si::descriptors::dovi_video_stream::TAG);
         es.push(body.len() as u8);
         es.extend_from_slice(&body);
         es

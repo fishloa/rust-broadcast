@@ -14,7 +14,6 @@
 
 extern crate alloc;
 
-pub mod descriptor_loop;
 mod error;
 mod pack_header;
 pub mod program_stream;
@@ -29,9 +28,6 @@ mod wire;
 /// (`packet_start_code_prefix` + `stream_id`) and the 16-bit length field.
 pub(crate) const PREFIX_LEN: usize = core::mem::size_of::<u32>() + core::mem::size_of::<u16>();
 
-pub use descriptor_loop::{
-    DESCRIPTOR_HEADER_LEN, DescriptorEntry, DescriptorEntryIter, DescriptorLoop,
-};
 pub use error::{Error, Result};
 pub use pack_header::PackHeader;
 pub use program_stream_map::{EsMapEntry, ProgramStreamMap};

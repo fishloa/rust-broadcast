@@ -363,6 +363,7 @@ declare_descriptors! {'a;
     Avs3Video => crate::descriptors::avs3_video::Avs3VideoDescriptor,
     Avs3Audio => crate::descriptors::avs3_audio::Avs3AudioDescriptor,
     Avs2Audio => crate::descriptors::avs2_audio::Avs2AudioDescriptor,
+    DoviVideoStream => crate::descriptors::dovi_video_stream::DoviVideoStreamDescriptor,
 }
 
 /// Lazily walk a raw descriptor loop. Never panics.
@@ -395,33 +396,32 @@ pub(crate) fn next_loop_entry<'a>(
     if *fused || *pos >= bytes.len() {
         return None;
     }
-    let rem = &bytes[*pos..];
-    if rem.len() < DESC_HEADER_LEN {
-        *fused = true;
-        return Some(Err(crate::Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: DESC_HEADER_LEN,
-                have: rem.len(),
-                what: "descriptor header in loop",
-            },
-        )));
-    }
-    let tag = rem[0];
-    let len = rem[1] as usize;
-    let total = DESC_HEADER_LEN + len;
-    if rem.len() < total {
-        *fused = true;
-        return Some(Err(crate::Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: total,
-                have: rem.len(),
-                what: "descriptor body in loop",
-            },
-        )));
-    }
-    let full = &rem[..total];
-    *pos += total;
-    Some(Ok((tag, full)))
+    Some(match mpeg_ts::descriptor_loop::frame_at(bytes, *pos) {
+        Ok(entry) => {
+            *pos += entry.raw.len();
+            Ok((entry.tag, entry.raw))
+        }
+        Err(e) => {
+            *fused = true;
+            Err(truncated_entry(&e))
+        }
+    })
+}
+
+/// The `BufferTooShort` a truncated loop entry is reported as.
+fn truncated_entry(e: &mpeg_ts::Error) -> crate::Error {
+    let (need, have, what) = match *e {
+        mpeg_ts::Error::DescriptorBodyTruncated { declared, have, .. } => (
+            DESC_HEADER_LEN + declared,
+            DESC_HEADER_LEN + have,
+            "descriptor body in loop",
+        ),
+        mpeg_ts::Error::DescriptorHeaderTruncated { need, have, .. } => {
+            (need, have, "descriptor header in loop")
+        }
+        _ => (DESC_HEADER_LEN, 0, "descriptor header in loop"),
+    };
+    crate::Error::BufferTooShort(broadcast_core::error::BufferTooShort { need, have, what })
 }
 
 /// Iterator over a raw descriptor loop; see [`parse_loop`].
@@ -480,7 +480,7 @@ impl core::iter::FusedIterator for DescriptorIter<'_> {}
 pub struct DescriptorLoop<'a>(&'a [u8]);
 
 /// Bytes of a descriptor header: `descriptor_tag` (1) + `descriptor_length` (1).
-const DESC_HEADER_LEN: usize = 2;
+const DESC_HEADER_LEN: usize = mpeg_ts::descriptor_loop::DESCRIPTOR_HEADER_LEN;
 
 impl<'a> DescriptorLoop<'a> {
     /// Wrap a raw descriptor-loop slice (the `descriptor()` bytes only — no
@@ -515,22 +515,10 @@ impl<'a> DescriptorLoop<'a> {
     /// [`iter`](Self::iter), which yields `Err`/`Unknown` for bodies that fail
     /// to typed-parse.
     pub fn raw_tags(&self) -> impl Iterator<Item = (u8, &'a [u8])> {
-        let b = self.0;
-        let mut pos = 0usize;
-        core::iter::from_fn(move || {
-            if pos + DESC_HEADER_LEN > b.len() {
-                return None;
-            }
-            let tag = b[pos];
-            let len = b[pos + 1] as usize;
-            let end = pos + DESC_HEADER_LEN + len;
-            if end > b.len() {
-                return None; // truncated final entry
-            }
-            let body = &b[pos + DESC_HEADER_LEN..end];
-            pos = end;
-            Some((tag, body))
-        })
+        mpeg_ts::descriptor_loop::RawDescriptorLoop::new(self.0)
+            .entries()
+            .map_while(core::result::Result::ok)
+            .map(|e| (e.tag, e.body))
     }
 
     /// True if the loop contains a descriptor with `tag`, regardless of whether
@@ -539,20 +527,9 @@ impl<'a> DescriptorLoop<'a> {
     /// or truncated (`[tag, 0x01]`) descriptor still counts as present.
     #[must_use]
     pub fn contains_tag(&self, tag: u8) -> bool {
-        let b = self.0;
-        let mut pos = 0usize;
-        while pos < b.len() {
-            if b[pos] == tag {
-                return true;
-            }
-            // Need the length byte to advance to the next header; without it
-            // the tag byte just checked was the last thing in the loop.
-            if pos + 1 >= b.len() {
-                break;
-            }
-            pos += DESC_HEADER_LEN + b[pos + 1] as usize;
-        }
-        false
+        mpeg_ts::descriptor_loop::RawDescriptorLoop::new(self.0)
+            .tags()
+            .any(|t| t == tag)
     }
 
     /// Walk this loop through a [`DescriptorRegistry`](crate::descriptors::registry::DescriptorRegistry)

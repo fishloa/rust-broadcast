@@ -103,7 +103,6 @@ use crate::collect::Collected as Media;
 use crate::error::{Error, Result};
 use crate::mux_stage::{MuxInput, MuxOutput};
 use crate::pipeline::{CodecConfig, DataCarriage, DataIdentity, Sample, TrackSpec};
-use crate::ts_demux::DESCRIPTOR_HEADER_LEN;
 use broadcast_bitstream::aac_asc::{ADTS_HEADER_SIZE, AudioSpecificConfig};
 use broadcast_bitstream::annexb::{
     NAL_LENGTH_SIZE, iter_length_prefixed_nals, length_prefixed_to_annexb,
@@ -112,6 +111,7 @@ use broadcast_bitstream::codec_config_ext::EsdsBoxCodecInfo;
 use broadcast_bitstream::nal::{AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec, nal_unit_type};
 use isobmff::mp4esds::{EsdsBox, OTI_MPEG1_AUDIO, OTI_MPEG2_AUDIO};
 use isobmff::nalu_types::HEVC_SPS_NUT;
+use mpeg_ts::descriptor_loop::{DESCRIPTOR_HEADER_LEN, RawDescriptorLoop};
 
 // ── PID / PSI constants (ISO/IEC 13818-1 §2.4.4) ────────────────────────────
 
@@ -1374,17 +1374,19 @@ fn merge_es_info_descriptors(inherited: &[u8], synthesized: &[Vec<u8>]) -> Resul
         .collect();
 
     let mut out = Vec::with_capacity(inherited.len() + total_param_len(synthesized));
-    let mut off = 0usize;
-    while off + DESCRIPTOR_HEADER_LEN <= inherited.len() {
-        let tag = inherited[off];
-        let len = inherited[off + 1] as usize;
-        let end = (off + DESCRIPTOR_HEADER_LEN + len).min(inherited.len());
-        let body = &inherited[(off + DESCRIPTOR_HEADER_LEN).min(end)..end];
+    for item in RawDescriptorLoop::new(inherited).entries() {
+        let (tag, body, raw) = match item {
+            Ok(e) => (e.tag, e.body, e.raw),
+            Err(mpeg_ts::Error::DescriptorBodyTruncated { offset, tag, .. }) => {
+                let tail = &inherited[offset..];
+                (tag, &tail[DESCRIPTOR_HEADER_LEN..], tail)
+            }
+            Err(_) => break,
+        };
         let key = descriptor_dedup_key(tag, body);
         if tag != DESCRIPTOR_TAG_CA && !synthesized_keys.contains(&key) {
-            out.extend_from_slice(&inherited[off..end]);
+            out.extend_from_slice(raw);
         }
-        off = end;
     }
     for d in synthesized {
         out.extend_from_slice(d);

@@ -281,6 +281,15 @@ impl DescriptorRegistry {
         self.register::<crate::descriptors::tuwa_avs3_video::TuwaAvs3VideoDescriptor>()
     }
 
+    /// Register the Dolby Vision `DOVI_video_stream_descriptor` (tag 0xB0).
+    /// The Dolby Vision transport-stream specification scopes it with a
+    /// `registration_descriptor` whose `format_identifier` is `DOVI`, not a
+    /// private_data_specifier, so this is a PDS-agnostic registration of tag
+    /// 0xB0: enable it only for Dolby Vision streams.
+    pub fn with_dovi_video_stream(&mut self) -> &mut Self {
+        self.register::<crate::descriptors::dovi_video_stream::DoviVideoStreamDescriptor>()
+    }
+
     /// Register the China `caption_service_descriptor` (tag 0x86, GY/T 270-2013
     /// clause 6.4 Table 8). The standard gives it no private_data_specifier, so
     /// this is a PDS-agnostic registration of tag 0x86: enable it only for
