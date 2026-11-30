@@ -1244,3 +1244,69 @@ fn the_reader_records_a_box_between_two_fragments() {
         "only the second fragment carries the box before it"
     );
 }
+
+const MEMORY_FRAGMENTS: u32 = 5_000;
+const INDEX_WINDOW: usize = 8;
+
+fn flush_fragments(writer: &mut FragmentedWriter, fragments: u32) {
+    for fragment in 0..fragments {
+        writer
+            .set_base_decode_time(TrackId::new(1), u64::from(fragment) * 40)
+            .expect("base decode time");
+        writer
+            .push(
+                TrackId::new(1),
+                SampleMeta {
+                    duration: 40,
+                    composition_offset: 0,
+                    sync: true,
+                    aux: None,
+                    description_index: 1,
+                },
+                &[0u8; 8],
+            )
+            .expect("push");
+        let flushed = writer.flush().expect("flush").expect("a fragment");
+        writer.set_position(writer.position() + u64::try_from(flushed.bytes.len()).expect("len"));
+    }
+}
+
+fn memory_writer() -> FragmentedWriter {
+    Writer::fragmented(
+        vec![raw_video_setup()],
+        broadcast_core::timescale::Timescale::try_new(1_000).expect("timescale"),
+        Limits::default(),
+    )
+    .expect("fragmented writer")
+}
+
+#[test]
+fn no_index_requested_keeps_no_fragment_records() {
+    let mut writer = memory_writer();
+    flush_fragments(&mut writer, MEMORY_FRAGMENTS);
+    assert_eq!(writer.indexed_fragments(), 0);
+    assert_eq!(writer.unindexed_fragments(), u64::from(MEMORY_FRAGMENTS));
+}
+
+#[test]
+fn index_window_bounds_the_records_an_index_keeps() {
+    let mut writer = memory_writer();
+    writer.with_mfra(true);
+    writer.set_index_window(INDEX_WINDOW);
+    flush_fragments(&mut writer, MEMORY_FRAGMENTS);
+    assert_eq!(writer.indexed_fragments(), INDEX_WINDOW);
+    assert_eq!(
+        writer.unindexed_fragments(),
+        u64::from(MEMORY_FRAGMENTS) - INDEX_WINDOW as u64
+    );
+    assert!(!writer.trailer().expect("trailer").is_empty());
+}
+
+#[test]
+fn an_unwindowed_index_keeps_every_fragment() {
+    let mut writer = memory_writer();
+    writer.with_sidx(true);
+    flush_fragments(&mut writer, INDEX_WINDOW as u32);
+    assert_eq!(writer.indexed_fragments(), INDEX_WINDOW);
+    assert_eq!(writer.unindexed_fragments(), 0);
+}

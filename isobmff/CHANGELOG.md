@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `FragmentedWriter::{set_index_window, unindexed_fragments, indexed_fragments}`: the caller bounds the fragments a `sidx`/`mfra` index is built over; the oldest fall out of the index and are counted (#4356).
+
+### Fixed
+
+- `FragmentedWriter` kept a record per flushed fragment forever, even with no `sidx`/`mfra` requested. It now keeps nothing unless an index form is set, and only the caller's window when one is (#4356).
+
+### Added
+
 - Four-CC constants `init_segment::{MDHD, HDLR, MVEX, TREX}` and
   `movie_fragment::MFHD`, so a consumer no longer redeclares them.
 - `cenc::SampleEncryptionGroupEntry`, the `seig` sample group entry (ISO/IEC
