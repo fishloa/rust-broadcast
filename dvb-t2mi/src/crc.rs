@@ -31,17 +31,8 @@ pub fn validate_crc(bytes: &[u8]) -> Result<()> {
                 what: "T2-MI CRC",
             },
         ))?;
-    let expected = u32::from_be_bytes(*trailer);
-    let computed = crc32_mpeg2::compute(payload);
-    if computed == expected {
-        Ok(())
-    } else {
-        Err(Error::CrcMismatch(broadcast_core::error::CrcMismatch {
-            what: "T2-MI packet",
-            computed,
-            expected,
-        }))
-    }
+    crc32_mpeg2::verify(payload, u32::from_be_bytes(*trailer), "T2-MI packet")
+        .map_err(Error::CrcMismatch)
 }
 
 #[cfg(test)]

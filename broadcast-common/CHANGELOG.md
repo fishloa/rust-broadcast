@@ -10,6 +10,7 @@
 
 - `range_request::select` matches the `bytes=` range unit without regard to case (RFC 9110 §14.1) (#4469).
 ### Added
+- `crc32_mpeg2::{seal, verify, verify_trailer, TRAILER_LEN}`: the one CRC-32 trailer seal and check that `scte35-splice` and `dvb-t2mi` repeated beside the primitive (#4408).
 - `url_ref::same_origin`: the one same-origin test (RFC 6454 §4) that `broadcast-auth` and `webrtc-runtime` each defined (#4437).
 - `weighted_queue::WeightedQueue`: a FIFO that tracks the summed weight of its items; `is_full` takes the caller's bound (no default), so an engine can stop issuing work while its output is undrained.
 ### Changed

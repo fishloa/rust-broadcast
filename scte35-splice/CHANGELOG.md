@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The `splice_info_section` CRC seal and check go through `broadcast_common::crc32_mpeg2::{seal, verify}` (#4408).
+
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.
