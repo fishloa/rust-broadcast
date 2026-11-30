@@ -14,7 +14,7 @@ use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{be_u16, be_u32};
+use broadcast_core::wire::be_u16;
 use broadcast_core::{Parse, Serialize};
 
 /// FourCC of the VP9 config box.
@@ -113,7 +113,7 @@ impl<'a> Parse<'a> for Vp9ConfigurationBox {
                          (version 0 is deprecated with no published syntax)",
             }));
         }
-        let flags = be_u32(bytes, FULLBOX_FLAGS_OFFSET, "vpcC body")?;
+        let flags = broadcast_core::wire::u24_at(bytes, FULLBOX_FLAGS_OFFSET);
         let r = &bytes[FULLBOX_EXTRA_SIZE..];
         let profile = r[0];
         let level = r[VPCC_LEVEL_OFFSET];
@@ -272,6 +272,16 @@ mod tests {
             FFMPEG_VPCC_BODY,
             "the real vpcC must round-trip byte-identically"
         );
+    }
+
+    #[test]
+    fn a_nonzero_profile_is_not_read_into_the_flags() {
+        let body = [1u8, 0, 0, 0, 2, 10, 0xA0, 9, 16, 9, 0, 0];
+        let cfg = Vp9ConfigurationBox::parse(&body).unwrap();
+        assert_eq!((cfg.flags, cfg.profile), (0, 2));
+        let mut out = alloc::vec![0u8; cfg.serialized_len()];
+        cfg.serialize_into(&mut out).unwrap();
+        assert_eq!(out, body);
     }
 
     /// `codec_initialization_data` of 65 536 bytes cannot fit the 16-bit

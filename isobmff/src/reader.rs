@@ -727,6 +727,38 @@ impl SampleEntryInfo {
             .and_then(|body| crate::visual_ext::ContentColourVolumeBox::parse(body).ok())
     }
 
+    /// The stereoscopic layout (`st3d`, Spherical Video V2) this visual
+    /// sample description carries, when it carries one.
+    #[must_use]
+    pub fn stereoscopic_3d(&self) -> Option<crate::spherical::Stereoscopic3dBox> {
+        self.entry_child(&crate::spherical::ST3D)
+            .and_then(|bytes| crate::spherical::Stereoscopic3dBox::parse(bytes).ok())
+    }
+
+    /// The spherical video metadata (`sv3d`, Spherical Video V2) this visual
+    /// sample description carries, when it carries one.
+    #[must_use]
+    pub fn spherical_video(&self) -> Option<crate::spherical::SphericalVideoBox> {
+        self.entry_child(&crate::spherical::SV3D)
+            .and_then(|bytes| crate::spherical::SphericalVideoBox::parse(bytes).ok())
+    }
+
+    /// The VP binding's mastering display metadata (`SmDm`) this visual
+    /// sample description carries, when it carries one.
+    #[must_use]
+    pub fn vp_mastering_display(&self) -> Option<crate::vp_codec::VpMasteringDisplayMetadataBox> {
+        self.entry_child(&crate::vp_codec::SMDM)
+            .and_then(|bytes| crate::vp_codec::VpMasteringDisplayMetadataBox::parse(bytes).ok())
+    }
+
+    /// The VP binding's content light level (`CoLL`) this visual sample
+    /// description carries, when it carries one.
+    #[must_use]
+    pub fn vp_content_light_level(&self) -> Option<crate::vp_codec::VpContentLightLevelBox> {
+        self.entry_child(&crate::vp_codec::COLL)
+            .and_then(|bytes| crate::vp_codec::VpContentLightLevelBox::parse(bytes).ok())
+    }
+
     /// One child box of the entry's payload, by four-CC.
     fn entry_body(&self, fourcc: &[u8; BOX_TYPE_SIZE]) -> Option<&[u8]> {
         self.entry_child(fourcc)

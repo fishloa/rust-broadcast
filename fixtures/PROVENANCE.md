@@ -101,6 +101,23 @@ Synthetic 440 Hz sine tones (`ffmpeg -f lavfi -i sine`), one `alac` sample entry
 | `mp4/alac/ffmpeg-alac.m4a` (1337 B) | `ffmpeg -f lavfi -i "sine=sample_rate=48000:duration=0.03" -ac 2 -c:a alac -f ipod` (Lavf 8.1); same carriage at 48 kHz | `2f75e36f1c0132d6df646da15c4507ff5f799a5242e28c0dde40d3f20ca37f7c` | 2026-11-28 | Own work — MIT OR Apache-2.0 |
 | `mp4/alac/quicktime-wave-alac.mov` (1466 B) | `ffmpeg -f lavfi -i "sine=sample_rate=44100:duration=0.03" -ac 1 -c:a alac -f mov` (Lavf 8.1); QuickTime version 1 sound description, cookie inside `wave` (`frma`, `alac`, terminator), `chan` after it | `be20b6fbb8c603c391b09fffb45dc2464e0c9c25e36734b62a8aefdc6c37fdc4` | 2026-11-28 | Own work — MIT OR Apache-2.0 |
 
+## Codec bindings and metadata boxes, #4258 lane g4 (`fixtures/mp4/codecs-4258/`)
+
+Synthetic test sources (`ffmpeg -f lavfi`), one track each. Oracle: `MP4Box -diso` (and `ffprobe` where GPAC has no box parser), asserted in `isobmff/tests/it/codecs_4258.rs`. The two spherical files are ffmpeg remuxes (`-c copy -strict unofficial`) of an `libx264` file into whose `avc1` entry `st3d` and `sv3d` boxes were inserted by hand; ffmpeg reads them as stream side data and writes its own `st3d`/`sv3d` (with its own `svhd` `metadata_source`), plus a `vexu` it derives.
+
+| File | Source | sha256 | Date | Licence |
+|---|---|---|---|---|
+| `mp4/codecs-4258/ffmpeg-truehd.mp4` (4678 B) | `ffmpeg -f lavfi -i sine=d=0.1:sample_rate=48000 -c:a truehd -strict -2 -fflags +bitexact` (Lavf 62.12); `mlpa` with an 18-byte `dmlp` | `2fab743e54192522ccc9a2c267b38ac7c7392bf10c3918b2c4212ff49104288b` | 2026-11-30 | Own work — MIT OR Apache-2.0 |
+| `mp4/codecs-4258/ffmpeg-ipcm-s16le.mp4` (4550 B) | `ffmpeg -f lavfi -i sine=d=0.02:sample_rate=48000 -ac 2 -c:a pcm_s16le -fflags +bitexact`; `ipcm` with `chnl` and a little-endian `pcmC` | `09b2f1bb3f553157ba2b56fc04cf586fdfdc37476fe667dd1ee30b71140a6e52` | 2026-11-30 | Own work — MIT OR Apache-2.0 |
+| `mp4/codecs-4258/ffmpeg-fpcm-f32be.mp4` (4528 B) | `ffmpeg -f lavfi -i sine=d=0.02:sample_rate=48000 -c:a pcm_f32be -fflags +bitexact`; `fpcm` with a 32-bit big-endian `pcmC` | `3475e9a8c258550f2a59ec02c31265474aaf780fa0f49beaac338de1d79d6654` | 2026-11-30 | Own work — MIT OR Apache-2.0 |
+| `mp4/codecs-4258/ffmpeg-ffv1-v3.mp4` (1915 B) | `ffmpeg -f lavfi -i testsrc=size=32x24:rate=5:duration=0.4 -c:v ffv1 -level 3 -g 2 -fflags +bitexact`; `FFV1` with `glbl` (42-byte version 3 Configuration Record), `fiel`, `pasp`, `btrt` | `b6bce142279244008d3fbeed7911d318ce31bb77824da2214f45c6e1a9a5daa6` | 2026-11-30 | Own work — MIT OR Apache-2.0 |
+| `mp4/codecs-4258/ffmpeg-iamf-flac.mp4` (2237 B) | `ffmpeg -f lavfi -i sine=d=0.1:sample_rate=48000 -ac 2 -stream_group "type=iamf_audio_element:id=1:st=0:audio_element_type=channel,layer=ch_layout=stereo" -stream_group "type=iamf_mix_presentation:id=2:stg=0:annotations=en-us=Mix,submix=parameter_id=100:parameter_rate=48000\|element=stg=0:parameter_id=101:parameter_rate=48000:annotations=en-us=E\|layout=sound_system=stereo" -c:a flac -fflags +bitexact`; `iamf` with `iacb` (111 bytes of descriptor OBUs) | `1ffe836b5462af6bb07af049ae30da1764456a0dee4368ee8d073465849db999` | 2026-11-30 | Own work — MIT OR Apache-2.0 |
+| `mp4/codecs-4258/ffmpeg-sv3d-equi.mp4` (2704 B) | ffmpeg remux as above; `st3d` stereo_mode 2, `sv3d` with `prhd` (yaw 90, pitch -30, roll 15 degrees) and `equi` (bottom 0x40000000, left 0x10000000) | `56401ef08724aefc0643e207f921545b4c552874ae954dddfacae08757d12c81` | 2026-11-30 | Own work — MIT OR Apache-2.0 |
+| `mp4/codecs-4258/ffmpeg-sv3d-cbmp.mp4` (2696 B) | ffmpeg remux as above; `st3d` stereo_mode 1, `sv3d` with `prhd` and `cbmp` (layout 0, padding 4) | `f260cb3b88036d3c56e6c1a7eb278c39fbe2e11573f8fae2bdb3aaec2a38f72a` | 2026-11-30 | Own work — MIT OR Apache-2.0 |
+| `mp4/codecs-4258/gpac-vp08.mp4` (3122 B) | `ffmpeg -f lavfi -i testsrc=size=64x48:rate=10:duration=0.5 -c:v libvpx -b:v 50k vp8.ivf`, then `MP4Box -add vp8.ivf -new` (ffmpeg 8.1 refuses VP8 in MP4); `vp08` with `vpcC` and `btrt` | `da46c8732efd32b2876e489550512c485c39d4133e37818f25a7c4a9ac872df4` | 2026-11-30 | Own work — MIT OR Apache-2.0 |
+
+No installed tool writes `SmDm`/`CoLL` (ffmpeg 8.1 and GPAC write `mdcv`/`clli` in a `vp09` entry instead), `udts`, `dvc1`, `evte`/`silb`/`emib`/`emeb` or `mshp`; those are tested on constructed bytes built from the transcriptions.
+
 ## 3GPP fixture (`fixtures/mp4/3gpp/`)
 
 | File | Source | Date | Licence |

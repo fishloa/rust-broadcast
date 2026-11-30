@@ -5,6 +5,7 @@ mod box_walk_untrusted_sizes;
 mod captions;
 mod cenc;
 mod codec_config_boxes;
+mod codecs_4258;
 mod container_child_order;
 mod coverage;
 mod damage_matrix;
