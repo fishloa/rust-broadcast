@@ -5,10 +5,10 @@ Binding for every public API in the workspace. New code follows them; a lane tha
 ## Time
 
 - Wall-clock instant: `jiff::Timestamp`. No chrono.
-- Monotonic "now" in sans-IO engines: `broadcast_common::stage::Timestamp`, passed by the caller; engines never read a clock.
+- Monotonic "now" in sans-IO engines: `broadcast_core::stage::Instant` (still reachable as `broadcast_common::stage::Timestamp` until the import sweep of #4485), passed by the caller; engines never read a clock.
 - Spans and timeouts: `std::time::Duration`; all timeouts through `broadcast_common::timeouts::Timeouts`. No `*_ms`/`*_us` integers in public signatures or config.
-- Deadlines are `Timestamp::checked_add(Duration)`; `None` means the timer never fires; never `saturating_add` a deadline (`saturating_*` only clamps a "now" reading).
-- Media time: a timestamp travels with its timescale; zero timescale is an error. 33-bit PTS/DTS and 27 MHz PCR arithmetic only via `broadcast_common::clock33`.
+- Deadlines are `Instant::checked_add(Duration)`; `None` means the timer never fires; never `saturating_add` a deadline (`saturating_*` only clamps a "now" reading).
+- Media time: a timestamp travels with its timescale; zero timescale is an error. 33-bit PTS/DTS and 27 MHz PCR arithmetic only via `broadcast_common::clock33`; any other counter wrap (16-bit RTP sequence numbers, 32-bit RTP/FLV timestamps) only via `broadcast_common::modular`.
 
 ## Types
 
@@ -19,14 +19,17 @@ Binding for every public API in the workspace. New code follows them; a lane tha
 
 ## Wire formats
 
-- The symmetric `Parse<'a>` / `Serialize` contract, the shared error kinds, the checked field-width helpers, the bit I/O, the media `timescale`, the typed reserved-bit fields and the CENC scheme identity live in `broadcast_core` (the frozen floor, versioned apart from the DVB lockstep). A wire crate implements them from there; it depends on `broadcast-common` only for the stage/clock/codec/XML pieces, which sit above the contract.
+- The symmetric `Parse<'a>` / `ParsePrefix<'a>` / `Serialize` contract, the streaming `Stage` contract and its `Instant`, the shared error kinds (and `WireError`, all of them as one enum), the checked field-width helpers, the bit I/O, the wire field I/O, the media `timescale`, the decimal `units`, the typed reserved-bit fields and the CENC scheme identity live in `broadcast_core` (the frozen floor, versioned apart from the DVB lockstep). A wire crate implements them from there; it depends on `broadcast-common` only for the codec, clock, modular-arithmetic and XML pieces, which sit above the contract.
+- Every wire read and write is checked: `broadcast_core::wire::Reader` (a cursor: big-endian, little-endian, signed and 24/48-bit forms), `Writer` (the output cursor) and `field::<N>` (a fixed array at an offset). A short input is a `BufferTooShort` naming the field, a short output an `OutputBufferTooSmall`. No new code calls the panicking `wire::*_at` readers; they are removed crate by crate.
+- A bit-field crate converts a `BitError` through `BitError::into_error(what)` and writes named fields with `BitWriter::write_field`, never through a local mapping.
 
 ## Construction
 
 - Config: `Config::default()` + `with_*` setters (or `new(required..)` when fields are mandatory); struct `#[non_exhaustive]`.
+- **Every limit is the caller's.** A hostile-input cap (bytes, counts, depth) and a buffering hold (how much a stage keeps before back-pressure) are both supplied by the caller: a `*Limits` type in a library crate has no `Default`, its constructor takes every limit, and no field uses `Option` to mean "unlimited" by default. Exceeding a limit is `broadcast_core::error::LimitExceeded` (checked with `len::check_limit` before anything is allocated). The application crates (`multimux`, `multimux-cli`, the CLIs in `transmux::cli`, `media-doctor`'s CLI, `dvb-tools`, `ts-fix`, `demo`) keep their own documented numbers and pass them in.
 - One constructor per role (client/server/listener) taking that config.
 - One shared type per concept across crates (timeouts, backoff, UDP options).
-- A caller-owned stage inserted into an existing assembly is a **per-call parameter**, not a builder field (`Repackage::run_transformed(fmp4, transform)`, `cli::run_bytes_with(input, opts, transform)`), so the configured driver keeps `Clone` and one instance serves several inputs. The bound on what the stage may hold is the caller's (`*_limit`, unlimited by default), never a library-chosen number.
+- A caller-owned stage inserted into an existing assembly is a **per-call parameter**, not a builder field (`Repackage::run_transformed(fmp4, transform)`, `cli::run_bytes_with(input, opts, transform)`), so the configured driver keeps `Clone` and one instance serves several inputs. The bound on what the stage may hold is the caller's (`*_limit`), never a library-chosen number.
 
 ## Best-effort reading
 
@@ -38,7 +41,7 @@ Binding for every public API in the workspace. New code follows them; a lane tha
   (`Informational`/`Degraded`; a fatal failure is an error, never a report), `DamageLocation` (the input
   byte range, the track, the media time range in a stated timescale and the unit ordinal — each only when
   the reader observed it), `what` (the structure in the format's own terms, plus a four-character code for
-  box formats), `cause` (a shared error kind from `broadcast_core::error` where one applies) and
+  box formats), `cause` (a `broadcast_core::error::WireError` where a shared kind applies) and
   `recoverable_bytes` (whether the skipped bytes are still available verbatim).
 - The channel is the reader's existing output enum, which gains one variant carrying the `Damage`
   (`DemuxEvent::Damage`, `SessionEvent::Damage`, `Event::Damage`). No callback is stored in a reader.
@@ -52,6 +55,10 @@ Binding for every public API in the workspace. New code follows them; a lane tha
   the tolerant one; a caller that validates (a conformance checker, `media-doctor`) asks for strictness
   explicitly. A caller-supplied hostile-input cap binds in both modes — a limit hit is an error, not a
   report — and a limit is always the caller's number, never a policy the library picks.
+- **Validator findings are not damage.** A conformance finding (`media-doctor`'s report, `dvb-conformance`'s
+  TR 101 290 indicators, a strict-mode brand finding) states that the input breaks a rule; `Damage` states
+  that a reader left content out or altered it. A validator keeps its own finding type and does not convert
+  it into `Damage`.
 - Every crate that publishes reports states, in its crate documentation (README or module docs), a
   short "what this session reports" list: what a reader reports and what it deliberately leaves an
   error, with the reason. The list is the crate's contract, so a later change that silences a skip is
