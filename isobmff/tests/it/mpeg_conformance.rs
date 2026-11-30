@@ -363,6 +363,22 @@ fn read_items(file: &mut File, outcome: &mut Outcome) {
     }
 }
 
+const UNKNOWN_SPEC: &str = "unknown";
+
+/// The size the dump gives a box of a type it does not know: `0` next to
+/// `"@Specification": "unknown"`, meaning it did not measure the box (#4313).
+const NOT_MEASURED: u64 = u64::MAX;
+
+/// Box types the dump does not model at all, so it never lists them (#4313):
+/// `maxr` (ISO/IEC 14496-12:2026 §9.1.5, hint statistics).
+const DUMP_OMITS: [&str; 1] = ["maxr"];
+
+fn dump_omits(path: &str) -> bool {
+    DUMP_OMITS
+        .iter()
+        .any(|fourcc| path.rsplit('/').next() == Some(fourcc))
+}
+
 fn dump_boxes(value: &Value, path: &mut Vec<String>, out: &mut Tree) {
     match value {
         Value::Array(items) => items.iter().for_each(|item| dump_boxes(item, path, out)),
@@ -373,6 +389,9 @@ fn dump_boxes(value: &Value, path: &mut Vec<String>, out: &mut Tree) {
                     .and_then(|s| s.parse::<u64>().ok()),
             );
             if let Some((fourcc, size)) = boxed {
+                let unmeasured = size == 0
+                    && map.get("@Specification").and_then(Value::as_str) == Some(UNKNOWN_SPEC);
+                let size = if unmeasured { NOT_MEASURED } else { size };
                 path.push(fourcc.to_string());
                 out.entry(path.join("/")).or_default().push(size);
             }
@@ -420,12 +439,17 @@ fn sizes_agree(path: &str, walked: &[u64], dumped: &[u64]) -> bool {
     if dump_lists_some(path) {
         return !dumped.is_empty() && dumped.iter().all(|size| walked.contains(size));
     }
-    walked == dumped
+    walked.len() == dumped.len()
+        && walked
+            .iter()
+            .zip(dumped)
+            .all(|(walk, dump)| walk == dump || *dump == NOT_MEASURED)
 }
 
 fn compare(walked: &Tree, dumped: &Tree, outcome: &mut Outcome) {
     for (path, sizes) in walked {
         match dumped.get(path) {
+            None if dump_omits(path) => {}
             None => outcome.finding(path, "tree: box not in the suite dump".into()),
             Some(want) if !sizes_agree(path, sizes, want) => outcome.finding(
                 path,
