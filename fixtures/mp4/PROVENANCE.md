@@ -477,3 +477,21 @@ Own work, MIT OR Apache-2.0, made 2026-11-29/30 with ffmpeg 8.1.2 and GPAC
 No installed tool writes `v216`/`sgbt`, `chrm`, `must`, `hero` or `alis`; those
 are covered by constructed-bytes tests and, for `alis` and `tapt`, by the
 private Apple-authored `private/fixtures/mp4/quicktime/iphone-x-live-photo.mov`.
+
+## `piff/`, `smooth/`, `adobe/`, `isma/`
+PIFF 1.1, MS-SSTR, Adobe F4V 10.1 and ISMACryp 1.1 boxes (#4258). Own work,
+MIT OR Apache-2.0. Source media are ffmpeg 8.1.2 lavfi test signals; every key
+is a throwaway test vector. `src.mp4` =
+`ffmpeg -f lavfi -i testsrc=size=64x48:rate=10:duration=2 -f lavfi -i sine=d=2 -c:v libx264 -g 10 -c:a aac -shortest src.mp4`,
+`frag.mp4` = `mp4fragment src.mp4 frag.mp4` (Bento4 1.6.0), `v.mp4` =
+`ffmpeg -f lavfi -i testsrc=size=64x48:rate=10:duration=1 -c:v libx264 -g 5 v.mp4`.
+Values checked against `MP4Box -diso` (GPAC 26.07).
+| File | Command | Proves |
+|---|---|---|
+| `piff/bento4-piff-ctr.mp4` | `mp4encrypt --method PIFF-CTR --key 1:000102030405060708090a0b0c0d0e0f:0001020304050607 --property 1:KID:a0a1a2a3a4a5a6a7a8a9aaabacadaeaf --key 2:101112131415161718191a1b1c1d1e1f:1011121314151617 --property 2:KID:b0b1b2b3b4b5b6b7b8b9babbbcbdbebf frag.mp4 bento4-piff-ctr.mp4` | PIFF TENC (AlgorithmID 1, IV_size 8) in `schi`; PSEC in `traf` with flags 2 (video, subsamples) and 0 (audio) |
+| `piff/bento4-piff-cbc.mp4` | the same with `--method PIFF-CBC` and IVs `00010203040506070809000000000000` / `10111213141516171819000000000000` | TENC AlgorithmID 2, IV_size 16; PSEC with 16-byte IVs and two subsamples per video sample |
+| `piff/gpac-piff.mp4` | `MP4Box -crypt piff.xml v.mp4` with `<GPACDRM type="PIFF">`, a `DRMInfo type="pssh"` of `ID128` PlayReady and `data="0x01020304"`, and `CrypTrack IV_size="8" first_IV="0x0001020304050607" saiSavedBox="uuid_psec"` | the PIFF PSSH uuid box in `moov` (SystemID PlayReady, Data `01020304`); GPAC writes its PSEC in `trak` with version 1 |
+| `smooth/ffmpeg-ismv-lookahead.mp4` | `ffmpeg -f lavfi -i testsrc=size=64x48:rate=10:duration=6 -f lavfi -i sine=d=6 -c:v libx264 -g 10 -c:a aac -f ismv -frag_duration 1000000 -ism_lookahead 2 out.mp4` (SHA-256 dd02c311573d671502a832f7b37e41c6f1e8ebf8858473def5140958f8d2d518) | version-1 `tfxd` and `tfrf` in every `traf`; the one-byte `tfrf` FragmentCount (61-byte box for two entries) |
+| `adobe/gpac-adobe-drm.mp4` | `MP4Box -crypt adobe.xml v.mp4` with `<GPACDRM type="ADOBE">` and `CrypTrack key=... first_IV="0x0f0e0d0c0b0a09080706050403020100" selectiveType="RAP" metadata="dGVzdC1tZXRhZGF0YQ=="` | `adkm` > `ahdr` (version 2) > `aprm` > `aeib` (`AES-CBC`, 16) and `akey` > `flxs`, and `adaf` (IV length 16, first byte `0x10`) |
+| `adobe/ffmpeg-hds-bootstrap.abst` | `ffmpeg -i src.mp4 -c copy -f hds hds` (the `stream0.abst` it writes) | `abst` with one `asrt` (1, 1) and one `afrt` (TimeScale 1000, fragment 1 at 0 lasting 2197) |
+| `isma/gpac-isma.mp4` | `MP4Box -crypt isma.xml v.mp4` with `<GPACDRM type="ISMA">` and `CrypTrack IsSelectiveEncryption="0" salt="0x0102030405060708" kms_URI="https://kms.example/key"` | `iAEC` scheme with version-0 `iKMS` and `iSFM` (IV_length 2); GPAC writes no `iSLT` |

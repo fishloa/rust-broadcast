@@ -196,6 +196,9 @@ const DIGESTS: &[(&str, u32, u64)] = &[
         2,
         0x5ef8394f20dbd85a,
     ),
+    ("public/adobe/gpac-adobe-drm.mp4", 10, 0x9b734ffe15b648d5),
+    ("public/isma/gpac-isma.mp4", 10, 0x048afca2dd465097),
+    ("public/piff/gpac-piff.mp4", 10, 0xc05185858bb63d17),
     ("public/uncv/gpac-uncv-rgb.mp4", 5, 0x64b735efc25371d0),
     (
         "public/quicktime/hevc-vexu-stereo.mov",

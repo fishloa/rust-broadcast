@@ -32,6 +32,7 @@ mod mp4ra_oma;
 mod mp4ra_uncv;
 mod nalu_substream;
 mod permissive;
+mod protection_uuid_boxes;
 mod quicktime;
 mod quicktime_apple;
 mod quicktime_entries;

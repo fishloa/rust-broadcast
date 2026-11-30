@@ -12,6 +12,7 @@ use media_doctor::{Report, check_container_codec};
 const EXTS: &[&str] = &["mp4", "m4a", "m4v", "mov"];
 
 const TABLE: &[(&str, &[&str])] = &[
+    ("mp4/adobe/gpac-adobe-drm.mp4", &[]),
     ("mp4/3gpp2/gpac-evrc.mp4", &[]),
     ("mp4/3gpp2/gpac-qcelp.mp4", &[]),
     ("mp4/3gpp2/gpac-smv.mp4", &[]),
@@ -19,8 +20,13 @@ const TABLE: &[(&str, &[&str])] = &[
     ("mp4/timed-text/ffmpeg-tx3g-styl.mp4", &[]),
     ("mp4/timed-text/gpac-tx3g-modifiers.mp4", &[]),
     ("mp4/dece/ffmpeg-dece-boxes.mp4", &[]),
+    ("mp4/isma/gpac-isma.mp4", &[]),
     ("mp4/oma/bento4-pdcf-ctr.mp4", &[]),
     ("mp4/oma/gpac-pdcf-ctr.mp4", &[]),
+    ("mp4/piff/bento4-piff-cbc.mp4", &[]),
+    ("mp4/piff/bento4-piff-ctr.mp4", &[]),
+    ("mp4/piff/gpac-piff.mp4", &[]),
+    ("mp4/smooth/ffmpeg-ismv-lookahead.mp4", &[]),
     ("mp4/uncv/gpac-uncv-rgb.mp4", &[]),
     ("mp4/quicktime/qt-h263.mov", &[]),
     ("mp4/quicktime/qt-mjpeg.mov", &[]),

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+- `smooth::TfxdBox`, `smooth::TFXD_UUID` (and their root re-exports) and
+  `smooth_fragment::PIFF_SAMPLE_ENCRYPTION_UUID`: the boxes are typed in
+  `isobmff` (`isobmff::smooth::{TfxdBox, TFXD_UUID}`,
+  `isobmff::piff::PIFF_SAMPLE_ENCRYPTION_UUID`), which `SmoothSegmenter` and
+  `smooth_fragment::fragment_tfxd` now use. `fragment_tfxd` returns the
+  `isobmff` type, whose times are read through `fragment_absolute_time()` and
+  `fragment_duration()` (#4246, #4258).
+
 ### Added
 - `complete_avc_config`: completes an RTP-delivered AVC track's empty `avcC`
   from the SPS/PPS pair carried in band in an access unit (RFC 6184 §5.1), the

@@ -1419,6 +1419,8 @@ pub struct Reader {
     brand: Option<FileTypeBox>,
     extended_type: Option<crate::segments::ExtendedTypeBox>,
     original_type: Option<crate::segments::OriginalFileTypeBox>,
+    bootstrap_info: Option<crate::adobe::BootstrapInfoBox>,
+    fragment_random_access: Option<crate::adobe::FragmentRandomAccessBox>,
     identified_media: Vec<IdentifiedMediaData>,
     sample_references: Vec<Vec<DataReferenceBase>>,
     warnings: Vec<Warning>,
@@ -1471,6 +1473,8 @@ impl Reader {
             brand: None,
             extended_type: None,
             original_type: None,
+            bootstrap_info: None,
+            fragment_random_access: None,
             identified_media: Vec::new(),
             sample_references: Vec::new(),
             warnings: Vec::new(),
@@ -1755,6 +1759,20 @@ impl Reader {
     #[must_use]
     pub fn original_type(&self) -> Option<&crate::segments::OriginalFileTypeBox> {
         self.original_type.as_ref()
+    }
+
+    /// The latest Adobe bootstrap info box (`abst`, F4V 10.1 2.11.2) the walk
+    /// has passed at the top level.
+    #[must_use]
+    pub fn bootstrap_info(&self) -> Option<&crate::adobe::BootstrapInfoBox> {
+        self.bootstrap_info.as_ref()
+    }
+
+    /// The latest Adobe fragment random access box (`afra`, F4V 10.1 2.11.1)
+    /// the walk has passed at the top level.
+    #[must_use]
+    pub fn fragment_random_access(&self) -> Option<&crate::adobe::FragmentRandomAccessBox> {
+        self.fragment_random_access.as_ref()
     }
 
     /// Every identified media data box (`imda`, §8.1.4) the walk has passed,
@@ -2886,6 +2904,14 @@ impl Reader {
             b"otyp" => match crate::segments::OriginalFileTypeBox::parse(bytes) {
                 Ok(typed) => self.original_type = Some(typed),
                 Err(err) => self.skip_faulty(*b"otyp", range, err)?,
+            },
+            &crate::adobe::ABST => match crate::adobe::BootstrapInfoBox::parse(bytes) {
+                Ok(typed) => self.bootstrap_info = Some(typed),
+                Err(err) => self.skip_faulty(crate::adobe::ABST, range, err)?,
+            },
+            &crate::adobe::AFRA => match crate::adobe::FragmentRandomAccessBox::parse(bytes) {
+                Ok(typed) => self.fragment_random_access = Some(typed),
+                Err(err) => self.skip_faulty(crate::adobe::AFRA, range, err)?,
             },
             _ => {}
         }

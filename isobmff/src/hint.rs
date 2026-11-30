@@ -2292,7 +2292,7 @@ pub enum Mpeg2TsEntryChild {
     /// `istm` — the initial sample time (§9.3.3.2).
     InitialSampleTime(InitialSampleTimeBox),
     /// `sinf` — the protection scheme of a `pm2t` entry (§9.3.5).
-    SchemeInformation(crate::cenc::ProtectionSchemeInfoBox),
+    SchemeInformation(alloc::boxed::Box<crate::cenc::ProtectionSchemeInfoBox>),
     /// Any other child, verbatim.
     Opaque(OpaqueBox),
 }
@@ -2487,9 +2487,11 @@ impl Mpeg2TsHintSampleEntry {
                 ISTM => Mpeg2TsEntryChild::InitialSampleTime(InitialSampleTimeBox::parse_body(
                     child.payload(),
                 )?),
-                fourcc if fourcc == *b"sinf" => Mpeg2TsEntryChild::SchemeInformation(
-                    crate::cenc::ProtectionSchemeInfoBox::parse(child.bytes)?,
-                ),
+                fourcc if fourcc == *b"sinf" => {
+                    Mpeg2TsEntryChild::SchemeInformation(alloc::boxed::Box::new(
+                        crate::cenc::ProtectionSchemeInfoBox::parse(child.bytes)?,
+                    ))
+                }
                 _ => Mpeg2TsEntryChild::Opaque(opaque_from_child(&child)),
             });
         }

@@ -173,7 +173,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `boxes.csv` | 281 | 176 | 16 | 65 | 24 |
 | `boxes-qt.csv` | 16 | 7 | 0 | 2 | 7 |
 | `boxes-udta.csv` | 42 | 24 | 14 | 4 | 0 |
-| `brands.csv` | 291 | 156 | 8 | 127 | 0 |
+| `brands.csv` | 291 | 157 | 8 | 126 | 0 |
 | `checksum-types.csv` | 2 | 0 | 0 | 0 | 2 |
 | `color-types.csv` | 5 | 5 | 0 | 0 | 0 |
 | `data-references.csv` | 4 | 4 | 0 | 0 | 0 |
@@ -199,7 +199,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 45 | 1 | 8 | 7 |
-| **Total** | 1566 | 928 | 111 | 372 | 155 |
+| **Total** | 1566 | 929 | 111 | 371 | 155 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -291,6 +291,20 @@ entries, and every
 `©`-prefixed international-text atom (the parser types the whole `©` family
 generically). MP4RA registers none of them, and the `mdir`/`mdta` metadata
 handlers are likewise typed without a registration.
+
+The protection and streaming boxes outside the registry (#4258) are typed too,
+each proved on a real file: the PIFF 1.1 `uuid` boxes (`piff`: PSSH, sample
+encryption, TENC, told apart by their extended type), the MS-SSTR `tfxd` and
+`tfrf` `uuid` boxes (`smooth`), the Adobe F4V 10.1 DRM boxes `adkm`, `ahdr`,
+`aprm`, `aeib`, `akey`, `flxs`, `adaf` and HTTP streaming boxes `abst`,
+`asrt`, `afrt`, `afra` (`adobe`), and the ISMACryp `iKMS`, `iSFM`, `iSLT`
+(`isma`). `SchemeInformationBox::{piff_track_encryption, adobe_kms, isma_kms,
+isma_sample_format, isma_salt}`, `MovieBox::piff_protection_headers`,
+`TrackFragmentBox::{tfxd, tfrf, piff_sample_encryption}` and
+`Reader::{bootstrap_info, fragment_random_access}` reach them; a box that does
+not parse stays opaque. `afra`, `iSLT`, a version-0 `tfxd`/`tfrf`, a version-1
+`iKMS` and the PIFF sample-encryption override flag have no writer among the
+installed tools and are proved on bytes built from the transcriptions.
 
 OPEN (§9.2.4.5): the `FDitemconstructorLarge` (constructor type 5) syntax sums
 to 20 bytes (1 + 4 + 4 + 8 + 3) while the same clause states every constructor
@@ -621,6 +635,7 @@ all.
 | `secb`/`decb`, `secw`/`decw`, `svmr`/`dvmr` | 3GPP2 C.S0050-B §8.4.4, §8.4.5, §8.4.8 | clause-assembled: no installed tool writes them | — |
 | `c608` | QuickTime File Format, closed captioning sample description | real: `MP4Box -diso` (Size 16) | private `candidates/shaka/cea608-track-init.mp4` |
 | `tran` | ISO/IEC 14496-15:2010 C.2.10 | clause-assembled: no fixture carries it and no installed tool writes it | — |
+| `piff` | PIFF 1.1 5.2.1 | real: `MP4Box -diso` (`BrandEntry AlternateBrand="piff"`) | `mp4/piff/bento4-piff-ctr.mp4` |
 | `Brand`, `HandlerType` | the tables above | real: `MP4Box -diso` (`isom`, `subt`, `qt  `, `soun`) | `mp4/stpp.mp4`, `audio/srat/qt-alac-v1.mov` |
 | `SampleGroupType` | ISO/IEC 14496-12:2026 §10 | real: `MP4Box -diso` (`grouping_type="roll"`, sample_count 87) | `dash/multiperiod-restart/p1_dash_track2_1.m4s` |
 | `TrackReferenceType` | ISO/IEC 14496-12:2026 §8.3.3 | real: `MP4Box -diso` (`hint`, TrackID 1/2) | `mp4/boxes/hint-hmhd.mp4` |

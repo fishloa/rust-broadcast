@@ -51,6 +51,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tapt`, `gmhd`/`gmin`/`tcmi` and `wave`/`frma` are pinned against real files.
   `yv12` and `I420` stay untyped: no published or de facto layout exists.
 
+- The protection and streaming boxes GPAC reads that no MP4RA table registers
+  (#4258), each a typed box with private fields, symmetric parse/serialize and
+  every reserved bit and trailing byte carried: `piff` (PIFF 1.1 5.3: the
+  `uuid` Protection System Specific Header, Sample Encryption with the override
+  and sub-sample flags, and Track Encryption boxes, the `piff` brand and
+  scheme), `smooth` (MS-SSTR 2.2.4.4-2.2.4.5: `TfxdBox` and `TfrfBox`, versions
+  0 and 1, the one-byte `tfrf` count real files use), `adobe` (F4V 10.1
+  2.8.8.8 and 2.11: `adkm`, `ahdr`, `aprm`, `aeib`, `akey`, `flxs`, `adaf`,
+  `abst`, `asrt`, `afrt`, `afra`) and `isma` (ISMA E&A 1.1 9.2: `iKMS`,
+  `iSFM`, `iSLT`). The readers reach them through
+  `SchemeInformationBox::{piff_track_encryption, adobe_kms, isma_kms,
+  isma_sample_format, isma_salt}`, `MovieBox::piff_protection_headers`,
+  `TrackFragmentBox::{tfxd, tfrf, piff_sample_encryption}` and
+  `Reader::{bootstrap_info, fragment_random_access}` (a top-level `abst` or
+  `afra` that does not parse is reported and skipped). `registered::Brand::Piff`
+  is typed. Seven Bento4, GPAC and ffmpeg files under `fixtures/mp4/{piff,
+  smooth,adobe,isma}/` pin every box against `MP4Box -diso`.
 - The 41 CMAF brands of ISO/IEC 23000-19 (draft, CD of the 4th edition,
   2026-07-17; each cross-checked against the MP4 registry, `cmfc`/`cmf2` also
   against GPAC-written files) are typed `registered::Brand` values instead of
@@ -423,6 +440,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A QuickTime `full` `colr` wrote back without its seven `nclx` bytes; it now
   round-trips.
 
+- `cenc::SchemeTypeBox` carries the bytes after `scheme_version` when its
+  `scheme_uri` flag is clear (new public field `trailing`), so a `schm` whose
+  flag was cleared writes back to its own bytes instead of dropping them; the
+  box leaves the past-fields rewrite pin. Found by the box audit on GPAC's ISMA
+  file, whose `schm` carries a URI.
 - An `imda` whose declared size cuts its identifier no longer stops the
   reader: it is skipped and reported like any box that only locates media.
 
