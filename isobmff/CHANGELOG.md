@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- The QuickTime and Apple boxes GPAC reads (#4258). The Apple TN2162
+- More QuickTime and Apple boxes (#4258). The Apple TN2162
   uncompressed Y'CbCr entries `2vuy`, `yuv2`, `v308`, `v408`, `v216`, `v410` and
   `v210` read as `QuickTimeVideoEntry` with `uncompressed_ycbcr_format()`
   (`UncompressedYCbCrFormat`: depth, alignment, scheme) and typed extension
