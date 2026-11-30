@@ -25,6 +25,8 @@
 
 ### Breaking
 
+- `klv::KlvItem::parse_prefix` is the `broadcast_core::ParsePrefix`
+  implementation (bring the trait into scope to call it).
 - The `traits` (`Parse`, `Serialize`), `len`, `bits`, `error`, `reserved`, `timescale` and `cenc` modules and the `impl_spec_display!` macro moved to the new `broadcast-core` crate; this crate re-exports nothing from them. Import them from `broadcast_core::…`.
 
 - The `wire` module (the big-endian field readers) moved to `broadcast_core::wire`; this crate no longer has it, and nothing is re-exported. Import `broadcast_core::wire::…`, or take the frozen `broadcast-core` contract directly.

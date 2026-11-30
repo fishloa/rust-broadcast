@@ -46,7 +46,7 @@ pub mod units;
 pub mod wire;
 
 pub use cenc::CencScheme;
-pub use traits::{Parse, Serialize};
+pub use traits::{Parse, ParsePrefix, Serialize};
 
 /// Generate a [`core::fmt::Display`] impl for a spec/field enum that delegates
 /// to an inherent `fn name(&self) -> &'static str`.

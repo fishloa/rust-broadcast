@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Tests call `KlvItem::parse_prefix` through `broadcast_core::ParsePrefix`.
+
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.

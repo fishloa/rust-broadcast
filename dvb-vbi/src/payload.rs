@@ -23,6 +23,7 @@
 //!   retained for round-trip fidelity.
 
 use alloc::vec::Vec;
+use broadcast_core::ParsePrefix;
 use broadcast_core::len::{need_in, need_out};
 
 use crate::data_unit_id::DataUnitId;
@@ -852,38 +853,6 @@ impl<'a> DataUnit<'a> {
         }
     }
 
-    /// Parse a single data unit from the start of `data`, returning it and the
-    /// number of bytes consumed.
-    pub fn parse(data: &'a [u8]) -> Result<(Self, usize)> {
-        need_in(data, DATA_UNIT_HEADER_LEN, "data_unit header (id + length)")?;
-        let id = DataUnitId::from_u8(data[0]);
-        let length = data[LINE_HEADER_LEN] as usize;
-        let body_end = DATA_UNIT_HEADER_LEN + length;
-        need_in(data, body_end, "data_unit body")?;
-        let body = &data[DATA_UNIT_HEADER_LEN..body_end];
-        let payload = DataUnitPayload::parse(id, body)?;
-        // Spec fidelity: the typed payload must fit in data_unit_length; any
-        // bytes after it are the Table 1 `stuffing_byte`s (all 0xFF), kept as a
-        // count so the unit round-trips.
-        let typed = payload.serialized_len();
-        if typed > length {
-            return Err(Error::InvalidDataUnitLength {
-                length: data[1],
-                id: data[0],
-                reason: "typed payload is longer than data_unit_length",
-            });
-        }
-        check_stuffing(&body[typed..])?;
-        Ok((
-            DataUnit {
-                id,
-                payload,
-                stuffing: (length - typed) as u8,
-            },
-            body_end,
-        ))
-    }
-
     /// Serialize the data unit into `out`, returning bytes written.
     ///
     /// Fails with [`Error::DataUnitIdPayloadMismatch`] when `id` is not a
@@ -912,6 +881,42 @@ impl<'a> DataUnit<'a> {
         }
         debug_assert_eq!(written + usize::from(self.stuffing), length);
         Ok(total)
+    }
+}
+
+impl<'a> ParsePrefix<'a> for DataUnit<'a> {
+    type Error = Error;
+
+    /// Parse a single data unit from the start of `data`, returning it and the
+    /// number of bytes consumed.
+    fn parse_prefix(data: &'a [u8]) -> Result<(Self, usize)> {
+        need_in(data, DATA_UNIT_HEADER_LEN, "data_unit header (id + length)")?;
+        let id = DataUnitId::from_u8(data[0]);
+        let length = data[LINE_HEADER_LEN] as usize;
+        let body_end = DATA_UNIT_HEADER_LEN + length;
+        need_in(data, body_end, "data_unit body")?;
+        let body = &data[DATA_UNIT_HEADER_LEN..body_end];
+        let payload = DataUnitPayload::parse(id, body)?;
+        // Spec fidelity: the typed payload must fit in data_unit_length; any
+        // bytes after it are the Table 1 `stuffing_byte`s (all 0xFF), kept as a
+        // count so the unit round-trips.
+        let typed = payload.serialized_len();
+        if typed > length {
+            return Err(Error::InvalidDataUnitLength {
+                length: data[1],
+                id: data[0],
+                reason: "typed payload is longer than data_unit_length",
+            });
+        }
+        check_stuffing(&body[typed..])?;
+        Ok((
+            DataUnit {
+                id,
+                payload,
+                stuffing: (length - typed) as u8,
+            },
+            body_end,
+        ))
     }
 }
 
@@ -969,7 +974,7 @@ impl<'a> DataField<'a> {
         let mut data_units = Vec::new();
         let mut off = 1;
         while off < data.len() {
-            let (unit, consumed) = DataUnit::parse(&data[off..])?;
+            let (unit, consumed) = DataUnit::parse_prefix(&data[off..])?;
             data_units.push(unit);
             off += consumed;
         }
@@ -1176,7 +1181,7 @@ mod tests {
         let n = unit.serialize_into(&mut out).unwrap();
         assert_eq!(n, unit.serialized_len());
         assert_eq!(out, expected_wire, "exact wire bytes");
-        let (re, consumed) = DataUnit::parse(&out).unwrap();
+        let (re, consumed) = DataUnit::parse_prefix(&out).unwrap();
         assert_eq!(consumed, out.len());
         assert_eq!(&re, unit, "reparse must equal the original");
     }
@@ -1479,7 +1484,7 @@ mod tests {
                 if good.contains(&raw) {
                     assert_eq!(r.unwrap(), unit.serialized_len(), "id {raw:#04X}");
                     assert_eq!(out[0], raw);
-                    let (re, _) = DataUnit::parse(&out).unwrap();
+                    let (re, _) = DataUnit::parse_prefix(&out).unwrap();
                     assert_eq!(re.id, unit.id, "parse yields the same id {raw:#04X}");
                 } else {
                     assert!(
@@ -1510,7 +1515,7 @@ mod tests {
         // id 0xC3 (VPS) claims length 14 but body is short.
         let data = [0xC3u8, 0x0E, 0x00];
         assert_eq!(
-            DataUnit::parse(&data).err(),
+            DataUnit::parse_prefix(&data).err(),
             Some(crate::Error::BufferTooShort(
                 broadcast_core::error::BufferTooShort {
                     need: 16,
@@ -1529,7 +1534,7 @@ mod tests {
             0xC3u8, 0x0F, 0xF0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
         ];
         assert!(matches!(
-            DataUnit::parse(&data),
+            DataUnit::parse_prefix(&data),
             Err(Error::InvalidField(broadcast_core::error::InvalidField {
                 field: "stuffing_byte",
                 ..
@@ -1828,7 +1833,7 @@ mod tests {
         vps.serialize_into(&mut wire).unwrap();
         assert_eq!(wire[1], TELETEXT_DATA_UNIT_LENGTH);
         assert!(wire[2 + VPS_FIELD_LEN..].iter().all(|&b| b == 0xFF));
-        let (back, used) = DataUnit::parse(&wire).unwrap();
+        let (back, used) = DataUnit::parse_prefix(&wire).unwrap();
         assert_eq!(used, wire.len());
         assert_eq!(back, vps);
         let mut again = vec![0u8; back.serialized_len()];
@@ -1852,11 +1857,11 @@ mod tests {
         let mut wire = vec![0xC3, 0x2C, 0xF0 | 0x10]; // VPS, length 44, header
         wire.extend_from_slice(&[0u8; VPS_DATA_BLOCK_LEN]);
         wire.extend(core::iter::repeat_n(0xFFu8, 44 - VPS_FIELD_LEN));
-        assert!(DataUnit::parse(&wire).is_ok());
+        assert!(DataUnit::parse_prefix(&wire).is_ok());
         let last = wire.len() - 1;
         wire[last] = 0x00;
         assert!(matches!(
-            DataUnit::parse(&wire),
+            DataUnit::parse_prefix(&wire),
             Err(Error::InvalidField(broadcast_core::error::InvalidField {
                 field: "stuffing_byte",
                 ..
@@ -1864,7 +1869,7 @@ mod tests {
         ));
         // A bare stuffing data unit (0xFF) is checked the same way.
         assert_eq!(
-            DataUnit::parse(&[0xFF, 0x02, 0xFF, 0x00]).err(),
+            DataUnit::parse_prefix(&[0xFF, 0x02, 0xFF, 0x00]).err(),
             Some(crate::Error::InvalidField(
                 broadcast_core::error::InvalidField {
                     field: "stuffing_byte",
@@ -1872,7 +1877,7 @@ mod tests {
                 }
             ))
         );
-        assert!(DataUnit::parse(&[0xFF, 0x02, 0xFF, 0xFF]).is_ok());
+        assert!(DataUnit::parse_prefix(&[0xFF, 0x02, 0xFF, 0xFF]).is_ok());
     }
 
     /// #1106 reserved-bit policy: both the line header's 2-bit prefix and the
@@ -1880,7 +1885,9 @@ mod tests {
     #[test]
     fn reserved_bits_are_preserved() {
         // header byte 0x15 = prefix 00, parity 0, line 21; CC payload 0x9425.
-        let cc = DataUnit::parse(&[0xC5, 0x03, 0x15, 0x94, 0x25]).unwrap().0;
+        let cc = DataUnit::parse_prefix(&[0xC5, 0x03, 0x15, 0x94, 0x25])
+            .unwrap()
+            .0;
         match &cc.payload {
             DataUnitPayload::ClosedCaptioning(f) => assert_eq!(f.header.reserved, 0),
             _ => panic!("expected CC"),
@@ -1889,7 +1896,9 @@ mod tests {
         cc.serialize_into(&mut out).unwrap();
         assert_eq!(out, [0xC5, 0x03, 0x15, 0x94, 0x25]);
         // WSS: header 0xF7 (11 1 10111), 14-bit 0x3A5C -> bytes, tail 00.
-        let wss = DataUnit::parse(&[0xC4, 0x03, 0xF7, 0x0E, 0x70]).unwrap().0;
+        let wss = DataUnit::parse_prefix(&[0xC4, 0x03, 0xF7, 0x0E, 0x70])
+            .unwrap()
+            .0;
         match &wss.payload {
             DataUnitPayload::Wss(f) => assert_eq!(f.reserved_tail, 0),
             _ => panic!("expected WSS"),

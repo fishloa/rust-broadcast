@@ -20,7 +20,7 @@ pub use crate::ber::{
 };
 use broadcast_core::error::{BufferTooShort, InvalidValue, OutputBufferTooSmall};
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{Parse, ParsePrefix, Serialize};
 
 /// Length of a SMPTE Universal Label key, in bytes (SMPTE ST 336).
 pub const UNIVERSAL_LABEL_LEN: usize = 16;
@@ -177,11 +177,13 @@ impl<'a> KlvItem<'a> {
     }
 }
 
-impl<'a> KlvItem<'a> {
+impl<'a> ParsePrefix<'a> for KlvItem<'a> {
+    type Error = KlvError;
+
     /// Parse one KLV triplet from the start of `bytes`, returning it along
     /// with the total number of bytes consumed (key + length + value) — use
     /// this to walk a sequence of KLV items in a stream.
-    pub fn parse_prefix(bytes: &'a [u8]) -> Result<(Self, usize)> {
+    fn parse_prefix(bytes: &'a [u8]) -> Result<(Self, usize)> {
         need_in(bytes, UNIVERSAL_LABEL_LEN, "KLV key")?;
         let key: UniversalLabel = universal_label_from_prefix(bytes);
         let (len, len_token_size) = decode_ber_length(&bytes[UNIVERSAL_LABEL_LEN..])?;

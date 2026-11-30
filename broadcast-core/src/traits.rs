@@ -14,7 +14,29 @@ pub trait Parse<'a>: Sized {
 
     /// Parse `bytes` as `Self`. Returns `Err(Self::Error)` on any protocol
     /// violation or buffer underrun.
+    ///
+    /// The structure starts at `bytes[0]`. Bytes after a structure's own
+    /// declared end are not part of it (the crate's trailing-byte policy says
+    /// whether they are ignored or refused); a structure with no declared end
+    /// consumes all of `bytes`. A caller that needs the length consumed uses
+    /// [`ParsePrefix`].
     fn parse(bytes: &'a [u8]) -> Result<Self, Self::Error>;
+}
+
+/// Parse one length-delimited structure from the front of `bytes` and say
+/// how many bytes it took, so a loop can walk a run of them (TLV items,
+/// descriptors, boxes, data units).
+///
+/// This is a separate trait, not a blanket over [`Parse`]: a type with its
+/// own end implements it explicitly.
+pub trait ParsePrefix<'a>: Sized {
+    /// The error type this implementer returns. Typically the enclosing
+    /// crate's `Error` enum.
+    type Error;
+
+    /// Parse one `Self` starting at `bytes[0]`, returning it and the number
+    /// of bytes it occupies (never more than `bytes.len()`).
+    fn parse_prefix(bytes: &'a [u8]) -> Result<(Self, usize), Self::Error>;
 }
 
 /// Serialize a DVB structure back to bytes. Split from [`Parse`] so owned
@@ -57,6 +79,40 @@ mod tests {
 
     #[derive(Debug, PartialEq)]
     struct TestError;
+
+    #[derive(Debug, PartialEq)]
+    struct LengthPrefixed<'a>(&'a [u8]);
+
+    impl<'a> ParsePrefix<'a> for LengthPrefixed<'a> {
+        type Error = TestError;
+        fn parse_prefix(bytes: &'a [u8]) -> Result<(Self, usize), TestError> {
+            let (&len, rest) = bytes.split_first().ok_or(TestError)?;
+            let body = rest.get(..usize::from(len)).ok_or(TestError)?;
+            Ok((LengthPrefixed(body), 1 + body.len()))
+        }
+    }
+
+    #[test]
+    fn parse_prefix_walks_a_run_and_reports_what_it_consumed() {
+        let run = [2, 0xA, 0xB, 0, 1, 0xC];
+        let mut rest = &run[..];
+        let mut items = vec![];
+        while !rest.is_empty() {
+            let (item, used) = LengthPrefixed::parse_prefix(rest).unwrap();
+            items.push(item);
+            rest = &rest[used..];
+        }
+        assert_eq!(
+            items,
+            [
+                LengthPrefixed(&[0xA, 0xB]),
+                LengthPrefixed(&[]),
+                LengthPrefixed(&[0xC])
+            ]
+        );
+        assert_eq!(LengthPrefixed::parse_prefix(&[]), Err(TestError));
+        assert_eq!(LengthPrefixed::parse_prefix(&[2, 0xA]), Err(TestError));
+    }
 
     impl fmt::Display for TestError {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

@@ -240,6 +240,7 @@ timescale::rescale_i64
 timescale::rescale_u64
 timescale::to_micros
 traits::Parse
+traits::ParsePrefix
 traits::Serialize
 units::MICROS_PER_MILLI
 units::MICROS_PER_SEC

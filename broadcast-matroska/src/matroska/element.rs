@@ -8,7 +8,7 @@
 
 use alloc::vec::Vec;
 
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{Parse, ParsePrefix, Serialize};
 
 use crate::ebml::ElementHeader;
 use crate::ebml::document::EbmlHeader;
@@ -597,7 +597,7 @@ fn parse_children_until<'a>(
     let mut position = 0usize;
     while position < payload.len() {
         let rest = payload.get(position..).ok_or(Error::SizeOverflow)?;
-        let (next_id, _) = crate::ebml::ElementId::parse(rest)?;
+        let (next_id, _) = crate::ebml::ElementId::parse_prefix(rest)?;
         if stop_ids.contains(&next_id.value()) {
             break;
         }

@@ -9,6 +9,9 @@
 
 ### Added
 
+- `ParsePrefix<'a>` (re-exported at the root): parse one length-delimited
+  structure from the front of the input and return the bytes it took, the
+  shape a loop walker needs. `Parse::parse` now states the extent rule.
 - `error::WireError`: every shared kind as one `#[non_exhaustive]` enum
   (`From` for each kind, `name()`, `Display` delegating to the kind). It is
   the former `damage::DamageCause`, moved beside the kinds and widened to the

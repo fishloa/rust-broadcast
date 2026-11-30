@@ -8,7 +8,7 @@
 
 use alloc::vec::Vec;
 
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{Parse, ParsePrefix, Serialize};
 
 use crate::ebml::VintSize;
 use crate::ebml::vint::VintWidth;
@@ -94,7 +94,7 @@ impl BlockHeader {
     /// Parse the header from the front of a Block payload, returning it and the
     /// octets consumed.
     pub fn parse(bytes: &[u8]) -> Result<(Self, usize)> {
-        let (track_size, track_used) = VintSize::parse(bytes)?;
+        let (track_size, track_used) = VintSize::parse_prefix(bytes)?;
         let track = track_size.value().ok_or(Error::InvalidBlock {
             what: "track number has the unknown size",
         })?;
@@ -394,7 +394,7 @@ impl LaceHeader {
                 })
             }
             LacingKind::Ebml => {
-                let (first, first_used) = VintSize::parse(data)?;
+                let (first, first_used) = VintSize::parse_prefix(data)?;
                 let first = first.value().ok_or(Error::InvalidBlock {
                     what: "first EBML lace size is unknown",
                 })?;
@@ -697,7 +697,7 @@ fn parse_ebml<'a>(payload: &'a [u8]) -> Result<Lacing<'a>> {
             what: "lacing set with one frame",
         });
     }
-    let (first, first_used) = VintSize::parse(rest)?;
+    let (first, first_used) = VintSize::parse_prefix(rest)?;
     let first_width = first.width();
     let first = first.value().ok_or(Error::InvalidBlock {
         what: "first EBML lace size is unknown",
@@ -774,7 +774,7 @@ fn parse_fixed<'a>(payload: &'a [u8]) -> Result<Lacing<'a>> {
 
 /// A signed EBML-lacing size: a VINT whose data is biased.
 fn parse_signed_vint(bytes: &[u8]) -> Result<(i64, VintWidth)> {
-    let (size, _) = VintSize::parse(bytes)?;
+    let (size, _) = VintSize::parse_prefix(bytes)?;
     let width = size.width();
     let value = size.value().ok_or(Error::InvalidBlock {
         what: "EBML lace delta is unknown",

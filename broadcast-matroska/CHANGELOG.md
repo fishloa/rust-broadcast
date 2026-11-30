@@ -20,6 +20,9 @@ All notable changes to this crate are documented here. The format follows
 
 ### Breaking
 
+- `ElementId::parse` and `VintSize::parse` (the `(value, octets)` forms) are
+  `broadcast_core::ParsePrefix::parse_prefix`; `VintSize`'s `Parse` impl is
+  unchanged.
 - The wire-format contract types now come from `broadcast-core`.
 - `Error::Truncated { what, need, have }` is removed: a short input is the shared
   `Error::BufferTooShort` kind (`broadcast_core::error::BufferTooShort`, same

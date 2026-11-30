@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `DataUnit::parse` is `broadcast_core::ParsePrefix::parse_prefix`.
 - The wire-format contract types now come from `broadcast-core`.
 
 ### Added

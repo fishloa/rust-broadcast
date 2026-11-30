@@ -10,6 +10,7 @@
 use crate::ebml::vint::{ElementId, VintSize};
 use crate::error::{Error, Result};
 use crate::limits::Limits;
+use broadcast_core::ParsePrefix;
 
 /// An element's id and encoded size (RFC 8794 §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -37,7 +38,7 @@ impl ElementHeader {
     /// Parse an id and a size from the front of `bytes`, returning the header
     /// and the octets consumed.
     pub fn parse(bytes: &[u8]) -> Result<(Self, usize)> {
-        let (id, id_len) = ElementId::parse(bytes)?;
+        let (id, id_len) = ElementId::parse_prefix(bytes)?;
         let rest = bytes.get(id_len..).ok_or(Error::BufferTooShort(
             broadcast_core::error::BufferTooShort {
                 what: "Element Data Size",
@@ -45,7 +46,7 @@ impl ElementHeader {
                 have: bytes.len(),
             },
         ))?;
-        let (size, size_len) = VintSize::parse(rest)?;
+        let (size, size_len) = VintSize::parse_prefix(rest)?;
         Ok((Self { id, size }, id_len + size_len))
     }
 

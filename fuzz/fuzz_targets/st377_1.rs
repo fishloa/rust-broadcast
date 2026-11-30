@@ -1,6 +1,6 @@
 #![no_main]
 
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{Parse, ParsePrefix, Serialize};
 use libfuzzer_sys::fuzz_target;
 use st377_1::{
     ContentStorage, EssenceContainerData, Identification, KlvItem, LocalSet, PartitionPack,

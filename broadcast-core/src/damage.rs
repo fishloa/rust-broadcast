@@ -29,7 +29,6 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use crate::cenc::FOURCC_LEN;
-use crate::error;
 use crate::error::WireError;
 use crate::timescale::Timescale;
 
@@ -632,6 +631,7 @@ impl core::error::Error for DamageError {}
 mod tests {
     extern crate alloc;
     use super::*;
+    use crate::error;
     use alloc::string::ToString;
 
     fn dropped() -> Damage {
