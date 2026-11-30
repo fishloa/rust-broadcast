@@ -30,6 +30,8 @@ pub const SMDM: [u8; BOX_TYPE_SIZE] = *b"SmDm";
 /// `CoLL`, the Content Light Level Box.
 pub const COLL: [u8; BOX_TYPE_SIZE] = *b"CoLL";
 
+/// The red, green and blue primaries.
+const PRIMARY_COUNT: usize = 3;
 const U16_LEN: usize = core::mem::size_of::<u16>();
 const U32_LEN: usize = core::mem::size_of::<u32>();
 /// Eight 16-bit chromaticity coordinates, then two 32-bit luminances.
@@ -99,7 +101,7 @@ impl VpMasteringDisplayMetadataBox {
     /// and the luminance range (24.8 and 18.14 fixed point, cd/m²).
     #[must_use]
     pub fn new(
-        primaries: [Chromaticity; 3],
+        primaries: [Chromaticity; PRIMARY_COUNT],
         white_point: Chromaticity,
         luminance_max: u32,
         luminance_min: u32,

@@ -501,7 +501,7 @@ pub(crate) fn vp_entry_len(
 
 /// Write a VP sample entry of type `fourcc` from its parts.
 pub(crate) fn write_vp_entry(
-    fourcc: &[u8; 4],
+    fourcc: &[u8; crate::box_types::BOX_TYPE_SIZE],
     visual: &VisualSampleEntryFields,
     config: &Vp9ConfigurationBox,
     children: &[crate::sample_entries::SampleEntryChild],

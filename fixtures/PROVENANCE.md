@@ -103,7 +103,7 @@ Synthetic 440 Hz sine tones (`ffmpeg -f lavfi -i sine`), one `alac` sample entry
 
 ## Codec bindings and metadata boxes, #4258 lane g4 (`fixtures/mp4/codecs-4258/`)
 
-Synthetic test sources (`ffmpeg -f lavfi`), one track each. Oracle: `MP4Box -diso` (and `ffprobe` where GPAC has no box parser), asserted in `isobmff/tests/it/codecs_4258.rs`. The two spherical files are ffmpeg remuxes (`-c copy -strict unofficial`) of an `libx264` file into whose `avc1` entry `st3d` and `sv3d` boxes were inserted by hand; ffmpeg reads them as stream side data and writes its own `st3d`/`sv3d` (with its own `svhd` `metadata_source`). Both are monoscopic: for a stereoscopic `st3d` ffmpeg also writes an Apple `vexu`, whose `stri` child is a different box from the ISO/IEC 14496-12 `stri` of the same four-CC.
+Synthetic test sources (`ffmpeg -f lavfi`), one track each. Oracle: `MP4Box -diso` (and `ffprobe` where GPAC has no box parser), asserted in `isobmff/tests/it/codecs_4258.rs`. The two spherical files are ffmpeg remuxes (`-c copy -strict unofficial`) of an `libx264` file into whose `avc1` entry `st3d` and `sv3d` boxes were inserted by hand; ffmpeg reads them as stream side data and writes its own `st3d`/`sv3d` (with its own `svhd` `metadata_source`). Both are monoscopic: for a stereoscopic `st3d` ffmpeg also writes an Apple `vexu`, whose `stri` child is a different box from the ISO/IEC 14496-12:2026 `stri` of the same four-CC.
 
 | File | Source | sha256 | Date | Licence |
 |---|---|---|---|---|
