@@ -2,11 +2,10 @@
 
 use crate::common;
 
+use broadcast_common::abr::Policy;
 use common::load;
 use dash_runtime::mpd::Mpd;
-use dash_runtime::selection::{
-    DropReason, Policy, RepRef, SetClass, classify, lang_matches, select,
-};
+use dash_runtime::selection::{DropReason, RepRef, SetClass, classify, lang_matches, select};
 
 const NS: &str = "urn:mpeg:dash:schema:mpd:2011";
 
@@ -45,7 +44,7 @@ fn real_fixtures_select_one_video_and_one_audio() {
         "dash/live-number/live.mpd",
     ] {
         let l = load(rel);
-        let sel = select(&l.mpd, 0, &Policy::default());
+        let sel = select(&l.mpd, 0, &Policy::default(), None);
         assert_eq!(sel.variants.len(), 1, "{rel}");
         assert_eq!(sel.chosen_variant, Some(0), "{rel}");
         assert!(sel.chosen_audio.is_some(), "{rel}");
@@ -68,7 +67,7 @@ fn every_fixture_selects_without_panicking_and_never_selects_text() {
             } else if p.extension().is_some_and(|x| x == "mpd") {
                 let m = Mpd::parse(&std::fs::read(&p).unwrap()).unwrap();
                 for pi in 0..m.periods.len() {
-                    let sel = select(&m, pi, &Policy::default());
+                    let sel = select(&m, pi, &Policy::default(), None);
                     for v in &sel.variants {
                         let (_, s, _) = v.resolve(&m).unwrap();
                         assert_eq!(classify(s), SetClass::Video, "{}", p.display());
@@ -97,7 +96,7 @@ fn video_picks_highest_bandwidth_within_policy_else_lowest() {
         ],
     ));
     let pick = |p: &Policy| {
-        let s = select(&m, 0, p);
+        let s = select(&m, 0, p, None);
         assert_eq!(
             s.variants.len(),
             3,
@@ -113,11 +112,11 @@ fn video_picks_highest_bandwidth_within_policy_else_lowest() {
     p.max_height = Some(540);
     assert_eq!(pick(&p), Some(1));
     p.max_height = None;
-    p.codec_prefixes = vec!["avc1".to_owned()];
+    p.supported_codecs = Some(vec!["avc1".to_owned()]);
     assert_eq!(pick(&p), Some(1));
-    p.codec_prefixes = vec!["vp09".to_owned()];
+    p.supported_codecs = Some(vec!["vp09".to_owned()]);
     assert_eq!(pick(&p), Some(0), "nothing allowed: the lowest bandwidth");
-    p.codec_prefixes.clear();
+    p.supported_codecs = None;
     p.max_bandwidth = Some(1);
     assert_eq!(pick(&p), Some(0));
 }
@@ -138,7 +137,7 @@ fn video_prefers_the_main_role_set() {
             &[("main", 1, "")]
         ),
     ));
-    let s = select(&m, 0, &Policy::default());
+    let s = select(&m, 0, &Policy::default(), None);
     assert_eq!(s.variants.len(), 2);
     assert_eq!(s.chosen_variant, Some(1));
     assert_eq!(s.variants[1], RepRef::at(0, 1, 0));
@@ -171,9 +170,7 @@ fn audio_language_role_and_fallbacks() {
         ),
     ));
     let chosen = |lang: Option<&str>| {
-        let mut p = Policy::default();
-        p.preferred_audio_language = lang.map(str::to_owned);
-        let s = select(&m, 0, &p);
+        let s = select(&m, 0, &Policy::default(), lang);
         let r = s.chosen_audio.unwrap();
         r.resolve(&m).unwrap().2.id.clone()
     };
@@ -193,7 +190,7 @@ fn audio_language_role_and_fallbacks() {
         &[("only", 1, "")],
     ));
     assert_eq!(
-        select(&no_main, 0, &Policy::default())
+        select(&no_main, 0, &Policy::default(), None)
             .chosen_audio
             .unwrap()
             .resolve(&no_main)
@@ -242,7 +239,7 @@ fn drops_and_their_reasons() {
     ]
     .concat();
     let m = mpd(&xml);
-    let s = select(&m, 0, &Policy::default());
+    let s = select(&m, 0, &Policy::default(), None);
     let d = drops(&s);
     assert!(d.contains(&(1, None, DropReason::Text)), "{d:?}");
     assert!(d.contains(&(2, None, DropReason::Mp2tSegments)));
@@ -273,7 +270,7 @@ fn invalid_segment_info_drops_only_that_representation() {
            <Representation id="k" bandwidth="4"><SegmentTemplate><SegmentTimeline><S t="0" d="2" k="2"/></SegmentTimeline></SegmentTemplate></Representation>
            </AdaptationSet>"#
     ));
-    let s = select(&m, 0, &Policy::default());
+    let s = select(&m, 0, &Policy::default(), None);
     assert_eq!(s.variants.len(), 1);
     let bad = s
         .dropped
@@ -286,7 +283,7 @@ fn invalid_segment_info_drops_only_that_representation() {
 #[test]
 fn unknown_period_selects_nothing() {
     let m = mpd("");
-    let s = select(&m, 7, &Policy::default());
+    let s = select(&m, 7, &Policy::default(), None);
     assert!(s.variants.is_empty() && s.chosen_variant.is_none());
 }
 
@@ -306,8 +303,8 @@ fn codec_policy_is_applied_across_adaptation_sets() {
         ),
     ));
     let mut p = Policy::default();
-    p.codec_prefixes = vec!["avc1".to_owned()];
-    let s = select(&m, 0, &p);
+    p.supported_codecs = Some(vec!["avc1".to_owned()]);
+    let s = select(&m, 0, &p, None);
     let idx = s.chosen_variant.unwrap();
     let rep = s.variants[idx].resolve(&m).unwrap().2.id.clone();
     assert_eq!(rep, "avc", "chosen video rep should be the avc one");
@@ -326,8 +323,8 @@ fn codec_policy_is_applied_across_adaptation_sets() {
         ),
     ));
     let mut pa = Policy::default();
-    pa.codec_prefixes = vec!["mp4a".to_owned()];
-    let sa = select(&ma, 0, &pa);
+    pa.supported_codecs = Some(vec!["mp4a".to_owned()]);
+    let sa = select(&ma, 0, &pa, None);
     let r = sa.chosen_audio.unwrap().resolve(&ma).unwrap().2.id.clone();
     assert_eq!(r, "aac");
 }

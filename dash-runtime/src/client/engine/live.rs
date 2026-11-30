@@ -1444,7 +1444,12 @@ impl DashClient {
         for (pi, ni) in moves {
             let policy = self.cfg.policy.clone();
             let mpd = self.mpd.as_ref().expect("mpd present");
-            let selection = select(mpd, ni, &policy);
+            let selection = select(
+                mpd,
+                ni,
+                &policy,
+                self.cfg.preferred_audio_language.as_deref(),
+            );
             let period = &mpd.periods[ni];
             let run = &mut self.periods[pi];
             run.index = ni;

@@ -8,7 +8,8 @@ use std::collections::HashMap;
 
 use http::{HeaderMap, StatusCode};
 
-use hls_runtime::client::{MasterSelection, VariantInfo, choose_variant};
+use broadcast_common::abr::{self, Variant};
+use hls_runtime::client::{MasterSelection, VariantInfo};
 use smooth_runtime::{
     Action, Dropped, FetchFailure, Output, QualityInfo, QualitySelector, RequestId, SmoothClient,
     SmoothClientConfig, SmoothError,
@@ -62,11 +63,14 @@ pub(crate) struct SmoothSource {
     armed_wake: Option<u64>,
 }
 
+fn declaration(q: &QualityInfo) -> Variant {
+    Variant::new_declared(q.bitrate, None, q.resolution, q.codecs.clone())
+}
+
 fn variant_info(q: &QualityInfo) -> VariantInfo {
-    let mut info = VariantInfo::new(None, q.bitrate);
-    info.resolution = q.resolution;
-    info.codecs = q.codecs.clone();
-    info
+    VariantInfo::new(None, q.bitrate)
+        .with_resolution_opt(q.resolution)
+        .with_codecs_opt(q.codecs.clone())
 }
 
 fn engine_config(url: &Url, config: &Config, jitter_seed: u64) -> SmoothClientConfig {
@@ -78,8 +82,8 @@ fn engine_config(url: &Url, config: &Config, jitter_seed: u64) -> SmoothClientCo
         .with_backoff(config.backoff.clone())
         .with_jitter_seed(jitter_seed)
         .with_video_quality(QualitySelector::new(move |qualities| {
-            let variants: Vec<VariantInfo> = qualities.iter().map(variant_info).collect();
-            choose_variant(&variants, &policy)
+            let variants: Vec<Variant> = qualities.iter().map(declaration).collect();
+            abr::choose_variant(&variants, &policy)
         }))
 }
 
@@ -225,8 +229,13 @@ impl SmoothSource {
     fn map_output(&mut self, output: Output) {
         match output {
             Output::Qualities { qualities, chosen } => {
+                let variants: Vec<VariantInfo> = qualities.iter().map(variant_info).collect();
                 self.events.push_back(Event::Variants(MasterSelection {
-                    variants: qualities.iter().map(variant_info).collect(),
+                    variant: variants
+                        .get(chosen)
+                        .map(|v| v.variant.clone())
+                        .unwrap_or_default(),
+                    variants,
                     chosen,
                     renditions: Vec::new(),
                 }));

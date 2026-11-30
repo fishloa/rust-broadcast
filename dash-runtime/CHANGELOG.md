@@ -4,6 +4,18 @@ All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
 
+### Breaking
+
+- `selection::Policy` is deleted: `select` takes
+  `broadcast_common::abr::Policy` (its codec-prefix limit is now
+  `supported_codecs: Option<Vec<String>>`) plus the chosen audio language as a
+  separate `preferred_audio_language: Option<&str>` argument.
+  `PullLimits::policy` is an `abr::Policy` and `PullLimits` gains
+  `preferred_audio_language`.
+- The Representation demux drives `transmux::segment_demux::SegmentDemux`:
+  the client no longer folds `Mp4Demux` events itself; its sample-encryption
+  and skipped-track rules are unchanged (issue #4244).
+
 ### Added
 
 - `server`: the live-origin engine an HTTP origin serves a dynamic MPD from,

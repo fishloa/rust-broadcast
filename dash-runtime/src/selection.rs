@@ -16,6 +16,7 @@
 //!    Role `main`; else the first. DASH has no DEFAULT flag, Role `main`
 //!    plays that part (5.8.5.5 Table 34).
 
+use broadcast_common::abr;
 use broadcast_core::impl_spec_display;
 
 use broadcast_dash::descriptors::{self, Role, essential_understood};
@@ -155,22 +156,6 @@ pub struct Dropped {
     pub rep: Option<usize>,
     /// Why.
     pub reason: DropReason,
-}
-
-/// Selection policy; the same three limits as `hls_runtime::VariantPolicy`
-/// plus the audio language.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub struct Policy {
-    /// Skip Representations above this bandwidth.
-    pub max_bandwidth: Option<u64>,
-    /// Skip Representations above this height.
-    pub max_height: Option<u32>,
-    /// When non-empty, a Representation must carry a codec starting with one
-    /// of these prefixes.
-    pub codec_prefixes: Vec<String>,
-    /// Preferred audio language (BCP 47).
-    pub preferred_audio_language: Option<String>,
 }
 
 /// An audio AdaptationSet and its Representations.
@@ -315,10 +300,10 @@ pub fn lang_matches(preferred: &str, lang: &str) -> bool {
     broadcast_common::lang::language_matches(preferred, lang)
 }
 
-fn codec_allowed(codecs: Option<&str>, prefixes: &[String]) -> bool {
-    if prefixes.is_empty() {
+fn codec_allowed(codecs: Option<&str>, prefixes: Option<&[String]>) -> bool {
+    let Some(prefixes) = prefixes.filter(|p| !p.is_empty()) else {
         return true;
-    }
+    };
     codecs.is_some_and(|c| {
         c.split(CODEC_SEPARATOR)
             .map(str::trim)
@@ -344,18 +329,23 @@ fn is_main(set: &AdaptationSet) -> bool {
         .any(|r| r == Role::Main)
 }
 
-fn rep_allowed(set: &AdaptationSet, rep: &Representation, policy: &Policy) -> bool {
+fn rep_allowed(set: &AdaptationSet, rep: &Representation, policy: &abr::Policy) -> bool {
     let c = effective_common(set, rep);
     policy.max_bandwidth.is_none_or(|m| rep.bandwidth <= m)
         && policy
             .max_height
             .is_none_or(|h| c.height.is_none_or(|rh| rh <= h))
-        && codec_allowed(c.codecs.as_deref(), &policy.codec_prefixes)
+        && codec_allowed(c.codecs.as_deref(), policy.supported_codecs.as_deref())
 }
 
 /// Select for `period_idx` of `mpd`.
 #[must_use]
-pub fn select(mpd: &Mpd, period_idx: usize, policy: &Policy) -> Selection {
+pub fn select(
+    mpd: &Mpd,
+    period_idx: usize,
+    policy: &abr::Policy,
+    preferred_audio_language: Option<&str>,
+) -> Selection {
     let mut out = Selection::default();
     let Some(period) = mpd.periods.get(period_idx) else {
         return out;
@@ -523,9 +513,7 @@ pub fn select(mpd: &Mpd, period_idx: usize, policy: &Policy) -> Selection {
     } else {
         out.audio_sets.iter().collect()
     };
-    let chosen_set = policy
-        .preferred_audio_language
-        .as_deref()
+    let chosen_set = preferred_audio_language
         .and_then(|pref| {
             audio_candidates.iter().copied().find(|a| {
                 let s = &period.adaptation_sets[a.set];
@@ -543,7 +531,7 @@ pub fn select(mpd: &Mpd, period_idx: usize, policy: &Policy) -> Selection {
                 let rep = &set.representations[r.rep];
                 codec_allowed(
                     effective_common(set, rep).codecs.as_deref(),
-                    &policy.codec_prefixes,
+                    policy.supported_codecs.as_deref(),
                 )
             })
             .max_by_key(|r| set.representations[r.rep].bandwidth)

@@ -194,7 +194,7 @@ fn a_dash_representation_above_the_u32_bandwidth_range_keeps_its_bandwidth() {
     sim.run_to_terminal(60 * SEC);
     let m = manifests(&sim);
     assert_eq!(m.len(), 1);
-    assert_eq!(m[0].variants[0].bandwidth, huge);
+    assert_eq!(m[0].variants[0].variant.bandwidth, huge);
 }
 
 #[test]
@@ -211,10 +211,10 @@ fn the_variants_event_maps_the_manifest_and_names_the_active_audio() {
         v.uri.as_ref().map(Url::as_str),
         Some("http://dash.test/init-stream0.m4s")
     );
-    assert_eq!(v.bandwidth, 58_141);
-    assert_eq!(v.average_bandwidth, None);
-    assert_eq!(v.resolution, Some((320, 240)));
-    assert_eq!(v.codecs.as_deref(), Some("avc1.4d400d"));
+    assert_eq!(v.variant.bandwidth, 58_141);
+    assert_eq!(v.variant.average_bandwidth, None);
+    assert_eq!(v.variant.resolution, Some((320, 240)));
+    assert_eq!(v.variant.codecs.as_deref(), Some("avc1.4d400d"));
     assert_eq!(v.subtitles_group, None);
     assert_eq!(m.renditions.len(), 1);
     let r = &m.renditions[0];
@@ -250,7 +250,7 @@ fn two_video_representations_list_in_mpd_order_and_the_best_is_chosen() {
     sim.run_to_terminal(60 * SEC);
     assert!(sim.ended(), "{:?}", sim.errors());
     let m = manifests(&sim)[0];
-    let bw: Vec<u64> = m.variants.iter().map(|v| v.bandwidth).collect();
+    let bw: Vec<u64> = m.variants.iter().map(|v| v.variant.bandwidth).collect();
     assert_eq!(bw, [58_141, 20_000]);
     assert_eq!(m.chosen, 0, "the highest bandwidth");
     assert_eq!(
@@ -350,7 +350,7 @@ fn a_manual_variant_choice_survives_a_period_change() {
     let low = first
         .variants
         .iter()
-        .position(|v| v.bandwidth == 20_000)
+        .position(|v| v.variant.bandwidth == 20_000)
         .unwrap();
     assert_ne!(first.chosen, low);
     sim.session
