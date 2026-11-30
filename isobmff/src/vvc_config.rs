@@ -70,7 +70,7 @@ use crate::box_types::{BOX_HEADER_MIN_SIZE, FULLBOX_EXTRA_SIZE, FULLBOX_FLAGS_OF
 use crate::error::{Error, Result};
 use crate::nalu_types::VALID_LENGTH_SIZES;
 use alloc::vec::Vec;
-use broadcast_core::bits::{BitError, BitWriter};
+use broadcast_core::bits::BitWriter;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::wire::u24_at;
@@ -775,32 +775,6 @@ fn ptl_serialized_len(ptl: &VvcPtlRecord) -> usize {
 // Bit reader / writer (MSB-first, over the raw record bytes — no RBSP unescape)
 // ---------------------------------------------------------------------------
 
-/// Maps a shared [`BitError`] onto this crate's typed errors.
-fn bit_error(what: &'static str, e: BitError) -> Error {
-    match e {
-        BitError::OutOfBounds { .. } => {
-            let mut short: BufferTooShort = e.into();
-            short.what = what;
-            Error::BufferTooShort(short)
-        }
-        BitError::TooManyBits { requested } => Error::InvalidValue(InvalidValue {
-            field: what,
-            value: u64::from(requested),
-            reason: "field wider than 64 bits",
-        }),
-        BitError::ValueTooWide { value, .. } => Error::InvalidValue(InvalidValue {
-            field: what,
-            value,
-            reason: "value does not fit the field width",
-        }),
-        _ => Error::InvalidValue(InvalidValue {
-            field: what,
-            value: 0,
-            reason: "bit reader error",
-        }),
-    }
-}
-
 /// Bytes needed to hold `n` more bits starting at `bit_pos`.
 fn bytes_needed(bit_pos: usize, n: usize) -> usize {
     bit_pos.saturating_add(n).div_ceil(u8::BITS as usize)
@@ -809,7 +783,8 @@ fn bytes_needed(bit_pos: usize, n: usize) -> usize {
 /// Writes the low `n` bits of `value` after a `fit_bits` range check.
 fn write_bits_checked(w: &mut BitWriter<'_>, value: u64, n: u32, what: &'static str) -> Result<()> {
     let value = broadcast_core::len::fit_bits(value, n, what)?;
-    w.write_bits(value, n).map_err(|e| bit_error(what, e))
+    w.write_bits(value, n)
+        .map_err(|e| crate::error::shared_bit_error(what, e))
 }
 
 /// MSB-first bit reader over the `vvcC` record bytes: the shared
@@ -891,7 +866,7 @@ impl<'a> VvcBitReader<'a> {
         }
         self.inner
             .skip_bits(len * u8::BITS as usize)
-            .map_err(|e| bit_error(what, e))?;
+            .map_err(|e| crate::error::shared_bit_error(what, e))?;
         Ok(self.data[start..end].to_vec())
     }
 }
@@ -944,7 +919,7 @@ impl<'a> VvcBitWriter<'a> {
     fn align(&mut self) -> Result<()> {
         self.inner
             .align_to_byte()
-            .map_err(|e| bit_error("vvcC padding", e))
+            .map_err(|e| crate::error::shared_bit_error("vvcC padding", e))
     }
 
     fn bytes(&mut self, data: &[u8]) -> Result<()> {

@@ -11,8 +11,8 @@
 
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
-use broadcast_core::bits::{BitError, BitReader};
-use broadcast_core::error::{BufferTooShort, InvalidValue};
+use broadcast_core::bits::BitReader;
+use broadcast_core::error::InvalidValue;
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::{Parse, Serialize};
 
@@ -63,32 +63,6 @@ pub fn acmod_channels(acmod: u8) -> u8 {
     }
 }
 
-/// Maps a shared [`BitError`] onto this crate's typed errors.
-fn bit_error(what: &'static str, e: BitError) -> Error {
-    match e {
-        BitError::OutOfBounds { .. } => {
-            let mut short: BufferTooShort = e.into();
-            short.what = what;
-            Error::BufferTooShort(short)
-        }
-        BitError::TooManyBits { requested } => Error::InvalidValue(InvalidValue {
-            field: what,
-            value: u64::from(requested),
-            reason: "field wider than 64 bits",
-        }),
-        BitError::ValueTooWide { value, .. } => Error::InvalidValue(InvalidValue {
-            field: what,
-            value,
-            reason: "value does not fit the field width",
-        }),
-        _ => Error::InvalidValue(InvalidValue {
-            field: what,
-            value: 0,
-            reason: "bit reader error",
-        }),
-    }
-}
-
 /// Read `n` bits MSB-first from `data` at `*bit_pos`, advancing it.
 fn read_bits(data: &[u8], bit_pos: &mut usize, n: usize, what: &'static str) -> Result<u64> {
     let n_u32 = u32::try_from(n).map_err(|_| {
@@ -98,8 +72,11 @@ fn read_bits(data: &[u8], bit_pos: &mut usize, n: usize, what: &'static str) -> 
             reason: "bit count > 64",
         })
     })?;
-    let mut reader = BitReader::starting_at(data, *bit_pos).map_err(|e| bit_error(what, e))?;
-    let value = reader.read_bits(n_u32).map_err(|e| bit_error(what, e))?;
+    let mut reader = BitReader::starting_at(data, *bit_pos)
+        .map_err(|e| crate::error::shared_bit_error(what, e))?;
+    let value = reader
+        .read_bits(n_u32)
+        .map_err(|e| crate::error::shared_bit_error(what, e))?;
     *bit_pos += n;
     Ok(value)
 }
