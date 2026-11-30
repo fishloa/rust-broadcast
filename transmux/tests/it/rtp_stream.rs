@@ -126,16 +126,19 @@ fn ts_round_trip_recovers_timing_config_and_builds_fmp4() {
 
     // Feed the packetised RTP for the video stream through the streaming depayloader.
     let video_stream = video_stream(&out);
-    let mut d = RtpStreamDepacketiser::new(vec![RtpStreamTrack::new(
-        TrackId::new(1),
-        RtpMediaKind::H264,
-        CodecConfig::Avc {
-            config: avc.clone(),
-            width: 0,
-            height: 0,
-        },
-        timescale(90_000),
-    )]);
+    let mut d = RtpStreamDepacketiser::new(
+        vec![RtpStreamTrack::new(
+            TrackId::new(1),
+            RtpMediaKind::H264,
+            CodecConfig::Avc {
+                config: avc.clone(),
+                width: 0,
+                height: 0,
+            },
+            timescale(90_000),
+        )],
+        core::num::NonZeroUsize::MAX,
+    );
     let mut recovered = Vec::new();
     for pkt in &video_stream.packets {
         let c = pkt.as_contiguous();
@@ -312,15 +315,18 @@ fn run_video(
     pkts: &[Vec<u8>],
     reorder_depth: usize,
 ) -> (Vec<bytes::Bytes>, bool) {
-    let mut d = RtpStreamDepacketiser::new(vec![
-        RtpStreamTrack::new(
-            TrackId::new(1),
-            RtpMediaKind::H264,
-            config.clone(),
-            timescale(90_000),
-        )
-        .with_reorder_depth(reorder_depth),
-    ]);
+    let mut d = RtpStreamDepacketiser::new(
+        vec![
+            RtpStreamTrack::new(
+                TrackId::new(1),
+                RtpMediaKind::H264,
+                config.clone(),
+                timescale(90_000),
+            )
+            .with_reorder_depth(reorder_depth),
+        ],
+        core::num::NonZeroUsize::MAX,
+    );
     let mut out = Vec::new();
     for pkt in pkts {
         out.extend(d.push(TrackId::new(1), pkt).unwrap());
@@ -466,22 +472,25 @@ fn clean_capture_emits_zero_loss_signals() {
         .config
         .clone();
 
-    let mut d = RtpStreamDepacketiser::new(vec![
-        RtpStreamTrack::new(
-            TrackId::new(1),
-            RtpMediaKind::H264,
-            vconfig,
-            timescale(90_000),
-        ),
-        // Clock rate is irrelevant to sequence-gate correctness (only
-        // timing derivation, not under test here).
-        RtpStreamTrack::new(
-            TrackId::new(2),
-            RtpMediaKind::Aac,
-            aconfig,
-            timescale(48_000),
-        ),
-    ]);
+    let mut d = RtpStreamDepacketiser::new(
+        vec![
+            RtpStreamTrack::new(
+                TrackId::new(1),
+                RtpMediaKind::H264,
+                vconfig,
+                timescale(90_000),
+            ),
+            // Clock rate is irrelevant to sequence-gate correctness (only
+            // timing derivation, not under test here).
+            RtpStreamTrack::new(
+                TrackId::new(2),
+                RtpMediaKind::Aac,
+                aconfig,
+                timescale(48_000),
+            ),
+        ],
+        core::num::NonZeroUsize::MAX,
+    );
 
     for pkt in &video_stream(&out).packets {
         let c = pkt.as_contiguous();
@@ -556,12 +565,15 @@ fn wrap_vpkt(seq: u16, ts: u32, nal: &[u8]) -> Vec<u8> {
 #[test]
 fn sequence_wrap_is_not_treated_as_a_gap() {
     let config = tiny_avc_config();
-    let mut d = RtpStreamDepacketiser::new(vec![RtpStreamTrack::new(
-        TrackId::new(1),
-        RtpMediaKind::H264,
-        config,
-        timescale(90_000),
-    )]);
+    let mut d = RtpStreamDepacketiser::new(
+        vec![RtpStreamTrack::new(
+            TrackId::new(1),
+            RtpMediaKind::H264,
+            config,
+            timescale(90_000),
+        )],
+        core::num::NonZeroUsize::MAX,
+    );
 
     let seqs: [u16; 5] = [65533, 65534, 65535, 0, 1];
     let nals: [[u8; 2]; 5] = [
@@ -607,15 +619,18 @@ fn reorder_buffer_is_bounded_under_a_flood_of_out_of_order_packets() {
     const FLOOD_LEN: u16 = 200;
 
     let config = tiny_avc_config();
-    let mut d = RtpStreamDepacketiser::new(vec![
-        RtpStreamTrack::new(
-            TrackId::new(1),
-            RtpMediaKind::H264,
-            config,
-            timescale(90_000),
-        )
-        .with_reorder_depth(DEPTH),
-    ]);
+    let mut d = RtpStreamDepacketiser::new(
+        vec![
+            RtpStreamTrack::new(
+                TrackId::new(1),
+                RtpMediaKind::H264,
+                config,
+                timescale(90_000),
+            )
+            .with_reorder_depth(DEPTH),
+        ],
+        core::num::NonZeroUsize::MAX,
+    );
 
     // Establish `expected` with one in-order packet (seq 0).
     d.push(TrackId::new(1), &wrap_vpkt(0, 1000, &[0x65, 0xAA]))
@@ -753,12 +768,15 @@ fn seq_pkt(seq: u16, ts: u32, byte: u8) -> Vec<u8> {
 /// Feed `(seq, ts)` pairs, returning the recovered sample payload bytes in
 /// emission order and the loss/reorder signals raised.
 fn run_seqs(pairs: &[(u16, u32)]) -> (Vec<Vec<u8>>, Vec<RtpLossEvent>) {
-    let mut d = RtpStreamDepacketiser::new(vec![RtpStreamTrack::new(
-        TrackId::new(1),
-        RtpMediaKind::H264,
-        tiny_avc_config(),
-        timescale(90_000),
-    )]);
+    let mut d = RtpStreamDepacketiser::new(
+        vec![RtpStreamTrack::new(
+            TrackId::new(1),
+            RtpMediaKind::H264,
+            tiny_avc_config(),
+            timescale(90_000),
+        )],
+        core::num::NonZeroUsize::MAX,
+    );
     let mut out = Vec::new();
     for (i, &(seq, ts)) in pairs.iter().enumerate() {
         out.extend(d.push(TrackId::new(1), &seq_pkt(seq, ts, i as u8)).unwrap());
@@ -1104,12 +1122,15 @@ fn resync_accounts_for_every_held_reorder_window_au() {
         .collect();
     pairs.extend((0u16..4).map(|k| (k, SEEK_ORIGIN + 3000 * u32::from(k))));
 
-    let mut d = RtpStreamDepacketiser::new(vec![RtpStreamTrack::new(
-        TrackId::new(1),
-        RtpMediaKind::H264,
-        tiny_avc_config(),
-        timescale(90_000),
-    )]);
+    let mut d = RtpStreamDepacketiser::new(
+        vec![RtpStreamTrack::new(
+            TrackId::new(1),
+            RtpMediaKind::H264,
+            tiny_avc_config(),
+            timescale(90_000),
+        )],
+        core::num::NonZeroUsize::MAX,
+    );
     let mut pts = Vec::new();
     for (i, &(seq, ts)) in pairs.iter().enumerate() {
         for s in d.push(TrackId::new(1), &seq_pkt(seq, ts, i as u8)).unwrap() {
@@ -1141,12 +1162,15 @@ fn reorder_window_overflow_reports_every_dropped_au() {
     const AUS: u32 = 300;
     const WINDOW: usize = 256;
     const START_TS: u32 = 2_000_000;
-    let mut d = RtpStreamDepacketiser::new(vec![RtpStreamTrack::new(
-        TrackId::new(1),
-        RtpMediaKind::H264,
-        tiny_avc_config(),
-        timescale(90_000),
-    )]);
+    let mut d = RtpStreamDepacketiser::new(
+        vec![RtpStreamTrack::new(
+            TrackId::new(1),
+            RtpMediaKind::H264,
+            tiny_avc_config(),
+            timescale(90_000),
+        )],
+        core::num::NonZeroUsize::MAX,
+    );
     let mut emitted_before_flush = 0usize;
     for k in 0..AUS {
         emitted_before_flush += d
@@ -1198,12 +1222,15 @@ fn au_buffer_cap_is_four_mebibytes_and_demand_tracks_it() {
     const CAP: usize = 4 * 1024 * 1024;
     const CHUNK: usize = 1400;
     let id = TrackId::new(1);
-    let mut d = RtpStreamDepacketiser::new(vec![RtpStreamTrack::new(
-        id,
-        RtpMediaKind::H264,
-        tiny_avc_config(),
-        timescale(90_000),
-    )]);
+    let mut d = RtpStreamDepacketiser::new(
+        vec![RtpStreamTrack::new(
+            id,
+            RtpMediaKind::H264,
+            tiny_avc_config(),
+            timescale(90_000),
+        )],
+        core::num::NonZeroUsize::MAX,
+    );
     assert_eq!(Stage::demand(&d), Demand::default());
 
     let mut seq = 0u16;
@@ -1256,12 +1283,15 @@ fn au_buffer_cap_is_four_mebibytes_and_demand_tracks_it() {
 
     // A 2 MiB access unit is accepted end to end.
     const HALF: usize = 2 * 1024 * 1024;
-    let mut big = RtpStreamDepacketiser::new(vec![RtpStreamTrack::new(
-        id,
-        RtpMediaKind::H264,
-        tiny_avc_config(),
-        timescale(90_000),
-    )]);
+    let mut big = RtpStreamDepacketiser::new(
+        vec![RtpStreamTrack::new(
+            id,
+            RtpMediaKind::H264,
+            tiny_avc_config(),
+            timescale(90_000),
+        )],
+        core::num::NonZeroUsize::MAX,
+    );
     let pkt = sized_packet(0, 1000, 0, true, HALF);
     assert!(
         big.push(id, &pkt).unwrap().is_empty(),
@@ -1284,12 +1314,15 @@ fn ssrc_packet(seq: u16, ts: u32, ssrc: u32, marker: bool, nal: &[u8]) -> Vec<u8
 #[test]
 fn ssrc_change_reinitialises_without_a_gap() {
     let id = TrackId::new(1);
-    let mut d = RtpStreamDepacketiser::new(vec![RtpStreamTrack::new(
-        id,
-        RtpMediaKind::H264,
-        tiny_avc_config(),
-        timescale(90_000),
-    )]);
+    let mut d = RtpStreamDepacketiser::new(
+        vec![RtpStreamTrack::new(
+            id,
+            RtpMediaKind::H264,
+            tiny_avc_config(),
+            timescale(90_000),
+        )],
+        core::num::NonZeroUsize::MAX,
+    );
     let mut n = 0usize;
     for (seq, ts, ssrc, nal) in [
         (10u16, 1000u32, 0x1111u32, [0x65u8, 0xAA]),
@@ -1312,12 +1345,15 @@ fn ssrc_change_reinitialises_without_a_gap() {
 fn wild_forward_jump_is_discarded_not_held() {
     const WILD: [u8; 2] = [0x41, 0x77];
     let id = TrackId::new(1);
-    let mut d = RtpStreamDepacketiser::new(vec![RtpStreamTrack::new(
-        id,
-        RtpMediaKind::H264,
-        tiny_avc_config(),
-        timescale(90_000),
-    )]);
+    let mut d = RtpStreamDepacketiser::new(
+        vec![RtpStreamTrack::new(
+            id,
+            RtpMediaKind::H264,
+            tiny_avc_config(),
+            timescale(90_000),
+        )],
+        core::num::NonZeroUsize::MAX,
+    );
     for (seq, ts) in [(10u16, 1000u32), (11, 4000), (12, 7000)] {
         d.push(id, &ssrc_packet(seq, ts, 0x1111, true, &[0x41, seq as u8]))
             .unwrap();
@@ -1364,20 +1400,23 @@ fn sender_report(rtp_ts: u32, ntp_msw: u32, ntp_lsw: u32) -> SenderReport {
 }
 
 fn two_track(clock_a: u32, clock_b: u32) -> RtpStreamDepacketiser {
-    RtpStreamDepacketiser::new(vec![
-        RtpStreamTrack::new(
-            TrackId::new(1),
-            RtpMediaKind::H264,
-            tiny_avc_config(),
-            timescale(clock_a),
-        ),
-        RtpStreamTrack::new(
-            TrackId::new(2),
-            RtpMediaKind::H264,
-            tiny_avc_config(),
-            timescale(clock_b),
-        ),
-    ])
+    RtpStreamDepacketiser::new(
+        vec![
+            RtpStreamTrack::new(
+                TrackId::new(1),
+                RtpMediaKind::H264,
+                tiny_avc_config(),
+                timescale(clock_a),
+            ),
+            RtpStreamTrack::new(
+                TrackId::new(2),
+                RtpMediaKind::H264,
+                tiny_avc_config(),
+                timescale(clock_b),
+            ),
+        ],
+        core::num::NonZeroUsize::MAX,
+    )
 }
 
 fn feed_first_au(d: &mut RtpStreamDepacketiser, track: u32, ts: u32) {
@@ -1543,12 +1582,10 @@ fn single_track_rtp(
     config: CodecConfig,
     clock: u32,
 ) -> RtpStreamDepacketiser {
-    RtpStreamDepacketiser::new(vec![RtpStreamTrack::new(
-        id,
-        kind,
-        config,
-        timescale(clock),
-    )])
+    RtpStreamDepacketiser::new(
+        vec![RtpStreamTrack::new(id, kind, config, timescale(clock))],
+        core::num::NonZeroUsize::MAX,
+    )
 }
 
 /// SPS VUI `num_units_in_tick` 1001 / `time_scale` 60000 at 90 kHz is
@@ -2072,17 +2109,17 @@ fn aggregated_group_without_a_forward_step_uses_the_min_step() {
     assert_eq!(durations(&out), vec![1000, 1000]);
 }
 
-fn loss_events_after_dropping_every_other_packet(
-    cap: Option<std::num::NonZeroUsize>,
-) -> (usize, u64) {
+fn loss_events_after_dropping_every_other_packet(cap: std::num::NonZeroUsize) -> (usize, u64) {
     let (config, _, packets) = video_fixture();
-    let mut d = RtpStreamDepacketiser::new(vec![RtpStreamTrack::new(
-        TrackId::new(1),
-        RtpMediaKind::H264,
-        config,
-        timescale(90_000),
-    )])
-    .with_max_loss_events(cap);
+    let mut d = RtpStreamDepacketiser::new(
+        vec![RtpStreamTrack::new(
+            TrackId::new(1),
+            RtpMediaKind::H264,
+            config,
+            timescale(90_000),
+        )],
+        cap,
+    );
     for pkt in packets.iter().step_by(2) {
         d.push(TrackId::new(1), pkt).unwrap();
     }
@@ -2096,11 +2133,12 @@ fn loss_events_after_dropping_every_other_packet(
 #[test]
 fn an_undrained_loss_queue_is_capped_and_counts_what_it_discarded() {
     const CAP: usize = 4;
-    let (all, none_dropped) = loss_events_after_dropping_every_other_packet(None);
+    let (all, none_dropped) =
+        loss_events_after_dropping_every_other_packet(std::num::NonZeroUsize::MAX);
     assert!(all > CAP, "the stream raises {all} events");
     assert_eq!(none_dropped, 0);
     let (kept, dropped) =
-        loss_events_after_dropping_every_other_packet(std::num::NonZeroUsize::new(CAP));
+        loss_events_after_dropping_every_other_packet(std::num::NonZeroUsize::new(CAP).unwrap());
     assert_eq!(kept, CAP);
     assert_eq!(usize::try_from(dropped).unwrap() + kept, all);
 }

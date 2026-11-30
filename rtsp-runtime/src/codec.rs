@@ -329,9 +329,9 @@ mod tests {
     #[test]
     fn server_codec_bounds_a_bare_lf_terminated_head_the_parser_calls_incomplete() {
         let heads: [&[u8]; 3] = [
-            b"OPTIONS x RTSP/1.0\r\nCSeq: 1\n\n",
-            b"OPTIONS x RTSP/1.0\nCSeq: 1\n\n",
-            b"OPTIONS x RTSP/1.0\r\nCSeq: 1\r\nA: b\n\n",
+            b"OPTIONS rtsp://h/s RTSP/1.0\r\nCSeq: 1\n\n",
+            b"OPTIONS rtsp://h/s RTSP/1.0\nCSeq: 1\n\n",
+            b"OPTIONS rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\nA: b\n\n",
         ];
         for head in heads {
             let (peak, refused) = feed_until_refused(head, 4096, 4 * MAX_HEAD_BYTES);
@@ -342,7 +342,8 @@ mod tests {
 
     #[test]
     fn server_codec_bounds_a_head_that_never_terminates_and_a_huge_content_length() {
-        let (peak, refused) = feed_until_refused(b"OPTIONS x RTSP/1.0\r\n", 4096, 10 * 1024 * 1024);
+        let (peak, refused) =
+            feed_until_refused(b"OPTIONS rtsp://h/s RTSP/1.0\r\n", 4096, 10 * 1024 * 1024);
         assert!(refused && peak <= MAX_HEAD_BYTES + 4096, "peak {peak}");
         let head = b"ANNOUNCE x RTSP/1.0\r\nCSeq: 1\r\nContent-Length: 99999999\r\n\r\n";
         let (peak, refused) = feed_until_refused(head, 4096, 10 * 1024 * 1024);
@@ -358,6 +359,27 @@ mod tests {
             buf.extend_from_slice(&[0u8; 100]);
         }
         assert!(buf.len() < crate::interleaved::HEADER_LEN + usize::from(u16::MAX));
+    }
+
+    #[test]
+    fn server_codec_parses_or_refuses_every_terminator_form_and_never_leaves_it_pending() {
+        let forms: [(&[u8], bool); 6] = [
+            (b"OPTIONS rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\n\r\n", true),
+            (b"OPTIONS rtsp://h/s RTSP/1.0\nCSeq: 1\n\n", false),
+            (b"OPTIONS rtsp://h/s RTSP/1.0\r\nCSeq: 1\n\n", false),
+            (b"OPTIONS rtsp://h/s RTSP/1.0\nCSeq: 1\r\n\r\n", false),
+            (b"OPTIONS rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\n\n", false),
+            (b"OPTIONS rtsp://h/s RTSP/1.0\r\nCSeq: 1\n\r\n", false),
+        ];
+        for (head, parsed) in forms {
+            let mut codec = ServerCodec::default();
+            let mut buf = BytesMut::from(head);
+            match codec.decode(&mut buf) {
+                Ok(Some(ServerFrame::Request(r))) => assert!(parsed && r == head, "{head:?}"),
+                Err(_) => assert!(!parsed, "{head:?}"),
+                other => panic!("{head:?} left pending: {:?}", other.map(|o| o.is_some())),
+            }
+        }
     }
 
     #[test]

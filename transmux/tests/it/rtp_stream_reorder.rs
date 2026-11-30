@@ -30,12 +30,15 @@ fn video_durations(skip_aus: usize) -> (Vec<(i64, u32)>, Vec<i64>) {
         .find(|s| s.kind == RtpMediaKind::H264)
         .unwrap();
     let id = TrackId::new(1);
-    let mut d = RtpStreamDepacketiser::new(vec![RtpStreamTrack::new(
-        id,
-        RtpMediaKind::H264,
-        track.spec.config.clone(),
-        timescale(VIDEO_CLOCK_RATE),
-    )]);
+    let mut d = RtpStreamDepacketiser::new(
+        vec![RtpStreamTrack::new(
+            id,
+            RtpMediaKind::H264,
+            track.spec.config.clone(),
+            timescale(VIDEO_CLOCK_RATE),
+        )],
+        core::num::NonZeroUsize::MAX,
+    );
     let mut samples = Vec::new();
     let mut au_index = 0usize;
     let mut last_ts = None;

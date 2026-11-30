@@ -39,9 +39,12 @@ fn a_segment_address_error_after_the_initial_plan_drops_the_track() {
 </MPD>"#;
 
     let mut client = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(Url::parse(DOC).expect("URL"))
-            .with_dash(DashConfig::default())
-            .with_limits(PullLimits::default()),
+        dash_runtime::client::DashClientConfig::new(
+            Url::parse(DOC).expect("URL"),
+            core::num::NonZeroUsize::MAX,
+        )
+        .with_dash(DashConfig::default())
+        .with_limits(PullLimits::default()),
     );
     client.set_wall_clock(now(0), wall_unix(1_767_225_600 * 1_000_000));
     let Some(Action::FetchMpd { url, .. }) = client.poll(now(0)) else {
@@ -99,9 +102,12 @@ fn an_init_lookup_plan_error_drops_the_track() {
 </MPD>"#;
 
     let mut client = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(Url::parse(DOC).expect("URL"))
-            .with_dash(DashConfig::default())
-            .with_limits(PullLimits::default()),
+        dash_runtime::client::DashClientConfig::new(
+            Url::parse(DOC).expect("URL"),
+            core::num::NonZeroUsize::MAX,
+        )
+        .with_dash(DashConfig::default())
+        .with_limits(PullLimits::default()),
     );
     client.set_wall_clock(now(0), wall_unix(1_767_225_600 * 1_000_000));
     let Some(Action::FetchMpd { url, .. }) = client.poll(now(0)) else {

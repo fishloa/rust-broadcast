@@ -31,7 +31,7 @@ fn fetched(allow_downgrade: bool, text: &str) -> Vec<String> {
     let mut dash = DashConfig::default();
     dash.allow_scheme_downgrade = allow_downgrade;
     let mut client = DashClient::new(
-        DashClientConfig::new(Url::parse(DOC).expect("URL"))
+        DashClientConfig::new(Url::parse(DOC).expect("URL"), core::num::NonZeroUsize::MAX)
             .with_dash(dash)
             .with_limits(PullLimits::default()),
     );

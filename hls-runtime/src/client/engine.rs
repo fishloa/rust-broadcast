@@ -457,7 +457,7 @@ pub struct HlsClient {
     /// is drained, so a later wait is anchored afresh.
     wait_anchor: Option<Timestamp>,
     pending_outputs: WeightedQueue<Output>,
-    max_queued_output_bytes: Option<NonZeroUsize>,
+    max_queued_output_bytes: NonZeroUsize,
     /// Playlist references the guarded resolver refused (issue #2458), reported
     /// through [`Self::next_error`] in the order the playlist named them.
     pending_errors: VecDeque<Error>,
@@ -581,15 +581,16 @@ pub struct HlsClientConfig {
     pub segment_duration_tolerance: Option<core::time::Duration>,
     /// Queued [`Output`] weight (sample bytes, one for every other output) at
     /// which [`HlsClient::poll`] stops handing out fetches until the consumer
-    /// drains [`HlsClient::next_output`]; `None` (the default) never stops. A
-    /// response already in flight still lands, so the queue can exceed it by
-    /// what the outstanding fetches return.
-    pub max_queued_output_bytes: Option<NonZeroUsize>,
+    /// drains [`HlsClient::next_output`]. A response already in flight still
+    /// lands, so the queue can exceed it by the bodies of the fetches already
+    /// handed out (each at most [`Limits::max_resource_bytes`]-bounded).
+    pub max_queued_output_bytes: NonZeroUsize,
 }
 
 impl HlsClientConfig {
-    /// A config following `playlist_url` with the default [`abr::Policy`].
-    pub fn new(playlist_url: Url) -> Self {
+    /// A config following `playlist_url` with the default [`abr::Policy`] and the
+    /// caller's output bound ([`HlsClientConfig::max_queued_output_bytes`]).
+    pub fn new(playlist_url: Url, max_queued_output_bytes: NonZeroUsize) -> Self {
         HlsClientConfig {
             playlist_url,
             variant_policy: abr::Policy::default(),
@@ -598,7 +599,7 @@ impl HlsClientConfig {
             max_pes_unit_bytes: None,
             damage_policy: broadcast_core::damage::DamagePolicy::new(),
             segment_duration_tolerance: None,
-            max_queued_output_bytes: None,
+            max_queued_output_bytes,
         }
     }
 
@@ -611,7 +612,7 @@ impl HlsClientConfig {
 
     /// Replace [`HlsClientConfig::max_queued_output_bytes`].
     #[must_use]
-    pub fn with_max_queued_output_bytes(mut self, bytes: Option<NonZeroUsize>) -> Self {
+    pub fn with_max_queued_output_bytes(mut self, bytes: NonZeroUsize) -> Self {
         self.max_queued_output_bytes = bytes;
         self
     }
@@ -3322,7 +3323,10 @@ mod tests {
     use transmux::sample_aes::aes128_encrypt_segment;
 
     fn config(url: &str) -> HlsClientConfig {
-        HlsClientConfig::new(Url::parse(url).expect("test URL"))
+        HlsClientConfig::new(
+            Url::parse(url).expect("test URL"),
+            core::num::NonZeroUsize::MAX,
+        )
     }
 
     // Audit 20 finding 52 (#2863): the reload cadence is derived from the

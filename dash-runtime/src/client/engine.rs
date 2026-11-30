@@ -265,6 +265,7 @@ pub struct DashClient {
     inits: BTreeMap<InitKey, InitEntry>,
     rep_loc: BTreeMap<RepId, (usize, usize, usize)>,
     outputs: WeightedQueue<Output>,
+    max_queued_output_bytes: core::num::NonZeroUsize,
     /// What each damage report means for this presentation.
     damage_policy: broadcast_core::damage::DamagePolicy,
     announced_tracks: Option<String>,
@@ -380,13 +381,22 @@ pub struct DashClientConfig {
     /// publishes it as [`Output::Damage`] and keeps playing; `Fail` ends the
     /// presentation with `Fatal(FatalKind::Damage)` carrying the same report.
     pub damage_policy: broadcast_core::damage::DamagePolicy,
+    /// Queued [`Output`] weight (sample bytes, one for every other output) at
+    /// which [`DashClient::poll`] issues no fetch and [`DashClient::next_wake`]
+    /// is `None` until the consumer drains [`DashClient::next_output`]. Fetches
+    /// already handed out still land, so the queue never exceeds this by more
+    /// than [`PullLimits::max_inflight_segments`] bodies of at most
+    /// [`PullLimits::max_segment_bytes`] each.
+    pub max_queued_output_bytes: core::num::NonZeroUsize,
 }
 
 impl DashClientConfig {
     /// A config following `mpd_url` with default [`DashConfig`] and
-    /// [`PullLimits`].
-    pub fn new(mpd_url: Url) -> Self {
+    /// [`PullLimits`], and the caller's output bound
+    /// ([`DashClientConfig::max_queued_output_bytes`]).
+    pub fn new(mpd_url: Url, max_queued_output_bytes: core::num::NonZeroUsize) -> Self {
         DashClientConfig {
+            max_queued_output_bytes,
             mpd_url,
             dash: DashConfig::default(),
             limits: PullLimits::default(),
@@ -428,6 +438,7 @@ impl DashClient {
             dash,
             limits,
             damage_policy,
+            max_queued_output_bytes,
         } = config;
         let doc_url = Some(mpd_url.clone());
         let mpd_query = mpd_url.query().map(str::to_owned);
@@ -457,6 +468,7 @@ impl DashClient {
             inits: BTreeMap::new(),
             rep_loc: BTreeMap::new(),
             outputs: WeightedQueue::new(output_weight),
+            max_queued_output_bytes,
             damage_policy,
             announced_tracks: None,
             prev: None,
@@ -553,7 +565,7 @@ impl DashClient {
     /// hands out no fetch until [`Self::next_output`] drains it.
     #[must_use]
     pub fn output_backlogged(&self) -> bool {
-        self.outputs.is_full(self.cfg.max_queued_output_bytes)
+        self.outputs.is_full(self.max_queued_output_bytes)
     }
 
     fn stopped(&self) -> bool {
@@ -2711,9 +2723,12 @@ mod fault_label_tests {
     #[test]
     fn the_remembered_deliveries_stay_at_the_cap() {
         let mut c = super::DashClient::new(
-            super::DashClientConfig::new(url::Url::parse("http://dash.test/manifest.mpd").unwrap())
-                .with_dash(super::DashConfig::default())
-                .with_limits(super::PullLimits::default()),
+            super::DashClientConfig::new(
+                url::Url::parse("http://dash.test/manifest.mpd").unwrap(),
+                core::num::NonZeroUsize::MAX,
+            )
+            .with_dash(super::DashConfig::default())
+            .with_limits(super::PullLimits::default()),
         );
         for n in 0..(super::MAX_REMEMBERED_DONE as u64 + 100) {
             c.mark_done(super::ResourceId::Segment {

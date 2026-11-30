@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `SmoothClientConfig::new` takes the required `max_queued_output_bytes: NonZeroUsize` and `SmoothClientConfig::default` is removed: once the queued output reaches the bound `poll` issues no fetch and `next_deadline` is `None` until `next_output` drains it. `SmoothClient::queued_output_bytes`/`output_backlogged` report it (#4367).
 - The client no longer owns retry pacing. A failed fetch emits `Output::Retry(Retry)` (`Retry::Manifest`/`Retry::Fragment`, each with its 1-based `attempt`); the caller waits as long as its own backoff and the server's `Retry-After` ask and hands the value back to `SmoothClient::retry`. Removed: `SmoothClientConfig::backoff`/`jitter_seed` (`with_backoff`, `with_jitter_seed`), `DEFAULT_BACKOFF_STEPS`, `DEFAULT_BACKOFF_CAP`, `DEFAULT_JITTER_SEED`, `FetchFailure::retry_after` and `SmoothError::InvalidBackoff`. `next_deadline` now covers only the live manifest refresh. `broadcast-client` paces Smooth retries with the same backoff arithmetic it uses for HLS and DASH.
 
 ### Changed
@@ -20,7 +21,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `SmoothClientConfig::max_queued_output_bytes` (`None` never stops): once the queued output reaches it `poll` issues no fetch and `next_deadline` is `None` until `next_output` drains it; `SmoothClient::queued_output_bytes`/`output_backlogged` (#4367).
 - `Dropped::damage` (public) and one report alongside every drop: a manifest
   that failed to fetch or parse, a fragment skipped after its retries, an
   unresolvable fragment URL, a stream that vanished from the manifest, and a

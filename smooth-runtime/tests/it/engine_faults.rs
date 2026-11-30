@@ -18,7 +18,10 @@ fn paced_av_host(config: SmoothClientConfig, backoff: &BackoffSteps, seed: u64) 
 #[test]
 fn a_transient_fragment_failure_is_retried_and_playback_completes() {
     let good = fixture(&format!("av/{FIRST_VIDEO}"));
-    let mut host = av_host(SmoothClientConfig::default());
+    let mut host = av_host(SmoothClientConfig::new(
+        "http://localhost/Manifest",
+        core::num::NonZeroUsize::MAX,
+    ));
     host.route(
         FIRST_VIDEO,
         vec![Reply::Transport, Reply::Status(503), Reply::Body(good)],
@@ -31,7 +34,11 @@ fn a_transient_fragment_failure_is_retried_and_playback_completes() {
 #[test]
 fn retries_wait_out_the_configured_backoff() {
     let good = fixture(&format!("av/{FIRST_VIDEO}"));
-    let mut host = paced_av_host(SmoothClientConfig::default(), &steps(&[1_000], 1_000), 0);
+    let mut host = paced_av_host(
+        SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX),
+        &steps(&[1_000], 1_000),
+        0,
+    );
     host.route(FIRST_VIDEO, vec![Reply::Transport, Reply::Body(good)]);
     host.run_until(|o| o.iter().any(is_ended));
     let times = host.times_of(FIRST_VIDEO);
@@ -57,7 +64,7 @@ fn steps(steps_ms: &[u64], cap_ms: u64) -> broadcast_common::backoff::BackoffSte
 fn retry_waits_us(seed: u64, failures: usize) -> Vec<u64> {
     let good = fixture(&format!("av/{FIRST_VIDEO}"));
     let mut host = paced_av_host(
-        SmoothClientConfig::default(),
+        SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX),
         &steps(&STEPS_MS, CAP_MS),
         seed,
     );
@@ -115,7 +122,11 @@ fn retries_follow_the_shared_retry_schedule() {
 #[test]
 fn a_fragment_retry_waits_out_the_server_retry_after_over_the_backoff() {
     let good = fixture(&format!("av/{FIRST_VIDEO}"));
-    let mut host = paced_av_host(SmoothClientConfig::default(), &steps(&[1_000], 1_000), 0);
+    let mut host = paced_av_host(
+        SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX),
+        &steps(&[1_000], 1_000),
+        0,
+    );
     host.route(
         FIRST_VIDEO,
         vec![Reply::Throttled(503, 2_000_000), Reply::Body(good)],
@@ -128,7 +139,11 @@ fn a_fragment_retry_waits_out_the_server_retry_after_over_the_backoff() {
 
 #[test]
 fn a_manifest_retry_waits_out_the_server_retry_after_over_the_backoff() {
-    let mut host = paced_av_host(SmoothClientConfig::default(), &steps(&[1_000], 1_000), 0);
+    let mut host = paced_av_host(
+        SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX),
+        &steps(&[1_000], 1_000),
+        0,
+    );
     host.route(
         "Manifest",
         vec![
@@ -144,7 +159,10 @@ fn a_manifest_retry_waits_out_the_server_retry_after_over_the_backoff() {
 
 #[test]
 fn a_static_fragment_that_never_succeeds_is_fatal_after_the_configured_count() {
-    let mut host = av_host(SmoothClientConfig::default().with_max_fragment_failures(3));
+    let mut host = av_host(
+        SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
+            .with_max_fragment_failures(3),
+    );
     host.route(FIRST_VIDEO, vec![Reply::Status(500)]);
     host.run_until(|o| o.iter().any(is_fatal));
     assert_eq!(host.count_requests(FIRST_VIDEO), 3);
@@ -158,7 +176,10 @@ fn a_static_fragment_that_never_succeeds_is_fatal_after_the_configured_count() {
 
 #[test]
 fn a_first_manifest_404_reports_not_found_and_retries() {
-    let mut host = av_host(SmoothClientConfig::default());
+    let mut host = av_host(SmoothClientConfig::new(
+        "http://localhost/Manifest",
+        core::num::NonZeroUsize::MAX,
+    ));
     host.route(
         "Manifest",
         vec![Reply::Status(404), Reply::Body(fixture("av/Manifest"))],
@@ -171,7 +192,10 @@ fn a_first_manifest_404_reports_not_found_and_retries() {
 
 #[test]
 fn a_manifest_that_never_parses_is_fatal_after_the_configured_count() {
-    let mut host = Host::new(SmoothClientConfig::default().with_max_manifest_failures(2));
+    let mut host = Host::new(
+        SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
+            .with_max_manifest_failures(2),
+    );
     host.route("Manifest", vec![Reply::Body(b"not xml".to_vec())]);
     host.run();
     assert_eq!(host.count_requests("Manifest"), 2);
@@ -183,7 +207,10 @@ fn a_manifest_that_never_parses_is_fatal_after_the_configured_count() {
 
 #[test]
 fn a_manifest_that_is_not_utf8_is_a_typed_fault() {
-    let mut host = Host::new(SmoothClientConfig::default().with_max_manifest_failures(1));
+    let mut host = Host::new(
+        SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
+            .with_max_manifest_failures(1),
+    );
     host.route("Manifest", vec![Reply::Body(vec![0xff, 0xfe, 0xfd])]);
     host.run();
     assert!(host.has(|o| matches!(o, Output::Fatal(SmoothError::Manifest(ManifestFault::Utf8)))));
@@ -191,7 +218,10 @@ fn a_manifest_that_is_not_utf8_is_a_typed_fault() {
 
 #[test]
 fn a_manifest_without_a_video_or_audio_stream_is_fatal() {
-    let mut host = Host::new(SmoothClientConfig::default());
+    let mut host = Host::new(SmoothClientConfig::new(
+        "http://localhost/Manifest",
+        core::num::NonZeroUsize::MAX,
+    ));
     host.route(
         "Manifest",
         vec![Reply::Body(
@@ -206,7 +236,10 @@ fn a_manifest_without_a_video_or_audio_stream_is_fatal() {
 #[test]
 fn a_truncated_fragment_is_a_retried_failure_not_silent_loss() {
     let good = fixture(&format!("av/{FIRST_VIDEO}"));
-    let mut host = av_host(SmoothClientConfig::default());
+    let mut host = av_host(SmoothClientConfig::new(
+        "http://localhost/Manifest",
+        core::num::NonZeroUsize::MAX,
+    ));
     host.route(
         FIRST_VIDEO,
         vec![Reply::Body(good[..20].to_vec()), Reply::Body(good)],
@@ -223,14 +256,15 @@ fn a_selector_picks_the_requested_video_quality() {
         "</StreamIndex>\n<StreamIndex Type=\"audio\"",
         "<QualityLevel Index=\"1\" Bitrate=\"10000\" FourCC=\"H264\" MaxWidth=\"160\" MaxHeight=\"120\" CodecPrivateData=\"00000001674d400bd902847e5c0440000003004000000c83c50a920000000168ebccb2\" />\n</StreamIndex>\n<StreamIndex Type=\"audio\"",
     );
-    let mut host = Host::new(SmoothClientConfig::default().with_video_quality(
-        QualitySelector::new(|q| {
-            q.iter()
-                .enumerate()
-                .min_by_key(|(_, i)| i.bitrate)
-                .map_or(0, |(n, _)| n)
-        }),
-    ));
+    let mut host = Host::new(
+        SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
+            .with_video_quality(QualitySelector::new(|q| {
+                q.iter()
+                    .enumerate()
+                    .min_by_key(|(_, i)| i.bitrate)
+                    .map_or(0, |(n, _)| n)
+            })),
+    );
     host.serve_dir("av");
     host.route("Manifest", vec![Reply::Body(text.into_bytes())]);
     host.run_until(|o| o.iter().any(|o| matches!(o, Output::Tracks(_))));
@@ -247,7 +281,10 @@ const TFXD_TIME_RANGE: std::ops::Range<usize> = 304..312;
 fn a_tfxd_time_beyond_i64_drops_the_fragment_without_panicking() {
     let mut hostile = fixture(&format!("av/{FIRST_VIDEO}"));
     hostile[TFXD_TIME_RANGE].fill(0xFF);
-    let mut host = av_host(SmoothClientConfig::default());
+    let mut host = av_host(SmoothClientConfig::new(
+        "http://localhost/Manifest",
+        core::num::NonZeroUsize::MAX,
+    ));
     host.route(FIRST_VIDEO, vec![Reply::Body(hostile)]);
     host.run_until(|o| o.iter().any(is_ended));
     assert!(host.has(|o| matches!(o, Output::Dropped(Dropped::Fragment { status: None, .. }))));
@@ -277,7 +314,10 @@ fn video_dts(host: &Host) -> Vec<i64> {
 
 #[test]
 fn a_damaged_fragment_is_dropped_and_the_next_one_still_demuxes() {
-    let mut clean = av_host(SmoothClientConfig::default());
+    let mut clean = av_host(SmoothClientConfig::new(
+        "http://localhost/Manifest",
+        core::num::NonZeroUsize::MAX,
+    ));
     clean.run_until(|o| o.iter().any(is_ended));
     let expected: Vec<i64> = video_dts(&clean)
         .into_iter()
@@ -287,7 +327,10 @@ fn a_damaged_fragment_is_dropped_and_the_next_one_still_demuxes() {
 
     let mut damaged = fixture(&format!("av/{SECOND_VIDEO}"));
     damaged[SAMPLE_COUNT].copy_from_slice(&0x00ff_ffffu32.to_be_bytes());
-    let mut host = av_host(SmoothClientConfig::default());
+    let mut host = av_host(SmoothClientConfig::new(
+        "http://localhost/Manifest",
+        core::num::NonZeroUsize::MAX,
+    ));
     host.route(SECOND_VIDEO, vec![Reply::Body(damaged)]);
     host.run_until(|o| o.iter().any(is_ended));
 
@@ -354,10 +397,11 @@ fn a_damaged_fragment_is_dropped_and_the_next_one_still_demuxes() {
 fn the_fail_policy_ends_the_damaged_fragment_session_with_the_same_report() {
     let mut damaged = fixture(&format!("av/{SECOND_VIDEO}"));
     damaged[SAMPLE_COUNT].copy_from_slice(&0x00ff_ffffu32.to_be_bytes());
-    let config = SmoothClientConfig::default().with_damage_policy(
-        broadcast_core::damage::DamagePolicy::new()
-            .fail_on(broadcast_core::damage::Severity::Degraded),
-    );
+    let config = SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
+        .with_damage_policy(
+            broadcast_core::damage::DamagePolicy::new()
+                .fail_on(broadcast_core::damage::Severity::Degraded),
+        );
     let mut host = av_host(config);
     host.route(SECOND_VIDEO, vec![Reply::Body(damaged)]);
     host.run_until(|o| o.iter().any(is_fatal));
@@ -391,7 +435,10 @@ fn av_manifest_with_audio_chunks(chunks: &str) -> Vec<u8> {
 
 #[test]
 fn a_stream_whose_timeline_cannot_be_enumerated_ends_the_session_with_a_typed_cause() {
-    let mut host = av_host(SmoothClientConfig::default());
+    let mut host = av_host(SmoothClientConfig::new(
+        "http://localhost/Manifest",
+        core::num::NonZeroUsize::MAX,
+    ));
     host.route(
         "Manifest",
         vec![Reply::Body(av_manifest_with_audio_chunks("<c n=\"0\" />"))],
@@ -408,7 +455,10 @@ fn a_zero_timescale_is_never_delivered() {
             "<SmoothStreamingMedia ",
             "<SmoothStreamingMedia TimeScale=\"0\" ",
         );
-    let mut host = av_host(SmoothClientConfig::default());
+    let mut host = av_host(SmoothClientConfig::new(
+        "http://localhost/Manifest",
+        core::num::NonZeroUsize::MAX,
+    ));
     host.route("Manifest", vec![Reply::Body(zero.into_bytes())]);
     host.run_until(|o| o.iter().any(|o| is_fatal(o) || is_ended(o)));
     assert!(!host.has(|o| matches!(o, Output::Tracks(_))));
@@ -422,7 +472,7 @@ fn a_zero_timescale_is_never_delivered() {
 fn a_manifest_body_one_byte_past_the_cap_is_a_too_large_fault() {
     let body = fixture("av/Manifest");
     let mut refused = av_host(
-        SmoothClientConfig::default()
+        SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
             .with_max_manifest_bytes(body.len() - 1)
             .with_max_manifest_failures(1),
     );
@@ -434,7 +484,10 @@ fn a_manifest_body_one_byte_past_the_cap_is_a_too_large_fault() {
     )));
     assert_eq!(refused.count_requests(FIRST_VIDEO), 0, "nothing is fetched");
 
-    let mut accepted = av_host(SmoothClientConfig::default().with_max_manifest_bytes(body.len()));
+    let mut accepted = av_host(
+        SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
+            .with_max_manifest_bytes(body.len()),
+    );
     accepted.route("Manifest", vec![Reply::Body(body)]);
     accepted.run_until(|o| o.iter().any(is_ended));
     assert!(accepted.has(is_ended), "a manifest at the cap is accepted");
@@ -443,7 +496,10 @@ fn a_manifest_body_one_byte_past_the_cap_is_a_too_large_fault() {
 #[test]
 fn a_fragment_body_at_the_cap_is_accepted() {
     let cap = fixture("av/QualityLevels(98429)/Fragments(audio=0)").len();
-    let mut host = av_host(SmoothClientConfig::default().with_max_fragment_bytes(cap));
+    let mut host = av_host(
+        SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
+            .with_max_fragment_bytes(cap),
+    );
     host.run_until(|o| o.iter().any(is_ended));
     assert!(host.has(is_ended));
 }
@@ -451,7 +507,10 @@ fn a_fragment_body_at_the_cap_is_accepted() {
 #[test]
 fn a_fragment_body_one_byte_past_the_cap_ends_the_session() {
     let cap = fixture("av/QualityLevels(98429)/Fragments(audio=0)").len() - 1;
-    let mut host = av_host(SmoothClientConfig::default().with_max_fragment_bytes(cap));
+    let mut host = av_host(
+        SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
+            .with_max_fragment_bytes(cap),
+    );
     host.run_until(|o| o.iter().any(is_fatal));
     assert!(host.has(|o| matches!(
         o,
@@ -477,7 +536,10 @@ fn reports(host: &Host) -> Vec<broadcast_core::damage::Damage> {
 
 #[test]
 fn a_manifest_that_fails_to_fetch_is_reported_and_retried() {
-    let mut host = av_host(SmoothClientConfig::default());
+    let mut host = av_host(SmoothClientConfig::new(
+        "http://localhost/Manifest",
+        core::num::NonZeroUsize::MAX,
+    ));
     host.route(
         "Manifest",
         vec![Reply::Status(503), Reply::Body(fixture("av/Manifest"))],
@@ -501,7 +563,10 @@ fn a_stream_with_no_quality_level_is_reported_as_a_lost_track() {
     let broken = manifest
         .replace("<QualityLevel", "<Unknown")
         .replace("</QualityLevel>", "</Unknown>");
-    let mut host = Host::new(SmoothClientConfig::default());
+    let mut host = Host::new(SmoothClientConfig::new(
+        "http://localhost/Manifest",
+        core::num::NonZeroUsize::MAX,
+    ));
     host.route("Manifest", vec![Reply::Body(broken.into_bytes())]);
     host.run();
     let reported = reports(&host);

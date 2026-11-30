@@ -11,8 +11,8 @@ fn body(stream: usize, start: u64) -> Vec<u8> {
     }
 }
 
-fn start(bound: Option<NonZeroUsize>) -> SmoothClient {
-    let config = SmoothClientConfig::default()
+fn start(bound: NonZeroUsize) -> SmoothClient {
+    let config = SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
         .with_manifest_url(manifest_url())
         .with_max_queued_output_bytes(bound);
     let mut client = SmoothClient::new(config);
@@ -46,7 +46,7 @@ fn drain(client: &mut SmoothClient) -> usize {
 
 #[test]
 fn a_consumer_that_stops_reading_holds_the_queue_at_the_bound_and_issues_no_fetch() {
-    let mut open = start(None);
+    let mut open = start(NonZeroUsize::MAX);
     let (mut all_fetches, mut all_samples) = (0, 0);
     loop {
         serve_until_quiet(&mut open, &mut all_fetches);
@@ -58,7 +58,7 @@ fn a_consumer_that_stops_reading_holds_the_queue_at_the_bound_and_issues_no_fetc
     }
 
     let bound = NonZeroUsize::new(10_000).expect("non-zero");
-    let mut client = start(Some(bound));
+    let mut client = start(bound);
     let mut fetches = 0;
     serve_until_quiet(&mut client, &mut fetches);
     let held = client.queued_output_bytes();

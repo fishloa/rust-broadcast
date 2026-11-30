@@ -126,9 +126,12 @@ fn restart_period_two_inits_are_requested_while_period_one_is_in_flight() {
     let mut cfg = PullLimits::default();
     cfg.max_inflight_segments = 8;
     let mut c = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(Url::parse(RESTART).expect("URL"))
-            .with_dash(DashConfig::default())
-            .with_limits(cfg),
+        dash_runtime::client::DashClientConfig::new(
+            Url::parse(RESTART).expect("URL"),
+            core::num::NonZeroUsize::MAX,
+        )
+        .with_dash(DashConfig::default())
+        .with_limits(cfg),
     );
     assert!(matches!(c.poll(now(0)), Some(Action::FetchMpd { .. })));
     let mpd = test_fixtures::read("dash/multiperiod-restart/multiperiod.mpd");

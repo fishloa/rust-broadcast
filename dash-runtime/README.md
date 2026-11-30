@@ -79,7 +79,7 @@ use url::Url;
 
 // Every instant is the host's own monotonic clock, in microseconds.
 let at = |us: u64| Timestamp::from_micros(us);
-let mut client = DashClient::new(DashClientConfig::new(Url::parse("https://origin.example/vod/manifest.mpd").unwrap()));
+let mut client = DashClient::new(DashClientConfig::new(Url::parse("https://origin.example/vod/manifest.mpd").unwrap(), core::num::NonZeroUsize::MAX));
 let Some(Action::FetchMpd { url, .. }) = client.poll(at(0)) else { unreachable!() };
 assert_eq!(url.as_str(), "https://origin.example/vod/manifest.mpd");
 // GET it, then client.on_mpd(now, &body); poll() now yields FetchInit / FetchIndex /
@@ -95,7 +95,7 @@ use dash_runtime::client::{Action, DashClient, DashClientConfig};
 use url::Url;
 
 let at = |us: u64| Timestamp::from_micros(us);
-let mut client = DashClient::new(DashClientConfig::new(Url::parse("https://origin.example/live/manifest.mpd").unwrap()));
+let mut client = DashClient::new(DashClientConfig::new(Url::parse("https://origin.example/live/manifest.mpd").unwrap(), core::num::NonZeroUsize::MAX));
 // Optional: the host's UTC clock, read back to back with the monotonic clock. Without it
 // (and without a UTCTiming element) the client falls back to the MPD response's Date.
 client.set_wall_clock(at(0), jiff::Timestamp::from_microsecond(1_788_000_000_000_000).unwrap());

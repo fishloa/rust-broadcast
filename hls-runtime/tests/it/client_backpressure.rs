@@ -32,9 +32,8 @@ struct Host {
 }
 
 impl Host {
-    fn new(bound: Option<NonZeroUsize>) -> Self {
-        let config =
-            HlsClientConfig::new(Url::parse(URL).expect("URL")).with_max_queued_output_bytes(bound);
+    fn new(bound: NonZeroUsize) -> Self {
+        let config = HlsClientConfig::new(Url::parse(URL).expect("URL"), bound);
         let mut host = Self {
             client: HlsClient::new(config),
             body: segment(),
@@ -73,7 +72,7 @@ impl Host {
 
 #[test]
 fn a_consumer_that_stops_reading_holds_the_queue_at_the_bound_and_issues_no_fetch() {
-    let mut open = Host::new(None);
+    let mut open = Host::new(NonZeroUsize::MAX);
     loop {
         open.serve_all();
         if open.drain() == 0 {
@@ -82,7 +81,7 @@ fn a_consumer_that_stops_reading_holds_the_queue_at_the_bound_and_issues_no_fetc
     }
     assert_eq!(open.fetches, usize::try_from(SEGMENTS).expect("small"));
 
-    let mut host = Host::new(NonZeroUsize::new(BOUND_BYTES));
+    let mut host = Host::new(NonZeroUsize::new(BOUND_BYTES).expect("non-zero"));
     host.serve_all();
     let stalled = host.fetches;
     assert!(host.client.queued_output_bytes() >= BOUND_BYTES);

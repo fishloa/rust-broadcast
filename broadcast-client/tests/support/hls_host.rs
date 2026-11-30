@@ -380,6 +380,7 @@ pub fn oracle_events(playlist_url: &str, bodies: &HashMap<String, Vec<u8>>) -> V
     use hls_runtime::client::{Action as HlsAction, HlsClient, Output};
     let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         url::Url::parse(playlist_url).expect("URL"),
+        core::num::NonZeroUsize::MAX,
     ));
     let mut out = Vec::new();
     let mut joins: HashMap<transmux::TrackId, transmux::LiveJoin> = HashMap::new();

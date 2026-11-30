@@ -233,9 +233,12 @@ impl Sim {
     ) -> Self {
         Self {
             client: DashClient::new(
-                dash_runtime::client::DashClientConfig::new(Url::parse(url).expect("URL"))
-                    .with_dash(dash)
-                    .with_limits(limits),
+                dash_runtime::client::DashClientConfig::new(
+                    Url::parse(url).expect("URL"),
+                    core::num::NonZeroUsize::MAX,
+                )
+                .with_dash(dash)
+                .with_limits(limits),
             ),
             world,
             origin,

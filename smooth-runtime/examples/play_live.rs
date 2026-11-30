@@ -47,8 +47,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(FIXTURE_DIR);
     let manifest = read_file_bounded_string(&dir.join("Manifest"), MANIFEST_LIMIT)?
         .replace(STATIC_ATTRS, LIVE_ATTRS);
-    let config =
-        SmoothClientConfig::new(format!("{ORIGIN}Manifest")).with_live_join_fragments(look_ahead);
+    let config = SmoothClientConfig::new(format!("{ORIGIN}Manifest"), core::num::NonZeroUsize::MAX)
+        .with_live_join_fragments(look_ahead);
     let mut client = SmoothClient::new(config);
     let mut requested = Vec::new();
     let mut now_us = 0u64;

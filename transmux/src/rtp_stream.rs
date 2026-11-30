@@ -759,16 +759,24 @@ pub struct RtpStreamDepacketiser {
 
 /// The pending [`RtpLossEvent`]s, optionally capped by the caller: past the cap the oldest
 /// event goes and is counted, never lost without trace.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct LossLog {
     events: VecDeque<RtpLossEvent>,
-    max: Option<NonZeroUsize>,
+    max: NonZeroUsize,
     dropped: u64,
 }
 
 impl LossLog {
+    fn new(max: NonZeroUsize) -> Self {
+        Self {
+            events: VecDeque::new(),
+            max,
+            dropped: 0,
+        }
+    }
+
     fn push_back(&mut self, event: RtpLossEvent) {
-        if self.max.is_some_and(|max| self.events.len() >= max.get()) {
+        if self.events.len() >= self.max.get() {
             self.events.pop_front();
             self.dropped = self.dropped.saturating_add(1);
         }
@@ -1060,7 +1068,10 @@ fn known_duration(st: &TrackState) -> Option<u32> {
 
 impl RtpStreamDepacketiser {
     /// Build a depayloader for the given tracks (kind, config, clock rate).
-    pub fn new(tracks: Vec<RtpStreamTrack>) -> Self {
+    /// `max_loss_events` caps the pending loss/reorder signals: past it the oldest is
+    /// dropped and counted in [`Self::dropped_loss_events`], so a caller that never calls
+    /// [`Self::poll_loss_event`] holds a bounded queue.
+    pub fn new(tracks: Vec<RtpStreamTrack>, max_loss_events: NonZeroUsize) -> Self {
         let tracks = tracks
             .into_iter()
             .map(|t| {
@@ -1102,7 +1113,7 @@ impl RtpStreamDepacketiser {
         Self {
             tracks,
             stage_ready: VecDeque::new(),
-            loss_events: LossLog::default(),
+            loss_events: LossLog::new(max_loss_events),
             rejected_sender_reports: 0,
         }
     }
@@ -1135,16 +1146,7 @@ impl RtpStreamDepacketiser {
             .map(|(_, st)| st)
     }
 
-    /// Cap the pending loss/reorder signals at `max` (`None`, the default, keeps every one):
-    /// past it the oldest is dropped and counted in [`Self::dropped_loss_events`], so a
-    /// caller that never calls [`Self::poll_loss_event`] holds a bounded queue.
-    #[must_use]
-    pub fn with_max_loss_events(mut self, max: Option<NonZeroUsize>) -> Self {
-        self.loss_events.max = max;
-        self
-    }
-
-    /// How many loss/reorder signals the [`Self::with_max_loss_events`] cap discarded.
+    /// How many loss/reorder signals the cap given to [`Self::new`] discarded.
     pub fn dropped_loss_events(&self) -> u64 {
         self.loss_events.dropped
     }
@@ -2055,12 +2057,10 @@ mod tests {
         config: CodecConfig,
         clock: Timescale,
     ) -> RtpStreamDepacketiser {
-        RtpStreamDepacketiser::new(alloc::vec![RtpStreamTrack::new(
-            TrackId::new(1),
-            kind,
-            config,
-            clock,
-        )])
+        RtpStreamDepacketiser::new(
+            alloc::vec![RtpStreamTrack::new(TrackId::new(1), kind, config, clock,)],
+            core::num::NonZeroUsize::MAX,
+        )
     }
 
     #[test]
@@ -2218,12 +2218,15 @@ mod tests {
     #[test]
     fn aggregated_aac_packet_spreads_its_timestamp_over_its_aus() {
         let id = TrackId::new(2);
-        let mut d = RtpStreamDepacketiser::new(alloc::vec![RtpStreamTrack::new(
-            id,
-            RtpMediaKind::Aac,
-            dummy_avc(),
-            timescale(48_000),
-        )]);
+        let mut d = RtpStreamDepacketiser::new(
+            alloc::vec![RtpStreamTrack::new(
+                id,
+                RtpMediaKind::Aac,
+                dummy_avc(),
+                timescale(48_000),
+            )],
+            core::num::NonZeroUsize::MAX,
+        );
         let aus: [&[u8]; 4] = [&[1, 1], &[2, 2], &[3, 3], &[4, 4]];
         assert!(d.push(id, &aac_packet(1, 10_000, &aus)).unwrap().is_empty());
         assert!(
@@ -2263,12 +2266,15 @@ mod tests {
 
     #[test]
     fn video_stream_recovers_durations_and_sync() {
-        let mut d = RtpStreamDepacketiser::new(alloc::vec![RtpStreamTrack::new(
-            TrackId::new(1),
-            RtpMediaKind::H264,
-            dummy_avc(),
-            timescale(90_000),
-        )]);
+        let mut d = RtpStreamDepacketiser::new(
+            alloc::vec![RtpStreamTrack::new(
+                TrackId::new(1),
+                RtpMediaKind::H264,
+                dummy_avc(),
+                timescale(90_000),
+            )],
+            core::num::NonZeroUsize::MAX,
+        );
         declare_reorder_depth(&mut d, 0);
 
         // AU0 @1000 (IDR), AU1 @4000 (non-IDR), AU2 @7000 (non-IDR). 3000-tick spacing.
@@ -2313,12 +2319,15 @@ mod tests {
         ];
 
         // Oracle: drive the inherent push/flush API directly.
-        let mut oracle = RtpStreamDepacketiser::new(alloc::vec![RtpStreamTrack::new(
-            TrackId::new(1),
-            RtpMediaKind::H264,
-            dummy_avc(),
-            timescale(90_000),
-        )]);
+        let mut oracle = RtpStreamDepacketiser::new(
+            alloc::vec![RtpStreamTrack::new(
+                TrackId::new(1),
+                RtpMediaKind::H264,
+                dummy_avc(),
+                timescale(90_000),
+            )],
+            core::num::NonZeroUsize::MAX,
+        );
         let mut oracle_samples: Vec<Sample> = Vec::new();
         for pkt in &packets {
             oracle_samples.extend(oracle.push(TrackId::new(1), pkt).unwrap());
@@ -2326,12 +2335,15 @@ mod tests {
         oracle_samples.extend(oracle.flush(TrackId::new(1)).unwrap());
 
         // Same input, driven through Stage instead.
-        let mut staged = RtpStreamDepacketiser::new(alloc::vec![RtpStreamTrack::new(
-            TrackId::new(1),
-            RtpMediaKind::H264,
-            dummy_avc(),
-            timescale(90_000),
-        )]);
+        let mut staged = RtpStreamDepacketiser::new(
+            alloc::vec![RtpStreamTrack::new(
+                TrackId::new(1),
+                RtpMediaKind::H264,
+                dummy_avc(),
+                timescale(90_000),
+            )],
+            core::num::NonZeroUsize::MAX,
+        );
         let mut staged_samples: Vec<Sample> = Vec::new();
         for pkt in &packets {
             Stage::feed(&mut staged, pkt, Timestamp::ZERO).unwrap();
@@ -2368,20 +2380,23 @@ mod tests {
     /// silently pick one — see the `Stage` impl's own doc comment.
     #[test]
     fn stage_feed_errors_on_multi_track_construction() {
-        let mut d = RtpStreamDepacketiser::new(alloc::vec![
-            RtpStreamTrack::new(
-                TrackId::new(1),
-                RtpMediaKind::H264,
-                dummy_avc(),
-                timescale(90_000)
-            ),
-            RtpStreamTrack::new(
-                TrackId::new(2),
-                RtpMediaKind::H264,
-                dummy_avc(),
-                timescale(90_000)
-            ),
-        ]);
+        let mut d = RtpStreamDepacketiser::new(
+            alloc::vec![
+                RtpStreamTrack::new(
+                    TrackId::new(1),
+                    RtpMediaKind::H264,
+                    dummy_avc(),
+                    timescale(90_000)
+                ),
+                RtpStreamTrack::new(
+                    TrackId::new(2),
+                    RtpMediaKind::H264,
+                    dummy_avc(),
+                    timescale(90_000)
+                ),
+            ],
+            core::num::NonZeroUsize::MAX,
+        );
         let err = Stage::feed(&mut d, &vpkt(1, 1000, true, &[0x65]), Timestamp::ZERO).unwrap_err();
         assert!(matches!(err, Error::InvalidInput(_)));
         let err2 = Stage::finish(&mut d).unwrap_err();
@@ -2414,12 +2429,15 @@ mod tests {
     /// afterward (resync proof) rather than being wedged or OOMing.
     #[test]
     fn runaway_fu_a_without_end_bit_is_bounded_not_unbounded() {
-        let mut d = RtpStreamDepacketiser::new(alloc::vec![RtpStreamTrack::new(
-            TrackId::new(1),
-            RtpMediaKind::H264,
-            dummy_avc(),
-            timescale(90_000),
-        )]);
+        let mut d = RtpStreamDepacketiser::new(
+            alloc::vec![RtpStreamTrack::new(
+                TrackId::new(1),
+                RtpMediaKind::H264,
+                dummy_avc(),
+                timescale(90_000),
+            )],
+            core::num::NonZeroUsize::MAX,
+        );
         declare_reorder_depth(&mut d, 0);
 
         // Each fragment carries ~2 KiB of filler; MAX_AU_BUFFER_BYTES (4 MiB)
@@ -2490,12 +2508,15 @@ mod tests {
 
     #[test]
     fn track_specs_use_clock_rate_as_timescale() {
-        let d = RtpStreamDepacketiser::new(alloc::vec![RtpStreamTrack::new(
-            TrackId::new(7),
-            RtpMediaKind::H264,
-            dummy_avc(),
-            timescale(90_000),
-        )]);
+        let d = RtpStreamDepacketiser::new(
+            alloc::vec![RtpStreamTrack::new(
+                TrackId::new(7),
+                RtpMediaKind::H264,
+                dummy_avc(),
+                timescale(90_000),
+            )],
+            core::num::NonZeroUsize::MAX,
+        );
         let specs = d.track_specs();
         assert_eq!(specs.len(), 1);
         assert_eq!(specs[0].track_id, TrackId::new(7));

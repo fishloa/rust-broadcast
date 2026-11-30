@@ -9,7 +9,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- `HlsClientConfig::max_queued_output_bytes` (`None` never stops): once the queued output reaches it `poll` hands out no fetch until `next_output` drains it; `HlsClient::queued_output_bytes`/`output_backlogged` (#4367).
 - `server::resource`: the dynamic resource filenames, parsed and built in one
   place — `ResourceFile::parse` (`Init`/`Segment`/`IFrameSegment`/`Part`, with
   the served track id), `InitFile`/`SegmentFile`/`PartFile` with their
@@ -29,6 +28,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- `HlsClientConfig::new` takes the required `max_queued_output_bytes: NonZeroUsize` (no default): once the queued output reaches it `poll` hands out no fetch until `next_output` drains it. `HlsClient::queued_output_bytes`/`output_backlogged` report it (#4367).
 - `VariantPolicy` is deleted: the master-playlist limits are
   `broadcast_common::abr::Policy` now (`HlsClientConfig::variant_policy` and
   `with_variant_policy` take it; `max_bandwidth` is a `u64` and

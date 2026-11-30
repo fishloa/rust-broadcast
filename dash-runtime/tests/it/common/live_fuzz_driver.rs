@@ -106,9 +106,12 @@ pub fn run(data: &[u8], load: &dyn Fn(&str) -> Vec<u8>) -> bool {
 
     let url = format!("{BASE_URL}{MPD_NAME}");
     let mut client = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(url::Url::parse(&url).expect("URL"))
-            .with_dash(dash)
-            .with_limits(limits),
+        dash_runtime::client::DashClientConfig::new(
+            url::Url::parse(&url).expect("URL"),
+            core::num::NonZeroUsize::MAX,
+        )
+        .with_dash(dash)
+        .with_limits(limits),
     );
     let mut pending: VecDeque<(Action, u64)> = VecDeque::new();
     let mut terminal = false;

@@ -22,7 +22,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `RtpStreamDepacketiser::with_max_loss_events` and `dropped_loss_events`: a caller-supplied cap on the pending loss signals; past it the oldest is discarded and counted (#4345).
 - `rtp::RtpClockOrigin`: a per-connection RTP clock (SSRC plus start instant),
   with `timestamp`/`timestamp_after` giving RFC 2250 §2's 90 kHz timestamp
   from an elapsed `Duration` / an `Instant`, wrapping at 32 bits.
@@ -41,7 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   feed size stay with the caller). The HLS, DASH and Smooth clients each
   carried their own copy of this fold (issue #4244).
 ### Breaking
-- `flv` keeps only the IR bridge: the FLV tag-body syntax (typed video and
+-- `RtpStreamDepacketiser::new` takes the required `max_loss_events: NonZeroUsize`: past it the oldest pending loss signal is discarded and counted in `dropped_loss_events` (#4345).
+ `flv` keeps only the IR bridge: the FLV tag-body syntax (typed video and
   audio tag headers, `read_si24`, `OnMetadata`/`parse_on_metadata`) is now
   `rtmp_runtime::flv`'s (issue #4237). `transmux::on_metadata_body` takes the
   source's script tag and stated file size as well

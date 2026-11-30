@@ -265,10 +265,13 @@ impl Run {
 
 pub fn drive(url: &str, cfg: PullLimits, origin: &mut Origin, opts: &mut Drive) -> Run {
     let mut client = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(Url::parse(url).expect("URL"))
-            .with_dash(opts.dash)
-            .with_damage_policy(opts.damage_policy.clone())
-            .with_limits(cfg),
+        dash_runtime::client::DashClientConfig::new(
+            Url::parse(url).expect("URL"),
+            core::num::NonZeroUsize::MAX,
+        )
+        .with_dash(opts.dash)
+        .with_damage_policy(opts.damage_policy.clone())
+        .with_limits(cfg),
     );
     let mut run = Run {
         outputs: Vec::new(),

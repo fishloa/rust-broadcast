@@ -73,9 +73,9 @@ impl<T> WeightedQueue<T> {
         self.weight
     }
 
-    /// Whether the queued weight has reached `bound`; `None` is never full.
-    pub fn is_full(&self, bound: Option<NonZeroUsize>) -> bool {
-        bound.is_some_and(|bound| self.weight >= bound.get())
+    /// Whether the queued weight has reached `bound`.
+    pub fn is_full(&self, bound: NonZeroUsize) -> bool {
+        self.weight >= bound.get()
     }
 }
 
@@ -95,13 +95,12 @@ mod tests {
     #[test]
     fn weight_follows_push_and_pop_and_fullness_is_the_callers_bound() {
         let mut q = WeightedQueue::new(|n: &usize| *n);
-        let bound = NonZeroUsize::new(10);
+        let bound = NonZeroUsize::new(10).expect("non-zero");
         assert!(!q.is_full(bound));
         q.push_back(6);
         q.push_back(4);
         assert_eq!((q.len(), q.weight()), (2, 10));
         assert!(q.is_full(bound));
-        assert!(!q.is_full(None));
         assert_eq!(q.pop_front(), Some(6));
         assert!(!q.is_full(bound));
         assert_eq!(q.pop_front(), Some(4));

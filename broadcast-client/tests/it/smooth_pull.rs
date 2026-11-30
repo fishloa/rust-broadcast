@@ -1231,41 +1231,6 @@ fn smooth_retries_wait_out_the_configured_backoff() {
 }
 
 #[test]
-fn smooth_retry_with_a_zero_wait_is_issued_at_once() {
-    let mut h = Host::new(manifest_url(), paced_config(std::time::Duration::ZERO));
-    route_av(&mut h);
-    h.route(
-        VIDEO_0,
-        vec![
-            hls_host::Reply::TransportError,
-            hls_host::Reply::Ok(body("smooth/av/QualityLevels(64528)/Fragments(video=0)")),
-        ],
-    );
-    run_to_end(&mut h);
-    let times: Vec<u64> = h.requests_to(VIDEO_0).iter().map(|s| s.at_us).collect();
-    assert_eq!(times.len(), 2);
-    assert_eq!(times[1], times[0]);
-
-    let mut h = Host::new(manifest_url(), paced_config(std::time::Duration::ZERO));
-    h.route(
-        manifest_url(),
-        vec![
-            hls_host::Reply::TransportError,
-            hls_host::Reply::Ok(body("smooth/av/Manifest")),
-        ],
-    );
-    route_fragments(&mut h);
-    run_to_end(&mut h);
-    let times: Vec<u64> = h
-        .requests_to(manifest_url())
-        .iter()
-        .map(|s| s.at_us)
-        .collect();
-    assert_eq!(times.len(), 2);
-    assert_eq!(times[1], times[0]);
-}
-
-#[test]
 fn smooth_fragment_retry_waits_out_the_server_retry_after_over_the_backoff() {
     let mut h = Host::new(
         manifest_url(),

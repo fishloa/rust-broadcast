@@ -551,12 +551,15 @@ fn rtp_stream_depacketiser_output_is_unchanged() {
         .iter()
         .find(|s| s.kind == RtpMediaKind::H264)
         .unwrap();
-    let mut d = RtpStreamDepacketiser::new(vec![RtpStreamTrack::new(
-        TrackId::new(1),
-        RtpMediaKind::H264,
-        config,
-        timescale(90_000),
-    )]);
+    let mut d = RtpStreamDepacketiser::new(
+        vec![RtpStreamTrack::new(
+            TrackId::new(1),
+            RtpMediaKind::H264,
+            config,
+            timescale(90_000),
+        )],
+        core::num::NonZeroUsize::MAX,
+    );
     let mut samples = Vec::new();
     for p in &stream.packets {
         samples.extend(d.push(TrackId::new(1), &p.as_contiguous()).unwrap());

@@ -77,17 +77,18 @@ fn variant_info(q: &QualityInfo) -> VariantInfo {
         .with_codecs_opt(q.codecs.clone())
 }
 
-fn engine_config(url: &Url, config: &Config) -> SmoothClientConfig {
+fn engine_config(url: &Url, config: &Config) -> Result<SmoothClientConfig, Error> {
     let policy = config.variant_policy.clone();
-    SmoothClientConfig::new(url.as_str())
-        .with_damage_policy(config.damage_policy.clone())
-        .with_max_fragment_failures(config.max_segment_failures)
-        .with_max_manifest_failures(config.max_key_failures)
-        .with_max_queued_output_bytes(core::num::NonZeroUsize::new(config.max_queued_bytes))
-        .with_video_quality(QualitySelector::new(move |qualities| {
-            let variants: Vec<Variant> = qualities.iter().map(declaration).collect();
-            abr::choose_variant(&variants, &policy)
-        }))
+    Ok(
+        SmoothClientConfig::new(url.as_str(), config.output_bound()?)
+            .with_damage_policy(config.damage_policy.clone())
+            .with_max_fragment_failures(config.max_segment_failures)
+            .with_max_manifest_failures(config.max_key_failures)
+            .with_video_quality(QualitySelector::new(move |qualities| {
+                let variants: Vec<Variant> = qualities.iter().map(declaration).collect();
+                abr::choose_variant(&variants, &policy)
+            })),
+    )
 }
 
 fn fatal_error_kind(error: &SmoothError) -> (ErrorKind, bool) {
@@ -123,7 +124,7 @@ impl SmoothSource {
         let mut source = Self {
             config: config.clone(),
             conn_alloc,
-            client: SmoothClient::new(engine_config(url, config)),
+            client: SmoothClient::new(engine_config(url, config)?),
             reqs: HashMap::new(),
             parked: Vec::new(),
             read_paused: false,
@@ -242,7 +243,7 @@ impl SmoothSource {
             while let Some(output) = self.client.next_output() {
                 self.map_output(output);
             }
-            if !backlogged {
+            if !backlogged && !self.retries.iter().any(|(at, _)| *at <= now) {
                 break;
             }
         }
@@ -543,5 +544,52 @@ impl Routed for Req {
 
     fn mark_stale_replayed(&mut self) {
         self.stale_replayed = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use broadcast_common::backoff::BackoffSteps;
+
+    fn requests(actions: &VecDeque<HostAction>) -> Vec<ConnId> {
+        actions
+            .iter()
+            .filter_map(|a| match a {
+                HostAction::HttpRequest { conn, .. } => Some(*conn),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_retry_with_a_zero_wait_is_issued_in_the_pump_that_scheduled_it() {
+        let url = Url::parse("http://origin.test/Manifest").expect("URL");
+        let config = Config {
+            backoff: BackoffSteps {
+                steps: vec![Duration::ZERO],
+                cap: Duration::ZERO,
+            },
+            ..Config::default()
+        };
+        let mut auth = AuthState::new(url.clone(), config.extra_headers.clone());
+        let mut source = SmoothSource::new(&url, &config, ConnAlloc::new(), 0).expect("source");
+        source.poll(0, &mut auth);
+        let first = requests(&source.take_actions());
+        assert_eq!(first.len(), 1, "the manifest request");
+        source.on_closed(
+            first[0],
+            Some(&TransportError::Other {
+                reason: "reset".to_string(),
+            }),
+            0,
+            &mut auth,
+        );
+        let after = source.take_actions();
+        assert_eq!(
+            requests(&after).len(),
+            1,
+            "the retry is issued at once: {after:?}"
+        );
     }
 }

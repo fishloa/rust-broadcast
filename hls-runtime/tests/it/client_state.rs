@@ -16,7 +16,7 @@ use core::num::NonZeroU64;
 const URL: &str = "http://origin/live/media.m3u8";
 
 fn config() -> HlsClientConfig {
-    HlsClientConfig::new(Url::parse(URL).expect("URL"))
+    HlsClientConfig::new(Url::parse(URL).expect("URL"), core::num::NonZeroUsize::MAX)
 }
 
 fn span(offset: u64, length: u64) -> ByteSpan {
