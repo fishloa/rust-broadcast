@@ -81,7 +81,12 @@ fn mutate(seed: &[u8], script: &[u8]) -> Vec<u8> {
 }
 
 fn drive_ts(bytes: &[u8]) {
-    let mut demux = transmux::StreamingTsDemux::new(transmux::TsDemuxLimits::new(core::num::NonZeroUsize::new(1 << 20), 256 << 10, 1 << 20, 256 << 10));
+    let mut demux = transmux::StreamingTsDemux::new(transmux::TsDemuxLimits::new(
+        core::num::NonZeroUsize::new(1 << 20),
+        256 << 10,
+        1 << 20,
+        256 << 10,
+    ));
     let _ = demux.feed(bytes);
     while demux.poll_event().is_some() {}
     let _ = demux.finish();

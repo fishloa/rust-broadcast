@@ -13,7 +13,12 @@ use libfuzzer_sys::fuzz_target;
 // resync logic; see `transmux_ts_demux_packets.rs` for a variant that forces
 // sync-byte alignment to reach the PAT/PMT/PES parsing paths behind it.
 fuzz_target!(|data: &[u8]| {
-    let mut d = transmux::StreamingTsDemux::new(transmux::TsDemuxLimits::new(core::num::NonZeroUsize::new(1 << 20), 256 << 10, 1 << 20, 256 << 10));
+    let mut d = transmux::StreamingTsDemux::new(transmux::TsDemuxLimits::new(
+        core::num::NonZeroUsize::new(1 << 20),
+        256 << 10,
+        1 << 20,
+        256 << 10,
+    ));
     // A sample whose timing cannot be represented is a typed error, never a
     // panic: a fuzz round only has to survive it.
     let _ = d.feed(data);
