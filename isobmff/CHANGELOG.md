@@ -255,6 +255,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `maxr`, `dmed`, `dimm`, `drep`, `tmin`, `tmax`, `pmax`, `dmax`) and `payt` are
   plain boxes, as ISO/IEC 14496-12:2026 §9.1.5 declares them, not FullBoxes, so a
   hinted file's `hinf` and `udta` read and write back byte for byte (#4298).
+- `iods`: the descriptor's serialised length counts the size-field width it was
+  read with, so an `iods` written with the four-byte expanded `sizeOfInstance`
+  form no longer fails to serialise for want of three bytes (#4299).
 
 ### Breaking
 

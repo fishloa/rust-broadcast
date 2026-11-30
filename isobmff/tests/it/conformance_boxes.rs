@@ -4,6 +4,7 @@
 
 use broadcast_core::{Parse, Serialize};
 use isobmff::hint::{DmaxBox, MaxrBox, NpckBox, NumpBox, PaytBox, TminBox, TotlBox, TrpyBox};
+use isobmff::mp4esds::ObjectDescriptorBox;
 
 const WHO: &str = "isobmff conformance_boxes";
 const FOURCC_AT: usize = 4;
@@ -98,4 +99,27 @@ fn hinted_files_in_the_suite_hold_their_statistics_as_plain_boxes() {
     let payt = round_trip::<PaytBox>(&bytes[box_range(&bytes, b"payt", 0)]);
     assert_eq!(payt.payload_id(), 97);
     assert_eq!(payt.rtpmap_string(), b"a=rtpmap:97 AMR/8000");
+}
+
+#[test]
+fn iods_keeps_its_four_byte_size_field() {
+    let wire = plain(
+        b"iods",
+        &[
+            0, 0, 0, 0, 0x10, 0x80, 0x80, 0x80, 0x07, 0x00, 0x4f, 0xff, 0xff, 0xff, 0x7f, 0xff,
+        ],
+    );
+    round_trip::<ObjectDescriptorBox>(&wire);
+}
+
+#[test]
+fn iods_in_the_suite_round_trips() {
+    for (file, offset_of_iods) in [
+        ("published/isobmff/a1-foreman-QCIF.mp4", 0),
+        ("published/nalu/mvc/DDF_10s_25fps.mp4", 0),
+    ] {
+        let Some(bytes) = corpus(file) else { return };
+        let range = box_range(&bytes, b"iods", offset_of_iods);
+        round_trip::<ObjectDescriptorBox>(&bytes[range]);
+    }
 }
