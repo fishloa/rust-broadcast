@@ -186,6 +186,29 @@ pub fn validate_crc(raw: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Whether `section` is a long-form section whose CRC_32 covers it exactly.
+///
+/// The strict counterpart of [`validate_crc`], for a caller that trusts a
+/// section only when its CRC proves it: a section that is short-form
+/// (`section_syntax_indicator` = 0), shorter than the header plus the 4 CRC
+/// bytes, or whose declared `section_length` runs past `section` is refused
+/// rather than passed. Only `3 + section_length` bytes are covered, so trailing
+/// bytes after the section are ignored.
+#[must_use]
+pub fn crc_ok(section: &[u8]) -> bool {
+    let Some(total) = crate::ts::section_total_len(section) else {
+        return false;
+    };
+    if section[1] & SSI_MASK == 0
+        || total < MIN_HEADER_LEN + LONG_FORM_EXTRA + CRC_LEN
+        || total > section.len()
+    {
+        return false;
+    }
+    let (covered, trailer) = section[..total].split_at(total - CRC_LEN);
+    crc::compute(covered) == read_crc32(trailer, 0)
+}
+
 impl<'a> Section<'a> {
     /// The same section owning its payload, so it can outlive the input
     /// buffer it was parsed from.

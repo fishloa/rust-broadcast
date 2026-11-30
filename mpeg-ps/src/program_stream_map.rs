@@ -8,11 +8,11 @@ use alloc::vec::Vec;
 use broadcast_core::len::{need_in, need_out};
 
 use crate::PREFIX_LEN;
-use crate::descriptor_loop::DescriptorLoop;
 use crate::error::{Error, Result};
 use crate::wire::read_u16_at;
 use broadcast_common::crc32_mpeg2;
 use broadcast_core::{Parse, Serialize};
+use mpeg_ts::descriptor_loop::RawDescriptorLoop;
 
 /// `packet_start_code_prefix` — `0x000001`.
 const PACKET_START_CODE_PREFIX: u32 = 0x00_0001;
@@ -124,7 +124,7 @@ pub struct EsMapEntry<'a> {
     /// `ES_info` descriptor loop for this elementary stream (ISO/IEC 13818-1
     /// §2.6, the same `descriptor()` sequence a PMT stream carries).
     #[cfg_attr(feature = "serde", serde(skip))]
-    pub descriptors: DescriptorLoop<'a>,
+    pub descriptors: RawDescriptorLoop<'a>,
 }
 
 /// A parsed Program Stream Map.
@@ -139,7 +139,7 @@ pub struct ProgramStreamMap<'a> {
     pub version: u8,
     /// `program_stream_info` descriptor loop for the program stream itself.
     #[cfg_attr(feature = "serde", serde(skip))]
-    pub program_stream_info: DescriptorLoop<'a>,
+    pub program_stream_info: RawDescriptorLoop<'a>,
     /// Per-elementary-stream entries.
     pub elementary_stream_map: Vec<EsMapEntry<'a>>,
     /// The raw CRC-32 value in the trailer (validated on parse).
@@ -231,7 +231,7 @@ impl<'a> Parse<'a> for ProgramStreamMap<'a> {
             });
         }
 
-        let program_stream_info = DescriptorLoop::new(&b[info_start..info_end]);
+        let program_stream_info = RawDescriptorLoop::new(&b[info_start..info_end]);
 
         let es_data = &b[es_start..es_end];
         let elementary_stream_map = parse_es_loop(es_data, single_extension_stream_flag)?;
@@ -305,7 +305,7 @@ fn parse_es_loop(data: &[u8], single_flag: bool) -> Result<Vec<EsMapEntry<'_>>> 
             stream_id_extension,
             pseudo_descriptor_tag: pseudo_descriptor.map(|(tag, _)| tag),
             pseudo_descriptor_length: pseudo_descriptor.map(|(_, length)| length),
-            descriptors: DescriptorLoop::new(descriptors),
+            descriptors: RawDescriptorLoop::new(descriptors),
         });
 
         pos = entry_end;
@@ -482,7 +482,7 @@ mod tests {
             current_next_indicator: true,
             single_extension_stream_flag: false,
             version: 0x20,
-            program_stream_info: DescriptorLoop::new(&[]),
+            program_stream_info: RawDescriptorLoop::new(&[]),
             elementary_stream_map: vec![],
             crc: 0,
         };
@@ -502,14 +502,14 @@ mod tests {
             stream_id_extension: None,
             pseudo_descriptor_tag: None,
             pseudo_descriptor_length: None,
-            descriptors: DescriptorLoop::new(&[0x0A, 0x04, b'H', b'E', b'L', b'L']), // registration descriptor
+            descriptors: RawDescriptorLoop::new(&[0x0A, 0x04, b'H', b'E', b'L', b'L']), // registration descriptor
         }];
 
         let psm = ProgramStreamMap {
             current_next_indicator: true,
             single_extension_stream_flag: false,
             version: 3,
-            program_stream_info: DescriptorLoop::new(&[]),
+            program_stream_info: RawDescriptorLoop::new(&[]),
             elementary_stream_map: entries,
             crc: 0, // will be overwritten by serialize
         };
@@ -548,14 +548,14 @@ mod tests {
             current_next_indicator: true,
             single_extension_stream_flag: false,
             version: 7,
-            program_stream_info: DescriptorLoop::new(&[]),
+            program_stream_info: RawDescriptorLoop::new(&[]),
             elementary_stream_map: vec![EsMapEntry {
                 stream_type: 0x02,
                 elementary_stream_id: 0xE0,
                 stream_id_extension: None,
                 pseudo_descriptor_tag: None,
                 pseudo_descriptor_length: None,
-                descriptors: DescriptorLoop::new(&[0x0A, 0x04, b'H', b'E', b'L', b'L']),
+                descriptors: RawDescriptorLoop::new(&[0x0A, 0x04, b'H', b'E', b'L', b'L']),
             }],
             crc: 0,
         };
@@ -572,14 +572,14 @@ mod tests {
             stream_id_extension: Some(0x0F),
             pseudo_descriptor_tag: Some(0x01),
             pseudo_descriptor_length: Some(0x01),
-            descriptors: DescriptorLoop::new(&[0x59, 0x02, 0x01, 0x02]), // subtitling descriptor
+            descriptors: RawDescriptorLoop::new(&[0x59, 0x02, 0x01, 0x02]), // subtitling descriptor
         }];
 
         let psm = ProgramStreamMap {
             current_next_indicator: true,
             single_extension_stream_flag: false,
             version: 1,
-            program_stream_info: DescriptorLoop::new(&[]),
+            program_stream_info: RawDescriptorLoop::new(&[]),
             elementary_stream_map: entries,
             crc: 0,
         };
@@ -616,13 +616,13 @@ mod tests {
             stream_id_extension: Some(0x01),
             pseudo_descriptor_tag: Some(0x01),
             pseudo_descriptor_length: Some(0x01),
-            descriptors: DescriptorLoop::new(&[0u8; 255]),
+            descriptors: RawDescriptorLoop::new(&[0u8; 255]),
         }];
         let psm = ProgramStreamMap {
             current_next_indicator: true,
             single_extension_stream_flag: false,
             version: 0,
-            program_stream_info: DescriptorLoop::new(&[]),
+            program_stream_info: RawDescriptorLoop::new(&[]),
             elementary_stream_map: entries,
             crc: 0,
         };
@@ -641,7 +641,7 @@ mod tests {
             current_next_indicator: true,
             single_extension_stream_flag: false,
             version: 0,
-            program_stream_info: DescriptorLoop::new(&[0u8; 1009]),
+            program_stream_info: RawDescriptorLoop::new(&[0u8; 1009]),
             elementary_stream_map: vec![],
             crc: 0,
         };
@@ -660,7 +660,7 @@ mod tests {
             current_next_indicator: true,
             single_extension_stream_flag: false,
             version: 0,
-            program_stream_info: DescriptorLoop::new(&[0u8; 1008]),
+            program_stream_info: RawDescriptorLoop::new(&[0u8; 1008]),
             elementary_stream_map: vec![],
             crc: 0,
         };
@@ -691,14 +691,14 @@ mod tests {
             stream_id_extension: None,
             pseudo_descriptor_tag: None,
             pseudo_descriptor_length: None,
-            descriptors: DescriptorLoop::new(&[]),
+            descriptors: RawDescriptorLoop::new(&[]),
         }];
 
         let psm = ProgramStreamMap {
             current_next_indicator: true,
             single_extension_stream_flag: false,
             version: 5,
-            program_stream_info: DescriptorLoop::new(prog_descriptor),
+            program_stream_info: RawDescriptorLoop::new(prog_descriptor),
             elementary_stream_map: entries,
             crc: 0,
         };
@@ -737,7 +737,7 @@ mod tests {
             current_next_indicator: false,
             single_extension_stream_flag: false,
             version: 0,
-            program_stream_info: DescriptorLoop::new(&[]),
+            program_stream_info: RawDescriptorLoop::new(&[]),
             elementary_stream_map: vec![],
             crc: 0,
         };
@@ -756,7 +756,7 @@ mod tests {
             current_next_indicator: true,
             single_extension_stream_flag: false,
             version: 0,
-            program_stream_info: DescriptorLoop::new(&[]),
+            program_stream_info: RawDescriptorLoop::new(&[]),
             elementary_stream_map: vec![],
             crc: 0,
         };
@@ -796,14 +796,14 @@ mod tests {
             current_next_indicator: true,
             single_extension_stream_flag: true,
             version: 1,
-            program_stream_info: DescriptorLoop::new(&[]),
+            program_stream_info: RawDescriptorLoop::new(&[]),
             elementary_stream_map: vec![EsMapEntry {
                 stream_type: 0x1B,
                 elementary_stream_id: 0xE0,
                 stream_id_extension: None,
                 pseudo_descriptor_tag: None,
                 pseudo_descriptor_length: None,
-                descriptors: DescriptorLoop::new(&[]),
+                descriptors: RawDescriptorLoop::new(&[]),
             }],
             crc: 0,
         };

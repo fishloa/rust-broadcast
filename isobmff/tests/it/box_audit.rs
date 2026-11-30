@@ -31,6 +31,11 @@ use test_fixtures as fixtures;
 const AUDIT_PREFIX: usize = 128;
 /// A byte value unlikely to equal a field's default.
 const NON_DEFAULT: u8 = 0xA5;
+/// Containers whose children reuse a four-CC this audit maps to another
+/// box (Apple's `stri` inside `eyes` is not the ISO sub-track `stri`); their
+/// children are audited through the container's own parser.
+const CONTEXT_TYPED: [[u8; BOX_TYPE_SIZE]; 1] = [*b"eyes"];
+
 /// Depth cap for descending into a child region.
 const MAX_DEPTH: u32 = 12;
 /// Cap on the children one region may hold for the walk to accept it.
@@ -263,6 +268,10 @@ rows! {
 }
 
 payload_rows! {
+    b"chan" => isobmff::quicktime::AudioChannelLayoutAtom,
+    b"eyes" => isobmff::quicktime::StereoViewBox,
+    b"gama" => isobmff::quicktime::GammaLevelBox,
+    b"vexu" => isobmff::quicktime::VideoExtendedUsageBox,
     b"amve" => isobmff::visual_ext::AmbientViewingEnvironmentBox,
     b"cclv" => isobmff::visual_ext::ContentColourVolumeBox,
     b"clap" => isobmff::visual_ext::CleanApertureBox,
@@ -400,6 +409,7 @@ fn custom_parser(fourcc: &[u8; BOX_TYPE_SIZE]) -> Option<Typed> {
         b"d263" => as_whole(whole::<isobmff::threegpp::H263DecoderSpecificBox>),
         b"iods" => as_whole(parse_iods),
         b"load" => as_whole(whole::<isobmff::quicktime::PreloadBox>),
+        b"stps" => as_whole(whole::<isobmff::init_segment::PartialSyncSampleBox>),
         b"urat" => as_whole(whole::<isobmff::threegpp::UserRatingBox>),
         _ => None,
     }
@@ -508,7 +518,7 @@ fn collect(bytes: &[u8], base: u64, fixture: &str, depth: u32, out: &mut Vec<Occ
         let box_bytes = &bytes[at..at + len];
         let body = &box_bytes[body_start..];
         let mut child_start = None;
-        if descendable(&fourcc, box_bytes) {
+        if descendable(&fourcc, box_bytes) && !CONTEXT_TYPED.contains(&fourcc) {
             let window = SEARCH_WINDOW.min(body.len());
             for skip in 0..=window {
                 let children = &body[skip..];
@@ -721,8 +731,8 @@ fn bytes_past_a_boxs_declared_fields_are_carried_or_refused() {
 /// or refuses.
 const PINNED_REWRITES_PAST_FIELDS: &[&str] = &[
     "clap", "ctts", "elng", "elst", "frma", "hmhd", "iinf", "iloc", "iods", "kind", "mdhd", "mehd",
-    "mfhd", "mfro", "mvhd", "nmhd", "pasp", "pitm", "prft", "saio", "sbgp", "schi", "schm", "sgpd",
-    "sinf", "smhd", "srat", "ssix", "stco", "stsc", "stss", "stts", "tfdt", "tkhd", "trex", "vmhd",
+    "mfhd", "mfro", "mvhd", "nmhd", "pasp", "pitm", "prft", "saio", "sbgp", "schi", "sgpd", "sinf",
+    "smhd", "srat", "ssix", "stco", "stsc", "stss", "stts", "tfdt", "tkhd", "trex", "vmhd",
 ];
 
 #[test]

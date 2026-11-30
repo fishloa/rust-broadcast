@@ -22,14 +22,9 @@ use alloc::vec::Vec;
 use mpeg_ts::pid::Pid;
 
 use mpeg_ts::owned::OwnedTsPacket;
-use mpeg_ts::ts::{ContinuityCounter, TS_PACKET_SIZE, TsHeader};
+use mpeg_ts::ts::{AF_DISCONTINUITY, ContinuityCounter, TS_PACKET_SIZE, TsHeader};
 
 use crate::ops::{Op, StreamModel};
-
-/// Bit mask for `discontinuity_indicator` in the adaptation field flags byte
-/// (§2.4.3.5).  Equivalent to `mpeg_ts::ts::AF_DISCONTINUITY` (0x80), which is
-/// `pub(crate)` in mpeg-ts.
-const AF_DISCONTINUITY: u8 = 0x80;
 
 /// Byte offset of `adaptation_field_length` in a TS packet (ISO/IEC 13818-1
 /// §2.4.3.4).

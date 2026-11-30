@@ -8,6 +8,7 @@ mod pcr_bitrate_fixture;
 mod pid_typed;
 mod pusi_emsg;
 mod resync_accounting;
+mod section_crc_ok;
 mod section_edge;
 mod section_reassembler_pusi_pointer;
 mod si_mux_api;

@@ -39,6 +39,15 @@ types themselves are the one table in `src/coverage.rs`.
 | `ac4` | `dac4` (`ac-4` entry) |
 | `av1` | `av1C`, `av01` |
 | `vp9` | `vpcC`, `vp09` |
+| `vp_codec` | `vp08`, `SmDm`, `CoLL` |
+| `spherical` | `st3d`, `sv3d`, `svhd`, `proj`, `prhd`, `equi`, `cbmp`, `mshp` (Spherical Video V2) |
+| `ffv1` | `FFV1` entry and `glbl` (de facto; RFC 9043 Configuration Record, CRC reported) |
+| `iamf` | `iacb`, `iamf` |
+| `dts_uhd` | `udts`, `dtsx`/`dtsy` |
+| `vc1` | `dvc1`, `vc-1` |
+| `truehd` | `dmlp`, `mlpa` |
+| `pcm` | `pcmC`, `ipcm`/`fpcm` |
+| `event_track` | `evte`, `silb`, `emib`, `emeb` (ISO/IEC 23001-18) |
 | `opus` | `dOps`, `Opus` |
 | `flac` | `dfLa`, `fLaC` |
 | `alac` | `alac` entry and its magic cookie (`ALACSpecificConfig`, `ALACChannelLayoutInfo`), boxed in the entry or in a QuickTime `wave` |
@@ -72,7 +81,7 @@ types themselves are the one table in `src/coverage.rs`.
 | `frag_layout` | `FragmentLayout`: the `tfhd`/`trun` field choices, run splits and child order a fragment states, plus the `sidx`/`mfra` forms around it — `reader::FragmentInfo` reports one and `FragmentedWriter::set_fragment_layout` reproduces it byte for byte |
 | `reader` (fragmented) | the same `Reader` reads a fragmented file one `moof` at a time and seeks through `sidx` or the trailing `tfra` |
 | `reader` (best effort) | Best effort is the default: a fault that still leaves media addressable is carried and published as a `broadcast_core::damage::Damage` through `Step::Damage`, with a caller `DamagePolicy` deciding whether that report also stops the read. `Mode::Strict` is the opt-in a validator asks for |
-| `quicktime` | QuickTime atoms, read and written: sound description versions 1/2, `wave`, `gmhd`, `tmcd`, `tapt`, chapter titles, `qt  `/brandless files |
+| `quicktime` | QuickTime atoms, read and written: sound description versions 1/2, `wave` (with its terminator), `chan`, `gmhd` (`gmin`, `tcmi`, the `text` matrix), `tmcd`, `tapt`, `stps`, the Apple TN2162 uncompressed Y'CbCr entries (`2vuy`, `yuv2`, `v308`, `v408`, `v216`, `v410`, `v210`) with `colr` `nclc`, `gama`, `sgbt` and `chrm`, the self-reference `alis` data entry, Apple stereo video `vexu`/`must`/`eyes`/`stri`/`hero`, chapter titles, `qt  `/brandless files |
 | `driver` | blocking drivers over the reader: `FileReader` (`Read + Seek`) and `ForwardReader` (`Read` only), with a bounded reusable buffer |
 | `timing` (random access) | `tfra`, `mfra`, `mfro` |
 | `emsg` | `emsg` (versions 0 and 1, ISO/IEC 23009-1 §5.10.3.3) |
@@ -173,9 +182,9 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `boxes.csv` | 281 | 176 | 16 | 65 | 24 |
 | `boxes-qt.csv` | 16 | 7 | 0 | 2 | 7 |
 | `boxes-udta.csv` | 42 | 24 | 14 | 4 | 0 |
-| `brands.csv` | 291 | 156 | 8 | 127 | 0 |
+| `brands.csv` | 291 | 157 | 8 | 126 | 0 |
 | `checksum-types.csv` | 2 | 0 | 0 | 0 | 2 |
-| `color-types.csv` | 5 | 4 | 0 | 1 | 0 |
+| `color-types.csv` | 5 | 5 | 0 | 0 | 0 |
 | `data-references.csv` | 4 | 4 | 0 | 0 | 0 |
 | `entity-groups.csv` | 29 | 24 | 2 | 3 | 0 |
 | `handlers.csv` | 49 | 30 | 9 | 10 | 0 |
@@ -186,8 +195,8 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `knownduplicates.csv` | 0 | 0 | 0 | 0 | 0 |
 | `multiview-attributes.csv` | 14 | 9 | 2 | 0 | 3 |
 | `oti.csv` | 55 | 0 | 0 | 0 | 55 |
-| `sample-entries.csv` | 191 | 124 | 16 | 51 | 0 |
-| `sample-entries-boxes.csv` | 100 | 49 | 23 | 28 | 0 |
+| `sample-entries.csv` | 191 | 134 | 14 | 43 | 0 |
+| `sample-entries-boxes.csv` | 100 | 55 | 21 | 24 | 0 |
 | `sample-entries-qt.csv` | 59 | 45 | 0 | 14 | 0 |
 | `sample-groups.csv` | 67 | 58 | 3 | 6 | 0 |
 | `schemes.csv` | 24 | 8 | 0 | 16 | 0 |
@@ -199,7 +208,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 45 | 1 | 8 | 7 |
-| **Total** | 1566 | 926 | 112 | 373 | 155 |
+| **Total** | 1566 | 944 | 108 | 359 | 155 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -230,11 +239,10 @@ being findable free is not the same as that document defining the code.
 | Specification | Codes |
 |---|---:|
 | V3C-SYS | 32 |
-| Apple | 30 |
+| Apple | 29 |
 | NALu Video | 23 |
 | UNCV | 12 |
 | MPEG-H | 4 |
-| ISO-UNCA | 3 |
 | 3GPP2 | 1 |
 | HEIF | 1 |
 | ISO | 1 |
@@ -285,10 +293,26 @@ Codes the crate types that no MP4RA table lists, each explained:
 
 Outside every MP4RA table sit the de-facto QuickTime/iTunes atoms the metadata
 layer types: `ilst`, `data`, `mean`, `name`, `----`, `trkn`, `disk`, `covr`,
-`chpl`, `gmhd`, `gmin`, `tapt`, `clef`, `prof`, `enof`, `chan` and every
+`chpl`, `gmhd`, `gmin`, `tcmi`, `tapt`, `clef`, `prof`, `enof`, `chan`, `stps`,
+`gama`, `sgbt`, `chrm`, `alis` (self-reference form), the TN2162 raw-video
+entries, and every
 `©`-prefixed international-text atom (the parser types the whole `©` family
 generically). MP4RA registers none of them, and the `mdir`/`mdta` metadata
 handlers are likewise typed without a registration.
+
+The protection and streaming boxes outside the registry (#4258) are typed too,
+each proved on a real file: the PIFF 1.1 `uuid` boxes (`piff`: PSSH, sample
+encryption, TENC, told apart by their extended type), the MS-SSTR `tfxd` and
+`tfrf` `uuid` boxes (`smooth`), the Adobe F4V 10.1 DRM boxes `adkm`, `ahdr`,
+`aprm`, `aeib`, `akey`, `flxs`, `adaf` and HTTP streaming boxes `abst`,
+`asrt`, `afrt`, `afra` (`adobe`), and the ISMACryp `iKMS`, `iSFM`, `iSLT`
+(`isma`). `SchemeInformationBox::{piff_track_encryption, adobe_kms, isma_kms,
+isma_sample_format, isma_salt}`, `MovieBox::piff_protection_headers`,
+`TrackFragmentBox::{tfxd, tfrf, piff_sample_encryption}` and
+`Reader::{bootstrap_info, fragment_random_access}` reach them; a box that does
+not parse stays opaque. `afra`, `iSLT`, a version-0 `tfxd`/`tfrf`, a version-1
+`iKMS` and the PIFF sample-encryption override flag have no writer among the
+installed tools and are proved on bytes built from the transcriptions.
 
 OPEN (§9.2.4.5): the `FDitemconstructorLarge` (constructor type 5) syntax sums
 to 20 bytes (1 + 4 + 4 + 8 + 3) while the same clause states every constructor
@@ -619,6 +643,7 @@ all.
 | `secb`/`decb`, `secw`/`decw`, `svmr`/`dvmr` | 3GPP2 C.S0050-B §8.4.4, §8.4.5, §8.4.8 | clause-assembled: no installed tool writes them | — |
 | `c608` | QuickTime File Format, closed captioning sample description | real: `MP4Box -diso` (Size 16) | private `candidates/shaka/cea608-track-init.mp4` |
 | `tran` | ISO/IEC 14496-15:2010 C.2.10 | clause-assembled: no fixture carries it and no installed tool writes it | — |
+| `piff` | PIFF 1.1 5.2.1 | real: `MP4Box -diso` (`BrandEntry AlternateBrand="piff"`) | `mp4/piff/bento4-piff-ctr.mp4` |
 | `Brand`, `HandlerType` | the tables above | real: `MP4Box -diso` (`isom`, `subt`, `qt  `, `soun`) | `mp4/stpp.mp4`, `audio/srat/qt-alac-v1.mov` |
 | `SampleGroupType` | ISO/IEC 14496-12:2026 §10 | real: `MP4Box -diso` (`grouping_type="roll"`, sample_count 87) | `dash/multiperiod-restart/p1_dash_track2_1.m4s` |
 | `TrackReferenceType` | ISO/IEC 14496-12:2026 §8.3.3 | real: `MP4Box -diso` (`hint`, TrackID 1/2) | `mp4/boxes/hint-hmhd.mp4` |
