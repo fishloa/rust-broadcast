@@ -18,15 +18,27 @@ All notable changes to this crate are documented here. The format follows
   for lookalikes and for the default archive) and `MAX_ROUTE_NAME_LEN`; plus
   `layout::init_file_name`, the `init-p{N}.mp4` name a catch-up playlist
   addresses an archived period's init as.
-- `read::render_catchup_playlist` over `read::CatchupRender`: a windowed
-  `CatchupSegment` list rendered as a Media Playlist, with the caller's
-  segment and `#EXT-X-MAP` URIs, playlist type and endlist. The map URI a
-  `CatchupRender::map_uri` supplies is `Option`: an init with no URI of its
-  own (an archive that keeps no init file) lists the segment without a map,
-  never with an empty URI.
+- `read::render_catchup` over `read::CatchupUris` (the caller's segment and
+  `#EXT-X-MAP` URIs; the map is `Option`, so an init with no URI of its own
+  lists the segment without a map, never with an empty URI) and
+  `read::CatchupKind`: a windowed `CatchupSegment` list rendered as a Media
+  Playlist, its playlist type and `#EXT-X-ENDLIST` decided here
+  (`Live { removes_leading }` is `EVENT` unless something removes leading
+  segments, `Period { closed }` is `VOD` with an endlist or `EVENT`).
+  `CatchupSegment` converts from an `ArchivedSegment`.
+- `fs::FsArchive::period` (one period's parsed playlist), `period_init` (one
+  period's init bytes), `period_is_closed` (its playlist ends with
+  `#EXT-X-ENDLIST`, or a later period exists) and `scan_tail` (the newest
+  periods that cover a trailing window): a catch-up request reads the periods
+  it answers from, not the whole archive.
 
 ### Breaking
 
+- `fs::FsArchive` methods take `&self`: the parsed-playlist cache sits behind
+  a short lock that is never held across file I/O or a parse, so a host needs
+  no outer lock and a segment read does not wait for a playlist read.
+  `find` tries the newest period first, and `seq_floor` reads only the newest
+  period that holds a segment (sequence numbers rise with the period number).
 - The wire-format contract types now come from `broadcast-core`.
 
 - `recover::scan_fmp4_data` is replaced by the sans-IO `recover::Fmp4Scan`

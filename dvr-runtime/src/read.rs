@@ -342,31 +342,78 @@ impl<G> CatchupSegment<G> {
     }
 }
 
+impl<G> From<&ArchivedSegment> for CatchupSegment<G> {
+    fn from(s: &ArchivedSegment) -> Self {
+        Self {
+            seq: s.seq,
+            start: s.start,
+            duration: s.duration,
+            discontinuous: s.discontinuous,
+            init: s.init.map(|span| InitRef::Archived {
+                period: s.period,
+                span,
+            }),
+        }
+    }
+}
+
 /// What the caller's catch-up playlist names each of its resources by, on
-/// top of the segment list: the relative URI a segment is listed under, the
-/// `#EXT-X-MAP` URI for an init, and whether the playlist may lose leading
-/// segments.
+/// top of the segment list: the relative URI a segment is listed under and
+/// the `#EXT-X-MAP` URI for an init.
 ///
-/// Every field is the caller's, because the URIs are routes of the caller's
-/// own HTTP surface (a `/catchup/…` path, a query naming the program) that
-/// this crate neither knows nor ranges over.
-pub struct CatchupRender<'a, G> {
-    /// The URI a segment is listed under: `(seq, duration)` -> its URI
-    /// (RFC 8216bis §4.4.3). Called once per segment, in window order.
-    pub segment_uri: &'a dyn Fn(SegmentSeq, Duration) -> String,
-    /// The `#EXT-X-MAP` URI for a segment's init (RFC 8216bis §4.4.4.5),
-    /// `None` for a container whose segments are self-initialising (a MPEG-2
-    /// TS period; `init` is then ignored). It answers `None` for an init that
-    /// has no URI of its own -- an archived period whose archive keeps no
-    /// init file -- and the segment is then listed without a map, as a
-    /// self-initialising one is.
-    pub map_uri: Option<&'a dyn Fn(InitRef<G>) -> Option<String>>,
-    /// `Some` sets `#EXT-X-PLAYLIST-TYPE` (RFC 8216bis §4.4.3.3); `None`
-    /// leaves it off a playlist that may lose leading segments, which
-    /// §6.2.2 requires.
-    pub playlist_type: Option<broadcast_hls::PlaylistType>,
-    /// Whether the playlist is closed with `#EXT-X-ENDLIST` (§4.4.3.4).
-    pub endlist: bool,
+/// Both are the caller's, because the URIs are routes of the caller's own
+/// HTTP surface (a `/catchup/…` path, a query naming the program) that this
+/// crate neither knows nor ranges over.
+pub trait CatchupUris<G> {
+    /// The URI a segment is listed under (RFC 8216bis §4.4.3). Called once
+    /// per segment, in window order.
+    fn segment(&self, seq: SegmentSeq, duration: Duration) -> String;
+
+    /// The `#EXT-X-MAP` URI for a segment's init (RFC 8216bis §4.4.4.5).
+    /// `None` for a segment with no map: a container whose segments are
+    /// self-initialising (a MPEG-2 TS period), or an init with no URI of its
+    /// own (an archived period whose archive keeps no init file).
+    fn map(&self, init: InitRef<G>) -> Option<String>;
+}
+
+/// What a catch-up playlist covers, which decides its playlist type and
+/// whether it is closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CatchupKind {
+    /// The archive plus the live tail: an open playlist that is never closed.
+    Live {
+        /// Whether anything can remove the playlist's leading segments (a
+        /// window, or archive retention). `EXT-X-PLAYLIST-TYPE` is then left
+        /// off, which RFC 8216 §6.2.2 requires of a playlist that removes
+        /// segments; otherwise it is `EVENT`.
+        removes_leading: bool,
+    },
+    /// One archived period.
+    Period {
+        /// Whether the period takes no more records (see
+        /// `FsArchive::period_is_closed`): `VOD` with `#EXT-X-ENDLIST`, else
+        /// `EVENT`.
+        closed: bool,
+    },
+}
+
+impl CatchupKind {
+    fn playlist_type(self) -> Option<broadcast_hls::PlaylistType> {
+        match self {
+            Self::Live {
+                removes_leading: true,
+            } => None,
+            Self::Live { .. } | Self::Period { closed: false } => {
+                Some(broadcast_hls::PlaylistType::Event)
+            }
+            Self::Period { closed: true } => Some(broadcast_hls::PlaylistType::Vod),
+        }
+    }
+
+    fn endlist(self) -> bool {
+        matches!(self, Self::Period { closed: true })
+    }
 }
 
 /// The minimum `#EXT-X-TARGETDURATION` (RFC 8216bis §4.4.3.1: a positive
@@ -381,7 +428,7 @@ const DEFAULT_MEDIA_SEQUENCE: u64 = 0;
 /// Render `segments` (already ordered and windowed) as a Media Playlist.
 ///
 /// This is a standard playlist: every segment is one `#EXTINF` record under
-/// the URI [`CatchupRender::segment_uri`] gives, carrying the init run it
+/// the URI [`CatchupUris::segment`] gives, carrying the init run it
 /// belongs to as an `#EXT-X-MAP` wherever that run changes, so an archived
 /// run is never decoded with a later run's init. The archive's own period
 /// playlists are another format ([`parse_period_playlist`]); this is the
@@ -391,9 +438,10 @@ const DEFAULT_MEDIA_SEQUENCE: u64 = 0;
 ///
 /// [`broadcast_hls::Error`] when the playlist cannot be rendered (a URI that
 /// cannot be an attribute value).
-pub fn render_catchup_playlist<G: Copy>(
+pub fn render_catchup<G: Copy>(
     segments: &[CatchupSegment<G>],
-    render: &CatchupRender<'_, G>,
+    uris: &impl CatchupUris<G>,
+    kind: CatchupKind,
 ) -> Result<String, broadcast_hls::Error> {
     let target_duration = segments
         .iter()
@@ -409,29 +457,27 @@ pub fn render_catchup_playlist<G: Copy>(
     let mut hls_segments: Vec<broadcast_hls::MediaSegment> = segments
         .iter()
         .map(|s| broadcast_hls::MediaSegment {
-            uri: (render.segment_uri)(s.seq, s.duration),
+            uri: uris.segment(s.seq, s.duration),
             duration: broadcast_hls::DecimalSeconds::from_duration(s.duration),
             discontinuous: s.discontinuous,
             ..Default::default()
         })
         .collect();
-    if let Some(map_uri) = render.map_uri {
-        for (hls, segment) in hls_segments.iter_mut().zip(segments) {
-            if let Some(init) = segment.init {
-                hls.map = map_uri(init).map(|uri| broadcast_hls::MapTag {
-                    uri,
-                    byte_range: None,
-                    extra_attrs: Vec::new(),
-                });
-            }
+    for (hls, segment) in hls_segments.iter_mut().zip(segments) {
+        if let Some(init) = segment.init {
+            hls.map = uris.map(init).map(|uri| broadcast_hls::MapTag {
+                uri,
+                byte_range: None,
+                extra_attrs: Vec::new(),
+            });
         }
     }
     let playlist = MediaPlaylist {
         target_duration,
         msn: broadcast_hls::MediaSequence::new(media_sequence),
         segments: hls_segments,
-        endlist: render.endlist,
-        playlist_type: render.playlist_type,
+        endlist: kind.endlist(),
+        playlist_type: kind.playlist_type(),
         ..Default::default()
     };
     playlist.to_m3u8()
@@ -759,19 +805,7 @@ pub fn merge<G: Copy>(
     live: &[LiveSegment<G>],
 ) -> Vec<CatchupSegment<G>> {
     let archive_max = archived.last().map(|s| s.seq);
-    let mut combined: Vec<CatchupSegment<G>> = archived
-        .iter()
-        .map(|s| CatchupSegment {
-            seq: s.seq,
-            start: s.start,
-            duration: s.duration,
-            discontinuous: s.discontinuous,
-            init: s.init.map(|span| InitRef::Archived {
-                period: s.period,
-                span,
-            }),
-        })
-        .collect();
+    let mut combined: Vec<CatchupSegment<G>> = archived.iter().map(CatchupSegment::from).collect();
     combined.extend(live.iter().filter_map(|s| {
         let is_tail = archive_max.is_none_or(|max| s.seq > max);
         is_tail.then_some(CatchupSegment {

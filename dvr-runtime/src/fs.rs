@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::SystemTime;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime};
 
 use broadcast_common::Timestamp;
 use broadcast_common::bounded::{BoundedReadError, Limit, read_file_bounded};
@@ -670,13 +670,22 @@ struct CacheEntry {
     last_used: u64,
 }
 
-/// The blocking read half: every readable segment of one archive, plus its
+#[derive(Default)]
+struct Cache {
+    entries: BTreeMap<PeriodNum, CacheEntry>,
+    tick: u64,
+}
+
+/// The blocking read half: the readable segments of one archive, plus its
 /// own bounded parsed-playlist cache.
+///
+/// Every method takes `&self`: the cache is behind a short lock that is never
+/// held across file I/O or a playlist parse, so a segment read does not wait
+/// for a playlist read of the same archive.
 pub struct FsArchive {
     dir: PathBuf,
     container: ArchiveContainer,
-    cache: BTreeMap<PeriodNum, CacheEntry>,
-    tick: u64,
+    cache: Mutex<Cache>,
 }
 
 impl FsArchive {
@@ -686,8 +695,7 @@ impl FsArchive {
         Self {
             dir: layout::route_dir(root, name),
             container,
-            cache: BTreeMap::new(),
-            tick: 0,
+            cache: Mutex::new(Cache::default()),
         }
     }
 
@@ -698,11 +706,58 @@ impl FsArchive {
     ///
     /// [`ReadError::Io`] when the archive directory exists but cannot be
     /// listed: an unlistable archive is never reported as an empty one.
-    pub fn scan(&mut self) -> Result<ArchiveScan, ReadError> {
+    pub fn scan(&self) -> Result<ArchiveScan, ReadError> {
+        let periods = self.periods()?;
+        let scan = self.scan_periods(periods);
+        self.prune();
+        Ok(scan)
+    }
+
+    /// The readable segments of the newest periods that cover the trailing
+    /// `window` of the archive, reading no older period. `None` or a zero
+    /// window is the whole archive, as [`Self::scan`].
+    ///
+    /// A period whose segments end the walk is the first one at which the
+    /// segments read so far, less the newest, last longer than `window`, so
+    /// `read::window` over the result and over a whole scan agree.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::scan`].
+    pub fn scan_tail(&self, window: Option<Duration>) -> Result<ArchiveScan, ReadError> {
+        let Some(window) = window.filter(|w| !w.is_zero()) else {
+            return self.scan();
+        };
+        let mut periods = self.periods()?;
+        let mut chosen = Vec::new();
+        let mut covered = Duration::ZERO;
+        let mut seen_any = false;
+        while let Some(period) = periods.pop() {
+            chosen.push(period);
+            if let Ok(playlist) = self.period(period) {
+                let mut durations = playlist.segments.iter().rev().map(|s| s.duration);
+                if !seen_any && playlist.segments.is_empty() {
+                    continue;
+                }
+                if !seen_any {
+                    durations.next();
+                    seen_any = true;
+                }
+                covered = durations.fold(covered, Duration::saturating_add);
+                if covered > window {
+                    break;
+                }
+            }
+        }
+        chosen.sort_unstable();
+        Ok(self.scan_periods(chosen))
+    }
+
+    fn scan_periods(&self, periods: Vec<PeriodNum>) -> ArchiveScan {
         let mut scan = ArchiveScan::default();
         let mut owner: BTreeMap<SegmentSeq, PeriodNum> = BTreeMap::new();
-        for period in self.periods()? {
-            match self.playlist(period) {
+        for period in periods {
+            match self.period(period) {
                 Ok(playlist) => {
                     for segment in &playlist.segments {
                         match owner.get(&segment.seq) {
@@ -721,18 +776,18 @@ impl FsArchive {
             }
         }
         scan.segments.sort_by_key(|segment| segment.seq);
-        self.prune();
-        Ok(scan)
+        scan
     }
 
-    /// The archived segment numbered `seq`, if any.
+    /// The archived segment numbered `seq`, if any. Newest periods are tried
+    /// first, so a recent segment reads no older playlist.
     ///
     /// # Errors
     ///
     /// As [`Self::scan`].
-    pub fn find(&mut self, seq: SegmentSeq) -> Result<Option<ArchivedSegment>, ReadError> {
-        for period in self.periods()? {
-            if let Ok(playlist) = self.playlist(period)
+    pub fn find(&self, seq: SegmentSeq) -> Result<Option<ArchivedSegment>, ReadError> {
+        for period in self.periods()?.into_iter().rev() {
+            if let Ok(playlist) = self.period(period)
                 && let Some(segment) = playlist.segments.iter().find(|s| s.seq == seq)
             {
                 return Ok(Some(*segment));
@@ -761,24 +816,112 @@ impl FsArchive {
         self.read_span(period, span)
     }
 
+    /// One period's parsed playlist, from the cache while the file is
+    /// unchanged. Reads only that period's file.
+    ///
+    /// # Errors
+    ///
+    /// [`PlaylistError::NotFound`] when the playlist does not exist, and
+    /// the other [`PlaylistError`] kinds when it cannot be read or is not a
+    /// valid archive period.
+    pub fn period(&self, period: PeriodNum) -> Result<Arc<PeriodPlaylist>, PlaylistError> {
+        let path = self.dir.join(layout::playlist_file_name(period));
+        let metadata = fs::metadata(&path).map_err(io_playlist_error)?;
+        let stamp = Stamp {
+            mtime: metadata.modified().ok(),
+            len: metadata.len(),
+            inode: inode_of(&metadata),
+        };
+        {
+            let mut cache = self.lock_cache();
+            let tick = cache.tick;
+            if let Some(entry) = cache.entries.get_mut(&period)
+                && entry.stamp == stamp
+            {
+                entry.last_used = tick;
+                let playlist = Arc::clone(&entry.playlist);
+                cache.tick = tick.wrapping_add(1);
+                return Ok(playlist);
+            }
+        }
+        let data = read_bounded_playlist(&path)?;
+        let parsed = Arc::new(parse_period_playlist(period, self.container, &data)?);
+        let mut cache = self.lock_cache();
+        let tick = cache.tick;
+        cache.tick = tick.wrapping_add(1);
+        cache.entries.insert(
+            period,
+            CacheEntry {
+                stamp,
+                playlist: Arc::clone(&parsed),
+                last_used: tick,
+            },
+        );
+        Self::enforce_bounds(&mut cache);
+        Ok(parsed)
+    }
+
+    /// Whether `period` takes no more records: its playlist ends with
+    /// `#EXT-X-ENDLIST`, or a later period's playlist exists (a recorder
+    /// that died never closed it, and its successor opens a new period).
+    /// Reads the one period's playlist and lists the directory.
+    ///
+    /// # Errors
+    ///
+    /// [`ReadError::Playlist`] as [`Self::period`], [`ReadError::Io`] when
+    /// the archive directory cannot be listed.
+    pub fn period_is_closed(&self, period: PeriodNum) -> Result<bool, ReadError> {
+        if self.period(period)?.closed {
+            return Ok(true);
+        }
+        Ok(self.periods()?.into_iter().any(|later| later > period))
+    }
+
+    /// The init bytes of `period`: the span its first fMP4 segment names.
+    /// `None` when the period has no playlist or no segment carries an init
+    /// (a TS period, or one with no segment yet). Reads only that period.
+    ///
+    /// # Errors
+    ///
+    /// [`ReadError::Playlist`] when the playlist is unreadable or invalid,
+    /// and as [`Self::read`] for the init bytes.
+    pub fn period_init(&self, period: PeriodNum) -> Result<Option<Bytes>, ReadError> {
+        let playlist = match self.period(period) {
+            Ok(playlist) => playlist,
+            Err(PlaylistError::NotFound) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let Some(span) = playlist.segments.iter().find_map(|s| s.init) else {
+            return Ok(None);
+        };
+        self.read_span(period, span).map(Some)
+    }
+
     /// The highest archived sequence number, or `None` for an archive that
     /// holds no segment, for a restarted route to number above.
+    ///
+    /// Sequence numbers rise with the period number, so only the newest
+    /// period that holds a segment is read; an older period is never parsed.
     ///
     /// # Errors
     ///
     /// As [`Self::scan`], and [`ReadError::Playlist`] with
-    /// [`PlaylistError::Io`] when a period playlist exists but cannot be
-    /// read: its sequence numbers are unknown, so any floor could be too low.
-    pub fn seq_floor(&mut self) -> Result<Option<SegmentSeq>, ReadError> {
-        let scan = self.scan()?;
-        if let Some((_, error)) = scan
-            .unreadable
-            .into_iter()
-            .find(|(_, error)| matches!(error, PlaylistError::Io { .. }))
-        {
-            return Err(error.into());
+    /// [`PlaylistError::Io`] when a period playlist that must be consulted
+    /// exists but cannot be read: its sequence numbers are unknown, so any
+    /// floor could be too low.
+    pub fn seq_floor(&self) -> Result<Option<SegmentSeq>, ReadError> {
+        for period in self.periods()?.into_iter().rev() {
+            match self.period(period) {
+                Ok(playlist) => {
+                    if let Some(seq) = playlist.segments.iter().map(|s| s.seq).max() {
+                        return Ok(Some(seq));
+                    }
+                }
+                Err(error @ PlaylistError::Io { .. }) => return Err(error.into()),
+                Err(_) => {}
+            }
         }
-        Ok(scan.segments.iter().map(|s| s.seq).max())
+        Ok(None)
     }
 
     /// Recover a period's init and fragment spans from its media file.
@@ -819,7 +962,7 @@ impl FsArchive {
     /// How many period playlists the cache holds.
     #[must_use]
     pub fn cached_periods(&self) -> usize {
-        self.cache.len()
+        self.lock_cache().entries.len()
     }
 
     fn periods(&self) -> Result<Vec<PeriodNum>, ReadError> {
@@ -843,61 +986,35 @@ impl FsArchive {
         Ok(periods)
     }
 
-    fn playlist(&mut self, period: PeriodNum) -> Result<Arc<PeriodPlaylist>, PlaylistError> {
-        let path = self.dir.join(layout::playlist_file_name(period));
-        let metadata = fs::metadata(&path).map_err(io_playlist_error)?;
-        let stamp = Stamp {
-            mtime: metadata.modified().ok(),
-            len: metadata.len(),
-            inode: inode_of(&metadata),
-        };
-        if let Some(entry) = self.cache.get(&period)
-            && entry.stamp == stamp
-        {
-            let playlist = Arc::clone(&entry.playlist);
-            let tick = self.tick;
-            if let Some(entry) = self.cache.get_mut(&period) {
-                entry.last_used = tick;
-            }
-            self.tick = self.tick.wrapping_add(1);
-            return Ok(playlist);
-        }
-        let data = read_bounded_playlist(&path)?;
-        let parsed = Arc::new(parse_period_playlist(period, self.container, &data)?);
-        let tick = self.tick;
-        self.tick = self.tick.wrapping_add(1);
-        self.cache.insert(
-            period,
-            CacheEntry {
-                stamp,
-                playlist: Arc::clone(&parsed),
-                last_used: tick,
-            },
-        );
-        self.enforce_bounds();
-        Ok(parsed)
+    fn lock_cache(&self) -> MutexGuard<'_, Cache> {
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn enforce_bounds(&mut self) {
-        let mut segments: usize = self.cache.values().map(|e| e.playlist.segments.len()).sum();
-        while self.cache.len() > INDEX_CACHE_MAX_ENTRIES || segments > INDEX_CACHE_MAX_SEGMENTS {
-            let Some(oldest) = self
-                .cache
+    fn enforce_bounds(cache: &mut Cache) {
+        let mut segments: usize = cache
+            .entries
+            .values()
+            .map(|e| e.playlist.segments.len())
+            .sum();
+        while cache.entries.len() > INDEX_CACHE_MAX_ENTRIES || segments > INDEX_CACHE_MAX_SEGMENTS {
+            let Some(oldest) = cache
+                .entries
                 .iter()
                 .min_by_key(|(_, entry)| entry.last_used)
                 .map(|(period, _)| *period)
             else {
                 break;
             };
-            if let Some(removed) = self.cache.remove(&oldest) {
+            if let Some(removed) = cache.entries.remove(&oldest) {
                 segments = segments.saturating_sub(removed.playlist.segments.len());
             }
         }
     }
 
-    fn prune(&mut self) {
-        let dir = self.dir.clone();
-        self.cache
+    fn prune(&self) {
+        let dir = &self.dir;
+        self.lock_cache()
+            .entries
             .retain(|period, _| dir.join(layout::playlist_file_name(*period)).exists());
     }
 
@@ -1159,16 +1276,16 @@ mod tests {
         let dir = root.join("a");
         std::fs::create_dir_all(&dir).expect("dir");
         let name = ArchiveName::new("a").expect("name");
-        let mut archive = FsArchive::open(&root, &name, ArchiveContainer::Ts);
+        let archive = FsArchive::open(&root, &name, ArchiveContainer::Ts);
         let playlist = dir.join("p0.m3u8");
         std::fs::write(&playlist, b"#EXTM3U\n").expect("write");
         assert!(matches!(
-            archive.playlist(PeriodNum::new(0)),
+            archive.period(PeriodNum::new(0)),
             Err(PlaylistError::Hls(_))
         ));
         std::fs::remove_file(&playlist).expect("remove");
         assert!(matches!(
-            archive.playlist(PeriodNum::new(0)),
+            archive.period(PeriodNum::new(0)),
             Err(PlaylistError::NotFound)
         ));
         std::fs::write(&playlist, b"#EXTM3U\n").expect("write");
@@ -1178,7 +1295,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             perms.set_mode(0o000);
             std::fs::set_permissions(&playlist, perms).expect("chmod");
-            let result = archive.playlist(PeriodNum::new(0));
+            let result = archive.period(PeriodNum::new(0));
             let mut restore = std::fs::metadata(&playlist).expect("meta").permissions();
             restore.set_mode(0o644);
             std::fs::set_permissions(&playlist, restore).expect("restore");
@@ -1208,14 +1325,14 @@ mod tests {
         let dir = root.join("a");
         std::fs::create_dir_all(&dir).expect("dir");
         let name = ArchiveName::new("a").expect("name");
-        let mut archive = FsArchive::open(&root, &name, ArchiveContainer::Ts);
+        let archive = FsArchive::open(&root, &name, ArchiveContainer::Ts);
         let playlist = dir.join("p0.m3u8");
         std::fs::write(
             &playlist,
             vec![b'#'; broadcast_hls::limits::MAX_PLAYLIST_BYTES + 1],
         )
         .expect("write");
-        let result = archive.playlist(PeriodNum::new(0));
+        let result = archive.period(PeriodNum::new(0));
         let _ = std::fs::remove_dir_all(&root);
         assert!(
             matches!(
@@ -1231,38 +1348,53 @@ mod tests {
 
     #[test]
     fn the_cache_evicts_only_the_least_recently_used_entry_at_the_exact_bound() {
-        let mut archive = archive("first");
+        let archive = archive("first");
         for tick in 0..INDEX_CACHE_MAX_ENTRIES as u64 {
-            archive.cache.insert(
+            archive.lock_cache().entries.insert(
                 PeriodNum::new(u32::try_from(tick).expect("tick")),
                 entry(1, tick),
             );
         }
-        archive.enforce_bounds();
+        FsArchive::enforce_bounds(&mut archive.lock_cache());
         assert_eq!(archive.cached_periods(), INDEX_CACHE_MAX_ENTRIES);
-        archive.cache.insert(
+        archive.lock_cache().entries.insert(
             PeriodNum::new(u32::try_from(INDEX_CACHE_MAX_ENTRIES).expect("period")),
             entry(1, INDEX_CACHE_MAX_ENTRIES as u64),
         );
-        archive.enforce_bounds();
+        FsArchive::enforce_bounds(&mut archive.lock_cache());
         assert_eq!(archive.cached_periods(), INDEX_CACHE_MAX_ENTRIES);
-        assert!(!archive.cache.contains_key(&PeriodNum::new(0)));
+        assert!(
+            !archive
+                .lock_cache()
+                .entries
+                .contains_key(&PeriodNum::new(0))
+        );
         assert!(
             archive
-                .cache
+                .lock_cache()
+                .entries
                 .contains_key(&PeriodNum::new(INDEX_CACHE_MAX_ENTRIES as u32))
         );
     }
 
     #[test]
     fn two_archives_bound_their_caches_independently() {
-        let mut first = archive("first");
-        let mut second = archive("second");
-        first.cache.insert(PeriodNum::new(0), entry(1, 0));
-        second.cache.insert(PeriodNum::new(0), entry(1, 0));
-        second.cache.insert(PeriodNum::new(1), entry(1, 1));
-        first.enforce_bounds();
-        second.enforce_bounds();
+        let first = archive("first");
+        let second = archive("second");
+        first
+            .lock_cache()
+            .entries
+            .insert(PeriodNum::new(0), entry(1, 0));
+        second
+            .lock_cache()
+            .entries
+            .insert(PeriodNum::new(0), entry(1, 0));
+        second
+            .lock_cache()
+            .entries
+            .insert(PeriodNum::new(1), entry(1, 1));
+        FsArchive::enforce_bounds(&mut first.lock_cache());
+        FsArchive::enforce_bounds(&mut second.lock_cache());
         assert_eq!(first.cached_periods(), 1);
         assert_eq!(second.cached_periods(), 2);
     }
@@ -1270,16 +1402,17 @@ mod tests {
     #[test]
     fn the_cache_is_bounded_by_total_segments() {
         let per_entry = INDEX_CACHE_MAX_SEGMENTS / 4 + 1;
-        let mut archive = archive("first");
+        let archive = archive("first");
         for tick in 0..4u64 {
-            archive.cache.insert(
+            archive.lock_cache().entries.insert(
                 PeriodNum::new(u32::try_from(tick).expect("tick")),
                 entry(per_entry, tick),
             );
         }
-        archive.enforce_bounds();
+        FsArchive::enforce_bounds(&mut archive.lock_cache());
         let total: usize = archive
-            .cache
+            .lock_cache()
+            .entries
             .values()
             .map(|entry| entry.playlist.segments.len())
             .sum();
@@ -1288,6 +1421,11 @@ mod tests {
             archive.cached_periods() < 4,
             "the oldest entries were evicted"
         );
-        assert!(archive.cache.contains_key(&PeriodNum::new(3)));
+        assert!(
+            archive
+                .lock_cache()
+                .entries
+                .contains_key(&PeriodNum::new(3))
+        );
     }
 }
