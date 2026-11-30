@@ -346,7 +346,7 @@ fn master_emits_variants_event_then_fetches_chosen_variant() {
         .expect("bipbop Variants");
     assert_eq!(sel2.variants.len(), n_variants);
     assert_eq!(
-        sel2.variants[sel2.chosen].resolution,
+        sel2.variants[sel2.chosen].variant.resolution,
         Some((1920, 1080)),
         "highest bandwidth bipbop variant"
     );

@@ -216,6 +216,7 @@ pub mod progressive;
 pub mod ps_demux;
 pub mod rebase;
 pub mod repackage;
+pub mod segment_demux;
 pub mod segment_log;
 pub mod stitch;
 pub mod timeline;
