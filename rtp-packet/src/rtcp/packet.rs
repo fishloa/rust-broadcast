@@ -65,17 +65,17 @@ use crate::ids::{ExtendedSeqNo, Ssrc};
 // ---------------------------------------------------------------------------
 
 /// RTCP protocol version — always 2 (RFC 3550 §6.4.1).
-const RTCP_VERSION: u8 = 2;
+pub const RTCP_VERSION: u8 = 2;
 /// The common header's `version` field positioned in byte 0, with `P=0` and a zero count.
 const RTCP_VERSION_FIELD: u8 = RTCP_VERSION << VERSION_SHIFT;
 /// Common-header length in bytes (`V/P/count | PT | length(16)`).
-const RTCP_HEADER_LEN: usize = 4;
+pub const RTCP_HEADER_LEN: usize = 4;
 /// Padding-bit mask within byte 0 (`P` — RFC 3550 §6.4.1).
 const RTCP_PADDING_MASK: u8 = 0x20;
 /// Report-count / source-count mask within byte 0 (low 5 bits).
 const RTCP_COUNT_MASK: u8 = 0x1F;
 /// One 32-bit word, in bytes — the unit of the header `length` field.
-const WORD_LEN: usize = 4;
+pub const WORD_LEN: usize = 4;
 
 /// Packet type: Sender Report (RFC 3550 §6.4.1).
 pub const PT_SENDER_REPORT: u8 = 200;
@@ -87,6 +87,19 @@ pub const PT_SOURCE_DESCRIPTION: u8 = 202;
 pub const PT_BYE: u8 = 203;
 /// Packet type: Application-defined (RFC 3550 §6.7).
 pub const PT_APP: u8 = 204;
+/// Packet type: Transport-layer feedback, RTPFB (RFC 4585 §6.1).
+pub const PT_RTPFB: u8 = 205;
+/// RTPFB `FMT` of a Generic NACK (RFC 4585 §6.2.1).
+pub const FMT_GENERIC_NACK: u8 = 1;
+/// Length of a Generic NACK's fixed part: the common header and the two SSRCs.
+const GENERIC_NACK_FIXED_LEN: usize = RTCP_HEADER_LEN + 2 * WORD_LEN;
+/// Length of one Generic NACK feedback control information entry: `PID` and
+/// `BLP`.
+pub const NACK_FCI_LEN: usize = 4;
+/// Byte offsets within a Generic NACK (RFC 4585 §6.2.1).
+const NACK_SENDER_SSRC_OFFSET: usize = RTCP_HEADER_LEN;
+const NACK_MEDIA_SSRC_OFFSET: usize = NACK_SENDER_SSRC_OFFSET + WORD_LEN;
+const NACK_BLP_OFFSET: usize = 2;
 
 /// Length of a single [`ReportBlock`] on the wire (RFC 3550 §6.4.1).
 pub const REPORT_BLOCK_LEN: usize = 24;
@@ -368,7 +381,7 @@ broadcast_core::impl_spec_display!(RtcpPacketType, Unknown);
 /// The 4-byte RTCP common header shared by every packet type (RFC 3550 §6.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub(crate) struct CommonHeader {
+pub struct CommonHeader {
     /// The `P` (padding) bit.
     pub padding: bool,
     /// The `RC`/`SC` 5-bit count (report count for SR/RR, source count for
@@ -382,7 +395,8 @@ pub(crate) struct CommonHeader {
 
 impl CommonHeader {
     /// Build a header from decoded fields (`V=2`, `P=0`).
-    fn new(count: u8, packet_type: u8, length_words_minus_one: u16) -> Self {
+    #[must_use]
+    pub fn new(count: u8, packet_type: u8, length_words_minus_one: u16) -> Self {
         Self {
             padding: false,
             count: count & RTCP_COUNT_MASK,
@@ -391,8 +405,14 @@ impl CommonHeader {
         }
     }
 
-    /// Parse the common header, validating the version field.
-    fn parse(bytes: &[u8]) -> Result<Self> {
+    /// Parse the common header at the front of `bytes`, validating the version
+    /// field.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::BufferTooShort`] for fewer than four bytes and
+    /// [`Error::InvalidValue`] (`rtcp_version`) for a version other than 2.
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
         need_in(bytes, RTCP_HEADER_LEN, "RTCP common header")?;
         let version = bytes[VERSION_OFFSET] >> VERSION_SHIFT;
         if version != RTCP_VERSION {
@@ -412,12 +432,14 @@ impl CommonHeader {
 
     /// The total on-the-wire byte length of the packet this header describes:
     /// `(length + 1) * 4`.
-    fn total_len(&self) -> usize {
+    #[must_use]
+    pub fn total_len(&self) -> usize {
         (self.length as usize + 1) * WORD_LEN
     }
 
-    /// Write the 4-byte header (`V=2`, given `P`/count/PT/length).
-    fn write(&self, buf: &mut [u8]) {
+    /// Write the 4-byte header (`V=2`, given `P`/count/PT/length) to the front
+    /// of `buf`, which must hold at least four bytes.
+    pub fn write(&self, buf: &mut [u8]) {
         buf[VERSION_OFFSET] = RTCP_VERSION_FIELD
             | (if self.padding { RTCP_PADDING_MASK } else { 0 })
             | (self.count & RTCP_COUNT_MASK);
@@ -1634,6 +1656,135 @@ impl Serialize for RtcpPacket {
                 Ok(len)
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// GenericNack (RFC 4585 §6.2.1, PT 205, FMT 1)
+// ---------------------------------------------------------------------------
+
+/// One Generic NACK feedback control information entry (RFC 4585 §6.2.1): the
+/// sequence number of a lost packet and a bitmask of the 16 that follow it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct NackFci {
+    /// The RTP sequence number of a lost packet.
+    pub pid: u16,
+    /// Bit *i* (1 to 16, least significant first) set means `pid + i` is also
+    /// lost.
+    pub blp: u16,
+}
+
+/// A Generic NACK (RFC 4585 §6.2.1): a transport-layer feedback packet
+/// (RTPFB, PT 205, `FMT` 1) naming lost RTP packets of one media source.
+///
+/// Not part of [`RtcpPacket`]: inside a compound packet it travels as an
+/// unrecognised-type packet, and this type reads or writes one standalone,
+/// the way [`App`] does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct GenericNack {
+    /// SSRC of the packet sender (the receiver asking for retransmission).
+    pub sender_ssrc: Ssrc,
+    /// SSRC of the media source whose packets were lost.
+    pub media_ssrc: Ssrc,
+    /// The feedback control information entries.
+    pub entries: Vec<NackFci>,
+    /// The trailing `P` (padding) octets, `None` when the packet carries none.
+    pub padding: Option<RtcpPadding>,
+}
+
+impl<'a> Parse<'a> for GenericNack {
+    type Error = Error;
+
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        let hdr = CommonHeader::parse(bytes)?;
+        if hdr.packet_type != PT_RTPFB {
+            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
+                field: "rtcp_pt",
+                value: u64::from(hdr.packet_type),
+                reason: "expected RTPFB (205)",
+            }));
+        }
+        if hdr.count != FMT_GENERIC_NACK {
+            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
+                field: "rtcp_fmt",
+                value: u64::from(hdr.count),
+                reason: "expected Generic NACK (FMT 1)",
+            }));
+        }
+        let total = hdr.total_len();
+        need_in(bytes, total, "RTCP Generic NACK")?;
+        let padding = RtcpPadding::from_wire(
+            &bytes[RTCP_HEADER_LEN..total],
+            hdr.padding,
+            "RTCP Generic NACK padding",
+        )?;
+        let (body, padding) = split_padding(
+            &bytes[RTCP_HEADER_LEN..total],
+            padding.as_ref(),
+            "RTCP Generic NACK padding",
+        )?;
+        let unpadded = RTCP_HEADER_LEN + body.len();
+        need_in(
+            &bytes[..unpadded],
+            GENERIC_NACK_FIXED_LEN,
+            "RTCP Generic NACK",
+        )?;
+        let fci = &bytes[GENERIC_NACK_FIXED_LEN..unpadded];
+        if !fci.len().is_multiple_of(NACK_FCI_LEN) {
+            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
+                field: "nack_fci_len",
+                value: fci.len() as u64,
+                reason: "not a whole number of 4-byte FCI entries",
+            }));
+        }
+        let entries = fci
+            .chunks_exact(NACK_FCI_LEN)
+            .map(|entry| NackFci {
+                pid: u16::from_be_bytes([entry[0], entry[1]]),
+                blp: u16::from_be_bytes([entry[NACK_BLP_OFFSET], entry[NACK_BLP_OFFSET + 1]]),
+            })
+            .collect();
+        Ok(GenericNack {
+            sender_ssrc: Ssrc::new(be_u32(bytes, NACK_SENDER_SSRC_OFFSET, "NACK sender SSRC")?),
+            media_ssrc: Ssrc::new(be_u32(bytes, NACK_MEDIA_SSRC_OFFSET, "NACK media SSRC")?),
+            entries,
+            padding,
+        })
+    }
+}
+
+impl Serialize for GenericNack {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        GENERIC_NACK_FIXED_LEN
+            + self.entries.len() * NACK_FCI_LEN
+            + self.padding.as_ref().map_or(0, |p| p.octets().len())
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        let len = self.serialized_len();
+        need_out(buf, len)?;
+        let mut hdr = CommonHeader::new(FMT_GENERIC_NACK, PT_RTPFB, length_words_minus_one(len)?);
+        hdr.padding = self.padding.is_some();
+        hdr.write(&mut buf[..RTCP_HEADER_LEN]);
+        buf[NACK_SENDER_SSRC_OFFSET..NACK_MEDIA_SSRC_OFFSET]
+            .copy_from_slice(&self.sender_ssrc.get().to_be_bytes());
+        buf[NACK_MEDIA_SSRC_OFFSET..GENERIC_NACK_FIXED_LEN]
+            .copy_from_slice(&self.media_ssrc.get().to_be_bytes());
+        let mut off = GENERIC_NACK_FIXED_LEN;
+        for entry in &self.entries {
+            buf[off..off + NACK_BLP_OFFSET].copy_from_slice(&entry.pid.to_be_bytes());
+            buf[off + NACK_BLP_OFFSET..off + NACK_FCI_LEN]
+                .copy_from_slice(&entry.blp.to_be_bytes());
+            off += NACK_FCI_LEN;
+        }
+        if let Some(padding) = &self.padding {
+            buf[off..off + padding.octets().len()].copy_from_slice(padding.octets());
+        }
+        Ok(len)
     }
 }
 

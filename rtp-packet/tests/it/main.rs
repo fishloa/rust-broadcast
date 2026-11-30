@@ -9,6 +9,7 @@ mod real_browser_fixture;
 mod reorder;
 mod round_trip;
 mod round_trip_8285;
+mod rtcp_feedback;
 mod seq_validity;
 mod short_buffers;
 mod spec_vectors;
