@@ -266,6 +266,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A zero `mvhd` timescale read best effort is computed with as 1 only where
+  the reader uses it (`Reader::movie_timescale`, the derived movie duration);
+  the stored `mvhd`, and so the plan's `MovieShell::mvhd`, keeps the wire zero,
+  so a rewrite from the plan writes it back instead of a timescale of 1 (#4456).
+
 - A fragment sample's `seig` group is mapped only by its `traf`'s own `sbgp`,
   then the `traf` `sgpd` default, then the `stbl` `sgpd` default (ISO/IEC
   14496-12:2026 §8.9.4). The `stbl` `sbgp` runs, which number the track's

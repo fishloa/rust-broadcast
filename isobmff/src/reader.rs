@@ -240,6 +240,16 @@ fn inherit_duration(
     ));
 }
 
+/// The timescale a zero `mvhd` timescale is read as where the reader computes
+/// with it; the stored `mvhd` keeps the wire value.
+const ZERO_MOVIE_TIMESCALE_READ_AS: Timescale = broadcast_core::timescale!(1);
+
+/// The movie timescale the reader computes with: the `mvhd` one, or
+/// [`ZERO_MOVIE_TIMESCALE_READ_AS`] for a zero one.
+fn movie_timescale_of(movie: &MovieBox) -> Timescale {
+    movie.mvhd.timescale.unwrap_or(ZERO_MOVIE_TIMESCALE_READ_AS)
+}
+
 /// Give a movie whose header states no duration one derived from its tracks.
 fn inherit_movie_duration(
     movie: &mut MovieBox,
@@ -248,9 +258,7 @@ fn inherit_movie_duration(
     if movie.mvhd.duration != 0 || movie.mvex.is_some() {
         return;
     }
-    let Some(movie_timescale) = movie.mvhd.timescale else {
-        return;
-    };
+    let movie_timescale = movie_timescale_of(movie);
     let longest = movie
         .tracks
         .iter()
@@ -2032,7 +2040,7 @@ impl Reader {
     /// one is reported and read as 1).
     #[must_use]
     pub fn movie_timescale(&self) -> Option<Timescale> {
-        self.movie.as_ref().and_then(|movie| movie.mvhd.timescale)
+        self.movie.as_ref().map(movie_timescale_of)
     }
 
     /// The forms of the index boxes around the fragments: the `sidx` that
@@ -3343,9 +3351,9 @@ impl Reader {
                 return Err(zero_timescale());
             }
             // The movie timescale only scales `mvhd`/`elst` durations; a zero
-            // one is read as 1 and reported, as no duration in it can mean
-            // anything.
-            movie.mvhd.timescale = Some(broadcast_core::timescale!(1));
+            // one is read as 1 where the reader computes with it and reported,
+            // as no duration in it can mean anything. The stored `mvhd` keeps
+            // the zero, so a rewrite from the plan writes it back.
             let offset = parse_box(source)
                 .ok()
                 .and_then(|(movie_box, _)| {
