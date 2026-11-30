@@ -41,7 +41,9 @@ use crate::box_types::{
     BOX_HEADER_MIN_SIZE, BOX_TYPE_OFFSET, BOX_TYPE_SIZE, BoxHeader, BoxIter, FULLBOX_EXTRA_SIZE,
     parse_box,
 };
-use crate::cenc::{SampleEncryptionBox, TrackEncryptionBox, sinf_of_sample_entry};
+use crate::cenc::{
+    SampleEncryptionBox, SampleEncryptionGroupEntry, TrackEncryptionBox, sinf_of_sample_entry,
+};
 use crate::error::{Error, Result};
 use crate::frag_offsets::{MdatRange, sample_ranges_in_run, sample_ranges_in_run_until};
 use crate::init_segment::{
@@ -55,7 +57,7 @@ use crate::movie_fragment::{
     TrafChild, apply_trex_defaults,
 };
 use crate::plan::{BoxPosition, SamplePlan, TopLevelBox, sample_description, sample_table};
-use crate::sample_groups::{GROUPING_TYPE_SEIG, SampleGroupDescriptionBox, SampleToGroupBox};
+use crate::sample_groups::{SampleGroupDescriptionBox, SampleToGroupBox};
 use crate::sample_table::{CursorState, SampleLocation, SampleRef};
 use crate::segments::FileTypeBox;
 use crate::timing::{
@@ -931,6 +933,13 @@ pub struct TrackInfo {
     /// The hint statistics (`hinf`, §9.1.5), when the track's `udta` carries
     /// one.
     pub hint_statistics: Option<crate::hint::HintStatisticsBox>,
+    /// The `seig` sample group entries of a protected track's `stbl` (ISO/IEC
+    /// 23001-7): the keys it rotates through, in `sgpd` order, as the
+    /// [`Reader`] resolves them beside the track's `tenc` (empty from
+    /// [`TrackInfo::from_trak`], which reads no protection). Each sample names
+    /// the one that applies to it in [`SampleRef::encryption_group`]; a
+    /// fragment may add its own.
+    pub encryption_groups: Vec<SampleEncryptionGroupEntry>,
 }
 
 impl TrackInfo {
@@ -1073,6 +1082,7 @@ impl TrackInfo {
             itunsmpb: None,
             hint_information: desc.hint_information,
             hint_statistics: desc.hint_statistics,
+            encryption_groups: Vec::new(),
         })
     }
 }
@@ -1354,10 +1364,12 @@ struct RawEntry {
 }
 
 /// One protected track's `tenc` defaults, resolved from the `sinf` of its
-/// sample entry (ISO/IEC 23001-7 §12.2).
+/// sample entry (ISO/IEC 23001-7 §12.2), and the `seig` groups of its `stbl`
+/// that replace them per run of samples.
 #[derive(Debug, Clone)]
 struct TrackCrypto {
     tenc: TrackEncryptionBox,
+    groups: Option<crate::seig::KeyGroups>,
 }
 
 /// The `moof` being read, with the `mdat` payload ranges its runs may address.
@@ -3282,6 +3294,16 @@ impl Reader {
                 }
                 Err(err) => return Err(err),
             };
+            if let Some(groups) = track_crypto
+                .as_ref()
+                .and_then(|crypto| crypto.groups.as_ref())
+            {
+                info.encryption_groups = groups
+                    .entries()
+                    .iter()
+                    .map(|entry| SampleEncryptionGroupEntry::clone(entry))
+                    .collect();
+            }
             let kept_index = tracks.len();
             let mut declared_samples = 0u32;
             let bases = track_data_references(trak, &info.entries);
@@ -3580,7 +3602,7 @@ impl Reader {
                 .iter()
                 .find(|slot| slot.0 == index)
                 .map_or(self.sample_counts[index], |slot| slot.2);
-            for (range, aux) in ranges.into_iter().zip(auxes) {
+            for (range, (aux, encryption_group)) in ranges.into_iter().zip(auxes) {
                 let composition_offset = i32::try_from(range.composition_offset).map_err(|_| {
                     Error::InvalidInput("sample composition offset leaves the signed 32-bit range")
                 })?;
@@ -3596,6 +3618,7 @@ impl Reader {
                         .map_err(|_| Error::InvalidInput("sample size leaves the 32-bit range"))?,
                     description_index,
                     aux,
+                    encryption_group,
                     location: data_reference_location(
                         self.sample_references
                             .get(index)
@@ -3798,12 +3821,9 @@ fn extent(sample: &SampleRef) -> u64 {
 /// `trex` names one (ISO/IEC 14496-12:2026 §8.8.7.1).
 const DEFAULT_DESCRIPTION_INDEX: u32 = 1;
 
-/// Resolve a track's CENC defaults from the `sinf` of its sample entries.
-///
-/// A `seig` sample group would override them per run of samples (key rotation),
-/// which this crate does not implement; a protected track that carries one is a
-/// typed [`Error::UnsupportedFeature`] rather than samples decrypted with the
-/// wrong `tenc`.
+/// Resolve a track's CENC defaults from the `sinf` of its sample entries,
+/// with the `seig` sample groups of its `stbl` (ISO/IEC 23001-7): key rotation
+/// is carried per sample, never decrypted here.
 fn track_crypto(trak: &TrackBox, raw: &[RawEntry]) -> Result<Option<TrackCrypto>> {
     let mut tenc = None;
     for entry in raw {
@@ -3823,72 +3843,57 @@ fn track_crypto(trak: &TrackBox, raw: &[RawEntry]) -> Result<Option<TrackCrypto>
     let Some(tenc) = tenc else {
         return Ok(None);
     };
-    if stbl_has_seig_(trak)? {
-        return Err(Error::UnsupportedFeature(
-            "seig sample-group key rotation not implemented",
-        ));
-    }
-    Ok(Some(TrackCrypto { tenc }))
-}
-
-/// Whether a track's `stbl` carries a `seig` sample group (ISO/IEC 23001-7
-/// §12.5): key rotation this crate does not implement.
-fn stbl_has_seig_(trak: &TrackBox) -> Result<bool> {
-    let Some(stbl) = sample_table(trak) else {
-        return Ok(false);
+    let groups = match sample_table(trak) {
+        Some(stbl) => crate::sample_table::stbl_key_groups(stbl)?,
+        None => None,
     };
-    for child in &stbl.children {
-        if let StblChild::Opaque(bytes) = child
-            && let Ok(sgpd) = SampleGroupDescriptionBox::parse(bytes)
-            && sgpd.grouping_type == GROUPING_TYPE_SEIG
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(Some(TrackCrypto { tenc, groups }))
 }
 
-/// Whether one `traf` carries a `seig` sample group, the per-fragment form of
-/// the same key rotation.
-fn traf_has_seig(traf: &TrackFragmentBox) -> Result<bool> {
-    for child in &traf.order {
-        if let TrafChild::Opaque(opaque) = child
-            && opaque.box_type == *b"sgpd"
-            && let Ok(sgpd) = SampleGroupDescriptionBox::parse_body(&opaque.data)
-            && sgpd.grouping_type == GROUPING_TYPE_SEIG
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
+/// One fragment sample's `senc` entry and `seig` group entry.
+type FragmentSampleCrypto = (
+    Option<SampleAux>,
+    Option<alloc::sync::Arc<SampleEncryptionGroupEntry>>,
+);
 
 /// One `traf`'s per-sample CENC auxiliary information, from its `senc` box
-/// (ISO/IEC 23001-7 §12.3), one entry per sample of the track fragment.
+/// (ISO/IEC 23001-7 §12.3), and the `seig` group entry of each sample, one
+/// pair per sample of the track fragment.
 ///
-/// The per-sample IV size is the track's `tenc.default_per_sample_iv_size`
-/// (§12.2), the same rule the decrypt path uses. A constant-IV track has no
-/// `senc` and yields no per-sample data, and an unprotected track yields none
-/// either.
+/// A sample's IV width is its `seig` group's `Per_Sample_IV_Size`, else the
+/// track's `tenc.default_per_sample_iv_size` (§12.2), the same rule the
+/// decrypt path uses. A constant-IV track has no `senc` and yields no
+/// per-sample data, and an unprotected track yields none either.
 fn fragment_aux(
     traf: &TrackFragmentBox,
     crypto: Option<&TrackCrypto>,
     count: usize,
-) -> Result<Vec<Option<SampleAux>>> {
+) -> Result<Vec<FragmentSampleCrypto>> {
     let Some(crypto) = crypto else {
-        return Ok(core::iter::repeat_with(|| None).take(count).collect());
+        return Ok(core::iter::repeat_with(|| (None, None))
+            .take(count)
+            .collect());
     };
-    if traf_has_seig(traf)? {
-        return Err(Error::UnsupportedFeature(
-            "seig sample-group key rotation not implemented",
-        ));
+    let fragment_groups =
+        crate::seig::KeyGroups::from_bodies(traf.order.iter().filter_map(|child| match child {
+            TrafChild::Opaque(opaque) => Some((opaque.box_type, opaque.data.as_slice())),
+            _ => None,
+        }))?;
+    let mut groups = Vec::with_capacity(count);
+    for sample in 0..count {
+        let sample = u32::try_from(sample)
+            .map_err(|_| Error::InvalidInput("fragment sample count leaves 32 bits"))?;
+        groups.push(
+            crate::seig::entry_for(sample, fragment_groups.as_ref(), crypto.groups.as_ref())?
+                .cloned(),
+        );
     }
     let senc = traf.order.iter().find_map(|child| match child {
         TrafChild::Opaque(opaque) if opaque.box_type == crate::cenc::SENC => Some(opaque),
         _ => None,
     });
     let Some(senc) = senc else {
-        return Ok(core::iter::repeat_with(|| None).take(count).collect());
+        return Ok(groups.into_iter().map(|group| (None, group)).collect());
     };
     let data = &senc.data;
     if data.len() < FULLBOX_EXTRA_SIZE {
@@ -3902,11 +3907,21 @@ fn fragment_aux(
     }
     let version = data[0];
     let flags = broadcast_core::wire::u32_at(data, 0) & crate::box_types::FULLBOX_FLAGS_MASK;
-    let parsed = SampleEncryptionBox::parse_body(
+    let default_iv = crypto.tenc.default_per_sample_iv_size;
+    let iv_sizes: Vec<u8> = groups
+        .iter()
+        .map(|group| {
+            group
+                .as_ref()
+                .map_or(default_iv, |entry| entry.per_sample_iv_size())
+        })
+        .collect();
+    let parsed = SampleEncryptionBox::parse_body_sized(
         &data[FULLBOX_EXTRA_SIZE..],
         version,
         flags,
-        crypto.tenc.default_per_sample_iv_size,
+        default_iv,
+        &iv_sizes,
     )?;
     if parsed.entries.len() < count {
         return Err(Error::InvalidInput(
@@ -3916,12 +3931,15 @@ fn fragment_aux(
     Ok(parsed
         .entries
         .into_iter()
-        .take(count)
-        .map(|entry| {
-            Some(SampleAux {
-                initialization_vector: entry.initialization_vector,
-                subsamples: entry.subsamples,
-            })
+        .zip(groups)
+        .map(|(entry, group)| {
+            (
+                Some(SampleAux {
+                    initialization_vector: entry.initialization_vector,
+                    subsamples: entry.subsamples,
+                }),
+                group,
+            )
         })
         .collect())
 }
@@ -4152,6 +4170,7 @@ fn build_track_info(
         itunsmpb: None,
         hint_information: desc.hint_information,
         hint_statistics: desc.hint_statistics,
+        encryption_groups: Vec::new(),
     })
 }
 

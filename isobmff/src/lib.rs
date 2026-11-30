@@ -224,6 +224,7 @@ pub mod sample_table;
 pub mod sample_tables_extra;
 pub mod scheme;
 pub mod segments;
+pub(crate) mod seig;
 pub mod smooth;
 pub mod spherical;
 pub mod subtitle_entries;

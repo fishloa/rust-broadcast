@@ -49,6 +49,9 @@ use crate::media::{
 
 /// The fragment ordinal at which unresolved tracks are declared resolved.
 const FRAGMENTS_BEFORE_RESOLVE: u32 = 2;
+/// What a protected track with `seig` key rotation is reported as: its
+/// samples need a key per group, which no stage here chooses.
+const WHAT_KEY_ROTATION_DROPPED: &str = "key-rotation-track-dropped";
 
 /// Bytes in a box header's 32-bit `size` field (ISO/IEC 14496-12:2026 §4.2).
 const BOX_SIZE_FIELD_SIZE: usize = 4;
@@ -433,9 +436,17 @@ impl Mp4Demux {
                 OwnedStep::Tracks(infos) => self.on_tracks(infos)?,
                 OwnedStep::Fragment(info) => self.on_fragment(info),
                 OwnedStep::Sample(sref) => {
-                    // Data in another file was reported at its `dref`.
-                    if sref.location == SampleLocation::External {
+                    // Data in another file was reported at its `dref`; a
+                    // dropped track's samples are not read.
+                    if sref.location == SampleLocation::External
+                        || self.track_position(sref.track).is_none()
+                    {
                         continue;
+                    }
+                    if sref.encryption_group.is_some() {
+                        return Err(Error::UnsupportedFeature(
+                            "seig sample-group key rotation is not decrypted",
+                        ));
                     }
                     if !self.on_sample(sref)? {
                         return Ok(());
@@ -483,6 +494,17 @@ impl Mp4Demux {
         self.saw_tracks = true;
         self.tracks.clear();
         for info in infos {
+            if !info.encryption_groups.is_empty() {
+                self.push_damage(
+                    broadcast_core::damage::Damage::new(
+                        broadcast_core::damage::DamageKind::TrackDropped,
+                        broadcast_core::damage::Severity::Degraded,
+                        WHAT_KEY_ROTATION_DROPPED,
+                    )
+                    .for_track(info.track_id.value()),
+                );
+                continue;
+            }
             match track_spec_from_track_info(&info) {
                 Ok((mut spec, finding)) => {
                     if let Some(finding) = finding {

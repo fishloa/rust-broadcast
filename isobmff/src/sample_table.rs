@@ -59,6 +59,11 @@ pub struct SampleRef {
     pub aux: Option<crate::writer::SampleAux>,
     /// Which file holds the sample's data (ISO/IEC 14496-12:2026 §8.7.2).
     pub location: SampleLocation,
+    /// The `seig` sample group entry (ISO/IEC 23001-7) whose key and IV
+    /// parameters replace the track's `tenc` defaults for this sample (key
+    /// rotation); `None` when the sample is in no `seig` group, or the track is
+    /// cleartext. Nothing is decrypted here.
+    pub encryption_group: Option<alloc::sync::Arc<crate::cenc::SampleEncryptionGroupEntry>>,
 }
 
 /// Which file holds a sample's data, from the data reference its sample entry
@@ -567,6 +572,7 @@ pub struct CursorState {
     pos: Pos,
     done: bool,
     aux: Option<Vec<crate::writer::SampleAux>>,
+    keys: Option<crate::seig::KeyGroups>,
 }
 
 /// What a tolerant sample-table walk found wrong with one track's tables.
@@ -699,8 +705,12 @@ impl CursorState {
                 "stsc/stco sample-to-chunk mapping did not cover all samples",
             ));
         }
+        let keys = match per_sample_iv_size {
+            Some(_) => stbl_key_groups(stbl)?,
+            None => None,
+        };
         let aux = match per_sample_iv_size {
-            Some(iv_size) => progressive_aux(stbl, iv_size, total_samples)?,
+            Some(iv_size) => progressive_aux(stbl, iv_size, keys.as_ref(), total_samples)?,
             None => None,
         };
         let mut state = Self {
@@ -724,6 +734,7 @@ impl CursorState {
             },
             done: false,
             aux,
+            keys,
         };
         state.pos = state.start(stbl)?;
         Ok(state)
@@ -811,8 +822,22 @@ impl CursorState {
             });
             total = first;
         }
+        let keys = match per_sample_iv_size.map(|_| stbl_key_groups(stbl)) {
+            Some(Ok(keys)) => keys,
+            Some(Err(_)) => {
+                defects.push(SampleTableDefect {
+                    fourcc: *b"sgpd",
+                    kind: SampleTableDefectKind::Ignored,
+                    dropped: 0,
+                });
+                None
+            }
+            None => None,
+        };
         let aux = match per_sample_iv_size {
-            Some(iv_size) => progressive_aux(stbl, iv_size, total).ok().flatten(),
+            Some(iv_size) => progressive_aux(stbl, iv_size, keys.as_ref(), total)
+                .ok()
+                .flatten(),
             None => None,
         };
         let mut state = Self {
@@ -836,6 +861,7 @@ impl CursorState {
             },
             done: false,
             aux,
+            keys,
         };
         match state.start(stbl) {
             Ok(pos) => state.pos = pos,
@@ -1097,6 +1123,8 @@ impl CursorState {
                 .and_then(|aux| aux.get(self.pos.sample as usize))
                 .cloned(),
             location: SampleLocation::ThisFile,
+            encryption_group: crate::seig::entry_for(self.pos.sample, None, self.keys.as_ref())?
+                .cloned(),
         })
     }
 
@@ -1508,11 +1536,21 @@ pub fn build_stsc_with_descriptions(
     })
 }
 
+/// A protected track's `seig` grouping (ISO/IEC 23001-7) from its `stbl`.
+pub(crate) fn stbl_key_groups(stbl: &SampleTableBox) -> Result<Option<crate::seig::KeyGroups>> {
+    crate::seig::KeyGroups::from_boxes(stbl.children.iter().filter_map(|child| match child {
+        StblChild::Opaque(bytes) => Some(bytes.as_slice()),
+        _ => None,
+    }))
+}
+
 /// The `stbl`-level `senc` of a progressive protected track, one entry per
-/// declared sample (ISO/IEC 23001-7 §12.3).
+/// declared sample (ISO/IEC 23001-7 §12.3); a sample in a `seig` group carries
+/// that group's IV width.
 fn progressive_aux(
     stbl: &SampleTableBox,
     per_sample_iv_size: u8,
+    keys: Option<&crate::seig::KeyGroups>,
     total_samples: u32,
 ) -> Result<Option<Vec<crate::writer::SampleAux>>> {
     let senc = stbl.children.iter().find_map(|child| match child {
@@ -1527,7 +1565,18 @@ fn progressive_aux(
     let Some(senc) = senc else {
         return Ok(None);
     };
-    let parsed = crate::cenc::SampleEncryptionBox::parse_box(senc, per_sample_iv_size)?;
+    let parsed = match keys {
+        None => crate::cenc::SampleEncryptionBox::parse_box(senc, per_sample_iv_size)?,
+        Some(keys) => {
+            let sizes = (0..total_samples)
+                .map(|sample| {
+                    Ok(crate::seig::entry_for(sample, None, Some(keys))?
+                        .map_or(per_sample_iv_size, |entry| entry.per_sample_iv_size()))
+                })
+                .collect::<Result<Vec<u8>>>()?;
+            crate::cenc::SampleEncryptionBox::parse_box_sized(senc, per_sample_iv_size, &sizes)?
+        }
+    };
     if parsed.entries.len() != total_samples as usize {
         return Err(Error::InvalidInput(
             "progressive senc entry count does not match the sample count",

@@ -124,3 +124,53 @@ fn external_data_references_are_reported_not_resolved_here() {
         }
     }
 }
+
+/// Issue #4300: protected tracks with `seig` key rotation (`sbgp`/`sgpd` in
+/// `stbl` or `traf`) are read, every sample delivered, none dropped.
+#[test]
+fn key_rotation_tracks_are_read_not_dropped() {
+    for (file, samples) in [
+        ("published/isobmff/18_pssh_v2.mp4", 750),
+        ("under_consideration/cenc/video_cenc_roll.mp4", 50),
+        ("under_consideration/cenc/video_cenc_roll_frag1s.mp4", 50),
+        ("under_consideration/cenc/video_cbcs_const_iv_roll.mp4", 50),
+        (
+            "under_consideration/cenc/video_cbcs_const_iv_roll_frag1s.mp4",
+            50,
+        ),
+    ] {
+        let Some(read) = read(file) else {
+            return;
+        };
+        assert!(read.damages.is_empty(), "{file}: {:?}", read.damages);
+        assert_eq!(read.tracks, [1], "{file}");
+        assert_eq!(
+            read.samples.get(&1).map(|(count, _)| *count),
+            Some(samples),
+            "{file}"
+        );
+    }
+}
+
+/// Issue #4300 on `FX-VY-9436R.3_qhd.mp4`: its fragments' `seig` groups no
+/// longer end the read. Five of its fragments state runs that end 20 bytes
+/// past their `mdat` (`base_data_offset` 5671 + `data_offset` 20 + 512932
+/// bytes of samples = 518623, past the payload's end at 518603) and are
+/// reported, not read; that is the file's own fault, not key rotation.
+#[test]
+fn fragment_key_rotation_no_longer_ends_the_read() {
+    let Some(read) = read("published/isobmff/FX-VY-9436R.3_qhd.mp4") else {
+        return;
+    };
+    assert!(read.samples.get(&1).is_some_and(|(count, _)| *count > 0));
+    let malformed: Vec<_> = read
+        .damages
+        .iter()
+        .filter(|damage| damage.what() == "malformed-fragment")
+        .filter_map(|damage| damage.location().byte_range().map(|range| range.start()))
+        .collect();
+    assert_eq!(
+        malformed,
+        [1_069, 518_603, 5_566_407, 11_114_560, 15_517_111]
+    );
+}

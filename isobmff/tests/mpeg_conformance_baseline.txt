@@ -66,13 +66,12 @@ published/isobmff/03_hinted.mp4	moov/trak/udta/hnti/sdp 	tree: box in the suite 
 published/isobmff/03_hinted.mp4	moov/udta/hnti/rtp 	tree: box in the suite dump not found
 published/isobmff/04_bifs_video.mp4	dref	reader damage: media unit damaged in external-data-reference
 published/isobmff/09_text.mp4	moov/trak/mdia/minf/stbl/stsd/tx3g/ftab	tree: sizes differ (walk [18, 18], dump [18, 18, 18, 18])
-published/isobmff/18_pssh_v2.mp4	trak	reader damage: track dropped in track-dropped
 published/isobmff/21_segment.mp4	moov/mvex/trep/cslg	tree: box in the suite dump not found
 published/isobmff/22_tx3g.mp4	moov/trak/mdia/minf/stbl/stsd/tx3g/ftab	tree: sizes differ (walk [18], dump [18, 18])
 published/isobmff/FX-VY-9436R.3_qhd-variant.mp4	moov/trak/mdia/minf/stbl/stsd/cvar	tree: sizes differ (walk [44], dump [0])
 published/isobmff/FX-VY-9436R.3_qhd-variant.mp4	moov/udta/A9swr	tree: box in the suite dump not found
 published/isobmff/FX-VY-9436R.3_qhd-variant.mp4	moov/udta/©swr	tree: box not in the suite dump
-published/isobmff/FX-VY-9436R.3_qhd.mp4	-	reader: unsupported feature: seig sample-group key rotation not implemented
+published/isobmff/FX-VY-9436R.3_qhd.mp4	moof	reader damage: input truncated in truncated-fragment
 published/isobmff/FX-VY-9436R.3_qhd.mp4	moof	reader damage: resynchronised in malformed-fragment
 published/isobmff/FX-VY-9436R.3_qhd.mp4	moov/udta/A9swr	tree: box in the suite dump not found
 published/isobmff/FX-VY-9436R.3_qhd.mp4	moov/udta/©swr	tree: box not in the suite dump
@@ -189,12 +188,6 @@ under_consideration/cenc/image_cenc_mkey_subs.heic	meta/ipro/sinf	round-trip: re
 under_consideration/cenc/image_cenc_roll.heic	meta/ipro/sinf	round-trip: rewrite differs
 under_consideration/cenc/image_cens_128iv.heic	meta/ipro/sinf	round-trip: rewrite differs
 under_consideration/cenc/image_cens_64iv.heic	meta/ipro/sinf	round-trip: rewrite differs
-under_consideration/cenc/video_cbcs_const_iv_roll.mp4	trak	reader damage: track dropped in track-dropped
-under_consideration/cenc/video_cbcs_const_iv_roll_frag1s.mp4	traf	reader damage: media unit dropped in undeclared-track
-under_consideration/cenc/video_cbcs_const_iv_roll_frag1s.mp4	trak	reader damage: track dropped in track-dropped
-under_consideration/cenc/video_cenc_roll.mp4	trak	reader damage: track dropped in track-dropped
-under_consideration/cenc/video_cenc_roll_frag1s.mp4	traf	reader damage: media unit dropped in undeclared-track
-under_consideration/cenc/video_cenc_roll_frag1s.mp4	trak	reader damage: track dropped in track-dropped
 under_consideration/compressed_boxes/comp_all_otyp.mp4	otyp/ftyp	tree: box in the suite dump not found
 under_consideration/compressed_boxes/comp_moof_otyp.mp4	otyp/ftyp	tree: box in the suite dump not found
 under_consideration/compressed_boxes/comp_moof_sidx_otyp.mp4	otyp/ftyp	tree: box in the suite dump not found

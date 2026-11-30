@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `cenc::SampleEncryptionGroupEntry`, the `seig` sample group entry (ISO/IEC
+  23001-7: crypt/skip pattern, `isProtected`, per-sample IV size, KID,
+  constant IV, trailing bytes carried), parsed and written back byte for byte;
+  the multi-key form is refused as unsupported. `SampleRef::encryption_group`
+  names the entry whose key replaces the track's `tenc` for that sample, from
+  the `sbgp`/`sgpd` of the `stbl` or `traf` (fragment-local indexes above
+  0x10000, `default_group_description_index`, ISO/IEC 14496-12:2026 §8.9.4),
+  and `TrackInfo::encryption_groups` lists a protected track's `stbl` entries
+  (#4300).
 - `sample_table::SampleLocation` and `SampleRef::location`: whether a sample's
   data is in this file or in the other file a `url `/`urn ` data reference
   without the self-contained flag names (ISO/IEC 14496-12:2026 §8.7.2).
@@ -272,6 +281,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   once at its `dref` (`external-data-reference`), and the sample tables are not
   bounded by this file's length. The samples were dropped, reported as a
   truncated `mdat`, or read from the wrong box (#4301).
+- A protected track with `seig` key rotation is read: it was dropped (or, with
+  the groups in a `traf`, the read ended with `Error::UnsupportedFeature`).
+  Its samples carry their group entry, and each `senc` entry is read at its
+  group's IV width rather than the `tenc` default (#4300).
 
 ### Breaking
 
