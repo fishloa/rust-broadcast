@@ -2,7 +2,7 @@
 //!
 //! Usage: `cargo run -p broadcast-bitstream --example split_audio_frames -- <framing> <file>`
 //! where `<framing>` is `adts` or `ac3`; e.g.
-//! `fixtures/audio/aac.adts` with `adts`, which is also what it reads with no arguments.
+//! `fixtures/audio/aac.adts` with `adts`.
 
 use std::env;
 use std::fs::File;
@@ -11,13 +11,14 @@ use std::io::Read;
 use broadcast_bitstream::frame::{Ac3Sync, AdtsSync, FrameSync, adts_frame_payload};
 use broadcast_bitstream::{Findings, split_frames_with_tail};
 
-const DEFAULT_FRAMING: &str = "adts";
-const DEFAULT_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/audio/aac.adts");
-
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args().skip(1);
-    let framing = args.next().unwrap_or_else(|| DEFAULT_FRAMING.to_owned());
-    let path = args.next().unwrap_or_else(|| DEFAULT_FILE.to_owned());
+    let framing = args
+        .next()
+        .ok_or("usage: split_audio_frames <adts|ac3> <file>")?;
+    let path = args
+        .next()
+        .ok_or("usage: split_audio_frames <adts|ac3> <file>")?;
     let mut file = File::open(&path)?;
     let len = usize::try_from(file.metadata()?.len())?;
     let mut data = vec![0u8; len];
