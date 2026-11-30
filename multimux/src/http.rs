@@ -778,7 +778,10 @@ mod tests {
     async fn a_range_reply_shares_the_source_allocation() {
         let source = Bytes::from(vec![7u8; 4096]);
         let mut h = HeaderMap::new();
-        h.insert(axum::http::header::RANGE, "bytes=1000-1999".parse().unwrap());
+        h.insert(
+            axum::http::header::RANGE,
+            "bytes=1000-1999".parse().unwrap(),
+        );
         let resp = range_response(&h, source.clone(), "video/mp4");
         let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
             .await

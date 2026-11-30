@@ -129,10 +129,15 @@ mod tests {
     fn cues_past_the_32_bit_boundary_get_distinct_ids_in_one_window() {
         let boundary = u64::from(u32::MAX);
         let mut used = Vec::new();
-        let ids: Vec<u32> = [boundary - 1, boundary + 1, boundary + 1000, boundary * 3 + 7]
-            .iter()
-            .map(|time| unique_id(None, *time, &mut used))
-            .collect();
+        let ids: Vec<u32> = [
+            boundary - 1,
+            boundary + 1,
+            boundary + 1000,
+            boundary * 3 + 7,
+        ]
+        .iter()
+        .map(|time| unique_id(None, *time, &mut used))
+        .collect();
         let mut distinct = ids.clone();
         distinct.sort_unstable();
         distinct.dedup();

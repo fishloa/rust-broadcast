@@ -1082,7 +1082,10 @@ impl OnMetadata {
             return Ok(metadata);
         };
         let mut properties = metadata.properties;
-        properties.push((META_FILE_SIZE.to_string(), Amf0Value::Number(file_size as f64)));
+        properties.push((
+            META_FILE_SIZE.to_string(),
+            Amf0Value::Number(file_size as f64),
+        ));
         let stated = Self::from_properties(&[], properties);
         let body = stated.script_body()?;
         Ok(Self::from_properties(&body, stated.properties))

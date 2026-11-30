@@ -391,7 +391,11 @@ fn a_programme_detected_before_the_recorder_starts_is_recorded() {
         .expect("publish");
     slot.poll(at(0), wall(10)).expect("record");
     let playlist = std::fs::read_to_string(root.join("prog").join("p0.m3u8")).expect("playlist");
-    assert_eq!(playlist.matches("#EXT-X-DATERANGE").count(), 1, "{playlist}");
+    assert_eq!(
+        playlist.matches("#EXT-X-DATERANGE").count(),
+        1,
+        "{playlist}"
+    );
     assert!(playlist.contains(TF1_EVENT), "{playlist}");
     cleanup(&root);
 }
@@ -409,7 +413,8 @@ fn a_moved_archive_starts_with_the_current_programme() {
     slot.poll(at(0), wall(0)).expect("start");
     feed.feed_ts(&tf1_capture());
     writer.publish_segment(segment(1)).expect("publish");
-    slot.poll(at(1), wall(2)).expect("record in the old archive");
+    slot.poll(at(1), wall(2))
+        .expect("record in the old archive");
     let cursor = trunk.subscribe_segments();
     let handover = slot.retarget(
         ArchiveName::new("new").expect("name"),
