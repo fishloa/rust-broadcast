@@ -192,7 +192,9 @@ use broadcast_common::{Demand, Stage, Timestamp};
 use broadcast_core::Parse;
 use broadcast_core::Serialize;
 use broadcast_core::timescale::Timescale;
-use rtp_packet::{MIN_SEQUENTIAL, RTP_SEQ_MOD_PLUS_ONE, SeqValidity, SeqVerdict};
+use rtp_packet::{
+    MIN_SEQUENTIAL, RTP_SEQ_MOD_PLUS_ONE, ReorderBuffer, SeqValidity, SeqVerdict,
+};
 
 /// Number of fractional-second units in the 32.32 fixed-point NTP timestamp
 /// format an RTCP Sender Report's `ntp_msw`/`ntp_lsw` carry (RFC 3550 §6.4.1,
@@ -396,13 +398,13 @@ struct SeqState {
     /// packet is seen. A *changed* SSRC (RFC 3550 §8.2: a new source, e.g. a
     /// stream restart) resets tracking rather than raising a gap.
     ssrc: Option<u32>,
-    /// Next sequence number the reorder buffer is waiting for.
-    expected: Option<u16>,
-    /// Packets received ahead of `expected`, held (raw wire bytes, keyed by
-    /// their own sequence number) so they can be replayed in order once the
-    /// hole fills. Bounded: never holds more than `reorder_depth` entries at
-    /// rest (see [`Self::admit`] / [`Self::force_resolve`]).
-    held: Vec<(u16, Vec<u8>)>,
+    /// Whether the reorder buffer has been pointed at a sequence number yet.
+    started: bool,
+    /// The reorder buffer: packets received ahead of the sequence number it
+    /// waits for, held (raw wire bytes) so they can be replayed in order once
+    /// the hole fills. Bounded: never holds more than `reorder_depth` entries
+    /// at rest (see [`Self::admit`] / [`Self::force_resolve`]).
+    buffer: ReorderBuffer<Vec<u8>>,
     /// RFC 3550 §A.1's per-source validity state.
     validity: SeqValidity,
 }
@@ -441,10 +443,10 @@ impl SeqState {
     fn admit(&mut self, reorder_depth: usize, ssrc: u32, seq: u16, packet: &[u8]) -> Admission {
         // A new source (first packet ever, or a changed SSRC — RFC 3550
         // §8.2) resyncs without a gap: there is nothing to have lost yet.
-        if self.ssrc != Some(ssrc) || self.expected.is_none() {
+        if self.ssrc != Some(ssrc) || !self.started {
             self.ssrc = Some(ssrc);
-            self.expected = Some(seq.wrapping_add(1));
-            self.held.clear();
+            self.started = true;
+            self.buffer.restart(seq.wrapping_add(1));
             // §A.1: "s->max_seq = seq - 1; s->probation = MIN_SEQUENTIAL".
             self.validity.max_seq = seq.wrapping_sub(1);
             self.validity.bad_seq = RTP_SEQ_MOD_PLUS_ONE;
@@ -493,8 +495,7 @@ impl SeqState {
                 // passes the old numbering, or the 16-bit wrap, is
                 // delivered in full, and a later seek resyncs the same
                 // way.
-                self.expected = Some(seq.wrapping_add(1));
-                self.held.clear();
+                self.buffer.restart(seq.wrapping_add(1));
                 return Admission {
                     gap: None,
                     resynced: true,
@@ -504,9 +505,9 @@ impl SeqState {
             _ => {}
         }
 
-        let expected = self.expected.expect("checked above");
-        if seq == expected {
-            self.expected = Some(seq.wrapping_add(1));
+        let distance = self.buffer.distance(seq);
+        if distance == 0 {
+            self.buffer.advance();
             let mut released = alloc::vec![packet.to_vec()];
             self.drain_contiguous(&mut released);
             return Admission {
@@ -515,7 +516,7 @@ impl SeqState {
                 released,
             };
         }
-        if (seq.wrapping_sub(expected) as i16) < 0 {
+        if distance < 0 {
             // Behind what the reorder buffer is waiting for: a duplicate of a
             // packet already delivered, or a very late arrival for one already
             // declared lost. RFC 3550 §A.1's fall-through "duplicate or
@@ -526,7 +527,7 @@ impl SeqState {
                 released: Vec::new(),
             };
         }
-        if self.held.iter().any(|(s, _)| *s == seq) {
+        if self.buffer.holds(distance) {
             // Duplicate of an already-held future packet.
             return Admission {
                 gap: None,
@@ -534,8 +535,8 @@ impl SeqState {
                 released: Vec::new(),
             };
         }
-        self.held.push((seq, packet.to_vec()));
-        if self.held.len() <= reorder_depth {
+        self.buffer.hold(distance, packet.to_vec());
+        if self.buffer.held_len() <= reorder_depth {
             // Still within the bounded window: wait.
             return Admission {
                 gap: None,
@@ -568,39 +569,19 @@ impl SeqState {
     /// lost packet is never discarded along with it. Returns `None` if
     /// `held` is empty (nothing to resolve).
     fn force_resolve(&mut self) -> Option<(u16, u16, Vec<Vec<u8>>)> {
-        let expected = self.expected?;
-        if self.held.is_empty() {
-            return None;
-        }
-        let idx = self
-            .held
-            .iter()
-            .enumerate()
-            .min_by_key(|(_, (s, _))| s.wrapping_sub(expected))
-            .map(|(i, _)| i)?;
-        let (got, bytes) = self.held.remove(idx);
-        self.expected = Some(got.wrapping_add(1));
-        let mut released = alloc::vec![bytes];
+        let (first, _) = self.buffer.first_held()?;
+        let skipped = self.buffer.skip_to(first);
+        let mut released = Vec::new();
         self.drain_contiguous(&mut released);
-        Some((expected, got, released))
+        Some((skipped.from_seq, skipped.to_seq, released))
     }
 
-    /// Drain any packets in `held` that are now consecutively next after
-    /// `self.expected`, advancing `self.expected` and appending each to
-    /// `out` — the mechanism that reassembles a reordered run into the
-    /// original wire order once the hole it was waiting on fills.
+    /// Drain any packets in the reorder buffer that are now consecutively
+    /// next after the one it waits for, appending each to `out` — the
+    /// mechanism that reassembles a reordered run into the original wire order
+    /// once the hole it was waiting on fills.
     fn drain_contiguous(&mut self, out: &mut Vec<Vec<u8>>) {
-        // `self.expected` is re-read on every iteration because the body
-        // advances it, so `while let` is equivalent to the previous
-        // `loop { let … else break }` and satisfies `clippy::while_let_loop`.
-        while let Some(expected) = self.expected {
-            let Some(pos) = self.held.iter().position(|(s, _)| *s == expected) else {
-                break;
-            };
-            let (_, bytes) = self.held.remove(pos);
-            out.push(bytes);
-            self.expected = Some(expected.wrapping_add(1));
-        }
+        self.buffer.drain(|bytes| out.push(bytes));
     }
 }
 

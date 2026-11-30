@@ -6,6 +6,7 @@ mod payload_h264;
 mod payload_klv;
 mod payload_mp2t;
 mod real_browser_fixture;
+mod reorder;
 mod round_trip;
 mod round_trip_8285;
 mod seq_validity;
