@@ -27,7 +27,7 @@
 //!   the push even after rtsp-runtime's own C1 fix.
 //!
 //! The protocol work lives in the crates that own it (issue #2368): the RTP
-//! packets come from [`transmux::rtp::Mp2tPacketiser`] (RFC 2250 §2 over
+//! packets come from [`rtp_packet::payload::mp2t::Packetiser`] (RFC 2250 §2 over
 //! `rtp-packet`), the control URL from [`rtsp_runtime::sdp::control_url`],
 //! and `ANNOUNCE`/`SETUP`/`RECORD` from
 //! [`rtsp_runtime::AsyncRtspClient::start_record`]. This transport supplies
@@ -42,7 +42,7 @@ use rtsp_runtime::sdp::session_description;
 use std::time::Instant;
 use tokio::net::TcpStream;
 use transmux::ir::TrackSpec;
-use transmux::rtp::MP2T_PT;
+use rtp_packet::payload::mp2t::PAYLOAD_TYPE as MP2T_PT;
 
 /// The sequence number the first RTP packet of a connection carries
 /// (RFC 3550 §5.1 leaves the start to the sender).
@@ -137,7 +137,7 @@ pub struct RtspTransport {
     publish_url: url::Url,
     /// The outgoing MP2T stream's SSRC and sequence number (RFC 2250 §2,
     /// RFC 3550 §5.1).
-    stream: transmux::rtp::Mp2tPacketiser,
+    stream: rtp_packet::payload::mp2t::Packetiser,
     /// The connection's SSRC and RTP clock origin (RFC 3550 §5.1).
     wire: RtpWireState,
     /// The 90 kHz timestamp stamped on the next `send` row's packets.
@@ -235,7 +235,7 @@ impl PushTransport for RtspTransport {
             channel: 0,
             url: clean_url,
             publish_url: parsed,
-            stream: transmux::rtp::Mp2tPacketiser::new(wire.ssrc, INITIAL_SEQ),
+            stream: rtp_packet::payload::mp2t::Packetiser::new(wire.ssrc, INITIAL_SEQ),
             wire,
             timestamp: 0,
             ts_mux: crate::push::TsPushMux::new(),
@@ -341,10 +341,10 @@ fn map_rtsp_error(e: rtsp_runtime::Error) -> RtspPushError {
 
 impl RtspTransport {
     /// The RTP packets one `send` payload becomes: its TS packets in RFC 2250
-    /// §2 rows of at most seven ([`transmux::rtp::mp2t_rows`]).
+    /// §2 rows of at most seven ([`rtp_packet::payload::mp2t::Packetiser::rows`]).
     fn packetise(&mut self, data: &[u8]) -> Result<Vec<Vec<u8>>, RtspPushError> {
         let (row_ts, wire) = (self.timestamp, self.wire);
-        transmux::rtp::mp2t_rows(&mut self.stream, data, row_ts, || wire.timestamp())
+        self.stream.rows(data, row_ts, || wire.timestamp())
             .map_err(|e| RtspPushError::Protocol(e.into()))
     }
 
@@ -377,7 +377,7 @@ pub fn control_url_for_test(url: &str) -> Result<String, rtsp_runtime::Error> {
 /// The session-level lines come from `rtsp_runtime::sdp::session_description`
 /// (the one session builder in the workspace, issue #2357) and the media
 /// section from `rtsp_runtime::sdp::MediaDescription`; the payload format's
-/// own attributes are transmux's (`mp2t_rtpmap`), and the `control` value is
+/// own attributes are transmux's (`rtp_packet::payload::mp2t::rtpmap`), and the `control` value is
 /// `rtsp_runtime::sdp::TRACK_CONTROL`, the one control URL `SETUP`
 /// addresses.
 fn build_sdp() -> Result<String, RtspPushError> {
@@ -399,7 +399,7 @@ fn build_sdp() -> Result<String, RtspPushError> {
 /// attribute matching the one control URL `SETUP` addresses.
 fn push_media() -> sdp_types::Media {
     let attributes = [
-        ("rtpmap".to_owned(), transmux::rtp::mp2t_rtpmap()),
+        ("rtpmap".to_owned(), rtp_packet::payload::mp2t::rtpmap()),
         (
             "control".to_owned(),
             rtsp_runtime::sdp::TRACK_CONTROL.to_owned(),
@@ -484,7 +484,7 @@ pub enum RtspProtocolError {
     Rtsp(#[from] rtsp_runtime::Error),
     /// Packetising the TS payload into RTP failed.
     #[error(transparent)]
-    Packetise(#[from] transmux::Error),
+    Packetise(#[from] rtp_packet::Error),
     /// The payload is not a whole number of 188-byte TS packets.
     #[error("RTSP push payload is not a whole number of 188-byte TS packets")]
     NotTsAligned,
@@ -493,7 +493,7 @@ pub enum RtspProtocolError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use transmux::rtp::MP2T_MAX_PAYLOAD;
+    use rtp_packet::payload::mp2t::MAX_PAYLOAD as MP2T_MAX_PAYLOAD;
 
     /// A fixed SSRC and a fresh clock origin, so a test can assert the exact
     /// bytes (the timestamp itself is the one field a wall clock sets).
@@ -510,7 +510,7 @@ mod tests {
             channel: 0,
             url: "rtsp://h/push".to_string(),
             publish_url: url::Url::parse("rtsp://h/push").expect("test URL"),
-            stream: transmux::rtp::Mp2tPacketiser::new(1, INITIAL_SEQ),
+            stream: rtp_packet::payload::mp2t::Packetiser::new(1, INITIAL_SEQ),
             wire: RtpWireState { ssrc: 1, started },
             timestamp: 0,
             ts_mux: crate::push::TsPushMux::new(),
@@ -584,7 +584,7 @@ mod tests {
             url: "rtsp://cam.example:554/live/STREAMKEY123?token=abc".to_string(),
             publish_url: url::Url::parse("rtsp://cam.example:554/live/STREAMKEY123?token=abc")
                 .expect("test URL"),
-            stream: transmux::rtp::Mp2tPacketiser::new(1, INITIAL_SEQ),
+            stream: rtp_packet::payload::mp2t::Packetiser::new(1, INITIAL_SEQ),
             wire: test_wire(),
             timestamp: 0,
             ts_mux: crate::push::TsPushMux::new(),
@@ -656,7 +656,7 @@ mod tests {
             channel: 0,
             url: "rtsp://h/push".to_string(),
             publish_url: url::Url::parse("rtsp://h/push").expect("test URL"),
-            stream: transmux::rtp::Mp2tPacketiser::new(0xdead_beef, 0x1234),
+            stream: rtp_packet::payload::mp2t::Packetiser::new(0xdead_beef, 0x1234),
             wire: test_wire(),
             timestamp: 7_500,
             ts_mux: crate::push::TsPushMux::new(),
@@ -693,7 +693,7 @@ mod tests {
             channel: 0,
             url: "rtsp://h/push".to_string(),
             publish_url: url::Url::parse("rtsp://h/push").expect("test URL"),
-            stream: transmux::rtp::Mp2tPacketiser::new(1, INITIAL_SEQ),
+            stream: rtp_packet::payload::mp2t::Packetiser::new(1, INITIAL_SEQ),
             wire: test_wire(),
             timestamp: 0,
             ts_mux: crate::push::TsPushMux::new(),
@@ -717,7 +717,7 @@ mod tests {
             url: "rtsp://cam.example:554/live/STREAMKEY123?token=abc".to_string(),
             publish_url: url::Url::parse("rtsp://cam.example:554/live/STREAMKEY123?token=abc")
                 .expect("test URL"),
-            stream: transmux::rtp::Mp2tPacketiser::new(1, INITIAL_SEQ),
+            stream: rtp_packet::payload::mp2t::Packetiser::new(1, INITIAL_SEQ),
             wire: test_wire(),
             timestamp: 0,
             ts_mux: crate::push::TsPushMux::new(),
@@ -769,7 +769,7 @@ mod tests {
             channel: 0,
             url: "rtsp://h/push".to_string(),
             publish_url: url::Url::parse("rtsp://h/push").expect("test URL"),
-            stream: transmux::rtp::Mp2tPacketiser::new(1, INITIAL_SEQ),
+            stream: rtp_packet::payload::mp2t::Packetiser::new(1, INITIAL_SEQ),
             wire: test_wire(),
             timestamp: 0,
             ts_mux: crate::push::TsPushMux::new(),

@@ -17,7 +17,8 @@ use broadcast_core::timescale::Timescale;
 use test_harness::collect::Collected as Media;
 use transmux::TrackId;
 use transmux::pipeline::CodecConfig;
-use transmux::{NAL_TYPE_IDR, RtpMediaKind, RtpPacket, RtpPacketiserStage, VIDEO_CLOCK_RATE};
+use rtp_packet::payload::h264::NAL_TYPE_IDR;
+use transmux::{RtpMediaKind, RtpPacket, RtpPacketiserStage, VIDEO_CLOCK_RATE};
 
 const MTU: usize = 1400;
 const SSRC: u32 = 0x1234_5678;
