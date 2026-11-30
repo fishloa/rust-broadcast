@@ -402,7 +402,7 @@ const SEND_CHANNEL_CAPACITY: usize = 1024;
 /// timer granularity).
 const MIN_WAKE: Duration = Duration::from_millis(1);
 /// Upper bound on concurrently in-progress listener handshakes. Every new
-/// source address that sends an INDUCTION allocates a [`PendingListener`]
+/// source address that sends an INDUCTION allocates a `PendingListener`
 /// entry; without a cap, a flood of (possibly spoofed) handshake packets from
 /// many sources exhausts memory before any of them times out.
 pub const DEFAULT_MAX_PENDING: usize = 1024;
@@ -414,7 +414,7 @@ pub const DEFAULT_PENDING_TICK_INTERVAL: Duration = Duration::from_millis(100);
 pub const DEFAULT_COOKIE_KEY_ROTATION: Duration = Duration::from_secs(60);
 /// How long an accepted connection's CONCLUSION response is remembered so a
 /// repeated CONCLUSION (the response was lost) can be answered again — a
-/// little longer than the Caller's own default connect budget ([`IoConfig::handshake`]).
+/// little longer than the Caller's own default connect budget (`IoConfig::timeouts`).
 pub const DEFAULT_RECENT_ACCEPT_TTL: Duration = Duration::from_secs(10);
 /// The listener's own bounds, chosen by the caller of [`SrtListener::bind`] through
 /// [`IoConfig::listener`].
