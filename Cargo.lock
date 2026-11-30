@@ -439,7 +439,6 @@ dependencies = [
  "sdp-types",
  "serde",
  "serde_json",
- "sha2 0.11.1",
  "smooth-runtime",
  "srt-runtime",
  "test-alloc",
@@ -2366,6 +2365,7 @@ dependencies = [
  "broadcast-core",
  "broadcast-dash",
  "broadcast-hls",
+ "bytes",
  "clap",
  "container-probe",
  "dvb-conformance",
@@ -2377,6 +2377,7 @@ dependencies = [
  "isobmff",
  "metrics",
  "metrics-exporter-prometheus",
+ "misb",
  "mpeg-pes",
  "mpeg-ts",
  "scte35-splice",
@@ -2514,16 +2515,6 @@ name = "misb"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d696c0de8f9fcdaa3545b02749fa617c2e756e8e812e2d57c0b68d334aaf6367"
-
-[[package]]
-name = "motion-imagery-metadata"
-version = "0.2.0"
-source = "git+https://github.com/fishloa/motion-imagery-metadata?rev=9696ebfb1b25cb818565ede5ddf8dd4e7eb8d786#9696ebfb1b25cb818565ede5ddf8dd4e7eb8d786"
-dependencies = [
- "broadcast-core",
- "jiff",
- "misb",
-]
 
 [[package]]
 name = "mpeg-pes"
@@ -3989,6 +3980,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1 0.11.0",
+ "sha2 0.11.1",
  "subtle",
  "test-fixtures",
  "thiserror 2.0.21",
@@ -4515,7 +4507,6 @@ dependencies = [
  "dvb-vbi",
  "isobmff",
  "jiff",
- "motion-imagery-metadata",
  "mpeg-pes",
  "mpeg-ps",
  "mpeg-ts",

@@ -1026,7 +1026,7 @@ pub(crate) fn recover_sek(
 /// # Errors
 /// [`Error::InvalidField`] if the message is not `KK = Both`, the Salt is not
 /// 16 bytes, or the RFC 3394 integrity check fails.
-#[cfg(all(feature = "crypto", feature = "tokio"))]
+#[cfg(feature = "link")]
 pub(crate) fn recover_both_seks(
     passphrase: &[u8],
     km: &KeyMaterial<'_>,

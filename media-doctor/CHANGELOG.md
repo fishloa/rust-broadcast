@@ -4,6 +4,15 @@
 
 ### Changed
 
+- The `motion-imagery-metadata` payload plug-in is this crate's own now
+  (`src/st0601.rs`, exported as a decoder type and its `NAME`): it reads the
+  UAS Datalink Local Set through the third-party `misb` crate alone (unit
+  split, checksum, item framing and value decode), instead of through
+  `transmux`'s removed decoder. The read-out (keys `tag_<n>` plus `checksum_valid`, and the plug-in
+  name) is unchanged.
+- `payload::PayloadValue` is re-exported, so a plug-in author outside this
+  crate can name the value type a decoder returns.
+
 - Every MP4 read asks for `isobmff::Mode::Strict`: a validator must see the
   fault, not carry past it. The readers are best effort by default now, so
   without this the checks would quietly accept a file a player would repair.

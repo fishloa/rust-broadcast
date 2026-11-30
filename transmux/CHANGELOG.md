@@ -105,6 +105,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- The MISB ST 0601 decoder is gone from this crate, together with its
+  `motion-imagery-metadata` feature. The `klv` module (the UAS Datalink Local
+  Set type, its item type, the Universal Label and tag constants, the checksum
+  and the BER-OID key codec) and its crate-root re-exports, the ST 0601 payload
+  plug-in and the typed item-value accessor on the item type are removed.
+  ST 0601 now comes from the third-party `misb` crate alone (the framing and
+  the local-set decode), reached through `media-doctor`'s plugin for the
+  read-out; the workspace keeps no ST 0601 code. KLV-over-RTP
+  (`packetise_klv`/`depacketise_klv`, RFC 6597) and `Error::Klv` are
+  unchanged.
 - `sample_aes::ExtXKey`, `sample_aes::HlsEncryptionMethod` and
   `sample_aes::format_iv` are removed. The `#EXT-X-KEY` tag is HLS playlist
   syntax, so `broadcast-hls` renders it (`MediaKey`, i.e. `SessionKey`, and

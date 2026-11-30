@@ -57,6 +57,7 @@ use core::fmt;
 use core::num::NonZeroU32;
 use core::time::Duration;
 
+use crate::stage::Timestamp;
 use crate::units::NANOS_PER_SEC;
 
 /// The highest attempt the exponential series is raised to; well before it
@@ -100,6 +101,115 @@ const MAX_SCALING_FACTOR: f64 = 1e15;
 pub const MAX_FLOOR: Duration = Duration::new(MAX_FLOOR_SECS, 0);
 
 const MAX_FLOOR_SECS: u64 = u64::MAX / NANOS_PER_SEC;
+
+/// The wait a reconnect arms, and the attempt count that asked for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Retry {
+    /// How long to wait before dialling out again.
+    pub delay: Duration,
+    /// How many consecutive failures, this one included, the wait is for (1 for
+    /// the first).
+    pub attempt: u32,
+}
+
+/// One connection's reconnect state: the attempt counter, the instant the
+/// current connection came up, and the rule that only a connection that stayed
+/// up for the caller's healthy span restarts the series.
+///
+/// The workspace keeps this rule once (issue #4243: the origin supervisor, the
+/// push engine, TS-over-HTTP, RTSP and the file reader each carried a copy, and
+/// each chose its own healthy span). A caller drives it with its own clock:
+/// [`connected`](Self::connected) and [`disconnected`](Self::disconnected) take
+/// the instant, and the latter returns the wait to arm. Nothing here reads a
+/// clock or sleeps.
+///
+/// The healthy span is the caller's: a library chooses no policy number, so a
+/// host that wants 30 s configures 30 s.
+#[derive(Debug, Clone)]
+pub struct ConnectionState {
+    schedule: RetrySchedule,
+    attempts: u32,
+    connected_at: Option<Timestamp>,
+    healthy: Duration,
+}
+
+impl ConnectionState {
+    /// A state over `schedule` whose series restarts after a connection that
+    /// stayed up for `healthy`.
+    #[must_use]
+    pub fn new(schedule: RetrySchedule, healthy: Duration) -> Self {
+        Self {
+            schedule,
+            attempts: 0,
+            connected_at: None,
+            healthy,
+        }
+    }
+
+    /// The healthy span this state was built with.
+    #[must_use]
+    pub fn healthy(&self) -> Duration {
+        self.healthy
+    }
+
+    /// The schedule the waits are drawn from.
+    #[must_use]
+    pub fn schedule(&self) -> &RetrySchedule {
+        &self.schedule
+    }
+
+    /// A connection came up at `now`. The attempt counter is not reset here: it
+    /// restarts only if this connection stays up for [`healthy`](Self::healthy)
+    /// and then ends.
+    pub fn connected(&mut self, now: Timestamp) {
+        self.connected_at = Some(now);
+    }
+
+    /// How many consecutive failures the current series has counted.
+    #[must_use]
+    pub fn attempts(&self) -> u32 {
+        self.attempts
+    }
+
+    /// Place the attempt counter at `attempts`, so a caller that persisted it (a resumed
+    /// session, a driver rebuilt after a restart) continues the series instead of starting a
+    /// fresh one.
+    pub fn set_attempts(&mut self, attempts: u32) {
+        self.attempts = attempts;
+    }
+
+    /// Restart the series from its floor and draw its jitter sequence afresh —
+    /// call after a success, so the next outage waits the first step again.
+    pub fn reset(&mut self) {
+        self.attempts = 0;
+        self.connected_at = None;
+        self.schedule = self.schedule.clone().with_offset(0);
+    }
+
+    /// A connection ended (or a dial-out failed) at `now`: count the failure
+    /// and return the wait to arm before the next attempt.
+    ///
+    /// A connection that had stayed up for [`healthy`](Self::healthy) starts
+    /// the series over, so its wait is the schedule's first step exactly; every
+    /// other one takes the jittered step for its attempt.
+    pub fn disconnected(&mut self, now: Timestamp) -> Retry {
+        let healthy = self
+            .connected_at
+            .take()
+            .is_some_and(|since| now.saturating_sub(since) >= self.healthy);
+        if healthy {
+            self.attempts = 0;
+            self.schedule = self.schedule.clone().with_offset(0);
+        }
+        let attempt = self.attempts;
+        self.attempts = self.attempts.saturating_add(1);
+        Retry {
+            delay: self.schedule.delay_for_attempt(attempt),
+            attempt: self.attempts,
+        }
+    }
+}
 
 /// Why [`RetrySchedule::new`] refused its bounds.
 #[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
@@ -953,5 +1063,85 @@ mod tests {
         assert!(!bounded.exhausted(2));
         assert!(bounded.exhausted(3));
         assert!(bounded.exhausted(u32::MAX));
+    }
+    fn ts(micros: u64) -> Timestamp {
+        Timestamp::from_micros(micros)
+    }
+
+    fn schedule() -> RetrySchedule {
+        RetrySchedule::from_steps(&[ms(500), ms(1_000)], secs(30), 0x5EED).unwrap()
+    }
+
+    fn state(healthy: Duration) -> ConnectionState {
+        ConnectionState::new(schedule(), healthy)
+    }
+
+    #[test]
+    fn a_healthy_connection_restarts_the_series_from_its_first_step() {
+        let mut state = state(secs(30));
+        let start = ts(1_000_000);
+        state.connected(start);
+        let first = state.disconnected(ts(1_000_000));
+        assert_eq!(first.attempt, 1);
+        let second = state.disconnected(ts(2_000_000));
+        assert_eq!(second.attempt, 2);
+        assert_eq!(state.attempts(), 2);
+        state.connected(ts(10_000_000));
+        let after = state.disconnected(ts(10_000_000 + 30_000_000));
+        assert_eq!(after.attempt, 1, "a healthy life starts the series over");
+        assert_eq!(after.delay, ms(500), "the first step exactly");
+    }
+
+    #[test]
+    fn a_connection_that_drops_at_once_keeps_counting() {
+        let mut state = state(secs(30));
+        let start = ts(0);
+        for expected in 1..=2u32 {
+            state.connected(start);
+            let retry = state.disconnected(ts(1_000_000));
+            assert_eq!(retry.attempt, expected);
+        }
+        let retry = state.disconnected(ts(1_000_000));
+        assert_eq!(retry.attempt, 3);
+        assert!(
+            retry.delay <= secs(30) && retry.delay >= secs(25),
+            "past the table, the cap's jittered band: {:?}",
+            retry.delay
+        );
+        assert_eq!(
+            schedule().raw_delay_for_attempt(2),
+            secs(30),
+            "past the table, the raw delay is the cap"
+        );
+    }
+
+    #[test]
+    fn a_reset_returns_to_the_first_step() {
+        let mut state = state(secs(30));
+        let start = ts(0);
+        state.connected(start);
+        state.disconnected(start);
+        state.disconnected(start);
+        assert_eq!(state.attempts(), 2);
+        state.reset();
+        assert_eq!(state.attempts(), 0);
+        let retry = state.disconnected(start);
+        assert_eq!(retry.attempt, 1);
+        assert_eq!(retry.delay, ms(500));
+    }
+
+    #[test]
+    fn the_healthy_span_is_the_callers() {
+        let mut state = state(secs(5));
+        assert_eq!(state.healthy(), secs(5));
+        let start = ts(0);
+        state.connected(start);
+        state.disconnected(start);
+        state.connected(start);
+        let retry = state.disconnected(ts(4_000_000));
+        assert_eq!(retry.attempt, 2, "under the caller's span: still failing");
+        state.connected(ts(10_000_000));
+        let retry = state.disconnected(ts(15_000_000));
+        assert_eq!(retry.attempt, 1, "at the caller's span: healthy");
     }
 }
