@@ -14,6 +14,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The server codec refuses a request head the framing check accepts (bare line-feed
+  terminator) but the parser reports as incomplete once it exceeds the head cap, with
+  `TooLarge`, instead of buffering without limit.
+
 - The async adapter no longer discards the report for junk between interleaved
   frames: a send-only pusher's `drain_inbound` kept only `MediaData`, so the
   resync report fell into its catch-all, and `AsyncRtspClient::recv_interleaved`
