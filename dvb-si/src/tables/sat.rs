@@ -12,7 +12,6 @@
 //! private bit-level reader/writer handles the extraction and emission.
 
 use crate::error::{Error, Result};
-use alloc::vec;
 use alloc::vec::Vec;
 use broadcast_common::wire_enum;
 use broadcast_core::len::{need_in, need_out};
@@ -27,10 +26,6 @@ pub const PID: mpeg_ts::pid::Pid = mpeg_ts::pid::Pid::from_const(0x001B);
 
 const HEADER_LEN: usize = 9;
 const SECTION_LENGTH_PREFIX: usize = 3;
-/// Trial-encode buffer for [`sat_body_serialized_len`]: one byte over the
-/// largest legal SAT body (`MAX_SECTION_LENGTH` less the 5 extension-header
-/// bytes and 4 CRC bytes is < 4096).
-const SAT_BODY_STACK_BUF: usize = 4096;
 /// Largest `section_length` (12 bits; EN 300 468 §5.2.11 / Table 11a).
 const MAX_SECTION_LENGTH: usize = 0x0FFF;
 /// `satellite_table_id(6)` sits in the top six bits of byte 3 (§5.2.11).
@@ -151,63 +146,11 @@ const PLAN_FIELDS_BITS: usize = RESERVED_FUTURE_USE_BITS as usize
     + BASE_BITS as usize
     + RESERVED_FUTURE_USE_BITS as usize
     + EXTENSION_BITS as usize;
-/// Trial-buffer heap growth factor.
-const SAT_BODY_HEAP_GROWTH: usize = 2;
-/// Upper bound on the trial-encode heap buffer.
-const MAX_TRIAL_BUF_BYTES: usize = 1 << 20;
 use super::CRC_LEN;
-use crate::bit_io::BitReader;
+use crate::bit_io::{BitReader, BitWriter};
 
 fn pad_to_byte(bits: usize) -> usize {
     (u8::BITS as usize - (bits % u8::BITS as usize)) % u8::BITS as usize
-}
-
-// ── Bit-level reader/writer ──────────────────────────────────────────────────
-
-// The writer is [`broadcast_core::bits::BitWriter`], the one MSB-first
-// writer in the workspace. This adapter keeps the SAT's own contract on top
-// of it: a value wider than its field is `Error::FieldOverflow` (#1129
-// class, so a count such as `frag.delivery_system_ids.len()` into a 10-bit
-// field is an error instead of a wrapped, misframed section), and a run that
-// does not fit the output is `Error::BufferTooShort` in whole bytes, never a
-// silent truncation.
-struct BitWriter<'a> {
-    inner: broadcast_core::bits::BitWriter<'a>,
-}
-
-impl<'a> BitWriter<'a> {
-    fn new(buf: &'a mut [u8]) -> Self {
-        Self {
-            inner: broadcast_core::bits::BitWriter::new(buf),
-        }
-    }
-    fn bits_written(&self) -> usize {
-        self.inner.bits_written()
-    }
-    fn overrun(&self, bits: usize) -> Error {
-        Error::BufferTooShort(
-            broadcast_core::bits::BitError::OutOfBounds {
-                needed_bits: bits,
-                remaining_bits: self.inner.capacity_bits() - self.inner.bits_written(),
-            }
-            .into(),
-        )
-    }
-    fn write_u(&mut self, bits: u8, val: u64) -> Result<()> {
-        broadcast_core::len::fit_bits(val, u32::from(bits), "SatSection field")?;
-        self.inner
-            .write_bits(val, u32::from(bits))
-            .map_err(|_| self.overrun(usize::from(bits)))
-    }
-    fn write_i(&mut self, bits: u8, val: i64) -> Result<()> {
-        let field = crate::bit_io::signed_field(val, usize::from(bits), "SatSection signed field")?;
-        self.write_u(bits, field)
-    }
-    fn write_zero(&mut self, bits: u8) -> Result<()> {
-        self.inner
-            .write_bits(0, u32::from(bits))
-            .map_err(|_| self.overrun(usize::from(bits)))
-    }
 }
 
 // ── SatTableId discriminant ─────────────────────────────────────────────────
@@ -944,39 +887,21 @@ pub enum SatBody {
     Raw(Vec<u8>),
 }
 
-fn sat_body_serialized_len(body: &SatBody) -> usize {
+fn sat_body_bytes(body: &SatBody) -> Result<Vec<u8>> {
     match body {
-        SatBody::Raw(v) => v.len(),
+        SatBody::Raw(v) => Ok(v.clone()),
         _ => {
-            // The hardened BitWriter errors (rather than silently truncating)
-            // on overrun, so trial-encode into a buffer big enough for any
-            // legal body. Real SAT bodies are bounded by the 12-bit
-            // section_length (<4 KiB), so a stack buffer covers every valid
-            // section with no heap traffic (audit r02-O2: this used to
-            // `vec![0; 4096]` three times per `serialize_into`). An
-            // over-large constructed body falls through to a heap buffer that
-            // grows to the cap and is then rejected by the section_length
-            // guard in serialize_into — never a panic in this infallible
-            // length calc.
-            let mut stack = [0u8; SAT_BODY_STACK_BUF];
-            let mut writer = BitWriter::new(&mut stack);
-            if sat_body_write(body, &mut writer).is_ok() {
-                return writer.bits_written().div_ceil(u8::BITS as usize);
-            }
-            let mut cap = SAT_BODY_STACK_BUF * SAT_BODY_HEAP_GROWTH;
-            loop {
-                let mut tmp = vec![0u8; cap];
-                let mut writer = BitWriter::new(&mut tmp);
-                if sat_body_write(body, &mut writer).is_ok() {
-                    break writer.bits_written().div_ceil(u8::BITS as usize);
-                }
-                if cap >= MAX_TRIAL_BUF_BYTES {
-                    break cap; // pathological; serialize_into rejects it
-                }
-                cap *= SAT_BODY_HEAP_GROWTH;
-            }
+            let mut writer = BitWriter::new();
+            sat_body_write(body, &mut writer)?;
+            Ok(writer.into_vec())
         }
     }
+}
+
+/// Encoded body length; an unencodable body reports 0 here and its error is
+/// returned by `serialize_into`.
+fn sat_body_serialized_len(body: &SatBody) -> usize {
+    sat_body_bytes(body).map_or(0, |bytes| bytes.len())
 }
 
 fn sat_body_write(body: &SatBody, w: &mut BitWriter) -> Result<()> {
@@ -991,7 +916,7 @@ fn sat_body_write(body: &SatBody, w: &mut BitWriter) -> Result<()> {
     Ok(())
 }
 
-fn sat_write_position_v2(b: &PositionV2Body, w: &mut BitWriter<'_>) -> Result<()> {
+fn sat_write_position_v2(b: &PositionV2Body, w: &mut BitWriter) -> Result<()> {
     for sat in &b.satellites {
         w.write_u(SATELLITE_ID_BITS, sat.satellite_id as u64)?;
         w.write_u(TRAILING_RESERVED_BITS, sat.reserved_zero_future_use.get())?;
@@ -1039,7 +964,7 @@ fn sat_write_position_v2(b: &PositionV2Body, w: &mut BitWriter<'_>) -> Result<()
     Ok(())
 }
 
-fn sat_write_cell_fragment(b: &CellFragmentBody, w: &mut BitWriter<'_>) -> Result<()> {
+fn sat_write_cell_fragment(b: &CellFragmentBody, w: &mut BitWriter) -> Result<()> {
     for frag in &b.fragments {
         w.write_u(WORD_BITS, frag.cell_fragment_id as u64)?;
         w.write_u(1, frag.first_occurrence as u64)?;
@@ -1096,7 +1021,7 @@ fn sat_write_cell_fragment(b: &CellFragmentBody, w: &mut BitWriter<'_>) -> Resul
     Ok(())
 }
 
-fn sat_write_time_association(b: &TimeAssociationBody, w: &mut BitWriter<'_>) -> Result<()> {
+fn sat_write_time_association(b: &TimeAssociationBody, w: &mut BitWriter) -> Result<()> {
     w.write_u(ASSOCIATION_TYPE_BITS, b.association_type.to_u8() as u64)?;
     if b.association_type.to_u8() == 1 {
         if let Some(ref li) = b.leap_info {
@@ -1121,10 +1046,7 @@ fn sat_write_time_association(b: &TimeAssociationBody, w: &mut BitWriter<'_>) ->
     Ok(())
 }
 
-fn sat_write_beamhopping_time_plan(
-    b: &BeamhoppingTimePlanBody,
-    w: &mut BitWriter<'_>,
-) -> Result<()> {
+fn sat_write_beamhopping_time_plan(b: &BeamhoppingTimePlanBody, w: &mut BitWriter) -> Result<()> {
     for plan in &b.plans {
         w.write_u(WORD_BITS, plan.beamhopping_time_plan_id as u64)?;
         w.write_u(RESERVED_FIELD_BITS, plan.reserved_zero_future_use_4.get())?;
@@ -1248,7 +1170,7 @@ fn sat_write_beamhopping_time_plan(
     Ok(())
 }
 
-fn sat_write_position_v3(b: &PositionV3Body, w: &mut BitWriter<'_>) -> Result<()> {
+fn sat_write_position_v3(b: &PositionV3Body, w: &mut BitWriter) -> Result<()> {
     w.write_u(OEM_VERSION_BITS, b.oem_version_major as u64)?;
     w.write_u(OEM_VERSION_BITS, b.oem_version_minor as u64)?;
     w.write_u(YEAR_BITS, b.creation_date_year as u64)?;
@@ -2226,12 +2148,8 @@ impl Serialize for SatSection {
                 buf[body_start..body_start + v.len()].copy_from_slice(v);
             }
             _ => {
-                let body_byte_len = sat_body_serialized_len(&self.body);
-                for b in &mut buf[body_start..body_start + body_byte_len] {
-                    *b = 0;
-                }
-                let mut writer = BitWriter::new(&mut buf[body_start..body_start + body_byte_len]);
-                sat_body_write(&self.body, &mut writer)?;
+                let bytes = sat_body_bytes(&self.body)?;
+                buf[body_start..body_start + bytes.len()].copy_from_slice(&bytes);
             }
         }
         let body_end = HEADER_LEN + sat_body_serialized_len(&self.body);
@@ -2247,6 +2165,7 @@ impl crate::traits::TableDef<'_> for SatSection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
 
     fn build_sat(stid: u8, table_count: u16, body: &SatBody) -> Vec<u8> {
         let sat = SatSection::new(
@@ -3604,26 +3523,22 @@ mod tests {
 
     #[test]
     fn write_i_rejects_out_of_range_values() {
-        let mut buf = [0u8; 8];
-        let mut w = BitWriter::new(&mut buf);
+        let mut w = BitWriter::new();
         assert!(matches!(
             w.write_i(18, 1 << 17),
             Err(Error::FieldOverflow(_))
         ));
-        let mut buf = [0u8; 8];
-        let mut w = BitWriter::new(&mut buf);
+        let mut w = BitWriter::new();
         assert!(matches!(
             w.write_i(18, -(1 << 17) - 1),
             Err(Error::FieldOverflow(_))
         ));
-        let mut buf = [0u8; 8];
-        let mut w = BitWriter::new(&mut buf);
+        let mut w = BitWriter::new();
         assert!(matches!(
             w.write_i(19, 1 << 18),
             Err(Error::FieldOverflow(_))
         ));
-        let mut buf = [0u8; 8];
-        let mut w = BitWriter::new(&mut buf);
+        let mut w = BitWriter::new();
         assert!(matches!(
             w.write_i(19, -(1 << 18) - 1),
             Err(Error::FieldOverflow(_))
@@ -3632,8 +3547,7 @@ mod tests {
 
     #[test]
     fn write_i_accepts_both_boundaries() {
-        let mut buf = [0u8; 16];
-        let mut w = BitWriter::new(&mut buf);
+        let mut w = BitWriter::new();
         w.write_i(18, (1 << 17) - 1).unwrap();
         w.write_i(18, -(1 << 17)).unwrap();
         w.write_i(19, (1 << 18) - 1).unwrap();
@@ -3669,8 +3583,7 @@ mod tests {
             let body = SatBody::CellFragment(CellFragmentBody {
                 fragments: vec![frag],
             });
-            let mut buf = [0u8; 32];
-            let mut w = BitWriter::new(&mut buf);
+            let mut w = BitWriter::new();
             assert!(matches!(
                 sat_body_write(&body, &mut w),
                 Err(Error::FieldOverflow(_))
@@ -3746,11 +3659,10 @@ mod tests {
         ];
         for body in &bodies {
             let len = sat_body_serialized_len(body);
-            let mut dirty = vec![0xFFu8; len];
-            sat_body_write(body, &mut BitWriter::new(&mut dirty)).unwrap();
-            let mut clean = vec![0x00u8; len];
-            sat_body_write(body, &mut BitWriter::new(&mut clean)).unwrap();
-            assert_eq!(dirty, clean);
+            let first = sat_body_bytes(body).unwrap();
+            let second = sat_body_bytes(body).unwrap();
+            assert_eq!(first.len(), len);
+            assert_eq!(first, second);
         }
     }
 
@@ -3905,12 +3817,14 @@ mod tests {
     }
 
     #[test]
-    fn serialized_len_stops_at_the_one_mib_cap() {
-        // ~2 MiB of entries never fits the 1 MiB body cap, so the body length
-        // is the cap (1 048 576) plus the 9-byte header and 4-byte CRC.
+    fn serialized_len_is_the_encoded_length_and_an_overlong_body_is_rejected() {
         let sat = oversize_v3(67_764);
-        assert_eq!(sat.serialized_len(), 1_048_589);
-        let mut buf = vec![0u8; 1_048_589];
+        let encoded = sat_body_bytes(&sat.body).unwrap().len();
+        assert_eq!(
+            sat.serialized_len(),
+            HEADER_LEN + encoded + super::super::CRC_LEN
+        );
+        let mut buf = vec![0u8; sat.serialized_len()];
         assert!(matches!(
             sat.serialize_into(&mut buf),
             Err(Error::SectionLengthOverflow { .. })

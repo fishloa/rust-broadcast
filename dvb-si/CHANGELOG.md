@@ -30,6 +30,8 @@
 
 ### Changed
 
+- `tables::sat` writes through the shared growable `bit_io::BitWriter` (one writer); `SatSection::serialized_len` is the true encoded length, no longer clamped at a 1 MiB trial buffer (#4410).
+
 - one function (`describe`) turns an SDT entry's descriptors into a service description; `ServiceList::absorb_sdt`, `absorb_sdt_section` and `EpgStore::feed_sdt` share it (#4415).
 
 - the internal bit reader is shared: `h222_bits` is now `bit_io` and gained the signed read, seek and skip the SAT parser used, so `tables::sat` no longer carries its own reader adapter (#4410).

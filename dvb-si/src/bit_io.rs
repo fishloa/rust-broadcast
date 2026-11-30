@@ -198,6 +198,32 @@ impl BitWriter {
         self.put(u64::from(v), 1, field)
     }
 
+    /// Append `value` as an `n`-bit field.
+    pub(crate) fn write_u(&mut self, n: impl Width, value: u64) -> Result<()> {
+        self.put(value, n.width(), "bit field")
+    }
+
+    /// Append `value` as an `n`-bit two's-complement field.
+    pub(crate) fn write_i(&mut self, n: impl Width, value: i64) -> Result<()> {
+        let n = n.width();
+        self.put(
+            signed_field(value, n, "signed bit field")?,
+            n,
+            "signed bit field",
+        )
+    }
+
+    /// Append `n` zero bits.
+    pub(crate) fn write_zero(&mut self, n: impl Width) -> Result<()> {
+        self.put(0, n.width(), "zero bits")
+    }
+
+    /// Bits written so far.
+    #[cfg(test)]
+    pub(crate) fn bits_written(&self) -> usize {
+        self.inner.bits_written()
+    }
+
     /// Append whole bytes. Errors (in release builds too) when the writer is
     /// not byte aligned, instead of emitting shifted data.
     pub(crate) fn bytes(&mut self, b: &[u8]) -> Result<()> {
