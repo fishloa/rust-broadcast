@@ -20,8 +20,7 @@ fuzz_target!(|data: &[u8]| {
         DigestLimits {
             nonce_lifetime: Duration::from_secs(3600),
             nc_capacity: 65_536,
-        },
-    ) else {
+        }, jiff::Timestamp::now) else {
         return;
     };
     let headers = [("authorization", header)];

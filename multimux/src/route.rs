@@ -120,6 +120,31 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+
+/// Distinct playlist renders each HLS origin caches per stamp.
+const HLS_CACHED_RENDERS: usize = 16;
+
+static LAST_INSTANCE: AtomicU64 = AtomicU64::new(0);
+
+/// A token that differs for every origin built in this process and across
+/// restarts: the wall clock in milliseconds, forced strictly above the previous
+/// token handed out.
+fn next_instance_token() -> u64 {
+    let now_ms = u64::try_from(jiff::Timestamp::now().as_millisecond()).unwrap_or(0);
+    let mut previous = LAST_INSTANCE.load(Ordering::Relaxed);
+    loop {
+        let token = now_ms.max(previous.saturating_add(1));
+        match LAST_INSTANCE.compare_exchange_weak(
+            previous,
+            token,
+            Ordering::AcqRel,
+            Ordering::Relaxed,
+        ) {
+            Ok(_) => return token,
+            Err(actual) => previous = actual,
+        }
+    }
+}
 #[cfg(test)]
 use transmux::TrackId;
 
@@ -656,12 +681,17 @@ impl ProgramServing {
         let hold_cold_playlist = route.hold_cold_playlist;
         let warms = Arc::clone(&route.warms);
         let media_sequence_offset = epoch.seq_offset;
-        let mut builder =
-            HlsOriginConfig::new(Arc::clone(&trunk), target_duration, window_segments)
-                .with_container(container)
-                .with_media_sequence_offset(media_sequence_offset)
-                .with_discontinuity_sequence(epoch.discontinuity_sequence)
-                .with_hold_cold_playlist(hold_cold_playlist);
+        let mut builder = HlsOriginConfig::new(
+            Arc::clone(&trunk),
+            target_duration,
+            window_segments,
+            next_instance_token(),
+            HLS_CACHED_RENDERS,
+        )
+        .with_container(container)
+        .with_media_sequence_offset(media_sequence_offset)
+        .with_discontinuity_sequence(epoch.discontinuity_sequence)
+        .with_hold_cold_playlist(hold_cold_playlist);
         if program_date_time == crate::config::ProgramDateTimeSource::Arrival {
             builder = builder.with_program_date_time_arrival(Arc::new(|| {
                 jiff::Timestamp::now().as_millisecond()
@@ -694,12 +724,17 @@ impl ProgramServing {
             let track_id = transmux::TrackId::new(
                 u32::try_from(idx + SIBLING_TRACK_ID_BASE).unwrap_or(u32::MAX),
             );
-            let mut ab =
-                HlsOriginConfig::new(Arc::clone(&sibling_trunk), target_duration, window_segments)
-                    .with_container(Container::Fmp4)
-                    .with_media_sequence_offset(media_sequence_offset)
-                    .with_discontinuity_sequence(epoch.discontinuity_sequence)
-                    .with_hold_cold_playlist(hold_cold_playlist);
+            let mut ab = HlsOriginConfig::new(
+                Arc::clone(&sibling_trunk),
+                target_duration,
+                window_segments,
+                next_instance_token(),
+                HLS_CACHED_RENDERS,
+            )
+            .with_container(Container::Fmp4)
+            .with_media_sequence_offset(media_sequence_offset)
+            .with_discontinuity_sequence(epoch.discontinuity_sequence)
+            .with_hold_cold_playlist(hold_cold_playlist);
             if program_date_time == crate::config::ProgramDateTimeSource::Arrival {
                 ab = ab.with_program_date_time_arrival(Arc::new(|| {
                     jiff::Timestamp::now().as_millisecond()
@@ -1142,6 +1177,8 @@ impl ProgramServing {
                 Arc::clone(&trunk),
                 params.target_duration,
                 params.window_segments,
+                next_instance_token(),
+                HLS_CACHED_RENDERS,
             )
             .with_container(Container::WebVtt)
             .with_media_sequence_offset(params.media_sequence_offset)
@@ -6296,5 +6333,19 @@ mod program_registry_tests {
             .expect("the wait completes after the replacement")
             .unwrap();
         assert!(Arc::ptr_eq(&seen, &replacement));
+    }
+}
+
+#[cfg(test)]
+mod instance_token_tests {
+    use super::next_instance_token;
+
+    #[test]
+    fn the_instance_token_follows_the_wall_clock_and_never_repeats() {
+        let before_ms = u64::try_from(jiff::Timestamp::now().as_millisecond()).expect("after 1970");
+        let a = next_instance_token();
+        let b = next_instance_token();
+        assert!(b > a);
+        assert!(a >= before_ms);
     }
 }

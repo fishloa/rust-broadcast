@@ -107,9 +107,9 @@ fn the_digest_nonce_lifetime_is_the_callers() {
             nonce_lifetime: Duration::from_secs(10),
             nc_capacity: 16,
         },
+        move || jiff::Timestamp::from_second(clock.load(Ordering::SeqCst)).unwrap(),
     )
-    .unwrap()
-    .with_clock(move || jiff::Timestamp::from_second(clock.load(Ordering::SeqCst)).unwrap());
+    .unwrap();
     let ctx = RequestContext::new("GET", "/x");
     let header = respond(
         &v.challenge(),

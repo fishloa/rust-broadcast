@@ -7,6 +7,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- The origin engine reads no clock (#4431, #4387): `HlsOriginConfig::new` takes the per-origin `instance` token and `max_cached_renders` (the render-cache bound, `0` caches nothing); `HlsOriginConfig::with_instance`, the wall-clock `next_instance_token`, the `MAX_CACHED_RENDERS` constant and `server::BLOCKING_RELOAD_TIMEOUT` are deleted, and `playlist_reload_timeout(origin, floor)` takes the floor from the caller. `tests/it/no_clock_guard.rs` pins that no clock is read.
+
 ### Added
 
 - `server::resource`: the dynamic resource filenames, parsed and built in one

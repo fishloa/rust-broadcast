@@ -3929,6 +3929,7 @@ mod tests {
                 "hunter2",
                 OUTPUT_AUTH_REALM,
                 crate::config::DEFAULT_DIGEST_LIMITS,
+                jiff::Timestamp::now,
             )
             .expect("OS random source"),
         );
@@ -3955,6 +3956,7 @@ mod tests {
             "hunter2",
             OUTPUT_AUTH_REALM,
             crate::config::DEFAULT_DIGEST_LIMITS,
+            jiff::Timestamp::now,
         )
         .expect("OS random source");
         let challenge = verifier.challenge();
@@ -3982,6 +3984,7 @@ mod tests {
             "hunter2",
             OUTPUT_AUTH_REALM,
             crate::config::DEFAULT_DIGEST_LIMITS,
+            jiff::Timestamp::now,
         )
         .expect("OS random source");
         let challenge = verifier.challenge();
@@ -4029,12 +4032,14 @@ mod tests {
             "hunter2",
             OUTPUT_AUTH_REALM,
             crate::config::DEFAULT_DIGEST_LIMITS,
-        )
-        .expect("OS random source")
-        .with_clock(move || {
-            jiff::Timestamp::from_second(i64::try_from(clock_now.load(Ordering::SeqCst)).unwrap())
+            move || {
+                jiff::Timestamp::from_second(
+                    i64::try_from(clock_now.load(Ordering::SeqCst)).unwrap(),
+                )
                 .unwrap()
-        });
+            },
+        )
+        .expect("OS random source");
 
         let challenge = verifier.challenge();
         let authorization = respond(

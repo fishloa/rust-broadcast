@@ -39,14 +39,13 @@ fn trunk_with(segment_cap: usize) -> (Arc<Trunk>, SegmentWriter) {
 }
 
 fn origin(trunk: &Arc<Trunk>, window: usize) -> HlsOrigin {
-    HlsOrigin::new(
-        HlsOriginConfig::new(
-            Arc::clone(trunk),
-            core::time::Duration::from_secs(4),
-            nz(window),
-        )
-        .with_instance(7),
-    )
+    HlsOrigin::new(HlsOriginConfig::new(
+        Arc::clone(trunk),
+        core::time::Duration::from_secs(4),
+        nz(window),
+        7,
+        16,
+    ))
     .expect("origin builds")
 }
 
@@ -142,8 +141,9 @@ fn average_bandwidth_is_omitted_when_nothing_is_measurable() {
             Arc::clone(&trunk),
             core::time::Duration::from_secs(4),
             nz(4),
+            7,
+            16,
         )
-        .with_instance(7)
         .with_declared_bandwidth_bps(5_000_000),
     )
     .expect("origin builds");

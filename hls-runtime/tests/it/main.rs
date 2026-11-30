@@ -23,6 +23,7 @@ mod key_after_init;
 mod map_runs;
 mod master_bandwidth;
 mod master_playlist;
+mod no_clock_guard;
 #[cfg(feature = "std")]
 mod origin_codecs;
 #[cfg(feature = "std")]

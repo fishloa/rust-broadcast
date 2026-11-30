@@ -117,36 +117,6 @@ use media_plane::trunk::{PartEntry, SegmentCursor, SegmentCursorItem, SegmentEnt
 /// (`u32::MAX + 1` at most) equals it, so the first drain always happens.
 const UNDRAINED: u64 = u64::MAX;
 
-/// Process-wide high-water mark of [`next_instance_token`].
-static LAST_INSTANCE: AtomicU64 = AtomicU64::new(0);
-
-/// A token that differs for every [`HlsOrigin`] ever built, in this process
-/// **and across process restarts**: the wall clock in milliseconds, forced
-/// strictly above the previous token handed out (two origins built in the
-/// same millisecond, or after the clock stepped back, still differ). It is
-/// part of every resource name served `immutable` (see
-/// [`HlsOrigin::instance`]).
-fn next_instance_token() -> u64 {
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .and_then(|d| u64::try_from(d.as_millis()).ok())
-        .unwrap_or(0);
-    let mut previous = LAST_INSTANCE.load(Ordering::Relaxed);
-    loop {
-        let token = now_ms.max(previous.saturating_add(1));
-        match LAST_INSTANCE.compare_exchange_weak(
-            previous,
-            token,
-            Ordering::AcqRel,
-            Ordering::Relaxed,
-        ) {
-            Ok(_) => return token,
-            Err(actual) => previous = actual,
-        }
-    }
-}
-
 /// Lock `m`, recovering the guard from a poisoned mutex.
 ///
 /// Every critical section in this module leaves its data structurally
@@ -1052,105 +1022,119 @@ pub enum HlsOriginBuildError {
     /// [`HlsOriginConfig::new`]'s `target_duration` was zero:
     /// `EXT-X-TARGETDURATION` must be a positive integer (RFC 8216bis
     /// §4.4.3.1). A `Duration` is finite and non-negative by construction.
-    #[error("HlsOriginConfig::new(.., target_duration, ..) must be positive")]
+    #[error("HlsOriginConfig::new(.., target_duration, .., 7, 16) must be positive")]
     InvalidTargetDuration,
     /// [`HlsOriginConfig::with_low_latency`] was given a part target of `0`:
     /// `#EXT-X-PART-INF`'s `PART-TARGET` must be a positive duration (RFC
     /// 8216bis §4.4.3.7), and the Advance Part Limit divides by it.
     #[error(
-        "HlsOriginConfig::new(..).with_low_latency(Duration::ZERO): the part target must be positive"
+        "HlsOriginConfig::new(.., 7, 16).with_low_latency(Duration::ZERO): the part target must be positive"
     )]
     ZeroPartTarget,
     /// [`HlsOriginConfig::with_media_sequence_offset`] is so large that
     /// `offset + u32::MAX` (the largest origin sequence number) would not fit
     /// a `u64` Media Sequence Number.
     #[error(
-        "HlsOriginConfig::new(..).with_media_sequence_offset(...) leaves no room for u32 sequence numbers"
+        "HlsOriginConfig::new(.., 7, 16).with_media_sequence_offset(...) leaves no room for u32 sequence numbers"
     )]
     MediaSequenceOffsetTooLarge,
     /// [`HlsOriginConfig::with_declared_bandwidth_bps`] was given `0` or a value
     /// greater than `u32::MAX`.
     #[error(
-        "HlsOriginConfig::new(..).with_declared_bandwidth_bps(...) must be > 0 and <= u32::MAX"
+        "HlsOriginConfig::new(.., 7, 16).with_declared_bandwidth_bps(...) must be > 0 and <= u32::MAX"
     )]
     InvalidDeclaredBandwidth,
     /// An audio rendition's `group_id` is empty.
-    #[error("HlsOriginConfig::new(..).with_audio_renditions(...): group_id must be non-empty")]
+    #[error(
+        "HlsOriginConfig::new(.., 7, 16).with_audio_renditions(...): group_id must be non-empty"
+    )]
     EmptyAudioRenditionGroupId,
     /// An audio rendition's `name` is empty.
-    #[error("HlsOriginConfig::new(..).with_audio_renditions(...): name must be non-empty")]
+    #[error("HlsOriginConfig::new(.., 7, 16).with_audio_renditions(...): name must be non-empty")]
     EmptyAudioRenditionName,
     /// Two audio renditions in one group share a `NAME`.
-    #[error("HlsOriginConfig::new(..).with_audio_renditions(...): duplicate NAME in a group")]
+    #[error(
+        "HlsOriginConfig::new(.., 7, 16).with_audio_renditions(...): duplicate NAME in a group"
+    )]
     DuplicateAudioRenditionName,
     /// An audio rendition group does not have exactly one `DEFAULT=YES` member.
     #[error(
-        "HlsOriginConfig::new(..).with_audio_renditions(...): a group must have exactly one DEFAULT=YES member"
+        "HlsOriginConfig::new(.., 7, 16).with_audio_renditions(...): a group must have exactly one DEFAULT=YES member"
     )]
     AudioRenditionDefaultCount,
     /// A `DEFAULT=YES` audio rendition is not `AUTOSELECT=YES` (RFC 8216bis §4.4.6.1).
     #[error(
-        "HlsOriginConfig::new(..).with_audio_renditions(...): DEFAULT=YES requires AUTOSELECT=YES"
+        "HlsOriginConfig::new(.., 7, 16).with_audio_renditions(...): DEFAULT=YES requires AUTOSELECT=YES"
     )]
     AudioRenditionDefaultNotAutoselect,
     /// An audio rendition's `language` is empty.
-    #[error("HlsOriginConfig::new(..).with_audio_renditions(...): language must be non-empty")]
+    #[error(
+        "HlsOriginConfig::new(.., 7, 16).with_audio_renditions(...): language must be non-empty"
+    )]
     EmptyAudioRenditionLanguage,
     /// An audio rendition's `uri` is empty.
-    #[error("HlsOriginConfig::new(..).with_audio_renditions(...): uri must be non-empty")]
+    #[error("HlsOriginConfig::new(.., 7, 16).with_audio_renditions(...): uri must be non-empty")]
     EmptyAudioRenditionUri,
     /// Audio rendition groups do not all have the same members (RFC 8216bis §4.4.6.1).
     #[error(
-        "HlsOriginConfig::new(..).with_audio_renditions(...): every group must have the same members, differing only in URI and CHANNELS"
+        "HlsOriginConfig::new(.., 7, 16).with_audio_renditions(...): every group must have the same members, differing only in URI and CHANNELS"
     )]
     AudioRenditionGroupsDiffer,
     /// A subtitle rendition's `name` is empty.
-    #[error("HlsOriginConfig::new(..).with_subtitle_renditions(...): name must be non-empty")]
+    #[error(
+        "HlsOriginConfig::new(.., 7, 16).with_subtitle_renditions(...): name must be non-empty"
+    )]
     EmptySubtitleRenditionName,
     /// A subtitle rendition's `language` is empty (Apple HLS Authoring Spec 4.7).
-    #[error("HlsOriginConfig::new(..).with_subtitle_renditions(...): language must be non-empty")]
+    #[error(
+        "HlsOriginConfig::new(.., 7, 16).with_subtitle_renditions(...): language must be non-empty"
+    )]
     EmptySubtitleRenditionLanguage,
     /// A subtitle rendition's `uri` is empty.
-    #[error("HlsOriginConfig::new(..).with_subtitle_renditions(...): uri must be non-empty")]
+    #[error("HlsOriginConfig::new(.., 7, 16).with_subtitle_renditions(...): uri must be non-empty")]
     EmptySubtitleRenditionUri,
     /// Two subtitle renditions share a `NAME`.
-    #[error("HlsOriginConfig::new(..).with_subtitle_renditions(...): duplicate NAME")]
+    #[error("HlsOriginConfig::new(.., 7, 16).with_subtitle_renditions(...): duplicate NAME")]
     DuplicateSubtitleRenditionName,
     /// Two subtitle renditions share a `URI`.
-    #[error("HlsOriginConfig::new(..).with_subtitle_renditions(...): duplicate URI")]
+    #[error("HlsOriginConfig::new(.., 7, 16).with_subtitle_renditions(...): duplicate URI")]
     DuplicateSubtitleRenditionUri,
     /// A `DEFAULT=YES` subtitle rendition is not `AUTOSELECT=YES` (RFC 8216 §4.3.4.1.1).
     #[error(
-        "HlsOriginConfig::new(..).with_subtitle_renditions(...): DEFAULT=YES requires AUTOSELECT=YES"
+        "HlsOriginConfig::new(.., 7, 16).with_subtitle_renditions(...): DEFAULT=YES requires AUTOSELECT=YES"
     )]
     SubtitleRenditionDefaultNotAutoselect,
     /// More than one subtitle rendition is `DEFAULT=YES` (RFC 8216 §4.3.4.1.1).
     #[error(
-        "HlsOriginConfig::new(..).with_subtitle_renditions(...): at most one DEFAULT=YES member"
+        "HlsOriginConfig::new(.., 7, 16).with_subtitle_renditions(...): at most one DEFAULT=YES member"
     )]
     MultipleDefaultSubtitleRenditions,
     /// `subtitle_sibling_origins` is non-empty but not one per declared rendition.
     #[error(
-        "HlsOriginConfig::new(..).with_subtitle_sibling_origins(...): one origin per declared subtitle rendition"
+        "HlsOriginConfig::new(.., 7, 16).with_subtitle_sibling_origins(...): one origin per declared subtitle rendition"
     )]
     SubtitleSiblingCountMismatch,
     /// A subtitle sibling origin is not a [`Container::WebVtt`] origin.
     #[error(
-        "HlsOriginConfig::new(..).with_subtitle_sibling_origins(...): sibling must be a WebVtt origin"
+        "HlsOriginConfig::new(.., 7, 16).with_subtitle_sibling_origins(...): sibling must be a WebVtt origin"
     )]
     SubtitleSiblingNotWebVtt,
     /// A subtitle sibling's `EXT-X-TARGETDURATION` differs from this origin's
     /// (Apple HLS Authoring Spec 5.6).
     #[error(
-        "HlsOriginConfig::new(..).with_subtitle_sibling_origins(...): sibling target duration must equal this origin's"
+        "HlsOriginConfig::new(.., 7, 16).with_subtitle_sibling_origins(...): sibling target duration must equal this origin's"
     )]
     SubtitleSiblingTargetDurationMismatch,
     /// A closed-caption override's `instream_id` is not `CC1`..`CC4` or
     /// `SERVICE1`..`SERVICE63`.
-    #[error("HlsOriginConfig::new(..).with_closed_caption_overrides(...): invalid INSTREAM-ID")]
+    #[error(
+        "HlsOriginConfig::new(.., 7, 16).with_closed_caption_overrides(...): invalid INSTREAM-ID"
+    )]
     InvalidClosedCaptionInstreamId,
     /// Two closed-caption overrides name the same `INSTREAM-ID`.
-    #[error("HlsOriginConfig::new(..).with_closed_caption_overrides(...): duplicate INSTREAM-ID")]
+    #[error(
+        "HlsOriginConfig::new(.., 7, 16).with_closed_caption_overrides(...): duplicate INSTREAM-ID"
+    )]
     DuplicateClosedCaptionInstreamId,
 }
 
@@ -1468,7 +1452,7 @@ pub struct RenditionSibling {
 /// # let nz = |n: usize| NonZeroUsize::new(n).unwrap();
 /// # let trunk = Arc::new(Trunk::new(TrunkConfig::default().with_timed_capacity(nz(16)).with_sparse_capacity(nz(4)).with_segment_capacity(nz(8)).with_event_capacity(nz(4)).with_part_capacity(nz(16))));
 /// let classic_ts = HlsOrigin::new(
-///     HlsOriginConfig::new(Arc::clone(&trunk), core::time::Duration::from_secs(6), nz(4))
+///     HlsOriginConfig::new(Arc::clone(&trunk), core::time::Duration::from_secs(6), nz(4), 7, 16)
 ///         .with_container(Container::MpegTs),
 ///     // `.with_low_latency(..)` omitted entirely -> classic HLS.
 /// )
@@ -1484,7 +1468,8 @@ pub struct HlsOriginConfig {
     part_target: Option<Duration>,
     media_sequence_offset: u64,
     discontinuity_sequence: u64,
-    instance: Option<u64>,
+    instance: u64,
+    max_cached_renders: usize,
     arrival_clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
     declared_bandwidth_bps: Option<u64>,
     audio_renditions: Vec<AudioRenditionDecl>,
@@ -1504,13 +1489,21 @@ impl HlsOriginConfig {
     /// §4.4.3.1) and how many closed segments the playlist advertises
     /// `window_segments` (independent of
     /// [`media_plane::trunk::TrunkConfig::segment_capacity`], the `Trunk`'s own
-    /// retention bound) — and every optional setting at its default. Pass it to
-    /// [`HlsOrigin::new`].
+    /// retention bound), the per-origin [`HlsOrigin::instance`] token
+    /// `instance` and the bound `max_cached_renders` on distinct renders cached
+    /// per stamp (`0` caches none) — and every optional setting at its default.
+    /// Pass it to [`HlsOrigin::new`].
+    ///
+    /// `instance` must differ for every origin whose resource names a client
+    /// may still hold (across restarts too): the engine reads no clock, so
+    /// the caller derives it.
     #[must_use]
     pub fn new(
         trunk: Arc<Trunk>,
         target_duration: Duration,
         window_segments: NonZeroUsize,
+        instance: u64,
+        max_cached_renders: usize,
     ) -> Self {
         HlsOriginConfig {
             trunk,
@@ -1520,7 +1513,8 @@ impl HlsOriginConfig {
             part_target: None,
             media_sequence_offset: 0,
             discontinuity_sequence: 0,
-            instance: None,
+            instance,
+            max_cached_renders,
             arrival_clock: None,
             declared_bandwidth_bps: None,
             audio_renditions: Vec::new(),
@@ -1599,21 +1593,12 @@ impl HlsOriginConfig {
         self
     }
 
-    /// Override the per-origin [`HlsOrigin::instance`] token (default: a fresh
-    /// wall-clock-seeded one per build). For deterministic tests and for an
-    /// embedder that wants names stable across a rebuild it knows is the
-    /// *same* media.
-    pub fn with_instance(mut self, token: u64) -> Self {
-        self.instance = Some(token);
-        self
-    }
-
     /// Configure an **arrival** wall-clock source for `#EXT-X-PROGRAM-DATE-TIME`
     /// (Apple authoring 8.4 MUST — PDT present in live playlists). `clock`
     /// returns Unix epoch milliseconds; it is invoked **at most once** over the
     /// origin's lifetime (to stamp the first drained segment), never per
     /// request, so the caller supplies whatever wall clock it wants (e.g. a
-    /// closure over `std::time::SystemTime` or a test counter) without the
+    /// closure over the host clock or a test counter) without the
     /// sans-IO engine touching a clock itself. When omitted (the default) no
     /// arrival source is used and PDTs come only from an explicit trunk
     /// `time_anchor` (B1); when both are absent no PDT is emitted.
@@ -1771,10 +1756,6 @@ struct RenderCache {
     entries: HashMap<RenderKey, RenderCell>,
 }
 
-/// Bound on distinct renders cached per stamp, so a client cannot grow the
-/// cache by varying a request field.
-const MAX_CACHED_RENDERS: usize = 16;
-
 /// The LL-HLS origin [`ServedEgress`]: renders playlists and resolves
 /// blocking-reload/part-availability requests for one stream, backed by a
 /// shared [`Trunk`]. See this module's own doc for exactly what comes
@@ -1848,6 +1829,7 @@ pub struct HlsOrigin {
     media_sequence_offset: u64,
     /// See [`Self::instance`].
     instance: u64,
+    max_cached_renders: usize,
     /// Optional arrival wall-clock source (see
     /// [`HlsOriginConfig::with_program_date_time_arrival`]). `None` => no arrival
     /// source.
@@ -1982,7 +1964,8 @@ impl HlsOrigin {
             part_target: config.part_target,
             part_target_override_ns: AtomicU64::new(0),
             media_sequence_offset: config.media_sequence_offset,
-            instance: config.instance.unwrap_or_else(next_instance_token),
+            instance: config.instance,
+            max_cached_renders: config.max_cached_renders,
             arrival_clock: config.arrival_clock,
             arrival_origin: Mutex::new(None),
             declared_bandwidth_bps: config.declared_bandwidth_bps,
@@ -3152,7 +3135,7 @@ impl HlsOrigin {
             }
             match cache.entries.get(&key) {
                 Some(cell) => Arc::clone(cell),
-                None if cache.entries.len() >= MAX_CACHED_RENDERS => return render(),
+                None if cache.entries.len() >= self.max_cached_renders => return render(),
                 None => {
                     let cell = Arc::new(OnceLock::new());
                     cache.entries.insert(key, Arc::clone(&cell));
@@ -4232,22 +4215,16 @@ fn relative_playlist_uri(from: &str, to: &str) -> String {
     }
 }
 
-/// Upper bound on how long a blocking playlist reload waits before giving up —
-/// the floor used by [`playlist_reload_timeout`] when no Target Duration is
-/// published yet (RFC 8216bis section 6.2.5.2).
-pub const BLOCKING_RELOAD_TIMEOUT: Duration = Duration::from_secs(5);
-
 /// RFC 8216bis section 6.2.5.2: a Server "that cannot provide the requested
 /// Playlist after blocking for more than three Target Durations SHOULD return
 /// Service Unavailable".
 pub const BLOCKING_RELOAD_TARGET_DURATIONS: u32 = 3;
 
 /// How long a Playlist blocking reload waits on an origin: three of its
-/// published Target Durations, never less than [`BLOCKING_RELOAD_TIMEOUT`]
-/// (which also covers the time before the first segment fixes a target).
-pub fn playlist_reload_timeout(origin: &HlsOrigin) -> Duration {
-    (origin.published_target_duration() * BLOCKING_RELOAD_TARGET_DURATIONS)
-        .max(BLOCKING_RELOAD_TIMEOUT)
+/// published Target Durations, never less than the caller's `floor` (which
+/// also covers the time before the first segment fixes a target).
+pub fn playlist_reload_timeout(origin: &HlsOrigin, floor: Duration) -> Duration {
+    (origin.published_target_duration() * BLOCKING_RELOAD_TARGET_DURATIONS).max(floor)
 }
 
 #[cfg(test)]
@@ -4306,9 +4283,10 @@ mod tests {
                 Arc::clone(&trunk),
                 core::time::Duration::from_secs(4),
                 nz(4),
+                7,
+                16,
             )
-            .with_low_latency(Duration::from_millis(500))
-            .with_instance(7),
+            .with_low_latency(Duration::from_millis(500)),
         )
         .expect("valid configuration");
         origin.set_init(vec![0xAAu8; 8]);
@@ -4346,8 +4324,7 @@ mod tests {
                 .with_part_capacity(nz(64)),
         );
         let offset = HlsOrigin::new(
-            HlsOriginConfig::new(trunk, core::time::Duration::from_secs(4), nz(4))
-                .with_instance(7)
+            HlsOriginConfig::new(trunk, core::time::Duration::from_secs(4), nz(4), 7, 16)
                 .with_media_sequence_offset(100),
         )
         .expect("valid configuration");
@@ -4402,12 +4379,13 @@ mod tests {
         )
     }
 
-    // Audit 20 finding 52 (#2863): `MAX_CACHED_RENDERS` bounds the per-stamp
+    // Audit 20 finding 52 (#2863): `max_cached_renders` bounds the per-stamp
     // render cache; the one past the bound is rendered but not retained.
     #[test]
     fn render_cache_does_not_grow_past_max_cached_renders() {
+        const RENDER_CACHE_BOUND: usize = 16;
         let (_trunk, origin, _writer) = make_origin();
-        for i in 0..=MAX_CACHED_RENDERS {
+        for i in 0..=RENDER_CACHE_BOUND {
             let key = RenderKey::Media {
                 track_id: TrackId::new(i as u32 + 1),
                 skip: None,
@@ -4419,8 +4397,8 @@ mod tests {
         }
         assert_eq!(
             locked(&origin.render_cache).entries.len(),
-            MAX_CACHED_RENDERS,
-            "the first {MAX_CACHED_RENDERS} renders are cached, the rest are not"
+            RENDER_CACHE_BOUND,
+            "the first {RENDER_CACHE_BOUND} renders are cached, the rest are not"
         );
     }
 
@@ -4558,9 +4536,10 @@ mod tests {
                 Arc::clone(&trunk),
                 core::time::Duration::from_secs(4),
                 nz(4),
+                7,
+                16,
             )
             .with_low_latency(Duration::from_millis(500))
-            .with_instance(7)
             .with_hold_cold_playlist(hold),
         )
         .expect("valid configuration");
@@ -4613,6 +4592,8 @@ mod tests {
             trunk,
             core::time::Duration::from_secs(4),
             nz(4),
+            7,
+            16,
         ))
         .expect("valid configuration");
         assert!(origin.hold_cold_playlist);
@@ -4688,9 +4669,10 @@ mod tests {
                 Arc::clone(&trunk),
                 core::time::Duration::from_secs(4),
                 nz(4),
+                7,
+                16,
             )
             .with_low_latency(Duration::from_millis(500))
-            .with_instance(7)
             .with_hold_cold_playlist(true),
         )
         .expect("valid configuration");
@@ -5386,6 +5368,8 @@ mod tests {
             trunk,
             Duration::from_millis(2500),
             nz(4),
+            7,
+            16,
         ))
         .expect("valid configuration");
         assert_eq!(origin.published_target_duration(), Duration::from_secs(3));
@@ -5567,12 +5551,14 @@ mod tests {
             Arc::clone(&trunk),
             core::time::Duration::from_secs(4),
             nz(4),
+            7,
+            16,
         )
         .with_container(container);
         if let Some(ms) = low_latency_ms {
             config = config.with_low_latency(Duration::from_millis(u64::from(ms)));
         }
-        let origin = HlsOrigin::new(config.with_instance(7)).expect("valid configuration");
+        let origin = HlsOrigin::new(config).expect("valid configuration");
         (trunk, origin, writer)
     }
 
@@ -6030,6 +6016,8 @@ mod tests {
             Arc::clone(&trunk),
             core::time::Duration::from_secs(0),
             nz(4),
+            7,
+            16,
         )) {
             Err(e) => assert_eq!(e, HlsOriginBuildError::InvalidTargetDuration),
             Ok(_) => panic!("expected an error: target_duration_secs must be positive"),
@@ -6039,6 +6027,8 @@ mod tests {
                 Arc::clone(&trunk),
                 core::time::Duration::from_secs(4),
                 nz(4),
+                7,
+                16,
             )
             .with_low_latency(Duration::ZERO),
         ) {
