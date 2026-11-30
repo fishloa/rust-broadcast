@@ -230,6 +230,18 @@ test = false
 doc  = false
 
 [[bin]]
+name = "rtp_payload"
+path = "fuzz_targets/rtp_payload.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "rtp_reorder"
+path = "fuzz_targets/rtp_reorder.rs"
+test = false
+doc  = false
+
+[[bin]]
 name = "st12_1"
 path = "fuzz_targets/st12_1.rs"
 test = false

@@ -6,10 +6,11 @@
 use broadcast_core::error::BufferTooShort;
 use broadcast_core::{Parse, Serialize};
 use rist_runtime::{
-    Error, GenericNack, NackFci, ReportPart, RistReceiverCompound, RistSenderCompound, RttEcho,
-    RttEchoKind, UnknownPacket,
+    Error, ReportPart, RistReceiverCompound, RistSenderCompound, RttEcho, RttEchoKind,
+    UnknownPacket,
 };
 use rtp_packet::Ssrc;
+use rtp_packet::rtcp::{GenericNack, NackFci, RtcpPadding};
 use rtp_packet::rtcp::{ReceiverReport, SenderReport};
 
 /// Common-header length in bytes (RFC 3550 §6.4.1).
@@ -321,10 +322,10 @@ fn hand_built_padded_nack_padding_survives_a_dirty_buffer() {
         report_padding: vec![],
         cname: String::from(CNAME),
         nacks: vec![GenericNack {
-            ssrc_sender: SSRC,
-            ssrc_media: SSRC,
-            nacks: vec![NackFci { pid: 100, blp: 0 }],
-            padding: vec![1, 2, 3],
+            sender_ssrc: Ssrc::new(SSRC),
+            media_ssrc: Ssrc::new(SSRC),
+            entries: vec![NackFci { pid: 100, blp: 0 }],
+            padding: Some(RtcpPadding::from_octets(vec![1, 2, 3, 4]).unwrap()),
         }],
         range_nacks: vec![],
         rtt_echo: None,
@@ -429,13 +430,13 @@ fn a_sender_keeps_unmodelled_nacks_verbatim() {
     let mut compound_bytes = sr_bytes(&[]);
     compound_bytes.extend_from_slice(&sdes_bytes());
     let nack = GenericNack {
-        ssrc_sender: SSRC,
-        ssrc_media: SSRC,
-        nacks: vec![NackFci {
+        sender_ssrc: Ssrc::new(SSRC),
+        media_ssrc: Ssrc::new(SSRC),
+        entries: vec![NackFci {
             pid: 100,
             blp: 0xABCD,
         }],
-        padding: vec![],
+        padding: None,
     }
     .try_to_bytes()
     .unwrap();

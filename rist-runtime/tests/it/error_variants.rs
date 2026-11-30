@@ -1,7 +1,8 @@
 use broadcast_core::error::BufferTooShort;
 use broadcast_core::{Parse, Serialize};
-use rist_runtime::{Error, GenericNack, ReportPart, RistSenderCompound, RttEcho, RttEchoKind};
+use rist_runtime::{Error, ReportPart, RistSenderCompound, RttEcho, RttEchoKind};
 use rtp_packet::Ssrc;
+use rtp_packet::rtcp::GenericNack;
 use rtp_packet::rtcp::SenderReport;
 
 fn echo() -> RttEcho {
@@ -36,7 +37,7 @@ fn compound(rtt_echo: Option<RttEcho>, cname: &str) -> RistSenderCompound {
 fn a_two_byte_nack_is_a_missing_common_header() {
     assert_eq!(
         GenericNack::parse(&[0x81, 0xCD]).unwrap_err(),
-        Error::BufferTooShort(BufferTooShort {
+        rtp_packet::rtcp::Error::BufferTooShort(BufferTooShort {
             need: 4,
             have: 2,
             what: "RTCP common header",
@@ -48,7 +49,7 @@ fn a_two_byte_nack_is_a_missing_common_header() {
 fn a_nack_with_a_receiver_report_packet_type_is_an_invalid_packet_type() {
     assert_eq!(
         GenericNack::parse(&[0x81, 0xC9, 0x00, 0x03]).unwrap_err(),
-        Error::InvalidPacketType {
+        rtp_packet::rtcp::Error::InvalidPacketType {
             expected: 205,
             got: 0xC9,
         }

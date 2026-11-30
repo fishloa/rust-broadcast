@@ -4,7 +4,6 @@
 //! Everything here is a pure function of the datagrams and the caller's `now_us`.
 
 use crate::ConnId;
-use alloc::collections::BTreeMap;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 use core::net::{IpAddr, SocketAddr};
@@ -12,8 +11,8 @@ use core::time::Duration;
 
 use broadcast_common::stage::Timestamp;
 use broadcast_core::Parse;
-use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE};
-use rtp_packet::{RtpPacket, SeqValidity, SeqVerdict};
+use rtp_packet::payload::mp2t::{self, SyncCheck};
+use rtp_packet::{ReorderBuffer, RtpPacket, SeqValidity, SeqVerdict};
 
 use url::{Host, Url};
 
@@ -22,19 +21,6 @@ use crate::srt::SrtCallerConfig;
 use crate::udp::{DatagramStats, SSRC_PROBATION, UdpConfig};
 use crate::{Action, Error};
 use broadcast_common::net::{JoinMismatch, MulticastJoin, UdpOptions};
-
-/// RFC 3551 Table 5: static payload type 33 is MP2T, the only RTP payload this source plays.
-pub(crate) const RTP_PAYLOAD_TYPE_MP2T: u8 = 33;
-
-/// `true` when `payload` is a non-empty whole number of TS packets that each start with the sync
-/// byte.
-pub(crate) fn is_aligned_ts(payload: &[u8]) -> bool {
-    !payload.is_empty()
-        && payload.len().is_multiple_of(TS_PACKET_SIZE)
-        && payload
-            .chunks_exact(TS_PACKET_SIZE)
-            .all(|p| p[0] == TS_SYNC_BYTE)
-}
 
 struct Held {
     arrived: Timestamp,
@@ -55,9 +41,7 @@ pub(crate) struct Ingest {
     wait: Duration,
     ssrc: Option<u32>,
     candidate: Option<Candidate>,
-    next_seq: u16,
-    next_ext: u64,
-    held: BTreeMap<u64, Held>,
+    buffer: ReorderBuffer<Held>,
     held_bytes: usize,
     validity: SeqValidity,
     stats: DatagramStats,
@@ -88,9 +72,7 @@ impl Ingest {
             wait: config.reorder_wait,
             ssrc: None,
             candidate: None,
-            next_seq: 0,
-            next_ext: 0,
-            held: BTreeMap::new(),
+            buffer: ReorderBuffer::new(),
             held_bytes: 0,
             validity: SeqValidity::default(),
             stats: DatagramStats::default(),
@@ -106,7 +88,7 @@ impl Ingest {
     pub(crate) fn reset(&mut self) {
         self.ssrc = None;
         self.candidate = None;
-        self.held.clear();
+        self.buffer.clear_held();
         self.held_bytes = 0;
         self.validity = SeqValidity::default();
         self.discontinuity = false;
@@ -117,7 +99,7 @@ impl Ingest {
         let mut out = Vec::new();
         if self.rtp {
             self.push_rtp(datagram, now_us, &mut out);
-        } else if is_aligned_ts(datagram) {
+        } else if mp2t::is_aligned_ts(datagram, SyncCheck::Every) {
             out.push(datagram.to_vec());
         } else {
             self.stats.malformed = self.stats.malformed.saturating_add(1);
@@ -143,7 +125,7 @@ impl Ingest {
 
     pub(crate) fn poll(&mut self, now_us: u64) -> Released {
         let mut out = Vec::new();
-        while let Some((&ext, oldest)) = self.held.first_key_value() {
+        while let Some((ext, oldest)) = self.buffer.first_held() {
             let waited = Timestamp::from_micros(now_us).saturating_sub(oldest.arrived);
             if waited < self.wait {
                 break;
@@ -155,7 +137,7 @@ impl Ingest {
     }
 
     pub(crate) fn next_deadline(&self) -> Option<Timestamp> {
-        let oldest = self.held.values().map(|h| h.arrived).min()?;
+        let oldest = self.buffer.held().map(|h| h.arrived).min()?;
         oldest.checked_add(self.wait)
     }
 
@@ -172,7 +154,9 @@ impl Ingest {
             self.stats.malformed = self.stats.malformed.saturating_add(1);
             return;
         };
-        if packet.payload_type != RTP_PAYLOAD_TYPE_MP2T || !is_aligned_ts(packet.payload) {
+        if packet.payload_type != mp2t::PAYLOAD_TYPE
+            || !mp2t::is_aligned_ts(packet.payload, SyncCheck::Every)
+        {
             self.stats.malformed = self.stats.malformed.saturating_add(1);
             return;
         }
@@ -180,14 +164,14 @@ impl Ingest {
         let ssrc = packet.ssrc.get();
         if self.ssrc.is_none() {
             self.ssrc = Some(ssrc);
-            self.next_seq = seq;
+            self.buffer.set_expected(seq);
             self.validity.new_source(seq);
         } else if self.ssrc == Some(ssrc) {
             self.candidate = None;
         } else if self.adopt(ssrc, seq) {
             self.resync();
             self.ssrc = Some(ssrc);
-            self.next_seq = seq;
+            self.buffer.set_expected(seq);
             self.validity.new_source(seq);
         } else {
             self.stats.late = self.stats.late.saturating_add(1);
@@ -200,18 +184,17 @@ impl Ingest {
             }
             SeqVerdict::Valid { restarted: true } => {
                 self.resync();
-                self.next_seq = seq;
-                self.next_ext = 0;
+                self.buffer.set_expected(seq);
                 self.validity.new_source(seq);
             }
             _ => {}
         }
-        let delta = i64::from(seq.wrapping_sub(self.next_seq) as i16);
+        let delta = self.buffer.distance(seq);
         let window = i64::try_from(self.window).unwrap_or(i64::MAX);
         if delta < 0 {
             if -delta > window {
                 self.resync();
-                self.next_seq = seq;
+                self.buffer.set_expected(seq);
                 self.deliver(packet.payload, out);
             } else {
                 self.stats.late = self.stats.late.saturating_add(1);
@@ -219,7 +202,7 @@ impl Ingest {
             return;
         }
         if delta == 0 {
-            let filled_gap = !self.held.is_empty();
+            let filled_gap = self.buffer.held_len() != 0;
             self.deliver(packet.payload, out);
             if filled_gap {
                 self.stats.reordered = self.stats.reordered.saturating_add(1);
@@ -228,32 +211,28 @@ impl Ingest {
             return;
         }
         if delta > window {
-            let target = self
-                .next_ext
-                .saturating_add(u64::try_from(delta).unwrap_or(0));
+            let target = self.buffer.ext_ahead(delta);
             self.give_up_all(out);
             self.skip_to(target);
-            self.next_seq = seq;
+            self.buffer.set_expected(seq);
             self.deliver(packet.payload, out);
             return;
         }
-        let ext = self
-            .next_ext
-            .saturating_add(u64::try_from(delta).unwrap_or(0));
-        if self.held.contains_key(&ext) {
+        let ext = self.buffer.ext_ahead(delta);
+        if self.buffer.holds(delta) {
             self.stats.duplicates = self.stats.duplicates.saturating_add(1);
             return;
         }
         if self.held_bytes.saturating_add(packet.payload.len()) > self.window_bytes {
             self.give_up_all(out);
             self.skip_to(ext);
-            self.next_seq = seq;
+            self.buffer.set_expected(seq);
             self.deliver(packet.payload, out);
             return;
         }
         self.held_bytes = self.held_bytes.saturating_add(packet.payload.len());
-        self.held.insert(
-            ext,
+        self.buffer.hold(
+            delta,
             Held {
                 arrived: Timestamp::from_micros(now_us),
                 payload: packet.payload.to_vec(),
@@ -263,25 +242,20 @@ impl Ingest {
 
     fn deliver(&mut self, payload: &[u8], out: &mut Vec<Vec<u8>>) {
         out.push(payload.to_vec());
-        self.next_ext = self.next_ext.saturating_add(1);
-        self.next_seq = self.next_seq.wrapping_add(1);
+        self.buffer.advance();
     }
 
     fn drain(&mut self, out: &mut Vec<Vec<u8>>) {
-        while let Some(entry) = self.held.first_entry() {
-            if *entry.key() != self.next_ext {
-                break;
-            }
-            let held = entry.remove();
-            self.held_bytes = self.held_bytes.saturating_sub(held.payload.len());
+        let held_bytes = &mut self.held_bytes;
+        self.buffer.drain(|held| {
+            *held_bytes = held_bytes.saturating_sub(held.payload.len());
             out.push(held.payload);
-            self.next_ext = self.next_ext.saturating_add(1);
-            self.next_seq = self.next_seq.wrapping_add(1);
-        }
+        });
     }
 
     fn skip_to(&mut self, ext: u64) {
-        let gap = ext.saturating_sub(self.next_ext);
+        let skipped = self.buffer.skip_to(ext);
+        let gap = skipped.lost();
         self.stats.lost = self.stats.lost.saturating_add(gap);
         if gap > 0 {
             // One report per skipped run, with the first sequence number and
@@ -292,22 +266,18 @@ impl Ingest {
                     broadcast_core::damage::Severity::Degraded,
                     "RTP packet run (reorder buffer skipped)",
                 )
-                .with_ordinal(self.next_ext)
+                .with_ordinal(skipped.from_ext)
                 .at_media_time(broadcast_core::damage::MediaTimeRange::new(
                     RTP_TIMESCALE,
-                    i64::try_from(self.next_ext).unwrap_or(i64::MAX),
-                    i64::try_from(ext).unwrap_or(i64::MAX),
+                    i64::try_from(skipped.from_ext).unwrap_or(i64::MAX),
+                    i64::try_from(skipped.to_ext).unwrap_or(i64::MAX),
                 )),
             );
         }
-        self.next_ext = ext;
-        self.next_seq = self
-            .next_seq
-            .wrapping_add(u16::try_from(gap & u64::from(u16::MAX)).unwrap_or(0));
     }
 
     fn give_up_all(&mut self, out: &mut Vec<Vec<u8>>) {
-        while let Some((&first, _)) = self.held.first_key_value() {
+        while let Some((first, _)) = self.buffer.first_held() {
             self.skip_to(first);
             self.drain(out);
         }
@@ -336,9 +306,8 @@ impl Ingest {
     }
 
     fn resync(&mut self) {
-        self.held.clear();
+        self.buffer.restart(self.buffer.expected());
         self.held_bytes = 0;
-        self.next_ext = 0;
         self.stats.resyncs = self.stats.resyncs.saturating_add(1);
         self.discontinuity = true;
     }
@@ -564,6 +533,7 @@ impl Datagram {
 mod tests {
     use super::*;
     use broadcast_core::Serialize;
+    use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE};
     use rtp_packet::Ssrc;
 
     const SSRC_A: u32 = 0xA1A1_A1A1;
@@ -578,7 +548,7 @@ mod tests {
     fn rtp(seq: u16, ssrc: u32, payload: &[u8]) -> Vec<u8> {
         let packet = RtpPacket {
             marker: false,
-            payload_type: RTP_PAYLOAD_TYPE_MP2T,
+            payload_type: mp2t::PAYLOAD_TYPE,
             sequence_number: seq.into(),
             timestamp: u32::from(seq) * 90,
             ssrc: Ssrc::new(ssrc),
@@ -629,7 +599,7 @@ mod tests {
     fn a_packet_exactly_the_window_behind_is_late_and_one_further_resyncs() {
         let mut ingest = ingest(8);
         push_run(&mut ingest, 100, 11, SSRC_A);
-        assert_eq!(ingest.next_seq, 111);
+        assert_eq!(ingest.buffer.expected(), 111);
         let body = payload();
         let late = ingest.push(&rtp(103, SSRC_A, &body), 0);
         assert!(late.payloads.is_empty());
@@ -668,11 +638,11 @@ mod tests {
         push_run(&mut ingest, 100, 11, SSRC_A);
         let body = payload();
         ingest.push(&rtp(112, SSRC_A, &body), 0);
-        assert!(!ingest.held.is_empty());
+        assert!(ingest.buffer.held_len() != 0);
         ingest.reset();
         assert_eq!(ingest.ssrc, None);
         assert!(ingest.candidate.is_none());
-        assert!(ingest.held.is_empty());
+        assert!(ingest.buffer.held_len() == 0);
         assert_eq!(ingest.held_bytes, 0);
         assert_eq!(ingest.validity, SeqValidity::default());
     }

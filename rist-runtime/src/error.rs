@@ -97,7 +97,7 @@ pub enum Error {
 
     /// An error from the underlying `rtp_packet::rtcp` module.
     #[error(transparent)]
-    Rtcp(#[from] rtp_packet::rtcp::Error),
+    Rtcp(rtp_packet::rtcp::Error),
 
     /// A length or count did not fit the wire field it is written to
     /// (#1129): a serializer that narrowed a `usize` with `as u16` (or
@@ -112,6 +112,26 @@ impl From<rtp_packet::rtcp::PaddingCountError> for Error {
         Error::InvalidPaddingCount {
             count: e.count,
             body: e.body,
+        }
+    }
+}
+
+impl From<rtp_packet::rtcp::Error> for Error {
+    fn from(e: rtp_packet::rtcp::Error) -> Self {
+        use rtp_packet::rtcp::Error as Rtcp;
+        match e {
+            Rtcp::InvalidValue(v) if v.field == "rtcp_version" => {
+                Error::UnsupportedVersion(broadcast_core::error::UnsupportedVersion {
+                    what: "RTCP",
+                    found: v.value as u8,
+                })
+            }
+            Rtcp::BufferTooShort(b) => Error::BufferTooShort(b),
+            Rtcp::OutputBufferTooSmall(o) => Error::OutputBufferTooSmall(o),
+            Rtcp::InvalidPaddingCount(p) => p.into(),
+            Rtcp::InvalidFmt { expected, got } => Error::InvalidFmt { expected, got },
+            Rtcp::InvalidPacketType { expected, got } => Error::InvalidPacketType { expected, got },
+            other => Error::Rtcp(other),
         }
     }
 }

@@ -15,12 +15,13 @@ use std::path::PathBuf;
 
 use broadcast_bitstream::aac_asc::AudioSpecificConfig;
 use broadcast_core::Parse;
+use broadcast_smooth::FourCc;
 use broadcast_smooth::{SmoothManifest, StreamType};
 use isobmff::box_types::parse_box;
 use isobmff::smooth::TFXD_UUID;
 use test_harness::collect::Collected as Media;
 use transmux::pipeline::{CodecConfig, build_init_segment};
-use transmux::smooth::{FOURCC_AACL, FOURCC_H264, SmoothPackager};
+use transmux::smooth::SmoothPackager;
 use transmux::track_spec_from_quality_level;
 
 fn timescale(value: u32) -> Timescale {
@@ -168,7 +169,7 @@ fn codec_signalling_correct() {
     // Video: FourCC H264 + CodecPrivateData (already hex-decoded by the
     // parser) = start-code SPS+PPS whose SPS matches the demuxed track, and
     // whose bitrate matches what the packager computed.
-    assert_eq!(video_ql.four_cc, FOURCC_H264);
+    assert_eq!(video_ql.four_cc, FourCc::H264.name());
     assert!(video_ql.bitrate > 0, "video bitrate must be positive");
     let cpd = &video_ql.codec_private_data;
     assert_eq!(
@@ -190,7 +191,7 @@ fn codec_signalling_correct() {
     );
 
     // Audio: FourCC AACL + CodecPrivateData == demuxed ASC bytes, bitrate positive.
-    assert_eq!(audio_ql.four_cc, FOURCC_AACL);
+    assert_eq!(audio_ql.four_cc, FourCc::Aacl.name());
     assert!(audio_ql.bitrate > 0, "audio bitrate must be positive");
     let want_asc = demuxed_asc(media);
     assert_eq!(

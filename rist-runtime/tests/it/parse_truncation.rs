@@ -6,7 +6,8 @@
 use broadcast_core::Parse;
 use broadcast_core::Serialize;
 use broadcast_core::error::BufferTooShort;
-use rist_runtime::{Error, GenericNack, NackFci, PacketRange, RangeNack, RttEcho};
+use rist_runtime::{Error, PacketRange, RangeNack, RttEcho};
+use rtp_packet::rtcp::{GenericNack, NackFci};
 
 const PT_RTPFB: u8 = 205;
 const PT_APP: u8 = 204;
@@ -52,13 +53,17 @@ fn buffer_too_short(need: usize, have: usize, what: &'static str) -> Error {
     Error::BufferTooShort(BufferTooShort { need, have, what })
 }
 
+fn rtcp_too_short(need: usize, have: usize, what: &'static str) -> rtp_packet::rtcp::Error {
+    rtp_packet::rtcp::Error::BufferTooShort(BufferTooShort { need, have, what })
+}
+
 #[test]
 fn every_truncation_of_a_generic_nack_is_a_buffer_too_short() {
     let bytes = generic_nack_bytes();
     for n in 0..bytes.len() {
         let parsed = GenericNack::parse(&bytes[..n]);
         assert!(
-            matches!(parsed, Err(Error::BufferTooShort(_))),
+            matches!(parsed, Err(rtp_packet::rtcp::Error::BufferTooShort(_))),
             "n={n}: {parsed:?}"
         );
     }
@@ -93,7 +98,7 @@ fn every_truncation_of_an_rtt_echo_is_a_buffer_too_short() {
 fn a_header_only_prefix_names_the_claimed_length() {
     assert_eq!(
         GenericNack::parse(&generic_nack_bytes()[..4]).unwrap_err(),
-        buffer_too_short(16, 4, "Generic NACK")
+        rtcp_too_short(16, 4, "Generic NACK")
     );
     assert_eq!(
         RangeNack::parse(&range_nack_bytes()[..4]).unwrap_err(),
@@ -113,7 +118,7 @@ fn a_length_field_of_one_is_below_every_minimum() {
     nack.extend_from_slice(&[0; 4]);
     assert_eq!(
         GenericNack::parse(&nack).unwrap_err(),
-        buffer_too_short(12, 8, "Generic NACK")
+        rtcp_too_short(12, 8, "Generic NACK")
     );
 
     let mut range_nack = vec![2 << 6, PT_APP, 0, 1];
@@ -137,7 +142,7 @@ fn a_length_field_of_one_is_below_every_minimum() {
 fn a_length_field_of_zero_is_below_every_minimum() {
     assert_eq!(
         GenericNack::parse(&[(2 << 6) | 1, PT_RTPFB, 0, 0]).unwrap_err(),
-        buffer_too_short(12, 4, "Generic NACK")
+        rtcp_too_short(12, 4, "Generic NACK")
     );
     assert_eq!(
         RangeNack::parse(&[2 << 6, PT_APP, 0, 0]).unwrap_err(),
@@ -155,7 +160,7 @@ fn a_prefix_below_the_common_header_names_four_bytes() {
     for n in 0..4usize {
         assert_eq!(
             GenericNack::parse(&generic_nack_bytes()[..n]).unwrap_err(),
-            common_header(4, n)
+            rtcp_too_short(4, n, "RTCP common header")
         );
         assert_eq!(
             RangeNack::parse(&range_nack_bytes()[..n]).unwrap_err(),
@@ -179,7 +184,7 @@ fn a_padded_nack_whose_count_eats_the_ssrcs_is_buffer_too_short() {
     assert_eq!(nack.len(), 16);
     assert_eq!(
         GenericNack::parse(&nack).unwrap_err(),
-        buffer_too_short(12, 8, "Generic NACK")
+        rtcp_too_short(12, 8, "Generic NACK")
     );
 
     let mut range_nack = vec![(2 << 6) | 0x20, PT_APP, 0, 3];
@@ -201,7 +206,7 @@ fn trailing_bytes_beyond_the_length_field_are_ignored() {
         let mut bytes = generic_nack_bytes();
         bytes.extend_from_slice(extra);
         let parsed = GenericNack::parse(&bytes).unwrap();
-        assert_eq!(parsed.nacks, vec![NackFci { pid: 100, blp: 0 }]);
+        assert_eq!(parsed.entries, vec![NackFci { pid: 100, blp: 0 }]);
         assert_eq!(parsed.try_to_bytes().unwrap(), generic_nack_bytes());
 
         let mut bytes = range_nack_bytes();

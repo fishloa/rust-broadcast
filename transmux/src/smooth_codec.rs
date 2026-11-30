@@ -42,11 +42,11 @@ use broadcast_smooth::{QualityLevel, StreamType};
 use crate::error::{Error as CrateError, Result as CrateResult};
 use crate::pipeline::{CodecConfig, SubtitleFormat, TrackSpec};
 use crate::rtp_sdp::aac_config_from_asc_bytes;
-use crate::smooth::{FOURCC_AACH, FOURCC_AACL, FOURCC_AVC1, FOURCC_H264};
 use broadcast_bitstream::aac_asc::{ChannelConfiguration, SamplingFrequencyIndex};
 use broadcast_bitstream::annexb::iter_annexb_nals;
 use broadcast_bitstream::nal::{AVC_NAL_PPS, AVC_NAL_SPS, NalCodec, nal_unit_type};
 use broadcast_bitstream::nalu_ext::AvcSpsCodecInfo;
+use broadcast_smooth::FourCc;
 use isobmff::nalu_types::{AvcPps, AvcSps};
 use isobmff::subtitle_entries::{WvttSampleEntry, XmlSubtitleSampleEntry};
 
@@ -100,9 +100,7 @@ pub fn track_spec_from_quality_level(
     match stream_type {
         StreamType::Video => {
             // [MS-SSTR] §2.2.2.5 names the video FourCC `H264`, a.k.a. `AVC1`.
-            if !is_fourcc(&quality.four_cc, FOURCC_H264)
-                && !is_fourcc(&quality.four_cc, FOURCC_AVC1)
-            {
+            if !FourCc::H264.matches(&quality.four_cc) && !FourCc::Avc1.matches(&quality.four_cc) {
                 return Err(CrateError::UnsupportedCodec {
                     codec: "Smooth video FourCC (only H264/AVC1 is synthesised)",
                 });
@@ -163,9 +161,7 @@ pub fn track_spec_from_quality_level(
             // with a nonsense rate/channel count — reject it.
             // HE-AAC (`AACH`) carries an AAC-LC core too, so both FourCCs
             // synthesise the same core ASC (see `synthesise_asc`).
-            if !is_fourcc(&quality.four_cc, FOURCC_AACL)
-                && !is_fourcc(&quality.four_cc, FOURCC_AACH)
-            {
+            if !FourCc::Aacl.matches(&quality.four_cc) && !FourCc::Aach.matches(&quality.four_cc) {
                 return Err(CrateError::UnsupportedCodec {
                     codec: "Smooth audio FourCC (only AACL/AACH is synthesised)",
                 });
@@ -188,13 +184,12 @@ pub fn track_spec_from_quality_level(
             // the W3C TTML namespace for `stpp`, the bare `WEBVTT` header
             // block for `wvtt` (ISO/IEC 14496-30 §7.2 / §9.2).
             use crate::pipeline::SubtitleSampleEntry;
-            use crate::smooth::{FOURCC_STPP, FOURCC_WVTT};
-            let (format, entry) = if is_fourcc(&quality.four_cc, FOURCC_STPP) {
+            let (format, entry) = if FourCc::Stpp.matches(&quality.four_cc) {
                 (
                     SubtitleFormat::Ttml,
                     SubtitleSampleEntry::Ttml(XmlSubtitleSampleEntry::new(TTML_NAMESPACE)),
                 )
-            } else if is_fourcc(&quality.four_cc, FOURCC_WVTT) {
+            } else if FourCc::Wvtt.matches(&quality.four_cc) {
                 (
                     SubtitleFormat::WebVtt,
                     SubtitleSampleEntry::WebVtt(WvttSampleEntry::new(WEBVTT_HEADER)),
@@ -214,11 +209,6 @@ pub fn track_spec_from_quality_level(
             ))
         }
     }
-}
-
-/// Case-insensitive `FourCC` comparison ([MS-SSTR] `QualityLevel@FourCC`).
-fn is_fourcc(value: &str, expected: &str) -> bool {
-    value.eq_ignore_ascii_case(expected)
 }
 
 /// Convert an optional `QualityLevel` dimension to the IR's `u16`, rejecting an

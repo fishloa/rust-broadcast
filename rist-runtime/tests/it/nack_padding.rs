@@ -4,9 +4,9 @@
 //! padding and re-serialized with P cleared).
 
 use broadcast_core::{Parse, Serialize};
-use rist_runtime::{
-    Error, GenericNack, NackFci, PacketRange, RangeNack, RistReceiverCompound, RttEcho,
-};
+use rist_runtime::{Error, PacketRange, RangeNack, RistReceiverCompound, RttEcho};
+use rtp_packet::Ssrc;
+use rtp_packet::rtcp::{GenericNack, NackFci, PaddingCountError, RtcpPadding};
 
 const SSRC: u32 = 0xD561_5604;
 const PT_RTPFB: u8 = 205;
@@ -37,8 +37,8 @@ fn padded_range_nack() -> Vec<u8> {
 #[test]
 fn standalone_generic_nack_honours_the_p_bit() {
     let n = GenericNack::parse(&padded_generic_nack()).unwrap();
-    assert_eq!(n.nacks.len(), 1, "padding parsed as an FCI entry");
-    assert_eq!((n.nacks[0].pid, n.nacks[0].blp), (100, 0));
+    assert_eq!(n.entries.len(), 1, "padding parsed as an FCI entry");
+    assert_eq!((n.entries[0].pid, n.entries[0].blp), (100, 0));
 }
 
 #[test]
@@ -56,7 +56,7 @@ fn p_bit_with_bad_count_is_rejected() {
         assert!(
             matches!(
                 GenericNack::parse(&b),
-                Err(Error::InvalidPaddingCount { .. })
+                Err(rtp_packet::rtcp::Error::InvalidPaddingCount(_))
             ),
             "count {count}"
         );
@@ -106,21 +106,29 @@ fn padded_nack_in_compound_round_trips() {
 fn caller_set_padding_must_be_word_aligned_and_fit_the_count_byte() {
     // count byte = padding.len() + 1; 2 and 256/260 are the rejected values.
     for (padding_len, expected_count) in [(1usize, 2usize), (255, 256), (259, 260)] {
-        let nack = GenericNack {
-            ssrc_sender: SSRC,
-            ssrc_media: SSRC,
-            nacks: vec![NackFci { pid: 100, blp: 0 }],
-            padding: vec![0; padding_len],
-        };
-        let mut buf = vec![0u8; nack.serialized_len()];
-        assert_eq!(
-            nack.serialize_into(&mut buf).unwrap_err(),
-            Error::InvalidPaddingCount {
-                count: expected_count,
-                body: 12,
-            },
-            "Generic NACK padding len {padding_len}"
-        );
+        match RtcpPadding::new(expected_count) {
+            Ok(padding) => {
+                let nack = GenericNack {
+                    sender_ssrc: Ssrc::new(SSRC),
+                    media_ssrc: Ssrc::new(SSRC),
+                    entries: vec![NackFci { pid: 100, blp: 0 }],
+                    padding: Some(padding),
+                };
+                let mut buf = vec![0u8; nack.serialized_len()];
+                assert_eq!(
+                    nack.serialize_into(&mut buf).unwrap_err(),
+                    rtp_packet::rtcp::Error::InvalidPaddingCount(PaddingCountError {
+                        count: expected_count,
+                        body: 12,
+                    }),
+                    "Generic NACK padding len {padding_len}"
+                );
+            }
+            Err(_) => assert!(
+                expected_count > usize::from(u8::MAX),
+                "a count that fits the count byte must be constructible"
+            ),
+        }
 
         let range_nack = RangeNack {
             ssrc_media: SSRC,
@@ -145,10 +153,10 @@ fn caller_set_padding_must_be_word_aligned_and_fit_the_count_byte() {
     // aligned and fit, so they serialize and round-trip.
     for padding_len in [3usize, 251] {
         let nack = GenericNack {
-            ssrc_sender: SSRC,
-            ssrc_media: SSRC,
-            nacks: vec![NackFci { pid: 100, blp: 0 }],
-            padding: vec![0; padding_len],
+            sender_ssrc: Ssrc::new(SSRC),
+            media_ssrc: Ssrc::new(SSRC),
+            entries: vec![NackFci { pid: 100, blp: 0 }],
+            padding: Some(RtcpPadding::new(padding_len + 1).unwrap()),
         };
         let bytes = nack.try_to_bytes().unwrap();
         assert_eq!(bytes.len(), 16 + padding_len + 1);
@@ -171,7 +179,7 @@ fn a_partial_entry_behind_the_padding_reports_the_count_and_body() {
     assert_eq!(b.len(), 20);
     assert_eq!(
         GenericNack::parse(&b).unwrap_err(),
-        Error::InvalidPaddingCount { count: 5, body: 16 }
+        rtp_packet::rtcp::Error::InvalidPaddingCount(PaddingCountError { count: 5, body: 16 })
     );
 
     let mut b = vec![(2 << 6) | 0x20, PT_APP, 0, 4];
@@ -189,15 +197,15 @@ fn a_partial_entry_behind_the_padding_reports_the_count_and_body() {
 #[test]
 fn serialize_reports_the_unpadded_body_length_in_invalid_padding_count() {
     let nack = GenericNack {
-        ssrc_sender: SSRC,
-        ssrc_media: SSRC,
-        nacks: vec![],
-        padding: vec![0; 1],
+        sender_ssrc: Ssrc::new(SSRC),
+        media_ssrc: Ssrc::new(SSRC),
+        entries: vec![],
+        padding: Some(RtcpPadding::new(2).unwrap()),
     };
     let mut buf = vec![0u8; nack.serialized_len()];
     assert_eq!(
         nack.serialize_into(&mut buf).unwrap_err(),
-        Error::InvalidPaddingCount { count: 2, body: 8 }
+        rtp_packet::rtcp::Error::InvalidPaddingCount(PaddingCountError { count: 2, body: 8 })
     );
 
     let range_nack = RangeNack {

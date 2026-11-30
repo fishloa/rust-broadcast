@@ -1,6 +1,6 @@
 #![no_main]
 
-use broadcast_core::Parse;
+use broadcast_core::{Parse, Serialize};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -15,4 +15,9 @@ fuzz_target!(|data: &[u8]| {
     let _ = rtp_packet::rtcp::Bye::parse(data);
     let _ = rtp_packet::rtcp::App::parse(data);
     let _ = rtp_packet::rtcp::CompoundPacket::parse(data);
+    let _ = rtp_packet::rtcp::CommonHeader::parse(data);
+    if let Ok(nack) = rtp_packet::rtcp::GenericNack::parse(data) {
+        let bytes = nack.try_to_bytes().unwrap();
+        assert_eq!(rtp_packet::rtcp::GenericNack::parse(&bytes).unwrap(), nack);
+    }
 });

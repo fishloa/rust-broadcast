@@ -7,7 +7,9 @@
 //! Both NACK formats must express this same loss pattern.
 
 use broadcast_core::{Parse, Serialize};
-use rist_runtime::{GenericNack, NackFci, PT_RTPFB, PacketRange, RIST_APP_NAME_U32, RangeNack};
+use rist_runtime::{PacketRange, RIST_APP_NAME_U32, RangeNack};
+use rtp_packet::Ssrc;
+use rtp_packet::rtcp::{GenericNack, NackFci, PT_RTPFB};
 
 /// The scenario's media SSRC.
 const SSRC_MEDIA: u32 = 0xAABB_CC00;
@@ -40,9 +42,9 @@ const SSRC_SENDER: u32 = 0x0A00_0001;
 #[test]
 fn appendix_a_bitmask_nack() {
     let nack = GenericNack {
-        ssrc_sender: SSRC_SENDER,
-        ssrc_media: SSRC_MEDIA,
-        nacks: vec![
+        sender_ssrc: Ssrc::new(SSRC_SENDER),
+        media_ssrc: Ssrc::new(SSRC_MEDIA),
+        entries: vec![
             NackFci {
                 pid: 100,
                 blp: 0xFFFC,
@@ -52,7 +54,7 @@ fn appendix_a_bitmask_nack() {
                 blp: 0x001F,
             },
         ],
-        padding: Vec::new(),
+        padding: None,
     };
 
     let bytes = nack.try_to_bytes().unwrap();
@@ -95,9 +97,9 @@ fn appendix_a_bitmask_nack() {
 #[test]
 fn appendix_a_bitmask_nack_loss_set() {
     let nack = GenericNack {
-        ssrc_sender: SSRC_SENDER,
-        ssrc_media: SSRC_MEDIA,
-        nacks: vec![
+        sender_ssrc: Ssrc::new(SSRC_SENDER),
+        media_ssrc: Ssrc::new(SSRC_MEDIA),
+        entries: vec![
             NackFci {
                 pid: 100,
                 blp: 0xFFFC,
@@ -107,12 +109,12 @@ fn appendix_a_bitmask_nack_loss_set() {
                 blp: 0x001F,
             },
         ],
-        padding: Vec::new(),
+        padding: None,
     };
 
     // Expand the NACK into a set of lost sequence numbers.
     let mut lost = Vec::new();
-    for fci in &nack.nacks {
+    for fci in &nack.entries {
         lost.push(fci.pid);
         for bit in 0..16u16 {
             if fci.blp & (1 << bit) != 0 {
@@ -233,9 +235,9 @@ fn appendix_a_range_nack_loss_set() {
 fn appendix_a_cross_verify_both_formats() {
     // Bitmask NACK loss set.
     let bitmask_nack = GenericNack {
-        ssrc_sender: SSRC_SENDER,
-        ssrc_media: SSRC_MEDIA,
-        nacks: vec![
+        sender_ssrc: Ssrc::new(SSRC_SENDER),
+        media_ssrc: Ssrc::new(SSRC_MEDIA),
+        entries: vec![
             NackFci {
                 pid: 100,
                 blp: 0xFFFC,
@@ -245,10 +247,10 @@ fn appendix_a_cross_verify_both_formats() {
                 blp: 0x001F,
             },
         ],
-        padding: Vec::new(),
+        padding: None,
     };
     let mut bitmask_lost = Vec::new();
-    for fci in &bitmask_nack.nacks {
+    for fci in &bitmask_nack.entries {
         bitmask_lost.push(fci.pid);
         for bit in 0..16u16 {
             if fci.blp & (1 << bit) != 0 {
@@ -307,11 +309,11 @@ fn parse_handcrafted_generic_nack() {
         0xFF, 0xFC,             // BLP=0xFFFC
     ];
     let nack = GenericNack::parse(bytes).unwrap();
-    assert_eq!(nack.ssrc_sender, 1);
-    assert_eq!(nack.ssrc_media, 2);
-    assert_eq!(nack.nacks.len(), 1);
-    assert_eq!(nack.nacks[0].pid, 100);
-    assert_eq!(nack.nacks[0].blp, 0xFFFC);
+    assert_eq!(nack.sender_ssrc.get(), 1);
+    assert_eq!(nack.media_ssrc.get(), 2);
+    assert_eq!(nack.entries.len(), 1);
+    assert_eq!(nack.entries[0].pid, 100);
+    assert_eq!(nack.entries[0].blp, 0xFFFC);
     // Byte-exact round-trip.
     assert_eq!(nack.try_to_bytes().unwrap(), bytes);
 }
@@ -367,17 +369,17 @@ fn parse_handcrafted_rtt_echo_request() {
 #[test]
 fn generic_nack_rejects_wrong_version() {
     let nack = GenericNack {
-        ssrc_sender: 1,
-        ssrc_media: 2,
-        nacks: vec![NackFci { pid: 1, blp: 0 }],
-        padding: Vec::new(),
+        sender_ssrc: Ssrc::new(1),
+        media_ssrc: Ssrc::new(2),
+        entries: vec![NackFci { pid: 1, blp: 0 }],
+        padding: None,
     };
     let mut bytes = nack.try_to_bytes().unwrap();
     // Set V=1 instead of V=2.
     bytes[0] = 0x41; // V=1, FMT=1
     assert!(matches!(
         GenericNack::parse(&bytes),
-        Err(rist_runtime::error::Error::UnsupportedVersion(..))
+        Err(rtp_packet::rtcp::Error::InvalidValue(e)) if e.field == "rtcp_version"
     ));
 }
 
