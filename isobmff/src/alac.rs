@@ -16,10 +16,10 @@
 
 use alloc::vec::Vec;
 use broadcast_core::len::need_out;
-use broadcast_core::wire::{read_u8, read_u16, read_u32, take};
+use broadcast_core::wire::{Reader, read_u8, read_u16, read_u32, take};
 use broadcast_core::{Parse, Serialize};
 
-use crate::box_support::OpaqueBox;
+use crate::box_support::{OpaqueBox, put};
 use crate::box_types::{
     BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, FULLBOX_EXTRA_SIZE, box_len, write_box_header,
     write_full_box_header,
@@ -248,11 +248,6 @@ impl AlacChannelLayoutInfo {
         put(buf, c, &self.reserved1.to_be_bytes());
         put(buf, c, &self.reserved2.to_be_bytes());
     }
-}
-
-fn put(buf: &mut [u8], c: &mut usize, bytes: &[u8]) {
-    buf[*c..*c + bytes.len()].copy_from_slice(bytes);
-    *c += bytes.len();
 }
 
 /// The magic cookie: `ALACSpecificConfig` and, when present,
@@ -517,10 +512,8 @@ impl AlacSpecificBox {
         let what = "ALAC Specific Info";
         let mut c = 0usize;
         let version = read_u8(body, &mut c, what)?;
-        let flags = broadcast_core::wire::u24_at(
-            take(body, &mut c, broadcast_core::wire::U24_LEN, what)?,
-            0,
-        );
+        let flags = Reader::at(take(body, &mut c, broadcast_core::wire::U24_LEN, what)?, 0)
+            .u24("u24 field")?;
         let (config, used) = AlacSpecificConfig::parse_cookie(body.get(c..).unwrap_or_default())?;
         c += used;
         Ok(Self {

@@ -43,7 +43,7 @@ use crate::sample_entries::SAMPLE_ENTRY_RESERVED_LEN;
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{U24_LEN, read_u16, read_u32, take};
+use broadcast_core::wire::{Reader, U24_LEN, Writer, read_u16, read_u32};
 use broadcast_core::{Parse, Serialize};
 use core::fmt;
 
@@ -82,7 +82,6 @@ const VARINT_WIDTH_FIXED: usize = 4;
 /// Size of the DecoderConfigDescriptor fixed fields
 /// (OTI 1 + streamType/upStream/reserved 1 + bufferSizeDB 3 + maxBitrate 4 + avgBitrate 4 = 13).
 const DECODER_CONFIG_FIXED: usize = 13;
-const U24_BITS: u32 = 24;
 const ES_FLAGS_LEN: usize = 1;
 const VARINT_BITS_PER_BYTE: u32 = 7;
 const VARINT_VALUE_MASK: u8 = 0x7F;
@@ -205,12 +204,6 @@ const OD_INLINE_PROFILE_LEVEL_SHIFT: u32 = OD_URL_FLAG_SHIFT - 1;
 // ---------------------------------------------------------------------------
 // Helper: read big-endian integers
 // ---------------------------------------------------------------------------
-
-fn read_u24_be(bytes: &[u8], cursor: &mut usize, what: &'static str) -> Result<u32> {
-    let b = take(bytes, cursor, U24_LEN, what)?;
-    Ok(b.iter()
-        .fold(0u32, |acc, &x| (acc << u8::BITS) | u32::from(x)))
-}
 
 // ---------------------------------------------------------------------------
 // Varint: parse/serialize MPEG-4 descriptor size (7-bit-per-byte)
@@ -664,7 +657,8 @@ impl<'a> Parse<'a> for DecoderConfigDescriptor {
         cursor += 1;
 
         // bufferSizeDB (24)
-        let buffer_size_db = read_u24_be(body, &mut cursor, "bufferSizeDB")?;
+        let buffer_size_db = Reader::at(body, cursor).u24("bufferSizeDB")?;
+        cursor += U24_LEN;
 
         // maxBitrate (32)
         let max_bitrate = read_u32(body, &mut cursor, "maxBitrate")?;
@@ -763,12 +757,7 @@ impl Serialize for DecoderConfigDescriptor {
             | ((self.up_stream as u8) << UP_STREAM_SHIFT)
             | RESERVED_FLAG;
         cursor += 1;
-        broadcast_core::len::fit_bits(u64::from(self.buffer_size_db), U24_BITS, "bufferSizeDB")?;
-        buf[cursor..cursor + U24_LEN].copy_from_slice(&[
-            (self.buffer_size_db >> u16::BITS) as u8,
-            (self.buffer_size_db >> u8::BITS) as u8,
-            self.buffer_size_db as u8,
-        ]);
+        Writer::at(buf, cursor).u24::<Error>(self.buffer_size_db, "bufferSizeDB")?;
         cursor += U24_LEN;
         buf[cursor..cursor + core::mem::size_of::<u32>()]
             .copy_from_slice(&self.max_bitrate.to_be_bytes());
@@ -2560,7 +2549,7 @@ impl ObjectDescriptorBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE, "iods FullBox header")?;
         let version = body[0];
-        let flags = broadcast_core::wire::u24_at(body, 1);
+        let flags = Reader::at(body, 1).u24("u24 field")?;
         let payload = &body[FULLBOX_EXTRA_SIZE..];
         need_in(payload, 1, "iods descriptor tag")?;
         let (size_width, _) = descriptor_header(payload)?;
@@ -2826,7 +2815,7 @@ impl Mp4sSampleEntry {
             SAMPLE_ENTRY_RESERVED_LEN + core::mem::size_of::<u16>(),
             "mp4s",
         )?;
-        let data_reference_index = broadcast_core::wire::u16_at(body, SAMPLE_ENTRY_RESERVED_LEN);
+        let data_reference_index = Reader::at(body, SAMPLE_ENTRY_RESERVED_LEN).u16("u16 field")?;
         let (children, _) = crate::box_support::capture_children(
             &body[SAMPLE_ENTRY_RESERVED_LEN + core::mem::size_of::<u16>()..],
         )

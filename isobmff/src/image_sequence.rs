@@ -17,7 +17,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u8, need_in, need_out};
-use broadcast_core::wire::{be_u32, u32_at};
+use broadcast_core::wire::{Reader, be_u32};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_types::{
@@ -108,7 +108,9 @@ impl<'a> Parse<'a> for CodingConstraintsBox {
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, BOX_HEADER_MIN_SIZE, "ccst")?;
-        if u32_at(bytes, crate::box_types::BOX_TYPE_OFFSET) != u32::from_be_bytes(CCST) {
+        if Reader::at(bytes, crate::box_types::BOX_TYPE_OFFSET).u32("u32 field")?
+            != u32::from_be_bytes(CCST)
+        {
             return Err(Error::InvalidInput("expected ccst"));
         }
         let body = crate::box_types::box_body(bytes, FULLBOX_EXTRA_SIZE + CCST_BODY_LEN, "ccst")?;
@@ -118,7 +120,7 @@ impl<'a> Parse<'a> for CodingConstraintsBox {
         let word = be_u32(body, FULLBOX_EXTRA_SIZE, "ccst constraints")?;
         Ok(Self {
             version: body[0],
-            flags: crate::image::full_flags(body),
+            flags: crate::image::full_flags(body)?,
             all_ref_pics_intra: (word >> ALL_REF_PICS_INTRA_SHIFT) & 1 != 0,
             intra_pred_used: (word >> INTRA_PRED_USED_SHIFT) & 1 != 0,
             max_ref_per_pic: ((word >> MAX_REF_PER_PIC_SHIFT) & MAX_REF_PER_PIC_MASK) as u8,
@@ -182,7 +184,9 @@ impl<'a> Parse<'a> for AuxiliaryTypeInfoBox {
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, BOX_HEADER_MIN_SIZE, "auxi")?;
-        if u32_at(bytes, crate::box_types::BOX_TYPE_OFFSET) != u32::from_be_bytes(AUXI) {
+        if Reader::at(bytes, crate::box_types::BOX_TYPE_OFFSET).u32("u32 field")?
+            != u32::from_be_bytes(AUXI)
+        {
             return Err(Error::InvalidInput("expected auxi"));
         }
         let body = crate::box_types::box_body(bytes, FULLBOX_EXTRA_SIZE + 1, "auxi")?;
@@ -196,7 +200,7 @@ impl<'a> Parse<'a> for AuxiliaryTypeInfoBox {
         }
         Ok(Self {
             version: body[0],
-            flags: crate::image::full_flags(body),
+            flags: crate::image::full_flags(body)?,
             aux_track_type: rest[..end].to_vec(),
         })
     }

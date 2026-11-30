@@ -11,6 +11,7 @@ use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 /// FourCC of the FLAC config box.
@@ -77,14 +78,14 @@ impl<'a> Parse<'a> for FlacSpecificBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, FULLBOX_EXTRA_SIZE, "dfLa body")?;
         let version = bytes[0];
-        let flags = broadcast_core::wire::u24_at(bytes, FLAGS_OFFSET);
+        let flags = Reader::at(bytes, FLAGS_OFFSET).u24("u24 field")?;
         let mut blocks = Vec::new();
         let mut off = FULLBOX_EXTRA_SIZE;
         while off + METADATA_BLOCK_HDR <= bytes.len() {
             let hdr = bytes[off];
             let last = (hdr & LAST_METADATA_BLOCK_MASK) != 0;
             let block_type = hdr & METADATA_BLOCK_TYPE_MASK;
-            let length = broadcast_core::wire::u24_at(bytes, off + METADATA_LENGTH_OFFSET) as usize;
+            let length = Reader::at(bytes, off + METADATA_LENGTH_OFFSET).u24("u24 field")? as usize;
             let data_start = off + METADATA_BLOCK_HDR;
             // A block whose declared `METADATA_BLOCK_LENGTH` runs past the end of
             // the box is truncated input, not a shorter valid block: accepting it

@@ -50,7 +50,7 @@ use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_mask, fit_u8, need_in, need_out};
 use broadcast_core::wire::be_u64;
-use broadcast_core::wire::{be_u16, be_u32, i16_at, i32_at};
+use broadcast_core::wire::{Reader, be_u16, be_u32};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_types::{
@@ -414,7 +414,7 @@ impl<'a> Parse<'a> for RequiredReferenceTypesProperty {
         let mut reference_types = Vec::with_capacity(count);
         for index in 0..count {
             let at = start + index * RREF_TYPE_LEN;
-            let fourcc = broadcast_core::wire::fourcc_at(body, at);
+            let fourcc = Reader::at(body, at).fourcc("four-character code")?;
             reference_types.push(fourcc);
         }
         if start + count * RREF_TYPE_LEN != body.len() {
@@ -1962,7 +1962,7 @@ impl<'a> Parse<'a> for ProgressiveDerivedImageItemInformationProperty {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let body = full_body(bytes, &PRDI, FULLBOX_EXTRA_SIZE, "prdi")?;
         expect_version_zero(body, "prdi version")?;
-        let flags = full_flags(body);
+        let flags = full_flags(body)?;
         let one_item = flags & PRDI_SINGLE_CANDIDATE_PER_STEP != 0;
         let alternatives = flags & PRDI_ALTERNATIVE_IS_CANDIDATE != 0;
         let mut cursor = FULLBOX_EXTRA_SIZE;
@@ -2193,14 +2193,14 @@ impl<'a> Parse<'a> for CameraExtrinsicMatrixProperty {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let body = full_body(bytes, &CMEX, FULLBOX_EXTRA_SIZE, "cmex")?;
         let version = body[0];
-        let flags = full_flags(body);
+        let flags = full_flags(body)?;
         let mut cursor = FULLBOX_EXTRA_SIZE;
         let mut read_pos = |flag: u32, what: &'static str| -> Result<Option<i32>> {
             if flags & flag == 0 {
                 return Ok(None);
             }
             need_in(body, cursor + U32_LEN, what)?;
-            let value = i32_at(body, cursor);
+            let value = Reader::at(body, cursor).i32("i32 field")?;
             cursor += U32_LEN;
             Ok(Some(value))
         };
@@ -2344,9 +2344,9 @@ impl Serialize for CameraExtrinsicMatrixProperty {
 fn read_signed(body: &[u8], offset: usize, width: usize, what: &'static str) -> Result<i32> {
     need_in(body, offset + width, what)?;
     if width == U32_LEN {
-        Ok(i32_at(body, offset))
+        Ok(Reader::at(body, offset).i32("i32 field")?)
     } else {
-        Ok(i32::from(i16_at(body, offset)))
+        Ok(i32::from(Reader::at(body, offset).i16("i16 field")?))
     }
 }
 
@@ -2487,7 +2487,7 @@ impl<'a> Parse<'a> for CameraIntrinsicMatrixProperty {
             "cmin",
         )?;
         expect_version_zero(body, "cmin version")?;
-        let flags = full_flags(body);
+        let flags = full_flags(body)?;
         let mut cursor = FULLBOX_EXTRA_SIZE;
         let focal_length_x = read_signed(body, cursor, U32_LEN, "cmin focal_length_x")?;
         cursor += U32_LEN;
@@ -2678,7 +2678,7 @@ impl<'a> Parse<'a> for ConstrainedExtentsGridProperty {
             "cexg",
         )?;
         expect_version_zero(body, "cexg version")?;
-        let flags = full_flags(body);
+        let flags = full_flags(body)?;
         let mut cursor = FULLBOX_EXTRA_SIZE;
         let rows_minus_one = be_u16(body, cursor, "cexg rows_minus_one")?;
         cursor += U16_LEN;

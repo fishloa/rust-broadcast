@@ -19,7 +19,7 @@ use alloc::vec::Vec;
 
 use broadcast_core::bits::{BitBuf, BitReader};
 use broadcast_core::len::{fit_u8, need_in, need_out};
-use broadcast_core::wire::{be_u16, be_u32, u24_at};
+use broadcast_core::wire::{Reader, be_u16, be_u32};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{bounded_entry_count, take_c_string, write_c_string};
@@ -424,7 +424,7 @@ impl ChannelLayoutBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE, "chnl body")?;
         let version = body[0];
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let mut reader = BitReader::new(&body[FULLBOX_EXTRA_SIZE..]);
         let mut layout = Self {
             version,
@@ -892,7 +892,7 @@ impl DownMixInstructionsBox {
     pub fn parse_body_with_base_channel_count(body: &[u8], base: u8) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE, "dmix body")?;
         let version = body[0];
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let mut reader = BitReader::new(&body[FULLBOX_EXTRA_SIZE..]);
         let count = if version == 0 {
             1
@@ -1384,7 +1384,7 @@ impl LoudnessBaseBox {
     pub fn parse_body(kind: LoudnessKind, body: &[u8]) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE, "loudness body")?;
         let version = body[0];
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let mut reader = BitReader::new(&body[FULLBOX_EXTRA_SIZE..]);
         let mut box_ = Self {
             kind,
@@ -1972,7 +1972,7 @@ impl LabelBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE + 2, "labl body")?;
         let version = body[0];
-        let flags = u24_at(body, 1) & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let label_id = be_u16(body, FULLBOX_EXTRA_SIZE, "labl label_id")?;
         let mut cursor = FULLBOX_EXTRA_SIZE + LABL_LABEL_ID_LEN;
         let language = take_c_string(body, &mut cursor, "labl language")?;

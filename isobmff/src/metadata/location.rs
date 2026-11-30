@@ -12,6 +12,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use broadcast_core::wire::Reader;
 
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::{Parse, Serialize};
@@ -219,8 +220,8 @@ impl Loci {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, MIN_BODY_LEN, "loci body")?;
         let version = body[0];
-        let flags = broadcast_core::wire::u24_at(body, FULLBOX_FLAGS_OFFSET);
-        let language = broadcast_core::wire::u16_at(body, FULLBOX_EXTRA_SIZE);
+        let flags = Reader::at(body, FULLBOX_FLAGS_OFFSET).u24("u24 field")?;
+        let language = Reader::at(body, FULLBOX_EXTRA_SIZE).u16("u16 field")?;
         let mut cursor = PREFIX_LEN;
         let name = take_c_string(body, &mut cursor, "loci name")?;
         need_in(

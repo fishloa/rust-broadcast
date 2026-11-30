@@ -8,6 +8,7 @@
 //! Sources: `private/specs-verified/mpeg/heif/iso-iec-23008-12-2025.md` 8.4.
 
 use alloc::vec::Vec;
+use broadcast_core::wire::Reader;
 
 use broadcast_core::len::{fit_u32, need_in, need_out};
 use broadcast_core::wire::be_u32;
@@ -146,7 +147,7 @@ impl<'a> broadcast_core::Parse<'a> for Md5IntegrityBox {
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, BOX_HEADER_MIN_SIZE, "md5i")?;
-        if broadcast_core::wire::u32_at(bytes, crate::box_types::BOX_TYPE_OFFSET)
+        if Reader::at(bytes, crate::box_types::BOX_TYPE_OFFSET).u32("u32 field")?
             != u32::from_be_bytes(MD5I)
         {
             return Err(Error::InvalidInput("expected md5i"));
@@ -159,7 +160,7 @@ impl<'a> broadcast_core::Parse<'a> for Md5IntegrityBox {
         if body[0] != MD5I_VERSION {
             return Err(Error::InvalidInput("md5i version"));
         }
-        let flags = full_flags(body);
+        let flags = full_flags(body)?;
         let mut input_md5 = [0u8; MD5_LEN];
         input_md5.copy_from_slice(&body[FULLBOX_EXTRA_SIZE..FULLBOX_EXTRA_SIZE + MD5_LEN]);
         let mut cursor = FULLBOX_EXTRA_SIZE + MD5_LEN;

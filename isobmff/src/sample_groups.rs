@@ -42,7 +42,7 @@ use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{be_u16, be_u32, be_u64, i16_at};
+use broadcast_core::wire::{be_u16, be_u32, be_u64};
 
 use broadcast_core::{Parse, Serialize};
 
@@ -509,13 +509,13 @@ impl SgpdEntry {
 fn typed_entry(grouping_type: u32, bytes: &[u8]) -> Option<SgpdEntry> {
     match grouping_type {
         GROUPING_TYPE_ROLL if bytes.len() == ROLL_ENTRY_LEN => Some(SgpdEntry::Roll {
-            roll_distance: i16_at(bytes, 0),
+            roll_distance: i16::from_be_bytes(*bytes.first_chunk()?),
         }),
         GROUPING_TYPE_PROL if bytes.len() == PROL_ENTRY_LEN => Some(SgpdEntry::Prol {
-            roll_distance: i16_at(bytes, 0),
+            roll_distance: i16::from_be_bytes(*bytes.first_chunk()?),
         }),
         GROUPING_TYPE_EQIV if bytes.len() == EQIV_ENTRY_LEN => Some(SgpdEntry::Eqiv {
-            time_offset: i16_at(bytes, 0),
+            time_offset: i16::from_be_bytes(*bytes.first_chunk()?),
             timescale_multiplier: u16::from_be_bytes([
                 bytes[SECOND_U16_OFFSET],
                 bytes[SECOND_U16_OFFSET + 1],

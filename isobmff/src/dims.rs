@@ -24,7 +24,7 @@
 use alloc::vec::Vec;
 use broadcast_core::bits::{BitBuf, BitReader};
 use broadcast_core::len::need_out;
-use broadcast_core::wire::{read_u8, u16_at, u24_at};
+use broadcast_core::wire::{Reader, read_u8};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{
@@ -372,7 +372,7 @@ impl SceneConfigurationBox {
             (
                 SceneConfigForm::FullBox {
                     version: body[0],
-                    flags: u24_at(body, 1),
+                    flags: Reader::at(body, 1).u24("u24 field")?,
                 },
                 FULLBOX_EXTRA_SIZE,
             )
@@ -718,7 +718,7 @@ impl DimsSampleEntry {
         let (boxes, trailing) = capture_children(&body[BASE_ENTRY_FIXED..]).into_parts();
         Ok(Self {
             reserved,
-            data_reference_index: u16_at(body, SAMPLE_ENTRY_RESERVED_LEN),
+            data_reference_index: Reader::at(body, SAMPLE_ENTRY_RESERVED_LEN).u16("u16 field")?,
             children: boxes.into_iter().map(DimsChild::from_opaque).collect(),
             trailing,
         })

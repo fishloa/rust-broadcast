@@ -11,6 +11,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use broadcast_core::wire::Reader;
 
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::{Parse, Serialize};
@@ -121,8 +122,8 @@ impl Data {
             });
         }
         Ok(Self {
-            data_type: broadcast_core::wire::u32_at(body, 0),
-            locale: broadcast_core::wire::u32_at(body, U32_LEN),
+            data_type: Reader::at(body, 0).u32("u32 field")?,
+            locale: Reader::at(body, U32_LEN).u32("u32 field")?,
             value: body[DATA_MIN_BODY_LEN..].to_vec(),
         })
     }
@@ -199,7 +200,7 @@ impl Name {
 fn parse_string_body(body: &[u8], what: &'static str) -> Result<(u8, u32, String)> {
     need_in(body, STRING_MIN_BODY_LEN, what)?;
     let version = body[0];
-    let flags = broadcast_core::wire::u24_at(body, FULLBOX_FLAGS_OFFSET);
+    let flags = Reader::at(body, FULLBOX_FLAGS_OFFSET).u24("u24 field")?;
     let value = core::str::from_utf8(&body[FULLBOX_EXTRA_SIZE..])
         .map_err(|_| Error::InvalidInput("freeform string is not UTF-8"))?
         .into();

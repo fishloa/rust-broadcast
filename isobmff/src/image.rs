@@ -47,7 +47,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u8, need_in, need_out};
-use broadcast_core::wire::{be_u16, be_u32, i32_at, u24_at, u32_at};
+use broadcast_core::wire::{Reader, be_u16, be_u32};
 use broadcast_core::{Parse, Serialize};
 
 use crate::av1::Av1ConfigurationBox;
@@ -253,7 +253,7 @@ pub(crate) fn expect_type(
     what: &'static str,
 ) -> Result<()> {
     need_in(bytes, BOX_HEADER_MIN_SIZE, what)?;
-    if broadcast_core::wire::u32_at(bytes, crate::box_types::BOX_TYPE_OFFSET)
+    if Reader::at(bytes, crate::box_types::BOX_TYPE_OFFSET).u32("u32 field")?
         != u32::from_be_bytes(*fourcc)
     {
         return Err(Error::InvalidInput(what));
@@ -261,8 +261,11 @@ pub(crate) fn expect_type(
     Ok(())
 }
 
-pub(crate) fn full_flags(body: &[u8]) -> u32 {
-    u24_at(body, crate::box_types::FULLBOX_FLAGS_OFFSET) & FULLBOX_FLAGS_MASK
+pub(crate) fn full_flags(body: &[u8]) -> Result<u32> {
+    Ok(
+        Reader::at(body, crate::box_types::FULLBOX_FLAGS_OFFSET).u24("full box flags")?
+            & FULLBOX_FLAGS_MASK,
+    )
 }
 
 /// Image Spatial Extents property (`ispe`) — ISO/IEC 23008-12:2025 6.5.3.
@@ -325,7 +328,7 @@ impl<'a> Parse<'a> for ImageSpatialExtentsProperty {
         )?;
         Ok(Self {
             version: body[0],
-            flags: full_flags(body),
+            flags: full_flags(body)?,
             image_width: be_u32(body, FULLBOX_EXTRA_SIZE, "ispe image_width")?,
             image_height: be_u32(body, FULLBOX_EXTRA_SIZE + ISPE_DIM_LEN, "ispe image_height")?,
         })
@@ -408,7 +411,7 @@ impl<'a> Parse<'a> for PixelInformationProperty {
         crate::box_support::check_entry_count(body.len() - start, 1, count, "pixi num_channels")?;
         Ok(Self {
             version: body[0],
-            flags: full_flags(body),
+            flags: full_flags(body)?,
             bits_per_channel: body[start..start + count].to_vec(),
         })
     }
@@ -493,7 +496,7 @@ impl<'a> Parse<'a> for RelativeLocationProperty {
         )?;
         Ok(Self {
             version: body[0],
-            flags: full_flags(body),
+            flags: full_flags(body)?,
             horizontal_offset: be_u32(body, FULLBOX_EXTRA_SIZE, "rloc horizontal_offset")?,
             vertical_offset: be_u32(
                 body,
@@ -610,7 +613,7 @@ impl<'a> Parse<'a> for AuxiliaryTypeProperty {
         expect_type(bytes, &AUXC, "expected auxC")?;
         let mut body = body_of(bytes, FULLBOX_EXTRA_SIZE + 1, "auxC")?;
         let version = body[0];
-        let flags = full_flags(body);
+        let flags = full_flags(body)?;
         body = &body[FULLBOX_EXTRA_SIZE..];
         let mut cursor = 0;
         let aux_type = crate::box_support::take_c_string(body, &mut cursor, "auxC aux_type")?;
@@ -1572,14 +1575,14 @@ impl GainMapChannel {
         self.alternate_offset
     }
 
-    fn parse(body: &[u8]) -> Self {
-        Self {
-            min: signed_at(body, 0),
-            max: signed_at(body, 2 * GAIN_MAP_COMPONENT_LEN),
-            gamma: unsigned_at(body, 4 * GAIN_MAP_COMPONENT_LEN),
-            base_offset: signed_at(body, 6 * GAIN_MAP_COMPONENT_LEN),
-            alternate_offset: signed_at(body, 8 * GAIN_MAP_COMPONENT_LEN),
-        }
+    fn parse(body: &[u8]) -> Result<Self> {
+        Ok(Self {
+            min: signed_at(body, 0)?,
+            max: signed_at(body, 2 * GAIN_MAP_COMPONENT_LEN)?,
+            gamma: unsigned_at(body, 4 * GAIN_MAP_COMPONENT_LEN)?,
+            base_offset: signed_at(body, 6 * GAIN_MAP_COMPONENT_LEN)?,
+            alternate_offset: signed_at(body, 8 * GAIN_MAP_COMPONENT_LEN)?,
+        })
     }
 
     fn serialize_into(&self, buf: &mut [u8]) {
@@ -1795,15 +1798,15 @@ impl<'a> Parse<'a> for GainMapMetadata {
         let channels = body[GAIN_MAP_FIXED_LEN..]
             .chunks_exact(GAIN_MAP_CHANNEL_LEN)
             .map(GainMapChannel::parse)
-            .collect();
+            .collect::<Result<_>>()?;
         Ok(Self {
             minimum_version,
             writer_version,
             multichannel,
             base_colour_space: flags & GAIN_MAP_BASE_COLOUR_SPACE_FLAG != 0,
             reserved_flags,
-            base_headroom: unsigned_at(body, GAIN_MAP_BASE_HEADROOM_OFFSET),
-            alternate_headroom: unsigned_at(body, GAIN_MAP_ALTERNATE_HEADROOM_OFFSET),
+            base_headroom: unsigned_at(body, GAIN_MAP_BASE_HEADROOM_OFFSET)?,
+            alternate_headroom: unsigned_at(body, GAIN_MAP_ALTERNATE_HEADROOM_OFFSET)?,
             channels,
         })
     }
@@ -1842,18 +1845,20 @@ impl Serialize for GainMapMetadata {
     }
 }
 
-fn signed_at(body: &[u8], offset: usize) -> SignedRational {
-    SignedRational::new(
-        i32_at(body, offset),
-        u32_at(body, offset + GAIN_MAP_COMPONENT_LEN),
-    )
+fn signed_at(body: &[u8], offset: usize) -> Result<SignedRational> {
+    let mut fields = Reader::at(body, offset);
+    Ok(SignedRational::new(
+        fields.i32("gain map numerator")?,
+        fields.u32("gain map denominator")?,
+    ))
 }
 
-fn unsigned_at(body: &[u8], offset: usize) -> UnsignedRational {
-    UnsignedRational::new(
-        u32_at(body, offset),
-        u32_at(body, offset + GAIN_MAP_COMPONENT_LEN),
-    )
+fn unsigned_at(body: &[u8], offset: usize) -> Result<UnsignedRational> {
+    let mut fields = Reader::at(body, offset);
+    Ok(UnsignedRational::new(
+        fields.u32("gain map numerator")?,
+        fields.u32("gain map denominator")?,
+    ))
 }
 
 fn write_signed(buf: &mut [u8], cursor: &mut usize, value: SignedRational) {

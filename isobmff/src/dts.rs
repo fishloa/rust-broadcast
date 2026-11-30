@@ -7,7 +7,7 @@
 use crate::box_types::BOX_TYPE_SIZE;
 use crate::error::{Error, Result};
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{u16_at, u32_at};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 /// Byte offset of `DTSSamplingFrequency` in the `ddts` body.
@@ -212,11 +212,12 @@ impl<'a> Parse<'a> for DtsSpecificBox {
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, DDTS_BODY_LEN, "ddts")?;
-        let dts_sampling_frequency = u32_at(bytes, DDTS_SAMPLING_FREQUENCY_OFFSET);
-        let max_bitrate = u32_at(bytes, DDTS_MAX_BITRATE_OFFSET);
-        let avg_bitrate = u32_at(bytes, DDTS_AVG_BITRATE_OFFSET);
+        let dts_sampling_frequency =
+            Reader::at(bytes, DDTS_SAMPLING_FREQUENCY_OFFSET).u32("u32 field")?;
+        let max_bitrate = Reader::at(bytes, DDTS_MAX_BITRATE_OFFSET).u32("u32 field")?;
+        let avg_bitrate = Reader::at(bytes, DDTS_AVG_BITRATE_OFFSET).u32("u32 field")?;
         let pcm_sample_depth = bytes[DDTS_PCM_SAMPLE_DEPTH_OFFSET];
-        let packed = u32_at(bytes, DDTS_PACKED_OFFSET);
+        let packed = Reader::at(bytes, DDTS_PACKED_OFFSET).u32("u32 field")?;
         let (
             frame_duration,
             stream_construction,
@@ -226,7 +227,7 @@ impl<'a> Parse<'a> for DtsSpecificBox {
             stereo_downmix,
             representation_type,
         ) = Self::decode_packed_word(packed);
-        let channel_layout = u16_at(bytes, DDTS_CHANNEL_LAYOUT_OFFSET);
+        let channel_layout = Reader::at(bytes, DDTS_CHANNEL_LAYOUT_OFFSET).u16("u16 field")?;
         let flags_byte = bytes[DDTS_FLAGS_OFFSET];
         let multi_asset_flag = (flags_byte & DDTS_MULTI_ASSET_FLAG_MASK) != 0;
         let lbr_duration_mod = (flags_byte & DDTS_LBR_DURATION_MOD_MASK) != 0;
