@@ -799,7 +799,7 @@ impl ProgramServing {
             ll_hls,
             dash,
             dash_cursor: Mutex::new(dash_cursor),
-            spliced: Default::default(),
+            spliced: crate::origin::resource::spliced_segments(),
             smooth: std::sync::OnceLock::new(),
             tracks_active: std::sync::atomic::AtomicBool::new(true),
             route_name: route_name.to_string(),
@@ -2874,7 +2874,7 @@ impl RouteHandle {
         }
         let multi_program = self.multi_program.load(Ordering::SeqCst);
         let archive =
-            crate::dvr::ProgramArchive::of(program, program_number, dvb_service_id, multi_program);
+            crate::dvr::program_archive(program, program_number, dvb_service_id, multi_program);
         let archive_predecessor = self.take_archive_predecessor(&programs, program, archive);
         let seq_offset = previous
             .as_ref()
