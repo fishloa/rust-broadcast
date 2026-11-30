@@ -6,6 +6,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `VideoTagHeader::serialize_into` enforces the signed 24-bit `CompositionTime` range and the stray-composition-time rule that `to_bytes` did, and `to_bytes` no longer skips its serialisation in a release build (#4463).
+- `OnMetadata` serialises its retained body (an Object-form `onMetaData` re-serialises byte for byte), and a file size stated through `OnMetadata::with_session` for a track-built body is written as a `filesize` Number (#4464).
+
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.
