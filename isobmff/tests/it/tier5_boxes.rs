@@ -160,6 +160,7 @@ fn srtp_process_and_entry_children_round_trip() {
         scheme_type: *b"srtp",
         scheme_version: 1,
         scheme_uri: None,
+        trailing: Vec::new(),
     }));
     srpp.push(SrtpProcessChild::SchemeInformation(
         isobmff::cenc::SchemeInformationBox {

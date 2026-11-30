@@ -6395,6 +6395,7 @@ pub fn protect_sample_entry(
             scheme_type,
             scheme_version: CENC_SCHEME_VERSION,
             scheme_uri: None,
+            trailing: Vec::new(),
         }),
         scheme_info: Some(crate::cenc::SchemeInformationBox {
             tenc: Some(tenc.clone()),

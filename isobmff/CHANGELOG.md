@@ -387,6 +387,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `cenc::SchemeTypeBox` carries the bytes after `scheme_version` when its
+  `scheme_uri` flag is clear (new public field `trailing`), so a `schm` whose
+  flag was cleared writes back to its own bytes instead of dropping them; the
+  box leaves the past-fields rewrite pin. Found by the box audit on GPAC's ISMA
+  file, whose `schm` carries a URI.
 - An `imda` whose declared size cuts its identifier no longer stops the
   reader: it is skipped and reported like any box that only locates media.
 

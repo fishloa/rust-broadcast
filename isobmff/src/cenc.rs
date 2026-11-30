@@ -1031,6 +1031,9 @@ pub struct SchemeTypeBox {
     pub scheme_type: [u8; crate::box_types::BOX_TYPE_SIZE],
     pub scheme_version: u32,
     pub scheme_uri: Option<Vec<u8>>,
+    /// Bytes after `scheme_version` when the `scheme_uri` flag is clear, as
+    /// read, so the box writes back to its own bytes.
+    pub trailing: Vec<u8>,
 }
 
 impl SchemeTypeBox {
@@ -1048,10 +1051,11 @@ impl SchemeTypeBox {
         let mut scheme_type = [0u8; crate::box_types::BOX_TYPE_SIZE];
         scheme_type.copy_from_slice(&bytes[0..crate::box_types::BOX_TYPE_SIZE]);
         let scheme_version = u32_at(bytes, crate::box_types::BOX_TYPE_SIZE);
-        let scheme_uri = if (flags & SCHM_FLAG_HAS_SCHEME_URI) != 0 {
-            Some(bytes[AUX_INFO_LEN..].to_vec())
+        let rest = bytes[AUX_INFO_LEN..].to_vec();
+        let (scheme_uri, trailing) = if (flags & SCHM_FLAG_HAS_SCHEME_URI) != 0 {
+            (Some(rest), Vec::new())
         } else {
-            None
+            (None, rest)
         };
         Ok(Self {
             version: _version,
@@ -1059,6 +1063,7 @@ impl SchemeTypeBox {
             scheme_type,
             scheme_version,
             scheme_uri,
+            trailing,
         })
     }
 }
@@ -1070,6 +1075,7 @@ impl Serialize for SchemeTypeBox {
         if let Some(ref uri) = self.scheme_uri {
             n += uri.len();
         }
+        n += self.trailing.len();
         crate::box_types::box_len(n)
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
@@ -1092,6 +1098,8 @@ impl Serialize for SchemeTypeBox {
             buf[c..c + uri.len()].copy_from_slice(uri);
             c += uri.len();
         }
+        buf[c..c + self.trailing.len()].copy_from_slice(&self.trailing);
+        c += self.trailing.len();
         Ok(c)
     }
 }
@@ -2456,6 +2464,7 @@ mod tests {
             scheme_type: *b"cenc",
             scheme_version: 0x0001_0000,
             scheme_uri: None,
+            trailing: alloc::vec::Vec::new(),
         };
         let mut schm_bytes = alloc::vec![0u8; schm.serialized_len()];
         schm.serialize_into(&mut schm_bytes).unwrap();
