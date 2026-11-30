@@ -644,8 +644,12 @@ struct TrackState {
     reordered: bool,
     /// Presentation timestamps of the reorder window and of recently resolved
     /// AUs, so an AU's presentation successor is found even when it was sent
-    /// (and resolved) before it. Pruned below the oldest unresolved AU.
+    /// (and resolved) before it. Pruned below the oldest unresolved AU, and to
+    /// the newest [`SEEN_PTS_WINDOW`] AUs in wire order (`seen_order`).
     seen_pts: BTreeMap<u64, u64>,
+    /// `(wire index, presentation time)` of each `seen_pts` insertion, oldest
+    /// first.
+    seen_order: VecDeque<(u64, u64)>,
     /// Wire-order index the next AU of this track takes.
     next_seq: u64,
     /// Largest number of wire-order positions by which an AU's presentation
@@ -672,6 +676,23 @@ struct TrackState {
     param_sets: AvcParamSets,
     /// Decode-step duration assignment for the emitted video samples.
     timing: DecodeStepDurations,
+}
+
+impl TrackState {
+    /// Remember AU `seq`'s presentation time, forgetting the AUs that fell
+    /// out of the [`SEEN_PTS_WINDOW`].
+    fn remember_pts(&mut self, ts: u64, seq: u64) {
+        self.seen_pts.insert(ts, seq);
+        self.seen_order.push_back((seq, ts));
+        while self.seen_order.len() > SEEN_PTS_WINDOW {
+            let Some((old_seq, old_ts)) = self.seen_order.pop_front() else {
+                break;
+            };
+            if self.seen_pts.get(&old_ts) == Some(&old_seq) {
+                self.seen_pts.remove(&old_ts);
+            }
+        }
+    }
 }
 
 /// One track's RTCP Sender Report wallclock anchor (RFC 3550 §6.4.1): the NTP
@@ -801,6 +822,12 @@ fn to_ticks(uw: u64) -> i64 {
 /// presentation predecessor, used while no frame period is known); a hostile
 /// timestamp series cannot grow either past this.
 pub(crate) const MAX_REORDER_DEPTH: usize = 16;
+
+/// AUs, in wire order, whose presentation times are remembered for the
+/// successor and reorder-depth lookups: the most a reorder window holds plus
+/// the deepest reorder distance. An older AU can neither be held nor be a
+/// successor of a held one.
+const SEEN_PTS_WINDOW: usize = MAX_REORDER_WINDOW + MAX_REORDER_DEPTH;
 
 /// Hard bound on a reorder window whose oldest AU cannot be given a truthful
 /// duration (no later timestamp, no known frame period): beyond it the oldest
@@ -1062,6 +1089,7 @@ impl RtpStreamDepacketiser {
                         declared_duration,
                         reordered: false,
                         seen_pts: BTreeMap::new(),
+                        seen_order: VecDeque::new(),
                         next_seq: 0,
                         au_window: 0,
                         min_positive_step: None,
@@ -1326,6 +1354,7 @@ impl RtpStreamDepacketiser {
             st.sr_anchor = None;
             st.reordered = false;
             st.seen_pts.clear();
+            st.seen_order.clear();
             st.next_seq = 0;
             st.au_window = 0;
             st.min_positive_step = None;
@@ -1713,8 +1742,9 @@ impl RtpStreamDepacketiser {
             {
                 if !st.reordered {
                     let first = st.next_seq - st.pending.len() as u64;
-                    for (i, p) in st.pending.iter().enumerate() {
-                        st.seen_pts.insert(p.unwrapped_ts, first + i as u64);
+                    let held: Vec<u64> = st.pending.iter().map(|p| p.unwrapped_ts).collect();
+                    for (i, ts) in held.into_iter().enumerate() {
+                        st.remember_pts(ts, first + i as u64);
                     }
                 }
                 st.reordered = true;
@@ -1722,7 +1752,8 @@ impl RtpStreamDepacketiser {
                     let lag = usize::try_from(st.next_seq - pred).unwrap_or(usize::MAX);
                     st.au_window = st.au_window.max(lag.min(MAX_REORDER_DEPTH));
                 }
-                st.seen_pts.insert(unwrapped, st.next_seq);
+                let seq = st.next_seq;
+                st.remember_pts(unwrapped, seq);
                 st.next_seq += 1;
                 st.pending.push(PendingAu {
                     unwrapped_ts: unwrapped,
@@ -2509,6 +2540,32 @@ mod tests {
 
         let none: Vec<u32> = (0..12).collect();
         assert_eq!(max_hold_in_aus(&none, 0).0, 1);
+    }
+
+    /// A wire timestamp that falls by one tick per AU for the whole session
+    /// kept every AU's presentation time; the memory is now the
+    /// [`SEEN_PTS_WINDOW`] (#4344).
+    #[test]
+    fn remembered_presentation_times_stay_within_the_window() {
+        const AUS: u32 = 200_000;
+        let id = TrackId::new(1);
+        let mut d = single_track(
+            RtpMediaKind::H264,
+            avc_with_sps(SPS_25FPS_FIXED),
+            timescale(90_000),
+        );
+        let start = 1_000_000u32;
+        for n in 0..AUS {
+            let nal: &[u8] = if n == 0 { &[0x65, 0xAA] } else { &[0x41, 0xBB] };
+            let _ = d.push(id, &vpkt(n as u16, start - n, true, nal));
+        }
+        let st = d.tracks.iter().map(|(_, st)| st).next().unwrap();
+        assert!(st.reordered, "the falling series took the reorder path");
+        assert!(
+            st.seen_pts.len() <= SEEN_PTS_WINDOW,
+            "{} presentation times remembered",
+            st.seen_pts.len()
+        );
     }
 
     #[test]
