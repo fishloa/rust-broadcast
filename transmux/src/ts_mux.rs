@@ -90,7 +90,6 @@ use broadcast_core::Serialize;
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64, rescale_u64};
 use mpeg_pes::{Dts, PesHeader, PesPacket, Pts, StreamId};
 use mpeg_ts::mux::SectionPacketiser;
-#[cfg(feature = "hls")]
 use mpeg_ts::ts::{
     AdaptationField, AdaptationFieldControl, CC_MASK, ContinuityCounter, Pcr, ScramblingControl,
     TS_PACKET_SIZE, TsHeader,
