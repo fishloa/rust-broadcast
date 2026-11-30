@@ -314,9 +314,8 @@ mod tests {
         let mut peak = 0;
         let mut fed = head.len();
         loop {
-            match codec.decode(&mut buf) {
-                Err(_) => return (peak, true),
-                Ok(_) => {}
+            if codec.decode(&mut buf).is_err() {
+                return (peak, true);
             }
             peak = peak.max(buf.len());
             if fed >= total {
