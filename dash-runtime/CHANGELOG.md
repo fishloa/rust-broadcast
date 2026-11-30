@@ -100,6 +100,7 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Fixed
 
+- The reported `SegmentTimeline` gaps are forgotten once a representation's plan no longer carries them, so a standing gap in a sliding live window keeps one key instead of adding one per refresh (#4373).
 - A damaged media segment reaches the player as exactly one report: the
   streaming MP4 reader's own `DemuxEvent::Damage`, forwarded as it arrived,
   instead of that report plus one derived from the demuxer's degradation

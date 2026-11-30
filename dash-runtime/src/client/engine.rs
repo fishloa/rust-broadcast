@@ -274,7 +274,7 @@ pub struct DashClient {
     outstanding: usize,
     notices_sent: Vec<Notice>,
     /// Timeline run breaks already reported, by representation and break.
-    reported_boundaries: std::collections::BTreeSet<(usize, usize, usize, u64, u64)>,
+    reported_boundaries: std::collections::BTreeSet<BoundaryKey>,
     clock: UtcClock,
     mpd_failures: u32,
     live: Option<live::Live>,
@@ -427,6 +427,26 @@ impl DashClientConfig {
         self.damage_policy = damage_policy;
         self
     }
+}
+
+/// One reported `SegmentTimeline` gap: (period, set, representation, index, ticks).
+type BoundaryKey = (usize, usize, usize, u64, u64);
+
+fn boundary_key(at: RepRef, index: u64, ticks: u64) -> BoundaryKey {
+    (at.period, at.set, at.rep, index, ticks)
+}
+
+/// Forget the reported gaps of `at` that its plan no longer carries: a live
+/// window slides past them, and their index shifts, so keeping them would grow
+/// the set by one key per refresh for as long as a gap stands.
+fn retain_current_boundaries(
+    reported: &mut std::collections::BTreeSet<BoundaryKey>,
+    at: RepRef,
+    current: &std::collections::BTreeSet<BoundaryKey>,
+) {
+    reported.retain(|key| {
+        (key.0, key.1, key.2) != (at.period, at.set, at.rep) || current.contains(key)
+    });
 }
 
 impl DashClient {
@@ -616,8 +636,14 @@ impl DashClient {
     /// representation and gap: media DASH declares but no segment addresses,
     /// which nothing can fetch, so the plan carries on at the next run.)
     fn report_timeline_boundaries(&mut self, at: RepRef, plan: &SegmentPlan) {
+        let current: std::collections::BTreeSet<BoundaryKey> = plan
+            .timeline_boundaries()
+            .iter()
+            .map(|boundary| boundary_key(at, boundary.index, boundary.ticks))
+            .collect();
+        retain_current_boundaries(&mut self.reported_boundaries, at, &current);
         for boundary in plan.timeline_boundaries() {
-            let key = (at.period, at.set, at.rep, boundary.index, boundary.ticks);
+            let key = boundary_key(at, boundary.index, boundary.ticks);
             if !self.reported_boundaries.insert(key) {
                 continue;
             }
@@ -2750,5 +2776,55 @@ mod fault_label_tests {
         assert!(!ranges_overlap(10, 10, 0, 10));
         assert!(!ranges_overlap(0, 10, 20, 5));
         assert!(!ranges_overlap(0, 0, 0, 0), "two empty ranges");
+    }
+}
+
+#[cfg(test)]
+mod boundary_tests {
+    use std::collections::BTreeSet;
+
+    use super::{BoundaryKey, boundary_key, retain_current_boundaries};
+    use crate::selection::RepRef;
+
+    const REFRESHES: u64 = 100_000;
+
+    fn rep(period: usize) -> RepRef {
+        RepRef {
+            period,
+            set: 0,
+            rep: 0,
+        }
+    }
+
+    #[test]
+    fn a_standing_gap_in_a_sliding_window_keeps_the_reported_set_at_one_key() {
+        let at = rep(0);
+        let mut reported: BTreeSet<BoundaryKey> = BTreeSet::new();
+        let mut peak = 0;
+        for refresh in 0..REFRESHES {
+            let index = 50u64.saturating_sub(refresh % 50);
+            let current: BTreeSet<BoundaryKey> = [boundary_key(at, index + refresh, 90_000)]
+                .into_iter()
+                .collect();
+            retain_current_boundaries(&mut reported, at, &current);
+            reported.extend(current);
+            peak = peak.max(reported.len());
+        }
+        assert_eq!(peak, 1);
+    }
+
+    #[test]
+    fn another_representations_reports_are_left_alone() {
+        let mut reported: BTreeSet<BoundaryKey> = [
+            boundary_key(rep(1), 3, 90_000),
+            boundary_key(rep(0), 4, 90_000),
+        ]
+        .into_iter()
+        .collect();
+        retain_current_boundaries(&mut reported, rep(0), &BTreeSet::new());
+        assert_eq!(
+            reported.into_iter().collect::<Vec<_>>(),
+            vec![boundary_key(rep(1), 3, 90_000)]
+        );
     }
 }
