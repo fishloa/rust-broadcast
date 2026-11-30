@@ -20,6 +20,13 @@ use std::time::Duration;
 use compliance_probe::Probe;
 use mpeg_ts::reader::PacketReader;
 
+/// Bytes one read asks the source for: this program's trade between syscall
+/// cost and memory.
+const READ_CHUNK_LEN: std::num::NonZeroUsize = match std::num::NonZeroUsize::new(1 << 20) {
+    Some(n) => n,
+    None => std::num::NonZeroUsize::MIN,
+};
+
 /// Assumed inter-packet arrival interval. See this example's module docs for
 /// why this specific value, and why the choice matters at all.
 const INTER_PACKET_MICROS: u64 = 40;
@@ -37,7 +44,7 @@ fn main() {
     });
 
     let mut probe = Probe::new();
-    for (i, packet) in PacketReader::new(file).enumerate() {
+    for (i, packet) in PacketReader::new(file, READ_CHUNK_LEN).enumerate() {
         let packet = packet.unwrap_or_else(|e| panic!("fixture read failed: {e}"));
         let t = Duration::from_micros(i as u64 * INTER_PACKET_MICROS);
         probe.feed_ts_packet(&packet, t);

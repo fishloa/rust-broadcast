@@ -8,6 +8,13 @@ use dvb_si::demux::{SiDemux, SiDemuxConfig};
 use dvb_si::descriptors::AnyDescriptor;
 use dvb_si::tables::AnyTableSection;
 use mpeg_ts::reader::PacketReader;
+
+/// Bytes one read asks the source for: this program's trade between syscall
+/// cost and memory.
+const READ_CHUNK_LEN: std::num::NonZeroUsize = match std::num::NonZeroUsize::new(1 << 20) {
+    Some(n) => n,
+    None => std::num::NonZeroUsize::MIN,
+};
 use std::collections::BTreeMap;
 
 fn main() {
@@ -26,7 +33,7 @@ fn main() {
     let mut tables: BTreeMap<&'static str, u32> = BTreeMap::new();
     let mut services = Vec::new();
 
-    for pkt in PacketReader::new(file) {
+    for pkt in PacketReader::new(file, READ_CHUNK_LEN) {
         let pkt = pkt.unwrap_or_else(|e| panic!("fixture read failed: {e}"));
         for event in demux.feed(&pkt) {
             match event.table_section() {

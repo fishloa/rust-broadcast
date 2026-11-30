@@ -13,6 +13,13 @@ use std::env;
 use std::fs::File;
 
 use mpeg_ts::reader::PacketReader;
+
+/// Bytes one read asks the source for: this program's trade between syscall
+/// cost and memory.
+const READ_CHUNK_LEN: std::num::NonZeroUsize = match std::num::NonZeroUsize::new(1 << 20) {
+    Some(n) => n,
+    None => std::num::NonZeroUsize::MIN,
+};
 use mpeg_ts::ts::{ScramblingControl, TsPacket};
 
 fn main() {
@@ -31,7 +38,7 @@ fn main() {
     let mut scrambled = 0u64;
     let mut pid_counts: HashMap<u16, u64> = HashMap::new();
 
-    for packet in PacketReader::new(file) {
+    for packet in PacketReader::new(file, READ_CHUNK_LEN) {
         let raw = packet.unwrap_or_else(|e| {
             eprintln!("error: cannot read {path}: {e}");
             std::process::exit(1);

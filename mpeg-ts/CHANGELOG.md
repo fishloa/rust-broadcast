@@ -4,6 +4,8 @@
 
 ### Breaking
 
+- `reader::PacketReader::new` takes the read chunk length from the caller; `READ_CHUNK_LEN` is gone (#4382).
+
 - The wire-format contract types now come from `broadcast-core`.
 - The section-repetition scheduler moved to `dvb_si::mux` (`SiMux`, `SectionKey`,
   `RejectedSection`, `SectionRejection`, `SectionInterval`,
