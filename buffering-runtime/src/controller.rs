@@ -105,7 +105,7 @@ impl BufferController {
         let mut c = Self {
             jitter: DeliveryJitter::new(cfg.jitter)?,
             policy: Policy::new(cfg.policy),
-            events: EventQueue::new(),
+            events: EventQueue::new(cfg.event_queue_cap),
             state: State::Buffering,
             reason: Reason::Startup,
             started: false,
@@ -115,7 +115,7 @@ impl BufferController {
             last_chunk_at: None,
             gap_end_at: None,
             chunks: 0,
-            tracks: TrackSet::new(cfg.granularity_hold, cfg.granularity_decay),
+            tracks: TrackSet::new(cfg.granularity_hold, cfg.granularity_decay, cfg.max_tracks),
             queue_start: None,
             last_playback: None,
             fill_from: None,
