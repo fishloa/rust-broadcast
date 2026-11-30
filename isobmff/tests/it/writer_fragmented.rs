@@ -1214,7 +1214,8 @@ fn the_reader_records_a_box_between_two_fragments() {
     let mut reader = Reader::new(
         ReaderConfig::default()
             .with_total_len(Some(u64::try_from(with_free.len()).expect("length")))
-            .with_order(SampleOrder::File),
+            .with_order(SampleOrder::File)
+            .with_carried_boxes(Some(u64::try_from(with_free.len()).expect("length"))),
     );
     let mut carried: Vec<usize> = Vec::new();
     loop {
