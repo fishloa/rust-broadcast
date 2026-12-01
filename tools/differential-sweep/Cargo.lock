@@ -394,6 +394,7 @@ version = "0.0.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
+ "broadcast-dash",
  "broadcast-hls",
  "dash-runtime",
  "dvb-si",
@@ -843,7 +844,6 @@ dependencies = [
  "scte35-splice",
  "serde",
  "serde_json",
- "timed-metadata",
  "transmux",
 ]
 
