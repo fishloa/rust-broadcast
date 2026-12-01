@@ -745,6 +745,10 @@ pub const TABLE: &[Crate] = &[
         allow: &[],
     },
     Crate {
+        name: "ts-remux",
+        allow: &[],
+    },
+    Crate {
         name: "transmux",
         allow: &[],
     },

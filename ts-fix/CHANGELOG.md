@@ -6,6 +6,10 @@
 
 - The wire-format contract types now come from `broadcast-core`.
 
+### Changed
+
+- `PcrDiscDetector` moved to `mpeg_ts::pcr`; ts-fix imports it and passes the TR 101 290 100 ms limit (#4541).
+
 ### Added
 
 - `discontinuity::PcrDiscontinuityScanner`, the streaming form of `detect_pcr_discontinuities`: a capture is fed in pieces of any size instead of being held whole.

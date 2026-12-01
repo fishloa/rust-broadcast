@@ -81,7 +81,7 @@ builds (see the table above against the in-tree versions below).
 ## The crates
 
 <!-- BEGIN GENERATED: crate-index (tools/gen-crate-index.py) -->
-**72 workspace members.** 55 are on crates.io; 49 are proven `no_std` by CI (built with `--no-default-features` for `thumbv7em-none-eabi`). Versions below are the **in-tree** versions on this branch; the badge shows what crates.io currently serves.
+**73 workspace members.** 55 are on crates.io; 50 are proven `no_std` by CI (built with `--no-default-features` for `thumbv7em-none-eabi`). Versions below are the **in-tree** versions on this branch; the badge shows what crates.io currently serves.
 
 ### Overview
 
@@ -139,6 +139,7 @@ builds (see the table above against the in-tree versions below).
 | [`ssai-runtime`](#ssai-runtime) | Servers, runtimes and tools | 0.8.0 | [![crates.io](https://img.shields.io/crates/v/ssai-runtime.svg)](https://crates.io/crates/ssai-runtime) | yes | 3 | on crates.io |
 | [`dvb-tools`](#dvb-tools) | Servers, runtimes and tools | 16.0.1 | [![crates.io](https://img.shields.io/crates/v/dvb-tools.svg)](https://crates.io/crates/dvb-tools) | no | 4 | on crates.io |
 | [`playout-runtime`](#playout-runtime) | Servers, runtimes and tools | 0.8.0 | [![crates.io](https://img.shields.io/crates/v/playout-runtime.svg)](https://crates.io/crates/playout-runtime) | yes | 4 | on crates.io |
+| [`ts-remux`](#ts-remux) | Servers, runtimes and tools | 0.1.0 | — | yes | 4 | not on crates.io |
 | [`ts-fix`](#ts-fix) | Servers, runtimes and tools | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/ts-fix.svg)](https://crates.io/crates/ts-fix) | yes | 5 | on crates.io |
 | [`media-doctor`](#media-doctor) | Servers, runtimes and tools | 0.18.0 | [![crates.io](https://img.shields.io/crates/v/media-doctor.svg)](https://crates.io/crates/media-doctor) | yes | 6 | on crates.io |
 | [`media-plane`](#media-plane) | Servers, runtimes and tools | 0.14.0 | [![crates.io](https://img.shields.io/crates/v/media-plane.svg)](https://crates.io/crates/media-plane) | yes | 6 | on crates.io |
@@ -172,7 +173,7 @@ The stable floor every wire crate builds on: the symmetric `Parse<'a>` / `Serial
 - **Cargo description:** Frozen wire-format contract for the rust-broadcast crates: symmetric Parse/Serialize traits, checked field-width helpers, MSB-first bit I/O, reserved-bit fields, media timescales, the shared error kinds and the CENC scheme identity. no_std + alloc.
 - **Version (in-tree):** 0.1.0 · **Status:** internal, `publish = false` · **`no_std` proven in CI:** no · **Layer:** 0
 - **Depends on (workspace):** none
-- **Used by (workspace):** 65 workspace crates
+- **Used by (workspace):** 66 workspace crates
 - **Links:** [README](../broadcast-core/README.md) · [CHANGELOG](../broadcast-core/CHANGELOG.md)
 
 #### broadcast-codec
@@ -194,7 +195,7 @@ Shared foundations above the frozen `broadcast-core` contract: the MPEG-2 CRC-32
 - **Cargo description:** Foundation for the rust-broadcast crates: CRC-32/MPEG-2, BCD + MJD time codecs, hex and base64 codecs, 33-bit/PCR clock arithmetic, the incremental Stage contract and the bounded XML reader. no_std + alloc.
 - **Version (in-tree):** 14.0.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 1
 - **Depends on (workspace):** [`broadcast-core`](#broadcast-core)
-- **Used by (workspace):** 42 workspace crates
+- **Used by (workspace):** 43 workspace crates
 - **Links:** [README](../broadcast-common/README.md) · [CHANGELOG](../broadcast-common/CHANGELOG.md) · [crates.io](https://crates.io/crates/broadcast-common) · [docs.rs](https://docs.rs/broadcast-common)
 
 #### broadcast-bitstream
@@ -253,7 +254,7 @@ Generic MPEG-2 Transport Stream framing: zero-copy and owned 188-byte packets, t
 - **Cargo description:** MPEG-2 Transport Stream framing (ITU-T H.222.0 / ISO/IEC 13818-1): TS packet, adaptation field, PCR, PSI section reassembly + packetisation, resync. no_std.
 - **Version (in-tree):** 0.10.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 2
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core)
-- **Used by (workspace):** 20 workspace crates
+- **Used by (workspace):** 21 workspace crates
 - **Links:** [README](../mpeg-ts/README.md) · [CHANGELOG](../mpeg-ts/CHANGELOG.md) · [crates.io](https://crates.io/crates/mpeg-ts) · [docs.rs](https://docs.rs/mpeg-ts)
 
 #### mpeg-ps
@@ -301,7 +302,7 @@ The largest crate: parse and build every allocated EN 300 468 table and descript
 - **Cargo description:** ETSI EN 300 468 DVB Service Information parser + builder. MPEG-2 PSI included.
 - **Version (in-tree):** 16.0.1 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 3
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`mpeg-ts`](#mpeg-ts)
-- **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`dvb-ci`](#dvb-ci), [`dvb-ci-runtime`](#dvb-ci-runtime), [`dvb-conformance`](#dvb-conformance), [`dvb-stream`](#dvb-stream), [`dvb-tools`](#dvb-tools), [`dvr-runtime`](#dvr-runtime), [`media-doctor`](#media-doctor), [`media-plane`](#media-plane), [`multimux`](#multimux), [`transmux`](#transmux), [`ts-fix`](#ts-fix)
+- **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`dvb-ci`](#dvb-ci), [`dvb-ci-runtime`](#dvb-ci-runtime), [`dvb-conformance`](#dvb-conformance), [`dvb-stream`](#dvb-stream), [`dvb-tools`](#dvb-tools), [`dvr-runtime`](#dvr-runtime), [`media-doctor`](#media-doctor), [`media-plane`](#media-plane), [`multimux`](#multimux), [`transmux`](#transmux), [`ts-fix`](#ts-fix), [`ts-remux`](#ts-remux)
 - **Links:** [README](../dvb-si/README.md) · [CHANGELOG](../dvb-si/CHANGELOG.md) · [crates.io](https://crates.io/crates/dvb-si) · [docs.rs](https://docs.rs/dvb-si)
 
 #### dvb-t2mi
@@ -768,6 +769,17 @@ Assembles a linear channel from an ordered programme/ad/slate schedule, plans ea
 - **Used by (workspace):** none
 - **Links:** [README](../playout-runtime/README.md) · [CHANGELOG](../playout-runtime/CHANGELOG.md) · [crates.io](https://crates.io/crates/playout-runtime) · [docs.rs](https://docs.rs/playout-runtime)
 
+#### ts-remux
+
+A sans-IO `Stage` that takes 188-byte packets from several inputs and emits one constant-bitrate multiplex: programme selection, an injective PID and programme-number map (keep if free, allocate otherwise, caller overrides), PAT/PMT/CAT/SDT regenerated through `dvb-si`, EIT actual forwarded with its identity fields rewritten, ECM/EMM PIDs remapped with the payload untouched, null padding to the stated rate and PCR recomputed from the output slot. Every bound and overload policy is the caller's. No input clock recovery, statistical multiplexing, seamless switching or T-STD verification. The `cli` feature builds the `ts-remux` binary.
+
+- **Standards:** ISO/IEC 13818-1 (H.222.0); ETSI EN 300 468; ETSI TS 101 154
+- **Cargo description:** MPEG-2 TS remultiplexer: N inputs (SPTS or MPTS) to one constant-bitrate MPTS with PID remap, regenerated PSI/SI and PCR recomputed from the output slot (ISO/IEC 13818-1, ETSI EN 300 468).
+- **Version (in-tree):** 0.1.0 · **Status:** not on crates.io · **`no_std` proven in CI:** yes · **Layer:** 4
+- **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`dvb-si`](#dvb-si), [`mpeg-ts`](#mpeg-ts)
+- **Used by (workspace):** none
+- **Links:** [README](../ts-remux/README.md) · [CHANGELOG](../ts-remux/CHANGELOG.md)
+
 #### ts-fix
 
 A builder-driven streaming engine that takes 188-byte packets in and emits repaired packets out; each operation is opt-in and the engine fixes their order. Container layer only, no codec parsing. The `cli` feature builds the binary.
@@ -1009,7 +1021,7 @@ layer 0: broadcast-core, test-alloc, workspace-guards
 layer 1: broadcast-codec, broadcast-common, broadcast-loudness, broadcast-matroska, cc-data, dvb-simulcrypt, dvb-subtitle, isobmff, rdd29, rmt-flute, scte104, st2022, st337, test-fixtures
 layer 2: atsc3, atsc3-route, broadcast-bitstream, broadcast-dash, broadcast-hls, broadcast-smooth, buffering-runtime, dvb-bbframe, dvb-mabr, dvb-vbi, isobmff-private-format, isobmff-tokio, mpeg-pes, mpeg-ts, st12-1, st377-1, ttml-subtitle
 layer 3: broadcast-net, container-probe, dvb-csa, dvb-si, dvb-t2mi, mpeg-ps, rtp-packet, scte35-splice, ssai-runtime, ule
-layer 4: broadcast-auth, dvb-ci, dvb-conformance, dvb-stream, dvb-tools, playout-runtime, rist-runtime, rtmp-runtime, srt-runtime, st291, timed-metadata
+layer 4: broadcast-auth, dvb-ci, dvb-conformance, dvb-stream, dvb-tools, playout-runtime, rist-runtime, rtmp-runtime, srt-runtime, st291, timed-metadata, ts-remux
 layer 5: caption-convert, dvb-ci-runtime, rtsp-runtime, transmux, ts-fix, webrtc-runtime
 layer 6: media-doctor, media-plane
 layer 7: compliance-probe, dash-runtime, dvr-runtime, hls-runtime, smooth-runtime
@@ -1077,6 +1089,7 @@ flowchart BT
     srt_runtime["srt-runtime"]
     st291["st291"]
     timed_metadata["timed-metadata"]
+    ts_remux["ts-remux"]
   end
   subgraph L5["layer 5"]
     caption_convert["caption-convert"]
@@ -1210,6 +1223,7 @@ flowchart BT
   transmux --> rtmp_runtime
   transmux --> rtp_packet
   ts_fix --> dvb_conformance
+  ts_remux --> dvb_si
   ttml_subtitle --> broadcast_common
   ule --> mpeg_ts
   webrtc_runtime --> broadcast_auth

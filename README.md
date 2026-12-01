@@ -30,6 +30,7 @@ symmetric serializer, and is round-trip tested against real captures.
 | **Build your own protocol endpoint** with sans-IO engines you drive from any runtime | [`rtsp-runtime`](rtsp-runtime/), [`srt-runtime`](srt-runtime/), [`rtmp-runtime`](rtmp-runtime/), [`hls-runtime`](hls-runtime/), [`webrtc-runtime`](webrtc-runtime/), [`rist-runtime`](rist-runtime/) | |
 | **Check stream conformance and health**: ETSI TR 101 290, structural linting of TS/HLS/DASH/CMAF, live Prometheus metrics | [`dvb-conformance`](dvb-conformance/), [`media-doctor`](media-doctor/), [`compliance-probe`](compliance-probe/) | |
 | **Repair a broken transport stream**: continuity counters, PCR restamp, PAT/PMT regeneration, PID filtering | [`ts-fix`](ts-fix/) | the `ts-fix` binary (feature `cli`) |
+| **Remultiplex transport streams**: several SPTS or MPTS into one constant-bitrate MPTS with PID remap, regenerated PSI/SI and recomputed PCR | [`ts-remux`](ts-remux/) | the `ts-remux` binary (feature `cli`) |
 | **Insert ads with SCTE 35**: parse and build cues, translate them to HLS `EXT-X-DATERANGE` and DASH `emsg`, run server-side ad insertion or a scheduled linear channel | [`scte35-splice`](scte35-splice/), [`scte104`](scte104/), [`timed-metadata`](timed-metadata/), [`isobmff`](isobmff/), [`ssai-runtime`](ssai-runtime/), [`playout-runtime`](playout-runtime/) | |
 | **Extract and convert captions**: CEA-608/708, teletext, DVB bitmap subtitles, TTML/IMSC, to WebVTT or SRT | [`cc-data`](cc-data/), [`dvb-vbi`](dvb-vbi/), [`dvb-subtitle`](dvb-subtitle/), [`ttml-subtitle`](ttml-subtitle/), [`caption-convert`](caption-convert/) | |
 | **Talk to a CAM and descramble**: the EN 50221 Common Interface, DVB-CSA, SimulCrypt head-end messages | [`dvb-ci`](dvb-ci/), [`dvb-ci-runtime`](dvb-ci-runtime/), [`dvb-csa`](dvb-csa/), [`dvb-simulcrypt`](dvb-simulcrypt/) | |
@@ -146,6 +147,7 @@ crates' manifests by [`tools/gen-crate-index.py`](tools/gen-crate-index.py);
 | [`playout-runtime`](playout-runtime/) | Sans-IO linear channel playout: schedule model, transition planning, SCTE 35 splice_insert emission points. | SCTE 35 (via scte35-splice) | [![crates.io](https://img.shields.io/crates/v/playout-runtime.svg)](https://crates.io/crates/playout-runtime) |
 | [`ssai-runtime`](ssai-runtime/) | Sans-IO SCTE 35 server-side ad insertion core with HLS Interstitials rendering. | SCTE 35; draft-pantos-hls-rfc8216bis Appendix D (interstitials) | [![crates.io](https://img.shields.io/crates/v/ssai-runtime.svg)](https://crates.io/crates/ssai-runtime) |
 | [`ts-fix`](ts-fix/) | MPEG-2 TS repair/remux engine and CLI: continuity, PID filter, PAT/PMT regen, stuffing, PCR restamp. | ISO/IEC 13818-1 | [![crates.io](https://img.shields.io/crates/v/ts-fix.svg)](https://crates.io/crates/ts-fix) |
+| [`ts-remux`](ts-remux/) | MPEG-2 TS remultiplexer: N inputs (SPTS or MPTS) to one constant-bitrate MPTS with PID remap, regenerated PAT/PMT/CAT/SDT and PCR recomputed from the output slot. | ISO/IEC 13818-1 (H.222.0); ETSI EN 300 468; ETSI TS 101 154 | not on crates.io |
 
 **Professional media (SMPTE / AES / Dolby)**
 

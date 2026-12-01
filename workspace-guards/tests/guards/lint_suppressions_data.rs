@@ -49,6 +49,7 @@ pub const TABLE: &[Crate] = &[
     plain("timed-metadata"),
     plain("mpeg-ts"),
     plain("ts-fix"),
+    plain("ts-remux"),
     Crate {
         name: "transmux",
         allow: &[(

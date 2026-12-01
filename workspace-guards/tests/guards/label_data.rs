@@ -2156,6 +2156,14 @@ pub const TABLE: &[Crate] = &[
         expected: None,
         min_enums: None,
     },
+    Crate {
+        name: "ts-remux",
+        scope: Scope::Crate,
+        matcher: Matcher::Strict,
+        skip: &["Error", "ConfigError"],
+        expected: None,
+        min_enums: None,
+    },
     // Drift-guard for the spec/field-enum label convention (issue #204).
     //
     // Scans this crate's `src/` for every `pub enum`, subtracts a documented
