@@ -4,7 +4,7 @@
 use alloc::string::String;
 use core::time::Duration;
 
-use broadcast_common::net::UdpOptions;
+use broadcast_net::net::UdpOptions;
 
 /// UDP and RTP source settings ([`crate::Config::udp`]).
 ///
@@ -80,7 +80,7 @@ impl UdpConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UdpMode {
     /// Bind `host:port` locally and receive datagrams sent to it; join the group when
-    /// the bind's [`broadcast_common::net::UdpOptions::join`] is set. The datagram's sender is of no
+    /// the bind's [`broadcast_net::net::UdpOptions::join`] is set. The datagram's sender is of no
     /// interest.
     Receive,
     /// Open a socket connected to `host:port` (resolve the name first), so that

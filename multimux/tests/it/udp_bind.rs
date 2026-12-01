@@ -1,6 +1,6 @@
 //! SP1.6: the UDP binds go through the workspace's one datagram bind with
 //! configurable `SO_RCVBUF`, `SO_REUSEADDR` and the multicast interface, all
-//! carried by `broadcast_common::net::UdpOptions` (#2663). The RCVBUF assertion round-trips the REQUESTED value
+//! carried by `broadcast_net::net::UdpOptions` (#2663). The RCVBUF assertion round-trips the REQUESTED value
 //! (the OS clamps/doubles — Linux doubles and floors at a minimum, macOS
 //! reports set+overhead — so comparing against the OS default proves
 //! nothing; the getter proves the option was APPLIED).
@@ -8,7 +8,7 @@
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-use broadcast_common::net::{MulticastInterface, MulticastJoin, UdpOptions};
+use broadcast_net::net::{MulticastInterface, MulticastJoin, UdpOptions};
 use multimux::source::udp::bind_udp;
 
 /// True when the error message is a "no route/interface for this multicast

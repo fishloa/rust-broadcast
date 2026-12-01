@@ -66,9 +66,9 @@
 //! `tokio` feature, the crate stays `no_std`+`alloc` and nothing in this
 //! module is compiled.
 
-use broadcast_common::timeouts::Timeouts;
 use broadcast_core::damage::{Damage, DamageError, DamagePolicy};
 use broadcast_core::error::InvalidField;
+use broadcast_net::timeouts::Timeouts;
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

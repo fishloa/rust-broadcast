@@ -67,7 +67,7 @@ const SESSION_NAME: &str = "multimux push";
 const TEARDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Per-connection configuration for the RTSP push transport.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct RtspTransportConfig {
     /// Optional credentials for RTSP auth. Takes precedence over any
@@ -75,7 +75,7 @@ pub struct RtspTransportConfig {
     pub credentials: Option<(String, String)>,
     /// Bounds on every awaited IO the push performs (SP6.1, defect 4): the
     /// OPTIONS/ANNOUNCE/SETUP/RECORD exchanges and each interleaved write.
-    pub timeouts: broadcast_common::timeouts::Timeouts,
+    pub timeouts: broadcast_net::timeouts::Timeouts,
     /// A fixed SSRC and RTP clock origin, so a test can record byte-exact
     /// wire output. `None` (production) draws both per connection.
     #[cfg(feature = "test-hooks")]
@@ -95,6 +95,17 @@ fn per_connection_wire() -> RtpWireState {
 #[cfg_attr(not(feature = "test-hooks"), doc(hidden))]
 pub type RtpWireState = transmux::rtp::RtpClockOrigin;
 
+impl Default for RtspTransportConfig {
+    fn default() -> Self {
+        Self {
+            credentials: None,
+            timeouts: crate::source::default_timeouts(),
+            #[cfg(feature = "test-hooks")]
+            test_wire: None,
+        }
+    }
+}
+
 /// Manual `Debug`: the username/password pair never renders (issue #1142).
 impl std::fmt::Debug for RtspTransportConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -113,7 +124,7 @@ impl RtspTransportConfig {
     /// termination outside this transport, or a tighter bound in a test,
     /// overrides the defaults here.
     #[must_use]
-    pub fn with_timeouts(mut self, timeouts: broadcast_common::timeouts::Timeouts) -> Self {
+    pub fn with_timeouts(mut self, timeouts: broadcast_net::timeouts::Timeouts) -> Self {
         self.timeouts = timeouts;
         self
     }
@@ -856,7 +867,7 @@ mod tests {
             rtsp_runtime::RtspClientIoConfig::new(
                 ClientSession::new(rtsp_runtime::RtspClientConfig::new(RTSP_LIMITS))
                     .expect("a session"),
-                broadcast_common::timeouts::Timeouts::new(
+                broadcast_net::timeouts::Timeouts::new(
                     TEARDOWN_TIMEOUT,
                     TEARDOWN_TIMEOUT,
                     TEARDOWN_TIMEOUT,

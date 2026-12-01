@@ -34,16 +34,16 @@ use crate::playout::Source;
 use crate::source::fetch::conn::ConnAlloc;
 use crate::source::fetch::deadline;
 use crate::source::fetch::duration_us;
-use crate::source::fetch::failures::{Attempts, Verdict, verdict};
 use crate::source::fetch::inflight::{
     self, HeadRoute, InFlight, Outbox, PurposeKind, ResponseHead, TimeoutClass, Timeouts,
 };
 use crate::source::fetch::resume::{HeadOutcome, Stash, accept_head};
 use crate::source::fetch::retry::{Backoff, RefusedCapture, retry_after};
-use crate::source::fetch::wall::WallClock;
 use broadcast_auth::AuthState;
 use broadcast_core::stage::Instant;
 use broadcast_core::units::MICROS_PER_MILLI;
+use broadcast_net::failures::{Attempts, Verdict, verdict};
+use broadcast_net::mono_utc::MonoUtc;
 
 const STATUS_FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
 const STATUS_NOT_FOUND: StatusCode = StatusCode::NOT_FOUND;
@@ -150,7 +150,7 @@ fn new_req(
     purpose: Purpose,
     method: &'static str,
     url: Url,
-    byte_range: Option<broadcast_common::range::ByteSpan>,
+    byte_range: Option<broadcast_net::range::ByteSpan>,
     body_limit: usize,
 ) -> Req {
     Req::new(
@@ -513,7 +513,7 @@ impl DashSource {
         status: StatusCode,
         headers: &HeaderMap,
         now: u64,
-        wall: Option<&WallClock>,
+        wall: Option<&MonoUtc>,
         auth: &mut AuthState,
     ) {
         if self.fatal {
@@ -554,7 +554,7 @@ impl DashSource {
         mut req: Req,
         head: ResponseHead<'_>,
         now: u64,
-        wall: Option<&WallClock>,
+        wall: Option<&MonoUtc>,
         auth: &mut AuthState,
     ) {
         let ResponseHead {

@@ -7,8 +7,8 @@ use broadcast_client::{
     Action, Config, ConnId, Error, Event, Session, SourceKind, Status, TransportError, UdpConfig,
     UdpMode,
 };
-use broadcast_common::net::{MulticastInterface, MulticastJoin, UdpOptions};
 use broadcast_core::stage::Instant;
+use broadcast_net::net::{MulticastInterface, MulticastJoin, UdpOptions};
 use buffering_runtime::instant_micros;
 use std::net::{IpAddr, Ipv4Addr};
 use std::num::NonZeroU32;

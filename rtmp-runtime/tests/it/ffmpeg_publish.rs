@@ -7,8 +7,18 @@
 use std::process::Stdio;
 use std::time::Duration;
 
+use broadcast_net::timeouts::Timeouts;
 use rtmp_runtime::io::{AsyncRtmpServer, RtmpServerConfig};
 use rtmp_runtime::server::ServerEvent;
+
+fn timeouts() -> Timeouts {
+    Timeouts::new(
+        Duration::from_secs(10),
+        Duration::from_secs(10),
+        Duration::from_secs(30),
+        Duration::from_secs(10),
+    )
+}
 
 /// FLV tag types carried by `ServerEvent::Media` (Adobe FLV v10.1 E.4.1).
 const TAG_AUDIO: u8 = 8;
@@ -26,7 +36,7 @@ async fn ffmpeg_publish_delivers_audio_and_video() {
         return;
     }
 
-    let server = AsyncRtmpServer::bind("127.0.0.1:0", RtmpServerConfig::default())
+    let server = AsyncRtmpServer::bind("127.0.0.1:0", RtmpServerConfig::new(timeouts()))
         .await
         .expect("bind");
     let port = server.local_addr().expect("local_addr").port();

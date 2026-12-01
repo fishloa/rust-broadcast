@@ -27,7 +27,7 @@ pub struct TsUdpRoute {
     /// Socket options for the bind (SP1.6), the multicast join included;
     /// the default reproduces the pre-SP1.6 bind except for the receive
     /// buffer, which the bind only requests when set.
-    socket: broadcast_common::net::UdpOptions,
+    socket: broadcast_net::net::UdpOptions,
     timeouts: Timeouts,
     /// Config-supplied ceiling on one PID's in-progress PES unit; `None` (the
     /// demux default) is unlimited.
@@ -58,8 +58,8 @@ impl TsUdpRoute {
         TsUdpRoute {
             name: name.into(),
             addr: addr.into(),
-            socket: broadcast_common::net::UdpOptions::default(),
-            timeouts: Timeouts::default(),
+            socket: broadcast_net::net::UdpOptions::default(),
+            timeouts: crate::source::default_timeouts(),
             max_pes_unit_bytes: None,
             live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
             prebound: std::sync::Arc::new(parking_lot::Mutex::new(None)),
@@ -83,8 +83,8 @@ impl TsUdpRoute {
         TsUdpRoute {
             name: name.into(),
             addr,
-            socket: broadcast_common::net::UdpOptions::default(),
-            timeouts: Timeouts::default(),
+            socket: broadcast_net::net::UdpOptions::default(),
+            timeouts: crate::source::default_timeouts(),
             max_pes_unit_bytes: None,
             live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
             prebound: std::sync::Arc::new(parking_lot::Mutex::new(Some(socket))),
@@ -93,7 +93,7 @@ impl TsUdpRoute {
 
     /// Set the UDP socket options applied at bind (SP1.6).
     #[must_use]
-    pub fn with_socket_options(mut self, socket: broadcast_common::net::UdpOptions) -> Self {
+    pub fn with_socket_options(mut self, socket: broadcast_net::net::UdpOptions) -> Self {
         self.socket = socket;
         self
     }
@@ -220,7 +220,7 @@ const WHAT: &str = "ts/udp";
 mod tests {
     use super::*;
     use crate::route::RouteConfig;
-    use broadcast_common::net::{MulticastInterface, MulticastJoin, UdpOptions};
+    use broadcast_net::net::{MulticastInterface, MulticastJoin, UdpOptions};
     use media_plane::trunk::SampleCursorItem;
     use media_plane::ts_session::test_support::{build_ts_bytes, handshake, trunk_config};
     use std::net::{IpAddr, Ipv4Addr};
@@ -370,7 +370,7 @@ mod tests {
         const READ_TIMEOUT: Duration = Duration::from_secs(2);
         let socket = UdpSocket::bind("127.0.0.1:0").await.expect("bind");
         let route = TsUdpRoute::with_socket("cam-ts", socket).with_timeouts(
-            broadcast_common::timeouts::Timeouts::default()
+            crate::source::default_timeouts()
                 .with_connect(Duration::from_secs(5))
                 .with_read_idle(READ_TIMEOUT),
         );

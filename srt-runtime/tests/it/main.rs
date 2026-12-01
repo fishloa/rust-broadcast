@@ -56,7 +56,7 @@ fn without_tlpktdrop() -> srt_runtime::handshake_sm::HandshakeConfig {
 mod io_support {
     use core::time::Duration;
 
-    use broadcast_common::timeouts::Timeouts;
+    use broadcast_net::timeouts::Timeouts;
     use srt_runtime::io::{IoConfig, ListenerLimits, SrtSocketConfig};
     use srt_runtime::link::LinkCadence;
 

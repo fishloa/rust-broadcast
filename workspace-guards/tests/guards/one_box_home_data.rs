@@ -31,6 +31,7 @@ pub const TABLE: &[Crate] = &[
     plain("broadcast-matroska"),
     plain("broadcast-client"),
     plain("broadcast-common"),
+    plain("broadcast-net"),
     plain("broadcast-core"),
     plain("broadcast-codec"),
     plain("broadcast-bitstream"),

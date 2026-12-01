@@ -2,7 +2,7 @@
 //! control character is never fetched and never sanitised (#2458): the WHATWG
 //! parser behind `url` DELETES a raw CR/LF/TAB, so without the guard
 //! `seg\r\n1.m4s` would become a request to a URL the manifest never named.
-//! The guarded resolver in `broadcast-common::url_ref` refuses it and the
+//! The guarded resolver in `broadcast-net::url_ref` refuses it and the
 //! engine reports the fragment URL as dropped, the way it already reports a
 //! template that does not resolve.
 //!

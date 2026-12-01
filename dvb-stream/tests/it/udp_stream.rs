@@ -6,7 +6,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4};
 use std::pin::Pin;
 use std::time::Duration;
 
-use broadcast_common::net::{MulticastInterface, MulticastJoin, UdpOptions};
+use broadcast_net::net::{MulticastInterface, MulticastJoin, UdpOptions};
 use dvb_stream::{UdpSectionStream, UdpT2miStream};
 use futures_core::Stream;
 use mpeg_ts::pid::Pid;

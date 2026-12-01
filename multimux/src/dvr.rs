@@ -696,20 +696,26 @@ pub(crate) fn prune_family(config: &DvrConfig, route_name: &str, container: Cont
                 continue;
             }
         };
-        match dvr_runtime::fs::enforce_retention(root, &name, archive_config) {
-            Ok(evicted) if !evicted.is_empty() => tracing::info!(
-                route = %route_name,
-                %name,
-                evicted = evicted.len(),
-                "DVR retention pruned an archive no program records"
-            ),
-            Ok(_) | Err(dvr_runtime::fs::FsError::Locked { .. }) => {}
-            Err(e) => tracing::warn!(
-                route = %route_name,
-                %name,
-                error = %e,
-                "DVR retention could not prune an archive no program records"
-            ),
+        match dvr_runtime::lifecycle::prune_unrecorded(root, &name, archive_config) {
+            Some(dvr_runtime::lifecycle::LifecycleEvent::Retired { evicted, .. })
+                if evicted > 0 =>
+            {
+                tracing::info!(
+                    route = %route_name,
+                    %name,
+                    evicted,
+                    "DVR retention pruned an archive no program records"
+                );
+            }
+            Some(dvr_runtime::lifecycle::LifecycleEvent::RetireFailed { error, .. }) => {
+                tracing::warn!(
+                    route = %route_name,
+                    %name,
+                    error = %error,
+                    "DVR retention could not prune an archive no program records"
+                );
+            }
+            _ => {}
         }
     }
 }

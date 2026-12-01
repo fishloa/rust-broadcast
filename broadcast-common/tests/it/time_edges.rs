@@ -93,9 +93,8 @@ fn the_calendar_gate_refuses_the_days_the_arithmetic_would_roll_over() {
 #[cfg(feature = "jiff")]
 mod jiff_faces {
     use broadcast_common::time::{
-        MonoUtc, SECS_2000_EPOCH, decode_seconds_since_2000_utc, encode_seconds_since_2000_utc,
+        SECS_2000_EPOCH, decode_seconds_since_2000_utc, encode_seconds_since_2000_utc,
     };
-    use broadcast_core::stage::Instant;
 
     /// `seconds_since_2000` for `jiff::Timestamp::MAX` (9999-12-30T22:00:00Z,
     /// its own last instant): 253 402 207 200 Unix seconds less the 2000
@@ -117,36 +116,6 @@ mod jiff_faces {
             decode_seconds_since_2000_utc(LAST_40_BIT_ERA, 999_999_999, 0),
             Some(jiff::Timestamp::MAX)
         );
-    }
-
-    #[test]
-    fn the_anchor_moves_by_exactly_the_elapsed_microseconds() {
-        let anchor_utc =
-            jiff::Timestamp::from_microsecond(1_686_227_696_000_000).expect("in range");
-        let mapping = MonoUtc::new(Instant::from_micros(1_000_000), anchor_utc);
-        assert_eq!(
-            mapping.utc_at(Instant::from_micros(999_999)),
-            jiff::Timestamp::from_microsecond(1_686_227_695_999_999).expect("in range")
-        );
-        assert_eq!(
-            mapping.utc_at(Instant::from_micros(1_000_001)),
-            jiff::Timestamp::from_microsecond(1_686_227_696_000_001).expect("in range")
-        );
-        assert_eq!(
-            mapping.mono_for_utc(anchor_utc),
-            Instant::from_micros(1_000_000)
-        );
-    }
-
-    #[test]
-    fn a_reading_off_the_wall_clock_saturates_at_its_own_edge() {
-        let late = MonoUtc::new(Instant::from_micros(0), jiff::Timestamp::MAX);
-        assert_eq!(
-            late.utc_at(Instant::from_micros(u64::MAX)),
-            jiff::Timestamp::MAX
-        );
-        let early = MonoUtc::new(Instant::from_micros(u64::MAX), jiff::Timestamp::MIN);
-        assert_eq!(early.utc_at(Instant::ZERO), jiff::Timestamp::MIN);
     }
 
     #[test]

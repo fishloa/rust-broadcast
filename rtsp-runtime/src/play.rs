@@ -179,7 +179,7 @@ impl PlayPlan {
 
         let aggregate = content_base
             .or(content_location)
-            .and_then(|b| broadcast_common::url_ref::resolve(&request_url, b).ok());
+            .and_then(|b| broadcast_net::url_ref::resolve(&request_url, b).ok());
         let relative_base = aggregate.clone().unwrap_or_else(|| {
             let mut base = request_url.clone();
             if !base.path().ends_with('/') {

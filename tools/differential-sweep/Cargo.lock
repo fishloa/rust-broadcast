@@ -117,15 +117,12 @@ dependencies = [
  "base64 0.23.1",
  "broadcast-core",
  "erased-serde",
- "headers",
  "hex",
- "http",
  "iso-639",
  "jiff",
  "quick-xml",
  "serde",
  "thiserror",
- "url",
 ]
 
 [[package]]
@@ -164,6 +161,20 @@ dependencies = [
  "broadcast-core",
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "broadcast-net"
+version = "0.1.0"
+dependencies = [
+ "broadcast-core",
+ "broadcast-dash",
+ "headers",
+ "http",
+ "jiff",
+ "serde",
+ "thiserror",
+ "url",
 ]
 
 [[package]]
@@ -363,6 +374,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "broadcast-dash",
+ "broadcast-net",
  "container-probe",
  "headers",
  "http",
@@ -820,6 +832,7 @@ dependencies = [
  "broadcast-core",
  "broadcast-dash",
  "broadcast-hls",
+ "broadcast-net",
  "bytes",
  "dvb-conformance",
  "dvb-si",
@@ -841,6 +854,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "broadcast-hls",
+ "broadcast-net",
  "bytes",
  "caption-convert",
  "container-probe",
@@ -1021,8 +1035,8 @@ dependencies = [
 name = "rtmp-runtime"
 version = "0.12.0"
 dependencies = [
- "broadcast-common",
  "broadcast-core",
+ "broadcast-net",
  "subtle",
  "thiserror",
 ]

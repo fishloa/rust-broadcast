@@ -25,7 +25,7 @@ pub fn dash_config() -> dash_runtime::client::DashConfig {
 
 pub fn pull_limits() -> dash_runtime::client::PullLimits {
     dash_runtime::client::PullLimits {
-        policy: broadcast_common::abr::Policy::default(),
+        policy: broadcast_net::abr::Policy::default(),
         preferred_audio_language: None,
         limits: broadcast_dash::limits::Limits::default(),
         isobmff_limits: isobmff::Limits {

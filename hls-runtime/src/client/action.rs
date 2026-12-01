@@ -4,8 +4,8 @@
 use alloc::string::ToString;
 use core::time::Duration;
 
-use broadcast_common::range::ByteSpan;
 use broadcast_hls::{MediaSequence, PartIndex};
+use broadcast_net::range::ByteSpan;
 use url::Url;
 
 /// Identifies one fetchable resource: the initialisation segment, a Low-Latency

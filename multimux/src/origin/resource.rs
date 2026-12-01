@@ -130,7 +130,7 @@ impl Drop for BlockingRequestGuard {
 /// HTTP range requests (RFC 9110 section 13.1.5, 14.1-14.4, 15.3.7,
 /// 15.5.17) are served through the shared helper in `crate::http`
 /// (`range_response`, whose selection is
-/// [`broadcast_common::range_request::select`]'s); the normative
+/// [`broadcast_net::range_request::select`]'s); the normative
 /// transcription is
 /// `private/specs-verified/hls/broadcast-hls/http-range-requests.md`.
 pub(crate) fn router(route: Arc<RouteHandle>) -> Router {

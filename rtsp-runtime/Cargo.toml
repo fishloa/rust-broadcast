@@ -19,7 +19,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 [dependencies]
 rtsp-types = "0.2"
 broadcast-auth = { path = "../broadcast-auth", version = "0.9.0" }
-broadcast-common = { path = "../broadcast-common", version = "14.0.0", default-features = false, features = ["url"] }
+broadcast-net = { path = "../broadcast-net", version = "0.1.0", default-features = false, features = ["url"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
 thiserror  = "2"
 memchr     = "2"

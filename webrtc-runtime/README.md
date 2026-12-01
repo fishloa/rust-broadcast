@@ -102,7 +102,7 @@ Sans-IO and clock-free (`media` takes `Instant` from the caller and schedules fr
 
 ## Related crates
 
-`rtp-packet`, including its `rtcp` module (the `media` feature types its output with them); `broadcast-common`. `multimux` builds its `whip` input and `whep` output on this crate.
+`rtp-packet`, including its `rtcp` module (the `media` feature types its output with them); `broadcast-net`. `multimux` builds its `whip` input and `whep` output on this crate.
 
 ## MSRV and licence
 

@@ -143,7 +143,7 @@ pub struct DashifIngestRoute {
     listen: String,
     prebound: Mutex<Option<TcpListener>>,
     publishing_point: String,
-    timeouts: broadcast_common::timeouts::Timeouts,
+    timeouts: broadcast_net::timeouts::Timeouts,
     auth: Option<Arc<broadcast_auth::Verifier>>,
     ingest: DashifIngestConfig,
     body_timeout: Option<tokio::time::Duration>,
@@ -172,7 +172,7 @@ impl DashifIngestRoute {
             listen: listen.into(),
             prebound: Mutex::new(None),
             publishing_point: publishing_point.into(),
-            timeouts: broadcast_common::timeouts::Timeouts::default(),
+            timeouts: crate::source::default_timeouts(),
             auth: None,
             ingest: default_ingest(),
             body_timeout: Some(DEFAULT_BODY_TIMEOUT),
@@ -193,7 +193,7 @@ impl DashifIngestRoute {
             listen,
             prebound: Mutex::new(Some(listener)),
             publishing_point: publishing_point.into(),
-            timeouts: broadcast_common::timeouts::Timeouts::default(),
+            timeouts: crate::source::default_timeouts(),
             auth: None,
             ingest: default_ingest(),
             body_timeout: Some(DEFAULT_BODY_TIMEOUT),
@@ -201,7 +201,7 @@ impl DashifIngestRoute {
     }
 
     #[must_use]
-    pub fn with_timeouts(mut self, timeouts: broadcast_common::timeouts::Timeouts) -> Self {
+    pub fn with_timeouts(mut self, timeouts: broadcast_net::timeouts::Timeouts) -> Self {
         self.timeouts = timeouts;
         self
     }

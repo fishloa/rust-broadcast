@@ -257,7 +257,7 @@ mod tests {
         // production `DEFAULT_CONNECT_TIMEOUT` default — this changes no
         // production timeout, only this one test route's own value.
         let route = RtspRoute::new("fail-safe", format!("rtsps://{addr}/stream")).with_timeouts(
-            broadcast_common::timeouts::Timeouts::default()
+            crate::source::default_timeouts()
                 .with_connect(std::time::Duration::from_millis(500))
                 .with_read_idle(std::time::Duration::from_millis(500)),
         );
@@ -415,7 +415,7 @@ mod tests {
         });
 
         let route = RtspRoute::new("auth", format!("rtsp://{addr}/stream")).with_timeouts(
-            broadcast_common::timeouts::Timeouts::default()
+            crate::source::default_timeouts()
                 .with_connect(std::time::Duration::from_secs(5))
                 .with_read_idle(std::time::Duration::from_secs(5)),
         );
@@ -464,7 +464,7 @@ mod tests {
             .await
         });
         let route = RtspRoute::new("unavailable", format!("rtsp://{addr}/stream")).with_timeouts(
-            broadcast_common::timeouts::Timeouts::default()
+            crate::source::default_timeouts()
                 .with_connect(Duration::from_secs(5))
                 .with_read_idle(READ),
         );
@@ -523,7 +523,7 @@ mod tests {
         });
 
         let route = RtspRoute::new("notfound", format!("rtsp://{addr}/stream")).with_timeouts(
-            broadcast_common::timeouts::Timeouts::default()
+            crate::source::default_timeouts()
                 .with_connect(std::time::Duration::from_secs(5))
                 .with_read_idle(std::time::Duration::from_secs(5)),
         );
@@ -614,7 +614,7 @@ mod tests {
         });
 
         let route = RtspRoute::new("keepalive", format!("rtsp://{addr}/stream")).with_timeouts(
-            broadcast_common::timeouts::Timeouts::default()
+            crate::source::default_timeouts()
                 .with_connect(std::time::Duration::from_secs(5))
                 .with_read_idle(std::time::Duration::from_secs(5)),
         );
@@ -688,7 +688,7 @@ mod tests {
         });
 
         let route = RtspRoute::new("teardown", format!("rtsp://{addr}/stream")).with_timeouts(
-            broadcast_common::timeouts::Timeouts::default()
+            crate::source::default_timeouts()
                 .with_connect(Duration::from_secs(5))
                 .with_read_idle(Duration::from_secs(30)),
         );
@@ -858,7 +858,7 @@ mod tests {
 
             let route = RtspRoute::new("tls", format!("rtsps://localhost:{}/stream", addr.port()))
                 .with_timeouts(
-                    broadcast_common::timeouts::Timeouts::default()
+                    crate::source::default_timeouts()
                         .with_connect(HANG_GUARD)
                         .with_read_idle(HANG_GUARD),
                 );
@@ -949,7 +949,7 @@ mod tests {
                 .await
             });
             let route = RtspRoute::new("hostile", format!("rtsp://{addr}/stream")).with_timeouts(
-                broadcast_common::timeouts::Timeouts::default()
+                crate::source::default_timeouts()
                     .with_connect(std::time::Duration::from_secs(5))
                     .with_read_idle(std::time::Duration::from_secs(5)),
             );
@@ -1025,7 +1025,7 @@ mod tests {
         });
 
         let route = RtspRoute::new("stall", format!("rtsp://{addr}/stream")).with_timeouts(
-            broadcast_common::timeouts::Timeouts::default()
+            crate::source::default_timeouts()
                 .with_connect(Duration::from_secs(5))
                 .with_read_idle(Duration::from_millis(300)),
         );

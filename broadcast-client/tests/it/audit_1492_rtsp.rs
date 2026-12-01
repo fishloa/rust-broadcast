@@ -328,7 +328,7 @@ fn keepalive_challenges_with_rotating_nonces_never_exhaust_the_replay_budget() {
 #[test]
 fn a_zero_backoff_entry_never_opens_two_connections_at_once() {
     let mut config = test_harness::client::config();
-    config.ts_http.backoff = broadcast_common::backoff::BackoffSteps {
+    config.ts_http.backoff = broadcast_net::backoff::BackoffSteps {
         steps: vec![std::time::Duration::ZERO; 3],
         cap: std::time::Duration::from_secs(10),
     };

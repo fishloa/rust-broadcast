@@ -56,7 +56,7 @@ pub mod udp;
 #[cfg(feature = "whip")]
 pub mod whip;
 
-use broadcast_common::timeouts::Timeouts;
+use broadcast_net::timeouts::Timeouts;
 use std::time::Duration;
 
 pub(crate) use crate::secure_random::seed_entropy;
@@ -230,6 +230,8 @@ pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// normal packet cadence (even a low-bitrate stream sends *something* well
 /// within 30 s) while still bounding a genuinely dead connection.
 pub const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// Longest an ingest transport takes to complete its protocol handshake.
+pub const DEFAULT_TRANSPORT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A pull route's first reconnect wait when the configuration sets none: half
 /// a second, so a source that comes back quickly is re-connected quickly.
@@ -280,6 +282,18 @@ impl ReconnectPacing {
     }
 }
 
+/// The bounds every ingest transport and push output starts from: the
+/// connect, handshake, read-idle and write timeouts this application chose.
+#[must_use]
+pub fn default_timeouts() -> Timeouts {
+    Timeouts::new(
+        DEFAULT_CONNECT_TIMEOUT,
+        DEFAULT_TRANSPORT_HANDSHAKE_TIMEOUT,
+        DEFAULT_READ_TIMEOUT,
+        driver::DEFAULT_WRITE_TIMEOUT,
+    )
+}
+
 /// The ingest [`Timeouts`] a [`crate::config::Config`] selects (issue #663 P5,
 /// audit-ingest #3), shared by every source kind so `Config` needs two
 /// process-wide knobs rather than one pair per input type: `connect` bounds the
@@ -296,7 +310,7 @@ pub fn ingest_timeouts(cfg: &crate::config::Config) -> Timeouts {
     fn timeout_or_default(timeout: Duration, fallback: Duration) -> Duration {
         if timeout.is_zero() { fallback } else { timeout }
     }
-    Timeouts::default()
+    default_timeouts()
         .with_connect(timeout_or_default(
             cfg.ingest_connect_timeout,
             DEFAULT_CONNECT_TIMEOUT,

@@ -1,8 +1,8 @@
 //! The `cross_origin_urls = false` pin compares RFC 6454 origins through the one
-//! `broadcast_common::url_ref::same_origin`: a default port equals the explicit one, scheme and
+//! `broadcast_net::url_ref::same_origin`: a default port equals the explicit one, scheme and
 //! host case do not matter, userinfo, path and query play no part.
 
-use broadcast_common::url_ref::same_origin;
+use broadcast_net::url_ref::same_origin;
 use url::Url;
 
 fn same(a: &str, b: &str) -> bool {

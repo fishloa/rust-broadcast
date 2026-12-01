@@ -16,12 +16,11 @@ const BACKOFF_WITH_ZERO: [Duration; 3] = [
 
 #[test]
 fn a_zero_backoff_entry_is_rejected_and_clamped_to_one_millisecond() {
-    let config = crate::test_support::ts_http_config().with_backoff(
-        broadcast_common::backoff::BackoffSteps {
+    let config =
+        crate::test_support::ts_http_config().with_backoff(broadcast_net::backoff::BackoffSteps {
             steps: BACKOFF_WITH_ZERO.to_vec(),
             cap: Duration::from_millis(10_000),
-        },
-    );
+        });
     assert!(
         matches!(
             config.validate(),
@@ -46,12 +45,11 @@ fn a_zero_backoff_entry_is_rejected_and_clamped_to_one_millisecond() {
 
 #[test]
 fn a_client_never_schedules_a_zero_delay_reconnect_from_a_zero_backoff_entry() {
-    let config = crate::test_support::ts_http_config().with_backoff(
-        broadcast_common::backoff::BackoffSteps {
+    let config =
+        crate::test_support::ts_http_config().with_backoff(broadcast_net::backoff::BackoffSteps {
             steps: vec![Duration::ZERO, Duration::ZERO],
             cap: Duration::from_millis(10_000),
-        },
-    );
+        });
     let mut client = TsHttpClient::with_seed("u", config, ts(0), ts(0).as_millis());
     while client.poll().is_some() {}
     client.on_error(ts(0));

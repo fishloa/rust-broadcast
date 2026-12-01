@@ -2,7 +2,7 @@
 //! and never sanitised (#2458): the WHATWG parser behind `url` DELETES a raw
 //! CR/LF/TAB, so without the guard `seg\r\n1.m4s` would become a request to a
 //! URL the manifest never named. The guarded resolver in
-//! `broadcast-common::url_ref` rejects such a reference, and the client reports
+//! `broadcast-net::url_ref` rejects such a reference, and the client reports
 //! it the way it already reports any other unresolvable reference.
 //!
 //! `broadcast_hls::MediaPlaylist::parse` splits on `\n` (a line is text up to

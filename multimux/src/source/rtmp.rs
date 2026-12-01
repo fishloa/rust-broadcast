@@ -323,7 +323,7 @@ impl RtmpRoute {
             prebound: Mutex::new(None),
             app: None,
             stream_key: None,
-            timeouts: Timeouts::default(),
+            timeouts: crate::source::default_timeouts(),
             max_sessions: DEFAULT_RTMP_MAX_SESSIONS,
             infra: AsyncMutex::new(None),
         }
@@ -345,7 +345,7 @@ impl RtmpRoute {
             prebound: Mutex::new(Some(listener)),
             app: None,
             stream_key: None,
-            timeouts: Timeouts::default(),
+            timeouts: crate::source::default_timeouts(),
             max_sessions: DEFAULT_RTMP_MAX_SESSIONS,
             infra: AsyncMutex::new(None),
         }
@@ -413,7 +413,7 @@ impl RtmpRoute {
         {
             return Ok(infra);
         }
-        let config = RtmpServerConfig::default().with_session(
+        let config = RtmpServerConfig::new(crate::source::default_timeouts()).with_session(
             SessionServerConfig::default().with_expected_stream_key(self.stream_key.clone()),
         );
         let prebound = self.prebound.lock().take();
@@ -1478,8 +1478,8 @@ mod tests {
         let route = RtmpRoute::new("cam-rtmp-concurrent", "127.0.0.1:0")
             .with_max_sessions(4)
             .with_timeouts(
-                broadcast_common::timeouts::Timeouts::default()
-                    .with_connect(Timeouts::default().connect)
+                crate::source::default_timeouts()
+                    .with_connect(crate::source::default_timeouts().connect)
                     .with_read_idle(Duration::from_secs(30)),
             );
         let addr = route.bound_addr().await.expect("bind the RTMP listener");
@@ -1703,8 +1703,8 @@ mod tests {
         let route = RtmpRoute::new("cam-rtmp-idle", "127.0.0.1:0")
             .with_max_sessions(1)
             .with_timeouts(
-                broadcast_common::timeouts::Timeouts::default()
-                    .with_connect(Timeouts::default().connect)
+                crate::source::default_timeouts()
+                    .with_connect(crate::source::default_timeouts().connect)
                     .with_read_idle(Duration::from_millis(200)),
             );
         let addr = route.bound_addr().await.expect("bind the RTMP listener");
@@ -1791,7 +1791,10 @@ mod tests {
         let mut clients = Vec::new();
         for id in 0..2 {
             let (client, server) = tokio::io::duplex(4 * HANDSHAKE_REPLY_LEN);
-            let conn = RtmpConnection::from_stream(server, RtmpServerConfig::default());
+            let conn = RtmpConnection::from_stream(
+                server,
+                RtmpServerConfig::new(crate::source::default_timeouts()),
+            );
             readers.spawn(read_session(
                 SessionId(id),
                 conn,
@@ -1915,7 +1918,10 @@ mod tests {
         const KIND: &str = "rtmp";
         crate::prometheus::install();
         let (_client, server) = tokio::io::duplex(65_536);
-        let conn = RtmpConnection::from_stream(server, RtmpServerConfig::default());
+        let conn = RtmpConnection::from_stream(
+            server,
+            RtmpServerConfig::new(crate::source::default_timeouts()),
+        );
         let route = std::sync::Arc::new(
             RouteHandle::new(
                 RouteConfig::default()
@@ -1956,7 +1962,10 @@ mod tests {
     async fn next_events_for_test_reads_a_real_batch() {
         let fixture = load_fixture();
         let (mut client, server) = tokio::io::duplex(fixture.len() + 65_536);
-        let conn = RtmpConnection::from_stream(server, RtmpServerConfig::default());
+        let conn = RtmpConnection::from_stream(
+            server,
+            RtmpServerConfig::new(crate::source::default_timeouts()),
+        );
         let mut session = RtmpIngestSession::new(conn, None);
         client
             .write_all(&fixture)
@@ -2041,7 +2050,10 @@ mod tests {
     #[tokio::test]
     async fn a_connected_app_must_match_the_configured_one() {
         let (_client, server) = tokio::io::duplex(64);
-        let conn = RtmpConnection::from_stream(server, RtmpServerConfig::default());
+        let conn = RtmpConnection::from_stream(
+            server,
+            RtmpServerConfig::new(crate::source::default_timeouts()),
+        );
         let mut session = RtmpIngestSession::new(conn, Some("live".to_string()));
         let err = session
             .feed(
@@ -2067,7 +2079,10 @@ mod tests {
     #[tokio::test]
     async fn a_terminal_read_ends_the_read_session_once() {
         let (client, server) = tokio::io::duplex(64);
-        let conn = RtmpConnection::from_stream(server, RtmpServerConfig::default());
+        let conn = RtmpConnection::from_stream(
+            server,
+            RtmpServerConfig::new(crate::source::default_timeouts()),
+        );
         drop(client);
         let (tx, mut rx) = mpsc::channel(8);
         let task = tokio::spawn(read_session(

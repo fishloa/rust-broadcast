@@ -4,7 +4,7 @@ use url::Url;
 use broadcast_core::stage::Instant;
 
 use broadcast_client::{Config, ConfigField, Error, Session, SourceKind};
-use broadcast_common::timeouts::Timeouts;
+use broadcast_net::timeouts::Timeouts;
 
 fn with(kind: SourceKind, timeouts: Timeouts) -> Config {
     let mut config = test_harness::client::config().into_relay();
@@ -13,7 +13,7 @@ fn with(kind: SourceKind, timeouts: Timeouts) -> Config {
 }
 
 fn timeouts(connect_ms: u64, read_ms: u64) -> Timeouts {
-    Timeouts::default()
+    test_harness::client::timeouts()
         .with_connect(Duration::from_millis(connect_ms))
         .with_read_idle(Duration::from_millis(read_ms))
 }
@@ -47,7 +47,7 @@ fn dash_and_smooth_bound_manifest_and_segment_requests_only() {
 
 #[test]
 fn srt_takes_handshake_and_peer_idle_from_the_same_fields_as_srt_config() {
-    let t = Timeouts::default()
+    let t = test_harness::client::timeouts()
         .with_connect(Duration::from_millis(7_000))
         .with_handshake(Duration::from_millis(3_000))
         .with_read_idle(Duration::from_millis(5_000));
@@ -64,7 +64,7 @@ fn srt_takes_handshake_and_peer_idle_from_the_same_fields_as_srt_config() {
 
 #[test]
 fn auto_applies_the_mapping_of_every_protocol_the_url_can_resolve_to() {
-    let t = Timeouts::default()
+    let t = test_harness::client::timeouts()
         .with_connect(Duration::from_millis(7_000))
         .with_handshake(Duration::from_millis(3_000))
         .with_read_idle(Duration::from_millis(5_000));

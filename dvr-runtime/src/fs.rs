@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use broadcast_common::bounded::{BoundedReadError, Limit, read_file_bounded};
-use broadcast_common::range::ByteSpan;
 use broadcast_core::stage::Instant;
+use broadcast_net::range::ByteSpan;
 use bytes::Bytes;
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{SegmentCursor, SegmentCursorItem, SegmentEntry, Trunk};
@@ -586,6 +586,10 @@ impl Handover {
     #[must_use]
     pub fn error(&self) -> Option<&FsError> {
         self.error.as_ref()
+    }
+
+    pub(crate) fn take_error(&mut self) -> Option<FsError> {
+        self.error.take()
     }
 
     /// Whether every segment was archived and the open period closed.

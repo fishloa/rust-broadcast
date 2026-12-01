@@ -92,6 +92,10 @@ pub mod writer;
 #[cfg_attr(docsrs, doc(cfg(feature = "fs")))]
 pub mod fs;
 
+#[cfg(feature = "fs")]
+#[cfg_attr(docsrs, doc(cfg(feature = "fs")))]
+pub mod lifecycle;
+
 pub use feed::{ProgrammeLatch, RecorderFeed};
 pub use writer::{
     ArchiveWriter, InitGeneration, Plan, PlanId, PlanOutcome, RollReason, Step, StoreFailure,

@@ -13,7 +13,9 @@ use std::sync::OnceLock;
 use serde_json::Value;
 use workspace_guards::workspace_root;
 
-use crate::dep_policy_data::{BANNED, EXEMPT, PURPOSES, WORKSPACES, WORKSPACES_EXEMPT};
+use crate::dep_policy_data::{
+    BANNED, EXEMPT, NET_CRATE, NET_DEPENDENTS, PURPOSES, WORKSPACES, WORKSPACES_EXEMPT,
+};
 
 pub struct Purpose {
     pub name: &'static str,
@@ -343,6 +345,82 @@ fn table_covers_every_workspace_member() {
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+fn net_dependents(meta: &Value) -> BTreeSet<String> {
+    packages(meta)
+        .iter()
+        .filter(|p| {
+            p["dependencies"]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .any(|d| d["name"].as_str() == Some(NET_CRATE))
+        })
+        .filter_map(|p| p["name"].as_str().map(str::to_string))
+        .collect()
+}
+
+fn net_problems(found: &BTreeSet<String>, allowed: &[(&str, &str)]) -> Vec<String> {
+    let allowed_names: BTreeSet<&str> = allowed.iter().map(|(n, _)| *n).collect();
+    let mut problems: Vec<String> = found
+        .iter()
+        .filter(|n| !allowed_names.contains(n.as_str()))
+        .map(|n| {
+            format!(
+                "dep_policy: `{n}` depends on `{NET_CRATE}` but is not in NET_DEPENDENTS; a wire or syntax crate never depends on the runtime foundation"
+            )
+        })
+        .collect();
+    problems.extend(
+        allowed_names
+            .iter()
+            .filter(|n| !found.contains(**n))
+            .map(|n| {
+                format!(
+                    "dep_policy: NET_DEPENDENTS lists `{n}` but it no longer depends on `{NET_CRATE}`; delete the entry"
+                )
+            }),
+    );
+    problems
+}
+
+#[test]
+fn only_listed_crates_depend_on_broadcast_net() {
+    let found: BTreeSet<String> = workspaces()
+        .values()
+        .flat_map(|ws| net_dependents(&ws.meta))
+        .collect();
+    let problems = net_problems(&found, NET_DEPENDENTS);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn a_wire_crate_depending_on_broadcast_net_is_flagged() {
+    let meta = serde_json::json!({
+        "packages": [
+            {
+                "name": "probe-wire",
+                "manifest_path": "/w/probe-wire/Cargo.toml",
+                "dependencies": [
+                    { "name": "broadcast-net", "kind": null, "rename": null, "path": "/w/broadcast-net" }
+                ]
+            },
+            {
+                "name": "probe-runtime",
+                "manifest_path": "/w/probe-runtime/Cargo.toml",
+                "dependencies": [
+                    { "name": "broadcast-net", "kind": "dev", "rename": null, "path": "/w/broadcast-net" }
+                ]
+            }
+        ]
+    });
+    let found = net_dependents(&meta);
+    let problems = net_problems(&found, &[("probe-runtime", "test")]).join("\n");
+    assert!(problems.contains("`probe-wire` depends on"), "{problems}");
+    assert!(!problems.contains("`probe-runtime`"), "{problems}");
+    let stale = net_problems(&BTreeSet::new(), &[("probe-runtime", "test")]).join("\n");
+    assert!(stale.contains("no longer depends"), "{stale}");
 }
 
 fn synthetic() -> Value {

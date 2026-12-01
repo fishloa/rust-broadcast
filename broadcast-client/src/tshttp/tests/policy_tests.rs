@@ -294,7 +294,7 @@ fn config_overrides_change_every_timeout() {
         .with_start_timeout(std::time::Duration::from_millis(7))
         .with_stall_notice(std::time::Duration::from_millis(3))
         .with_stall_reconnect(std::time::Duration::from_millis(9))
-        .with_backoff(broadcast_common::backoff::BackoffSteps {
+        .with_backoff(broadcast_net::backoff::BackoffSteps {
             steps: vec![std::time::Duration::from_millis(5)],
             cap: std::time::Duration::from_millis(11),
         })

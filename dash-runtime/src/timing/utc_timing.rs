@@ -12,8 +12,8 @@ pub use broadcast_dash::utc_timing::UtcScheme;
 use broadcast_dash::xs_datetime::{XsDateTime, parse_ntp_timestamp, parse_xs_datetime};
 
 use super::TimingError;
-use broadcast_common::http_date::date_to_epoch_us;
 use broadcast_core::stage::Instant;
+use broadcast_net::http_date::date_to_epoch_us;
 
 /// 5.8.5.7: `urn:mpeg:dash:utc:ntp:2014`.
 pub const SCHEME_NTP: &str = "urn:mpeg:dash:utc:ntp:2014";
