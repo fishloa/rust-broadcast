@@ -133,6 +133,12 @@ GOLDEN_BLESS=$PWD/fixtures cargo test -p multimux --all-features --locked \
 The `/cam1/manifest.mpd` line records its status and header set only (issue #4229, see above);
 its body length is no longer pinned.
 
+`/cam1/master.m3u8` `content-length` is 94, not 84, since #4552 (VP8 in MP4, CMAF, DASH and HLS): the
+playlist's `CODECS` value for the VP8 track changed from `vp8` to the RFC 6381 style `vp08.00.00.08`,
+which is 10 bytes longer (13 characters for 3) and nothing else in that response changed. That one
+line is the whole difference for that probe; the `manifest.mpd` body length is the only pin
+removed (issue #4229).
+
 ## `whip-response-headers.golden` / `whep-response-headers.golden`
 
 Byte-for-byte expected response HEADERS of the WHIP (`source/whip.rs`) and WHEP
