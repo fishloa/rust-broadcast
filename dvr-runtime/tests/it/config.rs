@@ -69,15 +69,26 @@ fn config_validation_names_each_rule() {
         Err(ConfigError::NoRetention)
     ));
 
-    let unbounded =
-        ArchiveConfig::new(ArchiveContainer::Ts, Duration::from_secs(2), retention(), 3, std::num::NonZeroUsize::MAX);
+    let unbounded = ArchiveConfig::new(
+        ArchiveContainer::Ts,
+        Duration::from_secs(2),
+        retention(),
+        3,
+        std::num::NonZeroUsize::MAX,
+    );
     assert!(matches!(
         unbounded.validate(),
         Err(ConfigError::UnboundedPeriod)
     ));
 
-    let zero_target = ArchiveConfig::new(ArchiveContainer::Ts, Duration::ZERO, retention(), 3, std::num::NonZeroUsize::MAX)
-        .with_period_duration(Some(Duration::from_secs(10)));
+    let zero_target = ArchiveConfig::new(
+        ArchiveContainer::Ts,
+        Duration::ZERO,
+        retention(),
+        3,
+        std::num::NonZeroUsize::MAX,
+    )
+    .with_period_duration(Some(Duration::from_secs(10)));
     assert!(matches!(
         zero_target.validate(),
         Err(ConfigError::ZeroTargetDuration)

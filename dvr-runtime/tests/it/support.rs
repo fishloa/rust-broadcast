@@ -154,8 +154,14 @@ pub fn config(
     target_secs: u64,
     retention: RetentionLimits,
 ) -> ArchiveConfig {
-    ArchiveConfig::new(container, Duration::from_secs(target_secs), retention, 3, std::num::NonZeroUsize::MAX)
-        .with_period_duration(Some(Duration::from_secs(86400)))
+    ArchiveConfig::new(
+        container,
+        Duration::from_secs(target_secs),
+        retention,
+        3,
+        std::num::NonZeroUsize::MAX,
+    )
+    .with_period_duration(Some(Duration::from_secs(86400)))
 }
 
 pub fn periods(n: usize) -> RetentionLimits {

@@ -39,8 +39,14 @@ fn trunk_config() -> TrunkConfig {
 
 fn dvr_config() -> ArchiveConfig {
     let retention = RetentionLimits::new().with_periods(nz(8));
-    ArchiveConfig::new(ArchiveContainer::Ts, Duration::from_secs(2), retention, 3, std::num::NonZeroUsize::MAX)
-        .with_period_duration(Some(Duration::from_secs(4)))
+    ArchiveConfig::new(
+        ArchiveContainer::Ts,
+        Duration::from_secs(2),
+        retention,
+        3,
+        std::num::NonZeroUsize::MAX,
+    )
+    .with_period_duration(Some(Duration::from_secs(4)))
 }
 
 fn services_in(ts: &[u8]) -> BTreeSet<u16> {

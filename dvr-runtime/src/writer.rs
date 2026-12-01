@@ -1290,29 +1290,31 @@ impl ArchiveWriter {
     }
 
     fn evictions(&self, closed_now: Option<ClosedPeriod>, open_bytes: u64) -> Vec<EvictedPeriod> {
-        let mut ledger = self.closed.clone();
-        if let Some(closed) = closed_now {
-            ledger.push(closed);
-        }
+        let ledger = self.closed.iter().chain(closed_now.iter());
+        let mut remaining = self.closed.len() + usize::from(closed_now.is_some());
+        let mut oldest_first = ledger.clone();
         let mut evicted = Vec::new();
         if let Some(cap) = self.config.retention.bytes {
-            loop {
-                let known = ledger
-                    .iter()
-                    .filter_map(|c| c.file_bytes)
-                    .fold(0u64, u64::saturating_add);
-                if known.saturating_add(open_bytes) <= cap.get() || ledger.is_empty() {
+            let mut known = ledger
+                .filter_map(|c| c.file_bytes)
+                .fold(0u64, u64::saturating_add);
+            while known.saturating_add(open_bytes) > cap.get() {
+                let Some(period) = oldest_first.next() else {
                     break;
-                }
-                let period = ledger.remove(0);
+                };
+                known = known.saturating_sub(period.file_bytes.unwrap_or(0));
+                remaining -= 1;
                 evicted.push(EvictedPeriod {
                     period: period.period,
                 });
             }
         }
         if let Some(periods) = self.config.retention.periods {
-            while ledger.len() > periods.get() {
-                let period = ledger.remove(0);
+            while remaining > periods.get() {
+                let Some(period) = oldest_first.next() else {
+                    break;
+                };
+                remaining -= 1;
                 evicted.push(EvictedPeriod {
                     period: period.period,
                 });
@@ -1786,8 +1788,8 @@ mod tests {
             Duration::from_secs(2),
             RetentionLimits::new().with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
             3,
-        std::num::NonZeroUsize::MAX,
-    )
+            std::num::NonZeroUsize::MAX,
+        )
         .with_period_duration(Some(Duration::from_secs(3600)))
     }
 
@@ -2043,8 +2045,8 @@ mod tests {
                 .with_bytes(std::num::NonZeroU64::new(1650).expect("nonzero"))
                 .with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
             3,
-        std::num::NonZeroUsize::MAX,
-    );
+            std::num::NonZeroUsize::MAX,
+        );
         let mut writer = programmed(config);
         let plan = run(&mut writer, entry(1, 100, false), 2);
         assert_rolled_with_programme(&mut writer, &plan, RollReason::ByteBudget, 2);
@@ -2066,8 +2068,8 @@ mod tests {
             Duration::from_secs(2),
             RetentionLimits::new().with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
             3,
-        std::num::NonZeroUsize::MAX,
-    )
+            std::num::NonZeroUsize::MAX,
+        )
         .with_period_duration(Some(Duration::from_secs(3600)));
         let mut writer = programmed(config);
         writer

@@ -12,6 +12,7 @@ All notable changes to this crate are documented here. The format follows
 
 ### Fixed
 
+- `ArchiveWriter` evaluates retention on the live closed-period ledger instead of cloning it for every planned segment (#4364).
 - The `fs` recorder handles the step the writer returns for the gap it records when a segment's store retries are exhausted, and carries it to the next poll when it cannot complete; the error is no longer discarded (#4486).
 
 - `RecorderSlot::finish` (and so `retarget`) no longer reports a clean flush while an item waits for a retry or the cursor was not drained: it retries within its attempts, otherwise every unwritten segment is counted in `Handover::lost` and the period is not closed as complete (#4454).
