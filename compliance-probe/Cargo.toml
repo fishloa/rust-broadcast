@@ -51,6 +51,7 @@ std = [
 ]
 
 [dev-dependencies]
+media-doctor     = { path = "../media-doctor",     version = "0.18.0",   default-features = false, features = ["test-support"] }
 test-fixtures = { path = "../test-fixtures" }
 test-harness = { path = "../test-harness" }
 # Test-only: renders the `metrics` facade's recorded state back to Prometheus

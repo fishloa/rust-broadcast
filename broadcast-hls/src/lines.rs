@@ -193,6 +193,7 @@ impl PlaylistLines {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
 
     #[test]
     fn daterange_lines_are_listed_with_their_line_numbers_and_parse_through_the_typed_tag() {
