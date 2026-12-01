@@ -43,7 +43,11 @@
 //! leaves every output route open, unchanged from pre-#663 behaviour.
 
 pub mod admin;
+#[cfg(feature = "test-seams")]
+#[doc(hidden)]
 pub mod limit;
+#[cfg(not(feature = "test-seams"))]
+mod limit;
 pub(crate) mod resource;
 pub mod supervisor;
 
@@ -92,11 +96,16 @@ const SPLIT_ONCE: usize = 2;
 
 /// Target duration, part target, window and init length of the
 /// `limit_budget_test_app` harness route.
+#[cfg(any(test, feature = "test-seams"))]
 const HARNESS_TARGET_DURATION: Duration = Duration::from_secs(4);
+#[cfg(any(test, feature = "test-seams"))]
 const HARNESS_PART_TARGET: Duration = Duration::from_millis(500);
+#[cfg(any(test, feature = "test-seams"))]
 const HARNESS_WINDOW_SEGMENTS: usize = 4;
+#[cfg(any(test, feature = "test-seams"))]
 const HARNESS_INIT_LEN: usize = 4;
 /// Byte the harness init is filled with: any non-empty init will do.
+#[cfg(any(test, feature = "test-seams"))]
 const HARNESS_INIT_BYTE: u8 = 0xAA;
 
 /// HTTP-layer resource limits applied process-wide by [`router`] (issue #663
@@ -389,6 +398,7 @@ pub(crate) fn router_with_budget(state: Arc<AppState>, budget: limit::BudgetLimi
 /// concurrent ordinary-request permits and a `queue` wait — the harness
 /// `multimux/tests/it/limit_budgets.rs` drives to hold a permit in an unread response
 /// body and prove the shared pool sheds a cross-route request.
+#[cfg(any(test, feature = "test-seams"))]
 #[doc(hidden)]
 pub fn limit_budget_test_app(ordinary: usize, queue: Duration) -> Router {
     let store = Arc::new(RouteHandle::new(
@@ -1469,8 +1479,7 @@ pub use serve_request::Server;
 /// Pre-bound listeners for the pre-bound serve path (SP7.1): a caller binds
 /// `127.0.0.1:0`, reads the live address, and passes the listener in, so no
 /// test reserves a port and then races to re-bind it.
-#[doc(hidden)]
-pub struct PreboundListeners {
+pub(crate) struct PreboundListeners {
     /// The media (shared-router) listener.
     pub media: tokio::net::TcpListener,
     /// The admin-API listener, when `config.admin` is set.
