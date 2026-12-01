@@ -263,8 +263,8 @@ impl RtmpConnection<BoxStream> {
     /// Wraps an already-connected stream, erasing its type, and drives the
     /// session `config` carries: the constructor [`AsyncRtmpServer::accept`]
     /// uses, so one `RtmpConnection` names the connection whatever the
-    /// transport. [`RtmpServerConfig::default`] carries a fresh session (a
-    /// [`RtmpServerConfig`]) and the default [`Timeouts`].
+    /// transport. [`RtmpServerConfig::new`] carries a fresh session (a
+    /// [`RtmpServerConfig`]) and the caller's [`Timeouts`].
     pub fn from_stream<S>(stream: S, config: RtmpServerConfig) -> Self
     where
         S: RtmpStream + 'static,
