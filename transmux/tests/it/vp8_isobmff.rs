@@ -158,3 +158,23 @@ fn ffprobe_reads_the_produced_mp4s_vp8_track() {
         assert_eq!(got, want, "{label}: ffprobe packet sizes and key flags");
     }
 }
+
+#[test]
+fn carriages_without_a_vp8_mapping_refuse_with_a_typed_error() {
+    let source = webm(VP8_FIXTURE);
+    let video_only = Media::new(
+        vec![source.tracks[VP8_TRACK].clone()],
+        source.movie_timescale,
+    );
+    assert!(
+        crate::ts_mux_stage::try_mux_with(&video_only, None).is_err(),
+        "TS has no registered VP8 stream_type"
+    );
+    let mut flv = transmux::FlvMuxStage::new();
+    assert!(crate::mux_bytes::mux_result(&mut flv, &video_only).is_err());
+    let smooth = crate::packagers::smooth(&transmux::SmoothPackager::default(), &video_only);
+    assert!(
+        matches!(smooth, Err(transmux::Error::UnsupportedCodec { .. })),
+        "{smooth:?}"
+    );
+}
