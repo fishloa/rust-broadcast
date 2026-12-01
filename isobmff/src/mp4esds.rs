@@ -2304,7 +2304,41 @@ pub struct EsdsBox {
     pub es_descriptor: ESDescriptor,
 }
 
+/// The `ES_ID` the workspace's demuxers give the single audio elementary
+/// stream of an `esds` they build.
+pub const AUDIO_ES_ID: u16 = 1;
+
 impl EsdsBox {
+    /// The `esds` of one elementary stream: its `ES_ID`, the
+    /// `objectTypeIndication`/`streamType` of its decoder configuration, the
+    /// declared peak and average bit rates (`0` when unknown) and the
+    /// `DecoderSpecificInfo` bytes when the stream has them, with the MP4
+    /// storage `SLConfigDescriptor` (ISO/IEC 14496-14 §3.1.2).
+    #[must_use]
+    pub fn for_stream(
+        es_id: u16,
+        object_type_indication: u8,
+        stream_type: u8,
+        max_bitrate: u32,
+        avg_bitrate: u32,
+        decoder_specific_info: Option<Vec<u8>>,
+    ) -> Self {
+        Self::new(ESDescriptor::new(
+            es_id,
+            0,
+            Some(DecoderConfigDescriptor::new(
+                object_type_indication,
+                stream_type,
+                false,
+                0,
+                max_bitrate,
+                avg_bitrate,
+                decoder_specific_info.map(DecoderSpecificInfo::new),
+            )),
+            Some(SLConfigDescriptor::predefined_two()),
+        ))
+    }
+
     /// The `DecoderSpecificInfo` payload (for AAC, the `AudioSpecificConfig`
     /// bytes), if the `DecoderConfigDescriptor` carries one.
     pub fn decoder_specific_info_data(&self) -> Option<&[u8]> {
@@ -2876,6 +2910,37 @@ impl Serialize for Mp4sSampleEntry {
 }
 
 #[cfg(test)]
+#[test]
+fn for_stream_builds_the_audio_esds_every_demuxer_needs() {
+    let asc = alloc::vec![0x12, 0x08];
+    let esds = EsdsBox::for_stream(
+        AUDIO_ES_ID,
+        OTI_MPEG4_AUDIO,
+        STREAM_TYPE_AUDIO,
+        0,
+        0,
+        Some(asc.clone()),
+    );
+    let bytes = esds.try_to_bytes().expect("serialise");
+    let parsed = EsdsBox::parse_box(&bytes).expect("parse back");
+    assert_eq!(parsed, esds);
+    assert_eq!(parsed.es_descriptor.es_id, AUDIO_ES_ID);
+    assert_eq!(parsed.decoder_specific_info_data(), Some(&asc[..]));
+    assert_eq!(
+        parsed.es_descriptor.sl_config,
+        Some(SLConfigDescriptor::predefined_two())
+    );
+    let bare = EsdsBox::for_stream(
+        AUDIO_ES_ID,
+        OTI_MPEG1_AUDIO,
+        STREAM_TYPE_AUDIO,
+        128_000,
+        128_000,
+        None,
+    );
+    assert_eq!(bare.decoder_specific_info_data(), None);
+}
+
 mod tests {
     const IODS_BOX_GPAC: &[u8] = &[
         0x00, 0x00, 0x00, 0x15, b'i', b'o', b'd', b's', 0x00, 0x00, 0x00, 0x00, 0x10, 0x07, 0x00,

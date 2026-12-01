@@ -291,8 +291,7 @@ use broadcast_bitstream::nal::{
 use broadcast_core::wire::be_u16;
 use dvb_si::descriptors::dovi_video_stream::DoviVideoStreamDescriptor;
 use isobmff::mp4esds::{
-    DecoderConfigDescriptor, DecoderSpecificInfo, ESDescriptor, EsdsBox, OTI_MPEG1_AUDIO,
-    OTI_MPEG2_AUDIO, OTI_MPEG4_AUDIO, SLConfigDescriptor, STREAM_TYPE_AUDIO,
+    AUDIO_ES_ID, EsdsBox, OTI_MPEG1_AUDIO, OTI_MPEG2_AUDIO, OTI_MPEG4_AUDIO, STREAM_TYPE_AUDIO,
 };
 use isobmff::mpegh::MHADecoderConfigurationRecord;
 use isobmff::nalu_types::{AvcPps, AvcSps};
@@ -493,23 +492,15 @@ pub(crate) const STREAM_TYPE_VISUAL: u8 = 0x04;
 /// type (ISO/IEC 14496-1 Table 5) and a VisualStream (Table 6), with the
 /// predefined SL config. One definition shared by the TS and PS demuxers.
 pub(crate) fn mpeg2_video_esds() -> EsdsBox {
-    EsdsBox::new(ESDescriptor::new(
+    EsdsBox::for_stream(
         ESDS_VIDEO_ES_ID,
+        OTI_MPEG2_VIDEO_MAIN,
+        STREAM_TYPE_VISUAL,
         0,
-        Some(DecoderConfigDescriptor::new(
-            OTI_MPEG2_VIDEO_MAIN,
-            STREAM_TYPE_VISUAL,
-            false,
-            0,
-            0,
-            0,
-            None,
-        )),
-        Some(SLConfigDescriptor::predefined_two()),
-    ))
+        0,
+        None,
+    )
 }
-/// `esds` `ES_ID` assigned to the single audio elementary stream.
-const ESDS_ES_ID: u16 = 1;
 /// `esds` `ES_ID` assigned to the single video elementary stream.
 /// `pub(crate)`: also used by `ps_demux` (C6, #1009).
 pub(crate) const ESDS_VIDEO_ES_ID: u16 = 2;
@@ -3421,24 +3412,18 @@ fn finalize_probe(
             } else {
                 OTI_MPEG1_AUDIO
             };
-            let esds = EsdsBox::new(ESDescriptor::new(
-                ESDS_ES_ID,
-                0,
-                // maxBitrate/avgBitrate (ISO/IEC 14496-1 §7.2.6.6.1) from the
-                // first frame header's `bitrate_index` (constant-bitrate MPEG
-                // audio: both equal the nominal rate), so
-                // `CodecConfig::nominal_bitrate` needs no re-parse (#1162 R2).
-                Some(DecoderConfigDescriptor::new(
-                    oti,
-                    STREAM_TYPE_AUDIO,
-                    false,
-                    0,
-                    first.bitrate_bps(),
-                    first.bitrate_bps(),
-                    None,
-                )),
-                Some(SLConfigDescriptor::predefined_two()),
-            ));
+            // maxBitrate/avgBitrate (ISO/IEC 14496-1 §7.2.6.6.1) from the
+            // first frame header's `bitrate_index` (constant-bitrate MPEG
+            // audio: both equal the nominal rate), so
+            // `CodecConfig::nominal_bitrate` needs no re-parse (#1162 R2).
+            let esds = EsdsBox::for_stream(
+                AUDIO_ES_ID,
+                oti,
+                STREAM_TYPE_AUDIO,
+                first.bitrate_bps(),
+                first.bitrate_bps(),
+                None,
+            );
             Some((
                 CodecConfig::MpegAudio {
                     esds,
@@ -3472,20 +3457,14 @@ fn finalize_probe(
             // count reported 7.1 as 7 channels and a PCE-signalled stream as
             // zero (r04-W51, extending W16).
             let channel_count = broadcast_bitstream::aac_asc::aac_channel_count(&asc);
-            let esds = EsdsBox::new(ESDescriptor::new(
-                ESDS_ES_ID,
+            let esds = EsdsBox::for_stream(
+                AUDIO_ES_ID,
+                OTI_MPEG4_AUDIO,
+                STREAM_TYPE_AUDIO,
                 0,
-                Some(DecoderConfigDescriptor::new(
-                    OTI_MPEG4_AUDIO,
-                    STREAM_TYPE_AUDIO,
-                    false,
-                    0,
-                    0,
-                    0,
-                    Some(DecoderSpecificInfo::new(asc.try_to_bytes().ok()?)),
-                )),
-                Some(SLConfigDescriptor::predefined_two()),
-            ));
+                0,
+                Some(asc.try_to_bytes().ok()?),
+            );
             let config = CodecConfig::Aac {
                 esds,
                 channel_count,
