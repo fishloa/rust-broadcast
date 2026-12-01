@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `rtp::depacketise_klv` returns `rtp_packet::payload::Reassembly<Vec<u8>>` (the units and a damage report) instead of a bare `Vec` (#4482). The RTP stream depacketiser reports an H.264 access unit discarded for an unsupported packet type as `RtpLossEvent::DamagedAccessUnit` (#4481).
 - `Error::LimitExceeded` is the shared `broadcast_core::error::LimitExceeded { what, limit, value }` (`#[from]`) instead of its own `{ what, limit }`.
+- The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it; `UnsupportedVersion::found` is `u32`.
 
 ### Changed
 

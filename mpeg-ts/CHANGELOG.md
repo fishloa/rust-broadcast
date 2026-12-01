@@ -20,6 +20,7 @@
   framing. `mpeg-ts` keeps the packetiser it emits through
   (`SectionPacketiser`); `mux::split_sections` is now public, the one
   section-boundary walk the scheduler checks a caller's bytes with.
+- The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
 
 ### Added
 

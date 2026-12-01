@@ -13,6 +13,7 @@
 - The wire-format contract types now come from `broadcast-core`.
 - `ServiceKey` moved from `epg` to the new `services` module (`dvb_si::services::ServiceKey`); `epg` no longer exports it (#4240).
 - `BiopMessage::parse_at` is the `broadcast_core::ParsePrefix` implementation (`parse_prefix`); import the trait to call it.
+- The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
 
 ### Added
 

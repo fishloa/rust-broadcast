@@ -17,6 +17,7 @@ All notable changes to this crate will be documented in this file.
 - The RTCP common header, its masks and padding-count code are `rtp_packet::rtcp::CommonHeader`, which Range NACK, RTT Echo and the compounds are built on.
 
 - The wire-format contract types now come from `broadcast-core`.
+- The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it; `UnsupportedVersion::found` is `u32`.
 
 ## [0.9.0] - 2026-11-22
 ### Breaking
