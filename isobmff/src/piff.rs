@@ -20,7 +20,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u16, fit_u32, need_out};
-use broadcast_core::wire::{Reader, U24_LEN, Writer, take};
+use broadcast_core::wire::{Reader, U24_LEN, Writer};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{put, uuid_full_box, uuid_full_box_len, write_uuid_full_box_header};
@@ -172,14 +172,11 @@ impl PiffEncryptionParams {
         self.kid
     }
 
-    fn read(body: &[u8], cursor: &mut usize, what: &'static str) -> Result<Self> {
-        let fields = take(body, cursor, PARAMS_LEN, what)?;
-        let mut kid = [0u8; KEY_ID_LEN];
-        kid.copy_from_slice(&fields[ALGORITHM_ID_LEN + IV_SIZE_LEN..]);
+    fn read(cursor: &mut Reader<'_>, what: &'static str) -> Result<Self> {
         Ok(Self {
-            algorithm_id: Reader::at(fields, 0).u24("u24 field")?,
-            iv_size: fields[ALGORITHM_ID_LEN],
-            kid,
+            algorithm_id: cursor.u24(what)?,
+            iv_size: cursor.u8(what)?,
+            kid: *cursor.array::<KEY_ID_LEN>(what)?,
         })
     }
 
@@ -373,13 +370,13 @@ impl<'a> Parse<'a> for PiffTrackEncryptionBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "PIFF TENC";
         let full = uuid_full_box(bytes, &PIFF_TRACK_ENCRYPTION_UUID, what)?;
-        let mut cursor = 0usize;
-        let defaults = PiffEncryptionParams::read(full.body, &mut cursor, what)?;
+        let mut cursor = Reader::new(full.body);
+        let defaults = PiffEncryptionParams::read(&mut cursor, what)?;
         Ok(Self {
             version: full.version,
             flags: full.flags,
             defaults,
-            trailing: full.body[cursor..].to_vec(),
+            trailing: cursor.rest().to_vec(),
             largesize: full.largesize,
         })
     }
@@ -525,18 +522,17 @@ impl PiffSampleEncryptionBox {
         let what = "PIFF sample encryption";
         let full = uuid_full_box(bytes, &PIFF_SAMPLE_ENCRYPTION_UUID, what)?;
         let body = full.body;
-        let mut cursor = 0usize;
+        let mut cursor = Reader::new(body);
         let overrides = if full.flags & PSEC_FLAG_OVERRIDE != 0 {
-            Some(PiffEncryptionParams::read(body, &mut cursor, what)?)
+            Some(PiffEncryptionParams::read(&mut cursor, what)?)
         } else {
             None
         };
         let iv_size = usize::from(overrides.map_or(track_iv_size, |p| p.iv_size));
         let subsamples = full.flags & PSEC_FLAG_SUBSAMPLES != 0;
-        let sample_count =
-            Reader::at(take(body, &mut cursor, U32_LEN, what)?, 0).u32("u32 field")? as usize;
+        let sample_count = cursor.u32(what)? as usize;
         let min_entry = iv_size + if subsamples { U16_LEN } else { 0 };
-        let room = body.len() - cursor;
+        let room = cursor.remaining();
         if (min_entry == 0 && sample_count != 0) || sample_count.saturating_mul(min_entry) > room {
             return Err(Error::InvalidInput(
                 "PIFF sample_count exceeds what the box can hold",
@@ -544,13 +540,11 @@ impl PiffSampleEncryptionBox {
         }
         let mut entries = Vec::with_capacity(sample_count);
         for _ in 0..sample_count {
-            let initialization_vector = take(body, &mut cursor, iv_size, what)?.to_vec();
+            let initialization_vector = cursor.bytes(iv_size, what)?.to_vec();
             let mut map = Vec::new();
             if subsamples {
-                let count = usize::from(
-                    Reader::at(take(body, &mut cursor, U16_LEN, what)?, 0).u16("u16 field")?,
-                );
-                let rows = take(body, &mut cursor, count * SUBSAMPLE_LEN, what)?;
+                let count = usize::from(cursor.u16(what)?);
+                let rows = cursor.bytes(count * SUBSAMPLE_LEN, what)?;
                 map = rows
                     .chunks_exact(SUBSAMPLE_LEN)
                     .map(|row| {
@@ -572,7 +566,7 @@ impl PiffSampleEncryptionBox {
             flags: full.flags,
             overrides,
             entries,
-            trailing: body[cursor..].to_vec(),
+            trailing: cursor.rest().to_vec(),
             largesize: full.largesize,
         })
     }

@@ -26,7 +26,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u16, fit_u32, need_out};
-use broadcast_core::wire::{Reader, take};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{full_box_body, put, take_c_string_terminated};
@@ -102,20 +102,9 @@ fn body_of<'a>(
     Ok(item.body)
 }
 
-fn count_u32(
-    body: &[u8],
-    cursor: &mut usize,
-    entry_len: usize,
-    what: &'static str,
-) -> Result<usize> {
-    let count = Reader::at(body, *cursor).u32(what)? as usize;
-    *cursor += U32_LEN;
-    crate::box_support::check_entry_count(
-        body.len().saturating_sub(*cursor),
-        entry_len,
-        count,
-        what,
-    )?;
+fn count_u32(cursor: &mut Reader<'_>, entry_len: usize, what: &'static str) -> Result<usize> {
+    let count = cursor.u32(what)? as usize;
+    crate::box_support::check_entry_count(cursor.remaining(), entry_len, count, what)?;
     Ok(count)
 }
 
@@ -210,14 +199,13 @@ impl<'a> Parse<'a> for ComponentDefinitionBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "cmpd";
         let body = body_of(bytes, &CMPD, what)?;
-        let mut cursor = 0usize;
-        let count = count_u32(body, &mut cursor, U16_LEN, what)?;
+        let mut cursor = Reader::new(body);
+        let count = count_u32(&mut cursor, U16_LEN, what)?;
         let mut components = Vec::with_capacity(count);
         for _ in 0..count {
-            let component_type = Reader::at(body, cursor).u16(what)?;
-            cursor += U16_LEN;
+            let component_type = cursor.u16(what)?;
             let uri = if component_type >= USER_DEFINED_COMPONENT_TYPE {
-                Some(take_c_string_terminated(body, &mut cursor, what)?)
+                Some(take_c_string_terminated(&mut cursor, what)?)
             } else {
                 None
             };
@@ -228,7 +216,7 @@ impl<'a> Parse<'a> for ComponentDefinitionBox {
         }
         Ok(Self {
             components,
-            trailing: body[cursor..].to_vec(),
+            trailing: cursor.rest().to_vec(),
         })
     }
 }
@@ -465,20 +453,20 @@ impl<'a> Parse<'a> for UncompressedFrameConfigBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "uncC";
         let (version, flags, body) = full_box_body(bytes, &UNCC, what)?;
-        let mut cursor = 0usize;
-        let mut profile = [0u8; BOX_TYPE_SIZE];
-        profile.copy_from_slice(take(body, &mut cursor, BOX_TYPE_SIZE, what)?);
+        let mut cursor = Reader::new(body);
+        let profile = cursor.fourcc(what)?;
         if version != 0 {
             return Ok(Self {
                 version,
                 flags,
                 profile,
                 layout: None,
-                trailing: body[cursor..].to_vec(),
+                trailing: cursor.rest().to_vec(),
             });
         }
-        let count = count_u32(body, &mut cursor, UNCC_COMPONENT_LEN, what)?;
-        let components = take(body, &mut cursor, count * UNCC_COMPONENT_LEN, what)?
+        let count = count_u32(&mut cursor, UNCC_COMPONENT_LEN, what)?;
+        let components = cursor
+            .bytes(count * UNCC_COMPONENT_LEN, what)?
             .chunks_exact(UNCC_COMPONENT_LEN)
             .map(|c| {
                 Ok(FrameComponent {
@@ -489,7 +477,7 @@ impl<'a> Parse<'a> for UncompressedFrameConfigBox {
                 })
             })
             .collect::<Result<_>>()?;
-        let tail = take(body, &mut cursor, UNCC_TAIL_LEN, what)?;
+        let tail = cursor.bytes(UNCC_TAIL_LEN, what)?;
         let mut fields = Reader::at(tail, UNCC_TAIL_BYTES_LEN);
         let (pixel_size, row_align_size, tile_align_size, cols, rows) = (
             fields.u32(what)?,
@@ -514,7 +502,7 @@ impl<'a> Parse<'a> for UncompressedFrameConfigBox {
                 num_tile_cols_minus_one: cols,
                 num_tile_rows_minus_one: rows,
             }),
-            trailing: body[cursor..].to_vec(),
+            trailing: cursor.rest().to_vec(),
         })
     }
 }
@@ -1013,35 +1001,27 @@ impl<'a> Parse<'a> for SensorBadPixelsMapBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "sbpm";
         let (version, flags, body) = full_box_body(bytes, &SBPM, what)?;
-        let mut cursor = 0usize;
-        let count = count_u32(body, &mut cursor, U32_LEN, what)?;
+        let mut cursor = Reader::new(body);
+        let count = count_u32(&mut cursor, U32_LEN, what)?;
         let words = |b: &[u8]| -> Result<Vec<u32>> {
             b.chunks_exact(U32_LEN)
                 .map(|c| Ok(Reader::new(c).u32(what)?))
                 .collect()
         };
-        let component_indices = words(take(body, &mut cursor, count * U32_LEN, what)?)?;
-        let flag_byte = take(body, &mut cursor, U8_LEN, what)?[0];
-        let read_count = |cursor: &mut usize| -> Result<usize> {
-            let v = Reader::at(body, *cursor).u32(what)? as usize;
-            *cursor += U32_LEN;
-            Ok(v)
-        };
+        let component_indices = words(cursor.bytes(count * U32_LEN, what)?)?;
+        let flag_byte = cursor.u8(what)?;
+        let read_count =
+            |cursor: &mut Reader<'_>| -> Result<usize> { Ok(cursor.u32(what)? as usize) };
         let rows = read_count(&mut cursor)?;
         let cols = read_count(&mut cursor)?;
         let pixels = read_count(&mut cursor)?;
         let total = rows
             .saturating_add(cols)
             .saturating_add(pixels.saturating_mul(BAD_PIXEL_COORDS));
-        crate::box_support::check_entry_count(body.len() - cursor, U32_LEN, total, what)?;
-        let bad_rows = words(take(body, &mut cursor, rows * U32_LEN, what)?)?;
-        let bad_columns = words(take(body, &mut cursor, cols * U32_LEN, what)?)?;
-        let flat = words(take(
-            body,
-            &mut cursor,
-            pixels * U32_LEN * BAD_PIXEL_COORDS,
-            what,
-        )?)?;
+        crate::box_support::check_entry_count(cursor.remaining(), U32_LEN, total, what)?;
+        let bad_rows = words(cursor.bytes(rows * U32_LEN, what)?)?;
+        let bad_columns = words(cursor.bytes(cols * U32_LEN, what)?)?;
+        let flat = words(cursor.bytes(pixels * U32_LEN * BAD_PIXEL_COORDS, what)?)?;
         let bad_pixels = flat
             .chunks_exact(BAD_PIXEL_COORDS)
             .map(|p| (p[0], p[1]))
@@ -1054,7 +1034,7 @@ impl<'a> Parse<'a> for SensorBadPixelsMapBox {
             bad_rows,
             bad_columns,
             bad_pixels,
-            trailing: body[cursor..].to_vec(),
+            trailing: cursor.rest().to_vec(),
         })
     }
 }

@@ -126,8 +126,8 @@ fn parse_string_body(body: &[u8], what: &'static str) -> Result<(u8, u32, Vec<u8
     need_in(body, FULLBOX_EXTRA_SIZE, what)?;
     let version = body[0];
     let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
-    let mut cursor = FULLBOX_EXTRA_SIZE;
-    let value = take_c_string(body, &mut cursor, what)?;
+    let mut cursor = Reader::at(body, FULLBOX_EXTRA_SIZE);
+    let value = take_c_string(&mut cursor, what)?;
     Ok((version, flags, value))
 }
 
@@ -923,9 +923,9 @@ impl MetadataLocaleBox {
 
     /// Parse the payload after the 8-byte box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        let mut cursor = 0;
+        let mut cursor = Reader::new(body);
         Ok(Self {
-            locale_string: take_c_string(body, &mut cursor, "loca")?,
+            locale_string: take_c_string(&mut cursor, "loca")?,
         })
     }
 }
@@ -1380,11 +1380,11 @@ impl XmlMetaDataSampleEntry {
     /// Parse the complete box, header included.
     pub fn parse_box(bytes: &[u8]) -> Result<Self> {
         let (reserved, data_reference_index, rest) = parse_sample_entry_base(bytes, "metx")?;
-        let mut cursor = 0;
-        let content_encoding = take_c_string(rest, &mut cursor, "metx content_encoding")?;
-        let namespace = take_c_string(rest, &mut cursor, "metx namespace")?;
-        let schema_location = if cursor < rest.len() {
-            Some(take_c_string(rest, &mut cursor, "metx schema_location")?)
+        let mut cursor = Reader::new(rest);
+        let content_encoding = take_c_string(&mut cursor, "metx content_encoding")?;
+        let namespace = take_c_string(&mut cursor, "metx namespace")?;
+        let schema_location = if cursor.remaining() > 0 {
+            Some(take_c_string(&mut cursor, "metx schema_location")?)
         } else {
             None
         };
@@ -1394,7 +1394,7 @@ impl XmlMetaDataSampleEntry {
             content_encoding,
             namespace,
             schema_location,
-            trailing: rest.get(cursor..).unwrap_or_default().to_vec(),
+            trailing: cursor.rest().to_vec(),
         })
     }
 
@@ -1533,12 +1533,12 @@ impl TextMetaDataSampleEntry {
             return Err(Error::InvalidInput("expected mett, stxt, enct or icpt"));
         }
         let (reserved, data_reference_index, rest) = parse_sample_entry_base(bytes, "mett")?;
-        let mut cursor = 0;
-        let content_encoding = take_c_string(rest, &mut cursor, "mett content_encoding")?;
-        let mime_format = take_c_string(rest, &mut cursor, "mett mime_format")?;
+        let mut cursor = Reader::new(rest);
+        let content_encoding = take_c_string(&mut cursor, "mett content_encoding")?;
+        let mime_format = take_c_string(&mut cursor, "mett mime_format")?;
         let mut text_config = None;
         let mut other_boxes = Vec::new();
-        for child in crate::box_types::BoxIter::new(&rest[cursor..]) {
+        for child in crate::box_types::BoxIter::new(cursor.rest()) {
             let child = child?;
             if child.four_cc() == TXTC {
                 text_config = Some(TextConfigBox::parse(child.bytes)?);

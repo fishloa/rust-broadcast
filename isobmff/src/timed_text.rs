@@ -33,7 +33,7 @@
 
 use alloc::vec::Vec;
 use broadcast_core::len::{fit_u8, fit_u16, need_in, need_out};
-use broadcast_core::wire::{Reader, read_u8, read_u16, read_u32, take};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{OpaqueBox, capture_children, check_entry_count, put, typed_child};
@@ -82,10 +82,6 @@ pub const STYLE_RECORD_LEN: usize = 3 * U16_LEN + 2 + RGBA_LEN;
 const TEXT_ENTRY_FIXED: usize = U32_LEN + 2 + RGBA_LEN + BOX_RECORD_LEN + STYLE_RECORD_LEN;
 /// Bytes of a character range: `startcharoffset` and `endcharoffset`.
 const CHAR_RANGE_LEN: usize = 2 * U16_LEN;
-/// Offsets of a `BoxRecord`'s `left`, `bottom` and `right`.
-const BOX_LEFT_AT: usize = U16_LEN;
-const BOX_BOTTOM_AT: usize = 2 * U16_LEN;
-const BOX_RIGHT_AT: usize = 3 * U16_LEN;
 /// Bytes of one `krok` record.
 const KARAOKE_RECORD_LEN: usize = U32_LEN + CHAR_RANGE_LEN;
 /// Bytes of a `FontRecord` before its name.
@@ -308,13 +304,13 @@ impl BoxRecord {
         self.right
     }
 
-    fn read(bytes: &[u8], c: &mut usize) -> Result<Self> {
-        let b = take(bytes, c, BOX_RECORD_LEN, "BoxRecord")?;
+    fn read(c: &mut Reader<'_>) -> Result<Self> {
+        let what = "BoxRecord";
         Ok(Self {
-            top: Reader::at(b, 0).i16("i16 field")?,
-            left: Reader::at(b, BOX_LEFT_AT).i16("i16 field")?,
-            bottom: Reader::at(b, BOX_BOTTOM_AT).i16("i16 field")?,
-            right: Reader::at(b, BOX_RIGHT_AT).i16("i16 field")?,
+            top: c.i16(what)?,
+            left: c.i16(what)?,
+            bottom: c.i16(what)?,
+            right: c.i16(what)?,
         })
     }
 
@@ -414,15 +410,15 @@ impl StyleRecord {
         self.text_color_rgba
     }
 
-    fn read(bytes: &[u8], c: &mut usize) -> Result<Self> {
+    fn read(c: &mut Reader<'_>) -> Result<Self> {
         let what = "StyleRecord";
         Ok(Self {
-            start_char: read_u16(bytes, c, what)?,
-            end_char: read_u16(bytes, c, what)?,
-            font_id: read_u16(bytes, c, what)?,
-            face_style_flags: read_u8(bytes, c, what)?,
-            font_size: read_u8(bytes, c, what)?,
-            text_color_rgba: rgba(bytes, c, what)?,
+            start_char: c.u16(what)?,
+            end_char: c.u16(what)?,
+            font_id: c.u16(what)?,
+            face_style_flags: c.u8(what)?,
+            font_size: c.u8(what)?,
+            text_color_rgba: rgba(c, what)?,
         })
     }
 
@@ -435,10 +431,8 @@ impl StyleRecord {
     }
 }
 
-fn rgba(bytes: &[u8], c: &mut usize, what: &'static str) -> Result<[u8; RGBA_LEN]> {
-    let mut out = [0u8; RGBA_LEN];
-    out.copy_from_slice(take(bytes, c, RGBA_LEN, what)?);
-    Ok(out)
+fn rgba(c: &mut Reader<'_>, what: &'static str) -> Result<[u8; RGBA_LEN]> {
+    Ok(*c.array::<RGBA_LEN>(what)?)
 }
 
 fn rest(body: &[u8], c: usize) -> Vec<u8> {
@@ -631,16 +625,16 @@ impl TextStyleBox {
 
     /// Parse the body (after the box header).
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        let mut c = 0usize;
-        let count = usize::from(read_u16(body, &mut c, "styl")?);
-        check_entry_count(body.len() - c, STYLE_RECORD_LEN, count, "styl entry-count")?;
+        let mut c = Reader::new(body);
+        let count = usize::from(c.u16("styl")?);
+        check_entry_count(c.remaining(), STYLE_RECORD_LEN, count, "styl entry-count")?;
         let mut styles = Vec::with_capacity(count);
         for _ in 0..count {
-            styles.push(StyleRecord::read(body, &mut c)?);
+            styles.push(StyleRecord::read(&mut c)?);
         }
         Ok(Self {
             styles,
-            trailing: rest(body, c),
+            trailing: c.rest().to_vec(),
         })
     }
 
@@ -780,10 +774,10 @@ impl TextHilightColorBox {
 
     /// Parse the body (after the box header).
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        let mut c = 0usize;
+        let mut c = Reader::new(body);
         Ok(Self {
-            highlight_color_rgba: rgba(body, &mut c, "hclr")?,
-            trailing: rest(body, c),
+            highlight_color_rgba: rgba(&mut c, "hclr")?,
+            trailing: c.rest().to_vec(),
         })
     }
 
@@ -1113,10 +1107,10 @@ impl TextboxBox {
 
     /// Parse the body (after the box header).
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        let mut c = 0usize;
+        let mut c = Reader::new(body);
         Ok(Self {
-            text_box: BoxRecord::read(body, &mut c)?,
-            trailing: rest(body, c),
+            text_box: BoxRecord::read(&mut c)?,
+            trailing: c.rest().to_vec(),
         })
     }
 
@@ -1689,14 +1683,14 @@ impl TextSampleEntry {
         reserved.copy_from_slice(&body[..SAMPLE_ENTRY_RESERVED_LEN]);
         let data_reference_index = Reader::at(body, SAMPLE_ENTRY_RESERVED_LEN).u16("u16 field")?;
         let what = "tx3g";
-        let mut c = BASE_ENTRY_FIXED;
-        let display_flags = read_u32(body, &mut c, what)?;
-        let horizontal_justification = i8::from_be_bytes([read_u8(body, &mut c, what)?]);
-        let vertical_justification = i8::from_be_bytes([read_u8(body, &mut c, what)?]);
-        let background_color_rgba = rgba(body, &mut c, what)?;
-        let default_text_box = BoxRecord::read(body, &mut c)?;
-        let default_style = StyleRecord::read(body, &mut c)?;
-        let (boxes, trailing) = capture_children(&body[c..]).into_parts();
+        let mut c = Reader::at(body, BASE_ENTRY_FIXED);
+        let display_flags = c.u32(what)?;
+        let horizontal_justification = c.i8(what)?;
+        let vertical_justification = c.i8(what)?;
+        let background_color_rgba = rgba(&mut c, what)?;
+        let default_text_box = BoxRecord::read(&mut c)?;
+        let default_style = StyleRecord::read(&mut c)?;
+        let (boxes, trailing) = capture_children(c.rest()).into_parts();
         Ok(Self {
             reserved,
             data_reference_index,

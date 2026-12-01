@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Every box body reader reads through one `broadcast_core::wire::Reader` cursor instead of the `take`/`read_u8`/`read_u16`/`read_u32`/`read_u48` helpers over a shared `usize`; the box-internal string and record readers (`take_c_string`, the `*String::read` and `*Record::read` family) take the `Reader`. Behaviour and bytes are unchanged (#4489).
+
 ### Fixed
 
 - A progressive protected track's `senc` is read in place: the cursor decodes one entry per step at a byte offset instead of expanding every sample into two heap vectors (a million-sample track held 58.7 MB, now under 1 MiB), and a `senc` that cannot be used in a tolerant walk is reported as a sample-table defect instead of being dropped without a word (#4330).

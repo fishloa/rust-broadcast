@@ -886,34 +886,29 @@ impl OpaqueBox {
 }
 
 /// Read one NUL-terminated UTF-8 string (an ISO `utf8string` field) from
-/// `bytes`, advancing `cursor` past the terminator when one is present.
+/// `reader`, advancing it past the terminator when one is present.
 ///
 /// The bytes are returned verbatim (the terminator is not) so a box round-trips
 /// even when a writer omitted the final NUL: [`write_c_string`] always adds it,
 /// which is the form the standard specifies.
-pub(crate) fn take_c_string(
-    bytes: &[u8],
-    cursor: &mut usize,
-    what: &'static str,
-) -> Result<Vec<u8>> {
-    Ok(take_c_string_terminated(bytes, cursor, what)?.0)
+pub(crate) fn take_c_string(reader: &mut Reader<'_>, what: &'static str) -> Result<Vec<u8>> {
+    Ok(take_c_string_terminated(reader, what)?.0)
 }
 
 /// [`take_c_string`], also reporting whether the string ended in the NUL a
 /// writer is supposed to append, so a box whose last string omitted it can
 /// re-emit the payload it parsed.
 pub(crate) fn take_c_string_terminated(
-    bytes: &[u8],
-    cursor: &mut usize,
+    reader: &mut Reader<'_>,
     what: &'static str,
 ) -> Result<(Vec<u8>, bool)> {
-    let rest = bytes.get(*cursor..).ok_or(Error::InvalidInput(what))?;
+    reader.skip(0, what)?;
+    let rest = reader.clone().rest();
     let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
-    let value = rest[..end].to_vec();
     let terminated = end < rest.len();
-    *cursor += end;
+    let value = reader.bytes(end, what)?.to_vec();
     if terminated {
-        *cursor += 1;
+        reader.skip(1, what)?;
     }
     Ok((value, terminated))
 }

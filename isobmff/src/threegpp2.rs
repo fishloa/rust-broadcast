@@ -24,7 +24,7 @@
 
 use alloc::vec::Vec;
 use broadcast_core::len::need_out;
-use broadcast_core::wire::{read_u8, read_u16, take};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{OpaqueBox, put};
@@ -225,14 +225,12 @@ impl SpeechDecSpecStruc {
         self.frames_per_sample
     }
 
-    fn read(bytes: &[u8], c: &mut usize) -> Result<Self> {
+    fn read(c: &mut Reader<'_>) -> Result<Self> {
         let what = "3GPP2 DecSpecStruc";
-        let mut vendor = [0u8; BOX_TYPE_SIZE];
-        vendor.copy_from_slice(take(bytes, c, BOX_TYPE_SIZE, what)?);
         Ok(Self {
-            vendor,
-            decoder_version: read_u8(bytes, c, what)?,
-            frames_per_sample: read_u8(bytes, c, what)?,
+            vendor: c.fourcc(what)?,
+            decoder_version: c.u8(what)?,
+            frames_per_sample: c.u8(what)?,
         })
     }
 
@@ -429,16 +427,14 @@ impl VmrDecSpecStruc {
         self.frames_per_sample
     }
 
-    fn read(bytes: &[u8], c: &mut usize) -> Result<Self> {
+    fn read(c: &mut Reader<'_>) -> Result<Self> {
         let what = "VMRDecSpecStruc";
-        let mut vendor = [0u8; BOX_TYPE_SIZE];
-        vendor.copy_from_slice(take(bytes, c, BOX_TYPE_SIZE, what)?);
         Ok(Self {
-            vendor,
-            decoder_version: read_u8(bytes, c, what)?,
-            mode_set: read_u16(bytes, c, what)?,
-            media_sampling_frequency: read_u8(bytes, c, what)?,
-            frames_per_sample: read_u8(bytes, c, what)?,
+            vendor: c.fourcc(what)?,
+            decoder_version: c.u8(what)?,
+            mode_set: c.u16(what)?,
+            media_sampling_frequency: c.u8(what)?,
+            frames_per_sample: c.u8(what)?,
         })
     }
 
@@ -570,15 +566,15 @@ impl SpeechSpecificBox {
 
     /// Parse the body (after the box header) of the box for `codec`.
     pub fn parse_body(codec: SpeechCodec, body: &[u8]) -> Result<Self> {
-        let mut c = 0usize;
+        let mut c = Reader::new(body);
         let info = match codec {
-            SpeechCodec::VmrWb => DecSpecificInfo::Vmr(VmrDecSpecStruc::read(body, &mut c)?),
-            _ => DecSpecificInfo::Speech(SpeechDecSpecStruc::read(body, &mut c)?),
+            SpeechCodec::VmrWb => DecSpecificInfo::Vmr(VmrDecSpecStruc::read(&mut c)?),
+            _ => DecSpecificInfo::Speech(SpeechDecSpecStruc::read(&mut c)?),
         };
         Ok(Self {
             codec,
             info,
-            trailing: body.get(c..).unwrap_or_default().to_vec(),
+            trailing: c.rest().to_vec(),
         })
     }
 }

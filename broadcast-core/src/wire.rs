@@ -36,7 +36,7 @@ const U48_LEN: usize = 6;
 
 /// Take the next `n` bytes at `*cursor`, advancing it. `BufferTooShort` (with the
 /// byte count needed) if fewer remain.
-pub fn take<'a>(
+fn take<'a>(
     bytes: &'a [u8],
     cursor: &mut usize,
     n: usize,
@@ -50,47 +50,6 @@ pub fn take<'a>(
     })?;
     *cursor = end;
     Ok(slice)
-}
-
-/// Read one byte at `*cursor`, advancing it.
-pub fn read_u8(bytes: &[u8], cursor: &mut usize, what: &'static str) -> Result<u8, BufferTooShort> {
-    Ok(take(bytes, cursor, 1, what)?[0])
-}
-
-/// Read a big-endian `u16` at `*cursor`, advancing it.
-pub fn read_u16(
-    bytes: &[u8],
-    cursor: &mut usize,
-    what: &'static str,
-) -> Result<u16, BufferTooShort> {
-    let b = take(bytes, cursor, core::mem::size_of::<u16>(), what)?;
-    let mut arr = [0u8; core::mem::size_of::<u16>()];
-    arr.copy_from_slice(b);
-    Ok(u16::from_be_bytes(arr))
-}
-
-/// Read a big-endian `u32` at `*cursor`, advancing it.
-pub fn read_u32(
-    bytes: &[u8],
-    cursor: &mut usize,
-    what: &'static str,
-) -> Result<u32, BufferTooShort> {
-    let b = take(bytes, cursor, core::mem::size_of::<u32>(), what)?;
-    let mut arr = [0u8; core::mem::size_of::<u32>()];
-    arr.copy_from_slice(b);
-    Ok(u32::from_be_bytes(arr))
-}
-
-/// Read a 48-bit big-endian value at `*cursor`, advancing it (the `hvcC`
-/// `general_constraint_indicator_flags`).
-pub fn read_u48(
-    bytes: &[u8],
-    cursor: &mut usize,
-    what: &'static str,
-) -> Result<u64, BufferTooShort> {
-    let b = take(bytes, cursor, U48_LEN, what)?;
-    Ok(b.iter()
-        .fold(0u64, |acc, &x| (acc << u8::BITS) | u64::from(x)))
 }
 
 /// Byte width of a four-character code (an ISOBMFF box type, a CENC

@@ -15,7 +15,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u8, need_out};
-use broadcast_core::wire::{Reader, take};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{
@@ -90,18 +90,11 @@ impl FragmentTime {
         }
     }
 
-    fn read(body: &[u8], cursor: &mut usize, version: u8, what: &'static str) -> Result<Self> {
-        let fields = take(body, cursor, Self::len(version), what)?;
+    fn read(cursor: &mut Reader<'_>, version: u8, what: &'static str) -> Result<Self> {
         Ok(if version == VERSION_64 {
-            Self::new(
-                Reader::at(fields, 0).u64("u64 field")?,
-                Reader::at(fields, U64_LEN).u64("u64 field")?,
-            )
+            Self::new(cursor.u64(what)?, cursor.u64(what)?)
         } else {
-            Self::new(
-                u64::from(Reader::at(fields, 0).u32("u32 field")?),
-                u64::from(Reader::at(fields, U32_LEN).u32("u32 field")?),
-            )
+            Self::new(u64::from(cursor.u32(what)?), u64::from(cursor.u32(what)?))
         })
     }
 
@@ -239,9 +232,9 @@ impl<'a> Parse<'a> for TfxdBox {
         let what = "tfxd";
         let full = uuid_full_box(bytes, &TFXD_UUID, what)?;
         check_version(full.version, what)?;
-        let mut cursor = 0usize;
-        let time = FragmentTime::read(full.body, &mut cursor, full.version, what)?;
-        let (children, trailing) = capture_children(&full.body[cursor..]).into_parts();
+        let mut cursor = Reader::new(full.body);
+        let time = FragmentTime::read(&mut cursor, full.version, what)?;
+        let (children, trailing) = capture_children(cursor.rest()).into_parts();
         Ok(Self {
             version: full.version,
             flags: full.flags,
@@ -359,12 +352,12 @@ impl<'a> Parse<'a> for TfrfBox {
         let full = uuid_full_box(bytes, &TFRF_UUID, what)?;
         check_version(full.version, what)?;
         let body = full.body;
-        let mut cursor = 0usize;
-        let count = usize::from(take(body, &mut cursor, COUNT_LEN, what)?[0]);
+        let mut cursor = Reader::new(body);
+        let count = usize::from(cursor.u8(what)?);
         let fragments = (0..count)
-            .map(|_| FragmentTime::read(body, &mut cursor, full.version, what))
+            .map(|_| FragmentTime::read(&mut cursor, full.version, what))
             .collect::<Result<Vec<_>>>()?;
-        let (children, trailing) = capture_children(&body[cursor..]).into_parts();
+        let (children, trailing) = capture_children(cursor.rest()).into_parts();
         Ok(Self {
             version: full.version,
             flags: full.flags,

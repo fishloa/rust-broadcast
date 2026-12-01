@@ -15,7 +15,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u8, need_out};
-use broadcast_core::wire::{Reader, take};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::avc_config::AVCDecoderConfigurationRecord;
@@ -95,8 +95,8 @@ impl DeceString {
         self.terminated
     }
 
-    fn read(bytes: &[u8], cursor: &mut usize, what: &'static str) -> Result<Self> {
-        let (value, terminated) = take_c_string_terminated(bytes, cursor, what)?;
+    fn read(cursor: &mut Reader<'_>, what: &'static str) -> Result<Self> {
+        let (value, terminated) = take_c_string_terminated(cursor, what)?;
         Ok(Self { value, terminated })
     }
 
@@ -292,13 +292,13 @@ impl ContentInformationBox {
         &self.trailing
     }
 
-    fn read_ids(body: &[u8], cursor: &mut usize, what: &'static str) -> Result<Vec<AssetId>> {
-        let count = usize::from(take(body, cursor, U8_LEN, what)?[0]);
+    fn read_ids(cursor: &mut Reader<'_>, what: &'static str) -> Result<Vec<AssetId>> {
+        let count = usize::from(cursor.u8(what)?);
         (0..count)
             .map(|_| {
                 Ok(AssetId {
-                    namespace: DeceString::read(body, cursor, what)?,
-                    asset_id: DeceString::read(body, cursor, what)?,
+                    namespace: DeceString::read(cursor, what)?,
+                    asset_id: DeceString::read(cursor, what)?,
                 })
             })
             .collect()
@@ -343,14 +343,15 @@ impl<'a> Parse<'a> for ContentInformationBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "coin";
         let (version, flags, body) = full_box_body(bytes, &COIN, what)?;
-        let mut cursor = 0usize;
-        let mime_subtype_name = DeceString::read(body, &mut cursor, what)?;
-        let profile_level_idc = DeceString::read(body, &mut cursor, what)?;
-        let codecs = DeceString::read(body, &mut cursor, what)?;
-        let protection = DeceString::read(body, &mut cursor, what)?;
-        let languages = DeceString::read(body, &mut cursor, what)?;
-        let brand_count = usize::from(take(body, &mut cursor, U8_LEN, what)?[0]);
-        let brands = take(body, &mut cursor, brand_count * BRAND_ENTRY_LEN, what)?
+        let mut cursor = Reader::new(body);
+        let mime_subtype_name = DeceString::read(&mut cursor, what)?;
+        let profile_level_idc = DeceString::read(&mut cursor, what)?;
+        let codecs = DeceString::read(&mut cursor, what)?;
+        let protection = DeceString::read(&mut cursor, what)?;
+        let languages = DeceString::read(&mut cursor, what)?;
+        let brand_count = usize::from(cursor.u8(what)?);
+        let brands = cursor
+            .bytes(brand_count * BRAND_ENTRY_LEN, what)?
             .chunks_exact(BRAND_ENTRY_LEN)
             .map(|entry| {
                 let mut entry = Reader::new(entry);
@@ -360,8 +361,8 @@ impl<'a> Parse<'a> for ContentInformationBox {
                 })
             })
             .collect::<Result<_>>()?;
-        let ids = Self::read_ids(body, &mut cursor, what)?;
-        let dependent_ids = Self::read_ids(body, &mut cursor, what)?;
+        let ids = Self::read_ids(&mut cursor, what)?;
+        let dependent_ids = Self::read_ids(&mut cursor, what)?;
         Ok(Self {
             version,
             flags,
@@ -373,7 +374,7 @@ impl<'a> Parse<'a> for ContentInformationBox {
             brands,
             ids,
             dependent_ids,
-            trailing: body[cursor..].to_vec(),
+            trailing: cursor.rest().to_vec(),
         })
     }
 }
@@ -874,10 +875,10 @@ impl<'a> Parse<'a> for AssetInformationBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "ainf";
         let (version, flags, body) = full_box_body(bytes, &AINF, what)?;
-        let profile_version = Reader::at(body, 0).u32(what)?;
-        let mut cursor = U32_LEN;
-        let apid = DeceString::read(body, &mut cursor, what)?;
-        let (other_boxes, trailing) = capture_children(&body[cursor..]).into_parts();
+        let mut cursor = Reader::new(body);
+        let profile_version = cursor.u32(what)?;
+        let apid = DeceString::read(&mut cursor, what)?;
+        let (other_boxes, trailing) = capture_children(cursor.rest()).into_parts();
         Ok(Self {
             version,
             flags,
