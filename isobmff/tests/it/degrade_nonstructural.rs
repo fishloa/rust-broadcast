@@ -26,7 +26,8 @@ const HUGE_COUNT: [u8; 2] = [0xFF, 0xFF];
 const TWO_BYTES: usize = 2;
 
 fn load_item(bytes: &[u8]) -> (StillImage, Vec<Damage>) {
-    let config = ItemReaderConfig::default().with_total_len(Some(bytes.len() as u64));
+    let config = ItemReaderConfig::new(test_harness::isobmff_limits())
+        .with_total_len(Some(bytes.len() as u64));
     let mut reader = ItemReader::new(config);
     let mut damages = Vec::new();
     loop {
@@ -67,7 +68,7 @@ fn find_box(bytes: &[u8], fourcc: &[u8; 4]) -> usize {
 }
 
 fn read_movie(bytes: &[u8], mode: Mode) -> Result<Vec<Damage>, isobmff::Error> {
-    let config = ReaderConfig::default()
+    let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(bytes.len() as u64))
         .with_source(Source::Seekable)
         .with_mode(mode);
@@ -158,7 +159,7 @@ fn a_derived_item_body_that_cannot_be_typed_keeps_the_item() {
         "{name}: the step channel publishes the same fault: {damages:?}"
     );
     assert_eq!(
-        image.reemit_into(&bytes).expect("re-emit"),
+        test_harness::still_image::reemit_into(&image, &bytes).expect("re-emit"),
         bytes,
         "{name}: the body is still carried"
     );
@@ -196,7 +197,7 @@ fn an_entity_group_that_cannot_be_typed_is_carried() {
         "{name}: offset"
     );
     assert_eq!(
-        image.reemit_into(&bytes).expect("re-emit"),
+        test_harness::still_image::reemit_into(&image, &bytes).expect("re-emit"),
         bytes,
         "{name}: the group is carried byte-exact"
     );
@@ -231,7 +232,7 @@ fn an_item_reference_that_cannot_be_typed_is_carried() {
             "{name}: the finding names the reference"
         );
         assert_eq!(
-            image.reemit_into(&bytes).expect("re-emit"),
+            test_harness::still_image::reemit_into(&image, &bytes).expect("re-emit"),
             bytes,
             "{name}: the reference is carried byte-exact"
         );

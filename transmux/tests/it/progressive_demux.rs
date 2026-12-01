@@ -354,7 +354,7 @@ fn sequential_demux_stays_poisoned_after_a_parse_error() {
     use broadcast_common::stage::Timestamp;
     use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 
-    let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(isobmff::Limits::default()));
+    let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
 
     // A `moov` header with no body can never parse.
     let broken = [0u8, 0, 0, 8, b'm', b'o', b'o', b'v'];
@@ -386,7 +386,7 @@ fn sequential_demux_refuses_feed_after_finish() {
     use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 
     let file = prog_fixture();
-    let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(isobmff::Limits::default()));
+    let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
     Stage::feed(&mut demux, Mp4Input::Next(&file), Timestamp::ZERO).expect("whole file fits");
     Stage::finish(&mut demux).expect("parse");
     assert!(
@@ -413,7 +413,7 @@ fn sequential_demux_on_an_empty_input_yields_nothing() {
     use broadcast_common::Stage;
     use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig};
 
-    let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(isobmff::Limits::default()));
+    let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
     Stage::finish(&mut demux).expect("an empty input is not an error");
     assert_eq!(demux.init_tracks().count(), 0, "no track is announced");
     let events: Vec<_> = core::iter::from_fn(|| demux.poll()).collect();

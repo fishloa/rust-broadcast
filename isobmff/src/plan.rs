@@ -96,8 +96,7 @@ impl<'a> SamplePlan<'a> {
     /// expansion), and the source `stsc`/chunk offsets are kept so
     /// [`Interleave::AsPlanned`](crate::writer::Interleave::AsPlanned) can
     /// reproduce the file's layout.
-    pub fn to_owned_plan(&self) -> Result<OwnedPlan> {
-        let limits = Limits::default();
+    pub fn to_owned_plan(&self, limits: &Limits) -> Result<OwnedPlan> {
         let mut tracks = Vec::with_capacity(self.tracks.len());
         for (index, info) in self.tracks.iter().enumerate() {
             let trak = self
@@ -108,7 +107,7 @@ impl<'a> SamplePlan<'a> {
             let stbl = sample_table(trak).ok_or(Error::UnexpectedBox { expected: "stbl" })?;
             let iv_size = self.progressive_iv_sizes.get(index).copied().flatten();
             let state =
-                CursorState::new_with_aux(stbl, info.track_id, &limits, self.file_len, iv_size)?;
+                CursorState::new_with_aux(stbl, info.track_id, limits, self.file_len, iv_size)?;
             let chunks = source_chunks(stbl)?;
             let tables = SampleTables {
                 sample_count: state.remaining(),
@@ -219,7 +218,7 @@ pub struct MovieShell {
     pub order: ChildOrder,
     /// The top-level boxes outside `ftyp`/`moov`/`mdat`, in source order:
     /// those the reader was asked to carry
-    /// ([`ReaderConfig::with_carried_boxes`](crate::reader::ReaderConfig::with_carried_boxes)),
+    /// ([`Limits::max_carried_box_bytes`]),
     /// none otherwise.
     pub top_level: Vec<TopLevelBox>,
 }
@@ -521,15 +520,19 @@ impl PlanBuilder {
             .iter_mut()
             .find(|t| t.plan.setup.track_id == track)
             .ok_or(Error::NoPlan { what: "track" })?;
-        let index = u32::try_from(pending.sizes.len()).map_err(|_| Error::LimitExceeded {
-            what: "samples per track",
-            limit: u64::from(limits.max_samples_per_track()),
+        let index = u32::try_from(pending.sizes.len()).map_err(|_| {
+            Error::limit_exceeded(
+                "samples per track",
+                u64::from(limits.max_samples_per_track),
+                u64::try_from(pending.sizes.len()).unwrap_or(u64::MAX),
+            )
         })?;
-        if index >= limits.max_samples_per_track() {
-            return Err(Error::LimitExceeded {
-                what: "samples per track",
-                limit: u64::from(limits.max_samples_per_track()),
-            });
+        if index >= limits.max_samples_per_track {
+            return Err(Error::limit_exceeded(
+                "samples per track",
+                u64::from(limits.max_samples_per_track),
+                u64::from(index).saturating_add(1),
+            ));
         }
         append_stts(&mut pending.stts, sample.duration);
         append_ctts(&mut pending.ctts, sample.composition_offset);
@@ -583,11 +586,13 @@ impl PlanBuilder {
                 return Err(Error::InvalidInput("duplicate track id in a plan builder"));
             }
             seen.push(id);
-            let sample_count =
-                u32::try_from(pending.sizes.len()).map_err(|_| Error::LimitExceeded {
-                    what: "samples per track",
-                    limit: u64::from(self.limits.max_samples_per_track()),
-                })?;
+            let sample_count = u32::try_from(pending.sizes.len()).map_err(|_| {
+                Error::limit_exceeded(
+                    "samples per track",
+                    u64::from(self.limits.max_samples_per_track),
+                    u64::try_from(pending.sizes.len()).unwrap_or(u64::MAX),
+                )
+            })?;
             let has_ctts = pending.ctts.iter().any(|entry| entry.sample_offset != 0);
             let ctts = has_ctts.then_some(CompositionOffsetBox {
                 version: 1,

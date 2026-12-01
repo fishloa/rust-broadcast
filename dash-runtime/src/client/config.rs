@@ -32,6 +32,28 @@ pub const DEFAULT_EARLY_GRACE: Duration = Duration::from_secs(1);
 /// Default floor under the MPD refresh interval.
 pub const DEFAULT_MIN_MPD_REFRESH: Duration = Duration::from_secs(1);
 
+/// Default for the ISO BMFF reader's hostile-input caps: the values `isobmff`
+/// used to default to, held here until the crate's own defaults are removed.
+pub const DEFAULT_ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
+    max_depth: 16,
+    max_moov_bytes: 256 << 20,
+    max_samples_per_track: 50_000_000,
+    max_sample_bytes: 64 << 20,
+    max_fragment_bytes: 64 << 20,
+    max_metadata_item_bytes: 16 << 20,
+    max_items: u32::MAX,
+    max_properties: u32::MAX,
+    max_references: u32::MAX,
+    max_fragment_samples: u64::MAX,
+    max_item_ranges: u64::MAX,
+    max_zero_width_trun_samples: 1 << 20,
+    max_remembered_indexes: 16,
+    max_carried_box_bytes: 0,
+    max_resync_scan_bytes: u64::MAX,
+    max_mdat_ranges_per_fragment: 1 << 16,
+    max_top_level_boxes: 1 << 20,
+};
+
 /// Which clock source the ladder tries first for a dynamic MPD.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
@@ -198,6 +220,8 @@ pub struct PullLimits {
     pub preferred_audio_language: Option<String>,
     /// MPD parse bounds; `limits.max_bytes` is the MPD body cap.
     pub limits: broadcast_dash::limits::Limits,
+    /// The ISO BMFF reader's hostile-input caps for every init and segment.
+    pub isobmff_limits: isobmff::Limits,
     /// Largest accepted init, index or segment body, bytes.
     pub max_segment_bytes: usize,
     /// Segment requests kept outstanding at once, counting bodies that have
@@ -217,6 +241,7 @@ impl Default for PullLimits {
             policy: broadcast_common::abr::Policy::default(),
             preferred_audio_language: None,
             limits: broadcast_dash::limits::Limits::default(),
+            isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
             max_segment_bytes: DEFAULT_MAX_SEGMENT_BYTES,
             max_inflight_segments: DEFAULT_MAX_INFLIGHT_SEGMENTS,
             max_segment_failures: DEFAULT_MAX_SEGMENT_FAILURES,

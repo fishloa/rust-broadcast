@@ -41,7 +41,7 @@ fn a_segment_end_releases_the_buffer() {
     let init_len = init.len();
     let segment = read(LARGE_SEGMENT);
 
-    let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(isobmff::Limits::default()));
+    let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
     demux
         .feed(Mp4Input::Next(&init), Timestamp::ZERO)
         .expect("feed init");

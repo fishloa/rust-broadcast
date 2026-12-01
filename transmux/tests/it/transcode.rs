@@ -794,6 +794,7 @@ fn mux_cmaf(inputs: Vec<MuxInput>, anchor: TrackId) -> Vec<u8> {
             target: Duration::from_secs(1),
         },
         1,
+        test_harness::isobmff_limits(),
     );
     let mut bytes = Vec::new();
     for track in tracks {

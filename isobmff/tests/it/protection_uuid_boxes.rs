@@ -290,7 +290,7 @@ fn ffmpeg_hds_bootstrap_and_the_reader() {
     let mut file = abst.clone();
     file.extend(fixtures::read("mp4/isma/gpac-isma.mp4"));
     let mut reader = Reader::new(
-        ReaderConfig::default()
+        ReaderConfig::new(test_harness::isobmff_limits())
             .with_total_len(Some(file.len() as u64))
             .with_source(Source::Seekable),
     );

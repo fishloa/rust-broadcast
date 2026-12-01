@@ -9,7 +9,7 @@ const FIXTURE: &str = "mp4/hevc-frag.mp4";
 
 fn demux_of(len: usize) -> Mp4Demux {
     Mp4Demux::seekable(
-        Mp4DemuxConfig::new(isobmff::Limits::default())
+        Mp4DemuxConfig::new(test_harness::isobmff_limits())
             .with_total_len(Some(u64::try_from(len).expect("fits"))),
     )
 }

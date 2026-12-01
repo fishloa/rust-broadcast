@@ -20,6 +20,30 @@ use isobmff_private_format::{
     TELEMETRY_HANDLER, acme_registry,
 };
 
+const MIB: u64 = 1 << 20;
+
+fn limits() -> Limits {
+    Limits {
+        max_depth: 16,
+        max_moov_bytes: 256 * MIB,
+        max_samples_per_track: 1 << 20,
+        max_sample_bytes: 1 << 20,
+        max_fragment_bytes: 64 * MIB,
+        max_metadata_item_bytes: 16 * MIB,
+        max_items: 1 << 16,
+        max_properties: 1 << 16,
+        max_references: 1 << 16,
+        max_fragment_samples: 1 << 20,
+        max_item_ranges: 1 << 16,
+        max_zero_width_trun_samples: 1 << 20,
+        max_remembered_indexes: 16,
+        max_carried_box_bytes: 0,
+        max_resync_scan_bytes: 64 * MIB,
+        max_mdat_ranges_per_fragment: 1 << 16,
+        max_top_level_boxes: 1 << 16,
+    }
+}
+
 const TIMESCALE: u32 = 1_000;
 const ACTM_SAMPLES: u32 = 4;
 const ACTM_SAMPLE_BYTES: u32 = 16;
@@ -69,7 +93,7 @@ fn drive(bytes: &[u8]) -> Run {
 }
 
 fn drive_with(bytes: &[u8], registry: Option<isobmff::registry::BoxRegistry>) -> Run {
-    let mut config = ReaderConfig::default()
+    let mut config = ReaderConfig::new(limits())
         .with_total_len(Some(u64::try_from(bytes.len()).expect("length")))
         .with_order(SampleOrder::File);
     if let Some(registry) = registry {
@@ -107,7 +131,7 @@ fn drive_with(bytes: &[u8], registry: Option<isobmff::registry::BoxRegistry>) ->
     let plan = reader
         .plan()
         .expect("a plan")
-        .to_owned_plan()
+        .to_owned_plan(&limits())
         .expect("owned plan");
     Run {
         tracks,
@@ -203,7 +227,7 @@ fn build_progressive(source: &[u8], run: &Run) -> Vec<u8> {
     let video = run.plan.tracks().first().expect("the fixture has a track");
     let video_id = video.setup.track_id;
     let samples = video_samples(run, video_id);
-    let mut builder = PlanBuilder::new(vec![video.setup.clone(), actm_setup()], Limits::default());
+    let mut builder = PlanBuilder::new(vec![video.setup.clone(), actm_setup()], limits());
     for sample in &samples {
         builder
             .push(
@@ -249,7 +273,7 @@ fn build_progressive(source: &[u8], run: &Run) -> Vec<u8> {
         layout,
         FileType::default(),
         MovieHeader::new(timescale(TIMESCALE)),
-        Limits::default(),
+        limits(),
     )
     .expect("progressive writer");
     let mut out = vec![0u8; usize::try_from(writer.file_len()).expect("length")];
@@ -286,7 +310,7 @@ fn build_fragmented(source: &[u8], run: &Run) -> Vec<u8> {
     let mut writer = Writer::fragmented(
         vec![video.setup.clone(), actm_setup()],
         video.setup.timescale,
-        Limits::default(),
+        limits(),
     )
     .expect("fragmented writer");
     writer.set_movie_shell(shell_with_calibration(
@@ -442,7 +466,7 @@ fn without_the_registry_they_are_opaque_and_the_file_still_round_trips() {
             shell.mvhd.creation_time,
             shell.mvhd.modification_time,
         ),
-        Limits::default(),
+        limits(),
     )
     .expect("writer");
     let mut out = vec![0u8; usize::try_from(writer.file_len()).expect("length")];
@@ -486,7 +510,7 @@ fn the_fragmented_file_round_trips_too() {
     let mut writer = Writer::fragmented(
         setups,
         shell.mvhd.timescale.expect("a non-zero movie timescale"),
-        Limits::default(),
+        limits(),
     )
     .expect("fragmented writer");
     writer.set_movie_shell(shell);

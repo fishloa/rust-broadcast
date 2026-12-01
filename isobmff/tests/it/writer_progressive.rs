@@ -19,14 +19,14 @@ use isobmff::sample_table::SampleRef;
 use isobmff::writer::{
     FileType, Interleave, Layout, MovieHeader, ProgressiveWriter, Sink, Write, Writer,
 };
-use isobmff::{Limits, Reader, ReaderConfig, SampleOrder, Step, TrackId, TrackInfo};
+use isobmff::{Reader, ReaderConfig, SampleOrder, Step, TrackId, TrackInfo};
 
 // ---------------------------------------------------------------------------
 // Driving the reader
 // ---------------------------------------------------------------------------
 
 fn config(bytes: &[u8], order: SampleOrder) -> ReaderConfig {
-    ReaderConfig::default()
+    ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(bytes.len() as u64))
         .with_order(order)
 }
@@ -60,7 +60,9 @@ fn read_all(bytes: &[u8]) -> (Vec<TrackInfo>, Vec<SampleRef>, Option<OwnedPlan>)
             _ => break,
         }
     }
-    let plan = reader.plan().and_then(|plan| plan.to_owned_plan().ok());
+    let plan = reader
+        .plan()
+        .and_then(|plan| plan.to_owned_plan(&test_harness::isobmff_limits()).ok());
     (tracks, samples, plan)
 }
 
@@ -215,7 +217,7 @@ fn new_writer(plan: OwnedPlan, header: &Header, layout: Layout) -> ProgressiveWr
         layout,
         header.file_type.clone(),
         header.movie,
-        Limits::default(),
+        test_harness::isobmff_limits(),
     )
     .expect("writer")
 }
@@ -259,7 +261,12 @@ fn transmux_progressive(media: &test_harness::collect::Collected, faststart: boo
         Sink::Seekable,
     );
     let movie = MovieHeader::new(media.movie_timescale);
-    let mut stage = transmux::progressive::ProgressiveMuxStage::new(plan, layout, movie);
+    let mut stage = transmux::progressive::ProgressiveMuxStage::new(
+        plan,
+        layout,
+        movie,
+        test_harness::isobmff_limits(),
+    );
     let out =
         drive(&mut stage, media, broadcast_common::Timestamp::ZERO).expect("package progressive");
     let mut bytes = Vec::new();
@@ -568,7 +575,7 @@ fn build_plan(shapes: &[TrackShape]) -> OwnedPlan {
             )
         })
         .collect();
-    let mut builder = PlanBuilder::new(setups, Limits::default());
+    let mut builder = PlanBuilder::new(setups, test_harness::isobmff_limits());
     for shape in shapes {
         let id = TrackId::new(shape.track_id);
         let media = u64::from(shape.duration) * u64::from(shape.samples);
@@ -757,7 +764,7 @@ fn as_planned_without_a_source_chunk_table_is_a_typed_error() {
         Layout::new(true, Interleave::AsPlanned, Sink::Seekable),
         header.file_type,
         header.movie,
-        Limits::default(),
+        test_harness::isobmff_limits(),
     );
     match result {
         Ok(_) => panic!("AsPlanned without a source chunk table must be a typed error"),
@@ -859,7 +866,7 @@ fn a_co64_layout_past_four_gigabytes_round_trips_through_the_reader() {
     );
 
     let mut reader = Reader::new(
-        ReaderConfig::default()
+        ReaderConfig::new(test_harness::isobmff_limits())
             .with_total_len(Some(total))
             .with_order(SampleOrder::File),
     );

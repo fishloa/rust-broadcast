@@ -51,7 +51,9 @@ fn fragmented_head() -> (Vec<u8>, u32) {
         end = item.start + item.bytes.len();
     }
     let head = file[..end].to_vec();
-    let mut reader = Reader::new(ReaderConfig::default().with_total_len(Some(end as u64)));
+    let mut reader = Reader::new(
+        ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(Some(end as u64)),
+    );
     let tracks: Vec<TrackInfo> = loop {
         match reader.step().expect("head step") {
             Step::Need(range) => {
@@ -105,9 +107,12 @@ fn queued_moofs_are_charged_by_their_decoded_samples() {
     for sequence in 1..=MOOFS {
         bytes.extend_from_slice(&zero_width_moof(sequence, track_id, SAMPLES_PER_MOOF));
     }
-    let config = ReaderConfig::default()
+    let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(bytes.len() as u64))
-        .with_limits(Limits::default().with_max_fragment_samples(SAMPLE_LIMIT));
+        .with_limits(Limits {
+            max_fragment_samples: SAMPLE_LIMIT,
+            ..test_harness::isobmff_limits()
+        });
     test_alloc::ThreadCapped::<CAP>::reset_peak();
     let before = test_alloc::ThreadCapped::<CAP>::live();
     let error = drive(&bytes, config);
@@ -115,10 +120,13 @@ fn queued_moofs_are_charged_by_their_decoded_samples() {
     assert!(
         matches!(
             error,
-            Some(isobmff::Error::LimitExceeded {
-                what: "fragment samples",
-                limit: SAMPLE_LIMIT,
-            })
+            Some(isobmff::Error::LimitExceeded(
+                broadcast_core::error::LimitExceeded {
+                    what: "fragment samples",
+                    limit: SAMPLE_LIMIT,
+                    ..
+                }
+            ))
         ),
         "queued moofs past the caller's sample bound are a typed limit error, got {error:?} (peak {peak} bytes)"
     );
@@ -175,7 +183,8 @@ fn drive_counting(bytes: &[u8], config: ReaderConfig) -> (Vec<String>, usize) {
 #[test]
 fn a_plain_read_keeps_no_top_level_box() {
     let bytes = progressive_with_free_tail();
-    let config = ReaderConfig::default().with_total_len(Some(bytes.len() as u64));
+    let config =
+        ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(Some(bytes.len() as u64));
     let (damages, peak) = drive_counting(&bytes, config);
     assert!(damages.is_empty(), "nothing is skipped: {damages:?}");
     assert!(
@@ -187,9 +196,11 @@ fn a_plain_read_keeps_no_top_level_box() {
 #[test]
 fn carried_boxes_stop_at_the_callers_budget() {
     let bytes = progressive_with_free_tail();
-    let config = ReaderConfig::default()
-        .with_total_len(Some(bytes.len() as u64))
-        .with_carried_boxes(Some(CARRY_BUDGET));
+    let config = ReaderConfig::new(isobmff::Limits {
+        max_carried_box_bytes: CARRY_BUDGET,
+        ..test_harness::isobmff_limits()
+    })
+    .with_total_len(Some(bytes.len() as u64));
     let (damages, peak) = drive_counting(&bytes, config);
     let over = damages
         .iter()
@@ -208,18 +219,23 @@ fn carried_boxes_stop_at_the_callers_budget() {
 #[test]
 fn carried_boxes_past_the_budget_are_an_error_when_strict() {
     let bytes = progressive_with_free_tail();
-    let config = ReaderConfig::default()
-        .with_total_len(Some(bytes.len() as u64))
-        .with_mode(isobmff::Mode::Strict)
-        .with_carried_boxes(Some(CARRY_BUDGET));
+    let config = ReaderConfig::new(isobmff::Limits {
+        max_carried_box_bytes: CARRY_BUDGET,
+        ..test_harness::isobmff_limits()
+    })
+    .with_total_len(Some(bytes.len() as u64))
+    .with_mode(isobmff::Mode::Strict);
     let error = drive(&bytes, config);
     assert!(
         matches!(
             error,
-            Some(isobmff::Error::LimitExceeded {
-                what: "carried top-level bytes",
-                limit: CARRY_BUDGET,
-            })
+            Some(isobmff::Error::LimitExceeded(
+                broadcast_core::error::LimitExceeded {
+                    what: "carried top-level bytes",
+                    limit: CARRY_BUDGET,
+                    ..
+                }
+            ))
         ),
         "got {error:?}"
     );
@@ -298,7 +314,7 @@ fn still_image(
 }
 
 fn load_image(bytes: &[u8], limits: Limits) -> (StillImage, Vec<String>) {
-    let config = ItemReaderConfig::default()
+    let config = ItemReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(bytes.len() as u64))
         .with_limits(limits);
     let mut reader = ItemReader::new(config);
@@ -359,7 +375,10 @@ fn overlapping_extents_stop_at_the_item_byte_bound() {
     let before = test_alloc::ThreadCapped::<CAP>::live();
     let (image, damages) = load_image(
         &bytes,
-        Limits::default().with_max_metadata_item_bytes(limit),
+        Limits {
+            max_metadata_item_bytes: limit,
+            ..test_harness::isobmff_limits()
+        },
     );
     let peak = test_alloc::ThreadCapped::<CAP>::peak().saturating_sub(before);
     let item = image.item(ItemId::new(1)).expect("item 1");
@@ -372,9 +391,8 @@ fn overlapping_extents_stop_at_the_item_byte_bound() {
         damages.iter().any(|what| what == "item-data-dropped"),
         "the refused item is reported, got {damages:?}"
     );
-    let data = image
-        .data_bytes(ItemId::new(1), &bytes)
-        .expect("data bytes");
+    let data =
+        test_harness::still_image::data_bytes(&image, ItemId::new(1), &bytes).expect("data bytes");
     assert!(data.is_empty());
     assert!(
         peak < bytes.len() * PEAK_PER_INPUT_BYTE,
@@ -398,7 +416,13 @@ fn an_item_construction_chain_resolves_once_within_the_range_bound() {
     );
     test_alloc::ThreadCapped::<CAP>::reset_peak();
     let before = test_alloc::ThreadCapped::<CAP>::live();
-    let (image, damages) = load_image(&bytes, Limits::default().with_max_item_ranges(ITEM_RANGES));
+    let (image, damages) = load_image(
+        &bytes,
+        Limits {
+            max_item_ranges: ITEM_RANGES,
+            ..test_harness::isobmff_limits()
+        },
+    );
     let peak = test_alloc::ThreadCapped::<CAP>::peak().saturating_sub(before);
     let head = image.item(ItemId::new(1)).expect("head item");
     assert!(
@@ -419,4 +443,130 @@ fn an_item_construction_chain_resolves_once_within_the_range_bound() {
         "the rest stays readable"
     );
     assert!(peak < ITEM_PEAK_BOUND, "peak {peak} bytes");
+}
+
+/// Empty `mdat` headers following one `moof` whose run no `mdat` covers.
+#[cfg(feature = "scan-counters")]
+const EMPTY_MDATS: usize = 100_000;
+/// The caller's bound on `mdat` ranges kept for one fragment.
+#[cfg(feature = "scan-counters")]
+const MDAT_RANGE_CAP: u32 = 16;
+
+#[cfg(feature = "scan-counters")]
+fn empty_mdats_after_an_uncovered_moof() -> Vec<u8> {
+    let (head, track_id) = fragmented_head();
+    let mut bytes = head;
+    bytes.extend_from_slice(&zero_width_moof(1, track_id, 1));
+    for _ in 0..EMPTY_MDATS {
+        bytes.extend_from_slice(&boxed(b"mdat", &[]));
+    }
+    bytes
+}
+
+#[cfg(feature = "scan-counters")]
+#[test]
+fn an_uncovered_moof_is_resolved_once_per_new_mdat_up_to_the_callers_cap() {
+    let bytes = empty_mdats_after_an_uncovered_moof();
+    let limits = Limits {
+        max_mdat_ranges_per_fragment: MDAT_RANGE_CAP,
+        ..test_harness::isobmff_limits()
+    };
+    let mut reader =
+        Reader::new(ReaderConfig::new(limits).with_total_len(Some(bytes.len() as u64)));
+    loop {
+        match reader.step().expect("a hostile tail is not an error") {
+            Step::Need(range) => {
+                let start = usize::try_from(range.offset).expect("offset");
+                let end = usize::try_from(range.end()).expect("end");
+                reader
+                    .supply(range.offset, bytes.get(start..end).unwrap_or(&[]))
+                    .expect("supply");
+            }
+            Step::Done => break,
+            _ => {}
+        }
+    }
+    let resolutions = reader.fragment_resolutions();
+    assert!(
+        resolutions <= 2 * MDAT_RANGE_CAP as usize + 2,
+        "{resolutions} resolutions for {EMPTY_MDATS} empty mdats"
+    );
+}
+
+/// `imda` boxes following the first `moof` of a long fragmented stream.
+const IMDA_FRAGMENTS: u32 = 1_000;
+
+#[test]
+fn identified_media_does_not_grow_with_a_fragmented_stream() {
+    let (head, track_id) = fragmented_head();
+    let mut bytes = head;
+    bytes.extend_from_slice(&boxed(b"imda", &7u32.to_be_bytes()));
+    for sequence in 1..=IMDA_FRAGMENTS {
+        bytes.extend_from_slice(&zero_width_moof(sequence, track_id, 1));
+        bytes.extend_from_slice(&boxed(b"imda", &sequence.to_be_bytes()));
+    }
+    let mut reader = Reader::new(
+        ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(Some(bytes.len() as u64)),
+    );
+    let mut peak = 0usize;
+    loop {
+        match reader.step().expect("step") {
+            Step::Need(range) => {
+                let start = usize::try_from(range.offset).expect("offset");
+                let end = usize::try_from(range.end()).expect("end");
+                reader
+                    .supply(range.offset, bytes.get(start..end).unwrap_or(&[]))
+                    .expect("supply");
+            }
+            Step::Done => break,
+            _ => {}
+        }
+        peak = peak.max(reader.identified_media().len());
+    }
+    assert!(peak <= 1, "identified_media held {peak} entries");
+    assert!(reader.identified_media().is_empty());
+}
+
+/// Hostile 8-byte top-level boxes after a still image.
+const HOSTILE_TOP_LEVEL_BOXES: usize = 10_000;
+/// The caller's top-level box count.
+const TOP_LEVEL_CAP: u64 = 100;
+
+#[test]
+fn top_level_boxes_stop_at_the_callers_count() {
+    let mut bytes = still_image(1, |_| vec![(1, 0, vec![(0, 0)])], &[], 0);
+    for _ in 0..HOSTILE_TOP_LEVEL_BOXES {
+        bytes.extend_from_slice(&boxed(b"free", &[]));
+    }
+    let limits = Limits {
+        max_top_level_boxes: TOP_LEVEL_CAP,
+        ..test_harness::isobmff_limits()
+    };
+    let config = ItemReaderConfig::new(limits).with_total_len(Some(bytes.len() as u64));
+    let mut reader = ItemReader::new(config);
+    let error = loop {
+        match reader.step() {
+            Ok(ItemStep::Need(range)) => {
+                let start = usize::try_from(range.offset).expect("offset");
+                let end = usize::try_from(range.end()).expect("end").min(bytes.len());
+                if let Err(err) = reader.supply(range.offset, &bytes[start..end]) {
+                    break err;
+                }
+            }
+            Ok(ItemStep::Done | ItemStep::Loaded(_)) => panic!("the hostile file was accepted"),
+            Ok(_) => {}
+            Err(err) => break err,
+        }
+    };
+    assert!(
+        matches!(
+            error,
+            isobmff::Error::LimitExceeded(broadcast_core::error::LimitExceeded {
+                what: "top-level boxes",
+                limit: TOP_LEVEL_CAP,
+                ..
+            })
+        ),
+        "{error:?}"
+    );
 }

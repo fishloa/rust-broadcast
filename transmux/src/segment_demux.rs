@@ -108,9 +108,12 @@ impl SegmentDemux {
     /// # Errors
     ///
     /// Whatever [`Mp4Demux`] refuses about the init.
-    pub fn new(init: &[u8]) -> Result<(Self, SegmentEvents), crate::Error> {
+    pub fn new(
+        init: &[u8],
+        limits: isobmff::Limits,
+    ) -> Result<(Self, SegmentEvents), crate::Error> {
         let mut demux = Self {
-            stage: Mp4Demux::sequential(Mp4DemuxConfig::new(isobmff::Limits::default())),
+            stage: Mp4Demux::sequential(Mp4DemuxConfig::new(limits)),
         };
         demux.feed(init)?;
         let events = demux.end_segment()?;
@@ -231,7 +234,8 @@ mod tests {
     fn a_real_init_and_segment_fold_to_the_same_samples_as_the_whole_image() {
         let init = test_fixtures::read("hls/cmaf-fmp4/init.mp4");
         let segment = test_fixtures::read("hls/cmaf-fmp4/index0.m4s");
-        let (mut demux, init_events) = SegmentDemux::new(&init).expect("init parses");
+        let (mut demux, init_events) =
+            SegmentDemux::new(&init, test_harness::isobmff_limits()).expect("init parses");
         assert!(init_events.samples.is_empty());
         assert!(demux.init_tracks().next().is_some());
         let events = demux.segment(&segment).expect("segment demuxes");
@@ -247,7 +251,8 @@ mod tests {
         const PIECE: usize = 1000;
         let init = test_fixtures::read("hls/cmaf-fmp4/init.mp4");
         let segment = test_fixtures::read("hls/cmaf-fmp4/index0.m4s");
-        let (mut demux, _) = SegmentDemux::new(&init).expect("init parses");
+        let (mut demux, _) =
+            SegmentDemux::new(&init, test_harness::isobmff_limits()).expect("init parses");
         for piece in segment.chunks(PIECE) {
             demux.feed(piece).expect("piece accepted");
         }
@@ -260,7 +265,8 @@ mod tests {
         let init = test_fixtures::read("hls/cmaf-fmp4/init.mp4");
         let first = test_fixtures::read("hls/cmaf-fmp4/index0.m4s");
         let second = test_fixtures::read("hls/cmaf-fmp4/index1.m4s");
-        let (mut demux, _) = SegmentDemux::new(&init).expect("init parses");
+        let (mut demux, _) =
+            SegmentDemux::new(&init, test_harness::isobmff_limits()).expect("init parses");
         let damaged = demux
             .segment(&damage_first_moof(&first))
             .expect("tolerated");

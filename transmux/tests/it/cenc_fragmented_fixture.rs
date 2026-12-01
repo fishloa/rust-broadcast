@@ -60,7 +60,7 @@ fn demux(bytes: &[u8]) -> test_harness::collect::Collected {
 }
 
 fn decrypt(media: &test_harness::collect::Collected) -> test_harness::collect::Collected {
-    let mut stage = CencDecryptStage::new(keys());
+    let mut stage = CencDecryptStage::new(keys(), test_harness::isobmff_limits().max_need_bytes());
     crate::cenc_support::run(&mut stage, media).expect("decrypt")
 }
 

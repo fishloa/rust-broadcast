@@ -60,7 +60,7 @@ fn decrypt_video(name: &str) -> Vec<Vec<u8>> {
     )
     .unwrap_or_else(|e| panic!("{name}: demux: {e}"));
     let keys = KeyMap::new().with_key(KID, KEY);
-    let mut stage = CencDecryptStage::new(keys);
+    let mut stage = CencDecryptStage::new(keys, test_harness::isobmff_limits().max_need_bytes());
     let out = crate::cenc_support::run(&mut stage, &media)
         .unwrap_or_else(|e| panic!("{name}: decrypt: {e}"));
     video_samples(&out)

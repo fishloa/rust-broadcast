@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- The hostile-input caps of the MP4 paths are the caller's (#4377): `Mp4DemuxConfig::new(limits)` replaces its `Default`; `CmafMuxStage::new`, `ProgressiveMuxStage::new` and `PlanPass::new` take an `isobmff::Limits`; `SegmentDemux::new(init, limits)` and `Repackage::new(duration, limits)` take one; `CencDecryptStage::new(keys, max_pending_bytes)` replaces `with_max_pending_bytes`. `build_init_segment` takes none (nothing is buffered). The `transmux` binary holds today's values as `ISOBMFF_LIMITS`.
 - `display_track::SpsTracker::observe_nals` observes a NAL list directly; the in-band display tagger no longer rewrites every AVC/HEVC sample into Annex B, and the Matroska demuxer shares a 4-byte-length Block's bytes instead of copying them (#4352).
 - `MatroskaDemuxConfig::new(limits)` replaces its `Default`: the `broadcast-matroska` caps are the caller's (`transmux::cli` states its own documented defaults) (#4385).
 - `TsDemuxLimits::max_pes_unit_bytes` is a `NonZeroUsize`, not an `Option`: there is no "no ceiling" value, the caller states one (`NonZeroUsize::MAX` is the explicit way to hold a unit without one). `StreamingTsDemux::max_pes_unit_bytes` returns the `NonZeroUsize`. The stuck-head step-over window is no longer a fixed 4 MiB of input: it is the packets the caller's `max_probe_backlog_bytes` spans (#4378).
@@ -25,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The progressive muxer takes an owned buffer from the writer (`moov`, trailer) as `Bytes` instead of copying it again (#4363).
 - `CencEncryptStage` kept one AES-CTR counter range per sample for the life of the stage (about 48 bytes a sample, about 3 GB a week on a live stream). Under `IvGen::Counter` the counters are issued monotonically, so it now keeps only the high-water range and refuses any start below it; the state is O(1). Explicit IV lists stay fully checked and are bounded by the caller's list (#4355).
 ### Changed
+
+- `ProgressiveMuxStage` no longer copies the `moov` the writer produces (#4360). `SpliceIndex` still holds a record per sample.
 - The AAC, MPEG audio and MPEG-2 video `esds` of the TS, FLV, SDP and transcode paths are built by `isobmff::mp4esds::EsdsBox::for_stream` instead of six hand-written descriptor stacks; the bytes are unchanged, including the SDP path's `ES_ID` of 0 that the interpretation goldens record (#4422).
 - `SmoothSegmenter` writes the `tfxd` as an opaque `traf` child of the typed `moof` instead of splicing it into serialised bytes and patching the box sizes by hand; the fragment bytes are unchanged (#4419).
 - Fixed-width timestamp unwrapping goes through `broadcast_common::modular` at every site: the RTP depacketiser's `unwrap_ts`/`extend_near`, the aligner's `wrapped_gap`, the FLV demuxer's `TimestampUnroll` (32-bit) and the Program Stream demuxer's stamp chain (33-bit, `clock33::PTS_SPACE`) no longer carry their own modular arithmetic. At exactly half the 32-bit range a step now resolves forward, as the owner's half-range rule does (#4417).

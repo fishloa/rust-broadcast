@@ -74,13 +74,13 @@ use broadcast_bitstream::nalu_ext::{AvcSpsCodecInfo, HevcNalUnitCodecInfo};
 
 /// Run every ISOBMFF/CMAF codec-level check against a whole `bytes` image,
 /// appending findings to `report`.
-pub fn check_container_codec(bytes: &[u8], report: &mut Report) {
+pub fn check_container_codec(bytes: &[u8], report: &mut Report, limits: isobmff::Limits) {
     if !looks_like_isobmff(bytes) {
         return;
     }
     let total_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     // A validator refuses what a player may carry: every fault is a finding.
-    let config = Mp4DemuxConfig::new(isobmff::Limits::default())
+    let config = Mp4DemuxConfig::new(limits)
         .with_total_len(Some(total_len))
         .with_mode(isobmff::Mode::Strict);
     let mut checker = ContainerCodecChecker::new();
@@ -520,7 +520,7 @@ mod tests {
     fn test_media(bytes: &[u8]) -> Media {
         let total = u64::try_from(bytes.len()).expect("image fits u64");
         let mut demux = Mp4Demux::seekable(
-            Mp4DemuxConfig::new(isobmff::Limits::default())
+            Mp4DemuxConfig::new(test_harness::isobmff_limits())
                 .with_total_len(Some(total))
                 .with_mode(isobmff::Mode::Strict),
         );
@@ -570,7 +570,11 @@ mod tests {
     #[test]
     fn non_isobmff_input_yields_no_findings() {
         let mut report = Report::with_cap(10_000);
-        check_container_codec(&[0x47, 0x00, 0x00, 0x10], &mut report);
+        check_container_codec(
+            &[0x47, 0x00, 0x00, 0x10],
+            &mut report,
+            test_harness::isobmff_limits(),
+        );
         assert!(report.is_empty());
     }
 
@@ -579,7 +583,11 @@ mod tests {
     #[test]
     fn garbage_isobmff_yields_no_findings() {
         let mut report = Report::with_cap(10_000);
-        check_container_codec(b"\x00\x00\x00\x08ftyp", &mut report);
+        check_container_codec(
+            b"\x00\x00\x00\x08ftyp",
+            &mut report,
+            test_harness::isobmff_limits(),
+        );
         assert!(report.is_empty());
     }
 

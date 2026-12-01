@@ -21,7 +21,8 @@ const TYPE_OFFSET: usize = 4;
 const HEADER_LEN: usize = 8;
 
 fn load(bytes: &[u8]) -> (StillImage, Vec<broadcast_core::damage::Damage>) {
-    let config = ItemReaderConfig::default().with_total_len(Some(bytes.len() as u64));
+    let config = ItemReaderConfig::new(test_harness::isobmff_limits())
+        .with_total_len(Some(bytes.len() as u64));
     let mut reader = ItemReader::new(config);
     let mut damages = Vec::new();
     loop {
@@ -134,7 +135,7 @@ fn an_unrepresentable_property_stays_opaque_and_is_reported() {
             "{fixture}: the reason"
         );
         assert_eq!(
-            image.reemit_into(&bytes).expect("re-emit"),
+            test_harness::still_image::reemit_into(&image, &bytes).expect("re-emit"),
             bytes,
             "{fixture}: an opaque property re-emits byte-exact"
         );
@@ -164,7 +165,10 @@ fn a_readable_file_reports_no_degradation() {
             .any(|finding| matches!(finding, ImageFinding::UnrepresentableBox { .. })),
         "no property was degraded"
     );
-    assert_eq!(image.reemit_into(&bytes).expect("re-emit"), bytes);
+    assert_eq!(
+        test_harness::still_image::reemit_into(&image, &bytes).expect("re-emit"),
+        bytes
+    );
 }
 
 /// Bytes kept of the cut child: its header and two body bytes.
@@ -215,12 +219,12 @@ fn a_meta_child_cut_by_the_input_is_carried_and_re_emitted() {
         image.structure_findings()
     );
     assert_eq!(
-        image.reemit_into(&bytes).expect("re-emit"),
+        test_harness::still_image::reemit_into(&image, &bytes).expect("re-emit"),
         bytes,
         "the cut child is carried verbatim"
     );
 
-    let strict = ItemReaderConfig::default()
+    let strict = ItemReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(bytes.len() as u64))
         .with_mode(isobmff::reader::Mode::Strict);
     let mut reader = ItemReader::new(strict);

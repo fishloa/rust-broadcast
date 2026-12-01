@@ -1,7 +1,7 @@
 //! The zero-width `trun` allowance is AGGREGATE per `moof`, and breaching it is
 //! a typed error (not a generic `InvalidInput`).
 
-use isobmff::movie_fragment::MAX_ZERO_WIDTH_TRUN_SAMPLES;
+const ALLOWANCE: usize = 1 << 20;
 use isobmff::movie_fragment::MovieFragmentBox;
 
 fn boxed(fourcc: &[u8; 4], body: &[u8]) -> Vec<u8> {
@@ -24,16 +24,22 @@ fn moof_with_zero_width_truns(counts: &[u32]) -> Vec<u8> {
 
 #[test]
 fn aggregate_zero_width_samples_over_the_cap_are_a_typed_error() {
-    let half = (MAX_ZERO_WIDTH_TRUN_SAMPLES / 2) as u32;
+    let half = (ALLOWANCE / 2) as u32;
     // Exactly at the cap: accepted. (Counts only, no per-sample bytes.)
-    assert!(MovieFragmentBox::parse_body(&moof_with_zero_width_truns(&[half, half])).is_ok());
+    assert!(
+        MovieFragmentBox::parse_body_budgeted(&moof_with_zero_width_truns(&[half, half]), &mut {
+            ALLOWANCE
+        })
+        .is_ok()
+    );
     // One sample over the aggregate cap, though each trun is far below it.
-    let err = MovieFragmentBox::parse_body(&moof_with_zero_width_truns(&[half, half, 1]))
-        .expect_err("aggregate cap");
+    let err = MovieFragmentBox::parse_body_budgeted(
+        &moof_with_zero_width_truns(&[half, half, 1]),
+        &mut { ALLOWANCE },
+    )
+    .expect_err("aggregate cap");
     assert_eq!(
         err,
-        isobmff::Error::ZeroWidthTrunBudgetExceeded {
-            limit: MAX_ZERO_WIDTH_TRUN_SAMPLES
-        }
+        isobmff::Error::ZeroWidthTrunBudgetExceeded { limit: ALLOWANCE }
     );
 }

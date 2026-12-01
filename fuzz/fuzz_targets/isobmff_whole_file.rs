@@ -9,6 +9,9 @@
 //! this is where a reader/writer disagreement (a size the writer trusts that
 //! the reader derived differently) would land.
 
+#[path = "../support/isobmff_limits.rs"]
+mod isobmff_limits;
+
 use std::collections::BTreeMap;
 
 use isobmff::frag_layout::{FragmentIndex, FragmentLayout};
@@ -27,13 +30,7 @@ const MAX_STEPS: usize = 1 << 16;
 const MAX_FILE_BYTES: u64 = 8 << 20;
 
 fn fuzz_limits() -> Limits {
-    Limits::default()
-        .with_max_depth(8)
-        .with_max_moov_bytes(1 << 20)
-        .with_max_samples_per_track(1 << 12)
-        .with_max_sample_bytes(1 << 16)
-        .with_max_fragment_bytes(1 << 20)
-        .with_max_metadata_item_bytes(1 << 16)
+    Limits { max_depth: 8, max_moov_bytes: 1 << 20, max_samples_per_track: 1 << 12, max_sample_bytes: 1 << 16, max_fragment_bytes: 1 << 20, max_metadata_item_bytes: 1 << 16, ..isobmff_limits::base() }
 }
 
 struct Run {
@@ -57,12 +54,14 @@ fn drive(data: &[u8]) -> Option<Run> {
     // deliberately drops what a damaged table cannot address, and a plan built
     // from those tables would describe samples the read never delivered.
     let mut reader = Reader::new(
-        ReaderConfig::default()
+        ReaderConfig::new(isobmff_limits::base())
             .with_total_len(Some(data.len() as u64))
             .with_order(SampleOrder::File)
             .with_mode(isobmff::Mode::Strict)
-            .with_carried_boxes(Some(data.len() as u64))
-            .with_limits(fuzz_limits()),
+            .with_limits(Limits {
+                max_carried_box_bytes: data.len() as u64,
+                ..fuzz_limits()
+            }),
     );
     let mut tracks = Vec::new();
     let mut samples: Vec<SampleRef> = Vec::new();
@@ -92,7 +91,7 @@ fn drive(data: &[u8]) -> Option<Run> {
             }
             Step::Done => {
                 let index = reader.fragment_index().clone();
-                let plan = reader.plan()?.to_owned_plan().ok()?;
+                let plan = reader.plan()?.to_owned_plan(&isobmff_limits::base()).ok()?;
                 return Some(Run {
                     tracks,
                     samples,

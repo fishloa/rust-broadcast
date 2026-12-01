@@ -7,6 +7,9 @@
 //! The damage site and kind are derived from the image's own bytes, which keeps
 //! every corpus entry a valid, differently-damaged file on each mutation.
 
+#[path = "../support/isobmff_limits.rs"]
+mod isobmff_limits;
+
 use broadcast_core::damage::DamageKind;
 use isobmff::{Limits, Reader, ReaderConfig, SampleOrder, Source, Step};
 use libfuzzer_sys::fuzz_target;
@@ -18,13 +21,7 @@ const MAX_RUN: usize = 64;
 /// Caps small enough that a hostile table cannot allocate its way out of the
 /// fuzzer's budget.
 fn fuzz_limits() -> Limits {
-    Limits::default()
-        .with_max_depth(16)
-        .with_max_moov_bytes(1 << 20)
-        .with_max_samples_per_track(1 << 16)
-        .with_max_sample_bytes(1 << 22)
-        .with_max_fragment_bytes(1 << 20)
-        .with_max_metadata_item_bytes(1 << 20)
+    Limits { max_depth: 16, max_moov_bytes: 1 << 20, max_samples_per_track: 1 << 16, max_sample_bytes: 1 << 22, max_fragment_bytes: 1 << 20, max_metadata_item_bytes: 1 << 20, ..isobmff_limits::base() }
 }
 
 /// A hostile file cannot describe more steps than this.
@@ -103,7 +100,7 @@ fn allowed(error: &isobmff::Error) -> bool {
 
 /// Drive the reader over one image, asserting the rule and monotonic timing.
 fn drive(data: &[u8]) {
-    let config = ReaderConfig::default()
+    let config = ReaderConfig::new(isobmff_limits::base())
         .with_total_len(Some(data.len() as u64))
         .with_order(SampleOrder::DecodeTime)
         .with_source(Source::Seekable)

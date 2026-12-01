@@ -139,10 +139,9 @@ pub struct FileStreamLimits {
     /// Distinct presentation times kept to measure the frame period.
     /// Default 64, above the deepest decoder reorder (16 frames).
     pub pts_window: usize,
-    /// The MP4 stage's caller policy: the byte-range read window and the
-    /// input's total length. Defaults to one sample per request and no known
-    /// total length; a file playout sets the length so the stage can reach
-    /// end of input.
+    /// The MP4 stage's caller policy: the hostile-input caps, the byte-range
+    /// read window and the input's total length. A file playout sets the
+    /// length so the stage can reach end of input.
     pub mp4: Mp4DemuxConfig,
     /// The Matroska stage's caller policy: the hostile-input caps and the
     /// input's total length, set by a file playout for the same reason.
@@ -187,8 +186,12 @@ fn matroska_limits() -> Limits {
     })
 }
 
-impl Default for FileStreamLimits {
-    fn default() -> Self {
+impl FileStreamLimits {
+    /// The limits with the MP4 stage's policy (hostile-input caps included)
+    /// supplied by the caller and every other field at the default its
+    /// documentation states.
+    #[must_use]
+    pub fn new(mp4: Mp4DemuxConfig) -> Self {
         Self {
             max_queued_bytes: DEFAULT_MAX_QUEUED_BYTES,
             read_ahead: DEFAULT_READ_AHEAD,
@@ -196,7 +199,7 @@ impl Default for FileStreamLimits {
             start_window: DEFAULT_START_WINDOW,
             start_window_bytes: DEFAULT_START_WINDOW_BYTES,
             pts_window: DEFAULT_PTS_WINDOW,
-            mp4: Mp4DemuxConfig::new(isobmff::Limits::default()),
+            mp4,
             matroska: MatroskaDemuxConfig::new(
                 matroska_limits(),
                 DEFAULT_MATROSKA_MAX_HELD_BYTES,

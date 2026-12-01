@@ -49,7 +49,10 @@ use isobmff::sample_groups::{
 
 fn load(name: &str) -> (Vec<u8>, StillImage) {
     let bytes = test_fixtures::read(name);
-    let image = load_bytes(&bytes, ItemReaderConfig::default());
+    let image = load_bytes(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     (bytes, image)
 }
 
@@ -79,7 +82,7 @@ fn load_bytes(bytes: &[u8], config: ItemReaderConfig) -> StillImage {
 
 fn reemit_is_byte_exact(name: &str) {
     let (bytes, image) = load(name);
-    let out = image.reemit_into(&bytes).expect("re-emit");
+    let out = test_harness::still_image::reemit_into(&image, &bytes).expect("re-emit");
     assert_eq!(out, bytes, "{name} re-emit differs");
 }
 
@@ -91,7 +94,7 @@ fn rebuild_matches(name: &str) {
     for item in image.items() {
         writer.add_item(
             item.entry().clone(),
-            image.data_bytes(item.id(), &bytes).expect("data"),
+            test_harness::still_image::data_bytes(&image, item.id(), &bytes).expect("data"),
         );
         for associated in item.properties() {
             writer
@@ -115,16 +118,18 @@ fn rebuild_matches(name: &str) {
         writer.add_group(group.clone());
     }
     let rebuilt = writer.to_bytes().expect("writer");
-    let reread = load_bytes(&rebuilt, ItemReaderConfig::default());
+    let reread = load_bytes(
+        &rebuilt,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     assert_eq!(reread.items().len(), image.items().len());
     for item in image.items() {
         let other = reread.item(item.id()).expect("rebuilt item");
         assert_eq!(other.item_type(), item.item_type());
         assert_eq!(
-            reread
-                .data_bytes(item.id(), &rebuilt)
+            test_harness::still_image::data_bytes(&reread, item.id(), &rebuilt)
                 .expect("rebuilt data"),
-            image.data_bytes(item.id(), &bytes).expect("source data")
+            test_harness::still_image::data_bytes(&image, item.id(), &bytes).expect("source data")
         );
     }
     assert_eq!(
@@ -283,7 +288,10 @@ fn tone_map_file(inputs: [u32; 2]) -> Vec<u8> {
 #[test]
 fn tone_map_item_reads_base_then_gain_map_and_reemits() {
     let bytes = tone_map_file([1, 2]);
-    let image = load_bytes(&bytes, ItemReaderConfig::default());
+    let image = load_bytes(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     let tmap = image.item(ItemId::new(3)).expect("tmap item");
     match tmap.derived().expect("tmap body") {
         DerivedImage::ToneMap(body) => {
@@ -300,20 +308,20 @@ fn tone_map_item_reads_base_then_gain_map_and_reemits() {
     assert_eq!(image.group_entities(GroupId::new(1)).len(), 2);
     assert!(image.brand_findings().is_empty());
     assert!(image.structure_findings().is_empty());
-    let out = image.reemit_into(&bytes).expect("re-emit");
+    let out = test_harness::still_image::reemit_into(&image, &bytes).expect("re-emit");
     assert_eq!(out, bytes);
     rebuild_matches_bytes(&bytes);
 }
 
 fn rebuild_matches_bytes(bytes: &[u8]) {
-    let image = load_bytes(bytes, ItemReaderConfig::default());
+    let image = load_bytes(bytes, ItemReaderConfig::new(test_harness::isobmff_limits()));
     let brands = image.brands().expect("brands");
     let mut writer = ItemWriter::new(brands.major_brand)
         .with_compatible_brands(brands.compatible_brands.clone());
     for item in image.items() {
         writer.add_item(
             item.entry().clone(),
-            image.data_bytes(item.id(), bytes).expect("data"),
+            test_harness::still_image::data_bytes(&image, item.id(), bytes).expect("data"),
         );
         for associated in item.properties() {
             writer
@@ -337,14 +345,17 @@ fn rebuild_matches_bytes(bytes: &[u8]) {
         writer.add_group(group.clone());
     }
     let rebuilt = writer.to_bytes().expect("writer");
-    let reread = load_bytes(&rebuilt, ItemReaderConfig::default());
+    let reread = load_bytes(
+        &rebuilt,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     assert_eq!(reread.primary(), image.primary());
     for item in image.items() {
         let other = reread.item(item.id()).expect("rebuilt item");
         assert_eq!(other.item_type(), item.item_type());
         assert_eq!(
-            reread.data_bytes(item.id(), &rebuilt).expect("data"),
-            image.data_bytes(item.id(), bytes).expect("data")
+            test_harness::still_image::data_bytes(&reread, item.id(), &rebuilt).expect("data"),
+            test_harness::still_image::data_bytes(&image, item.id(), bytes).expect("data")
         );
     }
 }
@@ -697,7 +708,10 @@ fn region_file(referenced_regions: usize, mask_references: usize) -> Vec<u8> {
 #[test]
 fn region_item_reads_back_and_its_references_are_checked() {
     let bytes = region_file(1, 1);
-    let image = load_bytes(&bytes, ItemReaderConfig::default());
+    let image = load_bytes(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     let region = image.item(ItemId::new(3)).expect("region");
     let body = region.region().expect("typed region body");
     assert_eq!(body.reference_width(), 160);
@@ -707,7 +721,10 @@ fn region_item_reads_back_and_its_references_are_checked() {
     reemit_and_rebuild(&bytes);
 
     let hostile = region_file(2, 1);
-    let image = load_bytes(&hostile, ItemReaderConfig::default());
+    let image = load_bytes(
+        &hostile,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     assert_eq!(
         image.structure_findings(),
         [ImageFinding::RegionMaskReferenceCount {
@@ -719,8 +736,11 @@ fn region_item_reads_back_and_its_references_are_checked() {
 }
 
 fn reemit_and_rebuild(bytes: &[u8]) {
-    let image = load_bytes(bytes, ItemReaderConfig::default());
-    assert_eq!(image.reemit_into(bytes).expect("re-emit"), bytes);
+    let image = load_bytes(bytes, ItemReaderConfig::new(test_harness::isobmff_limits()));
+    assert_eq!(
+        test_harness::still_image::reemit_into(&image, bytes).expect("re-emit"),
+        bytes
+    );
     rebuild_matches_bytes(bytes);
 }
 
@@ -748,7 +768,10 @@ fn hostile_tone_map_input_count_is_reported() {
         vec![2, 1],
     ));
     let bytes = writer.to_bytes().expect("writer");
-    let image = load_bytes(&bytes, ItemReaderConfig::default());
+    let image = load_bytes(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     assert_eq!(
         image.structure_findings(),
         [ImageFinding::ToneMapWrongInputCount {
@@ -773,7 +796,10 @@ fn a_group_naming_a_missing_entity_is_reported() {
         vec![1, 99],
     ));
     let bytes = writer.to_bytes().expect("writer");
-    let image = load_bytes(&bytes, ItemReaderConfig::default());
+    let image = load_bytes(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     assert_eq!(
         image.structure_findings(),
         [ImageFinding::GroupNamesMissingEntity {
@@ -802,7 +828,10 @@ fn a_region_referencing_a_missing_image_is_reported() {
         .expect("cdsc");
     writer.set_primary(ItemId::new(1)).expect("primary");
     let bytes = writer.to_bytes().expect("writer");
-    let image = load_bytes(&bytes, ItemReaderConfig::default());
+    let image = load_bytes(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     assert!(
         image
             .structure_findings()
@@ -834,7 +863,10 @@ fn capture_information_properties_are_reachable() {
         .expect("pano");
     writer.set_primary(ItemId::new(1)).expect("primary");
     let bytes = writer.to_bytes().expect("writer");
-    let image = load_bytes(&bytes, ItemReaderConfig::default());
+    let image = load_bytes(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     let info = image.capture_info(ItemId::new(1));
     assert_eq!(info.len(), 2);
     assert!(matches!(info[0].property(), ItemProperty::Aebr(_)));
@@ -857,9 +889,12 @@ fn brand_findings_are_typed_and_brand_reader_properties_are_unioned() {
 fn item_limits_still_bound_a_third_edition_file() {
     let bytes = test_fixtures::read("heif/groups.mp4");
     let mut reader = ItemReader::new(
-        ItemReaderConfig::default()
+        ItemReaderConfig::new(test_harness::isobmff_limits())
             .with_total_len(Some(bytes.len() as u64))
-            .with_limits(Limits::default().with_max_items(1)),
+            .with_limits(Limits {
+                max_items: 1,
+                ..test_harness::isobmff_limits()
+            }),
     );
     let outcome = loop {
         match reader.step() {
@@ -962,7 +997,8 @@ fn payload_hashes_match_the_committed_files() {
         let (bytes, image) = load(name);
         assert_eq!(image.items().len(), items.len(), "{name}");
         for (id, hash) in *items {
-            let data = image.data_bytes(ItemId::new(*id), &bytes).expect("data");
+            let data = test_harness::still_image::data_bytes(&image, ItemId::new(*id), &bytes)
+                .expect("data");
             let mut actual = 14_695_981_039_346_656_037u64;
             for byte in &data {
                 actual ^= u64::from(*byte);
@@ -986,7 +1022,7 @@ fn gain_map(name: &str) -> (Vec<u8>, StillImage, ItemId) {
 
 fn item_hash(image: &StillImage, id: ItemId, source: &[u8]) -> u64 {
     let mut hash = 14_695_981_039_346_656_037u64;
-    for byte in image.data_bytes(id, source).expect("item bytes") {
+    for byte in test_harness::still_image::data_bytes(image, id, source).expect("item bytes") {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(1_099_511_628_211);
     }
@@ -1118,7 +1154,7 @@ fn gainmap_swapped_fixture_swaps_headrooms_and_base_colour_space() {
 #[test]
 fn gainmap_metadata_round_trips_the_fixture_body() {
     let (bytes, image, tmap) = gain_map("avif/gainmap-multichannel.avif");
-    let body = image.data_bytes(tmap, &bytes).expect("tmap body");
+    let body = test_harness::still_image::data_bytes(&image, tmap, &bytes).expect("tmap body");
     assert_eq!(body.len(), 142);
     let parsed = GainMapMetadata::parse(&body[1..]).expect("metadata");
     assert_eq!(parsed.try_to_bytes().expect("serialize"), &body[1..]);
@@ -1217,7 +1253,10 @@ fn gainmap_zero_denominator_is_a_typed_finding() {
     }
     writer.set_primary(ItemId::new(1)).expect("primary");
     let bytes = writer.to_bytes().expect("writer");
-    let image = load_bytes(&bytes, ItemReaderConfig::default());
+    let image = load_bytes(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     assert_eq!(
         image.structure_findings(),
         [ImageFinding::GainMapZeroDenominator {

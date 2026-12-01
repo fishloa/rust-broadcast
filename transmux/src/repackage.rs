@@ -57,8 +57,8 @@ use crate::segmenter::{Segmenter, choose_anchor};
 ///
 /// ```no_run
 /// use transmux::Repackage;
-/// # fn f(fmp4: &[u8]) -> transmux::Result<()> {
-/// let out = Repackage::new(core::time::Duration::from_secs(2)) // 2-second target segments
+/// # fn f(fmp4: &[u8], limits: isobmff::Limits) -> transmux::Result<()> {
+/// let out = Repackage::new(core::time::Duration::from_secs(2), limits) // 2-second target segments
 ///     .select_tracks(&[0])               // keep only track 0 (video)
 ///     .run(fmp4)?;
 /// let _init = out.init_segment;
@@ -68,6 +68,7 @@ use crate::segmenter::{Segmenter, choose_anchor};
 #[derive(Debug, Clone)]
 pub struct Repackage {
     target_duration: core::time::Duration,
+    limits: isobmff::Limits,
     select: Option<Vec<usize>>,
     trim: Option<(u64, u64)>,
     hold: Option<u64>,
@@ -76,10 +77,11 @@ pub struct Repackage {
 impl Repackage {
     /// Create a repackager that resegments at `target_duration`, keeping all
     /// tracks and the full timeline unless [`Repackage::select_tracks`] /
-    /// [`Repackage::trim`] are set.
-    pub fn new(target_duration: core::time::Duration) -> Self {
+    /// [`Repackage::trim`] are set, reading the input under `limits`.
+    pub fn new(target_duration: core::time::Duration, limits: isobmff::Limits) -> Self {
         Self {
             target_duration,
+            limits,
             select: None,
             trim: None,
             hold: None,
@@ -166,9 +168,8 @@ impl Repackage {
         T: for<'a> Stage<In<'a> = MuxInput, Out = MuxInput, Error = Error>,
     {
         let total_len = u64::try_from(fmp4.len()).unwrap_or(u64::MAX);
-        let mut demux = Mp4Demux::seekable(
-            Mp4DemuxConfig::new(isobmff::Limits::default()).with_total_len(Some(total_len)),
-        );
+        let mut demux =
+            Mp4Demux::seekable(Mp4DemuxConfig::new(self.limits).with_total_len(Some(total_len)));
         let mut sink = RepackageSink::new(self);
         sink.transform = transform;
         sink.hold_limit = hold_limit;

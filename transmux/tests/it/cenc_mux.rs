@@ -50,7 +50,10 @@ fn decrypt_bytes(bytes: &[u8]) -> Media {
             .expect("demux protected fMP4");
     let mut keys = transmux::KeyMap::new();
     keys.insert(KID, KEY);
-    let mut stage = transmux::cenc_decrypt::CencDecryptStage::new(keys);
+    let mut stage = transmux::cenc_decrypt::CencDecryptStage::new(
+        keys,
+        test_harness::isobmff_limits().max_need_bytes(),
+    );
     crate::cenc_support::run(&mut stage, &media).expect("decrypt")
 }
 

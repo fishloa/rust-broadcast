@@ -6,6 +6,8 @@
 //! cargo run -p isobmff --example print_hint_tracks -- some.mp4
 //! ```
 
+mod support;
+
 use std::fs::File;
 
 use isobmff::ReaderConfig;
@@ -30,7 +32,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("usage: print_hint_tracks <FILE>");
         std::process::exit(2);
     };
-    let mut reader = FileReader::new(File::open(&path)?, ReaderConfig::default())?;
+    let mut reader = FileReader::new(File::open(&path)?, ReaderConfig::new(support::limits()))?;
     let mut found = 0usize;
     loop {
         match reader.step()? {

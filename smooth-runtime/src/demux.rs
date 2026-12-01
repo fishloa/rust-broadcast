@@ -29,6 +29,7 @@ impl Track {
 /// A stream's demux stage, with the track set it has resolved so far.
 pub(crate) struct SegmentDemux {
     init: Vec<u8>,
+    limits: isobmff::Limits,
     stage: segment_demux::SegmentDemux,
     specs: Vec<(TrackId, TrackSpec)>,
     poisoned: Option<transmux::Error>,
@@ -48,10 +49,11 @@ pub(crate) struct DemuxedSegment {
 impl SegmentDemux {
     /// A stage fed `init` once, as one unit. Every later [`Self::segment`]
     /// call feeds one media segment under that init.
-    pub(crate) fn new(init: &[u8]) -> Result<Self, transmux::Error> {
-        let (stage, init_events) = segment_demux::SegmentDemux::new(init)?;
+    pub(crate) fn new(init: &[u8], limits: isobmff::Limits) -> Result<Self, transmux::Error> {
+        let (stage, init_events) = segment_demux::SegmentDemux::new(init, limits)?;
         Ok(Self {
             init: init.to_vec(),
+            limits,
             stage,
             specs: Vec::new(),
             poisoned: None,
@@ -84,7 +86,7 @@ impl SegmentDemux {
     }
 
     fn restart(&mut self) {
-        match segment_demux::SegmentDemux::new(&self.init) {
+        match segment_demux::SegmentDemux::new(&self.init, self.limits) {
             Ok((stage, _)) => {
                 self.stage = stage;
                 self.specs.clear();

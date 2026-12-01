@@ -9,17 +9,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A `minf` media header (`vmhd`, `smhd`, `nmhd`, `hmhd`, `vvhd`, `sthd`) whose typed form cannot hold its bytes is kept opaque in its own position, as `gmhd` is, so the `minf` writes back byte for byte instead of failing with a child-order error; a malformed `sthd` no longer fails the whole file in best-effort mode (#4487).
+- A progressive `senc` whose declared entry count differs from the sample count is refused from its header, before the per-sample IV-size table of a `seig` track is built from the sample count (#4330, partly: the entries are still expanded per sample).
+- The blocking drivers grow their buffers as bytes arrive instead of zero-filling the declared size first: a pipe that declares a 200 MiB `moov` and ends costs what it delivered (`driver::read_up_to`) (#4329).
+- `ItemReader` records at most `Limits::max_top_level_boxes` top-level boxes for the byte-exact re-emit; a file with more is `Error::LimitExceeded` instead of one held record per box (#4332).
+- A queued fragment is resolved again only when an `mdat` has arrived since the last attempt (it was retried on every step, quadratic over a run of empty `mdat` headers), and a fragment keeps at most `Limits::max_mdat_ranges_per_fragment` payload ranges: past it the fragment is ended with what it has (#4327).
+- `Reader::identified_media` is released at the first `moof` and no later `imda` is kept, so a long fragmented stream no longer grows it by one entry per fragment (#4328).
 - A `gmhd` whose `tcmi` carries bytes after its font name is kept opaque in its `minf`, so the progressive writer re-emits the source bytes (#4465).
-### Documentation
-- The plain-box parsers (`styl`, `ftab`, `glbl`, `dvc1`, `dimC`, `diST` and the like) state that they write the 32-bit size header form, with a test pinning it (#4466).
 ### Added
+
+- `Framed<T>` and `HeaderForm`: the header form a box was read with (32-bit `size`, `size = 1` + `largesize`, or `size = 0`) carried once, at the header level, beside any typed box that parses and serialises whole, so a box read with a 64-bit or to-the-end header is written back byte for byte; round-trip tests across six box families (#4466).
+- `Writer::init_segment(tracks, movie_timescale)`: the fragmented initialization segment without a writer, so nothing is capped that is never buffered (#4377).
 - `smooth::{FragmentState, fragment_state, fragment_track_id, fragment_tfxd}`: the Smooth fragment inspection `transmux::smooth_fragment` carried, walked through `BoxIter` so a `largesize` or to-end `moof` classifies like any other (#4418).
 - `mp4esds::EsdsBox::for_stream` and `mp4esds::AUDIO_ES_ID`: the one builder of a single-stream `esds` (`ES_ID`, `objectTypeIndication`, `streamType`, declared bit rates, optional `DecoderSpecificInfo`, the MP4-storage `SLConfigDescriptor`) that the demuxers each spelled out by hand (#4422).
 - `FragmentedWriter::{unindexed_fragments, indexed_fragments}`: the fragments the index no longer describes, and the records held (#4356).
 ### Breaking
+
+- `Error::LimitExceeded` is the shared `broadcast_core::error::LimitExceeded { what, limit, value }` (a tuple variant) instead of a local `{ what, limit }`, so a caller reads which value passed which limit from one type across the workspace; its message is the shared one (#4489).
+- `StillImage::data_bytes` and `StillImage::reemit_into` are deleted: they took the whole file as a slice. A caller streams the item's `data_ranges()` and applies `reemit_plan()` over whatever source it reads ranges from; `test_harness::still_image` holds the whole-slice bridges for tests. The `bounded_input` guard now fails a public function taking `source: &[u8]` (#4331).
+- `ProgressiveWriter::header` and `finish` take `&mut self` and hand the `moov` over by value (`Cow::Owned`), so the writer keeps no copy and a consumer that needs owned bytes (transmux's `ProgressiveMuxStage`) copies nothing: a progressive write of a million samples leaves 8.3 MB live (plan 4.0 MB plus one 4.4 MB `moov`) instead of 12.7 MB. The `moov` is taken once (#4360).
+- Every bound is the caller's (#4377): `Limits` has no `Default` and no `with_*` builders or accessors: its fields are public and a `Limits` is built by naming all of them, including the new `max_zero_width_trun_samples`, `max_remembered_indexes`, `max_carried_box_bytes`, `max_resync_scan_bytes`, `max_mdat_ranges_per_fragment` and `max_top_level_boxes`. `ReaderConfig` and `ItemReaderConfig` have no `Default`: `ReaderConfig::new(limits)` / `ItemReaderConfig::new(limits)`. `ReaderConfig::{with_carried_boxes, with_resync_scan_limit, carried_boxes, resync_scan_limit}` are gone (the numbers moved into `Limits`; `max_carried_box_bytes: 0` keeps no top-level box). `DEFAULT_*` constants and `movie_fragment::MAX_ZERO_WIDTH_TRUN_SAMPLES` are deleted. `SamplePlan::to_owned_plan` takes the caller's `&Limits`.
+- The `Parse` entry points of the boxes that need a bound (`MovieBox`, `TrackBox`, `Udta`, `Meta`, `Ilst`, the fragment boxes) cannot carry one: they bound byte counts by the slice itself and recursion by a fixed stack-safety depth; a caller that holds a limit uses the `*_with_limits` / reader paths.
 - `FragmentedWriter::with_mfra`/`with_sidx` take `Option<usize>` (the index window in fragments, `None` for no index) and `set_index_layout` takes the window as a second argument: the caller bounds the fragments an index is built over, the oldest fall out of it and are counted, and the unbounded combination cannot be requested (#4356).
 - `FragmentedWriter` kept a record per flushed fragment forever, even with no `sidx`/`mfra` requested. It now keeps nothing unless an index form is set, and only the caller's window when one is (#4356).
 ### Changed
+
+- The reader and the item reader read their wire fields through the checked `broadcast_core::wire::Reader` instead of the panicking `*_at` readers (#4489).
+- The progressive writer tracks which samples were pushed in one bit each, not one byte (#4360).
 - Every wire field is read (and written) through the checked
   `broadcast_core::wire` family (`Reader`, `Writer`, `field`) instead of the
   panicking `*_at` readers and its local 24-bit, 16/32/64-bit reader and writer copies (`dvb_file`, `mp4esds`, `nalu_substream`, `emsg`, `box_support::put_u24`, `alac`'s `put`) are gone; accepted input and error values are

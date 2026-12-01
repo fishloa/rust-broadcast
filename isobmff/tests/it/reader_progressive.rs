@@ -46,7 +46,7 @@ fn drive(bytes: &[u8], config: ReaderConfig) -> isobmff::Result<Outcome> {
 }
 
 fn base_config(bytes: &[u8], order: SampleOrder) -> ReaderConfig {
-    ReaderConfig::default()
+    ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(bytes.len() as u64))
         .with_order(order)
 }
@@ -139,7 +139,7 @@ fn file_order_matches_the_lazy_cursor_per_track() {
         }
         for info in plan.tracks() {
             let mut cursor = plan
-                .cursor(info.track_id, &Limits::default())
+                .cursor(info.track_id, &test_harness::isobmff_limits())
                 .expect("plan cursor");
             let expected = cursor_rows(&mut cursor);
             let got = grouped
@@ -620,7 +620,7 @@ fn supply_must_match_the_outstanding_need() {
 #[test]
 fn an_unknown_total_length_still_finishes() {
     let bytes = tiny_mp4();
-    let config = ReaderConfig::default().with_order(SampleOrder::File);
+    let config = ReaderConfig::new(test_harness::isobmff_limits()).with_order(SampleOrder::File);
     let outcome = drive(&bytes, config).expect("unknown-length read");
     assert_eq!(outcome.samples.len(), 3);
 }
@@ -632,16 +632,34 @@ fn every_hostile_cap_bites_one_over() {
         .map(|moov| moov.len() as u64)
         .expect("moov");
     let cases: &[(&str, Limits)] = &[
-        ("depth", Limits::default().with_max_depth(2)),
+        (
+            "depth",
+            Limits {
+                max_depth: 2,
+                ..test_harness::isobmff_limits()
+            },
+        ),
         (
             "moov size",
-            Limits::default().with_max_moov_bytes(moov_len - 1),
+            Limits {
+                max_moov_bytes: moov_len - 1,
+                ..test_harness::isobmff_limits()
+            },
         ),
         (
             "samples per track",
-            Limits::default().with_max_samples_per_track(2),
+            Limits {
+                max_samples_per_track: 2,
+                ..test_harness::isobmff_limits()
+            },
         ),
-        ("sample size", Limits::default().with_max_sample_bytes(3)),
+        (
+            "sample size",
+            Limits {
+                max_sample_bytes: 3,
+                ..test_harness::isobmff_limits()
+            },
+        ),
     ];
     for (what, limits) in cases {
         // A cap is a caller's hard bound: a validating read stops at it.
@@ -668,9 +686,11 @@ fn every_hostile_cap_bites_one_over() {
 #[test]
 fn fragment_and_metadata_caps_do_not_constrain_a_progressive_file() {
     let bytes = tiny_mp4();
-    let limits = Limits::default()
-        .with_max_fragment_bytes(0)
-        .with_max_metadata_item_bytes(0);
+    let limits = Limits {
+        max_fragment_bytes: 0,
+        max_metadata_item_bytes: 0,
+        ..test_harness::isobmff_limits()
+    };
     let config = base_config(&bytes, SampleOrder::File).with_limits(limits);
     let outcome = drive(&bytes, config).expect("progressive read");
     assert_eq!(outcome.samples.len(), 3);
@@ -815,7 +835,7 @@ fn a_track_whose_data_is_in_another_file_is_yielded_as_external() {
         .expect("a url entry");
     let mut external = bytes.clone();
     external[url + 7] = 0;
-    let config = ReaderConfig::default()
+    let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(external.len() as u64))
         .with_order(SampleOrder::File);
     let mut reader = FileReader::new(Cursor::new(external), config).expect("reader");
@@ -834,7 +854,7 @@ fn a_track_whose_data_is_in_another_file_is_yielded_as_external() {
     let first_track = first_track.expect("tracks");
     let whole = drive(
         &bytes,
-        ReaderConfig::default().with_order(SampleOrder::File),
+        ReaderConfig::new(test_harness::isobmff_limits()).with_order(SampleOrder::File),
     )
     .expect("the intact file");
     assert_eq!(

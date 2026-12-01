@@ -38,7 +38,7 @@ impl Hash {
 }
 
 fn movie(bytes: &[u8]) -> Result<(usize, usize, u64), Error> {
-    let config = ReaderConfig::default()
+    let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(bytes.len() as u64))
         .with_source(Source::Seekable)
         .with_mode(Mode::Permissive);
@@ -86,7 +86,8 @@ fn movie(bytes: &[u8]) -> Result<(usize, usize, u64), Error> {
 }
 
 fn item(bytes: &[u8]) -> Result<(usize, usize, u64), Error> {
-    let config = ItemReaderConfig::default().with_total_len(Some(bytes.len() as u64));
+    let config = ItemReaderConfig::new(test_harness::isobmff_limits())
+        .with_total_len(Some(bytes.len() as u64));
     let mut reader = ItemReader::new(config);
     let mut model = None;
     loop {

@@ -74,6 +74,6 @@ mod url;
 pub use action::{Action, BlockingReload, KeyId, PlaylistRequest, ResourceId};
 pub use broadcast_common::abr::Policy as VariantPolicy;
 pub use broadcast_common::abr::choose_variant;
-pub use engine::{ClientBounds, HlsClient, HlsClientConfig, SkipReason};
+pub use engine::{ClientBounds, DEFAULT_ISOBMFF_LIMITS, HlsClient, HlsClientConfig, SkipReason};
 pub use error::{Error, Result};
 pub use output::{MasterSelection, Output, RenditionInfo, VariantInfo};

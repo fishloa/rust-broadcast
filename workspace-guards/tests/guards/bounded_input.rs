@@ -49,6 +49,11 @@ const PATH_NEEDLES: &[&str] = &[
     "transmux::ir::Track",
 ];
 
+/// A public function taking the whole input as `source: &[u8]` (the
+/// whole-file form `StillImage::data_bytes`/`reemit_into` had, #4331): a
+/// caller streams byte ranges instead.
+const WHOLE_SOURCE_PARAM: &str = "source: &[u8]";
+
 /// The dev-only test bridge crate. It is never a production dependency.
 const TEST_HARNESS: &str = "test_harness";
 
@@ -71,6 +76,13 @@ fn contains_path(text: &str, needle: &str) -> bool {
         from = end;
     }
     false
+}
+
+/// Whether `text` contains `needle` not glued to a longer identifier before it
+/// (`source: &[u8]`, not `metadata_source: &[u8]`).
+fn contains_path_start(text: &str, needle: &str) -> bool {
+    text.match_indices(needle)
+        .any(|(at, _)| at == 0 || !is_ident(text.as_bytes()[at - 1]))
 }
 
 /// Whether `text` contains `word` as a whole identifier.
@@ -143,6 +155,10 @@ fn scan_text(text: &str, include_test_harness: bool) -> Vec<(usize, String)> {
                     break;
                 }
             }
+        }
+        if !reported && line.contains("pub fn") && contains_path_start(line, WHOLE_SOURCE_PARAM) {
+            hits.push((n, format!("`{WHOLE_SOURCE_PARAM}` in a public function")));
+            reported = true;
         }
         if !reported && include_test_harness && contains_word(line, TEST_HARNESS) {
             hits.push((n, format!("`{TEST_HARNESS}`")));
@@ -284,6 +300,14 @@ fn the_exempt_list_is_exactly_the_test_support_crates() {
             "workspace-guards"
         ],
     );
+}
+
+#[test]
+fn a_public_function_taking_the_whole_source_is_caught() {
+    let planted = "pub fn data_bytes(&self, id: ItemId, source: &[u8]) -> Vec<u8> {}\n";
+    assert_eq!(scan_text(planted, true).len(), 1);
+    assert!(scan_text("fn private(source: &[u8]) {}\n", true).is_empty());
+    assert!(scan_text("pub fn new(metadata_source: &[u8]) -> Self {}\n", true).is_empty());
 }
 
 #[test]

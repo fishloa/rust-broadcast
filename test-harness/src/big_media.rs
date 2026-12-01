@@ -1266,6 +1266,7 @@ fn write_big_fmp4_cenc(path: &Path, opts: &BigFmp4Options) -> BigFmp4 {
         ),
         FragmentCut::OnFlush,
         BIG_FMP4_CENC_FIRST_SEQUENCE,
+        crate::collect::isobmff_limits(),
     );
     expect(
         "announce the source track to the encrypt stage",
@@ -1837,7 +1838,7 @@ mod big_mp4_tests {
     }
 
     fn drive(bytes: &[u8]) -> Vec<SampleRef> {
-        let config = ReaderConfig::default()
+        let config = ReaderConfig::new(crate::collect::isobmff_limits())
             .with_total_len(Some(bytes.len() as u64))
             .with_order(SampleOrder::File);
         let mut reader = Reader::new(config);

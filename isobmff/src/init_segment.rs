@@ -5271,63 +5271,106 @@ impl MediaInformationBox {
         for child in children {
             match &child.four_cc() {
                 b"vmhd" => {
-                    order.push(child.four_cc());
                     vmhd = crate::box_support::keep_or_note(
                         child.bytes,
                         notes.as_deref_mut(),
                         |bytes| VideoMediaHeaderBox::parse(bytes),
-                    )?;
-                    if vmhd.is_none() {
+                    )?
+                    .filter(|header| {
+                        crate::box_types::compact_form(child.bytes)
+                            .is_ok_and(|compact| crate::box_support::same_bytes(header, &compact))
+                    });
+                    if vmhd.is_some() {
+                        order.push(child.four_cc());
+                    } else {
+                        order.push_opaque(child.four_cc());
                         opaque.push(crate::box_support::opaque_child(&child));
                     }
                 }
                 b"smhd" => {
-                    order.push(child.four_cc());
                     smhd = crate::box_support::keep_or_note(
                         child.bytes,
                         notes.as_deref_mut(),
                         |bytes| SoundMediaHeaderBox::parse(bytes),
-                    )?;
-                    if smhd.is_none() {
+                    )?
+                    .filter(|header| {
+                        crate::box_types::compact_form(child.bytes)
+                            .is_ok_and(|compact| crate::box_support::same_bytes(header, &compact))
+                    });
+                    if smhd.is_some() {
+                        order.push(child.four_cc());
+                    } else {
+                        order.push_opaque(child.four_cc());
                         opaque.push(crate::box_support::opaque_child(&child));
                     }
                 }
                 b"nmhd" => {
-                    order.push(child.four_cc());
                     nmhd = crate::box_support::keep_or_note(
                         child.bytes,
                         notes.as_deref_mut(),
                         |bytes| NullMediaHeaderBox::parse(bytes),
-                    )?;
-                    if nmhd.is_none() {
+                    )?
+                    .filter(|header| {
+                        crate::box_types::compact_form(child.bytes)
+                            .is_ok_and(|compact| crate::box_support::same_bytes(header, &compact))
+                    });
+                    if nmhd.is_some() {
+                        order.push(child.four_cc());
+                    } else {
+                        order.push_opaque(child.four_cc());
                         opaque.push(crate::box_support::opaque_child(&child));
                     }
                 }
                 b"hmhd" => {
-                    order.push(child.four_cc());
                     hmhd = crate::box_support::keep_or_note(
                         child.bytes,
                         notes.as_deref_mut(),
                         |bytes| HintMediaHeaderBox::parse(bytes),
-                    )?;
-                    if hmhd.is_none() {
+                    )?
+                    .filter(|header| {
+                        crate::box_types::compact_form(child.bytes)
+                            .is_ok_and(|compact| crate::box_support::same_bytes(header, &compact))
+                    });
+                    if hmhd.is_some() {
+                        order.push(child.four_cc());
+                    } else {
+                        order.push_opaque(child.four_cc());
                         opaque.push(crate::box_support::opaque_child(&child));
                     }
                 }
                 b"vvhd" => {
-                    order.push(child.four_cc());
                     vvhd = crate::box_support::keep_or_note(
                         child.bytes,
                         notes.as_deref_mut(),
                         |bytes| VolumetricVisualMediaHeaderBox::parse(bytes),
-                    )?;
-                    if vvhd.is_none() {
+                    )?
+                    .filter(|header| {
+                        crate::box_types::compact_form(child.bytes)
+                            .is_ok_and(|compact| crate::box_support::same_bytes(header, &compact))
+                    });
+                    if vvhd.is_some() {
+                        order.push(child.four_cc());
+                    } else {
+                        order.push_opaque(child.four_cc());
                         opaque.push(crate::box_support::opaque_child(&child));
                     }
                 }
                 b"sthd" => {
-                    order.push(child.four_cc());
-                    sthd = Some(SubtitleMediaHeaderBox::parse(child.bytes)?);
+                    sthd = crate::box_support::keep_or_note(
+                        child.bytes,
+                        notes.as_deref_mut(),
+                        |bytes| SubtitleMediaHeaderBox::parse(bytes),
+                    )?
+                    .filter(|header| {
+                        crate::box_types::compact_form(child.bytes)
+                            .is_ok_and(|compact| crate::box_support::same_bytes(header, &compact))
+                    });
+                    if sthd.is_some() {
+                        order.push(child.four_cc());
+                    } else {
+                        order.push_opaque(child.four_cc());
+                        opaque.push(crate::box_support::opaque_child(&child));
+                    }
                 }
                 b"gmhd" => {
                     let typed = crate::box_support::keep_or_note(
@@ -5954,7 +5997,7 @@ impl TrackBox {
 impl<'a> Parse<'a> for TrackBox {
     type Error = Error;
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        Self::parse_notes(bytes, None, &Limits::default())
+        Self::parse_notes(bytes, None, &Limits::for_slice(bytes.len()))
     }
 }
 
@@ -6551,7 +6594,7 @@ impl MovieBox {
                     // readable; the walk's notes report what was replaced.
                     Err(err)
                         if notes.as_deref().is_some_and(|notes| notes.degrades())
-                            && !matches!(err, Error::LimitExceeded { .. }) =>
+                            && !matches!(err, Error::LimitExceeded(_)) =>
                     {
                         if let Some(notes) = &mut notes {
                             notes.missing(child.bytes, *b"mvhd");
@@ -6572,7 +6615,7 @@ impl MovieBox {
                     // is never a fault to read past.
                     Err(err)
                         if notes.as_deref().is_some_and(|notes| notes.degrades())
-                            && !matches!(err, Error::LimitExceeded { .. }) =>
+                            && !matches!(err, Error::LimitExceeded(_)) =>
                     {
                         if let Some(notes) = notes.as_deref_mut() {
                             notes.unrepresentable(child.bytes, &err);
@@ -6591,7 +6634,7 @@ impl MovieBox {
                     // fragments that need one report it themselves.
                     Err(err)
                         if notes.as_deref().is_some_and(|notes| notes.degrades())
-                            && !matches!(err, Error::LimitExceeded { .. }) =>
+                            && !matches!(err, Error::LimitExceeded(_)) =>
                     {
                         if let Some(notes) = notes.as_deref_mut() {
                             notes.unrepresentable(child.bytes, &err);
@@ -6651,7 +6694,7 @@ impl MovieBox {
 impl<'a> Parse<'a> for MovieBox {
     type Error = Error;
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        Self::parse_notes(bytes, None, &Limits::default())
+        Self::parse_notes(bytes, None, &Limits::for_slice(bytes.len()))
     }
 }
 
@@ -7795,7 +7838,7 @@ mod compact_size_and_dependency_tests {
             let mut notes = alloc::vec::Vec::new();
             let movie = {
                 let mut sink = crate::box_support::Notes::new(&moov, 0, true, &mut notes);
-                MovieBox::parse_notes(&moov, Some(&mut sink), &Limits::default())
+                MovieBox::parse_notes(&moov, Some(&mut sink), &Limits::for_slice(moov.len()))
             }
             .unwrap_or_else(|e| panic!("{fixture}: degraded parse: {e}"));
             assert_eq!(
@@ -7813,7 +7856,7 @@ mod compact_size_and_dependency_tests {
                 // strict refusal is the metadata view the reader asks for.
                 let track = &movie.tracks[0];
                 assert!(
-                    track.metadata(&Limits::default()).is_err(),
+                    track.metadata(&Limits::for_slice(moov.len())).is_err(),
                     "{fixture}: the strict metadata view still refuses it"
                 );
             } else {
@@ -7910,5 +7953,55 @@ mod compact_size_and_dependency_tests {
         let mut out = alloc::vec![0u8; parsed.serialized_len()];
         parsed.serialize_into(&mut out).expect("serialize");
         assert_eq!(out, whole);
+    }
+}
+
+#[cfg(test)]
+mod minf_header_order_tests {
+    use super::*;
+    use broadcast_core::Serialize;
+
+    fn boxed(fourcc: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+        let mut out = u32::try_from(payload.len() + BOX_HEADER_MIN_SIZE)
+            .expect("small box")
+            .to_be_bytes()
+            .to_vec();
+        out.extend_from_slice(fourcc);
+        out.extend_from_slice(payload);
+        out
+    }
+
+    fn degraded_minf(bytes: &[u8]) -> (MediaInformationBox, usize) {
+        let mut notes = Vec::new();
+        let minf = {
+            let mut sink = crate::box_support::Notes::new(bytes, 0, true, &mut notes);
+            MediaInformationBox::parse_notes(bytes, Some(&mut sink))
+        }
+        .expect("a tolerant parse");
+        (minf, notes.len())
+    }
+
+    /// A media header whose typed form cannot hold what the box carries is
+    /// kept opaque in its own position, so the `minf` writes back the source
+    /// bytes whatever the header's four-CC.
+    #[test]
+    fn every_media_header_kept_opaque_stays_in_its_position() {
+        let dinf = boxed(b"dinf", &[]);
+        let stbl = boxed(b"stbl", &[]);
+        for fourcc in [b"vmhd", b"smhd", b"nmhd", b"hmhd", b"vvhd", b"sthd"] {
+            for payload in [&[0u8, 0][..], &[0u8; 64][..]] {
+                let header = boxed(fourcc, payload);
+                let body = [dinf.clone(), header, stbl.clone()].concat();
+                let minf = boxed(b"minf", &body);
+                let (parsed, _) = degraded_minf(&minf);
+                assert_eq!(
+                    parsed.try_to_bytes().expect("re-emit"),
+                    minf,
+                    "{} with a {}-byte payload",
+                    String::from_utf8_lossy(fourcc),
+                    payload.len()
+                );
+            }
+        }
     }
 }

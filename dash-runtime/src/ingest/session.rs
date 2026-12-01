@@ -133,6 +133,8 @@ pub struct DashifIngestConfig {
     /// Bytes of non-segment objects held buffered at once, summed over
     /// concurrent requests; a request that would exceed it is refused.
     pub buffered_budget_bytes: usize,
+    /// The ISO BMFF reader's hostile-input caps for every init and segment.
+    pub isobmff_limits: isobmff::Limits,
 }
 
 impl Default for DashifIngestConfig {
@@ -141,6 +143,7 @@ impl Default for DashifIngestConfig {
             max_object_bytes: DEFAULT_MAX_OBJECT_BYTES,
             max_buffered_object_bytes: DEFAULT_MAX_BUFFERED_OBJECT_BYTES,
             buffered_budget_bytes: DEFAULT_BUFFERED_BUDGET_BYTES,
+            isobmff_limits: crate::client::config::DEFAULT_ISOBMFF_LIMITS,
         }
     }
 }
@@ -271,11 +274,13 @@ impl DashifIngestSession {
         }
 
         // Demux init: must carry at least one track.
-        let info = demux::init_info(bytes).map_err(SessionError::Demux)?;
+        let info =
+            demux::init_info(bytes, self.config.isobmff_limits).map_err(SessionError::Demux)?;
         if info.specs.is_empty() {
             return Err(SessionError::Ingest(IngestError::BadRequest));
         }
-        let mut stage = SegmentStage::new(bytes).map_err(SessionError::Demux)?;
+        let mut stage =
+            SegmentStage::new(bytes, self.config.isobmff_limits).map_err(SessionError::Demux)?;
         let init_events = stage.take_init_events();
 
         let rep = self
@@ -370,7 +375,8 @@ impl DashifIngestSession {
             .ok_or(SessionError::Ingest(IngestError::Internal))?;
         let mut reinit = None;
         if rep.demux.is_none() {
-            let mut stage = SegmentStage::new(&init).map_err(SessionError::Demux)?;
+            let mut stage = SegmentStage::new(&init, self.config.isobmff_limits)
+                .map_err(SessionError::Demux)?;
             reinit = Some(stage.take_init_events());
             rep.demux = Some(stage);
         }

@@ -13,9 +13,7 @@ use isobmff::registry::{BoxDef, BoxRegistry, RegisteredEntry};
 use isobmff::writer::{
     FileType, Interleave, Layout, MovieHeader, SampleEntry, Sink, TrackSetup, Writer,
 };
-use isobmff::{
-    Error, Limits, Reader, ReaderConfig, SampleOrder, Step, TrackId, TrackInfo, parse_box,
-};
+use isobmff::{Error, Reader, ReaderConfig, SampleOrder, Step, TrackId, TrackInfo, parse_box};
 
 const ACME_SAMPLE_ENTRY: [u8; 4] = *b"actm";
 const ACME_CALIBRATION: [u8; 4] = *b"acal";
@@ -195,7 +193,7 @@ fn read_all(
     Vec<isobmff::SampleRef>,
     Option<isobmff::plan::OwnedPlan>,
 ) {
-    let mut config = ReaderConfig::default()
+    let mut config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(u64::try_from(bytes.len()).expect("length")))
         .with_order(SampleOrder::File);
     if let Some(registry) = registry {
@@ -219,7 +217,9 @@ fn read_all(
             _ => {}
         }
     }
-    let plan = reader.plan().and_then(|plan| plan.to_owned_plan().ok());
+    let plan = reader
+        .plan()
+        .and_then(|plan| plan.to_owned_plan(&test_harness::isobmff_limits()).ok());
     (tracks, samples, plan)
 }
 
@@ -238,7 +238,7 @@ fn build_file(entry: SampleEntry) -> Vec<u8> {
         timescale(TIMESCALE),
         entry,
     );
-    let mut builder = PlanBuilder::new(vec![setup], Limits::default());
+    let mut builder = PlanBuilder::new(vec![setup], test_harness::isobmff_limits());
     for _ in 0..SAMPLE_COUNT {
         builder
             .push(TrackId::new(1), PlanSample::new(TIMESCALE, SAMPLE_BYTES))
@@ -254,7 +254,7 @@ fn build_file(entry: SampleEntry) -> Vec<u8> {
         layout,
         FileType::default(),
         MovieHeader::with_times(timescale(TIMESCALE), 0, 0),
-        Limits::default(),
+        test_harness::isobmff_limits(),
     )
     .expect("writer");
     let mut out = vec![0u8; usize::try_from(writer.file_len()).expect("length")];
@@ -390,7 +390,7 @@ fn the_registry_does_not_change_what_the_writer_emits() {
         layout,
         FileType::default(),
         MovieHeader::with_times(timescale(TIMESCALE), 0, 0),
-        Limits::default(),
+        test_harness::isobmff_limits(),
     )
     .expect("writer");
     let mut out = vec![0u8; usize::try_from(writer.file_len()).expect("length")];

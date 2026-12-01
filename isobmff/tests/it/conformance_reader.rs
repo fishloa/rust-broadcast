@@ -26,7 +26,8 @@ fn read(relative: &str) -> Option<Read> {
     let root = test_fixtures::conformance(WHO)?;
     let path = root.join(FEATURES_DIR).join(relative);
     let file = File::open(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
-    let mut reader = FileReader::new(file, ReaderConfig::default()).expect("reader");
+    let mut reader =
+        FileReader::new(file, ReaderConfig::new(test_harness::isobmff_limits())).expect("reader");
     let mut out = Read::default();
     loop {
         match reader.step() {

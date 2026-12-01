@@ -5,6 +5,8 @@
 //! cargo run -p isobmff --example print_audio_tracks -- fixtures/mp4/boxes/track-description.mp4
 //! ```
 
+mod support;
+
 use std::env;
 use std::fs::File;
 
@@ -19,7 +21,7 @@ fn main() {
         std::process::exit(2);
     });
     let file = File::open(&path).expect("open the input file");
-    let mut reader = FileReader::new(file, ReaderConfig::default()).expect("reader");
+    let mut reader = FileReader::new(file, ReaderConfig::new(support::limits())).expect("reader");
     loop {
         match reader.step().expect("read a step") {
             DriverStep::Tracks(tracks) => {

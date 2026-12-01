@@ -1233,7 +1233,7 @@ fn a_backward_break_continues_the_stts_timeline() {
     use transmux::progressive::ProgressiveMuxStage;
 
     let two = crate::discontinuity::backwards();
-    let mut plan_pass = PlanPass::new(two.media.movie_timescale);
+    let mut plan_pass = PlanPass::new(two.media.movie_timescale, test_harness::isobmff_limits());
     let plans = crate::discontinuity::drive(&mut plan_pass, &two, None)
         .expect("the plan records a backward break by rebasing");
     let plan = plans.into_iter().next().expect("a finished plan");
@@ -1246,7 +1246,7 @@ fn a_backward_break_continues_the_stts_timeline() {
         Sink::Seekable,
     );
     let movie = MovieHeader::new(two.media.movie_timescale);
-    let mut stage = ProgressiveMuxStage::new(plan, layout, movie);
+    let mut stage = ProgressiveMuxStage::new(plan, layout, movie, test_harness::isobmff_limits());
     let out = crate::discontinuity::drive(&mut stage, &two, None)
         .expect("the muxer writes the rebased plan");
     let bytes = crate::progressive_support::place(&out);

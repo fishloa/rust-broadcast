@@ -5,6 +5,8 @@
 //! cargo run -p isobmff --example read_tags -- fixtures/mp4/progressive/av-prog.mp4
 //! ```
 
+mod support;
+
 use std::env;
 use std::fs::File;
 
@@ -18,7 +20,8 @@ fn main() {
         std::process::exit(2);
     });
     let file = File::open(&path).expect("open the input file");
-    let mut reader = FileReader::new(file, ReaderConfig::default()).expect("wrap the input file");
+    let mut reader =
+        FileReader::new(file, ReaderConfig::new(support::limits())).expect("wrap the input file");
     let mut metadata = None;
     loop {
         match reader.step().expect("driver step") {

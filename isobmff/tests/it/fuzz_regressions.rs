@@ -41,7 +41,9 @@ fn damage_crash_089c1c5f_reports_the_tail_instead_of_refusing() {
     let mut file = boxed(*b"ftyp", b"avifavismsf1mif1miaf");
     file.push(0x00);
     let tail = u64::try_from(file.len() - 1).expect("offset");
-    let mut reader = Reader::new(ReaderConfig::default().with_total_len(Some(file.len() as u64)));
+    let mut reader = Reader::new(
+        ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(Some(file.len() as u64)),
+    );
     let mut reports = Vec::new();
     loop {
         match reader.step().expect("step") {
@@ -199,7 +201,8 @@ fn item_reader_zero_sized_meta_box_stays_bounded() {
     // A `meta` box whose size field is zero claims the whole input: the walk
     // must stay bounded and either model nothing or say why.
     let data = &META_LARGESIZE_ZERO;
-    let config = ItemReaderConfig::default().with_total_len(Some(data.len() as u64));
+    let config = ItemReaderConfig::new(test_harness::isobmff_limits())
+        .with_total_len(Some(data.len() as u64));
     let mut reader = ItemReader::new(config);
     let mut reports = 0usize;
     loop {
@@ -248,7 +251,8 @@ fn item_reader_keeps_a_largesize_meta_child_form() {
     use isobmff::item_reader::{ItemReader, ItemReaderConfig, ItemStep};
 
     let data = &META_LARGESIZE_CHILD;
-    let config = ItemReaderConfig::default().with_total_len(Some(data.len() as u64));
+    let config = ItemReaderConfig::new(test_harness::isobmff_limits())
+        .with_total_len(Some(data.len() as u64));
     let mut reader = ItemReader::new(config);
     loop {
         match reader.step().expect("step") {
@@ -261,7 +265,7 @@ fn item_reader_keeps_a_largesize_meta_child_form() {
             }
             ItemStep::Loaded(image) => {
                 assert_eq!(
-                    image.reemit_into(data).expect("re-emit"),
+                    test_harness::still_image::reemit_into(image, data).expect("re-emit"),
                     data,
                     "the largesize form is written back"
                 );
@@ -291,7 +295,8 @@ fn item_reader_keeps_a_meta_child_it_cannot_reproduce() {
     use isobmff::item_reader::{ItemReader, ItemReaderConfig, ItemStep};
 
     let data = &META_NON_REPRODUCIBLE_CHILD;
-    let config = ItemReaderConfig::default().with_total_len(Some(data.len() as u64));
+    let config = ItemReaderConfig::new(test_harness::isobmff_limits())
+        .with_total_len(Some(data.len() as u64));
     let mut reader = ItemReader::new(config);
     loop {
         match reader.step().expect("step") {
@@ -304,7 +309,7 @@ fn item_reader_keeps_a_meta_child_it_cannot_reproduce() {
             }
             ItemStep::Loaded(image) => {
                 assert_eq!(
-                    image.reemit_into(data).expect("re-emit"),
+                    test_harness::still_image::reemit_into(image, data).expect("re-emit"),
                     data,
                     "a child the typed form would rewrite is carried verbatim"
                 );
@@ -373,7 +378,8 @@ fn item_reader_keeps_a_second_meta_box_opaque_and_re_emits_it() {
     use isobmff::item_reader::{ItemReader, ItemReaderConfig, ItemStep};
 
     let data = &TWO_META_FILES;
-    let config = ItemReaderConfig::default().with_total_len(Some(data.len() as u64));
+    let config = ItemReaderConfig::new(test_harness::isobmff_limits())
+        .with_total_len(Some(data.len() as u64));
     let mut reader = ItemReader::new(config);
     let mut image = None;
     loop {
@@ -399,7 +405,7 @@ fn item_reader_keeps_a_second_meta_box_opaque_and_re_emits_it() {
         "the second meta box is reported"
     );
     assert_eq!(
-        image.reemit_into(data).expect("re-emit"),
+        test_harness::still_image::reemit_into(&image, data).expect("re-emit"),
         data,
         "the second meta box is carried byte-exact"
     );
@@ -422,7 +428,7 @@ fn item_reader_zero_largesize_is_a_typed_error() {
     use isobmff::item_reader::{ItemReader, ItemReaderConfig, ItemStep};
 
     let data = &ZERO_LARGESIZE_TAIL;
-    let config = ItemReaderConfig::default()
+    let config = ItemReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(data.len() as u64))
         .with_mode(isobmff::reader::Mode::Strict);
     let mut reader = ItemReader::new(config);
@@ -472,8 +478,10 @@ fn item_reader_zero_largesize_is_reported_and_carried() {
 fn item_reader_over(data: &[u8]) -> (Vec<String>, Option<Vec<u8>>) {
     use isobmff::item_reader::{ItemReader, ItemReaderConfig, ItemStep};
 
-    let mut reader =
-        ItemReader::new(ItemReaderConfig::default().with_total_len(Some(data.len() as u64)));
+    let mut reader = ItemReader::new(
+        ItemReaderConfig::new(test_harness::isobmff_limits())
+            .with_total_len(Some(data.len() as u64)),
+    );
     let mut reports = Vec::new();
     let mut reemitted = None;
     for _ in 0..256 {
@@ -490,7 +498,8 @@ fn item_reader_over(data: &[u8]) -> (Vec<String>, Option<Vec<u8>>) {
             }
             ItemStep::Damage(damage) => reports.push(damage.what().to_owned()),
             ItemStep::Loaded(image) => {
-                reemitted = Some(image.reemit_into(data).expect("re-emit"));
+                reemitted =
+                    Some(test_harness::still_image::reemit_into(image, data).expect("re-emit"));
             }
             ItemStep::Done => break,
             _ => {}
@@ -529,7 +538,9 @@ fn damage_crash_a7c557cf_reports_a_truncated_sidx_instead_of_failing() {
     let file = test_fixtures::read(
         "mp4/fuzz-regressions/isobmff_damage/crash-a7c557cfddb2d67ebd8d89da620431e6a0e456da",
     );
-    let mut reader = Reader::new(ReaderConfig::default().with_total_len(Some(file.len() as u64)));
+    let mut reader = Reader::new(
+        ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(Some(file.len() as u64)),
+    );
     let mut reports = Vec::new();
     loop {
         match reader
@@ -575,7 +586,9 @@ fn damage_crash_cb356b74_treats_an_end_past_u64_as_an_overrun() {
             .expect("word"),
     );
     file[DAMAGED_WORD..DAMAGED_WORD + 4].copy_from_slice(&word.wrapping_add(ADDED).to_be_bytes());
-    let mut reader = Reader::new(ReaderConfig::default().with_total_len(Some(file.len() as u64)));
+    let mut reader = Reader::new(
+        ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(Some(file.len() as u64)),
+    );
     let mut reports = Vec::new();
     loop {
         match reader.step().expect("an overrunning box is not a refusal") {
@@ -628,7 +641,9 @@ fn damage_crash_f489a461_refuses_an_unframeable_moov_as_no_track() {
         "mp4/fuzz-regressions/isobmff_damage/crash-f489a461585ef08a9915189f3a934f147220c660",
     );
     file[ZEROED].fill(0);
-    let mut reader = Reader::new(ReaderConfig::default().with_total_len(Some(file.len() as u64)));
+    let mut reader = Reader::new(
+        ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(Some(file.len() as u64)),
+    );
     let refusal = loop {
         let step = match reader.step() {
             Ok(step) => step,
@@ -674,7 +689,7 @@ fn damage_crash_f0a67b0f_reports_an_unparseable_otyp() {
     );
     file[DAMAGED_WORD..DAMAGED_WORD + 4].copy_from_slice(&word.wrapping_add(ADDED).to_be_bytes());
     let drive = |mode: Mode| -> (Vec<broadcast_core::damage::Damage>, Option<Error>) {
-        let config = ReaderConfig::default()
+        let config = ReaderConfig::new(test_harness::isobmff_limits())
             .with_total_len(Some(file.len() as u64))
             .with_mode(mode);
         let mut reader = Reader::new(config);
@@ -735,7 +750,9 @@ fn damage_crash_39a7dc98_skips_a_uuid_too_short_for_its_type() {
             .expect("word"),
     );
     file[DAMAGED_WORD..DAMAGED_WORD + 4].copy_from_slice(&word.wrapping_add(ADDED).to_be_bytes());
-    let mut reader = Reader::new(ReaderConfig::default().with_total_len(Some(file.len() as u64)));
+    let mut reader = Reader::new(
+        ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(Some(file.len() as u64)),
+    );
     let mut reports = Vec::new();
     loop {
         match reader.step().expect("a short uuid box is not a refusal") {
@@ -771,7 +788,9 @@ fn damage_crash_f63f1bbf_skips_an_unreadable_clamped_moov() {
     let file = test_fixtures::read(
         "mp4/fuzz-regressions/isobmff_damage/crash-f63f1bbf7cd18a3887cc2691f3b938b2c3b1b0bd",
     );
-    let mut reader = Reader::new(ReaderConfig::default().with_total_len(Some(file.len() as u64)));
+    let mut reader = Reader::new(
+        ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(Some(file.len() as u64)),
+    );
     let refusal = loop {
         let step = match reader.step() {
             Ok(step) => step,
@@ -808,7 +827,9 @@ fn damage_crash_d7936507_reports_a_cut_imda_instead_of_failing() {
     let file = test_fixtures::read(
         "mp4/fuzz-regressions/isobmff_damage/crash-d793650756bbd31d5a2b3b2459084eac3a0750a7",
     );
-    let mut reader = Reader::new(ReaderConfig::default().with_total_len(Some(file.len() as u64)));
+    let mut reader = Reader::new(
+        ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(Some(file.len() as u64)),
+    );
     let mut reports = Vec::new();
     loop {
         match reader.step() {
