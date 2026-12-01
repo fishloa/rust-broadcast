@@ -1179,3 +1179,42 @@ fn cue_tags_are_vendor_tags() {
     let tag = CustomTag::parse_tag_line(line).expect("parse");
     assert_eq!(tag.to_tag_line().expect("render"), line);
 }
+
+const DURATION_PREFIX: &str =
+    "#EXT-X-DATERANGE:ID=\"x\",START-DATE=\"2020-01-01T00:00:00Z\",DURATION=";
+const FRACTIONAL_SECONDS: f64 = 5.5;
+
+#[test]
+fn a_duration_may_be_zero_or_fractional_and_keeps_its_text() {
+    let zero = DateRange::parse_tag_line(&format!("{DURATION_PREFIX}0")).expect("zero parses");
+    assert_eq!(zero.duration().map(|d| d.get()), Some(0.0));
+    daterange_roundtrip(&format!("{DURATION_PREFIX}0"));
+
+    let fractional =
+        DateRange::parse_tag_line(&format!("{DURATION_PREFIX}5.5")).expect("fraction parses");
+    assert_eq!(
+        fractional.duration().map(|d| d.get()),
+        Some(FRACTIONAL_SECONDS)
+    );
+    daterange_roundtrip(&format!("{DURATION_PREFIX}5.5"));
+    daterange_roundtrip(&format!("{DURATION_PREFIX}30"));
+}
+
+#[test]
+fn a_negative_or_non_finite_duration_is_refused_not_rendered() {
+    use broadcast_hls::DateRangeError;
+
+    for bad in ["-1", "-0.5", "nan", "inf", "NaN", "Infinity"] {
+        let line = format!("{DURATION_PREFIX}{bad}");
+        assert!(
+            matches!(
+                DateRange::parse_tag_line(&line),
+                Err(Error::InvalidDateRange {
+                    reason: DateRangeError::InvalidDurationValue,
+                    ..
+                })
+            ),
+            "{line}"
+        );
+    }
+}
