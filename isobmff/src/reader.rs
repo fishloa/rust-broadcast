@@ -3772,12 +3772,8 @@ impl Reader {
                 .iter()
                 .map(|sample| u64::from(sample.size))
                 .sum();
-            let allowance = self.config.total_len.unwrap_or_else(|| {
-                self.earlier_mdats
-                    .iter()
-                    .map(MdatRange::end)
-                    .max()
-                    .unwrap_or(0)
+            let allowance = self.earlier_mdats.iter().fold(0u64, |total, range| {
+                total.saturating_add(range.end().saturating_sub(range.start()))
             });
             let total = self.behind_claimed.saturating_add(claimed);
             if total <= allowance {
