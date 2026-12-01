@@ -386,10 +386,6 @@ fn i24_bytes(value: i32, field: &'static str) -> Result<[u8; U24_LEN], FieldOver
 /// The largest value of a signed 24-bit field.
 const I24_MAX: u32 = u32::MAX >> (I24_SIGN_SHIFT + 1);
 
-/// The `what` of every [`OutputBufferTooSmall`] a [`Writer`] reports: the
-/// cursor does not know which structure it is filling.
-const WRITER_WHAT: &str = "wire writer";
-
 /// A checked cursor over a caller-sized output buffer.
 ///
 /// Every write advances the cursor on success and leaves the buffer and the
@@ -428,11 +424,11 @@ impl<'a> Writer<'a> {
         self.buf.len().saturating_sub(self.pos)
     }
 
-    /// Copy `bytes` at the cursor.
+    /// Copy `bytes` at the cursor; `what` names the field in the error.
     ///
     /// # Errors
     /// [`OutputBufferTooSmall`] when fewer than `bytes.len()` bytes remain.
-    pub fn bytes(&mut self, bytes: &[u8]) -> Result<(), OutputBufferTooSmall> {
+    pub fn bytes(&mut self, bytes: &[u8], what: &'static str) -> Result<(), OutputBufferTooSmall> {
         let end = self.pos.saturating_add(bytes.len());
         let have = self.buf.len();
         let slot = self
@@ -441,7 +437,7 @@ impl<'a> Writer<'a> {
             .ok_or(OutputBufferTooSmall {
                 need: end,
                 have,
-                what: WRITER_WHAT,
+                what,
             })?;
         slot.copy_from_slice(bytes);
         self.pos = end;
@@ -452,35 +448,40 @@ impl<'a> Writer<'a> {
     ///
     /// # Errors
     /// [`OutputBufferTooSmall`] when fewer than four bytes remain.
-    pub fn fourcc(&mut self, code: [u8; FOURCC_BYTES]) -> Result<(), OutputBufferTooSmall> {
-        self.bytes(&code)
+    pub fn fourcc(
+        &mut self,
+        code: [u8; FOURCC_BYTES],
+        what: &'static str,
+    ) -> Result<(), OutputBufferTooSmall> {
+        self.bytes(&code, what)
     }
 
     /// An unsigned byte.
     ///
     /// # Errors
     /// [`OutputBufferTooSmall`] at the end of the buffer.
-    pub fn u8(&mut self, value: u8) -> Result<(), OutputBufferTooSmall> {
-        self.bytes(&[value])
+    pub fn u8(&mut self, value: u8, what: &'static str) -> Result<(), OutputBufferTooSmall> {
+        self.bytes(&[value], what)
     }
 
     /// A signed byte.
     ///
     /// # Errors
     /// [`OutputBufferTooSmall`] at the end of the buffer.
-    pub fn i8(&mut self, value: i8) -> Result<(), OutputBufferTooSmall> {
-        self.bytes(&value.to_be_bytes())
+    pub fn i8(&mut self, value: i8, what: &'static str) -> Result<(), OutputBufferTooSmall> {
+        self.bytes(&value.to_be_bytes(), what)
     }
 
     /// A big-endian `u16`.
     ///
     /// # Errors
     /// [`OutputBufferTooSmall`] when fewer than two bytes remain.
-    pub fn u16(&mut self, value: u16) -> Result<(), OutputBufferTooSmall> {
-        self.bytes(&value.to_be_bytes())
+    pub fn u16(&mut self, value: u16, what: &'static str) -> Result<(), OutputBufferTooSmall> {
+        self.bytes(&value.to_be_bytes(), what)
     }
 
-    /// A big-endian 24-bit unsigned field.
+    /// A big-endian 24-bit unsigned field; `field` also names it in an
+    /// [`OutputBufferTooSmall`].
     ///
     /// # Errors
     /// [`FieldOverflow`] naming `field` when `value` needs more than 24 bits;
@@ -490,31 +491,31 @@ impl<'a> Writer<'a> {
         E: From<FieldOverflow> + From<OutputBufferTooSmall>,
     {
         let bytes = u24_bytes(value, field)?;
-        Ok(self.bytes(&bytes)?)
+        Ok(self.bytes(&bytes, field)?)
     }
 
     /// A big-endian `u32`.
     ///
     /// # Errors
     /// [`OutputBufferTooSmall`] when fewer than four bytes remain.
-    pub fn u32(&mut self, value: u32) -> Result<(), OutputBufferTooSmall> {
-        self.bytes(&value.to_be_bytes())
+    pub fn u32(&mut self, value: u32, what: &'static str) -> Result<(), OutputBufferTooSmall> {
+        self.bytes(&value.to_be_bytes(), what)
     }
 
     /// A big-endian `u64`.
     ///
     /// # Errors
     /// [`OutputBufferTooSmall`] when fewer than eight bytes remain.
-    pub fn u64(&mut self, value: u64) -> Result<(), OutputBufferTooSmall> {
-        self.bytes(&value.to_be_bytes())
+    pub fn u64(&mut self, value: u64, what: &'static str) -> Result<(), OutputBufferTooSmall> {
+        self.bytes(&value.to_be_bytes(), what)
     }
 
     /// A big-endian `i16`.
     ///
     /// # Errors
     /// [`OutputBufferTooSmall`] when fewer than two bytes remain.
-    pub fn i16(&mut self, value: i16) -> Result<(), OutputBufferTooSmall> {
-        self.bytes(&value.to_be_bytes())
+    pub fn i16(&mut self, value: i16, what: &'static str) -> Result<(), OutputBufferTooSmall> {
+        self.bytes(&value.to_be_bytes(), what)
     }
 
     /// A big-endian two's-complement 24-bit field.
@@ -528,71 +529,71 @@ impl<'a> Writer<'a> {
         E: From<FieldOverflow> + From<OutputBufferTooSmall>,
     {
         let bytes = i24_bytes(value, field)?;
-        Ok(self.bytes(&bytes)?)
+        Ok(self.bytes(&bytes, field)?)
     }
 
     /// A big-endian `i32`.
     ///
     /// # Errors
     /// [`OutputBufferTooSmall`] when fewer than four bytes remain.
-    pub fn i32(&mut self, value: i32) -> Result<(), OutputBufferTooSmall> {
-        self.bytes(&value.to_be_bytes())
+    pub fn i32(&mut self, value: i32, what: &'static str) -> Result<(), OutputBufferTooSmall> {
+        self.bytes(&value.to_be_bytes(), what)
     }
 
     /// A big-endian `i64`.
     ///
     /// # Errors
     /// [`OutputBufferTooSmall`] when fewer than eight bytes remain.
-    pub fn i64(&mut self, value: i64) -> Result<(), OutputBufferTooSmall> {
-        self.bytes(&value.to_be_bytes())
+    pub fn i64(&mut self, value: i64, what: &'static str) -> Result<(), OutputBufferTooSmall> {
+        self.bytes(&value.to_be_bytes(), what)
     }
 
     /// A little-endian `u16`.
     ///
     /// # Errors
     /// [`OutputBufferTooSmall`] when fewer than two bytes remain.
-    pub fn u16_le(&mut self, value: u16) -> Result<(), OutputBufferTooSmall> {
-        self.bytes(&value.to_le_bytes())
+    pub fn u16_le(&mut self, value: u16, what: &'static str) -> Result<(), OutputBufferTooSmall> {
+        self.bytes(&value.to_le_bytes(), what)
     }
 
     /// A little-endian `u32`.
     ///
     /// # Errors
     /// [`OutputBufferTooSmall`] when fewer than four bytes remain.
-    pub fn u32_le(&mut self, value: u32) -> Result<(), OutputBufferTooSmall> {
-        self.bytes(&value.to_le_bytes())
+    pub fn u32_le(&mut self, value: u32, what: &'static str) -> Result<(), OutputBufferTooSmall> {
+        self.bytes(&value.to_le_bytes(), what)
     }
 
     /// A little-endian `u64`.
     ///
     /// # Errors
     /// [`OutputBufferTooSmall`] when fewer than eight bytes remain.
-    pub fn u64_le(&mut self, value: u64) -> Result<(), OutputBufferTooSmall> {
-        self.bytes(&value.to_le_bytes())
+    pub fn u64_le(&mut self, value: u64, what: &'static str) -> Result<(), OutputBufferTooSmall> {
+        self.bytes(&value.to_le_bytes(), what)
     }
 
     /// A little-endian `i16`.
     ///
     /// # Errors
     /// [`OutputBufferTooSmall`] when fewer than two bytes remain.
-    pub fn i16_le(&mut self, value: i16) -> Result<(), OutputBufferTooSmall> {
-        self.bytes(&value.to_le_bytes())
+    pub fn i16_le(&mut self, value: i16, what: &'static str) -> Result<(), OutputBufferTooSmall> {
+        self.bytes(&value.to_le_bytes(), what)
     }
 
     /// A little-endian `i32`.
     ///
     /// # Errors
     /// [`OutputBufferTooSmall`] when fewer than four bytes remain.
-    pub fn i32_le(&mut self, value: i32) -> Result<(), OutputBufferTooSmall> {
-        self.bytes(&value.to_le_bytes())
+    pub fn i32_le(&mut self, value: i32, what: &'static str) -> Result<(), OutputBufferTooSmall> {
+        self.bytes(&value.to_le_bytes(), what)
     }
 
     /// A little-endian `i64`.
     ///
     /// # Errors
     /// [`OutputBufferTooSmall`] when fewer than eight bytes remain.
-    pub fn i64_le(&mut self, value: i64) -> Result<(), OutputBufferTooSmall> {
-        self.bytes(&value.to_le_bytes())
+    pub fn i64_le(&mut self, value: i64, what: &'static str) -> Result<(), OutputBufferTooSmall> {
+        self.bytes(&value.to_le_bytes(), what)
     }
 }
 
@@ -762,23 +763,23 @@ mod tests {
     fn writer_round_trips_through_the_reader() {
         let mut buf = [0u8; 80];
         let mut w = Writer::new(&mut buf);
-        w.u8(0xAB).unwrap();
-        w.i8(-2).unwrap();
-        w.u16(0x1234).unwrap();
-        w.i16(-3).unwrap();
+        w.u8(0xAB, "t").unwrap();
+        w.i8(-2, "t").unwrap();
+        w.u16(0x1234, "t").unwrap();
+        w.i16(-3, "t").unwrap();
         w.u24::<WriteErr>(0xFF_FFFF, "u24").unwrap();
         w.i24::<WriteErr>(-0x80_0000, "i24").unwrap();
-        w.u32(0xDEAD_BEEF).unwrap();
-        w.i32(-4).unwrap();
-        w.u64(u64::MAX).unwrap();
-        w.i64(i64::MIN).unwrap();
-        w.u16_le(0x1234).unwrap();
-        w.i16_le(-5).unwrap();
-        w.u32_le(0x0102_0304).unwrap();
-        w.i32_le(-6).unwrap();
-        w.u64_le(7).unwrap();
-        w.i64_le(-8).unwrap();
-        w.fourcc(*b"moov").unwrap();
+        w.u32(0xDEAD_BEEF, "t").unwrap();
+        w.i32(-4, "t").unwrap();
+        w.u64(u64::MAX, "t").unwrap();
+        w.i64(i64::MIN, "t").unwrap();
+        w.u16_le(0x1234, "t").unwrap();
+        w.i16_le(-5, "t").unwrap();
+        w.u32_le(0x0102_0304, "t").unwrap();
+        w.i32_le(-6, "t").unwrap();
+        w.u64_le(7, "t").unwrap();
+        w.i64_le(-8, "t").unwrap();
+        w.fourcc(*b"moov", "t").unwrap();
         let end = w.position();
         let mut r = Reader::new(&buf[..end]);
         assert_eq!(r.u8("t"), Ok(0xAB));
@@ -805,42 +806,42 @@ mod tests {
     fn writer_refuses_a_field_one_byte_too_long_and_keeps_its_cursor() {
         let mut buf = [0xEEu8; 3];
         let mut w = Writer::new(&mut buf);
-        assert_eq!(w.u16(0x0102), Ok(()));
+        assert_eq!(w.u16(0x0102, "a"), Ok(()));
         assert_eq!(
-            w.u16(0x0304),
+            w.u16(0x0304, "b"),
             Err(OutputBufferTooSmall {
                 need: 4,
                 have: 3,
-                what: "wire writer"
+                what: "b"
             })
         );
         assert_eq!(w.position(), 2);
         assert_eq!(w.remaining(), 1);
-        assert_eq!(w.u8(5), Ok(()));
+        assert_eq!(w.u8(5, "c"), Ok(()));
         assert_eq!(
-            w.u8(6),
+            w.u8(6, "d"),
             Err(OutputBufferTooSmall {
                 need: 4,
                 have: 3,
-                what: "wire writer"
+                what: "d"
             })
         );
         assert_eq!(buf, [1, 2, 5]);
         let mut empty = [0u8; 0];
         assert_eq!(
-            Writer::new(&mut empty).u8(1),
+            Writer::new(&mut empty).u8(1, "e"),
             Err(OutputBufferTooSmall {
                 need: 1,
                 have: 0,
-                what: "wire writer"
+                what: "e"
             })
         );
         assert_eq!(
-            Writer::at(&mut buf, usize::MAX).u8(1),
+            Writer::at(&mut buf, usize::MAX).u8(1, "m"),
             Err(OutputBufferTooSmall {
                 need: usize::MAX,
                 have: 3,
-                what: "wire writer"
+                what: "m"
             })
         );
     }
@@ -881,7 +882,7 @@ mod tests {
             Err(WriteErr::Small(OutputBufferTooSmall {
                 need: 3,
                 have: 2,
-                what: "wire writer"
+                what: "len"
             }))
         );
     }

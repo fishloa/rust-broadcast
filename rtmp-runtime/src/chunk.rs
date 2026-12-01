@@ -538,10 +538,13 @@ impl Serialize for MessageHeader {
                 let mut w = Writer::new(buf);
                 w.u24::<RtmpError>(field, "timestamp")?;
                 w.u24::<RtmpError>(message_length, "message length")?;
-                w.u8(message_type_id.to_u8())?;
-                w.u32_le(message_stream_id.get())?;
+                w.u8(message_type_id.to_u8(), "RTMP chunk header message type id")?;
+                w.u32_le(
+                    message_stream_id.get(),
+                    "RTMP chunk header message stream id",
+                )?;
                 if extended {
-                    w.u32(millis)?;
+                    w.u32(millis, "RTMP chunk header extended timestamp")?;
                 }
                 Ok(written)
             }
@@ -562,9 +565,9 @@ impl Serialize for MessageHeader {
                 let mut w = Writer::new(buf);
                 w.u24::<RtmpError>(field, "timestamp")?;
                 w.u24::<RtmpError>(message_length, "message length")?;
-                w.u8(message_type_id.to_u8())?;
+                w.u8(message_type_id.to_u8(), "RTMP chunk header message type id")?;
                 if extended {
-                    w.u32(millis)?;
+                    w.u32(millis, "RTMP chunk header extended timestamp")?;
                 }
                 Ok(written)
             }
@@ -581,7 +584,7 @@ impl Serialize for MessageHeader {
                 let mut w = Writer::new(buf);
                 w.u24::<RtmpError>(field, "timestamp")?;
                 if extended {
-                    w.u32(millis)?;
+                    w.u32(millis, "RTMP chunk header extended timestamp")?;
                 }
                 Ok(written)
             }

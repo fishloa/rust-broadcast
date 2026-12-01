@@ -210,10 +210,10 @@ impl TierDependencyBox {
 
     fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
         let count = broadcast_core::len::fit_u16(self.entries.len(), "ldep entry_count")?;
-        Writer::new(out).u16(count)?;
+        Writer::new(out).u16(count, "NAL substream count")?;
         let mut cursor = U16_LEN;
         for entry in &self.entries {
-            Writer::at(out, cursor).u16(*entry)?;
+            Writer::at(out, cursor).u16(*entry, "NAL substream entry")?;
             cursor += U16_LEN;
         }
         Ok(cursor)
@@ -315,7 +315,7 @@ impl BufferingBox {
 
     fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
         let count = broadcast_core::len::fit_u16(self.entries.len(), "buff operating_point_count")?;
-        Writer::new(out).u16(count)?;
+        Writer::new(out).u16(count, "NAL substream count")?;
         let mut cursor = U16_LEN;
         for entry in &self.entries {
             for value in [
@@ -325,7 +325,7 @@ impl BufferingBox {
                 entry.init_cpb_delay,
                 entry.init_dpb_delay,
             ] {
-                Writer::at(out, cursor).u32(value)?;
+                Writer::at(out, cursor).u32(value, "NAL substream value")?;
                 cursor += U32_LEN;
             }
         }
@@ -760,18 +760,27 @@ impl RectRegionBox {
     }
 
     fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
-        Writer::new(out).u16(self.base_region_tier_id)?;
+        Writer::new(out).u16(
+            self.base_region_tier_id,
+            "NAL substream base region tier id",
+        )?;
         let mut cursor = U16_LEN;
         out[cursor] = self.reserved | (u8::from(self.dynamic_rect) * TOP_BIT);
         cursor += 1;
         if let Some(region) = self.region {
-            Writer::at(out, cursor).u16(region.horizontal_offset)?;
+            Writer::at(out, cursor).u16(
+                region.horizontal_offset,
+                "NAL substream region horizontal offset",
+            )?;
             cursor += U16_LEN;
-            Writer::at(out, cursor).u16(region.vertical_offset)?;
+            Writer::at(out, cursor).u16(
+                region.vertical_offset,
+                "NAL substream region vertical offset",
+            )?;
             cursor += U16_LEN;
-            Writer::at(out, cursor).u16(region.width)?;
+            Writer::at(out, cursor).u16(region.width, "NAL substream region width")?;
             cursor += U16_LEN;
-            Writer::at(out, cursor).u16(region.height)?;
+            Writer::at(out, cursor).u16(region.height, "NAL substream region height")?;
             cursor += U16_LEN;
         }
         Ok(cursor)
@@ -937,7 +946,7 @@ impl TierInfoBox {
     }
 
     fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
-        Writer::new(out).u16(self.tier_id)?;
+        Writer::new(out).u16(self.tier_id, "NAL substream tier id")?;
         let mut cursor = U16_LEN;
         for value in [
             self.profile_indication,
@@ -948,15 +957,15 @@ impl TierInfoBox {
             out[cursor] = value;
             cursor += U8_LEN;
         }
-        Writer::at(out, cursor).u16(self.visual_width)?;
+        Writer::at(out, cursor).u16(self.visual_width, "NAL substream visual width")?;
         cursor += U16_LEN;
-        Writer::at(out, cursor).u16(self.visual_height)?;
+        Writer::at(out, cursor).u16(self.visual_height, "NAL substream visual height")?;
         cursor += U16_LEN;
         out[cursor] = (self.discardable << DISCARDABLE_SHIFT)
             | (self.constant_frame_rate << CONSTANT_FRAME_RATE_SHIFT)
             | self.reserved_frames;
         cursor += U8_LEN;
-        Writer::at(out, cursor).u16(self.frame_rate)?;
+        Writer::at(out, cursor).u16(self.frame_rate, "NAL substream frame rate")?;
         cursor += U16_LEN;
         Ok(cursor)
     }
@@ -1060,7 +1069,7 @@ impl TierBitRateBox {
         ];
         let mut writer = Writer::new(out);
         for rate in rates {
-            writer.u32(rate)?;
+            writer.u32(rate, "NAL substream rate")?;
         }
         Ok(writer.position())
     }
@@ -1237,10 +1246,10 @@ impl MultiviewGroupBox {
         out[0] = self.version;
         out[1..FULLBOX_EXTRA_SIZE].copy_from_slice(&self.flags.to_be_bytes()[1..]);
         let mut cursor = FULLBOX_EXTRA_SIZE;
-        Writer::at(out, cursor).u32(self.multiview_group_id)?;
+        Writer::at(out, cursor).u32(self.multiview_group_id, "NAL substream multiview group id")?;
         cursor += U32_LEN;
         let count = broadcast_core::len::fit_u16(self.entries.len(), "mvcg num_entries")?;
-        Writer::at(out, cursor).u16(count)?;
+        Writer::at(out, cursor).u16(count, "NAL substream count")?;
         cursor += U16_LEN;
         out[cursor] = self.reserved;
         cursor += U8_LEN;
@@ -1293,10 +1302,10 @@ impl MultiviewGroupEntry {
     fn write_payload(&self, out: &mut [u8], at: usize) -> Result<usize> {
         let mut writer = Writer::at(out, at);
         match self {
-            Self::Track { track_id } => writer.u32(*track_id)?,
+            Self::Track { track_id } => writer.u32(*track_id, "NAL substream track id")?,
             Self::TrackTier { track_id, tier_id } => {
-                writer.u32(*track_id)?;
-                writer.u16(*tier_id)?;
+                writer.u32(*track_id, "NAL substream track id")?;
+                writer.u16(*tier_id, "NAL substream tier id")?;
             }
             Self::OutputView {
                 output_view_id,
@@ -1304,7 +1313,7 @@ impl MultiviewGroupEntry {
             } => {
                 let value =
                     (u16::from(*reserved) << VIEW_RESERVED_BITS) | (*output_view_id & VIEW_ID_MAX);
-                writer.u16(value)?;
+                writer.u16(value, "NAL substream value")?;
             }
             Self::ViewRange {
                 start_view_id,
@@ -1313,10 +1322,10 @@ impl MultiviewGroupEntry {
             } => {
                 let head =
                     (u16::from(*reserved) << VIEW_RESERVED_BITS) | (*start_view_id & VIEW_ID_MAX);
-                writer.u16(head)?;
-                writer.u16(*view_count)?;
+                writer.u16(head, "NAL substream head")?;
+                writer.u16(*view_count, "NAL substream view count")?;
             }
-            Self::Other { data, .. } => writer.bytes(data)?,
+            Self::Other { data, .. } => writer.bytes(data, "NAL substream data")?,
         }
         Ok(writer.position())
     }
@@ -1494,20 +1503,20 @@ impl MultiviewRelationAttributeBox {
         out[1..FULLBOX_EXTRA_SIZE].copy_from_slice(&self.flags.to_be_bytes()[1..]);
         let mut cursor = FULLBOX_EXTRA_SIZE;
         let common = broadcast_core::len::fit_u16(self.common.len(), "mvra common count")?;
-        Writer::at(out, cursor).u16(common)?;
+        Writer::at(out, cursor).u16(common, "NAL substream common")?;
         cursor += U16_LEN;
         for (attribute, value) in &self.common {
-            Writer::at(out, cursor).u32(*attribute)?;
+            Writer::at(out, cursor).u32(*attribute, "NAL substream attribute")?;
             cursor += U32_LEN;
-            Writer::at(out, cursor).u32(*value)?;
+            Writer::at(out, cursor).u32(*value, "NAL substream value")?;
             cursor += U32_LEN;
         }
         let diff =
             broadcast_core::len::fit_u16(self.differentiating.len(), "mvra differentiating count")?;
-        Writer::at(out, cursor).u16(diff)?;
+        Writer::at(out, cursor).u16(diff, "NAL substream diff")?;
         cursor += U16_LEN;
         for attribute in &self.differentiating {
-            Writer::at(out, cursor).u32(*attribute)?;
+            Writer::at(out, cursor).u32(*attribute, "NAL substream attribute")?;
             cursor += U32_LEN;
         }
         Ok(cursor)

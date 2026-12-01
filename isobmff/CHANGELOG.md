@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `Parse` entry points of the boxes that need a bound (`MovieBox`, `TrackBox`, `Udta`, `Meta`, `Ilst`, the fragment boxes) cannot carry one: they bound byte counts by the slice itself and recursion by a fixed stack-safety depth; a caller that holds a limit uses the `*_with_limits` / reader paths.
 - `FragmentedWriter::with_mfra`/`with_sidx` take `Option<usize>` (the index window in fragments, `None` for no index) and `set_index_layout` takes the window as a second argument: the caller bounds the fragments an index is built over, the oldest fall out of it and are counted, and the unbounded combination cannot be requested (#4356).
 - `FragmentedWriter` kept a record per flushed fragment forever, even with no `sidx`/`mfra` requested. It now keeps nothing unless an index form is set, and only the caller's window when one is (#4356).
+- `wire::Writer` calls name the field they write (`Writer::u32(value, what)`), so a short output reports it in `OutputBufferTooSmall.what`.
+
 ### Changed
 
 - The reader and the item reader read their wire fields through the checked `broadcast_core::wire::Reader` instead of the panicking `*_at` readers (#4489).

@@ -12,7 +12,8 @@
   `wire::field`.
 - `error::OutputBufferTooSmall` gains `what: &'static str`, `len::need_out`
   takes it as its third argument, and `error::UnsupportedVersion::found` is
-  `u32`. A `wire::Writer` reports `what: "wire writer"`.
+  `u32`. Every `wire::Writer` method takes the field name
+  as a last argument, like `wire::Reader`, and reports it as `what`.
 - `damage::DamageCause` is `error::WireError` (renamed and moved; two new
   variants).
 
