@@ -1354,6 +1354,7 @@ impl HlsClient {
 
         self.prune(&playlist);
         self.last_full_playlist = Some(playlist);
+        self.pump_fetch_slots();
 
         self.maybe_emit_end_of_stream()?;
         match first_error {
@@ -1445,7 +1446,9 @@ impl HlsClient {
         let Some((url, byte_range)) = self.resource_requests.get(&id).cloned() else {
             return false;
         };
-        if self.issued.len() >= self.bounds.max_outstanding_resource_fetches.get() {
+        if !self.issued.contains(&id)
+            && self.issued.len() >= self.bounds.max_outstanding_resource_fetches.get()
+        {
             if !self.retry_queue.contains(&id) {
                 self.retry_queue.push_back(id);
             }
@@ -2216,7 +2219,11 @@ impl HlsClient {
     /// Report that a previously requested [`ResourceId`] (or the playlist
     /// itself, via [`None`]) failed. Clears the id's "requested" bookkeeping
     /// so the next [`Self::on_playlist`] call naturally re-requests it (no
-    /// automatic retry timer — the caller drives retry cadence).
+    /// automatic retry timer — the caller drives retry cadence). A failed
+    /// Part/Segment keeps its fetch slot until it is retried
+    /// ([`Self::retry_resource`], the next playlist) or skipped
+    /// ([`Self::skip_resource`]), so a retry is never starved by later
+    /// segments taking the slot.
     pub fn on_error(&mut self, id: Option<ResourceId>) {
         if let Some(id) = id {
             self.outstanding_fetches = self.outstanding_fetches.saturating_sub(1);
@@ -2233,8 +2240,6 @@ impl HlsClient {
                 }
                 other => {
                     self.requested.remove(&other);
-                    self.issued.remove(&other);
-                    self.pump_fetch_slots();
                 }
             }
         }
@@ -2635,7 +2640,9 @@ impl HlsClient {
     }
 
     fn request_resource(&mut self, id: ResourceId, url: Url, byte_range: Option<ByteSpan>) {
-        if self.issued.len() >= self.bounds.max_outstanding_resource_fetches.get() {
+        if !self.issued.contains(&id)
+            && self.issued.len() >= self.bounds.max_outstanding_resource_fetches.get()
+        {
             self.slots_full = true;
             return;
         }
@@ -3219,6 +3226,7 @@ impl HlsClient {
         self.requested
             .retain(|id| !(below(id) && fulfilled.contains(id)));
         self.resource_requests.retain(|id, _| !below(id));
+        self.issued.retain(|id| !below(id));
         self.fulfilled.retain(|id| !below(id));
         self.pending_keyed.retain(|(id, _)| !below(id));
         self.pending_demux.retain(|(id, _)| !below(id));
@@ -4045,10 +4053,15 @@ mod tests {
         client.on_error(Some(first));
         assert_eq!(
             queued_resource_fetches(&client),
-            1,
-            "the next segment took the freed slot"
+            0,
+            "a failed fetch keeps its slot until it is retried or skipped"
         );
         assert!(client.retry_resource(first), "the retry is accepted");
+        assert_eq!(
+            queued_resource_fetches(&client),
+            1,
+            "the retry is not starved"
+        );
         assert!(client.issued.len() <= 1);
         let mut seen = Vec::new();
         while let Some(action) = client.poll() {
