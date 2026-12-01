@@ -53,6 +53,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use broadcast_core::damage::{ByteRange, Damage, DamageKind, Severity};
 use broadcast_core::len::{need_in, need_out};
 
 use broadcast_core::{Parse, Serialize};
@@ -347,7 +348,9 @@ pub enum RtcpPacketType {
     Bye,
     /// Application-defined (PT 204).
     App,
-    /// A packet type outside the RFC 3550 §6 core set.
+    /// Transport-layer feedback (PT 205, RFC 4585 §6.1).
+    TransportFeedback,
+    /// A packet type outside the set this crate types.
     Unknown(u8),
 }
 
@@ -360,6 +363,7 @@ impl RtcpPacketType {
             PT_SOURCE_DESCRIPTION => RtcpPacketType::SourceDescription,
             PT_BYE => RtcpPacketType::Bye,
             PT_APP => RtcpPacketType::App,
+            PT_RTPFB => RtcpPacketType::TransportFeedback,
             other => RtcpPacketType::Unknown(other),
         }
     }
@@ -372,6 +376,7 @@ impl RtcpPacketType {
             RtcpPacketType::SourceDescription => PT_SOURCE_DESCRIPTION,
             RtcpPacketType::Bye => PT_BYE,
             RtcpPacketType::App => PT_APP,
+            RtcpPacketType::TransportFeedback => PT_RTPFB,
             RtcpPacketType::Unknown(pt) => *pt,
         }
     }
@@ -384,6 +389,7 @@ impl RtcpPacketType {
             RtcpPacketType::SourceDescription => "SDES",
             RtcpPacketType::Bye => "BYE",
             RtcpPacketType::App => "APP",
+            RtcpPacketType::TransportFeedback => "RTPFB",
             RtcpPacketType::Unknown(_) => "reserved",
         }
     }
@@ -1534,12 +1540,15 @@ pub enum RtcpPacket {
     Bye(Bye),
     /// An Application-defined packet (PT 204).
     App(App),
-    /// A packet type outside the RFC 3550 §6 core set (e.g. RTPFB=205/
-    /// PSFB=206 [RFC 4585], XR=207 [RFC 3611]): common header framing is
-    /// generic to every RTCP packet, so this parses instead of rejecting
+    /// A transport-layer feedback packet (PT 205, RFC 4585 §6.1).
+    TransportFeedback(TransportFeedback),
+    /// A packet this crate keeps verbatim: a type it does not model (e.g.
+    /// PSFB=206 [RFC 4585], XR=207 [RFC 3611]) or, inside a lenient compound
+    /// packet, a modelled type whose body is malformed. Common header framing
+    /// is generic to every RTCP packet, so this parses instead of rejecting
     /// the whole datagram, keeping the body opaque and round-tripping it
     /// byte-identical (RFC 5506 §4.1: Reduced-Size RTCP "allows any RTCP
-    /// packet type"; #1071).
+    /// packet type"; #1071). Any `PT` may be carried, a typed one included.
     Unknown {
         /// The `PT` byte.
         packet_type: u8,
@@ -1565,7 +1574,8 @@ impl RtcpPacket {
             RtcpPacket::SourceDescription(_) => RtcpPacketType::SourceDescription,
             RtcpPacket::Bye(_) => RtcpPacketType::Bye,
             RtcpPacket::App(_) => RtcpPacketType::App,
-            RtcpPacket::Unknown { packet_type, .. } => RtcpPacketType::Unknown(*packet_type),
+            RtcpPacket::TransportFeedback(_) => RtcpPacketType::TransportFeedback,
+            RtcpPacket::Unknown { packet_type, .. } => RtcpPacketType::from_pt(*packet_type),
         }
     }
 
@@ -1602,6 +1612,9 @@ impl<'a> Parse<'a> for RtcpPacket {
             }
             RtcpPacketType::Bye => RtcpPacket::Bye(Bye::parse(bytes)?),
             RtcpPacketType::App => RtcpPacket::App(App::parse(bytes)?),
+            RtcpPacketType::TransportFeedback => {
+                RtcpPacket::TransportFeedback(TransportFeedback::parse(bytes)?)
+            }
             RtcpPacketType::Unknown(packet_type) => {
                 let total = hdr.total_len();
                 need_in(bytes, total, "RTCP packet (unrecognized PT)")?;
@@ -1626,6 +1639,7 @@ impl Serialize for RtcpPacket {
             RtcpPacket::SourceDescription(p) => p.serialized_len(),
             RtcpPacket::Bye(p) => p.serialized_len(),
             RtcpPacket::App(p) => p.serialized_len(),
+            RtcpPacket::TransportFeedback(p) => p.serialized_len(),
             RtcpPacket::Unknown { payload, .. } => RTCP_HEADER_LEN + payload.len(),
         }
     }
@@ -1637,26 +1651,13 @@ impl Serialize for RtcpPacket {
             RtcpPacket::SourceDescription(p) => p.serialize_into(buf),
             RtcpPacket::Bye(p) => p.serialize_into(buf),
             RtcpPacket::App(p) => p.serialize_into(buf),
+            RtcpPacket::TransportFeedback(p) => p.serialize_into(buf),
             RtcpPacket::Unknown {
                 packet_type,
                 count,
                 padding,
                 payload,
             } => {
-                if matches!(
-                    RtcpPacketType::from_pt(*packet_type),
-                    RtcpPacketType::SenderReport
-                        | RtcpPacketType::ReceiverReport
-                        | RtcpPacketType::SourceDescription
-                        | RtcpPacketType::Bye
-                        | RtcpPacketType::App
-                ) {
-                    return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                        field: "unknown_packet_type",
-                        value: *packet_type as u64,
-                        reason: "PT 200-204 are recognized types and cannot be carried as Unknown",
-                    }));
-                }
                 let len = RTCP_HEADER_LEN + payload.len();
                 need_out(buf, len, "RtcpPacket")?;
                 if !len.is_multiple_of(WORD_LEN) {
@@ -1702,9 +1703,7 @@ pub struct NackFci {
 /// A Generic NACK (RFC 4585 §6.2.1): a transport-layer feedback packet
 /// (RTPFB, PT 205, `FMT` 1) naming lost RTP packets of one media source.
 ///
-/// Not part of [`RtcpPacket`]: inside a compound packet it travels as an
-/// unrecognised-type packet, and this type reads or writes one standalone,
-/// the way [`App`] does.
+/// Inside [`RtcpPacket`] it is the [`TransportFeedback::GenericNack`] variant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct GenericNack {
@@ -1820,6 +1819,167 @@ impl Serialize for GenericNack {
 }
 
 // ---------------------------------------------------------------------------
+// TransportFeedback (RFC 4585 §6.1, PT 205)
+// ---------------------------------------------------------------------------
+
+/// A transport-layer feedback message of any `FMT` other than Generic NACK
+/// (RFC 4585 §6.1): the common feedback header (`FMT`, the packet sender and
+/// the media source) typed, the feedback control information opaque.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct OtherFeedback {
+    /// The feedback message type (the header's 5-bit `FMT`).
+    pub fmt: u8,
+    /// SSRC of the packet sender.
+    pub sender_ssrc: Ssrc,
+    /// SSRC of the media source the feedback is about.
+    pub media_ssrc: Ssrc,
+    /// The feedback control information, uninterpreted.
+    pub fci: Vec<u8>,
+    /// The trailing `P` (padding) octets, `None` when the packet carries none.
+    pub padding: Option<RtcpPadding>,
+}
+
+impl<'a> Parse<'a> for OtherFeedback {
+    type Error = Error;
+
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        let hdr = CommonHeader::parse(bytes)?;
+        if hdr.packet_type != PT_RTPFB {
+            return Err(Error::InvalidPacketType {
+                expected: PT_RTPFB,
+                got: hdr.packet_type,
+            });
+        }
+        let total = hdr.total_len();
+        need_in(bytes, total, "RTPFB")?;
+        need_in(&bytes[..total], GENERIC_NACK_FIXED_LEN, "RTPFB")?;
+        let padding =
+            RtcpPadding::from_wire(&bytes[RTCP_HEADER_LEN..total], hdr.padding, "RTPFB padding")?;
+        let end = total - padding.as_ref().map_or(0, |p| p.octets().len());
+        need_in(&bytes[..end], GENERIC_NACK_FIXED_LEN, "RTPFB")?;
+        Ok(OtherFeedback {
+            fmt: hdr.count,
+            sender_ssrc: Ssrc::new(
+                broadcast_core::wire::Reader::at(bytes, NACK_SENDER_SSRC_OFFSET)
+                    .u32("RTPFB sender SSRC")?,
+            ),
+            media_ssrc: Ssrc::new(
+                broadcast_core::wire::Reader::at(bytes, NACK_MEDIA_SSRC_OFFSET)
+                    .u32("RTPFB media SSRC")?,
+            ),
+            fci: bytes[GENERIC_NACK_FIXED_LEN..end].to_vec(),
+            padding,
+        })
+    }
+}
+
+impl Serialize for OtherFeedback {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        GENERIC_NACK_FIXED_LEN
+            + self.fci.len()
+            + self.padding.as_ref().map_or(0, |p| p.octets().len())
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        let len = self.serialized_len();
+        need_out(buf, len, "OtherFeedback")?;
+        if !len.is_multiple_of(WORD_LEN) {
+            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
+                field: "rtpfb_fci_len",
+                value: self.fci.len() as u64,
+                reason: "RTPFB feedback plus padding must be 32-bit aligned",
+            }));
+        }
+        if self.fmt > RTCP_COUNT_MASK {
+            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
+                field: "rtpfb_fmt",
+                value: u64::from(self.fmt),
+                reason: "exceeds 5-bit FMT field",
+            }));
+        }
+        let mut hdr = CommonHeader::new(self.fmt, PT_RTPFB, length_words_minus_one(len)?);
+        hdr.padding = self.padding.is_some();
+        hdr.write(&mut buf[..RTCP_HEADER_LEN]);
+        buf[NACK_SENDER_SSRC_OFFSET..NACK_MEDIA_SSRC_OFFSET]
+            .copy_from_slice(&self.sender_ssrc.get().to_be_bytes());
+        buf[NACK_MEDIA_SSRC_OFFSET..GENERIC_NACK_FIXED_LEN]
+            .copy_from_slice(&self.media_ssrc.get().to_be_bytes());
+        let mut off = GENERIC_NACK_FIXED_LEN;
+        buf[off..off + self.fci.len()].copy_from_slice(&self.fci);
+        off += self.fci.len();
+        if let Some(padding) = &self.padding {
+            buf[off..off + padding.octets().len()].copy_from_slice(padding.octets());
+        }
+        Ok(len)
+    }
+}
+
+/// A transport-layer feedback packet (RFC 4585 §6.1, PT 205): Generic NACK
+/// (`FMT` 1) typed, any other `FMT` as its typed header and opaque feedback
+/// control information.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub enum TransportFeedback {
+    /// A Generic NACK (RFC 4585 §6.2.1).
+    GenericNack(GenericNack),
+    /// Any other feedback message type.
+    Other(OtherFeedback),
+}
+
+impl TransportFeedback {
+    /// Spec token.
+    pub fn name(&self) -> &'static str {
+        match self {
+            TransportFeedback::GenericNack(_) => "Generic NACK",
+            TransportFeedback::Other(_) => "RTPFB",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(TransportFeedback);
+
+impl From<GenericNack> for TransportFeedback {
+    fn from(nack: GenericNack) -> Self {
+        TransportFeedback::GenericNack(nack)
+    }
+}
+
+impl<'a> Parse<'a> for TransportFeedback {
+    type Error = Error;
+
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        let hdr = CommonHeader::parse(bytes)?;
+        if hdr.packet_type == PT_RTPFB && hdr.count == FMT_GENERIC_NACK {
+            GenericNack::parse(bytes).map(TransportFeedback::GenericNack)
+        } else {
+            OtherFeedback::parse(bytes).map(TransportFeedback::Other)
+        }
+    }
+}
+
+impl Serialize for TransportFeedback {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        match self {
+            TransportFeedback::GenericNack(p) => p.serialized_len(),
+            TransportFeedback::Other(p) => p.serialized_len(),
+        }
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        match self {
+            TransportFeedback::GenericNack(p) => p.serialize_into(buf),
+            TransportFeedback::Other(p) => p.serialize_into(buf),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // CompoundPacket (RFC 3550 §6.1)
 // ---------------------------------------------------------------------------
 
@@ -1853,7 +2013,15 @@ impl CompoundPacket {
     /// (SR or RR)") to also accept a leading packet of unrecognized PT.
     fn check_leading_report(&self) -> Result<()> {
         match self.packets.first() {
-            Some(p) if p.is_report() || matches!(p, RtcpPacket::Unknown { .. }) => Ok(()),
+            Some(p)
+                if p.is_report()
+                    || matches!(
+                        p,
+                        RtcpPacket::Unknown { .. } | RtcpPacket::TransportFeedback(_)
+                    ) =>
+            {
+                Ok(())
+            }
             Some(_) => Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
                 field: "rtcp_compound",
                 value: self.packets[0].packet_type().pt() as u64,
@@ -1875,16 +2043,96 @@ impl CompoundPacket {
     }
 }
 
-impl<'a> Parse<'a> for CompoundPacket {
-    type Error = Error;
+/// A compound packet parsed leniently, with the report of every sub-packet it
+/// kept verbatim because it could not be typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LenientCompound {
+    /// The compound packet: every sub-packet in wire order, a malformed one as
+    /// [`RtcpPacket::Unknown`].
+    pub compound: CompoundPacket,
+    /// One entry per sub-packet kept verbatim although its `PT` is modelled.
+    pub damage: Vec<Damage>,
+}
 
-    fn parse(bytes: &'a [u8]) -> Result<Self> {
+const SUB_PACKET_WHAT: &str = "RTCP sub-packet";
+
+impl CompoundPacket {
+    /// Parse a compound packet and refuse the whole of it when any sub-packet
+    /// of a modelled type is malformed.
+    ///
+    /// # Errors
+    ///
+    /// A framing error, a malformed typed sub-packet, or a first packet that
+    /// breaks the RFC 3550 §6.1 rule.
+    pub fn parse_strict(bytes: &[u8]) -> Result<Self> {
         let packets = CompoundPacket::sub_packets(bytes)
             .map(|sub| RtcpPacket::parse(sub?.bytes()))
             .collect::<Result<Vec<_>>>()?;
         let cp = CompoundPacket { packets };
         cp.check_leading_report()?;
         Ok(cp)
+    }
+
+    /// Parse a compound packet, keeping every sub-packet that is malformed (or
+    /// whose typed form would not serialize back to the same bytes) as an
+    /// [`RtcpPacket::Unknown`] at its position and reporting it, so that
+    /// `serialize(parse(bytes)) == bytes` for everything this accepts.
+    ///
+    /// # Errors
+    ///
+    /// A sub-packet that cannot be framed (its common header is cut short, its
+    /// length overruns the input, its version is not 2), or a first packet
+    /// that breaks the RFC 3550 §6.1 rule.
+    pub fn parse_lenient(bytes: &[u8]) -> Result<LenientCompound> {
+        let mut packets = Vec::new();
+        let mut damage = Vec::new();
+        let mut offset = 0usize;
+        for sub in CompoundPacket::sub_packets(bytes) {
+            let sub = sub?;
+            let framed = sub.bytes();
+            let (packet, severity) = match RtcpPacket::parse(framed) {
+                Ok(packet) if reserializes_to(&packet, framed) => (packet, None),
+                Ok(_) => (verbatim(&sub), Some(Severity::Informational)),
+                Err(_) => (verbatim(&sub), Some(Severity::Degraded)),
+            };
+            if let Some(severity) = severity {
+                damage.push(
+                    Damage::new(DamageKind::MetadataUninterpreted, severity, SUB_PACKET_WHAT)
+                        .at_byte_range(ByteRange::new(offset as u64, framed.len() as u64)),
+                );
+            }
+            offset += framed.len();
+            packets.push(packet);
+        }
+        let compound = CompoundPacket { packets };
+        compound.check_leading_report()?;
+        Ok(LenientCompound { compound, damage })
+    }
+}
+
+fn verbatim(sub: &SubPacket<'_>) -> RtcpPacket {
+    let header = sub.header();
+    RtcpPacket::Unknown {
+        packet_type: header.packet_type,
+        count: header.count,
+        padding: header.padding,
+        payload: sub.bytes()[RTCP_HEADER_LEN..].to_vec(),
+    }
+}
+
+fn reserializes_to(packet: &RtcpPacket, bytes: &[u8]) -> bool {
+    let mut out = alloc::vec![0u8; packet.serialized_len()];
+    packet
+        .serialize_into(&mut out)
+        .is_ok_and(|written| out[..written] == *bytes)
+}
+
+impl<'a> Parse<'a> for CompoundPacket {
+    type Error = Error;
+
+    /// Lenient: [`CompoundPacket::parse_lenient`] without its report.
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        CompoundPacket::parse_lenient(bytes).map(|parsed| parsed.compound)
     }
 }
 
@@ -2661,29 +2909,123 @@ mod tests {
         assert_eq!(RtcpPacket::parse(&p.try_to_bytes().unwrap()).unwrap(), p);
     }
 
-    /// Release audit: PT 200-204 cannot be carried as `Unknown` (they would
-    /// parse back as typed packets), so serialize must reject them.
+    /// `Unknown` is the verbatim variant: a modelled `PT` may be carried in it
+    /// and is written back as it was read.
     #[test]
-    fn unknown_with_recognized_pt_is_rejected_on_serialize() {
-        for pt in 200u8..=204 {
+    fn unknown_carries_a_modelled_pt_verbatim() {
+        for pt in PT_SENDER_REPORT..=PT_RTPFB {
             let p = RtcpPacket::Unknown {
                 packet_type: pt,
-                count: 0,
+                count: 3,
                 padding: false,
-                payload: vec![0; 4],
+                payload: vec![0xAB; 4],
             };
-            let mut buf = [0u8; 16];
-            assert!(
-                matches!(
-                    p.serialize_into(&mut buf),
-                    Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                        field: "unknown_packet_type",
-                        ..
-                    }))
-                ),
-                "pt {pt}"
-            );
+            let bytes = p.try_to_bytes().unwrap();
+            assert_eq!(bytes[1], pt, "pt {pt}");
+            assert_eq!(bytes[0] & RTCP_COUNT_MASK, 3, "pt {pt}");
         }
+    }
+
+    fn sdes_cname_bytes() -> Vec<u8> {
+        SourceDescription {
+            chunks: vec![SdesChunk {
+                source: 7,
+                items: vec![SdesItem {
+                    item_type: SdesItemType::CName,
+                    text: String::from("a@b"),
+                }],
+            }],
+            padding: None,
+        }
+        .try_to_bytes()
+        .unwrap()
+    }
+
+    #[test]
+    fn lenient_parse_keeps_a_malformed_sub_packet_in_place_and_reports_it() {
+        let mut wire = sample_sr().try_to_bytes().unwrap();
+        let sdes_at = wire.len();
+        wire.extend_from_slice(&sdes_cname_bytes());
+        let bad_at = wire.len();
+        wire.extend_from_slice(&[0x81, PT_RECEIVER_REPORT, 0, 1, 0, 0, 0, 0]);
+        let tail_at = wire.len();
+        wire.extend_from_slice(&sdes_cname_bytes());
+
+        let parsed = CompoundPacket::parse_lenient(&wire).unwrap();
+        assert_eq!(parsed.compound.packets.len(), 4);
+        assert!(matches!(
+            parsed.compound.packets[2],
+            RtcpPacket::Unknown {
+                packet_type: PT_RECEIVER_REPORT,
+                ..
+            }
+        ));
+        assert!(matches!(
+            parsed.compound.packets[3],
+            RtcpPacket::SourceDescription(_)
+        ));
+        assert_eq!(parsed.damage.len(), 1);
+        let range = parsed.damage[0].location().byte_range().unwrap();
+        assert_eq!((range.start(), range.len()), (bad_at as u64, 8));
+        assert!(sdes_at < bad_at && bad_at < tail_at);
+        assert_eq!(parsed.compound.try_to_bytes().unwrap(), wire);
+        assert!(CompoundPacket::parse_strict(&wire).is_err());
+        assert_eq!(CompoundPacket::parse(&wire).unwrap(), parsed.compound);
+    }
+
+    #[test]
+    fn lenient_parse_of_a_malformed_leading_report_still_opens_a_compound() {
+        let mut wire = vec![0x80, PT_SENDER_REPORT, 0, 1, 0, 0, 0, 0];
+        wire.extend_from_slice(&sdes_cname_bytes());
+        let parsed = CompoundPacket::parse_lenient(&wire).unwrap();
+        assert!(matches!(
+            parsed.compound.packets[0],
+            RtcpPacket::Unknown {
+                packet_type: PT_SENDER_REPORT,
+                ..
+            }
+        ));
+        assert_eq!(parsed.compound.try_to_bytes().unwrap(), wire);
+    }
+
+    #[test]
+    fn lenient_parse_types_rtpfb_and_keeps_non_zero_padding_fill() {
+        let sr = sample_sr().with_padding(RtcpPadding::with_fill(&[1, 2, 3]).unwrap());
+        let mut wire = sr.try_to_bytes().unwrap();
+        wire.extend_from_slice(&[0x80 | 15, PT_RTPFB, 0, 3]);
+        wire.extend_from_slice(&[0, 0, 0, 1, 0, 0, 0, 2, 0xAA, 0xBB, 0xCC, 0xDD]);
+        wire.extend_from_slice(&[0x81, PT_RTPFB, 0, 3, 0, 0, 0, 1, 0, 0, 0, 2, 0, 5, 0, 0]);
+
+        let parsed = CompoundPacket::parse_lenient(&wire).unwrap();
+        assert!(parsed.damage.is_empty());
+        match &parsed.compound.packets[0] {
+            RtcpPacket::SenderReport(sr) => {
+                assert_eq!(sr.padding.as_ref().unwrap().fill(), [1, 2, 3])
+            }
+            other => panic!("expected SR, got {other:?}"),
+        }
+        match &parsed.compound.packets[1] {
+            RtcpPacket::TransportFeedback(TransportFeedback::Other(fb)) => {
+                assert_eq!(fb.fmt, 15);
+                assert_eq!(fb.fci, [0xAA, 0xBB, 0xCC, 0xDD]);
+            }
+            other => panic!("expected other feedback, got {other:?}"),
+        }
+        match &parsed.compound.packets[2] {
+            RtcpPacket::TransportFeedback(TransportFeedback::GenericNack(nack)) => {
+                assert_eq!(nack.entries, [NackFci { pid: 5, blp: 0 }]);
+            }
+            other => panic!("expected Generic NACK, got {other:?}"),
+        }
+        assert_eq!(parsed.compound.try_to_bytes().unwrap(), wire);
+    }
+
+    #[test]
+    fn lenient_parse_still_refuses_what_cannot_be_framed() {
+        let mut wire = sample_sr().try_to_bytes().unwrap();
+        wire.extend_from_slice(&[0x80, PT_RECEIVER_REPORT, 0, 9]);
+        assert!(CompoundPacket::parse_lenient(&wire).is_err());
+        assert!(CompoundPacket::parse_lenient(&[0x80, PT_SENDER_REPORT]).is_err());
     }
 
     /// Audit #2742: a typed packet that carries trailing padding re-serializes
