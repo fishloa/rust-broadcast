@@ -13,7 +13,6 @@ broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.0", defa
 broadcast-common = { path = "../broadcast-common", version = "14.0.0", default-features = false, features = ["std"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
 broadcast-client = { path = "../broadcast-client", version = "0.8.0" }
-buffering-runtime = { path = "../buffering-runtime", version = "0.5.0" }
 hls-runtime = { path = "../hls-runtime", version = "0.16.0" }
 srt-runtime = { path = "../srt-runtime", version = "0.12.0", features = ["link"] }
 rtsp-runtime = { path = "../rtsp-runtime", version = "0.14.0" }

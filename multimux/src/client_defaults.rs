@@ -12,6 +12,8 @@ use broadcast_common::backoff::BackoffSteps;
 use broadcast_common::timeouts::Timeouts;
 use transmux::{RtpStreamLimits, TsDemuxLimits};
 
+pub const DEFAULT_SRT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+pub const DEFAULT_SRT_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 pub const DEFAULT_READ_AHEAD_SLICE: Duration = Duration::from_millis(100);
 pub const DEFAULT_MAX_READ_AHEAD_SLICES: usize = 4096;
 pub const DEFAULT_TRACK_SILENCE_MARGIN: Duration = Duration::from_millis(500);
@@ -315,10 +317,10 @@ pub fn srt_caller_config() -> SrtCallerConfig {
         encryption: None,
         entropy_seed: None,
         timeouts: Timeouts::new(
-            Duration::from_secs(10),
+            DEFAULT_SRT_CONNECT_TIMEOUT,
             DEFAULT_HANDSHAKE_TIMEOUT,
             DEFAULT_PEER_IDLE_TIMEOUT,
-            Duration::from_secs(10),
+            DEFAULT_SRT_WRITE_TIMEOUT,
         ),
         cadence: DEFAULT_CADENCE,
     }
