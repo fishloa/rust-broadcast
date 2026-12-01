@@ -476,6 +476,18 @@ pub enum Error {
         codec: &'static str,
     },
 
+    /// A [`TsMuxStage`](crate::TsMuxStage) was given tracks of which none has a
+    /// transport-stream carriage this crate implements. `codec` names the first
+    /// refused track's codec and `reason` why no carriage exists for it (an
+    /// unpublished draft is not implemented; VP9 has no defined carriage).
+    #[error("codec {codec} cannot be carried in an MPEG-2 transport stream: {reason}")]
+    UnsupportedTsCodec {
+        /// The codec name, as [`CodecConfig::name`](crate::pipeline::CodecConfig::name) renders it.
+        codec: &'static str,
+        /// Why the transport-stream carriage is not implemented.
+        reason: &'static str,
+    },
+
     /// The MPEG-1/2 Program Stream framing could not be parsed
     /// ([`StreamingPsDemux`](crate::StreamingPsDemux) input — ISO/IEC 13818-1 §2.5, via `mpeg_ps`).
     #[cfg(feature = "ps")]

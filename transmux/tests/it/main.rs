@@ -320,6 +320,7 @@ mod ts_mux_streaming;
 mod ts_psi;
 mod ts_sync_loss_degraded;
 mod ts_to_cmaf;
+mod ts_vvc_ac4_carriage;
 mod uuid_child_roundtrip;
 mod validate;
 #[cfg(feature = "matroska")]
