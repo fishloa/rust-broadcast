@@ -1220,6 +1220,19 @@ pub fn derive_listener_ids(peer_key: u64, time_bucket: u32, secret: u128) -> (u3
 }
 
 #[cfg(test)]
+impl Default for HandshakeConfig {
+    fn default() -> Self {
+        HandshakeConfig::new(
+            Duration::from_millis(120),
+            1500,
+            8192,
+            Duration::from_micros(83_333),
+            12,
+        )
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1677,18 +1690,5 @@ mod tests {
             derive_listener_ids(7, 9, a),
             derive_listener_ids(7, 9, low_differs)
         );
-    }
-}
-
-#[cfg(test)]
-impl Default for HandshakeConfig {
-    fn default() -> Self {
-        HandshakeConfig::new(
-            Duration::from_millis(120),
-            1500,
-            8192,
-            Duration::from_micros(83_333),
-            12,
-        )
     }
 }

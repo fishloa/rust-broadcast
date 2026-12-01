@@ -477,8 +477,8 @@ impl Amf0Value {
     /// Parse one value from `bytes` under the caller's `limits`.
     ///
     /// # Errors
-    /// As [`Parse::parse`], with [`RtmpError::Amf0DepthExceeded`] and
-    /// [`RtmpError::Amf0TooManyValues`] naming `limits`.
+    /// [`RtmpError::BufferTooShort`] or [`RtmpError::Malformed`] for input that is not AMF0,
+    /// [`RtmpError::Amf0DepthExceeded`] and [`RtmpError::Amf0TooManyValues`] naming `limits`.
     pub fn parse_with(bytes: &[u8], limits: Amf0Limits) -> Result<Self> {
         let mut values = Budget::new(limits);
         let mut diagnostics = Vec::new();
@@ -577,7 +577,7 @@ impl Serialize for Amf0Value {
 ///
 /// This is the message-body-level container: unlike [`Amf0Value`] it is not
 /// itself a single AMF0 `value-type`, so it uses inherent `parse`/`to_body`
-/// methods rather than the [`Parse`]/[`Serialize`] traits.
+/// methods rather than the [`Serialize`] trait.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Command {
@@ -601,7 +601,7 @@ impl Command {
     /// [`RtmpError::CommandNameNotString`] if the first value is not a
     /// String, [`RtmpError::CommandTransactionIdNotNumber`] if the second is
     /// not a Number; the remaining variants are propagated from
-    /// [`Amf0Value::parse`].
+    /// [`Amf0Value::parse_with`].
     pub fn parse(payload: &[u8], limits: Amf0Limits) -> Result<Self> {
         Self::parse_with_diagnostics(payload, limits).map(|(command, _)| command)
     }

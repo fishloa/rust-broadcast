@@ -196,7 +196,7 @@ impl SrtRoute {
     }
 
     /// Overrides the negotiated TSBPD latency (`draft-sharabayko-srt-01`
-    /// §4.3.1.2); `None` keeps [`HandshakeConfig::default`]'s value.
+    /// §4.3.1.2); `None` keeps [`crate::client_defaults::srt_handshake_config`]'s value.
     #[must_use]
     pub fn with_latency(mut self, latency: Option<Duration>) -> Self {
         self.latency = latency;

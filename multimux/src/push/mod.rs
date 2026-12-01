@@ -359,7 +359,7 @@ pub trait PushTransport: Send + 'static {
 /// - [`Backoff`](Self::Backoff) — disconnected; waiting until `resume_at`
 ///   before dialing out again.
 /// - [`Failed`](Self::Failed) — gave up permanently after exceeding
-///   [`ReconnectPolicy::max_attempts`](crate::config::ReconnectPolicy::max_attempts).
+///   [`ReconnectPolicy::limit`](crate::config::ReconnectPolicy::limit).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ReconnectState {

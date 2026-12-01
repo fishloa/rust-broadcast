@@ -465,7 +465,7 @@ fn rebaseline_forgets_ends_but_keeps_registrations() {
 #[test]
 fn track_cap_is_enforced_without_panicking() {
     let mut c = BufferController::new(cfg(), None).unwrap();
-    for t in 0..16 as u32 {
+    for t in 0..16_u32 {
         c.on_track_media(us(1_000_000), t, at(BASE, 10_000_000));
     }
     const OVERFLOW: u32 = 1_000;

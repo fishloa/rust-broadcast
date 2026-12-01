@@ -338,13 +338,13 @@
 //! # Reconnect: caller-chosen backoff, never a hardcoded sleep
 //!
 //! [`DialSupervisor`] bounds *how many times* [`Dialer::dial`] is retried
-//! (`ReconnectPolicy::max_attempts`) but never sleeps, blocks, or otherwise
+//! (`ReconnectPolicy::limit`) but never sleeps, blocks, or otherwise
 //! decides *how long* to wait between attempts — that stays entirely with
 //! the caller (an async `sleep`, a `tokio::time::sleep`, nothing at all in a
 //! test), matching every other bounded-but-caller-driven knob in this crate
 //! ([`crate::byte_merge::MergePolicy::Failover`]'s `silence_timeout`, driven
 //! by the caller's own `on_deadline` calls, not an internal timer). Once
-//! [`ReconnectPolicy::max_attempts`] is exhausted, every further
+//! [`ReconnectPolicy::limit`] is exhausted, every further
 //! [`DialSupervisor::try_dial`] call is an `O(1)` no-op
 //! ([`DialAttempt::Exhausted`]) — it does not call [`Dialer::dial`] again,
 //! so a permanently-failing dialer cannot spin the attempt count or allocate
@@ -1238,7 +1238,7 @@ pub fn run_dial<D: Dialer>(
 ///
 /// The workspace's one reconnect policy (issue audit 18: the same concept once
 /// lived in multimux and here under the same name); a dial supervisor reads
-/// only [`ReconnectPolicy::max_attempts`](broadcast_net::backoff::ReconnectPolicy::max_attempts),
+/// only [`ReconnectPolicy::limit`](broadcast_net::backoff::ReconnectPolicy::limit),
 /// so its backoff configuration is whatever the caller sets and a bound of
 /// `None` means "never give up".
 pub use broadcast_net::backoff::ReconnectPolicy;
@@ -1260,7 +1260,7 @@ pub enum DialAttempt<S: IngestSession, E> {
     /// backoff) and call [`DialSupervisor::try_dial`] again.
     Retry(E),
     /// This attempt failed and it was the last one allowed by
-    /// [`ReconnectPolicy::max_attempts`] — carries the error that caused
+    /// [`ReconnectPolicy::limit`] — carries the error that caused
     /// this final attempt to fail.
     GaveUp(E),
     /// [`DialAttempt::GaveUp`] already fired on an earlier call: no new
@@ -1293,14 +1293,14 @@ impl<D: Dialer> DialSupervisor<D> {
     }
 
     /// Consecutive failed attempts so far. Reset to `0` on a successful
-    /// dial; never exceeds [`ReconnectPolicy::max_attempts`], regardless of
+    /// dial; never exceeds [`ReconnectPolicy::limit`], regardless of
     /// how many times [`Self::try_dial`] is called afterward — see
     /// [`DialAttempt::Exhausted`].
     pub fn attempts(&self) -> u32 {
         self.attempts
     }
 
-    /// `true` once [`ReconnectPolicy::max_attempts`] has been exhausted —
+    /// `true` once [`ReconnectPolicy::limit`] has been exhausted —
     /// every subsequent [`Self::try_dial`] call returns
     /// [`DialAttempt::Exhausted`] without touching [`Dialer::dial`] again.
     pub fn is_exhausted(&self) -> bool {

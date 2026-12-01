@@ -10,8 +10,8 @@
 //! final `T_Data_Last` and are reassembled into one SPDU payload.
 //!
 //! Timing: EN 50221 mandates regular polling and a reply-timeout arc but does
-//! not fix the interval, so [`DEFAULT_POLL_INTERVAL`] / [`DEFAULT_REPLY_TIMEOUT`]
-//! are implementation-chosen defaults. All timing is expressed via the sans-IO
+//! not fix the interval, so [`TransportBounds::poll_interval`] and
+//! [`TransportBounds::reply_timeout`] are the caller's. All timing is expressed via the sans-IO
 //! [`Tick`](crate::event::Event::Tick)/timer model so it is deterministic and
 //! testable without a clock.
 
