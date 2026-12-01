@@ -41,12 +41,12 @@ impl Limits {
     /// enforces through an [`XmlBudget`](broadcast_common::xml_chars::XmlBudget).
     #[must_use]
     pub fn xml_limits(&self) -> broadcast_common::xml_chars::XmlLimits {
-        let mut xml = broadcast_common::xml_chars::XmlLimits::default();
-        xml.max_bytes = self.max_bytes;
-        xml.max_depth = self.max_depth;
-        xml.max_elements = self.max_elements;
-        xml.max_attribute_bytes = self.max_attribute_bytes;
-        xml.max_attributes = self.max_attributes;
-        xml
+        broadcast_common::xml_chars::XmlLimits {
+            max_bytes: self.max_bytes,
+            max_depth: self.max_depth,
+            max_elements: self.max_elements,
+            max_attribute_bytes: self.max_attribute_bytes,
+            max_attributes: self.max_attributes,
+        }
     }
 }

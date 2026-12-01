@@ -8,7 +8,7 @@ use ttml_subtitle::document::{MetadataChild, NS_TT, NS_TTM};
 use ttml_subtitle::{Document, InlineContent, SpanElement};
 
 fn parse(xml: &str) -> Document {
-    Document::parse_str(xml).unwrap_or_else(|e| panic!("parse: {e}\n{xml}"))
+    Document::parse_str(xml, crate::test_limits()).unwrap_or_else(|e| panic!("parse: {e}\n{xml}"))
 }
 
 fn round_trip(doc: &mut Document) -> Document {
@@ -235,7 +235,7 @@ fn wrapper_root_requires_a_real_tt_child() {
 
     let missing = r#"<wrapper><other/></wrapper>"#;
     assert!(matches!(
-        Document::parse_str(missing),
+        Document::parse_str(missing, crate::test_limits()),
         Err(ttml_subtitle::Error::NotTtmlRoot(_))
     ));
 }

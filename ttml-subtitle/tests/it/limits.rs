@@ -4,16 +4,17 @@
 #![cfg(feature = "std")]
 
 use ttml_subtitle::document::NS_TT;
-use ttml_subtitle::{Document, Error, MAX_TTML_ATTRIBUTE_BYTES};
+use ttml_subtitle::{Document, Error};
 
 #[test]
 fn attribute_size_ceiling_is_64_kib() {
-    assert_eq!(MAX_TTML_ATTRIBUTE_BYTES, 65_536);
+    assert_eq!(crate::test_limits().max_attribute_bytes, 65_536);
 
     let long = "a".repeat(4096);
     let xml =
         format!(r#"<tt xmlns="{NS_TT}"><body><div><p region="{long}">x</p></div></body></tt>"#);
-    let doc = Document::parse_str(&xml).expect("a 4 KiB attribute value is inside the ceiling");
+    let doc = Document::parse_str(&xml, crate::test_limits())
+        .expect("a 4 KiB attribute value is inside the ceiling");
     let p = &doc.tt.body.as_ref().expect("body").divs[0].paragraphs[0];
     assert_eq!(p.region.as_deref(), Some(long.as_str()));
 }
@@ -28,8 +29,9 @@ fn nested_unknown(levels: usize) -> String {
 
 #[test]
 fn unknown_nesting_accepts_64_and_rejects_65() {
-    Document::parse_str(&nested_unknown(64)).expect("64 unknown levels are allowed");
-    match Document::parse_str(&nested_unknown(65)) {
+    Document::parse_str(&nested_unknown(64), crate::test_limits())
+        .expect("64 unknown levels are allowed");
+    match Document::parse_str(&nested_unknown(65), crate::test_limits()) {
         Err(Error::ConstraintViolation { constraint, detail }) => {
             assert_eq!(constraint, "Unknown element nesting depth limit");
             assert!(detail.contains("64"), "{detail}");
@@ -48,8 +50,9 @@ fn nested_metadata(levels: usize) -> String {
 
 #[test]
 fn metadata_nesting_accepts_64_and_rejects_65() {
-    Document::parse_str(&nested_metadata(64)).expect("64 metadata levels are allowed");
-    match Document::parse_str(&nested_metadata(65)) {
+    Document::parse_str(&nested_metadata(64), crate::test_limits())
+        .expect("64 metadata levels are allowed");
+    match Document::parse_str(&nested_metadata(65), crate::test_limits()) {
         Err(Error::ConstraintViolation { constraint, detail }) => {
             assert_eq!(constraint, "Metadata nesting depth limit");
             assert!(detail.contains("64"), "{detail}");

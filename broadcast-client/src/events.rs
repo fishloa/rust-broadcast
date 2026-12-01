@@ -1487,6 +1487,11 @@ pub struct Config {
     /// [`crate::Error::InvalidConfig`] naming `dash.<field>`, even for a session that does not
     /// play DASH.
     pub dash: DashConfig,
+    /// The Smooth Streaming engine's numbers (manifest bounds, live join, fragment and
+    /// plan caps, refresh clamps). [`Config::max_segment_failures`] and
+    /// [`Config::max_key_failures`] replace its fragment and manifest give-up counts,
+    /// so the give-up limits every segment-pull source shares stay in one place.
+    pub smooth: smooth_runtime::SmoothTuning,
     /// UDP and RTP source settings.
     pub udp: crate::udp::UdpConfig,
     /// SRT caller settings.
@@ -1575,6 +1580,7 @@ impl Config {
             parked_segments: limits.parked_segments,
             max_reported_notices: limits.max_reported_notices,
             dash: sources.dash,
+            smooth: sources.smooth,
             udp: sources.udp,
             srt: sources.srt,
             client_identity: None,
@@ -1861,6 +1867,7 @@ impl core::fmt::Debug for Config {
                 &self.start_pending_track_hard_cap,
             )
             .field("dash", &self.dash)
+            .field("smooth", &self.smooth)
             .field("udp", &self.udp)
             .field("srt", &self.srt)
             .field("client_identity", &self.client_identity)

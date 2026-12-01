@@ -11,7 +11,7 @@ fn wrap(inner: &str) -> String {
 }
 
 fn parse(xml: &str) -> Document {
-    Document::parse_str(xml).unwrap_or_else(|e| panic!("parse: {e}\n{xml}"))
+    Document::parse_str(xml, crate::test_limits()).unwrap_or_else(|e| panic!("parse: {e}\n{xml}"))
 }
 
 #[test]

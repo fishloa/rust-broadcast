@@ -40,7 +40,7 @@ const PLANTED: &[(&str, &str)] = &[
 
 #[test]
 fn unmodeled_attributes_survive_serialization() {
-    let mut doc = Document::parse_str(DOC).expect("parse");
+    let mut doc = Document::parse_str(DOC, crate::test_limits()).expect("parse");
     let out = doc.to_xml().expect("render");
     for (name, value) in PLANTED {
         let needle = format!(" {name}=\"{value}\"");
@@ -55,14 +55,14 @@ fn unmodeled_attributes_survive_serialization() {
         "the xml namespace must never be declared under another prefix:\n{out}"
     );
     // Re-parses to the same tree (and is then stable).
-    let mut again = Document::parse_str(&out).expect("re-parse");
+    let mut again = Document::parse_str(&out, crate::test_limits()).expect("re-parse");
     assert_eq!(doc, again);
     assert_eq!(again.to_xml().expect("render"), out);
 }
 
 #[test]
 fn modeled_attributes_are_not_duplicated_as_foreign() {
-    let mut doc = Document::parse_str(DOC).unwrap();
+    let mut doc = Document::parse_str(DOC, crate::test_limits()).unwrap();
     let out = doc.to_xml().expect("render");
     // `begin`/`end`/`tts:color`/`xml:lang` are modeled: each appears once per
     // element, never also replayed as a foreign attribute.

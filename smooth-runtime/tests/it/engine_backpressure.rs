@@ -16,6 +16,7 @@ fn start(bound: NonZeroUsize) -> SmoothClient {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     )
     .with_manifest_url(manifest_url())
     .with_max_queued_output_bytes(bound);

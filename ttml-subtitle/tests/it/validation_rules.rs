@@ -10,7 +10,8 @@ use ttml_subtitle::document::{IMSC1_TEXT_PROFILE, IMSC11_TEXT_PROFILE, NS_TT, NS
 use ttml_subtitle::validation::{ImscVersion, Profile, ValidationResult, Validator};
 
 fn validate(xml: &str, profile: Profile, version: ImscVersion) -> ValidationResult {
-    let doc = Document::parse_str(xml).unwrap_or_else(|e| panic!("parse: {e}\n{xml}"));
+    let doc = Document::parse_str(xml, crate::test_limits())
+        .unwrap_or_else(|e| panic!("parse: {e}\n{xml}"));
     Validator::new(profile, version).validate(&doc)
 }
 

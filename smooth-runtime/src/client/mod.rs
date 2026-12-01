@@ -7,6 +7,6 @@ mod output;
 mod stream;
 
 pub use action::{Action, FetchFailure, RequestId, StreamId};
-pub use config::{QualitySelector, SmoothClientConfig};
+pub use config::{QualitySelector, SmoothClientConfig, SmoothTuning};
 pub use engine::SmoothClient;
 pub use output::{Dropped, ManifestFault, Output, QualityInfo, Retry};

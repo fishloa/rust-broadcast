@@ -236,15 +236,13 @@ impl SmoothClient {
         if !self.take_manifest(id) {
             return;
         }
-        if bytes.len() > self.config.max_manifest_bytes {
+        if bytes.len() > self.config.manifest_xml.max_bytes {
             return self.manifest_failed(now, ManifestFault::TooLarge);
         }
         let Ok(text) = std::str::from_utf8(bytes) else {
             return self.manifest_failed(now, ManifestFault::Utf8);
         };
-        let mut limits = broadcast_smooth::default_limits();
-        limits.max_bytes = self.config.max_manifest_bytes;
-        match SmoothManifest::parse_with_limits(text, limits) {
+        match SmoothManifest::parse(text, self.config.manifest_xml.clone()) {
             Ok(manifest) if manifest.protection.is_some() => {
                 return self.fail(SmoothError::ManifestProtected);
             }

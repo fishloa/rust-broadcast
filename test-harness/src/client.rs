@@ -395,6 +395,7 @@ pub fn config() -> Config {
         broadcast_client::bounds::SourceTuning {
             ts_http: ts_http_config(),
             dash: dash_config(),
+            smooth: crate::limits::smooth_tuning(),
             udp: udp_config(),
             srt: srt_caller_config(),
             playout: playout_config(),

@@ -8,7 +8,8 @@ use broadcast_smooth::{C, QualityLevel, SmoothManifest, StreamIndex, StreamType}
 
 fn round_trips(model: &SmoothManifest) {
     let xml = model.to_xml().expect("renders");
-    let reparsed = SmoothManifest::parse(&xml).unwrap_or_else(|e| panic!("re-parse: {e}\n{xml}"));
+    let reparsed = SmoothManifest::parse(&xml, crate::test_limits())
+        .unwrap_or_else(|e| panic!("re-parse: {e}\n{xml}"));
     assert_eq!(&reparsed, model, "model changed:\n{xml}");
     assert_eq!(
         reparsed.to_xml().expect("renders"),

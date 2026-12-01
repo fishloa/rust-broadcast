@@ -130,6 +130,31 @@ const DASH_BOUNDS: broadcast_client::DashBounds = broadcast_client::DashBounds {
     max_remembered_done: 4096,
 };
 
+/// Default Smooth engine numbers: the manifest bounds (a manifest is XML, so the XML
+/// element, depth and attribute caps; the attribute cap admits twice the largest
+/// `CodecPrivateData`), the live join distance, the fragment and plan caps and the
+/// refresh clamps.
+pub fn smooth_tuning() -> smooth_runtime::SmoothTuning {
+    smooth_runtime::SmoothTuning {
+        manifest_xml: broadcast_common::xml_chars::XmlLimits {
+            max_bytes: DEFAULT_MAX_MANIFEST_BYTES,
+            max_depth: 32,
+            max_elements: 100_000,
+            max_attribute_bytes: 128 * 1024,
+            max_attributes: 256,
+        },
+        live_join_fragments: 2,
+        max_fragment_failures: DEFAULT_MAX_SEGMENT_FAILURES,
+        max_manifest_failures: DEFAULT_MAX_KEY_FAILURES,
+        max_refresh_misses: 5,
+        max_held_bytes: 32 * 1024 * 1024,
+        max_fragment_bytes: 16 * 1024 * 1024,
+        max_plan_len: 10_000,
+        refresh_min: Duration::from_millis(500),
+        refresh_max: Duration::from_secs(5),
+    }
+}
+
 pub fn dash_config() -> DashConfig {
     DashConfig::new(DASH_TIMINGS, DASH_BOUNDS)
 }
@@ -415,6 +440,7 @@ pub fn config() -> Config {
         broadcast_client::bounds::SourceTuning {
             ts_http: ts_http_config(),
             dash: dash_config(),
+            smooth: smooth_tuning(),
             udp: udp_config(),
             srt: srt_caller_config(),
             playout: playout_config(),

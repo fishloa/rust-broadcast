@@ -64,7 +64,7 @@ fn assert_every_truncation_errors<T: std::fmt::Debug>(
 fn server_fixture_truncations_all_error() {
     let name = "annex-c1-server-config.xml";
     assert_every_truncation_errors(name, &fixture(name), |s| {
-        MulticastServerConfiguration::parse_str(s)
+        MulticastServerConfiguration::parse_str(s, crate::test_limits())
     });
 }
 
@@ -75,7 +75,7 @@ fn gateway_fixture_truncations_all_error() {
         "annex-c3-gateway-config.xml",
     ] {
         assert_every_truncation_errors(name, &fixture(name), |s| {
-            MulticastGatewayConfiguration::parse_str(s)
+            MulticastGatewayConfiguration::parse_str(s, crate::test_limits())
         });
     }
 }

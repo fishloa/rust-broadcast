@@ -30,7 +30,8 @@ fn foreign_namespace_element_reusing_a_baseline_name_is_skipped() {
 </MulticastGatewayConfiguration>
 "#
     );
-    let parsed = MulticastGatewayConfiguration::parse_str(&xml).expect("parses");
+    let parsed =
+        MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits()).expect("parses");
     assert!(
         parsed.reporting.is_none(),
         "a MulticastGatewaySessionReporting in a foreign namespace must be skipped, not matched"
@@ -45,7 +46,7 @@ fn root_element_in_the_wrong_namespace_is_rejected() {
     let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <MulticastGatewayConfiguration xmlns="urn:example:not-a-real-namespace" schemaVersion="2"/>
 "#;
-    let err = MulticastGatewayConfiguration::parse_str(xml).unwrap_err();
+    let err = MulticastGatewayConfiguration::parse_str(xml, crate::test_limits()).unwrap_err();
     assert!(matches!(err, Error::UnexpectedRoot(_)));
 }
 
@@ -58,7 +59,8 @@ fn root_element_in_the_2019_namespace_is_accepted() {
 <MulticastGatewayConfiguration xmlns="{NS_2019}" schemaVersion="1"/>
 "#
     );
-    let parsed = MulticastGatewayConfiguration::parse_str(&xml).expect("parses");
+    let parsed =
+        MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits()).expect("parses");
     assert_eq!(parsed.schema_version, 1);
 }
 
@@ -73,7 +75,8 @@ fn schema_version_1_round_trips_with_the_2019_namespace() {
 <MulticastGatewayConfiguration xmlns="{NS_2019}" schemaVersion="1"/>
 "#
     );
-    let parsed = MulticastGatewayConfiguration::parse_str(&xml).expect("parses");
+    let parsed =
+        MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits()).expect("parses");
     let xml2 = parsed.to_xml().expect("render");
     assert!(
         xml2.contains(&format!("xmlns=\"{NS_2019}\"")),
@@ -82,11 +85,14 @@ fn schema_version_1_round_trips_with_the_2019_namespace() {
     assert!(!xml2.contains(NS_2024));
 
     // And schemaVersion=2 still gets the 2024 namespace.
-    let parsed2 = MulticastGatewayConfiguration::parse_str(&format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
+    let parsed2 = MulticastGatewayConfiguration::parse_str(
+        &format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
 <MulticastGatewayConfiguration xmlns="{NS_2024}" schemaVersion="2"/>
 "#
-    ))
+        ),
+        crate::test_limits(),
+    )
     .expect("parses");
     assert!(
         parsed2
@@ -111,7 +117,8 @@ fn element_text_is_not_truncated_at_a_comment() {
 </MulticastGatewayConfiguration>
 "#
     );
-    let parsed = MulticastGatewayConfiguration::parse_str(&xml).expect("parses");
+    let parsed =
+        MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits()).expect("parses");
     let uri = &parsed.reporting.expect("reporting present").locators[0].uri;
     assert_eq!(uri, "https://a.example/path");
 }
@@ -131,7 +138,7 @@ fn nan_proportion_is_rejected() {
 </MulticastGatewayConfiguration>
 "#
     );
-    let err = MulticastGatewayConfiguration::parse_str(&xml).unwrap_err();
+    let err = MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits()).unwrap_err();
     assert!(matches!(err, Error::InvalidAttribute { .. }));
 }
 
@@ -149,7 +156,7 @@ fn out_of_range_proportion_is_rejected() {
 </MulticastGatewayConfiguration>
 "#
         );
-        let err = MulticastGatewayConfiguration::parse_str(&xml).unwrap_err();
+        let err = MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits()).unwrap_err();
         assert!(
             matches!(err, Error::InvalidAttribute { .. }),
             "proportion={bad} must be rejected"
@@ -167,7 +174,7 @@ fn out_of_range_proportion_is_rejected() {
 </MulticastGatewayConfiguration>
 "#
         );
-        MulticastGatewayConfiguration::parse_str(&xml)
+        MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits())
             .unwrap_or_else(|e| panic!("proportion={good} must be accepted, got {e}"));
     }
 }
@@ -178,7 +185,7 @@ fn out_of_range_proportion_is_rejected() {
 #[test]
 fn schema_version_2_with_the_2019_namespace_is_byte_stable() {
     let xml = format!(r#"<MulticastGatewayConfiguration xmlns="{NS_2019}" schemaVersion="2"/>"#);
-    let cfg = MulticastGatewayConfiguration::parse_str(&xml).unwrap();
+    let cfg = MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits()).unwrap();
     assert_eq!(cfg.namespace, dvb_mabr::BaselineNamespace::V2019);
     let xml2 = cfg.to_xml().expect("render");
     assert!(
@@ -187,7 +194,7 @@ fn schema_version_2_with_the_2019_namespace_is_byte_stable() {
     );
     assert!(!xml2.contains(NS_2024), "must not rewrite to 2024: {xml2}");
     assert_eq!(
-        MulticastGatewayConfiguration::parse_str(&xml2).unwrap(),
+        MulticastGatewayConfiguration::parse_str(&xml2, crate::test_limits()).unwrap(),
         cfg
     );
 }

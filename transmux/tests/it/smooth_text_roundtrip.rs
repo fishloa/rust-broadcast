@@ -24,7 +24,7 @@ fn packager_text_stream_parses_back() {
             .expect("smooth fragments");
     let manifest = crate::packagers::smooth(&SmoothPackager, &media).expect("smooth");
 
-    let parsed = SmoothManifest::parse(&manifest).expect("parse the packager's own manifest");
+    let parsed = SmoothManifest::parse(&manifest, test_harness::limits::smooth_xml()).expect("parse the packager's own manifest");
     let text = parsed
         .streams
         .iter()

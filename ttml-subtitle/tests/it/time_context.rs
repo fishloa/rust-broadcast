@@ -11,7 +11,8 @@ const FRAME_PARAMS: &str = r#"ttp:frameRate="30" ttp:frameRateMultiplier="1000 1
 
 fn parse_with(params: &str) -> Document {
     let xml = format!(r#"<tt xmlns="{NS_TT}" xmlns:ttp="{NS_TTP}" {FRAME_PARAMS} {params}/>"#);
-    ttml_subtitle::parse(&xml).unwrap_or_else(|e| panic!("parse failed for '{params}': {e}"))
+    ttml_subtitle::parse(&xml, crate::test_limits())
+        .unwrap_or_else(|e| panic!("parse failed for '{params}': {e}"))
 }
 
 fn expected() -> TimeContext {
@@ -128,7 +129,7 @@ fn clock_mode_gps_is_derived() {
 #[test]
 fn absent_parameters_use_ttml_defaults() {
     let xml = format!(r#"<tt xmlns="{NS_TT}"/>"#);
-    let doc = ttml_subtitle::parse(&xml).expect("parse");
+    let doc = ttml_subtitle::parse(&xml, crate::test_limits()).expect("parse");
     assert_eq!(
         doc.time_context(),
         TimeContext {
@@ -148,22 +149,25 @@ fn absent_parameters_use_ttml_defaults() {
 #[test]
 fn free_parse_matches_document_parse_str() {
     let xml = format!(r#"<tt xmlns="{NS_TT}" xml:lang="en"><body/></tt>"#);
-    let free = ttml_subtitle::parse(&xml).expect("free parse");
-    let method = Document::parse_str(&xml).expect("method parse");
+    let free = ttml_subtitle::parse(&xml, crate::test_limits()).expect("free parse");
+    let method = Document::parse_str(&xml, crate::test_limits()).expect("method parse");
     assert_eq!(free, method);
     assert_eq!(free.tt.xml_lang.as_deref(), Some("en"));
 
-    assert_eq!(ttml_subtitle::parse("<tt/>"), Document::parse_str("<tt/>"));
+    assert_eq!(
+        ttml_subtitle::parse("<tt/>", crate::test_limits()),
+        Document::parse_str("<tt/>", crate::test_limits())
+    );
 }
 
 #[test]
 fn free_parse_rejects_malformed_documents() {
     assert!(matches!(
-        ttml_subtitle::parse("<tt"),
+        ttml_subtitle::parse("<tt", crate::test_limits()),
         Err(ttml_subtitle::Error::XmlParse(_))
     ));
     assert!(matches!(
-        ttml_subtitle::parse("<not-tt/>"),
+        ttml_subtitle::parse("<not-tt/>", crate::test_limits()),
         Err(ttml_subtitle::Error::NotTtmlRoot(_))
     ));
 }

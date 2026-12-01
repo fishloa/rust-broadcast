@@ -12,7 +12,7 @@ fn server_with(from: &str, to: &str) -> String {
 fn a_component_identifier_without_xsi_type_is_a_missing_component_type() {
     let xml = server_with("xsi:type=\"DASHComponentIdentifierType\" ", "");
     assert!(matches!(
-        MulticastServerConfiguration::parse_str(&xml).unwrap_err(),
+        MulticastServerConfiguration::parse_str(&xml, crate::test_limits()).unwrap_err(),
         Error::MissingComponentType
     ));
 }
@@ -21,7 +21,7 @@ fn a_component_identifier_without_xsi_type_is_a_missing_component_type() {
 fn an_unrecognised_xsi_type_is_an_unknown_component_type_naming_it() {
     let xml = server_with("HLSComponentIdentifierType", "BogusComponentIdentifierType");
     assert!(matches!(
-        MulticastServerConfiguration::parse_str(&xml).unwrap_err(),
+        MulticastServerConfiguration::parse_str(&xml, crate::test_limits()).unwrap_err(),
         Error::UnknownComponentType(name) if name == "BogusComponentIdentifierType"
     ));
 }
@@ -30,7 +30,7 @@ fn an_unrecognised_xsi_type_is_an_unknown_component_type_naming_it() {
 fn a_component_identifier_without_its_manifest_ref_is_a_missing_attribute() {
     let xml = server_with("manifestIdRef=\"bbc-one-scotland_mpd\"", "");
     assert!(matches!(
-        MulticastServerConfiguration::parse_str(&xml).unwrap_err(),
+        MulticastServerConfiguration::parse_str(&xml, crate::test_limits()).unwrap_err(),
         Error::MissingAttribute {
             element: "ServiceComponentIdentifier",
             attr: "manifestIdRef",
@@ -45,7 +45,7 @@ fn a_transport_session_without_a_bit_rate_is_a_missing_element() {
     assert!(xml.contains(bit_rate));
     let xml = xml.replacen(bit_rate, "", 1);
     assert!(matches!(
-        MulticastGatewayConfiguration::parse_str(&xml).unwrap_err(),
+        MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits()).unwrap_err(),
         Error::MissingElement {
             parent: "MulticastTransportSession",
             child: "BitRate",

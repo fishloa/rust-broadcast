@@ -35,7 +35,7 @@
 //!   allocation.
 //!
 //! The document itself is read under [`broadcast_common::xml_chars::XmlLimits`]
-//! (see [`default_limits`]). No malformed/truncated/adversarial XML panics:
+//! (supplied by the caller). No malformed/truncated/adversarial XML panics:
 //! every failure path returns a [`SmoothParseError`], never an
 //! `unwrap`/`expect`/`panic!` on parsed input.
 //!
@@ -169,9 +169,7 @@ pub enum SmoothParseError {
         value: String,
     },
     /// The manifest exceeds a hostile-input bound
-    /// ([`broadcast_common::xml_chars::XmlLimits`] defaults: 4 MiB, depth 32,
-    /// 100 000 elements, 8 KiB per attribute value, 256 attributes per
-    /// element).
+    /// ([`broadcast_common::xml_chars::XmlLimits`], supplied by the caller).
     #[error("manifest exceeds the {} limit of {}", .0.what, .0.limit)]
     TooLarge(broadcast_core::error::LimitExceeded),
     /// Any other XML well-formedness error reported by `quick-xml` (bad
@@ -241,19 +239,6 @@ impl From<XmlError> for SmoothParseError {
     }
 }
 
-/// The input bounds [`SmoothManifest::parse`] applies: the shared
-/// [`XmlLimits`] defaults with the attribute ceiling raised to twice
-/// [`MAX_CODEC_PRIVATE_DATA_HEX_LEN`] so that parser's own typed cap (not the
-/// generic one) is what rejects an oversized `CodecPrivateData`. Real Smooth
-/// manifests are a few KiB; the 4 MiB byte bound covers a multi-hour live
-/// manifest with 100 000 chunk entries.
-#[must_use]
-pub fn default_limits() -> XmlLimits {
-    let mut limits = XmlLimits::default();
-    limits.max_attribute_bytes = CODEC_PRIVATE_DATA_ATTRIBUTE_CAP;
-    limits
-}
-
 // ---------------------------------------------------------------------------
 // Unbounded-input caps (remote alloc-DoS defense)
 // ---------------------------------------------------------------------------
@@ -270,11 +255,6 @@ pub const MAX_CHUNK_RUN: usize = 100_000;
 /// a few hundred bytes), while still protecting against a hostile Manifest's
 /// unbounded `CodecPrivateData` allocating without limit.
 pub const MAX_CODEC_PRIVATE_DATA_HEX_LEN: usize = 65_536;
-
-/// Attribute ceiling [`default_limits`] applies: twice the
-/// `CodecPrivateData` hex cap, so that cap (not the generic one) rejects an
-/// oversized value.
-const CODEC_PRIVATE_DATA_ATTRIBUTE_CAP: usize = 2 * MAX_CODEC_PRIVATE_DATA_HEX_LEN;
 
 // ---------------------------------------------------------------------------
 // Manifest wire constants
@@ -834,14 +814,10 @@ pub fn hex_decode(s: &str) -> Result<Vec<u8>> {
 // ---------------------------------------------------------------------------
 
 impl SmoothManifest {
-    /// Parse a client Manifest document (§2.2.2) into this structural model.
-    pub fn parse(xml: &str) -> Result<SmoothManifest> {
-        Self::parse_with_limits(xml, default_limits())
-    }
-
-    /// [`SmoothManifest::parse`] under caller-chosen input bounds; a document
-    /// past one fails with [`SmoothParseError::TooLarge`].
-    pub fn parse_with_limits(xml: &str, limits: XmlLimits) -> Result<SmoothManifest> {
+    /// Parse a client Manifest document (§2.2.2) into this structural model
+    /// under the caller's input bounds; a document past one fails with
+    /// [`SmoothParseError::TooLarge`].
+    pub fn parse(xml: &str, limits: XmlLimits) -> Result<SmoothManifest> {
         const EL: &str = "SmoothStreamingMedia";
         let root = read_tree::<Ns>(xml.as_bytes(), ELEMENT_ROOT, &limits)?;
 
@@ -1223,6 +1199,16 @@ fn write_stream_index(
 
 #[cfg(test)]
 mod tests {
+    fn test_limits() -> XmlLimits {
+        XmlLimits {
+            max_bytes: 4 << 20,
+            max_depth: 32,
+            max_elements: 100_000,
+            max_attribute_bytes: 2 * MAX_CODEC_PRIVATE_DATA_HEX_LEN,
+            max_attributes: 256,
+        }
+    }
+
     use super::*;
     use alloc::format;
     use broadcast_common::xml_chars::XmlLimit;
@@ -1241,7 +1227,7 @@ mod tests {
             );
             assert!(
                 matches!(
-                    SmoothManifest::parse(&skipped),
+                    SmoothManifest::parse(&skipped, test_limits()),
                     Err(SmoothParseError::Xml { .. })
                 ),
                 "skipped {bad:?}"
@@ -1251,7 +1237,7 @@ mod tests {
             );
             assert!(
                 matches!(
-                    SmoothManifest::parse(&between),
+                    SmoothManifest::parse(&between, test_limits()),
                     Err(SmoothParseError::Xml { .. })
                 ),
                 "between {bad:?}"
@@ -1274,7 +1260,7 @@ mod tests {
 
     #[test]
     fn parses_small_manifest_structure() {
-        let m = SmoothManifest::parse(SMALL_MANIFEST).expect("parse");
+        let m = SmoothManifest::parse(SMALL_MANIFEST, test_limits()).expect("parse");
         assert_eq!(m.major_version, 2);
         assert_eq!(m.minor_version, 0);
         assert_eq!(m.timescale, timescale(10_000_000));
@@ -1322,7 +1308,7 @@ mod tests {
                 <QualityLevel Index="0" Bitrate="1" FourCC="H264"/>
             </StreamIndex>
         </SmoothStreamingMedia>"#;
-        let m = SmoothManifest::parse(xml).expect("parse live manifest");
+        let m = SmoothManifest::parse(xml, test_limits()).expect("parse live manifest");
         assert!(m.is_live);
         assert_eq!(m.look_ahead_fragment_count, Some(2));
         assert_eq!(m.dvr_window_length, Some(600_000_000));
@@ -1332,7 +1318,7 @@ mod tests {
     fn missing_is_live_defaults_false() {
         let xml = r#"<SmoothStreamingMedia MajorVersion="2" MinorVersion="0" TimeScale="10000000">
         </SmoothStreamingMedia>"#;
-        let m = SmoothManifest::parse(xml).expect("parse");
+        let m = SmoothManifest::parse(xml, test_limits()).expect("parse");
         assert!(!m.is_live);
     }
 
@@ -1371,7 +1357,7 @@ mod tests {
     #[test]
     fn a1_repeat_r_is_one_based() {
         let xml = r#"<SmoothStreamingMedia MajorVersion="2" MinorVersion="0" TimeScale="100"><StreamIndex Type="video" Url="u"><QualityLevel Index="0" Bitrate="1" FourCC="H264"/><c t="0" d="100" r="3"/></StreamIndex></SmoothStreamingMedia>"#;
-        let m = SmoothManifest::parse(xml).unwrap();
+        let m = SmoothManifest::parse(xml, test_limits()).unwrap();
         assert_eq!(
             m.streams[0].enumerate_chunks().unwrap(),
             alloc::vec![(0, 100), (100, 100), (200, 100)]
@@ -1381,7 +1367,7 @@ mod tests {
     #[test]
     fn a1_repeat_r_zero_is_invalid() {
         let xml = r#"<SmoothStreamingMedia MajorVersion="2" MinorVersion="0" TimeScale="100"><StreamIndex Type="video" Url="u"><QualityLevel Index="0" Bitrate="1" FourCC="H264"/><c t="0" d="100" r="0"/></StreamIndex></SmoothStreamingMedia>"#;
-        let m = SmoothManifest::parse(xml).unwrap();
+        let m = SmoothManifest::parse(xml, test_limits()).unwrap();
         assert!(matches!(
             m.streams[0].enumerate_chunks().unwrap_err(),
             SmoothParseError::InvalidRepeatCount { r: 0 }
@@ -1391,7 +1377,7 @@ mod tests {
     #[test]
     fn a2_derives_duration_from_next_t() {
         let xml = r#"<SmoothStreamingMedia MajorVersion="2" MinorVersion="0" TimeScale="100"><StreamIndex Type="video" Url="u"><QualityLevel Index="0" Bitrate="1" FourCC="H264"/><c t="0"/><c t="100"/><c t="200" d="100"/></StreamIndex></SmoothStreamingMedia>"#;
-        let m = SmoothManifest::parse(xml).unwrap();
+        let m = SmoothManifest::parse(xml, test_limits()).unwrap();
         assert_eq!(
             m.streams[0].enumerate_chunks().unwrap(),
             alloc::vec![(0, 100), (100, 100), (200, 100)]
@@ -1401,7 +1387,7 @@ mod tests {
     #[test]
     fn a2_missing_duration_reports_index() {
         let xml = r#"<SmoothStreamingMedia MajorVersion="2" MinorVersion="0" TimeScale="100"><StreamIndex Type="video" Url="u"><QualityLevel Index="0" Bitrate="1" FourCC="H264"/><c t="0"/></StreamIndex></SmoothStreamingMedia>"#;
-        let m = SmoothManifest::parse(xml).unwrap();
+        let m = SmoothManifest::parse(xml, test_limits()).unwrap();
         assert!(matches!(
             m.streams[0].enumerate_chunks().unwrap_err(),
             SmoothParseError::MissingDuration { index: 0 }
@@ -1411,7 +1397,7 @@ mod tests {
     #[test]
     fn a2_non_monotonic_time_reports_error() {
         let xml = r#"<SmoothStreamingMedia MajorVersion="2" MinorVersion="0" TimeScale="100"><StreamIndex Type="video" Url="u"><QualityLevel Index="0" Bitrate="1" FourCC="H264"/><c t="100"/><c t="50" d="10"/></StreamIndex></SmoothStreamingMedia>"#;
-        let m = SmoothManifest::parse(xml).unwrap();
+        let m = SmoothManifest::parse(xml, test_limits()).unwrap();
         assert!(matches!(
             m.streams[0].enumerate_chunks().unwrap_err(),
             SmoothParseError::NonMonotonicTime { .. }
@@ -1422,7 +1408,10 @@ mod tests {
         let xml = alloc::format!(
             r#"<SmoothStreamingMedia MajorVersion="2" MinorVersion="0" TimeScale="100"><StreamIndex Type="video" Url="u"><QualityLevel Index="0" Bitrate="1" FourCC="H264"/>{chunks}</StreamIndex></SmoothStreamingMedia>"#
         );
-        SmoothManifest::parse(&xml).unwrap().streams.remove(0)
+        SmoothManifest::parse(&xml, test_limits())
+            .unwrap()
+            .streams
+            .remove(0)
     }
 
     #[test]
@@ -1481,18 +1470,18 @@ mod tests {
             let xml = format!(
                 r#"<SmoothStreamingMedia><Protection><ProtectionHeader SystemID="x">{body}</ProtectionHeader></Protection></SmoothStreamingMedia>"#
             );
-            let m = SmoothManifest::parse(&xml).unwrap();
+            let m = SmoothManifest::parse(&xml, test_limits()).unwrap();
             assert_eq!(m.protection.unwrap().header.unwrap(), expected);
         }
         let m = SmoothManifest::new(vec![]).with_protection("a&b\r\nc");
         let xml = m.to_xml().unwrap();
-        let m2 = SmoothManifest::parse(&xml).unwrap();
+        let m2 = SmoothManifest::parse(&xml, test_limits()).unwrap();
         assert_eq!(m2.protection.unwrap().header.unwrap(), "a&b\r\nc");
     }
 
     #[test]
     fn enumerate_chunks_matches_fixture_timeline() {
-        let m = SmoothManifest::parse(SMALL_MANIFEST).unwrap();
+        let m = SmoothManifest::parse(SMALL_MANIFEST, test_limits()).unwrap();
         let chunks = m.streams[0].enumerate_chunks().unwrap();
         assert_eq!(
             chunks,
@@ -1504,7 +1493,7 @@ mod tests {
 
     #[test]
     fn resolve_fragment_url_substitutes_tokens() {
-        let m = SmoothManifest::parse(SMALL_MANIFEST).unwrap();
+        let m = SmoothManifest::parse(SMALL_MANIFEST, test_limits()).unwrap();
         let video = &m.streams[0];
         let resolved = video.resolve_fragment_url(500_000, 20_000_000);
         assert_eq!(resolved, "QualityLevels(500000)/Fragments(video=20000000)");
@@ -1520,7 +1509,7 @@ mod tests {
                 <c d="1" r="4000000000"/>
             </StreamIndex>
         </SmoothStreamingMedia>"#;
-        let m = SmoothManifest::parse(xml).expect("XML shape itself parses");
+        let m = SmoothManifest::parse(xml, test_limits()).expect("XML shape itself parses");
         let err = m.streams[0].enumerate_chunks().unwrap_err();
         assert!(matches!(err, SmoothParseError::ChunkRunTooLong { .. }));
     }
@@ -1547,7 +1536,7 @@ mod tests {
                 </StreamIndex>
             </SmoothStreamingMedia>"#
         );
-        let err = SmoothManifest::parse(&xml).unwrap_err();
+        let err = SmoothManifest::parse(&xml, test_limits()).unwrap_err();
         assert!(matches!(
             err,
             SmoothParseError::CodecPrivateDataTooLong { .. }
@@ -1589,20 +1578,21 @@ mod tests {
 
     #[test]
     fn unterminated_tag_is_error_not_panic() {
-        let err = SmoothManifest::parse("<SmoothStreamingMedia MajorVersion=\"2\"").unwrap_err();
+        let err = SmoothManifest::parse("<SmoothStreamingMedia MajorVersion=\"2\"", test_limits())
+            .unwrap_err();
         assert!(matches!(err, SmoothParseError::Xml { .. }));
     }
 
     #[test]
     fn wrong_root_element_is_error() {
-        let err = SmoothManifest::parse("<NotSmooth/>").unwrap_err();
+        let err = SmoothManifest::parse("<NotSmooth/>", test_limits()).unwrap_err();
         assert!(matches!(err, SmoothParseError::UnexpectedElement { .. }));
     }
 
     #[test]
     fn empty_input_is_error() {
         assert!(matches!(
-            SmoothManifest::parse("").unwrap_err(),
+            SmoothManifest::parse("", test_limits()).unwrap_err(),
             SmoothParseError::Xml { .. }
         ));
     }
@@ -1615,7 +1605,7 @@ mod tests {
                 <QualityLevel Index="0" FourCC="H264"/>
             </StreamIndex>
         </SmoothStreamingMedia>"#;
-        let err = SmoothManifest::parse(xml).unwrap_err();
+        let err = SmoothManifest::parse(xml, test_limits()).unwrap_err();
         assert!(matches!(
             err,
             SmoothParseError::MissingAttribute {
@@ -1630,7 +1620,7 @@ mod tests {
         let xml = r#"<SmoothStreamingMedia MajorVersion="2" MinorVersion="0" TimeScale="10000000">
             <StreamIndex Type="bogus" Url="x"/>
         </SmoothStreamingMedia>"#;
-        let err = SmoothManifest::parse(xml).unwrap_err();
+        let err = SmoothManifest::parse(xml, test_limits()).unwrap_err();
         assert!(matches!(
             err,
             SmoothParseError::InvalidAttributeValue {
@@ -1645,6 +1635,7 @@ mod tests {
     fn absent_time_scale_resolves_to_the_smooth_default() {
         let m = SmoothManifest::parse(
             "<SmoothStreamingMedia><StreamIndex Type=\"video\" Url=\"u\"/></SmoothStreamingMedia>",
+            test_limits(),
         )
         .expect("parse");
         assert_eq!(m.timescale, SMOOTH_DEFAULT_TIMESCALE);
@@ -1656,7 +1647,7 @@ mod tests {
     fn present_zero_time_scale_is_a_typed_error() {
         let root = "<SmoothStreamingMedia TimeScale=\"0\"/>";
         assert_eq!(
-            SmoothManifest::parse(root),
+            SmoothManifest::parse(root, test_limits()),
             Err(SmoothParseError::InvalidAttributeValue {
                 element: "SmoothStreamingMedia",
                 attr: "TimeScale",
@@ -1665,7 +1656,7 @@ mod tests {
         );
         let stream = "<SmoothStreamingMedia><StreamIndex Type=\"video\" Url=\"u\" TimeScale=\"0\"/></SmoothStreamingMedia>";
         assert_eq!(
-            SmoothManifest::parse(stream),
+            SmoothManifest::parse(stream, test_limits()),
             Err(SmoothParseError::InvalidAttributeValue {
                 element: "StreamIndex",
                 attr: "TimeScale",
@@ -1687,7 +1678,7 @@ mod tests {
         ];
         for input in inputs {
             // The only assertion is that this doesn't panic; any Result is fine.
-            let _ = SmoothManifest::parse(input);
+            let _ = SmoothManifest::parse(input, test_limits());
         }
     }
 

@@ -209,44 +209,20 @@ pub fn read_attributes_checked<E>(
     Ok(out)
 }
 
-/// Largest XML document the pull parsers accept, in bytes.
-pub const MAX_XML_BYTES: usize = 4 * 1024 * 1024;
-/// Deepest element nesting the pull parsers accept.
-pub const MAX_XML_DEPTH: usize = 32;
-/// Most elements (of any namespace) the pull parsers accept in one document.
-pub const MAX_XML_ELEMENTS: usize = 100_000;
-/// Longest single attribute value the pull parsers accept, in bytes.
-pub const MAX_XML_ATTRIBUTE_BYTES: usize = 8 * 1024;
-/// Most attributes the pull parsers accept on one element.
-pub const MAX_XML_ATTRIBUTES: usize = 256;
-
 /// Hostile-input bounds for a document read from a server the caller does not
-/// control; `Default` is the `MAX_XML_*` constants.
+/// control. The caller supplies every number.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
 pub struct XmlLimits {
-    /// See [`MAX_XML_BYTES`].
+    /// Largest document, in bytes.
     pub max_bytes: usize,
-    /// See [`MAX_XML_DEPTH`].
+    /// Deepest element nesting.
     pub max_depth: usize,
-    /// See [`MAX_XML_ELEMENTS`].
+    /// Most elements (of any namespace) in one document.
     pub max_elements: usize,
-    /// See [`MAX_XML_ATTRIBUTE_BYTES`].
+    /// Longest single attribute value, in bytes.
     pub max_attribute_bytes: usize,
-    /// See [`MAX_XML_ATTRIBUTES`].
+    /// Most attributes on one element.
     pub max_attributes: usize,
-}
-
-impl Default for XmlLimits {
-    fn default() -> Self {
-        Self {
-            max_bytes: MAX_XML_BYTES,
-            max_depth: MAX_XML_DEPTH,
-            max_elements: MAX_XML_ELEMENTS,
-            max_attribute_bytes: MAX_XML_ATTRIBUTE_BYTES,
-            max_attributes: MAX_XML_ATTRIBUTES,
-        }
-    }
 }
 
 /// Which bound of [`XmlLimits`] was exceeded.

@@ -45,6 +45,7 @@ fn av_plays_every_sample_of_both_tracks_in_the_recorded_order() {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     host.serve_dir("av");
     host.run_until(|o| o.iter().any(is_ended));
@@ -60,6 +61,7 @@ fn av_announces_one_track_per_stream_numbered_from_one() {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     host.serve_dir("av");
     host.run_until(|o| o.iter().any(is_ended));
@@ -88,6 +90,7 @@ fn timestamps_are_rebased_onto_the_fragment_start_not_restarted_per_fragment() {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     host.serve_dir("av-low");
     host.run_until(|o| o.iter().any(is_fatal));
@@ -112,6 +115,7 @@ fn av_low_ends_fatally_when_the_fourth_chunk_has_no_fragment() {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     host.serve_dir("av-low");
     host.run_until(|o| o.iter().any(is_fatal));
@@ -136,6 +140,7 @@ fn a_manifest_with_a_protection_element_is_fatal_and_fetches_no_fragment() {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     host.route("Manifest", vec![Reply::Body(text.into_bytes())]);
     host.run();
@@ -153,6 +158,7 @@ fn a_piff_encrypted_fragment_is_fatal() {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     host.serve_dir("av");
     host.route(
@@ -170,6 +176,7 @@ fn only_the_first_video_quality_is_offered_and_chosen_by_default() {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     host.serve_dir("av");
     host.run_until(|o| o.iter().any(is_ended));

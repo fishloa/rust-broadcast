@@ -5,21 +5,27 @@
 //! Run with `cargo run -p broadcast-smooth --example parse_manifest`.
 
 use broadcast_common::bounded::{Limit, read_file_bounded_string};
-use broadcast_smooth::SmoothManifest;
+use broadcast_common::xml_chars::XmlLimits;
+use broadcast_smooth::{MAX_CODEC_PRIVATE_DATA_HEX_LEN, SmoothManifest};
 
-/// A whole Smooth client Manifest, bounded by the ceiling the XML reader
-/// accepts for any manifest this crate parses.
-const MANIFEST_LIMIT: Limit = Limit::new(
-    "Smooth manifest",
-    broadcast_common::xml_chars::MAX_XML_BYTES as u64,
-);
+const MAX_MANIFEST_BYTES: usize = 4 << 20;
+
+const MANIFEST_LIMIT: Limit = Limit::new("Smooth manifest", MAX_MANIFEST_BYTES as u64);
+
+const XML_LIMITS: XmlLimits = XmlLimits {
+    max_bytes: MAX_MANIFEST_BYTES,
+    max_depth: 32,
+    max_elements: 100_000,
+    max_attribute_bytes: 2 * MAX_CODEC_PRIVATE_DATA_HEX_LEN,
+    max_attributes: 256,
+};
 
 fn main() {
     let path = test_fixtures::path("smooth/av/Manifest");
     let xml = read_file_bounded_string(&path, MANIFEST_LIMIT)
         .expect("read the committed Smooth manifest fixture");
 
-    let manifest = SmoothManifest::parse(&xml).expect("valid client manifest");
+    let manifest = SmoothManifest::parse(&xml, XML_LIMITS).expect("valid client manifest");
     println!(
         "version {}.{} timescale {} duration {:?} live {}",
         manifest.major_version,
@@ -48,7 +54,7 @@ fn main() {
     }
 
     assert_eq!(
-        SmoothManifest::parse(&manifest.to_xml().expect("render")).expect("re-parse"),
+        SmoothManifest::parse(&manifest.to_xml().expect("render"), XML_LIMITS).expect("re-parse"),
         manifest,
         "the model round-trips through the serializer"
     );
