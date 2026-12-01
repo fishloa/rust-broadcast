@@ -11,7 +11,7 @@
 //! [`SeqNo`] is the one sequence-number type in the crate: the ACK's Last
 //! Acknowledged Packet Sequence Number and the NAK/DROPREQ loss-list endpoints
 //! are the same 31-bit sequence space, so all of them are a [`SeqNo`]. The wrap
-//! arithmetic is [`broadcast_common::seq`] (31 bits), never `wrapping_add` or
+//! arithmetic is [`broadcast_common::modular`] (31 bits), never `wrapping_add` or
 //! `abs_diff` on a raw integer.
 //!
 //! [`AckNumber`] is deliberately *not* a [`SeqNo`]: the ACK/ACKACK
