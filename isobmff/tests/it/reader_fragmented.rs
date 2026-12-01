@@ -1536,3 +1536,86 @@ fn a_fragment_whose_data_precedes_its_moof_plays_every_sample() {
     }
     assert_eq!(by_track, expected, "every sample, byte for byte");
 }
+
+/// `data_before_moof_shape` with an unrelated `mdat` between the data and its
+/// `moof`, so the runs address an `mdat` earlier than the one just before the
+/// `moof`.
+fn data_two_mdats_before_moof_shape(bytes: &[u8]) -> Option<Vec<u8>> {
+    let (moof_start, _, _, mdat_start, mdat_end) = first_fragment(bytes)?;
+    let shaped = data_before_moof_shape(bytes)?;
+    let data_end = moof_start + (mdat_end - mdat_start);
+    let mut other = Vec::new();
+    other.extend_from_slice(&u32::try_from(8 + 16).ok()?.to_be_bytes());
+    other.extend_from_slice(b"mdat");
+    other.extend_from_slice(&[0xEE; 16]);
+    let mut out = shaped[..data_end].to_vec();
+    out.extend_from_slice(&other);
+    out.extend_from_slice(&shaped[data_end..]);
+    Some(out)
+}
+
+fn samples_by_track(outcome: &Outcome, file: &[u8]) -> BTreeMap<u32, Vec<Vec<u8>>> {
+    let mut by_track: BTreeMap<u32, Vec<Vec<u8>>> = BTreeMap::new();
+    for sample in &outcome.samples {
+        let at = usize::try_from(sample.offset).expect("offset");
+        let end = at + usize::try_from(sample.size).expect("size");
+        by_track
+            .entry(sample.track.value())
+            .or_default()
+            .push(file[at..end].to_vec());
+    }
+    by_track
+}
+
+/// #4318 item 4: a `moof` whose absolute `base_data_offset` names an `mdat`
+/// earlier than the one just before it resolves against the bounded record of
+/// earlier payloads, and plays every sample the one-`mdat` shape plays. With
+/// the caller's bound at 1 the older payload is forgotten and the run is
+/// reported as damage, so the record never grows past the bound.
+#[test]
+fn a_fragment_addressing_an_older_mdat_plays_within_the_callers_bound() {
+    let bytes = test_fixtures::read("mp4/h264-aac-frag.mp4");
+    let near = data_before_moof_shape(&bytes).expect("near shape");
+    let far = data_two_mdats_before_moof_shape(&bytes).expect("far shape");
+    let want = samples_by_track(
+        &drive(&near, config(&near, SampleOrder::File)).expect("near drive"),
+        &near,
+    );
+    assert!(!want.is_empty());
+    let outcome = drive(&far, config(&far, SampleOrder::File)).expect("far drive");
+    assert!(outcome.damages.is_empty(), "{:?}", outcome.damages);
+    assert_eq!(samples_by_track(&outcome, &far), want);
+
+    let mut limits = test_harness::isobmff_limits();
+    limits.max_mdat_ranges_per_fragment = 1;
+    let bounded = ReaderConfig::new(limits)
+        .with_total_len(Some(far.len() as u64))
+        .with_order(SampleOrder::File);
+    let outcome = drive(&far, bounded).expect("bounded drive");
+    assert!(outcome.samples.is_empty());
+    assert!(
+        outcome
+            .damages
+            .iter()
+            .any(|damage| matches!(damage.what(), "malformed-fragment" | "truncated-fragment")),
+        "{:?}",
+        outcome.damages
+    );
+}
+
+/// #4318 item 5: on a forward-only source the older `mdat` has been streamed
+/// past, so the fragment is reported with its own damage (its data lies behind
+/// the position), not as a malformed fragment.
+#[test]
+fn a_forward_only_fragment_whose_data_lies_behind_is_reported_as_such() {
+    let bytes = test_fixtures::read("mp4/h264-aac-frag.mp4");
+    let far = data_two_mdats_before_moof_shape(&bytes).expect("far shape");
+    let forward = config(&far, SampleOrder::File).with_source(Source::ForwardOnly);
+    let outcome = drive(&far, forward).expect("forward drive");
+    assert!(outcome.samples.is_empty());
+    let whats: Vec<&str> = outcome.damages.iter().map(|d| d.what()).collect();
+    assert!(
+        whats.contains(&"fragment-data-behind-position") && !whats.contains(&"malformed-fragment"),
+        "{whats:?}"
+    );
+}

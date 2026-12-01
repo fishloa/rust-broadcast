@@ -1249,6 +1249,12 @@ pub enum Warning {
         /// Absolute offset of the truncated fragment box.
         offset: u64,
     },
+    /// A `moof` addresses sample data in an `mdat` the forward-only source has
+    /// already streamed past; the fragment is dropped.
+    FragmentDataBehindPosition {
+        /// Absolute offset of the `moof`.
+        offset: u64,
+    },
     /// A `moof` in the middle of the file was malformed; the walk continued
     /// with the next fragment.
     MalformedFragment {
@@ -1319,6 +1325,7 @@ impl Warning {
             Self::ZeroMovieTimescale { .. } => "zero-movie-timescale",
             Self::TruncatedMdat { .. } => "truncated-mdat",
             Self::TruncatedFragment { .. } => "truncated-fragment",
+            Self::FragmentDataBehindPosition { .. } => "fragment-data-behind-position",
             Self::MalformedFragment { .. } => "malformed-fragment",
             Self::TrailingBytes { .. } => "trailing-bytes",
             Self::Resynchronised { .. } => "resynchronised",
@@ -1346,6 +1353,7 @@ impl Warning {
             | Self::TruncatedMdat { offset }
             | Self::TruncatedFragment { offset }
             | Self::MalformedFragment { offset }
+            | Self::FragmentDataBehindPosition { offset }
             | Self::TrailingBytes { offset, .. }
             | Self::Resynchronised { offset }
             | Self::SynthesizedBox { offset, .. }
@@ -1671,6 +1679,8 @@ pub struct Reader {
     index: crate::frag_layout::FragmentIndex,
     between: Vec<crate::box_support::OpaqueBox>,
     last_mdat: Option<MdatRange>,
+    earlier_mdats: alloc::collections::VecDeque<MdatRange>,
+    behind_claimed: u64,
     subsegment_index: Option<crate::index_boxes::SubsegmentIndexBox>,
     level_assignment: Option<crate::index_boxes::LevelAssignmentBox>,
     seek: Option<SeekRequest>,
@@ -1729,6 +1739,8 @@ impl Reader {
             index: crate::frag_layout::FragmentIndex::default(),
             between: Vec::new(),
             last_mdat: None,
+            earlier_mdats: alloc::collections::VecDeque::new(),
+            behind_claimed: 0,
             subsegment_index: None,
             level_assignment: None,
             seek: None,
@@ -1925,6 +1937,7 @@ impl Reader {
         self.last_fragment = None;
         self.between.clear();
         self.last_mdat = None;
+        self.earlier_mdats.clear();
         self.pending = None;
         self.pos = unit_end;
         self.highest_requested = unit_end;
@@ -2353,6 +2366,7 @@ impl Reader {
         self.pending = None;
         self.fragments.clear();
         self.last_mdat = None;
+        self.earlier_mdats.clear();
         self.ready = None;
         self.last_fragment = None;
         self.deferred_warning = None;
@@ -3057,6 +3071,7 @@ impl Reader {
             self.saw_mdat = true;
             let payload = offset.saturating_add(header.header_size() as u64);
             self.last_mdat = Some(MdatRange::new(payload, end));
+            self.remember_mdat(MdatRange::new(payload, end));
             self.push_mdat_range(MdatRange::new(payload, end))?;
         } else if header.box_type.is(&crate::segments::IMDA) {
             self.saw_mdat = true;
@@ -3064,6 +3079,7 @@ impl Reader {
                 (header.header_size() + crate::segments::IMDA_IDENTIFIER_LEN) as u64,
             );
             self.last_mdat = Some(MdatRange::new(payload, end));
+            self.remember_mdat(MdatRange::new(payload, end));
             self.push_mdat_range(MdatRange::new(payload, end))?;
             let head = ByteRange {
                 offset,
@@ -3105,6 +3121,42 @@ impl Reader {
     /// Hand one `mdat`/`imda` payload range to every queued fragment. A
     /// fragment already holding the caller's maximum is ended first with what
     /// it has, so a run of empty `mdat`s cannot grow it without bound.
+    /// Record an `mdat` payload for fragments that address data further back
+    /// than the `mdat` just before them, within the caller's
+    /// `max_mdat_ranges_per_fragment`; the oldest is forgotten first.
+    fn remember_mdat(&mut self, range: MdatRange) {
+        let cap =
+            usize::try_from(self.config.limits.max_mdat_ranges_per_fragment).unwrap_or(usize::MAX);
+        if cap == 0 {
+            return;
+        }
+        while self.earlier_mdats.len() >= cap {
+            self.earlier_mdats.pop_front();
+        }
+        self.earlier_mdats.push_back(range);
+    }
+
+    /// The payloads a fragment's runs may address once the `mdat`s recorded
+    /// before it are added to those it holds, in file order. `None` when no
+    /// recorded payload is new to it.
+    fn with_earlier_mdats(&self, state: &FragmentState) -> Option<Vec<MdatRange>> {
+        let first = state.mdats.first().map(MdatRange::start);
+        let earlier: Vec<MdatRange> = self
+            .earlier_mdats
+            .iter()
+            .copied()
+            .filter(|range| {
+                range.end() <= state.offset && first.is_none_or(|at| range.start() < at)
+            })
+            .collect();
+        if earlier.is_empty() {
+            return None;
+        }
+        let mut all = earlier;
+        all.extend_from_slice(&state.mdats);
+        Some(all)
+    }
+
     fn push_mdat_range(&mut self, range: MdatRange) -> Result<()> {
         let cap =
             usize::try_from(self.config.limits.max_mdat_ranges_per_fragment).unwrap_or(usize::MAX);
@@ -3699,7 +3751,41 @@ impl Reader {
         {
             self.fragment_resolutions += 1;
         }
-        let resolved = match self.resolve_fragment(&state, moof, partial) {
+        let first = self.resolve_fragment(&state, &state.mdats, moof, partial);
+        let incomplete = match &first {
+            Ok(resolved) => resolved.truncated,
+            Err(_) => true,
+        };
+        if incomplete
+            && unresolved == Unresolved::Fail
+            && let Some(all) = self.with_earlier_mdats(&state)
+            && let Ok(resolved) = self.resolve_fragment(&state, &all, moof, false)
+        {
+            if self.config.source == Source::ForwardOnly {
+                self.warn(Warning::FragmentDataBehindPosition {
+                    offset: state.offset,
+                });
+                return Ok(());
+            }
+            let claimed: u64 = resolved
+                .samples
+                .iter()
+                .map(|sample| u64::from(sample.size))
+                .sum();
+            let allowance = self.config.total_len.unwrap_or_else(|| {
+                self.earlier_mdats
+                    .iter()
+                    .map(MdatRange::end)
+                    .max()
+                    .unwrap_or(0)
+            });
+            let total = self.behind_claimed.saturating_add(claimed);
+            if total <= allowance {
+                self.behind_claimed = total;
+                return self.accept_resolved(&state, moof, resolved);
+            }
+        }
+        let resolved = match first {
             Ok(resolved) => resolved,
             Err(err) => {
                 if unresolved == Unresolved::Keep {
@@ -3723,6 +3809,16 @@ impl Reader {
                 return Err(err);
             }
         };
+        self.accept_resolved(&state, moof, resolved)
+    }
+
+    /// Queue a fragment whose runs resolved.
+    fn accept_resolved(
+        &mut self,
+        state: &FragmentState,
+        moof: &MovieFragmentBox,
+        resolved: ResolvedFragment,
+    ) -> Result<()> {
         for traf in &moof.traf {
             let track_id = traf.tfhd.track_id;
             if !self.tracks.iter().any(|info| info.track_id == track_id) {
@@ -3761,12 +3857,13 @@ impl Reader {
     fn resolve_fragment(
         &self,
         state: &FragmentState,
+        mdats: &[MdatRange],
         moof: &MovieFragmentBox,
         partial: bool,
     ) -> Result<ResolvedFragment> {
         // The fragment's own media: a sample must live inside one of these
         // payloads, so non-overlapping samples cannot total more than they do.
-        let budget = state.mdats.iter().fold(0u64, |total, range| {
+        let budget = mdats.iter().fold(0u64, |total, range| {
             total.saturating_add(range.end().saturating_sub(range.start()))
         });
         let mut copied_bytes = 0u64;
@@ -3818,7 +3915,7 @@ impl Reader {
                 state.offset,
                 moof,
                 track_id,
-                &state.mdats,
+                mdats,
                 budget,
                 &mut copied_bytes,
                 location,
