@@ -11,7 +11,11 @@ const OVERLAPPING_NEGATIVE_REPEAT: &str = r#"<MPD xmlns="urn:mpeg:dash:schema:mp
 
 #[test]
 fn negative_repeat_cut_by_next_t_ends_where_the_next_run_starts() {
-    let mpd = Mpd::parse(OVERLAPPING_NEGATIVE_REPEAT.as_bytes()).unwrap();
+    let mpd = Mpd::parse(
+        OVERLAPPING_NEGATIVE_REPEAT.as_bytes(),
+        &test_harness::limits::dash(),
+    )
+    .unwrap();
     let planned = plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::default()).unwrap();
     let plan = &planned.plan;
     let first = plan.get(0).unwrap().unwrap();

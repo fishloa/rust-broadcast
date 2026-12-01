@@ -1306,6 +1306,10 @@ pub struct Config {
     /// retried. [`Config::max_manifest_bytes`] still bounds the response body
     /// before it reaches the parser.
     pub hls_limits: broadcast_hls::limits::Limits,
+    /// DASH: the MPD parse bounds the sans-IO engine enforces
+    /// (`broadcast_dash::limits::Limits`); [`Config::max_manifest_bytes`]
+    /// replaces its `max_bytes`.
+    pub dash_limits: dash_runtime::limits::Limits,
     /// HLS pull: the memory and pacing bounds of the `hls-runtime` engine (pending key and demux
     /// bytes, error queue, init slots and size, diagnostic memory, reload cadence, demux piece).
     pub hls_bounds: hls_runtime::client::ClientBounds,
@@ -1533,6 +1537,7 @@ impl Config {
             max_manifest_bytes: limits.max_manifest_bytes,
             max_segment_bytes: limits.max_segment_bytes,
             hls_limits: engines.hls_limits,
+            dash_limits: engines.dash_limits,
             hls_bounds: engines.hls_bounds,
             isobmff_limits: engines.isobmff_limits,
             rtsp_limits: engines.rtsp_limits,
@@ -1814,6 +1819,7 @@ impl core::fmt::Debug for Config {
             .field("max_manifest_bytes", &self.max_manifest_bytes)
             .field("max_segment_bytes", &self.max_segment_bytes)
             .field("hls_limits", &self.hls_limits)
+            .field("dash_limits", &self.dash_limits)
             .field("hls_bounds", &self.hls_bounds)
             .field("request_timeout", &self.request_timeout)
             .field("segment_timeout", &self.segment_timeout)

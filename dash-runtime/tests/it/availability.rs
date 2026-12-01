@@ -39,7 +39,8 @@ fn dynamic_mpd(
            <Representation id="v" bandwidth="1"><SegmentTemplate timescale="{ts}" duration="{d}"{ato} media="$Number$.m4s"/></Representation>
            </AdaptationSet></Period></MPD>"#
     );
-    Mpd::parse(xml.as_bytes()).unwrap_or_else(|e| panic!("{e}\n{xml}"))
+    Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+        .unwrap_or_else(|e| panic!("{e}\n{xml}"))
 }
 
 #[test]
@@ -228,7 +229,11 @@ const AVAILABILITY_PAST_TIMESTAMP_RANGE: &str = r#"<MPD xmlns="urn:mpeg:dash:sch
 
 #[test]
 fn availability_past_the_timestamp_range_saturates_instead_of_vanishing() {
-    let m = Mpd::parse(AVAILABILITY_PAST_TIMESTAMP_RANGE.as_bytes()).unwrap();
+    let m = Mpd::parse(
+        AVAILABILITY_PAST_TIMESTAMP_RANGE.as_bytes(),
+        &test_harness::limits::dash(),
+    )
+    .unwrap();
     let p = plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::default()).unwrap();
     let first = p.plan.get(0).unwrap().unwrap();
     let second = p.plan.get(1).unwrap().unwrap();

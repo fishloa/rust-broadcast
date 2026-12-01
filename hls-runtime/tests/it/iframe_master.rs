@@ -144,7 +144,7 @@ fn iframe_master_typed_fields() {
     let text = origin
         .master_playlist_with_iframes("media.m3u8", "iframe.m3u8")
         .expect("master");
-    let parsed = MasterPlaylist::parse(&text).expect("parse master");
+    let parsed = MasterPlaylist::parse(&text, &test_harness::limits::hls()).expect("parse master");
     assert_eq!(parsed.iframe_variants.len(), 1);
     let iv = &parsed.iframe_variants[0];
     assert_eq!(iv.bandwidth, independent_peak(&entries) as u32);
@@ -283,7 +283,7 @@ fn iframe_master_survives_eviction() {
     let text = origin
         .master_playlist_with_iframes("media.m3u8", "iframe.m3u8")
         .expect("master");
-    let parsed = MasterPlaylist::parse(&text).expect("parse");
+    let parsed = MasterPlaylist::parse(&text, &test_harness::limits::hls()).expect("parse");
     let iv = &parsed.iframe_variants[0];
     assert_eq!(iv.bandwidth, independent_peak(&entries) as u32);
     assert_eq!(iv.average_bandwidth, Some(independent_mean(&entries)));
@@ -449,7 +449,7 @@ fn iframe_variant_codecs_stay_with_the_first_video_track() {
     let text = origin
         .master_playlist_with_iframes("media.m3u8", "iframe.m3u8")
         .expect("master");
-    let parsed = MasterPlaylist::parse(&text).expect("parse master");
+    let parsed = MasterPlaylist::parse(&text, &test_harness::limits::hls()).expect("parse master");
     let iframe = parsed
         .iframe_variants
         .first()

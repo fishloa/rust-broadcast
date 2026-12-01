@@ -291,7 +291,8 @@ pub(crate) async fn assert_dash_continues_across_a_reconnect(
         xml[at..].split('>').next().expect("tag").to_string()
     };
     assert_eq!(period(&before), "<Period id=\"0\" start=\"PT0S\"");
-    let parsed = broadcast_dash::Mpd::parse(after.as_bytes()).expect("MPD parses");
+    let parsed = broadcast_dash::Mpd::parse(after.as_bytes(), &test_harness::limits::dash())
+        .expect("MPD parses");
     assert_eq!(parsed.periods.len(), 2, "{after}");
     let (replaced, continued) = (&parsed.periods[0], &parsed.periods[1]);
     assert_eq!(replaced.id.as_deref(), Some("0"), "{after}");
@@ -352,6 +353,13 @@ pub(crate) async fn assert_dash_continues_across_a_reconnect(
     );
 }
 
+/// Held for writing by a test that spawns processes in a loop and for reading by
+/// every helper that creates a recorder on a directory a previous recorder has
+/// just released. A spawn copies the descriptor table before closing the
+/// close-on-exec descriptors, so it can hold that released lock file for a
+/// moment and refuse the next recorder with `Locked` (#4516).
+pub(crate) static PROCESS_SPAWN_FENCE: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
 /// Record `segments` (Trunk sequence number, fill byte) as one run of the
 /// archive `name` under `root`, numbered `offset` above the Trunk, the way a
 /// route's recorder would; an fMP4 archive gets the init `INIT` first.
@@ -365,6 +373,9 @@ pub(crate) fn record_archive_run(
     use media_plane::ids::SegmentSeq;
     use media_plane::trunk::{SegmentEntry, Trunk};
 
+    let _no_spawn = PROCESS_SPAWN_FENCE
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let config = crate::dvr::DvrConfig::default()
         .with_enabled(true)
         .with_archive_root(root.to_string_lossy().into_owned())

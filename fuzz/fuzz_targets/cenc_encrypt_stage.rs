@@ -1,6 +1,6 @@
 #![no_main]
 
-use broadcast_core::stage::{Stage, Instant};
+use broadcast_core::stage::{Instant, Stage};
 use libfuzzer_sys::fuzz_target;
 use transmux::cenc_encrypt::{CencEncryptStage, EncryptConfig, IvGen, SubsamplePolicy};
 use transmux::mux_stage::MuxInput;

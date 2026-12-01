@@ -1292,6 +1292,20 @@ impl Stage for StreamingFlvDemux {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn timestamp_unroll_resolves_the_half_range_tie_forward() {
+        let half: u32 = 1 << 31;
+        let mut unroll = super::TimestampUnroll::default();
+        assert_eq!(unroll.unroll(0), 0);
+        assert_eq!(unroll.unroll(half), i64::from(half));
+        let mut unroll = super::TimestampUnroll::default();
+        unroll.unroll(0);
+        assert_eq!(unroll.unroll(half - 1), i64::from(half) - 1);
+        let mut unroll = super::TimestampUnroll::default();
+        unroll.unroll(0);
+        assert_eq!(unroll.unroll(half + 1), i64::from(half) + 1 - (1 << 32));
+    }
+
     use super::*;
     use alloc::vec;
     use broadcast_core::Serialize;

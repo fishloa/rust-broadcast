@@ -87,7 +87,8 @@ fn every_supported_iso_example_parses_with_the_independent_element_counts() {
         if UNSUPPORTED_SIXTH_EDITION.contains(&name.as_str()) {
             continue;
         }
-        let mpd = Mpd::parse(xml.as_bytes()).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let mpd = Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
         let (periods, sets, reps) = independent_counts(xml);
         let got_sets: usize = mpd.periods.iter().map(|p| p.adaptation_sets.len()).sum();
         let got_reps: usize = mpd
@@ -112,10 +113,11 @@ fn the_sixth_edition_segment_timeline_pattern_example_is_rejected_not_guessed() 
             .iter()
             .find(|(n, _)| n == name)
             .unwrap_or_else(|| panic!("{name} missing from the corpus"));
-        let rejected_at_parse = Mpd::parse(xml.as_bytes()).is_err();
-        let rejected_at_plan = Mpd::parse(xml.as_bytes()).is_ok_and(|mpd| {
-            plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::default()).is_err()
-        });
+        let rejected_at_parse = Mpd::parse(xml.as_bytes(), &test_harness::limits::dash()).is_err();
+        let rejected_at_plan =
+            Mpd::parse(xml.as_bytes(), &test_harness::limits::dash()).is_ok_and(|mpd| {
+                plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::default()).is_err()
+            });
         assert!(
             rejected_at_parse || rejected_at_plan,
             "{name}: a Pattern timeline must be rejected, not guessed"

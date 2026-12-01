@@ -124,7 +124,11 @@ fn main() {
         Url::parse(PLAYLIST_URL).expect("playlist URL"),
         core::num::NonZeroUsize::MAX,
         TS_LIMITS,
-        broadcast_hls::limits::Limits::default(),
+        broadcast_hls::limits::Limits {
+            max_playlist_bytes: 4 << 20,
+            max_segments: 1_000_000,
+            max_segment_bytes: 64 << 20,
+        },
         bounds(),
         isobmff_limits(),
     ));

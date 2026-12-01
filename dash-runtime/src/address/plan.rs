@@ -829,7 +829,8 @@ mod tests {
         let xml = format!(
             r#"<?xml version="1.0"?><MPD xmlns="{NS}" type="static" mediaPresentationDuration="PT6S"><Period><AdaptationSet mimeType="video/mp4">{template}<Representation id="v" bandwidth="1"/></AdaptationSet></Period></MPD>"#
         );
-        let m = Mpd::parse(xml.as_bytes()).unwrap_or_else(|e| panic!("{e}\n{xml}"));
+        let m = Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+            .unwrap_or_else(|e| panic!("{e}\n{xml}"));
         plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::default())
             .unwrap_or_else(|e| panic!("{e}"))
             .plan

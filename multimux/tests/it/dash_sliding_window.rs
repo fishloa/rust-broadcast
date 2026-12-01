@@ -51,7 +51,8 @@ struct Edge {
 }
 
 fn read_mpd(xml: &str) -> Edge {
-    let mpd = Mpd::parse(xml.as_bytes()).unwrap_or_else(|e| panic!("MPD parse: {e:?}\n{xml}"));
+    let mpd = Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+        .unwrap_or_else(|e| panic!("MPD parse: {e:?}\n{xml}"));
     let period = &mpd.periods[0];
     let set = &period.adaptation_sets[0];
     let t = set

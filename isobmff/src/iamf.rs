@@ -11,7 +11,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::need_out;
-use broadcast_core::wire::read_u8;
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{OpaqueBox, put};
@@ -38,10 +38,10 @@ const LEB128_VALUE_MASK: u8 = 0x7F;
 /// (`private/specs/mp4-registered/iamf/iamf-index.bs`, `leb128()`).
 const LEB128_MAX_LEN: usize = 8;
 
-fn read_leb128(bytes: &[u8], c: &mut usize, what: &'static str) -> Result<(u64, usize)> {
+fn read_leb128(c: &mut Reader<'_>, what: &'static str) -> Result<(u64, usize)> {
     let mut value = 0u64;
     for i in 0..LEB128_MAX_LEN {
-        let byte = read_u8(bytes, c, what)?;
+        let byte = c.u8(what)?;
         let shift = LEB128_VALUE_BITS * u32::try_from(i).map_err(|_| Error::InvalidInput(what))?;
         value |= u64::from(byte & LEB128_VALUE_MASK) << shift;
         if byte & LEB128_MORE == 0 {
@@ -140,16 +140,16 @@ impl<'a> Parse<'a> for IaConfigurationBox {
             return Err(Error::UnexpectedBox { expected: what });
         }
         let body = item.body;
-        let mut c = 0usize;
-        let configuration_version = read_u8(body, &mut c, what)?;
-        let (size, size_width) = read_leb128(body, &mut c, what)?;
+        let mut c = Reader::new(body);
+        let configuration_version = c.u8(what)?;
+        let (size, size_width) = read_leb128(&mut c, what)?;
         let size = usize::try_from(size).map_err(|_| Error::InvalidInput(what))?;
-        let config_obus = broadcast_core::wire::take(body, &mut c, size, what)?.to_vec();
+        let config_obus = c.bytes(size, what)?.to_vec();
         Ok(Self {
             configuration_version,
             size_width,
             config_obus,
-            trailing: body[c..].to_vec(),
+            trailing: c.rest().to_vec(),
         })
     }
 }

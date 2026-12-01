@@ -15,7 +15,7 @@ v.m3u8\n";
 
 fn parse_err(extra: &str) -> String {
     let text = format!("#EXTM3U\n{extra}\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n");
-    match MasterPlaylist::parse(&text) {
+    match MasterPlaylist::parse(&text, &crate::support::limits()) {
         Err(e) => e.to_string(),
         Ok(_) => panic!("must be rejected: {extra}"),
     }
@@ -23,7 +23,7 @@ fn parse_err(extra: &str) -> String {
 
 #[test]
 fn parses_every_attribute_typed() {
-    let p = MasterPlaylist::parse(MASTER).unwrap();
+    let p = MasterPlaylist::parse(MASTER, &crate::support::limits()).unwrap();
     assert_eq!(p.media.len(), 5);
     assert!(p.extra_tags.is_empty());
     let en = &p.media[0];
@@ -58,9 +58,9 @@ fn parses_every_attribute_typed() {
 
 #[test]
 fn round_trips_to_equal_document_and_fixed_point() {
-    let p = MasterPlaylist::parse(MASTER).unwrap();
+    let p = MasterPlaylist::parse(MASTER, &crate::support::limits()).unwrap();
     let r1 = p.to_m3u8().unwrap();
-    let p2 = MasterPlaylist::parse(&r1).unwrap();
+    let p2 = MasterPlaylist::parse(&r1, &crate::support::limits()).unwrap();
     assert_eq!(p, p2);
     assert_eq!(r1, p2.to_m3u8().unwrap());
     // Rendered strings are quoted exactly where the spec says.
@@ -111,7 +111,7 @@ fn instream_id_boundaries_accepted() {
     ] {
         let p = MasterPlaylist::parse(&format!(
             "#EXTM3U\n#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=\"g\",NAME=\"n\",INSTREAM-ID=\"{v}\"\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n"
-        ))
+        ), &crate::support::limits())
         .unwrap();
         assert_eq!(p.media[0].instream_id, Some(want));
     }
@@ -119,25 +119,25 @@ fn instream_id_boundaries_accepted() {
 
 #[test]
 fn render_rejects_injection_and_invalid_models() {
-    let mut p = MasterPlaylist::parse(MASTER).unwrap();
+    let mut p = MasterPlaylist::parse(MASTER, &crate::support::limits()).unwrap();
     p.media[0].name = "a\"b".into();
     assert!(matches!(
         p.to_m3u8(),
         Err(broadcast_hls::Error::InvalidQuotedString { .. })
     ));
-    let mut p = MasterPlaylist::parse(MASTER).unwrap();
+    let mut p = MasterPlaylist::parse(MASTER, &crate::support::limits()).unwrap();
     p.media[0].uri = Some("x\ny".into());
     assert!(matches!(
         p.to_m3u8(),
         Err(broadcast_hls::Error::InvalidUri { .. })
     ));
-    let mut p = MasterPlaylist::parse(MASTER).unwrap();
+    let mut p = MasterPlaylist::parse(MASTER, &crate::support::limits()).unwrap();
     p.media[3].uri = Some("x.m3u8".into());
     assert!(matches!(
         p.to_m3u8(),
         Err(broadcast_hls::Error::HlsParse { .. })
     ));
-    let mut p = MasterPlaylist::parse(MASTER).unwrap();
+    let mut p = MasterPlaylist::parse(MASTER, &crate::support::limits()).unwrap();
     p.media[1].forced = true; // AUDIO
     assert!(matches!(
         p.to_m3u8(),

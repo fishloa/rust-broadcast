@@ -4,6 +4,7 @@
 
 ### Breaking
 
+- The HLS and MPD validators read under their own relaxed `broadcast_hls::limits::Limits` and `broadcast_dash::limits::Limits` (nothing is too large to validate) now that the parse limits have no library default (#4489).
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403).
 - The `motion-imagery-metadata` feature, its optional `misb` dependency and the `st0601` module are removed, so `check --plugin motion-imagery-metadata` no longer exists and no plug-in is compiled in: one graph may hold one `broadcast-common`, and the `motion-imagery-metadata` crate moves with it. The generic `payload` registry and `check --plugin` stay. The feature returns after the release (#4266).
 - `check_container_codec`, `check_mp4_file` and `payload::decode_mp4` take the caller's `isobmff::Limits`; the `media-doctor` binary holds today's values (#4377).

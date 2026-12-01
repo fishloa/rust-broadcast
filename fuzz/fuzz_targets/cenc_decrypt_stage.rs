@@ -1,7 +1,7 @@
 #![no_main]
 
 use alloc::sync::Arc;
-use broadcast_core::stage::{Stage, Instant};
+use broadcast_core::stage::{Instant, Stage};
 use bytes::Bytes;
 use isobmff::cenc::{SubSampleEntry, TrackEncryptionBox};
 use libfuzzer_sys::fuzz_target;

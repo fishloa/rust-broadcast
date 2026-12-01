@@ -21,7 +21,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u8, fit_u16, need_out};
-use broadcast_core::wire::{Reader, take};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{
@@ -375,7 +375,7 @@ impl<'a> Parse<'a> for GroupIdBox {
         let (version, flags, body) = full_box_body(bytes, &GRPI, what)?;
         let group_id_len = usize::from(Reader::at(body, 0).u16(what)?);
         let mut r = Reader::at(body, U16_LEN);
-        let gk_encryption_method = EncryptionMethod::from_value(r.bytes(U8_LEN, what)?[0]);
+        let gk_encryption_method = EncryptionMethod::from_value(r.u8(what)?);
         let gk_len = usize::from(r.u16(what)?);
         let group_id = r.bytes(group_id_len, what)?.to_vec();
         let group_key = r.bytes(gk_len, what)?.to_vec();
@@ -604,8 +604,8 @@ impl<'a> Parse<'a> for CommonHeadersBox {
         let what = "ohdr";
         let (version, flags, body) = full_box_body(bytes, &OHDR, what)?;
         let mut r = Reader::at(body, 0usize);
-        let encryption_method = EncryptionMethod::from_value(r.bytes(U8_LEN, what)?[0]);
-        let padding_scheme = PaddingScheme::from_value(r.bytes(U8_LEN, what)?[0]);
+        let encryption_method = EncryptionMethod::from_value(r.u8(what)?);
+        let padding_scheme = PaddingScheme::from_value(r.u8(what)?);
         let plaintext_length = r.u64(what)?;
         let content_id_len = usize::from(r.u16(what)?);
         let rights_issuer_len = usize::from(r.u16(what)?);
@@ -1207,17 +1207,17 @@ impl<'a> Parse<'a> for DiscreteHeadersBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "odhe";
         let (version, flags, body) = full_box_body(bytes, &ODHE, what)?;
-        let mut cursor = 0usize;
-        let content_type_len = usize::from(take(body, &mut cursor, U8_LEN, what)?[0]);
-        let content_type = take(body, &mut cursor, content_type_len, what)?.to_vec();
-        let (headers_item, used) = parse_box(&body[cursor..])?;
+        let mut cursor = Reader::new(body);
+        let content_type_len = usize::from(cursor.u8(what)?);
+        let content_type = cursor.bytes(content_type_len, what)?.to_vec();
+        let (headers_item, used) = parse_box(cursor.clone().rest())?;
         let common_headers = CommonHeadersBox::parse(headers_item.bytes)?;
         if !same_bytes(&common_headers, headers_item.bytes) {
             return Err(Error::InvalidInput("odhe common headers do not reproduce"));
         }
-        cursor += used;
+        cursor.skip(used, what)?;
         let user_data = if flags & ODHE_USER_DATA_FLAG != 0 {
-            let (item, used) = parse_box(&body[cursor..])?;
+            let (item, used) = parse_box(cursor.clone().rest())?;
             if item.four_cc() != UDTA {
                 return Err(Error::InvalidInput("odhe flag 1 without a udta"));
             }
@@ -1225,7 +1225,7 @@ impl<'a> Parse<'a> for DiscreteHeadersBox {
             if !same_bytes(&udta, item.bytes) {
                 return Err(Error::InvalidInput("odhe udta does not reproduce"));
             }
-            cursor += used;
+            cursor.skip(used, what)?;
             Some(udta)
         } else {
             None
@@ -1236,7 +1236,7 @@ impl<'a> Parse<'a> for DiscreteHeadersBox {
             content_type,
             common_headers,
             user_data,
-            trailing: body[cursor..].to_vec(),
+            trailing: cursor.rest().to_vec(),
         })
     }
 }

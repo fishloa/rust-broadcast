@@ -15,7 +15,7 @@ fn media() -> test_harness::collect::Collected {
 }
 
 fn parse(xml: &str) -> Mpd {
-    Mpd::parse(xml.as_bytes())
+    Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
         .unwrap_or_else(|e| panic!("reader must accept the writer: {e}\n{xml}"))
 }
 
@@ -163,7 +163,7 @@ fn packager_output_truncations_all_error() {
         if !xml.is_char_boundary(end) {
             continue;
         }
-        let result = Mpd::parse(&xml.as_bytes()[..end]);
+        let result = Mpd::parse(&xml.as_bytes()[..end], &test_harness::limits::dash());
         if end < complete {
             assert!(
                 result.is_err(),

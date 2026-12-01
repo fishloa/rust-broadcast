@@ -16,11 +16,12 @@ const NS: &str = "urn:mpeg:dash:schema:mpd:2011";
 
 fn load(rel: &str) -> dash_runtime::mpd::Mpd {
     let bytes = std::fs::read(test_fixtures::path(rel)).expect("fixture");
-    dash_runtime::mpd::Mpd::parse(&bytes).unwrap_or_else(|e| panic!("{rel}: {e}"))
+    dash_runtime::mpd::Mpd::parse(&bytes, &test_harness::limits::dash())
+        .unwrap_or_else(|e| panic!("{rel}: {e}"))
 }
 
 fn parse_str(xml: &str) -> Result<dash_runtime::mpd::Mpd, dash_runtime::error::MpdError> {
-    dash_runtime::mpd::Mpd::parse(xml.as_bytes())
+    dash_runtime::mpd::Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
 }
 
 fn template(

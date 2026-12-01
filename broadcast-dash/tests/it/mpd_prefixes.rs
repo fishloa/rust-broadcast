@@ -167,7 +167,8 @@ fn xlink_places() -> Vec<(&'static str, XlinkPlace)> {
 
 fn assert_declares_what_it_emits(name: &str, mpd: &Mpd) {
     let xml = mpd.to_xml().unwrap();
-    let again = Mpd::parse(xml.as_bytes()).unwrap_or_else(|e| panic!("{name}: {e}\n{xml}"));
+    let again = Mpd::parse(xml.as_bytes(), &crate::support::limits())
+        .unwrap_or_else(|e| panic!("{name}: {e}\n{xml}"));
     let mut expected = mpd.clone();
     expected.features = again.features;
     assert_eq!(again, expected, "{name}\n{xml}");
@@ -248,7 +249,7 @@ fn a_document_using_every_prefix_validates_against_the_schema() {
     for prefix in ["xmlns:cenc=", "xmlns:xlink=", "xmlns:dvb="] {
         assert!(xml.contains(prefix), "{prefix} missing from {xml}");
     }
-    Mpd::parse(xml.as_bytes()).unwrap();
+    Mpd::parse(xml.as_bytes(), &crate::support::limits()).unwrap();
     if let Err(e) = test_fixtures::process::xsd::validate(&schema, "every prefix", &xml) {
         panic!("{e}\n{xml}");
     }

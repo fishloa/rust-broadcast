@@ -21,7 +21,7 @@ use crate::init_segment::TrackExtendsBox;
 use alloc::vec::Vec;
 use broadcast_core::error::BufferTooShort;
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{Reader, read_u32};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 const TRUN_SAMPLE_FIELD_COUNT: usize = 4;
@@ -571,22 +571,16 @@ impl TrackFragmentRunBox {
     pub(crate) fn parse_body_within(body: &[u8], budget: &mut SampleBudget) -> Result<Self> {
         let (ver, tr_flags) = read_ver_flags(body)?;
         let payload = &body[FULLBOX_EXTRA_SIZE..];
-        need_in(payload, core::mem::size_of::<u32>(), "trun.sc")?;
-        let mut c = 0usize;
-        let sc = Reader::at(payload, 0).u32("trun.sc")? as usize;
-        c += core::mem::size_of::<u32>();
+        let mut c = Reader::new(payload);
+        let sc = c.u32("trun.sc")? as usize;
 
         let data_offset = if tr_flags & TRUN_DATA_OFFSET_PRESENT != 0 {
-            need_in(payload, c + core::mem::size_of::<u32>(), "trun.do")?;
-            let v = read_u32(payload, &mut c, "trun.do")? as i32;
-            Some(v)
+            Some(c.i32("trun.do")?)
         } else {
             None
         };
         let fsf = if tr_flags & TRUN_FIRST_SAMPLE_FLAGS_PRESENT != 0 {
-            need_in(payload, c + core::mem::size_of::<u32>(), "trun.fsf")?;
-            let v = read_u32(payload, &mut c, "trun.fsf")?;
-            Some(v)
+            Some(c.u32("trun.fsf")?)
         } else {
             None
         };
@@ -629,27 +623,23 @@ impl TrackFragmentRunBox {
         }
         budget.samples -= sc;
         let mut samples = Vec::with_capacity(crate::box_support::bounded_entry_count(
-            payload.len().saturating_sub(c),
+            c.remaining(),
             entry_size,
             sc,
         ));
         for _ in 0..sc {
             let mut s = TrunSample::new();
             if has_dur {
-                need_in(payload, c + core::mem::size_of::<u32>(), "trun.dur")?;
-                s.sample_duration = Some(read_u32(payload, &mut c, "trun.dur")?);
+                s.sample_duration = Some(c.u32("trun.dur")?);
             }
             if has_sz {
-                need_in(payload, c + core::mem::size_of::<u32>(), "trun.sz")?;
-                s.sample_size = Some(read_u32(payload, &mut c, "trun.sz")?);
+                s.sample_size = Some(c.u32("trun.sz")?);
             }
             if has_flg {
-                need_in(payload, c + core::mem::size_of::<u32>(), "trun.flg")?;
-                s.sample_flags = Some(read_u32(payload, &mut c, "trun.flg")?);
+                s.sample_flags = Some(c.u32("trun.flg")?);
             }
             if has_cto {
-                need_in(payload, c + core::mem::size_of::<u32>(), "trun.cto")?;
-                let raw = read_u32(payload, &mut c, "trun.cto")?;
+                let raw = c.u32("trun.cto")?;
                 s.sample_composition_time_offset = Some(if ver == 1 {
                     i64::from(raw as i32)
                 } else {
@@ -664,7 +654,7 @@ impl TrackFragmentRunBox {
             data_offset,
             first_sample_flags: fsf,
             samples,
-            trailing: payload[c..].to_vec(),
+            trailing: c.rest().to_vec(),
         })
     }
 

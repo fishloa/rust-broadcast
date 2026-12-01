@@ -3,7 +3,6 @@ use std::time::Duration;
 use broadcast_core::timescale::Timescale;
 use broadcast_dash::Mpd;
 use broadcast_dash::error::{MpdError, Unsupported};
-use broadcast_dash::limits::Limits;
 use broadcast_dash::model::*;
 use broadcast_dash::utc_timing::UtcScheme;
 
@@ -27,14 +26,14 @@ fn every_parsed_fixture_round_trips_through_the_writer() {
     let mut refused = 0usize;
     for (name, path) in corpus::corpus() {
         let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let Ok(mpd) = Mpd::parse_with(&bytes, &Limits::default()) else {
+        let Ok(mpd) = Mpd::parse(&bytes, &crate::support::limits()) else {
             continue;
         };
         let Some(xml) = refused_event_payload(&name, &mpd) else {
             refused += 1;
             continue;
         };
-        let again = Mpd::parse_with(xml.as_bytes(), &Limits::default())
+        let again = Mpd::parse(xml.as_bytes(), &crate::support::limits())
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(again, mpd, "{name}");
         count += 1;
@@ -277,7 +276,7 @@ fn a_model_with_every_field_set_round_trips() {
     mpd.features.xlink_resolve_to_zero = false;
 
     let xml = mpd.to_xml().unwrap();
-    let again = Mpd::parse(xml.as_bytes()).unwrap();
+    let again = Mpd::parse(xml.as_bytes(), &crate::support::limits()).unwrap();
     assert_eq!(again, mpd);
 }
 
@@ -437,7 +436,7 @@ fn event_streams_preselections_producer_times_and_resyncs_round_trip() {
     mpd.features.service_description = true;
     mpd.features.inband_event_stream = true;
     let xml = mpd.to_xml().unwrap();
-    let again = Mpd::parse(xml.as_bytes()).unwrap();
+    let again = Mpd::parse(xml.as_bytes(), &crate::support::limits()).unwrap();
     assert_eq!(again, mpd);
     assert!(mpd.has_event_streams() && mpd.has_preselections());
 }
@@ -445,7 +444,7 @@ fn event_streams_preselections_producer_times_and_resyncs_round_trip() {
 #[test]
 fn an_event_with_an_xml_payload_is_flagged_and_refused_on_write() {
     let xml = br#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1S"><Period id="0"><EventStream schemeIdUri="urn:e"><Event presentationTime="1"><ReplacePresentation uri="http://x"/></Event></EventStream></Period></MPD>"#;
-    let mpd = Mpd::parse(xml).unwrap();
+    let mpd = Mpd::parse(xml, &crate::support::limits()).unwrap();
     let event = &mpd.periods[0].event_streams[0].events[0];
     assert_eq!(event.unsupported, Some(Unsupported::EventXmlPayload));
     assert_eq!(
@@ -480,7 +479,7 @@ fn a_control_character_in_a_stored_string_is_refused_on_write() {
 #[test]
 fn text_events_parse_with_their_body() {
     let xml = br#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1S"><Period id="0"><EventStream schemeIdUri="urn:e" timescale="1000" presentationTimeOffset="4"><Event presentationTime="5" duration="2" id="9">  hello  </Event></EventStream></Period></MPD>"#;
-    let mpd = Mpd::parse(xml).unwrap();
+    let mpd = Mpd::parse(xml, &crate::support::limits()).unwrap();
     let es = &mpd.periods[0].event_streams[0];
     assert_eq!(
         (es.timescale, es.presentation_time_offset),
@@ -519,9 +518,9 @@ fn to_xml_carries_declaration_and_namespace() {
 #[test]
 fn a_model_without_min_buffer_time_round_trips_without_one() {
     let xml = br#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT1S"><Period id="0"/></MPD>"#;
-    let mpd = Mpd::parse_with(xml, &Limits::default()).unwrap();
+    let mpd = Mpd::parse(xml, &crate::support::limits()).unwrap();
     assert_eq!(mpd.min_buffer_time, None);
-    let again = Mpd::parse_with(mpd.to_xml().unwrap().as_bytes(), &Limits::default()).unwrap();
+    let again = Mpd::parse(mpd.to_xml().unwrap().as_bytes(), &crate::support::limits()).unwrap();
     assert_eq!(again, mpd);
 }
 
@@ -551,15 +550,18 @@ fn infinite_availability_time_offset_round_trips_on_every_segment_element() {
         xml.contains("availabilityTimeOffset=\"10000000000000000000\""),
         "{xml}"
     );
-    assert_eq!(Mpd::parse(xml.as_bytes()).unwrap(), mpd);
+    assert_eq!(
+        Mpd::parse(xml.as_bytes(), &crate::support::limits()).unwrap(),
+        mpd
+    );
 }
 
 const PRESELECTION_BASE_MPD: &[u8] = br#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1S"><Period id="0"><Preselection id="p" tag="t" selectionPriority="3" preselectionComponents="1 2" startWithSAP="1" scanType="progressive" segmentProfiles="msdh" containerProfiles="cmfc" maximumSAPPeriod="2.5"><FramePacking schemeIdUri="urn:fp"/><ContentProtection schemeIdUri="urn:cp"/><OutputProtection schemeIdUri="urn:op"/><InbandEventStream schemeIdUri="urn:ibes"/><GroupLabel>Group</GroupLabel><Label>Hi</Label></Preselection></Period></MPD>"#;
 
 #[test]
 fn preselection_representation_base_survives_a_write() {
-    let mpd = Mpd::parse(PRESELECTION_BASE_MPD).unwrap();
-    let again = Mpd::parse(mpd.to_xml().unwrap().as_bytes()).unwrap();
+    let mpd = Mpd::parse(PRESELECTION_BASE_MPD, &crate::support::limits()).unwrap();
+    let again = Mpd::parse(mpd.to_xml().unwrap().as_bytes(), &crate::support::limits()).unwrap();
     assert_eq!(again, mpd);
     let xml = mpd.to_xml().unwrap();
     for needle in [
@@ -592,7 +594,7 @@ fn a_preselection_child_the_model_lacks_is_flagged_and_refused_on_write() {
         let xml = format!(
             r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1S"><Period id="0"><Preselection preselectionComponents="1">{child}</Preselection></Period></MPD>"#
         );
-        let mpd = Mpd::parse(xml.as_bytes()).unwrap();
+        let mpd = Mpd::parse(xml.as_bytes(), &crate::support::limits()).unwrap();
         assert_eq!(
             mpd.periods[0].preselections[0].unsupported,
             Some(Unsupported::RepresentationBaseChild),
@@ -629,7 +631,7 @@ fn preselection_children_are_written_in_the_schema_sequence() {
     let root = broadcast_common::xml::read_tree::<()>(
         xml.as_bytes(),
         "MPD",
-        &Limits::default().xml_limits(),
+        &crate::support::limits().xml_limits(),
     )
     .unwrap();
     let pre = &root.child("Period").unwrap().child("Preselection").unwrap();
@@ -671,7 +673,7 @@ fn the_every_field_preselection_validates_against_the_schema() {
 #[test]
 fn label_id_and_lang_survive_a_write() {
     let xml = br#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1S"><Period id="0"><AdaptationSet><Label id="4" lang="fr">A</Label></AdaptationSet><Preselection preselectionComponents="1"><GroupLabel id="2" lang="de">G</GroupLabel><Label>L</Label></Preselection></Period></MPD>"#;
-    let mpd = Mpd::parse(xml).unwrap();
+    let mpd = Mpd::parse(xml, &crate::support::limits()).unwrap();
     let set = &mpd.periods[0].adaptation_sets[0];
     assert_eq!(set.labels, [label(4, Some("fr"), "A")]);
     let pre = &mpd.periods[0].preselections[0];
@@ -682,20 +684,26 @@ fn label_id_and_lang_survive_a_write() {
         written.contains(r#"<Label id="4" lang="fr">A</Label>"#),
         "{written}"
     );
-    assert_eq!(Mpd::parse(written.as_bytes()).unwrap(), mpd);
+    assert_eq!(
+        Mpd::parse(written.as_bytes(), &crate::support::limits()).unwrap(),
+        mpd
+    );
 }
 
 #[test]
 fn an_event_stream_request_param_survives_a_write() {
     let xml = br#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1S"><Period id="0"><EventStream schemeIdUri="urn:e"><RequestParam queryTemplate="$querypart$" sameOriginOnly="true"/></EventStream></Period></MPD>"#;
-    let mpd = Mpd::parse(xml).unwrap();
+    let mpd = Mpd::parse(xml, &crate::support::limits()).unwrap();
     let written = mpd.to_xml().unwrap();
     assert!(written.contains("<RequestParam"), "{written}");
     assert!(
         written.contains("queryTemplate=\"$querypart$\""),
         "{written}"
     );
-    assert_eq!(Mpd::parse(written.as_bytes()).unwrap(), mpd);
+    assert_eq!(
+        Mpd::parse(written.as_bytes(), &crate::support::limits()).unwrap(),
+        mpd
+    );
 }
 
 const TIMESCALE_MPD_HEAD: &str = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1S" mediaPresentationDuration="PT1S"><Period id="0">"#;
@@ -710,7 +718,11 @@ fn mpd_with_template(attrs: &str) -> Vec<u8> {
 
 #[test]
 fn a_present_zero_timescale_is_a_typed_error_on_every_element_that_carries_it() {
-    let template = Mpd::parse(&mpd_with_template("timescale=\"0\"")).unwrap_err();
+    let template = Mpd::parse(
+        &mpd_with_template("timescale=\"0\""),
+        &crate::support::limits(),
+    )
+    .unwrap_err();
     assert!(
         matches!(
             &template,
@@ -724,7 +736,7 @@ fn a_present_zero_timescale_is_a_typed_error_on_every_element_that_carries_it() 
     let event_stream = format!(
         "{TIMESCALE_MPD_HEAD}<EventStream schemeIdUri=\"urn:e\" timescale=\"0\"/>{TIMESCALE_MPD_TAIL}"
     );
-    let event = Mpd::parse(event_stream.as_bytes()).unwrap_err();
+    let event = Mpd::parse(event_stream.as_bytes(), &crate::support::limits()).unwrap_err();
     assert!(
         matches!(
             &event,
@@ -740,7 +752,7 @@ fn a_present_zero_timescale_is_a_typed_error_on_every_element_that_carries_it() 
 #[test]
 fn an_absent_timescale_stays_absent_in_the_model_and_resolves_to_one() {
     let xml = mpd_with_template("");
-    let mpd = Mpd::parse(&xml).unwrap();
+    let mpd = Mpd::parse(&xml, &crate::support::limits()).unwrap();
     let period = &mpd.periods[0];
     let set = &period.adaptation_sets[0];
     let rep = &set.representations[0];

@@ -19,7 +19,11 @@ fn session_basic_flow() {
     let mpd = DashPackager::default()
         .render(&specs, &test_harness::collect::segment_log(&media))
         .expect("package");
-    let grouping_check = dash_runtime::ingest::ManifestGrouping::from_mpd(mpd.as_bytes()).unwrap();
+    let grouping_check = dash_runtime::ingest::ManifestGrouping::from_mpd(
+        mpd.as_bytes(),
+        &test_harness::limits::dash(),
+    )
+    .unwrap();
     let rep_order: Vec<String> = grouping_check
         .switching_sets
         .iter()

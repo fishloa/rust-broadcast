@@ -202,7 +202,8 @@ async fn live_ll_hls_marks_the_segment_after_the_break() {
         playlist.contains("#EXT-X-DISCONTINUITY\n"),
         "a live source break must reach the LL-HLS playlist:\n{playlist}"
     );
-    let parsed = broadcast_hls::MediaPlaylist::parse(&playlist).expect("the playlist parses");
+    let parsed = broadcast_hls::MediaPlaylist::parse(&playlist, &test_harness::limits::hls())
+        .expect("the playlist parses");
     let marked: Vec<usize> = parsed
         .segments
         .iter()
@@ -254,7 +255,8 @@ fn assert_periods(name: &str, xml: &str) {
         test_fixtures::process::xsd::validate(&schema, name, xml)
             .unwrap_or_else(|error| panic!("xmllint rejected {name}:\n{error}"));
     }
-    let mpd = broadcast_dash::Mpd::parse(xml.as_bytes()).expect("the MPD parses");
+    let mpd = broadcast_dash::Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+        .expect("the MPD parses");
     assert!(
         mpd.periods.len() >= 2,
         "{name}: the break must open a new Period, got {}:\n{xml}",
@@ -319,14 +321,16 @@ async fn live_ll_hls_delta_and_rolled_off_break_keep_the_sequence_right() {
     );
     rig.run();
     let full = rig.manifest("media.m3u8").await;
-    let playlist = broadcast_hls::MediaPlaylist::parse(&full).expect("the playlist parses");
+    let playlist = broadcast_hls::MediaPlaylist::parse(&full, &test_harness::limits::hls())
+        .expect("the playlist parses");
     assert!(
         playlist.discontinuity_sequence >= 1,
         "the break has rolled off the two-segment window and must be counted in \
          EXT-X-DISCONTINUITY-SEQUENCE:\n{full}"
     );
     let delta = rig.manifest("media.m3u8?_HLS_skip=YES").await;
-    let delta = broadcast_hls::MediaPlaylist::parse(&delta).expect("the delta playlist parses");
+    let delta = broadcast_hls::MediaPlaylist::parse(&delta, &test_harness::limits::hls())
+        .expect("the delta playlist parses");
     assert!(
         delta.discontinuity_sequence >= 1,
         "a delta playlist must keep the discontinuity sequence:\n{delta:?}"

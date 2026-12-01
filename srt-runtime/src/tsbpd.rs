@@ -175,10 +175,10 @@ const TLPKTDROP_DEN: u64 = 4;
 /// Microseconds in one millisecond.
 const MICROS_PER_MILLI: u64 = 1000;
 
-/// Half of the 32-bit SRT timestamp space, and its modulus: the threshold
-/// distinguishing a genuine backward jump from a wrap (§3.1).
-const TIMESTAMP_WRAP_MIDPOINT: i64 = 1 << 31;
-const TIMESTAMP_MODULUS: i64 = 1 << 32;
+/// The 32-bit SRT timestamp space (§3.1); a step of exactly half of it
+/// resolves forward.
+const TIMESTAMP_SPACE: broadcast_common::modular::Modulus =
+    broadcast_common::modular::Modulus::new::<32>();
 
 /// SRT receiver-side TSBPD delivery scheduler + Too-Late Packet Drop
 /// (`draft-sharabayko-srt-01` §4.5/§4.6).
@@ -393,12 +393,7 @@ impl TsbpdScheduler {
             self.ts_unwrap_reference = Some((raw, i64::from(raw)));
             return i64::from(raw);
         };
-        let mut delta = i64::from(raw) - i64::from(ref_raw);
-        if delta < -TIMESTAMP_WRAP_MIDPOINT {
-            delta += TIMESTAMP_MODULUS;
-        } else if delta >= TIMESTAMP_WRAP_MIDPOINT {
-            delta -= TIMESTAMP_MODULUS;
-        }
+        let delta = TIMESTAMP_SPACE.signed(u64::from(ref_raw), u64::from(raw));
         let abs = ref_abs.saturating_add(delta);
         if abs > ref_abs {
             self.ts_unwrap_reference = Some((raw, abs));
@@ -1020,6 +1015,33 @@ mod tests {
             assert!(abs > prev_abs, "prev={prev_abs} abs={abs}");
             prev_abs = abs;
         }
+    }
+
+    #[test]
+    fn unwrap_timestamp_resolves_the_half_range_tie_forward() {
+        let new = || {
+            TsbpdScheduler::new(
+                0,
+                TIME_BASE_I64,
+                Duration::from_millis(DELAY_MS),
+                0,
+                false,
+                None,
+            )
+        };
+        let half: u32 = 1 << 31;
+        let mut s = new();
+        s.unwrap_timestamp(0);
+        assert_eq!(s.unwrap_timestamp(half), i64::from(half));
+        let mut s = new();
+        s.unwrap_timestamp(0);
+        assert_eq!(s.unwrap_timestamp(half - 1), i64::from(half) - 1);
+        let mut s = new();
+        s.unwrap_timestamp(0);
+        assert_eq!(
+            s.unwrap_timestamp(half + 1),
+            i64::from(half) + 1 - (1 << 32)
+        );
     }
 
     #[test]

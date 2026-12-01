@@ -5807,7 +5807,8 @@ mod tests {
     /// rendered value so a caller can make a further, non-vacuous claim
     /// about it.
     fn assert_version_matches_broadcast_hls_derivation(body: &str) -> Option<u8> {
-        let parsed = MediaPlaylist::parse(body).expect("rendered body must round-trip parse");
+        let parsed = MediaPlaylist::parse(body, &test_harness::limits::hls())
+            .expect("rendered body must round-trip parse");
         let rendered = extract_version_tag(body);
         assert_eq!(
             rendered,

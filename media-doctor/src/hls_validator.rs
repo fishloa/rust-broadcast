@@ -60,8 +60,8 @@ pub fn check_hls_playlist(text: &str, report: &mut Report) {
     // multivariant branch, where `validate_master_playlist` had no rules and
     // reported clean (audit MD-W11).
     let signature = PlaylistSignature::of(text);
-    let media_attempt = broadcast_hls::MediaPlaylist::parse(text);
-    let master_attempt = broadcast_hls::MasterPlaylist::parse(text);
+    let media_attempt = broadcast_hls::MediaPlaylist::parse(text, &relaxed_limits());
+    let master_attempt = broadcast_hls::MasterPlaylist::parse(text, &relaxed_limits());
 
     match signature {
         PlaylistSignature::Media | PlaylistSignature::Both => {
@@ -361,3 +361,14 @@ const HLS_PART_DURATION_MIN_FRACTION: f64 = 0.85;
 /// Tolerance for the part-duration bound comparisons, in seconds — see
 /// [`check_part_durations`].
 const PART_DURATION_EPSILON_S: f64 = 0.001;
+
+/// The parse bounds this validator reads with: nothing is ever too large to
+/// validate, because a bound trip would report a well-formed playlist as
+/// unparseable.
+fn relaxed_limits() -> broadcast_hls::limits::Limits {
+    broadcast_hls::limits::Limits {
+        max_playlist_bytes: usize::MAX,
+        max_segments: usize::MAX,
+        max_segment_bytes: usize::MAX,
+    }
+}

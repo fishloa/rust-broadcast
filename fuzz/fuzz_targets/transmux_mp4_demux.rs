@@ -3,7 +3,7 @@
 #[path = "../support/isobmff_limits.rs"]
 mod isobmff_limits;
 
-use broadcast_core::stage::{Stage, Instant};
+use broadcast_core::stage::{Instant, Stage};
 use isobmff::{Limits, SampleOrder};
 use libfuzzer_sys::fuzz_target;
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
@@ -11,7 +11,15 @@ use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 /// Caps small enough that a hostile table cannot allocate its way out of the
 /// fuzzer's own budget.
 fn fuzz_limits() -> Limits {
-    Limits { max_depth: 8, max_moov_bytes: 1 << 20, max_samples_per_track: 1 << 14, max_sample_bytes: 1 << 20, max_fragment_bytes: 1 << 20, max_metadata_item_bytes: 1 << 18, ..isobmff_limits::base() }
+    Limits {
+        max_depth: 8,
+        max_moov_bytes: 1 << 20,
+        max_samples_per_track: 1 << 14,
+        max_sample_bytes: 1 << 20,
+        max_fragment_bytes: 1 << 20,
+        max_metadata_item_bytes: 1 << 18,
+        ..isobmff_limits::base()
+    }
 }
 
 /// A hostile file cannot describe more demands or events than this.
@@ -72,10 +80,7 @@ fn drive_sequential(data: &[u8], chunk: usize, per_segment: usize) {
         }
         let take = chunk.min(data.len() - offset);
         if demux
-            .feed(
-                Mp4Input::Next(&data[offset..offset + take]),
-                Instant::ZERO,
-            )
+            .feed(Mp4Input::Next(&data[offset..offset + take]), Instant::ZERO)
             .is_err()
         {
             break;

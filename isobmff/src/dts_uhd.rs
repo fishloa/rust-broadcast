@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::len::need_out;
-use broadcast_core::wire::{read_u32, take};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{OpaqueBox, capture_children, put};
@@ -358,15 +358,15 @@ impl<'a> Parse<'a> for DtsUhdSpecificBox {
             return Err(Error::UnexpectedBox { expected: what });
         }
         let body = item.body;
-        let mut c = 0usize;
-        let mut lead = BitReader::new(take(body, &mut c, LEADING_FIELDS_LEN, what)?);
+        let mut c = Reader::new(body);
+        let mut lead = BitReader::new(c.bytes(LEADING_FIELDS_LEN, what)?);
         let decoder_profile_code = narrow(read_field(&mut lead, DECODER_PROFILE_CODE_BITS, what)?)?;
         let frame_duration_code = narrow(read_field(&mut lead, FRAME_DURATION_CODE_BITS, what)?)?;
         let max_payload_code = narrow(read_field(&mut lead, MAX_PAYLOAD_CODE_BITS, what)?)?;
         let num_presentations_code =
             narrow(read_field(&mut lead, NUM_PRESENTATIONS_CODE_BITS, what)?)?;
-        let channel_mask = read_u32(body, &mut c, what)?;
-        let mut reader = BitReader::new(body.get(c..).unwrap_or_default());
+        let channel_mask = c.u32(what)?;
+        let mut reader = BitReader::new(c.clone().rest());
         let base_sampling_frequency_code = narrow(read_field(
             &mut reader,
             BASE_SAMPLING_FREQUENCY_CODE_BITS,
@@ -391,14 +391,17 @@ impl<'a> Parse<'a> for DtsUhdSpecificBox {
             .map_err(|_| Error::InvalidInput(what))?;
         let pad_bits = (u8::BITS - pad) % u8::BITS;
         let byte_align = narrow(read_field(&mut reader, pad_bits, what)?)?;
-        c += reader.bits_read() / usize::try_from(u8::BITS).unwrap_or(1);
+        c.skip(
+            reader.bits_read() / usize::try_from(u8::BITS).unwrap_or(1),
+            what,
+        )?;
         let mut presentation_id_tags = Vec::new();
         for _ in id_tag_present.iter().filter(|set| **set) {
             let mut tag = [0u8; PRESENTATION_ID_TAG_LEN];
-            tag.copy_from_slice(take(body, &mut c, PRESENTATION_ID_TAG_LEN, what)?);
+            tag.copy_from_slice(c.bytes(PRESENTATION_ID_TAG_LEN, what)?);
             presentation_id_tags.push(tag);
         }
-        let rest = body.get(c..).unwrap_or_default();
+        let rest = c.rest();
         let (expansion_boxes, trailing) = if expansion_box_present {
             capture_children(rest).into_parts()
         } else {

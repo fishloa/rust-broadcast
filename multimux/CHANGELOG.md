@@ -4,6 +4,7 @@
 
 ### Breaking
 
+- `dvr.max_playlist_bytes` (default 4 MiB) is the DVR period-playlist ceiling that used to be `broadcast_hls`'s `MAX_PLAYLIST_BYTES`; an existing config file behaves as before. `client_defaults` gains `DEFAULT_HLS_LIMITS` and `DEFAULT_MPD_LIMITS` for the playlist and MPD parse bounds (#4489).
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). The application now holds the numbers `Timeouts::default()` and `ReconnectPolicy::default()` used to supply: `source::default_timeouts()` (10 s connect, 10 s handshake, 30 s read idle, 10 s write) and `config::default_push_reconnect()` (1 s doubling to a 30 s cap, retried for ever), so a config file behaves as before.
 - `Route::damage_policy` is a `config::DamagePolicyConfig` (same JSON), mapped to `broadcast_core::damage::DamagePolicy` by `DamagePolicyConfig::policy`.
 - `ProgramEpoch` is deleted: `RouteHandle::epoch` returns `dash_runtime::server::PresentationEpoch`. The continuation arithmetic is `hls_runtime::server::HlsContinuation` and `PresentationEpoch::successor`; a numbering either cannot continue is logged and the program is not published, where it was clamped (#4441).

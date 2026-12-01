@@ -7,6 +7,7 @@ pub mod damage;
 pub mod dash;
 pub mod file_playout;
 pub mod fmp4_split;
+pub mod limits;
 pub mod plane;
 pub mod rtmp_play_peer;
 pub mod still_image;

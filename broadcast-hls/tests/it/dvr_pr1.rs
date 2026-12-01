@@ -585,8 +585,7 @@ fn whole_playlist_parsing_keeps_control_tolerance() {
     use broadcast_hls::{MasterPlaylist, MediaPlaylist};
 
     let media = MediaPlaylist::parse(
-        "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MAP:URI=\"i.mp4\",X-FOO=\"a\tb\"\n#EXTINF:2,\ns.ts\n",
-    )
+        "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MAP:URI=\"i.mp4\",X-FOO=\"a\tb\"\n#EXTINF:2,\ns.ts\n", &crate::support::limits())
     .expect("whole-playlist parse must keep its historical tolerance");
     let map = media.segments[0].map.as_ref().expect("map");
     let value = &map
@@ -597,9 +596,11 @@ fn whole_playlist_parsing_keeps_control_tolerance() {
         .1;
     assert_eq!(value.as_str(), "a\tb");
 
-    let master =
-        MasterPlaylist::parse("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,X-FOO=\"a\tb\"\nv.m3u8\n")
-            .expect("whole-playlist parse must keep its historical tolerance");
+    let master = MasterPlaylist::parse(
+        "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,X-FOO=\"a\tb\"\nv.m3u8\n",
+        &crate::support::limits(),
+    )
+    .expect("whole-playlist parse must keep its historical tolerance");
     assert_eq!(master.variants[0].extra_attrs[0].0, "X-FOO");
     assert_eq!(master.variants[0].extra_attrs[0].1.as_str(), "a\tb");
 }
@@ -812,11 +813,11 @@ fn segment_scoped_options() -> broadcast_hls::ParseOptions {
 /// byte-identically, with the per-segment timing tag still on its segment.
 #[test]
 fn design_playlist_round_trips_byte_identically_with_segment_scoped_timing() {
-    use broadcast_hls::{MediaPlaylist, limits::Limits};
+    use broadcast_hls::MediaPlaylist;
 
     let input = test_fixtures::read_to_string(DESIGN_PLAYLIST);
     let options = segment_scoped_options();
-    let playlist = MediaPlaylist::parse_with_options(&input, &Limits::default(), &options)
+    let playlist = MediaPlaylist::parse_with_options(&input, &crate::support::limits(), &options)
         .unwrap_or_else(|e| panic!("design playlist must parse: {e}"));
 
     assert_eq!(playlist.segments.len(), 2);
@@ -863,7 +864,7 @@ fn default_parse_still_hoists_the_timing_tag() {
     use broadcast_hls::MediaPlaylist;
 
     let input = test_fixtures::read_to_string(DESIGN_PLAYLIST);
-    let playlist = MediaPlaylist::parse(&input).expect("must parse");
+    let playlist = MediaPlaylist::parse(&input, &crate::support::limits()).expect("must parse");
     assert!(
         playlist
             .extra_tags
@@ -917,7 +918,7 @@ fn assert_append_prefix(playlist: &broadcast_hls::MediaPlaylist) {
 /// segments fails here.
 #[test]
 fn render_prefix_is_stable_as_segments_are_appended() {
-    use broadcast_hls::{MediaPlaylist, limits::Limits};
+    use broadcast_hls::MediaPlaylist;
 
     let fixtures = [
         "hls/valid.m3u8",
@@ -939,7 +940,7 @@ fn render_prefix_is_stable_as_segments_are_appended() {
         let input = test_fixtures::read_to_string(fixture);
         let playlist = MediaPlaylist::parse_with_options(
             &input,
-            &Limits::default(),
+            &crate::support::limits(),
             &segment_scoped_options(),
         )
         .unwrap_or_else(|e| panic!("{fixture} must parse: {e}"));
@@ -1029,7 +1030,7 @@ fn dangling_extinf_is_one_diagnostic() {
     use broadcast_hls::{MediaPlaylist, ParseDiagnosticKind};
 
     let input = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n";
-    let playlist = MediaPlaylist::parse(input).expect("must parse");
+    let playlist = MediaPlaylist::parse(input, &crate::support::limits()).expect("must parse");
     assert!(playlist.segments.is_empty());
     assert_eq!(playlist.diagnostics.len(), 1, "{:?}", playlist.diagnostics);
     assert_eq!(
@@ -1050,7 +1051,7 @@ fn dangling_byterange_is_one_diagnostic() {
     use broadcast_hls::{MediaPlaylist, ParseDiagnosticKind};
 
     let input = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n#EXT-X-BYTERANGE:100@0\n";
-    let playlist = MediaPlaylist::parse(input).expect("must parse");
+    let playlist = MediaPlaylist::parse(input, &crate::support::limits()).expect("must parse");
     assert!(playlist.segments.is_empty());
     let dangling: Vec<_> = playlist
         .diagnostics
@@ -1066,13 +1067,13 @@ fn dangling_byterange_is_one_diagnostic() {
     assert_eq!(dangling[1].line, "#EXT-X-BYTERANGE:100@0");
 
     let only_range = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-BYTERANGE:100@0\n";
-    let playlist = MediaPlaylist::parse(only_range).expect("must parse");
+    let playlist = MediaPlaylist::parse(only_range, &crate::support::limits()).expect("must parse");
     assert_eq!(playlist.diagnostics.len(), 1, "{:?}", playlist.diagnostics);
     assert_eq!(playlist.diagnostics[0].line, "#EXT-X-BYTERANGE:100@0");
 
     let complete = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nseg0.ts\n";
     assert!(
-        MediaPlaylist::parse(complete)
+        MediaPlaylist::parse(complete, &crate::support::limits())
             .expect("must parse")
             .diagnostics
             .is_empty()
@@ -1086,7 +1087,7 @@ fn overwritten_segment_tags_are_each_reported() {
     use broadcast_hls::{MediaPlaylist, ParseDiagnosticKind};
 
     let input = "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXTINF:2,\n#EXTINF:3,\nb.ts\n";
-    let playlist = MediaPlaylist::parse(input).expect("must parse");
+    let playlist = MediaPlaylist::parse(input, &crate::support::limits()).expect("must parse");
     assert_eq!(playlist.segments.len(), 1);
     assert_eq!(playlist.segments[0].duration.get(), 3.0);
     assert_eq!(playlist.diagnostics.len(), 1, "{:?}", playlist.diagnostics);
@@ -1097,7 +1098,7 @@ fn overwritten_segment_tags_are_each_reported() {
     assert_eq!(playlist.diagnostics[0].line, "#EXTINF:2,");
 
     let input = "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXTINF:3,\n#EXT-X-BYTERANGE:10@0\n#EXT-X-BYTERANGE:20@10\nb.ts\n";
-    let playlist = MediaPlaylist::parse(input).expect("must parse");
+    let playlist = MediaPlaylist::parse(input, &crate::support::limits()).expect("must parse");
     assert_eq!(playlist.segments.len(), 1);
     assert_eq!(
         playlist.segments[0].byte_range.expect("byte range").length,
@@ -1125,7 +1126,7 @@ fn daterange_without_start_date_is_a_playlist_diagnostic() {
         #EXTINF:2,\ns0.ts\n\
         #EXT-X-DATERANGE:ID=\"a\",DURATION=4\n\
         #EXTINF:2,\ns1.ts\n";
-    let playlist = MediaPlaylist::parse(augmenting).expect("must parse");
+    let playlist = MediaPlaylist::parse(augmenting, &crate::support::limits()).expect("must parse");
     assert!(
         playlist.diagnostics.is_empty(),
         "{:?}",
@@ -1138,7 +1139,7 @@ fn daterange_without_start_date_is_a_playlist_diagnostic() {
         #EXTINF:2,\ns0.ts\n\
         #EXT-X-DATERANGE:ID=\"b\",START-DATE=\"2026-01-01T00:00:00Z\"\n\
         #EXTINF:2,\ns1.ts\n";
-    let playlist = MediaPlaylist::parse(orphan).expect("must parse");
+    let playlist = MediaPlaylist::parse(orphan, &crate::support::limits()).expect("must parse");
     assert_eq!(playlist.diagnostics.len(), 1, "{:?}", playlist.diagnostics);
     let diag = &playlist.diagnostics[0];
     assert_eq!(diag.kind, ParseDiagnosticKind::DateRangeWithoutStartDate);

@@ -23,11 +23,29 @@ pub fn dash_config() -> dash_runtime::client::DashConfig {
     )
 }
 
+pub const MPD_BYTES: u64 = 4 << 20;
+
+pub fn mpd_limits() -> broadcast_dash::limits::Limits {
+    broadcast_dash::limits::Limits {
+        max_bytes: MPD_BYTES as usize,
+        max_depth: 32,
+        max_elements: 100_000,
+        max_attribute_bytes: 8 * 1024,
+        max_attributes: 256,
+        max_periods: 1_000,
+        max_adaptation_sets: 1_000,
+        max_representations: 1_000,
+        max_timeline_entries: 100_000,
+        max_base_urls: 64,
+        max_segment_urls: 100_000,
+    }
+}
+
 pub fn pull_limits() -> dash_runtime::client::PullLimits {
     dash_runtime::client::PullLimits {
         policy: broadcast_net::abr::Policy::default(),
         preferred_audio_language: None,
-        limits: broadcast_dash::limits::Limits::default(),
+        limits: mpd_limits(),
         isobmff_limits: isobmff::Limits {
             max_depth: 16,
             max_moov_bytes: 1 << 20,

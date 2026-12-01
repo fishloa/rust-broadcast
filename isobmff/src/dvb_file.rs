@@ -21,7 +21,7 @@ use alloc::vec::Vec;
 
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::len::{fit_u8, fit_u16, fit_u32, need_out};
-use broadcast_core::wire::{Reader, take};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, ParsePrefix, Serialize};
 
 use crate::box_support::{
@@ -514,9 +514,9 @@ impl IndexCharacteristics {
         let any_instance_info = reader
             .read_bool("any_instance_info")
             .map_err(bit_error(what))?;
-        let version = r.bytes(U8_LEN, what)?[0];
+        let version = r.u8(what)?;
         let event_payload_length = r.u16(what)?;
-        let static_length = usize::from(r.bytes(U8_LEN, what)?[0]);
+        let static_length = usize::from(r.u8(what)?);
         let static_index_info = StaticIndexInfo::parse(r.bytes(static_length, what)?);
         Ok((
             Self {
@@ -707,8 +707,9 @@ impl IndexConfiguration {
     /// additional boxes, returning the bytes used.
     fn parse_fields(bytes: &[u8]) -> Result<(Self, usize)> {
         let what = "IndexConfiguration";
-        let (index_characteristics, mut cursor) = IndexCharacteristics::parse_prefix(bytes)?;
-        let word = take(bytes, &mut cursor, U16_LEN, what)?;
+        let (index_characteristics, used) = IndexCharacteristics::parse_prefix(bytes)?;
+        let mut cursor = Reader::at(bytes, used);
+        let word = cursor.bytes(U16_LEN, what)?;
         let mut reader = BitReader::new(word);
         let reserved = u16::try_from(
             reader
@@ -725,16 +726,14 @@ impl IndexConfiguration {
         let multi_element_event = reader
             .read_bool("multi_element_event")
             .map_err(bit_error(what))?;
-        let index_element_length = Reader::at(bytes, cursor).u16(what)?;
-        cursor += U16_LEN;
-        let count = usize::from(Reader::at(bytes, cursor).u16(what)?);
-        cursor += U16_LEN;
-        let remaining = bytes.len().saturating_sub(cursor);
+        let index_element_length = cursor.u16(what)?;
+        let count = usize::from(cursor.u16(what)?);
+        let remaining = cursor.remaining();
         let mut more_index_characteristics =
             Vec::with_capacity(bounded_entry_count(remaining, U32_LEN, count));
         for _ in 0..count {
-            let (entry, used) = IndexCharacteristics::parse_prefix(&bytes[cursor..])?;
-            cursor += used;
+            let (entry, used) = IndexCharacteristics::parse_prefix(cursor.clone().rest())?;
+            cursor.skip(used, what)?;
             more_index_characteristics.push(entry);
         }
         Ok((
@@ -749,7 +748,7 @@ impl IndexConfiguration {
                 additional_boxes: Vec::new(),
                 trailing: Vec::new(),
             },
-            cursor,
+            cursor.position(),
         ))
     }
 
@@ -1155,25 +1154,22 @@ impl<'a> Parse<'a> for DvbSampleGroupDescriptionBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "dsgd";
         let (version, flags, body) = full_box_body(bytes, &DSGD, what)?;
-        let (index_configuration, mut cursor) = IndexConfiguration::parse_fields(body)?;
-        let default_length = Reader::at(body, cursor).u32(what)?;
-        cursor += U32_LEN;
-        let count = Reader::at(body, cursor).u32(what)? as usize;
-        cursor += U32_LEN;
+        let (index_configuration, used) = IndexConfiguration::parse_fields(body)?;
+        let mut cursor = Reader::at(body, used);
+        let default_length = cursor.u32(what)?;
+        let count = cursor.u32(what)? as usize;
         let fixed = usize::try_from(default_length).map_err(|_| Error::InvalidInput(what))?;
         let stride = if fixed == 0 { U32_LEN } else { fixed };
-        let remaining = body.len().saturating_sub(cursor);
+        let remaining = cursor.remaining();
         check_entry_count(remaining, stride, count, "dsgd entry_count")?;
         let mut entries = Vec::with_capacity(bounded_entry_count(remaining, stride, count));
         for _ in 0..count {
             let len = if fixed == 0 {
-                let len = Reader::at(body, cursor).u32(what)? as usize;
-                cursor += U32_LEN;
-                len
+                cursor.u32(what)? as usize
             } else {
                 fixed
             };
-            entries.push(take(body, &mut cursor, len, what)?.to_vec());
+            entries.push(cursor.bytes(len, what)?.to_vec());
         }
         Ok(Self {
             version,
@@ -1181,7 +1177,7 @@ impl<'a> Parse<'a> for DvbSampleGroupDescriptionBox {
             index_configuration,
             default_length,
             entries,
-            trailing: body[cursor..].to_vec(),
+            trailing: cursor.rest().to_vec(),
         })
     }
 }
@@ -1378,26 +1374,26 @@ impl<'a> Parse<'a> for SrmContainerBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "srmc";
         let (version, flags, body) = full_box_body(bytes, &SRMC, what)?;
-        let count = Reader::at(body, 0).u32(what)? as usize;
-        let mut cursor = U32_LEN;
+        let mut cursor = Reader::new(body);
+        let count = cursor.u32(what)? as usize;
         let minimum = BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + CP_SYSTEM_ID_LEN;
-        let remaining = body.len().saturating_sub(cursor);
+        let remaining = cursor.remaining();
         check_entry_count(remaining, minimum, count, "srmc entry_count")?;
         let mut messages = Vec::with_capacity(bounded_entry_count(remaining, minimum, count));
         for _ in 0..count {
-            let (item, used) = parse_box(&body[cursor..])?;
+            let (item, used) = parse_box(cursor.clone().rest())?;
             let message = SrmBox::parse(item.bytes)?;
             if !same_bytes(&message, item.bytes) {
                 return Err(Error::InvalidInput("srmb does not write back to its bytes"));
             }
             messages.push(message);
-            cursor += used;
+            cursor.skip(used, what)?;
         }
         Ok(Self {
             version,
             flags,
             messages,
-            trailing: body[cursor..].to_vec(),
+            trailing: cursor.rest().to_vec(),
         })
     }
 }

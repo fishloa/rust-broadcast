@@ -28,6 +28,7 @@ fn input() -> (ArchiveWriter, PresentEventTracker) {
         retention,
         3,
         std::num::NonZeroUsize::MAX,
+        test_harness::limits::hls().max_playlist_bytes,
     )
     .with_period_duration(Some(Duration::from_secs(1)))
     .with_seq_offset(SEQ_OFFSET)
@@ -141,9 +142,13 @@ fn period_playlist_golden() {
     let text = golden_lines(&mut writer, &mut tracker);
     assert_eq!(text, golden, "the writer's lines must be the golden");
 
-    let parsed =
-        parse_period_playlist(PeriodNum::new(4), ArchiveContainer::Fmp4, golden.as_bytes())
-            .expect("the golden parses");
+    let parsed = parse_period_playlist(
+        PeriodNum::new(4),
+        ArchiveContainer::Fmp4,
+        golden.as_bytes(),
+        &test_harness::limits::hls(),
+    )
+    .expect("the golden parses");
     assert_eq!(parsed.segments.len(), 2);
     assert_eq!(parsed.segments[0].seq, SegmentSeq::new(120));
     assert_eq!(parsed.segments[1].seq, SegmentSeq::new(121));
@@ -183,13 +188,9 @@ fn period_playlist_golden() {
     let options = broadcast_hls::ParseOptions::default().with_segment_scoped_tag(
         broadcast_hls::CustomTagName::new(dvr_runtime::format::TIMING_TAG_NAME).expect("tag name"),
     );
-    let round = MediaPlaylist::parse_with_options(
-        &golden,
-        &broadcast_hls::limits::Limits::default(),
-        &options,
-    )
-    .expect("broadcast-hls parses the golden")
-    .to_m3u8()
-    .expect("renders");
+    let round = MediaPlaylist::parse_with_options(&golden, &test_harness::limits::hls(), &options)
+        .expect("broadcast-hls parses the golden")
+        .to_m3u8()
+        .expect("renders");
     assert_eq!(round, golden);
 }

@@ -139,7 +139,15 @@ pub fn poll_fed(
 
 /// The parsed-playlist cache bounds the tests read archives under.
 #[cfg(feature = "fs")]
-pub const CACHE: dvr_runtime::fs::CacheLimits = dvr_runtime::fs::CacheLimits::new(4096, 65_536);
+pub const CACHE: dvr_runtime::fs::CacheLimits = dvr_runtime::fs::CacheLimits::new(
+    4096,
+    65_536,
+    broadcast_hls::limits::Limits {
+        max_playlist_bytes: 4 << 20,
+        max_segments: 1_000_000,
+        max_segment_bytes: 64 << 20,
+    },
+);
 
 pub fn ts_at(secs: u64) -> jiff::Timestamp {
     jiff::Timestamp::from_second(1_716_055_200 + i64::try_from(secs).expect("secs fit"))
@@ -160,6 +168,7 @@ pub fn config(
         retention,
         3,
         std::num::NonZeroUsize::MAX,
+        test_harness::limits::hls().max_playlist_bytes,
     )
     .with_period_duration(Some(Duration::from_secs(86400)))
 }

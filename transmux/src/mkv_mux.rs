@@ -455,7 +455,7 @@ impl MkvMuxStage {
             pts_ticks,
             Some(ticks),
             BlockFlags::keyframe(sample.flags.is_sync),
-            &sample.data,
+            sample.data.clone(),
         )?)
     }
 

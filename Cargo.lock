@@ -532,6 +532,7 @@ version = "0.1.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
+ "bytes",
  "serde",
  "test-alloc",
  "test-fixtures",

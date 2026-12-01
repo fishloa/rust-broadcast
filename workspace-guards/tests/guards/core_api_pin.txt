@@ -316,8 +316,3 @@ wire::Writer::u64
 wire::Writer::u64_le
 wire::Writer::u8
 wire::field
-wire::read_u16
-wire::read_u32
-wire::read_u48
-wire::read_u8
-wire::take

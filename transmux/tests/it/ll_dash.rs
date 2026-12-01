@@ -1131,7 +1131,8 @@ fn a_break_renders_a_new_period_from_the_segment_log() {
         test_fixtures::process::xsd::validate(&schema, "ll_dash_period_break", &xml)
             .unwrap_or_else(|error| panic!("xmllint rejected the LL-DASH MPD:\n{error}"));
     }
-    let mpd = broadcast_dash::Mpd::parse(xml.as_bytes()).expect("the MPD parses");
+    let mpd = broadcast_dash::Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+        .expect("the MPD parses");
     assert!(
         mpd.periods.len() >= 2,
         "the break must open a new Period, got {}:\n{xml}",

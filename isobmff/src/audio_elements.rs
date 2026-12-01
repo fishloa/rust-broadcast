@@ -438,11 +438,9 @@ impl AudioElementDescriptionBox {
         need_in(body, FULLBOX_EXTRA_SIZE, "aedb")?;
         let version = body[0];
         let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
-        let mut cursor = FULLBOX_EXTRA_SIZE;
-        let audio_element_tag = take_c_string(body, &mut cursor, "aedb audioElementTag")?;
-        need_in(body, cursor + 1, "aedb flags byte")?;
-        let byte = body[cursor];
-        cursor += 1;
+        let mut cursor = Reader::at(body, FULLBOX_EXTRA_SIZE);
+        let audio_element_tag = take_c_string(&mut cursor, "aedb audioElementTag")?;
+        let byte = cursor.u8("aedb flags byte")?;
         Ok(Self {
             version,
             flags,
@@ -450,7 +448,7 @@ impl AudioElementDescriptionBox {
             is_toggleable: (byte & AEDB_TOGGLEABLE) != 0,
             is_default_enabled: (byte & AEDB_DEFAULT_ENABLED) != 0,
             reserved: byte & AEDB_RESERVED_MASK,
-            children: parse_children(&body[cursor..])?,
+            children: parse_children(cursor.rest())?,
         })
     }
 }
@@ -582,28 +580,20 @@ impl AudioElementPosInteractivityPolarBox {
         need_in(body, FULLBOX_EXTRA_SIZE, "aepp")?;
         let version = body[0];
         let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
-        let mut cursor = FULLBOX_EXTRA_SIZE;
+        let mut cursor = Reader::at(body, FULLBOX_EXTRA_SIZE);
         let mut azimuth = None;
         if (flags & AEPP_AZIMUTH_PRESENT) != 0 {
-            need_in(
-                body,
-                cursor + AEPP_TRIPLE * core::mem::size_of::<i16>(),
-                "aepp azimuth",
-            )?;
             let mut values = [0i16; AEPP_TRIPLE];
             for slot in &mut values {
-                *slot = Reader::at(body, cursor).i16("i16 field")?;
-                cursor += core::mem::size_of::<i16>();
+                *slot = cursor.i16("aepp azimuth")?;
             }
             azimuth = Some(values);
         }
         let mut elevation = None;
         if (flags & AEPP_ELEVATION_PRESENT) != 0 {
-            need_in(body, cursor + AEPP_TRIPLE, "aepp elevation")?;
             let mut values = [0i8; AEPP_TRIPLE];
             for slot in &mut values {
-                *slot = body[cursor] as i8;
-                cursor += 1;
+                *slot = cursor.i8("aepp elevation")?;
             }
             elevation = Some(values);
         }
@@ -611,8 +601,7 @@ impl AudioElementPosInteractivityPolarBox {
         if (flags & AEPP_DISTANCE_PRESENT) != 0 {
             let mut values = [0u32; AEPP_TRIPLE];
             for slot in &mut values {
-                *slot = Reader::at(body, cursor).u32("aepp distance")?;
-                cursor += core::mem::size_of::<u32>();
+                *slot = cursor.u32("aepp distance")?;
             }
             distance = Some(values);
         }
@@ -858,11 +847,11 @@ impl AudioElementSelectionDescriptionBox {
     /// Parse the payload after the 8-byte box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE, "aesd")?;
-        let mut cursor = FULLBOX_EXTRA_SIZE;
+        let mut cursor = Reader::at(body, FULLBOX_EXTRA_SIZE);
         Ok(Self {
             version: body[0],
             flags: Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK,
-            selection_tag: take_c_string(body, &mut cursor, "aesd selectionTag")?,
+            selection_tag: take_c_string(&mut cursor, "aesd selectionTag")?,
         })
     }
 }

@@ -26,6 +26,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use broadcast_core::Serialize;
+use bytes::Bytes;
 
 use crate::ebml::leaf::{BinaryElement, FloatElement, TextElement, UnsignedElement};
 use crate::ebml::scalar::{Binary, Float, IntegerWidth, Text, Unsigned};
@@ -307,7 +308,7 @@ struct Pending {
     discardable: bool,
     invisible: bool,
     is_video: bool,
-    data: Vec<u8>,
+    data: Bytes,
 }
 
 /// One `CuePoint` source: a video keyframe's time and the byte offset
@@ -413,13 +414,16 @@ impl Writer {
     /// `TimestampScale`. `duration` feeds `Info.Duration`; `None` states only
     /// this Block's instant. The first call also returns the header writes,
     /// because a stream is not a file until it has its first Block.
+    ///
+    /// The frame is held as handed over, not copied, until its Cluster is
+    /// written.
     pub fn push_block(
         &mut self,
         track: u64,
         timestamp: i64,
         duration: Option<u64>,
         flags: BlockFlags,
-        frame: &[u8],
+        frame: Bytes,
     ) -> Result<Vec<Write>> {
         let Some(index) = self.tracks.iter().position(|(number, _)| *number == track) else {
             return Err(Error::InvalidField(broadcast_core::error::InvalidField {
@@ -450,7 +454,7 @@ impl Writer {
             discardable: flags.discardable,
             invisible: flags.invisible,
             is_video,
-            data: frame.to_vec(),
+            data: frame,
         });
         while !self.pending.iter().any(Option::is_none) {
             let Some(index) = self.earliest() else {
@@ -576,7 +580,18 @@ impl Writer {
                 .checked_add(simple_block_len(block.track_number, block.data.len())?)
                 .ok_or(Error::SizeOverflow)?;
         }
-        let mut out = Vec::with_capacity(body_len);
+        let header_len = ElementId::try_from_raw(ids::CLUSTER)?
+            .octets()
+            .checked_add(
+                VintSize::minimal(u64::try_from(body_len).map_err(|_| Error::SizeOverflow)?)?
+                    .serialized_len(),
+            )
+            .ok_or(Error::SizeOverflow)?;
+        let mut out = Vec::with_capacity(
+            header_len
+                .checked_add(body_len)
+                .ok_or(Error::SizeOverflow)?,
+        );
         append_master_start(&mut out, ids::CLUSTER, body_len)?;
         append_unsigned(&mut out, ids::TIMESTAMP, u64::try_from(base).unwrap_or(0))?;
         for (block, rel) in self.cluster.iter().zip(rels) {

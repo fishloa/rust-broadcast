@@ -19,9 +19,10 @@ fuzz_target!(|data: &[u8]| {
             core::num::NonZeroUsize::new(1 << 20).unwrap(),
             256 << 10,
             1 << 20,
-            256 << 10, 1 << 20,
+            256 << 10,
+            1 << 20,
         ),
-        broadcast_hls::limits::Limits::default(),
+        test_harness::limits::hls(),
         hls_runtime::client::ClientBounds {
             max_pending_keyed_bytes: 1 << 20,
             max_pending_demux_bytes: 1 << 20,

@@ -2036,7 +2036,8 @@ fn a_forward_break_closes_the_open_segment_and_marks_the_next() {
         1,
         "exactly one tag:\n{text}"
     );
-    let parsed = MediaPlaylist::parse(&text).expect("broadcast-hls parses its own playlist");
+    let parsed = MediaPlaylist::parse(&text, &test_harness::limits::hls())
+        .expect("broadcast-hls parses its own playlist");
     let flagged: Vec<_> = parsed
         .segments
         .iter()

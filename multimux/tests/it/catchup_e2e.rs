@@ -97,9 +97,10 @@ async fn catchup_output_end_to_end() {
             .text()
             .await
             .unwrap();
-        let full = MediaPlaylist::parse(&full_text).expect("full catch-up playlist parses");
-        let windowed =
-            MediaPlaylist::parse(&windowed_text).expect("windowed catch-up playlist parses");
+        let full = MediaPlaylist::parse(&full_text, &test_harness::limits::hls())
+            .expect("full catch-up playlist parses");
+        let windowed = MediaPlaylist::parse(&windowed_text, &test_harness::limits::hls())
+            .expect("windowed catch-up playlist parses");
         let same_edge =
             full.segments.last().map(|s| &s.uri) == windowed.segments.last().map(|s| &s.uri);
         if same_edge && full.segments.len() >= 3 {

@@ -35,7 +35,8 @@ fn meta<'a>(
 #[test]
 fn generated_mpd_accepted() {
     let mpd = build_mpd();
-    let g = ManifestGrouping::from_mpd(mpd.as_bytes()).expect("accept");
+    let g =
+        ManifestGrouping::from_mpd(mpd.as_bytes(), &test_harness::limits::dash()).expect("accept");
     assert_eq!(g.init_template, "init-stream$RepresentationID$.m4s");
     assert_eq!(
         g.media_template,
@@ -54,26 +55,30 @@ fn committed_mpds() {
     // accepted (Time addressing)
     let p = test_fixtures::path("dash/livesim2/segtimeline_time_a.mpd");
     let bytes = std::fs::read(&p).unwrap();
-    let g = ManifestGrouping::from_mpd(&bytes).expect("livesim2 accepted");
+    let g = ManifestGrouping::from_mpd(&bytes, &test_harness::limits::dash())
+        .expect("livesim2 accepted");
     assert_eq!(g.addressing, Addressing::Time);
     assert!(g.media_template.contains("$Time$"));
 
     // accepted (Number addressing)
     let p = test_fixtures::path("dash/manifest.mpd");
     let bytes = std::fs::read(&p).unwrap();
-    let g = ManifestGrouping::from_mpd(&bytes).expect("manifest accepted");
+    let g = ManifestGrouping::from_mpd(&bytes, &test_harness::limits::dash())
+        .expect("manifest accepted");
     assert_eq!(g.addressing, Addressing::Number);
 
     // rejected: BaseURL present
     let p = test_fixtures::path("dash/manifest-inheritance.mpd");
     let bytes = std::fs::read(&p).unwrap();
-    let err = ManifestGrouping::from_mpd(&bytes).expect_err("baseurl rejected");
+    let err = ManifestGrouping::from_mpd(&bytes, &test_harness::limits::dash())
+        .expect_err("baseurl rejected");
     assert!(matches!(err, IngestError::MpdBaseUrlPresent));
 
     // accepted: scte35-ssai manifest template
     let p = test_fixtures::path("scte35/dash/manifest-template.mpd");
     let bytes = std::fs::read(&p).unwrap();
-    let _g = ManifestGrouping::from_mpd(&bytes).expect("template accepted");
+    let _g = ManifestGrouping::from_mpd(&bytes, &test_harness::limits::dash())
+        .expect("template accepted");
 }
 
 /// `period` with its `@id` moved on, so it is a second Period rather than a
@@ -103,7 +108,8 @@ fn violating_multiple_periods() {
     let period = &mpd[period_start..period_end];
     let second = renumber_period(period);
     let broken = mpd.replacen("</Period>", &format!("</Period>{second}"), 1);
-    let err = ManifestGrouping::from_mpd(broken.as_bytes()).unwrap_err();
+    let err =
+        ManifestGrouping::from_mpd(broken.as_bytes(), &test_harness::limits::dash()).unwrap_err();
     assert!(matches!(err, IngestError::MpdMultiplePeriods));
 }
 
@@ -114,7 +120,8 @@ fn violating_missing_template() {
     // remove closing of segment templates by deleting the tag entirely is hard;
     // instead strip the SegmentTemplate element tokens
     let broken = broken.replace("SegmentTemplate ", "Removed ");
-    let err = ManifestGrouping::from_mpd(broken.as_bytes()).unwrap_err();
+    let err =
+        ManifestGrouping::from_mpd(broken.as_bytes(), &test_harness::limits::dash()).unwrap_err();
     // any 400-class rejection is acceptable; expect missing-template or mismatch
     assert!(err.status().as_u16() == 400);
 }
@@ -123,7 +130,8 @@ fn violating_missing_template() {
 fn violating_init_no_representation_id() {
     let mpd = build_mpd();
     let broken = mpd.replace("init-stream$RepresentationID$.m4s", "init-streamfoo.m4s");
-    let err = ManifestGrouping::from_mpd(broken.as_bytes()).unwrap_err();
+    let err =
+        ManifestGrouping::from_mpd(broken.as_bytes(), &test_harness::limits::dash()).unwrap_err();
     assert!(matches!(
         err,
         IngestError::MpdTemplateMismatch {
@@ -139,7 +147,8 @@ fn violating_media_both_number_and_time() {
         "chunk-stream$RepresentationID$-$Number$.m4s",
         "chunk-stream$RepresentationID$-$Number$-$Time$.m4s",
     );
-    let err = ManifestGrouping::from_mpd(broken.as_bytes()).unwrap_err();
+    let err =
+        ManifestGrouping::from_mpd(broken.as_bytes(), &test_harness::limits::dash()).unwrap_err();
     assert!(matches!(
         err,
         IngestError::MpdTemplateMismatch { attr: "media" }
@@ -153,7 +162,8 @@ fn violating_media_neither() {
         "chunk-stream$RepresentationID$-$Number$.m4s",
         "chunk-stream$RepresentationID$.m4s",
     );
-    let err = ManifestGrouping::from_mpd(broken.as_bytes()).unwrap_err();
+    let err =
+        ManifestGrouping::from_mpd(broken.as_bytes(), &test_harness::limits::dash()).unwrap_err();
     assert!(matches!(
         err,
         IngestError::MpdTemplateMismatch { attr: "media" }
@@ -168,7 +178,8 @@ fn violating_differing_media() {
         "chunk-stream$RepresentationID$-$Number$-X.m4s",
         1,
     );
-    let err = ManifestGrouping::from_mpd(broken.as_bytes()).unwrap_err();
+    let err =
+        ManifestGrouping::from_mpd(broken.as_bytes(), &test_harness::limits::dash()).unwrap_err();
     assert!(matches!(
         err,
         IngestError::MpdTemplateMismatch { attr: "media" }
@@ -183,7 +194,8 @@ fn violating_differing_init() {
         "init-stream$RepresentationID$-X.m4s",
         1,
     );
-    let err = ManifestGrouping::from_mpd(broken.as_bytes()).unwrap_err();
+    let err =
+        ManifestGrouping::from_mpd(broken.as_bytes(), &test_harness::limits::dash()).unwrap_err();
     assert!(matches!(
         err,
         IngestError::MpdTemplateMismatch {
@@ -199,7 +211,8 @@ fn violating_baseurl() {
         "<Period id=\"0\" start=\"PT0S\">",
         "<Period id=\"0\" start=\"PT0S\"><BaseURL>http://x/</BaseURL>",
     );
-    let err = ManifestGrouping::from_mpd(broken.as_bytes()).unwrap_err();
+    let err =
+        ManifestGrouping::from_mpd(broken.as_bytes(), &test_harness::limits::dash()).unwrap_err();
     assert!(matches!(err, IngestError::MpdBaseUrlPresent));
 }
 
@@ -225,7 +238,7 @@ fn classify_manifests() {
 #[test]
 fn classify_header_and_segment_number() {
     let mpd = build_mpd();
-    let g = ManifestGrouping::from_mpd(mpd.as_bytes()).unwrap();
+    let g = ManifestGrouping::from_mpd(mpd.as_bytes(), &test_harness::limits::dash()).unwrap();
     let rep = &g.switching_sets[0][0];
     let init_path = substitute(&g.init_template, rep, None, None, 0).unwrap();
     let media_path = substitute(&g.media_template, rep, Some(1), None, 0).unwrap();
@@ -254,7 +267,7 @@ fn classify_header_and_segment_number() {
 #[test]
 fn classify_segment_time() {
     let mpd = test_fixtures::read_to_string("dash/livesim2/segtimeline_time_a.mpd");
-    let g = ManifestGrouping::from_mpd(mpd.as_bytes()).unwrap();
+    let g = ManifestGrouping::from_mpd(mpd.as_bytes(), &test_harness::limits::dash()).unwrap();
     let rep = &g.switching_sets[0][0];
     let time_val = 1000u64;
     let media_path = substitute(&g.media_template, rep, None, Some(time_val), 0).unwrap();
@@ -272,7 +285,7 @@ fn classify_segment_time() {
 #[test]
 fn classify_unknown_path() {
     let mpd = build_mpd();
-    let g = ManifestGrouping::from_mpd(mpd.as_bytes()).unwrap();
+    let g = ManifestGrouping::from_mpd(mpd.as_bytes(), &test_harness::limits::dash()).unwrap();
     let req = meta(IngestMethod::Post, "totally/unknown/path", Some(10), false);
     let err = classify(&req, Some(&g)).unwrap_err();
     assert_eq!(err.status().as_u16(), 400);

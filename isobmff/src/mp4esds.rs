@@ -43,7 +43,7 @@ use crate::sample_entries::SAMPLE_ENTRY_RESERVED_LEN;
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{Reader, U24_LEN, Writer, read_u16, read_u32};
+use broadcast_core::wire::{Reader, U24_LEN, Writer};
 use broadcast_core::{Parse, Serialize};
 use core::fmt;
 
@@ -212,21 +212,13 @@ const OD_INLINE_PROFILE_LEVEL_SHIFT: u32 = OD_URL_FLAG_SHIFT - 1;
 /// Parse an MPEG-4 descriptor size varint (7-bit-per-byte, max 4 bytes).
 ///
 /// Returns `(value, bytes_consumed)`. High bit = "more bytes follow".
-fn parse_varint(bytes: &[u8], cursor: &mut usize) -> Result<(usize, usize)> {
-    let start = *cursor;
+fn parse_varint(cursor: &mut Reader<'_>) -> Result<(usize, usize)> {
+    let start = cursor.position();
     let mut value: usize = 0;
     loop {
-        if *cursor >= bytes.len() {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: *cursor + 1,
-                have: bytes.len(),
-                what: "descriptor size varint",
-            }));
-        }
-        let b = bytes[*cursor];
-        *cursor += 1;
+        let b = cursor.u8("descriptor size varint")?;
         value = (value << VARINT_BITS_PER_BYTE) | usize::from(b & VARINT_VALUE_MASK);
-        let bytes_so_far = *cursor - start;
+        let bytes_so_far = cursor.position() - start;
         if bytes_so_far > MAX_VARINT_BYTES {
             return Err(Error::InvalidValue(InvalidValue {
                 field: "descriptor size varint",
@@ -245,7 +237,7 @@ fn parse_varint(bytes: &[u8], cursor: &mut usize) -> Result<(usize, usize)> {
             reason: "exceeds maximum descriptor size (2^28-1)",
         }));
     }
-    Ok((value, *cursor - start))
+    Ok((value, cursor.position() - start))
 }
 
 /// Number of bytes an `unused`-free varint needs for `value`: the minimal width
@@ -629,59 +621,33 @@ impl<'a> Parse<'a> for DecoderConfigDescriptor {
     type Error = Error;
 
     fn parse(body: &'a [u8]) -> Result<Self> {
-        let mut cursor = 0usize;
+        let mut cursor = Reader::new(body);
 
         // objectTypeIndication (8)
-        if cursor >= body.len() {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: 1,
-                have: body.len(),
-                what: "objectTypeIndication",
-            }));
-        }
-        let oti = ObjectTypeIndication(body[cursor]);
-        cursor += 1;
+        let oti = ObjectTypeIndication(cursor.u8("objectTypeIndication")?);
 
         // streamType(6) + upStream(1) + reserved(1) — a single byte (14496-1 §7.2.6.6)
-        if cursor >= body.len() {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: cursor + 1,
-                have: body.len(),
-                what: "streamType/upStream",
-            }));
-        }
-        let st_byte = body[cursor];
+        let st_byte = cursor.u8("streamType/upStream")?;
         let stream_type_val = (st_byte >> STREAM_TYPE_SHIFT) & STREAM_TYPE_MASK;
         let up_stream = ((st_byte >> UP_STREAM_SHIFT) & UP_STREAM_MASK) != 0;
         let _reserved = (st_byte & RESERVED_FLAG) != 0;
-        cursor += 1;
 
         // bufferSizeDB (24)
-        let buffer_size_db = Reader::at(body, cursor).u24("bufferSizeDB")?;
-        cursor += U24_LEN;
+        let buffer_size_db = cursor.u24("bufferSizeDB")?;
 
         // maxBitrate (32)
-        let max_bitrate = read_u32(body, &mut cursor, "maxBitrate")?;
+        let max_bitrate = cursor.u32("maxBitrate")?;
 
         // avgBitrate (32)
-        let avg_bitrate = read_u32(body, &mut cursor, "avgBitrate")?;
+        let avg_bitrate = cursor.u32("avgBitrate")?;
 
         // Optional sub-descriptors: DecoderSpecificInfo (0x05), profileLevel (0x08)
         let mut decoder_specific_info = None;
         let mut unknown_descriptors = Vec::new();
-        while cursor < body.len() {
-            let sub_tag = body[cursor];
-            cursor += 1;
-            let (sub_size, sub_width) = parse_varint(body, &mut cursor)?;
-            let sub_body = if cursor + sub_size <= body.len() {
-                &body[cursor..cursor + sub_size]
-            } else {
-                return Err(Error::BufferTooShort(BufferTooShort {
-                    need: cursor + sub_size,
-                    have: body.len(),
-                    what: "DecoderConfigDescriptor sub_descriptor body",
-                }));
-            };
+        while cursor.remaining() > 0 {
+            let sub_tag = cursor.u8("DecoderConfigDescriptor sub_descriptor tag")?;
+            let (sub_size, sub_width) = parse_varint(&mut cursor)?;
+            let sub_body = cursor.bytes(sub_size, "DecoderConfigDescriptor sub_descriptor body")?;
 
             match sub_tag {
                 TAG_DECODER_SPECIFIC_INFO => {
@@ -701,7 +667,6 @@ impl<'a> Parse<'a> for DecoderConfigDescriptor {
                     });
                 }
             }
-            cursor += sub_size;
         }
 
         Ok(Self {
@@ -868,16 +833,8 @@ impl<'a> Parse<'a> for ESDescriptor {
     /// varint wide, a spurious `BufferTooShort` even though every byte was
     /// present.
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let mut tag_cursor = 0usize;
-        if tag_cursor >= bytes.len() {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: 1,
-                have: bytes.len(),
-                what: "ES_Descriptor tag",
-            }));
-        }
-        let tag = bytes[tag_cursor];
-        tag_cursor += 1;
+        let mut tag_cursor = Reader::new(bytes);
+        let tag = tag_cursor.u8("ES_Descriptor tag")?;
         if tag != Self::TAG {
             return Err(Error::InvalidValue(InvalidValue {
                 field: "descriptor_tag",
@@ -885,35 +842,16 @@ impl<'a> Parse<'a> for ESDescriptor {
                 reason: "expected ES_DescrTag (0x03)",
             }));
         }
-        let (size, size_width) = parse_varint(bytes, &mut tag_cursor)?;
+        let (size, size_width) = parse_varint(&mut tag_cursor)?;
         // The varint size is wire-controlled; bound it before slicing (r04-C4).
-        let end = tag_cursor
-            .checked_add(size)
-            .filter(|&end| end <= bytes.len())
-            .ok_or(Error::BufferTooShort(BufferTooShort {
-                need: tag_cursor.saturating_add(size),
-                have: bytes.len(),
-                what: "ES_Descriptor body",
-            }))?;
-        let body = &bytes[tag_cursor..end];
-
-        let mut cursor = 0usize;
+        let mut cursor = Reader::new(tag_cursor.bytes(size, "ES_Descriptor body")?);
         let mut unknown_descriptors = Vec::new();
 
         // ES_ID (16)
-        need_in(body, cursor + core::mem::size_of::<u16>(), "ES_ID")?;
-        let es_id = read_u16(body, &mut cursor, "ES_ID")?;
+        let es_id = cursor.u16("ES_ID")?;
 
         // flags byte: streamDependenceFlag(1) + URL_Flag(1) + OCRstreamFlag(1) + streamPriority(5)
-        if cursor >= body.len() {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: cursor + 1,
-                have: body.len(),
-                what: "ES flags byte",
-            }));
-        }
-        let flags = body[cursor];
-        cursor += 1;
+        let flags = cursor.u8("ES flags byte")?;
         let stream_dependence_flag = (flags & STREAM_DEPENDENCE_FLAG) != 0;
         let url_flag = (flags & URL_FLAG) != 0;
         let ocr_stream_flag = (flags & OCR_STREAM_FLAG) != 0;
@@ -921,39 +859,25 @@ impl<'a> Parse<'a> for ESDescriptor {
 
         // Optional: dependsOn_ES_ID
         let depends_on_es_id = if stream_dependence_flag {
-            need_in(
-                body,
-                cursor + core::mem::size_of::<u16>(),
-                "dependsOn_ES_ID",
-            )?;
-            Some(read_u16(body, &mut cursor, "dependsOn_ES_ID")?)
+            Some(cursor.u16("dependsOn_ES_ID")?)
         } else {
             None
         };
 
         // Optional: URLstring
         let url = if url_flag {
-            if cursor >= body.len() {
-                return Err(Error::BufferTooShort(BufferTooShort {
-                    need: cursor + 1,
-                    have: body.len(),
-                    what: "URLLength",
-                }));
-            }
-            let url_len = body[cursor] as usize;
-            cursor += 1;
-            need_in(body, cursor + url_len, "URLstring")?;
+            let url_len = usize::from(cursor.u8("URLLength")?);
+            let url_bytes = cursor.bytes(url_len, "URLstring")?;
             // ISO/IEC 14496-1 §7.2.6.5: URLstring is UTF-8 (ISO/IEC 10646-1),
             // so invalid bytes are a structured error — a lossy decode would
             // silently break the byte-identical round trip (#1148 E).
-            let u = core::str::from_utf8(&body[cursor..cursor + url_len]).map_err(|eve| {
+            let u = core::str::from_utf8(url_bytes).map_err(|eve| {
                 Error::InvalidValue(InvalidValue {
                     field: "URLstring",
-                    value: body[cursor + eve.valid_up_to()] as u64,
+                    value: url_bytes[eve.valid_up_to()] as u64,
                     reason: "URLstring must be UTF-8 (ISO/IEC 14496-1 §7.2.6.5)",
                 })
             })?;
-            cursor += url_len;
             Some(alloc::string::String::from(u))
         } else {
             None
@@ -961,23 +885,17 @@ impl<'a> Parse<'a> for ESDescriptor {
 
         // Optional: OCR_ES_Id
         let ocr_es_id = if ocr_stream_flag {
-            need_in(body, cursor + core::mem::size_of::<u16>(), "OCR_ES_Id")?;
-            Some(read_u16(body, &mut cursor, "OCR_ES_Id")?)
+            Some(cursor.u16("OCR_ES_Id")?)
         } else {
             None
         };
 
         let mut decoder_config = None;
         let mut sl_config = None;
-        while cursor < body.len() {
-            if cursor >= body.len() {
-                break;
-            }
-            let sub_tag = body[cursor];
-            cursor += 1;
-            let (sub_size, sub_width) = parse_varint(body, &mut cursor)?;
-            need_in(body, cursor + sub_size, "ES_Descriptor sub-descriptor body")?;
-            let sub_body = &body[cursor..cursor + sub_size];
+        while cursor.remaining() > 0 {
+            let sub_tag = cursor.u8("ES_Descriptor sub-descriptor tag")?;
+            let (sub_size, sub_width) = parse_varint(&mut cursor)?;
+            let sub_body = cursor.bytes(sub_size, "ES_Descriptor sub-descriptor body")?;
 
             match sub_tag {
                 TAG_DECODER_CONFIG => {
@@ -1005,7 +923,6 @@ impl<'a> Parse<'a> for ESDescriptor {
                     });
                 }
             }
-            cursor += sub_size;
         }
 
         Ok(Self {
@@ -1567,9 +1484,9 @@ fn decode_sl_config(bytes: &[u8]) -> Result<SLConfigDescriptor> {
 /// Read the tag byte and its size varint, answering the varint width and the
 /// offset of the body.
 fn descriptor_header(bytes: &[u8]) -> Result<(usize, usize)> {
-    let mut cursor = 1usize;
-    let (_size, width) = parse_varint(bytes, &mut cursor)?;
-    Ok((width, cursor))
+    let mut cursor = Reader::at(bytes, 1usize);
+    let (_size, width) = parse_varint(&mut cursor)?;
+    Ok((width, cursor.position()))
 }
 
 /// The body of the descriptor at the front of `bytes`.
@@ -1588,35 +1505,19 @@ fn descriptor_body(bytes: &[u8], expected: u8) -> Result<&[u8]> {
             reason: "unexpected descriptor tag",
         }));
     }
-    let mut cursor = 1usize;
-    let (size, _) = parse_varint(bytes, &mut cursor)?;
-    need_in(bytes, cursor + size, "descriptor body")?;
-    let end = cursor
-        .checked_add(size)
-        .ok_or(Error::BufferTooShort(BufferTooShort {
-            need: usize::MAX,
-            have: bytes.len(),
-            what: "descriptor body",
-        }))?;
-    Ok(&bytes[cursor..end])
+    let mut cursor = Reader::at(bytes, 1usize);
+    let (size, _) = parse_varint(&mut cursor)?;
+    Ok(cursor.bytes(size, "descriptor body")?)
 }
 
 /// Carry a descriptor this crate does not model verbatim.
 fn carry_unknown(bytes: &[u8], tag: u8) -> Result<UnknownDescriptor> {
-    let mut cursor = 1usize;
-    let (size, width) = parse_varint(bytes, &mut cursor)?;
-    need_in(bytes, cursor + size, "unmodelled descriptor body")?;
-    let end = cursor
-        .checked_add(size)
-        .ok_or(Error::BufferTooShort(BufferTooShort {
-            need: usize::MAX,
-            have: bytes.len(),
-            what: "unmodelled descriptor body",
-        }))?;
+    let mut cursor = Reader::at(bytes, 1usize);
+    let (size, width) = parse_varint(&mut cursor)?;
     Ok(UnknownDescriptor {
         tag,
         size_width: width,
-        data: bytes[cursor..end].to_vec(),
+        data: cursor.bytes(size, "unmodelled descriptor body")?.to_vec(),
         position: 0,
     })
 }
@@ -1654,17 +1555,9 @@ impl ObjectDescriptorMember {
                 have: 0,
                 what: "object-descriptor member tag",
             }))?;
-        let mut cursor = 1usize;
-        let (size, width) = parse_varint(bytes, &mut cursor)?;
-        need_in(bytes, cursor + size, "object-descriptor member body")?;
-        let end = cursor
-            .checked_add(size)
-            .ok_or(Error::BufferTooShort(BufferTooShort {
-                need: usize::MAX,
-                have: bytes.len(),
-                what: "object-descriptor member body",
-            }))?;
-        let body = &bytes[cursor..end];
+        let mut cursor = Reader::at(bytes, 1usize);
+        let (size, width) = parse_varint(&mut cursor)?;
+        let body = cursor.bytes(size, "object-descriptor member body")?;
         Ok(match tag {
             TAG_ES_DESCRIPTOR => Self::Es(ESDescriptor::parse(bytes)?),
             TAG_ES_ID_INC => Self::EsIdInc(EsIdInc::parse_body(body, width)?),
@@ -1739,10 +1632,9 @@ impl<'a> ObjectDescriptorHead<'a> {
                 reason: "expected an object or initial object descriptor tag",
             }));
         }
-        let mut cursor = 1usize;
-        let (size, size_width) = parse_varint(bytes, &mut cursor)?;
-        need_in(bytes, cursor + size, "object descriptor body")?;
-        let body = &bytes[cursor..cursor + size];
+        let mut cursor = Reader::at(bytes, 1usize);
+        let (size, size_width) = parse_varint(&mut cursor)?;
+        let body = cursor.bytes(size, "object descriptor body")?;
         need_in(body, OD_ID_LEN, "object descriptor header")?;
         let packed = u16::from_be_bytes([body[0], body[1]]);
         // `ObjectDescriptorID`(10) + URL_Flag(1) + [inline flag(1)] + reserved.
@@ -3111,10 +3003,10 @@ mod tests {
             (&[0xFF, 0xFF, 0xFF, 0x7F], 0x0FFF_FFFF, 4),
         ];
         for &(bytes, val, consumed) in cases {
-            let mut c = 0usize;
-            let (decoded, n) = parse_varint(bytes, &mut c).unwrap();
+            let mut c = Reader::new(bytes);
+            let (decoded, n) = parse_varint(&mut c).unwrap();
             assert_eq!(decoded, val, "parse {bytes:02x?}");
-            assert_eq!(c, consumed, "cursor for {bytes:02x?}");
+            assert_eq!(c.position(), consumed, "cursor for {bytes:02x?}");
             assert_eq!(n, consumed, "consumed for {bytes:02x?}");
         }
     }
@@ -3130,8 +3022,8 @@ mod tests {
             // high bit set on first three bytes, clear on last
             assert_eq!(buf[0] & 0x80, 0x80);
             assert_eq!(buf[3] & 0x80, 0x00);
-            let mut rc = 0usize;
-            let (decoded, _) = parse_varint(&buf, &mut rc).unwrap();
+            let mut rc = Reader::new(&buf);
+            let (decoded, _) = parse_varint(&mut rc).unwrap();
             assert_eq!(decoded, val, "round-trip {val}");
         }
     }
@@ -3151,8 +3043,8 @@ mod tests {
             let mut c = 0usize;
             write_varint_width(&mut buf, &mut c, val, width).unwrap();
             assert_eq!(c, width, "value {val} written in {width} byte(s)");
-            let mut rc = 0usize;
-            let (decoded, used) = parse_varint(&buf[..c], &mut rc).unwrap();
+            let mut rc = Reader::new(&buf[..c]);
+            let (decoded, used) = parse_varint(&mut rc).unwrap();
             assert_eq!(decoded, val);
             assert_eq!(used, width, "parsed width matches written width");
         }
@@ -3447,7 +3339,9 @@ mod tests {
         // First descriptor (unknown)
         let tag1 = bytes[cursor];
         cursor += 1;
-        let (size1, _) = parse_varint(&bytes, &mut cursor).unwrap();
+        let mut reader = Reader::at(&bytes, cursor);
+        let (size1, _) = parse_varint(&mut reader).unwrap();
+        cursor = reader.position();
         assert_eq!(tag1, 0x07);
         assert_eq!(size1, 4);
         cursor += size1; // skip
@@ -3456,7 +3350,9 @@ mod tests {
         let tag2 = bytes[cursor];
         cursor += 1;
         assert_eq!(tag2, TAG_SL_CONFIG);
-        let (size2, _) = parse_varint(&bytes, &mut cursor).unwrap();
+        let mut reader = Reader::at(&bytes, cursor);
+        let (size2, _) = parse_varint(&mut reader).unwrap();
+        cursor = reader.position();
         assert_eq!(size2, 1);
         let body2 = &bytes[cursor..cursor + size2];
         assert_eq!(body2, &[0x02]);
@@ -4178,8 +4074,8 @@ mod tests {
     /// #3793: a varint that runs off the buffer reports the byte it needs.
     #[test]
     fn varint_continuation_run_reports_the_next_byte() {
-        let mut cursor = 0usize;
-        let err = parse_varint(&[0x80], &mut cursor).expect_err("continuation without a byte");
+        let mut cursor = Reader::new(&[0x80]);
+        let err = parse_varint(&mut cursor).expect_err("continuation without a byte");
         assert!(
             matches!(
                 err,

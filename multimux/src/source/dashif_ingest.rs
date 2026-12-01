@@ -44,6 +44,7 @@ fn default_ingest() -> DashifIngestConfig {
             buffered_budget_bytes: DEFAULT_BUFFERED_BUDGET_BYTES,
         },
         crate::source::file_reader::ISOBMFF_LIMITS,
+        crate::client_defaults::DEFAULT_MPD_LIMITS,
     )
 }
 

@@ -664,7 +664,7 @@ impl<'a> Parse<'a> for PaletteBox {
         let body = body_of(bytes, &PCLR, what)?;
         let entry_count = usize::from(Reader::at(body, 0).u16(what)?);
         let mut r = Reader::at(body, U16_LEN);
-        let columns = usize::from(r.bytes(U8_LEN, what)?[0]);
+        let columns = usize::from(r.u8(what)?);
         let depths: Vec<ComponentPrecision> = r
             .bytes(columns, what)?
             .iter()
