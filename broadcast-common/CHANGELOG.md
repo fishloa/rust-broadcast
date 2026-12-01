@@ -12,11 +12,30 @@
 - `xml_chars::LimitExceeded` is deleted: `XmlBudget` and `XmlError::Limit` carry `broadcast_core::error::LimitExceeded` (`what` is the `XmlLimit` name, `limit` the ceiling, `value` the count that tripped it).
 - `seq` (`SeqSpace`, `seq_space!`, `InvalidSeqSpace`, `MAX_SEQ_BITS`) is deleted; sequence-number spaces are `modular::Modulus` values (`Modulus::new::<16>()`, signed distance `signed(from, to)`), with the boundary tests moved to `tests/it/modular_sequences.rs`.
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
+- `klv::KlvItem::parse_prefix` is the `broadcast_core::ParsePrefix`
+  implementation (bring the trait into scope to call it).
+- The `traits` (`Parse`, `Serialize`), `len`, `bits`, `error`, `reserved`, `timescale` and `cenc` modules and the `impl_spec_display!` macro moved to the new `broadcast-core` crate; this crate re-exports nothing from them. Import them from `broadcast_core::…`.
+- The `wire` module (the big-endian field readers) moved to `broadcast_core::wire`; this crate no longer has it, and nothing is re-exported. Import `broadcast_core::wire::…`, or take the frozen `broadcast-core` contract directly.
+- The `mux` module and its four container-mux traits (`Unpackage`, `Package`, `Encrypt`, `Decrypt`) are deleted. No production type implemented any of them: every demuxer, muxer, segmenter and protection pass is a `stage::Stage`, and the streaming demux stages are the only demuxers.
 
 ### Added
+
 - `crc32_mpeg2::{seal, verify, verify_trailer, TRAILER_LEN}`: the one CRC-32 trailer seal and check that `scte35-splice` and `dvb-t2mi` repeated beside the primitive (#4408).
 - `clock33::PTS_SPACE` is public: the one 33-bit `Modulus` a stateful `modular::Unwrapper` over PTS/DTS is built on (#4417).
+- `abr`: the one protocol-neutral rendition-selection model the HLS, DASH and
+  Smooth clients share — `Variant` (declared bandwidth, average bandwidth,
+  resolution and codecs), `Policy` (the caller's bandwidth/height/codec
+  limits, unlimited by default) and `choose_variant` (the highest-bandwidth
+  variant the policy admits, else the lowest, ties keeping playlist order),
+  plus `allowed`. No limit has a library-chosen default (issue #4244).
+- `backoff::ConnectionState`: the workspace's one reconnect state (the attempt counter, the instant the current connection came up, the caller's healthy span, and the next wait), with `connected`/`disconnected`/`reset`/`attempts`, `set_attempts` and `backoff::Retry` (the wait and the attempt it is for). The origin supervisor, the push engine, the client adapters and the file reader each carried their own copy of this rule and each chose its own healthy span; the span is now always the caller's (issue #4243).
+- `clock33::Clock33::from_ticks_wrapping`: the 33-bit field position a raw clock sample names (`ticks mod 2^33`), so a muxer stamping a value from an unrolled timeline writes the same field a reader on the wire sees.
+- `stage::Demand::at(offset, want_bytes)` and its `Demand::offset` field name the absolute input offset a stage wants next, so one driver loop can serve a seekable stage that asks for a range as well as a forward-only one.
+- `bounded` (feature `std`): `read_bounded`, `read_file_bounded` and `read_file_bounded_string` read one whole document (a config, a playlist, an MPD, a key file) under a named `Limit` and fail with a typed `BoundedReadError::TooLarge { limit_name, limit_bytes }` rather than allocating past it. Replaces the unreleased `capped` module: one capped whole-document read, with the limit named in the error.
+- The length constants the public signatures already name are now public and documented: `cenc::FOURCC_LEN` (ISOBMFF `schm.scheme_type` four-CC, ISO/IEC 23001-7 §4), `clock33::MARKED_FIELD_LEN` (the 5-byte marker-bit PTS/DTS field, ISO/IEC 13818-1 §2.4.3.7), and `time::MJD_BCD_LEN` / `time::BCD_DURATION_LEN` (the DVB UTC-time and BCD-duration widths, EN 300 468 Annex C), so rustdoc shows the width a caller must supply instead of an unresolved private name.
+
 ### Changed
+
 - `stage` and `units` are defined in `broadcast-core` (`stage::Timestamp` is
   `broadcast_core::stage::Instant` there). `broadcast_common::stage` and
   `broadcast_common::units` are a temporary re-export bridge, with `Timestamp`
@@ -39,30 +58,6 @@
   partial span does not lie inside the representation it is asked about, never
   an empty slice), and `Selection::over` resolves a selection against the
   representation actually being served.
-
-### Breaking
-
-- `klv::KlvItem::parse_prefix` is the `broadcast_core::ParsePrefix`
-  implementation (bring the trait into scope to call it).
-- The `traits` (`Parse`, `Serialize`), `len`, `bits`, `error`, `reserved`, `timescale` and `cenc` modules and the `impl_spec_display!` macro moved to the new `broadcast-core` crate; this crate re-exports nothing from them. Import them from `broadcast_core::…`.
-
-- The `wire` module (the big-endian field readers) moved to `broadcast_core::wire`; this crate no longer has it, and nothing is re-exported. Import `broadcast_core::wire::…`, or take the frozen `broadcast-core` contract directly.
-
-- The `mux` module and its four container-mux traits (`Unpackage`, `Package`, `Encrypt`, `Decrypt`) are deleted. No production type implemented any of them: every demuxer, muxer, segmenter and protection pass is a `stage::Stage`, and the streaming demux stages are the only demuxers.
-
-### Added
-
-- `abr`: the one protocol-neutral rendition-selection model the HLS, DASH and
-  Smooth clients share — `Variant` (declared bandwidth, average bandwidth,
-  resolution and codecs), `Policy` (the caller's bandwidth/height/codec
-  limits, unlimited by default) and `choose_variant` (the highest-bandwidth
-  variant the policy admits, else the lowest, ties keeping playlist order),
-  plus `allowed`. No limit has a library-chosen default (issue #4244).
-- `backoff::ConnectionState`: the workspace's one reconnect state (the attempt counter, the instant the current connection came up, the caller's healthy span, and the next wait), with `connected`/`disconnected`/`reset`/`attempts`, `set_attempts` and `backoff::Retry` (the wait and the attempt it is for). The origin supervisor, the push engine, the client adapters and the file reader each carried their own copy of this rule and each chose its own healthy span; the span is now always the caller's (issue #4243).
-- `clock33::Clock33::from_ticks_wrapping`: the 33-bit field position a raw clock sample names (`ticks mod 2^33`), so a muxer stamping a value from an unrolled timeline writes the same field a reader on the wire sees.
-- `stage::Demand::at(offset, want_bytes)` and its `Demand::offset` field name the absolute input offset a stage wants next, so one driver loop can serve a seekable stage that asks for a range as well as a forward-only one.
-- `bounded` (feature `std`): `read_bounded`, `read_file_bounded` and `read_file_bounded_string` read one whole document (a config, a playlist, an MPD, a key file) under a named `Limit` and fail with a typed `BoundedReadError::TooLarge { limit_name, limit_bytes }` rather than allocating past it. Replaces the unreleased `capped` module: one capped whole-document read, with the limit named in the error.
-- The length constants the public signatures already name are now public and documented: `cenc::FOURCC_LEN` (ISOBMFF `schm.scheme_type` four-CC, ISO/IEC 23001-7 §4), `clock33::MARKED_FIELD_LEN` (the 5-byte marker-bit PTS/DTS field, ISO/IEC 13818-1 §2.4.3.7), and `time::MJD_BCD_LEN` / `time::BCD_DURATION_LEN` (the DVB UTC-time and BCD-duration widths, EN 300 468 Annex C), so rustdoc shows the width a caller must supply instead of an unresolved private name.
 
 ## [14.0.0] - 2026-11-22
 ### Breaking

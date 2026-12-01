@@ -3,24 +3,6 @@
 All notable changes to this crate. Format: [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
-### Fixed
-
-- `convert::unique_id` folds a media time past the 32-bit id space into it
-  (`% u32::MAX`) again instead of saturating at `0xFFFFFFFF`, so cues without
-  their own id keep distinct ids after about 13 hours of live stream.
-### Changed
-- `PtsUnroller` is built on `broadcast_common::modular::Unwrapper`; its
-  results are unchanged.
-### Added
-- `Error::EmsgZeroTimescale`: an emsg stating `timescale` 0 (which `isobmff` now carries as read) is refused by the conversions (#4318).
-
-
-- `convert::{event_emsg, unique_id, event_timescale}`: one timed event as the
-  `emsg` box that carries it (ANSI/SCTE 214-3 §8.3.3) over the same
-  `EmsgConfig` as `scte35_to_emsg`, with the `(scheme, value, id)` uniqueness a
-  deduplicating DASH client (ISO/IEC 23009-1 §5.10.3.3) requires: a declared
-  `splice_event_id` kept verbatim, an undeclared one derived from the
-  presentation time and walked past every id already emitted in the segment.
 
 ### Breaking
 
@@ -39,14 +21,30 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
   (`OpenCue` included; `webvtt::teletext::*` becomes `dvb_vbi::teletext::*`).
   The `cc-data` and `teletext` features and the `cc-data` / `dvb-vbi`
   dependencies are removed with them.
-
-### Breaking
-
 - `timed_metadata::daterange` and its `DateRange`/`Scte35Cue`/`Scte35Attr` are deleted: the one `EXT-X-DATERANGE` model is `broadcast_hls::DateRange`, which this crate re-exports as `timed_metadata::DateRange` with the same `parse_tag_line`/`to_tag_line` pair. `scte35_to_daterange` and `Timeline::to_daterange` return it, and the rendered tag lines are byte-identical (the DATERANGE golden is unchanged). Code that read or built the old public fields (`id`, `start_date`, `class`, `duration`, `planned_duration`, `scte35`, `extra_attrs`, `Scte35Attr { cue, raw }`) moves to that type's accessors — `id()`, `start()`, `scte35() -> Option<(Scte35Kind, Vec<u8>)>` and so on — and `Scte35Cue` becomes `broadcast_hls::Scte35Kind`. `Error::AttrParse`/`Error::InvalidDuration`/`Error::HlsAttrValue` are no longer produced by DATERANGE parsing or rendering, which report the tag model's own `broadcast_hls::Error` through `Error::HlsAttrValue` (issue #4227).
 
 ### Added
+
+- `Error::EmsgZeroTimescale`: an emsg stating `timescale` 0 (which `isobmff` now carries as read) is refused by the conversions (#4318).
+- `convert::{event_emsg, unique_id, event_timescale}`: one timed event as the
+  `emsg` box that carries it (ANSI/SCTE 214-3 §8.3.3) over the same
+  `EmsgConfig` as `scte35_to_emsg`, with the `(scheme, value, id)` uniqueness a
+  deduplicating DASH client (ISO/IEC 23009-1 §5.10.3.3) requires: a declared
+  `splice_event_id` kept verbatim, an undeclared one derived from the
+  presentation time and walked past every id already emitted in the segment.
 - `PtsUnroller` is public: a caption extractor outside this crate unrolls
   33-bit PTS on the same timeline `Timeline` uses instead of carrying a copy.
+
+### Changed
+
+- `PtsUnroller` is built on `broadcast_common::modular::Unwrapper`; its
+  results are unchanged.
+
+### Fixed
+
+- `convert::unique_id` folds a media time past the 32-bit id space into it
+  (`% u32::MAX`) again instead of saturating at `0xFFFFFFFF`, so cues without
+  their own id keep distinct ids after about 13 hours of live stream.
 
 ## [0.12.0] - 2026-11-22
 ### Breaking

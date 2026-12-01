@@ -8,15 +8,14 @@
 - `broadcast_core::bits::BitError` variants carry `what` (the field being read or written) and `BitReader`/`BitWriter`/`BitBuf` calls take it; `BitError::into_error` takes no argument and the lossy `From<BitError> for BufferTooShort` is gone.
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
 
-### Fixed
-
-- The T2-MI packet and L1-pre CRC seal and check go through `broadcast_common::crc32_mpeg2::{seal, verify}` (#4408).
-- `ts::PacketReassembler::feed_with_continuity` discards a legally repeated TS packet; the pump uses it instead of a private copy of the rule (#4402).
-
 ### Changed
 
 - `ts::PacketReassembler` is built on `mpeg_ts::unit::UnitReassembler` (back-to-back packets, authoritative pointer); an empty PUSI payload now drops sync and a continuation with no packet in progress is ignored only for formats that forbid it (#4402).
 
+### Fixed
+
+- The T2-MI packet and L1-pre CRC seal and check go through `broadcast_common::crc32_mpeg2::{seal, verify}` (#4408).
+- `ts::PacketReassembler::feed_with_continuity` discards a legally repeated TS packet; the pump uses it instead of a private copy of the rule (#4402).
 
 ## [16.0.1] - 2026-11-23
 ### Changed

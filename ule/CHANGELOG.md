@@ -14,16 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The wire-format contract types now come from `broadcast-core`.
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
 
-### Fixed
-
-- `UleReceiver::push_with_continuity` discards a legally repeated TS packet (same counter, identical payload) instead of appending it twice (#4402).
-
 ### Changed
 
 - `UleReceiver` is built on `mpeg_ts::unit::UnitReassembler` (SNDU framing, `DiscardRest`, `MatchRemaining`); new dependency on `mpeg-ts` (#4402).
-
 - The CRC-32 trailer is written and checked through `broadcast_common::crc32_mpeg2::{seal, verify, verify_trailer}`; the local copies are gone, with no change in behaviour (#4408).
 
+### Fixed
+
+- `UleReceiver::push_with_continuity` discards a legally repeated TS packet (same counter, identical payload) instead of appending it twice (#4402).
 
 ## [0.9.0] - 2026-11-22
 ### Breaking

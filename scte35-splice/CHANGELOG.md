@@ -2,23 +2,20 @@
 
 ## [Unreleased]
 
-### Changed
-
-- The `splice_info_section` CRC seal and check go through `broadcast_common::crc32_mpeg2::{seal, verify}` (#4408).
-
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
 
 ### Added
+
 - `CueTiming` and `classify_cue_timing(times, now_pts)`: the one rule that sorts a cue's target times into immediate, in the future or in the past, which `media-doctor`'s watch and `compliance-probe` each carried a copy of (#4448).
 - `ISO_CODE_LEN`: the byte width of an audio descriptor component's `ISO_code` field, now named in the public `AudioComponent::iso_code` type.
 
 ### Changed
 
+- The `splice_info_section` CRC seal and check go through `broadcast_common::crc32_mpeg2::{seal, verify}` (#4408).
 - `time::TICKS_PER_SECOND` and the nanosecond constant now come from `broadcast_common::clock33::PTS_HZ` and `units::NANOS_PER_SEC` (#4411).
-
 
 ## [8.0.0] - 2026-11-22
 ### Breaking

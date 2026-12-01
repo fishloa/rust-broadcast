@@ -4,12 +4,6 @@ All notable changes to this crate will be documented in this file.
 
 ## [Unreleased]
 
-### Changed
-
-- The 16-bit sequence step and the NACK range span run through `broadcast_common::modular` (`arq::seq::seq_add`, the new `seq_forward`); no hand-written wrap arithmetic remains (#4489).
-- The compound builders frame and write their sub-packets through `rtp_packet::rtcp::{CompoundPacket::sub_packets, write_sub_packet}`; the crate's own walk, header parser and header writer are gone. The wire bytes are unchanged. A truncated sub-packet now reports `BufferTooShort` with `what` `"RTCP compound sub-packet"` (#4435).
-- The 16-bit sequence arithmetic is `broadcast_common::modular::Modulus` (the deleted `broadcast_common::seq` was a face over it); public functions and results are unchanged.
-
 ### Breaking
 
 - `RistSenderCompound` and `RistReceiverCompound` are checked layouts over `rtp_packet::rtcp` values, not a model of their own: the public `report`, `report_padding`, `cname`, `nacks`, `range_nacks`, `rtt_echo` and `unknown` fields are gone. Build one with `new(report, cname)` and `with_nack` / `with_range_nack` / `with_rtt_echo` / `with_packet`, read it with `report()`, `cname()`, `nacks()`, `range_nacks()`, `rtt_echo()` and `packets()` (the sub-packets after the report, in wire order, each carrying its own padding), and hand it on with `into_compound()` / `from_compound()` (#4435).
@@ -17,14 +11,18 @@ All notable changes to this crate will be documented in this file.
 - A non-zero report padding fill is preserved instead of refused with `InvalidPaddingCount`; a padded SDES carries its CNAME instead of being set aside, and a padded Generic NACK is a typed `GenericNack` with its padding.
 - `RangeNack` and `RttEcho` are views of an RTCP APP packet: `to_app()` and `TryFrom<&rtp_packet::rtcp::App>` (the standalone `Parse`/`Serialize` stay and agree byte for byte, pinned by `tests/it/app_views.rs` and the `rist_runtime` fuzz target).
 - `Error::from(rtp_packet::rtcp::Error)` maps a compound that opens with a non-report sub-packet onto `UnexpectedPacketType`.
-
 - `compound::RistPadding` is gone: the report, SDES and Generic NACK sub-packets keep their padding through `rtp_packet::rtcp::RtcpPadding`, and the SR/RR padding rewrite is deleted; the public `report_padding` and `UnknownPacket::padding` fields keep their `Vec<u8>` fill (#4435).
 - `GenericNack` and `NackFci` (and the `PT_RTPFB` / `FMT_GENERIC_NACK` constants) are gone: use `rtp_packet::rtcp::{GenericNack, NackFci, PT_RTPFB, FMT_GENERIC_NACK}` (#4245). The fields are `sender_ssrc` / `media_ssrc` (`Ssrc`), `entries` and `padding: Option<RtcpPadding>`; `GenericNack::parse` and `serialize_into` return `rtp_packet::rtcp::Error` (`InvalidFmt`, `InvalidPacketType`, `InvalidPaddingCount`, `InvalidValue` for the version and length). `RistReceiverCompound::nacks` holds the `rtp-packet` type.
 - `Error::Rtcp` is no longer a `#[from]` conversion: `From<rtp_packet::rtcp::Error>` maps the kinds rist distinguished (version, FMT, packet type, padding count, short buffers) onto their own variants.
 - The RTCP common header, its masks and padding-count code are `rtp_packet::rtcp::CommonHeader`, which Range NACK, RTT Echo and the compounds are built on.
-
 - The wire-format contract types now come from `broadcast-core`.
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it; `UnsupportedVersion::found` is `u32`.
+
+### Changed
+
+- The 16-bit sequence step and the NACK range span run through `broadcast_common::modular` (`arq::seq::seq_add`, the new `seq_forward`); no hand-written wrap arithmetic remains (#4489).
+- The compound builders frame and write their sub-packets through `rtp_packet::rtcp::{CompoundPacket::sub_packets, write_sub_packet}`; the crate's own walk, header parser and header writer are gone. The wire bytes are unchanged. A truncated sub-packet now reports `BufferTooShort` with `what` `"RTCP compound sub-packet"` (#4435).
+- The 16-bit sequence arithmetic is `broadcast_common::modular::Modulus` (the deleted `broadcast_common::seq` was a face over it); public functions and results are unchanged.
 
 ## [0.9.0] - 2026-11-22
 ### Breaking
