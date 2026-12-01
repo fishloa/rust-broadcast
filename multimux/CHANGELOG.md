@@ -18,6 +18,7 @@
 
 ### Changed
 
+- A VP8 track is named `vp08.PP.LL.DD` (`vp08.00.00.08` for WebM input) in the DASH, LL-DASH and HLS manifests instead of the bare `vp8`, matching the `vp08` entry transmux now writes; the origin header golden's master playlist `content-length` is 84 to 94 for the same reason.
 - The file source's ranged read uses `isobmff_tokio::read_up_to` instead of its own copy (#4450).
 - The DVR recorder's fault handling (panic fail-closed, locked directory, programme-roll and creation failures, predecessor handover and archive release, orphan pruning) is decided by `dvr_runtime::lifecycle`; the route only drops a stopped slot and logs and counts the events it returns (#4277).
 

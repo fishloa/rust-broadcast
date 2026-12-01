@@ -18,7 +18,8 @@ inputs:
     description: >-
       `checkout` — check the pinned commit out into this job (release lanes).
       `prepare` — fetch it once and save it to the cache under its pinned sha.
-      `use` — restore that cache entry; a miss is a hard failure, never a skip.
+      `use` — restore that cache entry; on a miss, check the pinned commit out
+      with the deploy key (the fixtures are never skipped).
     required: false
     default: checkout
   deploy-key:
@@ -100,9 +101,10 @@ runs:
       with:
         path: private-fixtures
         key: private-fixtures-v3-${{ steps.pin.outputs.sha }}
-        # Only `use` demands a hit; `prepare` treats a miss as "clone it".
-        # A miss in `use` is a job-ordering bug, never a silent skip.
-        fail-on-cache-miss: ${{ inputs.mode == 'use' }}
+        # A miss is never a failure and never a skip: `prepare` clones and
+        # saves, `use` clones for itself. The repository cache has a size cap
+        # and can evict the entry between the prepare job and its users.
+        fail-on-cache-miss: false
 
     # One clone per CI run: the cache key is the pinned sha, so an unchanged
     # pin hit restores instead of cloning, and a changed pin clones once and
@@ -110,8 +112,7 @@ runs:
     - name: Check out private fixtures (read-only deploy key)
       if: >-
         steps.decide.outputs.enabled == 'true' &&
-        (inputs.mode == 'checkout' ||
-        (inputs.mode == 'prepare' && steps.cache.outputs.cache-hit != 'true'))
+        (inputs.mode == 'checkout' || steps.cache.outputs.cache-hit != 'true')
       uses: actions/checkout@v5
       with:
         repository: fishloa/rust-broadcast-private

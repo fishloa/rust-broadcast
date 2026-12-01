@@ -363,6 +363,12 @@ impl Vp8SampleEntry {
         &self.children
     }
 
+    /// The RFC 6381 `codecs` string, `vp08.PP.LL.DD`.
+    #[must_use]
+    pub fn rfc6381(&self) -> alloc::string::String {
+        self.config.rfc6381_for(VP08)
+    }
+
     /// The `SmDm` child, when the entry carries one that parses.
     #[must_use]
     pub fn mastering_display(&self) -> Option<VpMasteringDisplayMetadataBox> {
