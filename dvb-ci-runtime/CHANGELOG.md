@@ -15,7 +15,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - the managed CAS layer reads `CA_PID` through `dvb_si::descriptors::ca::CaDescriptor`; the local mask and offset constants are gone (#4400).
 
-
 ## [0.22.0] - 2026-11-22
 ### Breaking
 

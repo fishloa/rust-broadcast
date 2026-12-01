@@ -7,29 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- The fragment protection, track-id and `tfxd` probes are `isobmff::smooth::{fragment_state, fragment_track_id, fragment_tfxd}` (moved from `transmux::smooth_fragment`); a 64-bit `moof` of an encrypted fragment is now refused as encrypted instead of failing the fetch (#4418).
-
 ### Breaking
 
 - `SmoothClientConfig::new` takes a `SmoothTuning` (manifest `XmlLimits`, live join distance, the fragment, manifest and refresh give-up counts, held/fragment/plan caps and the refresh clamps); the `DEFAULT_*` constants are deleted and `max_manifest_bytes`/`with_max_manifest_bytes` become `manifest_xml`/`with_manifest_xml` (#4489, #4243).
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). Its manifest and fragment failure counts use `broadcast_net::failures::Attempts` and `verdict`; the limits are unchanged.
 - `server::SmoothOriginConfig::new` takes a `BitrateEstimate`: the advertised `Bitrate` floors, ceilings, bits per pixel and the geometry and audio format assumed when a codec states none are the caller's, not engine constants. #4489
-
 - `SmoothClientConfig::new(manifest_url, max_queued_output_bytes, isobmff_limits)` and `SmoothOriginConfig::new(trunk, segments, tracks, isobmff_limits)` take the ISO BMFF reader's caps from the caller; `client::config::DEFAULT_ISOBMFF_LIMITS` is deleted (#4489).
 - `SmoothClientConfig::isobmff_limits` carries the ISO BMFF reader's caps (#4377).
 - `media-plane` is no longer linked by a client build (#4438): `server` and its re-exports are behind the new `server` feature, which `std` does not enable.
 - `SmoothClientConfig::new` takes the required `max_queued_output_bytes: NonZeroUsize` and `SmoothClientConfig::default` is removed: once the queued output reaches the bound `poll` issues no fetch and `next_deadline` is `None` until `next_output` drains it. `SmoothClient::queued_output_bytes`/`output_backlogged` report it (#4367).
 - The client no longer owns retry pacing. A failed fetch emits `Output::Retry(Retry)` (`Retry::Manifest`/`Retry::Fragment`, each with its 1-based `attempt`); the caller waits as long as its own backoff and the server's `Retry-After` ask and hands the value back to `SmoothClient::retry`. Removed: `SmoothClientConfig::backoff`/`jitter_seed` (`with_backoff`, `with_jitter_seed`), `DEFAULT_BACKOFF_STEPS`, `DEFAULT_BACKOFF_CAP`, `DEFAULT_JITTER_SEED`, `FetchFailure::retry_after` and `SmoothError::InvalidBackoff`. `next_deadline` now covers only the live manifest refresh. `broadcast-client` paces Smooth retries with the same backoff arithmetic it uses for HLS and DASH.
+- The wire-format contract types now come from `broadcast-core`.
 - `SmoothClient::{poll, on_manifest, on_fragment, on_failure}` and the server engine's `manifest` take `broadcast_core::stage::Instant` (the type `broadcast_common::stage::Timestamp` became when `Stage` moved to `broadcast-core`) for the host's monotonic clock reading, not a `broadcast_common::stage::Timestamp`. Migration: import `Instant` from `broadcast_core::stage` (the constructors, `ZERO` and arithmetic are the same) (#4485, #4513).
-
-### Changed
-
-- The Smooth fragment demux drives `transmux::segment_demux::SegmentDemux`:
-  this crate's own `Mp4Demux` event fold is deleted; the restart after a
-  damaged fragment and the track shape the origin and client read are
-  unchanged (issue #4244).
 
 ### Added
 
@@ -43,9 +32,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A track that cannot be set up is reported (`TrackDropped`) before the
   session ends with `SmoothError::TrackSetup` — the announcement covers every
   live stream at once, so it cannot go out without it.
-
-### Added
-
 - `Output::Damage(broadcast_core::damage::Damage)`: the one report of content
   the reader skipped, altered or truncated, delivered in order before the
   samples around it, including the damage the reader reported while the
@@ -54,27 +40,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   default, or `Fail`, which ends the session with `Fatal(SmoothError::Damage)`
   carrying the same report.
 
-### Fixed
-
-- A damaged fragment reaches the player as exactly one report: the streaming
-  MP4 reader's own `DemuxEvent::Damage`, with its kind, box and byte offset,
-  instead of that report plus a `MediaUnitDropped` one derived from the
-  demuxer's degradation signal.
-
-### Breaking
-
-- The wire-format contract types now come from `broadcast-core`.
-
 ### Changed
 
+- The fragment protection, track-id and `tfxd` probes are `isobmff::smooth::{fragment_state, fragment_track_id, fragment_tfxd}` (moved from `transmux::smooth_fragment`); a 64-bit `moof` of an encrypted fragment is now refused as encrypted instead of failing the fetch (#4418).
+- The Smooth fragment demux drives `transmux::segment_demux::SegmentDemux`:
+  this crate's own `Mp4Demux` event fold is deleted; the restart after a
+  damaged fragment and the track shape the origin and client read are
+  unchanged (issue #4244).
 - A manifest's protection is read from the parsed `SmoothManifest::protection` instead of a second quick-xml walk, and the codec family uses `broadcast_smooth::FourCc` (#4246). A protected manifest that also fails to parse is now reported as a parse fault rather than as protected.
-
 - The origin packages a fragment through `SmoothPackager::package_track_fragment`
   (now returning a `SegmentOut`) and no longer carries a fragment target
   duration: the packager renders manifests only.
 - The client demuxes each fragment on the stream's own `transmux::mp4_demux::Mp4Demux` stage, fed the synthetic init segment once, instead of building `init ++ fragment` and running the whole-input `Fmp4Demux` over it for every fragment: the init is parsed once per stream (a new one only on a quality switch), and a damaged fragment costs only itself (`Dropped::Fragment`) because the stage is rebuilt from the same init and the next fragment demuxes normally. `tfxd` rebasing and the encrypted-fragment probe are unchanged, and so are the samples delivered (`Output::Sample`).
 - The origin demuxes the window's segments on one stage per stream too, both when it renders the chunk timeline and when it packages a requested fragment.
 
+### Fixed
+
+- A damaged fragment reaches the player as exactly one report: the streaming
+  MP4 reader's own `DemuxEvent::Damage`, with its kind, box and byte offset,
+  instead of that report plus a `MediaUnitDropped` one derived from the
+  demuxer's degradation signal.
 
 ## [0.4.0] - 2026-11-22
 ### Breaking

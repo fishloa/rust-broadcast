@@ -6,11 +6,6 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Added
-
-- `AuthState::authorization(&RequestContext)` returns the `Authorization` value for the caller's own method, target and body under the negotiated scheme (#4427).
-- `Challenge::is_stale` and `is_stale_challenge`: the one reader of a `stale=true` Digest challenge, used by `AuthState` and `rtsp-runtime` (#4427).
-
 ### Breaking
 
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403).
@@ -18,10 +13,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The cookie jar, challenge and nonce limits are the caller's, with no library default (#4392): `AuthState::new` takes an `AuthLimits` (cookie bytes, cookie count, path bytes, `Cookie` header bytes, challenges per response); `parse_challenges` takes `max_challenges` (`challenge::MAX_CHALLENGES` is gone); Digest verifiers are built with `Verifier::digest(username, password, realm, DigestLimits { nonce_lifetime, nc_capacity })`, `Verifier::new` refuses `Credentials::Digest` with `Error::DigestLimitsRequired`, and `DIGEST_NONCE_LIFETIME`, `DIGEST_NC_TRACK_CAP` and `with_digest_nc_capacity` are deleted.
 - `AuthState::{request_headers, receive_cookies, cookies}` and `CookieWatch::cookies` take `broadcast_core::stage::Instant` (the type `broadcast_common::stage::Timestamp` became when `Stage` moved to `broadcast-core`) for the host's monotonic clock reading, not a `broadcast_common::stage::Timestamp`. Migration: import `Instant` from `broadcast_core::stage` (the constructors, `ZERO` and arithmetic are the same) (#4485, #4513).
 
+### Added
+
+- `AuthState::authorization(&RequestContext)` returns the `Authorization` value for the caller's own method, target and body under the negotiated scheme (#4427).
+- `Challenge::is_stale` and `is_stale_challenge`: the one reader of a `stale=true` Digest challenge, used by `AuthState` and `rtsp-runtime` (#4427).
+
 ### Changed
 
 - The same-origin test is `broadcast_common::url_ref::same_origin` (#4437).
-
 
 ### Fixed
 

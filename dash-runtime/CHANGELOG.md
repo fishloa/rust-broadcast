@@ -8,16 +8,6 @@ All notable changes to dash-runtime will be documented in this file.
 
 - `client::Failure` is deleted: the observation is `broadcast_net::failures::Failure`, shared with `hls-runtime`, and is not re-exported here; import it from `broadcast_net` (#4243).
 - `server::render_mpd_at` and `server::render_period_document` take the `&broadcast_dash::limits::Limits` they re-parse the MPD they rendered under; `ingest::ManifestGrouping::from_mpd` takes the limits for the Manifest, and `ingest::DashifIngestConfig::new` takes them as its third argument (field `mpd_limits`) (#4489).
-- `DashClient::{on_mpd, on_mpd_failure, retry_mpd, poll, on_init, on_index, on_segment, retry, skip}`, `set_wall_clock`, `utc_at`, `mono_for_utc`, `next_wake`, `on_mpd_unchanged` and `on_utc_failure`, the `received`/`sent`/`mono` fields of the UTC timing and response-metadata types and their constructors take and carry `broadcast_core::stage::Instant` (the type `broadcast_common::stage::Timestamp` became when `Stage` moved to `broadcast-core`) for the host's monotonic clock reading, not a `broadcast_common::stage::Timestamp`. Migration: import `Instant` from `broadcast_core::stage` (the constructors, `ZERO` and arithmetic are the same) (#4485, #4513).
-
-### Added
-- `AddressError::SidxZeroTimescale`: a `sidx` stating `timescale` 0 (which `isobmff` now carries as read) is refused when its segments are addressed (#4318).
-
-
-- `server::PresentationEpoch::successor` and `EpochError`: `startNumber`, the presentation start and the media timeline start of a programme that continues another, moved out of multimux; overflow or a regressing numbering is a typed error, never a saturation (#4441).
-
-### Breaking
-
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). The failure counter is `broadcast_net::failures`; `MonoUtc` is `broadcast_net::mono_utc::MonoUtc`.
 - `DashConfig` and `PullLimits` have no `Default` and are no longer `#[non_exhaustive]`: build them as struct literals so every field is the caller's. `DashClientConfig::new(mpd_url, max_queued_output_bytes, dash, limits)` takes both. `DashConfig` gains `early_retry_cap`, `missing_tail_max`, `rotate_after_failures`, `max_remembered_done` and `forced_resync_min_gap` (the numbers the engine fixed), validated where zero is meaningless; the `DEFAULT_*` constants, `DEFAULT_ISOBMFF_LIMITS` and `DashifIngestConfig`'s `Default` and `DEFAULT_MAX_*_BYTES` are deleted (#4388, #4489).
 - `PullLimits::isobmff_limits` and `DashifIngestConfig::isobmff_limits` carry the ISO BMFF reader's caps (#4377).
@@ -34,9 +24,37 @@ All notable changes to dash-runtime will be documented in this file.
 - The Representation demux drives `transmux::segment_demux::SegmentDemux`:
   the client no longer folds `Mp4Demux` events itself; its sample-encryption
   and skipped-track rules are unchanged (issue #4244).
+- `ingest::DashifIngestSession::abort_segment` returns `Result<(), SessionError>`
+  (an aborted partial segment is reported and a `Fail` disposition can stop it).
+- `client::demux::SegmentStage`'s reader reports are coalesced by kind, and a
+  track abandoned mid-segment reaches `Output::TrackSkipped` (it was dropped).
+- `Notice::damage` (public) and one report alongside every `Output::Notice`:
+  an uninterpreted extension (`EventStream`, `Preselection`,
+  `PatchLocation`, low-latency addressing, a `UTCTiming` scheme) is
+  `MetadataUninterpreted`/informational, while content that is actually left
+  out (encrypted representations, a skipped Period, segments that expired) is
+  degraded. The notice still names the structure; the report is what
+  `DashClientConfig::damage_policy` decides on.
+- A failed MPD refresh is reported (`MetadataSkipped`, `Degraded`) once per
+  run of failures, and never for a first MPD that never started a
+  presentation.
+- A segment the client gives up on — a missing tail, an expired live segment, a
+  caller's `skip` — is reported (`MediaUnitDropped`, `Degraded`) with its
+  number.
+- `SegmentPlan::timeline_boundaries`/`TimelineIndex::boundaries` expose the
+  gaps a `SegmentTimeline` declares between two `S` runs; the client reports
+  each one it bridges as `TimelineRepaired`/`Degraded`, located at the media
+  time the gap covers.
+- `broadcast-client`'s DASH matrix states the expected report (kind and
+  severity, or "none") for every cell and checks it, including the reports a
+  clean run of a source produces.
+- The wire-format contract types now come from `broadcast-core`.
+- `DashClient::{on_mpd, on_mpd_failure, retry_mpd, poll, on_init, on_index, on_segment, retry, skip}`, `set_wall_clock`, `utc_at`, `mono_for_utc`, `next_wake`, `on_mpd_unchanged` and `on_utc_failure`, the `received`/`sent`/`mono` fields of the UTC timing and response-metadata types and their constructors take and carry `broadcast_core::stage::Instant` (the type `broadcast_common::stage::Timestamp` became when `Stage` moved to `broadcast-core`) for the host's monotonic clock reading, not a `broadcast_common::stage::Timestamp`. Migration: import `Instant` from `broadcast_core::stage` (the constructors, `ZERO` and arithmetic are the same) (#4485, #4513).
 
 ### Added
 
+- `AddressError::SidxZeroTimescale`: a `sidx` stating `timescale` 0 (which `isobmff` now carries as read) is refused when its segments are addressed (#4318).
+- `server::PresentationEpoch::successor` and `EpochError`: `startNumber`, the presentation start and the media timeline start of a programme that continues another, moved out of multimux; overflow or a regressing numbering is a typed error, never a saturation (#4441).
 - `server`: the live-origin engine an HTTP origin serves a dynamic MPD from,
   moved out of `multimux`'s DASH routes (issue #4229) so the origin lives in
   the sans-IO DASH crate rather than the tokio/axum adapter.
@@ -63,7 +81,6 @@ All notable changes to dash-runtime will be documented in this file.
   it replaces: `format_iso8601` renders `availabilityStartTime` through
   `broadcast_dash::xs_datetime::format_xs_datetime` unchanged, and every
   multimux DASH golden and end-to-end test passes unchanged.
-
 - `ingest::DashifIngestSession::with_damage_policy` (`DamagePolicy`, default
   reports everything): the ingest session publishes a `Damage` for each skip it
   makes through `SessionEvent::Damage`. Reported: an HLS manifest it ignores, a
@@ -73,36 +90,6 @@ All notable changes to dash-runtime will be documented in this file.
   gains `Damage`; a `Fail` disposition stops the request with it. An identical
   header or segment repeat and a re-sent manifest are DASH-IF §6.2.19 restarts
   and report nothing.
-
-### Breaking
-
-- `ingest::DashifIngestSession::abort_segment` returns `Result<(), SessionError>`
-  (an aborted partial segment is reported and a `Fail` disposition can stop it).
-- `client::demux::SegmentStage`'s reader reports are coalesced by kind, and a
-  track abandoned mid-segment reaches `Output::TrackSkipped` (it was dropped).
-- `Notice::damage` (public) and one report alongside every `Output::Notice`:
-  an uninterpreted extension (`EventStream`, `Preselection`,
-  `PatchLocation`, low-latency addressing, a `UTCTiming` scheme) is
-  `MetadataUninterpreted`/informational, while content that is actually left
-  out (encrypted representations, a skipped Period, segments that expired) is
-  degraded. The notice still names the structure; the report is what
-  `DashClientConfig::damage_policy` decides on.
-- A failed MPD refresh is reported (`MetadataSkipped`, `Degraded`) once per
-  run of failures, and never for a first MPD that never started a
-  presentation.
-- A segment the client gives up on — a missing tail, an expired live segment, a
-  caller's `skip` — is reported (`MediaUnitDropped`, `Degraded`) with its
-  number.
-- `SegmentPlan::timeline_boundaries`/`TimelineIndex::boundaries` expose the
-  gaps a `SegmentTimeline` declares between two `S` runs; the client reports
-  each one it bridges as `TimelineRepaired`/`Degraded`, located at the media
-  time the gap covers.
-- `broadcast-client`'s DASH matrix states the expected report (kind and
-  severity, or "none") for every cell and checks it, including the reports a
-  clean run of a source produces.
-
-### Added
-
 - `Output::Damage(broadcast_core::damage::Damage)`: the one report of content
   the reader skipped, altered or truncated, delivered in order with the
   outputs around it. Each degradation the MP4 reader only describes is
@@ -113,6 +100,13 @@ All notable changes to dash-runtime will be documented in this file.
   which ends the presentation with `Fatal(FatalKind::Damage)` carrying the same
   report.
 
+### Changed
+
+- The cross-origin pin uses `broadcast_common::url_ref::same_origin` (RFC 6454 origin equality) instead of its own scheme, host and port comparison (#4437); for the http and https URLs the pin sees the two agree.
+- The ingest session's test MPDs render from a summary log, matching the
+  packager's new sample-free shape.
+- The client demuxes each Representation through one long-lived streaming MP4 stage (`transmux::mp4_demux::Mp4Demux`) that is fed the Initialization Segment once and then each media segment in turn, instead of a fresh whole-input demux of `init ++ segment` per segment. The init is parsed once and no init-plus-segment buffer is allocated per segment; a damaged segment costs only itself, and a segment the reader refuses leaves the following segments playable. The `ingest` session (`DashifIngestSession`) demuxes through the same per-Representation stage. Outputs are unchanged.
+
 ### Fixed
 
 - The reported `SegmentTimeline` gaps are forgotten once a representation's plan no longer carries them, so a standing gap in a sliding live window keeps one key instead of adding one per refresh (#4373).
@@ -122,17 +116,6 @@ All notable changes to dash-runtime will be documented in this file.
   signal. The report a damaged segment carries is therefore the reader's
   specific kind (e.g. `Resynchronised` for a malformed `moof`) rather than
   `MediaUnitDropped`.
-
-### Breaking
-
-- The wire-format contract types now come from `broadcast-core`.
-
-### Changed
-
-- The cross-origin pin uses `broadcast_common::url_ref::same_origin` (RFC 6454 origin equality) instead of its own scheme, host and port comparison (#4437); for the http and https URLs the pin sees the two agree.
-- The ingest session's test MPDs render from a summary log, matching the
-  packager's new sample-free shape.
-- The client demuxes each Representation through one long-lived streaming MP4 stage (`transmux::mp4_demux::Mp4Demux`) that is fed the Initialization Segment once and then each media segment in turn, instead of a fresh whole-input demux of `init ++ segment` per segment. The init is parsed once and no init-plus-segment buffer is allocated per segment; a damaged segment costs only itself, and a segment the reader refuses leaves the following segments playable. The `ingest` session (`DashifIngestSession`) demuxes through the same per-Representation stage. Outputs are unchanged.
 
 ## [0.7.0] - 2026-11-22
 ### Breaking

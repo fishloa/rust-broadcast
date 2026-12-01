@@ -3,11 +3,13 @@
 Generic sans-IO client session for live media: auth, redirects, reconnect/retry and buffering
 decisions over a TS-over-HTTP source (its `tshttp` module), an HLS source (`hls-runtime`), a DASH
 source (`dash-runtime`), a Smooth Streaming source (`transmux`'s MS-SSTR parser), an RTMP play source (`rtmp-runtime`), an RTSP source (`rtsp-runtime`), an SRT caller source (`srt-runtime`) and UDP/RTP TS sources. The host performs only transport I/O (HTTP requests, a TCP
-connection for RTSP, a datagram socket for UDP and RTP); time is a caller-supplied monotonic `now_us`.
+connection for RTSP, a datagram socket for UDP and RTP); time is a caller-supplied monotonic `now`.
 
 ## What it does / what it does not
 
-Does: one sans-IO `Session` over every source kind (TS-over-HTTP, HLS, DASH, Smooth Streaming, RTMP, RTSP, UDP/RTP, SRT), with auth, redirects, cookies, retry and backoff, buffering and join decisions. Bytes go in, `Action`s come out, and time is the caller's monotonic `now_us`.
+Does: one sans-IO `Session` over every source kind (TS-over-HTTP, HLS, DASH, Smooth Streaming, RTMP, RTSP, UDP/RTP, SRT), with auth, redirects, cookies, retry and backoff, buffering and join decisions. Bytes go in, `Action`s come out, and time is the caller's monotonic `now`.
+
+Every limit and timing is the caller's: `Config`, `TsHttpConfig`, `UdpConfig`, `SrtCallerConfig` and `DashConfig` take plain `*Limits`/`*Timings`/`*Bounds` literals (`SessionLimits`, `SessionTimings`, `TsHttpBounds`, `TsHttpTimings`, `UdpReorderLimits`, `SrtTimings`, `DashBounds`, `DashTimings`) and none has a `Default`. Where this document quotes a "default" number below, it is the value `multimux::client_defaults` passes, not one the crate chooses.
 
 Does not: open sockets, run a TLS stack, spawn threads or read a clock. The host executes each `Action` and reports the result back (see the Host contract below).
 
@@ -39,7 +41,7 @@ or multicast; the host must be an IP literal (IPv6 in brackets) and the port is 
 is accepted. The host executes `Action::UdpBind { conn, host, port, mode, multicast, recv_buffer_bytes }`: in `UdpMode::Receive` it
 binds `host:port` (with `socket2`: `set_reuse_address`, `set_recv_buffer_size`, `bind`, then `join_multicast_v4`/`join_ssm_v4` or the v6
 forms for a `Some(MulticastJoin { interface, source })`), and reports the bind with `Session::on_connected(conn)` (or a failure with
-`on_closed(conn, Some(error), now_us)`). Every datagram it then receives goes to `Session::on_data(conn, datagram, now_us)`, one call
+`on_closed(conn, Some(error), now)`). Every datagram it then receives goes to `Session::on_data(conn, datagram, now)`, one call
 per datagram. `Config::udp` carries the interface, the source-specific multicast source (RFC 4607), `SO_RCVBUF` and, for RTP, the
 reorder window (`reorder_packets`, `reorder_bytes`, `reorder_wait`).
 
@@ -54,7 +56,7 @@ space with `Event::Discontinuity`. `Session::datagram_stats()` reads the counter
 `srt://host:port` connects to an SRT listener as the caller and plays its MPEG-TS (live mode). The host executes
 `Action::UdpBind { mode: UdpMode::Connect, host, port, .. }` (with `socket2`: resolve the name, bind an ephemeral port, `connect`
 to the peer), reports it with `Session::on_connected(conn)`, writes every `Action::Send { conn, bytes }` as one datagram and feeds
-every received datagram to `Session::on_data(conn, datagram, now_us)`. The session drives `srt-runtime`'s handshake, ARQ receiver
+every received datagram to `Session::on_data(conn, datagram, now)`. The session drives `srt-runtime`'s handshake, ARQ receiver
 (NAK, ACK) and TSBPD scheduler.
 
 `Config::srt` (an `SrtCallerConfig`) carries `latency` (a `Duration`, 120 ms by default), `stream_id`, one `broadcast_net::timeouts::Timeouts`
@@ -76,7 +78,7 @@ Sources for SAT>IP tuners and IP cameras. RTP/RTCP travel interleaved over the R
 (`RTP/AVP/TCP;interleaved`); UDP RTP is not supported. The host executes `Action::TcpConnect { conn,
 host, port, tls }` (ports default to 554 for `rtsp`, 322 for `rtsps`; for `rtsps` the host performs
 TLS and certificate validation, the session only sees plaintext) and reports the outcome with
-`Session::on_connected(conn)` or `Session::on_closed(conn, Some(error), now_us)`. It then writes the
+`Session::on_connected(conn)` or `Session::on_closed(conn, Some(error), now)`. It then writes the
 bytes of every `Action::Send { conn, bytes }` and feeds what it reads to `Session::on_data`.
 
 The handshake is DESCRIBE, one SETUP per SDP media (H.264 video and AAC audio; interleaved
@@ -119,8 +121,8 @@ Credentials work as for HTTP (`Session::set_credentials`, Basic/Digest/Bearer th
 credentials arrive, which re-send the challenged request. Rejected credentials report
 `Event::AuthRejected`. A 403 reports `Event::Forbidden`; a 404 on DESCRIBE reports
 `Status::NotFound`. Reconnect and stall behaviour is exactly the TS-over-HTTP policy and uses the
-same `Config::ts_http` values (`start_timeout_ms`, `stall_notice_ms`, `stall_reconnect_ms`,
-`backoff_ms`, `backoff_cap_ms`). No `Event::Buffer` is produced for RTSP; `Config::extra_headers`
+same `Config::ts_http` values (`start_timeout`, `stall_notice`, `stall_reconnect`,
+`backoff`). No `Event::Buffer` is produced for RTSP; `Config::extra_headers`
 and cookies do not apply. Credentials in the URL's userinfo (`rtsp://user:pw@host/...`, also for
 `http(s)://`) are percent-decoded into the initial credentials and stripped from request URIs; a
 later `set_credentials` replaces them.
@@ -129,13 +131,12 @@ HLS (BC-3a): a single media playlist, or a master playlist with the variant chos
 `Config::variant_policy` (`Event::Variants` reports the choice, `Session::select_variant` switches
 and emits `Event::Discontinuity`). TS and fMP4 segments, VOD (`Status::Ended` once) and live
 (blocking reload). Every request gets the origin-scoped auth layer and its own redirect budget.
-Failed requests retry with the `Config::backoff_ms` schedule (2, 4, 8 s, then
-`backoff_cap_ms`, 10 s) and report `Status::Reconnecting`; a 404/410 playlist also reports
-`Status::NotFound`; schedule entries below 1 ms are raised to 1 ms. A `429` or `503` with a `Retry-After` stretches the wait to at least that long on TS-over-HTTP, HLS and DASH (clamped to 60 s; the HTTP-date form is counted as described under "Clock" below, TS-over-HTTP counts it from the response `Date` only), and each refused attempt reports one `Event::ServerRefused { status, retry_after_us, reason }`; `reason` is the response body only for `text/plain` (UTF-8 or no charset), control characters stripped, trimmed, at most `MAX_SERVER_REFUSED_REASON_BYTES` (256) bytes, never for 401/407, never a header value. A refused connection is closed at the response unless its `text/plain` body can become the reason; then it is closed as soon as that body is complete (`Content-Length` reached or `on_closed`) or the 256-byte cap is captured. A segment's retries are counted per segment: its failures walk the schedule and the count resets only when that segment is delivered as media. A `200` whose body is not media for its container (an HTML error page, random bytes, an empty body, a fragment without its `mdat`) is a failed fetch, never a consumed segment. After `Config::max_segment_failures` (8) consecutive failures of one segment (`0`: the first is final; `u32::MAX`: retry forever) a VOD playlist ends with one fatal `ErrorKind::SegmentFetchFailed { status }`, and a live one skips the segment: one non-fatal `SegmentFetchFailed`, then `Event::Discontinuity`, and playback continues with the next segment. A playlist reload is never given up on. Init fetches time out after `request_timeout_us`. At most
+Failed requests retry with the `Config::backoff` schedule the caller supplied and report `Status::Reconnecting`; a 404/410 playlist also reports
+`Status::NotFound`; schedule entries below 1 ms are raised to 1 ms. A `429` or `503` with a `Retry-After` stretches the wait to at least that long on TS-over-HTTP, HLS and DASH (clamped to 60 s; the HTTP-date form is counted as described under "Clock" below, TS-over-HTTP counts it from the response `Date` only), and each refused attempt reports one `Event::ServerRefused { status, retry_after, reason }`; `reason` is the response body only for `text/plain` (UTF-8 or no charset), control characters stripped, trimmed, at most `MAX_SERVER_REFUSED_REASON_BYTES` (256) bytes, never for 401/407, never a header value. A refused connection is closed at the response unless its `text/plain` body can become the reason; then it is closed as soon as that body is complete (`Content-Length` reached or `on_closed`) or the 256-byte cap is captured. A segment's retries are counted per segment: its failures walk the schedule and the count resets only when that segment is delivered as media. A `200` whose body is not media for its container (an HTML error page, random bytes, an empty body, a fragment without its `mdat`) is a failed fetch, never a consumed segment. After `Config::max_segment_failures` (8) consecutive failures of one segment (`0`: the first is final; `u32::MAX`: retry forever) a VOD playlist ends with one fatal `ErrorKind::SegmentFetchFailed { status }`, and a live one skips the segment: one non-fatal `SegmentFetchFailed`, then `Event::Discontinuity`, and playback continues with the next segment. A playlist reload is never given up on. Init fetches time out after `request_timeout`. At most
 `Config::max_inflight_segments` (4) segment/part requests are outstanding at once, however long the
 playlist; after `Status::Ended` of an HLS session `reconnect()`, `select_variant()` and
 `select_audio_rendition()` do nothing. Bodies are bounded (`max_manifest_bytes`, `max_segment_bytes`) and requests
-time out (`request_timeout_us`, `segment_timeout_us`), and a media request that goes silent for `segment_inactivity_timeout_us` (10 s: no response head and no body byte; playlists exempt) is closed, reported as `Status::RequestStalled { resume }` and requested again on the retry schedule, as a `Range` request with `If-Range` for the missing bytes when its first response carried a strong validator and `Accept-Ranges: bytes` (the prefix is kept and a `206` that continues it is appended; a `200` replaces it), else as a whole request. A byte-ranged segment must come back as
+time out (`request_timeout`, `segment_timeout`), and a media request that goes silent for `segment_inactivity_timeout` (10 s: no response head and no body byte; playlists exempt) is closed, reported as `Status::RequestStalled { resume }` and requested again on the retry schedule, as a `Range` request with `If-Range` for the missing bytes when its first response carried a strong validator and `Accept-Ranges: bytes` (the prefix is kept and a `206` that continues it is appended; a `200` replaces it), else as a whole request. A byte-ranged segment must come back as
 `206` with a matching `Content-Range`, or as a `200` the range is sliced out of; anything else fails. Video samples carry a `join` decision (`JoinPoint` at the first random-access point, `Drop(_)` before it, `Keep` after; audio is `None`), so a mid-GOP join starts at an IDR and the host skips `Drop` samples exactly as for TS-over-HTTP. A TS-segment elementary stream that cannot be carried (SCTE-35, ID3 or private data, a subtitle without a sample entry) is reported once per track as a non-fatal `Event::Error { kind: ErrorKind::TrackDropped { track_id, stream_type, fourcc }, fatal: false }`; a stream with no playable track reports those and ends. The same holds for an fMP4 init: a track the demuxer cannot model is reported once per track id (an encrypted `encv`/`enca` sample entry as `ErrorKind::UnsupportedEncryption { method: "encv" }` — CENC/CBCS is never decrypted, whatever the playlist tags say — any other as `TrackDropped { fourcc: Some(..) }`), and a stream whose every track is skipped ends with a FATAL error of that kind, not `Ended`. A progressive MP4 served as HLS media is fatal `ErrorKind::UnsupportedContainer { reason: "non_fragmented_mp4" }`; a fragment whose sample data lies outside its own segment (absolute `tfhd` base-data-offset; CMAF uses default-base-is-moof) is lost and reported once as non-fatal `UnsupportedContainer { reason: "damaged_fragment" }`; a playlist or segment over `max_manifest_bytes`/`max_segment_bytes` reports `ErrorKind::BodyTooLarge { field }` once per field. Every segment is decoded with the init of its own `EXT-X-MAP` run (RFC 8216 §4.4.4.5), so an init change mid-playlist announces a new `Event::Tracks` after the `Event::Discontinuity`. Separate audio renditions are played by a second adapter
 (`Config::auto_select_audio`, `Config::preferred_audio_language`, `Session::select_audio_rendition`);
 audio track ids are offset by `AUDIO_TRACK_ID_OFFSET` (1000; a main-playlist track at or above it is
@@ -191,15 +192,15 @@ drops datagrams at the socket and `srt-runtime` bounds what it holds.
 `PlayoutConfig`): `Start { at }` once every rendered track has buffered `start lead` past the
 origin (the first sample of the first rendered video track, else audio; the minimum of the
 tracks' media ends decides), at the end of the stream if it ends first; `Pause` when the playback
-position reported with `Session::on_playback_position` reaches `pause_lead_us` (default 0) of the
+position reported with `Session::on_playback_position` reaches `pause_lead` (default 0) of the
 buffered media and the stream has not ended; `Resume` once the lead past the held position reaches
 the resume lead, or at once when the stream ends while paused. A position the host reported before
-`Start` is discarded at `Start`: report the position again only after applying `Start.at`. `BufferEvent::Pause` carries `reason: PauseReason` (`NoData`, `DataArriving`, `Discontinuity`, `Reprime`): live TS-over-HTTP maps `buffering-runtime::Reason` (a silent source gives `NoData`, a lead that exhausts while chunks still arrive gives `DataArriving`, a baseline reset gives `Discontinuity`, a voluntary re-prime gives `Reprime`); playout pauses report `DataArriving`. `Session::buffer_stats()` returns `BufferStats` (`stalls`, `reprimes`, `discontinuities`, `longest_freeze_us`) for the live TS-over-HTTP controller.
+`Start` is discarded at `Start`: report the position again only after applying `Start.at`. `BufferEvent::Pause` carries `reason: PauseReason` (`NoData`, `DataArriving`, `Discontinuity`, `Reprime`): live TS-over-HTTP maps `buffering-runtime::Reason` (a silent source gives `NoData`, a lead that exhausts while chunks still arrive gives `DataArriving`, a baseline reset gives `Discontinuity`, a voluntary re-prime gives `Reprime`); playout pauses report `DataArriving`. `Session::buffer_stats()` returns `BufferStats` (`stalls`, `reprimes`, `discontinuities`, `longest_freeze`) for the live TS-over-HTTP controller.
 
 A `Discontinuity`, `rejoin()`,
-variant switch or `reconnect()` resets the gate and `Start` fires again from the new timeline. Leads: `vod_start_lead_us` 1 s, live HLS
-`min(3 x EXT-X-TARGETDURATION, live_start_lead_us)` with `live_start_lead_us` 6 s,
-`resume_lead_us` defaults to the start lead and is never less than `pause_lead_us` plus 1 us (a
+variant switch or `reconnect()` resets the gate and `Start` fires again from the new timeline. Leads: `vod_start_lead` 1 s, live HLS
+`min(3 x EXT-X-TARGETDURATION, live_start_lead)` with `live_start_lead` 6 s,
+`resume_lead` defaults to the start lead and is never less than `pause_lead` plus 1 us (a
 smaller value would pause and resume on every update). A `set_rendered_tracks` made before the gate
 engages (finite TS) is applied when it does. Separate audio renditions join the minimum.
 
@@ -231,7 +232,7 @@ kept sample and positions never clamp to a flat zero.
 ## Encrypted HLS
 
 `METHOD=AES-128` playlists are decrypted inside the session: the key request is a normal request
-(origin-scoped credentials, cookies and `extra_headers`, own redirect budget, `hls_key_timeout_us`,
+(origin-scoped credentials, cookies and `extra_headers`, own redirect budget, `hls_key_timeout`,
 `max_key_bytes`, shared retry/backoff) and the key is cached for the session. `Event::Error { kind,
 fatal }` reports why playback cannot proceed: `ErrorKind::UnsupportedEncryption` (SAMPLE-AES,
 FairPlay/Widevine key formats, ...) is fatal immediately; `KeyFetchFailed`, `BadKey` and
@@ -248,7 +249,7 @@ goes silent. 401/403 on a key request stay `AuthRequired`/`AuthRejected`/`Forbid
 - Drive the session with `poll(now)` until it returns `None` and drain `next_event()` after EVERY callback
   (`on_response`, `on_data`, `on_closed`, `on_connected`, `on_playback_position`, `set_credentials`,
   `reconnect`): actions and events are produced inside the callbacks, not only by `poll`.
-- `on_response(conn, status, headers, now_us)` takes the host clock at which the response head
+- `on_response(conn, status, headers, now)` takes the host clock at which the response head
   arrived, so a redirect or 401 replay after a long blocking reload gets a fresh deadline and cookie
   `Max-Age` counts from the response.
 - Live TS decides `Event::Buffer` inside `on_playback_position(now, position: Option<Clock27>)`: a host that never calls it
@@ -286,7 +287,7 @@ goes silent. 401/403 on a key request stay `AuthRequired`/`AuthRejected`/`Forbid
   the position of every `Discontinuity` among the samples are identical for every read size at a given
   arrival-clock policy. What depends on arrival time, by nature, is: `Buffer` events, `Status`/`Starved`, the
   grouping and timing of `Tracks`/`DisplayChanged` (the hold releases at the first read boundary at which its
-  condition holds), and timers (a connection with no sample within `start_timeout_ms` reconnects at a
+  condition holds), and timers (a connection with no sample within `start_timeout` reconnects at a
   read-quantised byte offset).
 - `Action::HttpRequest::byte_range` is `(offset, length)`, not `(start, end)`; the host builds
   the `Range: bytes=offset-(offset+length-1)` header itself.
@@ -314,16 +315,16 @@ goes silent. 401/403 on a key request stay `AuthRequired`/`AuthRejected`/`Forbid
 - Live TS-over-HTTP holds the first media of each connection behind ONE `Event::Tracks`. The hold ends when
   every declared stream has resolved, or when every declared stream that has carried a payload packet has
   resolved and 0.5 s (media time or session clock) have passed since the last one did: a declared stream that
-  sends nothing is never waited for. Backstops: `Config::tracks_hold_max_wall_us` (1 s),
-  `tracks_hold_max_media_us` (1 s), `tracks_hold_max_input_bytes` (4 MiB), `tracks_hold_quiet_input_bytes`
+  sends nothing is never waited for. Backstops: `Config::tracks_hold_max_wall` (1 s),
+  `tracks_hold_max_media` (1 s), `tracks_hold_max_input_bytes` (4 MiB), `tracks_hold_quiet_input_bytes`
   (512 KiB); a stream that sends but does not resolve (scrambled, sparse data) costs up to the wall limit.
-  A host with a tighter first-frame budget lowers `tracks_hold_max_wall_us`, or sets `0` (also for
-  `tracks_hold_max_media_us`) to disable the hold and take tracks as each stream resolves.
+  A host with a tighter first-frame budget lowers `tracks_hold_max_wall`, or sets `0` (also for
+  `tracks_hold_max_media`) to disable the hold and take tracks as each stream resolves.
   After the first media, `Start` also waits for a PMT-declared audio/video stream that has no track yet, at most
-  `Config::start_pending_track_wait_us` (default 1.5 s; `0` starts on the tracks announced so far, which can
+  `Config::start_pending_track_wait` (default 1.5 s; `0` starts on the tracks announced so far, which can
   flap `Start` then `Pause` when audio arrives late; `u64::MAX` waits until the first `Start`) and
-  `Config::start_pending_track_hard_cap_us` (default 4 s; `0` adds no cap, so only
-  `start_pending_track_wait_us` applies): the effective wait while a PMT-declared audio stream is still
+  `Config::start_pending_track_hard_cap` (default 4 s; `0` adds no cap, so only
+  `start_pending_track_wait` applies): the effective wait while a PMT-declared audio stream is still
   unresolved is the larger of the two, so a late-resolving audio track no longer makes `Start` fire on
   video alone. While the first `Start` is held the session emits `Status::AwaitingTracks` once, and when the
   wait expires with audio still unresolved it emits a one-shot, non-fatal
@@ -332,8 +333,8 @@ goes silent. 401/403 on a key request stay `AuthRequired`/`AuthRejected`/`Forbid
   audio resolution gaps (0.16 s to 0.48 s of media) at a bounded cost; `0` gives the earliest `Start`.
   `Session::open` returns `Error::InvalidConfig` when the quiet limit is `0` or exceeds the input limit.
   It also rejects every other value that silently disables output: `max_queued_events`, `max_queued_bytes`, `max_manifest_bytes`,
-  `max_segment_bytes`, `max_key_bytes`, `request_timeout_us`, `segment_timeout_us`,
-  `segment_inactivity_timeout_us`, `hls_key_timeout_us`, `timeline_jump.backward` and `timeline_jump.forward_slack` of zero, an invalid
+  `max_segment_bytes`, `max_key_bytes`, `request_timeout`, `segment_timeout`,
+  `segment_inactivity_timeout`, `hls_key_timeout`, `timeline_jump.backward` and `timeline_jump.forward_slack` of zero, an invalid
   `dash` field (see the clock section), and a
   `buffer` that `buffering_runtime::ControllerConfig::validate` rejects. `ts_http` values are clamped to the
   nearest valid ones (`TsHttpConfig::clamped`), `max_key_failures: 0` behaves as `1`, `max_segment_failures: 0` makes the first segment failure final, and a
@@ -355,7 +356,7 @@ goes silent. 401/403 on a key request stay `AuthRequired`/`AuthRejected`/`Forbid
 
 ## Clock, `Retry-After` dates and the DASH knobs
 
-The session never reads a clock. Besides the monotonic `now_us` every call takes, a host can give it
+The session never reads a clock. Besides the monotonic `now` every call takes, a host can give it
 the UTC time once:
 
 - `Session::set_wall_clock(now: Instant, unix: jiff::Timestamp)`: "at the monotonic instant `now` my UTC clock read
@@ -418,11 +419,11 @@ and answers them exactly as for HLS; what differs is below.
   init), a skipped segment and a live join that fell behind.
 
 **Shared knobs.** `max_redirects`, `extra_headers`, cookies, `variant_policy` (`max_bandwidth`, `max_height`,
-`supported_codecs`), `preferred_audio_language`, `auto_select_audio`, `backoff_ms`, `backoff_cap_ms`,
-`max_segment_failures`, `max_inflight_segments`, `request_timeout_us` (MPD, init, index), `segment_timeout_us`, `segment_inactivity_timeout_us`,
+`supported_codecs`), `preferred_audio_language`, `auto_select_audio`, `backoff`,
+`max_segment_failures`, `max_inflight_segments`, `request_timeout` (MPD, init, index), `segment_timeout`, `segment_inactivity_timeout`,
 `max_manifest_bytes` (MPD), `max_segment_bytes`, `max_key_failures` (consecutive init and MPD-parse failures),
 `playout`, `timeline_jump` and `max_queued_events` apply as for HLS. A `UTCTiming` request is bounded by
-`dash.utc_timeout` and its body by 4 KiB. `Config::hls_key_timeout_us` and `max_key_bytes` are HLS-only.
+`dash.utc_timeout` and its body by 4 KiB. `Config::hls_key_timeout` and `max_key_bytes` are HLS-only.
 
 **What the host sees.** `Event::Variants` lists the Representations of the video AdaptationSets of the current
 Period in MPD order (`VariantInfo::url` is the Representation's initialization URL) and, as `renditions`, the
@@ -438,7 +439,7 @@ audio, session-global and stable across a Representation switch (`AUDIO_TRACK_ID
 `Status`: `Establishing` at the first successful response, `Live` at the first sample, `NotFound` for a 404/410
 of the first MPD, `Reconnecting` from every scheduled retry, `Ended` when every selected segment of a
 presentation that ends was delivered. The playout gate runs in VOD mode for a static MPD and in live mode for a
-dynamic one, with a start lead of `min(3 x maxSegmentDuration, playout.live_start_lead_us)`.
+dynamic one, with a start lead of `min(3 x maxSegmentDuration, playout.live_start_lead)`.
 
 **Errors.** `MpdParse { reason }` (`xml`, `invalid_utf8`, `not_mpd`, `invalid`, `too_large`; non-fatal, once per
 kind until samples arrive, fatal after `max_key_failures` consecutive bodies with no good MPD between),

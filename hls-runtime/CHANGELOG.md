@@ -7,50 +7,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Added
-
-- `client::{FailedFetch, FailureVerdict}`; `on_failure` takes `broadcast_net::failures::Failure`, shared with `dash-runtime` and tests for retry-then-skip at the caller's limit, the playlist give-up, two segments and two renditions counted independently, and a delivery resetting the count.
-- `server::{HlsContinuation, OriginTail, ContinuationError, MAX_MEDIA_SEQUENCE_OFFSET}` and `HlsOriginConfig::with_continuation`: the media and discontinuity sequence a successor origin starts from (the previous origin's tail, never at or below an archive's numbers), moved out of multimux; an offset beyond `MAX_MEDIA_SEQUENCE_OFFSET` is a typed error instead of a clamp (#4441).
-
 ### Breaking
 
 - The client owns its failure verdict, as the DASH and Smooth engines do (#4243): `HlsClient::on_failure(FailedFetch, Failure) -> Result<FailureVerdict>` counts consecutive failures per Part/Segment and of the Playlist reload and answers `Retry { attempt }`, `GiveUp { last }` (a VOD segment, or the Playlist) or `Skipped { last }` (a live Part/Segment: the client has skipped it, published the loss and queued the discontinuity). `ClientBounds` gains the required `max_segment_failures` and `max_playlist_failures` (`0` makes the first failure final, `u32::MAX` retries forever); a count is cleared by the resource's delivery, a timeline restart or a discontinuity, and the Playlist's by an accepted playlist. `HlsClient::on_error` stays as the uncounted "this fetch ended" call (a reconnect).
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403).
 - `ClientBounds` gains the required `max_outstanding_resource_fetches`: the client hands out at most that many Part/Segment fetches before an answer, and works through the rest of a long playlist in playlist order as answers return (a failed fetch's `retry_resource` waits for a free slot too). Before, every segment of a VOD or EVENT playlist was requested in one `on_playlist` (2000 outstanding in the engine test, 3 now). #4368
-
 - `HlsClientConfig::new` takes the ISO BMFF reader's `isobmff_limits` and `HlsOriginConfig::new` takes `isobmff_limits` and `init_history` (the superseded init segments kept resolvable by name), all the caller's with no default; `client::DEFAULT_ISOBMFF_LIMITS` and the origin's fixed `INIT_HISTORY` are deleted (#4489, #4387).
 - The client's bounds are the caller's (#4387, #4370, #4371, #4368): `HlsClientConfig::new(url, max_queued_output_bytes, limits, bounds)` takes the parser `Limits` and a `ClientBounds` (pending keyed and demux bytes, queued errors, init slots, init size, remembered diagnostics, reload ceiling and divisor, demux piece size), none with a default; `HlsClient`'s `MAX_PENDING_*`, `MAX_INIT_SLOTS`, `MAX_RELOAD_WAIT_MS`, `RELOAD_WAIT_DIVISOR` and `DEMUX_FEED_BYTES` constants are deleted. A Media Initialization Section over `max_init_bytes` is refused as `Error::ResourceTooLarge`.
 - `media-plane` is no longer linked by a client build (#4438): the origin engine (`server`) is behind the new `server` feature, which `std` does not enable. Enable `server` to use `hls_runtime::server`. The `origin_playlist` and `client_stepping` examples require it.
 - The origin engine reads no clock (#4431, #4387): `HlsOriginConfig::new` takes the per-origin `instance` token and `max_cached_renders` (the render-cache bound, `0` caches nothing); `HlsOriginConfig::with_instance`, the wall-clock `next_instance_token`, the `MAX_CACHED_RENDERS` constant and `server::BLOCKING_RELOAD_TIMEOUT` are deleted, and `playlist_reload_timeout(origin, floor)` takes the floor from the caller. `tests/it/no_clock_guard.rs` pins that no clock is read.
-- the client engine's `poll_timeout` takes and returns `broadcast_core::stage::Instant` (the type `broadcast_common::stage::Timestamp` became when `Stage` moved to `broadcast-core`) for the host's monotonic clock reading, not a `broadcast_common::stage::Timestamp`. Migration: import `Instant` from `broadcast_core::stage` (the constructors, `ZERO` and arithmetic are the same) (#4485, #4513).
-
-### Added
-
-- `server::resource`: `ResourceFile::{parse_any_container, kind, instance_named}` with `ResourceKind` (the metric label), and the token-less `SegmentFile::legacy_name`, so an adapter classifies a request's cache class and metric kind from the owner's grammar (#4440).
-
-### Added
-
-- `server::SubtitleRenditionDecl::for_pages` (the `NAME`, `AUTOSELECT` and playlist URI of the renditions a program's teletext pages declare) and `playlist_uri`, with `SUBTITLE_PLAYLIST_PREFIX`/`SUBTITLE_PLAYLIST_EXTENSION`; multimux no longer derives them (#4445).
-
-- `server::resource`: the dynamic resource filenames, parsed and built in one
-  place — `ResourceFile::parse` (`Init`/`Segment`/`IFrameSegment`/`Part`, with
-  the served track id), `InitFile`/`SegmentFile`/`PartFile` with their
-  `parse`/`name` pairs, and the `INIT_`/`SEGMENT_`/`PART_` prefixes. The
-  origin names and resolves every resource through them, so an adapter no
-  longer spells the grammar.
-- `HlsOrigin::stream_in_progress_segment`: the whole segment a `seg-…` request
-  names when the origin answered `NotFound` for it, with
-  `InProgressSegment::part_name` naming the parts a caller streams ahead of
-  the close (both wire forms).
-- `server::event`: `segment_event_boxes` and `present_segment`, the inband
-  SCTE-35 `emsg` step — the resolved events of a segment spliced in after its
-  `styp`, with `SplicedSegments` holding the presentations already produced.
-  `SplicedSegments::new` takes the capacity its owner chose (a
-  `NonZeroUsize`, honoured on every insert) rather than defaulting to this
-  crate's own bound; there is no `Default` and no `SPLICED_SEGMENTS_KEPT`.
-
-### Breaking
-
 - `HlsClientConfig::isobmff_limits` carries the ISO BMFF reader's caps (#4377).
 - `HlsClientConfig::new` takes the required `max_queued_output_bytes: NonZeroUsize` (no default): once the queued output reaches it `poll` hands out no fetch until `next_output` drains it. `HlsClient::queued_output_bytes`/`output_backlogged` report it (#4367).
 - `HlsClientConfig::new(playlist_url, max_queued_output_bytes, ts_demux)` also takes the classic-TS demux bounds (`transmux::TsDemuxLimits`); `HlsClientConfig::max_pes_unit_bytes` and `with_max_pes_unit_bytes` are replaced by the `ts_demux` field. The origin demuxes its own TS segments within bounds taken from the segment's length (#4378).
@@ -67,13 +32,31 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   an optional declaration); `MasterSelection` adds `variant`, the chosen
   variant's declaration, and the fMP4 path demuxes through
   `transmux::segment_demux::SegmentDemux` instead of its own stage (issue #4244).
-
-### Changed
-
-- The client reads HLS syntax only through `broadcast-hls` (#4233): the key in effect at each `#EXT-X-MAP` comes from `MediaPlaylist::keys_at_maps`, the `KEYFORMAT` of a carried key tag from `SessionKey::effective_keyformat` over `MediaSegment::key_tags`, and the Multivariant-or-Media decision from `PlaylistKind::of`. The line scans and the one-segment probe playlists they parsed are deleted; behaviour is unchanged.
+- The wire-format contract types now come from `broadcast-core`.
+- the client engine's `poll_timeout` takes and returns `broadcast_core::stage::Instant` (the type `broadcast_common::stage::Timestamp` became when `Stage` moved to `broadcast-core`) for the host's monotonic clock reading, not a `broadcast_common::stage::Timestamp`. Migration: import `Instant` from `broadcast_core::stage` (the constructors, `ZERO` and arithmetic are the same) (#4485, #4513).
 
 ### Added
 
+- `client::{FailedFetch, FailureVerdict}`; `on_failure` takes `broadcast_net::failures::Failure`, shared with `dash-runtime` and tests for retry-then-skip at the caller's limit, the playlist give-up, two segments and two renditions counted independently, and a delivery resetting the count.
+- `server::{HlsContinuation, OriginTail, ContinuationError, MAX_MEDIA_SEQUENCE_OFFSET}` and `HlsOriginConfig::with_continuation`: the media and discontinuity sequence a successor origin starts from (the previous origin's tail, never at or below an archive's numbers), moved out of multimux; an offset beyond `MAX_MEDIA_SEQUENCE_OFFSET` is a typed error instead of a clamp (#4441).
+- `server::resource`: `ResourceFile::{parse_any_container, kind, instance_named}` with `ResourceKind` (the metric label), and the token-less `SegmentFile::legacy_name`, so an adapter classifies a request's cache class and metric kind from the owner's grammar (#4440).
+- `server::SubtitleRenditionDecl::for_pages` (the `NAME`, `AUTOSELECT` and playlist URI of the renditions a program's teletext pages declare) and `playlist_uri`, with `SUBTITLE_PLAYLIST_PREFIX`/`SUBTITLE_PLAYLIST_EXTENSION`; multimux no longer derives them (#4445).
+- `server::resource`: the dynamic resource filenames, parsed and built in one
+  place — `ResourceFile::parse` (`Init`/`Segment`/`IFrameSegment`/`Part`, with
+  the served track id), `InitFile`/`SegmentFile`/`PartFile` with their
+  `parse`/`name` pairs, and the `INIT_`/`SEGMENT_`/`PART_` prefixes. The
+  origin names and resolves every resource through them, so an adapter no
+  longer spells the grammar.
+- `HlsOrigin::stream_in_progress_segment`: the whole segment a `seg-…` request
+  names when the origin answered `NotFound` for it, with
+  `InProgressSegment::part_name` naming the parts a caller streams ahead of
+  the close (both wire forms).
+- `server::event`: `segment_event_boxes` and `present_segment`, the inband
+  SCTE-35 `emsg` step — the resolved events of a segment spliced in after its
+  `styp`, with `SplicedSegments` holding the presentations already produced.
+  `SplicedSegments::new` takes the capacity its owner chose (a
+  `NonZeroUsize`, honoured on every insert) rather than defaulting to this
+  crate's own bound; there is no `Default` and no `SPLICED_SEGMENTS_KEPT`.
 - The client reports the playlist defects it used to accept in silence:
   `broadcast_hls`'s parse diagnostics (`DanglingSegmentTags` as `Degraded` — the
   segment it would have described is lost — and `InvalidProgramDateTime` /
@@ -92,19 +75,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `HlsClient::skip_resource` report: a segment or part the caller gives up on
   is published as `MediaUnitDropped` naming the reason (404, 410, timeout,
   unusable) and the Media Sequence Number.
-
-### Changed
-
-- `HlsClient::skip_resource` returns `Result<()>`: a `DamagePolicy` that fails
-  on the report stops the client with `Error::Damage` instead of the loss
-  being ignored.
-- `broadcast-client`'s HLS source maps a policy refusal to
-  `EventKind::DamageRefused` (publishing the report first) and passes the fetch
-  status through as the `SkipReason`, rather than retrying onto the same
-  damage.
-
-### Added
-
 - `Output::Damage(broadcast_core::damage::Damage)`: the one report of content
   the reader skipped, altered, resynchronised past or truncated, delivered in
   order with the outputs around it. Each degradation the MP4/TS reader only
@@ -114,13 +84,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `with_damage_policy`) decides what a report means: `Report` for everything by
   default, or `Fail`, which stops the pull with `Error::Damage` carrying the
   same report.
-
-### Breaking
-
-- The wire-format contract types now come from `broadcast-core`.
-
-### Added
-
 - `HlsClientConfig::max_pes_unit_bytes` (with `with_max_pes_unit_bytes`), the
   caller-supplied ceiling on one PID's in-progress PES buffer in the
   classic-TS demuxer. `None`, the default, is unlimited; a caller pulling
@@ -129,12 +92,16 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The client reads HLS syntax only through `broadcast-hls` (#4233): the key in effect at each `#EXT-X-MAP` comes from `MediaPlaylist::keys_at_maps`, the `KEYFORMAT` of a carried key tag from `SessionKey::effective_keyformat` over `MediaSegment::key_tags`, and the Multivariant-or-Media decision from `PlaylistKind::of`. The line scans and the one-segment probe playlists they parsed are deleted; behaviour is unchanged.
+- `HlsClient::skip_resource` returns `Result<()>`: a `DamagePolicy` that fails
+  on the report stops the client with `Error::Damage` instead of the loss
+  being ignored.
+- `broadcast-client`'s HLS source maps a policy refusal to
+  `EventKind::DamageRefused` (publishing the report first) and passes the fetch
+  status through as the `SkipReason`, rather than retrying onto the same
+  damage.
 - The playback client demuxes with one streaming `transmux::mp4_demux::Mp4Demux` per Media Initialization Section instead of building an `init + segment` buffer and running a whole-input demuxer over it for every fetched Part/Segment: the init is fed once and each body in bounded pieces, so a segment's samples no longer cost a second copy of the whole body, and a damaged segment costs only itself. Decoded output (`Output::Init`/`Tracks`/`Samples`/`TrackSkipped`/`FragmentDamaged`) is unchanged.
 - The origin derives its track set (and so `CODECS`, `RESOLUTION`, `FRAME-RATE`, `VIDEO-RANGE`) from the same streaming demux, fed the init alone.
-
-### Tests
-
-- The demux path is shown to allocate nothing near `init.len() + segment.len()` for a generated four-mebibyte media segment, and a segment with a damaged `moof` is pinned to cost only itself while the next one still demuxes under the same init.
 
 ### Fixed
 
@@ -146,6 +113,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   instead of that report plus one derived from the demuxer's degradation
   signal. The whole-segment pass and the TS path forward the TS reader's
   report unchanged, which is already one per fault.
+
+### Tests
+
+- The demux path is shown to allocate nothing near `init.len() + segment.len()` for a generated four-mebibyte media segment, and a segment with a damaged `moof` is pinned to cost only itself while the next one still demuxes under the same init.
 
 ## [0.16.0] - 2026-11-22
 ### Breaking

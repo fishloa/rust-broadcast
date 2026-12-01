@@ -6,24 +6,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Fixed
-
-- The publisher's metadata message (`OnMetadata::publish_body`, `ClientSession::send_metadata`) sends `@setDataFrame`, `onMetaData` and the properties as one ECMA array, as a real publisher does (`fixtures/rtmp/obs-publish.bin`), instead of an object wrapping the array (#4477).
-- `VideoTagHeader::serialize_into` enforces the signed 24-bit `CompositionTime` range and the stray-composition-time rule that `to_bytes` did, and `to_bytes` no longer skips its serialisation in a release build (#4463).
-- `OnMetadata` serialises its retained body (an Object-form `onMetaData` re-serialises byte for byte), and a file size stated through `OnMetadata::with_session` for a track-built body is written as a `filesize` Number (#4464).
-
 ### Breaking
 
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403).
 - `io::RtmpServerConfig` no longer derives `Default` and `io::RtmpClientConfig::new` takes the `Timeouts`: build them with `RtmpServerConfig::new(timeouts)` and `RtmpClientConfig::new(target, timeouts)`. The `broadcast-common` dependency is removed.
 - `RtmpServerConfig` is serialize-only: `DamagePolicy` no longer deserializes.
 - `OnMetadataTrack` is deleted: `OnMetadata::new` and `OnMetadata::with_session` take `&[PublishTrack]`, so one descriptor serves the `onMetaData` body and the publish sequence headers (#4426).
-
 - Chunk and AMF0 bounds are the caller's (#4386): `ChunkLimits` (`ChunkAssembler::with_limits`) and `Amf0Limits` (`Amf0Value::parse_with`, `amf0_parse_values_with`); `Command::parse` and `Command::parse_with_diagnostics` take an `Amf0Limits`; `RtmpServerConfig`/`RtmpClientConfig` replace `max_in_progress_bytes` with `chunk_limits` and add `amf0_limits` (their `Default` keeps the values the crate always used, `DEFAULT_CHUNK_LIMITS` and `DEFAULT_AMF0_LIMITS`). `ChunkAssembler::new`, `Parse for Amf0Value` and `amf0_parse_values` remain, bound to the defaults, until their remaining callers (`transmux`, `flv`) take limits.
 - Serialisers write through `wire::Writer` with a field name, so a short output buffer reports which RTMP or FLV field it was filling in `OutputBufferTooSmall.what`.
-
-### Breaking
-
 - `flv::tag_body::read_si24` is deleted: read a signed 24-bit field with
   `broadcast_core::wire::Reader::i24`. The local `le_u32`, `write_u24_be`,
   `ui24`, `si24_bytes` and `check_si24` copies are gone; every wire field goes
@@ -31,7 +21,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `VideoTagHeader::serialize_into` refuses a `CompositionTime` outside the
   signed 24-bit range with `FieldOverflow` instead of truncating it (the value
   `to_bytes` already returned).
-
 - The wire-format contract types now come from `broadcast-core`.
 - `ServerEvent` derives `serde::Serialize` only, not `serde::Deserialize`: a
   `ServerEvent::Damage` carries a `broadcast_core::damage::Damage`, whose typed
@@ -60,7 +49,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `flv::PublishTarget::parse` (feature `target`) splits an
   `rtmp://host/app/stream-key` publish URL into its `app` and stream key, the
   inverse of `RtmpTarget::tc_url`.
-
 - `ServerEvent::Damage`/`ClientEvent::Damage` and a `damage_policy` on both
   configs: every message, command, user control event, AMF0 value, aggregate
   sub-message and out-of-stream media packet the session passes over is
@@ -78,6 +66,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `ServerSession::pending_len`/`ClientSession::pending_len`, and the `tokio`
   adapter now reports a stream that ends inside a message (`InputTruncated`)
   instead of treating it as a clean EOF.
+- `amf0::amf0_parse_values`: parse a sequence of AMF0 values that fill a
+  body, the inverse of `amf0_values`, for a caller that reads a whole
+  script-data message rather than one value.
+- `flv::resync_decision(input, at_eof) -> ResyncDecision` is the incremental form of the tolerant tag-chain rule `flv::tags_resync` walks with: given the bytes at the front of a streaming buffer it answers `Tag` (parse it normally), `Need(n)` (wait for `n` bytes in total) or `Skip(n)` (the front is damaged; skip one span to the next consistent chain). A caller keeps its own buffer and acts on the decision, so an incremental demuxer resynchronises while holding at most one candidate tag's declared size plus the bytes needed to validate the next tag header. `transmux`'s `StreamingFlvDemux` uses it; `tags_resync` remains for the whole-buffer walk that its golden pins.
 
 ### Changed
 
@@ -89,18 +81,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The publisher's metadata message (`OnMetadata::publish_body`, `ClientSession::send_metadata`) sends `@setDataFrame`, `onMetaData` and the properties as one ECMA array, as a real publisher does (`fixtures/rtmp/obs-publish.bin`), instead of an object wrapping the array (#4477).
+- `VideoTagHeader::serialize_into` enforces the signed 24-bit `CompositionTime` range and the stray-composition-time rule that `to_bytes` did, and `to_bytes` no longer skips its serialisation in a release build (#4463).
+- `OnMetadata` serialises its retained body (an Object-form `onMetaData` re-serialises byte for byte), and a file size stated through `OnMetadata::with_session` for a track-built body is written as a `filesize` Number (#4464).
 - `VideoTagHeader::to_bytes` serialized inside a `debug_assert_eq!`, so a
   release build returned zeros; it now always serializes.
 - `flv::resync_decision` at end of input no longer answers `Need` forever for
   a plausible tag header whose declared body cannot arrive: it scans for a
   complete tag chain and, when none exists, consumes the damaged tail
   (`Skip`), so a streaming caller can report it and finish.
-
-### Added
-- `amf0::amf0_parse_values`: parse a sequence of AMF0 values that fill a
-  body, the inverse of `amf0_values`, for a caller that reads a whole
-  script-data message rather than one value.
-- `flv::resync_decision(input, at_eof) -> ResyncDecision` is the incremental form of the tolerant tag-chain rule `flv::tags_resync` walks with: given the bytes at the front of a streaming buffer it answers `Tag` (parse it normally), `Need(n)` (wait for `n` bytes in total) or `Skip(n)` (the front is damaged; skip one span to the next consistent chain). A caller keeps its own buffer and acts on the decision, so an incremental demuxer resynchronises while holding at most one candidate tag's declared size plus the bytes needed to validate the next tag header. `transmux`'s `StreamingFlvDemux` uses it; `tags_resync` remains for the whole-buffer walk that its golden pins.
 
 ## [0.12.0] - 2026-11-22
 ### Breaking

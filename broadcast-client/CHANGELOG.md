@@ -7,29 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- `Config::dash_limits` (and `bounds::EngineBounds::dash_limits`) is the MPD parse bound a DASH source reads under; `Config::max_manifest_bytes` still replaces its `max_bytes`. It was the `broadcast-dash` default (#4489).
-- Test support and examples supply hls-runtime's new `ClientBounds::max_outstanding_resource_fetches`. #4368
-
-- The refused-response `Content-Type` check parses the media type with the `mime` crate (now the workspace's one media-type crate in the dependency policy) instead of a hand-written tokenizer, so a `;` inside a quoted parameter no longer starts a new one (#4434).
-
-### Added
-
-- `Config` carries the bounds the crate fixed: `isobmff_limits`, `rtsp_limits`, `max_sdp_tracks`, `keep_lane_ceiling`, `wake_tick`, `max_unauthenticated_replays`, `max_passes_per_instant`, the DASH engine settings (`DEFAULT_DASH_CONFIG`) and, on `TsHttpConfig`, `max_retry_after`, `stall_notice_repeat`, `stall_notice_growth` and `max_stall_notices_per_poll` (#4391, #4433, #4489).
-- `Config::max_reorder_ahead` bounds the pictures the video join tracker holds ahead of the decodable run; past it the run's end advances to the oldest held picture (#4372). `Config::max_reported_notices` bounds the HLS and DASH report-once memories of skipped and dropped tracks, cleared when full (#4374). `DEFAULT_MAX_REORDER_AHEAD` and `DEFAULT_MAX_REPORTED_NOTICES` are the values `Config::default` carries.
-- `Config::hls_bounds` (`hls_runtime::client::ClientBounds`), carried through to the HLS engine; `DEFAULT_HLS_BOUNDS` holds the values the engine used to fix.
-
-### Added
-
-- `SrtCallerConfig::cadence`: the SRT link's protocol cadence, defaulting to `srt_runtime::link::DEFAULT_CADENCE`; the key-refresh entropy is the existing `entropy_seed` (#4390, #4429).
-
-
-### Added
-
-- `Config::auth_limits` and `DEFAULT_AUTH_LIMITS`: the cookie-jar and challenge bounds handed to `broadcast_auth::AuthState` (#4392).
-
-
 ### Breaking
 
 - The HLS source reports what happened and performs the engine's verdict (#4243): segment and playlist failure counting moved into `hls-runtime`'s `HlsClient::on_failure`. `Config::max_segment_failures` still sets the segment limit; the playlist reload is now counted against `hls_bounds.max_playlist_failures` and gives up with the new fatal `ErrorKind::PlaylistFetchFailed { status }` (`"playlist_fetch_failed"`); a caller that wants the old retry-forever passes `u32::MAX`. `hls_bounds` carries the new required `max_segment_failures` and `max_playlist_failures` (the first is overridden by `Config::max_segment_failures`).
@@ -41,37 +18,86 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tshttp::Config::max_pes_unit_bytes` and `with_max_pes_unit_bytes` are replaced by `ts_demux: transmux::TsDemuxLimits` and `with_ts_demux`, applied to every TS-carrying source; the caller states every bound, the crate holds no default for it (#4378, #4509).
 - The Smooth source paces its own retries from `Config::backoff` and the server's `Retry-After` (the engine emits `Output::Retry`), and a backoff the retry schedule refuses is `Error::InvalidConfig(ConfigField::Backoff)` at `Session::open`, like HLS and DASH, instead of a fatal event after open. A `429`/`503` `Retry-After` on a Smooth fetch now delays the retry.
 - `ErrorKind::RequestRefused::method` is a `RequestPhase` (`Describe`/`Setup`/`Play`, `name()` gives the method token) instead of a `&'static str`.
-
-### Changed
-
-- TS-over-HTTP, RTMP and RTSP share one stall-notice schedule (`tshttp::notices`): the repeat grows by `stall_notice_growth`, where RTSP used to report every second for ever (#4433). The RTSP engine's replay cap is `RtspLimits::max_auth_retries`; the source keeps no second count (#4427).
-- The HLS, DASH and Smooth sources give their engines `Config::max_queued_bytes` as the required output bound, the RTSP and RTP sources give theirs `Config::max_queued_events` as the loss-event cap, and the sources poll again after draining, so a burst larger than the bound resumes (#4367).
-- the SI demux gate capacity is now this application's own constant (65 536, unchanged behaviour) since dvb-si no longer defaults it (#4384).
-
-- `Config::healthy_connection` and `Config::ts_http.healthy_connection` share one default constant (`DEFAULT_HEALTHY_CONNECTION`); the TS-HTTP copy is deleted.
-- The Smooth source follows redirects and `401` challenges through `fetch::inflight::route_head` like HLS and DASH (one `Routed` trait for the requests it can route) instead of a hand-copied replay.
+- `avc_access_unit_parameter_sets` now comes from `broadcast-bitstream` and returns that crate's typed parameter-set wrappers; the RTSP path converts them into the `isobmff` newtypes. The NAL/Annex B helpers move there too, and the crate gains the `broadcast-bitstream` dependency.
+- The wire-format contract types now come from `broadcast-core`.
 
 ### Added
 
+- `Config` carries the bounds the crate fixed: `isobmff_limits`, `rtsp_limits`, `max_sdp_tracks`, `keep_lane_ceiling`, `wake_tick`, `max_unauthenticated_replays`, `max_passes_per_instant`, the DASH engine settings (`DEFAULT_DASH_CONFIG`) and, on `TsHttpConfig`, `max_retry_after`, `stall_notice_repeat`, `stall_notice_growth` and `max_stall_notices_per_poll` (#4391, #4433, #4489).
+- `Config::max_reorder_ahead` bounds the pictures the video join tracker holds ahead of the decodable run; past it the run's end advances to the oldest held picture (#4372). `Config::max_reported_notices` bounds the HLS and DASH report-once memories of skipped and dropped tracks, cleared when full (#4374). `DEFAULT_MAX_REORDER_AHEAD` and `DEFAULT_MAX_REPORTED_NOTICES` are the values `Config::default` carries.
+- `Config::hls_bounds` (`hls_runtime::client::ClientBounds`), carried through to the HLS engine; `DEFAULT_HLS_BOUNDS` holds the values the engine used to fix.
+- `SrtCallerConfig::cadence`: the SRT link's protocol cadence, defaulting to `srt_runtime::link::DEFAULT_CADENCE`; the key-refresh entropy is the existing `entropy_seed` (#4390, #4429).
+- `Config::auth_limits` and `DEFAULT_AUTH_LIMITS`: the cookie-jar and challenge bounds handed to `broadcast_auth::AuthState` (#4392).
 - `Event::attempt_failure` and `AttemptFailure`: the typed class of failure an event reports to a host that owns reconnection (not found, refused, auth required, request refused by phase, connection ended, permanent, fatal). A host maps a class to its own error and retry decision instead of matching events and method strings.
+- `Config::healthy_connection` and `TsHttpConfig::healthy_connection` (with `with_healthy_connection`): how long a connection must stay up before its retry series restarts from its first step, defaulting to `events::DEFAULT_HEALTHY_CONNECTION` (30 s). `source::fetch::retry::ReconnectTimer` now drives `broadcast_common::backoff::ConnectionState`, the workspace's one reconnect state, and takes the span.
+- An SDP-described RTP source (`udp` / `rtp` with an SDP) reports each lost RTP
+  sequence number run as one `Damage` (`MediaUnitDropped`, `Degraded`, located at
+  the first lost sequence number) and each access unit the loss dropped as one
+  more; both come from the depacketiser's own loss record, which the source
+  previously never read. A loss is decided once the depacketiser's reorder window
+  is exhausted, or at end of stream: a sender that stops right after a loss is
+  reported at the next flush, not on a clock.
+- `Config::damage_policy` (with `with_damage_policy`) is one policy for every
+  source: each source's engine is configured from it, so HLS, DASH, Smooth,
+  RTSP, SRT, RTP and UDP publish what their reader skipped as
+  `Event::Damage` and, with `Fail`, end the session at the report with a fatal
+  `ErrorKind::DamageRefused` after the report itself.
+- The RTP/UDP path reports what its reorder buffer and the TS demuxer gave up
+  on, and the SRT path reports every packet run the delivery engine dropped.
+- A refused `SETUP` in the RTSP source drops that media section
+  (`Event::Damage` `TrackDropped`, plus the existing `TrackDropped` error) and
+  the other sections still play; the connection is retried only when no track
+  is left. A malformed RTCP datagram and an arrival-time (provisional) A/V
+  alignment are reported once per connection.
+- The HLS source forwards the client's playlist, delta, media-sequence and
+  segment-duration reports, passes the fetch status through as the skip reason
+  when it gives up on a segment (404, 410, timeout), and maps a policy refusal
+  to a fatal `ErrorKind::DamageRefused` after publishing the report, instead
+  of retrying onto the same damage.
+- `Event::Damage(broadcast_core::damage::Damage)` (and the session-level
+  `tshttp` event of the same name): a player learns every skip its reader
+  tolerated, in order with the samples around it.
+  `TsHttpConfig::damage_policy` (with `with_damage_policy`) decides what each
+  report means: `Report` for everything by default, or `Fail`, which ends the
+  session with the typed `transmux::Error::Damage` carrying the same report.
+- `TsHttpConfig::max_pes_unit_bytes` (with `with_max_pes_unit_bytes`) is the
+  caller-supplied ceiling on one PID's in-progress PES buffer for every
+  TS-carrying source (TS-over-HTTP, SRT, UDP) and for HLS's classic-TS
+  segments, passed through to `transmux`'s streaming TS demux. `None`, the
+  default, is unlimited; a caller whose input is a network stream supplies the
+  bound it wants and receives the demux's `DiscontinuityKind::BudgetExceeded`
+  event for an access unit above it.
+- `mp4_range::RangeReader` yields `DriverStep::Metadata` with the movie's and
+  each track's typed metadata (`Metadata` is owned by the driver and borrowed
+  by the step), instead of dropping the reader's metadata step.
+- `mp4_range::RangeReader`, a sans-IO HTTP range driver over the `isobmff`
+  reader: `poll` yields `RangeAction::{Fetch, Step, Done}`, and the caller
+  reports each HTTP answer with `on_status`/`on_range`. A demand shorter than
+  the caller-supplied `min_fetch` is widened to it and later demands inside
+  the window are served from it, so a remote `moov` costs a bounded number of
+  requests; the held window is bounded by `min_fetch` plus the reader's
+  largest single demand. `200` (a full body) and `416` are the typed
+  `RangeError::RangeNotSupported`/`RangeNotSatisfiable`. It is a helper, not
+  yet a `Session` source kind. `isobmff` is now a direct dependency.
+- Optional read-ahead backpressure for every pull source: `ReadAhead` selects a media-time bound, an accepted-byte bound, both, or `ReadAhead::Unlimited` (the default), set with `TsHttpConfig::with_read_ahead`. The session measures how far delivered media runs ahead of the playback position, in media time and in bytes of media still ahead of it (accepted bytes attributed to delivered samples in 100 ms presentation slices, so bytes the player has passed stop counting), and stops pulling once either bound is reached, restarting once both fall under half. TS-over-HTTP and RTSP over interleaved TCP emit `Action::PauseRead`/`Action::ResumeRead` so a host stops and restarts reading the socket (TCP flow control then holds a recording's server), and `Session::read_paused` answers the same question; HLS, DASH and Smooth stop scheduling the next segment or fragment request instead, and a request already in flight completes. A DASH session with a limit configured issues one media request per representation at a time, because the runtime otherwise offers a static presentation's whole segment list at once and the gate could only close after the last request. The library chooses no numbers and imposes no maximum or minimum beyond non-zero; the default `Unlimited` never paces a source, so memory is bounded only by the host's own buffering. A deliberate pause suppresses the stall timers and causes no buffer pause or reconnect (#4085, #4086).
 
 ### Changed
 
+- `Config::dash_limits` (and `bounds::EngineBounds::dash_limits`) is the MPD parse bound a DASH source reads under; `Config::max_manifest_bytes` still replaces its `max_bytes`. It was the `broadcast-dash` default (#4489).
+- Test support and examples supply hls-runtime's new `ClientBounds::max_outstanding_resource_fetches`. #4368
+- The refused-response `Content-Type` check parses the media type with the `mime` crate (now the workspace's one media-type crate in the dependency policy) instead of a hand-written tokenizer, so a `;` inside a quoted parameter no longer starts a new one (#4434).
+- TS-over-HTTP, RTMP and RTSP share one stall-notice schedule (`tshttp::notices`): the repeat grows by `stall_notice_growth`, where RTSP used to report every second for ever (#4433). The RTSP engine's replay cap is `RtspLimits::max_auth_retries`; the source keeps no second count (#4427).
+- The HLS, DASH and Smooth sources give their engines `Config::max_queued_bytes` as the required output bound, the RTSP and RTP sources give theirs `Config::max_queued_events` as the loss-event cap, and the sources poll again after draining, so a burst larger than the bound resumes (#4367).
+- the SI demux gate capacity is now this application's own constant (65 536, unchanged behaviour) since dvb-si no longer defaults it (#4384).
+- `Config::healthy_connection` and `Config::ts_http.healthy_connection` share one default constant (`DEFAULT_HEALTHY_CONNECTION`); the TS-HTTP copy is deleted.
+- The Smooth source follows redirects and `401` challenges through `fetch::inflight::route_head` like HLS and DASH (one `Routed` trait for the requests it can route) instead of a hand-copied replay.
 - ABR selection is `broadcast_common::abr`: `Config::variant_policy` is an
   `abr::Policy`, and the DASH and Smooth sources convert their qualities into
   `abr::Variant` for the one `choose_variant`. The HTTP/RTSP/WHIP AVC
   completion is `transmux::complete_avc_config`, and the HLS, DASH and Smooth
   runtimes it drives demux fMP4 through `transmux::segment_demux::SegmentDemux`
   (issue #4244).
-
-### Added
-
-- `Config::healthy_connection` and `TsHttpConfig::healthy_connection` (with `with_healthy_connection`): how long a connection must stay up before its retry series restarts from its first step, defaulting to `events::DEFAULT_HEALTHY_CONNECTION` (30 s). `source::fetch::retry::ReconnectTimer` now drives `broadcast_common::backoff::ConnectionState`, the workspace's one reconnect state, and takes the span.
-
-### Changed
-
 - The datagram ingest's reorder, gap-skip and drain arithmetic is `rtp_packet::ReorderBuffer`, and its aligned-TS check is `rtp_packet::payload::mp2t::is_aligned_ts`; behaviour is unchanged (#4245).
-
 - The RETRY SERIES ONE OWNER (issue #4243): `source::fetch::retry::ReconnectTimer` now drives
   `broadcast_common::backoff::ConnectionState`, the workspace's one reconnect state (attempt
   counter, connection start, the caller's healthy span, the next wait), instead of keeping its
@@ -101,72 +127,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DriverStep::Damage` (the range driver already passed the reader's steps
   through; the reader's channel changed shape), so a player sees what was
   skipped and a `DamagePolicy` that fails stops the read with the report.
-
-### Added
-
-- An SDP-described RTP source (`udp` / `rtp` with an SDP) reports each lost RTP
-  sequence number run as one `Damage` (`MediaUnitDropped`, `Degraded`, located at
-  the first lost sequence number) and each access unit the loss dropped as one
-  more; both come from the depacketiser's own loss record, which the source
-  previously never read. A loss is decided once the depacketiser's reorder window
-  is exhausted, or at end of stream: a sender that stops right after a loss is
-  reported at the next flush, not on a clock.
-
-- `Config::damage_policy` (with `with_damage_policy`) is one policy for every
-  source: each source's engine is configured from it, so HLS, DASH, Smooth,
-  RTSP, SRT, RTP and UDP publish what their reader skipped as
-  `Event::Damage` and, with `Fail`, end the session at the report with a fatal
-  `ErrorKind::DamageRefused` after the report itself.
-- The RTP/UDP path reports what its reorder buffer and the TS demuxer gave up
-  on, and the SRT path reports every packet run the delivery engine dropped.
-- A refused `SETUP` in the RTSP source drops that media section
-  (`Event::Damage` `TrackDropped`, plus the existing `TrackDropped` error) and
-  the other sections still play; the connection is retried only when no track
-  is left. A malformed RTCP datagram and an arrival-time (provisional) A/V
-  alignment are reported once per connection.
-- The HLS source forwards the client's playlist, delta, media-sequence and
-  segment-duration reports, passes the fetch status through as the skip reason
-  when it gives up on a segment (404, 410, timeout), and maps a policy refusal
-  to a fatal `ErrorKind::DamageRefused` after publishing the report, instead
-  of retrying onto the same damage.
-
-### Added
-
-- `Event::Damage(broadcast_core::damage::Damage)` (and the session-level
-  `tshttp` event of the same name): a player learns every skip its reader
-  tolerated, in order with the samples around it.
-  `TsHttpConfig::damage_policy` (with `with_damage_policy`) decides what each
-  report means: `Report` for everything by default, or `Fail`, which ends the
-  session with the typed `transmux::Error::Damage` carrying the same report.
-
-### Breaking
-
-- `avc_access_unit_parameter_sets` now comes from `broadcast-bitstream` and returns that crate's typed parameter-set wrappers; the RTSP path converts them into the `isobmff` newtypes. The NAL/Annex B helpers move there too, and the crate gains the `broadcast-bitstream` dependency.
-- The wire-format contract types now come from `broadcast-core`.
-### Added
-
-- `TsHttpConfig::max_pes_unit_bytes` (with `with_max_pes_unit_bytes`) is the
-  caller-supplied ceiling on one PID's in-progress PES buffer for every
-  TS-carrying source (TS-over-HTTP, SRT, UDP) and for HLS's classic-TS
-  segments, passed through to `transmux`'s streaming TS demux. `None`, the
-  default, is unlimited; a caller whose input is a network stream supplies the
-  bound it wants and receives the demux's `DiscontinuityKind::BudgetExceeded`
-  event for an access unit above it.
-
-- `mp4_range::RangeReader` yields `DriverStep::Metadata` with the movie's and
-  each track's typed metadata (`Metadata` is owned by the driver and borrowed
-  by the step), instead of dropping the reader's metadata step.
-
-- `mp4_range::RangeReader`, a sans-IO HTTP range driver over the `isobmff`
-  reader: `poll` yields `RangeAction::{Fetch, Step, Done}`, and the caller
-  reports each HTTP answer with `on_status`/`on_range`. A demand shorter than
-  the caller-supplied `min_fetch` is widened to it and later demands inside
-  the window are served from it, so a remote `moov` costs a bounded number of
-  requests; the held window is bounded by `min_fetch` plus the reader's
-  largest single demand. `200` (a full body) and `416` are the typed
-  `RangeError::RangeNotSupported`/`RangeNotSatisfiable`. It is a helper, not
-  yet a `Session` source kind. `isobmff` is now a direct dependency.
-- Optional read-ahead backpressure for every pull source: `ReadAhead` selects a media-time bound, an accepted-byte bound, both, or `ReadAhead::Unlimited` (the default), set with `TsHttpConfig::with_read_ahead`. The session measures how far delivered media runs ahead of the playback position, in media time and in bytes of media still ahead of it (accepted bytes attributed to delivered samples in 100 ms presentation slices, so bytes the player has passed stop counting), and stops pulling once either bound is reached, restarting once both fall under half. TS-over-HTTP and RTSP over interleaved TCP emit `Action::PauseRead`/`Action::ResumeRead` so a host stops and restarts reading the socket (TCP flow control then holds a recording's server), and `Session::read_paused` answers the same question; HLS, DASH and Smooth stop scheduling the next segment or fragment request instead, and a request already in flight completes. A DASH session with a limit configured issues one media request per representation at a time, because the runtime otherwise offers a static presentation's whole segment list at once and the gate could only close after the last request. The library chooses no numbers and imposes no maximum or minimum beyond non-zero; the default `Unlimited` never paces a source, so memory is bounded only by the host's own buffering. A deliberate pause suppresses the stall timers and causes no buffer pause or reconnect (#4085, #4086).
 
 ## [0.8.0] - 2026-11-22
 ### Breaking

@@ -11,31 +11,58 @@ All notable changes to this crate are documented here. The format follows
 - `ArchiveConfig::new` takes `max_playlist_bytes` (the ceiling that rolls a period and bounds a read), `fs::CacheLimits::new` takes the `broadcast_hls::limits::Limits` a period playlist is read under, and `read::parse_period_playlist` takes those limits: `broadcast-hls` no longer holds a default (#4489).
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403).
 - `Fmp4Scan::new(file_len, max_fragments)` and `FsArchive::recover_spans(period, max_fragments)` take the fragment cap from the caller; `recover::DEFAULT_MAX_FRAGMENTS` and `Fmp4Scan::with_max_fragments` are deleted (#4489).
-
 - `ArchiveConfig::new` takes `max_queued_inits` (new field `ArchiveConfig::max_queued_inits`) and `RecorderFeed::new` takes it as its second argument: the init generations a feed holds while the recorder is not polling are capped at the caller's number, the oldest dropped first and reported as `WriterEvent::InitsDropped` (`RecorderFeed::inits_dropped`, `ArchiveWriter::note_inits_dropped`). `RecorderFeed` no longer implements `Default` (#4362).
 - The shared error kinds changed under this crate's error type: `UnsupportedVersion::found` is `u32`.
+- `ArchiveConfig::programme_service` is an `Option<ProgrammeService>` carrying the service id, the EIT section-gate bound and the `ResyncConfig`; `with_programme_service` takes a `ProgrammeService` and `ProgrammeLatch::new` takes one. `mpeg-ts` is now a normal dependency (#4384, #4399).
+- The library no longer chooses its own policy numbers. `ArchiveConfig::new`
+  takes `store_retries` (the new `ArchiveConfig::store_retries`: how many
+  times the `fs` recorder retries a segment whose store failed before it is a
+  counted gap; it was a fixed 3). `fs::FsArchive::open` and
+  `fs::family_seq_floors` take an `fs::CacheLimits` (most cached playlists,
+  most cached segments); `fs::INDEX_CACHE_MAX_ENTRIES` and
+  `fs::INDEX_CACHE_MAX_SEGMENTS` are deleted. The recorder's lock backoff is
+  the caller's `fs::LockRetry` and its final-poll count the `attempts` of
+  `RecorderSlot::finish`. None has a default.
+- `FsRecorder::poll(now, now_wall)` replaces `poll(now, wall, inits)`: inits
+  come from the recorder's `RecorderFeed` (`FsRecorder::feed`), and the
+  `EXT-X-PROGRAM-DATE-TIME` of each segment is placed by the recorder from one
+  anchor, taken at its first poll: the end of the Trunk's newest closed segment
+  is `now_wall`. A backlog drained by a recorder that started late is dated by
+  when its segments closed, no longer by the poll.
+- `FsRecorder::feed_si` and `FsRecorder::on_programme` are deleted, with the
+  recorder's second EIT tracker: the one tracker per programme is the feed's
+  `ProgrammeLatch`, and the period roll a programme change causes runs in the
+  next `poll`. A roll that fails is retried by the next poll and reported as
+  the new `FsError::Programme`.
+- `FsRecorder::with_cursor` and `FsRecorder::succeed` are deleted: a host
+  that pinned a cursor before the recorder could take its lock, or hands the
+  lock to the next run, uses `fs::RecorderSlot`. `FsRecorder::needs_poll`
+  takes only the newest closed segment (a queued init or programme change
+  counts).
+- A segment with no `EXT-X-RUSTBROADCAST-TIMING` tag is read, not refused
+  (#4216): `read::ArchivedSegment::timed` is `false`, its duration is its
+  `EXTINF` and its start follows the previous segment's end (zero for the
+  first), and `read::PeriodPlaylist::untimed_segments` counts them. More
+  than one tag on a segment is `PlaylistError::DuplicateTiming` (was
+  `MissingTiming`, which also covered the missing tag); a malformed tag is
+  still `MalformedTiming`.
+- `fs::FsArchive` methods take `&self`: the parsed-playlist cache sits behind
+  a short lock that is never held across file I/O or a parse, so a host needs
+  no outer lock and a segment read does not wait for a playlist read.
+  `find` tries the newest period first, and `seq_floor` reads only the newest
+  period that holds a segment (sequence numbers rise with the period number).
+- The wire-format contract types now come from `broadcast-core`.
+- `recover::scan_fmp4_data` is replaced by the sans-IO `recover::Fmp4Scan`
+  (`step`/`supply`), which reads box headers only: each `step` names the next
+  header to read and `supply` answers it, so a caller seeks over the payloads
+  and recovery never holds the period file (#4057).
 - `FsRecorder`/`RecorderSlot::{needs_poll, retry_at}`, `ArchiveWriter::on_tick` and the read-side segment `new`/`start` take and carry `broadcast_core::stage::Instant` (the type `broadcast_common::stage::Timestamp` became when `Stage` moved to `broadcast-core`) for the host's monotonic clock reading, not a `broadcast_common::stage::Timestamp`. Migration: import `Instant` from `broadcast_core::stage` (the constructors, `ZERO` and arithmetic are the same) (#4485, #4513).
 
 ### Added
 
 - `lifecycle` (feature `fs`): the recorder's life as typed events. `RecorderSlot::poll_guarded` (panic fails closed, a failed creation stops the slot, a locked directory, a failed programme roll and a failed poll leave it to retry), `finish_guarded`, `adopt` (a predecessor's lock passes only to a slot of the same archive), `Handover::{loss_event, retire_event}` and `prune_unrecorded` return `LifecycleEvent`/`Verdict`/`PollReport`/`FinishReport`; the host logs and counts them and holds no `FsError` classification (#4277).
-
 - `layout::ProgramArchive::select(program_number, dvb_service_id, multi_program)`: the one rule for which archive a program records into and is read from (#4442); `layout::parse_init_file_name`, the inverse of `init_file_name` (#4443).
-
-### Fixed
-
-- `ArchiveWriter` evaluates retention on the live closed-period ledger instead of cloning it for every planned segment (#4364).
-- The `fs` recorder handles the step the writer returns for the gap it records when a segment's store retries are exhausted, and carries it to the next poll when it cannot complete; the error is no longer discarded (#4486).
-
-- `RecorderSlot::finish` (and so `retarget`) no longer reports a clean flush while an item waits for a retry or the cursor was not drained: it retries within its attempts, otherwise every unwritten segment is counted in `Handover::lost` and the period is not closed as complete (#4454).
-- A recorder that starts on a feed another recorder already consumed (the successor after an archive move) starts with the feed's current programme and every retained init generation, so its backlog is archived against the init each segment closed under (#4455). The feed keeps the init generations the Trunk's segment ring can still need, no more.
-
-### Added
-
 - `read::{CatchupFold, CatchupSummary, CatchupWriter}`: the catch-up playlist built one chunk (one period) at a time, byte-identical to `render_catchup`; `merge` is now `CatchupFold` over whole lists. `FsArchive::periods` is public (#4358).
-
-### Added
-
 - `fs::enforce_retention(root, name, config)` and `Handover::retire`: bring
   an archive no recorder writes any more within its retention limits (whole
   periods, oldest first, every period counting as closed), under the
@@ -95,71 +122,21 @@ All notable changes to this crate are documented here. The format follows
   `#EXT-X-ENDLIST`, or a later period exists) and `scan_tail` (the newest
   periods that cover a trailing window): a catch-up request reads the periods
   it answers from, not the whole archive.
-
-### Breaking
-
-- `ArchiveConfig::programme_service` is an `Option<ProgrammeService>` carrying the service id, the EIT section-gate bound and the `ResyncConfig`; `with_programme_service` takes a `ProgrammeService` and `ProgrammeLatch::new` takes one. `mpeg-ts` is now a normal dependency (#4384, #4399).
-
-- The library no longer chooses its own policy numbers. `ArchiveConfig::new`
-  takes `store_retries` (the new `ArchiveConfig::store_retries`: how many
-  times the `fs` recorder retries a segment whose store failed before it is a
-  counted gap; it was a fixed 3). `fs::FsArchive::open` and
-  `fs::family_seq_floors` take an `fs::CacheLimits` (most cached playlists,
-  most cached segments); `fs::INDEX_CACHE_MAX_ENTRIES` and
-  `fs::INDEX_CACHE_MAX_SEGMENTS` are deleted. The recorder's lock backoff is
-  the caller's `fs::LockRetry` and its final-poll count the `attempts` of
-  `RecorderSlot::finish`. None has a default.
-
-- `FsRecorder::poll(now, now_wall)` replaces `poll(now, wall, inits)`: inits
-  come from the recorder's `RecorderFeed` (`FsRecorder::feed`), and the
-  `EXT-X-PROGRAM-DATE-TIME` of each segment is placed by the recorder from one
-  anchor, taken at its first poll: the end of the Trunk's newest closed segment
-  is `now_wall`. A backlog drained by a recorder that started late is dated by
-  when its segments closed, no longer by the poll.
-- `FsRecorder::feed_si` and `FsRecorder::on_programme` are deleted, with the
-  recorder's second EIT tracker: the one tracker per programme is the feed's
-  `ProgrammeLatch`, and the period roll a programme change causes runs in the
-  next `poll`. A roll that fails is retried by the next poll and reported as
-  the new `FsError::Programme`.
-- `FsRecorder::with_cursor` and `FsRecorder::succeed` are deleted: a host
-  that pinned a cursor before the recorder could take its lock, or hands the
-  lock to the next run, uses `fs::RecorderSlot`. `FsRecorder::needs_poll`
-  takes only the newest closed segment (a queued init or programme change
-  counts).
-
-- A segment with no `EXT-X-RUSTBROADCAST-TIMING` tag is read, not refused
-  (#4216): `read::ArchivedSegment::timed` is `false`, its duration is its
-  `EXTINF` and its start follows the previous segment's end (zero for the
-  first), and `read::PeriodPlaylist::untimed_segments` counts them. More
-  than one tag on a segment is `PlaylistError::DuplicateTiming` (was
-  `MissingTiming`, which also covered the missing tag); a malformed tag is
-  still `MalformedTiming`.
-- `fs::FsArchive` methods take `&self`: the parsed-playlist cache sits behind
-  a short lock that is never held across file I/O or a parse, so a host needs
-  no outer lock and a segment read does not wait for a playlist read.
-  `find` tries the newest period first, and `seq_floor` reads only the newest
-  period that holds a segment (sequence numbers rise with the period number).
-- The wire-format contract types now come from `broadcast-core`.
-
-- `recover::scan_fmp4_data` is replaced by the sans-IO `recover::Fmp4Scan`
-  (`step`/`supply`), which reads box headers only: each `step` names the next
-  header to read and `supply` answers it, so a caller seeks over the payloads
-  and recovery never holds the period file (#4057).
-
-### Changed
-
-- dependencies only tests/examples use moved to dev-dependencies (#4414).
-
-- A period playlist is read through the workspace's one bounded read under `broadcast_common::bounded::Limit`, and an over-limit file now fails with the new `PlaylistError::TooLarge { limit_name, limit_bytes }` naming the limit instead of being truncated at `MAX_PLAYLIST_BYTES + 1` and rejected later by the parser.
-
-### Added
-
 - `RecoverError::TooManyFragments` and `RecoverError::UnexpectedSupply`;
   `recover::BOX_HEADER_MAX` and `recover::DEFAULT_MAX_FRAGMENTS`, the cap a
   corrupt period file cannot grow the recovered span list past.
 
+### Changed
+
+- dependencies only tests/examples use moved to dev-dependencies (#4414).
+- A period playlist is read through the workspace's one bounded read under `broadcast_common::bounded::Limit`, and an over-limit file now fails with the new `PlaylistError::TooLarge { limit_name, limit_bytes }` naming the limit instead of being truncated at `MAX_PLAYLIST_BYTES + 1` and rejected later by the parser.
+
 ### Fixed
 
+- `ArchiveWriter` evaluates retention on the live closed-period ledger instead of cloning it for every planned segment (#4364).
+- The `fs` recorder handles the step the writer returns for the gap it records when a segment's store retries are exhausted, and carries it to the next poll when it cannot complete; the error is no longer discarded (#4486).
+- `RecorderSlot::finish` (and so `retarget`) no longer reports a clean flush while an item waits for a retry or the cursor was not drained: it retries within its attempts, otherwise every unwritten segment is counted in `Handover::lost` and the period is not closed as complete (#4454).
+- A recorder that starts on a feed another recorder already consumed (the successor after an archive move) starts with the feed's current programme and every retained init generation, so its backlog is archived against the init each segment closed under (#4455). The feed keeps the init generations the Trunk's segment ring can still need, no more.
 - `FsArchive::recover_spans` no longer reads the period file into memory: it
   opens the file, seeks between box headers and reads only those, so a large
   period costs the same memory as a small one (#4057).

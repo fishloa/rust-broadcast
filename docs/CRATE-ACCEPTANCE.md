@@ -69,12 +69,37 @@ RELEASE-DOCS set, and one rule in the other direction: no wire or syntax crate m
 depend on it (`workspace-guards`, `dep_policy::only_listed_crates_depend_on_broadcast_net`).
 It reads no clock and carries no `Default` that chooses a timeout, schedule or bound.
 
+### Recorded exception - `ts-remux` (no wire format of its own)
+
+`ts-remux` schedules and rewrites packets of formats that `mpeg-ts` and `dvb-si`
+already parse and serialize symmetrically, so it has no wire structure of its own
+and the symmetric-serializer and spec-drift rules do not apply to it. **Not
+waived:** the real-fixture gate (real SPTS and MPTS captures), an independent
+oracle (TSDuck `tsanalyze --normalized`, plus `dvb-conformance` for TR 101 290),
+the six-gate suite, a fuzz target, the caller-supplied-limits rule and the
+`Damage` reports for every drop, limit hit and repair.
+
+### Caller-supplied limits and best effort (every crate)
+
+- **Every limit is the caller's.** A hostile-input cap or a buffering hold is a
+  required argument or a plain `*Limits`/`*Timings`/`*Bounds` literal with no
+  `Default`, no `Option` meaning "unlimited" and no `usize::MAX` in production;
+  the application crates hold the numbers. A limit hit is a typed error and is
+  checked before anything is allocated.
+- **Best effort, reported.** A reader skips what it cannot use and publishes a
+  `broadcast_core::damage::Damage` for it, refusing only what makes playback
+  impossible; a silent skip is a defect.
+- **Doc snippets run.** Every Rust snippet in a README is a doctest of its crate
+  (include the README in `lib.rs` under `cfg(doctest)` where the crate-root
+  documentation is not the README); examples and snippets spell their own limits.
+
 ### API conventions
 
 The public API follows [`API-CONVENTIONS.md`](API-CONVENTIONS.md); a deviation needs a written reason in the PR.
 
 ## 2. Spec grounding & sourcing discipline
 - **Module docs cite the spec** (name, section, tag/box/table id). Where it's a parser, transcribe the cited syntax into `private/specs-verified/<family>/<crate>/` in the private companion repo (**verbatim spec text lives ONLY there**; the public `<crate>/docs/` keeps data (`*.toml` registries), free-licence text (IETF/W3C), own-words notes and a `README.md` pointer to the private path). **How to cite:** code and docs cite the private path directly (`private/specs/<file>` for PDFs and texts, `private/specs-verified/<family>/<owner>/<file>.md` for transcriptions) plus clause/table; there is no map. Never paste standards text into a public file to make a citation resolve.
+- **Final published editions only.** Cite the final edition; a draft is allowed only for the five named exceptions in [`API-CONVENTIONS.md`](API-CONVENTIONS.md) (Sources: RFC 8216bis, WHEP, SRT, WebVTT, Opus in ISOBMFF) and is re-grounded when the final text is obtained. A de facto layout needs two agreeing sources and a real file, and never names an implementation's source code as its source.
 - **No implementation without a verified primary source.** Never encode a value/layout from memory or "well-known facts". If no source: mark GAP, don't fabricate.
 - **Verify the SOURCE, not name-presence.** A spec/fixture that merely *mentions* a structure is not a syntax source (profiles reference; they don't reproduce). Check the actual field tables. (Session lesson: CFF/UltraViolet, ETSI ECI — all profile/reference docs, rejected.)
 - **pdf2md gate**: transcribe spec tables with `pdf2md … --report`; require **exit 0** (value-verified). A **scanned/image PDF has no text layer → unverifiable** → cross-check source only, never a verified primary. Orchestrator produces the verified md once; delegates format from the md, never re-read the PDF.
@@ -127,6 +152,7 @@ Independent crates version on their own cadence; lockstep crates move together. 
 - [ ] Spec-cited modules; sources verified (no fabrication; pdf2md exit 0 / cross-checked)
 - [ ] Round-trip is **byte-exact against the original fixture slice**; an **independent oracle** is named; a fixture per spec branch and >= 2 entities for uniqueness invariants (section 3 test-integrity gates)
 - [ ] Reserved-bit / trailing-byte policy followed (section 1): tolerant parse, reserved bits preserved on serialize (typed fields), edition-value defaults for constructed values, explicit reserved writes
+- [ ] Every limit caller-supplied (no `Default` on a limits type); reader skips reported as `Damage`; README snippets run as doctests
 - [ ] Committed **real fixture**; per-op **biting** test (fault-inject→assert-known-good for transforms)
 - [ ] 6-gate CI suite + MSRV 1.95.0 (+ thumbv7em if no_std) — run by the orchestrator
 - [ ] #204 labels + a `workspace-guards` table line for every guard that applies (`non_exhaustive`, `label`, `truncation`, `clock33`, `magic_numbers`, `one_box_home` when it touches ISO BMFF boxes, de-hand-roll, `secret_debug`) · fuzz target · ≥2 examples · CLI-STANDARD (if CLI)

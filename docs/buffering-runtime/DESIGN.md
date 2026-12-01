@@ -1,5 +1,7 @@
 # buffering-runtime: design
 
+> Superseded in part (2026-12-01): every library limit, timing and default number quoted below is now the caller's (plain `*Limits`/`*Timings`/`*Bounds` literals, no `Default`), and time is `broadcast_core::stage::Instant` and `Duration`, not `*_us`/`*_ms` integers. Read the numbers as history; the code and `docs/API-CONVENTIONS.md` are the authority.
+
 Status: **IMPLEMENTED** as the crate `buffering-runtime` (0.1.0, first release) (revision 3 below lists where the implementation refined this text; the rustdoc and tests win over any older sentence here). Owner decisions: initial target **1.8 s approved 2026-10-17**; **spec-posture departure (policy half implementation-defined) approved**; release 0.1.0 approved. Requested by the zenith-tv project (tvOS live-TV client over HTTP-TS). Evidence: [`TRACE-ANALYSIS.md`](TRACE-ANALYSIS.md) (numbers quoted below as TA-x come from its tables; scripts in [`analysis/`](analysis/)).
 
 Tags on every default: `[tuned]` = chosen from a number computed on the real traces; `[sourced]` = taken from a cited, permissively licensed implementation or RFC (not validated here); `[guess]` = engineering judgement, to be validated by the synthetic suite and the extra channels (section 8). Revision 2: the full trace set (8 traces) is analysed: three delivery stall (~1.0-1.5 s stall class) events (tf-1, 6ter mid-stream; servustv at startup), one reconnect, six gap-free traces (340 s). n=3 events is still small: it fixes their size (1.33-1.42 s) and the absence of catch-up, not their rate.

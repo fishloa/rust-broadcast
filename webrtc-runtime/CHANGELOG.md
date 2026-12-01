@@ -4,38 +4,31 @@ All notable changes to this crate will be documented in this file.
 
 ## [Unreleased]
 
-### Added
-
-- `offer` (feature `media`): `ParsedOffer::parse` reads a WHIP or WHEP offer's ICE credentials, DTLS fingerprint, candidates, `a=mid`, `a=setup` and H.264 payload with typed `OfferError`s, `negotiate_setup` picks this side's DTLS role (RFC 8842 §4.1), and `ICE_UFRAG_BYTES`, `ICE_PASSWORD_BYTES` and `ETAG_BYTES` are the signalling token sizes. multimux no longer parses offers itself (#4444).
-
 ### Breaking
 
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). The `broadcast-common` dependency is removed.
 - `WebRtcClientConfig::new(endpoint_url, auth)` takes an `AuthBounds` (`max_replays`, the shared `broadcast_auth::AuthLimits`); the client's own `replayed` flag, challenge negotiation and Digest-only replay rules are gone and every `401` is decided by `broadcast_auth::AuthState::handle_unauthorized`. A plain (non-`stale`) re-challenge of a request that already carried credentials is now `AuthFailure::Rejected`, as for every other client (#4427).
 - `MediaTransport::new` takes a `MediaTransportBounds { epoch, max_remote_candidates }`: the clock origin the transport's timers count from is the caller's (it no longer reads `Instant::now()` at construction, #4432) and the remote-candidate cap is the caller's (`MediaTransportConfig::max_remote_candidates` and `with_max_remote_candidates` are gone, #4393). `MAX_REMOTE_CANDIDATES` remains as RFC 8445's recommended value.
+- The wire-format contract types now come from `broadcast-core`.
+- `client::Event::Replay(HttpRequest)`: on a `401` with an answerable `Digest` challenge, `on_response` asks the caller to send the request again with credentials and feed its response back in its place. Each request is replayed at most once.
+- A `401` the client cannot answer is now `Error::Unauthorized { cause: AuthFailure }` (`NoCredentials`, `CrossOrigin`, `UnsupportedChallenge`, `Rejected`) instead of `Error::Http { status: 401 }`; a second `401` after a replay is `Rejected`, never another replay. `AuthFailure` is exported at the crate root.
 - `MediaTransport::{handle_timeout, close, rekey, now_at, stamp_of}` take and return `broadcast_core::stage::Instant` (the type `broadcast_common::stage::Timestamp` became when `Stage` moved to `broadcast-core`) for the host's monotonic clock reading, not a `broadcast_common::stage::Timestamp`. Migration: import `Instant` from `broadcast_core::stage` (the constructors, `ZERO` and arithmetic are the same) (#4485, #4513).
-
-### Changed
-
-- The same-origin check is `broadcast_common::url_ref::same_origin` (#4437).
-
 
 ### Added
 
+- `offer` (feature `media`): `ParsedOffer::parse` reads a WHIP or WHEP offer's ICE credentials, DTLS fingerprint, candidates, `a=mid`, `a=setup` and H.264 payload with typed `OfferError`s, `negotiate_setup` picks this side's DTLS role (RFC 8842 §4.1), and `ICE_UFRAG_BYTES`, `ICE_PASSWORD_BYTES` and `ETAG_BYTES` are the signalling token sizes. multimux no longer parses offers itself (#4444).
 - `ice_fragment`, the one model of the Trickle-ICE and ICE-restart SDP fragments a WHIP/WHEP `PATCH` carries (RFC 8840 §4.4, RFC 9725 §4.3): `parse_fragment` reads a fragment against `sdp::fragment_prelude`, `validate_trickle` decides whether it is an acceptable update for the session's ICE generation, `validate_restart` returns the peer's new credentials (refusing an empty or unchanged one before the `200` is sent, RFC 9725 §4.3.3), `render_restart_fragment` renders this side's answer, and `plan_restart` works the whole change out — peer credentials, candidates, this side's fresh credentials from a caller-supplied token source, and the answer — as a `RestartPlan`. `IceFragment` and `IceRestart` name the ufrags but never render a password in `Debug`; `ICE_UFRAG_LEN`/`ICE_PWD_LEN` are the lengths `plan_restart` asks for.
 - `media::DecryptedRtp::to_wire` rebuilds the RTP wire packet a decrypted packet came from (fixed header, CSRC list, RFC 3550 §5.3.1 extension, payload), so an inbound relayed stream reaches a depacketiser with its RFC 8285 `mid`/`rid`/CVO intact.
 - `media::MediaTransport::timer_floor`, `timer_fire_at` and `timer_due`: the transport now owns the floor between two `handle_timeout` calls and the absolute instant a deadline fires (floored from the real previous fire, never from "now"), so a driver of a transport whose `poll_timeout` is stuck cannot spin a core.
 - `whep::viewer::WhepSession` (feature `media`), the sans-IO WHEP viewer session: per-viewer RTP stamping (`stamp` writes this viewer's sequence number, timestamp, SSRC and payload type, burning one sequence number per packet; `stamp_decrypted` does the same for a decrypted relayed packet; `timestamp_at` rescales onto the 90 kHz video clock), plus `ViewerIdentity`, `is_liveness_event` (a decrypted RTP/RTCP packet or the DTLS handshake completion, never ICE bookkeeping), `is_handshake_complete` and `timer_error`, and `VIDEO_CLOCK_RATE`.
 
+### Changed
+
+- The same-origin check is `broadcast_common::url_ref::same_origin` (#4437).
+
 ### Security
 
 - A client configured with `Credentials::Digest` (including `Credentials::new`) sent the password as `Authorization: Basic` on every request; the `401` challenge flow was never used (#4226). Every `Authorization` header is now computed by `broadcast-auth`: `Basic` and `Bearer` pre-emptively as before, `Digest` never before a challenge and never downgraded to `Basic`. The first request goes without credentials; a `401` carrying a `Digest` challenge is answered for the request's own method and request-target (POST offer, PATCH trickle/ICE restart/counter-offer answer, DELETE). Credentials still go only to the endpoint's origin.
-
-### Breaking
-
-- The wire-format contract types now come from `broadcast-core`.
-- `client::Event::Replay(HttpRequest)`: on a `401` with an answerable `Digest` challenge, `on_response` asks the caller to send the request again with credentials and feed its response back in its place. Each request is replayed at most once.
-- A `401` the client cannot answer is now `Error::Unauthorized { cause: AuthFailure }` (`NoCredentials`, `CrossOrigin`, `UnsupportedChallenge`, `Rejected`) instead of `Error::Http { status: 401 }`; a second `401` after a replay is `Rejected`, never another replay. `AuthFailure` is exported at the crate root.
 
 ## [0.10.0] - 2026-11-22
 ### Breaking

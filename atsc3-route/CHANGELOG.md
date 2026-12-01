@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- Reads the LCT header through `broadcast_core::ParsePrefix`.
-
 ### Breaking
 
 - The wire-format contract types now come from `broadcast-core`.
@@ -18,8 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Reads the LCT header through `broadcast_core::ParsePrefix`.
 - dependencies only tests/examples use moved to dev-dependencies (#4414).
-
 
 ## [0.7.0] - 2026-11-22
 ### Breaking
