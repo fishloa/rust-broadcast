@@ -783,6 +783,12 @@ test = false
 doc  = false
 
 [[bin]]
+name = "broadcast_bitstream_ac4_syncframe"
+path = "fuzz_targets/broadcast_bitstream_ac4_syncframe.rs"
+test = false
+doc  = false
+
+[[bin]]
 name = "broadcast_bitstream_dts_core"
 path = "fuzz_targets/broadcast_bitstream_dts_core.rs"
 test = false
