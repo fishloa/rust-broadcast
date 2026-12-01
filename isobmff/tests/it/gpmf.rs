@@ -194,7 +194,10 @@ fn the_udta_atoms_repeat_the_global_settings_of_the_gpmf_atom() {
         for child in &udta.children {
             match child {
                 UdtaChild::GoPro(GoProAtom::Firmware(text)) => firmware = Some(text.clone()),
-                UdtaChild::GoPro(GoProAtom::LensSerial { serial, field_len }) => {
+                UdtaChild::GoPro(GoProAtom::LensInfo {
+                    text: serial,
+                    field_len,
+                }) => {
                     lens = Some((serial.clone(), *field_len));
                 }
                 UdtaChild::GoPro(GoProAtom::CameraInfo(id)) => camera = Some(*id),
@@ -496,7 +499,7 @@ fn the_gopro_atoms_refuse_what_they_cannot_reproduce() {
     let lens = GoProAtom::parse_body(*b"LENS", b"C1\0\0\0\0").expect("lens");
     assert!(matches!(
         &lens,
-        GoProAtom::LensSerial { serial, field_len: 6 } if serial == "C1"
+        GoProAtom::LensInfo { text, field_len: 6 } if text == "C1"
     ));
     assert!(GoProAtom::parse_body(*b"LENS", b"C1\0x").is_err());
     assert!(GoProAtom::parse_body(*b"CAME", &[0; 15]).is_err());

@@ -92,9 +92,9 @@ fn print(metadata: &MovieMetadata) {
 fn gopro_value(atom: &GoProAtom) -> String {
     match atom {
         GoProAtom::Firmware(text) => format!("{text:?}"),
-        GoProAtom::LensSerial { serial, .. } => format!("{serial:?}"),
+        GoProAtom::LensInfo { text: serial, .. } => format!("{serial:?}"),
         GoProAtom::CameraInfo(bytes) => format!("{bytes:02x?}"),
-        GoProAtom::MediaUid(bytes) => format!("{bytes:02x?}"),
+        GoProAtom::MediaId(bytes) => format!("{bytes:02x?}"),
         _ => String::from("(not shown)"),
     }
 }

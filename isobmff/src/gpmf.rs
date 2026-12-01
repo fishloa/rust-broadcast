@@ -3,9 +3,8 @@
 //!
 //! GoPro publishes the format (GPMF Introduction and "GPMF Deeper Dive", the
 //! `gpmd` track layout and the global-settings key table); that description is
-//! the primary source and the de-facto note recording it, the agreement of
-//! the committed GoPro captures and of ExifTool's reading of them is
-//! `private/specs-verified/gopro/isobmff/gpmf-defacto.md`.
+//! the source. The note recording it and the agreement of the committed GoPro
+//! captures is `private/specs-verified/gopro/isobmff/gpmf-defacto.md`.
 //!
 //! One entry is an 8-byte header and a payload. The header is the four
 //! character key, a one-byte type, a one-byte structure size and a 16-bit
