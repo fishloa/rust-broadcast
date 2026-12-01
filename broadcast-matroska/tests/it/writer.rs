@@ -1,6 +1,7 @@
 //! The writer against `origin/main`'s `MkvMuxStage` output, byte for byte
 //! (streaming-first Phase 5, slice 3).
 
+use bytes::Bytes;
 use std::time::Duration;
 
 use broadcast_matroska::writer::{
@@ -73,7 +74,7 @@ fn writer_reproduces_the_recorded_mkv_mux_output() {
                     pts,
                     duration,
                     BlockFlags::keyframe(frame.keyframe),
-                    &frame.data,
+                    Bytes::from(frame.data.clone()),
                 )
                 .unwrap();
             apply(writes, &mut out);
@@ -112,7 +113,7 @@ fn a_writer_output_reads_back_through_the_reader() {
                     timestamp,
                     Some(40),
                     BlockFlags::keyframe(keyframe),
-                    &[7u8; 4],
+                    Bytes::from_static(&[7u8; 4]),
                 )
                 .unwrap();
             apply(writes, &mut out);

@@ -2,6 +2,7 @@
 //! The forward driver copies only the bytes it may rewind into, never a whole
 //! frame, and holds the cue table once (the reader's).
 
+use bytes::Bytes;
 use std::fs::File;
 use std::io::{Seek, SeekFrom, Write as _};
 use std::time::Duration;
@@ -84,7 +85,7 @@ fn generate(path: &str, target: u64) {
     let tracks = tracks_element(&specs).expect("tracks");
     let mut writer =
         Writer::new(Layout::new(Duration::from_millis(1)), &info, &tracks).expect("writer");
-    let frame = vec![0u8; FRAME_BYTES];
+    let frame = Bytes::from(vec![0u8; FRAME_BYTES]);
     let mut file = File::create(path).expect("create");
     let mut end = 0u64;
     let blocks = target / (FRAME_BYTES as u64);
@@ -95,7 +96,7 @@ fn generate(path: &str, target: u64) {
                 index as i64 * 10_000,
                 None,
                 BlockFlags::keyframe(index == 0),
-                &frame,
+                frame.clone(),
             )
             .expect("push");
         end = apply(writes, &mut file, end);

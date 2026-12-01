@@ -3,6 +3,7 @@
 //! slice 3).
 
 use broadcast_core::ParsePrefix;
+use bytes::Bytes;
 use std::time::Duration;
 
 use broadcast_core::Serialize;
@@ -334,7 +335,7 @@ fn writer_sample() -> Vec<u8> {
                 timestamp,
                 Some(400),
                 BlockFlags::keyframe(keyframe),
-                &[0u8; 8],
+                Bytes::from_static(&[0u8; 8]),
             )
             .unwrap();
         apply(writes, &mut out);
