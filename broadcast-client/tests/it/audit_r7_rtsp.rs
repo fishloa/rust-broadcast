@@ -5,7 +5,7 @@ use crate::support;
 
 use std::sync::OnceLock;
 
-use broadcast_client::{Config, ErrorKind, Event, TrackId};
+use broadcast_client::{ErrorKind, Event, TrackId};
 use broadcast_common::stage::Timestamp;
 use sdp_types::{Media, MediaType, TransportProto};
 use support::rtsp_host::{BASE_URL, Host, MediaFixture, SEC, Server, samples_of};
@@ -85,7 +85,11 @@ fn reconnect_with(host: &mut Host, sdp: &str) -> Vec<Event> {
 fn a_different_sdp_on_reconnect_reports_its_own_dropped_media() {
     let first = sdp_with(&[(2, pcma())]);
     let second = sdp_with(&[(2, hevc())]);
-    let mut host = Host::new(BASE_URL, Config::default(), Server::new(&first));
+    let mut host = Host::new(
+        BASE_URL,
+        test_harness::client::config(),
+        Server::new(&first),
+    );
     assert_eq!(dropped(&play(&mut host)), vec![TrackId::new(3)]);
     let again = reconnect_with(&mut host, &second);
     assert_eq!(
@@ -98,7 +102,7 @@ fn a_different_sdp_on_reconnect_reports_its_own_dropped_media() {
 #[test]
 fn the_same_sdp_on_reconnect_reports_nothing_again() {
     let sdp = sdp_with(&[(2, pcma())]);
-    let mut host = Host::new(BASE_URL, Config::default(), Server::new(&sdp));
+    let mut host = Host::new(BASE_URL, test_harness::client::config(), Server::new(&sdp));
     assert_eq!(dropped(&play(&mut host)), vec![TrackId::new(3)]);
     assert!(dropped(&reconnect_with(&mut host, &sdp)).is_empty());
     assert!(dropped(&reconnect_with(&mut host, &sdp)).is_empty());
@@ -108,7 +112,7 @@ fn the_same_sdp_on_reconnect_reports_nothing_again() {
 fn a_media_that_comes_back_and_is_dropped_again_is_reported_again() {
     let with = sdp_with(&[(2, pcma())]);
     let without = sdp_with(&[]);
-    let mut host = Host::new(BASE_URL, Config::default(), Server::new(&with));
+    let mut host = Host::new(BASE_URL, test_harness::client::config(), Server::new(&with));
     assert_eq!(dropped(&play(&mut host)), vec![TrackId::new(3)]);
     assert!(dropped(&reconnect_with(&mut host, &without)).is_empty());
     assert_eq!(
@@ -120,14 +124,18 @@ fn a_media_that_comes_back_and_is_dropped_again_is_reported_again() {
 #[test]
 fn track_dropped_id_is_the_media_position_not_the_playable_count() {
     let middle = sdp_with(&[(1, pcma())]);
-    let mut host = Host::new(BASE_URL, Config::default(), Server::new(&middle));
+    let mut host = Host::new(
+        BASE_URL,
+        test_harness::client::config(),
+        Server::new(&middle),
+    );
     assert_eq!(dropped(&play(&mut host)), vec![TrackId::new(2)]);
 }
 
 #[test]
 fn an_unsupported_first_media_does_not_stop_the_second_from_playing() {
     let sdp = sdp_with(&[(0, pcma())]);
-    let mut host = Host::new(BASE_URL, Config::default(), Server::new(&sdp));
+    let mut host = Host::new(BASE_URL, test_harness::client::config(), Server::new(&sdp));
     let events = play(&mut host);
     assert_eq!(dropped(&events), vec![TrackId::new(1)]);
     let announced: Vec<Vec<u32>> = events
@@ -151,7 +159,11 @@ fn samples_held_for_a_video_that_never_arrived_are_emitted_when_the_connection_e
         .iter()
         .position(|t| t.kind != transmux::rtp::RtpMediaKind::H264)
         .unwrap();
-    let mut host = Host::new(BASE_URL, Config::default(), Server::new(&fx.sdp));
+    let mut host = Host::new(
+        BASE_URL,
+        test_harness::client::config(),
+        Server::new(&fx.sdp),
+    );
     host.connect();
     let channel = support::rtsp_host::channel_of(audio_index);
     for packet in &fx.tracks[audio_index].packets {

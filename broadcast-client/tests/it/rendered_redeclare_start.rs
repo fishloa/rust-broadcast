@@ -88,7 +88,7 @@ fn run(bytes: &[u8], redeclare: bool, mut config: Config) -> Run {
         second_done: false,
     };
     let mut out = Run {
-        session: open_live(Config::default()).0,
+        session: open_live(test_harness::client::config()).0,
         inputs: Vec::new(),
         start_input: None,
         start_at: None,
@@ -157,7 +157,7 @@ fn a_video_first_declaration_does_not_start_before_the_audio_delivers() {
     let r = run(
         &shift_pes(&bytes, 0, -AUDIO_BEHIND_90KHZ, Shift::Audio),
         true,
-        Config::default(),
+        test_harness::client::config(),
     );
     let audio = r.audio.value();
     let start = r.start_input.expect("the run reaches Start");
@@ -184,7 +184,7 @@ fn a_track_dropped_before_start_is_released_at_the_start() {
     let Some(bytes) = test_fixtures::require_bytes(TF1, "rendered_redeclare_start") else {
         return;
     };
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.start_pending_track_wait = micros_as_duration(RUN_US);
     let r = run(
         &shift_pes(&bytes, 0, -AUDIO_BEHIND_90KHZ, Shift::Audio),
@@ -218,13 +218,13 @@ fn a_dropped_track_that_never_delivers_holds_the_start_only_for_the_pending_wait
     let Some(bytes) = test_fixtures::require_bytes(TF1, "rendered_redeclare_start") else {
         return;
     };
-    let config = Config::default();
+    let config = test_harness::client::config();
     let wait = instant_micros(config.start_pending_track_wait);
     let silence = instant_micros(config.controller_config().track_silence_timeout);
     let r = run(
         &shift_pes(&bytes, 0, -AUDIO_NEVER_90KHZ, Shift::Audio),
         false,
-        Config::default(),
+        test_harness::client::config(),
     );
     let audio = r.audio.value();
     let start = r.start_input.expect("the run reaches Start");
@@ -250,7 +250,7 @@ fn rendered_set_rows_carry_the_session_time_of_the_call() {
     let mut r = run(
         &shift_pes(&bytes, 0, -AUDIO_BEHIND_90KHZ, Shift::Audio),
         true,
-        Config::default(),
+        test_harness::client::config(),
     );
     let s = &mut r.session;
     s.drain_buffer_inputs().for_each(drop);

@@ -1,6 +1,6 @@
 use crate::support;
 
-use broadcast_client::{Config, Event};
+use broadcast_client::Event;
 use support::rtsp_host::{BASE_URL, Host, MediaFixture, Server};
 
 use broadcast_common::stage::Timestamp;
@@ -39,7 +39,11 @@ fn collect(host: &mut Host, samples: &mut Vec<(u32, i64, u32)>) {
 
 fn play(skip_frames: usize, reconnect_after: Option<usize>) -> Played {
     let fixture = MediaFixture::load();
-    let mut host = Host::new(BASE_URL, Config::default(), Server::new(&fixture.sdp));
+    let mut host = Host::new(
+        BASE_URL,
+        test_harness::client::config(),
+        Server::new(&fixture.sdp),
+    );
     host.connect();
     let mut samples = Vec::new();
     collect(&mut host, &mut samples);

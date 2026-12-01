@@ -347,7 +347,7 @@ fn sanitize_refused_reason(content_type: Option<&str>, body: &[u8]) -> Option<St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::events::DEFAULT_HEALTHY_CONNECTION;
+    use crate::test_support::DEFAULT_HEALTHY_CONNECTION;
     use broadcast_common::backoff::MAX_FLOOR;
 
     fn header(name: &str, value: &str) -> HeaderMap {

@@ -15,7 +15,6 @@ use transmux::{RtpStreamLimits, TsDemuxLimits};
 /// [`Config::clamped`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[non_exhaustive]
 pub struct Config {
     /// Start timeout, measured from `Open` (T6, T20).
     pub start_timeout: Duration,
@@ -76,6 +75,11 @@ pub struct Config {
     /// Longest wait a `Retry-After` header is honoured for by every pull source; a larger value
     /// is clamped to it.
     pub max_retry_after: Duration,
+    /// Presentation time one queued read-ahead entry covers; consecutive samples in one slice
+    /// share an entry, so the queue is the read-ahead window divided by this.
+    pub read_ahead_slice: Duration,
+    /// Most entries the read-ahead queue holds, whatever the window.
+    pub max_read_ahead_slices: usize,
     /// How long after the first stall notice the next one is due; the wait then grows by
     /// [`Config::stall_notice_growth`] after each. Shared by every source that reports a stall
     /// (TS-over-HTTP, RTMP and RTSP).
@@ -86,49 +90,6 @@ pub struct Config {
     /// TS-over-HTTP and RTMP emit one per poll.
     pub max_stall_notices_per_poll: u32,
 }
-
-/// Bytes in one mebibyte.
-const MIB: usize = 1 << 20;
-
-/// Default [`Config::ts_demux`]: the values the TS demuxer used before they
-/// became the caller's.
-const DEFAULT_TS_DEMUX: TsDemuxLimits = TsDemuxLimits::new(None, 4 * MIB, usize::MAX, 4 * MIB);
-
-/// Default [`Config::rtp`]: the values the RTP depacketiser used before they
-/// became the caller's. A session replaces its loss-event cap with
-/// `Config::max_queued_events`, so the cap stated here is not used.
-const DEFAULT_RTP: RtpStreamLimits =
-    RtpStreamLimits::new(4 * MIB, 256, 16, core::num::NonZeroUsize::MAX);
-
-/// Default [`Config::rtp_align_held_samples`].
-const DEFAULT_RTP_ALIGN_HELD_SAMPLES: usize = 256;
-
-/// Smallest start timeout [`Config::with_timeouts`] produces.
-/// Default start timeout: how long a pull waits for the first byte.
-const DEFAULT_START_TIMEOUT: Duration = Duration::from_millis(15_000);
-/// Default stall notice: how long without progress before the stall event.
-const DEFAULT_STALL_NOTICE: Duration = Duration::from_millis(5_000);
-/// Default stall reconnect: how long a stalled pull waits before reconnecting.
-const DEFAULT_STALL_RECONNECT: Duration = Duration::from_secs(30);
-/// Default backoff steps.
-const DEFAULT_BACKOFF_STEPS: [Duration; 3] = [
-    Duration::from_millis(2_000),
-    Duration::from_millis(4_000),
-    Duration::from_millis(8_000),
-];
-/// Default backoff cap.
-const DEFAULT_BACKOFF_CAP: Duration = Duration::from_millis(10_000);
-/// Default [`Config::max_retry_after`].
-const DEFAULT_MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
-/// Default [`Config::stall_notice_repeat`]: a stalled stream reports once a second, then backs
-/// off.
-const DEFAULT_STALL_NOTICE_REPEAT: Duration = Duration::from_secs(1);
-/// Default [`Config::stall_notice_growth`]: each repeat waits twice as long as the one before.
-const DEFAULT_STALL_NOTICE_GROWTH: u32 = 2;
-/// Default [`Config::max_stall_notices_per_poll`].
-const DEFAULT_MAX_STALL_NOTICES_PER_POLL: u32 = 64;
-/// Default minimum interval between reconnect attempts.
-const DEFAULT_MIN_RECONNECT_INTERVAL: Duration = Duration::from_millis(1_000);
 
 const MIN_START_TIMEOUT: Duration = Duration::from_millis(1);
 /// Smallest stall-reconnect threshold [`Config::with_timeouts`] produces; the
@@ -240,32 +201,6 @@ impl Config {
     }
 }
 
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            start_timeout: DEFAULT_START_TIMEOUT,
-            stall_notice: DEFAULT_STALL_NOTICE,
-            stall_reconnect: DEFAULT_STALL_RECONNECT,
-            backoff: BackoffSteps {
-                steps: DEFAULT_BACKOFF_STEPS.to_vec(),
-                cap: DEFAULT_BACKOFF_CAP,
-            },
-            healthy_connection: crate::events::DEFAULT_HEALTHY_CONNECTION,
-            min_reconnect_interval: DEFAULT_MIN_RECONNECT_INTERVAL,
-            read_ahead: ReadAhead::Unlimited,
-            ts_demux: DEFAULT_TS_DEMUX,
-            rtp: DEFAULT_RTP,
-            rtp_align_held_samples: DEFAULT_RTP_ALIGN_HELD_SAMPLES,
-            damage_policy: broadcast_core::damage::DamagePolicy::new(),
-            max_reconnect_attempts: None,
-            max_retry_after: DEFAULT_MAX_RETRY_AFTER,
-            stall_notice_repeat: DEFAULT_STALL_NOTICE_REPEAT,
-            stall_notice_growth: DEFAULT_STALL_NOTICE_GROWTH,
-            max_stall_notices_per_poll: DEFAULT_MAX_STALL_NOTICES_PER_POLL,
-        }
-    }
-}
-
 /// Reason a [`Config`] is rejected by [`Config::validate`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -279,6 +214,10 @@ pub enum ConfigError {
     ZeroStallReconnect,
     /// `stall_reconnect` is not greater than `stall_notice`.
     StallReconnectNotAfterNotice,
+    /// `read_ahead_slice` is zero.
+    ZeroReadAheadSlice,
+    /// `max_read_ahead_slices` is zero.
+    ZeroMaxReadAheadSlices,
     /// `stall_notice_repeat` is zero.
     ZeroStallNoticeRepeat,
     /// `stall_notice_growth` is zero.
@@ -302,6 +241,8 @@ impl ConfigError {
             Self::StallReconnectNotAfterNotice => {
                 "stall_reconnect is not greater than stall_notice"
             }
+            Self::ZeroReadAheadSlice => "read_ahead_slice is zero",
+            Self::ZeroMaxReadAheadSlices => "max_read_ahead_slices is zero",
             Self::ZeroStallNoticeRepeat => "stall_notice_repeat is zero",
             Self::ZeroStallNoticeGrowth => "stall_notice_growth is zero",
             Self::ZeroMaxStallNoticesPerPoll => "max_stall_notices_per_poll is zero",
@@ -333,6 +274,12 @@ impl Config {
         }
         if self.stall_reconnect <= self.stall_notice {
             return Err(ConfigError::StallReconnectNotAfterNotice);
+        }
+        if self.read_ahead_slice.is_zero() {
+            return Err(ConfigError::ZeroReadAheadSlice);
+        }
+        if self.max_read_ahead_slices == 0 {
+            return Err(ConfigError::ZeroMaxReadAheadSlices);
         }
         if self.stall_notice_repeat.is_zero() {
             return Err(ConfigError::ZeroStallNoticeRepeat);
@@ -367,6 +314,8 @@ impl Config {
         c.stall_reconnect = c
             .stall_reconnect
             .max(c.stall_notice.saturating_add(MIN_START_TIMEOUT));
+        c.read_ahead_slice = c.read_ahead_slice.max(MIN_START_TIMEOUT);
+        c.max_read_ahead_slices = c.max_read_ahead_slices.max(1);
         c.stall_notice_repeat = c.stall_notice_repeat.max(MIN_START_TIMEOUT);
         c.stall_notice_growth = c.stall_notice_growth.max(1);
         c.max_stall_notices_per_poll = c.max_stall_notices_per_poll.max(1);

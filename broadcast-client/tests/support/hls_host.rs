@@ -71,7 +71,7 @@ pub fn live_playlist_text(msn: u64, segments: &[&str]) -> String {
 
 pub fn hls_config() -> Config {
     {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.kind = SourceKind::Hls;
         new_config
     }
@@ -383,7 +383,7 @@ pub fn oracle_events(playlist_url: &str, bodies: &HashMap<String, Vec<u8>>) -> V
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
         broadcast_hls::limits::Limits::default(),
-        broadcast_client::DEFAULT_HLS_BOUNDS,
+        test_harness::client::DEFAULT_HLS_BOUNDS,
         test_harness::isobmff_limits(),
     ));
     let mut out = Vec::new();

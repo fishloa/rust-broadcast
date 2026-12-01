@@ -166,7 +166,7 @@ mod golden {
             sdp,
             &request_url,
             None,
-            crate::events::DEFAULT_MAX_SDP_TRACKS,
+            crate::test_support::DEFAULT_MAX_SDP_TRACKS,
         ) {
             Err(SdpError::Unparsable) => out.push_str("unparsable\n"),
             Err(SdpError::NothingPlayable { skipped }) => {
@@ -215,7 +215,7 @@ mod golden {
                 &body,
                 &request_url,
                 None,
-                crate::events::DEFAULT_MAX_SDP_TRACKS,
+                crate::test_support::DEFAULT_MAX_SDP_TRACKS,
             ) {
                 Ok(parsed) => {
                     for s in &parsed.skipped {

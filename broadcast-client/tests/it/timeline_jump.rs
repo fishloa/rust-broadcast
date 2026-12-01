@@ -276,7 +276,7 @@ struct Boundary {
 }
 
 fn boundary(bytes: &[u8], same_chunk: bool) -> Boundary {
-    let base = feed_all(bytes, Config::default());
+    let base = feed_all(bytes, test_harness::client::config());
     let vid = base.video();
     let vs = base.samples_of(vid);
     let starts = pes_starts(bytes, Shift::Video);
@@ -318,7 +318,7 @@ fn jumped(
         b.elapsed_us += i64::try_from(pause).unwrap();
     }
     let original = {
-        let h = feed_all(bytes, Config::default());
+        let h = feed_all(bytes, test_harness::client::config());
         h.samples_of(h.video())
     };
     let delta = us_to_ticks(step_us_of(&b), VIDEO_TIMESCALE) - b.natural_step_ticks;
@@ -357,7 +357,7 @@ fn forward_jump_beyond_elapsed_plus_5s_is_new_timeline() {
         true,
         0,
         burst_step(FORWARD_SLACK_US + BACKWARD_MARGIN_US),
-        Config::default(),
+        test_harness::client::config(),
     );
     assert_eq!(same.boundary.elapsed_us, 0, "same delivery instant");
     assert_eq!(jump_discontinuities(&same).len(), 1);
@@ -366,7 +366,7 @@ fn forward_jump_beyond_elapsed_plus_5s_is_new_timeline() {
         false,
         LONG_PAUSE_US,
         burst_step(FORWARD_SLACK_US + BACKWARD_MARGIN_US),
-        Config::default(),
+        test_harness::client::config(),
     );
     assert!(paused.boundary.elapsed_us >= LONG_PAUSE_US as i64);
     assert_eq!(jump_discontinuities(&paused).len(), 1);
@@ -380,7 +380,7 @@ fn forward_jump_within_elapsed_plus_5s_is_not() {
         true,
         0,
         burst_step(FORWARD_SLACK_US - BACKWARD_MARGIN_US),
-        Config::default(),
+        test_harness::client::config(),
     );
     assert_eq!(burst.boundary.elapsed_us, 0);
     assert!(jump_discontinuities(&burst).is_empty());
@@ -389,7 +389,7 @@ fn forward_jump_within_elapsed_plus_5s_is_not() {
         false,
         LONG_PAUSE_US,
         burst_step(FORWARD_SLACK_US - BACKWARD_MARGIN_US),
-        Config::default(),
+        test_harness::client::config(),
     );
     assert!(paused.boundary.elapsed_us >= LONG_PAUSE_US as i64);
     assert!(
@@ -407,7 +407,7 @@ fn a_backward_step_is_a_jump_only_beyond_one_second() {
         (-(SEC_US + BACKWARD_MARGIN_US), 1, "minus 1.1 s"),
     ];
     for (step_us, want, why) in cases {
-        let j = jumped(&bytes, true, 0, |_| step_us, Config::default());
+        let j = jumped(&bytes, true, 0, |_| step_us, test_harness::client::config());
         assert_eq!(jump_discontinuities(&j).len(), want, "{why}");
     }
 }
@@ -415,7 +415,13 @@ fn a_backward_step_is_a_jump_only_beyond_one_second() {
 #[test]
 fn detection_happens_before_the_sample_is_emitted() {
     let bytes = test_fixtures::read(SMALL);
-    let j = jumped(&bytes, true, 0, |_| FAR_JUMP_US, Config::default());
+    let j = jumped(
+        &bytes,
+        true,
+        0,
+        |_| FAR_JUMP_US,
+        test_harness::client::config(),
+    );
     let h = &j.host;
     let d = h.discontinuities();
     assert_eq!(d.len(), 1);
@@ -454,7 +460,7 @@ fn detection_happens_before_the_sample_is_emitted() {
 #[test]
 fn controller_inputs_after_jump_include_pcr_discontinuity_hint_and_fresh_join_origin() {
     let bytes = test_fixtures::read(SMALL);
-    let clean = feed_all(&bytes, Config::default());
+    let clean = feed_all(&bytes, test_harness::client::config());
     assert!(
         !clean.log().iter().any(|l| matches!(
             l,
@@ -465,7 +471,13 @@ fn controller_inputs_after_jump_include_pcr_discontinuity_hint_and_fresh_join_or
         )),
         "the unmodified stream signals no discontinuity"
     );
-    let j = jumped(&bytes, true, 0, |_| FAR_JUMP_US, Config::default());
+    let j = jumped(
+        &bytes,
+        true,
+        0,
+        |_| FAR_JUMP_US,
+        test_harness::client::config(),
+    );
     let h = &j.host;
     let log = h.log();
     let hints: Vec<usize> = log
@@ -529,10 +541,16 @@ fn controller_inputs_after_jump_include_pcr_discontinuity_hint_and_fresh_join_or
 #[test]
 fn config_none_disables_detector() {
     let bytes = test_fixtures::read(SMALL);
-    let on = jumped(&bytes, true, 0, |_| FAR_JUMP_US, Config::default());
+    let on = jumped(
+        &bytes,
+        true,
+        0,
+        |_| FAR_JUMP_US,
+        test_harness::client::config(),
+    );
     assert_eq!(on.host.discontinuities().len(), 1, "positive control");
     let off = jumped(&bytes, true, 0, |_| FAR_JUMP_US, {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.timeline_jump = None;
         new_config
     });
@@ -545,7 +563,7 @@ fn config_none_disables_detector() {
         }
     )));
     assert_eq!(
-        Config::default().timeline_jump,
+        test_harness::client::config().timeline_jump,
         Some(TimelineJumpConfig::default())
     );
     assert_eq!(
@@ -562,7 +580,7 @@ fn config_none_disables_detector() {
 fn config_custom_thresholds_applied() {
     let bytes = test_fixtures::read(SMALL);
     let tight = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.timeline_jump = Some(
             TimelineJumpConfig::default()
                 .with_backward(Duration::from_millis(500))
@@ -571,7 +589,7 @@ fn config_custom_thresholds_applied() {
         new_config
     };
     let loose = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.timeline_jump = Some(
             TimelineJumpConfig::default()
                 .with_backward(Duration::from_millis(2_000))
@@ -616,7 +634,7 @@ fn tf1_prefix_chunks() -> Option<Vec<u8>> {
 fn same_capture_fed_twice_after_3s_pause_emits_discontinuity_before_first_new_sample() {
     let bytes = skip_none!(tf1_prefix_chunks());
     let n = chunk_count(&bytes);
-    let mut h = skip_none!(Host::open(Config::default()));
+    let mut h = skip_none!(Host::open(test_harness::client::config()));
     h.feed(&bytes, &realtime(n));
     let end = (n as u64) * STEP_US;
     let first_pass_events = h.events.len();
@@ -656,7 +674,7 @@ fn same_capture_fed_twice_after_3s_pause_emits_discontinuity_before_first_new_sa
 fn second_pass_buffer_start_follows_from_new_timeline_media() {
     let bytes = skip_none!(tf1_prefix_chunks());
     let n = chunk_count(&bytes);
-    let mut h = skip_none!(Host::open(Config::default()));
+    let mut h = skip_none!(Host::open(test_harness::client::config()));
     h.feed(&bytes, &realtime(n));
     let end = (n as u64) * STEP_US;
     let vid = h.video();
@@ -709,7 +727,7 @@ fn second_pass_buffer_start_follows_from_new_timeline_media() {
 fn bframe_reordering_never_triggers() {
     let bytes = skip_none!(tf1_prefix_chunks());
     let n = chunk_count(&bytes);
-    let mut h = skip_none!(Host::open(Config::default()));
+    let mut h = skip_none!(Host::open(test_harness::client::config()));
     h.feed(&bytes, &realtime(n));
     let vid = h.video();
     let vs: Vec<Rec> = h.samples_of(vid).into_iter().filter(Rec::kept).collect();
@@ -726,7 +744,7 @@ fn bframe_reordering_never_triggers() {
 }
 
 fn run_burst_tf1(bytes: &[u8]) -> Host {
-    let mut h = Host::open(Config::default())
+    let mut h = Host::open(test_harness::client::config())
         .expect("private tf1 headers present once its bytes were read");
     for c in bytes.chunks(CHUNK) {
         h.data(c, 0);
@@ -765,19 +783,19 @@ fn demux_discontinuity_and_jump_on_same_sample_emit_one_discontinuity() {
     };
     let mut flag_only = bytes.clone();
     flag_only[flag_at * PACKET + 5] |= AF_DISCONTINUITY_FLAG;
-    let mut h = skip_none!(Host::open(Config::default()));
+    let mut h = skip_none!(Host::open(test_harness::client::config()));
     h.feed(&flag_only, &realtime(n));
     assert_eq!(pcr_hints(&h), 1, "the demuxer alone hints once");
     assert!(h.discontinuities().is_empty(), "and tells the host nothing");
 
     let mut jump_only = shift_pes(&bytes, from, FAR_JUMP_US * 9 / 100, Shift::Video);
-    let mut h = skip_none!(Host::open(Config::default()));
+    let mut h = skip_none!(Host::open(test_harness::client::config()));
     h.feed(&jump_only, &realtime(n));
     assert_eq!(pcr_hints(&h), 1, "the detector alone hints once");
     assert_eq!(h.discontinuities().len(), 1);
 
     jump_only[flag_at * PACKET + 5] |= AF_DISCONTINUITY_FLAG;
-    let mut h = skip_none!(Host::open(Config::default()));
+    let mut h = skip_none!(Host::open(test_harness::client::config()));
     h.feed(&jump_only, &realtime(n));
     assert_eq!(h.discontinuities().len(), 1, "{:?}", h.discontinuities());
     assert_eq!(pcr_hints(&h), 1, "demuxer and jump on one sample hint once");
@@ -796,7 +814,7 @@ fn audio_only_stream_jump_detected() {
     let bytes = test_fixtures::read(AUDIO_ONLY);
     let from = pes_starts(&bytes, Shift::Audio)[20];
     let shifted = shift_pes(&bytes, from, FAR_JUMP_US * 9 / 100, Shift::Audio);
-    let clean = feed_all(&bytes, Config::default());
+    let clean = feed_all(&bytes, test_harness::client::config());
     assert_eq!(audio_tracks(&clean).len(), 1);
     assert!(
         clean
@@ -806,7 +824,7 @@ fn audio_only_stream_jump_detected() {
         "no video track announced"
     );
     assert!(clean.discontinuities().is_empty());
-    let h = feed_all(&shifted, Config::default());
+    let h = feed_all(&shifted, test_harness::client::config());
     let a = audio_tracks(&h)[0];
     let samples = h.samples_of(a);
     let max = samples.iter().map(|r| r.pts).max().unwrap();
@@ -833,7 +851,7 @@ fn audio_jump_ignored_when_video_present() {
     let bytes = test_fixtures::read(SMALL);
     let from = pes_starts(&bytes, Shift::Audio)[6];
     let shifted = shift_pes(&bytes, from, FAR_JUMP_US * 9 / 100, Shift::Audio);
-    let h = feed_all(&shifted, Config::default());
+    let h = feed_all(&shifted, test_harness::client::config());
     let a = audio_tracks(&h)[0];
     let samples = h.samples_of(a);
     let max = samples.iter().map(|r| r.pts).max().unwrap();
@@ -843,7 +861,7 @@ fn audio_jump_ignored_when_video_present() {
     );
     assert!(h.discontinuities().is_empty());
     let off = feed_all(&shifted, {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.timeline_jump = None;
         new_config
     });
@@ -921,19 +939,19 @@ fn no_false_positive_on_normal_stream_all_fixtures() {
         let bytes = std::fs::read(p).unwrap();
         for burst in [true, false] {
             let on = if burst {
-                run_burst(&bytes, Config::default())
+                run_burst(&bytes, test_harness::client::config())
             } else {
-                feed_all(&bytes, Config::default())
+                feed_all(&bytes, test_harness::client::config())
             };
             let off = if burst {
                 run_burst(&bytes, {
-                    let mut new_config = Config::default();
+                    let mut new_config = test_harness::client::config();
                     new_config.timeline_jump = None;
                     new_config
                 })
             } else {
                 feed_all(&bytes, {
-                    let mut new_config = Config::default();
+                    let mut new_config = test_harness::client::config();
                     new_config.timeline_jump = None;
                     new_config
                 })
@@ -976,7 +994,7 @@ fn detector_state_resets_on_reconnect_and_rejoin() {
     let bytes = test_fixtures::read(SMALL);
     let n = chunk_count(&bytes);
     let half = n / 2;
-    let mut h = Host::open_plain(Config::default());
+    let mut h = Host::open_plain(test_harness::client::config());
     h.feed(&bytes, &realtime(n)[..half]);
     let first = h.events.len();
     h.session.on_closed(h.conn, None, ts(1_000_000));
@@ -1011,7 +1029,7 @@ fn detector_state_resets_on_reconnect_and_rejoin() {
         .collect();
     assert!(after.len() > 10);
 
-    let mut r = Host::open_plain(Config::default());
+    let mut r = Host::open_plain(test_harness::client::config());
     let sched = realtime(n);
     r.feed(&bytes, &sched[..half]);
     r.session.rejoin(ts(0));
@@ -1036,7 +1054,7 @@ fn detector_state_resets_on_reconnect_and_rejoin() {
 fn hint_pcr_discontinuity_from_player_still_works() {
     let bytes = test_fixtures::read(SMALL);
     let n = chunk_count(&bytes);
-    let mut h = Host::open_plain(Config::default());
+    let mut h = Host::open_plain(test_harness::client::config());
     h.feed(&bytes, &realtime(n)[..n / 2]);
     let before = h
         .log()
@@ -1079,7 +1097,7 @@ fn hint_pcr_discontinuity_from_player_still_works() {
 fn rejoin_from_player_still_works() {
     let bytes = test_fixtures::read(SMALL);
     let n = chunk_count(&bytes);
-    let mut h = Host::open_plain(Config::default());
+    let mut h = Host::open_plain(test_harness::client::config());
     let sched = realtime(n);
     h.feed(&bytes, &sched[..n / 2]);
     let vid = h.video();

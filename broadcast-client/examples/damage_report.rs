@@ -7,7 +7,9 @@
 //! place in the input, the track and the media time, then reports how many
 //! arrived and how many samples still played.
 
-use broadcast_client::{Action, Config, Event, Session};
+mod support;
+
+use broadcast_client::{Action, Event, Session};
 use broadcast_common::stage::Timestamp;
 use broadcast_core::damage::DamagePolicy;
 use http::{HeaderMap, StatusCode};
@@ -49,7 +51,7 @@ fn damaged_stream() -> Vec<u8> {
 
 fn main() {
     let bytes = damaged_stream();
-    let mut config = Config::default();
+    let mut config = support::config();
     // The default is already "report every skip and keep playing"; set it
     // explicitly so the example shows where the caller's decision lives.
     config.ts_http = config

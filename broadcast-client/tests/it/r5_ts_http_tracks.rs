@@ -1,4 +1,4 @@
-use broadcast_client::{Action, Config, ConnId, Event, Session};
+use broadcast_client::{Action, ConnId, Event, Session};
 use broadcast_common::stage::Timestamp;
 use transmux::{DemuxEvent, StreamingTsDemux, TrackId};
 use url::Url;
@@ -19,7 +19,7 @@ struct Run {
 fn live_run(bytes: &[u8]) -> Run {
     let mut s = Session::open(
         Url::parse("http://h/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -174,7 +174,7 @@ fn without_pid(bytes: &[u8], pid: u16) -> Vec<u8> {
 fn open_live(now: u64) -> (Session, ConnId) {
     let mut s = Session::open(
         Url::parse("http://h/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(now),
     )
     .unwrap();

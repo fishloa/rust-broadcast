@@ -1,6 +1,5 @@
 use super::TsHttpClient;
 use crate::tshttp::Action;
-use crate::tshttp::TsHttpConfig as Config;
 use broadcast_common::stage::Timestamp;
 use std::time::Duration;
 
@@ -17,10 +16,12 @@ const BACKOFF_WITH_ZERO: [Duration; 3] = [
 
 #[test]
 fn a_zero_backoff_entry_is_rejected_and_clamped_to_one_millisecond() {
-    let config = Config::default().with_backoff(broadcast_common::backoff::BackoffSteps {
-        steps: BACKOFF_WITH_ZERO.to_vec(),
-        cap: Duration::from_millis(10_000),
-    });
+    let config = crate::test_support::ts_http_config().with_backoff(
+        broadcast_common::backoff::BackoffSteps {
+            steps: BACKOFF_WITH_ZERO.to_vec(),
+            cap: Duration::from_millis(10_000),
+        },
+    );
     assert!(
         matches!(
             config.validate(),
@@ -37,18 +38,20 @@ fn a_zero_backoff_entry_is_rejected_and_clamped_to_one_millisecond() {
         ]
     );
     assert_eq!(
-        Config::default().clamped(),
-        Config::default(),
+        crate::test_support::ts_http_config().clamped(),
+        crate::test_support::ts_http_config(),
         "a valid configuration is unchanged"
     );
 }
 
 #[test]
 fn a_client_never_schedules_a_zero_delay_reconnect_from_a_zero_backoff_entry() {
-    let config = Config::default().with_backoff(broadcast_common::backoff::BackoffSteps {
-        steps: vec![Duration::ZERO, Duration::ZERO],
-        cap: Duration::from_millis(10_000),
-    });
+    let config = crate::test_support::ts_http_config().with_backoff(
+        broadcast_common::backoff::BackoffSteps {
+            steps: vec![Duration::ZERO, Duration::ZERO],
+            cap: Duration::from_millis(10_000),
+        },
+    );
     let mut client = TsHttpClient::with_seed("u", config, ts(0), ts(0).as_millis());
     while client.poll().is_some() {}
     client.on_error(ts(0));

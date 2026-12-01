@@ -35,7 +35,7 @@ fn pair(n: &str, v: &str) -> (String, String) {
 
 fn with_headers(headers: Vec<(String, String)>) -> Config {
     {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.extra_headers = headers;
         new_config
     }
@@ -186,7 +186,7 @@ fn valid_headers_accepted_at_open() {
 #[test]
 fn extra_headers_never_override_session_cookie_or_authorization() {
     let config = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.extra_headers = vec![pair("X-Keep", "1")];
         new_config.initial_cookies = vec![pair("sid", "real")];
         new_config
@@ -204,7 +204,7 @@ fn extra_headers_never_override_session_cookie_or_authorization() {
 #[test]
 fn extra_headers_order_preserved() {
     let config = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.extra_headers = vec![pair("X-B", "2"), pair("X-A", "1"), pair("X-C", "3")];
         new_config.initial_cookies = vec![pair("sid", "1")];
         new_config
@@ -221,7 +221,7 @@ fn extra_headers_order_preserved() {
 /// separate entries a single well-formed map never holds.
 #[test]
 fn a_cookie_line_under_any_spelling_reaches_the_jar() {
-    let mut s = ts_probe::open(TS_URL, Config::default());
+    let mut s = ts_probe::open(TS_URL, test_harness::client::config());
     let first = one(&mut s, 0);
     let headers = support::headers(&[
         ("Set-Cookie", "up=1; Path=/"),

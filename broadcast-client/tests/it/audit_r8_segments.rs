@@ -608,7 +608,7 @@ fn an_init_that_never_answers_times_out_on_the_playlist_class_timeout() {
         vec![ErrorKind::InitFetchFailed { status: None }],
         "{t:?}"
     );
-    let cap = u64::from(broadcast_client::events::DEFAULT_MAX_KEY_FAILURES);
+    let cap = u64::from(test_harness::client::DEFAULT_MAX_KEY_FAILURES);
     assert!(
         h.now <= cap * (INIT_TIMEOUT_SECS + 10) * SEC,
         "fatal after {} s",

@@ -1371,12 +1371,12 @@ mod tests {
     fn rtsp_source(url: &Url) -> RtspSource {
         RtspSource::new(
             url,
-            &TsConfig::default(),
+            &crate::test_support::ts_http_config(),
             0,
             Timestamp::ZERO,
             core::num::NonZeroUsize::MAX,
-            crate::events::DEFAULT_RTSP_LIMITS,
-            crate::events::DEFAULT_MAX_SDP_TRACKS,
+            crate::test_support::DEFAULT_RTSP_LIMITS,
+            crate::test_support::DEFAULT_MAX_SDP_TRACKS,
         )
         .unwrap_or_else(|_| panic!("the default schedule is accepted"))
     }
@@ -1398,7 +1398,11 @@ mod tests {
         assert_eq!(source.next_deadline(), None);
         source.reconnect_if_due(
             Timestamp::from_micros(u64::MAX),
-            &AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS),
+            &AuthState::new(
+                url.clone(),
+                Vec::new(),
+                crate::test_support::DEFAULT_AUTH_LIMITS,
+            ),
         );
         assert_eq!(source.phase, Phase::Backoff(None));
     }
@@ -1501,16 +1505,16 @@ mod tests {
     #[test]
     fn the_engines_auth_retry_cap_is_the_configs_and_its_exhaustion_is_final() {
         let url = Url::parse("rtsp://cam.test/live/").unwrap();
-        let mut limits = crate::events::DEFAULT_RTSP_LIMITS;
+        let mut limits = crate::test_support::DEFAULT_RTSP_LIMITS;
         limits.max_auth_retries = 1;
         let mut source = RtspSource::new(
             &url,
-            &TsConfig::default(),
+            &crate::test_support::ts_http_config(),
             0,
             Timestamp::ZERO,
             core::num::NonZeroUsize::MAX,
             limits,
-            crate::events::DEFAULT_MAX_SDP_TRACKS,
+            crate::test_support::DEFAULT_MAX_SDP_TRACKS,
         )
         .unwrap_or_else(|_| panic!("the limits are accepted"));
         source.conn = Some(ConnId::new(1));
@@ -1521,7 +1525,11 @@ mod tests {
         source.client.describe(&uri).expect("DESCRIBE");
         source.phase = Phase::Awaiting(Req::Describe);
         source.take_actions();
-        let mut auth = AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS);
+        let mut auth = AuthState::new(
+            url.clone(),
+            Vec::new(),
+            crate::test_support::DEFAULT_AUTH_LIMITS,
+        );
         auth.set_credentials(broadcast_auth::Credentials::new("admin", "s3cret"));
         let stale = |cseq: u32| {
             format!(
@@ -1568,7 +1576,11 @@ mod tests {
         source.challenge =
             Some("Digest realm=\"cam\", nonce=\"n1\", qop=\"auth\", stale=true".to_string());
         source.take_actions();
-        let mut auth = AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS);
+        let mut auth = AuthState::new(
+            url.clone(),
+            Vec::new(),
+            crate::test_support::DEFAULT_AUTH_LIMITS,
+        );
         auth.set_credentials(broadcast_auth::Credentials::new("admin", "s3cret"));
         source.on_unauthorized(
             STATUS_PROXY_AUTH_REQUIRED,
@@ -1602,7 +1614,11 @@ mod tests {
         source.phase = Phase::Awaiting(Req::Describe);
         source.challenge = Some("Digest realm=\"cam\", nonce=\"n1\", qop=\"auth\"".to_string());
         source.take_actions();
-        let mut auth = AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS);
+        let mut auth = AuthState::new(
+            url.clone(),
+            Vec::new(),
+            crate::test_support::DEFAULT_AUTH_LIMITS,
+        );
         auth.set_credentials(broadcast_auth::Credentials::new("admin", "s3cret"));
         source.on_unauthorized(
             STATUS_UNAUTHORIZED,

@@ -6,7 +6,6 @@
 use std::sync::LazyLock;
 
 use super::{TsHttpClient, TsHttpPolicy};
-use crate::tshttp::TsHttpConfig as Config;
 use crate::tshttp::{Action, Event};
 use broadcast_common::stage::Timestamp;
 
@@ -22,7 +21,7 @@ fn hdr(name: &str, value: &str) -> Vec<(String, String)> {
 }
 
 fn finite_after(status: u16, headers: &[(String, String)]) -> Option<u64> {
-    let mut p = TsHttpPolicy::new("u", Config::default(), ts(0));
+    let mut p = TsHttpPolicy::new("u", crate::test_support::ts_http_config(), ts(0));
     let _ = p.poll();
     p.on_response(status, headers, ts(0));
     std::iter::from_fn(|| p.poll_event()).find_map(|e| match e {
@@ -62,7 +61,12 @@ fn identical_content_lengths_are_finite() {
 
 #[test]
 fn a_declared_finite_body_keeps_its_start_timeout() {
-    let mut c = TsHttpClient::with_seed("u", Config::default(), ts(0), ts(0).as_millis());
+    let mut c = TsHttpClient::with_seed(
+        "u",
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     let _ = c.poll();
     c.on_response(200, &hdr("Content-Length", "1000000"), ts(0));
     assert_eq!(c.next_deadline(), Some(ts(15_000)));
@@ -73,7 +77,12 @@ fn a_declared_finite_body_keeps_its_start_timeout() {
 
 #[test]
 fn a_partly_received_finite_body_still_stalls() {
-    let mut c = TsHttpClient::with_seed("u", Config::default(), ts(0), ts(0).as_millis());
+    let mut c = TsHttpClient::with_seed(
+        "u",
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     let _ = c.poll();
     c.on_response(200, &hdr("Content-Length", "1000000"), ts(0));
     c.feed(D.as_slice(), ts(0));
@@ -84,7 +93,12 @@ fn a_partly_received_finite_body_still_stalls() {
 
 #[test]
 fn feeding_after_ended_emits_nothing() {
-    let mut c = TsHttpClient::with_seed("u", Config::default(), ts(0), ts(0).as_millis());
+    let mut c = TsHttpClient::with_seed(
+        "u",
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     let _ = c.poll();
     c.on_response(200, &hdr("Content-Length", &D.len().to_string()), ts(0));
     for chunk in D.chunks(1316) {
@@ -101,7 +115,12 @@ fn feeding_after_ended_emits_nothing() {
 
 #[test]
 fn feeding_while_backing_off_emits_nothing() {
-    let mut c = TsHttpClient::with_seed("u", Config::default(), ts(0), ts(0).as_millis());
+    let mut c = TsHttpClient::with_seed(
+        "u",
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     let _ = c.poll();
     c.on_error(ts(0));
     let _ = events(&mut c);
@@ -144,7 +163,12 @@ fn held_prefix() -> &'static [u8] {
 
 #[test]
 fn stall_reconnect_flushes_held_samples_before_aborting() {
-    let mut c = TsHttpClient::with_seed("u", Config::default(), ts(0), ts(0).as_millis());
+    let mut c = TsHttpClient::with_seed(
+        "u",
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     let _ = c.poll();
     c.on_response(200, &[], ts(0));
     c.feed(held_prefix(), ts(0));

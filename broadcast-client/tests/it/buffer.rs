@@ -11,7 +11,7 @@ use url::Url;
 use std::collections::BTreeMap;
 
 use broadcast_client::{
-    Action, BufferEvent, BufferHint, BufferInput, Config, ConnId, Event, PauseReason, Session,
+    Action, BufferEvent, BufferHint, BufferInput, ConnId, Event, PauseReason, Session,
     Status, TrackId, TransportError,
 };
 use broadcast_common::stage::Timestamp;
@@ -162,7 +162,7 @@ struct Host {
 
 impl Host {
     fn open(seed: Option<StallMemorySnapshot>) -> Option<Self> {
-        let mut config = Config::default();
+        let mut config = test_harness::client::config();
         config.record_buffer_inputs = true;
         let mut session =
             Session::open_with_memory(Url::parse(URL).unwrap(), config, ts(0), seed).unwrap();
@@ -1038,7 +1038,7 @@ fn source_ended_and_error_hints() {
         [BufferHint::SourceError]
     );
 
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.record_buffer_inputs = true;
     let mut forbidden = Session::open(Url::parse(URL).unwrap(), config, ts(0)).unwrap();
     let conn = match forbidden.poll(ts(0)).unwrap() {
@@ -1227,7 +1227,7 @@ fn vod_buffer_events_come_from_the_playout_gate_not_the_controller() {
         http::header::CONTENT_LENGTH,
         http::HeaderValue::from_str(&bytes.len().to_string()).expect("a test writes a length"),
     );
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.record_buffer_inputs = true;
     let mut session = Session::open(Url::parse(URL).unwrap(), config, ts(0)).unwrap();
     let conn = match session.poll(ts(0)).unwrap() {

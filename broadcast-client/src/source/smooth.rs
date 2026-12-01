@@ -576,7 +576,7 @@ mod tests {
                 steps: vec![Duration::ZERO],
                 cap: Duration::ZERO,
             },
-            ..Config::default()
+            ..crate::test_support::config()
         };
         let mut auth = AuthState::new(
             url.clone(),

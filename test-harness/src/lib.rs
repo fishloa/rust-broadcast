@@ -1,5 +1,6 @@
 pub mod ac3;
 pub mod big_media;
+pub mod client;
 pub mod collect;
 pub mod damage;
 pub mod dash;

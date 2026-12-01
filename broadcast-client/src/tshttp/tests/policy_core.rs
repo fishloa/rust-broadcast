@@ -1,6 +1,5 @@
 use super::{TsHttpClient, TsHttpPolicy};
 use crate::tshttp::Event;
-use crate::tshttp::TsHttpConfig as Config;
 use broadcast_common::stage::Timestamp;
 
 /// `ms` on the tshttp policy's millisecond clock, as the session's `now`.
@@ -63,7 +62,12 @@ fn drain_client(c: &mut TsHttpClient) -> (Vec<Event>, Vec<crate::tshttp::Action>
 }
 
 fn run_client(script: &[Timed], payload: &[u8]) -> (Trace, Vec<bool>) {
-    let mut c = TsHttpClient::with_seed(URL, Config::default(), ts(0), ts(0).as_millis());
+    let mut c = TsHttpClient::with_seed(
+        URL,
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     let mut trace = Vec::new();
     let mut sampled_per_step = Vec::new();
     let (mut ev, mut ac, _) = drain_client(&mut c);
@@ -92,7 +96,7 @@ fn run_client(script: &[Timed], payload: &[u8]) -> (Trace, Vec<bool>) {
 }
 
 fn run_policy(script: &[Timed], sampled_per_step: &[bool]) -> Trace {
-    let mut p = TsHttpPolicy::new(URL, Config::default(), ts(0));
+    let mut p = TsHttpPolicy::new(URL, crate::test_support::ts_http_config(), ts(0));
     let mut trace = Vec::new();
     let drain = |p: &mut TsHttpPolicy| {
         let mut events = Vec::new();

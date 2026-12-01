@@ -42,7 +42,7 @@ fn open(config: Config) -> Session {
 }
 
 fn limited(read_ahead: ReadAhead) -> Config {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.ts_http = config.ts_http.with_read_ahead(read_ahead);
     config
 }
@@ -334,11 +334,11 @@ fn reading_resumes_as_playback_advances() {
 
 #[test]
 fn a_read_pause_is_not_a_stall() {
-    let ts_http = broadcast_client::TsHttpConfig::default()
+    let ts_http = test_harness::client::ts_http_config()
         .with_stall_notice(milliseconds(100))
         .with_stall_reconnect(milliseconds(200))
         .with_read_ahead(ReadAhead::time(seconds(2)));
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.ts_http = ts_http;
     let mut session = open(config);
     let conn = connect(&mut session);
@@ -663,10 +663,12 @@ fn unlimited_never_pauses() {
 }
 
 #[test]
-fn the_default_is_unlimited() {
-    assert_eq!(ReadAhead::default(), ReadAhead::Unlimited);
-    assert_eq!(Config::default().ts_http.read_ahead, ReadAhead::Unlimited);
-    assert_never_pauses(Config::default());
+fn the_harness_config_is_unlimited() {
+    assert_eq!(
+        test_harness::client::config().ts_http.read_ahead,
+        ReadAhead::Unlimited
+    );
+    assert_never_pauses(test_harness::client::config());
 }
 
 #[test]

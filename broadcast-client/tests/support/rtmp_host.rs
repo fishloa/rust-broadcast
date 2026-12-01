@@ -24,7 +24,7 @@ const PREV_TAG_LEN: usize = 4;
 const TAG_HEADER_LEN: usize = 11;
 
 pub fn rtmp_config() -> Config {
-    let mut c = Config::default();
+    let mut c = test_harness::client::config();
     c.kind = SourceKind::Rtmp;
     c
 }

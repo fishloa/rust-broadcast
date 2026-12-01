@@ -10,25 +10,6 @@ use zeroize::Zeroize;
 /// Length of the entropy seed in bytes.
 pub const ENTROPY_SEED_LEN: usize = 32;
 
-/// Default [`SrtCallerConfig::latency`] (120 ms, libsrt's default), which suits a LAN or a
-/// well-provisioned WAN. The negotiated value is the larger of this and the peer's.
-pub const DEFAULT_LATENCY: Duration = Duration::from_millis(120);
-/// Default [`SrtCallerConfig::timeouts`]' handshake bound: libsrt's 3 s connect
-/// timeout.
-pub const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(3);
-/// Default [`SrtCallerConfig::timeouts`]' peer-idle bound: libsrt's 5 s peer
-/// idle timeout.
-pub const DEFAULT_PEER_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Default [`SrtCallerConfig::cadence`]: a 250 ms handshake retransmit, a 1 s Keep-Alive, a
-/// 500 ms key-material resend and a 100 ms KMREQ floor.
-pub const DEFAULT_CADENCE: srt_runtime::link::LinkCadence = srt_runtime::link::LinkCadence {
-    handshake_retransmit: Duration::from_millis(250),
-    keepalive: Duration::from_secs(1),
-    km_resend: Duration::from_millis(500),
-    kmreq_min_interval: Duration::from_millis(100),
-};
-
 /// AES key length of an encrypted SRT connection (the stream key the caller generates).
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,7 +109,6 @@ impl core::fmt::Debug for SrtEntropySeed {
 /// SRT caller settings ([`crate::Config::srt`]): what the sans-IO caller sends
 /// and how long it waits, not the tokio adapter's socket settings (those are
 /// `srt_runtime::io::SrtSocketConfig`).
-#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SrtCallerConfig {
     /// TSBPD latency this side asks for, sent as whole milliseconds on the wire (the connection
@@ -150,21 +130,6 @@ pub struct SrtCallerConfig {
     /// The link's protocol cadence (handshake retransmit, Keep-Alive, key-material resend and
     /// floor); default [`DEFAULT_CADENCE`].
     pub cadence: srt_runtime::link::LinkCadence,
-}
-
-impl Default for SrtCallerConfig {
-    fn default() -> Self {
-        Self {
-            latency: DEFAULT_LATENCY,
-            stream_id: None,
-            encryption: None,
-            entropy_seed: None,
-            timeouts: Timeouts::default()
-                .with_handshake(DEFAULT_HANDSHAKE_TIMEOUT)
-                .with_read_idle(DEFAULT_PEER_IDLE_TIMEOUT),
-            cadence: DEFAULT_CADENCE,
-        }
-    }
 }
 
 impl SrtCallerConfig {
@@ -216,11 +181,17 @@ mod timeouts_tests {
 
     #[test]
     fn the_default_bounds_are_three_seconds_of_handshake_and_five_of_peer_idle() {
-        let config = SrtCallerConfig::default();
+        let config = crate::test_support::srt_caller_config();
         assert_eq!(config.timeouts.handshake, Duration::from_secs(3));
         assert_eq!(config.timeouts.read_idle, Duration::from_secs(5));
-        assert_eq!(config.timeouts.handshake, DEFAULT_HANDSHAKE_TIMEOUT);
-        assert_eq!(config.timeouts.read_idle, DEFAULT_PEER_IDLE_TIMEOUT);
+        assert_eq!(
+            config.timeouts.handshake,
+            crate::test_support::DEFAULT_HANDSHAKE_TIMEOUT
+        );
+        assert_eq!(
+            config.timeouts.read_idle,
+            crate::test_support::DEFAULT_PEER_IDLE_TIMEOUT
+        );
     }
 
     #[test]
@@ -228,7 +199,7 @@ mod timeouts_tests {
         let timeouts = Timeouts::default()
             .with_handshake(Duration::from_millis(1500))
             .with_read_idle(Duration::from_millis(7000));
-        let config = SrtCallerConfig::default().with_timeouts(timeouts);
+        let config = crate::test_support::srt_caller_config().with_timeouts(timeouts);
         assert_eq!(config.timeouts, timeouts);
         assert_eq!(config.timeouts.handshake, Duration::from_millis(1500));
         assert_eq!(config.timeouts.read_idle, Duration::from_millis(7000));
@@ -236,7 +207,7 @@ mod timeouts_tests {
 
     #[test]
     fn a_zero_bound_is_rejected_rather_than_widened() {
-        let config = SrtCallerConfig::default()
+        let config = crate::test_support::srt_caller_config()
             .with_timeouts(Timeouts::default().with_handshake(Duration::ZERO));
         assert!(matches!(
             config.validate(),
@@ -244,7 +215,7 @@ mod timeouts_tests {
                 crate::error::ConfigField::SrtHandshakeTimeout
             ))
         ));
-        let config = SrtCallerConfig::default()
+        let config = crate::test_support::srt_caller_config()
             .with_timeouts(Timeouts::default().with_read_idle(Duration::ZERO));
         assert!(matches!(
             config.validate(),

@@ -2,7 +2,6 @@ use crate::support;
 
 use std::sync::OnceLock;
 
-use broadcast_client::Config;
 use support::rtsp_host::{BASE_URL, Host, MediaFixture, samples_of};
 
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
@@ -19,7 +18,7 @@ fn server() -> support::rtsp_host::Server {
 
 #[test]
 fn rtsp_pull_golden() {
-    let mut host = Host::new(BASE_URL, Config::default(), server());
+    let mut host = Host::new(BASE_URL, test_harness::client::config(), server());
     host.connect();
     let frames = fixture().frames();
     host.deliver_all(&frames);

@@ -2,7 +2,7 @@ use crate::support;
 use url::Url;
 
 use broadcast_client::{
-    Action, Config, ConnId, Event, Session, StarveKind, Status, TransportError,
+    Action, ConnId, Event, Session, StarveKind, Status, TransportError,
 };
 use broadcast_common::stage::Timestamp;
 use support::*;
@@ -18,7 +18,7 @@ fn tracks_precede_first_sample() {
     let (status, headers) = tf1_headers!();
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -39,7 +39,7 @@ fn tracks_coalesced_one_per_change() {
     let (status, headers) = tf1_headers!();
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -54,7 +54,7 @@ fn display_changed_keeps_position_between_samples() {
     let (status, headers) = tf1_headers!();
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -104,7 +104,7 @@ fn status_establishing_then_live_once() {
     let (status, headers) = tf1_headers!();
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -126,7 +126,7 @@ fn stall_gives_stalled_then_live_on_next_byte() {
     let (status, headers) = tf1_headers!();
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -161,7 +161,7 @@ fn stall_gives_stalled_then_live_on_next_byte() {
 fn server_close_reconnects_with_discontinuity_before_first_sample() {
     let bytes = tf1_bytes!();
     let (status, headers) = tf1_headers!();
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.ts_http.min_reconnect_interval = std::time::Duration::ZERO;
     let mut session =
         Session::open(Url::parse("http://example/live.ts").unwrap(), config, ts(0)).unwrap();
@@ -193,7 +193,7 @@ fn server_close_reconnects_with_discontinuity_before_first_sample() {
 fn a_url_that_never_plays_is_given_up_on_at_the_configured_attempts() {
     const MAX_RECONNECTS: u32 = 2;
     const BACKOFF_STEP_US: u64 = 20_000_000;
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.ts_http.max_reconnect_attempts = Some(MAX_RECONNECTS);
     let mut session =
         Session::open(Url::parse("http://example/live.ts").unwrap(), config, ts(0)).unwrap();
@@ -248,7 +248,7 @@ fn not_found_status_and_keeps_retrying_at_cap() {
     let (status, headers) = missing_headers!();
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -280,7 +280,7 @@ fn starved_event_passthrough() {
     let (status, headers) = tf1_headers!();
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -307,7 +307,7 @@ fn starved_event_passthrough() {
 
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -338,7 +338,7 @@ fn starved_event_passthrough() {
 fn unsupported_scheme_error() {
     let err = Session::open(
         Url::parse("ftp://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap_err();
@@ -353,7 +353,7 @@ fn close_is_terminal_and_emits_close_once() {
     let (status, headers) = tf1_headers!();
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -380,7 +380,7 @@ fn unknown_conn_callbacks_ignored() {
     let (status, headers) = tf1_headers!();
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -451,7 +451,7 @@ fn media_flushed_at_connection_close_reaches_the_controller_in_the_same_call() {
 
     let bytes = test_fixtures::read("ts/h264-aac-40s.ts");
     let bps = bitrate_bps(&bytes);
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.record_buffer_inputs = true;
     let (mut s, conn) = open_live(config);
     let mut timescale: BTreeMap<u32, u32> = BTreeMap::new();

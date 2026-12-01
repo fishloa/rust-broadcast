@@ -316,7 +316,11 @@ impl DashSource {
                 duration_us(config.segment_inactivity_timeout),
                 conn_alloc,
             ),
-            stash: Stash::with_segment_budget(config.max_segment_bytes),
+            stash: Stash::with_segment_budget(
+                config.max_segment_bytes,
+                config.parked_segments,
+                config.max_parked_prefixes,
+            ),
             parked: Vec::new(),
             retries: BTreeMap::new(),
             read_paused: false,

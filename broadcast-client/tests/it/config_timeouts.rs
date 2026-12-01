@@ -7,7 +7,7 @@ use broadcast_client::{Config, ConfigField, Error, Session, SourceKind};
 use broadcast_common::timeouts::Timeouts;
 
 fn with(kind: SourceKind, timeouts: Timeouts) -> Config {
-    let mut config = Config::relay();
+    let mut config = test_harness::client::config().into_relay();
     config.kind = kind;
     config.with_timeouts(timeouts)
 }
@@ -28,7 +28,7 @@ fn hls_bounds_every_request_by_read_idle() {
 
 #[test]
 fn dash_and_smooth_bound_manifest_and_segment_requests_only() {
-    let base = Config::relay();
+    let base = test_harness::client::config().into_relay();
     for kind in [SourceKind::Dash, SourceKind::Smooth] {
         let c = with(kind, timeouts(7_000, 5_000));
         assert_eq!(
@@ -51,7 +51,7 @@ fn srt_takes_handshake_and_peer_idle_from_the_same_fields_as_srt_config() {
         .with_connect(Duration::from_millis(7_000))
         .with_handshake(Duration::from_millis(3_000))
         .with_read_idle(Duration::from_millis(5_000));
-    let base = Config::relay();
+    let base = test_harness::client::config().into_relay();
     let c = with(SourceKind::Srt, t);
     assert_eq!(c.srt.timeouts.handshake, Duration::from_secs(3));
     assert_eq!(c.srt.timeouts.read_idle, Duration::from_secs(5));
@@ -68,7 +68,7 @@ fn auto_applies_the_mapping_of_every_protocol_the_url_can_resolve_to() {
         .with_connect(Duration::from_millis(7_000))
         .with_handshake(Duration::from_millis(3_000))
         .with_read_idle(Duration::from_millis(5_000));
-    let base = Config::relay();
+    let base = test_harness::client::config().into_relay();
     let auto = with(SourceKind::Auto, t);
     for kind in [SourceKind::Hls, SourceKind::Dash, SourceKind::Smooth] {
         let want = with(kind, t);
@@ -150,13 +150,13 @@ fn a_zero_bound_is_floored_for_every_protocol() {
 
 #[test]
 fn relay_keeps_the_initial_tracks_hold_but_drops_the_start_wait_and_jump_screening() {
-    let c = Config::relay();
+    let c = test_harness::client::config().into_relay();
     assert_eq!(c.start_pending_track_wait, Duration::ZERO);
     assert_eq!(c.start_pending_track_hard_cap, Duration::ZERO);
     assert!(c.timeline_jump.is_none());
     assert_eq!(
         c.tracks_hold_max_wall,
-        Config::default().tracks_hold_max_wall,
+        test_harness::client::config().tracks_hold_max_wall,
         "the initial-tracks hold stays for a relay"
     );
 }
@@ -164,7 +164,7 @@ fn relay_keeps_the_initial_tracks_hold_but_drops_the_start_wait_and_jump_screeni
 #[test]
 fn tracks_hold_accepts_a_max_equal_to_quiet_and_rejects_one_below_it() {
     let open = |max: usize, quiet: usize| {
-        let mut config = Config::default();
+        let mut config = test_harness::client::config();
         config.tracks_hold_max_input_bytes = max;
         config.tracks_hold_quiet_input_bytes = quiet;
         Session::open(

@@ -17,7 +17,7 @@ fn body(rel: &str) -> Vec<u8> {
 }
 
 fn smooth_config() -> Config {
-    let mut c = Config::default();
+    let mut c = test_harness::client::config();
     c.kind = SourceKind::Smooth;
     c
 }
@@ -83,13 +83,13 @@ fn smooth_manifest_url_is_selected_case_insensitively() {
         "http://h/x/MANIFEST",
         "http://h/x/manifest?token=a",
     ] {
-        let mut c = Config::default();
+        let mut c = test_harness::client::config();
         c.kind = SourceKind::Auto;
         let s = Session::open(Url::parse(url).unwrap(), c, ts(0)).unwrap();
         let _ = s;
     }
     // ensure smooth source selected: first request path equals url
-    let mut c = Config::default();
+    let mut c = test_harness::client::config();
     c.kind = SourceKind::Auto;
     let mut s = Session::open(Url::parse("http://h/x/Manifest").unwrap(), c, ts(0)).unwrap();
     assert!(matches!(
@@ -100,7 +100,7 @@ fn smooth_manifest_url_is_selected_case_insensitively() {
 
 #[test]
 fn smooth_manifest_format_query_is_not_smooth() {
-    let mut c = Config::default();
+    let mut c = test_harness::client::config();
     c.kind = SourceKind::Auto;
     let mut s = Session::open(
         Url::parse("http://h/x/Manifest?format=mpd-time-csf").unwrap(),

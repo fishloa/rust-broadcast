@@ -3,7 +3,7 @@
 use std::time::Duration;
 use url::Url;
 
-use broadcast_client::{Config, Error, ErrorKind, Event, Session, Status};
+use broadcast_client::{Error, ErrorKind, Event, Session, Status};
 
 use crate::support::rtmp_host::{
     PeerConfig, RtmpHost, SEC, URL, assert_complete_samples_equal_direct,
@@ -138,7 +138,7 @@ fn rtmp_userinfo_is_never_sent() {
 fn rtmps_requests_tls_and_carries_identity() {
     use broadcast_client::{ClientIdentity, ClientIdentityScope};
     let handle = 0xC0FFEEu64;
-    let mut cfg = Config::default();
+    let mut cfg = test_harness::client::config();
     cfg.client_identity = Some(ClientIdentity::handle(handle));
     cfg.client_identity_scope = ClientIdentityScope::SessionOrigin;
     let mut s = Session::open(
@@ -173,7 +173,7 @@ fn rtmps_requests_tls_and_carries_identity() {
     // plain rtmp never carries the identity
     let mut s2 = Session::open(
         Url::parse("rtmp://origin.test/live/cam1").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();

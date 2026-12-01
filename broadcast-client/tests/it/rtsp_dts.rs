@@ -1,6 +1,6 @@
 use crate::support;
 
-use broadcast_client::{Config, Event};
+use broadcast_client::Event;
 use broadcast_common::stage::Timestamp;
 use support::rtsp_host::{BASE_URL, Host, Server, interleaved};
 
@@ -52,7 +52,7 @@ struct Stamp {
 }
 
 fn play(sdp: &str, packets: &[Vec<u8>]) -> Vec<Stamp> {
-    let mut host = Host::new(BASE_URL, Config::default(), Server::new(sdp));
+    let mut host = Host::new(BASE_URL, test_harness::client::config(), Server::new(sdp));
     host.connect();
     let mut out = Vec::new();
     let mut collect = |host: &mut Host| {

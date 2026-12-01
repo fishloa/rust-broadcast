@@ -1,6 +1,6 @@
 use crate::support::replay::{bitrate_bps, replay_with_host};
 use crate::support::ts_shift::{PTS_WRAP, Shift, shift_pes};
-use broadcast_client::{Action, BufferEvent, Config, Event, Session};
+use broadcast_client::{Action, BufferEvent, Event, Session};
 use broadcast_common::clock33::PCR_WRAP_27MHZ;
 use broadcast_common::stage::Timestamp;
 use test_harness::collect::Collected as Media;
@@ -75,7 +75,7 @@ fn pts_33bit_wrap_through_session_playout() {
 
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -170,7 +170,7 @@ fn first_pts(bytes: &[u8]) -> (i64, i64) {
 fn start_vs_join(bytes: &[u8]) -> (u64, u64) {
     let (replay, _) = replay_with_host(
         bytes,
-        Config::default(),
+        test_harness::client::config(),
         JOIN_CHUNK,
         bitrate_bps(bytes),
         Some(TICK_US),

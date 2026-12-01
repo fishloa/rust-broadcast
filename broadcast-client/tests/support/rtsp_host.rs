@@ -667,7 +667,7 @@ pub fn samples_of(events: &[Event]) -> Vec<(u32, Sample)> {
 }
 
 pub fn quiet_config() -> Config {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.ts_http.start_timeout = std::time::Duration::from_secs(24 * 3_600);
     config.ts_http.stall_notice = std::time::Duration::from_secs(24 * 3_600);
     config.ts_http.stall_reconnect = std::time::Duration::from_secs(48 * 3_600);

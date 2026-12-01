@@ -52,7 +52,7 @@ fn to27(pts: i64, timescale: u32) -> u64 {
 
 fn cfg(playout: PlayoutConfig) -> Config {
     {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.kind = SourceKind::Hls;
         new_config.playout = playout;
         new_config
@@ -64,7 +64,7 @@ fn us(us: u64) -> Duration {
 }
 
 fn vod_lead(ms: u64) -> PlayoutConfig {
-    PlayoutConfig::default().with_vod_start_lead(us(ms * MS))
+    test_harness::client::playout_config().with_vod_start_lead(us(ms * MS))
 }
 
 struct Drv {
@@ -380,7 +380,11 @@ fn finish_vod(d: &mut Drv) {
 
 #[test]
 fn hls_vod_start_after_vod_lead() {
-    let mut d = Drv::new(TS_PLAYLIST_URL, cfg(PlayoutConfig::default()), ts_bodies());
+    let mut d = Drv::new(
+        TS_PLAYLIST_URL,
+        cfg(test_harness::client::playout_config()),
+        ts_bodies(),
+    );
     d.serve_all_except(&[]);
     let list = nb(&d.events);
     let points = lead_points(&list, &[VIDEO, AUDIO]);
@@ -423,7 +427,7 @@ fn hls_vod_shorter_than_lead_starts_at_end() {
 
 #[test]
 fn hls_vod_pause_when_position_reaches_end_of_buffered_media_before_end() {
-    let mut d = partial_vod(PlayoutConfig::default());
+    let mut d = partial_vod(test_harness::client::playout_config());
     let list = nb(&d.events);
     assert!(!list.iter().any(is_ended));
     let last = lead_points(&list, &[VIDEO, AUDIO]).pop().unwrap();
@@ -445,7 +449,11 @@ fn hls_vod_pause_when_position_reaches_end_of_buffered_media_before_end() {
 
 #[test]
 fn hls_vod_never_pauses_after_end() {
-    let mut d = Drv::new(TS_PLAYLIST_URL, cfg(PlayoutConfig::default()), ts_bodies());
+    let mut d = Drv::new(
+        TS_PLAYLIST_URL,
+        cfg(test_harness::client::playout_config()),
+        ts_bodies(),
+    );
     d.serve_all_except(&[]);
     let last = lead_points(&nb(&d.events), &[VIDEO, AUDIO]).pop().unwrap();
     d.pos(Some(last.origin));
@@ -457,7 +465,7 @@ fn hls_vod_never_pauses_after_end() {
 
 #[test]
 fn hls_vod_resume_when_more_media_arrives_to_lead() {
-    let playout = PlayoutConfig::default().with_resume_lead(us(500 * MS));
+    let playout = test_harness::client::playout_config().with_resume_lead(us(500 * MS));
     let mut d = partial_vod(playout);
     let hold = lead_points(&nb(&d.events), &[VIDEO, AUDIO])
         .pop()
@@ -481,7 +489,7 @@ fn hls_vod_resume_when_more_media_arrives_to_lead() {
 
 #[test]
 fn hls_vod_resume_immediately_when_end_arrives_while_paused() {
-    let playout = PlayoutConfig::default().with_resume_lead(us(60 * SEC));
+    let playout = test_harness::client::playout_config().with_resume_lead(us(60 * SEC));
     let mut d = partial_vod(playout);
     let hold = lead_points(&nb(&d.events), &[VIDEO, AUDIO])
         .pop()
@@ -559,12 +567,12 @@ fn live_drv(playout: PlayoutConfig, count: usize) -> Drv {
 }
 
 fn live_lead(ms: u64) -> PlayoutConfig {
-    PlayoutConfig::default().with_live_start_lead(us(ms * MS))
+    test_harness::client::playout_config().with_live_start_lead(us(ms * MS))
 }
 
 #[test]
 fn hls_live_uses_live_lead_not_vod_lead() {
-    let playout = PlayoutConfig::default()
+    let playout = test_harness::client::playout_config()
         .with_vod_start_lead(us(SEC))
         .with_live_start_lead(us(3 * SEC));
     let d = live_drv(playout, 2);
@@ -684,7 +692,7 @@ fn feed_finite(session: &mut Session, chunk: usize, positions: bool) -> Vec<Even
 
 #[test]
 fn finite_ts_vod_gate_events_not_buffering_runtime() {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.record_buffer_inputs = true;
     let mut s = finite_session(config);
     let events = feed_finite(&mut s, 1316, true);
@@ -710,7 +718,7 @@ fn finite_ts_vod_gate_events_not_buffering_runtime() {
 fn live_ts_http_still_uses_buffering_runtime() {
     let bytes = tf1_bytes!();
     let (status, headers) = tf1_headers!();
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.record_buffer_inputs = true;
     let mut s =
         Session::open(Url::parse("http://example/live.ts").unwrap(), config, ts(0)).unwrap();
@@ -799,7 +807,7 @@ fn audio_segment_urls(r: &Renditions) -> Vec<String> {
 
 #[test]
 fn rendition_audio_ends_join_the_gate_min() {
-    let mut r = renditions_drv(PlayoutConfig::default());
+    let mut r = renditions_drv(test_harness::client::playout_config());
     let audio_segs = audio_segment_urls(&r);
     let withheld: Vec<&str> = audio_segs.iter().map(String::as_str).collect();
     r.d.serve_all_except(&withheld);
@@ -848,7 +856,7 @@ fn rendition_audio_ends_join_the_gate_min() {
 
 #[test]
 fn starving_track_is_the_track_with_smallest_end() {
-    let mut r = renditions_drv(PlayoutConfig::default());
+    let mut r = renditions_drv(test_harness::client::playout_config());
     let audio_segs = audio_segment_urls(&r);
     let withheld: Vec<&str> = audio_segs[1..].iter().map(String::as_str).collect();
     r.d.serve_all_except(&withheld);
@@ -870,7 +878,7 @@ fn starving_track_is_the_track_with_smallest_end() {
 
 #[test]
 fn position_none_never_pauses() {
-    let mut d = partial_vod(PlayoutConfig::default());
+    let mut d = partial_vod(test_harness::client::playout_config());
     let last = lead_points(&nb(&d.events), &[VIDEO, AUDIO]).pop().unwrap();
     for _ in 0..5 {
         d.pos(None);
@@ -882,7 +890,11 @@ fn position_none_never_pauses() {
 
 #[test]
 fn start_at_is_origin_pts_27mhz() {
-    let mut d = Drv::new(TS_PLAYLIST_URL, cfg(PlayoutConfig::default()), ts_bodies());
+    let mut d = Drv::new(
+        TS_PLAYLIST_URL,
+        cfg(test_harness::client::playout_config()),
+        ts_bodies(),
+    );
     d.serve_all_except(&[]);
     let list = nb(&d.events);
     let first_video = first_video_pts_after(&list, 0);
@@ -896,7 +908,7 @@ fn start_at_is_origin_pts_27mhz() {
 
     let mut c = Drv::new(
         CMAF_PLAYLIST_URL,
-        cfg(PlayoutConfig::default()),
+        cfg(test_harness::client::playout_config()),
         cmaf_bodies(),
     );
     c.serve_all_except(&[]);
@@ -913,7 +925,11 @@ fn start_at_is_origin_pts_27mhz() {
 
 #[test]
 fn set_rendered_tracks_audio_only_uses_audio_origin() {
-    let mut d = Drv::new(TS_PLAYLIST_URL, cfg(PlayoutConfig::default()), ts_bodies());
+    let mut d = Drv::new(
+        TS_PLAYLIST_URL,
+        cfg(test_harness::client::playout_config()),
+        ts_bodies(),
+    );
     d.session.set_rendered_tracks(ts(d.now), &[tid(AUDIO)]);
     d.serve_all_except(&[]);
     let list = nb(&d.events);
@@ -1018,7 +1034,7 @@ fn hls_variant_switch_resets_gate() {
 
 #[test]
 fn config_knobs_change_leads() {
-    let default = PlayoutConfig::default();
+    let default = test_harness::client::playout_config();
     assert_eq!(default.vod_start_lead, us(SEC));
     assert_eq!(default.live_start_lead, us(6 * SEC));
     assert_eq!(default.resume_lead, None);
@@ -1041,7 +1057,7 @@ fn config_knobs_change_leads() {
         )]
     );
 
-    let playout = PlayoutConfig::default().with_pause_lead(us(500 * MS));
+    let playout = test_harness::client::playout_config().with_pause_lead(us(500 * MS));
     let mut p = partial_vod(playout);
     let last = lead_points(&nb(&p.events), &[VIDEO, AUDIO]).pop().unwrap();
     let threshold = last.min_end - 500 * TICKS_PER_MS;
@@ -1057,7 +1073,7 @@ fn config_knobs_change_leads() {
         }
     );
 
-    let resume = PlayoutConfig::default().with_resume_lead(us(2 * SEC));
+    let resume = test_harness::client::playout_config().with_resume_lead(us(2 * SEC));
     let mut r = partial_vod(resume);
     let hold = lead_points(&nb(&r.events), &[VIDEO, AUDIO])
         .pop()
@@ -1090,11 +1106,15 @@ fn sample_marks(events: &[Event]) -> Vec<(usize, BufferEvent)> {
 type Marks = Vec<(usize, BufferEvent)>;
 
 fn run_chunked(chunk: usize) -> (Marks, Marks) {
-    let mut d = Drv::new(TS_PLAYLIST_URL, cfg(PlayoutConfig::default()), ts_bodies());
+    let mut d = Drv::new(
+        TS_PLAYLIST_URL,
+        cfg(test_harness::client::playout_config()),
+        ts_bodies(),
+    );
     d.chunk = chunk;
     d.serve_all_except(&[]);
     let hls = sample_marks(&d.events);
-    let mut s = finite_session(Config::default());
+    let mut s = finite_session(test_harness::client::config());
     let events = feed_finite(&mut s, chunk, false);
     (hls, sample_marks(&events))
 }
@@ -1111,7 +1131,11 @@ fn gate_events_deterministic_across_chunking() {
 
 #[test]
 fn no_events_before_first_sample() {
-    let mut d = Drv::new(TS_PLAYLIST_URL, cfg(PlayoutConfig::default()), ts_bodies());
+    let mut d = Drv::new(
+        TS_PLAYLIST_URL,
+        cfg(test_harness::client::playout_config()),
+        ts_bodies(),
+    );
     d.session
         .set_rendered_tracks(ts(d.now), &[tid(VIDEO), tid(AUDIO)]);
     d.serve(TS_PLAYLIST_URL);
@@ -1132,7 +1156,7 @@ fn no_events_before_first_sample() {
 
 #[test]
 fn start_emitted_once_until_pause() {
-    let playout = PlayoutConfig::default().with_resume_lead(us(500 * MS));
+    let playout = test_harness::client::playout_config().with_resume_lead(us(500 * MS));
     let mut d = partial_vod(playout);
     let hold = lead_points(&nb(&d.events), &[VIDEO, AUDIO])
         .pop()
@@ -1175,7 +1199,11 @@ fn playout_audio_rendition_switch_does_not_pin_stale_audio_obs() {
     bodies.extend(audio2);
 
     let audio_track = f.audio_stream_track_id.value() + AUDIO_TRACK_ID_OFFSET;
-    let mut r = Drv::new(MASTER_URL, cfg(PlayoutConfig::default()), bodies);
+    let mut r = Drv::new(
+        MASTER_URL,
+        cfg(test_harness::client::playout_config()),
+        bodies,
+    );
     r.session
         .set_rendered_tracks(ts(r.now), &[tid(VIDEO), tid(audio_track)]);
 

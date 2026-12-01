@@ -228,7 +228,12 @@ impl Session {
         let start_pending_wait = config.start_pending_track_wait;
         let start_pending_hard_cap = config.start_pending_track_hard_cap;
         let max_reorder_ahead = config.max_reorder_ahead;
-        let read_ahead = ReadAheadTracker::new(config.ts_http.read_ahead);
+        let read_ahead = ReadAheadTracker::new(
+            config.ts_http.read_ahead,
+            config.ts_http.read_ahead_slice,
+            config.ts_http.max_read_ahead_slices,
+        );
+        let config_silence_margin = config.track_silence_margin;
         let jump = JumpDetector::new(config.timeline_jump);
         let event_cap = config.max_queued_events;
         let config_keep_lane_ceiling = config.keep_lane_ceiling;
@@ -250,8 +255,8 @@ impl Session {
             config.ts_http.clone(),
             now_us,
             Session::jitter_seed(now_us),
-        )
-        .with_hold_limits(HoldLimits::from_config(&config));
+            HoldLimits::from_config(&config),
+        );
         let adaptive = if use_hls {
             Some(Adaptive::Hls(Box::new(HlsSession::new(
                 &parsed,
@@ -328,6 +333,7 @@ impl Session {
                     start_pending_wait,
                     start_pending_hard_cap,
                     max_reorder_ahead,
+                    config_silence_margin,
                 );
                 feeder.set_recording(record_inputs, record_cap);
                 feeder
@@ -1902,7 +1908,7 @@ mod tests {
     fn alloc_conn_skips_live_ids_when_the_counter_wraps() {
         let mut session = Session::open(
             Url::parse("http://example/live.ts").unwrap(),
-            Config::default(),
+            crate::test_support::config(),
             Timestamp::ZERO,
         )
         .unwrap();
@@ -1922,7 +1928,7 @@ mod tests {
     fn set_rendered_tracks_on_hls_sets_the_buffer_rendered_set_directly() {
         let config = Config {
             kind: crate::SourceKind::Hls,
-            ..Config::default()
+            ..crate::test_support::config()
         };
         let mut session = Session::open(
             Url::parse("http://example/live.m3u8").unwrap(),
@@ -1942,7 +1948,7 @@ mod tests {
     fn set_rendered_tracks_on_rtsp_sets_the_buffer_rendered_set_directly() {
         let config = Config {
             kind: crate::SourceKind::Rtsp,
-            ..Config::default()
+            ..crate::test_support::config()
         };
         let mut session = Session::open(
             Url::parse("rtsp://camera.example/live").unwrap(),
@@ -1962,7 +1968,7 @@ mod tests {
     fn a_pending_declaration_does_not_expect_a_kind_that_is_not_missing() {
         let mut session = Session::open(
             Url::parse("http://example/live.ts").unwrap(),
-            Config::default(),
+            crate::test_support::config(),
             Timestamp::ZERO,
         )
         .unwrap();
@@ -1982,7 +1988,7 @@ mod tests {
         let config = Config {
             client_identity: Some(crate::ClientIdentity::handle(7)),
             client_identity_scope: ClientIdentityScope::SessionOrigin,
-            ..Config::default()
+            ..crate::test_support::config()
         };
         let session = Session::open(
             Url::parse("https://cam.example/live").unwrap(),
@@ -2025,7 +2031,7 @@ mod tests {
         assert_eq!(specs.len(), 2);
         let mut session = Session::open(
             Url::parse("http://example/live.ts").unwrap(),
-            Config::default(),
+            crate::test_support::config(),
             Timestamp::ZERO,
         )
         .unwrap();
@@ -2069,7 +2075,7 @@ mod tests {
         let high = with_id(&audio, HIGH_AUDIO);
         let mut session = Session::open(
             Url::parse("http://example/live.ts").unwrap(),
-            Config::default(),
+            crate::test_support::config(),
             Timestamp::ZERO,
         )
         .unwrap();
@@ -2139,7 +2145,7 @@ mod tests {
         };
         let config = Config {
             record_buffer_inputs: true,
-            ..Config::default()
+            ..crate::test_support::config()
         };
         let mut session = Session::open(
             Url::parse("http://example/live.ts").unwrap(),

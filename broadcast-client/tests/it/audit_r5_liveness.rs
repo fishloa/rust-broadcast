@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use url::Url;
 
-use broadcast_client::{Action, Config, ConnId, Event, Session, Status};
+use broadcast_client::{Action, ConnId, Event, Session, Status};
 use broadcast_common::stage::Timestamp;
 
 /// The harness's microsecond clock as the session's `now`.
@@ -63,7 +63,7 @@ fn aligned(mut b: Vec<u8>) -> Vec<u8> {
 fn ts_http_live(bytes: &[u8]) -> Seen {
     let mut s = Session::open(
         Url::parse("http://h/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -104,7 +104,7 @@ fn hls_live(bytes: &[u8]) -> Seen {
     }
     let mut s = Session::open(
         Url::parse("http://h/p/index.m3u8").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();

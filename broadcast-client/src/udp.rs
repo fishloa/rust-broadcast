@@ -12,7 +12,6 @@ use broadcast_common::net::UdpOptions;
 /// interface, the source-specific join) when it executes [`crate::Action::UdpBind`]; the session
 /// only decides them. A live multicast feed of a few Mbit/s overruns the usual 200 KB receive
 /// buffer during a decoder hiccup, so `options.recv_buffer_bytes` is worth setting.
-#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UdpConfig {
     /// The socket options for the bind, the multicast join included. The session fills in the
@@ -36,14 +35,6 @@ pub struct UdpConfig {
     pub reorder_wait: Duration,
 }
 
-/// Default [`UdpConfig::reorder_packets`]: about 190 ms of a 10 Mbit/s stream (7 TS packets per
-/// RTP packet), more than the reordering ordinary IP paths produce.
-pub const DEFAULT_REORDER_PACKETS: usize = 128;
-/// Default [`UdpConfig::reorder_bytes`]: 4 MiB, about 3 000 whole 1 316-byte RTP payloads, far
-/// past any window a 16-bit sequence space can hold.
-pub const DEFAULT_REORDER_BYTES: usize = 4 * 1024 * 1024;
-/// Default [`UdpConfig::reorder_wait`]: 100 ms.
-pub const DEFAULT_REORDER_WAIT: Duration = Duration::from_millis(100);
 /// Largest [`UdpConfig::reorder_packets`]: the window must stay well inside the signed half of
 /// the 16-bit RTP sequence space so "ahead" and "behind" are never ambiguous.
 pub const MAX_REORDER_PACKETS: usize = 8_192;
@@ -52,18 +43,6 @@ pub const MAX_REORDER_PACKETS: usize = 8_192;
 /// guessed a sequence number cannot clear the reorder buffer, reset the playout timeline and
 /// queue an [`crate::Event::Discontinuity`].
 pub const SSRC_PROBATION: u8 = 3;
-
-impl Default for UdpConfig {
-    fn default() -> Self {
-        Self {
-            options: UdpOptions::default(),
-            sdp: None,
-            reorder_packets: DEFAULT_REORDER_PACKETS,
-            reorder_bytes: DEFAULT_REORDER_BYTES,
-            reorder_wait: DEFAULT_REORDER_WAIT,
-        }
-    }
-}
 
 impl UdpConfig {
     pub(crate) fn validate(&self) -> Result<(), crate::Error> {

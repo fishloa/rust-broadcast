@@ -1,6 +1,6 @@
 use crate::support;
 
-use broadcast_client::{Action, Config, ConnId, Credentials, Event, Session};
+use broadcast_client::{Action, ConnId, Credentials, Event, Session};
 use broadcast_common::stage::Timestamp;
 use support::ts_probe::{Req, TS_URL, location, one, open, respond, set_cookies};
 
@@ -104,7 +104,7 @@ fn cross_origin_401_chain(session: &mut Session) -> (usize, Vec<Action>) {
 
 #[test]
 fn a_401_from_a_redirect_target_on_another_origin_does_not_loop_with_credentials() {
-    let mut session = open(TS_URL, Config::default());
+    let mut session = open(TS_URL, test_harness::client::config());
     session
         .set_credentials(ts(0), Credentials::new("user", "pass"))
         .expect("credentials");
@@ -123,7 +123,7 @@ fn a_401_from_a_redirect_target_on_another_origin_does_not_loop_with_credentials
 
 #[test]
 fn a_401_from_another_origin_never_asks_for_credentials_of_the_session_origin() {
-    let mut session = open(TS_URL, Config::default());
+    let mut session = open(TS_URL, test_harness::client::config());
     let (sent, _) = cross_origin_401_chain(&mut session);
     assert!(sent < REPLAY_BOUND, "{sent}");
     let evs = events(&mut session);
@@ -136,7 +136,7 @@ fn a_401_from_another_origin_never_asks_for_credentials_of_the_session_origin() 
 #[test]
 fn every_non_success_final_status_closes_the_connection_once() {
     for status in [403u16, 404, 410, 429, 500, 502, 503] {
-        let mut session = open(TS_URL, Config::default());
+        let mut session = open(TS_URL, test_harness::client::config());
         let first = one(&mut session, 0);
         respond(
             &mut session,
@@ -170,12 +170,12 @@ fn text_plain(len: usize) -> http::HeaderMap {
 #[test]
 fn a_refused_response_that_needs_no_body_closes_at_the_response() {
     for status in [429u16, 503] {
-        let mut session = open(TS_URL, Config::default());
+        let mut session = open(TS_URL, test_harness::client::config());
         let json = support::headers(&[("Content-Type", "application/json")]);
         let (first, actions) = refused_with_body(&mut session, status, &json);
         assert_eq!(closes(&actions), vec![first.conn], "{status}: {actions:?}");
 
-        let mut session = open(TS_URL, Config::default());
+        let mut session = open(TS_URL, test_harness::client::config());
         let (first, actions) = refused_with_body(&mut session, status, &text_plain(0));
         assert_eq!(
             closes(&actions),
@@ -189,7 +189,7 @@ fn a_refused_response_that_needs_no_body_closes_at_the_response() {
 fn a_refused_text_plain_response_closes_once_its_body_is_complete() {
     for status in [429u16, 503] {
         let body = b"busy now";
-        let mut session = open(TS_URL, Config::default());
+        let mut session = open(TS_URL, test_harness::client::config());
         let (first, at_response) = refused_with_body(&mut session, status, &text_plain(body.len()));
         assert!(closes(&at_response).is_empty(), "{status}: {at_response:?}");
         session.on_data(first.conn, &body[..3], ts(1));
@@ -207,7 +207,7 @@ fn a_refused_text_plain_response_closes_once_its_body_is_complete() {
 
 #[test]
 fn a_refused_text_plain_response_without_a_length_closes_when_the_host_ends_it() {
-    let mut session = open(TS_URL, Config::default());
+    let mut session = open(TS_URL, test_harness::client::config());
     let headers = support::headers(&[("Content-Type", "text/plain")]);
     let (first, at_response) = refused_with_body(&mut session, 503, &headers);
     assert!(closes(&at_response).is_empty());
@@ -222,7 +222,7 @@ fn a_refused_text_plain_response_without_a_length_closes_when_the_host_ends_it()
 #[test]
 fn a_refused_text_plain_body_longer_than_the_cap_closes_when_the_cap_is_reached() {
     let cap = broadcast_client::MAX_SERVER_REFUSED_REASON_BYTES;
-    let mut session = open(TS_URL, Config::default());
+    let mut session = open(TS_URL, test_harness::client::config());
     let (first, at_response) = refused_with_body(&mut session, 503, &text_plain(cap * 10));
     assert!(closes(&at_response).is_empty());
     session.on_data(first.conn, &vec![b'x'; cap - 1], ts(1));
@@ -239,7 +239,7 @@ fn a_refused_text_plain_body_longer_than_the_cap_closes_when_the_cap_is_reached(
 
 #[test]
 fn a_redirect_to_a_non_http_scheme_is_a_connect_failure_with_no_new_request() {
-    let mut session = open(TS_URL, Config::default());
+    let mut session = open(TS_URL, test_harness::client::config());
     let first = one(&mut session, 0);
     respond(
         &mut session,
@@ -254,7 +254,7 @@ fn a_redirect_to_a_non_http_scheme_is_a_connect_failure_with_no_new_request() {
 
 #[test]
 fn the_total_cookie_header_is_capped() {
-    let mut session = open(TS_URL, Config::default());
+    let mut session = open(TS_URL, test_harness::client::config());
     let first = one(&mut session, 0);
     let lines: Vec<String> = (0..COOKIE_COUNT)
         .map(|n| format!("c{n}={}", "a".repeat(COOKIE_VALUE_BYTES)))
@@ -279,7 +279,7 @@ fn the_total_cookie_header_is_capped() {
 
 fn first_cookie_header(url: &str, cookies: &[(&str, &str)]) -> Option<String> {
     let config = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.initial_cookies = cookies
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -313,7 +313,10 @@ fn a_seeded_cookie_over_the_size_limit_is_dropped() {
 
 #[test]
 fn userinfo_in_an_http_url_becomes_credentials_and_leaves_the_request_url() {
-    let mut session = open("http://user:p%40ss@example/live.ts", Config::default());
+    let mut session = open(
+        "http://user:p%40ss@example/live.ts",
+        test_harness::client::config(),
+    );
     let first = one(&mut session, 0);
     assert_eq!(first.url, TS_URL);
     assert!(first.header("authorization").is_none());
@@ -330,7 +333,10 @@ fn userinfo_in_an_http_url_becomes_credentials_and_leaves_the_request_url() {
 
 #[test]
 fn explicit_credentials_win_over_url_userinfo() {
-    let mut session = open("http://user:p%40ss@example/live.ts", Config::default());
+    let mut session = open(
+        "http://user:p%40ss@example/live.ts",
+        test_harness::client::config(),
+    );
     session
         .set_credentials(ts(0), Credentials::new("other", "pw"))
         .expect("credentials");

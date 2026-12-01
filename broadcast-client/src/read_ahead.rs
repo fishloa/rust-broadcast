@@ -17,14 +17,6 @@ use crate::events::ReadAhead;
 /// Resume once a measure falls under `cap / RESUME_DIVISOR`; half the cap keeps
 /// a pause and a resume from flapping around the cap.
 const RESUME_DIVISOR: u32 = 2;
-/// Presentation time one queued byte entry covers. Consecutive samples in one
-/// slice share an entry, so the queue length is the media-time window divided by
-/// this slice, never the sample or file count.
-const READ_AHEAD_SLICE: Duration = Duration::from_millis(100);
-/// Absolute ceiling on queued slices, about 400 s of media at the slice above.
-/// A configured time cap normally shrinks the queue far below this; the ceiling
-/// is what keeps a byte-only cap's queue bounded too.
-const MAX_READ_AHEAD_SLICES: usize = 4096;
 /// Smallest useful queue: a cap shorter than two slices still keeps one entry
 /// per boundary plus the merge target.
 const MIN_READ_AHEAD_SLICES: usize = 2;
@@ -63,15 +55,18 @@ pub(crate) struct ReadAheadTracker {
 }
 
 impl ReadAheadTracker {
-    pub(crate) fn new(read_ahead: ReadAhead) -> Self {
+    /// A tracker whose queue holds one entry per `slice` of presentation time (consecutive samples
+    /// in one slice share an entry, so the queue is the media-time window over this slice, never
+    /// the sample or file count) and at most `max_slices_ceiling` entries.
+    pub(crate) fn new(read_ahead: ReadAhead, slice: Duration, max_slices_ceiling: usize) -> Self {
         let (max_time, max_bytes) = read_ahead.bounds();
-        let slice_ticks = pcr_ticks_from_duration(READ_AHEAD_SLICE);
+        let slice_ticks = pcr_ticks_from_duration(slice);
         let max_slices = match max_time {
             Some(cap) => usize::try_from(pcr_ticks_from_duration(cap) / slice_ticks)
-                .unwrap_or(MAX_READ_AHEAD_SLICES)
+                .unwrap_or(max_slices_ceiling)
                 .saturating_add(1)
-                .clamp(MIN_READ_AHEAD_SLICES, MAX_READ_AHEAD_SLICES),
-            None => MAX_READ_AHEAD_SLICES,
+                .clamp(MIN_READ_AHEAD_SLICES, max_slices_ceiling),
+            None => max_slices_ceiling,
         };
         Self {
             max_time: max_time.map(pcr_ticks_from_duration),

@@ -133,8 +133,12 @@ fn auto_detects_m3u8_suffix() {
         "http://origin.test/hls/index.M3U8?token=abc",
         "http://origin.test/hls/index.m3u",
     ] {
-        let mut s =
-            Session::open(Url::parse(url).unwrap(), Config::default(), ts(0)).expect("open");
+        let mut s = Session::open(
+            Url::parse(url).unwrap(),
+            test_harness::client::config(),
+            ts(0),
+        )
+        .expect("open");
         let first = drain_actions(&mut s, 0);
         let (conn, req_url) = single_http_request(&first);
         assert_eq!(req_url, url);
@@ -156,7 +160,7 @@ fn auto_detects_m3u8_suffix() {
 
     let mut ts_host = Session::open(
         Url::parse("http://origin.test/hls/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .expect("open");
@@ -168,7 +172,7 @@ fn auto_detects_m3u8_suffix() {
     );
 
     let forced = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.kind = SourceKind::TsHttp;
         new_config
     };
@@ -188,7 +192,11 @@ fn auto_detects_m3u8_suffix() {
 
 #[test]
 fn media_playlist_ts_segments_emit_tracks_then_samples() {
-    let mut h = host_with(&ts_bodies(), TS_PLAYLIST_URL, Config::default());
+    let mut h = host_with(
+        &ts_bodies(),
+        TS_PLAYLIST_URL,
+        test_harness::client::config(),
+    );
     h.run_to_end();
     let tracks = index_of(&h.events, is_tracks).expect("tracks event");
     let first_sample = index_of(&h.events, is_sample).expect("sample event");
@@ -257,7 +265,7 @@ fn media_playlist_ts_segments_emit_tracks_then_samples() {
 #[test]
 fn media_playlist_fmp4_segments_emit_tracks_then_samples() {
     let bodies = cmaf_bodies();
-    let mut h = host_with(&bodies, CMAF_PLAYLIST_URL, Config::default());
+    let mut h = host_with(&bodies, CMAF_PLAYLIST_URL, test_harness::client::config());
     h.run_to_end();
     let tracks = index_of(&h.events, is_tracks).expect("tracks event");
     let first_sample = index_of(&h.events, is_sample).expect("sample event");
@@ -360,7 +368,7 @@ fn master_emits_variants_event_then_fetches_chosen_variant() {
 #[test]
 fn variant_policy_in_config_applied() {
     let by_bandwidth = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.kind = SourceKind::Hls;
         new_config.variant_policy =
             hls_runtime::client::VariantPolicy::default().with_max_bandwidth(300_000);
@@ -381,7 +389,7 @@ fn variant_policy_in_config_applied() {
     assert_eq!(url, LOW_PLAYLIST_URL);
 
     let by_height = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.kind = SourceKind::Hls;
         new_config.variant_policy =
             hls_runtime::client::VariantPolicy::default().with_max_height(180);
@@ -424,7 +432,7 @@ fn select_variant_switches_and_emits_discontinuity() {
 
     let mut ts_host = Session::open(
         Url::parse("http://origin.test/x.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .expect("open");
@@ -436,7 +444,11 @@ fn select_variant_switches_and_emits_discontinuity() {
 
 #[test]
 fn vod_endlist_emits_ended_once_after_all_samples() {
-    let mut h = host_with(&ts_bodies(), TS_PLAYLIST_URL, Config::default());
+    let mut h = host_with(
+        &ts_bodies(),
+        TS_PLAYLIST_URL,
+        test_harness::client::config(),
+    );
     h.run_to_end();
     for _ in 0..20 {
         h.step();
@@ -452,7 +464,11 @@ fn vod_endlist_emits_ended_once_after_all_samples() {
 
 #[test]
 fn status_establishing_then_live_once() {
-    let mut h = host_with(&ts_bodies(), TS_PLAYLIST_URL, Config::default());
+    let mut h = host_with(
+        &ts_bodies(),
+        TS_PLAYLIST_URL,
+        test_harness::client::config(),
+    );
     h.run_to_end();
     assert_eq!(
         statuses(&h.events),
@@ -555,7 +571,11 @@ fn prefetch_concurrent_connections_tracked() {
 fn chunking_invariant_1_1316_65536_body_chunks() {
     let mut runs: Vec<Vec<Event>> = Vec::new();
     for chunk in [1usize, 1316, 65_536] {
-        let mut h = host_with(&ts_bodies(), TS_PLAYLIST_URL, Config::default());
+        let mut h = host_with(
+            &ts_bodies(),
+            TS_PLAYLIST_URL,
+            test_harness::client::config(),
+        );
         h.chunk = chunk;
         h.run_to_end();
         runs.push(h.events);
@@ -568,14 +588,14 @@ fn chunking_invariant_1_1316_65536_body_chunks() {
 #[test]
 fn session_samples_equal_bare_hls_client_oracle() {
     let bodies = ts_bodies();
-    let mut h = host_with(&bodies, TS_PLAYLIST_URL, Config::default());
+    let mut h = host_with(&bodies, TS_PLAYLIST_URL, test_harness::client::config());
     h.run_to_end();
     let expected = oracle_events(TS_PLAYLIST_URL, &bodies);
     assert!(count(&expected, is_sample) > 100);
     assert_eq!(data_events(&h.events), expected);
 
     let cmaf = cmaf_bodies();
-    let mut h2 = host_with(&cmaf, CMAF_PLAYLIST_URL, Config::default());
+    let mut h2 = host_with(&cmaf, CMAF_PLAYLIST_URL, test_harness::client::config());
     h2.run_to_end();
     assert_eq!(
         data_events(&h2.events),
@@ -821,7 +841,7 @@ fn non_2xx_playlist_calls_on_error_and_retries() {
 fn oversized_playlist_body_closes_and_fails() {
     let limit = 4096usize;
     let config = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.kind = SourceKind::Hls;
         new_config.max_manifest_bytes = limit;
         new_config
@@ -867,7 +887,7 @@ fn oversized_playlist_body_closes_and_fails() {
 fn oversized_segment_body_closes_and_fails() {
     let limit = 1000usize;
     let config = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.kind = SourceKind::Hls;
         new_config.max_segment_bytes = limit;
         new_config
@@ -901,7 +921,7 @@ fn oversized_segment_body_closes_and_fails() {
 fn a_declared_segment_length_past_the_cap_is_refused_before_the_body_is_read() {
     let limit = 1000usize;
     let config = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.kind = SourceKind::Hls;
         new_config.max_segment_bytes = limit;
         new_config
@@ -975,7 +995,11 @@ fn request_timeout_aborts_playlist_and_segment() {
 
 #[test]
 fn auth_bearer_on_every_request_to_origin() {
-    let mut h = host_with(&ts_bodies(), TS_PLAYLIST_URL, Config::default());
+    let mut h = host_with(
+        &ts_bodies(),
+        TS_PLAYLIST_URL,
+        test_harness::client::config(),
+    );
     h.session
         .set_credentials(ts(0), Credentials::bearer(BEARER_TOKEN))
         .unwrap();
@@ -1204,7 +1228,7 @@ fn late_callbacks_after_close_ignored() {
     assert!(s.poll(ts(1)).is_none());
 
     let config = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.kind = SourceKind::Hls;
         new_config.max_manifest_bytes = 100;
         new_config

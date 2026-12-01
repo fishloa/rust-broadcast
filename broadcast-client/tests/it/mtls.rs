@@ -24,7 +24,7 @@ const HANDSHAKE_LOG_WAIT: std::time::Duration = std::time::Duration::from_secs(5
 const PLAYLIST: &str = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:2.0,\nhttps://cdn.example/s0.ts\n";
 
 fn cfg(f: impl FnOnce(&mut Config)) -> Config {
-    let mut c = Config::default();
+    let mut c = test_harness::client::config();
     f(&mut c);
     c
 }
@@ -107,7 +107,7 @@ fn a_plain_http_request_never_carries_the_identity() {
 fn without_an_identity_no_action_carries_one() {
     let mut s = Session::open(
         Url::parse("https://h.example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -289,7 +289,7 @@ fn key_material_never_appears_in_debug_output() {
 }
 
 fn baseline(ts: &[u8]) -> Vec<SampleRec> {
-    replay_paced(ts, Config::default(), CHUNK, FAST_BPS).samples()
+    replay_paced(ts, test_harness::client::config(), CHUNK, FAST_BPS).samples()
 }
 
 struct Outcome {
@@ -385,7 +385,13 @@ fn without_an_identity_the_handshake_fails_and_the_session_backs_off() {
     let client_ca = Ca::new("client ca");
     let ts = test_fixtures::read(SMALL);
     let server = TlsServer::start(&server_ca, &client_ca, ts);
-    let out = drive(&server, &server_ca, Config::default(), 2, 30_000_000);
+    let out = drive(
+        &server,
+        &server_ca,
+        test_harness::client::config(),
+        2,
+        30_000_000,
+    );
     assert_eq!(
         out.requests, 2,
         "a refused connection is retried after the backoff"

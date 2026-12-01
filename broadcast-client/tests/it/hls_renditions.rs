@@ -598,7 +598,7 @@ fn select_audio_out_of_range_and_before_master_error() {
     let mut ts_host = Session::open(
         Url::parse("http://origin.test/live.ts").unwrap(),
         {
-            let mut new_config = Config::default();
+            let mut new_config = test_harness::client::config();
             new_config.kind = SourceKind::TsHttp;
             new_config
         },

@@ -5,7 +5,7 @@
 use crate::support::dash_common;
 use crate::support::dash_sim;
 
-use broadcast_client::{Config, ConnId, Event, Status};
+use broadcast_client::{ConnId, Event, Status};
 use broadcast_common::stage::Timestamp;
 use dash_common::loopback::{Sig, oracle};
 use dash_sim::{DashSim, SEC, assert_samples_equal_oracle};
@@ -69,7 +69,7 @@ fn whole_files(dir: &str) -> Vec<Vec<Sig>> {
 }
 
 fn play(mpd: &str) -> DashSim {
-    let mut sim = DashSim::static_origin(&format!("{HOST}/{mpd}"), Config::default());
+    let mut sim = DashSim::static_origin(&format!("{HOST}/{mpd}"), test_harness::client::config());
     sim.run_to_terminal(600 * SEC);
     sim
 }
@@ -234,7 +234,7 @@ fn the_annex_g_examples_without_media_end_in_the_typed_state_each_one_calls_for(
     ];
     for (n, expected) in want {
         let url = format!("{HOST}/annex-g/example-{n}.mpd");
-        let mut config = Config::default();
+        let mut config = test_harness::client::config();
         config.max_segment_failures = 2;
         let mut sim = DashSim::static_origin(&url, config);
         sim.run_to_terminal(120 * SEC);
@@ -316,7 +316,7 @@ fn play_text(rel: &str, edit: impl Fn(String) -> String) -> DashSim {
     let origin = dash_common::loopback::Origin::new().doc(&url, text.into_bytes());
     let mut sim = DashSim::new(
         &url,
-        Config::default(),
+        test_harness::client::config(),
         dash_common::world::World::new(1_700_000_000 * 1_000_000),
         Box::new(dash_sim::StaticBackend(origin)),
     );
@@ -352,7 +352,7 @@ fn without_the_continuity_signal_the_same_boundary_is_a_discontinuity() {
 }
 
 fn chunk_run(mpd: &str, chunk: usize) -> Vec<Event> {
-    let mut sim = DashSim::static_origin(&format!("{HOST}/{mpd}"), Config::default());
+    let mut sim = DashSim::static_origin(&format!("{HOST}/{mpd}"), test_harness::client::config());
     sim.chunk = chunk;
     sim.run_to_terminal(600 * SEC);
     assert_clean(&sim);
@@ -375,7 +375,7 @@ fn the_event_sequence_does_not_depend_on_how_the_bodies_are_chunked() {
 
 #[test]
 fn reconnect_restarts_a_static_presentation_from_a_fresh_mpd_after_a_discontinuity() {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.max_inflight_segments = 1;
     let mut sim = DashSim::static_origin(&format!("{HOST}/manifest.mpd"), config);
     while !sim.events.iter().any(|e| matches!(e, Event::Sample { .. })) {
@@ -417,7 +417,10 @@ fn reconnect_restarts_a_static_presentation_from_a_fresh_mpd_after_a_discontinui
 
 #[test]
 fn close_is_terminal_and_closes_every_connection_in_flight_exactly_once() {
-    let mut sim = DashSim::static_origin(&format!("{HOST}/manifest.mpd"), Config::default());
+    let mut sim = DashSim::static_origin(
+        &format!("{HOST}/manifest.mpd"),
+        test_harness::client::config(),
+    );
     while sim.log.len() < 6 {
         sim.run_for(5_000);
     }
@@ -499,7 +502,7 @@ fn bltrackid_dash_period_change_emits_tracks_with_unique_ids() {
 
     let mut sim = dash_sim::DashSim::new(
         "http://dash.test/bltrackid.mpd",
-        broadcast_client::Config::default(),
+        test_harness::client::config(),
         World::new(1_700_000_000 * 1_000_000),
         Box::new(dash_sim::StaticBackend(origin)),
     );

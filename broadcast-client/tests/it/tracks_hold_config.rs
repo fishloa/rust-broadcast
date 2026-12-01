@@ -94,7 +94,7 @@ fn feed_chunks_waking(
 fn a_zero_wall_limit_announces_tracks_as_each_stream_resolves() {
     let bytes = test_fixtures::read("ts/france2.ts");
     let config = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.tracks_hold_max_wall = None;
         new_config
     };
@@ -115,7 +115,7 @@ fn a_zero_wall_limit_announces_tracks_as_each_stream_resolves() {
 fn a_zero_media_limit_announces_tracks_as_each_stream_resolves() {
     let bytes = test_fixtures::read("ts/france2.ts");
     let config = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.tracks_hold_max_media = None;
         new_config
     };
@@ -128,7 +128,7 @@ fn a_zero_media_limit_announces_tracks_as_each_stream_resolves() {
 #[test]
 fn the_default_config_holds_until_every_stream_resolves() {
     let bytes = test_fixtures::read("ts/france2.ts");
-    let (mut s, c) = open_live(Config::default());
+    let (mut s, c) = open_live(test_harness::client::config());
     let (_, events) = feed_chunks(&mut s, c, &bytes, usize::MAX);
     let sets = tracks_sets(&events);
     assert_eq!(sets.len(), 1, "{sets:?}");
@@ -142,7 +142,7 @@ fn a_short_wall_limit_releases_a_stream_whose_declared_pid_never_sends() {
     let due = fed_until + instant_micros(SHORT_WALL);
 
     let config = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.tracks_hold_max_wall = Some(SHORT_WALL);
         new_config
     };
@@ -158,7 +158,7 @@ fn a_short_wall_limit_releases_a_stream_whose_declared_pid_never_sends() {
     events.extend(drain(&mut s));
     assert_eq!(tracks_sets(&events).len(), 1, "released by {due} us");
 
-    let (mut d, dc) = open_live(Config::default());
+    let (mut d, dc) = open_live(test_harness::client::config());
     let (_, mut default_events) = feed_chunks(&mut d, dc, &bytes, HOLD_START_CHUNKS);
     while d.poll(ts(due)).is_some() {}
     default_events.extend(drain(&mut d));
@@ -177,9 +177,9 @@ fn rejected(config: Config) -> &'static str {
 
 #[test]
 fn an_inconsistent_hold_input_limit_is_rejected_by_name() {
-    let mut zero_quiet = Config::default();
+    let mut zero_quiet = test_harness::client::config();
     zero_quiet.tracks_hold_quiet_input_bytes = 0;
-    let mut max_below_quiet = Config::default();
+    let mut max_below_quiet = test_harness::client::config();
     max_below_quiet.tracks_hold_max_input_bytes = 1024;
     max_below_quiet.tracks_hold_quiet_input_bytes = 2048;
     let cases = [
@@ -193,7 +193,7 @@ fn an_inconsistent_hold_input_limit_is_rejected_by_name() {
 
 #[test]
 fn the_documented_hold_defaults_are_unchanged_and_valid() {
-    let c = Config::default();
+    let c = test_harness::client::config();
     assert_eq!(c.tracks_hold_max_input_bytes, 4 * 1024 * 1024);
     assert_eq!(c.tracks_hold_quiet_input_bytes, 512 * 1024);
     assert_eq!(c.tracks_hold_max_media, Some(Duration::from_secs(1)));
@@ -204,7 +204,7 @@ fn the_documented_hold_defaults_are_unchanged_and_valid() {
 #[test]
 fn zero_wall_and_media_limits_are_valid() {
     let c = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.tracks_hold_max_wall = None;
         new_config.tracks_hold_max_media = None;
         new_config
@@ -216,7 +216,7 @@ fn zero_wall_and_media_limits_are_valid() {
 fn a_disabled_hold_does_not_start_while_a_stream_is_still_unresolved() {
     let bytes = without_pid(&test_fixtures::read("ts/france2.ts"), LAST_FRANCE2_PID);
     let config = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.tracks_hold_max_wall = None;
         new_config.tracks_hold_max_media = None;
         new_config
@@ -235,7 +235,7 @@ fn a_disabled_hold_does_not_start_while_a_stream_is_still_unresolved() {
 fn the_first_sample_does_not_restart_a_hold_a_display_change_started() {
     const PACKET_STEP_US: u64 = 1_000;
     let bytes = test_fixtures::read("ts/france2.ts");
-    let (mut s, c) = open_live(Config::default());
+    let (mut s, c) = open_live(test_harness::client::config());
     let mut now = 0;
     let mut display_at = None;
     let mut first_sample_at = None;

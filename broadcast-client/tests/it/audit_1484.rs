@@ -3,7 +3,7 @@ use url::Url;
 
 use std::collections::BTreeSet;
 
-use broadcast_client::{Action, Config, ConnId, Credentials, Event, Session, Status};
+use broadcast_client::{Action, ConnId, Credentials, Event, Session, Status};
 use broadcast_common::stage::Timestamp;
 use support::ts_probe::{TS_URL, location, one, open, requests, respond, set_cookies};
 
@@ -54,7 +54,7 @@ fn challenge(line: &str) -> http::HeaderMap {
 #[test]
 fn action_debug_prints_header_names_never_values() {
     let config = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.initial_cookies = vec![("sid".to_string(), COOKIE_SECRET.to_string())];
         new_config
     };
@@ -75,7 +75,7 @@ fn action_debug_prints_header_names_never_values() {
 
 #[test]
 fn action_debug_hides_basic_authorization_after_challenge() {
-    let mut session = open(TS_URL, Config::default());
+    let mut session = open(TS_URL, test_harness::client::config());
     let first = one(&mut session, 0);
     session
         .set_credentials(ts(0), Credentials::new("user", "pass"))
@@ -124,7 +124,7 @@ fn send_action_debug_does_not_dump_bytes() {
 #[test]
 fn redirect_over_the_limit_closes_the_connection_once() {
     let config = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.max_redirects = 0;
         new_config
     };
@@ -142,7 +142,7 @@ fn redirect_over_the_limit_closes_the_connection_once() {
 
 #[test]
 fn reconnect_before_any_response_closes_old_conn_and_late_200_is_ignored() {
-    let mut session = open(TS_URL, Config::default());
+    let mut session = open(TS_URL, test_harness::client::config());
     let old = one(&mut session, 0);
     session.reconnect(ts(SEC));
     let after = drain(&mut session, SEC);
@@ -190,7 +190,7 @@ fn reconnect_before_any_response_closes_old_conn_and_late_200_is_ignored() {
 
 #[test]
 fn close_drops_queued_requests_and_closes_each_conn_once() {
-    let mut session = open(TS_URL, Config::default());
+    let mut session = open(TS_URL, test_harness::client::config());
     let first = one(&mut session, 0);
     respond(
         &mut session,
@@ -218,7 +218,7 @@ fn close_drops_queued_requests_and_closes_each_conn_once() {
 
 #[test]
 fn stale_rechallenge_is_replayed_at_most_once_then_rejected() {
-    let mut session = open(TS_URL, Config::default());
+    let mut session = open(TS_URL, test_harness::client::config());
     session
         .set_credentials(ts(0), Credentials::new("user", "pass"))
         .ok();
@@ -280,7 +280,7 @@ fn wake_only_run(
 
 #[test]
 fn wake_only_host_sees_start_timeout() {
-    let mut session = open(TS_URL, Config::default());
+    let mut session = open(TS_URL, test_harness::client::config());
     let mut wakes = BTreeSet::new();
     let first = tracked_wakes(&mut session, 0, &mut wakes);
     let first_conn = first
@@ -316,7 +316,7 @@ fn wake_only_host_sees_start_timeout() {
 fn wake_only_host_sees_stall_notice_and_stall_reconnect() {
     let bytes = tf1_bytes!();
     let (status, headers) = tf1_headers!();
-    let mut session = open(TS_URL, Config::default());
+    let mut session = open(TS_URL, test_harness::client::config());
     let mut wakes = BTreeSet::new();
     let first = tracked_wakes(&mut session, 0, &mut wakes);
     let conn = first
@@ -353,7 +353,7 @@ fn wake_only_host_sees_stall_notice_and_stall_reconnect() {
 
 #[test]
 fn failed_first_open_then_success_is_not_a_discontinuity() {
-    let mut session = open(TS_URL, Config::default());
+    let mut session = open(TS_URL, test_harness::client::config());
     let first = one(&mut session, 0);
     respond(
         &mut session,
@@ -385,7 +385,7 @@ fn failed_first_open_then_success_is_not_a_discontinuity() {
 
 #[test]
 fn reconnect_after_a_connected_stream_is_a_discontinuity() {
-    let mut session = open(TS_URL, Config::default());
+    let mut session = open(TS_URL, test_harness::client::config());
     let first = one(&mut session, 0);
     respond(
         &mut session,
@@ -411,7 +411,7 @@ fn reconnect_after_a_connected_stream_is_a_discontinuity() {
 
 #[test]
 fn reconnect_reopens_the_original_url_not_the_redirect_target() {
-    let mut session = open(TS_URL, Config::default());
+    let mut session = open(TS_URL, test_harness::client::config());
     let first = one(&mut session, 0);
     respond(
         &mut session,
@@ -434,7 +434,7 @@ fn reconnect_reopens_the_original_url_not_the_redirect_target() {
 
 #[test]
 fn authenticated_replay_after_redirect_targets_the_redirected_url() {
-    let mut session = open(TS_URL, Config::default());
+    let mut session = open(TS_URL, test_harness::client::config());
     session
         .set_credentials(ts(0), Credentials::new("user", "pass"))
         .ok();
@@ -462,7 +462,7 @@ fn authenticated_replay_after_redirect_targets_the_redirected_url() {
 
 #[test]
 fn invalid_bearer_token_never_reaches_a_header() {
-    let mut session = open(TS_URL, Config::default());
+    let mut session = open(TS_URL, test_harness::client::config());
     let result = session.set_credentials(ts(0), Credentials::bearer("tok\r\nX-Evil: 1"));
     let actions = drain(&mut session, 0);
     for a in &actions {
@@ -481,7 +481,7 @@ fn invalid_bearer_token_never_reaches_a_header() {
 
 #[test]
 fn control_characters_in_basic_credentials_are_rejected() {
-    let mut session = open(TS_URL, Config::default());
+    let mut session = open(TS_URL, test_harness::client::config());
     let result = session.set_credentials(ts(0), Credentials::new("us\ner", "pass"));
     assert!(
         matches!(result, Err(broadcast_client::Error::InvalidCredentials)),
@@ -495,7 +495,7 @@ fn control_characters_in_basic_credentials_are_rejected() {
 fn cookie_name_with_control_character_is_rejected_at_open() {
     for name in ["a\u{1}b", "a\u{7f}b", "a\u{0}b", "a(b", "a\"b"] {
         let config = {
-            let mut new_config = Config::default();
+            let mut new_config = test_harness::client::config();
             new_config.initial_cookies = vec![(name.to_string(), "v".to_string())];
             new_config
         };
@@ -506,7 +506,7 @@ fn cookie_name_with_control_character_is_rejected_at_open() {
         );
     }
     let ok = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.initial_cookies = vec![("good-name_1".to_string(), "v".to_string())];
         new_config
     };
@@ -514,7 +514,7 @@ fn cookie_name_with_control_character_is_rejected_at_open() {
 }
 
 fn jar_after(url: &str, lines: &[&str]) -> Vec<(String, String)> {
-    let mut session = open(url, Config::default());
+    let mut session = open(url, test_harness::client::config());
     let first = one(&mut session, 0);
     respond(
         &mut session,
@@ -574,7 +574,7 @@ fn secure_cookie_from_an_http_origin_is_rejected() {
 
 #[test]
 fn reconnect_backoff_past_the_end_of_the_clock_is_no_wake_rather_than_a_saturated_one() {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.ts_http.backoff = broadcast_common::backoff::BackoffSteps {
         steps: vec![std::time::Duration::from_micros(u64::MAX)],
         cap: std::time::Duration::from_micros(u64::MAX),
@@ -599,7 +599,7 @@ fn reconnect_backoff_past_the_end_of_the_clock_is_no_wake_rather_than_a_saturate
 
 #[test]
 fn credential_wait_freezes_timers_and_resume_restarts_the_start_timer() {
-    let mut session = open(TS_URL, Config::default());
+    let mut session = open(TS_URL, test_harness::client::config());
     let first = one(&mut session, 0);
     respond(
         &mut session,

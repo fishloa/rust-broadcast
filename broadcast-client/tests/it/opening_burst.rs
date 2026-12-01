@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use broadcast_client::{Action, BufferEvent, Config, Event, PauseReason, Session, TrackId};
+use broadcast_client::{Action, BufferEvent, Event, PauseReason, Session, TrackId};
 
 use crate::support;
 use crate::support::replay::open_live;
@@ -447,7 +447,7 @@ impl Renderer {
 }
 
 fn run(plan: &Plan, row: Row, starve_us: u64) -> Outcome {
-    let mut cfg = Config::default();
+    let mut cfg = test_harness::client::config();
     cfg.buffer.policy.initial = micros_as_duration(FILL_US);
     let (mut s, conn) = open_live(cfg);
     let mut out = Outcome::default();
@@ -784,7 +784,7 @@ fn matrix(rows: &[Row]) -> Vec<(Row, Plan, Outcome)> {
         let at = schedule(&raw);
         at[at.len() - 1]
     };
-    let starve = instant_micros(Config::default().buffer.starve_threshold);
+    let starve = instant_micros(test_harness::client::config().buffer.starve_threshold);
     let mut cache: BTreeMap<(usize, String), Stream> = BTreeMap::new();
     let mut results = Vec::new();
     for row in rows {

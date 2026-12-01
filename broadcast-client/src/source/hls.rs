@@ -189,7 +189,11 @@ impl HlsSource {
                 duration_us(config.segment_inactivity_timeout),
                 conn_alloc,
             ),
-            stash: Stash::with_segment_budget(config.max_segment_bytes),
+            stash: Stash::with_segment_budget(
+                config.max_segment_bytes,
+                config.parked_segments,
+                config.max_parked_prefixes,
+            ),
             parked: Vec::new(),
             lanes: Lanes::new(),
             window: Window::new(config.max_inflight_segments),
@@ -1217,10 +1221,14 @@ mod tests {
 
     fn source_with_auth() -> (HlsSource, AuthState, Url) {
         let url = Url::parse("http://o.test/p.m3u8").unwrap();
-        let auth = AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS);
+        let auth = AuthState::new(
+            url.clone(),
+            Vec::new(),
+            crate::test_support::DEFAULT_AUTH_LIMITS,
+        );
         let source = HlsSource::new(
             &url,
-            &Config::default(),
+            &crate::test_support::config(),
             ConnAlloc::new(),
             Role::Main,
             TEST_SEED,

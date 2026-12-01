@@ -12,7 +12,7 @@ use crate::support::replay::{SampleRec, replay_paced};
 use crate::support::srt_sim::config_with_seed;
 use crate::support::udp_host::{TS_PACKET, ts_datagrams};
 use crate::support::wire_host::WireHost;
-use broadcast_client::{Config, Event, SrtEncryption, SrtKeyLength};
+use broadcast_client::{Event, SrtEncryption, SrtKeyLength};
 use srt_runtime::handshake_sm::HandshakeConfig;
 use srt_runtime::io::{SrtListener, SrtSocketConfig};
 
@@ -40,7 +40,13 @@ fn libsrt_available() -> bool {
 }
 
 fn baseline(ts: &[u8]) -> Vec<SampleRec> {
-    replay_paced(ts, Config::default(), PAYLOAD_PACKETS * TS_PACKET, FAST_BPS).samples()
+    replay_paced(
+        ts,
+        test_harness::client::config(),
+        PAYLOAD_PACKETS * TS_PACKET,
+        FAST_BPS,
+    )
+    .samples()
 }
 
 #[test]
@@ -75,7 +81,7 @@ fn the_caller_plays_a_srt_runtime_listener_stream_exactly() {
         });
     });
     let port = rx.recv().unwrap();
-    let mut config = config_with_seed(Config::default());
+    let mut config = config_with_seed(test_harness::client::config());
     config.srt.latency = Duration::from_millis(u64::from(LOCAL_SRT_LATENCY_MS));
     let mut host = WireHost::open(&format!("srt://127.0.0.1:{port}"), config);
     let finished = host.run_until(RUN_DEADLINE, |h| {
@@ -121,7 +127,7 @@ fn libsrt_stream_is_intact(passphrase: Option<&str>, key_length: SrtKeyLength, t
             .spawn()
             .expect("spawn srt-live-transmit"),
     );
-    let mut config = config_with_seed(Config::default());
+    let mut config = config_with_seed(test_harness::client::config());
     config.srt.latency = Duration::from_millis(u64::from(LOCAL_SRT_LATENCY_MS));
     if let Some(p) = passphrase {
         config.srt.encryption = Some(SrtEncryption::new(p, key_length));
@@ -213,7 +219,7 @@ fn a_wrong_passphrase_is_refused_by_libsrt() {
             .spawn()
             .expect("spawn srt-live-transmit"),
     );
-    let mut config = config_with_seed(Config::default());
+    let mut config = config_with_seed(test_harness::client::config());
     config.srt.encryption = Some(SrtEncryption::new(
         "another-passphrase-xyz",
         SrtKeyLength::Aes128,
@@ -335,7 +341,7 @@ fn libsrt_retransmissions_repair_a_lossy_link() {
             .expect("spawn srt-live-transmit"),
     );
     let proxy = LossyProxy::start(srt_port);
-    let mut config = config_with_seed(Config::default());
+    let mut config = config_with_seed(test_harness::client::config());
     config.srt.latency = Duration::from_millis(u64::from(LOCAL_SRT_LATENCY_MS));
     let mut host = WireHost::open(&format!("srt://127.0.0.1:{}", proxy.port), config);
     let datagrams = ts_datagrams(ts, PAYLOAD_PACKETS);
