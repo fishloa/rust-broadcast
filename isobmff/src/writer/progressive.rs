@@ -308,6 +308,7 @@ enum SinkState {
 /// [`Writer::progressive`](super::Writer::progressive).
 pub struct ProgressiveWriter {
     plan: OwnedPlan,
+    movie_timescale: Timescale,
     faststart: bool,
     sink: SinkState,
     ftyp: Vec<u8>,
@@ -450,6 +451,7 @@ impl ProgressiveWriter {
 
         Ok(Self {
             plan,
+            movie_timescale: movie.timescale,
             faststart: layout.faststart,
             sink: match layout.sink {
                 Sink::Seekable => SinkState::Seekable,
@@ -520,6 +522,12 @@ impl ProgressiveWriter {
     #[must_use]
     pub const fn plan(&self) -> &OwnedPlan {
         &self.plan
+    }
+
+    /// The movie timescale this writer's `mvhd` states.
+    #[must_use]
+    pub const fn movie_timescale(&self) -> Timescale {
+        self.movie_timescale
     }
 
     /// The whole file's length once every write has been placed: the size a
