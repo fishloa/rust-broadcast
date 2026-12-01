@@ -73,7 +73,10 @@ fn dash_mpds_validate_against_iso_schema() {
     ];
 
     let variants: Vec<(&str, DashPackager)> = vec![
-        ("default", DashPackager::new(core::time::Duration::from_secs(2))),
+        (
+            "default",
+            DashPackager::new(core::time::Duration::from_secs(2)),
+        ),
         (
             "dynamic",
             DashPackager {
@@ -195,7 +198,11 @@ fn adaptation_set_ids(mpd: &str) -> Vec<String> {
 #[test]
 fn adaptation_set_ids_are_unsigned_integers_and_unique() {
     let media = media();
-    let mpd = crate::packagers::dash(&DashPackager::new(core::time::Duration::from_secs(2)), &media).unwrap();
+    let mpd = crate::packagers::dash(
+        &DashPackager::new(core::time::Duration::from_secs(2)),
+        &media,
+    )
+    .unwrap();
     let ids = adaptation_set_ids(&mpd);
     assert!(!ids.is_empty());
     let mut seen = HashSet::new();

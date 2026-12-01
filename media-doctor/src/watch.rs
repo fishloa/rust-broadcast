@@ -2264,7 +2264,8 @@ pub(crate) mod tests {
 }
 
 #[cfg(test)]
-pub(crate) const TEST_SI_GATE_CAPACITY: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(65_536) {
-    Some(n) => n,
-    None => core::num::NonZeroUsize::MIN,
-};
+pub(crate) const TEST_SI_GATE_CAPACITY: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(65_536) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    };

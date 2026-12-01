@@ -15,4 +15,3 @@ pub struct AddressBounds {
     /// combined across levels.
     pub max_base_candidates: usize,
 }
-

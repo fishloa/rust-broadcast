@@ -10,8 +10,8 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use broadcast_net::backoff::RetrySchedule;
 use broadcast_net::backoff::ReconnectPolicy;
+use broadcast_net::backoff::RetrySchedule;
 use multimux::push::ReconnectEngine;
 
 /// A push output's backoff doubles on every attempt (the policy's documented

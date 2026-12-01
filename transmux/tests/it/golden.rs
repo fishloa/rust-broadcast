@@ -200,7 +200,10 @@ fn dash_mpd_variants_match_golden() {
         0x00,
     ];
     let variants: Vec<(&str, DashPackager)> = vec![
-        ("default", DashPackager::new(core::time::Duration::from_secs(2))),
+        (
+            "default",
+            DashPackager::new(core::time::Duration::from_secs(2)),
+        ),
         (
             "dynamic",
             DashPackager {
@@ -321,10 +324,26 @@ fn dash_mpd_element_coverage_matches_golden() {
                 ..DashPackager::new(core::time::Duration::from_secs(2))
             },
         ),
-        ("languages", bilingual_media(), DashPackager::new(core::time::Duration::from_secs(2))),
-        ("sar-par", squashed_media(), DashPackager::new(core::time::Duration::from_secs(2))),
-        ("stpp", av_subtitle_media(), DashPackager::new(core::time::Duration::from_secs(2))),
-        ("wvtt", wvtt_media(), DashPackager::new(core::time::Duration::from_secs(2))),
+        (
+            "languages",
+            bilingual_media(),
+            DashPackager::new(core::time::Duration::from_secs(2)),
+        ),
+        (
+            "sar-par",
+            squashed_media(),
+            DashPackager::new(core::time::Duration::from_secs(2)),
+        ),
+        (
+            "stpp",
+            av_subtitle_media(),
+            DashPackager::new(core::time::Duration::from_secs(2)),
+        ),
+        (
+            "wvtt",
+            wvtt_media(),
+            DashPackager::new(core::time::Duration::from_secs(2)),
+        ),
     ];
     for (name, source, pkg) in variants {
         let mpd = crate::packagers::dash(&pkg, &source).unwrap_or_else(|e| panic!("{name}: {e}"));

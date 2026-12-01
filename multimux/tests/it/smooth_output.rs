@@ -356,7 +356,9 @@ async fn auth_is_enforced() {
         .expect("parse manifest");
 
     let stream = &manifest.streams[0];
-    let chunks = stream.enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN).expect("enumerate_chunks");
+    let chunks = stream
+        .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
+        .expect("enumerate_chunks");
     let (start_time, _) = chunks[0];
     let bitrate = stream.qualities.first().map(|q| q.bitrate).unwrap_or(0);
     let fragment_url = stream.resolve_fragment_url(bitrate, start_time);
@@ -442,7 +444,9 @@ async fn llhls_and_smooth_serve_from_same_trunk() {
     let manifest = SmoothManifest::parse(&manifest_xml, test_harness::limits::smooth_limits())
         .expect("parse manifest");
     let stream = &manifest.streams[0];
-    let chunks = stream.enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN).expect("enumerate_chunks");
+    let chunks = stream
+        .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
+        .expect("enumerate_chunks");
     let (start_time, _) = chunks[0];
     let bitrate = stream.qualities.first().map(|q| q.bitrate).unwrap_or(0);
     let fragment_url = stream.resolve_fragment_url(bitrate, start_time);
@@ -522,7 +526,9 @@ async fn w13_fragment_tfxd_and_duration_match_manifest() {
         .iter()
         .find(|s| s.stream_type.name() == "video")
         .expect("video StreamIndex");
-    let chunks = video.enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN).expect("chunks");
+    let chunks = video
+        .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
+        .expect("chunks");
     assert!(
         chunks.len() >= 3,
         "need >= 3 chunks for a non-zero 2nd/3rd t: {chunks:?}"
@@ -657,7 +663,9 @@ async fn w13_real_multitrack_per_chunk_timeline_is_exact() {
     assert_eq!(manifest.streams.len(), 2, "video + audio StreamIndexes");
 
     for stream in &manifest.streams {
-        let chunks = stream.enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN).expect("chunks");
+        let chunks = stream
+            .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
+            .expect("chunks");
         assert!(
             chunks.len() >= 2,
             "{} track must have >= 2 chunks: {chunks:?}",
@@ -733,7 +741,9 @@ async fn w13_manifest_and_fragment_are_stable_across_a_window_slide() {
         .iter()
         .find(|s| s.stream_type.name() == "video")
         .expect("video");
-    let before_chunks = before_video.enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN).expect("chunks");
+    let before_chunks = before_video
+        .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
+        .expect("chunks");
     assert_eq!(before_chunks.len(), 1, "one segment, one chunk");
     let bitrate = before_video
         .qualities
@@ -767,7 +777,9 @@ async fn w13_manifest_and_fragment_are_stable_across_a_window_slide() {
         .iter()
         .find(|s| s.stream_type.name() == "video")
         .expect("video");
-    let after_chunks = after_video.enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN).expect("chunks");
+    let after_chunks = after_video
+        .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
+        .expect("chunks");
     assert_eq!(after_chunks.len(), 2, "two segments after the slide");
 
     // The surviving (first) chunk keeps its exact `t`/`d`.
@@ -913,7 +925,9 @@ async fn w13_one_segment_is_one_fragment() {
         .iter()
         .find(|s| s.stream_type.name() == "video")
         .expect("video StreamIndex");
-    let chunks = video.enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN).expect("chunks");
+    let chunks = video
+        .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
+        .expect("chunks");
     let bitrate = video.qualities.first().map(|q| q.bitrate).unwrap_or(0);
 
     // One video fragment per chunk, each carrying the whole segment's
@@ -1253,7 +1267,10 @@ async fn a_subtitle_track_is_advertised() {
         .unwrap_or_else(|| panic!("no text StreamIndex in:\n{manifest_xml}"));
     assert_eq!(text.subtype.as_deref(), Some("SUBT"));
     assert!(
-        !text.enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN).expect("chunks").is_empty(),
+        !text
+            .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
+            .expect("chunks")
+            .is_empty(),
         "the subtitle stream advertises its chunks"
     );
 }
@@ -1315,13 +1332,17 @@ async fn smooth_responses_carry_no_cache() {
             .expect("manifest carries Cache-Control"),
         NO_CACHE
     );
-    let manifest =
-        SmoothManifest::parse(&body_string(resp).await, test_harness::limits::smooth_limits())
-            .expect("manifest parses");
+    let manifest = SmoothManifest::parse(
+        &body_string(resp).await,
+        test_harness::limits::smooth_limits(),
+    )
+    .expect("manifest parses");
 
     let stream = &manifest.streams[0];
     let bitrate = stream.qualities.first().map(|q| q.bitrate).unwrap_or(0);
-    let (start, _) = stream.enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN).expect("chunks")[0];
+    let (start, _) = stream
+        .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
+        .expect("chunks")[0];
     let url = stream.resolve_fragment_url(bitrate, start);
     let resp = app
         .clone()
@@ -1374,7 +1395,9 @@ async fn a_fragment_outside_the_window_is_not_found() {
         .expect("manifest parses");
     let stream = &manifest.streams[0];
     let bitrate = stream.qualities[0].bitrate;
-    let chunks = stream.enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN).expect("chunks");
+    let chunks = stream
+        .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
+        .expect("chunks");
     let (last_start, last_duration) = chunks.last().copied().expect("a last chunk");
     let end = last_start.checked_add(last_duration).expect("the end fits");
     let outside = [
@@ -1459,7 +1482,9 @@ async fn concurrent_requests_all_succeed_and_agree() {
         .expect("parse manifest");
     let stream = &manifest.streams[0];
     let quality = &stream.qualities[0];
-    let (start, _) = stream.enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN).expect("chunks")[0];
+    let (start, _) = stream
+        .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
+        .expect("chunks")[0];
     let path = format!(
         "/cam/{}",
         stream.resolve_fragment_url(quality.bitrate, start)

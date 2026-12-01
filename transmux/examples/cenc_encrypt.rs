@@ -148,7 +148,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let log = transmux::segment_log::SegmentSummaryLog::with_capacity(
         transmux::segment_log::LogCapacity::Unbounded,
     );
-    let mpd = DashPackager::new(core::time::Duration::from_secs(2)).render(&pipeline.specs, &log)?;
+    let mpd =
+        DashPackager::new(core::time::Duration::from_secs(2)).render(&pipeline.specs, &log)?;
     let cp_line = mpd
         .lines()
         .find(|l| l.contains("ContentProtection"))

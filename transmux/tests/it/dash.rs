@@ -635,7 +635,10 @@ fn adaptation_sets_have_unique_ids_and_split_by_codec_family() {
 #[test]
 fn min_buffer_time_is_the_callers_value() {
     let media = demux_media();
-    for (secs, expected) in [(7u64, "minBufferTime=\"PT7S\""), (2, "minBufferTime=\"PT2S\"")] {
+    for (secs, expected) in [
+        (7u64, "minBufferTime=\"PT7S\""),
+        (2, "minBufferTime=\"PT2S\""),
+    ] {
         let pkg = DashPackager::new(core::time::Duration::from_secs(secs));
         let mpd = crate::packagers::dash(&pkg, &media).expect("package DASH MPD");
         assert!(mpd.contains(expected), "{expected} not in {mpd}");

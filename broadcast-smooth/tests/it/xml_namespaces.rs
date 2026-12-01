@@ -57,10 +57,7 @@ fn smooth_unbound_prefix_trailing_and_depth_are_rejected() {
     ));
 }
 
-fn tight(
-    mut limits: SmoothLimits,
-    change: impl FnOnce(&mut XmlLimits),
-) -> SmoothLimits {
+fn tight(mut limits: SmoothLimits, change: impl FnOnce(&mut XmlLimits)) -> SmoothLimits {
     change(&mut limits.xml);
     limits
 }

@@ -387,8 +387,11 @@ fn dash_mpd_and_smooth_manifest_carry_the_real_tracks() {
     for c in cases() {
         let media = demux(&c.layout);
         let codec = if c.webvtt { "wvtt" } else { "stpp" };
-        let mpd = crate::packagers::dash(&DashPackager::new(core::time::Duration::from_secs(2)), &media)
-            .unwrap_or_else(|e| panic!("{}: {e:?}", c.label));
+        let mpd = crate::packagers::dash(
+            &DashPackager::new(core::time::Duration::from_secs(2)),
+            &media,
+        )
+        .unwrap_or_else(|e| panic!("{}: {e:?}", c.label));
         assert!(mpd.contains("contentType=\"text\""), "{}: {mpd}", c.label);
         assert!(
             mpd.contains(&format!("codecs=\"{codec}\"")),

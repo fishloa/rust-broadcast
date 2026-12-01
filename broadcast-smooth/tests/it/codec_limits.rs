@@ -38,7 +38,10 @@ fn test_limits_admit_twice_the_codec_private_data_cap() {
 
 #[test]
 fn the_callers_hex_bound_is_what_is_enforced() {
-    assert_eq!(hex_decode("00112233", 8).unwrap(), vec![0, 0x11, 0x22, 0x33]);
+    assert_eq!(
+        hex_decode("00112233", 8).unwrap(),
+        vec![0, 0x11, 0x22, 0x33]
+    );
     assert_eq!(
         hex_decode("0011223344", 8).unwrap_err(),
         SmoothParseError::CodecPrivateDataTooLong { len: 10, max: 8 }

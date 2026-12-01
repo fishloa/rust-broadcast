@@ -366,7 +366,10 @@ async fn live_smooth_keeps_a_continuous_chunk_timeline() {
             .expect("the Manifest parses");
     let mut starts = Vec::new();
     for stream in &parsed.streams {
-        for (time, _duration) in stream.enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN).expect("Smooth chunk timeline") {
+        for (time, _duration) in stream
+            .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
+            .expect("Smooth chunk timeline")
+        {
             starts.push(time);
         }
     }

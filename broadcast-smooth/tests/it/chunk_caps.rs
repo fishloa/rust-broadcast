@@ -25,7 +25,7 @@ fn a_zero_length_run_between_equal_explicit_times_is_accepted() {
 
 #[test]
 fn one_run_of_exactly_the_cap_is_accepted() {
-        let chunks = single_stream(r#"<c d="1" r="100000"/>"#)
+    let chunks = single_stream(r#"<c d="1" r="100000"/>"#)
         .enumerate_chunks(TEST_MAX_CHUNK_RUN)
         .unwrap();
     assert_eq!(chunks.len(), 100_000);

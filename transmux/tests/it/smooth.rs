@@ -256,7 +256,9 @@ fn fragment_c_timeline() {
         // Expand the timeline (also exercises the bounded `r`-run expansion
         // path against real, non-adversarial input) and check the sum of
         // durations against the track total duration in TimeScale ticks.
-        let expanded = si.enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN).expect("enumerate_chunks");
+        let expanded = si
+            .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
+            .expect("enumerate_chunks");
         assert_eq!(expanded.len(), emitted);
         let sum_d: u64 = expanded.iter().map(|(_, d)| *d).sum();
         let media_ticks: u64 = track

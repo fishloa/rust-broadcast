@@ -1468,7 +1468,8 @@ impl DashStream {
             let mut packager = crate::ll_dash::LlDashPackager::new(
                 segment,
                 segment / LL_DASH_CHUNKS_PER_SEGMENT,
-                LL_DASH_LATENCY_TARGET, DASH_MIN_BUFFER_TIME,
+                LL_DASH_LATENCY_TARGET,
+                DASH_MIN_BUFFER_TIME,
                 availability_start_time_now(),
             )?;
             packager.base.dynamic = false;

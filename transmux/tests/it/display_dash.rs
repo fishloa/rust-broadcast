@@ -56,7 +56,13 @@ fn video_geometry_attrs(mpd: &str) -> (Option<String>, Vec<Option<String>>) {
 fn mpd_for(fixture: &str) -> Option<String> {
     let data = test_fixtures::require_bytes(fixture, "display_dash")?;
     let media = test_harness::collect::media_from_ts(&data).expect("demux fixture");
-    Some(crate::packagers::dash(&DashPackager::new(core::time::Duration::from_secs(2)), &media).expect("package DASH"))
+    Some(
+        crate::packagers::dash(
+            &DashPackager::new(core::time::Duration::from_secs(2)),
+            &media,
+        )
+        .expect("package DASH"),
+    )
 }
 
 #[test]

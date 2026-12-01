@@ -6,9 +6,7 @@
 
 use broadcast_common::bounded::{Limit, read_file_bounded_string};
 use broadcast_common::xml_chars::XmlLimits;
-use broadcast_smooth::{
-    C, SmoothLimits, SmoothManifest, StreamIndex, StreamType,
-};
+use broadcast_smooth::{C, SmoothLimits, SmoothManifest, StreamIndex, StreamType};
 
 const MAX_MANIFEST_BYTES: usize = 4 << 20;
 

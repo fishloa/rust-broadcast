@@ -397,7 +397,10 @@ fn a_public_function_taking_a_whole_input_is_caught() {
     assert!(scan_text("pub fn parse(bytes: &[u8]) -> Self {}\n", true).is_empty());
     assert!(scan_text("pub fn new(request_ts: &[u8]) -> Self {}\n", true).is_empty());
     let gated = "#[cfg(any(test, feature = \"test-support\"))]\npub fn run_all(ts: &[u8]) {}\n";
-    assert!(scan_text(gated, true).is_empty(), "the test-support gate is test code");
+    assert!(
+        scan_text(gated, true).is_empty(),
+        "the test-support gate is test code"
+    );
     let other = "#[cfg(feature = \"std\")]\npub fn run_all(ts: &[u8]) {}\n";
     assert!(!scan_text(other, true).is_empty());
     assert!(scan_text("fn private(source: &[u8]) {}\n", true).is_empty());

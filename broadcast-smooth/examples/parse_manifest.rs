@@ -55,7 +55,9 @@ fn main() {
                 quality.codec_private_data.len()
             );
         }
-        let chunks = stream.enumerate_chunks(LIMITS.max_chunk_run).expect("bounded chunk timeline");
+        let chunks = stream
+            .enumerate_chunks(LIMITS.max_chunk_run)
+            .expect("bounded chunk timeline");
         println!("    {} fragments", chunks.len());
     }
 

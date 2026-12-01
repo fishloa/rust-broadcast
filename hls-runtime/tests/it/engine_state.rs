@@ -3,12 +3,10 @@
 //! preload-hint prefetch, driven purely through the public API.
 use broadcast_hls::MediaSequence;
 use broadcast_net::abr::Variant;
+use broadcast_net::abr::{Policy as VariantPolicy, choose_variant};
 use broadcast_net::range::ByteSpan;
 use core::num::NonZeroU64;
-use hls_runtime::client::{
-    Action, HlsClient, HlsClientConfig, Output, ResourceId,
-};
-use broadcast_net::abr::{Policy as VariantPolicy, choose_variant};
+use hls_runtime::client::{Action, HlsClient, HlsClientConfig, Output, ResourceId};
 use url::Url;
 
 const URL: &str = "http://origin/live/media.m3u8";

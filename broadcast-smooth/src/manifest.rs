@@ -1389,7 +1389,9 @@ mod tests {
         let xml = r#"<SmoothStreamingMedia MajorVersion="2" MinorVersion="0" TimeScale="100"><StreamIndex Type="video" Url="u"><QualityLevel Index="0" Bitrate="1" FourCC="H264"/><c t="0" d="100" r="0"/></StreamIndex></SmoothStreamingMedia>"#;
         let m = SmoothManifest::parse(xml, test_limits()).unwrap();
         assert!(matches!(
-            m.streams[0].enumerate_chunks(TEST_MAX_CHUNK_RUN).unwrap_err(),
+            m.streams[0]
+                .enumerate_chunks(TEST_MAX_CHUNK_RUN)
+                .unwrap_err(),
             SmoothParseError::InvalidRepeatCount { r: 0 }
         ));
     }
@@ -1409,7 +1411,9 @@ mod tests {
         let xml = r#"<SmoothStreamingMedia MajorVersion="2" MinorVersion="0" TimeScale="100"><StreamIndex Type="video" Url="u"><QualityLevel Index="0" Bitrate="1" FourCC="H264"/><c t="0"/></StreamIndex></SmoothStreamingMedia>"#;
         let m = SmoothManifest::parse(xml, test_limits()).unwrap();
         assert!(matches!(
-            m.streams[0].enumerate_chunks(TEST_MAX_CHUNK_RUN).unwrap_err(),
+            m.streams[0]
+                .enumerate_chunks(TEST_MAX_CHUNK_RUN)
+                .unwrap_err(),
             SmoothParseError::MissingDuration { index: 0 }
         ));
     }
@@ -1419,7 +1423,9 @@ mod tests {
         let xml = r#"<SmoothStreamingMedia MajorVersion="2" MinorVersion="0" TimeScale="100"><StreamIndex Type="video" Url="u"><QualityLevel Index="0" Bitrate="1" FourCC="H264"/><c t="100"/><c t="50" d="10"/></StreamIndex></SmoothStreamingMedia>"#;
         let m = SmoothManifest::parse(xml, test_limits()).unwrap();
         assert!(matches!(
-            m.streams[0].enumerate_chunks(TEST_MAX_CHUNK_RUN).unwrap_err(),
+            m.streams[0]
+                .enumerate_chunks(TEST_MAX_CHUNK_RUN)
+                .unwrap_err(),
             SmoothParseError::NonMonotonicTime { .. }
         ));
     }
@@ -1442,7 +1448,9 @@ mod tests {
             r#"<c t="200" d="100"/><c t="100" d="100"/>"#,
         ] {
             assert_eq!(
-                single_stream(chunks).enumerate_chunks(TEST_MAX_CHUNK_RUN).unwrap_err(),
+                single_stream(chunks)
+                    .enumerate_chunks(TEST_MAX_CHUNK_RUN)
+                    .unwrap_err(),
                 SmoothParseError::NonMonotonicTime { index: 1 },
                 "{chunks}"
             );
@@ -1530,7 +1538,9 @@ mod tests {
             </StreamIndex>
         </SmoothStreamingMedia>"#;
         let m = SmoothManifest::parse(xml, test_limits()).expect("XML shape itself parses");
-        let err = m.streams[0].enumerate_chunks(TEST_MAX_CHUNK_RUN).unwrap_err();
+        let err = m.streams[0]
+            .enumerate_chunks(TEST_MAX_CHUNK_RUN)
+            .unwrap_err();
         assert!(matches!(err, SmoothParseError::ChunkRunTooLong { .. }));
     }
 

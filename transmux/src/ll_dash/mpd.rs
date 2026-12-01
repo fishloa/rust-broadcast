@@ -243,7 +243,8 @@ mod tests {
         let packager = LlDashPackager::new(
             Duration::from_secs(4),
             Duration::from_secs(1),
-            Duration::from_secs(3), Duration::from_secs(2),
+            Duration::from_secs(3),
+            Duration::from_secs(2),
             "2026-01-01T00:00:00Z",
         )
         .unwrap();
@@ -269,7 +270,8 @@ mod tests {
         let packager = LlDashPackager::new(
             Duration::from_secs(4),
             Duration::from_secs(1),
-            Duration::from_secs(3), Duration::from_secs(2),
+            Duration::from_secs(3),
+            Duration::from_secs(2),
             "2026-01-01T00:00:00Z",
         )
         .unwrap()

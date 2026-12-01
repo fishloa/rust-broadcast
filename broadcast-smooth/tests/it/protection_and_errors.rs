@@ -133,7 +133,8 @@ fn parse_error_display_pins_every_remaining_variant() {
         SmoothParseError::CodecPrivateDataTooLong {
             len: 70_000,
             max: 65_536
-        }.to_string(),
+        }
+        .to_string(),
         "CodecPrivateData hex length 70000 exceeds max 65536"
     );
     assert_eq!(

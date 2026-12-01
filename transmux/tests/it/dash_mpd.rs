@@ -497,7 +497,11 @@ fn dynamic_mpd_without_publish_time_is_rejected() {
 #[test]
 fn static_mpd_needs_no_publish_time() {
     let media = demux_media();
-    let xml = crate::packagers::dash(&DashPackager::new(core::time::Duration::from_secs(2)), &media).expect("static MPD");
+    let xml = crate::packagers::dash(
+        &DashPackager::new(core::time::Duration::from_secs(2)),
+        &media,
+    )
+    .expect("static MPD");
     assert!(!parse_xml(&xml).has_attr("publishTime"));
 }
 
@@ -507,7 +511,8 @@ fn ll_dash_without_publish_time_is_rejected() {
     let pkg = transmux::ll_dash::LlDashPackager::new(
         Duration::from_secs(2),
         Duration::from_millis(500),
-        Duration::from_secs(3), core::time::Duration::from_secs(2),
+        Duration::from_secs(3),
+        core::time::Duration::from_secs(2),
         "2024-01-01T00:00:00Z",
     )
     .expect("packager");
@@ -530,7 +535,8 @@ fn ll_dash_with_publish_time_carries_it() {
     let mut pkg = transmux::ll_dash::LlDashPackager::new(
         Duration::from_secs(2),
         Duration::from_millis(500),
-        Duration::from_secs(3), core::time::Duration::from_secs(2),
+        Duration::from_secs(3),
+        core::time::Duration::from_secs(2),
         "2024-01-01T00:00:00Z",
     )
     .expect("packager");

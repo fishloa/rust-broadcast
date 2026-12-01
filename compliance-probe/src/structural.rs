@@ -54,8 +54,7 @@ pub fn run_structural_checks(window: &[u8], max_findings: usize) -> Report {
     for packet in window.chunks_exact(mpeg_ts::ts::TS_PACKET_SIZE) {
         declared.feed(packet);
     }
-    let mut runner =
-        media_doctor::DiagnosticRunner::new(&checks, &declared.finish(), report.cap());
+    let mut runner = media_doctor::DiagnosticRunner::new(&checks, &declared.finish(), report.cap());
     for packet in window.chunks_exact(mpeg_ts::ts::TS_PACKET_SIZE) {
         runner.feed(packet);
     }
