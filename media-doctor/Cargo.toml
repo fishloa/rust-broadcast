@@ -31,7 +31,6 @@ mpeg-ts          = { path = "../mpeg-ts", version = "0.10.0", default-features =
 dvb-si           = { path = "../dvb-si", version = "16.0.0", default-features = false, features = ["ts"] }
 dvb-conformance  = { path = "../dvb-conformance", version = "16.0.0", default-features = false }
 scte35-splice    = { path = "../scte35-splice", version = "8.0.0", default-features = false }
-timed-metadata   = { path = "../timed-metadata", version = "0.12.0", default-features = false }
 transmux         = { path = "../transmux", version = "0.33.0", default-features = false }
 isobmff          = { path = "../isobmff", version = "0.1.0", default-features = false }
 # The opaque sample bytes a plug-in reports back (the same crate `transmux`

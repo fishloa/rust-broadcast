@@ -2417,7 +2417,6 @@ dependencies = [
  "test-alloc",
  "test-fixtures",
  "test-harness",
- "timed-metadata",
  "tokio",
  "tokio-util",
  "transmux",
