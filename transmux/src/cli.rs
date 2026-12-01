@@ -38,8 +38,8 @@ use crate::dash::DashPackager;
 use crate::data_identity::{DataIdentityMap, DataIdentityStage};
 use crate::flv::{FlvError, FlvMuxStage};
 use crate::flv_stream::StreamingFlvDemux;
-use crate::ll_hls::{LlHlsSegmenter, LlHlsStageOutput};
 use crate::ir::{CodecConfig, DataCarriage, DataIdentity, DemuxEvent, Sample, TrackSpec};
+use crate::ll_hls::{LlHlsSegmenter, LlHlsStageOutput};
 use crate::matroska_demux::{IR_TIMESCALE, MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
 use crate::media::{CmafMuxStage, FragmentCut};
 use crate::mkv_mux::MkvMuxStage;
@@ -647,7 +647,9 @@ pub enum CliError {
     ProgressiveNeedsSeekableOutput,
     /// A manifest's media segments are files written beside the manifest, so
     /// the manifest itself cannot go to standard output.
-    #[error("an HLS/DASH/Smooth manifest needs a file output path; its segments are written beside it")]
+    #[error(
+        "an HLS/DASH/Smooth manifest needs a file output path; its segments are written beside it"
+    )]
     ManifestToStdout,
     /// [`run_seekable_with`] was given a progressive output, which replays the
     /// input against a recorded sample plan and so cannot take a transform.
@@ -1117,7 +1119,9 @@ impl CliStream {
                 }
                 Kind::Flv(Box::new(stage))
             }
-            OutputFormat::Smooth => Kind::Smooth(Box::new(SmoothStream::new(&specs, opts.segment_duration)?)),
+            OutputFormat::Smooth => {
+                Kind::Smooth(Box::new(SmoothStream::new(&specs, opts.segment_duration)?))
+            }
             OutputFormat::LlHls => {
                 let target = Duration::from_secs(u64::from(opts.segment_duration.max(1)));
                 let part_target = LL_HLS_PART_TARGET.min(target);
@@ -1331,11 +1335,8 @@ impl CliStream {
                 while let Some(output) = stream.segmenter.poll() {
                     match output {
                         LlHlsStageOutput::Part(part) => {
-                            let name = format!(
-                                "seg{}.{}.m4s",
-                                part.segment_seq,
-                                part.part_index.value()
-                            );
+                            let name =
+                                format!("seg{}.{}.m4s", part.segment_seq, part.part_index.value());
                             emit.side(&name, &part.bytes)?;
                             stream.open_parts.push(
                                 broadcast_hls::PartSpec::new(

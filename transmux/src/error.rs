@@ -476,6 +476,17 @@ pub enum Error {
         codec: &'static str,
     },
 
+    /// A track's codec has no Smooth Streaming description: the manifest
+    /// carries H.264 video, AAC-LC audio and ISOBMFF `stpp`/`wvtt` subtitles
+    /// only (MS-SSTR §2.2.2.5).
+    #[error(
+        "codec {codec} has no Smooth Streaming carriage in this crate (only H.264, AAC-LC and stpp/wvtt subtitles)"
+    )]
+    UnsupportedSmoothCodec {
+        /// The codec name (e.g. `"HEVC"`, `"AC-3"`).
+        codec: &'static str,
+    },
+
     /// A [`TsMuxStage`](crate::TsMuxStage) was given tracks of which none has a
     /// transport-stream carriage this crate implements. `codec` names the first
     /// refused track's codec and `reason` why no carriage exists for it (an

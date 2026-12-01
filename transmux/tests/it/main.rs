@@ -344,6 +344,7 @@ mod xml;
 mod xml_escaping;
 
 mod bitstream_damage;
+mod cli_matrix;
 mod cli_stream;
 mod demux_timeline_break;
 mod interleave;

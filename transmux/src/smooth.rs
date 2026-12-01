@@ -327,16 +327,18 @@ impl SmoothPackager {
 fn stream_ordinals(types: impl Iterator<Item = SmoothStreamType>) -> Vec<usize> {
     let mut seen: Vec<(SmoothStreamType, usize)> = Vec::new();
     types
-        .map(|stream_type| match seen.iter_mut().find(|(kind, _)| *kind == stream_type) {
-            Some((_, count)) => {
-                *count += 1;
-                *count
-            }
-            None => {
-                seen.push((stream_type, FIRST_STREAM_ORDINAL));
-                FIRST_STREAM_ORDINAL
-            }
-        })
+        .map(
+            |stream_type| match seen.iter_mut().find(|(kind, _)| *kind == stream_type) {
+                Some((_, count)) => {
+                    *count += 1;
+                    *count
+                }
+                None => {
+                    seen.push((stream_type, FIRST_STREAM_ORDINAL));
+                    FIRST_STREAM_ORDINAL
+                }
+            },
+        )
         .collect()
 }
 
@@ -534,7 +536,7 @@ pub fn to_smooth_ticks(ticks: u64, media_timescale: broadcast_core::timescale::T
 /// builds `CodecConfig::Avc` with width and height `0`), AAC audio its
 /// `AudioSpecificConfig` and reported channel count, and a subtitle track
 /// re-muxed from an ISOBMFF `stpp`/`wvtt` sample entry its sample-format FourCC.
-/// Every other codec is [`Error::InvalidInput`].
+/// Every other codec is [`Error::UnsupportedSmoothCodec`].
 pub fn resolve_codec(config: &CodecConfig) -> Result<SmoothCodec> {
     match config {
         CodecConfig::Avc { config, .. } => {
@@ -599,9 +601,9 @@ pub fn resolve_codec(config: &CodecConfig) -> Result<SmoothCodec> {
                 channels: None,
             })
         }
-        _ => Err(Error::InvalidInput(
-            "Smooth Streaming supports only H.264 video, AAC-LC audio and ISOBMFF (stpp/wvtt) subtitles",
-        )),
+        other => Err(Error::UnsupportedSmoothCodec {
+            codec: other.name(),
+        }),
     }
 }
 
