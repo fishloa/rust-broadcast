@@ -534,16 +534,6 @@ const VIDEO_TIMESCALE: Timescale = broadcast_core::timescale!(crate::rtp::VIDEO_
 /// Samples per AAC access unit (ISO/IEC 14496-3 — one frame = 1024 samples).
 const AAC_SAMPLES_PER_FRAME: u32 = 1024;
 
-/// 33-bit PTS/DTS modulus, for wrap-around unrolling (§2.4.3.7, 90 kHz clock).
-/// Alias for [`broadcast_common::clock33::WRAP_33BIT`] — the actual
-/// wrap-correction math (below, [`WrapState`]) is delegated there so a fix
-/// reaches every 33-bit clock consumer in the workspace, not just this one.
-const TS_WRAP: u64 = broadcast_common::clock33::WRAP_33BIT;
-
-/// Mask of the 33-bit PTS/DTS field — [`TS_WRAP`] minus one, for reducing a
-/// modular difference back onto the wire clock (§2.4.3.7).
-const TS_WRAP_MASK: u64 = TS_WRAP - 1;
-
 /// Largest observed inter-access-unit step (90 kHz ticks) still believed to be
 /// a frame period when interpolating an unstamped PES (§2.4.2.6, r04-W48) and
 /// when lifting a decode timeline at a signalled discontinuity.
@@ -1132,8 +1122,8 @@ fn to_ticks(uw: i128) -> i64 {
 /// demux (issue #556 successor — media plane step 2c).
 fn ts_provenance(dts: i64, pts: i64) -> Provenance {
     Provenance {
-        wire_dts: Some((dts as u64) % TS_WRAP),
-        wire_pts: Some((pts as u64) % TS_WRAP),
+        wire_dts: Some(broadcast_common::clock33::PTS_SPACE.reduce(dts.cast_unsigned())),
+        wire_pts: Some(broadcast_common::clock33::PTS_SPACE.reduce(pts.cast_unsigned())),
     }
 }
 
@@ -4406,7 +4396,7 @@ fn on_completed_pes(
         if let Some(prev) = stream.last_stamped_dts
             && !stream.pending_rebase
         {
-            let span = dts.wrapping_sub(prev) & TS_WRAP_MASK;
+            let span = broadcast_common::clock33::wrapping_forward_distance(prev, dts);
             let periods = stream.units_since_stamped.saturating_add(1);
             let period = span / periods;
             // Feed the window with every *plausible* step and take the median:
@@ -4440,8 +4430,8 @@ fn on_completed_pes(
         // timeline.
         let step = stream.frame_period.unwrap_or(0);
         stream.units_since_stamped = stream.units_since_stamped.saturating_add(1);
-        let pts = stream.fallback.0.wrapping_add(step) & TS_WRAP_MASK;
-        let dts = stream.fallback.1.wrapping_add(step) & TS_WRAP_MASK;
+        let pts = broadcast_common::clock33::add(stream.fallback.0, step);
+        let dts = broadcast_common::clock33::add(stream.fallback.1, step);
         stream.fallback = (pts, dts);
         (pts, dts)
     } else {
@@ -6861,6 +6851,16 @@ impl Stage for StreamingTsDemux {
 
 #[cfg(test)]
 pub(crate) mod tests {
+
+    #[test]
+    fn a_stamp_exactly_half_the_clock_ahead_unwraps_forward() {
+        let half = broadcast_common::clock33::WRAP_33BIT_HALF;
+        assert_eq!(unwrap_ts(100, 100, 100 + half), i128::from(100 + half));
+        assert_eq!(
+            unwrap_ts(i128::from(100 + half), 100 + half, 100),
+            i128::from(100 + 2 * half)
+        );
+    }
     use super::*;
     use crate::ir::DataIdentity;
     use broadcast_bitstream::MpegAudioFrameHeader;
@@ -16110,7 +16110,10 @@ pub(crate) mod tests {
             .expect("feed");
         while demux.poll_event().is_some() {}
         let stream = demux.streams.get_mut(&ES_PID_UNDER_TEST).expect("stream");
-        stream.fallback = (TS_WRAP - 10, TS_WRAP - 10);
+        stream.fallback = (
+            broadcast_common::clock33::WRAP_33BIT - 10,
+            broadcast_common::clock33::WRAP_33BIT - 10,
+        );
         stream.frame_period = Some(20);
         stream.has_any = true;
         stream.last_stamped_dts = None;
@@ -16128,7 +16131,7 @@ pub(crate) mod tests {
         )
         .expect("unstamped");
         assert_eq!(stream.fallback.0, 10, "prev + step mod 2^33");
-        assert!(stream.fallback.0 < TS_WRAP);
+        assert!(stream.fallback.0 < broadcast_common::clock33::WRAP_33BIT);
     }
 
     // ── audit 22 round 2: probe limits and E-AC-3 probe helpers ────────────

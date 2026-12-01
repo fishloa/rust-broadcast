@@ -81,7 +81,7 @@ use mpeg_ps::private_stream::{PrivateStream1Header, SubstreamId};
 use mpeg_ps::{PsEvent, PsScanner};
 
 /// The PES scanner bounds [`PsDemuxLimits::scanner`] carries.
-pub use mpeg_ps::PsLimits;
+pub use mpeg_ps::{MAX_PES_BYTES, PsLimits};
 
 use crate::TrackId;
 use crate::demux_damage;
@@ -1839,6 +1839,16 @@ mod wrap_tests {
 
     const WRAP: u64 = broadcast_common::clock33::WRAP_33BIT;
 
+    #[test]
+    fn a_stamp_exactly_half_the_clock_ahead_resolves_forward() {
+        let half = broadcast_common::clock33::WRAP_33BIT_HALF;
+        let mut stream = Stream::new(Codec::Video, Body::VideoProbe(Vec::new()));
+        stream.push_stamp(0, Some(90_000), Some(90_000));
+        stream.push_stamp(10, Some(90_000 + half), Some(90_000 + half));
+        assert_eq!(stream.take_stamp(0).0, Some(90_000));
+        assert_eq!(stream.take_stamp(10).0, Some(i128::from(90_000 + half)));
+    }
+
     /// PS stamps straddling 2^33 (ISO/IEC 13818-1 §2.4.3.7): PTS 2^33-90000,
     /// then 90000 (one wrap, +180000 ticks), then a B-frame style backward
     /// dip back across the wrap (2^33-45000) must unroll monotonically /
@@ -2372,7 +2382,15 @@ mod private1_tests {
 /// The bounds the in-crate tests run with: the values the `transmux` CLI uses.
 #[cfg(test)]
 fn test_limits() -> PsDemuxLimits {
-    PsDemuxLimits::new(1 << 20, 4096, 256 << 20, 64 << 20, PsLimits::new())
+    PsDemuxLimits::new(
+        1 << 20,
+        4096,
+        256 << 20,
+        64 << 20,
+        PsLimits {
+            max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
+        },
+    )
 }
 
 #[cfg(test)]
@@ -2383,7 +2401,15 @@ mod unit_limit_tests {
     /// it is dropped and reported, not fatal.
     #[test]
     fn an_h264_unit_past_the_caller_bound_is_dropped_and_reported() {
-        let limits = PsDemuxLimits::new(1 << 20, 4096, 256 << 20, 64, PsLimits::new());
+        let limits = PsDemuxLimits::new(
+            1 << 20,
+            4096,
+            256 << 20,
+            64,
+            PsLimits {
+                max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
+            },
+        );
         let mut stream = Stream::new(
             Codec::Video,
             Body::H264(H264State::new(limits.max_unit_bytes)),

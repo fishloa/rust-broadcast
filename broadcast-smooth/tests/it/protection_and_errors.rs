@@ -9,7 +9,7 @@ fn the_first_protection_element_wins() {
         <Protection><ProtectionHeader SystemID="first">AAA</ProtectionHeader></Protection>
         <Protection><ProtectionHeader SystemID="second">BBB</ProtectionHeader></Protection>
     </SmoothStreamingMedia>"#;
-    let m = SmoothManifest::parse(xml).unwrap();
+    let m = SmoothManifest::parse(xml, crate::test_limits()).unwrap();
     assert_eq!(m.protection.unwrap().header.unwrap(), "AAA");
 }
 
@@ -19,7 +19,7 @@ fn a_non_protection_sibling_does_not_replace_the_protection() {
         <Protection><ProtectionHeader SystemID="only">AAA</ProtectionHeader></Protection>
         <StreamIndex Type="video" Url="u"><QualityLevel Index="0" Bitrate="1" FourCC="H264"/></StreamIndex>
     </SmoothStreamingMedia>"#;
-    let m = SmoothManifest::parse(xml).unwrap();
+    let m = SmoothManifest::parse(xml, crate::test_limits()).unwrap();
     assert_eq!(m.protection.unwrap().header.unwrap(), "AAA");
     assert_eq!(m.streams.len(), 1);
 }
@@ -32,14 +32,17 @@ fn the_first_protection_header_child_wins() {
             <ProtectionHeader SystemID="second">BBB</ProtectionHeader>
         </Protection>
     </SmoothStreamingMedia>"#;
-    let m = SmoothManifest::parse(xml).unwrap();
+    let m = SmoothManifest::parse(xml, crate::test_limits()).unwrap();
     assert_eq!(m.protection.unwrap().header.unwrap(), "AAA");
 }
 
 #[test]
 fn malformed_xml_reports_the_reader_position_and_message() {
-    let err =
-        SmoothManifest::parse("<SmoothStreamingMedia><a></SmoothStreamingMedia>").unwrap_err();
+    let err = SmoothManifest::parse(
+        "<SmoothStreamingMedia><a></SmoothStreamingMedia>",
+        crate::test_limits(),
+    )
+    .unwrap_err();
     assert_eq!(
         err,
         SmoothParseError::Xml {
@@ -141,7 +144,7 @@ fn parse_error_display_pins_every_remaining_variant() {
 }
 
 fn declares_protection(xml: &str) -> bool {
-    SmoothManifest::parse(xml).is_ok_and(|m| m.protection.is_some())
+    SmoothManifest::parse(xml, crate::test_limits()).is_ok_and(|m| m.protection.is_some())
 }
 
 #[test]

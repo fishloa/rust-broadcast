@@ -12,8 +12,11 @@
 use std::path::PathBuf;
 
 use broadcast_common::bounded::{Limit, read_file_bounded, read_file_bounded_string};
+use broadcast_common::xml_chars::XmlLimits;
 use broadcast_core::stage::Instant;
-use smooth_runtime::{Action, FetchFailure, Output, SmoothClient, SmoothClientConfig};
+use smooth_runtime::{
+    Action, FetchFailure, Output, SmoothClient, SmoothClientConfig, SmoothTuning,
+};
 
 /// The example's microsecond clock as the client's `now`.
 fn now(us: u64) -> Instant {
@@ -51,6 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         format!("{ORIGIN}Manifest"),
         core::num::NonZeroUsize::MAX,
         isobmff_limits(),
+        tuning(),
     )
     .with_live_join_fragments(look_ahead);
     let mut client = SmoothClient::new(config);
@@ -127,5 +131,26 @@ fn isobmff_limits() -> isobmff::Limits {
         max_resync_scan_bytes: 1 << 20,
         max_mdat_ranges_per_fragment: 1 << 10,
         max_top_level_boxes: 1 << 16,
+    }
+}
+
+fn tuning() -> SmoothTuning {
+    SmoothTuning {
+        manifest_xml: XmlLimits {
+            max_bytes: 4 << 20,
+            max_depth: 32,
+            max_elements: 100_000,
+            max_attribute_bytes: 128 * 1024,
+            max_attributes: 256,
+        },
+        live_join_fragments: 2,
+        max_fragment_failures: 5,
+        max_manifest_failures: 5,
+        max_refresh_misses: 5,
+        max_held_bytes: 32 << 20,
+        max_fragment_bytes: 16 << 20,
+        max_plan_len: 10_000,
+        refresh_min: std::time::Duration::from_millis(500),
+        refresh_max: std::time::Duration::from_secs(5),
     }
 }

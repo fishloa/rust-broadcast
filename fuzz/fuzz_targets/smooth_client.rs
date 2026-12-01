@@ -63,6 +63,24 @@ fuzz_target!(|data: &[u8]| {
             "http://localhost/Manifest",
             core::num::NonZeroUsize::MAX,
             isobmff_limits::base(),
+            smooth_runtime::SmoothTuning {
+                manifest_xml: broadcast_common::xml_chars::XmlLimits {
+                    max_bytes: 4 << 20,
+                    max_depth: 32,
+                    max_elements: 100_000,
+                    max_attribute_bytes: 128 * 1024,
+                    max_attributes: 256,
+                },
+                live_join_fragments: 2,
+                max_fragment_failures: 5,
+                max_manifest_failures: 5,
+                max_refresh_misses: 5,
+                max_held_bytes: 32 << 20,
+                max_fragment_bytes: 16 << 20,
+                max_plan_len: 10_000,
+                refresh_min: core::time::Duration::from_millis(500),
+                refresh_max: core::time::Duration::from_secs(5),
+            },
         )
         .with_manifest_url(url),
     );

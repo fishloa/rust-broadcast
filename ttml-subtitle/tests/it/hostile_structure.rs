@@ -14,7 +14,7 @@ fn wrap(inner: &str) -> String {
 }
 
 fn parse(xml: &str) -> Document {
-    Document::parse_str(xml).unwrap_or_else(|e| panic!("parse: {e}\n{xml}"))
+    Document::parse_str(xml, crate::test_limits()).unwrap_or_else(|e| panic!("parse: {e}\n{xml}"))
 }
 
 fn first_p(doc: &Document) -> &ttml_subtitle::PElement {
@@ -68,7 +68,10 @@ fn skipped_br_content_does_not_swallow_a_sibling() {
 fn doctype_inside_skipped_element_is_rejected() {
     let xml = wrap("<body><div><p><br><!DOCTYPE foo></br></p></div></body>");
     assert!(
-        matches!(Document::parse_str(&xml), Err(Error::XmlParse(_))),
+        matches!(
+            Document::parse_str(&xml, crate::test_limits()),
+            Err(Error::XmlParse(_))
+        ),
         "DOCTYPE inside a skipped element must be refused"
     );
 }
@@ -78,7 +81,7 @@ fn eof_inside_a_skipped_element_is_an_error() {
     let xml = format!(r#"<tt xmlns="{NS_TT}"><body><div><p><br>"#);
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(Document::parse_str(&xml));
+        let _ = tx.send(Document::parse_str(&xml, crate::test_limits()));
     });
     let result = rx
         .recv_timeout(Duration::from_secs(5))
@@ -101,7 +104,7 @@ fn trailing_comment_and_pi_after_root_are_allowed() {
 #[test]
 fn second_root_element_is_rejected() {
     let xml = format!(r#"<tt xmlns="{NS_TT}"><body/></tt><tt xmlns="{NS_TT}"><body/></tt>"#);
-    match Document::parse_str(&xml) {
+    match Document::parse_str(&xml, crate::test_limits()) {
         Err(Error::XmlParse(message)) => {
             assert!(
                 message.contains("more than one root element"),
@@ -115,7 +118,10 @@ fn second_root_element_is_rejected() {
 #[test]
 fn character_data_before_the_root_is_rejected() {
     let xml = format!(r#"noise<tt xmlns="{NS_TT}"><body/></tt>"#);
-    assert!(matches!(Document::parse_str(&xml), Err(Error::XmlParse(_))));
+    assert!(matches!(
+        Document::parse_str(&xml, crate::test_limits()),
+        Err(Error::XmlParse(_))
+    ));
 }
 
 #[test]
@@ -133,7 +139,7 @@ fn skip_over_a_deep_wrapper_unknown_still_finds_the_tt() {
 #[test]
 fn doctype_after_a_semantic_error_takes_precedence() {
     let xml = r#"<tt xmlns="urn:not-tt"><!DOCTYPE foo></tt>"#;
-    match Document::parse_str(xml) {
+    match Document::parse_str(xml, crate::test_limits()) {
         Err(Error::XmlParse(message)) => {
             assert!(message.contains("DOCTYPE"), "unexpected message: {message}");
         }

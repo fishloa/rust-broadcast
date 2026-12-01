@@ -80,7 +80,9 @@ fn whole_buffer_units(data: &[u8]) -> Vec<Unit> {
 
 /// What the scanner sees when fed `chunk`-sized pieces.
 fn scanner_units(data: &[u8], chunk: usize) -> Vec<Unit> {
-    let mut scanner = PsScanner::new(PsLimits::new());
+    let mut scanner = PsScanner::new(PsLimits {
+        max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
+    });
     let mut units = Vec::new();
     for piece in data.chunks(chunk) {
         scanner.feed(piece);
@@ -88,7 +90,11 @@ fn scanner_units(data: &[u8], chunk: usize) -> Vec<Unit> {
             units.push(unit(event));
         }
         assert!(
-            scanner.buffered_len() <= PsLimits::new().max_pes_bytes,
+            scanner.buffered_len()
+                <= PsLimits {
+                    max_pes_bytes: mpeg_ps::MAX_PES_BYTES
+                }
+                .max_pes_bytes,
             "the scanner held more than one bounded PES"
         );
     }

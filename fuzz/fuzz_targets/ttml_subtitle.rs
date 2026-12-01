@@ -2,6 +2,14 @@
 
 use libfuzzer_sys::fuzz_target;
 
+const XML_LIMITS: broadcast_common::xml_chars::XmlLimits = broadcast_common::xml_chars::XmlLimits {
+    max_bytes: 64 << 20,
+    max_depth: 128,
+    max_elements: 2_000_000,
+    max_attribute_bytes: 64 * 1024,
+    max_attributes: 256,
+};
+
 fuzz_target!(|data: &[u8]| {
     // Cap input to 256 KiB to prevent OOM from deeply nested XML
     if data.len() > test_fixtures::fuzz::INPUT_CAP_256K {
@@ -10,6 +18,6 @@ fuzz_target!(|data: &[u8]| {
     // XML must be valid UTF-8; skip non-UTF-8 input
     if let Ok(xml) = core::str::from_utf8(data) {
         // Parse and validate — must not panic
-        let _ = ttml_subtitle::Document::parse_str(xml);
+        let _ = ttml_subtitle::Document::parse_str(xml, XML_LIMITS);
     }
 });

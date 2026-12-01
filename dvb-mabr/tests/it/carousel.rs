@@ -26,7 +26,8 @@ fn parsed_document() -> MulticastServerConfiguration {
   </MulticastSession>
 </MulticastServerConfiguration>"#
     );
-    let parsed = MulticastServerConfiguration::parse_str(&xml).expect("parse base document");
+    let parsed = MulticastServerConfiguration::parse_str(&xml, crate::test_limits())
+        .expect("parse base document");
     assert_eq!(
         parsed.sessions[0].transport_sessions[0]
             .object_carousel
@@ -54,7 +55,8 @@ fn round_trip_carousel(carousel: ObjectCarousel, child_markup: &str) {
         out.contains(child_markup),
         "the writer dropped the carousel's children ({child_markup} missing):\n{out}"
     );
-    let reparsed = MulticastServerConfiguration::parse_str(&out).expect("re-parse");
+    let reparsed =
+        MulticastServerConfiguration::parse_str(&out, crate::test_limits()).expect("re-parse");
     let got = reparsed.sessions[0].transport_sessions[0]
         .object_carousel
         .clone()

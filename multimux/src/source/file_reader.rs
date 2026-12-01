@@ -605,7 +605,9 @@ fn file_stream_limits(total_len: u64) -> FileStreamLimits {
             FILE_PS_HELD_SAMPLES,
             FILE_PS_HELD_BYTES,
             FILE_PS_MAX_ACCESS_UNIT_BYTES,
-            transmux::ps_demux::PsLimits::new(),
+            transmux::ps_demux::PsLimits {
+                max_pes_bytes: transmux::ps_demux::MAX_PES_BYTES,
+            },
         ),
     }
 }
@@ -679,18 +681,9 @@ async fn read_at(
         .await
         .map_err(|source| read_error(path, source))?;
     let mut buffer = Vec::new();
-    let mut chunk = vec![0u8; FILE_READ_CHUNK];
-    while buffer.len() < len {
-        let want = chunk.len().min(len - buffer.len());
-        let read = file
-            .read(&mut chunk[..want])
-            .await
-            .map_err(|source| read_error(path, source))?;
-        if read == 0 {
-            break;
-        }
-        buffer.extend_from_slice(&chunk[..read]);
-    }
+    isobmff_tokio::read_up_to(file, &mut buffer, len)
+        .await
+        .map_err(|source| read_error(path, source))?;
     Ok(buffer)
 }
 

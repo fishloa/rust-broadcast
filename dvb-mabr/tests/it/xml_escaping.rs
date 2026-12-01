@@ -28,7 +28,8 @@ fn gateway_doc(service_identifier: &str, locator: &str) -> String {
 #[test]
 fn specials_in_attributes_and_text_are_escaped_and_round_trip() {
     let xml = gateway_doc(SPECIALS_ESCAPED, SPECIALS_ESCAPED);
-    let parsed = MulticastGatewayConfiguration::parse_str(&xml).expect("parse");
+    let parsed =
+        MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits()).expect("parse");
     let session = &parsed.sessions[0];
     assert_eq!(session.service_identifier, SPECIALS);
     assert_eq!(session.manifest_locators[0].locator, SPECIALS);
@@ -45,7 +46,8 @@ fn specials_in_attributes_and_text_are_escaped_and_round_trip() {
         "text must be escaped on the wire:\n{out}"
     );
 
-    let reparsed = MulticastGatewayConfiguration::parse_str(&out).expect("re-parse");
+    let reparsed =
+        MulticastGatewayConfiguration::parse_str(&out, crate::test_limits()).expect("re-parse");
     assert_eq!(reparsed, parsed);
     assert_eq!(reparsed.sessions[0].service_identifier, SPECIALS);
     assert_eq!(reparsed.sessions[0].manifest_locators[0].locator, SPECIALS);
@@ -54,7 +56,8 @@ fn specials_in_attributes_and_text_are_escaped_and_round_trip() {
 #[test]
 fn numeric_character_references_and_cdata_decode() {
     let xml = gateway_doc("a&#38;b&#x3C;c", "<![CDATA[https://x/?a=1&b=2]]>");
-    let parsed = MulticastGatewayConfiguration::parse_str(&xml).expect("parse");
+    let parsed =
+        MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits()).expect("parse");
     assert_eq!(parsed.sessions[0].service_identifier, "a&b<c");
     assert_eq!(
         parsed.sessions[0].manifest_locators[0].locator,
@@ -66,7 +69,8 @@ fn numeric_character_references_and_cdata_decode() {
 #[test]
 fn comment_inside_text_does_not_truncate() {
     let xml = gateway_doc("s", "a<!-- x -->b");
-    let parsed = MulticastGatewayConfiguration::parse_str(&xml).expect("parse");
+    let parsed =
+        MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits()).expect("parse");
     assert_eq!(parsed.sessions[0].manifest_locators[0].locator, "ab");
 }
 
@@ -74,7 +78,8 @@ fn comment_inside_text_does_not_truncate() {
 #[test]
 fn twenty_thousand_entities_decode() {
     let xml = gateway_doc("s", &"&amp;".repeat(20_000));
-    let parsed = MulticastGatewayConfiguration::parse_str(&xml).expect("parse");
+    let parsed =
+        MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits()).expect("parse");
     assert_eq!(
         parsed.sessions[0].manifest_locators[0].locator,
         "&".repeat(20_000)
@@ -82,7 +87,7 @@ fn twenty_thousand_entities_decode() {
 }
 
 fn assert_xml_parse_error(xml: &str, what: &str) {
-    match MulticastGatewayConfiguration::parse_str(xml) {
+    match MulticastGatewayConfiguration::parse_str(xml, crate::test_limits()) {
         Err(Error::XmlParse(_) | Error::XmlInvalid(_) | Error::InvalidStructure(_)) => {}
         other => panic!("{what}: expected a typed XML error, got {other:?}"),
     }
@@ -137,23 +142,23 @@ fn deeply_nested_document_does_not_overflow_the_stack() {
         "</a>".repeat(depth)
     );
     assert!(matches!(
-        MulticastGatewayConfiguration::parse_str(&xml).unwrap_err(),
+        MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits()).unwrap_err(),
         Error::TooLarge(broadcast_core::error::LimitExceeded {
             what: "depth",
             limit,
             ..
-        }) if limit == XmlLimits::default().max_depth as u64
+        }) if limit == crate::test_limits().max_depth as u64
     ));
 }
 
 fn tight(change: impl FnOnce(&mut XmlLimits)) -> XmlLimits {
-    let mut limits = XmlLimits::default();
+    let mut limits = crate::test_limits();
     change(&mut limits);
     limits
 }
 
 fn limit_hit(xml: &str, limits: XmlLimits) -> &'static str {
-    match MulticastGatewayConfiguration::parse_str_with_limits(xml, limits) {
+    match MulticastGatewayConfiguration::parse_str(xml, limits) {
         Err(Error::TooLarge(exceeded)) => exceeded.what,
         other => panic!("expected TooLarge, got {other:?}"),
     }
@@ -199,22 +204,23 @@ fn a_skipped_foreign_subtree_still_counts_against_the_limits() {
 fn custom_limits_override_the_defaults() {
     let xml = gateway_doc("sid", "loc");
     let roomy = tight(|l| l.max_bytes = xml.len());
-    assert!(MulticastGatewayConfiguration::parse_str_with_limits(&xml, roomy).is_ok());
+    assert!(MulticastGatewayConfiguration::parse_str(&xml, roomy).is_ok());
     let deep = tight(|l| l.max_depth = 1_000_000);
     let nested = format!(
         "<MulticastGatewayConfiguration xmlns=\"{NS}\" schemaVersion=\"2\">{}{}</MulticastGatewayConfiguration>",
         "<a>".repeat(100),
         "</a>".repeat(100)
     );
-    assert!(MulticastGatewayConfiguration::parse_str(&nested).is_err());
-    assert!(MulticastGatewayConfiguration::parse_str_with_limits(&nested, deep).is_ok());
+    assert!(MulticastGatewayConfiguration::parse_str(&nested, crate::test_limits()).is_err());
+    assert!(MulticastGatewayConfiguration::parse_str(&nested, deep).is_ok());
 }
 
 #[test]
 fn largest_real_fixture_parses_with_the_defaults() {
     let xml = test_fixtures::read_to_string("mabr/annex-c1-server-config.xml");
     assert!(xml.len() > 20_000);
-    MulticastServerConfiguration::parse_str(&xml).expect("defaults admit the fixture");
+    MulticastServerConfiguration::parse_str(&xml, crate::test_limits())
+        .expect("defaults admit the fixture");
 }
 
 /// XML 1.0 §2.2: a control character is not allowed, literally or through a
@@ -226,7 +232,11 @@ fn control_characters_are_rejected() {
         assert_xml_parse_error(&gateway_doc(bad, "u"), &format!("attribute {bad:?}"));
     }
     // The allowed whitespace controls still parse.
-    let parsed = MulticastGatewayConfiguration::parse_str(&gateway_doc("a&#9;b", "&#10;")).unwrap();
+    let parsed = MulticastGatewayConfiguration::parse_str(
+        &gateway_doc("a&#9;b", "&#10;"),
+        crate::test_limits(),
+    )
+    .unwrap();
     assert_eq!(parsed.sessions[0].service_identifier, "a\tb");
 }
 

@@ -15,12 +15,12 @@ const TT: &str = r#"<tt xmlns="http://www.w3.org/ns/ttml"><body/></tt>"#;
 #[test]
 fn declaration_with_quote_in_version_reparses_after_to_xml() {
     let xml = format!(r#"<?xml version='1.0" standalone="maybe' ?>{TT}"#);
-    let Ok(mut doc) = Document::parse_str(&xml) else {
+    let Ok(mut doc) = Document::parse_str(&xml, crate::test_limits()) else {
         return; // rejecting the malformed VersionNum on parse is also a fix
     };
     let out = doc.to_xml().expect("render");
     assert!(
-        Document::parse_str(&out).is_ok(),
+        Document::parse_str(&out, crate::test_limits()).is_ok(),
         "to_xml produced an unparseable document:\n{out}"
     );
 }
@@ -35,7 +35,7 @@ fn declaration_with_quote_in_version_reparses_after_to_xml() {
 #[test]
 fn foreign_element_inside_metadata_survives_to_xml() {
     let xml = r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:smpte="http://www.smpte-ra.org/schemas/2052-1/2010/smpte-tt"><head><metadata><smpte:image xml:id="img0" imagetype="PNG" encoding="Base64">iVBORw0KGgo=</smpte:image></metadata></head><body/></tt>"#;
-    let mut doc = Document::parse_str(xml).unwrap();
+    let mut doc = Document::parse_str(xml, crate::test_limits()).unwrap();
     let out = doc.to_xml().expect("render");
     assert!(
         out.contains("iVBORw0KGgo="),
@@ -52,7 +52,7 @@ fn declaration_not_at_document_start_is_rejected() {
     let xml = format!(r#"<!-- c --><?xml version="1.0"?>{TT}"#);
     assert!(
         matches!(
-            &(Document::parse_str(&xml)),
+            &(Document::parse_str(&xml, crate::test_limits())),
             Err(ttml_subtitle::error::Error::XmlParse(_))
         ),
         "a misplaced XML declaration was accepted"

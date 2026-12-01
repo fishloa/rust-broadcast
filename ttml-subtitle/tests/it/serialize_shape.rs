@@ -13,7 +13,8 @@ fn golden_source() -> String {
 }
 
 fn render(xml: &str) -> String {
-    let mut doc = Document::parse_str(xml).unwrap_or_else(|e| panic!("parse: {e}"));
+    let mut doc =
+        Document::parse_str(xml, crate::test_limits()).unwrap_or_else(|e| panic!("parse: {e}"));
     doc.to_xml().expect("render")
 }
 
@@ -119,7 +120,7 @@ fn p_with_only_animations_keeps_them() {
     );
     let rendered = render(&xml);
     assert!(rendered.contains("<set"), "{rendered}");
-    let doc = Document::parse_str(&rendered).expect("reparse");
+    let doc = Document::parse_str(&rendered, crate::test_limits()).expect("reparse");
     let p = &doc.tt.body.as_ref().expect("body").divs[0].paragraphs[0];
     assert_eq!(p.animations.len(), 1);
 }
@@ -131,7 +132,7 @@ fn p_with_only_metadata_keeps_it() {
     );
     let rendered = render(&xml);
     assert!(rendered.contains("<metadata"), "{rendered}");
-    let doc = Document::parse_str(&rendered).expect("reparse");
+    let doc = Document::parse_str(&rendered, crate::test_limits()).expect("reparse");
     let p = &doc.tt.body.as_ref().expect("body").divs[0].paragraphs[0];
     assert_eq!(p.metadata.len(), 1);
 }
@@ -143,7 +144,7 @@ fn body_with_only_animations_keeps_them() {
     );
     let rendered = render(&xml);
     assert!(rendered.contains("<set"), "{rendered}");
-    let doc = Document::parse_str(&rendered).expect("reparse");
+    let doc = Document::parse_str(&rendered, crate::test_limits()).expect("reparse");
     assert_eq!(doc.tt.body.as_ref().expect("body").animations.len(), 1);
 }
 
@@ -152,7 +153,7 @@ fn div_with_only_audio_keeps_it() {
     let xml = format!(r#"<tt xmlns="{NS_TT}"><body><div><audio src="a.wav"/></div></body></tt>"#);
     let rendered = render(&xml);
     assert!(rendered.contains("<audio"), "{rendered}");
-    let doc = Document::parse_str(&rendered).expect("reparse");
+    let doc = Document::parse_str(&rendered, crate::test_limits()).expect("reparse");
     assert_eq!(doc.tt.body.as_ref().expect("body").divs[0].audio.len(), 1);
 }
 
@@ -162,7 +163,7 @@ fn image_with_only_sources_keeps_them() {
         r#"<tt xmlns="{NS_TT}"><head><resources><image src="i.png"><source src="s.png"/></image></resources></head><body/></tt>"#
     );
     let rendered = render(&xml);
-    let doc = Document::parse_str(&rendered).expect("reparse");
+    let doc = Document::parse_str(&rendered, crate::test_limits()).expect("reparse");
     let resources = doc
         .tt
         .head

@@ -93,21 +93,16 @@ impl<T> ReorderBuffer<T> {
 
     /// How far `seq` lies ahead of the expected one, negative when behind
     /// (RFC 3550 §A.1's signed 16-bit wrapping distance; exactly half the
-    /// space away counts as behind).
+    /// space away counts as ahead, as everywhere in `broadcast_common::modular`).
     #[must_use]
     pub fn distance(&self, seq: u16) -> i64 {
-        let ahead = SEQ_SPACE.signed(u64::from(self.next_seq), u64::from(seq));
-        if SEQ_SPACE.is_tie(u64::from(seq), u64::from(self.next_seq)) {
-            -ahead
-        } else {
-            ahead
-        }
+        SEQ_SPACE.signed(u64::from(self.next_seq), u64::from(seq))
     }
 
     /// Account for the expected packet having been delivered.
     pub fn advance(&mut self) {
         self.next_ext = self.next_ext.saturating_add(1);
-        self.next_seq = self.next_seq.wrapping_add(1);
+        self.next_seq = SEQ_SPACE.add(u64::from(self.next_seq), 1) as u16;
     }
 
     /// Whether the packet `distance` ahead of the expected one is already held.
@@ -149,9 +144,7 @@ impl<T> ReorderBuffer<T> {
         let gap = ext.saturating_sub(self.next_ext);
         self.next_ext = ext.max(self.next_ext);
         self.held = self.held.split_off(&self.next_ext);
-        self.next_seq = self
-            .next_seq
-            .wrapping_add((gap & u64::from(u16::MAX)) as u16);
+        self.next_seq = SEQ_SPACE.add(u64::from(self.next_seq), gap) as u16;
         Skipped {
             from_ext,
             to_ext: self.next_ext,

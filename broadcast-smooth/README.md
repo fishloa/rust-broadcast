@@ -45,14 +45,23 @@ Every `c` element is written exactly as the model holds it — one element per e
 Parse the committed fixture ffmpeg's `smoothstreaming` muxer wrote (`fixtures/smooth/av/Manifest`) and render it back:
 
 ```rust
-use broadcast_smooth::SmoothManifest;
+use broadcast_common::xml_chars::XmlLimits;
+use broadcast_smooth::{MAX_CODEC_PRIVATE_DATA_HEX_LEN, SmoothManifest};
+
+let limits = || XmlLimits {
+    max_bytes: 4 << 20,
+    max_depth: 32,
+    max_elements: 100_000,
+    max_attribute_bytes: 2 * MAX_CODEC_PRIVATE_DATA_HEX_LEN,
+    max_attributes: 256,
+};
 
 // A committed fixture, resolved at run time (here: the workspace path).
 let xml = std::fs::read_to_string(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../fixtures/smooth/av/Manifest"
 ))?;
-let manifest = SmoothManifest::parse(&xml)?;
+let manifest = SmoothManifest::parse(&xml, limits())?;
 for stream in &manifest.streams {
     println!(
         "{}: {} quality level(s)",
@@ -60,7 +69,7 @@ for stream in &manifest.streams {
         stream.qualities.len()
     );
 }
-assert_eq!(SmoothManifest::parse(&manifest.to_xml()?)?, manifest);
+assert_eq!(SmoothManifest::parse(&manifest.to_xml()?, limits())?, manifest);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 

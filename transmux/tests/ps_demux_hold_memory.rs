@@ -31,7 +31,15 @@ const HELD_BYTES: usize = 1 << 20;
 const UNIT: usize = 1 << 20;
 
 fn limits() -> PsDemuxLimits {
-    PsDemuxLimits::new(PROBE, HELD_SAMPLES, HELD_BYTES, UNIT, PsLimits::new())
+    PsDemuxLimits::new(
+        PROBE,
+        HELD_SAMPLES,
+        HELD_BYTES,
+        UNIT,
+        PsLimits {
+            max_pes_bytes: transmux::ps_demux::MAX_PES_BYTES,
+        },
+    )
 }
 
 /// A pack header, verbatim from a real ffmpeg Program Stream.
@@ -255,7 +263,15 @@ fn an_ac3_substream_without_a_syncframe_is_dropped_at_the_probe_bound() {
 fn junk_before_the_first_h264_start_code_is_held_once() {
     const JUNK: usize = 6 << 20;
     const WIDE_UNIT: usize = 8 << 20;
-    let wide = PsDemuxLimits::new(PROBE, HELD_SAMPLES, HELD_BYTES, WIDE_UNIT, PsLimits::new());
+    let wide = PsDemuxLimits::new(
+        PROBE,
+        HELD_SAMPLES,
+        HELD_BYTES,
+        WIDE_UNIT,
+        PsLimits {
+            max_pes_bytes: transmux::ps_demux::MAX_PES_BYTES,
+        },
+    );
     let mut fed = 0usize;
     let mut pts = 0u64;
     let (_, peak) = run_with(wide, || {

@@ -5,10 +5,19 @@
 //!
 //! Usage: `cargo run -p ttml-subtitle --example from_scratch`
 
+use broadcast_common::xml_chars::XmlLimits;
 use ttml_subtitle::{
     Document, HeadElement, LayoutElement, StylingElement,
     document::{DivElement, InlineContent, PElement, RegionElement},
     validation::{ImscVersion, Profile, Validator},
+};
+
+const XML_LIMITS: XmlLimits = XmlLimits {
+    max_bytes: 64 << 20,
+    max_depth: 128,
+    max_elements: 2_000_000,
+    max_attribute_bytes: 64 * 1024,
+    max_attributes: 256,
 };
 
 fn main() {
@@ -73,7 +82,7 @@ fn main() {
     println!("{}", xml);
 
     // Prove it round-trips: serialize → re-parse → re-serialize → identical
-    let mut doc2 = Document::parse_str(&xml).expect("re-parse from-scratch output");
+    let mut doc2 = Document::parse_str(&xml, XML_LIMITS).expect("re-parse from-scratch output");
     let xml2 = doc2.to_xml().expect("render");
     assert_eq!(
         xml, xml2,

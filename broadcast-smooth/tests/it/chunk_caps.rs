@@ -6,7 +6,10 @@ fn single_stream(chunks: &str) -> broadcast_smooth::StreamIndex {
     let xml = format!(
         r#"<SmoothStreamingMedia MajorVersion="2" MinorVersion="0" TimeScale="100"><StreamIndex Type="video" Url="u"><QualityLevel Index="0" Bitrate="1" FourCC="H264"/>{chunks}</StreamIndex></SmoothStreamingMedia>"#
     );
-    SmoothManifest::parse(&xml).unwrap().streams.remove(0)
+    SmoothManifest::parse(&xml, crate::test_limits())
+        .unwrap()
+        .streams
+        .remove(0)
 }
 
 #[test]

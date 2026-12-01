@@ -25,16 +25,6 @@ use crate::reporting::MulticastGatewaySessionReporting;
 use crate::serialize::{Out, attr, document, element, num_attr, opt_attr, tag};
 use crate::session::MulticastSession;
 
-/// The input bounds `parse_str` applies: the [`XmlLimits`] defaults (4 MiB,
-/// depth 32, 100 000 elements, 8 KiB per attribute value, 256 attributes per
-/// element). The largest real document in the test corpus, the Annex C.1
-/// server configuration, is 21 785 bytes, so the byte bound has about 190x
-/// headroom.
-#[must_use]
-pub fn default_limits() -> XmlLimits {
-    XmlLimits::default()
-}
-
 const ROOT_SERVER: &str = "MulticastServerConfiguration";
 const ROOT_GATEWAY: &str = "MulticastGatewayConfiguration";
 const SERVER_MACRO_ELEMENT: &str = "MulticastServerConfigurationMacro";
@@ -234,15 +224,9 @@ pub struct MulticastServerConfiguration {
 }
 
 impl MulticastServerConfiguration {
-    /// Parse a `MulticastServerConfiguration` XML document under
-    /// [`default_limits`].
-    pub fn parse_str(xml: &str) -> Result<Self> {
-        Self::parse_str_with_limits(xml, default_limits())
-    }
-
-    /// Parse a `MulticastServerConfiguration` XML document under explicit
-    /// input bounds; a document past one fails with [`Error::TooLarge`].
-    pub fn parse_str_with_limits(xml: &str, limits: XmlLimits) -> Result<Self> {
+    /// Parse a `MulticastServerConfiguration` XML document under the
+    /// caller's input bounds; a document past one fails with [`Error::TooLarge`].
+    pub fn parse_str(xml: &str, limits: XmlLimits) -> Result<Self> {
         parse_document(xml, limits, |ev, root| {
             check_root(root, ROOT_SERVER)?;
             let mut macros = Vec::new();
@@ -321,15 +305,9 @@ pub struct MulticastGatewayConfiguration {
 }
 
 impl MulticastGatewayConfiguration {
-    /// Parse a `MulticastGatewayConfiguration` XML document under
-    /// [`default_limits`].
-    pub fn parse_str(xml: &str) -> Result<Self> {
-        Self::parse_str_with_limits(xml, default_limits())
-    }
-
-    /// Parse a `MulticastGatewayConfiguration` XML document under explicit
-    /// input bounds; a document past one fails with [`Error::TooLarge`].
-    pub fn parse_str_with_limits(xml: &str, limits: XmlLimits) -> Result<Self> {
+    /// Parse a `MulticastGatewayConfiguration` XML document under the
+    /// caller's input bounds; a document past one fails with [`Error::TooLarge`].
+    pub fn parse_str(xml: &str, limits: XmlLimits) -> Result<Self> {
         parse_document(xml, limits, |ev, root| {
             check_root(root, ROOT_GATEWAY)?;
             let common = parse_common_root(ev, root, ROOT_GATEWAY, |_, _| Ok(false))?;

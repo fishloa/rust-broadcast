@@ -5,14 +5,22 @@
 //! Run with `cargo run -p broadcast-smooth --example build_manifest`.
 
 use broadcast_common::bounded::{Limit, read_file_bounded_string};
-use broadcast_smooth::{C, SmoothManifest, StreamIndex, StreamType};
+use broadcast_common::xml_chars::XmlLimits;
+use broadcast_smooth::{
+    C, MAX_CODEC_PRIVATE_DATA_HEX_LEN, SmoothManifest, StreamIndex, StreamType,
+};
 
-/// A whole Smooth client Manifest, bounded by the ceiling the XML reader
-/// accepts for any manifest this crate parses.
-const MANIFEST_LIMIT: Limit = Limit::new(
-    "Smooth manifest",
-    broadcast_common::xml_chars::MAX_XML_BYTES as u64,
-);
+const MAX_MANIFEST_BYTES: usize = 4 << 20;
+
+const MANIFEST_LIMIT: Limit = Limit::new("Smooth manifest", MAX_MANIFEST_BYTES as u64);
+
+const XML_LIMITS: XmlLimits = XmlLimits {
+    max_bytes: MAX_MANIFEST_BYTES,
+    max_depth: 32,
+    max_elements: 100_000,
+    max_attribute_bytes: 2 * MAX_CODEC_PRIVATE_DATA_HEX_LEN,
+    max_attributes: 256,
+};
 
 /// One 2 s fragment at the 10 MHz manifest time scale.
 const LIVE_FRAGMENT_TICKS: u64 = 2 * 10_000_000;
@@ -25,6 +33,7 @@ fn main() {
     let path = test_fixtures::path("smooth/av/Manifest");
     let vetted = SmoothManifest::parse(
         &read_file_bounded_string(&path, MANIFEST_LIMIT).expect("read the fixture"),
+        XML_LIMITS,
     )
     .expect("valid client manifest");
     let video = vetted.streams[0].qualities[0].clone();
@@ -56,7 +65,7 @@ fn main() {
     let xml = manifest.to_xml().expect("render");
     print!("{xml}");
     assert_eq!(
-        SmoothManifest::parse(&xml).expect("re-parse"),
+        SmoothManifest::parse(&xml, XML_LIMITS).expect("re-parse"),
         manifest,
         "the model round-trips through the serializer"
     );

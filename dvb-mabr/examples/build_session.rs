@@ -2,7 +2,16 @@
 //!
 //! Usage: cargo run -p dvb-mabr --example build_session
 
+use broadcast_common::xml_chars::XmlLimits;
 use dvb_mabr::MulticastGatewayConfiguration;
+
+const XML_LIMITS: XmlLimits = XmlLimits {
+    max_bytes: 4 << 20,
+    max_depth: 32,
+    max_elements: 100_000,
+    max_attribute_bytes: 8 * 1024,
+    max_attributes: 256,
+};
 
 fn main() {
     let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -23,7 +32,7 @@ fn main() {
   </MulticastSession>
 </MulticastGatewayConfiguration>"#;
 
-    let mut config = MulticastGatewayConfiguration::parse_str(xml).expect("parse");
+    let mut config = MulticastGatewayConfiguration::parse_str(xml, XML_LIMITS).expect("parse");
 
     println!("Original:");
     println!("  Schema version: {}", config.schema_version);
@@ -37,7 +46,8 @@ fn main() {
     let output = config.to_xml().expect("render");
     println!("\nSerialized XML:\n{output}");
 
-    let reparsed = MulticastGatewayConfiguration::parse_str(&output).expect("round-trip");
+    let reparsed =
+        MulticastGatewayConfiguration::parse_str(&output, XML_LIMITS).expect("round-trip");
     assert_eq!(reparsed, config, "round-trip mismatch");
     println!("(round-trip verified OK)");
 }

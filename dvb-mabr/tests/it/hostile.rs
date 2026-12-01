@@ -18,7 +18,7 @@ fn gateway_with(body: &str) -> String {
 }
 
 fn assert_doctype(xml: &str, what: &str) {
-    match MulticastGatewayConfiguration::parse_str(xml) {
+    match MulticastGatewayConfiguration::parse_str(xml, crate::test_limits()) {
         Err(Error::InvalidStructure(StructureError::Doctype)) => {}
         other => panic!("{what}: expected the DOCTYPE refusal, got {other:?}"),
     }
@@ -68,7 +68,8 @@ fn a_nested_element_inside_a_text_element_does_not_absorb_its_text() {
   <PresentationManifestLocator manifestId="m2" contentType="c">second</PresentationManifestLocator>
 </MulticastSession>"#,
     );
-    let parsed = MulticastGatewayConfiguration::parse_str(&xml).expect("parse");
+    let parsed =
+        MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits()).expect("parse");
     let locators = &parsed.sessions[0].manifest_locators;
     assert_eq!(
         locators.len(),
@@ -86,7 +87,8 @@ fn a_nested_element_inside_a_text_element_does_not_absorb_its_text() {
 #[test]
 fn trailing_comments_and_processing_instructions_after_the_root_are_allowed() {
     let xml = format!("{}\n<!-- trailer -->\n<?pi y?>\n", gateway_with(""));
-    let parsed = MulticastGatewayConfiguration::parse_str(&xml).expect("trailer is legal Misc");
+    let parsed = MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits())
+        .expect("trailer is legal Misc");
     assert_eq!(parsed.schema_version, 2);
 }
 
@@ -94,7 +96,7 @@ fn trailing_comments_and_processing_instructions_after_the_root_are_allowed() {
 fn a_second_root_element_is_a_multiple_roots_error() {
     let second_root = format!(r#"<MulticastGatewayConfiguration xmlns="{NS}" schemaVersion="2"/>"#);
     let xml = format!("{}{second_root}", gateway_with(""));
-    match MulticastGatewayConfiguration::parse_str(&xml) {
+    match MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits()) {
         Err(Error::InvalidStructure(StructureError::MultipleRoots)) => {}
         other => panic!("a second root must be MultipleRoots, got {other:?}"),
     }
@@ -103,7 +105,7 @@ fn a_second_root_element_is_a_multiple_roots_error() {
 #[test]
 fn non_blank_text_before_the_root_is_refused() {
     let xml = format!("junk{}", gateway_with(""));
-    match MulticastGatewayConfiguration::parse_str(&xml) {
+    match MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits()) {
         Err(Error::InvalidStructure(StructureError::CharDataOutsideRoot)) => {}
         other => panic!("text before the root must be CharDataOutsideRoot, got {other:?}"),
     }
@@ -117,7 +119,7 @@ fn a_later_well_formedness_error_outranks_an_earlier_semantic_one() {
     let xml = format!(
         "<MulticastGatewayConfiguration xmlns=\"{NS}\" schemaVersion=\"two\"><A></B></MulticastGatewayConfiguration>"
     );
-    match MulticastGatewayConfiguration::parse_str(&xml) {
+    match MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits()) {
         Err(Error::XmlParse(_) | Error::XmlInvalid(_)) => {}
         other => panic!("the lexical error must win over the semantic one, got {other:?}"),
     }

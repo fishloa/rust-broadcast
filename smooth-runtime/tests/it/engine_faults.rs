@@ -22,6 +22,7 @@ fn a_transient_fragment_failure_is_retried_and_playback_completes() {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     host.route(
         FIRST_VIDEO,
@@ -40,6 +41,7 @@ fn retries_wait_out_the_configured_backoff() {
             "http://localhost/Manifest",
             core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
+            test_harness::limits::smooth_tuning(),
         ),
         &steps(&[1_000], 1_000),
         0,
@@ -73,6 +75,7 @@ fn retry_waits_us(seed: u64, failures: usize) -> Vec<u64> {
             "http://localhost/Manifest",
             core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
+            test_harness::limits::smooth_tuning(),
         ),
         &steps(&STEPS_MS, CAP_MS),
         seed,
@@ -136,6 +139,7 @@ fn a_fragment_retry_waits_out_the_server_retry_after_over_the_backoff() {
             "http://localhost/Manifest",
             core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
+            test_harness::limits::smooth_tuning(),
         ),
         &steps(&[1_000], 1_000),
         0,
@@ -157,6 +161,7 @@ fn a_manifest_retry_waits_out_the_server_retry_after_over_the_backoff() {
             "http://localhost/Manifest",
             core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
+            test_harness::limits::smooth_tuning(),
         ),
         &steps(&[1_000], 1_000),
         0,
@@ -181,6 +186,7 @@ fn a_static_fragment_that_never_succeeds_is_fatal_after_the_configured_count() {
             "http://localhost/Manifest",
             core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
+            test_harness::limits::smooth_tuning(),
         )
         .with_max_fragment_failures(3),
     );
@@ -201,6 +207,7 @@ fn a_first_manifest_404_reports_not_found_and_retries() {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     host.route(
         "Manifest",
@@ -219,6 +226,7 @@ fn a_manifest_that_never_parses_is_fatal_after_the_configured_count() {
             "http://localhost/Manifest",
             core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
+            test_harness::limits::smooth_tuning(),
         )
         .with_max_manifest_failures(2),
     );
@@ -238,6 +246,7 @@ fn a_manifest_that_is_not_utf8_is_a_typed_fault() {
             "http://localhost/Manifest",
             core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
+            test_harness::limits::smooth_tuning(),
         )
         .with_max_manifest_failures(1),
     );
@@ -252,6 +261,7 @@ fn a_manifest_without_a_video_or_audio_stream_is_fatal() {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     host.route(
         "Manifest",
@@ -271,6 +281,7 @@ fn a_truncated_fragment_is_a_retried_failure_not_silent_loss() {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     host.route(
         FIRST_VIDEO,
@@ -293,6 +304,7 @@ fn a_selector_picks_the_requested_video_quality() {
             "http://localhost/Manifest",
             core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
+            test_harness::limits::smooth_tuning(),
         )
         .with_video_quality(QualitySelector::new(|q| {
             q.iter()
@@ -321,6 +333,7 @@ fn a_tfxd_time_beyond_i64_drops_the_fragment_without_panicking() {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     host.route(FIRST_VIDEO, vec![Reply::Body(hostile)]);
     host.run_until(|o| o.iter().any(is_ended));
@@ -355,6 +368,7 @@ fn a_damaged_fragment_is_dropped_and_the_next_one_still_demuxes() {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     clean.run_until(|o| o.iter().any(is_ended));
     let expected: Vec<i64> = video_dts(&clean)
@@ -369,6 +383,7 @@ fn a_damaged_fragment_is_dropped_and_the_next_one_still_demuxes() {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     host.route(SECOND_VIDEO, vec![Reply::Body(damaged)]);
     host.run_until(|o| o.iter().any(is_ended));
@@ -440,6 +455,7 @@ fn the_fail_policy_ends_the_damaged_fragment_session_with_the_same_report() {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     )
     .with_damage_policy(
         broadcast_core::damage::DamagePolicy::new()
@@ -482,6 +498,7 @@ fn a_stream_whose_timeline_cannot_be_enumerated_ends_the_session_with_a_typed_ca
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     host.route(
         "Manifest",
@@ -503,6 +520,7 @@ fn a_zero_timescale_is_never_delivered() {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     host.route("Manifest", vec![Reply::Body(zero.into_bytes())]);
     host.run_until(|o| o.iter().any(|o| is_fatal(o) || is_ended(o)));
@@ -521,8 +539,12 @@ fn a_manifest_body_one_byte_past_the_cap_is_a_too_large_fault() {
             "http://localhost/Manifest",
             core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
+            test_harness::limits::smooth_tuning(),
         )
-        .with_max_manifest_bytes(body.len() - 1)
+        .with_manifest_xml(broadcast_common::xml_chars::XmlLimits {
+            max_bytes: body.len() - 1,
+            ..test_harness::limits::smooth_xml()
+        })
         .with_max_manifest_failures(1),
     );
     refused.route("Manifest", vec![Reply::Body(body.clone())]);
@@ -538,8 +560,12 @@ fn a_manifest_body_one_byte_past_the_cap_is_a_too_large_fault() {
             "http://localhost/Manifest",
             core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
+            test_harness::limits::smooth_tuning(),
         )
-        .with_max_manifest_bytes(body.len()),
+        .with_manifest_xml(broadcast_common::xml_chars::XmlLimits {
+            max_bytes: body.len(),
+            ..test_harness::limits::smooth_xml()
+        }),
     );
     accepted.route("Manifest", vec![Reply::Body(body)]);
     accepted.run_until(|o| o.iter().any(is_ended));
@@ -554,6 +580,7 @@ fn a_fragment_body_at_the_cap_is_accepted() {
             "http://localhost/Manifest",
             core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
+            test_harness::limits::smooth_tuning(),
         )
         .with_max_fragment_bytes(cap),
     );
@@ -569,6 +596,7 @@ fn a_fragment_body_one_byte_past_the_cap_ends_the_session() {
             "http://localhost/Manifest",
             core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
+            test_harness::limits::smooth_tuning(),
         )
         .with_max_fragment_bytes(cap),
     );
@@ -601,6 +629,7 @@ fn a_manifest_that_fails_to_fetch_is_reported_and_retried() {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     host.route(
         "Manifest",
@@ -629,6 +658,7 @@ fn a_stream_with_no_quality_level_is_reported_as_a_lost_track() {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     host.route("Manifest", vec![Reply::Body(broken.into_bytes())]);
     host.run();

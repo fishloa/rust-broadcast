@@ -113,6 +113,8 @@ pub struct SourceTuning {
     pub ts_http: crate::TsHttpConfig,
     /// See [`crate::Config::dash`].
     pub dash: dash_runtime::client::DashConfig,
+    /// See [`crate::Config::smooth`].
+    pub smooth: smooth_runtime::SmoothTuning,
     /// See [`crate::Config::udp`].
     pub udp: crate::udp::UdpConfig,
     /// See [`crate::Config::srt`].

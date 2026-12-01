@@ -79,7 +79,7 @@ pub enum Error {
     UnknownComponentType(String),
 
     /// The document exceeded an input bound ([`XmlLimits`](broadcast_common::xml_chars::XmlLimits));
-    /// raise it with `parse_str_with_limits`.
+    /// raise it with a larger `XmlLimits` passed to `parse_str`.
     #[cfg(feature = "std")]
     #[error("document exceeds the {} limit of {}", .0.what, .0.limit)]
     TooLarge(broadcast_core::error::LimitExceeded),
