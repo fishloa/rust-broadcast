@@ -55,7 +55,7 @@ pub const WRAP_33BIT: u64 = 1 << 33;
 pub const WRAP_33BIT_HALF: u64 = WRAP_33BIT / 2;
 
 /// The 33-bit PTS/DTS counter space the functions below are built on.
-const PTS_SPACE: crate::modular::Modulus =
+pub const PTS_SPACE: crate::modular::Modulus =
     crate::modular::Modulus::new::<{ WRAP_33BIT.trailing_zeros() }>();
 
 /// Extend a running unwrapped 33-bit clock by the delta to the next raw

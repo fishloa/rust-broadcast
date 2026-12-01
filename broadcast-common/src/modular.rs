@@ -331,4 +331,27 @@ mod tests {
         assert_eq!(back.unwrap(2), 2);
         assert_eq!(back.unwrap((1 << 33) - 3), -3);
     }
+
+    #[test]
+    fn the_32_bit_unwrap_table_holds_for_every_edge() {
+        const CASES: [(&[u32], &[i128]); 6] = [
+            (
+                &[0xFFFF_F000, 0xFFFF_FBB8, 0x0000_0770],
+                &[0xFFFF_F000, 0xFFFF_FBB8, 0x1_0000_0770],
+            ),
+            (&[0x9000_0000], &[0x9000_0000]),
+            (&[0x0001_0000, 0x0000_F448], &[0x1_0000, 0xF448]),
+            (&[0, 0x8000_0000], &[0, 0x8000_0000]),
+            (&[1000, 0xFFFF_F000], &[1000, -4096]),
+            (&[0xFFFF_F000, 1000], &[0xFFFF_F000, 0x1_0000_03E8]),
+        ];
+        for (raws, expected) in CASES {
+            let mut unwrapper = Unwrapper::new(S32);
+            let got: alloc::vec::Vec<i128> = raws
+                .iter()
+                .map(|&raw| unwrapper.unwrap(u64::from(raw)))
+                .collect();
+            assert_eq!(got, expected, "{raws:x?}");
+        }
+    }
 }

@@ -85,6 +85,7 @@
 use crate::TrackId;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
+use broadcast_common::modular::{Modulus, Unwrapper};
 use core::num::{NonZeroU32, NonZeroUsize};
 
 use broadcast_common::{Demand, Stage, Timestamp};
@@ -140,23 +141,27 @@ const SIGNATURE_V_OFFSET: usize = 2;
 /// step of less than half the 32-bit range in either direction is the real
 /// delta, so a session running past 2^32 ms continues instead of stepping
 /// back to zero.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct TimestampUnroll {
-    last: Option<(u32, i64)>,
+    timeline: Unwrapper,
+}
+
+impl Default for TimestampUnroll {
+    fn default() -> Self {
+        Self {
+            timeline: Unwrapper::new(FLV_TIMESTAMP_SPACE),
+        }
+    }
 }
 
 impl TimestampUnroll {
     fn unroll(&mut self, raw: u32) -> i64 {
-        let unrolled = match self.last {
-            Some((prev_raw, prev_unrolled)) => {
-                prev_unrolled + i64::from(raw.wrapping_sub(prev_raw).cast_signed())
-            }
-            None => i64::from(raw),
-        };
-        self.last = Some((raw, unrolled));
-        unrolled
+        i64::try_from(self.timeline.unwrap(u64::from(raw))).unwrap_or(i64::MAX)
     }
 }
+
+/// The 32-bit millisecond counter space of an FLV tag timestamp.
+const FLV_TIMESTAMP_SPACE: Modulus = Modulus::new::<32>();
 
 /// Per-track (video or audio) streaming state.
 #[derive(Debug)]

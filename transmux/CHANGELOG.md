@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The progressive muxer takes an owned buffer from the writer (`moov`, trailer) as `Bytes` instead of copying it again (#4363).
 - `CencEncryptStage` kept one AES-CTR counter range per sample for the life of the stage (about 48 bytes a sample, about 3 GB a week on a live stream). Under `IvGen::Counter` the counters are issued monotonically, so it now keeps only the high-water range and refuses any start below it; the state is O(1). Explicit IV lists stay fully checked and are bounded by the caller's list (#4355).
 ### Changed
+- Fixed-width timestamp unwrapping goes through `broadcast_common::modular` at every site: the RTP depacketiser's `unwrap_ts`/`extend_near`, the aligner's `wrapped_gap`, the FLV demuxer's `TimestampUnroll` (32-bit) and the Program Stream demuxer's stamp chain (33-bit, `clock33::PTS_SPACE`) no longer carry their own modular arithmetic. At exactly half the 32-bit range a step now resolves forward, as the owner's half-range rule does (#4417).
 - Test support reads an EBML element header through
   `broadcast_core::ParsePrefix`.
 - A demux damage report's typed cause is `broadcast_core::error::WireError`

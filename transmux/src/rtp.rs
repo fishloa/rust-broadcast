@@ -1140,8 +1140,8 @@ pub fn depacketise_klv(packets: &[Vec<u8>]) -> Result<Vec<Vec<u8>>> {
 }
 
 /// The 32-bit space an RTP timestamp counts in (RFC 3550 §5.1).
-#[cfg(all(feature = "std", feature = "rtp"))]
-const RTP_TIMESTAMP_SPACE: broadcast_common::modular::Modulus =
+#[cfg(feature = "rtp")]
+pub(crate) const RTP_TIMESTAMP_SPACE: broadcast_common::modular::Modulus =
     broadcast_common::modular::Modulus::new::<32>();
 
 /// A per-connection RTP clock origin: the SSRC a sender stamps on every

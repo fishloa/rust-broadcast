@@ -105,6 +105,7 @@ use broadcast_bitstream::annexb::iter_annexb_nals;
 use broadcast_bitstream::au::AccessUnitSplitter;
 use broadcast_bitstream::h262::{PICTURE_START_CODE_BYTE, mpeg2_is_sync};
 use broadcast_bitstream::nal::{AVC_NAL_IDR, AVC_NAL_PPS, AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec};
+use broadcast_common::modular::Unwrapper;
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use isobmff::nalu_types::{AvcPps, AvcSps};
 
@@ -791,8 +792,7 @@ struct Stream {
     stamps: VecDeque<Stamp>,
     /// The stream's one unrolled 33-bit timeline: the last raw stamp it saw
     /// (the DTS, or the PTS of a PTS-only PES) and its unrolled value.
-    prev_raw: Option<u64>,
-    prev_uw: i128,
+    clock: Unwrapper,
     track_id: Option<TrackId>,
     announced: bool,
     /// No track will ever be produced for this stream.
@@ -855,8 +855,7 @@ impl Stream {
             body,
             es_len: 0,
             stamps: VecDeque::new(),
-            prev_raw: None,
-            prev_uw: 0,
+            clock: Unwrapper::new(broadcast_common::clock33::PTS_SPACE),
             track_id: None,
             announced: false,
             resolved: false,
@@ -950,13 +949,7 @@ impl Stream {
     }
 
     fn unroll(&mut self, raw: u64) -> i128 {
-        let unrolled = match self.prev_raw {
-            Some(previous) => broadcast_common::clock33::unwrap_delta(self.prev_uw, previous, raw),
-            None => i128::from(raw),
-        };
-        self.prev_raw = Some(raw);
-        self.prev_uw = unrolled;
-        unrolled
+        self.clock.unwrap(raw)
     }
 
     /// The stamp the access unit starting at `offset` carries: the first pending
