@@ -47,7 +47,7 @@ fn vp8_enumeration_and_dimensions() {
     let m = demux(VP8_FIXTURE);
     assert_eq!(m.tracks.len(), 2, "expected VP8 video + Opus audio");
 
-    let CodecConfig::Vp8 { width, height } = &m.tracks[0].spec.config else {
+    let CodecConfig::Vp8 { width, height, .. } = &m.tracks[0].spec.config else {
         panic!("track 0 must be VP8, got {:?}", m.tracks[0].spec.config);
     };
     // Decoded from the VP8 key-frame header, not hardcoded into the parser.

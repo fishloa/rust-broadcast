@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CencDecryptStage` no longer refuses a sample that names a `seig` group with `KeyRotationNotCarried`: it decrypts it (see Added), and a sample whose key the set lacks is `CencKeyNotFound` naming the KID (#4318).
 
 
+- `CodecConfig::Vp8` gained `config` (the `vpcC` record, `isobmff::vp9::Vp9ConfigurationBox`); a literal or exhaustive pattern needs the field. The WebM demuxer fills it with `matroska_demux::webm_vpcc()` (profile 0, 8-bit 4:2:0, level and colour unspecified). The IR `Debug` of a VP8 track changes with it, so the `vp8-opus.webm` hash in `sweep_output_golden` is re-pinned (`0x44663f064ecc766b` to `0xc16795161aa8e4d4`); no sample byte, timestamp or flag moved, and every other fixture hash is unchanged.
 - `SampleProtection` gained `key_group` (the `seig` entry naming a rotated key, IV width and pattern); a literal needs the field. `Error::KeyRotationNotCarried { track, stage }` is new.
 
 ### Added
@@ -19,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A protected track whose `sinf` states no `tenc` (the multi-key files) is announced with protection whose `tenc` says nothing is protected by default; every key, IV width and pattern comes from the samples' `seig` groups (#4318).
 
 
+- VP8 in ISOBMFF: `V_VP8` from WebM/Matroska muxes to progressive MP4, CMAF, DASH, HLS and LL variants as a `vp08` sample entry with `vpcC` (VP Codec ISO Media File Format Binding), `Mp4Demux` reads it back to the same `CodecConfig::Vp8`, and the RFC 6381 string is `vp08.PP.LL.DD`. Proved on the real `vp8-opus.webm`: same sample count, payload bytes, timestamps and key flags after WebM to MP4, WebM to CMAF and MP4 back to Matroska, and `ffprobe` reads the produced MP4 as `vp8` 320x240 with the source's packet sizes and key flags. The codec transcode bridge names VP8 (`CodecId::Vp8`, `vpcC` extradata). TS, FLV, RTMP and Smooth keep refusing it with a typed error. Vorbis stays `Error::UnsupportedCodec`: no published specification defines Vorbis in ISOBMFF.
 - The FLV timestamp unroll's half-range tie is pinned forward (2^31 ms), as `broadcast_common::modular` resolves it; test added (#4489).
 - Key rotation passes through a repackage without decryption: `Mp4Demux` delivers samples of a track with `seig` groups (progressive `stbl` or fragment `traf`) carrying their group on `SampleProtection::key_group`, and the CMAF/fMP4 writers (`CmafMuxStage`, `Segmenter`, LL-HLS/LL-DASH) state the same group per sample with fragment-level `sgpd`/`sbgp`, so a read-back gives every sample the same key identifier, IV and bytes (proved on MPEG's `video_cenc_roll*`/`video_cbcs_const_iv_roll*` files, two generations). The `transmux` CLI writes the `sinf`/`tenc` of a protected track into the CMAF, HLS and DASH init segments it emits for input it does not decrypt. The TS, progressive MP4, Matroska, FLV, RTMP, RTP, Smooth, TS-HLS, SAMPLE-AES, transcode and single-key decrypt stages refuse a sample in a group with `Error::KeyRotationNotCarried`; multi-key decryption is not implemented (#4461, #4318).
 - `dovi_config::{record_from_descriptor, descriptor_from_record}`: the one conversion each way between dvb-si's `DOVI_video_stream_descriptor` and the ISOBMFF `dvcC`/`dvvC` configuration record; the TS demux reads the descriptor through it.
@@ -26,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A WebM/Matroska or MP4 VP8 track no longer fails `CmafMuxStage`/`ProgressiveMuxStage` with `Error::UnsupportedCodec { codec: "VP8" }`; it is written as a `vp08` entry with `vpcC`.
 - The TS demuxer's frame-period span, unstamped-PES continuation and provenance reduction run through `broadcast_common::clock33`; the local `TS_WRAP`/`TS_WRAP_MASK` copies are deleted. A test at each wrap-unrolling site (TS, PS, RTP timestamps, RTP align) pins the half-clock tie forward (#4489).
 - The Program Stream demuxer reads the `private_stream_1` substream header through `mpeg_ps::private_stream::PrivateStream1Header`; its own header struct and offset constants are gone. Demuxed output is unchanged (#4421).
 

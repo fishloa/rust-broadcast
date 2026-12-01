@@ -133,6 +133,7 @@ fn data_identity_stage_rewrites_only_mapped_data_tracks() {
         TrackId::new(2),
         timescale(),
         CodecConfig::Vp8 {
+            config: transmux::matroska_demux::webm_vpcc(),
             width: 640,
             height: 480,
         },

@@ -28,6 +28,10 @@ pub const DEHANDROLL: &[Dehandroll] = &[
         allow: &[],
     },
     Dehandroll {
+        name: "ts-remux",
+        allow: &[],
+    },
+    Dehandroll {
         name: "broadcast-core",
         allow: &[],
     },

@@ -260,6 +260,7 @@ mod tests {
             TrackId::new(256),
             timescale(),
             CodecConfig::Vp8 {
+                config: crate::matroska_demux::webm_vpcc(),
                 width: 1920,
                 height: 1080,
             },

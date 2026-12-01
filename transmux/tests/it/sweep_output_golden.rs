@@ -441,9 +441,13 @@ fn ps_demux_output_is_unchanged() {
 // the AAC `esds` `ES_ID` moves, 0 -> 1 (the one audio `ES_ID`,
 // `isobmff::mp4esds::AUDIO_ES_ID`, the demuxers already used); the video-AAC
 // fixtures `h264-aac.mkv` and `hevc-aac.mkv` are the two that carry AAC.
+// Re-pinned for the VP8 `vp08` carriage (0x44663f064ecc766b before): ONLY
+// `vp8-opus.webm` moves, because `CodecConfig::Vp8` gained its `vpcC` record
+// (`config`) and the hash is of the IR `Debug`; no sample byte, timestamp or
+// flag changed (`fixtures/mkv/golden/vp8-opus.webm.txt` still passes).
 const WEBM_FIXTURES: &[(&str, u64)] = &[
     ("mkv/vp9-opus.webm", 0xfec110a63d715331),
-    ("mkv/vp8-opus.webm", 0x44663f064ecc766b),
+    ("mkv/vp8-opus.webm", 0xc16795161aa8e4d4),
     ("mkv/vorbis.webm", 0x67143f51c09cf65e),
     ("mkv/h264-aac.mkv", 0x18e235bb7fa9ae0a),
     ("mkv/vp9-opus.mkv", 0xfec110a63d715331),

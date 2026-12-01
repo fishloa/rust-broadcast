@@ -2888,6 +2888,7 @@ mod tests {
                 TrackId::new(9),
                 timescale(90_000),
                 transmux::CodecConfig::Vp8 {
+                    config: transmux::matroska_demux::webm_vpcc(),
                     width: 640,
                     height: 480,
                 },
@@ -3004,6 +3005,7 @@ mod tests {
                 TrackId::new(1),
                 timescale(90_000),
                 transmux::CodecConfig::Vp8 {
+                    config: transmux::matroska_demux::webm_vpcc(),
                     width: 640,
                     height: 480,
                 },
@@ -3055,6 +3057,7 @@ mod tests {
                 TrackId::new(9),
                 timescale(90_000),
                 transmux::CodecConfig::Vp8 {
+                    config: transmux::matroska_demux::webm_vpcc(),
                     width: 640,
                     height: 480,
                 },
@@ -3215,6 +3218,7 @@ mod tests {
                 TrackId::new(1),
                 timescale(90_000),
                 transmux::CodecConfig::Vp8 {
+                    config: transmux::matroska_demux::webm_vpcc(),
                     width: 640,
                     height: 480,
                 },
@@ -3288,6 +3292,7 @@ mod tests {
                 TrackId::new(1),
                 timescale(90_000),
                 transmux::CodecConfig::Vp8 {
+                    config: transmux::matroska_demux::webm_vpcc(),
                     width: 640,
                     height: 480,
                 },

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `pcr::{PcrDiscDetector, pcr_step_exceeds}`: the TR 101 290 indicator 2.3b PCR step classifier moved here from `ts-fix` and `dvb-conformance` so one implementation serves both and `ts-remux`; the limit is the caller's (#4541).
+
 ### Changed
 
 - The CRC-32 trailer is written and checked through `broadcast_common::crc32_mpeg2::{seal, verify, verify_trailer}`; the local copies are gone, with no change in behaviour (#4408).

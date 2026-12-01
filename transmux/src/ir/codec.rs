@@ -294,13 +294,16 @@ pub enum CodecConfig {
     },
     /// VP8 video (WebM-native; RFC 6386).
     ///
-    /// VP8 has **no** out-of-band configuration box — the coded dimensions are
-    /// carried in the key-frame header (RFC 6386 §9.1) and decoded from the first
-    /// key frame at demux time (see `private/specs-verified/mpeg/transmux/codec/vp8-vorbis-webm.md`).
-    /// Carried in the IR for `{WebM} → IR → {WebM}` / inspection; there is no
-    /// ISOBMFF sample entry for VP8 in this crate (out of scope), so it does not
-    /// participate in the fMP4 mux path.
+    /// The coded dimensions are carried in the key-frame header (RFC 6386 §9.1)
+    /// and decoded from the first key frame at demux time (see
+    /// `private/specs-verified/mpeg/transmux/codec/vp8-vorbis-webm.md`). The
+    /// ISOBMFF carriage is the `vp08` sample entry with a `vpcC` record (VP
+    /// Codec ISO Media File Format Binding,
+    /// `private/specs-verified/webm/isobmff/vp-codec-isobmff-binding.md`).
     Vp8 {
+        /// The `vpcC` record the `vp08` sample entry carries (VP Codec ISO
+        /// Media File Format Binding); WebM implies profile 0, 8-bit 4:2:0.
+        config: Vp9ConfigurationBox,
         /// Coded width in pixels (key-frame header, masked `& 0x3FFF`).
         width: u16,
         /// Coded height in pixels (key-frame header, masked `& 0x3FFF`).
@@ -312,9 +315,10 @@ pub enum CodecConfig {
     /// verbatim in `codec_private` (Xiph-laced, exactly as WebM `CodecPrivate`
     /// stores them — see `private/specs-verified/mpeg/transmux/codec/vp8-vorbis-webm.md`); `channels`
     /// and `sample_rate` are decoded from the Identification header (Vorbis I
-    /// §4.2.2). Carried in the IR for `{WebM} → IR → {WebM}` / inspection; there
-    /// is no ISOBMFF sample entry for Vorbis in this crate (out of scope), so it
-    /// does not participate in the fMP4 mux path.
+    /// §4.2.2). Carried in the IR for `{WebM} → IR → {WebM}` / inspection. No
+    /// published specification defines Vorbis in ISOBMFF (the `esds` object type
+    /// 0xDD use is an ungrounded de facto layout), so this crate refuses it
+    /// with [`crate::Error::UnsupportedCodec`] rather than guess one.
     Vorbis {
         /// The Xiph-laced 3-header `CodecPrivate`, verbatim.
         codec_private: Vec<u8>,

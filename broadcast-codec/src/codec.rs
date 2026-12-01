@@ -39,6 +39,8 @@ pub enum CodecId {
     Vvc,
     /// AOMedia AV1.
     Av1,
+    /// Google VP8.
+    Vp8,
     /// Google VP9.
     Vp9,
     /// ISO/IEC 13818-2 MPEG-2 video.
@@ -76,6 +78,7 @@ impl CodecId {
             Self::Hevc => "HEVC",
             Self::Vvc => "VVC",
             Self::Av1 => "AV1",
+            Self::Vp8 => "VP8",
             Self::Vp9 => "VP9",
             Self::Mpeg2Video => "MPEG-2 video",
             Self::Aac => "AAC",
@@ -107,6 +110,7 @@ impl CodecId {
                 | Self::Hevc
                 | Self::Vvc
                 | Self::Av1
+                | Self::Vp8
                 | Self::Vp9
                 | Self::Aac
                 | Self::Ac3
@@ -140,6 +144,7 @@ impl CodecId {
             Self::Hevc,
             Self::Vvc,
             Self::Av1,
+            Self::Vp8,
             Self::Vp9,
             Self::Mpeg2Video,
             Self::Aac,
@@ -306,7 +311,7 @@ broadcast_core::impl_spec_display!(ConfigurationRecord);
 /// | [`CodecId::H264`] | an `avcC` `AVCDecoderConfigurationRecord` body, the record `avcC` carries (ISO/IEC 14496-15:2017 §5.3.3.1) |
 /// | [`CodecId::Hevc`] | an `hvcC` `HEVCDecoderConfigurationRecord` body (ISO/IEC 14496-15:2017 §8.3.3.1) |
 /// | [`CodecId::Vvc`] | a `vvcC` `VvcDecoderConfigurationRecord` body (ISO/IEC 14496-15:2017 §10.3) |
-/// | [`CodecId::Av1`] / [`CodecId::Vp9`] | an `av1C` / `vpcC` box body |
+/// | [`CodecId::Av1`] / [`CodecId::Vp8`] / [`CodecId::Vp9`] | an `av1C` / `vpcC` / `vpcC` box body |
 /// | [`CodecId::Aac`] | the `AudioSpecificConfig` payload, not including an `esds` header (ISO/IEC 14496-3 §1.6.2.1) |
 /// | [`CodecId::Ac3`]/[`CodecId::Eac3`]/[`CodecId::Ac4`] | a `dac3`/`dec3`/`dac4` box body |
 /// | [`CodecId::Opus`] | a `dOps` box body (RFC 7845 §5.1) |

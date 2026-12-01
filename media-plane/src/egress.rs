@@ -560,6 +560,7 @@ mod tests {
             track_id,
             timescale(90_000),
             CodecConfig::Vp8 {
+                config: transmux::matroska_demux::webm_vpcc(),
                 width: 320,
                 height: 240,
             },

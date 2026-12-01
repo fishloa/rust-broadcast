@@ -21,6 +21,7 @@ pub const TABLE: &[Crate] = &[
     plain("mpeg-ps"),
     plain("mpeg-pes"),
     plain("mpeg-ts"),
+    plain("ts-remux"),
     plain("playout-runtime"),
     plain("rmt-flute"),
     plain("rtmp-runtime"),

@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `SiMux::upsert` of a section whose content differs from the one stored makes it due at the next poll instead of waiting out the interval (a new table version goes out at once) (#4541).
+
+### Added
+
+- `mux::SectionKey::new`; `mux::SiMux::remove(key)` and `SiMux::keys()`: a section can leave the repetition schedule (a multiplexer drops a programme's PMT) (#4541).
+
 ### Breaking
 
 - `epg::PresentEventTracker::new(service_id, gate_capacity, resync)` takes the caller's section-gate bound and `ResyncConfig` (with the `ts` feature) instead of choosing them (#4384, #4399).
