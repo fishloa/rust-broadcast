@@ -1995,8 +1995,7 @@ impl Trunk {
     /// purpose — pinning is an explicit request for a stronger guarantee
     /// than [`Trunk::subscribe_segments`] gives, so the trade made when that
     /// guarantee cannot be kept is an explicit choice too, not a silent
-    /// fallback (though [`ArchiveOverrun::default`] exists for a caller that
-    /// affirmatively wants the same default the rest of this module uses).
+    /// fallback.
     ///
     /// Also starts from *now*, and also single-digit-by-design — the same
     /// fan-out rule as [`Trunk::subscribe`] and [`Trunk::subscribe_segments`]
