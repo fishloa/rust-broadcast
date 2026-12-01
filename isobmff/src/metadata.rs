@@ -41,6 +41,7 @@ use crate::error::{Error, Result};
 use crate::track_id::TrackId;
 
 pub mod chapters;
+pub mod gopro;
 pub mod ilst;
 pub mod itunsmpb;
 pub mod keys;
@@ -49,6 +50,7 @@ pub mod meta;
 pub mod udta;
 
 pub use chapters::{Chapter, Chpl};
+pub use gopro::GoProAtom;
 pub use ilst::{Data, Ilst, IlstItem, IlstItemChild, Mean, Name};
 pub use itunsmpb::{ITUNSMPB_MEAN, ITUNSMPB_MIN_FIELDS, ITUNSMPB_NAME, Itunsmpb};
 pub use keys::{KeyEntry, Keys};
@@ -306,6 +308,12 @@ pub enum MetadataItem {
     Loci(Loci),
     /// A Nero `chpl` chapter list.
     Chapters(Vec<Chapter>),
+    /// A `cprt` copyright declaration.
+    Copyright(crate::meta_track::CopyrightBox),
+    /// A GoPro GPMF telemetry stream.
+    Gpmf(crate::gpmf::Gpmf),
+    /// A GoPro camera-settings atom.
+    GoPro(GoProAtom),
     /// An atom this crate does not type.
     Opaque(OpaqueBox),
 }
@@ -324,6 +332,9 @@ impl MetadataItem {
             | Self::Location(_)
             | Self::Loci(_)
             | Self::Chapters(_)
+            | Self::Copyright(_)
+            | Self::Gpmf(_)
+            | Self::GoPro(_)
             | Self::Opaque(_) => None,
         }
     }
@@ -666,11 +677,13 @@ fn push_udta_child(child: &UdtaChild, items: &mut Vec<MetadataItem>) {
         UdtaChild::Chapters(chpl) => items.push(MetadataItem::Chapters(chpl.chapters.clone())),
         UdtaChild::Location(loci) => items.push(MetadataItem::Loci(loci.clone())),
         UdtaChild::Meta(meta) => push_meta(meta, items),
+        UdtaChild::Copyright(copyright) => items.push(MetadataItem::Copyright(copyright.clone())),
+        UdtaChild::Gpmf(gpmf) => items.push(MetadataItem::Gpmf(gpmf.clone())),
+        UdtaChild::GoPro(atom) => items.push(MetadataItem::GoPro(atom.clone())),
         UdtaChild::Kind(_)
         | UdtaChild::Label(_)
         | UdtaChild::Loudness(_)
         | UdtaChild::TrackSelection(_)
-        | UdtaChild::Copyright(_)
         | UdtaChild::SubTrack(_)
         | UdtaChild::HintInformation(_)
         | UdtaChild::HintStatistics(_)
@@ -870,6 +883,11 @@ fn push_item(
         MetadataItem::Chapters(chapters) => udta
             .children
             .push(UdtaChild::Chapters(Chpl::new(chapters.clone()))),
+        MetadataItem::Copyright(copyright) => {
+            udta.children.push(UdtaChild::Copyright(copyright.clone()))
+        }
+        MetadataItem::Gpmf(gpmf) => udta.children.push(UdtaChild::Gpmf(gpmf.clone())),
+        MetadataItem::GoPro(atom) => udta.children.push(UdtaChild::GoPro(atom.clone())),
         MetadataItem::Opaque(opaque) => udta.children.push(UdtaChild::Opaque(opaque.clone())),
         MetadataItem::Pair { key, index, total } => {
             list.push_item(IlstItem::pair(item_type(key, table)?, *index, *total))

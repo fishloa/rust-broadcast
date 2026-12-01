@@ -180,6 +180,7 @@ pub mod flac;
 pub mod frag_layout;
 pub mod frag_offsets;
 pub mod framed;
+pub mod gpmf;
 pub mod hdr_boxes;
 pub mod hevc_config;
 pub mod hint;

@@ -166,6 +166,10 @@ pub enum UdtaChild {
     /// An OMA DRM icon URI or info URL (`icnu`/`infu`,
     /// OMA-TS-DRM-DCF-V2_0_1 6.3.2.3.5, 6.3.2.3.6).
     OmaUri(crate::oma_drm::UriUserDataBox),
+    /// A GoPro GPMF telemetry stream (the `GPMF` atom).
+    Gpmf(crate::gpmf::Gpmf),
+    /// A GoPro camera-settings atom (`FIRM`, `LENS`, `CAME`, `MUID`).
+    GoPro(super::gopro::GoProAtom),
     /// Any other child, preserved verbatim.
     Opaque(OpaqueBox),
 }
@@ -195,6 +199,8 @@ impl Serialize for UdtaChild {
             Self::Thumbnail(thumbnail) => thumbnail.serialized_len(),
             Self::Orientation(orientation) => orientation.serialized_len(),
             Self::OmaUri(uri) => uri.serialized_len(),
+            Self::Gpmf(gpmf) => box_len(BOX_HEADER_MIN_SIZE + gpmf.serialized_len()),
+            Self::GoPro(atom) => atom.serialized_len(),
             Self::Opaque(opaque) => opaque.serialized_len(),
         }
     }
@@ -221,6 +227,13 @@ impl Serialize for UdtaChild {
             Self::Thumbnail(thumbnail) => thumbnail.serialize_into(buf),
             Self::Orientation(orientation) => orientation.serialize_into(buf),
             Self::OmaUri(uri) => uri.serialize_into(buf),
+            Self::Gpmf(gpmf) => {
+                let need = self.serialized_len();
+                need_out(buf, need, "GPMF atom")?;
+                let cursor = write_box_header(buf, &super::gopro::GPMF, need)?;
+                Ok(cursor + gpmf.serialize_into(&mut buf[cursor..])?)
+            }
+            Self::GoPro(atom) => atom.serialize_into(buf),
             Self::Opaque(opaque) => opaque.serialize_into(buf),
         }
     }
@@ -408,6 +421,19 @@ impl Udta {
                     crate::box_support::keep_or_note(child.bytes, notes.as_deref_mut(), |_| {
                         crate::oma_drm::UriUserDataBox::parse_body(kind, child.body)
                             .map(UdtaChild::OmaUri)
+                    })?
+                }
+                super::gopro::GPMF => Some(UdtaChild::Gpmf(crate::gpmf::Gpmf::parse_body_limited(
+                    child.body,
+                    &crate::gpmf::GpmfLimits::from_limits(limits, child.body.len()),
+                ))),
+                super::gopro::FIRM
+                | super::gopro::LENS
+                | super::gopro::CAME
+                | super::gopro::MUID => {
+                    crate::box_support::keep_or_note(child.bytes, notes.as_deref_mut(), |_| {
+                        super::gopro::GoProAtom::parse_body(fourcc, child.body)
+                            .map(UdtaChild::GoPro)
                     })?
                 }
                 _ if super::is_text_key(&fourcc) => {
