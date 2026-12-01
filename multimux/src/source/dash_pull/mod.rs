@@ -42,10 +42,12 @@ mod tests;
 const MAX_SEGMENT_FAILURES: u32 = 4;
 /// Consecutive failures of one init or index resource before the attempt ends.
 const MAX_INIT_FAILURES: u32 = 4;
-/// Segment requests kept outstanding by the session, a share of
-/// [`crate::source::MAX_INFLIGHT_FETCHES`] that leaves room for the MPD, the inits and the
-/// `UTCTiming` requests.
-const SEGMENT_WINDOW: usize = crate::source::MAX_INFLIGHT_FETCHES / 2;
+/// Segment requests kept outstanding by the session, half of
+/// [`crate::source::PullLimits::max_inflight_fetches`], which leaves room for the MPD, the inits
+/// and the `UTCTiming` requests.
+fn segment_window(limits: &crate::source::PullLimits) -> usize {
+    (limits.max_inflight_fetches / 2).max(1)
+}
 const WHAT: &str = "dash-pull";
 
 /// A remote MPEG-DASH presentation to pull: its MPD URL, which may carry
@@ -119,11 +121,11 @@ fn session_config(route: &DashPullRoute) -> Config {
     config.damage_policy = route.target.damage_policy.clone();
     config.kind = SourceKind::Dash;
     let mut config = config.with_timeouts(route.target.timeouts);
-    config.max_queued_bytes = crate::source::SEGMENTED_EVENT_QUEUE_BYTES;
+    config.max_queued_bytes = route.target.limits.segmented_event_queue_bytes();
     config.dash.cross_origin_urls = route.allow_cross_origin();
     config.utc_timing_credentials = false;
-    config.max_segment_bytes = crate::source::MAX_HTTP_BODY_BYTES;
-    config.max_inflight_segments = SEGMENT_WINDOW;
+    config.max_segment_bytes = route.target.limits.max_http_body_bytes;
+    config.max_inflight_segments = segment_window(&route.target.limits);
     config.max_segment_failures = MAX_SEGMENT_FAILURES;
     config.max_key_failures = MAX_INIT_FAILURES;
     route.target.reconnect.apply_healthy(&mut config);

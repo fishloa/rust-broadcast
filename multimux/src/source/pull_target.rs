@@ -28,6 +28,8 @@ pub(crate) struct PullTarget {
     /// The route's supervisor reconnect pacing: the first wait, its cap and
     /// the factor it grows by (the route configuration's values).
     pub(crate) reconnect: crate::source::ReconnectPacing,
+    /// The memory-bearing bounds of this input.
+    pub(crate) limits: crate::source::PullLimits,
 }
 
 impl PullTarget {
@@ -40,6 +42,7 @@ impl PullTarget {
             max_pes_unit_bytes: None,
             damage_policy: broadcast_core::damage::DamagePolicy::new(),
             reconnect: crate::source::ReconnectPacing::default(),
+            limits: crate::source::PullLimits::default(),
         }
     }
 
@@ -50,6 +53,11 @@ impl PullTarget {
 
     pub(crate) fn with_timeouts(mut self, timeouts: Timeouts) -> Self {
         self.timeouts = timeouts;
+        self
+    }
+
+    pub(crate) fn with_limits(mut self, limits: crate::source::PullLimits) -> Self {
+        self.limits = limits;
         self
     }
 
@@ -154,6 +162,13 @@ impl<K: PullKind> PullRoute<K> {
     #[must_use]
     pub fn with_auth(mut self, auth: Option<Credentials>) -> Self {
         self.target = self.target.with_auth(auth);
+        self
+    }
+
+    /// Sets the memory-bearing bounds of this input, from the configuration.
+    #[must_use]
+    pub fn with_limits(mut self, limits: crate::source::PullLimits) -> Self {
+        self.target = self.target.with_limits(limits);
         self
     }
 

@@ -84,7 +84,7 @@ pub(crate) fn count_ts_backlog_dropped(dropped: u64) {
 /// tokio drive loop launches at most this many fetches at once, queuing the
 /// rest until a slot frees up — never blocking the sans-IO session from
 /// producing more requests, only how many the IO side acts on concurrently.
-pub const MAX_INFLIGHT_FETCHES: usize = 8;
+pub const DEFAULT_MAX_INFLIGHT_FETCHES: usize = 8;
 
 /// Hard cap on the size of one resource/manifest response body a pull source
 /// reads into memory (audit run 7, W16): a misconfigured or hostile origin
@@ -95,7 +95,7 @@ pub const MAX_INFLIGHT_FETCHES: usize = 8;
 /// enough that a runaway body is refused rather than buffered. Enforced both
 /// from a declared `Content-Length` and from the streamed byte count, so a
 /// chunked response with no length (or a lying one) is bounded too.
-pub const MAX_HTTP_BODY_BYTES: usize = 64 * 1024 * 1024;
+pub const DEFAULT_MAX_HTTP_BODY_BYTES: usize = 64 * 1024 * 1024;
 
 /// Probe backlog one TS PID may hold before its track is announced: 4 MiB,
 /// the value the demuxer used before it became the caller's.
@@ -158,11 +158,42 @@ pub(crate) fn ts_session_limits(
 
 /// Sample bytes a live (continuous) pull input's session may hold queued for the host: the host
 /// drains after every read, so this only bounds a stalled drain.
-pub(crate) const LIVE_EVENT_QUEUE_BYTES: usize = 32 * 1024 * 1024;
+pub const DEFAULT_LIVE_EVENT_QUEUE_BYTES: usize = 32 * 1024 * 1024;
 
-/// Sample bytes a segmented pull input's session may hold queued for the host: one whole
-/// [`MAX_HTTP_BODY_BYTES`] segment being delivered while the next arrives.
-pub(crate) const SEGMENTED_EVENT_QUEUE_BYTES: usize = 2 * MAX_HTTP_BODY_BYTES;
+/// The memory-bearing bounds of every pull input, set per process by
+/// [`crate::config::Config::max_http_body_bytes`],
+/// [`crate::config::Config::max_inflight_fetches`] and
+/// [`crate::config::Config::live_event_queue_bytes`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PullLimits {
+    /// Largest resource or manifest response body one pull input reads into
+    /// memory.
+    pub max_http_body_bytes: usize,
+    /// Fetches one pull input's drive loop launches at once.
+    pub max_inflight_fetches: usize,
+    /// Sample bytes a live (continuous) pull input's session may hold queued
+    /// for the host.
+    pub live_event_queue_bytes: usize,
+}
+
+impl PullLimits {
+    /// Sample bytes a segmented pull input's session may hold queued for the
+    /// host: one whole [`Self::max_http_body_bytes`] segment being delivered
+    /// while the next arrives.
+    pub(crate) fn segmented_event_queue_bytes(&self) -> usize {
+        self.max_http_body_bytes.saturating_mul(2)
+    }
+}
+
+impl Default for PullLimits {
+    fn default() -> Self {
+        Self {
+            max_http_body_bytes: DEFAULT_MAX_HTTP_BODY_BYTES,
+            max_inflight_fetches: DEFAULT_MAX_INFLIGHT_FETCHES,
+            live_event_queue_bytes: DEFAULT_LIVE_EVENT_QUEUE_BYTES,
+        }
+    }
+}
 
 /// Default bound on how long a source's `connect()` waits for the ingest
 /// handshake to complete (TCP/TLS connect, plus any protocol handshake —
@@ -971,9 +1002,11 @@ mod metric_tests {
     /// KiB and stall storage pulls, or (for a body cap) remove the OOM guard.
     #[test]
     fn pull_queue_limits_are_the_documented_sizes() {
-        assert_eq!(MAX_HTTP_BODY_BYTES, 64 * 1024 * 1024);
-        assert_eq!(LIVE_EVENT_QUEUE_BYTES, 32 * 1024 * 1024);
-        assert_eq!(SEGMENTED_EVENT_QUEUE_BYTES, 128 * 1024 * 1024);
+        let defaults = PullLimits::default();
+        assert_eq!(defaults.max_http_body_bytes, 64 * 1024 * 1024);
+        assert_eq!(defaults.live_event_queue_bytes, 32 * 1024 * 1024);
+        assert_eq!(defaults.segmented_event_queue_bytes(), 128 * 1024 * 1024);
+        assert_eq!(defaults.max_inflight_fetches, 8);
     }
 
     /// Only a live driver promotes the route: a driver still establishing
