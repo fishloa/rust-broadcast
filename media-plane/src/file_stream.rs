@@ -72,6 +72,12 @@ fn reads_by_range(container: StreamContainer) -> bool {
 /// The memory and merge bounds of a [`StreamingFileSession`]. Every field is
 /// the caller's: the library supplies no number, so a host states exactly how
 /// much memory a playout may hold.
+///
+/// The library supplies no value for any field:
+///
+/// ```compile_fail
+/// let _ = media_plane::file_stream::FileStreamLimits::default();
+/// ```
 #[derive(Debug, Clone)]
 pub struct FileStreamLimits {
     /// Bytes of demuxed samples held ahead of the pacing clock.

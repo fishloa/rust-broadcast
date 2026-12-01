@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- The segmenter, audio-follower and pending-publish bounds, and the container-probe prefix cap, are this crate's documented constants, as `media-plane` supplies none; behaviour is unchanged (#4380).
 - The TS pre-programme hold (65 536 samples, 64 MiB) and the silent-PID settle (1 s) are this crate's documented constants (`source::{held_limits, ts_session_limits}`), as `media-plane` supplies none (#4380).
 - The route registry and every driver-backed input size a program's `Trunk` rings through the one `source::live_trunk_config`; the four constant sets spelled in `route.rs` and `source/mod.rs` are one (#4446).
 - `config::TsHlsIdrFallback` and `TsHlsIdrStatus` are `media-plane`'s types (re-exported), so the default and the bound exist once; the copies and the hand conversions are gone. `TsHlsCutPolicy` stays: its default (`idr_only`) deliberately differs from `transmux::SegmentCutPolicy`'s (#4439).

@@ -67,6 +67,12 @@ pub const MAX_TS_READ: usize = 65_536;
 /// demux has announced but whose programme is not yet announced (before the
 /// first `TracksResolved`); see [`ProgramTracker`]'s "Pre-resolution backlog".
 /// Whichever of the two caps is hit first applies.
+///
+/// The library supplies no value for any field:
+///
+/// ```compile_fail
+/// let _ = media_plane::ts_session::HeldLimits::default();
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeldLimits {
     /// Most samples held.
@@ -78,6 +84,12 @@ pub struct HeldLimits {
 /// The caller's bounds of a [`TsIngestSession`]: the demuxer's, the
 /// pre-resolution backlog's, and how long a declared-but-silent PID is waited
 /// for.
+///
+/// The library supplies no value for any field:
+///
+/// ```compile_fail
+/// let _ = media_plane::ts_session::TsSessionLimits::default();
+/// ```
 #[derive(Debug, Clone, Copy)]
 pub struct TsSessionLimits {
     /// The Transport Stream demuxer's bounds: the PES ceiling, the probe

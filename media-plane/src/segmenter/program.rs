@@ -105,6 +105,12 @@ use broadcast_hls::{InstreamId, PartIndex as HlsPartIndex};
 
 /// The caller's bounds of one [`ProgramSegmenter`]; the library holds none of
 /// these numbers.
+///
+/// The library supplies no value for any field:
+///
+/// ```compile_fail
+/// let _ = media_plane::segmenter::program::SegmenterLimits::default();
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SegmenterLimits {
     /// Most sample payload bytes the IDR-fallback hold keeps. Past it the hold
@@ -130,6 +136,12 @@ pub struct SegmenterLimits {
 /// Configuration for one [`ProgramSegmenter`], replaceable on route reload:
 /// start from [`SegmenterConfig::new`] and set what differs with the
 /// `with_*` setters.
+///
+/// The library supplies no value for any field:
+///
+/// ```compile_fail
+/// let _ = media_plane::segmenter::program::SegmenterConfig::default();
+/// ```
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct SegmenterConfig {

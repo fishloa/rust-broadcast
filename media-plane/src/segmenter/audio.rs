@@ -36,6 +36,12 @@ use crate::trunk::{SegmentEntry, SegmentWriter, Trunk};
 use broadcast_common::units::MILLIS_PER_SEC;
 
 /// The caller's bounds of one [`AudioFollower`].
+///
+/// The library supplies no value for any field:
+///
+/// ```compile_fail
+/// let _ = media_plane::segmenter::audio::AudioFollowerLimits::default();
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AudioFollowerLimits {
     /// Leader part boundaries a follower may hold back waiting for its audio

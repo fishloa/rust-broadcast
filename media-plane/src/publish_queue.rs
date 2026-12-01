@@ -13,6 +13,12 @@ use crate::ids::{PartIndex, SegmentSeq};
 use crate::trunk::{PartEntry, SegmentEntry, SegmentWriter, TryPublishSegmentError};
 
 /// The caller's bounds of a segmenter's pending-publish queue.
+///
+/// The library supplies no value for any field:
+///
+/// ```compile_fail
+/// let _ = media_plane::publish_queue::PublishQueueLimits::default();
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PublishQueueLimits {
     /// Hard cap on the number of **segments** (not parts: a part always rides
