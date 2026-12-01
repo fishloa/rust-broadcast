@@ -4081,7 +4081,7 @@ pub enum SampleEntryVariant {
     /// visual nor audio — ISO/IEC 14496-14:2003 §5.6.
     Mp4s(Box<crate::mp4esds::Mp4sSampleEntry>),
     /// The MPEG-4 audio enhancement-layer entry (`m4ae`) — ISO/IEC 14496-14:2020
-    /// §5.6: an audio entry that depends on the track its `dpnd` reference names.
+    /// §6.7: an audio entry that depends on the track its `dpnd` reference names.
     Mp4AudioEnhancement(Box<crate::mp4esds::Mp4AudioEnhancementSampleEntry>),
     /// An RTP/SRTP/RTCP, MPEG-2 TS or FD hint sample entry (§9.1.2, §9.2.3,
     /// §9.3.3, §9.4.1–9.4.4).
