@@ -1308,16 +1308,8 @@ where
         demux,
         |offset, want| {
             reader.seek(std::io::SeekFrom::Start(offset))?;
-            let mut buffer = alloc::vec![0u8; want];
-            let mut filled = 0usize;
-            while filled < want {
-                let read = reader.read(&mut buffer[filled..])?;
-                if read == 0 {
-                    break;
-                }
-                filled += read;
-            }
-            buffer.truncate(filled);
+            let mut buffer = Vec::new();
+            isobmff::driver::read_up_to(reader, &mut buffer, want)?;
             Ok(Bytes::from(buffer))
         },
         sink,
