@@ -515,10 +515,7 @@ struct SiblingParams {
     hold_cold_playlist: bool,
 }
 
-/// Slots a program can serve subtitle renditions in. The media playlist
-/// routes are fixed per slot ([`hls_runtime::server::SubtitleRenditionDecl::playlist_uri`]), so the set of subtitle
-/// renditions can be learned from the stream after the router is built.
-pub(crate) const MAX_SUBTITLE_RENDITIONS: usize = 8;
+pub(crate) use crate::defaults::MAX_SUBTITLE_RENDITIONS;
 
 /// First `track_id` embedded in the segment filenames of a subtitle sibling
 /// (slot `n` uses `SUBTITLE_TRACK_BASE + n`), clear of the primary's and the

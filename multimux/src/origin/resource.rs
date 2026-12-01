@@ -339,10 +339,7 @@ fn present_segment(
     ))
 }
 
-/// How many spliced segments a program keeps: enough for the live edge's
-/// segments across every track, so a request for a segment already spliced
-/// for another viewer copies nothing.
-pub(crate) const SPLICED_SEGMENTS_KEPT: usize = 16;
+use crate::defaults::SPLICED_SEGMENTS_KEPT;
 
 /// Segments with their SCTE-35 `emsg` boxes spliced in, kept per program so a
 /// request does not copy the whole segment again for a segment and event set

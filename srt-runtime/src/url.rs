@@ -212,8 +212,8 @@ impl SrtUrl {
         if addr.contains(['/', '?', '#', '@']) {
             return Err(UrlRejection::Authority);
         }
-        let parsed_url =
-            url::Url::parse(&alloc::format!("srt://{addr}")).map_err(|_| UrlRejection::Authority)?;
+        let parsed_url = url::Url::parse(&alloc::format!("srt://{addr}"))
+            .map_err(|_| UrlRejection::Authority)?;
         if parsed_url.port().is_none() {
             return Err(UrlRejection::Authority);
         }

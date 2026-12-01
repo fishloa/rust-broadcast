@@ -4,6 +4,7 @@
 pub mod client_defaults;
 pub(crate) mod clock;
 pub mod config;
+pub(crate) mod defaults;
 pub mod dvr;
 pub mod error;
 mod http;
