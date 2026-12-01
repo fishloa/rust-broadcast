@@ -1,0 +1,15 @@
+WEBVTT
+
+00:00:01.000 --> 00:00:03.500
+Hello, <i>world</i>!
+
+00:00:04.000 --> 00:00:06.000
+Two lines of text
+with a second line
+
+00:00:08.000 --> 00:00:09.500
+café 日本語 &amp; &lt;tag&gt;
+
+00:00:22.250 --> 00:00:23.750
+Last cue after a gap
+
