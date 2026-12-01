@@ -5,6 +5,8 @@
 //! cargo run -p isobmff --example build_avif -- fixtures/avif/plain.avif
 //! ```
 
+mod support;
+
 use std::path::Path;
 
 use broadcast_common::bounded::{Limit, read_file_bounded};
@@ -29,7 +31,12 @@ fn main() {
         std::process::exit(1);
     });
     let item = source.item(primary).expect("primary item");
-    let payload = source.data_bytes(primary, &bytes).expect("item data");
+    let mut payload = Vec::new();
+    for range in item.data_ranges() {
+        let start = usize::try_from(range.offset).expect("offset");
+        let end = start + usize::try_from(range.len).expect("length");
+        payload.extend_from_slice(bytes.get(start..end).expect("item data inside the file"));
+    }
     let mut writer = ItemWriter::new(*b"avif").with_compatible_brands(AVIF_BRANDS.to_vec());
     let new_id = writer.add_item(
         ItemInfoEntry::new(ItemId::new(1), item.item_type(), item.item_name()),
@@ -68,7 +75,7 @@ fn main() {
 }
 
 fn load(bytes: &[u8]) -> StillImage {
-    let config = ItemReaderConfig::default().with_total_len(Some(bytes.len() as u64));
+    let config = ItemReaderConfig::new(support::limits()).with_total_len(Some(bytes.len() as u64));
     let mut reader = ItemReader::new(config);
     loop {
         match reader.step().expect("read the file") {

@@ -241,7 +241,11 @@ fn the_reader_surfaces_a_metadata_tracks_entry_and_media_header() {
         return;
     };
     let file = std::fs::File::open(&path).expect("live photo");
-    let mut reader = FileReader::new(file, isobmff::ReaderConfig::default()).expect("reader");
+    let mut reader = FileReader::new(
+        file,
+        isobmff::ReaderConfig::new(test_harness::isobmff_limits()),
+    )
+    .expect("reader");
     let mut metadata_entries = Vec::new();
     let mut typed_headers = 0usize;
     loop {
@@ -285,8 +289,11 @@ fn the_reader_reports_a_subtitle_tracks_null_media_header() {
     use isobmff::driver::{DriverStep, FileReader};
 
     let file = test_fixtures::read("subtitles/mp4box/wvtt_progressive.mp4");
-    let mut reader = FileReader::new(std::io::Cursor::new(file), isobmff::ReaderConfig::default())
-        .expect("reader");
+    let mut reader = FileReader::new(
+        std::io::Cursor::new(file),
+        isobmff::ReaderConfig::new(test_harness::isobmff_limits()),
+    )
+    .expect("reader");
     let mut seen = false;
     loop {
         match reader.step().expect("step") {
@@ -331,8 +338,11 @@ fn the_reader_reports_the_mehd_duration() {
     use isobmff::driver::{DriverStep, FileReader};
 
     let file = test_fixtures::read("dash/ondemand-gpac-pto-quirk/v_dashinit.mp4");
-    let mut reader = FileReader::new(std::io::Cursor::new(file), isobmff::ReaderConfig::default())
-        .expect("reader");
+    let mut reader = FileReader::new(
+        std::io::Cursor::new(file),
+        isobmff::ReaderConfig::new(test_harness::isobmff_limits()),
+    )
+    .expect("reader");
     while !matches!(reader.step().expect("step"), DriverStep::Done) {}
     assert_eq!(reader.reader().fragment_duration(), Some(12000));
 }

@@ -179,6 +179,7 @@ pub mod file_delivery;
 pub mod flac;
 pub mod frag_layout;
 pub mod frag_offsets;
+pub mod framed;
 pub mod hdr_boxes;
 pub mod hevc_config;
 pub mod hint;
@@ -289,6 +290,7 @@ pub use error::{Error, Result};
 pub use flac::{
     BLOCK_TYPE_STREAMINFO, DFLA_FOURCC, FLAC_FOURCC, FlacMetadataBlock, FlacSpecificBox,
 };
+pub use framed::{Framed, HeaderForm};
 pub use hdr_boxes::{
     CLLI_FOURCC, ChromaticityXy, ContentLightLevel, MDCV_FOURCC, MasteringDisplayColourVolume,
 };

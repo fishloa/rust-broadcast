@@ -4,6 +4,8 @@
 //! cargo run -p isobmff-tokio --example read_sample -- fixtures/mp4/progressive/av-prog.mp4
 //! ```
 
+mod support;
+
 use std::env;
 
 use isobmff::driver::DriverStep;
@@ -19,7 +21,7 @@ async fn main() {
     let file = tokio::fs::File::open(&path)
         .await
         .expect("open the input file");
-    let config = ReaderConfig::default().with_order(SampleOrder::File);
+    let config = ReaderConfig::new(support::limits()).with_order(SampleOrder::File);
     let mut reader = AsyncFileReader::new(file, config)
         .await
         .expect("wrap the input file");

@@ -16,7 +16,12 @@ pub fn package(media: &Media) -> transmux::Result<Vec<u8>> {
 /// One CMAF init segment followed by one media segment, numbered from
 /// `sequence_number`.
 pub fn package_seq(media: &Media, sequence_number: u32) -> transmux::Result<Vec<u8>> {
-    let mut stage = CmafMuxStage::new(media.movie_timescale, FragmentCut::OnFlush, sequence_number);
+    let mut stage = CmafMuxStage::new(
+        media.movie_timescale,
+        FragmentCut::OnFlush,
+        sequence_number,
+        test_harness::isobmff_limits(),
+    );
     let outputs = drive(&mut stage, media, Timestamp::ZERO)?;
     let mut bytes = Vec::new();
     for output in outputs {

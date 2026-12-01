@@ -13,13 +13,33 @@ so the two drivers cannot drift.
 
 ```rust,no_run
 use isobmff::driver::DriverStep;
-use isobmff::ReaderConfig;
+use isobmff::{Limits, ReaderConfig};
 use isobmff_tokio::AsyncFileReader;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let file = tokio::fs::File::open("movie.mp4").await?;
-    let mut reader = AsyncFileReader::new(file, ReaderConfig::default()).await?;
+    // Every cap is the application's to choose; the library has no defaults.
+    let limits = Limits {
+        max_depth: 16,
+        max_moov_bytes: 256 << 20,
+        max_samples_per_track: 50_000_000,
+        max_sample_bytes: 64 << 20,
+        max_fragment_bytes: 64 << 20,
+        max_metadata_item_bytes: 16 << 20,
+        max_items: 1 << 20,
+        max_properties: 1 << 20,
+        max_references: 1 << 20,
+        max_fragment_samples: 1 << 26,
+        max_item_ranges: 1 << 20,
+        max_zero_width_trun_samples: 1 << 20,
+        max_remembered_indexes: 16,
+        max_carried_box_bytes: 0,
+        max_resync_scan_bytes: 64 << 20,
+        max_mdat_ranges_per_fragment: 1 << 16,
+        max_top_level_boxes: 1 << 20,
+    };
+    let mut reader = AsyncFileReader::new(file, ReaderConfig::new(limits)).await?;
     loop {
         match reader.step().await? {
             DriverStep::Sample(sample) => println!("track {} at {}", sample.track, sample.decode_time),

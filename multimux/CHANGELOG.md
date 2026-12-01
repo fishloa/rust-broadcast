@@ -16,6 +16,7 @@
 
 ### Changed
 
+- The MP4 file source holds the ISO BMFF caps itself (`ISOBMFF_LIMITS`, today's values) now that `isobmff` supplies none (#4377).
 - WebRTC transports are built with a clock origin read once and the recommended 100 remote candidates (`webrtc_session::transport_bounds`), as `webrtc-runtime` now takes both from the caller (#4432, #4393).
 
 ### Changed

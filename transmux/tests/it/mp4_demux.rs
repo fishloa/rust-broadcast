@@ -43,7 +43,7 @@ fn feeding_the_wrong_shape_is_a_typed_error() {
     use broadcast_common::stage::{Stage, Timestamp};
     use transmux::mp4_demux::{Mp4Demux, Mp4Input};
 
-    let mut seq = Mp4Demux::sequential(Mp4DemuxConfig::default());
+    let mut seq = Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
     let err = seq
         .feed(
             Mp4Input::At {
@@ -55,7 +55,7 @@ fn feeding_the_wrong_shape_is_a_typed_error() {
         .expect_err("At to a sequential stage");
     assert!(matches!(err, transmux::Error::InvalidInput(_)));
 
-    let mut seek = Mp4Demux::seekable(Mp4DemuxConfig::default());
+    let mut seek = Mp4Demux::seekable(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
     let err = seek
         .feed(Mp4Input::Next(&[0u8; 8]), Timestamp::ZERO)
         .expect_err("Next to a seekable stage");
@@ -67,7 +67,7 @@ fn a_mismatched_range_names_both() {
     use broadcast_common::stage::{Stage, Timestamp};
     use transmux::mp4_demux::{Mp4Demux, Mp4Input};
 
-    let mut seek = Mp4Demux::seekable(Mp4DemuxConfig::default());
+    let mut seek = Mp4Demux::seekable(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
     let err = seek
         .feed(
             Mp4Input::At {
@@ -127,7 +127,7 @@ fn non_interleaved_progressive_decodes_in_decode_time_order_with_a_window() {
     std::fs::remove_file(&path).expect("remove generated file");
 
     let window = NonZeroUsize::new(1024 * 1024).expect("non-zero window");
-    let config = Mp4DemuxConfig::default()
+    let config = Mp4DemuxConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(bytes.len() as u64))
         .with_read_window(Some(window));
     let mut demux = Mp4Demux::seekable(config);

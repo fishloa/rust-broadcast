@@ -94,8 +94,13 @@ fn track_rows(file: &[u8], trak: &TrackBox) -> Option<Vec<Row>> {
         return None;
     }
     let track = TrackId::new(trak.tkhd.track_id.value());
-    let mut cursor =
-        TrackCursor::new(stbl, track, &Limits::default(), Some(file.len() as u64)).ok()?;
+    let mut cursor = TrackCursor::new(
+        stbl,
+        track,
+        &test_harness::isobmff_limits(),
+        Some(file.len() as u64),
+    )
+    .ok()?;
     let mut rows = Vec::new();
     for item in &mut cursor {
         let sample = item.ok()?;
@@ -445,7 +450,12 @@ fn table(children: Vec<StblChild>) -> SampleTableBox {
 }
 
 fn cursor(stbl: &SampleTableBox, file_len: Option<u64>) -> Result<TrackCursor<'_>, Error> {
-    TrackCursor::new(stbl, TrackId::new(1), &Limits::default(), file_len)
+    TrackCursor::new(
+        stbl,
+        TrackId::new(1),
+        &test_harness::isobmff_limits(),
+        file_len,
+    )
 }
 
 #[test]
@@ -459,14 +469,17 @@ fn a_sample_count_above_the_limit_is_rejected_without_allocating() {
         stco(&[0]),
     ]);
     match cursor(&stbl, Some(1 << 40)) {
-        Err(Error::LimitExceeded {
+        Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
             what: "samples per track",
             ..
-        }) => {}
+        })) => {}
         other => panic!("expected a samples-per-track limit error, got {other:?}"),
     }
     // A lower cap rejects a count that is legal under the default.
-    let limits = Limits::default().with_max_samples_per_track(3);
+    let limits = Limits {
+        max_samples_per_track: 3,
+        ..test_harness::isobmff_limits()
+    };
     let stbl = table(vec![
         stts(&[(4, 1)]),
         stsc(&[(1, 4, 1)]),
@@ -475,10 +488,11 @@ fn a_sample_count_above_the_limit_is_rejected_without_allocating() {
     ]);
     assert!(matches!(
         TrackCursor::new(&stbl, TrackId::new(1), &limits, Some(100)),
-        Err(Error::LimitExceeded {
+        Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
             what: "samples per track",
-            limit: 3
-        })
+            limit: 3,
+            ..
+        }))
     ));
 }
 
@@ -491,10 +505,10 @@ fn a_sample_size_above_the_limit_is_rejected() {
         stco(&[0]),
     ]);
     match cursor(&stbl, Some(1 << 40)) {
-        Err(Error::LimitExceeded {
+        Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
             what: "sample size",
             ..
-        }) => {}
+        })) => {}
         other => panic!("expected a sample-size limit error, got {other:?}"),
     }
 }

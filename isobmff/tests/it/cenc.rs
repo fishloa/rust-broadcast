@@ -270,8 +270,11 @@ fn progressive_senc_is_surfaced_per_sample() {
 
     let path = test_fixtures::path("mp4/cenc.mp4");
     let file = std::fs::File::open(&path).expect("open fixture");
-    let mut reader =
-        FileReader::new(file, ReaderConfig::default().with_total_len(None)).expect("wrap file");
+    let mut reader = FileReader::new(
+        file,
+        ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(None),
+    )
+    .expect("wrap file");
     let mut samples = 0usize;
     loop {
         match reader.step().expect("driver step") {
@@ -365,7 +368,7 @@ fn key_rotation_is_carried_per_sample_not_a_dropped_track() {
     use isobmff::{ReaderConfig, SampleOrder};
     use std::io::Cursor;
     let file = cenc_with_key_rotation();
-    let config = ReaderConfig::default()
+    let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(file.len() as u64))
         .with_order(SampleOrder::File);
     let mut reader = FileReader::new(Cursor::new(file), config).expect("reader");
@@ -395,4 +398,40 @@ fn key_rotation_is_carried_per_sample_not_a_dropped_track() {
     expected.extend([None; 5]);
     expected.extend([Some(0xBB); 5]);
     assert_eq!(kids, expected);
+}
+
+/// A progressive `senc` whose declared count disagrees with the sample count
+/// is refused before any per-sample state is built from the sample table: the
+/// reader still delivers the samples, without their IVs.
+#[test]
+fn a_senc_count_that_disagrees_with_the_samples_is_not_expanded() {
+    use isobmff::driver::{DriverStep, FileReader};
+    use isobmff::{ReaderConfig, SampleOrder};
+    use std::io::Cursor;
+    let mut file = cenc_with_key_rotation();
+    let senc = file
+        .windows(4)
+        .position(|window| window == b"senc")
+        .expect("a senc box");
+    let count_at = senc + 4 + 4;
+    let declared = u32::from_be_bytes(file[count_at..count_at + 4].try_into().expect("count"));
+    file[count_at..count_at + 4].copy_from_slice(&(declared + 1).to_be_bytes());
+    let config = ReaderConfig::new(test_harness::isobmff_limits())
+        .with_total_len(Some(file.len() as u64))
+        .with_order(SampleOrder::File);
+    let mut reader = FileReader::new(Cursor::new(file), config).expect("reader");
+    let (mut samples, mut with_aux, mut damages) = (0usize, 0usize, 0usize);
+    loop {
+        match reader.step().expect("step") {
+            DriverStep::Sample(sample) => {
+                samples += 1;
+                with_aux += usize::from(sample.aux.is_some());
+            }
+            DriverStep::Damage(_) => damages += 1,
+            DriverStep::Done => break,
+            _ => {}
+        }
+    }
+    assert_eq!((samples, with_aux), (15, 0));
+    let _ = damages;
 }

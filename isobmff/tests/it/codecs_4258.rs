@@ -33,7 +33,9 @@ fn entry(file: &str, code: &[u8; 4]) -> (Vec<u8>, SampleEntryVariant) {
 
 fn entries_of(file: &str) -> Vec<SampleEntryInfo> {
     let bytes = test_fixtures::read(&format!("{DIR}/{file}"));
-    let mut reader = Reader::new(ReaderConfig::default().with_total_len(Some(bytes.len() as u64)));
+    let mut reader = Reader::new(
+        ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(Some(bytes.len() as u64)),
+    );
     loop {
         match reader.step().expect("read") {
             Step::Need(range) => {

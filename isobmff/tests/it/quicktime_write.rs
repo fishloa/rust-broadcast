@@ -17,7 +17,7 @@ use isobmff::sample_table::SampleRef;
 use isobmff::writer::{
     FileType, Interleave, Layout, MovieHeader, SampleEntry, Sink, TrackSetup, Write, Writer,
 };
-use isobmff::{Limits, Reader, ReaderConfig, SampleOrder, Step, TrackId, TrackInfo};
+use isobmff::{Reader, ReaderConfig, SampleOrder, Step, TrackId, TrackInfo};
 
 struct Run {
     tracks: Vec<TrackInfo>,
@@ -26,7 +26,7 @@ struct Run {
 
 fn drive(data: &[u8]) -> Run {
     let mut reader = Reader::new(
-        ReaderConfig::default()
+        ReaderConfig::new(test_harness::isobmff_limits())
             .with_total_len(Some(u64::try_from(data.len()).expect("length")))
             .with_order(SampleOrder::File),
     );
@@ -232,7 +232,7 @@ fn a_mov_is_authored_from_typed_values() {
 
     let mut builder = PlanBuilder::new(
         vec![video_setup, audio_setup, timecode_setup],
-        Limits::default(),
+        test_harness::isobmff_limits(),
     );
     let mut expected: BTreeMap<(u32, u32), Vec<u8>> = BTreeMap::new();
     for (index, sample) in video_samples.iter().enumerate() {
@@ -310,7 +310,7 @@ fn a_mov_is_authored_from_typed_values() {
         ),
         FileType::quicktime(),
         MovieHeader::new(broadcast_core::timescale!(1000)),
-        Limits::default(),
+        test_harness::isobmff_limits(),
     )
     .expect("progressive writer");
     let mut out = vec![0u8; usize::try_from(writer.file_len()).expect("file length")];
@@ -353,7 +353,7 @@ fn a_mov_is_authored_from_typed_values() {
     assert!(handlers.contains(b"tmcd"));
 
     let mut reader = Reader::new(
-        ReaderConfig::default()
+        ReaderConfig::new(test_harness::isobmff_limits())
             .with_total_len(Some(u64::try_from(out.len()).expect("length")))
             .with_order(SampleOrder::File),
     );
@@ -455,7 +455,7 @@ fn the_fragmented_writer_accepts_a_typed_quicktime_track() {
     let writer = Writer::fragmented(
         vec![setup],
         broadcast_core::timescale!(1000),
-        Limits::default(),
+        test_harness::isobmff_limits(),
     )
     .expect("fragmented writer");
     let init = writer.init().expect("init segment");
@@ -486,7 +486,7 @@ fn the_classic_quicktime_form_has_no_ftyp() {
     let mut fragmented = Writer::fragmented(
         vec![timecode_setup()],
         broadcast_core::timescale!(1000),
-        Limits::default(),
+        test_harness::isobmff_limits(),
     )
     .expect("fragmented writer");
     fragmented.set_file_type(FileType::without_ftyp());
@@ -497,7 +497,7 @@ fn the_classic_quicktime_form_has_no_ftyp() {
     );
     assert!(init.windows(4).any(|window| window == b"moov"));
 
-    let mut builder = PlanBuilder::new(vec![timecode_setup()], Limits::default());
+    let mut builder = PlanBuilder::new(vec![timecode_setup()], test_harness::isobmff_limits());
     builder
         .push(
             TrackId::new(1),
@@ -523,7 +523,7 @@ fn the_classic_quicktime_form_has_no_ftyp() {
         ),
         FileType::without_ftyp(),
         MovieHeader::new(broadcast_core::timescale!(1000)),
-        Limits::default(),
+        test_harness::isobmff_limits(),
     )
     .expect("progressive writer");
     let mut out = vec![0u8; usize::try_from(writer.file_len()).expect("file length")];

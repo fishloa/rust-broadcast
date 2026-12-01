@@ -287,6 +287,21 @@ impl Writer {
         FragmentedWriter::new(tracks, movie_timescale, limits)
     }
 
+    /// The fragmented initialization segment (`ftyp` + `moov`) for `tracks`,
+    /// with no writer: nothing is buffered, so no cap applies.
+    pub fn init_segment(tracks: Vec<TrackSetup>, movie_timescale: Timescale) -> Result<Vec<u8>> {
+        let mut seen = Vec::with_capacity(tracks.len());
+        for track in &tracks {
+            if seen.contains(&track.track_id) {
+                return Err(Error::InvalidInput(
+                    "duplicate track id in a fragmented writer",
+                ));
+            }
+            seen.push(track.track_id);
+        }
+        build_init_segment(&tracks, movie_timescale, &FileType::default(), None)
+    }
+
     /// Start a progressive (non-fragmented) writer over a whole sample plan.
     ///
     /// The layout — chunk boundaries, `stco` or `co64`, the `mdat` header form

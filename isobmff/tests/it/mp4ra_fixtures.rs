@@ -451,7 +451,7 @@ fn the_reader_types_alac_entries() {
     use isobmff::reader::{ByteRange, Reader, ReaderConfig, Step};
     for case in ALAC_CASES {
         let data = fixtures::read(case.path);
-        let mut reader = Reader::new(ReaderConfig::default());
+        let mut reader = Reader::new(ReaderConfig::new(test_harness::isobmff_limits()));
         let mut typed = None;
         loop {
             match reader.step().expect("step") {

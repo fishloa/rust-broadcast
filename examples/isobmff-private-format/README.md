@@ -35,7 +35,7 @@ The crate defines two private wire types:
 
    ```rust,ignore
    let registry = acme_registry();
-   let reader = Reader::new(ReaderConfig::default().with_registry(registry));
+   let reader = Reader::new(ReaderConfig::new(limits).with_registry(registry));
    ```
 
 4. A matching `stsd` entry comes back in `SampleEntryInfo::registered`; call

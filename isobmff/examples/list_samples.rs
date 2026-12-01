@@ -4,6 +4,8 @@
 //! cargo run -p isobmff --example list_samples -- fixtures/mp4/progressive/av-prog.mp4
 //! ```
 
+mod support;
+
 use std::collections::BTreeMap;
 use std::env;
 use std::fs::File;
@@ -17,7 +19,7 @@ fn main() {
         std::process::exit(2);
     });
     let file = File::open(&path).expect("open the input file");
-    let config = ReaderConfig::default().with_order(SampleOrder::File);
+    let config = ReaderConfig::new(support::limits()).with_order(SampleOrder::File);
     let mut reader = FileReader::new(file, config).expect("wrap the input file");
     let mut tracks: Vec<(TrackId, String, String)> = Vec::new();
     let mut counts: BTreeMap<TrackId, u32> = BTreeMap::new();

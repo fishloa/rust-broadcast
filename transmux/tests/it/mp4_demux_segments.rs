@@ -62,7 +62,7 @@ fn add_tracks(expected: &mut BTreeMap<u32, Expected>, media: &Media) {
 /// A fresh stage over the init plus one segment: the per-segment result the
 /// long-lived stage must reproduce.
 fn fmp4_segment(init: &[u8], segment: &[u8]) -> Media {
-    let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::default());
+    let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
     feed_bytes(&mut demux, init);
     demux
         .feed(Mp4Input::SegmentEnd, Timestamp::ZERO)
@@ -89,7 +89,7 @@ fn feed_bytes(demux: &mut Mp4Demux, bytes: &[u8]) {
 
 /// Feed the init once, then each segment followed by `SegmentEnd`.
 fn drive(init: &[u8], segments: &[Vec<u8>]) -> Media {
-    let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::default());
+    let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
     feed_bytes(&mut demux, init);
     demux
         .feed(Mp4Input::SegmentEnd, Timestamp::ZERO)
@@ -441,7 +441,7 @@ fn a_damaged_segment_costs_only_itself() {
 
 #[test]
 fn feeding_segment_end_to_a_seekable_stage_is_a_typed_error() {
-    let mut demux = Mp4Demux::seekable(Mp4DemuxConfig::default());
+    let mut demux = Mp4Demux::seekable(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
     let err = demux
         .feed(Mp4Input::SegmentEnd, Timestamp::ZERO)
         .expect_err("SegmentEnd to a seekable stage");

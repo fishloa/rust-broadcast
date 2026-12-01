@@ -1,5 +1,8 @@
 #![no_main]
 
+#[path = "../support/isobmff_limits.rs"]
+mod isobmff_limits;
+
 use broadcast_common::stage::{Stage, Timestamp};
 use isobmff::{Limits, SampleOrder};
 use libfuzzer_sys::fuzz_target;
@@ -8,13 +11,7 @@ use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 /// Caps small enough that a hostile table cannot allocate its way out of the
 /// fuzzer's own budget.
 fn fuzz_limits() -> Limits {
-    Limits::default()
-        .with_max_depth(8)
-        .with_max_moov_bytes(1 << 20)
-        .with_max_samples_per_track(1 << 14)
-        .with_max_sample_bytes(1 << 20)
-        .with_max_fragment_bytes(1 << 20)
-        .with_max_metadata_item_bytes(1 << 18)
+    Limits { max_depth: 8, max_moov_bytes: 1 << 20, max_samples_per_track: 1 << 14, max_sample_bytes: 1 << 20, max_fragment_bytes: 1 << 20, max_metadata_item_bytes: 1 << 18, ..isobmff_limits::base() }
 }
 
 /// A hostile file cannot describe more demands or events than this.
@@ -28,7 +25,7 @@ fn drain(demux: &mut Mp4Demux) {
 }
 
 fn drive_seekable(data: &[u8], order: SampleOrder) {
-    let config = Mp4DemuxConfig::default()
+    let config = Mp4DemuxConfig::new(isobmff_limits::base())
         .with_total_len(Some(data.len() as u64))
         .with_order(order)
         .with_limits(fuzz_limits());
@@ -60,7 +57,7 @@ fn drive_seekable(data: &[u8], order: SampleOrder) {
 }
 
 fn drive_sequential(data: &[u8], chunk: usize, per_segment: usize) {
-    let config = Mp4DemuxConfig::default()
+    let config = Mp4DemuxConfig::new(isobmff_limits::base())
         .with_total_len(Some(data.len() as u64))
         .with_limits(fuzz_limits());
     let mut demux = Mp4Demux::sequential(config);

@@ -2,6 +2,7 @@ mod avc_parameter_set_stream;
 mod bit_shortfall_units;
 mod box_audit;
 mod box_walk_untrusted_sizes;
+mod caller_limits;
 mod captions;
 mod cenc;
 mod codec_config_boxes;

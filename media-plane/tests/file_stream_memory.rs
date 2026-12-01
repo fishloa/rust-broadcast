@@ -62,7 +62,9 @@ fn drive_from_disk(path: &Path, container: StreamContainer, chunk: usize, passes
         true,
         Some(passes),
         false,
-        FileStreamLimits::default(),
+        FileStreamLimits::new(transmux::mp4_demux::Mp4DemuxConfig::new(
+            test_harness::isobmff_limits(),
+        )),
     );
     let mut buffer = vec![0u8; chunk];
     let mut offset = 0u64;

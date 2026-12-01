@@ -6,7 +6,8 @@
 //! more"), so N x 16 input bytes still cost N x 40 MiB: 16 `trun`s (256 bytes)
 //! allocate ~640 MiB+. FAILS on the code under review.
 
-use isobmff::movie_fragment::MAX_ZERO_WIDTH_TRUN_SAMPLES;
+/// The allowance the limitless `Parse` entry points apply.
+const MAX_ZERO_WIDTH_TRUN_SAMPLES: usize = 1 << 20;
 use isobmff::movie_fragment::MovieFragmentBox;
 use test_alloc::ThreadCounting;
 

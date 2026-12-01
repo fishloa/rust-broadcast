@@ -25,6 +25,30 @@ use isobmff::driver::{Advance, DriverError, DriverStep, advance, need_read_len, 
 use isobmff::{Reader, ReaderConfig, SampleOrder, SampleRef, TrackInfo};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeek, AsyncSeekExt};
 
+/// Append exactly `len` bytes from `reader` to `out`, growing it as bytes
+/// arrive so a source that ends early costs only what it delivered.
+async fn read_exactly<R: AsyncRead + Unpin>(
+    reader: &mut R,
+    out: &mut Vec<u8>,
+    len: usize,
+) -> std::io::Result<()> {
+    let mut chunk = [0u8; isobmff::driver::DISCARD_CHUNK_BYTES];
+    let mut total = 0usize;
+    while total < len {
+        let want = core::cmp::min(chunk.len(), len - total);
+        let read = reader.read(&mut chunk[..want]).await?;
+        if read == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "input ended inside the requested range",
+            ));
+        }
+        out.extend_from_slice(&chunk[..read]);
+        total += read;
+    }
+    Ok(())
+}
+
 /// An [`isobmff::Reader`] plus an async seekable source that answers its
 /// demands.
 #[derive(Debug)]
@@ -87,9 +111,8 @@ impl<R: AsyncRead + AsyncSeek + Unpin> AsyncFileReader<R> {
     ) -> Result<(), DriverError> {
         let len = sample_read_len(sample, self.config.limits())?;
         out.clear();
-        out.resize(len, 0);
         self.inner.seek(SeekFrom::Start(sample.offset)).await?;
-        self.inner.read_exact(out).await?;
+        read_exactly(&mut self.inner, out, len).await?;
         Ok(())
     }
 
@@ -124,10 +147,9 @@ impl<R: AsyncRead + AsyncSeek + Unpin> AsyncFileReader<R> {
     async fn serve(&mut self, range: isobmff::ByteRange) -> Result<(), DriverError> {
         let len = need_read_len(range, self.config.total_len(), self.config.limits())?;
         self.buffer.clear();
-        self.buffer.resize(len, 0);
-        if !self.buffer.is_empty() {
+        if len > 0 {
             self.inner.seek(SeekFrom::Start(range.offset)).await?;
-            self.inner.read_exact(&mut self.buffer).await?;
+            read_exactly(&mut self.inner, &mut self.buffer, len).await?;
         }
         self.reader.supply(range.offset, &self.buffer)?;
         Ok(())

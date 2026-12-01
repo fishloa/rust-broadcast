@@ -49,7 +49,7 @@ let ts = std::fs::read("../fixtures/ts/h264-aac.ts").unwrap();
 let media: Media = TsDemux::new().unpackage(&ts[..]).unwrap();
 assert!(media.tracks.len() >= 2, "an H.264 video and an AAC audio track");
 
-let mut stage = CmafMuxStage::new(media.movie_timescale, FragmentCut::OnFlush, 1);
+let mut stage = CmafMuxStage::new(media.movie_timescale, FragmentCut::OnFlush, 1, limits);
 let outputs =
     transmux::mux_stage::drive_media(&mut stage, &media, broadcast_common::Timestamp::ZERO)
         .unwrap();
@@ -190,7 +190,7 @@ empties it), then `finish()` at end of stream. `Mp4Demux` is driven with
 <!-- Snippet map: the doctest on `transmux::repackage::Repackage`. -->
 
 ```rust
-let out = Repackage::new(core::time::Duration::from_secs(2)) // 2-second target segments
+let out = Repackage::new(core::time::Duration::from_secs(2), limits) // 2-second target segments
     .select_tracks(&[0])               // keep only track 0 (video)
     .run(fmp4)?;
 let _init = out.init_segment;
@@ -280,7 +280,7 @@ let stage = CencEncryptStage::new([0x22; 16], cfg)?;
 ```
 
 `cenc` (AES-CTR) and `cbcs` (AES-CBC pattern) are supported; `cens`/`cbc1` are
-not (`Error::UnsupportedCencScheme`). `CencDecryptStage::new(KeyMap)` is the
+not (`Error::UnsupportedCencScheme`). `CencDecryptStage::new(KeyMap, max_pending_bytes)` is the
 inverse. The fragment writer emits `senc`/`saiz`/`saio` from the samples
 themselves; `cenc_segment::protect_init_segment` splices `sinf`/`tenc` into the
 init segment. DASH `ContentProtection` is derived from `TrackSpec::protection`;

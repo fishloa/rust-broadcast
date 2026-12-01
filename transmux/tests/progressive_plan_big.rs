@@ -177,7 +177,8 @@ fn a_generated_gibibyte_streams_into_a_progressive_file() {
 
     let movie_timescale = Timescale::try_new(MOVIE_TIMESCALE).expect("a non-zero timescale");
     let plan = {
-        let mut pass = transmux::plan_pass::PlanPass::new(movie_timescale);
+        let mut pass =
+            transmux::plan_pass::PlanPass::new(movie_timescale, test_harness::isobmff_limits());
         drive(&path, &kept, &mut |input| pass.feed(input, Timestamp::ZERO)).expect("plan pass");
         pass.finish().expect("finish the plan pass");
         let plan = pass.poll().expect("a plan");
@@ -222,6 +223,7 @@ fn a_generated_gibibyte_streams_into_a_progressive_file() {
         plan,
         layout,
         isobmff::writer::MovieHeader::new(movie_timescale),
+        test_harness::isobmff_limits(),
     );
     let output = path.with_extension("mp4");
     let mut file = OpenOptions::new()

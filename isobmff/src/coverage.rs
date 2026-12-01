@@ -360,13 +360,13 @@ fn p_trun() -> Result<()> {
 fn p_moof() -> Result<()> {
     let mut body = boxed(*b"mfhd", &MINIMAL_BODY);
     body.extend_from_slice(&boxed(*b"traf", &boxed(*b"tfhd", &MINIMAL_BODY[..8])));
-    let mut budget = crate::movie_fragment::MAX_ZERO_WIDTH_TRUN_SAMPLES;
+    let mut budget = crate::limits::SLICE_PARSE_TRUN_SAMPLES_WITHOUT_FIELDS;
     crate::movie_fragment::MovieFragmentBox::parse_body_budgeted(&body, &mut budget).map(|_| ())
 }
 
 fn p_traf() -> Result<()> {
     let body = boxed(*b"tfhd", &MINIMAL_BODY[..8]);
-    let mut budget = crate::movie_fragment::MAX_ZERO_WIDTH_TRUN_SAMPLES;
+    let mut budget = crate::limits::SLICE_PARSE_TRUN_SAMPLES_WITHOUT_FIELDS;
     crate::movie_fragment::TrackFragmentBox::parse_body_budgeted(&body, &mut budget).map(|_| ())
 }
 

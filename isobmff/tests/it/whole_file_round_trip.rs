@@ -19,7 +19,7 @@ use isobmff::writer::{
     FileType, Interleave, Layout, MovieHeader, SampleEntry, SampleMeta, Sink, TrackSetup, Write,
     Writer,
 };
-use isobmff::{Limits, Reader, ReaderConfig, SampleOrder, Step, TrackId, TrackInfo};
+use isobmff::{Reader, ReaderConfig, SampleOrder, Step, TrackId, TrackInfo};
 
 /// At least this many files must round-trip byte-identically.
 const MIN_BYTE_IDENTICAL: usize = 33;
@@ -282,10 +282,12 @@ struct Run {
 fn drive(bytes: &[u8]) -> Run {
     let length = u64::try_from(bytes.len()).expect("length");
     let mut reader = Reader::new(
-        ReaderConfig::default()
-            .with_total_len(Some(length))
-            .with_order(SampleOrder::File)
-            .with_carried_boxes(Some(length)),
+        ReaderConfig::new(isobmff::Limits {
+            max_carried_box_bytes: length,
+            ..test_harness::isobmff_limits()
+        })
+        .with_total_len(Some(length))
+        .with_order(SampleOrder::File),
     );
     let mut tracks = Vec::new();
     let mut samples = Vec::new();
@@ -319,7 +321,7 @@ fn drive(bytes: &[u8]) -> Run {
     let plan = reader
         .plan()
         .expect("a progressive or fragmented movie has a plan")
-        .to_owned_plan()
+        .to_owned_plan(&test_harness::isobmff_limits())
         .expect("owned plan");
     Run {
         tracks,
@@ -372,8 +374,14 @@ fn rebuild_progressive_with_plan(bytes: &[u8], run: &Run, plan: OwnedPlan) -> Ve
         shell.mvhd.creation_time,
         shell.mvhd.modification_time,
     );
-    let mut writer = Writer::progressive(plan, layout, file_type(bytes), header, Limits::default())
-        .expect("progressive writer");
+    let mut writer = Writer::progressive(
+        plan,
+        layout,
+        file_type(bytes),
+        header,
+        test_harness::isobmff_limits(),
+    )
+    .expect("progressive writer");
     let mut out = vec![0u8; usize::try_from(writer.file_len()).expect("file length")];
     for write in writer.header() {
         place(&mut out, &write);
@@ -445,7 +453,7 @@ fn fragmented_writer(bytes: &[u8], run: &Run) -> isobmff::writer::FragmentedWrit
     let mut writer = Writer::fragmented(
         setups,
         shell.mvhd.timescale.expect("a non-zero timescale"),
-        Limits::default(),
+        test_harness::isobmff_limits(),
     )
     .expect("fragmented writer");
     writer.set_file_type(file_type(bytes));
@@ -834,7 +842,7 @@ fn an_empty_stsz_keeps_its_constant_sample_size() {
 fn no_sample_byte_is_requested_while_reading_structure() {
     let source = test_fixtures::read("mp4/progressive/av-prog.mp4");
     let mut reader = Reader::new(
-        ReaderConfig::default()
+        ReaderConfig::new(test_harness::isobmff_limits())
             .with_total_len(Some(u64::try_from(source.len()).expect("length")))
             .with_order(SampleOrder::File),
     );

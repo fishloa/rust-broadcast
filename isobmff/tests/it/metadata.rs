@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use broadcast_core::{Parse, Serialize};
 use isobmff::metadata::{Chpl, Ilst, ItemKey, Keys, Meta, Metadata, MetadataItem, Udta};
-use isobmff::{Limits, MovieBox, Reader, ReaderConfig, SampleOrder, Step};
+use isobmff::{MovieBox, Reader, ReaderConfig, SampleOrder, Step};
 
 /// Read a private fixture, skipping only when the private repo is absent.
 fn fixture(rel: &str) -> Option<Vec<u8>> {
@@ -96,7 +96,7 @@ fn lavf_tagged_reads_every_itunes_tag() {
     };
     let movie = movie(&bytes);
     let metadata = movie
-        .metadata(&Limits::default())
+        .metadata(&test_harness::isobmff_limits())
         .expect("metadata parses")
         .expect("the file has metadata");
     assert_eq!(text(&metadata, b"\xa9nam"), "Test Tone");
@@ -117,7 +117,7 @@ fn afconvert_freeform_item_keeps_its_namespace_and_name() {
     };
     let movie = movie(&bytes);
     let metadata = movie
-        .metadata(&Limits::default())
+        .metadata(&test_harness::isobmff_limits())
         .expect("metadata parses")
         .expect("the file has metadata");
     let freeform = metadata
@@ -141,7 +141,7 @@ fn mp4box_chapters_read_two_starts() {
     };
     let movie = movie(&bytes);
     let metadata = movie
-        .metadata(&Limits::default())
+        .metadata(&test_harness::isobmff_limits())
         .expect("metadata parses")
         .expect("the file has metadata");
     let chapters = metadata
@@ -166,7 +166,7 @@ fn quicktime_udta_title_reads() {
     };
     let movie = movie(&bytes);
     let metadata = movie
-        .metadata(&Limits::default())
+        .metadata(&test_harness::isobmff_limits())
         .expect("metadata parses")
         .expect("the file has metadata");
     assert_eq!(text(&metadata, b"\xa9nam"), "Test Movie");
@@ -182,7 +182,7 @@ fn iphone_keyed_metadata_is_mdta_and_parses_location() {
     let meta = Meta::parse(metas.first().expect("a meta box")).expect("meta parses");
     assert_eq!(meta.handler(), Some(*b"mdta"));
     let metadata = movie
-        .metadata(&Limits::default())
+        .metadata(&test_harness::isobmff_limits())
         .expect("metadata parses")
         .expect("the file has metadata");
     let mdta = |name: &str| ItemKey::Mdta(name.into());
@@ -237,7 +237,7 @@ fn gopro_vendor_atoms_stay_opaque() {
         };
         let movie = movie(&bytes);
         let metadata = movie
-            .metadata(&Limits::default())
+            .metadata(&test_harness::isobmff_limits())
             .expect("metadata parses")
             .expect("the camera file has udta");
         assert!(
@@ -256,7 +256,7 @@ fn gopro_xyz_location_parses() {
     };
     let movie = movie(&bytes);
     let metadata = movie
-        .metadata(&Limits::default())
+        .metadata(&test_harness::isobmff_limits())
         .expect("metadata parses")
         .expect("the camera file has udta");
     let location = metadata
@@ -316,7 +316,7 @@ fn the_reader_surfaces_metadata_once_after_the_tracks() {
         return;
     };
     let mut reader = Reader::new(
-        ReaderConfig::default()
+        ReaderConfig::new(test_harness::isobmff_limits())
             .with_total_len(Some(bytes.len() as u64))
             .with_order(SampleOrder::File),
     );
@@ -405,7 +405,7 @@ fn flipping_the_trkn_total_changes_the_parsed_pair() {
     assert_eq!(&bytes[total..total + 2], &[0, 12]);
     bytes[total + 1] = 11;
     let metadata = movie(&bytes)
-        .metadata(&Limits::default())
+        .metadata(&test_harness::isobmff_limits())
         .expect("metadata parses")
         .expect("metadata present");
     assert_eq!(pair(&metadata, b"trkn"), (3, 11));
@@ -424,7 +424,7 @@ fn flipping_a_keys_index_changes_the_resolved_key() {
     assert_eq!(&bytes[first_item + 4..first_item + 8], &[0, 0, 0, 1]);
     bytes[first_item + 7] = 2;
     let metadata = movie(&bytes)
-        .metadata(&Limits::default())
+        .metadata(&test_harness::isobmff_limits())
         .expect("metadata parses")
         .expect("metadata present");
     let first = metadata.items.first().expect("an item");
@@ -482,7 +482,7 @@ fn metadata_writes_back_to_a_udta_box() {
     };
     let movie = movie(&bytes);
     let mut metadata = movie
-        .metadata(&Limits::default())
+        .metadata(&test_harness::isobmff_limits())
         .expect("metadata parses")
         .expect("metadata present");
     metadata
@@ -529,7 +529,7 @@ fn the_accessors_read_every_lavf_tag() {
         return;
     };
     let metadata = movie(&bytes)
-        .metadata(&Limits::default())
+        .metadata(&test_harness::isobmff_limits())
         .expect("metadata parses")
         .expect("metadata present");
     assert_eq!(metadata.title(), Some("Test Tone"));
@@ -562,7 +562,7 @@ fn chapters_are_the_first_chapter_item() {
         return;
     };
     let metadata = movie(&bytes)
-        .metadata(&Limits::default())
+        .metadata(&test_harness::isobmff_limits())
         .expect("metadata parses")
         .expect("metadata present");
     let chapters = metadata.chapters();
@@ -577,7 +577,7 @@ fn the_iphone_location_is_the_keyed_value() {
         return;
     };
     let metadata = movie(&bytes)
-        .metadata(&Limits::default())
+        .metadata(&test_harness::isobmff_limits())
         .expect("metadata parses")
         .expect("metadata present");
     let location = metadata.location().expect("a keyed location");
@@ -592,7 +592,7 @@ fn the_gopro_xyz_location_is_the_four_character_value() {
         return;
     };
     let metadata = movie(&bytes)
-        .metadata(&Limits::default())
+        .metadata(&test_harness::isobmff_limits())
         .expect("metadata parses")
         .expect("metadata present");
     let location = metadata.location().expect("a ©xyz location");
@@ -648,7 +648,7 @@ fn setting_the_title_changes_only_that_item() {
     let (udtas, _) = metadata_boxes(&bytes);
     let before = ilst_item_bytes(udtas.first().expect("a udta").as_slice());
     let mut metadata = movie(&bytes)
-        .metadata(&Limits::default())
+        .metadata(&test_harness::isobmff_limits())
         .expect("metadata parses")
         .expect("metadata present");
     metadata.set_text(&ItemKey::TITLE, "Written");
@@ -679,7 +679,7 @@ fn the_setters_replace_or_append_one_item() {
     };
     let movie = movie(&bytes);
     let mut metadata = movie
-        .metadata(&Limits::default())
+        .metadata(&test_harness::isobmff_limits())
         .expect("metadata parses")
         .expect("metadata present");
     let order: Vec<Option<ItemKey>> = metadata

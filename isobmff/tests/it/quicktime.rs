@@ -103,7 +103,11 @@ const LAVF_PCM_SAMPLES: u32 = 96000;
 #[test]
 fn a_lavf_quicktime_aac_track_is_a_version_1_wave_description() {
     let data = fixture("quicktime/lavf-aac-tmcd.mov");
-    let drive = drive(&data, ReaderConfig::default().with_order(SampleOrder::File)).expect("read");
+    let drive = drive(
+        &data,
+        ReaderConfig::new(test_harness::isobmff_limits()).with_order(SampleOrder::File),
+    )
+    .expect("read");
     assert_eq!(drive.tracks.len(), 3);
     assert_eq!(drive.warnings, Vec::new());
     assert_eq!(drive.brand.expect("ftyp").major_brand, *b"qt  ");
@@ -172,7 +176,7 @@ fn assert_timecode_entry(tmcd: &TimecodeEntry) {
 #[test]
 fn a_quicktime_pcm24_track_is_a_version_1_in24_entry() {
     let data = fixture("quicktime/lavf-pcm24.mov");
-    let drive = drive(&data, ReaderConfig::default()).expect("read");
+    let drive = drive(&data, ReaderConfig::new(test_harness::isobmff_limits())).expect("read");
     assert_eq!(drive.tracks.len(), 1);
     let SampleEntryVariant::QuickTimeSound(sound) = entry(&drive.tracks[0], b"in24") else {
         panic!("in24 entry");
@@ -197,7 +201,7 @@ fn a_quicktime_pcm24_track_is_a_version_1_in24_entry() {
 #[test]
 fn an_iphone_live_photo_reads_every_track() {
     let data = fixture("quicktime/iphone-x-live-photo.mov");
-    let drive = drive(&data, ReaderConfig::default()).expect("read");
+    let drive = drive(&data, ReaderConfig::new(test_harness::isobmff_limits())).expect("read");
     assert_eq!(drive.brand.expect("ftyp").major_brand, *b"qt  ");
     let fourccs: Vec<[u8; 4]> = drive
         .tracks
@@ -249,10 +253,20 @@ fn an_iphone_live_photo_reads_every_track() {
 /// Parse the key table itself. Apple also stores per-key data-type boxes after
 /// the table inside the same `keys` box, which are not table entries.
 fn keys_table(payload: &[u8]) -> Option<isobmff::metadata::keys::Keys> {
-    let count = usize::try_from(broadcast_core::wire::u32_at(payload, 4)).ok()?;
+    let count = usize::try_from(
+        broadcast_core::wire::Reader::at(payload, 4)
+            .u32("count")
+            .ok()?,
+    )
+    .ok()?;
     let mut end = 8usize;
     for _ in 0..count {
-        let size = usize::try_from(broadcast_core::wire::u32_at(payload, end)).ok()?;
+        let size = usize::try_from(
+            broadcast_core::wire::Reader::at(payload, end)
+                .u32("size")
+                .ok()?,
+        )
+        .ok()?;
         end = end.checked_add(size)?;
     }
     isobmff::metadata::keys::Keys::parse_body(payload.get(..end)?).ok()
@@ -275,7 +289,7 @@ fn keys_of(entry: &[u8]) -> Option<isobmff::metadata::keys::Keys> {
 #[test]
 fn a_camera_timecode_track_and_its_gmhd_are_typed() {
     let data = fixture("camera/gopro-karma.mp4");
-    let drive = drive(&data, ReaderConfig::default()).expect("read");
+    let drive = drive(&data, ReaderConfig::new(test_harness::isobmff_limits())).expect("read");
     let timecode = drive
         .tracks
         .iter()
@@ -308,7 +322,8 @@ fn a_file_without_ftyp_still_reads() {
     let mut data = fixture("quicktime/lavf-aac-tmcd.mov");
     let at = find_top(&data, b"ftyp").expect("ftyp");
     data[at + 4..at + 8].copy_from_slice(b"free");
-    let drive = drive(&data, ReaderConfig::default()).expect("read a brandless file");
+    let drive = drive(&data, ReaderConfig::new(test_harness::isobmff_limits()))
+        .expect("read a brandless file");
     assert_eq!(drive.brand, None);
     assert_eq!(drive.tracks.len(), 3);
 }
@@ -427,7 +442,7 @@ fn quicktime_entry(entry: &SampleEntryVariant) -> bool {
 fn quicktime_sample_entries_serialise_back_to_the_file_bytes() {
     for rel in QUICKTIME_FIXTURES {
         let data = fixture(rel);
-        let drive = drive(&data, ReaderConfig::default()).expect("read");
+        let drive = drive(&data, ReaderConfig::new(test_harness::isobmff_limits())).expect("read");
         let mut checked = 0usize;
         for track in &drive.tracks {
             for entry in &track.entries {
@@ -451,7 +466,7 @@ fn quicktime_sample_entries_serialise_back_to_the_file_bytes() {
 fn track_info_bodies_match_the_file() {
     for rel in QUICKTIME_FIXTURES {
         let data = fixture(rel);
-        let drive = drive(&data, ReaderConfig::default()).expect("read");
+        let drive = drive(&data, ReaderConfig::new(test_harness::isobmff_limits())).expect("read");
         let tracks = moov_tracks(&data);
         assert_eq!(tracks.len(), drive.tracks.len(), "{rel}");
         for (trak, info) in tracks.iter().zip(&drive.tracks) {

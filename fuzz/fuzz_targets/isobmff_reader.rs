@@ -1,25 +1,22 @@
 #![no_main]
 
+#[path = "../support/isobmff_limits.rs"]
+mod isobmff_limits;
+
 use isobmff::{Limits, Mode, Reader, ReaderConfig, SampleOrder, Source, Step};
 use libfuzzer_sys::fuzz_target;
 
 /// Caps small enough that a hostile table cannot allocate its way out of the
 /// fuzzer's own budget.
 fn fuzz_limits() -> Limits {
-    Limits::default()
-        .with_max_depth(8)
-        .with_max_moov_bytes(1 << 20)
-        .with_max_samples_per_track(1 << 16)
-        .with_max_sample_bytes(1 << 20)
-        .with_max_fragment_bytes(1 << 20)
-        .with_max_metadata_item_bytes(1 << 20)
+    Limits { max_depth: 8, max_moov_bytes: 1 << 20, max_samples_per_track: 1 << 16, max_sample_bytes: 1 << 20, max_fragment_bytes: 1 << 20, max_metadata_item_bytes: 1 << 20, ..isobmff_limits::base() }
 }
 
 /// A hostile file cannot describe more steps than this.
 const MAX_STEPS: usize = 1 << 20;
 
 fn drive(data: &[u8], mode: Mode, order: SampleOrder, source: Source) {
-    let config = ReaderConfig::default()
+    let config = ReaderConfig::new(isobmff_limits::base())
         .with_total_len(Some(data.len() as u64))
         .with_order(order)
         .with_source(source)

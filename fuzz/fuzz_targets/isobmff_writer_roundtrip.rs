@@ -1,5 +1,8 @@
 #![no_main]
 
+#[path = "../support/isobmff_limits.rs"]
+mod isobmff_limits;
+
 use broadcast_core::Parse;
 use isobmff::TrackId;
 use isobmff::movie_fragment::MovieFragmentBox;
@@ -39,7 +42,7 @@ fuzz_target!(|data: &[u8]| {
         ));
     }
     let mut writer =
-        Writer::fragmented(setups, timescale(), isobmff::Limits::default()).expect("writer");
+        Writer::fragmented(setups, timescale(), isobmff_limits::base()).expect("writer");
     let init = writer.init().expect("init segment");
     let moov = isobmff::init_segment::MovieBox::parse(
         isobmff::box_types::find_box(&init, b"moov").expect("moov"),
@@ -191,7 +194,7 @@ fn progressive_arm(data: &[u8]) {
             body: RAW_ENTRY.to_vec(),
         },
     )];
-    let mut builder = PlanBuilder::new(setups, isobmff::Limits::default());
+    let mut builder = PlanBuilder::new(setups, isobmff_limits::base());
     let mut samples: Vec<Vec<u8>> = Vec::new();
     let mut cursor = data;
     for _ in 0..MAX_SAMPLES_PER_TRACK {
@@ -234,7 +237,7 @@ fn progressive_arm(data: &[u8]) {
         layout,
         isobmff::writer::FileType::default(),
         isobmff::writer::MovieHeader::new(timescale()),
-        isobmff::Limits::default(),
+        isobmff_limits::base(),
     )
     .expect("progressive writer");
     let mut out = vec![0u8; usize::try_from(writer.file_len()).expect("length")];
@@ -252,7 +255,7 @@ fn progressive_arm(data: &[u8]) {
     }
 
     let mut reader = isobmff::Reader::new(
-        isobmff::ReaderConfig::default()
+        isobmff::ReaderConfig::new(isobmff_limits::base())
             .with_total_len(Some(out.len() as u64))
             .with_order(isobmff::SampleOrder::File),
     );

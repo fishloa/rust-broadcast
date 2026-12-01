@@ -62,7 +62,7 @@ fn fixtures() -> Vec<(String, PathBuf)> {
 }
 
 fn reader_rows(bytes: &[u8]) -> isobmff::Result<(Vec<isobmff::TrackId>, Vec<SampleRef>)> {
-    let config = ReaderConfig::default()
+    let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(bytes.len() as u64))
         .with_order(SampleOrder::File);
     let mut reader = Reader::new(config);

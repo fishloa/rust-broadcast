@@ -256,7 +256,7 @@ impl<'a> Parse<'a> for Udta {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        Self::parse_with_limits(bytes, &Limits::default())
+        Self::parse_with_limits(bytes, &Limits::for_slice(bytes.len()))
     }
 }
 

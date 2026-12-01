@@ -70,6 +70,32 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+/// Bytes in one mebibyte.
+const MIB: u64 = 1 << 20;
+
+/// The hostile-input caps `multimux` reads MP4 and HEIF under. The library
+/// supplies none; these are the values it used to default to, and a field
+/// that was unlimited stays unlimited.
+pub(crate) const ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
+    max_depth: 16,
+    max_moov_bytes: 256 * MIB,
+    max_samples_per_track: 50_000_000,
+    max_sample_bytes: 64 << 20,
+    max_fragment_bytes: 64 * MIB,
+    max_metadata_item_bytes: 16 * MIB,
+    max_items: u32::MAX,
+    max_properties: u32::MAX,
+    max_references: u32::MAX,
+    max_fragment_samples: u64::MAX,
+    max_item_ranges: u64::MAX,
+    max_zero_width_trun_samples: 1 << 20,
+    max_remembered_indexes: 16,
+    max_carried_box_bytes: 0,
+    max_resync_scan_bytes: u64::MAX,
+    max_mdat_ranges_per_fragment: 1 << 16,
+    max_top_level_boxes: 1 << 20,
+};
+
 /// Default attempts a missing file is retried.
 const DEFAULT_MAX_RETRIES: u32 = 3;
 
@@ -315,7 +341,7 @@ impl FileReader {
         let limits = FileStreamLimits {
             mp4: mp4_config(probed.len),
             matroska: matroska_config(probed.len),
-            ..FileStreamLimits::default()
+            ..FileStreamLimits::new(transmux::mp4_demux::Mp4DemuxConfig::new(ISOBMFF_LIMITS))
         };
         let mut session = StreamingFileSession::new(
             container,
@@ -504,7 +530,7 @@ async fn read_chunk(
 /// total length so a `moov`-after-`mdat` input can be read and end of input
 /// recognised. The read window stays unset (one sample per request).
 fn mp4_config(total_len: u64) -> transmux::mp4_demux::Mp4DemuxConfig {
-    transmux::mp4_demux::Mp4DemuxConfig::default().with_total_len(Some(total_len))
+    transmux::mp4_demux::Mp4DemuxConfig::new(ISOBMFF_LIMITS).with_total_len(Some(total_len))
 }
 
 /// The bound on Matroska Blocks a file source holds behind an earlier track
@@ -848,7 +874,7 @@ impl StreamingFileIngest {
         let limits = FileStreamLimits {
             mp4: mp4_config(total_len),
             matroska: matroska_config(total_len),
-            ..FileStreamLimits::default()
+            ..FileStreamLimits::new(transmux::mp4_demux::Mp4DemuxConfig::new(ISOBMFF_LIMITS))
         };
         let session = StreamingFileSession::new(
             container,
@@ -1108,7 +1134,7 @@ mod playout_tests {
             false,
             FileStreamLimits {
                 matroska: matroska_config(total),
-                ..FileStreamLimits::default()
+                ..FileStreamLimits::new(transmux::mp4_demux::Mp4DemuxConfig::new(ISOBMFF_LIMITS))
             },
         );
         let outcome = drive_matroska(&mut session, &bytes, |released| released > 0).await;
@@ -1139,7 +1165,7 @@ mod playout_tests {
             true,
             FileStreamLimits {
                 matroska: matroska_config(total),
-                ..FileStreamLimits::default()
+                ..FileStreamLimits::new(transmux::mp4_demux::Mp4DemuxConfig::new(ISOBMFF_LIMITS))
             },
         );
         let released = drive_matroska(&mut session, &bytes, |_| false)
