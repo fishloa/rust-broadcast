@@ -132,12 +132,17 @@ impl Store {
 
     fn listed(&self, period: u32, container: ArchiveContainer) -> Vec<u32> {
         let text = self.playlists.get(&period).expect("a playlist");
-        parse_period_playlist(PeriodNum::new(period), container, text)
-            .expect("the playlist parses")
-            .segments
-            .iter()
-            .map(|segment| segment.seq.value())
-            .collect()
+        parse_period_playlist(
+            PeriodNum::new(period),
+            container,
+            text,
+            &test_harness::limits::hls(),
+        )
+        .expect("the playlist parses")
+        .segments
+        .iter()
+        .map(|segment| segment.seq.value())
+        .collect()
     }
 }
 
@@ -203,8 +208,13 @@ fn a_failed_roll_never_publishes_bytes_under_another_sequence() {
     let _ = store.exec(&plan.ops, None, Some(append));
     // The process crashed before the playlist record landed.
     if let Some(text) = store.playlists.get(&1) {
-        let parsed = parse_period_playlist(PeriodNum::new(1), ArchiveContainer::Ts, text)
-            .expect("any published playlist parses");
+        let parsed = parse_period_playlist(
+            PeriodNum::new(1),
+            ArchiveContainer::Ts,
+            text,
+            &test_harness::limits::hls(),
+        )
+        .expect("any published playlist parses");
         let file = &store.data[&1];
         for segment in parsed.segments {
             let start = segment.span.offset as usize;
@@ -255,8 +265,13 @@ fn a_close_that_lost_only_its_sync_never_gets_a_record_after_endlist() {
         .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
         .collect();
     assert!(after_endlist.is_empty(), "a record follows ENDLIST: {text}");
-    let parsed = parse_period_playlist(PeriodNum::new(0), ArchiveContainer::Ts, text.as_bytes())
-        .expect("the closed period reads");
+    let parsed = parse_period_playlist(
+        PeriodNum::new(0),
+        ArchiveContainer::Ts,
+        text.as_bytes(),
+        &test_harness::limits::hls(),
+    )
+    .expect("the closed period reads");
     assert_eq!(parsed.segments.len(), 1);
     assert!(parsed.closed);
 }

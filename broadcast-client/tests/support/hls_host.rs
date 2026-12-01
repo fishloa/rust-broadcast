@@ -382,7 +382,7 @@ pub fn oracle_events(playlist_url: &str, bodies: &HashMap<String, Vec<u8>>) -> V
         url::Url::parse(playlist_url).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
-        broadcast_hls::limits::Limits::default(),
+        test_harness::limits::hls(),
         test_harness::client::DEFAULT_HLS_BOUNDS,
         test_harness::isobmff_limits(),
     ));

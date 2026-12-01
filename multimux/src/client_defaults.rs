@@ -67,6 +67,29 @@ pub const DEFAULT_HLS_BOUNDS: hls_runtime::client::ClientBounds =
         max_outstanding_resource_fetches: core::num::NonZeroUsize::MIN
             .saturating_add(HLS_MAX_OUTSTANDING_FETCHES - 1),
     };
+/// Default bounds on an HLS playlist the pull client reads.
+pub const DEFAULT_HLS_LIMITS: broadcast_hls::limits::Limits = broadcast_hls::limits::Limits {
+    max_playlist_bytes: DEFAULT_MAX_MANIFEST_BYTES,
+    max_segments: 1_000_000,
+    max_segment_bytes: DEFAULT_MAX_SEGMENT_BYTES,
+};
+
+/// Default bounds on an MPD multimux reads: a pulled or published manifest and
+/// the origin's own re-parse of the MPD it rendered.
+pub const DEFAULT_MPD_LIMITS: broadcast_dash::limits::Limits = broadcast_dash::limits::Limits {
+    max_bytes: 4 * 1024 * 1024,
+    max_depth: 32,
+    max_elements: 100_000,
+    max_attribute_bytes: 8 * 1024,
+    max_attributes: 256,
+    max_periods: 1_000,
+    max_adaptation_sets: 1_000,
+    max_representations: 1_000,
+    max_timeline_entries: 100_000,
+    max_base_urls: 64,
+    max_segment_urls: 100_000,
+};
+
 /// The ISO BMFF reader caps `config` carries for fMP4 init and segment bodies.
 pub const DEFAULT_ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
     max_depth: 16,
@@ -382,7 +405,8 @@ pub fn config() -> Config {
         },
         broadcast_client::bounds::EngineBounds {
             auth_limits: DEFAULT_AUTH_LIMITS,
-            hls_limits: broadcast_hls::limits::Limits::default(),
+            hls_limits: DEFAULT_HLS_LIMITS,
+            dash_limits: DEFAULT_MPD_LIMITS,
             hls_bounds: DEFAULT_HLS_BOUNDS,
             isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
             rtsp_limits: DEFAULT_RTSP_LIMITS,

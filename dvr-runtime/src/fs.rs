@@ -42,13 +42,24 @@ pub struct CacheLimits {
     pub entries: usize,
     /// Most segments all cached playlists hold in total.
     pub segments: usize,
+    /// The bounds a period playlist is read and parsed under.
+    pub playlist: broadcast_hls::limits::Limits,
 }
 
 impl CacheLimits {
-    /// At most `entries` playlists holding at most `segments` segments.
+    /// At most `entries` playlists holding at most `segments` segments, each
+    /// read under `playlist`.
     #[must_use]
-    pub const fn new(entries: usize, segments: usize) -> Self {
-        Self { entries, segments }
+    pub const fn new(
+        entries: usize,
+        segments: usize,
+        playlist: broadcast_hls::limits::Limits,
+    ) -> Self {
+        Self {
+            entries,
+            segments,
+            playlist,
+        }
     }
 }
 
@@ -1481,8 +1492,13 @@ impl FsArchive {
                 return Ok(playlist);
             }
         }
-        let data = read_bounded_playlist(&path)?;
-        let parsed = Arc::new(parse_period_playlist(period, self.container, &data)?);
+        let data = read_bounded_playlist(&path, &self.limits.playlist)?;
+        let parsed = Arc::new(parse_period_playlist(
+            period,
+            self.container,
+            &data,
+            &self.limits.playlist,
+        )?);
         let mut cache = self.lock_cache();
         let tick = cache.tick;
         cache.tick = tick.wrapping_add(1);
@@ -1782,15 +1798,12 @@ pub fn family_seq_floors(
     Ok(floors)
 }
 
-/// The [`Limit`] a period playlist is read under: the maximum playlist size
-/// `broadcast-hls` itself accepts.
-const PLAYLIST_LIMIT: Limit = Limit::new(
-    "archive period playlist",
-    broadcast_hls::limits::MAX_PLAYLIST_BYTES as u64,
-);
-
-fn read_bounded_playlist(path: &Path) -> Result<Vec<u8>, PlaylistError> {
-    read_file_bounded(path, PLAYLIST_LIMIT).map_err(playlist_read_error)
+fn read_bounded_playlist(
+    path: &Path,
+    limits: &broadcast_hls::limits::Limits,
+) -> Result<Vec<u8>, PlaylistError> {
+    let limit = Limit::new("archive period playlist", limits.max_playlist_bytes as u64);
+    read_file_bounded(path, limit).map_err(playlist_read_error)
 }
 
 fn playlist_read_error(error: BoundedReadError) -> PlaylistError {
@@ -1830,7 +1843,9 @@ fn io_read_error(period: PeriodNum, error: std::io::Error) -> ReadError {
 
 #[cfg(test)]
 mod tests {
-    const TEST_LIMITS: CacheLimits = CacheLimits::new(4096, 65_536);
+    fn test_limits() -> CacheLimits {
+        CacheLimits::new(4096, 65_536, test_harness::limits::hls())
+    }
     use super::*;
     use crate::read::ArchivedSegment;
 
@@ -1917,7 +1932,7 @@ mod tests {
             Path::new(tag),
             &ArchiveName::new("a").expect("name"),
             ArchiveContainer::Fmp4,
-            TEST_LIMITS,
+            test_limits(),
         )
     }
 
@@ -1928,7 +1943,7 @@ mod tests {
         let dir = root.join("a");
         std::fs::create_dir_all(&dir).expect("dir");
         let name = ArchiveName::new("a").expect("name");
-        let archive = FsArchive::open(&root, &name, ArchiveContainer::Ts, TEST_LIMITS);
+        let archive = FsArchive::open(&root, &name, ArchiveContainer::Ts, test_limits());
         let playlist = dir.join("p0.m3u8");
         std::fs::write(&playlist, b"#EXTM3U\n").expect("write");
         assert!(matches!(
@@ -1977,11 +1992,11 @@ mod tests {
         let dir = root.join("a");
         std::fs::create_dir_all(&dir).expect("dir");
         let name = ArchiveName::new("a").expect("name");
-        let archive = FsArchive::open(&root, &name, ArchiveContainer::Ts, TEST_LIMITS);
+        let archive = FsArchive::open(&root, &name, ArchiveContainer::Ts, test_limits());
         let playlist = dir.join("p0.m3u8");
         std::fs::write(
             &playlist,
-            vec![b'#'; broadcast_hls::limits::MAX_PLAYLIST_BYTES + 1],
+            vec![b'#'; test_harness::limits::hls().max_playlist_bytes + 1],
         )
         .expect("write");
         let result = archive.period(PeriodNum::new(0));
@@ -1992,29 +2007,29 @@ mod tests {
                 Err(PlaylistError::TooLarge {
                     limit_name: "archive period playlist",
                     limit_bytes,
-                }) if limit_bytes == broadcast_hls::limits::MAX_PLAYLIST_BYTES as u64
+                }) if limit_bytes == test_harness::limits::hls().max_playlist_bytes as u64
             ),
-            "a playlist past MAX_PLAYLIST_BYTES must name the limit, got {result:?}"
+            "a playlist past the playlist byte ceiling must name the limit, got {result:?}"
         );
     }
 
     #[test]
     fn the_cache_evicts_only_the_least_recently_used_entry_at_the_exact_bound() {
         let archive = archive("first");
-        for tick in 0..TEST_LIMITS.entries as u64 {
+        for tick in 0..test_limits().entries as u64 {
             archive.lock_cache().entries.insert(
                 PeriodNum::new(u32::try_from(tick).expect("tick")),
                 entry(1, tick),
             );
         }
         FsArchive::enforce_bounds(archive.limits, &mut archive.lock_cache());
-        assert_eq!(archive.cached_periods(), TEST_LIMITS.entries);
+        assert_eq!(archive.cached_periods(), test_limits().entries);
         archive.lock_cache().entries.insert(
-            PeriodNum::new(u32::try_from(TEST_LIMITS.entries).expect("period")),
-            entry(1, TEST_LIMITS.entries as u64),
+            PeriodNum::new(u32::try_from(test_limits().entries).expect("period")),
+            entry(1, test_limits().entries as u64),
         );
         FsArchive::enforce_bounds(archive.limits, &mut archive.lock_cache());
-        assert_eq!(archive.cached_periods(), TEST_LIMITS.entries);
+        assert_eq!(archive.cached_periods(), test_limits().entries);
         assert!(
             !archive
                 .lock_cache()
@@ -2025,7 +2040,7 @@ mod tests {
             archive
                 .lock_cache()
                 .entries
-                .contains_key(&PeriodNum::new(TEST_LIMITS.entries as u32))
+                .contains_key(&PeriodNum::new(test_limits().entries as u32))
         );
     }
 
@@ -2053,7 +2068,7 @@ mod tests {
 
     #[test]
     fn the_cache_is_bounded_by_total_segments() {
-        let per_entry = TEST_LIMITS.segments / 4 + 1;
+        let per_entry = test_limits().segments / 4 + 1;
         let archive = archive("first");
         for tick in 0..4u64 {
             archive.lock_cache().entries.insert(
@@ -2068,7 +2083,7 @@ mod tests {
             .values()
             .map(|entry| entry.playlist.segments.len())
             .sum();
-        assert!(total <= TEST_LIMITS.segments, "total segments {total}");
+        assert!(total <= test_limits().segments, "total segments {total}");
         assert!(
             archive.cached_periods() < 4,
             "the oldest entries were evicted"

@@ -11,12 +11,15 @@ fuzz_target!(|data: &[u8]| {
     if data.len() > MAX_INPUT {
         return;
     }
-    let Ok(mpd) = Mpd::parse(data) else { return };
+    let Ok(mpd) = Mpd::parse(data, &test_harness::limits::dash()) else {
+        return;
+    };
     let xml = match mpd.to_xml() {
         Ok(xml) => xml,
         Err(MpdError::Unsupported(Unsupported::EventXmlPayload)) => return,
         Err(e) => panic!("a parsed MPD renders: {e}"),
     };
-    let reparsed = Mpd::parse(xml.as_bytes()).expect("the writer output parses");
+    let reparsed = Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+        .expect("the writer output parses");
     assert_eq!(reparsed, mpd);
 });

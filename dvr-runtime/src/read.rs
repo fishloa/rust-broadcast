@@ -888,6 +888,7 @@ pub fn parse_period_playlist(
     period: PeriodNum,
     container: ArchiveContainer,
     bytes: &[u8],
+    limits: &broadcast_hls::limits::Limits,
 ) -> Result<PeriodPlaylist, PlaylistError> {
     let mut end = bytes.len();
     while end > 0 && bytes[end - 1] == 0 {
@@ -909,11 +910,7 @@ pub fn parse_period_playlist(
     }
     let options = ParseOptions::default()
         .with_segment_scoped_tag(broadcast_hls::CustomTagName::new(format::TIMING_TAG_NAME)?);
-    let playlist = MediaPlaylist::parse_with_options(
-        text,
-        &broadcast_hls::limits::Limits::default(),
-        &options,
-    )?;
+    let playlist = MediaPlaylist::parse_with_options(text, limits, &options)?;
 
     let marker = playlist
         .extra_tags

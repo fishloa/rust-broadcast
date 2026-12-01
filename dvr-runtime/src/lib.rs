@@ -342,12 +342,17 @@ pub struct ArchiveConfig {
     /// the recorder is not polling; the oldest beyond it are dropped and
     /// reported as [`WriterEvent::InitsDropped`].
     pub max_queued_inits: NonZeroUsize,
+    /// The most bytes one period's playlist may reach: the writer rolls the
+    /// period before an appended record would pass it, and a reader refuses a
+    /// longer file.
+    pub max_playlist_bytes: usize,
 }
 
 impl ArchiveConfig {
     /// A configuration with `None` period duration and no programme tracking,
     /// retrying a failed segment store `store_retries` times and keeping at
-    /// most `max_queued_inits` init generations queued.
+    /// most `max_queued_inits` init generations queued, rolling a period
+    /// before its playlist passes `max_playlist_bytes`.
     #[must_use]
     pub fn new(
         container: ArchiveContainer,
@@ -355,6 +360,7 @@ impl ArchiveConfig {
         retention: RetentionLimits,
         store_retries: u8,
         max_queued_inits: NonZeroUsize,
+        max_playlist_bytes: usize,
     ) -> Self {
         Self {
             container,
@@ -366,6 +372,7 @@ impl ArchiveConfig {
             programme_service: None,
             store_retries,
             max_queued_inits,
+            max_playlist_bytes,
         }
     }
 

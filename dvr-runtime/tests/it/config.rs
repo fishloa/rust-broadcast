@@ -63,6 +63,7 @@ fn config_validation_names_each_rule() {
         RetentionLimits::new(),
         3,
         std::num::NonZeroUsize::MAX,
+        test_harness::limits::hls().max_playlist_bytes,
     );
     assert!(matches!(
         no_retention.validate(),
@@ -75,6 +76,7 @@ fn config_validation_names_each_rule() {
         retention(),
         3,
         std::num::NonZeroUsize::MAX,
+        test_harness::limits::hls().max_playlist_bytes,
     );
     assert!(matches!(
         unbounded.validate(),
@@ -87,6 +89,7 @@ fn config_validation_names_each_rule() {
         retention(),
         3,
         std::num::NonZeroUsize::MAX,
+        test_harness::limits::hls().max_playlist_bytes,
     )
     .with_period_duration(Some(Duration::from_secs(10)));
     assert!(matches!(
@@ -100,6 +103,7 @@ fn config_validation_names_each_rule() {
         retention(),
         3,
         std::num::NonZeroUsize::MAX,
+        test_harness::limits::hls().max_playlist_bytes,
     );
     assert!(matches!(ok.validate(), Err(ConfigError::UnboundedPeriod)));
     ok = ok.with_period_duration(Some(Duration::from_secs(10)));
@@ -111,6 +115,7 @@ fn config_validation_names_each_rule() {
         RetentionLimits::new().with_bytes(NonZeroU64::new(1).expect("nonzero")),
         3,
         std::num::NonZeroUsize::MAX,
+        test_harness::limits::hls().max_playlist_bytes,
     );
     byte_bounded
         .validate()

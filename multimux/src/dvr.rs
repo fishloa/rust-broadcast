@@ -180,6 +180,12 @@ pub const DEFAULT_INDEX_CACHE_ENTRIES: usize = 4096;
 /// Default [`DvrConfig::index_cache_segments`].
 pub const DEFAULT_INDEX_CACHE_SEGMENTS: usize = 65_536;
 
+/// The most segments an archived period playlist may list when read back.
+const DEFAULT_MAX_PLAYLIST_SEGMENTS: usize = 1_000_000;
+
+/// Default [`DvrConfig::max_playlist_bytes`]: 4 MiB.
+pub const DEFAULT_MAX_PLAYLIST_BYTES: usize = 4 * 1024 * 1024;
+
 /// Default [`DvrConfig::lock_retry_first_ms`]: 250 ms.
 pub const DEFAULT_LOCK_RETRY_FIRST_MS: u64 = 250;
 
@@ -285,6 +291,11 @@ pub struct DvrConfig {
     /// [`DEFAULT_MAX_QUEUED_INITS`].
     #[serde(default = "default_max_queued_inits")]
     pub max_queued_inits: NonZeroUsize,
+    /// The most bytes one period's playlist may reach: the recorder rolls the
+    /// period before it would pass it, and the catch-up reader refuses a longer
+    /// file. Default [`DEFAULT_MAX_PLAYLIST_BYTES`].
+    #[serde(default = "default_max_playlist_bytes")]
+    pub max_playlist_bytes: usize,
 }
 
 impl Default for DvrConfig {
@@ -305,6 +316,7 @@ impl Default for DvrConfig {
             final_poll_attempts: DEFAULT_FINAL_POLL_ATTEMPTS,
             catchup_concurrent_scans: DEFAULT_CATCHUP_CONCURRENT_SCANS,
             max_queued_inits: DEFAULT_MAX_QUEUED_INITS,
+            max_playlist_bytes: DEFAULT_MAX_PLAYLIST_BYTES,
         }
     }
 }
@@ -323,6 +335,10 @@ fn default_index_cache_entries() -> usize {
 
 fn default_index_cache_segments() -> usize {
     DEFAULT_INDEX_CACHE_SEGMENTS
+}
+
+fn default_max_playlist_bytes() -> usize {
+    DEFAULT_MAX_PLAYLIST_BYTES
 }
 
 fn default_lock_retry_first_ms() -> u64 {
@@ -521,7 +537,19 @@ impl DvrConfig {
 
     /// The bounds of one catch-up archive reader's parsed-playlist cache.
     pub(crate) fn cache_limits(&self) -> dvr_runtime::fs::CacheLimits {
-        dvr_runtime::fs::CacheLimits::new(self.index_cache_entries, self.index_cache_segments)
+        dvr_runtime::fs::CacheLimits::new(
+            self.index_cache_entries,
+            self.index_cache_segments,
+            self.playlist_limits(),
+        )
+    }
+
+    fn playlist_limits(&self) -> broadcast_hls::limits::Limits {
+        broadcast_hls::limits::Limits {
+            max_playlist_bytes: self.max_playlist_bytes,
+            max_segments: DEFAULT_MAX_PLAYLIST_SEGMENTS,
+            max_segment_bytes: crate::client_defaults::DEFAULT_MAX_SEGMENT_BYTES,
+        }
     }
 
     fn retention(&self) -> RetentionLimits {
@@ -549,6 +577,7 @@ impl DvrConfig {
             self.retention(),
             self.store_retries,
             self.max_queued_inits,
+            self.max_playlist_bytes,
         )
         .with_period_duration(period)
         .with_overrun(self.overrun.into())
@@ -801,7 +830,10 @@ mod tests {
         )
         .expect("parse");
         assert_eq!(set.store_retries, 0);
-        assert_eq!(set.cache_limits(), dvr_runtime::fs::CacheLimits::new(8, 64));
+        assert_eq!(
+            set.cache_limits(),
+            dvr_runtime::fs::CacheLimits::new(8, 64, set.playlist_limits())
+        );
         assert_eq!(
             set.lock_retry(),
             dvr_runtime::fs::LockRetry::new(

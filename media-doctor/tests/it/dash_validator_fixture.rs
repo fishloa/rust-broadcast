@@ -386,11 +386,11 @@ fn static_mpd_with_last_period_duration_has_no_missing_duration_error() {
 // -------------------------------------------------------------------------
 
 /// The validator exists to vaildate a manifest, so it reads it with every
-/// bound relaxed: more Periods than `broadcast_dash::limits::MAX_PERIODS`
+/// bound relaxed: more Periods than the usual parse cap
 /// must be validated, not reported as an unparseable document.
 #[test]
 fn a_manifest_beyond_the_default_period_cap_is_still_validated() {
-    let periods = broadcast_dash::limits::MAX_PERIODS + 1;
+    let periods = test_harness::limits::dash().max_periods + 1;
 
     let mut text = String::from(
         "<?xml version=\"1.0\"?>\n\

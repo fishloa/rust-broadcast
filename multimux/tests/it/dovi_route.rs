@@ -48,7 +48,8 @@ async fn assert_master(fixture: &str, want: Expected) {
     }
     let app = route_app(fixture);
     let text = master_text(&app).await;
-    MasterPlaylist::parse(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    MasterPlaylist::parse(&text, &test_harness::limits::hls())
+        .unwrap_or_else(|e| panic!("{e}\n{text}"));
     assert_eq!(video_codec(&text), want.codec, "{text}");
     assert_eq!(
         attribute(&text, "SUPPLEMENTAL-CODECS").as_deref(),

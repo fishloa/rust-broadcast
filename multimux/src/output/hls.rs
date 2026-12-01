@@ -560,12 +560,15 @@ mod tests {
         let app = crate::testutil::app_with(&route, std::sync::Arc::new(HlsOutput::default()));
         let first = crate::testutil::ingest_run(&route, 8).await;
         let before_text = playlist_text(&app).await;
-        let before = broadcast_hls::MediaPlaylist::parse(&before_text).expect("parses");
+        let before =
+            broadcast_hls::MediaPlaylist::parse(&before_text, &test_harness::limits::hls())
+                .expect("parses");
 
         crate::source::release_route(&first, &route);
         let _second = crate::testutil::ingest_run(&route, 8).await;
         let after_text = playlist_text(&app).await;
-        let after = broadcast_hls::MediaPlaylist::parse(&after_text).expect("parses");
+        let after = broadcast_hls::MediaPlaylist::parse(&after_text, &test_harness::limits::hls())
+            .expect("parses");
 
         for (name, text) in [("before", &before_text), ("after", &after_text)] {
             let mut report = media_doctor::Report::with_cap(10_000);
@@ -609,8 +612,11 @@ mod tests {
 
         crate::source::release_route(&_second, &route);
         let _third = crate::testutil::ingest_run(&route, 8).await;
-        let third =
-            broadcast_hls::MediaPlaylist::parse(&playlist_text(&app).await).expect("parses");
+        let third = broadcast_hls::MediaPlaylist::parse(
+            &playlist_text(&app).await,
+            &test_harness::limits::hls(),
+        )
+        .expect("parses");
         assert!(third.msn.value() > after.msn.value() + after.segments.len() as u64 - 1);
         assert!(third.segments[0].discontinuous);
         assert!(

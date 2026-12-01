@@ -91,11 +91,12 @@ fn skip_delta_count_and_media_sequence() {
         seg(&writer, s);
     }
     let full = render(&origin, None);
-    let parsed_full = MediaPlaylist::parse(&full).expect("parse full");
+    let parsed_full =
+        MediaPlaylist::parse(&full, &test_harness::limits::hls()).expect("parse full");
     let full_msn = parsed_full.msn;
 
     let delta = render(&origin, Some(SkipDirective::Yes));
-    let parsed = MediaPlaylist::parse(&delta).expect("parse delta");
+    let parsed = MediaPlaylist::parse(&delta, &test_harness::limits::hls()).expect("parse delta");
     let skip = parsed.skip.clone().expect("EXT-X-SKIP present");
     // 8 segments * 4s = 32s, boundary 24s -> 2 skipped (32-24=8? actually 2)
     assert_eq!(
@@ -106,7 +107,7 @@ fn skip_delta_count_and_media_sequence() {
     assert_eq!(parsed.msn, full_msn, "MEDIA-SEQUENCE unchanged");
     // re-serialise round trips
     let reser = parsed.to_m3u8().expect("reserialise");
-    let reparsed = MediaPlaylist::parse(&reser).expect("reparse");
+    let reparsed = MediaPlaylist::parse(&reser, &test_harness::limits::hls()).expect("reparse");
     assert_eq!(
         reparsed.skip.map(|s| s.skipped_segments),
         Some(skip.skipped_segments)
@@ -120,7 +121,7 @@ fn skip_delta_second_range() {
         seg(&writer, s);
     }
     let delta = render(&origin, Some(SkipDirective::Yes));
-    let parsed = MediaPlaylist::parse(&delta).expect("parse delta");
+    let parsed = MediaPlaylist::parse(&delta, &test_harness::limits::hls()).expect("parse delta");
     let skip = parsed.skip.clone().expect("EXT-X-SKIP present");
     assert_eq!(
         skip.skipped_segments, 6,
@@ -136,7 +137,7 @@ fn skip_v2_emits_recently_removed() {
         seg(&writer, s);
     }
     let delta = render(&origin, Some(SkipDirective::V2));
-    let parsed = MediaPlaylist::parse(&delta).expect("parse delta");
+    let parsed = MediaPlaylist::parse(&delta, &test_harness::limits::hls()).expect("parse delta");
     assert!(parsed.skip.is_some());
 }
 
@@ -175,7 +176,7 @@ fn no_can_skip_until_means_no_skip() {
             .unwrap();
     }
     let delta = render(&origin, Some(SkipDirective::Yes));
-    let parsed = MediaPlaylist::parse(&delta).expect("parse");
+    let parsed = MediaPlaylist::parse(&delta, &test_harness::limits::hls()).expect("parse");
     assert!(parsed.skip.is_none(), "no skip without CAN-SKIP-UNTIL");
     assert!(!delta.contains("CAN-SKIP-UNTIL"));
 }
@@ -208,7 +209,7 @@ fn combined_blocking_and_skip() {
             body: HlsBody::Playlist(m),
             ..
         } => {
-            let parsed = MediaPlaylist::parse(&m).expect("parse");
+            let parsed = MediaPlaylist::parse(&m, &test_harness::limits::hls()).expect("parse");
             assert!(parsed.skip.is_some());
         }
         other => panic!("expected Ready, got {other:?}"),
@@ -223,7 +224,7 @@ fn bad_skip_value_is_ignored() {
         seg(&writer, s);
     }
     let delta = render(&origin, None);
-    let parsed = MediaPlaylist::parse(&delta).expect("parse");
+    let parsed = MediaPlaylist::parse(&delta, &test_harness::limits::hls()).expect("parse");
     assert!(parsed.skip.is_none());
 }
 

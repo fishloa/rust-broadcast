@@ -9,7 +9,7 @@
 
 /// The bounds applied by [`crate::Mpd::parse`]. A caller builds one with every
 /// field stated.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     /// Largest MPD document accepted, in bytes.
     pub max_bytes: usize,

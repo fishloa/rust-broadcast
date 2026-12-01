@@ -142,7 +142,8 @@ fn iframe_geometry_oracle() {
         } => m,
         other => panic!("expected iframe playlist, got {other:?}"),
     };
-    let parsed = MediaPlaylist::parse(&text).expect("parse iframe playlist");
+    let parsed =
+        MediaPlaylist::parse(&text, &test_harness::limits::hls()).expect("parse iframe playlist");
 
     for (idx, ps) in parsed.segments.iter().enumerate() {
         let len = ps.byte_range.as_ref().expect("byterange").length;
@@ -232,8 +233,9 @@ fn iframe_playlist_text_shape() {
         } => m,
         other => panic!("expected iframe playlist, got {other:?}"),
     };
-    let pm = MediaPlaylist::parse(&media_text).expect("parse media");
-    let pi = MediaPlaylist::parse(&iframe_text).expect("parse iframe");
+    let pm = MediaPlaylist::parse(&media_text, &test_harness::limits::hls()).expect("parse media");
+    let pi =
+        MediaPlaylist::parse(&iframe_text, &test_harness::limits::hls()).expect("parse iframe");
     assert!(pi.iframes_only);
     assert_eq!(pi.target_duration, pm.target_duration);
     assert_eq!(pi.msn, pm.msn);
@@ -322,12 +324,13 @@ fn iframe_audio_first_leading_skipped() {
         } => m,
         other => panic!("expected iframe playlist, got {other:?}"),
     };
-    let parsed = MediaPlaylist::parse(&text).expect("parse");
+    let parsed = MediaPlaylist::parse(&text, &test_harness::limits::hls()).expect("parse");
     assert_eq!(parsed.segments.len(), 1);
     // EXT-X-MEDIA-SEQUENCE is the public MSN of the first ENTRY (sequence 2), not of the
     // first window segment (sequence 1, skipped): the media playlist lists both, so the
     // I-frame playlist's sequence is the media playlist's plus one.
-    let media = MediaPlaylist::parse(&playlist_text(&origin)).expect("media parse");
+    let media = MediaPlaylist::parse(&playlist_text(&origin), &test_harness::limits::hls())
+        .expect("media parse");
     assert_eq!(media.segments.len(), 2);
     assert_eq!(
         parsed.msn,
@@ -462,7 +465,7 @@ fn iframe_nonsync_first_video_leading_skipped() {
         } => m,
         other => panic!("expected iframe playlist, got {other:?}"),
     };
-    let parsed = MediaPlaylist::parse(&text).expect("parse");
+    let parsed = MediaPlaylist::parse(&text, &test_harness::limits::hls()).expect("parse");
     assert_eq!(parsed.segments.len(), 1);
 }
 

@@ -79,7 +79,7 @@ fn demuxing_a_segment_allocates_nothing_near_its_length() {
         Url::parse(PLAYLIST_URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
-        broadcast_hls::limits::Limits::default(),
+        test_harness::limits::hls(),
         bounds(),
         test_harness::isobmff_limits(),
     ));

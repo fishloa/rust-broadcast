@@ -87,6 +87,7 @@ fn first_record_creates_the_playlist_and_later_records_append_one() {
         PeriodNum::new(0),
         ArchiveContainer::Fmp4,
         text.as_bytes(),
+        &test_harness::limits::hls(),
     )
     .expect("parses back");
     assert_eq!(parsed.segments.len(), 2);
@@ -873,6 +874,7 @@ fn the_live_tail_and_the_writer_number_a_trunk_segment_alike() {
                         PeriodNum::new(0),
                         ArchiveContainer::Fmp4,
                         text.as_bytes(),
+                        &test_harness::limits::hls(),
                     )
                     .expect("parses");
                     let written = parsed.segments[0].seq;

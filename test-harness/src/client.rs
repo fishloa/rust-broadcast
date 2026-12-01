@@ -376,7 +376,8 @@ pub fn config() -> Config {
         },
         broadcast_client::bounds::EngineBounds {
             auth_limits: DEFAULT_AUTH_LIMITS,
-            hls_limits: broadcast_hls::limits::Limits::default(),
+            hls_limits: crate::limits::hls(),
+            dash_limits: crate::limits::dash(),
             hls_bounds: DEFAULT_HLS_BOUNDS,
             isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
             rtsp_limits: DEFAULT_RTSP_LIMITS,

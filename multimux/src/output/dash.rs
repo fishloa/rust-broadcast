@@ -212,6 +212,7 @@ fn render_mpd_at_with_flavour(
         context
             .as_ref()
             .map(|c| c as &dyn dash_runtime::server::DashServing),
+        &crate::client_defaults::DEFAULT_MPD_LIMITS,
     )
 }
 
@@ -1098,7 +1099,8 @@ mod tests {
     }
 
     fn period_facts(mpd: &str) -> Vec<PeriodFacts> {
-        let parsed = broadcast_dash::Mpd::parse(mpd.as_bytes()).expect("the MPD parses");
+        let parsed = broadcast_dash::Mpd::parse(mpd.as_bytes(), &test_harness::limits::dash())
+            .expect("the MPD parses");
         parsed
             .periods
             .iter()
@@ -1348,7 +1350,8 @@ mod tests {
         let at = |number: u64| Duration::from_secs(4 * (number - before[0].start_number));
         assert_eq!(after[0].duration, Some(at(skipped)), "{mpd}");
         assert_eq!(after[1].start, at(skipped + 1), "{mpd}");
-        let parsed = broadcast_dash::Mpd::parse(mpd.as_bytes()).expect("parses");
+        let parsed = broadcast_dash::Mpd::parse(mpd.as_bytes(), &test_harness::limits::dash())
+            .expect("parses");
         let connectivity = &parsed.periods[1].adaptation_sets[0].supplemental_properties;
         assert_eq!(connectivity.len(), 1, "{mpd}");
         assert_eq!(
@@ -1380,8 +1383,11 @@ mod tests {
         let (_old, new) = replaced(vec![0xA1; 8], vec![0xB2; 8]);
         new.add_segment(program, seg(1, Duration::from_secs(4)))
             .expect("add_segment");
-        let parsed = broadcast_dash::Mpd::parse(render_mpd_at(&new, now).expect("MPD").as_bytes())
-            .expect("parses");
+        let parsed = broadcast_dash::Mpd::parse(
+            render_mpd_at(&new, now).expect("MPD").as_bytes(),
+            &test_harness::limits::dash(),
+        )
+        .expect("parses");
         for period in &parsed.periods {
             assert!(period.asset_identifier.is_none());
             assert!(period.supplemental_properties.is_empty());
@@ -1399,12 +1405,18 @@ mod tests {
         let now = Timestamp::from_second(i64::try_from(RELOAD_NOW_SECS).expect("fits"))
             .expect("in range");
         let (old, new) = replaced(vec![0xA1; 8], vec![0xB2; 8]);
-        let before = broadcast_dash::Mpd::parse(render_mpd_at(&old, now).expect("old").as_bytes())
-            .expect("parses");
+        let before = broadcast_dash::Mpd::parse(
+            render_mpd_at(&old, now).expect("old").as_bytes(),
+            &test_harness::limits::dash(),
+        )
+        .expect("parses");
         new.add_segment(program, seg(1, Duration::from_secs(4)))
             .expect("add_segment");
-        let after = broadcast_dash::Mpd::parse(render_mpd_at(&new, now).expect("new").as_bytes())
-            .expect("parses");
+        let after = broadcast_dash::Mpd::parse(
+            render_mpd_at(&new, now).expect("new").as_bytes(),
+            &test_harness::limits::dash(),
+        )
+        .expect("parses");
         assert_eq!(
             after.availability_start_time,
             before.availability_start_time

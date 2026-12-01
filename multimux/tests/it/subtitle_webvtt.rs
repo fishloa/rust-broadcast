@@ -346,12 +346,13 @@ impl Rig {
     }
 
     async fn master(&self) -> MasterPlaylist {
-        MasterPlaylist::parse(&self.master_text().await).expect("master parses")
+        MasterPlaylist::parse(&self.master_text().await, &test_harness::limits::hls())
+            .expect("master parses")
     }
 
     async fn playlist(&self, path: &str) -> (String, MediaPlaylist) {
         let text = self.ok_text(path).await;
-        let parsed = MediaPlaylist::parse(&text)
+        let parsed = MediaPlaylist::parse(&text, &test_harness::limits::hls())
             .unwrap_or_else(|e| panic!("{path} must parse: {e}\n{text}"));
         (text, parsed)
     }
@@ -548,7 +549,7 @@ async fn master_declares_teletext_subtitle_renditions() {
         return;
     };
     let text = rig.master_text().await;
-    let master = MasterPlaylist::parse(&text).expect("master parses");
+    let master = MasterPlaylist::parse(&text, &test_harness::limits::hls()).expect("master parses");
     let subs = subtitle_renditions(&master);
     assert_eq!(subs.len(), 2, "{text}");
 
@@ -1187,7 +1188,7 @@ async fn subtitles_flag_off_declares_nothing() {
     let text = off.master_text().await;
     assert!(!text.contains("SUBTITLES"), "{text}");
     assert!(!text.contains("wvtt"), "{text}");
-    let master = MasterPlaylist::parse(&text).expect("master parses");
+    let master = MasterPlaylist::parse(&text, &test_harness::limits::hls()).expect("master parses");
     assert!(subtitle_renditions(&master).is_empty());
     assert!(master.variants.iter().all(|v| v.subtitles.is_none()));
     assert_eq!(

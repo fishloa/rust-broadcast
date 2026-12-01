@@ -16,11 +16,8 @@ use broadcast_common::bounded::{Limit, read_file_bounded_string};
 use media_doctor::{Report, check_playlist};
 use std::path::Path;
 
-/// A whole HLS playlist: the ceiling `broadcast-hls` itself accepts.
-const PLAYLIST_LIMIT: Limit = Limit::new(
-    "HLS playlist",
-    broadcast_hls::limits::MAX_PLAYLIST_BYTES as u64,
-);
+/// A whole HLS playlist.
+const PLAYLIST_LIMIT: Limit = Limit::new("HLS playlist", 4 << 20);
 
 const DEFAULT_SET: [&str; 5] = [
     "valid.m3u8",

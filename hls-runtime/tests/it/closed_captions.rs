@@ -40,7 +40,7 @@ fn origin(overrides: Vec<ClosedCaptionDecl>, none: bool) -> HlsOrigin {
 
 fn master(origin: &HlsOrigin) -> MasterPlaylist {
     let text = origin.master_playlist("media.m3u8").expect("master");
-    MasterPlaylist::parse(&text).expect("parse")
+    MasterPlaylist::parse(&text, &test_harness::limits::hls()).expect("parse")
 }
 
 #[test]
@@ -59,7 +59,7 @@ fn scanned_without_captions_declares_none_on_every_variant() {
     let o = origin(Vec::new(), false);
     o.set_detected_closed_captions(Vec::new());
     let text = o.master_playlist("media.m3u8").expect("master");
-    let m = MasterPlaylist::parse(&text).expect("parse");
+    let m = MasterPlaylist::parse(&text, &test_harness::limits::hls()).expect("parse");
     assert!(!m.variants.is_empty());
     assert!(
         m.variants
@@ -83,7 +83,7 @@ fn detected_streams_replace_none_with_one_rendition_each() {
         InstreamId::Service(1),
     ]);
     let text = o.master_playlist("media.m3u8").expect("master");
-    let m = MasterPlaylist::parse(&text).expect("parse");
+    let m = MasterPlaylist::parse(&text, &test_harness::limits::hls()).expect("parse");
     let ids: Vec<_> = m
         .media
         .iter()

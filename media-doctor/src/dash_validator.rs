@@ -21,31 +21,30 @@ use broadcast_core::timescale::Timescale;
 use broadcast_dash::PresentationType;
 use broadcast_dash::inherit::{SegmentInfo, resolve_segment_info};
 
-/// The parse bounds this validator reads with: the hostile-input defaults
-/// throughout, except that **nothing is ever too large to validate** — a bound
+/// The parse bounds this validator reads with: **nothing is ever too large to validate** — a bound
 /// trip would report a well-formed manifest as unparseable. Per-rule numeric
 /// over-range is a rule's own finding (`dash-segment-timeline-r-range`), not a
 /// parse failure.
 fn relaxed_limits() -> broadcast_dash::limits::Limits {
-    let mut limits = broadcast_dash::limits::Limits::default();
-    limits.max_bytes = usize::MAX;
-    limits.max_depth = usize::MAX;
-    limits.max_elements = usize::MAX;
-    limits.max_attribute_bytes = usize::MAX;
-    limits.max_attributes = usize::MAX;
-    limits.max_periods = usize::MAX;
-    limits.max_adaptation_sets = usize::MAX;
-    limits.max_representations = usize::MAX;
-    limits.max_timeline_entries = usize::MAX;
-    limits.max_base_urls = usize::MAX;
-    limits.max_segment_urls = usize::MAX;
-    limits
+    broadcast_dash::limits::Limits {
+        max_bytes: usize::MAX,
+        max_depth: usize::MAX,
+        max_elements: usize::MAX,
+        max_attribute_bytes: usize::MAX,
+        max_attributes: usize::MAX,
+        max_periods: usize::MAX,
+        max_adaptation_sets: usize::MAX,
+        max_representations: usize::MAX,
+        max_timeline_entries: usize::MAX,
+        max_base_urls: usize::MAX,
+        max_segment_urls: usize::MAX,
+    }
 }
 
 /// Parse an MPD into dash-runtime's model, recording the findings a refused
 /// document earns. `None` means a finding was already recorded.
 fn parse_mpd(text: &str, report: &mut Report) -> Option<broadcast_dash::Mpd> {
-    match broadcast_dash::Mpd::parse_with(text.as_bytes(), &relaxed_limits()) {
+    match broadcast_dash::Mpd::parse(text.as_bytes(), &relaxed_limits()) {
         Ok(mpd) => Some(mpd),
         Err(err) => {
             report.push(Finding::new(

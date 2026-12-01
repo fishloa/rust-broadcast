@@ -727,7 +727,7 @@ impl DashClient {
             return Err(Error::MpdNotAwaited);
         }
         self.mpd_inflight = false;
-        let mpd = match Mpd::parse_with(bytes, &self.cfg.limits) {
+        let mpd = match Mpd::parse(bytes, &self.cfg.limits) {
             Ok(m) => m,
             Err(e) => {
                 self.mpd_failed(now);

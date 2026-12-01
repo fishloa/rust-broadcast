@@ -87,7 +87,8 @@ fn fixture_resolution_comes_from_display_geometry_or_coded_size() {
         let want = want.unwrap_or_else(|| coded_size(&specs));
         let origin = origin();
         origin.set_track_specs(&specs).unwrap();
-        let parsed = MasterPlaylist::parse(&render(&origin)).expect("parse master");
+        let parsed = MasterPlaylist::parse(&render(&origin), &test_harness::limits::hls())
+            .expect("parse master");
         assert_eq!(parsed.variants[0].resolution, Some(want), "{fixture}");
     }
 }
@@ -97,7 +98,7 @@ fn audio_only_origin_has_no_resolution() {
     let origin = origin();
     origin.set_track_specs(&[]).unwrap();
     let body = render(&origin);
-    let parsed = MasterPlaylist::parse(&body).expect("parse master");
+    let parsed = MasterPlaylist::parse(&body, &test_harness::limits::hls()).expect("parse master");
     assert_eq!(parsed.variants[0].resolution, None);
 }
 
@@ -153,7 +154,7 @@ fn first_video_track_by_track_id_wins_resolution() {
     // unsorted input
     origin.set_track_specs(&[s2, s1]).unwrap();
     let body = render(&origin);
-    let parsed = MasterPlaylist::parse(&body).expect("parse master");
+    let parsed = MasterPlaylist::parse(&body, &test_harness::limits::hls()).expect("parse master");
     assert_eq!(parsed.variants[0].resolution, Some((640, 360)));
 }
 
@@ -188,12 +189,18 @@ fn set_init_reset_clears_resolution() {
     }
     origin.set_track_specs(&specs).unwrap();
     assert_eq!(
-        MasterPlaylist::parse(&render(&origin)).unwrap().variants[0].resolution,
+        MasterPlaylist::parse(&render(&origin), &test_harness::limits::hls())
+            .unwrap()
+            .variants[0]
+            .resolution,
         Some((1024, 576))
     );
     origin.set_init(vec![0xAAu8; 8]);
     assert_eq!(
-        MasterPlaylist::parse(&render(&origin)).unwrap().variants[0].resolution,
+        MasterPlaylist::parse(&render(&origin), &test_harness::limits::hls())
+            .unwrap()
+            .variants[0]
+            .resolution,
         None
     );
 }

@@ -70,7 +70,8 @@ async fn hdr10_route_master_says_video_range_pq_and_main10_codecs() {
     }
     let app = route_app(HDR_FIXTURE);
     let text = master_text(&app).await;
-    let master = MasterPlaylist::parse(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    let master = MasterPlaylist::parse(&text, &test_harness::limits::hls())
+        .unwrap_or_else(|e| panic!("{e}\n{text}"));
     assert!(text.contains("VIDEO-RANGE=PQ"), "{text}");
     let codecs = master.variants[0].codecs.clone().expect("CODECS");
     assert!(

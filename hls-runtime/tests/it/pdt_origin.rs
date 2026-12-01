@@ -301,7 +301,7 @@ fn parse_serialize_byte_stability_of_origin_output() {
     seg(&writer, 1, 4.0, false);
     seg(&writer, 2, 4.0, false);
     let body = playlist_text(&origin);
-    let parsed = MediaPlaylist::parse(&body).expect("parse");
+    let parsed = MediaPlaylist::parse(&body, &test_harness::limits::hls()).expect("parse");
     let reserialized = parsed.to_m3u8().expect("serialize");
     assert_eq!(
         body, reserialized,

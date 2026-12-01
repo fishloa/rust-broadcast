@@ -376,7 +376,8 @@ pub fn config() -> Config {
         },
         crate::bounds::EngineBounds {
             auth_limits: DEFAULT_AUTH_LIMITS,
-            hls_limits: broadcast_hls::limits::Limits::default(),
+            hls_limits: test_harness::limits::hls(),
+            dash_limits: test_harness::limits::dash(),
             hls_bounds: DEFAULT_HLS_BOUNDS,
             isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
             rtsp_limits: DEFAULT_RTSP_LIMITS,

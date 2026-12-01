@@ -38,14 +38,15 @@ fn every_committed_mpd_parses() {
     );
     for f in files {
         let bytes = std::fs::read(&f).unwrap();
-        Mpd::parse(&bytes).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+        Mpd::parse(&bytes, &test_harness::limits::dash())
+            .unwrap_or_else(|e| panic!("{}: {e}", f.display()));
     }
 }
 
 #[test]
 fn livesim2_dynamic_mpd_values() {
     let bytes = test_fixtures::read("dash/livesim2/segtimeline_time_a.mpd");
-    let mpd = Mpd::parse(&bytes).unwrap();
+    let mpd = Mpd::parse(&bytes, &test_harness::limits::dash()).unwrap();
     assert_eq!(mpd.kind, PresentationType::Dynamic);
     assert_eq!(
         mpd.availability_start_time,
@@ -74,7 +75,11 @@ fn list_mpd_parses_its_imported_mpds() {
         "private checkout present but {} is missing",
         path.display()
     );
-    let mpd = Mpd::parse(&std::fs::read(&path).expect("read")).expect("parse");
+    let mpd = Mpd::parse(
+        &std::fs::read(&path).expect("read"),
+        &test_harness::limits::dash(),
+    )
+    .expect("parse");
     assert_eq!(mpd.kind, PresentationType::List);
     assert_eq!(mpd.periods.len(), 3);
     let urls: Vec<&str> = mpd
@@ -109,7 +114,11 @@ fn a_representation_inherits_the_adaptation_sets_timeline() {
         "private checkout present but {} is missing",
         path.display()
     );
-    let mpd = Mpd::parse(&std::fs::read(&path).expect("read")).expect("parse");
+    let mpd = Mpd::parse(
+        &std::fs::read(&path).expect("read"),
+        &test_harness::limits::dash(),
+    )
+    .expect("parse");
     let set = &mpd.periods.first().expect("period").adaptation_sets[0];
     let declared = set
         .segment

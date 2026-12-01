@@ -447,7 +447,8 @@ fn each_audio_group_reads_its_own_sibling_bandwidth() {
     publish(&w1, 1, 4, false);
     publish(&w2, 1, 1, false);
     let body = master(&primary);
-    let parsed = broadcast_hls::MasterPlaylist::parse(&body).expect("parse master");
+    let parsed = broadcast_hls::MasterPlaylist::parse(&body, &test_harness::limits::hls())
+        .expect("parse master");
     let bandwidth = |group: &str| {
         parsed
             .variants

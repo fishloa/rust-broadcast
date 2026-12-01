@@ -2119,7 +2119,13 @@ mod live_decision_tests {
             crate::client::test_support::dash_config(),
             crate::client::test_support::pull_limits(),
         ));
-        c.mpd = Some(Mpd::parse(single_period(true).as_bytes()).expect("MPD parses"));
+        c.mpd = Some(
+            Mpd::parse(
+                single_period(true).as_bytes(),
+                &test_harness::limits::dash(),
+            )
+            .expect("MPD parses"),
+        );
         c.speculative_activate(now);
         assert_eq!(c.periods.len(), 1);
         assert_eq!(c.issue, 0, "the issue cursor is the last Period");
@@ -2496,7 +2502,8 @@ mod live_decision_tests {
     fn a_refresh_keeps_the_audio_rendition_as_the_chosen_one() {
         let mut c = fresh(mono(0), &two_lane_mpd("00"));
         let new_text = two_lane_mpd("01");
-        let new = Mpd::parse(new_text.as_bytes()).expect("the refreshed MPD parses");
+        let new = Mpd::parse(new_text.as_bytes(), &test_harness::limits::dash())
+            .expect("the refreshed MPD parses");
         let meta = ResponseMeta::new(mono(0), mono(10));
         c.refresh_mpd(mono(1_000), new, new_text.as_bytes(), &meta);
         let m = c.manifest(0);
