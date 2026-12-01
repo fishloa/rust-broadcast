@@ -115,10 +115,10 @@ impl<'a> Sndu<'a> {
     /// CRC-32 trailer against a recomputed value (§4.6).
     pub fn parse(data: &'a [u8]) -> Result<Self> {
         need_in(data, BASE_HEADER_LEN, "SNDU base header")?;
-        let first = broadcast_core::wire::u16_at(data, D_LENGTH_OFFSET);
+        let first = broadcast_core::wire::Reader::at(data, D_LENGTH_OFFSET).u16("first")?;
         let d_bit = (first & D_BIT_MASK) != 0;
         let length = first & LENGTH_MASK;
-        let raw_type = broadcast_core::wire::u16_at(data, TYPE_FIELD_OFFSET);
+        let raw_type = broadcast_core::wire::Reader::at(data, TYPE_FIELD_OFFSET).u16("raw_type")?;
         let type_field = TypeField::from_u16(raw_type);
 
         if first == END_INDICATOR {
@@ -167,7 +167,7 @@ impl<'a> Sndu<'a> {
         }
 
         // CRC covers the whole SNDU from byte 0 up to (not including) the CRC.
-        let found = broadcast_core::wire::u32_at(data, crc_start);
+        let found = broadcast_core::wire::Reader::at(data, crc_start).u32("crc")?;
         broadcast_common::crc32_mpeg2::verify(&data[..crc_start], found, "SNDU")?;
 
         let payload = PayloadChain::parse(type_field, &data[payload_start..crc_start])?;

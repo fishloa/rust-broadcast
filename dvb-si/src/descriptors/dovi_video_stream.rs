@@ -26,7 +26,6 @@ use super::{descriptor_body, write_descriptor_header};
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::u16_at;
 use broadcast_core::{Parse, Serialize};
 use isobmff::dovi::{
     BL_FLAG, CCID_MASK, CCID_OFFSET, CCID_SHIFT, CONFIG_WORD_OFFSET, DOVI_RESERVED_ZERO,
@@ -87,7 +86,7 @@ impl Parse<'_> for DoviVideoStreamDescriptor {
             "unexpected tag for DOVI_video_stream_descriptor",
         )?;
         need_in(body, TS_DESCRIPTOR_BASE_LEN, "DOVI_video_stream_descriptor")?;
-        let word = u16_at(body, CONFIG_WORD_OFFSET);
+        let word = broadcast_core::wire::Reader::at(body, CONFIG_WORD_OFFSET).u16("word")?;
         let bl_present = word & BL_FLAG != 0;
         let mut dependency_reserved = 0u8;
         let (dependency_pid, tail) = if bl_present {
@@ -98,7 +97,7 @@ impl Parse<'_> for DoviVideoStreamDescriptor {
                 TS_DESCRIPTOR_BASE_LEN + TS_DESCRIPTOR_DEPENDENCY_LEN,
                 "DOVI_video_stream_descriptor dependency_pid",
             )?;
-            let raw = u16_at(body, CCID_OFFSET);
+            let raw = broadcast_core::wire::Reader::at(body, CCID_OFFSET).u16("raw")?;
             dependency_reserved = body[CCID_OFFSET + 1] & ((1 << PID_SHIFT) - 1);
             (
                 Some(raw >> PID_SHIFT),

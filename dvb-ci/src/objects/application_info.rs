@@ -170,8 +170,10 @@ impl<'a> Parse<'a> for ApplicationInfo<'a> {
         need_in(body, APP_INFO_PREFIX, "application_info")?;
         let application_type = ApplicationType::from_u8(body[APPLICATION_TYPE_OFFSET]);
         let application_manufacturer =
-            broadcast_core::wire::u16_at(body, APPLICATION_MANUFACTURER_OFFSET);
-        let manufacturer_code = broadcast_core::wire::u16_at(body, MANUFACTURER_CODE_OFFSET);
+            broadcast_core::wire::Reader::at(body, APPLICATION_MANUFACTURER_OFFSET)
+                .u16("application_manufacturer")?;
+        let manufacturer_code = broadcast_core::wire::Reader::at(body, MANUFACTURER_CODE_OFFSET)
+            .u16("manufacturer_code")?;
         let menu_string_length = body[MENU_STRING_LENGTH_OFFSET] as usize;
         let menu_end = APP_INFO_PREFIX + menu_string_length;
         if body.len() < menu_end {

@@ -783,7 +783,7 @@ fn parse_cell_id(body: &[u8]) -> Result<CellIdBody, crate::Error> {
                 },
             ))?;
     Ok(CellIdBody {
-        cell_id: broadcast_core::wire::u16_at(b, TRANSMITTER_ID_HI_OFFSET),
+        cell_id: broadcast_core::wire::Reader::at(b, TRANSMITTER_ID_HI_OFFSET).u16("cell_id")?,
         wait_for_enable_flag: b[CELL_ID_WAIT_FOR_ENABLE_OFFSET] & CELL_ID_WAIT_FOR_ENABLE_MASK != 0,
         rfu: b[CELL_ID_WAIT_FOR_ENABLE_OFFSET] & CELL_ID_RFU_MASK,
     })
@@ -849,8 +849,9 @@ fn parse_l1_ace_papr(body: &[u8]) -> Result<L1AcePaprBody, crate::Error> {
                 },
             ))?;
     Ok(L1AcePaprBody {
-        l1_ace_max_correction: broadcast_core::wire::u16_at(b, 0),
-        rfu: broadcast_core::wire::u16_at(b, L1_ACE_PAPR_RFU_OFFSET),
+        l1_ace_max_correction: broadcast_core::wire::Reader::at(b, 0)
+            .u16("l1_ace_max_correction")?,
+        rfu: broadcast_core::wire::Reader::at(b, L1_ACE_PAPR_RFU_OFFSET).u16("rfu")?,
     })
 }
 

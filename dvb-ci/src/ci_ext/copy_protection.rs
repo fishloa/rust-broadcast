@@ -168,7 +168,8 @@ impl<'a> Parse<'a> for CpQuery {
         objects::reject_trailing_body(body, CP_ID_LEN, "cp_query")?;
         Ok(Self {
             length_form,
-            copy_protection_id: broadcast_core::wire::u24_at(body, CP_ID_TOP_OFFSET),
+            copy_protection_id: broadcast_core::wire::Reader::at(body, CP_ID_TOP_OFFSET)
+                .u24("copy_protection_id")?,
         })
     }
 }
@@ -197,7 +198,8 @@ impl<'a> Parse<'a> for CpReply {
         crate::objects::reject_trailing_body(body, CP_REPLY_BODY, "cp_reply")?;
         Ok(Self {
             length_form,
-            copy_protection_id: broadcast_core::wire::u24_at(body, CP_ID_TOP_OFFSET),
+            copy_protection_id: broadcast_core::wire::Reader::at(body, CP_ID_TOP_OFFSET)
+                .u24("copy_protection_id")?,
             status: CpStatus::from_u8(body[CP_ID_LEN]),
         })
     }
@@ -224,7 +226,8 @@ impl<'a> Parse<'a> for CpCommand<'a> {
         need_in(body, CP_ID_LEN, "cp_command")?;
         Ok(Self {
             length_form,
-            copy_protection_id: broadcast_core::wire::u24_at(body, CP_ID_TOP_OFFSET),
+            copy_protection_id: broadcast_core::wire::Reader::at(body, CP_ID_TOP_OFFSET)
+                .u24("copy_protection_id")?,
             command_bytes: &body[CP_ID_LEN..],
         })
     }
@@ -254,7 +257,8 @@ impl<'a> Parse<'a> for CpResponse<'a> {
         need_in(body, CP_ID_LEN, "cp_response")?;
         Ok(Self {
             length_form,
-            copy_protection_id: broadcast_core::wire::u24_at(body, CP_ID_TOP_OFFSET),
+            copy_protection_id: broadcast_core::wire::Reader::at(body, CP_ID_TOP_OFFSET)
+                .u24("copy_protection_id")?,
             response_bytes: &body[CP_ID_LEN..],
         })
     }

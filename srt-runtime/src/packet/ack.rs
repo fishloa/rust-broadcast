@@ -97,22 +97,38 @@ impl AckPacket {
     ) -> Result<Self> {
         let parsed = match cif.len() {
             ACK_CIF_LEN_FULL => AckCif::Full {
-                last_ack_seq: SeqNo::from_wire_masked(broadcast_core::wire::u32_at(cif, 0)),
-                rtt_us: broadcast_core::wire::u32_at(cif, CIF_RTT_OFFSET),
-                rtt_var_us: broadcast_core::wire::u32_at(cif, CIF_RTT_VAR_OFFSET),
-                avail_buf_size: broadcast_core::wire::u32_at(cif, CIF_AVAIL_BUF_OFFSET),
-                pkt_recv_rate: broadcast_core::wire::u32_at(cif, CIF_PKT_RECV_RATE_OFFSET),
-                est_link_capacity: broadcast_core::wire::u32_at(cif, CIF_EST_LINK_CAPACITY_OFFSET),
-                recv_rate_bps: broadcast_core::wire::u32_at(cif, CIF_RECV_RATE_OFFSET),
+                last_ack_seq: SeqNo::from_wire_masked(
+                    broadcast_core::wire::Reader::at(cif, 0).u32("last_ack_seq")?,
+                ),
+                rtt_us: broadcast_core::wire::Reader::at(cif, CIF_RTT_OFFSET).u32("rtt_us")?,
+                rtt_var_us: broadcast_core::wire::Reader::at(cif, CIF_RTT_VAR_OFFSET)
+                    .u32("rtt_var_us")?,
+                avail_buf_size: broadcast_core::wire::Reader::at(cif, CIF_AVAIL_BUF_OFFSET)
+                    .u32("avail_buf_size")?,
+                pkt_recv_rate: broadcast_core::wire::Reader::at(cif, CIF_PKT_RECV_RATE_OFFSET)
+                    .u32("pkt_recv_rate")?,
+                est_link_capacity: broadcast_core::wire::Reader::at(
+                    cif,
+                    CIF_EST_LINK_CAPACITY_OFFSET,
+                )
+                .u32("est_link_capacity")?,
+                recv_rate_bps: broadcast_core::wire::Reader::at(cif, CIF_RECV_RATE_OFFSET)
+                    .u32("recv_rate_bps")?,
             },
             ACK_CIF_LEN_SMALL => AckCif::Small {
-                last_ack_seq: SeqNo::from_wire_masked(broadcast_core::wire::u32_at(cif, 0)),
-                rtt_us: broadcast_core::wire::u32_at(cif, CIF_RTT_OFFSET),
-                rtt_var_us: broadcast_core::wire::u32_at(cif, CIF_RTT_VAR_OFFSET),
-                avail_buf_size: broadcast_core::wire::u32_at(cif, CIF_AVAIL_BUF_OFFSET),
+                last_ack_seq: SeqNo::from_wire_masked(
+                    broadcast_core::wire::Reader::at(cif, 0).u32("last_ack_seq")?,
+                ),
+                rtt_us: broadcast_core::wire::Reader::at(cif, CIF_RTT_OFFSET).u32("rtt_us")?,
+                rtt_var_us: broadcast_core::wire::Reader::at(cif, CIF_RTT_VAR_OFFSET)
+                    .u32("rtt_var_us")?,
+                avail_buf_size: broadcast_core::wire::Reader::at(cif, CIF_AVAIL_BUF_OFFSET)
+                    .u32("avail_buf_size")?,
             },
             ACK_CIF_LEN_LIGHT => AckCif::Light {
-                last_ack_seq: SeqNo::from_wire_masked(broadcast_core::wire::u32_at(cif, 0)),
+                last_ack_seq: SeqNo::from_wire_masked(
+                    broadcast_core::wire::Reader::at(cif, 0).u32("last_ack_seq")?,
+                ),
             },
             other => return Err(Error::InvalidAckLength { len: other }),
         };

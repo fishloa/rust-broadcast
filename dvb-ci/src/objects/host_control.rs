@@ -53,10 +53,14 @@ impl<'a> Parse<'a> for Tune {
         super::reject_trailing_body(body, TUNE_BODY, "tune")?;
         Ok(Self {
             length_form,
-            network_id: broadcast_core::wire::u16_at(body, NETWORK_ID_OFFSET),
-            original_network_id: broadcast_core::wire::u16_at(body, ORIGINAL_NETWORK_ID_OFFSET),
-            transport_stream_id: broadcast_core::wire::u16_at(body, TRANSPORT_STREAM_ID_OFFSET),
-            service_id: broadcast_core::wire::u16_at(body, TUNE_SERVICE_ID_OFFSET),
+            network_id: broadcast_core::wire::Reader::at(body, NETWORK_ID_OFFSET)
+                .u16("network_id")?,
+            original_network_id: broadcast_core::wire::Reader::at(body, ORIGINAL_NETWORK_ID_OFFSET)
+                .u16("original_network_id")?,
+            transport_stream_id: broadcast_core::wire::Reader::at(body, TRANSPORT_STREAM_ID_OFFSET)
+                .u16("transport_stream_id")?,
+            service_id: broadcast_core::wire::Reader::at(body, TUNE_SERVICE_ID_OFFSET)
+                .u16("service_id")?,
         })
     }
 }

@@ -125,14 +125,15 @@ const MODULE_INFO_FIXED: usize = 8;
 const BLOCK_LENGTH_LEN: usize = core::mem::size_of::<u16>();
 
 impl BinaryId {
-    fn read(b: &[u8]) -> Self {
-        Self {
+    fn read(b: &[u8]) -> Result<Self> {
+        Ok(Self {
             specifier: (u32::from(b[BINARY_ID_SPECIFIER_OFFSET]) << MESSAGE_LENGTH_BITS)
                 | (u32::from(b[BINARY_ID_SPECIFIER_OFFSET + 1]) << ADAPTATION_LENGTH_BITS)
                 | u32::from(b[BINARY_ID_SPECIFIER_OFFSET + BINARY_ID_SPECIFIER_LEN - 1]),
-            model: broadcast_core::wire::u16_at(b, BINARY_ID_MODEL_OFFSET),
-            version: broadcast_core::wire::u16_at(b, BINARY_ID_VERSION_OFFSET),
-        }
+            model: broadcast_core::wire::Reader::at(b, BINARY_ID_MODEL_OFFSET).u16("model")?,
+            version: broadcast_core::wire::Reader::at(b, BINARY_ID_VERSION_OFFSET)
+                .u16("version")?,
+        })
     }
     /// Write the 7-byte `binary_id`, rejecting a `specifier` that does not fit
     /// its 24-bit field instead of dropping the top byte (audit r10-O-8).
@@ -242,7 +243,7 @@ macro_rules! user_auth_object {
                 need_in(body, BINARY_ID_LEN, $what)?;
                 Ok(Self {
                     length_form,
-                    binary_id: BinaryId::read(body),
+                    binary_id: BinaryId::read(body)?,
                     $field: &body[BINARY_ID_LEN..],
                 })
             }
@@ -345,7 +346,7 @@ fn parse_dsmcc_header<'a>(
             reason: "dsmccType is not U-N Download (0x03)",
         });
     }
-    let message_id = broadcast_core::wire::u16_at(body, MESSAGE_ID_OFFSET);
+    let message_id = broadcast_core::wire::Reader::at(body, MESSAGE_ID_OFFSET).u16("message_id")?;
     if message_id != expected_message_id {
         return Err(Error::InvalidObject {
             what,
@@ -368,8 +369,8 @@ fn parse_dsmcc_header<'a>(
             },
         ));
     }
-    let declared_message_length =
-        broadcast_core::wire::u16_at(body, MESSAGE_LENGTH_OFFSET) as usize;
+    let declared_message_length = broadcast_core::wire::Reader::at(body, MESSAGE_LENGTH_OFFSET)
+        .u16("message_length")? as usize;
     // messageLength counts everything after the messageLength field itself
     // (§6.7.5: adaptationType/adaptationDataBytes + the message body).
     let actual_message_length = body.len() - HDR;
@@ -462,10 +463,13 @@ impl<'a> Parse<'a> for DownloadInfoRequest<'a> {
             rest[core::mem::size_of::<u16>()],
             rest[core::mem::size_of::<u16>() + 1],
         ]);
-        let maximum_block_size = broadcast_core::wire::u16_at(rest, core::mem::size_of::<u32>());
+        let maximum_block_size =
+            broadcast_core::wire::Reader::at(rest, core::mem::size_of::<u32>())
+                .u16("maximum_block_size")?;
         // compatibilityDescriptorLength counts the bytes *after* the length field
         // (descriptorCount + descriptor loop).
-        let compat_len = broadcast_core::wire::u16_at(rest, INFO_REQUEST_FIXED) as usize;
+        let compat_len =
+            broadcast_core::wire::Reader::at(rest, INFO_REQUEST_FIXED).u16("compat_len")? as usize;
         // start of compatibilityDescriptor block (incl. its length field)
         let compat_start = INFO_REQUEST_FIXED;
         let compat_block_end = compat_start + BLOCK_LENGTH_LEN + compat_len;
@@ -479,7 +483,8 @@ impl<'a> Parse<'a> for DownloadInfoRequest<'a> {
             ));
         }
         let compatibility_descriptor = &rest[compat_start..compat_block_end];
-        let priv_len = broadcast_core::wire::u16_at(rest, compat_block_end) as usize;
+        let priv_len =
+            broadcast_core::wire::Reader::at(rest, compat_block_end).u16("priv_len")? as usize;
         let priv_start = compat_block_end + BLOCK_LENGTH_LEN;
         let priv_end = priv_start + priv_len;
         if rest.len() < priv_end {
@@ -604,7 +609,8 @@ impl<'a> Parse<'a> for DownloadInfoResponse<'a> {
             rest[INFO_RESPONSE_DOWNLOAD_ID_OFFSET + core::mem::size_of::<u16>()],
             rest[INFO_RESPONSE_DOWNLOAD_ID_OFFSET + core::mem::size_of::<u16>() + 1],
         ]);
-        let block_size = broadcast_core::wire::u16_at(rest, INFO_RESPONSE_BLOCK_SIZE_OFFSET);
+        let block_size = broadcast_core::wire::Reader::at(rest, INFO_RESPONSE_BLOCK_SIZE_OFFSET)
+            .u16("block_size")?;
         let window_size = rest[INFO_RESPONSE_WINDOW_SIZE_OFFSET];
         let ack_period = rest[INFO_RESPONSE_ACK_PERIOD_OFFSET];
         let tc_download_window = u32::from_be_bytes([
@@ -620,7 +626,8 @@ impl<'a> Parse<'a> for DownloadInfoResponse<'a> {
             rest[INFO_RESPONSE_TC_SCENARIO_OFFSET + core::mem::size_of::<u16>() + 1],
         ]);
         let compat_len_off = INFO_RESPONSE_FIXED;
-        let compat_len = broadcast_core::wire::u16_at(rest, compat_len_off) as usize;
+        let compat_len =
+            broadcast_core::wire::Reader::at(rest, compat_len_off).u16("compat_len")? as usize;
         let compat_block_end = compat_len_off + BLOCK_LENGTH_LEN + compat_len;
         // + numberOfModules(2) at compat_block_end.
         if rest.len() < compat_block_end + BLOCK_LENGTH_LEN {
@@ -633,7 +640,8 @@ impl<'a> Parse<'a> for DownloadInfoResponse<'a> {
             ));
         }
         let compatibility_descriptor = &rest[compat_len_off..compat_block_end];
-        let number_of_modules = broadcast_core::wire::u16_at(rest, compat_block_end) as usize;
+        let number_of_modules = broadcast_core::wire::Reader::at(rest, compat_block_end)
+            .u16("number_of_modules")? as usize;
         let mut mpos = compat_block_end + BLOCK_LENGTH_LEN;
         for _ in 0..number_of_modules {
             // moduleId(2) moduleSize(4) moduleVersion(1) moduleInfoLength(1).
@@ -668,7 +676,7 @@ impl<'a> Parse<'a> for DownloadInfoResponse<'a> {
                 },
             ));
         }
-        let priv_len = broadcast_core::wire::u16_at(rest, mpos) as usize;
+        let priv_len = broadcast_core::wire::Reader::at(rest, mpos).u16("priv_len")? as usize;
         let priv_start = mpos + BLOCK_LENGTH_LEN;
         let priv_end = priv_start + priv_len;
         if rest.len() < priv_end {
@@ -794,10 +802,13 @@ impl<'a> Parse<'a> for DownloadCancel<'a> {
             rest[CANCEL_DOWNLOAD_ID_OFFSET + core::mem::size_of::<u16>()],
             rest[CANCEL_DOWNLOAD_ID_OFFSET + core::mem::size_of::<u16>() + 1],
         ]);
-        let module_id = broadcast_core::wire::u16_at(rest, CANCEL_MODULE_ID_OFFSET);
-        let block_number = broadcast_core::wire::u16_at(rest, CANCEL_BLOCK_NUMBER_OFFSET);
+        let module_id =
+            broadcast_core::wire::Reader::at(rest, CANCEL_MODULE_ID_OFFSET).u16("module_id")?;
+        let block_number = broadcast_core::wire::Reader::at(rest, CANCEL_BLOCK_NUMBER_OFFSET)
+            .u16("block_number")?;
         let download_cancel_reason = rest[CANCEL_REASON_OFFSET];
-        let priv_len = broadcast_core::wire::u16_at(rest, CANCEL_FIXED) as usize;
+        let priv_len =
+            broadcast_core::wire::Reader::at(rest, CANCEL_FIXED).u16("priv_len")? as usize;
         let priv_start = CANCEL_FIXED + BLOCK_LENGTH_LEN;
         let priv_end = priv_start + priv_len;
         if rest.len() < priv_end {
@@ -900,8 +911,9 @@ impl<'a> Parse<'a> for DownloadDataRequest<'a> {
         Ok(Self {
             download_id,
             adaptation,
-            module_id: broadcast_core::wire::u16_at(rest, 0),
-            block_number: broadcast_core::wire::u16_at(rest, core::mem::size_of::<u16>()),
+            module_id: broadcast_core::wire::Reader::at(rest, 0).u16("module_id")?,
+            block_number: broadcast_core::wire::Reader::at(rest, core::mem::size_of::<u16>())
+                .u16("block_number")?,
             download_reason: rest[DATA_REQUEST_REASON_OFFSET],
         })
     }
@@ -973,10 +985,11 @@ impl<'a> Parse<'a> for DownloadDataBlock<'a> {
         Ok(Self {
             download_id,
             adaptation,
-            module_id: broadcast_core::wire::u16_at(rest, 0),
+            module_id: broadcast_core::wire::Reader::at(rest, 0).u16("module_id")?,
             module_version: rest[DATA_BLOCK_VERSION_OFFSET],
             // rest[3] = reserved
-            block_number: broadcast_core::wire::u16_at(rest, DATA_BLOCK_BLOCK_NUMBER_OFFSET),
+            block_number: broadcast_core::wire::Reader::at(rest, DATA_BLOCK_BLOCK_NUMBER_OFFSET)
+                .u16("block_number")?,
             block_data: &rest[FIXED..],
         })
     }

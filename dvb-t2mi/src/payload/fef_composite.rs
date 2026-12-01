@@ -109,7 +109,8 @@ impl<'a> Parse<'a> for FefCompositePayload {
             fef_idx: hdr[0],
             s1_field: S1Field::try_from((hdr[S1_S2_BYTE_OFFSET] >> S1_SHIFT) & S1_MASK)?,
             s2_field: hdr[S1_S2_BYTE_OFFSET] & S2_MASK,
-            num_subparts: broadcast_core::wire::u16_at(hdr, NUM_SUBPARTS_OFFSET),
+            num_subparts: broadcast_core::wire::Reader::at(hdr, NUM_SUBPARTS_OFFSET)
+                .u16("num_subparts")?,
         })
     }
 }

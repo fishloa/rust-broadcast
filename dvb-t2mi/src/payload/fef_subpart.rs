@@ -184,7 +184,9 @@ impl<'a> Parse<'a> for FefSubPartPayload<'a> {
             ));
         }
 
-        let variety = SubpartVariety::try_from(broadcast_core::wire::u16_at(hdr, VARIETY_OFFSET))?;
+        let variety = SubpartVariety::try_from(
+            broadcast_core::wire::Reader::at(hdr, VARIETY_OFFSET).u16("variety")?,
+        )?;
 
         // rfu2: byte 11 (8 bits) + byte 12 [7:6] (2 bits) = 10 bits — must be 0
         if hdr[RFU2_BYTE_OFFSET] != 0 || (hdr[LENGTH_HIGH_OFFSET] & RFU2_PREFIX_MASK != 0) {
@@ -206,8 +208,10 @@ impl<'a> Parse<'a> for FefSubPartPayload<'a> {
 
         Ok(FefSubPartPayload {
             fef_idx: hdr[0],
-            tx_identifier: broadcast_core::wire::u16_at(hdr, TX_IDENTIFIER_OFFSET),
-            subpart_idx: broadcast_core::wire::u16_at(hdr, SUBPART_IDX_OFFSET),
+            tx_identifier: broadcast_core::wire::Reader::at(hdr, TX_IDENTIFIER_OFFSET)
+                .u16("tx_identifier")?,
+            subpart_idx: broadcast_core::wire::Reader::at(hdr, SUBPART_IDX_OFFSET)
+                .u16("subpart_idx")?,
             subpart_variety: variety,
             subpart_length,
             subpart_data: rest,

@@ -208,25 +208,27 @@ impl<'a> DataPacket<'a> {
     /// packet).
     pub fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, SRT_HEADER_LEN, "SRT data packet header")?;
-        let word0 = broadcast_core::wire::u32_at(bytes, 0);
+        let word0 = broadcast_core::wire::Reader::at(bytes, 0).u32("word0")?;
         if word0 & super::F_BIT != 0 {
             return Err(Error::WrongPacketKind {
                 expected: "data packet (F=0)",
             });
         }
-        let word1 = broadcast_core::wire::u32_at(bytes, super::TYPE_FIELD_OFFSET);
+        let word1 =
+            broadcast_core::wire::Reader::at(bytes, super::TYPE_FIELD_OFFSET).u32("word1")?;
         let seq_number = word0 & SEQ_NUMBER_MASK;
         let position = PacketPosition::from_bits((word1 >> PP_SHIFT) as u8);
         let in_order = (word1 >> O_SHIFT) & 1 != 0;
         let key_flag = EncryptionKeyField::from_bits((word1 >> KK_SHIFT) as u8);
         let retransmitted = (word1 >> R_SHIFT) & 1 != 0;
         let message_number = word1 & MESSAGE_NUMBER_MASK;
-        let timestamp =
-            SrtTimestamp::from_wire(broadcast_core::wire::u32_at(bytes, super::TIMESTAMP_OFFSET));
-        let dest_socket_id = SocketId::from_wire(broadcast_core::wire::u32_at(
-            bytes,
-            super::DEST_SOCKET_ID_OFFSET,
-        ));
+        let timestamp = SrtTimestamp::from_wire(
+            broadcast_core::wire::Reader::at(bytes, super::TIMESTAMP_OFFSET).u32("timestamp")?,
+        );
+        let dest_socket_id = SocketId::from_wire(
+            broadcast_core::wire::Reader::at(bytes, super::DEST_SOCKET_ID_OFFSET)
+                .u32("SocketId")?,
+        );
         let data = &bytes[SRT_HEADER_LEN..];
         Ok(DataPacket {
             seq_number,

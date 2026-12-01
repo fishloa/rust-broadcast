@@ -356,7 +356,8 @@ impl<'a> PayloadChain<'a> {
                         h_type,
                         body,
                     });
-                    let next_raw = broadcast_core::wire::u16_at(data, next_type_at);
+                    let next_raw =
+                        broadcast_core::wire::Reader::at(data, next_type_at).u16("next_raw")?;
                     cur = TypeField::from_u16(next_raw);
                     off = next_type_at + TYPE_FIELD_LEN;
                 }

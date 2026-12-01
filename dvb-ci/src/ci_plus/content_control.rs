@@ -229,7 +229,8 @@ impl<'a> Parse<'a> for CcPinEvent {
         Ok(Self {
             length_form,
             lts_id: body[EVENT_LTS_ID_OFFSET],
-            program_number: broadcast_core::wire::u16_at(body, EVENT_PROGRAM_NUMBER_OFFSET),
+            program_number: broadcast_core::wire::Reader::at(body, EVENT_PROGRAM_NUMBER_OFFSET)
+                .u16("program_number")?,
             pincode_status: body[EVENT_PINCODE_STATUS_OFFSET],
             rating: body[RATING_OFFSET],
             pin_event_time_utc: utc,
@@ -490,7 +491,7 @@ impl<'a> SacMessage<'a> {
         while !body.is_empty() {
             need_in(body, SAC_DATATYPE_HEADER, "SAC datatype header")?;
             let datatype_id = DatatypeId::from_u8(body[0]);
-            let len = usize::from(broadcast_core::wire::u16_at(body, 1));
+            let len = usize::from(broadcast_core::wire::Reader::at(body, 1).u16("length")?);
             let end = SAC_DATATYPE_HEADER + len;
             need_in(body, end, "SAC datatype value")?;
             datatypes.push(SacDatatype {

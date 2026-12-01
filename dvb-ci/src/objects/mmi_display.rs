@@ -425,8 +425,11 @@ impl DisplayReply {
     fn parse_graphics(b: &[u8]) -> Result<GraphicsCharacteristics> {
         need_in(b, GFX_FIXED, "display_reply graphics")?;
         let display_horizontal_size =
-            broadcast_core::wire::u16_at(b, DISPLAY_HORIZONTAL_SIZE_OFFSET);
-        let display_vertical_size = broadcast_core::wire::u16_at(b, DISPLAY_VERTICAL_SIZE_OFFSET);
+            broadcast_core::wire::Reader::at(b, DISPLAY_HORIZONTAL_SIZE_OFFSET)
+                .u16("display_horizontal_size")?;
+        let display_vertical_size =
+            broadcast_core::wire::Reader::at(b, DISPLAY_VERTICAL_SIZE_OFFSET)
+                .u16("display_vertical_size")?;
         let aspect_ratio_information =
             (b[GFX_FLAGS_OFFSET] >> ASPECT_RATIO_SHIFT) & ASPECT_RATIO_MASK;
         let graphics_relation_to_video =
@@ -1409,7 +1412,7 @@ impl<'a> Parse<'a> for DownloadReply {
         super::reject_trailing_body(body, DOWNLOAD_REPLY_BODY, "download_reply")?;
         Ok(Self {
             length_form,
-            object_id: broadcast_core::wire::u16_at(body, 0),
+            object_id: broadcast_core::wire::Reader::at(body, 0).u16("object_id")?,
             reply_id: DownloadReplyId::from_u8(body[DOWNLOAD_REPLY_ID_OFFSET]),
         })
     }

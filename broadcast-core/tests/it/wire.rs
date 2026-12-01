@@ -2,10 +2,7 @@
 //! a short slice is `BufferTooShort` carrying `need`/`have`.
 
 use broadcast_core::error::BufferTooShort;
-use broadcast_core::wire::{
-    be_u16, be_u32, be_u64, fourcc_at, i16_at, i32_at, read_u8, read_u16, read_u48, u16_at, u24_at,
-    u32_at, u64_at,
-};
+use broadcast_core::wire::{Reader, be_u16, be_u32, be_u64, read_u8, read_u16, read_u48};
 
 #[test]
 fn every_reader_returns_the_value_at_the_offset() {
@@ -17,13 +14,16 @@ fn every_reader_returns_the_value_at_the_offset() {
     assert_eq!(be_u32(&b, 4, "t").unwrap(), 0x0506_0708);
     assert_eq!(be_u64(&b, 0, "t").unwrap(), 0x0102_0304_0506_0708);
 
-    assert_eq!(u16_at(&b, 2), 0x0304);
-    assert_eq!(i16_at(&b, 2), 0x0304);
-    assert_eq!(u24_at(&b, 1), 0x0002_0304);
-    assert_eq!(u32_at(&b, 4), 0x0506_0708);
-    assert_eq!(i32_at(&b, 4), 0x0506_0708);
-    assert_eq!(u64_at(&b, 0), 0x0102_0304_0506_0708);
-    assert_eq!(fourcc_at(&b, 0), [0x01, 0x02, 0x03, 0x04]);
+    assert_eq!(Reader::at(&b, 2).u16("t").unwrap(), 0x0304);
+    assert_eq!(Reader::at(&b, 2).i16("t").unwrap(), 0x0304);
+    assert_eq!(Reader::at(&b, 1).u24("t").unwrap(), 0x0002_0304);
+    assert_eq!(Reader::at(&b, 4).u32("t").unwrap(), 0x0506_0708);
+    assert_eq!(Reader::at(&b, 4).i32("t").unwrap(), 0x0506_0708);
+    assert_eq!(Reader::at(&b, 0).u64("t").unwrap(), 0x0102_0304_0506_0708);
+    assert_eq!(
+        Reader::at(&b, 0).fourcc("t").unwrap(),
+        [0x01, 0x02, 0x03, 0x04]
+    );
 
     let mut cursor = 2usize;
     assert_eq!(read_u8(&b, &mut cursor, "t").unwrap(), 0x03);

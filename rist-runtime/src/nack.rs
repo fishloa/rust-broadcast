@@ -215,9 +215,10 @@ impl<'a> Parse<'a> for RangeNack {
         }
 
         // SSRC of media source.
-        let ssrc_media = broadcast_core::wire::u32_at(bytes, RANGE_SSRC_MEDIA_OFFSET);
+        let ssrc_media =
+            broadcast_core::wire::Reader::at(bytes, RANGE_SSRC_MEDIA_OFFSET).u32("ssrc_media")?;
 
-        let name = broadcast_core::wire::u32_at(bytes, RANGE_APP_NAME_OFFSET);
+        let name = broadcast_core::wire::Reader::at(bytes, RANGE_APP_NAME_OFFSET).u32("name")?;
         if name != RIST_APP_NAME_U32 {
             return Err(Error::InvalidAppName(name));
         }

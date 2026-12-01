@@ -79,11 +79,12 @@ impl<'a> Parse<'a> for PackHeader<'a> {
     fn parse(b: &'a [u8]) -> Result<Self> {
         need_in(b, FIXED_LEN, "pack_header")?;
 
-        if broadcast_core::wire::u32_at(b, START_CODE_OFFSET) != PACK_START_CODE {
-            return Err(Error::BadPackStartCode(broadcast_core::wire::u32_at(
-                b,
-                START_CODE_OFFSET,
-            )));
+        if broadcast_core::wire::Reader::at(b, START_CODE_OFFSET).u32("start_code")?
+            != PACK_START_CODE
+        {
+            return Err(Error::BadPackStartCode(
+                broadcast_core::wire::Reader::at(b, START_CODE_OFFSET).u32("start_code")?,
+            ));
         }
 
         let scr = scr::read_scr_field(&b[SCR_OFFSET..MUX_RATE_OFFSET], "SCR")?;

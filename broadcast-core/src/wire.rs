@@ -20,9 +20,7 @@
 //!   by its type.
 //!
 //! The free functions [`take`], `read_*` and `be_*` are the same checked
-//! reads in cursor-as-`&mut usize` form. The `*_at` functions at the end of
-//! this module index without a check and panic on short input; they are
-//! being retired crate by crate and new code does not use them.
+//! reads in cursor-as-`&mut usize` form.
 //!
 //! The checked forms return the shared error kinds, so a caller converts
 //! them into its own error type through the `#[from]` wrapper every wire
@@ -612,66 +610,6 @@ impl<'a> Writer<'a> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Unchecked field readers (the caller's guard covers the offset)
-// ---------------------------------------------------------------------------
-
-/// A big-endian `u16` at `off`, the caller having already proved 2 bytes are
-/// there.
-pub fn u16_at(bytes: &[u8], off: usize) -> u16 {
-    let mut field = [0u8; core::mem::size_of::<u16>()];
-    field.copy_from_slice(&bytes[off..off + core::mem::size_of::<u16>()]);
-    u16::from_be_bytes(field)
-}
-
-/// A big-endian `i16` at `off`, the caller having already proved 2 bytes are
-/// there.
-pub fn i16_at(bytes: &[u8], off: usize) -> i16 {
-    let mut field = [0u8; core::mem::size_of::<i16>()];
-    field.copy_from_slice(&bytes[off..off + core::mem::size_of::<i16>()]);
-    i16::from_be_bytes(field)
-}
-
-/// A big-endian 24-bit value at `off`, widened to `u32`, the caller having
-/// already proved 3 bytes are there.
-pub fn u24_at(bytes: &[u8], off: usize) -> u32 {
-    let mut field = [0u8; core::mem::size_of::<u32>()];
-    field[core::mem::size_of::<u32>() - U24_LEN..].copy_from_slice(&bytes[off..off + U24_LEN]);
-    u32::from_be_bytes(field)
-}
-
-/// A big-endian `u32` at `off`, the caller having already proved 4 bytes are
-/// there.
-pub fn u32_at(bytes: &[u8], off: usize) -> u32 {
-    let mut field = [0u8; core::mem::size_of::<u32>()];
-    field.copy_from_slice(&bytes[off..off + core::mem::size_of::<u32>()]);
-    u32::from_be_bytes(field)
-}
-
-/// A big-endian `i32` at `off` (a transformation-matrix coefficient), the
-/// caller having already proved 4 bytes are there.
-pub fn i32_at(bytes: &[u8], off: usize) -> i32 {
-    let mut field = [0u8; core::mem::size_of::<i32>()];
-    field.copy_from_slice(&bytes[off..off + core::mem::size_of::<i32>()]);
-    i32::from_be_bytes(field)
-}
-
-/// A big-endian `u64` at `off`, the caller having already proved 8 bytes are
-/// there.
-pub fn u64_at(bytes: &[u8], off: usize) -> u64 {
-    let mut field = [0u8; core::mem::size_of::<u64>()];
-    field.copy_from_slice(&bytes[off..off + core::mem::size_of::<u64>()]);
-    u64::from_be_bytes(field)
-}
-
-/// A four-character code at `off` (the raw 4 bytes, not a number), the caller
-/// having already proved 4 bytes are there.
-pub fn fourcc_at(bytes: &[u8], off: usize) -> [u8; core::mem::size_of::<u32>()] {
-    let mut field = [0u8; core::mem::size_of::<u32>()];
-    field.copy_from_slice(&bytes[off..off + core::mem::size_of::<u32>()]);
-    field
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -702,10 +640,13 @@ mod tests {
         let b = [0x12, 0x34, 0x56, 0x78];
         assert_eq!(be_u16(&b, 0, "t").unwrap(), 0x1234);
         assert_eq!(be_u32(&b, 0, "t").unwrap(), 0x1234_5678);
-        assert_eq!(u16_at(&b, 2), 0x5678);
-        assert_eq!(u24_at(&b, 1), 0x0034_5678);
-        assert_eq!(u32_at(&b, 0), 0x1234_5678);
-        assert_eq!(fourcc_at(&b, 0), [0x12, 0x34, 0x56, 0x78]);
+        assert_eq!(Reader::at(&b, 2).u16("t").unwrap(), 0x5678);
+        assert_eq!(Reader::at(&b, 1).u24("t").unwrap(), 0x0034_5678);
+        assert_eq!(Reader::at(&b, 0).u32("t").unwrap(), 0x1234_5678);
+        assert_eq!(
+            Reader::at(&b, 0).fourcc("t").unwrap(),
+            [0x12, 0x34, 0x56, 0x78]
+        );
     }
 
     #[test]

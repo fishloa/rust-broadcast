@@ -163,7 +163,8 @@ impl<'a> broadcast_core::Parse<'a> for Header {
             ));
         }
 
-        let payload_len_bits = broadcast_core::wire::u16_at(hdr, PAYLOAD_LEN_BITS_OFFSET);
+        let payload_len_bits = broadcast_core::wire::Reader::at(hdr, PAYLOAD_LEN_BITS_OFFSET)
+            .u16("payload_len_bits")?;
 
         Ok(Header {
             packet_type,
@@ -214,7 +215,8 @@ impl Header {
                         what: "T2MI Header",
                     },
                 ))?;
-        let payload_len_bits = broadcast_core::wire::u16_at(hdr, PAYLOAD_LEN_BITS_OFFSET);
+        let payload_len_bits = broadcast_core::wire::Reader::at(hdr, PAYLOAD_LEN_BITS_OFFSET)
+            .u16("payload_len_bits")?;
         let payload_len_bytes = (payload_len_bits as usize).div_ceil(u8::BITS as usize);
         let end = HEADER_LEN + payload_len_bytes;
         if packet.len() < end {

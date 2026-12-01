@@ -822,4 +822,64 @@ pub const TABLE: &[Banned] = &[
         reason: "PesAssembler owns the PUSI accumulation with a caller-supplied cap",
         issue: "audit 24 #4383",
     },
+    Banned {
+        name: "broadcast_common::stage",
+        reason: "Stage, Demand and Instant live in broadcast_core::stage",
+        issue: "audit 24 #4485",
+    },
+    Banned {
+        name: "broadcast_common::units",
+        reason: "the time-unit ratios live in broadcast_core::units",
+        issue: "audit 24 #4485",
+    },
+    Banned {
+        name: "broadcast_common::Stage",
+        reason: "Stage lives in broadcast_core::stage",
+        issue: "audit 24 #4485",
+    },
+    Banned {
+        name: "broadcast_common::Demand",
+        reason: "Demand lives in broadcast_core::stage",
+        issue: "audit 24 #4485",
+    },
+    Banned {
+        name: "broadcast_common::Timestamp",
+        reason: "the monotonic clock reading is broadcast_core::stage::Instant",
+        issue: "audit 24 #4485",
+    },
+    Banned {
+        name: "broadcast_core::wire::u16_at",
+        reason: "the panicking offset reader was deleted; read through broadcast_core::wire::Reader",
+        issue: "audit 24 #4489",
+    },
+    Banned {
+        name: "broadcast_core::wire::i16_at",
+        reason: "the panicking offset reader was deleted; read through broadcast_core::wire::Reader",
+        issue: "audit 24 #4489",
+    },
+    Banned {
+        name: "broadcast_core::wire::u24_at",
+        reason: "the panicking offset reader was deleted; read through broadcast_core::wire::Reader",
+        issue: "audit 24 #4489",
+    },
+    Banned {
+        name: "broadcast_core::wire::u32_at",
+        reason: "the panicking offset reader was deleted; read through broadcast_core::wire::Reader",
+        issue: "audit 24 #4489",
+    },
+    Banned {
+        name: "broadcast_core::wire::i32_at",
+        reason: "the panicking offset reader was deleted; read through broadcast_core::wire::Reader",
+        issue: "audit 24 #4489",
+    },
+    Banned {
+        name: "broadcast_core::wire::u64_at",
+        reason: "the panicking offset reader was deleted; read through broadcast_core::wire::Reader",
+        issue: "audit 24 #4489",
+    },
+    Banned {
+        name: "broadcast_core::wire::fourcc_at",
+        reason: "the panicking offset reader was deleted; read through broadcast_core::wire::Reader",
+        issue: "audit 24 #4489",
+    },
 ];

@@ -72,7 +72,8 @@ impl<'a> Parse<'a> for ArbitraryCellsPayload<'a> {
         )?;
 
         let frame_idx = hdr[0];
-        let tx_identifier = broadcast_core::wire::u16_at(hdr, TX_IDENTIFIER_OFFSET);
+        let tx_identifier =
+            broadcast_core::wire::Reader::at(hdr, TX_IDENTIFIER_OFFSET).u16("tx_identifier")?;
 
         // RFU: bytes 3-4 (16 bits) + byte 5 top 2 bits = 18 bits total, must be 0
         if hdr[RFU_FIRST_OFFSET] != 0

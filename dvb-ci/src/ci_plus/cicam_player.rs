@@ -383,7 +383,7 @@ fn parse_service_location<'a>(body: &'a [u8], what: &'static str) -> Result<&'a 
             },
         ));
     }
-    let len = broadcast_core::wire::u16_at(body, 0) as usize;
+    let len = broadcast_core::wire::Reader::at(body, 0).u16("len")? as usize;
     let end = SERVICE_LOCATION_PREFIX + len;
     if body.len() < end {
         return Err(Error::LengthMismatch(
@@ -581,7 +581,7 @@ impl<'a> Parse<'a> for PlayerCapabilitiesReply {
             "CICAM_player_capabilities_reply",
         )?;
         need_in(body, CAPABILITIES_PREFIX, "CICAM_player_capabilities_reply")?;
-        let n = broadcast_core::wire::u16_at(body, 0) as usize;
+        let n = broadcast_core::wire::Reader::at(body, 0).u16("n")? as usize;
         let mut pos = CAPABILITIES_PREFIX;
         // `n` is an untrusted 16-bit wire count: size the allocation from the
         // bytes actually present, never from `n` (audit r10-O-6).
@@ -681,10 +681,14 @@ impl<'a> Parse<'a> for PlayerStartReq<'a> {
         let (length_form, body) =
             objects::parse_apdu_header(bytes, tag::START_REQ, "CICAM_player_start_req")?;
         need_in(body, START_REQ_PREFIX, "CICAM_player_start_req")?;
-        let input_max_bitrate = broadcast_core::wire::u16_at(body, START_INPUT_BITRATE_OFFSET);
-        let output_max_bitrate = broadcast_core::wire::u16_at(body, START_OUTPUT_BITRATE_OFFSET);
+        let input_max_bitrate = broadcast_core::wire::Reader::at(body, START_INPUT_BITRATE_OFFSET)
+            .u16("input_max_bitrate")?;
+        let output_max_bitrate =
+            broadcast_core::wire::Reader::at(body, START_OUTPUT_BITRATE_OFFSET)
+                .u16("output_max_bitrate")?;
         let linear_channel = body[START_LINEAR_CHANNEL_OFFSET] & LINEAR_CHANNEL_BIT != 0;
-        let pmt_length = broadcast_core::wire::u16_at(body, START_PMT_LENGTH_OFFSET) as usize;
+        let pmt_length = broadcast_core::wire::Reader::at(body, START_PMT_LENGTH_OFFSET)
+            .u16("pmt_length")? as usize;
         let end = START_REQ_PREFIX + pmt_length;
         if body.len() < end {
             return Err(Error::LengthMismatch(
@@ -1392,7 +1396,8 @@ impl<'a> Parse<'a> for PlayerUpdateReq<'a> {
             objects::parse_apdu_header(bytes, tag::UPDATE_REQ, "CICAM_player_update_req")?;
         need_in(body, UPDATE_REQ_PREFIX, "CICAM_player_update_req")?;
         let lts_id = body[0];
-        let pmt_length = broadcast_core::wire::u16_at(body, UPDATE_PMT_LENGTH_OFFSET) as usize;
+        let pmt_length = broadcast_core::wire::Reader::at(body, UPDATE_PMT_LENGTH_OFFSET)
+            .u16("pmt_length")? as usize;
         let end = UPDATE_REQ_PREFIX + pmt_length;
         if body.len() < end {
             return Err(Error::LengthMismatch(

@@ -75,7 +75,9 @@ pub(crate) fn implied_packet_len(header: &[u8]) -> Option<usize> {
     if header.len() < HEADER_LEN {
         return None;
     }
-    let payload_len_bits = broadcast_core::wire::u16_at(header, PAYLOAD_LEN_BITS_OFFSET);
+    let payload_len_bits = broadcast_core::wire::Reader::at(header, PAYLOAD_LEN_BITS_OFFSET)
+        .u16("payload_len_bits")
+        .ok()?;
     let payload_len_bytes = payload_len_bits.div_ceil(u8::BITS as u16) as usize;
     Some(HEADER_LEN + payload_len_bytes + CRC_LEN)
 }
