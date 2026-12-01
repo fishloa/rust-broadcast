@@ -55,7 +55,7 @@ fn boxes_in(file: &[u8], code: &[u8; 4]) -> Vec<Vec<u8>> {
 
 #[test]
 fn svcc_on_the_conformance_svc_file() {
-    // ISO/IEC 14496-15 conformance file_features/published/nalu/svc: the second
+    // MPEG file-format conformance file_features/published/nalu/svc: the second
     // svcC of the file carries two sequence parameter sets.
     let Some(root) = fixtures::conformance("isobmff nalu_scalable") else {
         return;
