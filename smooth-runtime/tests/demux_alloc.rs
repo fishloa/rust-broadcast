@@ -106,7 +106,8 @@ fn large_fragment(manifest: &SmoothManifest) -> (Vec<u8>, Vec<u8>) {
 #[test]
 fn a_fragment_is_never_concatenated_with_the_init_segment() {
     let text = manifest_text();
-    let manifest = SmoothManifest::parse(&text, test_harness::limits::smooth_xml()).expect("the generated manifest parses");
+    let manifest = SmoothManifest::parse(&text, test_harness::limits::smooth_xml())
+        .expect("the generated manifest parses");
     let (init, large) = large_fragment(&manifest);
     let mut client = SmoothClient::new(
         SmoothClientConfig::new(

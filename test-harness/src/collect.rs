@@ -539,7 +539,15 @@ pub const fn ts_limits() -> transmux::TsDemuxLimits {
 /// largest access unit, the conformant PES maximum).
 #[must_use]
 pub const fn ps_limits() -> transmux::PsDemuxLimits {
-    transmux::PsDemuxLimits::new(1 << 20, 4096, 256 << 20, 64 << 20, mpeg_ps::PsLimits::new())
+    transmux::PsDemuxLimits::new(
+        1 << 20,
+        4096,
+        256 << 20,
+        64 << 20,
+        mpeg_ps::PsLimits {
+            max_pes_bytes: transmux::ps_demux::MAX_PES_BYTES,
+        },
+    )
 }
 
 /// Drive [`StreamingPsDemux`](transmux::StreamingPsDemux) over a whole

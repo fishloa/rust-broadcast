@@ -81,7 +81,7 @@ use mpeg_ps::private_stream::{PrivateStream1Header, SubstreamId};
 use mpeg_ps::{PsEvent, PsScanner};
 
 /// The PES scanner bounds [`PsDemuxLimits::scanner`] carries.
-pub use mpeg_ps::PsLimits;
+pub use mpeg_ps::{MAX_PES_BYTES, PsLimits};
 
 use crate::TrackId;
 use crate::demux_damage;
@@ -2372,7 +2372,15 @@ mod private1_tests {
 /// The bounds the in-crate tests run with: the values the `transmux` CLI uses.
 #[cfg(test)]
 fn test_limits() -> PsDemuxLimits {
-    PsDemuxLimits::new(1 << 20, 4096, 256 << 20, 64 << 20, PsLimits::new())
+    PsDemuxLimits::new(
+        1 << 20,
+        4096,
+        256 << 20,
+        64 << 20,
+        PsLimits {
+            max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
+        },
+    )
 }
 
 #[cfg(test)]
@@ -2383,7 +2391,15 @@ mod unit_limit_tests {
     /// it is dropped and reported, not fatal.
     #[test]
     fn an_h264_unit_past_the_caller_bound_is_dropped_and_reported() {
-        let limits = PsDemuxLimits::new(1 << 20, 4096, 256 << 20, 64, PsLimits::new());
+        let limits = PsDemuxLimits::new(
+            1 << 20,
+            4096,
+            256 << 20,
+            64,
+            PsLimits {
+                max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
+            },
+        );
         let mut stream = Stream::new(
             Codec::Video,
             Body::H264(H264State::new(limits.max_unit_bytes)),

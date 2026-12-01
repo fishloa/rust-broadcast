@@ -1557,8 +1557,15 @@ const CLI_MATROSKA_MAX_HELD_BYTES: usize = 64 << 20;
 /// 256 MiB held per stream before its track is announced, and a 64 MiB
 /// largest access unit (the values the demuxer used before they became the
 /// caller's), with the scanner's conformant PES maximum.
-const CLI_PS_DEMUX_LIMITS: PsDemuxLimits =
-    PsDemuxLimits::new(1 << 20, 4096, 256 << 20, 64 << 20, mpeg_ps::PsLimits::new());
+const CLI_PS_DEMUX_LIMITS: PsDemuxLimits = PsDemuxLimits::new(
+    1 << 20,
+    4096,
+    256 << 20,
+    64 << 20,
+    mpeg_ps::PsLimits {
+        max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
+    },
+);
 
 /// Probe `reader`'s leading bytes until the container is decided, returning the
 /// bytes consumed (they are replayed when the input cannot seek).
