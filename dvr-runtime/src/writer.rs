@@ -368,6 +368,13 @@ pub enum WriterEvent {
         /// The period the temp file belonged to.
         period: PeriodNum,
     },
+    /// The feed dropped init generations, oldest first, because more than its
+    /// cap arrived while the recorder was not polling; segments of the dropped
+    /// generations are archived with a later init.
+    InitsDropped {
+        /// How many generations were dropped.
+        dropped: u64,
+    },
     /// The writer stopped permanently.
     Terminated,
     /// An fMP4 segment arrived before any init was known and was dropped.
@@ -1067,6 +1074,13 @@ impl ArchiveWriter {
         self.emit(WriterEvent::Gap { skipped });
     }
 
+    /// Report that the feed dropped `dropped` queued init generations.
+    pub fn note_inits_dropped(&mut self, dropped: u64) {
+        if dropped > 0 {
+            self.emit(WriterEvent::InitsDropped { dropped });
+        }
+    }
+
     fn terminated_step(&mut self) -> Step {
         if self.config.overrun == ArchiveOverrun::StallIngest {
             let skipped = match (self.last_appended_seq, self.latest_closed) {
@@ -1276,29 +1290,31 @@ impl ArchiveWriter {
     }
 
     fn evictions(&self, closed_now: Option<ClosedPeriod>, open_bytes: u64) -> Vec<EvictedPeriod> {
-        let mut ledger = self.closed.clone();
-        if let Some(closed) = closed_now {
-            ledger.push(closed);
-        }
+        let ledger = self.closed.iter().chain(closed_now.iter());
+        let mut remaining = self.closed.len() + usize::from(closed_now.is_some());
+        let mut oldest_first = ledger.clone();
         let mut evicted = Vec::new();
         if let Some(cap) = self.config.retention.bytes {
-            loop {
-                let known = ledger
-                    .iter()
-                    .filter_map(|c| c.file_bytes)
-                    .fold(0u64, u64::saturating_add);
-                if known.saturating_add(open_bytes) <= cap.get() || ledger.is_empty() {
+            let mut known = ledger
+                .filter_map(|c| c.file_bytes)
+                .fold(0u64, u64::saturating_add);
+            while known.saturating_add(open_bytes) > cap.get() {
+                let Some(period) = oldest_first.next() else {
                     break;
-                }
-                let period = ledger.remove(0);
+                };
+                known = known.saturating_sub(period.file_bytes.unwrap_or(0));
+                remaining -= 1;
                 evicted.push(EvictedPeriod {
                     period: period.period,
                 });
             }
         }
         if let Some(periods) = self.config.retention.periods {
-            while ledger.len() > periods.get() {
-                let period = ledger.remove(0);
+            while remaining > periods.get() {
+                let Some(period) = oldest_first.next() else {
+                    break;
+                };
+                remaining -= 1;
                 evicted.push(EvictedPeriod {
                     period: period.period,
                 });
@@ -1772,6 +1788,7 @@ mod tests {
             Duration::from_secs(2),
             RetentionLimits::new().with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
             3,
+            std::num::NonZeroUsize::MAX,
         )
         .with_period_duration(Some(Duration::from_secs(3600)))
     }
@@ -2028,6 +2045,7 @@ mod tests {
                 .with_bytes(std::num::NonZeroU64::new(1650).expect("nonzero"))
                 .with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
             3,
+            std::num::NonZeroUsize::MAX,
         );
         let mut writer = programmed(config);
         let plan = run(&mut writer, entry(1, 100, false), 2);
@@ -2050,6 +2068,7 @@ mod tests {
             Duration::from_secs(2),
             RetentionLimits::new().with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
             3,
+            std::num::NonZeroUsize::MAX,
         )
         .with_period_duration(Some(Duration::from_secs(3600)));
         let mut writer = programmed(config);

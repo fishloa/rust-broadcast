@@ -57,9 +57,9 @@ fn session_config(route: &SmoothPullRoute) -> Config {
     config.damage_policy = route.target.damage_policy.clone();
     config.kind = SourceKind::Smooth;
     let mut config = config.with_timeouts(route.target.timeouts);
-    config.max_queued_bytes = crate::source::SEGMENTED_EVENT_QUEUE_BYTES;
-    config.max_manifest_bytes = crate::source::MAX_HTTP_BODY_BYTES;
-    config.max_segment_bytes = crate::source::MAX_HTTP_BODY_BYTES;
+    config.max_queued_bytes = route.target.limits.segmented_event_queue_bytes();
+    config.max_manifest_bytes = route.target.limits.max_http_body_bytes;
+    config.max_segment_bytes = route.target.limits.max_http_body_bytes;
     route.target.reconnect.apply_healthy(&mut config);
     config
 }
@@ -136,12 +136,18 @@ mod tests {
     use crate::route::RouteConfig;
 
     #[test]
-    fn the_session_queue_is_budgeted_in_bytes() {
-        let config = session_config(&SmoothPullRoute::new("q", "http://127.0.0.1:1/Manifest"));
-        assert_eq!(
-            config.max_queued_bytes,
-            crate::source::SEGMENTED_EVENT_QUEUE_BYTES
+    fn the_session_bounds_are_the_routes_pull_limits() {
+        let limits = crate::source::PullLimits {
+            max_http_body_bytes: 1000,
+            max_inflight_fetches: 6,
+            live_event_queue_bytes: 77,
+        };
+        let config = session_config(
+            &SmoothPullRoute::new("q", "http://127.0.0.1:1/Manifest").with_limits(limits),
         );
+        assert_eq!(config.max_queued_bytes, 2000);
+        assert_eq!(config.max_manifest_bytes, 1000);
+        assert_eq!(config.max_segment_bytes, 1000);
     }
     #[test]
     fn the_configured_healthy_connection_reaches_the_client_session() {

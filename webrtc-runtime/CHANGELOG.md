@@ -4,6 +4,10 @@ All notable changes to this crate will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `offer` (feature `media`): `ParsedOffer::parse` reads a WHIP or WHEP offer's ICE credentials, DTLS fingerprint, candidates, `a=mid`, `a=setup` and H.264 payload with typed `OfferError`s, `negotiate_setup` picks this side's DTLS role (RFC 8842 §4.1), and `ICE_UFRAG_BYTES`, `ICE_PASSWORD_BYTES` and `ETAG_BYTES` are the signalling token sizes. multimux no longer parses offers itself (#4444).
+
 ### Breaking
 
 - `MediaTransport::new` takes a `MediaTransportBounds { epoch, max_remote_candidates }`: the clock origin the transport's timers count from is the caller's (it no longer reads `Instant::now()` at construction, #4432) and the remote-candidate cap is the caller's (`MediaTransportConfig::max_remote_candidates` and `with_max_remote_candidates` are gone, #4393). `MAX_REMOTE_CANDIDATES` remains as RFC 8445's recommended value.

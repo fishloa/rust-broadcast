@@ -73,7 +73,7 @@ pub(crate) struct EventIngest {
 impl EventIngest {
     pub(crate) fn new() -> Self {
         Self {
-            tracker: ProgramTracker::new()
+            tracker: ProgramTracker::new(crate::source::held_limits())
                 .with_backlog_drop_observer(crate::source::count_ts_backlog_dropped),
             known: BTreeMap::new(),
             stitch: None,

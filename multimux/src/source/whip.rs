@@ -44,8 +44,7 @@
 //! merely "first sample", through the same
 //! [`ProgramTracker`]'s deferred establishment. Every sample observed before
 //! that gate fires is held by the tracker (within its
-//! [`media_plane::ts_session::MAX_HELD_SAMPLES`] /
-//! [`media_plane::ts_session::MAX_HELD_BYTES`] bound) and re-emitted
+//! [`media_plane::ts_session::HeldLimits`] bound) and re-emitted
 //! immediately after. This
 //! crate's own engineering discipline (never fabricate a spec value) rules
 //! out shipping a placeholder/empty `avcC` in the announced `TrackSpec`.
@@ -106,7 +105,7 @@ use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 use transmux::{RtpStreamDepacketiser, RtpStreamTrack};
 
 use webrtc_runtime::media::{
-    Datagram, MediaEvent, MediaTransport, MediaTransportConfig, SetupRole, parse_remote_fingerprint,
+    Datagram, MediaEvent, MediaTransport, MediaTransportConfig, SetupRole,
 };
 
 use crate::error::{MultimuxError, Result};
@@ -114,12 +113,10 @@ use crate::route::RouteHandle;
 #[cfg(feature = "test-hooks")]
 use crate::source::handshake_policy;
 use crate::source::{DriverProgress, Source, Timeouts};
-use crate::webrtc_session::{
-    ResourceGuard, ResourceTable, SessionControl, ensure_connect_info, ice_attr, single_video_media,
-};
+use crate::webrtc_session::{ResourceGuard, ResourceTable, SessionControl, ensure_connect_info};
 use axum::response::IntoResponse as _;
 use webrtc_runtime::sdp::{
-    AnswerCodec, AnswerTransport, Direction, LocalMediaIdentity, offer_codec_attributes, offer_mid,
+    AnswerCodec, AnswerTransport, Direction, LocalMediaIdentity, offer_codec_attributes,
     session_answer,
 };
 use webrtc_runtime::whip::server::{Event as WhipEvent, WhipSession};
@@ -155,14 +152,6 @@ const UNKNOWN_DIMENSION: u16 = 0;
 /// for one origin's worth of encoders while still bounding a flood of inbound
 /// connections.
 pub const DEFAULT_WHIP_MAX_SESSIONS: usize = 16;
-
-/// Bytes of the ICE ufrag and password the answer advertises (RFC 8445 §5.3,
-/// RFC 8839 §5.1).
-const ICE_UFRAG_BYTES: usize = 8;
-const ICE_PASSWORD_BYTES: usize = 24;
-
-/// Bytes of the `ETag` token identifying one signalling response.
-const ETAG_BYTES: usize = 16;
 
 /// Target duration, part target and window of the harness route a
 /// test-hooks load driver runs.
@@ -767,41 +756,20 @@ struct ParsedOffer {
 /// assumed) — see the module doc's "Scope" section for why audio (Opus) and
 /// multi-track offers are rejected rather than silently dropped.
 fn parse_whip_offer(offer: &str) -> Result<ParsedOffer> {
-    let (session, media_index) = single_video_media(offer, "whip", "depacketiser")?;
-    let media = &session.medias[media_index];
-
-    // ICE credentials are read at media level FIRST, falling back to session
-    // level (RFC 8839 §5.4): a bundled offer may signal them only once, on
-    // the first m= section, and a media section's own pair must win over a
-    // stale session-level decoy (the old flat scan took the first match
-    // anywhere). `session.get_first_attribute_value` exists on sdp-types 0.2.
-    let remote_ufrag = ice_attr(&session, media, "ice-ufrag")
-        .ok_or_else(|| MultimuxError::Sdp("whip: offer has no a=ice-ufrag".into()))?
-        .to_string();
-    let remote_pwd = ice_attr(&session, media, "ice-pwd")
-        .ok_or_else(|| MultimuxError::Sdp("whip: offer has no a=ice-pwd".into()))?
-        .to_string();
-    let remote_fingerprint = parse_remote_fingerprint(offer)
-        .ok_or_else(|| MultimuxError::Sdp("whip: offer has no a=fingerprint".into()))?;
-    let mid = offer_mid(media);
-    let candidates = crate::webrtc_session::candidate_lines(media);
-
-    let (payload_type, rtpmap) = crate::webrtc_session::h264_payload(media).ok_or_else(|| {
-        MultimuxError::Sdp("whip: m=video has no H.264 (a=rtpmap naming H264) payload type".into())
-    })?;
-    let clock_rate = transmux::rtpmap_clock_rate(rtpmap)
+    let parsed = webrtc_runtime::offer::ParsedOffer::parse(offer)
+        .map_err(|e| MultimuxError::Sdp(format!("whip: {e}").into()))?;
+    let clock_rate = transmux::rtpmap_clock_rate(&parsed.rtpmap)
         .and_then(|rate| Timescale::try_new(rate).ok())
         .ok_or_else(|| MultimuxError::Sdp("whip: H.264 a=rtpmap has no valid clock rate".into()))?;
-
     Ok(ParsedOffer {
-        remote_ufrag,
-        remote_pwd,
-        remote_fingerprint,
-        mid,
-        candidates,
-        payload_type,
+        remote_ufrag: parsed.remote_ufrag,
+        remote_pwd: parsed.remote_pwd,
+        remote_fingerprint: parsed.remote_fingerprint,
+        mid: parsed.mid,
+        candidates: parsed.candidates,
+        payload_type: parsed.payload_type,
         clock_rate,
-        media: media.clone(),
+        media: parsed.media,
     })
 }
 
@@ -1032,8 +1000,8 @@ async fn whip_post_inner(
         reason: format!("whip: media socket local_addr: {e}"),
     })?;
 
-    let local_ice_ufrag = crate::secure_random::token(ICE_UFRAG_BYTES);
-    let local_ice_pwd = crate::secure_random::token(ICE_PASSWORD_BYTES);
+    let local_ice_ufrag = crate::secure_random::token(webrtc_runtime::offer::ICE_UFRAG_BYTES);
+    let local_ice_pwd = crate::secure_random::token(webrtc_runtime::offer::ICE_PASSWORD_BYTES);
     let mut media = MediaTransport::new(
         MediaTransportConfig::new(
             local_addr,
@@ -1075,7 +1043,7 @@ async fn whip_post_inner(
     // own origin (the `Location` it renders is what a peer resolves against the request).
     let mut session = WhipSession::new(crate::webrtc_session::resource_url("whip", &resource_id));
     let _ = session.on_post(Vec::new());
-    let etag = crate::secure_random::token(ETAG_BYTES);
+    let etag = crate::secure_random::token(webrtc_runtime::offer::ETAG_BYTES);
     let response = session.accept(answer.into_bytes(), etag);
     if response.status != axum::http::StatusCode::CREATED {
         // The state machine could not build the 201 (an unsendable header):
@@ -1253,7 +1221,8 @@ impl WhipIngestSession {
             ))
             .collect(),
             announced: false,
-            tracker: ProgramTracker::new().with_deferred_establishment(),
+            tracker: ProgramTracker::new(crate::source::held_limits())
+                .with_deferred_establishment(),
             control,
             _resource: crate::webrtc_session::register_session_for_test(
                 "probe",
@@ -1318,7 +1287,8 @@ impl WhipIngestSession {
             clock_rate_by_track,
             captured,
             announced: false,
-            tracker: ProgramTracker::new().with_deferred_establishment(),
+            tracker: ProgramTracker::new(crate::source::held_limits())
+                .with_deferred_establishment(),
             control: admitted.control,
             _resource: admitted.resource,
         }

@@ -150,6 +150,25 @@ pub enum ProgramArchive {
 }
 
 impl ProgramArchive {
+    /// Which archive the program numbered `program_number` records into and
+    /// is read from, chosen by service and never by the program's position in
+    /// the stream: with `dvb_service_id` set, the default archive only for
+    /// the program whose number it is; otherwise the default archive while
+    /// the input carries one program (`multi_program` false) and the
+    /// program's own once it has announced more than one.
+    #[must_use]
+    pub fn select(program_number: u16, dvb_service_id: Option<u16>, multi_program: bool) -> Self {
+        let default = match dvb_service_id {
+            Some(service) => service == program_number,
+            None => !multi_program,
+        };
+        if default {
+            Self::Default
+        } else {
+            Self::Program(program_number)
+        }
+    }
+
     /// The program number whose archive of route `route` `dir_name` names,
     /// for a directory listing entry of `root` (`None` for anything that is
     /// not a program archive of that route).
@@ -202,4 +221,13 @@ pub fn init_file_name(period: PeriodNum, container: ArchiveContainer) -> Option<
         ArchiveContainer::Fmp4 => Some(format!("init-p{}.mp4", period.value())),
         _ => None,
     }
+}
+
+/// The period an [`init_file_name`] names, if `name` is exactly one: the
+/// inverse of the forward half, canonical decimal only. The init is not an
+/// [`ArchiveFile`]: nothing stores it under this name.
+#[must_use]
+pub fn parse_init_file_name(name: &str) -> Option<PeriodNum> {
+    let digits = name.strip_prefix("init-p")?.strip_suffix(".mp4")?;
+    period_digits(digits)
 }

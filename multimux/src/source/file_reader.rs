@@ -120,7 +120,7 @@ use broadcast_common::Stage as _;
 use broadcast_common::stage::Timestamp;
 use container_probe::DEFAULT_BUDGET;
 use media_plane::file_source::{
-    DemuxerKind, FILE_TIMED_RING, FileReaderError, PROBE_PREFIX_MAX, ProbeStep, probe_prefix,
+    DemuxerKind, FILE_TIMED_RING, FileReaderError, ProbeStep, probe_prefix,
 };
 use media_plane::file_stream::{
     FileDemand, FileInput, FileStreamLimits, StreamContainer, StreamingFileSession,
@@ -338,11 +338,7 @@ impl FileReader {
             .trunk
             .writer()
             .ok_or(FileReaderError::WriterUnavailable)?;
-        let limits = FileStreamLimits {
-            mp4: mp4_config(probed.len),
-            matroska: matroska_config(probed.len),
-            ..FileStreamLimits::new(transmux::mp4_demux::Mp4DemuxConfig::new(ISOBMFF_LIMITS))
-        };
+        let limits = file_stream_limits(probed.len);
         let mut session = StreamingFileSession::new(
             container,
             STANDALONE_PROGRAM,
@@ -483,7 +479,7 @@ async fn probe_from_prefix(
     let mut want = limit.min(DEFAULT_BUDGET);
     loop {
         fill_prefix(path, file, &mut prefix, want).await?;
-        match probe_prefix(&prefix, len)? {
+        match probe_prefix(&prefix, len, PROBE_PREFIX_MAX)? {
             ProbeStep::Identified(demuxer) => return Ok(demuxer),
             ProbeStep::NeedPrefix { prefix_len } => {
                 want = prefix_len.min(PROBE_PREFIX_MAX);
@@ -524,6 +520,82 @@ async fn read_chunk(
     file.read(buffer)
         .await
         .map_err(|source| read_error(path, source))
+}
+
+const BYTES_PER_MIB: usize = 1 << 20;
+
+/// Most of a file read to identify its container: 4 MiB. A file that cannot be
+/// settled within it is reported rather than read whole.
+const PROBE_PREFIX_MAX: usize = 4 * BYTES_PER_MIB;
+
+/// Demuxed sample bytes a file route holds ahead of its pacing clock: 8 MiB.
+const FILE_MAX_QUEUED_BYTES: usize = 8 * BYTES_PER_MIB;
+
+/// Media time a file route holds ahead of its pacing clock: 2 s.
+const FILE_READ_AHEAD: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// How far one track of a file may trail another before the merge stops
+/// waiting for it: 1 s.
+const FILE_INTERLEAVE_SKEW: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Media time a file route waits at the start of a pass for every track to
+/// appear before announcing: 10 s.
+const FILE_START_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Bytes a file route feeds before the start window closes regardless:
+/// 16 MiB.
+const FILE_START_WINDOW_BYTES: usize = 16 * BYTES_PER_MIB;
+
+/// Distinct presentation times a file route keeps to measure the frame
+/// period: 64, above the deepest decoder reorder (16 frames).
+const FILE_PTS_WINDOW: usize = 64;
+
+/// The Transport Stream stage's probe backlog per PID and for PIDs no PMT has
+/// claimed: 4 MiB each.
+const FILE_TS_PROBE_BYTES: usize = 4 * BYTES_PER_MIB;
+
+/// The Transport Stream stage's probe backlog across all PIDs: 64 MiB.
+const FILE_TS_PROBE_TOTAL_BYTES: usize = 64 * BYTES_PER_MIB;
+
+/// The Program Stream stage's probe: 1 MiB.
+const FILE_PS_PROBE_BYTES: usize = BYTES_PER_MIB;
+
+/// Samples a Program Stream holds per stream before its track is announced.
+const FILE_PS_HELD_SAMPLES: usize = 4096;
+
+/// Bytes a Program Stream holds per stream before its track is announced:
+/// 256 MiB.
+const FILE_PS_HELD_BYTES: usize = 256 * BYTES_PER_MIB;
+
+/// The largest Program Stream access unit: 64 MiB.
+const FILE_PS_MAX_ACCESS_UNIT_BYTES: usize = 64 * BYTES_PER_MIB;
+
+/// The memory and merge bounds of a file route's playout for a file of
+/// `total_len` bytes; the numbers are this server's, media-plane has none.
+fn file_stream_limits(total_len: u64) -> FileStreamLimits {
+    FileStreamLimits {
+        max_queued_bytes: FILE_MAX_QUEUED_BYTES,
+        read_ahead: FILE_READ_AHEAD,
+        interleave_skew: FILE_INTERLEAVE_SKEW,
+        start_window: FILE_START_WINDOW,
+        start_window_bytes: FILE_START_WINDOW_BYTES,
+        pts_window: FILE_PTS_WINDOW,
+        mp4: mp4_config(total_len),
+        matroska: matroska_config(total_len),
+        ts: transmux::TsDemuxLimits::new(
+            None,
+            FILE_TS_PROBE_BYTES,
+            FILE_TS_PROBE_TOTAL_BYTES,
+            FILE_TS_PROBE_BYTES,
+        ),
+        ps: transmux::ps_demux::PsDemuxLimits::new(
+            FILE_PS_PROBE_BYTES,
+            FILE_PS_HELD_SAMPLES,
+            FILE_PS_HELD_BYTES,
+            FILE_PS_MAX_ACCESS_UNIT_BYTES,
+            transmux::ps_demux::PsLimits::new(),
+        ),
+    }
 }
 
 /// The MP4 stage policy for a file of `total_len` bytes: a caller-chosen
@@ -667,9 +739,8 @@ impl FileReader {
 // directly; a *route* needs its output turned into servable segments, which is
 // `crate::source::advance_route`'s job — and that facade enumerates programs
 // from an [`media_plane::ingress::IngestDriver`], not a bare Trunk. So the
-// route mints a single program through a `FileIngestSession` (the one thin
-// adapter the driver understands), whose demux is the very same
-// [`FileReader::read_probe_demux`] path — one demux, two entry points.
+// route mints a single program through a `StreamingFileSession` (the one thin
+// adapter the driver understands).
 // ---------------------------------------------------------------------------
 
 use media_plane::ingress::IngestDriver;
@@ -690,9 +761,9 @@ fn file_trunk_config(window_segments: usize) -> media_plane::trunk::TrunkConfig 
 /// Run a `InputSpec::File` route to completion on the current task: identify
 /// the file from a bounded prefix, then replay it through a single-program
 /// [`IngestDriver`] and pump `crate::source::advance_route` once per iteration
-/// so samples become servable segments/parts. TS, FLV and MP4 stream from disk
-/// through a [`StreamingFileSession`]; WebM keeps the whole-file
-/// [`FileIngestSession`] path under the configured size cap. Mirrors
+/// so samples become servable segments/parts. TS, FLV, MP4, PS and Matroska
+/// stream from disk through a [`StreamingFileSession`], in bounded memory.
+/// Mirrors
 /// [`crate::source::ts_udp::run_ts_udp`]'s shape; returns `Err` only on a
 /// failure (a bad/unreadable file), which the route's supervisor retries.
 ///
@@ -871,11 +942,7 @@ struct StreamingFileIngest {
 
 impl StreamingFileIngest {
     fn new(container: StreamContainer, loop_file: bool, total_len: u64) -> Self {
-        let limits = FileStreamLimits {
-            mp4: mp4_config(total_len),
-            matroska: matroska_config(total_len),
-            ..FileStreamLimits::new(transmux::mp4_demux::Mp4DemuxConfig::new(ISOBMFF_LIMITS))
-        };
+        let limits = file_stream_limits(total_len);
         let session = StreamingFileSession::new(
             container,
             crate::route::SPTS_PROGRAM_ID,
@@ -934,11 +1001,7 @@ impl media_plane::ingress::IngestSession for StreamingFileIngest {
     type Request = ();
 }
 
-/// Unit tests for the playout invariants that need synthetic tracks (negative
-/// PTS, zero/absent duration, absurdly large deltas, no timed samples) — none
-/// of which a real fixture produces, so each is built from the public
-/// [`transmux`] IR and driven through the private `build_playout`/
-/// `advance_offsets`/`FileIngestSession::new` paths directly.
+/// Unit tests for the file route's reader task.
 #[cfg(test)]
 mod playout_tests {
     use super::*;
@@ -1134,7 +1197,7 @@ mod playout_tests {
             false,
             FileStreamLimits {
                 matroska: matroska_config(total),
-                ..FileStreamLimits::new(transmux::mp4_demux::Mp4DemuxConfig::new(ISOBMFF_LIMITS))
+                ..file_stream_limits(total)
             },
         );
         let outcome = drive_matroska(&mut session, &bytes, |released| released > 0).await;
@@ -1165,7 +1228,7 @@ mod playout_tests {
             true,
             FileStreamLimits {
                 matroska: matroska_config(total),
-                ..FileStreamLimits::new(transmux::mp4_demux::Mp4DemuxConfig::new(ISOBMFF_LIMITS))
+                ..file_stream_limits(total)
             },
         );
         let released = drive_matroska(&mut session, &bytes, |_| false)

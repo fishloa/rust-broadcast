@@ -84,7 +84,7 @@ pub(crate) fn count_ts_backlog_dropped(dropped: u64) {
 /// tokio drive loop launches at most this many fetches at once, queuing the
 /// rest until a slot frees up — never blocking the sans-IO session from
 /// producing more requests, only how many the IO side acts on concurrently.
-pub const MAX_INFLIGHT_FETCHES: usize = 8;
+pub const DEFAULT_MAX_INFLIGHT_FETCHES: usize = 8;
 
 /// Hard cap on the size of one resource/manifest response body a pull source
 /// reads into memory (audit run 7, W16): a misconfigured or hostile origin
@@ -95,7 +95,7 @@ pub const MAX_INFLIGHT_FETCHES: usize = 8;
 /// enough that a runaway body is refused rather than buffered. Enforced both
 /// from a declared `Content-Length` and from the streamed byte count, so a
 /// chunked response with no length (or a lying one) is bounded too.
-pub const MAX_HTTP_BODY_BYTES: usize = 64 * 1024 * 1024;
+pub const DEFAULT_MAX_HTTP_BODY_BYTES: usize = 64 * 1024 * 1024;
 
 /// Probe backlog one TS PID may hold before its track is announced: 4 MiB,
 /// the value the demuxer used before it became the caller's.
@@ -122,13 +122,83 @@ pub(crate) fn ts_demux_limits(
     )
 }
 
+/// Samples a TS-carrying input holds for tracks the demux announced before
+/// their programme is: 65 536, the value the library used to impose.
+const TS_HELD_SAMPLES: usize = 65_536;
+
+/// Payload bytes of that pre-programme hold: 64 MiB.
+const TS_HELD_BYTES: usize = 64 * 1024 * 1024;
+
+/// How long a TS-carrying input waits for a PID the PMT declares but that has
+/// sent nothing before it announces the programme without it: one second, the
+/// order of the settle `broadcast-client` allows a freshly joined stream.
+const TS_SILENT_PID_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The pre-programme hold of every input that announces its own programme
+/// ([`media_plane::ts_session::ProgramTracker`]).
+pub(crate) fn held_limits() -> media_plane::ts_session::HeldLimits {
+    media_plane::ts_session::HeldLimits {
+        samples: core::num::NonZeroUsize::new(TS_HELD_SAMPLES)
+            .unwrap_or(core::num::NonZeroUsize::MIN),
+        bytes: TS_HELD_BYTES,
+    }
+}
+
+/// The bounds of every TS-carrying input's session: [`ts_demux_limits`],
+/// [`held_limits`] and the silent-PID settle.
+pub(crate) fn ts_session_limits(
+    max_pes_unit_bytes: Option<core::num::NonZeroUsize>,
+) -> media_plane::ts_session::TsSessionLimits {
+    media_plane::ts_session::TsSessionLimits {
+        demux: ts_demux_limits(max_pes_unit_bytes),
+        held: held_limits(),
+        silent_pid_settle: TS_SILENT_PID_SETTLE,
+    }
+}
+
 /// Sample bytes a live (continuous) pull input's session may hold queued for the host: the host
 /// drains after every read, so this only bounds a stalled drain.
-pub(crate) const LIVE_EVENT_QUEUE_BYTES: usize = 32 * 1024 * 1024;
+pub const DEFAULT_LIVE_EVENT_QUEUE_BYTES: usize = 32 * 1024 * 1024;
 
-/// Sample bytes a segmented pull input's session may hold queued for the host: one whole
-/// [`MAX_HTTP_BODY_BYTES`] segment being delivered while the next arrives.
-pub(crate) const SEGMENTED_EVENT_QUEUE_BYTES: usize = 2 * MAX_HTTP_BODY_BYTES;
+/// The memory-bearing bounds of every pull input, set per process by
+/// [`crate::config::Config::max_http_body_bytes`],
+/// [`crate::config::Config::max_inflight_fetches`] and
+/// [`crate::config::Config::live_event_queue_bytes`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PullLimits {
+    /// Largest resource or manifest response body one pull input reads into
+    /// memory.
+    pub max_http_body_bytes: usize,
+    /// Fetches one pull input's drive loop launches at once.
+    pub max_inflight_fetches: usize,
+    /// Sample bytes a live (continuous) pull input's session may hold queued
+    /// for the host.
+    pub live_event_queue_bytes: usize,
+}
+
+/// Whole bodies a segmented input's queue holds: the one being delivered and the
+/// next arriving.
+const SEGMENTED_QUEUE_BODIES: usize = 2;
+
+impl PullLimits {
+    /// Sample bytes a segmented pull input's session may hold queued for the
+    /// host: one whole [`Self::max_http_body_bytes`] segment being delivered
+    /// while the next arrives.
+    pub(crate) fn segmented_event_queue_bytes(&self) -> usize {
+        self.max_http_body_bytes
+            .saturating_mul(SEGMENTED_QUEUE_BODIES)
+    }
+}
+
+impl Default for PullLimits {
+    fn default() -> Self {
+        Self {
+            max_http_body_bytes: DEFAULT_MAX_HTTP_BODY_BYTES,
+            max_inflight_fetches: DEFAULT_MAX_INFLIGHT_FETCHES,
+            live_event_queue_bytes: DEFAULT_LIVE_EVENT_QUEUE_BYTES,
+        }
+    }
+}
 
 /// Default bound on how long a source's `connect()` waits for the ingest
 /// handshake to complete (TCP/TLS connect, plus any protocol handshake —
@@ -239,40 +309,45 @@ fn source_nz(n: usize) -> std::num::NonZeroUsize {
     std::num::NonZeroUsize::new(n).expect("source::mod.rs capacity constants are all non-zero")
 }
 
-/// Ring capacities for a driver-minted per-program `Trunk`
-/// ([`driver_trunk_config`]) — chosen to match [`crate::route::RouteHandle`]'s
-/// own defaults (that struct's own, private, `DEFAULT_*_CAPACITY` constants)
-/// so a driver-backed route's `Trunk` behaves comparably to the legacy
-/// segmenter-fed one, even though nothing here shares the constants directly
-/// (a driver-minted `Trunk` is a distinct instance per program, never
-/// `RouteHandle`'s own).
-const DRIVER_TIMED_CAPACITY: usize = 64;
-const DRIVER_SPARSE_CAPACITY: usize = 16;
-const DRIVER_EVENT_CAPACITY: usize = 64;
-const DRIVER_PART_CAPACITY: usize = 64;
+/// Ring capacities of every live program's `Trunk` this server builds, beyond
+/// the segment log's own capacity (the route's advertised window): timed and
+/// sparse samples, events and parts. The segmenter-fed pipeline publishes
+/// finished segments and parts, not raw samples, so these are sized for
+/// headroom for a sample-level consumer (a push tap, a DVR cursor) rather
+/// than for the pipeline itself.
+const LIVE_TIMED_CAPACITY: usize = 64;
+const LIVE_SPARSE_CAPACITY: usize = 16;
+const LIVE_EVENT_CAPACITY: usize = 64;
+const LIVE_PART_CAPACITY: usize = 64;
 
-/// Builds the [`media_plane::trunk::TrunkConfig`] every driver-backed `run_*`
-/// entry point passes to its `IngestDriver::new` — see [`DRIVER_TIMED_CAPACITY`]
-/// et al. for the chosen ring sizes. `window_segments` (the segment log's
-/// capacity) is the one caller-supplied knob, mirroring
-/// [`crate::config::Config::window_segments`]/[`crate::route::RouteHandle::new`]'s
-/// own "advertised window == retained window" depth.
-pub(crate) fn driver_trunk_config(window_segments: usize) -> media_plane::trunk::TrunkConfig {
-    let window_segments =
-        std::num::NonZeroUsize::new(window_segments).unwrap_or(std::num::NonZeroUsize::MIN);
+/// The [`media_plane::trunk::TrunkConfig`] of a live program: the one place
+/// this server sizes a `Trunk`'s rings, shared by the route registry and every
+/// driver-backed `run_*` entry point. `window_segments` is the segment log's
+/// capacity, mirroring [`crate::config::Config::window_segments`]'s
+/// "advertised window == retained window" depth.
+pub(crate) fn live_trunk_config(
+    window_segments: std::num::NonZeroUsize,
+) -> media_plane::trunk::TrunkConfig {
     media_plane::trunk::TrunkConfig::default()
-        .with_timed_capacity(source_nz(DRIVER_TIMED_CAPACITY))
-        .with_sparse_capacity(source_nz(DRIVER_SPARSE_CAPACITY))
+        .with_timed_capacity(source_nz(LIVE_TIMED_CAPACITY))
+        .with_sparse_capacity(source_nz(LIVE_SPARSE_CAPACITY))
         .with_segment_capacity(window_segments)
-        .with_event_capacity(source_nz(DRIVER_EVENT_CAPACITY))
-        .with_part_capacity(source_nz(DRIVER_PART_CAPACITY))
+        .with_event_capacity(source_nz(LIVE_EVENT_CAPACITY))
+        .with_part_capacity(source_nz(LIVE_PART_CAPACITY))
+}
+
+/// [`live_trunk_config`] for a window given as a plain count (at least 1).
+pub(crate) fn driver_trunk_config(window_segments: usize) -> media_plane::trunk::TrunkConfig {
+    live_trunk_config(
+        std::num::NonZeroUsize::new(window_segments).unwrap_or(std::num::NonZeroUsize::MIN),
+    )
 }
 
 /// Timed-ring depth for a pull source's `Trunk`. A pull source delivers a
 /// whole segment's samples in one fetch (every frame of a 2-10 s CMAF/TS
 /// segment, video plus audio), all written before the segmenter's cursor is
 /// next polled, so the ring must hold a full segment: at the 64-entry
-/// [`DRIVER_TIMED_CAPACITY`] a typical segment overran it, the cursor
+/// [`LIVE_TIMED_CAPACITY`] a typical segment overran it, the cursor
 /// reported `Lagged`, and the dropped samples meant no segment ever closed
 /// (round-9 F5). 2048 entries cover about 19 s of 60 fps video plus AAC.
 const PULL_TIMED_CAPACITY: usize = 2048;
@@ -281,14 +356,7 @@ const PULL_TIMED_CAPACITY: usize = 2048;
 /// (`hls_pull`/`dash_pull`/`smooth_pull`), with a timed ring sized for one
 /// fetched segment ([`PULL_TIMED_CAPACITY`]).
 pub(crate) fn pull_trunk_config(window_segments: usize) -> media_plane::trunk::TrunkConfig {
-    let window_segments =
-        std::num::NonZeroUsize::new(window_segments).unwrap_or(std::num::NonZeroUsize::MIN);
-    media_plane::trunk::TrunkConfig::default()
-        .with_timed_capacity(source_nz(PULL_TIMED_CAPACITY))
-        .with_sparse_capacity(source_nz(DRIVER_SPARSE_CAPACITY))
-        .with_segment_capacity(window_segments)
-        .with_event_capacity(source_nz(DRIVER_EVENT_CAPACITY))
-        .with_part_capacity(source_nz(DRIVER_PART_CAPACITY))
+    driver_trunk_config(window_segments).with_timed_capacity(source_nz(PULL_TIMED_CAPACITY))
 }
 
 /// Builds a production [`media_plane::ingress::HandshakePolicy`] bounding a
@@ -869,7 +937,9 @@ mod advance_route_tests {
                 .with_window_segments(8),
         );
         let mut driver = IngestDriver::new(
-            TsIngestSession::new(test_harness::collect::ts_limits()),
+            TsIngestSession::new(media_plane::ts_session::test_support::session_limits(
+                test_harness::collect::ts_limits(),
+            )),
             media_plane::IngestConfig::new(handshake()).with_trunk(trunk_config()),
         );
         let mut progress = DriverProgress::new();
@@ -937,9 +1007,11 @@ mod metric_tests {
     /// KiB and stall storage pulls, or (for a body cap) remove the OOM guard.
     #[test]
     fn pull_queue_limits_are_the_documented_sizes() {
-        assert_eq!(MAX_HTTP_BODY_BYTES, 64 * 1024 * 1024);
-        assert_eq!(LIVE_EVENT_QUEUE_BYTES, 32 * 1024 * 1024);
-        assert_eq!(SEGMENTED_EVENT_QUEUE_BYTES, 128 * 1024 * 1024);
+        let defaults = PullLimits::default();
+        assert_eq!(defaults.max_http_body_bytes, 64 * 1024 * 1024);
+        assert_eq!(defaults.live_event_queue_bytes, 32 * 1024 * 1024);
+        assert_eq!(defaults.segmented_event_queue_bytes(), 128 * 1024 * 1024);
+        assert_eq!(defaults.max_inflight_fetches, 8);
     }
 
     /// Only a live driver promotes the route: a driver still establishing
@@ -957,7 +1029,9 @@ mod metric_tests {
             .with_trunk(pull_trunk_config(8))
         };
         let mut establishing = IngestDriver::new(
-            TsIngestSession::new(test_harness::collect::ts_limits()),
+            TsIngestSession::new(media_plane::ts_session::test_support::session_limits(
+                test_harness::collect::ts_limits(),
+            )),
             config(),
         );
         assert!(
@@ -985,7 +1059,9 @@ mod metric_tests {
         }
 
         let mut live = IngestDriver::new(
-            TsIngestSession::new(test_harness::collect::ts_limits()),
+            TsIngestSession::new(media_plane::ts_session::test_support::session_limits(
+                test_harness::collect::ts_limits(),
+            )),
             config(),
         );
         let ts_bytes = media_plane::ts_session::test_support::build_ts_bytes_with_gop(
@@ -1005,5 +1081,34 @@ mod metric_tests {
         assert_eq!(route.health(), crate::route::HealthState::Live);
         report_driver_progress(&mut live, &route, &mut published);
         assert_eq!(route.health(), crate::route::HealthState::Live);
+    }
+}
+
+#[cfg(test)]
+mod trunk_sizing_tests {
+    use super::*;
+
+    const WINDOW: usize = 5;
+
+    /// Every route type sizes its rings in `live_trunk_config`: the driver
+    /// constructor is that config for a count, and the pull constructor
+    /// differs only in the timed ring.
+    #[test]
+    fn every_constructor_sizes_the_rings_from_the_one_live_config() {
+        let window = std::num::NonZeroUsize::new(WINDOW).expect("non-zero");
+        let live = live_trunk_config(window);
+        let driver = driver_trunk_config(WINDOW);
+        let pull = pull_trunk_config(WINDOW);
+        assert_eq!(live.segment_capacity, window);
+        assert_eq!(driver.timed_capacity, live.timed_capacity);
+        assert_eq!(driver.sparse_capacity, live.sparse_capacity);
+        assert_eq!(driver.event_capacity, live.event_capacity);
+        assert_eq!(driver.part_capacity, live.part_capacity);
+        assert_eq!(driver.segment_capacity, window);
+        assert_eq!(pull.sparse_capacity, live.sparse_capacity);
+        assert_eq!(pull.event_capacity, live.event_capacity);
+        assert_eq!(pull.part_capacity, live.part_capacity);
+        assert_eq!(pull.segment_capacity, window);
+        assert!(pull.timed_capacity > live.timed_capacity);
     }
 }

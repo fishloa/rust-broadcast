@@ -696,18 +696,11 @@ async fn dashif_handler(
     State(state): State<HandlerState>,
     req: Request<axum::body::Body>,
 ) -> impl IntoResponse {
-    let content_length = req
-        .headers()
-        .get(axum::http::header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.parse::<u64>().ok());
+    let content_length =
+        headers::HeaderMapExt::typed_get::<headers::ContentLength>(req.headers()).map(|n| n.0);
     let chunked = content_length.is_none()
-        && req
-            .headers()
-            .get(axum::http::header::TRANSFER_ENCODING)
-            .and_then(|v| v.to_str().ok())
-            .map(|s| s.to_ascii_lowercase().contains("chunked"))
-            .unwrap_or(false);
+        && headers::HeaderMapExt::typed_get::<headers::TransferEncoding>(req.headers())
+            .is_some_and(|encoding| encoding.is_chunked());
 
     let (ingest_method, relative) = match admit(&state, &req, content_length) {
         Admission::Serve(ingest_method, relative) => (ingest_method, relative),

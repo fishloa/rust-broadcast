@@ -41,48 +41,7 @@ use media_plane::segmenter::subtitle::{SubtitleFollower, TeletextPage, teletext_
 use media_plane::trunk::Trunk;
 use transmux::pipeline::TrackSpec;
 
-use crate::route::{MAX_SUBTITLE_RENDITIONS, RouteHandle, SubtitleServing, subtitle_playlist_uri};
-
-/// Suffix of the `NAME` of a hearing-impaired page.
-const HEARING_IMPAIRED_SUFFIX: &str = " (SDH)";
-
-/// The rendition declarations for `pages`: `NAME` is the language (with
-/// ` (SDH)` for a hearing-impaired page), plus the page number where two
-/// pages would otherwise share it.
-pub(crate) fn declarations(pages: &[TeletextPage]) -> Vec<SubtitleRenditionDecl> {
-    let base: Vec<String> = pages
-        .iter()
-        .map(|p| {
-            let suffix = if p.hearing_impaired {
-                HEARING_IMPAIRED_SUFFIX
-            } else {
-                ""
-            };
-            format!("{}{suffix}", p.language)
-        })
-        .collect();
-    pages
-        .iter()
-        .enumerate()
-        .map(|(slot, page)| {
-            let clash = base.iter().filter(|b| **b == base[slot]).count() > 1;
-            let name = if clash {
-                format!("{} {}", base[slot], page.number())
-            } else {
-                base[slot].clone()
-            };
-            let mut decl = SubtitleRenditionDecl::new(
-                name,
-                page.language.clone(),
-                subtitle_playlist_uri(slot),
-            );
-            decl.hearing_impaired = page.hearing_impaired;
-            let repeats_earlier = base[..slot].contains(&base[slot]);
-            decl.autoselect = !repeats_earlier;
-            decl
-        })
-        .collect()
-}
+use crate::route::{MAX_SUBTITLE_RENDITIONS, RouteHandle, SubtitleServing};
 
 /// Declares the subtitle renditions of `trunk`'s program when the route wants
 /// them and the track set shows teletext subtitle pages, and returns the
@@ -99,7 +58,7 @@ pub(crate) fn resolve(
     if pages.is_empty() {
         return Vec::new();
     }
-    let decls = declarations(&pages);
+    let decls = SubtitleRenditionDecl::for_pages(&pages);
     let identities: Vec<String> = pages.iter().map(TeletextPage::identity).collect();
     let Some(servings) = route.declare_subtitles_for_trunk(trunk, &decls, &identities) else {
         return Vec::new();
@@ -139,7 +98,12 @@ pub(super) fn build_followers(
         .into_iter()
         .filter_map(|(page, serving)| {
             let spec = tracks.iter().find(|t| t.track_id == page.source_track)?;
-            SubtitleFollower::try_new(&page, spec.timescale, &serving.trunk)
+            SubtitleFollower::try_new(
+                &page,
+                spec.timescale,
+                &serving.trunk,
+                super::segment::PUBLISH_QUEUE_LIMITS,
+            )
         })
         .collect()
 }
@@ -150,29 +114,7 @@ mod tests {
     use crate::route::RouteConfig;
     use dvb_si::descriptors::teletext::TeletextEntry;
     use dvb_si::descriptors::{AnyDescriptor, parse_loop};
-    use transmux::TrackId;
     use transmux::pipeline::CodecConfig;
-
-    #[test]
-    fn page_names_are_unique_and_flag_hearing_impaired() {
-        let page = |lang: &str, sdh: bool, page: u8| TeletextPage {
-            source_track: TrackId::new(1),
-            language: lang.into(),
-            hearing_impaired: sdh,
-            magazine: 8,
-            page,
-        };
-        let decls = declarations(&[page("fr", true, 0x88), page("fr", false, 0x89)]);
-        assert_eq!(decls[0].name, "fr (SDH)");
-        assert!(decls[0].hearing_impaired);
-        assert_eq!(decls[1].name, "fr");
-        assert!(!decls[1].hearing_impaired);
-        assert_eq!(decls[1].uri, "subs-1.m3u8");
-
-        let clash = declarations(&[page("fr", false, 0x89), page("fr", false, 0x90)]);
-        assert_eq!(clash[0].name, "fr 889");
-        assert_eq!(clash[1].name, "fr 890");
-    }
 
     const TELETEXT_FIXTURE: &str = "input/test-012.ts";
 
@@ -303,21 +245,6 @@ mod tests {
         german.language_code = dvb_si::text::LangCode(*b"deu");
         let after = resolve(&route, &trunk, &[with_entries(&base, vec![german])]);
         assert!(served(&after).is_empty());
-    }
-
-    #[test]
-    fn a_later_page_repeating_a_language_is_not_autoselect() {
-        let page = |sdh: bool, page: u8| TeletextPage {
-            source_track: TrackId::new(1),
-            language: "fr".into(),
-            hearing_impaired: sdh,
-            magazine: 8,
-            page,
-        };
-        let decls = declarations(&[page(false, 0x89), page(false, 0x90), page(true, 0x91)]);
-        assert!(decls[0].autoselect);
-        assert!(!decls[1].autoselect);
-        assert!(decls[2].autoselect);
     }
 
     #[test]

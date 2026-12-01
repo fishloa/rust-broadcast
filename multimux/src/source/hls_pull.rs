@@ -6,7 +6,7 @@
 //! (RFC 8216bis), part prefetch from the preload hint, AES-128 keys, fMP4 and classic-TS segment
 //! demux, discontinuities, per-resource retry with backoff, `Retry-After`, redirects, cookies and
 //! Basic/Digest/Bearer auth. The host performs its HTTP requests (at most
-//! [`MAX_INFLIGHT_FETCHES`](crate::source::MAX_INFLIGHT_FETCHES) media requests at once, a
+//! [`PullLimits::max_inflight_fetches`](crate::source::PullLimits) media requests at once, a
 //! session setting) and writes what the session emits into the route's `Trunk`.
 //!
 //! A finite playlist (`#EXT-X-ENDLIST`) ends the pull cleanly and the route is served as ended;
@@ -89,12 +89,12 @@ fn session_config(route: &HlsPullRoute) -> Config {
     config.damage_policy = route.target.damage_policy.clone();
     config.kind = SourceKind::Hls;
     let mut config = config.with_timeouts(route.target.timeouts);
-    config.max_queued_bytes = crate::source::SEGMENTED_EVENT_QUEUE_BYTES;
+    config.max_queued_bytes = route.target.limits.segmented_event_queue_bytes();
     config.ts_http.ts_demux = crate::source::ts_demux_limits(route.target.max_pes_unit_bytes);
-    config.max_manifest_bytes = crate::source::MAX_HTTP_BODY_BYTES;
-    config.max_segment_bytes = crate::source::MAX_HTTP_BODY_BYTES;
+    config.max_manifest_bytes = route.target.limits.max_http_body_bytes;
+    config.max_segment_bytes = route.target.limits.max_http_body_bytes;
     config.max_key_bytes = MAX_KEY_BODY_BYTES;
-    config.max_inflight_segments = crate::source::MAX_INFLIGHT_FETCHES;
+    config.max_inflight_segments = route.target.limits.max_inflight_fetches;
     config.max_segment_failures = MAX_RESOURCE_ATTEMPTS;
     config.backoff = retry_schedule();
     route.target.reconnect.apply_healthy(&mut config);
@@ -156,12 +156,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_session_queue_is_budgeted_in_bytes() {
-        let config = session_config(&HlsPullRoute::new("q", "http://127.0.0.1:1/media.m3u8"));
-        assert_eq!(
-            config.max_queued_bytes,
-            crate::source::SEGMENTED_EVENT_QUEUE_BYTES
+    fn the_session_bounds_are_the_routes_pull_limits() {
+        let limits = crate::source::PullLimits {
+            max_http_body_bytes: 1000,
+            max_inflight_fetches: 6,
+            live_event_queue_bytes: 77,
+        };
+        let config = session_config(
+            &HlsPullRoute::new("q", "http://127.0.0.1:1/media.m3u8").with_limits(limits),
         );
+        assert_eq!(config.max_queued_bytes, 2000);
+        assert_eq!(config.max_manifest_bytes, 1000);
+        assert_eq!(config.max_segment_bytes, 1000);
+        assert_eq!(config.max_inflight_segments, 6);
     }
     use crate::testutil::MockAuthScheme;
     use broadcast_auth::Credentials;

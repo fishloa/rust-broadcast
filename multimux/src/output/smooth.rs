@@ -190,7 +190,12 @@ async fn fragment_fallback(State(route): State<Arc<RouteHandle>>, uri: OriginalU
 fn segment_bytes(ll_hls: &HlsOrigin, public_seq: u64) -> Option<Bytes> {
     match ll_hls.resolve(
         HlsRequest::Resource {
-            name: format!("seg-{DEFAULT_TRACK_ID}-{public_seq}.m4s"),
+            name: hls_runtime::server::SegmentFile::legacy_name(
+                hls_runtime::server::SEGMENT_PREFIX,
+                DEFAULT_TRACK_ID,
+                public_seq,
+                transmux::Container::Fmp4.segment_extension(),
+            ),
         },
         Timestamp::from_nanos(0),
         AwaitPolicy::new(Timestamp::from_nanos(u64::MAX)),

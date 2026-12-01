@@ -87,11 +87,6 @@ const IMMUTABLE_MAX_AGE: Duration = Duration::from_secs(31_536_000);
 /// `Cache-Control: max-age` for a token-less (catch-up) media resource.
 const TOKENLESS_MAX_AGE: Duration = Duration::from_secs(10);
 
-/// Numeric fields separating an instance-named media resource's parts, and a
-/// token-less one's.
-const INSTANCE_NAMED_FIELDS: usize = 3;
-const TOKEN_LESS_FIELDS: usize = 2;
-
 /// Split count that splits a string exactly once.
 const SPLIT_ONCE: usize = 2;
 
@@ -1170,46 +1165,22 @@ enum MediaName {
     Other,
 }
 
-/// Classify a media resource path by how many numeric fields its name has.
+/// Classify a media resource path through `hls_runtime`'s resource grammar:
+/// a name with the origin's instance token is immutable, a token-less segment
+/// or part (and anything under `catchup/`'s own `seg-` names) is short-lived.
 fn media_name_kind(path: &str) -> MediaName {
     let file = path.rsplit('/').next().unwrap_or(path);
-    let numeric = |fields: &str, n: usize| {
-        let parts: Vec<&str> = fields.split('-').collect();
-        parts.len() == n
-            && parts
-                .iter()
-                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-    };
-    // `seg-{t}-{msn}` / `seg-{t}-{instance}-{msn}` (any extension).
-    if let Some(rest) = file.strip_prefix("seg-") {
-        let stem = rest.rsplit_once('.').map_or(rest, |(s, _)| s);
-        return if numeric(stem, INSTANCE_NAMED_FIELDS) {
-            MediaName::InstanceNamed
-        } else if numeric(stem, TOKEN_LESS_FIELDS) || path.contains("/catchup/") {
-            MediaName::TokenLess
-        } else {
-            MediaName::Other
-        };
+    match hls_runtime::server::ResourceFile::parse_any_container(file) {
+        Some(resource) if resource.instance_named() => MediaName::InstanceNamed,
+        Some(hls_runtime::server::ResourceFile::Init(_)) | None => {
+            if file.starts_with(hls_runtime::server::SEGMENT_PREFIX) && path.contains("/catchup/") {
+                MediaName::TokenLess
+            } else {
+                MediaName::Other
+            }
+        }
+        Some(_) => MediaName::TokenLess,
     }
-    // `part-{t}-{msn}.{i}.ext` / `part-{t}-{instance}-{msn}.{i}.ext`.
-    if let Some(rest) = file.strip_prefix("part-") {
-        let mut it = rest.splitn(SPLIT_ONCE, '.');
-        let names = it.next().unwrap_or("");
-        return if numeric(names, INSTANCE_NAMED_FIELDS) {
-            MediaName::InstanceNamed
-        } else if numeric(names, TOKEN_LESS_FIELDS) {
-            MediaName::TokenLess
-        } else {
-            MediaName::Other
-        };
-    }
-    if let Some(rest) = file.strip_prefix("init-")
-        && let Some(stem) = rest.strip_suffix(".mp4")
-        && numeric(stem, INSTANCE_NAMED_FIELDS)
-    {
-        return MediaName::InstanceNamed;
-    }
-    MediaName::Other
 }
 
 /// `Cache-Control` for manifests (`master.m3u8`/`media.m3u8`/`manifest.mpd`):
@@ -1291,14 +1262,9 @@ fn classify_path(state: &AppState, path: &str) -> (String, &'static str) {
         || rest.ends_with("iframe.m3u8")
     {
         "playlist"
-    } else if rest.starts_with("seg-") {
-        "segment"
-    } else if rest.starts_with("part-") {
-        "part"
-    } else if rest.starts_with("init-") {
-        "init"
     } else {
-        "other"
+        hls_runtime::server::ResourceFile::parse_any_container(rest)
+            .map_or("other", |resource| resource.kind().name())
     };
     (route, kind)
 }
@@ -1898,6 +1864,7 @@ fn spawn_ingest(
     let name = route.name.clone();
     let timeouts = crate::source::ingest_timeouts(config);
     let max_pes_unit_bytes = config.max_ingest_pes_unit_bytes;
+    let limits = config.pull_limits();
     let ctx = IngestSpawn {
         name: name.clone(),
         store,
@@ -1919,11 +1886,10 @@ fn spawn_ingest(
             let route_cfg = pull_route::<crate::source::rtsp::RtspKind>(
                 name,
                 url,
-                timeouts,
                 max_pes_unit_bytes,
                 auth,
-                &ctx.damage_policy,
-                ctx.reconnect,
+                &ctx,
+                limits,
             );
             spawn_pull(route_cfg, ctx)
         }
@@ -1940,7 +1906,8 @@ fn spawn_ingest(
                         multicast_group.as_deref(),
                         &socket.to_bind_options()?,
                     )?)
-                    .with_timeouts(timeouts);
+                    .with_timeouts(timeouts)
+                    .with_live_event_queue_bytes(limits.live_event_queue_bytes);
             spawn_supervised(
                 route_cfg,
                 ctx,
@@ -1976,11 +1943,13 @@ fn spawn_ingest(
                 Some(socket) => crate::source::ts_udp::TsUdpRoute::with_socket(name, socket)
                     .with_socket_options(bind)
                     .with_timeouts(timeouts)
-                    .with_max_pes_unit_bytes(max_pes_unit_bytes),
+                    .with_max_pes_unit_bytes(max_pes_unit_bytes)
+                    .with_live_event_queue_bytes(limits.live_event_queue_bytes),
                 None => crate::source::ts_udp::TsUdpRoute::new(name, addr.clone())
                     .with_socket_options(bind)
                     .with_timeouts(timeouts)
-                    .with_max_pes_unit_bytes(max_pes_unit_bytes),
+                    .with_max_pes_unit_bytes(max_pes_unit_bytes)
+                    .with_live_event_queue_bytes(limits.live_event_queue_bytes),
             };
             spawn_supervised(
                 route_cfg,
@@ -2001,11 +1970,10 @@ fn spawn_ingest(
             let route_cfg = pull_route::<crate::source::ts_http::TsHttpKind>(
                 name,
                 url,
-                timeouts,
                 max_pes_unit_bytes,
                 auth,
-                &ctx.damage_policy,
-                ctx.reconnect,
+                &ctx,
+                limits,
             );
             spawn_pull(route_cfg, ctx)
         }
@@ -2039,7 +2007,8 @@ fn spawn_ingest(
             .with_stream_id(stream_id.clone())
             .with_latency(*latency)
             .with_timeouts(timeouts)
-            .with_max_pes_unit_bytes(max_pes_unit_bytes);
+            .with_max_pes_unit_bytes(max_pes_unit_bytes)
+            .with_live_event_queue_bytes(limits.live_event_queue_bytes);
             spawn_supervised(
                 srt_route,
                 ctx,
@@ -2070,11 +2039,10 @@ fn spawn_ingest(
             let route_cfg = pull_route::<crate::source::hls_pull::HlsPullKind>(
                 name,
                 url,
-                timeouts,
                 max_pes_unit_bytes,
                 auth,
-                &ctx.damage_policy,
-                ctx.reconnect,
+                &ctx,
+                limits,
             );
             spawn_pull(route_cfg, ctx)
         }
@@ -2086,11 +2054,10 @@ fn spawn_ingest(
             let route_cfg = pull_route::<crate::source::dash_pull::DashPullKind>(
                 name,
                 url,
-                timeouts,
                 max_pes_unit_bytes,
                 auth,
-                &ctx.damage_policy,
-                ctx.reconnect,
+                &ctx,
+                limits,
             )
             .with_cross_origin_urls(*allow_cross_origin);
             spawn_pull(route_cfg, ctx)
@@ -2099,11 +2066,10 @@ fn spawn_ingest(
             let route_cfg = pull_route::<crate::source::smooth_pull::SmoothPullKind>(
                 name,
                 url,
-                timeouts,
                 max_pes_unit_bytes,
                 auth,
-                &ctx.damage_policy,
-                ctx.reconnect,
+                &ctx,
+                limits,
             );
             spawn_pull(route_cfg, ctx)
         }
@@ -2341,17 +2307,17 @@ where
 fn pull_route<K: PullDrive>(
     name: String,
     url: &str,
-    timeouts: broadcast_common::timeouts::Timeouts,
     max_pes_unit_bytes: Option<std::num::NonZeroUsize>,
     auth: &Option<crate::config::AuthSpec>,
-    damage_policy: &broadcast_core::damage::DamagePolicy,
-    reconnect: crate::source::ReconnectPacing,
+    ctx: &IngestSpawn,
+    limits: crate::source::PullLimits,
 ) -> PullRoute<K> {
     PullRoute::new(name, url)
-        .with_timeouts(timeouts)
+        .with_limits(limits)
+        .with_timeouts(ctx.timeouts)
         .with_max_pes_unit_bytes(max_pes_unit_bytes)
-        .with_damage_policy(damage_policy.clone())
-        .with_reconnect(reconnect)
+        .with_damage_policy(ctx.damage_policy.clone())
+        .with_reconnect(ctx.reconnect)
         .with_auth(auth.as_ref().map(crate::config::AuthSpec::to_credentials))
 }
 

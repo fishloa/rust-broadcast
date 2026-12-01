@@ -32,6 +32,8 @@ pub struct TsUdpRoute {
     /// Config-supplied ceiling on one PID's in-progress PES unit; `None` (the
     /// demux default) is unlimited.
     max_pes_unit_bytes: Option<NonZeroUsize>,
+    /// Sample bytes the session may hold queued for the host.
+    live_event_queue_bytes: usize,
     /// A socket bound by the caller (SP7.1): a test binds `127.0.0.1:0`, reads
     /// the live address, and hands the socket in, so `bind` uses it directly
     /// and never races reserve-then-rebind. `None` (the production shape)
@@ -59,6 +61,7 @@ impl TsUdpRoute {
             socket: broadcast_common::net::UdpOptions::default(),
             timeouts: Timeouts::default(),
             max_pes_unit_bytes: None,
+            live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
             prebound: std::sync::Arc::new(parking_lot::Mutex::new(None)),
         }
     }
@@ -83,6 +86,7 @@ impl TsUdpRoute {
             socket: broadcast_common::net::UdpOptions::default(),
             timeouts: Timeouts::default(),
             max_pes_unit_bytes: None,
+            live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
             prebound: std::sync::Arc::new(parking_lot::Mutex::new(Some(socket))),
         }
     }
@@ -107,6 +111,14 @@ impl TsUdpRoute {
         self.max_pes_unit_bytes = max;
         self
     }
+
+    /// Sets the sample bytes the session may hold queued for the host, from
+    /// the configuration.
+    #[must_use]
+    pub fn with_live_event_queue_bytes(mut self, bytes: usize) -> Self {
+        self.live_event_queue_bytes = bytes;
+        self
+    }
 }
 
 impl Source for TsUdpRoute {
@@ -127,7 +139,7 @@ impl TsUdpRoute {
     fn session_config(&self) -> Result<Config, MultimuxError> {
         let mut config = crate::client_defaults::config().into_relay();
         config.kind = SourceKind::Udp;
-        config.max_queued_bytes = crate::source::LIVE_EVENT_QUEUE_BYTES;
+        config.max_queued_bytes = self.live_event_queue_bytes;
         config.ts_http.ts_demux = crate::source::ts_demux_limits(self.max_pes_unit_bytes);
         crate::source::udp::apply_socket_options(&mut config, &self.socket)?;
         Ok(config)
@@ -215,6 +227,17 @@ mod tests {
     use std::time::Duration;
     use tokio_util::sync::CancellationToken;
     use transmux::TrackId;
+
+    const QUEUE_BYTES: usize = 77;
+
+    #[test]
+    fn the_session_queue_is_the_routes_live_event_queue_bytes() {
+        let route = TsUdpRoute::new("q", "127.0.0.1:0").with_live_event_queue_bytes(QUEUE_BYTES);
+        assert_eq!(
+            route.session_config().expect("config").max_queued_bytes,
+            QUEUE_BYTES
+        );
+    }
 
     const TRUNK_WAIT: Duration = Duration::from_secs(10);
 

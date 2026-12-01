@@ -30,6 +30,8 @@ pub struct RtpUdpRoute {
     /// the default reproduces the pre-SP1.6 bind.
     socket: broadcast_common::net::UdpOptions,
     timeouts: Timeouts,
+    /// Sample bytes the session may hold queued for the host.
+    live_event_queue_bytes: usize,
     /// A socket bound by the caller: used once by the first attempt, so a test can own the exact
     /// port without a reserve-then-rebind race. `None` (the production shape) binds `addr`.
     prebound: std::sync::Arc<parking_lot::Mutex<Option<UdpSocket>>>,
@@ -57,6 +59,7 @@ impl RtpUdpRoute {
             sdp: sdp.into(),
             socket: broadcast_common::net::UdpOptions::default(),
             timeouts: Timeouts::default(),
+            live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
             prebound: std::sync::Arc::new(parking_lot::Mutex::new(None)),
         }
     }
@@ -75,6 +78,7 @@ impl RtpUdpRoute {
             sdp: sdp.into(),
             socket: broadcast_common::net::UdpOptions::default(),
             timeouts: Timeouts::default(),
+            live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
             prebound: std::sync::Arc::new(parking_lot::Mutex::new(Some(socket))),
         }
     }
@@ -92,6 +96,14 @@ impl RtpUdpRoute {
         self.timeouts = timeouts;
         self
     }
+
+    /// Sets the sample bytes the session may hold queued for the host, from
+    /// the configuration.
+    #[must_use]
+    pub fn with_live_event_queue_bytes(mut self, bytes: usize) -> Self {
+        self.live_event_queue_bytes = bytes;
+        self
+    }
 }
 
 impl Source for RtpUdpRoute {
@@ -105,7 +117,7 @@ impl RtpUdpRoute {
         let sdp = load_sdp(&self.sdp).await?;
         let mut config = crate::client_defaults::config().into_relay();
         config.kind = SourceKind::Rtp;
-        config.max_queued_bytes = crate::source::LIVE_EVENT_QUEUE_BYTES;
+        config.max_queued_bytes = self.live_event_queue_bytes;
         config.udp.sdp = Some(
             String::from_utf8(sdp).map_err(|e| MultimuxError::Sdp(format!("parse: {e}").into()))?,
         );
