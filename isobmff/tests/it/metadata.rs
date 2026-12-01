@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use broadcast_core::{Parse, Serialize};
-use isobmff::metadata::{Chpl, Ilst, ItemKey, Keys, Meta, Metadata, MetadataItem, Udta};
+use isobmff::metadata::{Chpl, GoProAtom, Ilst, ItemKey, Keys, Meta, Metadata, MetadataItem, Udta};
 use isobmff::{MovieBox, Reader, ReaderConfig, SampleOrder, Step};
 
 /// Read a private fixture, skipping only when the private repo is absent.
@@ -226,7 +226,7 @@ fn iphone_keyed_metadata_is_mdta_and_parses_location() {
 }
 
 #[test]
-fn gopro_vendor_atoms_stay_opaque() {
+fn gopro_typed_atoms_are_items_and_the_unnamed_ones_stay_opaque() {
     for name in [
         "camera/gopro-hero6-ble.mp4",
         "camera/gopro-karma.mp4",
@@ -241,10 +241,17 @@ fn gopro_vendor_atoms_stay_opaque() {
             .expect("metadata parses")
             .expect("the camera file has udta");
         assert!(
+            metadata
+                .items
+                .iter()
+                .any(|item| matches!(item, MetadataItem::GoPro(GoProAtom::Firmware(_)))),
+            "{name}: FIRM is a typed item"
+        );
+        assert!(
             metadata.items.iter().any(
-                |item| matches!(item, MetadataItem::Opaque(boxed) if boxed.box_type == *b"FIRM")
+                |item| matches!(item, MetadataItem::Opaque(boxed) if boxed.box_type == *b"HMMT")
             ),
-            "{name}: FIRM must stay an opaque item"
+            "{name}: HMMT has no published meaning and stays an opaque item"
         );
     }
 }
