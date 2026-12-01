@@ -1982,7 +1982,7 @@ impl ConformanceMonitor {
             / CLOCK_27MHZ;
         let limit_ms = self.config.pcr_discontinuity_limit.as_millis() as u64;
         let should_emit_disc = !discontinuity
-            && rules::pcr_discontinuity_exceeds(
+            && mpeg_ts::pcr::pcr_step_exceeds(
                 last_pcr_27mhz,
                 pcr_27mhz,
                 self.config.pcr_discontinuity_limit,
