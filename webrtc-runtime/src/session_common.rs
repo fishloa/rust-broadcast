@@ -10,7 +10,7 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use broadcast_auth::{Authenticator, Credentials, RequestContext, Scheme};
+use broadcast_auth::{AuthDecision, AuthLimits, AuthState, Credentials, RequestContext, Scheme};
 use headers::{HeaderMapExt, IfMatch};
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
 
@@ -18,12 +18,6 @@ use crate::Error;
 use crate::error::AuthFailure;
 use crate::http_util::{self, HttpRequest, HttpResponse};
 
-/// The challenge `Basic` credentials are answered against before any `401`:
-/// RFC 7617 lets a client send them pre-emptively.
-const PREEMPTIVE_BASIC_CHALLENGE: &str = "Basic realm=\"\"";
-/// RFC 6750 needs no challenge round-trip; the value is not inspected.
-const BEARER_CHALLENGE: &str = "Bearer";
-const CHALLENGE_SEPARATOR: &str = ", ";
 const AUTHORIZATION: &str = "Authorization";
 
 /// The kind of request awaiting a response (audit run-09 W21): status/`ETag`
@@ -46,7 +40,18 @@ pub(crate) enum PendingRequest {
 struct InFlight {
     kind: PendingRequest,
     request: HttpRequest,
-    replayed: bool,
+    replays: u32,
+    authed: bool,
+}
+
+/// What bounds the answering of a `401`, all chosen by the caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuthBounds {
+    /// The most times one request is replayed with credentials; a `401` to a
+    /// request already replayed that often is [`AuthFailure::Rejected`].
+    pub max_replays: u32,
+    /// The bounds of the shared [`broadcast_auth::AuthState`].
+    pub limits: AuthLimits,
 }
 
 /// The request-building state a WHIP client and a WHEP player share: the
@@ -55,17 +60,26 @@ struct InFlight {
 /// order).
 pub(crate) struct SessionCore {
     endpoint_url: url::Url,
-    credentials: Option<Credentials>,
-    authenticator: Option<Authenticator>,
+    auth: AuthState,
+    max_replays: u32,
     pending: VecDeque<InFlight>,
 }
 
 impl SessionCore {
-    pub(crate) fn new(endpoint_url: url::Url, credentials: Option<Credentials>) -> Self {
+    pub(crate) fn new(
+        endpoint_url: url::Url,
+        credentials: Option<Credentials>,
+        bounds: AuthBounds,
+    ) -> Self {
+        let mut auth = AuthState::new(endpoint_url.clone(), Vec::new(), bounds.limits);
+        if let Some(credentials) = credentials {
+            auth.set_credentials(credentials);
+            auth.preauthorize_basic();
+        }
         Self {
             endpoint_url,
-            credentials,
-            authenticator: None,
+            auth,
+            max_replays: bounds.max_replays,
             pending: VecDeque::new(),
         }
     }
@@ -82,7 +96,7 @@ impl SessionCore {
             .field("endpoint_url", &self.endpoint_url)
             .field(
                 "credentials",
-                &self.credentials.as_ref().map(|_| "<redacted>"),
+                &self.auth.credentials().map(|_| "<redacted>"),
             )
             .field("state", state)
             .field(
@@ -181,7 +195,7 @@ impl SessionCore {
     /// Answer a `401` to the oldest request in flight: the same request again,
     /// now carrying `Digest` credentials computed from the response's
     /// challenge, for the caller to send. Each request is replayed at most
-    /// once; the replay joins the back of the queue, since its response
+    /// [`AuthBounds::max_replays`] times; the replay joins the back of the queue, since its response
     /// arrives after those of the requests already sent.
     ///
     /// # Errors
@@ -193,47 +207,54 @@ impl SessionCore {
                 state: "no request pending",
             });
         };
-        let replay =
-            self.answer_challenge(&in_flight.request, in_flight.replayed, &resp.headers)?;
-        in_flight.replayed = true;
+        let replay = self.answer_challenge(&in_flight, resp)?;
+        in_flight.replays += 1;
+        in_flight.authed = true;
         self.pending.push_back(in_flight);
         Ok(replay)
     }
 
     fn answer_challenge(
         &mut self,
-        request: &HttpRequest,
-        replayed: bool,
-        headers: &HeaderMap,
+        in_flight: &InFlight,
+        resp: &HttpResponse,
     ) -> Result<HttpRequest, Error> {
         let refuse = |cause| Error::Unauthorized { cause };
-        if replayed {
+        let request = &in_flight.request;
+        if in_flight.replays >= self.max_replays {
             return Err(refuse(AuthFailure::Rejected));
         }
         if !broadcast_common::url_ref::same_origin(&self.endpoint_url, &request.url) {
             return Err(refuse(AuthFailure::CrossOrigin));
         }
-        let credentials = match &self.credentials {
-            None => return Err(refuse(AuthFailure::NoCredentials)),
-            Some(credentials @ Credentials::Digest { .. }) => credentials.clone(),
-            Some(_) => return Err(refuse(AuthFailure::Rejected)),
-        };
-        let lines: Vec<&str> = headers
-            .get_all(http::header::WWW_AUTHENTICATE)
-            .iter()
-            .filter_map(|v| v.to_str().ok())
-            .collect();
-        let mut authenticator = negotiate(&lines, credentials)
-            .ok_or_else(|| refuse(AuthFailure::UnsupportedChallenge))?;
-        let value = authorization(&mut authenticator, request)
-            .map_err(|_| refuse(AuthFailure::UnsupportedChallenge))?;
-        if !is_digest(&value) {
-            return Err(refuse(AuthFailure::UnsupportedChallenge));
+        if self.auth.credentials().is_none() {
+            return Err(refuse(AuthFailure::NoCredentials));
         }
+        match self.auth.handle_unauthorized(
+            resp.status,
+            &resp.headers,
+            in_flight.authed,
+            in_flight.replays > 0,
+        ) {
+            AuthDecision::Replay | AuthDecision::ReplayStale => {}
+            _ if in_flight.authed => return Err(refuse(AuthFailure::Rejected)),
+            _ => return Err(refuse(AuthFailure::UnsupportedChallenge)),
+        }
+        let value = self
+            .authorization(request)?
+            .filter(|value| is_digest(value))
+            .ok_or_else(|| refuse(AuthFailure::UnsupportedChallenge))?;
         let mut replay = request.clone();
         insert_authorization(&mut replay.headers, &value)?;
-        self.authenticator = Some(authenticator);
         Ok(replay)
+    }
+
+    fn authorization(&mut self, req: &HttpRequest) -> Result<Option<String>, Error> {
+        let target = &req.url[url::Position::BeforePath..url::Position::AfterQuery];
+        let ctx = RequestContext::new(req.method.as_str(), target).with_body(&req.body);
+        self.auth
+            .authorization(&ctx)
+            .map_err(|_| invalid_authorization())
     }
 
     /// Record `req` as in flight and return it with the credentials the
@@ -241,34 +262,23 @@ impl SessionCore {
     /// only once a challenge has been answered.
     fn send(&mut self, kind: PendingRequest, req: HttpRequest) -> Result<HttpRequest, Error> {
         let mut out = req.clone();
+        let mut authed = false;
+        self.auth.preauthorize_basic();
         if broadcast_common::url_ref::same_origin(&self.endpoint_url, &out.url)
-            && let Some(authenticator) = self.authenticator_for_request()?
+            && let Some(value) = self.authorization(&out)?
+            && (!matches!(self.auth.credentials(), Some(Credentials::Digest { .. }))
+                || is_digest(&value))
         {
-            let value = authorization(authenticator, &out)?;
             insert_authorization(&mut out.headers, &value)?;
+            authed = true;
         }
         self.pending.push_back(InFlight {
             kind,
             request: req,
-            replayed: false,
+            replays: 0,
+            authed,
         });
         Ok(out)
-    }
-
-    fn authenticator_for_request(&mut self) -> Result<Option<&mut Authenticator>, Error> {
-        if self.authenticator.is_none() {
-            let challenge = match &self.credentials {
-                Some(Credentials::Basic { .. }) => PREEMPTIVE_BASIC_CHALLENGE,
-                Some(Credentials::Bearer { .. }) => BEARER_CHALLENGE,
-                _ => return Ok(None),
-            };
-            if let Some(credentials) = self.credentials.clone() {
-                let authenticator = Authenticator::from_challenge(challenge, credentials)
-                    .map_err(|_| invalid_authorization())?;
-                self.authenticator = Some(authenticator);
-            }
-        }
-        Ok(self.authenticator.as_mut())
     }
 }
 
@@ -295,28 +305,6 @@ fn base_request(
         headers,
         body,
     })
-}
-
-/// An authenticator for the `WWW-Authenticate` lines taken together, or else
-/// for the first line `credentials` can answer.
-fn negotiate(lines: &[&str], credentials: Credentials) -> Option<Authenticator> {
-    Authenticator::from_challenge(&lines.join(CHALLENGE_SEPARATOR), credentials.clone())
-        .ok()
-        .or_else(|| {
-            lines
-                .iter()
-                .find_map(|line| Authenticator::from_challenge(line, credentials.clone()).ok())
-        })
-}
-
-/// The `Authorization` value for `req`: Digest hashes its method and its
-/// request-target in origin form (RFC 7616 §3.4, RFC 9112 §3.2.1).
-fn authorization(authenticator: &mut Authenticator, req: &HttpRequest) -> Result<String, Error> {
-    let target = &req.url[url::Position::BeforePath..url::Position::AfterQuery];
-    let ctx = RequestContext::new(req.method.as_str(), target).with_body(&req.body);
-    authenticator
-        .authorization(&ctx)
-        .map_err(|_| invalid_authorization())
 }
 
 fn is_digest(authorization: &str) -> bool {

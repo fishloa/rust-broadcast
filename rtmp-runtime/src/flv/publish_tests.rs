@@ -4,7 +4,7 @@
 use alloc::vec::Vec;
 
 use crate::amf0::{Amf0Value, amf0_parse_values};
-use crate::flv::{OnMetadata, OnMetadataTrack, PublishMessage, PublishTrack, publish_open};
+use crate::flv::{OnMetadata, PublishMessage, PublishTrack, publish_open};
 use crate::message::MessageTypeId;
 
 /// The `avcC` record of the same real file (`flv/av.flv`'s video sequence
@@ -108,13 +108,15 @@ fn the_metadata_message_is_the_publishers_data_message_without_a_duration() {
 #[test]
 fn both_metadata_forms_state_the_same_properties() {
     let tracks = [
-        OnMetadataTrack::Video {
+        PublishTrack::Video {
             width: 320,
             height: 240,
+            avc_config: Vec::new(),
         },
-        OnMetadataTrack::Audio {
+        PublishTrack::Audio {
             sample_rate: 44_100,
             channel_count: 1,
+            asc: Vec::new(),
         },
     ];
     let metadata = OnMetadata::new(&tracks, None).expect("builds");

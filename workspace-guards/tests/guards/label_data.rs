@@ -1515,9 +1515,6 @@ pub const TABLE: &[Crate] = &[
             // What an incremental FLV caller should do with its buffer: a
             // control-flow answer, not a spec field with token labels.
             "ResyncDecision",
-            // Data-carrying ADT (FLV §E.4.1 onMetaData): each variant holds one
-            // track's own description (coded size, sample rate, channel count).
-            "OnMetadataTrack",
             // Data-carrying ADT (RTMP §7.1.4/§7.1.5, FLV §E.4.3.2/§E.4.2.2): each
             // variant holds that track's configuration (avcC, ASC, channel count).
             "PublishTrack",

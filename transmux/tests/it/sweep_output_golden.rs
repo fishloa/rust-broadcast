@@ -437,13 +437,17 @@ fn ps_demux_output_is_unchanged() {
 // the WebM and Matroska container flavours), and the demuxer's `Media` IR (which
 // is what is hashed) holds codec config + samples + timing only, nothing about
 // the container flavour, so the `Debug` rendering is genuinely identical.
+// Re-pinned for #4422 (0x9847beadbf70bead and 0xd77d3469e7e72cf3 before): ONLY
+// the AAC `esds` `ES_ID` moves, 0 -> 1 (the one audio `ES_ID`,
+// `isobmff::mp4esds::AUDIO_ES_ID`, the demuxers already used); the video-AAC
+// fixtures `h264-aac.mkv` and `hevc-aac.mkv` are the two that carry AAC.
 const WEBM_FIXTURES: &[(&str, u64)] = &[
     ("mkv/vp9-opus.webm", 0xfec110a63d715331),
     ("mkv/vp8-opus.webm", 0x44663f064ecc766b),
     ("mkv/vorbis.webm", 0x67143f51c09cf65e),
-    ("mkv/h264-aac.mkv", 0x9847beadbf70bead),
+    ("mkv/h264-aac.mkv", 0x18e235bb7fa9ae0a),
     ("mkv/vp9-opus.mkv", 0xfec110a63d715331),
-    ("mkv/hevc-aac.mkv", 0xd77d3469e7e72cf3),
+    ("mkv/hevc-aac.mkv", 0x218694e0ed89a90e),
 ];
 
 #[test]

@@ -50,6 +50,7 @@ fn trickle_ct() -> HeaderMap {
 fn whip_client_full_lifecycle() {
     let mut client = WhipClient::new(webrtc_runtime::session::client::WebRtcClientConfig::new(
         endpoint(),
+        crate::AUTH_BOUNDS,
     ));
     assert_eq!(*client.state(), client::State::Idle);
 
@@ -118,6 +119,7 @@ fn whip_client_full_lifecycle() {
 fn whip_client_wrong_state_errors() {
     let mut client = WhipClient::new(webrtc_runtime::session::client::WebRtcClientConfig::new(
         endpoint(),
+        crate::AUTH_BOUNDS,
     ));
 
     // flush_candidates in Idle -> error
@@ -200,6 +202,7 @@ fn whip_client_wrong_state_errors() {
 fn whip_client_ice_restart() {
     let mut client = WhipClient::new(webrtc_runtime::session::client::WebRtcClientConfig::new(
         endpoint(),
+        crate::AUTH_BOUNDS,
     ));
     let _ = client.offer(SDP_OFFER.to_vec()).unwrap();
     let _ = client
@@ -264,6 +267,7 @@ fn whip_client_ice_restart() {
 fn whip_client_trickle_ack_with_200_and_etag_is_not_misread_as_ice_restart() {
     let mut client = WhipClient::new(webrtc_runtime::session::client::WebRtcClientConfig::new(
         endpoint(),
+        crate::AUTH_BOUNDS,
     ));
     let _ = client.offer(SDP_OFFER.to_vec()).unwrap();
     let _ = client
@@ -307,6 +311,7 @@ fn whip_client_trickle_ack_with_200_and_etag_is_not_misread_as_ice_restart() {
 fn whip_client_terminate_ack_with_204_transitions_to_closed() {
     let mut client = WhipClient::new(webrtc_runtime::session::client::WebRtcClientConfig::new(
         endpoint(),
+        crate::AUTH_BOUNDS,
     ));
     let _ = client.offer(SDP_OFFER.to_vec()).unwrap();
     let _ = client
@@ -334,11 +339,10 @@ fn whip_client_terminate_ack_with_204_transitions_to_closed() {
 fn whip_client_bearer_auth() {
     let token = "my-secret-token";
     let mut client = WhipClient::new(
-        webrtc_runtime::session::client::WebRtcClientConfig::new(endpoint()).with_credentials(
-            broadcast_auth::Credentials::Bearer {
+        webrtc_runtime::session::client::WebRtcClientConfig::new(endpoint(), crate::AUTH_BOUNDS)
+            .with_credentials(broadcast_auth::Credentials::Bearer {
                 token: token.into(),
-            },
-        ),
+            }),
     );
 
     // POST offer — should have Authorization header
@@ -384,6 +388,7 @@ fn whip_client_bearer_auth() {
 fn whip_client_missing_location_on_201() {
     let mut client = WhipClient::new(webrtc_runtime::session::client::WebRtcClientConfig::new(
         endpoint(),
+        crate::AUTH_BOUNDS,
     ));
     let _ = client.offer(SDP_OFFER.to_vec()).unwrap();
 
@@ -405,6 +410,7 @@ fn whip_client_missing_location_on_201() {
 fn whip_client_http_error_propagated() {
     let mut client = WhipClient::new(webrtc_runtime::session::client::WebRtcClientConfig::new(
         endpoint(),
+        crate::AUTH_BOUNDS,
     ));
     let _ = client.offer(SDP_OFFER.to_vec()).unwrap();
 
@@ -566,6 +572,7 @@ fn whip_server_trickle_without_if_match_is_428() {
 fn whip_client_406_is_a_plain_http_error_not_a_counter_offer() {
     let mut client = WhipClient::new(webrtc_runtime::session::client::WebRtcClientConfig::new(
         endpoint(),
+        crate::AUTH_BOUNDS,
     ));
     let _ = client.offer(SDP_OFFER.to_vec()).unwrap();
     let err = client
@@ -584,6 +591,7 @@ fn whip_client_406_is_a_plain_http_error_not_a_counter_offer() {
 fn whip_client_409_is_a_plain_http_error_not_no_publisher() {
     let mut client = WhipClient::new(webrtc_runtime::session::client::WebRtcClientConfig::new(
         endpoint(),
+        crate::AUTH_BOUNDS,
     ));
     let _ = client.offer(SDP_OFFER.to_vec()).unwrap();
     let err = client
@@ -595,6 +603,7 @@ fn whip_client_409_is_a_plain_http_error_not_no_publisher() {
 fn established_client() -> WhipClient {
     let mut client = WhipClient::new(webrtc_runtime::session::client::WebRtcClientConfig::new(
         endpoint(),
+        crate::AUTH_BOUNDS,
     ));
     let _ = client.offer(SDP_OFFER.to_vec()).unwrap();
     let _ = client

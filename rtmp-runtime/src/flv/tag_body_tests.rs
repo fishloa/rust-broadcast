@@ -8,7 +8,7 @@ use broadcast_core::{Parse, Serialize};
 use crate::RtmpError;
 use crate::amf0::{Amf0Value, amf0_parse_values};
 use crate::flv::{
-    AacPacketType, AudioTagHeader, AvcPacketType, CodecId, FrameType, OnMetadata, OnMetadataTrack,
+    AacPacketType, AudioTagHeader, AvcPacketType, CodecId, FrameType, OnMetadata, PublishTrack,
     SET_DATA_FRAME, SoundFormat, SoundRate, SoundSize, SoundType, VideoTagHeader,
 };
 
@@ -261,13 +261,15 @@ fn a_damaged_body_is_not_interpretation() {
 #[test]
 fn the_built_body_states_the_tracks_it_was_given() {
     let tracks = [
-        OnMetadataTrack::Video {
+        PublishTrack::Video {
             width: 320,
             height: 240,
+            avc_config: Vec::new(),
         },
-        OnMetadataTrack::Audio {
+        PublishTrack::Audio {
             sample_rate: 44_100,
             channel_count: 1,
+            asc: Vec::new(),
         },
     ];
     let meta = OnMetadata::new(&tracks, Some(3.099)).expect("builds");
@@ -294,9 +296,10 @@ fn a_metadata_without_a_carriable_track_is_refused() {
 
 #[test]
 fn a_session_body_keeps_the_source_bytes_and_the_file_size() {
-    let tracks = [OnMetadataTrack::Video {
+    let tracks = [PublishTrack::Video {
         width: 320,
         height: 240,
+        avc_config: Vec::new(),
     }];
     let meta = OnMetadata::with_session(&tracks, Some(3.099), Some(FLV_AV_METADATA), Some(62_474))
         .expect("builds");
@@ -388,9 +391,10 @@ fn on_metadata_serialises_its_retained_body_and_a_stated_file_size() {
     assert_eq!(parsed.width(), Some(320));
     assert_eq!(parsed.try_to_bytes().expect("serialises"), object_form);
 
-    let tracks = [OnMetadataTrack::Video {
+    let tracks = [PublishTrack::Video {
         width: 320,
         height: 240,
+        avc_config: Vec::new(),
     }];
     let built = OnMetadata::with_session(&tracks, None, None, Some(62_474)).expect("builds");
     let reparsed =

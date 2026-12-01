@@ -21,3 +21,4 @@ pub mod whep;
 pub mod whip;
 
 pub use error::{AuthFailure, Error};
+pub use session_common::AuthBounds;

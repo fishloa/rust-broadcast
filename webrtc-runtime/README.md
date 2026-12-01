@@ -47,7 +47,7 @@ use webrtc_runtime::whip::server::{Event as ServerEvent, WhipSession};
 
 let endpoint = url::Url::parse("https://whip.example.com/pub").unwrap();
 let session_url = url::Url::parse("https://whip.example.com/session/abc123").unwrap();
-let mut client = WhipClient::new(webrtc_runtime::session::client::WebRtcClientConfig::new(endpoint).with_credentials(broadcast_auth::Credentials::Bearer { token: "token".into() }));
+let mut client = WhipClient::new(webrtc_runtime::session::client::WebRtcClientConfig::new(endpoint, webrtc_runtime::AuthBounds { max_replays: 1, limits: broadcast_auth::AuthLimits { max_cookie_bytes: 4096, max_cookies: 8, max_path_bytes: 1024, max_header_bytes: 8192, max_challenges: 8 } }).with_credentials(broadcast_auth::Credentials::Bearer { token: "token".into() }));
 let mut session = WhipSession::new(session_url);
 
 // 1. The client builds the POST; the server resource reads the offer.

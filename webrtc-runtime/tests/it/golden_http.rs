@@ -112,12 +112,14 @@ fn whip_whep_http_output_is_byte_identical_to_golden() {
         let mut c = WhipClient::new(match token {
             Some(t) => webrtc_runtime::session::client::WebRtcClientConfig::new(
                 url::Url::parse(URL).expect("endpoint"),
+                crate::AUTH_BOUNDS,
             )
             .with_credentials(broadcast_auth::Credentials::Bearer {
                 token: t.to_string(),
             }),
             None => webrtc_runtime::session::client::WebRtcClientConfig::new(
                 url::Url::parse(URL).expect("endpoint"),
+                crate::AUTH_BOUNDS,
             ),
         });
         req!(
@@ -168,6 +170,7 @@ fn whip_whep_http_output_is_byte_identical_to_golden() {
     let mut p = WhepPlayer::new(
         webrtc_runtime::session::client::WebRtcClientConfig::new(
             url::Url::parse(URL).expect("endpoint"),
+            crate::AUTH_BOUNDS,
         )
         .with_credentials(broadcast_auth::Credentials::Bearer {
             token: "tok3n".into(),
