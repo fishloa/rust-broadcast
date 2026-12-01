@@ -7,8 +7,8 @@
 extern crate alloc;
 
 pub mod client;
-#[cfg(feature = "std")]
-#[cfg_attr(docsrs, doc(cfg(feature = "std")))]
+#[cfg(feature = "server")]
+#[cfg_attr(docsrs, doc(cfg(feature = "server")))]
 pub mod server;
 
 /// The RFC this crate's client behaviour implements against.

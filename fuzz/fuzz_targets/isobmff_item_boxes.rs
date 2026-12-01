@@ -1,12 +1,8 @@
 #![no_main]
 
 use broadcast_core::{Parse, Serialize};
+use isobmff::ItemType;
 use isobmff::image::{DerivedImage, ItemProperty};
-use isobmff::item::{
-    BrandProperty, EntityToGroupBox, GroupsListBox, HandlerProperty, ItemDataBox, ItemInfoBox,
-    ItemInfoEntry, ItemLocationBox, ItemPropertiesBox, ItemProtectionBox, ItemReferenceBox,
-    PrimaryItemBox,
-};
 use isobmff::image_derived::{ColourFormatEnhancement, ToneMapImage};
 use isobmff::image_props::{
     AccessibilityTextProperty, AutoExposureProperty, CameraExtrinsicMatrixProperty,
@@ -20,7 +16,11 @@ use isobmff::image_props::{
     SuggestedTransitionPeriodProperty, TargetOutputLayerSetProperty, UserDescriptionProperty,
     WhiteBalanceProperty, WipeTransitionEffectProperty, ZoomTransitionEffectProperty,
 };
-use isobmff::ItemType;
+use isobmff::item::{
+    BrandProperty, EntityToGroupBox, GroupsListBox, HandlerProperty, ItemDataBox, ItemInfoBox,
+    ItemInfoEntry, ItemLocationBox, ItemPropertiesBox, ItemProtectionBox, ItemReferenceBox,
+    PrimaryItemBox,
+};
 use libfuzzer_sys::fuzz_target;
 
 macro_rules! round_trip {
@@ -31,7 +31,10 @@ macro_rules! round_trip {
             assert_eq!(written, bytes.len());
             let again = match <$ty as Parse>::parse(&bytes) {
                 Ok(again) => again,
-                Err(err) => panic!("{}: re-parse {err}: value {value:?} bytes {bytes:?}", stringify!($ty)),
+                Err(err) => panic!(
+                    "{}: re-parse {err}: value {value:?} bytes {bytes:?}",
+                    stringify!($ty)
+                ),
             };
             assert_eq!(again, value, "{}", stringify!($ty));
         }

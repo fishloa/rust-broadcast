@@ -23,7 +23,9 @@ fn uuid(usertype: &[u8; 16], body: &[u8]) -> Vec<u8> {
 
 fn same<T: Serialize<Error = isobmff::Error>>(value: &T, bytes: &[u8]) {
     let mut out = vec![0u8; value.serialized_len()];
-    let n = value.serialize_into(&mut out).expect("a parsed box serializes");
+    let n = value
+        .serialize_into(&mut out)
+        .expect("a parsed box serializes");
     assert_eq!(&out[..n], bytes, "a parsed box writes back to its bytes");
 }
 

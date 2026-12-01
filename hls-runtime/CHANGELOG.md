@@ -7,6 +7,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- The client's bounds are the caller's (#4387, #4370, #4371, #4368): `HlsClientConfig::new(url, max_queued_output_bytes, limits, bounds)` takes the parser `Limits` and a `ClientBounds` (pending keyed and demux bytes, queued errors, init slots, init size, remembered diagnostics, reload ceiling and divisor, demux piece size), none with a default; `HlsClient`'s `MAX_PENDING_*`, `MAX_INIT_SLOTS`, `MAX_RELOAD_WAIT_MS`, `RELOAD_WAIT_DIVISOR` and `DEMUX_FEED_BYTES` constants are deleted. A Media Initialization Section over `max_init_bytes` is refused as `Error::ResourceTooLarge`.
+- `media-plane` is no longer linked by a client build (#4438): the origin engine (`server`) is behind the new `server` feature, which `std` does not enable. Enable `server` to use `hls_runtime::server`. The `origin_playlist` and `client_stepping` examples require it.
+- The origin engine reads no clock (#4431, #4387): `HlsOriginConfig::new` takes the per-origin `instance` token and `max_cached_renders` (the render-cache bound, `0` caches nothing); `HlsOriginConfig::with_instance`, the wall-clock `next_instance_token`, the `MAX_CACHED_RENDERS` constant and `server::BLOCKING_RELOAD_TIMEOUT` are deleted, and `playlist_reload_timeout(origin, floor)` takes the floor from the caller. `tests/it/no_clock_guard.rs` pins that no clock is read.
+
 ### Added
 
 - `server::resource`: the dynamic resource filenames, parsed and built in one
@@ -115,6 +121,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A classic TS segment is demuxed in pieces of `ClientBounds::demux_feed_bytes`, drained between pieces, instead of fed whole (#4368). A segment's samples now arrive as several `Output::Samples` batches when it is larger than one piece.
+- The memory of already-reported playlist diagnostics holds an eight-byte digest per diagnostic, never the line text, and is cleared when it reaches `max_reported_diagnostics` (#4370).
 - A master playlist none of whose variants has a usable URI returned `Error::NoSuchVariant` until the shared selection model went in, and then panicked on an empty list. It is `Error::NoSuchVariant` again (found by the `hls_client_feed` fuzz target).
 - A damaged segment reaches the player as exactly one report: the
   streaming MP4 reader's own `DemuxEvent::Damage`, forwarded as it arrived,

@@ -76,6 +76,7 @@ impl MockAuthScheme {
                 password,
                 realm,
                 crate::config::DEFAULT_DIGEST_LIMITS,
+                jiff::Timestamp::now,
             )
             .expect("OS random source"),
             MockAuthScheme::Bearer { token } => {

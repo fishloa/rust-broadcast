@@ -116,8 +116,8 @@ fn ts_to_cmaf_end_to_end() {
     // ---- Phase 1: Demux TS → PES -------------------------------------------
     type PesBuf = Vec<u8>;
 
-    let mut vid_assembler = PesAssembler::new();
-    let mut aud_assembler = PesAssembler::new();
+    let mut vid_assembler = PesAssembler::new(1 << 24);
+    let mut aud_assembler = PesAssembler::new(1 << 24);
     let mut vid_pes_bufs: Vec<(PesBuf, u64, Option<u64>)> = Vec::new(); // (buf, pts, dts)
     let mut aud_pes_bufs: Vec<PesBuf> = Vec::new();
 

@@ -7,6 +7,7 @@ All notable changes to dash-runtime will be documented in this file.
 ### Breaking
 
 - `PullLimits::isobmff_limits` and `DashifIngestConfig::isobmff_limits` carry the ISO BMFF reader's caps (default `DEFAULT_ISOBMFF_LIMITS`, today's values, until `Default` is removed here) (#4377).
+- `media-plane` is no longer linked by a client build (#4438): `server` and `ingest::session` (the DASH-IF ingest session) are behind the new `server` feature, off by default.
 - `DashClientConfig::new` takes the required `max_queued_output_bytes: NonZeroUsize` (no default): once the queued output reaches it `poll` issues no fetch and `next_wake` is `None` until `next_output` drains it; the queue exceeds it by at most `max_inflight_segments` bodies of `max_segment_bytes`. `DashClient::queued_output_bytes`/`output_backlogged` report it (#4367).
 - An `https` MPD no longer makes the client fetch an `http` URL (BaseURL, segment, `Location`, `UTCTiming`, a redirect's final URL): the Representation is dropped with the new `DropCause::SchemeDowngrade`, as HLS and Smooth refuse a downgrade. `DashConfig::allow_scheme_downgrade` (default `false`) opts back in. `Location` and `UTCTiming` references also go through the control-character check (#4430).
 - Video selection filters and picks through `broadcast_common::abr::allowed`/`choose_variant`, as HLS and Smooth do: a Representation declaring no `@codecs` is admitted (it cannot be proven unsupported), every codec entry of a Representation must match a `supported_codecs` prefix (not any one), `Some(vec![])` admits only a Representation with no codecs, and a bandwidth tie keeps the first Representation (#4397).
@@ -100,6 +101,7 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Fixed
 
+- The reported `SegmentTimeline` gaps are forgotten once a representation's plan no longer carries them, so a standing gap in a sliding live window keeps one key instead of adding one per refresh (#4373).
 - A damaged media segment reaches the player as exactly one report: the
   streaming MP4 reader's own `DemuxEvent::Damage`, forwarded as it arrived,
   instead of that report plus one derived from the demuxer's degradation
@@ -113,6 +115,7 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Changed
 
+- The cross-origin pin uses `broadcast_common::url_ref::same_origin` (RFC 6454 origin equality) instead of its own scheme, host and port comparison (#4437); for the http and https URLs the pin sees the two agree.
 - The ingest session's test MPDs render from a summary log, matching the
   packager's new sample-free shape.
 - The client demuxes each Representation through one long-lived streaming MP4 stage (`transmux::mp4_demux::Mp4Demux`) that is fed the Initialization Segment once and then each media segment in turn, instead of a fresh whole-input demux of `init ++ segment` per segment. The init is parsed once and no init-plus-segment buffer is allocated per segment; a damaged segment costs only itself, and a segment the reader refuses leaves the following segments playable. The `ingest` session (`DashifIngestSession`) demuxes through the same per-Representation stage. Outputs are unchanged.

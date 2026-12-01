@@ -6,6 +6,7 @@ All notable changes to this crate will be documented in this file.
 
 ### Breaking
 
+- `compound::RistPadding` is gone: the report, SDES and Generic NACK sub-packets keep their padding through `rtp_packet::rtcp::RtcpPadding`, and the SR/RR padding rewrite is deleted; the public `report_padding` and `UnknownPacket::padding` fields keep their `Vec<u8>` fill (#4435).
 - `GenericNack` and `NackFci` (and the `PT_RTPFB` / `FMT_GENERIC_NACK` constants) are gone: use `rtp_packet::rtcp::{GenericNack, NackFci, PT_RTPFB, FMT_GENERIC_NACK}` (#4245). The fields are `sender_ssrc` / `media_ssrc` (`Ssrc`), `entries` and `padding: Option<RtcpPadding>`; `GenericNack::parse` and `serialize_into` return `rtp_packet::rtcp::Error` (`InvalidFmt`, `InvalidPacketType`, `InvalidPaddingCount`, `InvalidValue` for the version and length). `RistReceiverCompound::nacks` holds the `rtp-packet` type.
 - `Error::Rtcp` is no longer a `#[from]` conversion: `From<rtp_packet::rtcp::Error>` maps the kinds rist distinguished (version, FMT, packet type, padding count, short buffers) onto their own variants.
 - The RTCP common header, its masks and padding-count code are `rtp_packet::rtcp::CommonHeader`, which Range NACK, RTT Echo and the compounds are built on.

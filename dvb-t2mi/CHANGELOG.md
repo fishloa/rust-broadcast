@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- The T2-MI packet and L1-pre CRC seal and check go through `broadcast_common::crc32_mpeg2::{seal, verify}` (#4408).
 - `ts::PacketReassembler::feed_with_continuity` discards a legally repeated TS packet; the pump uses it instead of a private copy of the rule (#4402).
 
 ### Changed

@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use broadcast_common::clock33::{WRAP_33BIT, unwrap_delta};
 use broadcast_common::{Demand, Stage, Timestamp};
+use broadcast_matroska::{LimitValues, Limits};
 use bytes::Bytes;
 use transmux::TsDemuxLimits;
 use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
@@ -152,6 +153,35 @@ pub struct FileStreamLimits {
     pub ps: PsDemuxLimits,
 }
 
+const MKV_MAX_DEPTH: u32 = 32;
+const MKV_MAX_ELEMENT_BYTES: u64 = 256 * 1024 * 1024;
+const MKV_MAX_CHILDREN: u32 = 1_000_000;
+const MKV_MAX_MASTER_BYTES: u64 = 16 * 1024 * 1024;
+const MKV_MAX_TRACKS: u32 = 256;
+const MKV_MAX_LACE_FRAMES: u32 = 256;
+const MKV_MAX_CUES: u32 = 1_000_000;
+const MKV_MAX_CLUSTERS: u32 = 1_000_000;
+const MKV_MAX_BLOCK_HEADER_BYTES: u64 = 64 * 1024;
+const MKV_MAX_READ_BYTES: u64 = 1024 * 1024;
+const MKV_MAX_RESYNC_BYTES: u64 = 1024 * 1024;
+
+/// Default Matroska hostile-input caps of [`FileStreamLimits::matroska`].
+fn matroska_limits() -> Limits {
+    Limits::new(LimitValues {
+        max_depth: MKV_MAX_DEPTH,
+        max_element_bytes: MKV_MAX_ELEMENT_BYTES,
+        max_children: MKV_MAX_CHILDREN,
+        max_master_bytes: MKV_MAX_MASTER_BYTES,
+        max_tracks: MKV_MAX_TRACKS,
+        max_lace_frames: MKV_MAX_LACE_FRAMES,
+        max_cues: MKV_MAX_CUES,
+        max_clusters: MKV_MAX_CLUSTERS,
+        max_block_header_bytes: MKV_MAX_BLOCK_HEADER_BYTES,
+        max_read_bytes: MKV_MAX_READ_BYTES,
+        max_resync_bytes: MKV_MAX_RESYNC_BYTES,
+    })
+}
+
 impl FileStreamLimits {
     /// The limits with the MP4 stage's policy (hostile-input caps included)
     /// supplied by the caller and every other field at the default its
@@ -166,7 +196,7 @@ impl FileStreamLimits {
             start_window_bytes: DEFAULT_START_WINDOW_BYTES,
             pts_window: DEFAULT_PTS_WINDOW,
             mp4,
-            matroska: MatroskaDemuxConfig::new(DEFAULT_MATROSKA_MAX_HELD_BYTES),
+            matroska: MatroskaDemuxConfig::new(matroska_limits(), DEFAULT_MATROSKA_MAX_HELD_BYTES),
             ps: DEFAULT_PS_LIMITS,
             ts: DEFAULT_TS_LIMITS,
         }

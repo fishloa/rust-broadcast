@@ -36,6 +36,7 @@ caption-convert  = { path = "../caption-convert", version = "0.8.0", optional = 
 dvb-si           = { path = "../dvb-si", version = "16.0.0", optional = true, default-features = false, features = ["std"] }
 container-probe  = { path = "../container-probe", version = "0.6.0", optional = true }
 broadcast-hls     = { path = "../broadcast-hls", version = "0.9.0", optional = true, default-features = false }
+broadcast-matroska = { path = "../broadcast-matroska", version = "0.1.0", optional = true, default-features = false }
 
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }
@@ -56,7 +57,7 @@ default = ["std"]
 # The `ts_session::test_support` helpers (muxed TS bytes, configs) for a host's tests: a
 # `[dev-dependencies]` feature, not for production builds.
 test-support = ["std"]
-std     = ["broadcast-common/std", "broadcast-core/std", "thiserror/std", "dep:transmux", "transmux/std", "transmux/flv", "transmux/ps", "transmux/matroska", "transmux/hls", "transmux/captions", "dep:isobmff", "isobmff/std", "dep:timed-metadata", "dep:event-listener", "dep:parking_lot", "dep:container-probe", "dep:caption-convert", "dep:dvb-si", "dep:tracing", "dep:broadcast-hls"]
+std     = ["broadcast-common/std", "broadcast-core/std", "thiserror/std", "dep:transmux", "transmux/std", "transmux/flv", "transmux/ps", "transmux/matroska", "transmux/hls", "transmux/captions", "dep:isobmff", "isobmff/std", "dep:timed-metadata", "dep:event-listener", "dep:parking_lot", "dep:container-probe", "dep:caption-convert", "dep:dvb-si", "dep:tracing", "dep:broadcast-hls", "dep:broadcast-matroska", "broadcast-matroska/std"]
 
 [package.metadata.docs.rs]
 # `all-features = true` alone is not enough here: this crate's `std` feature

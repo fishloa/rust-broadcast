@@ -1,13 +1,9 @@
 #![no_main]
 
-use libfuzzer_sys::fuzz_target;
+use broadcast_bitstream::NalCodec;
 use broadcast_bitstream::sps::{decode_avc_slice_sps, decode_hevc_interlace_sps};
-use broadcast_bitstream::{
-    NalCodec,
-};
-use transmux::{
-    LiveJoin, Sample,
-};
+use libfuzzer_sys::fuzz_target;
+use transmux::{LiveJoin, Sample};
 
 // Fuzz the interlace-facts SPS walkers (H.264 VUI/HRD, H.265 inter-RPS + VUI,
 // #1162 R3) and the live-join state machine (R4, SEI/NAL scanning) on

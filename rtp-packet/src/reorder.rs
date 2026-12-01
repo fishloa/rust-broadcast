@@ -11,6 +11,9 @@
 //! reported as.
 
 use alloc::collections::BTreeMap;
+use broadcast_common::modular::Modulus;
+
+const SEQ_SPACE: Modulus = Modulus::new::<{ u16::BITS }>();
 
 /// What [`ReorderBuffer::skip_to`] gave up on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,10 +92,16 @@ impl<T> ReorderBuffer<T> {
     }
 
     /// How far `seq` lies ahead of the expected one, negative when behind
-    /// (RFC 3550 §A.1's signed 16-bit wrapping distance).
+    /// (RFC 3550 §A.1's signed 16-bit wrapping distance; exactly half the
+    /// space away counts as behind).
     #[must_use]
     pub fn distance(&self, seq: u16) -> i64 {
-        i64::from(seq.wrapping_sub(self.next_seq) as i16)
+        let ahead = SEQ_SPACE.signed(u64::from(self.next_seq), u64::from(seq));
+        if SEQ_SPACE.is_tie(u64::from(seq), u64::from(self.next_seq)) {
+            -ahead
+        } else {
+            ahead
+        }
     }
 
     /// Account for the expected packet having been delivered.

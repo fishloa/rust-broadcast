@@ -218,10 +218,11 @@ impl<'a> ElementIter<'a> {
             id: header.id().value(),
         })?;
         if payload_len > self.limits.max_element_bytes() {
-            return Err(Error::LimitExceeded {
-                limit: "max_element_bytes",
+            return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
+                what: "max_element_bytes",
+                limit: self.limits.max_element_bytes(),
                 value: payload_len,
-            });
+            }));
         }
         let available = rest.len().saturating_sub(header_len);
         let declared = usize::try_from(payload_len).unwrap_or(usize::MAX);
@@ -286,7 +287,7 @@ mod tests {
         bytes.push(1);
         bytes.extend_from_slice(&header(0x4282, 4));
         bytes.extend_from_slice(b"webm");
-        let mut walker = ElementIter::new(&bytes, Limits::new());
+        let mut walker = ElementIter::new(&bytes, crate::limits::test_limits());
         let first = walker.next().unwrap().unwrap();
         assert_eq!(first.header().id().value(), 0x4286);
         assert_eq!(first.data(), &[1]);
@@ -299,7 +300,7 @@ mod tests {
     #[test]
     fn walker_refuses_an_unknown_size() {
         let bytes = [0x18u8, 0x53, 0x80, 0x67, 0xFF];
-        let mut walker = ElementIter::new(&bytes, Limits::new());
+        let mut walker = ElementIter::new(&bytes, crate::limits::test_limits());
         assert_eq!(
             walker.next().unwrap(),
             Err(Error::UnknownSizeNotAllowed { id: 0x1853_8067 })
@@ -309,7 +310,7 @@ mod tests {
     #[test]
     fn walker_refuses_an_element_past_its_parent() {
         let bytes = [0x42u8, 0x86, 0x88, 0x00];
-        let mut walker = ElementIter::new(&bytes, Limits::new());
+        let mut walker = ElementIter::new(&bytes, crate::limits::test_limits());
         assert_eq!(
             walker.next().unwrap(),
             Err(Error::ElementOverruns {
@@ -323,14 +324,15 @@ mod tests {
     #[test]
     fn walker_honours_the_element_cap() {
         let bytes = [0x42u8, 0x86, 0x88, 0x00];
-        let limits = Limits::new().with_max_element_bytes(4);
+        let limits = crate::limits::test_limits().with_max_element_bytes(4);
         let mut walker = ElementIter::new(&bytes, limits);
         assert_eq!(
             walker.next().unwrap(),
-            Err(Error::LimitExceeded {
-                limit: "max_element_bytes",
+            Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
+                what: "max_element_bytes",
+                limit: 4,
                 value: 8,
-            })
+            }))
         );
     }
 }

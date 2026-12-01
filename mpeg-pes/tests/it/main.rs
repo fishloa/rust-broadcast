@@ -1,3 +1,4 @@
+mod assembler_cap;
 mod assembler_state;
 mod fixture_pes;
 mod fixture_pes_extension;

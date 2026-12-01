@@ -57,7 +57,7 @@ fn main() {
         )
     });
 
-    let mut asm = PesAssembler::new();
+    let mut asm = PesAssembler::new(1 << 24);
     let mut tally = Tally::default();
     let mut reader = io::BufReader::with_capacity(READ_CHUNK_LEN, file);
     let mut packet = [0u8; PKT];

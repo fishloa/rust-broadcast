@@ -94,7 +94,8 @@ fuzz_target!(|data: &[u8]| {
             let _ = isobmff::sample_entries::BitRateBox::parse(&boxed(*b"btrt", body));
         }
         16 => {
-            let _ = isobmff::sample_tables_extra::ShadowSyncSampleBox::parse(&boxed(*b"stsh", body));
+            let _ =
+                isobmff::sample_tables_extra::ShadowSyncSampleBox::parse(&boxed(*b"stsh", body));
         }
         17 => {
             let _ = isobmff::movie_fragment::RedundantSampleOriginalTimingBox::parse(&boxed(

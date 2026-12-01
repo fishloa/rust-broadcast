@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The file-input Matroska stage reads under the origin's own stated caps; `broadcast-matroska` no longer supplies any (#4385).
+
 ### Fixed
 
 - A range reply slices the source `Bytes` instead of copying the span (#4469).

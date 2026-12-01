@@ -45,9 +45,10 @@ fn origin_fmp4(cap: usize) -> (Arc<Trunk>, HlsOrigin, SegmentWriter) {
             Arc::clone(&trunk),
             core::time::Duration::from_secs(4),
             nz(3),
+            7,
+            16,
         )
         .with_low_latency(Duration::from_millis(500))
-        .with_instance(7)
         .with_declared_bandwidth_bps(5_000_000),
     )
     .expect("origin");
@@ -180,8 +181,9 @@ fn iframe_master_audio_only_omitted() {
             Arc::clone(&trunk),
             core::time::Duration::from_secs(4),
             nz(3),
+            7,
+            16,
         )
-        .with_instance(7)
         .with_declared_bandwidth_bps(5_000_000),
     )
     .expect("origin");

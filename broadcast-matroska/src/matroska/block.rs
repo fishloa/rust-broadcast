@@ -359,10 +359,11 @@ impl LaceHeader {
             });
         }
         if count > max_frames {
-            return Err(Error::LimitExceeded {
-                limit: "max_lace_frames",
+            return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
+                what: "max_lace_frames",
+                limit: u64::try_from(max_frames).unwrap_or(u64::MAX),
                 value: u64::try_from(count).unwrap_or(u64::MAX),
-            });
+            }));
         }
         match kind {
             LacingKind::Xiph => {
@@ -1120,11 +1121,6 @@ mod tests {
     /// webm_demux's `a_full_lace_count_is_accepted_and_the_cap_is_the_format_maximum`.
     #[test]
     fn a_full_lace_count_is_accepted_and_the_cap_is_the_format_maximum() {
-        assert_eq!(
-            crate::limits::DEFAULT_MAX_LACE_FRAMES,
-            u32::from(u8::MAX) + 1,
-            "the cap is the format's own maximum frame count"
-        );
         let mut rest = alloc::vec![0xFFu8];
         rest.extend(::core::iter::repeat_n(0xAAu8, 256));
         let header = lace(&rest, LacingKind::Fixed).expect("256 fixed frames");

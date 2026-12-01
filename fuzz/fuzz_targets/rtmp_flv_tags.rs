@@ -3,8 +3,8 @@
 use broadcast_core::{Parse, Serialize};
 use libfuzzer_sys::fuzz_target;
 use rtmp_runtime::flv::{
-    AudioTagHeader, FlvHeader, FlvTag, OnMetadata, VideoTagHeader, publish_open, strip_set_data_frame,
-    tags,
+    AudioTagHeader, FlvHeader, FlvTag, OnMetadata, VideoTagHeader, publish_open,
+    strip_set_data_frame, tags,
 };
 
 /// The bytes after `body` as a slice, ended at the first zero byte so one

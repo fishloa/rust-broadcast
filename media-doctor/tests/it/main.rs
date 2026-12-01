@@ -13,6 +13,7 @@ mod hls_validator_fixture;
 mod integration;
 mod moov_compressed;
 mod mp4_report_digest;
+mod owned_spec_numbers;
 mod pcr_fixture;
 #[cfg(all(feature = "cli", feature = "motion-imagery-metadata"))]
 mod plugin_payload;

@@ -57,7 +57,9 @@ fn damage(data: &[u8]) -> Vec<u8> {
         2 => {
             let mut noise = seed;
             for byte in &mut out[offset..end] {
-                noise = noise.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                noise = noise
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1);
                 *byte = (noise >> 33) as u8;
             }
         }
@@ -114,7 +116,10 @@ fn drive(data: &[u8]) {
                 let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
                 if let Err(error) = reader.supply(range.offset, data.get(start..end).unwrap_or(&[]))
                 {
-                    assert!(allowed(&error), "a supply error must be structural: {error:?}");
+                    assert!(
+                        allowed(&error),
+                        "a supply error must be structural: {error:?}"
+                    );
                     return;
                 }
             }

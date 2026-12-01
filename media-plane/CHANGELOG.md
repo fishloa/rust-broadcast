@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `FileStreamLimits::default()` states the Matroska caps itself now that `broadcast-matroska` supplies none (#4385).
+
 ### Fixed
 
 - A finished TS-HLS segment reaches the trunk as the segmenter's shared `Bytes` instead of a copy (#4363).

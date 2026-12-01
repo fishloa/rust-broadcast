@@ -392,6 +392,7 @@ dependencies = [
  "test-fixtures",
  "thiserror 2.0.21",
  "url",
+ "workspace-guards",
  "zeroize",
 ]
 
@@ -405,6 +406,7 @@ dependencies = [
  "mpeg-pes",
  "mpeg-ts",
  "serde",
+ "test-alloc",
  "test-fixtures",
  "test-harness",
  "thiserror 2.0.21",
@@ -1774,6 +1776,7 @@ dependencies = [
  "timed-metadata",
  "transmux",
  "url",
+ "workspace-guards",
 ]
 
 [[package]]
@@ -2405,6 +2408,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "broadcast-hls",
+ "broadcast-matroska",
  "bytes",
  "caption-convert",
  "container-probe",
@@ -2572,6 +2576,7 @@ dependencies = [
  "broadcast-core",
  "broadcast-dash",
  "broadcast-hls",
+ "broadcast-matroska",
  "broadcast-smooth",
  "bytes",
  "container-probe",
@@ -4170,6 +4175,7 @@ dependencies = [
  "broadcast-bitstream",
  "broadcast-common",
  "broadcast-core",
+ "broadcast-matroska",
  "dash-runtime",
  "headers",
  "isobmff",
@@ -4806,6 +4812,7 @@ dependencies = [
  "headers",
  "hmac 0.13.0",
  "http",
+ "jiff",
  "rtc-dtls",
  "rtc-ice",
  "rtc-shared",

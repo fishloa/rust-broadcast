@@ -261,9 +261,7 @@ impl LiveJoin {
             iter_length_prefixed_nals_with(data, CANONICAL_LENGTH_SIZE).ok()?;
             Some(alloc::borrow::Cow::Borrowed(data))
         } else {
-            normalise_nal_length_size(data, self.length_size)
-                .ok()
-                .map(alloc::borrow::Cow::Owned)
+            normalise_nal_length_size(data, self.length_size).ok()
         }
     }
 }

@@ -245,9 +245,19 @@ impl SpsTracker {
     /// [`ActivationOutcome::Unknown`]).
     ///
     pub fn observe(&mut self, au: &[u8]) -> ActivationOutcome {
+        self.observe_nals(iter_annexb_nals(au))
+    }
+
+    /// Fold one access unit given as its NAL units (each with its NAL header
+    /// octet and no start code or length prefix), so a length-prefixed sample
+    /// is observed without being rewritten into Annex B first.
+    pub fn observe_nals<'a>(
+        &mut self,
+        nals: impl IntoIterator<Item = &'a [u8]>,
+    ) -> ActivationOutcome {
         let mut activation = Activation::default();
         let mut slice_pps: Vec<Option<u8>> = Vec::new();
-        for nal in iter_annexb_nals(au) {
+        for nal in nals {
             match self.codec {
                 TrackCodec::Avc => self.observe_avc_nal(nal, &mut slice_pps, &mut activation),
                 TrackCodec::Hevc => self.observe_hevc_nal(nal, &mut slice_pps, &mut activation),
@@ -938,5 +948,78 @@ mod tests {
         assert!(!*random_access, "a CRA does not begin a CVS here");
         let g = display.geometry.as_ref().expect("geometry");
         assert_eq!((g.coded_width, g.coded_height), (192, 108));
+    }
+}
+
+#[cfg(test)]
+mod observe_nals_alloc {
+    use super::*;
+    use test_alloc::ThreadCounting;
+
+    #[global_allocator]
+    static ALLOC: ThreadCounting = ThreadCounting::new();
+
+    const SLICE_BYTES: usize = 4 * 1024 * 1024;
+    const SLICE_HEADER: u8 = 0x41;
+    const NO_COPY_BOUND: usize = 64 * 1024;
+
+    #[test]
+    fn tagging_a_length_prefixed_sample_copies_no_picture_data() {
+        use crate::ir::{CodecConfig, Sample};
+        use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
+
+        let record = AVCDecoderConfigurationRecord {
+            configuration_version: 1,
+            profile_indication: 66,
+            profile_compatibility: 0,
+            level_indication: 30,
+            length_size_minus_one: 3,
+            sps: alloc::vec![isobmff::AvcSps(alloc::vec![0x67, 0x42, 0xc0, 0x1e])],
+            pps: alloc::vec![isobmff::AvcPps(alloc::vec![0x68, 0xce, 0x3c, 0x80])],
+            chroma_format: None,
+            bit_depth_luma_minus8: None,
+            bit_depth_chroma_minus8: None,
+            sps_ext: alloc::vec![],
+        };
+        let config = CodecConfig::Avc {
+            config: AVCConfigurationBox::new(record),
+            width: 16,
+            height: 16,
+        };
+        let mut tagger =
+            crate::media::InbandDisplayTagger::new(&config, &[]).expect("an AVC tagger");
+        let mut data = alloc::vec![0xABu8; SLICE_BYTES + 4];
+        data[..4].copy_from_slice(&(SLICE_BYTES as u32).to_be_bytes());
+        data[4] = SLICE_HEADER;
+        let mut sample = Sample {
+            data: data.into(),
+            timing: None,
+            flags: crate::ir::SampleFlags::new(true),
+            provenance: None,
+            display: None,
+            protection: None,
+            trim: crate::ir::SampleTrim::NONE,
+        };
+        let (_, snapshot) = ThreadCounting::measure(|| tagger.tag(&mut sample));
+        assert!(
+            snapshot.bytes <= NO_COPY_BOUND,
+            "{} bytes allocated tagging a {SLICE_BYTES}-byte slice",
+            snapshot.bytes
+        );
+    }
+
+    #[test]
+    fn observing_a_nal_list_copies_no_picture_data() {
+        let mut slice = alloc::vec![0xABu8; SLICE_BYTES];
+        slice[0] = SLICE_HEADER;
+        let mut tracker = SpsTracker::new(TrackCodec::Avc);
+        let (_, snapshot) = ThreadCounting::measure(|| {
+            let _ = tracker.observe_nals([slice.as_slice()]);
+        });
+        assert!(
+            snapshot.bytes <= NO_COPY_BOUND,
+            "{} bytes allocated observing a {SLICE_BYTES}-byte NAL",
+            snapshot.bytes
+        );
     }
 }

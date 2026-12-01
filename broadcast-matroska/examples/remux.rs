@@ -10,16 +10,33 @@ use std::io::{Seek, SeekFrom, Write as _};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
-use broadcast_matroska::Limits;
 use broadcast_matroska::driver::{DriverStep, FileReader};
 use broadcast_matroska::reader::Mode;
 use broadcast_matroska::writer::{
     BlockFlags, InfoSpec, Layout, TrackSpec, Write, Writer, info_element, tracks_element,
 };
+use broadcast_matroska::{LimitValues, Limits};
 
 /// The `Cluster` span this example chooses: Matroska players handle a five
 /// second span well. A library never picks this.
 const CLUSTER_SPAN_MS: u64 = 5_000;
+
+/// The caps this example reads under: its own choice, not a library default.
+fn limits() -> Limits {
+    Limits::new(LimitValues {
+        max_depth: 32,
+        max_element_bytes: 256 << 20,
+        max_children: 1_000_000,
+        max_master_bytes: 16 << 20,
+        max_tracks: 256,
+        max_lace_frames: 256,
+        max_cues: 1_000_000,
+        max_clusters: 1_000_000,
+        max_block_header_bytes: 64 << 10,
+        max_read_bytes: 1 << 20,
+        max_resync_bytes: 1 << 20,
+    })
+}
 
 fn main() -> ExitCode {
     let (Some(input), Some(output)) = (std::env::args().nth(1), std::env::args().nth(2)) else {
@@ -37,7 +54,7 @@ fn main() -> ExitCode {
 
 fn run(input: &str, output: &str) -> Result<(), Box<dyn std::error::Error>> {
     let source = File::open(input)?;
-    let mut reader = FileReader::new(source, Mode::Strict, Limits::new())?;
+    let mut reader = FileReader::new(source, Mode::Strict, limits())?;
     let mut info = None;
     let mut tracks: Vec<OwnedTrack> = Vec::new();
     let mut frames = Vec::new();

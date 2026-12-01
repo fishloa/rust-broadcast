@@ -44,7 +44,8 @@ quick-xml        = { workspace = true }
 
 [features]
 default = ["std"]
-std = ["broadcast-common/std", "broadcast-core/std", "broadcast-smooth/std", "transmux/std", "isobmff/std", "thiserror/std", "media-plane/std", "dep:bytes"]
+std = ["broadcast-common/std", "broadcast-core/std", "broadcast-smooth/std", "transmux/std", "isobmff/std", "thiserror/std", "dep:bytes"]
+server = ["std", "dep:media-plane", "media-plane/std"]
 
 [lints]
 workspace = true
