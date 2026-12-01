@@ -75,7 +75,7 @@ const FREQUENCY_96000: u8 = 1;
 ///
 /// A value outside every assigned range is [`Self::Reserved`], carrying the
 /// byte as read, so the header round-trips.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub enum SubstreamId {
