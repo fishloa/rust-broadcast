@@ -249,7 +249,8 @@ impl Serialize for RttEcho {
 }
 
 /// Length of the timestamp and processing delay at the front of the APP data.
-const ECHO_FIXED_DATA_LEN: usize = RTT_ECHO_BODY_LEN - 2 * WORD_LEN;
+const APP_PREFIX_LEN: usize = WORD_LEN + rtp_packet::rtcp::APP_NAME_LEN;
+const ECHO_FIXED_DATA_LEN: usize = RTT_ECHO_BODY_LEN - APP_PREFIX_LEN;
 
 impl RttEcho {
     /// This message as the RTCP APP packet it travels in (TR-06-1 §5.2.6).
@@ -284,7 +285,7 @@ impl TryFrom<&App> for RttEcho {
             return Err(Error::PaddingBitSet);
         }
         let kind = RttEchoKind::from_subtype(app.subtype)?;
-        let total_len = RTCP_HEADER_LEN + 2 * WORD_LEN + app.data.len();
+        let total_len = RTCP_HEADER_LEN + APP_PREFIX_LEN + app.data.len();
         if total_len < RTT_ECHO_MIN_LEN {
             return Err(Error::BufferTooShort(BufferTooShort {
                 need: RTT_ECHO_MIN_LEN,
