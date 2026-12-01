@@ -36,7 +36,7 @@ models only part of the T-STD (see below).
 ## Feature flags
 
 | Feature | Default | What it enables |
-|---|---|---|
+|---|---|---|---|
 | `std` | yes | Forwards `std` to `broadcast-common`, `dvb-si`, `mpeg-ts`; off gives `no_std` + `alloc` |
 | `serde` | no | `serde::Serialize` on `ConformanceEvent`, `Indicator`, `Priority`, `Stats` |
 
@@ -88,43 +88,56 @@ Examples: `cargo run -p dvb-conformance --example monitor_stream` and
 | `Indicator` (28 variants; `priority()`, `name()`, `clause()`), `Priority` (`First`, `Second`, `Third`) | What was raised |
 | `Stats { packets, events, in_sync }` | Diagnostic counters |
 
+### Proof level
+
+`tests/it/real_faults.rs` raises every indicator below on a real faulty
+stream where one exists. *Real* is a recording that is itself faulty; *Derived*
+is a clean stretch of a real capture with one documented, deterministic fault
+injected (a PID or table dropped for a window, sync bytes overwritten, a PCR
+stepped, a packet moved to another PID), and the unfaulted capture must raise
+none of that indicator. Where TSDuck reports the same fault (`tsp -P
+continuity`, `tsanalyze`) the test asserts it agrees. *Hand-built streams only*
+means no real or derived stream raises the indicator yet; those are proved in
+`src/tests.rs` alone. The clean real captures raise no priority-1 or priority-2
+indicator (`clean_real_captures_raise_no_priority_one_or_two_indicator`).
+
 ### Priority 1 (Table 5.0a)
 
-| Clause | Indicator | Notes |
-|---|---|---|
-| 1.1 | `TsSyncLoss` | Hysteresis: 5 consecutive good sync bytes to acquire, 2 bad to lose |
-| 1.2 | `SyncByteError` | `sync_byte != 0x47` |
-| 1.3.a | `PatError2` | PAT absent > 500 ms; wrong table_id or scrambled on PID 0 |
-| 1.4 | `ContinuityCountError` | CC wrap, with the H.222.0 one-legal-duplicate allowance |
-| 1.5.a | `PmtError2` | PMT absent > 500 ms per `program_map_PID`; scrambled PMT PID |
-| 1.6 | `PidError` | Referenced ES PID absent > 5 s |
+| Clause | Indicator | Notes | Proved on |
+|---|---|---|---|
+| 1.1 | `TsSyncLoss` | Hysteresis: 5 consecutive good sync bytes to acquire, 2 bad to lose | Derived: real capture with two sync bytes overwritten |
+| 1.2 | `SyncByteError` | `sync_byte != 0x47` | Derived: real capture with one sync byte overwritten |
+| 1.3.a | `PatError2` | PAT absent > 500 ms; wrong table_id or scrambled on PID 0 | Derived: real capture, PAT removed for 3 s |
+| 1.4 | `ContinuityCountError` | CC wrap, with the H.222.0 one-legal-duplicate allowance | Real: four TSDuck-suite recordings; `tsp -P continuity` agrees on every count |
+| 1.5.a | `PmtError2` | PMT absent > 500 ms per `program_map_PID`; scrambled PMT PID | Derived: real capture, PMT removed for 3 s |
+| 1.6 | `PidError` | Referenced ES PID absent > 5 s | Derived: real capture, video PID removed for 8 s; real: TSDuck-suite `test-084` |
 
 ### Priority 2 (Table 5.0b)
 
-| Clause | Indicator | Notes |
-|---|---|---|
-| 2.1 | `TransportError` | `transport_error_indicator` set |
-| 2.2 | `CrcError` | CRC-32 mismatch on a completed long-form section |
-| 2.3a / 2.3b | `PcrRepetitionError`, `PcrDiscontinuityError` | PCR interval > 100 ms; PCR delta > 100 ms without `discontinuity_indicator` (modular PCR arithmetic from `broadcast_common::clock33`) |
-| 2.4 | `PcrAccuracyError` | **Never emitted** (needs +/-500 ns hardware timing) |
-| 2.5 | `PtsError` | PTS interval > 700 ms |
-| 2.6 | `CatError` | Wrong table_id on PID 1; scrambled packets with no CAT seen |
+| Clause | Indicator | Notes | Proved on |
+|---|---|---|---|
+| 2.1 | `TransportError` | `transport_error_indicator` set | Real: TSDuck-suite `test-143`; `tsanalyze` agrees on the count (19) |
+| 2.2 | `CrcError` | CRC-32 mismatch on a completed long-form section | Real: TSDuck-suite `test-143` (PMT) and `test-184` (EIT) |
+| 2.3a / 2.3b | `PcrRepetitionError`, `PcrDiscontinuityError` | PCR interval > 100 ms; PCR delta > 100 ms without `discontinuity_indicator` (modular PCR arithmetic from `broadcast_common::clock33`) | 2.3a: derived (PCR PID removed for 400 ms) and real (TSDuck-suite `test-062`); 2.3b: derived (PCR stepped 2 s) and real (TSDuck-suite `test-143`) |
+| 2.4 | `PcrAccuracyError` | **Never emitted** (needs +/-500 ns hardware timing) | Not emitted |
+| 2.5 | `PtsError` | PTS interval > 700 ms | Real: `fixtures/ts/france2.ts` (912 ms video PTS gap) |
+| 2.6 | `CatError` | Wrong table_id on PID 1; scrambled packets with no CAT seen | Real: TSDuck-suite `test-143` (scrambled, no CAT) |
 
 ### Priority 3 (Table 5.0c)
 
-| Clause | Indicator | Notes |
-|---|---|---|
-| 3.1 / 3.1.b | `NitError`, `NitOtherError` | Disallowed table_id on PID 0x10; NIT_actual absent > 10 s; NIT_other sections > 10 s apart |
-| 3.2 | `SiRepetitionError` | Max interval: NIT_actual 10 s, SDT_actual 2 s, EIT P/F actual 2 s, TDT 30 s; timers lazily armed |
-| 3.3 | `BufferError` | TBsys overflow only (512 B, 1 Mbit/s drain, fed per TS packet) |
-| 3.4 | `UnreferencedPid` | A PID not referenced by PAT/CAT/PMT/well-known SI persists > 500 ms |
-| 3.5 / 3.5.b | `SdtError`, `SdtOtherError` | PID 0x11 table_id set; SDT_actual absent > 2 s; SDT_other spacing |
-| 3.6 / 3.6.b / 3.6.c | `EitError`, `EitOtherError`, `EitPfError` | PID 0x12 table_id set; EIT P/F actual absent > 2 s; other spacing; missing P/F section |
-| 3.7 | `RstError` | Disallowed table_id on PID 0x13 (no absence threshold in the spec) |
-| 3.8 | `TdtError` | Disallowed table_id on PID 0x14; TDT absent > 30 s |
-| 3.9 | `EmptyBufferError` | TBn/TBsys empty at least once per second |
-| 3.10 | `DataDelayError` | Data delay through TBn/TBsys > 1 s |
-| shared | `SiMinGapError` | Two sections of the same sub-table `(pid, table_id, table_id_extension)` < 25 ms apart (interval per sub-table, TR 101 211 §4.4) |
+| Clause | Indicator | Notes | Proved on |
+|---|---|---|---|
+| 3.1 / 3.1.b | `NitError`, `NitOtherError` | Disallowed table_id on PID 0x10; NIT_actual absent > 10 s; NIT_other sections > 10 s apart | 3.1: real (the off-air France TNT capture in `private/fixtures/ts`, no independent oracle); 3.1.b: hand-built streams only, no real capture carries NIT other sections |
+| 3.2 | `SiRepetitionError` | Max interval: NIT_actual 10 s, SDT_actual 2 s, EIT P/F actual 2 s, TDT 30 s; timers lazily armed | Real: the off-air France TNT capture; no independent oracle |
+| 3.3 | `BufferError` | TBsys overflow only (512 B, 1 Mbit/s drain, fed per TS packet) | Hand-built streams only (the partial model raises it on conformant captures, so a real capture proves nothing) |
+| 3.4 | `UnreferencedPid` | A PID not referenced by PAT/CAT/PMT/well-known SI persists > 500 ms | Real: TSDuck-suite `test-143`; `tsanalyze` also reports unreferenced PIDs |
+| 3.5 / 3.5.b | `SdtError`, `SdtOtherError` | PID 0x11 table_id set; SDT_actual absent > 2 s; SDT_other spacing | 3.5: real (the off-air France TNT capture, no independent oracle); 3.5.b: hand-built streams only, the captures with SDT other sections are too short to span 10 s |
+| 3.6 / 3.6.b / 3.6.c | `EitError`, `EitOtherError`, `EitPfError` | PID 0x12 table_id set; EIT P/F actual absent > 2 s; other spacing; missing P/F section | 3.6: derived (EIT p/f removed for 35 s) and real (TSDuck-suite `test-059`); 3.6.b: derived (EIT other removed for 35 s); 3.6.c: derived (p/f following sections removed) |
+| 3.7 | `RstError` | Disallowed table_id on PID 0x13 (no absence threshold in the spec) | Derived: a real PAT section moved onto PID 0x13 |
+| 3.8 | `TdtError` | Disallowed table_id on PID 0x14; TDT absent > 30 s | Derived: real capture, TDT/TOT removed for 50 s |
+| 3.9 | `EmptyBufferError` | TBn/TBsys empty at least once per second | Hand-built streams only (partial model) |
+| 3.10 | `DataDelayError` | Data delay through TBn/TBsys > 1 s | Hand-built streams only (partial model) |
+| shared | `SiMinGapError` | Two sections of the same sub-table `(pid, table_id, table_id_extension)` < 25 ms apart (interval per sub-table, TR 101 211 §4.4) | Real: TSDuck-suite `test-120` (sections 40 us apart) |
 
 ### T-STD buffer model (3.3, 3.9, 3.10)
 
