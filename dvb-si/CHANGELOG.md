@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `mux::SectionKey::new`; `mux::SiMux::remove(key)` and `SiMux::keys()`: a section can leave the repetition schedule (a multiplexer drops a programme's PMT) (#4541).
+
 ### Breaking
 
 - `epg::PresentEventTracker::new(service_id, gate_capacity, resync)` takes the caller's section-gate bound and `ResyncConfig` (with the `ts` feature) instead of choosing them (#4384, #4399).
