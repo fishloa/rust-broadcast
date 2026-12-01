@@ -702,6 +702,12 @@ impl Error {
         }
     }
 
+    /// Builds [`Self::UnexpectedBox`].
+    #[must_use]
+    pub fn unexpected_box(expected: &'static str) -> Self {
+        Self::UnexpectedBox { expected }
+    }
+
     /// Builds [`Self::BoxSizeUnderflow`].
     #[must_use]
     pub fn box_size_underflow(size: u64, header_size: usize) -> Self {

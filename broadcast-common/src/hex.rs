@@ -99,10 +99,10 @@ impl HexDecodeError {
 /// let mut out = [0u8; 2];
 /// assert_eq!(hex_decode_into("00Ff", &mut out), Ok(()));
 /// assert_eq!(out, [0x00, 0xff]);
-/// assert_eq!(
+/// assert!(matches!(
 ///     hex_decode_into("00", &mut out),
-///     Err(HexDecodeError::InvalidLength { expected: 4, actual: 2 })
-/// );
+///     Err(HexDecodeError::InvalidLength { expected: 4, actual: 2, .. })
+/// ));
 /// ```
 ///
 /// # Errors

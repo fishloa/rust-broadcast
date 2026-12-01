@@ -309,13 +309,7 @@ fn answer(
             deliver(session, conn, now, status, &h, b"nope", chunk);
             session.on_closed(conn, None, at);
         }
-        15 => session.on_closed(
-            conn,
-            Some(TransportError::Other {
-                reason: "reset".to_string(),
-            }),
-            at,
-        ),
+        15 => session.on_closed(conn, Some(TransportError::other("reset".to_string())), at),
         16 => {
             let half = real.len() / 2;
             deliver(
@@ -327,13 +321,7 @@ fn answer(
                 &real[..half],
                 chunk,
             );
-            session.on_closed(
-                conn,
-                Some(TransportError::Other {
-                    reason: "reset".to_string(),
-                }),
-                at,
-            );
+            session.on_closed(conn, Some(TransportError::other("reset".to_string())), at);
         }
         17 => {
             let status = if is_mpd { 304 } else { 200 };

@@ -356,7 +356,6 @@ fn an_other_profile_carries_its_digits() {
                 text.split_once('/')
                     .map(|(_, token)| token.trim_end_matches("=alpha"))
                     .unwrap_or_default()
-                    .into()
             )),
             "{text}"
         );
