@@ -11,12 +11,12 @@
 //! - [`progressive_movie`]: a `moov` (or compressed `!mov`, §8.16.6) with no `moof`, a progressive MP4
 //!   rather than a fragmented one.
 
-use crate::FOURCC_LEN;
 use crate::isobmff::{
     BOX_HEADER_LARGESIZE_SIZE, BOX_HEADER_MIN_SIZE, SIZE_INDICATES_LARGESIZE, SIZE_TO_EOF,
     TYPE_COMPRESSED_MOOF, TYPE_COMPRESSED_MOOV, TYPE_MDAT, TYPE_MOOF, TYPE_MOOV,
 };
 use crate::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE};
+use broadcast_core::wire::FOURCC_LEN;
 use broadcast_core::wire::Reader;
 
 /// The `uuid` box type, whose header carries a 16-byte extended type (ISO/IEC 14496-12:2026 §4.2).

@@ -28,9 +28,9 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use crate::cenc::FOURCC_LEN;
 use crate::error::WireError;
 use crate::timescale::Timescale;
+use crate::wire::FOURCC_LEN;
 
 /// A byte range in the input, as far as the reader knows it.
 ///

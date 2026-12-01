@@ -17,6 +17,7 @@
 - `damage::DamageCause` is `error::WireError` (renamed and moved; two new
   variants).
 - `bits`: `BitReader::read_bits`/`read_bool`/`skip_bits`, `BitWriter::write_bits`/`write_bool`, `BitBuf::write_bits`/`write_bool`/`write_bytes` take the field name, and every `BitError` variant carries it as `what`. `BitError::into_error` takes no argument (it uses that `what`); the lossy `From<BitError> for BufferTooShort` (`what: ""`, `need: 0` for a non-shortage) is deleted.
+- `cenc::FOURCC_LEN` moved to `wire::FOURCC_LEN`.
 
 ### Added
 
@@ -81,3 +82,5 @@
   `isobmff` reads its fields from this crate alone. The `avcC`-specific
   16-bit-length-prefixed run reader did not come along: `isobmff` is its only
   user and keeps it private.
+- `timescale::MediaTime { ticks, timescale }` (instant-ordered `Eq`/`Ord`, `rescale`, `to_micros`, `to_duration`, `checked_add`), `timescale::to_duration` and `from_duration`, `TryFrom<u64> for Timescale`, and `units::{BITS_PER_BYTE, KIB, MIB}`.
+

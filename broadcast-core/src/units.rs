@@ -18,6 +18,13 @@ pub const NANOS_PER_MILLI: u64 = NANOS_PER_MICRO * MICROS_PER_MILLI;
 /// Nanoseconds in a second.
 pub const NANOS_PER_SEC: u64 = NANOS_PER_MILLI * MILLIS_PER_SEC;
 
+/// Bits in a byte.
+pub const BITS_PER_BYTE: u32 = u8::BITS;
+/// Bytes in a kibibyte.
+pub const KIB: u64 = 1 << 10;
+/// Bytes in a mebibyte.
+pub const MIB: u64 = KIB << 10;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -27,6 +34,7 @@ mod tests {
         assert_eq!(MICROS_PER_SEC, 1_000_000);
         assert_eq!(NANOS_PER_MILLI, 1_000_000);
         assert_eq!(NANOS_PER_SEC, 1_000_000_000);
+        assert_eq!((BITS_PER_BYTE, KIB, MIB), (8, 1_024, 1_048_576));
         assert_eq!(
             MICROS_PER_SEC,
             u64::from(crate::timescale::MICROS_PER_SECOND)

@@ -93,8 +93,9 @@ pub fn read_u48(
         .fold(0u64, |acc, &x| (acc << u8::BITS) | u64::from(x)))
 }
 
-/// Byte width of a four-character code.
-const FOURCC_BYTES: usize = core::mem::size_of::<u32>();
+/// Byte width of a four-character code (an ISOBMFF box type, a CENC
+/// `schm.scheme_type`).
+pub const FOURCC_LEN: usize = core::mem::size_of::<u32>();
 /// Bits a 24-bit field is shifted up by to put its sign bit at bit 31.
 const I24_SIGN_SHIFT: u32 = u32::BITS - (U24_LEN as u32 * u8::BITS);
 
@@ -193,8 +194,8 @@ impl<'a> Reader<'a> {
     ///
     /// # Errors
     /// [`BufferTooShort`] naming `what` when fewer than four bytes remain.
-    pub fn fourcc(&mut self, what: &'static str) -> Result<[u8; FOURCC_BYTES], BufferTooShort> {
-        self.array::<FOURCC_BYTES>(what).copied()
+    pub fn fourcc(&mut self, what: &'static str) -> Result<[u8; FOURCC_LEN], BufferTooShort> {
+        self.array::<FOURCC_LEN>(what).copied()
     }
 
     /// An unsigned byte.
@@ -450,7 +451,7 @@ impl<'a> Writer<'a> {
     /// [`OutputBufferTooSmall`] when fewer than four bytes remain.
     pub fn fourcc(
         &mut self,
-        code: [u8; FOURCC_BYTES],
+        code: [u8; FOURCC_LEN],
         what: &'static str,
     ) -> Result<(), OutputBufferTooSmall> {
         self.bytes(&code, what)
