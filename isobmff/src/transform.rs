@@ -35,6 +35,9 @@ pub const ENCS: [u8; BOX_TYPE_SIZE] = *b"encs";
 pub const ENC3: [u8; BOX_TYPE_SIZE] = *b"enc3";
 /// `icps`: incomplete system entry (§13.6.2).
 pub const ICPS: [u8; BOX_TYPE_SIZE] = *b"icps";
+/// `icph`: incomplete hint entry (§13.6.2); a hint entry adds nothing to the
+/// `SampleEntry` base (§12.4).
+pub const ICPH: [u8; BOX_TYPE_SIZE] = *b"icph";
 /// `icpp`: incomplete haptics entry (§13.6.2).
 pub const ICPP: [u8; BOX_TYPE_SIZE] = *b"icpp";
 /// `icpm`: incomplete timed-metadata entry (§13.6.2).
@@ -89,7 +92,7 @@ const fn kind_of(codec_type: [u8; BOX_TYPE_SIZE]) -> Option<EntryKind> {
     let (base, protected) = match &codec_type {
         b"encf" | b"encm" | b"encp" | b"encs" => (TransformBase::Sample, true),
         b"enc3" => (TransformBase::Volumetric, true),
-        b"icps" | b"icpp" | b"icpm" => (TransformBase::Sample, false),
+        b"icps" | b"icph" | b"icpp" | b"icpm" => (TransformBase::Sample, false),
         b"icp3" => (TransformBase::Volumetric, false),
         b"icpv" => (TransformBase::Visual, false),
         _ => return None,
@@ -318,6 +321,21 @@ mod tests {
             &back.fixed()[BASE_PLAIN_LEN..],
             &[0xA5; COMPRESSOR_NAME_LEN]
         );
+    }
+
+    #[test]
+    fn an_incomplete_hint_entry_has_the_plain_base() {
+        let entry = TransformSampleEntry::new(ICPH).expect("builds");
+        let mut out = alloc::vec![0u8; entry.serialized_len()];
+        entry.serialize_into(&mut out).expect("serializes");
+        let back = TransformSampleEntry::parse_box(&out).expect("parses");
+        assert_eq!(back.codec_type(), ICPH);
+        assert_eq!(back.base(), TransformBase::Sample);
+        assert!(matches!(
+            crate::init_segment::sample_entry_variant(&out).expect("variant"),
+            crate::init_segment::SampleEntryVariant::Transform(_)
+        ));
+        assert_eq!(back, entry);
     }
 
     #[test]

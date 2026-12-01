@@ -449,6 +449,7 @@ fn prove_data_reference(code: &str) -> std::result::Result<(), String> {
 }
 
 fn prove_substream_box(code: &str, bytes: &[u8]) -> std::result::Result<(), String> {
+    use isobmff::nalu_scalable as ns;
     use isobmff::nalu_substream as ss;
     let reencoded = match code {
         "ldep" => ss::TierDependencyBox::parse(bytes).map(|v| v.try_to_bytes()),
@@ -461,6 +462,18 @@ fn prove_substream_box(code: &str, bytes: &[u8]) -> std::result::Result<(), Stri
         "tibr" => ss::TierBitRateBox::parse(bytes).map(|v| v.try_to_bytes()),
         "mvcg" => ss::MultiviewGroupBox::parse(bytes).map(|v| v.try_to_bytes()),
         "mvra" => ss::MultiviewRelationAttributeBox::parse(bytes).map(|v| v.try_to_bytes()),
+        "sstl" => ns::SvcSubTrackLayerBox::parse(bytes).map(|v| v.try_to_bytes()),
+        "mstv" => ns::MvcSubTrackViewBox::parse(bytes).map(|v| v.try_to_bytes()),
+        "stmg" => ns::MvcSubTrackMultiviewGroupBox::parse(bytes).map(|v| v.try_to_bytes()),
+        "stti" => ns::SubTrackTierBox::parse(bytes).map(|v| v.try_to_bytes()),
+        "tstb" => ns::TileSubTrackGroupBox::parse(bytes).map(|v| v.try_to_bytes()),
+        "swtc" => ns::MultiviewGroupRelationBox::parse(bytes).map(|v| v.try_to_bytes()),
+        "iroi" => ns::IroiInfoBox::parse(bytes).map(|v| v.try_to_bytes()),
+        "sdep" => ns::SampleDependencyBox::parse(bytes).map(|v| v.try_to_bytes()),
+        "vipr" => ns::ViewPriorityBox::parse(bytes).map(|v| v.try_to_bytes()),
+        "seii" | "3dpr" | "icam" | "ecam" => {
+            ns::ScalableEntryBox::parse(bytes).map(|v| v.try_to_bytes())
+        }
         other => return Err(format!("no sub-stream proof for {other:?}")),
     }
     .map_err(|e| format!("{code}: {e:?}"))?
@@ -505,6 +518,18 @@ fn substream_box_bytes(code: &str) -> Option<Vec<u8>> {
         ],
         "mvcg" => vec![0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
         "mvra" => vec![0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0],
+        "sstl" | "mstv" | "stmg" | "stti" | "tstb" => full(0, 0, &[0, 0]),
+        "swtc" => {
+            let mvra = boxed("mvra", &[0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0]);
+            [&full(0, 0, &[0, 0, 0, 0])[..], &mvra[..]].concat()
+        }
+        "iroi" => vec![0x00, 4, 3],
+        "sdep" => full(0, 0, &[]),
+        "vipr" => vec![],
+        "seii" => vec![0, 0, 0, 0],
+        "3dpr" => vec![0, 1, 0, 1],
+        "icam" => full(0, 0, &[0u8; 59]),
+        "ecam" => full(0, 0, &[0u8; 112]),
         _ => return None,
     };
     Some(boxed(code, &body))
@@ -1284,6 +1309,11 @@ fn property_bytes(code: &str) -> Option<Vec<u8>> {
         )),
         "cloc" => bytes_of(&isobmff::uncv::ChromaLocationBox::new(2)),
         "fpac" => bytes_of(&isobmff::uncv::FramePackingInfoBox::new(3, 1, false)),
+        "oinf" => bytes_of(
+            &isobmff::operating_points::OperatingPointsInformationProperty::new(
+                isobmff::operating_points::OperatingPointsRecord::new(0, vec![], vec![], vec![]),
+            ),
+        ),
         _ => return None,
     };
     Some(bytes)
@@ -1387,6 +1417,11 @@ fn config_bytes(code: &str) -> std::result::Result<Vec<u8>, String> {
         "seib" | "vsib" | "3sib" => boxed(code, &[0x06, 0x18, 0x01, 0x80]),
         // D.3.2: pr_layer_num = 0.
         "qlif" => boxed("qlif", &[0]),
+        "svcC" | "mvcC" => boxed(code, &[1, 0x56, 0, 0x1F, 0xFF, 0xE0, 0]),
+        "svcP" | "mvcP" => boxed(code, b"\x01a\0"),
+        "vwid" => boxed("vwid", &full(0, 0, &[0, 0, 0])),
+        "icam" => boxed("icam", &full(0, 0, &[0u8; 59])),
+        "ecam" => boxed("ecam", &full(0, 0, &[0u8; 112])),
         // D.3.2: FullBox, three statement bytes, entry_count = 0, the empty
         // overall statement.
         "svmC" => boxed("svmC", &full(0, 0, &[0, 0, 0, 0, 0])),
@@ -1462,7 +1497,8 @@ fn prove_sample_entry_box(code: &str) -> std::result::Result<(), String> {
         "mdcv" => {
             isobmff::hdr_boxes::MasteringDisplayColourVolume::parse(config_body(&bytes)).map(|_| ())
         }
-        "hvtC" | "lhvC" | "vvnC" | "seib" | "vsib" | "3sib" | "qlif" | "svmC" => {
+        "hvtC" | "lhvC" | "vvnC" | "seib" | "vsib" | "3sib" | "qlif" | "svmC" | "svcC" | "mvcC"
+        | "svcP" | "mvcP" | "vwid" | "icam" | "ecam" => {
             return prove_nalu_entry_box(code, &bytes);
         }
         "SmDm" | "CoLL" | "dmlp" | "pcmC" | "silb" | "st3d" | "sv3d" | "udts" | "dvc1" | "iacb"

@@ -1368,6 +1368,8 @@ pub enum NaluEntryBox {
     LhevcConfig(LhevcConfigurationBox),
     /// `vvnC`.
     VvcNaluConfig(VvcNaluConfigBox),
+    /// `svcC`, `mvcC`, `svcP`, `mvcP`, `vwid`, `icam`, `ecam`, `seii` or `3dpr`.
+    Scalable(crate::nalu_scalable::ScalableEntryBox),
 }
 
 impl NaluEntryBox {
@@ -1402,7 +1404,12 @@ impl NaluEntryBox {
             b"hvtC" => Self::HevcTileConfig(HevcTileConfigurationBox::parse_typed(fourcc, body)?),
             b"lhvC" => Self::LhevcConfig(LhevcConfigurationBox::parse_typed(fourcc, body)?),
             b"vvnC" => Self::VvcNaluConfig(VvcNaluConfigBox::parse_typed(fourcc, body)?),
-            _ => return Ok(None),
+            _ => {
+                return Ok(
+                    crate::nalu_scalable::ScalableEntryBox::parse_body(fourcc, body)?
+                        .map(Self::Scalable),
+                );
+            }
         }))
     }
 }
@@ -1418,6 +1425,7 @@ impl NaluEntryBox {
             Self::HevcTileConfig(_) => "hvtC",
             Self::LhevcConfig(_) => "lhvC",
             Self::VvcNaluConfig(_) => "vvnC",
+            Self::Scalable(b) => b.name(),
         }
     }
 }
@@ -1434,6 +1442,7 @@ impl Serialize for NaluEntryBox {
             Self::HevcTileConfig(b) => b.serialized_len(),
             Self::LhevcConfig(b) => b.serialized_len(),
             Self::VvcNaluConfig(b) => b.serialized_len(),
+            Self::Scalable(b) => b.serialized_len(),
         }
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
@@ -1444,6 +1453,7 @@ impl Serialize for NaluEntryBox {
             Self::HevcTileConfig(b) => b.serialize_into(buf),
             Self::LhevcConfig(b) => b.serialize_into(buf),
             Self::VvcNaluConfig(b) => b.serialize_into(buf),
+            Self::Scalable(b) => b.serialize_into(buf),
         }
     }
 }

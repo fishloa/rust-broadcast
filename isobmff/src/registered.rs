@@ -116,6 +116,8 @@ macro_rules! registered_code_enum {
 registered_code_enum! {
     /// A registered file brand: a four-CC `ftyp`/`styp` major or compatible brand.
     Brand {
+        V3nt => b"v3nt", "v3nt", "V3C non-timed data brand (ISO/IEC 23090-10 draft DIS d5, A.5)";
+        B3g2a => b"3g2a", "3g2a", "3GPP2 release 0 file brand (3GPP2 C.S0050-B, Brand)";
         Avc1 => b"avc1", "avc1", "AVC image brand (ISO/IEC 14496-12:2026)";
         Comp => b"comp", "comp", "Composition brand (ISO/IEC 14496-12:2026)";
         Iso2 => b"iso2", "iso2", "2004 edition brand (ISO/IEC 14496-12:2026)";
@@ -269,6 +271,15 @@ registered_code_enum! {
     /// A registered handler type: the `handler_type` of a `hdlr` box (§8.4.3.2).
     HandlerType {
         H3gsd => b"3gsd", "3gsd", "3GPP scene description handler (ETSI TS 126 244)";
+        Clcp => b"clcp", "clcp", "Closed caption media handler (QuickTime File Format, Closed Caption Media)";
+        Mpeg => b"MPEG", "MPEG", "MPEG media handler (QuickTime File Format, MPEG Media)";
+        Musi => b"musi", "musi", "Music media handler (QuickTime File Format, Music Media)";
+        Qd3d => b"qd3d", "qd3d", "3D media handler (QuickTime File Format, 3D Media)";
+        Sbtl => b"sbtl", "sbtl", "Subtitle media handler (QuickTime File Format, Subtitle Media)";
+        Sprt => b"sprt", "sprt", "Sprite media handler (QuickTime File Format, Sprite Media)";
+        Strm => b"strm", "strm", "Streaming media handler (QuickTime File Format, Streaming Media)";
+        Tmcd => b"tmcd", "tmcd", "Timecode media handler (QuickTime File Format, Timecode Media)";
+        Twen => b"twen", "twen", "Tween media handler (QuickTime File Format, Tween Media)";
         Auxv => b"auxv", "auxv", "Auxiliary video handler (ISO/IEC 14496-12:2026 8.4.3)";
         Fdsm => b"fdsm", "fdsm", "Font handler (ISO/IEC 14496-12:2026 8.4.3)";
         Hint => b"hint", "hint", "Hint handler (ISO/IEC 14496-12:2026 8.4.3)";
@@ -404,6 +415,10 @@ registered_code_enum! {
         Scpt => b"scpt", "scpt", "Transcript track reference (QuickTime File Format)";
         Ssrc => b"ssrc", "ssrc", "Non-primary source track reference (QuickTime File Format)";
         Lyra => b"lyra", "lyra", "Audio layer track dependency reference (ETSI TS 102 114)";
+        V3ct => b"v3ct", "v3ct", "V3C atlas tile track reference (ISO/IEC 23090-10 draft DIS d5, 7.3.4.2)";
+        V3va => b"v3va", "v3va", "V3C attribute video track reference (ISO/IEC 23090-10 draft DIS d5, 7.3.4.3)";
+        V3vg => b"v3vg", "v3vg", "V3C geometry video track reference (ISO/IEC 23090-10 draft DIS d5, 7.3.4.3)";
+        V3vo => b"v3vo", "v3vo", "V3C occupancy video track reference (ISO/IEC 23090-10 draft DIS d5, 7.3.4.3)";
         Sync => b"sync", "sync", "Synchronisation track reference (ISO/IEC 14496-14:2003 5.1.1)";
         Dpnd => b"dpnd", "dpnd", "Track dependency reference (ISO/IEC 14496-14:2003 Annex A)";
         Ipir => b"ipir", "ipir", "Item protection reference (ISO/IEC 14496-14:2003 5.1.1)";

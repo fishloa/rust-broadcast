@@ -33,7 +33,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     use isobmff::{dece, dvb_file as dvb, jp2, oma_drm as oma, uncv};
-    match selector % 12 {
+    match selector % 16 {
         0 => {
             trip::<dvb::DvbSampleToGroupBox>(&boxed(b"dstg", body));
             trip::<dvb::DvbSampleGroupDescriptionBox>(&boxed(b"dsgd", body));
@@ -77,7 +77,40 @@ fuzz_target!(|data: &[u8]| {
             trip::<uncv::SensorBadPixelsMapBox>(&boxed(b"sbpm", body));
         }
         10 => trip::<uncv::UncompressedVideoSampleEntry>(&boxed(b"uncv", body)),
+        11 => {
+            use isobmff::nalu_scalable as ns;
+            trip::<ns::ScalableConfigurationBox>(&boxed(b"svcC", body));
+            trip::<ns::ScalableConfigurationBox>(&boxed(b"mvcC", body));
+            trip::<ns::PriorityAssignmentBox>(&boxed(b"svcP", body));
+            trip::<ns::PriorityAssignmentBox>(&boxed(b"mvcP", body));
+            trip::<ns::ViewIdentifierBox>(&boxed(b"vwid", body));
+            trip::<ns::IntrinsicCameraParametersBox>(&boxed(b"icam", body));
+            trip::<ns::ExtrinsicCameraParametersBox>(&boxed(b"ecam", body));
+        }
+        12 => {
+            use isobmff::nalu_scalable as ns;
+            trip::<ns::SeiInformationBox>(&boxed(b"seii", body));
+            trip::<ns::IroiInfoBox>(&boxed(b"iroi", body));
+            trip::<ns::SampleDependencyBox>(&boxed(b"sdep", body));
+            trip::<ns::ViewPriorityBox>(&boxed(b"vipr", body));
+            trip::<ns::MultiviewGroupRelationBox>(&boxed(b"swtc", body));
+            trip::<ns::MvdDepthResolutionBox>(&boxed(b"3dpr", body));
+        }
+        13 => {
+            use isobmff::nalu_scalable as ns;
+            trip::<ns::SvcSubTrackLayerBox>(&boxed(b"sstl", body));
+            trip::<ns::MvcSubTrackViewBox>(&boxed(b"mstv", body));
+            trip::<ns::MvcSubTrackMultiviewGroupBox>(&boxed(b"stmg", body));
+            trip::<ns::SubTrackTierBox>(&boxed(b"stti", body));
+            trip::<ns::TileSubTrackGroupBox>(&boxed(b"tstb", body));
+        }
+        14 => {
+            use isobmff::operating_points as op;
+            trip::<op::OperatingPointsInformationProperty>(&boxed(b"oinf", body));
+            trip::<op::OperatingPointsRecord>(body);
+        }
         _ => {
+            let _ = isobmff::image::ItemProperty::parse_box(body);
             let _ = isobmff::image::ItemProperty::parse_box(body);
         }
     }
