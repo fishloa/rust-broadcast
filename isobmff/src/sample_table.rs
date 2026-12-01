@@ -976,6 +976,11 @@ impl CursorState {
     }
 
     /// The next sample descriptor, or `None` when the track is exhausted.
+    /// Stop yielding samples: the rest of the track is dropped.
+    pub(crate) fn abandon(&mut self) {
+        self.done = true;
+    }
+
     pub fn peek(&mut self, stbl: &SampleTableBox) -> Result<Option<SampleRef>> {
         match self.peek_inner(stbl) {
             Ok(value) => Ok(value),
