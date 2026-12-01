@@ -218,7 +218,6 @@ stage::Instant::saturating_add
 stage::Instant::saturating_add_nanos
 stage::Instant::saturating_sub
 stage::Stage
-timescale::MICROS_PER_SECOND
 timescale::MediaTime
 timescale::MediaTime::checked_add
 timescale::MediaTime::new

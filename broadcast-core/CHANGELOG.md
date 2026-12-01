@@ -4,6 +4,8 @@
 
 ### Breaking
 
+- `timescale::MICROS_PER_SECOND` is deleted: `units::MICROS_PER_SEC` is the one microseconds-per-second constant (#4560).
+
 - `len` no longer re-exports `BufferTooShort`, `FieldOverflow` or `OutputBufferTooSmall`; import them from `error`.
 - `damage` types derive `serde::Serialize` only; `Deserialize` is removed from `DamageKind`, `Severity`, `Disposition` and `DamagePolicy`.
 - `wire`: the panicking `u16_at`, `i16_at`, `u24_at`, `u32_at`, `i32_at`,
