@@ -1159,7 +1159,6 @@ mod tests {
     #[cfg(feature = "ts")]
     const TEST_QUEUE_CAP: core::num::NonZeroUsize = core::num::NonZeroUsize::MIN.saturating_add(15);
     const TEST_MAX_PARTIAL_KEYS: usize = 256;
-    const TEST_MAX_LOGICAL_KEYS: usize = 256;
 
     fn test_limits() -> EpgLimits {
         EpgLimits {
