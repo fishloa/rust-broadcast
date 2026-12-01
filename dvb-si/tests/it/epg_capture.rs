@@ -22,7 +22,7 @@ fn read_fixture(name: &str) -> Vec<u8> {
 fn isi6_real_epg_build_and_now_next() {
     let data = read_fixture("tnt-5w-12732v-isi6-10s.ts");
     let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
-    let mut store = EpgStore::new();
+    let mut store = EpgStore::new(test_limits());
 
     // Demux the capture; feed every EIT section into the EPG store.
     for chunk in data.chunks(TS_PACKET_SIZE) {
@@ -170,7 +170,7 @@ fn eit_with_registry_surfaces_private_descriptor() {
 
     // Without registry: the private descriptor is Unknown.
     {
-        let mut collector = EitCollector::new();
+        let mut collector = EitCollector::new(TEST_MAX_LOGICAL_KEYS);
         let completed = collector.push_section(&eit_bytes).unwrap().unwrap();
         let tables = completed.tables().unwrap();
         let ev = &tables[0].events[0];
@@ -189,7 +189,7 @@ fn eit_with_registry_surfaces_private_descriptor() {
         let mut reg = DescriptorRegistry::new();
         reg.register::<MyPrivateDesc>();
 
-        let mut collector = EitCollector::new();
+        let mut collector = EitCollector::new(TEST_MAX_LOGICAL_KEYS);
         let completed = collector.push_section(&eit_bytes).unwrap().unwrap();
         let tables = completed.tables_with_registry(Some(&reg)).unwrap();
         let ev = &tables[0].events[0];
@@ -203,5 +203,15 @@ fn eit_with_registry_surfaces_private_descriptor() {
             }
             other => panic!("expected Other (registry), got {other:?}"),
         }
+    }
+}
+
+const TEST_MAX_LOGICAL_KEYS: usize = 256;
+
+fn test_limits() -> dvb_si::epg::EpgLimits {
+    dvb_si::epg::EpgLimits {
+        max_services: 1024,
+        max_events_per_service: 8192,
+        collector_max_logical_keys: 1024 * dvb_si::epg::EIT_LOGICAL_KEYS_PER_SERVICE,
     }
 }

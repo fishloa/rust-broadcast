@@ -50,7 +50,7 @@ pub fn run(path: &str) -> ExitCode {
     };
 
     let mut demux = SiDemux::new(SiDemuxConfig::new(crate::util::SI_GATE_CAPACITY));
-    let mut collector = SectionSetCollector::new();
+    let mut collector = SectionSetCollector::new(crate::util::MAX_PARTIAL_KEYS);
     let mut services = ServiceList::new();
     let lcn_registry = logical_channel_registry();
     let mut sdt_seen = 0u32;

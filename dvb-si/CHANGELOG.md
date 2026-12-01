@@ -12,6 +12,10 @@
 
 ### Breaking
 
+- `epg::EpgStore::new(EpgLimits)`, `collect::EitCollector::new(max_logical_keys)` and `collect::SectionSetCollector::new(max_partial_keys)` take the caller's caps; the `Default` impls, `with_max_services`, `with_max_events_per_service`, `with_collector_max_logical_keys`, `with_max_logical_keys`, `with_max_partial_keys` and the `DEFAULT_MAX_*` constants are gone. `epg::EpgLimits` is a plain literal struct; `epg::EIT_LOGICAL_KEYS_PER_SERVICE` is public so a caller can size the collector cap (#4560).
+
+- `epg::PresentEventTracker::new` also takes the change-queue cap (`queue_cap`, with the `ts` feature); `PRESENT_CHANGE_QUEUE_CAP` is gone (#4560).
+
 - `epg::PresentEventTracker::new(service_id, gate_capacity, resync)` takes the caller's section-gate bound and `ResyncConfig` (with the `ts` feature) instead of choosing them (#4384, #4399).
 
 - `demux::SiDemuxConfig::default()`, `with_gate_capacity` and `GATE_CAPACITY_DEFAULT` are gone; `SiDemuxConfig::new(gate_capacity)` takes the caller's bound (#4384).

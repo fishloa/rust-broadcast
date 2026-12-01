@@ -384,6 +384,7 @@ fn a_period_playlist_exposes_its_programmes_and_wall_times() {
     let mut tracker = PresentEventTracker::new(
         1537,
         std::num::NonZeroUsize::MAX,
+        std::num::NonZeroUsize::MAX,
         crate::support::programme(1537).resync,
     );
     let change = present_event(

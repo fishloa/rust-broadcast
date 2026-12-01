@@ -37,7 +37,7 @@ fn france_tnt_lcn_descriptors_parse() {
         .with_logical_channel_for_pds(PDS_NORDIG);
 
     let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
-    let mut collector = SectionSetCollector::new();
+    let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
 
     let mut nit_sets = 0usize;
     let mut ts_entries = 0usize;
@@ -93,3 +93,5 @@ fn france_tnt_lcn_descriptors_parse() {
     assert_eq!(lcn_entries, 7, "{CAPTURE}: logical_channel descriptors");
     assert_eq!(lcn_channel_count, 59, "{CAPTURE}: logical_channel entries");
 }
+
+const TEST_MAX_PARTIAL_KEYS: usize = 256;

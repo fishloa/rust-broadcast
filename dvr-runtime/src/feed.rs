@@ -35,6 +35,7 @@ impl ProgrammeLatch {
         Self {
             tracker: PresentEventTracker::new(
                 service.service_id,
+                service.change_queue_cap,
                 service.section_gate_capacity,
                 service.resync,
             ),

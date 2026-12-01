@@ -542,6 +542,7 @@ fn a_repeated_present_event_rolls_nothing_and_adds_no_second_daterange() {
     let mut tracker = PresentEventTracker::new(
         1537,
         std::num::NonZeroUsize::MAX,
+        std::num::NonZeroUsize::MAX,
         support::programme(1537).resync,
     );
     let baseline = present_event(
@@ -569,6 +570,7 @@ fn a_repeated_present_event_rolls_nothing_and_adds_no_second_daterange() {
 
     let mut same = PresentEventTracker::new(
         1537,
+        std::num::NonZeroUsize::MAX,
         std::num::NonZeroUsize::MAX,
         support::programme(1537).resync,
     );
@@ -611,6 +613,7 @@ fn a_programme_transition_closes_the_open_period() {
     with_init(&mut writer, 0);
     let mut tracker = PresentEventTracker::new(
         1537,
+        std::num::NonZeroUsize::MAX,
         std::num::NonZeroUsize::MAX,
         support::programme(1537).resync,
     );

@@ -289,6 +289,8 @@ impl RetentionLimits {
 pub struct ProgrammeService {
     /// The service's `service_id`.
     pub service_id: u16,
+    /// Programme changes held for the caller before the oldest is dropped.
+    pub change_queue_cap: NonZeroUsize,
     /// Distinct section-gate keys the EIT demux keeps.
     pub section_gate_capacity: NonZeroUsize,
     /// How the raw TS fed to the tracker is resynchronised.
@@ -296,15 +298,17 @@ pub struct ProgrammeService {
 }
 
 impl ProgrammeService {
-    /// Track `service_id` with the caller's gate and resync bounds.
+    /// Track `service_id` with the caller's queue, gate and resync bounds.
     #[must_use]
     pub const fn new(
         service_id: u16,
+        change_queue_cap: NonZeroUsize,
         section_gate_capacity: NonZeroUsize,
         resync: mpeg_ts::resync::ResyncConfig,
     ) -> Self {
         Self {
             service_id,
+            change_queue_cap,
             section_gate_capacity,
             resync,
         }

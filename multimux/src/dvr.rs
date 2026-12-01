@@ -95,6 +95,13 @@ use transmux::Container;
 
 use crate::error::{ConfigField, MultimuxError};
 
+/// Programme changes held per route before the oldest is dropped: this
+/// server's bound, the value the library used to impose.
+const PROGRAMME_CHANGE_QUEUE_CAP: NonZeroUsize = match NonZeroUsize::new(16) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
+
 /// Distinct section-gate keys the programme-tracking EIT demux keeps: this
 /// server's bound, the value the library used to impose.
 const PROGRAMME_GATE_CAPACITY: NonZeroUsize = match NonZeroUsize::new(65_536) {
@@ -585,6 +592,7 @@ impl DvrConfig {
         match self.dvb_service_id {
             Some(service) => config.with_programme_service(dvr_runtime::ProgrammeService::new(
                 service,
+                PROGRAMME_CHANGE_QUEUE_CAP,
                 PROGRAMME_GATE_CAPACITY,
                 PROGRAMME_RESYNC,
             )),

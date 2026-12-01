@@ -29,10 +29,10 @@ pub fn run(path: &str, json: bool) -> ExitCode {
     };
 
     let mut demux = SiDemux::new(SiDemuxConfig::new(crate::util::SI_GATE_CAPACITY));
-    let mut store = EpgStore::new();
+    let mut store = EpgStore::new(crate::util::EPG_LIMITS);
     // `EpgStore::feed_with_pid` ingests EIT only; SDT must be reassembled
     // separately and handed to `feed_sdt` to attach service names.
-    let mut sdt_collector = SectionSetCollector::new();
+    let mut sdt_collector = SectionSetCollector::new(crate::util::MAX_PARTIAL_KEYS);
     for packet in packets.by_ref() {
         for event in demux.feed(&packet) {
             let pid = event.pid();
