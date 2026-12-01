@@ -42,7 +42,7 @@ use alloc::vec::Vec;
 use crate::annexb::{iter_annexb_nals, iter_length_prefixed_nals};
 use crate::bitreader::BitReader;
 use crate::rbsp::{EMULATION_BYTE_RUN_LEN, EMULATION_PREVENTION_BYTE};
-use broadcast_core::wire::{be_u16, be_u32};
+use broadcast_core::wire::Reader;
 
 // ── AVC (ITU-T H.264 §7.3.1, Table 7-1) ─────────────────────────────────────
 
@@ -1375,14 +1375,16 @@ fn append_if_atsc_cc_data(payload: &[u8], out: &mut Vec<u8>) {
     if payload[0] != ITU_T_T35_COUNTRY_CODE_USA && payload[0] != ITU_T_T35_COUNTRY_CODE_CHINA {
         return;
     }
-    let Ok(provider_code) = be_u16(payload, ATSC_T35_PROVIDER_CODE_OFFSET, "ATSC T.35 header")
+    let Ok(provider_code) =
+        Reader::at(payload, ATSC_T35_PROVIDER_CODE_OFFSET).u16("ATSC T.35 header")
     else {
         return;
     };
     if provider_code != ATSC_T35_PROVIDER_CODE {
         return;
     }
-    let Ok(user_identifier) = be_u32(payload, ATSC_T35_USER_IDENTIFIER_OFFSET, "ATSC T.35 header")
+    let Ok(user_identifier) =
+        Reader::at(payload, ATSC_T35_USER_IDENTIFIER_OFFSET).u32("ATSC T.35 header")
     else {
         return;
     };

@@ -19,7 +19,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{Reader, be_u32};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::audio_boxes::LabelBox;
@@ -611,7 +611,7 @@ impl AudioElementPosInteractivityPolarBox {
         if (flags & AEPP_DISTANCE_PRESENT) != 0 {
             let mut values = [0u32; AEPP_TRIPLE];
             for slot in &mut values {
-                *slot = be_u32(body, cursor, "aepp distance")?;
+                *slot = Reader::at(body, cursor).u32("aepp distance")?;
                 cursor += core::mem::size_of::<u32>();
             }
             distance = Some(values);
@@ -762,11 +762,11 @@ impl AudioElementProminenceInteractivityBox {
         )?;
         let mut values = [0u32; AEPR_VALUES];
         for (index, slot) in values.iter_mut().enumerate() {
-            *slot = be_u32(
+            *slot = Reader::at(
                 body,
                 FULLBOX_EXTRA_SIZE + index * core::mem::size_of::<u32>(),
-                "aepr prominence",
-            )?;
+            )
+            .u32("aepr prominence")?;
         }
         Ok(Self {
             version: body[0],

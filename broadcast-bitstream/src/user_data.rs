@@ -9,7 +9,7 @@
 //! codec path can never read a different AFD than another.
 
 use crate::facts::{ActiveFormatDescription, BarData};
-use broadcast_core::wire::{be_u16, be_u32};
+use broadcast_core::wire::Reader;
 
 /// `user_identifier` of `afd_data()` (TS 101 154 Table B.1).
 pub const DTG1_USER_IDENTIFIER: u32 = 0x4454_4731;
@@ -115,11 +115,15 @@ pub fn afd_from_t35_payload(payload: &[u8]) -> Option<AfdSignal> {
     if payload[0] != ITU_T_T35_COUNTRY_CODE_USA {
         return None;
     }
-    let provider = be_u16(payload, T35_PROVIDER_CODE_OFFSET, "T.35 header").ok()?;
+    let provider = Reader::at(payload, T35_PROVIDER_CODE_OFFSET)
+        .u16("T.35 header")
+        .ok()?;
     if provider != ATSC_T35_PROVIDER_CODE {
         return None;
     }
-    let user_id = be_u32(payload, T35_USER_IDENTIFIER_OFFSET, "T.35 header").ok()?;
+    let user_id = Reader::at(payload, T35_USER_IDENTIFIER_OFFSET)
+        .u32("T.35 header")
+        .ok()?;
     if user_id != DTG1_USER_IDENTIFIER {
         return None;
     }
@@ -149,7 +153,9 @@ pub fn bar_data_from_t35_payload(payload: &[u8]) -> Option<BarData> {
     if payload[0] != ITU_T_T35_COUNTRY_CODE_USA {
         return None;
     }
-    let provider = be_u16(payload, T35_PROVIDER_CODE_OFFSET, "T.35 header").ok()?;
+    let provider = Reader::at(payload, T35_PROVIDER_CODE_OFFSET)
+        .u16("T.35 header")
+        .ok()?;
     if provider != ATSC_T35_PROVIDER_CODE {
         return None;
     }

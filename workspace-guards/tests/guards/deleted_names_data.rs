@@ -882,4 +882,19 @@ pub const TABLE: &[Banned] = &[
         reason: "the panicking offset reader was deleted; read through broadcast_core::wire::Reader",
         issue: "audit 24 #4489",
     },
+    Banned {
+        name: "broadcast_core::wire::be_u16",
+        reason: "the absolute-offset reader was deleted; read through broadcast_core::wire::Reader::at",
+        issue: "audit 24 #4489",
+    },
+    Banned {
+        name: "broadcast_core::wire::be_u32",
+        reason: "the absolute-offset reader was deleted; read through broadcast_core::wire::Reader::at",
+        issue: "audit 24 #4489",
+    },
+    Banned {
+        name: "broadcast_core::wire::be_u64",
+        reason: "the absolute-offset reader was deleted; read through broadcast_core::wire::Reader::at",
+        issue: "audit 24 #4489",
+    },
 ];

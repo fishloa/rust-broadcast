@@ -380,7 +380,7 @@ impl<'a> Parse<'a> for EventMessageInstanceBox {
         let (version, flags, body) = full_box_body(bytes, &EMIB, what)?;
         let mut c = 0usize;
         let reserved = read_u32(body, &mut c, what)?;
-        let presentation_time_delta = broadcast_core::wire::be_u64(body, c, what)?;
+        let presentation_time_delta = broadcast_core::wire::Reader::at(body, c).u64(what)?;
         c += I64_LEN;
         Ok(Self {
             version,

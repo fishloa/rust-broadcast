@@ -11,7 +11,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u8, need_in, need_out};
-use broadcast_core::wire::{Reader, be_u32};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
@@ -145,7 +145,7 @@ impl SubsegmentIndexBox {
         let version = body[0];
         let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let mut c = FULLBOX_EXTRA_SIZE;
-        let count = be_u32(body, c, "ssix subsegment_count")? as usize;
+        let count = Reader::at(body, c).u32("ssix subsegment_count")? as usize;
         c += core::mem::size_of::<u32>();
         let mut subsegments = Vec::with_capacity(crate::box_support::bounded_entry_count(
             body.len().saturating_sub(c),
@@ -154,7 +154,7 @@ impl SubsegmentIndexBox {
         ));
         for _ in 0..count {
             need_in(body, c + core::mem::size_of::<u32>(), "ssix range_count")?;
-            let range_count = be_u32(body, c, "ssix range_count")? as usize;
+            let range_count = Reader::at(body, c).u32("ssix range_count")? as usize;
             c += core::mem::size_of::<u32>();
             let mut ranges = Vec::with_capacity(crate::box_support::bounded_entry_count(
                 body.len().saturating_sub(c),
@@ -182,7 +182,7 @@ impl<'a> Parse<'a> for SubsegmentIndexBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        if be_u32(bytes, BOX_TYPE_OFFSET, "ssix box")? != u32::from_be_bytes(SSIX) {
+        if Reader::at(bytes, BOX_TYPE_OFFSET).u32("ssix box")? != u32::from_be_bytes(SSIX) {
             return Err(Error::InvalidInput("expected ssix"));
         }
         Self::parse_body(crate::box_types::box_body(
@@ -418,7 +418,7 @@ impl LevelAssignmentBox {
         let mut levels = Vec::with_capacity(count);
         for _ in 0..count {
             need_in(body, c + LEVA_LEVEL_HEADER_LEN, "leva level entry")?;
-            let track_id = be_u32(body, c, "leva track_ID")?;
+            let track_id = Reader::at(body, c).u32("leva track_ID")?;
             c += core::mem::size_of::<u32>();
             let padding_flag = body[c] & LEVA_PADDING_MASK != 0;
             let assignment = LevelAssignmentType::from_code(body[c] & LEVA_ASSIGNMENT_MASK);
@@ -434,19 +434,20 @@ impl LevelAssignmentBox {
             match assignment {
                 LevelAssignmentType::SampleGroup => {
                     need_in(body, c + core::mem::size_of::<u32>(), "leva grouping_type")?;
-                    entry.grouping_type = Some(be_u32(body, c, "leva grouping_type")?);
+                    entry.grouping_type = Some(Reader::at(body, c).u32("leva grouping_type")?);
                     c += core::mem::size_of::<u32>();
                 }
                 LevelAssignmentType::ParameterizedSampleGroup => {
                     need_in(body, c + PDIN_ENTRY_LEN, "leva grouping_type_parameter")?;
-                    entry.grouping_type = Some(be_u32(body, c, "leva grouping_type")?);
+                    entry.grouping_type = Some(Reader::at(body, c).u32("leva grouping_type")?);
                     c += core::mem::size_of::<u32>();
-                    entry.grouping_type_parameter = Some(be_u32(body, c, "leva parameter")?);
+                    entry.grouping_type_parameter =
+                        Some(Reader::at(body, c).u32("leva parameter")?);
                     c += core::mem::size_of::<u32>();
                 }
                 LevelAssignmentType::SubTrack => {
                     need_in(body, c + core::mem::size_of::<u32>(), "leva sub_track_ID")?;
-                    entry.sub_track_id = Some(be_u32(body, c, "leva sub_track_ID")?);
+                    entry.sub_track_id = Some(Reader::at(body, c).u32("leva sub_track_ID")?);
                     c += core::mem::size_of::<u32>();
                 }
                 _ => {}
@@ -465,7 +466,7 @@ impl<'a> Parse<'a> for LevelAssignmentBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        if be_u32(bytes, BOX_TYPE_OFFSET, "leva box")? != u32::from_be_bytes(LEVA) {
+        if Reader::at(bytes, BOX_TYPE_OFFSET).u32("leva box")? != u32::from_be_bytes(LEVA) {
             return Err(Error::InvalidInput("expected leva"));
         }
         Self::parse_body(crate::box_types::box_body(
@@ -625,8 +626,9 @@ impl ProgressiveDownloadInfoBox {
         let mut entries = Vec::with_capacity(rest.len() / PDIN_ENTRY_LEN);
         for chunk in rest.chunks_exact(PDIN_ENTRY_LEN) {
             entries.push(ProgressiveDownloadEntry {
-                rate: be_u32(chunk, 0, "pdin rate")?,
-                initial_delay: be_u32(chunk, core::mem::size_of::<u32>(), "pdin initial_delay")?,
+                rate: Reader::at(chunk, 0).u32("pdin rate")?,
+                initial_delay: Reader::at(chunk, core::mem::size_of::<u32>())
+                    .u32("pdin initial_delay")?,
             });
         }
         Ok(Self {
@@ -641,7 +643,7 @@ impl<'a> Parse<'a> for ProgressiveDownloadInfoBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        if be_u32(bytes, BOX_TYPE_OFFSET, "pdin box")? != u32::from_be_bytes(PDIN) {
+        if Reader::at(bytes, BOX_TYPE_OFFSET).u32("pdin box")? != u32::from_be_bytes(PDIN) {
             return Err(Error::InvalidInput("expected pdin"));
         }
         Self::parse_body(crate::box_types::box_body(
@@ -758,7 +760,7 @@ impl TrackExtensionPropertiesBox {
         )?;
         let version = body[0];
         let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
-        let track_id = be_u32(body, FULLBOX_EXTRA_SIZE, "trep track_ID")?;
+        let track_id = Reader::at(body, FULLBOX_EXTRA_SIZE).u32("trep track_ID")?;
         let mut children = Vec::new();
         let mut alternative_startup = None;
         let mut alternative_startup_at = None;
@@ -792,7 +794,7 @@ impl<'a> Parse<'a> for TrackExtensionPropertiesBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        if be_u32(bytes, BOX_TYPE_OFFSET, "trep box")? != u32::from_be_bytes(TREP) {
+        if Reader::at(bytes, BOX_TYPE_OFFSET).u32("trep box")? != u32::from_be_bytes(TREP) {
             return Err(Error::InvalidInput("expected trep"));
         }
         Self::parse_body(crate::box_types::box_body(
@@ -974,7 +976,7 @@ impl AlternativeStartupSequencePropertiesBox {
                 },
             ));
         }
-        let count = be_u32(body, cursor, "assp num_entries")? as usize;
+        let count = Reader::at(body, cursor).u32("assp num_entries")? as usize;
         cursor += core::mem::size_of::<u32>();
         crate::box_support::check_entry_count(
             body.len() - cursor,
@@ -989,7 +991,8 @@ impl AlternativeStartupSequencePropertiesBox {
         ));
         for _ in 0..count {
             entries.push(AlternativeStartupEntry {
-                grouping_type_parameter: be_u32(body, cursor, "assp grouping_type_parameter")?,
+                grouping_type_parameter: Reader::at(body, cursor)
+                    .u32("assp grouping_type_parameter")?,
                 min_initial_alt_startup_offset: Reader::at(
                     body,
                     cursor + core::mem::size_of::<u32>(),

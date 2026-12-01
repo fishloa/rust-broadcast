@@ -17,7 +17,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{Reader, be_u32};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
@@ -142,11 +142,8 @@ impl CompatibleSchemeTypeBox {
         let scheme_type = body[FULLBOX_EXTRA_SIZE..FULLBOX_EXTRA_SIZE + BOX_TYPE_SIZE]
             .try_into()
             .map_err(|_| Error::InvalidInput("csch scheme_type"))?;
-        let scheme_version = be_u32(
-            body,
-            FULLBOX_EXTRA_SIZE + BOX_TYPE_SIZE,
-            "csch scheme_version",
-        )?;
+        let scheme_version =
+            Reader::at(body, FULLBOX_EXTRA_SIZE + BOX_TYPE_SIZE).u32("csch scheme_version")?;
         let scheme_uri = if (flags & SCHM_FLAG_HAS_SCHEME_URI) != 0 {
             Some(body[FULLBOX_EXTRA_SIZE + CSCH_FIXED_BODY_LEN..].to_vec())
         } else {

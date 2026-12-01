@@ -21,7 +21,7 @@ use crate::init_segment::TrackExtendsBox;
 use alloc::vec::Vec;
 use broadcast_core::error::BufferTooShort;
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{Reader, be_u32, be_u64, read_u32};
+use broadcast_core::wire::{Reader, read_u32};
 use broadcast_core::{Parse, Serialize};
 
 const TRUN_SAMPLE_FIELD_COUNT: usize = 4;
@@ -76,7 +76,7 @@ pub const SAMPLE_FLAG_IS_NON_SYNC: u32 = 0x0001_0000;
 fn read_ver_flags(body: &[u8]) -> Result<(u8, u32)> {
     need_in(body, core::mem::size_of::<u32>(), "FullBox version/flags")?;
     let ver = body[0];
-    let flags = be_u32(body, 0, "FullBox version/flags")? & FULLBOX_FLAGS_MASK;
+    let flags = Reader::at(body, 0).u32("FullBox version/flags")? & FULLBOX_FLAGS_MASK;
     Ok((ver, flags))
 }
 
@@ -106,7 +106,7 @@ impl MovieFragmentHeaderBox {
         Ok(Self {
             version,
             flags,
-            sequence_number: be_u32(payload, 0, "mfhd.seq")?,
+            sequence_number: Reader::at(payload, 0).u32("mfhd.seq")?,
         })
     }
 }
@@ -198,7 +198,7 @@ impl TrackFragmentHeaderBox {
 
         let v_bdo = if flags & TFHD_BASE_DATA_OFFSET_PRESENT != 0 {
             need_in(body, c + core::mem::size_of::<u64>(), "tfhd.bdo")?;
-            let v = be_u64(body, c, "tfhd.bdo")?;
+            let v = Reader::at(body, c).u64("tfhd.bdo")?;
             c += core::mem::size_of::<u64>();
             Some(v)
         } else {
@@ -388,7 +388,7 @@ impl TrackFragmentBaseMediaDecodeTimeBox {
         let payload = &body[FULLBOX_EXTRA_SIZE..];
         if ver == 0 {
             need_in(payload, core::mem::size_of::<u32>(), "tfdt.v0")?;
-            let v = be_u32(payload, 0, "tfdt.v0")?;
+            let v = Reader::at(payload, 0).u32("tfdt.v0")?;
             Ok(Self {
                 version: ver,
                 flags,
@@ -397,7 +397,7 @@ impl TrackFragmentBaseMediaDecodeTimeBox {
             })
         } else {
             need_in(payload, core::mem::size_of::<u64>(), "tfdt.v1")?;
-            let v = be_u64(payload, 0, "tfdt.v1")?;
+            let v = Reader::at(payload, 0).u64("tfdt.v1")?;
             Ok(Self {
                 version: ver,
                 flags,
@@ -570,7 +570,7 @@ impl TrackFragmentRunBox {
         let payload = &body[FULLBOX_EXTRA_SIZE..];
         need_in(payload, core::mem::size_of::<u32>(), "trun.sc")?;
         let mut c = 0usize;
-        let sc = be_u32(payload, 0, "trun.sc")? as usize;
+        let sc = Reader::at(payload, 0).u32("trun.sc")? as usize;
         c += core::mem::size_of::<u32>();
 
         let data_offset = if tr_flags & TRUN_DATA_OFFSET_PRESENT != 0 {
@@ -1462,7 +1462,7 @@ pub fn aux_info_type_of(
         return None;
     }
     let version = payload[0];
-    let flags = be_u32(payload, 0, "aux_info_type").ok()? & FULLBOX_FLAGS_MASK;
+    let flags = Reader::at(payload, 0).u32("aux_info_type").ok()? & FULLBOX_FLAGS_MASK;
     if version == 0 && flags & AUX_INFO_TYPE_PRESENT_FLAG == 0 {
         return None;
     }
@@ -1581,14 +1581,14 @@ impl RedundantSampleOriginalTimingBox {
         }
         let mut cursor = FULLBOX_EXTRA_SIZE;
         let original_duration = if flags & RSOT_ORIGINAL_DURATION != 0 {
-            let value = be_u32(body, cursor, "rsot original_duration")?;
+            let value = Reader::at(body, cursor).u32("rsot original_duration")?;
             cursor += core::mem::size_of::<u32>();
             Some(value)
         } else {
             None
         };
         let elapsed_duration = if flags & RSOT_ELAPSED_DURATION != 0 {
-            Some(be_u32(body, cursor, "rsot elapsed_duration")?)
+            Some(Reader::at(body, cursor).u32("rsot elapsed_duration")?)
         } else {
             None
         };

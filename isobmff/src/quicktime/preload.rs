@@ -5,7 +5,7 @@
 
 use alloc::vec::Vec;
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{Reader, be_u32};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::error::{Error, Result};
@@ -75,8 +75,8 @@ impl PreloadBox {
         need_in(body, BODY_LEN, "load")?;
         Ok(Self {
             preload_start_time: Reader::at(body, START_OFFSET).u32("preload_start_time")?,
-            preload_duration: be_u32(body, DURATION_OFFSET, "load preload_duration")?,
-            preload_flags: be_u32(body, FLAGS_OFFSET, "load preload_flags")?,
+            preload_duration: Reader::at(body, DURATION_OFFSET).u32("load preload_duration")?,
+            preload_flags: Reader::at(body, FLAGS_OFFSET).u32("load preload_flags")?,
         })
     }
 }

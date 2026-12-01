@@ -25,7 +25,7 @@
 use alloc::vec::Vec;
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{Reader, be_u16, be_u32};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
@@ -686,7 +686,7 @@ impl AmrDecoderSpecificBox {
         Ok(Self {
             vendor,
             decoder_version: body[AMR_DECODER_VERSION_OFFSET],
-            mode_set: be_u16(body, AMR_MODE_SET_OFFSET, "damr mode_set")?,
+            mode_set: Reader::at(body, AMR_MODE_SET_OFFSET).u16("damr mode_set")?,
             mode_change_period: body[AMR_MODE_CHANGE_OFFSET],
             frames_per_sample: body[AMR_FRAMES_PER_SAMPLE_OFFSET],
             trailing: body[AMR_RECORD_LEN..].to_vec(),
@@ -1167,15 +1167,15 @@ impl TrackFragmentMediaAdjustmentBox {
                 cursor += U64_LEN;
                 (duration, time)
             } else {
-                let duration = u64::from(be_u32(body, cursor, "tfma segment_duration")?);
+                let duration = u64::from(Reader::at(body, cursor).u32("tfma segment_duration")?);
                 cursor += U32_LEN;
-                let time = i64::from(be_u32(body, cursor, "tfma media_time")? as i32);
+                let time = i64::from(Reader::at(body, cursor).u32("tfma media_time")? as i32);
                 cursor += U32_LEN;
                 (duration, time)
             };
-            let rate = be_u16(body, cursor, "tfma media_rate_integer")? as i16;
+            let rate = Reader::at(body, cursor).u16("tfma media_rate_integer")? as i16;
             cursor += U16_LEN;
-            let fraction = be_u16(body, cursor, "tfma media_rate_fraction")? as i16;
+            let fraction = Reader::at(body, cursor).u16("tfma media_rate_fraction")? as i16;
             cursor += U16_LEN;
             entries.push(TrackFragmentMediaAdjustment {
                 segment_duration,
@@ -1413,7 +1413,7 @@ impl ApplicationDataUnitInfoBox {
         ));
         let mut cursor = core::mem::size_of::<u16>();
         for _ in 0..count {
-            let num_bytes = be_u32(body, cursor, "3gau numbytes")?;
+            let num_bytes = Reader::at(body, cursor).u32("3gau numbytes")?;
             cursor += U32_LEN;
             let decoder = u64::from_be_bytes(
                 body.get(cursor..cursor + U64_LEN)
@@ -1427,7 +1427,7 @@ impl ApplicationDataUnitInfoBox {
                     ))?,
             );
             cursor += U64_LEN;
-            let timestamp_offset = be_u32(body, cursor, "3gau timestampoffset")?;
+            let timestamp_offset = Reader::at(body, cursor).u32("3gau timestampoffset")?;
             cursor += U32_LEN;
             entries.push(ApplicationDataUnitInfo {
                 num_bytes,
@@ -1564,7 +1564,7 @@ impl MediaClassificationBox {
         Ok(Self {
             prefix,
             classification_entity: entity,
-            classification_table: be_u16(rest, BOX_TYPE_SIZE, "clsf table")?,
+            classification_table: Reader::at(rest, BOX_TYPE_SIZE).u16("clsf table")?,
             classification_info: info.to_vec(),
             terminator_and_padding: tail.to_vec(),
         })

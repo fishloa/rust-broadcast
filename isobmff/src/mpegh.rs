@@ -11,7 +11,7 @@ use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::error::InvalidValue;
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::be_u16;
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 // ---------------------------------------------------------------------------
@@ -124,11 +124,9 @@ impl<'a> Parse<'a> for MHADecoderConfigurationRecord {
         }
         let mpegh3da_profile_level_indication = bytes[1];
         let reference_channel_layout = bytes[MHAC_REFERENCE_CHANNEL_LAYOUT_OFFSET];
-        let config_len = usize::from(be_u16(
-            bytes,
-            MHAC_CONFIG_LENGTH_OFFSET,
-            "MHADecoderConfigurationRecord",
-        )?);
+        let config_len = usize::from(
+            Reader::at(bytes, MHAC_CONFIG_LENGTH_OFFSET).u16("MHADecoderConfigurationRecord")?,
+        );
         let need = MHAC_RECORD_FIXED_LEN + config_len;
         need_in(bytes, need, "MHADecoderConfigurationRecord.mpegh3daConfig")?;
         let mpegh3da_config = bytes[MHAC_RECORD_FIXED_LEN..need].to_vec();

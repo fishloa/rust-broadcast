@@ -15,7 +15,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::need_out;
-use broadcast_core::wire::{be_u16, be_u32};
+use broadcast_core::wire::Reader;
 
 use crate::error::{Error, Result};
 use crate::item::EntityGroupType;
@@ -242,8 +242,9 @@ impl ImageGroupBody {
                     for index in 0..layers {
                         let at = index * PYMD_TILE_ENTRY_LEN;
                         tile_sizes.push((
-                            be_u32(trailing, at, "pymd tile_size_x")?,
-                            be_u32(trailing, at + PYMD_TILE_FIELD_LEN, "pymd tile_size_y")?,
+                            Reader::at(trailing, at).u32("pymd tile_size_x")?,
+                            Reader::at(trailing, at + PYMD_TILE_FIELD_LEN)
+                                .u32("pymd tile_size_y")?,
                         ));
                     }
                     if trailing.len() != layers * PYMD_TILE_ENTRY_LEN {
@@ -385,9 +386,9 @@ fn area_field_len(flags: u32) -> usize {
 
 fn read_field(body: &[u8], offset: usize, width: usize) -> Result<u32> {
     if width == core::mem::size_of::<u32>() {
-        Ok(be_u32(body, offset, "rgpa area")?)
+        Ok(Reader::at(body, offset).u32("rgpa area")?)
     } else {
-        Ok(u32::from(be_u16(body, offset, "rgpa area")?))
+        Ok(u32::from(Reader::at(body, offset).u16("rgpa area")?))
     }
 }
 

@@ -42,7 +42,7 @@ use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{be_u16, be_u32, be_u64};
+use broadcast_core::wire::Reader;
 
 use broadcast_core::{Parse, Serialize};
 
@@ -200,18 +200,18 @@ impl ProducerReferenceTimeBox {
         let min = FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>() + core::mem::size_of::<u64>();
         need_in(body, min, "prft body")?;
         let version = body[0];
-        let flags = be_u32(body, 0, "full box header")? & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 0).u32("full box header")? & FULLBOX_FLAGS_MASK;
         let mut c = FULLBOX_EXTRA_SIZE;
-        let reference_track_id = TrackId::new(be_u32(body, c, "prft reference_track_id")?);
+        let reference_track_id = TrackId::new(Reader::at(body, c).u32("prft reference_track_id")?);
         c += core::mem::size_of::<u32>();
-        let ntp_timestamp = be_u64(body, c, "prft ntp_timestamp")?;
+        let ntp_timestamp = Reader::at(body, c).u64("prft ntp_timestamp")?;
         c += core::mem::size_of::<u64>();
         let media_time = if version == 0 {
             need_in(body, c + core::mem::size_of::<u32>(), "prft media_time v0")?;
-            u64::from(be_u32(body, c, "prft media_time v0")?)
+            u64::from(Reader::at(body, c).u32("prft media_time v0")?)
         } else {
             need_in(body, c + core::mem::size_of::<u64>(), "prft media_time v1")?;
-            be_u64(body, c, "prft media_time v1")?
+            Reader::at(body, c).u64("prft media_time v1")?
         };
         Ok(Self {
             version,
@@ -235,7 +235,7 @@ impl<'a> Parse<'a> for ProducerReferenceTimeBox {
                 + core::mem::size_of::<u32>(),
             "prft box",
         )?;
-        let ty = be_u32(bytes, BOX_TYPE_OFFSET, "box header")?;
+        let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("box header")?;
         if ty != PRFT_TYPE {
             return Err(Error::InvalidValue(InvalidValue {
                 field: "box_type",
@@ -624,15 +624,15 @@ impl SampleGroupDescriptionBox {
             "sgpd body",
         )?;
         let version = body[0];
-        let flags = be_u32(body, 0, "full box header")? & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 0).u32("full box header")? & FULLBOX_FLAGS_MASK;
         let mut c = FULLBOX_EXTRA_SIZE;
-        let grouping_type = be_u32(body, c, "sample group field")?;
+        let grouping_type = Reader::at(body, c).u32("sample group field")?;
         c += core::mem::size_of::<u32>();
         let mut default_group_description_index = None;
 
         let default_length = if version >= SGPD_VERSION_DEFAULT_LENGTH {
             need_in(body, c + core::mem::size_of::<u32>(), "sgpd default_length")?;
-            let dl = be_u32(body, c, "sample group field")?;
+            let dl = Reader::at(body, c).u32("sample group field")?;
             c += core::mem::size_of::<u32>();
             dl
         } else {
@@ -644,13 +644,13 @@ impl SampleGroupDescriptionBox {
                 c + core::mem::size_of::<u32>(),
                 "sgpd default_group_description_index",
             )?;
-            let idx = be_u32(body, c, "sample group field")?;
+            let idx = Reader::at(body, c).u32("sample group field")?;
             c += core::mem::size_of::<u32>();
             default_group_description_index = Some(idx);
         }
 
         need_in(body, c + core::mem::size_of::<u32>(), "sgpd entry_count")?;
-        let entry_count = be_u32(body, c, "sample group field")? as usize;
+        let entry_count = Reader::at(body, c).u32("sample group field")? as usize;
         c += core::mem::size_of::<u32>();
 
         // Minimum bytes each entry can possibly consume, for bounding the
@@ -693,7 +693,7 @@ impl SampleGroupDescriptionBox {
             let entry_len: usize = if version >= SGPD_VERSION_DEFAULT_LENGTH && default_length == 0
             {
                 need_in(body, c + SGPD_ENTRY_PREFIX_LEN, "sgpd description_length")?;
-                let dl = be_u32(body, c, "sample group field")? as usize;
+                let dl = Reader::at(body, c).u32("sample group field")? as usize;
                 c += SGPD_ENTRY_PREFIX_LEN;
                 dl
             } else if version >= SGPD_VERSION_DEFAULT_LENGTH {
@@ -757,7 +757,7 @@ impl<'a> Parse<'a> for SampleGroupDescriptionBox {
             BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>(),
             "sgpd box",
         )?;
-        let ty = be_u32(bytes, BOX_TYPE_OFFSET, "box header")?;
+        let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("box header")?;
         if ty != SGPD_TYPE {
             return Err(Error::InvalidValue(InvalidValue {
                 field: "box_type",
@@ -930,9 +930,9 @@ impl SampleToGroupBox {
             "sbgp body",
         )?;
         let version = body[0];
-        let flags = be_u32(body, 0, "full box header")? & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 0).u32("full box header")? & FULLBOX_FLAGS_MASK;
         let mut c = FULLBOX_EXTRA_SIZE;
-        let grouping_type = be_u32(body, c, "sample group field")?;
+        let grouping_type = Reader::at(body, c).u32("sample group field")?;
         c += core::mem::size_of::<u32>();
         let grouping_type_parameter = if version == 1 {
             need_in(
@@ -940,14 +940,14 @@ impl SampleToGroupBox {
                 c + core::mem::size_of::<u32>(),
                 "sbgp grouping_type_parameter",
             )?;
-            let v = be_u32(body, c, "sample group field")?;
+            let v = Reader::at(body, c).u32("sample group field")?;
             c += core::mem::size_of::<u32>();
             Some(v)
         } else {
             None
         };
         need_in(body, c + core::mem::size_of::<u32>(), "sbgp entry_count")?;
-        let entry_count = be_u32(body, c, "sample group field")? as usize;
+        let entry_count = Reader::at(body, c).u32("sample group field")? as usize;
         c += core::mem::size_of::<u32>();
         // Each entry is a fixed 8 bytes (sample_count + group_description_index).
         let mut entries = Vec::with_capacity(bounded_entry_count(
@@ -957,9 +957,9 @@ impl SampleToGroupBox {
         ));
         for _ in 0..entry_count {
             need_in(body, c + U32_PAIR_LEN, "sbgp entry")?;
-            let sample_count = be_u32(body, c, "sample group field")?;
+            let sample_count = Reader::at(body, c).u32("sample group field")?;
             let group_description_index =
-                be_u32(body, c + core::mem::size_of::<u32>(), "sample group field")?;
+                Reader::at(body, c + core::mem::size_of::<u32>()).u32("sample group field")?;
             entries.push(SbgpEntry {
                 sample_count,
                 group_description_index,
@@ -984,7 +984,7 @@ impl<'a> Parse<'a> for SampleToGroupBox {
             BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>(),
             "sbgp box",
         )?;
-        let ty = be_u32(bytes, BOX_TYPE_OFFSET, "box header")?;
+        let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("box header")?;
         if ty != SBGP_TYPE {
             return Err(Error::InvalidValue(InvalidValue {
                 field: "box_type",
@@ -1137,9 +1137,9 @@ impl SubSampleInformationBox {
                 reason: "version 2 and later use SubSampleInformationBoxV2 (ISO/IEC 14496-12:2026 §8.7.7.2)",
             }));
         }
-        let flags = be_u32(body, 0, "full box header")? & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 0).u32("full box header")? & FULLBOX_FLAGS_MASK;
         let mut c = FULLBOX_EXTRA_SIZE;
-        let entry_count = be_u32(body, c, "sample group field")? as usize;
+        let entry_count = Reader::at(body, c).u32("sample group field")? as usize;
         c += core::mem::size_of::<u32>();
         let ss_size_field = if version == 1 {
             core::mem::size_of::<u32>()
@@ -1162,9 +1162,9 @@ impl SubSampleInformationBox {
                     what: "subs entry header",
                 }));
             }
-            let sample_delta = be_u32(body, c, "sample group field")?;
+            let sample_delta = Reader::at(body, c).u32("sample group field")?;
             c += core::mem::size_of::<u32>();
-            let subsample_count = be_u16(body, c, "sample group field")? as usize;
+            let subsample_count = Reader::at(body, c).u16("sample group field")? as usize;
             c += core::mem::size_of::<u16>();
             let ss_wire = ss_size_field + core::mem::size_of::<u16>() + core::mem::size_of::<u32>();
             let mut subsamples = Vec::with_capacity(bounded_entry_count(
@@ -1175,18 +1175,18 @@ impl SubSampleInformationBox {
             for _ in 0..subsample_count {
                 need_in(body, c + ss_wire, "subs subsample")?;
                 let subsample_size = if version == 1 {
-                    let v = be_u32(body, c, "sample group field")?;
+                    let v = Reader::at(body, c).u32("sample group field")?;
                     c += core::mem::size_of::<u32>();
                     v
                 } else {
-                    let v = be_u16(body, c, "sample group field")? as u32;
+                    let v = Reader::at(body, c).u16("sample group field")? as u32;
                     c += core::mem::size_of::<u16>();
                     v
                 };
                 let subsample_priority = body[c];
                 let discardable = body[c + 1];
                 c += core::mem::size_of::<u16>();
-                let codec_specific_parameters = be_u32(body, c, "sample group field")?;
+                let codec_specific_parameters = Reader::at(body, c).u32("sample group field")?;
                 c += core::mem::size_of::<u32>();
                 subsamples.push(SubSampleDescriptor {
                     subsample_size,
@@ -1216,7 +1216,7 @@ impl<'a> Parse<'a> for SubSampleInformationBox {
             BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>(),
             "subs box",
         )?;
-        let ty = be_u32(bytes, BOX_TYPE_OFFSET, "box header")?;
+        let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("box header")?;
         if ty != SUBS_TYPE {
             return Err(Error::InvalidValue(InvalidValue {
                 field: "box_type",
@@ -1530,9 +1530,9 @@ impl SubSampleInformationBoxV2 {
                 reason: "expected version 2",
             }));
         }
-        let flags = be_u32(body, 0, "full box header")? & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 0).u32("full box header")? & FULLBOX_FLAGS_MASK;
         let mut c = FULLBOX_EXTRA_SIZE;
-        let entry_count = be_u32(body, c, "sample group field")? as usize;
+        let entry_count = Reader::at(body, c).u32("sample group field")? as usize;
         c += core::mem::size_of::<u32>();
         let config = body[c];
         let is_size_16_bits = config & SUBS_SIZE16_BIT != 0;
@@ -1555,12 +1555,10 @@ impl SubSampleInformationBoxV2 {
         ));
         for _ in 0..entry_count {
             need_in(body, c + SUBS_V2_ENTRY_HEADER_LEN, "subs v2 entry header")?;
-            let sample_delta = be_u32(body, c, "sample group field")?;
-            let count = usize::from(be_u16(
-                body,
-                c + core::mem::size_of::<u32>(),
-                "sample group field",
-            )?);
+            let sample_delta = Reader::at(body, c).u32("sample group field")?;
+            let count = usize::from(
+                Reader::at(body, c + core::mem::size_of::<u32>()).u16("sample group field")?,
+            );
             c += SUBS_ENTRY_HEADER_LEN;
             let mut subsamples = Vec::with_capacity(bounded_entry_count(
                 body.len().saturating_sub(c),
@@ -1570,9 +1568,9 @@ impl SubSampleInformationBoxV2 {
             for _ in 0..count {
                 need_in(body, c + min_subsample, "subs v2 subsample")?;
                 let subsample_size = if is_size_16_bits {
-                    u32::from(be_u16(body, c, "sample group field")?)
+                    u32::from(Reader::at(body, c).u16("sample group field")?)
                 } else {
-                    be_u32(body, c, "sample group field")?
+                    Reader::at(body, c).u32("sample group field")?
                 };
                 c += size_len;
                 let first = body[c];
@@ -1622,7 +1620,7 @@ impl<'a> Parse<'a> for SubSampleInformationBoxV2 {
             BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>(),
             "subs box",
         )?;
-        let ty = be_u32(bytes, BOX_TYPE_OFFSET, "box header")?;
+        let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("box header")?;
         if ty != SUBS_TYPE {
             return Err(Error::InvalidValue(InvalidValue {
                 field: "box_type",
@@ -1749,7 +1747,7 @@ impl<'a> Parse<'a> for SubSampleReferenceTableBox {
             BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + 1,
             "ssrt box",
         )?;
-        let ty = be_u32(bytes, BOX_TYPE_OFFSET, "box header")?;
+        let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("box header")?;
         if ty != SSRT_TYPE {
             return Err(Error::InvalidValue(InvalidValue {
                 field: "box_type",
@@ -1760,7 +1758,7 @@ impl<'a> Parse<'a> for SubSampleReferenceTableBox {
         let body = crate::box_types::parse_box(bytes)?.0.body;
         need_in(body, FULLBOX_EXTRA_SIZE + 1, "ssrt body")?;
         let version = body[0];
-        let flags = be_u32(body, 0, "full box header")? & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 0).u32("full box header")? & FULLBOX_FLAGS_MASK;
         let mut c = FULLBOX_EXTRA_SIZE;
         let is_short_ref = body[c] & HAS_REFERENCE_BIT != 0;
         let entry_count = if is_short_ref {
@@ -2138,18 +2136,18 @@ impl CompactSampleToGroupBox {
             "csgp body",
         )?;
         let version = body[0];
-        let flags = be_u32(body, 0, "csgp flags")? & FULLBOX_FLAGS_MASK;
+        let flags = Reader::at(body, 0).u32("csgp flags")? & FULLBOX_FLAGS_MASK;
         let mut c = FULLBOX_EXTRA_SIZE;
-        let grouping_type = be_u32(body, c, "csgp grouping_type")?;
+        let grouping_type = Reader::at(body, c).u32("csgp grouping_type")?;
         c += core::mem::size_of::<u32>();
         let grouping_type_parameter = if flags & (1 << CSGP_PARAMETER_BIT) != 0 {
-            let value = be_u32(body, c, "csgp grouping_type_parameter")?;
+            let value = Reader::at(body, c).u32("csgp grouping_type_parameter")?;
             c += core::mem::size_of::<u32>();
             Some(value)
         } else {
             None
         };
-        let pattern_count = be_u32(body, c, "csgp pattern_count")? as usize;
+        let pattern_count = Reader::at(body, c).u32("csgp pattern_count")? as usize;
         c += core::mem::size_of::<u32>();
         let pattern_code = ((flags >> CSGP_PATTERN_CODE_SHIFT) & CSGP_CODE_MASK) as u8;
         let count_code = ((flags >> CSGP_COUNT_CODE_SHIFT) & CSGP_CODE_MASK) as u8;
@@ -2226,7 +2224,7 @@ impl<'a> Parse<'a> for CompactSampleToGroupBox {
             BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + core::mem::size_of::<u64>(),
             "csgp box",
         )?;
-        if be_u32(bytes, BOX_TYPE_OFFSET, "csgp box")? != u32::from_be_bytes(CSGP) {
+        if Reader::at(bytes, BOX_TYPE_OFFSET).u32("csgp box")? != u32::from_be_bytes(CSGP) {
             return Err(Error::InvalidValue(InvalidValue {
                 field: "box_type",
                 value: u32::from_be_bytes(CSGP) as u64,

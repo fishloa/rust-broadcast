@@ -12,7 +12,7 @@
 //! F.7.3 and F.8.
 
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{Reader, be_u16};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, box_len, write_box_header};
@@ -264,8 +264,9 @@ impl RectangularViewArray {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, RECTANGULAR_ARRAY_LEN, "rtvi")?;
         Ok(Self {
-            row_view_count: be_u16(body, 0, "rtvi row_view_count")?,
-            col_view_count: be_u16(body, core::mem::size_of::<u16>(), "rtvi col_view_count")?,
+            row_view_count: Reader::at(body, 0).u16("rtvi row_view_count")?,
+            col_view_count: Reader::at(body, core::mem::size_of::<u16>())
+                .u16("rtvi col_view_count")?,
         })
     }
 

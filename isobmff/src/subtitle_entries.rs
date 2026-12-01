@@ -29,7 +29,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{be_u16, be_u32};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 const SAMPLE_ENTRY_FIXED_LEN: usize = SAMPLE_ENTRY_RESERVED_LEN + core::mem::size_of::<u16>();
@@ -147,7 +147,8 @@ impl XmlSubtitleSampleEntry {
         // SampleEntry: reserved(6) + data_reference_index(2)
         let mut reserved = [0u8; SAMPLE_ENTRY_RESERVED_LEN];
         reserved.copy_from_slice(&body[..SAMPLE_ENTRY_RESERVED_LEN]);
-        let data_reference_index = be_u16(body, DATA_REFERENCE_INDEX_OFFSET, "sample entry")?;
+        let data_reference_index =
+            Reader::at(body, DATA_REFERENCE_INDEX_OFFSET).u16("sample entry")?;
         let pos = SAMPLE_ENTRY_FIXED_LEN; // into body
         let (namespace, pos) = parse_cstring(body, pos)?;
         let (schema_location, pos) = parse_cstring(body, pos)?;
@@ -418,7 +419,7 @@ impl VttCueBox {
         let mut child_order: Vec<CueChild> = Vec::new();
         let mut pos = 0usize;
         while pos + BOX_HEADER_MIN_SIZE <= body.len() {
-            let sz = be_u32(body, pos, "child box size")? as usize;
+            let sz = Reader::at(body, pos).u32("child box size")? as usize;
             if sz < BOX_HEADER_MIN_SIZE {
                 break;
             }
@@ -638,7 +639,7 @@ pub fn parse_wvtt_sample(sample: &[u8]) -> Result<Vec<WvttSampleBox>> {
     while pos < sample.len() {
         let rest = &sample[pos..];
         need_in(rest, BOX_HEADER_MIN_SIZE, "wvtt sample box header")?;
-        let size = be_u32(rest, 0, "wvtt sample box header")? as usize;
+        let size = Reader::at(rest, 0).u32("wvtt sample box header")? as usize;
         if size < BOX_HEADER_MIN_SIZE || size > rest.len() {
             return Err(Error::InvalidValue(InvalidValue {
                 field: "wvtt sample box size",
@@ -747,14 +748,15 @@ impl WvttSampleEntry {
         let body = crate::box_types::parse_box(bytes)?.0.body;
         let mut reserved = [0u8; SAMPLE_ENTRY_RESERVED_LEN];
         reserved.copy_from_slice(&body[..SAMPLE_ENTRY_RESERVED_LEN]);
-        let data_reference_index = be_u16(body, DATA_REFERENCE_INDEX_OFFSET, "sample entry")?;
+        let data_reference_index =
+            Reader::at(body, DATA_REFERENCE_INDEX_OFFSET).u16("sample entry")?;
 
         let mut pos = SAMPLE_ENTRY_FIXED_LEN;
         let mut config: Option<WebVttConfigurationBox> = None;
         let mut extra_boxes: Vec<crate::box_support::OpaqueBox> = Vec::new();
 
         while pos + BOX_HEADER_MIN_SIZE <= body.len() {
-            let sz = be_u32(body, pos, "child box size")? as usize;
+            let sz = Reader::at(body, pos).u32("child box size")? as usize;
             if sz < BOX_HEADER_MIN_SIZE {
                 break;
             }
@@ -1111,11 +1113,9 @@ impl ClosedCaptionSampleEntry {
                     what: "c608 reserved",
                 }))?,
         );
-        let data_reference_index = be_u16(
-            bytes,
-            BOX_HEADER_MIN_SIZE + DATA_REFERENCE_INDEX_OFFSET,
-            "c608 data_reference_index",
-        )?;
+        let data_reference_index =
+            Reader::at(bytes, BOX_HEADER_MIN_SIZE + DATA_REFERENCE_INDEX_OFFSET)
+                .u16("c608 data_reference_index")?;
         let region = bytes
             .get(BOX_HEADER_MIN_SIZE + SAMPLE_ENTRY_FIXED_LEN..)
             .unwrap_or_default();
@@ -1242,7 +1242,7 @@ impl TextSubtitleSampleEntry {
         let body = &bytes[BOX_HEADER_MIN_SIZE..];
         let mut reserved = [0u8; SAMPLE_ENTRY_RESERVED_LEN];
         reserved.copy_from_slice(&body[..SAMPLE_ENTRY_RESERVED_LEN]);
-        let data_reference_index = be_u16(body, DATA_REFERENCE_INDEX_OFFSET, "sbtt")?;
+        let data_reference_index = Reader::at(body, DATA_REFERENCE_INDEX_OFFSET).u16("sbtt")?;
         let (content_encoding, at) = parse_cstring(body, SAMPLE_ENTRY_FIXED_LEN)?;
         let (mime_format, at) = parse_cstring(body, at)?;
         let (config_boxes, trailing) = capture_children(&body[at..]).into_parts();

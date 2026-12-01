@@ -47,7 +47,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u8, need_in, need_out};
-use broadcast_core::wire::{Reader, be_u16, be_u32};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::av1::Av1ConfigurationBox;
@@ -329,8 +329,9 @@ impl<'a> Parse<'a> for ImageSpatialExtentsProperty {
         Ok(Self {
             version: body[0],
             flags: full_flags(body)?,
-            image_width: be_u32(body, FULLBOX_EXTRA_SIZE, "ispe image_width")?,
-            image_height: be_u32(body, FULLBOX_EXTRA_SIZE + ISPE_DIM_LEN, "ispe image_height")?,
+            image_width: Reader::at(body, FULLBOX_EXTRA_SIZE).u32("ispe image_width")?,
+            image_height: Reader::at(body, FULLBOX_EXTRA_SIZE + ISPE_DIM_LEN)
+                .u32("ispe image_height")?,
         })
     }
 }
@@ -497,12 +498,10 @@ impl<'a> Parse<'a> for RelativeLocationProperty {
         Ok(Self {
             version: body[0],
             flags: full_flags(body)?,
-            horizontal_offset: be_u32(body, FULLBOX_EXTRA_SIZE, "rloc horizontal_offset")?,
-            vertical_offset: be_u32(
-                body,
-                FULLBOX_EXTRA_SIZE + RLOC_OFFSET_LEN,
-                "rloc vertical_offset",
-            )?,
+            horizontal_offset: Reader::at(body, FULLBOX_EXTRA_SIZE)
+                .u32("rloc horizontal_offset")?,
+            vertical_offset: Reader::at(body, FULLBOX_EXTRA_SIZE + RLOC_OFFSET_LEN)
+                .u32("rloc vertical_offset")?,
         })
     }
 }
@@ -745,7 +744,7 @@ impl<'a> Parse<'a> for LayerSelectorProperty {
         expect_type(bytes, &LSEL, "expected lsel")?;
         let body = body_of(bytes, LSEL_LEN, "lsel")?;
         Ok(Self {
-            layer_id: be_u16(body, 0, "lsel layer_id")?,
+            layer_id: Reader::at(body, 0).u16("lsel layer_id")?,
         })
     }
 }
@@ -980,9 +979,9 @@ impl<'a> Parse<'a> for Av1LayeredImageIndexingProperty {
         for (index, slot) in layer_sizes.iter_mut().enumerate() {
             let at = start + index * width;
             *slot = if large_size {
-                be_u32(body, at, "a1lx layer_size")?
+                Reader::at(body, at).u32("a1lx layer_size")?
             } else {
-                u32::from(be_u16(body, at, "a1lx layer_size")?)
+                u32::from(Reader::at(body, at).u16("a1lx layer_size")?)
             };
         }
         Ok(Self {
@@ -1154,7 +1153,7 @@ impl ImageOverlay {
         let mut cursor = OVERLAY_PREFIX_LEN;
         let mut canvas_fill_value = [0u16; OVERLAY_FILL_CHANNELS];
         for slot in &mut canvas_fill_value {
-            *slot = be_u16(body, cursor, "iovl canvas_fill_value")?;
+            *slot = Reader::at(body, cursor).u16("iovl canvas_fill_value")?;
             cursor += OVERLAY_CHANNEL_LEN;
         }
         let width = if flags & DERIVED_WIDE_FIELDS != 0 {
@@ -1352,8 +1351,8 @@ fn read_derived_unsigned(
 ) -> Result<u32> {
     need_in(bytes, *cursor + width, what)?;
     let value = match width {
-        DERIVED_SMALL_FIELD_LEN => u32::from(be_u16(bytes, *cursor, what)?),
-        _ => be_u32(bytes, *cursor, what)?,
+        DERIVED_SMALL_FIELD_LEN => u32::from(Reader::at(bytes, *cursor).u16(what)?),
+        _ => Reader::at(bytes, *cursor).u32(what)?,
     };
     *cursor += width;
     Ok(value)
@@ -1776,11 +1775,11 @@ impl<'a> Parse<'a> for GainMapMetadata {
 
     fn parse(body: &'a [u8]) -> Result<Self> {
         need_in(body, GAIN_MAP_FIXED_LEN, "gain map metadata")?;
-        let minimum_version = be_u16(body, GAIN_MAP_MINIMUM_OFFSET, "gain map metadata")?;
+        let minimum_version = Reader::at(body, GAIN_MAP_MINIMUM_OFFSET).u16("gain map metadata")?;
         if minimum_version != GAIN_MAP_MINIMUM_VERSION {
             return Err(Error::UnsupportedFeature("gain map minimum version"));
         }
-        let writer_version = be_u16(body, GAIN_MAP_WRITER_OFFSET, "gain map metadata")?;
+        let writer_version = Reader::at(body, GAIN_MAP_WRITER_OFFSET).u16("gain map metadata")?;
         let flags = body[GAIN_MAP_FLAGS_OFFSET];
         let reserved_flags = flags & GAIN_MAP_RESERVED_FLAGS_MASK;
         if reserved_flags != 0 {

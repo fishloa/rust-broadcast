@@ -21,7 +21,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u8, fit_u16, need_out};
-use broadcast_core::wire::{Reader, be_u16, be_u64, take};
+use broadcast_core::wire::{Reader, take};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{
@@ -373,11 +373,11 @@ impl<'a> Parse<'a> for GroupIdBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "grpi";
         let (version, flags, body) = full_box_body(bytes, &GRPI, what)?;
-        let group_id_len = usize::from(be_u16(body, 0, what)?);
+        let group_id_len = usize::from(Reader::at(body, 0).u16(what)?);
         let mut cursor = U16_LEN;
         let gk_encryption_method =
             EncryptionMethod::from_value(take(body, &mut cursor, U8_LEN, what)?[0]);
-        let gk_len = usize::from(be_u16(body, cursor, what)?);
+        let gk_len = usize::from(Reader::at(body, cursor).u16(what)?);
         cursor += U16_LEN;
         let group_id = take(body, &mut cursor, group_id_len, what)?.to_vec();
         let group_key = take(body, &mut cursor, gk_len, what)?.to_vec();
@@ -609,13 +609,13 @@ impl<'a> Parse<'a> for CommonHeadersBox {
         let encryption_method =
             EncryptionMethod::from_value(take(body, &mut cursor, U8_LEN, what)?[0]);
         let padding_scheme = PaddingScheme::from_value(take(body, &mut cursor, U8_LEN, what)?[0]);
-        let plaintext_length = be_u64(body, cursor, what)?;
+        let plaintext_length = Reader::at(body, cursor).u64(what)?;
         cursor += U64_LEN;
-        let content_id_len = usize::from(be_u16(body, cursor, what)?);
+        let content_id_len = usize::from(Reader::at(body, cursor).u16(what)?);
         cursor += U16_LEN;
-        let rights_issuer_len = usize::from(be_u16(body, cursor, what)?);
+        let rights_issuer_len = usize::from(Reader::at(body, cursor).u16(what)?);
         cursor += U16_LEN;
-        let textual_len = usize::from(be_u16(body, cursor, what)?);
+        let textual_len = usize::from(Reader::at(body, cursor).u16(what)?);
         cursor += U16_LEN;
         let content_id = take(body, &mut cursor, content_id_len, what)?.to_vec();
         let rights_issuer_url = take(body, &mut cursor, rights_issuer_len, what)?.to_vec();
@@ -1355,8 +1355,8 @@ impl<'a> Parse<'a> for ContentObjectBox {
             return Err(Error::InvalidInput("odda states no size"));
         }
         let (version, flags, body) = full_box_body(bytes, &ODDA, what)?;
-        let data_len =
-            usize::try_from(be_u64(body, 0, what)?).map_err(|_| Error::InvalidInput(what))?;
+        let data_len = usize::try_from(Reader::at(body, 0).u64(what)?)
+            .map_err(|_| Error::InvalidInput(what))?;
         let mut cursor = U64_LEN;
         let data = take(body, &mut cursor, data_len, what)?.to_vec();
         Ok(Self {

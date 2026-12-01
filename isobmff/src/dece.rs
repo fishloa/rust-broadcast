@@ -15,7 +15,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u8, need_out};
-use broadcast_core::wire::{Reader, be_u32, take};
+use broadcast_core::wire::{Reader, take};
 use broadcast_core::{Parse, Serialize};
 
 use crate::avc_config::AVCDecoderConfigurationRecord;
@@ -874,7 +874,7 @@ impl<'a> Parse<'a> for AssetInformationBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "ainf";
         let (version, flags, body) = full_box_body(bytes, &AINF, what)?;
-        let profile_version = be_u32(body, 0, what)?;
+        let profile_version = Reader::at(body, 0).u32(what)?;
         let mut cursor = U32_LEN;
         let apid = DeceString::read(body, &mut cursor, what)?;
         let (other_boxes, trailing) = capture_children(&body[cursor..]).into_parts();

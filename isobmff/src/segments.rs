@@ -133,7 +133,7 @@ impl BrandBox {
         let mut major_brand = [0u8; BOX_TYPE_SIZE];
         major_brand.copy_from_slice(&body[..BOX_TYPE_SIZE]);
         let minor_version =
-            broadcast_core::wire::be_u32(body, MINOR_VERSION_OFFSET, "ftyp/styp body")?;
+            broadcast_core::wire::Reader::at(body, MINOR_VERSION_OFFSET).u32("ftyp/styp body")?;
         let mut compatible_brands = Vec::new();
         let mut off = BRANDS_START_OFFSET;
         while off + BOX_TYPE_SIZE <= body.len() {
@@ -445,18 +445,17 @@ impl MediaDataBox {
         if bytes[core::mem::size_of::<u32>()..BOX_HEADER_MIN_SIZE] != MDAT {
             return Err(Error::UnexpectedBox { expected: "mdat" });
         }
-        let size32 = broadcast_core::wire::be_u32(bytes, 0, "mdat")?;
+        let size32 = broadcast_core::wire::Reader::at(bytes, 0).u32("mdat")?;
         let (size, hdr) = if size32 == 1 {
             let large_header = BOX_HEADER_MIN_SIZE + LARGESIZE_SIZE;
             need_in(bytes, large_header, "mdat largesize")?;
             (
                 // A `largesize` beyond `usize` can never fit `bytes`: saturate so
                 // the size check below rejects it instead of truncating.
-                usize::try_from(broadcast_core::wire::be_u64(
-                    bytes,
-                    BOX_HEADER_MIN_SIZE,
-                    "mdat largesize",
-                )?)
+                usize::try_from(
+                    broadcast_core::wire::Reader::at(bytes, BOX_HEADER_MIN_SIZE)
+                        .u64("mdat largesize")?,
+                )
                 .unwrap_or(usize::MAX),
                 large_header,
             )
@@ -815,14 +814,14 @@ impl IdentifiedMediaDataBox {
         if bytes[BOX_TYPE_OFFSET..BOX_HEADER_MIN_SIZE] != IMDA {
             return Err(Error::UnexpectedBox { expected: "imda" });
         }
-        let size32 = broadcast_core::wire::be_u32(bytes, 0, "imda size")?;
+        let size32 = broadcast_core::wire::Reader::at(bytes, 0).u32("imda size")?;
         let header = if size32 == 1 {
             BOX_HEADER_MIN_SIZE + LARGESIZE_SIZE
         } else {
             BOX_HEADER_MIN_SIZE
         };
         need_in(bytes, header + IMDA_IDENTIFIER_LEN, "imda identifier")?;
-        let identifier = broadcast_core::wire::be_u32(bytes, header, "imda identifier")?;
+        let identifier = broadcast_core::wire::Reader::at(bytes, header).u32("imda identifier")?;
         Ok((identifier, header + IMDA_IDENTIFIER_LEN))
     }
 
@@ -834,7 +833,7 @@ impl IdentifiedMediaDataBox {
         }
         need_in(item.body, IMDA_IDENTIFIER_LEN, "imda identifier")?;
         Ok(Self {
-            identifier: broadcast_core::wire::be_u32(item.body, 0, "imda identifier")?,
+            identifier: broadcast_core::wire::Reader::at(item.body, 0).u32("imda identifier")?,
             data: item.body[IMDA_IDENTIFIER_LEN..].to_vec(),
         })
     }

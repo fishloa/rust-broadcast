@@ -30,7 +30,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u16, fit_u32, need_in, need_out};
-use broadcast_core::wire::{Reader, be_u16, be_u32, be_u64};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
@@ -403,7 +403,7 @@ macro_rules! stat_u64_box {
                 pub fn parse_body(body: &[u8]) -> Result<Self> {
                     need_in(body, U64_LEN, stringify!($ty))?;
                     Ok(Self {
-                        value: be_u64(body, 0, stringify!($ty))?,
+                        value: Reader::at(body, 0).u64(stringify!($ty))?,
                     })
                 }
             }
@@ -474,7 +474,7 @@ macro_rules! stat_u32_box {
                 pub fn parse_body(body: &[u8]) -> Result<Self> {
                     need_in(body, U32_LEN, stringify!($ty))?;
                     Ok(Self {
-                        value: be_u32(body, 0, stringify!($ty))?,
+                        value: Reader::at(body, 0).u32(stringify!($ty))?,
                     })
                 }
             }
@@ -544,7 +544,7 @@ macro_rules! stat_i32_box {
                 pub fn parse_body(body: &[u8]) -> Result<Self> {
                     need_in(body, U32_LEN, stringify!($ty))?;
                     Ok(Self {
-                        value: be_u32(body, 0, stringify!($ty))? as i32,
+                        value: Reader::at(body, 0).u32(stringify!($ty))? as i32,
                     })
                 }
             }
@@ -615,8 +615,8 @@ impl MaxrBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, U32_LEN + U32_LEN, "maxr")?;
         Ok(Self {
-            period: be_u32(body, 0, "maxr period")?,
-            bytes: be_u32(body, U32_LEN, "maxr bytes")?,
+            period: Reader::at(body, 0).u32("maxr period")?,
+            bytes: Reader::at(body, U32_LEN).u32("maxr bytes")?,
         })
     }
 }
@@ -687,7 +687,7 @@ impl PaytBox {
         let start = U32_LEN + U8_LEN;
         need_in(body, start + count, "payt rtpmap_string")?;
         Ok(Self {
-            payload_id: be_u32(body, 0, "payt payloadID")?,
+            payload_id: Reader::at(body, 0).u32("payt payloadID")?,
             rtpmap_string: body[start..start + count].to_vec(),
         })
     }
@@ -954,7 +954,7 @@ impl TimescaleEntryBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         crate::box_support::reject_past_fields(body, U32_LEN, "tims extra bytes")?;
         Ok(Self {
-            timescale: be_u32(body, 0, "tims timescale")?,
+            timescale: Reader::at(body, 0).u32("tims timescale")?,
         })
     }
 }
@@ -1017,7 +1017,7 @@ macro_rules! signed_offset_box {
                         concat!(stringify!($ty), " extra bytes"),
                     )?;
                     Ok(Self {
-                        offset: be_u32(body, 0, stringify!($ty))? as i32,
+                        offset: Reader::at(body, 0).u32(stringify!($ty))? as i32,
                     })
                 }
             }
@@ -1148,7 +1148,7 @@ impl ReceivedSsrcBox {
     /// Parse the payload after the 8-byte box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         Ok(Self {
-            ssrc: be_u32(body, 0, "rssr SSRC")?,
+            ssrc: Reader::at(body, 0).u32("rssr SSRC")?,
         })
     }
 }
@@ -1440,13 +1440,17 @@ impl SrtpProcessBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE + SRPP_FIXED_LEN, "srpp")?;
         let mut cursor = FULLBOX_EXTRA_SIZE;
-        let encryption_algorithm_rtp = be_u32(body, cursor, "srpp encryption_algorithm_rtp")?;
+        let encryption_algorithm_rtp =
+            Reader::at(body, cursor).u32("srpp encryption_algorithm_rtp")?;
         cursor += U32_LEN;
-        let encryption_algorithm_rtcp = be_u32(body, cursor, "srpp encryption_algorithm_rtcp")?;
+        let encryption_algorithm_rtcp =
+            Reader::at(body, cursor).u32("srpp encryption_algorithm_rtcp")?;
         cursor += U32_LEN;
-        let integrity_algorithm_rtp = be_u32(body, cursor, "srpp integrity_algorithm_rtp")?;
+        let integrity_algorithm_rtp =
+            Reader::at(body, cursor).u32("srpp integrity_algorithm_rtp")?;
         cursor += U32_LEN;
-        let integrity_algorithm_rtcp = be_u32(body, cursor, "srpp integrity_algorithm_rtcp")?;
+        let integrity_algorithm_rtcp =
+            Reader::at(body, cursor).u32("srpp integrity_algorithm_rtcp")?;
         cursor += U32_LEN;
         let mut children = Vec::new();
         for child in crate::box_types::BoxIter::new(&body[cursor..]) {
@@ -1573,7 +1577,7 @@ macro_rules! ts_section_box {
                 /// Parse the payload after the 8-byte box header.
                 pub fn parse_body(body: &[u8]) -> Result<Self> {
                     need_in(body, U16_LEN, stringify!($ty))?;
-                    let word = be_u16(body, 0, stringify!($ty))?;
+                    let word = Reader::at(body, 0).u16(stringify!($ty))?;
                     Ok(Self {
                         reserved: ((word & RESERVED3_MASK) >> RESERVED3_SHIFT) as u8,
                         pid: word & PID_MASK,
@@ -1659,7 +1663,7 @@ impl RtpoOffsetBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, U32_LEN, "rtpo")?;
         Ok(Self {
-            offset: be_u32(body, 0, "rtpo")? as i32,
+            offset: Reader::at(body, 0).u32("rtpo")? as i32,
         })
     }
 
@@ -1720,7 +1724,7 @@ impl RolloverCounterBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, U32_LEN, "sroc")?;
         Ok(Self {
-            rollover_counter: be_u32(body, 0, "sroc")?,
+            rollover_counter: Reader::at(body, 0).u32("sroc")?,
         })
     }
 
@@ -1798,7 +1802,7 @@ impl TsTimingBox {
     /// Parse the payload after the 8-byte box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, U16_LEN, "tsti")?;
-        let word = be_u16(body, 0, "tsti")?;
+        let word = Reader::at(body, 0).u16("tsti")?;
         Ok(Self {
             timing_derivation_method: (word >> TSTI_METHOD_SHIFT) as u8,
             reserved: ((word & TSTI_RESERVED_MASK) >> TSTI_RESERVED_SHIFT) as u8,
@@ -1876,8 +1880,8 @@ impl InitialSampleTimeBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, U32_LEN + U32_LEN, "istm")?;
         Ok(Self {
-            initial_sample_time: be_u32(body, 0, "istm initialsampletime")?,
-            reserved: be_u32(body, U32_LEN, "istm reserved")?,
+            initial_sample_time: Reader::at(body, 0).u32("istm initialsampletime")?,
+            reserved: Reader::at(body, U32_LEN).u32("istm reserved")?,
         })
     }
 }
@@ -2099,9 +2103,10 @@ impl RtpSampleEntry {
         let (reserved, data_reference_index, rest) =
             crate::meta_track::parse_sample_entry_base(bytes, "hint sample entry")?;
         need_in(rest, RTP_SAMPLE_ENTRY_FIXED_LEN, "RTP hint sample entry")?;
-        let hint_track_version = be_u16(rest, 0, "hinttrackversion")?;
-        let highest_compatible_version = be_u16(rest, U16_LEN, "highestcompatibleversion")?;
-        let max_packet_size = be_u32(rest, U16_LEN + U16_LEN, "maxpacketsize")?;
+        let hint_track_version = Reader::at(rest, 0).u16("hinttrackversion")?;
+        let highest_compatible_version =
+            Reader::at(rest, U16_LEN).u16("highestcompatibleversion")?;
+        let max_packet_size = Reader::at(rest, U16_LEN + U16_LEN).u32("maxpacketsize")?;
         let children = parse_rtp_children(&rest[RTP_SAMPLE_ENTRY_FIXED_LEN..])?;
         Ok(Self {
             format,
@@ -2377,8 +2382,9 @@ impl Mpeg2TsHintSampleEntry {
             MPEG2TS_SAMPLE_ENTRY_FIXED_LEN,
             "MPEG-2 TS hint sample entry",
         )?;
-        let hint_track_version = be_u16(rest, 0, "hinttrackversion")?;
-        let highest_compatible_version = be_u16(rest, U16_LEN, "highestcompatibleversion")?;
+        let hint_track_version = Reader::at(rest, 0).u16("hinttrackversion")?;
+        let highest_compatible_version =
+            Reader::at(rest, U16_LEN).u16("highestcompatibleversion")?;
         let preceding_bytes_len = rest[MPEG2TS_FIELDS_OFFSET];
         let trailing_bytes_len = rest[MPEG2TS_TRAILING_OFFSET];
         let flags = rest[MPEG2TS_FLAGS_OFFSET];
@@ -2593,10 +2599,12 @@ impl FdHintSampleEntry {
         let (reserved, data_reference_index, rest) =
             crate::meta_track::parse_sample_entry_base(bytes, "fdp sample entry")?;
         need_in(rest, FD_HINT_SAMPLE_ENTRY_FIXED_LEN, "fdp sample entry")?;
-        let hint_track_version = be_u16(rest, 0, "hinttrackversion")?;
-        let highest_compatible_version = be_u16(rest, U16_LEN, "highestcompatibleversion")?;
-        let partition_entry_id = be_u16(rest, FD_PARTITION_ID_OFFSET, "partition_entry_ID")?;
-        let fec_overhead = be_u16(rest, FD_OVERHEAD_OFFSET, "FEC_overhead")?;
+        let hint_track_version = Reader::at(rest, 0).u16("hinttrackversion")?;
+        let highest_compatible_version =
+            Reader::at(rest, U16_LEN).u16("highestcompatibleversion")?;
+        let partition_entry_id =
+            Reader::at(rest, FD_PARTITION_ID_OFFSET).u16("partition_entry_ID")?;
+        let fec_overhead = Reader::at(rest, FD_OVERHEAD_OFFSET).u16("FEC_overhead")?;
         let mut children = Vec::new();
         for child in crate::box_types::BoxIter::new(&rest[FD_HINT_SAMPLE_ENTRY_FIXED_LEN..]) {
             let child = child?;
@@ -2835,42 +2843,25 @@ impl RtpConstructor {
             }
             RTP_SAMPLE_CONSTRUCTOR_TYPE => Self::Sample {
                 track_ref_index: bytes[RTP_TRACK_REF_OFFSET] as i8,
-                length: be_u16(bytes, RTP_LENGTH_OFFSET, "RTP constructor length")?,
-                sample_number: be_u32(
-                    bytes,
-                    RTP_SAMPLE_NUMBER_OFFSET,
-                    "RTP constructor samplenumber",
-                )?,
-                sample_offset: be_u32(bytes, RTP_SAMPLE_OFFSET, "RTP constructor sampleoffset")?,
-                bytes_per_block: be_u16(
-                    bytes,
-                    RTP_BYTES_PER_BLOCK_OFFSET,
-                    "RTP constructor bytesperblock",
-                )?,
-                samples_per_block: be_u16(
-                    bytes,
-                    RTP_SAMPLES_PER_BLOCK_OFFSET,
-                    "RTP constructor samplesperblock",
-                )?,
+                length: Reader::at(bytes, RTP_LENGTH_OFFSET).u16("RTP constructor length")?,
+                sample_number: Reader::at(bytes, RTP_SAMPLE_NUMBER_OFFSET)
+                    .u32("RTP constructor samplenumber")?,
+                sample_offset: Reader::at(bytes, RTP_SAMPLE_OFFSET)
+                    .u32("RTP constructor sampleoffset")?,
+                bytes_per_block: Reader::at(bytes, RTP_BYTES_PER_BLOCK_OFFSET)
+                    .u16("RTP constructor bytesperblock")?,
+                samples_per_block: Reader::at(bytes, RTP_SAMPLES_PER_BLOCK_OFFSET)
+                    .u16("RTP constructor samplesperblock")?,
             },
             RTP_DESCRIPTION_CONSTRUCTOR_TYPE => Self::SampleDescription {
                 track_ref_index: bytes[RTP_TRACK_REF_OFFSET] as i8,
-                length: be_u16(bytes, RTP_LENGTH_OFFSET, "RTP constructor length")?,
-                sample_description_index: be_u32(
-                    bytes,
-                    RTP_DESCRIPTION_INDEX_OFFSET,
-                    "RTP constructor sampledescriptionindex",
-                )?,
-                sample_description_offset: be_u32(
-                    bytes,
-                    RTP_DESCRIPTION_OFFSET,
-                    "RTP constructor sampledescriptionoffset",
-                )?,
-                reserved: be_u32(
-                    bytes,
-                    RTP_DESCRIPTION_RESERVED_OFFSET,
-                    "RTP constructor reserved",
-                )?,
+                length: Reader::at(bytes, RTP_LENGTH_OFFSET).u16("RTP constructor length")?,
+                sample_description_index: Reader::at(bytes, RTP_DESCRIPTION_INDEX_OFFSET)
+                    .u32("RTP constructor sampledescriptionindex")?,
+                sample_description_offset: Reader::at(bytes, RTP_DESCRIPTION_OFFSET)
+                    .u32("RTP constructor sampledescriptionoffset")?,
+                reserved: Reader::at(bytes, RTP_DESCRIPTION_RESERVED_OFFSET)
+                    .u32("RTP constructor reserved")?,
             },
             _ => return Err(Error::InvalidInput("unknown RTP constructor type")),
         })
@@ -3069,7 +3060,7 @@ impl RtpPacket {
 
     fn parse(cursor: &mut usize, bytes: &[u8]) -> Result<Self> {
         need_in(bytes, *cursor + RTP_PACKET_FIXED_LEN, "RTP packet")?;
-        let relative_time = be_u32(bytes, *cursor, "RTP relative_time")? as i32;
+        let relative_time = Reader::at(bytes, *cursor).u32("RTP relative_time")? as i32;
         *cursor += U32_LEN;
         let first = bytes[*cursor];
         let second = bytes[*cursor + U8_LEN];
@@ -3080,20 +3071,20 @@ impl RtpPacket {
         let csrc_count = first & RTP_CSRC_MASK;
         let marker = (second & RTP_MARKER_BIT) != 0;
         let payload_type = second & RTP_PAYLOAD_MASK;
-        let sequence_seed = be_u16(bytes, *cursor, "RTP sequence seed")?;
+        let sequence_seed = Reader::at(bytes, *cursor).u16("RTP sequence seed")?;
         *cursor += U16_LEN;
-        let flags = be_u16(bytes, *cursor, "RTP packet flags")?;
+        let flags = Reader::at(bytes, *cursor).u16("RTP packet flags")?;
         *cursor += U16_LEN;
         let reserved = (flags & RTP_RESERVED_FLAGS_MASK) >> RTP_RESERVED_FLAGS_SHIFT;
         let extra_flag = (flags & RTP_EXTRA_FLAG) != 0;
         let bframe_flag = (flags & RTP_BFRAME_FLAG) != 0;
         let repeat_flag = (flags & RTP_REPEAT_FLAG) != 0;
-        let entry_count = be_u16(bytes, *cursor, "RTP entrycount")?;
+        let entry_count = Reader::at(bytes, *cursor).u16("RTP entrycount")?;
         *cursor += U16_LEN;
         let mut extra_information = Vec::new();
         if extra_flag {
             need_in(bytes, *cursor + U32_LEN, "RTP extra_information_length")?;
-            let length = be_u32(bytes, *cursor, "RTP extra_information_length")? as usize;
+            let length = Reader::at(bytes, *cursor).u32("RTP extra_information_length")? as usize;
             *cursor += U32_LEN;
             if length < U32_LEN {
                 return Err(Error::InvalidInput("RTP extra_information_length"));
@@ -3226,8 +3217,8 @@ impl RtpSample {
     /// Parse one sample's bytes.
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         need_in(bytes, U16_LEN + U16_LEN, "RTP sample")?;
-        let packet_count = be_u16(bytes, 0, "RTP packetcount")?;
-        let reserved = be_u16(bytes, U16_LEN, "RTP sample reserved")?;
+        let packet_count = Reader::at(bytes, 0).u16("RTP packetcount")?;
+        let reserved = Reader::at(bytes, U16_LEN).u16("RTP sample reserved")?;
         let mut cursor = U16_LEN + U16_LEN;
         let mut packets = Vec::with_capacity(usize::from(packet_count));
         for _ in 0..packet_count {

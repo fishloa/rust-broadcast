@@ -26,7 +26,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u16, fit_u32, need_out};
-use broadcast_core::wire::{Reader, be_u16, be_u32, take};
+use broadcast_core::wire::{Reader, take};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{full_box_body, put, take_c_string_terminated};
@@ -108,7 +108,7 @@ fn count_u32(
     entry_len: usize,
     what: &'static str,
 ) -> Result<usize> {
-    let count = be_u32(body, *cursor, what)? as usize;
+    let count = Reader::at(body, *cursor).u32(what)? as usize;
     *cursor += U32_LEN;
     crate::box_support::check_entry_count(
         body.len().saturating_sub(*cursor),
@@ -214,7 +214,7 @@ impl<'a> Parse<'a> for ComponentDefinitionBox {
         let count = count_u32(body, &mut cursor, U16_LEN, what)?;
         let mut components = Vec::with_capacity(count);
         for _ in 0..count {
-            let component_type = be_u16(body, cursor, what)?;
+            let component_type = Reader::at(body, cursor).u16(what)?;
             cursor += U16_LEN;
             let uri = if component_type >= USER_DEFINED_COMPONENT_TYPE {
                 Some(take_c_string_terminated(body, &mut cursor, what)?)
@@ -661,7 +661,7 @@ impl<'a> Parse<'a> for ComponentPaletteBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "cpal";
         let (version, flags, body) = full_box_body(bytes, &CPAL, what)?;
-        let count = usize::from(be_u16(body, 0, what)?);
+        let count = usize::from(Reader::at(body, 0).u16(what)?);
         let mut cursor = U16_LEN;
         let components: Vec<PaletteComponent> =
             take(body, &mut cursor, count * CPAL_COMPONENT_LEN, what)?
@@ -681,7 +681,7 @@ impl<'a> Parse<'a> for ComponentPaletteBox {
             return Err(Error::InvalidInput("cpal value wider than 64 bits"));
         }
         let row_len: usize = components.iter().map(|c| c.value_len()).sum();
-        let values_count = be_u32(body, cursor, what)? as usize;
+        let values_count = Reader::at(body, cursor).u32(what)? as usize;
         cursor += U32_LEN;
         if row_len == 0 && values_count != 0 {
             return Err(Error::InvalidInput("cpal values with no palette component"));
@@ -867,8 +867,8 @@ impl<'a> Parse<'a> for ComponentPatternBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "cpat";
         let (version, flags, body) = full_box_body(bytes, &CPAT, what)?;
-        let width = be_u16(body, 0, what)?;
-        let height = be_u16(body, U16_LEN, what)?;
+        let width = Reader::at(body, 0).u16(what)?;
+        let height = Reader::at(body, U16_LEN).u16(what)?;
         let mut cursor = U16_LEN + U16_LEN;
         let cells = usize::from(width) * usize::from(height);
         let table = take(body, &mut cursor, cells * CPAT_CELL_LEN, what)?;
@@ -1024,7 +1024,7 @@ impl<'a> Parse<'a> for SensorBadPixelsMapBox {
         let component_indices = words(take(body, &mut cursor, count * U32_LEN, what)?)?;
         let flag_byte = take(body, &mut cursor, U8_LEN, what)?[0];
         let read_count = |cursor: &mut usize| -> Result<usize> {
-            let v = be_u32(body, *cursor, what)? as usize;
+            let v = Reader::at(body, *cursor).u32(what)? as usize;
             *cursor += U32_LEN;
             Ok(v)
         };

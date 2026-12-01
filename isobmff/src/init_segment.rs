@@ -228,21 +228,22 @@ impl<'a> Parse<'a> for MovieHeaderBox {
             Ok(Self {
                 version: ver,
                 flags,
-                creation_time: broadcast_core::wire::be_u64(
+                creation_time: broadcast_core::wire::Reader::at(
                     bytes,
                     MVHD_V1_CREATION_TIME_OFFSET,
-                    "mvhd v1",
-                )?,
-                modification_time: broadcast_core::wire::be_u64(
+                )
+                .u64("mvhd v1")?,
+                modification_time: broadcast_core::wire::Reader::at(
                     bytes,
                     MVHD_V1_MODIFICATION_TIME_OFFSET,
-                    "mvhd v1",
-                )?,
+                )
+                .u64("mvhd v1")?,
                 timescale: Timescale::try_new(
                     Reader::at(bytes, MVHD_V1_TIMESCALE_OFFSET).u32("mvhd_v1_timescale")?,
                 )
                 .ok(),
-                duration: broadcast_core::wire::be_u64(bytes, MVHD_V1_DURATION_OFFSET, "mvhd v1")?,
+                duration: broadcast_core::wire::Reader::at(bytes, MVHD_V1_DURATION_OFFSET)
+                    .u64("mvhd v1")?,
                 rate: Reader::at(bytes, MVHD_V1_RATE_OFFSET).u32("rate")?,
                 volume: Reader::at(bytes, MVHD_V1_VOLUME_OFFSET).u16("volume")?,
                 reserved: bytes_for::<MVHD_RESERVED_LEN>(
@@ -488,11 +489,13 @@ impl<'a> Parse<'a> for TrackHeaderBox {
             // duration, so duration starts at byte 36, not 40 — every field
             // from `duration` on was previously read 4 bytes early
             // (issue #1016).
-            let ct = broadcast_core::wire::be_u64(bytes, TKHD_V1_CREATION_TIME_OFFSET, "tkhd v1")?;
-            let mt =
-                broadcast_core::wire::be_u64(bytes, TKHD_V1_MODIFICATION_TIME_OFFSET, "tkhd v1")?;
+            let ct = broadcast_core::wire::Reader::at(bytes, TKHD_V1_CREATION_TIME_OFFSET)
+                .u64("tkhd v1")?;
+            let mt = broadcast_core::wire::Reader::at(bytes, TKHD_V1_MODIFICATION_TIME_OFFSET)
+                .u64("tkhd v1")?;
             let tid = Reader::at(bytes, TKHD_V1_TRACK_ID_OFFSET).u32("tid")?;
-            let dur = broadcast_core::wire::be_u64(bytes, TKHD_V1_DURATION_OFFSET, "tkhd v1")?;
+            let dur =
+                broadcast_core::wire::Reader::at(bytes, TKHD_V1_DURATION_OFFSET).u64("tkhd v1")?;
             Ok(Self {
                 version: ver,
                 flags,
@@ -732,21 +735,22 @@ impl<'a> Parse<'a> for MediaHeaderBox {
             Ok(Self {
                 version: ver,
                 flags,
-                creation_time: broadcast_core::wire::be_u64(
+                creation_time: broadcast_core::wire::Reader::at(
                     bytes,
                     MDHD_V1_CREATION_TIME_OFFSET,
-                    "mdhd v1",
-                )?,
-                modification_time: broadcast_core::wire::be_u64(
+                )
+                .u64("mdhd v1")?,
+                modification_time: broadcast_core::wire::Reader::at(
                     bytes,
                     MDHD_V1_MODIFICATION_TIME_OFFSET,
-                    "mdhd v1",
-                )?,
+                )
+                .u64("mdhd v1")?,
                 timescale: Timescale::try_new(
                     Reader::at(bytes, MDHD_V1_TIMESCALE_OFFSET).u32("mdhd_v1_timescale")?,
                 )
                 .ok(),
-                duration: broadcast_core::wire::be_u64(bytes, MDHD_V1_DURATION_OFFSET, "mdhd v1")?,
+                duration: broadcast_core::wire::Reader::at(bytes, MDHD_V1_DURATION_OFFSET)
+                    .u64("mdhd v1")?,
                 language: Reader::at(bytes, MDHD_V1_LANGUAGE_OFFSET).u16("language")?,
                 quality: Reader::at(bytes, MDHD_V1_QUALITY_OFFSET).u16("quality")?,
             })
@@ -6244,13 +6248,13 @@ impl MovieExtendsHeaderBox {
         let len = Self::duration_len(version);
         need_in(body, FULLBOX_EXTRA_SIZE + len, "mehd")?;
         let fragment_duration = if version == 1 {
-            broadcast_core::wire::be_u64(body, FULLBOX_EXTRA_SIZE, "mehd fragment_duration")?
+            broadcast_core::wire::Reader::at(body, FULLBOX_EXTRA_SIZE)
+                .u64("mehd fragment_duration")?
         } else {
-            u64::from(broadcast_core::wire::be_u32(
-                body,
-                FULLBOX_EXTRA_SIZE,
-                "mehd fragment_duration",
-            )?)
+            u64::from(
+                broadcast_core::wire::Reader::at(body, FULLBOX_EXTRA_SIZE)
+                    .u32("mehd fragment_duration")?,
+            )
         };
         Ok(Self {
             version,

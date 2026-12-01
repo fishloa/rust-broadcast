@@ -33,7 +33,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::wire::{Reader, be_u16};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{OpaqueBox, take_c_string, write_c_string};
@@ -766,7 +766,7 @@ impl CopyrightBox {
         Ok(Self {
             version: body[0],
             flags: Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK,
-            language: be_u16(body, offset, "cprt language")?,
+            language: Reader::at(body, offset).u16("cprt language")?,
             notice,
             terminator,
         })
@@ -1264,7 +1264,7 @@ pub(crate) fn parse_sample_entry_base<'a>(
     reserved.copy_from_slice(&body[..SAMPLE_ENTRY_RESERVED_LEN]);
     Ok((
         reserved,
-        be_u16(body, DATA_REFERENCE_INDEX_OFFSET, what)?,
+        Reader::at(body, DATA_REFERENCE_INDEX_OFFSET).u16(what)?,
         &body[SAMPLE_ENTRY_FIXED_LEN..],
     ))
 }

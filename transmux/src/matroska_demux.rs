@@ -66,7 +66,6 @@ use broadcast_core::len::need_in;
 use broadcast_core::stage::Stage;
 use broadcast_core::stage::{Demand, Instant};
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64, rescale_u64};
-use broadcast_core::wire::be_u64;
 use broadcast_matroska::Limits;
 use broadcast_matroska::reader::{
     BlockStep, ByteRange, Mode, Reader, SegmentInfo, Source, Step, TrackInfo, Warning,
@@ -1462,7 +1461,7 @@ fn opus_config(info: &TrackInfo) -> Result<CodecConfig> {
     if &cp[0..OPUS_HEAD_MAGIC.len()] != OPUS_HEAD_MAGIC {
         return Err(Error::InvalidValue(InvalidValue {
             field: "OpusHead magic",
-            value: be_u64(cp, 0, "Opus CodecPrivate (OpusHead)")?,
+            value: broadcast_core::wire::Reader::at(cp, 0).u64("Opus CodecPrivate (OpusHead)")?,
             reason: "Opus CodecPrivate does not start with the \"OpusHead\" signature",
         }));
     }

@@ -443,7 +443,7 @@ impl CommonHeader {
             padding: bytes[VERSION_OFFSET] & RTCP_PADDING_MASK != 0,
             count: bytes[VERSION_OFFSET] & RTCP_COUNT_MASK,
             packet_type: bytes[PACKET_TYPE_OFFSET],
-            length: broadcast_core::wire::be_u16(bytes, LENGTH_OFFSET, "RTCP length")?,
+            length: broadcast_core::wire::Reader::at(bytes, LENGTH_OFFSET).u16("RTCP length")?,
         })
     }
 
@@ -543,7 +543,7 @@ impl<'a> Parse<'a> for ReportBlock {
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, REPORT_BLOCK_LEN, "RTCP report block")?;
-        let ssrc = Ssrc::new(broadcast_core::wire::be_u32(bytes, 0, "report block ssrc")?);
+        let ssrc = Ssrc::new(broadcast_core::wire::Reader::at(bytes, 0).u32("report block ssrc")?);
         let fraction_lost = bytes[RB_FRACTION_LOST_OFFSET];
         let mut cumulative = [0_u8; WORD_LEN];
         cumulative[WORD_LEN - LOST_FIELD_LEN..].copy_from_slice(
@@ -554,14 +554,15 @@ impl<'a> Parse<'a> for ReportBlock {
             ssrc,
             fraction_lost,
             cumulative_lost: ReportBlock::decode_cumulative_lost(cumulative_raw),
-            ext_highest_seq: ExtendedSeqNo::new(broadcast_core::wire::be_u32(
-                bytes,
-                RB_EXT_HIGHEST_SEQ_OFFSET,
-                "report block ext seq",
-            )?),
-            jitter: broadcast_core::wire::be_u32(bytes, RB_JITTER_OFFSET, "report block jitter")?,
-            lsr: broadcast_core::wire::be_u32(bytes, RB_LSR_OFFSET, "report block lsr")?,
-            dlsr: broadcast_core::wire::be_u32(bytes, RB_DLSR_OFFSET, "report block dlsr")?,
+            ext_highest_seq: ExtendedSeqNo::new(
+                broadcast_core::wire::Reader::at(bytes, RB_EXT_HIGHEST_SEQ_OFFSET)
+                    .u32("report block ext seq")?,
+            ),
+            jitter: broadcast_core::wire::Reader::at(bytes, RB_JITTER_OFFSET)
+                .u32("report block jitter")?,
+            lsr: broadcast_core::wire::Reader::at(bytes, RB_LSR_OFFSET).u32("report block lsr")?,
+            dlsr: broadcast_core::wire::Reader::at(bytes, RB_DLSR_OFFSET)
+                .u32("report block dlsr")?,
         })
     }
 }
@@ -722,19 +723,18 @@ impl<'a> Parse<'a> for SenderReport {
             "RTCP SR padding",
         )?;
         need_in(body, WORD_LEN + SR_SENDER_INFO_LEN, "RTCP SR sender info")?;
-        let ssrc = Ssrc::new(broadcast_core::wire::be_u32(
-            body,
-            SR_SSRC_OFFSET,
-            "SR ssrc",
-        )?);
-        let ntp_msw = broadcast_core::wire::be_u32(body, SR_NTP_MSW_OFFSET, "SR ntp msw")?;
-        let ntp_lsw = broadcast_core::wire::be_u32(body, SR_NTP_LSW_OFFSET, "SR ntp lsw")?;
+        let ssrc =
+            Ssrc::new(broadcast_core::wire::Reader::at(body, SR_SSRC_OFFSET).u32("SR ssrc")?);
+        let ntp_msw =
+            broadcast_core::wire::Reader::at(body, SR_NTP_MSW_OFFSET).u32("SR ntp msw")?;
+        let ntp_lsw =
+            broadcast_core::wire::Reader::at(body, SR_NTP_LSW_OFFSET).u32("SR ntp lsw")?;
         let rtp_timestamp =
-            broadcast_core::wire::be_u32(body, SR_RTP_TIMESTAMP_OFFSET, "SR rtp ts")?;
-        let packet_count =
-            broadcast_core::wire::be_u32(body, SR_PACKET_COUNT_OFFSET, "SR packet count")?;
+            broadcast_core::wire::Reader::at(body, SR_RTP_TIMESTAMP_OFFSET).u32("SR rtp ts")?;
+        let packet_count = broadcast_core::wire::Reader::at(body, SR_PACKET_COUNT_OFFSET)
+            .u32("SR packet count")?;
         let octet_count =
-            broadcast_core::wire::be_u32(body, SR_OCTET_COUNT_OFFSET, "SR octet count")?;
+            broadcast_core::wire::Reader::at(body, SR_OCTET_COUNT_OFFSET).u32("SR octet count")?;
         let blocks_off = WORD_LEN + SR_SENDER_INFO_LEN;
         let report_blocks = parse_report_blocks(&body[blocks_off..], hdr.count as usize)?;
         let ext_off = blocks_off + report_blocks.len() * REPORT_BLOCK_LEN;
@@ -874,7 +874,7 @@ impl<'a> Parse<'a> for ReceiverReport {
             padding.as_ref(),
             "RTCP RR padding",
         )?;
-        let ssrc = Ssrc::new(broadcast_core::wire::be_u32(body, 0, "RR ssrc")?);
+        let ssrc = Ssrc::new(broadcast_core::wire::Reader::at(body, 0).u32("RR ssrc")?);
         let report_blocks = parse_report_blocks(&body[WORD_LEN..], hdr.count as usize)?;
         let ext_off = WORD_LEN + report_blocks.len() * REPORT_BLOCK_LEN;
         let profile_extensions = body[ext_off..].to_vec();
@@ -1140,7 +1140,7 @@ impl<'a> Parse<'a> for SourceDescription {
 /// Parse one SDES chunk starting at `bytes[0]`; return it and bytes consumed
 /// (including the type-0 terminator and any 32-bit padding).
 fn parse_sdes_chunk(bytes: &[u8]) -> Result<(SdesChunk, usize)> {
-    let source = broadcast_core::wire::be_u32(bytes, 0, "SDES chunk source")?;
+    let source = broadcast_core::wire::Reader::at(bytes, 0).u32("SDES chunk source")?;
     let mut off = WORD_LEN;
     let mut items = Vec::new();
     loop {
@@ -1307,7 +1307,7 @@ impl<'a> Parse<'a> for Bye {
         let mut sources = Vec::with_capacity(sc);
         let mut off = 0;
         for _ in 0..sc {
-            sources.push(broadcast_core::wire::be_u32(body, off, "BYE source")?);
+            sources.push(broadcast_core::wire::Reader::at(body, off).u32("BYE source")?);
             off += WORD_LEN;
         }
         // Optional reason: a length octet + text, if any bytes remain.
@@ -1455,7 +1455,7 @@ impl<'a> Parse<'a> for App {
             "RTCP APP padding",
         )?;
         need_in(body, WORD_LEN + APP_NAME_LEN, "RTCP APP ssrc+name")?;
-        let ssrc = Ssrc::new(broadcast_core::wire::be_u32(body, 0, "APP ssrc")?);
+        let ssrc = Ssrc::new(broadcast_core::wire::Reader::at(body, 0).u32("APP ssrc")?);
         let mut name = [0u8; APP_NAME_LEN];
         name.copy_from_slice(&body[WORD_LEN..WORD_LEN + APP_NAME_LEN]);
         let data = body[WORD_LEN + APP_NAME_LEN..].to_vec();
@@ -1764,16 +1764,14 @@ impl<'a> Parse<'a> for GenericNack {
             })
             .collect();
         Ok(GenericNack {
-            sender_ssrc: Ssrc::new(broadcast_core::wire::be_u32(
-                bytes,
-                NACK_SENDER_SSRC_OFFSET,
-                "NACK sender SSRC",
-            )?),
-            media_ssrc: Ssrc::new(broadcast_core::wire::be_u32(
-                bytes,
-                NACK_MEDIA_SSRC_OFFSET,
-                "NACK media SSRC",
-            )?),
+            sender_ssrc: Ssrc::new(
+                broadcast_core::wire::Reader::at(bytes, NACK_SENDER_SSRC_OFFSET)
+                    .u32("NACK sender SSRC")?,
+            ),
+            media_ssrc: Ssrc::new(
+                broadcast_core::wire::Reader::at(bytes, NACK_MEDIA_SSRC_OFFSET)
+                    .u32("NACK media SSRC")?,
+            ),
             entries,
             padding,
         })

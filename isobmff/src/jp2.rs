@@ -19,7 +19,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u16, need_out};
-use broadcast_core::wire::{Reader, be_u16, be_u32, take};
+use broadcast_core::wire::{Reader, take};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{OpaqueBox, capture_children, put, same_bytes, typed_child};
@@ -291,11 +291,11 @@ impl<'a> Parse<'a> for ImageHeaderBox {
         let mut cursor = 0usize;
         let head = take(body, &mut cursor, IHDR_LEN, what)?;
         let mut at = 0usize;
-        let height = be_u32(head, at, what)?;
+        let height = Reader::at(head, at).u32(what)?;
         at += U32_LEN;
-        let width = be_u32(head, at, what)?;
+        let width = Reader::at(head, at).u32(what)?;
         at += U32_LEN;
-        let components = be_u16(head, at, what)?;
+        let components = Reader::at(head, at).u16(what)?;
         at += U16_LEN;
         let tail = &head[at..];
         Ok(Self {
@@ -550,7 +550,9 @@ impl<'a> Parse<'a> for Jp2ColourBox {
         let rest = &body[cursor..];
         let (method, trailing) = match head[0] {
             METH_ENUMERATED => (
-                ColourMethod::Enumerated(EnumeratedColourspace::from_value(be_u32(rest, 0, what)?)),
+                ColourMethod::Enumerated(EnumeratedColourspace::from_value(
+                    Reader::at(rest, 0).u32(what)?,
+                )),
                 rest[U32_LEN..].to_vec(),
             ),
             METH_RESTRICTED_ICC => (ColourMethod::RestrictedIcc(rest.to_vec()), Vec::new()),
@@ -660,7 +662,7 @@ impl<'a> Parse<'a> for PaletteBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "pclr";
         let body = body_of(bytes, &PCLR, what)?;
-        let entry_count = usize::from(be_u16(body, 0, what)?);
+        let entry_count = usize::from(Reader::at(body, 0).u16(what)?);
         let mut cursor = U16_LEN;
         let columns = usize::from(take(body, &mut cursor, U8_LEN, what)?[0]);
         let depths: Vec<ComponentPrecision> = take(body, &mut cursor, columns, what)?
@@ -1016,7 +1018,7 @@ impl<'a> Parse<'a> for ChannelDefinitionBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "cdef";
         let body = body_of(bytes, &CDEF, what)?;
-        let count = usize::from(be_u16(body, 0, what)?);
+        let count = usize::from(Reader::at(body, 0).u16(what)?);
         let mut cursor = U16_LEN;
         let table = take(
             body,
@@ -1671,7 +1673,7 @@ impl<'a> Parse<'a> for UuidListBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "ulst";
         let body = body_of(bytes, &ULST, what)?;
-        let count = usize::from(be_u16(body, 0, what)?);
+        let count = usize::from(Reader::at(body, 0).u16(what)?);
         let mut cursor = U16_LEN;
         let table = take(
             body,

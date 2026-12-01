@@ -17,7 +17,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u8, need_in, need_out};
-use broadcast_core::wire::{Reader, be_u32};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_types::{
@@ -117,7 +117,7 @@ impl<'a> Parse<'a> for CodingConstraintsBox {
         if body.len() != FULLBOX_EXTRA_SIZE + CCST_BODY_LEN {
             return Err(Error::InvalidInput("ccst trailing bytes"));
         }
-        let word = be_u32(body, FULLBOX_EXTRA_SIZE, "ccst constraints")?;
+        let word = Reader::at(body, FULLBOX_EXTRA_SIZE).u32("ccst constraints")?;
         Ok(Self {
             version: body[0],
             flags: crate::image::full_flags(body)?,
@@ -259,7 +259,7 @@ impl DirectReferenceSamplesList {
 
     /// Parse the sample group entry body.
     pub fn parse(body: &[u8]) -> Result<Self> {
-        let sample_id = be_u32(body, 0, "refs sample_id")?;
+        let sample_id = Reader::at(body, 0).u32("refs sample_id")?;
         need_in(body, REFS_ID_LEN + REFS_COUNT_LEN, "refs")?;
         let count = usize::from(body[REFS_ID_LEN]);
         crate::box_support::check_entry_count(
@@ -271,7 +271,7 @@ impl DirectReferenceSamplesList {
         let mut direct_reference_sample_ids = Vec::with_capacity(count);
         let mut cursor = REFS_ID_LEN + REFS_COUNT_LEN;
         for _ in 0..count {
-            direct_reference_sample_ids.push(be_u32(body, cursor, "refs reference")?);
+            direct_reference_sample_ids.push(Reader::at(body, cursor).u32("refs reference")?);
             cursor += REFS_ID_LEN;
         }
         if cursor != body.len() {

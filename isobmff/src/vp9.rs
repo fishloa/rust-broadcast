@@ -15,7 +15,6 @@ use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::wire::Reader;
-use broadcast_core::wire::be_u16;
 use broadcast_core::{Parse, Serialize};
 
 /// FourCC of the VP9 config box.
@@ -126,7 +125,7 @@ impl<'a> Parse<'a> for Vp9ConfigurationBox {
         let colour_primaries = r[VPCC_COLOUR_PRIMARIES_OFFSET];
         let transfer_characteristics = r[VPCC_TRANSFER_CHARACTERISTICS_OFFSET];
         let matrix_coefficients = r[VPCC_MATRIX_COEFFICIENTS_OFFSET];
-        let init_size = usize::from(be_u16(r, VPCC_INIT_SIZE_OFFSET, "vpcC body")?);
+        let init_size = usize::from(Reader::at(r, VPCC_INIT_SIZE_OFFSET).u16("vpcC body")?);
         let init_start = FULLBOX_EXTRA_SIZE + VPCC_RECORD_FIXED;
         // A `codecInitializationDataSize` that overruns the box is an error, not
         // a silent truncation: the size is the only length the record carries,

@@ -19,7 +19,7 @@
 //!   read once and then picked apart with constant indices is bounds-checked
 //!   by its type.
 //!
-//! The free functions [`take`], `read_*` and `be_*` are the same checked
+//! The free functions [`take`] and `read_*` are the same checked
 //! reads in cursor-as-`&mut usize` form.
 //!
 //! The checked forms return the shared error kinds, so a caller converts
@@ -89,28 +89,6 @@ pub fn read_u48(
     what: &'static str,
 ) -> Result<u64, BufferTooShort> {
     let b = take(bytes, cursor, U48_LEN, what)?;
-    Ok(b.iter()
-        .fold(0u64, |acc, &x| (acc << u8::BITS) | u64::from(x)))
-}
-
-/// A big-endian `u16` at absolute offset `off`.
-pub fn be_u16(bytes: &[u8], off: usize, what: &'static str) -> Result<u16, BufferTooShort> {
-    let mut cursor = off;
-    read_u16(bytes, &mut cursor, what)
-}
-
-/// A big-endian `u32` at absolute offset `off`.
-pub fn be_u32(bytes: &[u8], off: usize, what: &'static str) -> Result<u32, BufferTooShort> {
-    let mut cursor = off;
-    read_u32(bytes, &mut cursor, what)
-}
-
-/// A big-endian `u64` at absolute offset `off` (the ISOBMFF version-1 64-bit
-/// `creation_time`/`modification_time`/`duration` fields). `BufferTooShort`
-/// instead of a panic when fewer than 8 bytes remain at `off`.
-pub fn be_u64(bytes: &[u8], off: usize, what: &'static str) -> Result<u64, BufferTooShort> {
-    let mut cursor = off;
-    let b = take(bytes, &mut cursor, core::mem::size_of::<u64>(), what)?;
     Ok(b.iter()
         .fold(0u64, |acc, &x| (acc << u8::BITS) | u64::from(x)))
 }
@@ -617,9 +595,9 @@ mod tests {
     #[test]
     fn exact_ok_short_err() {
         let b = [0u8, 0, 1, 2, 3, 4, 5, 6, 7, 8];
-        assert_eq!(be_u64(&b, 2, "t").unwrap(), 0x0102_0304_0506_0708);
+        assert_eq!(Reader::at(&b, 2).u64("t").unwrap(), 0x0102_0304_0506_0708);
         assert!(matches!(
-            be_u64(&b, 3, "t"),
+            Reader::at(&b, 3).u64("t"),
             Err(BufferTooShort {
                 need: 11,
                 have: 10,
@@ -627,7 +605,7 @@ mod tests {
             })
         ));
         assert!(matches!(
-            be_u64(&b, usize::MAX, "t"),
+            Reader::at(&b, usize::MAX).u64("t"),
             Err(BufferTooShort {
                 need: usize::MAX,
                 ..
@@ -638,8 +616,8 @@ mod tests {
     #[test]
     fn readers_read_at_their_offsets() {
         let b = [0x12, 0x34, 0x56, 0x78];
-        assert_eq!(be_u16(&b, 0, "t").unwrap(), 0x1234);
-        assert_eq!(be_u32(&b, 0, "t").unwrap(), 0x1234_5678);
+        assert_eq!(Reader::at(&b, 0).u16("t").unwrap(), 0x1234);
+        assert_eq!(Reader::at(&b, 0).u32("t").unwrap(), 0x1234_5678);
         assert_eq!(Reader::at(&b, 2).u16("t").unwrap(), 0x5678);
         assert_eq!(Reader::at(&b, 1).u24("t").unwrap(), 0x0034_5678);
         assert_eq!(Reader::at(&b, 0).u32("t").unwrap(), 0x1234_5678);
@@ -652,7 +630,7 @@ mod tests {
     #[test]
     fn short_slice_reports_need_and_have() {
         assert!(matches!(
-            be_u32(&[0u8; 3], 0, "t"),
+            Reader::at(&[0u8; 3], 0).u32("t"),
             Err(BufferTooShort {
                 need: 4,
                 have: 3,

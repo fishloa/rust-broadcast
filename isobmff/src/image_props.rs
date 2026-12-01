@@ -49,8 +49,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_mask, fit_u8, need_in, need_out};
-use broadcast_core::wire::be_u64;
-use broadcast_core::wire::{Reader, be_u16, be_u32};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_types::{
@@ -343,18 +342,13 @@ impl<'a> Parse<'a> for ImageScaling {
         let body = exact_full_body(bytes, &ISCL, FULLBOX_EXTRA_SIZE + ISCL_LEN, "iscl")?;
         let at = FULLBOX_EXTRA_SIZE;
         Ok(Self {
-            target_width_numerator: be_u16(body, at, "iscl width numerator")?,
-            target_width_denominator: be_u16(body, at + U16_LEN, "iscl width denominator")?,
-            target_height_numerator: be_u16(
-                body,
-                at + ISCL_HEIGHT_OFFSET,
-                "iscl height numerator",
-            )?,
-            target_height_denominator: be_u16(
-                body,
-                at + ISCL_HEIGHT_DENOMINATOR_OFFSET,
-                "iscl height denominator",
-            )?,
+            target_width_numerator: Reader::at(body, at).u16("iscl width numerator")?,
+            target_width_denominator: Reader::at(body, at + U16_LEN)
+                .u16("iscl width denominator")?,
+            target_height_numerator: Reader::at(body, at + ISCL_HEIGHT_OFFSET)
+                .u16("iscl height numerator")?,
+            target_height_denominator: Reader::at(body, at + ISCL_HEIGHT_DENOMINATOR_OFFSET)
+                .u16("iscl height denominator")?,
         })
     }
 }
@@ -477,7 +471,7 @@ impl<'a> Parse<'a> for CreationTimeProperty {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let body = exact_full_body(bytes, &CRTT, FULLBOX_EXTRA_SIZE + U64_LEN, "crtt")?;
         Ok(Self {
-            creation_time: be_u64(body, FULLBOX_EXTRA_SIZE, "crtt creation_time")?,
+            creation_time: Reader::at(body, FULLBOX_EXTRA_SIZE).u64("crtt creation_time")?,
         })
     }
 }
@@ -526,7 +520,8 @@ impl<'a> Parse<'a> for ModificationTimeProperty {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let body = exact_full_body(bytes, &MDFT, FULLBOX_EXTRA_SIZE + U64_LEN, "mdft")?;
         Ok(Self {
-            modification_time: be_u64(body, FULLBOX_EXTRA_SIZE, "mdft modification_time")?,
+            modification_time: Reader::at(body, FULLBOX_EXTRA_SIZE)
+                .u64("mdft modification_time")?,
         })
     }
 }
@@ -834,7 +829,7 @@ impl<'a> Parse<'a> for WhiteBalanceProperty {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let body = exact_full_body(bytes, &WBBR, FULLBOX_EXTRA_SIZE + U16_LEN + U8_LEN, "wbbr")?;
         Ok(Self {
-            blue_amber: be_u16(body, FULLBOX_EXTRA_SIZE, "wbbr blue_amber")?,
+            blue_amber: Reader::at(body, FULLBOX_EXTRA_SIZE).u16("wbbr blue_amber")?,
             green_magenta: body[FULLBOX_EXTRA_SIZE + U16_LEN] as i8,
         })
     }
@@ -897,12 +892,9 @@ impl<'a> Parse<'a> for FocusProperty {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let body = exact_full_body(bytes, &FOBR, FULLBOX_EXTRA_SIZE + U16_PAIR_LEN, "fobr")?;
         Ok(Self {
-            focus_distance_numerator: be_u16(body, FULLBOX_EXTRA_SIZE, "fobr numerator")?,
-            focus_distance_denominator: be_u16(
-                body,
-                FULLBOX_EXTRA_SIZE + U16_LEN,
-                "fobr denominator",
-            )?,
+            focus_distance_numerator: Reader::at(body, FULLBOX_EXTRA_SIZE).u16("fobr numerator")?,
+            focus_distance_denominator: Reader::at(body, FULLBOX_EXTRA_SIZE + U16_LEN)
+                .u16("fobr denominator")?,
         })
     }
 }
@@ -1254,7 +1246,7 @@ impl<'a> Parse<'a> for TargetOutputLayerSetProperty {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let body = exact_full_body(bytes, &TOLS, FULLBOX_EXTRA_SIZE + U16_LEN, "tols")?;
         Ok(Self {
-            target_ols_idx: be_u16(body, FULLBOX_EXTRA_SIZE, "tols target_ols_idx")?,
+            target_ols_idx: Reader::at(body, FULLBOX_EXTRA_SIZE).u16("tols target_ols_idx")?,
         })
     }
 }
@@ -1859,7 +1851,7 @@ impl<'a> Parse<'a> for SuggestedTimeDisplayDurationProperty {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let body = exact_full_body(bytes, &SSLD, FULLBOX_EXTRA_SIZE + U16_LEN, "ssld")?;
         Ok(Self {
-            duration: be_u16(body, FULLBOX_EXTRA_SIZE, "ssld duration")?,
+            duration: Reader::at(body, FULLBOX_EXTRA_SIZE).u16("ssld duration")?,
         })
     }
 }
@@ -1967,7 +1959,7 @@ impl<'a> Parse<'a> for ProgressiveDerivedImageItemInformationProperty {
         let alternatives = flags & PRDI_ALTERNATIVE_IS_CANDIDATE != 0;
         let mut cursor = FULLBOX_EXTRA_SIZE;
         let step_count = if !one_item || alternatives {
-            let value = be_u16(body, cursor, "prdi step_count")?;
+            let value = Reader::at(body, cursor).u16("prdi step_count")?;
             cursor += U16_LEN;
             Some(value)
         } else {
@@ -1979,7 +1971,7 @@ impl<'a> Parse<'a> for ProgressiveDerivedImageItemInformationProperty {
             crate::box_support::check_entry_count(body.len() - cursor, U16_LEN, count, "prdi")?;
             item_counts.reserve(count);
             for _ in 0..count {
-                item_counts.push(be_u16(body, cursor, "prdi item_count")?);
+                item_counts.push(Reader::at(body, cursor).u16("prdi item_count")?);
                 cursor += U16_LEN;
             }
         }
@@ -2237,7 +2229,7 @@ impl<'a> Parse<'a> for CameraExtrinsicMatrixProperty {
             None
         };
         let id = if flags & CMEX_ID != 0 {
-            let value = be_u32(body, cursor, "cmex id")?;
+            let value = Reader::at(body, cursor).u32("cmex id")?;
             cursor += U32_LEN;
             Some(value)
         } else {
@@ -2680,9 +2672,9 @@ impl<'a> Parse<'a> for ConstrainedExtentsGridProperty {
         expect_version_zero(body, "cexg version")?;
         let flags = full_flags(body)?;
         let mut cursor = FULLBOX_EXTRA_SIZE;
-        let rows_minus_one = be_u16(body, cursor, "cexg rows_minus_one")?;
+        let rows_minus_one = Reader::at(body, cursor).u16("cexg rows_minus_one")?;
         cursor += U16_LEN;
-        let columns_minus_one = be_u16(body, cursor, "cexg columns_minus_one")?;
+        let columns_minus_one = Reader::at(body, cursor).u16("cexg columns_minus_one")?;
         cursor += U16_LEN;
         let width = if flags & CEXG_FIELD_LENGTH != 0 {
             U32_LEN
@@ -2751,9 +2743,9 @@ impl Serialize for ConstrainedExtentsGridProperty {
 /// Read a 16- or 32-bit unsigned field.
 fn read_unsigned(body: &[u8], offset: usize, width: usize, what: &'static str) -> Result<u32> {
     if width == U32_LEN {
-        Ok(be_u32(body, offset, what)?)
+        Ok(Reader::at(body, offset).u32(what)?)
     } else {
-        Ok(u32::from(be_u16(body, offset, what)?))
+        Ok(u32::from(Reader::at(body, offset).u16(what)?))
     }
 }
 
@@ -3180,24 +3172,16 @@ impl<'a> Parse<'a> for ReferenceViewingEnvironmentProperty {
         let body = exact_full_body(bytes, &REVE, FULLBOX_EXTRA_SIZE + REVE_LEN, "reve")?;
         let at = FULLBOX_EXTRA_SIZE;
         Ok(Self {
-            surround_luminance: be_u32(body, at, "reve surround_luminance")?,
-            surround_light_x: be_u16(body, at + U32_LEN, "reve surround_light_x")?,
-            surround_light_y: be_u16(body, at + U32_LEN + U16_LEN, "reve surround_light_y")?,
-            periphery_luminance: be_u32(
-                body,
-                at + U32_LEN + U16_PAIR_LEN,
-                "reve periphery_luminance",
-            )?,
-            periphery_light_x: be_u16(
-                body,
-                at + U32_PAIR_LEN + U16_PAIR_LEN,
-                "reve periphery_light_x",
-            )?,
-            periphery_light_y: be_u16(
-                body,
-                at + U32_PAIR_LEN + U16_TRIPLE_LEN,
-                "reve periphery_light_y",
-            )?,
+            surround_luminance: Reader::at(body, at).u32("reve surround_luminance")?,
+            surround_light_x: Reader::at(body, at + U32_LEN).u16("reve surround_light_x")?,
+            surround_light_y: Reader::at(body, at + U32_LEN + U16_LEN)
+                .u16("reve surround_light_y")?,
+            periphery_luminance: Reader::at(body, at + U32_LEN + U16_PAIR_LEN)
+                .u32("reve periphery_luminance")?,
+            periphery_light_x: Reader::at(body, at + U32_PAIR_LEN + U16_PAIR_LEN)
+                .u16("reve periphery_light_x")?,
+            periphery_light_y: Reader::at(body, at + U32_PAIR_LEN + U16_TRIPLE_LEN)
+                .u16("reve periphery_light_y")?,
         })
     }
 }
@@ -3259,7 +3243,7 @@ impl<'a> Parse<'a> for NominalDiffuseWhiteProperty {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let body = exact_full_body(bytes, &NDWT, FULLBOX_EXTRA_SIZE + NDWT_LEN, "ndwt")?;
         Ok(Self {
-            diffuse_white_luminance: be_u32(body, FULLBOX_EXTRA_SIZE, "ndwt")?,
+            diffuse_white_luminance: Reader::at(body, FULLBOX_EXTRA_SIZE).u32("ndwt")?,
         })
     }
 }

@@ -287,7 +287,7 @@ use broadcast_bitstream::nal::{
     AVC_NAL_PPS, AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec, access_unit_is_rap, is_keyframe_nal,
     nal_unit_type, parameter_set_is_valid,
 };
-use broadcast_core::wire::be_u16;
+use broadcast_core::wire::Reader;
 use dvb_si::descriptors::dovi_video_stream::DoviVideoStreamDescriptor;
 use isobmff::mp4esds::{
     AUDIO_ES_ID, EsdsBox, OTI_MPEG1_AUDIO, OTI_MPEG2_AUDIO, OTI_MPEG4_AUDIO, STREAM_TYPE_AUDIO,
@@ -4252,11 +4252,8 @@ fn feed_pes_bounded(
     if pusi {
         stream.pes_received = payload.len();
         stream.pes_declared_len = if payload.len() >= PES_LENGTH_FIELD_END {
-            be_u16(
-                payload,
-                PES_LENGTH_FIELD_END - core::mem::size_of::<u16>(),
-                "PES header",
-            )?
+            Reader::at(payload, PES_LENGTH_FIELD_END - core::mem::size_of::<u16>())
+                .u16("PES header")?
         } else {
             0
         };

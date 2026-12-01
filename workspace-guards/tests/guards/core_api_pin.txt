@@ -301,9 +301,6 @@ wire::Writer::u32_le
 wire::Writer::u64
 wire::Writer::u64_le
 wire::Writer::u8
-wire::be_u16
-wire::be_u32
-wire::be_u64
 wire::field
 wire::read_u16
 wire::read_u32
