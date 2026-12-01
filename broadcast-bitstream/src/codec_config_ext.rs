@@ -33,7 +33,9 @@ use isobmff::nalu_types::{AvcPps, AvcSps};
 #[cfg(feature = "hevc")]
 use isobmff::nalu_types::{HevcNalArray, HevcNalUnit};
 #[cfg(feature = "vvc")]
-use isobmff::vvc_config::VvcDecoderConfigurationRecord;
+use isobmff::vvc_config::{
+    VvcConfigurationBox, VvcDecoderConfigurationRecord, VvcNalArray, VvcNalUnitType,
+};
 
 /// `pcmSampleDepth` is `bit_depth_minus8 + 8` — ISO/IEC 14496-15:2017 §E.3.
 #[cfg(feature = "hevc")]
@@ -207,6 +209,56 @@ pub fn hevc_config_from_sps_pps_vps(
     }))
 }
 
+/// Build a `vvcC` configuration box from in-band VVC parameter sets.
+///
+/// The record carries `ptl_present_flag` 0: its `VvcPTLRecord`, `ols_idx`,
+/// `num_sublayers`, `constant_frame_rate` and the picture-size/rate fields are
+/// absent, so the parameter sets are the only configuration it holds (the SPS
+/// still gives the coded size through [`VvcRecordCodecInfo::dimensions`]). The
+/// VPS (when the stream has one) and PPS join the SPS as complete arrays in
+/// access-unit order.
+///
+/// # Errors
+/// The SPS does not decode.
+#[cfg(feature = "vvc")]
+pub fn vvc_config_from_parameter_sets(
+    vps: Option<Vec<u8>>,
+    sps: Vec<u8>,
+    pps: Option<Vec<u8>>,
+) -> Result<VvcConfigurationBox> {
+    crate::sps::decode_vvc_sps(&sps)?;
+    let mut arrays = Vec::new();
+    if let Some(vps) = vps {
+        arrays.push(VvcNalArray::new(
+            true,
+            VvcNalUnitType::VPS,
+            alloc::vec![vps],
+        ));
+    }
+    arrays.push(VvcNalArray::new(true, VvcNalUnitType::SPS, alloc::vec![sps]));
+    if let Some(pps) = pps {
+        arrays.push(VvcNalArray::new(
+            true,
+            VvcNalUnitType::PPS,
+            alloc::vec![pps],
+        ));
+    }
+    Ok(VvcConfigurationBox::new(VvcDecoderConfigurationRecord {
+        length_size_minus_one: NAL_LENGTH_SIZE_MINUS_ONE,
+        ptl_present: false,
+        ols_idx: 0,
+        num_sublayers: 0,
+        constant_frame_rate: 0,
+        chroma_format_idc: 0,
+        bit_depth_minus8: 0,
+        ptl: None,
+        max_picture_width: 0,
+        max_picture_height: 0,
+        avg_frame_rate: 0,
+        arrays,
+    }))
+}
+
 /// AudioSpecificConfig lookup for an `esds` box.
 #[cfg(feature = "aac")]
 pub trait EsdsBoxCodecInfo {
@@ -303,6 +355,35 @@ f56a4bc97a89422c81168412421c43425c8e54330463c50000003001000000300c1\
         let body = fixture_vvcc_body();
         let record = VvcDecoderConfigurationRecord::parse(&body[4..]).unwrap();
         assert_eq!(record.dimensions(), Some((320, 240)));
+    }
+
+    #[cfg(feature = "vvc")]
+    #[test]
+    fn vvcc_built_from_the_real_parameter_sets_keeps_them_and_the_size() {
+        use broadcast_core::Serialize;
+        let body = fixture_vvcc_body();
+        let source = VvcDecoderConfigurationRecord::parse(&body[4..]).unwrap();
+        let nal = |kind: u8| {
+            source
+                .arrays
+                .iter()
+                .find(|a| a.nal_unit_type == kind)
+                .and_then(|a| a.nalus.first().cloned())
+        };
+        let built = vvc_config_from_parameter_sets(
+            nal(VvcNalUnitType::VPS),
+            nal(VvcNalUnitType::SPS).unwrap(),
+            nal(VvcNalUnitType::PPS),
+        )
+        .unwrap();
+        assert!(!built.config.ptl_present);
+        assert_eq!(built.config.dimensions(), Some((320, 240)));
+        assert_eq!(built.config.sps(), source.sps());
+        let mut bytes = alloc::vec![0u8; built.serialized_len()];
+        built.serialize_into(&mut bytes).unwrap();
+        let reparsed = VvcConfigurationBox::parse_body(&bytes[8..]).unwrap();
+        assert_eq!(reparsed, built);
+        assert!(vvc_config_from_parameter_sets(None, alloc::vec![0, 0x79], None).is_err());
     }
 
     #[cfg(feature = "vvc")]

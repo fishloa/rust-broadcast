@@ -155,6 +155,13 @@ const STREAM_TYPE_AAC_ADTS: u8 = 0x0F;
 const STREAM_TYPE_AVC: u8 = 0x1B;
 /// HEVC (H.265) video — ISO/IEC 13818-1 Table 2-34 (issue #627).
 const STREAM_TYPE_HEVC: u8 = 0x24;
+/// PES packets containing private data — ISO/IEC 13818-1 Table 2-34; the
+/// recommended `stream_type` of AC-4 in DVB (ETSI TS 101 154 V2.10.1 §4.1.6.1,
+/// `private/specs-md/etsi_ts_101_154_v02.10.01_av_coding_in_dvb.md`).
+const STREAM_TYPE_PES_PRIVATE: u8 = 0x06;
+/// VVC video stream or VVC temporal video sub-bitstream — ISO/IEC 13818-1
+/// Table 2-34, clause 2.23.1 (`private/specs-md/itu_t_h222_0_202308_mpeg2_systems.md`).
+const STREAM_TYPE_VVC: u8 = 0x33;
 /// MPEG-H 3D Audio main stream (MHAS) — ISO/IEC 13818-1 Table 2-34 / ETSI
 /// TS 101 154 §6.8 (issue #579).
 const STREAM_TYPE_MPEGH: u8 = 0x2D;
@@ -294,6 +301,43 @@ const HEVC_AUD_PIC_TYPE: u8 = 0x50;
 /// The complete HEVC AUD NAL unit this muxer prepends (H.265 §7.4.2.4).
 const HEVC_AUD_NAL: [u8; 3] = [HEVC_AUD_FIRST_BYTE, HEVC_AUD_SECOND_BYTE, HEVC_AUD_PIC_TYPE];
 
+// ── H.266/VVC NAL constants (ITU-T H.266 (V4) Table 5, §7.3.2.x) ────────────
+
+/// `OPI_NUT` — operating point information (type 12).
+const VVC_NAL_OPI: u8 = 12;
+/// `PPS_NUT` — picture parameter set (type 16); the last parameter set that
+/// precedes the slices of an access unit.
+const VVC_NAL_PPS: u8 = 16;
+/// `SPS_NUT` — sequence parameter set (type 15).
+const VVC_NAL_SPS: u8 = 15;
+/// `AUD_NUT` — access unit delimiter (type 20).
+const VVC_NAL_AUD: u8 = 20;
+/// Highest VCL `nal_unit_type` (`RSV_IRAP_11`); types above it are non-VCL.
+const VVC_NAL_VCL_MAX: u8 = 11;
+/// `IDR_W_RADL` — first of the IRAP/GDR picture types (type 7).
+const VVC_NAL_IRAP_GDR_MIN: u8 = 7;
+/// `GDR_NUT` — last of the IRAP/GDR picture types (type 10).
+const VVC_NAL_IRAP_GDR_MAX: u8 = 10;
+/// VVC AUD header byte 1: `forbidden_zero_bit`(1), `nuh_reserved_zero_bit`(1)
+/// and `nuh_layer_id`(6), all 0.
+const VVC_AUD_FIRST_BYTE: u8 = 0x00;
+/// Shift of `nal_unit_type` within VVC NAL header byte 2.
+const VVC_NAL_TYPE_SHIFT: u8 = 3;
+/// `nuh_temporal_id_plus1` of the AUD this muxer writes: TemporalId 0.
+const VVC_AUD_TEMPORAL_ID_PLUS1: u8 = 1;
+/// VVC AUD header byte 2.
+const VVC_AUD_SECOND_BYTE: u8 = (VVC_NAL_AUD << VVC_NAL_TYPE_SHIFT) | VVC_AUD_TEMPORAL_ID_PLUS1;
+/// `rbsp_trailing_bits` after the 4-bit AUD payload: the stop bit then zeros.
+const VVC_AUD_TRAILING: u8 = 0x08;
+/// Shift of `aud_irap_or_gdr_flag` in the AUD payload byte.
+const VVC_AUD_FLAG_SHIFT: u8 = 7;
+/// Shift of `aud_pic_type` in the AUD payload byte.
+const VVC_AUD_PIC_TYPE_SHIFT: u8 = 4;
+/// `aud_pic_type` 2: B, P and I slices may be present (Table 7).
+const VVC_AUD_PIC_TYPE_ANY: u8 = 2;
+/// `aud_pic_type` 0: I slices only (Table 7) — what an IRAP/GDR AU holds.
+const VVC_AUD_PIC_TYPE_I_ONLY: u8 = 0;
+
 // ── TS adaptation-field constants (ISO/IEC 13818-1 §2.4.3.4/§2.4.3.5) ───────
 
 /// `adaptation_field_control` bit: adaptation field present.
@@ -358,6 +402,8 @@ enum EsKind {
     Avc,
     /// H.265/HEVC video (issue #627).
     Hevc,
+    /// H.266/VVC video (stream_type 0x33), an Annex B byte stream with an AUD per access unit.
+    Vvc,
     /// MPEG-2 video / H.262 (issue #627).
     Mpeg2Video,
     /// AAC audio (re-wrapped in ADTS).
@@ -377,6 +423,8 @@ enum EsKind {
     Dts,
     /// MPEG-H 3D Audio (MHAS, passed through verbatim) — issue #579.
     MpegH,
+    /// AC-4 audio in AC-4 sync frames on `private_stream_1` (stream_type 0x06 + AC-4 descriptor).
+    Ac4,
     /// Opaque data (issue #576): the preserved PMT `stream_type` +
     /// [`DataCarriage`] of a [`CodecConfig::Data`] track.
     Data {
@@ -393,6 +441,8 @@ impl EsKind {
         match self {
             EsKind::Avc => STREAM_TYPE_AVC,
             EsKind::Hevc => STREAM_TYPE_HEVC,
+            EsKind::Vvc => STREAM_TYPE_VVC,
+            EsKind::Ac4 => STREAM_TYPE_PES_PRIVATE,
             EsKind::Mpeg2Video => STREAM_TYPE_MPEG2_VIDEO,
             EsKind::Aac => STREAM_TYPE_AAC_ADTS,
             EsKind::MpegAudio { is_mpeg2: true } => STREAM_TYPE_MPEG2_AUDIO,
@@ -407,7 +457,10 @@ impl EsKind {
 
     /// Whether this is a video stream (drives PES `stream_id` family + PCR PID).
     fn is_video(self) -> bool {
-        matches!(self, EsKind::Avc | EsKind::Hevc | EsKind::Mpeg2Video)
+        matches!(
+            self,
+            EsKind::Avc | EsKind::Hevc | EsKind::Vvc | EsKind::Mpeg2Video
+        )
     }
 
     /// Whether this is a continuous, self-timed audio stream: one whose PES
@@ -426,6 +479,7 @@ impl EsKind {
                 | EsKind::Eac3
                 | EsKind::Dts
                 | EsKind::MpegH
+                | EsKind::Ac4
         )
     }
 
@@ -448,10 +502,10 @@ impl EsKind {
     /// canonical `stream_type`; [`CodecConfig::Data`] carries its preserved
     /// `stream_type` + `carriage` straight through (issue #576).
     ///
-    /// Not TS-carriable today: [`CodecConfig::Vvc`]/[`CodecConfig::Av1`]/
-    /// [`CodecConfig::Vp9`] (no allocated/implemented TS `stream_type` mapping
-    /// in this crate yet), [`CodecConfig::Opus`]/[`CodecConfig::Flac`]/
-    /// [`CodecConfig::Ac4`] (no ES framing implemented for TS),
+    /// Not TS-carriable today: [`CodecConfig::Av1`] and [`CodecConfig::Opus`]
+    /// (their transport-stream carriage is defined only by an unpublished
+    /// draft), [`CodecConfig::Vp9`] (no published carriage exists) and
+    /// [`CodecConfig::Flac`] (no ES framing implemented for TS),
     /// [`CodecConfig::Subtitle`] (an fMP4/CMAF-sourced `stpp`/`wvtt` track has
     /// no TS `stream_type` mapping in this crate; a DVB-subtitle/teletext PES
     /// stream is still recovered as [`CodecConfig::Data`] on the TS demux
@@ -470,6 +524,8 @@ impl EsKind {
             CodecConfig::Eac3 { .. } => Some(EsKind::Eac3),
             CodecConfig::Dts { .. } => Some(EsKind::Dts),
             CodecConfig::MpegH { .. } => Some(EsKind::MpegH),
+            CodecConfig::Vvc { .. } => Some(EsKind::Vvc),
+            CodecConfig::Ac4 { .. } => Some(EsKind::Ac4),
             CodecConfig::Data {
                 identity:
                     DataIdentity::Ts {
@@ -519,6 +575,11 @@ pub(crate) struct EsPlan {
     /// every TS video AU is independently decodable (issue #627). Empty for
     /// non-HEVC streams.
     hevc_vps_sps_pps: Vec<Vec<u8>>,
+    /// VVC OPI/DCI/VPS/SPS/PPS NALs (from `vvcC`, in access-unit order,
+    /// ITU-T H.266 Table 5), prepended to a keyframe access unit that lacks an
+    /// SPS so every TS video AU is independently decodable. Empty for
+    /// non-VVC streams.
+    vvc_param_sets: Vec<Vec<u8>>,
     /// PMT ES_info descriptor-loop bytes to emit for this stream: the
     /// track's inherited descriptors
     /// ([`TrackSpec::es_info_descriptors`](crate::pipeline::TrackSpec::es_info_descriptors),
@@ -951,6 +1012,7 @@ impl TsMuxStage {
                 dts90,
                 carry_pcr,
                 marked,
+                plan.kind == EsKind::Ac4 && sample.flags.is_sync,
                 &mut cc,
                 sort_key,
                 &mut tagged,
@@ -1266,7 +1328,8 @@ fn plan_plans(specs: &[TrackSpec]) -> Result<(Vec<EsPlan>, Vec<usize>)> {
                 EsKind::Data {
                     carriage: DataCarriage::Pes,
                     ..
-                } => StreamId::new(STREAM_ID_PRIVATE_1),
+                }
+                | EsKind::Ac4 => StreamId::new(STREAM_ID_PRIVATE_1),
                 EsKind::Data {
                     carriage: DataCarriage::Sections,
                     ..
@@ -1309,6 +1372,10 @@ fn plan_plans(specs: &[TrackSpec]) -> Result<(Vec<EsPlan>, Vec<usize>)> {
             CodecConfig::Hevc { config, .. } => hevc_parameter_sets(&config.config),
             _ => Vec::new(),
         };
+        let vvc_param_sets = match &spec.config {
+            CodecConfig::Vvc { config, .. } => vvc_parameter_sets(&config.config),
+            _ => Vec::new(),
+        };
         // MPEG-H's ES_info descriptor is synthesized fresh from the typed
         // `mpegh3daProfileLevelIndication` field, rather than trusting a raw
         // byte loop preserved from demux (issue #579; ETSI TS 101 154
@@ -1320,6 +1387,9 @@ fn plan_plans(specs: &[TrackSpec]) -> Result<(Vec<EsPlan>, Vec<usize>)> {
                     config.mpegh3da_profile_level_indication,
                     config.reference_channel_layout,
                 )?]
+            }
+            CodecConfig::Ac4 { config, .. } => {
+                alloc::vec![ac4_descriptor(&config.ac4_dsi)?]
             }
             _ => Vec::new(),
         };
@@ -1344,6 +1414,7 @@ fn plan_plans(specs: &[TrackSpec]) -> Result<(Vec<EsPlan>, Vec<usize>)> {
             asc,
             avc_sps_pps,
             hevc_vps_sps_pps,
+            vvc_param_sets,
             descriptors,
         });
         planned_idx.push(idx);
@@ -1445,6 +1516,40 @@ fn descriptor_dedup_key(tag: u8, body: &[u8]) -> (u8, Option<u8>) {
 /// SPS, then PPS (ITU-T H.265 §7.4.2.1) — flattening [`HEVCDecoderConfigurationRecord::arrays`]
 /// (which may list the three types in any order, one array per type). Used to
 /// prepend missing parameter sets to a keyframe TS access unit (issue #627).
+fn vvc_parameter_sets(
+    record: &isobmff::vvc_config::VvcDecoderConfigurationRecord,
+) -> Vec<Vec<u8>> {
+    let mut sets: Vec<(u8, &Vec<u8>)> = Vec::new();
+    for array in &record.arrays {
+        if (VVC_NAL_OPI..=VVC_NAL_PPS).contains(&array.nal_unit_type) {
+            for nalu in &array.nalus {
+                sets.push((array.nal_unit_type, nalu));
+            }
+        }
+    }
+    sets.sort_by_key(|(kind, _)| *kind);
+    sets.into_iter().map(|(_, nal)| nal.clone()).collect()
+}
+
+/// The AC-4 descriptor (EN 300 468 V1.20.1 §D.7, `descriptor_tag_extension`
+/// 0x15) carrying the track's `ac4_dsi()` as the `ac4_toc` run, so a receiver
+/// or a demuxer recovers the stream's configuration from the PMT. The
+/// `ac4_config_flag` fields (channel mode, dialogue enhancement) are left
+/// absent: the IR does not carry them.
+fn ac4_descriptor(dsi: &[u8]) -> Result<Vec<u8>> {
+    use broadcast_core::Serialize as _;
+    use dvb_si::descriptors::extension::{Ac4, ExtensionBody, ExtensionDescriptor};
+
+    let body = Ac4::new(false, true, None, None, Some(dsi), &[]);
+    let descriptor = ExtensionDescriptor {
+        tag_extension: <Ac4 as dvb_si::descriptors::extension::ExtensionBodyDef>::TAG_EXTENSION,
+        body: ExtensionBody::Ac4(body),
+    };
+    descriptor
+        .try_to_bytes()
+        .map_err(|_| Error::InvalidInput("AC-4 descriptor does not encode"))
+}
+
 fn hevc_parameter_sets(
     record: &isobmff::hevc_config::HEVCDecoderConfigurationRecord,
 ) -> Vec<Vec<u8>> {
@@ -1742,6 +1847,7 @@ fn mux_tracks_timed_with_cc(
                     dts90,
                     carry_pcr,
                     false,
+                    plan.kind == EsKind::Ac4 && sample.flags.is_sync,
                     &mut cc,
                     sort_key,
                     &mut tagged,
@@ -2030,6 +2136,19 @@ fn build_es_payload(plan: &EsPlan, sample: &Sample) -> Result<Vec<u8>> {
             )?;
             ensure_hevc_aud(au)
         }
+        EsKind::Vvc => {
+            let au = build_annexb_au(
+                &sample.data,
+                sample.flags.is_sync,
+                &plan.vvc_param_sets,
+                |n| nal_unit_type(NalCodec::Vvc, n) == Some(VVC_NAL_SPS),
+                |n| nal_unit_type(NalCodec::Vvc, n) == Some(VVC_NAL_AUD),
+            )?;
+            ensure_vvc_aud(au)
+        }
+        EsKind::Ac4 => Ok(broadcast_bitstream::ac4_syncframe::build_syncframe(
+            &sample.data,
+        )?),
         EsKind::Aac => {
             let asc = plan
                 .asc
@@ -2174,6 +2293,40 @@ fn first_avc_nal_type(annexb: &[u8]) -> Option<u8> {
         .and_then(|n| n.first().map(|b| b & NAL_TYPE_MASK))
 }
 
+/// Ensure the first Annex B NAL of `au` is a VVC Access Unit Delimiter,
+/// prepending one when it is not.
+///
+/// H.222.0 clause 2.23.1: "Each VVC access unit shall contain an access unit
+/// delimiter NAL unit", the first NAL unit of the access unit (ITU-T H.266
+/// (V4) §7.4.2.x). `aud_irap_or_gdr_flag` follows the first VCL NAL unit of the
+/// sample (IDR, CRA or GDR types), with `aud_pic_type` 0 (I slices only) for
+/// such an access unit and 2 (any slice type, Table 7) otherwise.
+fn ensure_vvc_aud(mut au: Vec<u8>) -> Result<Vec<u8>> {
+    let first = broadcast_bitstream::annexb::iter_annexb_nals(&au)
+        .next()
+        .and_then(|n| nal_unit_type(NalCodec::Vvc, n));
+    if first == Some(VVC_NAL_AUD) {
+        return Ok(au);
+    }
+    let irap_or_gdr = broadcast_bitstream::annexb::iter_annexb_nals(&au)
+        .filter_map(|n| nal_unit_type(NalCodec::Vvc, n))
+        .find(|t| *t <= VVC_NAL_VCL_MAX)
+        .is_some_and(|t| (VVC_NAL_IRAP_GDR_MIN..=VVC_NAL_IRAP_GDR_MAX).contains(&t));
+    let (flag, pic_type) = if irap_or_gdr {
+        (1u8, VVC_AUD_PIC_TYPE_I_ONLY)
+    } else {
+        (0u8, VVC_AUD_PIC_TYPE_ANY)
+    };
+    let payload =
+        (flag << VVC_AUD_FLAG_SHIFT) | (pic_type << VVC_AUD_PIC_TYPE_SHIFT) | VVC_AUD_TRAILING;
+    let aud = [VVC_AUD_FIRST_BYTE, VVC_AUD_SECOND_BYTE, payload];
+    let mut out = Vec::with_capacity(ANNEXB_START_CODE.len() + aud.len() + au.len());
+    out.extend_from_slice(&ANNEXB_START_CODE);
+    out.extend_from_slice(&aud);
+    out.append(&mut au);
+    Ok(out)
+}
+
 /// The HEVC `nal_unit_type` of the first NAL in an Annex B buffer (2-byte NAL
 /// header, H.265 §7.3.1.2), or `None` when the buffer is empty.
 fn first_hevc_nal_type(annexb: &[u8]) -> Option<u8> {
@@ -2312,6 +2465,7 @@ fn packetise_pes(
     dts90: u64,
     carry_pcr: bool,
     discontinuity: bool,
+    random_access: bool,
     cc: &mut u8,
     sort_key: u64,
     tagged: &mut Vec<TaggedPacket>,
@@ -2328,11 +2482,12 @@ fn packetise_pes(
         // payload capacity of this packet is reduced accordingly.
         let want_pcr = first && carry_pcr;
         let want_mark = first && discontinuity;
+        let want_rai = first && random_access;
         // Minimum AF content bytes forced by the PCR (flags + PCR) or, without
         // a PCR, by the flags byte the indicator needs, else 0.
         let af_content = if want_pcr {
             1 + PCR_FIELD_LEN
-        } else if want_mark {
+        } else if want_mark || want_rai {
             1
         } else {
             0
@@ -2360,6 +2515,7 @@ fn packetise_pes(
                 af_len,
                 want_pcr.then(|| pcr_for(dts90)),
                 want_mark,
+                want_rai,
                 &pes[pos..pos + to_copy],
             );
             pos += to_copy;
@@ -2376,6 +2532,7 @@ fn packetise_pes(
                 *cc,
                 af_len,
                 None,
+                false,
                 false,
                 &pes[pos..pos + to_copy],
             );
@@ -2420,7 +2577,7 @@ fn pcr_for(dts90: u64) -> Pcr {
 /// stuffing), then copy `payload` at the byte following the adaptation field.
 /// `af_len` is the `adaptation_field_length` value (bytes after the length
 /// byte). A `pcr` sets `PCR_flag` and is encoded, `discontinuity` sets
-/// `discontinuity_indicator`; any bytes between the encoded content and
+/// `discontinuity_indicator` and `random_access` sets `random_access_indicator`; any bytes between the encoded content and
 /// `4 + 1 + af_len` stay 0xFF stuffing.
 /// ISO/IEC 13818-1 §2.4.3.4 / §2.4.3.5.
 fn write_af_packet(
@@ -2431,6 +2588,7 @@ fn write_af_packet(
     af_len: usize,
     pcr: Option<Pcr>,
     discontinuity: bool,
+    random_access: bool,
     payload: &[u8],
 ) {
     let hdr = TsHeader {
@@ -2456,6 +2614,7 @@ fn write_af_packet(
         let mut field = AdaptationField::new();
         field.pcr = pcr;
         field.discontinuity_indicator = discontinuity;
+        field.random_access_indicator = random_access;
         field
             .serialize_into(&mut pkt[AF_FLAGS_OFFSET..])
             .expect("adaptation field fits the packet");
