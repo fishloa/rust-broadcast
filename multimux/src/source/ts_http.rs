@@ -313,7 +313,7 @@ mod tests {
             std::future::pending::<()>().await;
         });
         let route = TsHttpRoute::new("stalled", format!("http://{addr}/stream.ts")).with_timeouts(
-            broadcast_common::timeouts::Timeouts::default()
+            broadcast_net::timeouts::Timeouts::default()
                 .with_connect(Duration::from_secs(5))
                 .with_read_idle(Duration::from_secs(2)),
         );
@@ -358,7 +358,7 @@ mod tests {
 
     async fn run_against(addr: std::net::SocketAddr) -> (Result<()>, Duration) {
         let route = TsHttpRoute::new("pre-pmt", format!("http://{addr}/stream.ts")).with_timeouts(
-            broadcast_common::timeouts::Timeouts::default()
+            broadcast_net::timeouts::Timeouts::default()
                 .with_connect(HANDSHAKE_BUDGET)
                 .with_read_idle(LONG_READ),
         );

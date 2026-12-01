@@ -10,9 +10,9 @@ use transmux::pipeline::build_init_segment;
 use transmux::{TrackId, TrackSpec, track_spec_from_quality_level};
 use url::Url;
 
-use broadcast_common::url_ref;
 use broadcast_core::stage::Instant;
 use broadcast_core::timescale::Timescale;
+use broadcast_net::url_ref;
 
 use super::action::{Action, FetchFailure, RequestId, StreamId};
 use super::config::{SYNTHETIC_MOVIE_TIMESCALE, SmoothClientConfig};
@@ -20,8 +20,8 @@ use super::output::{Dropped, ManifestFault, Output, QualityInfo, Retry};
 use super::stream::{Chunk, Cursor, HeldFragment, Stream, live_join};
 use crate::demux::SegmentDemux;
 use crate::error::SmoothError;
-use broadcast_common::weighted_queue::WeightedQueue;
 use broadcast_core::units::MICROS_PER_SEC;
+use broadcast_net::weighted_queue::WeightedQueue;
 
 const REFRESH_DIVISOR: u64 = 2;
 const FIRST_TRACK_ID: TrackId = TrackId::new(1);

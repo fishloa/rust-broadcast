@@ -7,7 +7,7 @@
 
 use alloc::vec::Vec;
 
-use broadcast_common::content_range::ContentRange;
+use broadcast_net::content_range::ContentRange;
 use http::{HeaderMap, StatusCode};
 
 const HEADER_CONTENT_LENGTH: &str = "content-length";
@@ -61,7 +61,7 @@ impl BodyAcc {
         &mut self,
         status: StatusCode,
         headers: &HeaderMap,
-        byte_range: Option<broadcast_common::range::ByteSpan>,
+        byte_range: Option<broadcast_net::range::ByteSpan>,
     ) -> HeadVerdict {
         if !self.range_honoured(status, headers, byte_range) {
             return HeadVerdict::Refused;
@@ -86,7 +86,7 @@ impl BodyAcc {
         &mut self,
         status: StatusCode,
         headers: &HeaderMap,
-        byte_range: Option<broadcast_common::range::ByteSpan>,
+        byte_range: Option<broadcast_net::range::ByteSpan>,
     ) -> bool {
         let Some(span) = byte_range else {
             return true;
@@ -190,8 +190,8 @@ mod tests {
         map
     }
 
-    fn span(offset: u64, len: u64) -> broadcast_common::range::ByteSpan {
-        broadcast_common::range::ByteSpan::new(
+    fn span(offset: u64, len: u64) -> broadcast_net::range::ByteSpan {
+        broadcast_net::range::ByteSpan::new(
             offset,
             core::num::NonZeroU64::new(len).expect("non-zero"),
         )

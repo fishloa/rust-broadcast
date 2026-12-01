@@ -8,9 +8,9 @@ use http::StatusCode;
 use url::Url;
 
 use broadcast_auth::Scheme as AuthScheme;
-use broadcast_common::backoff::BackoffSteps;
-use broadcast_common::timeouts::Timeouts;
 use broadcast_core::stage::Instant;
+use broadcast_net::backoff::BackoffSteps;
+use broadcast_net::timeouts::Timeouts;
 
 use transmux::{DisplayInfo, JoinDecision, Sample, TrackId, TrackSpec};
 
@@ -855,7 +855,7 @@ pub enum Action {
         headers: http::HeaderMap,
         /// Byte range to request (`byte_range.range_header()` is the `Range` field
         /// value): RFC 9110 §14.2, first and last inclusive.
-        byte_range: Option<broadcast_common::range::ByteSpan>,
+        byte_range: Option<broadcast_net::range::ByteSpan>,
         /// Client certificate to present if the server asks for one (mutual TLS); `Some` only
         /// for an `https` URL and only when [`Config::client_identity`] applies to this origin
         /// (see [`Config::client_identity_scope`]).
@@ -888,7 +888,7 @@ pub enum Action {
     /// `set_reuse_port`) when `options` asks, `set_recv_buffer_size(options.recv_buffer_bytes)`,
     /// `bind(addr)`, then for a multicast `addr` `join_multicast_v4(group, interface)` or
     /// `join_ssm_v4(source, group, interface)` (the v6 forms with an interface index), as
-    /// `options.join` describes ([`broadcast_common::net::UdpOptions`]). Use
+    /// `options.join` describes ([`broadcast_net::net::UdpOptions`]). Use
     /// [`Self::UdpConnect`] for a peer that must be resolved first.
     UdpBind {
         /// Connection id.
@@ -897,7 +897,7 @@ pub enum Action {
         addr: core::net::SocketAddr,
         /// The socket options to apply: `SO_RCVBUF`, `SO_REUSEADDR`/`SO_REUSEPORT`, and the
         /// multicast join (`options.join`, whose `group` is `addr.ip()` for a multicast bind).
-        options: broadcast_common::net::UdpOptions,
+        options: broadcast_net::net::UdpOptions,
     },
     /// Open a datagram socket connected to a peer that may be a host name (the SRT caller). The
     /// host **resolves** `host` (a name or a literal IP), binds an ephemeral local port and
@@ -913,7 +913,7 @@ pub enum Action {
         /// UDP port.
         port: u16,
         /// The socket options to apply (`SO_RCVBUF`, `SO_REUSEADDR`/`SO_REUSEPORT`).
-        options: broadcast_common::net::UdpOptions,
+        options: broadcast_net::net::UdpOptions,
     },
     /// Write bytes to an open TCP connection (RTSP), or send them as one datagram on the socket a
     /// [`Self::UdpConnect`] opened (SRT).
@@ -1350,7 +1350,7 @@ pub struct Config {
     /// Segment-pull sources: retry backoff schedule (a per-attempt step table then a cap).
     pub backoff: BackoffSteps,
     /// Segment-pull sources: how long a connection must stay up before its retry series restarts
-    /// from its first step (see [`broadcast_common::backoff::ConnectionState`]). A source that
+    /// from its first step (see [`broadcast_net::backoff::ConnectionState`]). A source that
     /// connects and drops seconds later, repeatedly, keeps climbing its series; only a life at
     /// least this long earns a fresh one.
     pub healthy_connection: Duration,

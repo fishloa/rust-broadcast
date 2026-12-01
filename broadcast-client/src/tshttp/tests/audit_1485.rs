@@ -1,8 +1,8 @@
 use super::TsHttpClient;
 use crate::tshttp::TsHttpConfig as Config;
 use crate::tshttp::{Action, Event};
-use broadcast_common::backoff::BackoffSteps;
 use broadcast_core::stage::Instant;
+use broadcast_net::backoff::BackoffSteps;
 use std::time::Duration;
 
 /// The harness's millisecond clock as the session's `now`: this module's instants (`now`,

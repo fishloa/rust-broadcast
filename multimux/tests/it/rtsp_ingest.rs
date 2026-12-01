@@ -167,7 +167,7 @@ fn start_pull(url: String, auth: Option<Credentials>) -> Pull {
     let route = RtspRoute::new("rtsp-ingest", url)
         .with_auth(auth)
         .with_timeouts(
-            broadcast_common::timeouts::Timeouts::default()
+            broadcast_net::timeouts::Timeouts::default()
                 .with_connect(TEST_TIMEOUT)
                 .with_read_idle(TEST_TIMEOUT),
         );

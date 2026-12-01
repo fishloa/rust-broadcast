@@ -124,7 +124,7 @@ Bytes-in, (bytes-out, events) engine with partial-input buffering, so it runs on
 
 ## Related crates
 
-Depends on `broadcast-common`; `transmux` (a dev-dependency here) demuxes the FLV the server emits. `multimux` builds its RTMP input and push on this crate; `rtsp-runtime` is the sibling sans-IO client and server engine.
+Depends on `broadcast-net`; `transmux` (a dev-dependency here) demuxes the FLV the server emits. `multimux` builds its RTMP input and push on this crate; `rtsp-runtime` is the sibling sans-IO client and server engine.
 
 ## MSRV and licence
 

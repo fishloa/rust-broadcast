@@ -2,7 +2,7 @@
 
 use crate::common;
 
-use broadcast_common::abr::Policy;
+use broadcast_net::abr::Policy;
 use common::load;
 use dash_runtime::mpd::Mpd;
 use dash_runtime::selection::{DropReason, RepRef, SetClass, classify, lang_matches, select};
@@ -331,7 +331,7 @@ fn codec_policy_is_applied_across_adaptation_sets() {
 
 #[test]
 fn the_codec_filter_answers_as_the_shared_abr_policy_does() {
-    use broadcast_common::abr::{Variant, choose_variant};
+    use broadcast_net::abr::{Variant, choose_variant};
     const REPS: [(&str, Option<&str>, u64); 4] = [
         ("r0", Some("avc1.4d401f,mp4a.40.2"), 1_000_000),
         ("r1", Some("hvc1.1.6.L93,mp4a.40.2"), 4_000_000),

@@ -108,7 +108,7 @@ for a value that would silently disable output (a zero `max_queued_events`,
 field, ...). `ts_http` values are clamped rather than rejected.
 
 The one builder pair is `with_timeouts`: set `kind` first, then map one
-`broadcast_common::timeouts::Timeouts` onto the protocol's own bounds.
+`broadcast_net::timeouts::Timeouts` onto the protocol's own bounds.
 
 ```rust
 fn with(kind: SourceKind, timeouts: Timeouts) -> Config {

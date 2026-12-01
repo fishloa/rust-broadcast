@@ -56,7 +56,7 @@ pub mod udp;
 #[cfg(feature = "whip")]
 pub mod whip;
 
-use broadcast_common::timeouts::Timeouts;
+use broadcast_net::timeouts::Timeouts;
 use std::time::Duration;
 
 pub(crate) use crate::secure_random::seed_entropy;

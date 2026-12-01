@@ -28,7 +28,7 @@
 
 use url::Url;
 
-use broadcast_common::url_ref;
+use broadcast_net::url_ref;
 
 /// Scheme of the synthetic root (never leaves this module's results).
 const SYNTHETIC_SCHEME: &str = "transmux-relative";
@@ -167,7 +167,7 @@ pub enum ResolveError {
     SyntheticScheme,
     /// The base and reference did not join into a URL.
     #[error("reference does not resolve: {0}")]
-    Join(broadcast_common::url_ref::Error),
+    Join(broadcast_net::url_ref::Error),
 }
 
 /// The single place the synthetic root is stripped. A URL that is not under it

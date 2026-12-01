@@ -13,7 +13,7 @@ use broadcast_client::{
     Config, Error, ErrorKind, Event, Session, SourceKind, SrtEncryption, SrtEntropySeed,
     SrtKeyLength, Status,
 };
-use broadcast_common::timeouts::Timeouts;
+use broadcast_net::timeouts::Timeouts;
 
 use std::time::Duration;
 

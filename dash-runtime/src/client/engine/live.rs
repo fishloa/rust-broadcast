@@ -29,9 +29,9 @@ use crate::timing::period::duration_micros;
 use crate::timing::utc_timing::{Exchange, UtcSample, sample_from_date_header};
 use core::time::Duration;
 
-use broadcast_common::url_ref;
 use broadcast_core::stage::Instant;
 use broadcast_dash::descriptors::SCHEME_RESET;
+use broadcast_net::url_ref;
 
 /// Expiries in a row on one lane before the client rejoins the live edge.
 const EXPIRED_REJOIN_RUN: u32 = 3;
@@ -534,7 +534,7 @@ impl DashClient {
         if let Some(loc) = mpd.locations.first() {
             let base = self.doc_url.as_ref();
             let resolved = match base {
-                Some(b) => broadcast_common::url_ref::resolve(b, loc).ok(),
+                Some(b) => broadcast_net::url_ref::resolve(b, loc).ok(),
                 None => Url::parse(loc).ok(),
             };
             if let Some(parsed) = resolved
@@ -715,7 +715,7 @@ impl DashClient {
             .map_or(Exchange::new(now, now), |l| l.mpd_exchange);
         let mut accept = |value: &str| -> Option<Url> {
             let url = match &doc {
-                Some(d) => broadcast_common::url_ref::resolve(d, value).ok()?,
+                Some(d) => broadcast_net::url_ref::resolve(d, value).ok()?,
                 None => Url::parse(value).ok()?,
             };
             if !allow_downgrade

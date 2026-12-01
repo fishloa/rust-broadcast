@@ -451,8 +451,8 @@ impl UdpSocketSpec {
     ///
     /// [`MultimuxError::ConfigInvalid`] when the interface is written like an
     /// IPv4 address or an index but is neither.
-    pub(crate) fn to_bind_options(&self) -> Result<broadcast_common::net::UdpOptions> {
-        let mut options = broadcast_common::net::UdpOptions::new()
+    pub(crate) fn to_bind_options(&self) -> Result<broadcast_net::net::UdpOptions> {
+        let mut options = broadcast_net::net::UdpOptions::new()
             .with_reuse_address(self.reuse_address)
             .with_reuse_port(self.reuse_port);
         if let Some(bytes) = self.recv_buffer_bytes {
@@ -467,14 +467,14 @@ impl UdpSocketSpec {
         }
         if let Some(text) = self.multicast_interface.as_deref() {
             let interface =
-                broadcast_common::net::MulticastInterface::parse(text).map_err(|error| {
+                broadcast_net::net::MulticastInterface::parse(text).map_err(|error| {
                     MultimuxError::ConfigInvalid {
                         field: ConfigField::RoutesInputMulticastInterface,
                         reason: error.to_string(),
                     }
                 })?;
             options = options.with_join(
-                broadcast_common::net::MulticastJoin::new(std::net::IpAddr::V4(
+                broadcast_net::net::MulticastJoin::new(std::net::IpAddr::V4(
                     std::net::Ipv4Addr::UNSPECIFIED,
                 ))
                 .with_interface(interface),
@@ -594,7 +594,7 @@ broadcast_core::impl_spec_display!(PushFormat);
 /// (issue audit 18 — the same concept once lived here as a `_ms` struct, in
 /// media-plane under the same name, and in a `Backoff` beside this crate's
 /// supervisor).
-pub use broadcast_common::backoff::ReconnectPolicy;
+pub use broadcast_net::backoff::ReconnectPolicy;
 
 /// Validate a push output's [`ReconnectPolicy`] (audit run 7, W19): a zero step
 /// reconnects with no delay — a storm against the destination. Named separate
@@ -2492,19 +2492,19 @@ pub struct Config {
     pub concurrency_queue: Duration,
     /// Ingest connect-handshake timeout, in seconds, applied to every route's
     /// source (issue #663 P5, audit-ingest #3) — see
-    /// [`broadcast_common::timeouts::Timeouts::connect`]. The JSON value stays
+    /// [`broadcast_net::timeouts::Timeouts::connect`]. The JSON value stays
     /// seconds.
     #[serde(rename = "ingest_connect_timeout_secs", with = "seconds_duration")]
     pub ingest_connect_timeout: Duration,
     /// Ingest per-read timeout, in seconds, applied to every route's source
-    /// — see [`broadcast_common::timeouts::Timeouts::read_idle`]. The JSON value
+    /// — see [`broadcast_net::timeouts::Timeouts::read_idle`]. The JSON value
     /// stays seconds.
     #[serde(rename = "ingest_read_timeout_secs", with = "seconds_duration")]
     pub ingest_read_timeout: Duration,
     /// How long an ingest connection, or a push connection, must stay up
     /// before it counts as healthy and restarts its reconnect series from its
     /// first step (issue #4243) — see
-    /// [`broadcast_common::backoff::ConnectionState`]. A route that connects
+    /// [`broadcast_net::backoff::ConnectionState`]. A route that connects
     /// and drops a second later, repeatedly, is failing; only a life at least
     /// this long earns a fresh schedule. Defaults to
     /// [`DEFAULT_HEALTHY_CONNECTION`]; the JSON value stays seconds.
@@ -4342,7 +4342,7 @@ mod tests {
         // A reconnect schedule is a step table then a cap; a zero step or cap
         // means a reconnect with no delay, a storm against the destination.
         fn rp(steps: &[u64], cap_ms: u64) -> ReconnectPolicy {
-            ReconnectPolicy::new(broadcast_common::backoff::BackoffSteps {
+            ReconnectPolicy::new(broadcast_net::backoff::BackoffSteps {
                 steps: steps
                     .iter()
                     .map(|&ms| std::time::Duration::from_millis(ms))
@@ -4753,7 +4753,7 @@ mod tests {
                 assert_eq!(opts.recv_buffer_bytes, NonZeroU32::new(4_194_304));
                 assert_eq!(
                     opts.join.unwrap().interface,
-                    broadcast_common::net::MulticastInterface::V4(std::net::Ipv4Addr::new(
+                    broadcast_net::net::MulticastInterface::V4(std::net::Ipv4Addr::new(
                         192, 168, 1, 10
                     ))
                 );

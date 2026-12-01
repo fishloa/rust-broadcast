@@ -6,7 +6,7 @@
 
 use core::time::Duration;
 
-use broadcast_common::backoff::{
+use broadcast_net::backoff::{
     GrowthFactor, InvalidBackoff, MAX_FLOOR, ReconnectPolicy, RetrySchedule,
 };
 

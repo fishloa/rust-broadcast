@@ -74,7 +74,7 @@ async fn eight_ts_http_pulls_all_progress_on_the_multi_thread_runtime() {
     for i in 0..PULLS {
         let url = origin(body.clone()).await;
         let route = TsHttpRoute::new(format!("pull-{i}"), url).with_timeouts(
-            broadcast_common::timeouts::Timeouts::default()
+            broadcast_net::timeouts::Timeouts::default()
                 .with_connect(CONNECT)
                 .with_read_idle(READ),
         );

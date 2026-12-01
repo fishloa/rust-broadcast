@@ -1238,10 +1238,10 @@ pub fn run_dial<D: Dialer>(
 ///
 /// The workspace's one reconnect policy (issue audit 18: the same concept once
 /// lived in multimux and here under the same name); a dial supervisor reads
-/// only [`ReconnectPolicy::max_attempts`](broadcast_common::backoff::ReconnectPolicy::max_attempts),
+/// only [`ReconnectPolicy::max_attempts`](broadcast_net::backoff::ReconnectPolicy::max_attempts),
 /// so its backoff configuration is whatever the caller sets and a bound of
 /// `None` means "never give up".
-pub use broadcast_common::backoff::ReconnectPolicy;
+pub use broadcast_net::backoff::ReconnectPolicy;
 
 /// The result of one [`DialSupervisor::try_dial`] call.
 ///

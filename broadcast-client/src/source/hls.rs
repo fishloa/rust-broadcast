@@ -27,10 +27,10 @@ use crate::source::fetch::inflight::{
 };
 use crate::source::fetch::resume::{HeadOutcome, Stash, accept_head};
 use crate::source::fetch::retry::{Backoff, RefusedCapture, RetryGate, retry_after};
-use crate::source::fetch::wall::WallClock;
 use crate::source::fetch::window::{Lane, Lanes, Window};
 use broadcast_auth::AuthState;
 use broadcast_core::stage::Instant;
+use broadcast_net::mono_utc::MonoUtc;
 
 const STATUS_FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
 const STATUS_NOT_FOUND: StatusCode = StatusCode::NOT_FOUND;
@@ -325,7 +325,7 @@ impl HlsSource {
         status: StatusCode,
         headers: &HeaderMap,
         now: u64,
-        wall: Option<&WallClock>,
+        wall: Option<&MonoUtc>,
         auth: &mut AuthState,
     ) {
         if self.fatal {
@@ -366,7 +366,7 @@ impl HlsSource {
         mut req: Req,
         head: ResponseHead<'_>,
         now: u64,
-        wall: Option<&WallClock>,
+        wall: Option<&MonoUtc>,
         auth: &mut AuthState,
     ) {
         let ResponseHead {
@@ -943,7 +943,7 @@ impl HlsSource {
         &mut self,
         purpose: Purpose,
         url: &Url,
-        byte_range: Option<broadcast_common::range::ByteSpan>,
+        byte_range: Option<broadcast_net::range::ByteSpan>,
         now: u64,
         auth: &mut AuthState,
     ) {

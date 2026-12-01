@@ -9,7 +9,7 @@ use std::num::NonZeroU32;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
-use broadcast_common::net::{JoinMismatch, MulticastJoin, UdpOptions};
+use broadcast_net::net::{JoinMismatch, MulticastJoin, UdpOptions};
 use bytes::Bytes;
 use futures_core::Stream;
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};

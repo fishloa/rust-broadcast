@@ -132,7 +132,7 @@ For the origin, `examples/origin_playlist.rs` builds a `Trunk`, publishes parts 
 - **HDR and subtitle signalling:** multivariant `SUPPLEMENTAL-CODECS` and `VIDEO-RANGE` for HDR10, HLG, Dolby Vision (profiles 5, 8.1, 8.4) and HDR10+ (`/cdm4`); `Container::WebVtt` renditions served as `.vtt` segments, with Partial Segments on a low-latency origin; `HlsOrigin::set_part_target` (a `Duration`) for renditions whose frame grid does not divide the part target.
 - **Caption signalling:** `HlsOrigin::set_declared_closed_caption_languages` and `HlsOrigin::set_detected_closed_captions` render `CLOSED-CAPTIONS` (or `CLOSED-CAPTIONS=NONE`) on every variant from the ATSC `caption_service_descriptor` (issue #1428).
 - **Blocking reloads:** `HlsOrigin::published_target_duration()` exposes the frozen `EXT-X-TARGETDURATION` so an adapter can bound a blocking reload by three target durations (issue #1651).
-- **Variant selection:** `broadcast_common::abr::choose_variant(&[Variant], &Policy)` (re-exported as `client::choose_variant`) is public for adaptive sources (issue #1460); the limits are the caller's.
+- **Variant selection:** `broadcast_net::abr::choose_variant(&[Variant], &Policy)` (re-exported as `client::choose_variant`) is public for adaptive sources (issue #1460); the limits are the caller's.
 - **Cold playlists and discontinuity sequence:** `HlsOriginConfig::with_hold_cold_playlist(bool)` (default `HOLD_COLD_PLAYLIST_DEFAULT = true`) holds a Media Playlist request made before the first segment closes until it does (false restores the immediate answer); `HlsOriginConfig::with_discontinuity_sequence(u64)` and `HlsOrigin::discontinuity_sequence_after()` let an origin that replaces another continue its `EXT-X-DISCONTINUITY-SEQUENCE`.
 
 ## Design notes

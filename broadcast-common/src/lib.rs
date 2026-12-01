@@ -46,8 +46,6 @@
 
 extern crate alloc;
 
-pub mod abr;
-pub mod backoff;
 #[cfg(feature = "base64")]
 pub mod base64;
 pub mod bcd;
@@ -55,27 +53,16 @@ pub mod ber;
 #[cfg(feature = "std")]
 pub mod bounded;
 pub mod clock33;
-pub mod content_range;
 pub mod crc32_mpeg2;
 pub mod erased;
 pub mod hex;
-#[cfg(feature = "std")]
-#[cfg(feature = "http-date")]
-pub mod http_date;
 pub mod klv;
 #[cfg(feature = "lang")]
 pub mod lang;
 pub mod modular;
-pub mod net;
 pub mod parity;
-pub mod range;
-pub mod range_request;
 pub mod seq;
 pub mod time;
-pub mod timeouts;
-#[cfg(feature = "url")]
-pub mod url_ref;
-pub mod weighted_queue;
 mod wire_enum;
 #[cfg(feature = "xml")]
 pub mod xml;

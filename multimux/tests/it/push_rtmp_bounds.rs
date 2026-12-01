@@ -20,7 +20,7 @@ const MSG_COMMAND_AMF0: rtmp_runtime::message::MessageTypeId =
 /// The write bound is the `write` field of the config's `timeouts`.
 fn config_with_write_bound() -> RtmpTransportConfig {
     RtmpTransportConfig::default().with_timeouts(
-        broadcast_common::timeouts::Timeouts::default().with_write(Duration::from_millis(300)),
+        broadcast_net::timeouts::Timeouts::default().with_write(Duration::from_millis(300)),
     )
 }
 

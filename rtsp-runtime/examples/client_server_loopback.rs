@@ -11,7 +11,7 @@
 //! cargo run -p rtsp-runtime --example client_server_loopback
 //! ```
 
-use broadcast_common::timeouts::Timeouts;
+use broadcast_net::timeouts::Timeouts;
 use rtsp_runtime::{
     ClientEvent, ClientSession, InterleavedFrame, RtspClientConfig, RtspServerConfig, ServerEvent,
     ServerSession, SessionIdSource, Transport, TransportSpec,

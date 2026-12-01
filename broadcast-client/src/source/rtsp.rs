@@ -26,8 +26,8 @@ use crate::redirect;
 use crate::source::fetch::retry::ReconnectTimer;
 use crate::source::rtsp_sdp::{ParsedSdp, SdpError, SkippedMedia, TrackInit, parse_tracks};
 use broadcast_auth::{AuthDecision, AuthState};
-use broadcast_common::backoff::mix_seed;
 use broadcast_core::stage::Instant;
+use broadcast_net::backoff::mix_seed;
 
 const SCHEME_RTSPS: &str = "rtsps";
 const RTSP_DEFAULT_PORT: u16 = 554;

@@ -4,7 +4,7 @@ use url::Url;
 use broadcast_core::stage::Instant;
 
 use broadcast_client::{Config, ConfigField, Error, Session, SourceKind};
-use broadcast_common::timeouts::Timeouts;
+use broadcast_net::timeouts::Timeouts;
 
 fn with(kind: SourceKind, timeouts: Timeouts) -> Config {
     let mut config = test_harness::client::config().into_relay();

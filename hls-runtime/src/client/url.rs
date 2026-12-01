@@ -9,7 +9,7 @@ use alloc::string::{String, ToString};
 
 use url::Url;
 
-use broadcast_common::url_ref;
+use broadcast_net::url_ref;
 
 /// Resolve `uri` (as it appears in a playlist) against `base` (the URL the
 /// playlist itself was fetched from), per RFC 3986 §5.

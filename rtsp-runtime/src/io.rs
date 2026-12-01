@@ -30,8 +30,8 @@ use futures_util::{FutureExt, SinkExt, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::PlaySession;
-use broadcast_common::timeouts::Timeouts;
 use broadcast_core::stage;
+use broadcast_net::timeouts::Timeouts;
 use tokio::net::TcpStream;
 use tokio_util::codec::Framed;
 

@@ -13,7 +13,7 @@ use media_plane::trunk::TrunkConfig;
 use tokio_util::sync::CancellationToken;
 
 use crate::route::RouteHandle;
-use broadcast_common::timeouts::Timeouts;
+use broadcast_net::timeouts::Timeouts;
 
 #[derive(Clone)]
 pub(crate) struct PullTarget {

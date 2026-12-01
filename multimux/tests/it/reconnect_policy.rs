@@ -10,7 +10,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use broadcast_common::backoff::RetrySchedule;
+use broadcast_net::backoff::RetrySchedule;
 use multimux::config::ReconnectPolicy;
 use multimux::push::ReconnectEngine;
 
@@ -137,13 +137,13 @@ fn seeded_schedules_are_reproducible_and_unseeded_ones_differ() {
         Duration::from_millis(500),
         Duration::from_secs(30),
         2.0,
-        broadcast_common::backoff::mix_seed(0),
+        broadcast_net::backoff::mix_seed(0),
     );
     let y = seeded(
         Duration::from_millis(500),
         Duration::from_secs(30),
         2.0,
-        broadcast_common::backoff::mix_seed(1),
+        broadcast_net::backoff::mix_seed(1),
     );
     let sx: Vec<_> = (0..8).map(|i| x.delay_for_attempt(i)).collect();
     let sy: Vec<_> = (0..8).map(|i| y.delay_for_attempt(i)).collect();

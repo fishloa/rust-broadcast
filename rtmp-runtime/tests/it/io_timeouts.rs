@@ -5,7 +5,7 @@
 use std::io::ErrorKind;
 use std::time::Duration;
 
-use broadcast_common::timeouts::Timeouts;
+use broadcast_net::timeouts::Timeouts;
 use rtmp_runtime::client::{ClientSession, RtmpClientConfig};
 use rtmp_runtime::io::{RtmpConnection, RtmpServerConfig};
 use rtmp_runtime::server::ServerSession;

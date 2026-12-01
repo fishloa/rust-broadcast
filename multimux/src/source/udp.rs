@@ -1,7 +1,7 @@
 //! Shared UDP transport helper for the UDP-family ingest sources
 //! ([`crate::source::rtp_udp`], [`crate::source::ts_udp`]): bind a socket
 //! with the workspace's one socket-option type,
-//! [`broadcast_common::net::UdpOptions`], and optionally join a multicast
+//! [`broadcast_net::net::UdpOptions`], and optionally join a multicast
 //! group. The option list itself is applied by `dvb-stream`'s `bind_udp`, the
 //! workspace's single UDP bind (issue #2374), so multimux's UDP, RTP-UDP,
 //! TS-UDP and broadcast-client's hosts cannot drift apart (issue #663 P3a;
@@ -29,7 +29,7 @@
 use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroU32;
 
-use broadcast_common::net::{MulticastJoin, UdpOptions};
+use broadcast_net::net::{MulticastJoin, UdpOptions};
 use tokio::net::UdpSocket;
 
 use crate::error::{ConfigField, MultimuxError, Result};
@@ -176,7 +176,7 @@ pub async fn bind_udp(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use broadcast_common::net::MulticastInterface;
+    use broadcast_net::net::MulticastInterface;
     use std::net::Ipv4Addr;
 
     #[tokio::test]

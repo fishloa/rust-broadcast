@@ -13,6 +13,7 @@ readme       = "README.md"
 [dependencies]
 broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.0", default-features = false, features = ["h264", "hevc"] }
 broadcast-common = { path = "../broadcast-common", version = "14.0.0", default-features = false }
+broadcast-net = { path = "../broadcast-net", version = "0.1.0", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
 bytes            = { version = "1", default-features = false }
 serde            = { version = "1", default-features = false, features = ["derive"], optional = true }
@@ -61,7 +62,7 @@ test-support = ["std"]
 # `Deserialize` for the configuration enums a host reads from a file
 # (`segmenter::program::TsHlsIdrFallback`).
 serde = ["dep:serde"]
-std     = ["broadcast-common/std", "broadcast-core/std", "thiserror/std", "dep:transmux", "transmux/std", "transmux/flv", "transmux/ps", "transmux/matroska", "transmux/hls", "transmux/captions", "dep:isobmff", "isobmff/std", "dep:timed-metadata", "dep:event-listener", "dep:parking_lot", "dep:container-probe", "dep:caption-convert", "dep:dvb-si", "dep:tracing", "dep:broadcast-hls"]
+std     = ["broadcast-common/std", "broadcast-net/std", "broadcast-core/std", "thiserror/std", "dep:transmux", "transmux/std", "transmux/flv", "transmux/ps", "transmux/matroska", "transmux/hls", "transmux/captions", "dep:isobmff", "isobmff/std", "dep:timed-metadata", "dep:event-listener", "dep:parking_lot", "dep:container-probe", "dep:caption-convert", "dep:dvb-si", "dep:tracing", "dep:broadcast-hls"]
 
 [package.metadata.docs.rs]
 # `all-features = true` alone is not enough here: this crate's `std` feature

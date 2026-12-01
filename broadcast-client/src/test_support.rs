@@ -5,8 +5,8 @@ use crate::events::ReadAhead;
 use crate::srt::SrtCallerConfig;
 use crate::udp::UdpConfig;
 use crate::{Config, DashConfig, PlayoutConfig};
-use broadcast_common::backoff::BackoffSteps;
-use broadcast_common::timeouts::Timeouts;
+use broadcast_net::backoff::BackoffSteps;
+use broadcast_net::timeouts::Timeouts;
 use transmux::{RtpStreamLimits, TsDemuxLimits};
 
 pub const DEFAULT_READ_AHEAD_SLICE: Duration = Duration::from_millis(100);
@@ -309,7 +309,7 @@ pub fn playout_config() -> PlayoutConfig {
 
 pub fn udp_config() -> UdpConfig {
     UdpConfig::new(
-        broadcast_common::net::UdpOptions::default(),
+        broadcast_net::net::UdpOptions::default(),
         crate::bounds::UdpReorderLimits {
             reorder_packets: DEFAULT_REORDER_PACKETS,
             reorder_bytes: DEFAULT_REORDER_BYTES,

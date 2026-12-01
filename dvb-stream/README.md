@@ -44,7 +44,7 @@ delegated.
 
 | Feature | Default | What it enables |
 |---|---|---|
-| `udp` | yes | `UdpSectionStream`, `UdpT2miStream`, `udp::bind_udp` over `broadcast_common::net::UdpOptions` (`socket2` bind and join: `SO_RCVBUF`, opt-in `SO_REUSEADDR`/`SO_REUSEPORT`, multicast interface), `tokio_util::udp::UdpFramed` framing |
+| `udp` | yes | `UdpSectionStream`, `UdpT2miStream`, `udp::bind_udp` over `broadcast_net::net::UdpOptions` (`socket2` bind and join: `SO_RCVBUF`, opt-in `SO_REUSEADDR`/`SO_REUSEPORT`, multicast interface), `tokio_util::udp::UdpFramed` framing |
 
 `std` only. Versioned and released independently of the `dvb-si`/`dvb-t2mi`
 lockstep (0.x), because tokio's MSRV moves faster than the workspace pin.
@@ -83,7 +83,7 @@ Multicast (not run here, needs a network):
 # #[cfg(feature = "udp")] {
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::num::NonZeroU32;
-use broadcast_common::net::{MulticastInterface, MulticastJoin, UdpOptions};
+use broadcast_net::net::{MulticastInterface, MulticastJoin, UdpOptions};
 use dvb_stream::UdpSectionStream;
 
 # async fn run() -> std::io::Result<()> {
@@ -109,7 +109,7 @@ Examples: `cargo run -p dvb-stream --example count_sections` and
 | `SectionStream<R>` (`new`, `with_demux`, `stats`, `resync_stats`, `take_io_error`) | `AsyncRead` to `SectionEvent` stream |
 | `T2miEventStream<R>` (`new(reader, pid: Pid)`, `with_pump`, `stats`, `resync_stats`, `take_io_error`) | `AsyncRead` to `T2miEvent` stream |
 | `UdpSectionStream`, `UdpT2miStream` (`from_socket`, `bind_multicast`, `bind(bind_addr, &MulticastJoin)`, `stats`, `resync_stats`, `take_io_error`) | UDP/multicast sources (`udp` feature) |
-| `udp::bind_udp(SocketAddr, &UdpOptions)`, `udp::check_udp` | The workspace's one datagram bind: `SO_REUSEADDR`/`SO_REUSEPORT`, `SO_RCVBUF`, optional IPv4/IPv6 multicast join (any-source or source-specific), non-blocking. Options are `broadcast_common::net::UdpOptions` |
+| `udp::bind_udp(SocketAddr, &UdpOptions)`, `udp::check_udp` | The workspace's one datagram bind: `SO_REUSEADDR`/`SO_REUSEPORT`, `SO_RCVBUF`, optional IPv4/IPv6 multicast join (any-source or source-specific), non-blocking. Options are `broadcast_net::net::UdpOptions` |
 | `TsDecoder` (`new`, `datagram`, `resync_stats`) | `tokio_util::codec::Decoder` for aligned TS packets; `datagram()` resyncs each datagram independently and unwraps RTP |
 | `resync::{resync, resync_confirmed, unconfirmed_candidate, TS_PACKET_SIZE, TS_SYNC_BYTE}`, `ResyncStats { resyncs, bytes_discarded, desyncs }` | The 188-byte alignment scan shared by every stream |
 

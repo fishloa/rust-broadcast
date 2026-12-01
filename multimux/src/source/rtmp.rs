@@ -1478,7 +1478,7 @@ mod tests {
         let route = RtmpRoute::new("cam-rtmp-concurrent", "127.0.0.1:0")
             .with_max_sessions(4)
             .with_timeouts(
-                broadcast_common::timeouts::Timeouts::default()
+                broadcast_net::timeouts::Timeouts::default()
                     .with_connect(Timeouts::default().connect)
                     .with_read_idle(Duration::from_secs(30)),
             );
@@ -1703,7 +1703,7 @@ mod tests {
         let route = RtmpRoute::new("cam-rtmp-idle", "127.0.0.1:0")
             .with_max_sessions(1)
             .with_timeouts(
-                broadcast_common::timeouts::Timeouts::default()
+                broadcast_net::timeouts::Timeouts::default()
                     .with_connect(Timeouts::default().connect)
                     .with_read_idle(Duration::from_millis(200)),
             );

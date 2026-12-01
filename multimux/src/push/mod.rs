@@ -351,7 +351,7 @@ pub trait PushTransport: Send + 'static {
 
 /// The reconnect state machine shared by every push transport, over
 /// `broadcast_common`'s one
-/// [`ConnectionState`](broadcast_common::backoff::ConnectionState) (issue #4243): the attempt
+/// [`ConnectionState`](broadcast_net::backoff::ConnectionState) (issue #4243): the attempt
 /// budget and the caller's healthy span are this engine's, the counting and
 /// the healthy-reset rule are the shared type's.
 ///
@@ -373,14 +373,14 @@ pub enum ReconnectState {
 
 /// The reconnect engine: [`ReconnectState`] + the attempt budget + the
 /// workspace's one reconnect state
-/// ([`ConnectionState`](broadcast_common::backoff::ConnectionState)) on the
-/// policy's own step table (`broadcast_common::backoff::RetrySchedule`,
+/// ([`ConnectionState`](broadcast_net::backoff::ConnectionState)) on the
+/// policy's own step table (`broadcast_net::backoff::RetrySchedule`,
 /// issue #2471 — the same state the origin supervisor and the client adapters
 /// use).
 #[derive(Debug, Clone)]
 pub struct ReconnectEngine {
     state: ReconnectState,
-    connection: broadcast_common::backoff::ConnectionState,
+    connection: broadcast_net::backoff::ConnectionState,
     /// The [`Instant`] the connection state's clock is measured from.
     epoch: Instant,
     policy: crate::config::ReconnectPolicy,
@@ -395,7 +395,7 @@ impl ReconnectEngine {
     /// [`crate::config::DEFAULT_HEALTHY_CONNECTION`].
     ///
     /// A policy whose schedule the shared
-    /// [`RetrySchedule`](broadcast_common::backoff::RetrySchedule) rejects (a cap
+    /// [`RetrySchedule`](broadcast_net::backoff::RetrySchedule) rejects (a cap
     /// past its ceiling) falls back to a zero schedule — never on a validated
     /// config, so this stays infallible rather than panicking or returning an
     /// error the push loop has nowhere to route.
@@ -404,13 +404,13 @@ impl ReconnectEngine {
             .backoff
             .schedule(crate::source::seed_entropy())
             .unwrap_or_else(|_| {
-                broadcast_common::backoff::RetrySchedule::no_delay(crate::source::seed_entropy())
+                broadcast_net::backoff::RetrySchedule::no_delay(crate::source::seed_entropy())
             });
         let backoff_disabled =
             policy.backoff.steps.iter().all(|d| d.is_zero()) && policy.backoff.cap.is_zero();
         Self {
             state: ReconnectState::Ready,
-            connection: broadcast_common::backoff::ConnectionState::new(
+            connection: broadcast_net::backoff::ConnectionState::new(
                 schedule,
                 crate::config::DEFAULT_HEALTHY_CONNECTION,
             ),
@@ -987,7 +987,7 @@ mod tests {
         }
         // At the cap the delay stays jittered in [25s, 30s], never a single
         // constant (a jitter re-clamped to the cap would collapse it to 30s).
-        let capped = broadcast_common::backoff::RetrySchedule::new(
+        let capped = broadcast_net::backoff::RetrySchedule::new(
             Duration::from_secs(1),
             Duration::from_secs(30),
             2.0,

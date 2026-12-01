@@ -55,7 +55,7 @@ Dependencies: `broadcast-common`, `transmux` (`Mp4Demux`, `Sample`, `TrackSpec`,
 | `retry_resource(id)`, `skip_resource(id)`, `retry_init()` | `retry(now_us, id)`, `skip(now_us, id)` | same contract: `skip` marks delivered and emits `Output::Discontinuity` |
 | `set_playlist_base(url)` | `set_mpd_base(url)` | redirect target becomes the BaseURL base (A.11 priority 2) |
 | `endlist_seen()`, `target_duration_secs()` | `is_static()`/`presentation_ended()`, `max_segment_duration_secs()` | feed the BC-5 playout gate |
-| `select_variant(i)` | `select_representation(i)`, `select_audio(Option<usize>)`, `set_policy(RepresentationPolicy)` | `RepresentationPolicy` is `broadcast_common::abr::Policy`, the same limits every adaptive source uses; the session converts `Config::variant_policy` |
+| `select_variant(i)` | `select_representation(i)`, `select_audio(Option<usize>)`, `set_policy(RepresentationPolicy)` | `RepresentationPolicy` is `broadcast_net::abr::Policy`, the same limits every adaptive source uses; the session converts `Config::variant_policy` |
 
 `Action` (non_exhaustive): `FetchMpd{url, validators}`, `FetchUtcTiming{id, scheme, url}` (`scheme` = `HttpHead|HttpXsdate|HttpIso|HttpNtp`; `direct` is resolved inline, `ntp`/`sntp` are
 skipped because the session has no UDP action: 5.8.5.7 Table 35), `FetchInit{id,url,byte_range}`, `FetchIndex{id,url,byte_range}` (sidx for SegmentBase), `FetchSegment{id,url,byte_range}`,

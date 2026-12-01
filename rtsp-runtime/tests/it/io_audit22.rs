@@ -5,8 +5,8 @@
 
 use std::time::Duration;
 
-use broadcast_common::timeouts::Timeouts;
 use broadcast_core::damage::DamageKind;
+use broadcast_net::timeouts::Timeouts;
 use rtsp_runtime::client::ClientEvent;
 use rtsp_runtime::server::ServerEvent;
 use rtsp_runtime::{

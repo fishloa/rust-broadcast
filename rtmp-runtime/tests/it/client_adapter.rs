@@ -5,7 +5,7 @@
 use std::io::ErrorKind;
 use std::time::Duration;
 
-use broadcast_common::timeouts::Timeouts;
+use broadcast_net::timeouts::Timeouts;
 use rtmp_runtime::amf0::{Amf0Value, Command};
 use rtmp_runtime::chunk::ChunkAssembler;
 use rtmp_runtime::handshake::Handshake;

@@ -26,13 +26,13 @@ use crate::mpd::urls::{BaseCandidate, append_query, representation_candidates, s
 use crate::selection::{RepRef, Selection, SetClass, select};
 use crate::timing::clock::UtcClock;
 use crate::timing::period::{duration_micros, period_timings};
-use broadcast_common::range::ByteSpan;
-use broadcast_common::url_ref;
-use broadcast_common::weighted_queue::WeightedQueue;
 use broadcast_core::stage::Instant;
 use broadcast_dash::descriptors::SCHEME_PERIOD_CONTINUITY;
 use broadcast_dash::inherit::{SegmentInfo, effective_common, resolve_segment_info};
 use broadcast_dash::{ByteRange, Descriptor, Mpd, PresentationType};
+use broadcast_net::range::ByteSpan;
+use broadcast_net::url_ref;
+use broadcast_net::weighted_queue::WeightedQueue;
 
 const START_WITH_SAP_1: u8 = 1;
 const START_WITH_SAP_2: u8 = 2;

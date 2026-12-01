@@ -5,7 +5,7 @@
 //! [`AsyncRtspClient`]/[`AsyncRtspServer`] — no mocks, no in-memory pipes.
 #![cfg(feature = "tokio")]
 
-use broadcast_common::timeouts::Timeouts;
+use broadcast_net::timeouts::Timeouts;
 use rtsp_runtime::client::ClientEvent;
 use rtsp_runtime::server::ServerEvent;
 use rtsp_runtime::{

@@ -377,6 +377,7 @@ version = "0.9.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
+ "broadcast-net",
  "cookie",
  "cookie_store",
  "getrandom 0.4.3",
@@ -422,6 +423,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "broadcast-hls",
+ "broadcast-net",
  "buffering-runtime",
  "dash-runtime",
  "dvb-si",
@@ -471,16 +473,13 @@ dependencies = [
  "broadcast-core",
  "criterion",
  "erased-serde",
- "headers",
  "hex",
- "http",
  "iso-639",
  "jiff",
  "quick-xml",
  "serde",
  "test-alloc",
  "thiserror 2.0.21",
- "url",
 ]
 
 [[package]]
@@ -537,6 +536,21 @@ dependencies = [
  "test-alloc",
  "test-fixtures",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "broadcast-net"
+version = "0.1.0"
+dependencies = [
+ "broadcast-core",
+ "broadcast-dash",
+ "broadcast-hls",
+ "headers",
+ "http",
+ "jiff",
+ "serde",
+ "thiserror 2.0.21",
+ "url",
 ]
 
 [[package]]
@@ -1095,6 +1109,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "broadcast-dash",
+ "broadcast-net",
  "container-probe",
  "headers",
  "http",
@@ -1317,6 +1332,7 @@ version = "0.11.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
+ "broadcast-net",
  "bytes",
  "dvb-si",
  "dvb-t2mi",
@@ -1394,6 +1410,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "broadcast-hls",
+ "broadcast-net",
  "bytes",
  "dvb-si",
  "isobmff",
@@ -1764,6 +1781,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "broadcast-hls",
+ "broadcast-net",
  "bytes",
  "container-probe",
  "isobmff",
@@ -2374,6 +2392,7 @@ dependencies = [
  "broadcast-core",
  "broadcast-dash",
  "broadcast-hls",
+ "broadcast-net",
  "bytes",
  "clap",
  "container-probe",
@@ -2411,6 +2430,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "broadcast-hls",
+ "broadcast-net",
  "bytes",
  "caption-convert",
  "container-probe",
@@ -2581,6 +2601,7 @@ dependencies = [
  "broadcast-dash",
  "broadcast-hls",
  "broadcast-matroska",
+ "broadcast-net",
  "broadcast-smooth",
  "bytes",
  "container-probe",
@@ -3485,8 +3506,8 @@ dependencies = [
 name = "rtmp-runtime"
 version = "0.12.0"
 dependencies = [
- "broadcast-common",
  "broadcast-core",
+ "broadcast-net",
  "bytes",
  "futures-util",
  "percent-encoding",
@@ -3519,8 +3540,8 @@ name = "rtsp-runtime"
 version = "0.14.0"
 dependencies = [
  "broadcast-auth",
- "broadcast-common",
  "broadcast-core",
+ "broadcast-net",
  "bytes",
  "futures-util",
  "getrandom 0.4.3",
@@ -3952,6 +3973,7 @@ dependencies = [
  "broadcast-bitstream",
  "broadcast-common",
  "broadcast-core",
+ "broadcast-net",
  "broadcast-smooth",
  "bytes",
  "http",
@@ -3985,6 +4007,7 @@ dependencies = [
  "aes-kw",
  "broadcast-common",
  "broadcast-core",
+ "broadcast-net",
  "bytes",
  "ctr 0.10.1",
  "getrandom 0.4.3",
@@ -4184,6 +4207,7 @@ dependencies = [
  "broadcast-dash",
  "broadcast-hls",
  "broadcast-matroska",
+ "broadcast-net",
  "bytes",
  "container-probe",
  "dash-runtime",
@@ -4818,8 +4842,8 @@ dependencies = [
  "aes 0.9.4",
  "axum",
  "broadcast-auth",
- "broadcast-common",
  "broadcast-core",
+ "broadcast-net",
  "bytes",
  "cipher 0.5.2",
  "ctr 0.10.1",

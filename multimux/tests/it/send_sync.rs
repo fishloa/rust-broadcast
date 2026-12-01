@@ -1,7 +1,7 @@
 //! The values multimux shares between tasks of a multi-thread runtime stay `Send + Sync`: a
 //! `Cell`/`Rc` added to one of them fails to compile here instead of at a distant `spawn`.
 
-use broadcast_common::timeouts::Timeouts;
+use broadcast_net::timeouts::Timeouts;
 use multimux::config::Config;
 use multimux::origin::AppState;
 use multimux::output::catchup::CatchupOutput;

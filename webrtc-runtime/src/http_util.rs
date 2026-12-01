@@ -171,7 +171,7 @@ pub(crate) fn location_of(base: &url::Url, h: &HeaderMap) -> Option<url::Url> {
     let mut v: Vec<HeaderValue> = Vec::new();
     l.encode(&mut v);
     let text = v.first().and_then(|h| h.to_str().ok())?;
-    broadcast_common::url_ref::resolve(base, text).ok()
+    broadcast_net::url_ref::resolve(base, text).ok()
 }
 
 /// The opaque tag of the `ETag` header of `h`.
@@ -276,7 +276,7 @@ mod tests {
             HeaderValue::from_static("/resource"),
         );
         let resolved = location_of(&endpoint, &headers).expect("a relative Location resolves");
-        assert!(broadcast_common::url_ref::same_origin(&endpoint, &resolved));
+        assert!(broadcast_net::url_ref::same_origin(&endpoint, &resolved));
         let mut bad = HeaderMap::new();
         if let Ok(value) = HeaderValue::from_str("/re\nsource") {
             bad.insert(http::header::LOCATION, value);

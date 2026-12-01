@@ -491,8 +491,8 @@ mod tests {
         }
     }
 
-    fn timeouts(read: Duration) -> broadcast_common::timeouts::Timeouts {
-        broadcast_common::timeouts::Timeouts::default()
+    fn timeouts(read: Duration) -> broadcast_net::timeouts::Timeouts {
+        broadcast_net::timeouts::Timeouts::default()
             .with_connect(Duration::from_secs(5))
             .with_read_idle(read)
     }

@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use broadcast_common::timeouts::Timeouts;
+use broadcast_net::timeouts::Timeouts;
 use rtsp_runtime::client::ClientEvent;
 use rtsp_runtime::sdp::control_url;
 use rtsp_runtime::server::ServerEvent;

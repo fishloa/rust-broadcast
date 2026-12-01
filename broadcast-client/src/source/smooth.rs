@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use http::{HeaderMap, StatusCode};
 
-use broadcast_common::abr::{self, Variant};
+use broadcast_net::abr::{self, Variant};
 use hls_runtime::client::{MasterSelection, VariantInfo};
 use smooth_runtime::{
     Action, Dropped, FetchFailure, Output, QualityInfo, QualitySelector, RequestId, Retry,
@@ -388,7 +388,7 @@ impl SmoothSource {
         status: StatusCode,
         headers: &HeaderMap,
         now: u64,
-        wall: Option<&crate::source::fetch::wall::WallClock>,
+        wall: Option<&broadcast_net::mono_utc::MonoUtc>,
         auth: &mut AuthState,
     ) {
         let Some(req) = self.reqs.remove(&conn) else {
@@ -553,7 +553,7 @@ impl Routed for Req {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use broadcast_common::backoff::BackoffSteps;
+    use broadcast_net::backoff::BackoffSteps;
 
     fn requests(actions: &VecDeque<HostAction>) -> Vec<ConnId> {
         actions

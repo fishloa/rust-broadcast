@@ -1,6 +1,6 @@
 use core::time::Duration;
 
-use broadcast_common::timeouts::Timeouts;
+use broadcast_net::timeouts::Timeouts;
 
 use crate::link::LinkCadence;
 

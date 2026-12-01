@@ -32,7 +32,7 @@ use crate::codec::{ClientCodec, RtmpSession, ServerCodec, SessionCodec, io_err};
 use crate::ids::Timestamp;
 use crate::server::{ServerEvent, ServerSession};
 use crate::target::RtmpTarget;
-use broadcast_common::timeouts::Timeouts;
+use broadcast_net::timeouts::Timeouts;
 
 fn timed_out(what: &str) -> io::Error {
     io::Error::new(io::ErrorKind::TimedOut, format!("RTMP {what} timed out"))

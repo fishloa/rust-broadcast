@@ -36,7 +36,7 @@
 //!
 //! ```rust
 //! use std::time::Duration;
-//! use broadcast_common::backoff::RetrySchedule;
+//! use broadcast_net::backoff::RetrySchedule;
 //!
 //! let schedule = RetrySchedule::new(
 //!     Duration::from_millis(500),

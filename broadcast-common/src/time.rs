@@ -423,60 +423,6 @@ pub fn encode_seconds_since_2000_utc(ts: jiff::Timestamp, utco: u16) -> Option<(
     Some((secs, u32::try_from(ts.subsec_nanosecond()).ok()?))
 }
 
-/// A pure (no clock read) mapping between a monotonic microsecond counter and
-/// UTC, anchored by one observed pair: at monotonic [`mono`](Self::mono) the
-/// UTC clock read [`utc`](Self::utc). Maps in both directions with wrap-safe
-/// `i128` arithmetic, saturating at the range of each output type. The caller
-/// supplies the anchor (this type never reads a clock).
-#[cfg(feature = "jiff")]
-#[cfg_attr(docsrs, doc(cfg(feature = "jiff")))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MonoUtc {
-    /// Monotonic instant at the anchor.
-    pub mono: broadcast_core::stage::Instant,
-    /// UTC instant at the anchor.
-    pub utc: jiff::Timestamp,
-}
-
-#[cfg(feature = "jiff")]
-impl MonoUtc {
-    /// Build an anchor from a sampled pair.
-    pub fn new(mono: broadcast_core::stage::Instant, utc: jiff::Timestamp) -> Self {
-        Self { mono, utc }
-    }
-
-    /// UTC at monotonic instant `now`, saturating at the wall-clock range.
-    #[must_use]
-    pub fn utc_at(&self, now: broadcast_core::stage::Instant) -> jiff::Timestamp {
-        let delta = i128::from(now.as_micros()) - i128::from(self.mono.as_micros());
-        let us = i128::from(self.utc.as_microsecond()) + delta;
-        let us = us.clamp(i128::from(i64::MIN), i128::from(i64::MAX));
-        let us = i64::try_from(us).unwrap_or(i64::MAX);
-        jiff::Timestamp::from_microsecond(us).unwrap_or(if us < 0 {
-            jiff::Timestamp::MIN
-        } else {
-            jiff::Timestamp::MAX
-        })
-    }
-
-    /// Monotonic instant at which UTC reaches `utc`, saturating at the
-    /// monotonic range.
-    #[must_use]
-    pub fn mono_for_utc(&self, utc: jiff::Timestamp) -> broadcast_core::stage::Instant {
-        let delta = i128::from(utc.as_microsecond()) - i128::from(self.utc.as_microsecond());
-        let mono = i128::from(self.mono.as_micros()) + delta;
-        let mono = mono.clamp(0, i128::from(u64::MAX));
-        broadcast_core::stage::Instant::from_micros(u64::try_from(mono).unwrap_or(u64::MAX))
-    }
-}
-
-/// Alias kept for callers that name the mapping a `WallClock`.
-#[cfg(feature = "jiff")]
-pub type WallClock = MonoUtc;
-/// Alias kept for callers that name the mapping an `Anchor`.
-#[cfg(feature = "jiff")]
-pub type Anchor = MonoUtc;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -712,40 +658,6 @@ mod tests {
         let dt = jiff::tz::TimeZone::UTC.to_datetime(ts);
         assert_eq!((dt.year(), dt.month(), dt.day()), (2000, 1, 1));
         assert_eq!((dt.hour(), dt.minute(), dt.second()), (0, 0, 0));
-    }
-
-    #[cfg(feature = "jiff")]
-    #[test]
-    fn mono_utc_maps_both_directions() {
-        let mono = broadcast_core::stage::Instant::from_micros(1_000);
-        let utc = jiff::Timestamp::from_microsecond(5).unwrap();
-        let m = MonoUtc::new(mono, utc);
-        assert_eq!(
-            m.utc_at(broadcast_core::stage::Instant::from_micros(1_000)),
-            utc
-        );
-        assert_eq!(
-            m.utc_at(broadcast_core::stage::Instant::from_micros(1_005)),
-            jiff::Timestamp::from_microsecond(10).unwrap()
-        );
-        assert_eq!(m.mono_for_utc(utc), mono);
-        assert_eq!(
-            m.mono_for_utc(jiff::Timestamp::from_microsecond(10).unwrap()),
-            broadcast_core::stage::Instant::from_micros(1_005)
-        );
-    }
-
-    #[cfg(feature = "jiff")]
-    #[test]
-    fn mono_utc_before_anchor_is_negative() {
-        let mono = broadcast_core::stage::Instant::from_micros(1_000);
-        let utc = jiff::Timestamp::from_microsecond(5).unwrap();
-        let m = MonoUtc::new(mono, utc);
-        assert_eq!(
-            m.utc_at(broadcast_core::stage::Instant::from_micros(995)),
-            jiff::Timestamp::from_microsecond(0).unwrap()
-        );
-        assert!(m.utc_at(broadcast_core::stage::Instant::from_micros(995)) < m.utc);
     }
 
     #[cfg(feature = "jiff")]

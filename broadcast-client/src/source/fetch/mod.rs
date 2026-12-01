@@ -9,7 +9,6 @@ pub(crate) mod inactivity;
 pub(crate) mod inflight;
 pub(crate) mod resume;
 pub(crate) mod retry;
-pub(crate) mod wall;
 pub(crate) mod window;
 
 use core::time::Duration;
