@@ -284,8 +284,8 @@ use broadcast_bitstream::frame::{
 use broadcast_bitstream::mhas::find_mpegh3da_config;
 use broadcast_bitstream::nal::HEVC_PREFIX_SEI_NUT;
 use broadcast_bitstream::nal::{
-    AVC_NAL_PPS, AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec, ParamKind, access_unit_is_rap,
-    is_keyframe_nal, nal_unit_type, parameter_set_is_valid,
+    AVC_NAL_PPS, AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec, access_unit_is_rap, is_keyframe_nal,
+    nal_unit_type, parameter_set_is_valid,
 };
 use broadcast_core::wire::be_u16;
 use dvb_si::descriptors::dovi_video_stream::DoviVideoStreamDescriptor;
@@ -2905,23 +2905,21 @@ fn count_invalid_parameter_sets(codec: Codec, data: &[u8]) -> usize {
     match codec {
         Codec::H264 => {
             for nal in iter_annexb_nals(data) {
-                let kind = match nal[0] & NAL_TYPE_MASK {
-                    AVC_NAL_SPS => ParamKind::Sps,
-                    AVC_NAL_PPS => ParamKind::Pps,
-                    _ => continue,
-                };
-                n += usize::from(!parameter_set_is_valid(nal_codec_of(codec), kind, nal));
+                if !matches!(nal[0] & NAL_TYPE_MASK, AVC_NAL_SPS | AVC_NAL_PPS) {
+                    continue;
+                }
+                n += usize::from(!parameter_set_is_valid(nal_codec_of(codec), nal));
             }
         }
         Codec::Hevc => {
             for nal in iter_annexb_nals(data) {
-                let kind = match nal_unit_type(NalCodec::Hevc, nal) {
-                    Some(H265_NAL_VPS) => ParamKind::Vps,
-                    Some(H265_NAL_SPS) => ParamKind::Sps,
-                    Some(H265_NAL_PPS) => ParamKind::Pps,
-                    _ => continue,
-                };
-                n += usize::from(!parameter_set_is_valid(nal_codec_of(codec), kind, nal));
+                if !matches!(
+                    nal_unit_type(NalCodec::Hevc, nal),
+                    Some(H265_NAL_VPS | H265_NAL_SPS | H265_NAL_PPS)
+                ) {
+                    continue;
+                }
+                n += usize::from(!parameter_set_is_valid(nal_codec_of(codec), nal));
             }
         }
         _ => {}
@@ -3028,14 +3026,10 @@ impl ParameterSets {
             Codec::H264 => {
                 for nal in iter_annexb_nals(data) {
                     match nal[0] & NAL_TYPE_MASK {
-                        AVC_NAL_SPS
-                            if parameter_set_is_valid(nal_codec_of(codec), ParamKind::Sps, nal) =>
-                        {
+                        AVC_NAL_SPS if parameter_set_is_valid(nal_codec_of(codec), nal) => {
                             changed |= self.sps.record_current(nal)
                         }
-                        AVC_NAL_PPS
-                            if parameter_set_is_valid(nal_codec_of(codec), ParamKind::Pps, nal) =>
-                        {
+                        AVC_NAL_PPS if parameter_set_is_valid(nal_codec_of(codec), nal) => {
                             changed |= self.pps.record_pps(pps_id(codec, nal), nal)
                         }
                         _ => {}
@@ -3045,19 +3039,13 @@ impl ParameterSets {
             Codec::Hevc => {
                 for nal in iter_annexb_nals(data) {
                     match nal_unit_type(NalCodec::Hevc, nal) {
-                        Some(H265_NAL_VPS)
-                            if parameter_set_is_valid(nal_codec_of(codec), ParamKind::Vps, nal) =>
-                        {
+                        Some(H265_NAL_VPS) if parameter_set_is_valid(nal_codec_of(codec), nal) => {
                             changed |= self.vps.record_current(nal)
                         }
-                        Some(H265_NAL_SPS)
-                            if parameter_set_is_valid(nal_codec_of(codec), ParamKind::Sps, nal) =>
-                        {
+                        Some(H265_NAL_SPS) if parameter_set_is_valid(nal_codec_of(codec), nal) => {
                             changed |= self.sps.record_current(nal)
                         }
-                        Some(H265_NAL_PPS)
-                            if parameter_set_is_valid(nal_codec_of(codec), ParamKind::Pps, nal) =>
-                        {
+                        Some(H265_NAL_PPS) if parameter_set_is_valid(nal_codec_of(codec), nal) => {
                             changed |= self.pps.record_pps(pps_id(codec, nal), nal)
                         }
                         _ => {}
@@ -3247,14 +3235,12 @@ fn finalize_probe(
             for nal in iter_annexb_nals(latest) {
                 match nal[0] & NAL_TYPE_MASK {
                     AVC_NAL_SPS
-                        if sps.is_none()
-                            && parameter_set_is_valid(nal_codec_of(codec), ParamKind::Sps, nal) =>
+                        if sps.is_none() && parameter_set_is_valid(nal_codec_of(codec), nal) =>
                     {
                         *sps = Some(nal.to_vec())
                     }
                     AVC_NAL_PPS
-                        if pps.is_none()
-                            && parameter_set_is_valid(nal_codec_of(codec), ParamKind::Pps, nal) =>
+                        if pps.is_none() && parameter_set_is_valid(nal_codec_of(codec), nal) =>
                     {
                         *pps = Some(nal.to_vec())
                     }
@@ -3306,20 +3292,17 @@ fn finalize_probe(
             for nal in iter_annexb_nals(latest) {
                 match nal_unit_type(NalCodec::Hevc, nal) {
                     Some(H265_NAL_VPS)
-                        if vps.is_none()
-                            && parameter_set_is_valid(nal_codec_of(codec), ParamKind::Vps, nal) =>
+                        if vps.is_none() && parameter_set_is_valid(nal_codec_of(codec), nal) =>
                     {
                         *vps = Some(nal.to_vec())
                     }
                     Some(H265_NAL_SPS)
-                        if sps.is_none()
-                            && parameter_set_is_valid(nal_codec_of(codec), ParamKind::Sps, nal) =>
+                        if sps.is_none() && parameter_set_is_valid(nal_codec_of(codec), nal) =>
                     {
                         *sps = Some(nal.to_vec())
                     }
                     Some(H265_NAL_PPS)
-                        if pps.is_none()
-                            && parameter_set_is_valid(nal_codec_of(codec), ParamKind::Pps, nal) =>
+                        if pps.is_none() && parameter_set_is_valid(nal_codec_of(codec), nal) =>
                     {
                         *pps = Some(nal.to_vec())
                     }
@@ -10211,7 +10194,7 @@ pub(crate) mod tests {
         for id in [1u64, 2, 3, 17, 255] {
             let v = pps_with_id(&pps, id);
             assert_eq!(pps_id(Codec::H264, &v), id);
-            assert!(parameter_set_is_valid(NalCodec::Avc, ParamKind::Pps, &v));
+            assert!(parameter_set_is_valid(NalCodec::Avc, &v));
         }
     }
 
@@ -10337,7 +10320,7 @@ pub(crate) mod tests {
         let mut b = pps.clone();
         let mid = b.len() - 2;
         b[mid] ^= 0x04;
-        assert!(parameter_set_is_valid(NalCodec::Avc, ParamKind::Pps, &b));
+        assert!(parameter_set_is_valid(NalCodec::Avc, &b));
         assert_eq!(pps_id(Codec::H264, &a), pps_id(Codec::H264, &b));
         assert_ne!(a, b);
         let idr = [0x65u8, 0x88, 0x84, 0x01];

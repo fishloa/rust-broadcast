@@ -101,8 +101,7 @@ use broadcast_bitstream::annexb::iter_annexb_nals;
 use broadcast_bitstream::au::AccessUnitSplitter;
 use broadcast_bitstream::h262::mpeg2_is_sync;
 use broadcast_bitstream::nal::{
-    AVC_NAL_PPS, AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec, ParamKind, is_idr_nal,
-    parameter_set_is_valid,
+    AVC_NAL_PPS, AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec, is_idr_nal, parameter_set_is_valid,
 };
 use broadcast_common::modular::Unwrapper;
 use isobmff::avc_config::AVCConfigurationBox;
@@ -1352,16 +1351,10 @@ impl VideoTiming {
                 continue;
             };
             match header & NAL_TYPE_MASK {
-                AVC_NAL_SPS
-                    if self.sps.is_none()
-                        && parameter_set_is_valid(NalCodec::Avc, ParamKind::Sps, nal) =>
-                {
+                AVC_NAL_SPS if self.sps.is_none() && parameter_set_is_valid(NalCodec::Avc, nal) => {
                     self.sps = Some(nal.to_vec());
                 }
-                AVC_NAL_PPS
-                    if self.pps.is_none()
-                        && parameter_set_is_valid(NalCodec::Avc, ParamKind::Pps, nal) =>
-                {
+                AVC_NAL_PPS if self.pps.is_none() && parameter_set_is_valid(NalCodec::Avc, nal) => {
                     self.pps = Some(nal.to_vec());
                 }
                 _ => {}
@@ -1555,8 +1548,7 @@ fn classify_video(probe: &[u8], cap: usize) -> Option<VideoKind> {
 fn has_valid_avc_sps(data: &[u8]) -> bool {
     iter_annexb_nals(data).any(|nal| {
         nal.first().is_some_and(|header| {
-            header & NAL_TYPE_MASK == AVC_NAL_SPS
-                && parameter_set_is_valid(NalCodec::Avc, ParamKind::Sps, nal)
+            header & NAL_TYPE_MASK == AVC_NAL_SPS && parameter_set_is_valid(NalCodec::Avc, nal)
         })
     })
 }
@@ -2130,16 +2122,8 @@ mod h264_config_tests {
         let mut other_pps = pps.clone();
         let last = other_pps.len() - 1;
         other_pps[last] = if other_pps[last] == 0x7F { 0x7E } else { 0x7F };
-        assert!(parameter_set_is_valid(
-            NalCodec::Avc,
-            ParamKind::Sps,
-            &other_sps
-        ));
-        assert!(parameter_set_is_valid(
-            NalCodec::Avc,
-            ParamKind::Pps,
-            &other_pps
-        ));
+        assert!(parameter_set_is_valid(NalCodec::Avc, &other_sps));
+        assert!(parameter_set_is_valid(NalCodec::Avc, &other_pps));
         assert_ne!(other_sps, sps);
         assert_ne!(other_pps, pps);
 
