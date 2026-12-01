@@ -360,6 +360,8 @@ pub fn srt_caller_config() -> SrtCallerConfig {
         cadence: DEFAULT_CADENCE,
         mtu: 1500,
         max_flow_window_size: 8192,
+        handshake_retransmit_after: Duration::from_micros(83_333),
+        handshake_max_retries: 12,
         arq: srt_runtime::arq::ArqBounds {
             receiver: srt_runtime::arq::ReceiverBounds {
                 max_tracked_window: 1 << 18,

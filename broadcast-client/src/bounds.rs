@@ -219,6 +219,10 @@ pub struct SrtTimings {
     pub mtu: u32,
     /// See [`crate::srt::SrtCallerConfig::max_flow_window_size`].
     pub max_flow_window_size: u32,
+    /// See [`crate::srt::SrtCallerConfig::handshake_retransmit_after`].
+    pub handshake_retransmit_after: Duration,
+    /// See [`crate::srt::SrtCallerConfig::handshake_max_retries`].
+    pub handshake_max_retries: u32,
     /// See [`crate::srt::SrtCallerConfig::arq`].
     pub arq: srt_runtime::arq::ArqBounds,
 }

@@ -135,6 +135,10 @@ pub struct SrtCallerConfig {
     pub mtu: u32,
     /// Maximum Flow Window Size this side advertises in the handshake (§3.2.1).
     pub max_flow_window_size: u32,
+    /// Silence after which the handshake engine resends its last packet.
+    pub handshake_retransmit_after: Duration,
+    /// Resends the handshake engine spends before it gives up.
+    pub handshake_max_retries: u32,
     /// The ARQ receiver's and sender's bounds.
     pub arq: srt_runtime::arq::ArqBounds,
 }
@@ -152,6 +156,8 @@ impl SrtCallerConfig {
             cadence: timings.cadence,
             mtu: timings.mtu,
             max_flow_window_size: timings.max_flow_window_size,
+            handshake_retransmit_after: timings.handshake_retransmit_after,
+            handshake_max_retries: timings.handshake_max_retries,
             arq: timings.arq,
         }
     }

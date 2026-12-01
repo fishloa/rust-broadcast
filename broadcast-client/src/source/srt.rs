@@ -12,10 +12,6 @@ use alloc::vec::Vec;
 
 use broadcast_core::stage::Instant;
 use srt_runtime::HandshakeConfig;
-
-/// The link retransmits handshake packets on its own cadence and ends on its own timer, so the
-/// handshake engine's retry budget is not used.
-const NO_HANDSHAKE_RETRIES: u32 = 0;
 use srt_runtime::link::{
     CallerLink, CallerParams, Delivered, DeliveredItem, KEY_LEN, LinkCounts, LinkEnd, LinkTimers,
 };
@@ -122,8 +118,8 @@ impl SrtCaller {
             self.config.latency,
             self.config.mtu,
             self.config.max_flow_window_size,
-            self.config.cadence.handshake_retransmit,
-            NO_HANDSHAKE_RETRIES,
+            self.config.handshake_retransmit_after,
+            self.config.handshake_max_retries,
         )
         .with_stream_id(self.config.stream_id.clone())
         .with_flags(HandshakeExtensionMessageFlags(

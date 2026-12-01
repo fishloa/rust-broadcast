@@ -524,6 +524,8 @@ pub fn srt_caller_config() -> SrtCallerConfig {
         cadence: DEFAULT_CADENCE,
         mtu: SRT_MTU,
         max_flow_window_size: SRT_FLOW_WINDOW,
+        handshake_retransmit_after: SRT_HANDSHAKE_RETRANSMIT_AFTER,
+        handshake_max_retries: SRT_HANDSHAKE_MAX_RETRIES,
         arq: SRT_ARQ_BOUNDS,
     })
 }

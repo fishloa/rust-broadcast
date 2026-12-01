@@ -150,7 +150,7 @@ fn rtmp_flv_error_display_is_exact_for_every_variant() {
         ),
         (
             RtmpFlvError::ChunkSizeTooLarge { size: 0 },
-            "RTMP chunk size 0 is not in 1..=16777216",
+            "RTMP chunk size 0 is outside the allowed range",
         ),
         (
             RtmpFlvError::MessageTooLarge { len: 10, max: 4 },
