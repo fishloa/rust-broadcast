@@ -287,6 +287,9 @@ pub struct SampleProtection {
     /// output states the same key per sample; a stage that cannot carry it
     /// refuses the sample.
     pub key_group: Option<Arc<isobmff::cenc::SampleEncryptionGroupEntry>>,
+    /// The keyed IVs and subsamples of a sample whose `key_group` is the
+    /// multi-key form; `iv` and `subsamples` are then empty.
+    pub keyed_entry: Option<Arc<isobmff::cenc::MultiKeySampleInfo>>,
 }
 
 impl From<&isobmff::writer::SampleAux> for SampleProtection {
@@ -295,6 +298,7 @@ impl From<&isobmff::writer::SampleAux> for SampleProtection {
             iv: Bytes::copy_from_slice(&aux.initialization_vector),
             subsamples: aux.subsamples.clone(),
             key_group: aux.encryption_group.clone(),
+            keyed_entry: aux.multi_key.clone().map(Arc::new),
         }
     }
 }
@@ -305,6 +309,7 @@ impl From<&SampleProtection> for isobmff::writer::SampleAux {
             initialization_vector: protection.iv.to_vec(),
             subsamples: protection.subsamples.clone(),
             encryption_group: protection.key_group.clone(),
+            multi_key: protection.keyed_entry.as_deref().cloned(),
         }
     }
 }

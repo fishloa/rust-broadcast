@@ -101,6 +101,13 @@ impl Warning {
                 Some(DamageByteRange::new(offset, 0)),
                 false,
             ),
+            Self::FragmentDataBehindPosition { offset } => (
+                DamageKind::MediaUnitDamaged,
+                Severity::Degraded,
+                Some(*b"moof"),
+                Some(DamageByteRange::new(offset, 0)),
+                false,
+            ),
             Self::MalformedFragment { offset } => (
                 DamageKind::Resynchronised,
                 Severity::Degraded,
@@ -371,6 +378,7 @@ mod tests {
             Warning::TruncatedMdat { offset: 80 },
             Warning::TruncatedFragment { offset: 96 },
             Warning::MalformedFragment { offset: 112 },
+            Warning::FragmentDataBehindPosition { offset: 116 },
             Warning::TrailingBytes {
                 box_type: *b"stsz",
                 offset: 128,

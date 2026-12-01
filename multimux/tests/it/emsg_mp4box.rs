@@ -289,7 +289,7 @@ async fn served_segment_carries_a_decodable_emsg_with_a_nonzero_pts_origin() {
     );
     assert_eq!(
         box0.timescale,
-        timescale(90_000),
+        Some(timescale(90_000)),
         "the emsg timescale must be the trunk's 90 kHz clock"
     );
 }

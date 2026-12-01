@@ -641,7 +641,10 @@ pub struct SegmentIndexBox {
     pub version: u8,
     pub flags: u32,
     pub reference_id: u32,
-    pub timescale: Timescale,
+    /// `timescale` as read: `None` when the box states 0, which no time in
+    /// this timescale can mean (the box layer carries it; its users decide).
+    /// [`Self::raw_timescale`] is the wire value.
+    pub timescale: Option<Timescale>,
     pub earliest_presentation_time: u64,
     pub first_offset: u64,
     /// The 16 reserved bits before `reference_count` (§8.14.3.2), carried
@@ -654,6 +657,12 @@ pub struct SegmentIndexBox {
 }
 
 impl SegmentIndexBox {
+    /// The wire `timescale`, 0 included.
+    #[must_use]
+    pub fn raw_timescale(&self) -> u32 {
+        self.timescale.map_or(0, Timescale::get)
+    }
+
     /// A `sidx` of `references` with no bytes past the declared table.
     #[must_use]
     pub fn new(
@@ -669,7 +678,7 @@ impl SegmentIndexBox {
             version,
             flags,
             reference_id,
-            timescale,
+            timescale: Some(timescale),
             earliest_presentation_time,
             first_offset,
             reserved: 0,
@@ -704,7 +713,7 @@ impl SegmentIndexBox {
         let flags = Reader::at(body, 0).u32("sidx body")? & FULLBOX_FLAGS_MASK;
         let mut r = Reader::at(body, FULLBOX_EXTRA_SIZE); // skip past version/flags to payload
         let reference_id = r.u32("sidx body")?;
-        let timescale = Timescale::try_new(r.u32("sidx body")?)?;
+        let timescale = Timescale::try_new(r.u32("sidx body")?).ok();
         let (ept, first_offset) = if version == 0 {
             let ept = u64::from(r.u32("sidx body")?);
             let fo = u64::from(r.u32("sidx body")?);
@@ -823,7 +832,7 @@ impl Serialize for SegmentIndexBox {
         buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&self.reference_id.to_be_bytes());
         c += core::mem::size_of::<u32>();
         buf[c..c + core::mem::size_of::<u32>()]
-            .copy_from_slice(&self.timescale.get().to_be_bytes());
+            .copy_from_slice(&self.raw_timescale().to_be_bytes());
         c += core::mem::size_of::<u32>();
         if self.version == 0 {
             let ept = broadcast_core::len::fit_bits(
@@ -1612,7 +1621,7 @@ mod tests {
         let sidx = SegmentIndexBox::parse(&data).expect("parse real sidx");
         assert_eq!(sidx.version, 0);
         assert_eq!(sidx.reference_id, 1);
-        assert_eq!(sidx.timescale, timescale(12800));
+        assert_eq!(sidx.timescale, Some(timescale(12800)));
         assert_eq!(sidx.earliest_presentation_time, 0);
         assert_eq!(sidx.first_offset, 0);
         assert_eq!(
@@ -1639,7 +1648,7 @@ mod tests {
             version: 0,
             flags: 0,
             reference_id: 1,
-            timescale: timescale(90000),
+            timescale: Some(timescale(90000)),
             earliest_presentation_time: 0,
             first_offset: 68,
             reserved: Default::default(),
@@ -1677,7 +1686,7 @@ mod tests {
             version: 0,
             flags: 0,
             reference_id: 1,
-            timescale: timescale(90000),
+            timescale: Some(timescale(90000)),
             earliest_presentation_time: u64::from(u32::MAX) + 1,
             first_offset: 0,
             reserved: Default::default(),
@@ -1704,7 +1713,7 @@ mod tests {
             version: 0,
             flags: 0,
             reference_id: 1,
-            timescale: timescale(90000),
+            timescale: Some(timescale(90000)),
             earliest_presentation_time: u64::from(u32::MAX),
             first_offset: 0,
             reserved: Default::default(),
@@ -1725,7 +1734,7 @@ mod tests {
             version: 0,
             flags: 0,
             reference_id: 1,
-            timescale: timescale(90000),
+            timescale: Some(timescale(90000)),
             earliest_presentation_time: 0,
             first_offset: 0,
             reserved: Default::default(),
@@ -1758,7 +1767,7 @@ mod tests {
             version: 1,
             flags: 0,
             reference_id: 3,
-            timescale: timescale(48000),
+            timescale: Some(timescale(48000)),
             earliest_presentation_time: 0x1_0000_0000,
             first_offset: 0x2_0000_0000,
             reserved: Default::default(),
@@ -1784,7 +1793,7 @@ mod tests {
             version: 0,
             flags: 0,
             reference_id: 1,
-            timescale: timescale(90000),
+            timescale: Some(timescale(90000)),
             earliest_presentation_time: 0,
             first_offset: 0,
             reserved: Default::default(),
@@ -1809,7 +1818,7 @@ mod tests {
             version: 0,
             flags: 0,
             reference_id: 1,
-            timescale: timescale(90000),
+            timescale: Some(timescale(90000)),
             earliest_presentation_time: 0,
             first_offset: 0,
             reserved: Default::default(),

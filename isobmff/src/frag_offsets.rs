@@ -240,6 +240,22 @@ pub fn sample_ranges_in_run_until(
     budget: u64,
     copied_bytes: &mut u64,
 ) -> Result<(Vec<FragmentSampleRange>, bool)> {
+    sample_ranges_in_run_located(moof_off, moof, track_id, mdats, budget, copied_bytes, false)
+}
+
+/// [`sample_ranges_in_run_until`] for a track whose data is in another file when
+/// `external` is set (ISO/IEC 14496-12:2026 §8.7.2): its offsets are offsets in
+/// that file, so they are neither checked against this file's `mdat` payloads
+/// nor counted against the sample-byte budget.
+pub fn sample_ranges_in_run_located(
+    moof_off: u64,
+    moof: &MovieFragmentBox,
+    track_id: TrackId,
+    mdats: &[MdatRange],
+    budget: u64,
+    copied_bytes: &mut u64,
+    external: bool,
+) -> Result<(Vec<FragmentSampleRange>, bool)> {
     let mut out = Vec::new();
     // Running end of the data consumed so far in this moof, used for a trun
     // without a `data_offset` and for the next traf with no explicit base.
@@ -289,14 +305,16 @@ pub fn sample_ranges_in_run_until(
                     .checked_add(size)
                     .ok_or(Error::InvalidInput("sample offset + size overflow"))?;
                 if tfhd.track_id == track_id {
-                    if !inside_mdat(mdats, start, end) {
-                        return Ok((out, true));
-                    }
-                    *copied_bytes = copied_bytes
-                        .checked_add(size)
-                        .ok_or(Error::SampleDataBudgetExceeded { limit: budget })?;
-                    if *copied_bytes > budget {
-                        return Err(Error::SampleDataBudgetExceeded { limit: budget });
+                    if !external {
+                        if !inside_mdat(mdats, start, end) {
+                            return Ok((out, true));
+                        }
+                        *copied_bytes = copied_bytes
+                            .checked_add(size)
+                            .ok_or(Error::SampleDataBudgetExceeded { limit: budget })?;
+                        if *copied_bytes > budget {
+                            return Err(Error::SampleDataBudgetExceeded { limit: budget });
+                        }
                     }
                     out.push(FragmentSampleRange {
                         start,

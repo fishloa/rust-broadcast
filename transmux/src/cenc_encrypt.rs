@@ -462,6 +462,7 @@ impl CencEncryptStage {
             iv: Bytes::from(entry.initialization_vector),
             subsamples: entry.subsamples,
             key_group: None,
+            keyed_entry: None,
         }));
         if matches!(self.cfg.iv, IvGen::Counter) {
             self.next_counter = self

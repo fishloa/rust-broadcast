@@ -2,8 +2,8 @@ published/green/video_2500000bps_0.mp4	mdat	expected, the file is invalid (the l
 published/green/video_2500000bps_0.mp4	moof	expected, the file is invalid (the last mdat declares 654034 bytes and ends 300610 bytes past the end of the file): reader damage: input truncated in truncated-fragment
 published/isobmff/02_dref_edts_img.mp4	dref	reader damage: media unit damaged in external-data-reference
 published/isobmff/04_bifs_video.mp4	dref	reader damage: media unit damaged in external-data-reference
-published/isobmff/FX-VY-9436R.3_qhd.mp4	moof	reader damage: input truncated in truncated-fragment
-published/isobmff/FX-VY-9436R.3_qhd.mp4	moof	reader damage: resynchronised in malformed-fragment
+published/isobmff/FX-VY-9436R.3_qhd.mp4	moof	expected, the file is invalid (each fragment's run ends past its mdat: the first moof (offset 1069) states base_data_offset 5671 and data_offset 20 and its 72 samples total 512932 bytes, ending at 518623, 20 bytes past the payload's end at 518603): reader damage: input truncated in truncated-fragment
+published/isobmff/FX-VY-9436R.3_qhd.mp4	moof	expected, the file is invalid (each fragment's run ends past its mdat: the first moof (offset 1069) states base_data_offset 5671 and data_offset 20 and its 72 samples total 512932 bytes, ending at 518623, 20 bytes past the payload's end at 518603): reader damage: resynchronised in malformed-fragment
 published/isobmff/a6_tone_multifile.mp4	dref	reader damage: media unit damaged in external-data-reference
 published/isobmff/compact-no-code-fec-1.iso3	trak	reader damage: track dropped in track-dropped
 published/isobmff/compact-no-code-fec-2.iso3	trak	reader damage: track dropped in track-dropped

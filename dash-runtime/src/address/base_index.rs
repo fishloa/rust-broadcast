@@ -56,6 +56,9 @@ pub fn parse_index(bytes: &[u8]) -> Result<SegmentIndexBox, AddressError> {
 /// [`AddressError::Unsupported`] for a hierarchical index;
 /// [`AddressError::Overflow`] for sizes that overflow a file offset.
 pub fn segments(sidx: &SegmentIndexBox, anchor: u64) -> Result<Vec<IndexedSegment>, AddressError> {
+    if sidx.timescale.is_none() {
+        return Err(AddressError::SidxZeroTimescale);
+    }
     let mut offset = anchor
         .checked_add(sidx.first_offset)
         .ok_or(AddressError::Overflow)?;

@@ -10,7 +10,8 @@ use alloc::vec::Vec;
 use crate::cenc::SampleEncryptionGroupEntry;
 use crate::error::{Error, Result};
 use crate::sample_groups::{
-    GROUPING_TYPE_SEIG, SampleGroupDescriptionBox, SampleToGroupBox, SbgpEntry, SgpdEntry,
+    CompactSampleToGroupBox, GROUPING_TYPE_SEIG, SampleGroupDescriptionBox, SampleToGroupBox,
+    SbgpEntry, SgpdEntry,
 };
 
 /// A `traf` `sbgp` index above this names an entry of the fragment's own
@@ -20,14 +21,108 @@ const FRAGMENT_LOCAL_BASE: u32 = 0x1_0000;
 /// `sgpd` version 1: `default_length` 0 gives every entry its own length.
 const SGPD_VERSION_PER_ENTRY_LENGTH: u8 = 1;
 
-/// One container's `seig` grouping: its `sgpd` entries, its `sbgp` runs and
+/// How a container maps its samples to `seig` entries: the runs of an `sbgp`
+/// (§8.9.2) or the patterns of a `csgp` (§8.9.5), the latter read in place and
+/// never expanded per sample.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum GroupMapping {
+    /// One past each run's last sample, and the run's
+    /// `group_description_index`.
+    Runs(Vec<(u64, u32)>),
+    Compact(Vec<CompactPattern>),
+}
+
+/// One `csgp` pattern: the samples `start..end` cycle through `indices`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CompactPattern {
+    start: u64,
+    end: u64,
+    indices: Vec<u32>,
+}
+
+impl GroupMapping {
+    pub(crate) fn from_sbgp(sbgp: &SampleToGroupBox) -> Result<Self> {
+        let mut end = 0u64;
+        let mut runs = Vec::with_capacity(sbgp.entries.len());
+        for entry in &sbgp.entries {
+            end = end
+                .checked_add(u64::from(entry.sample_count))
+                .ok_or(Error::InvalidInput("seig sbgp sample counts overflow"))?;
+            runs.push((end, entry.group_description_index));
+        }
+        Ok(Self::Runs(runs))
+    }
+
+    /// A `csgp`'s patterns, its fragment-local flag normalised to the §8.9.4
+    /// numbering an `sbgp` uses: an index with its top bit set names the
+    /// fragment's own `sgpd`.
+    pub(crate) fn from_csgp(csgp: &CompactSampleToGroupBox) -> Result<Self> {
+        let bits = csgp.index_bits();
+        let msb = 1u64 << (bits - 1);
+        let local = csgp.index_msb_indicates_fragment_local_description();
+        let mut start = 0u64;
+        let mut patterns = Vec::with_capacity(csgp.patterns().len());
+        for pattern in csgp.patterns() {
+            let end = start
+                .checked_add(u64::from(pattern.sample_count()))
+                .ok_or(Error::InvalidInput("seig csgp sample counts overflow"))?;
+            let indices = pattern
+                .indices()
+                .iter()
+                .map(|&index| {
+                    let index = u64::from(index);
+                    let named = if local && index & msb != 0 {
+                        u64::from(FRAGMENT_LOCAL_BASE) + (index & (msb - 1))
+                    } else {
+                        index
+                    };
+                    u32::try_from(named)
+                        .map_err(|_| Error::InvalidInput("seig csgp index leaves 32 bits"))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            patterns.push(CompactPattern {
+                start,
+                end,
+                indices,
+            });
+            start = end;
+        }
+        Ok(Self::Compact(patterns))
+    }
+
+    fn index_of(&self, sample: u32) -> Option<u32> {
+        let sample = u64::from(sample);
+        match self {
+            Self::Runs(runs) => {
+                let run = runs.partition_point(|&(end, _)| end <= sample);
+                runs.get(run).map(|&(_, index)| index)
+            }
+            Self::Compact(patterns) => {
+                let pattern = patterns.get(patterns.partition_point(|p| p.end <= sample))?;
+                let length = u64::try_from(pattern.indices.len()).ok()?;
+                let position = (sample - pattern.start).checked_rem(length)?;
+                pattern
+                    .indices
+                    .get(usize::try_from(position).ok()?)
+                    .copied()
+            }
+        }
+    }
+}
+
+/// A child of an `stbl` as `seig` reads it: a box kept as bytes, or the
+/// `csgp` the sample table parser already typed.
+pub(crate) enum StblBox<'a> {
+    Bytes(&'a [u8]),
+    Compact(&'a CompactSampleToGroupBox),
+}
+
+/// One container's `seig` grouping: its `sgpd` entries, its sample mapping and
 /// the `sgpd`'s default.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct KeyGroups {
     entries: Vec<Arc<SampleEncryptionGroupEntry>>,
-    /// One past each run's last sample, and the run's
-    /// `group_description_index`.
-    runs: Vec<(u32, u32)>,
+    mapping: Option<GroupMapping>,
     /// `default_group_description_index` when this container has a `seig`
     /// `sgpd` (0 below version 2, §8.9.3.3).
     default_index: Option<u32>,
@@ -35,15 +130,19 @@ pub(crate) struct KeyGroups {
 
 impl KeyGroups {
     /// The grouping one container states through its `seig` `sgpd` and the
-    /// first `seig` `sbgp`; `None` when it states neither.
+    /// mapping of its first `seig` `sbgp` or `csgp`; `None` when it states
+    /// neither.
     pub(crate) fn new(
         sgpd: Option<SampleGroupDescriptionBox>,
-        sbgp: Option<SampleToGroupBox>,
+        mapping: Option<GroupMapping>,
     ) -> Result<Option<Self>> {
-        if sgpd.is_none() && sbgp.is_none() {
+        if sgpd.is_none() && mapping.is_none() {
             return Ok(None);
         }
-        let mut groups = Self::default();
+        let mut groups = Self {
+            mapping,
+            ..Self::default()
+        };
         if let Some(sgpd) = sgpd {
             groups.default_index = Some(sgpd.default_group_description_index.unwrap_or(0));
             for entry in &sgpd.entries {
@@ -55,24 +154,24 @@ impl KeyGroups {
                     .push(Arc::new(SampleEncryptionGroupEntry::parse(bytes)?));
             }
         }
-        if let Some(sbgp) = sbgp {
-            let mut end = 0u32;
-            for entry in &sbgp.entries {
-                end = end
-                    .checked_add(entry.sample_count)
-                    .ok_or(Error::InvalidInput("seig sbgp sample counts overflow"))?;
-                groups.runs.push((end, entry.group_description_index));
-            }
-        }
         Ok(Some(groups))
     }
 
     /// The `seig` grouping among `stbl`-style children: whole `sgpd`/`sbgp`
-    /// boxes, header included.
-    pub(crate) fn from_boxes<'a>(boxes: impl Iterator<Item = &'a [u8]>) -> Result<Option<Self>> {
+    /// boxes, header included, and an already parsed `csgp`.
+    pub(crate) fn from_boxes<'a>(boxes: impl Iterator<Item = StblBox<'a>>) -> Result<Option<Self>> {
         let mut sgpd = None;
-        let mut sbgp = None;
-        for bytes in boxes {
+        let mut mapping = None;
+        for item in boxes {
+            let bytes = match item {
+                StblBox::Compact(parsed) => {
+                    if mapping.is_none() && parsed.grouping_type() == GROUPING_TYPE_SEIG {
+                        mapping = Some(GroupMapping::from_csgp(parsed)?);
+                    }
+                    continue;
+                }
+                StblBox::Bytes(bytes) => bytes,
+            };
             let Some(fourcc) =
                 bytes.get(crate::box_types::BOX_TYPE_OFFSET..crate::box_types::BOX_HEADER_MIN_SIZE)
             else {
@@ -83,37 +182,42 @@ impl KeyGroups {
                 if parsed.grouping_type == GROUPING_TYPE_SEIG {
                     sgpd = Some(parsed);
                 }
-            } else if fourcc == b"sbgp" && sbgp.is_none() {
+            } else if fourcc == b"sbgp" && mapping.is_none() {
                 let parsed = <SampleToGroupBox as broadcast_core::Parse>::parse(bytes)?;
                 if parsed.grouping_type == GROUPING_TYPE_SEIG {
-                    sbgp = Some(parsed);
+                    mapping = Some(GroupMapping::from_sbgp(&parsed)?);
                 }
             }
         }
-        Self::new(sgpd, sbgp)
+        Self::new(sgpd, mapping)
     }
 
-    /// The `seig` grouping among `traf`-style children: `sgpd`/`sbgp` bodies,
-    /// after the box header.
+    /// The `seig` grouping among `traf`-style children: `sgpd`/`sbgp`/`csgp`
+    /// bodies, after the box header.
     pub(crate) fn from_bodies<'a>(
         bodies: impl Iterator<Item = ([u8; crate::box_types::BOX_TYPE_SIZE], &'a [u8])>,
     ) -> Result<Option<Self>> {
         let mut sgpd = None;
-        let mut sbgp = None;
+        let mut mapping = None;
         for (fourcc, body) in bodies {
             if fourcc == *b"sgpd" && sgpd.is_none() {
                 let parsed = SampleGroupDescriptionBox::parse_body(body)?;
                 if parsed.grouping_type == GROUPING_TYPE_SEIG {
                     sgpd = Some(parsed);
                 }
-            } else if fourcc == *b"sbgp" && sbgp.is_none() {
+            } else if fourcc == *b"sbgp" && mapping.is_none() {
                 let parsed = SampleToGroupBox::parse_body(body)?;
                 if parsed.grouping_type == GROUPING_TYPE_SEIG {
-                    sbgp = Some(parsed);
+                    mapping = Some(GroupMapping::from_sbgp(&parsed)?);
+                }
+            } else if fourcc == *b"csgp" && mapping.is_none() {
+                let parsed = CompactSampleToGroupBox::parse_body(body)?;
+                if parsed.grouping_type() == GROUPING_TYPE_SEIG {
+                    mapping = Some(GroupMapping::from_csgp(&parsed)?);
                 }
             }
         }
-        Self::new(sgpd, sbgp)
+        Self::new(sgpd, mapping)
     }
 
     /// The container's `seig` entries, in `sgpd` order.
@@ -124,8 +228,7 @@ impl KeyGroups {
     /// The `group_description_index` the `sbgp` maps `sample` to, `None` past
     /// its last run.
     fn mapped(&self, sample: u32) -> Option<u32> {
-        let run = self.runs.partition_point(|&(end, _)| end <= sample);
-        self.runs.get(run).map(|&(_, index)| index)
+        self.mapping.as_ref()?.index_of(sample)
     }
 }
 
@@ -285,8 +388,8 @@ mod tests {
         }
     }
 
-    fn sbgp(runs: &[(u32, u32)]) -> SampleToGroupBox {
-        SampleToGroupBox {
+    fn sbgp(runs: &[(u32, u32)]) -> GroupMapping {
+        GroupMapping::from_sbgp(&SampleToGroupBox {
             version: 0,
             flags: 0,
             grouping_type: GROUPING_TYPE_SEIG,
@@ -298,11 +401,12 @@ mod tests {
                     group_description_index,
                 })
                 .collect(),
-        }
+        })
+        .expect("mapping")
     }
 
     fn kid_of(found: Option<&Arc<SampleEncryptionGroupEntry>>) -> Option<u8> {
-        found.map(|entry| entry.kid()[0])
+        found.map(|entry| entry.single_key().expect("single key").kid()[0])
     }
 
     #[test]
@@ -419,5 +523,90 @@ mod tests {
     #[test]
     fn a_fragment_without_a_grouped_sample_has_no_boxes() {
         assert!(fragment_boxes(&[None, None]).expect("boxes").is_none());
+    }
+
+    fn csgp(flags: u32, parameter: Option<u32>, rest: &[u8]) -> GroupMapping {
+        let mut body = alloc::vec![0u8];
+        body.extend_from_slice(&flags.to_be_bytes()[1..]);
+        body.extend_from_slice(b"seig");
+        if let Some(parameter) = parameter {
+            body.extend_from_slice(&parameter.to_be_bytes());
+        }
+        body.extend_from_slice(rest);
+        let parsed = CompactSampleToGroupBox::parse_body(&body).expect("csgp");
+        GroupMapping::from_csgp(&parsed).expect("mapping")
+    }
+
+    /// §8.9.5.2 with four-bit fields (flags 0): pattern `[1, 2]` over five
+    /// samples then pattern `[0]` over two, the cycle ending mid-pattern.
+    #[test]
+    fn a_csgp_pattern_cycles_across_its_sample_count() {
+        let mapping = csgp(0, None, &[0, 0, 0, 2, 0x25, 0x12, 0x12, 0x00]);
+        let track = KeyGroups::new(Some(sgpd(&[7, 9], None)), Some(mapping))
+            .expect("groups")
+            .expect("some");
+        let kids: Vec<_> = (0..8)
+            .map(|sample| kid_of(entry_for(sample, Some(&track)).expect("resolves")))
+            .collect();
+        assert_eq!(
+            kids,
+            [
+                Some(7),
+                Some(9),
+                Some(7),
+                Some(9),
+                Some(7),
+                None,
+                None,
+                None
+            ]
+        );
+    }
+
+    /// Flags `0x55`: a `grouping_type_parameter` follows `grouping_type`
+    /// (bit 6), pattern, count and index fields are eight bits (codes 1 at
+    /// bits 5:4, 3:2 and 1:0 read as 1).
+    #[test]
+    fn csgp_flag_bits_select_the_parameter_and_field_widths() {
+        let mapping = csgp(0x55, Some(0), &[0, 0, 0, 1, 2, 4, 1, 2]);
+        let track = KeyGroups::new(Some(sgpd(&[7, 9], None)), Some(mapping))
+            .expect("groups")
+            .expect("some");
+        let kids: Vec<_> = (0..4)
+            .map(|sample| kid_of(entry_for(sample, Some(&track)).expect("resolves")))
+            .collect();
+        assert_eq!(kids, [Some(7), Some(9), Some(7), Some(9)]);
+    }
+
+    /// `index_msb_indicates_fragment_local_description` (bit 7): the top bit
+    /// of each four-bit index names the fragment's own `sgpd`, the rest the
+    /// entry (§8.9.5.3).
+    #[test]
+    fn a_csgp_msb_index_names_the_fragment_entries() {
+        let track = KeyGroups::new(Some(sgpd(&[7], Some(1))), None)
+            .expect("groups")
+            .expect("some");
+        let mapping = csgp(0x80, None, &[0, 0, 0, 1, 0x33, 0x19, 0xA0]);
+        let fragment = KeyGroups::new(Some(sgpd(&[3, 4], None)), Some(mapping))
+            .expect("groups")
+            .expect("some");
+        let kids: Vec<_> = (0..3)
+            .map(|sample| {
+                kid_of(fragment_entry_for(sample, Some(&fragment), Some(&track)).expect("resolves"))
+            })
+            .collect();
+        assert_eq!(kids, [Some(7), Some(3), Some(4)]);
+    }
+
+    #[test]
+    fn a_csgp_with_a_hostile_count_is_never_expanded_per_sample() {
+        let mapping = csgp(0x1D, None, &[0, 0, 0, 1, 1, 0xFF, 0xFF, 0xFF, 0xFF, 1]);
+        let track = KeyGroups::new(Some(sgpd(&[7], None)), Some(mapping))
+            .expect("groups")
+            .expect("some");
+        assert_eq!(
+            kid_of(entry_for(u32::MAX - 5, Some(&track)).expect("resolves")),
+            Some(7)
+        );
     }
 }

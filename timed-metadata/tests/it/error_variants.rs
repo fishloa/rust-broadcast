@@ -15,7 +15,7 @@ fn emsg(scheme: &'static str, presentation_time: PresentationTime) -> EmsgBox<'s
         flags: EMSG_FLAGS,
         scheme_id_uri: scheme,
         value: "1",
-        timescale: TIMESCALE,
+        timescale: Some(TIMESCALE),
         presentation_time,
         event_duration: 0,
         id: 1,
