@@ -35,7 +35,7 @@ pub mod server;
 
 pub use client::{
     Action, Dropped, FetchFailure, ManifestFault, Output, QualityInfo, QualitySelector, RequestId,
-    Retry, SmoothClient, SmoothClientConfig, StreamId,
+    Retry, SmoothClient, SmoothClientConfig, SmoothTuning, StreamId,
 };
 pub use error::SmoothError;
 #[cfg(feature = "server")]

@@ -66,35 +66,11 @@ const START_CODE_PREFIX_LEN: usize = crate::PACKET_START_CODE_PREFIX.len();
 
 /// The caller's hostile-input bounds for [`PsScanner`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
 pub struct PsLimits {
     /// Largest PES packet the scanner will hold before reporting
-    /// [`crate::Error::PesTooLarge`]. Defaults to [`MAX_PES_BYTES`], the largest a
+    /// [`crate::Error::PesTooLarge`]. [`MAX_PES_BYTES`] is the largest a
     /// conformant 16-bit `PES_packet_length` can describe.
     pub max_pes_bytes: usize,
-}
-
-impl PsLimits {
-    /// Bounds with the conformant maximum.
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            max_pes_bytes: MAX_PES_BYTES,
-        }
-    }
-
-    /// Set [`Self::max_pes_bytes`].
-    #[must_use]
-    pub const fn with_max_pes_bytes(mut self, max_pes_bytes: usize) -> Self {
-        self.max_pes_bytes = max_pes_bytes;
-        self
-    }
-}
-
-impl Default for PsLimits {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 /// One structural unit of a Program Stream, as [`PsScanner::poll`] yields it.
@@ -587,7 +563,9 @@ mod tests {
     fn a_pack_and_pes_split_across_feed_boundaries_are_recovered() {
         let mut stream = PACK.to_vec();
         stream.extend_from_slice(&pes(0xE0, &[0xAA, 0xBB, 0xCC]));
-        let mut scanner = PsScanner::new(PsLimits::new());
+        let mut scanner = PsScanner::new(PsLimits {
+            max_pes_bytes: MAX_PES_BYTES,
+        });
         let mut events = Vec::new();
         for byte in &stream {
             scanner.feed(core::slice::from_ref(byte));
@@ -615,7 +593,9 @@ mod tests {
         let truncated_len = first.len() - 10;
         stream.extend_from_slice(&first[..truncated_len]);
         stream.extend_from_slice(&PACK);
-        let mut scanner = PsScanner::new(PsLimits::new());
+        let mut scanner = PsScanner::new(PsLimits {
+            max_pes_bytes: MAX_PES_BYTES,
+        });
         scanner.feed(&stream);
         scanner.finish();
         let events = drain(&mut scanner).unwrap();
@@ -644,7 +624,9 @@ mod tests {
         stream.extend_from_slice(&PACK);
         let fed = stream.len();
 
-        let mut scanner = PsScanner::new(PsLimits::new());
+        let mut scanner = PsScanner::new(PsLimits {
+            max_pes_bytes: MAX_PES_BYTES,
+        });
         scanner.feed(&stream);
         let events = drain(&mut scanner).unwrap();
         assert_eq!(
@@ -677,7 +659,9 @@ mod tests {
         let first_pes_at = PACK.len();
         stream.drain(first_pes_at + 6 + 500..first_pes_at + 6 + 1500);
 
-        let mut scanner = PsScanner::new(PsLimits::new());
+        let mut scanner = PsScanner::new(PsLimits {
+            max_pes_bytes: MAX_PES_BYTES,
+        });
         scanner.feed(&stream);
         scanner.finish();
         let events = drain(&mut scanner).unwrap();
@@ -699,7 +683,7 @@ mod tests {
         let mut pes_bytes = pes(0xE0, &[0x00; 4]);
         // Rewrite PES_packet_length far past the caller's cap.
         pes_bytes[4..6].copy_from_slice(&0xFFFF_u16.to_be_bytes());
-        let mut scanner = PsScanner::new(PsLimits::new().with_max_pes_bytes(64));
+        let mut scanner = PsScanner::new(PsLimits { max_pes_bytes: 64 });
         scanner.feed(&pes_bytes);
         assert!(matches!(
             scanner.poll(),
@@ -713,7 +697,9 @@ mod tests {
         pes_bytes[4..6].copy_from_slice(&0x0000_u16.to_be_bytes());
         let mut stream = pes_bytes;
         stream.extend_from_slice(&PACK);
-        let mut scanner = PsScanner::new(PsLimits::new());
+        let mut scanner = PsScanner::new(PsLimits {
+            max_pes_bytes: MAX_PES_BYTES,
+        });
         scanner.feed(&stream);
         let events = drain(&mut scanner).unwrap();
         assert_eq!(
@@ -743,7 +729,9 @@ mod tests {
         map.serialize_into(&mut psm_bytes).unwrap();
         let mut stream = psm_bytes.clone();
         stream.extend_from_slice(&PACK);
-        let mut scanner = PsScanner::new(PsLimits::new());
+        let mut scanner = PsScanner::new(PsLimits {
+            max_pes_bytes: MAX_PES_BYTES,
+        });
         scanner.feed(&stream);
         scanner.finish();
         let events = drain(&mut scanner).unwrap();
@@ -757,7 +745,9 @@ mod tests {
     fn a_garbage_prefix_is_reported_then_the_next_pack_is_delivered() {
         let mut stream = vec![0xAA; 1000];
         stream.extend_from_slice(&PACK);
-        let mut scanner = PsScanner::new(PsLimits::new());
+        let mut scanner = PsScanner::new(PsLimits {
+            max_pes_bytes: MAX_PES_BYTES,
+        });
         scanner.feed(&stream);
         scanner.finish();
         let events = drain(&mut scanner).unwrap();
@@ -772,14 +762,16 @@ mod tests {
         // `0010` SCR prefix: the ISO/IEC 11172-1 pack layout.
         let mut mpeg1 = PACK;
         mpeg1[4] = 0x20;
-        let mut scanner = PsScanner::new(PsLimits::new());
+        let mut scanner = PsScanner::new(PsLimits {
+            max_pes_bytes: MAX_PES_BYTES,
+        });
         scanner.feed(&mpeg1);
         assert_eq!(scanner.poll(), Err(crate::Error::Mpeg1NotSupported));
     }
 
     #[test]
     fn the_buffer_never_grows_past_one_declared_unit() {
-        let mut scanner = PsScanner::new(PsLimits::new().with_max_pes_bytes(32));
+        let mut scanner = PsScanner::new(PsLimits { max_pes_bytes: 32 });
         scanner.feed(&[0x00; 4096]);
         // All of it is junk: the scanner reports sync loss instead of holding it.
         let mut total = 0usize;
@@ -796,7 +788,9 @@ mod tests {
 
     #[test]
     fn a_zero_length_pack_stuffing_byte_means_no_stuffing() {
-        let mut scanner = PsScanner::new(PsLimits::new());
+        let mut scanner = PsScanner::new(PsLimits {
+            max_pes_bytes: MAX_PES_BYTES,
+        });
         scanner.feed(&PACK);
         match scanner.poll().unwrap() {
             Some(PsEvent::Pack(header)) => {
@@ -817,7 +811,9 @@ mod tests {
             0x00, 0x00, // reserved padding
         ]);
         stream.extend_from_slice(&pes(0xE0, &[0xAA, 0xBB]));
-        let mut scanner = PsScanner::new(PsLimits::new());
+        let mut scanner = PsScanner::new(PsLimits {
+            max_pes_bytes: MAX_PES_BYTES,
+        });
         scanner.feed(&stream);
         scanner.finish();
         let events = drain(&mut scanner).unwrap();
@@ -836,7 +832,9 @@ mod tests {
     fn the_program_end_code_ends_the_scan_and_ignores_a_tail() {
         let mut stream = PACK.to_vec();
         stream.extend_from_slice(&[0x00, 0x00, 0x01, 0xB9, 0xDE, 0xAD]);
-        let mut scanner = PsScanner::new(PsLimits::new());
+        let mut scanner = PsScanner::new(PsLimits {
+            max_pes_bytes: MAX_PES_BYTES,
+        });
         scanner.feed(&stream);
         let events = drain(&mut scanner).unwrap();
         assert_eq!(events, vec![EventKind::Pack, EventKind::End]);
@@ -847,7 +845,9 @@ mod tests {
 
     #[test]
     fn a_finished_scanner_reports_a_partial_tail_as_a_resync() {
-        let mut scanner = PsScanner::new(PsLimits::new());
+        let mut scanner = PsScanner::new(PsLimits {
+            max_pes_bytes: MAX_PES_BYTES,
+        });
         scanner.feed(&[0x00, 0x00, 0x01, 0xE0, 0x00]);
         scanner.finish();
         let events = drain(&mut scanner).unwrap();

@@ -39,7 +39,8 @@ fn transport_protocol(id: &str) -> String {
 }
 
 fn parse_server(xml: &str) -> MulticastServerConfiguration {
-    MulticastServerConfiguration::parse_str(xml).expect("parse server document")
+    MulticastServerConfiguration::parse_str(xml, crate::test_limits())
+        .expect("parse server document")
 }
 // --- clause 10.2.3.11: ForwardErrorCorrectionParameters --------------------
 
@@ -214,7 +215,8 @@ fn duplicate_gateway_transport_protocol_keeps_the_first_value() {
         transport_protocol("urn:example:first"),
         transport_protocol("urn:example:second")
     )));
-    let parsed = MulticastGatewayConfiguration::parse_str(&xml).expect("parse gateway document");
+    let parsed = MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits())
+        .expect("parse gateway document");
     let ts = &parsed.gateway_config_transport_sessions[0];
     assert_eq!(
         ts.transport_protocol.protocol_identifier,
@@ -229,7 +231,8 @@ fn duplicate_gateway_object_carousel_keeps_the_first_value() {
         transport_protocol("urn:example:protocol"),
         ""
     )));
-    let parsed = MulticastGatewayConfiguration::parse_str(&xml).expect("parse gateway document");
+    let parsed = MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits())
+        .expect("parse gateway document");
     let ts = &parsed.gateway_config_transport_sessions[0];
     assert_eq!(
         ts.object_carousel
@@ -247,7 +250,8 @@ fn a_known_child_before_the_gateway_transport_protocol_is_not_read_as_it() {
         transport_protocol("urn:example:protocol"),
         transport_protocol("urn:example:other")
     )));
-    let parsed = MulticastGatewayConfiguration::parse_str(&xml).expect("parse gateway document");
+    let parsed = MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits())
+        .expect("parse gateway document");
     let ts = &parsed.gateway_config_transport_sessions[0];
     assert_eq!(
         ts.transport_protocol.protocol_identifier,
@@ -263,12 +267,16 @@ fn an_unknown_child_before_the_gateway_transport_protocol_is_skipped() {
             transport_protocol("urn:example:protocol")
         )
     };
-    let with = MulticastGatewayConfiguration::parse_str(&gateway(&gateway_transport(&body(
-        "<Unknown>ignored</Unknown>",
-    ))))
+    let with = MulticastGatewayConfiguration::parse_str(
+        &gateway(&gateway_transport(&body("<Unknown>ignored</Unknown>"))),
+        crate::test_limits(),
+    )
     .expect("parse");
-    let without = MulticastGatewayConfiguration::parse_str(&gateway(&gateway_transport(&body(""))))
-        .expect("parse");
+    let without = MulticastGatewayConfiguration::parse_str(
+        &gateway(&gateway_transport(&body(""))),
+        crate::test_limits(),
+    )
+    .expect("parse");
     assert_eq!(with, without);
 }
 
@@ -280,7 +288,7 @@ fn a_component_identifier_with_a_plain_type_attribute_is_still_untyped() {
         r#"{tp}<BitRate maximum="1000"/><ServiceComponentIdentifier type="GenericComponentIdentifierType" manifestIdRef="m" componentIdentifier="c"/>"#,
         tp = transport_protocol("urn:example:protocol")
     ))));
-    match MulticastServerConfiguration::parse_str(&xml) {
+    match MulticastServerConfiguration::parse_str(&xml, crate::test_limits()) {
         Err(Error::MissingComponentType) => {}
         other => {
             panic!("a plain (un-namespaced) type attribute must not select a variant: {other:?}")
@@ -294,7 +302,7 @@ fn a_component_identifier_with_only_another_xsi_attribute_is_still_untyped() {
         r#"{tp}<BitRate maximum="1000"/><ServiceComponentIdentifier xsi:other="GenericComponentIdentifierType" manifestIdRef="m" componentIdentifier="c"/>"#,
         tp = transport_protocol("urn:example:protocol")
     ))));
-    match MulticastServerConfiguration::parse_str(&xml) {
+    match MulticastServerConfiguration::parse_str(&xml, crate::test_limits()) {
         Err(Error::MissingComponentType) => {}
         other => panic!("only xsi:type selects a variant, got: {other:?}"),
     }

@@ -17,7 +17,7 @@ fn malformed_declaration_parts_are_rejected() {
         (r#"<?xml version="1.0" encoding="8bit"?>"#, ENC_NAME),
         (r#"<?xml version='1.0" standalone="maybe' ?>"#, VERSION),
     ] {
-        match Document::parse_str(&format!("{decl}{TT}")) {
+        match Document::parse_str(&format!("{decl}{TT}"), crate::test_limits()) {
             Err(Error::XmlParse(msg)) => {
                 assert!(msg.starts_with(expected), "{decl}: {msg}");
             }
@@ -30,7 +30,7 @@ fn malformed_declaration_parts_are_rejected() {
         r#"<?xml version='1.0' encoding='utf-8' standalone='no'?>"#,
     ] {
         assert!(
-            Document::parse_str(&format!("{decl}{TT}")).is_ok(),
+            Document::parse_str(&format!("{decl}{TT}"), crate::test_limits()).is_ok(),
             "{decl} rejected"
         );
     }
@@ -38,12 +38,15 @@ fn malformed_declaration_parts_are_rejected() {
 
 #[test]
 fn hand_built_bad_version_never_corrupts_the_declaration() {
-    let mut doc = Document::parse_str(TT).unwrap();
+    let mut doc = Document::parse_str(TT, crate::test_limits()).unwrap();
     let mut d = XmlDeclaration::default();
     d.version = r#"1.0" standalone="maybe"#.into();
     doc.xml_declaration = Some(d);
     let out = doc.to_xml().expect("render");
-    assert!(Document::parse_str(&out).is_ok(), "{out}");
+    assert!(
+        Document::parse_str(&out, crate::test_limits()).is_ok(),
+        "{out}"
+    );
 }
 
 #[test]
@@ -55,7 +58,7 @@ fn declaration_after_whitespace_or_second_declaration_is_rejected() {
     ] {
         assert!(
             matches!(
-                Document::parse_str(&xml),
+                Document::parse_str(&xml, crate::test_limits()),
                 Err(ttml_subtitle::Error::XmlParse(..))
             ),
             "accepted: {xml}"

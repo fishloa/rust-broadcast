@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `SmoothManifest::parse` takes the caller's `XmlLimits`; `parse_with_limits` and `default_limits` are deleted (#4489).
 - The wire-format contract types now come from `broadcast-core`.
 - `SmoothParseError::TooLarge` carries `broadcast_core::error::LimitExceeded` (`what` is the bound name) instead of `{ limit: XmlLimit, max }`.
 

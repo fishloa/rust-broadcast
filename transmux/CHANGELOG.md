@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The TS demuxer's frame-period span, unstamped-PES continuation and provenance reduction run through `broadcast_common::clock33`; the local `TS_WRAP`/`TS_WRAP_MASK` copies are deleted. A test at each wrap-unrolling site (TS, PS, RTP timestamps, RTP align) pins the half-clock tie forward (#4489).
 - The Program Stream demuxer reads the `private_stream_1` substream header through `mpeg_ps::private_stream::PrivateStream1Header`; its own header struct and offset constants are gone. Demuxed output is unchanged (#4421).
 
 ### Fixed
@@ -29,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `ps_demux::MAX_PES_BYTES` is re-exported beside `PsLimits`, which is now built as a literal (`mpeg_ps::PsLimits` has no `new`/`Default`) (#4489).
 - `mux_stage::InterleaveStage` is the one sample interleave (#4423). `cli::Reorder` and `CliError::InterleaveBufferFull` are deleted: the CLI puts the stage in front of its muxer and holds 65,536 samples and 16 MiB as its own limits; when a limit is reached the earliest held sample is released out of order and reported through `take_damage`/`degraded_releases` (the CLI prints one warning at the end) instead of failing the run. `FlvMuxStage` and `RtmpMuxStage` no longer reorder: they write samples in the order they are fed, so input must already be in decode order across tracks (put an `InterleaveStage` in front); `MuxInput::Flush` is a no-op for them. `Error::InterleaveUnannouncedTrack` is added.
 - The optional `motion-imagery-metadata` feature stays out of this release (#4266); the feature returns after it.
 - `SpliceTrack::samples` (a `Vec<SpliceSample>`, about 40 bytes a sample) is replaced by a run-length index: `sample_count`, `sample`, `first_sample`, `last_sample`, `samples()` (regenerated), `duration_before`, `index_at_duration` and `run_count`. A constant-rate track is one run and a video track about two runs per sync sample, so two million samples hold about 4 MB live instead of 134 MB. A sample's `pts` is `None` where the index cannot state it exactly (a video track keeps it at the first sample of each run, which includes every sync sample, the only place the planner reads it); plans are unchanged (#4360).

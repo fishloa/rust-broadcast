@@ -353,8 +353,18 @@ mod tests {
         }
     }
 
+    fn test_limits() -> XmlLimits {
+        XmlLimits {
+            max_bytes: 4 << 20,
+            max_depth: 32,
+            max_elements: 100_000,
+            max_attribute_bytes: 8 * 1024,
+            max_attributes: 256,
+        }
+    }
+
     fn read(xml: &str) -> Result<Elem<Ns>, XmlError> {
-        read_tree(xml.as_bytes(), "Root", &XmlLimits::default())
+        read_tree(xml.as_bytes(), "Root", &test_limits())
     }
 
     #[test]
@@ -402,6 +412,16 @@ mod tests {
 mod xml_ws_tests {
     use super::*;
 
+    fn test_limits() -> XmlLimits {
+        XmlLimits {
+            max_bytes: 4 << 20,
+            max_depth: 32,
+            max_elements: 100_000,
+            max_attribute_bytes: 8 * 1024,
+            max_attributes: 256,
+        }
+    }
+
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Ns {
         None,
@@ -418,21 +438,21 @@ mod xml_ws_tests {
     #[test]
     fn leading_nbsp_rejected() {
         let xml = "\u{00A0}<Root/>";
-        let res = read_tree::<Ns>(xml.as_bytes(), "Root", &XmlLimits::default());
+        let res = read_tree::<Ns>(xml.as_bytes(), "Root", &test_limits());
         assert!(res.is_err());
     }
 
     #[test]
     fn trailing_cdata_rejected() {
         let xml = "<Root/><![CDATA[x]]>";
-        let res = read_tree::<Ns>(xml.as_bytes(), "Root", &XmlLimits::default());
+        let res = read_tree::<Ns>(xml.as_bytes(), "Root", &test_limits());
         assert!(res.is_err());
     }
 
     #[test]
     fn leading_xml_s_accepted() {
         let xml = "\r\n\t <Root/>";
-        let res = read_tree::<Ns>(xml.as_bytes(), "Root", &XmlLimits::default());
+        let res = read_tree::<Ns>(xml.as_bytes(), "Root", &test_limits());
         assert!(res.is_ok());
     }
 }

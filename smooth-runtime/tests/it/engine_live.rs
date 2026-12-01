@@ -20,6 +20,7 @@ fn live_host(attrs: &str) -> Host {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     host.serve_dir("av");
     host.route("Manifest", vec![Reply::Body(live_manifest(attrs))]);
@@ -55,6 +56,7 @@ fn live_join_honours_a_zero_look_ahead_by_starting_at_the_edge() {
             "http://localhost/Manifest",
             core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
+            test_harness::limits::smooth_tuning(),
         )
         .with_live_join_fragments(0),
     );
@@ -73,6 +75,7 @@ fn live_join_is_clamped_to_the_dvr_window() {
             "http://localhost/Manifest",
             core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
+            test_harness::limits::smooth_tuning(),
         )
         .with_live_join_fragments(10),
     );
@@ -133,6 +136,7 @@ fn a_refresh_past_the_plan_cap_drops_the_oldest_chunks_with_a_discontinuity() {
             "http://localhost/Manifest",
             core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
+            test_harness::limits::smooth_tuning(),
         )
         .with_max_plan_len(3),
     );
@@ -206,6 +210,7 @@ fn held_fragments_are_bounded_by_abandoning_a_stream_that_never_announces() {
             "http://localhost/Manifest",
             core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
+            test_harness::limits::smooth_tuning(),
         )
         .with_max_held_bytes(cap),
     );
@@ -378,6 +383,7 @@ fn deadline_after_drain(last: &str) -> Option<u64> {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     let id = fetch_manifest(&mut client, 0);
     client.on_manifest(now(0), id, &live_manifest_with_last_duration(last));
@@ -398,6 +404,7 @@ fn an_in_flight_manifest_refresh_schedules_no_second_one() {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     let id = fetch_manifest(&mut client, 0);
     client.on_manifest(now(0), id, &live_manifest(""));
@@ -414,6 +421,7 @@ fn a_live_404_schedules_the_next_manifest_fetch_at_once() {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     let id = fetch_manifest(&mut client, 0);
     client.on_manifest(now(0), id, &live_manifest(""));
@@ -444,6 +452,7 @@ fn a_live_500_does_not_force_a_manifest_refresh() {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     host.serve_dir("av");
     host.route("Manifest", vec![Reply::Body(live_manifest(""))]);
@@ -463,6 +472,7 @@ fn a_static_404_does_not_force_a_manifest_refresh() {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     host.serve_dir("av");
     host.route("Manifest", vec![Reply::Body(fixture("av/Manifest"))]);
@@ -481,6 +491,7 @@ fn a_fatal_after_announcing_schedules_no_refresh() {
             "http://localhost/Manifest",
             core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
+            test_harness::limits::smooth_tuning(),
         )
         .with_max_manifest_failures(1),
     );
@@ -504,6 +515,7 @@ fn a_fatal_session_polls_nothing_and_has_no_deadline() {
             "http://localhost/Manifest",
             core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
+            test_harness::limits::smooth_tuning(),
         )
         .with_max_manifest_failures(1),
     );
@@ -547,6 +559,7 @@ fn a_stream_missing_from_five_refreshes_is_abandoned() {
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
     ));
     host.serve_dir("av");
     host.route(
@@ -590,6 +603,7 @@ fn held_bytes_at_the_cap_do_not_abandon_a_stream() {
             "http://localhost/Manifest",
             core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
+            test_harness::limits::smooth_tuning(),
         )
         .with_max_held_bytes(first.len()),
     );
@@ -641,6 +655,7 @@ fn a_held_fragment_with_every_stream_abandoned_fails_without_announcing() {
             "http://localhost/Manifest",
             core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
+            test_harness::limits::smooth_tuning(),
         )
         .with_max_fragment_failures(10)
         .with_max_held_bytes(0),

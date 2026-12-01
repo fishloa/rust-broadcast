@@ -35,7 +35,7 @@ fn each_transport_security_value_parses_to_its_variant_and_round_trips() {
     ];
     for (wire, expected) in cases {
         let xml = session_with_security(wire);
-        let parsed = MulticastServerConfiguration::parse_str(&xml)
+        let parsed = MulticastServerConfiguration::parse_str(&xml, crate::test_limits())
             .unwrap_or_else(|e| panic!("transportSecurity={wire} must parse: {e}"));
         assert_eq!(
             parsed.sessions[0].transport_sessions[0].transport_security,
@@ -48,7 +48,8 @@ fn each_transport_security_value_parses_to_its_variant_and_round_trips() {
             out.contains(&format!("transportSecurity=\"{wire}\"")),
             "transportSecurity={wire} must be written back literally:\n{out}"
         );
-        let reparsed = MulticastServerConfiguration::parse_str(&out).expect("re-parse");
+        let reparsed =
+            MulticastServerConfiguration::parse_str(&out, crate::test_limits()).expect("re-parse");
         assert_eq!(reparsed, parsed, "transportSecurity={wire} round trip");
     }
 }

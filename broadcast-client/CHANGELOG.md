@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `Config::smooth` (and `bounds::SourceTuning::smooth`) carries the Smooth engine's `SmoothTuning`; `max_segment_failures` and `max_key_failures` still replace its fragment and manifest give-up counts (#4489, #4243).
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). The `WallClock` alias is `broadcast_net::mono_utc::MonoUtc`.
 - `Timeouts` has no `Default` and `ReconnectPolicy` has no `Default`: the caller names every number. The consecutive-failure counter (`FailureCounter`, `Attempts`, `verdict`) is `broadcast_net::failures`, shared with `dash-runtime` and `smooth-runtime`.
 - `tshttp::Config` is serialize-only: `DamagePolicy` no longer deserializes.

@@ -361,7 +361,9 @@ async fn live_smooth_keeps_a_continuous_chunk_timeline() {
     );
     rig.run();
     let manifest = rig.manifest("Manifest").await;
-    let parsed = broadcast_smooth::SmoothManifest::parse(&manifest).expect("the Manifest parses");
+    let parsed =
+        broadcast_smooth::SmoothManifest::parse(&manifest, test_harness::limits::smooth_xml())
+            .expect("the Manifest parses");
     let mut starts = Vec::new();
     for stream in &parsed.streams {
         for (time, _duration) in stream.enumerate_chunks().expect("Smooth chunk timeline") {

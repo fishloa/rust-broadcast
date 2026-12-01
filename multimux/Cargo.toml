@@ -22,6 +22,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 transmux          = { path = "../transmux",     version = "0.33.0", features = ["serde"] }
 broadcast-matroska = { path = "../broadcast-matroska", version = "0.1.0" }
 isobmff           = { path = "../isobmff",       version = "0.1.0", default-features = false }
+isobmff-tokio     = { path = "../isobmff-tokio", version = "0.1.0" }
 # Smooth manifest rendering (`output::smooth`) and the Smooth-pull encryption
 # probe: the single XML dependency of the crates that read or write XML.
 container-probe   = { path = "../container-probe", version = "0.6.0" }

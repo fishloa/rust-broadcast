@@ -197,9 +197,10 @@ mod tests {
     use super::*;
 
     fn manifest() -> SmoothManifest {
-        SmoothManifest::parse(&String::from_utf8_lossy(&test_fixtures::read(
-            "smooth/av/Manifest",
-        )))
+        SmoothManifest::parse(
+            &String::from_utf8_lossy(&test_fixtures::read("smooth/av/Manifest")),
+            test_harness::limits::smooth_xml(),
+        )
         .expect("the committed manifest parses")
     }
 

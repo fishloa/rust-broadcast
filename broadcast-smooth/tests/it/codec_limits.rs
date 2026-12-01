@@ -1,7 +1,7 @@
 //! `CodecPrivateData` hex and attribute bounds (remote alloc-DoS defense).
 
 use broadcast_smooth::{
-    MAX_CODEC_PRIVATE_DATA_HEX_LEN, SmoothManifest, SmoothParseError, default_limits, hex_decode,
+    MAX_CODEC_PRIVATE_DATA_HEX_LEN, SmoothManifest, SmoothParseError, hex_decode,
 };
 
 #[test]
@@ -17,8 +17,8 @@ fn hex_decode_accepts_exactly_the_cap_and_rejects_longer() {
 }
 
 #[test]
-fn default_limits_admit_twice_the_codec_private_data_cap() {
-    assert_eq!(default_limits().max_attribute_bytes, 131_072);
+fn test_limits_admit_twice_the_codec_private_data_cap() {
+    assert_eq!(crate::test_limits().max_attribute_bytes, 131_072);
     // A CodecPrivateData of exactly 2 * MAX chars passes the generic
     // attribute bound, so the typed CodecPrivateDataTooLong fires (not
     // TooLarge).
@@ -27,7 +27,7 @@ fn default_limits_admit_twice_the_codec_private_data_cap() {
         r#"<SmoothStreamingMedia MajorVersion="2" MinorVersion="0" TimeScale="100"><StreamIndex Type="video" Url="u"><QualityLevel Index="0" Bitrate="1" FourCC="H264" CodecPrivateData="{cpd}"/></StreamIndex></SmoothStreamingMedia>"#
     );
     assert_eq!(
-        SmoothManifest::parse(&xml).unwrap_err(),
+        SmoothManifest::parse(&xml, crate::test_limits()).unwrap_err(),
         SmoothParseError::CodecPrivateDataTooLong { len: 131_072 }
     );
 }

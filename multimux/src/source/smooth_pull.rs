@@ -462,7 +462,8 @@ mod tests {
             CodecConfig::Aac { .. } => StreamType::Audio,
             _ => panic!("unexpected codec"),
         };
-        let manifest = SmoothManifest::parse(manifest_text).expect("parse manifest");
+        let manifest = SmoothManifest::parse(manifest_text, test_harness::limits::smooth_xml())
+            .expect("parse manifest");
         let si = manifest
             .streams
             .iter()
@@ -514,7 +515,8 @@ mod tests {
         let (url, server, media) = start_fixture_server(None).await;
         let (_media2, out, manifest_text) = build_smooth_output();
 
-        let manifest = SmoothManifest::parse(&manifest_text).expect("parse manifest");
+        let manifest = SmoothManifest::parse(&manifest_text, test_harness::limits::smooth_xml())
+            .expect("parse manifest");
         let audio_timescale = manifest
             .streams
             .iter()

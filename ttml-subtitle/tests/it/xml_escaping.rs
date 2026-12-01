@@ -44,7 +44,7 @@ fn specials_in_attributes_and_text_are_escaped_and_round_trip() {
         "text must be escaped on the wire:\n{xml}"
     );
 
-    let reparsed = Document::parse_str(&xml).expect("re-parse");
+    let reparsed = Document::parse_str(&xml, crate::test_limits()).expect("re-parse");
     let p = first_paragraph(&reparsed);
     assert_eq!(p.region.as_deref(), Some(SPECIALS));
     assert_eq!(p.content, vec![InlineContent::Text(SPECIALS.into())]);
@@ -58,14 +58,14 @@ fn whitespace_characters_in_attributes_round_trip() {
     let mut doc = document_with(value, "t");
     let xml = doc.to_xml().expect("render");
     assert!(xml.contains("region=\"x&#9;y&#10;z&#13;w\""), "{xml}");
-    let reparsed = Document::parse_str(&xml).expect("re-parse");
+    let reparsed = Document::parse_str(&xml, crate::test_limits()).expect("re-parse");
     assert_eq!(first_paragraph(&reparsed).region.as_deref(), Some(value));
 }
 
 #[test]
 fn numeric_character_references_and_cdata_decode() {
     let xml = r#"<tt xmlns="http://www.w3.org/ns/ttml" xml:lang="en"><body><div><p begin="0s" end="1s" region="a&#38;b&#x3C;c">x&#65;<![CDATA[<&>]]></p></div></body></tt>"#;
-    let doc = Document::parse_str(xml).expect("parse");
+    let doc = Document::parse_str(xml, crate::test_limits()).expect("parse");
     let p = first_paragraph(&doc);
     assert_eq!(p.region.as_deref(), Some("a&b<c"));
     let text: String = p
@@ -85,7 +85,7 @@ fn twenty_thousand_entities_decode() {
     let mut doc = document_with("r", &"&".repeat(20_000));
     let xml = doc.to_xml().expect("render");
     assert!(xml.contains(&"&amp;".repeat(20_000)));
-    let reparsed = Document::parse_str(&xml).expect("re-parse");
+    let reparsed = Document::parse_str(&xml, crate::test_limits()).expect("re-parse");
     assert_eq!(
         first_paragraph(&reparsed).content,
         vec![InlineContent::Text("&".repeat(20_000))]
@@ -93,7 +93,7 @@ fn twenty_thousand_entities_decode() {
 }
 
 fn assert_xml_parse_error(xml: &str, what: &str) {
-    match Document::parse_str(xml) {
+    match Document::parse_str(xml, crate::test_limits()) {
         Err(Error::XmlParse(_)) => {}
         other => panic!("{what}: expected Error::XmlParse, got {other:?}"),
     }
@@ -139,11 +139,13 @@ fn deeply_nested_document_does_not_overflow_the_stack() {
         "</span>".repeat(depth)
     );
     assert_eq!(
-        Document::parse_str(&xml).map(|_| ()).unwrap_err(),
+        Document::parse_str(&xml, crate::test_limits())
+            .map(|_| ())
+            .unwrap_err(),
         Error::TooLarge(broadcast_core::error::LimitExceeded {
             what: "depth",
-            limit: ttml_subtitle::MAX_TTML_DEPTH as u64,
-            value: ttml_subtitle::MAX_TTML_DEPTH as u64 + 1,
+            limit: crate::test_limits().max_depth as u64,
+            value: crate::test_limits().max_depth as u64 + 1,
         })
     );
 }
@@ -161,7 +163,7 @@ fn control_characters_are_rejected() {
         assert_xml_parse_error(&doc("r", bad), &format!("text {bad:?}"));
         assert_xml_parse_error(&doc(bad, "t"), &format!("attribute {bad:?}"));
     }
-    let parsed = Document::parse_str(&doc("a&#9;b", "&#10;x")).unwrap();
+    let parsed = Document::parse_str(&doc("a&#9;b", "&#10;x"), crate::test_limits()).unwrap();
     assert_eq!(first_paragraph(&parsed).region.as_deref(), Some("a\tb"));
 }
 
@@ -197,18 +199,18 @@ fn invalid_character_data_in_skipped_content_is_rejected() {
 
 mod limits {
     use broadcast_common::xml_chars::{XmlLimit, XmlLimits};
-    use ttml_subtitle::{Document, Error, default_limits};
+    use ttml_subtitle::{Document, Error};
 
     const DOC: &str = r#"<tt xmlns="http://www.w3.org/ns/ttml" xml:lang="en"><body><div><p begin="0s" end="1s">hi</p></div></body></tt>"#;
 
     fn tight(change: impl FnOnce(&mut XmlLimits)) -> XmlLimits {
-        let mut limits = default_limits();
+        let mut limits = crate::test_limits();
         change(&mut limits);
         limits
     }
 
     fn limit_hit(xml: &str, limits: XmlLimits) -> &'static str {
-        match Document::parse_str_with_limits(xml, limits) {
+        match Document::parse_str(xml, limits) {
             Err(Error::TooLarge(exceeded)) => exceeded.what,
             other => panic!("expected TooLarge, got {:?}", other.map(|_| ())),
         }
@@ -250,9 +252,9 @@ mod limits {
     #[test]
     fn custom_limits_override_the_defaults() {
         let tiny = tight(|l| l.max_bytes = DOC.len() - 1);
-        assert!(Document::parse_str_with_limits(DOC, tiny).is_err());
+        assert!(Document::parse_str(DOC, tiny).is_err());
         let roomy = tight(|l| l.max_bytes = DOC.len());
-        assert!(Document::parse_str_with_limits(DOC, roomy).is_ok());
+        assert!(Document::parse_str(DOC, roomy).is_ok());
     }
 
     #[test]
@@ -267,12 +269,12 @@ mod limits {
         }
         xml.push_str("</div></body></tt>");
         assert!(xml.len() > 300_000);
-        assert!(Document::parse_str(&xml).is_ok());
+        assert!(Document::parse_str(&xml, crate::test_limits()).is_ok());
     }
 
     #[test]
     fn largest_real_fixture_parses_with_the_defaults() {
         let xml = test_fixtures::read_to_string("subtitles/imsc1-backgroundcolor-rgba-001.ttml");
-        assert!(Document::parse_str(&xml).is_ok());
+        assert!(Document::parse_str(&xml, crate::test_limits()).is_ok());
     }
 }

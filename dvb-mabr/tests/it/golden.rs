@@ -32,8 +32,11 @@ fn fixture(name: &str) -> String {
 
 #[test]
 fn server_fixture_matches_golden() {
-    let parsed = MulticastServerConfiguration::parse_str(&fixture("annex-c1-server-config.xml"))
-        .expect("parse");
+    let parsed = MulticastServerConfiguration::parse_str(
+        &fixture("annex-c1-server-config.xml"),
+        crate::test_limits(),
+    )
+    .expect("parse");
     check("annex-c1.parse.txt", &format!("{parsed:#?}\n"));
     check("annex-c1.xml", &parsed.to_xml().expect("render"));
 }
@@ -44,7 +47,8 @@ fn gateway_fixtures_match_golden() {
         ("annex-c2-gateway-bootstrap.xml", "annex-c2"),
         ("annex-c3-gateway-config.xml", "annex-c3"),
     ] {
-        let parsed = MulticastGatewayConfiguration::parse_str(&fixture(file)).expect("parse");
+        let parsed = MulticastGatewayConfiguration::parse_str(&fixture(file), crate::test_limits())
+            .expect("parse");
         check(&format!("{stem}.parse.txt"), &format!("{parsed:#?}\n"));
         check(&format!("{stem}.xml"), &parsed.to_xml().expect("render"));
     }
@@ -59,7 +63,8 @@ fn specials_document_matches_golden() {
     <PresentationManifestLocator manifestId="m1" contentType="application/dash+xml">https://x/?a=1&amp;b=&lt;2&gt; &quot;q&quot; 'z'</PresentationManifestLocator>
   </MulticastSession>
 </MulticastGatewayConfiguration>"#;
-    let parsed = MulticastGatewayConfiguration::parse_str(xml).expect("parse");
+    let parsed =
+        MulticastGatewayConfiguration::parse_str(xml, crate::test_limits()).expect("parse");
     check("specials.parse.txt", &format!("{parsed:#?}\n"));
     check("specials.xml", &parsed.to_xml().expect("render"));
 }

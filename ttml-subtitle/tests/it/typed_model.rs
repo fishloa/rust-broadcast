@@ -120,7 +120,7 @@ fn comprehensive() -> Document {
   </body>
 </tt>"#
     );
-    Document::parse_str(&xml).unwrap_or_else(|e| panic!("parse: {e}"))
+    Document::parse_str(&xml, crate::test_limits()).unwrap_or_else(|e| panic!("parse: {e}"))
 }
 
 fn title_of(children: &[MetadataChild]) -> Option<&str> {

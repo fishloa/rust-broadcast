@@ -3,22 +3,28 @@
 //! Usage: `cargo run -p ttml-subtitle --example parse_document`
 
 use broadcast_common::bounded::{Limit, read_file_bounded_string};
+use broadcast_common::xml_chars::XmlLimits;
 
 use ttml_subtitle::Document;
 
-/// A whole TTML document, bounded by the ceiling the XML reader accepts for
-/// any document this crate parses.
-const DOCUMENT_LIMIT: Limit = Limit::new(
-    "TTML document",
-    broadcast_common::xml_chars::MAX_XML_BYTES as u64,
-);
+const MAX_DOCUMENT_BYTES: usize = 64 << 20;
+
+const DOCUMENT_LIMIT: Limit = Limit::new("TTML document", MAX_DOCUMENT_BYTES as u64);
+
+const XML_LIMITS: XmlLimits = XmlLimits {
+    max_bytes: MAX_DOCUMENT_BYTES,
+    max_depth: 128,
+    max_elements: 2_000_000,
+    max_attribute_bytes: 64 * 1024,
+    max_attributes: 256,
+};
 
 fn main() {
     let fixture = test_fixtures::path("subtitles/imsc1-document-example-822.ttml");
 
     let xml = read_file_bounded_string(&fixture, DOCUMENT_LIMIT).expect("failed to read fixture");
 
-    let doc = Document::parse_str(&xml).expect("failed to parse document");
+    let doc = Document::parse_str(&xml, XML_LIMITS).expect("failed to parse document");
 
     println!("Document language: {:?}", doc.tt.xml_lang);
     println!("Profile: {:?}", doc.tt.ttp_profile);

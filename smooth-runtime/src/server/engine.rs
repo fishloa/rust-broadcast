@@ -1368,7 +1368,8 @@ mod tests {
         );
         match response {
             EgressResponse::Ready { body, .. } => {
-                SmoothManifest::parse(&body).expect("manifest parses")
+                SmoothManifest::parse(&body, test_harness::limits::smooth_xml())
+                    .expect("manifest parses")
             }
             other => panic!("expected a rendered manifest, got {other:?}"),
         }
@@ -1986,7 +1987,8 @@ mod tests {
         ) else {
             panic!("manifest renders");
         };
-        let parsed = SmoothManifest::parse(&body).expect("manifest parses");
+        let parsed = SmoothManifest::parse(&body, test_harness::limits::smooth_xml())
+            .expect("manifest parses");
         assert_eq!(parsed.to_xml().expect("manifest renders"), body);
     }
 

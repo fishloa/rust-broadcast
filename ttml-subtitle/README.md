@@ -49,7 +49,16 @@ packagers, QC tools and converters that need the model rather than a rendering.
 ## Quick start
 
 ```rust
+use broadcast_common::xml_chars::XmlLimits;
 use ttml_subtitle::Document;
+
+let limits = XmlLimits {
+    max_bytes: 64 << 20,
+    max_depth: 128,
+    max_elements: 2_000_000,
+    max_attribute_bytes: 64 * 1024,
+    max_attributes: 256,
+};
 
 let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <tt xml:lang="en" xmlns="http://www.w3.org/ns/ttml"
@@ -58,7 +67,7 @@ let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
   <body><div><p begin="0s" end="5s">Hello</p></div></body>
 </tt>"#;
 
-let doc = Document::parse_str(xml).unwrap();
+let doc = Document::parse_str(xml, limits).unwrap();
 let body = doc.tt.body.as_ref().unwrap();
 assert_eq!(body.divs[0].paragraphs[0].begin.as_deref(), Some("0s"));
 ```
@@ -134,14 +143,23 @@ parsed input) will serialize and re-parse to an equal document. This is tested b
 ## Profile Validation
 
 ```rust
+use broadcast_common::xml_chars::XmlLimits;
 use ttml_subtitle::{Document, validation::{Validator, Profile, ImscVersion}};
+
+let limits = XmlLimits {
+    max_bytes: 64 << 20,
+    max_depth: 128,
+    max_elements: 2_000_000,
+    max_attribute_bytes: 64 * 1024,
+    max_attributes: 256,
+};
 
 # let xml = r#"<tt xml:lang="en" xmlns="http://www.w3.org/ns/ttml"
 #    xmlns:ttp="http://www.w3.org/ns/ttml#parameter"
 #    ttp:contentProfiles="http://www.w3.org/ns/ttml/profile/imsc1.1/text">
 #   <body><div><p begin="0s" end="5s">Hello</p></div></body>
 # </tt>"#;
-let doc = Document::parse_str(xml).unwrap();
+let doc = Document::parse_str(xml, limits).unwrap();
 
 let validator = Validator::new(Profile::Text, ImscVersion::V1_1);
 let result = validator.validate(&doc);

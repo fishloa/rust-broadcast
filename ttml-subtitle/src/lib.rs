@@ -23,10 +23,6 @@ pub use document::{
     ResourcesElement, SetElement, SourceElement, SpanElement, StyleAttributes, StyleElement,
     StylingElement, TtElement, XmlDeclaration,
 };
-#[cfg(feature = "std")]
-pub use document::{
-    MAX_TTML_ATTRIBUTE_BYTES, MAX_TTML_BYTES, MAX_TTML_DEPTH, MAX_TTML_ELEMENTS, default_limits,
-};
 pub use error::{Error, Result};
 #[cfg(feature = "std")]
 pub use foreign::{ForeignAttribute, UnknownElement, UnknownNode};
@@ -38,6 +34,6 @@ pub use validation::{ImscVersion, Profile, ValidationError, ValidationResult, Va
 ///
 /// This is a convenience wrapper around [`Document::parse_str`].
 #[cfg(feature = "std")]
-pub fn parse(xml: &str) -> Result<Document> {
-    Document::parse_str(xml)
+pub fn parse(xml: &str, limits: broadcast_common::xml_chars::XmlLimits) -> Result<Document> {
+    Document::parse_str(xml, limits)
 }

@@ -22,7 +22,8 @@ fn read_fixture(name: &str) -> String {
 #[test]
 fn server_config_round_trips() {
     let xml = read_fixture("annex-c1-server-config.xml");
-    let parsed = MulticastServerConfiguration::parse_str(&xml).expect("parse fixture 1");
+    let parsed = MulticastServerConfiguration::parse_str(&xml, crate::test_limits())
+        .expect("parse fixture 1");
 
     // Sanity: the fixture actually exercises the model, so a stubbed-out
     // parser (e.g. one that returns empty Vecs) would fail these asserts.
@@ -51,8 +52,8 @@ fn server_config_round_trips() {
     assert!(parsed.reporting.is_some());
 
     let xml2 = parsed.to_xml().expect("render");
-    let reparsed =
-        MulticastServerConfiguration::parse_str(&xml2).expect("parse serialized fixture 1");
+    let reparsed = MulticastServerConfiguration::parse_str(&xml2, crate::test_limits())
+        .expect("parse serialized fixture 1");
     assert_eq!(parsed, reparsed, "round-trip changed the parsed document");
 
     // Mutation-bites: changing a field must change the serialized output
@@ -65,7 +66,8 @@ fn server_config_round_trips() {
 #[test]
 fn gateway_bootstrap_round_trips() {
     let xml = read_fixture("annex-c2-gateway-bootstrap.xml");
-    let parsed = MulticastGatewayConfiguration::parse_str(&xml).expect("parse fixture 2");
+    let parsed = MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits())
+        .expect("parse fixture 2");
 
     assert_eq!(parsed.schema_version, 2);
     assert_eq!(parsed.gateway_config_transport_sessions.len(), 2);
@@ -79,8 +81,8 @@ fn gateway_bootstrap_round_trips() {
     assert!(ts.object_carousel.is_some());
 
     let xml2 = parsed.to_xml().expect("render");
-    let reparsed =
-        MulticastGatewayConfiguration::parse_str(&xml2).expect("parse serialized fixture 2");
+    let reparsed = MulticastGatewayConfiguration::parse_str(&xml2, crate::test_limits())
+        .expect("parse serialized fixture 2");
     assert_eq!(parsed, reparsed, "round-trip changed the parsed document");
 
     let mut mutated = parsed.clone();
@@ -93,7 +95,8 @@ fn gateway_bootstrap_round_trips() {
 #[test]
 fn full_gateway_config_round_trips() {
     let xml = read_fixture("annex-c3-gateway-config.xml");
-    let parsed = MulticastGatewayConfiguration::parse_str(&xml).expect("parse fixture 3");
+    let parsed = MulticastGatewayConfiguration::parse_str(&xml, crate::test_limits())
+        .expect("parse fixture 3");
 
     assert_eq!(parsed.sessions.len(), 2);
     assert!(parsed.valid_until.is_some());
@@ -116,8 +119,8 @@ fn full_gateway_config_round_trips() {
     assert!(parsed.reporting.is_some());
 
     let xml2 = parsed.to_xml().expect("render");
-    let reparsed =
-        MulticastGatewayConfiguration::parse_str(&xml2).expect("parse serialized fixture 3");
+    let reparsed = MulticastGatewayConfiguration::parse_str(&xml2, crate::test_limits())
+        .expect("parse serialized fixture 3");
     assert_eq!(parsed, reparsed, "round-trip changed the parsed document");
 
     let mut mutated = parsed.clone();

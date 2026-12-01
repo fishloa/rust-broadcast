@@ -2040,6 +2040,20 @@ fn rtcp_well_formed(bytes: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_timestamp_exactly_half_the_clock_ahead_unwraps_forward() {
+        let half = 1u32 << 31;
+        assert_eq!(
+            unwrap_ts(Some(5), 5u32.wrapping_add(half)),
+            5 + u64::from(half)
+        );
+        assert_eq!(
+            unwrap_ts(Some(5 + u64::from(half)), 5),
+            5 + (1u64 << 32),
+            "half the clock behind the extended value is the next lap"
+        );
+    }
     fn timescale(value: u32) -> Timescale {
         Timescale::try_new(value).expect("a non-zero timescale")
     }

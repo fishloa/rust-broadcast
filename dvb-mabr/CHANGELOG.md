@@ -6,6 +6,7 @@ All notable changes to dvb-mabr will be documented in this file.
 
 ### Breaking
 
+- `MulticastServerConfiguration::parse_str` and `MulticastGatewayConfiguration::parse_str` take the caller's `XmlLimits`; `parse_str_with_limits` and `default_limits` are deleted (#4489).
 - The wire-format contract types now come from `broadcast-core`.
 - `Error::TooLarge` carries `broadcast_core::error::LimitExceeded` (`what` is the bound name) instead of `{ limit: XmlLimit, max }`.
 
