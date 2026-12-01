@@ -446,10 +446,13 @@ fn an_item_construction_chain_resolves_once_within_the_range_bound() {
 }
 
 /// Empty `mdat` headers following one `moof` whose run no `mdat` covers.
+#[cfg(feature = "scan-counters")]
 const EMPTY_MDATS: usize = 100_000;
 /// The caller's bound on `mdat` ranges kept for one fragment.
+#[cfg(feature = "scan-counters")]
 const MDAT_RANGE_CAP: u32 = 16;
 
+#[cfg(feature = "scan-counters")]
 fn empty_mdats_after_an_uncovered_moof() -> Vec<u8> {
     let (head, track_id) = fragmented_head();
     let mut bytes = head;
@@ -460,6 +463,7 @@ fn empty_mdats_after_an_uncovered_moof() -> Vec<u8> {
     bytes
 }
 
+#[cfg(feature = "scan-counters")]
 #[test]
 fn an_uncovered_moof_is_resolved_once_per_new_mdat_up_to_the_callers_cap() {
     let bytes = empty_mdats_after_an_uncovered_moof();
