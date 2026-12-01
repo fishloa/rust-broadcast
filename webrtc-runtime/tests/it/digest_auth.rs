@@ -48,7 +48,7 @@ fn digest_verifier() -> Verifier {
 }
 
 fn config(credentials: Credentials) -> WebRtcClientConfig {
-    WebRtcClientConfig::new(endpoint()).with_credentials(credentials)
+    WebRtcClientConfig::new(endpoint(), crate::AUTH_BOUNDS).with_credentials(credentials)
 }
 
 fn authorization(req: &HttpRequest) -> Option<String> {
@@ -102,13 +102,21 @@ fn replay_of(event: Option<Event>) -> HttpRequest {
     }
 }
 
+fn challenge_for(verifier: &Verifier, req: &HttpRequest) -> String {
+    match authorization(req) {
+        Some(_) => format!("{}, stale=true", verifier.challenge()),
+        None => verifier.challenge(),
+    }
+}
+
 /// Answer `req` the way a Digest server does: `401` with `verifier`'s
-/// challenge unless it already verifies.
+/// challenge (`stale=true` for a request whose nonce it no longer knows, RFC
+/// 7616 §3.3) unless it already verifies.
 fn serve(client: &mut WhipClient, verifier: &Verifier, req: &HttpRequest) -> HttpRequest {
     assert_ne!(verify(verifier, req), AuthResult::Ok, "{req:?}");
     let replay = replay_of(
         client
-            .on_response(unauthorized(&verifier.challenge()))
+            .on_response(unauthorized(&challenge_for(verifier, req)))
             .expect("the Digest challenge is answered"),
     );
     assert_eq!(replay.method, req.method);
@@ -252,7 +260,7 @@ fn a_second_401_after_the_replay_is_a_typed_error() {
         &webrtc_runtime::session::client::State::Idle
     );
 
-    let mut anonymous = WhipClient::new(WebRtcClientConfig::new(endpoint()));
+    let mut anonymous = WhipClient::new(WebRtcClientConfig::new(endpoint(), crate::AUTH_BOUNDS));
     anonymous.offer(SDP_OFFER.to_vec()).expect("offer");
     assert_eq!(
         anonymous
@@ -326,4 +334,59 @@ fn basic_and_bearer_are_pre_emptive() {
         let delete = client.terminate().expect("DELETE");
         assert_eq!(authorization(&delete).as_deref(), Some(expected));
     }
+}
+
+/// The shared `AuthState` policy decides every replay: a quoted `stale="true"`
+/// re-challenge of a request that carried credentials is answered once, a
+/// plain re-challenge of it is a rejection, and the caller's cap bounds the
+/// replays of one request.
+#[test]
+fn replay_policy_is_the_shared_auth_state_policy() {
+    let server = digest_verifier();
+    let stale_cases = [
+        (format!("{}, stale=true", server.challenge()), true),
+        (format!("{}, stale=\"true\"", server.challenge()), true),
+        (format!("{}, stale=false", server.challenge()), false),
+        (server.challenge(), false),
+    ];
+    for (challenge, replayed) in stale_cases {
+        let mut client = WhipClient::new(config(digest()));
+        client.offer(SDP_OFFER.to_vec()).expect("offer");
+        replay_of(
+            client
+                .on_response(unauthorized(&server.challenge()))
+                .expect("answered"),
+        );
+        client.on_response(created(SESSION)).expect("201");
+        client.flush_candidates(CANDIDATE.to_vec()).expect("PATCH");
+        let outcome = client.on_response(unauthorized(&challenge));
+        assert_eq!(outcome.is_ok(), replayed, "{challenge}: {outcome:?}");
+        if let Ok(event) = outcome {
+            replay_of(event);
+            assert_eq!(
+                client
+                    .on_response(unauthorized(&format!("{}, stale=true", server.challenge())))
+                    .unwrap_err(),
+                Error::Unauthorized {
+                    cause: AuthFailure::Rejected
+                }
+            );
+        }
+    }
+
+    let bounds = webrtc_runtime::AuthBounds {
+        max_replays: 0,
+        ..crate::AUTH_BOUNDS
+    };
+    let mut client =
+        WhipClient::new(WebRtcClientConfig::new(endpoint(), bounds).with_credentials(digest()));
+    client.offer(SDP_OFFER.to_vec()).expect("offer");
+    assert_eq!(
+        client
+            .on_response(unauthorized(&server.challenge()))
+            .unwrap_err(),
+        Error::Unauthorized {
+            cause: AuthFailure::Rejected
+        }
+    );
 }
