@@ -3939,11 +3939,12 @@ impl Reader {
                 &mut copied_bytes,
                 external,
             )?;
-            if !external && let Some(total) = self.config.total_len {
-                if let Some(first) = ranges.iter().position(|range| range.end > total) {
-                    ranges.truncate(first);
-                    cut = true;
-                }
+            if !external
+                && let Some(total) = self.config.total_len
+                && let Some(first) = ranges.iter().position(|range| range.end > total)
+            {
+                ranges.truncate(first);
+                cut = true;
             }
             if cut && !partial {
                 return Err(Error::InvalidInput(
@@ -4106,7 +4107,9 @@ impl Reader {
             let mut sample = sample;
             sample.offset = sample.offset.saturating_add(base);
             sample.location = data_reference_location(bases, sample.description_index);
-            if Self::lies_outside_file(total_len, &sample) {
+            if bases.contains(&DataReferenceBase::External)
+                && Self::lies_outside_file(total_len, &sample)
+            {
                 if !tolerated {
                     return Err(Error::InvalidInput(
                         "a sample of this file lies beyond the end of the input",
