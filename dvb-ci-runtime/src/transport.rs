@@ -39,15 +39,26 @@ fn parse_sb(bytes: &[u8]) -> Option<(u8, SbValue)> {
     Some((body[0], SbValue(body[1])))
 }
 
-/// Conventional host poll interval (implementation-chosen; §A.4 mandates only
-/// "poll regularly").
-pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(100);
-/// Conventional reply timeout for an expected `R_TPDU` (the §A.4 Figure 6/7
-/// "Timeout" arc; value implementation-chosen).
-pub const DEFAULT_REPLY_TIMEOUT: Duration = Duration::from_millis(1000);
-/// Number of `Create_T_C` attempts (the first plus retries) made before
-/// [`TransportError::SetupTimeout`] is reported (implementation-chosen).
-pub const MAX_SETUP_ATTEMPTS: u8 = 5;
+/// The numbers a [`Transport`] runs on, all chosen by the caller: EN 50221 §A.4 mandates only
+/// that the host "poll regularly" and fixes no timeout, retry count or queue depth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TransportBounds {
+    /// Interval between host polls of the module.
+    pub poll_interval: Duration,
+    /// How long an expected `R_TPDU` is waited for (the §A.4 Figure 6/7 "Timeout" arc).
+    pub reply_timeout: Duration,
+    /// Number of `Create_T_C` attempts (the first plus retries) made before
+    /// [`TransportError::SetupTimeout`] is reported.
+    pub max_setup_attempts: u8,
+    /// Cap on a single chained-fragment reassembly (`Transport::on_data`): EN 50221 bounds
+    /// neither how many `T_Data_More` fragments may precede a `T_Data_Last` nor their total,
+    /// and an unbounded accumulator lets a stuck or hostile module grow host memory.
+    pub max_reassembly_len: usize,
+    /// Cap on [`Transport::send_spdu`]'s queue depth. The link sends one queued block per module
+    /// turn (§A.4 half-duplex, issue #337), so a caller enqueueing faster than that drains would
+    /// otherwise grow the queue without limit.
+    pub max_outbound_queue: usize,
+}
 
 /// Transport connection state (EN 50221 §A.4, Figures 6/7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,20 +111,27 @@ pub enum TransportError {
     /// A frame could not be parsed as an `R_TPDU`.
     #[error("malformed R_TPDU")]
     Malformed,
-    /// A chained `T_Data_More*` reassembly exceeded [`MAX_REASSEMBLY_LEN`]
+    /// A chained `T_Data_More*` reassembly exceeded the caller's
+    /// [`TransportBounds::max_reassembly_len`]
     /// without a terminating `T_Data_Last` — the partial reassembly is
     /// dropped rather than retained (a well-behaved module chains a bounded
     /// number of fragments; this guards a stuck or hostile one from growing
     /// host memory without limit).
-    #[error("chained TPDU reassembly exceeded {MAX_REASSEMBLY_LEN} bytes without a T_Data_Last")]
-    ReassemblyOverflow,
-    /// [`Transport::send_spdu`] was called with [`MAX_OUTBOUND_QUEUE`] SPDUs
+    #[error("chained TPDU reassembly exceeded {max} bytes without a T_Data_Last")]
+    ReassemblyOverflow {
+        /// The reassembly cap that was exceeded.
+        max: usize,
+    },
+    /// [`Transport::send_spdu`] was called with [`TransportBounds::max_outbound_queue`] SPDUs
     /// already queued — the caller is producing faster than the half-duplex
     /// link can drain (one block per module turn); queueing further would
     /// grow unboundedly. The new SPDU is dropped; the caller should retry
     /// once earlier sends have drained.
-    #[error("outbound queue is full ({MAX_OUTBOUND_QUEUE} SPDUs already queued)")]
-    OutboundQueueFull,
+    #[error("outbound queue is full ({max} SPDUs already queued)")]
+    OutboundQueueFull {
+        /// The queue depth cap that was reached.
+        max: usize,
+    },
     /// [`Transport::send_spdu`] was called with an SPDU longer than
     /// [`MAX_SPDU_LEN`] — it cannot be wrapped in a single `T_Data_Last`
     /// `CommandTpdu` (`length_field`'s own max encodable value). Previously
@@ -128,20 +146,6 @@ pub enum TransportError {
     },
 }
 
-/// Defensive cap on a single chained-fragment reassembly (`Transport::on_data`).
-/// Not a spec limit — EN 50221 places no bound on how many `T_Data_More`
-/// fragments may precede a `T_Data_Last` — but an unbounded accumulator lets
-/// a stuck or hostile module grow host memory without limit; 2 MiB is far
-/// beyond any legitimate CI application object this transport carries
-/// (`dvb-ci`'s own largest length-prefixed objects top out at 65535 bytes).
-pub const MAX_REASSEMBLY_LEN: usize = 2 * 1024 * 1024;
-
-/// Defensive cap on [`Transport::send_spdu`]'s queue depth. The link sends
-/// one queued block per module turn (§A.4 half-duplex, issue #337), so a
-/// caller enqueueing faster than that drains would otherwise grow the queue
-/// without limit.
-pub const MAX_OUTBOUND_QUEUE: usize = 64;
-
 /// Largest SPDU [`Transport::send_spdu`] can wrap in one `T_Data_Last`
 /// `CommandTpdu`: `length_field`'s own max encodable value (65535, EN 50221
 /// Table 1) minus the 1-byte `t_c_id` that shares the length-prefixed span.
@@ -153,8 +157,7 @@ pub struct Transport {
     tcid: u8,
     state: TcState,
     reassembly: Vec<u8>,
-    poll_interval: Duration,
-    reply_timeout: Duration,
+    bounds: TransportBounds,
     setup_attempts: u8,
     /// Time accumulated since the last poll (drives the poll cadence).
     since_poll: Duration,
@@ -170,37 +173,20 @@ pub struct Transport {
     outbound: VecDeque<Vec<u8>>,
 }
 
-impl Default for Transport {
-    fn default() -> Self {
-        Self::new(1)
-    }
-}
-
 impl Transport {
-    /// New transport for `tcid` with default timings.
+    /// New transport for `tcid` running on the caller's `bounds`.
     #[must_use]
-    pub fn new(tcid: u8) -> Self {
+    pub fn new(tcid: u8, bounds: TransportBounds) -> Self {
         Self {
             tcid,
             state: TcState::Idle,
             reassembly: Vec::new(),
-            poll_interval: DEFAULT_POLL_INTERVAL,
-            reply_timeout: DEFAULT_REPLY_TIMEOUT,
+            bounds,
             setup_attempts: 0,
             since_poll: Duration::ZERO,
             awaiting: None,
             outbound: VecDeque::new(),
         }
-    }
-
-    /// Override the poll interval and the reply timeout (EN 50221 fixes
-    /// neither; the defaults are [`DEFAULT_POLL_INTERVAL`] and
-    /// [`DEFAULT_REPLY_TIMEOUT`]).
-    #[must_use]
-    pub fn with_timing(mut self, poll_interval: Duration, reply_timeout: Duration) -> Self {
-        self.poll_interval = poll_interval;
-        self.reply_timeout = reply_timeout;
-        self
     }
 
     /// Current connection state.
@@ -249,7 +235,7 @@ impl Transport {
                 obj.try_to_bytes()
                     .expect("Create_T_C is a fixed 5-byte TPDU, serialization cannot fail"),
             ],
-            timer: Some(self.reply_timeout),
+            timer: Some(self.bounds.reply_timeout),
             ..Out::default()
         }
     }
@@ -272,9 +258,11 @@ impl Transport {
         }
         // r10-W-17: cap queue depth so a caller producing faster than the
         // half-duplex link drains cannot grow it without limit.
-        if self.outbound.len() >= MAX_OUTBOUND_QUEUE {
+        if self.outbound.len() >= self.bounds.max_outbound_queue {
             return Out {
-                error: Some(TransportError::OutboundQueueFull),
+                error: Some(TransportError::OutboundQueueFull {
+                    max: self.bounds.max_outbound_queue,
+                }),
                 ..Out::default()
             };
         }
@@ -294,7 +282,7 @@ impl Transport {
                 self.since_poll = Duration::ZERO;
                 Out {
                     writes: vec![self.cmd(tags::DATA_LAST, &spdu)],
-                    timer: Some(self.poll_interval),
+                    timer: Some(self.bounds.poll_interval),
                     ..Out::default()
                 }
             }
@@ -310,8 +298,8 @@ impl Transport {
             TcState::Creating => {
                 if let Some(w) = self.awaiting.as_mut() {
                     *w += elapsed;
-                    if *w >= self.reply_timeout {
-                        if self.setup_attempts < MAX_SETUP_ATTEMPTS {
+                    if *w >= self.bounds.reply_timeout {
+                        if self.setup_attempts < self.bounds.max_setup_attempts {
                             self.setup_attempts += 1;
                             return self.create();
                         }
@@ -329,7 +317,7 @@ impl Transport {
                     }
                 }
                 Out {
-                    timer: Some(self.reply_timeout),
+                    timer: Some(self.bounds.reply_timeout),
                     ..Out::default()
                 }
             }
@@ -345,22 +333,22 @@ impl Transport {
                 // sending a fresh poll on top of a still-outstanding one.
                 if let Some(w) = self.awaiting.as_mut() {
                     *w += elapsed;
-                    if *w >= self.reply_timeout {
+                    if *w >= self.bounds.reply_timeout {
                         self.awaiting = None;
                         self.reassembly.clear();
                         return Out {
                             error: Some(TransportError::ReplyTimeout),
-                            timer: Some(self.poll_interval),
+                            timer: Some(self.bounds.poll_interval),
                             ..Out::default()
                         };
                     }
                     return Out {
-                        timer: Some(self.reply_timeout - *w),
+                        timer: Some(self.bounds.reply_timeout - *w),
                         ..Out::default()
                     };
                 }
                 self.since_poll += elapsed;
-                if self.since_poll >= self.poll_interval {
+                if self.since_poll >= self.bounds.poll_interval {
                     self.since_poll = Duration::ZERO;
                     // A queued data block goes out in preference to an empty poll.
                     if !self.outbound.is_empty() {
@@ -369,12 +357,12 @@ impl Transport {
                     self.awaiting = Some(Duration::ZERO);
                     Out {
                         writes: vec![self.poll_frame()],
-                        timer: Some(self.poll_interval),
+                        timer: Some(self.bounds.poll_interval),
                         ..Out::default()
                     }
                 } else {
                     Out {
-                        timer: Some(self.poll_interval - self.since_poll),
+                        timer: Some(self.bounds.poll_interval - self.since_poll),
                         ..Out::default()
                     }
                 }
@@ -462,7 +450,7 @@ impl Transport {
             }
             self.since_poll = Duration::ZERO;
             Out {
-                timer: Some(self.poll_interval),
+                timer: Some(self.bounds.poll_interval),
                 ..Out::default()
             }
         }
@@ -477,13 +465,15 @@ impl Transport {
             return self.wrong_tcid(r.t_c_id);
         }
         self.reassembly.extend_from_slice(r.data);
-        if self.reassembly.len() > MAX_REASSEMBLY_LEN {
+        if self.reassembly.len() > self.bounds.max_reassembly_len {
             // r10-W-17: EN 50221 places no bound on the number of chained
             // `T_Data_More` fragments — without this cap a stuck or hostile
             // module could grow host memory without limit.
             self.reassembly.clear();
             return Out {
-                error: Some(TransportError::ReassemblyOverflow),
+                error: Some(TransportError::ReassemblyOverflow {
+                    max: self.bounds.max_reassembly_len,
+                }),
                 ..Out::default()
             };
         }
@@ -512,6 +502,7 @@ impl Transport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::*;
     use dvb_ci::tpdu::SbValue;
 
     /// Build an R_TPDU frame (module→host) for tests.
@@ -527,7 +518,7 @@ mod tests {
 
     #[test]
     fn init_sends_create_tc_and_arms_timeout() {
-        let mut t = Transport::new(1);
+        let mut t = Transport::new(1, TRANSPORT);
         let out = t.init();
         assert_eq!(out.writes, vec![vec![tags::CREATE_T_C, 0x01, 0x01]]);
         assert_eq!(t.state(), TcState::Creating);
@@ -536,7 +527,7 @@ mod tests {
 
     #[test]
     fn setup_times_out_to_idle() {
-        let mut t = Transport::new(1);
+        let mut t = Transport::new(1, TRANSPORT);
         t.init();
         let out = tick_through_setup_attempts(&mut t, DEFAULT_REPLY_TIMEOUT);
         assert_eq!(out.error, Some(TransportError::SetupTimeout));
@@ -545,7 +536,7 @@ mod tests {
 
     #[test]
     fn reply_activates_then_polls_on_interval() {
-        let mut t = Transport::new(1);
+        let mut t = Transport::new(1, TRANSPORT);
         t.init();
         let out = t.on_frame(&[tags::C_T_C_REPLY, 0x01, 0x01]);
         assert_eq!(t.state(), TcState::Active);
@@ -560,7 +551,7 @@ mod tests {
 
     #[test]
     fn reassembles_more_then_last_into_one_spdu() {
-        let mut t = Transport::new(1);
+        let mut t = Transport::new(1, TRANSPORT);
         t.init();
         t.on_frame(&[tags::C_T_C_REPLY, 0x01, 0x01]);
         // MORE: partial data, solicits RCV
@@ -574,7 +565,7 @@ mod tests {
 
     #[test]
     fn data_available_triggers_rcv() {
-        let mut t = Transport::new(1);
+        let mut t = Transport::new(1, TRANSPORT);
         t.init();
         t.on_frame(&[tags::C_T_C_REPLY, 0x01, 0x01]);
         // LAST with DA set → host must RCV the next queued message.
@@ -588,7 +579,7 @@ mod tests {
         // #337: a real CAM drops a second T_Data_Last sent before it answers the
         // first. Two send_spdu in one turn must emit only ONE write; the second
         // goes out after the module's T_SB.
-        let mut t = Transport::new(1);
+        let mut t = Transport::new(1, TRANSPORT);
         t.init();
         t.on_frame(&[tags::C_T_C_REPLY, 0x01, 0x01]);
 
@@ -625,7 +616,7 @@ mod tests {
     /// a fresh poll regardless of `awaiting`.
     #[test]
     fn active_tick_does_not_poll_while_a_c_tpdu_is_in_flight() {
-        let mut t = Transport::new(1);
+        let mut t = Transport::new(1, TRANSPORT);
         t.init();
         t.on_frame(&[tags::C_T_C_REPLY, 0x01, 0x01]);
         // Send a data block: awaiting becomes Some, no reply yet.
@@ -653,7 +644,7 @@ mod tests {
     /// one).
     #[test]
     fn active_reply_timeout_surfaces_error_and_clears_awaiting() {
-        let mut t = Transport::new(1);
+        let mut t = Transport::new(1, TRANSPORT);
         t.init();
         t.on_frame(&[tags::C_T_C_REPLY, 0x01, 0x01]);
         t.send_spdu(&[0xAA]);
@@ -669,7 +660,7 @@ mod tests {
 
     #[test]
     fn wrong_tcid_is_flagged() {
-        let mut t = Transport::new(1);
+        let mut t = Transport::new(1, TRANSPORT);
         t.init();
         let o = t.on_frame(&[tags::C_T_C_REPLY, 0x01, 0x09]);
         assert_eq!(
@@ -686,7 +677,7 @@ mod tests {
     /// where it used to reach a `.expect()` and panic.
     #[test]
     fn send_spdu_rejects_an_oversized_spdu_instead_of_panicking() {
-        let mut t = Transport::new(1);
+        let mut t = Transport::new(1, TRANSPORT);
         t.init();
         t.on_frame(&[tags::C_T_C_REPLY, 0x01, 0x01]);
 
@@ -710,7 +701,7 @@ mod tests {
     /// contaminate the NEXT chain's data with stale bytes.
     #[test]
     fn reassembly_is_cleared_on_a_malformed_frame_mid_chain() {
-        let mut t = Transport::new(1);
+        let mut t = Transport::new(1, TRANSPORT);
         t.init();
         t.on_frame(&[tags::C_T_C_REPLY, 0x01, 0x01]);
 
@@ -738,7 +729,7 @@ mod tests {
     /// hostile module could otherwise exhaust host memory.
     #[test]
     fn reassembly_overflow_is_rejected_and_cleared() {
-        let mut t = Transport::new(1);
+        let mut t = Transport::new(1, TRANSPORT);
         t.init();
         t.on_frame(&[tags::C_T_C_REPLY, 0x01, 0x01]);
 
@@ -764,7 +755,12 @@ mod tests {
         for _ in 0..40 {
             let out = t.on_frame(&frame);
             if let Some(err) = out.error {
-                assert_eq!(err, TransportError::ReassemblyOverflow);
+                assert_eq!(
+                    err,
+                    TransportError::ReassemblyOverflow {
+                        max: MAX_REASSEMBLY_LEN
+                    }
+                );
                 overflowed = true;
                 break;
             }
@@ -781,7 +777,7 @@ mod tests {
     /// drains.
     #[test]
     fn send_spdu_rejects_once_the_outbound_queue_is_full() {
-        let mut t = Transport::new(1);
+        let mut t = Transport::new(1, TRANSPORT);
         t.init();
         t.on_frame(&[tags::C_T_C_REPLY, 0x01, 0x01]);
 
@@ -795,7 +791,12 @@ mod tests {
         assert_eq!(t.outbound.len(), MAX_OUTBOUND_QUEUE);
 
         let full = t.send_spdu(&[0x00]);
-        assert_eq!(full.error, Some(TransportError::OutboundQueueFull));
+        assert_eq!(
+            full.error,
+            Some(TransportError::OutboundQueueFull {
+                max: MAX_OUTBOUND_QUEUE
+            })
+        );
         assert_eq!(
             t.outbound.len(),
             MAX_OUTBOUND_QUEUE,
@@ -808,7 +809,7 @@ mod tests {
     /// re-established connection.
     #[test]
     fn outbound_queue_is_cleared_on_setup_timeout() {
-        let mut t = Transport::new(1);
+        let mut t = Transport::new(1, TRANSPORT);
         t.init();
         t.on_frame(&[tags::C_T_C_REPLY, 0x01, 0x01]);
         t.send_spdu(&[0xAA]); // in flight
@@ -834,7 +835,7 @@ mod tests {
     /// two extra length bytes.
     #[test]
     fn captured_long_form_r_tpdu_yields_the_spdu_intact() {
-        let mut t = Transport::new(1);
+        let mut t = Transport::new(1, TRANSPORT);
         t.init();
         t.on_frame(&[tags::C_T_C_REPLY, 0x01, 0x01]);
         let frame = [
@@ -855,7 +856,7 @@ mod tests {
     /// fixed `frame[3..]` offset read the length octets as the status.
     #[test]
     fn long_form_c_t_c_reply_and_status_still_drive_the_link() {
-        let mut t = Transport::new(1);
+        let mut t = Transport::new(1, TRANSPORT);
         t.init();
         let out = t.on_frame(&[
             tags::C_T_C_REPLY,
@@ -878,7 +879,14 @@ mod tests {
     fn with_timing_overrides_reply_timeout_and_poll_interval() {
         let reply = Duration::from_millis(7);
         let poll = Duration::from_millis(3);
-        let mut t = Transport::new(1).with_timing(poll, reply);
+        let mut t = Transport::new(
+            1,
+            TransportBounds {
+                poll_interval: poll,
+                reply_timeout: reply,
+                ..TRANSPORT
+            },
+        );
         assert_eq!(t.init().timer, Some(reply));
         let out = tick_through_setup_attempts(&mut t, reply);
         assert_eq!(out.error, Some(TransportError::SetupTimeout));
@@ -895,7 +903,7 @@ mod tests {
 
     #[test]
     fn reply_timeout_discards_a_partial_chain() {
-        let mut t = Transport::new(1);
+        let mut t = Transport::new(1, TRANSPORT);
         t.init();
         t.on_frame(&[tags::C_T_C_REPLY, 0x01, 0x01, tags::SB, 0x02, 0x01, 0x00]);
         assert_eq!(t.state(), TcState::Active);
@@ -920,7 +928,7 @@ mod tests {
     /// longer one is refused.
     #[test]
     fn an_spdu_exactly_at_the_maximum_is_carried() {
-        let mut t = Transport::new(1);
+        let mut t = Transport::new(1, TRANSPORT);
         t.init();
         t.on_frame(&[tags::C_T_C_REPLY, 0x01, 0x01]);
 
@@ -936,7 +944,7 @@ mod tests {
     /// one byte past it is refused and dropped.
     #[test]
     fn reassembly_at_the_cap_is_kept_and_one_byte_past_is_refused() {
-        let mut t = Transport::new(1);
+        let mut t = Transport::new(1, TRANSPORT);
         t.init();
         t.on_frame(&[tags::C_T_C_REPLY, 0x01, 0x01]);
 
@@ -969,7 +977,12 @@ mod tests {
         );
 
         let over = t.on_frame(&more(&chunk[..1]));
-        assert_eq!(over.error, Some(TransportError::ReassemblyOverflow));
+        assert_eq!(
+            over.error,
+            Some(TransportError::ReassemblyOverflow {
+                max: MAX_REASSEMBLY_LEN
+            })
+        );
         assert!(t.reassembly.is_empty(), "the over-long chain is dropped");
     }
 
@@ -980,7 +993,14 @@ mod tests {
     fn transport_timers_report_the_exact_next_deadline() {
         let poll = Duration::from_millis(3);
         let reply = Duration::from_millis(7);
-        let mut t = Transport::new(1).with_timing(poll, reply);
+        let mut t = Transport::new(
+            1,
+            TransportBounds {
+                poll_interval: poll,
+                reply_timeout: reply,
+                ..TRANSPORT
+            },
+        );
 
         assert_eq!(t.init().timer, Some(reply), "Create_T_C arms the reply");
         assert_eq!(
@@ -1024,7 +1044,7 @@ mod tests {
     /// frame.
     #[test]
     fn a_module_t_c_error_is_reported_as_a_module_error() {
-        let mut t = Transport::new(1);
+        let mut t = Transport::new(1, TRANSPORT);
         t.init();
         t.on_frame(&[tags::C_T_C_REPLY, 0x01, 0x01]);
         let out = t.on_frame(&[tags::T_C_ERROR, 0x01, 0x01]);
@@ -1036,7 +1056,7 @@ mod tests {
     /// not free the half-duplex link and flush our queued block.
     #[test]
     fn a_status_byte_for_another_tcid_is_rejected() {
-        let mut t = Transport::new(1);
+        let mut t = Transport::new(1, TRANSPORT);
         t.init();
         t.on_frame(&[tags::C_T_C_REPLY, 0x01, 0x01]);
         assert_eq!(t.send_spdu(&[0xAA]).writes.len(), 1); // in flight

@@ -18,18 +18,6 @@ use dvb_ci::spdu::{
     OpenSessionResponse, SessionNumber, SessionStatus, tags,
 };
 
-/// Most sessions this layer keeps open at once.
-///
-/// One CI slot's resources are a handful — the host advertises six, plus
-/// whatever the module opens — and nothing here needs anywhere near the 65 535
-/// representable `session_nb`s. Unbounded, a module repeating
-/// `open_session_request` for one resource grew the table to that size and had
-/// its resource handler ticked once per duplicate, running (for example) the
-/// `date_time` resend timer N times as fast (audit a20-44). A request past
-/// this bound, and a request for a resource that already has an open session,
-/// are answered `session_status = resource_busy` (EN 50221 Table 7).
-const MAX_SESSIONS: usize = 32;
-
 /// What the session layer wants done after handling one SPDU.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SessionOut {
@@ -44,19 +32,27 @@ pub struct SessionOut {
 }
 
 /// The session table + `session_nb` allocator.
-#[derive(Debug, Default)]
+///
+/// At most `max_sessions` (the caller's bound) stay open at once: one CI slot's resources are a
+/// handful, and unbounded, a module repeating `open_session_request` for one resource grew the
+/// table to the 65 535 representable `session_nb`s and had its resource handler ticked once per
+/// duplicate (audit a20-44). A request past the bound, and a request for a resource that already
+/// has an open session, are answered `session_status = resource_busy` (EN 50221 Table 7).
+#[derive(Debug)]
 pub struct SessionLayer {
     sessions: BTreeMap<u16, ResourceId>,
     next: u16,
+    max_sessions: usize,
 }
 
 impl SessionLayer {
-    /// New, empty session layer.
+    /// New, empty session layer keeping at most `max_sessions` sessions open.
     #[must_use]
-    pub fn new() -> Self {
+    pub fn new(max_sessions: usize) -> Self {
         Self {
             sessions: BTreeMap::new(),
             next: 1, // session_nb 0 is reserved
+            max_sessions,
         }
     }
 
@@ -185,7 +181,7 @@ impl SessionLayer {
         match self.sessions.get(&session_nb) {
             Some(&existing) => existing == resource,
             None => {
-                if self.resource_is_open(resource) || self.sessions.len() >= MAX_SESSIONS {
+                if self.resource_is_open(resource) || self.sessions.len() >= self.max_sessions {
                     return false;
                 }
                 self.sessions.insert(session_nb, resource);
@@ -210,7 +206,7 @@ impl SessionLayer {
                 let req = OpenSessionRequest::parse(spdu)?;
                 let granted = provides(req.resource)
                     && !self.resource_is_open(req.resource)
-                    && self.sessions.len() < MAX_SESSIONS;
+                    && self.sessions.len() < self.max_sessions;
                 let session_nb = if granted { self.alloc() } else { None };
                 let Some(session_nb) = session_nb else {
                     out.spdus.push(ser(&OpenSessionResponse {
@@ -300,6 +296,7 @@ impl SessionLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::*;
     use dvb_ci::resource::{APPLICATION_INFORMATION, RESOURCE_MANAGER};
 
     fn provides_rm(r: ResourceId) -> bool {
@@ -308,7 +305,7 @@ mod tests {
 
     #[test]
     fn session_for_returns_the_lowest_open_session_of_a_resource() {
-        let mut s = SessionLayer::new();
+        let mut s = SessionLayer::new(MAX_SESSIONS);
         assert_eq!(s.session_for(RESOURCE_MANAGER), None);
         let rm_req = ser(&OpenSessionRequest {
             length_form: dvb_ci::length::LengthForm::Minimal,
@@ -333,7 +330,7 @@ mod tests {
 
     #[test]
     fn open_request_for_provided_resource_grants_and_tracks() {
-        let mut s = SessionLayer::new();
+        let mut s = SessionLayer::new(MAX_SESSIONS);
         let req = ser(&OpenSessionRequest {
             length_form: dvb_ci::length::LengthForm::Minimal,
             resource: RESOURCE_MANAGER,
@@ -356,7 +353,7 @@ mod tests {
     /// opened.
     #[test]
     fn repeated_open_session_request_for_one_resource_is_refused_as_busy() {
-        let mut s = SessionLayer::new();
+        let mut s = SessionLayer::new(MAX_SESSIONS);
         let req = ser(&OpenSessionRequest {
             length_form: dvb_ci::length::LengthForm::Minimal,
             resource: RESOURCE_MANAGER,
@@ -382,7 +379,7 @@ mod tests {
     /// 65 535th session (audit a20-44).
     #[test]
     fn session_table_is_capped_at_max_sessions() {
-        let mut s = SessionLayer::new();
+        let mut s = SessionLayer::new(MAX_SESSIONS);
         let open = |resource: ResourceId| {
             ser(&OpenSessionRequest {
                 length_form: dvb_ci::length::LengthForm::Minimal,
@@ -427,7 +424,7 @@ mod tests {
             .unwrap()
         };
 
-        let mut s = SessionLayer::new();
+        let mut s = SessionLayer::new(MAX_SESSIONS);
         for i in 0..MAX_SESSIONS as u16 {
             let out = s
                 .on_spdu(&response(i + 1, u32::from(i), SessionStatus::Ok), |_| true)
@@ -462,7 +459,7 @@ mod tests {
     /// #2946: only an `ok` status binds a module-chosen session.
     #[test]
     fn a_non_ok_open_session_response_never_binds() {
-        let mut s = SessionLayer::new();
+        let mut s = SessionLayer::new(MAX_SESSIONS);
         let resp = ser(&OpenSessionResponse {
             length_form: dvb_ci::length::LengthForm::Minimal,
             status: SessionStatus::ResourceBusy,
@@ -480,7 +477,7 @@ mod tests {
     /// resource identifier, hand-derived from ETSI EN 50221 §7.2.6.1.
     #[test]
     fn create_session_emits_the_open_session_request_spdu() {
-        let mut s = SessionLayer::new();
+        let mut s = SessionLayer::new(MAX_SESSIONS);
         assert_eq!(
             s.create_session(ResourceId(0x0004_1001)).unwrap(),
             vec![0x91, 0x04, 0x00, 0x04, 0x10, 0x01]
@@ -491,7 +488,7 @@ mod tests {
     /// session and reports it closed.
     #[test]
     fn a_close_session_response_removes_the_session() {
-        let mut s = SessionLayer::new();
+        let mut s = SessionLayer::new(MAX_SESSIONS);
         for i in 0..5u32 {
             let req = ser(&OpenSessionRequest {
                 length_form: dvb_ci::length::LengthForm::Minimal,
@@ -519,7 +516,7 @@ mod tests {
     /// the header.
     #[test]
     fn a_session_number_spdu_without_a_body_yields_no_apdu() {
-        let mut s = SessionLayer::new();
+        let mut s = SessionLayer::new(MAX_SESSIONS);
         let header_only = ser(&SessionNumber {
             length_form: dvb_ci::length::LengthForm::Minimal,
             session_nb: 3,
@@ -538,7 +535,7 @@ mod tests {
 
     #[test]
     fn open_request_for_absent_resource_denied() {
-        let mut s = SessionLayer::new();
+        let mut s = SessionLayer::new(MAX_SESSIONS);
         let req = ser(&OpenSessionRequest {
             length_form: dvb_ci::length::LengthForm::Minimal,
             resource: APPLICATION_INFORMATION,
@@ -553,7 +550,7 @@ mod tests {
 
     #[test]
     fn create_session_tracked_on_ok_response() {
-        let mut s = SessionLayer::new();
+        let mut s = SessionLayer::new(MAX_SESSIONS);
         let _spdu = s.create_session(APPLICATION_INFORMATION).unwrap();
         // module replies ok for session 1
         let resp = ser(&CreateSessionResponse {
@@ -574,7 +571,7 @@ mod tests {
     /// APDUs are misrouted from then on.
     #[test]
     fn module_chosen_session_nb_colliding_with_a_different_resource_is_rejected() {
-        let mut s = SessionLayer::new();
+        let mut s = SessionLayer::new(MAX_SESSIONS);
         // Session 1 is already RESOURCE_MANAGER (opened via the ordinary path).
         let open = ser(&OpenSessionRequest {
             length_form: dvb_ci::length::LengthForm::Minimal,
@@ -610,7 +607,7 @@ mod tests {
     /// and must never be accepted as a module-chosen binding.
     #[test]
     fn module_chosen_session_nb_zero_is_rejected() {
-        let mut s = SessionLayer::new();
+        let mut s = SessionLayer::new(MAX_SESSIONS);
         let resp = ser(&OpenSessionResponse {
             length_form: dvb_ci::length::LengthForm::Minimal,
             status: SessionStatus::Ok,
@@ -629,7 +626,7 @@ mod tests {
     /// that never closed.
     #[test]
     fn alloc_probes_past_a_still_open_session_across_wraparound() {
-        let mut s = SessionLayer::new();
+        let mut s = SessionLayer::new(MAX_SESSIONS);
         // Force the allocator right up to the wraparound boundary.
         s.next = 65535;
         let first = s.alloc().expect("65535 is free");
@@ -648,7 +645,7 @@ mod tests {
 
     #[test]
     fn session_number_routes_apdu_up() {
-        let mut s = SessionLayer::new();
+        let mut s = SessionLayer::new(MAX_SESSIONS);
         let apdu = [0x9F, 0x80, 0x21, 0x00];
         let mut spdu = ser(&SessionNumber {
             length_form: dvb_ci::length::LengthForm::Minimal,
@@ -662,7 +659,7 @@ mod tests {
 
     #[test]
     fn close_request_acks_and_removes() {
-        let mut s = SessionLayer::new();
+        let mut s = SessionLayer::new(MAX_SESSIONS);
         // open one first
         let req = ser(&OpenSessionRequest {
             length_form: dvb_ci::length::LengthForm::Minimal,
@@ -685,7 +682,7 @@ mod tests {
 
     #[test]
     fn send_apdu_prefixes_session_number() {
-        let s = SessionLayer::new();
+        let s = SessionLayer::new(MAX_SESSIONS);
         let wire = s.send_apdu(3, &[0xAA, 0xBB]).unwrap();
         let sn = SessionNumber::parse(&wire).unwrap();
         assert_eq!(sn.session_nb, 3);
@@ -699,7 +696,7 @@ mod tests {
     /// two stray session bytes.
     #[test]
     fn session_number_in_a_long_length_form_still_yields_the_apdu() {
-        let mut s = SessionLayer::new();
+        let mut s = SessionLayer::new(MAX_SESSIONS);
         let wire = [0x90, 0x82, 0x00, 0x02, 0x00, 0x03, 0xAA, 0xBB];
         let out = s.on_spdu(&wire, |_| false).unwrap();
         assert_eq!(out.apdus, vec![(3, vec![0xAA, 0xBB])]);
@@ -707,7 +704,7 @@ mod tests {
 
     #[test]
     fn closing_an_unallocated_session_is_answered_not_allocated() {
-        let mut s = SessionLayer::new();
+        let mut s = SessionLayer::new(MAX_SESSIONS);
         let req = ser(&CloseSessionRequest {
             length_form: dvb_ci::length::LengthForm::Minimal,
             session_nb: 77,

@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- Every limit and timing is the caller's (audit 25): `Driver::new(device, DriverBounds)`, `CiStack::new(StackBounds)`, `Transport::new(tcid, TransportBounds)`, `SessionLayer::new(max_sessions)` and `CaDescrambler::new(driver, ci, max_stalled_writes)` replace the `Default`s and constants (`MAX_PENDING_NOTIFICATIONS`, `SLOT_READY_GRACE`, `SLOT_RETRY`, `DEFAULT_POLL_INTERVAL`, `DEFAULT_REPLY_TIMEOUT`, `MAX_SETUP_ATTEMPTS`, `MAX_REASSEMBLY_LEN`, `MAX_OUTBOUND_QUEUE`, `MAX_SESSIONS`, `MAX_STALLED_WRITES`); `Transport::with_timing` is gone and `CiStack`/`Transport` no longer implement `Default`. `TransportError::{ReassemblyOverflow, OutboundQueueFull}` carry the cap that was reached. EN 50221 §A.4 fixes none of the values (it says only that the host polls regularly).
+- On Linux, `LinuxCaDevice::{open, from_file}` take the post-`CA_RESET` settle and `LinuxCiDataDevice::{open, open_split, from_file, from_split}` take `CiDataTimings` (write-stall and torn-packet waits) instead of the built-in 3 s, 50 ms and 2 s. The `ci-probe` binary holds the numbers it always used.
+
+### Breaking
+
 - The wire-format contract types now come from `broadcast-core`.
 
 ### Changed

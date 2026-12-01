@@ -19,7 +19,7 @@ use broadcast_core::Parse;
 use crate::device::{CaDevice, MAX_CA_FRAME, SlotInfo};
 use crate::event::{Action, Event, HostRequest, HotPlug, MmiEvent, Notification};
 use crate::managed::{self, CaError, ManagedCa};
-use crate::stack::CiStack;
+use crate::stack::{CiStack, StackBounds};
 
 /// Substrings (case-insensitive) in MMI menu/list/enquiry text that
 /// heuristically indicate the smart card is absent. **Best-effort**: EN 50221
@@ -39,17 +39,26 @@ const MMI_CARD_ABSENT_KEYWORDS: &[&str] = &[
 /// [`MMI_CARD_ABSENT_KEYWORDS`].
 const MMI_CARD_PRESENT_KEYWORDS: &[&str] = &["entitlement", "card valid", "subscription active"];
 
-/// Most [`Notification`]s buffered before the driver discards the oldest.
-///
-/// A CAM that keeps sending malformed frames produces one notification per
-/// frame (for example the stack's `Notification::Error`), and a host that only
-/// ever calls [`Driver::pump`] never drains the queue — so it needs a bound, or
-/// a misbehaving module grows it for the life of the process. The oldest entry
-/// is dropped first (the newest failure is what a host acting on the queue
-/// needs), and every drop is counted in
-/// [`Driver::notifications_dropped`] so a host can tell it fell behind rather
-/// than silently losing the record.
-pub const MAX_PENDING_NOTIFICATIONS: usize = 1024;
+/// The numbers a [`Driver`] runs on. The crate supplies none of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DriverBounds {
+    /// The protocol stack's bounds.
+    pub stack: StackBounds,
+    /// Most [`Notification`]s buffered before the driver discards the oldest.
+    ///
+    /// A CAM that keeps sending malformed frames produces one notification per frame, and a host
+    /// that only ever calls [`Driver::pump`] never drains the queue, so it needs a bound. The
+    /// oldest entry is dropped first and every drop is counted in
+    /// [`Driver::notifications_dropped`].
+    pub max_pending_notifications: usize,
+    /// How long past the fixed post-`CA_RESET` settle window the first write to a still
+    /// initialising slot keeps being retried. The kernel's `dvb_ca_en50221_io_write` answers
+    /// `EINVAL` until the slot reaches its `RUNNING` state, and how long the CAM takes to get
+    /// there after a reset varies.
+    pub slot_ready_grace: Duration,
+    /// Pause between retries of a write the slot refused with `EINVAL`.
+    pub slot_retry: Duration,
+}
 
 /// Clock source for [`Driver::pump`]'s elapsed-time measurement (r10-W-21).
 /// A boxed closure (not a bare `fn` pointer) so a test's [`Driver::with_clock`]
@@ -64,9 +73,10 @@ fn default_clock() -> Clock {
 /// Drives a [`CaDevice`] with the [`CiStack`].
 pub struct Driver<D: CaDevice> {
     device: D,
+    bounds: DriverBounds,
     stack: CiStack,
     notifications: VecDeque<Notification>,
-    /// Notifications discarded by the [`MAX_PENDING_NOTIFICATIONS`] bound.
+    /// Notifications discarded by the [`DriverBounds::max_pending_notifications`] bound.
     notifications_dropped: u64,
     /// Delay the stack last asked to be polled after (`None` = none pending).
     next_timer: Option<Duration>,
@@ -114,29 +124,19 @@ pub struct Driver<D: CaDevice> {
     deferred_writes: Vec<Vec<u8>>,
     /// Until when a post-reset write that fails `EINVAL` ("slot not RUNNING
     /// yet") is retried instead of reported: the reset instant + the settle
-    /// window + [`SLOT_READY_GRACE`]. `None` = no retry window (no reset
+    /// window + [`DriverBounds::slot_ready_grace`]. `None` = no retry window (no reset
     /// settle, e.g. a mock device).
     slot_ready_deadline: Option<Instant>,
 }
 
-/// How long past the fixed post-`CA_RESET` settle window the first write to a
-/// still-initialising slot keeps being retried. The kernel's
-/// `dvb_ca_en50221_io_write` answers `EINVAL` until the slot reaches its
-/// `RUNNING` state, and how long the CAM takes to get there after a reset
-/// varies (the 3 s settle was "validated live" yet an AlphaCrypt on a DD
-/// CXD2099 raced it on a later re-open: `pump` returned `EINVAL`, no CA PMT
-/// sent, kernel logged CAM init OK afterwards).
-const SLOT_READY_GRACE: Duration = Duration::from_secs(12);
-/// Pause between retries of a write the slot refused with `EINVAL`.
-const SLOT_RETRY: Duration = Duration::from_millis(250);
-
 impl<D: CaDevice> Driver<D> {
-    /// New driver over `device`, single transport connection.
+    /// New driver over `device`, single transport connection, running on the caller's `bounds`.
     #[must_use]
-    pub fn new(device: D) -> Self {
+    pub fn new(device: D, bounds: DriverBounds) -> Self {
         Self {
             device,
-            stack: CiStack::new(),
+            bounds,
+            stack: CiStack::new(bounds.stack),
             notifications: VecDeque::new(),
             notifications_dropped: 0,
             next_timer: None,
@@ -192,7 +192,7 @@ impl<D: CaDevice> Driver<D> {
     }
 
     /// How many notifications have been discarded by the
-    /// [`MAX_PENDING_NOTIFICATIONS`] bound over this driver's lifetime — a
+    /// [`DriverBounds::max_pending_notifications`] bound over this driver's lifetime — a
     /// non-zero value means a host that does not drain
     /// [`take_notifications`](Self::take_notifications) (or use
     /// [`pump_with`](Self::pump_with)) missed that many of the oldest ones.
@@ -201,9 +201,9 @@ impl<D: CaDevice> Driver<D> {
     }
 
     /// Queue one notification, discarding the oldest buffered one when the
-    /// [`MAX_PENDING_NOTIFICATIONS`] bound is reached.
+    /// [`DriverBounds::max_pending_notifications`] bound is reached.
     fn push_notification(&mut self, n: Notification) {
-        if self.notifications.len() == MAX_PENDING_NOTIFICATIONS {
+        if self.notifications.len() >= self.bounds.max_pending_notifications {
             self.notifications.pop_front();
             self.notifications_dropped += 1;
         }
@@ -582,7 +582,7 @@ impl<D: CaDevice> Driver<D> {
                             && self.slot_ready_deadline.is_some_and(|d| now < d) =>
                     {
                         self.deferred_writes = std::iter::once(w).chain(pending).collect();
-                        self.settle_until = Some(now + SLOT_RETRY);
+                        self.settle_until = Some(now + self.bounds.slot_retry);
                         return Ok(false);
                     }
                     Err(e) => return Err(e),
@@ -766,7 +766,7 @@ impl<D: CaDevice> Driver<D> {
                     let now = (self.clock)();
                     self.settle_until = (!settle.is_zero()).then(|| now + settle);
                     self.slot_ready_deadline =
-                        (!settle.is_zero()).then(|| now + settle + SLOT_READY_GRACE);
+                        (!settle.is_zero()).then(|| now + settle + self.bounds.slot_ready_grace);
                 }
                 Action::QuerySlot => {
                     let info = self.device.slot_info()?;
@@ -822,7 +822,7 @@ impl<D: CaDevice> Driver<D> {
     /// departed or freshly-inserted module — the host must re-provision from
     /// scratch (the next `add_service` then correctly picks `Only` again).
     fn reset_module_state(&mut self) {
-        self.stack = CiStack::new();
+        self.stack = CiStack::new(self.bounds.stack);
         self.settle_until = None;
         self.slot_ready_deadline = None;
         self.deferred_writes.clear();
@@ -941,6 +941,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::device::{DeviceOp, MockCaDevice};
     use crate::event::{HostControlEvent, HotPlug, Notification};
+    use crate::test_support::*;
     use broadcast_core::Serialize;
     use dvb_ci::tpdu::tags;
 
@@ -1029,7 +1030,7 @@ pub(crate) mod tests {
         };
         use dvb_ci::spdu::{CreateSessionResponse, OpenSessionRequest, SessionStatus};
 
-        let mut d = Driver::new(MockCaDevice::new([]));
+        let mut d = Driver::new(MockCaDevice::new([]), DRIVER);
         d.init().unwrap();
         // module accepts the transport connection
         feed(&mut d, vec![tags::C_T_C_REPLY, 0x01, 0x01]);
@@ -1172,7 +1173,7 @@ pub(crate) mod tests {
         use dvb_ci::objects::resource_manager::{Profile, ProfileEnq};
         use dvb_ci::resource::{HOST_CONTROL, RESOURCE_MANAGER};
 
-        let mut d = Driver::new(MockCaDevice::new([]));
+        let mut d = Driver::new(MockCaDevice::new([]), DRIVER);
         d.init().unwrap();
         feed(&mut d, vec![tags::C_T_C_REPLY, 0x01, 0x01]);
         feed(
@@ -1309,10 +1310,13 @@ pub(crate) mod tests {
     const SETTLE: Duration = Duration::from_secs(3);
 
     fn settling_driver(clock: &TestClock) -> Driver<SettleDevice> {
-        Driver::new(SettleDevice {
-            inner: MockCaDevice::new([]),
-            settle: SETTLE,
-        })
+        Driver::new(
+            SettleDevice {
+                inner: MockCaDevice::new([]),
+                settle: SETTLE,
+            },
+            DRIVER,
+        )
         .with_clock(clock.as_fn())
     }
 
@@ -1361,14 +1365,17 @@ pub(crate) mod tests {
     }
 
     fn not_running_driver(clock: &TestClock, refusals: u32) -> Driver<NotRunningDevice> {
-        Driver::new(NotRunningDevice {
-            inner: SettleDevice {
-                inner: MockCaDevice::new([]),
-                settle: SETTLE,
+        Driver::new(
+            NotRunningDevice {
+                inner: SettleDevice {
+                    inner: MockCaDevice::new([]),
+                    settle: SETTLE,
+                },
+                refusals_left: refusals,
+                refused: 0,
             },
-            refusals_left: refusals,
-            refused: 0,
-        })
+            DRIVER,
+        )
         .with_clock(clock.as_fn())
     }
 
@@ -1439,7 +1446,7 @@ pub(crate) mod tests {
     #[test]
     fn requery_armed_before_the_handshake_sends_nothing() {
         let clock = TestClock::new();
-        let mut d = Driver::new(MockCaDevice::new([])).with_clock(clock.as_fn());
+        let mut d = Driver::new(MockCaDevice::new([]), DRIVER).with_clock(clock.as_fn());
         d.set_requery_interval(Duration::from_secs(10));
         d.init().unwrap();
         for _ in 0..40 {
@@ -1500,7 +1507,7 @@ pub(crate) mod tests {
         d.pump(Duration::from_millis(10)).unwrap();
         assert_eq!(create_tc_writes(&d), 1);
 
-        let mut z = Driver::new(MockCaDevice::new([]));
+        let mut z = Driver::new(MockCaDevice::new([]), DRIVER);
         z.init().unwrap();
         assert_eq!(
             d.device().inner.written()[..3],
@@ -1553,7 +1560,7 @@ pub(crate) mod tests {
 
     #[test]
     fn init_drives_reset_slotinfo_and_create_tc_to_device() {
-        let mut d = Driver::new(MockCaDevice::new([]));
+        let mut d = Driver::new(MockCaDevice::new([]), DRIVER);
         d.init().unwrap();
         let ops = &d.device().ops;
         assert_eq!(ops[0], DeviceOp::Reset);
@@ -1566,7 +1573,7 @@ pub(crate) mod tests {
         // Script the module accepting the connection.
         let dev = MockCaDevice::new([vec![tags::C_T_C_REPLY, 0x01, 0x01]]);
         let clock = TestClock::new();
-        let mut d = Driver::new(dev).with_clock(clock.as_fn());
+        let mut d = Driver::new(dev, DRIVER).with_clock(clock.as_fn());
         d.init().unwrap();
         // first pump reads the C_T_C_Reply (activates the connection)
         assert!(d.pump(Duration::from_millis(100)).unwrap());
@@ -1590,7 +1597,7 @@ pub(crate) mod tests {
     fn pump_advances_the_stack_clock_by_real_elapsed_time_not_by_timeout() {
         let dev = MockCaDevice::new([vec![tags::C_T_C_REPLY, 0x01, 0x01]]);
         let clock = TestClock::new();
-        let mut d = Driver::new(dev).with_clock(clock.as_fn());
+        let mut d = Driver::new(dev, DRIVER).with_clock(clock.as_fn());
         d.init().unwrap();
         assert!(d.pump(Duration::from_secs(1)).unwrap());
 
@@ -1623,7 +1630,7 @@ pub(crate) mod tests {
             module_ready: false,
             module_present: false,
         };
-        let mut d = Driver::new(dev);
+        let mut d = Driver::new(dev, DRIVER);
         d.init().unwrap();
         // The first-ever slot observation only establishes the baseline
         // (absent) — it must not itself claim a hot-plug edge.
@@ -1727,7 +1734,7 @@ pub(crate) mod tests {
 
     #[test]
     fn slot_status_unchanged_across_polls_emits_no_hotplug_notifications() {
-        let mut d = Driver::new(MockCaDevice::new([]));
+        let mut d = Driver::new(MockCaDevice::new([]), DRIVER);
         d.init().unwrap();
         d.take_notifications();
 
@@ -2017,7 +2024,7 @@ pub(crate) mod tests {
             module_ready: false,
             module_present: false,
         };
-        let mut d = Driver::new(dev);
+        let mut d = Driver::new(dev, DRIVER);
         d.init().unwrap();
         d.take_notifications(); // drop the baseline observation
 
@@ -3749,7 +3756,7 @@ pub(crate) mod tests {
 
     #[test]
     fn add_service_without_an_open_ca_session_errors_and_records_nothing() {
-        let mut d = Driver::new(MockCaDevice::new([]));
+        let mut d = Driver::new(MockCaDevice::new([]), DRIVER);
         let pmt_bytes = build_ca_pmt_fixture(1546);
         let pmt = PmtSection::parse(&pmt_bytes).unwrap();
         let result = d.add_service(&pmt);
@@ -3764,7 +3771,7 @@ pub(crate) mod tests {
 
     #[test]
     fn setup_timeout_is_followed_by_a_new_create_t_c() {
-        let mut d = Driver::new(MockCaDevice::new([]));
+        let mut d = Driver::new(MockCaDevice::new([]), DRIVER);
         let clock = TestClock::new();
         d = d.with_clock(clock.as_fn());
         d.init().unwrap();
@@ -3822,7 +3829,7 @@ pub(crate) mod tests {
     /// discard is counted.
     #[test]
     fn pending_notifications_are_bounded_and_the_overflow_counted() {
-        let mut d = Driver::new(MockCaDevice::new([]));
+        let mut d = Driver::new(MockCaDevice::new([]), DRIVER);
         d.pump(Duration::from_millis(1)).unwrap();
         d.take_notifications();
 
@@ -3881,7 +3888,7 @@ pub(crate) mod tests {
             }
         }
 
-        let mut d = Driver::new(BufferProbe(None));
+        let mut d = Driver::new(BufferProbe(None), DRIVER);
         d.pump(Duration::from_millis(1))
             .expect("a readable device with no frame is not an error");
         assert_eq!(
@@ -3942,7 +3949,7 @@ pub(crate) mod tests {
         frame.push(0x01);
         frame.extend(std::iter::repeat_n(0xAB, DATA_LEN));
 
-        let mut d = Driver::new(OversizedFrameDevice(Some(frame)));
+        let mut d = Driver::new(OversizedFrameDevice(Some(frame)), DRIVER);
         assert!(
             d.pump(Duration::from_millis(1)).is_ok(),
             "a legal {DATA_LEN}-byte TPDU must not fail the read"
@@ -4069,12 +4076,12 @@ pub(crate) mod tests {
 
     #[test]
     fn next_timer_is_none_until_a_write_arms_the_poll_cadence() {
-        let mut d = Driver::new(MockCaDevice::new([]));
+        let mut d = Driver::new(MockCaDevice::new([]), DRIVER);
         assert_eq!(d.next_timer(), None);
         d.init().unwrap();
         assert_eq!(
             d.next_timer(),
-            Some(crate::transport::DEFAULT_REPLY_TIMEOUT),
+            Some(crate::test_support::DEFAULT_REPLY_TIMEOUT),
             "the outstanding Create_T_C arms the reply timer"
         );
         assert!(d.next_timer().is_some_and(|d| d > Duration::ZERO));
@@ -4166,7 +4173,7 @@ pub(crate) mod tests {
     /// #2947: a readiness edge that yields zero bytes is not a processed frame.
     #[test]
     fn a_readiness_edge_with_no_bytes_is_not_a_frame() {
-        let mut d = Driver::new(ReadBreaksDevice(MockCaDevice::new([])));
+        let mut d = Driver::new(ReadBreaksDevice(MockCaDevice::new([])), DRIVER);
         d.init().unwrap();
         assert!(
             !d.pump(Duration::from_millis(10)).unwrap(),
@@ -4197,7 +4204,7 @@ pub(crate) mod tests {
     /// #2947: the refusal produced by this very call is reported.
     #[test]
     fn a_refusal_produced_by_this_call_is_reported() {
-        let mut d = Driver::new(MockCaDevice::new([]));
+        let mut d = Driver::new(MockCaDevice::new([]), DRIVER);
         d.init().unwrap();
         let pmt_bytes = build_ca_pmt_fixture(1546);
         let pmt = PmtSection::parse(&pmt_bytes).unwrap();
@@ -4226,7 +4233,7 @@ pub(crate) mod tests {
 
     #[test]
     fn infer_card_follows_the_ca_info_edges() {
-        let mut d = Driver::new(MockCaDevice::new([]));
+        let mut d = Driver::new(MockCaDevice::new([]), DRIVER);
         assert!(d.infer_card(&ca_info(&[])).is_empty());
         assert_eq!(
             d.infer_card(&ca_info(&[0x0500])),
@@ -4248,7 +4255,7 @@ pub(crate) mod tests {
 
     #[test]
     fn infer_card_follows_the_descrambling_reply_edges() {
-        let mut d = Driver::new(MockCaDevice::new([]));
+        let mut d = Driver::new(MockCaDevice::new([]), DRIVER);
         assert!(d.infer_card(&ca_pmt_reply(false)).is_empty());
         assert_eq!(
             d.infer_card(&ca_pmt_reply(true)),
