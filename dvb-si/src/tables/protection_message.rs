@@ -663,7 +663,7 @@ impl Serialize for ProtectionMessageSection<'_> {
         buf[super::LAST_SECTION_NUMBER_OFFSET] = self.last_section_number;
         let body_written = self.body.write_into(&mut buf[HEADER_LEN..])?;
         let body_end = HEADER_LEN + body_written;
-        super::write_crc(buf, body_end);
+        broadcast_common::crc32_mpeg2::seal(buf, body_end)?;
         Ok(len)
     }
 }

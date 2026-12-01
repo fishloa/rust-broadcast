@@ -222,7 +222,7 @@ impl Serialize for MetadataSection<'_> {
         buf[super::LAST_SECTION_NUMBER_OFFSET] = self.last_section_number;
         let start = MIN_HEADER_LEN + EXTENSION_HEADER_LEN;
         buf[start..start + self.metadata_bytes.len()].copy_from_slice(self.metadata_bytes);
-        super::write_crc(buf, len - CRC_LEN);
+        broadcast_common::crc32_mpeg2::seal(buf, len - CRC_LEN)?;
         Ok(len)
     }
 }
