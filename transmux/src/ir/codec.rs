@@ -74,9 +74,9 @@ broadcast_core::impl_spec_display!(DataCarriage);
 #[non_exhaustive]
 pub enum SubtitleFormat {
     /// TTML/IMSC XML subtitles (ISO BMFF `stpp` sample entry, ISO/IEC
-    /// 14496-30 §7.2).
+    /// 14496-30 §5.5).
     Ttml,
-    /// WebVTT subtitles (ISO BMFF `wvtt` sample entry, ISO/IEC 14496-30 §9.2).
+    /// WebVTT subtitles (ISO BMFF `wvtt` sample entry, ISO/IEC 14496-30 §6.5).
     WebVtt,
     /// DVB (bitmap) subtitling, carried as a PES stream (ETSI EN 300 743).
     DvbBitmap,
@@ -104,9 +104,9 @@ broadcast_core::impl_spec_display!(SubtitleFormat);
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SubtitleSampleEntry {
-    /// `stpp` XMLSubtitleSampleEntry (TTML/IMSC), ISO/IEC 14496-30 §7.2.
+    /// `stpp` XMLSubtitleSampleEntry (TTML/IMSC), ISO/IEC 14496-30 §5.5.
     Ttml(isobmff::subtitle_entries::XmlSubtitleSampleEntry),
-    /// `wvtt` WVTTSampleEntry (WebVTT), ISO/IEC 14496-30 §9.2.
+    /// `wvtt` WVTTSampleEntry (WebVTT), ISO/IEC 14496-30 §6.5.
     WebVtt(isobmff::subtitle_entries::WvttSampleEntry),
 }
 

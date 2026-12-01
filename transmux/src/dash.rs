@@ -178,7 +178,7 @@ const MIME_TEXT: &str = "application/mp4";
 /// this packager does not invent one: it emits the bare `stpp`.
 const CODECS_STPP: &str = "stpp";
 /// `codecs` for a WebVTT (`wvtt`) subtitle track (RFC 6381 sample-entry fourcc;
-/// ISO/IEC 14496-30 §9).
+/// ISO/IEC 14496-30 §6).
 const CODECS_WVTT: &str = "wvtt";
 
 /// RFC 6381 `codecs` string for VP8 (WebM codec registration).
