@@ -52,8 +52,8 @@ Use it to build a DASH player or repackager without taking a dependency on an HT
 
 ```rust
 use dash_runtime::address::{PlanOptions, plan_representation};
-use dash_runtime::limits::Limits;
-use dash_runtime::mpd::Mpd;
+use broadcast_dash::limits::Limits;
+use broadcast_dash::Mpd;
 use dash_runtime::selection::RepRef;
 
 let xml = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static"

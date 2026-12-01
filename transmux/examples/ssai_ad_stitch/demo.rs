@@ -8,7 +8,7 @@
 //!    `scte35_preserve` tests already use).
 //! 2. **`timed-metadata`**'s [`Timeline`] converts that cue to a
 //!    [`TimedEvent`](timed_metadata::TimedEvent), then on to an HLS
-//!    [`DateRange`](timed_metadata::DateRange) tag and a DASH `emsg` box —
+//!    [`DateRange`](broadcast_hls::DateRange) tag and a DASH `emsg` box —
 //!    the crate's whole reason to exist, reused verbatim rather than
 //!    reimplemented.
 //! 3. **`test_harness::collect::splice_insert`** drives `transmux`'s
