@@ -410,6 +410,7 @@ mod tests {
     use super::*;
     use crate::commands::{AnyCommand, TimeSignal};
     use crate::time::SpliceTime;
+    use alloc::vec::Vec;
 
     fn sample_section() -> Vec<u8> {
         let ts = TimeSignal {
