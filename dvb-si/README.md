@@ -253,7 +253,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | `jiff` | yes | MJD + BCD fields also as `jiff::Timestamp` (EIT `start_time_utc()`, TDT/TOT `utc_time()`), local time offsets as `jiff::SignedDuration`; the `epg` module (`EpgStore`, `PresentEventTracker`). Off → `MjdBcdDateTime` and raw bytes only. |
 | `ts` | yes | `demux::SiDemux` over 188-byte packets (framing from [`mpeg-ts`](https://crates.io/crates/mpeg-ts)). Off → bring your own section bytes. |
 | `serde` | no | `Serialize` on every table, descriptor and text type (`DvbText` as its decoded string). Serialize-only by design. |
-| `dolby-vision` | no | `descriptors::dovi_video_stream` (Dolby Vision `DOVI_video_stream_descriptor`, tag 0xB0) over `isobmff`'s configuration record, `AnyDescriptor::DoviVideoStream` and `DescriptorRegistry::with_dovi_video_stream`. |
 | `yoke` | no | `Yokeable` on the zero-copy views + `owned::Owned<T>`. |
 | `flate2` | no | zlib-decompress `compressed_module_descriptor` modules in object carousels (implies `std`). |
 

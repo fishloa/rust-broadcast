@@ -636,6 +636,7 @@ impl Stage for SampleAesStage {
                 self.ready.push_back(MuxInput::Track(spec));
             }
             MuxInput::Sample { track, mut sample } => {
+                sample.require_no_key_group(track, "SAMPLE-AES")?;
                 let kind = *self
                     .kinds
                     .get(&track)

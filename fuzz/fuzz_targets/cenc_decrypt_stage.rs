@@ -87,6 +87,7 @@ fuzz_target!(|data: &[u8]| {
     sample.protection = Some(Arc::new(SampleProtection {
         iv: Bytes::copy_from_slice(rest.get(6..6 + usize::from(iv_size)).unwrap_or(&[])),
         subsamples,
+        key_group: None,
     }));
     let _ = stage.feed(
         MuxInput::Sample {

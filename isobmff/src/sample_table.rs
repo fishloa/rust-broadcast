@@ -1135,6 +1135,7 @@ impl CursorState {
         Ok(Some(crate::writer::SampleAux {
             initialization_vector: entry.initialization_vector,
             subsamples: entry.subsamples,
+            encryption_group: crate::seig::entry_for(self.pos.sample, self.keys.as_ref())?.cloned(),
         }))
     }
 

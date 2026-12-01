@@ -286,7 +286,6 @@ impl DescriptorRegistry {
     /// `format_identifier` is `DOVI` (Dolby Vision TS specification Table 3-1),
     /// the scope that spec gives it. Without that registration tag 0xB0 stays
     /// `Unknown`.
-    #[cfg(feature = "dolby-vision")]
     pub fn with_dovi_video_stream(&mut self) -> &mut Self {
         self.register_for_pds::<crate::descriptors::dovi_video_stream::DoviVideoStreamDescriptor>(
             crate::descriptors::dovi_video_stream::REGISTRATION_SCOPE,
@@ -429,7 +428,6 @@ fn update_pds(current: &mut Option<u32>, tag: u8, full: &[u8]) {
             if id == crate::descriptors::PDS_AVSA || id == crate::descriptors::PDS_AVSV {
                 *current = Some(id);
             }
-            #[cfg(feature = "dolby-vision")]
             if id == crate::descriptors::dovi_video_stream::REGISTRATION_SCOPE {
                 *current = Some(id);
             }
@@ -967,7 +965,6 @@ mod tests {
         assert!(matches!(items[1], AnyDescriptor::Unknown { tag: 0xD2, .. }));
     }
 
-    #[cfg(feature = "dolby-vision")]
     #[test]
     fn dovi_video_stream_descriptor_is_scoped_to_the_dovi_registration() {
         use crate::descriptors::dovi_video_stream::DoviVideoStreamDescriptor;
@@ -983,7 +980,7 @@ mod tests {
             AnyDescriptor::Other { tag, value } => {
                 assert_eq!(*tag, 0xB0);
                 let d = value.downcast_ref::<DoviVideoStreamDescriptor>().unwrap();
-                assert_eq!(d.record.profile, 8);
+                assert_eq!(d.profile, 8);
             }
             other => panic!("expected Other (DoviVideoStreamDescriptor), got {other:?}"),
         }

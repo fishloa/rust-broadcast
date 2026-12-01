@@ -863,6 +863,7 @@ impl TsMuxStage {
 
     /// Feed one coded sample.
     fn push_sample(&mut self, track_id: TrackId, sample: Sample) -> Result<()> {
+        sample.require_no_key_group(track_id, "the TS muxer")?;
         let index = self
             .tracks
             .iter()

@@ -888,6 +888,7 @@ impl FlvTagStream {
         track: TrackId,
         sample: Sample,
     ) -> core::result::Result<Vec<OutTag>, FlvError> {
+        sample.require_no_key_group(track, "the FLV muxer")?;
         let Some(index) = self.tracks.iter().position(|t| t.spec.track_id == track) else {
             return Err(FlvError::UnknownTrack {
                 track: track.value(),
