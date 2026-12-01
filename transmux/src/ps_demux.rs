@@ -92,7 +92,6 @@ use crate::ir::{
     SampleFlags, TrackSpec,
 };
 use crate::mpeg2_display::Mpeg2DisplayTracker;
-use crate::nal_params::{ParamKind, parameter_set_is_valid};
 use crate::pipeline::CodecConfig;
 use broadcast_bitstream::Mpeg2SeqHeader;
 use broadcast_bitstream::ac3_syncframe::{
@@ -100,8 +99,11 @@ use broadcast_bitstream::ac3_syncframe::{
 };
 use broadcast_bitstream::annexb::iter_annexb_nals;
 use broadcast_bitstream::au::AccessUnitSplitter;
-use broadcast_bitstream::h262::{PICTURE_START_CODE_BYTE, mpeg2_is_sync};
-use broadcast_bitstream::nal::{AVC_NAL_IDR, AVC_NAL_PPS, AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec};
+use broadcast_bitstream::h262::mpeg2_is_sync;
+use broadcast_bitstream::nal::{
+    AVC_NAL_PPS, AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec, ParamKind, is_idr_nal,
+    parameter_set_is_valid,
+};
 use broadcast_common::modular::Unwrapper;
 use isobmff::avc_config::AVCConfigurationBox;
 use isobmff::nalu_types::{AvcPps, AvcSps};
@@ -142,9 +144,6 @@ const SUBSTREAM_ID_AUDIO_LO: u8 = 0x80;
 /// The `substream_id` value used for a `stream_id` that is not a substream
 /// container.
 const PRIVATE1_SUBSTREAM_ID_NONE: u8 = 0;
-
-/// The three-byte start-code prefix.
-const START_CODE_PREFIX: [u8; 3] = [0x00, 0x00, 0x01];
 
 /// Byte width of a start code: the `00 00 01` prefix plus its type byte.
 const START_CODE_LEN: usize = core::mem::size_of::<u32>();
@@ -1730,7 +1729,9 @@ impl Mpeg2State {
             return Some((start, data));
         }
         loop {
-            let Some(position) = find_picture_start(&self.buf, self.search_from) else {
+            let Some(position) =
+                broadcast_bitstream::h262::find_picture_start(&self.buf, self.search_from)
+            else {
                 self.search_from = self
                     .search_from
                     .max(self.buf.len().saturating_sub(START_CODE_BYTE_OFFSET));
@@ -1781,17 +1782,6 @@ impl Mpeg2State {
     }
 }
 
-fn find_picture_start(buf: &[u8], from: usize) -> Option<usize> {
-    let start = from.min(buf.len());
-    buf[start..]
-        .windows(START_CODE_LEN)
-        .position(|window| {
-            window[..START_CODE_BYTE_OFFSET] == START_CODE_PREFIX
-                && window[START_CODE_BYTE_OFFSET] == PICTURE_START_CODE_BYTE
-        })
-        .map(|position| start + position)
-}
-
 /// The result of trying to recover an AC-3 substream's configuration.
 enum Decision {
     Decided(Ac3SyncframeInfo),
@@ -1840,7 +1830,7 @@ impl Ac3State {
         if self.checked {
             return self.info.map_or(Decision::Failed, Decision::Decided);
         }
-        let Some(offset) = find_ac3_syncword(&self.buf) else {
+        let Ok(offset) = broadcast_bitstream::ac3_syncframe::find_syncword(&self.buf) else {
             self.skip_to_syncword(0);
             return Decision::Pending;
         };
@@ -1891,9 +1881,9 @@ impl Ac3State {
     /// begin one).
     fn skip_to_syncword(&mut self, from: usize) {
         let from = from.min(self.buf.len());
-        let len = match find_ac3_syncword(&self.buf[from..]) {
-            Some(position) => from + position,
-            None => self
+        let len = match broadcast_bitstream::ac3_syncframe::find_syncword(&self.buf[from..]) {
+            Ok(position) => from + position,
+            Err(_) => self
                 .buf
                 .len()
                 .saturating_sub(AC3_SYNCWORD_WIRE_BYTES.len() - 1),
@@ -1903,11 +1893,6 @@ impl Ac3State {
     }
 }
 
-fn find_ac3_syncword(buf: &[u8]) -> Option<usize> {
-    buf.windows(AC3_SYNCWORD_WIRE_BYTES.len())
-        .position(|window| window == AC3_SYNCWORD_WIRE_BYTES)
-}
-
 /// Clamp an unwrapped 33-bit-derived timestamp into `Sample::timing`'s range.
 fn to_ticks(unwrapped: i128) -> i64 {
     unwrapped.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
@@ -1915,10 +1900,7 @@ fn to_ticks(unwrapped: i128) -> i64 {
 
 /// True if an Annex B access unit contains an IDR slice NAL (type 5).
 fn au_is_idr(access_unit: &[u8]) -> bool {
-    iter_annexb_nals(access_unit).any(|nal| {
-        nal.first()
-            .is_some_and(|header| header & NAL_TYPE_MASK == AVC_NAL_IDR)
-    })
+    iter_annexb_nals(access_unit).any(|nal| is_idr_nal(NalCodec::Avc, nal))
 }
 
 /// The damage a unit past [`PsDemuxLimits::max_unit_bytes`] is reported as.

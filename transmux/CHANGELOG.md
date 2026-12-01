@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- `nal_params::{ParamKind, parameter_set_is_valid}` (crate-private) and the local picture-start, AC-3 syncword and IDR scans of the Program Stream demuxer: `broadcast_bitstream::nal`, `h262::find_picture_start`, `ac3_syncframe::find_syncword` and `nal::is_idr_nal` are the owners (#4420).
+
 - The RTP payload formats moved to `rtp_packet::payload` (#4245): `rtp::{Mp2tPacketiser, mp2t_rows, mp2t_rtpmap, MP2T_PT, MP2T_TS_PACKETS_PER_PACKET, MP2T_CLOCK_RATE, MP2T_MAX_PAYLOAD}` (now `payload::mp2t::{Packetiser, Packetiser::rows, rtpmap, PAYLOAD_TYPE, TS_PACKETS_PER_PACKET, CLOCK_RATE, MAX_PAYLOAD}`), `rtp::{AAC_SIZE_LENGTH, AAC_INDEX_LENGTH, AAC_INDEX_DELTA_LENGTH}` (`payload::aac`), `rtp::KLV_ENCODING_NAME` (`payload::klv::ENCODING_NAME`) and `NAL_TYPE_IDR` (`payload::h264::NAL_TYPE_IDR`, also gone from the root). `RtpPacketiserStage`, `packetise_klv`, `depacketise_klv`, `packetise_video_sample`, `rtp_sdp` and `rtp_align` stay and bridge the IR to those formats; `Mp2tPacketiser` errors are now `rtp_packet::Error`. `RtpClockOrigin` needs both `std` and `rtp`.
 - `smooth::{FOURCC_H264, FOURCC_AVC1, FOURCC_AACL, FOURCC_AACH, FOURCC_STPP, FOURCC_WVTT}` (and the root `FOURCC_AACL`, `FOURCC_H264`): the typed `broadcast_smooth::FourCc` replaces them (#4246).
 - `smooth_fragment::manifest_declares_protection`, a second quick-xml walk of a Smooth manifest: `broadcast_smooth::SmoothManifest::parse(..)`'s `protection` replaces it (#4246).

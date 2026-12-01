@@ -265,7 +265,6 @@ use mpeg_ts::ts::{
 use crate::demux_damage;
 use crate::error::Result;
 use crate::media::lame_padding;
-use crate::nal_params::{ParamKind, parameter_set_is_valid};
 use crate::pipeline::{CodecConfig, DataCarriage, Provenance, Sample, SampleFlags, TrackSpec};
 use broadcast_bitstream::HdrStaticMetadata;
 use broadcast_bitstream::Mpeg2SeqHeader;
@@ -285,8 +284,8 @@ use broadcast_bitstream::frame::{
 use broadcast_bitstream::mhas::find_mpegh3da_config;
 use broadcast_bitstream::nal::HEVC_PREFIX_SEI_NUT;
 use broadcast_bitstream::nal::{
-    AVC_NAL_PPS, AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec, access_unit_is_rap, is_keyframe_nal,
-    nal_unit_type,
+    AVC_NAL_PPS, AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec, ParamKind, access_unit_is_rap,
+    is_keyframe_nal, nal_unit_type, parameter_set_is_valid,
 };
 use broadcast_core::wire::be_u16;
 use dvb_si::descriptors::dovi_video_stream::DoviVideoStreamDescriptor;

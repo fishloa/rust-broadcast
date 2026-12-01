@@ -402,6 +402,20 @@ pub fn parse_sequence_at(es: &[u8], start: usize) -> Result<SequenceHeaderGeomet
     Ok(geometry)
 }
 
+/// The offset of the first `picture_start_code` (`00 00 01 00`) in `es` at or
+/// after `from`, or `None`.
+#[must_use]
+pub fn find_picture_start(es: &[u8], from: usize) -> Option<usize> {
+    let mut at = from.min(es.len());
+    while let Some((found, code)) = find_any_start_code(es, at) {
+        if code == PICTURE_START_CODE_BYTE {
+            return Some(found);
+        }
+        at = found + 1;
+    }
+    None
+}
+
 /// First `sequence_header()` in an MPEG-2 elementary-stream prefix.
 pub fn find_sequence_header(es: &[u8]) -> Option<usize> {
     let mut from = 0usize;
@@ -504,6 +518,17 @@ pub fn picture_user_data_payloads(au: &[u8]) -> (bool, alloc::vec::Vec<&[u8]>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn find_picture_start_skips_other_start_codes_and_honours_from() {
+        let es = [
+            0x00, 0x00, 0x01, 0xB3, 0xAA, 0x00, 0x00, 0x01, 0x00, 0x08, 0x00, 0x00, 0x01, 0x00,
+        ];
+        assert_eq!(find_picture_start(&es, 0), Some(5));
+        assert_eq!(find_picture_start(&es, 6), Some(10));
+        assert_eq!(find_picture_start(&es, es.len() + 4), None);
+        assert_eq!(find_picture_start(&es[..8], 0), None);
+    }
     use alloc::vec;
     use alloc::vec::Vec;
     use test_fixtures::bits::BitWriter;

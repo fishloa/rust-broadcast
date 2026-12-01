@@ -2910,38 +2910,38 @@ impl Serialize for Mp4sSampleEntry {
 }
 
 #[cfg(test)]
-#[test]
-fn for_stream_builds_the_audio_esds_every_demuxer_needs() {
-    let asc = alloc::vec![0x12, 0x08];
-    let esds = EsdsBox::for_stream(
-        AUDIO_ES_ID,
-        OTI_MPEG4_AUDIO,
-        STREAM_TYPE_AUDIO,
-        0,
-        0,
-        Some(asc.clone()),
-    );
-    let bytes = esds.try_to_bytes().expect("serialise");
-    let parsed = EsdsBox::parse_box(&bytes).expect("parse back");
-    assert_eq!(parsed, esds);
-    assert_eq!(parsed.es_descriptor.es_id, AUDIO_ES_ID);
-    assert_eq!(parsed.decoder_specific_info_data(), Some(&asc[..]));
-    assert_eq!(
-        parsed.es_descriptor.sl_config,
-        Some(SLConfigDescriptor::predefined_two())
-    );
-    let bare = EsdsBox::for_stream(
-        AUDIO_ES_ID,
-        OTI_MPEG1_AUDIO,
-        STREAM_TYPE_AUDIO,
-        128_000,
-        128_000,
-        None,
-    );
-    assert_eq!(bare.decoder_specific_info_data(), None);
-}
-
 mod tests {
+    #[test]
+    fn for_stream_builds_the_audio_esds_every_demuxer_needs() {
+        let asc = alloc::vec![0x12, 0x08];
+        let esds = EsdsBox::for_stream(
+            AUDIO_ES_ID,
+            OTI_MPEG4_AUDIO,
+            STREAM_TYPE_AUDIO,
+            0,
+            0,
+            Some(asc.clone()),
+        );
+        let bytes = esds.try_to_bytes().expect("serialise");
+        let parsed = EsdsBox::parse_box(&bytes).expect("parse back");
+        assert_eq!(parsed, esds);
+        assert_eq!(parsed.es_descriptor.es_id, AUDIO_ES_ID);
+        assert_eq!(parsed.decoder_specific_info_data(), Some(&asc[..]));
+        assert_eq!(
+            parsed.es_descriptor.sl_config,
+            Some(SLConfigDescriptor::predefined_two())
+        );
+        let bare = EsdsBox::for_stream(
+            AUDIO_ES_ID,
+            OTI_MPEG1_AUDIO,
+            STREAM_TYPE_AUDIO,
+            128_000,
+            128_000,
+            None,
+        );
+        assert_eq!(bare.decoder_specific_info_data(), None);
+    }
+
     const IODS_BOX_GPAC: &[u8] = &[
         0x00, 0x00, 0x00, 0x15, b'i', b'o', b'd', b's', 0x00, 0x00, 0x00, 0x00, 0x10, 0x07, 0x00,
         0x4f, 0xff, 0xff, 0x28, 0x01, 0xff,
