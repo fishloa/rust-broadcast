@@ -304,3 +304,66 @@ fn multi_key_cbcs_const_iv_entries_list_no_ivs() {
     assert_eq!(info.subsamples.len(), 7);
     assert_eq!(info.subsamples[0].key_index, 1);
 }
+
+fn damage_regression(name: &str) -> Vec<u8> {
+    test_fixtures::read(&format!("../fuzz/corpus/isobmff_damage/{name}"))
+}
+
+fn read_best_effort(bytes: &[u8]) -> (Vec<isobmff::sample_table::SampleRef>, Vec<Damage>) {
+    use isobmff::reader::{Reader, Step};
+    let config = ReaderConfig::new(test_harness::isobmff_limits())
+        .with_total_len(Some(bytes.len() as u64));
+    let mut reader = Reader::new(config);
+    let (mut samples, mut damages) = (Vec::new(), Vec::new());
+    loop {
+        match reader.step().expect("best effort never refuses") {
+            Step::Need(range) => {
+                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
+                reader
+                    .supply(range.offset, bytes.get(start..end).unwrap_or(&[]))
+                    .expect("supply");
+            }
+            Step::Sample(sample) => samples.push(sample),
+            Step::Damage(damage) => damages.push(damage),
+            Step::Done => break,
+            _ => {}
+        }
+    }
+    (samples, damages)
+}
+
+/// #4554: a `dref` entry too short to hold its flags was read as another
+/// file, which lifted the file's length from the whole track, so samples of
+/// this file were yielded beyond the input. No sample of this file may lie
+/// outside it, and the entry is reported.
+#[test]
+fn a_short_dref_entry_never_yields_a_sample_beyond_the_input() {
+    let bytes = damage_regression("regress-4554-short-dref-entry-external-samples");
+    let (samples, damages) = read_best_effort(&bytes);
+    for sample in &samples {
+        assert!(
+            sample.location != isobmff::sample_table::SampleLocation::ThisFile
+                || sample.offset + u64::from(sample.size) <= bytes.len() as u64,
+            "{sample:?} lies outside the {}-byte input",
+            bytes.len()
+        );
+    }
+    assert!(
+        damages
+            .iter()
+            .any(|damage| damage.what() == "unknown-data-reference"),
+        "{damages:?}"
+    );
+}
+
+/// #4554: a `senc` the crate cannot read (the override flag) in a fragment of
+/// a protected track drops that fragment with a report; it does not end the
+/// read.
+#[test]
+fn an_unreadable_senc_in_a_fragment_is_damage_not_a_refusal() {
+    let bytes = damage_regression("regress-4554-senc-override-in-fragment");
+    let (samples, damages) = read_best_effort(&bytes);
+    assert!(!samples.is_empty());
+    assert!(!damages.is_empty());
+}

@@ -409,7 +409,7 @@ fn track_data_references(
                     DataReferenceBase::External
                 }
                 Some(crate::init_segment::DataEntry::Other(other))
-                    if other_entry_flags(other).is_none_or(|flags| {
+                    if other_entry_flags(other).is_some_and(|flags| {
                         flags & crate::init_segment::DATA_ENTRY_SELF_CONTAINED == 0
                     }) =>
                 {
@@ -422,8 +422,9 @@ fn track_data_references(
 }
 
 /// The FullBox flags of a data entry of a type this crate does not model;
-/// `None` when its body is too short to hold them, so it cannot say its data
-/// is in this file.
+/// `None` when its body is too short to hold them: such an entry states no
+/// other file, so its data is read as this file's, bounded by the file, and
+/// the entry is reported.
 fn other_entry_flags(entry: &crate::box_support::OpaqueBox) -> Option<u32> {
     broadcast_core::wire::Reader::at(&entry.data, 0)
         .u32("data entry flags")
@@ -2631,6 +2632,7 @@ fn tolerable_fragment_error(error: &Error) -> bool {
         error,
         Error::BufferTooShort(_)
             | Error::InvalidInput(_)
+            | Error::UnsupportedFeature(_)
             | Error::SampleDataBudgetExceeded { .. }
             | Error::ZeroWidthTrunBudgetExceeded { .. }
     )
@@ -3928,7 +3930,7 @@ impl Reader {
                     .map_or(&[][..], alloc::vec::Vec::as_slice),
                 description_index,
             ) == SampleLocation::External;
-            let (ranges, cut) = sample_ranges_in_run_located(
+            let (mut ranges, mut cut) = sample_ranges_in_run_located(
                 state.offset,
                 moof,
                 track_id,
@@ -3937,6 +3939,12 @@ impl Reader {
                 &mut copied_bytes,
                 external,
             )?;
+            if !external && let Some(total) = self.config.total_len {
+                if let Some(first) = ranges.iter().position(|range| range.end > total) {
+                    ranges.truncate(first);
+                    cut = true;
+                }
+            }
             if cut && !partial {
                 return Err(Error::InvalidInput(
                     "fragment sample range is outside every mdat payload",
@@ -4043,6 +4051,15 @@ impl Reader {
         self.config.total_len.is_none_or(|total| offset >= total)
     }
 
+    /// Whether a sample of this file addresses bytes past the end of the
+    /// input. A sample of another file (an external data reference) is not
+    /// this file's bytes and is never judged against its length.
+    fn lies_outside_file(total_len: Option<u64>, sample: &SampleRef) -> bool {
+        sample.location == SampleLocation::ThisFile
+            && total_len
+                .is_some_and(|total| sample.offset.saturating_add(u64::from(sample.size)) > total)
+    }
+
     fn next_sample(&mut self) -> Result<Option<SampleRef>> {
         let movie = self
             .movie
@@ -4050,6 +4067,7 @@ impl Reader {
             .ok_or(Error::InvalidInput("samples before moov is parsed"))?;
         let order = self.config.order;
         let tolerated = self.tolerated();
+        let total_len = self.config.total_len;
         let mut dropped: Vec<(TrackId, u32)> = Vec::new();
         let mut best: Option<(usize, usize, Timescale, SampleRef)> = None;
         for (slot_index, slot) in self.cursors.iter_mut().enumerate() {
@@ -4088,6 +4106,16 @@ impl Reader {
             let mut sample = sample;
             sample.offset = sample.offset.saturating_add(base);
             sample.location = data_reference_location(bases, sample.description_index);
+            if Self::lies_outside_file(total_len, &sample) {
+                if !tolerated {
+                    return Err(Error::InvalidInput(
+                        "a sample of this file lies beyond the end of the input",
+                    ));
+                }
+                dropped.push((info.track_id, slot.state.remaining()));
+                slot.state.abandon();
+                continue;
+            }
             let replace = match &best {
                 None => true,
                 Some((_, best_index, best_timescale, best_sample)) => {
