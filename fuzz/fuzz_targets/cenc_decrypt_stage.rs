@@ -3,7 +3,10 @@
 use alloc::sync::Arc;
 use broadcast_core::stage::{Instant, Stage};
 use bytes::Bytes;
-use isobmff::cenc::{SubSampleEntry, TrackEncryptionBox};
+use isobmff::cenc::{
+    KeyIv, KeyedSubSample, MultiKeySampleInfo, SampleEncryptionGroupEntry, SeigKey, SubSampleEntry,
+    TrackEncryptionBox,
+};
 use libfuzzer_sys::fuzz_target;
 use transmux::cenc_decrypt::{CencDecryptStage, KeyMap};
 use transmux::ir::{ConstantIvSenc, SampleProtection, TrackProtection};
@@ -94,6 +97,76 @@ fuzz_target!(|data: &[u8]| {
         MuxInput::Sample {
             track: TrackId::new(1),
             sample,
+        },
+        Instant::ZERO,
+    );
+    let rotated = Arc::new(SampleEncryptionGroupEntry::new(
+        data[6] & 0x0f,
+        data[7] & 0x0f,
+        1,
+        iv_size,
+        [data[8]; 16],
+        None,
+    ));
+    let mut single = match Sample::new(data.to_vec(), Some(1), Some(1), Some(1), true) {
+        Ok(sample) => sample,
+        Err(_) => return,
+    };
+    single.protection = Some(Arc::new(SampleProtection {
+        iv: Bytes::copy_from_slice(data.get(8..8 + usize::from(iv_size)).unwrap_or(&[])),
+        subsamples: Vec::new(),
+        key_group: Some(rotated),
+        multi_key: None,
+    }));
+    let _ = stage.feed(
+        MuxInput::Sample {
+            track: TrackId::new(1),
+            sample: single,
+        },
+        Instant::ZERO,
+    );
+
+    let group = Arc::new(SampleEncryptionGroupEntry::new_multi_key(
+        data[6] & 0x0f,
+        data[7] & 0x0f,
+        1,
+        vec![
+            SeigKey::new(iv_size, kid, None),
+            SeigKey::new(iv_size, [data[8]; 16], None),
+        ],
+    ));
+    let mut multi = match Sample::new(data.to_vec(), Some(2), Some(2), Some(1), true) {
+        Ok(sample) => sample,
+        Err(_) => return,
+    };
+    let keyed = |at: usize| u16::from(data.get(at).copied().unwrap_or(0) % 4);
+    multi.protection = Some(Arc::new(SampleProtection {
+        iv: Bytes::new(),
+        subsamples: Vec::new(),
+        key_group: Some(group),
+        multi_key: Some(Arc::new(MultiKeySampleInfo {
+            ivs: vec![KeyIv {
+                key_index: keyed(9),
+                initialization_vector: data.get(10..10 + usize::from(iv_size)).unwrap_or(&[]).to_vec(),
+            }],
+            subsamples: vec![
+                KeyedSubSample {
+                    key_index: keyed(10),
+                    bytes_of_clear_data: u16::from(data[11]),
+                    bytes_of_protected_data: u32::from(data[0]),
+                },
+                KeyedSubSample {
+                    key_index: keyed(11),
+                    bytes_of_clear_data: u16::from(data[1]),
+                    bytes_of_protected_data: u32::from(data[2]),
+                },
+            ],
+        })),
+    }));
+    let _ = stage.feed(
+        MuxInput::Sample {
+            track: TrackId::new(1),
+            sample: multi,
         },
         Instant::ZERO,
     );

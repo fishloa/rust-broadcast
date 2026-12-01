@@ -29,6 +29,15 @@ fuzz_target!(|data: &[u8]| {
         isobmff::cenc::SampleEncryptionBox::parse_body(body, version, flags, per_sample_iv_size);
     let _ = isobmff::cenc::SampleAuxInfoSizesBox::parse_body(body, version, flags);
     let _ = isobmff::cenc::SampleAuxInfoOffsetsBox::parse_body(body, version, flags);
+    // The `seig` entry (single- or multi-key) and, for a multi-key one, the
+    // keyed `senc` entry its samples carry.
+    if let Ok(entry) = isobmff::cenc::SampleEncryptionGroupEntry::parse(body) {
+        let mut written = vec![0u8; broadcast_core::Serialize::serialized_len(&entry)];
+        let _ = broadcast_core::Serialize::serialize_into(&entry, &mut written);
+        if entry.is_multi_key() {
+            let _ = isobmff::cenc::MultiKeySampleInfo::parse_at(body, 0, flags & 2 != 0, entry.keys());
+        }
+    }
     // The full-box entry points too (they re-read version/flags from the bytes).
     let _ = isobmff::cenc::SampleAuxInfoSizesBox::parse_box(data);
     let _ = isobmff::cenc::SampleAuxInfoOffsetsBox::parse_box(data);
