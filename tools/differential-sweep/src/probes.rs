@@ -271,8 +271,73 @@ pub fn transmux_batch(fx: &Fixture, _: &Cfg) -> Option<Value> {
     Some(json!({ "tracks": tracks, "pcr": pcr, "skipped": 0 }))
 }
 
+#[cfg(feature = "head")]
+use transmux::cli::{CliResult, Emit, Opts, OutputFormat};
+
+#[cfg(feature = "head")]
+enum Output {
+    Bytes(Vec<u8>),
+    Manifest {
+        text: String,
+        segments: Vec<(String, Vec<u8>)>,
+    },
+}
+
+#[cfg(feature = "head")]
+#[derive(Default)]
+struct CollectEmit {
+    main: Vec<u8>,
+    side: Vec<(String, Vec<u8>)>,
+    text: Option<String>,
+}
+
+#[cfg(feature = "head")]
+impl Emit for CollectEmit {
+    fn append(&mut self, bytes: &[u8]) -> CliResult<()> {
+        self.main.extend_from_slice(bytes);
+        Ok(())
+    }
+    fn patch(&mut self, offset: u64, bytes: &[u8]) -> CliResult<()> {
+        let start = offset as usize;
+        let end = start + bytes.len();
+        if self.main.len() < end {
+            self.main.resize(end, 0);
+        }
+        self.main[start..end].copy_from_slice(bytes);
+        Ok(())
+    }
+    fn side(&mut self, name: &str, bytes: &[u8]) -> CliResult<()> {
+        self.side.push((name.to_string(), bytes.to_vec()));
+        Ok(())
+    }
+    fn text(&mut self, text: &str) -> CliResult<()> {
+        self.text = Some(text.to_string());
+        Ok(())
+    }
+    fn seekable(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(feature = "head")]
+fn collect_run(data: &[u8], opts: &Opts) -> CliResult<Output> {
+    let container = transmux::cli::detect_container(data)?;
+    let mut cursor = std::io::Cursor::new(data);
+    let mut emit = CollectEmit::default();
+    transmux::cli::run_seekable(&mut cursor, container, Some(data.len() as u64), opts, &mut emit)?;
+    Ok(match emit.text {
+        Some(text) => Output::Manifest { text, segments: emit.side },
+        None => Output::Bytes(emit.main),
+    })
+}
+
+#[cfg(feature = "baseline")]
+pub fn transmux_run(_: &Fixture, _: &Cfg) -> Option<Value> {
+    None
+}
+
+#[cfg(feature = "head")]
 pub fn transmux_run(fx: &Fixture, _: &Cfg) -> Option<Value> {
-    use transmux::cli::{Opts, Output, OutputFormat, run_bytes};
     if !matches!(
         fx.ext.as_str(),
         "ts" | "m2ts" | "mpg" | "mp4" | "m4s" | "mkv" | "webm" | "flv" | "ps" | "mxf"
@@ -301,7 +366,7 @@ pub fn transmux_run(fx: &Fixture, _: &Cfg) -> Option<Value> {
             format: fmt,
             ..Opts::default()
         };
-        let v = match run_bytes(&fx.data, &opts) {
+        let v = match collect_run(&fx.data, &opts) {
             Err(e) => json!({ "err": format!("{e}") }),
             Ok(Output::Bytes(b)) => json!({ "bytes": b.len(), "sha256": sha(&b) }),
             Ok(Output::Manifest { text, segments }) => {
@@ -312,7 +377,6 @@ pub fn transmux_run(fx: &Fixture, _: &Cfg) -> Option<Value> {
                 json!({ "manifest_sha256": sha(text.as_bytes()), "manifest_len": text.len(),
                         "segments": segs })
             }
-            Ok(_) => json!({ "other_output": true }),
         };
         out.insert(fmt.name().into(), v);
     }
