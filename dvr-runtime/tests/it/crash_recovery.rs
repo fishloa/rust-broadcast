@@ -124,8 +124,13 @@ impl MemStore {
     pub fn listed_seqs(&self, container: ArchiveContainer) -> Vec<(u32, u32)> {
         let mut listed = Vec::new();
         for (period, text) in &self.playlists {
-            let parsed = parse_period_playlist(PeriodNum::new(*period), container, text)
-                .expect("every playlist the writer leaves is readable");
+            let parsed = parse_period_playlist(
+                PeriodNum::new(*period),
+                container,
+                text,
+                &test_harness::limits::hls(),
+            )
+            .expect("every playlist the writer leaves is readable");
             let media = self.data.get(period).map_or(&[][..], Vec::as_slice);
             for segment in &parsed.segments {
                 let start = usize::try_from(segment.span.offset).expect("offset");

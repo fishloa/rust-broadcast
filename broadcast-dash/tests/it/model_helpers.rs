@@ -10,7 +10,7 @@ const TAIL: &str = "</MPD>";
 
 fn parse(body: &str) -> Mpd {
     let xml = format!("{HEAD}{body}{TAIL}");
-    Mpd::parse(xml.as_bytes()).unwrap_or_else(|e| panic!("{xml}: {e}"))
+    Mpd::parse(xml.as_bytes(), &crate::support::limits()).unwrap_or_else(|e| panic!("{xml}: {e}"))
 }
 
 #[test]
@@ -39,9 +39,11 @@ fn preselection_and_patch_location_helpers_are_not_constants() {
         parse(r#"<Period id="0"><Preselection id="p" preselectionComponents="1"/></Period>"#);
     assert!(preselected.has_preselections());
 
-    let patched =
-        Mpd::parse(format!("{HEAD}<PatchLocation>http://patch/</PatchLocation>{TAIL}").as_bytes())
-            .unwrap();
+    let patched = Mpd::parse(
+        format!("{HEAD}<PatchLocation>http://patch/</PatchLocation>{TAIL}").as_bytes(),
+        &crate::support::limits(),
+    )
+    .unwrap();
     assert!(patched.has_patch_location());
 }
 

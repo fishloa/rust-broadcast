@@ -130,9 +130,15 @@ fn fs_recorder_output_reads_back_exactly() {
     ] {
         let path = root.join("cam").join(format!("p{period}.m3u8"));
         let text = std::fs::read_to_string(path).expect("playlist");
-        MediaPlaylist::parse(&text).expect("a standard playlist parses");
-        parse_period_playlist(period, ArchiveContainer::Fmp4, text.as_bytes())
-            .expect("archive parse");
+        MediaPlaylist::parse(&text, &test_harness::limits::hls())
+            .expect("a standard playlist parses");
+        parse_period_playlist(
+            period,
+            ArchiveContainer::Fmp4,
+            text.as_bytes(),
+            &test_harness::limits::hls(),
+        )
+        .expect("archive parse");
     }
     let p0 = std::fs::read_to_string(root.join("cam").join("p0.m3u8")).expect("p0");
     assert!(p0.ends_with("#EXT-X-ENDLIST\n"), "{p0}");

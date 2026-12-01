@@ -18,6 +18,7 @@
   variants).
 - `bits`: `BitReader::read_bits`/`read_bool`/`skip_bits`, `BitWriter::write_bits`/`write_bool`, `BitBuf::write_bits`/`write_bool`/`write_bytes` take the field name, and every `BitError` variant carries it as `what`. `BitError::into_error` takes no argument (it uses that `what`); the lossy `From<BitError> for BufferTooShort` (`what: ""`, `need: 0` for a non-shortage) is deleted.
 - `cenc::FOURCC_LEN` moved to `wire::FOURCC_LEN`.
+- `wire`: the free cursor helpers `take`, `read_u8`, `read_u16`, `read_u32` and `read_u48` over a `&mut usize` are deleted; read through `wire::Reader` (`bytes`, `u8`, `u16`, `u32`, `u48`) (#4489).
 
 ### Added
 

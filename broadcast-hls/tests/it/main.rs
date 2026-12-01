@@ -18,4 +18,5 @@ mod segment_keys;
 mod sequence_types;
 mod spec_fixture_version;
 mod supplemental_codecs;
+mod support;
 mod video_range;

@@ -12,7 +12,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::need_out;
-use broadcast_core::wire::{Reader, read_u16, read_u32};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{full_box_body, put};
@@ -67,10 +67,10 @@ impl Chromaticity {
         self.y
     }
 
-    fn read(bytes: &[u8], c: &mut usize, what: &'static str) -> Result<Self> {
+    fn read(c: &mut Reader<'_>, what: &'static str) -> Result<Self> {
         Ok(Self {
-            x: read_u16(bytes, c, what)?,
-            y: read_u16(bytes, c, what)?,
+            x: c.u16(what)?,
+            y: c.u16(what)?,
         })
     }
 
@@ -181,17 +181,17 @@ impl<'a> Parse<'a> for VpMasteringDisplayMetadataBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "SmDm";
         let (version, flags, body) = full_box_body(bytes, &SMDM, what)?;
-        let mut c = 0usize;
+        let mut c = Reader::new(body);
         Ok(Self {
             version,
             flags,
-            primary_r: Chromaticity::read(body, &mut c, what)?,
-            primary_g: Chromaticity::read(body, &mut c, what)?,
-            primary_b: Chromaticity::read(body, &mut c, what)?,
-            white_point: Chromaticity::read(body, &mut c, what)?,
-            luminance_max: read_u32(body, &mut c, what)?,
-            luminance_min: read_u32(body, &mut c, what)?,
-            trailing: body[c..].to_vec(),
+            primary_r: Chromaticity::read(&mut c, what)?,
+            primary_g: Chromaticity::read(&mut c, what)?,
+            primary_b: Chromaticity::read(&mut c, what)?,
+            white_point: Chromaticity::read(&mut c, what)?,
+            luminance_max: c.u32(what)?,
+            luminance_min: c.u32(what)?,
+            trailing: c.rest().to_vec(),
         })
     }
 }

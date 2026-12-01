@@ -393,13 +393,13 @@ impl<'a> Parse<'a> for SphericalVideoHeaderBox {
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let (version, flags, body) = full_box_body(bytes, &SVHD, "svhd")?;
-        let mut c = 0usize;
-        let (metadata_source, terminated) = take_c_string_terminated(body, &mut c, "svhd")?;
+        let mut c = Reader::new(body);
+        let (metadata_source, terminated) = take_c_string_terminated(&mut c, "svhd")?;
         Ok(Self {
             tail: FullBoxTail {
                 version,
                 flags,
-                trailing: body[c..].to_vec(),
+                trailing: c.rest().to_vec(),
             },
             metadata_source,
             terminated,

@@ -327,9 +327,18 @@ fn collect_run(data: &[u8], opts: &Opts) -> CliResult<Output> {
     let container = transmux::cli::detect_container(data)?;
     let mut cursor = std::io::Cursor::new(data);
     let mut emit = CollectEmit::default();
-    transmux::cli::run_seekable(&mut cursor, container, Some(data.len() as u64), opts, &mut emit)?;
+    transmux::cli::run_seekable(
+        &mut cursor,
+        container,
+        Some(data.len() as u64),
+        opts,
+        &mut emit,
+    )?;
     Ok(match emit.text {
-        Some(text) => Output::Manifest { text, segments: emit.side },
+        Some(text) => Output::Manifest {
+            text,
+            segments: emit.side,
+        },
         None => Output::Bytes(emit.main),
     })
 }
@@ -399,8 +408,13 @@ use dvb_si::tables::AnyTableSection;
 /// backlog per PID, no total, 4 MiB for PIDs no PMT has claimed (the values
 /// the baseline's demuxer used).
 #[cfg(feature = "head")]
-const TS_LIMITS: transmux::TsDemuxLimits =
-    transmux::TsDemuxLimits::new(core::num::NonZeroUsize::MAX, 4 << 20, usize::MAX, 4 << 20, 1 << 20);
+const TS_LIMITS: transmux::TsDemuxLimits = transmux::TsDemuxLimits::new(
+    core::num::NonZeroUsize::MAX,
+    4 << 20,
+    usize::MAX,
+    4 << 20,
+    1 << 20,
+);
 
 #[cfg(feature = "head")]
 fn new_ts_demux() -> transmux::StreamingTsDemux {
@@ -841,7 +855,11 @@ pub fn mpeg_ts(fx: &Fixture, _: &Cfg) -> Option<Value> {
     let flat: Vec<u8> = packets.iter().flat_map(|p| p.iter().copied()).collect();
     let mut resync_counts = Vec::new();
     for chunk in [flat.len().max(1), 7, 1000] {
-        let mut r = mpeg_ts::resync::TsResync::new(mpeg_ts::resync::ResyncConfig::new(core::num::NonZeroUsize::MIN.saturating_add(mpeg_ts::resync::LOCK_CONFIRMATIONS - 1), &mpeg_ts::resync::PacketStride::ALL, mpeg_ts::resync::Unlocked::KeepWindow));
+        let mut r = mpeg_ts::resync::TsResync::new(mpeg_ts::resync::ResyncConfig::new(
+            core::num::NonZeroUsize::MIN.saturating_add(mpeg_ts::resync::LOCK_CONFIRMATIONS - 1),
+            &mpeg_ts::resync::PacketStride::ALL,
+            mpeg_ts::resync::Unlocked::KeepWindow,
+        ));
         let mut n = 0usize;
         for c in flat.chunks(chunk) {
             n += r.feed(c).len();
@@ -1016,6 +1034,62 @@ pub fn media_doctor(fx: &Fixture, _: &Cfg) -> Option<Value> {
 // HLS / DASH syntax
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "baseline")]
+fn parse_master(text: &str) -> Result<broadcast_hls::MasterPlaylist, impl std::fmt::Debug> {
+    broadcast_hls::MasterPlaylist::parse(text)
+}
+
+#[cfg(feature = "head")]
+fn parse_master(text: &str) -> Result<broadcast_hls::MasterPlaylist, impl std::fmt::Debug> {
+    broadcast_hls::MasterPlaylist::parse(text, &hls_limits())
+}
+
+#[cfg(feature = "baseline")]
+fn parse_media(text: &str) -> Result<broadcast_hls::MediaPlaylist, impl std::fmt::Debug> {
+    broadcast_hls::MediaPlaylist::parse(text)
+}
+
+#[cfg(feature = "head")]
+fn parse_media(text: &str) -> Result<broadcast_hls::MediaPlaylist, impl std::fmt::Debug> {
+    broadcast_hls::MediaPlaylist::parse(text, &hls_limits())
+}
+
+#[cfg(feature = "baseline")]
+fn parse_mpd(bytes: &[u8]) -> Result<dash_runtime::mpd::Mpd, impl std::fmt::Debug> {
+    dash_runtime::mpd::Mpd::parse(bytes)
+}
+
+#[cfg(feature = "head")]
+fn parse_mpd(bytes: &[u8]) -> Result<dash_runtime::mpd::Mpd, impl std::fmt::Debug> {
+    dash_runtime::mpd::Mpd::parse(bytes, &mpd_limits())
+}
+
+#[cfg(feature = "head")]
+fn hls_limits() -> broadcast_hls::limits::Limits {
+    broadcast_hls::limits::Limits {
+        max_playlist_bytes: 4 << 20,
+        max_segments: 1_000_000,
+        max_segment_bytes: 64 << 20,
+    }
+}
+
+#[cfg(feature = "head")]
+fn mpd_limits() -> dash_runtime::limits::Limits {
+    dash_runtime::limits::Limits {
+        max_bytes: 4 << 20,
+        max_depth: 32,
+        max_elements: 100_000,
+        max_attribute_bytes: 8 * 1024,
+        max_attributes: 256,
+        max_periods: 1_000,
+        max_adaptation_sets: 1_000,
+        max_representations: 1_000,
+        max_timeline_entries: 100_000,
+        max_base_urls: 64,
+        max_segment_urls: 100_000,
+    }
+}
+
 pub fn hls(fx: &Fixture, _: &Cfg) -> Option<Value> {
     if fx.ext != "m3u8" {
         return None;
@@ -1023,7 +1097,7 @@ pub fn hls(fx: &Fixture, _: &Cfg) -> Option<Value> {
     let text = std::str::from_utf8(&fx.data).ok()?;
     let is_master = text.contains("#EXT-X-STREAM-INF");
     Some(if is_master {
-        match broadcast_hls::MasterPlaylist::parse(text) {
+        match parse_master(text) {
             Err(e) => json!({ "kind": "master", "err": variant_name(&format!("{e:?}")) }),
             Ok(p) => match p.to_m3u8() {
                 Err(e) => json!({ "kind": "master", "ser_err": variant_name(&format!("{e:?}")) }),
@@ -1033,7 +1107,7 @@ pub fn hls(fx: &Fixture, _: &Cfg) -> Option<Value> {
             },
         }
     } else {
-        match broadcast_hls::MediaPlaylist::parse(text) {
+        match parse_media(text) {
             Err(e) => json!({ "kind": "media", "err": variant_name(&format!("{e:?}")) }),
             Ok(p) => match p.to_m3u8() {
                 Err(e) => json!({ "kind": "media", "ser_err": variant_name(&format!("{e:?}")) }),
@@ -1050,7 +1124,7 @@ pub fn dash(fx: &Fixture, _: &Cfg) -> Option<Value> {
         return None;
     }
     let text = std::str::from_utf8(&fx.data).ok()?;
-    Some(match dash_runtime::mpd::Mpd::parse(text.as_bytes()) {
+    Some(match parse_mpd(text.as_bytes()) {
         Err(e) => json!({ "err": variant_name(&format!("{e:?}")) }),
         Ok(m) => json!({ "ok": true, "periods": m.periods.len() }),
     })

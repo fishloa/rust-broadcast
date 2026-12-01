@@ -16,7 +16,12 @@ fuzz_target!(|data: &[u8]| {
         _ => ArchiveContainer::Ts,
     };
     let period = PeriodNum::new(u32::from(selector >> 1));
-    let Ok(playlist) = dvr_runtime::read::parse_period_playlist(period, container, data) else {
+    let Ok(playlist) = dvr_runtime::read::parse_period_playlist(
+        period,
+        container,
+        data,
+        &test_harness::limits::hls(),
+    ) else {
         return;
     };
     let mut end = data.len();
@@ -34,18 +39,21 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let options = ParseOptions::default().with_segment_scoped_tag(name);
-    let Ok(parsed) = MediaPlaylist::parse_with_options(
-        text,
-        &broadcast_hls::limits::Limits::default(),
-        &options,
-    ) else {
+    let Ok(parsed) =
+        MediaPlaylist::parse_with_options(text, &test_harness::limits::hls(), &options)
+    else {
         return;
     };
     let Ok(rendered) = parsed.to_m3u8() else {
         return;
     };
-    let again = dvr_runtime::read::parse_period_playlist(period, container, rendered.as_bytes())
-        .expect("a rendered archive playlist parses back");
+    let again = dvr_runtime::read::parse_period_playlist(
+        period,
+        container,
+        rendered.as_bytes(),
+        &test_harness::limits::hls(),
+    )
+    .expect("a rendered archive playlist parses back");
     assert_eq!(again.segments, playlist.segments);
     assert_eq!(again.programmes, playlist.programmes);
     assert_eq!(again.closed, playlist.closed);

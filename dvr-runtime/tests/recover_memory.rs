@@ -52,7 +52,7 @@ fn recovering_a_large_period_reads_only_headers() {
         &root,
         &name,
         ArchiveContainer::Fmp4,
-        dvr_runtime::fs::CacheLimits::new(4096, 65_536),
+        dvr_runtime::fs::CacheLimits::new(4096, 65_536, test_harness::limits::hls()),
     );
     let (peak, recovered) = A.peak_during(|| {
         archive

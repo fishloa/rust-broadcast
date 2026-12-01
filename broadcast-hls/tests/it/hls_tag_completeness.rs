@@ -189,7 +189,7 @@ v300/index.m3u8\n\
 /// by hand for issue #935 — see the PR description for the transcript).
 #[test]
 fn typed_tags_populate_their_struct_field_on_parse() {
-    let mp = MediaPlaylist::parse(MEDIA_FIXTURE_TYPED_TAGS)
+    let mp = MediaPlaylist::parse(MEDIA_FIXTURE_TYPED_TAGS, &crate::support::limits())
         .expect("the typed-tag media fixture must parse cleanly");
 
     // §4.4.2 (shared).
@@ -258,7 +258,7 @@ fn typed_tags_populate_their_struct_field_on_parse() {
     let rendered = mp.to_m3u8().unwrap();
     assert!(rendered.starts_with("#EXTM3U\n#EXT-X-VERSION:9\n"));
 
-    let mst = MasterPlaylist::parse(MASTER_FIXTURE_TYPED_TAGS)
+    let mst = MasterPlaylist::parse(MASTER_FIXTURE_TYPED_TAGS, &crate::support::limits())
         .expect("the typed-tag master fixture must parse cleanly");
 
     assert_eq!(mst.session_data.len(), 1, "EXT-X-SESSION-DATA");
@@ -311,7 +311,8 @@ fn opaque_tags_are_preserved_verbatim_not_dropped() {
 seg0.m4s\n\
 #EXT-X-ENDLIST\n"
     );
-    let mp = MediaPlaylist::parse(&media_text).expect("opaque-tag media fixture must parse");
+    let mp = MediaPlaylist::parse(&media_text, &crate::support::limits())
+        .expect("opaque-tag media fixture must parse");
     let pre_tags: Vec<&String> = mp
         .segments
         .iter()
@@ -335,7 +336,8 @@ seg0.m4s\n\
 #EXT-X-STREAM-INF:BANDWIDTH=300000,CODECS=\"avc1.64001e,mp4a.40.2\",AUDIO=\"aac\"\n\
 v300/index.m3u8\n"
     );
-    let mst = MasterPlaylist::parse(&master_text).expect("master fixture must parse");
+    let mst = MasterPlaylist::parse(&master_text, &crate::support::limits())
+        .expect("master fixture must parse");
     assert_eq!(mst.media.len(), 1, "EXT-X-MEDIA must be modeled");
 
     // Cross-check against the tag-name lists above so this test and

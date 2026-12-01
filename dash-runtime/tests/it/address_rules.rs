@@ -13,7 +13,8 @@ const NS: &str = "urn:mpeg:dash:schema:mpd:2011";
 
 fn mpd(attrs: &str, body: &str) -> Mpd {
     let xml = format!(r#"<?xml version="1.0"?><MPD xmlns="{NS}" {attrs}>{body}</MPD>"#);
-    Mpd::parse(xml.as_bytes()).unwrap_or_else(|e| panic!("{e}\n{xml}"))
+    Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+        .unwrap_or_else(|e| panic!("{e}\n{xml}"))
 }
 
 fn static_video(template: &str) -> Mpd {

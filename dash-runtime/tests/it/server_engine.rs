@@ -124,6 +124,7 @@ fn render(state: &DashState, flavour: DashFlavour) -> Option<String> {
         PART,
         flavour,
         None,
+        &test_harness::limits::dash(),
     )
 }
 
@@ -465,6 +466,7 @@ fn a_retained_program_keeps_its_period_listed() {
         PART,
         DashFlavour::Standard,
         Some(&Retained),
+        &test_harness::limits::dash(),
     )
     .expect("renders");
     assert!(mpd.contains("init-$RepresentationID$-9-1.mp4"), "{mpd}");
@@ -638,14 +640,16 @@ fn assembled_periods_keep_the_presentation_level_attributes() {
             PART,
             DashFlavour::Standard,
         ),
+        &test_harness::limits::dash(),
     )
     .expect("renders");
-    let template = dash_runtime::mpd::Mpd::parse(xml.as_bytes()).expect("parses");
+    let template = dash_runtime::mpd::Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+        .expect("parses");
     let min_buffer_time = template.min_buffer_time;
     let period = template.periods.first().expect("one Period").clone();
     let assembled = assemble_mpd(&template, vec![period], origin(), &[]).expect("assembles");
     assert_eq!(
-        dash_runtime::mpd::Mpd::parse(assembled.as_bytes())
+        dash_runtime::mpd::Mpd::parse(assembled.as_bytes(), &test_harness::limits::dash())
             .expect("parses")
             .min_buffer_time,
         min_buffer_time
@@ -670,6 +674,7 @@ fn the_route_serves_the_presentation_origin_after_construction_not_at_it() {
         PART,
         DashFlavour::Standard,
         None,
+        &test_harness::limits::dash(),
     )
     .expect("renders");
     assert!(
@@ -754,6 +759,7 @@ fn availability_start_time_is_the_presentation_origin() {
             PART,
             DashFlavour::Standard,
             None,
+            &test_harness::limits::dash(),
         )
         .expect("renders")
     };

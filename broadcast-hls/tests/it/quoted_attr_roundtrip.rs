@@ -48,7 +48,8 @@ fn repo_fixture(rel: &str) -> String {
 #[test]
 fn real_stream_inf_quoted_attrs_round_trip_byte_exact() {
     let text = repo_fixture("real/bipbop-fmp4-hevc/master.m3u8");
-    let parsed = MasterPlaylist::parse(&text).expect("bipbop-fmp4-hevc/master.m3u8 must parse");
+    let parsed = MasterPlaylist::parse(&text, &crate::support::limits())
+        .expect("bipbop-fmp4-hevc/master.m3u8 must parse");
 
     let variant = &parsed.variants[0];
     // `AVERAGE-BANDWIDTH` is a typed `Variant` field (RFC 8216bis §4.4.6.2),
@@ -108,7 +109,8 @@ fn real_stream_inf_quoted_attrs_round_trip_byte_exact() {
     // Re-parsing the rendered output must recover the identical extra_attrs
     // (a stronger check than the corpus test's parsed-document equality,
     // which can't see the quoting because parse strips quotes on both sides).
-    let reparsed = MasterPlaylist::parse(&rendered).expect("rendered output must re-parse");
+    let reparsed = MasterPlaylist::parse(&rendered, &crate::support::limits())
+        .expect("rendered output must re-parse");
     assert_eq!(reparsed.variants[0].extra_attrs, variant.extra_attrs);
 }
 
@@ -123,7 +125,7 @@ fn closed_captions_none_is_never_quoted() {
     let text = "#EXTM3U\n\
                 #EXT-X-STREAM-INF:BANDWIDTH=1000,CLOSED-CAPTIONS=NONE\n\
                 v.m3u8\n";
-    let parsed = MasterPlaylist::parse(text).expect("must parse");
+    let parsed = MasterPlaylist::parse(text, &crate::support::limits()).expect("must parse");
     assert_eq!(
         parsed.variants[0].closed_captions,
         Some(broadcast_hls::ClosedCaptionsRef::None)
@@ -147,7 +149,7 @@ fn unknown_x_attribute_quoting_round_trips_byte_exact() {
     let text = "#EXTM3U\n\
                 #EXT-X-STREAM-INF:BANDWIDTH=1000,X-FOO=\"bar\",X-BAR=baz\n\
                 v.m3u8\n";
-    let parsed = MasterPlaylist::parse(text).expect("must parse");
+    let parsed = MasterPlaylist::parse(text, &crate::support::limits()).expect("must parse");
     assert_eq!(
         parsed.variants[0].extra_attrs,
         vec![
@@ -170,7 +172,8 @@ fn unknown_x_attribute_quoting_round_trips_byte_exact() {
         "unknown bare attribute X-BAR must stay unquoted, got:\n{stream_inf_line}"
     );
 
-    let reparsed = MasterPlaylist::parse(&rendered).expect("rendered output must re-parse");
+    let reparsed = MasterPlaylist::parse(&rendered, &crate::support::limits())
+        .expect("rendered output must re-parse");
     assert_eq!(
         reparsed.variants[0].extra_attrs,
         parsed.variants[0].extra_attrs
@@ -275,7 +278,8 @@ fn valid_constructed_value_round_trips() {
     assert!(rendered.contains("X-QUOTED=\"some, value\""));
     assert!(rendered.contains("X-BARE=plain"));
 
-    let reparsed = MasterPlaylist::parse(&rendered).expect("must re-parse");
+    let reparsed =
+        MasterPlaylist::parse(&rendered, &crate::support::limits()).expect("must re-parse");
     assert_eq!(
         reparsed.variants[0].extra_attrs,
         master.variants[0].extra_attrs

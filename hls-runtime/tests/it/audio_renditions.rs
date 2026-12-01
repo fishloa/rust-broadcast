@@ -79,7 +79,7 @@ fn two_group_two_language_master_matches_golden() {
 #[test]
 fn golden_master_parses_and_reserialises_byte_identically() {
     let text = master_with(two_groups(), true);
-    let parsed = MasterPlaylist::parse(&text).expect("parse");
+    let parsed = MasterPlaylist::parse(&text, &test_harness::limits::hls()).expect("parse");
     assert_eq!(parsed.media.len(), 4);
     assert_eq!(parsed.variants.len(), 2);
     let groups: Vec<_> = parsed.variants.iter().map(|v| v.audio.as_deref()).collect();
@@ -90,7 +90,7 @@ fn golden_master_parses_and_reserialises_byte_identically() {
 #[test]
 fn every_declared_group_is_referenced_by_a_variant() {
     let text = master_with(two_groups(), false);
-    let parsed = MasterPlaylist::parse(&text).expect("parse");
+    let parsed = MasterPlaylist::parse(&text, &test_harness::limits::hls()).expect("parse");
     for group in ["aac", "ec3"] {
         assert!(
             parsed
@@ -241,7 +241,7 @@ fn single_group_master_carries_one_variant() {
         decl("aac", "Deutsch", "de", false, "b.m3u8"),
     ];
     let text = master_with(d, false);
-    let parsed = MasterPlaylist::parse(&text).expect("parse");
+    let parsed = MasterPlaylist::parse(&text, &test_harness::limits::hls()).expect("parse");
     assert_eq!(parsed.variants.len(), 1);
     assert_eq!(parsed.variants[0].audio.as_deref(), Some("aac"));
 }

@@ -13,6 +13,7 @@ mod mpd_round_trip;
 mod mpd_xsd;
 mod parse_edges;
 mod smoke;
+mod support;
 mod template;
 mod transmux_writer_goldens;
 mod utc_timing;

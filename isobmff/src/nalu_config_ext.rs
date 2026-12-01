@@ -26,7 +26,7 @@
 use alloc::vec::Vec;
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::len::need_out;
-use broadcast_core::wire::{Reader, read_u8, read_u32};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
@@ -346,20 +346,18 @@ impl SvcPriorityLayerInfoBox {
     }
 
     fn parse_typed(_: [u8; BOX_TYPE_SIZE], body: &[u8]) -> Result<Self> {
-        let mut at = 0;
-        let count = usize::from(read_u8(body, &mut at, "qlif pr_layer_num")?);
+        let mut at = Reader::new(body);
+        let count = usize::from(at.u8("qlif pr_layer_num")?);
         let mut layers = Vec::with_capacity(crate::box_support::bounded_entry_count(
-            body.len().saturating_sub(at),
+            at.remaining(),
             QLIF_LAYER_LEN,
             count,
         ));
         for _ in 0..count {
-            let pr_layer = read_u8(body, &mut at, "qlif pr_layer")?;
-            broadcast_core::len::need_in(body, at + PROFILE_LEVEL_LEN, "qlif profile_level_idc")?;
-            let profile_level_idc = Reader::at(body, at).u24("u24 field")?;
-            at += PROFILE_LEVEL_LEN;
-            let max_bitrate = read_u32(body, &mut at, "qlif max_bitrate")?;
-            let avg_bitrate = read_u32(body, &mut at, "qlif avg_bitrate")?;
+            let pr_layer = at.u8("qlif pr_layer")?;
+            let profile_level_idc = at.u24("qlif profile_level_idc")?;
+            let max_bitrate = at.u32("qlif max_bitrate")?;
+            let avg_bitrate = at.u32("qlif avg_bitrate")?;
             layers.push(PriorityLayer {
                 pr_layer,
                 profile_level_idc,
@@ -369,7 +367,7 @@ impl SvcPriorityLayerInfoBox {
         }
         Ok(Self {
             layers,
-            trailing: body[at..].to_vec(),
+            trailing: at.rest().to_vec(),
         })
     }
 
@@ -463,18 +461,16 @@ impl MetadataStatement {
         U8_LEN + self.length_width() + self.body.len()
     }
 
-    fn parse_at(bytes: &[u8], at: &mut usize) -> Result<Self> {
-        let statement_type = read_u8(bytes, at, "statement_type")?;
+    fn parse_at(at: &mut Reader<'_>) -> Result<Self> {
+        let statement_type = at.u8("statement_type")?;
         let len = if statement_type >= LONG_STATEMENT_TYPE {
-            read_u32(bytes, at, "statement_length")? as usize
+            at.u32("statement_length")? as usize
         } else if statement_type > 0 {
-            usize::from(read_u8(bytes, at, "statement_length")?)
+            usize::from(at.u8("statement_length")?)
         } else {
             0
         };
-        broadcast_core::len::need_in(bytes, *at + len, "statement_body")?;
-        let body = bytes[*at..*at + len].to_vec();
-        *at += len;
+        let body = at.bytes(len, "statement_body")?.to_vec();
         Ok(Self {
             statement_type,
             body,
@@ -632,19 +628,19 @@ impl SvcMetadataSampleConfigBox {
 
     fn parse_typed(_: [u8; BOX_TYPE_SIZE], body: &[u8]) -> Result<Self> {
         let (version, flags) = split_full(body, "svmC")?;
-        let mut at = FULLBOX_EXTRA_SIZE;
-        let sample_statement_type = read_u8(body, &mut at, "svmC sample_statement_type")?;
-        let default_statement_type = read_u8(body, &mut at, "svmC default_statement_type")?;
-        let default_statement_length = read_u8(body, &mut at, "svmC default_statement_length")?;
-        let count = usize::from(read_u8(body, &mut at, "svmC entry_count")?);
+        let mut at = Reader::at(body, FULLBOX_EXTRA_SIZE);
+        let sample_statement_type = at.u8("svmC sample_statement_type")?;
+        let default_statement_type = at.u8("svmC default_statement_type")?;
+        let default_statement_length = at.u8("svmC default_statement_length")?;
+        let count = usize::from(at.u8("svmC entry_count")?);
         let mut namespaces = Vec::with_capacity(crate::box_support::bounded_entry_count(
-            body.len().saturating_sub(at),
+            at.remaining(),
             U8_LEN + U8_LEN,
             count,
         ));
         for _ in 0..count {
-            let statement_type = read_u8(body, &mut at, "svmC statement_type")?;
-            let rest = body.get(at..).unwrap_or_default();
+            let statement_type = at.u8("svmC statement_type")?;
+            let rest = at.clone().rest();
             let end = rest
                 .iter()
                 .position(|&b| b == 0)
@@ -653,9 +649,9 @@ impl SvcMetadataSampleConfigBox {
                 statement_type,
                 namespace: rest[..end].to_vec(),
             });
-            at += end + U8_LEN;
+            at.skip(end + U8_LEN, "svmC statement_namespace")?;
         }
-        let overall_statement = MetadataStatement::parse_at(body, &mut at)?;
+        let overall_statement = MetadataStatement::parse_at(&mut at)?;
         Ok(Self {
             version,
             flags,
@@ -664,7 +660,7 @@ impl SvcMetadataSampleConfigBox {
             default_statement_length,
             namespaces,
             overall_statement,
-            trailing: body[at..].to_vec(),
+            trailing: at.rest().to_vec(),
         })
     }
 
@@ -926,8 +922,8 @@ impl LhevcConfigurationBox {
         let temporal_id_nested = read(1)? != 0;
         let length_size_minus_one = narrow8(read(LHVC_LENGTH_SIZE_BITS)?);
         let num_arrays = usize::from(narrow8(read(u8::BITS)?));
-        let mut at = LHVC_HEAD_LEN;
-        let arrays = parse_nal_arrays(body, &mut at, num_arrays)?;
+        let mut at = Reader::at(body, LHVC_HEAD_LEN);
+        let arrays = parse_nal_arrays(&mut at, num_arrays)?;
         Ok(Self {
             configuration_version,
             reserved_4,
@@ -940,7 +936,7 @@ impl LhevcConfigurationBox {
             temporal_id_nested,
             length_size_minus_one,
             arrays,
-            trailing: body[at..].to_vec(),
+            trailing: at.rest().to_vec(),
         })
     }
 

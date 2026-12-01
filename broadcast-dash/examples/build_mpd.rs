@@ -4,6 +4,7 @@
 //! Run with `cargo run -p broadcast-dash --example build_mpd`.
 
 use broadcast_core::timescale::Timescale;
+use broadcast_dash::limits::Limits;
 use broadcast_dash::{
     AdaptationSet, CommonAttributes, Mpd, Period, PresentationType, Representation, SegmentTemplate,
 };
@@ -72,5 +73,18 @@ fn main() {
 
     let xml = mpd.to_xml().expect("render");
     print!("{xml}");
-    assert_eq!(Mpd::parse(xml.as_bytes()).expect("re-parse"), mpd);
+    let limits = Limits {
+        max_bytes: 4 << 20,
+        max_depth: 32,
+        max_elements: 100_000,
+        max_attribute_bytes: 8 * 1024,
+        max_attributes: 256,
+        max_periods: 1_000,
+        max_adaptation_sets: 1_000,
+        max_representations: 1_000,
+        max_timeline_entries: 100_000,
+        max_base_urls: 64,
+        max_segment_urls: 100_000,
+    };
+    assert_eq!(Mpd::parse(xml.as_bytes(), &limits).expect("re-parse"), mpd);
 }

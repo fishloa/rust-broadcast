@@ -8,9 +8,7 @@ fuzz_target!(|data: &[u8]| {
     let Ok(header) = PrivateStream1Header::parse(data) else {
         return;
     };
-    let wire = header
-        .try_to_bytes()
-        .expect("a parsed header serializes");
+    let wire = header.try_to_bytes().expect("a parsed header serializes");
     assert_eq!(wire.as_slice(), &data[..header.serialized_len()]);
     assert_eq!(PrivateStream1Header::parse(&wire), Ok(header));
     let _ = header.is_consistent(data.len());

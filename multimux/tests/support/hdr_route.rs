@@ -276,8 +276,8 @@ pub async fn validator_comments(app: Router, name: &str) -> Vec<String> {
 
 pub async fn init_bytes(app: &Router) -> Vec<u8> {
     let text = String::from_utf8(ok(app, "media.m3u8").await).expect("utf8");
-    let playlist =
-        MediaPlaylist::parse(&text).unwrap_or_else(|e| panic!("media must parse: {e}\n{text}"));
+    let playlist = MediaPlaylist::parse(&text, &test_harness::limits::hls())
+        .unwrap_or_else(|e| panic!("media must parse: {e}\n{text}"));
     let map = playlist.segments[0]
         .map
         .as_ref()

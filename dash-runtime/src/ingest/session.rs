@@ -126,6 +126,8 @@ pub struct DashifIngestConfig {
     pub buffered_budget_bytes: usize,
     /// The ISO BMFF reader's hostile-input caps for every init and segment.
     pub isobmff_limits: isobmff::Limits,
+    /// The MPD parser's hostile-input caps for a published Manifest.
+    pub mpd_limits: broadcast_dash::limits::Limits,
 }
 
 /// The byte caps of a [`DashifIngestConfig`], all the caller's.
@@ -140,15 +142,20 @@ pub struct DashifIngestLimits {
 }
 
 impl DashifIngestConfig {
-    /// A configuration enforcing the caller's `limits` and reading ISO BMFF under
-    /// `isobmff_limits`.
+    /// A configuration enforcing the caller's `limits`, reading ISO BMFF under
+    /// `isobmff_limits` and a Manifest under `mpd_limits`.
     #[must_use]
-    pub fn new(limits: DashifIngestLimits, isobmff_limits: isobmff::Limits) -> Self {
+    pub fn new(
+        limits: DashifIngestLimits,
+        isobmff_limits: isobmff::Limits,
+        mpd_limits: broadcast_dash::limits::Limits,
+    ) -> Self {
         Self {
             max_object_bytes: limits.max_object_bytes,
             max_buffered_object_bytes: limits.max_buffered_object_bytes,
             buffered_budget_bytes: limits.buffered_budget_bytes,
             isobmff_limits,
+            mpd_limits,
         }
     }
 
@@ -627,7 +634,8 @@ impl Stage for DashifIngestSession {
                     debug!("dashif-ingest: re-sent manifest ignored");
                     return Ok(());
                 }
-                let g = ManifestGrouping::from_mpd(input.bytes).map_err(SessionError::Ingest)?;
+                let g = ManifestGrouping::from_mpd(input.bytes, &self.config.mpd_limits)
+                    .map_err(SessionError::Ingest)?;
                 self.rep_order = g.switching_sets.iter().flatten().cloned().collect();
                 for id in &self.rep_order {
                     self.reps.entry(id.clone()).or_default();
@@ -698,6 +706,7 @@ mod tests {
                 buffered_budget_bytes: 64 << 20,
             },
             crate::client::test_support::pull_limits().isobmff_limits,
+            crate::client::test_support::pull_limits().limits,
         )
     }
 

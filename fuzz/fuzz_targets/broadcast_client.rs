@@ -361,7 +361,8 @@ fn seed_tracks(bytes: &[u8]) -> Vec<SeedTrack> {
         core::num::NonZeroUsize::new(1 << 20).unwrap(),
         256 << 10,
         1 << 20,
-        256 << 10, 1 << 20,
+        256 << 10,
+        1 << 20,
     ))
     .with_strict_pmt_order();
     demux.feed(bytes).expect("feed the TS seed");
@@ -463,10 +464,8 @@ fn player(session: &mut Session, now: u64, chunk: &[u8]) {
 fn storm(session: &mut Session, watch: &mut Watch, now: u64, chunk: &[u8]) {
     let byte = |i: usize| usize::from(chunk.get(i).copied().unwrap_or(0));
     if byte(3) % 3 != 0 {
-        let _ = session.set_credentials(
-            Instant::from_micros(now),
-            Credentials::new("user", "pass"),
-        );
+        let _ =
+            session.set_credentials(Instant::from_micros(now), Credentials::new("user", "pass"));
     }
     let first = STORM_FIRST_STATUSES[byte(1) % STORM_FIRST_STATUSES.len()];
     let then = STORM_THEN_STATUSES[byte(4) % STORM_THEN_STATUSES.len()];
@@ -958,14 +957,11 @@ fn rtsp_pump(
 
 fn drive_rtsp(url: &str, data: &[u8]) {
     let (header, data) = split_header(data);
-    let mut session = match Session::open(
-        Url::parse(url).unwrap(),
-        config_from(header),
-        Instant::ZERO,
-    ) {
-        Ok(s) => s,
-        Err(_) => return,
-    };
+    let mut session =
+        match Session::open(Url::parse(url).unwrap(), config_from(header), Instant::ZERO) {
+            Ok(s) => s,
+            Err(_) => return,
+        };
     let mut watch = Watch::default();
     let mut now = 0u64;
     let mut conns: Vec<ConnId> = Vec::new();
@@ -1000,8 +996,8 @@ fn drive_rtsp(url: &str, data: &[u8]) {
                 }
             }
             5 => {
-                let _ = session
-                    .set_credentials(Instant::from_micros(now), Credentials::new("u", "p"));
+                let _ =
+                    session.set_credentials(Instant::from_micros(now), Credentials::new("u", "p"));
             }
             6 => session.reconnect(Instant::from_micros(now)),
             7 => now = now.saturating_add(TIMER_JUMP_US),
@@ -1086,14 +1082,11 @@ fn srt_like(chunk: &[u8], pick: u8) -> Vec<u8> {
 
 fn drive_datagram(url: &str, data: &[u8]) {
     let (header, data) = split_header(data);
-    let mut session = match Session::open(
-        Url::parse(url).unwrap(),
-        config_from(header),
-        Instant::ZERO,
-    ) {
-        Ok(s) => s,
-        Err(_) => return,
-    };
+    let mut session =
+        match Session::open(Url::parse(url).unwrap(), config_from(header), Instant::ZERO) {
+            Ok(s) => s,
+            Err(_) => return,
+        };
     let rtp = url.starts_with("rtp");
     let srt = url.starts_with("srt");
     let mut watch = Watch::default();
@@ -1165,8 +1158,7 @@ fn drive_datagram(url: &str, data: &[u8]) {
 fn drive_ts_http(data: &[u8]) {
     let mut config = config_from(&[]);
     config.kind = SourceKind::TsHttp;
-    let mut session = match Session::open(Url::parse(TS_HTTP_URL).unwrap(), config, Instant::ZERO)
-    {
+    let mut session = match Session::open(Url::parse(TS_HTTP_URL).unwrap(), config, Instant::ZERO) {
         Ok(s) => s,
         Err(_) => return,
     };

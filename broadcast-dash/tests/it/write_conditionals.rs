@@ -5,17 +5,16 @@
 
 use broadcast_dash::Mpd;
 use broadcast_dash::inherit::SegmentInfo;
-use broadcast_dash::limits::Limits;
 
 const HEAD: &str = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:dvb="urn:dvb:dash:dash-extensions:2014-1" xmlns:xlink="http://www.w3.org/1999/xlink" type="static" minBufferTime="PT1S" mediaPresentationDuration="PT1S"><Period id="0"><AdaptationSet mimeType="video/mp4"><Representation id="r" bandwidth="1">"#;
 const TAIL: &str = "</Representation></AdaptationSet></Period></MPD>";
 
 fn round_trip(segment: &str) -> (Mpd, String) {
     let xml = format!("{HEAD}{segment}{TAIL}");
-    let first = Mpd::parse_with(xml.as_bytes(), &Limits::default())
+    let first = Mpd::parse(xml.as_bytes(), &crate::support::limits())
         .unwrap_or_else(|e| panic!("{segment}: {e}"));
     let out = first.to_xml().unwrap();
-    let second = Mpd::parse_with(out.as_bytes(), &Limits::default())
+    let second = Mpd::parse(out.as_bytes(), &crate::support::limits())
         .unwrap_or_else(|e| panic!("{segment} wrote {out}: {e}"));
     assert_eq!(second, first, "{segment} -> {out}");
     (first, out)

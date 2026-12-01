@@ -16,7 +16,8 @@ pub struct Loaded {
 pub fn load(rel: &str) -> Loaded {
     let path = test_fixtures::path(rel);
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let mpd = Mpd::parse(&bytes).unwrap_or_else(|e| panic!("{rel}: {e}"));
+    let mpd =
+        Mpd::parse(&bytes, &test_harness::limits::dash()).unwrap_or_else(|e| panic!("{rel}: {e}"));
     let path = std::fs::canonicalize(&path).unwrap();
     let url = Url::from_file_path(&path).unwrap();
     Loaded { mpd, url }
@@ -176,5 +177,6 @@ pub fn ingest_config() -> dash_runtime::ingest::DashifIngestConfig {
             buffered_budget_bytes: 64 << 20,
         },
         test_harness::isobmff_limits(),
+        test_harness::limits::dash(),
     )
 }

@@ -35,7 +35,7 @@ const DEFAULT_MPD: &str = "../fixtures/dash/timeline-gpac/timeline.mpd";
 const ORIGIN: &str = "http://fixtures.invalid";
 
 /// A whole MPD, bounded by the ceiling the MPD parser itself accepts.
-const MPD_LIMIT: Limit = Limit::new("MPD", broadcast_dash::limits::MAX_MPD_BYTES as u64);
+const MPD_LIMIT: Limit = Limit::new("MPD", support::MPD_BYTES);
 
 /// One media segment or its initialisation segment. The manifest is the real
 /// bound; this ceiling only stops a runaway read of an origin that lies.

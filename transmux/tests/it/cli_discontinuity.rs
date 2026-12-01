@@ -153,7 +153,8 @@ fn ll_dash_output_writes_a_period_per_break() {
 }
 
 fn assert_period_per_break(text: &str) {
-    let mpd = broadcast_dash::Mpd::parse(text.as_bytes()).expect("the rendered MPD parses");
+    let mpd = broadcast_dash::Mpd::parse(text.as_bytes(), &test_harness::limits::dash())
+        .expect("the rendered MPD parses");
     assert!(
         mpd.periods.len() >= 2,
         "the break must open a new Period, got {} period(s):\n{text}",

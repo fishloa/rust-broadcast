@@ -38,19 +38,26 @@ Parse a real Apple BipBop media playlist (a committed fixture) and render it bac
 
 ```rust
 use broadcast_hls::MediaPlaylist;
+use broadcast_hls::limits::Limits;
 
+let limits = Limits {
+    max_playlist_bytes: 1 << 20,
+    max_segments: 10_000,
+    max_segment_bytes: 16 << 20,
+};
 let text = std::fs::read_to_string("../fixtures/hls/real/bipbop-ts/gear1-video.m3u8").unwrap();
-let playlist = MediaPlaylist::parse(&text).unwrap();
+let playlist = MediaPlaylist::parse(&text, &limits).unwrap();
 assert!(!playlist.segments.is_empty());
 
 // to_m3u8 is the symmetric inverse of parse: a second parse equals the first.
 let rendered = playlist.to_m3u8().unwrap();
-assert_eq!(MediaPlaylist::parse(&rendered).unwrap(), playlist);
+assert_eq!(MediaPlaylist::parse(&rendered, &limits).unwrap(), playlist);
 ```
 
 Build a playlist from fields (`DecimalSeconds` rejects NaN and infinity, `to_m3u8` is fallible):
 
 ```rust
+use broadcast_hls::limits::Limits;
 use broadcast_hls::{DecimalSeconds, MediaPlaylist, MediaSegment};
 
 let playlist = MediaPlaylist {
@@ -63,10 +70,15 @@ let playlist = MediaPlaylist {
     endlist: true,
     ..Default::default()
 };
+let limits = Limits {
+    max_playlist_bytes: 1 << 20,
+    max_segments: 10_000,
+    max_segment_bytes: 16 << 20,
+};
 let m3u8 = playlist.to_m3u8().unwrap();
 assert!(m3u8.starts_with("#EXTM3U"));
 // The renderer computed `#EXT-X-VERSION` from the content; parsing reads it back.
-let reparsed = MediaPlaylist::parse(&m3u8).unwrap();
+let reparsed = MediaPlaylist::parse(&m3u8, &limits).unwrap();
 assert_eq!(reparsed.segments, playlist.segments);
 assert_eq!(reparsed.to_m3u8().unwrap(), m3u8);
 ```

@@ -871,20 +871,12 @@ fn retains_service_description(
 }
 
 impl Mpd {
-    /// Parse an MPD document with the default [`Limits`].
+    /// Parse an MPD document under the caller's [`Limits`].
     ///
     /// # Errors
     /// [`MpdError`] for malformed XML, a non-MPD root, a schema violation the
     /// core relies on, an exceeded bound, or an out-of-scope presentation type.
-    pub fn parse(bytes: &[u8]) -> Result<Self, MpdError> {
-        Self::parse_with(bytes, &Limits::default())
-    }
-
-    /// Parse an MPD document under explicit [`Limits`].
-    ///
-    /// # Errors
-    /// See [`Mpd::parse`].
-    pub fn parse_with(bytes: &[u8], limits: &Limits) -> Result<Self, MpdError> {
+    pub fn parse(bytes: &[u8], limits: &Limits) -> Result<Self, MpdError> {
         let root = read_tree::<Ns>(bytes, NS_MPD_ROOT, &limits.xml_limits())?;
         let mut ctx = Ctx {
             limits,

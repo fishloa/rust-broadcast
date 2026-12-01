@@ -391,12 +391,13 @@ impl FdItemInformationBox {
         let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let entry_count =
             usize::from(Reader::at(body, FULLBOX_EXTRA_SIZE).u16("fiin entry_count")?);
-        let mut cursor = FULLBOX_EXTRA_SIZE + U16_LEN;
         let mut partition_entries = Vec::new();
         let mut session_info = None;
         let mut group_id_to_name = None;
         let mut order = Vec::new();
-        for child in crate::box_types::BoxIter::new(&body[cursor..]) {
+        for child in
+            crate::box_types::BoxIter::new(Reader::at(body, FULLBOX_EXTRA_SIZE + U16_LEN).rest())
+        {
             let child = child?;
             if child.four_cc() == PAEN {
                 order.push(FiinChild::Partition(partition_entries.len()));
@@ -416,7 +417,6 @@ impl FdItemInformationBox {
             } else {
                 order.push(FiinChild::Opaque(opaque_from_child(&child)));
             }
-            cursor = cursor.saturating_add(child.bytes.len());
         }
         if partition_entries.len() != entry_count {
             return Err(Error::InvalidInput(
@@ -697,59 +697,39 @@ impl FilePartitionBox {
         need_in(body, FULLBOX_EXTRA_SIZE, "fpar")?;
         let version = body[0];
         let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
-        let mut cursor = FULLBOX_EXTRA_SIZE;
+        let mut cursor = Reader::at(body, FULLBOX_EXTRA_SIZE);
         let item_id = if version == 0 {
-            let value = u32::from(Reader::at(body, cursor).u16("fpar item_ID")?);
-            cursor += U16_LEN;
-            value
+            u32::from(cursor.u16("fpar item_ID")?)
         } else {
-            let value = Reader::at(body, cursor).u32("fpar item_ID")?;
-            cursor += U32_LEN;
-            value
+            cursor.u32("fpar item_ID")?
         };
-        need_in(body, cursor + FPAR_FIXED_BODY_LEN, "fpar fields")?;
-        let packet_payload_size = Reader::at(body, cursor).u16("fpar packet_payload_size")?;
-        cursor += U16_LEN;
-        let reserved = body[cursor];
-        cursor += U8_LEN;
-        let fec_encoding_id = body[cursor];
-        cursor += U8_LEN;
-        let fec_instance_id = Reader::at(body, cursor).u16("fpar FEC_instance_ID")?;
-        cursor += U16_LEN;
-        let max_source_block_length =
-            Reader::at(body, cursor).u16("fpar max_source_block_length")?;
-        cursor += U16_LEN;
-        let encoding_symbol_length = Reader::at(body, cursor).u16("fpar encoding_symbol_length")?;
-        cursor += U16_LEN;
-        let max_number_of_encoding_symbols =
-            Reader::at(body, cursor).u16("fpar max_number_of_encoding_symbols")?;
-        cursor += U16_LEN;
-        let scheme_specific_info = take_c_string(body, &mut cursor, "fpar scheme_specific_info")?;
+        let packet_payload_size = cursor.u16("fpar packet_payload_size")?;
+        let reserved = cursor.u8("fpar reserved")?;
+        let fec_encoding_id = cursor.u8("fpar FEC_encoding_ID")?;
+        let fec_instance_id = cursor.u16("fpar FEC_instance_ID")?;
+        let max_source_block_length = cursor.u16("fpar max_source_block_length")?;
+        let encoding_symbol_length = cursor.u16("fpar encoding_symbol_length")?;
+        let max_number_of_encoding_symbols = cursor.u16("fpar max_number_of_encoding_symbols")?;
+        let scheme_specific_info = take_c_string(&mut cursor, "fpar scheme_specific_info")?;
         let entry_count = if version == 0 {
-            let value = usize::from(Reader::at(body, cursor).u16("fpar entry_count")?);
-            cursor += U16_LEN;
-            value
+            usize::from(cursor.u16("fpar entry_count")?)
         } else {
-            let value = Reader::at(body, cursor).u32("fpar entry_count")? as usize;
-            cursor += U32_LEN;
-            value
+            cursor.u32("fpar entry_count")? as usize
         };
         check_entry_count(
-            body.len().saturating_sub(cursor),
+            cursor.remaining(),
             BLOCK_ENTRY_LEN,
             entry_count,
             "fpar entries",
         )?;
         let mut entries = Vec::with_capacity(bounded_entry_count(
-            body.len().saturating_sub(cursor),
+            cursor.remaining(),
             BLOCK_ENTRY_LEN,
             entry_count,
         ));
         for _ in 0..entry_count {
-            let block_count = Reader::at(body, cursor).u16("fpar block_count")?;
-            cursor += U16_LEN;
-            let block_size = Reader::at(body, cursor).u32("fpar block_size")?;
-            cursor += U32_LEN;
+            let block_count = cursor.u16("fpar block_count")?;
+            let block_size = cursor.u32("fpar block_size")?;
             entries.push(BlockPartition {
                 block_count,
                 block_size,
@@ -1293,16 +1273,15 @@ impl GroupIdToNameBox {
         let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let entry_count =
             usize::from(Reader::at(body, FULLBOX_EXTRA_SIZE).u16("gitn entry_count")?);
-        let mut cursor = FULLBOX_EXTRA_SIZE + U16_LEN;
+        let mut cursor = Reader::at(body, FULLBOX_EXTRA_SIZE + U16_LEN);
         let mut names = Vec::with_capacity(bounded_entry_count(
-            body.len().saturating_sub(cursor),
+            cursor.remaining(),
             U32_LEN + U8_LEN,
             entry_count,
         ));
         for _ in 0..entry_count {
-            let group_id = Reader::at(body, cursor).u32("gitn group_ID")?;
-            cursor += U32_LEN;
-            let name = take_c_string(body, &mut cursor, "gitn group_name")?;
+            let group_id = cursor.u32("gitn group_ID")?;
+            let name = take_c_string(&mut cursor, "gitn group_name")?;
             names.push(GroupName { group_id, name });
         }
         Ok(Self {

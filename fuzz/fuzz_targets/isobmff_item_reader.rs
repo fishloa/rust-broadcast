@@ -3,12 +3,20 @@
 #[path = "../support/isobmff_limits.rs"]
 mod isobmff_limits;
 
-use isobmff::item_reader::{ItemReader, ItemReaderConfig, ItemStep};
 use isobmff::Limits;
+use isobmff::item_reader::{ItemReader, ItemReaderConfig, ItemStep};
 use libfuzzer_sys::fuzz_target;
 
 fn fuzz_limits() -> Limits {
-    Limits { max_moov_bytes: 1 << 20, max_metadata_item_bytes: 1 << 20, max_items: 1 << 12, max_properties: 1 << 12, max_references: 1 << 12, max_item_ranges: 1 << 12, ..isobmff_limits::base() }
+    Limits {
+        max_moov_bytes: 1 << 20,
+        max_metadata_item_bytes: 1 << 20,
+        max_items: 1 << 12,
+        max_properties: 1 << 12,
+        max_references: 1 << 12,
+        max_item_ranges: 1 << 12,
+        ..isobmff_limits::base()
+    }
 }
 
 const MAX_STEPS: usize = 1 << 16;

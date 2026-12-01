@@ -426,7 +426,7 @@ fuzz_target!(|data: &[u8]| {
         Duration::from_micros(REFRESH_US[usize::from((head[4] >> 4) & 3)]);
 
     let mpd = pick_mpd(&world.mpds, head[0], head[1], head[2], &mut rest);
-    let publish = dash_runtime::mpd::Mpd::parse(&mpd)
+    let publish = dash_runtime::mpd::Mpd::parse(&mpd, &test_harness::limits::dash())
         .ok()
         .and_then(|m| m.publish_time)
         .map(|t| t.as_microsecond())
@@ -440,8 +440,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     if head[7] & 1 != 0 {
-        let _ =
-            session.set_credentials(Instant::from_micros(0), Credentials::new("user", "pass"));
+        let _ = session.set_credentials(Instant::from_micros(0), Credentials::new("user", "pass"));
     }
     let give_clock = |session: &mut Session, now: u64, skew: i64| {
         let unix = publish

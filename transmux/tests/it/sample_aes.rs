@@ -195,6 +195,7 @@ fn ext_x_key_exact_strings() {
         "#EXTM3U\n#EXT-X-VERSION:5\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n\
          #EXT-X-KEY:METHOD=AES-128,URI=\"https://keyserver.example.com/key\",\
          IV=0x00000000000000000000000000000001\n#EXTINF:4.0,\ns0.ts\n#EXT-X-ENDLIST\n",
+        &test_harness::limits::hls(),
     )
     .unwrap();
     let aes = parsed.open_segment_key().unwrap().unwrap();

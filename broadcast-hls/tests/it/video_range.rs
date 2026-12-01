@@ -58,7 +58,7 @@ fn video_range_round_trips_bare_unquoted() {
             !rendered.contains(&format!("VIDEO-RANGE=\"{token}\"")),
             "VIDEO-RANGE must be bare, got:\n{rendered}"
         );
-        let reparsed = MasterPlaylist::parse(&rendered).unwrap();
+        let reparsed = MasterPlaylist::parse(&rendered, &crate::support::limits()).unwrap();
         assert_eq!(reparsed.variants[0].extra_attrs, vec![range.attr()]);
     }
 }

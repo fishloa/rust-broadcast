@@ -532,6 +532,7 @@ fn a_restart_counts_each_seeded_periods_real_size() {
             .with_bytes(std::num::NonZeroU64::new(2000).expect("nonzero")),
         3,
         std::num::NonZeroUsize::MAX,
+        test_harness::limits::hls().max_playlist_bytes,
     )
     .with_period_duration(Some(Duration::from_secs(3600)));
     for fill in [0x11u8, 0x22] {

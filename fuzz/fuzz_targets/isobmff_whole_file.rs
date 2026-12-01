@@ -30,7 +30,15 @@ const MAX_STEPS: usize = 1 << 16;
 const MAX_FILE_BYTES: u64 = 8 << 20;
 
 fn fuzz_limits() -> Limits {
-    Limits { max_depth: 8, max_moov_bytes: 1 << 20, max_samples_per_track: 1 << 12, max_sample_bytes: 1 << 16, max_fragment_bytes: 1 << 20, max_metadata_item_bytes: 1 << 16, ..isobmff_limits::base() }
+    Limits {
+        max_depth: 8,
+        max_moov_bytes: 1 << 20,
+        max_samples_per_track: 1 << 12,
+        max_sample_bytes: 1 << 16,
+        max_fragment_bytes: 1 << 20,
+        max_metadata_item_bytes: 1 << 16,
+        ..isobmff_limits::base()
+    }
 }
 
 struct Run {

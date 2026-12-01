@@ -1976,9 +1976,9 @@ impl LabelBox {
         let version = body[0];
         let flags = Reader::at(body, 1).u24("u24 field")? & FULLBOX_FLAGS_MASK;
         let label_id = Reader::at(body, FULLBOX_EXTRA_SIZE).u16("labl label_id")?;
-        let mut cursor = FULLBOX_EXTRA_SIZE + LABL_LABEL_ID_LEN;
-        let language = take_c_string(body, &mut cursor, "labl language")?;
-        let label = take_c_string(body, &mut cursor, "labl label")?;
+        let mut cursor = Reader::at(body, FULLBOX_EXTRA_SIZE + LABL_LABEL_ID_LEN);
+        let language = take_c_string(&mut cursor, "labl language")?;
+        let label = take_c_string(&mut cursor, "labl label")?;
         Ok(Self {
             version,
             flags,

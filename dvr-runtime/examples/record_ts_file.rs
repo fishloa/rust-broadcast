@@ -17,12 +17,10 @@ use dvr_runtime::{ArchiveConfig, ArchiveContainer, ArchiveName, RetentionLimits,
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{SegmentEntry, Trunk, TrunkConfig, TrunkLimits};
 
-/// A whole archive period playlist, bounded by the ceiling `broadcast-hls`
-/// itself accepts.
-const PLAYLIST_LIMIT: Limit = Limit::new(
-    "archive period playlist",
-    broadcast_hls::limits::MAX_PLAYLIST_BYTES as u64,
-);
+const PLAYLIST_BYTES: usize = 4 << 20;
+
+/// A whole archive period playlist.
+const PLAYLIST_LIMIT: Limit = Limit::new("archive period playlist", PLAYLIST_BYTES as u64);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root = std::env::temp_dir().join("dvr-runtime-example-record");
@@ -48,6 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         RetentionLimits::new().with_periods(std::num::NonZeroUsize::new(4).unwrap()),
         3,
         std::num::NonZeroUsize::MAX,
+        PLAYLIST_BYTES,
     )
     .with_period_duration(Some(Duration::from_secs(4)));
     let name = ArchiveName::new("capture")?;

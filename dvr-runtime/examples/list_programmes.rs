@@ -21,12 +21,10 @@ use dvr_runtime::{
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{SegmentEntry, Trunk, TrunkConfig, TrunkLimits};
 
-/// A whole archive period playlist, bounded by the ceiling `broadcast-hls`
-/// itself accepts.
-const PLAYLIST_LIMIT: Limit = Limit::new(
-    "archive period playlist",
-    broadcast_hls::limits::MAX_PLAYLIST_BYTES as u64,
-);
+const PLAYLIST_BYTES: usize = 4 << 20;
+
+/// A whole archive period playlist.
+const PLAYLIST_LIMIT: Limit = Limit::new("archive period playlist", PLAYLIST_BYTES as u64);
 
 /// Section-gate keys the EIT demux keeps: this example's bound.
 const GATE_CAPACITY: std::num::NonZeroUsize = match std::num::NonZeroUsize::new(1024) {
@@ -68,6 +66,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         RetentionLimits::new().with_periods(std::num::NonZeroUsize::new(4).unwrap()),
         3,
         std::num::NonZeroUsize::MAX,
+        PLAYLIST_BYTES,
     )
     .with_period_duration(Some(Duration::from_secs(3600)))
     .with_programme_service(dvr_runtime::ProgrammeService::new(
@@ -123,6 +122,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             PeriodNum::new(period),
             ArchiveContainer::Ts,
             text.as_bytes(),
+            &broadcast_hls::limits::Limits {
+                max_playlist_bytes: PLAYLIST_BYTES,
+                max_segments: 1_000_000,
+                max_segment_bytes: 64 << 20,
+            },
         )?;
         for programme in playlist.programmes {
             println!(

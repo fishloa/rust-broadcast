@@ -1,7 +1,7 @@
 #![no_main]
 
-use broadcast_core::stage::Stage;
 use broadcast_core::stage::Instant;
+use broadcast_core::stage::Stage;
 use libfuzzer_sys::fuzz_target;
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::{DEFAULT_PSI_INTERVAL, DemuxEvent, StreamingPsDemux, TsMuxStage};

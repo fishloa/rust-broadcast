@@ -84,7 +84,7 @@ fn every_row_8_trigger_alone_declares_version_8_on_a_master_playlist() {
 
     for (trigger, media, variant_uri) in cases {
         let text = master(&media, variant_uri);
-        let pl = broadcast_hls::MasterPlaylist::parse(&text)
+        let pl = broadcast_hls::MasterPlaylist::parse(&text, &crate::support::limits())
             .unwrap_or_else(|e| panic!("{trigger}: {text:?} did not parse: {e:?}"));
         assert_eq!(
             pl.computed_version(),
@@ -94,7 +94,7 @@ fn every_row_8_trigger_alone_declares_version_8_on_a_master_playlist() {
     }
 
     let plain = master("", "v.m3u8");
-    let pl = broadcast_hls::MasterPlaylist::parse(&plain).unwrap();
+    let pl = broadcast_hls::MasterPlaylist::parse(&plain, &crate::support::limits()).unwrap();
     assert!(
         pl.computed_version().unwrap_or(0) < VERSION_VARIABLE_SUBSTITUTION,
         "a playlist with no substitution must not declare version 8, got {:?}",
@@ -107,11 +107,11 @@ fn row_8_trigger_via_a_define_value_alone_on_a_media_playlist() {
     let text = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n\
 #EXT-X-DEFINE:NAME=\"x\",VALUE=\"{$v}\"\n\
 #EXTINF:4,\nseg0.ts\n";
-    let pl = broadcast_hls::MediaPlaylist::parse(text).unwrap();
+    let pl = broadcast_hls::MediaPlaylist::parse(text, &crate::support::limits()).unwrap();
     assert_eq!(pl.computed_version(), Some(VERSION_VARIABLE_SUBSTITUTION));
 
     let plain = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nseg0.ts\n";
-    let pl = broadcast_hls::MediaPlaylist::parse(plain).unwrap();
+    let pl = broadcast_hls::MediaPlaylist::parse(plain, &crate::support::limits()).unwrap();
     assert!(pl.computed_version().unwrap_or(0) < VERSION_VARIABLE_SUBSTITUTION);
 }
 
@@ -125,14 +125,17 @@ fn keyformat_triggers_row_2_5_version_alone() {
         "#EXT-X-KEY:METHOD=AES-128,URI=\"k\",KEYFORMAT=\"identity\"",
         "#EXT-X-KEY:METHOD=AES-128,URI=\"k\",KEYFORMATVERSIONS=\"1\"",
     ] {
-        let pl = broadcast_hls::MediaPlaylist::parse(&base(tag)).unwrap();
+        let pl =
+            broadcast_hls::MediaPlaylist::parse(&base(tag), &crate::support::limits()).unwrap();
         assert_eq!(
             pl.computed_version(),
             Some(5),
             "{tag} alone must require version 5"
         );
     }
-    let plain = broadcast_hls::MediaPlaylist::parse(&base("#EXT-X-CUSTOM:1")).unwrap();
+    let plain =
+        broadcast_hls::MediaPlaylist::parse(&base("#EXT-X-CUSTOM:1"), &crate::support::limits())
+            .unwrap();
     assert!(plain.computed_version().unwrap_or(0) < 5);
 }
 
@@ -145,7 +148,7 @@ fn req_attribute_on_a_map_or_a_part_or_the_open_segment_alone_declares_version_1
 #EXTINF:4,\nseg0.ts\n#EXT-X-ENDLIST\n",
     );
     assert_eq!(
-        broadcast_hls::MediaPlaylist::parse(&map_only)
+        broadcast_hls::MediaPlaylist::parse(&map_only, &crate::support::limits())
             .unwrap()
             .computed_version(),
         Some(12),
@@ -159,7 +162,7 @@ fn req_attribute_on_a_map_or_a_part_or_the_open_segment_alone_declares_version_1
 #EXT-X-ENDLIST\n",
     );
     assert_eq!(
-        broadcast_hls::MediaPlaylist::parse(&part_only)
+        broadcast_hls::MediaPlaylist::parse(&part_only, &crate::support::limits())
             .unwrap()
             .computed_version(),
         Some(12),
@@ -172,7 +175,7 @@ fn req_attribute_on_a_map_or_a_part_or_the_open_segment_alone_declares_version_1
 #EXT-X-PART:DURATION=1.0,URI=\"p0.m4s\"\n",
     );
     assert_eq!(
-        broadcast_hls::MediaPlaylist::parse(&open_map_only)
+        broadcast_hls::MediaPlaylist::parse(&open_map_only, &crate::support::limits())
             .unwrap()
             .computed_version(),
         Some(12),
@@ -184,7 +187,7 @@ fn req_attribute_on_a_map_or_a_part_or_the_open_segment_alone_declares_version_1
 #EXT-X-PART:DURATION=1.0,URI=\"p0.m4s\",REQ-EXTRA=\"x\"\n",
     );
     assert_eq!(
-        broadcast_hls::MediaPlaylist::parse(&open_part_only)
+        broadcast_hls::MediaPlaylist::parse(&open_part_only, &crate::support::limits())
             .unwrap()
             .computed_version(),
         Some(12),

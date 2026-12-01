@@ -16,7 +16,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::need_out;
-use broadcast_core::wire::{read_u8, read_u32};
+use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{
@@ -78,8 +78,8 @@ impl EventString {
         self.terminated
     }
 
-    fn read(bytes: &[u8], c: &mut usize, what: &'static str) -> Result<Self> {
-        let (value, terminated) = take_c_string_terminated(bytes, c, what)?;
+    fn read(c: &mut Reader<'_>, what: &'static str) -> Result<Self> {
+        let (value, terminated) = take_c_string_terminated(c, what)?;
         Ok(Self { value, terminated })
     }
 
@@ -218,24 +218,24 @@ impl<'a> Parse<'a> for SchemeIdListBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "silb";
         let (version, flags, body) = full_box_body(bytes, &SILB, what)?;
-        let mut c = 0usize;
-        let number_of_schemes = read_u32(body, &mut c, what)?;
+        let mut c = Reader::new(body);
+        let number_of_schemes = c.u32(what)?;
         let mut schemes = Vec::new();
         for _ in 1..number_of_schemes {
             schemes.push(SchemeIdEntry {
-                scheme_id_uri: EventString::read(body, &mut c, what)?,
-                value: EventString::read(body, &mut c, what)?,
-                flags: read_u8(body, &mut c, what)?,
+                scheme_id_uri: EventString::read(&mut c, what)?,
+                value: EventString::read(&mut c, what)?,
+                flags: c.u8(what)?,
             });
         }
-        let final_flags = read_u8(body, &mut c, what)?;
+        let final_flags = c.u8(what)?;
         Ok(Self {
             version,
             flags,
             number_of_schemes,
             schemes,
             final_flags,
-            trailing: body[c..].to_vec(),
+            trailing: c.rest().to_vec(),
         })
     }
 }
@@ -378,20 +378,19 @@ impl<'a> Parse<'a> for EventMessageInstanceBox {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let what = "emib";
         let (version, flags, body) = full_box_body(bytes, &EMIB, what)?;
-        let mut c = 0usize;
-        let reserved = read_u32(body, &mut c, what)?;
-        let presentation_time_delta = broadcast_core::wire::Reader::at(body, c).u64(what)?;
-        c += I64_LEN;
+        let mut c = Reader::new(body);
+        let reserved = c.u32(what)?;
+        let presentation_time_delta = c.u64(what)?;
         Ok(Self {
             version,
             flags,
             reserved,
             presentation_time_delta: i64::from_be_bytes(presentation_time_delta.to_be_bytes()),
-            event_duration: read_u32(body, &mut c, what)?,
-            id: read_u32(body, &mut c, what)?,
-            scheme_id_uri: EventString::read(body, &mut c, what)?,
-            value: EventString::read(body, &mut c, what)?,
-            message_data: body[c..].to_vec(),
+            event_duration: c.u32(what)?,
+            id: c.u32(what)?,
+            scheme_id_uri: EventString::read(&mut c, what)?,
+            value: EventString::read(&mut c, what)?,
+            message_data: c.rest().to_vec(),
         })
     }
 }

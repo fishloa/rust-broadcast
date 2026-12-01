@@ -64,7 +64,8 @@ fn h264_fixture_with_vui_timing_emits_frame_rate() {
     };
     let origin = origin();
     origin.set_track_specs(&specs).unwrap();
-    let parsed = MasterPlaylist::parse(&render(&origin)).expect("parse master");
+    let parsed = MasterPlaylist::parse(&render(&origin), &test_harness::limits::hls())
+        .expect("parse master");
     assert_eq!(
         parsed.variants[0].frame_rate,
         Some(broadcast_hls::FrameRate::from_millihertz(25_000))
@@ -75,7 +76,8 @@ fn h264_fixture_with_vui_timing_emits_frame_rate() {
 fn audio_only_origin_has_no_frame_rate() {
     let origin = origin();
     origin.set_track_specs(&[]).unwrap();
-    let parsed = MasterPlaylist::parse(&render(&origin)).expect("parse master");
+    let parsed = MasterPlaylist::parse(&render(&origin), &test_harness::limits::hls())
+        .expect("parse master");
     assert_eq!(parsed.variants[0].frame_rate, None);
 }
 
@@ -103,7 +105,8 @@ fn maximum_across_video_tracks_wins() {
     let mut b = v25;
     b.track_id = transmux::TrackId::new(1);
     origin.set_track_specs(&[a, b]).unwrap();
-    let parsed = MasterPlaylist::parse(&render(&origin)).expect("parse master");
+    let parsed = MasterPlaylist::parse(&render(&origin), &test_harness::limits::hls())
+        .expect("parse master");
     assert_eq!(
         parsed.variants[0].frame_rate,
         Some(broadcast_hls::FrameRate::from_millihertz(30_000))
@@ -140,12 +143,18 @@ fn set_init_reset_clears_frame_rate() {
     }
     origin.set_track_specs(&specs).unwrap();
     assert_eq!(
-        MasterPlaylist::parse(&render(&origin)).unwrap().variants[0].frame_rate,
+        MasterPlaylist::parse(&render(&origin), &test_harness::limits::hls())
+            .unwrap()
+            .variants[0]
+            .frame_rate,
         Some(broadcast_hls::FrameRate::from_millihertz(25_000))
     );
     origin.set_init(vec![0xAAu8; 16]);
     assert_eq!(
-        MasterPlaylist::parse(&render(&origin)).unwrap().variants[0].frame_rate,
+        MasterPlaylist::parse(&render(&origin), &test_harness::limits::hls())
+            .unwrap()
+            .variants[0]
+            .frame_rate,
         None
     );
 }
@@ -245,7 +254,7 @@ fn ts_fixture_tracks(
 }
 
 fn ts_master_frame_rate(origin: &HlsOrigin) -> Option<broadcast_hls::FrameRate> {
-    MasterPlaylist::parse(&render(origin))
+    MasterPlaylist::parse(&render(origin), &test_harness::limits::hls())
         .expect("parse master")
         .variants[0]
         .frame_rate
@@ -544,7 +553,8 @@ fn the_maximum_survives_a_faster_track_listed_first() {
     slow.track_id = transmux::TrackId::new(2);
     let origin = origin();
     origin.set_track_specs(&[slow, fast]).unwrap();
-    let parsed = MasterPlaylist::parse(&render(&origin)).expect("parse master");
+    let parsed = MasterPlaylist::parse(&render(&origin), &test_harness::limits::hls())
+        .expect("parse master");
     assert_eq!(
         parsed.variants[0].frame_rate,
         Some(broadcast_hls::FrameRate::from_millihertz(30_000)),

@@ -2389,7 +2389,8 @@ mod tests {
         .expect("remove the period");
 
         let text = drain(state).await.concat();
-        let parsed = broadcast_hls::MediaPlaylist::parse(&text).expect("still a playlist");
+        let parsed = broadcast_hls::MediaPlaylist::parse(&text, &test_harness::limits::hls())
+            .expect("still a playlist");
         assert_eq!(
             parsed.segments.len(),
             ((STREAM_PERIODS - 1) * STREAM_PER_PERIOD) as usize

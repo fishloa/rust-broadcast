@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::num::NonZeroUsize;
 
-use broadcast_core::stage::{Demand, Stage, Instant};
+use broadcast_core::stage::{Demand, Instant, Stage};
 use bytes::Bytes;
 use libfuzzer_sys::fuzz_target;
 use media_plane::{

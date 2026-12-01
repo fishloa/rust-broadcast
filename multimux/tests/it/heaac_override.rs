@@ -35,8 +35,8 @@ fn route_app(fixture: &str, profiles: Vec<AudioProfileOverride>) -> Router {
 
 async fn master_codecs(app: &Router) -> String {
     let text = String::from_utf8(ok(app, "master.m3u8").await).expect("utf8");
-    let master =
-        MasterPlaylist::parse(&text).unwrap_or_else(|e| panic!("master must parse: {e}\n{text}"));
+    let master = MasterPlaylist::parse(&text, &test_harness::limits::hls())
+        .unwrap_or_else(|e| panic!("master must parse: {e}\n{text}"));
     master
         .variants
         .first()
@@ -263,7 +263,8 @@ async fn heaac_route_init_mdhd_uses_output_rate() {
     let audio_id = audio.tkhd.track_id;
 
     let text = String::from_utf8(ok(&app, "media.m3u8").await).expect("utf8");
-    let playlist = MediaPlaylist::parse(&text).expect("media playlist parses");
+    let playlist =
+        MediaPlaylist::parse(&text, &test_harness::limits::hls()).expect("media playlist parses");
     let segment = ok(&app, &playlist.segments[0].uri).await;
     let trex_default = moov
         .mvex

@@ -219,7 +219,8 @@ fn rendition_report_without_last_msn_is_rejected() {
     // re-render fabricated LAST-MSN=0.
     let pl = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nseg.m4s\n\
               #EXT-X-RENDITION-REPORT:URI=\"b.m3u8\"\n#EXT-X-ENDLIST\n";
-    let err = MediaPlaylist::parse(pl).expect_err("missing LAST-MSN must be an error");
+    let err = MediaPlaylist::parse(pl, &crate::support::limits())
+        .expect_err("missing LAST-MSN must be an error");
     assert!(
         matches!(&err, Error::HlsParse { reason, .. } if reason.contains("LAST-MSN")),
         "error should name the missing attribute: {err:?}"
@@ -229,6 +230,7 @@ fn rendition_report_without_last_msn_is_rejected() {
     let ok = MediaPlaylist::parse(
         "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nseg.m4s\n\
          #EXT-X-RENDITION-REPORT:URI=\"b.m3u8\",LAST-MSN=42\n#EXT-X-ENDLIST\n",
+        &crate::support::limits(),
     )
     .expect("LAST-MSN present must parse");
     assert_eq!(
@@ -247,7 +249,7 @@ fn server_control_without_parts_renders_no_zero_part_inf() {
     let src = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n\
                #EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,CAN-SKIP-UNTIL=36,HOLD-BACK=12\n\
                #EXTINF:4,\nseg.m4s\n#EXT-X-ENDLIST\n";
-    let pl = MediaPlaylist::parse(src).expect("must parse");
+    let pl = MediaPlaylist::parse(src, &crate::support::limits()).expect("must parse");
     let ll = pl
         .low_latency
         .as_ref()
@@ -266,7 +268,7 @@ fn server_control_without_parts_renders_no_zero_part_inf() {
         "must not emit PART-HOLD-BACK the input never had:\n{rendered}"
     );
     // Parse -> render -> parse is stable (no zero values creep back in).
-    let pl2 = MediaPlaylist::parse(&rendered).expect("re-parse");
+    let pl2 = MediaPlaylist::parse(&rendered, &crate::support::limits()).expect("re-parse");
     assert_eq!(pl2.low_latency, pl.low_latency);
     assert_eq!(pl2.to_m3u8().unwrap(), rendered);
 }
@@ -299,7 +301,7 @@ fn ll_hls_and_master_durations_reject_non_conformant_decimals() {
             );
             assert!(
                 matches!(
-                    MediaPlaylist::parse(&src),
+                    MediaPlaylist::parse(&src, &crate::support::limits()),
                     Err(broadcast_hls::Error::HlsParse { .. })
                 ),
                 "{} must be rejected",
@@ -314,7 +316,7 @@ fn ll_hls_and_master_durations_reject_non_conformant_decimals() {
         );
         assert!(
             matches!(
-                MediaPlaylist::parse(&src),
+                MediaPlaylist::parse(&src, &crate::support::limits()),
                 Err(broadcast_hls::Error::HlsParse { .. })
             ),
             "EXT-X-PART DURATION={bad} must be rejected"
@@ -325,7 +327,7 @@ fn ll_hls_and_master_durations_reject_non_conformant_decimals() {
         let src = format!("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH={bad}\nv.m3u8\n");
         assert!(
             matches!(
-                MasterPlaylist::parse(&src),
+                MasterPlaylist::parse(&src, &crate::support::limits()),
                 Err(broadcast_hls::Error::HlsParse { .. })
             ),
             "BANDWIDTH={bad} must be rejected"
@@ -367,7 +369,7 @@ fn segment_defining_tags_render_in_place_not_hoisted() {
 ",
     );
 
-    let pl = MediaPlaylist::parse(&text).expect("must parse");
+    let pl = MediaPlaylist::parse(&text, &crate::support::limits()).expect("must parse");
     assert_eq!(pl.segments[0].pre_tags, vec![key_a.to_string()]);
     assert_eq!(
         pl.segments[0].program_date_time,
@@ -398,7 +400,8 @@ fn segment_defining_tags_render_in_place_not_hoisted() {
         ka < s0 && s0 < kb && kb < s1,
         "key A before s0, key B before s1"
     );
-    let parsed = MediaPlaylist::parse(&out).expect("re-parse must succeed");
+    let parsed =
+        MediaPlaylist::parse(&out, &crate::support::limits()).expect("re-parse must succeed");
     assert_eq!(parsed, pl, "round trip must be lossless");
 }
 
@@ -425,13 +428,14 @@ fn open_segment_keeps_its_segment_defining_tags() {
 ",
     );
 
-    let pl = MediaPlaylist::parse(&text).expect("must parse");
+    let pl = MediaPlaylist::parse(&text, &crate::support::limits()).expect("must parse");
     let open = pl.open_segment.as_ref().expect("open segment expected");
     assert_eq!(open.pre_tags, vec![key_b.to_string()]);
     assert_eq!(pl.extra_tags, Vec::<String>::new());
     let out = pl.to_m3u8().unwrap();
     assert_eq!(out, text, "open-segment pre-tags must render in place");
-    let parsed = MediaPlaylist::parse(&out).expect("re-parse must succeed");
+    let parsed =
+        MediaPlaylist::parse(&out, &crate::support::limits()).expect("re-parse must succeed");
     assert_eq!(parsed, pl, "round trip must be lossless");
 }
 
@@ -443,7 +447,7 @@ fn stream_inf_without_codecs_omits_the_attribute() {
     let src = "#EXTM3U\n\
 #EXT-X-STREAM-INF:BANDWIDTH=5000000\n\
 v5.m3u8\n";
-    let mpl = MasterPlaylist::parse(src).expect("must parse");
+    let mpl = MasterPlaylist::parse(src, &crate::support::limits()).expect("must parse");
     assert_eq!(mpl.variants[0].codecs, None);
     let out = mpl.to_m3u8().unwrap();
     assert!(
@@ -452,13 +456,16 @@ v5.m3u8\n";
     );
     assert!(out.contains("#EXT-X-STREAM-INF:BANDWIDTH=5000000\n"));
     // And the round trip stays lossless.
-    assert_eq!(MasterPlaylist::parse(&out).expect("re-parse"), mpl);
+    assert_eq!(
+        MasterPlaylist::parse(&out, &crate::support::limits()).expect("re-parse"),
+        mpl
+    );
 
     // A present CODECS still renders quoted (and still round-trips).
     let src = "#EXTM3U\n\
 #EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"avc1.640020\"\n\
 v.m3u8\n";
-    let mpl = MasterPlaylist::parse(src).expect("must parse");
+    let mpl = MasterPlaylist::parse(src, &crate::support::limits()).expect("must parse");
     assert_eq!(mpl.variants[0].codecs.as_deref(), Some("avc1.640020"));
     assert_eq!(mpl.to_m3u8().unwrap(), src);
 }
@@ -608,20 +615,18 @@ fn render_rejects_a_non_tag_extra_or_pre_tag_line() {
     assert!(pl.to_m3u8().unwrap().contains("#EXT-X-FOO:V=1"));
 }
 
-/// Audit 20 finding 41 (issue #2852): `parse` has an unbounded input and
-/// segment count by default, so `parse_with` takes explicit limits and rejects
-/// an over-limit playlist with a typed error.
+/// Audit 20 finding 41 (issue #2852): `parse` takes the caller's limits and
+/// rejects an over-limit playlist with a typed error.
 #[test]
-fn parse_with_enforces_playlist_byte_and_segment_limits() {
+fn parse_enforces_playlist_byte_and_segment_limits() {
     use broadcast_hls::Error;
-    use broadcast_hls::limits::Limits;
 
     let text = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\nseg.ts\n";
-    let mut limits = Limits::default();
+    let mut limits = crate::support::limits();
     limits.max_playlist_bytes = 16;
     assert!(
         matches!(
-            MediaPlaylist::parse_with(text, &limits),
+            MediaPlaylist::parse(text, &limits),
             Err(Error::TooLarge {
                 what: "playlist bytes",
                 ..
@@ -630,17 +635,17 @@ fn parse_with_enforces_playlist_byte_and_segment_limits() {
         "an over-size playlist must be refused"
     );
     assert!(
-        MediaPlaylist::parse(text).is_ok(),
-        "the default parse applies the default (larger) bound"
+        MediaPlaylist::parse(text, &crate::support::limits()).is_ok(),
+        "a playlist within the bound parses"
     );
 
     let two = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\nseg0.ts\n\
                #EXTINF:2.0,\nseg1.ts\n";
-    let mut limits = Limits::default();
+    let mut limits = crate::support::limits();
     limits.max_segments = 1;
     assert!(
         matches!(
-            MediaPlaylist::parse_with(two, &limits),
+            MediaPlaylist::parse(two, &limits),
             Err(Error::TooLarge {
                 what: "media segments",
                 ..
@@ -650,15 +655,15 @@ fn parse_with_enforces_playlist_byte_and_segment_limits() {
     );
     let one = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\nseg0.ts\n";
     assert!(
-        MediaPlaylist::parse_with(one, &limits).is_ok(),
+        MediaPlaylist::parse(one, &limits).is_ok(),
         "a playlist exactly at the cap must parse"
     );
 
     let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n";
-    let mut limits = Limits::default();
+    let mut limits = crate::support::limits();
     limits.max_playlist_bytes = 16;
     assert!(matches!(
-        MasterPlaylist::parse_with(master, &limits),
+        MasterPlaylist::parse(master, &limits),
         Err(Error::TooLarge { .. })
     ));
 }
@@ -669,16 +674,6 @@ fn parse_with_enforces_playlist_byte_and_segment_limits() {
 /// refused reporting that exact length.
 #[test]
 fn limits_boundaries_are_inclusive_and_report_the_observed_length() {
-    use broadcast_hls::limits::{Limits, MAX_PLAYLIST_BYTES, MAX_SEGMENT_BYTES, MAX_SEGMENTS};
-
-    assert_eq!(MAX_PLAYLIST_BYTES, 4_194_304);
-    assert_eq!(MAX_SEGMENT_BYTES, 67_108_864);
-    assert_eq!(MAX_SEGMENTS, 1_000_000);
-    let defaults = Limits::default();
-    assert_eq!(defaults.max_playlist_bytes, 4_194_304);
-    assert_eq!(defaults.max_segment_bytes, 67_108_864);
-    assert_eq!(defaults.max_segments, 1_000_000);
-
     fn pad_to(base: &str, n: usize) -> String {
         assert!(base.len() <= n, "base {} longer than pad {n}", base.len());
         let mut out = String::from(base);
@@ -693,17 +688,17 @@ fn limits_boundaries_are_inclusive_and_report_the_observed_length() {
 
     let media_base = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\nseg.ts\n";
     let media_n: usize = 200;
-    let mut for_media = Limits::default();
+    let mut for_media = crate::support::limits();
     for_media.max_playlist_bytes = media_n;
     let at_cap = pad_to(media_base, media_n);
     assert_eq!(at_cap.len(), media_n);
     assert!(
-        MediaPlaylist::parse_with(&at_cap, &for_media).is_ok(),
+        MediaPlaylist::parse(&at_cap, &for_media).is_ok(),
         "a playlist of exactly max_playlist_bytes must parse"
     );
     let over_cap = pad_to(media_base, media_n + 1);
     assert_eq!(
-        MediaPlaylist::parse_with(&over_cap, &for_media),
+        MediaPlaylist::parse(&over_cap, &for_media),
         Err(Error::TooLarge {
             what: "playlist bytes",
             len: media_n + 1,
@@ -713,17 +708,17 @@ fn limits_boundaries_are_inclusive_and_report_the_observed_length() {
 
     let master_base = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n";
     let master_n: usize = 120;
-    let mut for_master = Limits::default();
+    let mut for_master = crate::support::limits();
     for_master.max_playlist_bytes = master_n;
     let at_cap = pad_to(master_base, master_n);
     assert_eq!(at_cap.len(), master_n);
     assert!(
-        MasterPlaylist::parse_with(&at_cap, &for_master).is_ok(),
+        MasterPlaylist::parse(&at_cap, &for_master).is_ok(),
         "a master playlist of exactly max_playlist_bytes must parse"
     );
     let over_cap = pad_to(master_base, master_n + 1);
     assert_eq!(
-        MasterPlaylist::parse_with(&over_cap, &for_master),
+        MasterPlaylist::parse(&over_cap, &for_master),
         Err(Error::TooLarge {
             what: "playlist bytes",
             len: master_n + 1,
@@ -736,17 +731,17 @@ fn limits_boundaries_are_inclusive_and_report_the_observed_length() {
     let four_segments = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n\
 #EXTINF:2.0,\nseg0.ts\n#EXTINF:2.0,\nseg1.ts\n#EXTINF:2.0,\nseg2.ts\n\
 #EXTINF:2.0,\nseg3.ts\n";
-    let mut three_max = Limits::default();
+    let mut three_max = crate::support::limits();
     three_max.max_segments = 3;
     assert_eq!(
-        MediaPlaylist::parse_with(three_segments, &three_max)
+        MediaPlaylist::parse(three_segments, &three_max)
             .map(|p| p.segments.len())
             .ok(),
         Some(3),
         "a playlist of exactly max_segments must parse"
     );
     assert_eq!(
-        MediaPlaylist::parse_with(four_segments, &three_max),
+        MediaPlaylist::parse(four_segments, &three_max),
         Err(Error::TooLarge {
             what: "media segments",
             len: 4,
@@ -778,7 +773,8 @@ fn wrong_length_hex_iv_is_a_typed_error_not_a_panic() {
     }
 
     for bad in [short, long, non_hex] {
-        let playlist = MediaPlaylist::parse(&media_key_playlist(bad)).unwrap();
+        let playlist =
+            MediaPlaylist::parse(&media_key_playlist(bad), &crate::support::limits()).unwrap();
         assert_eq!(
             playlist.segment_keys(),
             Err(Error::InvalidIv {
@@ -788,7 +784,8 @@ fn wrong_length_hex_iv_is_a_typed_error_not_a_panic() {
         );
     }
 
-    let playlist = MediaPlaylist::parse(&media_key_playlist(valid)).unwrap();
+    let playlist =
+        MediaPlaylist::parse(&media_key_playlist(valid), &crate::support::limits()).unwrap();
     let keys = playlist.segment_keys().unwrap();
     assert_eq!(
         keys[0].as_ref().unwrap().iv,
@@ -808,7 +805,7 @@ fn open_segment_key_and_session_key_none_are_pinned() {
 #EXT-X-KEY:METHOD=AES-128,URI=\"k.bin\",IV=0x000102030405060708090a0b0c0d0e0f\n\
 #EXTINF:4,\nseg1.ts\n\
 #EXT-X-PART:DURATION=1.0,URI=\"part0.m4s\"\n";
-    let pl = MediaPlaylist::parse(text).unwrap();
+    let pl = MediaPlaylist::parse(text, &crate::support::limits()).unwrap();
     let keys = pl.segment_keys().unwrap();
     assert_eq!(keys[0], None, "segment 0 precedes the key");
     let open = pl
@@ -823,7 +820,7 @@ fn open_segment_key_and_session_key_none_are_pinned() {
 #EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n";
     assert!(
         matches!(
-            MasterPlaylist::parse(master),
+            MasterPlaylist::parse(master, &crate::support::limits()),
             Err(Error::HlsParse { ref reason, .. }) if reason.contains("MUST NOT be NONE")
         ),
         "a session key with METHOD=NONE must be refused"
@@ -840,7 +837,7 @@ fn map_preload_hint_and_session_data_arms_are_pinned() {
     let text = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n\
 #EXT-X-MAP:URI=\"init.mp4\",BYTERANGE=\"100@0\"\n\
 #EXTINF:4,\nseg0.ts\n#EXTINF:4,\nseg1.ts\n";
-    let pl = MediaPlaylist::parse(text).unwrap();
+    let pl = MediaPlaylist::parse(text, &crate::support::limits()).unwrap();
     let map = pl.segments[0].map.as_ref().expect("first segment's MAP");
     assert_eq!(map.uri, "init.mp4");
     assert_eq!(pl.segments[1].map.as_ref().map(|m| &m.uri), Some(&map.uri));
@@ -849,7 +846,7 @@ fn map_preload_hint_and_session_data_arms_are_pinned() {
 #EXTINF:4,\nseg0.ts\n\
 #EXT-X-PART:DURATION=1.0,URI=\"part0.m4s\"\n\
 #EXT-X-PRELOAD-HINT:TYPE=MAP,URI=\"init.mp4\"\n";
-    let pl = MediaPlaylist::parse(ll).unwrap();
+    let pl = MediaPlaylist::parse(ll, &crate::support::limits()).unwrap();
     let config = pl.low_latency.as_ref().expect("LL-HLS config");
     assert_eq!(config.preload_hint_type, PreloadHintType::Map);
     assert_eq!(config.preload_hint_part.as_deref(), Some("init.mp4"));
@@ -857,7 +854,7 @@ fn map_preload_hint_and_session_data_arms_are_pinned() {
     let master = "#EXTM3U\n\
 #EXT-X-SESSION-DATA:DATA-ID=\"com.example.x\",URI=\"x.json\",FORMAT=RAW\n\
 #EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n";
-    let m = MasterPlaylist::parse(master).unwrap();
+    let m = MasterPlaylist::parse(master, &crate::support::limits()).unwrap();
     assert_eq!(
         m.session_data[0].content,
         SessionDataContent::Uri {
@@ -878,7 +875,7 @@ fn group_references_and_segment_scoping_are_pinned() {
 #EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID=\"v\",NAME=\"main\"\n\
 #EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=\"cc\",NAME=\"cc1\",INSTREAM-ID=\"CC1\"\n\
 #EXT-X-STREAM-INF:BANDWIDTH=1,VIDEO=\"v\",CLOSED-CAPTIONS=\"cc\"\nv.m3u8\n";
-    let m = MasterPlaylist::parse(master).unwrap();
+    let m = MasterPlaylist::parse(master, &crate::support::limits()).unwrap();
     assert_eq!(m.variants[0].video.as_deref(), Some("v"));
     assert_eq!(
         m.variants[0].closed_captions,
@@ -899,7 +896,7 @@ fn group_references_and_segment_scoping_are_pinned() {
 
     let text = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n\
 #EXTINF:4,\nseg0.ts\n#EXT-X-CUSTOM-TAG:1\n#EXTINF:4,\nseg1.ts\n";
-    let pl = MediaPlaylist::parse(text).unwrap();
+    let pl = MediaPlaylist::parse(text, &crate::support::limits()).unwrap();
     assert_eq!(pl.extra_tags, vec!["#EXT-X-CUSTOM-TAG:1".to_string()]);
     assert!(pl.segments[1].pre_tags.is_empty());
     assert!(pl.segments[0].pre_tags.is_empty());
@@ -921,14 +918,15 @@ fn master_playlist_rejects_a_stream_inf_without_its_uri_line() {
 #EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"avc1.640020\"\n\
 #EXT-X-STREAM-INF:BANDWIDTH=2000,CODECS=\"avc1.640021\"\n\
 v2.m3u8\n";
-    let err = MasterPlaylist::parse(truncated)
+    let err = MasterPlaylist::parse(truncated, &crate::support::limits())
         .expect_err("a second STREAM-INF before the first URI must error");
     assert!(matches!(err, Error::HlsParse { .. }), "got {err:?}");
 
     // ...and a trailing one with no URI at all (also the truncation case).
     let dangling = "#EXTM3U\n\
 #EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"avc1.640020\"\n";
-    let err = MasterPlaylist::parse(dangling).expect_err("a dangling STREAM-INF must error");
+    let err = MasterPlaylist::parse(dangling, &crate::support::limits())
+        .expect_err("a dangling STREAM-INF must error");
     assert!(matches!(err, Error::HlsParse { .. }), "got {err:?}");
 
     // The well-formed shape still parses, with both variants.
@@ -937,7 +935,8 @@ v2.m3u8\n";
 v1.m3u8\n\
 #EXT-X-STREAM-INF:BANDWIDTH=2000,CODECS=\"avc1.640021\"\n\
 v2.m3u8\n";
-    let mpl = MasterPlaylist::parse(ok).expect("well-formed master must parse");
+    let mpl = MasterPlaylist::parse(ok, &crate::support::limits())
+        .expect("well-formed master must parse");
     assert_eq!(mpl.variants.len(), 2);
 }
 
@@ -955,12 +954,15 @@ s0.m4s\n\
 #EXTINF:6,\n\
 s1.m4s\n\
 #EXT-X-ENDLIST\n";
-    let pl = MediaPlaylist::parse(src).expect("must parse");
+    let pl = MediaPlaylist::parse(src, &crate::support::limits()).expect("must parse");
     assert_eq!(pl.segments[0].title.as_deref(), Some("Chapter 1"));
     assert_eq!(pl.segments[1].title, None, "no title after the bare comma");
     let out = pl.to_m3u8().unwrap();
     assert_eq!(out, src, "the title must round-trip byte-exactly");
-    assert_eq!(MediaPlaylist::parse(&out).expect("re-parse"), pl);
+    assert_eq!(
+        MediaPlaylist::parse(&out, &crate::support::limits()).expect("re-parse"),
+        pl
+    );
 
     // A title is a free-form string on the line, so a CR/LF in it would
     // split the tag — rejected like any other quoted-string (BH-W7).
@@ -995,7 +997,7 @@ s100.mp4\n\
 
 #[test]
 fn discontinuity_before_the_open_segment_survives_a_round_trip() {
-    let pl = MediaPlaylist::parse(LL_OPEN_DISCONTINUITY).unwrap();
+    let pl = MediaPlaylist::parse(LL_OPEN_DISCONTINUITY, &crate::support::limits()).unwrap();
     assert!(pl.open_segment.is_some());
     let out = pl.to_m3u8().unwrap();
     assert_eq!(out, LL_OPEN_DISCONTINUITY);
@@ -1011,7 +1013,7 @@ fn a_stream_inf_group_with_no_ext_x_media_round_trips_byte_identical() {
     let src = "#EXTM3U\n\
 #EXT-X-STREAM-INF:BANDWIDTH=1000,AUDIO=\"aud\"\n\
 v.m3u8\n";
-    let pl = MasterPlaylist::parse(src).unwrap();
+    let pl = MasterPlaylist::parse(src, &crate::support::limits()).unwrap();
     assert_eq!(pl.to_m3u8().unwrap(), src);
     assert_eq!(
         pl.dangling_group_references(),
@@ -1031,7 +1033,7 @@ fn dangling_group_references_require_a_matching_type_and_group_id() {
 #EXT-X-STREAM-INF:BANDWIDTH=1000,AUDIO=\"a\"\n\
 v.m3u8\n";
     assert_eq!(
-        MasterPlaylist::parse(wrong_type)
+        MasterPlaylist::parse(wrong_type, &crate::support::limits())
             .unwrap()
             .dangling_group_references(),
         vec![(MediaType::Audio, "a".to_string())],
@@ -1042,7 +1044,7 @@ v.m3u8\n";
 #EXT-X-STREAM-INF:BANDWIDTH=1000,CLOSED-CAPTIONS=\"cc\"\n\
 v.m3u8\n";
     assert_eq!(
-        MasterPlaylist::parse(closed_captions)
+        MasterPlaylist::parse(closed_captions, &crate::support::limits())
             .unwrap()
             .dangling_group_references(),
         vec![(MediaType::ClosedCaptions, "cc".to_string())]
@@ -1054,7 +1056,7 @@ v.m3u8\n";
 #EXT-X-STREAM-INF:BANDWIDTH=1000,AUDIO=\"a\",CLOSED-CAPTIONS=\"cc\"\n\
 v.m3u8\n";
     assert_eq!(
-        MasterPlaylist::parse(matching)
+        MasterPlaylist::parse(matching, &crate::support::limits())
             .unwrap()
             .dangling_group_references(),
         Vec::new(),
@@ -1065,7 +1067,7 @@ v.m3u8\n";
 #EXT-X-STREAM-INF:BANDWIDTH=1000,CLOSED-CAPTIONS=NONE\n\
 v.m3u8\n";
     assert_eq!(
-        MasterPlaylist::parse(none)
+        MasterPlaylist::parse(none, &crate::support::limits())
             .unwrap()
             .dangling_group_references(),
         Vec::new(),
@@ -1129,24 +1131,26 @@ fn mark_init_discontinuities_marks_every_init_change_including_a_two_entry_list(
 #[test]
 fn a_utf8_bom_is_stripped_only_at_the_start_of_the_playlist() {
     let media = "\u{feff}#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nseg0.ts\n";
-    let pl = MediaPlaylist::parse(media).expect("a leading BOM is tolerated");
+    let pl =
+        MediaPlaylist::parse(media, &crate::support::limits()).expect("a leading BOM is tolerated");
     assert_eq!(pl.segments.len(), 1);
     assert_eq!(pl.segments[0].uri, "seg0.ts");
 
     let media_late = "#EXTM3U\n\u{feff}#EXTINF:4,\nseg0.ts\n";
     assert!(
-        MediaPlaylist::parse(media_late).is_err(),
+        MediaPlaylist::parse(media_late, &crate::support::limits()).is_err(),
         "a BOM on line 2 must not be stripped"
     );
 
     let master = "\u{feff}#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nv.m3u8\n";
-    let pl = MasterPlaylist::parse(master).expect("a leading BOM is tolerated");
+    let pl = MasterPlaylist::parse(master, &crate::support::limits())
+        .expect("a leading BOM is tolerated");
     assert_eq!(pl.variants.len(), 1);
     assert_eq!(pl.variants[0].uri, "v.m3u8");
 
     let master_late = "#EXTM3U\n\u{feff}#EXT-X-STREAM-INF:BANDWIDTH=1000\nv.m3u8\n";
     assert!(
-        MasterPlaylist::parse(master_late).is_err(),
+        MasterPlaylist::parse(master_late, &crate::support::limits()).is_err(),
         "a BOM on line 2 must not be stripped"
     );
 }
@@ -1227,7 +1231,7 @@ fn attribute_list_end_of_input_boundaries() {
 fn signed_seconds_render_without_a_negative_zero() {
     let text = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-START:TIME-OFFSET=-0\n\
 #EXTINF:4,\nseg0.ts\n";
-    let pl = MediaPlaylist::parse(text).unwrap();
+    let pl = MediaPlaylist::parse(text, &crate::support::limits()).unwrap();
     let out = pl.to_m3u8().unwrap();
     assert!(
         out.contains("#EXT-X-START:TIME-OFFSET=0\n"),
@@ -1236,7 +1240,7 @@ fn signed_seconds_render_without_a_negative_zero() {
 
     let text = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-START:TIME-OFFSET=-0.5\n\
 #EXTINF:4,\nseg0.ts\n";
-    let pl = MediaPlaylist::parse(text).unwrap();
+    let pl = MediaPlaylist::parse(text, &crate::support::limits()).unwrap();
     let out = pl.to_m3u8().unwrap();
     assert!(
         out.contains("#EXT-X-START:TIME-OFFSET=-0.5\n"),

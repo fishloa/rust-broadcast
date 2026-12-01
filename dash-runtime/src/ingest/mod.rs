@@ -231,8 +231,11 @@ impl IngestError {
 }
 
 impl ManifestGrouping {
-    pub fn from_mpd(bytes: &[u8]) -> Result<Self, IngestError> {
-        let mpd = Mpd::parse(bytes).map_err(|_| IngestError::BadRequest)?;
+    pub fn from_mpd(
+        bytes: &[u8],
+        limits: &broadcast_dash::limits::Limits,
+    ) -> Result<Self, IngestError> {
+        let mpd = Mpd::parse(bytes, limits).map_err(|_| IngestError::BadRequest)?;
 
         if mpd.periods.len() != 1 {
             return Err(IngestError::MpdMultiplePeriods);

@@ -12,7 +12,7 @@ fn mpd_full(kind: &str, period_attrs: &str, set_body: &str, representation_body:
 <Period {period_attrs}><AdaptationSet mimeType="video/mp4">{set_body}<Representation id="v" bandwidth="1000" codecs="avc1.42C01E">{representation_body}</Representation></AdaptationSet></Period>
 </MPD>"#
     );
-    Mpd::parse(xml.as_bytes()).expect("test MPD parses")
+    Mpd::parse(xml.as_bytes(), &test_harness::limits::dash()).expect("test MPD parses")
 }
 
 fn mpd_with(kind: &str, representation_body: &str) -> Mpd {

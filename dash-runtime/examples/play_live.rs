@@ -44,7 +44,7 @@ const RTT_US: u64 = 40_000;
 const ORIGIN: &str = "http://fixtures.invalid";
 
 /// A whole MPD, bounded by the ceiling the MPD parser itself accepts.
-const MPD_LIMIT: Limit = Limit::new("MPD", broadcast_dash::limits::MAX_MPD_BYTES as u64);
+const MPD_LIMIT: Limit = Limit::new("MPD", support::MPD_BYTES);
 
 /// One media segment or its initialisation segment. The manifest is the real
 /// bound; this ceiling only stops a runaway read of an origin that lies.
@@ -155,7 +155,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "{ORIGIN}/{}",
         utf8_percent_encode(name, NON_ALPHANUMERIC)
     ))?;
-    let mpd = Mpd::parse(&read_file_bounded(&path, MPD_LIMIT)?)?;
+    let mpd = Mpd::parse(
+        &read_file_bounded(&path, MPD_LIMIT)?,
+        &support::mpd_limits(),
+    )?;
     let publish = mpd
         .publish_time
         .ok_or("the MPD has no publishTime")?

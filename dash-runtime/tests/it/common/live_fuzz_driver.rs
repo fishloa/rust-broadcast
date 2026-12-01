@@ -97,7 +97,7 @@ pub fn run(data: &[u8], load: &dyn Fn(&str) -> Vec<u8>) -> bool {
     let window = limits.max_inflight_segments;
 
     let mpd = pick_mpd(&world.mpds, head[1], head[2], head[3], &mut rest);
-    let publish = dash_runtime::mpd::Mpd::parse(&mpd)
+    let publish = dash_runtime::mpd::Mpd::parse(&mpd, &test_harness::limits::dash())
         .ok()
         .and_then(|m| m.publish_time)
         .map(|t| t.as_microsecond())

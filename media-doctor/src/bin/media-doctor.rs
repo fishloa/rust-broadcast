@@ -63,13 +63,10 @@ const CLI_TS_DEMUX_LIMITS: transmux::TsDemuxLimits = transmux::TsDemuxLimits::ne
     1 << 20,
 );
 
-/// A whole HLS playlist: the ceiling `broadcast-hls` itself accepts.
-const PLAYLIST_LIMIT: Limit = Limit::new(
-    "HLS playlist",
-    broadcast_hls::limits::MAX_PLAYLIST_BYTES as u64,
-);
-/// A whole MPD: the ceiling `broadcast-dash` itself accepts.
-const MPD_LIMIT: Limit = Limit::new("MPD", broadcast_dash::limits::MAX_MPD_BYTES as u64);
+/// A whole HLS playlist.
+const PLAYLIST_LIMIT: Limit = Limit::new("HLS playlist", 4 << 20);
+/// A whole MPD.
+const MPD_LIMIT: Limit = Limit::new("MPD", 4 << 20);
 
 fn main() {
     let cli = Cli::parse();

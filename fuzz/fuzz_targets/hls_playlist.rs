@@ -7,8 +7,8 @@ use libfuzzer_sys::fuzz_target;
 // text. Must not panic on any input, however malformed.
 fuzz_target!(|data: &[u8]| {
     if let Ok(s) = core::str::from_utf8(data) {
-        let _ = broadcast_hls::MediaPlaylist::parse(s);
-        let _ = broadcast_hls::MasterPlaylist::parse(s);
+        let _ = broadcast_hls::MediaPlaylist::parse(s, &test_harness::limits::hls());
+        let _ = broadcast_hls::MasterPlaylist::parse(s, &test_harness::limits::hls());
 
         let name = match broadcast_hls::CustomTagName::new("EXT-X-RUSTBROADCAST-TIMING") {
             Ok(name) => name,
@@ -17,13 +17,13 @@ fuzz_target!(|data: &[u8]| {
         let options = broadcast_hls::ParseOptions::default().with_segment_scoped_tag(name);
         if let Ok(playlist) = broadcast_hls::MediaPlaylist::parse_with_options(
             s,
-            &broadcast_hls::limits::Limits::default(),
+            &test_harness::limits::hls(),
             &options,
         ) && let Ok(rendered) = playlist.to_m3u8()
         {
             let reparsed = broadcast_hls::MediaPlaylist::parse_with_options(
                 &rendered,
-                &broadcast_hls::limits::Limits::default(),
+                &test_harness::limits::hls(),
                 &options,
             )
             .expect("a rendered playlist must parse");
