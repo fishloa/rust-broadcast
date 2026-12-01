@@ -70,7 +70,7 @@ fn parse_srt_url(url: &str) -> Result<(String, SrtUrl), srt_runtime::Error> {
     let parsed = match SrtUrl::parse(url) {
         Ok(parsed) => parsed,
         Err(UrlRejection::LatencyTooLarge) => {
-            return Err(invalid("srt url: latency exceeds the 8000 ms maximum"));
+            return Err(invalid("srt url: latency exceeds the SRT maximum"));
         }
         Err(UrlRejection::LatencyNotANumber) => {
             return Err(invalid(

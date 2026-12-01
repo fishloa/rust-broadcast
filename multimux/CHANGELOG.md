@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- The RTSP push uses `rtsp_runtime::RTSP_DEFAULT_PORT`, the SRT push's latency error no longer repeats the 8000 ms cap `SrtUrl` owns, and the DASH-IF ingest reads `Content-Length` and `Transfer-Encoding` through `headers` (#4447).
 - Catch-up resolves `?program=N` to the archive the recorder writes through the same `dvr_runtime::layout::ProgramArchive::select`, with the route's multi-program flag, so a one-programme MPTS without a service id is read from the archive it was recorded into (#4442).
 - The archive init file name is parsed by `dvr_runtime::layout::parse_init_file_name` (#4443).
 - `dvr.max_queued_inits` (default 64) bounds the init generations a recorder's feed queues (#4362).

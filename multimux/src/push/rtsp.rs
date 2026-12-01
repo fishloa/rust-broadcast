@@ -50,8 +50,6 @@ const INITIAL_SEQ: u16 = 0;
 /// The session name (`s=`) the push's SDP carries.
 const SESSION_NAME: &str = "multimux push";
 
-/// Default RTSP port when a push URL names none (RFC 2326 §3.2).
-const RTSP_DEFAULT_PORT: u16 = 554;
 /// Bound on the best-effort `TEARDOWN` sent from [`RtspTransport::close`].
 const TEARDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -175,7 +173,7 @@ impl PushTransport for RtspTransport {
             return Err(RtspPushError::Connect(RtspConnectError::NoHost));
         };
         let host = host.to_string();
-        let port = parsed.port().unwrap_or(RTSP_DEFAULT_PORT);
+        let port = parsed.port().unwrap_or(rtsp_runtime::RTSP_DEFAULT_PORT);
         let addr = format!("{host}:{port}");
 
         // Config credentials win over the URL's own userinfo (the same
