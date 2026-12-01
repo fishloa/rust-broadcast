@@ -1009,7 +1009,7 @@ impl Link {
 
     #[cfg(test)]
     /// Put `sek` in the send direction under `parity`, without touching the active one.
-    pub fn install_key(&mut self, parity: KeyParity, sek: Vec<u8>) {
+    fn install_key(&mut self, parity: KeyParity, sek: Vec<u8>) {
         self.tx_keys
             .install(parity, sek, [0; crate::crypto::SALT_LEN]);
     }
@@ -1060,7 +1060,7 @@ impl Link {
 
     #[cfg(test)]
     /// Replace the pending KMREQ with a fixed datagram due at `resend_at_us`.
-    pub fn pend_km_for_test(&mut self, parity: KeyParity, datagram: Vec<u8>, resend_at_us: u64) {
+    fn pend_km_for_test(&mut self, parity: KeyParity, datagram: Vec<u8>, resend_at_us: u64) {
         self.km_pending = Some(PendingKm {
             parity,
             salt: [0; crate::crypto::SALT_LEN],

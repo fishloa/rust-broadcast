@@ -238,11 +238,6 @@ pub fn first_period(first_number: u64) -> PeriodAnchor {
 }
 
 impl PresentationEpoch {
-    /// The program `epoch` describes, as the origin state holds it.
-    pub const fn from_epoch(epoch: PresentationEpoch) -> Self {
-        epoch
-    }
-
     /// The epoch a program publishes under: its own public numbers before its
     /// first segment, its media timeline start, the presentation's first
     /// public number (`startNumber`) and the presentation's start, all taken
