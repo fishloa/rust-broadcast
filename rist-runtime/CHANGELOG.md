@@ -11,6 +11,12 @@ All notable changes to this crate will be documented in this file.
 
 ### Breaking
 
+- `RistSenderCompound` and `RistReceiverCompound` are checked layouts over `rtp_packet::rtcp` values, not a model of their own: the public `report`, `report_padding`, `cname`, `nacks`, `range_nacks`, `rtt_echo` and `unknown` fields are gone. Build one with `new(report, cname)` and `with_nack` / `with_range_nack` / `with_rtt_echo` / `with_packet`, read it with `report()`, `cname()`, `nacks()`, `range_nacks()`, `rtt_echo()` and `packets()` (the sub-packets after the report, in wire order, each carrying its own padding), and hand it on with `into_compound()` / `from_compound()` (#4435).
+- `UnknownPacket` and its wire-position side channel are deleted: a sub-packet the crate does not type is `rtp_packet::rtcp::RtcpPacket::Unknown` (a malformed one too) at its index in `packets()`.
+- A non-zero report padding fill is preserved instead of refused with `InvalidPaddingCount`; a padded SDES carries its CNAME instead of being set aside, and a padded Generic NACK is a typed `GenericNack` with its padding.
+- `RangeNack` and `RttEcho` are views of an RTCP APP packet: `to_app()` and `TryFrom<&rtp_packet::rtcp::App>` (the standalone `Parse`/`Serialize` stay and agree byte for byte, pinned by `tests/it/app_views.rs` and the `rist_runtime` fuzz target).
+- `Error::from(rtp_packet::rtcp::Error)` maps a compound that opens with a non-report sub-packet onto `UnexpectedPacketType`.
+
 - `compound::RistPadding` is gone: the report, SDES and Generic NACK sub-packets keep their padding through `rtp_packet::rtcp::RtcpPadding`, and the SR/RR padding rewrite is deleted; the public `report_padding` and `UnknownPacket::padding` fields keep their `Vec<u8>` fill (#4435).
 - `GenericNack` and `NackFci` (and the `PT_RTPFB` / `FMT_GENERIC_NACK` constants) are gone: use `rtp_packet::rtcp::{GenericNack, NackFci, PT_RTPFB, FMT_GENERIC_NACK}` (#4245). The fields are `sender_ssrc` / `media_ssrc` (`Ssrc`), `entries` and `padding: Option<RtcpPadding>`; `GenericNack::parse` and `serialize_into` return `rtp_packet::rtcp::Error` (`InvalidFmt`, `InvalidPacketType`, `InvalidPaddingCount`, `InvalidValue` for the version and length). `RistReceiverCompound::nacks` holds the `rtp-packet` type.
 - `Error::Rtcp` is no longer a `#[from]` conversion: `From<rtp_packet::rtcp::Error>` maps the kinds rist distinguished (version, FMT, packet type, padding count, short buffers) onto their own variants.

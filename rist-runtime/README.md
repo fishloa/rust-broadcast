@@ -76,7 +76,7 @@ assert_eq!(seqs, [101, 102]);
 ## What is implemented
 
 - **Wire codecs** (`GenericNack`, `RangeNack`, `RttEcho`): RFC 4585 §6.2.1 bitmask NACK (PT 205 FMT 1), RIST range NACK (APP, name `RIST`, subtype 0, at most 16 ranges), RTT Echo request/response (APP subtype 2/3). Padding (`P` bit) is validated and preserved.
-- **Compound packets** (`RistSenderCompound`, `RistReceiverCompound`): the §5.2.1 structure (sender: SR or empty RR + SDES CNAME + optional RTT Echo; receiver: RR + SDES CNAME + optional Generic/Range NACKs + optional RTT Echo). Sub-packets the crate does not model are kept as `UnknownPacket` at their wire position so a compound round-trips byte-identically.
+- **Compound packets** (`RistSenderCompound`, `RistReceiverCompound`): the §5.2.1 structure (sender: SR or empty RR + SDES CNAME + optional RTT Echo; receiver: RR + SDES CNAME + optional Generic/Range NACKs + optional RTT Echo). They are checked layouts over `rtp-packet`'s `RtcpPacket` values in wire order (each keeping its own padding); a sub-packet the crate does not type is `RtcpPacket::Unknown`, so a compound round-trips byte-identically. `RangeNack` and `RttEcho` are views of the APP packets that carry them.
 - **`arq::Receiver`**: sequence tracking with 16-bit wraparound, two-stage (reorder then reassembly) loss detection, RTT-driven retry scheduling, give-up on retry exhaustion or buffer age, and `ranges_to_fci`/`seqs_to_fci` helpers to choose the range or bitmask wire form.
 - **`arq::Sender`**: bounded retransmission lookup buffer, per-sequence rate limit, NACK-amplification cap (a 65 536-packet range expansion limit).
 - **`arq::rtt`**: `RttEstimator` (8-sample EWMA in integer ticks, after librist) and `rtt_sample` from an RTT Echo response.
