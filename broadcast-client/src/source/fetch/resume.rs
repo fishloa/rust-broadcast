@@ -23,9 +23,6 @@ use http::{HeaderMap, StatusCode};
 use super::body::BodyAcc;
 
 const MIN_STRONG_LAST_MODIFIED_AGE_US: i64 = 1_000_000;
-const MAX_PARKED: usize = 8;
-/// Parked prefixes kept per [`crate::Config::max_segment_bytes`]: two stalled segment bodies.
-const PARKED_SEGMENTS: usize = 2;
 
 #[derive(Debug, Clone, PartialEq)]
 enum Validator {
@@ -240,28 +237,37 @@ pub(crate) struct Parked {
 }
 
 /// Parked prefixes kept for later resumes, bounded by count and by the bytes they hold together:
-/// a host that stalls every request in flight would otherwise keep [`MAX_PARKED`] full segment
+/// a host that stalls every request in flight would otherwise keep `max_parked` full segment
 /// bodies alive next to the ones being downloaded.
 #[derive(Debug)]
 pub(crate) struct Stash<K> {
     items: Vec<(K, Parked)>,
     bytes: usize,
     budget: usize,
+    max_parked: usize,
 }
 
 impl<K: PartialEq> Stash<K> {
-    pub(crate) fn new(budget: usize) -> Self {
+    pub(crate) fn new(budget: usize, max_parked: usize) -> Self {
         Self {
             items: Vec::new(),
             bytes: 0,
             budget,
+            max_parked,
         }
     }
 
-    /// A stash whose parked prefixes may hold [`PARKED_SEGMENTS`] bodies of at most
-    /// `max_segment_bytes` together.
-    pub(crate) fn with_segment_budget(max_segment_bytes: usize) -> Self {
-        Self::new(max_segment_bytes.saturating_mul(PARKED_SEGMENTS))
+    /// A stash whose parked prefixes may hold `parked_segments` bodies of at most
+    /// `max_segment_bytes` together, `max_parked` prefixes at most.
+    pub(crate) fn with_segment_budget(
+        max_segment_bytes: usize,
+        parked_segments: usize,
+        max_parked: usize,
+    ) -> Self {
+        Self::new(
+            max_segment_bytes.saturating_mul(parked_segments),
+            max_parked,
+        )
     }
 
     pub(crate) fn put(&mut self, key: K, parked: Parked) {
@@ -273,7 +279,7 @@ impl<K: PartialEq> Stash<K> {
             return;
         }
         while !self.items.is_empty()
-            && (self.items.len() >= MAX_PARKED || self.bytes.saturating_add(len) > self.budget)
+            && (self.items.len() >= self.max_parked || self.bytes.saturating_add(len) > self.budget)
         {
             self.take_at(0);
         }
@@ -324,6 +330,7 @@ impl<K: PartialEq> Stash<K> {
 
 #[cfg(test)]
 mod tests {
+    const TEST_MAX_PARKED: usize = 8;
     use super::*;
     use http::{HeaderName, HeaderValue};
 
@@ -568,7 +575,7 @@ mod tests {
 
     #[test]
     fn a_parked_prefix_is_taken_once_and_only_for_the_same_request() {
-        let mut stash = Stash::new(1024);
+        let mut stash = Stash::new(1024, TEST_MAX_PARKED);
         stash.put(1u8, parked("http://a/x"));
         assert!(stash.take(&1, "http://a/y", None).is_none());
         stash.put(1u8, parked("http://a/x"));
@@ -591,7 +598,7 @@ mod tests {
 
     #[test]
     fn a_discarded_prefix_is_gone_and_others_stay() {
-        let mut stash = Stash::new(1024);
+        let mut stash = Stash::new(1024, TEST_MAX_PARKED);
         stash.put(1u8, parked("http://a/x"));
         stash.put(2u8, parked("http://a/y"));
         stash.discard(&1);
@@ -602,11 +609,11 @@ mod tests {
 
     #[test]
     fn the_stash_keeps_at_most_a_bounded_number_of_prefixes() {
-        let mut stash = Stash::new(1024);
-        for key in 0..u32::try_from(MAX_PARKED + 5).unwrap() {
+        let mut stash = Stash::new(1024, TEST_MAX_PARKED);
+        for key in 0..u32::try_from(TEST_MAX_PARKED + 5).unwrap() {
             stash.put(key, parked("http://a/x"));
         }
-        assert_eq!(stash.len(), MAX_PARKED);
+        assert_eq!(stash.len(), TEST_MAX_PARKED);
         assert!(
             stash.take(&0, "http://a/x", None).is_none(),
             "oldest evicted"
@@ -627,14 +634,14 @@ mod tests {
 
     #[test]
     fn the_stash_evicts_the_oldest_prefix_that_would_outgrow_its_byte_budget() {
-        let mut stash = Stash::new(20);
+        let mut stash = Stash::new(20, TEST_MAX_PARKED);
         stash.put(1u8, parked_holding("http://a/x", 12));
         stash.put(2u8, parked_holding("http://a/y", 12));
         assert_eq!(stash.len(), 1, "the oldest made room for the newest");
         assert!(stash.take(&1, "http://a/x", None).is_none());
         assert!(stash.take(&2, "http://a/y", None).is_some());
 
-        let mut stash = Stash::new(10);
+        let mut stash = Stash::new(10, TEST_MAX_PARKED);
         stash.put(3u8, parked_holding("http://a/x", 11));
         assert_eq!(
             stash.len(),
@@ -645,7 +652,7 @@ mod tests {
 
     #[test]
     fn a_prefix_exactly_the_budget_is_parked() {
-        let mut stash = Stash::new(10);
+        let mut stash = Stash::new(10, TEST_MAX_PARKED);
         stash.put(1u8, parked_holding("http://a/x", 10));
         assert_eq!(stash.len(), 1, "the budget is a ceiling, not a limit");
         assert!(stash.take(&1, "http://a/x", None).is_some());
@@ -653,7 +660,7 @@ mod tests {
 
     #[test]
     fn prefixes_that_together_fill_the_budget_exactly_are_both_parked() {
-        let mut stash = Stash::new(10);
+        let mut stash = Stash::new(10, TEST_MAX_PARKED);
         stash.put(1u8, parked_holding("http://a/x", 5));
         stash.put(2u8, parked_holding("http://a/y", 5));
         assert_eq!(stash.len(), 2);
@@ -663,7 +670,7 @@ mod tests {
 
     #[test]
     fn a_prefix_that_would_overrun_the_budget_evicts_the_oldest() {
-        let mut stash = Stash::new(10);
+        let mut stash = Stash::new(10, TEST_MAX_PARKED);
         stash.put(1u8, parked_holding("http://a/x", 5));
         stash.put(2u8, parked_holding("http://a/y", 5));
         stash.put(3u8, parked_holding("http://a/z", 6));
@@ -675,7 +682,7 @@ mod tests {
 
     #[test]
     fn clear_drops_every_parked_prefix() {
-        let mut stash = Stash::new(10);
+        let mut stash = Stash::new(10, TEST_MAX_PARKED);
         stash.put(1u8, parked_holding("http://a/x", 5));
         stash.clear();
         assert_eq!(stash.len(), 0);

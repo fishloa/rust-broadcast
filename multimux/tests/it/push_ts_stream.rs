@@ -185,7 +185,7 @@ fn es_packets(ts: &[u8]) -> BTreeMap<u16, Vec<Vec<u8>>> {
 async fn push_over_srt(media: &Media, samples: &[(usize, Sample)]) -> (Vec<u8>, SocketStats) {
     let mut listener = SrtListener::bind(
         "127.0.0.1:0".parse::<std::net::SocketAddr>().unwrap(),
-        SrtSocketConfig::new(HandshakeConfig::default()),
+        SrtSocketConfig::new(HandshakeConfig::default(), srt_io_config()),
     )
     .await
     .expect("bind");
@@ -430,4 +430,29 @@ fn mux_ts(media: &Media) -> Vec<u8> {
         }
     }
     bytes
+}
+
+fn srt_io_config() -> srt_runtime::io::IoConfig {
+    use core::time::Duration;
+    srt_runtime::io::IoConfig::new(
+        1500,
+        broadcast_common::timeouts::Timeouts::new(
+            Duration::from_secs(10),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+        ),
+        srt_runtime::link::LinkCadence {
+            handshake_retransmit: Duration::from_millis(250),
+            keepalive: Duration::from_secs(1),
+            km_resend: Duration::from_millis(500),
+            kmreq_min_interval: Duration::from_millis(100),
+        },
+        srt_runtime::io::ListenerLimits {
+            max_pending: 1024,
+            pending_tick: Duration::from_millis(100),
+            cookie_key_rotation: Duration::from_secs(60),
+            recent_accept_ttl: Duration::from_secs(10),
+        },
+    )
 }

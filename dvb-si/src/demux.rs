@@ -118,6 +118,8 @@ const SECTION_NUMBER_OFFSET: usize = 6;
 const LAST_SECTION_NUMBER_OFFSET: usize = 7;
 /// Trailing CRC-32 length.
 const CRC_LEN: usize = 4;
+/// What the section CRC_32 protects, named in a mismatch.
+const SECTION_CRC_WHAT: &str = "section";
 /// Offset of the byte carrying `section_syntax_indicator`.
 const SYNTAX_INDICATOR_OFFSET: usize = 1;
 /// `section_syntax_indicator` bit in the length byte.
@@ -487,18 +489,14 @@ impl SiDemux {
         let has_crc = long_form || table_id == TOT_TABLE_ID;
 
         // CRC policy: validate CRC-bearing sections before gating.
-        if has_crc {
-            if section.len() < CRC_LEN {
-                self.stats.crc_failures += 1;
-                return;
-            }
-            let (covered, crc_bytes) = section.split_last_chunk::<CRC_LEN>().unwrap();
-            let declared = u32::from_be_bytes(*crc_bytes);
-            let computed = broadcast_common::crc32_mpeg2::compute(covered);
-            if computed != declared {
-                self.stats.crc_failures += 1;
-                return;
-            }
+        if has_crc
+            && !matches!(
+                broadcast_common::crc32_mpeg2::verify_trailer(&section, SECTION_CRC_WHAT),
+                Some(Ok(()))
+            )
+        {
+            self.stats.crc_failures += 1;
+            return;
         }
 
         let (ext, section_number, version, current, change_crc) =

@@ -83,8 +83,12 @@ fn hls_close_drops_queued_actions_and_closes_the_live_request_once() {
 
 #[test]
 fn rtsp_close_drops_queued_sends_and_closes_the_connection_once() {
-    let mut session =
-        Session::open(Url::parse(RTSP_URL).unwrap(), Config::default(), ts(0)).unwrap();
+    let mut session = Session::open(
+        Url::parse(RTSP_URL).unwrap(),
+        test_harness::client::config(),
+        ts(0),
+    )
+    .unwrap();
     let conn = match session.poll(ts(0)) {
         Some(Action::TcpConnect { conn, .. }) => conn,
         other => panic!("{other:?}"),
@@ -134,8 +138,12 @@ fn rtsp_cseq(request: &[u8]) -> u32 {
 
 #[test]
 fn rtsp_stale_rechallenge_is_replayed_at_most_once_then_rejected() {
-    let mut session =
-        Session::open(Url::parse(RTSP_URL).unwrap(), Config::default(), ts(0)).unwrap();
+    let mut session = Session::open(
+        Url::parse(RTSP_URL).unwrap(),
+        test_harness::client::config(),
+        ts(0),
+    )
+    .unwrap();
     session
         .set_credentials(ts(0), Credentials::new("user", "pass"))
         .unwrap();
@@ -339,7 +347,12 @@ fn buffer_events(events: &[Event]) -> Vec<BufferEvent> {
 fn second_connection_buffer_events(first_headers: &http::HeaderMap) -> Option<Vec<BufferEvent>> {
     let bytes = support::read_tf1_bytes()?;
     let (status, live_headers) = support::read_tf1_headers()?;
-    let mut session = Session::open(Url::parse(TS_URL).unwrap(), Config::default(), ts(0)).unwrap();
+    let mut session = Session::open(
+        Url::parse(TS_URL).unwrap(),
+        test_harness::client::config(),
+        ts(0),
+    )
+    .unwrap();
     let first = first_request(&mut session, 0);
     session.on_response(first, status, first_headers, ts(0));
     session.on_data(first, &bytes[..bytes.len() / 4], ts(0));
@@ -397,7 +410,7 @@ fn queued_events_are_capped_by_dropping_the_oldest_samples() {
         }
         (evs, s.dropped_events())
     };
-    let (all, none_dropped) = drive(Config::default());
+    let (all, none_dropped) = drive(test_harness::client::config());
     assert_eq!(none_dropped, 0);
     let key = |e: &Event| match e {
         Event::Sample { track, sample, .. } => Some((
@@ -413,7 +426,7 @@ fn queued_events_are_capped_by_dropping_the_oldest_samples() {
 
     let cap = 100;
     let capped_cfg = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.max_queued_events = cap;
         new_config
     };
@@ -462,12 +475,12 @@ fn queued_sample_bytes_are_capped_by_dropping_the_oldest_samples() {
             })
             .sum()
     };
-    let (all, none_dropped) = drive(Config::default());
+    let (all, none_dropped) = drive(test_harness::client::config());
     assert_eq!(none_dropped, 0);
     let total = sample_bytes(&all);
     let budget = total / 4;
     let capped_cfg = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.max_queued_bytes = budget;
         new_config
     };
@@ -485,7 +498,7 @@ fn queued_sample_bytes_are_capped_by_dropping_the_oldest_samples() {
 #[test]
 fn kind_is_unaffected_by_rtsp_url_with_forced_ts_http() {
     let config = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.kind = SourceKind::TsHttp;
         new_config
     };
@@ -506,7 +519,7 @@ fn rtsp_wake_only_next(host: &RtspHost) -> Option<u64> {
 fn rtsp_wake_only_host_sees_start_timeout_and_reconnects() {
     let mut host = RtspHost::new(
         BASE_URL,
-        Config::default(),
+        test_harness::client::config(),
         Server::new(&MediaFixture::load().sdp),
     );
     host.silent = true;
@@ -541,7 +554,7 @@ fn rtsp_wake_only_host_sees_stall_notice_and_stall_reconnect() {
     let fixture = MediaFixture::load();
     let mut server = Server::new(&fixture.sdp);
     server.session_timeout = Some(100_000);
-    let mut host = RtspHost::new(BASE_URL, Config::default(), server);
+    let mut host = RtspHost::new(BASE_URL, test_harness::client::config(), server);
     host.connect();
     host.advance_to(RTSP_SEC);
     host.deliver_all(&fixture.frames()[..60]);
@@ -583,7 +596,12 @@ fn stalled_count(events: &[Event]) -> usize {
 fn ts_time_jump_does_not_flood_stall_notices() {
     let bytes = tf1_bytes!();
     let (status, headers) = tf1_headers!();
-    let mut session = Session::open(Url::parse(TS_URL).unwrap(), Config::default(), ts(0)).unwrap();
+    let mut session = Session::open(
+        Url::parse(TS_URL).unwrap(),
+        test_harness::client::config(),
+        ts(0),
+    )
+    .unwrap();
     let conn = first_request(&mut session, 0);
     session.on_response(conn, status, &headers, ts(0));
     for chunk in bytes.chunks(65_536) {
@@ -614,8 +632,12 @@ fn ts_time_jump_does_not_flood_stall_notices() {
 
 #[test]
 fn ts_reconnect_past_the_end_of_the_clock_emits_no_wake() {
-    let mut session =
-        Session::open(Url::parse(TS_URL).unwrap(), Config::default(), ts(0)).expect("open");
+    let mut session = Session::open(
+        Url::parse(TS_URL).unwrap(),
+        test_harness::client::config(),
+        ts(0),
+    )
+    .expect("open");
     let req = crate::support::ts_probe::one(&mut session, 0);
     session.on_response(
         req.conn,
@@ -644,7 +666,12 @@ fn ts_reconnect_past_the_end_of_the_clock_emits_no_wake() {
 fn ts_time_jump_to_the_end_of_time_terminates() {
     let bytes = tf1_bytes!();
     let (status, headers) = tf1_headers!();
-    let mut session = Session::open(Url::parse(TS_URL).unwrap(), Config::default(), ts(0)).unwrap();
+    let mut session = Session::open(
+        Url::parse(TS_URL).unwrap(),
+        test_harness::client::config(),
+        ts(0),
+    )
+    .unwrap();
     let conn = first_request(&mut session, 0);
     session.on_response(conn, status, &headers, ts(0));
     for chunk in bytes.chunks(65_536) {
@@ -666,7 +693,7 @@ fn rtsp_time_jump_does_not_flood_stall_notices() {
     let fixture = MediaFixture::load();
     let mut server = Server::new(&fixture.sdp);
     server.session_timeout = Some(100_000);
-    let mut host = RtspHost::new(BASE_URL, Config::default(), server);
+    let mut host = RtspHost::new(BASE_URL, test_harness::client::config(), server);
     host.connect();
     host.advance_to(RTSP_SEC);
     host.deliver_all(&fixture.frames()[..30]);
@@ -701,7 +728,12 @@ fn polls_until_idle(session: &mut Session, now: Timestamp) -> usize {
 fn ts_poll_at_the_end_of_time_goes_idle() {
     let bytes = tf1_bytes!();
     let (status, headers) = tf1_headers!();
-    let mut session = Session::open(Url::parse(TS_URL).unwrap(), Config::default(), ts(0)).unwrap();
+    let mut session = Session::open(
+        Url::parse(TS_URL).unwrap(),
+        test_harness::client::config(),
+        ts(0),
+    )
+    .unwrap();
     let conn = first_request(&mut session, 0);
     session.on_response(conn, status, &headers, ts(0));
     for chunk in bytes.chunks(65_536) {
@@ -718,7 +750,7 @@ fn rtsp_poll_at_the_end_of_time_goes_idle() {
     let fixture = MediaFixture::load();
     let mut server = Server::new(&fixture.sdp);
     server.session_timeout = Some(100_000);
-    let mut host = RtspHost::new(BASE_URL, Config::default(), server);
+    let mut host = RtspHost::new(BASE_URL, test_harness::client::config(), server);
     host.connect();
     host.advance_to(RTSP_SEC);
     host.deliver_all(&fixture.frames()[..30]);
@@ -739,7 +771,7 @@ fn ts_session_started_at_the_end_of_time_goes_idle() {
     let (status, headers) = tf1_headers!();
     let mut session = Session::open(
         Url::parse(TS_URL).unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         Timestamp::from_nanos(u64::MAX),
     )
     .unwrap();
@@ -764,7 +796,7 @@ fn rtsp_session_started_at_the_end_of_time_goes_idle() {
     let fixture = MediaFixture::load();
     let mut server = Server::new(&fixture.sdp);
     server.session_timeout = Some(100_000);
-    let mut host = RtspHost::new(BASE_URL, Config::default(), server);
+    let mut host = RtspHost::new(BASE_URL, test_harness::client::config(), server);
     host.now = u64::MAX;
     host.connect();
     host.deliver_all(&fixture.frames()[..30]);
@@ -789,7 +821,12 @@ fn assert_wakes_in_the_future(actions: &[Action], now: u64) {
 
 #[test]
 fn ts_never_emits_a_wake_at_or_before_now() {
-    let mut session = Session::open(Url::parse(TS_URL).unwrap(), Config::default(), ts(0)).unwrap();
+    let mut session = Session::open(
+        Url::parse(TS_URL).unwrap(),
+        test_harness::client::config(),
+        ts(0),
+    )
+    .unwrap();
     let conn = first_request(&mut session, 0);
     session.on_response(
         conn,
@@ -806,8 +843,12 @@ fn ts_never_emits_a_wake_at_or_before_now() {
 
 #[test]
 fn rtsp_never_emits_a_wake_at_or_before_now() {
-    let mut session =
-        Session::open(Url::parse(RTSP_URL).unwrap(), Config::default(), ts(0)).unwrap();
+    let mut session = Session::open(
+        Url::parse(RTSP_URL).unwrap(),
+        test_harness::client::config(),
+        ts(0),
+    )
+    .unwrap();
     let conn = match session.poll(ts(0)) {
         Some(Action::TcpConnect { conn, .. }) => conn,
         other => panic!("{other:?}"),

@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `payload::h264::fmtp` and `payload::aac::fmtp`: the SDP `a=fmtp` values of the H.264 and `AAC-hbr` payload formats, moved from `transmux`'s SDP builder (#4424).
 - `payload::h264::{NAL_TYPE_STAP_B, NAL_TYPE_MTAP16, NAL_TYPE_MTAP24, NAL_TYPE_FU_B}` (#4481).
 
+- `payload::Reassembly`, `h264::reassemble_reporting` and `klv::reassemble_reporting`: the units read back with a `broadcast_core::damage::Damage` for every access unit or KLV unit discarded for an unsupported H.264 packet type or a sequence-number gap, positioned by packet index (#4481, #4482).
+
+- `rtcp::CompoundPacket::sub_packets` (`SubPacket`, `SubPackets`) frames a compound packet by its common headers alone, with the padding region readable, and `rtcp::write_sub_packet` writes one such sub-packet verbatim (#4435).
+
 ### Fixed
 
 - `h264::reassemble`: an empty-payload packet counts as received (no false gap, #4480); STAP-B, MTAP16, MTAP24, FU-B and the unspecified types 30 and 31 are skipped and their access unit discarded instead of being delivered as a corrupt NAL (#4481); a gap keeps an access unit that is already complete (a timestamp other than the arriving packet's, no FU-A run open) instead of clearing it (#4483).
@@ -33,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `av3a` module is `payload::av3a` (feature `av3a` unchanged).
 
 - The wire-format contract types now come from `broadcast-core`.
+
+- `payload::av3a::Av3aDepacketizer::new(max_frame_bytes)` takes the caller's frame cap; `Default`, `with_max_frame_bytes` and `DEFAULT_MAX_FRAME_BYTES` are gone (#4489).
 
 ### Added
 

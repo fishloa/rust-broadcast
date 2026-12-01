@@ -88,7 +88,7 @@ fn capped(mut config: Config) -> Config {
 }
 
 fn time_capped() -> Config {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.ts_http = config
         .ts_http
         .with_read_ahead(ReadAhead::time_and_bytes(Duration::from_secs(30), 64 << 20));
@@ -96,7 +96,7 @@ fn time_capped() -> Config {
 }
 
 fn byte_capped() -> Config {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.ts_http = config
         .ts_http
         .with_read_ahead(ReadAhead::bytes(BYTE_CAP as u64));

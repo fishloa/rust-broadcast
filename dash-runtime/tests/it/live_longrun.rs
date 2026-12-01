@@ -8,7 +8,7 @@ use common::checks::*;
 use common::scenario::*;
 use common::synth::Addressing;
 use common::world::{MICROS, Sim};
-use dash_runtime::client::{DashConfig, StateSize};
+use dash_runtime::client::StateSize;
 
 const HOUR_US: u64 = 3_600 * MICROS as u64;
 const REMEMBERED_DONE: usize = 4096;
@@ -70,7 +70,11 @@ fn steady(sizes: &[StateSize]) {
 fn a_long_run_of_a_single_period_keeps_every_collection_bounded() {
     let mut synth = with_utc(Addressing::TimelineNumber);
     synth.tsb_us = Some(60 * MICROS);
-    let (sim, geo) = sim_with(synth, 41 * MICROS + 120_000, DashConfig::default());
+    let (sim, geo) = sim_with(
+        synth,
+        41 * MICROS + 120_000,
+        test_harness::dash::dash_config(),
+    );
     let sizes = day(sim, "single period");
     steady(&sizes);
     let _ = geo;
@@ -82,7 +86,11 @@ fn a_long_run_with_a_new_period_every_ten_minutes_keeps_every_collection_bounded
     synth.tsb_us = Some(60 * MICROS);
     synth.period_starts_us = (0..160).map(|i| i * 600 * MICROS).collect();
     synth.announce_ahead_us = 8 * MICROS;
-    let (mut sim, geo) = sim_with(synth, 41 * MICROS + 120_000, DashConfig::default());
+    let (mut sim, geo) = sim_with(
+        synth,
+        41 * MICROS + 120_000,
+        test_harness::dash::dash_config(),
+    );
     sim.keep_samples = false;
     let mut sizes = Vec::new();
     for _ in 0..hours() {

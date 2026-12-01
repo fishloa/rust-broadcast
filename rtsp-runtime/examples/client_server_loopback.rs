@@ -11,9 +11,25 @@
 //! cargo run -p rtsp-runtime --example client_server_loopback
 //! ```
 
+use broadcast_common::timeouts::Timeouts;
 use rtsp_runtime::{
     ClientEvent, ClientSession, InterleavedFrame, RtspClientConfig, RtspServerConfig, ServerEvent,
     ServerSession, SessionIdSource, Transport, TransportSpec,
+};
+
+const KIB: usize = 1024;
+const TIMEOUT: core::time::Duration = core::time::Duration::from_secs(10);
+const LIMITS: rtsp_runtime::RtspLimits = rtsp_runtime::RtspLimits {
+    max_head_bytes: 64 * KIB,
+    max_message_bytes: 2048 * KIB,
+    max_inbound_bytes: 1024 * KIB,
+    max_pending_requests: 64,
+    max_session_warnings: 16,
+    min_keepalive_interval: core::time::Duration::from_secs(1),
+    max_pending_media_frames: 1024,
+    max_drain_items: 64,
+    max_auth_retries: 3,
+    max_auth_challenges: 16,
 };
 
 const URL: &str = "rtsp://127.0.0.1/stream";
@@ -58,11 +74,11 @@ fn main() {
     // A fixed id is fine for a demo; a real server draws from the CSPRNG
     // (`SessionIdSource::default()`).
     let mut server = ServerSession::new(
-        RtspServerConfig::default()
+        RtspServerConfig::new(LIMITS, Timeouts::new(TIMEOUT, TIMEOUT, TIMEOUT, TIMEOUT))
             .with_session_ids(SessionIdSource::counter(0x0123_4567_89ab_cdef)),
     )
     .expect("a server session");
-    let mut client = ClientSession::new(RtspClientConfig::default()).expect("a client session");
+    let mut client = ClientSession::new(RtspClientConfig::new(LIMITS)).expect("a client session");
 
     let req = client.options(URL).expect("OPTIONS");
     exchange("OPTIONS", &mut client, &mut server, req);

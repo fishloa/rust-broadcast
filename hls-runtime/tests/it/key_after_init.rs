@@ -49,6 +49,7 @@ fn run(bad_init: Vec<u8>, expected: impl Fn(&Error) -> bool) {
         test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
+        test_harness::isobmff_limits(),
     ));
     drain(&mut client);
     client.on_playlist(playlist.as_bytes()).unwrap();

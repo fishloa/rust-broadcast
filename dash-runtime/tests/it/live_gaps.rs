@@ -8,7 +8,7 @@ use crate::common;
 use broadcast_common::stage::Timestamp;
 use common::synth::{Addressing, Synth};
 use common::world::{HttpResp, Kind, MICROS, Outcome, Sim};
-use dash_runtime::client::{DashConfig, FailureClass, Output};
+use dash_runtime::client::{FailureClass, Output};
 
 use crate::common::checks::*;
 use crate::common::scenario::*;
@@ -26,7 +26,7 @@ fn a_refresh_that_removes_the_playing_representation_switches_to_the_survivor() 
     synth.mpd_override = Some(Box::new(move |at| {
         (at > switch_at).then(|| survivor.mpd_at(at))
     }));
-    let (mut sim, geo) = sim_with(synth, START, DashConfig::default());
+    let (mut sim, geo) = sim_with(synth, START, test_harness::dash::dash_config());
     run_checked(&mut sim, geo, 40);
     let after: Vec<_> = segment_requests(&sim, geo)
         .into_iter()
@@ -59,7 +59,7 @@ fn a_refresh_that_removes_the_playing_representation_switches_to_the_survivor() 
 fn the_mpd_failure_count_is_the_number_of_consecutive_failures() {
     let mut synth = with_utc(Addressing::Number);
     synth.mup_us = Some(2 * MICROS);
-    let (mut sim, _geo) = sim_with(synth, START, DashConfig::default());
+    let (mut sim, _geo) = sim_with(synth, START, test_harness::dash::dash_config());
     let mut hits = 0u32;
     sim.fault = Some(Box::new(move |_req, kind, _at| {
         (*kind == Kind::Mpd && hits < 2).then(|| {
@@ -95,7 +95,7 @@ fn a_changed_minimum_update_period_changes_the_refresh_interval() {
     synth.mpd_override = Some(Box::new(move |at| {
         (at > switch_at).then(|| slower.mpd_at(at))
     }));
-    let (mut sim, geo) = sim_with(synth, START, DashConfig::default());
+    let (mut sim, geo) = sim_with(synth, START, test_harness::dash::dash_config());
     run_checked(&mut sim, geo, 60);
     let times: Vec<i64> = sim
         .requests(Kind::Mpd)
@@ -113,7 +113,7 @@ fn a_changed_minimum_update_period_changes_the_refresh_interval() {
 #[test]
 fn a_segment_answered_425_is_retried_without_counting_a_failure() {
     let synth = with_utc(Addressing::Number);
-    let (mut sim, geo) = sim_with(synth, START, DashConfig::default());
+    let (mut sim, geo) = sim_with(synth, START, test_harness::dash::dash_config());
     let mut hits = 0u32;
     sim.fault = Some(Box::new(move |req, kind, _at| {
         let first = *kind == Kind::Segment && req.url.contains("/V/") && hits == 0;
@@ -147,7 +147,7 @@ fn a_segment_answered_425_is_retried_without_counting_a_failure() {
 fn utc_at_is_none_before_the_first_sample_and_then_the_sampler_correction() {
     let mut synth = with_utc(Addressing::Number);
     synth.utc.skew_us = 5 * MICROS;
-    let (mut sim, _geo) = sim_with(synth, START, DashConfig::default());
+    let (mut sim, _geo) = sim_with(synth, START, test_harness::dash::dash_config());
     let now = Timestamp::from_micros(sim.world.mono());
     assert_eq!(sim.client.utc_at(now), None, "no sample yet");
     sim.run_for(5 * MICROS as u64);
@@ -180,7 +180,7 @@ fn manifest_of(sim: &Sim, period: usize) -> dash_runtime::client::ManifestSelect
 
 #[test]
 fn a_period_boundary_keeps_the_audio_rendition_chosen() {
-    let (mut sim, _geo) = sim_with(two_period_synth(), START, DashConfig::default());
+    let (mut sim, _geo) = sim_with(two_period_synth(), START, test_harness::dash::dash_config());
     sim.run_for(50 * MICROS as u64);
     no_fatal(&sim);
     let m = manifest_of(&sim, 1);
@@ -203,7 +203,7 @@ fn a_period_without_ids_is_remapped_by_its_start() {
     synth.mpd_override = Some(Box::new(move |at| {
         Some(probe.mpd_at(at).replace(" id=\"P0\"", ""))
     }));
-    let (mut sim, geo) = sim_with(synth, START, DashConfig::default());
+    let (mut sim, geo) = sim_with(synth, START, test_harness::dash::dash_config());
     run_checked(&mut sim, geo, 30);
     assert_eq!(
         sim.count(|o| matches!(o, Output::Discontinuity)),
@@ -223,7 +223,7 @@ fn a_changed_period_id_resets_the_presentation() {
         let text = probe.mpd_at(at);
         (at > switch_at).then(|| text.replace("id=\"P0\"", "id=\"Q0\""))
     }));
-    let (mut sim, _geo) = sim_with(synth, START, DashConfig::default());
+    let (mut sim, _geo) = sim_with(synth, START, test_harness::dash::dash_config());
     sim.run_for(25 * MICROS as u64);
     assert!(
         sim.count(|o| matches!(o, Output::Discontinuity)) >= 1,
@@ -238,7 +238,7 @@ fn a_candidate_rotation_forces_a_refresh_of_a_live_mpd() {
     synth.extra_mpd_children =
         "<BaseURL>http://dash.test/live-broken/</BaseURL><BaseURL>http://dash.test/live/</BaseURL>"
             .to_owned();
-    let (mut sim, geo) = sim_with(synth, START, DashConfig::default());
+    let (mut sim, geo) = sim_with(synth, START, test_harness::dash::dash_config());
     run_checked(&mut sim, geo, 20);
     let mpd_requests = sim.requests(Kind::Mpd).len();
     assert!(
@@ -263,7 +263,7 @@ fn a_refresh_that_drops_the_last_set_does_not_index_past_the_list() {
     let mut synth = with_utc(Addressing::Number);
     let switch_at = AST_US + START + 8 * MICROS;
     synth.mpd_override = Some(Box::new(move |at| Some(two_set_mpd(at <= switch_at))));
-    let (mut sim, _geo) = sim_with(synth, START, DashConfig::default());
+    let (mut sim, _geo) = sim_with(synth, START, test_harness::dash::dash_config());
     sim.run_for(20 * MICROS as u64);
     let audio_after: Vec<_> = sim
         .log
@@ -295,7 +295,7 @@ fn a_vanish_picks_the_selected_variant_and_resumes_at_the_switch() {
     synth.tsb_us = Some(120 * MICROS);
     let switch_at = AST_US + START + 20 * MICROS;
     synth.mpd_override = Some(Box::new(move |at| (at > switch_at).then(two_variant_mpd)));
-    let (mut sim, geo) = sim_with(synth, START, DashConfig::default());
+    let (mut sim, geo) = sim_with(synth, START, test_harness::dash::dash_config());
     run_checked(&mut sim, geo, 40);
     let all: Vec<(String, i64)> = sim
         .log

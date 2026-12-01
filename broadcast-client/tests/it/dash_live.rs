@@ -89,7 +89,7 @@ fn first_sample_position(sim: &DashSim) -> usize {
 #[test]
 fn host_clock_number_template_joins_near_the_edge_and_plays_without_gaps() {
     let synth = Synth::new(AST_US, Addressing::Number);
-    let (mut sim, geo) = live(synth, 40 * MICROS + 300_000, Config::default());
+    let (mut sim, geo) = live(synth, 40 * MICROS + 300_000, test_harness::client::config());
     sim.give_host_clock();
     let start_utc = sim.world.true_utc();
     let reqs = run_checked(&mut sim, geo, 40);
@@ -128,7 +128,7 @@ fn every_addressing_joins_at_the_delay_and_plays_on_utc_timing() {
         let world = World::new(AST_US + 41 * MICROS + 120_000);
         let mut sim = DashSim::new(
             MPD_URL,
-            Config::default(),
+            test_harness::client::config(),
             world,
             Box::new(WorldBackend(synth)),
         );
@@ -163,7 +163,7 @@ fn host_skew_with_utc_timing_never_requests_early() {
         let (mut sim, geo) = live(
             with_utc(Addressing::Number),
             41 * MICROS + 120_000,
-            Config::default(),
+            test_harness::client::config(),
         );
         sim.world.host_skew_us = skew;
         sim.give_host_clock();
@@ -184,7 +184,7 @@ fn host_skew_without_utc_timing_is_absorbed_as_early_requests() {
     for skew in [500_000i64, 5 * MICROS] {
         let mut synth = Synth::new(AST_US, Addressing::Number);
         synth.early_status = 425;
-        let (mut sim, geo) = live(synth, 41 * MICROS + 120_000, Config::default());
+        let (mut sim, geo) = live(synth, 41 * MICROS + 120_000, test_harness::client::config());
         sim.world.host_skew_us = skew;
         sim.give_host_clock();
         sim.run_for(90 * SEC);
@@ -215,7 +215,7 @@ fn host_skew_without_utc_timing_is_absorbed_as_early_requests() {
 fn the_date_header_is_the_last_clock_rung() {
     let mut synth = Synth::new(AST_US, Addressing::Number);
     synth.send_date = true;
-    let (mut sim, geo) = live(synth, 41 * MICROS + 120_000, Config::default());
+    let (mut sim, geo) = live(synth, 41 * MICROS + 120_000, test_harness::client::config());
     sim.run_for(25 * SEC);
     assert!(sim.fatal().is_none(), "{:?}", sim.fatal());
     let sources = clock_events(&sim);
@@ -227,7 +227,7 @@ fn the_date_header_is_the_last_clock_rung() {
 #[test]
 fn no_clock_source_at_all_is_a_fatal_clock_unavailable() {
     let synth = Synth::new(AST_US, Addressing::Number);
-    let (mut sim, _) = live(synth, 41 * MICROS, Config::default());
+    let (mut sim, _) = live(synth, 41 * MICROS, test_harness::client::config());
     sim.run_to_terminal(30 * SEC);
     assert_eq!(sim.fatal(), Some(ErrorKind::ClockUnavailable));
     assert!(clock_events(&sim).is_empty());
@@ -236,7 +236,7 @@ fn no_clock_source_at_all_is_a_fatal_clock_unavailable() {
 
 #[test]
 fn prefer_host_takes_the_host_clock_before_utc_timing() {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.dash.clock_policy = DashClockPolicy::PreferHost;
     let (mut sim, geo) = live(with_utc(Addressing::Number), 41 * MICROS + 120_000, config);
     sim.give_host_clock();
@@ -255,7 +255,7 @@ fn run_with_host_step(step_us: i64) -> (DashSim, dash_common::synth::Geo) {
     let (mut sim, geo) = live(
         with_utc(Addressing::Number),
         41 * MICROS + 120_000,
-        Config::default(),
+        test_harness::client::config(),
     );
     sim.give_host_clock();
     sim.run_for(10 * SEC);
@@ -306,7 +306,7 @@ fn falling_behind_the_window_reports_live_edge_lost_and_a_discontinuity_then_rec
     let (mut sim, geo) = live(
         with_utc(Addressing::Number),
         41 * MICROS + 120_000,
-        Config::default(),
+        test_harness::client::config(),
     );
     sim.run_for(12 * SEC);
     let before = sample_count(&sim);
@@ -334,7 +334,7 @@ fn the_status_sequence_is_establishing_then_live_once() {
     let (mut sim, _) = live(
         with_utc(Addressing::Number),
         41 * MICROS + 120_000,
-        Config::default(),
+        test_harness::client::config(),
     );
     sim.run_for(20 * SEC);
     let statuses: Vec<Status> = sim.statuses();
@@ -345,7 +345,7 @@ fn the_status_sequence_is_establishing_then_live_once() {
 fn utc_head_is_sent_with_the_head_method_and_a_refused_head_is_retried_as_get() {
     let synth =
         Synth::new(AST_US, Addressing::Number).with_utc("http-head", "http://utc.test/head");
-    let (mut sim, _) = live(synth, 41 * MICROS + 120_000, Config::default());
+    let (mut sim, _) = live(synth, 41 * MICROS + 120_000, test_harness::client::config());
     sim.run_for(10 * SEC);
     let utc: Vec<_> = sim.requests_to("utc.test");
     assert!(!utc.is_empty());
@@ -358,7 +358,7 @@ fn utc_head_is_sent_with_the_head_method_and_a_refused_head_is_retried_as_get() 
     let mut synth =
         Synth::new(AST_US, Addressing::Number).with_utc("http-head", "http://utc.test/head");
     synth.utc.head_status = Some(405);
-    let (mut sim, _) = live(synth, 41 * MICROS + 120_000, Config::default());
+    let (mut sim, _) = live(synth, 41 * MICROS + 120_000, test_harness::client::config());
     sim.run_for(10 * SEC);
     let methods: Vec<&str> = sim
         .requests_to("utc.test")
@@ -388,7 +388,7 @@ fn the_mpd_refresh_is_conditional_and_a_304_is_accepted() {
     let world = World::new(AST_US + 41 * MICROS + 120_000);
     let mut sim = DashSim::new(
         MPD_URL,
-        Config::default(),
+        test_harness::client::config(),
         world,
         Box::new(WorldBackend(Shared(shared.clone()))),
     );
@@ -445,7 +445,7 @@ fn the_ffmpeg_number_capture_plays_exactly_the_segments_the_clock_selects() {
     let world = World::new(ast + 15_300_000);
     let mut sim = DashSim::new(
         &url,
-        Config::default(),
+        test_harness::client::config(),
         world,
         Box::new(WorldBackend(origin)),
     );
@@ -520,7 +520,7 @@ fn the_ffmpeg_timeline_capture_joins_on_s_t_not_on_tfdt() {
     let url = origin.url("live.mpd");
     let mut sim = DashSim::new(
         &url,
-        Config::default(),
+        test_harness::client::config(),
         World::new(publish),
         Box::new(WorldBackend(origin)),
     );
@@ -608,7 +608,7 @@ fn the_real_livesim2_refresh_pair_plays_across_the_update_without_gap_or_early_r
     let world = World::new(publish_a + 4 * MICROS);
     let mut sim = DashSim::new(
         Livesim2Pair::url(),
-        Config::default(),
+        test_harness::client::config(),
         world,
         Box::new(WorldBackend(Shared(shared.clone()))),
     );
@@ -639,7 +639,7 @@ fn the_real_livesim2_refresh_pair_plays_across_the_update_without_gap_or_early_r
 #[test]
 fn reconnect_starts_a_fresh_presentation_and_keeps_the_host_clock() {
     let synth = Synth::new(AST_US, Addressing::Number);
-    let (mut sim, geo) = live(synth, 41 * MICROS + 120_000, Config::default());
+    let (mut sim, geo) = live(synth, 41 * MICROS + 120_000, test_harness::client::config());
     sim.give_host_clock();
     sim.run_for(15 * SEC);
     let before = sim.events.len();
@@ -705,7 +705,7 @@ fn a_last_modified_validator_comes_back_as_if_modified_since_and_a_304_is_accept
     };
     let mut sim = DashSim::new(
         MPD_URL,
-        Config::default(),
+        test_harness::client::config(),
         World::new(AST_US + 41 * MICROS + 120_000),
         Box::new(backend),
     );
@@ -734,7 +734,7 @@ fn a_head_answer_declares_the_length_of_the_body_it_does_not_send() {
         Synth::new(AST_US, Addressing::Number).with_utc("http-head", "http://utc.test/head");
     let mut sim = DashSim::new(
         MPD_URL,
-        Config::default(),
+        test_harness::client::config(),
         World::new(AST_US + 41 * MICROS + 120_000),
         Box::new(HeadWithLength(Box::new(WorldBackend(synth)))),
     );
@@ -752,7 +752,7 @@ fn a_clock_set_after_close_changes_nothing() {
     let (mut sim, _) = live(
         Synth::new(AST_US, Addressing::Number),
         41 * MICROS,
-        Config::default(),
+        test_harness::client::config(),
     );
     sim.run_for(SEC);
     sim.session.close(ts(sim.world.mono()));
@@ -766,7 +766,7 @@ fn a_clock_set_after_close_changes_nothing() {
 #[test]
 fn the_live_playout_lead_is_three_segments_at_most() {
     let samples_before_start = |lead: Duration| {
-        let mut config = Config::default();
+        let mut config = test_harness::client::config();
         config.playout.live_start_lead = lead;
         let (mut sim, _) = live(with_utc(Addressing::Number), 41 * MICROS + 120_000, config);
         sim.run_for(30 * SEC);
@@ -802,7 +802,7 @@ fn a_live_variant_switch_continues_on_the_other_representation_without_a_gap() {
     let mut synth = with_utc(Addressing::Number);
     synth.second_video = true;
     let geo = synth.geo();
-    let (mut sim, _) = live(synth, 41 * MICROS + 120_000, Config::default());
+    let (mut sim, _) = live(synth, 41 * MICROS + 120_000, test_harness::client::config());
     sim.run_for(15 * SEC);
     let m = sim
         .events
@@ -840,7 +840,7 @@ fn a_live_variant_switch_continues_on_the_other_representation_without_a_gap() {
 
 #[test]
 fn a_clock_given_to_a_closed_session_produces_no_event() {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.dash.clock_policy = DashClockPolicy::PreferHost;
     let (mut sim, _) = live(with_utc(Addressing::Number), 41 * MICROS + 120_000, config);
     sim.fault = Some(Box::new(|req: &dash_sim::Logged, _| {
@@ -869,7 +869,7 @@ fn the_live_event_sequence_does_not_depend_on_how_the_bodies_are_chunked() {
         let (mut sim, _) = live(
             with_utc(Addressing::Number),
             41 * MICROS + 120_000,
-            Config::default(),
+            test_harness::client::config(),
         );
         sim.chunk = chunk;
         sim.run_for(15 * SEC);
@@ -888,7 +888,7 @@ fn a_poll_exactly_at_the_armed_wake_still_arms_a_later_one() {
         Synth::new(AST_US, Addressing::Number).with_utc("http-xsdate", "http://utc.test/xsdate");
     let mut sim = DashSim::new(
         MPD_URL,
-        Config::default(),
+        test_harness::client::config(),
         World::new(AST_US + 41 * MICROS + 120_000),
         Box::new(WorldBackend(synth)),
     );

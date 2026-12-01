@@ -33,8 +33,6 @@ const SCHEME_RTSPS: &str = "rtsps";
 const RTSP_DEFAULT_PORT: u16 = 554;
 const RTSPS_DEFAULT_PORT: u16 = 322;
 const FIRST_CONN_ID: u32 = 1;
-const MAX_AUTH_REPLAYS: u32 = 2;
-const MAX_STALL_NOTICES_PER_POLL: u32 = 64;
 
 use http::HeaderMap;
 
@@ -93,6 +91,8 @@ pub(crate) struct RtspSource {
     rtp_limits: RtpStreamLimits,
     /// The caller's bound on samples the aligner holds.
     align_held_samples: usize,
+    limits: rtsp_runtime::RtspLimits,
+    max_tracks: usize,
     original_url: Url,
     max_redirects: u32,
     redirects: u32,
@@ -111,7 +111,6 @@ pub(crate) struct RtspSource {
     client: ClientSession,
     challenge: Option<String>,
     stale_replayed: bool,
-    auth_replays: u32,
     tracks: Vec<TrackInit>,
     reported_drops: BTreeSet<(usize, Option<String>)>,
     plan: Option<PlayPlan>,
@@ -135,7 +134,7 @@ pub(crate) struct RtspSource {
     connected_at: Timestamp,
     last_byte_at: Timestamp,
     last_sample_at: Timestamp,
-    next_notice_at: Option<Timestamp>,
+    notices: crate::tshttp::notices::StallNotices,
     /// The session engine's keepalive deadline (`None` before SETUP, after
     /// TEARDOWN, or before a request was written). The interval is never
     /// computed here: `rtsp-runtime` owns the schedule, and its deadline is
@@ -178,6 +177,8 @@ impl RtspSource {
         max_redirects: u32,
         now: Timestamp,
         max_loss_events: core::num::NonZeroUsize,
+        limits: rtsp_runtime::RtspLimits,
+        max_tracks: usize,
     ) -> Result<Self, crate::Error> {
         let now_us = now.as_micros();
         let tls = url.scheme() == SCHEME_RTSPS;
@@ -217,11 +218,12 @@ impl RtspSource {
             conn: None,
             next_conn: FIRST_CONN_ID,
             connections: 0,
-            client: Self::new_client(cfg.damage_policy.clone()),
+            client: Self::new_client(cfg.damage_policy.clone(), limits)?,
+            limits,
+            max_tracks,
             damage_policy: cfg.damage_policy.clone(),
             challenge: None,
             stale_replayed: false,
-            auth_replays: 0,
             tracks: Vec::new(),
             reported_drops: BTreeSet::new(),
             plan: None,
@@ -239,7 +241,10 @@ impl RtspSource {
             connected_at: now,
             last_byte_at: now,
             last_sample_at: now,
-            next_notice_at: None,
+            notices: crate::tshttp::notices::StallNotices::new(
+                cfg.stall_notice_repeat,
+                cfg.stall_notice_growth,
+            ),
             keepalive_wake: None,
             starved_data_fired: false,
             starved_nodata_fired: false,
@@ -299,7 +304,7 @@ impl RtspSource {
         if !paused {
             self.last_byte_at = now;
             self.last_sample_at = now;
-            self.next_notice_at = None;
+            self.notices.reset();
             self.starved_data_fired = false;
             self.starved_nodata_fired = false;
             self.stalled = false;
@@ -394,14 +399,12 @@ impl RtspSource {
 
     pub(crate) fn on_credentials(&mut self, now: Timestamp, auth: &AuthState) {
         self.stale_replayed = false;
-        self.auth_replays = 0;
         if let Some(creds) = auth
             .credentials()
             .filter(|_| self.credentials_in_scope)
             .cloned()
         {
-            let client = core::mem::take(&mut self.client);
-            self.client = Self::client_with_credentials(client, creds, self.challenge.as_deref());
+            Self::apply_credentials(&mut self.client, creds, self.challenge.as_deref());
         }
         let Phase::WaitingAuth(req) = self.phase else {
             return;
@@ -475,7 +478,7 @@ impl RtspSource {
                 } else if self.seen_first_sample {
                     let notice = self.last_byte_at.checked_add(self.cfg.stall_notice);
                     let reconnect = self.last_byte_at.checked_add(self.cfg.stall_reconnect);
-                    match (self.next_notice_at.or(notice), reconnect) {
+                    match (self.notices.next().or(notice), reconnect) {
                         (Some(notice), Some(reconnect)) => Some(notice.min(reconnect)),
                         (Some(one), None) | (None, Some(one)) => Some(one),
                         (None, None) => None,
@@ -516,36 +519,42 @@ impl RtspSource {
         }
     }
 
-    fn client_with_credentials(
-        mut client: ClientSession,
-        creds: Credentials,
-        challenge: Option<&str>,
-    ) -> ClientSession {
+    fn apply_credentials(client: &mut ClientSession, creds: Credentials, challenge: Option<&str>) {
         if client.authenticate_with(creds.clone(), challenge).is_err() {
-            client = client.with_credentials(creds);
+            client.set_credentials(creds);
         }
-        client
     }
 
-    fn new_client(damage_policy: broadcast_core::damage::DamagePolicy) -> ClientSession {
+    fn new_client(
+        damage_policy: broadcast_core::damage::DamagePolicy,
+        limits: rtsp_runtime::RtspLimits,
+    ) -> Result<ClientSession, crate::Error> {
         ClientSession::new(
-            rtsp_runtime::RtspClientConfig::default().with_damage_policy(damage_policy),
+            rtsp_runtime::RtspClientConfig::new(limits).with_damage_policy(damage_policy),
         )
-        .unwrap_or_default()
+        .map_err(|_| crate::Error::InvalidConfig(crate::error::ConfigField::RtspLimits))
     }
 
     fn start_connect(&mut self, now: Timestamp, auth: Option<&AuthState>) {
-        let mut client = Self::new_client(self.damage_policy.clone());
+        let mut client = match Self::new_client(self.damage_policy.clone(), self.limits) {
+            Ok(client) => client,
+            Err(_) => {
+                self.phase = Phase::Closed;
+                self.events.push_back(Event::Error {
+                    kind: crate::ErrorKind::RtspLimitsInvalid,
+                    fatal: true,
+                });
+                return;
+            }
+        };
         if let Some(creds) = auth
             .and_then(AuthState::credentials)
             .filter(|_| self.credentials_in_scope)
         {
-            client =
-                Self::client_with_credentials(client, creds.clone(), self.challenge.as_deref());
+            Self::apply_credentials(&mut client, creds.clone(), self.challenge.as_deref());
         }
         self.client = client;
         self.stale_replayed = false;
-        self.auth_replays = 0;
         self.forget_connection_state();
         self.seen_first_sample = false;
         self.connected_at = now;
@@ -581,7 +590,7 @@ impl RtspSource {
         self.pre_sample.clear();
         self.tracks_dirty = false;
         self.stalled = false;
-        self.next_notice_at = None;
+        self.notices.reset();
         self.keepalive_wake = None;
         self.starved_data_fired = false;
         self.starved_nodata_fired = false;
@@ -631,11 +640,7 @@ impl RtspSource {
     fn on_client_event(&mut self, event: ClientEvent, now: Timestamp, auth: &mut AuthState) {
         match event {
             ClientEvent::AuthRetry { request, .. } => {
-                self.auth_replays = self.auth_replays.saturating_add(1);
-                if self.auth_replays > MAX_AUTH_REPLAYS {
-                    self.reject_repeated_challenge(auth);
-                    return;
-                }
+                self.stale_replayed = true;
                 if let Some(conn) = self.conn {
                     self.actions.push_back(Action::Send {
                         conn,
@@ -665,7 +670,6 @@ impl RtspSource {
     ) {
         if self.phase == Phase::Playing {
             self.stale_replayed = false;
-            self.auth_replays = 0;
             self.note_written(now);
             return;
         }
@@ -717,7 +721,6 @@ impl RtspSource {
             return;
         }
         self.stale_replayed = false;
-        self.auth_replays = 0;
         self.note_written(now);
         let proceeded = match req {
             Req::Describe => self.on_describe_ok(body),
@@ -797,21 +800,13 @@ impl RtspSource {
         }
     }
 
-    fn reject_repeated_challenge(&mut self, auth: &mut AuthState) {
-        let Phase::Awaiting(req) = self.phase else {
-            return;
-        };
-        let headers = challenge_headers(self.client.last_challenge().into_iter());
-        if let AuthDecision::Wait(events) =
-            auth.handle_unauthorized(http::StatusCode::UNAUTHORIZED, &headers, true, true)
-        {
-            self.events.extend(events.into_iter().map(Event::from));
-        }
-        self.phase = Phase::WaitingAuth(req);
-    }
-
     fn on_describe_ok(&mut self, body: &[u8]) -> bool {
-        let parsed = parse_tracks(body, &self.request_url, self.client.content_base());
+        let parsed = parse_tracks(
+            body,
+            &self.request_url,
+            self.client.content_base(),
+            self.max_tracks,
+        );
         let ParsedSdp {
             plan,
             tracks,
@@ -1047,7 +1042,7 @@ impl RtspSource {
         self.last_byte_at = now;
         if self.stalled {
             self.stalled = false;
-            self.next_notice_at = None;
+            self.notices.reset();
             self.starved_nodata_fired = false;
             self.events.push_back(Event::Status(Status::Live));
         }
@@ -1204,7 +1199,7 @@ impl RtspSource {
         self.last_sample_at = now;
         self.starved_data_fired = false;
         self.starved_nodata_fired = false;
-        self.next_notice_at = None;
+        self.notices.reset();
         self.events.extend(self.pre_sample.drain(..));
         self.events.push_back(Event::Sample {
             track,
@@ -1264,30 +1259,10 @@ impl RtspSource {
             self.events.push_back(Event::Starved(StarveKind::NoData));
             self.starved_nodata_fired = true;
         }
-        match self.next_notice_at {
-            None => {
-                self.next_notice_at = now.checked_add(Duration::from_secs(1));
-                self.push_stalled(idle);
-            }
-            Some(mut next) => {
-                let mut emitted = 0u32;
-                while now >= next && emitted < MAX_STALL_NOTICES_PER_POLL {
-                    let elapsed = next.saturating_sub(self.last_byte_at);
-                    self.push_stalled(elapsed);
-                    // At the end of the clock there is no later notice: stop here.
-                    let Some(later) = next.checked_add(Duration::from_secs(1)) else {
-                        break;
-                    };
-                    next = later;
-                    emitted = emitted.saturating_add(1);
-                }
-                if now >= next {
-                    self.next_notice_at = now.checked_add(Duration::from_secs(1));
-                } else {
-                    self.next_notice_at = Some(next);
-                }
-            }
+        for at in self.notices.due(now, self.cfg.max_stall_notices_per_poll) {
+            self.push_stalled(at.saturating_sub(self.last_byte_at));
         }
+        self.notices.rearm_ahead(now);
         if idle >= self.cfg.stall_reconnect {
             self.flush_depacketiser(now);
             self.drop_connection(true);
@@ -1396,10 +1371,12 @@ mod tests {
     fn rtsp_source(url: &Url) -> RtspSource {
         RtspSource::new(
             url,
-            &TsConfig::default(),
+            &crate::test_support::ts_http_config(),
             0,
             Timestamp::ZERO,
             core::num::NonZeroUsize::MAX,
+            crate::test_support::DEFAULT_RTSP_LIMITS,
+            crate::test_support::DEFAULT_MAX_SDP_TRACKS,
         )
         .unwrap_or_else(|_| panic!("the default schedule is accepted"))
     }
@@ -1421,7 +1398,11 @@ mod tests {
         assert_eq!(source.next_deadline(), None);
         source.reconnect_if_due(
             Timestamp::from_micros(u64::MAX),
-            &AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS),
+            &AuthState::new(
+                url.clone(),
+                Vec::new(),
+                crate::test_support::DEFAULT_AUTH_LIMITS,
+            ),
         );
         assert_eq!(source.phase, Phase::Backoff(None));
     }
@@ -1504,7 +1485,7 @@ mod tests {
         source.tracks.push(track_init());
         source.tracks_dirty = true;
         source.stalled = true;
-        source.next_notice_at = Some(Timestamp::ZERO);
+        let _ = source.notices.due(Timestamp::ZERO, 1);
         source.keepalive_wake = Some(Timestamp::ZERO);
         source.starved_data_fired = true;
         source.starved_nodata_fired = true;
@@ -1514,7 +1495,7 @@ mod tests {
         assert!(source.plan.is_none());
         assert!(!source.tracks_dirty);
         assert!(!source.stalled);
-        assert_eq!(source.next_notice_at, None);
+        assert!(!source.notices.armed());
         assert_eq!(source.keepalive_wake, None);
         assert!(!source.starved_data_fired);
         assert!(!source.starved_nodata_fired);
@@ -1522,29 +1503,63 @@ mod tests {
     }
 
     #[test]
-    fn auth_retries_are_capped_then_rejected() {
+    fn the_engines_auth_retry_cap_is_the_configs_and_its_exhaustion_is_final() {
         let url = Url::parse("rtsp://cam.test/live/").unwrap();
-        let mut source = rtsp_source(&url);
-        source.take_actions();
+        let mut limits = crate::test_support::DEFAULT_RTSP_LIMITS;
+        limits.max_auth_retries = 1;
+        let mut source = RtspSource::new(
+            &url,
+            &crate::test_support::ts_http_config(),
+            0,
+            Timestamp::ZERO,
+            core::num::NonZeroUsize::MAX,
+            limits,
+            crate::test_support::DEFAULT_MAX_SDP_TRACKS,
+        )
+        .unwrap_or_else(|_| panic!("the limits are accepted"));
+        source.conn = Some(ConnId::new(1));
+        source
+            .client
+            .set_credentials(broadcast_auth::Credentials::new("admin", "s3cret"));
+        let uri = source.uri.clone();
+        source.client.describe(&uri).expect("DESCRIBE");
         source.phase = Phase::Awaiting(Req::Describe);
-        let mut auth = AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS);
+        source.take_actions();
+        let mut auth = AuthState::new(
+            url.clone(),
+            Vec::new(),
+            crate::test_support::DEFAULT_AUTH_LIMITS,
+        );
         auth.set_credentials(broadcast_auth::Credentials::new("admin", "s3cret"));
-        let retry = || ClientEvent::AuthRetry {
-            method: Method::Describe,
-            cseq: 2,
-            request: vec![0x44],
+        let stale = |cseq: u32| {
+            format!(
+                "RTSP/1.0 401 Unauthorized\r\nCSeq: {cseq}\r\nWWW-Authenticate: Digest realm=\"cam\", nonce=\"n{cseq}\", qop=\"auth\", stale=true\r\n\r\n"
+            )
         };
-        source.on_client_event(retry(), Timestamp::ZERO, &mut auth);
-        source.on_client_event(retry(), Timestamp::ZERO, &mut auth);
+        let events = source.client.handle_data(stale(1).as_bytes()).events;
+        assert!(
+            matches!(events.as_slice(), [ClientEvent::AuthRetry { cseq: 2, .. }]),
+            "{events:?}"
+        );
+        for event in events {
+            source.on_client_event(event, Timestamp::ZERO, &mut auth);
+        }
         assert_eq!(
             source.take_actions().len(),
-            2,
-            "MAX_AUTH_REPLAYS replays are written"
+            1,
+            "the one configured replay is written"
         );
-        source.on_client_event(retry(), Timestamp::ZERO, &mut auth);
+        let events = source.client.handle_data(stale(2).as_bytes()).events;
+        assert!(
+            matches!(events.as_slice(), [ClientEvent::Response { .. }]),
+            "the engine's cap is spent: {events:?}"
+        );
+        for event in events {
+            source.on_client_event(event, Timestamp::ZERO, &mut auth);
+        }
         assert!(
             source.take_actions().is_empty(),
-            "the next replay is refused, not written"
+            "a spent lineage is not replayed again by the auth state"
         );
         assert!(source.take_events().iter().any(|e| matches!(
             e,
@@ -1561,7 +1576,11 @@ mod tests {
         source.challenge =
             Some("Digest realm=\"cam\", nonce=\"n1\", qop=\"auth\", stale=true".to_string());
         source.take_actions();
-        let mut auth = AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS);
+        let mut auth = AuthState::new(
+            url.clone(),
+            Vec::new(),
+            crate::test_support::DEFAULT_AUTH_LIMITS,
+        );
         auth.set_credentials(broadcast_auth::Credentials::new("admin", "s3cret"));
         source.on_unauthorized(
             STATUS_PROXY_AUTH_REQUIRED,
@@ -1595,7 +1614,11 @@ mod tests {
         source.phase = Phase::Awaiting(Req::Describe);
         source.challenge = Some("Digest realm=\"cam\", nonce=\"n1\", qop=\"auth\"".to_string());
         source.take_actions();
-        let mut auth = AuthState::new(url.clone(), Vec::new(), crate::events::DEFAULT_AUTH_LIMITS);
+        let mut auth = AuthState::new(
+            url.clone(),
+            Vec::new(),
+            crate::test_support::DEFAULT_AUTH_LIMITS,
+        );
         auth.set_credentials(broadcast_auth::Credentials::new("admin", "s3cret"));
         source.on_unauthorized(
             STATUS_UNAUTHORIZED,
@@ -1616,6 +1639,7 @@ mod tests {
 
     #[test]
     fn a_stall_notice_burst_is_capped_and_rearmed_ahead() {
+        const CAP: u32 = 3;
         let url = Url::parse("rtsp://cam.test/live/").unwrap();
         let mut source = rtsp_source(&url);
         source.take_actions();
@@ -1624,8 +1648,10 @@ mod tests {
         source.last_byte_at = Timestamp::ZERO;
         source.cfg.stall_notice = Duration::from_secs(5);
         source.cfg.stall_reconnect = Duration::from_secs(1_000_000);
-        source.next_notice_at = Some(Timestamp::from_micros(1_000_000));
-        let now = Timestamp::from_micros(u64::from(MAX_STALL_NOTICES_PER_POLL + 5) * 1_000_000);
+        source.cfg.max_stall_notices_per_poll = CAP;
+        source.check_stall(Timestamp::from_micros(5_000_000));
+        let _ = source.take_events();
+        let now = Timestamp::from_micros(100_000_000);
         source.check_stall(now);
         let notices = source
             .take_events()
@@ -1634,13 +1660,38 @@ mod tests {
             .count();
         assert_eq!(
             notices,
-            usize::try_from(MAX_STALL_NOTICES_PER_POLL).unwrap(),
-            "one poll emits exactly the cap"
+            usize::try_from(CAP).unwrap(),
+            "one poll emits exactly the caller's cap"
         );
         assert!(
-            source.next_notice_at.is_some_and(|next| next > now),
+            source.notices.next().is_some_and(|next| next > now),
             "the next notice is ahead of this instant"
         );
+    }
+
+    #[test]
+    fn stall_notices_back_off_as_they_do_for_ts_over_http() {
+        let url = Url::parse("rtsp://cam.test/live/").unwrap();
+        let mut source = rtsp_source(&url);
+        source.take_actions();
+        source.seen_first_sample = true;
+        source.starved_nodata_fired = true;
+        source.last_byte_at = Timestamp::ZERO;
+        source.cfg.stall_notice = Duration::from_secs(5);
+        source.cfg.stall_reconnect = Duration::from_secs(1_000_000);
+        let mut reported = Vec::new();
+        for second in 5..=14u64 {
+            source.check_stall(Timestamp::from_micros(second * 1_000_000));
+            let count = source
+                .take_events()
+                .iter()
+                .filter(|e| matches!(e, Event::Status(Status::Stalled { .. })))
+                .count();
+            if count > 0 {
+                reported.push(second);
+            }
+        }
+        assert_eq!(reported, vec![5, 6, 8, 12]);
     }
 
     #[test]

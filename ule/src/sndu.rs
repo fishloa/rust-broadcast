@@ -167,15 +167,8 @@ impl<'a> Sndu<'a> {
         }
 
         // CRC covers the whole SNDU from byte 0 up to (not including) the CRC.
-        let computed = broadcast_common::crc32_mpeg2::compute(&data[..crc_start]);
         let found = broadcast_core::wire::u32_at(data, crc_start);
-        if computed != found {
-            return Err(Error::CrcMismatch(broadcast_core::error::CrcMismatch {
-                what: "SNDU",
-                computed,
-                expected: found,
-            }));
-        }
+        broadcast_common::crc32_mpeg2::verify(&data[..crc_start], found, "SNDU")?;
 
         let payload = PayloadChain::parse(type_field, &data[payload_start..crc_start])?;
 
@@ -227,8 +220,7 @@ impl<'a> Sndu<'a> {
         off += written;
 
         // CRC-32 over bytes [0, off).
-        let crc = broadcast_common::crc32_mpeg2::compute(&out[..off]);
-        out[off..off + CRC_LEN].copy_from_slice(&crc.to_be_bytes());
+        broadcast_common::crc32_mpeg2::seal(out, off)?;
         off += CRC_LEN;
         Ok(off)
     }

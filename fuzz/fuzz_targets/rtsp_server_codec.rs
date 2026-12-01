@@ -14,7 +14,18 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let chunk = usize::from(split).max(1).min(body.len().max(1));
-    let mut framing = ServerFraming::new();
+    let mut framing = ServerFraming::new(rtsp_runtime::RtspLimits {
+        max_head_bytes: 64 * 1024,
+        max_message_bytes: MAX_MESSAGE_BYTES,
+        max_inbound_bytes: 1024 * 1024,
+        max_pending_requests: 64,
+        max_session_warnings: 16,
+        min_keepalive_interval: core::time::Duration::from_secs(1),
+        max_pending_media_frames: 1024,
+        max_drain_items: 64,
+        max_auth_retries: 3,
+        max_auth_challenges: 16,
+    });
     let mut fed = 0;
     while fed < TOTAL_BYTES {
         for piece in body.chunks(chunk) {

@@ -27,7 +27,7 @@ verbatim.
 ```rust
 use broadcast_client::{Config, Session};
 
-let mut session = Session::open("http://example/live.ts", Config::default(), 0).unwrap();
+let mut session = Session::open("http://example/live.ts", host_config(), 0).unwrap();
 while let Some(action) = session.poll(0) {
     // host performs I/O based on `action`
     let _ = action;
@@ -39,7 +39,7 @@ A host that answers one request with a canned body, then drains what the
 session learned:
 
 ```rust
-let mut session = Session::open("http://example/live.ts", Config::default(), 0).unwrap();
+let mut session = Session::open("http://example/live.ts", host_config(), 0).unwrap();
 let mut opens = 0;
 let mut samples = 0;
 let mut events = 0;
@@ -82,13 +82,13 @@ The callback set:
 ## Config
 
 `Config` is `#[non_exhaustive]` and all public fields: build it with
-`Config::default()` (or `Config::relay()` for a relay that forwards samples
+`host_config()` (or `host_config().into_relay()` for a relay that forwards samples
 instead of playing them) and then **mutate fields**. There is no `with_*`
 builder for most of it, and a struct literal does not compile.
 
 ```rust
 fn config_with(f: impl FnOnce(&mut Config)) -> Config {
-    let mut c = Config::default();
+    let mut c = host_config();
     f(&mut c);
     c
 }
@@ -112,7 +112,7 @@ The one builder pair is `with_timeouts`: set `kind` first, then map one
 
 ```rust
 fn with(kind: SourceKind, timeouts: Timeouts) -> Config {
-    let mut config = Config::relay();
+    let mut config = host_config().into_relay();
     config.kind = kind;
     config.with_timeouts(timeouts)
 }
@@ -162,7 +162,7 @@ Auth is credentials-in, events-out: answer `Event::AuthRequired` with
 ```rust
 use broadcast_client::{Config, Credentials, Session};
 
-let mut session = Session::open("http://example/live.ts", Config::default(), 0).unwrap();
+let mut session = Session::open("http://example/live.ts", host_config(), 0).unwrap();
 session
     .set_credentials(Credentials::bearer("secret-token"))
     .unwrap();

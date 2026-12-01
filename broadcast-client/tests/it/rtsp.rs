@@ -50,7 +50,7 @@ fn connected(config: Config, server: Server) -> Host {
 }
 
 fn playing() -> Host {
-    connected(Config::default(), server())
+    connected(test_harness::client::config(), server())
 }
 
 fn statuses(events: &[Event]) -> Vec<Status> {
@@ -154,8 +154,12 @@ fn finish_stream_after(host: &mut Host, lasted_us: u64) -> Vec<Event> {
 #[test]
 fn auto_detects_rtsp_and_rtsps_schemes() {
     for url in ["rtsp://cam.test/live/", "rtsps://cam.test/live/"] {
-        let mut session =
-            Session::open(Url::parse(url).unwrap(), Config::default(), ts(0)).expect("open");
+        let mut session = Session::open(
+            Url::parse(url).unwrap(),
+            test_harness::client::config(),
+            ts(0),
+        )
+        .expect("open");
         assert!(
             matches!(session.poll(ts(0)), Some(Action::TcpConnect { .. })),
             "{url} must start with a TCP connect under Auto"
@@ -163,7 +167,7 @@ fn auto_detects_rtsp_and_rtsps_schemes() {
         let mut explicit = Session::open(
             Url::parse(url).unwrap(),
             {
-                let mut new_config = Config::default();
+                let mut new_config = test_harness::client::config();
                 new_config.kind = SourceKind::Rtsp;
                 new_config
             },
@@ -177,7 +181,7 @@ fn auto_detects_rtsp_and_rtsps_schemes() {
     }
     let mut http = Session::open(
         Url::parse("http://cam.test/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .expect("open");
@@ -189,7 +193,7 @@ fn auto_detects_rtsp_and_rtsps_schemes() {
         ("http://cam.test/x", SourceKind::Rtsp),
     ] {
         let config = {
-            let mut new_config = Config::default();
+            let mut new_config = test_harness::client::config();
             new_config.kind = kind;
             new_config
         };
@@ -214,8 +218,12 @@ fn connect_action_has_host_port_default_ports_and_tls_flag() {
         ("rtsps://[::1]:1322/x", "::1", 1322, true),
     ];
     for (url, host, port, tls) in cases {
-        let mut session =
-            Session::open(Url::parse(url).unwrap(), Config::default(), ts(0)).expect("open");
+        let mut session = Session::open(
+            Url::parse(url).unwrap(),
+            test_harness::client::config(),
+            ts(0),
+        )
+        .expect("open");
         let first = session.poll(ts(0)).expect("connect action");
         assert_eq!(
             first,
@@ -232,7 +240,7 @@ fn connect_action_has_host_port_default_ports_and_tls_flag() {
     assert!(matches!(
         Session::open(
             Url::parse("rtsp:///nohost").unwrap(),
-            Config::default(),
+            test_harness::client::config(),
             ts(0)
         ),
         Err(Error::InvalidUrl(_))
@@ -241,7 +249,7 @@ fn connect_action_has_host_port_default_ports_and_tls_flag() {
 
 #[test]
 fn handshake_sequence_describe_setup_per_track_play_in_order() {
-    let mut host = Host::new(BASE_URL, Config::default(), server());
+    let mut host = Host::new(BASE_URL, test_harness::client::config(), server());
     host.drain();
     assert_eq!(
         host.sent_methods(),
@@ -357,7 +365,7 @@ fn tracks_precede_first_sample_and_samples_equal_oracle() {
 #[test]
 fn chunked_tcp_delivery_1_byte_and_arbitrary_splits_identical_events() {
     let run = |chunking: Chunking| {
-        let mut host = Host::new(BASE_URL, Config::default(), server());
+        let mut host = Host::new(BASE_URL, test_harness::client::config(), server());
         host.chunking = chunking;
         host.connect();
         let events = finish_stream(&mut host);
@@ -560,7 +568,10 @@ fn close_sends_teardown_then_close_conn_once() {
 
 #[test]
 fn auth_basic_challenge_flow() {
-    let mut host = connected(Config::default(), authed_server(basic_verifier()));
+    let mut host = connected(
+        test_harness::client::config(),
+        authed_server(basic_verifier()),
+    );
     let events = host.events();
     let origin = Url::parse(BASE_URL).expect("url");
     assert!(events.iter().any(|e| matches!(
@@ -616,7 +627,10 @@ fn auth_basic_challenge_flow() {
 
 #[test]
 fn auth_digest_challenge_flow() {
-    let mut host = connected(Config::default(), authed_server(digest_verifier()));
+    let mut host = connected(
+        test_harness::client::config(),
+        authed_server(digest_verifier()),
+    );
     let events = host.events();
     assert!(events.iter().any(|e| matches!(
         e,
@@ -670,7 +684,10 @@ fn auth_digest_challenge_flow() {
 
 #[test]
 fn credentials_rejected_emits_auth_rejected() {
-    let mut host = connected(Config::default(), authed_server(basic_verifier()));
+    let mut host = connected(
+        test_harness::client::config(),
+        authed_server(basic_verifier()),
+    );
     host.events();
     host.session
         .set_credentials(ts(0), user_credentials("wrong"))
@@ -763,7 +780,7 @@ fn a_redirect_keeps_credentials_only_within_the_same_scheme_host_and_port() {
 fn forbidden_403_event() {
     let mut s = server();
     s.describe_status = Some(403);
-    let mut host = connected(Config::default(), s);
+    let mut host = connected(test_harness::client::config(), s);
     let events = host.events();
     assert!(
         events
@@ -788,7 +805,7 @@ fn a_refused_request_reports_the_method_and_the_status_the_server_sent() {
             "SETUP" => s.setup_status = Some(set),
             _ => s.play_status = Some(set),
         }
-        let mut host = connected(Config::default(), s);
+        let mut host = connected(test_harness::client::config(), s);
         let events = host.events();
         let refused = events.iter().find_map(|e| match e {
             Event::Error {
@@ -806,7 +823,7 @@ fn a_refused_request_reports_the_method_and_the_status_the_server_sent() {
 fn describe_404_status_not_found_and_backoff() {
     let mut s = server();
     s.describe_status = Some(404);
-    let mut host = connected(Config::default(), s);
+    let mut host = connected(test_harness::client::config(), s);
     let events = host.events();
     assert_eq!(
         statuses(&events),
@@ -836,7 +853,7 @@ fn describe_404_status_not_found_and_backoff() {
 fn connect_failure_backoff_2_4_8_then_10_forever() {
     // The retries walk the shared schedule: the first step exactly, every
     // later one jittered within a sixth below its step.
-    let mut host = Host::new(BASE_URL, Config::default(), server());
+    let mut host = Host::new(BASE_URL, test_harness::client::config(), server());
     host.drain();
     for (index, backoff) in BACKOFF_SECS.iter().enumerate() {
         let conn = host.conn.expect("connect requested");
@@ -913,7 +930,7 @@ fn start_timeout_15s_reconnects() {
 fn stall_5s_notice_and_30s_reconnect_with_teardown_abort() {
     let mut s = server();
     s.session_timeout = Some(SLOW_SESSION_TIMEOUT);
-    let mut host = connected(Config::default(), s);
+    let mut host = connected(test_harness::client::config(), s);
     host.advance_to(SEC);
     let frames = fixture().frames();
     host.deliver_all(&frames[..SOME_FRAMES]);
@@ -1006,7 +1023,7 @@ fn server_closes_after_play_reconnects_at_once_with_discontinuity() {
 
 #[test]
 fn reconnect_resets_attempt_counter_after_playing() {
-    let mut host = Host::new(BASE_URL, Config::default(), server());
+    let mut host = Host::new(BASE_URL, test_harness::client::config(), server());
     host.drain();
     for backoff in [2, 4] {
         let conn = host.conn.expect("connect");
@@ -1075,7 +1092,7 @@ fn keepalive_is_strictly_before_a_short_session_timeout() {
 fn unsupported_transport_reply_461_is_failure_with_backoff() {
     let mut s = server();
     s.setup_status = Some(461);
-    let mut host = connected(Config::default(), s);
+    let mut host = connected(test_harness::client::config(), s);
     let events = host.events();
     assert_eq!(reconnecting_attempts(&events), [1]);
     assert_eq!(closes(&host), 1);
@@ -1088,7 +1105,7 @@ fn unsupported_transport_reply_461_is_failure_with_backoff() {
 fn setup_reply_without_interleaved_tcp_is_failure() {
     let mut s = server();
     s.udp_transport = true;
-    let mut host = connected(Config::default(), s);
+    let mut host = connected(test_harness::client::config(), s);
     assert_eq!(reconnecting_attempts(&host.events()), [1]);
     assert_eq!(
         host.server.count(PLAY),
@@ -1120,7 +1137,7 @@ fn sdp_without_supported_media_is_failure_not_panic() {
     ] {
         let mut s = Server::new(&sdp);
         s.sdp = sdp.as_bytes().to_vec();
-        let mut host = connected(Config::default(), s);
+        let mut host = connected(test_harness::client::config(), s);
         assert_eq!(
             reconnecting_attempts(&host.events()),
             [1],
@@ -1242,7 +1259,11 @@ fn unknown_connection_callbacks_ignored() {
 
 #[test]
 fn rtsps_requests_tls_flag_and_sends_plaintext() {
-    let mut host = Host::new("rtsps://cam.test/live/", Config::default(), server());
+    let mut host = Host::new(
+        "rtsps://cam.test/live/",
+        test_harness::client::config(),
+        server(),
+    );
     host.drain();
     assert!(matches!(
         host.actions[0],
@@ -1275,7 +1296,7 @@ fn rtsps_requests_tls_flag_and_sends_plaintext() {
 
 #[test]
 fn garbage_bytes_before_rtsp_response_are_reported_and_the_response_still_parses() {
-    let mut host = Host::new(BASE_URL, Config::default(), server());
+    let mut host = Host::new(BASE_URL, test_harness::client::config(), server());
     host.silent = true;
     host.connect();
     host.deliver(b"\x01\x02 definitely not RTSP\r\n\r\n");
@@ -1339,7 +1360,7 @@ fn a_closed_connection_is_hinted_to_the_buffer() {
             BufferHint::SourceError,
         ),
     ] {
-        let mut config = Config::default();
+        let mut config = test_harness::client::config();
         config.record_buffer_inputs = true;
         let mut host = connected(config, server());
         host.deliver_all(&fixture().frames());
@@ -1362,7 +1383,7 @@ fn a_closed_connection_is_hinted_to_the_buffer() {
 fn a_protocol_error_inside_on_data_is_hinted_to_the_buffer() {
     use broadcast_client::{BufferHint, BufferInput};
 
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.record_buffer_inputs = true;
     let mut host = connected(config, server());
     host.deliver_all(&fixture().frames());
@@ -1401,7 +1422,7 @@ fn a_refused_setup_drops_that_track_and_the_others_play() {
     // supported for that section): the video track still plays. A 454 would be
     // the *session* being gone, which drops every track.
     server.setup_refuse.push((1, 461));
-    let mut host = connected(Config::default(), server);
+    let mut host = connected(test_harness::client::config(), server);
     let frames: Vec<Vec<u8>> = fixture().frames().into_iter().take(SOME_FRAMES).collect();
     host.deliver_all(&frames);
     let events = host.events();

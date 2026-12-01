@@ -46,6 +46,8 @@ fn origin(trunk: &Arc<Trunk>, capacity: usize, low_latency: bool) -> HlsOrigin {
         nz(capacity),
         7,
         16,
+        test_harness::isobmff_limits(),
+        8,
     );
     if low_latency {
         config = config.with_low_latency(Duration::from_millis(500));
@@ -133,9 +135,17 @@ fn init_generations_switch_at_the_boundary_segment() {
 fn the_sequence_offsets_are_reported_by_their_accessors() {
     let (trunk, writer) = new_trunk(8);
     let o = HlsOrigin::new(
-        HlsOriginConfig::new(Arc::clone(&trunk), Duration::from_secs(4), nz(8), 7, 16)
-            .with_media_sequence_offset(1000)
-            .with_discontinuity_sequence(7),
+        HlsOriginConfig::new(
+            Arc::clone(&trunk),
+            Duration::from_secs(4),
+            nz(8),
+            7,
+            16,
+            test_harness::isobmff_limits(),
+            8,
+        )
+        .with_media_sequence_offset(1000)
+        .with_discontinuity_sequence(7),
     )
     .expect("origin builds");
     assert_eq!(o.media_sequence_offset(), 1000);
@@ -175,6 +185,8 @@ fn the_hold_back_is_three_times_the_largest_sibling_part_target() {
                 nz(8),
                 8,
                 16,
+                test_harness::isobmff_limits(),
+                8,
             )
             .with_low_latency(Duration::from_secs(1)),
         )
@@ -336,6 +348,8 @@ fn an_audio_siblings_window_and_codecs_feed_the_variant() {
             nz(8),
             7,
             16,
+            test_harness::isobmff_limits(),
+            8,
         )
         .with_declared_bandwidth_bps(1_000_000)
         .with_audio_renditions(vec![
@@ -380,6 +394,8 @@ fn each_audio_group_reads_its_own_sibling_bandwidth() {
             nz(8),
             7,
             16,
+            test_harness::isobmff_limits(),
+            8,
         )
         .with_declared_bandwidth_bps(1_000_000)
         .with_audio_renditions(vec![
@@ -423,6 +439,8 @@ fn an_audio_description_rendition_gets_its_role_name_and_characteristics() {
             nz(8),
             7,
             16,
+            test_harness::isobmff_limits(),
+            8,
         )
         .with_declared_bandwidth_bps(1_000_000)
         .with_audio_renditions(vec![audio_decl("ad", "", "en", true, "audio/ad.m3u8")])
@@ -451,8 +469,16 @@ fn the_iframe_playlist_name_is_track_scoped() {
 fn a_playlist_in_an_absolute_directory_climbs_exactly_that_many_levels() {
     let (trunk, writer) = new_trunk(8);
     let o = HlsOrigin::new(
-        HlsOriginConfig::new(Arc::clone(&trunk), Duration::from_secs(4), nz(8), 7, 16)
-            .with_playlist_uri("/a/b/media.m3u8"),
+        HlsOriginConfig::new(
+            Arc::clone(&trunk),
+            Duration::from_secs(4),
+            nz(8),
+            7,
+            16,
+            test_harness::isobmff_limits(),
+            8,
+        )
+        .with_playlist_uri("/a/b/media.m3u8"),
     )
     .expect("origin builds");
     publish(&writer, 1, 4, false);
@@ -488,8 +514,16 @@ fn arrival_pdt_uses_the_segment_timeline_position() {
     let (trunk, writer) = new_trunk(8);
     let clock = Arc::new(|| NOW_MS) as Arc<dyn Fn() -> i64 + Send + Sync>;
     let o = HlsOrigin::new(
-        HlsOriginConfig::new(Arc::clone(&trunk), Duration::from_secs(4), nz(8), 7, 16)
-            .with_program_date_time_arrival(clock),
+        HlsOriginConfig::new(
+            Arc::clone(&trunk),
+            Duration::from_secs(4),
+            nz(8),
+            7,
+            16,
+            test_harness::isobmff_limits(),
+            8,
+        )
+        .with_program_date_time_arrival(clock),
     )
     .expect("origin builds");
     // A non-zero timeline position: the first 4 s segment starts at 4 s.
@@ -540,6 +574,8 @@ fn known_es_info_survives_an_init_that_cannot_carry_it() {
             nz(8),
             7,
             16,
+            test_harness::isobmff_limits(),
+            8,
         )
         .with_declared_bandwidth_bps(1_000_000)
         .with_audio_renditions(vec![audio_decl("aac", "", "", true, "audio/a0.m3u8")])
@@ -575,8 +611,16 @@ fn an_hdr10plus_flag_survives_the_init_re_derivation() {
 
     let (trunk, _writer) = new_trunk(8);
     let o = HlsOrigin::new(
-        HlsOriginConfig::new(Arc::clone(&trunk), Duration::from_secs(4), nz(8), 7, 16)
-            .with_declared_bandwidth_bps(1_000_000),
+        HlsOriginConfig::new(
+            Arc::clone(&trunk),
+            Duration::from_secs(4),
+            nz(8),
+            7,
+            16,
+            test_harness::isobmff_limits(),
+            8,
+        )
+        .with_declared_bandwidth_bps(1_000_000),
     )
     .expect("origin builds");
     o.set_track_specs(core::slice::from_ref(&video))

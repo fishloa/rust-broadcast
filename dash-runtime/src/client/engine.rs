@@ -34,16 +34,6 @@ use broadcast_dash::descriptors::SCHEME_PERIOD_CONTINUITY;
 use broadcast_dash::inherit::{SegmentInfo, effective_common, resolve_segment_info};
 use broadcast_dash::{ByteRange, Descriptor, Mpd, PresentationType};
 
-/// A missing last segment shorter than this is the tail a muxer declared past
-/// the media (one frame of the slowest common video rate), not a lost segment.
-const MISSING_TAIL_MAX: Duration = Duration::from_micros(50_000);
-/// Consecutive failures on one BaseURL alternate before the next is used
-/// (ETSI TS 103 285 10.8.2).
-const ROTATE_AFTER_FAILURES: u32 = 2;
-/// Delivered resources remembered to answer a second delivery with
-/// `DuplicateResource`; older ones are forgotten so a long live session stays
-/// bounded.
-const MAX_REMEMBERED_DONE: usize = 4096;
 const START_WITH_SAP_1: u8 = 1;
 const START_WITH_SAP_2: u8 = 2;
 
@@ -386,15 +376,20 @@ pub struct DashClientConfig {
 }
 
 impl DashClientConfig {
-    /// A config following `mpd_url` with default [`DashConfig`] and
-    /// [`PullLimits`], and the caller's output bound
+    /// A config following `mpd_url` with the caller's [`DashConfig`],
+    /// [`PullLimits`] and output bound
     /// ([`DashClientConfig::max_queued_output_bytes`]).
-    pub fn new(mpd_url: Url, max_queued_output_bytes: core::num::NonZeroUsize) -> Self {
+    pub fn new(
+        mpd_url: Url,
+        max_queued_output_bytes: core::num::NonZeroUsize,
+        dash: DashConfig,
+        limits: PullLimits,
+    ) -> Self {
         DashClientConfig {
             max_queued_output_bytes,
             mpd_url,
-            dash: DashConfig::default(),
-            limits: PullLimits::default(),
+            dash,
+            limits,
             damage_policy: broadcast_core::damage::DamagePolicy::new(),
         }
     }
@@ -682,7 +677,7 @@ impl DashClient {
     fn mark_done(&mut self, id: ResourceId) {
         if self.done.insert(id) {
             self.remembered_done.push_back(id);
-            while self.remembered_done.len() > MAX_REMEMBERED_DONE {
+            while self.remembered_done.len() > self.dash.max_remembered_done {
                 if let Some(old) = self.remembered_done.pop_front() {
                     self.done.remove(&old);
                 }
@@ -1557,9 +1552,10 @@ impl DashClient {
         }
         let doc = self.doc_url.clone();
         let cross = self.dash.cross_origin_urls;
+        let rotate_after = self.dash.rotate_after_failures;
         if let Some(rep) = self.rep_mut(id.rep()) {
             rep.cand_failures += 1;
-            if rep.cand_failures >= ROTATE_AFTER_FAILURES && rep.candidates.len() > 1 {
+            if rep.cand_failures >= rotate_after && rep.candidates.len() > 1 {
                 let len = rep.candidates.len();
                 let mut next = (rep.cand + 1) % len;
                 let mut found = false;
@@ -1889,7 +1885,7 @@ impl DashClient {
             && plan.len().is_some_and(|n| n > 1)
             && plan
                 .get(slot.plan_index)
-                .is_ok_and(|s| s.is_some_and(|s| s.duration < MISSING_TAIL_MAX))
+                .is_ok_and(|s| s.is_some_and(|s| s.duration < self.dash.missing_tail_max))
     }
 
     /// Request again a resource that [`DashClient::on_failure`] or a
@@ -2742,24 +2738,25 @@ mod fault_label_tests {
     }
 
     #[test]
-    fn the_remembered_deliveries_stay_at_the_cap() {
-        let mut c = super::DashClient::new(
-            super::DashClientConfig::new(
-                url::Url::parse("http://dash.test/manifest.mpd").unwrap(),
-                core::num::NonZeroUsize::MAX,
-            )
-            .with_dash(super::DashConfig::default())
-            .with_limits(super::PullLimits::default()),
-        );
-        for n in 0..(super::MAX_REMEMBERED_DONE as u64 + 100) {
+    fn the_remembered_deliveries_stay_at_the_callers_cap() {
+        const CAP: usize = 7;
+        let mut dash = crate::client::test_support::dash_config();
+        dash.max_remembered_done = CAP;
+        let mut c = super::DashClient::new(super::DashClientConfig::new(
+            url::Url::parse("http://dash.test/manifest.mpd").unwrap(),
+            core::num::NonZeroUsize::MAX,
+            dash,
+            crate::client::test_support::pull_limits(),
+        ));
+        for n in 0..(CAP as u64 + 100) {
             c.mark_done(super::ResourceId::Segment {
                 rep: super::RepId(0),
                 number: n,
             });
         }
-        assert_eq!(c.remembered_done.len(), super::MAX_REMEMBERED_DONE);
-        assert_eq!(c.done.len(), super::MAX_REMEMBERED_DONE);
-        assert_eq!(c.state_size().done, 4096);
+        assert_eq!(c.remembered_done.len(), CAP);
+        assert_eq!(c.done.len(), CAP);
+        assert_eq!(c.state_size().done, CAP);
     }
 
     #[test]

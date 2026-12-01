@@ -109,8 +109,12 @@ fn a_fragment_is_never_concatenated_with_the_init_segment() {
     let manifest = SmoothManifest::parse(&text).expect("the generated manifest parses");
     let (init, large) = large_fragment(&manifest);
     let mut client = SmoothClient::new(
-        SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
-            .with_manifest_url(Url::parse(&format!("{ORIGIN}{MANIFEST}")).expect("url")),
+        SmoothClientConfig::new(
+            "http://localhost/Manifest",
+            core::num::NonZeroUsize::MAX,
+            test_harness::isobmff_limits(),
+        )
+        .with_manifest_url(Url::parse(&format!("{ORIGIN}{MANIFEST}")).expect("url")),
     );
     let mut now = 0u64;
     let mut served = 0usize;

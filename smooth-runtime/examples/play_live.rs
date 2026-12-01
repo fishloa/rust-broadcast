@@ -47,8 +47,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(FIXTURE_DIR);
     let manifest = read_file_bounded_string(&dir.join("Manifest"), MANIFEST_LIMIT)?
         .replace(STATIC_ATTRS, LIVE_ATTRS);
-    let config = SmoothClientConfig::new(format!("{ORIGIN}Manifest"), core::num::NonZeroUsize::MAX)
-        .with_live_join_fragments(look_ahead);
+    let config = SmoothClientConfig::new(
+        format!("{ORIGIN}Manifest"),
+        core::num::NonZeroUsize::MAX,
+        isobmff_limits(),
+    )
+    .with_live_join_fragments(look_ahead);
     let mut client = SmoothClient::new(config);
     let mut requested = Vec::new();
     let mut now_us = 0u64;
@@ -102,4 +106,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("{line}");
     }
     Ok(())
+}
+
+fn isobmff_limits() -> isobmff::Limits {
+    isobmff::Limits {
+        max_depth: 16,
+        max_moov_bytes: 1 << 20,
+        max_samples_per_track: 1 << 20,
+        max_sample_bytes: 1 << 20,
+        max_fragment_bytes: 1 << 20,
+        max_metadata_item_bytes: 1 << 20,
+        max_items: 1 << 12,
+        max_properties: 1 << 12,
+        max_references: 1 << 12,
+        max_fragment_samples: 1 << 20,
+        max_item_ranges: 1 << 12,
+        max_zero_width_trun_samples: 1 << 16,
+        max_remembered_indexes: 16,
+        max_carried_box_bytes: 0,
+        max_resync_scan_bytes: 1 << 20,
+        max_mdat_ranges_per_fragment: 1 << 10,
+        max_top_level_boxes: 1 << 16,
+    }
 }

@@ -86,9 +86,7 @@ use tokio_util::task::TaskTracker;
 use crate::caller::CallerHandshake;
 use crate::error::{Error, Result};
 use crate::handshake_sm::{self, HandshakeConfig, HandshakeOutput, RejectionReason, derive_cookie};
-use crate::link::{
-    CallerParams, DEFAULT_CADENCE, Link, LinkCadence, LinkSetup, LinkTimers, shutdown_datagram,
-};
+use crate::link::{CallerParams, Link, LinkCadence, LinkSetup, LinkTimers, shutdown_datagram};
 use crate::listener::{ListenerHandshake, ListenerHandshakeState};
 use crate::livecc::MaxBwConfig;
 use crate::packet::{
@@ -100,8 +98,6 @@ use crate::packet::{
 // Constants
 // ===========================================================================
 
-/// Default for [`IoConfig::max_datagram`]: one Ethernet MTU of UDP payload.
-const DEFAULT_MAX_DATAGRAM: usize = 1500;
 /// Smallest accepted [`IoConfig::max_datagram`]: a full SRT header (16 bytes)
 /// plus room for a control CIF. A smaller request is clamped up to this (and a
 /// larger one down to [`MAX_MAX_DATAGRAM`]).
@@ -109,21 +105,10 @@ pub const MIN_MAX_DATAGRAM: usize = 64;
 /// Largest accepted [`IoConfig::max_datagram`]: the biggest UDP payload.
 pub const MAX_MAX_DATAGRAM: usize = 65_535;
 
-/// The SRT adapter's default [`Timeouts`]: 10 s to resolve and bind, a 5 s
-/// caller handshake, and 5 s for both an idle peer (libsrt's
-/// `SRTO_PEERIDLETIMEO` default of 5000 ms) and a single `send_to`.
-pub const SRT_TIMEOUTS: Timeouts = Timeouts::new(
-    Duration::from_secs(10),
-    Duration::from_secs(5),
-    Duration::from_secs(5),
-    Duration::from_secs(5),
-);
-
 /// Everything one SRT connection or listener is configured by: the handshake
 /// this side advertises and the adapter's timeouts and sizes. Every
 /// `SrtSocket` and `SrtListener` constructor takes the config:
-/// `SrtSocketConfig::default()` (a default [`HandshakeConfig`] and [`IoConfig`])
-/// or `SrtSocketConfig::new(handshake).with_io(io)` for its own values. It is
+/// `SrtSocketConfig::new(handshake, io)`. It is
 /// named for its role, not `SrtClientConfig`, because one config serves both
 /// the caller (`SrtSocket::connect`) and the listener (`SrtListener::bind`).
 #[derive(Debug, Clone, PartialEq)]
@@ -141,11 +126,11 @@ pub struct SrtSocketConfig {
 }
 
 impl SrtSocketConfig {
-    /// A config with `handshake` and the default [`IoConfig`].
-    pub fn new(handshake: HandshakeConfig) -> Self {
+    /// A config with `handshake` and the caller's [`IoConfig`].
+    pub fn new(handshake: HandshakeConfig, io: IoConfig) -> Self {
         SrtSocketConfig {
             handshake,
-            io: IoConfig::default(),
+            io,
             damage_policy: DamagePolicy::new(),
         }
     }
@@ -172,21 +157,14 @@ impl SrtSocketConfig {
     }
 }
 
-impl Default for SrtSocketConfig {
-    fn default() -> Self {
-        SrtSocketConfig::new(HandshakeConfig::default())
-    }
-}
-
 /// Timeouts and sizes for the tokio adapter, carried by [`SrtSocketConfig`] into
 /// [`SrtSocket::connect`] and [`SrtListener::bind`].
 ///
-/// Every field has a documented default; use the `with_*` builders so new
-/// fields can be added without breaking callers.
+/// Every value is the caller's: the library supplies none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct IoConfig {
-    /// Largest datagram accepted from the network (bytes). Default 1500. A
+    /// Largest datagram accepted from the network (bytes). A
     /// larger datagram is dropped and counted in [`SocketStats::rx_oversize`]
     /// (UDP would otherwise truncate it silently). Values below
     /// [`MIN_MAX_DATAGRAM`] are clamped up to it.
@@ -195,33 +173,39 @@ pub struct IoConfig {
     /// address and binding the local socket), `handshake` (the whole caller
     /// handshake), `read_idle` (longest silence from a connected peer before the
     /// connection is torn down) and `write` (longest a single `send_to` may
-    /// take). Default [`SRT_TIMEOUTS`].
+    /// take).
     pub timeouts: Timeouts,
-    /// KM Refresh thresholds (crypto feature / key rotation). Default the
-    /// spec-recommended `2^25` / `4000` values. Lower for testing.
+    /// KM Refresh thresholds (crypto feature / key rotation); [`IoConfig::new`]
+    /// starts from the spec-recommended `2^25` / `4000` values.
     #[cfg(feature = "crypto")]
     pub km_refresh_thresholds: crate::km_refresh::KmRefreshThresholds,
     /// The link's protocol cadence (handshake retransmit, Keep-Alive, KM resend, KMREQ floor).
-    /// Default [`DEFAULT_CADENCE`].
     pub cadence: LinkCadence,
-    /// The listener's handshake and cookie bounds. Default [`DEFAULT_LISTENER_LIMITS`].
+    /// The listener's handshake and cookie bounds.
     pub listener: ListenerLimits,
 }
 
-impl Default for IoConfig {
-    fn default() -> Self {
+impl IoConfig {
+    /// A config with the caller's datagram size (clamped to
+    /// [`MIN_MAX_DATAGRAM`]..=[`MAX_MAX_DATAGRAM`]), `timeouts`, link `cadence`
+    /// and `listener` bounds, and the spec-recommended KM refresh thresholds.
+    #[must_use]
+    pub fn new(
+        max_datagram: usize,
+        timeouts: Timeouts,
+        cadence: LinkCadence,
+        listener: ListenerLimits,
+    ) -> Self {
         IoConfig {
-            max_datagram: DEFAULT_MAX_DATAGRAM,
-            timeouts: SRT_TIMEOUTS,
+            max_datagram: max_datagram.clamp(MIN_MAX_DATAGRAM, MAX_MAX_DATAGRAM),
+            timeouts,
             #[cfg(feature = "crypto")]
             km_refresh_thresholds: crate::km_refresh::KmRefreshThresholds::RECOMMENDED,
-            cadence: DEFAULT_CADENCE,
-            listener: DEFAULT_LISTENER_LIMITS,
+            cadence,
+            listener,
         }
     }
-}
 
-impl IoConfig {
     /// Set [`max_datagram`](Self::max_datagram), clamped up to [`MIN_MAX_DATAGRAM`].
     #[must_use]
     pub fn with_max_datagram(mut self, n: usize) -> Self {
@@ -401,21 +385,6 @@ const SEND_CHANNEL_CAPACITY: usize = 1024;
 /// deadline in the past, and a 1 ms minimum cannot spin (it matches tokio's
 /// timer granularity).
 const MIN_WAKE: Duration = Duration::from_millis(1);
-/// Upper bound on concurrently in-progress listener handshakes. Every new
-/// source address that sends an INDUCTION allocates a `PendingListener`
-/// entry; without a cap, a flood of (possibly spoofed) handshake packets from
-/// many sources exhausts memory before any of them times out.
-pub const DEFAULT_MAX_PENDING: usize = 1024;
-/// How often [`SrtListener::accept`] drives pending-handshake expiry and
-/// retransmits, independent of receive activity.
-pub const DEFAULT_PENDING_TICK_INTERVAL: Duration = Duration::from_millis(100);
-/// How often the SYN-cookie key is replaced (§4.3.1.1 buckets the cookie's
-/// time input to one minute).
-pub const DEFAULT_COOKIE_KEY_ROTATION: Duration = Duration::from_secs(60);
-/// How long an accepted connection's CONCLUSION response is remembered so a
-/// repeated CONCLUSION (the response was lost) can be answered again — a
-/// little longer than the Caller's own default connect budget (`IoConfig::timeouts`).
-pub const DEFAULT_RECENT_ACCEPT_TTL: Duration = Duration::from_secs(10);
 /// The listener's own bounds, chosen by the caller of [`SrtListener::bind`] through
 /// [`IoConfig::listener`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -435,14 +404,6 @@ pub struct ListenerLimits {
     /// CONCLUSION (the response was lost) can be answered again.
     pub recent_accept_ttl: Duration,
 }
-
-/// The limits [`IoConfig::default`] carries.
-pub const DEFAULT_LISTENER_LIMITS: ListenerLimits = ListenerLimits {
-    max_pending: DEFAULT_MAX_PENDING,
-    pending_tick: DEFAULT_PENDING_TICK_INTERVAL,
-    cookie_key_rotation: DEFAULT_COOKIE_KEY_ROTATION,
-    recent_accept_ttl: DEFAULT_RECENT_ACCEPT_TTL,
-};
 
 // Release and pacing both live in [`crate::link::Link`]: §5.1.2 paces DATA packets only, so
 // control feedback is never queued behind a not-yet-due DATA packet, and the pacing slot is the
@@ -2838,7 +2799,7 @@ mod adapter_tests {
             2,
             0,
             LinkTimers {
-                cadence: DEFAULT_CADENCE,
+                cadence: crate::test_support::DEFAULT_CADENCE,
                 handshake_timeout: Duration::from_secs(5),
                 read_idle,
             },
@@ -2927,8 +2888,8 @@ mod adapter_tests {
             deliver,
             stopped: false,
             read_idle,
-            write_timeout: IoConfig::default().timeouts.write,
-            keepalive: DEFAULT_CADENCE.keepalive,
+            write_timeout: crate::test_support::io_config().timeouts.write,
+            keepalive: crate::test_support::DEFAULT_CADENCE.keepalive,
             #[cfg(test)]
             tick_counter: None,
         };
@@ -3085,12 +3046,14 @@ mod adapter_tests {
     #[test]
     fn io_config_clamps_a_tiny_max_datagram() {
         assert_eq!(
-            IoConfig::default().with_max_datagram(1).max_datagram,
+            crate::test_support::io_config()
+                .with_max_datagram(1)
+                .max_datagram,
             MIN_MAX_DATAGRAM
         );
-        assert_eq!(IoConfig::default().max_datagram, 1500);
+        assert_eq!(crate::test_support::io_config().max_datagram, 1500);
         assert_eq!(
-            IoConfig::default()
+            crate::test_support::io_config()
                 .with_max_datagram(usize::MAX)
                 .max_datagram,
             MAX_MAX_DATAGRAM,
@@ -3153,9 +3116,13 @@ mod adapter_tests {
         let core = ListenerCore {
             udp,
             config,
-            io: IoConfig::default(),
+            io: crate::test_support::io_config(),
             damage_policy: DamagePolicy::new(),
-            cookie_keys: CookieKeys::new(Instant::now(), DEFAULT_COOKIE_KEY_ROTATION).unwrap(),
+            cookie_keys: CookieKeys::new(
+                Instant::now(),
+                crate::test_support::DEFAULT_COOKIE_KEY_ROTATION,
+            )
+            .unwrap(),
             pending: std::collections::HashMap::new(),
             outbound_queue: std::collections::HashMap::new(),
             recent_accepts: std::collections::HashMap::new(),
@@ -3171,12 +3138,12 @@ mod adapter_tests {
         (core, unrouted_tx, accepted)
     }
 
-    /// #2860: remembered CONCLUSION responses stay at `DEFAULT_MAX_PENDING`
-    /// under a flood of accepted addresses.
     #[tokio::test(start_paused = true)]
-    async fn recent_accepts_stop_at_the_cap_under_a_flood() {
+    async fn recent_accepts_stop_at_the_callers_small_cap() {
+        const CAP: usize = 3;
         let mut core = test_core(HandshakeConfig::default()).await;
-        for i in 0..u32::try_from(DEFAULT_MAX_PENDING).unwrap() + 64 {
+        core.io.listener.max_pending = CAP;
+        for i in 0..32u32 {
             let addr = format!("127.0.0.1:{}", 10_000 + i).parse().unwrap();
             core.remember_accept(
                 addr,
@@ -3187,7 +3154,29 @@ mod adapter_tests {
                 },
             );
         }
-        assert_eq!(core.recent_accepts.len(), DEFAULT_MAX_PENDING);
+        assert_eq!(core.recent_accepts.len(), CAP);
+    }
+
+    /// #2860: remembered CONCLUSION responses stay at the listener's `max_pending`
+    /// under a flood of accepted addresses.
+    #[tokio::test(start_paused = true)]
+    async fn recent_accepts_stop_at_the_cap_under_a_flood() {
+        let mut core = test_core(HandshakeConfig::default()).await;
+        for i in 0..u32::try_from(crate::test_support::DEFAULT_MAX_PENDING).unwrap() + 64 {
+            let addr = format!("127.0.0.1:{}", 10_000 + i).parse().unwrap();
+            core.remember_accept(
+                addr,
+                RecentAccept {
+                    peer_socket_id: 1,
+                    response: alloc::vec![0u8; 4],
+                    accepted_at: Instant::now(),
+                },
+            );
+        }
+        assert_eq!(
+            core.recent_accepts.len(),
+            crate::test_support::DEFAULT_MAX_PENDING
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -3241,11 +3230,13 @@ mod adapter_tests {
         // black hole: bound UDP socket that never answers
         let hole = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let budget = Duration::from_millis(400);
-        let io = IoConfig::default().with_timeouts(SRT_TIMEOUTS.with_handshake(budget));
+        let io = crate::test_support::io_config()
+            .with_timeouts(crate::test_support::SRT_TIMEOUTS.with_handshake(budget));
         let t0 = Instant::now();
         let err = SrtSocket::connect(
             hole.local_addr().unwrap(),
-            SrtSocketConfig::default().with_io(io),
+            SrtSocketConfig::new(HandshakeConfig::default(), crate::test_support::io_config())
+                .with_io(io),
         )
         .await
         .expect_err("nobody answers");
@@ -3321,10 +3312,10 @@ mod adapter_tests {
         assert!(pending(&mut driver).is_empty(), "nothing is queued");
         tokio::time::advance(Duration::from_millis(20)).await;
         let clock = driver.link_now_us(Instant::now());
-        let keepalive = driver
-            .link
-            .epoch_us()
-            .checked_add(u64::try_from(DEFAULT_CADENCE.keepalive.as_micros()).expect("fits"));
+        let keepalive = driver.link.epoch_us().checked_add(
+            u64::try_from(crate::test_support::DEFAULT_CADENCE.keepalive.as_micros())
+                .expect("fits"),
+        );
         assert!(
             driver.link.next_deadline_us(clock) <= keepalive,
             "the keep-alive must be among the next wake-ups"
@@ -3375,10 +3366,10 @@ mod adapter_tests {
         tokio::time::advance(Duration::from_millis(995)).await;
         assert!(pending(&mut driver).is_empty());
         let clock = driver.link_now_us(Instant::now());
-        let keepalive = driver
-            .link
-            .epoch_us()
-            .checked_add(u64::try_from(DEFAULT_CADENCE.keepalive.as_micros()).expect("fits"));
+        let keepalive = driver.link.epoch_us().checked_add(
+            u64::try_from(crate::test_support::DEFAULT_CADENCE.keepalive.as_micros())
+                .expect("fits"),
+        );
         assert!(
             driver.link.next_deadline_us(clock) <= keepalive,
             "the keep-alive must be among the next wake-ups"
@@ -3389,7 +3380,9 @@ mod adapter_tests {
         let clock = driver.link_now_us(Instant::now());
         assert!(
             driver.link.next_deadline_us(clock).is_some_and(|at| at
-                <= clock + u64::try_from(DEFAULT_CADENCE.keepalive.as_micros()).expect("fits")),
+                <= clock
+                    + u64::try_from(crate::test_support::DEFAULT_CADENCE.keepalive.as_micros())
+                        .expect("fits")),
             "a queued packet must not push the wake-up past the ACK cadence"
         );
     }
@@ -3466,7 +3459,7 @@ mod adapter_tests {
         assert!(core.pending.contains_key(&src));
         assert_eq!(
             core.poll_timeout(),
-            Some(core.last_pending_tick + DEFAULT_PENDING_TICK_INTERVAL)
+            Some(core.last_pending_tick + crate::test_support::DEFAULT_PENDING_TICK_INTERVAL)
         );
         core.accepting = false;
         assert_eq!(
@@ -3520,7 +3513,8 @@ mod adapter_tests {
         let old_secret = core.cookie_keys.current();
         let old_key_cookie = derive_cookie(peer_key, bucket, old_secret);
 
-        core.cookie_keys.drawn_at = Instant::now() - DEFAULT_COOKIE_KEY_ROTATION;
+        core.cookie_keys.drawn_at =
+            Instant::now() - crate::test_support::DEFAULT_COOKIE_KEY_ROTATION;
         assert!(core.cookie_keys.rotate_if_due(Instant::now()));
         assert_ne!(core.cookie_keys.current(), old_secret);
 
@@ -4099,7 +4093,7 @@ mod adapter_tests {
         );
         assert_eq!(driver.link.kek_derivations(), 1, "no derivation on a drop");
 
-        tokio::time::advance(DEFAULT_CADENCE.kmreq_min_interval).await;
+        tokio::time::advance(crate::test_support::DEFAULT_CADENCE.kmreq_min_interval).await;
         ingress(&mut driver, request);
         assert_eq!(
             kmrsp_sent(&pending(&mut driver)),
@@ -4300,7 +4294,7 @@ mod adapter_tests {
 
         assert!(
             listener.pending.len() <= 1024,
-            "pending grew to {} — must be capped at DEFAULT_MAX_PENDING",
+            "pending grew to {} — must be capped at the listener's max_pending",
             listener.pending.len()
         );
         assert_eq!(
@@ -4409,7 +4403,7 @@ mod adapter_tests {
     async fn dropping_an_accepted_socket_removes_its_route_entry() {
         let mut listener = SrtListener::bind(
             "127.0.0.1:0",
-            SrtSocketConfig::new(HandshakeConfig::default()),
+            SrtSocketConfig::new(HandshakeConfig::default(), crate::test_support::io_config()),
         )
         .await
         .expect("bind");
@@ -4421,7 +4415,7 @@ mod adapter_tests {
         });
         let caller = SrtSocket::connect(
             listener_addr,
-            SrtSocketConfig::new(HandshakeConfig::default()),
+            SrtSocketConfig::new(HandshakeConfig::default(), crate::test_support::io_config()),
         )
         .await
         .expect("connect");
@@ -4490,7 +4484,7 @@ mod adapter_tests {
         buf
     }
 
-    /// A connection that has sent nothing for [`DEFAULT_CADENCE.keepalive`] (§3.2.3:
+    /// A connection that has sent nothing for the cadence's keep-alive (§3.2.3:
     /// one second) queues a Keep-Alive — not a millisecond earlier — and the
     /// timer restarts from the last packet actually sent.
     #[tokio::test(start_paused = true)]
@@ -4498,7 +4492,10 @@ mod adapter_tests {
         let (mut driver, _rx) = test_driver(8192).await;
         driver.peer_addr = "127.0.0.1:1".parse().unwrap();
 
-        tokio::time::advance(DEFAULT_CADENCE.keepalive - Duration::from_millis(1)).await;
+        tokio::time::advance(
+            crate::test_support::DEFAULT_CADENCE.keepalive - Duration::from_millis(1),
+        )
+        .await;
         tick(&mut driver).await;
         let early = pending(&mut driver);
         assert!(
@@ -4538,7 +4535,8 @@ mod adapter_tests {
         let mut written = Vec::new();
         driver.link.flush(now, &mut written);
         let clock = driver.link_now_us(Instant::now()).saturating_add(
-            u64::try_from((DEFAULT_CADENCE.keepalive / 2).as_micros()).expect("fits"),
+            u64::try_from((crate::test_support::DEFAULT_CADENCE.keepalive / 2).as_micros())
+                .expect("fits"),
         );
         let half = clock;
         let before = driver.link.next_deadline_us(half);
@@ -4556,7 +4554,7 @@ mod adapter_tests {
     #[tokio::test(start_paused = true)]
     async fn queued_data_suppresses_the_keepalive() {
         let (mut driver, _rx) = test_driver(8192).await;
-        tokio::time::advance(DEFAULT_CADENCE.keepalive).await;
+        tokio::time::advance(crate::test_support::DEFAULT_CADENCE.keepalive).await;
         send_one(&mut driver, b"payload");
         tick(&mut driver).await;
         assert!(!control_kinds(&pending(&mut driver)).contains(&"keepalive"));
@@ -4582,7 +4580,10 @@ mod adapter_tests {
     #[tokio::test(start_paused = true)]
     async fn the_peer_idle_timeout_is_five_silent_seconds() {
         let (mut driver, _rx) = test_driver(8192).await;
-        assert_eq!(IoConfig::default().timeouts.read_idle, PEER_IDLE_TIMEOUT);
+        assert_eq!(
+            crate::test_support::io_config().timeouts.read_idle,
+            PEER_IDLE_TIMEOUT
+        );
         let anchor = driver.last_rx_at;
         // A bound short of the whole timeout is not a silent peer yet.
         assert!(!driver.peer_idle(anchor + PEER_IDLE_TIMEOUT - Duration::from_millis(1)));
@@ -4967,7 +4968,10 @@ mod adapter_tests {
             // fails immediately.
             let outcome = tokio::time::timeout(
                 Duration::from_millis(150),
-                SrtSocket::connect(silent.local_addr().unwrap(), SrtSocketConfig::new(config)),
+                SrtSocket::connect(
+                    silent.local_addr().unwrap(),
+                    SrtSocketConfig::new(config, crate::test_support::io_config()),
+                ),
             )
             .await;
             assert!(
@@ -5122,11 +5126,9 @@ mod adapter_tests {
         let t0 = listener.cookie_keys.drawn_at;
         let first = listener.cookie_keys.current();
 
-        assert!(
-            !listener
-                .cookie_keys
-                .rotate_if_due(t0 + DEFAULT_COOKIE_KEY_ROTATION - Duration::from_millis(1))
-        );
+        assert!(!listener.cookie_keys.rotate_if_due(
+            t0 + crate::test_support::DEFAULT_COOKIE_KEY_ROTATION - Duration::from_millis(1)
+        ));
         assert_eq!(listener.cookie_keys.current(), first, "not yet due");
 
         let src = peer_addr();
@@ -5135,7 +5137,7 @@ mod adapter_tests {
         assert!(
             listener
                 .cookie_keys
-                .rotate_if_due(t0 + DEFAULT_COOKIE_KEY_ROTATION)
+                .rotate_if_due(t0 + crate::test_support::DEFAULT_COOKIE_KEY_ROTATION)
         );
         assert_ne!(
             listener.cookie_keys.current(),
@@ -5144,7 +5146,7 @@ mod adapter_tests {
         );
         assert_eq!(
             listener.cookie_keys.drawn_at,
-            t0 + DEFAULT_COOKIE_KEY_ROTATION,
+            t0 + crate::test_support::DEFAULT_COOKIE_KEY_ROTATION,
             "the next rotation is measured from this one"
         );
         let after = induction_cookie(&mut listener, src);
@@ -5176,7 +5178,7 @@ mod adapter_tests {
         assert!(
             listener
                 .cookie_keys
-                .rotate_if_due(t0 + DEFAULT_COOKIE_KEY_ROTATION)
+                .rotate_if_due(t0 + crate::test_support::DEFAULT_COOKIE_KEY_ROTATION)
         );
 
         let conclusion = caller
@@ -5354,7 +5356,7 @@ mod adapter_tests {
     }
 
     /// The remembered CONCLUSION answer is answered while fresh and dropped at
-    /// exactly `DEFAULT_RECENT_ACCEPT_TTL`.
+    /// exactly the recent-accept TTL.
     #[tokio::test(start_paused = true)]
     async fn remembered_conclusion_answer_expires_at_the_ttl() {
         let mut core = test_core(HandshakeConfig::default()).await;
@@ -5379,7 +5381,7 @@ mod adapter_tests {
         core.recent_accepts
             .get_mut(&src)
             .expect("entry")
-            .accepted_at = Instant::now() - DEFAULT_RECENT_ACCEPT_TTL;
+            .accepted_at = Instant::now() - crate::test_support::DEFAULT_RECENT_ACCEPT_TTL;
         core.handle_datagram(src, &conclusion_bytes(7, 123))
             .expect("expired repeat");
         assert!(
@@ -5441,7 +5443,7 @@ mod adapter_tests {
             RecentAccept {
                 peer_socket_id: 1,
                 response: alloc::vec![1],
-                accepted_at: Instant::now() - DEFAULT_RECENT_ACCEPT_TTL,
+                accepted_at: Instant::now() - crate::test_support::DEFAULT_RECENT_ACCEPT_TTL,
             },
         );
         core.recent_accepts.insert(
@@ -5466,7 +5468,7 @@ mod adapter_tests {
             RecentAccept {
                 peer_socket_id: 1,
                 response: alloc::vec![1],
-                accepted_at: Instant::now() - DEFAULT_RECENT_ACCEPT_TTL,
+                accepted_at: Instant::now() - crate::test_support::DEFAULT_RECENT_ACCEPT_TTL,
             },
         );
         let fresh: std::net::SocketAddr = "10.0.0.2:9999".parse().unwrap();
@@ -5560,18 +5562,20 @@ mod adapter_tests {
         let config = HandshakeConfig::default()
             .with_srt_version(0x0105_0001)
             .with_max_retries(4);
-        let socket_config = SrtSocketConfig::default().with_handshake(config.clone());
+        let socket_config =
+            SrtSocketConfig::new(HandshakeConfig::default(), crate::test_support::io_config())
+                .with_handshake(config.clone());
         assert_eq!(socket_config.handshake, config);
     }
 
     /// The Retransmit-free helper `with_handshake` above also leaves the I/O
     /// config untouched; `SrtSocketConfig::new` is its equivalent.
     #[test]
-    fn socket_config_new_keeps_the_default_io() {
+    fn socket_config_new_keeps_the_callers_io() {
         let config = HandshakeConfig::default().with_mtu(1400);
-        let socket_config = SrtSocketConfig::new(config.clone());
+        let socket_config = SrtSocketConfig::new(config.clone(), crate::test_support::io_config());
         assert_eq!(socket_config.handshake, config);
-        assert_eq!(socket_config.io, IoConfig::default());
+        assert_eq!(socket_config.io, crate::test_support::io_config());
     }
 
     /// A dedicated-socket forwarder only passes datagrams from the peer.

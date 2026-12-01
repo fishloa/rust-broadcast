@@ -237,7 +237,7 @@ async fn libsrt_listener_naks_are_served_by_our_sender() {
             format!("127.0.0.1:{}", relay.front_port)
                 .parse::<SocketAddr>()
                 .unwrap(),
-            SrtSocketConfig::new(crate::without_tlpktdrop()),
+            SrtSocketConfig::new(crate::without_tlpktdrop(), crate::io_support::io_config()),
         )
         .await
         .expect("connect through the relay");
@@ -315,7 +315,7 @@ async fn our_listener_behind_a_relay(
 ) -> (SrtSocket, Relay, KillOnDrop, u16) {
     let mut listener = SrtListener::bind(
         "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
-        SrtSocketConfig::new(config),
+        SrtSocketConfig::new(config, crate::io_support::io_config()),
     )
     .await
     .expect("bind");

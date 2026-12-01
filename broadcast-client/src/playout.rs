@@ -20,12 +20,6 @@ use broadcast_core::timescale::Timescale;
 /// the nearer direction is backwards.
 const CLOCK_27MHZ_MAX_FORWARD: u64 = PCR_WRAP_27MHZ / 2;
 const CLOCK_COVER_27MHZ: u64 = PCR_WRAP_27MHZ - 1;
-/// Default start lead for VOD sources (HLS with `EXT-X-ENDLIST`, finite TS).
-pub const DEFAULT_VOD_START_LEAD: Duration = Duration::from_secs(1);
-/// Default start lead for live HLS.
-pub const DEFAULT_LIVE_START_LEAD: Duration = Duration::from_secs(6);
-/// Default lead at or below which a started gate pauses.
-pub const DEFAULT_PAUSE_LEAD: Duration = Duration::ZERO;
 const TARGET_DURATION_LEAD_FACTOR: u32 = 3;
 /// A lead ([`PlayoutConfig::vod_start_lead`], [`PlayoutConfig::live_start_lead`],
 /// [`PlayoutConfig::resume_lead`], [`PlayoutConfig::pause_lead`]) on the 27 MHz playback clock.
@@ -102,18 +96,19 @@ pub struct PlayoutConfig {
     pub pause_lead: Duration,
 }
 
-impl Default for PlayoutConfig {
-    fn default() -> Self {
+impl PlayoutConfig {
+    /// A configuration from the caller's `leads`; `resume_lead` follows the source kind's start
+    /// lead until [`PlayoutConfig::with_resume_lead`] says otherwise.
+    #[must_use]
+    pub fn new(leads: crate::bounds::PlayoutLeads) -> Self {
         Self {
-            vod_start_lead: DEFAULT_VOD_START_LEAD,
-            live_start_lead: DEFAULT_LIVE_START_LEAD,
+            vod_start_lead: leads.vod_start_lead,
+            live_start_lead: leads.live_start_lead,
             resume_lead: None,
-            pause_lead: DEFAULT_PAUSE_LEAD,
+            pause_lead: leads.pause_lead,
         }
     }
-}
 
-impl PlayoutConfig {
     /// Set the VOD start lead (media buffered past the origin before `Start`).
     #[must_use]
     pub fn with_vod_start_lead(mut self, vod_start_lead: Duration) -> Self {
@@ -484,7 +479,7 @@ mod tests {
             .into_iter()
             .find(|t| t.spec.config.audio_sample_rate().is_some())
             .unwrap();
-        let mut p = Playout::new(PlayoutConfig::default());
+        let mut p = Playout::new(crate::test_support::playout_config());
         p.engage(Source::Vod);
         p.on_tracks(std::slice::from_ref(&track.spec));
         let mut s = track.samples[0].clone();
@@ -565,7 +560,7 @@ mod tests {
             vod_start_lead: Duration::from_micros(1),
             pause_lead: Duration::ZERO,
             resume_lead: Some(Duration::ZERO),
-            ..PlayoutConfig::default()
+            ..crate::test_support::playout_config()
         });
         p.engage(Source::Vod);
         p.on_tracks(std::slice::from_ref(&spec));
@@ -597,7 +592,8 @@ mod tests {
     #[test]
     fn a_start_lead_beyond_the_clock_never_starts_and_zero_starts_at_once() {
         let (spec, samples) = audio_track();
-        let mut never = Playout::new(PlayoutConfig::default().with_vod_start_lead(Duration::MAX));
+        let mut never =
+            Playout::new(crate::test_support::playout_config().with_vod_start_lead(Duration::MAX));
         never.engage(Source::Vod);
         never.on_tracks(std::slice::from_ref(&spec));
         never.on_sample(
@@ -611,7 +607,7 @@ mod tests {
         );
         assert_eq!(buffer_events(&mut never), vec![]);
         let mut at_once =
-            Playout::new(PlayoutConfig::default().with_vod_start_lead(Duration::ZERO));
+            Playout::new(crate::test_support::playout_config().with_vod_start_lead(Duration::ZERO));
         at_once.engage(Source::Vod);
         at_once.on_tracks(std::slice::from_ref(&spec));
         at_once.on_sample(
@@ -629,7 +625,7 @@ mod tests {
     fn a_selection_made_before_engage_is_applied_when_the_gate_engages() {
         let (audio, _) = audio_track();
         let video = video_spec();
-        let mut p = Playout::new(PlayoutConfig::default());
+        let mut p = Playout::new(crate::test_support::playout_config());
         p.set_rendered(Some(&[audio.track_id]));
         p.engage(Source::Vod);
         p.on_tracks(&[video, audio.clone()]);
@@ -640,7 +636,7 @@ mod tests {
     fn a_track_that_leaves_the_set_loses_its_observations_and_cannot_pin_the_lead() {
         let (audio, samples) = audio_track();
         let video = video_spec();
-        let mut p = Playout::new(PlayoutConfig::default());
+        let mut p = Playout::new(crate::test_support::playout_config());
         p.engage(Source::Vod);
         p.on_tracks(&[video.clone(), audio.clone()]);
         p.on_sample(
@@ -657,7 +653,7 @@ mod tests {
 
     #[test]
     fn disengage_stops_gating_and_forgets_progress() {
-        let mut p = Playout::new(PlayoutConfig::default());
+        let mut p = Playout::new(crate::test_support::playout_config());
         p.engage(Source::Vod);
         p.on_ended();
         assert!(p.ended);
@@ -671,7 +667,7 @@ mod tests {
     #[test]
     fn a_negative_unrolled_timeline_starts_relative_to_its_first_sample() {
         let (spec, samples) = audio_track();
-        let mut p = Playout::new(PlayoutConfig::default());
+        let mut p = Playout::new(crate::test_support::playout_config());
         p.engage(Source::Vod);
         p.on_tracks(std::slice::from_ref(&spec));
         let negative = |index: i64| one_second_sample(&samples[0], &spec, index - NEGATIVE_SECONDS);
@@ -699,7 +695,8 @@ mod tests {
     fn a_gate_whose_media_starts_inside_the_last_second_of_the_clock_still_opens() {
         let mut spec = audio_track().0;
         spec.timescale = Timescale::new(27_000).expect("a non-zero timescale");
-        let mut p = Playout::new(PlayoutConfig::default().with_vod_start_lead(Duration::ZERO));
+        let mut p =
+            Playout::new(crate::test_support::playout_config().with_vod_start_lead(Duration::ZERO));
         p.engage(Source::Vod);
         p.on_tracks(std::slice::from_ref(&spec));
         let timescale = i64::from(spec.timescale.get());
@@ -746,7 +743,7 @@ mod tests {
         let low = with_id(&audio, LOW_AUDIO_ID);
         let high = with_id(&audio, HIGH_AUDIO_ID);
         for source in both_sources() {
-            let mut p = Playout::new(PlayoutConfig::default());
+            let mut p = Playout::new(crate::test_support::playout_config());
             p.engage(source);
             p.on_tracks(&[high.clone(), video.clone()]);
             assert_eq!(p.rendered, BTreeSet::from([video.track_id, high.track_id]));
@@ -762,7 +759,7 @@ mod tests {
         let low = with_id(&audio, LOW_AUDIO_ID);
         let high = with_id(&audio, HIGH_AUDIO_ID);
         for source in both_sources() {
-            let mut p = Playout::new(PlayoutConfig::default());
+            let mut p = Playout::new(crate::test_support::playout_config());
             p.engage(source);
             p.on_tracks(&[high.clone(), video.clone(), low.clone()]);
             for i in 0..EMITTED_SECONDS {
@@ -787,7 +784,7 @@ mod tests {
     #[test]
     fn unwrapped_pts_beyond_33bit_behaves_normally() {
         let (spec, samples) = audio_track();
-        let mut p = Playout::new(PlayoutConfig::default());
+        let mut p = Playout::new(crate::test_support::playout_config());
         p.engage(Source::Vod);
         p.on_tracks(std::slice::from_ref(&spec));
         let ts = i64::from(spec.timescale.get());
@@ -874,7 +871,7 @@ mod tests {
         let mut p = Playout::new(PlayoutConfig {
             vod_start_lead: Duration::ZERO,
             pause_lead: Duration::ZERO,
-            ..PlayoutConfig::default()
+            ..crate::test_support::playout_config()
         });
         p.engage(Source::Vod);
         p.on_tracks(std::slice::from_ref(&spec));
@@ -910,7 +907,7 @@ mod tests {
     fn samples_before_engage_and_after_the_end_are_not_observed() {
         let (spec, samples) = audio_track();
         let first = one_second_sample(&samples[0], &spec, 0);
-        let mut p = Playout::new(PlayoutConfig::default());
+        let mut p = Playout::new(crate::test_support::playout_config());
         p.on_sample(spec.track_id, &first, None);
         assert!(p.obs.is_empty(), "a disengaged gate records nothing");
         p.engage(Source::Vod);
@@ -924,7 +921,7 @@ mod tests {
     fn the_origin_waits_for_video_until_the_source_ends_then_falls_back_to_audio() {
         let (audio, samples) = audio_track();
         let video = video_spec();
-        let mut p = Playout::new(PlayoutConfig::default());
+        let mut p = Playout::new(crate::test_support::playout_config());
         p.engage(Source::Vod);
         p.on_tracks(&[video, audio.clone()]);
         p.on_sample(

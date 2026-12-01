@@ -30,11 +30,11 @@ fn small() -> Vec<u8> {
 }
 
 fn baseline(ts: &[u8]) -> Vec<SampleRec> {
-    replay_paced(ts, Config::default(), 7 * TS_PACKET, FAST_BPS).samples()
+    replay_paced(ts, test_harness::client::config(), 7 * TS_PACKET, FAST_BPS).samples()
 }
 
 fn cfg(f: impl FnOnce(&mut Config)) -> Config {
-    let mut c = config_with_seed(Config::default());
+    let mut c = config_with_seed(test_harness::client::config());
     f(&mut c);
     c
 }
@@ -510,7 +510,12 @@ fn a_link_closed_by_the_host_is_not_named_by_a_later_farewell() {
 #[test]
 fn the_entropy_seed_is_required_and_every_attempt_derives_fresh_identifiers() {
     assert!(matches!(
-        Session::open(Url::parse(URL).unwrap(), Config::default(), stamp(0)).unwrap_err(),
+        Session::open(
+            Url::parse(URL).unwrap(),
+            test_harness::client::config(),
+            stamp(0)
+        )
+        .unwrap_err(),
         Error::InvalidConfig(broadcast_client::error::ConfigField::SrtEntropySeed)
     ));
     let ids = |seed: [u8; 32]| {

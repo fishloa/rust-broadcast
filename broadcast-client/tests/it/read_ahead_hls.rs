@@ -69,7 +69,7 @@ fn live_playlist(first_sequence: u64, count: u64) -> Vec<u8> {
 }
 
 fn config(read_ahead: ReadAhead, kind: SourceKind) -> Config {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.kind = kind;
     config.max_inflight_segments = 1;
     config.ts_http = config.ts_http.with_read_ahead(read_ahead);

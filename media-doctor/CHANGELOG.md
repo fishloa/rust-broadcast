@@ -30,6 +30,8 @@
   fault, not carry past it. The readers are best effort by default now, so
   without this the checks would quietly accept a file a player would repair.
 
+- The HLS validator classifies a playlist with `broadcast_hls::PlaylistSignature` and reads its `#EXTM3U`, `#EXT-X-TARGETDURATION` and `#EXTINF` lines through `broadcast_hls::PlaylistLines`; its own classifier and line re-parser are gone. Findings are unchanged (#4451).
+
 ### Breaking
 
 - `FpsCadenceCheck::new(limits)`, `payload::TsPayloadDecoder::new(limits, ..)` and `payload::decode_ts(ts, limits, ..)` take the TS demux bounds (`transmux::TsDemuxLimits`); the CLI uses no PES ceiling, 4 MiB per PID, 64 MiB across PIDs and 4 MiB unattributed (#4378).

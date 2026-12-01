@@ -1,5 +1,4 @@
 use super::TsHttpClient;
-use crate::tshttp::TsHttpConfig as Config;
 use crate::tshttp::{Action, Event};
 use broadcast_common::stage::Timestamp;
 
@@ -29,7 +28,12 @@ fn drain_events(c: &mut TsHttpClient) -> Vec<Event> {
 
 #[test]
 fn start_timer_restarts_on_every_open() {
-    let mut c = TsHttpClient::with_seed("u", Config::default(), ts(0), ts(0).as_millis());
+    let mut c = TsHttpClient::with_seed(
+        "u",
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     let _ = drain_actions(&mut c);
     c.on_response(200, &[], ts(100));
     c.poll_timeout(ts(15_000));
@@ -52,7 +56,12 @@ fn start_timer_restarts_on_every_open() {
 
 #[test]
 fn stall_is_measured_from_the_last_received_byte() {
-    let mut c = TsHttpClient::with_seed("u", Config::default(), ts(0), ts(0).as_millis());
+    let mut c = TsHttpClient::with_seed(
+        "u",
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     let _ = drain_actions(&mut c);
     c.on_response(200, &[], ts(0));
     c.feed(D.as_slice(), ts(0));
@@ -80,7 +89,12 @@ fn stall_is_measured_from_the_last_received_byte() {
 
 #[test]
 fn stall_reconnect_emits_abort_then_zero_delay_reconnect() {
-    let mut c = TsHttpClient::with_seed("u", Config::default(), ts(0), ts(0).as_millis());
+    let mut c = TsHttpClient::with_seed(
+        "u",
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     let _ = drain_actions(&mut c);
     c.on_response(200, &[], ts(0));
     c.feed(D.as_slice(), ts(0));

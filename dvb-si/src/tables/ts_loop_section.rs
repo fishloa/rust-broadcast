@@ -266,7 +266,7 @@ pub(super) fn serialize_into(table_id: u8, view: &View<'_, '_>, buf: &mut [u8]) 
         pos = ts_desc_start + ts.descriptors.len();
     }
 
-    super::write_crc(buf, len - CRC_LEN);
+    broadcast_common::crc32_mpeg2::seal(buf, len - CRC_LEN)?;
     Ok(len)
 }
 

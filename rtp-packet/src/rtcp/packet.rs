@@ -1867,23 +1867,172 @@ impl CompoundPacket {
     }
 }
 
+impl CompoundPacket {
+    /// The sub-packets of a compound packet, framed by their common headers
+    /// and nothing else: no body is interpreted, so a caller that models only
+    /// some packet types keeps the rest verbatim.
+    #[must_use]
+    pub fn sub_packets(bytes: &[u8]) -> SubPackets<'_> {
+        SubPackets { rest: bytes }
+    }
+}
+
 impl<'a> Parse<'a> for CompoundPacket {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let mut packets = Vec::new();
-        let mut off = 0;
-        while off < bytes.len() {
-            let hdr = CommonHeader::parse(&bytes[off..])?;
-            let total = hdr.total_len();
-            let end = off + total;
-            need_in(bytes, end, "RTCP compound sub-packet")?;
-            packets.push(RtcpPacket::parse(&bytes[off..end])?);
-            off = end;
-        }
+        let packets = CompoundPacket::sub_packets(bytes)
+            .map(|sub| RtcpPacket::parse(sub?.bytes()))
+            .collect::<Result<Vec<_>>>()?;
         let cp = CompoundPacket { packets };
         cp.check_leading_report()?;
         Ok(cp)
+    }
+}
+
+/// One framed sub-packet of a compound packet: its common header and its
+/// bytes, header included (RFC 3550 §6.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SubPacket<'a> {
+    header: CommonHeader,
+    bytes: &'a [u8],
+}
+
+impl<'a> SubPacket<'a> {
+    /// The common header.
+    #[must_use]
+    pub fn header(&self) -> CommonHeader {
+        self.header
+    }
+
+    /// The whole sub-packet, common header and any padding included.
+    #[must_use]
+    pub fn bytes(&self) -> &'a [u8] {
+        self.bytes
+    }
+
+    /// The octets the `P` bit adds at the end, the count octet included; zero
+    /// when `P` is clear (RFC 3550 §6.4.1).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidPaddingCount`] when `P` is set and the count is zero or
+    /// larger than the body.
+    pub fn padding_len(&self) -> Result<usize> {
+        if self.header.padding {
+            Ok(padding_count(&self.bytes[RTCP_HEADER_LEN..])?)
+        } else {
+            Ok(0)
+        }
+    }
+
+    /// The body: everything after the common header and before the padding.
+    ///
+    /// # Errors
+    ///
+    /// As [`padding_len`](Self::padding_len).
+    pub fn body(&self) -> Result<&'a [u8]> {
+        Ok(&self.bytes[RTCP_HEADER_LEN..self.bytes.len() - self.padding_len()?])
+    }
+
+    /// The padding octets before the count octet, which a caller preserving
+    /// the sub-packet writes back; empty when `P` is clear.
+    ///
+    /// # Errors
+    ///
+    /// As [`padding_len`](Self::padding_len).
+    pub fn padding_fill(&self) -> Result<&'a [u8]> {
+        let padding = self.padding_len()?;
+        if padding == 0 {
+            return Ok(&[]);
+        }
+        let end = self.bytes.len();
+        Ok(&self.bytes[end - padding..end - 1])
+    }
+}
+
+/// Write one sub-packet verbatim: the common header for `count` and
+/// `packet_type`, then `body`, then `padding_fill` and its count octet when the
+/// fill is not empty (the `P` bit follows). Returns the bytes written.
+///
+/// # Errors
+///
+/// [`Error::OutputBufferTooSmall`] for a short `buf`, and
+/// [`Error::InvalidValue`] for a `count` past its 5 bits, a total that is not a
+/// whole number of 32-bit words, a padding count past one octet, or a length
+/// past the 16-bit length field.
+pub fn write_sub_packet(
+    buf: &mut [u8],
+    count: u8,
+    packet_type: u8,
+    body: &[u8],
+    padding_fill: &[u8],
+) -> Result<usize> {
+    let padding = if padding_fill.is_empty() {
+        0
+    } else {
+        padding_fill.len() + 1
+    };
+    let total = RTCP_HEADER_LEN + body.len() + padding;
+    need_out(buf, total)?;
+    if count > RTCP_COUNT_MASK {
+        return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
+            field: "rtcp_count",
+            value: u64::from(count),
+            reason: "exceeds 5-bit RC/SC field",
+        }));
+    }
+    if !total.is_multiple_of(WORD_LEN) {
+        return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
+            field: "rtcp_sub_packet_len",
+            value: total as u64,
+            reason: "RTCP packet must be a whole number of 32-bit words",
+        }));
+    }
+    let padding_octet = u8::try_from(padding).map_err(|_| {
+        Error::InvalidValue(broadcast_core::error::InvalidValue {
+            field: "rtcp_padding_count",
+            value: padding as u64,
+            reason: "exceeds the one-octet padding count",
+        })
+    })?;
+    let mut header = CommonHeader::new(count, packet_type, length_words_minus_one(total)?);
+    header.padding = padding > 0;
+    header.write(buf);
+    buf[RTCP_HEADER_LEN..RTCP_HEADER_LEN + body.len()].copy_from_slice(body);
+    if padding > 0 {
+        buf[RTCP_HEADER_LEN + body.len()..total - 1].copy_from_slice(padding_fill);
+        buf[total - 1] = padding_octet;
+    }
+    Ok(total)
+}
+
+/// The sub-packets of a compound packet, from [`CompoundPacket::sub_packets`].
+#[derive(Debug, Clone)]
+pub struct SubPackets<'a> {
+    rest: &'a [u8],
+}
+
+impl<'a> Iterator for SubPackets<'a> {
+    type Item = Result<SubPacket<'a>>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.rest.is_empty() {
+            return None;
+        }
+        let framed = CommonHeader::parse(self.rest).and_then(|header| {
+            let total = header.total_len();
+            need_in(self.rest, total, "RTCP compound sub-packet")?;
+            Ok(SubPacket {
+                header,
+                bytes: &self.rest[..total],
+            })
+        });
+        match &framed {
+            Ok(sub) => self.rest = &self.rest[sub.bytes.len()..],
+            Err(_) => self.rest = &[],
+        }
+        Some(framed)
     }
 }
 

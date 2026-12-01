@@ -17,7 +17,9 @@ mod userinfo;
 
 pub use auth::{AuthDecision, AuthEvent, AuthLimits, AuthState, CookieWatch, carries_credentials};
 pub use authenticator::{Authenticator, respond};
-pub use challenge::{BearerError, Challenge, ParsedChallenges, Scheme, parse_challenges};
+pub use challenge::{
+    BearerError, Challenge, ParsedChallenges, Scheme, is_stale_challenge, parse_challenges,
+};
 pub use constant_time::constant_time_eq;
 pub use credentials::Credentials;
 pub use error::{Error, HttpAuthError, Result};

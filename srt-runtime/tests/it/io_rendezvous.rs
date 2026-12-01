@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use srt_runtime::Error;
 use srt_runtime::handshake_sm::HandshakeConfig;
-use srt_runtime::io::{IoConfig, SRT_TIMEOUTS, SrtSocket};
+use srt_runtime::io::SrtSocket;
 use tokio::net::UdpSocket;
 
 #[tokio::test]
@@ -22,14 +22,20 @@ async fn two_rendezvous_sockets_connect_and_exchange_data() {
         let a = SrtSocket::rendezvous_from_socket(
             sock_a,
             b_addr,
-            srt_runtime::io::SrtSocketConfig::new(HandshakeConfig::default())
-                .with_io(IoConfig::default()),
+            srt_runtime::io::SrtSocketConfig::new(
+                HandshakeConfig::default(),
+                crate::io_support::io_config(),
+            )
+            .with_io(crate::io_support::io_config()),
         );
         let b = SrtSocket::rendezvous_from_socket(
             sock_b,
             a_addr,
-            srt_runtime::io::SrtSocketConfig::new(HandshakeConfig::default())
-                .with_io(IoConfig::default()),
+            srt_runtime::io::SrtSocketConfig::new(
+                HandshakeConfig::default(),
+                crate::io_support::io_config(),
+            )
+            .with_io(crate::io_support::io_config()),
         );
         let (a, b) = tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(a, b) })
             .await
@@ -65,10 +71,13 @@ async fn rendezvous_without_a_peer_times_out() {
     let err = SrtSocket::rendezvous_from_socket(
         sock_a,
         b_addr,
-        srt_runtime::io::SrtSocketConfig::new(HandshakeConfig::default()).with_io(
-            IoConfig::default()
-                .with_timeouts(SRT_TIMEOUTS.with_handshake(Duration::from_millis(600))),
-        ),
+        srt_runtime::io::SrtSocketConfig::new(
+            HandshakeConfig::default(),
+            crate::io_support::io_config(),
+        )
+        .with_io(crate::io_support::io_config().with_timeouts(
+            crate::io_support::SRT_TIMEOUTS.with_handshake(Duration::from_millis(600)),
+        )),
     )
     .await
     .map(|_| ())
@@ -93,8 +102,11 @@ async fn rendezvous_retransmits_the_wavehand_after_the_retransmit_period() {
     let task = tokio::spawn(SrtSocket::rendezvous_from_socket(
         local,
         peer_addr,
-        srt_runtime::io::SrtSocketConfig::new(HandshakeConfig::default())
-            .with_io(IoConfig::default()),
+        srt_runtime::io::SrtSocketConfig::new(
+            HandshakeConfig::default(),
+            crate::io_support::io_config(),
+        )
+        .with_io(crate::io_support::io_config()),
     ));
 
     let mut buf = [0u8; 2048];

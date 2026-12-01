@@ -25,7 +25,7 @@ const DIR: &str = "timeline-ffmpeg-quirk";
 const URL: &str = "http://dash.test/timeline-ffmpeg-quirk/manifest.mpd";
 
 fn pinned() -> DashConfig {
-    let mut d = DashConfig::default();
+    let mut d = test_harness::dash::dash_config();
     d.cross_origin_urls = false;
     d
 }
@@ -83,7 +83,7 @@ fn a_protected_video_set_is_dropped_with_a_notice_and_the_audio_plays_alone_as_t
         "<Representation id=\"0\"",
         &format!("{PROTECTION}<Representation id=\"0\""),
     );
-    let run = play_text(text, PullLimits::default());
+    let run = play_text(text, test_harness::dash::pull_limits());
     assert!(run.ended, "{:?}", run.fatal);
     assert_matches_oracle(&run, &[audio_oracle()]);
     assert_eq!(
@@ -103,7 +103,7 @@ fn a_protected_video_set_is_dropped_with_a_notice_and_the_audio_plays_alone_as_t
 #[test]
 fn protection_on_every_representation_drops_the_set() {
     let text = base_text().replacen("sar=\"1:1\">", &format!("sar=\"1:1\">{PROTECTION}"), 1);
-    let run = play_text(text, PullLimits::default());
+    let run = play_text(text, test_harness::dash::pull_limits());
     assert!(run.ended, "{:?}", run.fatal);
     assert_matches_oracle(&run, &[audio_oracle()]);
     assert_eq!(
@@ -155,7 +155,7 @@ fn every_set_kind_the_client_cannot_play_is_reported_not_misplayed() {
         ),
     ];
     for (name, text, reason) in cases {
-        let run = play_text(text, PullLimits::default());
+        let run = play_text(text, test_harness::dash::pull_limits());
         let d = dropped(&run);
         assert!(
             d.iter().any(|(_, _, c)| *c == DropCause::Selection(reason)),
@@ -172,7 +172,7 @@ fn a_subtitle_set_is_reported_and_ignored() {
         "</Period>",
         "<AdaptationSet id=\"9\" contentType=\"text\" mimeType=\"application/mp4\" codecs=\"stpp\"><Representation id=\"9\" bandwidth=\"1000\"><BaseURL>sub.mp4</BaseURL></Representation></AdaptationSet></Period>",
     );
-    let run = play_text(text, PullLimits::default());
+    let run = play_text(text, test_harness::dash::pull_limits());
     assert!(run.ended);
     assert_matches_oracle(&run, &[video_oracle(), audio_oracle()]);
     assert!(dropped(&run).contains(&(2, None, DropCause::Selection(DropReason::Text))));
@@ -184,7 +184,7 @@ fn nothing_playable_is_a_typed_fatal() {
     let text = base_text()
         .replace("video/mp4", "video/webm")
         .replace("audio/mp4", "audio/webm");
-    let run = play_text(text, PullLimits::default());
+    let run = play_text(text, test_harness::dash::pull_limits());
     assert_eq!(
         run.fatal,
         Some(FatalKind::MpdInvalid {
@@ -197,7 +197,7 @@ fn nothing_playable_is_a_typed_fatal() {
 #[test]
 fn a_list_mpd_is_a_typed_fatal_and_nothing_is_requested() {
     let text = base_text().replacen("type=\"static\"", "type=\"list\"", 1);
-    let run = play_text(text, PullLimits::default());
+    let run = play_text(text, test_harness::dash::pull_limits());
     assert_eq!(
         run.fatal,
         Some(FatalKind::Unsupported(Unsupported::PresentationTypeList))
@@ -209,7 +209,7 @@ fn a_list_mpd_is_a_typed_fatal_and_nothing_is_requested() {
 fn a_dynamic_mpd_with_no_clock_source_is_fatal_and_nothing_else_is_requested() {
     let run = drive(
         "http://dash.test/live-number/live.mpd",
-        PullLimits::default(),
+        test_harness::dash::pull_limits(),
         &mut Origin::new(),
         &mut Drive::default(),
     );
@@ -232,7 +232,7 @@ fn a_cross_origin_base_url_is_followed_by_default() {
     let mut origin = origin_with(text).mount("other.test", DIR);
     let run = drive(
         URL,
-        PullLimits::default(),
+        test_harness::dash::pull_limits(),
         &mut origin,
         &mut Drive::default(),
     );
@@ -258,7 +258,7 @@ fn cross_origin_urls_are_refused_when_pinned_and_never_requested() {
         let mut origin = origin_with(text).mount("other.test", DIR);
         let run = drive(
             URL,
-            PullLimits::default(),
+            test_harness::dash::pull_limits(),
             &mut origin,
             &mut Drive {
                 dash,
@@ -288,7 +288,7 @@ fn a_same_origin_absolute_url_passes_the_pin() {
     let text = absolute_base(base_text(), "http://dash.test/timeline-ffmpeg-quirk/");
     let run = drive(
         URL,
-        PullLimits::default(),
+        test_harness::dash::pull_limits(),
         &mut origin_with(text),
         &mut Drive {
             dash,
@@ -308,7 +308,7 @@ fn an_absolute_segment_template_cannot_escape_the_pin() {
     let mut origin = origin_with(text);
     let run = drive(
         URL,
-        PullLimits::default(),
+        test_harness::dash::pull_limits(),
         &mut origin,
         &mut Drive {
             dash,
@@ -322,14 +322,12 @@ fn an_absolute_segment_template_cannot_escape_the_pin() {
 #[test]
 fn the_pin_follows_the_base_set_after_a_redirect() {
     let dash = pinned();
-    let mut client = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(
-            Url::parse(URL).expect("URL"),
-            core::num::NonZeroUsize::MAX,
-        )
-        .with_dash(dash)
-        .with_limits(PullLimits::default()),
-    );
+    let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
+        Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
+        dash,
+        test_harness::dash::pull_limits(),
+    ));
     client.set_mpd_base(
         Url::parse("http://cdn.test/timeline-ffmpeg-quirk/manifest.mpd").expect("URL"),
     );
@@ -370,7 +368,7 @@ fn base_url_alternates_are_used_in_priority_order() {
     let mut origin = two_hosts(alternates_text(2, 1));
     let run = drive(
         URL,
-        PullLimits::default(),
+        test_harness::dash::pull_limits(),
         &mut origin,
         &mut Drive::default(),
     );
@@ -393,7 +391,7 @@ fn a_failing_alternate_is_rotated_away_after_two_failures() {
     ));
     let run = drive(
         URL,
-        PullLimits::default(),
+        test_harness::dash::pull_limits(),
         &mut origin,
         &mut Drive::default(),
     );
@@ -405,7 +403,7 @@ fn a_failing_alternate_is_rotated_away_after_two_failures() {
 
 #[test]
 fn alternates_that_all_fail_end_at_the_cap_having_tried_both() {
-    let mut cfg = PullLimits::default();
+    let mut cfg = test_harness::dash::pull_limits();
     cfg.max_segment_failures = 6;
     let mut origin = two_hosts(alternates_text(1, 2))
         .fault(Fault::always(
@@ -433,7 +431,7 @@ fn alternates_that_all_fail_end_at_the_cap_having_tried_both() {
 fn the_manifest_describes_the_selection() {
     let run = drive(
         "http://dash.test/manifest.mpd",
-        PullLimits::default(),
+        test_harness::dash::pull_limits(),
         &mut Origin::new(),
         &mut Drive::default(),
     );
@@ -473,7 +471,7 @@ fn a_skipped_segment_is_one_discontinuity_and_the_rest_plays() {
     ));
     let run = drive(
         URL,
-        PullLimits::default(),
+        test_harness::dash::pull_limits(),
         &mut origin,
         &mut Drive {
             skip_instead: true,
@@ -511,7 +509,7 @@ fn switch_mpd() -> String {
 #[test]
 fn a_representation_switch_continues_on_the_new_representation_and_reannounces() {
     const SWITCH_URL: &str = "http://dash.test/switch.mpd";
-    let mut cfg = PullLimits::default();
+    let mut cfg = test_harness::dash::pull_limits();
     cfg.max_inflight_segments = 1;
     let mut origin = Origin::new().doc(SWITCH_URL, switch_mpd().into_bytes());
     let mut switched = false;
@@ -557,14 +555,12 @@ fn a_representation_switch_continues_on_the_new_representation_and_reannounces()
 
 #[test]
 fn switching_to_an_unknown_variant_or_before_the_start_is_an_error() {
-    let mut c = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(
-            Url::parse(URL).expect("URL"),
-            core::num::NonZeroUsize::MAX,
-        )
-        .with_dash(DashConfig::default())
-        .with_limits(PullLimits::default()),
-    );
+    let mut c = DashClient::new(dash_runtime::client::DashClientConfig::new(
+        Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
+        test_harness::dash::dash_config(),
+        test_harness::dash::pull_limits(),
+    ));
     assert_eq!(c.select_representation(0), Err(Error::NotSwitchable));
     let Some(Action::FetchMpd { .. }) = c.poll(now(0)) else {
         panic!()
@@ -575,14 +571,12 @@ fn switching_to_an_unknown_variant_or_before_the_start_is_an_error() {
 
 #[test]
 fn protocol_misuse_is_a_typed_error_and_changes_nothing() {
-    let mut c = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(
-            Url::parse(URL).expect("URL"),
-            core::num::NonZeroUsize::MAX,
-        )
-        .with_dash(DashConfig::default())
-        .with_limits(PullLimits::default()),
-    );
+    let mut c = DashClient::new(dash_runtime::client::DashClientConfig::new(
+        Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
+        test_harness::dash::dash_config(),
+        test_harness::dash::pull_limits(),
+    ));
     let mpd = base_text();
     assert_eq!(c.on_mpd(now(0), mpd.as_bytes()), Err(Error::MpdNotAwaited));
     let Some(Action::FetchMpd { url, .. }) = c.poll(now(0)) else {
@@ -622,16 +616,14 @@ fn protocol_misuse_is_a_typed_error_and_changes_nothing() {
 
 #[test]
 fn after_a_fatal_everything_is_ignored() {
-    let mut cfg = PullLimits::default();
+    let mut cfg = test_harness::dash::pull_limits();
     cfg.max_init_failures = 0;
-    let mut c = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(
-            Url::parse(URL).expect("URL"),
-            core::num::NonZeroUsize::MAX,
-        )
-        .with_dash(DashConfig::default())
-        .with_limits(cfg),
-    );
+    let mut c = DashClient::new(dash_runtime::client::DashClientConfig::new(
+        Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
+        test_harness::dash::dash_config(),
+        cfg,
+    ));
     let _ = c.poll(now(0));
     c.on_mpd(now(0), base_text().as_bytes()).unwrap();
     let Some(Action::FetchInit { id, .. }) = c.poll(now(0)) else {
@@ -652,14 +644,12 @@ fn after_a_fatal_everything_is_ignored() {
 
 #[test]
 fn accessors_report_the_presentation() {
-    let mut c = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(
-            Url::parse(URL).expect("URL"),
-            core::num::NonZeroUsize::MAX,
-        )
-        .with_dash(DashConfig::default())
-        .with_limits(PullLimits::default()),
-    );
+    let mut c = DashClient::new(dash_runtime::client::DashClientConfig::new(
+        Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
+        test_harness::dash::dash_config(),
+        test_harness::dash::pull_limits(),
+    ));
     assert_eq!(c.mpd_url().as_str(), URL);
     assert_eq!(c.is_static(), None);
     assert_eq!(c.max_segment_duration_secs(), None);
@@ -672,11 +662,11 @@ fn accessors_report_the_presentation() {
 
 #[test]
 fn config_validation_names_the_first_bad_field() {
-    assert!(PullLimits::default().validate().is_ok());
-    let mut c = PullLimits::default();
+    assert!(test_harness::dash::pull_limits().validate().is_ok());
+    let mut c = test_harness::dash::pull_limits();
     c.max_segment_bytes = 0;
     assert_eq!(c.validate().unwrap_err().field, "max_segment_bytes");
-    let mut c = PullLimits::default();
+    let mut c = test_harness::dash::pull_limits();
     c.limits.max_bytes = 0;
     assert_eq!(c.validate().unwrap_err().field, "limits.max_bytes");
 }
@@ -689,7 +679,7 @@ fn the_mpd_url_query_is_appended_to_media_segments_only_when_the_mpd_asks() {
     let mut origin = Origin::new().doc(&url, text.into_bytes());
     let run = drive(
         &url,
-        PullLimits::default(),
+        test_harness::dash::pull_limits(),
         &mut origin,
         &mut Drive::default(),
     );
@@ -713,7 +703,7 @@ fn the_mpd_url_query_is_appended_to_media_segments_only_when_the_mpd_asks() {
 
 #[test]
 fn init_and_segment_failure_caps_are_independent() {
-    let mut cfg = PullLimits::default();
+    let mut cfg = test_harness::dash::pull_limits();
     cfg.max_init_failures = 2;
     cfg.max_segment_failures = 5;
     let mut origin = Origin::new().fault(Fault::always("init-stream0.m4s", FaultKind::Status(503)));
@@ -740,7 +730,7 @@ fn the_size_cap_accepts_a_body_of_exactly_the_cap() {
         .map(|f| test_fixtures::read(&format!("dash/{DIR}/{f}")).len())
         .max()
         .unwrap();
-    let mut cfg = PullLimits::default();
+    let mut cfg = test_harness::dash::pull_limits();
     cfg.max_segment_bytes = largest;
     let run = drive(URL, cfg.clone(), &mut Origin::new(), &mut Drive::default());
     assert!(run.ended, "{:?}", run.fatal);
@@ -753,7 +743,7 @@ fn the_size_cap_accepts_a_body_of_exactly_the_cap() {
 fn a_switch_that_is_not_segment_aligned_is_marked_with_a_discontinuity() {
     const SWITCH_URL: &str = "http://dash.test/switch.mpd";
     let text = switch_mpd().replace("segmentAlignment=\"true\"", "segmentAlignment=\"false\"");
-    let mut cfg = PullLimits::default();
+    let mut cfg = test_harness::dash::pull_limits();
     cfg.max_inflight_segments = 1;
     let mut origin = Origin::new().doc(SWITCH_URL, text.into_bytes());
     let mut switched = false;
@@ -777,14 +767,12 @@ fn a_switch_that_is_not_segment_aligned_is_marked_with_a_discontinuity() {
 #[test]
 fn a_retried_resource_is_requested_before_anything_queued_behind_it() {
     use dash_runtime::client::Failure;
-    let mut c = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(
-            Url::parse(URL).expect("URL"),
-            core::num::NonZeroUsize::MAX,
-        )
-        .with_dash(DashConfig::default())
-        .with_limits(PullLimits::default()),
-    );
+    let mut c = DashClient::new(dash_runtime::client::DashClientConfig::new(
+        Url::parse(URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
+        test_harness::dash::dash_config(),
+        test_harness::dash::pull_limits(),
+    ));
     let _ = c.poll(now(0));
     c.on_mpd(now(0), base_text().as_bytes()).unwrap();
     let Some(Action::FetchInit { id: first, .. }) = c.poll(now(0)) else {
@@ -800,7 +788,7 @@ fn a_retried_resource_is_requested_before_anything_queued_behind_it() {
 
 #[test]
 fn with_a_window_of_one_requests_follow_the_media_timeline() {
-    let mut cfg = PullLimits::default();
+    let mut cfg = test_harness::dash::pull_limits();
     cfg.max_inflight_segments = 1;
     let run = drive(URL, cfg, &mut Origin::new(), &mut Drive::default());
     let order: Vec<&str> = run
@@ -825,7 +813,7 @@ fn with_a_window_of_one_requests_follow_the_media_timeline() {
 
 #[test]
 fn alternates_rotate_every_two_failures_in_a_fixed_order() {
-    let mut cfg = PullLimits::default();
+    let mut cfg = test_harness::dash::pull_limits();
     cfg.max_segment_failures = 6;
     let mut origin = two_hosts(alternates_text(1, 2))
         .fault(Fault::always(
@@ -850,7 +838,7 @@ fn alternates_rotate_every_two_failures_in_a_fixed_order() {
 fn a_short_segment_in_the_middle_is_not_a_tail() {
     let text = base_text().replace("<S d=\"44032\" />", "<S d=\"1000\" />");
     assert_ne!(text, base_text());
-    let mut cfg = PullLimits::default();
+    let mut cfg = test_harness::dash::pull_limits();
     cfg.max_segment_failures = 3;
     let mut origin = origin_with(text).fault(Fault::always(
         "chunk-stream1-00002.m4s",

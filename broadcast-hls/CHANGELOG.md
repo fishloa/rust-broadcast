@@ -34,9 +34,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A setter on a name the tag does not carry yet now installs the value and validates the tag with it, instead of leaving the stored tag unrenderable (`set_client_attr`/`set_quoted_client_attr`/`set_client_attr_hex`).
 - `DateRangeError::InvalidIdentifierListToken`.
 
+- `PlaylistSignature::of` (Multivariant, Media, Both or Undetermined, from the signature tags of a text) and `PlaylistLines::scan` (the `#EXTM3U`, `#EXT-X-TARGETDURATION` and `#EXTINF` lines, with their line numbers, of a text that may not parse), so a validator need not re-read the tag lines itself (#4451).
+
 ### Changed
 
 - `DateRange::set_scte35`/`with_scte35` write the canonical `0x`-prefixed uppercase spelling, so a caller cannot render a hexadecimal-sequence that `parse_tag_line` would then refuse.
+
+- `PlaylistKind::of` treats `#EXT-X-I-FRAME-STREAM-INF` as a Multivariant Playlist tag, and both tags must now be followed by the `:` of their attribute list (#4451).
 
 ## [0.9.0] - 2026-11-22
 ### Breaking

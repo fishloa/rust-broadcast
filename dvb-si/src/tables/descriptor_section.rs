@@ -90,6 +90,6 @@ pub(super) fn serialize_into(table_id: u8, view: &View<'_, '_>, buf: &mut [u8]) 
     buf[super::LAST_SECTION_NUMBER_OFFSET] = view.last_section_number;
     let desc_start = MIN_HEADER_LEN + EXTENSION_HEADER_LEN;
     buf[desc_start..desc_start + view.descriptors.len()].copy_from_slice(view.descriptors.raw());
-    super::write_crc(buf, len - CRC_LEN);
+    broadcast_common::crc32_mpeg2::seal(buf, len - CRC_LEN)?;
     Ok(len)
 }

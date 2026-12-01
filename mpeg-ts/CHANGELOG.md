@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The CRC-32 trailer is written and checked through `broadcast_common::crc32_mpeg2::{seal, verify, verify_trailer}`; the local copies are gone, with no change in behaviour (#4408).
+
 ### Breaking
 
 - `TsResync::new` and `reader::PacketReader::new` take a caller-supplied `ResyncConfig` (confirmations to lock, strides, and `Unlocked` policy); there is no default. New: `ResyncStats::locks`, `TsResync::open_loss_bytes`, `TsResync::feed_datagram`, `PacketStride::{ALL,TS_ONLY}`. Existing users pass 5 confirmations, all strides, `Unlocked::KeepWindow`, so their behaviour is unchanged (#4399).

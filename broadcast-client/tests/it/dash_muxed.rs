@@ -6,7 +6,7 @@ use crate::support::dash_common;
 use crate::support::dash_sim;
 use crate::support::fmp4_split;
 
-use broadcast_client::{Config, ErrorKind, Event};
+use broadcast_client::{ErrorKind, Event};
 use dash_common::loopback::{Origin, Sig, sigs};
 use dash_common::world::World;
 use dash_sim::{DashSim, SEC, StaticBackend};
@@ -32,7 +32,7 @@ fn build(fixture: &str) -> (DashSim, Vec<Vec<Sig>>) {
     let origin = origin.doc(&url, mpd.into_bytes());
     let sim = DashSim::new(
         &url,
-        Config::default(),
+        test_harness::client::config(),
         World::new(1_700_000_000 * 1_000_000),
         Box::new(StaticBackend(origin)),
     );

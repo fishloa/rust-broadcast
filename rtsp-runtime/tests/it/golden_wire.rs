@@ -9,10 +9,7 @@
 
 use std::time::Duration;
 
-use rtsp_runtime::{
-    ClientSession, RtspClientConfig, RtspServerConfig, ServerSession, SessionIdSource, Transport,
-    TransportSpec,
-};
+use rtsp_runtime::{ClientSession, ServerSession, SessionIdSource, Transport, TransportSpec};
 
 const URI: &str = "rtsp://example.test/stream";
 
@@ -50,13 +47,13 @@ fn exchange(
 #[test]
 fn session_transcript_is_byte_identical() {
     let mut c = ClientSession::new(
-        RtspClientConfig::default()
+        crate::support::client_config()
             .with_user_agent("golden-ua")
             .expect("a safe User-Agent"),
     )
     .expect("a client session");
     let mut s = ServerSession::new(
-        RtspServerConfig::default()
+        crate::support::server_config()
             .with_session_ids(SessionIdSource::counter(0xABCD))
             .with_session_timeout(Duration::from_secs(60)),
     )

@@ -16,6 +16,7 @@ fn client() -> HlsClient {
         test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
+        test_harness::isobmff_limits(),
     ))
 }
 

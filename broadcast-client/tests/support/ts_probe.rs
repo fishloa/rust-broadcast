@@ -114,7 +114,7 @@ pub fn reconnect(session: &mut Session, now: u64) -> Req {
 }
 
 pub fn redirect_probe(start_url: &str, lines: &[&str], target: &str) -> Req {
-    let mut session = open(start_url, Config::default());
+    let mut session = open(start_url, test_harness::client::config());
     let first = one(&mut session, 0);
     let mut headers = set_cookies(lines);
     headers.extend(location(target));

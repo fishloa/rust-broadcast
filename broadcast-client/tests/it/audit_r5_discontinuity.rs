@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use url::Url;
 
-use broadcast_client::{Action, Config, ConnId, Event, Session};
+use broadcast_client::{Action, ConnId, Event, Session};
 use broadcast_common::stage::Timestamp;
 
 /// The harness's microsecond clock as the session's `now`.
@@ -82,7 +82,7 @@ fn run(segs: &[Vec<u8>], disc_at: Option<usize>) -> Outcome {
     };
     let mut s = Session::open(
         Url::parse("http://h/p/index.m3u8").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();

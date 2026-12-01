@@ -15,14 +15,9 @@ use http::{HeaderMap, StatusCode};
 /// `Reconnect { after }`; [`TsHttpPolicy::with_seed`] takes any other.
 const RETRY_SEED: u64 = 0x5EED_2471;
 
-const STALL_NOTICE_REPEAT: Duration = Duration::from_secs(1);
-
 /// Window size for comparing every value a repeated header carries.
 const PAIR_WINDOW: usize = 2;
 
-/// How much longer each repeat of a stall notice waits than the one before: a stalled stream
-/// reports once a second, then doubles.
-const NOTICE_STEP_GROWTH: u32 = 2;
 const IDENTITY_CODING: &str = "identity";
 const HEADER_CONTENT_ENCODING: &str = "content-encoding";
 const HEADER_CONTENT_LENGTH: &str = "content-length";
@@ -58,9 +53,7 @@ pub struct TsHttpPolicy {
     open_at: Timestamp,
     last_byte_at: Timestamp,
     last_sample_at: Timestamp,
-    first_notice_at: Option<Timestamp>,
-    next_notice_at: Option<Timestamp>,
-    notice_step: Duration,
+    notices: super::notices::StallNotices,
     starved_data_fired: bool,
     starved_nodata_fired: bool,
     finite: bool,
@@ -91,6 +84,10 @@ impl TsHttpPolicy {
         // `clamped` caps the schedule at its ceiling, so it is accepted.
         let retry = ReconnectTimer::new(&config.backoff, config.healthy_connection, seed)
             .unwrap_or_else(|_| ReconnectTimer::no_delay(config.healthy_connection));
+        let notices = super::notices::StallNotices::new(
+            config.stall_notice_repeat,
+            config.stall_notice_growth,
+        );
         let mut c = Self {
             url: url.into(),
             config,
@@ -105,9 +102,7 @@ impl TsHttpPolicy {
             open_at: now,
             last_byte_at: now,
             last_sample_at: now,
-            first_notice_at: None,
-            next_notice_at: None,
-            notice_step: STALL_NOTICE_REPEAT,
+            notices,
             starved_data_fired: false,
             starved_nodata_fired: false,
             finite: false,
@@ -162,8 +157,7 @@ impl TsHttpPolicy {
             self.last_sample_at = now;
             self.starved_data_fired = false;
             self.starved_nodata_fired = false;
-            self.first_notice_at = None;
-            self.next_notice_at = None;
+            self.notices.reset();
         } else if status == StatusCode::NOT_FOUND || status == StatusCode::GONE {
             self.push_event(Event::NotFound);
             self.fail_before_playing(now);
@@ -189,9 +183,7 @@ impl TsHttpPolicy {
         if !paused {
             self.last_byte_at = now;
             self.last_sample_at = now;
-            self.first_notice_at = None;
-            self.next_notice_at = None;
-            self.notice_step = STALL_NOTICE_REPEAT;
+            self.notices.reset();
             self.starved_data_fired = false;
             self.starved_nodata_fired = false;
             if matches!(self.phase, Phase::Playing) {
@@ -327,8 +319,7 @@ impl TsHttpPolicy {
             return;
         }
         self.last_byte_at = now;
-        self.first_notice_at = None;
-        self.next_notice_at = None;
+        self.notices.reset();
         if self.finite {
             self.received_bytes = self.received_bytes.saturating_add(len as u64);
             if !self.finite_done
@@ -365,8 +356,7 @@ impl TsHttpPolicy {
         self.last_sample_at = now;
         self.starved_data_fired = false;
         self.starved_nodata_fired = false;
-        self.first_notice_at = None;
-        self.next_notice_at = None;
+        self.notices.reset();
     }
 
     /// Body ended (T7, T8).
@@ -417,9 +407,7 @@ impl TsHttpPolicy {
         self.finite_done = false;
         self.starved_data_fired = false;
         self.starved_nodata_fired = false;
-        self.first_notice_at = None;
-        self.next_notice_at = None;
-        self.notice_step = STALL_NOTICE_REPEAT;
+        self.notices.reset();
         self.read_paused = false;
         self.actions.push_back(Action::Abort);
         self.actions.push_back(Action::Reconnect {
@@ -479,18 +467,8 @@ impl TsHttpPolicy {
                     self.events.push_back(Event::Starved(StarveKind::NoData));
                     self.starved_nodata_fired = true;
                 }
-                if self.first_notice_at.is_none() {
-                    self.first_notice_at = Some(now);
-                    self.notice_step = STALL_NOTICE_REPEAT;
-                    self.next_notice_at = now.checked_add(STALL_NOTICE_REPEAT);
+                for _ in self.notices.due(now, 1) {
                     self.events.push_back(Event::StallNotice { stalled: idle });
-                } else if let Some(n) = self.next_notice_at
-                    && now >= n
-                {
-                    self.events.push_back(Event::StallNotice { stalled: idle });
-                    self.notice_step = self.notice_step.saturating_mul(NOTICE_STEP_GROWTH);
-                    // A next notice past the end of the clock never fires, so none is armed.
-                    self.next_notice_at = n.checked_add(self.notice_step);
                 }
                 // stall_reconnect
                 if idle >= self.config.stall_reconnect {
@@ -523,10 +501,10 @@ impl TsHttpPolicy {
                 let notice = self
                     .last_byte_at
                     .checked_add(self.config.stall_notice)
-                    .or(self.next_notice_at);
+                    .or(self.notices.next());
                 let reconnect = self.last_byte_at.checked_add(self.config.stall_reconnect);
-                let next_notice = if self.first_notice_at.is_some() {
-                    self.next_notice_at.or(notice)
+                let next_notice = if self.notices.armed() {
+                    self.notices.next().or(notice)
                 } else {
                     notice
                 };
@@ -554,9 +532,7 @@ impl TsHttpPolicy {
         self.open_at = now;
         self.last_byte_at = now;
         self.last_sample_at = now;
-        self.first_notice_at = None;
-        self.next_notice_at = None;
-        self.notice_step = STALL_NOTICE_REPEAT;
+        self.notices.reset();
         self.starved_data_fired = false;
         self.starved_nodata_fired = false;
         self.finite = false;

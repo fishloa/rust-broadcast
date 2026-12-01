@@ -254,7 +254,7 @@ fn a_ts_http_session_ignores_the_anchor_even_with_an_http_date_retry_after() {
     let run = |anchor: bool| {
         let mut s = Session::open(
             Url::parse("http://h/live.ts").unwrap(),
-            Config::default(),
+            test_harness::client::config(),
             ts(0),
         )
         .unwrap();
@@ -322,16 +322,19 @@ fn field_of(config: Config) -> Option<&'static str> {
 }
 
 fn with_dash(edit: impl FnOnce(&mut DashConfig)) -> Config {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     edit(&mut config.dash);
     config
 }
 
 #[test]
 fn the_default_dash_config_is_the_dash_default_and_opens() {
-    assert_eq!(Config::default().dash, DashConfig::default());
-    assert_eq!(field_of(Config::default()), None);
-    assert!(format!("{:?}", Config::default()).contains("dash: DashConfig"));
+    assert_eq!(
+        test_harness::client::config().dash,
+        test_harness::dash::dash_config()
+    );
+    assert_eq!(field_of(test_harness::client::config()), None);
+    assert!(format!("{:?}", test_harness::client::config()).contains("dash: DashConfig"));
 }
 
 #[test]
@@ -523,7 +526,7 @@ fn the_not_hls_error_names_both_adaptive_sources() {
     assert!(Error::NotHls.to_string().contains("HLS or DASH"));
     let mut s = Session::open(
         Url::parse("http://h/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();

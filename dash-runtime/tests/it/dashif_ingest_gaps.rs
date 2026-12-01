@@ -5,9 +5,8 @@
 
 use broadcast_common::{Stage, Timestamp};
 use dash_runtime::ingest::{
-    Addressing, DEFAULT_BUFFERED_BUDGET_BYTES, DEFAULT_MAX_BUFFERED_OBJECT_BYTES,
-    DEFAULT_MAX_OBJECT_BYTES, DashifIngestConfig, DashifIngestSession, IngestError, IngestObject,
-    IngestState, ManifestFormat, ManifestGrouping, ObjectKind, SegmentDisposition,
+    Addressing, DashifIngestSession, IngestError, IngestObject, IngestState, ManifestFormat,
+    ManifestGrouping, ObjectKind, SegmentDisposition,
 };
 use transmux::dash::DashPackager;
 use transmux::pipeline::build_init_segment;
@@ -49,19 +48,8 @@ fn fed(session: &mut DashifIngestSession, kind: ObjectKind, bytes: &[u8]) -> Res
 }
 
 #[test]
-fn the_default_size_budgets_are_sixty_four_and_eight_mibibytes() {
-    assert_eq!(DEFAULT_MAX_OBJECT_BYTES, 67_108_864);
-    assert_eq!(DEFAULT_MAX_BUFFERED_OBJECT_BYTES, 8_388_608);
-    assert_eq!(DEFAULT_BUFFERED_BUDGET_BYTES, 67_108_864);
-    let c = DashifIngestConfig::default();
-    assert_eq!(c.max_object_bytes, 67_108_864);
-    assert_eq!(c.max_buffered_object_bytes, 8_388_608);
-    assert_eq!(c.buffered_budget_bytes, 67_108_864);
-}
-
-#[test]
 fn each_setter_replaces_only_its_own_field() {
-    let c = DashifIngestConfig::default()
+    let c = crate::common::ingest_config()
         .with_max_object_bytes(1_000)
         .with_max_buffered_object_bytes(2_000)
         .with_buffered_budget_bytes(3_000);
@@ -69,19 +57,19 @@ fn each_setter_replaces_only_its_own_field() {
     assert_eq!(c.max_buffered_object_bytes, 2_000);
     assert_eq!(c.buffered_budget_bytes, 3_000);
     assert_eq!(
-        DashifIngestConfig::default()
+        crate::common::ingest_config()
             .with_max_object_bytes(7)
             .max_object_bytes,
         7
     );
     assert_eq!(
-        DashifIngestConfig::default()
+        crate::common::ingest_config()
             .with_max_buffered_object_bytes(7)
             .max_buffered_object_bytes,
         7
     );
     assert_eq!(
-        DashifIngestConfig::default()
+        crate::common::ingest_config()
             .with_buffered_budget_bytes(7)
             .buffered_budget_bytes,
         7
@@ -91,11 +79,14 @@ fn each_setter_replaces_only_its_own_field() {
 #[test]
 fn the_session_reports_its_config_and_the_grouping_it_learned() {
     let (mpd, _) = media_and_mpd();
-    let cfg = DashifIngestConfig::default().with_max_object_bytes(1234);
+    let cfg = crate::common::ingest_config().with_max_object_bytes(1234);
     let mut s = DashifIngestSession::new(cfg);
     assert!(s.grouping().is_none());
     assert_eq!(s.config().max_object_bytes, 1234);
-    assert_eq!(s.config().max_buffered_object_bytes, 8_388_608);
+    assert_eq!(
+        s.config().max_buffered_object_bytes,
+        crate::common::ingest_config().max_buffered_object_bytes
+    );
     fed(
         &mut s,
         ObjectKind::Manifest(ManifestFormat::Dash),
@@ -113,7 +104,7 @@ fn the_session_reports_its_config_and_the_grouping_it_learned() {
 #[test]
 fn a_second_header_before_the_program_is_live_is_accepted() {
     let (mpd, media) = media_and_mpd();
-    let mut s = DashifIngestSession::new(DashifIngestConfig::default());
+    let mut s = DashifIngestSession::new(crate::common::ingest_config());
     fed(
         &mut s,
         ObjectKind::Manifest(ManifestFormat::Dash),

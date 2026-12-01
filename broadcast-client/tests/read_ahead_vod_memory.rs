@@ -59,7 +59,7 @@ fn playlist(segments: u64) -> Vec<u8> {
 }
 
 fn config() -> Config {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.kind = SourceKind::Hls;
     config.ts_http = config.ts_http.with_read_ahead(ReadAhead::bytes(BYTE_CAP));
     config

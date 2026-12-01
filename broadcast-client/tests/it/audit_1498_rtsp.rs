@@ -3,7 +3,7 @@ use crate::support;
 use std::sync::OnceLock;
 
 use broadcast_auth::{Credentials as AuthCredentials, Verifier};
-use broadcast_client::{Action, Config, Credentials, Event, Status};
+use broadcast_client::{Action, Credentials, Event, Status};
 use broadcast_common::stage::Timestamp;
 
 /// The harness's microsecond clock as the session's `now`.
@@ -89,7 +89,7 @@ fn a_describe_redirect_is_followed_to_the_new_authority() {
     for code in [301u16, 302, 303, 307, 308] {
         let mut host = Host::new(
             BASE_URL,
-            Config::default(),
+            test_harness::client::config(),
             redirecting(code, REDIRECT_TARGET),
         );
         host.connect();
@@ -123,7 +123,7 @@ fn a_describe_redirect_is_followed_to_the_new_authority() {
 #[test]
 fn redirects_are_bounded_by_max_redirects() {
     let config = {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.max_redirects = 2;
         new_config
     };
@@ -148,14 +148,18 @@ fn redirects_are_bounded_by_max_redirects() {
 
 #[test]
 fn a_redirect_to_a_scheme_that_downgrades_or_leaves_rtsp_is_not_followed() {
-    let mut host = Host::new(BASE_URL, Config::default(), redirecting(302, HTTP_TARGET));
+    let mut host = Host::new(
+        BASE_URL,
+        test_harness::client::config(),
+        redirecting(302, HTTP_TARGET),
+    );
     host.connect();
     host.events();
     assert_eq!(connects(&host.actions).len(), 1);
     assert_eq!(reconnecting(&host.history), vec![1]);
     let mut tls = Host::new(
         "rtsps://cam.test/live/",
-        Config::default(),
+        test_harness::client::config(),
         redirecting(302, "rtsp://other.test/live2/"),
     );
     tls.connect();
@@ -168,7 +172,11 @@ fn a_redirect_to_a_scheme_that_downgrades_or_leaves_rtsp_is_not_followed() {
 
 #[test]
 fn a_redirect_may_upgrade_to_rtsps() {
-    let mut host = Host::new(BASE_URL, Config::default(), redirecting(302, TLS_TARGET));
+    let mut host = Host::new(
+        BASE_URL,
+        test_harness::client::config(),
+        redirecting(302, TLS_TARGET),
+    );
     host.connect();
     assert_eq!(
         connect_targets(&host).last(),
@@ -188,7 +196,7 @@ fn credentials_are_dropped_when_the_redirect_changes_host() {
     .expect("OS random source");
     let mut server = redirecting(302, REDIRECT_TARGET);
     server.auth = Some(verifier);
-    let mut host = Host::new(BASE_URL, Config::default(), server);
+    let mut host = Host::new(BASE_URL, test_harness::client::config(), server);
     host.session
         .set_credentials(ts(0), Credentials::new(USER, PASSWORD))
         .unwrap();
@@ -228,7 +236,7 @@ fn a_same_host_redirect_keeps_the_credentials() {
     .expect("OS random source");
     let mut server = redirecting(302, "rtsp://cam.test/live2/");
     server.auth = Some(verifier);
-    let mut host = Host::new(BASE_URL, Config::default(), server);
+    let mut host = Host::new(BASE_URL, test_harness::client::config(), server);
     host.session
         .set_credentials(ts(0), Credentials::new(USER, PASSWORD))
         .unwrap();
@@ -256,7 +264,7 @@ fn redirect_keeps_credentials(start: &str, target: &str) {
     .expect("OS random source");
     let mut server = redirecting(302, target);
     server.auth = Some(verifier);
-    let mut host = Host::new(start, Config::default(), server);
+    let mut host = Host::new(start, test_harness::client::config(), server);
     host.session
         .set_credentials(ts(0), Credentials::new(USER, PASSWORD))
         .unwrap();
@@ -360,7 +368,11 @@ fn exhausted_attempts(events: &[Event]) -> Option<u32> {
 
 #[test]
 fn the_discontinuity_follows_a_connection_that_played_and_precedes_the_first_new_sample() {
-    let mut host = Host::new(BASE_URL, Config::default(), Server::new(&fixture().sdp));
+    let mut host = Host::new(
+        BASE_URL,
+        test_harness::client::config(),
+        Server::new(&fixture().sdp),
+    );
     host.connect();
     host.deliver_all(&fixture().frames()[..SOME_FRAMES]);
     host.events();
@@ -391,7 +403,11 @@ fn the_discontinuity_follows_a_connection_that_played_and_precedes_the_first_new
 
 #[test]
 fn a_played_connection_that_ends_reports_reconnecting_attempt_zero_then_live() {
-    let mut host = Host::new(BASE_URL, Config::default(), Server::new(&fixture().sdp));
+    let mut host = Host::new(
+        BASE_URL,
+        test_harness::client::config(),
+        Server::new(&fixture().sdp),
+    );
     host.connect();
     host.deliver_all(&fixture().frames()[..SOME_FRAMES]);
     host.events();

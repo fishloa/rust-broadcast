@@ -10,7 +10,7 @@ use common::checks::*;
 use common::scenario::*;
 use common::synth::{Addressing, Synth};
 use common::world::{Kind, MICROS, Sim};
-use dash_runtime::client::{DashConfig, Notice, Output};
+use dash_runtime::client::{Notice, Output};
 use url::Url;
 
 /// The test's microsecond clock as the client's `now`.
@@ -35,7 +35,7 @@ fn gaps(v: &[f64]) -> Vec<f64> {
 fn minimum_update_period_zero_is_floored_at_one_second() {
     let mut synth = with_utc(Addressing::TimelineNumber);
     synth.mup_us = Some(0);
-    let (mut sim, geo) = sim_with(synth, START, DashConfig::default());
+    let (mut sim, geo) = sim_with(synth, START, test_harness::dash::dash_config());
     run_checked(&mut sim, geo, 30);
     let g = gaps(&mpd_times(&sim));
     assert!(!g.is_empty());
@@ -47,7 +47,7 @@ fn minimum_update_period_zero_is_floored_at_one_second() {
 fn the_refresh_interval_is_the_minimum_update_period_from_the_exchange_midpoint() {
     let mut synth = with_utc(Addressing::Number);
     synth.mup_us = Some(4 * MICROS);
-    let (mut sim, geo) = sim_with(synth, START, DashConfig::default());
+    let (mut sim, geo) = sim_with(synth, START, test_harness::dash::dash_config());
     run_checked(&mut sim, geo, 40);
     let g = gaps(&mpd_times(&sim));
     assert!(g.len() >= 8);
@@ -59,7 +59,7 @@ fn the_refresh_interval_is_the_minimum_update_period_from_the_exchange_midpoint(
 fn no_minimum_update_period_means_no_refresh() {
     let mut synth = with_utc(Addressing::Number);
     synth.min_update_attr = false;
-    let (mut sim, geo) = sim_with(synth, START, DashConfig::default());
+    let (mut sim, geo) = sim_with(synth, START, test_harness::dash::dash_config());
     run_checked(&mut sim, geo, 60);
     assert_eq!(sim.requests(Kind::Mpd).len(), 1);
 }
@@ -68,7 +68,7 @@ fn no_minimum_update_period_means_no_refresh() {
 fn a_timeline_that_runs_out_before_the_next_refresh_forces_one() {
     let mut synth = with_utc(Addressing::TimelineNumber);
     synth.mup_us = Some(500 * MICROS);
-    let (mut sim, geo) = sim_with(synth, START, DashConfig::default());
+    let (mut sim, geo) = sim_with(synth, START, test_harness::dash::dash_config());
     run_checked(&mut sim, geo, 60);
     let g = gaps(&mpd_times(&sim));
     assert!(g.len() >= 15, "{g:?}");
@@ -85,7 +85,7 @@ fn an_unchanged_mpd_answers_304_and_the_conditional_headers_are_sent() {
         probe.mpd_at(AST_US + START)
     };
     synth.mpd_override = Some(Box::new(move |_| Some(fixed.clone())));
-    let (mut sim, geo, handle) = sim_shared(synth, START, DashConfig::default());
+    let (mut sim, geo, handle) = sim_shared(synth, START, test_harness::dash::dash_config());
     run_checked(&mut sim, geo, 30);
     assert!(handle.borrow().if_none_match_hits >= 10);
     assert_eq!(sim.errors.len(), 0);
@@ -100,7 +100,7 @@ fn a_byte_identical_mpd_without_validators_is_detected_and_not_replanned() {
         probe.mpd_at(AST_US + START)
     };
     synth.mpd_override = Some(Box::new(move |_| Some(fixed.clone())));
-    let (mut sim, geo) = sim_with(synth, START, DashConfig::default());
+    let (mut sim, geo) = sim_with(synth, START, test_harness::dash::dash_config());
     run_checked(&mut sim, geo, 30);
     assert!(sim.requests(Kind::Mpd).len() >= 10);
     assert_eq!(sim.count(|o| matches!(o, Output::Discontinuity)), 0);
@@ -122,7 +122,7 @@ fn a_stale_publish_time_is_ignored_and_retried_at_the_floor() {
         calls += 1;
         (calls == 2).then(|| stale_text.clone())
     }));
-    let (mut sim, geo) = sim_with(synth, START, DashConfig::default());
+    let (mut sim, geo) = sim_with(synth, START, test_harness::dash::dash_config());
     run_checked(&mut sim, geo, 40);
     let t = mpd_times(&sim);
     let g = gaps(&t);
@@ -137,7 +137,7 @@ fn a_stale_publish_time_is_ignored_and_retried_at_the_floor() {
 fn a_location_element_replaces_the_mpd_update_url() {
     let mut synth = with_utc(Addressing::TimelineNumber);
     synth.location = Some("http://dash.test/live/updates.mpd".into());
-    let (mut sim, geo, handle) = sim_shared(synth, START, DashConfig::default());
+    let (mut sim, geo, handle) = sim_shared(synth, START, test_harness::dash::dash_config());
     run_checked(&mut sim, geo, 20);
     let urls = handle.borrow().mpd_urls.clone();
     assert!(urls[0].ends_with("/manifest.mpd"));
@@ -151,7 +151,7 @@ fn a_location_element_replaces_the_mpd_update_url() {
 fn a_redirect_target_becomes_the_update_url_when_there_is_no_location() {
     let mut synth = with_utc(Addressing::TimelineNumber);
     synth.redirect_to = Some("http://dash.test/live/moved.mpd".into());
-    let (mut sim, geo, handle) = sim_shared(synth, START, DashConfig::default());
+    let (mut sim, geo, handle) = sim_shared(synth, START, test_harness::dash::dash_config());
     run_checked(&mut sim, geo, 20);
     let urls = handle.borrow().mpd_urls.clone();
     assert!(urls[0].ends_with("/manifest.mpd"));
@@ -166,7 +166,7 @@ fn location_wins_over_a_redirect() {
     let mut synth = with_utc(Addressing::TimelineNumber);
     synth.location = Some("http://dash.test/live/updates.mpd".into());
     synth.redirect_to = Some("http://dash.test/live/moved.mpd".into());
-    let (mut sim, geo, handle) = sim_shared(synth, START, DashConfig::default());
+    let (mut sim, geo, handle) = sim_shared(synth, START, test_harness::dash::dash_config());
     run_checked(&mut sim, geo, 20);
     let urls = handle.borrow().mpd_urls.clone();
     assert!(
@@ -180,7 +180,7 @@ fn dynamic_to_static_plays_the_rest_and_ends() {
     for a in [Addressing::Number, Addressing::TimelineNumber] {
         let mut synth = with_utc(a);
         synth.static_from_utc_us = Some(AST_US + 60 * MICROS);
-        let (mut sim, geo) = sim_with(synth, START, DashConfig::default());
+        let (mut sim, geo) = sim_with(synth, START, test_harness::dash::dash_config());
         sim.run_for(120 * MICROS as u64);
         no_fatal(&sim);
         assert!(sim.client.presentation_ended(), "{a:?}");
@@ -209,8 +209,11 @@ fn dynamic_to_static_plays_the_rest_and_ends() {
 
 #[test]
 fn an_availability_start_change_is_an_mpd_reset_and_rejoins_the_live_edge() {
-    let (mut sim, geo, handle) =
-        sim_shared(with_utc(Addressing::Number), START, DashConfig::default());
+    let (mut sim, geo, handle) = sim_shared(
+        with_utc(Addressing::Number),
+        START,
+        test_harness::dash::dash_config(),
+    );
     sim.run_for(30 * MICROS as u64);
     let new_ast = AST_US + 50 * MICROS;
     handle.borrow_mut().ast_us = new_ast;
@@ -243,8 +246,11 @@ fn an_availability_start_change_is_an_mpd_reset_and_rejoins_the_live_edge() {
 
 #[test]
 fn the_reset_descriptor_restarts_the_presentation_even_with_the_same_start_time() {
-    let (mut sim, geo, handle) =
-        sim_shared(with_utc(Addressing::Number), START, DashConfig::default());
+    let (mut sim, geo, handle) = sim_shared(
+        with_utc(Addressing::Number),
+        START,
+        test_harness::dash::dash_config(),
+    );
     sim.run_for(20 * MICROS as u64);
     handle.borrow_mut().extra_mpd_children =
         "<SupplementalProperty schemeIdUri=\"urn:mpeg:dash:reset:2016\"/>".into();
@@ -258,7 +264,7 @@ fn the_reset_descriptor_restarts_the_presentation_even_with_the_same_start_time(
 fn an_mpd_id_change_is_a_reset() {
     let mut synth = with_utc(Addressing::Number);
     synth.mpd_id = Some("one".into());
-    let (mut sim, _geo, handle) = sim_shared(synth, START, DashConfig::default());
+    let (mut sim, _geo, handle) = sim_shared(synth, START, test_harness::dash::dash_config());
     sim.run_for(20 * MICROS as u64);
     handle.borrow_mut().mpd_id = Some("two".into());
     sim.run_for(20 * MICROS as u64);
@@ -271,7 +277,7 @@ fn per_segment_timeline_entries_and_r_growth_play_the_same() {
     for per in [false, true] {
         let mut synth = with_utc(Addressing::TimelineNumber);
         synth.per_segment_s = per;
-        let (mut sim, geo) = sim_with(synth, START, DashConfig::default());
+        let (mut sim, geo) = sim_with(synth, START, test_harness::dash::dash_config());
         run_checked(&mut sim, geo, 30);
     }
 }
@@ -289,7 +295,7 @@ fn a_low_latency_mpd_plays_at_segment_granularity_with_a_notice() {
         "<SegmentTemplate availabilityTimeOffset=\"1.5\" availabilityTimeComplete=\"false\" ",
     );
     synth.mpd_override = Some(Box::new(move |_| Some(ll.clone())));
-    let (mut sim, geo) = sim_with(synth, START, DashConfig::default());
+    let (mut sim, geo) = sim_with(synth, START, test_harness::dash::dash_config());
     let reqs = run_checked(&mut sim, geo, 20);
     assert!(
         early_requests(&reqs, geo, TOLERANCE_US).is_empty(),
@@ -312,7 +318,7 @@ fn use_availability_time_offset_requests_early_by_the_offset() {
         "<SegmentTemplate availabilityTimeOffset=\"1.5\" ",
     );
     synth.mpd_override = Some(Box::new(move |_| Some(ll.clone())));
-    let mut dash = DashConfig::default();
+    let mut dash = test_harness::dash::dash_config();
     dash.use_availability_time_offset = true;
     let (mut sim, geo) = sim_with(synth, START, dash);
     sim.run_for(30 * MICROS as u64);
@@ -334,7 +340,7 @@ fn a_reset_descriptor_in_an_unchanged_mpd_resets_nothing() {
         probe.mpd_at(AST_US + START)
     };
     synth.mpd_override = Some(Box::new(move |_| Some(fixed.clone())));
-    let (mut sim, geo) = sim_with(synth, START, DashConfig::default());
+    let (mut sim, geo) = sim_with(synth, START, test_harness::dash::dash_config());
     run_checked(&mut sim, geo, 30);
     assert!(sim.requests(Kind::Mpd).len() >= 10);
     assert_eq!(
@@ -349,7 +355,7 @@ fn a_trailing_negative_repeat_runs_to_the_fetch_time_plus_the_update_period() {
     let mut synth = with_utc(Addressing::TimelineNumber);
     synth.negative_r = true;
     synth.mup_us = Some(10 * MICROS);
-    let (mut sim, geo) = sim_with(synth, START, DashConfig::default());
+    let (mut sim, geo) = sim_with(synth, START, test_harness::dash::dash_config());
     run_checked(&mut sim, geo, 40);
     assert!(
         sim.requests(Kind::Mpd).len() <= 6,
@@ -361,14 +367,12 @@ fn a_trailing_negative_repeat_runs_to_the_fetch_time_plus_the_update_period() {
 
 #[test]
 fn a_304_nobody_asked_for_is_an_error() {
-    let mut c = dash_runtime::client::DashClient::new(
-        dash_runtime::client::DashClientConfig::new(
-            Url::parse(common::synth::MPD_URL).expect("URL"),
-            core::num::NonZeroUsize::MAX,
-        )
-        .with_dash(DashConfig::default())
-        .with_limits(dash_runtime::client::PullLimits::default()),
-    );
+    let mut c = dash_runtime::client::DashClient::new(dash_runtime::client::DashClientConfig::new(
+        Url::parse(common::synth::MPD_URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
+        test_harness::dash::dash_config(),
+        test_harness::dash::pull_limits(),
+    ));
     let meta = dash_runtime::client::ResponseMeta::at(now(0));
     assert!(matches!(
         c.on_mpd_unchanged(now(0), &meta),
@@ -378,7 +382,7 @@ fn a_304_nobody_asked_for_is_an_error() {
 
 #[test]
 fn a_utc_step_found_by_a_resync_forces_an_mpd_refresh() {
-    let mut dash = DashConfig::default();
+    let mut dash = test_harness::dash::dash_config();
     dash.utc_resync = Some(Duration::from_micros(20 * MICROS as u64));
     let mut synth = with_utc(Addressing::Number);
     synth.mup_us = Some(30 * MICROS);
@@ -408,7 +412,7 @@ fn a_media_presentation_duration_ends_a_dynamic_presentation() {
         )
     };
     synth.mpd_override = Some(Box::new(move |_| Some(text.clone())));
-    let (mut sim, _geo) = sim_with(synth, START, DashConfig::default());
+    let (mut sim, _geo) = sim_with(synth, START, test_harness::dash::dash_config());
     sim.run_for(60 * MICROS as u64);
     assert!(sim.client.presentation_ended(), "{:?}", sim.fatal());
 }
@@ -421,7 +425,7 @@ fn m2_reset_presentation_drops_cached_init_bytes() {
     let mut synth = with_utc(Addressing::Number);
     synth.with_audio = false;
     synth.mpd_id = Some("one".into());
-    let (mut sim, _geo, handle) = sim_shared(synth, START, DashConfig::default());
+    let (mut sim, _geo, handle) = sim_shared(synth, START, test_harness::dash::dash_config());
     let n = Rc::new(Cell::new(0u32));
     let nc = n.clone();
     sim.fault = Some(Box::new(move |_req, kind, _| {
@@ -481,7 +485,7 @@ fn m3b_failed_replan_keeps_old_plan_and_lane_alive() {
             Some(good.clone())
         }
     }));
-    let (mut sim, _geo) = sim_with(synth, START, DashConfig::default());
+    let (mut sim, _geo) = sim_with(synth, START, test_harness::dash::dash_config());
     sim.run_for(30 * MICROS as u64);
     no_fatal(&sim);
     assert_eq!(sim.count(|o| matches!(o, Output::TrackDropped { .. })), 0);
@@ -521,7 +525,7 @@ fn l3_slow_client_forward_jump_emits_discontinuity() {
             Some(good_c.clone())
         }
     }));
-    let (mut sim, _geo) = sim_with(synth, START, DashConfig::default());
+    let (mut sim, _geo) = sim_with(synth, START, test_harness::dash::dash_config());
     sim.run_for(30 * MICROS as u64);
     no_fatal(&sim);
     assert!(sim.count(|o| matches!(o, Output::Discontinuity)) >= 1);

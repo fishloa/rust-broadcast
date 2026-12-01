@@ -13,9 +13,7 @@ fn wall_unix(unix_us: u64) -> jiff::Timestamp {
     let us = i64::try_from(unix_us).unwrap_or(i64::MAX);
     jiff::Timestamp::from_microsecond(us).unwrap_or(jiff::Timestamp::UNIX_EPOCH)
 }
-use dash_runtime::client::{
-    Action, DashClient, DashConfig, DropCause, FatalKind, Output, PullLimits, ResponseMeta,
-};
+use dash_runtime::client::{Action, DashClient, DropCause, FatalKind, Output, ResponseMeta};
 use url::Url;
 
 const DOC: &str = "http://dash.test/live/manifest.mpd";
@@ -38,14 +36,12 @@ fn a_segment_address_error_after_the_initial_plan_drops_the_track() {
  </Period>
 </MPD>"#;
 
-    let mut client = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(
-            Url::parse(DOC).expect("URL"),
-            core::num::NonZeroUsize::MAX,
-        )
-        .with_dash(DashConfig::default())
-        .with_limits(PullLimits::default()),
-    );
+    let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
+        Url::parse(DOC).expect("URL"),
+        core::num::NonZeroUsize::MAX,
+        test_harness::dash::dash_config(),
+        test_harness::dash::pull_limits(),
+    ));
     client.set_wall_clock(now(0), wall_unix(1_767_225_600 * 1_000_000));
     let Some(Action::FetchMpd { url, .. }) = client.poll(now(0)) else {
         panic!("first action is the MPD")
@@ -101,14 +97,12 @@ fn an_init_lookup_plan_error_drops_the_track() {
  </Period>
 </MPD>"#;
 
-    let mut client = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(
-            Url::parse(DOC).expect("URL"),
-            core::num::NonZeroUsize::MAX,
-        )
-        .with_dash(DashConfig::default())
-        .with_limits(PullLimits::default()),
-    );
+    let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
+        Url::parse(DOC).expect("URL"),
+        core::num::NonZeroUsize::MAX,
+        test_harness::dash::dash_config(),
+        test_harness::dash::pull_limits(),
+    ));
     client.set_wall_clock(now(0), wall_unix(1_767_225_600 * 1_000_000));
     let Some(Action::FetchMpd { url, .. }) = client.poll(now(0)) else {
         panic!("first action is the MPD")

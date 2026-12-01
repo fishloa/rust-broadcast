@@ -14,8 +14,7 @@ fn answer(s: &mut ServerSession, req: &str) -> String {
 #[test]
 fn options_advertises_the_implemented_methods_in_public() {
     let mut s = ServerSession::new(
-        rtsp_runtime::RtspServerConfig::default()
-            .with_session_ids(rtsp_runtime::SessionIdSource::counter(1)),
+        crate::support::server_config().with_session_ids(rtsp_runtime::SessionIdSource::counter(1)),
     )
     .expect("a server session");
     let text = answer(&mut s, "OPTIONS rtsp://h/s RTSP/1.0\nCSeq: 1\n\n");
@@ -32,7 +31,7 @@ fn options_advertises_the_implemented_methods_in_public() {
 fn describe_returns_the_configured_sdp_with_its_content_type() {
     let sdp = "v=0\r\ns=x\r\n";
     let mut s = ServerSession::new(
-        rtsp_runtime::RtspServerConfig::default()
+        crate::support::server_config()
             .with_session_ids(rtsp_runtime::SessionIdSource::counter(1))
             .with_describe_sdp(sdp),
     )
@@ -53,7 +52,7 @@ fn describe_returns_the_configured_sdp_with_its_content_type() {
 #[test]
 fn udp_setup_reply_carries_the_servers_port_pair() {
     let mut s = ServerSession::new(
-        rtsp_runtime::RtspServerConfig::default()
+        crate::support::server_config()
             .with_session_ids(rtsp_runtime::SessionIdSource::counter(1))
             .with_server_ports(6970, 6971),
     )
@@ -71,7 +70,7 @@ fn udp_setup_reply_carries_the_servers_port_pair() {
 #[test]
 fn tcp_setup_reply_has_no_server_port() {
     let mut s = ServerSession::new(
-        rtsp_runtime::RtspServerConfig::default()
+        crate::support::server_config()
             .with_session_ids(rtsp_runtime::SessionIdSource::counter(1))
             .with_server_ports(6970, 6971),
     )

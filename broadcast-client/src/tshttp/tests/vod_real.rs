@@ -9,7 +9,7 @@ fn ts(ms: u64) -> Timestamp {
 }
 
 fn cfg() -> Config {
-    Config::default()
+    crate::test_support::ts_http_config()
 }
 
 #[test]

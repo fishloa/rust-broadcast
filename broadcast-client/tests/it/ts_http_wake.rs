@@ -1,5 +1,5 @@
 use crate::support;
-use broadcast_client::{Action, Config, ConnId, Session, TransportError};
+use broadcast_client::{Action, ConnId, Session, TransportError};
 use broadcast_common::stage::Timestamp;
 use support::ts_probe::{TS_URL, open};
 
@@ -51,7 +51,7 @@ fn request_conn(actions: &[Action]) -> ConnId {
 
 #[test]
 fn a_failed_connect_arms_exactly_one_wake_at_the_next_backoff() {
-    let mut session = open(TS_URL, Config::default());
+    let mut session = open(TS_URL, test_harness::client::config());
     let conn = request_conn(&drain(&mut session, 0));
     session.on_closed(conn, Some(TransportError::Refused), ts(0));
     let first = drain(&mut session, 0);
@@ -65,7 +65,7 @@ fn a_failed_connect_arms_exactly_one_wake_at_the_next_backoff() {
 
 #[test]
 fn an_earlier_wake_replaces_the_outstanding_one() {
-    let mut session = open(TS_URL, Config::default());
+    let mut session = open(TS_URL, test_harness::client::config());
     let opening = drain(&mut session, 0);
     assert_eq!(wakes(&opening), vec![ts(START_TIMEOUT_US)]);
     let conn = request_conn(&opening);

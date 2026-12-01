@@ -85,7 +85,7 @@ fn retry_schedule() -> broadcast_common::backoff::BackoffSteps {
 }
 
 fn session_config(route: &HlsPullRoute) -> Config {
-    let mut config = Config::relay();
+    let mut config = crate::client_defaults::config().into_relay();
     config.damage_policy = route.target.damage_policy.clone();
     config.kind = SourceKind::Hls;
     let mut config = config.with_timeouts(route.target.timeouts);

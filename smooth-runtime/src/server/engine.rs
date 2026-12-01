@@ -380,6 +380,7 @@ pub struct SmoothOrigin {
     provider: Arc<dyn SegmentProvider>,
     /// The program's current track set, as the host records it.
     tracks: Arc<dyn TrackProvider>,
+    isobmff_limits: isobmff::Limits,
     /// The plan built for the window it was last asked about; a request whose
     /// [`PlanKey`] is unchanged reuses it.
     plan_cache: Mutex<Option<CachedPlan>>,
@@ -467,6 +468,8 @@ pub struct SmoothOriginConfig {
     pub segments: Arc<dyn SegmentProvider>,
     /// The program's current track set.
     pub tracks: Arc<dyn TrackProvider>,
+    /// The ISO BMFF reader's hostile-input caps for the segments it re-demuxes.
+    pub isobmff_limits: isobmff::Limits,
 }
 
 impl SmoothOriginConfig {
@@ -475,11 +478,13 @@ impl SmoothOriginConfig {
         trunk: Arc<Trunk>,
         segments: Arc<dyn SegmentProvider>,
         tracks: Arc<dyn TrackProvider>,
+        isobmff_limits: isobmff::Limits,
     ) -> Self {
         Self {
             trunk,
             segments,
             tracks,
+            isobmff_limits,
         }
     }
 }
@@ -494,6 +499,7 @@ impl SmoothOrigin {
             init: Mutex::new(InitSlot::default()),
             provider: config.segments,
             tracks: config.tracks,
+            isobmff_limits: config.isobmff_limits,
             plan_cache: Mutex::new(None),
             build_gate: Mutex::new(()),
             fragments: Mutex::new(HashMap::new()),
@@ -656,7 +662,7 @@ impl SmoothOrigin {
         #[cfg(test)]
         self.plan_builds
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let built = build_plan(specs, init, segments).map(Arc::new);
+        let built = build_plan(specs, init, segments, self.isobmff_limits).map(Arc::new);
         self.retain_fragments_in(built.as_deref().ok());
         *locked(&self.plan_cache) = Some(CachedPlan {
             key,
@@ -689,6 +695,7 @@ fn build_plan(
     specs: &[TrackSpec],
     init: &[u8],
     segments: &[(SegmentSeq, Bytes)],
+    limits: isobmff::Limits,
 ) -> Result<Plan, SmoothOriginError> {
     let mut ordinals: Vec<(SmoothStreamType, u32)> = Vec::new();
     let mut streams: Vec<StreamPlan> = Vec::new();
@@ -714,7 +721,7 @@ fn build_plan(
                 }
             },
         };
-        let chunks = chunk_timeline(init, segments, spec, key)?;
+        let chunks = chunk_timeline(init, segments, spec, key, limits)?;
         if chunks.is_empty() {
             continue;
         }
@@ -756,13 +763,13 @@ fn chunk_timeline(
     segments: &[(SegmentSeq, Bytes)],
     spec: &TrackSpec,
     key: StreamKey,
+    limits: isobmff::Limits,
 ) -> Result<Vec<ChunkTiming>, SmoothOriginError> {
     let packager = SmoothPackager;
-    let mut demux = SegmentDemux::new(init, crate::client::config::DEFAULT_ISOBMFF_LIMITS)
-        .map_err(|error| SmoothOriginError::Codec {
-            track: spec.track_id.value(),
-            reason: error.to_string(),
-        })?;
+    let mut demux = SegmentDemux::new(init, limits).map_err(|error| SmoothOriginError::Codec {
+        track: spec.track_id.value(),
+        reason: error.to_string(),
+    })?;
     let mut chunks: Vec<ChunkTiming> = Vec::with_capacity(segments.len());
     for (sequence, bytes) in segments {
         let tracks =
@@ -959,7 +966,7 @@ impl SmoothOrigin {
             #[cfg(test)]
             self.fragment_builds
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            package_fragment(stream, &chunk, &snapshot.init, bytes)
+            package_fragment(stream, &chunk, &snapshot.init, bytes, self.isobmff_limits)
         })
         .clone()
         .map(Some)
@@ -973,12 +980,12 @@ fn package_fragment(
     chunk: &ChunkTiming,
     init: &[u8],
     bytes: &[u8],
+    limits: isobmff::Limits,
 ) -> Result<Bytes, SmoothOriginError> {
-    let mut demux = SegmentDemux::new(init, crate::client::config::DEFAULT_ISOBMFF_LIMITS)
-        .map_err(|error| SmoothOriginError::Codec {
-            track: stream.interleaved_ordinal,
-            reason: error.to_string(),
-        })?;
+    let mut demux = SegmentDemux::new(init, limits).map_err(|error| SmoothOriginError::Codec {
+        track: stream.interleaved_ordinal,
+        reason: error.to_string(),
+    })?;
     let tracks = segment_tracks(&mut demux, bytes).map_err(|reason| SmoothOriginError::Codec {
         track: stream.interleaved_ordinal,
         reason,
@@ -1339,6 +1346,7 @@ mod tests {
                 let specs = route.specs();
                 move || specs.clone()
             }),
+            test_harness::isobmff_limits(),
         ));
         origin.set_init(route.init.clone());
         origin
@@ -1367,6 +1375,7 @@ mod tests {
             trunk(),
             Arc::new(Vec::new),
             Arc::new(Vec::new),
+            test_harness::isobmff_limits(),
         ));
         // The policy's deadline is at the tenth microsecond: an origin asked at microsecond
         // zero still has time to wait, the one asked at the deadline has given up. A nanosecond
@@ -2182,6 +2191,7 @@ mod tests {
             Arc::clone(&route.trunk),
             Arc::new(move || locked(&shared).clone()),
             Arc::new(move || specs.clone()),
+            test_harness::isobmff_limits(),
         ));
         origin.set_init(route.init.clone());
         (origin, window)
@@ -2291,6 +2301,7 @@ mod tests {
             Arc::clone(&route.trunk),
             Arc::new(route.published()),
             Arc::new(move || locked(&shared).clone()),
+            test_harness::isobmff_limits(),
         ));
         origin.set_init(route.init.clone());
         let video_only = render(&origin);
@@ -2342,6 +2353,7 @@ mod tests {
                 let specs = route.specs();
                 move || specs.clone()
             }),
+            test_harness::isobmff_limits(),
         ));
         assert_eq!(origin.init(), None);
         origin.set_init(route.init.clone());
@@ -2475,6 +2487,7 @@ mod tests {
             trunk(),
             Arc::new(route.published()),
             Arc::new(Vec::new),
+            test_harness::isobmff_limits(),
         ));
         cold.set_init(route.init.clone());
         assert!(ServedEgress::is_warm(&cold, &request));

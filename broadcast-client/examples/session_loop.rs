@@ -1,4 +1,6 @@
-use broadcast_client::{Config, Session};
+mod support;
+
+use broadcast_client::Session;
 use url::Url;
 
 /// The examples' single clock instant as a [`Timestamp`] for the session boundary.
@@ -9,7 +11,7 @@ fn now(us: u64) -> broadcast_common::stage::Timestamp {
 fn main() {
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        support::config(),
         now(0),
     )
     .unwrap();

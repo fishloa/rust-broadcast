@@ -21,7 +21,7 @@ use broadcast_common::stage::Timestamp;
 fn ts(us: u64) -> Timestamp {
     Timestamp::from_micros(us)
 }
-use broadcast_client::{Action, AvSync, BufferEvent, Config, ConnId, Event, Session, Status};
+use broadcast_client::{Action, AvSync, BufferEvent, ConnId, Event, Session, Status};
 use transmux::CodecConfig;
 
 #[path = "support/truth.rs"]
@@ -500,7 +500,7 @@ fn run_case(label: &str, reencode_video: Option<&[&str]>, expect_reorder: bool) 
         std::collections::BTreeMap::new();
     let mut last_media_end_27: std::collections::BTreeMap<u32, u64> =
         std::collections::BTreeMap::new();
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.record_buffer_inputs = true;
     let mut session = Session::open(Url::parse(&url).unwrap(), config, ts(0)).expect("open");
     let mut stream: Option<(ConnId, TcpStream)> = None;
@@ -896,7 +896,7 @@ fn run_case(label: &str, reencode_video: Option<&[&str]>, expect_reorder: bool) 
         "A/V offset (median audio pts-minus-RTP-packet-arrival minus the same for video, after SenderReport sync) is {av_offset} s"
     );
     let configured_start_lead_us =
-        buffering_runtime::instant_micros(Config::default().buffer.policy.initial);
+        buffering_runtime::instant_micros(test_harness::client::config().buffer.policy.initial);
     let origin_27 = first_video_keyframe_pts.map(|pts| {
         let ts = track_timescale
             .values()

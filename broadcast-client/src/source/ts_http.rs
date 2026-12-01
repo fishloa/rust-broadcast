@@ -60,13 +60,14 @@ pub struct TsHttpSource {
     hold: Option<HoldState>,
     held: VecDeque<Item>,
     hold_limits: HoldLimits,
+    max_retry_after: Duration,
     refused: Option<RefusedCapture>,
 }
 
 impl TsHttpSource {
     #[cfg(test)]
-    fn new(url: Url, config: TsConfig, now_us: u64) -> Self {
-        Self::with_seed(url, config, now_us, now_us)
+    fn new(url: Url, config: TsConfig, now_us: u64, hold_limits: HoldLimits) -> Self {
+        Self::with_seed(url, config, now_us, now_us, hold_limits)
     }
 
     /// Create a source whose retry jitter is drawn from `seed`.
@@ -74,7 +75,14 @@ impl TsHttpSource {
     /// The session passes a seed mixed from its own `now_us`, so that two sessions opened at the
     /// same instant still jitter differently. A caller testing an exact retry delay passes a
     /// fixed one.
-    pub(crate) fn with_seed(url: Url, config: TsConfig, now_us: u64, seed: u64) -> Self {
+    pub(crate) fn with_seed(
+        url: Url,
+        config: TsConfig,
+        now_us: u64,
+        seed: u64,
+        hold_limits: HoldLimits,
+    ) -> Self {
+        let max_retry_after = config.max_retry_after;
         Self {
             ts: TsHttpClient::with_seed(url.as_str(), config, Timestamp::from_micros(now_us), seed),
             url,
@@ -94,14 +102,10 @@ impl TsHttpSource {
             resolved: BTreeSet::new(),
             hold: None,
             held: VecDeque::new(),
-            hold_limits: HoldLimits::from_config(&crate::events::Config::default()),
+            hold_limits,
+            max_retry_after,
             refused: None,
         }
-    }
-
-    pub(crate) fn with_hold_limits(mut self, limits: HoldLimits) -> Self {
-        self.hold_limits = limits;
-        self
     }
 
     pub(crate) fn url(&self) -> &Url {
@@ -291,7 +295,13 @@ impl TsHttpSource {
     /// Response callback.
     pub fn on_response(&mut self, status: StatusCode, headers: &HeaderMap, now_us: u64) {
         self.now_us = now_us;
-        let retry_after = retry_after(status, headers, Timestamp::from_micros(now_us), None);
+        let retry_after = retry_after(
+            status,
+            headers,
+            Timestamp::from_micros(now_us),
+            None,
+            self.max_retry_after,
+        );
         self.refused = (status == StatusCode::TOO_MANY_REQUESTS
             || status == StatusCode::SERVICE_UNAVAILABLE)
             .then(|| RefusedCapture::new(status, retry_after, headers));
@@ -530,7 +540,12 @@ mod tests {
     fn set_url_replaces_the_request_url() {
         let first = Url::parse("http://example.invalid/a.ts").unwrap();
         let second = Url::parse("http://example.invalid/b.ts").unwrap();
-        let mut source = TsHttpSource::new(first.clone(), TsConfig::default(), 0);
+        let mut source = TsHttpSource::new(
+            first.clone(),
+            crate::test_support::ts_http_config(),
+            0,
+            HoldLimits::from_config(&crate::test_support::config()),
+        );
         assert_eq!(source.url(), &first);
         source.set_url(second.clone());
         assert_eq!(source.url(), &second);

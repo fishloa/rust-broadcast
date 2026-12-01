@@ -25,7 +25,7 @@ use std::time::Duration;
 use test_fixtures::process::KillOnDrop;
 
 use srt_runtime::handshake_sm::HandshakeConfig;
-use srt_runtime::io::{IoConfig, SRT_TIMEOUTS, SrtSocket};
+use srt_runtime::io::SrtSocket;
 use tokio::net::UdpSocket as TokioUdpSocket;
 
 include!("support/skip.rs");
@@ -44,8 +44,9 @@ fn patient_config() -> HandshakeConfig {
     HandshakeConfig::default().with_max_retries(60)
 }
 
-fn patient_io() -> IoConfig {
-    IoConfig::default().with_timeouts(SRT_TIMEOUTS.with_handshake(Duration::from_secs(20)))
+fn patient_io() -> srt_runtime::io::IoConfig {
+    crate::io_support::io_config()
+        .with_timeouts(crate::io_support::SRT_TIMEOUTS.with_handshake(Duration::from_secs(20)))
 }
 
 fn pattern(n: usize, seed: u8) -> Vec<u8> {
@@ -107,7 +108,11 @@ async fn our_rendezvous_completes_real_handshake_and_data_with_libsrt() {
                     format!("127.0.0.1:{lib_port}")
                         .parse::<SocketAddr>()
                         .unwrap(),
-                    srt_runtime::io::SrtSocketConfig::new(patient_config()).with_io(patient_io()),
+                    srt_runtime::io::SrtSocketConfig::new(
+                        patient_config(),
+                        crate::io_support::io_config(),
+                    )
+                    .with_io(patient_io()),
                 ),
             )
             .await
@@ -160,7 +165,7 @@ async fn real_libsrt_rendezvous_sender_delivers_data_to_our_rendezvous_side() {
                 Duration::from_secs(60),
                 SrtSocket::rendezvous_from_socket(our_sock, format!("127.0.0.1:{lib_port}")
                         .parse::<SocketAddr>()
-                        .unwrap(), srt_runtime::io::SrtSocketConfig::new(patient_config()).with_io(patient_io())),
+                        .unwrap(), srt_runtime::io::SrtSocketConfig::new(patient_config(), crate::io_support::io_config()).with_io(patient_io())),
             )
             .await
             .unwrap_or_else(|_| panic!("iteration {iteration}: rendezvous never completed"))

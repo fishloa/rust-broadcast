@@ -14,7 +14,7 @@ use common::checks::*;
 use common::scenario::*;
 use common::synth::{Addressing, MPD_URL};
 use common::world::{HttpReq, HttpResp, Kind, MICROS, Outcome, Sim, World};
-use dash_runtime::client::{DashConfig, Failure, FatalKind, Output, PullLimits};
+use dash_runtime::client::{Failure, FatalKind, Output};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum F {
@@ -125,13 +125,13 @@ fn build(target: Kind, f: F, permanent: bool) -> (Sim, common::synth::Geo, Rc<Ce
     let mut synth = with_utc(Addressing::Number);
     synth.send_date = true;
     let geo = synth.geo();
-    let mut limits = PullLimits::default();
+    let mut limits = test_harness::dash::pull_limits();
     limits.max_segment_bytes = 2 * 1024 * 1024;
     limits.limits.max_bytes = 2 * 1024 * 1024;
     let world = World::new(AST_US + 41 * MICROS + 120_000);
     let mut sim = Sim::new(
         MPD_URL,
-        DashConfig::default(),
+        test_harness::dash::dash_config(),
         limits,
         world,
         Box::new(synth),

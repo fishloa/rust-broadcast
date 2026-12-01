@@ -70,7 +70,7 @@ const LONG_WAIT_US: u64 = 40_000_000;
 
 #[test]
 fn a_redirect_answered_after_a_long_wait_gets_a_fresh_deadline() {
-    use broadcast_client::{Action, Config, Event, Session};
+    use broadcast_client::{Action, Event, Session};
     let mut session =
         Session::open(Url::parse(TS_PLAYLIST_URL).unwrap(), hls_config(), ts(0)).unwrap();
     let mut conn = None;
@@ -113,5 +113,5 @@ fn a_redirect_answered_after_a_long_wait_gets_a_fresh_deadline() {
         e,
         Event::Status(broadcast_client::Status::Reconnecting { .. })
     )));
-    let _ = Config::default();
+    let _ = test_harness::client::config();
 }

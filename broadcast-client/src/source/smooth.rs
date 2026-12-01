@@ -80,7 +80,7 @@ fn variant_info(q: &QualityInfo) -> VariantInfo {
 fn engine_config(url: &Url, config: &Config) -> Result<SmoothClientConfig, Error> {
     let policy = config.variant_policy.clone();
     Ok(
-        SmoothClientConfig::new(url.as_str(), config.output_bound()?)
+        SmoothClientConfig::new(url.as_str(), config.output_bound()?, config.isobmff_limits)
             .with_damage_policy(config.damage_policy.clone())
             .with_max_fragment_failures(config.max_segment_failures)
             .with_max_manifest_failures(config.max_key_failures)
@@ -432,7 +432,13 @@ impl SmoothSource {
         };
         if !status.is_success() {
             self.actions.push_back(HostAction::Close { conn });
-            let wait = retry_after(status, headers, Timestamp::from_micros(now), wall);
+            let wait = retry_after(
+                status,
+                headers,
+                Timestamp::from_micros(now),
+                wall,
+                self.config.ts_http.max_retry_after,
+            );
             self.fail_request(&req, Some(status), wait, now);
             return;
         }
@@ -570,7 +576,7 @@ mod tests {
                 steps: vec![Duration::ZERO],
                 cap: Duration::ZERO,
             },
-            ..Config::default()
+            ..crate::test_support::config()
         };
         let mut auth = AuthState::new(
             url.clone(),

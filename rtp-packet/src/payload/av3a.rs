@@ -720,9 +720,10 @@ pub fn packetize(frame: &[u8], max_payload: usize) -> impl Iterator<Item = (&[u8
 /// caller's job: call [`Av3aDepacketizer::reset`] on a gap.
 ///
 /// The partial frame is bounded: a stream that never sets `M` (lost marker,
-/// hostile sender) would otherwise buffer without limit. The cap defaults to
-/// [`DEFAULT_MAX_FRAME_BYTES`] and is set with
-/// [`Av3aDepacketizer::with_max_frame_bytes`].
+/// hostile sender) would otherwise buffer without limit. The caller supplies
+/// the cap to [`Av3aDepacketizer::new`]; the frame length field
+/// `raw_frame_length` is 16 bits (T/AI 109.3 Annex A, Table A.4/A.6), so a
+/// conformant frame is at most 64 KiB plus its short header.
 #[derive(Debug, Clone)]
 pub struct Av3aDepacketizer {
     buf: Vec<u8>,
@@ -732,30 +733,10 @@ pub struct Av3aDepacketizer {
     discarding: bool,
 }
 
-impl Default for Av3aDepacketizer {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Default upper bound on one reassembled `aatf_frame()`.
-///
-/// The frame length field `raw_frame_length` is 16 bits (T/AI 109.3 Annex A,
-/// Table A.4/A.6), so a conformant frame is at most 64 KiB plus its short
-/// header; 1 MiB is a deliberately conservative cap that no conformant
-/// stream approaches.
-pub const DEFAULT_MAX_FRAME_BYTES: usize = 1 << 20;
-
 impl Av3aDepacketizer {
-    /// An empty reassembler with the [`DEFAULT_MAX_FRAME_BYTES`] cap.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::with_max_frame_bytes(DEFAULT_MAX_FRAME_BYTES)
-    }
-
     /// An empty reassembler that rejects frames larger than `max_frame_bytes`.
     #[must_use]
-    pub fn with_max_frame_bytes(max_frame_bytes: usize) -> Self {
+    pub fn new(max_frame_bytes: usize) -> Self {
         Self {
             buf: Vec::new(),
             max_frame_bytes,
@@ -969,6 +950,8 @@ impl Av3aFmtp {
 
 #[cfg(test)]
 mod tests {
+    const TEST_MAX_FRAME_BYTES: usize = 1 << 20;
+
     use super::*;
     use alloc::vec;
 
@@ -1237,7 +1220,7 @@ mod tests {
             parts.iter().map(|(_, m)| *m).collect::<Vec<_>>(),
             [false, false, true]
         );
-        let mut d = Av3aDepacketizer::new();
+        let mut d = Av3aDepacketizer::new(TEST_MAX_FRAME_BYTES);
         assert!(d.push(false, parts[0].0).unwrap().is_none());
         assert_eq!(d.buffered(), 100);
         assert!(d.push(false, parts[1].0).unwrap().is_none());
@@ -1378,7 +1361,7 @@ mod tests {
 
     #[test]
     fn depacketizer_caps_buffered_frame() {
-        let mut d = Av3aDepacketizer::with_max_frame_bytes(10);
+        let mut d = Av3aDepacketizer::new(10);
         assert!(d.push(false, &[0; 6]).unwrap().is_none());
         assert!(d.push(false, &[0; 4]).unwrap().is_none());
         assert!(
@@ -1396,13 +1379,6 @@ mod tests {
         // a frame exactly at the cap still completes, and the next one works
         assert_eq!(d.push(true, &[7; 10]).unwrap().unwrap().len(), 10);
         assert_eq!(d.push(true, &[1]).unwrap().unwrap(), [1]);
-        // the default cap applies to `new()`
-        let mut d = Av3aDepacketizer::new();
-        assert!(d.push(false, &vec![0u8; DEFAULT_MAX_FRAME_BYTES]).is_ok());
-        assert!(matches!(
-            &(d.push(false, &[0])),
-            Err(crate::error::Error::InvalidValue(..))
-        ));
         assert_eq!(Av3aFmtp::parse("").unwrap(), Av3aFmtp::default());
     }
 
@@ -1412,7 +1388,7 @@ mod tests {
     /// frame's marker, then resumes on the next frame.
     #[test]
     fn depacketizer_discards_the_tail_of_an_over_size_frame() {
-        let mut d = Av3aDepacketizer::with_max_frame_bytes(4);
+        let mut d = Av3aDepacketizer::new(4);
         // Frame A fragments: fits, then overflows at the third fragment.
         assert!(d.push(false, &[0; 2]).unwrap().is_none());
         assert!(d.push(false, &[0; 2]).unwrap().is_none());

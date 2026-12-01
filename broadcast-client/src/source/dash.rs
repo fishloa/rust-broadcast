@@ -198,6 +198,7 @@ pub(crate) struct DashSource {
     client: DashClient,
     mpd_url: Url,
     dash_config: dash_runtime::client::DashConfig,
+    max_retry_after: Duration,
     pull: PullLimits,
     output_bound: core::num::NonZeroUsize,
     body_limits: BodyLimits,
@@ -262,21 +263,27 @@ impl DashSource {
         conn_alloc: ConnAlloc,
         seed: u64,
     ) -> Result<Self, crate::Error> {
-        let mut pull = PullLimits::default();
-        pull.policy = config.variant_policy.clone();
-        pull.preferred_audio_language = config.preferred_audio_language.clone();
-        pull.limits = Limits::default();
-        pull.limits.max_bytes = config.max_manifest_bytes;
-        pull.max_segment_bytes = config.max_segment_bytes;
-        pull.max_inflight_segments = config.max_inflight_segments;
-        pull.max_segment_failures = config.max_segment_failures;
-        pull.max_init_failures = config.max_key_failures;
+        let mut limits = Limits::default();
+        limits.max_bytes = config.max_manifest_bytes;
+        let pull = PullLimits {
+            policy: config.variant_policy.clone(),
+            preferred_audio_language: config.preferred_audio_language.clone(),
+            limits,
+            isobmff_limits: config.isobmff_limits,
+            max_segment_bytes: config.max_segment_bytes,
+            max_inflight_segments: config.max_inflight_segments,
+            max_segment_failures: config.max_segment_failures,
+            max_init_failures: config.max_key_failures,
+        };
         let output_bound = config.output_bound()?;
         let client = DashClient::new(
-            dash_runtime::client::DashClientConfig::new(url.clone(), output_bound)
-                .with_dash(config.dash)
-                .with_damage_policy(config.damage_policy.clone())
-                .with_limits(pull.clone()),
+            dash_runtime::client::DashClientConfig::new(
+                url.clone(),
+                output_bound,
+                config.dash,
+                pull.clone(),
+            )
+            .with_damage_policy(config.damage_policy.clone()),
         );
         let backoff = Backoff::new(&config.backoff, seed)
             .map_err(|_| crate::Error::InvalidConfig(crate::error::ConfigField::Backoff))?;
@@ -284,6 +291,7 @@ impl DashSource {
             client,
             mpd_url: url.clone(),
             dash_config: config.dash,
+            max_retry_after: config.ts_http.max_retry_after,
             pull,
             output_bound,
             body_limits: BodyLimits {
@@ -308,7 +316,11 @@ impl DashSource {
                 duration_us(config.segment_inactivity_timeout),
                 conn_alloc,
             ),
-            stash: Stash::with_segment_budget(config.max_segment_bytes),
+            stash: Stash::with_segment_budget(
+                config.max_segment_bytes,
+                config.parked_segments,
+                config.max_parked_prefixes,
+            ),
             parked: Vec::new(),
             retries: BTreeMap::new(),
             read_paused: false,
@@ -458,10 +470,13 @@ impl DashSource {
         }
         self.reset_in_flight();
         let mut client = DashClient::new(
-            dash_runtime::client::DashClientConfig::new(self.mpd_url.clone(), self.output_bound)
-                .with_damage_policy(self.damage_policy.clone())
-                .with_dash(self.dash_config)
-                .with_limits(self.pull.clone()),
+            dash_runtime::client::DashClientConfig::new(
+                self.mpd_url.clone(),
+                self.output_bound,
+                self.dash_config,
+                self.pull.clone(),
+            )
+            .with_damage_policy(self.damage_policy.clone()),
         );
         if let Some((mono, unix)) = self.anchor {
             client.set_wall_clock(mono, unix);
@@ -606,7 +621,13 @@ impl DashSource {
             {
                 self.events.push_back(Event::Status(Status::NotFound));
             }
-            let ra = retry_after(status, headers, Timestamp::from_micros(now), wall);
+            let ra = retry_after(
+                status,
+                headers,
+                Timestamp::from_micros(now),
+                wall,
+                self.max_retry_after,
+            );
             self.retry_after = ra;
             inflight::record_refusal(
                 head,

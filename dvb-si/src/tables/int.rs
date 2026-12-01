@@ -383,7 +383,7 @@ impl Serialize for IntSection<'_> {
         }
 
         let crc_pos = len - CRC_LEN;
-        super::write_crc(buf, crc_pos);
+        broadcast_common::crc32_mpeg2::seal(buf, crc_pos)?;
         Ok(len)
     }
 }

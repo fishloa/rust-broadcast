@@ -1,7 +1,7 @@
 #![cfg(feature = "tokio")]
 //! The push drain must not turn a decode error into a clean EOF.
 
-use rtsp_runtime::{AsyncRtspClient, ClientSession, Error};
+use rtsp_runtime::{AsyncRtspClient, Error};
 use tokio::io::AsyncWriteExt;
 
 #[tokio::test]
@@ -9,7 +9,7 @@ async fn a_decode_error_swallowed_by_the_push_drain_still_surfaces_as_a_parse_er
     let (client_io, mut server_io) = tokio::io::duplex(64 * 1024);
     let mut client = AsyncRtspClient::from_stream(
         client_io,
-        rtsp_runtime::RtspClientIoConfig::default().with_session(ClientSession::default()),
+        crate::support::io_config().with_session(crate::support::session()),
     );
     // A message head that cannot be parsed at all: terminal, unlike junk
     // between interleaved frames, which is resynchronised over.

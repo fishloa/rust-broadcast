@@ -1,6 +1,6 @@
 use crate::support;
 
-use broadcast_client::{Config, Event};
+use broadcast_client::Event;
 use support::rtsp_host::{BASE_URL, Chunking, Host, MediaFixture, Server};
 
 use broadcast_common::stage::Timestamp;
@@ -19,7 +19,7 @@ fn play_with(
     poll_every_frame: bool,
     idle_poll_every: bool,
 ) -> Vec<(u32, i64, i64, u32)> {
-    let mut host = Host::new(BASE_URL, Config::default(), Server::new(sdp));
+    let mut host = Host::new(BASE_URL, test_harness::client::config(), Server::new(sdp));
     host.chunking = chunking;
     host.connect();
     let mut events = Vec::new();

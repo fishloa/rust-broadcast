@@ -5,7 +5,7 @@
 
 use crate::support::srt_peer::{Cipher, SrtPeer};
 use crate::support::srt_sim::{SrtSim, config_with_seed};
-use broadcast_client::{Config, ErrorKind, Event, Status};
+use broadcast_client::{ErrorKind, Event, Status};
 use srt_runtime::RejectionReason;
 
 use srt_runtime::packet::{
@@ -73,7 +73,7 @@ fn each_induction_rejection_reason_is_reported_by_name_and_retried_after_a_backo
     ] {
         let mut sim = SrtSim::open(
             URL,
-            config_with_seed(Config::default()),
+            config_with_seed(test_harness::client::config()),
             SrtPeer::new(Cipher::Clear, None, LATENCY_MS),
         );
         let (_, induction) = sim.from_session.first().expect("induction request").clone();

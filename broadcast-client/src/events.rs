@@ -113,11 +113,10 @@ broadcast_core::impl_spec_display!(StreamKind);
 /// [`Self::Unlimited`] means the session never paces a source: memory is then
 /// bounded only by the host's own buffering.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ReadAhead {
     /// No cap: the session never paces a source.
-    #[default]
     Unlimited,
     /// Stop pulling once media ahead of the playback position reaches either
     /// bound; at least one must be set.
@@ -597,6 +596,9 @@ pub enum ErrorKind {
     /// inputs are being dropped (the count is [`crate::Session::dropped_buffer_inputs`]); a log
     /// with drops no longer replays faithfully. Non-fatal, reported once per session.
     BufferInputsDropped,
+    /// The RTSP session could not be rebuilt for a reconnect because a bound in
+    /// [`Config::rtsp_limits`] is zero.
+    RtspLimitsInvalid,
     /// The session's damage policy refused a report: the session ended at it.
     /// The report itself was published as [`Event::Damage`] first, so the
     /// player has everything the policy stopped on.
@@ -824,6 +826,7 @@ impl ErrorKind {
             Self::SmoothManifest { .. } => "smooth_manifest",
             Self::RtmpStatus { .. } => "rtmp_status",
             Self::BufferInputsDropped => "buffer_inputs_dropped",
+            Self::RtspLimitsInvalid => "rtsp_limits_invalid",
             Self::DamageRefused => "damage_refused",
         }
     }
@@ -1260,115 +1263,6 @@ pub const AUDIO_TRACK_ID_OFFSET: u32 = 1000;
 /// Maximum length of a [`Event::ServerRefused`] reason string, in bytes (cut on a UTF-8
 /// character boundary).
 pub const MAX_SERVER_REFUSED_REASON_BYTES: usize = 256;
-/// Default maximum accepted manifest (playlist) body size.
-pub const DEFAULT_MAX_MANIFEST_BYTES: usize = 4 * 1024 * 1024;
-/// Default maximum redirects a single request may follow.
-pub const DEFAULT_MAX_REDIRECTS: u32 = 5;
-/// Default maximum accepted HLS media resource body size.
-pub const DEFAULT_MAX_SEGMENT_BYTES: usize = 64 * 1024 * 1024;
-/// Default per-request timeout for manifests (playlists).
-pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
-/// Default per-request timeout for HLS media resources.
-pub const DEFAULT_SEGMENT_TIMEOUT: Duration = Duration::from_secs(60);
-/// Default inactivity timeout of a media-class request, see
-/// [`Config::segment_inactivity_timeout`]. One 6 s target duration (the longest Apple
-/// recommends) plus the first-byte wait of a just-in-time packaging origin stays under it, while
-/// it is a sixth of [`DEFAULT_SEGMENT_TIMEOUT`] and half of [`DEFAULT_REQUEST_TIMEOUT`], so
-/// a stalled transfer is recovered long before the whole-request deadline.
-pub const DEFAULT_SEGMENT_INACTIVITY_TIMEOUT: Duration = Duration::from_secs(10);
-/// Default per-request timeout for HLS key requests.
-pub const DEFAULT_HLS_KEY_TIMEOUT: Duration = Duration::from_secs(20);
-/// Default maximum accepted HLS key response body size.
-pub const DEFAULT_MAX_KEY_BYTES: usize = 4096;
-
-const HLS_PENDING_BYTES: usize = 64 * 1024 * 1024;
-const HLS_PENDING_ERRORS: usize = 256;
-const HLS_INIT_SLOTS: usize = 64;
-const HLS_REPORTED_DIAGNOSTICS: usize = 4096;
-const HLS_RELOAD_WAIT: Duration = Duration::from_secs(60);
-const HLS_DEMUX_FEED_BYTES: usize = 64 * 1024;
-
-/// The `hls-runtime` bounds [`Config::default`] carries (the values the engine fixed before they
-/// became the caller's).
-pub const DEFAULT_HLS_BOUNDS: hls_runtime::client::ClientBounds =
-    hls_runtime::client::ClientBounds {
-        max_pending_keyed_bytes: HLS_PENDING_BYTES,
-        max_pending_demux_bytes: HLS_PENDING_BYTES,
-        max_pending_errors: HLS_PENDING_ERRORS,
-        max_init_slots: HLS_INIT_SLOTS,
-        max_init_bytes: HLS_PENDING_BYTES,
-        max_reported_diagnostics: HLS_REPORTED_DIAGNOSTICS,
-        max_reload_wait: HLS_RELOAD_WAIT,
-        reload_divisor: core::num::NonZeroU32::MIN.saturating_add(1),
-        demux_feed_bytes: core::num::NonZeroUsize::MIN.saturating_add(HLS_DEMUX_FEED_BYTES - 1),
-    };
-/// Default number of consecutive key/decrypt failures before the session gives up.
-pub const DEFAULT_MAX_KEY_FAILURES: u32 = 8;
-/// Default number of consecutive failures of one HLS segment before it is given up on, see
-/// [`Config::max_segment_failures`].
-pub const DEFAULT_MAX_SEGMENT_FAILURES: u32 = 8;
-/// Default HLS retry backoff schedule, per attempt.
-pub const DEFAULT_BACKOFF_STEPS: [Duration; 3] = [
-    Duration::from_secs(2),
-    Duration::from_secs(4),
-    Duration::from_secs(8),
-];
-/// Default HLS retry backoff once the schedule is exhausted.
-pub const DEFAULT_BACKOFF_CAP: Duration = Duration::from_secs(10);
-/// Default healthy-connection span, see [`Config::healthy_connection`]: half a minute, long
-/// enough that a peer connecting and dropping a second later keeps climbing its retry series.
-pub const DEFAULT_HEALTHY_CONNECTION: Duration = Duration::from_secs(30);
-/// Default cap on simultaneously outstanding HLS segment and part requests, see
-/// [`Config::max_inflight_segments`].
-pub const DEFAULT_MAX_INFLIGHT_SEGMENTS: usize = 4;
-/// Default cap on input bytes the initial-tracks hold may buffer, see
-/// [`Config::tracks_hold_max_input_bytes`].
-pub const DEFAULT_TRACKS_HOLD_MAX_INPUT_BYTES: usize = 4 * 1024 * 1024;
-/// Default cap on media time the initial-tracks hold may buffer, see
-/// [`Config::tracks_hold_max_media`].
-pub const DEFAULT_TRACKS_HOLD_MAX_MEDIA: Duration = Duration::from_secs(1);
-/// Default cap on session-clock time the initial-tracks hold may last, see
-/// [`Config::tracks_hold_max_wall`].
-pub const DEFAULT_TRACKS_HOLD_MAX_WALL: Duration = Duration::from_secs(1);
-/// Default input bytes without a stream resolving after which the initial-tracks hold gives up,
-/// see [`Config::tracks_hold_quiet_input_bytes`].
-pub const DEFAULT_TRACKS_HOLD_QUIET_INPUT_BYTES: usize = 512 * 1024;
-/// Default longest a live TS `Start` waits, after the first media, for a PMT-declared audio or
-/// video stream that has no track yet, see [`Config::start_pending_track_wait`].
-/// A live mux sends audio up to about a second behind video and the audio codec config resolves
-/// only with its first frame: the zenith-tv trace (hold released on the wall backstop, audio
-/// announced about 1.3 s after the first media) started on video alone and paused 100 ms later.
-/// Measured resolution gaps on the committed captures are 0.16 s to 0.48 s of media, so 1.5 s
-/// covers a skew three times the worst measured and is shorter than the 1.8 s default start
-/// lead, which a declared but never delivering audio PID waits out anyway.
-pub const DEFAULT_START_PENDING_TRACK_WAIT: Duration = Duration::from_millis(1_500);
-/// Default cap on the wait above, see
-/// [`Config::start_pending_track_hard_cap`].
-pub const DEFAULT_START_PENDING_TRACK_HARD_CAP: Duration = Duration::from_secs(4);
-
-/// The [`Config::max_reorder_ahead`] [`Config::default`] carries.
-pub const DEFAULT_MAX_REORDER_AHEAD: usize = 1024;
-
-/// The [`Config::max_reported_notices`] [`Config::default`] carries.
-pub const DEFAULT_MAX_REPORTED_NOTICES: usize = 1024;
-/// Default cap on events queued for the host, see [`Config::max_queued_events`].
-pub const DEFAULT_MAX_QUEUED_EVENTS: usize = 100_000;
-/// Default cap on the sample bytes queued for the host, see [`Config::max_queued_bytes`].
-pub const DEFAULT_MAX_QUEUED_BYTES: usize = 256 * 1024 * 1024;
-
-/// Default cap on recorded buffering inputs, see [`Config::max_recorded_buffer_inputs`].
-pub const DEFAULT_MAX_RECORDED_BUFFER_INPUTS: usize = 1_000_000;
-
-/// Default cookie and challenge bounds, see [`Config::auth_limits`]: the 4096-byte cookie and
-/// 50 cookies per origin RFC 6265 §6.1 asks a user agent to support, a 1024-byte path, a 16 KiB
-/// `Cookie` header and 16 challenges per response.
-pub const DEFAULT_AUTH_LIMITS: broadcast_auth::AuthLimits = broadcast_auth::AuthLimits {
-    max_cookie_bytes: 4096,
-    max_cookies: 50,
-    max_path_bytes: 1024,
-    max_header_bytes: 16 * 1024,
-    max_challenges: 16,
-};
 
 /// Session configuration.
 #[derive(Clone, PartialEq)]
@@ -1415,6 +1309,28 @@ pub struct Config {
     /// HLS pull: the memory and pacing bounds of the `hls-runtime` engine (pending key and demux
     /// bytes, error queue, init slots and size, diagnostic memory, reload cadence, demux piece).
     pub hls_bounds: hls_runtime::client::ClientBounds,
+    /// HLS, DASH and Smooth pull: the ISO BMFF reader's hostile-input caps for every init and
+    /// segment body.
+    pub isobmff_limits: isobmff::Limits,
+    /// RTSP pull: the size, queue and keepalive bounds of the `rtsp-runtime` session.
+    pub rtsp_limits: rtsp_runtime::RtspLimits,
+    /// Most [`Event::Discontinuity`] and [`Event::AvSync`] values the event queue holds at once;
+    /// past it the oldest is dropped. Must be non-zero.
+    pub keep_lane_ceiling: usize,
+    /// How far out the session re-arms its wake when a deadline is already due on the current
+    /// poll, so the poll that fires it arms the next one instead of returning nothing forever.
+    /// Must be non-zero.
+    pub wake_tick: Duration,
+    /// Most replays of one request lineage a session signs without an `Authorization` header
+    /// (a challenge answered, a redirect followed): past it the connection fails.
+    pub max_unauthenticated_replays: u32,
+    /// HLS pull: most times one `advance` pass issues work at the same instant (a zero retry
+    /// delay releases its gate at once, so the loop must return to the caller between
+    /// attempts). Must be non-zero.
+    pub max_passes_per_instant: u32,
+    /// RTSP and RTP with an SDP: the most media sections played; further ones are reported as
+    /// skipped.
+    pub max_sdp_tracks: usize,
     /// Segment-pull sources: manifest request timeout; must be non-zero.
     pub request_timeout: Duration,
     /// Segment-pull sources: media resource request timeout; must be non-zero.
@@ -1552,6 +1468,12 @@ pub struct Config {
     /// timestamps run further ahead of its decode timestamps than this advances the run's end to
     /// the oldest held picture instead of holding more.
     pub max_reorder_ahead: usize,
+    /// Slack added above the start-pending waits before a silent track is declared gone.
+    pub track_silence_margin: Duration,
+    /// Most parked partial-body prefixes a segment source keeps for later resumes.
+    pub max_parked_prefixes: usize,
+    /// How many whole segment bodies the parked prefixes may hold together.
+    pub parked_segments: usize,
     /// Most distinct skipped or dropped tracks an HLS or DASH source remembers as already reported;
     /// when it fills the memory is cleared, so an old one is reported once more if it returns.
     pub max_reported_notices: usize,
@@ -1584,6 +1506,79 @@ pub struct Config {
 }
 
 impl Config {
+    /// A session configuration from the caller's groups: no number is the library's. Everything
+    /// not named here starts neutral (auto-detected source, no extra headers or cookies, no
+    /// preferred language, audio auto-selected, no input recording, no client certificate) and is
+    /// set through the public fields or the `with_*` methods.
+    #[must_use]
+    pub fn new(
+        limits: crate::bounds::SessionLimits,
+        timings: crate::bounds::SessionTimings,
+        retry: crate::bounds::RetryBounds,
+        engines: crate::bounds::EngineBounds,
+        sources: crate::bounds::SourceTuning,
+        buffer: buffering_runtime::ControllerConfig,
+    ) -> Self {
+        Self {
+            kind: SourceKind::Auto,
+            damage_policy: broadcast_core::damage::DamagePolicy::new(),
+            ts_http: sources.ts_http,
+            max_redirects: limits.max_redirects,
+            extra_headers: Vec::new(),
+            initial_cookies: Vec::new(),
+            auth_limits: engines.auth_limits,
+            buffer,
+            playout: sources.playout,
+            variant_policy: hls_runtime::client::VariantPolicy::default(),
+            max_manifest_bytes: limits.max_manifest_bytes,
+            max_segment_bytes: limits.max_segment_bytes,
+            hls_limits: engines.hls_limits,
+            hls_bounds: engines.hls_bounds,
+            isobmff_limits: engines.isobmff_limits,
+            rtsp_limits: engines.rtsp_limits,
+            keep_lane_ceiling: limits.keep_lane_ceiling,
+            wake_tick: timings.wake_tick,
+            max_unauthenticated_replays: retry.max_unauthenticated_replays,
+            max_passes_per_instant: retry.max_passes_per_instant,
+            max_sdp_tracks: limits.max_sdp_tracks,
+            request_timeout: timings.request_timeout,
+            segment_timeout: timings.segment_timeout,
+            segment_inactivity_timeout: timings.segment_inactivity_timeout,
+            backoff: retry.backoff,
+            healthy_connection: retry.healthy_connection,
+            max_inflight_segments: limits.max_inflight_segments,
+            hls_key_timeout: timings.hls_key_timeout,
+            max_key_bytes: limits.max_key_bytes,
+            max_key_failures: retry.max_key_failures,
+            max_segment_failures: retry.max_segment_failures,
+            preferred_audio_language: None,
+            auto_select_audio: true,
+            max_queued_events: limits.max_queued_events,
+            max_queued_bytes: limits.max_queued_bytes,
+            record_buffer_inputs: false,
+            max_recorded_buffer_inputs: limits.max_recorded_buffer_inputs,
+            timeline_jump: engines.timeline_jump,
+            tracks_hold_max_input_bytes: limits.tracks_hold_max_input_bytes,
+            tracks_hold_quiet_input_bytes: limits.tracks_hold_quiet_input_bytes,
+            tracks_hold_max_media: timings.tracks_hold_max_media,
+            tracks_hold_max_wall: timings.tracks_hold_max_wall,
+            start_pending_track_wait: timings.start_pending_track_wait,
+            start_pending_track_hard_cap: timings.start_pending_track_hard_cap,
+            max_reorder_ahead: limits.max_reorder_ahead,
+            track_silence_margin: timings.track_silence_margin,
+            max_parked_prefixes: limits.max_parked_prefixes,
+            parked_segments: limits.parked_segments,
+            max_reported_notices: limits.max_reported_notices,
+            dash: sources.dash,
+            udp: sources.udp,
+            srt: sources.srt,
+            client_identity: None,
+            client_identity_scope: crate::identity::ClientIdentityScope::default(),
+            preemptive_basic: false,
+            utc_timing_credentials: true,
+        }
+    }
+
     /// A relay configuration: the host forwards samples as they are demuxed and never plays
     /// them, so there is no start-pending wait and no timeline-jump screening that would drop
     /// samples. The initial-tracks hold stays: it is what coalesces a live multiplex's first
@@ -1592,12 +1587,12 @@ impl Config {
     /// relay ignores them. Each [`TrackSpec`] keeps its `program_number`, so a multi-programme
     /// stream splits per programme.
     #[must_use]
-    pub fn relay() -> Self {
+    pub fn into_relay(self) -> Self {
         Self {
             start_pending_track_wait: Duration::ZERO,
             start_pending_track_hard_cap: Duration::ZERO,
             timeline_jump: None,
-            ..Self::default()
+            ..self
         }
     }
 
@@ -1675,6 +1670,7 @@ impl Config {
             self.buffer,
             self.start_pending_track_wait,
             self.start_pending_track_hard_cap,
+            self.track_silence_margin,
         )
     }
 
@@ -1704,6 +1700,18 @@ impl Config {
         }
         if self.max_queued_bytes == 0 {
             return invalid(ConfigField::MaxQueuedBytes);
+        }
+        if self.rtsp_limits.validate().is_err() {
+            return invalid(ConfigField::RtspLimits);
+        }
+        if self.keep_lane_ceiling == 0 {
+            return invalid(ConfigField::KeepLaneCeiling);
+        }
+        if self.wake_tick.is_zero() {
+            return invalid(ConfigField::WakeTick);
+        }
+        if self.max_passes_per_instant == 0 {
+            return invalid(ConfigField::MaxPassesPerInstant);
         }
         match self.ts_http.read_ahead {
             ReadAhead::Unlimited => {}
@@ -1788,62 +1796,6 @@ fn dash_field(name: &str) -> crate::error::ConfigField {
         "early_retry" => ConfigField::DashEarlyRetry,
         "min_mpd_refresh" => ConfigField::DashMinMpdRefresh,
         _ => ConfigField::Dash,
-    }
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            kind: SourceKind::Auto,
-            damage_policy: broadcast_core::damage::DamagePolicy::new(),
-            ts_http: crate::tshttp::TsHttpConfig::default(),
-            max_redirects: DEFAULT_MAX_REDIRECTS,
-            extra_headers: Vec::new(),
-            initial_cookies: Vec::new(),
-            auth_limits: DEFAULT_AUTH_LIMITS,
-            buffer: buffering_runtime::ControllerConfig::default(),
-            playout: crate::playout::PlayoutConfig::default(),
-            variant_policy: hls_runtime::client::VariantPolicy::default(),
-            max_manifest_bytes: DEFAULT_MAX_MANIFEST_BYTES,
-            max_segment_bytes: DEFAULT_MAX_SEGMENT_BYTES,
-            hls_limits: broadcast_hls::limits::Limits::default(),
-            hls_bounds: DEFAULT_HLS_BOUNDS,
-            request_timeout: DEFAULT_REQUEST_TIMEOUT,
-            segment_timeout: DEFAULT_SEGMENT_TIMEOUT,
-            segment_inactivity_timeout: DEFAULT_SEGMENT_INACTIVITY_TIMEOUT,
-            backoff: BackoffSteps {
-                steps: DEFAULT_BACKOFF_STEPS.to_vec(),
-                cap: DEFAULT_BACKOFF_CAP,
-            },
-            healthy_connection: DEFAULT_HEALTHY_CONNECTION,
-            max_inflight_segments: DEFAULT_MAX_INFLIGHT_SEGMENTS,
-            hls_key_timeout: DEFAULT_HLS_KEY_TIMEOUT,
-            max_key_bytes: DEFAULT_MAX_KEY_BYTES,
-            max_key_failures: DEFAULT_MAX_KEY_FAILURES,
-            max_segment_failures: DEFAULT_MAX_SEGMENT_FAILURES,
-            preferred_audio_language: None,
-            auto_select_audio: true,
-            max_queued_events: DEFAULT_MAX_QUEUED_EVENTS,
-            max_queued_bytes: DEFAULT_MAX_QUEUED_BYTES,
-            record_buffer_inputs: false,
-            max_recorded_buffer_inputs: DEFAULT_MAX_RECORDED_BUFFER_INPUTS,
-            timeline_jump: Some(transmux::TimelineJumpConfig::default()),
-            tracks_hold_max_input_bytes: DEFAULT_TRACKS_HOLD_MAX_INPUT_BYTES,
-            tracks_hold_quiet_input_bytes: DEFAULT_TRACKS_HOLD_QUIET_INPUT_BYTES,
-            tracks_hold_max_media: Some(DEFAULT_TRACKS_HOLD_MAX_MEDIA),
-            tracks_hold_max_wall: Some(DEFAULT_TRACKS_HOLD_MAX_WALL),
-            start_pending_track_wait: DEFAULT_START_PENDING_TRACK_WAIT,
-            start_pending_track_hard_cap: DEFAULT_START_PENDING_TRACK_HARD_CAP,
-            max_reorder_ahead: DEFAULT_MAX_REORDER_AHEAD,
-            max_reported_notices: DEFAULT_MAX_REPORTED_NOTICES,
-            dash: DashConfig::default(),
-            udp: crate::udp::UdpConfig::default(),
-            srt: crate::srt::SrtCallerConfig::default(),
-            client_identity: None,
-            client_identity_scope: crate::identity::ClientIdentityScope::default(),
-            preemptive_basic: false,
-            utc_timing_credentials: true,
-        }
     }
 }
 

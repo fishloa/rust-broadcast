@@ -245,7 +245,7 @@ struct Reconnected {
 
 fn lower_base_reconnect(from_chunk: usize) -> Option<Reconnected> {
     let bytes = support::read_tf1_bytes()?;
-    let mut h = LiveHost::open(Config::default())?;
+    let mut h = LiveHost::open(test_harness::client::config())?;
     let end = h.stream(&bytes[..1_500 * CHUNK], 0);
     h.ticks_until(end);
     let mark = h.marker();
@@ -356,7 +356,7 @@ fn a_reconnect_mid_gop_drops_video_until_a_random_access_point() {
 }
 
 fn reconnect_with(first: &[u8], second: &[u8], idle_us: u64) -> Option<Reconnected> {
-    let mut h = LiveHost::open(Config::default())?;
+    let mut h = LiveHost::open(test_harness::client::config())?;
     let end = h.stream(first, 0);
     h.ticks_until(end + idle_us);
     let mark = h.marker();
@@ -505,7 +505,7 @@ fn a_looped_small_finite_ts_is_not_paused_by_the_hosts_stale_position() {
 }
 
 fn finite_loop(file: &[u8]) {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.record_buffer_inputs = true;
     let mut session = Session::open(Url::parse(URL).unwrap(), config, ts(0)).unwrap();
     let conn = request_conn(&mut session, 0);
@@ -579,7 +579,7 @@ const LOW_BASE_TICKS: i64 = 60 * 90_000;
 const NEGATIVE_JUMP_EXTRA_TICKS: i64 = 10 * 90_000;
 
 fn first_video_pts(bytes: &[u8]) -> i64 {
-    let mut h = LiveHost::open(Config::default())
+    let mut h = LiveHost::open(test_harness::client::config())
         .expect("private tf1 headers present once its bytes were read");
     h.stream(&bytes[..CHUNK * 400], 0);
     h.video_samples_since(0)[0].1
@@ -603,7 +603,7 @@ fn negative_timeline_stream() -> Option<(Vec<u8>, usize)> {
 #[test]
 fn a_jump_to_a_negative_unrolled_timeline_keeps_the_controller_fed() {
     let (stream, _) = skip_none!(negative_timeline_stream());
-    let mut h = skip_none!(LiveHost::open(Config::default()));
+    let mut h = skip_none!(LiveHost::open(test_harness::client::config()));
     let end = h.stream(&stream, 0);
     h.tail(end);
     let d = h
@@ -675,7 +675,7 @@ fn no_old_timeline_audio_follows_a_detected_jump() {
     let starts = pes_starts(&bytes, Shift::Video);
     let from = starts[starts.len() / 2];
     let shifted = shift_pes(&bytes, from, JUMP_SECONDS * 90_000, Shift::Both);
-    let mut h = skip_none!(LiveHost::open(Config::default()));
+    let mut h = skip_none!(LiveHost::open(test_harness::client::config()));
     let end = h.stream(&shifted, 0);
     h.tail(end);
     let d = h

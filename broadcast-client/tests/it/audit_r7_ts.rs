@@ -4,10 +4,10 @@
 use std::time::Duration;
 
 use crate::support;
-use broadcast_client::events::DEFAULT_START_PENDING_TRACK_WAIT;
-use broadcast_client::{BufferEvent, Config, Event};
+use broadcast_client::{BufferEvent, Event};
 use support::ts_host::Host;
 use support::ts_pmt::{Es, find, rewrite};
+use test_harness::client::DEFAULT_START_PENDING_TRACK_WAIT;
 
 const FIXTURE: &str = "ts/h264-aac-40s.ts";
 const CHUNK: usize = 4 * TS_PACKET;
@@ -24,7 +24,7 @@ fn pid_of(p: &[u8]) -> u16 {
 }
 
 fn run(bytes: &[u8]) -> Option<u64> {
-    let mut host = Host::open(Config::default());
+    let mut host = Host::open(test_harness::client::config());
     let mut at = None;
     for part in bytes[..bytes.len() / TS_PACKET * TS_PACKET].chunks(CHUNK) {
         host.feed_playing(part, CHUNK);

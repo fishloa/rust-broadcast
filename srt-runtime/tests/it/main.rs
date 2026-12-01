@@ -51,3 +51,44 @@ fn without_tlpktdrop() -> srt_runtime::handshake_sm::HandshakeConfig {
     let flags = HandshakeExtensionMessageFlags(config.flags.0 & !HS_MSG_FLAG_TLPKTDROP);
     config.with_flags(flags)
 }
+
+#[cfg(feature = "tokio")]
+mod io_support {
+    use core::time::Duration;
+
+    use broadcast_common::timeouts::Timeouts;
+    use srt_runtime::io::{IoConfig, ListenerLimits, SrtSocketConfig};
+    use srt_runtime::link::LinkCadence;
+
+    pub const SRT_TIMEOUTS: Timeouts = Timeouts::new(
+        Duration::from_secs(10),
+        Duration::from_secs(5),
+        Duration::from_secs(5),
+        Duration::from_secs(5),
+    );
+
+    pub const CADENCE: LinkCadence = LinkCadence {
+        handshake_retransmit: Duration::from_millis(250),
+        keepalive: Duration::from_secs(1),
+        km_resend: Duration::from_millis(500),
+        kmreq_min_interval: Duration::from_millis(100),
+    };
+
+    pub const LISTENER: ListenerLimits = ListenerLimits {
+        max_pending: 1024,
+        pending_tick: Duration::from_millis(100),
+        cookie_key_rotation: Duration::from_secs(60),
+        recent_accept_ttl: Duration::from_secs(10),
+    };
+
+    pub fn io_config() -> IoConfig {
+        IoConfig::new(1500, SRT_TIMEOUTS, CADENCE, LISTENER)
+    }
+
+    pub fn socket_config() -> SrtSocketConfig {
+        SrtSocketConfig::new(
+            srt_runtime::handshake_sm::HandshakeConfig::default(),
+            io_config(),
+        )
+    }
+}

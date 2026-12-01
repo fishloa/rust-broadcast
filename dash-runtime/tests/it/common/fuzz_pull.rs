@@ -10,7 +10,7 @@ const CAP_SHIFT: u32 = 2;
 const CAP_MASK: u8 = 0b11;
 
 pub fn pull_limits(flags: u8) -> PullLimits {
-    let mut limits = PullLimits::default();
+    let mut limits = test_harness::dash::pull_limits();
     limits.max_inflight_segments = usize::from(flags & WINDOW_MASK) + 1;
     let cap = CAPS[usize::from((flags >> CAP_SHIFT) & CAP_MASK)];
     limits.max_segment_failures = cap;

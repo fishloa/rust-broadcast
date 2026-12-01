@@ -128,7 +128,11 @@ impl PushTransport for SrtTransport {
         if let Some(latency) = srt_url.latency {
             srt_config.latency = latency;
         }
-        let socket = SrtSocket::connect(addr, SrtSocketConfig::new(srt_config)).await?;
+        let socket = SrtSocket::connect(
+            addr,
+            SrtSocketConfig::new(srt_config, crate::source::srt::io_config()),
+        )
+        .await?;
         Ok(Self {
             socket: Some(socket),
             ts_mux: crate::push::TsPushMux::new(),
@@ -260,9 +264,12 @@ mod tests {
         let received_for_task = Arc::clone(&received);
 
         let listener_addr = "127.0.0.1:0".parse::<std::net::SocketAddr>().unwrap();
-        let mut listener = SrtListener::bind(listener_addr, SrtSocketConfig::default())
-            .await
-            .expect("bind");
+        let mut listener = SrtListener::bind(
+            listener_addr,
+            SrtSocketConfig::new(HandshakeConfig::default(), crate::source::srt::io_config()),
+        )
+        .await
+        .expect("bind");
         let bound = listener.local_addr().expect("local addr");
 
         let server = tokio::spawn(async move {
@@ -407,7 +414,7 @@ mod tests {
             "127.0.0.1:0"
                 .parse::<std::net::SocketAddr>()
                 .expect("loopback addr"),
-            SrtSocketConfig::default(),
+            SrtSocketConfig::new(HandshakeConfig::default(), crate::source::srt::io_config()),
         )
         .await
         .expect("bind");

@@ -2,18 +2,21 @@
 
 use std::time::Duration;
 
-use srt_runtime::io::{IoConfig, SrtListener, SrtSocket, SrtSocketConfig};
+use srt_runtime::io::{SrtListener, SrtSocket};
 
 /// A non-default `max_datagram` is honoured end to end, and `recv` hands out `Bytes`.
 #[tokio::test]
 async fn a_custom_max_datagram_connection_round_trips_a_payload() {
-    let io = IoConfig::default().with_max_datagram(9000); // jumbo-frame path
-    let mut listener = SrtListener::bind("127.0.0.1:0", SrtSocketConfig::default().with_io(io))
-        .await
-        .unwrap();
+    let io = crate::io_support::io_config().with_max_datagram(9000); // jumbo-frame path
+    let mut listener = SrtListener::bind(
+        "127.0.0.1:0",
+        crate::io_support::socket_config().with_io(io),
+    )
+    .await
+    .unwrap();
     let addr = listener.local_addr().unwrap();
     let accept = tokio::spawn(async move { listener.accept().await.map(|s| (listener, s)) });
-    let mut caller = SrtSocket::connect(addr, SrtSocketConfig::default().with_io(io))
+    let mut caller = SrtSocket::connect(addr, crate::io_support::socket_config().with_io(io))
         .await
         .unwrap();
     let (_listener, mut accepted) = tokio::time::timeout(Duration::from_secs(10), accept)

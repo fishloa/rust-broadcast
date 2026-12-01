@@ -45,6 +45,8 @@ fn origin(trunk: &Arc<Trunk>, window: usize) -> HlsOrigin {
         nz(window),
         7,
         16,
+        test_harness::isobmff_limits(),
+        8,
     ))
     .expect("origin builds")
 }
@@ -143,6 +145,8 @@ fn average_bandwidth_is_omitted_when_nothing_is_measurable() {
             nz(4),
             7,
             16,
+            test_harness::isobmff_limits(),
+            8,
         )
         .with_declared_bandwidth_bps(5_000_000),
     )

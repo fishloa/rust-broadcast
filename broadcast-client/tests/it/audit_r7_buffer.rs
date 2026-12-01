@@ -75,15 +75,19 @@ fn start_times(bytes: &[u8], cfg: Config, ticks: Ticks) -> Vec<u64> {
 
 #[test]
 fn start_needs_at_least_one_playback_position_call() {
-    let starts = start_times(&skip_none!(rai()), Config::default(), Ticks::Never);
+    let starts = start_times(
+        &skip_none!(rai()),
+        test_harness::client::config(),
+        Ticks::Never,
+    );
     assert!(starts.is_empty(), "{starts:?}");
 }
 
 #[test]
 fn start_fires_with_sparse_ticks_just_later_than_with_every_tick() {
     let bytes = without(&skip_none!(rai()), AUDIO_PID);
-    let sparse = start_times(&bytes, Config::default(), Ticks::IdleOnly);
-    let every = start_times(&bytes, Config::default(), Ticks::EveryChunk);
+    let sparse = start_times(&bytes, test_harness::client::config(), Ticks::IdleOnly);
+    let every = start_times(&bytes, test_harness::client::config(), Ticks::EveryChunk);
     eprintln!("{sparse:?} {every:?}");
     assert_eq!(sparse.len(), 1);
     assert_eq!(every.len(), 1);
@@ -92,6 +96,10 @@ fn start_fires_with_sparse_ticks_just_later_than_with_every_tick() {
 
 #[test]
 fn start_fires_with_sparse_ticks_on_a_complete_stream() {
-    let starts = start_times(&skip_none!(rai()), Config::default(), Ticks::IdleOnly);
+    let starts = start_times(
+        &skip_none!(rai()),
+        test_harness::client::config(),
+        Ticks::IdleOnly,
+    );
     assert_eq!(starts.len(), 1, "{starts:?}");
 }

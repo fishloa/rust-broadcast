@@ -2,7 +2,7 @@ use crate::support;
 
 use std::collections::BTreeMap;
 
-use broadcast_client::{AvSync, Config, Event};
+use broadcast_client::{AvSync, Event};
 use std::path::PathBuf;
 use std::process::Command;
 use support::rtsp_host::{
@@ -210,7 +210,7 @@ fn run_scenario(
     let lanes = lanes(fixture);
     let mut server = Server::new(&fixture.sdp);
     server.rtp_info = rtp_info_skew.map(|skew| rtp_info_header(&lanes, skew));
-    let mut host = Host::new(BASE_URL, Config::default(), server);
+    let mut host = Host::new(BASE_URL, test_harness::client::config(), server);
     host.connect();
     let longest = lanes.iter().map(|l| l.frames.len()).max().unwrap_or(0);
     let first_video_au_end = lanes

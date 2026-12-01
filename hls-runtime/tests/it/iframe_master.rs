@@ -47,6 +47,8 @@ fn origin_fmp4(cap: usize) -> (Arc<Trunk>, HlsOrigin, SegmentWriter) {
             nz(3),
             7,
             16,
+            test_harness::isobmff_limits(),
+            8,
         )
         .with_low_latency(Duration::from_millis(500))
         .with_declared_bandwidth_bps(5_000_000),
@@ -183,6 +185,8 @@ fn iframe_master_audio_only_omitted() {
             nz(3),
             7,
             16,
+            test_harness::isobmff_limits(),
+            8,
         )
         .with_declared_bandwidth_bps(5_000_000),
     )

@@ -122,7 +122,7 @@ impl Serialize for GreenAccessUnitSection<'_> {
         buf[p..p + PTS_FIELD_LEN].copy_from_slice(&pack_marked(pts, PTS_PREFIX));
         let start = MIN_HEADER_LEN + PTS_FIELD_LEN;
         buf[start..start + self.green_au.len()].copy_from_slice(self.green_au);
-        super::write_crc(buf, len - CRC_LEN);
+        broadcast_common::crc32_mpeg2::seal(buf, len - CRC_LEN)?;
         Ok(len)
     }
 }

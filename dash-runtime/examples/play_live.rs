@@ -17,15 +17,15 @@
 //! cargo run -p dash-runtime --example play_live -- --skew-ms 1500
 //! ```
 
+mod support;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 
 use broadcast_common::bounded::{Limit, read_file_bounded};
 use broadcast_common::stage::Timestamp;
 use dash_runtime::address::{PlanOptions, plan_representation};
-use dash_runtime::client::{
-    Action, DashClient, DashConfig, Error, Failure, FailureClass, Output, PullLimits, ResourceId,
-};
+use dash_runtime::client::{Action, DashClient, Error, Failure, FailureClass, Output, ResourceId};
 use dash_runtime::mpd::Mpd;
 use dash_runtime::selection::RepRef;
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
@@ -163,11 +163,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let avail = availability(&mpd, &url);
     let true_start = publish + START_AFTER_PUBLISH_US;
 
-    let mut client = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(url.clone(), core::num::NonZeroUsize::MAX)
-            .with_dash(DashConfig::default())
-            .with_limits(PullLimits::default()),
-    );
+    let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
+        url.clone(),
+        core::num::NonZeroUsize::MAX,
+        support::dash_config(),
+        support::pull_limits(),
+    ));
     let host_unix = |elapsed: u64| {
         let unix = true_start + i64::try_from(elapsed).unwrap_or(0) + args.skew_ms * 1_000;
         jiff::Timestamp::from_microsecond(unix).unwrap_or(jiff::Timestamp::UNIX_EPOCH)

@@ -19,6 +19,7 @@ fn master_emits_selection_then_fetches_chosen_variant_playlist() {
         test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
+        test_harness::isobmff_limits(),
     ));
     let bytes = test_fixtures::read("hls/real/bipbop-ts/master.m3u8");
     client.on_playlist(&bytes).expect("master parses");
@@ -116,6 +117,7 @@ fn selection_policy_table() {
                 test_harness::collect::ts_limits(),
                 crate::client_bounds::limits(),
                 crate::client_bounds::bounds(),
+                test_harness::isobmff_limits(),
             )
             .with_variant_policy(policy),
         );
@@ -164,6 +166,7 @@ fn master_exposes_audio_renditions_with_resolved_urls() {
         test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
+        test_harness::isobmff_limits(),
     ));
     let Some(bytes) = test_fixtures::require_bytes(
         "hls/spec/9.6-multivariant-alternative-audio.m3u8",
@@ -219,6 +222,7 @@ fn relative_and_absolute_variant_uris_resolve_against_master_url() {
         test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
+        test_harness::isobmff_limits(),
     ));
     let bytes = test_fixtures::read("hls/real/bipbop-ts/master.m3u8");
     client.on_playlist(&bytes).expect("master parses");
@@ -238,6 +242,7 @@ fn relative_and_absolute_variant_uris_resolve_against_master_url() {
         test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
+        test_harness::isobmff_limits(),
     ));
     let Some(bytes) = test_fixtures::require_bytes(
         "hls/spec/9.4-multivariant-playlist.m3u8",
@@ -265,6 +270,7 @@ fn select_variant_switches_emits_discontinuity_and_repoints() {
         test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
+        test_harness::isobmff_limits(),
     ));
     let bytes = test_fixtures::read("hls/real/bipbop-ts/master.m3u8");
     client.on_playlist(&bytes).expect("master parses");
@@ -292,6 +298,7 @@ fn select_variant_out_of_range_and_before_master_error() {
         test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
+        test_harness::isobmff_limits(),
     ));
     assert!(matches!(
         client.select_variant(0),
@@ -305,6 +312,7 @@ fn select_variant_out_of_range_and_before_master_error() {
         test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
+        test_harness::isobmff_limits(),
     ));
     client.on_playlist(&bytes).expect("master parses");
     let _ = client.next_output();
@@ -322,6 +330,7 @@ fn media_playlist_input_unchanged() {
         test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
+        test_harness::isobmff_limits(),
     ));
     let Some(bytes) = test_fixtures::require_bytes(
         "hls/spec/9.1-simple-media-playlist.m3u8",
@@ -342,6 +351,7 @@ fn full_flow_master_to_samples() {
         test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
+        test_harness::isobmff_limits(),
     ));
     client
         .on_playlist(master_text.as_bytes())
@@ -407,6 +417,7 @@ fn a_master_playlist_with_no_usable_variant_is_an_error_not_a_panic() {
         test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
+        test_harness::isobmff_limits(),
     ));
     let master = b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=86000\nftp://elsewhere.example/v.m3u8\n";
     let err = client

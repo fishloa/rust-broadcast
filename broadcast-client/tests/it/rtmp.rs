@@ -2,9 +2,7 @@
 //! connect actions, FLV media equivalence with the direct demux, the status and error mapping, the
 //! policy timers and reconnects.
 
-use broadcast_client::{
-    Action, Config, Error, ErrorKind, Event, Session, SourceKind, StarveKind, Status,
-};
+use broadcast_client::{Action, Error, ErrorKind, Event, Session, SourceKind, StarveKind, Status};
 use broadcast_common::stage::Timestamp;
 use rtmp_runtime::message::UserControl;
 use test_harness::rtmp_play_peer::Seen;
@@ -53,7 +51,7 @@ fn the_first_action_is_a_tcp_connect_to_the_default_port() {
 fn rtmps_connects_with_tls_on_443_and_a_port_in_the_url_wins() {
     let mut s = Session::open(
         Url::parse("rtmps://origin.test/live/cam1").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -67,7 +65,7 @@ fn rtmps_connects_with_tls_on_443_and_a_port_in_the_url_wins() {
     ));
     let mut s = Session::open(
         Url::parse("rtmp://origin.test:1936/live/cam1").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -83,7 +81,12 @@ fn rtmps_connects_with_tls_on_443_and_a_port_in_the_url_wins() {
 
 #[test]
 fn auto_selects_rtmp_from_the_scheme() {
-    let mut s = Session::open(Url::parse(URL).unwrap(), Config::default(), ts(0)).unwrap();
+    let mut s = Session::open(
+        Url::parse(URL).unwrap(),
+        test_harness::client::config(),
+        ts(0),
+    )
+    .unwrap();
     assert!(matches!(s.poll(ts(0)), Some(Action::TcpConnect { .. })));
 }
 
@@ -154,7 +157,7 @@ fn app_stream_and_query_reach_the_server() {
 fn a_tc_url_keeps_a_non_default_port_and_brackets_an_ipv6_host() {
     let mut s = Session::open(
         Url::parse("rtmp://[::1]:1936/live/cam1").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();

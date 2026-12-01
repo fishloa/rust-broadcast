@@ -1,6 +1,7 @@
 pub(crate) mod client;
 mod config;
 pub mod events;
+pub(crate) mod notices;
 pub(crate) mod policy;
 
 pub(crate) use client::TsHttpClient;

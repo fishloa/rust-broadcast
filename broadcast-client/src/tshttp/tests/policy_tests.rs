@@ -1,5 +1,4 @@
 use super::TsHttpClient;
-use crate::tshttp::TsHttpConfig as Config;
 use crate::tshttp::{Action, Event, StarveKind};
 use broadcast_common::stage::Timestamp;
 use std::time::Duration;
@@ -11,7 +10,12 @@ fn ts(ms: u64) -> Timestamp {
 
 #[test]
 fn backoff_2_4_8_then_10_forever() {
-    let mut c = TsHttpClient::with_seed("u", Config::default(), ts(0), ts(0).as_millis());
+    let mut c = TsHttpClient::with_seed(
+        "u",
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     let _ = c.poll();
     let mut got = Vec::new();
     for _ in 0..6 {
@@ -44,7 +48,12 @@ fn backoff_2_4_8_then_10_forever() {
 
 #[test]
 fn played_then_ended_resets_attempt_counter() {
-    let mut c = TsHttpClient::with_seed("u", Config::default(), ts(0), ts(0).as_millis());
+    let mut c = TsHttpClient::with_seed(
+        "u",
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     let _ = c.poll();
     // fail twice
     c.on_error(ts(0));
@@ -91,7 +100,12 @@ fn played_then_ended_resets_attempt_counter() {
 
 #[test]
 fn server_closes_every_60s_no_stall_notice() {
-    let mut c = TsHttpClient::with_seed("u", Config::default(), ts(0), ts(0).as_millis());
+    let mut c = TsHttpClient::with_seed(
+        "u",
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     let _ = c.poll();
     for i in 0..10 {
         c.on_response(200, &[], ts(i * 60000));
@@ -115,7 +129,12 @@ fn server_closes_every_60s_no_stall_notice() {
 
 #[test]
 fn not_found_then_ok() {
-    let mut c = TsHttpClient::with_seed("u", Config::default(), ts(0), ts(0).as_millis());
+    let mut c = TsHttpClient::with_seed(
+        "u",
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     let _ = c.poll();
     c.on_response(404, &[], ts(0));
     assert!(matches!(c.poll_event(), Some(Event::NotFound)));
@@ -132,7 +151,12 @@ fn not_found_then_ok() {
 
 #[test]
 fn gone_410_is_not_found_event() {
-    let mut c = TsHttpClient::with_seed("u", Config::default(), ts(0), ts(0).as_millis());
+    let mut c = TsHttpClient::with_seed(
+        "u",
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     let _ = c.poll();
     c.on_response(410, &[], ts(0));
     assert!(matches!(c.poll_event(), Some(Event::NotFound)));
@@ -142,7 +166,12 @@ fn gone_410_is_not_found_event() {
 fn stall_notice_repeats_once_per_second_after_first() {
     static D: std::sync::LazyLock<Vec<u8>> =
         std::sync::LazyLock::new(|| test_fixtures::read("ts/h264-aac.ts"));
-    let mut c = TsHttpClient::with_seed("u", Config::default(), ts(0), ts(0).as_millis());
+    let mut c = TsHttpClient::with_seed(
+        "u",
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     let _ = c.poll();
     c.on_response(200, &[], ts(0));
     let _ = c.poll_event();
@@ -169,7 +198,12 @@ fn stall_notice_repeats_once_per_second_after_first() {
 
 #[test]
 fn callbacks_after_abort_are_ignored() {
-    let mut c = TsHttpClient::with_seed("u", Config::default(), ts(0), ts(0).as_millis());
+    let mut c = TsHttpClient::with_seed(
+        "u",
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     let _ = c.poll();
     c.on_response(200, &[], ts(0));
     let _ = c.poll_event();
@@ -186,7 +220,12 @@ fn callbacks_after_abort_are_ignored() {
 #[test]
 fn caller_reconnect_in_every_connected_state() {
     for phase in 0..3 {
-        let mut c = TsHttpClient::with_seed("u", Config::default(), ts(0), ts(0).as_millis());
+        let mut c = TsHttpClient::with_seed(
+            "u",
+            crate::test_support::ts_http_config(),
+            ts(0),
+            ts(0).as_millis(),
+        );
         let _ = c.poll();
         if phase >= 1 {
             c.on_response(200, &[], ts(0));
@@ -208,7 +247,12 @@ fn caller_reconnect_in_every_connected_state() {
 
 #[test]
 fn starved_data_vs_nodata_classified_separately() {
-    let mut c = TsHttpClient::with_seed("u", Config::default(), ts(0), ts(0).as_millis());
+    let mut c = TsHttpClient::with_seed(
+        "u",
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     let _ = c.poll();
     c.on_response(200, &[], ts(0));
     let _ = c.poll_event();
@@ -224,7 +268,12 @@ fn starved_data_vs_nodata_classified_separately() {
 
     static D: std::sync::LazyLock<Vec<u8>> =
         std::sync::LazyLock::new(|| test_fixtures::read("ts/h264-aac.ts"));
-    let mut c2 = TsHttpClient::with_seed("u", Config::default(), ts(0), ts(0).as_millis());
+    let mut c2 = TsHttpClient::with_seed(
+        "u",
+        crate::test_support::ts_http_config(),
+        ts(0),
+        ts(0).as_millis(),
+    );
     let _ = c2.poll();
     c2.on_response(200, &[], ts(0));
     let _ = c2.poll_event();
@@ -241,7 +290,7 @@ fn starved_data_vs_nodata_classified_separately() {
 
 #[test]
 fn config_overrides_change_every_timeout() {
-    let cfg = Config::default()
+    let cfg = crate::test_support::ts_http_config()
         .with_start_timeout(std::time::Duration::from_millis(7))
         .with_stall_notice(std::time::Duration::from_millis(3))
         .with_stall_reconnect(std::time::Duration::from_millis(9))

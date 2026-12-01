@@ -115,14 +115,14 @@ fn run(config: Config, drain: bool) -> Run {
 fn open_placeholder() -> Session {
     Session::open(
         Url::parse("http://placeholder/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap()
 }
 
 fn recording() -> Config {
-    let mut c = Config::default();
+    let mut c = test_harness::client::config();
     c.record_buffer_inputs = true;
     c.buffer.policy.initial = micros_as_duration(500_000);
     c
@@ -223,10 +223,15 @@ fn the_replay_seed_is_the_one_the_session_was_opened_with() {
         micros_as_duration(1_000_000),
     );
     let url = Url::parse("http://seed/live.ts").unwrap();
-    let seeded =
-        Session::open_with_memory(url.clone(), Config::default(), ts(0), Some(seed)).unwrap();
+    let seeded = Session::open_with_memory(
+        url.clone(),
+        test_harness::client::config(),
+        ts(0),
+        Some(seed),
+    )
+    .unwrap();
     assert_eq!(seeded.buffer_input_log_seed(), Some(seed));
-    let fresh = Session::open(url, Config::default(), ts(0)).unwrap();
+    let fresh = Session::open(url, test_harness::client::config(), ts(0)).unwrap();
     assert_eq!(fresh.buffer_input_log_seed(), None);
 }
 
@@ -256,7 +261,7 @@ fn a_full_queue_drops_counts_and_reports_once() {
 
 #[test]
 fn a_zero_cap_is_rejected() {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.max_recorded_buffer_inputs = 0;
     assert!(Session::open(Url::parse("http://h/live.ts").unwrap(), config, ts(0)).is_err());
 }

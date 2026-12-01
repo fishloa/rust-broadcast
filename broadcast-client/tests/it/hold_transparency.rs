@@ -54,7 +54,7 @@ fn corpus(mut paths: Vec<std::path::PathBuf>) -> Vec<(String, Vec<u8>)> {
 
 fn with_wall(w: Option<Duration>) -> Config {
     {
-        let mut new_config = Config::default();
+        let mut new_config = test_harness::client::config();
         new_config.tracks_hold_max_wall = w;
         new_config
     }

@@ -72,8 +72,11 @@ mod tests {
     #[test]
     fn a_config_builds_a_session_whose_ids_are_the_typed_values_it_draws() {
         let mut s = crate::ServerSession::new(
-            crate::RtspServerConfig::default()
-                .with_session_ids(crate::SessionIdSource::counter(0xABCD)),
+            crate::RtspServerConfig::new(
+                crate::test_support::limits(),
+                crate::test_support::timeouts(),
+            )
+            .with_session_ids(crate::SessionIdSource::counter(0xABCD)),
         )
         .expect("a fresh session");
         assert_eq!(s.session_id(), None, "no id exists before SETUP");

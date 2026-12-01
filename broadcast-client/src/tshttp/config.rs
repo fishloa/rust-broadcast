@@ -73,42 +73,24 @@ pub struct Config {
     /// the rate, never the number of attempts. A connection that played before it ended does not
     /// count, so a healthy stream that reconnects is never given up on.
     pub max_reconnect_attempts: Option<u32>,
+    /// Longest wait a `Retry-After` header is honoured for by every pull source; a larger value
+    /// is clamped to it.
+    pub max_retry_after: Duration,
+    /// Presentation time one queued read-ahead entry covers; consecutive samples in one slice
+    /// share an entry, so the queue is the read-ahead window divided by this.
+    pub read_ahead_slice: Duration,
+    /// Most entries the read-ahead queue holds, whatever the window.
+    pub max_read_ahead_slices: usize,
+    /// How long after the first stall notice the next one is due; the wait then grows by
+    /// [`Config::stall_notice_growth`] after each. Shared by every source that reports a stall
+    /// (TS-over-HTTP, RTMP and RTSP).
+    pub stall_notice_repeat: Duration,
+    /// The factor each repeat of a stall notice waits longer than the one before; at least 1.
+    pub stall_notice_growth: u32,
+    /// Most stall notices one RTSP poll emits when it runs late for several of them, at least 1.
+    /// TS-over-HTTP and RTMP emit one per poll.
+    pub max_stall_notices_per_poll: u32,
 }
-
-/// Bytes in one mebibyte.
-const MIB: usize = 1 << 20;
-
-/// Default [`Config::ts_demux`]: the values the TS demuxer used before they
-/// became the caller's.
-const DEFAULT_TS_DEMUX: TsDemuxLimits =
-    TsDemuxLimits::new(core::num::NonZeroUsize::MAX, 4 * MIB, usize::MAX, 4 * MIB);
-
-/// Default [`Config::rtp`]: the values the RTP depacketiser used before they
-/// became the caller's. A session replaces its loss-event cap with
-/// `Config::max_queued_events`, so the cap stated here is not used.
-const DEFAULT_RTP: RtpStreamLimits =
-    RtpStreamLimits::new(4 * MIB, 256, 16, core::num::NonZeroUsize::MAX);
-
-/// Default [`Config::rtp_align_held_samples`].
-const DEFAULT_RTP_ALIGN_HELD_SAMPLES: usize = 256;
-
-/// Smallest start timeout [`Config::with_timeouts`] produces.
-/// Default start timeout: how long a pull waits for the first byte.
-const DEFAULT_START_TIMEOUT: Duration = Duration::from_millis(15_000);
-/// Default stall notice: how long without progress before the stall event.
-const DEFAULT_STALL_NOTICE: Duration = Duration::from_millis(5_000);
-/// Default stall reconnect: how long a stalled pull waits before reconnecting.
-const DEFAULT_STALL_RECONNECT: Duration = Duration::from_secs(30);
-/// Default backoff steps.
-const DEFAULT_BACKOFF_STEPS: [Duration; 3] = [
-    Duration::from_millis(2_000),
-    Duration::from_millis(4_000),
-    Duration::from_millis(8_000),
-];
-/// Default backoff cap.
-const DEFAULT_BACKOFF_CAP: Duration = Duration::from_millis(10_000);
-/// Default minimum interval between reconnect attempts.
-const DEFAULT_MIN_RECONNECT_INTERVAL: Duration = Duration::from_millis(1_000);
 
 const MIN_START_TIMEOUT: Duration = Duration::from_millis(1);
 /// Smallest stall-reconnect threshold [`Config::with_timeouts`] produces; the
@@ -117,6 +99,36 @@ const MIN_STALL_RECONNECT: Duration = Duration::from_millis(2);
 const STALL_NOTICE_DIVISOR: u32 = 2;
 
 impl Config {
+    /// A configuration from the caller's spans, bounds and read-ahead limit; damage is reported
+    /// and reconnects are never given up on until the public fields say otherwise.
+    #[must_use]
+    pub fn new(
+        timings: crate::bounds::TsHttpTimings,
+        bounds: crate::bounds::TsHttpBounds,
+        read_ahead: ReadAhead,
+    ) -> Self {
+        Self {
+            start_timeout: timings.start_timeout,
+            stall_notice: timings.stall_notice,
+            stall_reconnect: timings.stall_reconnect,
+            backoff: bounds.backoff,
+            healthy_connection: bounds.healthy_connection,
+            min_reconnect_interval: timings.min_reconnect_interval,
+            read_ahead,
+            ts_demux: bounds.ts_demux,
+            rtp: bounds.rtp,
+            rtp_align_held_samples: bounds.rtp_align_held_samples,
+            damage_policy: broadcast_core::damage::DamagePolicy::new(),
+            max_reconnect_attempts: None,
+            max_retry_after: timings.max_retry_after,
+            read_ahead_slice: timings.read_ahead_slice,
+            max_read_ahead_slices: bounds.max_read_ahead_slices,
+            stall_notice_repeat: timings.stall_notice_repeat,
+            stall_notice_growth: bounds.stall_notice_growth,
+            max_stall_notices_per_poll: bounds.max_stall_notices_per_poll,
+        }
+    }
+
     /// Take the start timeout from `timeouts.connect` (the whole first-byte
     /// budget, bounding a connection that sends bytes but no media) and the
     /// stall-reconnect threshold from `timeouts.read_idle`, with the notice
@@ -188,6 +200,20 @@ impl Config {
         self
     }
 
+    /// Set the stall notice schedule (see [`Config::stall_notice_repeat`]).
+    #[must_use]
+    pub fn with_stall_notice_schedule(
+        mut self,
+        repeat: Duration,
+        growth: u32,
+        max_per_poll: u32,
+    ) -> Self {
+        self.stall_notice_repeat = repeat;
+        self.stall_notice_growth = growth;
+        self.max_stall_notices_per_poll = max_per_poll;
+        self
+    }
+
     /// Set the TS demux bounds (see [`Config::ts_demux`]).
     #[must_use]
     pub fn with_ts_demux(mut self, ts_demux: TsDemuxLimits) -> Self {
@@ -206,28 +232,6 @@ impl Config {
     }
 }
 
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            start_timeout: DEFAULT_START_TIMEOUT,
-            stall_notice: DEFAULT_STALL_NOTICE,
-            stall_reconnect: DEFAULT_STALL_RECONNECT,
-            backoff: BackoffSteps {
-                steps: DEFAULT_BACKOFF_STEPS.to_vec(),
-                cap: DEFAULT_BACKOFF_CAP,
-            },
-            healthy_connection: crate::events::DEFAULT_HEALTHY_CONNECTION,
-            min_reconnect_interval: DEFAULT_MIN_RECONNECT_INTERVAL,
-            read_ahead: ReadAhead::Unlimited,
-            ts_demux: DEFAULT_TS_DEMUX,
-            rtp: DEFAULT_RTP,
-            rtp_align_held_samples: DEFAULT_RTP_ALIGN_HELD_SAMPLES,
-            damage_policy: broadcast_core::damage::DamagePolicy::new(),
-            max_reconnect_attempts: None,
-        }
-    }
-}
-
 /// Reason a [`Config`] is rejected by [`Config::validate`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -241,6 +245,16 @@ pub enum ConfigError {
     ZeroStallReconnect,
     /// `stall_reconnect` is not greater than `stall_notice`.
     StallReconnectNotAfterNotice,
+    /// `read_ahead_slice` is zero.
+    ZeroReadAheadSlice,
+    /// `max_read_ahead_slices` is zero.
+    ZeroMaxReadAheadSlices,
+    /// `stall_notice_repeat` is zero.
+    ZeroStallNoticeRepeat,
+    /// `stall_notice_growth` is zero.
+    ZeroStallNoticeGrowth,
+    /// `max_stall_notices_per_poll` is zero.
+    ZeroMaxStallNoticesPerPoll,
     /// `backoff.steps` is empty.
     EmptyBackoff,
     /// A `backoff.steps` entry is zero.
@@ -258,6 +272,11 @@ impl ConfigError {
             Self::StallReconnectNotAfterNotice => {
                 "stall_reconnect is not greater than stall_notice"
             }
+            Self::ZeroReadAheadSlice => "read_ahead_slice is zero",
+            Self::ZeroMaxReadAheadSlices => "max_read_ahead_slices is zero",
+            Self::ZeroStallNoticeRepeat => "stall_notice_repeat is zero",
+            Self::ZeroStallNoticeGrowth => "stall_notice_growth is zero",
+            Self::ZeroMaxStallNoticesPerPoll => "max_stall_notices_per_poll is zero",
             Self::EmptyBackoff => "backoff.steps is empty",
             Self::ZeroBackoffEntry => "backoff.steps has a zero entry",
         }
@@ -287,6 +306,21 @@ impl Config {
         if self.stall_reconnect <= self.stall_notice {
             return Err(ConfigError::StallReconnectNotAfterNotice);
         }
+        if self.read_ahead_slice.is_zero() {
+            return Err(ConfigError::ZeroReadAheadSlice);
+        }
+        if self.max_read_ahead_slices == 0 {
+            return Err(ConfigError::ZeroMaxReadAheadSlices);
+        }
+        if self.stall_notice_repeat.is_zero() {
+            return Err(ConfigError::ZeroStallNoticeRepeat);
+        }
+        if self.stall_notice_growth == 0 {
+            return Err(ConfigError::ZeroStallNoticeGrowth);
+        }
+        if self.max_stall_notices_per_poll == 0 {
+            return Err(ConfigError::ZeroMaxStallNoticesPerPoll);
+        }
         if self.backoff.steps.is_empty() {
             return Err(ConfigError::EmptyBackoff);
         }
@@ -311,6 +345,11 @@ impl Config {
         c.stall_reconnect = c
             .stall_reconnect
             .max(c.stall_notice.saturating_add(MIN_START_TIMEOUT));
+        c.read_ahead_slice = c.read_ahead_slice.max(MIN_START_TIMEOUT);
+        c.max_read_ahead_slices = c.max_read_ahead_slices.max(1);
+        c.stall_notice_repeat = c.stall_notice_repeat.max(MIN_START_TIMEOUT);
+        c.stall_notice_growth = c.stall_notice_growth.max(1);
+        c.max_stall_notices_per_poll = c.max_stall_notices_per_poll.max(1);
         if c.backoff.steps.is_empty() {
             c.backoff.steps = vec![c.backoff.cap.max(MIN_START_TIMEOUT)];
         }

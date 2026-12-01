@@ -1318,7 +1318,7 @@ impl Serialize for RctSection<'_> {
         buf[pos..pos + self.descriptors.len()].copy_from_slice(self.descriptors.raw());
         pos += self.descriptors.len();
 
-        super::write_crc(buf, pos);
+        broadcast_common::crc32_mpeg2::seal(buf, pos)?;
         Ok(len)
     }
 }

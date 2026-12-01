@@ -90,7 +90,11 @@ fn reconnecting_attempts(events: &[Event]) -> Vec<u32> {
 
 #[test]
 fn relative_control_resolves_against_the_request_url_with_a_trailing_slash_or_the_content_base() {
-    let host = connected(NO_SLASH_URL, Config::default(), Server::new(&fixture().sdp));
+    let host = connected(
+        NO_SLASH_URL,
+        test_harness::client::config(),
+        Server::new(&fixture().sdp),
+    );
     assert_eq!(
         setup_uris(&host),
         vec![
@@ -102,7 +106,7 @@ fn relative_control_resolves_against_the_request_url_with_a_trailing_slash_or_th
 
     let mut server = Server::new(&fixture().sdp);
     server.content_base = Some("rtsp://cam.test/base/path/".to_string());
-    let host = connected(NO_SLASH_URL, Config::default(), server);
+    let host = connected(NO_SLASH_URL, test_harness::client::config(), server);
     assert_eq!(
         setup_uris(&host),
         vec![
@@ -119,7 +123,11 @@ fn absolute_control_on_the_same_host_is_used_verbatim() {
         "rtsp://cam.test/live/stream-a",
         "rtsp://cam.test:554/live/stream-b",
     ]);
-    let host = connected(NO_SLASH_URL, Config::default(), Server::new(&sdp));
+    let host = connected(
+        NO_SLASH_URL,
+        test_harness::client::config(),
+        Server::new(&sdp),
+    );
     assert_eq!(
         setup_uris(&host),
         vec![
@@ -132,7 +140,11 @@ fn absolute_control_on_the_same_host_is_used_verbatim() {
 #[test]
 fn star_control_is_the_base_itself() {
     let sdp = sdp_with_controls(&["*", "*"]);
-    let host = connected(NO_SLASH_URL, Config::default(), Server::new(&sdp));
+    let host = connected(
+        NO_SLASH_URL,
+        test_harness::client::config(),
+        Server::new(&sdp),
+    );
     assert_eq!(
         setup_uris(&host),
         vec![NO_SLASH_URL.to_string(), NO_SLASH_URL.to_string()]
@@ -140,7 +152,7 @@ fn star_control_is_the_base_itself() {
 
     let mut server = Server::new(&sdp);
     server.content_base = Some("rtsp://cam.test/base/path/".to_string());
-    let host = connected(NO_SLASH_URL, Config::default(), server);
+    let host = connected(NO_SLASH_URL, test_harness::client::config(), server);
     assert_eq!(
         setup_uris(&host),
         vec![
@@ -162,7 +174,7 @@ fn an_absolute_control_for_another_authority_skips_that_section() {
         controls[1 - video] = foreign;
         controls[video] = "trackID=1";
         let sdp = sdp_with_controls(&controls);
-        let host = connected(BASE_URL, Config::default(), Server::new(&sdp));
+        let host = connected(BASE_URL, test_harness::client::config(), Server::new(&sdp));
         let uris = setup_uris(&host);
         assert_eq!(uris, vec![format!("{BASE_URL}trackID=1")], "{foreign}");
         assert_eq!(host.server.count(PLAY), 1, "{foreign}");
@@ -200,7 +212,7 @@ fn only_unsupported_codecs_are_fatal_not_a_retry_loop() {
     let app = Media::new(MediaType::Application, 0, TransportProto::RtpAvp, 96);
     session.medias = vec![pcmu, app];
     let sdp = write_sdp(&session);
-    let mut host = connected(BASE_URL, Config::default(), Server::new(&sdp));
+    let mut host = connected(BASE_URL, test_harness::client::config(), Server::new(&sdp));
     let events = host.events();
     assert!(reconnecting_attempts(&events).is_empty());
     assert!(events.iter().any(|e| matches!(
@@ -223,7 +235,7 @@ fn setup_reply_without_a_transport_header_is_a_failure() {
             SetupReply::NoTransport
         }
     }));
-    let mut host = connected(BASE_URL, Config::default(), server);
+    let mut host = connected(BASE_URL, test_harness::client::config(), server);
     assert_eq!(reconnecting_attempts(&host.events()), [1]);
     assert_eq!(host.server.count(PLAY), 0);
 }
@@ -232,7 +244,7 @@ fn setup_reply_without_a_transport_header_is_a_failure() {
 fn duplicate_interleaved_channels_are_a_failure() {
     let mut server = Server::new(&fixture().sdp);
     server.setup_reply = Some(Box::new(|_| SetupReply::Fixed(0, 1)));
-    let mut host = connected(BASE_URL, Config::default(), server);
+    let mut host = connected(BASE_URL, test_harness::client::config(), server);
     assert_eq!(reconnecting_attempts(&host.events()), [1]);
     assert_eq!(host.server.count(PLAY), 0);
 }
@@ -247,7 +259,7 @@ fn overlapping_interleaved_channels_are_a_failure() {
             SetupReply::Fixed(1, 2)
         }
     }));
-    let mut host = connected(BASE_URL, Config::default(), server);
+    let mut host = connected(BASE_URL, test_harness::client::config(), server);
     assert_eq!(reconnecting_attempts(&host.events()), [1]);
     assert_eq!(host.server.count(PLAY), 0);
 }
@@ -264,7 +276,7 @@ fn media_sections_are_capped_and_channels_stay_distinct() {
         })
         .collect();
     let sdp = write_sdp(&session);
-    let host = connected(BASE_URL, Config::default(), Server::new(&sdp));
+    let host = connected(BASE_URL, test_harness::client::config(), Server::new(&sdp));
     assert_eq!(host.server.count(SETUP), MAX_TRACKS);
     let channels: BTreeSet<u8> = host
         .server
@@ -315,7 +327,7 @@ fn keepalive_challenges_with_rotating_nonces_never_exhaust_the_replay_budget() {
 /// connection is opened from the same action drain.
 #[test]
 fn a_zero_backoff_entry_never_opens_two_connections_at_once() {
-    let mut config = Config::default();
+    let mut config = test_harness::client::config();
     config.ts_http.backoff = broadcast_common::backoff::BackoffSteps {
         steps: vec![std::time::Duration::ZERO; 3],
         cap: std::time::Duration::from_secs(10),
@@ -368,7 +380,7 @@ fn userinfo_in_an_rtsp_url_authenticates_and_stays_out_of_request_uris() {
     );
     let host = connected(
         "rtsp://admin:s3cret@cam.test/live/",
-        Config::default(),
+        test_harness::client::config(),
         server,
     );
     assert_eq!(host.server.count(PLAY), 1, "{:?}", host.server.methods());

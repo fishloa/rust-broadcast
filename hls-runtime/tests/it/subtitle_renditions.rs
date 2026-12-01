@@ -73,9 +73,17 @@ fn avc_spec() -> TrackSpec {
 }
 
 fn primary_builder() -> HlsOriginConfig {
-    HlsOriginConfig::new(new_trunk(), TARGET_SECS, nz(4), 7, 16)
-        .with_container(Container::MpegTs)
-        .with_declared_bandwidth_bps(5_000_000)
+    HlsOriginConfig::new(
+        new_trunk(),
+        TARGET_SECS,
+        nz(4),
+        7,
+        16,
+        test_harness::isobmff_limits(),
+        8,
+    )
+    .with_container(Container::MpegTs)
+    .with_declared_bandwidth_bps(5_000_000)
 }
 
 fn primary_with(decls: Vec<SubtitleRenditionDecl>) -> HlsOrigin {
@@ -102,8 +110,16 @@ fn media_lines(master: &str) -> Vec<&str> {
 
 fn webvtt_origin(trunk: &Arc<Trunk>, target: Duration) -> HlsOrigin {
     HlsOrigin::new(
-        HlsOriginConfig::new(Arc::clone(trunk), target, nz(4), 9, 16)
-            .with_container(Container::WebVtt),
+        HlsOriginConfig::new(
+            Arc::clone(trunk),
+            target,
+            nz(4),
+            9,
+            16,
+            test_harness::isobmff_limits(),
+            8,
+        )
+        .with_container(Container::WebVtt),
     )
     .expect("webvtt origin builds")
 }
@@ -259,8 +275,16 @@ fn master_without_subtitles_is_unchanged() {
 fn subtitle_playlist_has_no_map_and_matches_primary_target_duration() {
     let primary_trunk = new_trunk();
     let primary = HlsOrigin::new(
-        HlsOriginConfig::new(Arc::clone(&primary_trunk), TARGET_SECS, nz(4), 7, 16)
-            .with_container(Container::MpegTs),
+        HlsOriginConfig::new(
+            Arc::clone(&primary_trunk),
+            TARGET_SECS,
+            nz(4),
+            7,
+            16,
+            test_harness::isobmff_limits(),
+            8,
+        )
+        .with_container(Container::MpegTs),
     )
     .expect("primary");
     let primary_writer = primary_trunk.segment_writer().expect("writer");
@@ -315,9 +339,17 @@ fn publish_vtt_part(w: &SegmentWriter, seq: u32, idx: u32) {
 fn low_latency_webvtt_origin_renders_parts_and_blocks_on_media_sequence() {
     let trunk = new_trunk();
     let origin = HlsOrigin::new(
-        HlsOriginConfig::new(Arc::clone(&trunk), TARGET_SECS, nz(4), 9, 16)
-            .with_container(Container::WebVtt)
-            .with_low_latency(Duration::from_millis(500)),
+        HlsOriginConfig::new(
+            Arc::clone(&trunk),
+            TARGET_SECS,
+            nz(4),
+            9,
+            16,
+            test_harness::isobmff_limits(),
+            8,
+        )
+        .with_container(Container::WebVtt)
+        .with_low_latency(Duration::from_millis(500)),
     )
     .expect("builds");
     let writer = trunk.segment_writer().expect("writer");
@@ -351,10 +383,18 @@ fn low_latency_webvtt_origin_renders_parts_and_blocks_on_media_sequence() {
 fn webvtt_part_resource_is_served_and_awaited() {
     let trunk = new_trunk();
     let origin = HlsOrigin::new(
-        HlsOriginConfig::new(Arc::clone(&trunk), TARGET_SECS, nz(4), 9, 16)
-            .with_container(Container::WebVtt)
-            .with_low_latency(Duration::from_millis(500))
-            .with_hold_cold_playlist(false),
+        HlsOriginConfig::new(
+            Arc::clone(&trunk),
+            TARGET_SECS,
+            nz(4),
+            9,
+            16,
+            test_harness::isobmff_limits(),
+            8,
+        )
+        .with_container(Container::WebVtt)
+        .with_low_latency(Duration::from_millis(500))
+        .with_hold_cold_playlist(false),
     )
     .expect("builds");
     let writer = trunk.segment_writer().expect("writer");
@@ -386,9 +426,17 @@ fn webvtt_part_resource_is_served_and_awaited() {
 
 fn ll_origin(container: Container, trunk: &Arc<Trunk>) -> HlsOrigin {
     let origin = HlsOrigin::new(
-        HlsOriginConfig::new(Arc::clone(trunk), TARGET_SECS, nz(8), 9, 16)
-            .with_container(container)
-            .with_low_latency(Duration::from_millis(500)),
+        HlsOriginConfig::new(
+            Arc::clone(trunk),
+            TARGET_SECS,
+            nz(8),
+            9,
+            16,
+            test_harness::isobmff_limits(),
+            8,
+        )
+        .with_container(container)
+        .with_low_latency(Duration::from_millis(500)),
     )
     .expect("builds");
     if container != Container::WebVtt {
@@ -486,8 +534,16 @@ fn sibling_origins_must_be_webvtt_with_the_primary_target_duration() {
 
     let ts = Arc::new(
         HlsOrigin::new(
-            HlsOriginConfig::new(new_trunk(), TARGET_SECS, nz(4), 7, 16)
-                .with_container(Container::MpegTs),
+            HlsOriginConfig::new(
+                new_trunk(),
+                TARGET_SECS,
+                nz(4),
+                7,
+                16,
+                test_harness::isobmff_limits(),
+                8,
+            )
+            .with_container(Container::MpegTs),
         )
         .expect("ts"),
     );

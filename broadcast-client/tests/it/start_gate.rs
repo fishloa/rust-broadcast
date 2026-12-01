@@ -130,15 +130,15 @@ fn config(hold: Hold, len: usize) -> Config {
 
 fn config_with_lead(hold: Hold, len: usize, start_lead_us: u64) -> Config {
     let mut cfg = match hold {
-        Hold::Early => Config::default(),
+        Hold::Early => test_harness::client::config(),
         Hold::Disabled => {
-            let mut new_config = Config::default();
+            let mut new_config = test_harness::client::config();
             new_config.tracks_hold_max_wall = None;
             new_config.tracks_hold_max_media = None;
             new_config
         }
         Hold::Backstop => {
-            let mut new_config = Config::default();
+            let mut new_config = test_harness::client::config();
             new_config.tracks_hold_quiet_input_bytes = len / 2;
             new_config.tracks_hold_max_input_bytes = len;
             new_config.tracks_hold_max_wall = Some(BACKSTOP_WALL_US);
@@ -618,7 +618,7 @@ fn gulp_with_unresolvable_pid(skew_ms: usize) -> Option<Vec<u8>> {
 #[test]
 fn the_default_wait_is_the_documented_one() {
     assert_eq!(
-        Config::default().start_pending_track_wait,
+        test_harness::client::config().start_pending_track_wait,
         Duration::from_millis(1_500)
     );
 }
@@ -726,7 +726,10 @@ fn gulp_without_audio() -> Option<Vec<u8>> {
 
 #[test]
 fn the_default_hard_cap_is_the_documented_one() {
-    assert_eq!(Config::default().start_pending_track_hard_cap, CAP_US);
+    assert_eq!(
+        test_harness::client::config().start_pending_track_hard_cap,
+        CAP_US
+    );
 }
 
 #[test]
@@ -736,7 +739,7 @@ fn audio_resolving_within_the_hard_cap_gives_one_start_with_both_tracks_and_no_f
             return;
         };
         for declare in BOTH {
-            let o = run(&b, Config::default(), declare);
+            let o = run(&b, test_harness::client::config(), declare);
             let why = describe(&CAPTURES[0], Hold::Early, declare, skew, &o);
             let starts = o
                 .marks
@@ -758,7 +761,7 @@ fn audio_beyond_the_hard_cap_starts_on_video_at_the_cap_and_reports_it_once() {
         return;
     };
     for declare in BOTH {
-        let o = run(&b, Config::default(), declare);
+        let o = run(&b, test_harness::client::config(), declare);
         let why = describe(&CAPTURES[0], Hold::Early, declare, BEYOND_CAP_SKEW_MS, &o);
         let first = o.first_sample_us.expect(&why);
         let start = o.marks.iter().find(|m| m.what == Transition::Start);
@@ -785,7 +788,7 @@ fn a_declared_audio_that_never_arrives_starts_at_the_cap_and_reports_it_once() {
         return;
     };
     for declare in BOTH {
-        let o = run(&b, Config::default(), declare);
+        let o = run(&b, test_harness::client::config(), declare);
         let why = describe(&CAPTURES[0], Hold::Early, declare, 0, &o);
         let first = o.first_sample_us.expect(&why);
         let at = o.start_us().expect(&why);
@@ -802,7 +805,7 @@ fn a_declared_audio_that_never_arrives_starts_at_the_cap_and_reports_it_once() {
 #[test]
 fn a_pending_declaration_does_not_expect_a_kind_that_is_not_missing() {
     let bytes = test_fixtures::read("ts/h264-aac.ts");
-    let (mut s, c) = open_live(Config::default());
+    let (mut s, c) = open_live(test_harness::client::config());
     for chunk in bytes.chunks(4096) {
         s.on_data(c, chunk, ts(0));
     }
@@ -826,10 +829,10 @@ fn a_zero_hard_cap_reproduces_the_wait_alone() {
     let Some(b) = gulp_without_audio() else {
         return;
     };
-    let mut capped_off = Config::default();
+    let mut capped_off = test_harness::client::config();
     capped_off.start_pending_track_hard_cap = Duration::ZERO;
     let off = run(&b, capped_off, Declare::Default);
-    let on = run(&b, Config::default(), Declare::Default);
+    let on = run(&b, test_harness::client::config(), Declare::Default);
     let first = off.first_sample_us.expect("media");
     let off_at = off.start_us().expect("started without cap");
     let on_at = on.start_us().expect("started with cap");
@@ -852,7 +855,7 @@ fn awaiting_tracks_is_emitted_once_per_hold_and_not_without_one() {
     let late = gulp_skewed(LATE_AUDIO_SKEWS_MS[0]).unwrap();
     let never = gulp_without_audio().unwrap();
     for declare in BOTH {
-        let o = run(&zero, Config::default(), declare);
+        let o = run(&zero, test_harness::client::config(), declare);
         assert!(
             o.awaiting_at_us.is_empty(),
             "audio resolved before the first media: {:?}",
@@ -860,7 +863,7 @@ fn awaiting_tracks_is_emitted_once_per_hold_and_not_without_one() {
         );
         assert!(o.notices.is_empty());
         for b in [&late, &never] {
-            let o = run(b, Config::default(), declare);
+            let o = run(b, test_harness::client::config(), declare);
             assert_eq!(o.awaiting_at_us.len(), 1, "{:?}", o.awaiting_at_us);
             let start = o.start_us().expect("started");
             assert!(o.awaiting_at_us[0] <= start);
@@ -873,7 +876,7 @@ fn a_long_wait_is_not_cut_short_by_the_controller_silence_timeout() {
     let Some(b) = gulp_without_audio() else {
         return;
     };
-    let silence = Config::default().buffer.track_silence_timeout;
+    let silence = test_harness::client::config().buffer.track_silence_timeout;
     assert!(silence < LONG_WAIT_US, "{}", silence.as_micros());
     let o = run(
         &b,

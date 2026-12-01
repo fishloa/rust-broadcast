@@ -1,7 +1,7 @@
 use crate::support;
 use url::Url;
 
-use broadcast_client::{Action, Config, Event, Session, Status};
+use broadcast_client::{Action, Event, Session, Status};
 use broadcast_common::stage::Timestamp;
 use support::*;
 
@@ -23,7 +23,7 @@ fn session_finite_file_ends_without_reconnect() {
 
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -64,7 +64,7 @@ fn session_live_unchanged_reconnects_on_close() {
     let (status, headers) = tf1_headers!();
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -100,7 +100,7 @@ fn session_finite_event_emitted_once() {
 
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -125,7 +125,7 @@ fn session_reconnect_after_ended_restarts() {
 
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -163,7 +163,7 @@ fn session_206_is_finite() {
 
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
@@ -188,7 +188,7 @@ fn truncated_finite_transfer_reconnects() {
 
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
-        Config::default(),
+        test_harness::client::config(),
         ts(0),
     )
     .unwrap();
