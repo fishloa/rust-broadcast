@@ -1255,7 +1255,7 @@ pub enum DialAttempt<S: IngestSession, E> {
     /// [`HealthState::Establishing`]. Named `Connected` for the caller's
     /// mental model of "the dial step succeeded"; nothing is connected yet in
     /// the I/O sense (see [`Dialer::dial`]).
-    Connected(IngestDriver<S>),
+    Connected(Box<IngestDriver<S>>),
     /// This attempt failed, but retries remain: wait (your own chosen
     /// backoff) and call [`DialSupervisor::try_dial`] again.
     Retry(E),
@@ -1324,10 +1324,10 @@ impl<D: Dialer> DialSupervisor<D> {
         match self.dialer.dial() {
             Ok(session) => {
                 self.attempts = 0;
-                DialAttempt::Connected(IngestDriver::new(
+                DialAttempt::Connected(Box::new(IngestDriver::new(
                     session,
                     IngestConfig::new(handshake, trunk_config, max_programs),
-                ))
+                )))
             }
             Err(e) => {
                 if self.policy.exhausted(self.attempts) {
