@@ -57,6 +57,7 @@ pub enum KlvError {
     /// A BER long-form length used more following bytes than an unsigned
     /// 64-bit length could need, or than the 9-byte token cap allows.
     #[error("BER long-form length has {bytes} following bytes, exceeding the 8-byte cap")]
+    #[non_exhaustive]
     BerLengthTooLong {
         /// Following-byte count found (or requested on serialize).
         bytes: usize,
@@ -64,6 +65,7 @@ pub enum KlvError {
     /// [`BerLength::Fixed`] requested a specific on-wire token width too small
     /// to represent the length being serialized.
     #[error("length {len} does not fit in the fixed BER width of {width} byte(s)")]
+    #[non_exhaustive]
     FixedBerLengthTooSmall {
         /// The length that needed encoding.
         len: u64,
@@ -74,6 +76,20 @@ pub enum KlvError {
     /// allow, carrying the reason).
     #[error(transparent)]
     InvalidLength(InvalidValue),
+}
+
+impl KlvError {
+    /// Builds [`Self::BerLengthTooLong`].
+    #[must_use]
+    pub fn ber_length_too_long(bytes: usize) -> Self {
+        Self::BerLengthTooLong { bytes }
+    }
+
+    /// Builds [`Self::FixedBerLengthTooSmall`].
+    #[must_use]
+    pub fn fixed_ber_length_too_small(len: u64, width: u8) -> Self {
+        Self::FixedBerLengthTooSmall { len, width }
+    }
 }
 
 impl From<BufferTooShort> for KlvError {

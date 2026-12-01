@@ -94,41 +94,22 @@ fn documented_examples_parse_to_their_preference() {
 #[test]
 fn every_malformed_form_names_its_token() {
     let cases: &[(&str, PreferenceError)] = &[
-        ("aac", PreferenceError::MissingEquals { text: "aac".into() }),
-        (
-            "zzz:aac=alpha",
-            PreferenceError::UnknownDirection {
-                prefix: "zzz".into(),
-            },
-        ),
-        (
-            "nope=alpha",
-            PreferenceError::UnknownCodec {
-                token: "nope".into(),
-            },
-        ),
+        ("aac", PreferenceError::missing_equals("aac")),
+        ("zzz:aac=alpha", PreferenceError::unknown_direction("zzz")),
+        ("nope=alpha", PreferenceError::unknown_codec("nope")),
         ("aac=", PreferenceError::EmptyProvider),
         ("aac=alpha:", PreferenceError::EmptyImplementation),
         (
             "aac=al pha",
-            PreferenceError::InvalidCharacter {
-                token: "al pha".into(),
-                character: ' ',
-            },
+            PreferenceError::invalid_character("al pha", ' '),
         ),
         (
             "aac!=alpha",
-            PreferenceError::InvalidCharacter {
-                token: "aac!".into(),
-                character: '!',
-            },
+            PreferenceError::invalid_character("aac!", '!'),
         ),
         (
             "aac=Alpha",
-            PreferenceError::InvalidCharacter {
-                token: "Alpha".into(),
-                character: 'A',
-            },
+            PreferenceError::invalid_character("Alpha", 'A'),
         ),
     ];
     for (text, expected) in cases {
@@ -243,11 +224,11 @@ fn a_list_parses_in_order_and_ignores_surrounding_space() {
 fn a_blank_entry_in_a_list_is_refused() {
     assert_eq!(
         parse_preferences("aac=oxideav,"),
-        Err(PreferenceError::EmptyEntry { entry: 1 })
+        Err(PreferenceError::empty_entry(1))
     );
     assert_eq!(
         parse_preferences("aac=oxideav,,enc:aac=libav"),
-        Err(PreferenceError::EmptyEntry { entry: 1 })
+        Err(PreferenceError::empty_entry(1))
     );
 }
 
@@ -255,9 +236,7 @@ fn a_blank_entry_in_a_list_is_refused() {
 fn the_first_bad_entry_in_a_list_is_the_one_reported() {
     assert_eq!(
         parse_preferences("aac=oxideav,enc:nope=libav"),
-        Err(PreferenceError::UnknownCodec {
-            token: "nope".into()
-        })
+        Err(PreferenceError::unknown_codec("nope"))
     );
 }
 
@@ -302,9 +281,7 @@ fn other_alone_stays_an_unknown_codec() {
     assert_eq!(CodecId::from_name("other"), None);
     assert_eq!(
         "other=alpha".parse::<Preference>(),
-        Err(PreferenceError::UnknownCodec {
-            token: "other".into()
-        })
+        Err(PreferenceError::unknown_codec("other"))
     );
 }
 
@@ -322,7 +299,7 @@ fn other_malformed_digits_are_an_unknown_codec() {
         let preference = format!("{text}=alpha");
         assert_eq!(
             preference.parse::<Preference>(),
-            Err(PreferenceError::UnknownCodec { token: text.into() }),
+            Err(PreferenceError::unknown_codec(text)),
             "{preference}"
         );
     }
@@ -332,24 +309,15 @@ fn other_malformed_digits_are_an_unknown_codec() {
 fn a_profile_token_names_no_other_codecs_profile() {
     assert_eq!(
         "h264/nope=libav".parse::<Preference>(),
-        Err(PreferenceError::UnknownProfile {
-            codec: CodecId::H264,
-            token: "nope".into(),
-        })
+        Err(PreferenceError::unknown_profile(CodecId::H264, "nope"))
     );
     assert_eq!(
         "h264/he=libav".parse::<Preference>(),
-        Err(PreferenceError::UnknownProfile {
-            codec: CodecId::H264,
-            token: "he".into(),
-        })
+        Err(PreferenceError::unknown_profile(CodecId::H264, "he"))
     );
     assert_eq!(
         "h264/high!=libav".parse::<Preference>(),
-        Err(PreferenceError::InvalidCharacter {
-            token: "high!".into(),
-            character: '!',
-        })
+        Err(PreferenceError::invalid_character("high!", '!'))
     );
 }
 
@@ -383,14 +351,13 @@ fn an_other_profile_carries_its_digits() {
     for text in ["other:00000007/beef=alpha", "other:00000007/=alpha"] {
         assert_eq!(
             text.parse::<Preference>(),
-            Err(PreferenceError::UnknownProfile {
-                codec: CodecId::Other(7),
-                token: text
-                    .split_once('/')
+            Err(PreferenceError::unknown_profile(
+                CodecId::Other(7),
+                text.split_once('/')
                     .map(|(_, token)| token.trim_end_matches("=alpha"))
                     .unwrap_or_default()
-                    .into(),
-            }),
+                    .into()
+            )),
             "{text}"
         );
     }

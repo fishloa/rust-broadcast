@@ -146,6 +146,7 @@ pub enum MergePolicy {
 pub enum MergeError {
     /// `source` is not one of `0..num_sources` for this merge.
     #[error("source {source_id:?} is out of range for a merge with {num_sources} sources")]
+    #[non_exhaustive]
     UnknownSource {
         /// The out-of-range source that was fed.
         source_id: SourceId,
@@ -156,6 +157,7 @@ pub enum MergeError {
     /// [`ByteMerge::poll`]; the call was rejected outright and nothing from
     /// it was buffered.
     #[error("merge output queue full: {max_queued} messages already queued for poll()")]
+    #[non_exhaustive]
     QueueFull {
         /// The configured queue bound.
         max_queued: usize,
@@ -176,6 +178,7 @@ pub enum MergeConfigError {
     #[error(
         "failover source out of range: primary {primary:?}, secondary {secondary:?} for {num_sources} sources"
     )]
+    #[non_exhaustive]
     FailoverOutOfRange {
         /// The configured primary.
         primary: SourceId,

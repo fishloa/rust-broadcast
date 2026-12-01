@@ -45,7 +45,10 @@ fn a_buffered_tail_at_the_cap_is_accepted_and_one_more_byte_is_refused() {
     match err {
         Error::MessageParse {
             what,
-            source: MessageParseError::Buffered { buffered, limit },
+            source: MessageParseError::Buffered {
+                buffered, limit, ..
+            },
+            ..
         } => {
             assert_eq!(what, MessageKind::Response);
             assert_eq!(buffered, CAP + 1);

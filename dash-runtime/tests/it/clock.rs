@@ -151,10 +151,10 @@ fn midpoint_and_uncertainty_follow_the_exchange() {
             Duration::ZERO,
             MAX_RTT
         ),
-        Err(TimingError::RttTooLarge {
-            rtt: MAX_RTT + Duration::from_micros(1),
-            max: MAX_RTT
-        })
+        Err(TimingError::rtt_too_large(
+            MAX_RTT + Duration::from_micros(1),
+            MAX_RTT
+        ))
     );
     assert!(
         sample_from_exchange(

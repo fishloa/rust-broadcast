@@ -302,9 +302,6 @@ fn the_minimum_length_guard_reports_its_exact_shortfall() {
     ];
     assert_eq!(
         ProgramStreamMap::parse(&twelve).unwrap_err(),
-        Error::MapLengthOverflow {
-            map_length: 0,
-            available: 6,
-        }
+        Error::map_length_overflow(0, 6)
     );
 }

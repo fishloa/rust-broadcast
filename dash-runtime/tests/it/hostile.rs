@@ -222,7 +222,8 @@ fn input_size_bound_and_custom_limits() {
         Mpd::parse(wrap("<Period/><Period/>").as_bytes(), &tight),
         Err(MpdError::TooLarge {
             limit: Limit::Periods,
-            max: 1
+            max: 1,
+            ..
         })
     ));
 }
@@ -234,7 +235,7 @@ fn byte_level_garbage() {
             &[b'<', b'M', 0xff, 0xfe, b'>'],
             &test_harness::limits::dash()
         ),
-        Err(MpdError::InvalidUtf8 { valid_up_to: 2 })
+        Err(MpdError::InvalidUtf8 { valid_up_to: 2, .. })
     ));
     assert!(matches!(
         parse(&wrap("<BaseURL>a\u{0}b</BaseURL>")),
@@ -273,7 +274,7 @@ fn not_an_mpd() {
     assert!(matches!(parse("<html/>"), Err(MpdError::NotMpd { .. })));
     assert!(matches!(
         parse(r#"<MPD xmlns="urn:other"/>"#),
-        Err(MpdError::NotMpd { found }) if found == "MPD"
+        Err(MpdError::NotMpd { found, .. }) if found == "MPD"
     ));
     assert!(matches!(parse("<MPD/>"), Err(MpdError::NotMpd { .. })));
     assert!(matches!(

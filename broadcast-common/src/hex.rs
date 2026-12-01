@@ -60,6 +60,7 @@ pub fn hex_decode(text: &str) -> Option<alloc::vec::Vec<u8>> {
 pub enum HexDecodeError {
     /// `text` is not exactly two digits per output byte.
     #[error("hex text has {actual} digit(s), expected {expected}")]
+    #[non_exhaustive]
     InvalidLength {
         /// Digits needed to fill the output.
         expected: usize,
@@ -68,6 +69,7 @@ pub enum HexDecodeError {
     },
     /// A byte of `text` is not an ASCII hex digit.
     #[error("byte {byte:#04x} at offset {offset} is not a hex digit")]
+    #[non_exhaustive]
     InvalidDigit {
         /// Byte offset of the first non-digit in `text`.
         offset: usize,

@@ -32,6 +32,7 @@ pub enum Error {
         "clock_frequency {clock_frequency:?} requires video_timestamp to be present={expected_present}, \
          but found present={found_present}"
     )]
+    #[non_exhaustive]
     VideoTimestampMismatch {
         /// The `clock_frequency` value that determines whether a timestamp
         /// is required.

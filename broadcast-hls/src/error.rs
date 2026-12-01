@@ -187,6 +187,7 @@ pub enum Error {
     /// A playlist exceeded a [`crate::limits::Limits`] bound (audit 20
     /// finding 41, issue #2852).
     #[error("{what} is {len}, over the limit of {max}")]
+    #[non_exhaustive]
     TooLarge {
         /// What exceeded the bound (e.g. `"playlist bytes"`).
         what: &'static str,
@@ -203,6 +204,7 @@ pub enum Error {
     /// *known* tag whose required attribute is missing or whose value
     /// fails to parse.
     #[error("hls parse (line {line_no}): {reason}\n  {line}")]
+    #[non_exhaustive]
     HlsParse {
         /// 1-based line number within the input playlist text.
         line_no: usize,
@@ -220,6 +222,7 @@ pub enum Error {
     /// construction rather than silently mangled (e.g. percent-encoded) or
     /// rendered raw — cf. #1129.
     #[error("attribute value {value:?} is not valid as {kind}")]
+    #[non_exhaustive]
     InvalidAttrValue {
         /// The value that failed validation.
         value: String,
@@ -249,6 +252,7 @@ pub enum Error {
     /// rendered playlist, and one carrying `"` breaks out of the attribute
     /// list.
     #[error("{what} {value:?} contains {bad_char:?}, forbidden in an HLS quoted-string")]
+    #[non_exhaustive]
     InvalidQuotedString {
         /// Which field rejected the value (e.g. `"segment URI"`).
         what: String,
@@ -264,6 +268,7 @@ pub enum Error {
     /// [`Error::InvalidQuotedString`]; a separate variant so a caller can
     /// tell which field class failed.
     #[error("URI {value:?} ({what}) contains {bad_char:?}, forbidden in an HLS URI")]
+    #[non_exhaustive]
     InvalidUri {
         /// Which URI rejected the value (e.g. `"segment URI"`).
         what: String,
@@ -277,6 +282,7 @@ pub enum Error {
     /// start with `#EXT`, so it would render as a URI line or a terminator
     /// instead of a tag (audit 20 finding 51, issue #2862).
     #[error("{what} {value:?} is not an #EXT tag line")]
+    #[non_exhaustive]
     InvalidTagLine {
         /// Which field rejected the value (e.g. `"segment pre-tag"`).
         what: String,
@@ -287,6 +293,7 @@ pub enum Error {
     /// A `ClientAttrName` is not an `X-` prefixed name built from the
     /// RFC 8216bis §4.2 `AttributeName` character set (`[A-Z]`, `[0-9]`, `-`).
     #[error("client attribute name {name:?} is invalid: {reason}")]
+    #[non_exhaustive]
     InvalidClientAttrName {
         /// The offending name.
         name: String,
@@ -297,6 +304,7 @@ pub enum Error {
     /// A `CustomTagName` is not an `EXT-` prefixed name built from the
     /// RFC 8216bis §4.1 tag character set (`[A-Z]`, `[0-9]`, `-`).
     #[error("custom tag name {name:?} is invalid: {reason}")]
+    #[non_exhaustive]
     InvalidCustomTagName {
         /// The offending name.
         name: String,
@@ -306,6 +314,7 @@ pub enum Error {
 
     /// An attribute-list text is outside the RFC 8216bis §4.2 grammar.
     #[error("attribute list {list:?} is invalid: {reason}")]
+    #[non_exhaustive]
     InvalidAttributeList {
         /// The offending list text.
         list: String,
@@ -316,6 +325,7 @@ pub enum Error {
     /// An attribute-list name is not built from the RFC 8216bis §4.2
     /// `AttributeName` character set (`[A-Z]`, `[0-9]`, `-`).
     #[error("attribute name {name:?} is not a legal RFC 8216bis AttributeName")]
+    #[non_exhaustive]
     InvalidAttributeName {
         /// The offending name.
         name: String,
@@ -324,6 +334,7 @@ pub enum Error {
     /// An `EXT-X-DATERANGE` violates a rule RFC 8216bis §4.4.5.1 states
     /// locally (one this crate can check without another tag).
     #[error("EXT-X-DATERANGE {id:?} is invalid: {reason}")]
+    #[non_exhaustive]
     InvalidDateRange {
         /// The range's `ID`.
         id: String,
@@ -334,6 +345,7 @@ pub enum Error {
     /// [`crate::MediaPlaylist::render_segment`] was asked for a segment
     /// index the playlist does not have.
     #[error("segment index {index} is out of range for a playlist of {len} segments")]
+    #[non_exhaustive]
     SegmentIndexOutOfRange {
         /// The requested index.
         index: usize,
@@ -344,6 +356,7 @@ pub enum Error {
     /// An `#EXT-X-KEY` whose `METHOD` is not `NONE` carries no `URI`
     /// (RFC 8216 §4.3.2.4: `URI` is REQUIRED unless `METHOD` is `NONE`).
     #[error("EXT-X-KEY with METHOD={method} has no URI")]
+    #[non_exhaustive]
     KeyWithoutUri {
         /// The method that needs a URI.
         method: crate::EncryptionMethod,
@@ -352,6 +365,7 @@ pub enum Error {
     /// A segment is covered only by `#EXT-X-KEY` tags of a `KEYFORMAT` other
     /// than `identity`, which this crate cannot resolve to a key file.
     #[error("no identity key applies; unsupported KEYFORMAT {keyformat:?}")]
+    #[non_exhaustive]
     UnsupportedKeyFormat {
         /// The non-identity `KEYFORMAT` that applies.
         keyformat: String,
@@ -362,6 +376,7 @@ pub enum Error {
     /// `"CC"` + one digit 1-4, or `"SERVICE"` + decimal 1-63 with no sign and
     /// no leading zero).
     #[error("invalid CLOSED-CAPTIONS INSTREAM-ID {value:?}")]
+    #[non_exhaustive]
     InvalidInstreamId {
         /// The offending value.
         value: String,
@@ -371,6 +386,7 @@ pub enum Error {
     /// `SERVICE` forms are only valid on `CLOSED-CAPTIONS`, and `Other` only on
     /// the other types (RFC 8216bis §4.4.6.1).
     #[error("INSTREAM-ID {value:?} is not valid on TYPE={media_type}")]
+    #[non_exhaustive]
     InstreamIdTypeMismatch {
         /// The rendition `TYPE`.
         media_type: crate::MediaType,
@@ -381,6 +397,7 @@ pub enum Error {
     /// A Rendition Group has more than one member with `DEFAULT=YES`
     /// (RFC 8216bis §4.4.6.1.1).
     #[error("group {group_id:?} of TYPE={media_type} has more than one DEFAULT=YES member")]
+    #[non_exhaustive]
     DuplicateDefaultInGroup {
         /// The group's `TYPE`.
         media_type: crate::MediaType,
@@ -391,6 +408,7 @@ pub enum Error {
     /// Two members of one Rendition Group share a `NAME`
     /// (RFC 8216bis §4.4.6.1.1).
     #[error("group {group_id:?} of TYPE={media_type} has more than one member named {name:?}")]
+    #[non_exhaustive]
     DuplicateNameInGroup {
         /// The group's `TYPE`.
         media_type: crate::MediaType,
@@ -403,6 +421,7 @@ pub enum Error {
     /// An enumerated-string `YES`/`NO` attribute carries any other value;
     /// enumerated-strings are case-sensitive (RFC 8216bis §4.2).
     #[error("attribute {attribute} must be exactly YES or NO, got {value:?}")]
+    #[non_exhaustive]
     InvalidYesNo {
         /// The attribute name.
         attribute: &'static str,
@@ -413,6 +432,7 @@ pub enum Error {
     /// An `IV` is not a `0x`/`0X`-prefixed 128-bit hexadecimal-sequence
     /// (RFC 8216bis §4.2, §4.4.4.4).
     #[error("IV {value:?} is not a 0x-prefixed 128-bit hexadecimal-sequence")]
+    #[non_exhaustive]
     InvalidIv {
         /// The offending value.
         value: String,
@@ -420,6 +440,7 @@ pub enum Error {
 
     /// A quoted-string attribute value has no closing `"` (RFC 8216bis §4.2).
     #[error("unterminated quoted-string in attribute list {list:?}")]
+    #[non_exhaustive]
     UnterminatedQuotedString {
         /// The attribute list text.
         list: String,
@@ -428,8 +449,35 @@ pub enum Error {
     /// An `AttributeName` appears more than once in one attribute list
     /// (RFC 8216bis §4.2: "MUST NOT appear more than once").
     #[error("duplicate attribute {name:?}")]
+    #[non_exhaustive]
     DuplicateAttribute {
         /// The repeated attribute name.
         name: String,
     },
+}
+
+impl Error {
+    /// Builds [`Self::InvalidIv`].
+    #[must_use]
+    pub fn invalid_iv(value: String) -> Self {
+        Self::InvalidIv { value }
+    }
+
+    /// Builds [`Self::KeyWithoutUri`].
+    #[must_use]
+    pub fn key_without_uri(method: crate::EncryptionMethod) -> Self {
+        Self::KeyWithoutUri { method }
+    }
+
+    /// Builds [`Self::TooLarge`].
+    #[must_use]
+    pub fn too_large(what: &'static str, len: usize, max: usize) -> Self {
+        Self::TooLarge { what, len, max }
+    }
+
+    /// Builds [`Self::UnsupportedKeyFormat`].
+    #[must_use]
+    pub fn unsupported_key_format(keyformat: String) -> Self {
+        Self::UnsupportedKeyFormat { keyformat }
+    }
 }

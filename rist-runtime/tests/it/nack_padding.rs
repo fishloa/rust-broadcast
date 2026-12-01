@@ -141,10 +141,7 @@ fn caller_set_padding_must_be_word_aligned_and_fit_the_count_byte() {
         let mut buf = vec![0u8; range_nack.serialized_len()];
         assert_eq!(
             range_nack.serialize_into(&mut buf).unwrap_err(),
-            Error::InvalidPaddingCount {
-                count: expected_count,
-                body: 12,
-            },
+            Error::invalid_padding_count(expected_count, 12),
             "Range NACK padding len {padding_len}"
         );
     }
@@ -188,7 +185,7 @@ fn a_partial_entry_behind_the_padding_reports_the_count_and_body() {
     b.extend_from_slice(&[0, 100, 0, 0, 0, 0, 0, 5]);
     assert_eq!(
         RangeNack::parse(&b).unwrap_err(),
-        Error::InvalidPaddingCount { count: 5, body: 16 }
+        Error::invalid_padding_count(5, 16)
     );
 }
 
@@ -219,6 +216,6 @@ fn serialize_reports_the_unpadded_body_length_in_invalid_padding_count() {
     let mut buf = vec![0u8; range_nack.serialized_len()];
     assert_eq!(
         range_nack.serialize_into(&mut buf).unwrap_err(),
-        Error::InvalidPaddingCount { count: 2, body: 12 }
+        Error::invalid_padding_count(2, 12)
     );
 }

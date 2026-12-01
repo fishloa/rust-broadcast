@@ -30,26 +30,42 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
             "buffer too short: need 8 bytes, have 4 (while parsing test)",
         ),
         (
-            I::LargesizeBufferTooShort { need: 8, have: 2 },
-            |e| matches!(e, T::LargesizeBufferTooShort { need: 8, have: 2 }),
+            I::largesize_buffer_too_short(8, 2),
+            |e| {
+                matches!(
+                    e,
+                    T::LargesizeBufferTooShort {
+                        need: 8,
+                        have: 2,
+                        ..
+                    }
+                )
+            },
             "largesize indicated but buffer too short: need 8, have 2",
         ),
         (
-            I::UuidBufferTooShort { need: 16, have: 3 },
-            |e| matches!(e, T::UuidBufferTooShort { need: 16, have: 3 }),
+            I::uuid_buffer_too_short(16, 3),
+            |e| {
+                matches!(
+                    e,
+                    T::UuidBufferTooShort {
+                        need: 16,
+                        have: 3,
+                        ..
+                    }
+                )
+            },
             "uuid box indicated but buffer too short: need 16, have 3",
         ),
         (
-            I::BoxSizeUnderflow {
-                size: 4,
-                header_size: 8,
-            },
+            I::box_size_underflow(4, 8),
             |e| {
                 matches!(
                     e,
                     T::BoxSizeUnderflow {
                         size: 4,
-                        header_size: 8
+                        header_size: 8,
+                        ..
                     }
                 )
             },
@@ -82,8 +98,16 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
             "invalid field f: bad",
         ),
         (
-            I::UnexpectedBox { expected: "moof" },
-            |e| matches!(e, T::UnexpectedBox { expected: "moof" }),
+            I::unexpected_box("moof"),
+            |e| {
+                matches!(
+                    e,
+                    T::UnexpectedBox {
+                        expected: "moof",
+                        ..
+                    }
+                )
+            },
             "unexpected box: expected moof",
         ),
         (
@@ -92,14 +116,14 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
             "invalid input: nope",
         ),
         (
-            I::ZeroWidthTrunBudgetExceeded { limit: 5 },
-            |e| matches!(e, T::ZeroWidthTrunBudgetExceeded { limit: 5 }),
+            I::zero_width_trun_budget_exceeded(5),
+            |e| matches!(e, T::ZeroWidthTrunBudgetExceeded { limit: 5, .. }),
             "trun sample_count with no per-sample fields exceeds the zero-width trun allowance \
              (5, aggregate per moof)",
         ),
         (
-            I::SampleDataBudgetExceeded { limit: 9 },
-            |e| matches!(e, T::SampleDataBudgetExceeded { limit: 9 }),
+            I::sample_data_budget_exceeded(9),
+            |e| matches!(e, T::SampleDataBudgetExceeded { limit: 9, .. }),
             "sample data budget exceeded: resolved sample bytes exceed the 9-byte allowance \
              (overlapping chunks, runs or fragments?)",
         ),
@@ -122,8 +146,8 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
             "samples per track = 6 exceeds the configured limit of 5",
         ),
         (
-            I::FragmentTooLarge { limit: 7 },
-            |e| matches!(e, T::FragmentTooLarge { limit: 7 }),
+            I::fragment_too_large(7),
+            |e| matches!(e, T::FragmentTooLarge { limit: 7, .. }),
             "fragment exceeds the configured limit of 7 bytes",
         ),
         (
@@ -151,18 +175,16 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
             "moov follows mdat and the source is forward-only",
         ),
         (
-            I::SupplyMismatch {
-                expected: isobmff::ByteRange { offset: 0, len: 8 },
-                got: isobmff::ByteRange { offset: 1, len: 8 },
-            },
+            I::supply_mismatch(
+                isobmff::ByteRange { offset: 0, len: 8 },
+                isobmff::ByteRange { offset: 1, len: 8 },
+            ),
             |e| matches!(e, T::InvalidInput(_)),
             "supplied bytes ByteRange { offset: 1, len: 8 } do not match the outstanding need \
              ByteRange { offset: 0, len: 8 }",
         ),
         (
-            I::NoIndex {
-                track: isobmff::TrackId::new(3),
-            },
+            I::no_index(isobmff::TrackId::new(3)),
             |e| {
                 matches!(
                     e,
@@ -172,13 +194,7 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
             "track 3 has no random-access index to seek on",
         ),
         (
-            I::LayoutMismatch {
-                field: "sample_size",
-                track: isobmff::TrackId::new(1),
-                sample: 4,
-                expected: 100,
-                actual: 90,
-            },
+            I::layout_mismatch("sample_size", isobmff::TrackId::new(1), 4, 100, 90),
             |e| {
                 matches!(
                     e,
@@ -190,58 +206,42 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
             "sample_size of track 1 sample 4 is 90, the recorded layout states 100",
         ),
         (
-            I::PlanMismatch {
-                track: isobmff::TrackId::new(2),
-                index: 7,
-                planned: 10,
-                got: 9,
-            },
+            I::plan_mismatch(isobmff::TrackId::new(2), 7, 10, 9),
             |e| matches!(e, T::InvalidInput("planned sample size mismatch")),
             "track 2 sample 7 is 9 bytes, the plan says 10",
         ),
         (
-            I::ReorderBufferFull { cap: 4096 },
+            I::reorder_buffer_full(4096),
             |e| matches!(e, T::InvalidInput("reorder buffer full")),
             "reorder buffer would exceed the caller's 4096-byte cap",
         ),
         (
-            I::PlanIncomplete {
-                track: isobmff::TrackId::new(2),
-                missing: 3,
-            },
+            I::plan_incomplete(isobmff::TrackId::new(2), 3),
             |e| matches!(e, T::InvalidInput("planned sample missing")),
             "track 2 sample 3 was planned but never pushed",
         ),
         (
-            I::NoPlan { what: "track" },
+            I::no_plan("track"),
             |e| matches!(e, T::InvalidInput("no plan entry")),
             "no plan entry for track",
         ),
         (
-            I::PropertyIndexOutOfRange {
-                index: 3,
-                available: 2,
-            },
+            I::property_index_out_of_range(3, 2),
             |e| matches!(e, T::InvalidInput(_)),
             "item property index 3 is past the 2-property container",
         ),
         (
-            I::ReferenceCycle { item: 4 },
+            I::reference_cycle(4),
             |e| matches!(e, T::InvalidInput(_)),
             "derived image item 4 refers back to itself through its inputs",
         ),
         (
-            I::ExtentOutOfRange {
-                item: 1,
-                offset: 10,
-                length: 5,
-                file_len: 12,
-            },
+            I::extent_out_of_range(1, 10, 5, 12),
             |e| matches!(e, T::InvalidInput(_)),
             "item 1 extent [10, +5) is outside the 12-byte file",
         ),
         (
-            I::DataReferenceUnsupported { item: 2, index: 1 },
+            I::data_reference_unsupported(2, 1),
             |e| matches!(e, T::UnsupportedFeature(_)),
             "item 2 names data_reference_index 1, which is not the same file",
         ),
@@ -268,15 +268,9 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
             what: "emsg",
             found: 2,
         }),
-        I::NotEmsg { found: *b"free" },
-        I::InvalidSize {
-            size: 7,
-            reason: "short",
-        },
-        I::InvalidString {
-            field: "value",
-            reason: "unterminated",
-        },
+        I::not_emsg(*b"free"),
+        I::invalid_size(7, "short"),
+        I::invalid_string("value", "unterminated"),
     ];
     for isobmff_err in emsg_cases {
         let mapped = transmux::Error::from(isobmff_err);

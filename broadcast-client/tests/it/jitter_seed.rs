@@ -14,9 +14,7 @@ fn ts(us: u64) -> Instant {
 const URL: &str = "http://origin.test/live.ts";
 
 fn link_lost() -> TransportError {
-    TransportError::Other {
-        reason: "reset".to_string(),
-    }
+    TransportError::other("reset".to_string())
 }
 
 fn next_request(session: &mut Session, now: u64) -> ConnId {

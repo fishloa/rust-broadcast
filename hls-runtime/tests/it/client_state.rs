@@ -147,7 +147,7 @@ fn media_sequence_overflow_is_an_error_not_a_panic() {
             .on_playlist(playlist(first, 3, "2.0", false).as_bytes())
             .expect_err("media_sequence + segments overflows u64");
         assert!(
-            matches!(err, Error::MediaSequenceOverflow { msn, segments: 3 }
+            matches!(err, Error::MediaSequenceOverflow { msn, segments: 3, .. }
                 if msn == MediaSequence::new(first)),
             "wrong error for {first}: {err:?}"
         );
@@ -461,7 +461,7 @@ fn a_restart_withdraws_old_fetches_and_rejects_stale_responses() {
         .unwrap_err();
     assert!(matches!(
         err,
-        Error::UnrequestedResource { id }
+        Error::UnrequestedResource { id, .. }
             if id == ResourceId::Segment {
                 msn: MediaSequence::new(5000)
             }
@@ -557,7 +557,7 @@ fn a_second_delivery_of_the_same_id_is_rejected_and_does_not_end_the_stream_earl
     assert!(
         matches!(
             err,
-            Error::DuplicateResource { id }
+            Error::DuplicateResource { id, .. }
                 if id
                     == ResourceId::Segment {
                         msn: MediaSequence::new(0),
@@ -625,7 +625,7 @@ fn state_for_segments_that_left_the_window_is_dropped_but_in_flight_fetches_surv
     assert!(
         matches!(
             err,
-            Error::UnrequestedResource { id }
+            Error::UnrequestedResource { id, .. }
                 if id
                     == ResourceId::Segment {
                         msn: MediaSequence::new(0),

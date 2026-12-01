@@ -68,7 +68,7 @@ fn if_match_with_a_stale_etag_is_a_mismatch_carrying_both_values() {
         .on_patch(b"f".to_vec(), &trickle_headers(Some("\"old\"")))
         .unwrap_err();
     assert!(
-        matches!(err, Error::ETagMismatch { ref expected, ref got } if expected == "etag1" && got == "\"old\""),
+        matches!(err, Error::ETagMismatch { ref expected, ref got, .. } if expected == "etag1" && got == "\"old\""),
         "{err:?}"
     );
 }
@@ -258,7 +258,10 @@ fn a_non_ascii_location_is_an_invalid_header_not_a_panic() {
         .with_location("https://o.example/\u{1F600}");
     assert!(matches!(
         r,
-        Err(Error::InvalidHeader { header: "Location" })
+        Err(Error::InvalidHeader {
+            header: "Location",
+            ..
+        })
     ));
 }
 

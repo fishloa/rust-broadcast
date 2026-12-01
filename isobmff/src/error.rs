@@ -37,6 +37,7 @@ pub enum Error {
 
     /// Box size was declared as 1 (triggers largesize) but fewer than 8 bytes available.
     #[error("largesize indicated but buffer too short: need {need}, have {have}")]
+    #[non_exhaustive]
     LargesizeBufferTooShort {
         /// Bytes required for largesize.
         need: usize,
@@ -46,6 +47,7 @@ pub enum Error {
 
     /// Box type was 'uuid' but fewer than the required 16 bytes of usertype available.
     #[error("uuid box indicated but buffer too short: need {need}, have {have}")]
+    #[non_exhaustive]
     UuidBufferTooShort {
         /// Bytes required for usertype.
         need: usize,
@@ -55,6 +57,7 @@ pub enum Error {
 
     /// A box claimed a size smaller than its header, which is impossible.
     #[error("box size {size} is smaller than header ({header_size} bytes)")]
+    #[non_exhaustive]
     BoxSizeUnderflow {
         /// Declared size.
         size: u64,
@@ -76,6 +79,7 @@ pub enum Error {
 
     /// A box did not carry the four-CC the parser expected.
     #[error("unexpected box: expected {expected}")]
+    #[non_exhaustive]
     UnexpectedBox {
         /// The four-CC (or description) the parser required.
         expected: &'static str,
@@ -96,6 +100,7 @@ pub enum Error {
         "trun sample_count with no per-sample fields exceeds the zero-width trun allowance \
          ({limit}, aggregate per moof)"
     )]
+    #[non_exhaustive]
     ZeroWidthTrunBudgetExceeded {
         /// The aggregate allowance (`Limits::max_zero_width_trun_samples`).
         limit: usize,
@@ -117,6 +122,7 @@ pub enum Error {
         "sample data budget exceeded: resolved sample bytes exceed the {limit}-byte allowance \
          (overlapping chunks, runs or fragments?)"
     )]
+    #[non_exhaustive]
     SampleDataBudgetExceeded {
         /// The aggregate allowance for this run, in bytes.
         limit: u64,
@@ -138,6 +144,7 @@ pub enum Error {
     /// [`Limits::max_fragment_bytes`](crate::Limits::max_fragment_bytes), so
     /// the writer refused the push before the buffer grew.
     #[error("fragment exceeds the configured limit of {limit} bytes")]
+    #[non_exhaustive]
     FragmentTooLarge {
         /// The cap it exceeded.
         limit: u64,
@@ -151,6 +158,7 @@ pub enum Error {
     /// Bytes supplied to a [`Reader`](crate::reader::Reader) did not match the
     /// outstanding [`ByteRange`](crate::reader::ByteRange) demand.
     #[error("supplied bytes {got:?} do not match the outstanding need {expected:?}")]
+    #[non_exhaustive]
     SupplyMismatch {
         /// The range the reader asked for.
         expected: crate::reader::ByteRange,
@@ -166,6 +174,7 @@ pub enum Error {
 
     /// A seek needs a `stss`, `sidx` or `tfra` index and the file carries none.
     #[error("track {track} has no random-access index to seek on")]
+    #[non_exhaustive]
     NoIndex {
         /// The track that was to be sought.
         track: crate::TrackId,
@@ -186,6 +195,7 @@ pub enum Error {
 
     /// The box type at bytes `[4:8]` was not `emsg`.
     #[error("not an emsg box: type {found:?}")]
+    #[non_exhaustive]
     NotEmsg {
         /// The 4-byte box type actually found.
         found: [u8; BOX_TYPE_LEN],
@@ -195,6 +205,7 @@ pub enum Error {
     /// must be at least the fixed header + cover the box, and 0 / 1 large-size
     /// forms are not supported for `emsg`).
     #[error("invalid emsg box size {size}: {reason}")]
+    #[non_exhaustive]
     InvalidSize {
         /// The `size` field value.
         size: u32,
@@ -205,6 +216,7 @@ pub enum Error {
     /// A null-terminated UTF-8 string field of an `emsg` was malformed (no
     /// terminator, or invalid UTF-8).
     #[error("invalid {field} string: {reason}")]
+    #[non_exhaustive]
     InvalidString {
         /// Which string field (`scheme_id_uri` / `value`).
         field: &'static str,
@@ -215,6 +227,7 @@ pub enum Error {
     /// A sample pushed to the progressive writer is a different length than its
     /// plan entry recorded, so it would not land where the tables say.
     #[error("track {track} sample {index} is {got} bytes, the plan says {planned}")]
+    #[non_exhaustive]
     PlanMismatch {
         /// The track of the pushed sample.
         track: crate::TrackId,
@@ -232,6 +245,7 @@ pub enum Error {
     #[error(
         "{field} of track {track} sample {sample} is {actual}, the recorded layout states {expected}"
     )]
+    #[non_exhaustive]
     LayoutMismatch {
         /// Which `tfhd`/`trun` field disagrees.
         field: &'static str,
@@ -248,6 +262,7 @@ pub enum Error {
     /// An out-of-turn sample would grow the append-only sink's reorder buffer
     /// past the cap the caller chose.
     #[error("reorder buffer would exceed the caller's {cap}-byte cap")]
+    #[non_exhaustive]
     ReorderBufferFull {
         /// The caller's cap, in bytes.
         cap: u64,
@@ -255,6 +270,7 @@ pub enum Error {
 
     /// A planned sample was never pushed when the writer was finished.
     #[error("track {track} sample {missing} was planned but never pushed")]
+    #[non_exhaustive]
     PlanIncomplete {
         /// The track with the gap.
         track: crate::TrackId,
@@ -266,6 +282,7 @@ pub enum Error {
     /// a sample index past the plan, or `Interleave::AsPlanned` over a plan
     /// built without a source chunk table.
     #[error("no plan entry for {what}")]
+    #[non_exhaustive]
     NoPlan {
         /// What the plan could not supply.
         what: &'static str,
@@ -275,6 +292,7 @@ pub enum Error {
     /// key that is already registered, or a four-CC this crate types itself,
     /// and override was not requested.
     #[error("box type cannot be registered: {reason}")]
+    #[non_exhaustive]
     BoxTypeRegistered {
         /// Why the registration was refused.
         reason: &'static str,
@@ -284,6 +302,7 @@ pub enum Error {
     /// that holds it (ISO/IEC 14496-12:2026 §8.11.14.3: `property_index` "shall
     /// not be greater than the number of boxes").
     #[error("item property index {index} is past the {available}-property container")]
+    #[non_exhaustive]
     PropertyIndexOutOfRange {
         /// The 1-based index the association named.
         index: u16,
@@ -294,6 +313,7 @@ pub enum Error {
     /// A derived image item's reference chain returned to an item it already
     /// visited (ISO/IEC 14496-12:2026 §8.15.3.3 requires cycles be avoided).
     #[error("derived image item {item} refers back to itself through its inputs")]
+    #[non_exhaustive]
     ReferenceCycle {
         /// The item the cycle was detected at.
         item: u32,
@@ -302,6 +322,7 @@ pub enum Error {
     /// An item extent addressed bytes past the end of the file it was resolved
     /// against (ISO/IEC 14496-12:2026 §8.11.3.2.4).
     #[error("item {item} extent [{offset}, +{length}) is outside the {file_len}-byte file")]
+    #[non_exhaustive]
     ExtentOutOfRange {
         /// The item whose extent it is.
         item: u32,
@@ -316,6 +337,7 @@ pub enum Error {
     /// An item's `iloc` entry names a data reference other than "this file";
     /// this crate does not open a second file.
     #[error("item {item} names data_reference_index {index}, which is not the same file")]
+    #[non_exhaustive]
     DataReferenceUnsupported {
         /// The item whose data lives elsewhere.
         item: u32,
@@ -325,6 +347,154 @@ pub enum Error {
 }
 
 impl Error {
+    /// Builds [`Self::InvalidSize`].
+    #[must_use]
+    pub fn invalid_size(size: u32, reason: &'static str) -> Self {
+        Self::InvalidSize { size, reason }
+    }
+
+    /// Builds [`Self::InvalidString`].
+    #[must_use]
+    pub fn invalid_string(field: &'static str, reason: &'static str) -> Self {
+        Self::InvalidString { field, reason }
+    }
+
+    /// Builds [`Self::NotEmsg`].
+    #[must_use]
+    pub fn not_emsg(found: [u8; BOX_TYPE_LEN]) -> Self {
+        Self::NotEmsg { found }
+    }
+    /// Builds [`Self::DataReferenceUnsupported`].
+    #[must_use]
+    pub fn data_reference_unsupported(item: u32, index: u16) -> Self {
+        Self::DataReferenceUnsupported { item, index }
+    }
+
+    /// Builds [`Self::ExtentOutOfRange`].
+    #[must_use]
+    pub fn extent_out_of_range(item: u32, offset: u64, length: u64, file_len: u64) -> Self {
+        Self::ExtentOutOfRange {
+            item,
+            offset,
+            length,
+            file_len,
+        }
+    }
+
+    /// Builds [`Self::FragmentTooLarge`].
+    #[must_use]
+    pub fn fragment_too_large(limit: u64) -> Self {
+        Self::FragmentTooLarge { limit }
+    }
+
+    /// Builds [`Self::LayoutMismatch`].
+    #[must_use]
+    pub fn layout_mismatch(
+        field: &'static str,
+        track: crate::TrackId,
+        sample: u32,
+        expected: u64,
+        actual: u64,
+    ) -> Self {
+        Self::LayoutMismatch {
+            field,
+            track,
+            sample,
+            expected,
+            actual,
+        }
+    }
+
+    /// Builds [`Self::NoIndex`].
+    #[must_use]
+    pub fn no_index(track: crate::TrackId) -> Self {
+        Self::NoIndex { track }
+    }
+
+    /// Builds [`Self::NoPlan`].
+    #[must_use]
+    pub fn no_plan(what: &'static str) -> Self {
+        Self::NoPlan { what }
+    }
+
+    /// Builds [`Self::PlanIncomplete`].
+    #[must_use]
+    pub fn plan_incomplete(track: crate::TrackId, missing: u32) -> Self {
+        Self::PlanIncomplete { track, missing }
+    }
+
+    /// Builds [`Self::PlanMismatch`].
+    #[must_use]
+    pub fn plan_mismatch(track: crate::TrackId, index: u32, planned: u32, got: u64) -> Self {
+        Self::PlanMismatch {
+            track,
+            index,
+            planned,
+            got,
+        }
+    }
+
+    /// Builds [`Self::PropertyIndexOutOfRange`].
+    #[must_use]
+    pub fn property_index_out_of_range(index: u16, available: usize) -> Self {
+        Self::PropertyIndexOutOfRange { index, available }
+    }
+
+    /// Builds [`Self::ReferenceCycle`].
+    #[must_use]
+    pub fn reference_cycle(item: u32) -> Self {
+        Self::ReferenceCycle { item }
+    }
+
+    /// Builds [`Self::ReorderBufferFull`].
+    #[must_use]
+    pub fn reorder_buffer_full(cap: u64) -> Self {
+        Self::ReorderBufferFull { cap }
+    }
+
+    /// Builds [`Self::ZeroWidthTrunBudgetExceeded`].
+    #[must_use]
+    pub fn zero_width_trun_budget_exceeded(limit: usize) -> Self {
+        Self::ZeroWidthTrunBudgetExceeded { limit }
+    }
+    /// Builds [`Self::LargesizeBufferTooShort`].
+    #[must_use]
+    pub fn largesize_buffer_too_short(need: usize, have: usize) -> Self {
+        Self::LargesizeBufferTooShort { need, have }
+    }
+    /// Builds [`Self::BoxSizeUnderflow`].
+    #[must_use]
+    pub fn box_size_underflow(size: u64, header_size: usize) -> Self {
+        Self::BoxSizeUnderflow { size, header_size }
+    }
+
+    /// Builds [`Self::SampleDataBudgetExceeded`].
+    #[must_use]
+    pub fn sample_data_budget_exceeded(limit: u64) -> Self {
+        Self::SampleDataBudgetExceeded { limit }
+    }
+
+    /// Builds [`Self::SupplyMismatch`].
+    #[must_use]
+    pub fn supply_mismatch(
+        expected: crate::reader::ByteRange,
+        got: crate::reader::ByteRange,
+    ) -> Self {
+        Self::SupplyMismatch { expected, got }
+    }
+
+    /// Builds [`Self::UnexpectedBox`].
+    #[must_use]
+    pub fn unexpected_box(expected: &'static str) -> Self {
+        Self::UnexpectedBox { expected }
+    }
+
+    /// Builds [`Self::UuidBufferTooShort`].
+    #[must_use]
+    pub fn uuid_buffer_too_short(need: usize, have: usize) -> Self {
+        Self::UuidBufferTooShort { need, have }
+    }
+
     /// A count or size `value` that passed the caller's `limit`.
     pub(crate) const fn limit_exceeded(what: &'static str, limit: u64, value: u64) -> Self {
         Self::LimitExceeded(broadcast_core::error::LimitExceeded { what, limit, value })

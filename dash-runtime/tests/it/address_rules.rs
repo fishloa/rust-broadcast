@@ -144,7 +144,11 @@ fn a_next_t_well_before_the_run_start_is_rejected() {
     );
     assert!(matches!(
         e,
-        Err(AddressError::TimelineNotIncreasing { t: 90, floor: 100 })
+        Err(AddressError::TimelineNotIncreasing {
+            t: 90,
+            floor: 100,
+            ..
+        })
     ));
 }
 

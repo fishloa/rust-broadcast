@@ -24,6 +24,7 @@ pub enum Error {
     /// A bit-level read/write (via [`broadcast_core::bits`]) failed while
     /// decoding or encoding `what`.
     #[error("bit-level error decoding/encoding {what}: {source}")]
+    #[non_exhaustive]
     Bits {
         /// What was being parsed/serialized when the bit operation failed.
         what: &'static str,
@@ -34,6 +35,7 @@ pub enum Error {
     /// all-ones (`0xFFFFFFFF`) — RDD 29 §3.4 caps encodable values at
     /// `0xFFFFFFFE`, so this value has no valid `Plex` encoding.
     #[error("Plex-coded field {field} read the unrepresentable escape value 0xFFFFFFFF")]
+    #[non_exhaustive]
     PlexUnrepresentable {
         /// The field being decoded.
         field: &'static str,
@@ -47,6 +49,7 @@ pub enum Error {
     #[error(
         "Plex-coded field {field} escalated to a {width}-bit container for value {value}, which fits narrower"
     )]
+    #[non_exhaustive]
     NonMinimalPlex {
         /// The field being decoded.
         field: &'static str,
@@ -68,12 +71,21 @@ pub enum Error {
     /// element type expected at this parse site (e.g. [`crate::AtmosFrame`]
     /// requires `ATMOS_FRAME`, Table 1).
     #[error("expected ElementID {expected:#x}, found {found:#x}")]
+    #[non_exhaustive]
     UnexpectedElementId {
         /// The `ElementID` this parse site requires.
         expected: u32,
         /// The `ElementID` actually read.
         found: u32,
     },
+}
+
+impl Error {
+    /// Builds [`Self::PlexUnrepresentable`].
+    #[must_use]
+    pub fn plex_unrepresentable(field: &'static str) -> Self {
+        Self::PlexUnrepresentable { field }
+    }
 }
 
 /// Attaches a `what`-context to a [`BitError`], turning it into an

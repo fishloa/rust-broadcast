@@ -318,9 +318,7 @@ impl FileReader {
         let demuxer = probed.demuxer;
         match stream_container(demuxer) {
             Some(container) => self.publish_streaming(probed, container).await,
-            None => Err(FileReaderError::UnsupportedFormat {
-                format: demuxer.name(),
-            }),
+            None => Err(FileReaderError::unsupported_format(demuxer.name())),
         }
     }
 
@@ -436,10 +434,10 @@ async fn open_probed(path: &Path) -> Result<OpenFile, FileReaderError> {
         .await
         .map_err(|source| read_error(path, source))?;
     if !metadata.is_file() {
-        return Err(FileReaderError::NotARegularFile {
-            path: path.to_path_buf(),
-            kind: file_type_label(metadata.file_type()),
-        });
+        return Err(FileReaderError::not_aregular_file(
+            path.to_path_buf(),
+            file_type_label(metadata.file_type()),
+        ));
     }
     let len = metadata.len();
     let demuxer = probe_from_prefix(path, &mut file, len).await?;
@@ -458,9 +456,7 @@ async fn reprobe_stream_file(
     let open = open_probed(path).await?;
     match stream_container(open.demuxer) {
         Some(container) if container == expected => Ok(open),
-        _ => Err(FileReaderError::FileChangedContainer {
-            path: path.to_path_buf(),
-        }),
+        _ => Err(FileReaderError::file_changed_container(path.to_path_buf())),
     }
 }
 
@@ -713,10 +709,7 @@ fn publish_standalone(writer: &TrunkWriter, event: SessionEvent) {
 }
 
 fn read_error(path: &Path, source: std::io::Error) -> FileReaderError {
-    FileReaderError::Read {
-        path: path.to_path_buf(),
-        source,
-    }
+    FileReaderError::read(path.to_path_buf(), source)
 }
 
 fn file_type_label(ft: std::fs::FileType) -> &'static str {
@@ -803,10 +796,7 @@ pub(crate) async fn run_file_source(
     };
 
     let Some(container) = stream_container(probed.demuxer) else {
-        return FileReaderError::UnsupportedFormat {
-            format: probed.demuxer.name(),
-        }
-        .into();
+        return FileReaderError::unsupported_format(probed.demuxer.name()).into();
     };
     run_streaming_file_route(
         std::path::Path::new(path),

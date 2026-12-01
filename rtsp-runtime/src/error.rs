@@ -44,6 +44,7 @@ pub enum Error {
     /// A `Session` header's id token is not the 16 hex digits a
     /// [`SessionId`](crate::SessionId) renders (RFC 2326 §3.4).
     #[error("malformed session id {text:?}: 16 hex digits expected")]
+    #[non_exhaustive]
     SessionIdParse {
         /// The rejected id token.
         text: String,
@@ -52,6 +53,7 @@ pub enum Error {
     /// An RTSP message could not be parsed or framed; `source` carries the
     /// codec's or the framing check's own error.
     #[error("failed to parse RTSP {what}")]
+    #[non_exhaustive]
     MessageParse {
         /// What was being parsed.
         what: MessageKind,
@@ -67,6 +69,7 @@ pub enum Error {
     /// `what` names the step (`"write"`, or `"utf-8"` when the writer's bytes
     /// were not valid UTF-8).
     #[error("failed to render the SDP session description ({what})")]
+    #[non_exhaustive]
     SdpWrite {
         /// Which step failed.
         what: &'static str,
@@ -79,6 +82,7 @@ pub enum Error {
     /// in the current session state. The server maps this to `455 Method Not
     /// Valid In This State` (RFC 2326 §11.3.6, Appendix A).
     #[error("method {method:?} not valid in state {state:?}")]
+    #[non_exhaustive]
     MethodNotValidInState {
         /// The offending method.
         method: Method,
@@ -107,6 +111,7 @@ pub enum Error {
     /// [`AsyncRtspClient::start_record`](crate::AsyncRtspClient::start_record))
     /// was answered with a non-2xx status.
     #[error("{method:?} rejected with {status:?}")]
+    #[non_exhaustive]
     UnexpectedResponse {
         /// The method that was rejected.
         method: Method,
@@ -117,6 +122,7 @@ pub enum Error {
     /// A request in a multi-request flow was answered with something other
     /// than a response (RFC 2326 §7.1).
     #[error("unexpected event for a request: {event:?}")]
+    #[non_exhaustive]
     UnexpectedEvent {
         /// The event the flow did not expect.
         event: crate::client::ClientEvent,
@@ -126,6 +132,7 @@ pub enum Error {
     /// cannot-be-a-base `rtsp:cam` has no authority to derive a control URL
     /// on, RFC 2326 Appendix C.1.1).
     #[error("invalid URL: {what}")]
+    #[non_exhaustive]
     InvalidUrl {
         /// What is wrong with the URL.
         what: &'static str,
@@ -134,6 +141,7 @@ pub enum Error {
     /// A caller-supplied [`RtspLimits`](crate::RtspLimits) field is zero, so no
     /// session could run with it.
     #[error("invalid RTSP limits: {field} must be non-zero")]
+    #[non_exhaustive]
     InvalidLimits {
         /// The offending field.
         field: &'static str,
@@ -145,6 +153,7 @@ pub enum Error {
 
     /// Two tracks negotiated the same interleaved channel.
     #[error("interleaved channel collision: {channel}")]
+    #[non_exhaustive]
     InterleavedChannelCollision {
         /// The channel that collided.
         channel: u8,
@@ -177,6 +186,7 @@ pub enum Error {
 
     /// A socket IO operation failed in the async adapter (feature `tokio`).
     #[error("socket IO error during {context}")]
+    #[non_exhaustive]
     Io {
         /// The operation that failed.
         context: IoContext,
@@ -187,6 +197,7 @@ pub enum Error {
 
     /// A bounded wait in the async adapter expired (feature `tokio`).
     #[error("timed out waiting for {what}")]
+    #[non_exhaustive]
     Timeout {
         /// Which bounded wait expired: `"connect"`, `"handshake"`, `"read"` or `"write"`.
         what: &'static str,
@@ -196,6 +207,7 @@ pub enum Error {
     /// name (feature `tls`).
     #[error("TLS error: invalid server name {server_name:?}")]
     #[cfg(feature = "tls")]
+    #[non_exhaustive]
     Tls {
         /// The server name that was rejected.
         server_name: String,
@@ -216,10 +228,30 @@ pub enum Error {
     /// push drain (a `GET_PARAMETER` keepalive is the usual trigger) instead
     /// of being silently discarded.
     #[error("RTSP session not found (454 {method:?}): the session is gone; re-SETUP")]
+    #[non_exhaustive]
     SessionNotFound {
         /// The method whose request the server rejected with 454.
         method: Method,
     },
+}
+
+impl Error {
+    /// Builds [`Self::InvalidUrl`].
+    #[must_use]
+    pub fn invalid_url(what: &'static str) -> Self {
+        Self::InvalidUrl { what }
+    }
+    /// Builds [`Self::MessageParse`].
+    #[must_use]
+    pub fn message_parse(what: MessageKind, source: MessageParseError) -> Self {
+        Self::MessageParse { what, source }
+    }
+
+    /// Builds [`Self::SessionNotFound`].
+    #[must_use]
+    pub fn session_not_found(method: Method) -> Self {
+        Self::SessionNotFound { method }
+    }
 }
 
 /// What an [`Error::Io`] was doing when the socket operation failed.
@@ -263,6 +295,7 @@ pub enum MessageParseError {
     Codec(#[from] rtsp_types::ParseError),
     /// A message of at least `at_least` bytes exceeds `limit`.
     #[error("a message of at least {at_least} bytes exceeds the {limit}-byte maximum")]
+    #[non_exhaustive]
     TooLarge {
         /// The message size named by the codec's incomplete answer.
         at_least: usize,
@@ -271,6 +304,7 @@ pub enum MessageParseError {
     },
     /// The inbound buffer exceeded the crate's bound with no complete message in it.
     #[error("a buffered {buffered}-byte inbound stream exceeds the {limit}-byte maximum")]
+    #[non_exhaustive]
     Buffered {
         /// Bytes buffered without a message.
         buffered: usize,
@@ -279,6 +313,7 @@ pub enum MessageParseError {
     },
     /// A complete message carried no header block.
     #[error("a header block of at least {at_least} bytes carries no terminator")]
+    #[non_exhaustive]
     HeaderUnterminated {
         /// Bytes read with no terminator.
         at_least: usize,
@@ -563,6 +598,7 @@ mod tests {
 pub enum TransportParseError {
     /// The transport-spec did not have the form `transport/profile[/lower]`.
     #[error("{detail}")]
+    #[non_exhaustive]
     NotTransportSpec {
         /// Diagnostic detail.
         detail: String,
@@ -575,18 +611,21 @@ pub enum TransportParseError {
     UnknownProfile,
     /// The lower-transport token was not `TCP`/`UDP`.
     #[error("unknown lower-transport {value:?}")]
+    #[non_exhaustive]
     UnknownLowerTransport {
         /// The rejected token.
         value: String,
     },
     /// A parameter that requires a value was given none.
     #[error("{param} requires a value")]
+    #[non_exhaustive]
     MissingValue {
         /// The parameter name.
         param: String,
     },
     /// A flag parameter was given a value.
     #[error("{param} takes no value")]
+    #[non_exhaustive]
     UnexpectedValue {
         /// The parameter name.
         param: String,
@@ -596,12 +635,14 @@ pub enum TransportParseError {
     TtlNotSingle,
     /// A `mode` method token was not a valid token.
     #[error("invalid mode method {method:?}")]
+    #[non_exhaustive]
     InvalidModeMethod {
         /// The rejected token.
         method: String,
     },
     /// A port/channel/ttl range failed its range check.
     #[error("{param}: {reason}")]
+    #[non_exhaustive]
     BadPortRange {
         /// The parameter name.
         param: String,
@@ -628,6 +669,7 @@ pub enum HeaderSerializeError {
     ControlChar(String),
     /// A name that is not an RFC 2326 §15.1 token.
     #[error("{value:?} is not a token")]
+    #[non_exhaustive]
     NotToken {
         /// The rejected value.
         value: String,
@@ -661,12 +703,14 @@ pub enum SessionParseError {
 pub enum FrameError {
     /// The leading byte was not the `$` magic.
     #[error("expected '$' (0x24), found 0x{found:02X}")]
+    #[non_exhaustive]
     BadMagic {
         /// The byte that was found.
         found: u8,
     },
     /// The payload exceeded the 16-bit length field.
     #[error("payload of {len} bytes exceeds 16-bit length field")]
+    #[non_exhaustive]
     TooLong {
         /// The payload length.
         len: usize,

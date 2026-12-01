@@ -384,7 +384,10 @@ fn whep_player_missing_location_on_201() {
     );
     assert!(matches!(
         err.unwrap_err(),
-        Error::MissingHeader { header: "Location" }
+        Error::MissingHeader {
+            header: "Location",
+            ..
+        }
     ));
 }
 
@@ -404,7 +407,10 @@ fn whep_player_missing_location_on_406() {
     );
     assert!(matches!(
         err.unwrap_err(),
-        Error::MissingHeader { header: "Location" }
+        Error::MissingHeader {
+            header: "Location",
+            ..
+        }
     ));
 }
 
@@ -564,7 +570,7 @@ fn whep_server_etag_mismatch() {
     );
     assert!(matches!(
         err.unwrap_err(),
-        Error::ETagMismatch { expected, got } if expected == "correct" && got == "\"wrong\""
+        Error::ETagMismatch { expected, got, .. } if expected == "correct" && got == "\"wrong\""
     ));
 }
 

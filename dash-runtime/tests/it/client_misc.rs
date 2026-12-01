@@ -602,13 +602,13 @@ fn protocol_misuse_is_a_typed_error_and_changes_nothing() {
     };
     assert_eq!(
         c.on_segment(now(0), seg, b"x"),
-        Err(Error::UnrequestedResource { id: seg })
+        Err(Error::unrequested_resource(seg))
     );
     let data = test_fixtures::read("dash/timeline-ffmpeg-quirk/init-stream0.m4s");
     c.on_init(now(0), init, &data).unwrap();
     assert_eq!(
         c.on_init(now(0), init, &data),
-        Err(Error::DuplicateResource { id: init })
+        Err(Error::duplicate_resource(init))
     );
     assert!(!c.retry(now(0), init));
     assert!(!c.skip(now(0), init));

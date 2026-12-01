@@ -114,7 +114,7 @@ fn a_composition_offset_past_i32_is_a_typed_range_error_naming_the_offset() {
     .expect("valid sample");
     assert!(matches!(
         sample.composition_offset(),
-        Err(transmux::Error::CompositionOffsetRange { offset }) if offset == i64::from(i32::MAX) + 1
+        Err(transmux::Error::CompositionOffsetRange { offset, .. }) if offset == i64::from(i32::MAX) + 1
     ));
 }
 

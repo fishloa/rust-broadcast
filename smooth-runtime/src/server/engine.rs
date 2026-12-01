@@ -159,6 +159,7 @@ pub enum SmoothOriginError {
     /// A track's codec has no MS-SSTR representation (HEVC, Opus, a DVB
     /// subtitle, …).
     #[error("track {track} has no Smooth Streaming codec representation")]
+    #[non_exhaustive]
     UnrepresentableCodec {
         /// The track's id.
         track: u32,
@@ -167,6 +168,7 @@ pub enum SmoothOriginError {
     /// AAC track whose `esds` carries no DecoderSpecificInfo, an AVC track
     /// whose SPS does not decode) — the packager's own error, rendered.
     #[error("track {track} cannot be described: {reason}")]
+    #[non_exhaustive]
     Codec {
         /// The track's id.
         track: u32,
@@ -175,6 +177,7 @@ pub enum SmoothOriginError {
     },
     /// The manifest model's writer refused the assembled document.
     #[error("manifest could not be rendered: {reason}")]
+    #[non_exhaustive]
     Manifest {
         /// The writer's error, rendered.
         reason: String,

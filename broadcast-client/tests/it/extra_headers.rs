@@ -137,7 +137,7 @@ fn extra_headers_not_sent_cross_origin() {
 fn open_rejects_reserved_names_and_invalid_names_and_values() {
     for name in RESERVED_SPELLINGS {
         match open_err(vec![pair(name, "x")]) {
-            Error::ReservedHeader { name: got } => assert_eq!(got, name),
+            Error::ReservedHeader { name: got, .. } => assert_eq!(got, name),
             other => panic!("{name}: unexpected {other:?}"),
         }
     }
@@ -147,12 +147,12 @@ fn open_rejects_reserved_names_and_invalid_names_and_values() {
         pair("X-B", "2"),
     ]);
     assert!(
-        matches!(err, Error::ReservedHeader { ref name } if name == "Range"),
+        matches!(err, Error::ReservedHeader { ref name, .. } if name == "Range"),
         "a reserved name among valid ones rejects the whole open"
     );
     for name in ["bad name", "", "x:y", "caf\u{e9}", "a\nb", "(paren)"] {
         match open_err(vec![pair(name, "v")]) {
-            Error::InvalidHeader { name: got } => assert_eq!(got, name),
+            Error::InvalidHeader { name: got, .. } => assert_eq!(got, name),
             other => panic!("{name:?}: unexpected {other:?}"),
         }
     }
@@ -163,7 +163,7 @@ fn open_rejects_reserved_names_and_invalid_names_and_values() {
         "nul\0byte",
     ] {
         match open_err(vec![pair("X-Ok", value)]) {
-            Error::InvalidHeader { name } => assert_eq!(name, "X-Ok"),
+            Error::InvalidHeader { name, .. } => assert_eq!(name, "X-Ok"),
             other => panic!("{value:?}: unexpected {other:?}"),
         }
     }

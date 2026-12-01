@@ -266,7 +266,7 @@ fn xs_duration_secs_refuses_every_value_that_is_not_a_positive_finite_duration()
     ] {
         let err = xs_duration_secs(secs).expect_err("refused");
         assert!(
-            matches!(err, dash_runtime::server::DurationError::InvalidInput { secs: got } if got.to_bits() == secs.to_bits()),
+            matches!(err, dash_runtime::server::DurationError::InvalidInput { secs: got, .. } if got.to_bits() == secs.to_bits()),
             "{secs}: {err:?}"
         );
     }

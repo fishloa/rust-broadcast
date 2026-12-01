@@ -2404,7 +2404,7 @@ impl HlsClient {
     /// permanent ([`Error::PlaylistTooLarge`]), never a retryable parse error.
     fn playlist_error(error: broadcast_hls::Error) -> Error {
         match error {
-            broadcast_hls::Error::TooLarge { what, len, max } => {
+            broadcast_hls::Error::TooLarge { what, len, max, .. } => {
                 Error::PlaylistTooLarge { what, len, max }
             }
             other => Error::PlaylistParse(other),

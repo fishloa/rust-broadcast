@@ -14,21 +14,25 @@ pub enum CodecError {
     /// The codec's input queue is full; receive before sending more.
     Full,
     /// This input is not acceptable. The codec is still usable.
+    #[non_exhaustive]
     Refused {
         /// What was refused.
         what: Cow<'static, str>,
     },
     /// The codec is unusable until it is reset.
+    #[non_exhaustive]
     Failed {
         /// What failed.
         what: Cow<'static, str>,
     },
     /// The codec does not support this input or operation.
+    #[non_exhaustive]
     Unsupported {
         /// What is unsupported.
         what: Cow<'static, str>,
     },
     /// The decoder cannot adopt new parameters; build a fresh one.
+    #[non_exhaustive]
     CannotReconfigure {
         /// What it cannot reconfigure.
         what: Cow<'static, str>,

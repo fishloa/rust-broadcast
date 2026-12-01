@@ -132,9 +132,7 @@ impl RtmpHost {
                     self.fail_next_connect = false;
                     self.session.on_closed(
                         conn,
-                        Some(TransportError::Other {
-                            reason: "connection refused".to_string(),
-                        }),
+                        Some(TransportError::other("connection refused".to_string())),
                         ts(self.now),
                     );
                 } else if self.accept_connects {

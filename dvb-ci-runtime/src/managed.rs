@@ -52,6 +52,7 @@ pub enum CaError {
     /// `0x09`) at programme or elementary-stream level — there is nothing for
     /// the CAM to descramble, so no `ca_pmt` is built or sent.
     #[error("PMT for program_number {program_number} has no CA_descriptor at program or ES level")]
+    #[non_exhaustive]
     NoCaDescriptor {
         /// The programme whose PMT carried no CA info.
         program_number: u16,
@@ -63,6 +64,7 @@ pub enum CaError {
     /// conditional-access session, connection not active, or a full outbound
     /// queue); the managed service set is left unchanged.
     #[error("ca_pmt was not sent: {detail}")]
+    #[non_exhaustive]
     NotSent {
         /// The stack's diagnostic, forwarded verbatim from its `Notification::Error`.
         detail: String,
@@ -93,6 +95,7 @@ pub enum CaError {
     /// [`Driver::update_service`](crate::driver::Driver::update_service) for an
     /// unknown `program_number`.
     #[error("program_number {program_number} is not a managed service")]
+    #[non_exhaustive]
     NotManaged {
         /// The programme that is not currently managed.
         program_number: u16,

@@ -173,11 +173,7 @@ impl<'a> Events<'a> {
         let attributes = broadcast_common::xml_chars::read_attributes_checked(
             &self.reader,
             e,
-            |m| {
-                Error::XmlInvalid(XmlCharError::Reader {
-                    message: m.to_string(),
-                })
-            },
+            |m| Error::XmlInvalid(XmlCharError::reader(m.to_string())),
             |count, value| self.budget.admit_attribute(count, value).map_err(exceeded),
         )?;
         Ok(StartTag {

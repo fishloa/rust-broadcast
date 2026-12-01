@@ -489,9 +489,7 @@ fn a_link_closed_by_the_host_is_not_named_by_a_later_farewell() {
     let conn = sim.conn.expect("a connected socket");
     sim.session.on_closed(
         conn,
-        Some(broadcast_client::TransportError::Other {
-            reason: "reset".to_string(),
-        }),
+        Some(broadcast_client::TransportError::other("reset".to_string())),
         stamp(sim.now),
     );
     while sim.session.poll(stamp(sim.now)).is_some() {}

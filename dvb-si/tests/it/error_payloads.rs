@@ -39,10 +39,7 @@ fn too_short(need: usize, have: usize, what: &'static str) -> Error {
 }
 
 fn overflow(declared: usize, available: usize) -> Error {
-    Error::SectionLengthOverflow {
-        declared,
-        available,
-    }
+    Error::section_length_overflow(declared, available)
 }
 
 fn nit(desc_len: u16, tail: &[u8]) -> Vec<u8> {

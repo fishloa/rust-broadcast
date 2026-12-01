@@ -22,6 +22,7 @@ pub enum Error {
     /// A cue timing field was not a valid `(hh:)mm:ss.ttt` / `(hh:)mm:ss,ttt`
     /// timestamp.
     #[error("invalid timestamp {timestamp:?}")]
+    #[non_exhaustive]
     InvalidTimestamp {
         /// The offending timestamp text.
         timestamp: String,
@@ -53,6 +54,7 @@ pub enum Error {
     /// crate root docs) for the full conversion matrix and the reason for
     /// every unsupported/not-yet-implemented pair.
     #[error("{from} -> {to} is {support}: {reason}")]
+    #[non_exhaustive]
     Unsupported {
         /// The requested source format.
         from: SourceFormat,
@@ -78,6 +80,7 @@ pub enum WebVttError {
     IdentifierWithoutTiming,
     /// A cue's timing line is malformed.
     #[error("malformed timing line: {line}")]
+    #[non_exhaustive]
     MalformedTiming {
         /// The offending timing line.
         line: String,
@@ -98,6 +101,7 @@ pub enum SrtError {
     /// The first line of a block is neither a timing line nor a sequence
     /// number.
     #[error("expected a sequence number, got {line:?}")]
+    #[non_exhaustive]
     BadSequenceNumber {
         /// The offending first line.
         line: String,
@@ -107,6 +111,7 @@ pub enum SrtError {
     SequenceWithoutTiming,
     /// A timing line has no `-->` separator.
     #[error("no '-->' in timing line: {line:?}")]
+    #[non_exhaustive]
     NoArrow {
         /// The offending timing line.
         line: String,

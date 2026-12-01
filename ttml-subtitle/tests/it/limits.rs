@@ -32,7 +32,9 @@ fn unknown_nesting_accepts_64_and_rejects_65() {
     Document::parse_str(&nested_unknown(64), crate::test_limits())
         .expect("64 unknown levels are allowed");
     match Document::parse_str(&nested_unknown(65), crate::test_limits()) {
-        Err(Error::ConstraintViolation { constraint, detail }) => {
+        Err(Error::ConstraintViolation {
+            constraint, detail, ..
+        }) => {
             assert_eq!(constraint, "Unknown element nesting depth limit");
             assert!(detail.contains("64"), "{detail}");
         }
@@ -53,7 +55,9 @@ fn metadata_nesting_accepts_64_and_rejects_65() {
     Document::parse_str(&nested_metadata(64), crate::test_limits())
         .expect("64 metadata levels are allowed");
     match Document::parse_str(&nested_metadata(65), crate::test_limits()) {
-        Err(Error::ConstraintViolation { constraint, detail }) => {
+        Err(Error::ConstraintViolation {
+            constraint, detail, ..
+        }) => {
             assert_eq!(constraint, "Metadata nesting depth limit");
             assert!(detail.contains("64"), "{detail}");
         }

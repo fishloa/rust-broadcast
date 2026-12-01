@@ -66,10 +66,19 @@ pub enum ContinuationError {
     #[error(
         "the media sequence to continue from ({requested}) leaves no room for u32 sequence numbers"
     )]
+    #[non_exhaustive]
     MediaSequenceExhausted {
         /// The offset the inputs asked for.
         requested: u64,
     },
+}
+
+impl ContinuationError {
+    /// Builds [`Self::MediaSequenceExhausted`].
+    #[must_use]
+    pub fn media_sequence_exhausted(requested: u64) -> Self {
+        Self::MediaSequenceExhausted { requested }
+    }
 }
 
 impl HlsContinuation {
