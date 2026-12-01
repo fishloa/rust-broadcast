@@ -137,15 +137,20 @@ pub(crate) fn random_access(
             .iter()
             .filter_map(|fragment| {
                 let carried = fragment.track(track.track_id)?;
-                Some(carried.syncs.iter().map(
-                    |&(trun_number, sample_number, time)| TrackFragmentRandomAccessEntry {
-                        time,
-                        moof_offset: fragment.moof_offset,
-                        traf_number: carried.traf_number,
-                        trun_number,
-                        sample_number,
-                    },
-                ))
+                Some(
+                    carried
+                        .syncs
+                        .iter()
+                        .map(|&(trun_number, sample_number, time)| {
+                            TrackFragmentRandomAccessEntry {
+                                time,
+                                moof_offset: fragment.moof_offset,
+                                traf_number: carried.traf_number,
+                                trun_number,
+                                sample_number,
+                            }
+                        }),
+                )
             })
             .flatten()
             .collect();

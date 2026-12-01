@@ -21,12 +21,12 @@ use crate::frag_layout::{
 use crate::limits::Limits;
 use crate::movie_fragment::{
     CENC_AUX_INFO_TYPES, MoofChild, MovieFragmentBox, MovieFragmentHeaderBox,
-    SAIZ_SUBSAMPLE_COUNT_SIZE, SAIZ_SUBSAMPLE_ENTRY_SIZE, SAMPLE_FLAG_IS_NON_SYNC, SAMPLE_FLAGS_NON_SYNC, SAMPLE_FLAGS_SYNC,
-    SENC_ENTRIES_OFFSET, TFHD_DEFAULT_BASE_IS_MOOF, TRUN_DATA_OFFSET_PRESENT,
-    TRUN_SAMPLE_COMPOSITION_TIME_OFFSET_PRESENT, TRUN_SAMPLE_DURATION_PRESENT,
-    TRUN_SAMPLE_FLAGS_PRESENT, TRUN_SAMPLE_SIZE_PRESENT, TrackFragmentBaseMediaDecodeTimeBox,
-    TrackFragmentBox, TrackFragmentHeaderBox, TrackFragmentRunBox, TrafChild, TrunSample,
-    aux_info_type_of,
+    SAIZ_SUBSAMPLE_COUNT_SIZE, SAIZ_SUBSAMPLE_ENTRY_SIZE, SAMPLE_FLAG_IS_NON_SYNC,
+    SAMPLE_FLAGS_NON_SYNC, SAMPLE_FLAGS_SYNC, SENC_ENTRIES_OFFSET, TFHD_DEFAULT_BASE_IS_MOOF,
+    TRUN_DATA_OFFSET_PRESENT, TRUN_SAMPLE_COMPOSITION_TIME_OFFSET_PRESENT,
+    TRUN_SAMPLE_DURATION_PRESENT, TRUN_SAMPLE_FLAGS_PRESENT, TRUN_SAMPLE_SIZE_PRESENT,
+    TrackFragmentBaseMediaDecodeTimeBox, TrackFragmentBox, TrackFragmentHeaderBox,
+    TrackFragmentRunBox, TrafChild, TrunSample, aux_info_type_of,
 };
 use crate::segments::{MOOF, MediaDataBox, SegmentTypeBox};
 use crate::track_id::TrackId;
