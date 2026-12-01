@@ -826,7 +826,7 @@ fn section_current_next(section: &[u8]) -> bool {
 /// (mirrors the old whole-file `find_map` scans this replaces, just applied
 /// incrementally — see the module docs' bounded-memory note).
 struct BufferedAu {
-    data: Vec<u8>,
+    data: bytes::Bytes,
     pts_uw: i128,
     dts_uw: i128,
     /// How `dts_uw` was obtained; a timeline break needs two wire
@@ -1064,7 +1064,7 @@ fn dts_behind_program_clock(dts: u64, pcr_base: u64) -> bool {
 /// the old batch demuxer's "duration = delta to the next access unit, last
 /// sample reuses the previous duration" rule).
 struct PendingOneBehind {
-    data: Vec<u8>,
+    data: bytes::Bytes,
     is_sync: bool,
     pts_uw: i128,
     dts_uw: i128,
@@ -1905,7 +1905,7 @@ impl StreamState {
 /// One access unit entering a one-behind slot: the payload and sync flag of the
 /// sample it becomes, the timing it was given, and the display events it raised.
 struct OneBehindAu {
-    data: Vec<u8>,
+    data: bytes::Bytes,
     is_sync: bool,
     pts_uw: i128,
     dts_uw: i128,
@@ -1990,7 +1990,7 @@ fn advance_one_behind(
         events.push_back(DemuxEvent::Sample {
             track_id,
             sample: Sample {
-                data: prev.data.into(),
+                data: prev.data,
                 timing: Some(crate::ir::SampleTiming::timed_with_duration(
                     dts, pts, duration,
                 )),
@@ -2078,7 +2078,7 @@ fn flush_one_behind(
         events.push_back(DemuxEvent::Sample {
             track_id,
             sample: Sample {
-                data: p.data.into(),
+                data: p.data,
                 timing: Some(crate::ir::SampleTiming::timed_with_duration(
                     dts,
                     pts,
@@ -2108,7 +2108,7 @@ fn annexb_to_length_prefixed_no_aud(annexb: &[u8]) -> Vec<u8> {
 
 /// Build a video sample's coded bytes + sync flag from one Annex B (or raw
 /// MPEG-2) access unit.
-fn video_sample_bytes(codec: VideoCodec, au_data: &[u8]) -> (Vec<u8>, bool) {
+fn video_sample_bytes(codec: VideoCodec, au_data: &bytes::Bytes) -> (bytes::Bytes, bool) {
     match codec {
         VideoCodec::H264 => {
             // Random-access anchor: IDR OR an open-GOP RAP signal (a
@@ -2117,7 +2117,7 @@ fn video_sample_bytes(codec: VideoCodec, au_data: &[u8]) -> (Vec<u8>, bool) {
             // codes an IDR at all, so IDR-only detection would never anchor
             // a segment.
             let is_rap = access_unit_is_rap(NalCodec::Avc, au_data, false);
-            (annexb_to_length_prefixed(au_data), is_rap)
+            (annexb_to_length_prefixed(au_data).into(), is_rap)
         }
         VideoCodec::Hevc => {
             let mut irap = false;
@@ -2126,10 +2126,10 @@ fn video_sample_bytes(codec: VideoCodec, au_data: &[u8]) -> (Vec<u8>, bool) {
                     irap = true;
                 }
             }
-            (annexb_to_length_prefixed(au_data), irap)
+            (annexb_to_length_prefixed(au_data).into(), irap)
         }
         VideoCodec::Mpeg2 => (
-            au_data.to_vec(),
+            au_data.clone(),
             broadcast_bitstream::h262::mpeg2_is_sync(au_data),
         ),
     }
@@ -2329,6 +2329,31 @@ fn clear_audio_carry(stream: &mut StreamState, events: &mut VecDeque<DemuxEvent>
     Ok(())
 }
 
+/// `slice` as a view of `buffer` when it lies inside it (no copy), else a copy.
+fn view_of(buffer: &bytes::Bytes, slice: &[u8]) -> bytes::Bytes {
+    let start = buffer.as_ptr() as usize;
+    let at = slice.as_ptr() as usize;
+    let inside =
+        at >= start && at.saturating_add(slice.len()) <= start.saturating_add(buffer.len());
+    if inside {
+        buffer.slice_ref(slice)
+    } else {
+        bytes::Bytes::copy_from_slice(slice)
+    }
+}
+
+/// The bytes of one planned frame: a view of the buffer it was planned over
+/// (the joined carry and payload, or the payload alone after a failed join), a
+/// copy only when the planner rebuilt the frame.
+fn shared_frame(joined: &bytes::Bytes, payload: &bytes::Bytes, frame: &[u8]) -> bytes::Bytes {
+    let in_joined = view_of(joined, frame);
+    if core::ptr::eq(in_joined.as_ptr(), frame.as_ptr()) {
+        in_joined
+    } else {
+        view_of(payload, frame)
+    }
+}
+
 /// Split one access unit into its coded frames and emit each immediately
 /// (audio needs no lookahead: duration is intrinsic per split-frame family).
 ///
@@ -2344,7 +2369,7 @@ fn emit_audio_au(
     kind: &AudioKind,
     sample_rate: Timescale,
     anchor: &mut AudioAnchor,
-    au_data: &[u8],
+    au_data: &bytes::Bytes,
     pts_uw: i128,
     dts_uw: i128,
     track_id: TrackId,
@@ -2375,13 +2400,15 @@ fn emit_audio_au(
     // continue (a genuine splice: the new payload does not follow the held
     // tail with a valid header) is rejected by `plan_with`, never emitted.
     let carry = core::mem::take(&mut anchor.carry);
-    let joined: Vec<u8>;
-    let (data, carry_len): (&[u8], usize) = if carry.is_empty() {
-        (au_data, 0)
+    let (shared, carry_len): (bytes::Bytes, usize) = if carry.is_empty() {
+        (au_data.clone(), 0)
     } else {
-        joined = [carry.as_slice(), au_data].concat();
-        (joined.as_slice(), carry.len())
+        (
+            bytes::Bytes::from([carry.as_slice(), &au_data[..]].concat()),
+            carry.len(),
+        )
     };
+    let data: &[u8] = &shared;
     let mut findings = broadcast_bitstream::Findings::new();
     let mut plan = plan_audio_frames(kind, data, carry_len, &mut findings);
     if carry_len > 0 && plan.as_ref().is_none_or(|p| !p.carry_ok) {
@@ -2443,7 +2470,7 @@ fn emit_audio_au(
         {
             if let Some(payload) = &f.data {
                 let mut sample = Sample::from_raw(
-                    payload.to_vec(),
+                    shared_frame(&shared, au_data, payload),
                     Some(seed.next_dts + held_ticks),
                     Some(seed.next_pts + held_ticks),
                     Some(f.duration),
@@ -2528,7 +2555,7 @@ fn emit_audio_au(
     // media plane step 2c stores them directly instead of discarding them
     // into a write-only `SourceTiming`; issue B5: `dts0`/`pts0` are now
     // frame-exact rather than re-derived from the lossy wire clock per AU).
-    let audio_sample = |data: Vec<u8>, duration: u32, elapsed: u64| -> Result<Sample> {
+    let audio_sample = |data: bytes::Bytes, duration: u32, elapsed: u64| -> Result<Sample> {
         let dts = dts0 + elapsed as i64;
         let pts = pts0 + elapsed as i64;
         Ok(
@@ -2555,7 +2582,11 @@ fn emit_audio_au(
                     if let Some(payload) = &f.data {
                         events.push_back(DemuxEvent::Sample {
                             track_id,
-                            sample: audio_sample(payload.to_vec(), f.duration, elapsed)?,
+                            sample: audio_sample(
+                                shared_frame(&shared, au_data, payload),
+                                f.duration,
+                                elapsed,
+                            )?,
                         });
                     }
                     elapsed += f.duration as u64;
@@ -2675,7 +2706,7 @@ fn eac3_has_dependent_substreams(config: &CodecConfig) -> bool {
 /// tracker has advanced), which its `Sample` carries.
 fn push_live_au(
     live: &mut LiveTrack,
-    data: &[u8],
+    data: &bytes::Bytes,
     pts_uw: i128,
     dts_uw: i128,
     dts_source: DtsSource,
@@ -2716,8 +2747,9 @@ fn push_live_au(
                             config: p.pending_events.config.take().or(raised.config),
                             display: p.pending_events.display.take().or(raised.display),
                         };
-                        p.data
-                            .extend_from_slice(&annexb_to_length_prefixed_no_aud(data));
+                        let mut merged = p.data.to_vec();
+                        merged.extend_from_slice(&annexb_to_length_prefixed_no_aud(data));
+                        p.data = merged.into();
                         p.pending_events = raised;
                         paff.first_field = None;
                         return Ok(());
@@ -2751,7 +2783,7 @@ fn push_live_au(
                     pending,
                     last_duration,
                     OneBehindAu {
-                        data: data.to_vec(),
+                        data: data.clone(),
                         is_sync: true,
                         pts_uw,
                         dts_uw,
@@ -2796,7 +2828,7 @@ fn push_live_au(
                     pending,
                     last_duration,
                     OneBehindAu {
-                        data: data.to_vec(),
+                        data: data.clone(),
                         is_sync,
                         pts_uw,
                         dts_uw,
@@ -2816,7 +2848,7 @@ fn push_live_au(
                 // immediately, no lookahead, and never fabricate a dts/pts/duration.
                 events.push_back(DemuxEvent::Sample {
                     track_id,
-                    sample: Sample::new(data.to_vec(), None, None, None, true)?,
+                    sample: Sample::new(data.clone(), None, None, None, true)?,
                 });
             }
         }
@@ -3602,7 +3634,7 @@ fn abandon_backlog(
 fn advance_track(
     stream: &mut StreamState,
     pid: Pid,
-    data: &[u8],
+    data: &bytes::Bytes,
     pts_uw: i128,
     dts_uw: i128,
     dts_source: DtsSource,
@@ -3737,7 +3769,7 @@ fn advance_track(
             let mut parked = *boxed;
             stream.backlog_bytes = stream.backlog_bytes.saturating_add(data.len());
             parked.backlog.push(BufferedAu {
-                data: data.to_vec(),
+                data: data.clone(),
                 pts_uw,
                 dts_uw,
                 dts_source,
@@ -3755,7 +3787,7 @@ fn advance_track(
         } => {
             stream.backlog_bytes = stream.backlog_bytes.saturating_add(data.len());
             backlog.push(BufferedAu {
-                data: data.to_vec(),
+                data: data.clone(),
                 pts_uw,
                 dts_uw,
                 dts_source,
@@ -3787,7 +3819,7 @@ fn advance_track(
                         + Eac3Sync::MIN_FRAME_LEN
                             .max(stream.probe_walked_len / EAC3_PROBE_GROWTH_DIVISOR);
             let eac3_all: Option<Vec<u8>> = (stream.codec == Codec::Eac3 && !eac3_gated)
-                .then(|| [stream.probe_tail.as_slice(), latest.data.as_slice()].concat());
+                .then(|| [stream.probe_tail.as_slice(), &latest.data[..]].concat());
             if let Some(all) = &eac3_all
                 && !stream.probe_tail.is_empty()
             {
@@ -4300,7 +4332,7 @@ fn on_completed_pes(
     stream: &mut StreamState,
     pid: Pid,
     unit_start: Option<ByteRange>,
-    pes_bytes: &[u8],
+    pes_bytes: &bytes::Bytes,
     epoch: &mut ProgramEpoch,
     events: &mut VecDeque<DemuxEvent>,
 ) -> Result<()> {
@@ -4467,7 +4499,8 @@ fn on_completed_pes(
     } else {
         DtsSource::Wire
     };
-    advance_track(stream, pid, pes.payload, pts_uw, dts_uw, dts_source, events)
+    let payload = view_of(pes_bytes, pes.payload);
+    advance_track(stream, pid, &payload, pts_uw, dts_uw, dts_source, events)
 }
 
 /// Drive one reassembled PSI/private section through [`advance_track`]
@@ -4476,7 +4509,7 @@ fn on_completed_pes(
 fn on_completed_section(
     stream: &mut StreamState,
     pid: Pid,
-    section: &[u8],
+    section: &bytes::Bytes,
     events: &mut VecDeque<DemuxEvent>,
 ) -> Result<()> {
     if section.is_empty() {
@@ -5453,7 +5486,14 @@ impl StreamingTsDemux {
                     clear_audio_carry(stream, &mut self.events)?;
                 }
                 if completed_intact && let Some(completed) = completed_pes {
-                    on_completed_pes(stream, pid, unit_start, &completed, epoch, &mut self.events)?;
+                    on_completed_pes(
+                        stream,
+                        pid,
+                        unit_start,
+                        &bytes::Bytes::from(completed),
+                        epoch,
+                        &mut self.events,
+                    )?;
                 } else if let Some(completed) = completed_pes
                     && matches!(stream.codec, Codec::H264 | Codec::Hevc)
                 {
@@ -5489,7 +5529,7 @@ impl StreamingTsDemux {
                     }
                 }
                 for s in sections {
-                    on_completed_section(stream, pid, &s[..], &mut self.events)?;
+                    on_completed_section(stream, pid, &s, &mut self.events)?;
                 }
                 grown = stream.backlog_bytes.saturating_sub(backlog_before);
             } else if pid != NULL_PACKET_PID && !self.removed_pids.contains(&pid) {
@@ -5853,13 +5893,13 @@ impl StreamingTsDemux {
                         &mut stream,
                         es_pid,
                         None,
-                        &completed,
+                        &bytes::Bytes::from(completed),
                         epoch,
                         &mut self.events,
                     )?;
                 }
                 for s in sections {
-                    on_completed_section(&mut stream, es_pid, &s[..], &mut self.events)?;
+                    on_completed_section(&mut stream, es_pid, &s, &mut self.events)?;
                 }
             }
         }
@@ -6706,7 +6746,7 @@ fn flush_stream_pes_tail(
                 stream,
                 pid,
                 Some(ByteRange::new(stream.pes_start_offset, 0)),
-                &completed,
+                &bytes::Bytes::from(completed),
                 epoch,
                 events,
             )?;
@@ -11589,7 +11629,7 @@ pub(crate) mod tests {
                 &AudioKind::Aac,
                 SAMPLE_RATE,
                 &mut anchor,
-                &au,
+                &bytes::Bytes::copy_from_slice(&au),
                 ts,
                 ts,
                 TrackId::new(1),
@@ -11644,7 +11684,7 @@ pub(crate) mod tests {
                 &AudioKind::Aac,
                 SAMPLE_RATE,
                 anchor,
-                &au,
+                &bytes::Bytes::copy_from_slice(&au),
                 ts,
                 ts,
                 TrackId::new(1),
@@ -11840,7 +11880,7 @@ pub(crate) mod tests {
                 &AudioKind::Aac,
                 timescale(44_100),
                 &mut anchor,
-                &au,
+                &bytes::Bytes::copy_from_slice(&au),
                 dts_uw as u64 as i128,
                 dts_uw,
                 TrackId::new(1),
@@ -11895,7 +11935,7 @@ pub(crate) mod tests {
             &AudioKind::Aac,
             timescale(44_100),
             &mut anchor,
-            &au,
+            &bytes::Bytes::copy_from_slice(&au),
             0,
             0,
             TrackId::new(1),
@@ -11983,7 +12023,7 @@ pub(crate) mod tests {
             &AudioKind::Aac,
             timescale(44_100),
             &mut anchor,
-            au,
+            &bytes::Bytes::copy_from_slice(au),
             0,
             0,
             TrackId::new(1),
@@ -15025,7 +15065,7 @@ pub(crate) mod tests {
                 &mut pending,
                 &mut last_duration,
                 OneBehindAu {
-                    data: alloc::vec![0u8; 4],
+                    data: alloc::vec![0u8; 4].into(),
                     is_sync: false,
                     pts_uw: dts,
                     dts_uw: dts,
@@ -15057,7 +15097,7 @@ pub(crate) mod tests {
                 &mut pending,
                 &mut last_duration,
                 OneBehindAu {
-                    data: alloc::vec![0u8; 4],
+                    data: alloc::vec![0u8; 4].into(),
                     is_sync: false,
                     pts_uw: pts,
                     dts_uw: pts,
@@ -15545,8 +15585,15 @@ pub(crate) mod tests {
         let mut events = VecDeque::new();
         let pes = alloc::vec![0u8, 0, 1, 0xE0, 0x00, 0x64, 0x80, 0x00, 0x00, 0xAA, 0xBB];
         let mut epoch = ProgramEpoch::default();
-        on_completed_pes(stream, pid, None, &pes, &mut epoch, &mut events)
-            .expect("truncated PES is reported, not fatal");
+        on_completed_pes(
+            stream,
+            pid,
+            None,
+            &bytes::Bytes::from(pes),
+            &mut epoch,
+            &mut events,
+        )
+        .expect("truncated PES is reported, not fatal");
         let track = events.iter().find_map(|e| match e {
             DemuxEvent::InputDegraded {
                 track,
@@ -16034,7 +16081,7 @@ pub(crate) mod tests {
             stream,
             ES_PID_UNDER_TEST,
             None,
-            &pes,
+            &bytes::Bytes::copy_from_slice(&pes),
             &mut epoch,
             &mut events,
         )
@@ -16043,7 +16090,7 @@ pub(crate) mod tests {
             stream,
             ES_PID_UNDER_TEST,
             None,
-            &pes,
+            &bytes::Bytes::copy_from_slice(&pes),
             &mut epoch,
             &mut events,
         )
@@ -16078,7 +16125,7 @@ pub(crate) mod tests {
             stream,
             ES_PID_UNDER_TEST,
             None,
-            &pes,
+            &bytes::Bytes::copy_from_slice(&pes),
             &mut epoch,
             &mut events,
         )
@@ -16198,7 +16245,7 @@ pub(crate) mod tests {
             advance_track(
                 stream,
                 pid,
-                &data,
+                &bytes::Bytes::copy_from_slice(&data),
                 0,
                 0,
                 DtsSource::Interpolated,
@@ -16214,7 +16261,7 @@ pub(crate) mod tests {
             advance_track(
                 stream,
                 pid,
-                &data,
+                &bytes::Bytes::copy_from_slice(&data),
                 0,
                 0,
                 DtsSource::Interpolated,
@@ -16250,7 +16297,7 @@ pub(crate) mod tests {
         advance_track(
             stream,
             pid,
-            &data,
+            &bytes::Bytes::copy_from_slice(&data),
             0,
             0,
             DtsSource::Interpolated,
@@ -16277,7 +16324,7 @@ pub(crate) mod tests {
             advance_track(
                 stream,
                 pid,
-                &latest,
+                &bytes::Bytes::copy_from_slice(&latest),
                 0,
                 0,
                 DtsSource::Interpolated,
@@ -16303,7 +16350,7 @@ pub(crate) mod tests {
             advance_track(
                 stream,
                 pid,
-                &latest,
+                &bytes::Bytes::copy_from_slice(&latest),
                 0,
                 0,
                 DtsSource::Interpolated,
@@ -16329,7 +16376,7 @@ pub(crate) mod tests {
             advance_track(
                 stream,
                 pid,
-                &latest,
+                &bytes::Bytes::copy_from_slice(&latest),
                 0,
                 0,
                 DtsSource::Interpolated,
@@ -16355,7 +16402,7 @@ pub(crate) mod tests {
         advance_track(
             stream,
             pid,
-            &latest,
+            &bytes::Bytes::copy_from_slice(&latest),
             0,
             0,
             DtsSource::Interpolated,
@@ -16427,7 +16474,7 @@ pub(crate) mod tests {
             advance_track(
                 stream,
                 ES_PID_UNDER_TEST,
-                &annexb_au(&[&[0x65, 0x88, 0x84, 0x32]]),
+                &bytes::Bytes::from(annexb_au(&[&[0x65, 0x88, 0x84, 0x32]])),
                 0,
                 0,
                 DtsSource::Interpolated,
@@ -16437,7 +16484,7 @@ pub(crate) mod tests {
             advance_track(
                 stream,
                 ES_PID_UNDER_TEST,
-                &annexb_au(&[&[0x65, 0x88, 0x84, 0x33]]),
+                &bytes::Bytes::from(annexb_au(&[&[0x65, 0x88, 0x84, 0x33]])),
                 3_600,
                 3_600,
                 DtsSource::Interpolated,
@@ -16693,7 +16740,7 @@ pub(crate) mod tests {
             &AudioKind::Eac3,
             timescale(48_000),
             &mut anchor,
-            &eac3_frame(9),
+            &bytes::Bytes::copy_from_slice(&eac3_frame(9)),
             90_000,
             90_000,
             TrackId::new(1),
@@ -16747,7 +16794,7 @@ pub(crate) mod tests {
             &AudioKind::Eac3,
             timescale(48_000),
             &mut anchor,
-            &[],
+            &bytes::Bytes::copy_from_slice(&[]),
             0,
             0,
             TrackId::new(1),
@@ -16833,7 +16880,7 @@ pub(crate) mod tests {
                 &AudioKind::Eac3,
                 rate,
                 &mut anchor,
-                &eac3_frame(0),
+                &bytes::Bytes::copy_from_slice(&eac3_frame(0)),
                 offset,
                 offset,
                 TrackId::new(1),
@@ -17203,7 +17250,7 @@ pub(crate) mod tests {
         advance_track(
             stream,
             ES_PID_UNDER_TEST,
-            &invalid,
+            &bytes::Bytes::copy_from_slice(&invalid),
             0,
             0,
             DtsSource::Interpolated,
@@ -17238,7 +17285,7 @@ pub(crate) mod tests {
         advance_track(
             stream,
             ES_PID_UNDER_TEST,
-            &clean,
+            &bytes::Bytes::copy_from_slice(&clean),
             0,
             0,
             DtsSource::Interpolated,

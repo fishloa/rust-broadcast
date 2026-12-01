@@ -87,6 +87,8 @@ impl PesAssembler {
                 self.started = false;
             } else {
                 self.started = true;
+                let announced = crate::packet::announced_len(payload).min(self.max_unit_size);
+                self.buf.reserve_exact(announced.max(payload.len()));
                 self.buf.extend_from_slice(payload);
             }
             return completed;
