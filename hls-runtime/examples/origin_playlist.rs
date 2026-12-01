@@ -69,6 +69,7 @@ fn main() {
             nz(WINDOW_SEGMENTS),
             7,
             16,
+            test_harness::isobmff_limits(),
         )
         .with_low_latency(PART_TARGET),
     )

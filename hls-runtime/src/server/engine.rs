@@ -881,10 +881,9 @@ fn segment_frame_rate_millihertz(samples: u64, ticks: u64, timescale: Timescale)
 /// The stage is fed the init alone: as soon as the `moov` is parsed it exposes
 /// every track it holds with its unrefined spec, which is what the origin
 /// advertises until the first segment arrives.
-fn init_track_specs(plain: &[u8]) -> Option<Vec<transmux::TrackSpec>> {
-    let mut demux = transmux::mp4_demux::Mp4Demux::sequential(
-        transmux::mp4_demux::Mp4DemuxConfig::new(crate::client::DEFAULT_ISOBMFF_LIMITS),
-    );
+fn init_track_specs(plain: &[u8], limits: isobmff::Limits) -> Option<Vec<transmux::TrackSpec>> {
+    let mut demux =
+        transmux::mp4_demux::Mp4Demux::sequential(transmux::mp4_demux::Mp4DemuxConfig::new(limits));
     demux
         .feed(transmux::mp4_demux::Mp4Input::Next(plain), Timestamp::ZERO)
         .ok()?;
@@ -1460,7 +1459,7 @@ pub struct RenditionSibling {
 /// # let nz = |n: usize| NonZeroUsize::new(n).unwrap();
 /// # let trunk = Arc::new(Trunk::new(TrunkConfig::default().with_timed_capacity(nz(16)).with_sparse_capacity(nz(4)).with_segment_capacity(nz(8)).with_event_capacity(nz(4)).with_part_capacity(nz(16))));
 /// let classic_ts = HlsOrigin::new(
-///     HlsOriginConfig::new(Arc::clone(&trunk), core::time::Duration::from_secs(6), nz(4), 7, 16)
+///     HlsOriginConfig::new(Arc::clone(&trunk), core::time::Duration::from_secs(6), nz(4), 7, 16, test_harness::isobmff_limits())
 ///         .with_container(Container::MpegTs),
 ///     // `.with_low_latency(..)` omitted entirely -> classic HLS.
 /// )
@@ -1478,6 +1477,7 @@ pub struct HlsOriginConfig {
     discontinuity_sequence: u64,
     instance: u64,
     max_cached_renders: usize,
+    isobmff_limits: isobmff::Limits,
     arrival_clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
     declared_bandwidth_bps: Option<u64>,
     audio_renditions: Vec<AudioRenditionDecl>,
@@ -1499,7 +1499,7 @@ impl HlsOriginConfig {
     /// [`media_plane::trunk::TrunkConfig::segment_capacity`], the `Trunk`'s own
     /// retention bound), the per-origin [`HlsOrigin::instance`] token
     /// `instance` and the bound `max_cached_renders` on distinct renders cached
-    /// per stamp (`0` caches none) — and every optional setting at its default.
+    /// per stamp (`0` caches none), the ISO BMFF reader's `isobmff_limits` for the init segments it reads — and every optional setting at its default.
     /// Pass it to [`HlsOrigin::new`].
     ///
     /// `instance` must differ for every origin whose resource names a client
@@ -1512,6 +1512,7 @@ impl HlsOriginConfig {
         window_segments: NonZeroUsize,
         instance: u64,
         max_cached_renders: usize,
+        isobmff_limits: isobmff::Limits,
     ) -> Self {
         HlsOriginConfig {
             trunk,
@@ -1523,6 +1524,7 @@ impl HlsOriginConfig {
             discontinuity_sequence: 0,
             instance,
             max_cached_renders,
+            isobmff_limits,
             arrival_clock: None,
             declared_bandwidth_bps: None,
             audio_renditions: Vec::new(),
@@ -1792,6 +1794,7 @@ pub struct HlsOrigin {
     // Lock order (never the reverse): `drain_gate` -> `cursor` -> `window` -> `arrival_origin`
     // -> `init`; `codecs` is taken alone. No `Trunk` call is made while
     // `window` is held except inside `drain` (the cursor poll).
+    isobmff_limits: isobmff::Limits,
     window: Mutex<Window>,
     /// The fMP4 init segment — see this module's doc for why this, alone, is
     /// not answerable by any `Trunk` ring.
@@ -1973,6 +1976,7 @@ impl HlsOrigin {
             part_target_override_ns: AtomicU64::new(0),
             media_sequence_offset: config.media_sequence_offset,
             instance: config.instance,
+            isobmff_limits: config.isobmff_limits,
             max_cached_renders: config.max_cached_renders,
             arrival_clock: config.arrival_clock,
             arrival_origin: Mutex::new(None),
@@ -2028,7 +2032,7 @@ impl HlsOrigin {
     pub fn set_init_from(&self, bytes: impl Into<Bytes>, first_segment: SegmentSeq) {
         let bytes = bytes.into();
         if self.container == Container::Fmp4 {
-            let derived = init_track_specs(bytes.as_ref())
+            let derived = init_track_specs(bytes.as_ref(), self.isobmff_limits)
                 .map(|specs| self.with_known_es_info(specs))
                 .and_then(|specs| self.set_track_specs(&specs).ok());
             if derived.is_none() {
@@ -4293,6 +4297,7 @@ mod tests {
                 nz(4),
                 7,
                 16,
+                test_harness::isobmff_limits(),
             )
             .with_low_latency(Duration::from_millis(500)),
         )
@@ -4332,8 +4337,15 @@ mod tests {
                 .with_part_capacity(nz(64)),
         );
         let offset = HlsOrigin::new(
-            HlsOriginConfig::new(trunk, core::time::Duration::from_secs(4), nz(4), 7, 16)
-                .with_media_sequence_offset(100),
+            HlsOriginConfig::new(
+                trunk,
+                core::time::Duration::from_secs(4),
+                nz(4),
+                7,
+                16,
+                test_harness::isobmff_limits(),
+            )
+            .with_media_sequence_offset(100),
         )
         .expect("valid configuration");
         assert_eq!(
@@ -4546,6 +4558,7 @@ mod tests {
                 nz(4),
                 7,
                 16,
+                test_harness::isobmff_limits(),
             )
             .with_low_latency(Duration::from_millis(500))
             .with_hold_cold_playlist(hold),
@@ -4602,6 +4615,7 @@ mod tests {
             nz(4),
             7,
             16,
+            test_harness::isobmff_limits(),
         ))
         .expect("valid configuration");
         assert!(origin.hold_cold_playlist);
@@ -4679,6 +4693,7 @@ mod tests {
                 nz(4),
                 7,
                 16,
+                test_harness::isobmff_limits(),
             )
             .with_low_latency(Duration::from_millis(500))
             .with_hold_cold_playlist(true),
@@ -5378,6 +5393,7 @@ mod tests {
             nz(4),
             7,
             16,
+            test_harness::isobmff_limits(),
         ))
         .expect("valid configuration");
         assert_eq!(origin.published_target_duration(), Duration::from_secs(3));
@@ -5561,6 +5577,7 @@ mod tests {
             nz(4),
             7,
             16,
+            test_harness::isobmff_limits(),
         )
         .with_container(container);
         if let Some(ms) = low_latency_ms {
@@ -6026,6 +6043,7 @@ mod tests {
             nz(4),
             7,
             16,
+            test_harness::isobmff_limits(),
         )) {
             Err(e) => assert_eq!(e, HlsOriginBuildError::InvalidTargetDuration),
             Ok(_) => panic!("expected an error: target_duration_secs must be positive"),
@@ -6037,6 +6055,7 @@ mod tests {
                 nz(4),
                 7,
                 16,
+                test_harness::isobmff_limits(),
             )
             .with_low_latency(Duration::ZERO),
         ) {

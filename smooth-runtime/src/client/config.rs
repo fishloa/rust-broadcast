@@ -31,28 +31,6 @@ pub const DEFAULT_MAX_FRAGMENT_BYTES: usize = 16 * 1024 * 1024;
 /// Most chunks one stream's plan may hold after a live refresh merges the
 /// manifest's new ones.
 pub const DEFAULT_MAX_PLAN_LEN: usize = 10_000;
-/// Default for the ISO BMFF reader's hostile-input caps: the values `isobmff`
-/// used to default to, held here until the crate's own defaults are removed.
-pub const DEFAULT_ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
-    max_depth: 16,
-    max_moov_bytes: 256 << 20,
-    max_samples_per_track: 50_000_000,
-    max_sample_bytes: 64 << 20,
-    max_fragment_bytes: 64 << 20,
-    max_metadata_item_bytes: 16 << 20,
-    max_items: u32::MAX,
-    max_properties: u32::MAX,
-    max_references: u32::MAX,
-    max_fragment_samples: u64::MAX,
-    max_item_ranges: u64::MAX,
-    max_zero_width_trun_samples: 1 << 20,
-    max_remembered_indexes: 16,
-    max_carried_box_bytes: 0,
-    max_resync_scan_bytes: u64::MAX,
-    max_mdat_ranges_per_fragment: 1 << 16,
-    max_top_level_boxes: 1 << 20,
-};
-
 /// Shortest live manifest refresh wait.
 pub const DEFAULT_REFRESH_MIN: Duration = Duration::from_millis(500);
 /// Longest live manifest refresh wait.
@@ -157,8 +135,12 @@ impl SmoothClientConfig {
     /// [`SmoothClientConfig::manifest_url`] at a placeholder that no origin
     /// serves; [`SmoothClientConfig::with_manifest_url`]
     /// takes a `Url` already parsed.
-    pub fn new(manifest_url: impl Into<String>, max_queued_output_bytes: NonZeroUsize) -> Self {
-        let mut config = Self::with_placeholder_url(max_queued_output_bytes);
+    pub fn new(
+        manifest_url: impl Into<String>,
+        max_queued_output_bytes: NonZeroUsize,
+        isobmff_limits: isobmff::Limits,
+    ) -> Self {
+        let mut config = Self::with_placeholder_url(max_queued_output_bytes, isobmff_limits);
         let Ok(url) = Url::parse(&manifest_url.into()) else {
             return config;
         };
@@ -175,7 +157,10 @@ impl SmoothClientConfig {
 }
 
 impl SmoothClientConfig {
-    fn with_placeholder_url(max_queued_output_bytes: NonZeroUsize) -> Self {
+    fn with_placeholder_url(
+        max_queued_output_bytes: NonZeroUsize,
+        isobmff_limits: isobmff::Limits,
+    ) -> Self {
         Self {
             manifest_url: DEFAULT_MANIFEST_URL.clone(),
             damage_policy: broadcast_core::damage::DamagePolicy::new(),
@@ -187,7 +172,7 @@ impl SmoothClientConfig {
             max_manifest_bytes: DEFAULT_MAX_MANIFEST_BYTES,
             max_fragment_bytes: DEFAULT_MAX_FRAGMENT_BYTES,
             max_plan_len: DEFAULT_MAX_PLAN_LEN,
-            isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
+            isobmff_limits,
             refresh_min: DEFAULT_REFRESH_MIN,
             refresh_max: DEFAULT_REFRESH_MAX,
             video_quality: QualitySelector::first(),
@@ -301,6 +286,7 @@ mod tests {
         let config = SmoothClientConfig::new(
             "http://origin.example/live/Manifest?token=a%20b",
             core::num::NonZeroUsize::MAX,
+            test_harness::isobmff_limits(),
         );
         assert_eq!(
             config.manifest_url.as_str(),
@@ -310,10 +296,13 @@ mod tests {
 
     #[test]
     fn with_manifest_url_replaces_the_url_and_keeps_the_tunables() {
-        let config =
-            SmoothClientConfig::new("http://a.example/Manifest", core::num::NonZeroUsize::MAX)
-                .with_live_join_fragments(7)
-                .with_manifest_url(Url::parse("http://b.example/Manifest").expect("URL"));
+        let config = SmoothClientConfig::new(
+            "http://a.example/Manifest",
+            core::num::NonZeroUsize::MAX,
+            test_harness::isobmff_limits(),
+        )
+        .with_live_join_fragments(7)
+        .with_manifest_url(Url::parse("http://b.example/Manifest").expect("URL"));
         assert_eq!(config.manifest_url.as_str(), "http://b.example/Manifest");
         assert_eq!(config.live_join_fragments, 7);
     }
@@ -321,27 +310,37 @@ mod tests {
     #[test]
     fn the_default_carries_a_parsed_placeholder_manifest() {
         assert!(
-            SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
-                .manifest_url
-                .has_host()
+            SmoothClientConfig::new(
+                "http://localhost/Manifest",
+                core::num::NonZeroUsize::MAX,
+                test_harness::isobmff_limits()
+            )
+            .manifest_url
+            .has_host()
         );
     }
 
     #[test]
     fn the_default_size_caps_are_32_and_16_mib() {
-        let config =
-            SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX);
+        let config = SmoothClientConfig::new(
+            "http://localhost/Manifest",
+            core::num::NonZeroUsize::MAX,
+            test_harness::isobmff_limits(),
+        );
         assert_eq!(config.max_held_bytes, 33_554_432);
         assert_eq!(config.max_fragment_bytes, 16_777_216);
     }
 
     #[test]
     fn every_timing_setter_reads_back() {
-        let config =
-            SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
-                .with_max_refresh_misses(7)
-                .with_refresh_min(Duration::from_millis(150))
-                .with_refresh_max(Duration::from_secs(9));
+        let config = SmoothClientConfig::new(
+            "http://localhost/Manifest",
+            core::num::NonZeroUsize::MAX,
+            test_harness::isobmff_limits(),
+        )
+        .with_max_refresh_misses(7)
+        .with_refresh_min(Duration::from_millis(150))
+        .with_refresh_max(Duration::from_secs(9));
         assert_eq!(config.max_refresh_misses, 7);
         assert_eq!(config.refresh_min, Duration::from_millis(150));
         assert_eq!(config.refresh_max, Duration::from_secs(9));

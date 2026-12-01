@@ -262,21 +262,27 @@ impl DashSource {
         conn_alloc: ConnAlloc,
         seed: u64,
     ) -> Result<Self, crate::Error> {
-        let mut pull = PullLimits::default();
-        pull.policy = config.variant_policy.clone();
-        pull.preferred_audio_language = config.preferred_audio_language.clone();
-        pull.limits = Limits::default();
-        pull.limits.max_bytes = config.max_manifest_bytes;
-        pull.max_segment_bytes = config.max_segment_bytes;
-        pull.max_inflight_segments = config.max_inflight_segments;
-        pull.max_segment_failures = config.max_segment_failures;
-        pull.max_init_failures = config.max_key_failures;
+        let mut limits = Limits::default();
+        limits.max_bytes = config.max_manifest_bytes;
+        let pull = PullLimits {
+            policy: config.variant_policy.clone(),
+            preferred_audio_language: config.preferred_audio_language.clone(),
+            limits,
+            isobmff_limits: config.isobmff_limits,
+            max_segment_bytes: config.max_segment_bytes,
+            max_inflight_segments: config.max_inflight_segments,
+            max_segment_failures: config.max_segment_failures,
+            max_init_failures: config.max_key_failures,
+        };
         let output_bound = config.output_bound()?;
         let client = DashClient::new(
-            dash_runtime::client::DashClientConfig::new(url.clone(), output_bound)
-                .with_dash(config.dash)
-                .with_damage_policy(config.damage_policy.clone())
-                .with_limits(pull.clone()),
+            dash_runtime::client::DashClientConfig::new(
+                url.clone(),
+                output_bound,
+                config.dash,
+                pull.clone(),
+            )
+            .with_damage_policy(config.damage_policy.clone()),
         );
         let backoff = Backoff::new(&config.backoff, seed)
             .map_err(|_| crate::Error::InvalidConfig(crate::error::ConfigField::Backoff))?;
@@ -458,10 +464,13 @@ impl DashSource {
         }
         self.reset_in_flight();
         let mut client = DashClient::new(
-            dash_runtime::client::DashClientConfig::new(self.mpd_url.clone(), self.output_bound)
-                .with_damage_policy(self.damage_policy.clone())
-                .with_dash(self.dash_config)
-                .with_limits(self.pull.clone()),
+            dash_runtime::client::DashClientConfig::new(
+                self.mpd_url.clone(),
+                self.output_bound,
+                self.dash_config,
+                self.pull.clone(),
+            )
+            .with_damage_policy(self.damage_policy.clone()),
         );
         if let Some((mono, unix)) = self.anchor {
             client.set_wall_clock(mono, unix);

@@ -11,49 +11,6 @@ use core::time::Duration;
 use broadcast_core::impl_spec_display;
 use thiserror::Error;
 
-/// Default time one `UTCTiming` request may take.
-pub const DEFAULT_UTC_TIMEOUT: Duration = Duration::from_secs(2);
-/// Default total wait for a `UTCTiming` sample before the clock ladder falls
-/// through to the next source.
-pub const DEFAULT_UTC_WAIT: Duration = Duration::from_secs(5);
-/// Default longest round trip a `UTCTiming` sample may have and still be used.
-pub const DEFAULT_UTC_MAX_RTT: Duration = Duration::from_secs(2);
-/// Default age after which a same-source clock anchor is replaced.
-pub const DEFAULT_UTC_RESYNC: Duration = Duration::from_secs(600);
-/// Default error bar reported for a host-supplied clock.
-pub const DEFAULT_HOST_CLOCK_UNCERTAINTY: Duration = Duration::from_millis(500);
-/// Default margin added to a segment's availability start before requesting it.
-pub const DEFAULT_AVAILABILITY_MARGIN: Duration = Duration::ZERO;
-/// Default first retry delay for a segment requested before it exists.
-pub const DEFAULT_EARLY_RETRY: Duration = Duration::from_millis(250);
-/// Default window after a segment's availability start in which a 404, 410 or
-/// 425 still means "too early" rather than "missing".
-pub const DEFAULT_EARLY_GRACE: Duration = Duration::from_secs(1);
-/// Default floor under the MPD refresh interval.
-pub const DEFAULT_MIN_MPD_REFRESH: Duration = Duration::from_secs(1);
-
-/// Default for the ISO BMFF reader's hostile-input caps: the values `isobmff`
-/// used to default to, held here until the crate's own defaults are removed.
-pub const DEFAULT_ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
-    max_depth: 16,
-    max_moov_bytes: 256 << 20,
-    max_samples_per_track: 50_000_000,
-    max_sample_bytes: 64 << 20,
-    max_fragment_bytes: 64 << 20,
-    max_metadata_item_bytes: 16 << 20,
-    max_items: u32::MAX,
-    max_properties: u32::MAX,
-    max_references: u32::MAX,
-    max_fragment_samples: u64::MAX,
-    max_item_ranges: u64::MAX,
-    max_zero_width_trun_samples: 1 << 20,
-    max_remembered_indexes: 16,
-    max_carried_box_bytes: 0,
-    max_resync_scan_bytes: u64::MAX,
-    max_mdat_ranges_per_fragment: 1 << 16,
-    max_top_level_boxes: 1 << 20,
-};
-
 /// Which clock source the ladder tries first for a dynamic MPD.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
@@ -90,7 +47,6 @@ pub struct DashConfigError {
 /// source (redirects, headers, cookies, backoff, in-flight window, body caps,
 /// playout, timeline-jump detection) stay on the session's own config.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
 pub struct DashConfig {
     /// Clock ladder order, see [`DashClockPolicy`].
     pub clock_policy: DashClockPolicy,
@@ -117,8 +73,11 @@ pub struct DashConfig {
     /// `ZERO` requests at the availability start.
     pub availability_margin: Duration,
     /// First retry delay for a segment requested before it exists; must be
-    /// non-zero. The delay doubles up to one second.
+    /// non-zero. The delay doubles up to [`DashConfig::early_retry_cap`].
     pub early_retry: Duration,
+    /// Ceiling of the early-request delay; a value below
+    /// [`DashConfig::early_retry`] behaves as that value.
+    pub early_retry_cap: Duration,
     /// Window after a segment's availability start in which a 404, 410 or
     /// 425 still means "too early". `ZERO` treats every such response after
     /// the start as a missing segment.
@@ -135,27 +94,19 @@ pub struct DashConfig {
     /// `false` (the default) refuses an `http` URL named by, or redirected to from, an `https`
     /// MPD (BaseURL, segment, `Location`, `UTCTiming`, final URL), as HLS and Smooth do.
     pub allow_scheme_downgrade: bool,
-}
-
-impl Default for DashConfig {
-    fn default() -> Self {
-        Self {
-            clock_policy: DashClockPolicy::Auto,
-            utc_timeout: DEFAULT_UTC_TIMEOUT,
-            utc_wait: DEFAULT_UTC_WAIT,
-            utc_max_rtt: DEFAULT_UTC_MAX_RTT,
-            utc_resync: Some(DEFAULT_UTC_RESYNC),
-            host_clock_uncertainty: DEFAULT_HOST_CLOCK_UNCERTAINTY,
-            live_delay: None,
-            availability_margin: DEFAULT_AVAILABILITY_MARGIN,
-            early_retry: DEFAULT_EARLY_RETRY,
-            early_grace: DEFAULT_EARLY_GRACE,
-            min_mpd_refresh: DEFAULT_MIN_MPD_REFRESH,
-            use_availability_time_offset: false,
-            cross_origin_urls: true,
-            allow_scheme_downgrade: false,
-        }
-    }
+    /// A missing last segment shorter than this is the tail a muxer declared
+    /// past the media, not a lost segment.
+    pub missing_tail_max: Duration,
+    /// Consecutive failures on one BaseURL alternate before the next is used
+    /// (ETSI TS 103 285 10.8.2); must be non-zero.
+    pub rotate_after_failures: u32,
+    /// Delivered resources remembered to answer a second delivery with
+    /// `DuplicateResource`; older ones are forgotten so a long live session
+    /// stays bounded. Must be non-zero.
+    pub max_remembered_done: usize,
+    /// Fewest time between two forced re-looks at the UTC clock after a
+    /// segment error (23009-1 A.7).
+    pub forced_resync_min_gap: Duration,
 }
 
 impl DashConfig {
@@ -183,19 +134,15 @@ impl DashConfig {
         if self.min_mpd_refresh.is_zero() {
             return invalid("min_mpd_refresh");
         }
+        if self.rotate_after_failures == 0 {
+            return invalid("rotate_after_failures");
+        }
+        if self.max_remembered_done == 0 {
+            return invalid("max_remembered_done");
+        }
         Ok(())
     }
 }
-
-/// Default bound on one fetched resource body (init, index or segment).
-pub const DEFAULT_MAX_SEGMENT_BYTES: usize = 64 * 1024 * 1024;
-/// Default number of segment requests kept outstanding at once.
-pub const DEFAULT_MAX_INFLIGHT_SEGMENTS: usize = 4;
-/// Default consecutive failures of one segment before it is given up on.
-pub const DEFAULT_MAX_SEGMENT_FAILURES: u32 = 8;
-/// Default consecutive failures of one init or index resource before the
-/// presentation is given up on.
-pub const DEFAULT_MAX_INIT_FAILURES: u32 = 8;
 
 /// A rejected [`PullLimits`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -209,7 +156,6 @@ pub struct PullLimitsError {
 /// HLS"): the session owns them in its own config and passes them in; they
 /// are deliberately not part of [`DashConfig`].
 #[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
 pub struct PullLimits {
     /// Video Representation selection limits
     /// ([`broadcast_common::abr::Policy`]).
@@ -233,21 +179,6 @@ pub struct PullLimits {
     pub max_segment_failures: u32,
     /// The same for the init and index resources.
     pub max_init_failures: u32,
-}
-
-impl Default for PullLimits {
-    fn default() -> Self {
-        Self {
-            policy: broadcast_common::abr::Policy::default(),
-            preferred_audio_language: None,
-            limits: broadcast_dash::limits::Limits::default(),
-            isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
-            max_segment_bytes: DEFAULT_MAX_SEGMENT_BYTES,
-            max_inflight_segments: DEFAULT_MAX_INFLIGHT_SEGMENTS,
-            max_segment_failures: DEFAULT_MAX_SEGMENT_FAILURES,
-            max_init_failures: DEFAULT_MAX_INIT_FAILURES,
-        }
-    }
 }
 
 impl PullLimits {

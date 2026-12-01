@@ -8,6 +8,7 @@ fn the_lifecycle_accessors_track_a_static_presentation() {
     let mut host = Host::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
+        test_harness::isobmff_limits(),
     ));
     host.serve_dir("av");
     assert!(!host.client.is_started());
@@ -29,6 +30,7 @@ fn a_live_presentation_reports_live_and_never_ends() {
     let mut host = Host::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
+        test_harness::isobmff_limits(),
     ));
     host.serve_dir("av");
     let live = String::from_utf8(fixture("av/Manifest"))
@@ -49,6 +51,7 @@ fn a_new_client_has_nothing_to_emit_before_its_manifest() {
     let mut client = SmoothClient::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
+        test_harness::isobmff_limits(),
     ));
     assert!(matches!(
         client.poll(now(0)),
@@ -62,6 +65,7 @@ fn set_manifest_url_rebases_the_next_manifest_fetch() {
     let mut client = SmoothClient::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
         core::num::NonZeroUsize::MAX,
+        test_harness::isobmff_limits(),
     ));
     let rebased = Url::parse("http://edge.test/live/Manifest").expect("url");
     client.set_manifest_url(rebased.clone());

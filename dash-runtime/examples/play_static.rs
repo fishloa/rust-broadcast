@@ -20,9 +20,7 @@ use std::path::{Path, PathBuf};
 
 use broadcast_common::bounded::{Limit, read_bounded, read_file_bounded};
 use broadcast_common::stage::Timestamp;
-use dash_runtime::client::{
-    Action, DashClient, DashConfig, Error, Failure, FailureClass, Output, PullLimits, ResourceId,
-};
+use dash_runtime::client::{Action, DashClient, Error, Failure, FailureClass, Output, ResourceId};
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use url::Url;
 
@@ -68,7 +66,7 @@ struct Args {
 fn parse_args() -> Result<Args, String> {
     let mut args = Args {
         mpd: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(DEFAULT_MPD),
-        window: PullLimits::default().max_inflight_segments,
+        window: test_harness::dash::pull_limits().max_inflight_segments,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -122,17 +120,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|n| n.to_str())
         .ok_or("MPD file name is not UTF-8")?;
     let url = format!("{ORIGIN}/{}", utf8_percent_encode(name, NON_ALPHANUMERIC));
-    let mut config = PullLimits::default();
+    let mut config = test_harness::dash::pull_limits();
     config.max_inflight_segments = args.window;
     config.validate()?;
-    let mut client = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(
-            Url::parse(&url).expect("URL"),
-            core::num::NonZeroUsize::MAX,
-        )
-        .with_dash(DashConfig::default())
-        .with_limits(config),
-    );
+    let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
+        Url::parse(&url).expect("URL"),
+        core::num::NonZeroUsize::MAX,
+        test_harness::dash::dash_config(),
+        config,
+    ));
 
     let mut pending: VecDeque<Action> = VecDeque::new();
     let mut samples: BTreeMap<u32, (usize, f64)> = BTreeMap::new();

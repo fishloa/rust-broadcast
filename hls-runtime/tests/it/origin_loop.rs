@@ -332,6 +332,7 @@ fn origin_client_loop_blocking_reload_prefetch_dedup_and_ordered_output() {
         test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
+        test_harness::isobmff_limits(),
     ));
 
     // 1. First action: fetch the playlist (no LL info known yet).
@@ -577,6 +578,7 @@ fn can_block_reload_no_yields_non_blocking_reload_with_backoff() {
         test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
+        test_harness::isobmff_limits(),
     ));
     let _ = client.poll(); // discard the initial plain GET
     client
@@ -673,6 +675,7 @@ fn non_ll_playlist_plays_via_full_segment_fallback() {
         test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
         crate::client_bounds::bounds(),
+        test_harness::isobmff_limits(),
     ));
     let _ = client.poll();
     client

@@ -54,7 +54,7 @@
 //!         reload_divisor: core::num::NonZeroU32::MIN.saturating_add(1),
 //!         demux_feed_bytes: core::num::NonZeroUsize::MIN.saturating_add(65_535),
 //!     },
-//! ));
+//!, test_harness::isobmff_limits() ));
 //! // The caller performs this GET; here we just inspect the first action.
 //! match client.poll() {
 //!     Some(Action::FetchPlaylist(req)) => {
@@ -74,6 +74,6 @@ mod url;
 pub use action::{Action, BlockingReload, KeyId, PlaylistRequest, ResourceId};
 pub use broadcast_common::abr::Policy as VariantPolicy;
 pub use broadcast_common::abr::choose_variant;
-pub use engine::{ClientBounds, DEFAULT_ISOBMFF_LIMITS, HlsClient, HlsClientConfig, SkipReason};
+pub use engine::{ClientBounds, HlsClient, HlsClientConfig, SkipReason};
 pub use error::{Error, Result};
 pub use output::{MasterSelection, Output, RenditionInfo, VariantInfo};

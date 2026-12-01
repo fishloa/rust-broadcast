@@ -7,7 +7,7 @@ use crate::common::loopback::{Drive, Fault, FaultKind, Origin, drive, mpd_text};
 use broadcast_common::stage::Timestamp;
 use dash_runtime::client::{
     Action, DashClient, DashClientConfig, DashConfig, FailureClass, FatalKind, Notice, Output,
-    PullLimits, ResourceId, StateSize,
+    ResourceId, StateSize,
 };
 use url::Url;
 
@@ -23,21 +23,22 @@ fn base_text() -> String {
 }
 
 fn client(url: &str, dash: DashConfig) -> DashClient {
-    DashClient::new(
-        DashClientConfig::new(Url::parse(url).expect("URL"), core::num::NonZeroUsize::MAX)
-            .with_dash(dash)
-            .with_limits(PullLimits::default()),
-    )
+    DashClient::new(DashClientConfig::new(
+        Url::parse(url).expect("URL"),
+        core::num::NonZeroUsize::MAX,
+        dash,
+        test_harness::dash::pull_limits(),
+    ))
 }
 
 #[test]
 fn the_max_segment_duration_is_rounded_up_to_whole_seconds() {
-    let mut c = client(URL, DashConfig::default());
+    let mut c = client(URL, test_harness::dash::dash_config());
     let _ = c.poll(now(0));
     let text = base_text().replace("PT1.0S", "PT2.5S");
     c.on_mpd(now(0), text.as_bytes()).unwrap();
     assert_eq!(c.max_segment_duration_secs(), Some(3));
-    let mut c = client(URL, DashConfig::default());
+    let mut c = client(URL, test_harness::dash::dash_config());
     let _ = c.poll(now(0));
     let text = base_text().replace("PT1.0S", "PT4S");
     c.on_mpd(now(0), text.as_bytes()).unwrap();
@@ -46,7 +47,7 @@ fn the_max_segment_duration_is_rounded_up_to_whole_seconds() {
 
 #[test]
 fn the_bookkeeping_accessors_report_the_planned_presentation() {
-    let mut c = client(URL, DashConfig::default());
+    let mut c = client(URL, test_harness::dash::dash_config());
     assert_eq!(c.state_size().periods, 0);
     assert_eq!(c.state_size().reps, 0);
     let _ = c.poll(now(0));
@@ -59,7 +60,7 @@ fn the_bookkeeping_accessors_report_the_planned_presentation() {
 
 #[test]
 fn awaits_follows_the_in_flight_fetch() {
-    let mut c = client(URL, DashConfig::default());
+    let mut c = client(URL, test_harness::dash::dash_config());
     let _ = c.poll(now(0));
     c.on_mpd(now(0), base_text().as_bytes()).unwrap();
     let Some(Action::FetchInit { id, .. }) = c.poll(now(0)) else {
@@ -78,7 +79,7 @@ fn awaits_follows_the_in_flight_fetch() {
 
 #[test]
 fn retry_mpd_does_not_request_a_second_mpd_while_one_is_in_flight() {
-    let mut c = client(URL, DashConfig::default());
+    let mut c = client(URL, test_harness::dash::dash_config());
     let Some(Action::FetchMpd { .. }) = c.poll(now(0)) else {
         panic!("the first poll asks for the MPD");
     };
@@ -102,13 +103,13 @@ fn two_entry_list(second: &str) -> String {
 
 #[test]
 fn a_cross_origin_segment_url_is_a_fatal_cross_origin() {
-    let mut dash = DashConfig::default();
+    let mut dash = test_harness::dash::dash_config();
     dash.cross_origin_urls = false;
     let text = two_entry_list("http://other.test/x.m4s");
     let mut origin = Origin::new().doc(URL, text.into_bytes());
     let run = drive(
         URL,
-        PullLimits::default(),
+        test_harness::dash::pull_limits(),
         &mut origin,
         &mut Drive {
             dash,
@@ -131,7 +132,7 @@ fn a_data_url_segment_is_a_fatal_unsupported_data_url() {
     let mut origin = Origin::new().doc(URL, text.into_bytes());
     let run = drive(
         URL,
-        PullLimits::default(),
+        test_harness::dash::pull_limits(),
         &mut origin,
         &mut Drive::default(),
     );
@@ -152,7 +153,7 @@ fn an_xlink_is_noticed_and_a_plain_drop_is_not() {
     let mut origin = Origin::new().doc(URL, with_xlink.into_bytes());
     let run = drive(
         URL,
-        PullLimits::default(),
+        test_harness::dash::pull_limits(),
         &mut origin,
         &mut Drive::default(),
     );
@@ -168,7 +169,7 @@ fn an_xlink_is_noticed_and_a_plain_drop_is_not() {
     let mut origin = Origin::new().doc(URL, with_text.into_bytes());
     let run = drive(
         URL,
-        PullLimits::default(),
+        test_harness::dash::pull_limits(),
         &mut origin,
         &mut Drive::default(),
     );
@@ -194,7 +195,7 @@ fn a_single_segment_plan_that_404s_is_a_failure_not_a_missing_tail() {
     let mut origin = Origin::new().doc(URL, single_segment_mpd().into_bytes());
     let run = drive(
         URL,
-        PullLimits::default(),
+        test_harness::dash::pull_limits(),
         &mut origin,
         &mut Drive::default(),
     );
@@ -225,7 +226,7 @@ fn a_base_url_candidate_rotates_after_two_consecutive_failures() {
         .fault(Fault::always("/broken/", FaultKind::Status(500)));
     let run = drive(
         URL,
-        PullLimits::default(),
+        test_harness::dash::pull_limits(),
         &mut origin,
         &mut Drive::default(),
     );
@@ -273,7 +274,7 @@ fn a_segment_byte_range_that_cannot_be_a_span_names_its_cause() {
     let mut origin = Origin::new().doc(URL, text.into_bytes());
     let run = drive(
         URL,
-        PullLimits::default(),
+        test_harness::dash::pull_limits(),
         &mut origin,
         &mut Drive::default(),
     );

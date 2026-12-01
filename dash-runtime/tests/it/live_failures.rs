@@ -9,9 +9,7 @@ use common::checks::*;
 use common::scenario::*;
 use common::synth::{Addressing, parse_segment_url};
 use common::world::{HttpResp, Kind, MICROS, Outcome, Sim};
-use dash_runtime::client::{
-    DashConfig, Failure, FailureClass, FailureKind, FatalKind, Notice, Output,
-};
+use dash_runtime::client::{Failure, FailureClass, FailureKind, FatalKind, Notice, Output};
 
 const START: i64 = 41 * MICROS + 120_000;
 
@@ -46,7 +44,11 @@ fn class_count(sim: &Sim, f: impl Fn(&FailureClass) -> bool) -> usize {
 
 #[test]
 fn a_425_is_never_counted_and_retried_at_250ms_doubling_to_one_second() {
-    let (mut sim, geo) = sim_with(with_utc(Addressing::Number), START, DashConfig::default());
+    let (mut sim, geo) = sim_with(
+        with_utc(Addressing::Number),
+        START,
+        test_harness::dash::dash_config(),
+    );
     let times = std::rc::Rc::new(std::cell::Cell::new(0u32));
     let t = times.clone();
     sim.fault = Some(Box::new(move |req, kind, _| {
@@ -82,7 +84,11 @@ fn a_425_is_never_counted_and_retried_at_250ms_doubling_to_one_second() {
 
 #[test]
 fn a_segment_that_stays_425_past_its_window_is_expired_not_retried_forever() {
-    let (mut sim, geo) = sim_with(with_utc(Addressing::Number), START, DashConfig::default());
+    let (mut sim, geo) = sim_with(
+        with_utc(Addressing::Number),
+        START,
+        test_harness::dash::dash_config(),
+    );
     sim.fault = Some(segment_fault("V", 24, 24, 425));
     sim.run_for(90 * MICROS as u64);
     no_fatal(&sim);
@@ -110,7 +116,7 @@ fn a_segment_that_stays_425_past_its_window_is_expired_not_retried_forever() {
 
 #[test]
 fn a_404_inside_the_grace_window_is_early_and_after_it_is_missing() {
-    let mut dash = DashConfig::default();
+    let mut dash = test_harness::dash::dash_config();
     dash.early_grace = Duration::from_micros(1_000_000);
     let (mut sim, geo) = sim_with(with_utc(Addressing::Number), START, dash);
     sim.fault = Some(segment_fault("V", 24, 24, 404));
@@ -143,7 +149,7 @@ fn a_404_inside_the_grace_window_is_early_and_after_it_is_missing() {
 
 #[test]
 fn a_hole_in_the_window_is_retried_then_skipped_with_a_discontinuity_and_playback_continues() {
-    let mut dash = DashConfig::default();
+    let mut dash = test_harness::dash::dash_config();
     dash.early_grace = Duration::from_micros(500_000);
     let (mut sim, geo) = sim_with(with_utc(Addressing::Number), START, dash);
     sim.fault = Some(segment_fault("V", 23, 23, 404));
@@ -180,7 +186,7 @@ fn a_hole_in_the_window_is_retried_then_skipped_with_a_discontinuity_and_playbac
 
 #[test]
 fn the_first_missing_segment_forces_a_clock_resync_and_an_mpd_refresh() {
-    let mut dash = DashConfig::default();
+    let mut dash = test_harness::dash::dash_config();
     dash.early_grace = Duration::from_micros(500_000);
     dash.utc_resync = None;
     let mut synth = with_utc(Addressing::Number);
@@ -196,7 +202,11 @@ fn the_first_missing_segment_forces_a_clock_resync_and_an_mpd_refresh() {
 
 #[test]
 fn a_5xx_and_transport_errors_are_counted_with_backoff_and_recover() {
-    let (mut sim, geo) = sim_with(with_utc(Addressing::Number), START, DashConfig::default());
+    let (mut sim, geo) = sim_with(
+        with_utc(Addressing::Number),
+        START,
+        test_harness::dash::dash_config(),
+    );
     let n = std::rc::Rc::new(std::cell::Cell::new(0u32));
     let c = n.clone();
     sim.fault = Some(Box::new(move |req, kind, _| {
@@ -236,13 +246,13 @@ fn a_5xx_and_transport_errors_are_counted_with_backoff_and_recover() {
 
 #[test]
 fn an_init_that_keeps_failing_is_fatal_for_a_live_presentation_too() {
-    let mut limits = dash_runtime::client::PullLimits::default();
+    let mut limits = test_harness::dash::pull_limits();
     limits.max_init_failures = 3;
     let synth = with_utc(Addressing::Number);
     let world = common::world::World::new(AST_US + START);
     let mut sim = Sim::new(
         common::synth::MPD_URL,
-        DashConfig::default(),
+        test_harness::dash::dash_config(),
         limits,
         world,
         Box::new(synth),
@@ -263,7 +273,7 @@ fn an_init_that_keeps_failing_is_fatal_for_a_live_presentation_too() {
 fn a_host_that_slept_past_the_window_skips_to_the_oldest_segment_and_rejoins_after_three() {
     let mut synth = with_utc(Addressing::Number);
     synth.tsb_us = Some(10 * MICROS);
-    let (mut sim, geo) = sim_with(synth, START, DashConfig::default());
+    let (mut sim, geo) = sim_with(synth, START, test_harness::dash::dash_config());
     sim.run_for(10 * MICROS as u64);
     sim.sleep(60 * MICROS as u64);
     sim.run_for(30 * MICROS as u64);
@@ -290,7 +300,7 @@ fn a_host_that_slept_past_the_window_skips_to_the_oldest_segment_and_rejoins_aft
 fn a_response_that_arrives_after_its_segment_left_the_window_is_expired_not_counted() {
     let mut synth = with_utc(Addressing::Number);
     synth.tsb_us = Some(10 * MICROS);
-    let (mut sim, geo) = sim_with(synth, START, DashConfig::default());
+    let (mut sim, geo) = sim_with(synth, START, test_harness::dash::dash_config());
     sim.rtt_fn = Some(Box::new(|kind, url, sent| {
         (*kind == Kind::Segment && url.contains("/V/") && sent < 100_000)
             .then_some(40 * MICROS as u64)
@@ -314,7 +324,11 @@ fn a_response_that_arrives_after_its_segment_left_the_window_is_expired_not_coun
 
 #[test]
 fn garbage_and_truncated_segment_bodies_are_counted_not_delivered() {
-    let (mut sim, geo) = sim_with(with_utc(Addressing::Number), START, DashConfig::default());
+    let (mut sim, geo) = sim_with(
+        with_utc(Addressing::Number),
+        START,
+        test_harness::dash::dash_config(),
+    );
     sim.fault = Some(Box::new(|req, kind, _| {
         if *kind == Kind::Segment && req.url.ends_with("/A/25.m4s") {
             return Some(Outcome::Resp(HttpResp::ok(
@@ -343,7 +357,7 @@ fn garbage_and_truncated_segment_bodies_are_counted_not_delivered() {
 
 #[test]
 fn l4_early_bookkeeping_does_not_leak_after_give_ups() {
-    let mut dash = DashConfig::default();
+    let mut dash = test_harness::dash::dash_config();
     dash.early_grace = Duration::from_micros(500_000);
     let (mut sim, _geo) = sim_with(with_utc(Addressing::Number), START, dash);
     sim.fault = Some(segment_fault("V", 23, 23, 404));

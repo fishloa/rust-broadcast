@@ -218,7 +218,7 @@ impl Default for Drive {
         Self {
             damage_policy: broadcast_core::damage::DamagePolicy::new(),
             order: Order::Fifo,
-            dash: DashConfig::default(),
+            dash: crate::dash::dash_config(),
             max_steps: 20_000,
             retry: true,
             skip_instead: false,
@@ -268,8 +268,9 @@ pub fn drive(url: &str, cfg: PullLimits, origin: &mut Origin, opts: &mut Drive) 
         dash_runtime::client::DashClientConfig::new(
             Url::parse(url).expect("URL"),
             core::num::NonZeroUsize::MAX,
+            opts.dash,
+            crate::dash::pull_limits(),
         )
-        .with_dash(opts.dash)
         .with_damage_policy(opts.damage_policy.clone())
         .with_limits(cfg),
     );

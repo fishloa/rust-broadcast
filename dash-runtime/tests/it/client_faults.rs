@@ -18,8 +18,7 @@ use common::loopback::{
     Drive, Fault, FaultKind, Origin, Run, Sig, assert_matches_oracle, drive, oracle,
 };
 use dash_runtime::client::{
-    DashConfig, Error, FailureClass, FailureKind, FatalKind, Output, PullLimits, Rejection,
-    ResourceId,
+    Error, FailureClass, FailureKind, FatalKind, Output, PullLimits, Rejection, ResourceId,
 };
 use url::Url;
 
@@ -54,7 +53,7 @@ fn ondemand_expected() -> Vec<Vec<Sig>> {
 }
 
 fn cfg() -> PullLimits {
-    let mut c = PullLimits::default();
+    let mut c = test_harness::dash::pull_limits();
     c.max_segment_failures = CAP;
     c.max_init_failures = CAP;
     c
@@ -327,14 +326,12 @@ fn a_body_over_the_size_cap_is_a_counted_failure() {
 #[test]
 fn a_caller_reported_oversize_is_counted_like_any_other_failure() {
     use dash_runtime::client::{Action, DashClient, Failure};
-    let mut c = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(
-            Url::parse(FFMPEG).expect("URL"),
-            core::num::NonZeroUsize::MAX,
-        )
-        .with_dash(DashConfig::default())
-        .with_limits(cfg()),
-    );
+    let mut c = DashClient::new(dash_runtime::client::DashClientConfig::new(
+        Url::parse(FFMPEG).expect("URL"),
+        core::num::NonZeroUsize::MAX,
+        test_harness::dash::dash_config(),
+        cfg(),
+    ));
     let Some(Action::FetchMpd { .. }) = c.poll(now(0)) else {
         panic!("mpd first")
     };

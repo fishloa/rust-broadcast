@@ -329,7 +329,7 @@ fn with_dash(edit: impl FnOnce(&mut DashConfig)) -> Config {
 
 #[test]
 fn the_default_dash_config_is_the_dash_default_and_opens() {
-    assert_eq!(Config::default().dash, DashConfig::default());
+    assert_eq!(Config::default().dash, test_harness::dash::dash_config());
     assert_eq!(field_of(Config::default()), None);
     assert!(format!("{:?}", Config::default()).contains("dash: DashConfig"));
 }

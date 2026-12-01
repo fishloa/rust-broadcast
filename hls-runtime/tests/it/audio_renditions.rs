@@ -23,8 +23,15 @@ fn config() -> HlsOriginConfig {
             .with_event_capacity(nz(8))
             .with_part_capacity(nz(64)),
     );
-    HlsOriginConfig::new(trunk, core::time::Duration::from_secs(4), nz(4), 7, 16)
-        .with_declared_bandwidth_bps(5_000_000)
+    HlsOriginConfig::new(
+        trunk,
+        core::time::Duration::from_secs(4),
+        nz(4),
+        7,
+        16,
+        test_harness::isobmff_limits(),
+    )
+    .with_declared_bandwidth_bps(5_000_000)
 }
 
 fn decl(group: &str, name: &str, lang: &str, default: bool, uri: &str) -> AudioRenditionDecl {

@@ -69,6 +69,7 @@ url            = "2"
 broadcast-dash = { path = "../broadcast-dash" }
 test-fixtures  = { path = "../test-fixtures" }
 test-alloc     = { path = "../test-alloc" }
+test-harness   = { path = "../test-harness" }
 jiff           = { version = "1", default-features = false, features = ["std"] }
 ule            = { path = "../ule" }
 caption-convert = { path = "../caption-convert" }

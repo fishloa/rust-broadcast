@@ -268,7 +268,7 @@ impl UtcSampler {
 mod tests {
     use super::{Step, UtcSampler};
     use crate::client::action::{Action, UtcId, UtcMethod};
-    use crate::client::config::DashConfig;
+
     use crate::client::error::Failure;
     use crate::timing::utc_timing::{Exchange, UtcScheme};
     use broadcast_common::stage::Timestamp;
@@ -299,7 +299,7 @@ mod tests {
     }
 
     fn fetch_id(s: &mut UtcSampler, next_id: &mut u32) -> (UtcId, UtcMethod) {
-        match s.poll(now(), next_id, &DashConfig::default()) {
+        match s.poll(now(), next_id, &crate::client::test_support::dash_config()) {
             Step::Fetch(Action::FetchUtcTiming { id, method, .. }) => (id, method),
             other => panic!("no fetch: {other:?}"),
         }
@@ -346,7 +346,11 @@ mod tests {
         assert_eq!(method, UtcMethod::Head);
         s.on_failure(id, Failure::Status(500));
         assert_eq!(
-            s.poll(now(), &mut next, &DashConfig::default()),
+            s.poll(
+                now(),
+                &mut next,
+                &crate::client::test_support::dash_config()
+            ),
             Step::Exhausted
         );
     }

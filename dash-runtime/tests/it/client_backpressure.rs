@@ -18,7 +18,12 @@ impl Host {
     fn new(bound: NonZeroUsize) -> Self {
         let url = Url::parse(&format!("http://{HOST}/manifest.mpd")).expect("URL");
         Self {
-            client: DashClient::new(DashClientConfig::new(url, bound)),
+            client: DashClient::new(DashClientConfig::new(
+                url,
+                bound,
+                test_harness::dash::dash_config(),
+                test_harness::dash::pull_limits(),
+            )),
             origin: Origin::new(),
             fetches: 0,
             samples: 0,
@@ -101,7 +106,7 @@ fn a_consumer_that_stops_reading_holds_the_queue_at_the_bound_and_issues_no_fetc
 
 #[test]
 fn the_overshoot_past_the_bound_is_at_most_the_in_flight_window() {
-    let window = dash_runtime::client::PullLimits::default().max_inflight_segments;
+    let window = test_harness::dash::pull_limits().max_inflight_segments;
     let mut host = Host::new(NonZeroUsize::MAX);
     let now = Timestamp::from_micros(0);
     let mut handed_out = 0;

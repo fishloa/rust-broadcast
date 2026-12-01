@@ -31,8 +31,15 @@ fn origin() -> HlsOrigin {
             .with_part_capacity(nz(64)),
     );
     HlsOrigin::new(
-        HlsOriginConfig::new(trunk, core::time::Duration::from_secs(4), nz(4), 7, 16)
-            .with_declared_bandwidth_bps(5_000_000),
+        HlsOriginConfig::new(
+            trunk,
+            core::time::Duration::from_secs(4),
+            nz(4),
+            7,
+            16,
+            test_harness::isobmff_limits(),
+        )
+        .with_declared_bandwidth_bps(5_000_000),
     )
     .expect("build")
 }
@@ -173,9 +180,16 @@ fn set_init_reset_clears_video_range() {
             .with_part_capacity(nz(64)),
     );
     let origin = HlsOrigin::new(
-        HlsOriginConfig::new(trunk, core::time::Duration::from_secs(4), nz(4), 7, 16)
-            .with_container(Container::Fmp4)
-            .with_declared_bandwidth_bps(5_000_000),
+        HlsOriginConfig::new(
+            trunk,
+            core::time::Duration::from_secs(4),
+            nz(4),
+            7,
+            16,
+            test_harness::isobmff_limits(),
+        )
+        .with_container(Container::Fmp4)
+        .with_declared_bandwidth_bps(5_000_000),
     )
     .expect("build");
     let spec = spec_with(1, Some(16), true, true);
@@ -205,8 +219,15 @@ fn real_sdr_capture_omits_video_range() {
             .with_part_capacity(nz(64)),
     );
     let origin = HlsOrigin::new(
-        HlsOriginConfig::new(trunk, core::time::Duration::from_secs(4), nz(4), 7, 16)
-            .with_declared_bandwidth_bps(5_000_000),
+        HlsOriginConfig::new(
+            trunk,
+            core::time::Duration::from_secs(4),
+            nz(4),
+            7,
+            16,
+            test_harness::isobmff_limits(),
+        )
+        .with_declared_bandwidth_bps(5_000_000),
     )
     .expect("build");
     origin.set_track_specs(&specs).unwrap();
@@ -232,8 +253,15 @@ fn real_sdr_krone_omits_video_range() {
             .with_part_capacity(nz(64)),
     );
     let origin = HlsOrigin::new(
-        HlsOriginConfig::new(trunk, core::time::Duration::from_secs(4), nz(4), 7, 16)
-            .with_declared_bandwidth_bps(5_000_000),
+        HlsOriginConfig::new(
+            trunk,
+            core::time::Duration::from_secs(4),
+            nz(4),
+            7,
+            16,
+            test_harness::isobmff_limits(),
+        )
+        .with_declared_bandwidth_bps(5_000_000),
     )
     .expect("build");
     origin.set_track_specs(&specs).unwrap();

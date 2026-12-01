@@ -109,19 +109,9 @@ pub struct SegmentHandle {
     buf: Vec<u8>,
 }
 
-/// Default for [`DashifIngestConfig::max_object_bytes`]: 64 MiB.
-pub const DEFAULT_MAX_OBJECT_BYTES: usize = 64 * 1024 * 1024;
-
-/// Default for [`DashifIngestConfig::max_buffered_object_bytes`]: 8 MiB.
-pub const DEFAULT_MAX_BUFFERED_OBJECT_BYTES: usize = 8 * 1024 * 1024;
-
-/// Default for [`DashifIngestConfig::buffered_budget_bytes`]: 64 MiB.
-pub const DEFAULT_BUFFERED_BUDGET_BYTES: usize = 64 * 1024 * 1024;
-
 /// The limits a DASH-IF ingest host enforces on what a publisher sends. The
 /// session carries them so the host reads one policy from one place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
 pub struct DashifIngestConfig {
     /// Hard cap on one ingested object's body.
     pub max_object_bytes: usize,
@@ -135,17 +125,6 @@ pub struct DashifIngestConfig {
     pub buffered_budget_bytes: usize,
     /// The ISO BMFF reader's hostile-input caps for every init and segment.
     pub isobmff_limits: isobmff::Limits,
-}
-
-impl Default for DashifIngestConfig {
-    fn default() -> Self {
-        DashifIngestConfig {
-            max_object_bytes: DEFAULT_MAX_OBJECT_BYTES,
-            max_buffered_object_bytes: DEFAULT_MAX_BUFFERED_OBJECT_BYTES,
-            buffered_budget_bytes: DEFAULT_BUFFERED_BUDGET_BYTES,
-            isobmff_limits: crate::client::config::DEFAULT_ISOBMFF_LIMITS,
-        }
-    }
 }
 
 impl DashifIngestConfig {
@@ -687,6 +666,15 @@ mod tests {
     use transmux::dash::DashPackager;
     use transmux::pipeline::{build_init_segment, build_media_segment};
 
+    pub(super) fn ingest_config() -> DashifIngestConfig {
+        DashifIngestConfig {
+            max_object_bytes: 64 << 20,
+            max_buffered_object_bytes: 8 << 20,
+            buffered_budget_bytes: 64 << 20,
+            isobmff_limits: crate::client::test_support::pull_limits().isobmff_limits,
+        }
+    }
+
     fn styp(brands: &[&[u8; 4]]) -> Vec<u8> {
         let size = 8 + 8 + brands.len() * 4;
         let mut v = u32::try_from(size).unwrap().to_be_bytes().to_vec();
@@ -701,7 +689,7 @@ mod tests {
 
     #[test]
     fn the_lmsg_brand_marks_the_end_of_a_representation() {
-        let mut s = DashifIngestSession::new(DashifIngestConfig::default());
+        let mut s = DashifIngestSession::new(ingest_config());
         s.detect_styp_lmsg("V", &styp(&[b"msdh", b"msix", b"lmsg"]));
         assert!(s.ingest_state.is_last("V"));
         assert!(!s.ingest_state.is_last("A"));
@@ -709,14 +697,14 @@ mod tests {
 
     #[test]
     fn a_styp_without_lmsg_does_not_mark_the_end() {
-        let mut s = DashifIngestSession::new(DashifIngestConfig::default());
+        let mut s = DashifIngestSession::new(ingest_config());
         s.detect_styp_lmsg("V", &styp(&[b"msdh", b"msix", b"slat"]));
         assert!(!s.ingest_state.is_last("V"));
     }
 
     #[test]
     fn a_styp_body_shorter_than_two_brand_words_marks_nothing() {
-        let mut s = DashifIngestSession::new(DashifIngestConfig::default());
+        let mut s = DashifIngestSession::new(ingest_config());
         let mut boxed = 12u32.to_be_bytes().to_vec();
         boxed.extend_from_slice(b"styp");
         boxed.extend_from_slice(b"lmsg");
@@ -741,7 +729,7 @@ mod tests {
 
     #[test]
     fn the_demand_is_the_read_buffer() {
-        let s = DashifIngestSession::new(DashifIngestConfig::default());
+        let s = DashifIngestSession::new(ingest_config());
         let d = s.demand();
         assert_eq!(d.want_bytes, 65_536);
         assert!(!d.saturated);
@@ -779,7 +767,7 @@ mod tests {
 
     fn session_with_one_header() -> (DashifIngestSession, test_harness::collect::Collected) {
         let (mpd, media) = media_and_mpd();
-        let mut s = DashifIngestSession::new(DashifIngestConfig::default());
+        let mut s = DashifIngestSession::new(ingest_config());
         let now = Timestamp::from_nanos(0);
         s.feed(
             IngestObject {
@@ -869,7 +857,7 @@ mod tests {
 
     #[test]
     fn an_hls_manifest_is_reported_as_metadata_skipped() {
-        let mut s = DashifIngestSession::new(DashifIngestConfig::default());
+        let mut s = DashifIngestSession::new(ingest_config());
         s.feed(
             IngestObject {
                 kind: ObjectKind::Manifest(super::super::ManifestFormat::Hls),
@@ -938,7 +926,7 @@ mod tests {
 
     #[test]
     fn a_fail_policy_stops_the_request_with_the_report() {
-        let mut s = DashifIngestSession::new(DashifIngestConfig::default()).with_damage_policy(
+        let mut s = DashifIngestSession::new(ingest_config()).with_damage_policy(
             broadcast_core::damage::DamagePolicy::new().fail_on(Severity::Informational),
         );
         match s.feed(

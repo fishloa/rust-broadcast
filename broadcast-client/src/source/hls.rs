@@ -150,6 +150,7 @@ impl HlsSource {
                 config.ts_http.ts_demux,
                 config.hls_limits,
                 config.hls_bounds,
+                config.isobmff_limits,
             )
             .with_variant_policy(config.variant_policy.clone())
             .with_damage_policy(config.damage_policy.clone()),

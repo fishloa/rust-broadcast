@@ -50,6 +50,7 @@ fn origin(trunk: &Arc<Trunk>, capacity: usize) -> HlsOrigin {
             nz(capacity),
             7,
             16,
+            test_harness::isobmff_limits(),
         )
         .with_declared_bandwidth_bps(1_000_000),
     )
@@ -227,9 +228,16 @@ fn duplicate_caption_rendition_names_are_disambiguated() {
         language: String::new(),
     };
     let origin = HlsOrigin::new(
-        HlsOriginConfig::new(Arc::clone(&trunk), Duration::from_secs(4), nz(8), 7, 16)
-            .with_declared_bandwidth_bps(1_000_000)
-            .with_closed_caption_overrides(vec![decl("CC1"), decl("CC2")]),
+        HlsOriginConfig::new(
+            Arc::clone(&trunk),
+            Duration::from_secs(4),
+            nz(8),
+            7,
+            16,
+            test_harness::isobmff_limits(),
+        )
+        .with_declared_bandwidth_bps(1_000_000)
+        .with_closed_caption_overrides(vec![decl("CC1"), decl("CC2")]),
     )
     .expect("origin builds");
     origin.set_detected_closed_captions(vec![
@@ -268,9 +276,16 @@ fn the_rendition_report_uri_is_relative_to_a_nested_playlist() {
     let (own_trunk, own_writer) = new_trunk(8);
     let (sibling_trunk, _sibling_writer) = new_trunk(8);
     let own = HlsOrigin::new(
-        HlsOriginConfig::new(Arc::clone(&own_trunk), Duration::from_secs(4), nz(8), 7, 16)
-            .with_low_latency(Duration::from_millis(500))
-            .with_playlist_uri("live/main.m3u8"),
+        HlsOriginConfig::new(
+            Arc::clone(&own_trunk),
+            Duration::from_secs(4),
+            nz(8),
+            7,
+            16,
+            test_harness::isobmff_limits(),
+        )
+        .with_low_latency(Duration::from_millis(500))
+        .with_playlist_uri("live/main.m3u8"),
     )
     .expect("origin builds");
     let sibling = Arc::new(
@@ -281,6 +296,7 @@ fn the_rendition_report_uri_is_relative_to_a_nested_playlist() {
                 nz(8),
                 8,
                 16,
+                test_harness::isobmff_limits(),
             )
             .with_low_latency(Duration::from_millis(500))
             .with_playlist_uri("live/audio/a0.m3u8"),
@@ -321,9 +337,16 @@ fn the_rendition_report_uri_climbs_out_of_an_absolute_directory() {
     let (own_trunk, own_writer) = new_trunk(8);
     let (sibling_trunk, _sibling_writer) = new_trunk(8);
     let own = HlsOrigin::new(
-        HlsOriginConfig::new(Arc::clone(&own_trunk), Duration::from_secs(4), nz(8), 7, 16)
-            .with_low_latency(Duration::from_millis(500))
-            .with_playlist_uri("/live/main.m3u8"),
+        HlsOriginConfig::new(
+            Arc::clone(&own_trunk),
+            Duration::from_secs(4),
+            nz(8),
+            7,
+            16,
+            test_harness::isobmff_limits(),
+        )
+        .with_low_latency(Duration::from_millis(500))
+        .with_playlist_uri("/live/main.m3u8"),
     )
     .expect("origin builds");
     let sibling = Arc::new(
@@ -334,6 +357,7 @@ fn the_rendition_report_uri_climbs_out_of_an_absolute_directory() {
                 nz(8),
                 8,
                 16,
+                test_harness::isobmff_limits(),
             )
             .with_low_latency(Duration::from_millis(500))
             .with_playlist_uri("/audio/a0.m3u8"),
@@ -378,6 +402,7 @@ fn the_blocking_reload_timeout_is_three_target_durations_with_a_floor() {
         nz(8),
         7,
         16,
+        test_harness::isobmff_limits(),
     ))
     .expect("origin builds");
     assert_eq!(
@@ -391,6 +416,7 @@ fn the_blocking_reload_timeout_is_three_target_durations_with_a_floor() {
         nz(8),
         8,
         16,
+        test_harness::isobmff_limits(),
     ))
     .expect("cold origin builds");
     assert_eq!(
@@ -470,9 +496,16 @@ fn a_rendition_report_uri_stops_when_the_target_runs_out_of_segments() {
     let (own_trunk, own_writer) = new_trunk(8);
     let (sibling_trunk, _sibling_writer) = new_trunk(8);
     let own = HlsOrigin::new(
-        HlsOriginConfig::new(Arc::clone(&own_trunk), Duration::from_secs(4), nz(8), 7, 16)
-            .with_low_latency(Duration::from_millis(500))
-            .with_playlist_uri("a/b/c/main.m3u8"),
+        HlsOriginConfig::new(
+            Arc::clone(&own_trunk),
+            Duration::from_secs(4),
+            nz(8),
+            7,
+            16,
+            test_harness::isobmff_limits(),
+        )
+        .with_low_latency(Duration::from_millis(500))
+        .with_playlist_uri("a/b/c/main.m3u8"),
     )
     .expect("origin builds");
     let sibling = Arc::new(
@@ -483,6 +516,7 @@ fn a_rendition_report_uri_stops_when_the_target_runs_out_of_segments() {
                 nz(8),
                 8,
                 16,
+                test_harness::isobmff_limits(),
             )
             .with_low_latency(Duration::from_millis(500))
             .with_playlist_uri("a/b/"),

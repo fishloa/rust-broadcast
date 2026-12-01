@@ -6,7 +6,6 @@
 use core::time::Duration;
 
 use broadcast_common::abr::Policy;
-use dash_runtime::client::{DashConfig, PullLimits};
 use dash_runtime::mpd::Mpd;
 use dash_runtime::mpd::urls::BaseCandidate;
 use dash_runtime::selection::{DropReason, SetClass, classify, select};
@@ -102,8 +101,14 @@ fn a_static_period_after_one_without_a_duration_is_regular_not_early_available()
 
 #[test]
 fn the_max_segment_body_default_is_sixty_four_mibibytes() {
-    assert_eq!(PullLimits::default().max_segment_bytes, 67_108_864);
-    assert_eq!(DashConfig::default().utc_timeout, Duration::from_secs(2));
+    assert_eq!(
+        test_harness::dash::pull_limits().max_segment_bytes,
+        67_108_864
+    );
+    assert_eq!(
+        test_harness::dash::dash_config().utc_timeout,
+        Duration::from_secs(2)
+    );
 }
 
 fn set(attrs: &str, reps: &[(&str, u64, &str)]) -> String {

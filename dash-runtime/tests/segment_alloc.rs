@@ -9,7 +9,7 @@
 //! size again for it, while the streaming stage allocates only the segment.
 //!
 //! The counter is process-wide, so this binary carries exactly one `#[test]`.
-use dash_runtime::client::{DashClient, PullLimits};
+use dash_runtime::client::DashClient;
 use test_harness::dash::loopback::{Drive, Hook, Origin, drive};
 use transmux::ir::{SampleFlags, SampleTiming};
 use transmux::pipeline::{FragmentTrackData, build_init_segment, build_media_segment};
@@ -91,7 +91,12 @@ fn a_later_segment_is_never_assembled_into_an_init_plus_segment_buffer() {
         }) as Hook),
         ..Drive::default()
     };
-    let run = drive(URL, PullLimits::default(), &mut origin, &mut opts);
+    let run = drive(
+        URL,
+        test_harness::dash::pull_limits(),
+        &mut origin,
+        &mut opts,
+    );
     let largest = A.largest();
     A.set_armed(false);
 

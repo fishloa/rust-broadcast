@@ -46,7 +46,7 @@
 //! use url::Url;
 //!
 //! let at = |us: u64| Timestamp::from_micros(us);
-//! let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(Url::parse("https://origin.example/vod/manifest.mpd").unwrap(), core::num::NonZeroUsize::MAX).with_dash(DashConfig::default()).with_limits(PullLimits::default()));
+//! let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(Url::parse("https://origin.example/vod/manifest.mpd").unwrap(), core::num::NonZeroUsize::MAX, test_harness::dash::dash_config(), test_harness::dash::pull_limits()));
 //! let Some(Action::FetchMpd { url, .. }) = client.poll(at(0)) else { unreachable!() };
 //! assert_eq!(url.as_str(), "https://origin.example/vod/manifest.mpd");
 //! // The MPD is requested once until the caller reports a failure and retries.
@@ -60,6 +60,8 @@ mod engine;
 mod error;
 mod meta;
 mod output;
+#[cfg(test)]
+pub(crate) mod test_support;
 mod utc_sampler;
 
 pub use action::{Action, MpdValidators, RepId, ResourceId, UtcId, UtcMethod};

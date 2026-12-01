@@ -7,6 +7,9 @@ use libfuzzer_sys::fuzz_target;
 use smooth_runtime::{Action, FetchFailure, SmoothClient, SmoothClientConfig};
 use url::Url;
 
+#[path = "../support/isobmff_limits.rs"]
+mod isobmff_limits;
+
 const STEP_BUDGET: usize = 2_000;
 const MODE_ARBITRARY_MANIFEST: u8 = 0b001;
 const MODE_LIVE: u8 = 0b010;
@@ -56,8 +59,12 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let mut client = SmoothClient::new(
-        SmoothClientConfig::new("http://localhost/Manifest", core::num::NonZeroUsize::MAX)
-            .with_manifest_url(url),
+        SmoothClientConfig::new(
+            "http://localhost/Manifest",
+            core::num::NonZeroUsize::MAX,
+            isobmff_limits::base(),
+        )
+        .with_manifest_url(url),
     );
     let mut now = 0u64;
     for _ in 0..STEP_BUDGET {

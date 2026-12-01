@@ -556,6 +556,5 @@ mod tests {
 pub mod session;
 #[cfg(feature = "server")]
 pub use session::{
-    DEFAULT_BUFFERED_BUDGET_BYTES, DEFAULT_MAX_BUFFERED_OBJECT_BYTES, DEFAULT_MAX_OBJECT_BYTES,
     DashifIngestConfig, DashifIngestSession, IngestObject, SegmentHandle, SessionError,
 };

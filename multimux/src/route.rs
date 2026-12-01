@@ -687,6 +687,7 @@ impl ProgramServing {
             window_segments,
             next_instance_token(),
             HLS_CACHED_RENDERS,
+            crate::source::file_reader::ISOBMFF_LIMITS,
         )
         .with_container(container)
         .with_media_sequence_offset(media_sequence_offset)
@@ -730,6 +731,7 @@ impl ProgramServing {
                 window_segments,
                 next_instance_token(),
                 HLS_CACHED_RENDERS,
+                crate::source::file_reader::ISOBMFF_LIMITS,
             )
             .with_container(Container::Fmp4)
             .with_media_sequence_offset(media_sequence_offset)
@@ -1179,6 +1181,7 @@ impl ProgramServing {
                 params.window_segments,
                 next_instance_token(),
                 HLS_CACHED_RENDERS,
+                crate::source::file_reader::ISOBMFF_LIMITS,
             )
             .with_container(Container::WebVtt)
             .with_media_sequence_offset(params.media_sequence_offset)

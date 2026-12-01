@@ -121,7 +121,7 @@ fuzz_target!(|data: &[u8]| {
     }
     let (head, mut rest) = data.split_at(HEADER);
     let cfg = pull_limits(head[0]);
-    let mut dash = DashConfig::default();
+    let mut dash = test_harness::dash::dash_config();
     dash.cross_origin_urls = head[0] & PIN_ORIGIN == 0;
     let window = cfg.max_inflight_segments;
 
@@ -131,10 +131,7 @@ fuzz_target!(|data: &[u8]| {
     let mut client = DashClient::new(
         dash_runtime::client::DashClientConfig::new(
             url::Url::parse(&url).expect("URL"),
-            core::num::NonZeroUsize::MAX,
-        )
-        .with_dash(dash)
-        .with_limits(cfg),
+            core::num::NonZeroUsize::MAX, dash, cfg),
     );
     let mut pending: VecDeque<Action> = VecDeque::new();
     let mut terminal = false;

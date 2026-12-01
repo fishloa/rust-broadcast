@@ -67,7 +67,7 @@ let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
         max_reload_wait: core::time::Duration::from_secs(10),
         reload_divisor: core::num::NonZeroU32::MIN.saturating_add(1),
         demux_feed_bytes: core::num::NonZeroUsize::MIN.saturating_add(65_535),
-    },
+    }, test_harness::isobmff_limits(),
 ));
 // The first action is always a plain playlist GET.
 assert!(matches!(client.poll(), Some(Action::FetchPlaylist(_))));

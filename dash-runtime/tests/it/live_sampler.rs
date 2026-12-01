@@ -8,7 +8,7 @@ use broadcast_common::stage::Timestamp;
 use common::scenario::*;
 use common::synth::{Addressing, MPD_URL, Synth};
 use common::world::{MICROS, xs_datetime_ms};
-use dash_runtime::client::{Action, DashClient, DashConfig, PullLimits, UtcMethod, UtcResponse};
+use dash_runtime::client::{Action, DashClient, UtcMethod, UtcResponse};
 use dash_runtime::timing::utc_timing::UtcScheme;
 
 /// The test's microsecond clock as the client's `now`.
@@ -28,14 +28,12 @@ fn client_with(elements: &[String], direct: Option<i64>) -> (DashClient, Vec<Act
         synth.utc.skew_us = at;
     }
     let text = synth.mpd_at(AST_US + 41 * MICROS);
-    let mut c = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(
-            Url::parse(MPD_URL).expect("URL"),
-            core::num::NonZeroUsize::MAX,
-        )
-        .with_dash(DashConfig::default())
-        .with_limits(PullLimits::default()),
-    );
+    let mut c = DashClient::new(dash_runtime::client::DashClientConfig::new(
+        Url::parse(MPD_URL).expect("URL"),
+        core::num::NonZeroUsize::MAX,
+        test_harness::dash::dash_config(),
+        test_harness::dash::pull_limits(),
+    ));
     assert!(matches!(c.poll(now(0)), Some(Action::FetchMpd { .. })));
     c.on_mpd(now(0), text.as_bytes()).unwrap();
     let mut actions = Vec::new();

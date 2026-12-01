@@ -232,14 +232,12 @@ impl Sim {
         origin: Box<dyn Origin>,
     ) -> Self {
         Self {
-            client: DashClient::new(
-                dash_runtime::client::DashClientConfig::new(
-                    Url::parse(url).expect("URL"),
-                    core::num::NonZeroUsize::MAX,
-                )
-                .with_dash(dash)
-                .with_limits(limits),
-            ),
+            client: DashClient::new(dash_runtime::client::DashClientConfig::new(
+                Url::parse(url).expect("URL"),
+                core::num::NonZeroUsize::MAX,
+                dash,
+                limits,
+            )),
             world,
             origin,
             pending: Vec::new(),

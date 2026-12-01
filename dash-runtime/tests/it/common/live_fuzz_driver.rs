@@ -4,8 +4,8 @@ use std::time::Duration;
 use broadcast_common::stage::Timestamp;
 
 use dash_runtime::client::{
-    Action, DashClient, DashClockPolicy, DashConfig, Error, Failure, FailureClass, Output,
-    ResponseMeta, UtcResponse,
+    Action, DashClient, DashClockPolicy, Error, Failure, FailureClass, Output, ResponseMeta,
+    UtcResponse,
 };
 use test_fixtures::fuzz::{
     DEFAULT_PUBLISH_US, DashWorld, GRACE_US, MAX_INPUT, PIN_ORIGIN, PREFER_HOST, RESYNC_US,
@@ -85,7 +85,7 @@ pub fn run(data: &[u8], load: &dyn Fn(&str) -> Vec<u8>) -> bool {
     }
     let (head, mut rest) = data.split_at(HEADER);
     let limits = pull_limits(head[0]);
-    let mut dash = DashConfig::default();
+    let mut dash = test_harness::dash::dash_config();
     if head[0] & PREFER_HOST != 0 {
         dash.clock_policy = DashClockPolicy::PreferHost;
     }
@@ -105,14 +105,12 @@ pub fn run(data: &[u8], load: &dyn Fn(&str) -> Vec<u8>) -> bool {
     let host_mode = head[5] % 4;
 
     let url = format!("{BASE_URL}{MPD_NAME}");
-    let mut client = DashClient::new(
-        dash_runtime::client::DashClientConfig::new(
-            url::Url::parse(&url).expect("URL"),
-            core::num::NonZeroUsize::MAX,
-        )
-        .with_dash(dash)
-        .with_limits(limits),
-    );
+    let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
+        url::Url::parse(&url).expect("URL"),
+        core::num::NonZeroUsize::MAX,
+        dash,
+        limits,
+    ));
     let mut pending: VecDeque<(Action, u64)> = VecDeque::new();
     let mut terminal = false;
     let mut chunks = rest

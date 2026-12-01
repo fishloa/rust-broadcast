@@ -1302,6 +1302,48 @@ pub const DEFAULT_HLS_BOUNDS: hls_runtime::client::ClientBounds =
         reload_divisor: core::num::NonZeroU32::MIN.saturating_add(1),
         demux_feed_bytes: core::num::NonZeroUsize::MIN.saturating_add(HLS_DEMUX_FEED_BYTES - 1),
     };
+/// The ISO BMFF reader caps [`Config::default`] carries for fMP4 init and segment bodies.
+pub const DEFAULT_ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
+    max_depth: 16,
+    max_moov_bytes: 256 << 20,
+    max_samples_per_track: 50_000_000,
+    max_sample_bytes: 64 << 20,
+    max_fragment_bytes: 64 << 20,
+    max_metadata_item_bytes: 16 << 20,
+    max_items: u32::MAX,
+    max_properties: u32::MAX,
+    max_references: u32::MAX,
+    max_fragment_samples: u64::MAX,
+    max_item_ranges: u64::MAX,
+    max_zero_width_trun_samples: 1 << 20,
+    max_remembered_indexes: 16,
+    max_carried_box_bytes: 0,
+    max_resync_scan_bytes: u64::MAX,
+    max_mdat_ranges_per_fragment: 1 << 16,
+    max_top_level_boxes: 1 << 20,
+};
+/// The DASH engine settings [`Config::default`] carries.
+pub const DEFAULT_DASH_CONFIG: DashConfig = DashConfig {
+    clock_policy: dash_runtime::client::config::DashClockPolicy::Auto,
+    utc_timeout: Duration::from_secs(2),
+    utc_wait: Duration::from_secs(5),
+    utc_max_rtt: Duration::from_secs(2),
+    utc_resync: Some(Duration::from_secs(600)),
+    host_clock_uncertainty: Duration::from_millis(500),
+    live_delay: None,
+    availability_margin: Duration::ZERO,
+    early_retry: Duration::from_millis(250),
+    early_retry_cap: Duration::from_secs(1),
+    early_grace: Duration::from_secs(1),
+    min_mpd_refresh: Duration::from_secs(1),
+    use_availability_time_offset: false,
+    cross_origin_urls: true,
+    allow_scheme_downgrade: false,
+    missing_tail_max: Duration::from_millis(50),
+    rotate_after_failures: 2,
+    max_remembered_done: 4096,
+    forced_resync_min_gap: Duration::from_secs(30),
+};
 /// Default number of consecutive key/decrypt failures before the session gives up.
 pub const DEFAULT_MAX_KEY_FAILURES: u32 = 8;
 /// Default number of consecutive failures of one HLS segment before it is given up on, see
@@ -1415,6 +1457,9 @@ pub struct Config {
     /// HLS pull: the memory and pacing bounds of the `hls-runtime` engine (pending key and demux
     /// bytes, error queue, init slots and size, diagnostic memory, reload cadence, demux piece).
     pub hls_bounds: hls_runtime::client::ClientBounds,
+    /// HLS, DASH and Smooth pull: the ISO BMFF reader's hostile-input caps for every init and
+    /// segment body.
+    pub isobmff_limits: isobmff::Limits,
     /// Segment-pull sources: manifest request timeout; must be non-zero.
     pub request_timeout: Duration,
     /// Segment-pull sources: media resource request timeout; must be non-zero.
@@ -1808,6 +1853,7 @@ impl Default for Config {
             max_segment_bytes: DEFAULT_MAX_SEGMENT_BYTES,
             hls_limits: broadcast_hls::limits::Limits::default(),
             hls_bounds: DEFAULT_HLS_BOUNDS,
+            isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
             segment_timeout: DEFAULT_SEGMENT_TIMEOUT,
             segment_inactivity_timeout: DEFAULT_SEGMENT_INACTIVITY_TIMEOUT,
@@ -1836,7 +1882,7 @@ impl Default for Config {
             start_pending_track_hard_cap: DEFAULT_START_PENDING_TRACK_HARD_CAP,
             max_reorder_ahead: DEFAULT_MAX_REORDER_AHEAD,
             max_reported_notices: DEFAULT_MAX_REPORTED_NOTICES,
-            dash: DashConfig::default(),
+            dash: DEFAULT_DASH_CONFIG,
             udp: crate::udp::UdpConfig::default(),
             srt: crate::srt::SrtCallerConfig::default(),
             client_identity: None,

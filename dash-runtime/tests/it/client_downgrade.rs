@@ -1,7 +1,7 @@
 //! An `https` MPD never makes the client fetch an `http` URL unless the caller opts in.
 
 use broadcast_common::stage::Timestamp;
-use dash_runtime::client::{Action, DashClient, DashClientConfig, DashConfig, PullLimits};
+use dash_runtime::client::{Action, DashClient, DashClientConfig};
 use url::Url;
 
 const DOC: &str = "https://dash.test/live/manifest.mpd";
@@ -28,13 +28,14 @@ fn mpd(kind: &str, extra_mpd: &str, base: &str, media: &str) -> String {
 }
 
 fn fetched(allow_downgrade: bool, text: &str) -> Vec<String> {
-    let mut dash = DashConfig::default();
+    let mut dash = test_harness::dash::dash_config();
     dash.allow_scheme_downgrade = allow_downgrade;
-    let mut client = DashClient::new(
-        DashClientConfig::new(Url::parse(DOC).expect("URL"), core::num::NonZeroUsize::MAX)
-            .with_dash(dash)
-            .with_limits(PullLimits::default()),
-    );
+    let mut client = DashClient::new(DashClientConfig::new(
+        Url::parse(DOC).expect("URL"),
+        core::num::NonZeroUsize::MAX,
+        dash,
+        test_harness::dash::pull_limits(),
+    ));
     let at = Timestamp::from_micros(0);
     let unix =
         jiff::Timestamp::from_microsecond(i64::try_from((AST_UNIX_S + 60) * SECOND).expect("fits"))

@@ -3,6 +3,9 @@
 use hls_runtime::client::{Action, HlsClient, ResourceId};
 use libfuzzer_sys::fuzz_target;
 
+#[path = "../support/isobmff_limits.rs"]
+mod isobmff_limits;
+
 const PLAYLIST_URL: &str = "http://origin/live/stream.m3u8";
 const MAX_ROUNDS: usize = 16;
 const MAX_ACTIONS_PER_ROUND: usize = 64;
@@ -30,6 +33,7 @@ fuzz_target!(|data: &[u8]| {
             reload_divisor: core::num::NonZeroU32::MIN.saturating_add(1),
             demux_feed_bytes: core::num::NonZeroUsize::MIN.saturating_add(4095),
         },
+        isobmff_limits::base(),
     ));
     let mut rest = data;
     for round in 0..MAX_ROUNDS {

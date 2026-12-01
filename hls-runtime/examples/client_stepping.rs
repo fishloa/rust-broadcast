@@ -60,6 +60,7 @@ fn canned_playlist() -> String {
             nz(4),
             7,
             16,
+            test_harness::isobmff_limits(),
         )
         .with_low_latency(Duration::from_millis(500)),
     )
@@ -116,6 +117,7 @@ fn main() {
         TS_LIMITS,
         broadcast_hls::limits::Limits::default(),
         bounds(),
+        test_harness::isobmff_limits(),
     ));
 
     // The client always seeds a plain (non-blocking) GET first — it hasn't
