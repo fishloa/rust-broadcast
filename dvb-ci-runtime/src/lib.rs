@@ -29,12 +29,15 @@ pub use device::{
     CaDevice, DeviceOp, DeviceOpError, LinkEvent, MAX_CA_FRAME, MockCaDevice, RecordingCaDevice,
     SlotInfo,
 };
-pub use driver::Driver;
+pub use driver::{Driver, DriverBounds};
 pub use event::{Action, Event, HostRequest, HotPlug, Notification};
 #[cfg(all(feature = "linux", target_os = "linux"))]
-pub use linux::{LinuxCaDevice, LinuxCiDataDevice};
+pub use linux::{CiDataTimings, LinuxCaDevice, LinuxCiDataDevice};
 pub use managed::{CaError, ManagedCa, ManagedService, REQUERY_DEFAULT};
-pub use stack::CiStack;
+pub use stack::{CiStack, StackBounds};
+#[cfg(test)]
+mod test_support;
+pub use transport::TransportBounds;
 
 /// Re-export of the wire-codec crate this runtime drives.
 pub use dvb_ci;

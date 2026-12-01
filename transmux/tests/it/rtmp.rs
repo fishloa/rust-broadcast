@@ -112,7 +112,10 @@ fn rtmp_demux_matches_flv_demux() {
 fn rtmp_mux_round_trip_preserves_samples() {
     let media = test_harness::collect::media_from_flv(FLV.as_slice()).expect("FLV → IR");
 
-    let wire = crate::mux_bytes::mux_bytes(&mut RtmpMuxStage::new(), &media);
+    let wire = crate::mux_bytes::mux_bytes(
+        &mut RtmpMuxStage::new(test_harness::rtmp_chunk_limits()),
+        &media,
+    );
     assert!(!wire.is_empty(), "muxed RTMP wire is non-empty");
 
     let back = test_harness::collect::media_from_rtmp(&wire).expect("RTMP wire → IR");
@@ -185,8 +188,12 @@ fn a_timeline_break_rebases_the_rtmp_timeline_instead_of_jumping() {
         "the two sources must really be a forward jump, seam at {source_gap}"
     );
 
-    let outputs = crate::discontinuity::drive(&mut RtmpMuxStage::new(), &two, None)
-        .expect("RTMP has a lossless-for-playback mapping of a break");
+    let outputs = crate::discontinuity::drive(
+        &mut RtmpMuxStage::new(test_harness::rtmp_chunk_limits()),
+        &two,
+        None,
+    )
+    .expect("RTMP has a lossless-for-playback mapping of a break");
     let bytes = crate::mux_bytes::apply(outputs);
     let got = test_harness::collect::media_from_rtmp(&bytes).expect("read the RTMP messages back");
 

@@ -11,7 +11,7 @@ const fn dur(us: u64) -> Duration {
     Duration::from_micros(us)
 }
 use crate::support::Rng;
-use buffering_runtime::{BufferController, Clock27, ControllerConfig, Event, Hint, State};
+use buffering_runtime::{BufferController, Clock27, Event, Hint, State};
 use core::time::Duration;
 
 const fn us(v: u64) -> Duration {
@@ -34,7 +34,7 @@ fn pick_u64(r: &mut Rng) -> u64 {
 /// One random run; returns a fingerprint of everything observable (determinism).
 fn run(seed: u64, steps: u32, hostile: bool) -> u64 {
     let mut rng = Rng(seed);
-    let mut c = BufferController::new(ControllerConfig::default(), None).unwrap();
+    let mut c = BufferController::new(crate::support::controller_config(), None).unwrap();
     let mut now = 1_000_000u64;
     let mut media = 27_000_000u64;
     let mut playing = false;

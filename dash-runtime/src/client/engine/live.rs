@@ -386,7 +386,7 @@ impl DashClient {
     }
 
     pub(super) fn plan_options(&self) -> PlanOptions<'static> {
-        let mut o = PlanOptions::default()
+        let mut o = PlanOptions::new(self.dash.address)
             .with_availability_time_offset(self.dash.use_availability_time_offset);
         if let Some(h) = self.horizon() {
             o = o.with_horizon(h);
@@ -1492,7 +1492,13 @@ impl DashClient {
                         }
                         if let Some((p, s, r)) = rep.at.resolve(mpd) {
                             rep.candidates = super::filter_candidates(
-                                representation_candidates(mpd, p, s, r),
+                                representation_candidates(
+                                    mpd,
+                                    p,
+                                    s,
+                                    r,
+                                    self.dash.address.max_base_candidates,
+                                ),
                                 self.doc_url.as_ref(),
                                 self.dash.cross_origin_urls,
                             );

@@ -3270,6 +3270,24 @@ mod tests {
         }
     }
 
+    /// The MPD with the values of its wall-clock attributes replaced by a
+    /// fixed token: `availabilityStartTime` is the presentation origin, whose
+    /// fractional part, and so its spelling, varies per run (issue #4229).
+    fn without_wall_clock_times(mpd: &str) -> String {
+        let mut out = mpd.to_string();
+        for attribute in ["availabilityStartTime", "publishTime"] {
+            let needle = format!("{attribute}=\"");
+            let mut from = 0;
+            while let Some(found) = out[from..].find(&needle) {
+                let start = from + found + needle.len();
+                let end = start + out[start..].find('"').expect("a closed attribute value");
+                out.replace_range(start..end, "T");
+                from = start;
+            }
+        }
+        out
+    }
+
     /// Byte-for-byte golden of the origin's response HEADERS (W2a Task 1
     /// Step 1): one line per probe, `path<TAB>status<TAB>name: value`, the
     /// header names sorted. Taken from `main` BEFORE the axum 0.8 /
@@ -3381,6 +3399,20 @@ mod tests {
                     let value = value.to_str().unwrap_or("<binary>");
                     actual.push_str(&format!("{uri}\t{status}\t{name}: {value}\n"));
                 }
+            }
+            if uri == "/cam1/manifest.mpd" {
+                let declared = resp
+                    .headers()
+                    .get(axum::http::header::CONTENT_LENGTH)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .expect("the MPD declares its length");
+                let body = String::from_utf8(body_bytes(resp).await).expect("an MPD is UTF-8");
+                assert_eq!(declared, body.len(), "content-length is the body length");
+                actual.push_str(&format!(
+                    "{uri}\t{status}\tbody-length-without-wall-clock-times: {}\n",
+                    without_wall_clock_times(&body).len()
+                ));
             }
         }
 

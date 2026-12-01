@@ -35,6 +35,8 @@ const CHANNEL_CAPACITY: usize = 64;
 pub(crate) const DEFAULT_MAX_OBJECT_BYTES: usize = 64 * 1024 * 1024;
 const DEFAULT_MAX_BUFFERED_OBJECT_BYTES: usize = 8 * 1024 * 1024;
 const DEFAULT_BUFFERED_BUDGET_BYTES: usize = 64 * 1024 * 1024;
+const DEFAULT_MAX_BUFFERED_SAMPLES: usize = 64;
+const DEFAULT_MAX_READ_BYTES: usize = 65_536;
 
 fn default_ingest() -> DashifIngestConfig {
     DashifIngestConfig::new(
@@ -42,6 +44,8 @@ fn default_ingest() -> DashifIngestConfig {
             max_object_bytes: DEFAULT_MAX_OBJECT_BYTES,
             max_buffered_object_bytes: DEFAULT_MAX_BUFFERED_OBJECT_BYTES,
             buffered_budget_bytes: DEFAULT_BUFFERED_BUDGET_BYTES,
+            max_buffered_samples: DEFAULT_MAX_BUFFERED_SAMPLES,
+            max_read_bytes: DEFAULT_MAX_READ_BYTES,
         },
         crate::source::file_reader::ISOBMFF_LIMITS,
         crate::client_defaults::DEFAULT_MPD_LIMITS,

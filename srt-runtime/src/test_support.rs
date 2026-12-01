@@ -37,5 +37,27 @@ pub(crate) const DEFAULT_LISTENER_LIMITS: crate::io::ListenerLimits = crate::io:
 
 #[cfg(feature = "tokio")]
 pub(crate) fn io_config() -> crate::io::IoConfig {
-    crate::io::IoConfig::new(1500, SRT_TIMEOUTS, DEFAULT_CADENCE, DEFAULT_LISTENER_LIMITS)
+    crate::io::IoConfig::new(
+        1500,
+        SRT_TIMEOUTS,
+        DEFAULT_CADENCE,
+        DEFAULT_LISTENER_LIMITS,
+        ARQ_BOUNDS,
+        RX_CHANNEL_CAPACITY,
+        UNROUTED_CHANNEL_CAPACITY,
+    )
 }
+
+pub(crate) const RX_CHANNEL_CAPACITY: usize = 4096;
+pub(crate) const UNROUTED_CHANNEL_CAPACITY: usize = 1024;
+pub(crate) const ARQ_BOUNDS: crate::arq::ArqBounds = crate::arq::ArqBounds {
+    receiver: crate::arq::ReceiverBounds {
+        max_tracked_window: 1 << 18,
+        max_pending_skips: 1024,
+        max_outstanding_acks: 1024,
+    },
+    sender: crate::arq::SenderBounds {
+        max_nak_seqs_per_packet: 1 << 16,
+        min_retransmit_interval: Duration::from_millis(20),
+    },
+};

@@ -9,7 +9,10 @@
 use core::time::Duration;
 
 use broadcast_common::clock33::{PCR_WRAP_27MHZ, pcr_split};
-use buffering_runtime::{BufferController, Clock27, ControllerConfig, Event, micros_as_duration};
+use buffering_runtime::{
+    BufferController, Clock27, ControllerConfig, Event, JitterConfig, PolicyConfig,
+    micros_as_duration,
+};
 
 const STEP_US: u64 = 35_000;
 const VIDEO_AHEAD_US: u64 = 900_000;
@@ -31,8 +34,20 @@ fn started(c: &mut BufferController) -> bool {
     hit
 }
 
+fn controller_config() -> ControllerConfig {
+    ControllerConfig::new(
+        JitterConfig::DEFAULT,
+        PolicyConfig::DEFAULT,
+        Duration::from_millis(20),
+        Duration::from_millis(200),
+        16,
+        16,
+    )
+    .expect("a valid configuration")
+}
+
 fn main() {
-    let cfg = ControllerConfig::default();
+    let cfg = controller_config();
     let mut video_only = BufferController::new(cfg, None).expect("default config is valid");
     let mut per_track = BufferController::new(cfg, None).expect("default config is valid");
     let (mut vo, mut pt) = (None, None);

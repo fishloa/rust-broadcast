@@ -68,10 +68,6 @@ const TS_PID_HIGH_SHIFT: u32 = 8;
 /// call while draining descrambled output in `feed_ts` — a batch buffer size,
 /// not a wire value.
 const READ_BATCH_PACKETS: usize = 32;
-/// How many consecutive `write` attempts that moved no packet at all
-/// ([`PartialWrite`] with `written == 0`) `feed_ts` retries, draining the
-/// device between attempts, before it returns the stall as an error.
-const MAX_STALLED_WRITES: u32 = 20;
 
 /// The 13-bit PID carried by one 188-byte TS packet's header (bytes 1–2),
 /// masking off the non-PID flag bits in byte 1.
@@ -131,6 +127,10 @@ pub struct CaDescrambler<D: CaDevice, C: CiDataDevice> {
     /// call that then failed. Kept (never dropped) and returned at the front
     /// of the next call's output, or via [`Self::take_undelivered`].
     undelivered: Vec<u8>,
+    /// How many consecutive `write` attempts that moved no packet at all ([`PartialWrite`] with
+    /// `written == 0`) `feed_ts` retries, draining the device between attempts, before it returns
+    /// the stall as an error.
+    max_stalled_writes: u32,
 }
 
 impl<D: CaDevice, C: CiDataDevice> CaDescrambler<D, C> {
@@ -138,10 +138,11 @@ impl<D: CaDevice, C: CiDataDevice> CaDescrambler<D, C> {
     /// data-plane `ci` device (both left for the caller to `init()`/wire up
     /// as needed before use).
     #[must_use]
-    pub fn new(driver: Driver<D>, ci: C) -> Self {
+    pub fn new(driver: Driver<D>, ci: C, max_stalled_writes: u32) -> Self {
         Self {
             driver,
             ci,
+            max_stalled_writes,
             bad_sync_packets: 0,
             undelivered: Vec::new(),
         }
@@ -244,7 +245,7 @@ impl<D: CaDevice, C: CiDataDevice> CaDescrambler<D, C> {
                     let written = written.min(pending.len()) / TS_PACKET_LEN * TS_PACKET_LEN;
                     pending = &pending[written..];
                     stalled = if written == 0 { stalled + 1 } else { 0 };
-                    if stalled > MAX_STALLED_WRITES {
+                    if stalled > self.max_stalled_writes {
                         return Err(e);
                     }
                     self.drain_into(out)?;
@@ -325,6 +326,7 @@ mod tests {
         r_apdu, ser,
     };
     use crate::managed::CaError;
+    use crate::test_support::*;
     use broadcast_core::Parse;
     use mpeg_ts::pid::well_known::CAT as CAT_PID;
 
@@ -397,7 +399,11 @@ mod tests {
         driver: Driver<MockCaDevice>,
         descrambled: impl IntoIterator<Item = Vec<u8>>,
     ) -> CaDescrambler<MockCaDevice, MockCiDataDevice> {
-        CaDescrambler::new(driver, MockCiDataDevice::new(descrambled))
+        CaDescrambler::new(
+            driver,
+            MockCiDataDevice::new(descrambled),
+            MAX_STALLED_WRITES,
+        )
     }
 
     #[test]
@@ -603,6 +609,7 @@ mod tests {
                 reject_writes,
                 reads: reads.into(),
             },
+            MAX_STALLED_WRITES,
         )
     }
 
@@ -656,7 +663,7 @@ mod tests {
             accepted: Vec::new(),
             write_calls: 0,
         };
-        let mut descrambler = CaDescrambler::new(d, dev);
+        let mut descrambler = CaDescrambler::new(d, dev, MAX_STALLED_WRITES);
         let burst: Vec<u8> = (0..10u8)
             .flat_map(|i| packet(Pid::from_const(0x100), i))
             .collect();
@@ -684,7 +691,7 @@ mod tests {
             accepted: Vec::new(),
             write_calls: 0,
         };
-        let mut descrambler = CaDescrambler::new(d, dev);
+        let mut descrambler = CaDescrambler::new(d, dev, MAX_STALLED_WRITES);
         let err = descrambler
             .feed_ts(&packet(Pid::from_const(0x100), 1))
             .unwrap_err();
@@ -782,7 +789,7 @@ mod tests {
 
     #[test]
     fn add_service_delegates() {
-        let d = Driver::new(MockCaDevice::new([]));
+        let d = Driver::new(MockCaDevice::new([]), DRIVER);
         let mut descrambler = descrambler_with(d, []);
 
         let pmt_bytes = build_clear_pmt_fixture(999);

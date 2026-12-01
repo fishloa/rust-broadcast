@@ -2,8 +2,8 @@
 //! second real `RTCPeerConnection` **playing it back over WHEP**, in the
 //! same running `multimux` origin -- the gate that decides whether
 //! `crate::output::whep` actually interops with a genuine WebRTC peer, not
-//! just that its own unit tests (SDP parsing, `patch_seq_and_timestamp`,
-//! `choose_setup_role`) pass in isolation. Mirrors `whip_ingest.rs`'s own
+//! just that its own unit tests (SDP parsing and
+//! `webrtc_runtime::offer::negotiate_setup`) pass in isolation. Mirrors `whip_ingest.rs`'s own
 //! "why a real browser, not a mock peer" reasoning exactly, on the egress
 //! side this time.
 //!
@@ -17,7 +17,7 @@
 //! # What this proves that the in-module unit tests can't
 //!
 //! `multimux/src/output/whep.rs`'s own tests exercise `parse_whep_offer`,
-//! `choose_setup_role`, `rescale_to_90k`, and `patch_seq_and_timestamp`
+//! and `webrtc-runtime`'s `offer::negotiate_setup` tests the setup role,
 //! against hand-built bytes. They do not prove that a real browser's WHEP
 //! offer round-trips through this module end to end: a real self-signed
 //! DTLS handshake (this side as DTLS server or client, depending on the

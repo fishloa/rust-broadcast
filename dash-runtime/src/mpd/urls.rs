@@ -9,7 +9,6 @@
 
 use url::Url;
 
-use crate::limits::MAX_BASE_CANDIDATES;
 use broadcast_dash::descriptors::SCHEME_URLPARAM;
 use broadcast_dash::{
     AdaptationSet, BaseUrl, Descriptor, Mpd, Period, Representation, UrlQueryInfo,
@@ -62,9 +61,10 @@ impl BaseCandidate {
 /// The candidate locations for the `levels` of base URLs (MPD, Period,
 /// AdaptationSet, Representation; a level without `BaseURL` is skipped), best
 /// first. Candidates sharing a `@serviceLocation` pair up across levels;
-/// otherwise a level's alternates extend the best candidate above.
+/// otherwise a level's alternates extend the best candidate above. At most
+/// `max_candidates` are kept per level.
 #[must_use]
-pub fn base_candidates(levels: &[&[BaseUrl]]) -> Vec<BaseCandidate> {
+pub fn base_candidates(levels: &[&[BaseUrl]], max_candidates: usize) -> Vec<BaseCandidate> {
     let mut candidates = vec![BaseCandidate::root()];
     for level in levels.iter().filter(|l| !l.is_empty()) {
         let mut ordered: Vec<&BaseUrl> = level.iter().collect();
@@ -84,7 +84,7 @@ pub fn base_candidates(levels: &[&[BaseUrl]]) -> Vec<BaseCandidate> {
                 availability_time_offset_s: parent.availability_time_offset_s
                     + b.availability_time_offset.unwrap_or(0.0),
             });
-            if next.len() >= MAX_BASE_CANDIDATES {
+            if next.len() >= max_candidates {
                 break;
             }
         }
@@ -100,13 +100,17 @@ pub fn representation_candidates(
     period: &Period,
     set: &AdaptationSet,
     rep: &Representation,
+    max_candidates: usize,
 ) -> Vec<BaseCandidate> {
-    base_candidates(&[
-        &mpd.base_urls,
-        &period.base_urls,
-        &set.base_urls,
-        &rep.base_urls,
-    ])
+    base_candidates(
+        &[
+            &mpd.base_urls,
+            &period.base_urls,
+            &set.base_urls,
+            &rep.base_urls,
+        ],
+        max_candidates,
+    )
 }
 
 /// The `urn:mpeg:dash:urlparam:2014` query of a Representation was written in

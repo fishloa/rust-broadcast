@@ -105,6 +105,10 @@ pub struct DashConfig {
     /// `DuplicateResource`; older ones are forgotten so a long live session
     /// stays bounded. Must be non-zero.
     pub max_remembered_done: usize,
+    /// The segment-addressing bounds; both must be non-zero.
+    pub address: crate::limits::AddressBounds,
+    /// Largest `UTCTiming` response body read; must be non-zero.
+    pub utc_max_body_bytes: usize,
     /// Fewest time between two forced re-looks at the UTC clock after a
     /// segment error (23009-1 A.7).
     pub forced_resync_min_gap: Duration,
@@ -146,6 +150,10 @@ pub struct DashBounds {
     pub rotate_after_failures: u32,
     /// See [`DashConfig::max_remembered_done`].
     pub max_remembered_done: usize,
+    /// See [`DashConfig::address`].
+    pub address: crate::limits::AddressBounds,
+    /// See [`DashConfig::utc_max_body_bytes`].
+    pub utc_max_body_bytes: usize,
 }
 
 impl DashConfig {
@@ -173,6 +181,8 @@ impl DashConfig {
             missing_tail_max: timings.missing_tail_max,
             rotate_after_failures: bounds.rotate_after_failures,
             max_remembered_done: bounds.max_remembered_done,
+            address: bounds.address,
+            utc_max_body_bytes: bounds.utc_max_body_bytes,
             forced_resync_min_gap: timings.forced_resync_min_gap,
         }
     }
@@ -206,6 +216,15 @@ impl DashConfig {
         }
         if self.max_remembered_done == 0 {
             return invalid("max_remembered_done");
+        }
+        if self.address.max_timeline_segments == 0 {
+            return invalid("address.max_timeline_segments");
+        }
+        if self.address.max_base_candidates == 0 {
+            return invalid("address.max_base_candidates");
+        }
+        if self.utc_max_body_bytes == 0 {
+            return invalid("utc_max_body_bytes");
         }
         Ok(())
     }

@@ -34,17 +34,27 @@ fn first_send(outputs: Vec<HandshakeOutput>) -> Option<Vec<u8>> {
     })
 }
 
+fn example_config() -> HandshakeConfig {
+    HandshakeConfig::new(
+        Duration::from_millis(120),
+        1500,
+        8192,
+        Duration::from_millis(250),
+        12,
+    )
+}
+
 fn main() {
     let mut caller = CallerHandshake::new(
         CALLER_SOCKET_ID,
-        HandshakeConfig::default()
+        example_config()
             .with_latency(Duration::from_millis(180))
             .with_stream_id(Some("live/camera-1".to_string())),
     );
     let mut listener = ListenerHandshake::new(
         LISTENER_SOCKET_ID,
         SYN_COOKIE,
-        HandshakeConfig::default().with_latency(Duration::from_millis(250)),
+        example_config().with_latency(Duration::from_millis(250)),
     );
 
     let mut to_listener = caller.start().expect("caller start");

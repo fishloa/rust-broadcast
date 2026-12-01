@@ -28,7 +28,7 @@ fn static_video(template: &str) -> Mpd {
 }
 
 fn plan(m: &Mpd) -> dash_runtime::address::SegmentPlan {
-    plan_representation(m, RepRef::at(0, 0, 0), &PlanOptions::default())
+    plan_representation(m, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS))
         .unwrap_or_else(|e| panic!("{e}"))
         .plan
 }
@@ -107,6 +107,7 @@ fn a_negative_r_stops_at_the_next_forward_t_and_keeps_a_short_tail() {
         &timeline(&[(Some(0), None, 100, -1), (Some(1050), None, 100, 0)]),
         1,
         None,
+        1_000_000,
     )
     .unwrap();
     assert_eq!(ix.len(), 12, "eleven 100-tick segments then the next S");
@@ -126,6 +127,7 @@ fn a_run_without_t_starts_where_the_previous_run_ends() {
         ]),
         1,
         None,
+        1_000_000,
     )
     .unwrap();
     let times: Vec<u64> = ix.iter().map(|s| s.time).collect();
@@ -138,6 +140,7 @@ fn a_next_t_well_before_the_run_start_is_rejected() {
         &timeline(&[(Some(100), None, 100, -1), (Some(90), None, 100, 0)]),
         1,
         None,
+        1_000_000,
     );
     assert!(matches!(
         e,
@@ -151,6 +154,7 @@ fn a_number_equal_to_the_next_expected_one_is_accepted() {
         &timeline(&[(Some(0), None, 100, 1), (None, Some(3), 100, 0)]),
         1,
         None,
+        1_000_000,
     )
     .unwrap();
     let nums: Vec<u64> = ix.iter().map(|s| s.number).collect();
@@ -159,11 +163,18 @@ fn a_number_equal_to_the_next_expected_one_is_accepted() {
 
 #[test]
 fn an_empty_timeline_has_no_segment_and_no_index_to_find() {
-    let ix = TimelineIndex::build(&timeline(&[(Some(0), None, 100, -1)]), 1, Some(0)).unwrap();
+    let ix = TimelineIndex::build(
+        &timeline(&[(Some(0), None, 100, -1)]),
+        1,
+        Some(0),
+        1_000_000,
+    )
+    .unwrap();
     assert!(ix.is_empty());
     assert_eq!(ix.len(), 0);
     assert_eq!(ix.index_at_or_before(50), None);
-    let ix = TimelineIndex::build(&timeline(&[(Some(0), None, 100, 1)]), 1, None).unwrap();
+    let ix =
+        TimelineIndex::build(&timeline(&[(Some(0), None, 100, 1)]), 1, None, 1_000_000).unwrap();
     assert!(!ix.is_empty());
     assert_eq!(ix.len(), 2);
 }
@@ -174,6 +185,7 @@ fn the_total_segment_bound_applies_across_runs() {
         &timeline(&[(Some(0), None, 1, 599_999), (None, None, 1, 599_999)]),
         1,
         None,
+        1_000_000,
     );
     assert!(matches!(e, Err(AddressError::TimelineTooLong { .. })));
 }
@@ -290,7 +302,7 @@ fn an_availability_time_offset_is_subtracted_when_opted_in() {
     let p = plan_representation(
         &m,
         RepRef::at(0, 0, 0),
-        &PlanOptions::default().with_availability_time_offset(true),
+        &PlanOptions::new(ADDRESS_BOUNDS).with_availability_time_offset(true),
     )
     .unwrap()
     .plan;
@@ -318,7 +330,7 @@ fn an_availability_time_offset_is_read_from_each_segment_information_kind() {
         plan_representation(
             &dynamic(segment),
             at,
-            &PlanOptions::default().with_availability_time_offset(true),
+            &PlanOptions::new(ADDRESS_BOUNDS).with_availability_time_offset(true),
         )
         .unwrap_or_else(|e| panic!("{e}"))
         .plan
@@ -366,7 +378,7 @@ fn the_time_shift_buffer_depth_is_taken_from_each_segment_information_kind() {
             r#"<SegmentTemplate timescale="1000" duration="2000" timeShiftBufferDepth="PT30S" media="$Number$.m4s"/>"#,
         ),
         at,
-        &PlanOptions::default(),
+        &PlanOptions::new(ADDRESS_BOUNDS),
     )
     .unwrap()
     .plan;
@@ -381,7 +393,7 @@ fn the_time_shift_buffer_depth_is_taken_from_each_segment_information_kind() {
                <SegmentURL media="a.m4s"/><SegmentURL media="b.m4s"/></SegmentList>"#,
         ),
         at,
-        &PlanOptions::default(),
+        &PlanOptions::new(ADDRESS_BOUNDS),
     )
     .unwrap()
     .plan;
@@ -393,7 +405,7 @@ fn the_time_shift_buffer_depth_is_taken_from_each_segment_information_kind() {
     let base = plan_representation(
         &dynamic(r#"<SegmentBase timescale="1000" timeShiftBufferDepth="PT10S"/>"#),
         at,
-        &PlanOptions::default(),
+        &PlanOptions::new(ADDRESS_BOUNDS),
     )
     .unwrap()
     .plan;
@@ -459,7 +471,7 @@ fn a_sidx_plan_numbers_its_subsegments_from_one() {
     let plan = plan_representation(
         &m,
         RepRef::at(0, 0, 0),
-        &PlanOptions::default().with_index(&sidx, 100),
+        &PlanOptions::new(ADDRESS_BOUNDS).with_index(&sidx, 100),
     )
     .unwrap()
     .plan;
@@ -567,5 +579,20 @@ fn a_sidx_with_a_zero_timescale_is_refused() {
     assert!(matches!(
         base_index::segments(&sidx, 100),
         Err(AddressError::SidxZeroTimescale)
+    ));
+}
+
+const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds = dash_runtime::limits::AddressBounds {
+    max_timeline_segments: 1_000_000,
+    max_base_candidates: 64,
+};
+
+#[test]
+fn the_timeline_bound_is_the_callers() {
+    let tl = timeline(&[(Some(0), None, 1, 9)]);
+    assert!(TimelineIndex::build(&tl, 1, None, 10).is_ok());
+    assert!(matches!(
+        TimelineIndex::build(&tl, 1, None, 9),
+        Err(AddressError::TimelineTooLong { .. })
     ));
 }

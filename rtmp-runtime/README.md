@@ -36,11 +36,27 @@ The core is `std` and needs no runtime; it has `#![forbid(unsafe_code)]`.
 
 Replay the real ffmpeg capture through the server session:
 
-```rust
-use rtmp_runtime::server::{ServerEvent, ServerSession};
+Every bound is yours: the crate supplies no limit, so a session is built from the numbers you
+pass.
 
+```rust
+use rtmp_runtime::amf0::Amf0Limits;
+use rtmp_runtime::chunk::ChunkLimits;
+use rtmp_runtime::server::{RtmpServerConfig, ServerEvent, ServerLimits, ServerSession};
+
+let limits = ServerLimits {
+    chunk: ChunkLimits {
+        max_chunk_size: 1 << 20,
+        max_message_len: 1 << 20,
+        max_csids: 64,
+        max_in_progress_bytes: 1 << 22,
+    },
+    amf0: Amf0Limits { max_depth: 16, max_values: 1024 },
+    max_command_len: 16 * 1024,
+    max_failed_publish_attempts: 3,
+};
 let capture = std::fs::read("../fixtures/rtmp/obs-publish.bin").unwrap();
-let mut session = ServerSession::with_defaults();
+let mut session = ServerSession::new(RtmpServerConfig::new(limits, 4096, 2_500_000, 2_500_000));
 let mut flv = Vec::new();
 let mut published = false;
 for chunk in capture.chunks(1400) {
@@ -63,14 +79,36 @@ assert!(published && flv.starts_with(b"FLV"));
 Or connect the two roles in memory (a publisher and an ingest server, no socket):
 
 ```rust
-use rtmp_runtime::client::{ClientEvent, ClientSession, RtmpClientConfig};
-use rtmp_runtime::server::{RtmpServerConfig, ServerEvent, ServerSession};
+use std::time::Duration;
 
-let mut config = RtmpClientConfig::default();
+use rtmp_runtime::amf0::Amf0Limits;
+use rtmp_runtime::chunk::ChunkLimits;
+use rtmp_runtime::client::{ClientEvent, ClientLimits, ClientSession, RtmpClientConfig};
+use rtmp_runtime::server::{RtmpServerConfig, ServerEvent, ServerLimits, ServerSession};
+
+let chunk = ChunkLimits {
+    max_chunk_size: 1 << 20,
+    max_message_len: 1 << 20,
+    max_csids: 64,
+    max_in_progress_bytes: 1 << 22,
+};
+let amf0 = Amf0Limits { max_depth: 16, max_values: 1024 };
+let mut config = RtmpClientConfig::new(
+    ClientLimits { chunk, amf0 },
+    4096,
+    2_500_000,
+    Duration::from_secs(3),
+);
 config.app = "live".into();
 config.stream_key = "key".into();
 let mut client = ClientSession::new(config);
-let mut server = ServerSession::new(RtmpServerConfig::default());
+let server_limits = ServerLimits {
+    chunk,
+    amf0,
+    max_command_len: 16 * 1024,
+    max_failed_publish_attempts: 3,
+};
+let mut server = ServerSession::new(RtmpServerConfig::new(server_limits, 4096, 2_500_000, 2_500_000));
 
 let mut to_server = client.start();
 let (mut publishing, mut accepted) = (false, false);
@@ -95,7 +133,7 @@ With the `tokio` feature, `io::AsyncRtmpServer` binds a listener and drives one 
 - **AMF0** (`amf0`): `Amf0Value` and `Command` encode and decode.
 - **`server::ServerSession`**: `connect`, `createStream`, `publish`, plus the OBS extras `releaseStream` and `FCPublish`; replies `_result`, StreamBegin and `onStatus`; acknowledgement accounting; optional `expected_stream_key` gate. Events: `Connected`, `Publish`, `Media`, `Eof`, `Unsupported`.
 - **`client::ClientSession`**: client handshake and the auto-advancing publish flow, then `send_audio`, `send_video`, `send_metadata`.
-- **Security defaults:** `ServerConfig::expected_stream_key = None` admits any publisher, so a server reachable from untrusted networks must set a key (compared in constant time). `Debug` never prints the stream key. In-progress message size is capped by `max_in_progress_bytes`.
+- **Security defaults:** `ServerConfig::expected_stream_key = None` admits any publisher, so a server reachable from untrusted networks must set a key (compared in constant time). `Debug` never prints the stream key. In-progress message size is capped by the `max_in_progress_bytes` you pass in `ChunkLimits`; the crate chooses no limit.
 
 ## Damage reports
 

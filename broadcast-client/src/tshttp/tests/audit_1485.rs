@@ -2,7 +2,7 @@ use super::TsHttpClient;
 use crate::tshttp::TsHttpConfig as Config;
 use crate::tshttp::{Action, Event};
 use broadcast_core::stage::Instant;
-use broadcast_net::backoff::BackoffSteps;
+use broadcast_net::backoff::{BackoffSteps, RetryLimit};
 use std::time::Duration;
 
 /// The harness's millisecond clock as the session's `now`: this module's instants (`now`,
@@ -437,10 +437,15 @@ fn config_error_names_are_the_literal_strings() {
 
 #[test]
 fn the_reconnect_ceiling_builder_keeps_the_ceiling_it_was_given() {
-    let config = crate::test_support::ts_http_config().with_max_reconnect_attempts(Some(3));
-    assert_eq!(config.max_reconnect_attempts, Some(3));
-    let unlimited = crate::test_support::ts_http_config().with_max_reconnect_attempts(None);
-    assert_eq!(unlimited.max_reconnect_attempts, None);
+    let config = crate::test_support::ts_http_config()
+        .with_max_reconnect_attempts(RetryLimit::AtMost(core::num::NonZeroU32::new(3).unwrap()));
+    assert_eq!(
+        config.max_reconnect_attempts,
+        RetryLimit::AtMost(core::num::NonZeroU32::new(3).unwrap())
+    );
+    let unlimited =
+        crate::test_support::ts_http_config().with_max_reconnect_attempts(RetryLimit::Forever);
+    assert_eq!(unlimited.max_reconnect_attempts, RetryLimit::Forever);
 }
 
 #[test]

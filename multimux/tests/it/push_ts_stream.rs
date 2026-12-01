@@ -26,7 +26,6 @@ use media_plane::PushEgress;
 use media_plane::SampleCursorItem;
 use mpeg_ts::ts::TsPacket;
 use multimux::push::{PushTransport, SrtTransport, SrtTransportConfig};
-use srt_runtime::HandshakeConfig;
 use srt_runtime::io::{SocketStats, SrtListener, SrtSocketConfig};
 use test_harness::collect::Collected as Media;
 use transmux::mux_stage::{MuxInput, MuxOutput};
@@ -185,7 +184,10 @@ fn es_packets(ts: &[u8]) -> BTreeMap<u16, Vec<Vec<u8>>> {
 async fn push_over_srt(media: &Media, samples: &[(usize, Sample)]) -> (Vec<u8>, SocketStats) {
     let mut listener = SrtListener::bind(
         "127.0.0.1:0".parse::<std::net::SocketAddr>().unwrap(),
-        SrtSocketConfig::new(HandshakeConfig::default(), srt_io_config()),
+        SrtSocketConfig::new(
+            multimux::client_defaults::srt_handshake_config(),
+            srt_io_config(),
+        ),
     )
     .await
     .expect("bind");
@@ -453,5 +455,8 @@ fn srt_io_config() -> srt_runtime::io::IoConfig {
             cookie_key_rotation: Duration::from_secs(60),
             recent_accept_ttl: Duration::from_secs(10),
         },
+        multimux::client_defaults::SRT_ARQ_BOUNDS,
+        multimux::client_defaults::SRT_RX_CHANNEL_CAPACITY,
+        multimux::client_defaults::SRT_UNROUTED_CHANNEL_CAPACITY,
     )
 }

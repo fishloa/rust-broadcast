@@ -183,18 +183,33 @@ pub struct IoConfig {
     pub cadence: LinkCadence,
     /// The listener's handshake and cookie bounds.
     pub listener: ListenerLimits,
+    /// The ARQ receiver's and sender's bounds on every connection.
+    pub arq: crate::arq::ArqBounds,
+    /// Capacity of a per-connection inbound-datagram channel (the dedicated forwarder for a
+    /// [`SrtSocket::connect`]ed caller, or a [`SrtListener`]'s per-accepted-connection route):
+    /// bounded so a peer that floods faster than the driver task's tick loop can drain does not
+    /// grow the queue without bound; excess datagrams are dropped, not buffered.
+    pub rx_channel_capacity: usize,
+    /// Capacity of a [`SrtListener`]'s candidate-new-connection queue (datagrams the routing
+    /// pump could not match to any accepted connection): bounded for the same reason, even
+    /// though [`ListenerLimits::max_pending`] already caps how many candidates hold engine state.
+    pub unrouted_channel_capacity: usize,
 }
 
 impl IoConfig {
     /// A config with the caller's datagram size (clamped to
     /// [`MIN_MAX_DATAGRAM`]..=[`MAX_MAX_DATAGRAM`]), `timeouts`, link `cadence`
-    /// and `listener` bounds, and the spec-recommended KM refresh thresholds.
+    /// and `listener` bounds, `arq` bounds and channel capacities, and the spec-recommended KM
+    /// refresh thresholds.
     #[must_use]
     pub fn new(
         max_datagram: usize,
         timeouts: Timeouts,
         cadence: LinkCadence,
         listener: ListenerLimits,
+        arq: crate::arq::ArqBounds,
+        rx_channel_capacity: usize,
+        unrouted_channel_capacity: usize,
     ) -> Self {
         IoConfig {
             max_datagram: max_datagram.clamp(MIN_MAX_DATAGRAM, MAX_MAX_DATAGRAM),
@@ -203,6 +218,9 @@ impl IoConfig {
             km_refresh_thresholds: crate::km_refresh::KmRefreshThresholds::RECOMMENDED,
             cadence,
             listener,
+            arq,
+            rx_channel_capacity,
+            unrouted_channel_capacity,
         }
     }
 
@@ -330,19 +348,6 @@ impl Drop for TaskGuard {
     }
 }
 
-/// Capacity of a per-connection inbound-datagram channel (the dedicated
-/// forwarder for a [`SrtSocket::connect`]ed caller, or a [`SrtListener`]'s
-/// per-accepted-connection route) — bounded so a peer that floods faster than
-/// the driver task's tick loop can drain does not grow this queue (and this
-/// process's memory) without bound; excess datagrams are dropped, not
-/// buffered (item 4).
-const RX_CHANNEL_CAPACITY: usize = 4096;
-/// Capacity of a [`SrtListener`]'s candidate-new-connection queue (datagrams
-/// the routing pump could not match to any accepted connection). Bounded for
-/// the same reason as [`RX_CHANNEL_CAPACITY`] — a handshake flood must not
-/// grow this queue without bound even though [`ListenerLimits::max_pending`] already caps how
-/// many of those candidates get to hold engine state.
-const UNROUTED_CHANNEL_CAPACITY: usize = 1024;
 /// Capacity of the delivered-payload channel from a connection's driver task
 /// to its [`SrtSocket`] handle. Bounded so a slow/stalled application that
 /// never calls [`SrtSocket::recv`] cannot make TSBPD-released payloads pile
@@ -485,6 +490,7 @@ struct ConnParams {
     /// KM Refresh thresholds (§6.1.6, key rotation packet counts).
     crypto_thresholds: crate::km_refresh::KmRefreshThresholds,
     cadence: LinkCadence,
+    arq: crate::arq::ArqBounds,
     handshake: Duration,
     key_refresh_seed: Vec<u8>,
 }
@@ -744,6 +750,7 @@ impl SrtSocket {
             peer,
             Arc::clone(&stats),
             max_datagram,
+            io.rx_channel_capacity,
         );
         Ok(SrtSocket::spawn(ConnParams {
             udp: socket,
@@ -763,6 +770,7 @@ impl SrtSocket {
             damage_policy,
             crypto_thresholds: io.km_refresh_thresholds,
             cadence: io.cadence,
+            arq: io.arq,
             handshake: io.timeouts.handshake,
             key_refresh_seed: random_seed()?,
         }))
@@ -1157,8 +1165,15 @@ impl Driver {
             p.peer_initial_seq,
             peer_handshake_us(p.tsbpd_time_base),
         );
+        let settled_handshake = HandshakeConfig::new(
+            p.negotiated.latency,
+            p.negotiated.mtu,
+            p.negotiated.max_flow_window_size,
+            p.cadence.handshake_retransmit,
+            0,
+        );
         let params = CallerParams::new(
-            HandshakeConfig::default(),
+            settled_handshake,
             p.negotiated.own_socket_id,
             p.our_initial_seq,
             LinkTimers {
@@ -1166,6 +1181,7 @@ impl Driver {
                 handshake_timeout: p.handshake,
                 read_idle: p.read_idle,
             },
+            p.arq,
             p.key_refresh_seed,
         )
         .with_damage_policy(p.damage_policy.clone())
@@ -1411,8 +1427,9 @@ fn spawn_dedicated_socket_forwarder(
     peer: std::net::SocketAddr,
     stats: Arc<Counters>,
     max_datagram: usize,
+    rx_channel_capacity: usize,
 ) -> (mpsc::Receiver<Bytes>, tokio::task::JoinHandle<()>) {
-    let (tx, rx) = mpsc::channel(RX_CHANNEL_CAPACITY);
+    let (tx, rx) = mpsc::channel(rx_channel_capacity);
     let handle = tokio::spawn(async move {
         let mut scratch = vec![0u8; max_datagram + 1];
         loop {
@@ -1538,7 +1555,7 @@ struct ListenerCore {
     routes: RouteTable,
     /// Datagrams the routing pump could not match to any entry in `routes`
     /// — candidate new-connection (handshake) traffic. Bounded (item 4): see
-    /// [`UNROUTED_CHANNEL_CAPACITY`].
+    /// [`IoConfig::unrouted_channel_capacity`].
     unrouted_rx: mpsc::Receiver<(std::net::SocketAddr, Bytes)>,
     /// Weak, so the core never keeps the listener alive: a connection is only
     /// handed over while a handle (or another connection) still holds the
@@ -1702,7 +1719,7 @@ impl SrtListener {
         let socket = Arc::new(UdpSocket::bind(addr).await.map_err(|e| io_err("bind", e))?);
         let local = socket.local_addr().map_err(|e| io_err("local_addr", e))?;
         let routes: RouteTable = Arc::new(Mutex::new(std::collections::HashMap::new()));
-        let (unrouted_tx, unrouted_rx) = mpsc::channel(UNROUTED_CHANNEL_CAPACITY);
+        let (unrouted_tx, unrouted_rx) = mpsc::channel(io.unrouted_channel_capacity);
         let (accepted_tx, accepted) = mpsc::channel(ACCEPT_BACKLOG);
         let unrouted_dropped = Arc::new(AtomicU64::new(0));
         let overflow_dropped = Arc::new(AtomicU64::new(0));
@@ -2208,7 +2225,7 @@ impl ListenerCore {
         // (issue #1029) *before* handing off to its driver task — the
         // routing pump must never see a datagram naming this connection's
         // Socket ID land in `unrouted_rx` again once this connection exists.
-        let (tx, rx) = mpsc::channel(RX_CHANNEL_CAPACITY);
+        let (tx, rx) = mpsc::channel(self.io.rx_channel_capacity);
         let stats = Arc::new(Counters::default());
         lock(&self.routes).insert(
             own_socket_id,
@@ -2238,6 +2255,7 @@ impl ListenerCore {
             damage_policy: self.damage_policy.clone(),
             crypto_thresholds: self.io.km_refresh_thresholds,
             cadence: self.io.cadence,
+            arq: self.io.arq,
             handshake: self.io.timeouts.handshake,
             key_refresh_seed: random_seed().ok()?,
         });
@@ -2803,6 +2821,7 @@ mod adapter_tests {
                 handshake_timeout: Duration::from_secs(5),
                 read_idle,
             },
+            crate::test_support::ARQ_BOUNDS,
             vec![7; crate::link::KEY_LEN],
         )
     }
@@ -2868,7 +2887,7 @@ mod adapter_tests {
         // timer before the real send completes.
         udp.writable().await.unwrap();
         let (deliver, rx) = mpsc::channel(DELIVER_CHANNEL_CAPACITY);
-        let (datagram_tx, datagram_rx) = mpsc::channel(RX_CHANNEL_CAPACITY);
+        let (datagram_tx, datagram_rx) = mpsc::channel(crate::test_support::RX_CHANNEL_CAPACITY);
         let epoch = Instant::now();
         let driver = Driver {
             udp,
@@ -3027,6 +3046,7 @@ mod adapter_tests {
             peer.local_addr().unwrap(),
             Arc::clone(&stats),
             300,
+            crate::test_support::RX_CHANNEL_CAPACITY,
         );
         let local_addr = local.local_addr().unwrap();
         peer.send_to(&[1u8; 250], local_addr).await.unwrap();
@@ -3111,7 +3131,8 @@ mod adapter_tests {
         mpsc::Receiver<Result<SrtSocket>>,
     ) {
         let udp = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
-        let (unrouted_tx, unrouted_rx) = mpsc::channel(UNROUTED_CHANNEL_CAPACITY);
+        let (unrouted_tx, unrouted_rx) =
+            mpsc::channel(crate::test_support::UNROUTED_CHANNEL_CAPACITY);
         let (accepted_tx, accepted) = mpsc::channel(ACCEPT_BACKLOG);
         let core = ListenerCore {
             udp,
@@ -3641,6 +3662,7 @@ mod adapter_tests {
             2,
             SEQ_NUMBER_MASK - 1,
             crate::link::TEST_TIMERS,
+            crate::test_support::ARQ_BOUNDS,
             vec![7; crate::link::KEY_LEN],
         );
         let mut link = Link::new(0, &setup, &params);
@@ -5590,6 +5612,7 @@ mod adapter_tests {
             peer.local_addr().unwrap(),
             stats,
             1500,
+            crate::test_support::RX_CHANNEL_CAPACITY,
         );
         let local_addr = local.local_addr().unwrap();
         intruder.send_to(b"injected", local_addr).await.unwrap();

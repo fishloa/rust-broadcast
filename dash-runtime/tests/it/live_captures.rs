@@ -168,8 +168,12 @@ fn pair() -> (Livesim2Pair, i64, i64) {
     for text in [&a, &b] {
         let mpd = Mpd::parse(text.as_bytes(), &test_harness::limits::dash()).unwrap();
         for (set, name) in [(0usize, "A48"), (1usize, "V300")] {
-            let planned =
-                plan_representation(&mpd, RepRef::at(0, set, 0), &PlanOptions::default()).unwrap();
+            let planned = plan_representation(
+                &mpd,
+                RepRef::at(0, set, 0),
+                &PlanOptions::new(ADDRESS_BOUNDS),
+            )
+            .unwrap();
             let scale = i64::from(planned.plan.timescale().get());
             for s in planned.plan.iter() {
                 let end = s.time_ticks as i64 + s.duration_ticks as i64;
@@ -264,3 +268,8 @@ fn the_real_livesim2_refresh_pair_plays_across_the_update_without_gap_or_early_r
     }
     assert!(sim.count(|o| matches!(o, Output::Discontinuity)) == 0);
 }
+
+const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds = dash_runtime::limits::AddressBounds {
+    max_timeline_segments: 1_000_000,
+    max_base_candidates: 64,
+};

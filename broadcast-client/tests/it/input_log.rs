@@ -140,7 +140,7 @@ fn written_log(r: &Run) -> String {
 }
 
 fn replayed_buffer_events(text: &str) -> Vec<BufferEvent> {
-    InputLog::parse(text)
+    InputLog::parse(text, test_harness::client::controller_config())
         .unwrap()
         .replay()
         .unwrap()
@@ -197,7 +197,7 @@ fn the_log_carries_every_row_kind_and_the_sessions_config() {
             "no {kind} row in the log"
         );
     }
-    let log = InputLog::parse(&text).unwrap();
+    let log = InputLog::parse(&text, test_harness::client::controller_config()).unwrap();
     assert_eq!(log.config, r.config.controller_config());
     assert_eq!(log.inputs, r.inputs);
 }

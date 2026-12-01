@@ -13,8 +13,7 @@ const fn dur(us: u64) -> Duration {
 use broadcast_common::clock33::PCR_WRAP_27MHZ;
 use broadcast_common::clock33::{PCR_EXT_MODULUS, PCR_HZ};
 use buffering_runtime::{
-    BufferController, Clock27, ControllerConfig, DEFAULT_TRACK, Event, EventRecord, MAX_TRACKS,
-    State,
+    BufferController, Clock27, ControllerConfig, DEFAULT_TRACK, Event, EventRecord, State,
 };
 use core::time::Duration;
 
@@ -138,7 +137,7 @@ impl Sim {
 }
 
 fn cfg() -> ControllerConfig {
-    ControllerConfig::default()
+    crate::support::controller_config()
 }
 
 fn started_sim() -> Sim {
@@ -466,7 +465,7 @@ fn rebaseline_forgets_ends_but_keeps_registrations() {
 #[test]
 fn track_cap_is_enforced_without_panicking() {
     let mut c = BufferController::new(cfg(), None).unwrap();
-    for t in 0..MAX_TRACKS as u32 {
+    for t in 0..16_u32 {
         c.on_track_media(us(1_000_000), t, at(BASE, 10_000_000));
     }
     const OVERFLOW: u32 = 1_000;
@@ -475,8 +474,8 @@ fn track_cap_is_enforced_without_panicking() {
     c.on_tick(us(1_100_000), None);
     let limiting = c.stats().limiting_track;
     assert!(
-        matches!(limiting, Some(t) if (t as usize) < MAX_TRACKS),
-        "a track beyond MAX_TRACKS must not be tracked, limiting_track = {limiting:?}"
+        matches!(limiting, Some(t) if (t as usize) < 16),
+        "a track beyond 16 must not be tracked, limiting_track = {limiting:?}"
     );
 }
 
@@ -629,7 +628,7 @@ fn audio_before_the_join_point_anchors_start_early() {
 /// Chunked delivery from a clock at 0, one end per track per 40 ms chunk: a
 /// track registered mid-play and the PCR-less estimator feed.
 mod chunked {
-    use buffering_runtime::{BufferController, ControllerConfig, Event};
+    use buffering_runtime::{BufferController, Event};
 
     use super::{Clock27, Duration, clock27, dur};
     use broadcast_common::clock33::{PCR_HZ, PCR_WRAP_27MHZ};
@@ -659,7 +658,7 @@ mod chunked {
     impl Sim {
         fn new() -> Self {
             Self {
-                c: BufferController::new(ControllerConfig::default(), None).unwrap(),
+                c: BufferController::new(crate::support::controller_config(), None).unwrap(),
                 now: us(0),
                 clock: clock27(0),
                 running: false,

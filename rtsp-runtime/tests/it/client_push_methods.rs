@@ -740,7 +740,7 @@ async fn start_play_describes_sets_up_and_plays() {
         .await
         .unwrap();
     let url = url::Url::parse(&format!("rtsp://{addr}/live/key")).unwrap();
-    let session = client.start_play(&url, 0).await.unwrap();
+    let session = client.start_play(&url, 0, usize::MAX).await.unwrap();
     assert_eq!(session.tracks.len(), 1);
     assert_eq!(session.tracks[0].channel, 0);
     client.teardown(url.as_str()).await.unwrap();
@@ -853,7 +853,7 @@ async fn start_play_assigns_consecutive_interleaved_pairs_per_media() {
         .await
         .unwrap();
     let url = url::Url::parse(&format!("rtsp://{addr}/live/key")).unwrap();
-    let session = client.start_play(&url, 0).await.unwrap();
+    let session = client.start_play(&url, 0, usize::MAX).await.unwrap();
     let channels: Vec<u8> = session.tracks.iter().map(|t| t.channel).collect();
     assert_eq!(channels, vec![0, 2]);
     assert!(session.skipped.is_empty());
@@ -888,7 +888,7 @@ async fn start_play_skips_foreign_authority_media() {
         .await
         .unwrap();
     let url = url::Url::parse(&format!("rtsp://{addr}/live/key")).unwrap();
-    let session = client.start_play(&url, 0).await.unwrap();
+    let session = client.start_play(&url, 0, usize::MAX).await.unwrap();
     assert_eq!(session.tracks.len(), 1);
     assert_eq!(session.skipped, vec!["rtsp://other.example/x".to_string()]);
     drop(client);
@@ -916,7 +916,10 @@ async fn start_play_rejects_a_server_reusing_an_interleaved_channel() {
         .await
         .unwrap();
     let url = url::Url::parse(&format!("rtsp://{addr}/live/key")).unwrap();
-    let err = client.start_play(&url, 0).await.expect_err("collision");
+    let err = client
+        .start_play(&url, 0, usize::MAX)
+        .await
+        .expect_err("collision");
     assert!(matches!(
         err,
         rtsp_runtime::Error::InterleavedChannelCollision { channel: 0 }
@@ -935,7 +938,7 @@ async fn start_play_resolves_controls_against_content_base() {
         .await
         .unwrap();
     let url = url::Url::parse(&format!("rtsp://{addr}/live/key")).unwrap();
-    client.start_play(&url, 0).await.unwrap();
+    client.start_play(&url, 0, usize::MAX).await.unwrap();
     drop(client);
 
     let seen = tokio::time::timeout(Duration::from_secs(5), server)
@@ -960,7 +963,10 @@ async fn start_play_fails_when_channels_run_out() {
         .await
         .unwrap();
     let url = url::Url::parse(&format!("rtsp://{addr}/live/key")).unwrap();
-    let err = client.start_play(&url, 254).await.expect_err("exhausted");
+    let err = client
+        .start_play(&url, 254, usize::MAX)
+        .await
+        .expect_err("exhausted");
     assert!(matches!(
         err,
         rtsp_runtime::Error::InterleavedChannelExhausted
@@ -1017,7 +1023,10 @@ async fn start_play_unexpected_response_yields_typed_error() {
         .await
         .unwrap();
     let url = url::Url::parse(&format!("rtsp://{addr}/live/key")).unwrap();
-    let err = client.start_play(&url, 0).await.expect_err("461");
+    let err = client
+        .start_play(&url, 0, usize::MAX)
+        .await
+        .expect_err("461");
     assert!(matches!(
         err,
         rtsp_runtime::Error::UnexpectedResponse { .. }
@@ -1254,7 +1263,7 @@ async fn start_play_skips_a_refused_media_section() {
         .unwrap();
     let url = url::Url::parse(&format!("rtsp://{addr}/live/key")).unwrap();
     let session = client
-        .start_play(&url, 0)
+        .start_play(&url, 0, usize::MAX)
         .await
         .expect("the section that did set up still plays");
     assert_eq!(session.tracks.len(), 1, "one section was refused");

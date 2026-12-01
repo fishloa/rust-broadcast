@@ -11,7 +11,7 @@ use crate::resource::{
     ResourceManager, ResourceOut,
 };
 use crate::session::{SessionLayer, SessionOut};
-use crate::transport::{Out as TransportOut, TcState, Transport};
+use crate::transport::{Out as TransportOut, TcState, Transport, TransportBounds};
 
 use broadcast_core::Parse;
 use dvb_ci::builder::{build_ca_pmt, build_ca_pmt_for_caids};
@@ -33,8 +33,21 @@ fn err_action(e: dvb_ci::Error) -> Action {
     })
 }
 
+/// The `t_c_id` of the single transport connection the host opens (EN 50221 §7.1).
+const TRANSPORT_CONNECTION_ID: u8 = 1;
+
+/// The numbers a [`CiStack`] runs on. The crate supplies none of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StackBounds {
+    /// The transport connection's timings and caps.
+    pub transport: TransportBounds,
+    /// Most sessions open at once (see [`SessionLayer`]).
+    pub max_sessions: usize,
+}
+
 /// The composed EN 50221 protocol core.
 pub struct CiStack {
+    bounds: StackBounds,
     transport: Transport,
     session: SessionLayer,
     /// Application-layer resource handlers, dispatched by `ResourceId`.
@@ -49,18 +62,12 @@ pub struct CiStack {
     cam_caids: Vec<u16>,
 }
 
-impl Default for CiStack {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl CiStack {
-    /// New stack on transport connection `t_c_id = 1`. The host advertises the
-    /// Resource Manager and registers the RM + application_information +
+    /// New stack on transport connection `t_c_id = 1`, running on the caller's `bounds`. The host
+    /// advertises the Resource Manager and registers the RM + application_information +
     /// conditional_access handlers.
     #[must_use]
-    pub fn new() -> Self {
+    pub fn new(bounds: StackBounds) -> Self {
         // The host *provides* all six resources it implements; the module opens
         // a session to each (module → host `open_session_request`, host accepts),
         // and this is the list the RM advertises in its `profile` reply. Verified
@@ -79,8 +86,9 @@ impl CiStack {
             HOST_CONTROL,
         ];
         Self {
-            transport: Transport::new(1),
-            session: SessionLayer::new(),
+            bounds,
+            transport: Transport::new(TRANSPORT_CONNECTION_ID, bounds.transport),
+            session: SessionLayer::new(bounds.max_sessions),
             resources: vec![
                 Box::new(ResourceManager::new(host_provided.clone())),
                 Box::new(ApplicationInformation),
@@ -117,7 +125,7 @@ impl CiStack {
                 // alias one a newly-inserted CAM later opens for a
                 // DIFFERENT resource, since `SessionLayer` has no way to
                 // know the old binding is stale).
-                self.session = SessionLayer::new();
+                self.session = SessionLayer::new(self.bounds.max_sessions);
                 self.cam_caids = Vec::new();
                 // r10-W-19: also reset each resource handler's own internal
                 // state (e.g. the Resource Manager's `ready`/`module_profiled`
@@ -207,8 +215,8 @@ impl CiStack {
                 // (stale sessions, cached CAIDs, an `Active` transport
                 // connection the module no longer expects to hear from,
                 // and now each resource's own latched state, r10-W-19).
-                self.transport = Transport::new(1);
-                self.session = SessionLayer::new();
+                self.transport = Transport::new(TRANSPORT_CONNECTION_ID, self.bounds.transport);
+                self.session = SessionLayer::new(self.bounds.max_sessions);
                 self.cam_caids = Vec::new();
                 for r in &mut self.resources {
                     r.reset();
@@ -451,7 +459,8 @@ impl CiStack {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transport::DEFAULT_POLL_INTERVAL;
+    use crate::test_support::DEFAULT_POLL_INTERVAL;
+    use crate::test_support::*;
     use broadcast_core::Serialize;
     use dvb_ci::resource::RESOURCE_MANAGER;
     use dvb_ci::spdu::{OpenSessionRequest, tags as spdu_tags};
@@ -477,7 +486,7 @@ mod tests {
 
     #[test]
     fn init_resets_and_opens_transport() {
-        let mut s = CiStack::new();
+        let mut s = CiStack::new(STACK);
         let a = s.handle(Event::Host(HostRequest::Init));
         assert_eq!(a[0], Action::Reset);
         assert_eq!(a[1], Action::QuerySlot);
@@ -489,7 +498,7 @@ mod tests {
     /// builds up (session table, cached CAIDs, the transport connection).
     #[test]
     fn shutdown_resets_device_and_clears_stack_state() {
-        let mut s = CiStack::new();
+        let mut s = CiStack::new(STACK);
         s.handle(Event::Host(HostRequest::Init));
         s.handle(Event::Readable(&[tpdu_tags::C_T_C_REPLY, 0x01, 0x01]));
         let osr = ser(&OpenSessionRequest {
@@ -520,7 +529,7 @@ mod tests {
     /// opens under the same number for a different resource.
     #[test]
     fn init_clears_stale_session_state_from_a_previous_connection() {
-        let mut s = CiStack::new();
+        let mut s = CiStack::new(STACK);
         s.handle(Event::Host(HostRequest::Init));
         s.handle(Event::Readable(&[tpdu_tags::C_T_C_REPLY, 0x01, 0x01]));
         let osr = ser(&OpenSessionRequest {
@@ -550,7 +559,7 @@ mod tests {
     /// `ready` field), so the module idles forever after a re-insert.
     #[test]
     fn re_init_after_a_completed_handshake_fires_cam_ready_again() {
-        let mut s = CiStack::new();
+        let mut s = CiStack::new(STACK);
         s.handle(Event::Host(HostRequest::Init));
         s.handle(Event::Readable(&[tpdu_tags::C_T_C_REPLY, 0x01, 0x01]));
         let osr = ser(&OpenSessionRequest {
@@ -601,7 +610,7 @@ mod tests {
 
     #[test]
     fn full_pipeline_opens_a_session_for_a_provided_resource() {
-        let mut s = CiStack::new();
+        let mut s = CiStack::new(STACK);
         s.handle(Event::Host(HostRequest::Init));
         // module accepts the transport connection
         s.handle(Event::Readable(&[tpdu_tags::C_T_C_REPLY, 0x01, 0x01]));
@@ -636,7 +645,7 @@ mod tests {
 
     #[test]
     fn tick_drives_poll_when_active() {
-        let mut s = CiStack::new();
+        let mut s = CiStack::new(STACK);
         s.handle(Event::Host(HostRequest::Init));
         s.handle(Event::Readable(&[tpdu_tags::C_T_C_REPLY, 0x01, 0x01]));
         let a = s.handle(Event::Tick {
@@ -733,7 +742,7 @@ mod tests {
         use dvb_ci::resource::{APPLICATION_INFORMATION, CONDITIONAL_ACCESS_SUPPORT, MMI};
         use dvb_ci::spdu::{CreateSessionResponse, OpenSessionRequest, SessionStatus};
 
-        let mut s = CiStack::new();
+        let mut s = CiStack::new(STACK);
         s.handle(Event::Host(HostRequest::Init));
         s.handle(Event::Readable(&[tpdu_tags::C_T_C_REPLY, 0x01, 0x01]));
         // module opens the host's resource_manager → RM session 1
@@ -828,7 +837,7 @@ mod tests {
         // No public path takes the transport out of `Active` while keeping the
         // sessions open (`Shutdown` drops both), so put it in `Idle` directly:
         // the CA session stays bound, the connection does not.
-        s.transport = Transport::new(1);
+        s.transport = Transport::new(1, TRANSPORT);
         assert_eq!(s.transport.state(), TcState::Idle);
 
         let pmt = build_pmt();
@@ -1027,7 +1036,7 @@ mod tests {
         }
 
         let resource = ResourceId(0x0BAD_0001);
-        let mut s = CiStack::new();
+        let mut s = CiStack::new(STACK);
         s.register(Box::new(TickCounter(resource)));
         s.session.bind_for_test(10, resource);
         s.session.bind_for_test(11, resource);

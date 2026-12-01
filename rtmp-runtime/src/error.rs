@@ -26,7 +26,7 @@ pub enum RtmpError {
     },
 
     /// A Set Chunk Size announced a value this engine cannot adopt: zero, a
-    /// non-zero reserved top bit (§5.4.1), or above `MAX_CHUNK_SIZE`.
+    /// non-zero reserved top bit (§5.4.1), or above the caller's `ChunkLimits::max_chunk_size`.
     #[error("chunk size {value} is outside the range this engine accepts")]
     ChunkSizeOutOfRange {
         /// The announced value, as it was on the wire.
@@ -56,16 +56,16 @@ pub enum RtmpError {
         marker: u8,
     },
 
-    /// AMF0 data nested containers deeper than
-    /// [`MAX_AMF0_DEPTH`](crate::amf0::MAX_AMF0_DEPTH).
+    /// AMF0 data nested containers deeper than the caller's
+    /// [`Amf0Limits::max_depth`](crate::amf0::Amf0Limits::max_depth).
     #[error("AMF0 nesting depth exceeds {max}")]
     Amf0DepthExceeded {
         /// The limit that was reached.
         max: usize,
     },
 
-    /// AMF0 data held more values than
-    /// [`MAX_AMF0_VALUES`](crate::amf0::MAX_AMF0_VALUES) — a wide container
+    /// AMF0 data held more values than the caller's
+    /// [`Amf0Limits::max_values`](crate::amf0::Amf0Limits::max_values) — a wide container
     /// (millions of one-byte nulls, or three-byte empty-key pairs) would
     /// otherwise expand into millions of `Amf0Value`s from one message.
     #[error("AMF0 value count exceeds {max}")]
@@ -74,8 +74,8 @@ pub enum RtmpError {
         max: usize,
     },
 
-    /// A Command Message body was longer than
-    /// [`MAX_COMMAND_LEN`](crate::server::MAX_COMMAND_LEN).
+    /// A Command Message body was longer than the caller's
+    /// [`ServerLimits::max_command_len`](crate::server::ServerLimits::max_command_len).
     #[error("command message is {len} bytes, above the {max}-byte limit")]
     CommandTooLong {
         /// The body length that was rejected.

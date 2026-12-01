@@ -37,7 +37,7 @@ impl Loaded {
     }
 
     pub fn plan(&self, at: RepRef) -> PlannedRepresentation {
-        plan_representation(&self.mpd, at, &PlanOptions::default())
+        plan_representation(&self.mpd, at, &PlanOptions::new(ADDRESS_BOUNDS))
             .unwrap_or_else(|e| panic!("{at:?}: {e}"))
     }
 
@@ -60,7 +60,13 @@ impl Loaded {
     /// The bytes of the single file a SegmentBase Representation lives in.
     pub fn base_file_bytes(&self, at: RepRef) -> Vec<u8> {
         let (period, set, rep) = at.resolve(&self.mpd).unwrap();
-        let cands = dash_runtime::mpd::urls::representation_candidates(&self.mpd, period, set, rep);
+        let cands = dash_runtime::mpd::urls::representation_candidates(
+            &self.mpd,
+            period,
+            set,
+            rep,
+            ADDRESS_BOUNDS.max_base_candidates,
+        );
         let resolved = cands[0].resolve(Some(&self.url), "").unwrap();
         let resolved = match resolved {
             dash_runtime::mpd::base_url::ResolvedRef::Absolute(u) => u,
@@ -175,8 +181,15 @@ pub fn ingest_config() -> dash_runtime::ingest::DashifIngestConfig {
             max_object_bytes: 64 << 20,
             max_buffered_object_bytes: 8 << 20,
             buffered_budget_bytes: 64 << 20,
+            max_buffered_samples: 64,
+            max_read_bytes: 65_536,
         },
         test_harness::isobmff_limits(),
         test_harness::limits::dash(),
     )
 }
+
+const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds = dash_runtime::limits::AddressBounds {
+    max_timeline_segments: 1_000_000,
+    max_base_candidates: 64,
+};

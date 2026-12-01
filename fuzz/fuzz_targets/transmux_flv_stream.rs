@@ -6,7 +6,7 @@ use libfuzzer_sys::fuzz_target;
 // accepts untrusted remote streaming input and must not panic on any data,
 // however truncated or malformed.
 fuzz_target!(|data: &[u8]| {
-    let mut d = transmux::StreamingFlvDemux::new();
+    let mut d = transmux::StreamingFlvDemux::new(test_harness::amf0_limits());
     let _ = d.feed(data);
     while d.poll_event().is_some() {}
     let _ = d.finish();

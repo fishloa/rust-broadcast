@@ -31,10 +31,10 @@ fn at(offset_us: u64) -> Clock27 {
 }
 
 fn cfg() -> ControllerConfig {
-    let d = ControllerConfig::default();
-    let mut p = PolicyConfig::default();
+    let d = crate::support::controller_config();
+    let mut p = PolicyConfig::DEFAULT;
     p.initial = p.min;
-    ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after).unwrap()
+    ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16).unwrap()
 }
 
 type Run = (Vec<(Duration, Event)>, Duration, Vec<Duration>);
@@ -121,10 +121,10 @@ fn per_chunk_and_per_frame_reports_give_the_same_floor() {
 fn chunkless_callers_coalesce_within_a_millisecond() {
     let run = |frame_gap_us: u64, floor: bool| {
         // PDV term at its minimum so only the floor can lift the target
-        let d = ControllerConfig::default();
-        let mut p = PolicyConfig::default();
+        let d = crate::support::controller_config();
+        let mut p = PolicyConfig::DEFAULT;
         p.k1_q8 = 1;
-        let cfg = ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after)
+        let cfg = ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16)
             .unwrap()
             .with_track_granularity(floor);
         let mut c = BufferController::new(cfg, None).unwrap();

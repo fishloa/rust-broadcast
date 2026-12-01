@@ -17,6 +17,7 @@ use alloc::vec::Vec;
 
 use http::{HeaderMap, StatusCode};
 
+use crate::bounds::RtmpPlayBounds;
 use crate::tshttp::TsHttpConfig as TsConfig;
 use crate::tshttp::TsHttpPolicy;
 use rtmp_runtime::client::{ClientEvent, ClientMode, ClientSession, RtmpClientConfig};
@@ -100,16 +101,23 @@ pub(crate) struct RtmpSource {
     /// What each report from the RTMP session means (the one policy every
     /// source is configured from).
     damage_policy: broadcast_core::damage::DamagePolicy,
+    play: RtmpPlayBounds,
 }
 
 impl RtmpSource {
-    pub(crate) fn new(url: &Url, cfg: &TsConfig, now_us: u64) -> Result<Self, Error> {
+    pub(crate) fn new(
+        url: &Url,
+        cfg: &TsConfig,
+        play: RtmpPlayBounds,
+        now_us: u64,
+    ) -> Result<Self, Error> {
         let target = parse_target(url)?;
         let policy = TsHttpPolicy::new(url.as_str(), cfg.clone(), Instant::from_micros(now_us));
         let mut source = Self {
             target,
             policy,
-            demux: StreamingFlvDemux::new(),
+            demux: StreamingFlvDemux::new(play.limits.amf0),
+            play,
             client: None,
             conn: None,
             next_conn: FIRST_CONN_ID,
@@ -307,7 +315,12 @@ impl RtmpSource {
     }
 
     fn client_config(&self) -> RtmpClientConfig {
-        let mut config = RtmpClientConfig::default();
+        let mut config = RtmpClientConfig::new(
+            self.play.limits,
+            self.play.chunk_size,
+            self.play.window_ack_size,
+            self.play.play_buffer,
+        );
         config.mode = ClientMode::Play;
         config.app.clone_from(&self.target.app);
         config.stream_key.clone_from(&self.target.stream);
@@ -425,7 +438,7 @@ impl RtmpSource {
         match action {
             crate::tshttp::Action::Open { .. } => {
                 self.drop_connection();
-                self.demux = StreamingFlvDemux::new();
+                self.demux = StreamingFlvDemux::new(self.play.limits.amf0);
                 self.recorded = false;
                 self.client = None;
                 let conn = self.alloc_conn();
@@ -551,7 +564,13 @@ mod tests {
 
     fn rtmp_source() -> RtmpSource {
         let url = Url::parse("rtmp://origin.test/live/cam1").expect("url");
-        RtmpSource::new(&url, &crate::test_support::ts_http_config(), 0).expect("source")
+        RtmpSource::new(
+            &url,
+            &crate::test_support::ts_http_config(),
+            crate::test_support::rtmp_play_bounds(),
+            0,
+        )
+        .expect("source")
     }
 
     fn trailer_spec() -> TrackSpec {

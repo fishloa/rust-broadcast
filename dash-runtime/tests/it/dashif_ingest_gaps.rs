@@ -221,3 +221,12 @@ fn the_addressing_mode_comes_from_the_media_template() {
         Err(IngestError::MpdTemplateMismatch { attr: "media" })
     ));
 }
+
+#[test]
+fn the_read_demand_is_the_callers() {
+    use broadcast_core::stage::Stage;
+    let mut c = crate::common::ingest_config();
+    c.max_read_bytes = 777;
+    let s = dash_runtime::ingest::DashifIngestSession::new(c);
+    assert_eq!(s.demand(), broadcast_core::stage::Demand::new(777));
+}

@@ -127,6 +127,8 @@ pub struct CallerParams {
     pub initial_seq_number: u32,
     /// The link's time bounds.
     pub timers: LinkTimers,
+    /// The ARQ receiver's and sender's bounds.
+    pub arq: crate::arq::ArqBounds,
     /// Secret entropy the link derives every refreshed stream key from; it draws none itself. A
     /// refresh that cannot be derived (an empty seed) is counted in
     /// [`LinkCounts::key_refresh_failed`] and reported as damage, never skipped silently.
@@ -158,6 +160,7 @@ impl CallerParams {
         own_socket_id: u32,
         initial_seq_number: u32,
         timers: LinkTimers,
+        arq: crate::arq::ArqBounds,
         key_refresh_seed: Vec<u8>,
     ) -> Self {
         Self {
@@ -165,6 +168,7 @@ impl CallerParams {
             own_socket_id,
             initial_seq_number,
             timers,
+            arq,
             key_refresh_seed: Zeroizing::new(key_refresh_seed),
             payload_admits: admits_every_payload,
             damage_policy: DamagePolicy::new(),
@@ -731,9 +735,10 @@ impl Link {
                 peer_socket_id,
                 setup.peer_initial_seq,
                 setup.params.max_flow_window_size,
-            )
-            .with_mtu(setup.params.mtu),
-            sender: ArqSender::new(peer_socket_id),
+                setup.params.mtu,
+                params.arq.receiver,
+            ),
+            sender: ArqSender::new(peer_socket_id, params.arq.sender),
             tsbpd: TsbpdScheduler::new(
                 setup.peer_initial_seq,
                 setup.time_base(),
@@ -2068,6 +2073,7 @@ mod caller_link_tests {
             0,
             0,
             TEST_TIMERS,
+            crate::test_support::ARQ_BOUNDS,
             alloc::vec![7; KEY_LEN],
         )
     }
@@ -2252,6 +2258,7 @@ mod caller_link_tests {
             0,
             0,
             TEST_TIMERS,
+            crate::test_support::ARQ_BOUNDS,
             alloc::vec![7; KEY_LEN],
         )
         .with_passphrase(b"passphrase".to_vec());
@@ -2378,7 +2385,14 @@ mod link_key_tests {
         Link::new(
             0,
             &LinkSetup::new(params, 0, 0),
-            &CallerParams::new(HandshakeConfig::default(), 0, 0, timers, seed),
+            &CallerParams::new(
+                HandshakeConfig::default(),
+                0,
+                0,
+                timers,
+                crate::test_support::ARQ_BOUNDS,
+                seed,
+            ),
         )
     }
 

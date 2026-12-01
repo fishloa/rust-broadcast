@@ -64,8 +64,14 @@ fn the_caller_plays_a_srt_runtime_listener_stream_exactly() {
             let mut listener = SrtListener::bind(
                 "127.0.0.1:0",
                 SrtSocketConfig::new(
-                    HandshakeConfig::default()
-                        .with_latency(Duration::from_millis(u64::from(LOCAL_SRT_LATENCY_MS))),
+                    HandshakeConfig::new(
+                        core::time::Duration::from_millis(120),
+                        1500,
+                        8192,
+                        core::time::Duration::from_micros(83_333),
+                        12,
+                    )
+                    .with_latency(Duration::from_millis(u64::from(LOCAL_SRT_LATENCY_MS))),
                     srt_io_config(),
                 ),
             )
@@ -411,5 +417,8 @@ fn srt_io_config() -> srt_runtime::io::IoConfig {
             cookie_key_rotation: Duration::from_secs(60),
             recent_accept_ttl: Duration::from_secs(10),
         },
+        test_harness::client::srt_arq_bounds(),
+        4096,
+        1024,
     )
 }

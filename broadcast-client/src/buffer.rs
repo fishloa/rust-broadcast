@@ -996,7 +996,7 @@ mod tests {
 
     fn feeder() -> Feeder {
         Feeder::new(
-            ControllerConfig::default(),
+            crate::test_support::controller_config(),
             None,
             crate::test_support::DEFAULT_START_PENDING_TRACK_WAIT,
             crate::test_support::DEFAULT_START_PENDING_TRACK_HARD_CAP,
@@ -1091,7 +1091,7 @@ mod tests {
         const LATER_US: u64 = 1_000_000;
         let st = streams();
         let mut f = Feeder::new(
-            ControllerConfig::default(),
+            crate::test_support::controller_config(),
             Some(StallMemorySnapshot::new(
                 micros_as_duration(PEAK_US),
                 micros_as_duration(0),
@@ -1133,7 +1133,7 @@ mod tests {
         let st = streams();
         let first = StallMemorySnapshot::new(micros_as_duration(PEAK_US), micros_as_duration(0));
         let mut f = Feeder::new(
-            ControllerConfig::default(),
+            crate::test_support::controller_config(),
             Some(first),
             crate::test_support::DEFAULT_START_PENDING_TRACK_WAIT,
             crate::test_support::DEFAULT_START_PENDING_TRACK_HARD_CAP,

@@ -16,10 +16,16 @@ fn negative_repeat_cut_by_next_t_ends_where_the_next_run_starts() {
         &test_harness::limits::dash(),
     )
     .unwrap();
-    let planned = plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::default()).unwrap();
+    let planned =
+        plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS)).unwrap();
     let plan = &planned.plan;
     let first = plan.get(0).unwrap().unwrap();
     let second = plan.get(1).unwrap().unwrap();
     assert_eq!(first.time_ticks + first.duration_ticks, second.time_ticks);
     assert!(second.available_from >= first.available_from);
 }
+
+const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds = dash_runtime::limits::AddressBounds {
+    max_timeline_segments: 1_000_000,
+    max_base_candidates: 64,
+};

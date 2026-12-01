@@ -130,8 +130,16 @@ GOLDEN_BLESS=$PWD/fixtures cargo test -p multimux --all-features --locked \
   --lib origin::tests::origin_response_headers_match_golden
 ```
 
-The `/cam1/manifest.mpd` line records its status and header set only (issue #4229, see above);
-its body length is no longer pinned.
+The `/cam1/manifest.mpd` probe's `content-length` header is not pinned (issue #4229, see above), because
+the body carries the wall-clock presentation origin. Its body length is pinned again through the
+`body-length-without-wall-clock-times` line: the test first asserts the `content-length` header equals the
+body, then pins the length of the body with the values of `availabilityStartTime` and `publishTime`
+replaced by one fixed token (897 bytes). Added after #4260; no other line of the file changed.
+
+`/cam1/master.m3u8` `content-length` is 94, not 84, since #4552 (VP8 in MP4, CMAF, DASH and HLS): the
+playlist's `CODECS` value for the VP8 track changed from `vp8` to the RFC 6381 style `vp08.00.00.08`,
+which is 10 bytes longer (13 characters for 3) and nothing else in that response changed. That one
+line is the whole difference for that probe.
 
 ## `whip-response-headers.golden` / `whep-response-headers.golden`
 

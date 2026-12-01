@@ -260,9 +260,10 @@ pub enum LinkEvent {
 /// trace without hand-instrumenting the device:
 ///
 /// ```no_run
-/// # use dvb_ci_runtime::{Driver, device::RecordingCaDevice, trace};
+/// # use dvb_ci_runtime::{Driver, DriverBounds, device::RecordingCaDevice, trace};
 /// # fn real_device() -> dvb_ci_runtime::MockCaDevice { dvb_ci_runtime::MockCaDevice::new([]) }
-/// let mut driver = Driver::new(RecordingCaDevice::new(real_device()));
+/// # fn bounds() -> DriverBounds { unimplemented!() }
+/// let mut driver = Driver::new(RecordingCaDevice::new(real_device()), bounds());
 /// driver.init().unwrap();
 /// // ... pump ...
 /// println!("{}", trace::decode_log(driver.device().log()));

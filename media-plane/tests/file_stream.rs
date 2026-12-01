@@ -55,6 +55,7 @@ fn limits() -> FileStreamLimits {
                 max_pes_bytes: transmux::ps_demux::MAX_PES_BYTES,
             },
         ),
+        flv: test_harness::amf0_limits(),
     }
 }
 

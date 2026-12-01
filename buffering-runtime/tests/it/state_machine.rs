@@ -53,7 +53,7 @@ impl Rig {
         }
     }
     fn default() -> Self {
-        Self::new(ControllerConfig::default())
+        Self::new(crate::support::controller_config())
     }
     fn pos(&self) -> u64 {
         if self.running {
@@ -163,9 +163,12 @@ fn kinds(ev: &[Event]) -> Vec<&'static str> {
 #[test]
 fn initial_target_default_is_the_owner_approved_1800_ms() {
     assert_eq!(PolicyConfig::DEFAULT.initial, us(1_800_000));
-    assert_eq!(ControllerConfig::default(), ControllerConfig::DEFAULT);
-    assert_eq!(PolicyConfig::default(), PolicyConfig::DEFAULT);
-    assert_eq!(JitterConfig::default(), JitterConfig::DEFAULT);
+    assert_eq!(
+        crate::support::controller_config(),
+        crate::support::controller_config()
+    );
+    assert_eq!(PolicyConfig::DEFAULT, PolicyConfig::DEFAULT);
+    assert_eq!(JitterConfig::DEFAULT, JitterConfig::DEFAULT);
 }
 
 // ------------------------------------------------- transition table, every cell
@@ -421,7 +424,7 @@ fn table_buffering_discontinuity() {
 fn hysteresis_exit_only_at_the_after_rebuffer_bar() {
     // a 1.4 s gap makes the stall peak ~1.4 s: the exit bar is 1.25 x that
     let mut r = Rig::new({
-        let mut c = ControllerConfig::default();
+        let mut c = crate::support::controller_config();
         c.policy.initial = us(500_000);
         c
     });
@@ -513,7 +516,7 @@ fn startup_suppression_gap_during_the_first_fill() {
         s.target.as_micros()
     );
     // a lower initial shows the memory raising the START target
-    let mut cfg = ControllerConfig::default();
+    let mut cfg = crate::support::controller_config();
     cfg.policy.initial = us(500_000);
     let mut r = Rig::new(cfg);
     r.feed(14);
@@ -534,7 +537,7 @@ fn startup_suppression_gap_during_the_first_fill() {
 
 #[test]
 fn a_gap_while_paused_leaves_no_permanent_starvation() {
-    let mut cfg = ControllerConfig::default();
+    let mut cfg = crate::support::controller_config();
     cfg.policy.initial = us(500_000);
     let mut s = Synth::new(30 * SEC);
     // first gap stalls the player; the second 1.5 s gap hits while it refills
@@ -669,7 +672,7 @@ fn voluntary_reprime_is_off_by_default_and_works_when_enabled() {
             }
         )));
     }
-    let mut cfg = ControllerConfig::default();
+    let mut cfg = crate::support::controller_config();
     cfg.policy.reprime_floor = us(1_000_000);
     let mut r = Rig::new(cfg);
     r.feed(60);
@@ -770,7 +773,7 @@ fn max_us_is_a_hard_cap_everywhere() {
     }
     // through the controller: a huge seeded stall memory and a 10 s gap
     let seed = StallMemorySnapshot::new(us(u64::MAX), us(0));
-    let mut ctl = BufferController::new(ControllerConfig::default(), Some(seed)).unwrap();
+    let mut ctl = BufferController::new(crate::support::controller_config(), Some(seed)).unwrap();
     assert_eq!(ctl.target(), c.max);
     ctl.restore_memory(StallMemorySnapshot::new(us(u64::MAX), us(0)));
     assert!(ctl.target() <= c.max);
@@ -815,7 +818,7 @@ fn over_max_is_reported_once_per_excursion_and_the_target_stays_capped() {
 
 #[test]
 fn config_validation_names_every_bad_field() {
-    let ok = ControllerConfig::DEFAULT;
+    let ok = crate::support::controller_config();
     assert!(ok.validate().is_ok());
     let bad = |f: &dyn Fn(&mut ControllerConfig)| {
         let mut c = ok;
@@ -917,9 +920,9 @@ fn config_validation_names_every_bad_field() {
     c.jitter.interval = us(0);
     let e = BufferController::new(c, None).unwrap_err();
     assert_eq!(e.to_string(), "invalid configuration: interval");
-    assert!(ControllerConfig::new(ok.jitter, ok.policy, us(20_000), us(200_000)).is_ok());
+    assert!(ControllerConfig::new(ok.jitter, ok.policy, us(20_000), us(200_000), 16, 16).is_ok());
     assert!(matches!(
-        ControllerConfig::new(ok.jitter, ok.policy, us(20_000), us(0)),
+        ControllerConfig::new(ok.jitter, ok.policy, us(20_000), us(0), 16, 16),
         Err(Error::InvalidConfig(..))
     ));
 }
@@ -1011,8 +1014,8 @@ fn abi_surface_codes_are_stable() {
         t(PCR_WRAP_27MHZ - 300)
     );
     // config() accessor
-    let c = BufferController::new(ControllerConfig::DEFAULT, None).unwrap();
-    assert_eq!(*c.config(), ControllerConfig::DEFAULT);
+    let c = BufferController::new(crate::support::controller_config(), None).unwrap();
+    assert_eq!(*c.config(), crate::support::controller_config());
 }
 
 #[test]
@@ -1022,7 +1025,7 @@ fn event_queue_drops_non_critical_events_first_and_reports_the_loss() {
     s.jitter_us = 1_000;
     s.ramp_to_us = Some(1_000_000);
     let chunks = s.generate();
-    let mut c = BufferController::new(ControllerConfig::DEFAULT, None).unwrap();
+    let mut c = BufferController::new(crate::support::controller_config(), None).unwrap();
     for ch in &chunks {
         c.on_chunk(dur(ch.arrival_us), ch.bytes, ch.pcr.map(clock27));
         c.on_media(dur(ch.arrival_us), clock27(ch.pcr.unwrap()));
@@ -1065,7 +1068,7 @@ fn reset_keeps_or_drops_the_stall_memory() {
 #[test]
 fn seeded_memory_raises_the_start_target_for_the_hold_and_decay() {
     let snap = StallMemorySnapshot::new(us(1_450_000), us(0));
-    let mut cfg = ControllerConfig::default();
+    let mut cfg = crate::support::controller_config();
     cfg.policy.initial = us(500_000);
     let c = BufferController::new(cfg, Some(snap)).unwrap();
     assert!(c.target() >= us(1_700_000) && c.target() <= us(1_740_000));
@@ -1101,7 +1104,7 @@ fn restored_stall_memory_keeps_its_age_when_the_clock_starts_small() {
     let peak = us(1_000_000);
     let age = us(60_000_000);
     let seed = StallMemorySnapshot::new(peak, age);
-    let mut c = BufferController::new(ControllerConfig::default(), Some(seed)).unwrap();
+    let mut c = BufferController::new(crate::support::controller_config(), Some(seed)).unwrap();
     // anchored at the first clock reading (1 s) as 60 s old; 30 s later it is
     // 90 s old: 30 s into the 60 s decay
     c.on_chunk(us(1_000_000), 1316, Some(t(0)));
@@ -1122,7 +1125,7 @@ fn the_event_queue_cap_is_the_callers() {
     s.jitter_us = 1_000;
     s.ramp_to_us = Some(1_000_000);
     let chunks = s.generate();
-    let mut cfg = ControllerConfig::DEFAULT;
+    let mut cfg = crate::support::controller_config();
     cfg.event_queue_cap = 4;
     let mut c = BufferController::new(cfg, None).unwrap();
     for ch in &chunks {

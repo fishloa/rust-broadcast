@@ -863,6 +863,7 @@ dependencies = [
  "event-listener",
  "isobmff",
  "parking_lot",
+ "rtmp-runtime",
  "thiserror",
  "timed-metadata",
  "tracing",

@@ -103,6 +103,11 @@ pub fn dash_config() -> DashConfig {
         broadcast_client::DashBounds {
             rotate_after_failures: 2,
             max_remembered_done: 4096,
+            address: dash_runtime::limits::AddressBounds {
+                max_timeline_segments: 1_000_000,
+                max_base_candidates: 64,
+            },
+            utc_max_body_bytes: 4096,
         },
     )
 }
@@ -296,6 +301,7 @@ pub fn ts_http_config() -> TsHttpConfig {
             max_read_ahead_slices: DEFAULT_MAX_READ_AHEAD_SLICES,
             stall_notice_growth: DEFAULT_STALL_NOTICE_GROWTH,
             max_stall_notices_per_poll: DEFAULT_MAX_STALL_NOTICES_PER_POLL,
+            max_reconnect_attempts: broadcast_net::backoff::RetryLimit::Forever,
         },
         ReadAhead::Unlimited,
     )
@@ -339,6 +345,21 @@ pub fn srt_caller_config() -> SrtCallerConfig {
             Duration::from_secs(10),
         ),
         cadence: DEFAULT_CADENCE,
+        mtu: 1500,
+        max_flow_window_size: 8192,
+        handshake_retransmit_after: Duration::from_micros(83_333),
+        handshake_max_retries: 12,
+        arq: srt_runtime::arq::ArqBounds {
+            receiver: srt_runtime::arq::ReceiverBounds {
+                max_tracked_window: 1 << 18,
+                max_pending_skips: 1024,
+                max_outstanding_acks: 1024,
+            },
+            sender: srt_runtime::arq::SenderBounds {
+                max_nak_seqs_per_packet: 1 << 16,
+                min_retransmit_interval: Duration::from_millis(20),
+            },
+        },
     })
 }
 
@@ -361,6 +382,7 @@ pub fn config() -> Config {
             parked_segments: DEFAULT_PARKED_SEGMENTS,
             tracks_hold_max_input_bytes: DEFAULT_TRACKS_HOLD_MAX_INPUT_BYTES,
             tracks_hold_quiet_input_bytes: DEFAULT_TRACKS_HOLD_QUIET_INPUT_BYTES,
+            si_gate_capacity: core::num::NonZeroUsize::new(65_536).expect("non-zero"),
         },
         broadcast_client::bounds::SessionTimings {
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
@@ -373,6 +395,7 @@ pub fn config() -> Config {
             start_pending_track_hard_cap: DEFAULT_START_PENDING_TRACK_HARD_CAP,
             tracks_hold_max_media: Some(DEFAULT_TRACKS_HOLD_MAX_MEDIA),
             tracks_hold_max_wall: Some(DEFAULT_TRACKS_HOLD_MAX_WALL),
+            tracks_hold_settle: Duration::from_millis(500),
         },
         broadcast_client::bounds::RetryBounds {
             backoff: BackoffSteps {
@@ -393,6 +416,15 @@ pub fn config() -> Config {
             isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
             rtsp_limits: DEFAULT_RTSP_LIMITS,
             timeline_jump: Some(Default::default()),
+            rtmp_play: broadcast_client::bounds::RtmpPlayBounds {
+                limits: rtmp_runtime::client::ClientLimits {
+                    chunk: crate::rtmp_chunk_limits(),
+                    amf0: crate::amf0_limits(),
+                },
+                chunk_size: 4096,
+                window_ack_size: 2_500_000,
+                play_buffer: Duration::from_secs(3),
+            },
         },
         broadcast_client::bounds::SourceTuning {
             ts_http: ts_http_config(),
@@ -402,6 +434,32 @@ pub fn config() -> Config {
             srt: srt_caller_config(),
             playout: playout_config(),
         },
-        Default::default(),
+        controller_config(),
     )
+}
+
+pub fn controller_config() -> buffering_runtime::ControllerConfig {
+    buffering_runtime::ControllerConfig::new(
+        buffering_runtime::JitterConfig::DEFAULT,
+        buffering_runtime::PolicyConfig::DEFAULT,
+        Duration::from_millis(20),
+        Duration::from_millis(200),
+        16,
+        16,
+    )
+    .expect("a valid buffering configuration")
+}
+
+pub fn srt_arq_bounds() -> srt_runtime::arq::ArqBounds {
+    srt_runtime::arq::ArqBounds {
+        receiver: srt_runtime::arq::ReceiverBounds {
+            max_tracked_window: 1 << 18,
+            max_pending_skips: 1024,
+            max_outstanding_acks: 1024,
+        },
+        sender: srt_runtime::arq::SenderBounds {
+            max_nak_seqs_per_packet: 1 << 16,
+            min_retransmit_interval: Duration::from_millis(20),
+        },
+    }
 }

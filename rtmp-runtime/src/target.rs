@@ -346,9 +346,12 @@ mod tests {
             core::time::Duration::from_secs(30),
             core::time::Duration::from_secs(10),
         );
-        let refused =
-            crate::io::AsyncRtmpClient::connect(crate::io::RtmpClientConfig::new(t, timeouts))
-                .await;
+        let refused = crate::io::AsyncRtmpClient::connect(crate::io::RtmpClientConfig::new(
+            t,
+            crate::client::RtmpClientConfig::default(),
+            timeouts,
+        ))
+        .await;
         assert!(matches!(refused, Err(e) if e.kind() == std::io::ErrorKind::Unsupported));
     }
 }

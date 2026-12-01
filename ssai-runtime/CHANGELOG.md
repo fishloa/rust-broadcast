@@ -8,6 +8,7 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 - `SessionStore::new` takes the caller's `SessionLimits` (`max_sessions`, `max_decision_items`, `max_decision_text_bytes`); `Default for SessionStore`, `with_max_sessions` and `DEFAULT_MAX_SESSIONS` (65 536) are deleted. A decision over the size limits is refused with `Error::DecisionTooLarge` (#4396).
 - The wire-format contract types now come from `broadcast-core`.
+- `SessionStore::advance` (the session clock) takes `broadcast_core::stage::Instant` (the type `broadcast_common::stage::Timestamp` became when `Stage` moved to `broadcast-core`) for the host's monotonic clock reading, not a `broadcast_common::stage::Timestamp`. Migration: import `Instant` from `broadcast_core::stage` (the constructors, `ZERO` and arithmetic are the same) (#4485, #4513).
 
 ### Changed
 

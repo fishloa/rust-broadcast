@@ -769,6 +769,43 @@ fn zero_width_iloc_offset_with_two_extents_is_read_and_written_back() {
 }
 
 #[test]
+fn zero_width_iloc_length_with_two_extents_is_read_and_written_back() {
+    use broadcast_core::{Parse, Serialize};
+    let boxed = iloc_two_extents(0x40, &8u32.to_be_bytes());
+    let iloc = isobmff::item::ItemLocationBox::parse(&boxed).expect("read");
+    let extents = iloc.items()[0].extents();
+    assert_eq!(extents.len(), 2);
+    assert!(extents.iter().all(|e| e.offset() == 8 && e.length() == 0));
+    let mut out = vec![0u8; iloc.serialized_len()];
+    iloc.serialize_into(&mut out).expect("write");
+    assert_eq!(out, boxed);
+}
+
+#[test]
+fn a_zero_extent_length_resolves_to_the_end_of_the_file() {
+    let (bytes, clean) = load("heif/plain.heic");
+    let range = clean.item(ItemId::new(1)).expect("item").data_ranges()[0];
+    assert_eq!(range.offset + range.len, bytes.len() as u64);
+    let length_field = u32::try_from(range.len).expect("length").to_be_bytes();
+    let iloc = meta_child(&bytes, *b"iloc");
+    let at = iloc
+        + bytes[iloc..]
+            .windows(length_field.len())
+            .position(|window| window == length_field)
+            .expect("the extent length is in the iloc");
+    let mut patched = bytes.clone();
+    patched[at..at + length_field.len()].fill(0);
+    let image = load_bytes(
+        &patched,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
+    assert_eq!(
+        image.item(ItemId::new(1)).expect("item").data_ranges(),
+        &[range]
+    );
+}
+
+#[test]
 fn iloc_extents_that_occupy_no_bytes_are_a_typed_error() {
     use broadcast_core::Parse;
     let boxed = iloc_two_extents(0x00, &[]);

@@ -90,8 +90,14 @@ fuzz_target!(|data: &[u8]| {
     let Ok(mpd) = Mpd::parse(xml.as_bytes(), &test_harness::limits::dash()) else {
         return;
     };
-    let Ok(planned) = plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::default())
-    else {
+    let Ok(planned) = plan_representation(
+        &mpd,
+        RepRef::at(0, 0, 0),
+        &PlanOptions::new(dash_runtime::limits::AddressBounds {
+            max_timeline_segments: 1_000_000,
+            max_base_candidates: 64,
+        }),
+    ) else {
         return;
     };
     let plan = &planned.plan;

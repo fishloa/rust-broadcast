@@ -593,6 +593,7 @@ fn file_stream_limits(total_len: u64) -> FileStreamLimits {
         max_samples_per_drain: crate::source::const_nz(FILE_MAX_SAMPLES_PER_DRAIN),
         mp4: mp4_config(total_len),
         matroska: matroska_config(total_len),
+        flv: crate::client_defaults::RTMP_AMF0_LIMITS,
         ts: transmux::TsDemuxLimits::new(
             FILE_TS_MAX_PES_UNIT_BYTES,
             FILE_TS_PROBE_BYTES,

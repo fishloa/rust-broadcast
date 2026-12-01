@@ -16,6 +16,17 @@ use core::time::Duration;
 use srt_runtime::arq::{FULL_ACK_PERIOD, Receiver, Sender};
 use srt_runtime::packet::{ControlPacket, DataPacket};
 
+const RECEIVER_BOUNDS: srt_runtime::arq::ReceiverBounds = srt_runtime::arq::ReceiverBounds {
+    max_tracked_window: 1 << 18,
+    max_pending_skips: 1024,
+    max_outstanding_acks: 1024,
+};
+const SENDER_BOUNDS: srt_runtime::arq::SenderBounds = srt_runtime::arq::SenderBounds {
+    max_nak_seqs_per_packet: 1 << 16,
+    min_retransmit_interval: core::time::Duration::from_millis(20),
+};
+const MTU: u32 = 1500;
+
 const SENDER_ID: u32 = 0x1111_1111;
 const RECEIVER_ID: u32 = 0x2222_2222;
 /// `HandshakeConfig::default().max_flow_window_size`; supplied by hand because
@@ -25,8 +36,8 @@ const TOTAL: u32 = 10;
 const DROPPED: [u32; 2] = [3, 7];
 
 fn main() {
-    let mut sender = Sender::new(RECEIVER_ID);
-    let mut receiver = Receiver::new(SENDER_ID, 0, MAX_FLOW_WINDOW);
+    let mut sender = Sender::new(RECEIVER_ID, SENDER_BOUNDS);
+    let mut receiver = Receiver::new(SENDER_ID, 0, MAX_FLOW_WINDOW, MTU, RECEIVER_BOUNDS);
     let mut now = Instant::ZERO;
 
     // Send everything; the network drops two packets.

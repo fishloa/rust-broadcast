@@ -10,7 +10,6 @@ use multimux::config::{Config, InputSpec, Route};
 use multimux::dvr::DvrConfig;
 use multimux::output::OutputKind;
 use multimux::registry::SchemeRegistry;
-use srt_runtime::HandshakeConfig;
 use srt_runtime::io::{SrtSocket, SrtSocketConfig};
 
 use crate::support::listener::bind_tcp;
@@ -85,7 +84,7 @@ async fn an_srt_listener_route_serves_a_published_stream() {
 
     let ts = test_fixtures::read("ts/h264-aac.ts");
     let publisher = tokio::spawn(async move {
-        let cfg = HandshakeConfig::default();
+        let cfg = multimux::client_defaults::srt_handshake_config();
         let mut sock = None;
         for _ in 0..400 {
             match SrtSocket::connect(srt_addr, SrtSocketConfig::new(cfg.clone(), srt_io_config()))
@@ -146,5 +145,8 @@ fn srt_io_config() -> srt_runtime::io::IoConfig {
             cookie_key_rotation: Duration::from_secs(60),
             recent_accept_ttl: Duration::from_secs(10),
         },
+        multimux::client_defaults::SRT_ARQ_BOUNDS,
+        multimux::client_defaults::SRT_RX_CHANNEL_CAPACITY,
+        multimux::client_defaults::SRT_UNROUTED_CHANNEL_CAPACITY,
     )
 }

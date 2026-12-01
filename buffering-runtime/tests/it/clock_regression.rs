@@ -24,10 +24,11 @@ const CHUNK_BYTES: u32 = 1316;
 const TICKS_PER_US: u64 = 27;
 
 fn run(with_b: bool, regress_b_us: Duration) -> bool {
-    let d = ControllerConfig::default();
-    let mut p = PolicyConfig::default();
+    let d = crate::support::controller_config();
+    let mut p = PolicyConfig::DEFAULT;
     p.initial = FILL_US;
-    let cfg = ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after).unwrap();
+    let cfg =
+        ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16).unwrap();
     let mut c = BufferController::new(cfg, None).unwrap();
     c.on_track_media(T0, A, clock27(0));
     if with_b {

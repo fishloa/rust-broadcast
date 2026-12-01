@@ -321,7 +321,11 @@ async fn drive_push_reconnects_at_the_transport_write_bound_not_the_ten_second_f
         url,
         config_with_bounds(),
         PushFormat::Ts,
-        ReconnectPolicy::doubling(Duration::ZERO, Duration::ZERO),
+        ReconnectPolicy::doubling(
+            Duration::ZERO,
+            Duration::ZERO,
+            broadcast_net::backoff::RetryLimit::Forever,
+        ),
         cancel.clone(),
     ));
     // Wait for the FIRST connection before publishing anything: `drive_push`

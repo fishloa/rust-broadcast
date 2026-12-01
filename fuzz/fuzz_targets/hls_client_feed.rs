@@ -65,8 +65,8 @@ fuzz_target!(|data: &[u8]| {
                 Some(Action::FetchResource { id, .. }) => {
                     let body = rest.get(..rest.len().min(4096)).unwrap_or(&[]);
                     if body.first().is_some_and(|b| b % 3 == 0) {
-                        let _ = client
-                            .on_failure(FailedFetch::Resource(id), failure_of(body[0] / 3));
+                        let _ =
+                            client.on_failure(FailedFetch::Resource(id), failure_of(body[0] / 3));
                         continue;
                     }
                     let _ = match id {

@@ -27,9 +27,14 @@ fuzz_target!(|data: &[u8]| {
         let _ = select(&mpd, pi, &Policy::default(), None);
         for (si, set) in period.adaptation_sets.iter().enumerate() {
             for ri in 0..set.representations.len() {
-                let Ok(planned) =
-                    plan_representation(&mpd, RepRef::at(pi, si, ri), &PlanOptions::default())
-                else {
+                let Ok(planned) = plan_representation(
+                    &mpd,
+                    RepRef::at(pi, si, ri),
+                    &PlanOptions::new(dash_runtime::limits::AddressBounds {
+                        max_timeline_segments: 1_000_000,
+                        max_base_candidates: 64,
+                    }),
+                ) else {
                     continue;
                 };
                 let plan = &planned.plan;

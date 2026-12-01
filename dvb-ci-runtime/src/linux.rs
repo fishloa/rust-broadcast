@@ -66,12 +66,16 @@ fn poll_writable(fd: &impl AsFd, timeout: Duration) -> io::Result<bool> {
 /// (all of it or `EAGAIN`, never a torn packet), and a stall can leave at most
 /// one chunk unsent. The real device takes any whole-packet multiple.
 const WRITE_CHUNK_PACKETS: usize = 21;
-/// How long [`CiDataDevice::write`] waits for a full device buffer to drain
-/// before giving up with a [`PartialWrite`] (whole packets already accepted).
-const WRITE_STALL_TIMEOUT: Duration = Duration::from_millis(50);
-/// How long to wait for room to finish a packet the device accepted only
-/// part of — the one situation that cannot be handed back to the caller.
-const TORN_PACKET_TIMEOUT: Duration = Duration::from_secs(2);
+/// The waits of a [`LinuxCiDataDevice`], both the caller's: the kernel fixes neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CiDataTimings {
+    /// How long [`CiDataDevice::write`] waits for a full device buffer to drain before giving up
+    /// with a [`PartialWrite`] (whole packets already accepted).
+    pub write_stall_timeout: Duration,
+    /// How long to wait for room to finish a packet the device accepted only part of: the one
+    /// situation that cannot be handed back to the caller.
+    pub torn_packet_timeout: Duration,
+}
 
 /// Bytes of the `[slot, connection_id]` link header the CA device expects in
 /// front of every TPDU written to it.
@@ -80,9 +84,13 @@ const LINK_HEADER_LEN: usize = 2;
 /// Write `chunk` (a whole number of TS packets) to `file`, returning how many
 /// bytes the device accepted — always a whole number of packets. A short or
 /// non-packet-aligned write is completed (waiting up to
-/// [`TORN_PACKET_TIMEOUT`] for room) so a packet is never left half written;
+/// [`CiDataTimings::torn_packet_timeout`] for room) so a packet is never left half written;
 /// only if that wait fails is an error returned.
-fn write_whole_packets(file: &mut File, chunk: &[u8]) -> io::Result<usize> {
+fn write_whole_packets(
+    file: &mut File,
+    chunk: &[u8],
+    torn_packet_timeout: Duration,
+) -> io::Result<usize> {
     let mut n = 0;
     while n < chunk.len() {
         match file.write(&chunk[n..]) {
@@ -100,7 +108,7 @@ fn write_whole_packets(file: &mut File, chunk: &[u8]) -> io::Result<usize> {
                     return Ok(n);
                 }
                 // Mid-packet: the remainder must go in before anything else.
-                if !poll_writable(file, TORN_PACKET_TIMEOUT)? {
+                if !poll_writable(file, torn_packet_timeout)? {
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
                         "CI data device stayed full with a TS packet half written",
@@ -187,13 +195,6 @@ mod ioctl {
     }
 }
 
-/// Settle time after `CA_RESET` before the module is usable. The DD/cxd2099
-/// (and others) only (re)initialise the slot a couple of seconds after reset;
-/// `Create_T_C` sent too early is ignored. 3s is the value validated live
-/// against a DD Octopus cxd2099 + AlphaCrypt module (2s intermittently raced the
-/// module's resource-manager open).
-const RESET_SETTLE: Duration = Duration::from_millis(3000);
-
 /// A [`CaDevice`] backed by a Linux DVB CA character device.
 ///
 /// The kernel `dvb_ca_en50221` character device carries a 2-byte link header on
@@ -204,13 +205,18 @@ const RESET_SETTLE: Duration = Duration::from_millis(3000);
 pub struct LinuxCaDevice {
     file: File,
     slot: u8,
+    /// Settle time after `CA_RESET` before the module is usable: the DD/cxd2099 (and others)
+    /// only (re)initialise the slot a couple of seconds after reset, and `Create_T_C` sent too
+    /// early is ignored. The caller states it.
+    reset_settle: Duration,
     /// Device path for error context (see [`DeviceOpError`]).
     label: String,
 }
 
 impl LinuxCaDevice {
-    /// Open `/dev/dvb/adapter{adapter}/ca{ca}` (slot 0).
-    pub fn open(adapter: u32, ca: u32) -> io::Result<Self> {
+    /// Open `/dev/dvb/adapter{adapter}/ca{ca}` (slot 0); `reset_settle` is the wait after
+    /// `CA_RESET`.
+    pub fn open(adapter: u32, ca: u32, reset_settle: Duration) -> io::Result<Self> {
         let path = format!("/dev/dvb/adapter{adapter}/ca{ca}");
         let file = OpenOptions::new()
             .read(true)
@@ -220,16 +226,18 @@ impl LinuxCaDevice {
         Ok(Self {
             file,
             slot: 0,
+            reset_settle,
             label: path,
         })
     }
 
     /// Wrap an already-open CA device file for `slot`.
     #[must_use]
-    pub fn from_file(file: File, slot: u8) -> Self {
+    pub fn from_file(file: File, slot: u8, reset_settle: Duration) -> Self {
         Self {
             file,
             slot,
+            reset_settle,
             label: format!("CA device (slot {slot}, from_file)"),
         }
     }
@@ -332,7 +340,7 @@ impl CaDevice for LinuxCaDevice {
     }
 
     fn reset_settle(&self) -> Duration {
-        RESET_SETTLE
+        self.reset_settle
     }
 
     fn slot_info(&mut self) -> io::Result<SlotInfo> {
@@ -400,6 +408,7 @@ enum CiEndpoints {
 #[derive(Debug)]
 pub struct LinuxCiDataDevice {
     io: CiEndpoints,
+    timings: CiDataTimings,
     /// Device path for error context (see [`DeviceOpError`]).
     label: String,
 }
@@ -422,7 +431,7 @@ impl LinuxCiDataDevice {
     /// signal the mock already gives, so the drain loop terminates. See
     /// `tests::read_on_empty_device_returns_immediately_not_blocking` below,
     /// which drives this exact function over a real blocking-capable FIFO.
-    fn open_path(path: &Path) -> io::Result<Self> {
+    fn open_path(path: &Path, timings: CiDataTimings) -> io::Result<Self> {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -431,6 +440,7 @@ impl LinuxCiDataDevice {
             .map_err(|e| DeviceOpError::wrap("open (O_RDWR|O_NONBLOCK)", &path_label(path), e))?;
         Ok(Self {
             io: CiEndpoints::Duplex(file),
+            timings,
             label: path_label(path),
         })
     }
@@ -442,7 +452,7 @@ impl LinuxCiDataDevice {
     /// (verified on hardware: 150 s, 111k `feed_ts` calls, max 249 us, no
     /// error). The read side is opened first so that on a FIFO stand-in the
     /// write open finds a reader.
-    fn open_split_path(path: &Path) -> io::Result<Self> {
+    fn open_split_path(path: &Path, timings: CiDataTimings) -> io::Result<Self> {
         let label = path_label(path);
         let read = OpenOptions::new()
             .read(true)
@@ -455,6 +465,7 @@ impl LinuxCiDataDevice {
             .map_err(|e| DeviceOpError::wrap("open (O_WRONLY)", &label, e))?;
         Ok(Self {
             io: CiEndpoints::Split { write, read },
+            timings,
             label,
         })
     }
@@ -464,12 +475,13 @@ impl LinuxCiDataDevice {
     /// device that rejects `O_RDWR`).
     fn open_with(
         path: &Path,
+        timings: CiDataTimings,
         open_duplex: impl FnOnce(&Path) -> io::Result<Self>,
     ) -> io::Result<Self> {
         match open_duplex(path) {
             Ok(dev) => Ok(dev),
             Err(e) if DeviceOpError::errno_of(&e) == Some(Errno::INVAL.raw_os_error()) => {
-                Self::open_split_path(path)
+                Self::open_split_path(path, timings)
             }
             Err(e) => Err(e),
         }
@@ -478,17 +490,17 @@ impl LinuxCiDataDevice {
     /// Open `/dev/dvb/adapter{adapter}/ci{ci}`: `O_RDWR | O_NONBLOCK`, and on
     /// `EINVAL` (the Digital Devices CXD2099 `ci0` — see the type docs) the
     /// [split open](Self::open_split). Any other error is returned as is.
-    pub fn open(adapter: u32, ci: u32) -> io::Result<Self> {
+    pub fn open(adapter: u32, ci: u32, timings: CiDataTimings) -> io::Result<Self> {
         let path = format!("/dev/dvb/adapter{adapter}/ci{ci}");
-        Self::open_with(Path::new(&path), Self::open_path)
+        Self::open_with(Path::new(&path), timings, |p| Self::open_path(p, timings))
     }
 
     /// Open `/dev/dvb/adapter{adapter}/ci{ci}` as two one-direction
     /// descriptors (write `O_WRONLY`, read `O_RDONLY | O_NONBLOCK`), for
     /// drivers that reject `O_RDWR` (Digital Devices CXD2099).
-    pub fn open_split(adapter: u32, ci: u32) -> io::Result<Self> {
+    pub fn open_split(adapter: u32, ci: u32, timings: CiDataTimings) -> io::Result<Self> {
         let path = format!("/dev/dvb/adapter{adapter}/ci{ci}");
-        Self::open_split_path(Path::new(&path))
+        Self::open_split_path(Path::new(&path), timings)
     }
 
     /// Wrap an already-open CI data-plane device file. The caller is
@@ -496,9 +508,10 @@ impl LinuxCiDataDevice {
     /// `open_path` for why a blocking fd here hangs
     /// `feed_ts` (#1066).
     #[must_use]
-    pub fn from_file(file: File) -> Self {
+    pub fn from_file(file: File, timings: CiDataTimings) -> Self {
         Self {
             io: CiEndpoints::Duplex(file),
+            timings,
             label: "CI data device (from_file)".to_owned(),
         }
     }
@@ -508,9 +521,10 @@ impl LinuxCiDataDevice {
     /// having opened **`read` with `O_NONBLOCK`** — a blocking read fd makes
     /// `feed_ts`'s drain loop hang (#1066) — see `open_path`.
     #[must_use]
-    pub fn from_split(write: File, read: File) -> Self {
+    pub fn from_split(write: File, read: File, timings: CiDataTimings) -> Self {
         Self {
             io: CiEndpoints::Split { write, read },
+            timings,
             label: "CI data device (from_split)".to_owned(),
         }
     }
@@ -548,9 +562,15 @@ impl CiDataDevice for LinuxCiDataDevice {
         let mut deadline = None;
         while done < ts.len() {
             let end = ts.len().min(done + WRITE_CHUNK_PACKETS * TS_PACKET_LEN);
-            let n = write_whole_packets(self.write_file(), &ts[done..end]).map_err(|e| {
-                DeviceOpError::wrap(format!("write ({} of {} bytes)", done, ts.len()), &label, e)
-            })?;
+            let torn_packet_timeout = self.timings.torn_packet_timeout;
+            let n = write_whole_packets(self.write_file(), &ts[done..end], torn_packet_timeout)
+                .map_err(|e| {
+                    DeviceOpError::wrap(
+                        format!("write ({} of {} bytes)", done, ts.len()),
+                        &label,
+                        e,
+                    )
+                })?;
             let want = end - done;
             done += n;
             if n > 0 {
@@ -562,7 +582,8 @@ impl CiDataDevice for LinuxCiDataDevice {
             // The device is full (at a packet boundary). Wait, bounded, for it
             // to drain; on timeout hand back the whole packets it did take so
             // the caller can resume after the unsent tail instead of guessing.
-            let limit = *deadline.get_or_insert_with(|| Instant::now() + WRITE_STALL_TIMEOUT);
+            let limit =
+                *deadline.get_or_insert_with(|| Instant::now() + self.timings.write_stall_timeout);
             let left = limit.saturating_duration_since(Instant::now());
             let writable = !left.is_zero()
                 && poll_writable(self.write_file(), left).map_err(|e| {
@@ -614,6 +635,12 @@ impl CiDataDevice for LinuxCiDataDevice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TEST_TIMINGS: CiDataTimings = CiDataTimings {
+        write_stall_timeout: Duration::from_millis(50),
+        torn_packet_timeout: Duration::from_secs(2),
+    };
+    const TEST_RESET_SETTLE: Duration = Duration::from_millis(3000);
     use std::sync::mpsc;
 
     /// Create a fresh FIFO (named pipe) under the OS temp dir and return its
@@ -665,7 +692,7 @@ mod tests {
     #[test]
     fn read_on_empty_device_returns_immediately_not_blocking() {
         let path = make_fifo();
-        let mut dev = LinuxCiDataDevice::open_path(&path).expect("open_path");
+        let mut dev = LinuxCiDataDevice::open_path(&path, TEST_TIMINGS).expect("open_path");
         let mut writer = OpenOptions::new()
             .write(true)
             .open(&path)
@@ -781,7 +808,9 @@ mod tests {
         let mut dev = within(
             Duration::from_secs(2),
             || {},
-            move || LinuxCiDataDevice::open_split_path(&open_path).expect("split open"),
+            move || {
+                LinuxCiDataDevice::open_split_path(&open_path, TEST_TIMINGS).expect("split open")
+            },
         );
         // Loop the FIFO back: what the write fd writes, the read fd reads.
         dev.write(&packet(0xA1)).expect("write packet 1");
@@ -830,7 +859,7 @@ mod tests {
             .expect("blocking read-only open");
         // Keep a handle to unblock the stuck reader afterwards.
         let unblock = write.try_clone().expect("clone write fd");
-        let mut dev = LinuxCiDataDevice::from_split(write, read);
+        let mut dev = LinuxCiDataDevice::from_split(write, read, TEST_TIMINGS);
         dev.write(&packet(0xC3)).expect("write");
 
         let (tx, rx) = mpsc::channel();
@@ -860,7 +889,7 @@ mod tests {
     #[test]
     fn open_falls_back_to_split_on_einval_only() {
         let path = make_fifo();
-        let mut dev = LinuxCiDataDevice::open_with(&path, |_| {
+        let mut dev = LinuxCiDataDevice::open_with(&path, TEST_TIMINGS, |_| {
             Err(io::Error::from_raw_os_error(Errno::INVAL.raw_os_error()))
         })
         .expect("EINVAL on O_RDWR must fall back to the split open");
@@ -871,7 +900,7 @@ mod tests {
         assert_eq!(buf, packet(0xE5));
 
         // A wrapped EINVAL (what `open_path` produces) triggers it too.
-        let wrapped = LinuxCiDataDevice::open_with(&path, |p| {
+        let wrapped = LinuxCiDataDevice::open_with(&path, TEST_TIMINGS, |p| {
             Err(DeviceOpError::wrap(
                 "open (O_RDWR|O_NONBLOCK)",
                 &path_label(p),
@@ -888,9 +917,10 @@ mod tests {
             Errno::BUSY.raw_os_error(),
             Errno::NODEV.raw_os_error(),
         ] {
-            let err =
-                LinuxCiDataDevice::open_with(&path, |_| Err(io::Error::from_raw_os_error(errno)))
-                    .expect_err("a non-EINVAL open error must propagate");
+            let err = LinuxCiDataDevice::open_with(&path, TEST_TIMINGS, |_| {
+                Err(io::Error::from_raw_os_error(errno))
+            })
+            .expect_err("a non-EINVAL open error must propagate");
             assert_eq!(DeviceOpError::errno_of(&err), Some(errno));
         }
         let _ = std::fs::remove_file(&path);
@@ -900,8 +930,10 @@ mod tests {
     #[test]
     fn open_keeps_the_duplex_fd_when_rdwr_works() {
         let path = make_fifo();
-        let dev =
-            LinuxCiDataDevice::open_with(&path, LinuxCiDataDevice::open_path).expect("duplex open");
+        let dev = LinuxCiDataDevice::open_with(&path, TEST_TIMINGS, |p| {
+            LinuxCiDataDevice::open_path(p, TEST_TIMINGS)
+        })
+        .expect("duplex open");
         assert!(matches!(dev.io, CiEndpoints::Duplex(_)));
         let _ = std::fs::remove_file(&path);
     }
@@ -924,7 +956,7 @@ mod tests {
             .read(true)
             .open(&path)
             .expect("open read-only");
-        let mut dev = LinuxCaDevice::from_file(file, 2);
+        let mut dev = LinuxCaDevice::from_file(file, 2, TEST_RESET_SETTLE);
         let err = dev
             .write(&[0xA0, 0x01, 0x01])
             .expect_err("write to a read-only fd must fail");
@@ -966,7 +998,7 @@ mod tests {
             .write(true)
             .open(&path)
             .expect("open the staged file");
-        let mut dev = LinuxCaDevice::from_file(file, 0);
+        let mut dev = LinuxCaDevice::from_file(file, 0, TEST_RESET_SETTLE);
         let mut buf = [0u8; 8192];
         let err = dev
             .read(&mut buf)
@@ -998,7 +1030,7 @@ mod tests {
             .write(true)
             .open(&path)
             .expect("open the staged file");
-        let mut dev = LinuxCaDevice::from_file(file, 0);
+        let mut dev = LinuxCaDevice::from_file(file, 0, TEST_RESET_SETTLE);
         let mut buf = [0u8; 4096]; // a caller buffer smaller than the TPDU
         let r = dev.read(&mut buf);
         let _ = std::fs::remove_file(&path);
@@ -1018,7 +1050,7 @@ mod tests {
     #[test]
     fn duplex_write_never_leaves_a_partial_ts_packet_in_the_device() {
         let path = make_fifo();
-        let mut dev = LinuxCiDataDevice::open_path(&path).expect("open_path");
+        let mut dev = LinuxCiDataDevice::open_path(&path, TEST_TIMINGS).expect("open_path");
         let mut reader = OpenOptions::new()
             .read(true)
             .custom_flags(O_NONBLOCK)
@@ -1063,7 +1095,7 @@ mod tests {
             .write(true)
             .open(&path)
             .expect("open the staged file");
-        let mut dev = LinuxCaDevice::from_file(file, 0);
+        let mut dev = LinuxCaDevice::from_file(file, 0, TEST_RESET_SETTLE);
         let mut buf = [0u8; 16];
         let n = dev.read(&mut buf).expect("short read must succeed");
         assert_eq!(n, 3);
@@ -1095,7 +1127,7 @@ mod tests {
             .truncate(true)
             .open(&path)
             .expect("create a regular file to stand in for the CA device");
-        let mut dev = LinuxCaDevice::from_file(file, 3);
+        let mut dev = LinuxCaDevice::from_file(file, 3, TEST_RESET_SETTLE);
         let info = dev.slot_info().expect("ENOTTY must fall back, not error");
         assert_eq!(info.num, 3);
         assert!(info.module_present);
@@ -1111,7 +1143,7 @@ mod tests {
     #[test]
     fn poll_readable_reports_data_and_honours_the_timeout() {
         let path = make_fifo();
-        let mut dev = LinuxCiDataDevice::open_path(&path).expect("open_path");
+        let mut dev = LinuxCiDataDevice::open_path(&path, TEST_TIMINGS).expect("open_path");
         let mut writer = OpenOptions::new().write(true).open(&path).expect("writer");
 
         let start = std::time::Instant::now();
@@ -1142,7 +1174,7 @@ mod tests {
     #[test]
     fn poll_readable_zero_timeout_does_not_block() {
         let path = make_fifo();
-        let mut dev = LinuxCiDataDevice::open_path(&path).expect("open_path");
+        let mut dev = LinuxCiDataDevice::open_path(&path, TEST_TIMINGS).expect("open_path");
         let _writer = OpenOptions::new().write(true).open(&path).expect("writer");
         let start = std::time::Instant::now();
         assert!(!dev.poll(Duration::ZERO).unwrap());
@@ -1155,7 +1187,7 @@ mod tests {
     #[test]
     fn poll_readable_sub_millisecond_timeout_keeps_its_duration() {
         let path = make_fifo();
-        let mut dev = LinuxCiDataDevice::open_path(&path).expect("open_path");
+        let mut dev = LinuxCiDataDevice::open_path(&path, TEST_TIMINGS).expect("open_path");
         let _writer = OpenOptions::new().write(true).open(&path).expect("writer");
         let start = std::time::Instant::now();
         assert!(!dev.poll(Duration::from_micros(300)).unwrap());
