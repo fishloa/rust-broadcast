@@ -36,6 +36,36 @@ pub const INIT_PREFIX: &str = "init-";
 /// The extension of an init segment (`init-{track}-{instance}-{generation}.mp4`).
 pub const INIT_EXTENSION: &str = "mp4";
 
+/// The containers an origin names resources for, tried in turn by
+/// [`ResourceFile::parse_any_container`].
+const SERVED_CONTAINERS: [Container; 3] = [Container::Fmp4, Container::MpegTs, Container::WebVtt];
+
+/// What a [`ResourceFile`] is, as a metric label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ResourceKind {
+    /// An init segment.
+    Init,
+    /// A whole segment (an I-frame one included).
+    Segment,
+    /// A part.
+    Part,
+}
+
+impl ResourceKind {
+    /// The metric-label token for this kind.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Init => "init",
+            Self::Segment => "segment",
+            Self::Part => "part",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(ResourceKind);
+
 /// The file an origin serves: which resource a wire name names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -67,6 +97,40 @@ impl ResourceFile {
             return Some(Self::IFrameSegment(segment));
         }
         PartFile::parse(name, container).map(Self::Part)
+    }
+
+    /// The resource `name` names under any container an origin serves, for an
+    /// adapter that classifies a request before it knows the route's
+    /// container.
+    #[must_use]
+    pub fn parse_any_container(name: &str) -> Option<Self> {
+        SERVED_CONTAINERS
+            .into_iter()
+            .find_map(|container| Self::parse(name, container))
+    }
+
+    /// What this resource is.
+    #[must_use]
+    pub fn kind(&self) -> ResourceKind {
+        match self {
+            Self::Init(_) => ResourceKind::Init,
+            Self::Segment(_) | Self::IFrameSegment(_) => ResourceKind::Segment,
+            Self::Part(_) => ResourceKind::Part,
+        }
+    }
+
+    /// Whether the name carries the origin's instance token, so it maps to
+    /// one origin's bytes for ever: the class that may be cached as
+    /// immutable. A bare `init-{track}.mp4` (the current init) and a
+    /// token-less segment or part do not.
+    #[must_use]
+    pub fn instance_named(&self) -> bool {
+        match self {
+            Self::Init(InitFile::Versioned { .. }) => true,
+            Self::Init(InitFile::Current { .. }) => false,
+            Self::Segment(file) | Self::IFrameSegment(file) => file.instance.is_some(),
+            Self::Part(file) => file.instance.is_some(),
+        }
     }
 
     /// The served track id leading the name, for an adapter picking which
@@ -169,6 +233,13 @@ impl SegmentFile {
     #[must_use]
     pub fn name(prefix: &str, track: TrackId, instance: u64, number: u64, ext: &str) -> String {
         format!("{prefix}{track}-{instance}-{number}.{ext}")
+    }
+
+    /// The wire name of the token-less legacy form `{prefix}{track}-{number}.{ext}`,
+    /// for templates that cannot carry the instance token.
+    #[must_use]
+    pub fn legacy_name(prefix: &str, track: TrackId, number: u64, ext: &str) -> String {
+        format!("{prefix}{track}-{number}.{ext}")
     }
 
     /// Parse `{prefix}{track}-{seq}.{ext}` or

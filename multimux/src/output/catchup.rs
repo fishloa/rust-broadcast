@@ -180,12 +180,14 @@ fn init_uri_of(
     };
     match init {
         InitRef::Live(generation) => Some(live(ll_hls.map_or_else(
-            || format!("init-{DEFAULT_TRACK_ID}.mp4"),
+            || hls_runtime::server::InitFile::current_name(DEFAULT_TRACK_ID),
             |o| o.init_name(DEFAULT_TRACK_ID, generation),
         ))),
         InitRef::Archived { period, .. } => dvr_runtime::layout::init_file_name(period, archive)
             .map(|name| format!("catchup/{name}{query}")),
-        _ => Some(live(format!("init-{DEFAULT_TRACK_ID}.mp4"))),
+        _ => Some(live(hls_runtime::server::InitFile::current_name(
+            DEFAULT_TRACK_ID,
+        ))),
     }
 }
 
@@ -781,7 +783,12 @@ async fn catchup_resource(
     live_resource(
         &route,
         program.archive(&route),
-        format!("seg-{DEFAULT_TRACK_ID}-{seq}.{ext}"),
+        hls_runtime::server::SegmentFile::legacy_name(
+            hls_runtime::server::SEGMENT_PREFIX,
+            DEFAULT_TRACK_ID,
+            u64::from(seq),
+            &ext,
+        ),
     )
 }
 

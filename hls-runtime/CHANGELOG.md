@@ -9,6 +9,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `server::resource`: `ResourceFile::{parse_any_container, kind, instance_named}` with `ResourceKind` (the metric label), and the token-less `SegmentFile::legacy_name`, so an adapter classifies a request's cache class and metric kind from the owner's grammar (#4440).
+
+### Added
+
 - `server::SubtitleRenditionDecl::for_pages` (the `NAME`, `AUTOSELECT` and playlist URI of the renditions a program's teletext pages declare) and `playlist_uri`, with `SUBTITLE_PLAYLIST_PREFIX`/`SUBTITLE_PLAYLIST_EXTENSION`; multimux no longer derives them (#4445).
 
 - `server::resource`: the dynamic resource filenames, parsed and built in one

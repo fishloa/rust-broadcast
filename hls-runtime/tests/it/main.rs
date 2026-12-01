@@ -37,6 +37,7 @@ mod pdt_origin;
 mod playlist_base;
 mod rendition_validators;
 mod resolution;
+mod resource_grammar;
 mod segment_failure;
 mod send_sync;
 mod streaming_demux;

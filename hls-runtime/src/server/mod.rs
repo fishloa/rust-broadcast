@@ -66,5 +66,5 @@ pub use engine::{
 pub use media_plane::ids::{Generation, PartIndex, SegmentSeq};
 pub use resource::{
     IFRAME_SEGMENT_PREFIX, INIT_EXTENSION, INIT_PREFIX, InitFile, PART_PREFIX, PartFile,
-    ResourceFile, SEGMENT_PREFIX, SegmentFile,
+    ResourceFile, ResourceKind, SEGMENT_PREFIX, SegmentFile,
 };

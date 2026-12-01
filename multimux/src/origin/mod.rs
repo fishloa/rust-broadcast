@@ -87,11 +87,6 @@ const IMMUTABLE_MAX_AGE: Duration = Duration::from_secs(31_536_000);
 /// `Cache-Control: max-age` for a token-less (catch-up) media resource.
 const TOKENLESS_MAX_AGE: Duration = Duration::from_secs(10);
 
-/// Numeric fields separating an instance-named media resource's parts, and a
-/// token-less one's.
-const INSTANCE_NAMED_FIELDS: usize = 3;
-const TOKEN_LESS_FIELDS: usize = 2;
-
 /// Split count that splits a string exactly once.
 const SPLIT_ONCE: usize = 2;
 
@@ -1170,46 +1165,22 @@ enum MediaName {
     Other,
 }
 
-/// Classify a media resource path by how many numeric fields its name has.
+/// Classify a media resource path through `hls_runtime`'s resource grammar:
+/// a name with the origin's instance token is immutable, a token-less segment
+/// or part (and anything under `catchup/`'s own `seg-` names) is short-lived.
 fn media_name_kind(path: &str) -> MediaName {
     let file = path.rsplit('/').next().unwrap_or(path);
-    let numeric = |fields: &str, n: usize| {
-        let parts: Vec<&str> = fields.split('-').collect();
-        parts.len() == n
-            && parts
-                .iter()
-                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-    };
-    // `seg-{t}-{msn}` / `seg-{t}-{instance}-{msn}` (any extension).
-    if let Some(rest) = file.strip_prefix("seg-") {
-        let stem = rest.rsplit_once('.').map_or(rest, |(s, _)| s);
-        return if numeric(stem, INSTANCE_NAMED_FIELDS) {
-            MediaName::InstanceNamed
-        } else if numeric(stem, TOKEN_LESS_FIELDS) || path.contains("/catchup/") {
-            MediaName::TokenLess
-        } else {
-            MediaName::Other
-        };
+    match hls_runtime::server::ResourceFile::parse_any_container(file) {
+        Some(resource) if resource.instance_named() => MediaName::InstanceNamed,
+        Some(hls_runtime::server::ResourceFile::Init(_)) | None => {
+            if file.starts_with(hls_runtime::server::SEGMENT_PREFIX) && path.contains("/catchup/") {
+                MediaName::TokenLess
+            } else {
+                MediaName::Other
+            }
+        }
+        Some(_) => MediaName::TokenLess,
     }
-    // `part-{t}-{msn}.{i}.ext` / `part-{t}-{instance}-{msn}.{i}.ext`.
-    if let Some(rest) = file.strip_prefix("part-") {
-        let mut it = rest.splitn(SPLIT_ONCE, '.');
-        let names = it.next().unwrap_or("");
-        return if numeric(names, INSTANCE_NAMED_FIELDS) {
-            MediaName::InstanceNamed
-        } else if numeric(names, TOKEN_LESS_FIELDS) {
-            MediaName::TokenLess
-        } else {
-            MediaName::Other
-        };
-    }
-    if let Some(rest) = file.strip_prefix("init-")
-        && let Some(stem) = rest.strip_suffix(".mp4")
-        && numeric(stem, INSTANCE_NAMED_FIELDS)
-    {
-        return MediaName::InstanceNamed;
-    }
-    MediaName::Other
 }
 
 /// `Cache-Control` for manifests (`master.m3u8`/`media.m3u8`/`manifest.mpd`):
@@ -1291,14 +1262,9 @@ fn classify_path(state: &AppState, path: &str) -> (String, &'static str) {
         || rest.ends_with("iframe.m3u8")
     {
         "playlist"
-    } else if rest.starts_with("seg-") {
-        "segment"
-    } else if rest.starts_with("part-") {
-        "part"
-    } else if rest.starts_with("init-") {
-        "init"
     } else {
-        "other"
+        hls_runtime::server::ResourceFile::parse_any_container(rest)
+            .map_or("other", |resource| resource.kind().name())
     };
     (route, kind)
 }
