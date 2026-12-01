@@ -133,24 +133,6 @@ use transmux::TrackSpec;
 
 use dvr_runtime::fs::RecorderSlot;
 
-/// Ring capacities [`ProgramServing::new`] gives each program's `Trunk`,
-/// beyond [`crate::config::Config::window_segments`] (which becomes the
-/// segment log's own capacity — the same "advertised window == retained
-/// window" depth the deleted `MediaStore` gave a route). None of these three
-/// rings (timed/sparse samples, events) are used by the `LlHlsSegmenter`-fed
-/// pipeline a driver-backed route serves (it publishes finished
-/// segments/parts directly, via `crate::source::segment`, never raw samples
-/// through this crate) — sized generously rather than at `1` so a future
-/// sample-level consumer of the same `Trunk` (a `PushEgress` tap, a DVR
-/// `SegmentEgress`) has real headroom without a config change.
-const DEFAULT_TIMED_CAPACITY: usize = 64;
-const DEFAULT_SPARSE_CAPACITY: usize = 16;
-const DEFAULT_EVENT_CAPACITY: usize = 64;
-/// Live-part log / concurrent-waiter capacity (`TrunkConfig::part_capacity`
-/// shares both jobs — see that field's own doc). Generous relative to how
-/// many parts one open segment realistically holds.
-const DEFAULT_PART_CAPACITY: usize = 64;
-
 /// Default for [`RouteHandle::with_max_concurrent_warms`].
 pub const DEFAULT_MAX_CONCURRENT_WARMS: usize = 8;
 
@@ -176,10 +158,6 @@ const DEFAULT_ROUTE_NAME: &str = "unknown";
 /// own (see [`RouteHandle::input_kind`]): a fixed token, so the label's
 /// cardinality stays bounded by the input set, never by a URL.
 pub const DEFAULT_INPUT_KIND: &str = "unknown";
-
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("route.rs capacity constants are all non-zero")
-}
 
 /// The [`ProgramId`] every single-program-route (SPTS) publishes its `Trunk`
 /// under in [`RouteHandle`]'s registry (issue #805 task 2) — every
@@ -1106,14 +1084,7 @@ impl ProgramServing {
         let params = self.sibling_params;
         let mut built = Vec::with_capacity(decls.len());
         for (slot, (decl, identity)) in decls.iter().zip(identities).enumerate() {
-            let trunk = Trunk::new(
-                TrunkConfig::default()
-                    .with_timed_capacity(nz(DEFAULT_TIMED_CAPACITY))
-                    .with_sparse_capacity(nz(DEFAULT_SPARSE_CAPACITY))
-                    .with_segment_capacity(params.window_segments)
-                    .with_event_capacity(nz(DEFAULT_EVENT_CAPACITY))
-                    .with_part_capacity(nz(DEFAULT_PART_CAPACITY)),
-            );
+            let trunk = Trunk::new(crate::source::live_trunk_config(params.window_segments));
             let mut builder = HlsOriginConfig::new(
                 Arc::clone(&trunk),
                 params.target_duration,
@@ -2096,12 +2067,7 @@ impl RouteHandle {
             declared_bandwidth_bps,
             audio_renditions,
             audio_rendition_sources,
-            trunk_config: TrunkConfig::default()
-                .with_timed_capacity(nz(DEFAULT_TIMED_CAPACITY))
-                .with_sparse_capacity(nz(DEFAULT_SPARSE_CAPACITY))
-                .with_segment_capacity(window_segments)
-                .with_event_capacity(nz(DEFAULT_EVENT_CAPACITY))
-                .with_part_capacity(nz(DEFAULT_PART_CAPACITY)),
+            trunk_config: crate::source::live_trunk_config(window_segments),
             closed_caption_overrides,
             audio_profiles,
             subtitles,
@@ -2953,12 +2919,7 @@ impl RouteHandle {
     /// module's own doc describes is structurally impossible now, not just
     /// avoided by convention).
     pub fn publish_new_program(&self, program: ProgramId) -> Arc<Trunk> {
-        let trunk_config = TrunkConfig::default()
-            .with_timed_capacity(nz(DEFAULT_TIMED_CAPACITY))
-            .with_sparse_capacity(nz(DEFAULT_SPARSE_CAPACITY))
-            .with_segment_capacity(self.window_segments_cap)
-            .with_event_capacity(nz(DEFAULT_EVENT_CAPACITY))
-            .with_part_capacity(nz(DEFAULT_PART_CAPACITY));
+        let trunk_config = crate::source::live_trunk_config(self.window_segments_cap);
         let trunk = Trunk::new(trunk_config);
         self.publish_program(program, Arc::clone(&trunk));
         trunk
@@ -2972,14 +2933,7 @@ impl RouteHandle {
         program: ProgramId,
         program_number: u16,
     ) -> Arc<Trunk> {
-        let trunk = Trunk::new(
-            TrunkConfig::default()
-                .with_timed_capacity(nz(DEFAULT_TIMED_CAPACITY))
-                .with_sparse_capacity(nz(DEFAULT_SPARSE_CAPACITY))
-                .with_segment_capacity(self.window_segments_cap)
-                .with_event_capacity(nz(DEFAULT_EVENT_CAPACITY))
-                .with_part_capacity(nz(DEFAULT_PART_CAPACITY)),
-        );
+        let trunk = Trunk::new(crate::source::live_trunk_config(self.window_segments_cap));
         if let Some(writer) = trunk.writer() {
             writer.set_tracks(vec![
                 crate::testutil::video_spec(TrackId::new(1))
@@ -3414,6 +3368,10 @@ mod program_registry_tests {
     //! actual-vs-expected values, and the subsequent revert.
 
     use super::*;
+
+    fn nz(n: usize) -> NonZeroUsize {
+        NonZeroUsize::new(n).expect("test capacities are non-zero")
+    }
     use crate::testutil::video_spec;
 
     /// A minimal standalone `Trunk`, distinct in identity from any other

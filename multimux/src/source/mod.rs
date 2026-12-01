@@ -239,40 +239,45 @@ fn source_nz(n: usize) -> std::num::NonZeroUsize {
     std::num::NonZeroUsize::new(n).expect("source::mod.rs capacity constants are all non-zero")
 }
 
-/// Ring capacities for a driver-minted per-program `Trunk`
-/// ([`driver_trunk_config`]) — chosen to match [`crate::route::RouteHandle`]'s
-/// own defaults (that struct's own, private, `DEFAULT_*_CAPACITY` constants)
-/// so a driver-backed route's `Trunk` behaves comparably to the legacy
-/// segmenter-fed one, even though nothing here shares the constants directly
-/// (a driver-minted `Trunk` is a distinct instance per program, never
-/// `RouteHandle`'s own).
-const DRIVER_TIMED_CAPACITY: usize = 64;
-const DRIVER_SPARSE_CAPACITY: usize = 16;
-const DRIVER_EVENT_CAPACITY: usize = 64;
-const DRIVER_PART_CAPACITY: usize = 64;
+/// Ring capacities of every live program's `Trunk` this server builds, beyond
+/// the segment log's own capacity (the route's advertised window): timed and
+/// sparse samples, events and parts. The segmenter-fed pipeline publishes
+/// finished segments and parts, not raw samples, so these are sized for
+/// headroom for a sample-level consumer (a push tap, a DVR cursor) rather
+/// than for the pipeline itself.
+const LIVE_TIMED_CAPACITY: usize = 64;
+const LIVE_SPARSE_CAPACITY: usize = 16;
+const LIVE_EVENT_CAPACITY: usize = 64;
+const LIVE_PART_CAPACITY: usize = 64;
 
-/// Builds the [`media_plane::trunk::TrunkConfig`] every driver-backed `run_*`
-/// entry point passes to its `IngestDriver::new` — see [`DRIVER_TIMED_CAPACITY`]
-/// et al. for the chosen ring sizes. `window_segments` (the segment log's
-/// capacity) is the one caller-supplied knob, mirroring
-/// [`crate::config::Config::window_segments`]/[`crate::route::RouteHandle::new`]'s
-/// own "advertised window == retained window" depth.
-pub(crate) fn driver_trunk_config(window_segments: usize) -> media_plane::trunk::TrunkConfig {
-    let window_segments =
-        std::num::NonZeroUsize::new(window_segments).unwrap_or(std::num::NonZeroUsize::MIN);
+/// The [`media_plane::trunk::TrunkConfig`] of a live program: the one place
+/// this server sizes a `Trunk`'s rings, shared by the route registry and every
+/// driver-backed `run_*` entry point. `window_segments` is the segment log's
+/// capacity, mirroring [`crate::config::Config::window_segments`]'s
+/// "advertised window == retained window" depth.
+pub(crate) fn live_trunk_config(
+    window_segments: std::num::NonZeroUsize,
+) -> media_plane::trunk::TrunkConfig {
     media_plane::trunk::TrunkConfig::default()
-        .with_timed_capacity(source_nz(DRIVER_TIMED_CAPACITY))
-        .with_sparse_capacity(source_nz(DRIVER_SPARSE_CAPACITY))
+        .with_timed_capacity(source_nz(LIVE_TIMED_CAPACITY))
+        .with_sparse_capacity(source_nz(LIVE_SPARSE_CAPACITY))
         .with_segment_capacity(window_segments)
-        .with_event_capacity(source_nz(DRIVER_EVENT_CAPACITY))
-        .with_part_capacity(source_nz(DRIVER_PART_CAPACITY))
+        .with_event_capacity(source_nz(LIVE_EVENT_CAPACITY))
+        .with_part_capacity(source_nz(LIVE_PART_CAPACITY))
+}
+
+/// [`live_trunk_config`] for a window given as a plain count (at least 1).
+pub(crate) fn driver_trunk_config(window_segments: usize) -> media_plane::trunk::TrunkConfig {
+    live_trunk_config(
+        std::num::NonZeroUsize::new(window_segments).unwrap_or(std::num::NonZeroUsize::MIN),
+    )
 }
 
 /// Timed-ring depth for a pull source's `Trunk`. A pull source delivers a
 /// whole segment's samples in one fetch (every frame of a 2-10 s CMAF/TS
 /// segment, video plus audio), all written before the segmenter's cursor is
 /// next polled, so the ring must hold a full segment: at the 64-entry
-/// [`DRIVER_TIMED_CAPACITY`] a typical segment overran it, the cursor
+/// [`LIVE_TIMED_CAPACITY`] a typical segment overran it, the cursor
 /// reported `Lagged`, and the dropped samples meant no segment ever closed
 /// (round-9 F5). 2048 entries cover about 19 s of 60 fps video plus AAC.
 const PULL_TIMED_CAPACITY: usize = 2048;
@@ -281,14 +286,7 @@ const PULL_TIMED_CAPACITY: usize = 2048;
 /// (`hls_pull`/`dash_pull`/`smooth_pull`), with a timed ring sized for one
 /// fetched segment ([`PULL_TIMED_CAPACITY`]).
 pub(crate) fn pull_trunk_config(window_segments: usize) -> media_plane::trunk::TrunkConfig {
-    let window_segments =
-        std::num::NonZeroUsize::new(window_segments).unwrap_or(std::num::NonZeroUsize::MIN);
-    media_plane::trunk::TrunkConfig::default()
-        .with_timed_capacity(source_nz(PULL_TIMED_CAPACITY))
-        .with_sparse_capacity(source_nz(DRIVER_SPARSE_CAPACITY))
-        .with_segment_capacity(window_segments)
-        .with_event_capacity(source_nz(DRIVER_EVENT_CAPACITY))
-        .with_part_capacity(source_nz(DRIVER_PART_CAPACITY))
+    driver_trunk_config(window_segments).with_timed_capacity(source_nz(PULL_TIMED_CAPACITY))
 }
 
 /// Builds a production [`media_plane::ingress::HandshakePolicy`] bounding a
@@ -1005,5 +1003,34 @@ mod metric_tests {
         assert_eq!(route.health(), crate::route::HealthState::Live);
         report_driver_progress(&mut live, &route, &mut published);
         assert_eq!(route.health(), crate::route::HealthState::Live);
+    }
+}
+
+#[cfg(test)]
+mod trunk_sizing_tests {
+    use super::*;
+
+    const WINDOW: usize = 5;
+
+    /// Every route type sizes its rings in `live_trunk_config`: the driver
+    /// constructor is that config for a count, and the pull constructor
+    /// differs only in the timed ring.
+    #[test]
+    fn every_constructor_sizes_the_rings_from_the_one_live_config() {
+        let window = std::num::NonZeroUsize::new(WINDOW).expect("non-zero");
+        let live = live_trunk_config(window);
+        let driver = driver_trunk_config(WINDOW);
+        let pull = pull_trunk_config(WINDOW);
+        assert_eq!(live.segment_capacity, window);
+        assert_eq!(driver.timed_capacity, live.timed_capacity);
+        assert_eq!(driver.sparse_capacity, live.sparse_capacity);
+        assert_eq!(driver.event_capacity, live.event_capacity);
+        assert_eq!(driver.part_capacity, live.part_capacity);
+        assert_eq!(driver.segment_capacity, window);
+        assert_eq!(pull.sparse_capacity, live.sparse_capacity);
+        assert_eq!(pull.event_capacity, live.event_capacity);
+        assert_eq!(pull.part_capacity, live.part_capacity);
+        assert_eq!(pull.segment_capacity, window);
+        assert!(pull.timed_capacity > live.timed_capacity);
     }
 }

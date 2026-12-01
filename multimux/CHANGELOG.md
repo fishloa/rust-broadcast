@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- The route registry and every driver-backed input size a program's `Trunk` rings through the one `source::live_trunk_config`; the four constant sets spelled in `route.rs` and `source/mod.rs` are one (#4446).
 - `config::TsHlsIdrFallback` and `TsHlsIdrStatus` are `media-plane`'s types (re-exported), so the default and the bound exist once; the copies and the hand conversions are gone. `TsHlsCutPolicy` stays: its default (`idr_only`) deliberately differs from `transmux::SegmentCutPolicy`'s (#4439).
 - A file route builds its `FileStreamLimits` from this crate's own documented constants (`file_stream_limits`), as `media-plane` supplies no default; the stale whole-file path documentation is gone (#4353, #4380).
 - The RTSP push uses `rtsp_runtime::RTSP_DEFAULT_PORT`, the SRT push's latency error no longer repeats the 8000 ms cap `SrtUrl` owns, and the DASH-IF ingest reads `Content-Length` and `Transfer-Encoding` through `headers` (#4447).
