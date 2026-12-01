@@ -1,0 +1,175 @@
+//! Reading a WHIP publisher's or WHEP viewer's SDP offer for the one case
+//! both routes support: a single `m=video` section naming an H.264 payload
+//! type. [`ParsedOffer::parse`] returns the ICE credentials, DTLS
+//! fingerprint, candidates and codec payload the answer is built from, and
+//! [`negotiate_setup`] picks this side's DTLS role (RFC 8842 §4.1).
+
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use sdp_types::{Media, Session};
+
+use crate::media::SetupRole;
+use crate::media::parse_remote_fingerprint;
+use crate::sdp::offer_mid;
+
+/// Bytes of the ICE ufrag an answer advertises (RFC 8445 §5.3, RFC 8839 §5.1).
+pub const ICE_UFRAG_BYTES: usize = 8;
+
+/// Bytes of the ICE password an answer advertises.
+pub const ICE_PASSWORD_BYTES: usize = 24;
+
+/// Bytes of the `ETag` token identifying one signalling response.
+pub const ETAG_BYTES: usize = 16;
+
+const ICE_UFRAG: &str = "ice-ufrag";
+const ICE_PWD: &str = "ice-pwd";
+const SETUP: &str = "setup";
+const RTPMAP: &str = "rtpmap";
+const CANDIDATE: &str = "candidate";
+const VIDEO: &str = "video";
+const H264_ENCODING_NAME: &str = "H264";
+
+/// Why an offer could not be read.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum OfferError {
+    /// The text is not a session description.
+    #[error("parse offer: {0}")]
+    Parse(String),
+    /// The offer has something other than exactly one `m=video` section.
+    #[error(
+        "this route accepts exactly one m=video section and nothing else; offer had {sections} \
+         total section(s), {video} of them video"
+    )]
+    Sections {
+        /// Media sections in the offer.
+        sections: usize,
+        /// Of those, `m=video` ones.
+        video: usize,
+    },
+    /// No `a=ice-ufrag` at media or session level.
+    #[error("offer has no a=ice-ufrag")]
+    NoIceUfrag,
+    /// No `a=ice-pwd` at media or session level.
+    #[error("offer has no a=ice-pwd")]
+    NoIcePwd,
+    /// No parseable `a=fingerprint`: there would be nothing to authenticate
+    /// the peer's DTLS certificate against (RFC 5764 §5).
+    #[error("offer has no a=fingerprint")]
+    NoFingerprint,
+    /// No payload type of the `m=video` section is named H.264 by an
+    /// `a=rtpmap`.
+    #[error("m=video has no H.264 (a=rtpmap naming H264) payload type")]
+    NoH264,
+}
+
+/// One parsed offer: what a WHIP or WHEP answer is built from.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ParsedOffer {
+    /// The offer's `a=ice-ufrag`, from the media section or else the session.
+    pub remote_ufrag: String,
+    /// The offer's `a=ice-pwd`, from the media section or else the session.
+    pub remote_pwd: String,
+    /// The offer's `a=fingerprint` value (RFC 8122 §5), normalised.
+    pub remote_fingerprint: String,
+    /// The `a=mid` the answer echoes.
+    pub mid: String,
+    /// Every `a=candidate` body of the media section.
+    pub candidates: Vec<String>,
+    /// The offer's `a=setup` value (`active`, `passive`, `actpass`), if any.
+    pub setup: Option<String>,
+    /// The first payload type whose `a=rtpmap` names H.264.
+    pub payload_type: u8,
+    /// That payload type's `a=rtpmap` value (`"96 H264/90000"`).
+    pub rtpmap: String,
+    /// The chosen `m=video` media section, so the answer reconstructs
+    /// `m=`/`c=`/codec attributes from the typed offer.
+    pub media: Media,
+}
+
+impl ParsedOffer {
+    /// Read `offer`.
+    ///
+    /// ICE credentials are read at media level first, falling back to session
+    /// level (RFC 8839 §5.4): a bundled offer may signal them once, and a
+    /// media section's own pair beats a stale session-level one.
+    ///
+    /// # Errors
+    ///
+    /// An [`OfferError`] naming what the offer lacks or carries too many of.
+    pub fn parse(offer: &str) -> Result<Self, OfferError> {
+        let session = Session::parse(offer.as_bytes())
+            .map_err(|error| OfferError::Parse(error.to_string()))?;
+        let video = session.medias.iter().filter(|m| m.media == VIDEO).count();
+        let sections = session.medias.len();
+        let (1, Some(media)) = (sections, session.medias.iter().find(|m| m.media == VIDEO)) else {
+            return Err(OfferError::Sections { sections, video });
+        };
+        let remote_ufrag = ice_attribute(&session, media, ICE_UFRAG)
+            .ok_or(OfferError::NoIceUfrag)?
+            .to_string();
+        let remote_pwd = ice_attribute(&session, media, ICE_PWD)
+            .ok_or(OfferError::NoIcePwd)?
+            .to_string();
+        let remote_fingerprint =
+            parse_remote_fingerprint(offer).ok_or(OfferError::NoFingerprint)?;
+        let (payload_type, rtpmap) = h264_payload(media).ok_or(OfferError::NoH264)?;
+        Ok(Self {
+            remote_ufrag,
+            remote_pwd,
+            remote_fingerprint,
+            mid: offer_mid(media),
+            candidates: media
+                .attributes
+                .iter()
+                .filter(|a| a.attribute == CANDIDATE)
+                .filter_map(|a| a.value.clone())
+                .collect(),
+            setup: media
+                .get_first_attribute_value(SETUP)
+                .flatten()
+                .map(str::to_string),
+            payload_type,
+            rtpmap: rtpmap.to_string(),
+            media: media.clone(),
+        })
+    }
+}
+
+/// This side's DTLS role for an offer whose `a=setup` is `offer_setup`
+/// (RFC 8842 §4.1): the complement of an explicit `active`/`passive`, and
+/// [`SetupRole::Passive`] (the DTLS server) for `actpass` or a missing
+/// attribute, which is what an ordinary `RTCPeerConnection` offer sends.
+#[must_use]
+pub fn negotiate_setup(offer_setup: Option<&str>) -> SetupRole {
+    match offer_setup {
+        Some("passive") => SetupRole::Active,
+        _ => SetupRole::Passive,
+    }
+}
+
+fn ice_attribute<'a>(session: &'a Session, media: &'a Media, name: &'a str) -> Option<&'a str> {
+    media
+        .get_first_attribute_value(name)
+        .flatten()
+        .or_else(|| session.get_first_attribute_value(name).flatten())
+}
+
+/// The first payload type in the `fmt` list whose `a=rtpmap` names H.264,
+/// with that rtpmap value; skips a paired `rtx` payload type (RFC 4588).
+fn h264_payload(media: &Media) -> Option<(u8, &str)> {
+    media.fmt.split_whitespace().find_map(|token| {
+        let payload_type = token.parse::<u8>().ok()?;
+        let value = media.attributes.iter().find_map(|a| {
+            let value = a.value.as_deref()?;
+            let named = value.split_whitespace().next()?.parse::<u8>().ok()?;
+            (a.attribute == RTPMAP && named == payload_type).then_some(value)
+        })?;
+        value
+            .to_ascii_uppercase()
+            .contains(H264_ENCODING_NAME)
+            .then_some((payload_type, value))
+    })
+}

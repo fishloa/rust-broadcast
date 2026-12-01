@@ -1,6 +1,7 @@
 mod digest_auth;
 mod dtls_fingerprint;
 mod golden_http;
+mod offer;
 mod sdp_builder;
 mod secret_hygiene;
 #[cfg(feature = "media")]

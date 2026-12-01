@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- WHIP and WHEP read their offers through `webrtc_runtime::offer::ParsedOffer::parse` and choose the DTLS role through `negotiate_setup`; the two near-identical parsers, the SDP helpers in `webrtc_session` and the doubled token-size constants are gone (#4444).
 - Subtitle rendition names, `AUTOSELECT` and playlist URIs come from `hls_runtime::server::SubtitleRenditionDecl::for_pages`/`playlist_uri`, and the route registry names the primary playlist through `DEFAULT_PLAYLIST_NAME` (#4445).
 - The segmenter, audio-follower and pending-publish bounds, and the container-probe prefix cap, are this crate's documented constants, as `media-plane` supplies none; behaviour is unchanged (#4380).
 - The TS pre-programme hold (65 536 samples, 64 MiB) and the silent-PID settle (1 s) are this crate's documented constants (`source::{held_limits, ts_session_limits}`), as `media-plane` supplies none (#4380).
