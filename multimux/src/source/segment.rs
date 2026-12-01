@@ -51,6 +51,21 @@ const CAPTION_SCAN_WINDOW: std::time::Duration = std::time::Duration::from_secs(
 /// Cursor items one segmenter pump processes before it yields: 512.
 pub(crate) const PUMP_BATCH_ITEMS: usize = 512;
 
+/// Segments the pending-publish queue holds behind a stalled DVR pin before it
+/// force-expires the pin: 8.
+pub(crate) const PUBLISH_QUEUE_MAX_SEGMENTS: usize = 8;
+
+/// How long a pending-publish queue waits on a stalled DVR pin before it
+/// force-expires it: 30 s.
+pub(crate) const PUBLISH_QUEUE_MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The pending-publish queue bounds of every segmenter and follower.
+pub(crate) const PUBLISH_QUEUE_LIMITS: media_plane::publish_queue::PublishQueueLimits =
+    media_plane::publish_queue::PublishQueueLimits {
+        max_queued_segments: PUBLISH_QUEUE_MAX_SEGMENTS,
+        max_wait: PUBLISH_QUEUE_MAX_WAIT,
+    };
+
 /// The bounds of every program segmenter this server runs.
 pub(crate) const SEGMENTER_LIMITS: media_plane::segmenter::program::SegmenterLimits =
     media_plane::segmenter::program::SegmenterLimits {
@@ -61,6 +76,7 @@ pub(crate) const SEGMENTER_LIMITS: media_plane::segmenter::program::SegmenterLim
             Some(n) => n,
             None => std::num::NonZeroUsize::MIN,
         },
+        publish: PUBLISH_QUEUE_LIMITS,
     };
 
 impl RouteHandle {

@@ -53,7 +53,7 @@ use transmux::ll_hls::PartCutReady;
 use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 
 use crate::ids::{PartIndex, SegmentSeq};
-use crate::publish_queue::{PendingPublish, drain_publish_queue};
+use crate::publish_queue::{PendingPublish, PublishQueueLimits, drain_publish_queue};
 use crate::segmenter::audio::LeaderDurations;
 use crate::trunk::{PartEntry, SegmentEntry, SegmentWriter, Trunk};
 use broadcast_hls::{MediaSequence, PartIndex as HlsPartIndex};
@@ -453,11 +453,17 @@ pub struct SubtitleFollower {
     pending_since: Option<Instant>,
     next_timeline_ns: u64,
     first_discontinuous: bool,
+    publish: PublishQueueLimits,
 }
 
 impl SubtitleFollower {
     /// Build a follower for `page` that publishes into the sibling `trunk`; `None` when its segment writer is already claimed.
-    pub fn try_new(page: &TeletextPage, timescale: Timescale, trunk: &Arc<Trunk>) -> Option<Self> {
+    pub fn try_new(
+        page: &TeletextPage,
+        timescale: Timescale,
+        trunk: &Arc<Trunk>,
+        publish: PublishQueueLimits,
+    ) -> Option<Self> {
         let writer = trunk.segment_writer()?;
         Some(SubtitleFollower {
             source_track_id: page.source_track,
@@ -468,6 +474,7 @@ impl SubtitleFollower {
             pending_since: None,
             next_timeline_ns: 0,
             first_discontinuous: false,
+            publish,
         })
     }
 
@@ -532,7 +539,12 @@ impl SubtitleFollower {
                 }
             }
         }
-        drain_publish_queue(&mut self.writer, &mut self.pending, &mut self.pending_since);
+        drain_publish_queue(
+            &mut self.writer,
+            &mut self.pending,
+            &mut self.pending_since,
+            self.publish,
+        );
     }
 }
 
@@ -1049,6 +1061,7 @@ mod tests {
             &page(),
             Timescale::try_new(90_000).expect("non-zero timescale"),
             &trunk,
+            crate::publish_queue::test_publish_limits(),
         );
         assert!(follower.is_some());
         assert!(
@@ -1056,6 +1069,7 @@ mod tests {
                 &page(),
                 Timescale::try_new(90_000).expect("non-zero timescale"),
                 &trunk,
+                crate::publish_queue::test_publish_limits(),
             )
             .is_none(),
             "a second follower cannot share the trunk's segment writer"
@@ -1077,6 +1091,7 @@ mod tests {
             &page(),
             Timescale::try_new(90_000).expect("non-zero timescale"),
             &trunk,
+            crate::publish_queue::test_publish_limits(),
         )
         .expect("follower");
         let mut cursor = trunk.subscribe_segments();

@@ -45,6 +45,8 @@ pub struct AudioFollowerLimits {
     /// Audio samples buffered before the first leader cut fixes the shared
     /// origin; older ones are dropped.
     pub max_held_samples: usize,
+    /// The pending-publish queue's bounds.
+    pub publish: crate::publish_queue::PublishQueueLimits,
 }
 
 /// Leader segment durations remembered to size gap placeholders.
@@ -416,7 +418,12 @@ impl AudioFollower {
     }
 
     fn drain(&mut self) {
-        drain_publish_queue(&mut self.writer, &mut self.pending, &mut self.pending_since);
+        drain_publish_queue(
+            &mut self.writer,
+            &mut self.pending,
+            &mut self.pending_since,
+            self.limits.publish,
+        );
     }
 }
 
@@ -430,6 +437,7 @@ fn test_limits() -> AudioFollowerLimits {
     AudioFollowerLimits {
         max_queued_cuts: TEST_MAX_QUEUED_CUTS,
         max_held_samples: TEST_MAX_HELD_SAMPLES,
+        publish: crate::publish_queue::test_publish_limits(),
     }
 }
 

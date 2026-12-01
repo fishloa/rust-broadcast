@@ -5,6 +5,8 @@ const IDR_HOLD_MAX_BYTES: usize = 32 * 1024 * 1024;
 const START_GATE_MAX_VIDEO_DROPPED: u64 = 1800;
 const CAPTION_SCAN_WINDOW: Duration = Duration::from_secs(10);
 const PUMP_BATCH_ITEMS: usize = 512;
+const PUBLISH_QUEUE_MAX_SEGMENTS: usize = 8;
+const PUBLISH_QUEUE_MAX_WAIT_SECS: u64 = 30;
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -107,6 +109,10 @@ pub fn record_into(root: std::path::PathBuf) -> Fmp4Recording {
         start_gate_max_video_dropped: START_GATE_MAX_VIDEO_DROPPED,
         caption_scan_window: CAPTION_SCAN_WINDOW,
         pump_batch_items: std::num::NonZeroUsize::MIN.saturating_add(PUMP_BATCH_ITEMS - 1),
+        publish: media_plane::publish_queue::PublishQueueLimits {
+            max_queued_segments: PUBLISH_QUEUE_MAX_SEGMENTS,
+            max_wait: Duration::from_secs(PUBLISH_QUEUE_MAX_WAIT_SECS),
+        },
     })
     .with_container(Container::Fmp4)
     .with_target_duration(Duration::from_secs(2))

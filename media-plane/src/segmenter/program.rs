@@ -85,7 +85,7 @@ use broadcast_core::timescale::{Rounding, Timescale, rescale_u64};
 use transmux::TrackId;
 
 use crate::ingress::ProgramId;
-use crate::publish_queue::{PendingPublish, drain_publish_queue, part_entry};
+use crate::publish_queue::{PendingPublish, PublishQueueLimits, drain_publish_queue, part_entry};
 use crate::trunk::{SampleCursor, SampleCursorItem, SegmentEntry, SegmentWriter, Trunk};
 use broadcast_common::Timestamp;
 use broadcast_common::bcp47_language;
@@ -123,6 +123,8 @@ pub struct SegmenterLimits {
     /// it returns, leaving the rest queued so the caller can yield to the
     /// runtime between batches.
     pub pump_batch_items: std::num::NonZeroUsize,
+    /// The pending-publish queue's bounds.
+    pub publish: PublishQueueLimits,
 }
 
 /// Configuration for one [`ProgramSegmenter`], replaceable on route reload:
@@ -771,11 +773,11 @@ pub struct ProgramSegmenter {
     /// call the blocking `SegmentWriter::publish_segment` — a stalled DVR
     /// pin would then park that worker thread for up to
     /// `media_plane::trunk::SegmentWriter`'s bounded wait (issue #1082's T7
-    /// finding). Bounded by [`PENDING_PUBLISH_QUEUE_CAP`].
+    /// finding). Bounded by [`PublishQueueLimits::max_queued_segments`].
     pub(crate) pending: VecDeque<PendingPublish>,
     /// When the entry currently at the front of `pending` first became
     /// stuck — `None` whenever `pending` is empty. Compared against
-    /// [`PENDING_PUBLISH_MAX_WAIT`] in [`Self::drain_pending`].
+    /// [`PublishQueueLimits::max_wait`] in [`Self::drain_pending`].
     pub(crate) pending_since: Option<Instant>,
     /// The mapping from the trunk's internal segment timeline to the
     /// source's own media (90 kHz) clock — see [`MediaAnchor`]. Reported to
@@ -1191,8 +1193,8 @@ impl ProgramSegmenter {
     /// deadline/expiry rule) at end of stream rather than lost.
     ///
     /// While the front is stuck, tracks how long via [`Self::pending_since`]
-    /// and, once [`PENDING_PUBLISH_MAX_WAIT`] elapses **or**
-    /// [`PENDING_PUBLISH_QUEUE_CAP`] is reached (memory must stay bounded
+    /// and, once [`PublishQueueLimits::max_wait`] elapses **or**
+    /// [`PublishQueueLimits::max_queued_segments`] is reached (memory must stay bounded
     /// even before the deadline, for a pin that never advances at all),
     /// force-expires the blocking pin via
     /// [`SegmentWriter::expire_stalled_pins`] and retries immediately —
@@ -1203,6 +1205,7 @@ impl ProgramSegmenter {
             &mut self.segment_writer,
             &mut self.pending,
             &mut self.pending_since,
+            self.config.limits.publish,
         );
     }
 
@@ -2245,6 +2248,7 @@ fn test_limits() -> SegmenterLimits {
         caption_scan_window: Duration::from_secs(10),
         pump_batch_items: std::num::NonZeroUsize::new(TEST_PUMP_BATCH_ITEMS)
             .expect("the test batch size is non-zero"),
+        publish: crate::publish_queue::test_publish_limits(),
     }
 }
 
@@ -2275,7 +2279,10 @@ mod segmenter_tests {
 
     use super::*;
     use crate::ids::PartIndex;
-    use crate::publish_queue::{PENDING_PUBLISH_MAX_WAIT, PENDING_PUBLISH_QUEUE_CAP};
+    use crate::publish_queue::{
+        TEST_PENDING_PUBLISH_MAX_WAIT as PENDING_PUBLISH_MAX_WAIT,
+        TEST_PENDING_PUBLISH_QUEUE_CAP as PENDING_PUBLISH_QUEUE_CAP,
+    };
     use crate::trunk::{
         ArchiveOverrun, EventAnchor, PartEntry, RetentionClass, SegmentCursorItem, TrunkConfig,
     };
@@ -4153,6 +4160,7 @@ mod segmenter_tests {
                 crate::segmenter::audio::AudioFollowerLimits {
                     max_queued_cuts: 16,
                     max_held_samples: 8192,
+                    publish: crate::publish_queue::test_publish_limits(),
                 },
             )
             .into_iter()
@@ -4180,9 +4188,14 @@ mod segmenter_tests {
                 magazine: 8,
                 page: 0x89,
             };
-            SubtitleFollower::try_new(&page, spec.timescale, sibling)
-                .into_iter()
-                .collect()
+            SubtitleFollower::try_new(
+                &page,
+                spec.timescale,
+                sibling,
+                crate::publish_queue::test_publish_limits(),
+            )
+            .into_iter()
+            .collect()
         }
     }
 
@@ -5131,6 +5144,7 @@ mod segmenter_tests {
                 },
                 Timescale::try_new(90_000).expect("non-zero timescale"),
                 &subtitle_trunk,
+                crate::publish_queue::test_publish_limits(),
             )
             .expect("subtitle follower"),
         ];
