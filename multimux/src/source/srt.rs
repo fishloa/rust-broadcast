@@ -100,7 +100,15 @@ const SRT_TIMEOUTS: broadcast_net::timeouts::Timeouts = broadcast_net::timeouts:
 /// The tokio adapter's sizes, timers and listener bounds every SRT socket of this crate runs
 /// with.
 pub(crate) fn io_config() -> IoConfig {
-    IoConfig::new(SRT_DATAGRAM_BYTES, SRT_TIMEOUTS, SRT_CADENCE, SRT_LISTENER)
+    IoConfig::new(
+        SRT_DATAGRAM_BYTES,
+        SRT_TIMEOUTS,
+        SRT_CADENCE,
+        SRT_LISTENER,
+        crate::client_defaults::SRT_ARQ_BOUNDS,
+        crate::client_defaults::SRT_RX_CHANNEL_CAPACITY,
+        crate::client_defaults::SRT_UNROUTED_CHANNEL_CAPACITY,
+    )
 }
 use tokio::sync::{Mutex, OnceCell};
 
@@ -218,7 +226,8 @@ impl SrtRoute {
     }
 
     fn handshake_config(&self) -> HandshakeConfig {
-        let mut cfg = HandshakeConfig::default().with_stream_id(self.stream_id.clone());
+        let mut cfg =
+            crate::client_defaults::srt_handshake_config().with_stream_id(self.stream_id.clone());
         if let Some(latency) = self.latency {
             cfg.latency = latency;
         }
@@ -558,7 +567,7 @@ mod tests {
         let ts_bytes = build_ts_bytes(TrackId::new(1), 0xAA, 40);
 
         let client = tokio::spawn(async move {
-            let cfg = HandshakeConfig::default();
+            let cfg = crate::client_defaults::srt_handshake_config();
             let mut sock = None;
             for _ in 0..200 {
                 match SrtSocket::connect(addr, SrtSocketConfig::new(cfg.clone(), io_config())).await
@@ -652,7 +661,7 @@ mod tests {
         ts_bytes.drain(victim..victim + packet);
 
         let client = tokio::spawn(async move {
-            let cfg = HandshakeConfig::default();
+            let cfg = crate::client_defaults::srt_handshake_config();
             let mut sock = None;
             for _ in 0..200 {
                 match SrtSocket::connect(addr, SrtSocketConfig::new(cfg.clone(), io_config())).await
@@ -719,7 +728,7 @@ mod tests {
         let listener_addr = "127.0.0.1:0".parse::<std::net::SocketAddr>().unwrap();
         let mut listener = SrtListener::bind(
             listener_addr,
-            SrtSocketConfig::new(HandshakeConfig::default(), io_config()),
+            SrtSocketConfig::new(crate::client_defaults::srt_handshake_config(), io_config()),
         )
         .await
         .expect("listener bind");
@@ -781,7 +790,7 @@ mod tests {
         let mut listener = SrtListener::bind(
             listener_addr,
             SrtSocketConfig::new(
-                HandshakeConfig::default()
+                crate::client_defaults::srt_handshake_config()
                     .with_latency(Duration::from_millis(u64::from(LOW_LATENCY_MS))),
                 io_config(),
             ),
@@ -853,7 +862,7 @@ mod tests {
         let listener_addr = "127.0.0.1:0".parse::<std::net::SocketAddr>().unwrap();
         let mut listener = SrtListener::bind(
             listener_addr,
-            SrtSocketConfig::new(HandshakeConfig::default(), io_config()),
+            SrtSocketConfig::new(crate::client_defaults::srt_handshake_config(), io_config()),
         )
         .await
         .expect("listener bind");
@@ -1012,7 +1021,7 @@ mod tests {
     async fn accepted_pair() -> (SrtSocket, SrtSocket) {
         let mut listener = SrtListener::bind(
             "127.0.0.1:0",
-            SrtSocketConfig::new(HandshakeConfig::default(), io_config()),
+            SrtSocketConfig::new(crate::client_defaults::srt_handshake_config(), io_config()),
         )
         .await
         .expect("listener");
@@ -1020,7 +1029,7 @@ mod tests {
         let caller = tokio::spawn(async move {
             SrtSocket::connect(
                 addr,
-                SrtSocketConfig::new(HandshakeConfig::default(), io_config()),
+                SrtSocketConfig::new(crate::client_defaults::srt_handshake_config(), io_config()),
             )
             .await
         });
@@ -1087,7 +1096,7 @@ mod tests {
     async fn a_clean_srt_listener_shutdown_ends_run_srt_caller_with_ok() {
         let listener = SrtListener::bind(
             "127.0.0.1:0",
-            SrtSocketConfig::new(HandshakeConfig::default(), io_config()),
+            SrtSocketConfig::new(crate::client_defaults::srt_handshake_config(), io_config()),
         )
         .await
         .expect("listener");

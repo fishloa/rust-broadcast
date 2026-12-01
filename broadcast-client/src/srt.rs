@@ -126,11 +126,17 @@ pub struct SrtCallerConfig {
     /// longest the handshake may take before the attempt fails and `read_idle`
     /// the longest silence from the peer (not even a keepalive) before the
     /// connection is dropped. `connect` and `write` are unused (the session
-    /// performs no I/O of its own). Defaults: 3 s handshake, 5 s peer idle.
+    /// performs no I/O of its own).
     pub timeouts: Timeouts,
     /// The link's protocol cadence (handshake retransmit, Keep-Alive, key-material resend and
     /// floor).
     pub cadence: srt_runtime::link::LinkCadence,
+    /// Maximum Transmission Unit Size this side advertises in the handshake (§3.2.1).
+    pub mtu: u32,
+    /// Maximum Flow Window Size this side advertises in the handshake (§3.2.1).
+    pub max_flow_window_size: u32,
+    /// The ARQ receiver's and sender's bounds.
+    pub arq: srt_runtime::arq::ArqBounds,
 }
 
 impl SrtCallerConfig {
@@ -144,6 +150,9 @@ impl SrtCallerConfig {
             entropy_seed: None,
             timeouts: timings.timeouts,
             cadence: timings.cadence,
+            mtu: timings.mtu,
+            max_flow_window_size: timings.max_flow_window_size,
+            arq: timings.arq,
         }
     }
 

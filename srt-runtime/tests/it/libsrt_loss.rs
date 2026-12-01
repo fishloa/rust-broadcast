@@ -438,7 +438,7 @@ async fn without_negotiated_tlpktdrop_a_lost_chunk_stalls_delivery_behind_it() {
     tokio::time::timeout(TEST_TIMEOUT, async {
         const LOST: u32 = 5;
         let (mut receiver, relay, _libsrt, src_port) = our_listener_behind_a_relay(
-            HandshakeConfig::default(), // 120 ms latency
+            crate::handshake_config(), // 120 ms latency
             "tlpktdrop=0&latency=120",
             Some(LOST),
             |_| false,

@@ -248,6 +248,36 @@ pub const RTMP_PLAY_BOUNDS: broadcast_client::bounds::RtmpPlayBounds =
         play_buffer: RTMP_PLAY_BUFFER,
     };
 
+/// The SRT ARQ bounds every SRT connection of this crate runs on.
+pub const SRT_ARQ_BOUNDS: srt_runtime::arq::ArqBounds = srt_runtime::arq::ArqBounds {
+    receiver: srt_runtime::arq::ReceiverBounds {
+        max_tracked_window: 1 << 18,
+        max_pending_skips: 1024,
+        max_outstanding_acks: 1024,
+    },
+    sender: srt_runtime::arq::SenderBounds {
+        max_nak_seqs_per_packet: 1 << 16,
+        min_retransmit_interval: Duration::from_millis(20),
+    },
+};
+/// Capacity of an SRT connection's inbound-datagram channel.
+pub const SRT_RX_CHANNEL_CAPACITY: usize = 4096;
+/// Capacity of an SRT listener's unrouted-datagram queue.
+pub const SRT_UNROUTED_CHANNEL_CAPACITY: usize = 1024;
+
+/// The SRT handshake an SRT route of this crate advertises: 120 ms latency, a 1500-byte MTU and an
+/// 8192-packet flow window, with an unanswered handshake packet re-sent every 83.333 ms for up to 12
+/// retransmissions (about a 1 s connect budget).
+pub fn srt_handshake_config() -> srt_runtime::HandshakeConfig {
+    srt_runtime::HandshakeConfig::new(
+        DEFAULT_LATENCY,
+        1500,
+        8192,
+        Duration::from_micros(83_333),
+        12,
+    )
+}
+
 /// The RTSP session bounds `config` carries.
 pub const DEFAULT_RTSP_LIMITS: rtsp_runtime::RtspLimits = rtsp_runtime::RtspLimits {
     max_head_bytes: 64 * 1024,
@@ -473,6 +503,9 @@ pub fn srt_caller_config() -> SrtCallerConfig {
             DEFAULT_SRT_WRITE_TIMEOUT,
         ),
         cadence: DEFAULT_CADENCE,
+        mtu: 1500,
+        max_flow_window_size: 8192,
+        arq: SRT_ARQ_BOUNDS,
     })
 }
 

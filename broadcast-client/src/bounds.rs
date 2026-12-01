@@ -211,4 +211,10 @@ pub struct SrtTimings {
     pub timeouts: Timeouts,
     /// See [`crate::srt::SrtCallerConfig::cadence`].
     pub cadence: srt_runtime::link::LinkCadence,
+    /// See [`crate::srt::SrtCallerConfig::mtu`].
+    pub mtu: u32,
+    /// See [`crate::srt::SrtCallerConfig::max_flow_window_size`].
+    pub max_flow_window_size: u32,
+    /// See [`crate::srt::SrtCallerConfig::arq`].
+    pub arq: srt_runtime::arq::ArqBounds,
 }

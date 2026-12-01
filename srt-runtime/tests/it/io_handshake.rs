@@ -55,7 +55,7 @@ async fn recv_handshake(raw: &UdpSocket) -> (Vec<u8>, SocketAddr) {
 }
 
 fn listener_engine() -> ListenerHandshake {
-    ListenerHandshake::new(LISTENER_ID, LISTENER_COOKIE, HandshakeConfig::default())
+    ListenerHandshake::new(LISTENER_ID, LISTENER_COOKIE, crate::handshake_config())
 }
 
 /// Feed `datagram` to `engine` and return the datagram it wants sent, if any.
@@ -85,7 +85,7 @@ async fn a_lost_induction_is_retransmitted_within_a_second() {
     let addr = raw.local_addr().unwrap();
     let connect = tokio::spawn(SrtSocket::connect(
         addr,
-        SrtSocketConfig::new(HandshakeConfig::default(), crate::io_support::io_config()),
+        SrtSocketConfig::new(crate::handshake_config(), crate::io_support::io_config()),
     ));
 
     // The first INDUCTION is "lost": read it, answer nothing.
@@ -126,7 +126,7 @@ async fn a_duplicate_induction_response_does_not_abort_the_connect() {
     let addr = raw.local_addr().unwrap();
     let connect = tokio::spawn(SrtSocket::connect(
         addr,
-        SrtSocketConfig::new(HandshakeConfig::default(), crate::io_support::io_config()),
+        SrtSocketConfig::new(crate::handshake_config(), crate::io_support::io_config()),
     ));
 
     let (induction, src) = recv_from(&raw).await;
@@ -159,7 +159,7 @@ async fn stray_datagrams_do_not_abort_or_hijack_the_connect() {
     let addr = raw.local_addr().unwrap();
     let connect = tokio::spawn(SrtSocket::connect(
         addr,
-        SrtSocketConfig::new(HandshakeConfig::default(), crate::io_support::io_config()),
+        SrtSocketConfig::new(crate::handshake_config(), crate::io_support::io_config()),
     ));
 
     let (induction, src) = recv_from(&raw).await;
@@ -169,7 +169,7 @@ async fn stray_datagrams_do_not_abort_or_hijack_the_connect() {
     raw.send_to(&[0u8; 64], src).await.unwrap();
     // A well-formed INDUCTION response, but from the wrong address: if it
     // were believed the caller would move on to a CONCLUSION aimed at it.
-    let mut impostor_engine = ListenerHandshake::new(0x0666, 0x0666, HandshakeConfig::default());
+    let mut impostor_engine = ListenerHandshake::new(0x0666, 0x0666, crate::handshake_config());
     let fake = answer(&mut impostor_engine, &induction).expect("response");
     impostor.send_to(&fake, src).await.unwrap();
 
@@ -223,7 +223,7 @@ async fn a_peer_rejection_surfaces_its_reason() {
         let addr = raw.local_addr().unwrap();
         let connect = tokio::spawn(SrtSocket::connect(
             addr,
-            SrtSocketConfig::new(HandshakeConfig::default(), crate::io_support::io_config()),
+            SrtSocketConfig::new(crate::handshake_config(), crate::io_support::io_config()),
         ));
         let (induction, src) = recv_from(&raw).await;
         let (_, caller_id) = handshake_of(&induction);
@@ -244,7 +244,7 @@ async fn a_peer_rejection_surfaces_its_reason() {
 #[tokio::test]
 async fn a_silent_peer_times_out_with_a_typed_error() {
     let silent = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let config = HandshakeConfig::default()
+    let config = crate::handshake_config()
         .with_retransmit_after(Duration::from_millis(250))
         .with_max_retries(2);
     let err = tokio::time::timeout(
@@ -299,7 +299,7 @@ async fn raw_caller_up_to_conclusion(
 async fn a_repeated_conclusion_is_answered_after_the_connection_was_accepted() {
     let mut listener = SrtListener::bind(
         "127.0.0.1:0",
-        SrtSocketConfig::new(HandshakeConfig::default(), crate::io_support::io_config()),
+        SrtSocketConfig::new(crate::handshake_config(), crate::io_support::io_config()),
     )
     .await
     .unwrap();
@@ -316,7 +316,7 @@ async fn a_repeated_conclusion_is_answered_after_the_connection_was_accepted() {
 
     let caller_id = 0x0000_0777;
     let (raw, mut hs, conclusion) =
-        raw_caller_up_to_conclusion(listener_addr, HandshakeConfig::default(), caller_id).await;
+        raw_caller_up_to_conclusion(listener_addr, crate::handshake_config(), caller_id).await;
 
     // First CONCLUSION: the response comes back but the "network loses it" —
     // the caller engine is never fed it.
@@ -358,7 +358,7 @@ async fn a_repeated_conclusion_is_answered_after_the_connection_was_accepted() {
 async fn a_conclusion_with_another_socket_id_is_not_answered_from_memory() {
     let mut listener = SrtListener::bind(
         "127.0.0.1:0",
-        SrtSocketConfig::new(HandshakeConfig::default(), crate::io_support::io_config()),
+        SrtSocketConfig::new(crate::handshake_config(), crate::io_support::io_config()),
     )
     .await
     .unwrap();
@@ -373,7 +373,7 @@ async fn a_conclusion_with_another_socket_id_is_not_answered_from_memory() {
     });
 
     let (raw, _hs, conclusion) =
-        raw_caller_up_to_conclusion(listener_addr, HandshakeConfig::default(), 0x0000_0777).await;
+        raw_caller_up_to_conclusion(listener_addr, crate::handshake_config(), 0x0000_0777).await;
     raw.send_to(&conclusion, listener_addr).await.unwrap();
     let (_response, _) = recv_handshake(&raw).await;
     let _accepted = tokio::time::timeout(WAIT, accepted_rx.recv())
@@ -417,7 +417,7 @@ async fn dropping_a_socket_sends_the_peer_a_shutdown() {
     let addr = raw.local_addr().unwrap();
     let connect = tokio::spawn(SrtSocket::connect(
         addr,
-        SrtSocketConfig::new(HandshakeConfig::default(), crate::io_support::io_config()),
+        SrtSocketConfig::new(crate::handshake_config(), crate::io_support::io_config()),
     ));
     let (induction, src) = recv_from(&raw).await;
     let mut engine = listener_engine();
@@ -455,7 +455,7 @@ async fn dropping_a_socket_sends_the_peer_a_shutdown() {
 async fn connected_pair() -> (SrtSocket, SrtSocket) {
     let mut listener = SrtListener::bind(
         "127.0.0.1:0",
-        SrtSocketConfig::new(HandshakeConfig::default(), crate::io_support::io_config()),
+        SrtSocketConfig::new(crate::handshake_config(), crate::io_support::io_config()),
     )
     .await
     .unwrap();
@@ -463,7 +463,7 @@ async fn connected_pair() -> (SrtSocket, SrtSocket) {
     let accept = tokio::spawn(async move { listener.accept().await.map(|s| (listener, s)) });
     let caller = SrtSocket::connect(
         addr,
-        SrtSocketConfig::new(HandshakeConfig::default(), crate::io_support::io_config()),
+        SrtSocketConfig::new(crate::handshake_config(), crate::io_support::io_config()),
     )
     .await
     .expect("connect");
@@ -500,7 +500,7 @@ async fn a_caller_far_into_its_own_clock_is_delivered_promptly() {
     const CALLER_ISN: u32 = 4_242;
     let mut listener = SrtListener::bind(
         "127.0.0.1:0",
-        SrtSocketConfig::new(HandshakeConfig::default(), crate::io_support::io_config()),
+        SrtSocketConfig::new(crate::handshake_config(), crate::io_support::io_config()),
     )
     .await
     .unwrap();
@@ -514,7 +514,7 @@ async fn a_caller_far_into_its_own_clock_is_delivered_promptly() {
         }
     });
 
-    let config = HandshakeConfig::default().with_initial_seq_number(CALLER_ISN);
+    let config = crate::handshake_config().with_initial_seq_number(CALLER_ISN);
     let (raw, mut hs, mut conclusion) =
         raw_caller_up_to_conclusion(listener_addr, config, 0x0000_0999).await;
     // Stamp the CONCLUSION with the caller's (advanced) clock: `Timestamp`
@@ -563,8 +563,8 @@ async fn a_caller_far_into_its_own_clock_is_delivered_promptly() {
 async fn the_negotiated_latency_is_the_greater_of_both_sides() {
     const LONG_MS: u16 = 1_000;
     const AT_LEAST: Duration = Duration::from_millis(900);
-    let short = HandshakeConfig::default(); // 120 ms
-    let long = HandshakeConfig::default().with_latency(Duration::from_millis(u64::from(LONG_MS)));
+    let short = crate::handshake_config(); // 120 ms
+    let long = crate::handshake_config().with_latency(Duration::from_millis(u64::from(LONG_MS)));
 
     // Role 1: the Caller asks for a long latency; the accepted (Listener-role)
     // socket receives.
@@ -651,7 +651,7 @@ async fn raw_caller_connected(config: HandshakeConfig) -> (UdpSocket, SocketAddr
     }
     let mut listener = SrtListener::bind(
         "127.0.0.1:0",
-        SrtSocketConfig::new(HandshakeConfig::default(), crate::io_support::io_config()),
+        SrtSocketConfig::new(crate::handshake_config(), crate::io_support::io_config()),
     )
     .await
     .unwrap();
@@ -736,7 +736,7 @@ async fn nak_datagrams_fit_the_peers_smaller_mtu() {
     const PEER_MTU: usize = 576;
     const IP_UDP: usize = 28;
     let (raw, listener_addr, id, _keep) = raw_caller_connected(
-        HandshakeConfig::default()
+        crate::handshake_config()
             .with_mtu(u32::try_from(PEER_MTU).unwrap())
             .with_initial_seq_number(ISN),
     )
@@ -772,7 +772,7 @@ async fn the_peers_smaller_flow_window_bounds_what_is_tracked() {
     }
     const ISN: u32 = 2_000;
     let (raw, listener_addr, id, _keep) = raw_caller_connected(
-        HandshakeConfig::default()
+        crate::handshake_config()
             .with_max_flow_window_size(64)
             .with_initial_seq_number(ISN),
     )
@@ -798,7 +798,7 @@ async fn the_caller_stamps_the_time_since_it_started_on_its_conclusion() {
     let addr = raw.local_addr().unwrap();
     let connect = tokio::spawn(SrtSocket::connect(
         addr,
-        SrtSocketConfig::new(HandshakeConfig::default(), crate::io_support::io_config()),
+        SrtSocketConfig::new(crate::handshake_config(), crate::io_support::io_config()),
     ));
 
     let (induction, src) = recv_from(&raw).await;

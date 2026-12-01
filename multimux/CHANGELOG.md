@@ -4,7 +4,7 @@
 
 ### Breaking
 
-- RTMP, reconnect and FLV numbers live in `client_defaults` (`RTMP_CHUNK_LIMITS`, `RTMP_AMF0_LIMITS`, `RTMP_MAX_COMMAND_LEN`, `RTMP_MAX_FAILED_PUBLISH_ATTEMPTS`, `RTMP_CHUNK_SIZE`, `RTMP_WINDOW_ACK_SIZE`, `RTMP_PEER_BANDWIDTH`, `RTMP_PLAY_BUFFER`, `rtmp_server_session_config()`, `rtmp_client_session_config()`, `RTMP_PLAY_BOUNDS`) with today's values, so behaviour and config files are unchanged; the pull sessions' buffering configuration (`ControllerConfig`, queue and track caps 16) is built in `client_defaults` instead of `Default`; `default_push_reconnect()` states `RetryLimit::Forever` explicitly.
+- RTMP, reconnect and FLV numbers live in `client_defaults` (`RTMP_CHUNK_LIMITS`, `RTMP_AMF0_LIMITS`, `RTMP_MAX_COMMAND_LEN`, `RTMP_MAX_FAILED_PUBLISH_ATTEMPTS`, `RTMP_CHUNK_SIZE`, `RTMP_WINDOW_ACK_SIZE`, `RTMP_PEER_BANDWIDTH`, `RTMP_PLAY_BUFFER`, `rtmp_server_session_config()`, `rtmp_client_session_config()`, `RTMP_PLAY_BOUNDS`) with today's values, so behaviour and config files are unchanged; the SRT handshake, ARQ bounds and channel capacities are `client_defaults::{srt_handshake_config, SRT_ARQ_BOUNDS, SRT_RX_CHANNEL_CAPACITY, SRT_UNROUTED_CHANNEL_CAPACITY}`; the pull sessions' buffering configuration (`ControllerConfig`, queue and track caps 16) is built in `client_defaults` instead of `Default`; `default_push_reconnect()` states `RetryLimit::Forever` explicitly.
 
 ### Breaking
 

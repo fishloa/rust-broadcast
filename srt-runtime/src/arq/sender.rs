@@ -37,22 +37,21 @@ use crate::packet::{
 use super::rtt::RttEstimator;
 use super::{seq, timestamp_to_wire_us};
 
-/// A NAK loss-list range is a compact wire encoding (Appendix A), but
-/// nothing stops a malformed/adversarial range from declaring billions of
-/// entries. [`Sender::on_nak`] never expands a range: it intersects it with
-/// the (small) send buffer, so the work per range is bounded by what is
-/// actually buffered. This is not a `private/specs-verified/rules/srt-arq.md` rule — it is a
-/// further safety cap on how many buffered packets one NAK datagram may mark
-/// for retransmission, bounding the work a single (possibly spoofed) NAK can
-/// cause.
-const MAX_NAK_SEQS_PER_PACKET: usize = 1 << 16;
-
-/// Shortest interval between two retransmissions of the same sequence number
-/// (#2819), the same implementation-policy value `rist-runtime` uses for its
-/// own sender. `draft-sharabayko-srt-01` does not state one; without it a peer
-/// re-sending one NAK back to back could keep every buffered packet in the
-/// driver's outbound queue forever.
-const MIN_RETRANSMIT_INTERVAL: Duration = Duration::from_millis(20);
+/// The bounds an ARQ [`Sender`] holds a peer to, all chosen by the caller: the crate supplies none
+/// of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SenderBounds {
+    /// A NAK loss-list range is a compact wire encoding (Appendix A), but nothing stops a
+    /// malformed or adversarial range from declaring billions of entries. [`Sender::on_nak`]
+    /// never expands a range: it intersects it with the (small) send buffer. This is the further
+    /// cap on how many buffered packets one NAK datagram may mark for retransmission, bounding
+    /// the work a single (possibly spoofed) NAK can cause.
+    pub max_nak_seqs_per_packet: usize,
+    /// Shortest interval between two retransmissions of the same sequence number (#2819).
+    /// `draft-sharabayko-srt-01` states none; without one a peer re-sending a NAK back to back
+    /// could keep every buffered packet in the driver's outbound queue forever.
+    pub min_retransmit_interval: Duration,
+}
 
 /// Divisor taking the midpoint of a bisection range.
 const BISECTION_DIVISOR: usize = 2;
@@ -79,7 +78,7 @@ struct SentPacket {
     queued_retransmit: bool,
     /// When this packet was last handed out for retransmission, so one
     /// sequence number cannot be retransmitted faster than
-    /// [`MIN_RETRANSMIT_INTERVAL`].
+    /// [`SenderBounds::min_retransmit_interval`].
     last_retransmit_at: Option<Instant>,
 }
 
@@ -99,18 +98,20 @@ pub struct Sender {
     /// deterministic evidence that a NAK costs `O(log buffer)` per entry plus
     /// the buffered packets it really names, never `O(buffer × range)`.
     lookup_steps: u64,
+    bounds: SenderBounds,
 }
 
 impl Sender {
     /// A fresh sender addressing `dest_socket_id` (the peer's SRT Socket ID,
-    /// carried in every packet header, §3).
-    pub fn new(dest_socket_id: u32) -> Self {
+    /// carried in every packet header, §3), held to the caller's `bounds`.
+    pub fn new(dest_socket_id: u32, bounds: SenderBounds) -> Self {
         Sender {
             dest_socket_id,
             buffer: VecDeque::new(),
             pending_retransmit: BTreeSet::new(),
             rtt: RttEstimator::new(),
             lookup_steps: 0,
+            bounds,
         }
     }
 
@@ -280,11 +281,11 @@ impl Sender {
     ///
     /// Each entry is resolved against the send buffer by binary search, and a
     /// range is intersected with the buffered window rather than expanded, so
-    /// the work is bounded by the buffer and by `MAX_NAK_SEQS_PER_PACKET`
+    /// the work is bounded by the buffer and by `SenderBounds::max_nak_seqs_per_packet`
     /// no matter what range a (possibly spoofed) NAK declares. A range whose
     /// end precedes its start is malformed and ignored.
     pub fn on_nak(&mut self, nak: &NakPacket) {
-        let mut budget = MAX_NAK_SEQS_PER_PACKET;
+        let mut budget = self.bounds.max_nak_seqs_per_packet;
         for &entry in &nak.entries {
             if budget == 0 {
                 break;
@@ -325,7 +326,7 @@ impl Sender {
     ///
     /// A sequence number already queued in the caller's outbound queue
     /// ([`Self::on_retransmit_sent`] clears it once the datagram leaves) or
-    /// retransmitted less than `MIN_RETRANSMIT_INTERVAL` ago stays pending:
+    /// retransmitted less than `SenderBounds::min_retransmit_interval` ago stays pending:
     /// a peer re-sending the same NAK cannot queue a second copy (#2819).
     pub fn tick(&mut self, now: Instant) -> Vec<(u32, Vec<u8>)> {
         let mut seqs: Vec<u32> = core::mem::take(&mut self.pending_retransmit)
@@ -346,7 +347,7 @@ impl Sender {
             let sent = &mut self.buffer[idx];
             let rate_limited = sent
                 .last_retransmit_at
-                .is_some_and(|last| now.saturating_sub(last) < MIN_RETRANSMIT_INTERVAL);
+                .is_some_and(|last| now.saturating_sub(last) < self.bounds.min_retransmit_interval);
             if sent.queued_retransmit || rate_limited {
                 still_pending.insert(seq);
                 continue;
@@ -453,6 +454,13 @@ impl Sender {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const MAX_NAK_SEQS_PER_PACKET: usize = 1 << 16;
+    const MIN_RETRANSMIT_INTERVAL: Duration = Duration::from_millis(20);
+    const TEST_BOUNDS: SenderBounds = SenderBounds {
+        max_nak_seqs_per_packet: MAX_NAK_SEQS_PER_PACKET,
+        min_retransmit_interval: MIN_RETRANSMIT_INTERVAL,
+    };
     use crate::error::Error;
     use crate::packet::SEQ_NUMBER_MASK;
     use crate::packet::data::MESSAGE_NUMBER_MASK;
@@ -478,7 +486,7 @@ mod tests {
 
     #[test]
     fn on_data_buffers_and_returns_wire_bytes() {
-        let mut s = Sender::new(PEER);
+        let mut s = Sender::new(PEER, TEST_BOUNDS);
         let bytes = s.on_data(5, 5, b"hello", Instant::from_millis(1)).unwrap();
         assert_eq!(s.buffered_count(), 1);
         let dp = DataPacket::parse(&bytes).unwrap();
@@ -489,7 +497,7 @@ mod tests {
 
     #[test]
     fn nak_then_tick_retransmits_with_r_flag_set() {
-        let mut s = Sender::new(PEER);
+        let mut s = Sender::new(PEER, TEST_BOUNDS);
         s.on_data(0, 0, b"a", Instant::ZERO).unwrap();
         s.on_data(1, 1, b"b", Instant::ZERO).unwrap();
 
@@ -510,11 +518,11 @@ mod tests {
 
     /// #2819: a sequence number whose retransmission is already queued is
     /// never queued twice, and one already retransmitted is rate-limited to
-    /// one emission per `MIN_RETRANSMIT_INTERVAL`; both stay pending rather
+    /// one emission per `SenderBounds::min_retransmit_interval`; both stay pending rather
     /// than disappearing, so a later tick still sends them.
     #[test]
     fn a_queued_retransmit_is_not_queued_twice_and_is_rate_limited() {
-        let mut s = Sender::new(PEER);
+        let mut s = Sender::new(PEER, TEST_BOUNDS);
         s.on_data(0, 1, b"a", Instant::ZERO).unwrap();
 
         feed_nak(&mut s, &[LossListEntry::Single(sn(0))]);
@@ -545,7 +553,7 @@ mod tests {
 
     #[test]
     fn nak_for_unbuffered_seq_is_ignored() {
-        let mut s = Sender::new(PEER);
+        let mut s = Sender::new(PEER, TEST_BOUNDS);
         s.on_data(0, 0, b"a", Instant::ZERO).unwrap();
         let raw = nak_bytes(&[LossListEntry::Single(sn(99))]);
         let ControlPacket::Nak(nak) = ControlPacket::parse(&raw).unwrap() else {
@@ -558,7 +566,7 @@ mod tests {
 
     #[test]
     fn full_ack_frees_buffer_and_updates_rtt_and_replies_ackack() {
-        let mut s = Sender::new(PEER);
+        let mut s = Sender::new(PEER, TEST_BOUNDS);
         s.on_data(0, 0, b"a", Instant::ZERO).unwrap();
         s.on_data(1, 1, b"b", Instant::ZERO).unwrap();
         s.on_data(2, 2, b"c", Instant::ZERO).unwrap();
@@ -592,7 +600,7 @@ mod tests {
 
     #[test]
     fn light_ack_does_not_trigger_ackack() {
-        let mut s = Sender::new(PEER);
+        let mut s = Sender::new(PEER, TEST_BOUNDS);
         s.on_data(0, 0, b"a", Instant::ZERO).unwrap();
         let ack = AckPacket {
             ack_number: AckNumber::ZERO,
@@ -626,7 +634,7 @@ mod tests {
     fn nak_with_huge_ranges_does_bounded_buffer_work() {
         const BUFFERED: u32 = 10_000;
         const RANGES: usize = 180;
-        let mut s = Sender::new(PEER);
+        let mut s = Sender::new(PEER, TEST_BOUNDS);
         for q in 0..BUFFERED {
             s.on_data(q, q, b"x", Instant::ZERO).unwrap();
         }
@@ -647,7 +655,7 @@ mod tests {
     /// r08-SRT-W1: a single NAK entry costs a logarithmic lookup, not a scan.
     #[test]
     fn single_nak_entry_lookup_is_logarithmic() {
-        let mut s = Sender::new(PEER);
+        let mut s = Sender::new(PEER, TEST_BOUNDS);
         for q in 0..8192u32 {
             s.on_data(q, q, b"x", Instant::ZERO).unwrap();
         }
@@ -673,7 +681,7 @@ mod tests {
     #[test]
     fn nak_range_across_the_sequence_wrap_retransmits_in_circular_order() {
         const MAX: u32 = crate::packet::SEQ_NUMBER_MASK;
-        let mut s = Sender::new(PEER);
+        let mut s = Sender::new(PEER, TEST_BOUNDS);
         for q in [MAX - 2, MAX - 1, MAX, 0, 1, 2] {
             s.on_data(q, 1, b"x", Instant::ZERO).unwrap();
         }
@@ -686,7 +694,7 @@ mod tests {
     /// A range whose end precedes its start is malformed and names nothing.
     #[test]
     fn malformed_nak_range_names_nothing() {
-        let mut s = Sender::new(PEER);
+        let mut s = Sender::new(PEER, TEST_BOUNDS);
         for q in 0..20u32 {
             s.on_data(q, q, b"x", Instant::ZERO).unwrap();
         }
@@ -702,7 +710,7 @@ mod tests {
     /// the whole buffer to do it).
     #[test]
     fn ack_purges_only_freed_seqs_from_the_retransmit_queue() {
-        let mut s = Sender::new(PEER);
+        let mut s = Sender::new(PEER, TEST_BOUNDS);
         for q in 0..6u32 {
             s.on_data(q, q, b"x", Instant::ZERO).unwrap();
         }
@@ -723,12 +731,12 @@ mod tests {
         assert_eq!(seqs, alloc::vec![3, 4]);
     }
 
-    /// One NAK may name at most `MAX_NAK_SEQS_PER_PACKET` buffered packets:
+    /// One NAK may name at most `SenderBounds::max_nak_seqs_per_packet` buffered packets:
     /// the per-NAK work budget, decremented per single entry, runs out before
     /// the (unbounded) loss list does.
     #[test]
     fn on_nak_stops_at_the_per_packet_work_budget() {
-        let mut s = Sender::new(PEER);
+        let mut s = Sender::new(PEER, TEST_BOUNDS);
         let total = MAX_NAK_SEQS_PER_PACKET + 1000;
         for q in 0..u32::try_from(total).expect("fits") {
             s.on_data(q, q, b"x", Instant::ZERO).unwrap();
@@ -748,7 +756,7 @@ mod tests {
     /// buffered), the widest legal values are fine.
     #[test]
     fn on_data_rejects_values_wider_than_their_wire_fields() {
-        let mut s = Sender::new(PEER);
+        let mut s = Sender::new(PEER, TEST_BOUNDS);
         assert!(matches!(
             s.on_data(SEQ_NUMBER_MASK + 1, 0, b"x", Instant::ZERO),
             Err(Error::FieldOverflow(e)) if e.max == u64::from(SEQ_NUMBER_MASK)

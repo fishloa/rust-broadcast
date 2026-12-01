@@ -340,6 +340,19 @@ pub fn srt_caller_config() -> SrtCallerConfig {
             Duration::from_secs(10),
         ),
         cadence: DEFAULT_CADENCE,
+        mtu: 1500,
+        max_flow_window_size: 8192,
+        arq: srt_runtime::arq::ArqBounds {
+            receiver: srt_runtime::arq::ReceiverBounds {
+                max_tracked_window: 1 << 18,
+                max_pending_skips: 1024,
+                max_outstanding_acks: 1024,
+            },
+            sender: srt_runtime::arq::SenderBounds {
+                max_nak_seqs_per_packet: 1 << 16,
+                min_retransmit_interval: Duration::from_millis(20),
+            },
+        },
     })
 }
 
@@ -426,4 +439,18 @@ pub fn controller_config() -> buffering_runtime::ControllerConfig {
         16,
     )
     .expect("a valid buffering configuration")
+}
+
+pub fn srt_arq_bounds() -> srt_runtime::arq::ArqBounds {
+    srt_runtime::arq::ArqBounds {
+        receiver: srt_runtime::arq::ReceiverBounds {
+            max_tracked_window: 1 << 18,
+            max_pending_skips: 1024,
+            max_outstanding_acks: 1024,
+        },
+        sender: srt_runtime::arq::SenderBounds {
+            max_nak_seqs_per_packet: 1 << 16,
+            min_retransmit_interval: Duration::from_millis(20),
+        },
+    }
 }

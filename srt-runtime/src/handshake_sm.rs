@@ -542,22 +542,9 @@ impl HandshakeConfig {
     }
 }
 
-/// Default [`HandshakeConfig::max_retries`]: twelve retransmissions at the
-/// adapter's 250 ms retransmit period is libsrt's 3 s connect timeout
-/// (`SRTO_CONNTIMEO`) — the previous 5 gave up after 1.25 s of a 250 ms
-/// retransmit period.
-pub const DEFAULT_MAX_RETRIES: u32 = 12;
-
-/// Default [`HandshakeConfig::retransmit_after`]: the adapter's 250 ms
-/// handshake retransmit period divided by the three ticks it used to count.
-pub const DEFAULT_RETRANSMIT_AFTER: Duration = Duration::from_micros(83_333);
-
-/// Default negotiated handshake parameters (§4.3.2): proposed latency, MTU,
-/// flow-control window and the SRT version this crate announces.
-const DEFAULT_LATENCY: Duration = Duration::from_millis(120);
-const DEFAULT_MTU: u32 = 1500;
-const DEFAULT_FLOW_WINDOW: u32 = 8192;
-const DEFAULT_SRT_VERSION: u32 = 0x0105_0000;
+/// The `SRT Version` this crate announces in its Handshake Extension Message (§3.2.1.1,
+/// `major * 0x10000 + minor * 0x100 + patch`): 1.5.0, the protocol revision it implements.
+const SRT_VERSION: u32 = 0x0105_0000;
 
 /// Words in an IPv4 address as the handshake carries it (§3.2.1).
 pub const IPV4_ADDR_WORDS: usize = 4;
@@ -575,14 +562,25 @@ const LISTENER_TIME_BUCKET_OFFSET: usize = 9;
 /// Bits a `u128` secret's halves are split at.
 const SECRET_SPLIT_SHIFT: u32 = 64;
 
-impl Default for HandshakeConfig {
-    fn default() -> Self {
+impl HandshakeConfig {
+    /// A configuration advertising `latency`, `mtu` and `max_flow_window_size`, retransmitting
+    /// an unanswered handshake packet every `retransmit_after` and giving up after
+    /// `max_retries` retransmissions. Every number is the caller's: the crate supplies none.
+    /// The rest starts as this crate's feature set with no stream id, group or encryption.
+    #[must_use]
+    pub fn new(
+        latency: Duration,
+        mtu: u32,
+        max_flow_window_size: u32,
+        retransmit_after: Duration,
+        max_retries: u32,
+    ) -> Self {
         HandshakeConfig {
-            latency: DEFAULT_LATENCY,
-            mtu: DEFAULT_MTU,
-            max_flow_window_size: DEFAULT_FLOW_WINDOW,
+            latency,
+            mtu,
+            max_flow_window_size,
             initial_seq_number: 0,
-            srt_version: DEFAULT_SRT_VERSION,
+            srt_version: SRT_VERSION,
             flags: HandshakeExtensionMessageFlags(
                 crate::packet::handshake::HS_MSG_FLAG_TSBPDSND
                     | crate::packet::handshake::HS_MSG_FLAG_TSBPDRCV
@@ -595,8 +593,8 @@ impl Default for HandshakeConfig {
             stream_id: None,
             group: None,
             local_ip: [0, 0, 0, 0],
-            retransmit_after: DEFAULT_RETRANSMIT_AFTER,
-            max_retries: DEFAULT_MAX_RETRIES,
+            retransmit_after,
+            max_retries,
             #[cfg(feature = "crypto")]
             crypto: None,
         }
@@ -1679,5 +1677,18 @@ mod tests {
             derive_listener_ids(7, 9, a),
             derive_listener_ids(7, 9, low_differs)
         );
+    }
+}
+
+#[cfg(test)]
+impl Default for HandshakeConfig {
+    fn default() -> Self {
+        HandshakeConfig::new(
+            Duration::from_millis(120),
+            1500,
+            8192,
+            Duration::from_micros(83_333),
+            12,
+        )
     }
 }

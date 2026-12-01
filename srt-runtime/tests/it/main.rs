@@ -36,6 +36,28 @@ mod tsbpd_delivery;
 #[cfg(feature = "std")]
 mod url_table;
 
+pub fn handshake_config() -> srt_runtime::handshake_sm::HandshakeConfig {
+    srt_runtime::handshake_sm::HandshakeConfig::new(
+        std::time::Duration::from_millis(120),
+        1500,
+        8192,
+        std::time::Duration::from_micros(83_333),
+        12,
+    )
+}
+
+pub const ARQ_BOUNDS: srt_runtime::arq::ArqBounds = srt_runtime::arq::ArqBounds {
+    receiver: srt_runtime::arq::ReceiverBounds {
+        max_tracked_window: 1 << 18,
+        max_pending_skips: 1024,
+        max_outstanding_acks: 1024,
+    },
+    sender: srt_runtime::arq::SenderBounds {
+        max_nak_seqs_per_packet: 1 << 16,
+        min_retransmit_interval: std::time::Duration::from_millis(20),
+    },
+};
+
 /// A default handshake that does not advertise TLPKTDROP, for tests whose
 /// contract is that every loss is recovered by retransmission. Advertising it
 /// licenses a receiver to skip a gap once its latency passes and, per libsrt
@@ -47,7 +69,7 @@ mod url_table;
 fn without_tlpktdrop() -> srt_runtime::handshake_sm::HandshakeConfig {
     use srt_runtime::packet::HandshakeExtensionMessageFlags;
     use srt_runtime::packet::handshake::HS_MSG_FLAG_TLPKTDROP;
-    let config = srt_runtime::handshake_sm::HandshakeConfig::default();
+    let config = handshake_config();
     let flags = HandshakeExtensionMessageFlags(config.flags.0 & !HS_MSG_FLAG_TLPKTDROP);
     config.with_flags(flags)
 }
@@ -82,13 +104,18 @@ mod io_support {
     };
 
     pub fn io_config() -> IoConfig {
-        IoConfig::new(1500, SRT_TIMEOUTS, CADENCE, LISTENER)
+        IoConfig::new(
+            1500,
+            SRT_TIMEOUTS,
+            CADENCE,
+            LISTENER,
+            crate::ARQ_BOUNDS,
+            4096,
+            1024,
+        )
     }
 
     pub fn socket_config() -> SrtSocketConfig {
-        SrtSocketConfig::new(
-            srt_runtime::handshake_sm::HandshakeConfig::default(),
-            io_config(),
-        )
+        SrtSocketConfig::new(crate::handshake_config(), io_config())
     }
 }

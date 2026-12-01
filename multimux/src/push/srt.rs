@@ -17,12 +17,20 @@ use srt_runtime::url::{SrtMode, UrlRejection};
 
 /// Per-connection configuration for the SRT push transport — the SRT
 /// handshake config dialed out with (latency, MTU, …).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct SrtTransportConfig {
     /// The SRT handshake configuration used for
     /// [`SrtSocket::connect`](srt_runtime::io::SrtSocket::connect).
     pub srt_config: HandshakeConfig,
+}
+
+impl Default for SrtTransportConfig {
+    fn default() -> Self {
+        Self {
+            srt_config: crate::client_defaults::srt_handshake_config(),
+        }
+    }
 }
 
 impl SrtTransportConfig {
@@ -266,7 +274,10 @@ mod tests {
         let listener_addr = "127.0.0.1:0".parse::<std::net::SocketAddr>().unwrap();
         let mut listener = SrtListener::bind(
             listener_addr,
-            SrtSocketConfig::new(HandshakeConfig::default(), crate::source::srt::io_config()),
+            SrtSocketConfig::new(
+                crate::client_defaults::srt_handshake_config(),
+                crate::source::srt::io_config(),
+            ),
         )
         .await
         .expect("bind");
@@ -335,7 +346,8 @@ mod tests {
     /// The builder keeps the handshake it is given, not the default.
     #[test]
     fn with_srt_config_keeps_the_supplied_handshake() {
-        let handshake = HandshakeConfig::default().with_latency(Duration::from_millis(250));
+        let handshake =
+            crate::client_defaults::srt_handshake_config().with_latency(Duration::from_millis(250));
         let cfg = SrtTransportConfig::default().with_srt_config(handshake.clone());
         assert_eq!(cfg.srt_config.latency, Duration::from_millis(250));
         assert_eq!(cfg.srt_config, handshake);
@@ -414,7 +426,10 @@ mod tests {
             "127.0.0.1:0"
                 .parse::<std::net::SocketAddr>()
                 .expect("loopback addr"),
-            SrtSocketConfig::new(HandshakeConfig::default(), crate::source::srt::io_config()),
+            SrtSocketConfig::new(
+                crate::client_defaults::srt_handshake_config(),
+                crate::source::srt::io_config(),
+            ),
         )
         .await
         .expect("bind");
