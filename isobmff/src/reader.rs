@@ -43,7 +43,7 @@ use crate::box_types::{
 };
 use crate::cenc::{SampleEncryptionGroupEntry, TrackEncryptionBox, sinf_of_sample_entry};
 use crate::error::{Error, Result};
-use crate::frag_offsets::{DataLocation, MdatRange, sample_ranges_in_run_located};
+use crate::frag_offsets::{MdatRange, sample_ranges_in_run_located};
 use crate::init_segment::{
     MediaBox, MovieBox, SampleEntryVariant, StblChild, TRAK, TrackBox, TrackExtendsBox,
     sample_entry_variant,
@@ -425,10 +425,10 @@ fn track_data_references(
 /// `None` when its body is too short to hold them, so it cannot say its data
 /// is in this file.
 fn other_entry_flags(entry: &crate::box_support::OpaqueBox) -> Option<u32> {
-    entry
-        .data
-        .get(..core::mem::size_of::<u32>())
-        .map(|bytes| u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) & 0x00FF_FFFF)
+    broadcast_core::wire::Reader::at(&entry.data, 0)
+        .u32("data entry flags")
+        .ok()
+        .map(|word| word & crate::box_types::FULLBOX_FLAGS_MASK)
 }
 
 /// Whether any of a track's sample entries names a data entry of a type this
@@ -3902,15 +3902,12 @@ impl Reader {
                         .map(|trex| trex.default_sample_description_index)
                 })
                 .unwrap_or(DEFAULT_DESCRIPTION_INDEX);
-            let location = match data_reference_location(
+            let external = data_reference_location(
                 self.sample_references
                     .get(index)
                     .map_or(&[][..], alloc::vec::Vec::as_slice),
                 description_index,
-            ) {
-                SampleLocation::External => DataLocation::External,
-                _ => DataLocation::ThisFile,
-            };
+            ) == SampleLocation::External;
             let (ranges, cut) = sample_ranges_in_run_located(
                 state.offset,
                 moof,
@@ -3918,7 +3915,7 @@ impl Reader {
                 mdats,
                 budget,
                 &mut copied_bytes,
-                location,
+                external,
             )?;
             if cut && !partial {
                 return Err(Error::InvalidInput(

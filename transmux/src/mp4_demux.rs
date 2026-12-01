@@ -853,7 +853,7 @@ impl Mp4Demux {
                         iv: Bytes::new(),
                         subsamples: Vec::new(),
                         key_group: sref.encryption_group.clone(),
-                        multi_key: None,
+                        keyed_entry: None,
                     }))
                 }
                 None => None,

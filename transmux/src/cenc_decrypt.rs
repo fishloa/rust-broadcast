@@ -445,7 +445,7 @@ fn decrypt_multi_key(
     let info = sample
         .protection
         .as_ref()
-        .and_then(|protection| protection.multi_key.clone())
+        .and_then(|protection| protection.keyed_entry.clone())
         .ok_or(Error::CencMissingSampleProtection { track })?;
     let seig_keys = group.keys();
     let mut wanted: BTreeSet<u16> = BTreeSet::new();
@@ -649,7 +649,7 @@ mod tests {
             iv,
             subsamples: subs,
             key_group: None,
-            multi_key: None,
+            keyed_entry: None,
         }));
         sample
     }
@@ -744,7 +744,7 @@ mod tests {
             iv: Bytes::from(alloc::vec![0u8; 16]),
             subsamples: Vec::new(),
             key_group: None,
-            multi_key: None,
+            keyed_entry: None,
         }));
         let err = stage
             .feed(sample_of(TrackId::new(7), sample), Instant::ZERO)

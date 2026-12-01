@@ -450,7 +450,7 @@ pub enum Error {
         /// The track whose sample names the key.
         track: TrackId,
         /// The key identifier no key was supplied for.
-        kid: [u8; 16],
+        kid: [u8; isobmff::cenc::KEY_LEN],
     },
 
     /// A sample of a key-rotating track (it names a `seig` group) reached a
