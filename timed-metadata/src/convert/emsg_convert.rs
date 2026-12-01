@@ -104,7 +104,8 @@ fn movie_timeline_t(emsg: &EmsgBox<'_>, timing: &SegmentTiming) -> Result<u64> {
 }
 
 /// Validate that the emsg timescale matches the SegmentTiming timescale.
-fn validate_timescale(emsg: Timescale, timing: Timescale) -> Result<()> {
+fn validate_timescale(emsg: Option<Timescale>, timing: Timescale) -> Result<()> {
+    let emsg = emsg.ok_or(Error::EmsgZeroTimescale)?;
     if emsg != timing {
         return Err(Error::EmsgTimescaleMismatch { emsg, timing });
     }
@@ -125,7 +126,7 @@ mod tests {
             flags: isobmff::emsg::EMSG_FLAGS,
             scheme_id_uri: "urn:scte:scte35:2013:bin",
             value: "1",
-            timescale: timescale(90_000),
+            timescale: Some(timescale(90_000)),
             presentation_time: PresentationTime::Delta(1),
             event_duration: 0,
             id: 1,
@@ -152,7 +153,7 @@ mod tests {
             flags: isobmff::emsg::EMSG_FLAGS,
             scheme_id_uri: "urn:scte:scte35:2013:bin",
             value: "1",
-            timescale: timescale(90_000),
+            timescale: Some(timescale(90_000)),
             presentation_time: PresentationTime::Delta(0),
             event_duration: 2_160_000,
             id: 1,
@@ -175,7 +176,7 @@ mod tests {
             flags: isobmff::emsg::EMSG_FLAGS,
             scheme_id_uri: "urn:scte:scte35:2013:bin",
             value: "2",
-            timescale: timescale(90_000),
+            timescale: Some(timescale(90_000)),
             presentation_time: PresentationTime::Absolute(1_000_000),
             event_duration: 0,
             id: 42,
@@ -198,7 +199,7 @@ mod tests {
             flags: isobmff::emsg::EMSG_FLAGS,
             scheme_id_uri: "urn:scte:scte35:2013:bin",
             value: "",
-            timescale: timescale(90_000),
+            timescale: Some(timescale(90_000)),
             presentation_time: PresentationTime::Delta(0),
             event_duration: 0,
             id: 0,
@@ -225,7 +226,7 @@ mod tests {
             flags: isobmff::emsg::EMSG_FLAGS,
             scheme_id_uri: "urn:scte:scte35:2013:bin",
             value: "",
-            timescale: timescale(90_000),
+            timescale: Some(timescale(90_000)),
             presentation_time: PresentationTime::Delta(10),
             event_duration: 0,
             id: 0,

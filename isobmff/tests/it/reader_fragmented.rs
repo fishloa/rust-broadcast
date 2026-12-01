@@ -1335,6 +1335,148 @@ fn a_sidx_cut_in_its_last_reference_is_reported_and_every_sample_still_plays() {
     );
 }
 
+/// A `sidx` whose `timescale` is 0 (#4318 item 8) parses, carries the 0 and
+/// writes it back; the reader, whose users need a time scale, reports it and
+/// plays every sample the intact file plays; strict refuses it.
+#[test]
+fn a_zero_timescale_sidx_is_carried_reported_and_does_not_stop_the_samples() {
+    const TIMESCALE_OFFSET: usize = 16;
+    let bytes = test_fixtures::read("dash/ondemand-sidx/v_dashinit.mp4");
+    let sidx = isobmff::BoxIter::clamped(&bytes)
+        .filter_map(|b| b.ok())
+        .find(|b| b.header.box_type.is(b"sidx"))
+        .expect("the fixture carries a sidx");
+    let start = sidx.start;
+    let mut zeroed = bytes.clone();
+    zeroed[start + TIMESCALE_OFFSET..start + TIMESCALE_OFFSET + 4].fill(0);
+    let index = SegmentIndexBox::parse(&zeroed[start..start + sidx.bytes.len()])
+        .expect("a zero timescale parses");
+    assert_eq!((index.timescale, index.raw_timescale()), (None, 0));
+    assert_eq!(
+        broadcast_core::Serialize::try_to_bytes(&index).expect("write"),
+        &zeroed[start..start + sidx.bytes.len()]
+    );
+
+    let whole = drive(&bytes, config(&bytes, SampleOrder::File)).expect("intact drive");
+    let strict = config(&zeroed, SampleOrder::File).with_mode(Mode::Strict);
+    assert!(drive(&zeroed, strict).is_err(), "strict refuses it");
+    let lenient =
+        drive(&zeroed, config(&zeroed, SampleOrder::File)).expect("best effort reads past it");
+    assert!(
+        lenient
+            .damages
+            .iter()
+            .any(|damage| damage.fourcc() == Some(*b"sidx")),
+        "the zero-timescale sidx is reported: {:?}",
+        lenient.damages
+    );
+    assert_eq!(lenient.samples.len(), whole.samples.len());
+}
+
+/// #4318 item 3: a fragmented track whose sample entry names a `url ` data
+/// reference without the self-contained flag has its fragment samples yielded
+/// as external, with the run's own offsets, never checked against this file's
+/// `mdat` payloads, and the track reported once. Cutting the file after the
+/// first `moof` (no `mdat` at all) must not turn that fragment into damage.
+#[test]
+fn fragment_samples_of_an_external_data_reference_are_external_and_unchecked() {
+    let bytes = test_fixtures::read("dash/ondemand-sidx/v_dashinit.mp4");
+    let url = bytes
+        .windows(4)
+        .position(|window| window == b"url ")
+        .expect("the fixture's dref holds a url entry");
+    let flags_at = url + 4 + 3;
+    assert_eq!(bytes[flags_at], 1, "self-contained");
+    let mut external = bytes.clone();
+    external[flags_at] = 0;
+
+    let whole = drive(&bytes, config(&bytes, SampleOrder::File)).expect("intact drive");
+    let moved = drive(&external, config(&external, SampleOrder::File)).expect("external drive");
+    assert!(!moved.samples.is_empty());
+    assert_eq!(moved.samples.len(), whole.samples.len());
+    assert!(
+        moved
+            .samples
+            .iter()
+            .all(|sample| sample.location == isobmff::sample_table::SampleLocation::External)
+    );
+    assert!(moved.samples.iter().zip(&whole.samples).all(|(a, b)| (
+        a.offset,
+        a.size,
+        a.decode_time
+    ) == (
+        b.offset,
+        b.size,
+        b.decode_time
+    )));
+    let reports = moved
+        .damages
+        .iter()
+        .filter(|damage| damage.what() == "external-data-reference")
+        .count();
+    assert_eq!(reports, 1, "reported once: {:?}", moved.damages);
+    assert_eq!(moved.damages.len(), 1, "nothing else: {:?}", moved.damages);
+
+    let first_moof = isobmff::BoxIter::clamped(&external)
+        .filter_map(|b| b.ok())
+        .find(|b| b.header.box_type.is(b"moof"))
+        .expect("a moof");
+    let cut = &external[..first_moof.start + first_moof.bytes.len()];
+    let cut_run = drive(cut, config(cut, SampleOrder::File)).expect("cut drive");
+    assert!(
+        cut_run
+            .damages
+            .iter()
+            .all(|damage| damage.what() == "external-data-reference"),
+        "no fragment damage without an mdat: {:?}",
+        cut_run.damages
+    );
+    assert!(
+        !cut_run.samples.is_empty(),
+        "the first fragment's samples are yielded"
+    );
+}
+
+/// #4318 item 6: a data entry of a type the crate does not model is decided
+/// by its own self-contained flag (a clear flag means another file) and is
+/// reported by name instead of being assumed to be this file.
+#[test]
+fn an_unknown_data_entry_type_is_decided_by_its_flag_and_reported() {
+    let bytes = test_fixtures::read("dash/ondemand-sidx/v_dashinit.mp4");
+    let url = bytes
+        .windows(4)
+        .position(|window| window == b"url ")
+        .expect("the fixture's dref holds a url entry");
+    let whole = drive(&bytes, config(&bytes, SampleOrder::File)).expect("intact drive");
+    for (flag, location, reports) in [
+        (
+            1u8,
+            isobmff::sample_table::SampleLocation::ThisFile,
+            ["unknown-data-reference"].as_slice(),
+        ),
+        (
+            0,
+            isobmff::sample_table::SampleLocation::External,
+            ["unknown-data-reference", "external-data-reference"].as_slice(),
+        ),
+    ] {
+        let mut file = bytes.clone();
+        file[url..url + 4].copy_from_slice(b"zzzz");
+        file[url + 4 + 3] = flag;
+        let run = drive(&file, config(&file, SampleOrder::File)).expect("drive");
+        assert_eq!(run.samples.len(), whole.samples.len(), "flag {flag}");
+        assert!(
+            run.samples.iter().all(|sample| sample.location == location),
+            "flag {flag}"
+        );
+        let mut got: Vec<&str> = run.damages.iter().map(|damage| damage.what()).collect();
+        got.sort_unstable();
+        let mut want = reports.to_vec();
+        want.sort_unstable();
+        assert_eq!(got, want, "flag {flag}: {:?}", run.damages);
+    }
+}
+
 /// Rewrite the first fragment of `bytes` so its `mdat` comes before its
 /// `moof`, every run addressed through an absolute `base_data_offset`
 /// (ISO/IEC 14496-12:2026 §8.8.7), and the file ends with that `moof`.
@@ -1393,4 +1535,87 @@ fn a_fragment_whose_data_precedes_its_moof_plays_every_sample() {
         by_track.entry(track).or_default().push(data);
     }
     assert_eq!(by_track, expected, "every sample, byte for byte");
+}
+
+/// `data_before_moof_shape` with an unrelated `mdat` between the data and its
+/// `moof`, so the runs address an `mdat` earlier than the one just before the
+/// `moof`.
+fn data_two_mdats_before_moof_shape(bytes: &[u8]) -> Option<Vec<u8>> {
+    let (moof_start, _, _, mdat_start, mdat_end) = first_fragment(bytes)?;
+    let shaped = data_before_moof_shape(bytes)?;
+    let data_end = moof_start + (mdat_end - mdat_start);
+    let mut other = Vec::new();
+    other.extend_from_slice(&u32::try_from(8 + 16).ok()?.to_be_bytes());
+    other.extend_from_slice(b"mdat");
+    other.extend_from_slice(&[0xEE; 16]);
+    let mut out = shaped[..data_end].to_vec();
+    out.extend_from_slice(&other);
+    out.extend_from_slice(&shaped[data_end..]);
+    Some(out)
+}
+
+fn samples_by_track(outcome: &Outcome, file: &[u8]) -> BTreeMap<u32, Vec<Vec<u8>>> {
+    let mut by_track: BTreeMap<u32, Vec<Vec<u8>>> = BTreeMap::new();
+    for sample in &outcome.samples {
+        let at = usize::try_from(sample.offset).expect("offset");
+        let end = at + usize::try_from(sample.size).expect("size");
+        by_track
+            .entry(sample.track.value())
+            .or_default()
+            .push(file[at..end].to_vec());
+    }
+    by_track
+}
+
+/// #4318 item 4: a `moof` whose absolute `base_data_offset` names an `mdat`
+/// earlier than the one just before it resolves against the bounded record of
+/// earlier payloads, and plays every sample the one-`mdat` shape plays. With
+/// the caller's bound at 1 the older payload is forgotten and the run is
+/// reported as damage, so the record never grows past the bound.
+#[test]
+fn a_fragment_addressing_an_older_mdat_plays_within_the_callers_bound() {
+    let bytes = test_fixtures::read("mp4/h264-aac-frag.mp4");
+    let near = data_before_moof_shape(&bytes).expect("near shape");
+    let far = data_two_mdats_before_moof_shape(&bytes).expect("far shape");
+    let want = samples_by_track(
+        &drive(&near, config(&near, SampleOrder::File)).expect("near drive"),
+        &near,
+    );
+    assert!(!want.is_empty());
+    let outcome = drive(&far, config(&far, SampleOrder::File)).expect("far drive");
+    assert!(outcome.damages.is_empty(), "{:?}", outcome.damages);
+    assert_eq!(samples_by_track(&outcome, &far), want);
+
+    let mut limits = test_harness::isobmff_limits();
+    limits.max_mdat_ranges_per_fragment = 1;
+    let bounded = ReaderConfig::new(limits)
+        .with_total_len(Some(far.len() as u64))
+        .with_order(SampleOrder::File);
+    let outcome = drive(&far, bounded).expect("bounded drive");
+    assert!(outcome.samples.is_empty());
+    assert!(
+        outcome
+            .damages
+            .iter()
+            .any(|damage| matches!(damage.what(), "malformed-fragment" | "truncated-fragment")),
+        "{:?}",
+        outcome.damages
+    );
+}
+
+/// #4318 item 5: on a forward-only source the older `mdat` has been streamed
+/// past, so the fragment is reported with its own damage (its data lies behind
+/// the position), not as a malformed fragment.
+#[test]
+fn a_forward_only_fragment_whose_data_lies_behind_is_reported_as_such() {
+    let bytes = test_fixtures::read("mp4/h264-aac-frag.mp4");
+    let far = data_two_mdats_before_moof_shape(&bytes).expect("far shape");
+    let forward = config(&far, SampleOrder::File).with_source(Source::ForwardOnly);
+    let outcome = drive(&far, forward).expect("forward drive");
+    assert!(outcome.samples.is_empty());
+    let whats: Vec<&str> = outcome.damages.iter().map(|d| d.what()).collect();
+    assert!(
+        whats.contains(&"fragment-data-behind-position") && !whats.contains(&"malformed-fragment"),
+        "{whats:?}"
+    );
 }

@@ -13,7 +13,7 @@ fn rewrap_matches(emsg_bytes: &[u8]) {
     // Rebuild cfg from the parsed box so the re-wrap is faithful.
     let b = EmsgBox::parse(emsg_bytes).unwrap();
     let cfg = EmsgConfig::new(
-        b.timescale,
+        b.timescale.expect("a non-zero timescale"),
         b.presentation_time,
         b.event_duration,
         b.value.to_string(),

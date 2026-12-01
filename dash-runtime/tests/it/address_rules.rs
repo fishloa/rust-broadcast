@@ -535,3 +535,37 @@ fn a_sidx_segment_without_starts_with_sap_is_marked_so() {
     assert!(segs[0].starts_with_sap);
     assert!(!segs[1].starts_with_sap);
 }
+
+/// #4318 item 8: the box layer carries a `sidx` `timescale` of 0; this crate,
+/// which cannot place a segment on a time scale of 0, refuses it.
+#[test]
+fn a_sidx_with_a_zero_timescale_is_refused() {
+    use dash_runtime::address::base_index;
+    use isobmff::timing::SegmentIndexBox;
+    use isobmff::timing::SidxReference;
+
+    let mut bytes = broadcast_core::Serialize::try_to_bytes(&SegmentIndexBox::new(
+        0,
+        0,
+        1,
+        broadcast_core::timescale::Timescale::try_new(1000).unwrap(),
+        0,
+        0,
+        vec![SidxReference {
+            reference_type: 0,
+            referenced_size: 10,
+            subsegment_duration: 1000,
+            starts_with_sap: 1,
+            sap_type: 0,
+            sap_delta_time: 0,
+        }],
+    ))
+    .unwrap();
+    let timescale_at = 16;
+    bytes[timescale_at..timescale_at + 4].fill(0);
+    let sidx = <SegmentIndexBox as broadcast_core::Parse>::parse(&bytes).unwrap();
+    assert!(matches!(
+        base_index::segments(&sidx, 100),
+        Err(AddressError::SidxZeroTimescale)
+    ));
+}

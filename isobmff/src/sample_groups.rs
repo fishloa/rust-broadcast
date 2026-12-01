@@ -1998,18 +1998,20 @@ impl CsgpPattern {
     }
 }
 
-/// Bits of the reserved half of a `csgp` flag field.
+/// Bits of the reserved part of a `csgp` flag field: the high 16 of its 24,
+/// above the one-byte field list of §8.9.5.1.
 const CSGP_RESERVED_BITS: u32 = 16;
-/// Bit of `index_msb_indicates_fragment_local_description`.
-const CSGP_INDEX_MSB_BIT: u32 = CSGP_RESERVED_BITS;
+/// Bit of `index_msb_indicates_fragment_local_description`, the top bit of the
+/// flag field's low byte.
+const CSGP_INDEX_MSB_BIT: u32 = 7;
 /// Bit of `grouping_type_parameter_present`.
-const CSGP_PARAMETER_BIT: u32 = CSGP_INDEX_MSB_BIT - 1;
+const CSGP_PARAMETER_BIT: u32 = 6;
 /// Lowest bit of `pattern_size_code`.
-const CSGP_PATTERN_CODE_SHIFT: u32 = CSGP_PARAMETER_BIT - 2;
+const CSGP_PATTERN_CODE_SHIFT: u32 = 4;
 /// Lowest bit of `count_size_code`.
-const CSGP_COUNT_CODE_SHIFT: u32 = CSGP_PATTERN_CODE_SHIFT - 2;
+const CSGP_COUNT_CODE_SHIFT: u32 = 2;
 /// Lowest bit of `index_size_code`.
-const CSGP_INDEX_CODE_SHIFT: u32 = CSGP_COUNT_CODE_SHIFT - 2;
+const CSGP_INDEX_CODE_SHIFT: u32 = 0;
 /// Two-bit mask selecting one of the four field widths.
 const CSGP_CODE_MASK: u32 = 0b11;
 /// Code 0 selects a 4-bit field.
@@ -2204,6 +2206,13 @@ impl CompactSampleToGroupBox {
             grouping_type_parameter,
             patterns,
         })
+    }
+
+    /// The width in bits of each `sample_group_description_index` this box
+    /// carries (§8.9.5.3 `index_size_code`).
+    #[must_use]
+    pub fn index_bits(&self) -> u32 {
+        csgp_width(self.size_codes().2)
     }
 
     fn size_codes(&self) -> (u8, u8, u8) {

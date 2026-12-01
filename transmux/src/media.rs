@@ -922,14 +922,30 @@ fn track_protection_from_entry(
     else {
         return Ok(None);
     };
-    let Some(tenc) = parsed.scheme_info.and_then(|info| info.tenc) else {
-        return Ok(None);
-    };
+    let tenc = parsed
+        .scheme_info
+        .and_then(|info| info.tenc)
+        .unwrap_or_else(unprotected_by_default);
     Ok(Some(TrackProtection::new(
         scheme,
         tenc,
         crate::ir::ConstantIvSenc::default(),
     )))
+}
+
+/// The `tenc` defaults of a protected track whose `sinf` states none: nothing
+/// is protected unless a sample's `seig` group says so (ISO/IEC 23001-7), and
+/// every key, IV width and pattern comes from those groups.
+fn unprotected_by_default() -> isobmff::cenc::TrackEncryptionBox {
+    isobmff::cenc::TrackEncryptionBox {
+        version: 0,
+        default_crypt_byte_block: 0,
+        default_skip_byte_block: 0,
+        default_is_protected: 0,
+        default_per_sample_iv_size: 0,
+        default_kid: [0; isobmff::cenc::KEY_LEN],
+        default_constant_iv: None,
+    }
 }
 
 /// Overlay container-level display geometry (a `pasp` / `colr nclx` box found

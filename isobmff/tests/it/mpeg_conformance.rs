@@ -488,7 +488,7 @@ struct KnownInvalid {
     damage: &'static [(&'static str, &'static str)],
 }
 
-const KNOWN_INVALID: [KnownInvalid; 2] = [
+const KNOWN_INVALID: [KnownInvalid; 3] = [
     KnownInvalid {
         file: "published/green/video_2500000bps_0.mp4",
         reason: "the last mdat declares 654034 bytes and ends 300610 bytes past the end of the file",
@@ -497,6 +497,20 @@ const KNOWN_INVALID: [KnownInvalid; 2] = [
             (
                 "moof",
                 "reader damage: input truncated in truncated-fragment",
+            ),
+        ],
+    },
+    KnownInvalid {
+        file: "published/isobmff/FX-VY-9436R.3_qhd.mp4",
+        reason: "each fragment's run ends past its mdat: the first moof (offset 1069) states base_data_offset 5671 and data_offset 20 and its 72 samples total 512932 bytes, ending at 518623, 20 bytes past the payload's end at 518603",
+        damage: &[
+            (
+                "moof",
+                "reader damage: input truncated in truncated-fragment",
+            ),
+            (
+                "moof",
+                "reader damage: resynchronised in malformed-fragment",
             ),
         ],
     },

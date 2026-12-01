@@ -30,7 +30,7 @@ fn parses_scte35_emsg_fields() {
     assert_eq!(b.version(), EmsgVersion::SegmentRelative);
     assert_eq!(b.scheme_id_uri, "urn:scte:scte35:2013:bin");
     assert_eq!(b.value, "");
-    assert_eq!(b.timescale, timescale(90_000));
+    assert_eq!(b.timescale, Some(timescale(90_000)));
     assert_eq!(b.presentation_time, PresentationTime::Delta(0));
     assert_eq!(b.event_duration, 0xFFFF_FFFF);
     assert_eq!(b.id, 1);
