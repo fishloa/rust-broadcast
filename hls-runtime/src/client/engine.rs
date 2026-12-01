@@ -97,11 +97,19 @@ pub struct ClientBounds {
 
 /// Where a playlist's closed segments stopped being requested for want of a
 /// free fetch slot, and what resuming them needs.
-#[derive(Debug)]
 struct DeferredSegments {
     next: usize,
     keys: Vec<broadcast_hls::Result<Option<broadcast_hls::MediaKey>>>,
     lag_floor: Option<broadcast_hls::MediaSequence>,
+}
+
+impl core::fmt::Debug for DeferredSegments {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("DeferredSegments")
+            .field("next", &self.next)
+            .field("lag_floor", &self.lag_floor)
+            .finish_non_exhaustive()
+    }
 }
 
 const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
