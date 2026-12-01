@@ -15,6 +15,7 @@ use std::num::NonZeroU64;
 use std::time::Duration;
 
 use broadcast_core::stage::Instant;
+use broadcast_core::timescale::{Rounding, Timescale, rescale};
 use broadcast_hls::{MediaPlaylist, ParseDiagnosticKind, ParseOptions};
 use broadcast_net::range::ByteSpan;
 use media_plane::ids::SegmentSeq;
@@ -857,10 +858,13 @@ fn endlist_violation(text: &str, endlist: &str) -> Option<PlaylistError> {
 
 /// Convert `ticks` at `timescale` to whole nanoseconds.
 fn ticks_to_nanos(ticks: u64, timescale: u64) -> Option<u64> {
-    if timescale == 0 {
-        return None;
-    }
-    let nanos = u128::from(ticks) * u128::from(format::TIMING_TIMESCALE) / u128::from(timescale);
+    let from = Timescale::new(u32::try_from(timescale).ok()?)?;
+    let nanos = rescale(
+        i128::from(ticks),
+        from,
+        Timescale::NANOS,
+        Rounding::TowardZero,
+    );
     u64::try_from(nanos).ok()
 }
 
