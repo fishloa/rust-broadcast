@@ -67,6 +67,12 @@ pub enum ConfigField {
     Backoff,
     /// `rtsp_limits` holds a zero bound.
     RtspLimits,
+    /// `keep_lane_ceiling` is zero.
+    KeepLaneCeiling,
+    /// `wake_tick` is zero.
+    WakeTick,
+    /// `max_passes_per_instant` is zero.
+    MaxPassesPerInstant,
     /// `client_identity` cannot be read as usable TLS material.
     ClientIdentity,
     /// `srt.entropy_seed` is not set (SRT encryption needs it).
@@ -148,6 +154,9 @@ impl ConfigField {
         match self {
             Self::Backoff => "backoff",
             Self::RtspLimits => "rtsp_limits",
+            Self::KeepLaneCeiling => "keep_lane_ceiling",
+            Self::WakeTick => "wake_tick",
+            Self::MaxPassesPerInstant => "max_passes_per_instant",
             Self::ClientIdentity => "client_identity",
             Self::SrtEntropySeed => "srt.entropy_seed",
             Self::SrtHandshakeTimeout => "srt.timeouts.handshake",

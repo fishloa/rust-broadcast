@@ -432,7 +432,13 @@ impl SmoothSource {
         };
         if !status.is_success() {
             self.actions.push_back(HostAction::Close { conn });
-            let wait = retry_after(status, headers, Timestamp::from_micros(now), wall);
+            let wait = retry_after(
+                status,
+                headers,
+                Timestamp::from_micros(now),
+                wall,
+                self.config.ts_http.max_retry_after,
+            );
             self.fail_request(&req, Some(status), wait, now);
             return;
         }

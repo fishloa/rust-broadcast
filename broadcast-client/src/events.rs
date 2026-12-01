@@ -1361,6 +1361,14 @@ pub const DEFAULT_RTSP_LIMITS: rtsp_runtime::RtspLimits = rtsp_runtime::RtspLimi
     max_auth_retries: 2,
     max_auth_challenges: 16,
 };
+/// The [`Config::keep_lane_ceiling`] [`Config::default`] carries.
+pub const DEFAULT_KEEP_LANE_CEILING: usize = 1024;
+/// The [`Config::wake_tick`] [`Config::default`] carries.
+pub const DEFAULT_WAKE_TICK: Duration = Duration::from_secs(1);
+/// The [`Config::max_unauthenticated_replays`] [`Config::default`] carries.
+pub const DEFAULT_MAX_UNAUTHENTICATED_REPLAYS: u32 = 2;
+/// The [`Config::max_passes_per_instant`] [`Config::default`] carries.
+pub const DEFAULT_MAX_PASSES_PER_INSTANT: u32 = 8;
 /// The most media sections of one SDP [`Config::default`] plays.
 pub const DEFAULT_MAX_SDP_TRACKS: usize = 16;
 /// Default number of consecutive key/decrypt failures before the session gives up.
@@ -1481,6 +1489,20 @@ pub struct Config {
     pub isobmff_limits: isobmff::Limits,
     /// RTSP pull: the size, queue and keepalive bounds of the `rtsp-runtime` session.
     pub rtsp_limits: rtsp_runtime::RtspLimits,
+    /// Most [`Event::Discontinuity`] and [`Event::AvSync`] values the event queue holds at once;
+    /// past it the oldest is dropped. Must be non-zero.
+    pub keep_lane_ceiling: usize,
+    /// How far out the session re-arms its wake when a deadline is already due on the current
+    /// poll, so the poll that fires it arms the next one instead of returning nothing forever.
+    /// Must be non-zero.
+    pub wake_tick: Duration,
+    /// Most replays of one request lineage a session signs without an `Authorization` header
+    /// (a challenge answered, a redirect followed): past it the connection fails.
+    pub max_unauthenticated_replays: u32,
+    /// HLS pull: most times one `advance` pass issues work at the same instant (a zero retry
+    /// delay releases its gate at once, so the loop must return to the caller between
+    /// attempts). Must be non-zero.
+    pub max_passes_per_instant: u32,
     /// RTSP and RTP with an SDP: the most media sections played; further ones are reported as
     /// skipped.
     pub max_sdp_tracks: usize,
@@ -1777,6 +1799,15 @@ impl Config {
         if self.rtsp_limits.validate().is_err() {
             return invalid(ConfigField::RtspLimits);
         }
+        if self.keep_lane_ceiling == 0 {
+            return invalid(ConfigField::KeepLaneCeiling);
+        }
+        if self.wake_tick.is_zero() {
+            return invalid(ConfigField::WakeTick);
+        }
+        if self.max_passes_per_instant == 0 {
+            return invalid(ConfigField::MaxPassesPerInstant);
+        }
         match self.ts_http.read_ahead {
             ReadAhead::Unlimited => {}
             ReadAhead::Limit { time, bytes } => {
@@ -1882,6 +1913,10 @@ impl Default for Config {
             hls_bounds: DEFAULT_HLS_BOUNDS,
             isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
             rtsp_limits: DEFAULT_RTSP_LIMITS,
+            keep_lane_ceiling: DEFAULT_KEEP_LANE_CEILING,
+            wake_tick: DEFAULT_WAKE_TICK,
+            max_unauthenticated_replays: DEFAULT_MAX_UNAUTHENTICATED_REPLAYS,
+            max_passes_per_instant: DEFAULT_MAX_PASSES_PER_INSTANT,
             max_sdp_tracks: DEFAULT_MAX_SDP_TRACKS,
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
             segment_timeout: DEFAULT_SEGMENT_TIMEOUT,

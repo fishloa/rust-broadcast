@@ -73,6 +73,9 @@ pub struct Config {
     /// the rate, never the number of attempts. A connection that played before it ended does not
     /// count, so a healthy stream that reconnects is never given up on.
     pub max_reconnect_attempts: Option<u32>,
+    /// Longest wait a `Retry-After` header is honoured for by every pull source; a larger value
+    /// is clamped to it.
+    pub max_retry_after: Duration,
     /// How long after the first stall notice the next one is due; the wait then grows by
     /// [`Config::stall_notice_growth`] after each. Shared by every source that reports a stall
     /// (TS-over-HTTP, RTMP and RTSP).
@@ -115,6 +118,8 @@ const DEFAULT_BACKOFF_STEPS: [Duration; 3] = [
 ];
 /// Default backoff cap.
 const DEFAULT_BACKOFF_CAP: Duration = Duration::from_millis(10_000);
+/// Default [`Config::max_retry_after`].
+const DEFAULT_MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
 /// Default [`Config::stall_notice_repeat`]: a stalled stream reports once a second, then backs
 /// off.
 const DEFAULT_STALL_NOTICE_REPEAT: Duration = Duration::from_secs(1);
@@ -253,6 +258,7 @@ impl Default for Config {
             rtp_align_held_samples: DEFAULT_RTP_ALIGN_HELD_SAMPLES,
             damage_policy: broadcast_core::damage::DamagePolicy::new(),
             max_reconnect_attempts: None,
+            max_retry_after: DEFAULT_MAX_RETRY_AFTER,
             stall_notice_repeat: DEFAULT_STALL_NOTICE_REPEAT,
             stall_notice_growth: DEFAULT_STALL_NOTICE_GROWTH,
             max_stall_notices_per_poll: DEFAULT_MAX_STALL_NOTICES_PER_POLL,

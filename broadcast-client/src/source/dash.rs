@@ -198,6 +198,7 @@ pub(crate) struct DashSource {
     client: DashClient,
     mpd_url: Url,
     dash_config: dash_runtime::client::DashConfig,
+    max_retry_after: Duration,
     pull: PullLimits,
     output_bound: core::num::NonZeroUsize,
     body_limits: BodyLimits,
@@ -290,6 +291,7 @@ impl DashSource {
             client,
             mpd_url: url.clone(),
             dash_config: config.dash,
+            max_retry_after: config.ts_http.max_retry_after,
             pull,
             output_bound,
             body_limits: BodyLimits {
@@ -615,7 +617,13 @@ impl DashSource {
             {
                 self.events.push_back(Event::Status(Status::NotFound));
             }
-            let ra = retry_after(status, headers, Timestamp::from_micros(now), wall);
+            let ra = retry_after(
+                status,
+                headers,
+                Timestamp::from_micros(now),
+                wall,
+                self.max_retry_after,
+            );
             self.retry_after = ra;
             inflight::record_refusal(
                 head,

@@ -55,12 +55,6 @@ const FIRST_CONN_ID: u32 = 1;
 const STATUS_TOO_MANY_REQUESTS: StatusCode = StatusCode::TOO_MANY_REQUESTS;
 const STATUS_SERVICE_UNAVAILABLE: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
 
-/// The fallback wake a session arms when its next deadline is due on the current poll: one tick
-/// out, so the poll that fires it re-arms the next one rather than returning nothing forever.
-const TS_WAKE_TICK: Duration = Duration::from_secs(1);
-
-const MAX_UNAUTHENTICATED_REPLAYS: u32 = 2;
-
 #[derive(Debug, Clone, Copy, Default)]
 struct ConnAuth {
     authed: bool,
@@ -68,8 +62,12 @@ struct ConnAuth {
     replays: u32,
 }
 
-fn replay_allowed(lineage: ConnAuth, replay_is_authenticated: bool) -> bool {
-    replay_is_authenticated || lineage.replays < MAX_UNAUTHENTICATED_REPLAYS
+fn replay_allowed(
+    lineage: ConnAuth,
+    replay_is_authenticated: bool,
+    max_unauthenticated_replays: u32,
+) -> bool {
+    replay_is_authenticated || lineage.replays < max_unauthenticated_replays
 }
 
 /// Where the read-ahead gate lands for this session's source.
@@ -233,6 +231,7 @@ impl Session {
         let read_ahead = ReadAheadTracker::new(config.ts_http.read_ahead);
         let jump = JumpDetector::new(config.timeline_jump);
         let event_cap = config.max_queued_events;
+        let config_keep_lane_ceiling = config.keep_lane_ceiling;
         let event_byte_budget = config.max_queued_bytes;
         let record_inputs = config.record_buffer_inputs;
         let record_cap = config.max_recorded_buffer_inputs;
@@ -321,7 +320,7 @@ impl Session {
             conn_auth: HashMap::new(),
             ts_wake: None,
             actions: VecDeque::new(),
-            events: EventQueue::new(event_cap).with_byte_budget(event_byte_budget),
+            events: EventQueue::new(event_cap, event_byte_budget, config_keep_lane_ceiling),
             buffer: {
                 let mut feeder = crate::buffer::Feeder::new(
                     buffer_cfg,
@@ -500,7 +499,7 @@ impl Session {
                         .auth
                         .request_headers(&req_url, Timestamp::from_micros(self.now_us));
                     let authed = has_authorization(&new_headers);
-                    if !replay_allowed(lineage, authed) {
+                    if !replay_allowed(lineage, authed, self.config.max_unauthenticated_replays) {
                         self.signal_connect_failure();
                         return;
                     }
@@ -1732,7 +1731,7 @@ impl Session {
         // out so the session that fired it re-arms the next one. A deadline that fits no instant
         // is no deadline and arms no wake.
         if deadline <= now {
-            self.arm_ts_wake(now.checked_add(TS_WAKE_TICK));
+            self.arm_ts_wake(now.checked_add(self.config.wake_tick));
             return;
         }
         self.arm_ts_wake(Some(deadline));
@@ -1886,14 +1885,15 @@ mod tests {
     #[test]
     fn an_unauthenticated_replay_lineage_is_capped() {
         let fresh = ConnAuth::default();
-        assert!(replay_allowed(fresh, false));
+        const CAP: u32 = 3;
+        assert!(replay_allowed(fresh, false, CAP));
         let spent = ConnAuth {
-            replays: MAX_UNAUTHENTICATED_REPLAYS,
+            replays: CAP,
             ..ConnAuth::default()
         };
-        assert!(!replay_allowed(spent, false));
+        assert!(!replay_allowed(spent, false, CAP));
         assert!(
-            replay_allowed(spent, true),
+            replay_allowed(spent, true, CAP),
             "an authenticated replay is not capped"
         );
     }

@@ -16,7 +16,6 @@ use super::wall::WallClock;
 use broadcast_common::units::MICROS_PER_SEC;
 use http::{HeaderMap, StatusCode};
 
-const MAX_RETRY_AFTER_SECS: u64 = 60;
 const HEADER_RETRY_AFTER: &str = "retry-after";
 const HEADER_DATE: &str = "date";
 const HEADER_CONTENT_TYPE: &str = "content-type";
@@ -74,7 +73,7 @@ impl Backoff {
 
 /// Parse a `Retry-After` header for a `429`/`503` response (RFC 9110 §10.2.3), returning the
 /// wait. Returns `None` for any other status or a missing or unparseable header; a past
-/// HTTP-date waits nothing (`Duration::ZERO`), and the result is clamped to `0..=60 s`. An
+/// HTTP-date waits nothing (`Duration::ZERO`), and the result is clamped to `0..=max_wait`. An
 /// HTTP-date is measured against the host wall clock when `wall` is given, otherwise against the
 /// response `Date`.
 pub(crate) fn retry_after(
@@ -82,6 +81,7 @@ pub(crate) fn retry_after(
     headers: &HeaderMap,
     now: Timestamp,
     wall: Option<&WallClock>,
+    max_wait: Duration,
 ) -> Option<Duration> {
     if status != StatusCode::TOO_MANY_REQUESTS && status != StatusCode::SERVICE_UNAVAILABLE {
         return None;
@@ -99,7 +99,7 @@ pub(crate) fn retry_after(
         };
         i128::from(until.as_microsecond()) - i128::from(now_unix.as_microsecond())
     };
-    let capped = wait_us.min(i128::from(MAX_RETRY_AFTER_SECS * MICROS_PER_SEC));
+    let capped = wait_us.min(i128::try_from(max_wait.as_micros()).unwrap_or(i128::MAX));
     Some(Duration::from_micros(u64::try_from(capped).unwrap_or(0)))
 }
 
@@ -480,7 +480,7 @@ mod tests {
     }
 
     fn retry(status: StatusCode, headers: &HeaderMap) -> u64 {
-        retry_after(status, headers, at(NOW), None).map_or(0, us)
+        retry_after(status, headers, at(NOW), None, Duration::from_secs(60)).map_or(0, us)
     }
 
     fn date_pair(retry_after: &str, date: &str) -> HeaderMap {
@@ -658,6 +658,16 @@ mod tests {
     }
 
     #[test]
+    fn the_wait_is_clamped_to_the_callers_maximum() {
+        let h = header("Retry-After", "120");
+        let five = Duration::from_secs(5);
+        assert_eq!(
+            retry_after(StatusCode::from_u16(503).unwrap(), &h, at(NOW), None, five),
+            Some(five)
+        );
+    }
+
+    #[test]
     fn an_anchor_replaces_the_response_date() {
         let h = header("Retry-After", "Mon, 26 Oct 2026 08:39:34 GMT");
         assert_eq!(
@@ -665,7 +675,8 @@ mod tests {
                 StatusCode::from_u16(503).unwrap(),
                 &h,
                 at(NOW),
-                Some(&anchored())
+                Some(&anchored()),
+                Duration::from_secs(60)
             ),
             Some(Duration::from_secs(30)),
             "no Date header needed"
@@ -679,7 +690,8 @@ mod tests {
                 StatusCode::from_u16(503).unwrap(),
                 &lying_date,
                 at(NOW),
-                Some(&anchored())
+                Some(&anchored()),
+                Duration::from_secs(60)
             ),
             Some(Duration::from_secs(30)),
             "the anchor wins over a skewed server Date"
@@ -689,7 +701,8 @@ mod tests {
                 StatusCode::from_u16(503).unwrap(),
                 &lying_date,
                 at(NOW),
-                None
+                None,
+                Duration::from_secs(60)
             ),
             Some(SIXTY_S),
             "the same headers without an anchor count from the skewed Date"
@@ -706,7 +719,13 @@ mod tests {
             "the crate's own mapping"
         );
         assert_eq!(
-            retry_after(StatusCode::from_u16(503).unwrap(), &h, at(0), Some(&anchor)),
+            retry_after(
+                StatusCode::from_u16(503).unwrap(),
+                &h,
+                at(0),
+                Some(&anchor),
+                Duration::from_secs(60)
+            ),
             Some(Duration::ZERO),
             "a URL past 584 557 AD is a past date, never a 584 557-year wait"
         );
@@ -720,7 +739,8 @@ mod tests {
                 StatusCode::from_u16(503).unwrap(),
                 &h,
                 at(NOW),
-                Some(&anchored())
+                Some(&anchored()),
+                Duration::from_secs(60)
             ),
             Some(Duration::from_secs(4)),
             "a server wait is a whole span, not whole seconds"
@@ -736,7 +756,8 @@ mod tests {
                 StatusCode::from_u16(503).unwrap(),
                 &h,
                 at(NOW + 10_000_000),
-                Some(&wall)
+                Some(&wall),
+                Duration::from_secs(60)
             ),
             Some(Duration::from_secs(20))
         );
@@ -745,7 +766,8 @@ mod tests {
                 StatusCode::from_u16(503).unwrap(),
                 &h,
                 at(NOW + 30_000_000),
-                Some(&wall)
+                Some(&wall),
+                Duration::from_secs(60)
             ),
             Some(Duration::ZERO)
         );
@@ -754,7 +776,8 @@ mod tests {
                 StatusCode::from_u16(503).unwrap(),
                 &h,
                 at(NOW + 31_000_000),
-                Some(&wall)
+                Some(&wall),
+                Duration::from_secs(60)
             ),
             Some(Duration::ZERO)
         );
@@ -763,7 +786,8 @@ mod tests {
                 StatusCode::from_u16(503).unwrap(),
                 &h,
                 at(NOW - 5_000_000),
-                Some(&wall)
+                Some(&wall),
+                Duration::from_secs(60)
             ),
             Some(Duration::from_secs(35)),
             "a response that predates the anchor still maps by the same offset"
@@ -779,7 +803,8 @@ mod tests {
                 StatusCode::from_u16(503).unwrap(),
                 &h,
                 at(u64::MAX),
-                Some(&max_unix)
+                Some(&max_unix),
+                Duration::from_secs(60)
             ),
             Some(Duration::ZERO)
         );
@@ -789,7 +814,8 @@ mod tests {
                 StatusCode::from_u16(503).unwrap(),
                 &h,
                 Timestamp::ZERO,
-                Some(&zero_unix)
+                Some(&zero_unix),
+                Duration::from_secs(60)
             ),
             Some(SIXTY_S),
             "a response far before the anchor clamps"
@@ -800,7 +826,8 @@ mod tests {
                 StatusCode::from_u16(503).unwrap(),
                 &h,
                 at(u64::MAX),
-                Some(&late)
+                Some(&late),
+                Duration::from_secs(60)
             ),
             Some(Duration::ZERO)
         );
@@ -970,7 +997,8 @@ mod tests {
                 StatusCode::from_u16(503).unwrap(),
                 &h,
                 at(NOW),
-                Some(&anchored())
+                Some(&anchored()),
+                Duration::from_secs(60)
             ),
             Some(Duration::from_secs(5))
         );
