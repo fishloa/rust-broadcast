@@ -33,9 +33,6 @@ scte35-splice    = { path = "../scte35-splice", version = "8.0.0", default-featu
 timed-metadata   = { path = "../timed-metadata", version = "0.12.0", default-features = false }
 transmux         = { path = "../transmux", version = "0.33.0", default-features = false }
 isobmff          = { path = "../isobmff", version = "0.1.0", default-features = false }
-# The MISB ST 0601 tag table and value decodes the `motion-imagery-metadata`
-# payload plug-in reads (`src/st0601.rs`). `no_std` + alloc.
-misb             = { version = "0.5", default-features = false, features = ["alloc"], optional = true }
 # The opaque sample bytes a plug-in reports back (the same crate `transmux`
 # uses for them).
 bytes            = { version = "1", default-features = false }
@@ -75,10 +72,6 @@ std     = ["broadcast-common/std", "broadcast-core/std", "mpeg-ts/std", "transmu
 # #2340), which is `std`-only, so this feature implies `std`.
 dash    = ["dep:broadcast-dash", "std"]
 serde   = ["dep:serde", "dep:serde_json"]
-# Payload plug-in (Phase 4 slice 8c): `check --plugin motion-imagery-metadata`
-# decodes MISB ST 0601 data-track samples with the `misb` crate. One feature per
-# plug-in crate, so a build links only the decoders it names.
-motion-imagery-metadata = ["dep:misb"]
 # STD-ONLY features (not no_std, not built by the CI thumbv7em step): `metrics`
 # (metrics facade + Prometheus exporter), `net` (tokio + hyper + socket2 HTTP
 # endpoint) and `cli` (clap binary) all imply `std`.

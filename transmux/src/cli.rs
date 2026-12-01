@@ -25,13 +25,14 @@
 //! Only this module (and `main.rs`) is `std`; the library stays `no_std`.
 
 use crate::TrackId;
+use core::num::NonZeroUsize;
 use std::fmt;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use broadcast_core::stage::{Instant, Stage};
-use broadcast_core::timescale::{Timescale, cmp_ticks};
+use broadcast_core::timescale::Timescale;
 
 use crate::dash::DashPackager;
 use crate::data_identity::{DataIdentityMap, DataIdentityStage};
@@ -40,7 +41,10 @@ use crate::ir::{CodecConfig, DataCarriage, DataIdentity, DemuxEvent, Sample, Tra
 use crate::matroska_demux::{IR_TIMESCALE, MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
 use crate::media::{CmafMuxStage, FragmentCut};
 use crate::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
-use crate::mux_stage::{MuxChain, MuxInput, MuxOutput, SegmentOut, TrackPart};
+use crate::mux_stage::{
+    InterleaveLimits, InterleaveOrder, InterleaveStage, MuxChain, MuxInput, MuxOutput, SegmentOut,
+    TrackPart,
+};
 use crate::pipeline::{FragmentTrackData, build_init_segment, build_media_segment};
 use crate::plan_pass::PlanPass;
 use crate::progressive::ProgressiveMuxStage;
@@ -196,10 +200,6 @@ mod cli_error_display_tests {
             (
                 CliError::ManifestToStdout,
                 "an HLS/DASH manifest needs a file output path; its segments are written beside it",
-            ),
-            (
-                CliError::InterleaveBufferFull { limit: 100 },
-                "streaming interleave buffered more than 100 bytes of samples",
             ),
             (
                 CliError::BadDataIdentity("4=ts".to_string()),
@@ -533,13 +533,6 @@ pub enum CliError {
     /// the manifest itself cannot go to standard output.
     #[error("an HLS/DASH manifest needs a file output path; its segments are written beside it")]
     ManifestToStdout,
-    /// The decode-order interleave held more sample bytes than its caller set
-    /// before it could release them.
-    #[error("streaming interleave buffered more than {limit} bytes of samples")]
-    InterleaveBufferFull {
-        /// The cap, in bytes.
-        limit: u64,
-    },
     /// [`run_seekable_with`] was given a progressive output, which replays the
     /// input against a recorded sample plan and so cannot take a transform.
     #[error("progressive MP4 output replays the input and cannot take a transform")]
@@ -617,9 +610,21 @@ const DEFAULT_MOVIE_TIMESCALE: u32 = 1_000;
 /// Bytes read from an input per feed.
 const READ_CHUNK_BYTES: usize = 256 * 1024;
 /// Largest amount of sample data the decode-order interleave holds before it
-/// refuses. Caller policy: a real multiplex interleaves its tracks within a
-/// few frames, so this only trips on a pathological source.
-const MAX_INTERLEAVE_BYTES: u64 = 16 * 1024 * 1024;
+/// releases out of order. Application policy: a real multiplex interleaves
+/// its tracks within a few frames, so this only trips on a pathological source.
+const MAX_INTERLEAVE_BYTES: usize = 16 * 1024 * 1024;
+/// Most samples the decode-order interleave holds.
+const MAX_INTERLEAVE_SAMPLES: usize = 1 << 16;
+const INTERLEAVE_LIMITS: InterleaveLimits = InterleaveLimits {
+    max_held_samples: match NonZeroUsize::new(MAX_INTERLEAVE_SAMPLES) {
+        Some(limit) => limit,
+        None => NonZeroUsize::MIN,
+    },
+    max_held_bytes: match NonZeroUsize::new(MAX_INTERLEAVE_BYTES) {
+        Some(limit) => limit,
+        None => NonZeroUsize::MIN,
+    },
+};
 /// Sample bytes buffered from a forward-only FLV before its track set is taken
 /// as settled (FLV declares no track set up front).
 const FLV_TRACK_SETTLE_BYTES: u64 = 1024 * 1024;
@@ -796,209 +801,6 @@ impl Emit for StdoutEmit {
 }
 
 // ---------------------------------------------------------------------------
-// Decode-order interleave: the one place samples of several tracks are merged
-// by decode time, reproducing the hub's decode-order interleave for a stream
-// whose tracks arrive in source order.
-// ---------------------------------------------------------------------------
-
-/// One track's queued samples and running decode time.
-struct ReorderTrack {
-    track: TrackId,
-    timescale: Timescale,
-    /// `(decode key in this track's timescale, sample)`, arrival order.
-    queue: std::collections::VecDeque<(i64, Sample)>,
-    /// The same samples ordered by decode time, for a format whose reference
-    /// output was a whole-input sort (a demux may hand a track a sample out of
-    /// decode order, and the batch path sorted it back).
-    sorted: std::collections::BTreeMap<(i64, u64), Sample>,
-    /// Insertion counter that keeps equal decode times in arrival order.
-    seq: u64,
-    /// Samples of a track's untimed head, held until the first timed sample
-    /// fixes where the head plays (see [`crate::mux_stage`]).
-    head: Vec<Sample>,
-    /// Running decode time for a sample with no `dts`.
-    running: i64,
-    seen_timed: bool,
-    buffered: u64,
-}
-
-/// A k-way merge by decode time with a watermark: a queued sample is released
-/// once no not-yet-seen sample of another track could precede it.
-#[derive(Default)]
-struct Reorder {
-    tracks: Vec<ReorderTrack>,
-    buffered: u64,
-    /// Sort each track by decode time before release (HLS/DASH, whose batch
-    /// path merged a sorted sample list).
-    sort_within_track: bool,
-}
-
-impl Reorder {
-    fn new(specs: &[TrackSpec], sort_within_track: bool) -> Self {
-        Self {
-            tracks: specs
-                .iter()
-                .map(|spec| ReorderTrack {
-                    track: spec.track_id,
-                    timescale: spec.timescale,
-                    queue: std::collections::VecDeque::new(),
-                    sorted: std::collections::BTreeMap::new(),
-                    seq: 0,
-                    head: Vec::new(),
-                    running: 0,
-                    seen_timed: false,
-                    buffered: 0,
-                })
-                .collect(),
-            buffered: 0,
-            sort_within_track,
-        }
-    }
-
-    fn enqueue(sort: bool, state: &mut ReorderTrack, key: i64, sample: Sample) {
-        if sort {
-            state.sorted.insert((key, state.seq), sample);
-            state.seq = state.seq.saturating_add(1);
-        } else {
-            state.queue.push_back((key, sample));
-        }
-    }
-
-    fn front_key(state: &ReorderTrack) -> Option<i64> {
-        if let Some((&(key, _), _)) = state.sorted.first_key_value() {
-            return Some(key);
-        }
-        state.queue.front().map(|(key, _)| *key)
-    }
-
-    fn pop(state: &mut ReorderTrack, sort: bool) -> Option<Sample> {
-        if sort {
-            state.sorted.pop_first().map(|(_, sample)| sample)
-        } else {
-            state.queue.pop_front().map(|(_, sample)| sample)
-        }
-    }
-
-    fn push(&mut self, track: TrackId, sample: Sample) -> CliResult<()> {
-        let sort = self.sort_within_track;
-        let Some(state) = self.tracks.iter_mut().find(|state| state.track == track) else {
-            return Ok(());
-        };
-        let bytes = sample.data.len() as u64;
-        let duration = sample
-            .timing
-            .and_then(|timing| timing.duration())
-            .map_or(0, i64::from);
-        if let Some(dts) = sample.timing.and_then(|timing| timing.dts()) {
-            if !state.seen_timed {
-                state.seen_timed = true;
-                let mut key = dts.saturating_sub(state.head.iter().fold(0i64, |sum, head| {
-                    sum.saturating_add(
-                        head.timing
-                            .and_then(|timing| timing.duration())
-                            .map_or(0, i64::from),
-                    )
-                }));
-                for head in core::mem::take(&mut state.head) {
-                    let head_duration = head
-                        .timing
-                        .and_then(|timing| timing.duration())
-                        .map_or(0, i64::from);
-                    Self::enqueue(sort, state, key, head);
-                    key = key.saturating_add(head_duration);
-                }
-            }
-            state.running = dts.saturating_add(duration);
-            Self::enqueue(sort, state, dts, sample);
-        } else if sample.timing.is_none() {
-            // A section-carried sample has no timestamp at all; the batch path
-            // places it at the track's running decode time, so release it now.
-            let key = state.running;
-            Self::enqueue(sort, state, key, sample);
-        } else if state.seen_timed {
-            let key = state.running;
-            state.running = state.running.saturating_add(duration);
-            Self::enqueue(sort, state, key, sample);
-        } else {
-            state.head.push(sample);
-        }
-        state.buffered = state.buffered.saturating_add(bytes);
-        self.buffered = self.buffered.saturating_add(bytes);
-        if self.buffered > MAX_INTERLEAVE_BYTES {
-            return Err(CliError::InterleaveBufferFull {
-                limit: MAX_INTERLEAVE_BYTES,
-            });
-        }
-        Ok(())
-    }
-
-    /// The queued sample with the smallest decode time, ties to the earlier
-    /// announcement order (the hub's tie-break).
-    fn earliest(&self) -> Option<(usize, i64)> {
-        let mut best: Option<(usize, i64, Timescale)> = None;
-        for (index, state) in self.tracks.iter().enumerate() {
-            let Some(key) = Self::front_key(state) else {
-                continue;
-            };
-            let earlier = best.is_none_or(|(_, best_key, best_scale)| {
-                cmp_ticks(key, state.timescale, best_key, best_scale).is_lt()
-            });
-            if earlier {
-                best = Some((index, key, state.timescale));
-            }
-        }
-        best.map(|(index, key, _)| (index, key))
-    }
-
-    /// Release samples in decode order while every track that is still
-    /// producing has a sample queued: the same k-way merge the hub
-    /// performs. A track whose queue is empty is waited for (one sample of
-    /// lookahead is all the merge needs); at end of input every remaining
-    /// sample is released.
-    fn flush(
-        &mut self,
-        final_input: bool,
-        feed: &mut dyn FnMut(TrackId, Sample) -> CliResult<()>,
-    ) -> CliResult<()> {
-        let sort = self.sort_within_track;
-        if final_input {
-            for state in &mut self.tracks {
-                let mut key = state.running;
-                for head in core::mem::take(&mut state.head) {
-                    let duration = head
-                        .timing
-                        .and_then(|timing| timing.duration())
-                        .map_or(0, i64::from);
-                    Self::enqueue(sort, state, key, head);
-                    key = key.saturating_add(duration);
-                }
-            }
-        }
-        loop {
-            if !final_input
-                && self
-                    .tracks
-                    .iter()
-                    .any(|state| Self::front_key(state).is_none())
-            {
-                return Ok(());
-            }
-            let Some((index, _)) = self.earliest() else {
-                return Ok(());
-            };
-            let state = &mut self.tracks[index];
-            let Some(sample) = Self::pop(state, sort) else {
-                return Ok(());
-            };
-            let bytes = sample.data.len() as u64;
-            state.buffered = state.buffered.saturating_sub(bytes);
-            self.buffered = self.buffered.saturating_sub(bytes);
-            feed(state.track, sample)?;
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
 // The mux stage and its output sinks
 // ---------------------------------------------------------------------------
 
@@ -1031,7 +833,7 @@ type DecryptKeys = Option<core::convert::Infallible>;
 
 struct CliStream {
     kind: Kind,
-    reorder: Reorder,
+    interleave: InterleaveStage,
     specs: Vec<TrackSpec>,
     opts: Opts,
     /// The `--decrypt` stage, standing between the demux events and the
@@ -1137,9 +939,21 @@ impl CliStream {
                 Kind::Progressive(Box::new(stage))
             }
         };
+        let mut interleave = InterleaveStage::new(
+            INTERLEAVE_LIMITS,
+            if matches!(opts.format, OutputFormat::Hls) {
+                InterleaveOrder::SortedWithinTrack
+            } else {
+                InterleaveOrder::Arrival
+            },
+        );
+        for spec in &specs {
+            interleave.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
+        }
+        while interleave.poll().is_some() {}
         Ok(Self {
             kind,
-            reorder: Reorder::new(&specs, matches!(opts.format, OutputFormat::Hls)),
+            interleave,
             specs,
             opts: opts.clone(),
             #[cfg(feature = "cenc")]
@@ -1171,9 +985,9 @@ impl CliStream {
         if self.decrypt.is_some() {
             self.drain_decrypt(None)?;
         }
-        self.drain_order(true, emit)?;
-        self.input(MuxInput::Discontinuity { track })?;
-        self.pump(emit)
+        self.interleave
+            .feed(MuxInput::Discontinuity { track }, Instant::ZERO)?;
+        self.drain_order(emit)
     }
 
     /// Feed a track's changed `tenc` (or any other spec update) to the decrypt
@@ -1206,8 +1020,17 @@ impl CliStream {
             stage.feed(MuxInput::Sample { track, sample }, Instant::ZERO)?;
             return self.drain_decrypt(Some(emit));
         }
-        self.reorder.push(track, sample)?;
-        self.drain_order(false, emit)
+        self.interleave_sample(track, sample)?;
+        self.drain_order(emit)
+    }
+
+    fn interleave_sample(&mut self, track: TrackId, sample: Sample) -> CliResult<()> {
+        if !self.specs.iter().any(|kept| kept.track_id == track) {
+            return Ok(());
+        }
+        self.interleave
+            .feed(MuxInput::Sample { track, sample }, Instant::ZERO)?;
+        Ok(())
     }
 
     /// Collect the decrypt stage's output and interleave the samples it
@@ -1219,23 +1042,21 @@ impl CliStream {
                 break;
             };
             if let MuxInput::Sample { track, sample } = output {
-                self.reorder.push(track, sample)?;
+                self.interleave_sample(track, sample)?;
             }
         }
         match emit.as_mut() {
-            Some(emit) => self.drain_order(false, *emit),
+            Some(emit) => self.drain_order(*emit),
             None => Ok(()),
         }
     }
 
-    fn drain_order(&mut self, final_input: bool, emit: &mut dyn Emit) -> CliResult<()> {
-        let mut reorder = core::mem::take(&mut self.reorder);
-        let result = reorder.flush(final_input, &mut |track, sample| {
-            self.input(MuxInput::Sample { track, sample })?;
-            self.pump(emit)
-        });
-        self.reorder = reorder;
-        result
+    fn drain_order(&mut self, emit: &mut dyn Emit) -> CliResult<()> {
+        while let Some(output) = self.interleave.poll() {
+            self.input(output)?;
+            self.pump(emit)?;
+        }
+        Ok(())
     }
 
     /// Feed one input a caller's transform produced (see
@@ -1245,19 +1066,19 @@ impl CliStream {
     fn transformed(&mut self, input: MuxInput, emit: &mut dyn Emit) -> CliResult<()> {
         match input {
             MuxInput::Sample { track, sample } => {
-                self.reorder.push(track, sample)?;
-                self.drain_order(false, emit)
+                self.interleave_sample(track, sample)?;
+                self.drain_order(emit)
             }
             MuxInput::Track(spec) => {
                 if self.specs.contains(&spec) {
                     return Ok(());
                 }
-                self.input(MuxInput::Track(spec))?;
-                self.pump(emit)
+                self.interleave.feed(MuxInput::Track(spec), Instant::ZERO)?;
+                self.drain_order(emit)
             }
             other => {
-                self.input(other)?;
-                self.pump(emit)
+                self.interleave.feed(other, Instant::ZERO)?;
+                self.drain_order(emit)
             }
         }
     }
@@ -1344,7 +1165,14 @@ impl CliStream {
     }
 
     fn finish(&mut self, emit: &mut dyn Emit) -> CliResult<()> {
-        self.drain_order(true, emit)?;
+        self.interleave.finish()?;
+        self.drain_order(emit)?;
+        if self.interleave.degraded_releases() > 0 {
+            eprintln!(
+                "warning: the interleave hold reached its limit {} time(s); samples left their tracks' decode order",
+                self.interleave.degraded_releases()
+            );
+        }
         match &mut self.kind {
             Kind::Cmaf(stage) => stage.finish()?,
             Kind::Ts(stage) => stage.finish()?,

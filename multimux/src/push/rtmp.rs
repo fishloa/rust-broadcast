@@ -12,6 +12,8 @@
 //! `send_video`/`send_audio` — see `transmux::flv` for the tag-body layout this
 //! reuses.
 
+use core::num::NonZeroUsize;
+
 use crate::push::{MuxError, PushTransport, SendMediaError};
 use broadcast_core::stage::{Instant as StageTimestamp, Stage};
 use rtmp_runtime::flv::{PublishMessage, publish_open};
@@ -25,7 +27,9 @@ use transmux::flv_track_kind;
 #[cfg(test)]
 use transmux::ir::DataIdentity;
 use transmux::ir::TrackSpec;
-use transmux::mux_stage::{MuxInput, MuxOutput};
+use transmux::mux_stage::{
+    InterleaveLimits, InterleaveOrder, InterleaveStage, MuxInput, MuxOutput,
+};
 
 /// Per-connection configuration for the RTMP push transport.
 #[derive(Clone)]
@@ -121,6 +125,23 @@ fn encode_opening(
     client.encode_publish_message(message)
 }
 
+/// Most samples the push interleave holds before it releases out of order.
+const PUSH_INTERLEAVE_MAX_SAMPLES: usize = 512;
+/// Most sample bytes the push interleave holds before it releases out of
+/// order.
+const PUSH_INTERLEAVE_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+const PUSH_INTERLEAVE_LIMITS: InterleaveLimits = InterleaveLimits {
+    max_held_samples: match NonZeroUsize::new(PUSH_INTERLEAVE_MAX_SAMPLES) {
+        Some(limit) => limit,
+        None => NonZeroUsize::MIN,
+    },
+    max_held_bytes: match NonZeroUsize::new(PUSH_INTERLEAVE_MAX_BYTES) {
+        Some(limit) => limit,
+        None => NonZeroUsize::MIN,
+    },
+};
+
 /// Every message the stage has ready, as wire bytes.
 fn drain(muxer: &mut RtmpMuxStage) -> Vec<bytes::Bytes> {
     let mut messages = Vec::new();
@@ -138,7 +159,32 @@ fn drain(muxer: &mut RtmpMuxStage) -> Vec<bytes::Bytes> {
 /// headers go out), so [`MediaMuxer::set_tracks`] has nothing left to announce
 /// — the egress refuses a changed set once committed.
 struct RtmpPushMux {
+    interleave: InterleaveStage,
     stage: RtmpMuxStage,
+}
+
+impl RtmpPushMux {
+    fn feed(&mut self, input: MuxInput) -> Result<Vec<bytes::Bytes>, SendMediaError> {
+        self.interleave
+            .feed(input, StageTimestamp::ZERO)
+            .map_err(|e| SendMediaError::Mux(MuxError::Package(e)))?;
+        if let Some(damage) = self.interleave.take_damage() {
+            tracing::warn!(
+                what = damage.what(),
+                releases = self.interleave.degraded_releases(),
+                "RTMP push interleave reached its limit"
+            );
+        }
+        while let Some(ordered) = self.interleave.poll() {
+            if matches!(ordered, MuxInput::Track(_)) {
+                continue;
+            }
+            self.stage
+                .feed(ordered, StageTimestamp::ZERO)
+                .map_err(|e| SendMediaError::Mux(MuxError::Rtmp(e)))?;
+        }
+        Ok(drain(&mut self.stage))
+    }
 }
 
 impl crate::push::MediaMuxer for RtmpPushMux {
@@ -153,35 +199,20 @@ impl crate::push::MediaMuxer for RtmpPushMux {
         track: TrackId,
         sample: &transmux::ir::Sample,
     ) -> Result<Vec<bytes::Bytes>, SendMediaError> {
-        self.stage
-            .feed(
-                MuxInput::Sample {
-                    track,
-                    sample: sample.clone(),
-                },
-                StageTimestamp::ZERO,
-            )
-            .map_err(|e| SendMediaError::Mux(MuxError::Rtmp(e)))?;
-        Ok(drain(&mut self.stage))
+        self.feed(MuxInput::Sample {
+            track,
+            sample: sample.clone(),
+        })
     }
 
     fn flush(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError> {
-        self.stage
-            .feed(MuxInput::Flush, StageTimestamp::ZERO)
-            .map_err(|e| SendMediaError::Mux(MuxError::Rtmp(e)))?;
-        Ok(drain(&mut self.stage))
+        self.feed(MuxInput::Flush)
     }
 
     /// Rebase the muxer's one millisecond timeline at the break, exactly as
     /// [`RtmpMuxStage`] does for its own stage input.
     fn discontinuity(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError> {
-        self.stage
-            .feed(
-                MuxInput::Discontinuity { track: None },
-                StageTimestamp::ZERO,
-            )
-            .map_err(|e| SendMediaError::Mux(MuxError::Rtmp(e)))?;
-        Ok(drain(&mut self.stage))
+        self.feed(MuxInput::Discontinuity { track: None })
     }
 }
 
@@ -290,6 +321,7 @@ impl PushTransport for RtmpTransport {
         }
 
         let mut muxer = RtmpMuxStage::with_chunk_size(publish_chunk_size()).frames_only();
+        let mut interleave = InterleaveStage::new(PUSH_INTERLEAVE_LIMITS, InterleaveOrder::Arrival);
         for spec in &flv_tracks {
             muxer
                 .feed(
@@ -297,8 +329,18 @@ impl PushTransport for RtmpTransport {
                     StageTimestamp::ZERO,
                 )
                 .map_err(|e| RtmpPushError::Protocol(RtmpProtocolError::Mux(e)))?;
+            interleave
+                .feed(
+                    MuxInput::Track(Box::new(spec.clone())),
+                    StageTimestamp::ZERO,
+                )
+                .map_err(|e| RtmpPushError::Protocol(RtmpProtocolError::Interleave(e)))?;
         }
-        self.muxer = Some(RtmpPushMux { stage: muxer });
+        while interleave.poll().is_some() {}
+        self.muxer = Some(RtmpPushMux {
+            interleave,
+            stage: muxer,
+        });
         Ok(())
     }
 
@@ -359,6 +401,9 @@ pub enum RtmpProtocolError {
     /// Framing the FLV tags as RTMP messages failed.
     #[error(transparent)]
     Mux(#[from] transmux::RtmpFlvError),
+    /// Announcing a track to the decode-order interleave failed.
+    #[error(transparent)]
+    Interleave(transmux::Error),
     /// Decoding the onMetaData body failed.
     #[error(transparent)]
     Amf(#[from] rtmp_runtime::RtmpError),

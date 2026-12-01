@@ -1,0 +1,315 @@
+//! `InterleaveStage`: order key, release rule, the caller's bound and its
+//! damage report, over one shared table of cases.
+
+use core::num::{NonZeroU32, NonZeroUsize};
+
+use broadcast_core::damage::DamageKind;
+use broadcast_core::stage::{Instant, Stage};
+use broadcast_core::timescale::Timescale;
+use transmux::ir::{CodecConfig, DataCarriage, DataIdentity};
+use transmux::mux_stage::{InterleaveLimits, InterleaveOrder, InterleaveStage, MuxInput};
+use transmux::{Sample, TrackId, TrackSpec};
+
+fn spec(id: u32, scale: u32) -> TrackSpec {
+    TrackSpec::new(
+        TrackId::new(id),
+        Timescale::try_new(scale).expect("non-zero timescale"),
+        CodecConfig::Data {
+            identity: DataIdentity::Ts {
+                stream_type: 6,
+                descriptors: Vec::new(),
+                carriage: DataCarriage::Pes,
+            },
+        },
+    )
+}
+
+fn sample(dts: i64, duration: u32, bytes: usize) -> Sample {
+    Sample::timed(vec![0u8; bytes], dts, dts, NonZeroU32::new(duration))
+}
+
+fn limits(samples: usize, bytes: usize) -> InterleaveLimits {
+    InterleaveLimits {
+        max_held_samples: NonZeroUsize::new(samples).expect("non-zero"),
+        max_held_bytes: NonZeroUsize::new(bytes).expect("non-zero"),
+    }
+}
+
+fn stage(
+    order: InterleaveOrder,
+    limits: InterleaveLimits,
+    tracks: &[(u32, u32)],
+) -> InterleaveStage {
+    let mut stage = InterleaveStage::new(limits, order);
+    for &(id, scale) in tracks {
+        stage
+            .feed(MuxInput::Track(Box::new(spec(id, scale))), Instant::ZERO)
+            .expect("announce");
+    }
+    while stage.poll().is_some() {}
+    stage
+}
+
+fn drain(stage: &mut InterleaveStage, out: &mut Vec<(u32, i64)>) {
+    while let Some(item) = stage.poll() {
+        if let MuxInput::Sample { track, sample } = item {
+            let dts = sample.timing.and_then(|t| t.dts()).expect("timed sample");
+            out.push((track.value(), dts));
+        }
+    }
+}
+
+struct Case {
+    name: &'static str,
+    order: InterleaveOrder,
+    tracks: &'static [(u32, u32)],
+    input: &'static [(u32, i64, u32)],
+    released_before_finish: usize,
+    output: &'static [(u32, i64)],
+}
+
+const CASES: &[Case] = &[
+    Case {
+        name: "equal times leave in announcement order, not arrival order",
+        order: InterleaveOrder::Arrival,
+        tracks: &[(1, 1000), (2, 1000)],
+        input: &[(2, 0, 10), (1, 0, 10), (1, 10, 10), (2, 10, 10)],
+        released_before_finish: 4,
+        output: &[(1, 0), (2, 0), (1, 10), (2, 10)],
+    },
+    Case {
+        name: "times compare exactly across timescales",
+        order: InterleaveOrder::Arrival,
+        tracks: &[(1, 1000), (2, 90_000)],
+        input: &[(1, 1, 1), (2, 80, 80), (1, 2, 1), (2, 160, 80)],
+        released_before_finish: 4,
+        output: &[(2, 80), (1, 1), (2, 160), (1, 2)],
+    },
+    Case {
+        name: "a track seen past the candidate does not hold it back",
+        order: InterleaveOrder::Arrival,
+        tracks: &[(1, 1000), (2, 1000)],
+        input: &[(1, 0, 10), (2, 0, 100), (1, 10, 10)],
+        released_before_finish: 3,
+        output: &[(1, 0), (2, 0), (1, 10)],
+    },
+    Case {
+        name: "a track seen only up to the candidate holds back a later-announced track",
+        order: InterleaveOrder::Arrival,
+        tracks: &[(1, 1000), (2, 1000)],
+        input: &[(1, 0, 5), (2, 5, 5)],
+        released_before_finish: 1,
+        output: &[(1, 0), (2, 5)],
+    },
+    Case {
+        name: "a silent track holds the merge until finish",
+        order: InterleaveOrder::Arrival,
+        tracks: &[(1, 1000), (2, 1000)],
+        input: &[(1, 0, 10), (1, 10, 10)],
+        released_before_finish: 0,
+        output: &[(1, 0), (1, 10)],
+    },
+    Case {
+        name: "sorted within track puts a late sample back in decode order",
+        order: InterleaveOrder::SortedWithinTrack,
+        tracks: &[(1, 1000), (2, 1000)],
+        input: &[(1, 20, 10), (1, 10, 10), (2, 0, 100)],
+        released_before_finish: 3,
+        output: &[(2, 0), (1, 10), (1, 20)],
+    },
+];
+
+#[test]
+fn the_shared_order_and_release_table() {
+    for case in CASES {
+        let mut stage = stage(case.order, limits(100, 1 << 20), case.tracks);
+        let mut out = Vec::new();
+        for &(track, dts, duration) in case.input {
+            stage
+                .feed(
+                    MuxInput::Sample {
+                        track: TrackId::new(track),
+                        sample: sample(dts, duration, 4),
+                    },
+                    Instant::ZERO,
+                )
+                .expect("feed");
+            drain(&mut stage, &mut out);
+        }
+        assert_eq!(
+            out.len(),
+            case.released_before_finish,
+            "{}: released before finish",
+            case.name
+        );
+        stage.finish().expect("finish");
+        drain(&mut stage, &mut out);
+        assert_eq!(out, case.output, "{}", case.name);
+        assert!(stage.take_damage().is_none(), "{}: no damage", case.name);
+    }
+}
+
+#[test]
+fn held_bytes_stay_within_the_callers_limit_and_nothing_is_dropped() {
+    let mut stage = stage(
+        InterleaveOrder::Arrival,
+        limits(1000, 10),
+        &[(1, 1000), (2, 1000)],
+    );
+    let mut out = Vec::new();
+    for index in 0..20 {
+        stage
+            .feed(
+                MuxInput::Sample {
+                    track: TrackId::new(1),
+                    sample: sample(index * 10, 10, 4),
+                },
+                Instant::ZERO,
+            )
+            .expect("feed");
+        assert!(
+            stage.held_bytes() <= 10,
+            "held {} bytes",
+            stage.held_bytes()
+        );
+        drain(&mut stage, &mut out);
+    }
+    stage.finish().expect("finish");
+    drain(&mut stage, &mut out);
+    let expected: Vec<(u32, i64)> = (0..20).map(|index| (1, index * 10)).collect();
+    assert_eq!(out, expected);
+    assert!(stage.degraded_releases() > 0);
+}
+
+#[test]
+fn a_silent_track_is_a_bounded_hold_and_a_damage_report() {
+    let mut stage = stage(
+        InterleaveOrder::Arrival,
+        limits(3, 1 << 20),
+        &[(1, 1000), (2, 1000)],
+    );
+    let mut out = Vec::new();
+    for index in 0..10 {
+        stage
+            .feed(
+                MuxInput::Sample {
+                    track: TrackId::new(1),
+                    sample: sample(index * 10, 10, 4),
+                },
+                Instant::ZERO,
+            )
+            .expect("feed");
+        assert!(stage.held_samples() <= 3);
+        drain(&mut stage, &mut out);
+    }
+    assert_eq!(out.len(), 7);
+    assert_eq!(stage.degraded_releases(), 7);
+    let damage = stage.take_damage().expect("the limit is reported");
+    assert_eq!(damage.kind(), DamageKind::LimitReached);
+    assert_eq!(damage.location().track(), Some(1));
+    assert_eq!(damage.location().ordinal(), Some(7));
+    assert!(stage.take_damage().is_none());
+    stage.finish().expect("finish");
+    drain(&mut stage, &mut out);
+    assert_eq!(out.len(), 10);
+}
+
+#[test]
+fn a_sample_of_an_unannounced_track_is_a_typed_error() {
+    let mut stage = stage(InterleaveOrder::Arrival, limits(3, 100), &[(1, 1000)]);
+    let error = stage
+        .feed(
+            MuxInput::Sample {
+                track: TrackId::new(9),
+                sample: sample(0, 1, 1),
+            },
+            Instant::ZERO,
+        )
+        .expect_err("refused");
+    assert!(matches!(
+        error,
+        transmux::Error::InterleaveUnannouncedTrack { .. }
+    ));
+}
+
+#[test]
+fn a_discontinuity_releases_everything_held_then_passes() {
+    let mut stage = stage(
+        InterleaveOrder::Arrival,
+        limits(100, 1 << 20),
+        &[(1, 1000), (2, 1000)],
+    );
+    stage
+        .feed(
+            MuxInput::Sample {
+                track: TrackId::new(1),
+                sample: sample(0, 10, 4),
+            },
+            Instant::ZERO,
+        )
+        .expect("feed");
+    stage
+        .feed(MuxInput::Discontinuity { track: None }, Instant::ZERO)
+        .expect("feed");
+    assert!(matches!(stage.poll(), Some(MuxInput::Sample { .. })));
+    assert!(matches!(
+        stage.poll(),
+        Some(MuxInput::Discontinuity { track: None })
+    ));
+    assert!(stage.poll().is_none());
+}
+
+#[test]
+fn output_is_a_permutation_of_input_keeping_each_tracks_order() {
+    let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut next = move |bound: u64| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (state >> 33) % bound
+    };
+    for round in 0..200u64 {
+        let samples_limit = 1 + usize::try_from(next(8)).expect("small");
+        let bytes_limit = 4 + usize::try_from(next(40)).expect("small");
+        let mut stage = stage(
+            InterleaveOrder::Arrival,
+            limits(samples_limit, bytes_limit),
+            &[(1, 1000), (2, 90_000), (3, 48_000)],
+        );
+        let mut clocks = [0i64; 3];
+        let mut fed: Vec<Vec<i64>> = vec![Vec::new(); 3];
+        let mut out = Vec::new();
+        for _ in 0..(10 + next(40)) {
+            let index = usize::try_from(next(3)).expect("small");
+            let step = 1 + i64::try_from(next(50)).expect("small");
+            let dts = clocks[index];
+            clocks[index] += step;
+            fed[index].push(dts);
+            stage
+                .feed(
+                    MuxInput::Sample {
+                        track: TrackId::new(u32::try_from(index + 1).expect("small")),
+                        sample: sample(
+                            dts,
+                            u32::try_from(step).expect("small"),
+                            1 + usize::try_from(next(6)).expect("small"),
+                        ),
+                    },
+                    Instant::ZERO,
+                )
+                .expect("feed");
+            drain(&mut stage, &mut out);
+        }
+        stage.finish().expect("finish");
+        drain(&mut stage, &mut out);
+        for (index, expected) in fed.iter().enumerate() {
+            let id = u32::try_from(index + 1).expect("small");
+            let got: Vec<i64> = out
+                .iter()
+                .filter(|(track, _)| *track == id)
+                .map(|(_, dts)| *dts)
+                .collect();
+            assert_eq!(&got, expected, "round {round} track {id}");
+        }
+    }
+}
