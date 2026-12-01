@@ -360,7 +360,7 @@ fn app_subtype_maximum_round_trips_and_one_more_is_rejected() {
 #[test]
 fn unknown_packet_count_maximum_round_trips_and_one_more_is_rejected() {
     let unknown = RtcpPacket::Unknown {
-        packet_type: 205,
+        packet_type: 207,
         count: 31,
         padding: false,
         payload: vec![0u8; 8],
@@ -370,7 +370,7 @@ fn unknown_packet_count_maximum_round_trips_and_one_more_is_rejected() {
     assert_eq!(RtcpPacket::parse(&out).unwrap(), unknown);
 
     let too_high = RtcpPacket::Unknown {
-        packet_type: 205,
+        packet_type: 207,
         count: 32,
         padding: false,
         payload: vec![0u8; 8],

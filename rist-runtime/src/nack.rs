@@ -21,7 +21,8 @@ use crate::error::{Error, Result};
 use crate::{
     PT_APP, RIST_APP_NAME, RIST_APP_NAME_U32, RTCP_HEADER_LEN, SUBTYPE_RANGE_NACK, WORD_LEN,
 };
-use rtp_packet::rtcp::{APP_NAME_LEN, CommonHeader};
+use rtp_packet::Ssrc;
+use rtp_packet::rtcp::{APP_NAME_LEN, App, CommonHeader, RtcpPadding};
 
 /// The end of the unpadded body of the `total_len`-byte sub-packet at the
 /// front of `bytes` (RFC 3550 §6.4.1): `total_len` when the P bit is clear,
@@ -315,6 +316,89 @@ impl RangeNack {
         }
 
         Ok(len)
+    }
+}
+
+impl RangeNack {
+    /// This message as the RTCP APP packet it travels in (TR-06-1 §5.3.2.2).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::TooManyRanges`] past 16 entries, [`Error::InvalidPaddingCount`]
+    /// for a padding region that does not fit its count octet or keep the
+    /// packet word aligned.
+    pub fn to_app(&self) -> Result<App> {
+        if self.ranges.len() > MAX_RANGE_ENTRIES {
+            return Err(Error::TooManyRanges {
+                max: MAX_RANGE_ENTRIES,
+                got: self.ranges.len(),
+            });
+        }
+        padding_total(&self.padding, self.body_len() - RTCP_HEADER_LEN)?;
+        let padding = if self.padding.is_empty() {
+            None
+        } else {
+            Some(RtcpPadding::with_fill(&self.padding)?)
+        };
+        let mut data = Vec::with_capacity(self.ranges.len() * RANGE_ENTRY_LEN);
+        for range in &self.ranges {
+            data.extend_from_slice(&range.start.to_be_bytes());
+            data.extend_from_slice(&range.additional.to_be_bytes());
+        }
+        Ok(App {
+            subtype: SUBTYPE_RANGE_NACK,
+            ssrc: Ssrc::new(self.ssrc_media),
+            name: RIST_APP_NAME,
+            data,
+            padding,
+        })
+    }
+}
+
+impl TryFrom<&App> for RangeNack {
+    type Error = Error;
+
+    fn try_from(app: &App) -> Result<Self> {
+        if app.subtype != SUBTYPE_RANGE_NACK {
+            return Err(Error::InvalidSubtype(app.subtype));
+        }
+        let name = u32::from_be_bytes(app.name);
+        if name != RIST_APP_NAME_U32 {
+            return Err(Error::InvalidAppName(name));
+        }
+        let range_count = app.data.len() / RANGE_ENTRY_LEN;
+        if range_count > MAX_RANGE_ENTRIES {
+            return Err(Error::TooManyRanges {
+                max: MAX_RANGE_ENTRIES,
+                got: range_count,
+            });
+        }
+        let padding_len = app.padding.as_ref().map_or(0, |p| p.octets().len());
+        if padding_len > 0 && !app.data.len().is_multiple_of(RANGE_ENTRY_LEN) {
+            return Err(Error::InvalidPaddingCount {
+                count: padding_len,
+                body: RANGE_NACK_MIN_LEN - RTCP_HEADER_LEN + app.data.len() + padding_len,
+            });
+        }
+        let ranges = app
+            .data
+            .chunks_exact(RANGE_ENTRY_LEN)
+            .map(|entry| PacketRange {
+                start: u16::from_be_bytes([entry[0], entry[1]]),
+                additional: u16::from_be_bytes([
+                    entry[RANGE_ADDITIONAL_OFFSET],
+                    entry[RANGE_ADDITIONAL_OFFSET + 1],
+                ]),
+            })
+            .collect();
+        Ok(RangeNack {
+            ssrc_media: app.ssrc.get(),
+            ranges,
+            padding: app
+                .padding
+                .as_ref()
+                .map_or_else(Vec::new, |p| p.fill().to_vec()),
+        })
     }
 }
 

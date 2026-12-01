@@ -161,14 +161,12 @@ fn every_truncation_of_a_generic_nack_is_an_error() {
 }
 
 #[test]
-fn a_nack_inside_a_compound_stays_opaque_to_the_compound_parser() {
-    use rtp_packet::rtcp::RtcpPacket;
+fn a_nack_inside_a_compound_is_a_typed_transport_feedback() {
+    use rtp_packet::rtcp::{RtcpPacket, TransportFeedback};
     let parsed = RtcpPacket::parse(&nack_wire()).expect("parse");
     assert!(matches!(
         parsed,
-        RtcpPacket::Unknown {
-            packet_type: 205,
-            ..
-        }
+        RtcpPacket::TransportFeedback(TransportFeedback::GenericNack(_))
     ));
+    assert_eq!(parsed.try_to_bytes().unwrap(), nack_wire());
 }

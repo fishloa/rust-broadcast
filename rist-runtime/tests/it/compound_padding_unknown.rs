@@ -7,10 +7,9 @@ use broadcast_core::error::BufferTooShort;
 use broadcast_core::{Parse, Serialize};
 use rist_runtime::{
     Error, ReportPart, RistReceiverCompound, RistSenderCompound, RttEcho, RttEchoKind,
-    UnknownPacket,
 };
 use rtp_packet::Ssrc;
-use rtp_packet::rtcp::{GenericNack, NackFci, RtcpPadding};
+use rtp_packet::rtcp::{GenericNack, NackFci, RtcpPacket, RtcpPadding, TransportFeedback};
 use rtp_packet::rtcp::{ReceiverReport, SenderReport};
 
 /// Common-header length in bytes (RFC 3550 §6.4.1).
@@ -111,10 +110,13 @@ fn padded_report_sub_packet_round_trip() {
     // SDES(CNAME) trailer so the compound is structurally valid.
     compound_bytes.extend_from_slice(&sdes_bytes());
     let parsed = RistReceiverCompound::parse(&compound_bytes).unwrap();
-    assert_eq!(parsed.report.name(), "RR");
+    assert_eq!(parsed.report().name(), "RR");
     // 4-byte P-bit region: three preserved zero bytes + count byte.
-    assert_eq!(parsed.report_padding, vec![0, 0, 0]);
-    assert_eq!(parsed.cname, CNAME);
+    match parsed.report() {
+        ReportPart::Rr(rr) => assert_eq!(rr.padding.as_ref().unwrap().fill(), [0, 0, 0]),
+        other => panic!("expected RR, got {other:?}"),
+    }
+    assert_eq!(parsed.cname(), Some(CNAME));
     assert_eq!(parsed.try_to_bytes().unwrap(), compound_bytes);
 }
 
@@ -135,9 +137,28 @@ fn zero_padding_count_is_error() {
     );
 }
 
-/// An SR/RR appearing *after* the first sub-packet is preserved verbatim as
-/// an `UnknownPacket` and round-trips (RIST-W6: unknown sub-packets are not
-/// dropped or reordered).
+/// Wire bytes of the verbatim sub-packet a lenient parse kept at `index`.
+fn unknown_at(packets: &[RtcpPacket], index: usize) -> (u8, u8, bool, &[u8]) {
+    match &packets[index] {
+        RtcpPacket::Unknown {
+            packet_type,
+            count,
+            padding,
+            payload,
+        } => (*packet_type, *count, *padding, payload.as_slice()),
+        other => panic!("expected a verbatim sub-packet at {index}, got {other:?}"),
+    }
+}
+
+fn unknown_count(packets: &[RtcpPacket]) -> usize {
+    packets
+        .iter()
+        .filter(|p| matches!(p, RtcpPacket::Unknown { .. }))
+        .count()
+}
+
+/// An unmodelled sub-packet is kept in place and round-trips (RIST-W6:
+/// unknown sub-packets are not dropped or reordered).
 #[test]
 fn unknown_sub_packet_round_trip() {
     let mut compound_bytes = rr_bytes(false);
@@ -146,13 +167,10 @@ fn unknown_sub_packet_round_trip() {
     let xr: Vec<u8> = vec![(2 << 6), PT_UNMODELLED, 0, 1, 0, 0, 0, 0];
     compound_bytes.extend_from_slice(&xr);
     let parsed = RistReceiverCompound::parse(&compound_bytes).unwrap();
-    assert_eq!(parsed.unknown.len(), 1);
-    let unk: &UnknownPacket = &parsed.unknown[0];
-    assert_eq!(unk.packet_type, PT_UNMODELLED);
-    assert_eq!(unk.payload, vec![0, 0, 0, 0]);
-    assert_eq!(unk.name(), "reserved");
-    // The unknown keeps its wire position (after the SDES).
-    assert_eq!(unk.position, Some(1));
+    assert_eq!(unknown_count(parsed.packets()), 1);
+    let (packet_type, _, _, payload) = unknown_at(parsed.packets(), 1);
+    assert_eq!(packet_type, PT_UNMODELLED);
+    assert_eq!(payload, [0, 0, 0, 0]);
     assert_eq!(parsed.try_to_bytes().unwrap(), compound_bytes);
 }
 
@@ -169,41 +187,35 @@ fn unknown_sub_packet_with_padding_round_trip() {
     xr.extend_from_slice(&[0, 0, 0, 4]);
     compound_bytes.extend_from_slice(&xr);
     let parsed = RistReceiverCompound::parse(&compound_bytes).unwrap();
-    assert_eq!(parsed.unknown.len(), 1);
-    let unk = &parsed.unknown[0];
-    assert_eq!(unk.payload, vec![0xAA, 0xBB, 0xCC, 0xDD]);
-    assert_eq!(unk.padding, vec![0, 0, 0]);
-    assert_eq!(parsed.unknown[0].position, Some(1));
-    assert_eq!(parsed.report.name(), "RR");
-    assert_eq!(parsed.cname, CNAME);
+    assert_eq!(unknown_count(parsed.packets()), 1);
+    let (_, _, padded, payload) = unknown_at(parsed.packets(), 1);
+    assert!(padded);
+    assert_eq!(payload, [0xAA, 0xBB, 0xCC, 0xDD, 0, 0, 0, 4]);
+    assert_eq!(parsed.report().name(), "RR");
+    assert_eq!(parsed.cname(), Some(CNAME));
     assert_eq!(parsed.try_to_bytes().unwrap(), compound_bytes);
 }
 
-/// The `UnknownPacket` builder API keeps hand-built positions valid: a
-/// fresh unknown (`position: None`) is appended after parsed ones.
+/// A hand-appended sub-packet goes after the existing ones, and parsing the
+/// result reproduces the same layout.
 #[test]
 fn hand_built_unknown_appends_last() {
-    let compound = RistSenderCompound {
-        report: ReportPart::Rr(ReceiverReport::new(Ssrc::new(SSRC), vec![])),
-        report_padding: vec![],
-        cname: String::from(CNAME),
-        rtt_echo: None,
-        unknown: vec![UnknownPacket {
-            packet_type: PT_UNMODELLED,
-            count: 0,
-            payload: vec![0; WORD_LEN],
-            padding: vec![],
-            position: None,
-        }],
-    };
+    let compound = RistSenderCompound::new(
+        ReportPart::Rr(ReceiverReport::new(Ssrc::new(SSRC), vec![])),
+        CNAME,
+    )
+    .with_packet(RtcpPacket::Unknown {
+        packet_type: PT_UNMODELLED,
+        count: 0,
+        padding: false,
+        payload: vec![0; WORD_LEN],
+    })
+    .unwrap();
     let bytes = compound.try_to_bytes().unwrap();
     let parsed = RistSenderCompound::parse(&bytes).unwrap();
-    // Parse re-records the position; re-serialize is stable.
-    assert_eq!(parsed.unknown[0].position, Some(1));
-    let again = parsed.try_to_bytes().unwrap();
-    assert_eq!(again, bytes);
-    // And the hand-built original still serializes identically.
-    assert_eq!(compound.try_to_bytes().unwrap(), bytes);
+    assert_eq!(unknown_at(parsed.packets(), 1).0, PT_UNMODELLED);
+    assert_eq!(parsed, compound);
+    assert_eq!(parsed.try_to_bytes().unwrap(), bytes);
     let _ = RTCP_HEADER_LEN;
 }
 
@@ -247,31 +259,40 @@ fn padded_sender_report_round_trips() {
     let mut compound_bytes = sr_bytes(&[0, 0, 0]);
     compound_bytes.extend_from_slice(&sdes_bytes());
     let parsed = RistSenderCompound::parse(&compound_bytes).unwrap();
-    assert_eq!(parsed.report.name(), "SR");
-    assert_eq!(parsed.report_padding, vec![0, 0, 0]);
-    assert_eq!(parsed.cname, CNAME);
+    assert_eq!(parsed.report().name(), "SR");
+    match parsed.report() {
+        ReportPart::Sr(sr) => assert_eq!(sr.padding.as_ref().unwrap().fill(), [0, 0, 0]),
+        other => panic!("expected SR, got {other:?}"),
+    }
+    assert_eq!(parsed.cname(), Some(CNAME));
     assert_eq!(parsed.try_to_bytes().unwrap(), compound_bytes);
 }
 
-/// RFC 3550 §6.4.1 fixes the report padding fill to zero, so a non-zero fill
-/// is rejected with the count byte and the unpadded body length.
+fn report_fill(report: &ReportPart) -> Vec<u8> {
+    let padding = match report {
+        ReportPart::Sr(sr) => &sr.padding,
+        ReportPart::Rr(rr) => &rr.padding,
+        other => panic!("unexpected report {other:?}"),
+    };
+    padding.as_ref().unwrap().fill().to_vec()
+}
+
+/// A non-zero report padding fill is preserved like any other (RFC 3550
+/// §6.4.1 gives the fill no meaning), so the compound round-trips; it used to
+/// be refused with `InvalidPaddingCount`.
 #[test]
-fn a_non_zero_report_padding_fill_is_rejected() {
-    // SR: 28-byte body + three fill bytes + count byte -> body 24.
+fn a_non_zero_report_padding_fill_is_preserved() {
     let mut compound_bytes = sr_bytes(&[0, 0, 1]);
     compound_bytes.extend_from_slice(&sdes_bytes());
-    assert_eq!(
-        RistSenderCompound::parse(&compound_bytes).unwrap_err(),
-        Error::InvalidPaddingCount { count: 4, body: 24 }
-    );
+    let parsed = RistSenderCompound::parse(&compound_bytes).unwrap();
+    assert_eq!(report_fill(parsed.report()), [0, 0, 1]);
+    assert_eq!(parsed.try_to_bytes().unwrap(), compound_bytes);
 
-    // RR: 8-byte body + three fill bytes + count byte -> body 4.
     let mut compound_bytes = rr_bytes_with_fill(&[0, 0, 1]);
     compound_bytes.extend_from_slice(&sdes_bytes());
-    assert_eq!(
-        RistReceiverCompound::parse(&compound_bytes).unwrap_err(),
-        Error::InvalidPaddingCount { count: 4, body: 4 }
-    );
+    let parsed = RistReceiverCompound::parse(&compound_bytes).unwrap();
+    assert_eq!(report_fill(parsed.report()), [0, 0, 1]);
+    assert_eq!(parsed.try_to_bytes().unwrap(), compound_bytes);
 }
 
 /// A longer all-zero fill is valid and preserved on both reports.
@@ -280,13 +301,13 @@ fn a_longer_zero_report_padding_fill_is_accepted() {
     let mut compound_bytes = rr_bytes_with_fill(&[0; 7]);
     compound_bytes.extend_from_slice(&sdes_bytes());
     let parsed = RistReceiverCompound::parse(&compound_bytes).unwrap();
-    assert_eq!(parsed.report_padding, vec![0; 7]);
+    assert_eq!(report_fill(parsed.report()), [0; 7]);
     assert_eq!(parsed.try_to_bytes().unwrap(), compound_bytes);
 
     let mut compound_bytes = sr_bytes(&[0; 7]);
     compound_bytes.extend_from_slice(&sdes_bytes());
     let parsed = RistSenderCompound::parse(&compound_bytes).unwrap();
-    assert_eq!(parsed.report_padding, vec![0; 7]);
+    assert_eq!(report_fill(parsed.report()), [0; 7]);
     assert_eq!(parsed.try_to_bytes().unwrap(), compound_bytes);
 }
 
@@ -303,7 +324,10 @@ fn unknown_sub_packet_padding_survives_a_dirty_buffer() {
     compound_bytes.extend_from_slice(&xr);
 
     let parsed = RistReceiverCompound::parse(&compound_bytes).unwrap();
-    assert_eq!(parsed.unknown[0].padding, vec![0xDE, 0xAD, 0xBE]);
+    assert_eq!(
+        unknown_at(parsed.packets(), 1).3,
+        [0xAA, 0xBB, 0xCC, 0xDD, 0xDE, 0xAD, 0xBE, 4]
+    );
 
     let mut out = vec![0xFFu8; compound_bytes.len()];
     assert_eq!(
@@ -313,24 +337,21 @@ fn unknown_sub_packet_padding_survives_a_dirty_buffer() {
     assert_eq!(out, compound_bytes);
 }
 
-/// A hand-built padded NACK slot writes its preserved padding region into a
+/// A hand-built padded NACK writes its preserved padding region into a
 /// dirty output buffer.
 #[test]
 fn hand_built_padded_nack_padding_survives_a_dirty_buffer() {
-    let compound = RistReceiverCompound {
-        report: ReportPart::Rr(ReceiverReport::new(Ssrc::new(SSRC), vec![])),
-        report_padding: vec![],
-        cname: String::from(CNAME),
-        nacks: vec![GenericNack {
-            sender_ssrc: Ssrc::new(SSRC),
-            media_ssrc: Ssrc::new(SSRC),
-            entries: vec![NackFci { pid: 100, blp: 0 }],
-            padding: Some(RtcpPadding::from_octets(vec![1, 2, 3, 4]).unwrap()),
-        }],
-        range_nacks: vec![],
-        rtt_echo: None,
-        unknown: vec![],
-    };
+    let compound = RistReceiverCompound::new(
+        ReportPart::Rr(ReceiverReport::new(Ssrc::new(SSRC), vec![])),
+        CNAME,
+    )
+    .with_nack(GenericNack {
+        sender_ssrc: Ssrc::new(SSRC),
+        media_ssrc: Ssrc::new(SSRC),
+        entries: vec![NackFci { pid: 100, blp: 0 }],
+        padding: Some(RtcpPadding::from_octets(vec![1, 2, 3, 4]).unwrap()),
+    })
+    .unwrap();
 
     let mut expected = rr_bytes(false);
     expected.extend_from_slice(&sdes_bytes());
@@ -357,9 +378,9 @@ fn an_unknown_packet_before_the_sdes_keeps_its_wire_position() {
     compound_bytes.extend_from_slice(&sdes_bytes());
 
     let parsed = RistReceiverCompound::parse(&compound_bytes).unwrap();
-    assert_eq!(parsed.unknown.len(), 1);
-    assert_eq!(parsed.unknown[0].position, Some(0));
-    assert_eq!(parsed.cname, CNAME);
+    assert_eq!(unknown_count(parsed.packets()), 1);
+    assert_eq!(unknown_at(parsed.packets(), 0).0, PT_UNMODELLED);
+    assert_eq!(parsed.cname(), Some(CNAME));
     assert_eq!(parsed.try_to_bytes().unwrap(), compound_bytes);
 }
 
@@ -386,40 +407,46 @@ fn unknowns_keep_their_places_among_every_modelled_slot() {
     compound_bytes.extend_from_slice(&[0; WORD_LEN]);
 
     let parsed = RistSenderCompound::parse(&compound_bytes).unwrap();
-    assert_eq!(parsed.unknown.len(), 2);
-    assert_eq!(parsed.unknown[0].position, Some(0));
-    assert_eq!(parsed.unknown[1].position, Some(3));
-    assert!(parsed.rtt_echo.is_some());
-    assert_eq!(parsed.cname, CNAME);
+    assert_eq!(unknown_count(parsed.packets()), 2);
+    assert_eq!(unknown_at(parsed.packets(), 0).0, PT_UNMODELLED);
+    assert_eq!(unknown_at(parsed.packets(), 3).0, PT_UNMODELLED);
+    assert!(parsed.rtt_echo().unwrap().is_some());
+    assert_eq!(parsed.cname(), Some(CNAME));
     assert_eq!(parsed.try_to_bytes().unwrap(), compound_bytes);
 }
 
-/// A receiver compound must preserve an RTPFB FMT and an APP subtype it does
-/// not model verbatim (RFC 5506 forwarding), not route them into the typed
-/// RIST parsers.
+/// A receiver compound keeps an RTPFB FMT and an APP subtype it does not
+/// model as values of their own (RFC 5506 forwarding), not as the typed RIST
+/// messages.
 #[test]
 fn a_receiver_keeps_unmodelled_fmt_and_subtype_verbatim() {
     let mut compound_bytes = rr_bytes(false);
     compound_bytes.extend_from_slice(&sdes_bytes());
     // PT 205 with FMT 15 (transport-cc, RFC 8888) — not a Generic NACK.
-    compound_bytes.extend_from_slice(&[(2 << 6) | 15, PT_RTPFB, 0, 1]);
-    compound_bytes.extend_from_slice(&[0; WORD_LEN]);
+    compound_bytes.extend_from_slice(&[(2 << 6) | 15, PT_RTPFB, 0, 2]);
+    compound_bytes.extend_from_slice(&[0; 2 * WORD_LEN]);
     // PT 204 with subtype 7 and an APP name that is not "RIST".
     compound_bytes.extend_from_slice(&[(2 << 6) | 7, PT_APP, 0, 2]);
     compound_bytes.extend_from_slice(b"XXXX");
     compound_bytes.extend_from_slice(&[0; WORD_LEN]);
 
     let parsed = RistReceiverCompound::parse(&compound_bytes).unwrap();
-    assert_eq!(parsed.unknown.len(), 2);
-    assert_eq!(parsed.unknown[0].packet_type, PT_RTPFB);
-    assert_eq!(parsed.unknown[0].count, 15);
-    assert_eq!(parsed.unknown[0].position, Some(1));
-    assert_eq!(parsed.unknown[1].packet_type, PT_APP);
-    assert_eq!(parsed.unknown[1].count, 7);
-    assert_eq!(parsed.unknown[1].payload, b"XXXX\0\0\0\0");
-    assert_eq!(parsed.unknown[1].position, Some(2));
-    assert!(parsed.nacks.is_empty());
-    assert!(parsed.range_nacks.is_empty());
+    match &parsed.packets()[1] {
+        RtcpPacket::TransportFeedback(TransportFeedback::Other(fb)) => {
+            assert_eq!(fb.fmt, 15);
+        }
+        other => panic!("expected other feedback, got {other:?}"),
+    }
+    match &parsed.packets()[2] {
+        RtcpPacket::App(app) => {
+            assert_eq!(app.subtype, 7);
+            assert_eq!(app.ssrc.get(), u32::from_be_bytes(*b"XXXX"));
+            assert_eq!(app.name, [0; 4]);
+        }
+        other => panic!("expected APP, got {other:?}"),
+    }
+    assert_eq!(parsed.nacks().count(), 0);
+    assert!(parsed.range_nacks().unwrap().is_empty());
     assert_eq!(parsed.try_to_bytes().unwrap(), compound_bytes);
 }
 
@@ -443,13 +470,14 @@ fn a_sender_keeps_unmodelled_nacks_verbatim() {
     compound_bytes.extend_from_slice(&nack);
 
     let parsed = RistSenderCompound::parse(&compound_bytes).unwrap();
-    assert_eq!(parsed.unknown.len(), 1);
-    assert_eq!(parsed.unknown[0].packet_type, PT_RTPFB);
-    assert_eq!(parsed.unknown[0].position, Some(1));
+    assert!(matches!(
+        parsed.packets()[1],
+        RtcpPacket::TransportFeedback(TransportFeedback::GenericNack(_))
+    ));
     assert_eq!(parsed.try_to_bytes().unwrap(), compound_bytes);
 
     // A Range NACK beyond TR-06-1 §5.3.2.2's 16-entry limit is malformed as a
-    // typed value, but as an unmodelled sub-packet it is preserved.
+    // typed value, but a sender compound does not type it: it is kept.
     let mut compound_bytes = sr_bytes(&[]);
     compound_bytes.extend_from_slice(&sdes_bytes());
     compound_bytes.extend_from_slice(&[(2 << 6), PT_APP, 0, 19]);
@@ -460,47 +488,44 @@ fn a_sender_keeps_unmodelled_nacks_verbatim() {
         compound_bytes.extend_from_slice(&0u16.to_be_bytes());
     }
     let parsed = RistSenderCompound::parse(&compound_bytes).unwrap();
-    assert!(parsed.unknown.len() == 1);
-    assert_eq!(parsed.unknown[0].packet_type, PT_APP);
+    assert!(matches!(parsed.packets()[1], RtcpPacket::App(_)));
     assert_eq!(parsed.try_to_bytes().unwrap(), compound_bytes);
 }
 
-/// A compound whose only SDES is padded keeps the padding rather than taking
-/// it as the CNAME, which leaves no CNAME at all.
+/// A padded SDES carries its CNAME like any other; its padding stays on the
+/// value, so the compound round-trips.
 #[test]
-fn a_compound_whose_only_sdes_is_padded_is_missing_the_cname() {
-    let compounded = |sdes: Vec<u8>| {
-        let mut v = rr_bytes(false);
-        v.extend_from_slice(&sdes);
-        v
-    };
-    let padded = padded_sdes_bytes(&[0, 0, 0]);
-    assert_eq!(
-        RistReceiverCompound::parse(&compounded(padded.clone())).unwrap_err(),
-        Error::MissingCname
-    );
+fn a_compound_whose_only_sdes_is_padded_keeps_the_cname_and_the_padding() {
+    let padded = padded_sdes_bytes(&[0, 0, 3]);
+    let mut receiver_bytes = rr_bytes(false);
+    receiver_bytes.extend_from_slice(&padded);
+    let parsed = RistReceiverCompound::parse(&receiver_bytes).unwrap();
+    assert_eq!(parsed.cname(), Some(CNAME));
+    assert_eq!(parsed.try_to_bytes().unwrap(), receiver_bytes);
 
     let mut sender_bytes = sr_bytes(&[]);
     sender_bytes.extend_from_slice(&padded);
-    assert_eq!(
-        RistSenderCompound::parse(&sender_bytes).unwrap_err(),
-        Error::MissingCname
-    );
+    let parsed = RistSenderCompound::parse(&sender_bytes).unwrap();
+    assert_eq!(parsed.cname(), Some(CNAME));
+    assert_eq!(parsed.try_to_bytes().unwrap(), sender_bytes);
 }
 
-/// A padded second SDES is preserved verbatim (with its padding), so it
-/// round-trips rather than losing the region.
+/// A padded second SDES is preserved with its padding, so it round-trips
+/// rather than losing the region.
 #[test]
-fn a_padded_second_sdes_is_preserved_verbatim() {
+fn a_padded_second_sdes_is_preserved_with_its_padding() {
     let mut compound_bytes = rr_bytes(false);
     compound_bytes.extend_from_slice(&sdes_bytes());
     compound_bytes.extend_from_slice(&padded_sdes_bytes(&[0, 0, 0]));
 
     let parsed = RistReceiverCompound::parse(&compound_bytes).unwrap();
-    assert_eq!(parsed.cname, CNAME);
-    assert_eq!(parsed.unknown.len(), 1);
-    assert_eq!(parsed.unknown[0].packet_type, PT_SOURCE_DESCRIPTION);
-    assert_eq!(parsed.unknown[0].padding, vec![0, 0, 0]);
+    assert_eq!(parsed.cname(), Some(CNAME));
+    match &parsed.packets()[1] {
+        RtcpPacket::SourceDescription(sdes) => {
+            assert_eq!(sdes.padding.as_ref().unwrap().fill(), [0, 0, 0])
+        }
+        other => panic!("expected SDES, got {other:?}"),
+    }
     assert_eq!(parsed.try_to_bytes().unwrap(), compound_bytes);
 
     let mut compound_bytes = sr_bytes(&[]);
@@ -508,9 +533,7 @@ fn a_padded_second_sdes_is_preserved_verbatim() {
     compound_bytes.extend_from_slice(&padded_sdes_bytes(&[0, 0, 0]));
 
     let parsed = RistSenderCompound::parse(&compound_bytes).unwrap();
-    assert_eq!(parsed.cname, CNAME);
-    assert_eq!(parsed.unknown.len(), 1);
-    assert_eq!(parsed.unknown[0].padding, vec![0, 0, 0]);
+    assert_eq!(parsed.cname(), Some(CNAME));
     assert_eq!(parsed.try_to_bytes().unwrap(), compound_bytes);
 }
 
@@ -523,10 +546,11 @@ fn a_header_only_unknown_sub_packet_round_trips() {
     compound_bytes.extend_from_slice(&[(2 << 6) | 1, PT_UNMODELLED, 0, 0]);
 
     let parsed = RistReceiverCompound::parse(&compound_bytes).unwrap();
-    assert_eq!(parsed.unknown.len(), 1);
-    assert_eq!(parsed.unknown[0].packet_type, PT_UNMODELLED);
-    assert_eq!(parsed.unknown[0].count, 1);
-    assert!(parsed.unknown[0].payload.is_empty());
+    assert_eq!(unknown_count(parsed.packets()), 1);
+    let (packet_type, count, _, payload) = unknown_at(parsed.packets(), 1);
+    assert_eq!(packet_type, PT_UNMODELLED);
+    assert_eq!(count, 1);
+    assert!(payload.is_empty());
     assert_eq!(parsed.try_to_bytes().unwrap(), compound_bytes);
 }
 

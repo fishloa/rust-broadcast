@@ -19,7 +19,8 @@ use crate::{
     PT_APP, RIST_APP_NAME, RIST_APP_NAME_U32, RTCP_HEADER_LEN, SUBTYPE_RTT_ECHO_REQUEST,
     SUBTYPE_RTT_ECHO_RESPONSE, WORD_LEN,
 };
-use rtp_packet::rtcp::CommonHeader;
+use rtp_packet::Ssrc;
+use rtp_packet::rtcp::{App, CommonHeader};
 
 // ---------------------------------------------------------------------------
 // Wire constants
@@ -244,6 +245,68 @@ impl Serialize for RttEcho {
         }
 
         Ok(len)
+    }
+}
+
+/// Length of the timestamp and processing delay at the front of the APP data.
+const APP_PREFIX_LEN: usize = WORD_LEN + rtp_packet::rtcp::APP_NAME_LEN;
+const ECHO_FIXED_DATA_LEN: usize = RTT_ECHO_BODY_LEN - APP_PREFIX_LEN;
+
+impl RttEcho {
+    /// This message as the RTCP APP packet it travels in (TR-06-1 §5.2.6).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidPaddingLength`] when the padding is not a multiple of 4
+    /// bytes.
+    pub fn to_app(&self) -> Result<App> {
+        if !self.padding.len().is_multiple_of(WORD_LEN) {
+            return Err(Error::InvalidPaddingLength(self.padding.len()));
+        }
+        let mut data = Vec::with_capacity(ECHO_FIXED_DATA_LEN + self.padding.len());
+        data.extend_from_slice(&self.timestamp.to_be_bytes());
+        data.extend_from_slice(&self.processing_delay_us.to_be_bytes());
+        data.extend_from_slice(&self.padding);
+        Ok(App {
+            subtype: self.kind.subtype(),
+            ssrc: Ssrc::new(self.ssrc_media),
+            name: RIST_APP_NAME,
+            data,
+            padding: None,
+        })
+    }
+}
+
+impl TryFrom<&App> for RttEcho {
+    type Error = Error;
+
+    fn try_from(app: &App) -> Result<Self> {
+        if app.padding.is_some() {
+            return Err(Error::PaddingBitSet);
+        }
+        let kind = RttEchoKind::from_subtype(app.subtype)?;
+        let total_len = RTCP_HEADER_LEN + APP_PREFIX_LEN + app.data.len();
+        if total_len < RTT_ECHO_MIN_LEN {
+            return Err(Error::BufferTooShort(BufferTooShort {
+                need: RTT_ECHO_MIN_LEN,
+                have: total_len,
+                what: "RTT Echo",
+            }));
+        }
+        let name = u32::from_be_bytes(app.name);
+        if name != RIST_APP_NAME_U32 {
+            return Err(Error::InvalidAppName(name));
+        }
+        let mut data = broadcast_core::wire::Reader::at(&app.data, 0);
+        let timestamp = data.u64("timestamp")?;
+        let processing_delay_us = data.u32("processing_delay_us")?;
+        Ok(RttEcho {
+            kind,
+            ssrc_media: app.ssrc.get(),
+            timestamp,
+            processing_delay_us,
+            padding: data.rest().to_vec(),
+        })
     }
 }
 

@@ -17,6 +17,8 @@
 
 ### Changed
 
+- The DVR recorder's fault handling (panic fail-closed, locked directory, programme-roll and creation failures, predecessor handover and archive release, orphan pruning) is decided by `dvr_runtime::lifecycle`; the route only drops a stopped slot and logs and counts the events it returns (#4277).
+
 - The origin supervisor's default backoff takes its values from `source::DEFAULT_RECONNECT_*` instead of repeating them. #4447
 
 - The HLS pull client's `ClientBounds` carries `max_outstanding_resource_fetches` (32, `HLS_MAX_OUTSTANDING_FETCHES`); a live playlist never has that many segments, so live behaviour is unchanged. #4368

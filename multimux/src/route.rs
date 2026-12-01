@@ -159,6 +159,7 @@ use transmux::Container;
 use transmux::TrackSpec;
 
 use dvr_runtime::fs::RecorderSlot;
+use dvr_runtime::lifecycle::FlushCause;
 
 /// Default for [`RouteHandle::with_max_concurrent_warms`].
 pub const DEFAULT_MAX_CONCURRENT_WARMS: usize = 8;
@@ -867,37 +868,28 @@ impl ProgramServing {
             return;
         };
         let mut guard = self.dvr.lock();
-        match guard.as_mut() {
-            Some(slot) if slot.archive() == handover.archive() => {
-                if let Err(refused) = slot.take_over(handover) {
-                    tracing::error!(route = %self.route_name, error = %refused, "DVR handover refused");
-                }
-            }
-            _ => {
+        let offered = match guard.as_mut() {
+            Some(slot) => slot.adopt(handover),
+            None => Err(Box::new(handover)),
+        };
+        match offered {
+            Ok(event) => self.record_dvr(std::iter::once(event)),
+            Err(handover) => {
                 drop(guard);
-                self.retire_archive(handover);
+                self.retire_archive(*handover);
             }
         }
     }
 
-    /// Release an archive no program of this route records any more, after
-    /// bringing it within its retention limits.
+    /// Release an archive no program of this route records any more.
     fn retire_archive(&self, handover: dvr_runtime::fs::Handover) {
-        let archive = handover.archive().clone();
-        match handover.retire() {
-            Ok(evicted) if !evicted.is_empty() => tracing::info!(
-                route = %self.route_name,
-                %archive,
-                evicted = evicted.len(),
-                "DVR retention pruned an archive no program records any more"
-            ),
-            Ok(_) => {}
-            Err(e) => tracing::warn!(
-                route = %self.route_name,
-                %archive,
-                error = %e,
-                "DVR retention could not prune an archive no program records any more"
-            ),
+        self.record_dvr(std::iter::once(handover.retire_event()));
+    }
+
+    /// Log, and count where a metric exists, what the recorder's life decided.
+    fn record_dvr(&self, events: impl IntoIterator<Item = dvr_runtime::lifecycle::LifecycleEvent>) {
+        for event in events {
+            log_lifecycle_event(&self.route_name, &event);
         }
     }
 
@@ -906,8 +898,6 @@ impl ProgramServing {
     /// leaves segments unarchived is logged and counted. Returns what the
     /// slot leaves (the archive's lock, for a successor of the same archive).
     fn finish_recorder(&self) -> Option<dvr_runtime::fs::Handover> {
-        use std::panic::{AssertUnwindSafe, catch_unwind};
-
         self.flush_predecessor();
         let slot = self.dvr.lock().take()?;
         self.dvr_moving.lock().take();
@@ -915,42 +905,10 @@ impl ProgramServing {
             .dvr_final_polls
             .saturating_sub(self.injected_failures(&slot));
         let now = self.dvr_now();
-        let finished = catch_unwind(AssertUnwindSafe(|| {
-            slot.finish(attempts, now, Some(jiff::Timestamp::now()))
-        }));
+        let report = slot.finish_guarded(attempts, now, Some(jiff::Timestamp::now()));
         self.stop_recording();
-        let Ok(handover) = finished else {
-            tracing::error!(
-                route = %self.route_name,
-                "DVR final flush panicked; its archive is released as it stands"
-            );
-            metrics::counter!(
-                crate::prometheus::DVR_FAILED_TOTAL,
-                "route" => self.route_name.clone(),
-            )
-            .increment(1);
-            return None;
-        };
-        if !handover.is_clean() {
-            tracing::error!(
-                route = %self.route_name,
-                archive = %handover.archive(),
-                lost = handover.lost(),
-                error = ?handover.error(),
-                "DVR could not archive a finished program's last segments; they are lost"
-            );
-            metrics::counter!(
-                crate::prometheus::DVR_PREDECESSOR_FLUSH_FAILED_TOTAL,
-                "route" => self.route_name.clone(),
-            )
-            .increment(1);
-            metrics::counter!(
-                crate::prometheus::DVR_GAP_SEGMENTS_TOTAL,
-                "route" => self.route_name.clone(),
-            )
-            .increment(handover.lost());
-        }
-        Some(handover)
+        self.record_dvr(report.events);
+        report.handover
     }
 
     /// How many of `slot`'s final polls a test made fail.
@@ -1399,15 +1357,8 @@ impl ProgramServing {
                     Some(jiff::Timestamp::now()),
                 )
             });
-            if let Some(handover) = handover {
-                if !handover.is_clean() {
-                    tracing::warn!(
-                        route = %self.route_name,
-                        lost = handover.lost(),
-                        error = ?handover.error(),
-                        "DVR could not archive the last segments before moving this program's archive"
-                    );
-                }
+            if let Some(mut handover) = handover {
+                self.record_dvr(handover.loss_event(FlushCause::Move));
                 self.retire_archive(handover);
             }
         }
@@ -1416,16 +1367,10 @@ impl ProgramServing {
 
     /// One archive poll of this program's recorder slot.
     ///
-    /// **Fail closed on a panic (I1).** The recorder holds multi-step state;
-    /// `parking_lot` guards release without poisoning, so a panic inside the
-    /// poll would otherwise leave the next poll writing through a half-updated
-    /// recorder. The poll is caught with `catch_unwind`; on a panic the slot
-    /// is dropped (recording stops for this program for good), the
-    /// `multimux_dvr_failed_total` counter is incremented and an error is
-    /// logged.
+    /// `dvr_runtime` decides what a fault means (a panic or a failed creation
+    /// stops the slot for good, a locked directory waits); this drops the slot
+    /// on a stop verdict and logs and counts the events it returns.
     fn poll_recorder_blocking(&self) {
-        use std::panic::{AssertUnwindSafe, catch_unwind};
-
         self.flush_predecessor();
         let mut dvr_guard = self.dvr.lock();
         let Some(slot) = dvr_guard.as_mut() else {
@@ -1453,87 +1398,24 @@ impl ProgramServing {
             hook();
         }
         let now = self.dvr_now();
-        let now_wall = jiff::Timestamp::now();
-        let was_started = slot.is_started();
-        let outcome = catch_unwind(AssertUnwindSafe(|| {
-            #[cfg(test)]
+        #[cfg(test)]
+        let before = || {
             if self
                 .panic_on_persist
                 .swap(false, std::sync::atomic::Ordering::SeqCst)
             {
                 panic!("injected DVR persist panic (test)");
             }
-            let result = slot.poll(now, Some(now_wall));
-            log_writer_events(&self.route_name, slot);
-            result
-        }));
-        let result = match outcome {
-            Ok(result) => result,
-            Err(payload) => {
-                let _ = payload;
-                *dvr_guard = None;
-                self.stop_recording();
-                tracing::error!(
-                    route = %self.route_name,
-                    "DVR persist panicked; recording stopped for this program \
-                     rather than risk a corrupt archive"
-                );
-                metrics::counter!(
-                    crate::prometheus::DVR_FAILED_TOTAL,
-                    "route" => self.route_name.clone(),
-                )
-                .increment(1);
-                return;
-            }
         };
-        if !was_started && slot.is_started() {
-            tracing::info!(route = %self.route_name, "DVR recording started");
+        #[cfg(not(test))]
+        let before = || {};
+        let report = slot.poll_guarded(now, Some(jiff::Timestamp::now()), before);
+        if report.verdict == dvr_runtime::lifecycle::Verdict::Stop {
+            *dvr_guard = None;
+            self.stop_recording();
         }
-        match result {
-            Ok(_) => {}
-            Err(dvr_runtime::fs::FsError::Locked { path }) => {
-                metrics::counter!(
-                    crate::prometheus::DVR_ARCHIVE_LOCKED_TOTAL,
-                    "route" => self.route_name.clone(),
-                )
-                .increment(1);
-                let retry_in = slot.retry_at().map(|retry_at| retry_at.saturating_sub(now));
-                tracing::warn!(
-                    route = %self.route_name,
-                    lock = %path.display(),
-                    ?retry_in,
-                    "DVR archive is locked by another recorder; recording waits for it"
-                );
-            }
-            Err(e @ dvr_runtime::fs::FsError::Programme { .. }) => {
-                metrics::counter!(
-                    crate::prometheus::DVR_SI_ERRORS_TOTAL,
-                    "route" => self.route_name.clone(),
-                )
-                .increment(1);
-                tracing::warn!(
-                    route = %self.route_name,
-                    error = %e,
-                    "DVR could not act on an EIT programme change; retried on the next poll"
-                );
-            }
-            Err(e) if slot.is_failed() => {
-                *dvr_guard = None;
-                self.stop_recording();
-                tracing::error!(
-                    route = %self.route_name,
-                    error = %e,
-                    "DVR recorder creation failed; recording disabled for this program"
-                );
-            }
-            Err(e) => {
-                tracing::error!(
-                    route = %self.route_name,
-                    error = %e,
-                    "DVR poll failed; the segment is retried on the next poll"
-                );
-            }
-        }
+        drop(dvr_guard);
+        self.record_dvr(report.events);
     }
 
     /// Feed raw TS bytes to this program's DVR recorder for EIT p/f
@@ -1589,87 +1471,203 @@ fn describe_archive(
     }
 }
 
-/// Log, and count where a metric exists, every decision the recorder queued.
-fn log_writer_events(route: &str, recorder: &mut RecorderSlot) {
+/// Log, and count where a metric exists, one event of a recorder's life.
+fn log_lifecycle_event(route: &str, event: &dvr_runtime::lifecycle::LifecycleEvent) {
+    use dvr_runtime::lifecycle::LifecycleEvent;
+    match event {
+        LifecycleEvent::Writer(event) => log_writer_event(route, *event),
+        LifecycleEvent::Started => tracing::info!(route, "DVR recording started"),
+        LifecycleEvent::ArchiveLocked { lock, retry_in } => {
+            metrics::counter!(
+                crate::prometheus::DVR_ARCHIVE_LOCKED_TOTAL,
+                "route" => route.to_string(),
+            )
+            .increment(1);
+            tracing::warn!(
+                route,
+                lock = %lock.display(),
+                ?retry_in,
+                "DVR archive is locked by another recorder; recording waits for it"
+            );
+        }
+        LifecycleEvent::ProgrammeRetry { error } => {
+            metrics::counter!(
+                crate::prometheus::DVR_SI_ERRORS_TOTAL,
+                "route" => route.to_string(),
+            )
+            .increment(1);
+            tracing::warn!(
+                route,
+                error = %error,
+                "DVR could not act on an EIT programme change; retried on the next poll"
+            );
+        }
+        LifecycleEvent::CreationFailed { error } => tracing::error!(
+            route,
+            error = %error,
+            "DVR recorder creation failed; recording disabled for this program"
+        ),
+        LifecycleEvent::PollFailed { error } => tracing::error!(
+            route,
+            error = %error,
+            "DVR poll failed; the segment is retried on the next poll"
+        ),
+        LifecycleEvent::Panicked => {
+            metrics::counter!(
+                crate::prometheus::DVR_FAILED_TOTAL,
+                "route" => route.to_string(),
+            )
+            .increment(1);
+            tracing::error!(
+                route,
+                "DVR persist panicked; recording stopped for this program \
+                 rather than risk a corrupt archive"
+            );
+        }
+        LifecycleEvent::FinalFlushPanicked => {
+            metrics::counter!(
+                crate::prometheus::DVR_FAILED_TOTAL,
+                "route" => route.to_string(),
+            )
+            .increment(1);
+            tracing::error!(
+                route,
+                "DVR final flush panicked; its archive is released as it stands"
+            );
+        }
+        LifecycleEvent::FlushIncomplete {
+            archive,
+            lost,
+            error,
+            cause: FlushCause::Finish,
+        } => {
+            metrics::counter!(
+                crate::prometheus::DVR_PREDECESSOR_FLUSH_FAILED_TOTAL,
+                "route" => route.to_string(),
+            )
+            .increment(1);
+            metrics::counter!(
+                crate::prometheus::DVR_GAP_SEGMENTS_TOTAL,
+                "route" => route.to_string(),
+            )
+            .increment(*lost);
+            tracing::error!(
+                route,
+                %archive,
+                lost,
+                error = ?error,
+                "DVR could not archive a finished program's last segments; they are lost"
+            );
+        }
+        LifecycleEvent::FlushIncomplete {
+            lost, error, cause, ..
+        } => tracing::warn!(
+            route,
+            lost,
+            error = ?error,
+            %cause,
+            "DVR could not archive the last segments before moving this program's archive"
+        ),
+        LifecycleEvent::HandedOver { .. } => {}
+        LifecycleEvent::HandoverRefused { error } => {
+            tracing::error!(route, error = %error, "DVR handover refused");
+        }
+        LifecycleEvent::Retired { archive, evicted } if *evicted > 0 => tracing::info!(
+            route,
+            %archive,
+            evicted,
+            "DVR retention pruned an archive no program records any more"
+        ),
+        LifecycleEvent::Retired { .. } => {}
+        LifecycleEvent::RetireFailed { archive, error } => tracing::warn!(
+            route,
+            %archive,
+            error = %error,
+            "DVR retention could not prune an archive no program records any more"
+        ),
+        other => tracing::debug!(route, event = %other, "DVR lifecycle event"),
+    }
+}
+
+/// Log, and count where a metric exists, one decision of the archive writer.
+fn log_writer_event(route: &str, event: dvr_runtime::WriterEvent) {
     use dvr_runtime::WriterEvent;
-    while let Some(event) = recorder.poll_event() {
-        match event {
-            WriterEvent::PeriodOpened { period, reason } => {
-                tracing::info!(route, period = period.value(), %reason, "DVR period opened");
-            }
-            WriterEvent::PeriodClosed { period } => {
-                tracing::debug!(route, period = period.value(), "DVR period closed");
-            }
-            WriterEvent::Evicted { period } => {
-                tracing::debug!(
-                    route,
-                    period = period.value(),
-                    "DVR period evicted by retention"
-                );
-            }
-            WriterEvent::EvictionFailed { period } => {
-                tracing::warn!(
-                    route,
-                    period = period.value(),
-                    "DVR retention could not remove a period; it is kept and retried"
-                );
-            }
-            WriterEvent::Gap { skipped } => {
-                metrics::counter!(
-                    crate::prometheus::DVR_GAP_SEGMENTS_TOTAL,
-                    "route" => route.to_string(),
-                )
-                .increment(skipped);
-                tracing::warn!(
-                    route,
-                    skipped,
-                    "DVR gap: segments were lost before the recorder consumed them"
-                );
-            }
-            WriterEvent::Rearmed { skipped } => {
-                metrics::counter!(
-                    crate::prometheus::DVR_PIN_REARMED_TOTAL,
-                    "route" => route.to_string(),
-                )
-                .increment(1);
-                tracing::warn!(
-                    route,
-                    policy = "stall",
-                    skipped_segments = skipped,
-                    "DVR StallIngest pin force-expired by the non-blocking safety valve \
+    match event {
+        WriterEvent::PeriodOpened { period, reason } => {
+            tracing::info!(route, period = period.value(), %reason, "DVR period opened");
+        }
+        WriterEvent::PeriodClosed { period } => {
+            tracing::debug!(route, period = period.value(), "DVR period closed");
+        }
+        WriterEvent::Evicted { period } => {
+            tracing::debug!(
+                route,
+                period = period.value(),
+                "DVR period evicted by retention"
+            );
+        }
+        WriterEvent::EvictionFailed { period } => {
+            tracing::warn!(
+                route,
+                period = period.value(),
+                "DVR retention could not remove a period; it is kept and retried"
+            );
+        }
+        WriterEvent::Gap { skipped } => {
+            metrics::counter!(
+                crate::prometheus::DVR_GAP_SEGMENTS_TOTAL,
+                "route" => route.to_string(),
+            )
+            .increment(skipped);
+            tracing::warn!(
+                route,
+                skipped,
+                "DVR gap: segments were lost before the recorder consumed them"
+            );
+        }
+        WriterEvent::Rearmed { skipped } => {
+            metrics::counter!(
+                crate::prometheus::DVR_PIN_REARMED_TOTAL,
+                "route" => route.to_string(),
+            )
+            .increment(1);
+            tracing::warn!(
+                route,
+                policy = "stall",
+                skipped_segments = skipped,
+                "DVR StallIngest pin force-expired by the non-blocking safety valve \
                      (ingest stalled past the bound) — re-arming at the live edge; \
                      segments produced while unpinned are lost"
-                );
-            }
-            WriterEvent::StaleTempPlaylistRemoved { period } => {
-                tracing::warn!(
-                    route,
-                    period = period.value(),
-                    "DVR removed a temporary playlist a crash left behind"
-                );
-            }
-            WriterEvent::Terminated => {
-                tracing::info!(route, policy = "terminate", "DVR recording terminated");
-            }
-            WriterEvent::SkippedBeforeInit { seq } => {
-                tracing::debug!(
-                    route,
-                    seq = seq.value(),
-                    "DVR skipped a segment closed before any init"
-                );
-            }
-            WriterEvent::NotDurable { op, period, kind } => {
-                tracing::warn!(
-                    route,
-                    %op,
-                    period = period.map(dvr_runtime::PeriodNum::value),
-                    ?kind,
-                    "DVR archive write took effect but could not be made durable"
-                );
-            }
-            other => {
-                tracing::debug!(route, ?other, "DVR writer event");
-            }
+            );
+        }
+        WriterEvent::StaleTempPlaylistRemoved { period } => {
+            tracing::warn!(
+                route,
+                period = period.value(),
+                "DVR removed a temporary playlist a crash left behind"
+            );
+        }
+        WriterEvent::Terminated => {
+            tracing::info!(route, policy = "terminate", "DVR recording terminated");
+        }
+        WriterEvent::SkippedBeforeInit { seq } => {
+            tracing::debug!(
+                route,
+                seq = seq.value(),
+                "DVR skipped a segment closed before any init"
+            );
+        }
+        WriterEvent::NotDurable { op, period, kind } => {
+            tracing::warn!(
+                route,
+                %op,
+                period = period.map(dvr_runtime::PeriodNum::value),
+                ?kind,
+                "DVR archive write took effect but could not be made durable"
+            );
+        }
+        other => {
+            tracing::debug!(route, ?other, "DVR writer event");
         }
     }
 }

@@ -92,10 +92,10 @@ fn padded_nack_in_compound_round_trips() {
     c.extend_from_slice(&[1, 1, b'x', 0]);
     c.extend_from_slice(&padded_generic_nack());
     let parsed = RistReceiverCompound::parse(&c).expect("padded NACK in a compound parses");
-    // A padded modelled sub-packet is preserved verbatim as an
-    // `UnknownPacket` (the typed value cannot carry the padding), keeping its
-    // wire position; it must not be dropped or misparsed.
-    assert_eq!(parsed.nacks.len() + parsed.unknown.len(), 1);
+    // The padded NACK is the typed Generic NACK, its padding carried by the
+    // value itself.
+    assert_eq!(parsed.nacks().count(), 1);
+    assert!(parsed.nacks().all(|nack| nack.padding.is_some()));
     assert_eq!(parsed.try_to_bytes().unwrap(), c);
 }
 

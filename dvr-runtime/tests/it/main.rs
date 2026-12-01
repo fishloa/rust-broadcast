@@ -17,6 +17,8 @@ mod fmp4;
 #[cfg(feature = "fs")]
 mod hls_oracle;
 #[cfg(feature = "fs")]
+mod lifecycle;
+#[cfg(feature = "fs")]
 mod real_dvbt;
 #[cfg(feature = "fs")]
 mod recorder_feed;

@@ -108,3 +108,20 @@ fn writing_refuses_what_cannot_be_framed() {
         Err(Error::OutputBufferTooSmall(_))
     ));
 }
+
+#[test]
+fn a_bye_with_bytes_after_its_reason_is_not_parsed_into_a_value_that_loses_them() {
+    use broadcast_core::{Parse, Serialize};
+    use rtp_packet::rtcp::{Bye, CompoundPacket, RtcpPacket};
+    const CRASH: [u8; 16] = [
+        0xa1, 0xcb, 0x00, 0x03, 0xfb, 0x00, 0x81, 0x00, 0x01, 0x35, 0xcd, 0x0c, 0x03, 0x00, 0x00,
+        0x04,
+    ];
+    assert!(Bye::parse(&CRASH).is_err());
+    assert!(RtcpPacket::parse(&CRASH).is_err());
+    let mut compound = CRASH.to_vec();
+    compound.splice(0..0, [0x80, 0xc9, 0, 1, 0, 0, 0, 7]);
+    let lenient = CompoundPacket::parse_lenient(&compound).unwrap();
+    assert_eq!(lenient.damage.len(), 1);
+    assert_eq!(lenient.compound.try_to_bytes().unwrap(), compound);
+}

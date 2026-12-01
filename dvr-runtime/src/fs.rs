@@ -599,6 +599,10 @@ impl Handover {
         self.error.as_ref()
     }
 
+    pub(crate) fn take_error(&mut self) -> Option<FsError> {
+        self.error.take()
+    }
+
     /// Whether every segment was archived and the open period closed.
     #[must_use]
     pub fn is_clean(&self) -> bool {
