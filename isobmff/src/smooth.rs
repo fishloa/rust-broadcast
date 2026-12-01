@@ -596,6 +596,20 @@ mod tests {
         out
     }
 
+    #[test]
+    fn tfxd_serialize_reports_the_full_box_length() {
+        let t = TfxdBox::new(0x0011_2233_4455_6677, 0x0089_ABCD);
+        let mut buf = alloc::vec![0u8; t.serialized_len()];
+        let n = t.serialize_into(&mut buf).unwrap();
+        assert_eq!(n, t.serialized_len());
+        assert_eq!(
+            n,
+            8 + 16 + 4 + 16,
+            "header, usertype, full box, two 64-bit times"
+        );
+        assert_eq!(TfxdBox::parse(&buf).unwrap(), t);
+    }
+
     /// Constructed from MS-SSTR 2.2.4.4: no installed tool writes version 0.
     #[test]
     fn tfxd_version_0_writes_32_bit_times() {
