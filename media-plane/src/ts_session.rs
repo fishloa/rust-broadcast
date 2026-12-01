@@ -608,10 +608,10 @@ pub mod test_support {
         NonZeroUsize::new(n).expect("test capacity must be non-zero")
     }
 
-    /// The samples a test's [`HeldLimits`] allows.
+    /// The samples a test's [`super::HeldLimits`] allows.
     pub const HELD_SAMPLES: usize = 65_536;
 
-    /// The payload bytes a test's [`HeldLimits`] allows.
+    /// The payload bytes a test's [`super::HeldLimits`] allows.
     pub const HELD_BYTES: usize = 64 * 1024 * 1024;
 
     /// How long a test's session waits for a silent PID.

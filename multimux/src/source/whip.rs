@@ -44,8 +44,7 @@
 //! merely "first sample", through the same
 //! [`ProgramTracker`]'s deferred establishment. Every sample observed before
 //! that gate fires is held by the tracker (within its
-//! [`media_plane::ts_session::MAX_HELD_SAMPLES`] /
-//! [`media_plane::ts_session::MAX_HELD_BYTES`] bound) and re-emitted
+//! [`media_plane::ts_session::HeldLimits`] bound) and re-emitted
 //! immediately after. This
 //! crate's own engineering discipline (never fabricate a spec value) rules
 //! out shipping a placeholder/empty `avcC` in the announced `TrackSpec`.

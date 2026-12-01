@@ -1768,7 +1768,7 @@ pub struct Route {
     /// picture (open-GOP H.264 with recovery-point SEI): `"auto"` (default)
     /// falls back to any random-access point after
     /// [`IDR_FALLBACK_TARGETS`] target durations (at least
-    /// [`IDR_FALLBACK_MIN_SECS`] seconds), `{"targets": N}` picks the number
+    /// [`IDR_FALLBACK_MIN`] long), `{"targets": N}` picks the number
     /// of target durations, `"never"` keeps waiting for an IDR. Either way the
     /// route reports `ts_hls_idr` in its admin status and bumps
     /// `multimux_ts_hls_non_idr_total` once the wait passes the bound.

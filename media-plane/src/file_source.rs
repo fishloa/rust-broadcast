@@ -158,7 +158,7 @@ pub struct PassRange {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DemuxerKind {
-    /// MPEG-2 TS → [`StreamingTsDemux`].
+    /// MPEG-2 TS → [`transmux::StreamingTsDemux`].
     StreamingTs,
     /// Fragmented ISOBMFF (CMAF/fMP4) → [`Mp4Demux`](transmux::mp4_demux::Mp4Demux),
     /// driven by the streaming file session.
@@ -176,7 +176,7 @@ pub enum DemuxerKind {
     Webm,
     /// MPEG-1/2 Program Stream → [`StreamingPsDemux`](transmux::StreamingPsDemux).
     Ps,
-    /// FLV → [`StreamingFlvDemux`].
+    /// FLV → [`transmux::StreamingFlvDemux`].
     StreamingFlv,
 }
 
