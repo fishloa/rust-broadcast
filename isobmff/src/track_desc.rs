@@ -262,6 +262,83 @@ impl Serialize for KindBox {
 // TrackGroupBox and TrackGroupTypeBox — trgr / msrc / ster (§8.3.4)
 // ---------------------------------------------------------------------------
 
+/// `vtcg`: the V3C tile video component track group type.
+const TRACK_GROUP_VTCG: [u8; BOX_TYPE_SIZE] = *b"vtcg";
+/// One tile of a `vtcg` group: `atlas_id`, 2 reserved bits and `tile_id`.
+const V3C_TILE_LEN: usize = 1 + core::mem::size_of::<u16>();
+const V3C_ATLAS_ID_BITS: u32 = 6;
+const V3C_TILE_RESERVED_BITS: u32 = 2;
+
+/// One tile of a `vtcg` V3C tile video component track group
+/// (ISO/IEC 23090-10 draft DIS d5, 9.6.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct V3cTileComponent {
+    /// `atlas_id`.
+    pub atlas_id: u8,
+    /// The two reserved bits after `atlas_id`, as read.
+    pub reserved: u8,
+    /// `tile_id`.
+    pub tile_id: u16,
+}
+
+impl V3cTileComponent {
+    /// A tile with zero reserved bits.
+    #[must_use]
+    pub const fn new(atlas_id: u8, tile_id: u16) -> Self {
+        Self {
+            atlas_id,
+            reserved: 0,
+            tile_id,
+        }
+    }
+
+    fn read_all(bytes: &[u8]) -> Result<Vec<Self>> {
+        let what = "vtcg";
+        let mut c = Reader::new(bytes);
+        let count = usize::from(c.u8(what)?);
+        crate::box_support::check_entry_count(c.remaining(), V3C_TILE_LEN, count, what)?;
+        let mut tiles = Vec::with_capacity(count);
+        for _ in 0..count {
+            let [atlas_id, reserved] = crate::nalu_scalable::read_fields(
+                c.bytes(1, what)?,
+                [V3C_ATLAS_ID_BITS, V3C_TILE_RESERVED_BITS],
+                what,
+            )?;
+            tiles.push(Self {
+                atlas_id: crate::nalu_scalable::narrow8(atlas_id)?,
+                reserved: crate::nalu_scalable::narrow8(reserved)?,
+                tile_id: c.u16(what)?,
+            });
+        }
+        if c.remaining() != 0 {
+            return Err(Error::InvalidInput(what));
+        }
+        Ok(tiles)
+    }
+
+    fn write_all(tiles: &[Self]) -> Result<Vec<u8>> {
+        let what = "vtcg";
+        let mut out = Vec::with_capacity(1 + tiles.len() * V3C_TILE_LEN);
+        out.push(broadcast_core::len::fit_u8(tiles.len(), "num_tiles")?);
+        for t in tiles {
+            let mut byte = [0u8; 1];
+            crate::nalu_scalable::write_fields(
+                &mut byte,
+                &[
+                    (u64::from(t.atlas_id), V3C_ATLAS_ID_BITS),
+                    (u64::from(t.reserved), V3C_TILE_RESERVED_BITS),
+                ],
+                what,
+            )?;
+            out.extend_from_slice(&byte);
+            out.extend_from_slice(&t.tile_id.to_be_bytes());
+        }
+        Ok(out)
+    }
+}
+
 /// One `TrackGroupTypeBox` child of a [`TrackGroupBox`] (§8.3.4.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -365,6 +442,32 @@ impl TrackGroupTypeBox {
     #[must_use]
     pub fn trailing(&self) -> &[u8] {
         &self.trailing
+    }
+
+    /// The tiles of a `vtcg` V3C tile video component group
+    /// (ISO/IEC 23090-10 draft DIS d5, 9.6.1), read from the bytes after the
+    /// group id; `None` for any other group type.
+    ///
+    /// # Errors
+    /// The body does not hold the `num_tiles` it states.
+    pub fn v3c_tile_components(&self) -> Option<Result<Vec<V3cTileComponent>>> {
+        (self.group_type == TRACK_GROUP_VTCG).then(|| V3cTileComponent::read_all(&self.trailing))
+    }
+
+    /// Build a `vtcg` V3C tile video component group.
+    ///
+    /// # Errors
+    /// More than 255 tiles, or an `atlas_id` over 6 bits.
+    pub fn v3c_tile_video_component(group_id: u32, tiles: &[V3cTileComponent]) -> Result<Self> {
+        Ok(Self {
+            group_type: TRACK_GROUP_VTCG,
+            version: 0,
+            flags: 0,
+            group_id,
+            left_view_flag: None,
+            reserved: 0,
+            trailing: V3cTileComponent::write_all(tiles)?,
+        })
     }
 
     /// Parse one group box (header included).

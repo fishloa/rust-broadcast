@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `gmhd` whose `tcmi` carries bytes after its font name is kept opaque in its `minf`, so the progressive writer re-emits the source bytes (#4465).
 ### Added
 
+- ISO/IEC 23090-10 draft DIS d5 identifiers: the `v3ct`/`v3va`/`v3vg`/`v3vo` track references, the `potg` and `vtcg` track groups (`TrackGroupTypeBox::{v3c_tile_components, v3c_tile_video_component}`, `V3cTileComponent`), the `eply` and `swpc` entity groups (`EntityGroupType::{Eply, Swpc}`) and the `v3nt` brand.
 - `operating_points`: the `OperatingPointsRecord` (ISO/IEC 14496-15:2017 9.6.2.2, syntax checked against the rendered page) as the `oinf` item property (`ItemProperty::Oinf`, read on MPEG's multilayer HEIC conformance files) and the `oinf` sample group entry (`SgpdEntry::Oinf`).
 - The `icph` incomplete hint sample entry (ISO/IEC 14496-12:2026 13.6.2) as a `TransformSampleEntry` on the plain `SampleEntry` base.
 - `HandlerType::{Clcp, Mpeg, Musi, Qd3d, Sbtl, Sprt, Strm, Tmcd, Twen}` (the QuickTime media types the QuickTime File Format defines) and `Brand::B3g2a` (3GPP2 C.S0050-B).

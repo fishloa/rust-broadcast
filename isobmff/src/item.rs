@@ -2496,6 +2496,10 @@ pub enum EntityGroupType {
     Swtk,
     /// `vvcb`: the tracks of one VVC bitstream (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance).
     Vvcb,
+    /// `eply`: items played out together (ISO/IEC 23090-10 draft DIS d5, 8.2.6).
+    Eply,
+    /// `swpc`: user-switchable alternative V3C objects (ISO/IEC 23090-10 draft DIS d5, 6.3.1).
+    Swpc,
     /// Any other grouping type.
     Other([u8; BOX_TYPE_SIZE]),
 }
@@ -2536,6 +2540,8 @@ impl EntityGroupType {
             Self::Amgl => *b"amgl",
             Self::Swtk => *b"swtk",
             Self::Vvcb => *b"vvcb",
+            Self::Eply => *b"eply",
+            Self::Swpc => *b"swpc",
             Self::Other(fourcc) => fourcc,
         }
     }
@@ -2569,6 +2575,8 @@ impl EntityGroupType {
             b"amgl" => Self::Amgl,
             b"swtk" => Self::Swtk,
             b"vvcb" => Self::Vvcb,
+            b"eply" => Self::Eply,
+            b"swpc" => Self::Swpc,
             _ => Self::Other(fourcc),
         }
     }
@@ -2602,6 +2610,8 @@ impl EntityGroupType {
             Self::Amgl => "amgl",
             Self::Swtk => "swtk",
             Self::Vvcb => "vvcb",
+            Self::Eply => "eply",
+            Self::Swpc => "swpc",
             Self::Other(_) => "other",
         }
     }

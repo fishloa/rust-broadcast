@@ -179,10 +179,10 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | Table | Codes | Typed | Held, untyped | Not held | Not applicable |
 |---|---:|---:|---:|---:|---:|
 | `aux-info-types.csv` | 7 | 2 | 0 | 5 | 0 |
-| `boxes.csv` | 281 | 187 | 5 | 65 | 24 |
+| `boxes.csv` | 281 | 187 | 4 | 66 | 24 |
 | `boxes-qt.csv` | 16 | 7 | 0 | 2 | 7 |
 | `boxes-udta.csv` | 42 | 24 | 14 | 4 | 0 |
-| `brands.csv` | 291 | 158 | 7 | 126 | 0 |
+| `brands.csv` | 291 | 159 | 0 | 132 | 0 |
 | `checksum-types.csv` | 2 | 0 | 0 | 0 | 2 |
 | `color-types.csv` | 5 | 5 | 0 | 0 | 0 |
 | `data-references.csv` | 4 | 4 | 0 | 0 | 0 |
@@ -195,20 +195,20 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `knownduplicates.csv` | 0 | 0 | 0 | 0 | 0 |
 | `multiview-attributes.csv` | 14 | 11 | 0 | 0 | 3 |
 | `oti.csv` | 55 | 0 | 0 | 0 | 55 |
-| `sample-entries.csv` | 191 | 135 | 13 | 43 | 0 |
-| `sample-entries-boxes.csv` | 100 | 66 | 10 | 24 | 0 |
+| `sample-entries.csv` | 191 | 135 | 10 | 46 | 0 |
+| `sample-entries-boxes.csv` | 100 | 66 | 3 | 31 | 0 |
 | `sample-entries-qt.csv` | 59 | 45 | 0 | 14 | 0 |
 | `sample-groups.csv` | 67 | 59 | 2 | 6 | 0 |
 | `schemes.csv` | 24 | 8 | 0 | 16 | 0 |
 | `stream-types.csv` | 15 | 0 | 0 | 0 | 15 |
 | `textualcontent.csv` | 25 | 0 | 0 | 0 | 25 |
-| `track-groups.csv` | 10 | 7 | 2 | 1 | 0 |
-| `track-references.csv` | 44 | 35 | 5 | 4 | 0 |
+| `track-groups.csv` | 10 | 9 | 0 | 1 | 0 |
+| `track-references.csv` | 44 | 39 | 0 | 5 | 0 |
 | `track-references-qt.csv` | 5 | 5 | 0 | 0 | 0 |
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 46 | 0 | 8 | 7 |
-| **Total** | 1566 | 989 | 63 | 359 | 155 |
+| **Total** | 1566 | 996 | 38 | 377 | 155 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -235,18 +235,18 @@ being findable free is not the same as that document defining the code.
 - **A held document that does not define the code**: where the free copy names a
   code in a table but carries no layout for it, it is not counted as held, so
   the code stays pinned as not held.
+  Pinned this way after being looked for in the held documents: `mvdC` and
+  `a3dC` (their `MVDDecoderConfigurationRecord` is not defined anywhere held),
+  `mhaD`, `mhaP`, `maeI` and `maeM` (ISO/IEC 23008-3 clause 20 is paid; the held
+  ATSC A/342-3 only names `mhaP`), `apac` (Apple's APAC document gives no
+  sample entry layout), `ahap`, `tc64`, `almo`, the `ifrm`, `jpm `, `jpx `,
+  `jpsi` and `jpxb` brands, `jumb`, and the V3C draft's `v3mt` brand and `v3cs`
+  track reference (the draft uses both without defining them).
 
 | Specification | Codes |
 |---|---:|
-| V3C-SYS | 32 |
-| Apple | 20 |
-| MPEG-H | 4 |
-| NALu Video | 2 |
-| JPEG Systems | 1 |
-| JPM | 1 |
-| JPSearch | 1 |
-| JPX | 1 |
-| JPXR | 1 |
+| V3C-SYS | 23 |
+| Apple | 15 |
 
 ## Typed but not registered
 
