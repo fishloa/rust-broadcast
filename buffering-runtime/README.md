@@ -42,7 +42,7 @@ Nothing here is a wire format, so `Parse`/`Serialize` do not apply. The columns 
 
 ## Defaults
 
-All in `ControllerConfig::DEFAULT` (also `Default`): initial target **1.8 s** (owner-approved 2026-10-17), floor 300 ms, cap 3 s, 2 s sliding minimum, 500 ms interval maxima, 10 ms x 400 histogram, q99, forgetting 0.98, 500 ms outlier split, 60 s hold + 60 s decay, resume at 1.25 x the stall depth, target fall limited to 100 ms/s, starvation at 20 ms.
+All in `JitterConfig::DEFAULT` and `PolicyConfig::DEFAULT` (the owner-approved policy values; `ControllerConfig::new` takes them with your starvation and no-data thresholds and your two caps): initial target **1.8 s** (owner-approved 2026-10-17), floor 300 ms, cap 3 s, 2 s sliding minimum, 500 ms interval maxima, 10 ms x 400 histogram, q99, forgetting 0.98, 500 ms outlier split, 60 s hold + 60 s decay, resume at 1.25 x the stall depth, target fall limited to 100 ms/s, starvation at 20 ms.
 
 ## Feature flags
 
@@ -61,9 +61,22 @@ buffering-runtime = "0.5"
 ```rust
 use core::time::Duration;
 
-use buffering_runtime::{BufferController, Clock27, ControllerConfig, Event, pts90k_to_clock27};
+use buffering_runtime::{
+    BufferController, Clock27, ControllerConfig, Event, JitterConfig, PolicyConfig,
+    pts90k_to_clock27,
+};
 
-let mut c = BufferController::new(ControllerConfig::default(), None).unwrap();
+// The queue and track caps (the last two numbers) are yours; the library supplies none.
+let config = ControllerConfig::new(
+    JitterConfig::DEFAULT,
+    PolicyConfig::DEFAULT,
+    Duration::from_millis(20),
+    Duration::from_millis(200),
+    16,
+    16,
+)
+.unwrap();
+let mut c = BufferController::new(config, None).unwrap();
 let mut now = Duration::ZERO; // your monotonic clock
 let mut pcr = Clock27::from_27mhz(1_000_000).unwrap(); // 27 MHz tick count, from the TS
 let mut pts = 90_000u64; // 90 kHz, from the demuxed video
@@ -83,7 +96,7 @@ while !started {
         }
     }
 }
-assert!(c.target() <= ControllerConfig::default().policy.max);
+assert!(c.target() <= config.policy.max);
 ```
 
 ## Caller contract (decision protocol)
@@ -98,7 +111,7 @@ assert!(c.target() <= ControllerConfig::default().policy.max);
 - Persist the stall memory as its `peak`/`age` spans: the JSON from `serde` keeps the field names and writes each span as seconds and nanoseconds. A position serializes as its 27 MHz tick count.
 - Send `Hint::SourceEnded`/`SourceError` when a connection drops and `Hint::Reconnected` **before** feeding the first chunk of the new one (re-baselines, keeps the stall memory, resumes at the target, not the post-stall threshold).
 - Persist `snapshot_memory()` for the app session; on the next zap call `StallMemorySnapshot::aged(elapsed)` and pass it as the seed.
-- C ABI: `ABI_VERSION`, `Hint::code`/`from_code`, `State::code`, `Reason::code`, `Event::to_record` (a `#[repr(C)]` `EventRecord`, 40 bytes since ABI version 2, field table in the rustdoc), `ControllerConfig::default()`; see section 7 of the design.
+- C ABI: `ABI_VERSION`, `Hint::code`/`from_code`, `State::code`, `Reason::code`, `Event::to_record` (a `#[repr(C)]` `EventRecord`, 40 bytes since ABI version 2, field table in the rustdoc), `ControllerConfig::new`; see section 7 of the design.
 
 ## Design notes
 

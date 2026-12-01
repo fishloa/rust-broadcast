@@ -449,6 +449,18 @@ pub fn config() -> Config {
             srt: srt_caller_config(),
             playout: playout_config(),
         },
-        Default::default(),
+        controller_config(),
     )
+}
+
+fn controller_config() -> buffering_runtime::ControllerConfig {
+    buffering_runtime::ControllerConfig::new(
+        buffering_runtime::JitterConfig::DEFAULT,
+        buffering_runtime::PolicyConfig::DEFAULT,
+        Duration::from_millis(20),
+        Duration::from_millis(200),
+        16,
+        16,
+    )
+    .expect("a valid buffering configuration")
 }

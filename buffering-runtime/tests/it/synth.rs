@@ -15,7 +15,7 @@ const fn dur(us: u64) -> Duration {
     Duration::from_micros(us)
 }
 use crate::support::*;
-use buffering_runtime::{BufferController, Clock27, ControllerConfig, Event, Hint, Reason, State};
+use buffering_runtime::{BufferController, Clock27, Event, Hint, Reason, State};
 use core::time::Duration;
 
 const MIN: Duration = dur(300_000);
@@ -419,7 +419,7 @@ fn two_stalls_in_one_trace_use_the_memory_of_the_first() {
 
 #[test]
 fn non_monotonic_clocks_and_u64_extremes_never_panic() {
-    let mut c = BufferController::new(ControllerConfig::default(), None).unwrap();
+    let mut c = BufferController::new(crate::support::controller_config(), None).unwrap();
     for k in 0..200u64 {
         c.on_chunk(
             dur(1_000_000 + k * 35_000),
@@ -451,7 +451,7 @@ fn non_monotonic_clocks_and_u64_extremes_never_panic() {
         assert!((MIN..=MAX).contains(&c.target()));
         let _ = c.stats();
     }
-    let mut fresh = BufferController::new(ControllerConfig::default(), None).unwrap();
+    let mut fresh = BufferController::new(crate::support::controller_config(), None).unwrap();
     fresh.on_chunk(dur(u64::MAX), 0, Some(clock27(u64::MAX)));
     fresh.on_media(dur(u64::MAX), clock27(u64::MAX));
     fresh.on_tick(dur(u64::MAX), Some(clock27(0)));
@@ -492,8 +492,8 @@ fn with_a_pcr_present_media_end_never_feeds_the_estimator() {
     let mut s = Synth::new(40 * SEC);
     let chunks = s.generate();
     s.seed = 1;
-    let mut a = BufferController::new(ControllerConfig::default(), None).unwrap();
-    let mut b = BufferController::new(ControllerConfig::default(), None).unwrap();
+    let mut a = BufferController::new(crate::support::controller_config(), None).unwrap();
+    let mut b = BufferController::new(crate::support::controller_config(), None).unwrap();
     let mut rng = Rng(3);
     for ch in &chunks {
         let pcr = ch.pcr.unwrap();
@@ -511,7 +511,7 @@ fn with_a_pcr_present_media_end_never_feeds_the_estimator() {
 fn first_pcr_after_pcr_less_samples_rebaselines_the_estimator_once() {
     let s = Synth::new(20 * SEC);
     let chunks = s.generate();
-    let mut c = BufferController::new(ControllerConfig::default(), None).unwrap();
+    let mut c = BufferController::new(crate::support::controller_config(), None).unwrap();
     for (i, ch) in chunks.iter().enumerate() {
         let pcr = ch.pcr.unwrap();
         // the PTS domain is offset by a huge constant so a mixed feed would read a giant PDV

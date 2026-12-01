@@ -18,9 +18,7 @@ pub mod time;
 pub mod tracks;
 pub mod window;
 
-pub use config::{
-    ControllerConfig, DEFAULT_EVENT_QUEUE_CAP, DEFAULT_MAX_TRACKS, JitterConfig, PolicyConfig,
-};
+pub use config::{ControllerConfig, JitterConfig, PolicyConfig};
 pub use controller::BufferController;
 pub use error::{ConfigField, Error};
 pub use events::{Event, EventRecord, Hint, Reason, State, Stats, kind};
@@ -30,7 +28,7 @@ pub use time::{
     Clock27, MAX_DIFFERENCE_ERROR, duration_add, duration_between, instant_micros,
     micros_as_duration, window_micros,
 };
-pub use tracks::{COALESCE, DEFAULT_TRACK, MAX_TRACKS};
+pub use tracks::{COALESCE, DEFAULT_TRACK};
 
 use broadcast_common::clock33::{PCR_EXT_MODULUS, WRAP_33BIT};
 

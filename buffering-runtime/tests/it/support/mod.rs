@@ -19,6 +19,18 @@ use buffering_runtime::{BufferController, Clock27, ControllerConfig, Event, Hint
 use core::time::Duration;
 use std::path::Path;
 
+pub fn controller_config() -> buffering_runtime::ControllerConfig {
+    buffering_runtime::ControllerConfig::new(
+        buffering_runtime::JitterConfig::DEFAULT,
+        buffering_runtime::PolicyConfig::DEFAULT,
+        core::time::Duration::from_millis(20),
+        core::time::Duration::from_millis(200),
+        16,
+        16,
+    )
+    .expect("a valid configuration")
+}
+
 pub const TICKS_PER_US: u64 = 27;
 pub const SEC: u64 = 1_000_000;
 
@@ -86,7 +98,7 @@ pub struct Opts {
 
 impl Opts {
     pub fn new(initial_us: u64) -> Self {
-        let mut cfg = ControllerConfig::default();
+        let mut cfg = controller_config();
         cfg.policy.initial = initial_us.us();
         Self {
             cfg,

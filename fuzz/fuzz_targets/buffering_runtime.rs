@@ -17,7 +17,7 @@ fn position(ticks: u64) -> Option<Clock27> {
 // target stays inside `[min, max]` (the hard cap), and the event
 // protocol holds (no Resume without a Pause, no Pause while paused).
 fuzz_target!(|data: &[u8]| {
-    let cfg = ControllerConfig::default();
+    let cfg = test_harness::client::controller_config();
     let (min, max) = (cfg.policy.min, cfg.policy.max);
     let seed = (data.first().copied().unwrap_or(0) & 1 == 1)
         .then(|| StallMemorySnapshot::new(micros_as_duration(1_000_000), micros_as_duration(0)));

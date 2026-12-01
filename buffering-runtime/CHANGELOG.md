@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- The caps are the caller's (audit 25): `ControllerConfig::new` takes `event_queue_cap` and `max_tracks`, and a serialised configuration must state both (the serde defaults are gone). `Default` for `JitterConfig`, `PolicyConfig` and `ControllerConfig`, `ControllerConfig::DEFAULT`, `DEFAULT_EVENT_QUEUE_CAP`, `DEFAULT_MAX_TRACKS` and `MAX_TRACKS` are removed; `JitterConfig::DEFAULT` and `PolicyConfig::DEFAULT` stay as the owner-approved policy values a caller may pass. `InputLog::parse(text, fallback)` takes the configuration under any key a log does not state.
+
 ### Added
 
 - `ControllerConfig::event_queue_cap` and `max_tracks` (with `ConfigField::EventQueue`/`MaxTracks`, and `event_queue_cap`/`max_tracks` input-log config rows): the event queue length and tracked-track count are the caller's; `DEFAULT_EVENT_QUEUE_CAP` and `DEFAULT_MAX_TRACKS` (16, as before) are what `ControllerConfig::DEFAULT` carries. A log without the rows replays under those defaults (#4395).

@@ -30,7 +30,8 @@ use core::time::Duration;
 use broadcast_common::bounded::{Limit, read_file_bounded_string};
 use broadcast_common::clock33::{PCR_WRAP_27MHZ, pcr_split};
 use buffering_runtime::{
-    BufferController, Clock27, ControllerConfig, Event, Hint, micros_as_duration,
+    BufferController, Clock27, ControllerConfig, Event, Hint, JitterConfig, PolicyConfig,
+    micros_as_duration,
 };
 use std::path::Path;
 use std::process::ExitCode;
@@ -95,6 +96,18 @@ fn synthetic() -> Vec<(u64, u32, Option<u64>)> {
     v
 }
 
+fn controller_config() -> ControllerConfig {
+    ControllerConfig::new(
+        JitterConfig::DEFAULT,
+        PolicyConfig::DEFAULT,
+        Duration::from_millis(20),
+        Duration::from_millis(200),
+        16,
+        16,
+    )
+    .expect("a valid configuration")
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let path = args.first().filter(|a| !a.starts_with("--"));
@@ -102,7 +115,7 @@ fn main() -> ExitCode {
     let offset =
         i64::try_from(arg(&args, "--offset-ms", 500) * 1000 * TICKS_PER_US).unwrap_or(i64::MAX);
     let gap_us = arg(&args, "--reconnect-gap-ms", 2000) * 1000;
-    let mut cfg = ControllerConfig::default();
+    let mut cfg = controller_config();
     let default_initial_ms = if path.is_some() {
         cfg.policy.initial.as_millis() as u64
     } else {

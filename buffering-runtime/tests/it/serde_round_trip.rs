@@ -16,7 +16,7 @@ use buffering_runtime::{Clock27, ControllerConfig, Event, Reason, StallMemorySna
 
 #[test]
 fn config_and_snapshot_round_trip() {
-    let c = ControllerConfig::default();
+    let c = crate::support::controller_config();
     let j = serde_json::to_string(&c).unwrap();
     let back: ControllerConfig = serde_json::from_str(&j).unwrap();
     assert_eq!(c, back);
@@ -28,10 +28,23 @@ fn config_and_snapshot_round_trip() {
     // unambiguous about the unit (the log format keeps whole microseconds)
     assert!(j.contains("\"initial\":{\"secs\":1,\"nanos\":800000000}"));
     let spans: ControllerConfig = serde_json::from_str(
-        r#"{"jitter":{"min_window":{"secs":2,"nanos":0},"interval":{"secs":0,"nanos":500000000},"outlier":{"secs":0,"nanos":500000000},"bucket":{"secs":0,"nanos":10000000},"buckets":400,"forget_q15":32113,"quantile_permille":990,"hold":{"secs":60,"nanos":0},"decay":{"secs":60,"nanos":0},"max_samples":4096,"discontinuity":{"secs":1,"nanos":0}},"policy":{"min":{"secs":0,"nanos":300000000},"initial":{"secs":1,"nanos":800000000},"max":{"secs":3,"nanos":0},"k1_q8":512,"margin":{"secs":0,"nanos":100000000},"k2_q8":307,"after_rebuffer_q8":320,"max_step_down_per_s":{"secs":0,"nanos":100000000},"reprime_floor":{"secs":0,"nanos":0},"reprime_hold":{"secs":2,"nanos":0}},"starve_threshold":{"secs":0,"nanos":20000000},"nodata_after":{"secs":0,"nanos":200000000}}"#,
+        r#"{"jitter":{"min_window":{"secs":2,"nanos":0},"interval":{"secs":0,"nanos":500000000},"outlier":{"secs":0,"nanos":500000000},"bucket":{"secs":0,"nanos":10000000},"buckets":400,"forget_q15":32113,"quantile_permille":990,"hold":{"secs":60,"nanos":0},"decay":{"secs":60,"nanos":0},"max_samples":4096,"discontinuity":{"secs":1,"nanos":0}},"policy":{"min":{"secs":0,"nanos":300000000},"initial":{"secs":1,"nanos":800000000},"max":{"secs":3,"nanos":0},"k1_q8":512,"margin":{"secs":0,"nanos":100000000},"k2_q8":307,"after_rebuffer_q8":320,"max_step_down_per_s":{"secs":0,"nanos":100000000},"reprime_floor":{"secs":0,"nanos":0},"reprime_hold":{"secs":2,"nanos":0}},"starve_threshold":{"secs":0,"nanos":20000000},"nodata_after":{"secs":0,"nanos":200000000},"event_queue_cap":16,"max_tracks":16}"#,
     )
     .unwrap();
-    assert_eq!(spans, ControllerConfig::default());
+    assert_eq!(spans, crate::support::controller_config());
+}
+
+#[test]
+fn a_stored_config_without_the_caps_is_refused_not_defaulted() {
+    let j = serde_json::to_string(&crate::support::controller_config()).unwrap();
+    for key in ["event_queue_cap", "max_tracks"] {
+        let mut value: serde_json::Value = serde_json::from_str(&j).unwrap();
+        value.as_object_mut().unwrap().remove(key);
+        assert!(
+            serde_json::from_value::<ControllerConfig>(value).is_err(),
+            "{key} must be stated"
+        );
+    }
 }
 
 #[test]

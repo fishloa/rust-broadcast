@@ -404,7 +404,7 @@ pub fn config() -> Config {
             srt: srt_caller_config(),
             playout: playout_config(),
         },
-        Default::default(),
+        controller_config(),
     )
 }
 
@@ -418,4 +418,16 @@ pub(crate) fn rtmp_play_bounds() -> crate::bounds::RtmpPlayBounds {
         window_ack_size: 2_500_000,
         play_buffer: Duration::from_secs(3),
     }
+}
+
+pub(crate) fn controller_config() -> buffering_runtime::ControllerConfig {
+    buffering_runtime::ControllerConfig::new(
+        buffering_runtime::JitterConfig::DEFAULT,
+        buffering_runtime::PolicyConfig::DEFAULT,
+        Duration::from_millis(20),
+        Duration::from_millis(200),
+        16,
+        16,
+    )
+    .expect("a valid buffering configuration")
 }
