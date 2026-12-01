@@ -251,32 +251,7 @@ impl HealthState {
 
 broadcast_core::impl_spec_display!(HealthState);
 
-/// Why a classic-TS output is not IDR-aligned: the stream carried no IDR
-/// picture within the route's wait bound
-/// ([`crate::config::TsHlsIdrFallback::bound`]). Open-GOP H.264 (recovery-point
-/// SEI, no type-5 NAL) is the usual cause.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum TsHlsIdrStatus {
-    /// The output fell back to cutting on non-IDR random-access points;
-    /// segments do not all start on an IDR (Apple HLS Authoring Spec 7.4).
-    FellBack,
-    /// Fallback is off (`"never"`): the output serves no segment until an IDR
-    /// arrives.
-    Awaiting,
-}
-
-impl TsHlsIdrStatus {
-    /// The admin-status and metric-label token.
-    pub fn name(&self) -> &'static str {
-        match self {
-            TsHlsIdrStatus::FellBack => "fell_back",
-            TsHlsIdrStatus::Awaiting => "awaiting",
-        }
-    }
-}
-
-broadcast_core::impl_spec_display!(TsHlsIdrStatus);
+pub use media_plane::segmenter::program::TsHlsIdrStatus;
 
 /// The outcome of resolving one [`ProgramId`] against a route's
 /// [`RouteHandle::resolve_program`] registry.

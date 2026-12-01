@@ -8,7 +8,7 @@ use media_plane::segmenter::program::{
 };
 use media_plane::trunk::Trunk;
 
-use crate::route::{RouteHandle, TsHlsIdrStatus};
+use crate::route::RouteHandle;
 
 impl SiblingTrunks for RouteHandle {
     fn build_audio_followers(
@@ -42,17 +42,7 @@ impl RouteHandle {
         SegmenterConfig::default()
             .with_container(self.container())
             .with_ts_cut_policy(self.ts_cut_policy())
-            .with_ts_idr_fallback(match self.ts_idr_fallback() {
-                crate::config::TsHlsIdrFallback::Auto => {
-                    media_plane::segmenter::program::TsHlsIdrFallback::Auto
-                }
-                crate::config::TsHlsIdrFallback::Targets(n) => {
-                    media_plane::segmenter::program::TsHlsIdrFallback::Targets(n)
-                }
-                crate::config::TsHlsIdrFallback::Never => {
-                    media_plane::segmenter::program::TsHlsIdrFallback::Never
-                }
-            })
+            .with_ts_idr_fallback(self.ts_idr_fallback())
             .with_target_duration(self.target_duration())
             .with_part_target(self.part_target())
             .with_window_segments_cap(self.window_segments_cap())
@@ -93,21 +83,12 @@ pub fn apply_segmenter_events(
                 route.note_closed_captions(program, detected);
             }
             SegmenterEvent::TsIdrMissing(status) => {
-                let mm_status = match status {
-                    media_plane::segmenter::program::TsHlsIdrStatus::FellBack => {
-                        TsHlsIdrStatus::FellBack
-                    }
-                    media_plane::segmenter::program::TsHlsIdrStatus::Awaiting => {
-                        TsHlsIdrStatus::Awaiting
-                    }
-                    _ => TsHlsIdrStatus::Awaiting,
-                };
-                if route.note_ts_idr_missing(mm_status) {
+                if route.note_ts_idr_missing(status) {
                     // increment prometheus counter
                     metrics::counter!(
                         crate::prometheus::TS_HLS_NON_IDR_TOTAL,
                         "route" => route.name().to_string(),
-                        "mode" => mm_status.name()
+                        "mode" => status.name()
                     )
                     .increment(1);
                 }

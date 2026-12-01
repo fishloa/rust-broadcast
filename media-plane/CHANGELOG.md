@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Feature `serde`: `segmenter::program::TsHlsIdrFallback` deserialises (`"auto"`, `"never"`, `{"targets": N}`); `IDR_FALLBACK_TARGETS` and `IDR_FALLBACK_MIN` are public, and `TsHlsIdrStatus` is documented and displays as its token. multimux uses these types directly (#4439).
+
 ### Breaking
 
 - The whole-file playout reference path is gone from `file_source` (`FileIngestSession`, `ParsedFile`, `ParsedTrack`, `PublishItem`, `probe_and_demux`, `demux_identified`): it holds every sample of a file in memory and only tests used it, so it moved to `test_harness::file_playout`. `file_source::{ADJACENT_PAIR_LEN, ticks_to_duration}` are public for it. The `bounded_input` guard bans the names in production source (#4353).

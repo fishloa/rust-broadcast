@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- `config::TsHlsIdrFallback` and `TsHlsIdrStatus` are `media-plane`'s types (re-exported), so the default and the bound exist once; the copies and the hand conversions are gone. `TsHlsCutPolicy` stays: its default (`idr_only`) deliberately differs from `transmux::SegmentCutPolicy`'s (#4439).
 - A file route builds its `FileStreamLimits` from this crate's own documented constants (`file_stream_limits`), as `media-plane` supplies no default; the stale whole-file path documentation is gone (#4353, #4380).
 - The RTSP push uses `rtsp_runtime::RTSP_DEFAULT_PORT`, the SRT push's latency error no longer repeats the 8000 ms cap `SrtUrl` owns, and the DASH-IF ingest reads `Content-Length` and `Transfer-Encoding` through `headers` (#4447).
 - Catch-up resolves `?program=N` to the archive the recorder writes through the same `dvr_runtime::layout::ProgramArchive::select`, with the route's multi-program flag, so a one-programme MPTS without a service id is read from the archive it was recorded into (#4442).

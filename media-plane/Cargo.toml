@@ -15,6 +15,7 @@ broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.0", defa
 broadcast-common = { path = "../broadcast-common", version = "14.0.0", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
 bytes            = { version = "1", default-features = false }
+serde            = { version = "1", default-features = false, features = ["derive"], optional = true }
 thiserror        = { version = "2", default-features = false }
 transmux         = { path = "../transmux", version = "0.33.0", default-features = false, optional = true }
 isobmff          = { path = "../isobmff", version = "0.1.0", default-features = false, optional = true }
@@ -56,6 +57,9 @@ default = ["std"]
 # The `ts_session::test_support` helpers (muxed TS bytes, configs) for a host's tests: a
 # `[dev-dependencies]` feature, not for production builds.
 test-support = ["std"]
+# `Deserialize` for the configuration enums a host reads from a file
+# (`segmenter::program::TsHlsIdrFallback`).
+serde = ["dep:serde"]
 std     = ["broadcast-common/std", "broadcast-core/std", "thiserror/std", "dep:transmux", "transmux/std", "transmux/flv", "transmux/ps", "transmux/matroska", "transmux/hls", "transmux/captions", "dep:isobmff", "isobmff/std", "dep:timed-metadata", "dep:event-listener", "dep:parking_lot", "dep:container-probe", "dep:caption-convert", "dep:dvb-si", "dep:tracing", "dep:broadcast-hls"]
 
 [package.metadata.docs.rs]

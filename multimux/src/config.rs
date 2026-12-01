@@ -1785,54 +1785,9 @@ pub struct Route {
     pub damage_policy: broadcast_core::damage::DamagePolicy,
 }
 
-/// Target durations an `auto` [`TsHlsIdrFallback`] waits for the first IDR.
-pub const IDR_FALLBACK_TARGETS: u32 = 3;
-
-/// Floor, in seconds, on the `auto` [`TsHlsIdrFallback`] bound: a stream with
-/// an IDR every few seconds is not "IDR-less" merely because the target is
-/// short.
-pub const IDR_FALLBACK_MIN_SECS: f64 = 6.0;
-
-/// The `ts_hls` behaviour selected by [`Route::ts_hls_idr_fallback`] when no
-/// IDR arrives; serde values `"auto"` (default), `"never"` and
-/// `{"targets": N}`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum TsHlsIdrFallback {
-    /// Fall back after [`IDR_FALLBACK_TARGETS`] target durations (default).
-    #[default]
-    Auto,
-    /// Fall back after this many target durations.
-    Targets(u32),
-    /// Never fall back: wait for an IDR forever (the empty-playlist
-    /// behaviour of the strict policy), but still report the wait.
-    Never,
-}
-
-impl TsHlsIdrFallback {
-    /// How much IDR-less media the output tolerates before it reports (and,
-    /// unless the setting is `never`, falls back).
-    pub fn bound(&self, target_duration: Duration) -> std::time::Duration {
-        match self {
-            TsHlsIdrFallback::Targets(n) => target_duration.saturating_mul(*n),
-            TsHlsIdrFallback::Auto | TsHlsIdrFallback::Never => target_duration
-                .saturating_mul(IDR_FALLBACK_TARGETS)
-                .max(Duration::from_secs_f64(IDR_FALLBACK_MIN_SECS)),
-        }
-    }
-
-    /// The config token for this setting.
-    pub fn name(&self) -> &'static str {
-        match self {
-            TsHlsIdrFallback::Auto => "auto",
-            TsHlsIdrFallback::Targets(_) => "targets",
-            TsHlsIdrFallback::Never => "never",
-        }
-    }
-}
-
-broadcast_core::impl_spec_display!(TsHlsIdrFallback);
+pub use media_plane::segmenter::program::{
+    IDR_FALLBACK_MIN, IDR_FALLBACK_TARGETS, TsHlsIdrFallback,
+};
 
 /// The `ts_hls` segment cut rule selected by [`Route::ts_hls_cut`]; the
 /// serde values are `"idr_only"` (default) and `"any_rap"`.
@@ -3250,6 +3205,23 @@ mod tests {
             }}"#
         );
         serde_json::from_str(&json).unwrap()
+    }
+
+    /// `ts_hls_idr_fallback` deserialises `media_plane`'s own type, so its
+    /// default and its bound are changed in that one place.
+    #[test]
+    fn the_idr_fallback_is_media_planes_type_with_its_default_and_tokens() {
+        let parse = |value: &str| -> media_plane::segmenter::program::TsHlsIdrFallback {
+            serde_json::from_str(value).unwrap()
+        };
+        assert_eq!(parse("\"auto\""), TsHlsIdrFallback::default());
+        assert_eq!(parse("\"never\""), TsHlsIdrFallback::Never);
+        assert_eq!(parse("{\"targets\": 4}"), TsHlsIdrFallback::Targets(4));
+        let target = Duration::from_secs(1);
+        assert_eq!(
+            TsHlsIdrFallback::Auto.bound(target),
+            media_plane::segmenter::program::IDR_FALLBACK_MIN
+        );
     }
 
     /// The WHEP media socket count defaults to 8, is read from the JSON key and is rejected at

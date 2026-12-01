@@ -248,22 +248,40 @@ pub enum SegmenterEvent {
     Damage(broadcast_core::damage::Damage),
 }
 
+/// What an IDR-only TS-HLS output does when the stream carries no IDR picture
+/// (open-GOP H.264 with recovery-point SEI): serde values `"auto"` (default),
+/// `"never"` and `{"targets": N}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub enum TsHlsIdrFallback {
+    /// Fall back after [`IDR_FALLBACK_TARGETS`] target durations, at least
+    /// [`IDR_FALLBACK_MIN`] (default).
     #[default]
     Auto,
+    /// Fall back after this many target durations.
     Targets(u32),
+    /// Never fall back: wait for an IDR forever (the empty-playlist behaviour
+    /// of the strict policy), but still report the wait.
     Never,
 }
 
+/// Target durations an `auto` [`TsHlsIdrFallback`] waits for the first IDR.
+pub const IDR_FALLBACK_TARGETS: u32 = 3;
+
+/// Floor on the `auto` [`TsHlsIdrFallback`] bound: a stream with an IDR every
+/// few seconds is not "IDR-less" merely because the target is short.
+pub const IDR_FALLBACK_MIN: std::time::Duration = std::time::Duration::from_secs(6);
+
 impl TsHlsIdrFallback {
+    /// Whether the output falls back to any random-access point at the bound.
     pub fn falls_back(&self) -> bool {
         !matches!(self, TsHlsIdrFallback::Never)
     }
+    /// How much IDR-less media the output tolerates before it reports (and,
+    /// unless the setting is `never`, falls back).
     pub fn bound(&self, target_duration: Duration) -> std::time::Duration {
-        const IDR_FALLBACK_TARGETS: u32 = 3;
-        const IDR_FALLBACK_MIN: std::time::Duration = std::time::Duration::from_secs(6);
         match self {
             TsHlsIdrFallback::Targets(n) => target_duration.saturating_mul(*n),
             TsHlsIdrFallback::Auto | TsHlsIdrFallback::Never => target_duration
@@ -271,6 +289,7 @@ impl TsHlsIdrFallback {
                 .max(IDR_FALLBACK_MIN),
         }
     }
+    /// The config token for this setting.
     pub fn name(&self) -> &'static str {
         match self {
             TsHlsIdrFallback::Auto => "auto",
@@ -282,14 +301,22 @@ impl TsHlsIdrFallback {
 
 broadcast_core::impl_spec_display!(TsHlsIdrFallback);
 
+/// Why a classic-TS output is not IDR-aligned: the stream carried no IDR
+/// picture within [`TsHlsIdrFallback::bound`]. Open-GOP H.264 (recovery-point
+/// SEI, no type-5 NAL) is the usual cause.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TsHlsIdrStatus {
+    /// The output fell back to cutting on non-IDR random-access points;
+    /// segments do not all start on an IDR (Apple HLS Authoring Spec 7.4).
     FellBack,
+    /// Fallback is off (`"never"`): the output serves no segment until an IDR
+    /// arrives.
     Awaiting,
 }
 
 impl TsHlsIdrStatus {
+    /// The admin-status and metric-label token.
     pub fn name(&self) -> &'static str {
         match self {
             TsHlsIdrStatus::FellBack => "fell_back",
