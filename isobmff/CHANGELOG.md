@@ -50,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A queued fragment is resolved again only when an `mdat` has arrived since the last attempt (it was retried on every step, quadratic over a run of empty `mdat` headers), and a fragment keeps at most `Limits::max_mdat_ranges_per_fragment` payload ranges: past it the fragment is ended with what it has (#4327).
 - `Reader::identified_media` is released at the first `moof` and no later `imda` is kept, so a long fragmented stream no longer grows it by one entry per fragment (#4328).
 - A `gmhd` whose `tcmi` carries bytes after its font name is kept opaque in its `minf`, so the progressive writer re-emits the source bytes (#4465).
+- A `sinf` whose body is shorter than its `frma` reports `BufferTooShort` with `have` the body length (it reported the whole box length, 16 where the body held 8) (#4319).
+
 ### Added
 
 - `gpmf`: GoPro GPMF, the key-length-value telemetry stream of a `gpmd` sample and of `udta`'s `GPMF` atom, as a typed tree (`Gpmf`, `GpmfEntry`, `GpmfBody`, `GpmfKey` naming the keys GoPro publishes, `GpmfType`, `GpmfScalar`, `GpmfStructure`). Header fields and the filler after a payload are kept as read, a complex `?` entry resolves through its `TYPE` entry into typed rows, and what cannot be decoded (an unpublished type, a size that is not whole values, a payload past a limit, bytes after the last well-formed entry) is kept as an explicit opaque body or `Gpmf::trailing`. `Gpmf::parse_report(bytes, &GpmfLimits)` never fails and reports each fault as a `Damage`; `GpmfLimits` has no default. Byte-exact on every `gpmd` sample and `GPMF` atom of the three committed GoPro captures (#4202).

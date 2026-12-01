@@ -26,7 +26,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - A percent-encoded `sig` key in a request target is redacted like a plain one (#4434).
-- Signed-URL expiry is decided by the `Verifier`'s clock (`with_clock`) instead of a second read of the system clock (#4428).
+- Signed-URL expiry is decided by the clock the caller passes to `Verifier::signed_url` instead of a second read of the system clock (#4428).
 
 ## [0.9.0] - 2026-11-22
 ### Breaking
