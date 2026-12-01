@@ -195,7 +195,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `knownduplicates.csv` | 0 | 0 | 0 | 0 | 0 |
 | `multiview-attributes.csv` | 14 | 11 | 0 | 0 | 3 |
 | `oti.csv` | 55 | 0 | 0 | 0 | 55 |
-| `sample-entries.csv` | 191 | 134 | 14 | 43 | 0 |
+| `sample-entries.csv` | 191 | 135 | 13 | 43 | 0 |
 | `sample-entries-boxes.csv` | 100 | 66 | 10 | 24 | 0 |
 | `sample-entries-qt.csv` | 59 | 45 | 0 | 14 | 0 |
 | `sample-groups.csv` | 67 | 59 | 2 | 6 | 0 |
@@ -208,7 +208,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 46 | 0 | 8 | 7 |
-| **Total** | 1566 | 987 | 65 | 359 | 155 |
+| **Total** | 1566 | 988 | 64 | 359 | 155 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -243,7 +243,6 @@ being findable free is not the same as that document defining the code.
 | MPEG-H | 4 |
 | NALu Video | 2 |
 | HEIF | 1 |
-| ISO | 1 |
 | JPEG Systems | 1 |
 | JPM | 1 |
 | JPSearch | 1 |

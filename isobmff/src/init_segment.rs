@@ -4067,7 +4067,7 @@ pub enum SampleEntryVariant {
     /// A text subtitle sample entry (`sbtt`) — §12.6.3.
     Sbtt(Box<crate::subtitle_entries::TextSubtitleSampleEntry>),
     /// A protected or incomplete entry whose base adds no typed field
-    /// (`encf`/`encm`/`encp`/`encs`/`enc3`, `icps`/`icpp`/`icpm`/`icp3`/`icpv`)
+    /// (`encf`/`encm`/`encp`/`encs`/`enc3`, `icps`/`icph`/`icpp`/`icpm`/`icp3`/`icpv`)
     /// — §13.4.2, §13.6.2.
     Transform(Box<crate::transform::TransformSampleEntry>),
     /// The incomplete audio entry (`icpa`) — §13.6.2.
@@ -4564,8 +4564,8 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
         b"sbtt" => SampleEntryVariant::Sbtt(Box::new(
             crate::subtitle_entries::TextSubtitleSampleEntry::parse_box(box_bytes)?,
         )),
-        b"encf" | b"encm" | b"encp" | b"encs" | b"enc3" | b"icps" | b"icpp" | b"icpm" | b"icp3"
-        | b"icpv" => SampleEntryVariant::Transform(Box::new(
+        b"encf" | b"encm" | b"encp" | b"encs" | b"enc3" | b"icps" | b"icph" | b"icpp" | b"icpm"
+        | b"icp3" | b"icpv" => SampleEntryVariant::Transform(Box::new(
             crate::transform::TransformSampleEntry::parse_box(box_bytes)?,
         )),
         b"icpa" => SampleEntryVariant::IncompleteAudio(Box::new(
