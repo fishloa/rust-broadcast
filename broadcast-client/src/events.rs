@@ -1330,6 +1330,9 @@ pub struct Config {
     pub isobmff_limits: isobmff::Limits,
     /// RTSP pull: the size, queue and keepalive bounds of the `rtsp-runtime` session.
     pub rtsp_limits: rtsp_runtime::RtspLimits,
+    /// RTMP pull: the chunk and AMF0 bounds the session holds the server to, and the chunk size,
+    /// window and playback buffer it announces.
+    pub rtmp_play: crate::bounds::RtmpPlayBounds,
     /// Most [`Event::Discontinuity`] and [`Event::AvSync`] values the event queue holds at once;
     /// past it the oldest is dropped. Must be non-zero.
     pub keep_lane_ceiling: usize,
@@ -1559,6 +1562,7 @@ impl Config {
             hls_bounds: engines.hls_bounds,
             isobmff_limits: engines.isobmff_limits,
             rtsp_limits: engines.rtsp_limits,
+            rtmp_play: engines.rtmp_play,
             keep_lane_ceiling: limits.keep_lane_ceiling,
             wake_tick: timings.wake_tick,
             max_unauthenticated_replays: retry.max_unauthenticated_replays,

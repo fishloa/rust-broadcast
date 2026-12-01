@@ -34,9 +34,9 @@
 //! SKIP-list candidate rather than a `name()`/`impl_spec_display!` target
 //! (tracked for the crate's Task 10 label-coverage pass).
 
+use broadcast_core::Serialize;
 use broadcast_core::error::BufferTooShort;
 use broadcast_core::wire::Reader;
-use broadcast_core::{Parse, Serialize};
 
 use crate::RtmpError;
 use alloc::string::String;
@@ -74,25 +74,14 @@ pub mod marker {
     pub const LONG_STRING: u8 = 0x0C;
 }
 
-/// Maximum AMF0 container nesting depth (Object/ECMA Array/Strict Array)
-/// [`Amf0Value::parse`] will descend into. Bounds recursion so a
-/// pathologically nested input returns [`RtmpError::Amf0DepthExceeded`] instead of
-/// overflowing the native call stack — the guard is checked on *entering*
-/// each nested container, so recursion never actually reaches an
-/// attacker-chosen depth, only this constant.
-pub const MAX_AMF0_DEPTH: usize = 32;
-
-/// Maximum number of AMF0 values one byte sequence may decode into, counting
-/// every value read at any nesting level (containers included). Bounds
-/// *width* the way [`MAX_AMF0_DEPTH`] bounds depth: millions of one-byte
-/// nulls inside a Strict Array, or three-byte empty-key pairs inside an
-/// Object, otherwise expand into millions of `Amf0Value`s (plus a `String`
-/// per key) from a single message. A decode past the limit returns
-/// [`RtmpError::Amf0TooManyValues`].
-pub const MAX_AMF0_VALUES: usize = 4096;
-
-/// The two bounds AMF0 decoding needs, both chosen by the caller (see [`MAX_AMF0_DEPTH`] and
-/// [`MAX_AMF0_VALUES`] for the values the crate's own sessions use by default).
+/// The two bounds AMF0 decoding needs, both chosen by the caller: the crate supplies neither.
+///
+/// `max_depth` bounds container nesting (Object/ECMA Array/Strict Array) so a pathologically
+/// nested input returns [`RtmpError::Amf0DepthExceeded`] instead of overflowing the native call
+/// stack; the guard is checked on entering each nested container. `max_values` bounds *width*:
+/// millions of one-byte nulls inside a Strict Array, or three-byte empty-key pairs inside an
+/// Object, otherwise expand into millions of `Amf0Value`s from a single message; a decode past it
+/// returns [`RtmpError::Amf0TooManyValues`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Amf0Limits {
@@ -101,12 +90,6 @@ pub struct Amf0Limits {
     /// Most values one byte sequence may decode into, at any nesting level.
     pub max_values: usize,
 }
-
-/// The limits the `Parse` impl (which has no room for a parameter) and a default session use.
-pub const DEFAULT_AMF0_LIMITS: Amf0Limits = Amf0Limits {
-    max_depth: MAX_AMF0_DEPTH,
-    max_values: MAX_AMF0_VALUES,
-};
 
 /// The running value count of one decode, with the limits it is held to.
 pub(crate) struct Budget {
@@ -300,9 +283,9 @@ fn parse_pairs(
 /// canonical. `depth` counts container nesting already
 /// entered (0 at the top level); checked *before* descending into a nested
 /// Object/ECMA-Array/Strict-Array so recursion is bounded by
-/// [`MAX_AMF0_DEPTH`] regardless of how deeply the input is (adversarially)
+/// `limits.max_depth` regardless of how deeply the input is (adversarially)
 /// nested. `values` counts every value decoded across the whole top-level
-/// sequence, bounded by [`MAX_AMF0_VALUES`]. `diagnostics` collects one
+/// sequence, bounded by `limits.max_values`. `diagnostics` collects one
 /// report per AMF0 metadata defect the value carries but that does not stop
 /// it being usable (an ECMA-Array whose declared count disagrees with its
 /// contents).
@@ -488,14 +471,6 @@ fn write_pairs(pairs: &[(String, Amf0Value)], buf: &mut [u8]) -> Result<usize> {
     buf[offset + 1] = 0;
     buf[offset + OBJECT_END_MARKER_OFFSET] = marker::OBJECT_END;
     Ok(offset + OBJECT_END_LEN)
-}
-
-impl<'a> Parse<'a> for Amf0Value {
-    type Error = RtmpError;
-
-    fn parse(bytes: &'a [u8]) -> Result<Self> {
-        Self::parse_with(bytes, DEFAULT_AMF0_LIMITS)
-    }
 }
 
 impl Amf0Value {
@@ -709,7 +684,7 @@ impl Command {
         Ok(out)
     }
 }
-/// Parse a sequence of AMF0 values that fill `body`, the inverse of
+/// Parse a sequence of AMF0 values that fill `body` under the caller's `limits`, the inverse of
 /// [`amf0_values`].
 ///
 /// A script-data body is such a sequence: the handler name, then one or more
@@ -717,17 +692,8 @@ impl Command {
 ///
 /// # Errors
 ///
-/// [`RtmpError::BufferTooShort`] when a value runs past `body`, and the
-/// object/array limits [`Amf0Value::parse`] applies.
-pub fn amf0_parse_values(body: &[u8]) -> Result<Vec<Amf0Value>> {
-    amf0_parse_values_with(body, DEFAULT_AMF0_LIMITS)
-}
-
-/// [`amf0_parse_values`] under the caller's `limits`.
-///
-/// # Errors
-///
-/// As [`amf0_parse_values`].
+/// [`RtmpError::BufferTooShort`] when a value runs past `body`, and the limits of
+/// [`Amf0Value::parse_with`].
 pub fn amf0_parse_values_with(body: &[u8], limits: Amf0Limits) -> Result<Vec<Amf0Value>> {
     let mut values_out = Vec::new();
     let mut offset = 0usize;
@@ -773,10 +739,21 @@ pub fn amf0_values(values: &[Amf0Value]) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
 
+    const MAX_AMF0_DEPTH: usize = 32;
+    const MAX_AMF0_VALUES: usize = 4096;
+    const DEFAULT_AMF0_LIMITS: Amf0Limits = Amf0Limits {
+        max_depth: MAX_AMF0_DEPTH,
+        max_values: MAX_AMF0_VALUES,
+    };
+
+    fn parse_value_default(bytes: &[u8]) -> Result<Amf0Value> {
+        Amf0Value::parse_with(bytes, DEFAULT_AMF0_LIMITS)
+    }
+
     fn round_trip(v: &Amf0Value) {
         let bytes = v.try_to_bytes().unwrap();
         assert_eq!(bytes.len(), v.serialized_len());
-        let parsed = Amf0Value::parse(&bytes).expect("parse");
+        let parsed = parse_value_default(&bytes).expect("parse");
         assert_eq!(&parsed, v);
         // parse -> serialize -> byte-identical
         assert_eq!(parsed.try_to_bytes().unwrap(), bytes);
@@ -804,7 +781,10 @@ mod tests {
             ]),
         ];
         let body = amf0_values(&values).expect("encode");
-        assert_eq!(amf0_parse_values(&body).expect("parse"), values);
+        assert_eq!(
+            amf0_parse_values_with(&body, DEFAULT_AMF0_LIMITS).expect("parse"),
+            values
+        );
     }
 
     #[test]
@@ -812,7 +792,7 @@ mod tests {
         let values = [Amf0Value::String("onMetaData".to_string())];
         let mut body = amf0_values(&values).expect("encode");
         body.pop();
-        assert!(amf0_parse_values(&body).is_err());
+        assert!(amf0_parse_values_with(&body, DEFAULT_AMF0_LIMITS).is_err());
     }
 
     /// #2761: the overflow error carried `value = u64::MAX, max = u64::MAX`,
@@ -981,7 +961,7 @@ mod tests {
         bytes.push(marker::NULL);
         bytes.extend_from_slice(&[0, 0, marker::OBJECT_END]);
 
-        let parsed = Amf0Value::parse(&bytes).expect("parse");
+        let parsed = parse_value_default(&bytes).expect("parse");
         assert_eq!(
             parsed,
             Amf0Value::EcmaArray(vec![("k".to_string(), Amf0Value::Null)])
@@ -1004,7 +984,7 @@ mod tests {
             inner = wrapped;
         }
 
-        let result = Amf0Value::parse(&inner);
+        let result = parse_value_default(&inner);
         assert!(matches!(
             result,
             Err(RtmpError::Amf0DepthExceeded { max }) if max == MAX_AMF0_DEPTH
@@ -1022,14 +1002,14 @@ mod tests {
             wrapped.extend_from_slice(&[0, 0, marker::OBJECT_END]);
             inner = wrapped;
         }
-        assert!(Amf0Value::parse(&inner).is_ok());
+        assert!(parse_value_default(&inner).is_ok());
     }
 
     /// #2813: width was unbounded — an 8 MiB Strict Array of one-byte nulls
     /// decoded into millions of `Amf0Value`s, and an Object of three-byte
     /// empty-key pairs into millions of `(String, Amf0Value)` pairs. The
     /// value counter now rejects the element that crosses
-    /// [`MAX_AMF0_VALUES`].
+    /// `limits.max_values`.
     #[test]
     fn value_count_guard_rejects_wide_containers() {
         let count = u32::try_from(MAX_AMF0_VALUES + 1).expect("limit fits u32");
@@ -1037,7 +1017,7 @@ mod tests {
         bytes.extend_from_slice(&count.to_be_bytes());
         bytes.extend(core::iter::repeat_n(marker::NULL, MAX_AMF0_VALUES + 1));
 
-        let result = Amf0Value::parse(&bytes);
+        let result = parse_value_default(&bytes);
         assert!(matches!(
             result,
             Err(RtmpError::Amf0TooManyValues { max }) if max == MAX_AMF0_VALUES
@@ -1052,7 +1032,7 @@ mod tests {
         bytes.extend(core::iter::repeat_n(marker::NULL, MAX_AMF0_VALUES - 1));
 
         let parsed =
-            Amf0Value::parse(&bytes).expect("the array itself plus its elements is the limit");
+            parse_value_default(&bytes).expect("the array itself plus its elements is the limit");
         assert_eq!(
             parsed,
             Amf0Value::StrictArray(vec![Amf0Value::Null; MAX_AMF0_VALUES - 1])
@@ -1090,7 +1070,7 @@ mod tests {
             .unwrap();
         let truncated = &full[..full.len() - 3];
         assert!(matches!(
-            Amf0Value::parse(truncated),
+            parse_value_default(truncated),
             Err(RtmpError::BufferTooShort(..))
         ));
     }
@@ -1103,7 +1083,7 @@ mod tests {
         bytes.extend_from_slice(&100u16.to_be_bytes()); // claims 100 bytes
         bytes.extend_from_slice(b"short"); // only 5 present
         assert!(matches!(
-            Amf0Value::parse(&bytes),
+            parse_value_default(&bytes),
             Err(RtmpError::BufferTooShort(..))
         ));
     }
@@ -1114,7 +1094,7 @@ mod tests {
         bytes.extend_from_slice(&2u16.to_be_bytes());
         bytes.extend_from_slice(&[0xFF, 0xFE]); // invalid UTF-8
         assert!(matches!(
-            Amf0Value::parse(&bytes),
+            parse_value_default(&bytes),
             Err(RtmpError::Amf0Utf8 { what: "string" })
         ));
     }
@@ -1122,11 +1102,11 @@ mod tests {
     #[test]
     fn unsupported_marker_is_rejected_not_panicking() {
         assert!(matches!(
-            Amf0Value::parse(&[0x11]), // avmplus-object-marker (AMF3 switch)
+            parse_value_default(&[0x11]), // avmplus-object-marker (AMF3 switch)
             Err(RtmpError::UnsupportedAmf0Marker { marker: 0x11 })
         ));
         assert!(matches!(
-            Amf0Value::parse(&[0x07]), // reference-marker
+            parse_value_default(&[0x07]), // reference-marker
             Err(RtmpError::UnsupportedAmf0Marker { marker: 0x07 })
         ));
     }
@@ -1137,7 +1117,7 @@ mod tests {
         bytes.extend_from_slice(&0.0f64.to_be_bytes());
         bytes.extend_from_slice(&1u16.to_be_bytes()); // reserved must be 0
         assert!(matches!(
-            Amf0Value::parse(&bytes),
+            parse_value_default(&bytes),
             Err(RtmpError::Amf0DateTimeZone { value: 1 })
         ));
     }
@@ -1145,11 +1125,11 @@ mod tests {
     #[test]
     fn empty_buffer_and_truncated_marker_are_buffer_too_short_not_panics() {
         assert!(matches!(
-            Amf0Value::parse(&[]),
+            parse_value_default(&[]),
             Err(RtmpError::BufferTooShort(..))
         ));
         assert!(matches!(
-            Amf0Value::parse(&[marker::NUMBER, 0, 0, 0]),
+            parse_value_default(&[marker::NUMBER, 0, 0, 0]),
             Err(RtmpError::BufferTooShort(..))
         ));
     }
@@ -1241,7 +1221,7 @@ mod tests {
         let mut bytes = vec![marker::LONG_STRING];
         bytes.extend_from_slice(&(u32::MAX - 1).to_be_bytes());
         bytes.extend_from_slice(b"short");
-        let err = Amf0Value::parse(&bytes).unwrap_err();
+        let err = parse_value_default(&bytes).unwrap_err();
         assert!(matches!(
             err,
             RtmpError::Malformed { .. } | RtmpError::BufferTooShort(..)
@@ -1380,17 +1360,17 @@ mod tests {
     #[test]
     fn long_string_length_prefix_boundaries() {
         assert_eq!(
-            Amf0Value::parse(&[marker::LONG_STRING, 0, 0, 0, 0]).unwrap(),
+            parse_value_default(&[marker::LONG_STRING, 0, 0, 0, 0]).unwrap(),
             Amf0Value::LongString(String::new())
         );
         let mut ok = vec![marker::LONG_STRING, 0, 0, 0, 3];
         ok.extend_from_slice(b"abc");
         assert_eq!(
-            Amf0Value::parse(&ok).unwrap(),
+            parse_value_default(&ok).unwrap(),
             Amf0Value::LongString("abc".to_string())
         );
         assert!(matches!(
-            Amf0Value::parse(&ok[..ok.len() - 1]),
+            parse_value_default(&ok[..ok.len() - 1]),
             Err(RtmpError::BufferTooShort(_))
         ));
     }
@@ -1407,7 +1387,7 @@ mod tests {
         for cut in 1..bytes.len() {
             assert!(
                 matches!(
-                    Amf0Value::parse(&bytes[..cut]),
+                    parse_value_default(&bytes[..cut]),
                     Err(RtmpError::BufferTooShort(_))
                 ),
                 "cut at {cut} must be BufferTooShort"
@@ -1420,7 +1400,7 @@ mod tests {
     #[test]
     fn truncated_containers_report_the_exact_need() {
         let bytes = [marker::ECMA_ARRAY, 0, 0, 0, 0];
-        match Amf0Value::parse(&bytes) {
+        match parse_value_default(&bytes) {
             Err(RtmpError::BufferTooShort(b)) => {
                 assert_eq!(b.need, 2);
                 assert_eq!(b.have, 0);
@@ -1429,7 +1409,7 @@ mod tests {
         }
 
         let bytes = [marker::DATE, 0, 0, 0, 0, 0, 0];
-        match Amf0Value::parse(&bytes) {
+        match parse_value_default(&bytes) {
             Err(RtmpError::BufferTooShort(b)) => {
                 assert_eq!(b.need, 10);
                 assert_eq!(b.have, 6);
@@ -1438,7 +1418,7 @@ mod tests {
         }
 
         let bytes = [marker::OBJECT, 0, 0];
-        match Amf0Value::parse(&bytes) {
+        match parse_value_default(&bytes) {
             Err(RtmpError::BufferTooShort(b)) => {
                 assert_eq!(b.need, 3);
                 assert_eq!(b.have, 2);
@@ -1485,7 +1465,7 @@ mod tests {
             inner = wrapped;
         }
         assert!(matches!(
-            Amf0Value::parse(&inner),
+            parse_value_default(&inner),
             Err(RtmpError::Amf0DepthExceeded { .. })
         ));
 
@@ -1496,7 +1476,7 @@ mod tests {
             inner = wrapped;
         }
         assert!(matches!(
-            Amf0Value::parse(&inner),
+            parse_value_default(&inner),
             Err(RtmpError::Amf0DepthExceeded { .. })
         ));
     }

@@ -318,6 +318,7 @@ pub fn ts_http_config() -> TsHttpConfig {
             max_read_ahead_slices: DEFAULT_MAX_READ_AHEAD_SLICES,
             stall_notice_growth: DEFAULT_STALL_NOTICE_GROWTH,
             max_stall_notices_per_poll: DEFAULT_MAX_STALL_NOTICES_PER_POLL,
+            max_reconnect_attempts: broadcast_net::backoff::RetryLimit::Forever,
         },
         ReadAhead::Unlimited,
     )
@@ -422,6 +423,23 @@ pub fn config() -> Config {
             isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
             rtsp_limits: DEFAULT_RTSP_LIMITS,
             timeline_jump: Some(Default::default()),
+            rtmp_play: broadcast_client::bounds::RtmpPlayBounds {
+                limits: rtmp_runtime::client::ClientLimits {
+                    chunk: rtmp_runtime::chunk::ChunkLimits {
+                        max_chunk_size: 16 * 1024 * 1024,
+                        max_message_len: 8 * 1024 * 1024,
+                        max_csids: 64,
+                        max_in_progress_bytes: 16 * 1024 * 1024,
+                    },
+                    amf0: rtmp_runtime::amf0::Amf0Limits {
+                        max_depth: 32,
+                        max_values: 4096,
+                    },
+                },
+                chunk_size: 4096,
+                window_ack_size: 2_500_000,
+                play_buffer: Duration::from_secs(3),
+            },
         },
         broadcast_client::bounds::SourceTuning {
             ts_http: ts_http_config(),

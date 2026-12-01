@@ -6,10 +6,15 @@ use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::RtmpError;
-use crate::amf0::{Amf0Value, amf0_parse_values};
+use crate::amf0::{Amf0Limits, Amf0Value, amf0_parse_values_with};
 use crate::flv::{
     AacPacketType, AudioTagHeader, AvcPacketType, CodecId, FrameType, OnMetadata, PublishTrack,
     SET_DATA_FRAME, SoundFormat, SoundRate, SoundSize, SoundType, VideoTagHeader,
+};
+
+const TEST_AMF0_LIMITS: Amf0Limits = Amf0Limits {
+    max_depth: 32,
+    max_values: 4096,
 };
 
 /// The 320x240 AVC + 44.1 kHz mono AAC `onMetaData` body a real FFmpeg FLV
@@ -213,7 +218,8 @@ fn sound_type_for_channels_follows_the_stereo_rule() {
 /// A real file's script tag reads to the values ExifTool reports.
 #[test]
 fn the_real_av_on_metadata_body_is_typed() {
-    let meta = OnMetadata::parse_body(FLV_AV_METADATA, true).expect("the fixture body parses");
+    let meta = OnMetadata::parse_body(FLV_AV_METADATA, true, TEST_AMF0_LIMITS)
+        .expect("the fixture body parses");
     assert!((meta.duration().expect("duration") - 3.099).abs() < 1e-9);
     assert_eq!(meta.width(), Some(320));
     assert_eq!(meta.height(), Some(240));
@@ -228,7 +234,7 @@ fn the_real_av_on_metadata_body_is_typed() {
     assert_eq!(meta.raw_body(), FLV_AV_METADATA);
     assert_eq!(meta.serialize_into_vec().expect("writes"), FLV_AV_METADATA);
     assert_eq!(
-        OnMetadata::parse_body(meta.raw_body(), true).ok(),
+        OnMetadata::parse_body(meta.raw_body(), true, TEST_AMF0_LIMITS).ok(),
         Some(meta)
     );
 }
@@ -239,7 +245,8 @@ fn the_publisher_wrapper_is_understood() {
         .try_to_bytes()
         .expect("writes");
     wrapped.extend_from_slice(FLV_AV_METADATA);
-    let meta = OnMetadata::parse(&wrapped).expect("the @setDataFrame form parses");
+    let meta =
+        OnMetadata::parse(&wrapped, TEST_AMF0_LIMITS).expect("the @setDataFrame form parses");
     assert_eq!(meta.width(), Some(320));
     let stripped = crate::flv::strip_set_data_frame(&wrapped);
     assert_eq!(stripped, FLV_AV_METADATA);
@@ -253,9 +260,12 @@ fn the_publisher_wrapper_is_understood() {
 fn a_damaged_body_is_not_interpretation() {
     let mut damaged = Vec::from(FLV_AV_METADATA);
     damaged[0] = 0xFF;
-    assert_eq!(OnMetadata::parse(&damaged), None);
-    assert_eq!(OnMetadata::parse(&[0x02, 0x00, 0x00]), None);
-    assert_eq!(OnMetadata::parse(&[]), None);
+    assert_eq!(OnMetadata::parse(&damaged, TEST_AMF0_LIMITS), None);
+    assert_eq!(
+        OnMetadata::parse(&[0x02, 0x00, 0x00], TEST_AMF0_LIMITS),
+        None
+    );
+    assert_eq!(OnMetadata::parse(&[], TEST_AMF0_LIMITS), None);
 }
 
 #[test]
@@ -280,7 +290,8 @@ fn the_built_body_states_the_tracks_it_was_given() {
     assert_eq!(meta.audio_sample_rate(), Some(44_100));
     assert_eq!(meta.stereo(), Some(false));
     let rendered = meta.serialize_into_vec().expect("renders");
-    let parsed = OnMetadata::parse_body(&rendered, true).expect("the body it wrote parses");
+    let parsed = OnMetadata::parse_body(&rendered, true, TEST_AMF0_LIMITS)
+        .expect("the body it wrote parses");
     assert_eq!(parsed.properties(), meta.properties());
     assert_eq!(parsed.serialize_into_vec().expect("render"), rendered);
 
@@ -301,8 +312,13 @@ fn a_session_body_keeps_the_source_bytes_and_the_file_size() {
         height: 240,
         avc_config: Vec::new(),
     }];
-    let meta = OnMetadata::with_session(&tracks, Some(3.099), Some(FLV_AV_METADATA), Some(62_474))
-        .expect("builds");
+    let meta = OnMetadata::with_session(
+        &tracks,
+        Some(3.099),
+        Some((FLV_AV_METADATA, TEST_AMF0_LIMITS)),
+        Some(62_474),
+    )
+    .expect("builds");
     assert_eq!(
         meta.raw_body(),
         FLV_AV_METADATA,
@@ -320,8 +336,13 @@ fn a_session_body_keeps_the_source_bytes_and_the_file_size() {
         0x02, 0x00, 0x0A, b'o', b'n', b'M', b'e', b't', b'a', b'D', b'a', b't', b'a', 0x03, 0x00,
         0x05, b'w', b'i', b'd', b't', b'h', 0x00, 0x40, 0x74, 0, 0, 0, 0, 0, 0, 0x00, 0x00, 0x09,
     ];
-    let kept =
-        OnMetadata::with_session(&tracks, None, Some(&object_form), Some(9)).expect("builds");
+    let kept = OnMetadata::with_session(
+        &tracks,
+        None,
+        Some((&object_form, TEST_AMF0_LIMITS)),
+        Some(9),
+    )
+    .expect("builds");
     assert_eq!(
         kept.try_to_bytes().expect("serialises"),
         object_form,
@@ -330,7 +351,7 @@ fn a_session_body_keeps_the_source_bytes_and_the_file_size() {
     let built = OnMetadata::with_session(&tracks, Some(3.099), None, Some(7)).expect("builds");
     assert_eq!(built.file_size(), Some(7));
     let rebuilt = built.try_to_bytes().expect("serialises");
-    let values = amf0_parse_values(&rebuilt).expect("parses");
+    let values = amf0_parse_values_with(&rebuilt, TEST_AMF0_LIMITS).expect("parses");
     let Some(Amf0Value::EcmaArray(properties)) = values.last() else {
         panic!("no property array in {values:?}");
     };
@@ -347,7 +368,7 @@ fn a_session_body_keeps_the_source_bytes_and_the_file_size() {
     let err = OnMetadata::with_session(
         &tracks,
         None,
-        Some(&[0x02, 0x00, 0x03, 0x41, 0x42, 0x43]),
+        Some((&[0x02, 0x00, 0x03, 0x41, 0x42, 0x43], TEST_AMF0_LIMITS)),
         None,
     )
     .expect_err("a handler that is not onMetaData is refused");
@@ -387,7 +408,7 @@ fn on_metadata_serialises_its_retained_body_and_a_stated_file_size() {
         0x05, 0x77, 0x69, 0x64, 0x74, 0x68, 0x00, 0x40, 0x74, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x09,
     ];
-    let parsed = OnMetadata::parse_body(&object_form, true).expect("parses");
+    let parsed = OnMetadata::parse_body(&object_form, true, TEST_AMF0_LIMITS).expect("parses");
     assert_eq!(parsed.width(), Some(320));
     assert_eq!(parsed.try_to_bytes().expect("serialises"), object_form);
 
@@ -397,7 +418,11 @@ fn on_metadata_serialises_its_retained_body_and_a_stated_file_size() {
         avc_config: Vec::new(),
     }];
     let built = OnMetadata::with_session(&tracks, None, None, Some(62_474)).expect("builds");
-    let reparsed =
-        OnMetadata::parse_body(&built.try_to_bytes().expect("serialises"), false).expect("parses");
+    let reparsed = OnMetadata::parse_body(
+        &built.try_to_bytes().expect("serialises"),
+        false,
+        TEST_AMF0_LIMITS,
+    )
+    .expect("parses");
     assert_eq!(reparsed.file_size(), Some(62_474));
 }

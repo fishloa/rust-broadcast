@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- RTMP pull limits are the caller's: `bounds::EngineBounds::rtmp_play` / `Config::rtmp_play` (`bounds::RtmpPlayBounds`: the `rtmp_runtime` client limits, chunk size, window and play buffer) replace `RtmpClientConfig::default()`. `TsHttpConfig::max_reconnect_attempts` is a `broadcast_net::backoff::RetryLimit` (`Forever` or `AtMost`), carried in `bounds::TsHttpBounds`, instead of an `Option<u32>` whose `None` meant for ever; `ReadAhead::Unlimited` stays as the caller's explicit choice.
+
 ### Changed
 
 - `Config::dash_limits` (and `bounds::EngineBounds::dash_limits`) is the MPD parse bound a DASH source reads under; `Config::max_manifest_bytes` still replaces its `max_bytes`. It was the `broadcast-dash` default (#4489).

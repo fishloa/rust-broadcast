@@ -296,6 +296,7 @@ pub fn ts_http_config() -> TsHttpConfig {
             max_read_ahead_slices: DEFAULT_MAX_READ_AHEAD_SLICES,
             stall_notice_growth: DEFAULT_STALL_NOTICE_GROWTH,
             max_stall_notices_per_poll: DEFAULT_MAX_STALL_NOTICES_PER_POLL,
+            max_reconnect_attempts: broadcast_net::backoff::RetryLimit::Forever,
         },
         ReadAhead::Unlimited,
     )
@@ -393,6 +394,7 @@ pub fn config() -> Config {
             isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
             rtsp_limits: DEFAULT_RTSP_LIMITS,
             timeline_jump: Some(Default::default()),
+            rtmp_play: rtmp_play_bounds(),
         },
         crate::bounds::SourceTuning {
             ts_http: ts_http_config(),
@@ -404,4 +406,16 @@ pub fn config() -> Config {
         },
         Default::default(),
     )
+}
+
+pub(crate) fn rtmp_play_bounds() -> crate::bounds::RtmpPlayBounds {
+    crate::bounds::RtmpPlayBounds {
+        limits: rtmp_runtime::client::ClientLimits {
+            chunk: test_harness::rtmp_chunk_limits(),
+            amf0: test_harness::amf0_limits(),
+        },
+        chunk_size: 4096,
+        window_ack_size: 2_500_000,
+        play_buffer: Duration::from_secs(3),
+    }
 }

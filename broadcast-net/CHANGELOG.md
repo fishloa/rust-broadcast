@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `backoff::RetryLimit` (`Forever` or `AtMost(NonZeroU32)`) replaces `ReconnectPolicy::max_attempts: Option<NonZeroU32>`: `ReconnectPolicy::new(backoff, limit)` and `doubling(initial, max, limit)` take it, `with_max_attempts` is `with_limit`, and the field is `limit`. With `serde` it is still spelled `max_attempts` (`null` or absent for `Forever`), so a config file reads as before.
+
 First release: the runtime foundation split out of `broadcast-common` (#4403). Each module keeps its history in git (moved with `git mv`).
 
 ### Added

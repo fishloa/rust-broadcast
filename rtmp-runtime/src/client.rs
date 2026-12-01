@@ -25,8 +25,8 @@ use broadcast_core::len::need_in;
 use broadcast_core::{Parse, Serialize};
 
 use crate::RtmpError;
-use crate::amf0::{Amf0Limits, Amf0Value, Command, DEFAULT_AMF0_LIMITS};
-use crate::chunk::{ChunkAssembler, ChunkLimits, ChunkWriter, DEFAULT_CHUNK_LIMITS, Message};
+use crate::amf0::{Amf0Limits, Amf0Value, Command};
+use crate::chunk::{ChunkAssembler, ChunkLimits, ChunkWriter, Message};
 use crate::flv::{FlvTagWriter, unpack_aggregate};
 use crate::handshake::{
     EchoPacket, HANDSHAKE_PACKET_LEN, HandshakePacket, RANDOM_LEN, RTMP_VERSION, VERSION_LEN,
@@ -34,7 +34,6 @@ use crate::handshake::{
 };
 use crate::ids::{ChunkStreamId, MessageStreamId, SequenceNumber, Timestamp};
 use crate::message::{ChunkSize, MessageTypeId, ProtocolControl, UserControl};
-use crate::server::DEFAULT_WINDOW_ACK_SIZE;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -51,8 +50,6 @@ const PAYLOAD_CHUNK_STREAM_ID: u32 = 4;
 /// Chunk stream video messages are sent on, kept apart from audio so the two
 /// never interleave on one chunk stream.
 const VIDEO_CHUNK_STREAM_ID: u32 = 5;
-/// Default `chunk_size` the client announces.
-const DEFAULT_CLIENT_CHUNK_SIZE: u32 = 4096;
 /// Tolerance comparing an echoed AMF0 transaction id with the one sent: AMP0
 /// carries them as doubles.
 const TRANSACTION_ID_TOLERANCE: f64 = 0.5;
@@ -69,8 +66,6 @@ const CMD_FC_PUBLISH: &str = "FCPublish";
 /// `play` Start argument (§7.2.2.1): `-2` plays the live stream of that name, else a recorded
 /// one, else waits for a live one.
 const PLAY_START_LIVE_OR_RECORDED: f64 = -2.0;
-/// Default playback buffer length announced with SetBufferLength before `play` (§6.7).
-pub const DEFAULT_PLAY_BUFFER: core::time::Duration = core::time::Duration::from_secs(3);
 const STATUS_PLAY_START: &str = "NetStream.Play.Start";
 const STATUS_PLAY_STOP: &str = "NetStream.Play.Stop";
 const STATUS_PLAY_COMPLETE: &str = "NetStream.Play.Complete";
@@ -102,6 +97,17 @@ impl ClientMode {
 
 broadcast_core::impl_spec_display!(ClientMode);
 
+/// The bounds a [`ClientSession`] holds its peer to. The crate supplies none of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ClientLimits {
+    /// The chunk reassembly bounds (message length, chunk streams, total in-progress bytes,
+    /// announced chunk size; #1108/RTMP-W1).
+    pub chunk: ChunkLimits,
+    /// The AMF0 depth and value-count bounds command parsing is held to.
+    pub amf0: Amf0Limits,
+}
+
 /// Configuration for a [`ClientSession`].
 #[non_exhaustive]
 #[derive(Clone)]
@@ -122,13 +128,8 @@ pub struct RtmpClientConfig {
     pub stream_key: String,
     /// `tcUrl` for the `connect` command (e.g. `rtmp://host/app`).
     pub tc_url: Option<String>,
-    /// The chunk reassembly bounds this session holds its peer to (message length, chunk
-    /// streams, total in-progress bytes; #1108/RTMP-W1); see
-    /// [`crate::chunk::DEFAULT_CHUNK_LIMITS`] for the defaults.
-    pub chunk_limits: ChunkLimits,
-    /// The AMF0 depth and value-count bounds command parsing is held to; see
-    /// [`crate::amf0::DEFAULT_AMF0_LIMITS`] for the defaults.
-    pub amf0_limits: Amf0Limits,
+    /// The bounds this session holds its peer to.
+    pub limits: ClientLimits,
     /// What each [`ClientEvent::Damage`] report means: `Report` (the default
     /// for everything) publishes it and keeps reading; `Fail` ends the
     /// session with [`RtmpError::Damage`] carrying the same report.
@@ -147,25 +148,32 @@ impl core::fmt::Debug for RtmpClientConfig {
             .field("app", &self.app)
             .field("stream_key", &"<redacted>")
             .field("tc_url", &self.tc_url)
-            .field("chunk_limits", &self.chunk_limits)
-            .field("amf0_limits", &self.amf0_limits)
+            .field("limits", &self.limits)
             .field("damage_policy", &self.damage_policy)
             .finish()
     }
 }
 
-impl Default for RtmpClientConfig {
-    fn default() -> Self {
+impl RtmpClientConfig {
+    /// A publishing configuration announcing `chunk_size` and `window_ack_size`, announcing
+    /// `play_buffer` before `play` in play mode, and holding its peer to `limits`. `app`,
+    /// `stream_key` and `tc_url` start empty.
+    #[must_use]
+    pub fn new(
+        limits: ClientLimits,
+        chunk_size: u32,
+        window_ack_size: u32,
+        play_buffer: core::time::Duration,
+    ) -> Self {
         Self {
             mode: ClientMode::Publish,
-            play_buffer: DEFAULT_PLAY_BUFFER,
-            chunk_size: DEFAULT_CLIENT_CHUNK_SIZE,
-            window_ack_size: DEFAULT_WINDOW_ACK_SIZE,
+            play_buffer,
+            chunk_size,
+            window_ack_size,
             app: String::new(),
             stream_key: String::new(),
             tc_url: None,
-            chunk_limits: DEFAULT_CHUNK_LIMITS,
-            amf0_limits: DEFAULT_AMF0_LIMITS,
+            limits,
             damage_policy: broadcast_core::damage::DamagePolicy::new(),
         }
     }
@@ -348,12 +356,12 @@ impl ClientSession {
     pub fn new(config: RtmpClientConfig) -> Self {
         let ack_threshold = config.window_ack_size;
         let advertised_window_ack_size = config.window_ack_size;
-        let chunk_limits = config.chunk_limits;
+        let chunk_limits = config.limits.chunk;
         Self {
             config,
             handshake: ClientHandshake::new(),
             handshake_buf: Vec::new(),
-            assembler: ChunkAssembler::with_limits(chunk_limits),
+            assembler: ChunkAssembler::new(chunk_limits),
             writer: ChunkWriter::new(),
             state: ClientState::Init,
             stream_id: None,
@@ -756,7 +764,7 @@ impl ClientSession {
         if let Some(pc) = ProtocolControl::from_message(msg)? {
             match pc {
                 ProtocolControl::SetChunkSize(size) => {
-                    self.assembler.set_chunk_size(size);
+                    self.assembler.adopt_peer_chunk_size(size)?;
                 }
                 ProtocolControl::WindowAckSize(size) => {
                     self.ack_threshold = size;
@@ -794,7 +802,7 @@ impl ClientSession {
         }
         if msg.message_type_id == MessageTypeId::CommandAmf0 {
             let (cmd, diagnostics) =
-                Command::parse_with_diagnostics(&msg.payload, self.config.amf0_limits)?;
+                Command::parse_with_diagnostics(&msg.payload, self.config.limits.amf0)?;
             self.publish_diagnostics(diagnostics, events)?;
             self.handle_command(&cmd, out, events)?;
         }
@@ -808,7 +816,7 @@ impl ClientSession {
                     what: "AMF3 command encoding marker byte",
                 }))?;
             let (cmd, diagnostics) =
-                Command::parse_with_diagnostics(body, self.config.amf0_limits)?;
+                Command::parse_with_diagnostics(body, self.config.limits.amf0)?;
             self.publish_diagnostics(diagnostics, events)?;
             self.handle_command(&cmd, out, events)?;
         }
@@ -1034,6 +1042,7 @@ mod tests {
     use super::*;
     use crate::handshake;
     use crate::server::{RtmpServerConfig, ServerSession};
+    use crate::test_support::{DEFAULT_AMF0_LIMITS, TEST_CHUNK_LIMITS};
 
     #[test]
     fn client_handshake_round_trip() {
@@ -1095,7 +1104,7 @@ mod tests {
         let (mut to_server, _) = client.handle_data(&s0_s1_s2).unwrap();
         let mut names = Vec::new();
         let mut connect_has_flash_ver = false;
-        let mut sniff = ChunkAssembler::new();
+        let mut sniff = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         for round in 0..4 {
             // Round 0's output starts with C2, which is not chunk data.
             let skip = if round == 0 { HANDSHAKE_PACKET_LEN } else { 0 };
@@ -1157,7 +1166,7 @@ mod tests {
             .unwrap();
 
         let (out, _events) = client.handle_data(&bytes).unwrap();
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         let messages = assembler.push(&out).unwrap();
         let reply = messages
             .iter()
@@ -1623,7 +1632,7 @@ mod tests {
     /// Client-outbound messages are all framed at the client's own configured
     /// chunk size, which `build_connect` adopts before anything else.
     fn decode_client_messages(bytes: &[u8]) -> Vec<Message> {
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         assembler.set_chunk_size(ChunkSize::new(4096).unwrap());
         assembler.push(bytes).unwrap()
     }

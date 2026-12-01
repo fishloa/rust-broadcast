@@ -36,9 +36,12 @@ async fn ffmpeg_publish_delivers_audio_and_video() {
         return;
     }
 
-    let server = AsyncRtmpServer::bind("127.0.0.1:0", RtmpServerConfig::new(timeouts()))
-        .await
-        .expect("bind");
+    let server = AsyncRtmpServer::bind(
+        "127.0.0.1:0",
+        RtmpServerConfig::new(crate::support::server_config(), timeouts()),
+    )
+    .await
+    .expect("bind");
     let port = server.local_addr().expect("local_addr").port();
 
     let mut ffmpeg = std::process::Command::new("ffmpeg")

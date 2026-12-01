@@ -32,7 +32,7 @@ fuzz_target!(|data: &[u8]| {
     if let Ok(audio) = AudioTagHeader::parse(payload_of(data)) {
         let _ = audio.to_bytes();
     }
-    if let Some(metadata) = OnMetadata::parse(payload_of(data)) {
+    if let Some(metadata) = OnMetadata::parse(payload_of(data), test_harness::amf0_limits()) {
         let _ = metadata.try_to_bytes();
     }
     let _ = strip_set_data_frame(payload_of(data));

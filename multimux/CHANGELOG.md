@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- RTMP, reconnect and FLV numbers live in `client_defaults` (`RTMP_CHUNK_LIMITS`, `RTMP_AMF0_LIMITS`, `RTMP_MAX_COMMAND_LEN`, `RTMP_MAX_FAILED_PUBLISH_ATTEMPTS`, `RTMP_CHUNK_SIZE`, `RTMP_WINDOW_ACK_SIZE`, `RTMP_PEER_BANDWIDTH`, `RTMP_PLAY_BUFFER`, `rtmp_server_session_config()`, `rtmp_client_session_config()`, `RTMP_PLAY_BOUNDS`) with today's values, so behaviour and config files are unchanged; `default_push_reconnect()` states `RetryLimit::Forever` explicitly.
+
+### Breaking
+
 - `DEFAULT_HLS_BOUNDS` carries `max_playlist_failures: HLS_PLAYLIST_RETRIES_FOREVER` (`u32::MAX`): a pulled live playlist is retried for as long as the source runs, as before (#4243).
 - `dvr.max_playlist_bytes` (default 4 MiB) is the DVR period-playlist ceiling that used to be `broadcast_hls`'s `MAX_PLAYLIST_BYTES`; an existing config file behaves as before. `client_defaults` gains `DEFAULT_HLS_LIMITS` and `DEFAULT_MPD_LIMITS` for the playlist and MPD parse bounds (#4489).
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). The application now holds the numbers `Timeouts::default()` and `ReconnectPolicy::default()` used to supply: `source::default_timeouts()` (10 s connect, 10 s handshake, 30 s read idle, 10 s write) and `config::default_push_reconnect()` (1 s doubling to a 30 s cap, retried for ever), so a config file behaves as before.

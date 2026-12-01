@@ -8,6 +8,6 @@ use rtmp_runtime::server::ServerSession;
 // however malformed (partial handshake, bogus chunk headers, truncated AMF0,
 // out-of-order connect/publish, ...).
 fuzz_target!(|data: &[u8]| {
-    let mut session = ServerSession::with_defaults();
+    let mut session = ServerSession::new(test_harness::rtmp_server_config());
     let _ = session.handle_data(data);
 });

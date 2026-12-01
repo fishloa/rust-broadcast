@@ -14,7 +14,9 @@
 //! cargo run -p rtmp-runtime --example ingest_to_flv > out.flv
 //! ```
 
-use rtmp_runtime::server::{ServerEvent, ServerSession};
+use rtmp_runtime::amf0::Amf0Limits;
+use rtmp_runtime::chunk::ChunkLimits;
+use rtmp_runtime::server::{RtmpServerConfig, ServerEvent, ServerLimits, ServerSession};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 
 const FIXTURE: &str = "rtmp/obs-publish.bin";
@@ -22,13 +24,35 @@ const FIXTURE: &str = "rtmp/obs-publish.bin";
 /// Read granularity for replaying the capture.
 const READ_CHUNK_LEN: usize = 64 * 1024;
 
+fn session_config() -> RtmpServerConfig {
+    RtmpServerConfig::new(
+        ServerLimits {
+            chunk: ChunkLimits {
+                max_chunk_size: 1 << 20,
+                max_message_len: 1 << 20,
+                max_csids: 64,
+                max_in_progress_bytes: 1 << 22,
+            },
+            amf0: Amf0Limits {
+                max_depth: 16,
+                max_values: 1024,
+            },
+            max_command_len: 16 * 1024,
+            max_failed_publish_attempts: 3,
+        },
+        4096,
+        2_500_000,
+        2_500_000,
+    )
+}
+
 fn main() -> io::Result<()> {
     let file = std::fs::File::open(test_fixtures::path(FIXTURE))?;
     let mut reader = BufReader::with_capacity(READ_CHUNK_LEN, file);
     let stdout = io::stdout();
     let mut out = BufWriter::new(stdout.lock());
 
-    let mut session = ServerSession::with_defaults();
+    let mut session = ServerSession::new(session_config());
     let mut chunk = vec![0u8; READ_CHUNK_LEN];
     let mut media_count = 0usize;
     let mut written = 0usize;

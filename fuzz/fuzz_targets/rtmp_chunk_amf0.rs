@@ -11,8 +11,8 @@ use rtmp_runtime::chunk::ChunkAssembler;
 // (§8.2, used by command/data messages). Neither must panic on arbitrary
 // bytes.
 fuzz_target!(|data: &[u8]| {
-    let mut assembler = ChunkAssembler::new();
+    let mut assembler = ChunkAssembler::new(test_harness::rtmp_chunk_limits());
     let _ = assembler.push(data);
 
-    let _ = Amf0Value::parse_with(data, rtmp_runtime::amf0::DEFAULT_AMF0_LIMITS);
+    let _ = Amf0Value::parse_with(data, test_harness::amf0_limits());
 });

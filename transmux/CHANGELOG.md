@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- RTMP/FLV limits are the caller's: `StreamingFlvDemux::new(Amf0Limits)` and `strict(Amf0Limits)` (no `Default`), `RtmpMuxStage::new(ChunkLimits)` and `with_chunk_size(size, ChunkLimits)` (no `Default`; the chunk and message ceilings are the peer's), and `on_metadata_body`'s `source` carries its `Amf0Limits`. The `cli` binary holds its own values.
+
 ### Changed
 
 - Subtitle and CMAF validator citations name the published ISO/IEC 14496-14/-30 and 23000-19 editions (#4548); no behaviour change.

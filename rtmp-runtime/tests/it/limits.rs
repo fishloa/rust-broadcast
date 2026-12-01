@@ -2,14 +2,15 @@
 //! property, so it is pinned literally, together with both edges of the
 //! accept/reject boundary.
 
+use crate::support::{MAX_AMF0_VALUES, MAX_COMMAND_LEN};
 use broadcast_core::Serialize;
 use rtmp_runtime::RtmpError;
-use rtmp_runtime::amf0::{Amf0Value, MAX_AMF0_VALUES};
+use rtmp_runtime::amf0::Amf0Value;
 use rtmp_runtime::chunk::{ChunkWriter, Message};
 use rtmp_runtime::handshake::{HANDSHAKE_PACKET_LEN, RTMP_VERSION};
 use rtmp_runtime::ids::{ChunkStreamId, MessageStreamId, Timestamp};
 use rtmp_runtime::message::MessageTypeId;
-use rtmp_runtime::server::{MAX_COMMAND_LEN, ServerEvent, ServerSession};
+use rtmp_runtime::server::{ServerEvent, ServerSession};
 
 const CLIENT_CSID: u32 = 3;
 
@@ -20,7 +21,7 @@ fn c0_c1() -> Vec<u8> {
 }
 
 fn handshaken_session() -> ServerSession {
-    let mut session = ServerSession::with_defaults();
+    let mut session = ServerSession::new(crate::support::server_config());
     session.handle_data(&c0_c1()).expect("C0+C1");
     session
         .handle_data(&vec![0u8; HANDSHAKE_PACKET_LEN])
@@ -124,7 +125,13 @@ fn chunk_declaring(len: u32) -> Vec<u8> {
 
 #[test]
 fn the_configured_receive_budget_is_honoured() {
-    let config = rtmp_runtime::server::RtmpServerConfig::default().with_max_in_progress_bytes(1234);
+    let config = crate::support::server_config().with_limits(rtmp_runtime::server::ServerLimits {
+        chunk: rtmp_runtime::chunk::ChunkLimits {
+            max_in_progress_bytes: 1234,
+            ..crate::support::CHUNK_LIMITS
+        },
+        ..crate::support::SERVER_LIMITS
+    });
     let mut session = ServerSession::new(config);
     session.handle_data(&c0_c1()).expect("C0+C1");
     session

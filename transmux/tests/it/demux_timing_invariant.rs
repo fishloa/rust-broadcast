@@ -239,7 +239,10 @@ fn ps_demux_timing_invariant_holds() {
 fn rtmp_demux_timing_invariant_holds() {
     let flv = workspace_fixture("flv/av.flv");
     let ir = test_harness::collect::media_from_flv(&flv[..]).expect("FLV demux");
-    let wire = crate::mux_bytes::mux_bytes(&mut RtmpMuxStage::default(), &ir);
+    let wire = crate::mux_bytes::mux_bytes(
+        &mut RtmpMuxStage::new(test_harness::rtmp_chunk_limits()),
+        &ir,
+    );
     let media = test_harness::collect::media_from_rtmp(&wire[..]).expect("RTMP wire -> IR");
     let checked = assert_timing_invariant(&media, "RtmpDemux");
     assert!(checked >= 1, "expected at least one timed track checked");

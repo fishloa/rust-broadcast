@@ -169,8 +169,11 @@ fn the_schedule_yields_attempts_past_a_short_attempt_bound() {
 fn a_policy_maps_to_the_same_min_and_cap() {
     // The push-output entry point: the policy's step table becomes the
     // schedule's floor and ceiling.
-    let policy =
-        ReconnectPolicy::doubling(Duration::from_millis(250), Duration::from_millis(4_000));
+    let policy = ReconnectPolicy::doubling(
+        Duration::from_millis(250),
+        Duration::from_millis(4_000),
+        broadcast_net::backoff::RetryLimit::Forever,
+    );
     let s = schedule(&policy);
     for i in 0..32 {
         let d = s.delay_for_attempt(i);
@@ -197,10 +200,9 @@ fn a_clone_reseeds_and_fresh_schedules_do_not_share_a_sequence() {
 
 #[test]
 fn a_push_destination_that_connects_then_drops_hits_max_attempts() {
-    let mut engine = ReconnectEngine::new(
-        multimux::config::default_push_reconnect()
-            .with_max_attempts(std::num::NonZeroU32::new(3).unwrap()),
-    );
+    let mut engine = ReconnectEngine::new(multimux::config::default_push_reconnect().with_limit(
+        broadcast_net::backoff::RetryLimit::AtMost(std::num::NonZeroU32::new(3).unwrap()),
+    ));
     for _ in 0..10 {
         engine.on_connect();
         engine.on_disconnect();

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- `file_stream::FileStreamLimits` gains `flv: rtmp_runtime::amf0::Amf0Limits` (the FLV stage's AMF0 bounds); `ingress` follows `broadcast-net`'s `RetryLimit` for `ReconnectPolicy`.
+
 ### Added
 
 - Feature `serde`: `segmenter::program::TsHlsIdrFallback` deserialises (`"auto"`, `"never"`, `{"targets": N}`); `IDR_FALLBACK_TARGETS` and `IDR_FALLBACK_MIN` are public, and `TsHlsIdrStatus` is documented and displays as its token. multimux uses these types directly (#4439).

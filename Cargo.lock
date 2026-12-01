@@ -2440,6 +2440,7 @@ dependencies = [
  "isobmff",
  "mpeg-ts",
  "parking_lot",
+ "rtmp-runtime",
  "scte35-splice",
  "serde",
  "test-alloc",

@@ -1383,7 +1383,7 @@ fn esds_asc_bytes(esds: &EsdsBox) -> core::result::Result<Vec<u8>, FlvError> {
 /// `duration` is the only property a caller decides: a file passes the media's
 /// own length, a live publisher passes `None`, which omits the key rather than
 /// claiming a length. A caller re-reading a file passes the source's script
-/// tag as `source` (written back byte for byte) and the source's stated file
+/// tag as `source`, read under the caller's AMF0 limits (written back byte for byte) and the source's stated file
 /// size as `file_size` (a fixed-width AMF0 `Number`, so a file can patch it to
 /// its final byte count in place).
 ///
@@ -1398,7 +1398,7 @@ fn esds_asc_bytes(esds: &EsdsBox) -> core::result::Result<Vec<u8>, FlvError> {
 pub fn on_metadata_body(
     tracks: &[TrackSpec],
     duration: Option<f64>,
-    source: Option<&[u8]>,
+    source: Option<(&[u8], rtmp_runtime::amf0::Amf0Limits)>,
     file_size: Option<u64>,
 ) -> core::result::Result<Vec<u8>, FlvError> {
     let (video, audio) = locate_av_tracks(tracks)?;

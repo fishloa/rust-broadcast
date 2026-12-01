@@ -549,14 +549,76 @@ impl BackoffSteps {
     }
 }
 
+/// Whether a retry series ever gives up: an explicit choice the caller states, never an absent
+/// value.
+///
+/// [`AtMost`](Self::AtMost) holds a `NonZeroU32` so a policy that gives up at zero attempts is
+/// unrepresentable (a value that arrives from a config file must not be able to mean "no
+/// attempt at all").
+///
+/// With `serde` the limit is spelled as the config files always spelled it: `null` for
+/// [`Forever`](Self::Forever), a non-zero number for [`AtMost`](Self::AtMost).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(from = "Option<NonZeroU32>", into = "Option<NonZeroU32>")
+)]
+#[non_exhaustive]
+pub enum RetryLimit {
+    /// Retry without end; the backoff bounds the rate, never the number of attempts.
+    Forever,
+    /// Give up once this many consecutive attempts have failed.
+    AtMost(NonZeroU32),
+}
+
+impl From<Option<NonZeroU32>> for RetryLimit {
+    fn from(value: Option<NonZeroU32>) -> Self {
+        value.map_or(Self::Forever, Self::AtMost)
+    }
+}
+
+impl From<RetryLimit> for Option<NonZeroU32> {
+    fn from(value: RetryLimit) -> Self {
+        match value {
+            RetryLimit::Forever => None,
+            RetryLimit::AtMost(max) => Some(max),
+        }
+    }
+}
+
+impl RetryLimit {
+    /// Whether `attempts` failed attempts in a row have used the limit up.
+    #[must_use]
+    pub fn exhausted(self, attempts: u32) -> bool {
+        match self {
+            Self::Forever => false,
+            Self::AtMost(max) => attempts >= max.get(),
+        }
+    }
+
+    #[cfg(feature = "serde")]
+    fn forever_for_files() -> Self {
+        Self::Forever
+    }
+
+    /// Stable label for this limit.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Forever => "forever",
+            Self::AtMost(_) => "at-most",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(RetryLimit);
+
 /// One reconnect/backoff policy: the schedule a caller retries on and how many
 /// attempts before it gives up.
 ///
 /// [`backoff`](Self::backoff) is the schedule's configuration (a `BackoffSteps`
-/// table); [`max_attempts`](Self::max_attempts) is `None` for "never give up",
-/// or a `NonZeroU32` so a policy that gives up at zero attempts is
-/// unrepresentable (a value that arrives from a config file must not be able to
-/// mean "no attempt at all").
+/// table); [`limit`](Self::limit) is the caller's explicit [`RetryLimit`].
 #[derive(Clone, PartialEq, Eq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
@@ -565,24 +627,26 @@ pub struct ReconnectPolicy {
     /// [`RetrySchedule`] carries a cursor and reseeds on clone, so it is not a
     /// `Clone`-faithful config value).
     pub backoff: BackoffSteps,
-    /// How many attempts before giving up; `None` retries forever.
-    pub max_attempts: Option<NonZeroU32>,
+    /// Whether and when the policy gives up. In a config file the key is `max_attempts`, and an
+    /// absent key means [`RetryLimit::Forever`] there.
+    #[cfg_attr(
+        feature = "serde",
+        serde(rename = "max_attempts", default = "RetryLimit::forever_for_files")
+    )]
+    pub limit: RetryLimit,
 }
 
 impl ReconnectPolicy {
-    /// A policy over `backoff` that never gives up.
+    /// A policy over `backoff` that gives up as `limit` says.
     #[must_use]
-    pub fn new(backoff: BackoffSteps) -> Self {
-        Self {
-            backoff,
-            max_attempts: None,
-        }
+    pub fn new(backoff: BackoffSteps, limit: RetryLimit) -> Self {
+        Self { backoff, limit }
     }
 
-    /// The same policy bounded to `max_attempts` consecutive retries.
+    /// The same policy with `limit`.
     #[must_use]
-    pub fn with_max_attempts(mut self, max_attempts: NonZeroU32) -> Self {
-        self.max_attempts = Some(max_attempts);
+    pub fn with_limit(mut self, limit: RetryLimit) -> Self {
+        self.limit = limit;
         self
     }
 
@@ -591,7 +655,7 @@ impl ReconnectPolicy {
     /// the cap). The common exponential-backoff shape a config exposes as two
     /// bounds rather than a hand-written table.
     #[must_use]
-    pub fn doubling(initial: Duration, max: Duration) -> Self {
+    pub fn doubling(initial: Duration, max: Duration, limit: RetryLimit) -> Self {
         let mut steps = alloc::vec::Vec::new();
         let mut step = if initial.is_zero() {
             Duration::from_millis(1)
@@ -602,19 +666,22 @@ impl ReconnectPolicy {
             steps.push(step);
             step = step.saturating_mul(DOUBLING_FACTOR);
         }
-        Self::new(BackoffSteps {
-            steps,
-            cap: max.max(initial),
-        })
+        Self::new(
+            BackoffSteps {
+                steps,
+                cap: max.max(initial),
+            },
+            limit,
+        )
     }
 
     /// Whether an `attempt` (0-based) is the last one this policy allows.
     ///
     /// `false` for a policy that retries forever; for a bounded one, `true` once
-    /// the attempt count has reached [`max_attempts`](Self::max_attempts).
+    /// the attempt count has reached its [`RetryLimit::AtMost`].
     #[must_use]
     pub fn exhausted(&self, attempt: u32) -> bool {
-        self.max_attempts.is_some_and(|max| attempt >= max.get())
+        self.limit.exhausted(attempt)
     }
 }
 
@@ -1032,16 +1099,13 @@ mod tests {
             cap: ms(30_000),
         };
         // Never give up: `exhausted` is always false.
-        let forever = ReconnectPolicy::new(steps.clone());
-        assert_eq!(forever.max_attempts, None);
+        let forever = ReconnectPolicy::new(steps.clone(), RetryLimit::Forever);
+        assert_eq!(forever.limit, RetryLimit::Forever);
         for attempt in [0, 1, 2, 7, u32::MAX] {
             assert!(!forever.exhausted(attempt));
         }
         // A bounded policy gives up at exactly its bound, and zero is unrepresentable.
-        let bounded = forever
-            .clone()
-            .with_max_attempts(NonZeroU32::new(3).unwrap());
-        assert_eq!(bounded.max_attempts, Some(NonZeroU32::new(3).unwrap()));
+        let bounded = ReconnectPolicy::new(steps, RetryLimit::AtMost(NonZeroU32::new(3).unwrap()));
         assert!(!bounded.exhausted(0));
         assert!(!bounded.exhausted(2));
         assert!(bounded.exhausted(3));

@@ -932,6 +932,7 @@ mod tests {
         crate::config::ReconnectPolicy::doubling(
             std::time::Duration::ZERO,
             std::time::Duration::ZERO,
+            broadcast_net::backoff::RetryLimit::Forever,
         )
     }
 

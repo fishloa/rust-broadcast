@@ -854,7 +854,7 @@ mod tests {
     fn policy(max_attempts: Option<std::num::NonZeroU32>) -> ReconnectPolicy {
         let mut policy = crate::config::default_push_reconnect();
         if let Some(max) = max_attempts {
-            policy = policy.with_max_attempts(max);
+            policy = policy.with_limit(broadcast_net::backoff::RetryLimit::AtMost(max));
         }
         policy
     }
@@ -934,7 +934,11 @@ mod tests {
         });
 
         let cancel = CancellationToken::new();
-        let reconnect = ReconnectPolicy::doubling(Duration::ZERO, Duration::ZERO);
+        let reconnect = ReconnectPolicy::doubling(
+            Duration::ZERO,
+            Duration::ZERO,
+            broadcast_net::backoff::RetryLimit::Forever,
+        );
         let push = tokio::spawn(drive_push::<AlwaysFailsTransport>(
             trunk,
             "push://unreachable".to_string(),
@@ -1157,8 +1161,11 @@ mod tests {
         };
 
         let cancel = CancellationToken::new();
-        let reconnect =
-            ReconnectPolicy::doubling(Duration::from_millis(300), Duration::from_secs(30));
+        let reconnect = ReconnectPolicy::doubling(
+            Duration::from_millis(300),
+            Duration::from_secs(30),
+            broadcast_net::backoff::RetryLimit::Forever,
+        );
         let run = tokio::spawn(drive_push::<CountingFailsTransport>(
             Arc::clone(&trunk),
             "srt://127.0.0.1:1/live".to_string(),
@@ -1246,8 +1253,11 @@ mod tests {
 
         let trunk = Trunk::new(crate::source::base_trunk_config());
         let cancel = CancellationToken::new();
-        let reconnect =
-            ReconnectPolicy::doubling(Duration::from_millis(10), Duration::from_millis(10));
+        let reconnect = ReconnectPolicy::doubling(
+            Duration::from_millis(10),
+            Duration::from_millis(10),
+            broadcast_net::backoff::RetryLimit::Forever,
+        );
         let run = tokio::spawn(drive_push::<ConnectsTransport>(
             trunk,
             "srt://127.0.0.1:1/live".to_string(),

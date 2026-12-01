@@ -113,8 +113,7 @@ impl std::fmt::Debug for RtmpTransport {
 /// ones this transport's muxer writes through [`write_message`], so the muxer
 /// must frame at exactly the same size.
 fn publish_chunk_size() -> usize {
-    usize::try_from(rtmp_runtime::client::RtmpClientConfig::default().chunk_size)
-        .unwrap_or(usize::MAX)
+    usize::try_from(crate::client_defaults::RTMP_CHUNK_SIZE).unwrap_or(usize::MAX)
 }
 
 /// One opening message, chunk-stream-framed by the connection's own writer.
@@ -232,11 +231,14 @@ impl PushTransport for RtmpTransport {
 
         // Every IO the adapter performs is bounded (SP6.1, defect 4):
         // connect/handshake and each write by `config.timeouts` (audit run 7, W17).
-        let mut client = rtmp_runtime::io::AsyncRtmpClient::connect(
-            rtmp_runtime::io::RtmpClientConfig::new(target, config.timeouts),
-        )
-        .await
-        .map_err(|e| RtmpPushError::Connect(e.into()))?;
+        let mut client =
+            rtmp_runtime::io::AsyncRtmpClient::connect(rtmp_runtime::io::RtmpClientConfig::new(
+                target,
+                crate::client_defaults::rtmp_client_session_config(),
+                config.timeouts,
+            ))
+            .await
+            .map_err(|e| RtmpPushError::Connect(e.into()))?;
         client
             .publish()
             .await
@@ -320,7 +322,11 @@ impl PushTransport for RtmpTransport {
             self.write_message(&bytes).await?;
         }
 
-        let mut muxer = RtmpMuxStage::with_chunk_size(publish_chunk_size()).frames_only();
+        let mut muxer = RtmpMuxStage::with_chunk_size(
+            publish_chunk_size(),
+            crate::client_defaults::RTMP_CHUNK_LIMITS,
+        )
+        .frames_only();
         let mut interleave = InterleaveStage::new(PUSH_INTERLEAVE_LIMITS, InterleaveOrder::Arrival);
         for spec in &flv_tracks {
             muxer

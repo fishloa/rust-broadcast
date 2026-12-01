@@ -183,6 +183,71 @@ pub fn smooth_tuning() -> smooth_runtime::SmoothTuning {
 pub fn dash_config() -> DashConfig {
     DashConfig::new(DASH_TIMINGS, DASH_BOUNDS)
 }
+/// The RTMP chunk bounds every RTMP session of this crate holds its peer to.
+pub const RTMP_CHUNK_LIMITS: rtmp_runtime::chunk::ChunkLimits = rtmp_runtime::chunk::ChunkLimits {
+    max_chunk_size: 16 * 1024 * 1024,
+    max_message_len: 8 * 1024 * 1024,
+    max_csids: 64,
+    max_in_progress_bytes: 16 * 1024 * 1024,
+};
+/// The RTMP AMF0 bounds every RTMP session of this crate decodes under.
+pub const RTMP_AMF0_LIMITS: rtmp_runtime::amf0::Amf0Limits = rtmp_runtime::amf0::Amf0Limits {
+    max_depth: 32,
+    max_values: 4096,
+};
+/// The inbound command body an RTMP ingest parses before refusing it.
+pub const RTMP_MAX_COMMAND_LEN: usize = 64 * 1024;
+/// Publishes with a wrong stream key tolerated on one RTMP ingest connection.
+pub const RTMP_MAX_FAILED_PUBLISH_ATTEMPTS: u32 = 3;
+/// Chunk size an RTMP session announces.
+pub const RTMP_CHUNK_SIZE: u32 = 4096;
+/// Window Acknowledgement Size an RTMP session announces.
+pub const RTMP_WINDOW_ACK_SIZE: u32 = 2_500_000;
+/// Set Peer Bandwidth an RTMP ingest announces.
+pub const RTMP_PEER_BANDWIDTH: u32 = 2_500_000;
+/// Playback buffer an RTMP pull announces before `play`.
+pub const RTMP_PLAY_BUFFER: Duration = Duration::from_secs(3);
+
+/// The sans-IO session settings of an RTMP ingest (server) session.
+pub fn rtmp_server_session_config() -> rtmp_runtime::server::RtmpServerConfig {
+    rtmp_runtime::server::RtmpServerConfig::new(
+        rtmp_runtime::server::ServerLimits {
+            chunk: RTMP_CHUNK_LIMITS,
+            amf0: RTMP_AMF0_LIMITS,
+            max_command_len: RTMP_MAX_COMMAND_LEN,
+            max_failed_publish_attempts: RTMP_MAX_FAILED_PUBLISH_ATTEMPTS,
+        },
+        RTMP_CHUNK_SIZE,
+        RTMP_WINDOW_ACK_SIZE,
+        RTMP_PEER_BANDWIDTH,
+    )
+}
+
+/// The sans-IO session settings of an RTMP publish (client) session.
+pub fn rtmp_client_session_config() -> rtmp_runtime::client::RtmpClientConfig {
+    rtmp_runtime::client::RtmpClientConfig::new(
+        rtmp_runtime::client::ClientLimits {
+            chunk: RTMP_CHUNK_LIMITS,
+            amf0: RTMP_AMF0_LIMITS,
+        },
+        RTMP_CHUNK_SIZE,
+        RTMP_WINDOW_ACK_SIZE,
+        RTMP_PLAY_BUFFER,
+    )
+}
+
+/// The RTMP pull bounds `config` carries.
+pub const RTMP_PLAY_BOUNDS: broadcast_client::bounds::RtmpPlayBounds =
+    broadcast_client::bounds::RtmpPlayBounds {
+        limits: rtmp_runtime::client::ClientLimits {
+            chunk: RTMP_CHUNK_LIMITS,
+            amf0: RTMP_AMF0_LIMITS,
+        },
+        chunk_size: RTMP_CHUNK_SIZE,
+        window_ack_size: RTMP_WINDOW_ACK_SIZE,
+        play_buffer: RTMP_PLAY_BUFFER,
+    };
+
 /// The RTSP session bounds `config` carries.
 pub const DEFAULT_RTSP_LIMITS: rtsp_runtime::RtspLimits = rtsp_runtime::RtspLimits {
     max_head_bytes: 64 * 1024,
@@ -373,6 +438,7 @@ pub fn ts_http_config() -> TsHttpConfig {
             max_read_ahead_slices: DEFAULT_MAX_READ_AHEAD_SLICES,
             stall_notice_growth: DEFAULT_STALL_NOTICE_GROWTH,
             max_stall_notices_per_poll: DEFAULT_MAX_STALL_NOTICES_PER_POLL,
+            max_reconnect_attempts: broadcast_net::backoff::RetryLimit::Forever,
         },
         ReadAhead::Unlimited,
     )
@@ -461,6 +527,7 @@ pub fn config() -> Config {
             isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
             rtsp_limits: DEFAULT_RTSP_LIMITS,
             timeline_jump: Some(Default::default()),
+            rtmp_play: RTMP_PLAY_BOUNDS,
         },
         broadcast_client::bounds::SourceTuning {
             ts_http: ts_http_config(),

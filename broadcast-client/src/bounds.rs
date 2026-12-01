@@ -104,6 +104,21 @@ pub struct EngineBounds {
     pub rtsp_limits: rtsp_runtime::RtspLimits,
     /// See [`crate::Config::timeline_jump`].
     pub timeline_jump: Option<transmux::TimelineJumpConfig>,
+    /// See [`crate::Config::rtmp_play`].
+    pub rtmp_play: RtmpPlayBounds,
+}
+
+/// The numbers an RTMP play pull is built from ([`crate::Config::rtmp_play`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RtmpPlayBounds {
+    /// The chunk and AMF0 bounds the session holds the server to.
+    pub limits: rtmp_runtime::client::ClientLimits,
+    /// Outbound chunk size announced to the server (§5.4.1).
+    pub chunk_size: u32,
+    /// Window Acknowledgement Size announced to the server (§5.4.4).
+    pub window_ack_size: u32,
+    /// Playback buffer length announced before `play` (§6.7 SetBufferLength).
+    pub play_buffer: Duration,
 }
 
 /// The per-source parts of a [`crate::Config`], each built from its own groups.
@@ -161,6 +176,8 @@ pub struct TsHttpBounds {
     pub stall_notice_growth: u32,
     /// See [`crate::TsHttpConfig::max_stall_notices_per_poll`].
     pub max_stall_notices_per_poll: u32,
+    /// See [`crate::TsHttpConfig::max_reconnect_attempts`].
+    pub max_reconnect_attempts: broadcast_net::backoff::RetryLimit,
 }
 
 /// Leads of [`crate::PlayoutConfig`].

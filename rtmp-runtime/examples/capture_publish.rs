@@ -19,21 +19,48 @@
 use std::time::Duration;
 
 use broadcast_net::timeouts::Timeouts;
+use rtmp_runtime::amf0::Amf0Limits;
+use rtmp_runtime::chunk::ChunkLimits;
 use rtmp_runtime::io::{AsyncRtmpServer, RtmpServerConfig};
-use rtmp_runtime::server::ServerEvent;
+use rtmp_runtime::server::{RtmpServerConfig as SessionConfig, ServerEvent, ServerLimits};
 
 const LISTEN_ADDR: &str = "127.0.0.1:1935";
+
+fn session_config() -> SessionConfig {
+    SessionConfig::new(
+        ServerLimits {
+            chunk: ChunkLimits {
+                max_chunk_size: 1 << 20,
+                max_message_len: 1 << 20,
+                max_csids: 64,
+                max_in_progress_bytes: 1 << 22,
+            },
+            amf0: Amf0Limits {
+                max_depth: 16,
+                max_values: 1024,
+            },
+            max_command_len: 16 * 1024,
+            max_failed_publish_attempts: 3,
+        },
+        4096,
+        2_500_000,
+        2_500_000,
+    )
+}
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> std::io::Result<()> {
     let server = AsyncRtmpServer::bind(
         LISTEN_ADDR,
-        RtmpServerConfig::new(Timeouts::new(
-            Duration::from_secs(10),
-            Duration::from_secs(10),
-            Duration::from_secs(30),
-            Duration::from_secs(10),
-        )),
+        RtmpServerConfig::new(
+            session_config(),
+            Timeouts::new(
+                Duration::from_secs(10),
+                Duration::from_secs(10),
+                Duration::from_secs(30),
+                Duration::from_secs(10),
+            ),
+        ),
     )
     .await?;
     eprintln!("capture_publish: listening on {LISTEN_ADDR}, waiting for one RTMP publish...");

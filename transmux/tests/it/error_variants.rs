@@ -42,8 +42,11 @@ fn an_rtmp_chunk_size_beyond_the_u32_field_is_reported_not_wrapped() {
     }
 
     let media = Media::new(Vec::new(), timescale(1000));
-    let err = crate::mux_bytes::mux_result(&mut RtmpMuxStage::with_chunk_size(usize::MAX), &media)
-        .unwrap_err();
+    let err = crate::mux_bytes::mux_result(
+        &mut RtmpMuxStage::with_chunk_size(usize::MAX, test_harness::rtmp_chunk_limits()),
+        &media,
+    )
+    .unwrap_err();
     assert_eq!(err, RtmpFlvError::ChunkSizeTooLarge { size: usize::MAX });
 }
 

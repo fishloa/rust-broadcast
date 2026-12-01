@@ -279,7 +279,7 @@ fn generic_drive_helper_unifies_ts_flv_and_progressive_demuxers() {
         test_harness::collect::media_from_flv(flv_bytes).expect("batch FLV.as_slice() demux");
 
     let flv_chunks: Vec<&[u8]> = flv_bytes.chunks(257).collect();
-    let mut flv_stage = StreamingFlvDemux::new();
+    let mut flv_stage = StreamingFlvDemux::new(test_harness::amf0_limits());
     let flv_events = drive(&mut flv_stage, flv_chunks);
     let flv_tracks = collect_tracks_from_events(&flv_events);
     assert_eq!(

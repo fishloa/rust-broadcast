@@ -40,7 +40,7 @@ use multimux::ingest_golden::{
 use multimux::source::rtmp::RtmpIngestSession;
 use multimux::source::whip::WhipIngestSession;
 use rtmp_runtime::io::{RtmpConnection, RtmpServerConfig};
-use rtmp_runtime::server::{RtmpServerConfig as SessionServerConfig, ServerEvent, ServerSession};
+use rtmp_runtime::server::{ServerEvent, ServerSession};
 
 const GOLDEN_DIR: &str = "golden/ingest";
 
@@ -330,7 +330,7 @@ async fn whip_publish_yields_one_sample_per_access_unit() {
 /// live accept loop reads it in — and closed at end of capture.
 fn rtmp_events() -> Vec<ServerEvent> {
     let capture = test_fixtures::read("rtmp/obs-publish.bin");
-    let mut session = ServerSession::new(SessionServerConfig::default());
+    let mut session = ServerSession::new(multimux::client_defaults::rtmp_server_session_config());
     let mut events = Vec::new();
     for chunk in capture.chunks(RTMP_CHUNK_BYTES) {
         let Ok((_, emitted)) = session.handle_data(chunk) else {
@@ -381,7 +381,10 @@ async fn rtmp_publish_event_sequence_matches_the_golden() {
     });
     let conn = RtmpConnection::from_stream(
         server,
-        RtmpServerConfig::new(multimux::source::default_timeouts()),
+        RtmpServerConfig::new(
+            multimux::client_defaults::rtmp_server_session_config(),
+            multimux::source::default_timeouts(),
+        ),
     );
     let session = RtmpIngestSession::from_connection(conn);
     let (mut driver, recorder) =

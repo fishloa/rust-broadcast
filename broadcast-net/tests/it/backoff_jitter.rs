@@ -208,7 +208,11 @@ fn a_step_table_is_jittered_past_its_first_entry() {
 
 #[test]
 fn doubling_walks_powers_of_two_up_to_the_cap() {
-    let policy = ReconnectPolicy::doubling(secs(1), secs(4));
+    let policy = ReconnectPolicy::doubling(
+        secs(1),
+        secs(4),
+        broadcast_net::backoff::RetryLimit::Forever,
+    );
     assert_eq!(policy.backoff.steps, vec![secs(1), secs(2)]);
     assert_eq!(policy.backoff.cap, secs(4));
     let schedule = policy.backoff.schedule(1).expect("a four-second cap");
@@ -218,7 +222,11 @@ fn doubling_walks_powers_of_two_up_to_the_cap() {
     assert_eq!(schedule.raw_delay_for_attempt(9), secs(4));
     assert_eq!(schedule.delay_for_attempt(0), secs(1));
 
-    let raised = ReconnectPolicy::doubling(secs(5), secs(4));
+    let raised = ReconnectPolicy::doubling(
+        secs(5),
+        secs(4),
+        broadcast_net::backoff::RetryLimit::Forever,
+    );
     assert_eq!(raised.backoff.steps, Vec::new());
     assert_eq!(raised.backoff.cap, secs(5));
     assert_eq!(
@@ -230,7 +238,11 @@ fn doubling_walks_powers_of_two_up_to_the_cap() {
         secs(5)
     );
 
-    let from_zero = ReconnectPolicy::doubling(Duration::ZERO, ms(4));
+    let from_zero = ReconnectPolicy::doubling(
+        Duration::ZERO,
+        ms(4),
+        broadcast_net::backoff::RetryLimit::Forever,
+    );
     assert_eq!(from_zero.backoff.steps, vec![ms(1), ms(2)]);
     assert_eq!(from_zero.backoff.cap, ms(4));
 }

@@ -26,6 +26,9 @@ use crate::message::ChunkSize;
 use crate::message::MessageTypeId;
 use alloc::vec::Vec;
 
+#[cfg(test)]
+use crate::test_support::TEST_CHUNK_LIMITS;
+
 type Result<T> = core::result::Result<T, RtmpError>;
 
 /// Default chunk size (§5.3, §5.4.1): 128 bytes, in effect until a Set Chunk
@@ -34,55 +37,17 @@ pub const DEFAULT_CHUNK_SIZE_VALUE: u32 = 128;
 /// [`DEFAULT_CHUNK_SIZE_VALUE`] as an adopted size.
 pub const DEFAULT_CHUNK_SIZE: ChunkSize = ChunkSize::new_unchecked(DEFAULT_CHUNK_SIZE_VALUE);
 
-/// Largest chunk size this engine will adopt: 16 MiB. The wire field is a
-/// 31-bit value (up to ~2 GiB), but no real publisher/player needs a chunk
-/// size anywhere near that — a single chunk this large would already hold
-/// many seconds of encoded audio/video — so this is a defensive ceiling,
-/// not a spec limit. It is enforced at construction, never by silently
-/// adopting a smaller size than was announced: a size above it is rejected
-/// (see [`ChunkSize::try_new`]'s ceiling note), because parsing chunks at
-/// any size but the announced one mis-frames every later chunk boundary.
-pub const MAX_CHUNK_SIZE: u32 = 16 * 1024 * 1024;
-
-/// Largest total `message_length` (§5.3.1.2) [`ChunkAssembler`] will begin
-/// buffering for a single reassembled message: 8 MiB. `message_length` is a
-/// fully peer-supplied 24-bit wire field (max ~16 MiB); real RTMP
-/// audio/video/command messages are always far smaller than this (a single
-/// compressed video frame, even a keyframe, is normally well under 1 MiB),
-/// so this is a generous ceiling that still bounds worst-case allocation
-/// per in-progress message. A Type 0/1 header declaring a larger
-/// `message_length` has its bytes consumed without ever being buffered, and
-/// is reported through [`ChunkAssembler::take_damage`].
-pub const MAX_MESSAGE_LEN: u32 = 8 * 1024 * 1024;
-
-/// Largest number of distinct chunk stream ids [`ChunkAssembler`] will track
-/// reassembly state for concurrently. A well-behaved publisher uses only a
-/// handful of chunk streams (2/3 for control/command traffic, plus a few
-/// more for audio/video) — this bound is generous headroom above that, not
-/// a spec limit — so a flood of chunks opening many distinct (and mostly
-/// bogus) csids is rejected rather than growing the per-csid state map
-/// without bound.
-pub const MAX_CSIDS: usize = 64;
-
-/// Default aggregate ceiling on the total payload bytes [`ChunkAssembler`]
-/// will buffer across **all** in-progress messages on one connection
-/// (#1108/RTMP-W1). Per-message [`MAX_MESSAGE_LEN`] (8 MiB) and per-
-/// connection [`MAX_CSIDS`] (64) each bound their own dimension, but their
-/// product — 512 MiB per TCP connection, reachable before `connect` even
-/// completes by opening one partially-filled maximum-size message on each
-/// csid — is not a bound anyone intended. This is a generous figure far
-/// above any real publisher's interleaved in-flight media (a few concurrent
-/// audio/video frames is a few hundred KB), so it does not threaten
-/// interoperability, while capping a hostile peer's buffered-but-never-
-/// completed bytes at a predictable number.
-pub const DEFAULT_MAX_IN_PROGRESS_BYTES: usize = 16 * 1024 * 1024;
-
-/// The three bounds [`ChunkAssembler`] holds a peer to, all chosen by the caller (see
-/// [`MAX_MESSAGE_LEN`], [`MAX_CSIDS`] and [`DEFAULT_MAX_IN_PROGRESS_BYTES`] for the values the
-/// crate's own sessions use by default).
+/// The four bounds [`ChunkAssembler`] holds a peer to, all chosen by the caller: the crate
+/// supplies none of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ChunkLimits {
+    /// Largest chunk size the peer may announce with Set Chunk Size (§5.4.1). The wire field is
+    /// a 31-bit value, so a caller's ceiling is a policy about how much one chunk may hold;
+    /// an announcement above it is refused by [`ChunkAssembler::adopt_peer_chunk_size`] rather
+    /// than adopted at a smaller size, because parsing at any size but the announced one
+    /// mis-frames every later chunk boundary.
+    pub max_chunk_size: u32,
     /// Largest `message_length` (§5.3.1.2) buffered for one reassembled message; a larger one is
     /// consumed without being buffered and reported through [`ChunkAssembler::take_damage`].
     pub max_message_len: u32,
@@ -91,13 +56,6 @@ pub struct ChunkLimits {
     /// Total payload bytes buffered across every in-progress message (#1108/RTMP-W1).
     pub max_in_progress_bytes: usize,
 }
-
-/// The limits [`ChunkAssembler::new`] and a default session use.
-pub const DEFAULT_CHUNK_LIMITS: ChunkLimits = ChunkLimits {
-    max_message_len: MAX_MESSAGE_LEN,
-    max_csids: MAX_CSIDS,
-    max_in_progress_bytes: DEFAULT_MAX_IN_PROGRESS_BYTES,
-};
 
 /// The 24-bit sentinel value that, in a Type 0/1/2 message header's
 /// `timestamp`/`timestamp delta` field, signals that the field does not carry
@@ -732,23 +690,10 @@ pub struct ChunkAssembler {
     damage: Vec<broadcast_core::damage::Damage>,
 }
 
-impl Default for ChunkAssembler {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl ChunkAssembler {
-    /// New assembler, chunk size at the §5.3 default (128 bytes), held to
-    /// [`DEFAULT_CHUNK_LIMITS`].
-    #[must_use]
-    pub fn new() -> Self {
-        Self::with_limits(DEFAULT_CHUNK_LIMITS)
-    }
-
     /// New assembler, chunk size at the §5.3 default (128 bytes), held to the caller's `limits`.
     #[must_use]
-    pub fn with_limits(limits: ChunkLimits) -> Self {
+    pub fn new(limits: ChunkLimits) -> Self {
         Self {
             chunk_size: DEFAULT_CHUNK_SIZE,
             csids: BTreeMap::new(),
@@ -780,8 +725,7 @@ impl ChunkAssembler {
     }
 
     /// Set the ceiling on total payload bytes buffered across all
-    /// in-progress messages (#1108/RTMP-W1); see
-    /// [`DEFAULT_MAX_IN_PROGRESS_BYTES`] for the default and its rationale.
+    /// in-progress messages (#1108/RTMP-W1).
     #[must_use]
     pub fn with_max_in_progress_bytes(mut self, max_in_progress_bytes: usize) -> Self {
         self.limits.max_in_progress_bytes = max_in_progress_bytes;
@@ -808,6 +752,20 @@ impl ChunkAssembler {
     /// mis-frames the stream silently.
     pub fn set_chunk_size(&mut self, chunk_size: ChunkSize) {
         self.chunk_size = chunk_size;
+    }
+
+    /// Adopt the chunk size the peer announced with Set Chunk Size (§5.4.1), unless it is above
+    /// the caller's [`ChunkLimits::max_chunk_size`].
+    ///
+    /// # Errors
+    /// [`RtmpError::ChunkSizeOutOfRange`] for an announcement above the ceiling; the size in
+    /// effect is left unchanged.
+    pub fn adopt_peer_chunk_size(&mut self, chunk_size: ChunkSize) -> Result<()> {
+        if chunk_size.value() > self.limits.max_chunk_size {
+            return Err(RtmpError::chunk_size_out_of_range(chunk_size.value()));
+        }
+        self.chunk_size = chunk_size;
+        Ok(())
     }
 
     /// Discard any partially-received message on `csid` (§5.4.2 Abort
@@ -934,7 +892,7 @@ impl ChunkAssembler {
     /// those bytes and nothing is parsed twice or at the old size:
     ///
     /// ```
-    /// use rtmp_runtime::chunk::{ChunkAssembler, ChunkWriter, Message};
+    /// use rtmp_runtime::chunk::{ChunkAssembler, ChunkLimits, ChunkWriter, Message};
     /// use rtmp_runtime::ids::{ChunkStreamId, MessageStreamId, Timestamp};
     /// use rtmp_runtime::message::{ChunkSize, MessageTypeId, ProtocolControl};
     ///
@@ -952,7 +910,12 @@ impl ChunkAssembler {
     /// };
     /// wire.extend_from_slice(&writer.write(&media)?);
     ///
-    /// let mut assembler = ChunkAssembler::new();
+    /// let mut assembler = ChunkAssembler::new(ChunkLimits {
+    ///     max_chunk_size: 1 << 20,
+    ///     max_message_len: 1 << 20,
+    ///     max_csids: 64,
+    ///     max_in_progress_bytes: 1 << 22,
+    /// });
     /// let mut rest: &[u8] = &wire;
     /// let mut sizes = Vec::new();
     /// assembler.feed(&wire);
@@ -1462,7 +1425,7 @@ impl ChunkAssembler {
         // Commit: append this chunk's bytes directly into the owning
         // csid's own persistent payload buffer — no
         // `Vec::with_capacity(resolved.message_length)` (that would
-        // pre-reserve up to `MAX_MESSAGE_LEN` bytes off a single peer-
+        // pre-reserve up to the caller's `max_message_len` bytes off a single peer-
         // supplied header field before a single payload byte has actually
         // arrived) and, critically, no clone of the bytes already
         // accumulated (the previous version built a brand-new Vec by
@@ -1699,6 +1662,9 @@ mod tests {
     use broadcast_core::wire::U24_LEN;
 
     use super::*;
+
+    const MAX_MESSAGE_LEN: u32 = 8 * 1024 * 1024;
+    const MAX_CSIDS: usize = 64;
 
     // ── u24 helper ───────────────────────────────────────────────────────
 
@@ -2295,7 +2261,7 @@ mod tests {
         let mut writer = ChunkWriter::new();
         let bytes = writer.write(&original).unwrap();
 
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         let out = assembler.push(&bytes).unwrap();
         assert_eq!(out.len(), 1, "one message must come back out");
         assert_eq!(out[0], original);
@@ -2358,7 +2324,7 @@ mod tests {
         let expected_len = 1 + TYPE0_LEN + 128 + (1 + 128) + (1 + 44);
         assert_eq!(bytes.len(), expected_len);
 
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         let out = assembler.push(&bytes).unwrap();
         assert_eq!(
             out.len(),
@@ -2375,7 +2341,7 @@ mod tests {
         // 0, timestamp 0) with 4 payload bytes, chunk size forced to 4, then
         // two Type 3 continuations of 4 and 2 bytes — assert the payload
         // comes back concatenated in the right order, not reordered.
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         assembler.set_chunk_size(ChunkSize::new(4).expect("a valid chunk size"));
 
         let bh0 = BasicHeader {
@@ -2413,7 +2379,7 @@ mod tests {
         // fmt2 (delta=30) -> fmt3 (inherits fmt2's delta=30). Each chunk's
         // message completes in one go (message_length == chunk_size == 5)
         // so every header starts a fresh message on this csid.
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         assembler.set_chunk_size(ChunkSize::new(5).expect("a valid chunk size"));
         let csid = 5;
 
@@ -2520,7 +2486,7 @@ mod tests {
         // second 10-byte message on the same csid (fresh Type 0): it must
         // now arrive in 3 physical chunks (4 + 4 + 2), and pushing only the
         // first two must NOT complete the message yet.
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         let csid = 7;
 
         let first = msg(csid, 100, MessageTypeId::Audio, 1, vec![0xAA; 10]);
@@ -2608,7 +2574,7 @@ mod tests {
             "fmt3 continuation must carry the same extended timestamp"
         );
 
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         let out = assembler.push(&bytes).unwrap();
         assert_eq!(out.len(), 1);
         assert_eq!(out[0], original);
@@ -2626,7 +2592,7 @@ mod tests {
         let split_at = 4;
         assert!(split_at < 1 + TYPE0_LEN);
 
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         let out1 = assembler.push(&bytes[..split_at]).unwrap();
         assert!(out1.is_empty(), "partial header must not error or complete");
         let out2 = assembler.push(&bytes[split_at..]).unwrap();
@@ -2642,7 +2608,7 @@ mod tests {
 
         // Split partway through the first (128-byte) payload chunk.
         let split_at = 1 + TYPE0_LEN + 60;
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         let out1 = assembler.push(&bytes[..split_at]).unwrap();
         assert!(out1.is_empty());
         let out2 = assembler.push(&bytes[split_at..]).unwrap();
@@ -2663,7 +2629,7 @@ mod tests {
         // Feed only the first chunk (Type 0 header + 128 bytes) — the
         // message is left in-progress on csid 12.
         let split_at = 1 + TYPE0_LEN + 128;
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         let out = assembler.push(&aborted_bytes[..split_at]).unwrap();
         assert!(out.is_empty(), "message must still be in progress");
 
@@ -2692,7 +2658,7 @@ mod tests {
         let aborted_bytes = writer.write(&aborted).unwrap();
 
         let split_at = 1 + TYPE0_LEN + 128;
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         let out = assembler.push(&aborted_bytes[..split_at]).unwrap();
         assert!(out.is_empty());
 
@@ -2732,7 +2698,7 @@ mod tests {
 
         // Feed only the first chunk — csid 12 is left in-progress.
         let split_at = 1 + TYPE0_LEN + 128;
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         let out = assembler.push(&bytes[..split_at]).unwrap();
         assert!(out.is_empty());
 
@@ -2767,7 +2733,7 @@ mod tests {
         let mut writer = ChunkWriter::new();
         let bytes = writer.write(&original).unwrap();
 
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         let mut collected = Vec::new();
         for b in &bytes {
             collected.extend(assembler.push(core::slice::from_ref(b)).unwrap());
@@ -2778,7 +2744,7 @@ mod tests {
 
     #[test]
     fn assembler_type1_on_unseen_csid_is_malformed() {
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         let mut input = Vec::new();
         write_serialized_ok(
             &mut input,
@@ -2807,7 +2773,7 @@ mod tests {
 
     #[test]
     fn assembler_type3_on_unseen_csid_is_malformed() {
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         let mut input = Vec::new();
         write_serialized_ok(
             &mut input,
@@ -2835,7 +2801,7 @@ mod tests {
         // assembler each time: none may panic, and any that do parse fully
         // must reproduce the original message exactly.
         for split in 0..=bytes.len() {
-            let mut assembler = ChunkAssembler::new();
+            let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
             let first = assembler.push(&bytes[..split]);
             let Ok(first_msgs) = first else {
                 continue;
@@ -2850,7 +2816,10 @@ mod tests {
     #[test]
     fn writer_default_chunk_size_matches_assembler_default() {
         assert_eq!(ChunkWriter::new().chunk_size, DEFAULT_CHUNK_SIZE);
-        assert_eq!(ChunkAssembler::new().chunk_size, DEFAULT_CHUNK_SIZE);
+        assert_eq!(
+            ChunkAssembler::new(TEST_CHUNK_LIMITS).chunk_size,
+            DEFAULT_CHUNK_SIZE
+        );
     }
 
     #[test]
@@ -2862,7 +2831,7 @@ mod tests {
         // the only test that reaches this resolution path directly (bites a
         // mutation of `timestamp_delta: timestamp` -> `timestamp_delta: 0`
         // in the Type 0 arm).
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         let csid = 40;
 
         let mut input = Vec::new();
@@ -2907,7 +2876,7 @@ mod tests {
 
     #[test]
     fn assembler_type2_on_unseen_csid_is_malformed() {
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         let mut input = Vec::new();
         write_serialized_ok(
             &mut input,
@@ -2942,7 +2911,7 @@ mod tests {
     /// have misparsed exactly this stream.
     #[test]
     fn assembler_honours_a_peer_announced_chunk_size_below_128() {
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         assembler.set_chunk_size(ChunkSize::new(64).expect("a valid chunk size"));
         assert_eq!(
             assembler.chunk_size,
@@ -2993,7 +2962,7 @@ mod tests {
 
     #[test]
     fn assembler_set_chunk_size_zero_is_floored_to_one() {
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         assert!(ChunkSize::new(0).is_err(), "a chunk size of 0 is rejected");
         assembler.set_chunk_size(ChunkSize::MIN);
 
@@ -3079,7 +3048,7 @@ mod tests {
         // consumed without being buffered: no reservation is taken (so no
         // `message_length`-sized allocation can happen), it is reported once,
         // and a later complete message on another chunk stream still frames.
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         let mut input = Vec::new();
         write_serialized_ok(
             &mut input,
@@ -3127,7 +3096,7 @@ mod tests {
     fn message_length_at_the_cap_is_accepted() {
         // Boundary check: exactly MAX_MESSAGE_LEN must still be accepted
         // (only values strictly above the cap are rejected).
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         let mut input = Vec::new();
         write_serialized_ok(
             &mut input,
@@ -3161,7 +3130,7 @@ mod tests {
         // silently growing the per-csid state map without bound. Without
         // the MAX_CSIDS cap this last `push` would also return `Ok(_)`,
         // failing this test's `Err` assertion.
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         for i in 0..MAX_CSIDS {
             let csid = BASIC_HEADER_1BYTE_MIN_CSID + i as u32;
             let out = assembler
@@ -3185,7 +3154,7 @@ mod tests {
         // A single csid reused for many messages must never itself trip the
         // MAX_CSIDS cap (the bound is on distinct concurrent csids, not on
         // total message count).
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         for i in 0..(MAX_CSIDS * 4) {
             let out = assembler
                 .push(&single_chunk(BASIC_HEADER_1BYTE_MIN_CSID, &[i as u8]))
@@ -3194,25 +3163,26 @@ mod tests {
         }
     }
 
-    /// A peer that announces a size above the engine ceiling is rejected at
-    /// construction rather than adopted partly: pre-fix the assembler and
-    /// writer clamped it to [`MAX_CHUNK_SIZE`] and parsed/framed every later
-    /// chunk at a size the peer never announced, silently mis-framing the
-    /// rest of the stream.
+    /// A peer that announces a size above the caller's ceiling is refused, never adopted at a
+    /// smaller size: parsing at any size but the announced one mis-frames the rest of the stream.
     #[test]
-    fn a_chunk_size_above_the_engine_ceiling_is_rejected_not_clamped() {
-        let announced = crate::message::ChunkSize::MAX;
-        assert!(
-            announced > MAX_CHUNK_SIZE,
-            "the case under test needs a legal wire size above the ceiling"
-        );
-        assert!(crate::message::ChunkSize::try_new(announced).is_err());
-        assert_eq!(
-            crate::message::ChunkSize::try_new(MAX_CHUNK_SIZE)
-                .expect("the ceiling itself is accepted")
-                .value(),
-            MAX_CHUNK_SIZE
-        );
+    fn a_chunk_size_above_the_callers_ceiling_is_rejected_not_clamped() {
+        let limits = ChunkLimits {
+            max_chunk_size: 4096,
+            ..TEST_CHUNK_LIMITS
+        };
+        let mut assembler = ChunkAssembler::new(limits);
+        let above = crate::message::ChunkSize::try_new(4097).expect("a legal wire size");
+        assert!(matches!(
+            assembler.adopt_peer_chunk_size(above),
+            Err(RtmpError::ChunkSizeOutOfRange { value: 4097 })
+        ));
+        assert_eq!(assembler.chunk_size.value(), DEFAULT_CHUNK_SIZE_VALUE);
+        let at = crate::message::ChunkSize::try_new(4096).expect("a legal wire size");
+        assembler
+            .adopt_peer_chunk_size(at)
+            .expect("the ceiling itself is accepted");
+        assert_eq!(assembler.chunk_size.value(), 4096);
     }
 
     /// #1108/RTMP-W1: a fresh message opened on `csid` declaring
@@ -3255,7 +3225,8 @@ mod tests {
         // connection.
         const BUDGET: usize = 64 * 1024;
         const DECL: u32 = 24 * 1024;
-        let mut assembler = ChunkAssembler::new().with_max_in_progress_bytes(BUDGET);
+        let mut assembler =
+            ChunkAssembler::new(TEST_CHUNK_LIMITS).with_max_in_progress_bytes(BUDGET);
         // First prove the normal-traffic path: complete messages cycling
         // every legal csid must never trip the budget (reservations are
         // released on delivery), and the csid space really is reachable.
@@ -3314,7 +3285,8 @@ mod tests {
     #[test]
     fn aggregate_in_progress_budget_trips_mid_message_and_recovers_on_completion() {
         const DECL: u32 = 200;
-        let mut assembler = ChunkAssembler::new().with_max_in_progress_bytes(DECL as usize);
+        let mut assembler =
+            ChunkAssembler::new(TEST_CHUNK_LIMITS).with_max_in_progress_bytes(DECL as usize);
         assert!(
             assembler
                 .push(&open_partial_chunk(3, DECL))
@@ -3336,7 +3308,8 @@ mod tests {
             broadcast_core::damage::DamageKind::LimitReached
         );
         // Completing the first message still releases its reservation.
-        let mut assembler = ChunkAssembler::new().with_max_in_progress_bytes(DECL as usize);
+        let mut assembler =
+            ChunkAssembler::new(TEST_CHUNK_LIMITS).with_max_in_progress_bytes(DECL as usize);
         assembler.push(&open_partial_chunk(3, DECL)).unwrap();
         let mut tail = Vec::new();
         write_serialized_ok(
@@ -3365,7 +3338,7 @@ mod tests {
         // Many complete messages through a tight budget must never trip
         // the cap (payload leaves the budget the moment it is delivered),
         // proving the cap bounds *stuck* bytes, not throughput.
-        let mut assembler = ChunkAssembler::new().with_max_in_progress_bytes(16);
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS).with_max_in_progress_bytes(16);
         for i in 0..50u32 {
             let out = assembler
                 .push(&single_chunk(BASIC_HEADER_1BYTE_MIN_CSID, &[i as u8; 15]))
@@ -3402,7 +3375,7 @@ mod tests {
         writer.set_chunk_size(ChunkSize::MIN);
         let bytes = writer.write(&original).unwrap();
 
-        let mut assembler = ChunkAssembler::new().with_chunk_size(ChunkSize::MIN);
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS).with_chunk_size(ChunkSize::MIN);
 
         reset_payload_bytes_copied_for_test();
         let out = assembler.push(&bytes).unwrap();
@@ -3442,7 +3415,9 @@ mod typed_id_tests {
             payload: vec![0x01, 0x02],
         };
         let bytes = ChunkWriter::new().write(&msg).expect("write");
-        let parsed = ChunkAssembler::new().push(&bytes).expect("parse");
+        let parsed = ChunkAssembler::new(TEST_CHUNK_LIMITS)
+            .push(&bytes)
+            .expect("parse");
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].timestamp, msg.timestamp);
         assert_eq!(parsed[0].timestamp.millis(), 1234);
@@ -3486,12 +3461,6 @@ mod invalid_csid_tests {
         }
     }
 
-    #[test]
-    fn denial_of_service_ceilings_are_pinned_by_value() {
-        assert_eq!(MAX_CHUNK_SIZE, 16_777_216);
-        assert_eq!(MAX_MESSAGE_LEN, 8_388_608);
-    }
-
     /// csid 320 needs the three-byte basic header form; the assembler derives
     /// the header length from the wire marker.
     #[test]
@@ -3510,7 +3479,7 @@ mod invalid_csid_tests {
         assert_eq!(bytes[1], rel as u8);
         assert_eq!(bytes[2], (rel >> 8) as u8);
 
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         let out = assembler.push(&bytes).unwrap();
         assert_eq!(out, vec![original]);
     }
@@ -3553,7 +3522,7 @@ mod invalid_csid_tests {
         wire.extend_from_slice(&b);
         wire.extend_from_slice(&c);
 
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         let out = assembler.push(&wire).unwrap();
         assert_eq!(out.len(), 3);
         assert_eq!(out[0].chunk_stream_id, ChunkStreamId::new(4));
@@ -3645,7 +3614,7 @@ mod invalid_csid_tests {
         let mut type1 = base.clone();
         type1.push(0x44);
         type1.extend_from_slice(&[0x00, 0x00, 0x02, 0x00, 0x00, 0x01, 0x09]);
-        match ChunkAssembler::new().push(&type1) {
+        match ChunkAssembler::new(TEST_CHUNK_LIMITS).push(&type1) {
             Err(RtmpError::FieldOverflow(e)) => {
                 assert_eq!(e.field, "timestamp");
                 assert_eq!(e.value, u64::from(MAX_MS) + 2);
@@ -3656,7 +3625,7 @@ mod invalid_csid_tests {
         let mut type2 = base;
         type2.push(0x84);
         type2.extend_from_slice(&[0x00, 0x00, 0x02]);
-        match ChunkAssembler::new().push(&type2) {
+        match ChunkAssembler::new(TEST_CHUNK_LIMITS).push(&type2) {
             Err(RtmpError::FieldOverflow(e)) => {
                 assert_eq!(e.field, "timestamp");
                 assert_eq!(e.value, u64::from(MAX_MS) + 2);
@@ -3677,7 +3646,7 @@ mod invalid_csid_tests {
         wire.push(0x00); // completes the one-byte message
         wire.push(0xC4);
         wire.extend_from_slice(&MAX_MS.to_be_bytes()); // inherited extended field
-        match ChunkAssembler::new().push(&wire) {
+        match ChunkAssembler::new(TEST_CHUNK_LIMITS).push(&wire) {
             Err(RtmpError::FieldOverflow(e)) => {
                 assert_eq!(e.field, "timestamp");
                 assert_eq!(e.value, u64::from(MAX_MS) + u64::from(MAX_MS));
@@ -3690,11 +3659,11 @@ mod invalid_csid_tests {
     /// in-progress budget.
     #[test]
     fn receive_buffer_backstop_is_twice_the_in_progress_budget() {
-        let mut assembler = ChunkAssembler::new().with_max_in_progress_bytes(8);
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS).with_max_in_progress_bytes(8);
         assembler.feed(&[0u8; 16]);
         assert!(assembler.next_message().is_ok());
 
-        let mut assembler = ChunkAssembler::new().with_max_in_progress_bytes(8);
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS).with_max_in_progress_bytes(8);
         assembler.feed(&[0u8; 17]);
         match assembler.next_message() {
             Err(RtmpError::InputBudgetExceeded { max }) => assert_eq!(max, 16),
@@ -3704,7 +3673,7 @@ mod invalid_csid_tests {
 
     #[test]
     fn compact_drops_only_the_consumed_prefix() {
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         assembler.pending.extend_from_slice(b"abcdef");
         assembler.cursor = 4;
         assembler.compact();
@@ -3714,7 +3683,7 @@ mod invalid_csid_tests {
 
     #[test]
     fn swap_pending_returns_only_the_unconsumed_bytes() {
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         assembler.pending.extend_from_slice(b"abcde");
         assembler.cursor = 2;
         let restored = assembler.swap_pending(b"xyz");
@@ -3725,7 +3694,7 @@ mod invalid_csid_tests {
 
     #[test]
     fn pending_len_counts_the_unparsed_bytes() {
-        let mut assembler = ChunkAssembler::new();
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
         assembler.feed(b"abc");
         assert_eq!(assembler.pending_len(), 3);
         assembler.feed(b"de");

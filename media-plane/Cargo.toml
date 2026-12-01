@@ -19,6 +19,7 @@ bytes            = { version = "1", default-features = false }
 serde            = { version = "1", default-features = false, features = ["derive"], optional = true }
 thiserror        = { version = "2", default-features = false }
 transmux         = { path = "../transmux", version = "0.33.0", default-features = false, optional = true }
+rtmp-runtime     = { path = "../rtmp-runtime", version = "0.12.0", default-features = false, optional = true }
 isobmff          = { path = "../isobmff", version = "0.1.0", default-features = false, optional = true }
 timed-metadata   = { path = "../timed-metadata", version = "0.12.0", default-features = false, optional = true }
 # Only pulled in by the `std` feature: `Trunk`'s reader-wake primitive
@@ -62,7 +63,7 @@ test-support = ["std"]
 # `Deserialize` for the configuration enums a host reads from a file
 # (`segmenter::program::TsHlsIdrFallback`).
 serde = ["dep:serde"]
-std     = ["broadcast-common/std", "broadcast-net/std", "broadcast-core/std", "thiserror/std", "dep:transmux", "transmux/std", "transmux/flv", "transmux/ps", "transmux/matroska", "transmux/hls", "transmux/captions", "dep:isobmff", "isobmff/std", "dep:timed-metadata", "dep:event-listener", "dep:parking_lot", "dep:container-probe", "dep:caption-convert", "dep:dvb-si", "dep:tracing", "dep:broadcast-hls"]
+std     = ["broadcast-common/std", "broadcast-net/std", "broadcast-core/std", "thiserror/std", "dep:transmux", "dep:rtmp-runtime", "transmux/std", "transmux/flv", "transmux/ps", "transmux/matroska", "transmux/hls", "transmux/captions", "dep:isobmff", "isobmff/std", "dep:timed-metadata", "dep:event-listener", "dep:parking_lot", "dep:container-probe", "dep:caption-convert", "dep:dvb-si", "dep:tracing", "dep:broadcast-hls"]
 
 [package.metadata.docs.rs]
 # `all-features = true` alone is not enough here: this crate's `std` feature

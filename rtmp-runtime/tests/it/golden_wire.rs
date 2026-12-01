@@ -4,7 +4,7 @@
 //! transcript is stable. Regenerate only with `GOLDEN_UPDATE=1` on `main`.
 
 use rtmp_runtime::amf0::Amf0Value;
-use rtmp_runtime::client::{ClientSession, RtmpClientConfig};
+use rtmp_runtime::client::ClientSession;
 use rtmp_runtime::server::ServerSession;
 
 fn hex(label: &str, bytes: &[u8], out: &mut String) {
@@ -21,12 +21,12 @@ fn hex(label: &str, bytes: &[u8], out: &mut String) {
 // `RtmpClientConfig` is `#[non_exhaustive]`: outside its crate a struct expression is not allowed.
 #[test]
 fn client_publish_transcript_is_byte_identical() {
-    let mut cfg = RtmpClientConfig::default();
+    let mut cfg = crate::support::client_config();
     cfg.app = "live".into();
     cfg.stream_key = "key".into();
     cfg.tc_url = Some("rtmp://example.test:1935/live".into());
     let mut c = ClientSession::new(cfg);
-    let mut s = ServerSession::with_defaults();
+    let mut s = ServerSession::new(crate::support::server_config());
     let mut out = String::new();
 
     let mut to_server = c.start();
