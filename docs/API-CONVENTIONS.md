@@ -72,7 +72,7 @@ Binding for every public API in the workspace. New code follows them; a lane tha
 
 ## Sources
 
-- A layout, value or rule is taken from the **final published edition** of its specification (cite `private/specs-verified/...` and the clause). The named exceptions, each with its status recorded in `docs/STANDARDS.md`, are protocols whose normative text is still a draft or has no final edition: RFC 8216bis (HLS), draft-ietf-wish-whep (WHEP), the SRT draft and WebVTT.
+- A layout, value or rule is taken from the **final published edition** of its specification (cite `private/specs-verified/...` and the clause). The named exceptions, each with its status recorded in `docs/STANDARDS.md`, are documents that are a draft or have no final edition and carry an owner-approved exception: RFC 8216bis (HLS) as a whole, WHEP (draft-ietf-wish-whep), SRT (draft-sharabayko-srt), WebVTT, and Opus in ISOBMFF (the Opus project's encapsulation document that defines `dOps` and the `Opus` sample entry). Opus and AV1 carriage in MPEG-2 TS rest only on drafts and are not excepted: they are refused.
 - Code first written from a draft stays, and is re-grounded on the final edition when it is obtained: the citation, the transcription and the tests move to the final text in one change, and a difference is a finding.
 - A **de facto** layout (a widely written tag or box with no published specification) is supported when two independent sources agree and a real file carries it; the module documents that basis and no implementation's source code is named as the source (a tool may serve as an output oracle, a real file as evidence).
 - Never encode a value from memory: no source is a gap, recorded as one.
