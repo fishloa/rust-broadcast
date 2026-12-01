@@ -1,0 +1,42 @@
+[package]
+name         = "ts-remux"
+version      = "0.1.0"
+edition      = "2024"
+license      = "MIT OR Apache-2.0"
+repository   = "https://github.com/fishloa/rust-broadcast"
+rust-version.workspace = true
+description  = "MPEG-2 TS remultiplexer: N inputs (SPTS or MPTS) to one constant-bitrate MPTS with PID remap, regenerated PSI/SI and PCR recomputed from the output slot (ISO/IEC 13818-1, ETSI EN 300 468)."
+keywords     = ["mpeg-ts", "transport-stream", "remux", "multiplexer", "dvb"]
+categories   = ["multimedia::video", "no-std"]
+readme       = "README.md"
+
+[dependencies]
+broadcast-common = { path = "../broadcast-common", version = "14.0.0", default-features = false }
+broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
+mpeg-ts   = { path = "../mpeg-ts",  version = "0.10.0", default-features = false }
+dvb-si    = { path = "../dvb-si",   version = "16.0.0", default-features = false, features = ["ts"] }
+thiserror = { version = "2", default-features = false }
+clap      = { workspace = true, optional = true, features = ["derive"] }
+
+[features]
+default = ["std", "cli"]
+std     = ["broadcast-common/std", "broadcast-core/std", "mpeg-ts/std", "dvb-si/std", "thiserror/std"]
+cli     = ["std", "dep:clap"]
+
+[[bin]]
+name = "ts-remux"
+path = "src/bin/ts-remux.rs"
+required-features = ["cli"]
+
+[dev-dependencies]
+test-fixtures = { path = "../test-fixtures" }
+test-harness = { path = "../test-harness" }
+test-alloc = { path = "../test-alloc" }
+dvb-conformance = { path = "../dvb-conformance", version = "16.0.0" }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lints]
+workspace = true

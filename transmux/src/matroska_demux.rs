@@ -1355,7 +1355,11 @@ fn vp8_config(first_frame: &[u8]) -> Result<CodecConfig> {
     let height_at = d + VP8_DIMENSION_LEN;
     let height = u16::from_le_bytes([first_frame[height_at], first_frame[height_at + 1]])
         & VP8_DIMENSION_MASK;
-    Ok(CodecConfig::Vp8 { width, height })
+    Ok(CodecConfig::Vp8 {
+        config: webm_vpcc(),
+        width,
+        height,
+    })
 }
 
 /// Build a [`CodecConfig::Vorbis`] from a Vorbis [`TrackInfo`]: `CodecPrivate`
@@ -1433,7 +1437,17 @@ fn vorbis_id_header(cp: &[u8]) -> Result<&[u8]> {
 /// Build a [`CodecConfig::Vp9`] with WebM's documented profile-0 / 8-bit
 /// default `vpcC` (WebM stores no `vpcC` in `CodecPrivate` for VP9).
 fn vp9_config(info: &TrackInfo) -> CodecConfig {
-    let config = Vp9ConfigurationBox {
+    CodecConfig::Vp9 {
+        config: webm_vpcc(),
+        width: dimension(info.pixel_width()),
+        height: dimension(info.pixel_height()),
+    }
+}
+
+/// The `vpcC` record WebM implies for a VP8 or VP9 track (profile 0, 8-bit
+/// 4:2:0, level and colour unspecified).
+pub fn webm_vpcc() -> Vp9ConfigurationBox {
+    Vp9ConfigurationBox {
         version: VPCC_VERSION,
         flags: 0,
         profile: VP9_PROFILE_0,
@@ -1445,11 +1459,6 @@ fn vp9_config(info: &TrackInfo) -> CodecConfig {
         transfer_characteristics: CICP_UNSPECIFIED,
         matrix_coefficients: CICP_UNSPECIFIED,
         codec_initialization_data: Vec::new(),
-    };
-    CodecConfig::Vp9 {
-        config,
-        width: dimension(info.pixel_width()),
-        height: dimension(info.pixel_height()),
     }
 }
 

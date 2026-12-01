@@ -19,7 +19,6 @@
 use alloc::boxed::Box;
 
 pub(crate) mod continuity;
-pub(crate) mod pcr_conformance;
 pub(crate) mod pcr_honor;
 pub(crate) mod pcr_restamp;
 pub(crate) mod pid_filter;

@@ -11,7 +11,7 @@
 //! # Detection
 //!
 //! "Genuine, unflagged break" is determined by
-//! [`super::pcr_conformance::PcrDiscDetector`], which reuses
+//! [`mpeg_ts::pcr::PcrDiscDetector`], which reuses
 //! `dvb_conformance::ConformanceMonitor`'s ETSI TR 101 290 §5.2.2 indicator
 //! 2.3b (`PCR_discontinuity_indicator_error`) check verbatim — the 100 ms
 //! threshold is never re-derived here. A packet that already carries
@@ -33,8 +33,9 @@
 
 use mpeg_ts::ts::{AF_DISCONTINUITY, TS_PACKET_SIZE};
 
-use crate::ops::pcr_conformance::PcrDiscDetector;
 use crate::ops::{Op, StreamModel};
+use dvb_conformance::rules::PCR_DISCONTINUITY_LIMIT;
+use mpeg_ts::pcr::PcrDiscDetector;
 
 /// Byte offset of the adaptation field flags byte, which carries
 /// `discontinuity_indicator` (ISO/IEC 13818-1 §2.4.3.5).
@@ -49,7 +50,7 @@ pub(crate) struct PcrHonorOp {
 impl PcrHonorOp {
     pub(crate) fn new() -> Self {
         Self {
-            detector: PcrDiscDetector::new(),
+            detector: PcrDiscDetector::new(PCR_DISCONTINUITY_LIMIT),
         }
     }
 }

@@ -504,11 +504,26 @@ pub(super) fn track_media(t: &TrackSpec) -> Result<TrackMedia> {
             }));
             TrackMedia::audio(entry)
         }
-        // WebM-native codecs: carried in the IR (see [`crate::matroska_demux`]) but
-        // with no ISOBMFF sample entry in this crate — the fMP4 mux path is out
-        // of scope (see `private/specs-verified/mpeg/transmux/codec/vp8-vorbis-webm.md`).
-        CodecConfig::Vp8 { .. } => {
-            return Err(crate::error::Error::UnsupportedCodec { codec: "VP8" });
+        CodecConfig::Vp8 {
+            config,
+            width,
+            height,
+        } => {
+            let visual = VisualSampleEntryFields {
+                data_reference_index: 1,
+                width: *width,
+                height: *height,
+                ..VisualSampleEntryFields::default()
+            };
+            let entry = SampleEntryVariant::Vp08(Box::new(isobmff::vp_codec::Vp8SampleEntry::new(
+                visual,
+                config.clone(),
+            )));
+            TrackMedia::video(
+                entry,
+                (*width as u32) << FIXED_16_16_FRACTION_BITS,
+                (*height as u32) << FIXED_16_16_FRACTION_BITS,
+            )
         }
         CodecConfig::Vorbis { .. } => {
             return Err(crate::error::Error::UnsupportedCodec { codec: "Vorbis" });

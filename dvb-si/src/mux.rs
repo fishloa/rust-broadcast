@@ -177,6 +177,18 @@ pub struct SectionKey {
     pub section_number: u8,
 }
 
+impl SectionKey {
+    /// The key of the section `section_number` of table `table_id` on `pid`.
+    #[must_use]
+    pub const fn new(pid: Pid, table_id: u8, section_number: u8) -> Self {
+        Self {
+            pid,
+            table_id,
+            section_number,
+        }
+    }
+}
+
 /// A section [`SiMux::upsert`] could not schedule, kept so the caller can
 /// see what was refused rather than having it dropped without a word.
 ///
@@ -365,6 +377,9 @@ impl SiMux {
         };
         let stored = Section::into_owned(owned);
         if let Some(entry) = self.entries.iter_mut().find(|e| e.key == key) {
+            if entry.section != stored {
+                entry.last_emit = None;
+            }
             entry.section = stored;
             entry.interval = interval;
         } else {
@@ -376,6 +391,20 @@ impl SiMux {
             });
         }
         None
+    }
+
+    /// Stop sending the section stored under `key`. Returns whether it was
+    /// scheduled. The PID's shared continuity counter is kept, so a later
+    /// section on that PID continues the count.
+    pub fn remove(&mut self, key: SectionKey) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|e| e.key != key);
+        self.entries.len() != before
+    }
+
+    /// The key of every scheduled section, in registration order.
+    pub fn keys(&self) -> impl Iterator<Item = SectionKey> + '_ {
+        self.entries.iter().map(|e| e.key)
     }
 
     /// The sections that could not be scheduled, with why, in the order they

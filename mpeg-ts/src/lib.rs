@@ -11,6 +11,7 @@ pub mod descriptor_loop;
 pub mod error;
 pub mod mux;
 pub mod owned;
+pub mod pcr;
 pub mod pid;
 #[cfg(feature = "std")]
 pub mod reader;

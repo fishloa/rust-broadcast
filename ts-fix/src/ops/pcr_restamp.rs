@@ -20,7 +20,7 @@
 //! A break with **no** `discontinuity_indicator` is not a legal re-anchor
 //! point — it is the defect this operation exists to fix. `Interpolate` mode
 //! classifies every observed forward jump using
-//! [`super::pcr_conformance::PcrDiscDetector`] (which reuses
+//! [`mpeg_ts::pcr::PcrDiscDetector`] (which reuses
 //! `dvb_conformance::ConformanceMonitor`'s ETSI TR 101 290 §5.2.2 indicator
 //! 2.3b check — the 100 ms threshold is never re-derived here). A jump that
 //! trips 2.3b is **not** adopted as a sane observation; the PID's anchor is
@@ -78,8 +78,9 @@ use alloc::collections::BTreeMap;
 use mpeg_ts::owned::OwnedTsPacket;
 use mpeg_ts::ts::{Pcr, TS_PACKET_SIZE, TsPacket};
 
-use crate::ops::pcr_conformance::PcrDiscDetector;
 use crate::ops::{Op, StreamModel};
+use dvb_conformance::rules::PCR_DISCONTINUITY_LIMIT;
+use mpeg_ts::pcr::PcrDiscDetector;
 
 /// 27 MHz PCR wrap period (33-bit base × 300, ISO/IEC 13818-1 §2.4.3.5).
 use broadcast_common::clock33::{PCR_WRAP_27MHZ as PCR_27MHZ_MODULUS, pcr_forward_distance};
@@ -185,7 +186,7 @@ impl PcrRestampOp {
         Self {
             anchors: BTreeMap::new(),
             mode,
-            disc_detector: PcrDiscDetector::new(),
+            disc_detector: PcrDiscDetector::new(PCR_DISCONTINUITY_LIMIT),
             packets_seen: 0,
         }
     }

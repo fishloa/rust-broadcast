@@ -1122,3 +1122,18 @@ fn a_fragment_with_overlapping_runs_is_written_in_decode_order() {
     let read_back = drive(&written);
     assert_eq!(sample_map(&written, &read_back), sample_map(&source, &run));
 }
+
+/// `isobmff_whole_file` input: a hybrid movie whose first run states no
+/// `data_offset` under an explicit `base_data_offset`, and whose second `trun`
+/// carries bytes the writer does not reproduce, so the `moof` shrinks. The
+/// base moves with the payload; it used to point four bytes into it and the
+/// rewrite did not read back.
+#[test]
+fn an_explicit_base_follows_the_payload_when_the_moof_changes_size() {
+    let source = fuzz_regression("regress-4293-hybrid-readback");
+    let run = drive(&source);
+    assert!(is_hybrid(&run), "the input is a hybrid movie");
+    let written = rebuild(&source, &run);
+    let read_back = drive(&written);
+    assert_eq!(sample_map(&written, &read_back), sample_map(&source, &run));
+}

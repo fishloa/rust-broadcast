@@ -55,6 +55,7 @@ pub const TABLE: &[Crate] = &[
     plain("timed-metadata"),
     plain("mpeg-ts"),
     plain("ts-fix"),
+    plain("ts-remux"),
     plain("transmux"),
     plain("rtsp-runtime"),
     plain("rtmp-runtime"),
