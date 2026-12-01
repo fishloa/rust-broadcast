@@ -72,8 +72,7 @@ use rtmp_runtime::RtmpError;
 use rtmp_runtime::flv::FlvTag as RtmpFlvTag;
 use rtmp_runtime::flv::{
     AacPacketType, AudioTagHeader, AvcPacketType, CodecId, FlvHeader, FrameType, OnMetadata,
-    OnMetadataTrack, PublishTrack, SoundFormat, SoundRate, SoundSize, SoundType, TagType,
-    VideoTagHeader,
+    PublishTrack, SoundFormat, SoundRate, SoundSize, SoundType, TagType, VideoTagHeader,
 };
 
 use broadcast_common::stage::{Stage, Timestamp};
@@ -1472,25 +1471,10 @@ pub fn on_metadata_body(
     file_size: Option<u64>,
 ) -> core::result::Result<Vec<u8>, FlvError> {
     let (video, audio) = locate_av_tracks(tracks)?;
-    let described: Vec<OnMetadataTrack> = [video, audio]
-        .into_iter()
-        .flatten()
-        .filter_map(|track| match &track.config {
-            CodecConfig::Avc { width, height, .. } => Some(OnMetadataTrack::Video {
-                width: *width,
-                height: *height,
-            }),
-            CodecConfig::Aac {
-                sample_rate,
-                channel_count,
-                ..
-            } => Some(OnMetadataTrack::Audio {
-                sample_rate: *sample_rate,
-                channel_count: *channel_count,
-            }),
-            _ => None,
-        })
-        .collect();
+    let mut described = Vec::new();
+    for track in [video, audio].into_iter().flatten() {
+        described.extend(publish_track(track)?);
+    }
     let metadata = OnMetadata::with_session(&described, duration, source, file_size)
         .map_err(|e| FlvError::Codec(Error::InvalidInput(metadata_refusal(&e))))?;
     if source.is_some() {
@@ -1512,30 +1496,36 @@ pub fn on_metadata_body(
 pub fn publish_tracks(tracks: &[TrackSpec]) -> core::result::Result<Vec<PublishTrack>, FlvError> {
     let mut out = Vec::new();
     for track in tracks {
-        match &track.config {
-            CodecConfig::Avc {
-                config,
-                width,
-                height,
-            } => out.push(PublishTrack::Video {
-                width: *width,
-                height: *height,
-                avc_config: avc_config_bytes(config)?,
-            }),
-            CodecConfig::Aac {
-                esds,
-                channel_count,
-                sample_rate,
-                ..
-            } => out.push(PublishTrack::Audio {
-                sample_rate: *sample_rate,
-                channel_count: *channel_count,
-                asc: esds_asc_bytes(esds)?,
-            }),
-            _ => {}
-        }
+        out.extend(publish_track(track)?);
     }
     Ok(out)
+}
+
+/// The one IR-to-FLV descriptor of `track`: its [`PublishTrack`] when it is
+/// AVC video or AAC audio, `None` for any other codec.
+fn publish_track(track: &TrackSpec) -> core::result::Result<Option<PublishTrack>, FlvError> {
+    Ok(match &track.config {
+        CodecConfig::Avc {
+            config,
+            width,
+            height,
+        } => Some(PublishTrack::Video {
+            width: *width,
+            height: *height,
+            avc_config: avc_config_bytes(config)?,
+        }),
+        CodecConfig::Aac {
+            esds,
+            channel_count,
+            sample_rate,
+            ..
+        } => Some(PublishTrack::Audio {
+            sample_rate: *sample_rate,
+            channel_count: *channel_count,
+            asc: esds_asc_bytes(esds)?,
+        }),
+        _ => None,
+    })
 }
 
 /// Whether FLV can carry `config`: AVC video or AAC audio, the two codecs of

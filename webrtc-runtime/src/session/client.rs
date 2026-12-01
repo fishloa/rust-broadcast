@@ -9,6 +9,7 @@ use http::StatusCode;
 use super::{Profile, Whep, Whip};
 use crate::Error;
 use crate::http_util;
+pub use crate::session_common::AuthBounds;
 use crate::session_common::{Established, SessionCore};
 
 pub use crate::http_util::{HttpRequest, HttpResponse};
@@ -62,7 +63,7 @@ pub enum Event {
     /// challenge (RFC 7616): send this request — the same method, URL and
     /// body, now carrying `Authorization` — and feed its response to
     /// [`Client::on_response`] in its place. A request is replayed at most
-    /// once; a `401` the client cannot answer is
+    /// [`AuthBounds::max_replays`] times; a `401` the client cannot answer is
     /// [`crate::Error::Unauthorized`].
     Replay(HttpRequest),
 }
@@ -108,14 +109,18 @@ pub struct WebRtcClientConfig {
     /// challenge yields [`Event::Replay`], the request answered for its own
     /// method and request-target.
     pub credentials: Option<broadcast_auth::Credentials>,
+    /// What bounds the answering of a `401`.
+    pub auth: AuthBounds,
 }
 
 impl WebRtcClientConfig {
-    /// A config targeting `endpoint_url`, with no authentication.
-    pub fn new(endpoint_url: url::Url) -> Self {
+    /// A config targeting `endpoint_url`, with no authentication and `auth`
+    /// bounding the answering of a `401`.
+    pub fn new(endpoint_url: url::Url, auth: AuthBounds) -> Self {
         WebRtcClientConfig {
             endpoint_url,
             credentials: None,
+            auth,
         }
     }
 
@@ -144,7 +149,7 @@ impl<P: Profile> Client<P> {
     /// Create a new client from `config`.
     pub fn new(config: WebRtcClientConfig) -> Self {
         Self {
-            core: SessionCore::new(config.endpoint_url, config.credentials),
+            core: SessionCore::new(config.endpoint_url, config.credentials, config.auth),
             state: State::Idle,
             profile: PhantomData,
         }
@@ -392,6 +397,16 @@ mod tests {
     fn client_config_debug_names_the_endpoint_and_redacts_credentials() {
         let config = WebRtcClientConfig::new(
             url::Url::parse("https://whip.example.com/pub").expect("endpoint"),
+            crate::AuthBounds {
+                max_replays: 1,
+                limits: broadcast_auth::AuthLimits {
+                    max_cookie_bytes: 4096,
+                    max_cookies: 8,
+                    max_path_bytes: 1024,
+                    max_header_bytes: 8192,
+                    max_challenges: 8,
+                },
+            },
         )
         .with_credentials(broadcast_auth::Credentials::Bearer {
             token: "tok-do-not-print".to_string(),

@@ -83,6 +83,7 @@ pub const PURPOSES: &[Purpose] = &[
     one("percent-encoding", &["percent-encoding"]),
     one("HTTP types", &["http"]),
     one("typed HTTP headers", &["headers"]),
+    one("media types", &["mime"]),
     one("HTTP auth challenges", &["http-auth"]),
     one("byte buffers", &["bytes"]),
     one("tokio codecs", &["tokio-util"]),

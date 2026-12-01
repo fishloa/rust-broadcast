@@ -14,8 +14,8 @@ use alloc::vec::Vec;
 use crate::RtmpError;
 use crate::chunk::Message;
 use crate::flv::{
-    AacPacketType, AudioTagHeader, AvcPacketType, CodecId, FrameType, OnMetadata, OnMetadataTrack,
-    SoundFormat, SoundRate, SoundSize, VideoTagHeader,
+    AacPacketType, AudioTagHeader, AvcPacketType, CodecId, FrameType, OnMetadata, SoundFormat,
+    SoundRate, SoundSize, VideoTagHeader,
 };
 use crate::ids::{ChunkStreamId, MessageStreamId, Timestamp};
 use crate::message::MessageTypeId;
@@ -47,24 +47,6 @@ pub enum PublishTrack {
 }
 
 impl PublishTrack {
-    /// The `onMetaData` description of this track.
-    fn described(&self) -> OnMetadataTrack {
-        match self {
-            Self::Video { width, height, .. } => OnMetadataTrack::Video {
-                width: *width,
-                height: *height,
-            },
-            Self::Audio {
-                sample_rate,
-                channel_count,
-                ..
-            } => OnMetadataTrack::Audio {
-                sample_rate: *sample_rate,
-                channel_count: *channel_count,
-            },
-        }
-    }
-
     /// This track's decoder-configuration tag body at timestamp 0.
     fn sequence_header(&self) -> Result<(MessageTypeId, Vec<u8>), RtmpError> {
         match self {
@@ -109,8 +91,7 @@ impl PublishTrack {
 /// AAC audio track, and [`RtmpError::FieldOverflow`] when a property key
 /// exceeds its AMF0 length prefix.
 pub fn publish_open(tracks: &[PublishTrack]) -> Result<Vec<PublishMessage>, RtmpError> {
-    let described: Vec<OnMetadataTrack> = tracks.iter().map(PublishTrack::described).collect();
-    let metadata = OnMetadata::new(&described, None)?;
+    let metadata = OnMetadata::new(tracks, None)?;
     let mut plan = Vec::with_capacity(tracks.len() + 1);
     plan.push(PublishMessage::Metadata(metadata.publish_body()?));
     for track in tracks {

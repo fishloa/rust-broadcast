@@ -8,6 +8,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `AuthState::authorization(&RequestContext)` returns the `Authorization` value for the caller's own method, target and body under the negotiated scheme (#4427).
 - `Challenge::is_stale` and `is_stale_challenge`: the one reader of a `stale=true` Digest challenge, used by `AuthState` and `rtsp-runtime` (#4427).
 
 ### Breaking

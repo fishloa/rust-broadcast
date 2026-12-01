@@ -46,6 +46,7 @@ const PROXY_AUTHORIZATION: &str = "Proxy-Authorization";
 const WWW_AUTHENTICATE: &str = "www-authenticate";
 const PROXY_AUTHENTICATE: &str = "proxy-authenticate";
 const CHALLENGE_SEPARATOR: &str = ", ";
+const BEARER_CHALLENGE: &str = "Bearer";
 const PREEMPTIVE_BASIC_CHALLENGE: &str = "Basic realm=\"\"";
 
 fn is_reserved_header(name: &str) -> bool {
@@ -268,6 +269,34 @@ impl AuthState {
         }
     }
 
+    /// The `Authorization` value for `ctx` under the negotiated scheme, or
+    /// `None` when none is negotiated yet (a `Digest` credential before its
+    /// first challenge). `Bearer` credentials are always answerable.
+    ///
+    /// Unlike [`request_headers`](Self::request_headers) it signs the caller's own method, target
+    /// and body, and reports a header that cannot be built instead of leaving it out.
+    ///
+    /// # Errors
+    /// [`crate::Error`] when the negotiated authenticator cannot build the value (an unusable
+    /// bearer token, say).
+    pub fn authorization(
+        &mut self,
+        ctx: &crate::RequestContext<'_>,
+    ) -> crate::Result<Option<String>> {
+        if self.authenticator.is_none()
+            && let Some(creds @ Credentials::Bearer { .. }) = &self.credentials
+        {
+            self.authenticator = Some(Authenticator::from_challenge(
+                BEARER_CHALLENGE,
+                creds.clone(),
+            )?);
+        }
+        self.authenticator
+            .as_mut()
+            .map(|authenticator| authenticator.authorization(ctx))
+            .transpose()
+    }
+
     /// Request headers for a URL.
     pub fn request_headers(&mut self, url: &Url, now: Timestamp) -> Vec<(String, String)> {
         let now_us = now.as_micros();
@@ -419,6 +448,30 @@ impl core::fmt::Debug for AuthState {
 mod tests {
     use super::*;
     use url::Url;
+
+    #[test]
+    fn authorization_signs_the_callers_request_once_a_scheme_is_negotiated() {
+        let origin = Url::parse("http://example/live").unwrap();
+        let ctx = crate::RequestContext::new("POST", "/live");
+        let mut bearer = AuthState::new(origin.clone(), vec![], TEST_LIMITS);
+        bearer.set_credentials(Credentials::bearer("tok"));
+        assert_eq!(
+            bearer.authorization(&ctx).unwrap().as_deref(),
+            Some("Bearer tok")
+        );
+
+        let mut basic = AuthState::new(origin.clone(), vec![], TEST_LIMITS);
+        basic.set_credentials(Credentials::Basic {
+            username: "a".into(),
+            password: "b".into(),
+        });
+        assert_eq!(basic.authorization(&ctx).unwrap(), None);
+        basic.preauthorize_basic();
+        assert_eq!(
+            basic.authorization(&ctx).unwrap().as_deref(),
+            Some("Basic YTpi")
+        );
+    }
 
     #[test]
     fn origin_scoped_request_headers() {

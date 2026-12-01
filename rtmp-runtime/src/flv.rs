@@ -36,9 +36,9 @@ pub(crate) use tag_body::set_data_frame_body;
 pub use tag_body::{
     AAC_PACKET_DATA_OFFSET, AUDIO_TAG_HEADER_LEN, AVC_PACKET_DATA_OFFSET, AacPacketType,
     AudioTagHeader, AvcPacketType, COMPOSITION_TIME_MAX, COMPOSITION_TIME_MIN, CodecId, FrameType,
-    ON_METADATA_AUDIO_CODEC_ID_AAC, ON_METADATA_VIDEO_CODEC_ID_AVC, OnMetadata, OnMetadataTrack,
-    SET_DATA_FRAME, SoundFormat, SoundRate, SoundSize, SoundType, VIDEO_TAG_HEADER_LEN,
-    VideoTagHeader, strip_set_data_frame,
+    ON_METADATA_AUDIO_CODEC_ID_AAC, ON_METADATA_VIDEO_CODEC_ID_AVC, OnMetadata, SET_DATA_FRAME,
+    SoundFormat, SoundRate, SoundSize, SoundType, VIDEO_TAG_HEADER_LEN, VideoTagHeader,
+    strip_set_data_frame,
 };
 
 use broadcast_core::error::OutputBufferTooSmall;
