@@ -540,7 +540,7 @@ pub enum CliError {
         /// The cap, in bytes.
         limit: u64,
     },
-    /// [`run_bytes_with`] was given a progressive output, which replays the
+    /// [`run_seekable_with`] was given a progressive output, which replays the
     /// input against a recorded sample plan and so cannot take a transform.
     #[error("progressive MP4 output replays the input and cannot take a transform")]
     TransformNeedsReplayableInput,
@@ -1239,7 +1239,7 @@ impl CliStream {
     }
 
     /// Feed one input a caller's transform produced (see
-    /// [`run_bytes_with`]): samples interleave by decode time exactly as a
+    /// `run_seekable_with`): samples interleave by decode time exactly as a
     /// demuxer's do, and a track re-announcement reaches the mux stage only
     /// when it differs from the track set the stage was built with.
     fn transformed(&mut self, input: MuxInput, emit: &mut dyn Emit) -> CliResult<()> {
