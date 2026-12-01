@@ -22,7 +22,12 @@ const SPACE: Modulus = Modulus::new::<16>();
 
 /// Add `n` to a sequence number, wrapping at the 16-bit boundary.
 pub fn seq_add(seq: u16, n: u16) -> u16 {
-    seq.wrapping_add(n)
+    SPACE.add(u64::from(seq), u64::from(n)) as u16
+}
+
+/// The forward distance from `from` to `to`, wrapping at the 16-bit boundary.
+pub fn seq_forward(from: u16, to: u16) -> u16 {
+    SPACE.forward(u64::from(from), u64::from(to)) as u16
 }
 
 /// The next sequence number after `seq` (wraps `0xFFFF` -> `0`).
@@ -66,6 +71,8 @@ mod tests {
         assert_eq!(seq_add(0xFFFF, 1), 0);
         assert_eq!(seq_add(0xFFFF, 5), 4);
         assert_eq!(seq_add(0, 0xFFFF), 0xFFFF);
+        assert_eq!(seq_forward(0xFFFF, 4), 5);
+        assert_eq!(seq_forward(4, 0xFFFF), 0xFFFB);
     }
 
     #[test]

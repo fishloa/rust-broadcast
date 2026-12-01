@@ -1839,6 +1839,16 @@ mod wrap_tests {
 
     const WRAP: u64 = broadcast_common::clock33::WRAP_33BIT;
 
+    #[test]
+    fn a_stamp_exactly_half_the_clock_ahead_resolves_forward() {
+        let half = broadcast_common::clock33::WRAP_33BIT_HALF;
+        let mut stream = Stream::new(Codec::Video, Body::VideoProbe(Vec::new()));
+        stream.push_stamp(0, Some(90_000), Some(90_000));
+        stream.push_stamp(10, Some(90_000 + half), Some(90_000 + half));
+        assert_eq!(stream.take_stamp(0).0, Some(90_000));
+        assert_eq!(stream.take_stamp(10).0, Some(i128::from(90_000 + half)));
+    }
+
     /// PS stamps straddling 2^33 (ISO/IEC 13818-1 §2.4.3.7): PTS 2^33-90000,
     /// then 90000 (one wrap, +180000 ticks), then a B-frame style backward
     /// dip back across the wrap (2^33-45000) must unroll monotonically /

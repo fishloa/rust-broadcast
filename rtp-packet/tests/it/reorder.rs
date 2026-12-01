@@ -105,7 +105,6 @@ fn a_packet_behind_the_expected_one_has_a_negative_distance_and_is_not_held() {
     assert_eq!(buffer.distance(99), -1);
     assert_eq!(buffer.distance(100), 0);
     assert_eq!(buffer.distance(100 + 32_767), 32_767);
-    assert_eq!(buffer.distance(100u16.wrapping_add(32_768)), -32_768);
 }
 
 #[test]
@@ -156,4 +155,20 @@ fn a_skip_past_a_held_packet_leaves_the_buffer_drainable() {
     let mut out = Vec::new();
     buffer.drain(|held| out.push(held));
     assert_eq!(out, [3]);
+}
+
+#[test]
+fn a_packet_exactly_half_the_sequence_space_away_is_ahead() {
+    let mut buffer: ReorderBuffer<u16> = ReorderBuffer::new();
+    buffer.restart(100);
+    let half: u16 = 1 << 15;
+    assert_eq!(buffer.distance(100u16.wrapping_add(half)), i64::from(half));
+    assert_eq!(
+        buffer.distance(100u16.wrapping_add(half).wrapping_add(1)),
+        i64::from(half) + 1 - (1 << 16)
+    );
+    assert_eq!(
+        buffer.distance(100u16.wrapping_add(half) - 1),
+        i64::from(half) - 1
+    );
 }
