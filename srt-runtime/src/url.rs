@@ -199,6 +199,27 @@ impl SrtUrl {
         Ok(parsed)
     }
 
+    /// Parse a bare `host:port` endpoint: the authority an operator configures
+    /// for a caller-mode dial. Unlike [`SrtUrl::parse`] the port is required
+    /// and nothing may follow the authority, so a path, query, fragment or
+    /// userinfo is rejected rather than dropped.
+    ///
+    /// # Errors
+    ///
+    /// [`UrlRejection::Authority`] when `addr` is not exactly `host:port`
+    /// (a bracketed IPv6 literal is accepted, a bare one is not).
+    pub fn parse_endpoint(addr: &str) -> Result<Self, UrlRejection> {
+        if addr.contains(['/', '?', '#', '@']) {
+            return Err(UrlRejection::Authority);
+        }
+        let parsed_url =
+            url::Url::parse(&alloc::format!("srt://{addr}")).map_err(|_| UrlRejection::Authority)?;
+        if parsed_url.port().is_none() {
+            return Err(UrlRejection::Authority);
+        }
+        Self::parse(parsed_url.as_str())
+    }
+
     /// The handshake's dial address: `host:port`, or the literal socket
     /// address when the host already is an IP.
     #[must_use]
@@ -306,6 +327,31 @@ mod tests {
         let rendered = format!("{url:?}");
         assert!(!rendered.contains("SECRET"), "{rendered}");
         assert!(rendered.contains("<redacted>"), "{rendered}");
+    }
+
+    #[test]
+    fn parse_endpoint_accepts_only_a_bare_host_and_port() {
+        for ok in ["example.com:9000", "127.0.0.1:9000", "[::1]:9000"] {
+            let url = SrtUrl::parse_endpoint(ok).expect(ok);
+            assert_eq!(url.port, 9000, "{ok}");
+        }
+        for bad in [
+            "nonsense",
+            ":9000",
+            "example.com:notaport",
+            "example.com:70000",
+            "host:9000/path",
+            "host:9000?x=1",
+            "host:9000#frag",
+            "user@host:9000",
+            "::1:9000",
+        ] {
+            assert_eq!(
+                SrtUrl::parse_endpoint(bad),
+                Err(UrlRejection::Authority),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

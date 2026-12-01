@@ -32,6 +32,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `SrtUrl::parse_endpoint`: the bare `host:port` check (port required, no path, query, fragment or userinfo), the one owner of the SRT authority syntax for a configured caller `remote`. #4447
+
+
 - `link` (feature `link`, implied by `tokio`): the sans-IO SRT connection engine every host
   drives (#4232). `Link` is one established connection fed datagrams (`on_datagram`, or
   `on_owned_datagram` to keep each payload in the received datagram's allocation) and the

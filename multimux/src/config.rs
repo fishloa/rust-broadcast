@@ -1589,55 +1589,17 @@ fn validate_listen_addr(addr: &str) -> Result<()> {
 }
 
 /// A caller-mode SRT `remote` may be a hostname (`SrtSocket::connect` resolves
-/// it via `ToSocketAddrs`, doing its own DNS lookup — unlike a bind address,
-/// which must always be a literal socket address), so it gets a looser
-/// `host:port` shape check here rather than [`validate_listen_addr`]'s strict
-/// [`SocketAddr`] parse: a non-empty host part and a numeric port after the
-/// last `:`. See [`InputSpec::Srt`]'s `remote` doc (`"remote-host:9000"`) and
-/// `crate::source::srt`'s module doc.
+/// it via `ToSocketAddrs`, unlike a bind address, which must be a literal
+/// socket address), so it is checked as a bare `host:port` by the crate that
+/// owns the SRT authority syntax, [`srt_runtime::SrtUrl::parse_endpoint`]. See
+/// [`InputSpec::Srt`]'s `remote` doc (`"remote-host:9000"`).
 fn validate_host_port(addr: &str) -> Result<()> {
-    let field = ConfigField::RoutesInputRemote;
-    let invalid = |reason: String| MultimuxError::ConfigInvalid { field, reason };
-    // Validate the `host:port` shape through the `url` crate (a throwaway
-    // `srt://` prefix makes `addr` the authority), so a hostname, a bracketed
-    // IPv6 literal, and the 0..=65535 port range are all checked by the
-    // parser rather than by a hand `rsplit_once(':')`. `SrtSocket::connect`
-    // resolves a hostname via `ToSocketAddrs`, so a non-IP host is allowed —
-    // this is a shape check, not a bind-address parse.
-    //
-    // `url` is LOOSER than the old `rsplit_once(':')` + `u16` parse: it accepts
-    // a path/query/fragment after the port (`host:9000/path`), a userinfo
-    // prefix (`user@host:9000`), and a trailing `/`. Reject all of those
-    // explicitly so the accepted set matches the old strict check (a bare
-    // `host:port`), and no silently-dropped tail reaches `SrtSocket::connect`.
-    let Ok(url) = url::Url::parse(&format!("srt://{addr}")) else {
-        return Err(invalid(format!(
-            "bad host:port {addr:?}: not a valid host[:port]"
-        )));
-    };
-    if url.host().is_none() {
-        return Err(invalid(format!("bad host:port {addr:?}: empty host")));
-    }
-    if !url.username().is_empty() || url.password().is_some() {
-        return Err(invalid(format!(
-            "bad host:port {addr:?}: must be a bare host:port (no userinfo)"
-        )));
-    }
-    // `Url::path()` is "" (or "/" for a special scheme) for an authority-only
-    // URL; anything longer is a path the old `rsplit_once(':')`+`u16` parse
-    // would have rejected. `addr` is also checked literally, since `url`
-    // normalises some tails away (a trailing `/`).
-    if !matches!(url.path(), "" | "/") || addr.contains(['/', '?', '#']) {
-        return Err(invalid(format!(
-            "bad host:port {addr:?}: must be a bare host:port (no path/query/fragment)"
-        )));
-    }
-    match url.port() {
-        Some(_) => Ok(()),
-        None => Err(invalid(format!(
-            "bad host:port {addr:?}: missing \":port\""
-        ))),
-    }
+    srt_runtime::SrtUrl::parse_endpoint(addr)
+        .map(|_| ())
+        .map_err(|rejection| MultimuxError::ConfigInvalid {
+            field: ConfigField::RoutesInputRemote,
+            reason: format!("bad host:port {addr:?}: {rejection}"),
+        })
 }
 
 /// A multicast group must parse as an IP address and actually be multicast
