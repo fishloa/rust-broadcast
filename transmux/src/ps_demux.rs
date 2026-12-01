@@ -102,7 +102,7 @@ use broadcast_bitstream::ac3_syncframe::{
     AC3_SAMPLES_PER_SYNCFRAME, AC3_SYNCWORD_WIRE_BYTES, Ac3SyncframeInfo,
 };
 use broadcast_bitstream::annexb::iter_annexb_nals;
-use broadcast_bitstream::au::{AccessUnitSplitter, first_nal_start};
+use broadcast_bitstream::au::AccessUnitSplitter;
 use broadcast_bitstream::h262::{PICTURE_START_CODE_BYTE, mpeg2_is_sync};
 use broadcast_bitstream::nal::{AVC_NAL_IDR, AVC_NAL_PPS, AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec};
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
@@ -1591,8 +1591,6 @@ struct H264State {
     /// The caller's [`PsDemuxLimits::max_unit_bytes`].
     max_unit_bytes: usize,
     cursor: Option<u64>,
-    /// Bytes from the ES start kept until the first start code is found.
-    pre_scan: Vec<u8>,
     /// Access units completed before the splitter was restarted, with their
     /// offsets.
     carried: VecDeque<(u64, Vec<u8>)>,
@@ -1606,7 +1604,6 @@ impl H264State {
             splitter: AccessUnitSplitter::with_max_open_nal_bytes(NalCodec::Avc, max_unit_bytes),
             max_unit_bytes,
             cursor: None,
-            pre_scan: Vec::new(),
             carried: VecDeque::new(),
             findings: broadcast_bitstream::Findings::new(),
         }
@@ -1622,7 +1619,6 @@ impl H264State {
         self.splitter =
             AccessUnitSplitter::with_max_open_nal_bytes(NalCodec::Avc, self.max_unit_bytes);
         self.cursor = Some(offset);
-        self.pre_scan.clear();
     }
 
     /// The splitter refused a unit past the caller's bound: keep the units it
@@ -1641,17 +1637,10 @@ impl H264State {
         let pushed = self.splitter.push(payload);
         self.absorb_findings();
         pushed?;
-        if self.cursor.is_none() {
-            let from = self.pre_scan.len().saturating_sub(START_CODE_PREFIX.len());
-            self.pre_scan.extend_from_slice(payload);
-            if let Some(relative) = first_nal_start(&self.pre_scan[from..]) {
-                let mut offset = from + relative;
-                while offset > 0 && self.pre_scan[offset - 1] == 0 {
-                    offset -= 1;
-                }
-                self.cursor = Some(offset as u64);
-                self.pre_scan.clear();
-            }
+        if self.cursor.is_none()
+            && let Some(first) = self.splitter.first_start_offset()
+        {
+            self.cursor = Some(first as u64);
         }
         Ok(())
     }

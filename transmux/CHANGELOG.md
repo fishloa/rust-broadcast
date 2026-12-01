@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `TsMuxStage::new(psi_interval, held_limit_bytes)`: the most it holds back while the PCR track has produced nothing is the caller's; past it the oldest packets are written without a PCR instead of the hold growing until `finish` (#4361).
 - `SegmentSummaryLog::new()` and the `Default` of `SegmentSummaryLog` and `LogCapacity` are gone: the capacity is always the caller's (`SegmentSummaryLog::with_capacity`), and `LlSegmenter::new` takes the `LogCapacity` of its log (`with_log_capacity` is gone). A windowed log now also drops the period boundaries older than its oldest kept segment (#4359).
 ### Fixed
+- The H.264 Program Stream path held the elementary-stream bytes before the first start code twice (its own scan buffer and the splitter's); it reads the offset from `AccessUnitSplitter::first_start_offset` and holds them once (#4349).
 - A forward-only `MatroskaDemux` discards the bytes of an element the reader skips (`Attachments`, `Tags`, `Void`) as they arrive instead of buffering all of it until the next read position (#4341).
 - `RtpClockOrigin::timestamp_after` reduced the 90 kHz tick count modulo 2^32 only by saturating at `0xFFFF_FFFF`, so an RTP stream open past about 13.3 hours froze its timestamp; it now wraps (#4478).
 - The progressive muxer takes an owned buffer from the writer (`moov`, trailer) as `Bytes` instead of copying it again (#4363).

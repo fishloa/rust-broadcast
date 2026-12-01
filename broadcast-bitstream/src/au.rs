@@ -208,6 +208,8 @@ pub struct AccessUnitSplitter {
     buf: Vec<u8>,
     /// Whether the first start code has been located (leading junk dropped).
     primed: bool,
+    /// Stream offset of the first start code, once located.
+    first_start: Option<usize>,
     /// Start-code scan cursor into `buf` (r04-W3): positions below it have
     /// already been proven not to begin a start code, so a push only walks the
     /// new bytes (plus the last 2, where a split start code can complete).
@@ -237,6 +239,7 @@ impl AccessUnitSplitter {
             max_open_nal_bytes: None,
             buf: Vec::new(),
             primed: false,
+            first_start: None,
             scanned: 0,
             au: Vec::new(),
             au_has_vcl: false,
@@ -266,6 +269,15 @@ impl AccessUnitSplitter {
     pub fn push(&mut self, bytes: &[u8]) -> AuResult<()> {
         self.buf.extend_from_slice(bytes);
         self.drain_complete_nals()
+    }
+
+    /// The offset, from the first byte pushed, of the first start code (with
+    /// its leading zero bytes), or `None` while none has arrived. The bytes
+    /// before it are the splitter's alone: a caller that needs the offset
+    /// asks here instead of keeping its own copy of the prefix.
+    #[must_use]
+    pub fn first_start_offset(&self) -> Option<usize> {
+        self.first_start
     }
 
     /// Pop the next completed access unit, if any.
@@ -315,6 +327,7 @@ impl AccessUnitSplitter {
                         self.findings.push(ParseFinding::access_unit(first));
                     }
                     self.primed = true;
+                    self.first_start = Some(first);
                     self.scanned = 0;
                 }
                 None => {
@@ -494,6 +507,20 @@ mod tests {
 
     /// The cap `transmux`'s program-stream demuxer passes today.
     const TEST_CAP: usize = 64 * 1024 * 1024;
+
+    #[test]
+    fn the_first_start_offset_counts_the_junk_and_the_zero_prefix() {
+        let mut splitter = AccessUnitSplitter::new(NalCodec::Avc);
+        assert_eq!(splitter.first_start_offset(), None);
+        splitter.push(&[0xAA; 5]).expect("junk");
+        assert_eq!(splitter.first_start_offset(), None);
+        splitter.push(&avc_sps()).expect("sps");
+        assert_eq!(splitter.first_start_offset(), Some(5));
+
+        let mut aligned = AccessUnitSplitter::new(NalCodec::Avc);
+        aligned.push(&avc_sps()).expect("sps");
+        assert_eq!(aligned.first_start_offset(), Some(0));
+    }
 
     // Realistic-ish NAL headers. AVC: [type], first RBSP byte encodes
     // first_mb_in_slice (0x80 → ==0). HEVC: [type<<1, layer/tid], then RBSP.
