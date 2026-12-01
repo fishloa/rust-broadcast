@@ -1,0 +1,442 @@
+//! The one decode-order interleave: [`InterleaveStage`] merges the samples
+//! of several tracks by exact decode time, in front of any muxer.
+//!
+//! A muxer that writes one interleaved byte stream (an MPEG-2 TS, an FLV or
+//! RTMP stream, a progressive file read forward) needs its samples in decode
+//! order across tracks, while a demuxer hands them over in source order. This
+//! stage is that merge, and the only one in the workspace: it speaks
+//! [`MuxInput`] on both sides, so it composes in front of a muxer, through
+//! [`MuxChain`](crate::mux_stage::MuxChain) or on its own.
+
+use alloc::collections::{BTreeMap, VecDeque};
+use alloc::vec::Vec;
+use core::num::NonZeroUsize;
+
+use broadcast_core::damage::{Damage, DamageKind, DamageLocation, Severity};
+use broadcast_core::stage::{Instant, Stage};
+use broadcast_core::timescale::{Timescale, cmp_ticks};
+
+use crate::error::{Error, Result};
+use crate::ir::{Sample, TrackId};
+use crate::mux_stage::MuxInput;
+
+const LIMIT_DAMAGE: &str =
+    "interleave hold reached the caller's limit; samples released out of order";
+
+/// What an [`InterleaveStage`] may hold before it releases out of order.
+///
+/// A plain value the caller builds: the library has no default for either
+/// number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InterleaveLimits {
+    /// The most samples held at once.
+    pub max_held_samples: NonZeroUsize,
+    /// The most sample bytes held at once.
+    pub max_held_bytes: NonZeroUsize,
+}
+
+/// How an [`InterleaveStage`] orders one track's own samples.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum InterleaveOrder {
+    /// A track's samples keep the order they arrived in.
+    Arrival,
+    /// A track's held samples are sorted by decode time before release, for a
+    /// demuxer that may hand a track a sample out of decode order.
+    SortedWithinTrack,
+}
+
+impl InterleaveOrder {
+    /// The spec-neutral label of the order.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            InterleaveOrder::Arrival => "arrival",
+            InterleaveOrder::SortedWithinTrack => "sorted within track",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(InterleaveOrder);
+
+#[derive(Debug)]
+struct HeldTrack {
+    track: TrackId,
+    timescale: Timescale,
+    queue: VecDeque<(i64, Sample)>,
+    sorted: BTreeMap<(i64, u64), Sample>,
+    seq: u64,
+    head: Vec<Sample>,
+    running: i64,
+    seen_timed: bool,
+    watermark: Option<i64>,
+}
+
+impl HeldTrack {
+    fn new(track: TrackId, timescale: Timescale) -> Self {
+        Self {
+            track,
+            timescale,
+            queue: VecDeque::new(),
+            sorted: BTreeMap::new(),
+            seq: 0,
+            head: Vec::new(),
+            running: 0,
+            seen_timed: false,
+            watermark: None,
+        }
+    }
+
+    fn enqueue(&mut self, order: InterleaveOrder, key: i64, sample: Sample) {
+        match order {
+            InterleaveOrder::SortedWithinTrack => {
+                self.sorted.insert((key, self.seq), sample);
+                self.seq = self.seq.saturating_add(1);
+            }
+            InterleaveOrder::Arrival => self.queue.push_back((key, sample)),
+        }
+    }
+
+    fn front_key(&self) -> Option<i64> {
+        if let Some((&(key, _), _)) = self.sorted.first_key_value() {
+            return Some(key);
+        }
+        self.queue.front().map(|(key, _)| *key)
+    }
+
+    fn pop(&mut self) -> Option<Sample> {
+        if let Some((_, sample)) = self.sorted.pop_first() {
+            return Some(sample);
+        }
+        self.queue.pop_front().map(|(_, sample)| sample)
+    }
+
+    fn is_queued(&self) -> bool {
+        self.front_key().is_some()
+    }
+
+    fn promote_head(&mut self, order: InterleaveOrder) {
+        let mut key = self.running;
+        for head in core::mem::take(&mut self.head) {
+            let step = duration_ticks(&head);
+            self.enqueue(order, key, head);
+            key = key.saturating_add(step);
+        }
+    }
+
+    fn push(&mut self, order: InterleaveOrder, sample: Sample) {
+        let duration = duration_ticks(&sample);
+        if let Some(dts) = sample.timing.and_then(|timing| timing.dts()) {
+            if !self.seen_timed {
+                self.seen_timed = true;
+                let head_span = self
+                    .head
+                    .iter()
+                    .fold(0i64, |sum, head| sum.saturating_add(duration_ticks(head)));
+                let mut key = dts.saturating_sub(head_span);
+                for head in core::mem::take(&mut self.head) {
+                    let step = duration_ticks(&head);
+                    self.enqueue(order, key, head);
+                    key = key.saturating_add(step);
+                }
+            }
+            self.running = dts.saturating_add(duration);
+            self.watermark = Some(self.running);
+            self.enqueue(order, dts, sample);
+        } else if sample.timing.is_none() {
+            let key = self.running;
+            self.enqueue(order, key, sample);
+        } else if self.seen_timed {
+            let key = self.running;
+            self.running = self.running.saturating_add(duration);
+            self.watermark = Some(self.running);
+            self.enqueue(order, key, sample);
+        } else {
+            self.head.push(sample);
+        }
+    }
+}
+
+fn duration_ticks(sample: &Sample) -> i64 {
+    sample
+        .timing
+        .and_then(|timing| timing.duration())
+        .map_or(0, i64::from)
+}
+
+/// A stage that merges the samples of several tracks into decode order.
+///
+/// # Order
+///
+/// Samples leave in ascending decode time. Times compare exactly across track
+/// timescales (a rational comparison, never a rounded unit); equal times
+/// leave in track announcement order, then in arrival order. A sample with no
+/// `dts` placed after the track's timed samples takes the track's running
+/// decode time; one that arrives before the track's first timed sample is held
+/// until that sample fixes where the head plays.
+///
+/// # Release
+///
+/// A held sample is released once no sample still to arrive could precede it:
+/// every other live track either has a sample queued or has been seen past
+/// the candidate's decode time (the end of its last sample).
+///
+/// # Bound
+///
+/// The hold is the caller's ([`InterleaveLimits`]). A track that stays silent
+/// would otherwise stall the merge for ever, so when either limit is reached
+/// the earliest held sample is released out of turn and the event is
+/// reported through [`InterleaveStage::take_damage`]: nothing is dropped and
+/// nothing is held without bound.
+///
+/// [`MuxInput::Discontinuity`], [`MuxInput::Flush`] and
+/// [`MuxInput::TrackRemoved`] release everything held, in order, and then
+/// pass through; [`Stage::finish`] releases everything held.
+#[derive(Debug)]
+pub struct InterleaveStage {
+    limits: InterleaveLimits,
+    order: InterleaveOrder,
+    tracks: Vec<HeldTrack>,
+    held_samples: usize,
+    held_bytes: usize,
+    ready: VecDeque<MuxInput>,
+    degraded: u64,
+    damage: Option<Damage>,
+}
+
+impl InterleaveStage {
+    /// A stage holding at most `limits`, ordering each track by `order`.
+    #[must_use]
+    pub fn new(limits: InterleaveLimits, order: InterleaveOrder) -> Self {
+        Self {
+            limits,
+            order,
+            tracks: Vec::new(),
+            held_samples: 0,
+            held_bytes: 0,
+            ready: VecDeque::new(),
+            degraded: 0,
+            damage: None,
+        }
+    }
+
+    /// The report of samples released out of order since the last call, or
+    /// `None` when the hold never reached a limit.
+    ///
+    /// Reports coalesce: one report covers every degraded release since the
+    /// previous call, names the track of the latest, and its ordinal is the
+    /// running count of degraded releases, so a long silent track costs one
+    /// pending report, not one per sample.
+    pub fn take_damage(&mut self) -> Option<Damage> {
+        self.damage.take()
+    }
+
+    /// The number of samples released out of order, over the stage's life.
+    #[must_use]
+    pub fn degraded_releases(&self) -> u64 {
+        self.degraded
+    }
+
+    /// The samples held right now.
+    #[must_use]
+    pub fn held_samples(&self) -> usize {
+        self.held_samples
+    }
+
+    /// The sample bytes held right now.
+    #[must_use]
+    pub fn held_bytes(&self) -> usize {
+        self.held_bytes
+    }
+
+    fn index_of(&self, track: TrackId) -> Option<usize> {
+        self.tracks.iter().position(|held| held.track == track)
+    }
+
+    fn announce(&mut self, spec: &crate::ir::TrackSpec) {
+        match self.index_of(spec.track_id) {
+            Some(index) => {
+                if self.tracks[index].timescale != spec.timescale {
+                    self.release_all();
+                    self.tracks[index].timescale = spec.timescale;
+                }
+            }
+            None => self
+                .tracks
+                .push(HeldTrack::new(spec.track_id, spec.timescale)),
+        }
+    }
+
+    fn account(&mut self, sample: &Sample, held: bool) {
+        let bytes = sample.data.len();
+        if held {
+            self.held_samples = self.held_samples.saturating_add(1);
+            self.held_bytes = self.held_bytes.saturating_add(bytes);
+        } else {
+            self.held_samples = self.held_samples.saturating_sub(1);
+            self.held_bytes = self.held_bytes.saturating_sub(bytes);
+        }
+    }
+
+    fn earliest(&self) -> Option<usize> {
+        let mut best: Option<(usize, i64, Timescale)> = None;
+        for (index, held) in self.tracks.iter().enumerate() {
+            let Some(key) = held.front_key() else {
+                continue;
+            };
+            let earlier = best.is_none_or(|(_, best_key, best_scale)| {
+                cmp_ticks(key, held.timescale, best_key, best_scale).is_lt()
+            });
+            if earlier {
+                best = Some((index, key, held.timescale));
+            }
+        }
+        best.map(|(index, _, _)| index)
+    }
+
+    fn safe_to_release(&self, candidate: usize) -> bool {
+        let Some(key) = self.tracks[candidate].front_key() else {
+            return false;
+        };
+        let scale = self.tracks[candidate].timescale;
+        self.tracks.iter().enumerate().all(|(index, other)| {
+            if index == candidate || other.is_queued() {
+                return true;
+            }
+            match other.watermark {
+                Some(seen) => match cmp_ticks(seen, other.timescale, key, scale) {
+                    core::cmp::Ordering::Greater => true,
+                    core::cmp::Ordering::Equal => candidate < index,
+                    core::cmp::Ordering::Less => false,
+                },
+                None => false,
+            }
+        })
+    }
+
+    fn release_one(&mut self, index: usize) -> Option<TrackId> {
+        let held = &mut self.tracks[index];
+        let sample = held.pop()?;
+        let track = held.track;
+        self.account(&sample, false);
+        self.ready.push_back(MuxInput::Sample { track, sample });
+        Some(track)
+    }
+
+    fn release_ready(&mut self) {
+        while let Some(index) = self.earliest() {
+            if !self.safe_to_release(index) {
+                return;
+            }
+            if self.release_one(index).is_none() {
+                return;
+            }
+        }
+    }
+
+    fn release_all(&mut self) {
+        let order = self.order;
+        for held in &mut self.tracks {
+            held.promote_head(order);
+        }
+        while let Some(index) = self.earliest() {
+            if self.release_one(index).is_none() {
+                return;
+            }
+        }
+    }
+
+    fn over_limit(&self) -> bool {
+        self.held_samples > self.limits.max_held_samples.get()
+            || self.held_bytes > self.limits.max_held_bytes.get()
+    }
+
+    fn enforce_limits(&mut self) {
+        while self.over_limit() {
+            let order = self.order;
+            let index = match self.earliest() {
+                Some(index) => index,
+                None => {
+                    for held in &mut self.tracks {
+                        held.promote_head(order);
+                    }
+                    match self.earliest() {
+                        Some(index) => index,
+                        None => return,
+                    }
+                }
+            };
+            let Some(track) = self.release_one(index) else {
+                return;
+            };
+            self.degraded = self.degraded.saturating_add(1);
+            self.damage = Some(
+                Damage::new(DamageKind::LimitReached, Severity::Degraded, LIMIT_DAMAGE)
+                    .with_location(
+                        DamageLocation::new()
+                            .with_track(track.value())
+                            .with_ordinal(self.degraded),
+                    ),
+            );
+            self.release_ready();
+        }
+    }
+
+    fn push_sample(&mut self, track: TrackId, sample: Sample) -> Result<()> {
+        let index = self
+            .index_of(track)
+            .ok_or(Error::InterleaveUnannouncedTrack { track })?;
+        self.account(&sample, true);
+        let order = self.order;
+        self.tracks[index].push(order, sample);
+        self.release_ready();
+        self.enforce_limits();
+        Ok(())
+    }
+}
+
+impl Stage for InterleaveStage {
+    type In<'a> = MuxInput;
+    type Out = MuxInput;
+    type Error = Error;
+
+    fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
+        match input {
+            MuxInput::Track(spec) => {
+                self.announce(&spec);
+                self.ready.push_back(MuxInput::Track(spec));
+            }
+            MuxInput::Sample { track, sample } => self.push_sample(track, sample)?,
+            MuxInput::TrackRemoved { track } => {
+                self.release_all();
+                if let Some(index) = self.index_of(track) {
+                    self.tracks.remove(index);
+                }
+                self.ready.push_back(MuxInput::TrackRemoved { track });
+            }
+            MuxInput::Discontinuity { track } => {
+                self.release_all();
+                for held in &mut self.tracks {
+                    if track.is_none_or(|named| named == held.track) {
+                        held.watermark = None;
+                    }
+                }
+                self.ready.push_back(MuxInput::Discontinuity { track });
+            }
+            MuxInput::Flush => {
+                self.release_all();
+                self.ready.push_back(MuxInput::Flush);
+            }
+        }
+        Ok(())
+    }
+
+    fn poll(&mut self) -> Option<MuxInput> {
+        self.ready.pop_front()
+    }
+
+    fn finish(&mut self) -> Result<()> {
+        self.release_all();
+        Ok(())
+    }
+}

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `mux_stage::{InterleaveStage, InterleaveLimits, InterleaveOrder}`: merges the samples of several tracks into exact decode order (rational comparison across timescales, ties to announcement order then arrival), releasing a sample once every live track has one queued or has been seen past it, holding at most the caller's `InterleaveLimits` (no default) and reporting a limit as `Damage` (#4423). `TsMuxStage` keeps its packet window, which schedules PCR-only packets rather than interleaving samples.
+
 ### Changed
 
 - The Program Stream demuxer reads the `private_stream_1` substream header through `mpeg_ps::private_stream::PrivateStream1Header`; its own header struct and offset constants are gone. Demuxed output is unchanged (#4421).
@@ -18,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `mux_stage::InterleaveStage` is the one sample interleave (#4423). `cli::Reorder` and `CliError::InterleaveBufferFull` are deleted: the CLI puts the stage in front of its muxer and holds 65,536 samples and 16 MiB as its own limits; when a limit is reached the earliest held sample is released out of order and reported through `take_damage`/`degraded_releases` (the CLI prints one warning at the end) instead of failing the run. `FlvMuxStage` and `RtmpMuxStage` no longer reorder: they write samples in the order they are fed, so input must already be in decode order across tracks (put an `InterleaveStage` in front); `MuxInput::Flush` is a no-op for them. `Error::InterleaveUnannouncedTrack` is added.
+- The optional `motion-imagery-metadata` feature stays out of this release (#4266); the feature returns after it.
 - `SpliceTrack::samples` (a `Vec<SpliceSample>`, about 40 bytes a sample) is replaced by a run-length index: `sample_count`, `sample`, `first_sample`, `last_sample`, `samples()` (regenerated), `duration_before`, `index_at_duration` and `run_count`. A constant-rate track is one run and a video track about two runs per sync sample, so two million samples hold about 4 MB live instead of 134 MB. A sample's `pts` is `None` where the index cannot state it exactly (a video track keeps it at the first sample of each run, which includes every sync sample, the only place the planner reads it); plans are unchanged (#4360).
 - The CLI core streams (#4354): `cli::Emit` (the output sink), `cli::run_seekable`, `cli::run_forward` and `cli::run_seekable_with(reader, container, total_len, opts, emit, transform, hold_limit)` are public; the whole-input, whole-output `cli::run_bytes`, `cli::run_bytes_with` and `cli::Output` are deleted and live on as test bridges in `test-harness` (`cli_run`). A `bounded_input` guard bans the names from production source.
 - `TsDemuxLimits::new` takes a fifth argument, `max_degraded_events`, and `StreamingTsDemux::with_max_degraded_events` is deleted: the cap on queued `InputDegraded` events is a required field, never unbounded (#4378). The `transmux` binary and `media-doctor` hold 1,048,576.

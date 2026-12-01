@@ -142,6 +142,14 @@ pub enum Error {
         track: TrackId,
     },
 
+    /// An [`InterleaveStage`](crate::mux_stage::InterleaveStage) was fed a
+    /// sample of a track it was never told about.
+    #[error("interleave: no track announcement for track {track}")]
+    InterleaveUnannouncedTrack {
+        /// The unannounced track.
+        track: TrackId,
+    },
+
     /// A [`MuxChain`](crate::mux_stage::MuxChain) held more sample bytes than
     /// its caller's cap while it waited for a transform to settle the track
     /// set. Raise the cap with

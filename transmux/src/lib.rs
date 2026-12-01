@@ -191,6 +191,7 @@ pub mod flv;
 #[cfg(feature = "flv")]
 pub mod flv_stream;
 pub mod interlace;
+mod interleave;
 pub mod ir;
 pub mod live_join;
 pub mod ll_dash;
