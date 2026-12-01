@@ -10,11 +10,9 @@
 //! thread's live bytes over [`BUDGET`] returns null, so a regression aborts
 //! here instead of swapping the machine.
 //!
-//! The generator is soak-gated: writing and re-reading a gigabyte takes far
-//! longer than a normal unit-test budget, so it runs under
-//! `RUST_BROADCAST_SOAK=1` (the nightly workflow) and reports its skip loudly
-//! otherwise. `RUST_BROADCAST_TS_REMUX_BYTES` overrides the size for a quick
-//! local run.
+//! The gigabyte run is soak-gated (`RUST_BROADCAST_SOAK=1`, the nightly
+//! workflow); otherwise a 128 MiB file, eight times the budget, runs.
+//! `RUST_BROADCAST_TS_REMUX_BYTES` overrides the size for a local run.
 #![cfg(feature = "std")]
 
 use std::io::Read;
@@ -37,8 +35,12 @@ const BUDGET: usize = 16 << 20;
 #[global_allocator]
 static ALLOC: ThreadCapped<BUDGET> = ThreadCapped::new();
 
-/// Default remux size: one gibibyte.
-const DEFAULT_REMUX_BYTES: u64 = 1 << 30;
+/// Soak remux size: one gibibyte.
+const SOAK_REMUX_BYTES: u64 = 1 << 30;
+
+/// Normal-CI remux size: eight times the budget, so a whole-input or
+/// whole-output regression still aborts.
+const SHORT_REMUX_BYTES: u64 = 128 << 20;
 
 /// Read-buffer size: one mebibyte, small enough that the input is never held
 /// and large enough that the loop is not syscall-bound.
@@ -48,20 +50,15 @@ fn remux_bytes() -> u64 {
     std::env::var("RUST_BROADCAST_TS_REMUX_BYTES")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(DEFAULT_REMUX_BYTES)
+        .unwrap_or(if std::env::var_os("RUST_BROADCAST_SOAK").is_some() {
+            SOAK_REMUX_BYTES
+        } else {
+            SHORT_REMUX_BYTES
+        })
 }
 
 #[test]
 fn a_one_gib_ts_remux_holds_one_window_not_the_stream() {
-    if std::env::var_os("RUST_BROADCAST_SOAK").is_none()
-        && std::env::var_os("RUST_BROADCAST_TS_REMUX_BYTES").is_none()
-    {
-        eprintln!(
-            "SKIP a_one_gib_ts_remux_holds_one_window_not_the_stream: set \
-             RUST_BROADCAST_SOAK=1 (or RUST_BROADCAST_TS_REMUX_BYTES=<n>) to run"
-        );
-        return;
-    }
     let dir = std::env::temp_dir().join(format!("transmux-ts-remux-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create scratch dir");
     let path = dir.join("big.ts");

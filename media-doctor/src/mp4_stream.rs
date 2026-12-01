@@ -7,7 +7,7 @@
 //! sample-entry warnings can be checked.
 
 use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Seek, SeekFrom};
 
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig};
 
@@ -54,23 +54,11 @@ fn is_moov_box(bytes: &[u8]) -> bool {
         && bytes[4..8] == isobmff::init_segment::MOOV[..]
 }
 
-/// Read exactly `len` bytes at `offset`, fewer only at end of file.
+/// Read up to `len` bytes at `offset`, fewer only at end of file; the buffer
+/// grows with the bytes delivered, never to the demanded `len`.
 pub(crate) fn read_range(file: &mut File, offset: u64, len: usize) -> io::Result<Vec<u8>> {
     file.seek(SeekFrom::Start(offset))?;
-    let mut buffer = vec![0u8; len];
-    let filled = read_full(file, &mut buffer)?;
-    buffer.truncate(filled);
+    let mut buffer = Vec::new();
+    isobmff::driver::read_up_to(file, &mut buffer, len)?;
     Ok(buffer)
-}
-
-fn read_full(file: &mut File, buffer: &mut [u8]) -> io::Result<usize> {
-    let mut filled = 0usize;
-    while filled < buffer.len() {
-        let read = file.read(&mut buffer[filled..])?;
-        if read == 0 {
-            break;
-        }
-        filled += read;
-    }
-    Ok(filled)
 }

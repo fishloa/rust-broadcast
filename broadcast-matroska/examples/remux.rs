@@ -5,6 +5,7 @@
 //! cargo run -p broadcast-matroska --example remux -- fixtures/mkv/vp9-opus.webm out.mkv
 //! ```
 
+use bytes::Bytes;
 use std::fs::File;
 use std::io::{Seek, SeekFrom, Write as _};
 use std::process::{Command, ExitCode};
@@ -124,7 +125,7 @@ fn run(input: &str, output: &str) -> Result<(), Box<dyn std::error::Error>> {
             block.timestamp,
             block.duration,
             BlockFlags::new(block.keyframe, block.discardable, block.invisible),
-            &data,
+            Bytes::from(data),
         )?;
         end = apply(writes, &mut file, end)?;
     }
