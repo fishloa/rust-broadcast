@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Added
 
+- `codec_config_ext::hevc_config_from_sps_pps_vps`: the `hvcC` builder beside `avc_config_from_sps_pps` (profile/tier/level, chroma format and bit depths from the SPS; VPS, PPS and declarative prefix-SEI arrays), for the demuxers that built it by hand (#4416).
 - `au::AccessUnitSplitter::first_start_offset`: the offset of the first start code, so a caller does not keep its own copy of the bytes before it (#4349).
 
 ### Changed

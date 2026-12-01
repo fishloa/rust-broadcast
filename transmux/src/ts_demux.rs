@@ -276,9 +276,7 @@ use broadcast_bitstream::ac3_syncframe::{
     AC3_SAMPLES_PER_SYNCFRAME, Ac3SyncframeInfo, EAC3_STRMTYP_DEPENDENT, Ec3SyncframeInfo,
     ec3_specific_box_from_syncframes,
 };
-use broadcast_bitstream::annexb::{
-    NAL_LENGTH_SIZE_MINUS_ONE, annexb_to_length_prefixed, iter_annexb_nals,
-};
+use broadcast_bitstream::annexb::{annexb_to_length_prefixed, iter_annexb_nals};
 use broadcast_bitstream::dts_core::DtsCoreFrameInfo;
 use broadcast_bitstream::frame::split_frames_with_tail;
 use broadcast_bitstream::frame::{
@@ -292,14 +290,12 @@ use broadcast_bitstream::nal::{
 };
 use broadcast_core::wire::be_u16;
 use dvb_si::descriptors::dovi_video_stream::DoviVideoStreamDescriptor;
-use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
-use isobmff::hevc_config::{HEVCConfigurationBox, HEVCDecoderConfigurationRecord};
 use isobmff::mp4esds::{
     DecoderConfigDescriptor, DecoderSpecificInfo, ESDescriptor, EsdsBox, OTI_MPEG1_AUDIO,
     OTI_MPEG2_AUDIO, OTI_MPEG4_AUDIO, SLConfigDescriptor, STREAM_TYPE_AUDIO,
 };
 use isobmff::mpegh::MHADecoderConfigurationRecord;
-use isobmff::nalu_types::{AvcPps, AvcSps, HevcNalArray, HevcNalUnit};
+use isobmff::nalu_types::{AvcPps, AvcSps};
 
 // ── PSI constants (ISO/IEC 13818-1 §2.4.4) ──────────────────────────────────
 
@@ -485,18 +481,6 @@ const H265_NAL_VPS: u8 = 32;
 const H265_NAL_SPS: u8 = 33;
 /// H.265 `nal_unit_type` for PPS (`PPS_NUT`) — ITU-T H.265 Table 7-1 (type 34).
 const H265_NAL_PPS: u8 = 34;
-/// `configurationVersion` for an `hvcC` record (ISO/IEC 14496-15:2017 §8.3.3.1.1).
-const HVCC_CONFIGURATION_VERSION: u8 = 1;
-/// `constantFrameRate = 0` (not-constant / unspecified) — §8.3.3.1.2.
-const HVCC_CONSTANT_FRAME_RATE_UNSPEC: u8 = 0;
-/// `numTemporalLayers = 1` when unknown from the ES (single temporal layer).
-const HVCC_NUM_TEMPORAL_LAYERS: u8 = 1;
-/// `parallelismType = 0` (mixed/unknown) — §8.3.3.1.2.
-const HVCC_PARALLELISM_TYPE_UNKNOWN: u8 = 0;
-/// `avgFrameRate = 0` (unspecified) — §8.3.3.1.2.
-const HVCC_AVG_FRAME_RATE_UNSPEC: u16 = 0;
-/// `min_spatial_segmentation_idc = 0` (no constraint) — §8.3.3.1.2.
-const HVCC_MIN_SPATIAL_SEGMENTATION_UNSPEC: u16 = 0;
 
 /// `esds` `objectTypeIndication` for MPEG-2 Main Visual (ISO/IEC 14496-1 Table 5).
 /// `pub(crate)`: also used by `ps_demux` (C6, #1009) to build the same `esds`.
@@ -589,20 +573,6 @@ const FRAME_PERIOD_WINDOW: usize = 5;
 
 /// Divisor that indexes the middle element of a sorted window.
 const MEDIAN_INDEX_DIVISOR: usize = 2;
-
-// ── AVC SPS config offsets (ISO/IEC 14496-15:2017 §5.3.3.1) ────────────────
-
-/// Offset of `constraint_set0..5_flag` + the 2 reserved bits in an SPS NAL
-/// unit, after the 1-byte NAL header and `profile_idc`.
-pub(crate) const AVC_SPS_CONSTRAINT_FLAGS_OFFSET: usize = 2;
-/// Offset of `level_idc` in an SPS NAL unit.
-pub(crate) const AVC_SPS_LEVEL_IDC_OFFSET: usize = 3;
-/// Shortest SPS that carries `profile_idc`, the constraint flags and
-/// `level_idc`: the NAL header plus three bytes.
-pub(crate) const AVC_SPS_CONFIG_MIN_LEN: usize = 4;
-/// `avcC`/`hvcC` store `bit_depth_{luma,chroma}_minus8`; an SPS decode returns
-/// the absolute depth, which is eight more than the wire field.
-const BIT_DEPTH_MINUS8_BASE: u8 = 8;
 
 /// Codec class recovered from a PMT `stream_type` (used to pick the sample /
 /// config-recovery path). Data-carrying dispatch discriminant, not a spec label
@@ -3302,9 +3272,6 @@ fn finalize_probe(
                 }
             }
             let (sps_bytes, pps_bytes) = (sps.as_ref()?, pps.as_ref()?);
-            if sps_bytes.len() < AVC_SPS_CONFIG_MIN_LEN {
-                return None;
-            }
             // Coded dimensions + high-profile chroma/bit-depth from the SPS
             // (ISO/IEC 14496-10 §7.3.2.1.1) — the TS in-band parameter set
             // carries them (0/None if undecodable).
@@ -3318,36 +3285,14 @@ fn finalize_probe(
                     )
                 })
                 .unwrap_or((0, 0));
-            // The avcC high-profile extension (chroma_format_idc + bit depths)
-            // exists only for the High-family profiles that carry it
-            // (ISO/IEC 14496-15:2017 §5.3.3.1). Populate it from the SPS for those —
-            // previously hardcoded None, so a High 10/4:2:2/4:4:4 TS lost its
-            // chroma/bit-depth in the recovered avcC (#563 flagged; #582 owns
-            // this file). Gate matches the serializer's emission set via the
-            // shared `sps::is_high_profile` source of truth.
-            let ext = info
-                .as_ref()
-                .filter(|i| broadcast_bitstream::sps::is_high_profile(i.profile_idc()));
-            let record = AVCDecoderConfigurationRecord {
-                configuration_version: 1,
-                // profile_idc / constraint_flags / level_idc live at SPS bytes
-                // 1..=3 (after the 1-byte NAL header) — ISO/IEC 14496-15:2017 §5.3.3.1.
-                profile_indication: sps_bytes[1],
-                profile_compatibility: sps_bytes[AVC_SPS_CONSTRAINT_FLAGS_OFFSET],
-                level_indication: sps_bytes[AVC_SPS_LEVEL_IDC_OFFSET],
-                length_size_minus_one: NAL_LENGTH_SIZE_MINUS_ONE,
-                sps: alloc::vec![AvcSps(sps_bytes.clone())],
-                pps: alloc::vec![AvcPps(pps_bytes.clone())],
-                chroma_format: ext.map(|i| i.chroma_format_idc()),
-                bit_depth_luma_minus8: ext
-                    .map(|i| i.bit_depth_luma().saturating_sub(BIT_DEPTH_MINUS8_BASE)),
-                bit_depth_chroma_minus8: ext
-                    .map(|i| i.bit_depth_chroma().saturating_sub(BIT_DEPTH_MINUS8_BASE)),
-                sps_ext: alloc::vec![],
-            };
+            let config = broadcast_bitstream::codec_config_ext::avc_config_from_sps_pps(
+                alloc::vec![AvcSps(sps_bytes.clone())],
+                alloc::vec![AvcPps(pps_bytes.clone())],
+            )
+            .ok()?;
             Some((
                 CodecConfig::Avc {
-                    config: AVCConfigurationBox::new(record),
+                    config,
                     width,
                     height,
                 },
@@ -3415,61 +3360,16 @@ fn finalize_probe(
             let width = info.width().min(u16::MAX as u32) as u16;
             let height = info.height().min(u16::MAX as u32) as u16;
 
-            let mut arrays: Vec<HevcNalArray> = Vec::new();
-            if let Some(vps_nal) = vps.clone() {
-                arrays.push(HevcNalArray::new(
-                    true,
-                    H265_NAL_VPS,
-                    alloc::vec![HevcNalUnit::new(vps_nal)],
-                ));
-            }
-            arrays.push(HevcNalArray::new(
-                true,
-                H265_NAL_SPS,
-                alloc::vec![HevcNalUnit::new(sps_bytes.clone())],
-            ));
-            if let Some(pps_nal) = pps.clone() {
-                arrays.push(HevcNalArray::new(
-                    true,
-                    H265_NAL_PPS,
-                    alloc::vec![HevcNalUnit::new(pps_nal)],
-                ));
-            }
-            if !hdr_sei.is_empty() {
-                arrays.push(HevcNalArray::new(
-                    false,
-                    HEVC_PREFIX_SEI_NUT,
-                    hdr_sei.iter().cloned().map(HevcNalUnit::new).collect(),
-                ));
-            }
-            let record = HEVCDecoderConfigurationRecord {
-                configuration_version: HVCC_CONFIGURATION_VERSION,
-                general_profile_space: info.general_profile_space(),
-                general_tier_flag: info.general_tier_flag(),
-                general_profile_idc: info.general_profile_idc(),
-                general_profile_compatibility_flags: info.general_profile_compatibility_flags(),
-                general_constraint_indicator_flags: info.general_constraint_indicator_flags(),
-                general_level_idc: info.general_level_idc(),
-                min_spatial_segmentation_idc: HVCC_MIN_SPATIAL_SEGMENTATION_UNSPEC,
-                parallelism_type: HVCC_PARALLELISM_TYPE_UNKNOWN,
-                chroma_format_idc: info.chroma_format_idc(),
-                // hvcC stores bit_depth_{luma,chroma}_minus8; the SPS decode
-                // returns the absolute bit depth (minus8 + 8), so subtract 8
-                // back out (saturating — an ES reporting < 8 would be malformed).
-                bit_depth_luma_minus8: info.bit_depth_luma().saturating_sub(BIT_DEPTH_MINUS8_BASE),
-                bit_depth_chroma_minus8: info
-                    .bit_depth_chroma()
-                    .saturating_sub(BIT_DEPTH_MINUS8_BASE),
-                avg_frame_rate: HVCC_AVG_FRAME_RATE_UNSPEC,
-                constant_frame_rate: HVCC_CONSTANT_FRAME_RATE_UNSPEC,
-                num_temporal_layers: HVCC_NUM_TEMPORAL_LAYERS,
-                temporal_id_nested: false,
-                length_size_minus_one: NAL_LENGTH_SIZE_MINUS_ONE,
-                arrays,
-            };
+            let config = broadcast_bitstream::codec_config_ext::hevc_config_from_sps_pps_vps(
+                vps.clone(),
+                sps_bytes.clone(),
+                pps.clone(),
+                hdr_sei.to_vec(),
+            )
+            .ok()?;
             Some((
                 CodecConfig::Hevc {
-                    config: HEVCConfigurationBox::new(record),
+                    config,
                     width,
                     height,
                 },

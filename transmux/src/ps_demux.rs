@@ -94,9 +94,6 @@ use crate::ir::{
 use crate::mpeg2_display::Mpeg2DisplayTracker;
 use crate::nal_params::{ParamKind, parameter_set_is_valid};
 use crate::pipeline::CodecConfig;
-use crate::ts_demux::{
-    AVC_SPS_CONFIG_MIN_LEN, AVC_SPS_CONSTRAINT_FLAGS_OFFSET, AVC_SPS_LEVEL_IDC_OFFSET,
-};
 use broadcast_bitstream::Mpeg2SeqHeader;
 use broadcast_bitstream::ac3_syncframe::{
     AC3_SAMPLES_PER_SYNCFRAME, AC3_SYNCWORD_WIRE_BYTES, Ac3SyncframeInfo,
@@ -106,7 +103,7 @@ use broadcast_bitstream::au::AccessUnitSplitter;
 use broadcast_bitstream::h262::{PICTURE_START_CODE_BYTE, mpeg2_is_sync};
 use broadcast_bitstream::nal::{AVC_NAL_IDR, AVC_NAL_PPS, AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec};
 use broadcast_common::modular::Unwrapper;
-use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
+use isobmff::avc_config::AVCConfigurationBox;
 use isobmff::nalu_types::{AvcPps, AvcSps};
 
 // -- stream_id -> codec (ISO/IEC 13818-1 Table 2-22) --------------------------
@@ -1376,23 +1373,11 @@ impl VideoTiming {
     fn avc_config(&self) -> Option<AVCConfigurationBox> {
         let sps = self.sps.as_ref()?;
         let pps = self.pps.as_ref()?;
-        if sps.len() < AVC_SPS_CONFIG_MIN_LEN {
-            return None;
-        }
-        let record = AVCDecoderConfigurationRecord {
-            configuration_version: 1,
-            profile_indication: sps[1],
-            profile_compatibility: sps[AVC_SPS_CONSTRAINT_FLAGS_OFFSET],
-            level_indication: sps[AVC_SPS_LEVEL_IDC_OFFSET],
-            length_size_minus_one: broadcast_bitstream::annexb::NAL_LENGTH_SIZE_MINUS_ONE,
-            sps: alloc::vec![AvcSps(sps.clone())],
-            pps: alloc::vec![AvcPps(pps.clone())],
-            chroma_format: None,
-            bit_depth_luma_minus8: None,
-            bit_depth_chroma_minus8: None,
-            sps_ext: alloc::vec::Vec::new(),
-        };
-        Some(AVCConfigurationBox::new(record))
+        broadcast_bitstream::codec_config_ext::avc_config_from_sps_pps(
+            alloc::vec![AvcSps(sps.clone())],
+            alloc::vec![AvcPps(pps.clone())],
+        )
+        .ok()
     }
 
     /// Derive the constant frame duration from the first two stamped access
