@@ -102,7 +102,7 @@ const STATUS_TOO_EARLY: http::StatusCode = http::StatusCode::TOO_EARLY;
 pub(super) fn status_of(failure: Failure) -> Option<http::StatusCode> {
     match failure {
         Failure::Status(s) => http::StatusCode::from_u16(s).ok(),
-        Failure::Transport | Failure::Timeout | Failure::TooLarge => None,
+        _ => None,
     }
 }
 
@@ -113,8 +113,8 @@ pub(super) fn failure_kind(failure: Failure) -> FailureKind {
         }
         Failure::Status(s) if s == STATUS_TOO_EARLY.as_u16() => FailureKind::TooEarly,
         Failure::Status(_) => FailureKind::Server,
-        Failure::Transport | Failure::Timeout => FailureKind::Transport,
         Failure::TooLarge => FailureKind::Invalid,
+        _ => FailureKind::Transport,
     }
 }
 

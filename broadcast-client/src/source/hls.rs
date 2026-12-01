@@ -1173,7 +1173,7 @@ fn skipped_kind(track_id: Option<u32>, fourcc: String) -> ErrorKind {
 fn status_of(failure: Failure) -> Option<StatusCode> {
     match failure {
         Failure::Status(code) => StatusCode::from_u16(code).ok(),
-        Failure::Transport | Failure::Timeout | Failure::TooLarge => None,
+        _ => None,
     }
 }
 

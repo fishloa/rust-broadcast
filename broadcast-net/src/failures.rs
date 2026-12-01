@@ -8,6 +8,7 @@ use alloc::collections::BTreeMap;
 /// How a fetch failed, as the caller observed it. The one observation the
 /// pull-client engines take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Failure {
     /// The server answered with this HTTP status (an error status, or a
     /// success status the caller could not use).
@@ -19,6 +20,21 @@ pub enum Failure {
     /// The body exceeded the caller's size cap.
     TooLarge,
 }
+
+impl Failure {
+    /// The failure's label.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Failure::Status(_) => "status",
+            Failure::Transport => "transport",
+            Failure::Timeout => "timeout",
+            Failure::TooLarge => "too large",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(Failure);
 
 /// The consecutive failures recorded for one resource and the status of the
 /// latest one.

@@ -114,6 +114,19 @@ pub enum FailedFetch {
     Resource(ResourceId),
 }
 
+impl FailedFetch {
+    /// The fetch's label.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            FailedFetch::Playlist => "playlist",
+            FailedFetch::Resource(_) => "resource",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(FailedFetch);
+
 /// What the caller does after an [`HlsClient::on_failure`] report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -144,12 +157,26 @@ pub enum FailureVerdict {
 const STATUS_NOT_FOUND: u16 = 404;
 const STATUS_GONE: u16 = 410;
 
+impl FailureVerdict {
+    /// The verdict's label.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            FailureVerdict::Retry { .. } => "retry",
+            FailureVerdict::GiveUp { .. } => "give up",
+            FailureVerdict::Skipped { .. } => "skipped",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(FailureVerdict);
+
 fn skip_reason(failure: Failure) -> SkipReason {
     match failure {
         Failure::Status(STATUS_NOT_FOUND) => SkipReason::NotFound,
         Failure::Status(STATUS_GONE) => SkipReason::Gone,
         Failure::Timeout => SkipReason::TimedOut,
-        Failure::Status(_) | Failure::Transport | Failure::TooLarge => SkipReason::Unusable,
+        _ => SkipReason::Unusable,
     }
 }
 
