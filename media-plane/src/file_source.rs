@@ -251,13 +251,6 @@ pub fn select_demuxer(
     }
 }
 
-/// Largest prefix read to identify a playout file: 4 MiB.
-///
-/// A container probe needs a sync-stride lattice and a frame-length chain, not
-/// the whole stream; 4 MiB covers every format this reader plays, while a
-/// file that cannot be settled within it is reported rather than read whole.
-pub const PROBE_PREFIX_MAX: usize = 4 << 20;
-
 /// One step of the bounded-prefix probe loop, returned by [`probe_prefix`].
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -287,14 +280,19 @@ broadcast_core::impl_spec_display!(ProbeStep);
 ///
 /// `prefix` is the file's first `prefix.len()` bytes and `file_len` its total
 /// length. The caller starts from [`container_probe::DEFAULT_BUDGET`] bytes and
-/// follows each [`ProbeStep::NeedPrefix`] until the demuxer is identified, the
-/// [`PROBE_PREFIX_MAX`] cap is reached, or the file itself is exhausted.
+/// follows each [`ProbeStep::NeedPrefix`] until the demuxer is identified,
+/// `max_prefix` (the caller's cap on how much of a file it reads to identify
+/// it) is reached, or the file itself is exhausted.
 ///
 /// # Errors
 /// [`FileReaderError::AmbiguousProbe`] for a near-tie, [`FileReaderError::FileTooShortToIdentify`]
 /// when `Insufficient` persists at the cap, [`FileReaderError::UnknownProbe`]
 /// for any other verdict, and whatever [`select_demuxer`] rejects.
-pub fn probe_prefix(prefix: &[u8], file_len: u64) -> Result<ProbeStep, FileReaderError> {
+pub fn probe_prefix(
+    prefix: &[u8],
+    file_len: u64,
+    max_prefix: usize,
+) -> Result<ProbeStep, FileReaderError> {
     match container_probe::probe_with_budget(prefix, prefix.len()) {
         Probe::Identified { format, detail, .. } => {
             Ok(ProbeStep::Identified(select_demuxer(format, detail)?))
@@ -308,7 +306,7 @@ pub fn probe_prefix(prefix: &[u8], file_len: u64) -> Result<ProbeStep, FileReade
         Probe::Insufficient { need_at_least, .. } => {
             let limit = usize::try_from(file_len)
                 .unwrap_or(usize::MAX)
-                .min(PROBE_PREFIX_MAX);
+                .min(max_prefix);
             if prefix.len() >= limit {
                 return Err(FileReaderError::FileTooShortToIdentify {
                     need_at_least,

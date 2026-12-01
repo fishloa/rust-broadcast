@@ -94,7 +94,7 @@ use broadcast_common::Stage as _;
 use broadcast_common::stage::Timestamp;
 use container_probe::DEFAULT_BUDGET;
 use media_plane::file_source::{
-    DemuxerKind, FILE_TIMED_RING, FileReaderError, PROBE_PREFIX_MAX, ProbeStep, probe_prefix,
+    DemuxerKind, FILE_TIMED_RING, FileReaderError, ProbeStep, probe_prefix,
 };
 use media_plane::file_stream::{
     FileDemand, FileInput, FileStreamLimits, StreamContainer, StreamingFileSession,
@@ -453,7 +453,7 @@ async fn probe_from_prefix(
     let mut want = limit.min(DEFAULT_BUDGET);
     loop {
         fill_prefix(path, file, &mut prefix, want).await?;
-        match probe_prefix(&prefix, len)? {
+        match probe_prefix(&prefix, len, PROBE_PREFIX_MAX)? {
             ProbeStep::Identified(demuxer) => return Ok(demuxer),
             ProbeStep::NeedPrefix { prefix_len } => {
                 want = prefix_len.min(PROBE_PREFIX_MAX);
@@ -497,6 +497,10 @@ async fn read_chunk(
 }
 
 const BYTES_PER_MIB: usize = 1 << 20;
+
+/// Most of a file read to identify its container: 4 MiB. A file that cannot be
+/// settled within it is reported rather than read whole.
+const PROBE_PREFIX_MAX: usize = 4 * BYTES_PER_MIB;
 
 /// Demuxed sample bytes a file route holds ahead of its pacing clock: 8 MiB.
 const FILE_MAX_QUEUED_BYTES: usize = 8 * BYTES_PER_MIB;
