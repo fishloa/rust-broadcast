@@ -10,15 +10,15 @@
 
 - `Config::new(max_tracked_si_keys)` and `ConformanceMonitor::new(max_tracked_si_keys)` take the caller's bound (a `NonZeroUsize`); `Config::default()`, `ConformanceMonitor::default()` and the unlimited default are gone (#4365).
 
-- `rules::pcr_discontinuity_exceeds` is gone; the monitor and every other caller use `mpeg_ts::pcr::pcr_step_exceeds` (#4541).
+- `rules::pcr_discontinuity_exceeds` (added and removed within this release) is not part of the API; the monitor and every other caller use `mpeg_ts::pcr::pcr_step_exceeds` (#4541).
 
 - The wire-format contract types now come from `broadcast-core`.
 
 ### Added
 
-- `rules::pcr_discontinuity_exceeds(previous, current, limit)`, the indicator 2.3b predicate the monitor now calls (#4407).
-
-- `Config::max_tracked_si_keys` (default `usize::MAX`, no bound) caps the SI minimum-gap timers (oldest evicted) and the EIT P/F sub-tables paired for 3.6.c; the fixed 1024 EIT constant is gone (#4365).
+- `Config::max_tracked_si_keys`, a required `NonZeroUsize` with no default, caps the SI minimum-gap timers (oldest evicted) and the EIT P/F sub-tables paired for 3.6.c; the fixed 1024 EIT constant is gone (#4365).
+- `rules`: the per-indicator rule trackers of ETSI TR 101 290 v1.4.1 Tables 5.0a and 5.0b, so one function owns each clause for the monitor and for callers that already hold the structured field: `sync_byte_error` (1.2), `ContinuityCounterTracker` with `CcObservation` and `CcVerdict` (1.4), `PcrDiscontinuity` with `pcr_discontinuity` (2.3b) and `PtsRepetitionTracker` with `PtsBaseline` and `DecodeStamp` (2.5), and the constants `SYNC_BYTE`, `PTS_WRAP`, `PCR_DISCONTINUITY_LIMIT` and `PTS_REPETITION_LIMIT`. `ts-fix` calls these directly instead of keeping its own copies (#4239, #4278).
+- `repetition`: `RepetitionTable` (`#[non_exhaustive]`, `RepetitionTable::STANDARD`) with the section repetition intervals of ETSI TR 101 211 §4.4 and TR 101 290 v1.4.1 Table 5.0c, and the constants `MINIMUM`, `NIT_ACTUAL`, `SDT_ACTUAL`, `EIT_PF_ACTUAL`, `TDT`, `TOT` and `OTHER_TABLES`, for the monitor and for `dvb-si`'s section scheduler (#4239, #4278).
 
 ### Changed
 

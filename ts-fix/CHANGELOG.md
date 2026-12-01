@@ -12,13 +12,11 @@
 
 ### Added
 
-- `discontinuity::PcrDiscontinuityScanner`, the streaming form of `detect_pcr_discontinuities`: a capture is fed in pieces of any size instead of being held whole.
-
 ### Changed
 
 - `--keep-pids` accepts `0x` hexadecimal as well as decimal, through `Pid::from_str` (#4405).
 
-- PCR-discontinuity detection uses `dvb_conformance::rules::pcr_discontinuity_exceeds` with its own per-PID PCR memory instead of running a whole `ConformanceMonitor` per packet (#4407).
+- PCR-discontinuity detection keeps its own per-PID PCR memory (`mpeg_ts::pcr::PcrDiscDetector`) instead of running a whole `ConformanceMonitor` per packet (#4407, #4541).
 
 - the CLI reads its input through `mpeg_ts::reader::PacketReader` instead of driving `TsResync` by hand (#4401).
 - The adaptation-field `discontinuity_indicator` mask is `mpeg_ts::ts::AF_DISCONTINUITY` (now public) in `continuity` and `pcr_honor`, in place of two private copies (#4247).
@@ -27,7 +25,7 @@
 
 ### Removed
 
-- `pes::reconstruct_access_units`, `pes::AccessUnit`, `discontinuity::detect_pcr_discontinuities`, `PcrDiscontinuity`, `Error::UnalignedInput` and the `mpeg-pes` dependency: whole-capture APIs with no workspace consumer (#4406).
+- The `pes` and `discontinuity` modules (`pes::reconstruct_access_units`, `pes::AccessUnit`, `discontinuity::detect_pcr_discontinuities`, `discontinuity::PcrDiscontinuity`), `Error::UnalignedInput` and the `mpeg-pes` dependency: whole-capture APIs with no workspace consumer (#4406, #4496).
 
 
 ## [0.11.0] - 2026-11-22

@@ -24,6 +24,11 @@
   framing. `mpeg-ts` keeps the packetiser it emits through
   (`SectionPacketiser`); `mux::split_sections` is now public, the one
   section-boundary walk the scheduler checks a caller's bytes with.
+  The `TABLE_ID_PAT`, `TABLE_ID_PMT`, `TABLE_ID_NIT_ACTUAL`, `TABLE_ID_SDT_ACTUAL`,
+  `TABLE_ID_TDT` and `TABLE_ID_TOT` constants that module declared are deleted
+  (`dvb_si::tables::TableId` names the table_ids), and `SiMux`'s `upsert_pat`,
+  `upsert_pmt`, `upsert_sdt_actual`, `upsert_nit`, `upsert_tdt` and `upsert_tot`
+  are `dvb_si::mux::SiMux`'s.
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
 
 ### Added
@@ -44,7 +49,7 @@
 
 ### Removed
 
-- `pusi::PusiReassembler` and `DEFAULT_MAX_UNIT_SIZE` re-export: no consumer in the workspace (`PesAssembler` wraps `broadcast_common::pusi::PusiAccumulator` directly) (#4404).
+- `pusi::PusiReassembler` (with `new`, `with_max_unit_size`, `push` and `flush`) and the `DEFAULT_MAX_UNIT_SIZE` re-export are deleted: `unit::UnitReassembler` reassembles a payload unit across TS packets for every format, and `mpeg_pes::PesAssembler`, which now holds its own bounded buffer, does it for PES (`broadcast_common::pusi` is deleted with them) (#4404, #4496).
 
 ### Fixed
 
