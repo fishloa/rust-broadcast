@@ -102,7 +102,9 @@ fn drive_ps(bytes: &[u8]) {
         256,
         16 << 20,
         1 << 20,
-        mpeg_ps::PsLimits { max_pes_bytes: mpeg_ps::MAX_PES_BYTES },
+        mpeg_ps::PsLimits {
+            max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
+        },
     ));
     for piece in bytes.chunks(4096) {
         let _ = demux.feed(piece, Instant::ZERO);

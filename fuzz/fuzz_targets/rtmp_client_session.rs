@@ -29,7 +29,8 @@ fuzz_target!(|data: &[u8]| {
 
     let mut input = Vec::new();
     if flags & RAW_STREAM_BIT == 0
-        && let Ok((handshake, _)) = ServerSession::new(test_harness::rtmp_server_config()).handle_data(&c0_c1)
+        && let Ok((handshake, _)) =
+            ServerSession::new(test_harness::rtmp_server_config()).handle_data(&c0_c1)
     {
         input.extend_from_slice(&handshake);
     }
