@@ -53,8 +53,7 @@ use crate::init_segment::{
 use crate::limits::Limits;
 use crate::metadata::MovieMetadata;
 use crate::movie_fragment::{
-    MAX_ZERO_WIDTH_TRUN_SAMPLES, MovieFragmentBox, SAMPLE_FLAG_IS_NON_SYNC, TrackFragmentBox,
-    TrafChild, apply_trex_defaults,
+    MovieFragmentBox, SAMPLE_FLAG_IS_NON_SYNC, TrackFragmentBox, TrafChild, apply_trex_defaults,
 };
 use crate::plan::{BoxPosition, SamplePlan, TopLevelBox, sample_description, sample_table};
 use crate::sample_groups::{SampleGroupDescriptionBox, SampleToGroupBox};
@@ -96,10 +95,6 @@ const STSD_DEPTH: u32 = STBL_DEPTH + 1;
 /// Bytes of a `mfro` box, header included: the trailer a reader looks at to
 /// find a trailing `mfra` (ISO/IEC 14496-12:2026 §8.8.11).
 const MFRO_BOX_LEN: u64 = 16;
-
-/// Indexes the reader keeps from the walk: one per track of a segment, for the
-/// `sidx` that precedes each track's fragments.
-const MAX_REMEMBERED_INDEXES: usize = 16;
 
 /// Bytes one resynchronisation scan window covers.
 const SCAN_WINDOW: u64 = 4_096;
@@ -484,7 +479,7 @@ pub enum Mode {
 }
 
 /// Configuration for [`Reader::new`].
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ReaderConfig {
     limits: Limits,
@@ -493,12 +488,25 @@ pub struct ReaderConfig {
     source: Source,
     mode: Mode,
     damage_policy: broadcast_core::damage::DamagePolicy,
-    resync_scan_limit: Option<u64>,
     registry: Option<crate::registry::BoxRegistry>,
-    carried_boxes: Option<u64>,
 }
 
 impl ReaderConfig {
+    /// A configuration under the caller's hostile-input caps, with every
+    /// other setting at its neutral value.
+    #[must_use]
+    pub fn new(limits: Limits) -> Self {
+        Self {
+            limits,
+            total_len: None,
+            order: SampleOrder::default(),
+            source: Source::default(),
+            mode: Mode::default(),
+            damage_policy: broadcast_core::damage::DamagePolicy::default(),
+            registry: None,
+        }
+    }
+
     /// Set the total input length, which lets a box of size 0 run to the end.
     #[must_use]
     pub fn with_total_len(mut self, total_len: Option<u64>) -> Self {
@@ -539,45 +547,7 @@ impl ReaderConfig {
         self
     }
 
-    /// Bound how many bytes the reader may scan for the next top-level box
-    /// header after one declares an impossible size.
-    ///
-    /// `None` (the default) scans to the end of the input. The library picks
-    /// no limit of its own.
-    #[must_use]
-    pub fn with_resync_scan_limit(mut self, bytes: Option<u64>) -> Self {
-        self.resync_scan_limit = bytes;
-        self
-    }
-
-    /// Keep, up to `budget` bytes in total, the top-level boxes a rewrite
-    /// reproduces (`free`, `skip`, `uuid`, unknown boxes, a file-level `meta`)
-    /// so [`Reader::plan`] carries them back byte for byte.
-    ///
-    /// `None` (the default) keeps none: a demux reads only their headers. A
-    /// box past the budget is not kept and is reported as
-    /// [`Warning::CarryBudgetExceeded`] (an
-    /// [`Error::LimitExceeded`] under [`Mode::Strict`]).
-    #[must_use]
-    pub fn with_carried_boxes(mut self, budget: Option<u64>) -> Self {
-        self.carried_boxes = budget;
-        self
-    }
-
-    /// The byte budget for carried top-level boxes, when the caller asked for
-    /// them.
-    #[must_use]
-    pub fn carried_boxes(&self) -> Option<u64> {
-        self.carried_boxes
-    }
-
-    /// The resynchronisation scan bound, when the caller set one.
-    #[must_use]
-    pub fn resync_scan_limit(&self) -> Option<u64> {
-        self.resync_scan_limit
-    }
-
-    /// Set the hostile-input caps.
+    /// Replace the hostile-input caps.
     #[must_use]
     pub fn with_limits(mut self, limits: Limits) -> Self {
         self.limits = limits;
@@ -1259,7 +1229,7 @@ pub enum Warning {
         offset: u64,
     },
     /// A top-level box the caller asked to carry for a rewrite would take the
-    /// carried bytes past [`ReaderConfig::with_carried_boxes`]; it was not
+    /// carried bytes past [`Limits::max_carried_box_bytes`]; it was not
     /// kept, so a rewrite from the plan leaves it out.
     CarryBudgetExceeded {
         /// The four-CC of the box.
@@ -1442,6 +1412,7 @@ struct FragmentState {
     mdats: Vec<MdatRange>,
     preceding: usize,
     tried_preceding: bool,
+    tried_mdats: usize,
     before: Vec<crate::box_support::OpaqueBox>,
     layout: Option<crate::frag_layout::FragmentLayout>,
 }
@@ -1450,6 +1421,12 @@ impl FragmentState {
     /// Whether an `mdat` after the `moof` has arrived.
     fn has_following_mdat(&self) -> bool {
         self.mdats.len() > self.preceding
+    }
+
+    /// Whether an `mdat` has arrived since the runs were last tried, so a
+    /// retry can resolve something it could not before.
+    fn has_new_mdat(&self) -> bool {
+        self.has_following_mdat() && self.mdats.len() > self.tried_mdats
     }
 
     /// Whether the runs should be tried against the preceding `mdat` alone:
@@ -1637,6 +1614,8 @@ pub struct Reader {
     seek: Option<SeekRequest>,
     #[cfg(feature = "scan-counters")]
     bytes_requested: u64,
+    #[cfg(feature = "scan-counters")]
+    fragment_resolutions: usize,
 }
 
 impl Reader {
@@ -1693,6 +1672,8 @@ impl Reader {
             seek: None,
             #[cfg(feature = "scan-counters")]
             bytes_requested: 0,
+            #[cfg(feature = "scan-counters")]
+            fragment_resolutions: 0,
         }
     }
 
@@ -1961,8 +1942,18 @@ impl Reader {
         self.fragment_random_access.as_ref()
     }
 
-    /// Every identified media data box (`imda`, §8.1.4) the walk has passed,
-    /// with its identifier and payload byte range.
+    /// Fragment resolutions attempted so far (test instrumentation only).
+    #[cfg(feature = "scan-counters")]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn fragment_resolutions(&self) -> usize {
+        self.fragment_resolutions
+    }
+
+    /// Every identified media data box (`imda`, §8.1.4) located before the
+    /// first `moof`, with its identifier and payload byte range: a
+    /// progressive sample's `imdt` reference resolves against them. Once a
+    /// fragment starts the list is released and no later `imda` is kept.
     #[must_use]
     pub fn identified_media(&self) -> &[IdentifiedMediaData] {
         &self.identified_media
@@ -2366,7 +2357,7 @@ impl Reader {
                 reference_type: index.references.first().map_or(0, |r| r.reference_type),
             });
         }
-        if self.indexes.len() < MAX_REMEMBERED_INDEXES {
+        if self.indexes.len() < self.config.limits.max_remembered_indexes {
             self.indexes.push(SegmentIndex {
                 index,
                 anchor: range.end(),
@@ -2513,13 +2504,20 @@ fn opaque_stsd_has_body(stsd: &[u8]) -> bool {
     if body.len() < FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>() {
         return false;
     }
-    let count = broadcast_core::wire::u32_at(body, FULLBOX_EXTRA_SIZE);
+    let Ok(count) =
+        broadcast_core::wire::Reader::at(body, FULLBOX_EXTRA_SIZE).u32("stsd entry count")
+    else {
+        return false;
+    };
     let mut at = FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>();
     for _ in 0..count {
         let Some(header) = body.get(at..at + BOX_HEADER_MIN_SIZE) else {
             return false;
         };
-        let size = usize::try_from(broadcast_core::wire::u32_at(header, 0)).unwrap_or(0);
+        let Ok(size) = broadcast_core::wire::Reader::at(header, 0).u32("stsd entry size") else {
+            return false;
+        };
+        let size = usize::try_from(size).unwrap_or(0);
         if size > BOX_HEADER_MIN_SIZE {
             return true;
         }
@@ -2621,7 +2619,7 @@ impl Reader {
         if self.ready.is_none()
             && let Some(fragment) = self.fragments.front_mut()
             && fragment.moof.is_some()
-            && (fragment.has_following_mdat() || fragment.try_preceding())
+            && (fragment.has_new_mdat() || fragment.try_preceding())
         {
             self.finish_fragment(Unresolved::Keep)?;
         }
@@ -2758,7 +2756,7 @@ impl Reader {
                 },
             ));
         }
-        let raw_size = broadcast_core::wire::u32_at(bytes, 0);
+        let raw_size = broadcast_core::wire::Reader::at(bytes, 0).u32("top-level box size")?;
         let uuid = &bytes[4..8] == b"uuid";
         let largesize = raw_size == crate::box_types::SIZE_INDICATES_LARGESIZE;
         let required = MIN_BOX_HEADER_BYTES
@@ -2864,11 +2862,12 @@ impl Reader {
         }
         self.open_box = Some(ByteRange { offset, len: size });
         if header.box_type.is(b"ftyp") {
-            if size > self.config.limits.max_moov_bytes() {
-                return Err(Error::LimitExceeded {
-                    what: "ftyp size",
-                    limit: self.config.limits.max_moov_bytes(),
-                });
+            if size > self.config.limits.max_moov_bytes {
+                return Err(Error::limit_exceeded(
+                    "ftyp size",
+                    self.config.limits.max_moov_bytes,
+                    size,
+                ));
             }
             let range = ByteRange { offset, len: size };
             self.request(offset, size)?;
@@ -2880,11 +2879,12 @@ impl Reader {
             if self.config.source == Source::ForwardOnly && self.saw_mdat {
                 return Err(Error::MoovAfterMdatForwardOnly);
             }
-            if size > self.config.limits.max_moov_bytes() {
-                return Err(Error::LimitExceeded {
-                    what: "moov size",
-                    limit: self.config.limits.max_moov_bytes(),
-                });
+            if size > self.config.limits.max_moov_bytes {
+                return Err(Error::limit_exceeded(
+                    "moov size",
+                    self.config.limits.max_moov_bytes,
+                    size,
+                ));
             }
             let range = ByteRange { offset, len: size };
             self.request(offset, size)?;
@@ -2893,11 +2893,12 @@ impl Reader {
             return Ok(());
         }
         if header.box_type.is(b"ssix") {
-            if size > self.config.limits.max_moov_bytes() {
-                return Err(Error::LimitExceeded {
-                    what: "subsegment index size",
-                    limit: self.config.limits.max_moov_bytes(),
-                });
+            if size > self.config.limits.max_moov_bytes {
+                return Err(Error::limit_exceeded(
+                    "subsegment index size",
+                    self.config.limits.max_moov_bytes,
+                    size,
+                ));
             }
             let index = ByteRange { offset, len: size };
             self.request(offset, size)?;
@@ -2906,11 +2907,12 @@ impl Reader {
             return Ok(());
         }
         if header.box_type.is(b"sidx") {
-            if size > self.config.limits.max_moov_bytes() {
-                return Err(Error::LimitExceeded {
-                    what: "index size",
-                    limit: self.config.limits.max_moov_bytes(),
-                });
+            if size > self.config.limits.max_moov_bytes {
+                return Err(Error::limit_exceeded(
+                    "index size",
+                    self.config.limits.max_moov_bytes,
+                    size,
+                ));
             }
             let index = ByteRange { offset, len: size };
             self.request(offset, size)?;
@@ -2938,20 +2940,22 @@ impl Reader {
             {
                 self.finish_fragment(Unresolved::Fail)?;
             }
-            let limit = self.config.limits.max_fragment_bytes();
+            let limit = self.config.limits.max_fragment_bytes;
             let held: u64 = self.fragments.iter().fold(0u64, |total, fragment| {
                 total.saturating_add(fragment.range.len)
             });
             if held.saturating_add(size) > limit {
-                return Err(Error::LimitExceeded {
-                    what: "fragment size",
+                return Err(Error::limit_exceeded(
+                    "fragment size",
                     limit,
-                });
+                    held.saturating_add(size),
+                ));
             }
             let fragment = ByteRange { offset, len: size };
             self.request(offset, size)?;
             self.pending = Some(Pending::Moof(fragment));
             self.saw_moof = true;
+            self.identified_media.clear();
             self.fragment_truncation_reported = false;
             let mdats: Vec<MdatRange> = self
                 .last_mdat
@@ -2965,6 +2969,7 @@ impl Reader {
                 moof: None,
                 preceding: mdats.len(),
                 tried_preceding: false,
+                tried_mdats: 0,
                 mdats,
                 before: core::mem::take(&mut self.between),
                 layout: None,
@@ -2975,7 +2980,7 @@ impl Reader {
         if header.box_type.is(b"meta") {
             self.saw_file_meta = true;
         }
-        if header.box_type.is(b"mfra") && size <= self.config.limits.max_metadata_item_bytes() {
+        if header.box_type.is(b"mfra") && size <= self.config.limits.max_metadata_item_bytes {
             let range = ByteRange { offset, len: size };
             self.request(offset, size)?;
             self.pos = end;
@@ -2986,18 +2991,14 @@ impl Reader {
             self.saw_mdat = true;
             let payload = offset.saturating_add(header.header_size() as u64);
             self.last_mdat = Some(MdatRange::new(payload, end));
-            for fragment in &mut self.fragments {
-                fragment.mdats.push(MdatRange::new(payload, end));
-            }
+            self.push_mdat_range(MdatRange::new(payload, end))?;
         } else if header.box_type.is(&crate::segments::IMDA) {
             self.saw_mdat = true;
             let payload = offset.saturating_add(
                 (header.header_size() + crate::segments::IMDA_IDENTIFIER_LEN) as u64,
             );
             self.last_mdat = Some(MdatRange::new(payload, end));
-            for fragment in &mut self.fragments {
-                fragment.mdats.push(MdatRange::new(payload, end));
-            }
+            self.push_mdat_range(MdatRange::new(payload, end))?;
             let head = ByteRange {
                 offset,
                 len: ((header.header_size() + crate::segments::IMDA_IDENTIFIER_LEN) as u64)
@@ -3025,12 +3026,33 @@ impl Reader {
         }
         self.pos = end;
         if !header.box_type.is(b"mdat")
-            && size <= self.config.limits.max_metadata_item_bytes()
+            && size <= self.config.limits.max_metadata_item_bytes
             && carried_top_level(&header.box_type.0)
-            && (self.config.carried_boxes.is_some() || typed_top_level(&header.box_type.0))
+            && (self.config.limits.max_carried_box_bytes > 0 || typed_top_level(&header.box_type.0))
         {
             let range = ByteRange { offset, len: size };
             self.pending = Some(Pending::TopLevel(range));
+        }
+        Ok(())
+    }
+
+    /// Hand one `mdat`/`imda` payload range to every queued fragment. A
+    /// fragment already holding the caller's maximum is ended first with what
+    /// it has, so a run of empty `mdat`s cannot grow it without bound.
+    fn push_mdat_range(&mut self, range: MdatRange) -> Result<()> {
+        let cap =
+            usize::try_from(self.config.limits.max_mdat_ranges_per_fragment).unwrap_or(usize::MAX);
+        while self
+            .fragments
+            .front()
+            .is_some_and(|fragment| fragment.mdats.len() >= cap)
+        {
+            self.finish_fragment(Unresolved::Fail)?;
+        }
+        for fragment in &mut self.fragments {
+            if fragment.mdats.len() < cap {
+                fragment.mdats.push(range);
+            }
         }
         Ok(())
     }
@@ -3055,6 +3077,9 @@ impl Reader {
         payload_end: u64,
         (identifier, payload_offset): (u32, usize),
     ) {
+        if self.saw_moof {
+            return;
+        }
         let start = head_offset.saturating_add(payload_offset as u64);
         self.identified_media.push(IdentifiedMediaData {
             identifier,
@@ -3069,10 +3094,9 @@ impl Reader {
     /// caller's scan limit.
     fn begin_scan(&mut self, damaged: u64) -> Result<()> {
         let total = self.config.total_len.unwrap_or(u64::MAX);
-        let limit = self
-            .config
-            .resync_scan_limit
-            .map_or(total, |limit| damaged.saturating_add(limit).min(total));
+        let limit = damaged
+            .saturating_add(self.config.limits.max_resync_scan_bytes)
+            .min(total);
         self.scan = Some(Scan {
             damaged,
             cursor: damaged.saturating_add(MIN_BOX_HEADER_BYTES),
@@ -3103,7 +3127,10 @@ impl Reader {
             if !resync_type(&fourcc) {
                 continue;
             }
-            let raw = broadcast_core::wire::u32_at(window, 0);
+            let Ok(raw) = broadcast_core::wire::Reader::at(window, 0).u32("candidate box size")
+            else {
+                continue;
+            };
             let size = match raw {
                 0 => total.saturating_sub(candidate),
                 1 => {
@@ -3164,16 +3191,18 @@ impl Reader {
             },
             _ => {}
         }
-        let Some(budget) = self.config.carried_boxes else {
+        let budget = self.config.limits.max_carried_box_bytes;
+        if budget == 0 {
             return Ok(());
-        };
+        }
         let size = bytes.len() as u64;
         if self.carried_bytes.saturating_add(size) > budget {
             if !self.tolerated() {
-                return Err(Error::LimitExceeded {
-                    what: "carried top-level bytes",
-                    limit: budget,
-                });
+                return Err(Error::limit_exceeded(
+                    "carried top-level bytes",
+                    budget,
+                    self.carried_bytes.saturating_add(size),
+                ));
             }
             self.warn(Warning::CarryBudgetExceeded {
                 box_type: item.four_cc(),
@@ -3222,7 +3251,7 @@ impl Reader {
                 ));
             }
         };
-        let samples_limit = self.config.limits.max_fragment_samples();
+        let samples_limit = self.config.limits.max_fragment_samples;
         let held = self
             .fragments
             .iter()
@@ -3231,7 +3260,8 @@ impl Reader {
                 total.saturating_add(decoded_samples(moof))
             });
         let mut budget = crate::movie_fragment::SampleBudget {
-            zero_width: MAX_ZERO_WIDTH_TRUN_SAMPLES,
+            zero_width: self.config.limits.max_zero_width_trun_samples,
+            zero_width_limit: self.config.limits.max_zero_width_trun_samples,
             samples: usize::try_from(samples_limit.saturating_sub(held)).unwrap_or(usize::MAX),
             samples_limit,
         };
@@ -3400,7 +3430,7 @@ impl Reader {
             let (mut info, track_crypto) = match built {
                 Ok(built) => built,
                 // A caller's cap binds in every mode.
-                Err(err) if self.tolerated() && !matches!(err, Error::LimitExceeded { .. }) => {
+                Err(err) if self.tolerated() && !matches!(err, Error::LimitExceeded(_)) => {
                     let located = stbl_range(source, index, &self.config.limits, range.offset)
                         .or_else(|| trak_range(source, index, &self.config.limits, range.offset));
                     let mut report = track_dropped(located.map_or(0, |range| range.offset));
@@ -3591,10 +3621,16 @@ impl Reader {
         };
         let at_end = self.config.total_len.is_some_and(|total| self.pos >= total);
         let partial = unresolved == Unresolved::Fail && at_end && self.tolerated();
+        #[cfg(feature = "scan-counters")]
+        {
+            self.fragment_resolutions += 1;
+        }
         let resolved = match self.resolve_fragment(&state, moof, partial) {
             Ok(resolved) => resolved,
             Err(err) => {
                 if unresolved == Unresolved::Keep {
+                    let mut state = state;
+                    state.tried_mdats = state.mdats.len();
                     self.fragments.push_front(state);
                     return Ok(());
                 }
@@ -4034,7 +4070,8 @@ fn fragment_aux(
         ));
     }
     let version = data[0];
-    let flags = broadcast_core::wire::u32_at(data, 0) & crate::box_types::FULLBOX_FLAGS_MASK;
+    let flags = broadcast_core::wire::Reader::at(data, 0).u32("senc version and flags")?
+        & crate::box_types::FULLBOX_FLAGS_MASK;
     let default_iv = crypto.tenc.default_per_sample_iv_size;
     let iv_sizes: Vec<u8> = groups
         .iter()
@@ -4180,7 +4217,10 @@ fn track_description(trak: &TrackBox) -> TrackDescription {
         .opaque
         .iter()
         .find(|child| child.box_type == crate::metadata::udta::UDTA)
-        .and_then(|child| crate::metadata::Udta::parse_body(&child.data, &Limits::default()).ok());
+        .and_then(|child| {
+            crate::metadata::Udta::parse_body(&child.data, &Limits::for_slice(child.data.len()))
+                .ok()
+        });
     if let Some(udta) = udta {
         for child in udta.children {
             match child {
@@ -4469,11 +4509,12 @@ fn nth_child<'a>(
 }
 
 fn check_depth(depth: u32, limits: &Limits) -> Result<()> {
-    if depth > limits.max_depth() {
-        return Err(Error::LimitExceeded {
-            what: "box tree depth",
-            limit: u64::from(limits.max_depth()),
-        });
+    if depth > limits.max_depth {
+        return Err(Error::limit_exceeded(
+            "box tree depth",
+            u64::from(limits.max_depth),
+            u64::from(depth),
+        ));
     }
     Ok(())
 }
@@ -4616,7 +4657,9 @@ fn sanitize_moov(data: &mut [u8], base: u64, warnings: &mut Vec<Warning>) {
     // The `moov`'s own size field may be the damaged one: the walk clamped the
     // box to the bytes the input holds, so the bytes are made to say the same.
     if data.len() >= BOX_HEADER_MIN_SIZE {
-        let declared = broadcast_core::wire::u32_at(data, 0);
+        let Ok(declared) = broadcast_core::wire::Reader::at(data, 0).u32("moov size") else {
+            return;
+        };
         let len = u32::try_from(data.len()).unwrap_or(u32::MAX);
         if declared != 0 && declared != 1 && declared > len {
             let mut fourcc = [0u8; BOX_TYPE_SIZE];
@@ -4647,7 +4690,9 @@ fn clamp_children(
     }
     let mut at = start;
     while at + BOX_HEADER_MIN_SIZE <= end {
-        let size = broadcast_core::wire::u32_at(data, at);
+        let Ok(size) = broadcast_core::wire::Reader::at(data, at).u32("box size") else {
+            return;
+        };
         if size == 0 {
             return;
         }
@@ -4692,7 +4737,12 @@ fn find_entry_child(entry: &[u8], fourcc: &[u8; BOX_TYPE_SIZE]) -> Option<Vec<u8
         BOX_HEADER_MIN_SIZE + crate::sample_entries::VisualSampleEntryFields::serialized_len();
     let mut cursor = start;
     while cursor + BOX_HEADER_MIN_SIZE <= entry.len() {
-        let size = usize::try_from(broadcast_core::wire::u32_at(entry, cursor)).ok()?;
+        let size = usize::try_from(
+            broadcast_core::wire::Reader::at(entry, cursor)
+                .u32("entry child size")
+                .ok()?,
+        )
+        .ok()?;
         if size < BOX_HEADER_MIN_SIZE || cursor + size > entry.len() {
             return None;
         }

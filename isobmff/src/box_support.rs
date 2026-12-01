@@ -524,7 +524,7 @@ pub(crate) fn container_children<'a>(
         let Ok(item) = item else {
             // The caller's caps bind in every mode: a limit is never a fault
             // a best-effort walk reads past.
-            if let Err(limit @ Error::LimitExceeded { .. }) = item {
+            if let Err(limit @ Error::LimitExceeded(_)) = item {
                 return Err(limit);
             }
             // A child that overruns the container, or a run too short to be a

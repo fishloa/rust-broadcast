@@ -295,7 +295,7 @@ fn inside(bytes: &[u8], at: u64, top: [u8; BOX_TYPE_SIZE], outcome: &mut Outcome
 }
 
 fn read_movie(file: File, outcome: &mut Outcome) {
-    let config = ReaderConfig::default()
+    let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_source(Source::Seekable)
         .with_mode(Mode::Permissive);
     let mut reader = match FileReader::new(file, config) {
@@ -337,7 +337,9 @@ fn read_items(file: &mut File, outcome: &mut Outcome) {
             return;
         }
     };
-    let mut reader = ItemReader::new(ItemReaderConfig::default().with_total_len(Some(total)));
+    let mut reader = ItemReader::new(
+        ItemReaderConfig::new(test_harness::isobmff_limits()).with_total_len(Some(total)),
+    );
     loop {
         match reader.step() {
             Ok(ItemStep::Need(range)) => {

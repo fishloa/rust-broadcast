@@ -327,7 +327,7 @@ fn moof_body<T: Serialize<Error = Error>>(
     parse: fn(&[u8], &mut usize) -> Result<T, Error>,
 ) -> Result<Vec<u8>, Error> {
     let item = isobmff::box_types::parse_box(bytes)?.0;
-    let mut budget = isobmff::movie_fragment::MAX_ZERO_WIDTH_TRUN_SAMPLES;
+    let mut budget = test_harness::isobmff_limits().max_zero_width_trun_samples;
     parse(item.body, &mut budget)?.try_to_bytes()
 }
 
@@ -388,7 +388,9 @@ fn parse_schm(bytes: &[u8]) -> Result<Vec<u8>, Error> {
         .get(..FULLBOX_HEADER)
         .ok_or(Error::InvalidInput("schm header"))?;
     let version = header[0];
-    let flags = broadcast_core::wire::u24_at(header, 1);
+    let flags = broadcast_core::wire::Reader::at(header, 1)
+        .u24("flags")
+        .expect("flags");
     isobmff::cenc::SchemeTypeBox::parse_body(&body[FULLBOX_HEADER..], version, flags)?
         .try_to_bytes()
 }

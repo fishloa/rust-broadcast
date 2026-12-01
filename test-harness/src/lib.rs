@@ -6,5 +6,7 @@ pub mod dash;
 pub mod file_playout;
 pub mod fmp4_split;
 pub mod rtmp_play_peer;
+pub mod still_image;
 
+pub use collect::isobmff_limits;
 pub use dash::{capture, loopback, synth, world};

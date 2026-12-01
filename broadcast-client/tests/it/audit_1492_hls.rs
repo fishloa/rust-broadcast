@@ -189,7 +189,12 @@ fn cmaf_with_track_ids(first_id: u32) -> (Vec<u8>, Vec<u8>) {
     }
     let specs: Vec<_> = media.tracks.iter().map(|t| t.spec.clone()).collect();
     let init = build_init_segment(&specs, MOVIE_TIMESCALE).expect("init");
-    let mut stage = CmafMuxStage::new(MOVIE_TIMESCALE, FragmentCut::OnFlush, 1);
+    let mut stage = CmafMuxStage::new(
+        MOVIE_TIMESCALE,
+        FragmentCut::OnFlush,
+        1,
+        test_harness::isobmff_limits(),
+    );
     let outputs =
         test_harness::collect::drive(&mut stage, &media, broadcast_common::Timestamp::ZERO)
             .expect("cmaf");

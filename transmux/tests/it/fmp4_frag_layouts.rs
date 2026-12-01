@@ -383,7 +383,7 @@ fn mid_file_size_underflow_box_is_an_error() {
     // A validating read refuses it: a size of 3 is a size underflow, not
     // end-of-data.
     let mut reader = isobmff::Reader::new(
-        isobmff::ReaderConfig::default()
+        isobmff::ReaderConfig::new(test_harness::isobmff_limits())
             .with_total_len(Some(corrupt.len() as u64))
             .with_source(isobmff::Source::Seekable)
             .with_mode(isobmff::Mode::Strict),

@@ -6,6 +6,7 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Breaking
 
+- `PullLimits::isobmff_limits` and `DashifIngestConfig::isobmff_limits` carry the ISO BMFF reader's caps (default `DEFAULT_ISOBMFF_LIMITS`, today's values, until `Default` is removed here) (#4377).
 - `media-plane` is no longer linked by a client build (#4438): `server` and `ingest::session` (the DASH-IF ingest session) are behind the new `server` feature, off by default.
 - `DashClientConfig::new` takes the required `max_queued_output_bytes: NonZeroUsize` (no default): once the queued output reaches it `poll` issues no fetch and `next_wake` is `None` until `next_output` drains it; the queue exceeds it by at most `max_inflight_segments` bodies of `max_segment_bytes`. `DashClient::queued_output_bytes`/`output_backlogged` report it (#4367).
 - An `https` MPD no longer makes the client fetch an `http` URL (BaseURL, segment, `Location`, `UTCTiming`, a redirect's final URL): the Representation is dropped with the new `DropCause::SchemeDowngrade`, as HLS and Smooth refuse a downgrade. `DashConfig::allow_scheme_downgrade` (default `false`) opts back in. `Location` and `UTCTiming` references also go through the control-character check (#4430).

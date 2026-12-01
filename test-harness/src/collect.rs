@@ -419,7 +419,8 @@ fn skipped_from_reason(reason: AbandonReason, track_id: Option<TrackId>) -> Skip
 /// harness. The stage itself never holds more than the reader asks for.
 pub fn media_from_mp4(bytes: &[u8], mode: CollectMode) -> Result<Collected, transmux::Error> {
     let total_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    let config = transmux::mp4_demux::Mp4DemuxConfig::default().with_total_len(Some(total_len));
+    let config =
+        transmux::mp4_demux::Mp4DemuxConfig::new(isobmff_limits()).with_total_len(Some(total_len));
     match mode {
         CollectMode::Seekable => {
             let mut demux = transmux::mp4_demux::Mp4Demux::seekable(config);
@@ -1252,7 +1253,7 @@ impl broadcast_common::Stage for SegmenterAdapter {
 /// Record a progressive sample plan from a collected [`Collected`] — the test-only
 /// replacement for the deleted `PlanPass::for_media`.
 pub fn plan_from_media(media: &Collected) -> Result<isobmff::plan::OwnedPlan, transmux::Error> {
-    let mut pass = transmux::PlanPass::new(media.movie_timescale);
+    let mut pass = transmux::PlanPass::new(media.movie_timescale, isobmff_limits());
     for track in &media.tracks {
         pass.feed(
             transmux::mux_stage::MuxInput::Track(Box::new(track.spec.clone())),
@@ -1592,6 +1593,40 @@ fn rtp_placeholder_avc_config() -> transmux::CodecConfig {
         }),
         width: 0,
         height: 0,
+    }
+}
+
+const LIMITS_MIB: u64 = 1024 * 1024;
+const LIMITS_WALK_DEPTH: u32 = 16;
+const LIMITS_MOOV_BYTES: u64 = 256 * LIMITS_MIB;
+const LIMITS_SAMPLES_PER_TRACK: u32 = 50_000_000;
+const LIMITS_SAMPLE_BYTES: u32 = 64 * 1024 * 1024;
+const LIMITS_FRAGMENT_BYTES: u64 = 64 * LIMITS_MIB;
+const LIMITS_METADATA_ITEM_BYTES: u64 = 16 * LIMITS_MIB;
+const LIMITS_ZERO_WIDTH_TRUN_SAMPLES: usize = 1 << 20;
+const LIMITS_REMEMBERED_INDEXES: usize = 16;
+const LIMITS_MDAT_RANGES: u32 = 1 << 20;
+const LIMITS_TOP_LEVEL_BOXES: u64 = 1 << 24;
+
+pub fn isobmff_limits() -> isobmff::Limits {
+    isobmff::Limits {
+        max_depth: LIMITS_WALK_DEPTH,
+        max_moov_bytes: LIMITS_MOOV_BYTES,
+        max_samples_per_track: LIMITS_SAMPLES_PER_TRACK,
+        max_sample_bytes: LIMITS_SAMPLE_BYTES,
+        max_fragment_bytes: LIMITS_FRAGMENT_BYTES,
+        max_metadata_item_bytes: LIMITS_METADATA_ITEM_BYTES,
+        max_items: u32::MAX,
+        max_properties: u32::MAX,
+        max_references: u32::MAX,
+        max_fragment_samples: u64::MAX,
+        max_item_ranges: u64::MAX,
+        max_zero_width_trun_samples: LIMITS_ZERO_WIDTH_TRUN_SAMPLES,
+        max_remembered_indexes: LIMITS_REMEMBERED_INDEXES,
+        max_carried_box_bytes: 0,
+        max_resync_scan_bytes: u64::MAX,
+        max_mdat_ranges_per_fragment: LIMITS_MDAT_RANGES,
+        max_top_level_boxes: LIMITS_TOP_LEVEL_BOXES,
     }
 }
 

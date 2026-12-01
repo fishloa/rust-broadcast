@@ -736,7 +736,10 @@ impl SmoothClient {
         .map_err(|e| e.to_string())?;
         let init = build_init_segment(std::slice::from_ref(&spec), SYNTHETIC_MOVIE_TIMESCALE)
             .map_err(|e| e.to_string())?;
-        self.streams[si].demux = Some(SegmentDemux::new(&init).map_err(|error| error.to_string())?);
+        self.streams[si].demux = Some(
+            SegmentDemux::new(&init, self.config.isobmff_limits)
+                .map_err(|error| error.to_string())?,
+        );
         self.streams[si].applied = quality.clone();
         spec.track_id = global;
         Ok(spec)

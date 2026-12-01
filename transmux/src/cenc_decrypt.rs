@@ -36,7 +36,8 @@
 //! let mut keys = KeyMap::new();
 //! // One 16-byte KID -> 16-byte content key entry per protected track.
 //! keys.insert([0x11; 16], [0x22; 16]);
-//! let mut stage = CencDecryptStage::new(keys);
+//! let max_pending_bytes = 64 << 20;
+//! let mut stage = CencDecryptStage::new(keys, max_pending_bytes);
 //! // Feed MuxInput::Track / MuxInput::Sample: a protected track is announced
 //! // with its protection cleared and every sample comes out cleartext.
 //! let _ = &mut stage;
@@ -154,7 +155,7 @@ struct Pending {
 /// A sample whose IV size disagrees with its track's `tenc` is a typed error
 /// naming the track, never decrypted with a guessed IV. Samples that arrive
 /// before a `Track` update names the `tenc` are held (up to the hostile-input
-/// cap [`isobmff::Limits::default`] sets) and decrypted only once the real
+/// cap the caller passes to [`CencDecryptStage::new`]) and decrypted only once the real
 /// `tenc` is known.
 pub struct CencDecryptStage {
     keys: KeyMap,
@@ -176,27 +177,18 @@ impl fmt::Debug for CencDecryptStage {
 }
 
 impl CencDecryptStage {
-    /// A decrypt stage over `keys`.
+    /// A decrypt stage over `keys`, holding at most `max_pending_bytes` of
+    /// samples while waiting for a late `tenc`.
     #[must_use]
-    pub fn new(keys: KeyMap) -> Self {
+    pub fn new(keys: KeyMap, max_pending_bytes: u64) -> Self {
         Self {
             keys,
             tracks: BTreeMap::new(),
             pending: BTreeMap::new(),
             pending_bytes: 0,
-            max_pending_bytes: isobmff::Limits::default().max_need_bytes(),
+            max_pending_bytes,
             ready: VecDeque::new(),
         }
-    }
-
-    /// Set the byte cap for samples held while waiting for a late `tenc`.
-    ///
-    /// The default is the hostile-input cap [`isobmff::Limits::default`]
-    /// states; a caller may set its own policy.
-    #[must_use]
-    pub fn with_max_pending_bytes(mut self, max_pending_bytes: u64) -> Self {
-        self.max_pending_bytes = max_pending_bytes;
-        self
     }
 
     fn on_track(&mut self, mut spec: TrackSpec) -> Result<()> {
@@ -462,7 +454,8 @@ mod tests {
 
     #[test]
     fn a_clear_sample_passes_through_unchanged() {
-        let mut stage = CencDecryptStage::new(keys());
+        let mut stage =
+            CencDecryptStage::new(keys(), test_harness::isobmff_limits().max_need_bytes());
         stage
             .feed(
                 MuxInput::Track(Box::new(protected_track(1, tenc(8)).spec)),
@@ -484,7 +477,8 @@ mod tests {
     /// `tenc`; the held samples must be decrypted with it, never guessed.
     #[test]
     fn samples_before_a_late_tenc_are_held_then_decrypted() {
-        let mut stage = CencDecryptStage::new(keys());
+        let mut stage =
+            CencDecryptStage::new(keys(), test_harness::isobmff_limits().max_need_bytes());
         let mut spec = protected_track(1, tenc(8)).spec;
         spec.protection = None;
         stage
@@ -523,7 +517,8 @@ mod tests {
 
     #[test]
     fn an_iv_size_disagreement_is_a_typed_error_naming_the_track() {
-        let mut stage = CencDecryptStage::new(keys());
+        let mut stage =
+            CencDecryptStage::new(keys(), test_harness::isobmff_limits().max_need_bytes());
         stage
             .feed(
                 MuxInput::Track(Box::new(protected_track(7, tenc(8)).spec)),
@@ -553,7 +548,10 @@ mod tests {
 
     #[test]
     fn a_missing_key_is_an_error_at_announcement() {
-        let mut stage = CencDecryptStage::new(KeyMap::new());
+        let mut stage = CencDecryptStage::new(
+            KeyMap::new(),
+            test_harness::isobmff_limits().max_need_bytes(),
+        );
         let err = stage
             .feed(
                 MuxInput::Track(Box::new(protected_track(1, tenc(8)).spec)),
@@ -565,7 +563,8 @@ mod tests {
 
     #[test]
     fn unfinished_pending_samples_are_an_error() {
-        let mut stage = CencDecryptStage::new(keys());
+        let mut stage =
+            CencDecryptStage::new(keys(), test_harness::isobmff_limits().max_need_bytes());
         let mut spec = protected_track(1, tenc(8)).spec;
         spec.protection = None;
         stage
@@ -583,7 +582,7 @@ mod tests {
 
     #[test]
     fn pending_cap_is_enforced() {
-        let mut stage = CencDecryptStage::new(keys()).with_max_pending_bytes(1);
+        let mut stage = CencDecryptStage::new(keys(), 1);
         let mut spec = protected_track(1, tenc(8)).spec;
         spec.protection = None;
         stage
@@ -600,7 +599,8 @@ mod tests {
 
     #[test]
     fn a_cleartext_track_with_protected_samples_is_an_error_at_finish() {
-        let mut stage = CencDecryptStage::new(keys());
+        let mut stage =
+            CencDecryptStage::new(keys(), test_harness::isobmff_limits().max_need_bytes());
         let spec = TrackSpec::new(
             TrackId::new(1),
             broadcast_core::timescale::Timescale::try_new(90_000).expect("timescale"),

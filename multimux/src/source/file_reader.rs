@@ -70,6 +70,32 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+/// Bytes in one mebibyte.
+const MIB: u64 = 1 << 20;
+
+/// The hostile-input caps `multimux` reads MP4 and HEIF under. The library
+/// supplies none; these are the values it used to default to, and a field
+/// that was unlimited stays unlimited.
+pub(crate) const ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
+    max_depth: 16,
+    max_moov_bytes: 256 * MIB,
+    max_samples_per_track: 50_000_000,
+    max_sample_bytes: 64 << 20,
+    max_fragment_bytes: 64 * MIB,
+    max_metadata_item_bytes: 16 * MIB,
+    max_items: u32::MAX,
+    max_properties: u32::MAX,
+    max_references: u32::MAX,
+    max_fragment_samples: u64::MAX,
+    max_item_ranges: u64::MAX,
+    max_zero_width_trun_samples: 1 << 20,
+    max_remembered_indexes: 16,
+    max_carried_box_bytes: 0,
+    max_resync_scan_bytes: u64::MAX,
+    max_mdat_ranges_per_fragment: 1 << 16,
+    max_top_level_boxes: 1 << 20,
+};
+
 /// Default attempts a missing file is retried.
 const DEFAULT_MAX_RETRIES: u32 = 3;
 
@@ -576,7 +602,7 @@ fn file_stream_limits(total_len: u64) -> FileStreamLimits {
 /// total length so a `moov`-after-`mdat` input can be read and end of input
 /// recognised. The read window stays unset (one sample per request).
 fn mp4_config(total_len: u64) -> transmux::mp4_demux::Mp4DemuxConfig {
-    transmux::mp4_demux::Mp4DemuxConfig::default().with_total_len(Some(total_len))
+    transmux::mp4_demux::Mp4DemuxConfig::new(ISOBMFF_LIMITS).with_total_len(Some(total_len))
 }
 
 /// The bound on Matroska Blocks a file source holds behind an earlier track

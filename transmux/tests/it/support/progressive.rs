@@ -29,7 +29,7 @@ pub fn package_with_sink(media: &Media, faststart: bool, sink: Sink) -> Vec<u8> 
         sink,
     );
     let movie = MovieHeader::new(media.movie_timescale);
-    let mut stage = ProgressiveMuxStage::new(plan, layout, movie);
+    let mut stage = ProgressiveMuxStage::new(plan, layout, movie, test_harness::isobmff_limits());
     let out = drive(&mut stage, media, Timestamp::ZERO).expect("package progressive");
     place(&out)
 }

@@ -327,9 +327,29 @@ Open a file and iterate its samples in five lines:
 ```rust,no_run
 use std::fs::File;
 use isobmff::driver::{DriverStep, FileReader};
-use isobmff::ReaderConfig;
+use isobmff::{Limits, ReaderConfig};
 
-let mut reader = FileReader::new(File::open("movie.mp4")?, ReaderConfig::default())?;
+// Every cap is the application's to choose; the library has no defaults.
+let limits = Limits {
+    max_depth: 16,
+    max_moov_bytes: 256 << 20,
+    max_samples_per_track: 50_000_000,
+    max_sample_bytes: 64 << 20,
+    max_fragment_bytes: 64 << 20,
+    max_metadata_item_bytes: 16 << 20,
+    max_items: 1 << 20,
+    max_properties: 1 << 20,
+    max_references: 1 << 20,
+    max_fragment_samples: 1 << 26,
+    max_item_ranges: 1 << 20,
+    max_zero_width_trun_samples: 1 << 20,
+    max_remembered_indexes: 16,
+    max_carried_box_bytes: 0,
+    max_resync_scan_bytes: 64 << 20,
+    max_mdat_ranges_per_fragment: 1 << 16,
+    max_top_level_boxes: 1 << 20,
+};
+let mut reader = FileReader::new(File::open("movie.mp4")?, ReaderConfig::new(limits))?;
 loop {
     match reader.step()? {
         DriverStep::Sample(sample) => println!("track {} at {}", sample.track, sample.decode_time),
@@ -499,7 +519,7 @@ impl BoxDef for MyAtom {
 let mut registry = BoxRegistry::new();
 registry.register::<MyAtom>()?;             // over a four-CC this crate types
 registry.register_override::<MyAtom>()?;    // is an error without `override`
-let mut reader = Reader::new(ReaderConfig::default().with_registry(registry));
+let mut reader = Reader::new(ReaderConfig::new(limits).with_registry(registry));
 ```
 
 - A registered `stsd` entry comes back typed in `SampleEntryInfo::registered`

@@ -114,7 +114,7 @@ fn damaged(bytes: &[u8], damage: Damage) -> Vec<u8> {
 
 /// Samples this crate delivers from `bytes`.
 fn our_samples(bytes: &[u8]) -> Result<usize, String> {
-    let config = ReaderConfig::default()
+    let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(bytes.len() as u64))
         .with_order(SampleOrder::File)
         .with_source(Source::Seekable);

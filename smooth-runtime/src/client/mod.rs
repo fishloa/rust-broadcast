@@ -1,7 +1,7 @@
 //! The Smooth client engine: [`SmoothClient`] and the types it exchanges with a host.
 
 mod action;
-mod config;
+pub(crate) mod config;
 mod engine;
 mod output;
 mod stream;

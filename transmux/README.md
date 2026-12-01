@@ -221,7 +221,32 @@ let ts = std::fs::read("../fixtures/ts/h264-aac.ts").unwrap();
 let events = demux(&ts);
 
 let mut specs = Vec::new();
-let mut stage = CmafMuxStage::new(transmux::rtp::VIDEO_CLOCK_TIMESCALE, FragmentCut::OnFlush, 1);
+// The application states what it will hold for one fragment; the library has no default.
+let limits = isobmff::Limits {
+    max_depth: 16,
+    max_moov_bytes: 256 << 20,
+    max_samples_per_track: 50_000_000,
+    max_sample_bytes: 64 << 20,
+    max_fragment_bytes: 64 << 20,
+    max_metadata_item_bytes: 16 << 20,
+    max_items: 1 << 20,
+    max_properties: 1 << 20,
+    max_references: 1 << 20,
+    max_fragment_samples: 1 << 26,
+    max_item_ranges: 1 << 20,
+    max_zero_width_trun_samples: 1 << 20,
+    max_remembered_indexes: 16,
+    max_carried_box_bytes: 0,
+    max_resync_scan_bytes: 64 << 20,
+    max_mdat_ranges_per_fragment: 1 << 16,
+    max_top_level_boxes: 1 << 20,
+};
+let mut stage = CmafMuxStage::new(
+    transmux::rtp::VIDEO_CLOCK_TIMESCALE,
+    FragmentCut::OnFlush,
+    1,
+    limits,
+);
 let cmaf = mux(&mut stage, &events, &mut specs);
 assert!(specs.len() >= 2, "an H.264 video and an AAC audio track");
 let bytes: usize = cmaf

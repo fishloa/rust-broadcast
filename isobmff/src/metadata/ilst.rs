@@ -115,11 +115,12 @@ impl Data {
     fn parse_body(body: &[u8], limits: &Limits) -> Result<Self> {
         need_in(body, DATA_MIN_BODY_LEN, "data body")?;
         let value_len = body.len() - DATA_MIN_BODY_LEN;
-        if value_len as u64 > limits.max_metadata_item_bytes() {
-            return Err(Error::LimitExceeded {
-                what: "metadata item",
-                limit: limits.max_metadata_item_bytes(),
-            });
+        if value_len as u64 > limits.max_metadata_item_bytes {
+            return Err(Error::limit_exceeded(
+                "metadata item",
+                limits.max_metadata_item_bytes,
+                value_len as u64,
+            ));
         }
         Ok(Self {
             data_type: Reader::at(body, 0).u32("u32 field")?,
@@ -434,7 +435,7 @@ impl<'a> Parse<'a> for Ilst {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        Self::parse_with_limits(bytes, &Limits::default())
+        Self::parse_with_limits(bytes, &Limits::for_slice(bytes.len()))
     }
 }
 

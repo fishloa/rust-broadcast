@@ -19,7 +19,10 @@ fn fnv(bytes: &[u8]) -> u64 {
 
 fn load(name: &str) -> (Vec<u8>, StillImage) {
     let bytes = test_fixtures::read(name);
-    let image = load_bytes(&bytes, ItemReaderConfig::default());
+    let image = load_bytes(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     (bytes, image)
 }
 
@@ -78,7 +81,7 @@ fn expect_load_error(bytes: &[u8], config: ItemReaderConfig) -> isobmff::Error {
 }
 
 fn hash_ranges(image: &StillImage, id: ItemId, source: &[u8]) -> u64 {
-    fnv(&image.data_bytes(id, source).expect("item bytes"))
+    fnv(&test_harness::still_image::data_bytes(image, id, source).expect("item bytes"))
 }
 
 fn property_codes(image: &StillImage, id: ItemId) -> Vec<([u8; 4], bool)> {
@@ -95,7 +98,7 @@ fn reemit_is_byte_exact(name: &str) {
     let (bytes, image) = load(name);
     let plan = image.reemit_plan().expect("plan");
     assert!(matches!(plan.first(), Some(ReemitOp::Bytes(_))));
-    let out = image.reemit_into(&bytes).expect("re-emit");
+    let out = test_harness::still_image::reemit_into(&image, &bytes).expect("re-emit");
     if out != bytes {
         let index = out
             .iter()
@@ -120,7 +123,7 @@ fn rebuild_matches(name: &str) {
     for item in image.items() {
         writer.add_item(
             item.entry().clone(),
-            image.data_bytes(item.id(), &bytes).expect("data"),
+            test_harness::still_image::data_bytes(&image, item.id(), &bytes).expect("data"),
         );
         for associated in item.properties() {
             writer
@@ -144,7 +147,10 @@ fn rebuild_matches(name: &str) {
         writer.add_group(group.clone());
     }
     let rebuilt = writer.to_bytes().expect("writer");
-    let reread = load_bytes(&rebuilt, ItemReaderConfig::default());
+    let reread = load_bytes(
+        &rebuilt,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     assert_eq!(reread.items().len(), image.items().len());
     for item in image.items() {
         let other = reread.item(item.id()).expect("rebuilt item");
@@ -167,10 +173,9 @@ fn rebuild_matches(name: &str) {
             .collect();
         assert_eq!(refs, expected);
         assert_eq!(
-            reread
-                .data_bytes(item.id(), &rebuilt)
+            test_harness::still_image::data_bytes(&reread, item.id(), &rebuilt)
                 .expect("rebuilt data"),
-            image.data_bytes(item.id(), &bytes).expect("source data")
+            test_harness::still_image::data_bytes(&image, item.id(), &bytes).expect("source data")
         );
     }
     assert_eq!(reread.primary(), image.primary());
@@ -528,7 +533,10 @@ fn iloc_offset_and_length_size_swap_is_detected() {
     let mut bytes = test_fixtures::read("heif/plain.heic");
     let iloc = meta_child(&bytes, *b"iloc");
     bytes[iloc + 8 + 4] = 0x80;
-    let image = load_bytes(&bytes, ItemReaderConfig::default());
+    let image = load_bytes(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     let item = image.item(ItemId::new(1)).expect("item");
     assert_ne!(
         item.data_ranges(),
@@ -545,7 +553,10 @@ fn ipma_narrow_index_read_as_wide_is_carried_and_reported() {
     let mut bytes = original.clone();
     let ipma = meta_child(&bytes, *b"ipma");
     bytes[ipma + 8 + 3] |= 1;
-    let (_, damages) = load_reported(&bytes, ItemReaderConfig::default());
+    let (_, damages) = load_reported(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     assert!(
         damages
             .iter()
@@ -561,7 +572,10 @@ fn property_applied_to_the_wrong_item_is_detected() {
     let first_id = ipma + 8 + 4 + 4;
     bytes[first_id] = 0;
     bytes[first_id + 1] = 2;
-    let image = load_bytes(&bytes, ItemReaderConfig::default());
+    let image = load_bytes(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     assert!(property_codes(&image, ItemId::new(1)).is_empty());
     assert_ne!(
         property_codes(&image, ItemId::new(1)),
@@ -583,7 +597,10 @@ fn grid_rows_and_columns_swap_is_detected() {
     let start = usize::try_from(range.offset).expect("offset");
     mutated[start + 2] = 1;
     mutated[start + 3] = 0;
-    let image = load_bytes(&mutated, ItemReaderConfig::default());
+    let image = load_bytes(
+        &mutated,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     let Some(isobmff::image::DerivedImage::Grid(body)) =
         image.item(ItemId::new(1)).expect("grid").derived()
     else {
@@ -599,7 +616,10 @@ fn irot_angle_off_by_one_is_detected() {
     let mut bytes = test_fixtures::read("heif/sips.heic");
     let irot = meta_child(&bytes, *b"irot");
     bytes[irot + 8] = 1;
-    let image = load_bytes(&bytes, ItemReaderConfig::default());
+    let image = load_bytes(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     assert_eq!(image.rotation(ItemId::new(1)).expect("irot").degrees(), 90);
     assert_ne!(image.rotation(ItemId::new(1)).expect("irot").degrees(), 0);
 }
@@ -622,7 +642,10 @@ fn derived_item_reference_cycle_is_a_typed_error() {
         .add_reference(ReferenceType::Dimg, second, first)
         .expect("edge");
     let bytes = writer.to_bytes().expect("writer");
-    let err = expect_load_error(&bytes, ItemReaderConfig::default());
+    let err = expect_load_error(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     assert!(
         matches!(err, isobmff::Error::ReferenceCycle { item } if item == 1 || item == 2),
         "{err:?}"
@@ -632,7 +655,10 @@ fn derived_item_reference_cycle_is_a_typed_error() {
 #[test]
 fn extent_past_end_of_file_drops_that_item_and_reports_it() {
     let original = test_fixtures::read("heif/plain.heic");
-    let clean = load_bytes(&original, ItemReaderConfig::default());
+    let clean = load_bytes(
+        &original,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     let mut bytes = original.clone();
     let iloc = meta_child(&bytes, *b"iloc");
     let length_at = iloc + 8 + 22;
@@ -641,7 +667,10 @@ fn extent_past_end_of_file_drops_that_item_and_reports_it() {
         2093
     );
     bytes[length_at..length_at + 4].copy_from_slice(&0xFFFFu32.to_be_bytes());
-    let (image, damages) = load_reported(&bytes, ItemReaderConfig::default());
+    let (image, damages) = load_reported(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     let dropped: Vec<&broadcast_core::damage::Damage> = damages
         .iter()
         .filter(|damage| damage.what() == "item-data-dropped")
@@ -675,12 +704,18 @@ fn extent_past_end_of_file_drops_that_item_and_reports_it() {
 #[test]
 fn ipma_index_past_the_container_is_carried_and_reported() {
     let original = test_fixtures::read("heif/plain.heic");
-    let clean = load_bytes(&original, ItemReaderConfig::default());
+    let clean = load_bytes(
+        &original,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     let mut bytes = original.clone();
     let ipma = meta_child(&bytes, *b"ipma");
     let first_association = ipma + 8 + 4 + 4 + 2 + 1;
     bytes[first_association] = 0x7F;
-    let (image, damages) = load_reported(&bytes, ItemReaderConfig::default());
+    let (image, damages) = load_reported(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
     assert!(
         damages
             .iter()
@@ -744,16 +779,19 @@ fn iloc_extents_that_occupy_no_bytes_are_a_typed_error() {
 #[test]
 fn a_huge_item_count_under_a_small_limit_is_a_typed_error() {
     let bytes = test_fixtures::read("heif/plain.heic");
-    let limits = isobmff::Limits::default().with_max_items(0);
-    let config = ItemReaderConfig::default().with_limits(limits);
+    let limits = isobmff::Limits {
+        max_items: 0,
+        ..test_harness::isobmff_limits()
+    };
+    let config = ItemReaderConfig::new(test_harness::isobmff_limits()).with_limits(limits);
     let err = expect_load_error(&bytes, config);
     assert!(
         matches!(
             err,
-            isobmff::Error::LimitExceeded {
+            isobmff::Error::LimitExceeded(broadcast_core::error::LimitExceeded {
                 what: "item count",
                 ..
-            }
+            })
         ),
         "{err:?}"
     );

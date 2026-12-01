@@ -6,7 +6,6 @@
 use std::path::{Path, PathBuf};
 
 use broadcast_core::Parse;
-use isobmff::Limits;
 use isobmff::TrackId;
 use isobmff::init_segment::{MOOV, MovieBox, SampleTableBox, StblChild, TrackBox};
 use isobmff::sample_table::TrackCursor;
@@ -88,8 +87,13 @@ fn track_rows(file: &[u8], trak: &TrackBox) -> Option<Vec<Row>> {
         return None;
     }
     let track = TrackId::new(trak.tkhd.track_id.value());
-    let mut cursor =
-        TrackCursor::new(stbl, track, &Limits::default(), Some(file.len() as u64)).ok()?;
+    let mut cursor = TrackCursor::new(
+        stbl,
+        track,
+        &test_harness::isobmff_limits(),
+        Some(file.len() as u64),
+    )
+    .ok()?;
     let mut rows = Vec::new();
     for item in &mut cursor {
         let sample = item.ok()?;

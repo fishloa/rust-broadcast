@@ -4,6 +4,8 @@
 //! cargo run -p isobmff --example write_tags -- INPUT.mp4 OUTPUT.udta
 //! ```
 
+mod support;
+
 use std::env;
 use std::fs::File;
 use std::io::Write;
@@ -33,7 +35,8 @@ fn main() {
 
 fn read_metadata(path: &str) -> Option<Metadata> {
     let file = File::open(path).expect("open the input file");
-    let mut reader = FileReader::new(file, ReaderConfig::default()).expect("wrap the input file");
+    let mut reader =
+        FileReader::new(file, ReaderConfig::new(support::limits())).expect("wrap the input file");
     loop {
         match reader.step().expect("driver step") {
             DriverStep::Metadata(found) => return Some(found.movie.clone()),

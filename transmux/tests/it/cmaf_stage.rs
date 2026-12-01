@@ -56,6 +56,7 @@ fn fragments_continue_each_tracks_tfdt() {
             target: core::time::Duration::from_millis(250),
         },
         1,
+        test_harness::isobmff_limits(),
     );
     stage
         .feed(MuxInput::Track(Box::new(spec)), Timestamp::ZERO)

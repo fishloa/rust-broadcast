@@ -758,10 +758,11 @@ fn chunk_timeline(
     key: StreamKey,
 ) -> Result<Vec<ChunkTiming>, SmoothOriginError> {
     let packager = SmoothPackager;
-    let mut demux = SegmentDemux::new(init).map_err(|error| SmoothOriginError::Codec {
-        track: spec.track_id.value(),
-        reason: error.to_string(),
-    })?;
+    let mut demux = SegmentDemux::new(init, crate::client::config::DEFAULT_ISOBMFF_LIMITS)
+        .map_err(|error| SmoothOriginError::Codec {
+            track: spec.track_id.value(),
+            reason: error.to_string(),
+        })?;
     let mut chunks: Vec<ChunkTiming> = Vec::with_capacity(segments.len());
     for (sequence, bytes) in segments {
         let tracks =
@@ -973,10 +974,11 @@ fn package_fragment(
     init: &[u8],
     bytes: &[u8],
 ) -> Result<Bytes, SmoothOriginError> {
-    let mut demux = SegmentDemux::new(init).map_err(|error| SmoothOriginError::Codec {
-        track: stream.interleaved_ordinal,
-        reason: error.to_string(),
-    })?;
+    let mut demux = SegmentDemux::new(init, crate::client::config::DEFAULT_ISOBMFF_LIMITS)
+        .map_err(|error| SmoothOriginError::Codec {
+            track: stream.interleaved_ordinal,
+            reason: error.to_string(),
+        })?;
     let tracks = segment_tracks(&mut demux, bytes).map_err(|reason| SmoothOriginError::Codec {
         track: stream.interleaved_ordinal,
         reason,

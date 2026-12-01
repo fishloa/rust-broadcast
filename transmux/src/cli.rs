@@ -74,6 +74,31 @@ const DEFAULT_SEGMENT_DURATION_SECS: u32 = 6;
 /// What the `transmux` binary lets its TS muxer hold back while the PCR track
 /// is silent: 64 MiB, its own documented default.
 const TS_MUX_HELD_LIMIT_BYTES: u64 = 64 << 20;
+/// Bytes in one mebibyte.
+const MIB: u64 = 1 << 20;
+
+/// The hostile-input caps this binary reads MP4 and HEIF under. The library
+/// supplies none; these are the values it used to default to, and a field
+/// that was unlimited stays unlimited.
+const ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
+    max_depth: 16,
+    max_moov_bytes: 256 * MIB,
+    max_samples_per_track: 50_000_000,
+    max_sample_bytes: 64 << 20,
+    max_fragment_bytes: 64 * MIB,
+    max_metadata_item_bytes: 16 * MIB,
+    max_items: u32::MAX,
+    max_properties: u32::MAX,
+    max_references: u32::MAX,
+    max_fragment_samples: u64::MAX,
+    max_item_ranges: u64::MAX,
+    max_zero_width_trun_samples: 1 << 20,
+    max_remembered_indexes: 16,
+    max_carried_box_bytes: 0,
+    max_resync_scan_bytes: u64::MAX,
+    max_mdat_ranges_per_fragment: 1 << 16,
+    max_top_level_boxes: 1 << 20,
+};
 /// Chunks per segment in the LL-DASH profile: the chunk is half a segment.
 const LL_DASH_CHUNKS_PER_SEGMENT: u32 = 2;
 /// Hex digits in the KID half of a `--key` argument.
@@ -1088,7 +1113,10 @@ impl CliStream {
         #[cfg(feature = "cenc")]
         let (decrypt, specs) = match keys {
             Some(keys) => {
-                let mut stage = crate::cenc_decrypt::CencDecryptStage::new(keys);
+                let mut stage = crate::cenc_decrypt::CencDecryptStage::new(
+                    keys,
+                    ISOBMFF_LIMITS.max_need_bytes(),
+                );
                 for spec in &specs {
                     stage.feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)?;
                 }
@@ -1117,7 +1145,7 @@ impl CliStream {
                     },
                     Err(_) => FragmentCut::OnFlush,
                 };
-                let mut stage = CmafMuxStage::new(movie_timescale, cut, 1);
+                let mut stage = CmafMuxStage::new(movie_timescale, cut, 1, ISOBMFF_LIMITS);
                 for spec in &specs {
                     stage.feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)?;
                 }
@@ -1160,7 +1188,7 @@ impl CliStream {
                     isobmff::writer::Sink::Seekable,
                 );
                 let movie = isobmff::writer::MovieHeader::new(movie_timescale);
-                let mut stage = ProgressiveMuxStage::new(plan, layout, movie);
+                let mut stage = ProgressiveMuxStage::new(plan, layout, movie, ISOBMFF_LIMITS);
                 for spec in &specs {
                     stage.feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)?;
                 }
@@ -1857,7 +1885,8 @@ fn drive_seekable<R: Read + Seek>(
             Ok(())
         }
         Container::Mp4 => {
-            let mut demux = Mp4Demux::seekable(Mp4DemuxConfig::default().with_total_len(total_len));
+            let mut demux =
+                Mp4Demux::seekable(Mp4DemuxConfig::new(ISOBMFF_LIMITS).with_total_len(total_len));
             loop {
                 while let Some(event) = demux.poll() {
                     sink(event, demux.movie_timescale())?;
@@ -1973,7 +2002,7 @@ fn drive_forward<R: Read>(
         }
         Container::Mp4 => {
             let mut demux = Mp4Demux::sequential(
-                Mp4DemuxConfig::default()
+                Mp4DemuxConfig::new(ISOBMFF_LIMITS)
                     .with_read_window(core::num::NonZeroUsize::new(CLI_MP4_READ_WINDOW)),
             );
             loop {
@@ -2595,7 +2624,7 @@ fn progressive_plan<R: Read + Seek>(
         if trigger {
             let specs = apply_specs(collector.specs.clone(), opts, opts.format)?;
             let movie = movie_timescale(container, collector.movie);
-            let mut pass = PlanPass::new(movie);
+            let mut pass = PlanPass::new(movie, ISOBMFF_LIMITS);
             for spec in &specs {
                 pass.feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)?;
             }
@@ -2612,7 +2641,7 @@ fn progressive_plan<R: Read + Seek>(
     if plan_pass.is_none() {
         let specs = apply_specs(collector.specs.clone(), opts, opts.format)?;
         let movie = movie_timescale(container, collector.movie);
-        let mut pass = PlanPass::new(movie);
+        let mut pass = PlanPass::new(movie, ISOBMFF_LIMITS);
         for spec in &specs {
             pass.feed(MuxInput::Track(Box::new(spec.clone())), Timestamp::ZERO)?;
         }

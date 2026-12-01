@@ -135,7 +135,7 @@ struct MovieRead {
 }
 
 fn movie(bytes: &[u8], mode: Mode) -> Result<MovieRead, Error> {
-    let config = ReaderConfig::default()
+    let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(bytes.len() as u64))
         .with_source(Source::Seekable)
         .with_mode(mode);
@@ -180,7 +180,8 @@ fn movie(bytes: &[u8], mode: Mode) -> Result<MovieRead, Error> {
 }
 
 fn item(bytes: &[u8]) -> Result<(usize, usize, Vec<String>, Vec<u8>), Error> {
-    let config = ItemReaderConfig::default().with_total_len(Some(bytes.len() as u64));
+    let config = ItemReaderConfig::new(test_harness::isobmff_limits())
+        .with_total_len(Some(bytes.len() as u64));
     let mut reader = ItemReader::new(config);
     let mut image = None;
     loop {
@@ -204,7 +205,7 @@ fn item(bytes: &[u8]) -> Result<(usize, usize, Vec<String>, Vec<u8>), Error> {
         .iter()
         .map(|finding| finding.name().to_owned())
         .collect();
-    let reemit = image.reemit_into(bytes)?;
+    let reemit = test_harness::still_image::reemit_into(&image, bytes)?;
     Ok((image.items().len(), properties, findings, reemit))
 }
 

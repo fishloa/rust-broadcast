@@ -33,7 +33,7 @@
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 
-use broadcast_core::wire::u32_at;
+use broadcast_core::wire::Reader as WireReader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
@@ -90,7 +90,7 @@ fn end(offset: u64, length: u64) -> u64 {
 }
 
 /// Configuration for [`ItemReader`].
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ItemReaderConfig {
     limits: Limits,
@@ -100,7 +100,19 @@ pub struct ItemReaderConfig {
 }
 
 impl ItemReaderConfig {
-    /// The caps every count read from the file is checked against.
+    /// A configuration under the caller's caps, which every count read from
+    /// the file is checked against.
+    #[must_use]
+    pub fn new(limits: Limits) -> Self {
+        Self {
+            limits,
+            total_len: None,
+            mode: crate::reader::Mode::default(),
+            damage_policy: broadcast_core::damage::DamagePolicy::default(),
+        }
+    }
+
+    /// Replace the caps.
     #[must_use]
     pub const fn with_limits(mut self, limits: Limits) -> Self {
         self.limits = limits;
@@ -1152,16 +1164,6 @@ impl StillImage {
             .collect()
     }
 
-    /// The item data bytes, copied out of `source`.
-    pub fn data_bytes(&self, id: ItemId, source: &[u8]) -> Result<Vec<u8>> {
-        let item = self.item(id).ok_or(Error::InvalidInput("unknown item"))?;
-        let mut out = Vec::with_capacity(usize::try_from(item.data_len()).unwrap_or(0));
-        for range in item.data_ranges() {
-            out.extend_from_slice(source_range(source, *range)?);
-        }
-        Ok(out)
-    }
-
     /// Re-emit the file as an ordered plan: every parsed box's exact header,
     /// the rebuilt `meta` body, and a [`ReemitOp::Copy`] for each payload the
     /// reader never read.
@@ -1192,33 +1194,11 @@ impl StillImage {
         Ok(ops)
     }
 
-    /// Re-emit the file by applying [`StillImage::reemit_plan`] to `source`.
-    pub fn reemit_into(&self, source: &[u8]) -> Result<Vec<u8>> {
-        let mut out = Vec::new();
-        for op in self.reemit_plan()? {
-            match op {
-                ReemitOp::Bytes(bytes) => out.extend_from_slice(&bytes),
-                ReemitOp::Copy(range) => out.extend_from_slice(source_range(source, range)?),
-            }
-        }
-        Ok(out)
-    }
-
     /// The total file length, when the caller supplied it.
     #[must_use]
     pub const fn total_len(&self) -> Option<u64> {
         self.total_len
     }
-}
-
-fn source_range(source: &[u8], range: ByteRange) -> Result<&[u8]> {
-    let start = usize::try_from(range.offset)
-        .map_err(|_| Error::InvalidInput("byte range offset exceeds usize"))?;
-    let len = usize::try_from(range.len)
-        .map_err(|_| Error::InvalidInput("byte range length exceeds usize"))?;
-    source
-        .get(start..start.saturating_add(len))
-        .ok_or(Error::InvalidInput("byte range outside the source"))
 }
 
 impl StillImage {
@@ -1257,18 +1237,18 @@ impl StillImage {
         let empty_iref = ItemReferenceBox::new();
         let iref = iref.unwrap_or(empty_iref);
         let groups = grpl.unwrap_or_default();
-        check_count("item count", iinf.entries().len(), limits.max_items())?;
-        check_count("iloc item count", iloc.items().len(), limits.max_items())?;
+        check_count("item count", iinf.entries().len(), limits.max_items)?;
+        check_count("iloc item count", iloc.items().len(), limits.max_items)?;
         check_count(
             "item reference count",
             iref.references().len(),
-            limits.max_references(),
+            limits.max_references,
         )?;
         if let Some(properties) = &iprp {
             check_count(
                 "item property count",
                 properties.container().properties().len(),
-                limits.max_properties(),
+                limits.max_properties,
             )?;
         }
         let mut items: Vec<Item> = Vec::new();
@@ -1309,8 +1289,8 @@ impl StillImage {
             idat_offset,
             idat_len,
             total_len,
-            max_bytes: limits.max_metadata_item_bytes(),
-            max_ranges: limits.max_item_ranges(),
+            max_bytes: limits.max_metadata_item_bytes,
+            max_ranges: limits.max_item_ranges,
             done: BTreeMap::new(),
             stack: Vec::new(),
         };
@@ -1356,10 +1336,11 @@ impl StillImage {
 
 fn check_count(what: &'static str, count: usize, limit: u32) -> Result<()> {
     if u64::try_from(count).unwrap_or(u64::MAX) > u64::from(limit) {
-        return Err(Error::LimitExceeded {
+        return Err(Error::limit_exceeded(
             what,
-            limit: u64::from(limit),
-        });
+            u64::from(limit),
+            u64::try_from(count).unwrap_or(u64::MAX),
+        ));
     }
     Ok(())
 }
@@ -1465,19 +1446,21 @@ impl DataResolver<'_> {
     fn admit(&self, out: &mut Vec<ByteRange>, held: &mut u64, ranges: &[ByteRange]) -> Result<()> {
         let count = u64::try_from(out.len().saturating_add(ranges.len())).unwrap_or(u64::MAX);
         if count > self.max_ranges {
-            return Err(Error::LimitExceeded {
-                what: "item data ranges",
-                limit: self.max_ranges,
-            });
+            return Err(Error::limit_exceeded(
+                "item data ranges",
+                self.max_ranges,
+                count,
+            ));
         }
         let bytes = ranges
             .iter()
             .fold(*held, |acc, range| acc.saturating_add(range.len));
         if bytes > self.max_bytes {
-            return Err(Error::LimitExceeded {
-                what: "item data bytes",
-                limit: self.max_bytes,
-            });
+            return Err(Error::limit_exceeded(
+                "item data bytes",
+                self.max_bytes,
+                bytes,
+            ));
         }
         *held = bytes;
         out.extend_from_slice(ranges);
@@ -1842,7 +1825,7 @@ impl ItemReader {
         if let Phase::Header { offset, prefix, .. } = &mut self.phase {
             let (at, header) = (*offset, core::mem::take(prefix));
             if !header.is_empty() {
-                self.carry(at, header, ByteRange { offset: at, len: 0 });
+                self.carry(at, header, ByteRange { offset: at, len: 0 })?;
             } else if self.config.total_len.is_some_and(|total| at < total) {
                 // The input ended before the length the caller declared.
                 self.degraded.push(ImageFinding::UnrepresentableBox {
@@ -1867,18 +1850,33 @@ impl ItemReader {
 
     /// Keep a box that cannot be framed opaque in its own position: its header
     /// bytes, then `rest` copied from the source, reported as one finding.
-    fn carry(&mut self, at: u64, header: Vec<u8>, rest: ByteRange) {
+    fn carry(&mut self, at: u64, header: Vec<u8>, rest: ByteRange) -> Result<()> {
         let fourcc = fourcc_of(&header);
         self.degraded.push(ImageFinding::TrailingBytes {
             box_type: fourcc,
             offset: at,
             carried: (header.len() as u64).saturating_add(rest.len),
         });
-        self.top_level.push(TopLevelBox {
+        self.push_top_level(TopLevelBox {
             fourcc,
             header,
             payload: TopLevelPayload::Copy(rest),
-        });
+        })
+    }
+
+    /// Record one top-level box for the byte-exact re-emit, within the
+    /// caller's count.
+    fn push_top_level(&mut self, top: TopLevelBox) -> Result<()> {
+        let limit = self.config.limits.max_top_level_boxes;
+        if u64::try_from(self.top_level.len()).unwrap_or(u64::MAX) >= limit {
+            return Err(Error::limit_exceeded(
+                "top-level boxes",
+                limit,
+                u64::try_from(self.top_level.len()).unwrap_or(u64::MAX),
+            ));
+        }
+        self.top_level.push(top);
+        Ok(())
     }
 
     /// Accept exactly the bytes the outstanding [`ItemStep::Need`] asked for.
@@ -1961,7 +1959,10 @@ impl ItemReader {
         }
         match &self.phase {
             Phase::Header { prefix, .. } => {
-                let size32 = u32_at(prefix, SIZE_OFFSET);
+                let Ok(size32) = WireReader::at(prefix, SIZE_OFFSET).u32("top-level box size")
+                else {
+                    return TOP_HEADER_LEN;
+                };
                 let fourcc = fourcc_of(prefix);
                 let mut target = TOP_HEADER_LEN;
                 if size32 == SIZE_INDICATES_LARGESIZE {
@@ -1988,7 +1989,7 @@ impl ItemReader {
         if prefix.len() < *target {
             return Ok(());
         }
-        let size32 = u32_at(prefix, SIZE_OFFSET);
+        let size32 = WireReader::at(prefix, SIZE_OFFSET).u32("top-level box size")?;
         let fourcc = fourcc_of(prefix);
         let header_len = prefix.len();
         let (size, to_end) = match size32 {
@@ -2004,7 +2005,7 @@ impl ItemReader {
                 true,
             ),
             SIZE_INDICATES_LARGESIZE => (
-                broadcast_core::wire::u64_at(prefix, LARGESIZE_OFFSET),
+                WireReader::at(prefix, LARGESIZE_OFFSET).u64("top-level largesize")?,
                 false,
             ),
             size => (u64::from(size), false),
@@ -2035,7 +2036,7 @@ impl ItemReader {
                     offset: body_at,
                     len: total.saturating_sub(body_at),
                 },
-            );
+            )?;
             return self.finalize();
         }
         // A box that declares more bytes than the input holds is read to the
@@ -2059,6 +2060,7 @@ impl ItemReader {
         }
         let body_len = size.saturating_sub(header_len as u64);
         let header = core::mem::take(prefix);
+        let box_offset = *offset;
         let next_offset = offset.saturating_add(size);
         let kind = if fourcc == META {
             Some(BodyKind::Meta)
@@ -2077,14 +2079,14 @@ impl ItemReader {
                 };
             }
             None => {
-                self.top_level.push(TopLevelBox {
+                self.push_top_level(TopLevelBox {
                     fourcc,
                     header,
                     payload: TopLevelPayload::Copy(ByteRange {
-                        offset: offset.saturating_add(header_len as u64),
+                        offset: box_offset.saturating_add(header_len as u64),
                         len: body_len,
                     }),
-                });
+                })?;
                 self.phase = Phase::Header {
                     offset: next_offset,
                     prefix: Vec::new(),
@@ -2117,20 +2119,21 @@ impl ItemReader {
             BodyKind::Ftyp => {
                 let brands = FileTypeBox::parse_payload(bytes)?;
                 self.brands = Some(brands);
-                self.top_level.push(TopLevelBox {
+                self.push_top_level(TopLevelBox {
                     fourcc: FTYP,
                     header,
                     payload: TopLevelPayload::Bytes(bytes.to_vec()),
-                });
+                })?;
             }
             BodyKind::Meta => {
                 if u64::try_from(bytes.len()).unwrap_or(u64::MAX)
-                    > self.config.limits.max_moov_bytes()
+                    > self.config.limits.max_moov_bytes
                 {
-                    return Err(Error::LimitExceeded {
-                        what: "meta box size",
-                        limit: self.config.limits.max_moov_bytes(),
-                    });
+                    return Err(Error::limit_exceeded(
+                        "meta box size",
+                        self.config.limits.max_moov_bytes,
+                        u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+                    ));
                 }
                 if self.meta.is_some() {
                     // One file-level `meta` describes the item model (§8.11.1).
@@ -2138,14 +2141,14 @@ impl ItemReader {
                     // re-emitted byte-exact, with a finding.
                     self.degraded
                         .push(ImageFinding::ExtraMetaBox { offset: box_start });
-                    self.top_level.push(TopLevelBox {
+                    self.push_top_level(TopLevelBox {
                         fourcc: META,
                         header: header.clone(),
                         payload: TopLevelPayload::Copy(ByteRange {
                             offset: box_start.saturating_add(header.len() as u64),
                             len: size.saturating_sub(header.len() as u64),
                         }),
-                    });
+                    })?;
                 } else {
                     let payload_abs = box_start.saturating_add(header.len() as u64);
                     let (record, idat) = parse_meta(
@@ -2159,11 +2162,11 @@ impl ItemReader {
                     }
                     self.meta = Some(record);
                     let held = (header.len() as u64).saturating_add(bytes.len() as u64);
-                    self.top_level.push(TopLevelBox {
+                    self.push_top_level(TopLevelBox {
                         fourcc: META,
                         header,
                         payload: TopLevelPayload::Meta { held },
-                    });
+                    })?;
                 }
             }
         }
@@ -2216,11 +2219,12 @@ impl ItemReader {
                 };
                 let ranges = image.items[item_index].data_ranges().to_vec();
                 let total = ranges.iter().fold(0u64, |acc, r| acc.saturating_add(r.len));
-                if total > self.config.limits.max_metadata_item_bytes() {
-                    return Err(Error::LimitExceeded {
-                        what: "derived image item body",
-                        limit: self.config.limits.max_metadata_item_bytes(),
-                    });
+                if total > self.config.limits.max_metadata_item_bytes {
+                    return Err(Error::limit_exceeded(
+                        "derived image item body",
+                        self.config.limits.max_metadata_item_bytes,
+                        total,
+                    ));
                 }
                 if ranges.is_empty() {
                     self.parse_derived_body(item_index, &[])?;
@@ -2368,7 +2372,7 @@ fn reproducible(parsed: &MetaChild, child: &crate::box_types::BoxItem<'_>) -> bo
 /// One `item::DegradedChild` as the finding the item reader reports.
 /// Whether an error is a caller limit, which binds in every mode.
 fn limit(error: &Error) -> bool {
-    matches!(error, Error::LimitExceeded { .. })
+    matches!(error, Error::LimitExceeded(_))
 }
 
 fn unrepresentable_finding(child: crate::item::DegradedChild) -> ImageFinding {
@@ -2406,7 +2410,7 @@ fn parse_meta(
         ));
     }
     let version = body[0];
-    let flags = broadcast_core::wire::u24_at(body, crate::box_types::FULLBOX_FLAGS_OFFSET)
+    let flags = WireReader::at(body, crate::box_types::FULLBOX_FLAGS_OFFSET).u24("meta flags")?
         & crate::box_types::FULLBOX_FLAGS_MASK;
     let mut children = Vec::new();
     let mut forms = Vec::new();

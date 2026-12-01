@@ -926,7 +926,7 @@ pub fn media_doctor(fx: &Fixture, _: &Cfg) -> Option<Value> {
     }
     if matches!(fx.ext.as_str(), "mp4" | "m4s") {
         let mut report = sweep_report();
-        check_container_codec(&fx.data, &mut report);
+        check_container_codec(&fx.data, &mut report, ISOBMFF_LIMITS);
         return Some(findings_json(&report));
     }
     if fx.ext == "m3u8" {
@@ -1124,6 +1124,32 @@ pub fn cli_ts_fix(fx: &Fixture, cfg: &Cfg) -> Option<Value> {
 }
 
 #[cfg(feature = "head")]
+/// Bytes in one mebibyte.
+const MIB: u64 = 1 << 20;
+
+/// The hostile-input caps the sweep reads MP4 and HEIF under. The library
+/// supplies none; these are the values it used to default to, and a field
+/// that was unlimited stays unlimited.
+const ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
+    max_depth: 16,
+    max_moov_bytes: 256 * MIB,
+    max_samples_per_track: 50_000_000,
+    max_sample_bytes: 64 << 20,
+    max_fragment_bytes: 64 * MIB,
+    max_metadata_item_bytes: 16 * MIB,
+    max_items: u32::MAX,
+    max_properties: u32::MAX,
+    max_references: u32::MAX,
+    max_fragment_samples: u64::MAX,
+    max_item_ranges: u64::MAX,
+    max_zero_width_trun_samples: 1 << 20,
+    max_remembered_indexes: 16,
+    max_carried_box_bytes: 0,
+    max_resync_scan_bytes: u64::MAX,
+    max_mdat_ranges_per_fragment: 1 << 16,
+    max_top_level_boxes: 1 << 20,
+};
+
 const SWEEP_FINDING_CAP: usize = 100_000;
 
 #[cfg(feature = "head")]

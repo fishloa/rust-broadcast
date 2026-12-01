@@ -26,11 +26,10 @@
 //! box keeps bytes after its last field, so a real sample writes back byte for
 //! byte.
 //!
-//! These boxes are written in the 32-bit size header form: a box read with a
-//! 64-bit `largesize` header is written back 8 bytes shorter. Inside a sample
-//! entry the reader's byte comparison keeps such a box opaque, so a rewrite
-//! still reproduces it; only a direct `Parse`/`Serialize` caller sees the
-//! shorter form.
+//! These boxes are written in the 32-bit size header form. A caller that
+//! must reproduce a box read with a 64-bit `largesize` or a to-the-end header
+//! reads it through [`crate::framed::Framed`], which carries that header form
+//! once for every typed box.
 
 use alloc::vec::Vec;
 use broadcast_core::len::{fit_u8, fit_u16, need_in, need_out};

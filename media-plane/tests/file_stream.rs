@@ -32,7 +32,7 @@ fn limits() -> FileStreamLimits {
         start_window: std::time::Duration::from_secs(10),
         start_window_bytes: 16 * MIB,
         pts_window: 64,
-        mp4: transmux::mp4_demux::Mp4DemuxConfig::default(),
+        mp4: transmux::mp4_demux::Mp4DemuxConfig::new(test_harness::isobmff_limits()),
         matroska: transmux::matroska_demux::MatroskaDemuxConfig::new(
             test_harness::collect::matroska_limits(),
             64 * MIB,
@@ -1172,7 +1172,8 @@ fn mp4_streaming_session_matches_the_stage() {
     ] {
         let bytes = test_fixtures::read(name);
         let total = u64::try_from(bytes.len()).expect("fixture fits u64");
-        let mp4 = transmux::mp4_demux::Mp4DemuxConfig::default().with_total_len(Some(total));
+        let mp4 = transmux::mp4_demux::Mp4DemuxConfig::new(test_harness::isobmff_limits())
+            .with_total_len(Some(total));
         let limits = FileStreamLimits {
             start_window: Duration::ZERO,
             start_window_bytes: 0,

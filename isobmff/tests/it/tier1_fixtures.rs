@@ -155,7 +155,8 @@ fn reader_surfaces_the_fragment_subsegment_index() {
 
     let path = test_fixtures::path("mp4/boxes/ssix-sidx.mp4");
     let file = std::fs::File::open(path).expect("fixture opens");
-    let mut reader = FileReader::new(file, ReaderConfig::default()).expect("reader");
+    let mut reader =
+        FileReader::new(file, ReaderConfig::new(test_harness::isobmff_limits())).expect("reader");
     loop {
         match reader.step().expect("step") {
             DriverStep::Fragment(info) => {

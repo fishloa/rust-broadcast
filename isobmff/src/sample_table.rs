@@ -682,18 +682,20 @@ impl CursorState {
                 what: "stsz sample_count vs file length",
             }));
         }
-        if u64::from(total_samples) > u64::from(limits.max_samples_per_track()) {
-            return Err(Error::LimitExceeded {
-                what: "samples per track",
-                limit: u64::from(limits.max_samples_per_track()),
-            });
+        if u64::from(total_samples) > u64::from(limits.max_samples_per_track) {
+            return Err(Error::limit_exceeded(
+                "samples per track",
+                u64::from(limits.max_samples_per_track),
+                u64::from(total_samples),
+            ));
         }
         size_table.walk_sizes(total_samples, |size| {
-            if size > limits.max_sample_bytes() {
-                Err(Error::LimitExceeded {
-                    what: "sample size",
-                    limit: u64::from(limits.max_sample_bytes()),
-                })
+            if size > limits.max_sample_bytes {
+                Err(Error::limit_exceeded(
+                    "sample size",
+                    u64::from(limits.max_sample_bytes),
+                    u64::from(size),
+                ))
             } else {
                 Ok(())
             }
@@ -805,16 +807,17 @@ impl CursorState {
             total = covered;
         }
         // The caller's caps bind in every mode.
-        if u64::from(total) > u64::from(limits.max_samples_per_track()) {
-            return Err(Error::LimitExceeded {
-                what: "samples per track",
-                limit: u64::from(limits.max_samples_per_track()),
-            });
+        if u64::from(total) > u64::from(limits.max_samples_per_track) {
+            return Err(Error::limit_exceeded(
+                "samples per track",
+                u64::from(limits.max_samples_per_track),
+                u64::from(total),
+            ));
         }
         // A sample the caller's cap refuses is not delivered: the track stops
         // before it and the rest is reported, so one hostile size costs its
         // own tail rather than the file.
-        if let Some(first) = first_oversized(size_table, total, limits.max_sample_bytes()) {
+        if let Some(first) = first_oversized(size_table, total, limits.max_sample_bytes) {
             defects.push(SampleTableDefect {
                 fourcc: *b"stsz",
                 kind: SampleTableDefectKind::SamplesDropped,
@@ -1543,6 +1546,10 @@ pub(crate) fn stbl_key_groups(stbl: &SampleTableBox) -> Result<Option<crate::sei
     }))
 }
 
+/// Offset of `sample_count` in a `senc` box: after the header and the full-box
+/// version and flags.
+const SENC_SAMPLE_COUNT_OFFSET: usize = BOX_HEADER_MIN_SIZE + crate::box_types::FULLBOX_EXTRA_SIZE;
+
 /// The `stbl`-level `senc` of a progressive protected track, one entry per
 /// declared sample (ISO/IEC 23001-7 §12.3); a sample in a `seig` group carries
 /// that group's IV width.
@@ -1564,6 +1571,15 @@ fn progressive_aux(
     let Some(senc) = senc else {
         return Ok(None);
     };
+    let declared = senc
+        .get(SENC_SAMPLE_COUNT_OFFSET..SENC_SAMPLE_COUNT_OFFSET + core::mem::size_of::<u32>())
+        .and_then(|bytes| bytes.try_into().ok())
+        .map(u32::from_be_bytes);
+    if declared != Some(total_samples) {
+        return Err(Error::InvalidInput(
+            "progressive senc entry count does not match the sample count",
+        ));
+    }
     let parsed = match keys {
         None => crate::cenc::SampleEncryptionBox::parse_box(senc, per_sample_iv_size)?,
         Some(keys) => {

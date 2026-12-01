@@ -48,7 +48,7 @@ fn drive(path: &std::path::Path, order: SampleOrder) -> (u64, u64, Vec<ByteRange
     let file = File::open(path).expect("open generated mp4");
     let length = file.metadata().expect("metadata").len();
     let mut source = FileSource { file, length };
-    let config = ReaderConfig::default()
+    let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(length))
         .with_order(order);
     let mut reader = Reader::new(config);
@@ -158,7 +158,7 @@ fn drive_fragments(path: &std::path::Path) -> (u64, u64, u64, Vec<ByteRange>) {
     let file = File::open(path).expect("open generated fragmented mp4");
     let length = file.metadata().expect("metadata").len();
     let mut source = FileSource { file, length };
-    let config = ReaderConfig::default()
+    let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(length))
         .with_order(SampleOrder::DecodeTime);
     let mut reader = Reader::new(config);

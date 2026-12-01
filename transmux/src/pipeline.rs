@@ -79,9 +79,10 @@ pub fn build_init_segment(
 ) -> Result<Vec<u8>> {
     let movie_timescale = movie_timescale.into();
     let setups = track_setups(tracks)?;
-    let writer =
-        isobmff::writer::Writer::fragmented(setups, movie_timescale, isobmff::Limits::default())?;
-    Ok(writer.init()?)
+    Ok(isobmff::writer::Writer::init_segment(
+        setups,
+        movie_timescale,
+    )?)
 }
 
 /// The one IR-to-[`TrackSetup`](isobmff::writer::TrackSetup) list every mux

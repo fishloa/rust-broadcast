@@ -53,14 +53,17 @@ fn drive(data: &[u8], config: ReaderConfig) -> Drive {
 fn strict(data: &[u8]) -> Drive {
     drive(
         data,
-        ReaderConfig::default()
+        ReaderConfig::new(test_harness::isobmff_limits())
             .with_order(SampleOrder::File)
             .with_mode(Mode::Strict),
     )
 }
 
 fn permissive(data: &[u8]) -> Drive {
-    drive(data, ReaderConfig::default().with_order(SampleOrder::File))
+    drive(
+        data,
+        ReaderConfig::new(test_harness::isobmff_limits()).with_order(SampleOrder::File),
+    )
 }
 
 fn fixture(rel: &str) -> Vec<u8> {
@@ -334,8 +337,10 @@ fn a_zero_movie_timescale_is_reported_with_a_warning() {
 fn a_zero_movie_timescale_stays_zero_in_the_plan() {
     let data = fixture("progressive/av-faststart.mp4");
     let damaged = damage_mvhd_timescale(&data);
-    let mut reader =
-        Reader::new(ReaderConfig::default().with_total_len(Some(damaged.len() as u64)));
+    let mut reader = Reader::new(
+        ReaderConfig::new(test_harness::isobmff_limits())
+            .with_total_len(Some(damaged.len() as u64)),
+    );
     loop {
         match reader.step().expect("reader step") {
             Step::Need(range) => {
@@ -360,7 +365,7 @@ fn a_zero_movie_timescale_stays_zero_in_the_plan() {
     let plan = reader
         .plan()
         .expect("plan")
-        .to_owned_plan()
+        .to_owned_plan(&test_harness::isobmff_limits())
         .expect("owned plan");
     let shell = plan.shell().expect("a read plan carries its shell");
     assert_eq!(shell.mvhd.timescale, None, "the shell keeps the wire zero");
@@ -555,18 +560,23 @@ fn a_malformed_middle_moof_is_skipped_with_a_warning() {
 #[test]
 fn a_limits_violation_fails_identically_in_both_modes() {
     let data = fixture("quicktime/lavf-aac-tmcd.mov");
-    let limits = Limits::default().with_max_moov_bytes(64);
+    let limits = Limits {
+        max_moov_bytes: 64,
+        ..test_harness::isobmff_limits()
+    };
     for mode in [Mode::Strict, Mode::Permissive] {
         let drive = drive(
             &data,
-            ReaderConfig::default().with_mode(mode).with_limits(limits),
+            ReaderConfig::new(test_harness::isobmff_limits())
+                .with_mode(mode)
+                .with_limits(limits),
         );
         assert!(matches!(
             drive.error,
-            Some(Error::LimitExceeded {
+            Some(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
                 what: "moov size",
                 ..
-            })
+            }))
         ));
         assert!(drive.warnings.is_empty());
     }
@@ -576,7 +586,7 @@ fn a_limits_violation_fails_identically_in_both_modes() {
 fn both_drivers_pass_a_warning_through() {
     let data = fixture("progressive/av-faststart.mp4");
     let damaged = damage_mvhd_timescale(&data);
-    let config = ReaderConfig::default();
+    let config = ReaderConfig::new(test_harness::isobmff_limits());
     let mut file = FileReader::new(Cursor::new(damaged.clone()), config.clone()).expect("file");
     assert_warning(&mut file);
     let mut forward = ForwardReader::new(Cursor::new(damaged), config);

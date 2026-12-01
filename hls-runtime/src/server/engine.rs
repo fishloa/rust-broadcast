@@ -882,7 +882,9 @@ fn segment_frame_rate_millihertz(samples: u64, ticks: u64, timescale: Timescale)
 /// every track it holds with its unrefined spec, which is what the origin
 /// advertises until the first segment arrives.
 fn init_track_specs(plain: &[u8]) -> Option<Vec<transmux::TrackSpec>> {
-    let mut demux = transmux::mp4_demux::Mp4Demux::sequential(Default::default());
+    let mut demux = transmux::mp4_demux::Mp4Demux::sequential(
+        transmux::mp4_demux::Mp4DemuxConfig::new(crate::client::DEFAULT_ISOBMFF_LIMITS),
+    );
     demux
         .feed(transmux::mp4_demux::Mp4Input::Next(plain), Timestamp::ZERO)
         .ok()?;

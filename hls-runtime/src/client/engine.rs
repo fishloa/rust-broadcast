@@ -41,6 +41,28 @@ fn output_weight(output: &Output) -> usize {
     }
 }
 
+/// Default for the ISO BMFF reader's hostile-input caps: the values `isobmff`
+/// used to default to, held here until the crate's own defaults are removed.
+pub const DEFAULT_ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
+    max_depth: 16,
+    max_moov_bytes: 256 << 20,
+    max_samples_per_track: 50_000_000,
+    max_sample_bytes: 64 << 20,
+    max_fragment_bytes: 64 << 20,
+    max_metadata_item_bytes: 16 << 20,
+    max_items: u32::MAX,
+    max_properties: u32::MAX,
+    max_references: u32::MAX,
+    max_fragment_samples: u64::MAX,
+    max_item_ranges: u64::MAX,
+    max_zero_width_trun_samples: 1 << 20,
+    max_remembered_indexes: 16,
+    max_carried_box_bytes: 0,
+    max_resync_scan_bytes: u64::MAX,
+    max_mdat_ranges_per_fragment: 1 << 16,
+    max_top_level_boxes: 1 << 20,
+};
+
 /// Movie timescale of the init segment synthesized for classic TS-segment
 /// HLS: the 90 kHz MPEG-2 system clock the PES PTS/DTS are expressed in
 /// (ISO/IEC 13818-1 §2.4.3.7), the same clock `transmux`'s TS demuxer stamps
@@ -451,6 +473,7 @@ pub struct HlsClient {
     base_override: Option<Url>,
     variant_policy: abr::Policy,
     limits: Limits,
+    isobmff_limits: isobmff::Limits,
     /// The caller's bounds for the classic-TS demuxer.
     ts_demux_limits: TsDemuxLimits,
     /// What each damage report means for this client.
@@ -567,6 +590,8 @@ pub struct HlsClient {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct HlsClientConfig {
+    /// The ISO BMFF reader's hostile-input caps for every init and segment.
+    pub isobmff_limits: isobmff::Limits,
     /// The Media (or Master) Playlist URL to follow.
     pub playlist_url: Url,
     /// How a Master Playlist's variant is chosen.
@@ -619,6 +644,7 @@ impl HlsClientConfig {
             playlist_url,
             variant_policy: abr::Policy::default(),
             playlist_base: None,
+            isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
             limits,
             ts_demux,
             damage_policy: broadcast_core::damage::DamagePolicy::new(),
@@ -694,6 +720,7 @@ impl HlsClient {
             base_override: config.playlist_base,
             variant_policy: config.variant_policy,
             limits: config.limits,
+            isobmff_limits: config.isobmff_limits,
             ts_demux_limits: config.ts_demux,
             damage_policy: config.damage_policy,
             segment_duration_tolerance: config.segment_duration_tolerance,
@@ -2589,7 +2616,7 @@ impl HlsClient {
         state.demux = None;
         state.demux_error = None;
         state.init_events = SegmentEvents::default();
-        match SegmentDemux::new(plain) {
+        match SegmentDemux::new(plain, self.isobmff_limits) {
             Ok((demux, mut events)) => {
                 events.damaged = 0;
                 state.init_events = events;

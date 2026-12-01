@@ -114,7 +114,8 @@ fn write_fragmented(tracks: &[SourceTrack]) -> Vec<u8> {
     let movie_timescale = broadcast_core::timescale::Timescale::try_new(1000).expect("timescale");
     let setups: Vec<TrackSetup> = tracks.iter().map(|t| t.setup.clone()).collect();
     let mut writer: FragmentedWriter =
-        Writer::fragmented(setups, movie_timescale, Limits::default()).expect("writer");
+        Writer::fragmented(setups, movie_timescale, test_harness::isobmff_limits())
+            .expect("writer");
     let mut out = writer.init().expect("init segment");
 
     let max_second = tracks
@@ -237,7 +238,7 @@ fn gopro_five_tracks_write_and_read_back() {
         return;
     };
     let file = std::fs::read(&path).expect("read the GoPro capture");
-    let tracks = parse_source(&file, &Limits::default());
+    let tracks = parse_source(&file, &test_harness::isobmff_limits());
     assert_eq!(tracks.len(), 5, "the capture carries five tracks");
 
     let fourccs: Vec<[u8; 4]> = tracks
@@ -327,7 +328,10 @@ fn raw_video_setup() -> TrackSetup {
 
 #[test]
 fn a_fragment_over_the_cap_is_rejected_before_it_grows() {
-    let limits = Limits::default().with_max_fragment_bytes(64);
+    let limits = Limits {
+        max_fragment_bytes: 64,
+        ..test_harness::isobmff_limits()
+    };
     let mut writer = Writer::fragmented(
         vec![raw_video_setup()],
         broadcast_core::timescale::Timescale::try_new(1000).expect("timescale"),
@@ -363,7 +367,7 @@ fn init_and_one_fragment_parse_back() {
     let mut writer = Writer::fragmented(
         vec![raw_video_setup()],
         broadcast_core::timescale::Timescale::try_new(1000).expect("timescale"),
-        Limits::default(),
+        test_harness::isobmff_limits(),
     )
     .expect("writer");
     let init = writer.init().expect("init segment");
@@ -422,7 +426,7 @@ fn a_second_description_entry_is_stated_in_the_tfhd() {
     let mut writer = Writer::fragmented(
         vec![setup],
         broadcast_core::timescale::Timescale::try_new(1000).expect("timescale"),
-        Limits::default(),
+        test_harness::isobmff_limits(),
     )
     .expect("writer");
     let mut out = writer.init().expect("init");
@@ -442,7 +446,7 @@ fn a_second_description_entry_is_stated_in_the_tfhd() {
     out.extend_from_slice(&fragment.bytes);
 
     let mut reader = Reader::new(
-        ReaderConfig::default()
+        ReaderConfig::new(test_harness::isobmff_limits())
             .with_total_len(Some(out.len() as u64))
             .with_order(SampleOrder::File),
     );
@@ -968,7 +972,7 @@ fn sample_file(fragments: u32, per: usize, compact: bool, mfra: bool, sidx: bool
     let mut writer = Writer::fragmented(
         vec![raw_video_setup()],
         broadcast_core::timescale::Timescale::try_new(1_000).expect("timescale"),
-        Limits::default(),
+        test_harness::isobmff_limits(),
     )
     .expect("fragmented writer");
     writer.set_compact_layout(compact);
@@ -1038,7 +1042,7 @@ fn a_compact_layout_is_smaller_and_reads_back_to_the_same_samples() {
 /// facts the reader reports plus the coded bytes they address.
 fn read_with_reader(bytes: &[u8]) -> Vec<(u32, u64, u32, i32, bool, Vec<u8>)> {
     let mut reader = Reader::new(
-        ReaderConfig::default()
+        ReaderConfig::new(test_harness::isobmff_limits())
             .with_total_len(Some(u64::try_from(bytes.len()).expect("length")))
             .with_order(SampleOrder::File),
     );
@@ -1148,7 +1152,7 @@ fn the_regenerated_sidx_indexes_the_written_fragments() {
 /// Drive a reader to the fragment a seek names.
 fn seek_to_moof(bytes: &[u8], track: TrackId, time: u64) -> u64 {
     let mut reader = Reader::new(
-        ReaderConfig::default()
+        ReaderConfig::new(test_harness::isobmff_limits())
             .with_total_len(Some(u64::try_from(bytes.len()).expect("length")))
             .with_order(SampleOrder::File),
     );
@@ -1213,10 +1217,12 @@ fn the_reader_records_a_box_between_two_fragments() {
     with_free.extend_from_slice(&plain[second..]);
 
     let mut reader = Reader::new(
-        ReaderConfig::default()
-            .with_total_len(Some(u64::try_from(with_free.len()).expect("length")))
-            .with_order(SampleOrder::File)
-            .with_carried_boxes(Some(u64::try_from(with_free.len()).expect("length"))),
+        ReaderConfig::new(isobmff::Limits {
+            max_carried_box_bytes: u64::try_from(with_free.len()).expect("length"),
+            ..test_harness::isobmff_limits()
+        })
+        .with_total_len(Some(u64::try_from(with_free.len()).expect("length")))
+        .with_order(SampleOrder::File),
     );
     let mut carried: Vec<usize> = Vec::new();
     loop {
@@ -1277,7 +1283,7 @@ fn memory_writer() -> FragmentedWriter {
     Writer::fragmented(
         vec![raw_video_setup()],
         broadcast_core::timescale::Timescale::try_new(1_000).expect("timescale"),
-        Limits::default(),
+        test_harness::isobmff_limits(),
     )
     .expect("fragmented writer")
 }

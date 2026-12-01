@@ -99,7 +99,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .with_pattern((1, 9));
     let mut pipeline = Pipeline {
         encrypt: CencEncryptStage::new(KEY, cfg)?,
-        mux: CmafMuxStage::new(VIDEO_CLOCK_TIMESCALE, FragmentCut::OnFlush, 1),
+        mux: CmafMuxStage::new(
+            VIDEO_CLOCK_TIMESCALE,
+            FragmentCut::OnFlush,
+            1,
+            test_harness::isobmff_limits(),
+        ),
         output: std::fs::File::create(&out_path)?,
         video: None,
         specs: Vec::new(),
