@@ -2412,6 +2412,7 @@ dependencies = [
  "dvb-si",
  "event-listener",
  "isobmff",
+ "mpeg-ts",
  "parking_lot",
  "scte35-splice",
  "serde",

@@ -852,26 +852,20 @@ fn analyze_impl(bytes: &[u8]) -> AnalysisResult {
 
 // ───────────────────────────── container sniff ────────────────────────────
 
-/// ISO-BMFF top-level box fourccs that identify an MP4/CMAF stream at the
-/// head of a file (ISO/IEC 14496-12:2026 §5.2 `ftyp` / §8.14.2 `styp` / §8.2.1
-/// `moov` / §8.8.4 `moof`) — the 4-byte fourcc lives at byte offset 4
-/// (`size`(4) + `fourcc`(4), §4.2). Independently declared rather than
-/// imported from `transmux::cli::detect_container` (whose own copy of this
-/// same spec-cited constant is private to that module, and reachable only
-/// behind the `cli` feature, which pulls `clap` + `std` into this WASM
-/// build for no benefit here — issue #928 asked only for "drop a .ts or
-/// .mp4", not the full any-container CLI sniff).
-const ISOBMFF_LEADING_FOURCCS: [[u8; 4]; 4] = [*b"ftyp", *b"styp", *b"moov", *b"moof"];
-/// Byte offset of the fourcc in a `size`+`fourcc` ISO-BMFF box header.
-const ISOBMFF_FOURCC_OFFSET: usize = 4;
-
-/// Whether `bytes` opens with a recognised ISO-BMFF top-level box, i.e. looks
-/// like an MP4/CMAF/fMP4 file rather than an MPEG-2 TS capture.
+/// Whether `bytes` is an MP4/CMAF/fMP4 file rather than an MPEG-2 TS capture,
+/// as `container_probe` scores it: the one container identification the
+/// workspace has, which a file with no extension and no `ftyp` still goes
+/// through.
 fn looks_like_mp4(bytes: &[u8]) -> bool {
-    bytes.len() >= ISOBMFF_FOURCC_OFFSET + 4
-        && ISOBMFF_LEADING_FOURCCS
-            .iter()
-            .any(|f| f == &bytes[ISOBMFF_FOURCC_OFFSET..ISOBMFF_FOURCC_OFFSET + 4])
+    match container_probe::probe(bytes) {
+        container_probe::Probe::Identified { format, .. } => {
+            format == container_probe::Format::Isobmff
+        }
+        container_probe::Probe::Ambiguous { candidates, .. } => candidates
+            .first()
+            .is_some_and(|candidate| candidate.format == container_probe::Format::Isobmff),
+        _ => false,
+    }
 }
 
 // ───────────────────────────── wasm export ────────────────────────────────
@@ -945,6 +939,23 @@ mod tests {
         let mp4_value: serde_json::Value = serde_json::from_str(&mp4_json).unwrap();
         assert_eq!(mp4_value["container"], "mp4");
         assert!(!mp4_value["tracks"].as_array().unwrap().is_empty());
+    }
+
+    /// The sniff is `container_probe`'s verdict: progressive, fragmented and
+    /// media-segment MP4 are MP4, and TS captures are not.
+    #[test]
+    fn the_container_sniff_follows_container_probe() {
+        for name in [
+            "h264-high.mp4",
+            "cmaf/av-frag.mp4",
+            "cmaf/seg-init.mp4",
+            "cmaf/seg-1.m4s",
+        ] {
+            assert!(looks_like_mp4(&mp4_fixture(name)), "{name}");
+        }
+        for name in ["m6-single.ts", "h264-aac.ts"] {
+            assert!(!looks_like_mp4(&fixture(name)), "{name}");
+        }
     }
 
     /// The PID map's bitrate breakdown (issue #928) must be non-zero for a
