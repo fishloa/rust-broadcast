@@ -7,9 +7,9 @@
 
 use core::num::NonZeroUsize;
 
+use broadcast_net::failures::Failure;
 use hls_runtime::client::{
-    ClientBounds, FailedFetch, Failure, FailureVerdict, HlsClient, HlsClientConfig, Output,
-    ResourceId,
+    ClientBounds, FailedFetch, FailureVerdict, HlsClient, HlsClientConfig, Output, ResourceId,
 };
 use url::Url;
 

@@ -72,7 +72,7 @@ fn awaits_follows_the_in_flight_fetch() {
         number: 99,
     };
     assert!(!c.awaits(other));
-    c.on_failure(now(2_000), id, dash_runtime::client::Failure::Transport)
+    c.on_failure(now(2_000), id, broadcast_net::failures::Failure::Transport)
         .unwrap();
     assert!(!c.awaits(id), "a failed fetch is no longer awaited");
 }

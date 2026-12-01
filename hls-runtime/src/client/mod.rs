@@ -101,7 +101,6 @@ mod url;
 pub use action::{Action, BlockingReload, KeyId, PlaylistRequest, ResourceId};
 pub use broadcast_net::abr::Policy as VariantPolicy;
 pub use broadcast_net::abr::choose_variant;
-pub use broadcast_net::failures::Failure;
 pub use engine::{
     ClientBounds, FailedFetch, FailureVerdict, HlsClient, HlsClientConfig, SkipReason,
 };

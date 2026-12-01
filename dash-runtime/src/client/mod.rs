@@ -128,7 +128,6 @@ pub(crate) mod test_support;
 mod utc_sampler;
 
 pub use action::{Action, MpdValidators, RepId, ResourceId, UtcId, UtcMethod};
-pub use broadcast_net::failures::Failure;
 pub use config::{
     DashBounds, DashClockPolicy, DashConfig, DashConfigError, DashTimings, PullLimits,
     PullLimitsError,

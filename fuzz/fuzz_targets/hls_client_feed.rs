@@ -1,6 +1,7 @@
 #![no_main]
 
-use hls_runtime::client::{Action, FailedFetch, Failure, HlsClient, ResourceId};
+use broadcast_net::failures::Failure;
+use hls_runtime::client::{Action, FailedFetch, HlsClient, ResourceId};
 use libfuzzer_sys::fuzz_target;
 
 #[path = "../support/isobmff_limits.rs"]

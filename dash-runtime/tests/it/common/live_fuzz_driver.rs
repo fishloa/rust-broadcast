@@ -3,9 +3,9 @@ use std::time::Duration;
 
 use broadcast_core::stage::Instant;
 
+use broadcast_net::failures::Failure;
 use dash_runtime::client::{
-    Action, DashClient, DashClockPolicy, Error, Failure, FailureClass, Output, ResponseMeta,
-    UtcResponse,
+    Action, DashClient, DashClockPolicy, Error, FailureClass, Output, ResponseMeta, UtcResponse,
 };
 use test_fixtures::fuzz::{
     DEFAULT_PUBLISH_US, DashWorld, GRACE_US, MAX_INPUT, PIN_ORIGIN, PREFER_HOST, RESYNC_US,
