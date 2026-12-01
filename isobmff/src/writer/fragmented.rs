@@ -21,12 +21,12 @@ use crate::frag_layout::{
 use crate::limits::Limits;
 use crate::movie_fragment::{
     CENC_AUX_INFO_TYPES, MoofChild, MovieFragmentBox, MovieFragmentHeaderBox,
-    SAIZ_SUBSAMPLE_COUNT_SIZE, SAIZ_SUBSAMPLE_ENTRY_SIZE, SAMPLE_FLAGS_NON_SYNC, SAMPLE_FLAGS_SYNC,
-    SENC_ENTRIES_OFFSET, TFHD_DEFAULT_BASE_IS_MOOF, TRUN_DATA_OFFSET_PRESENT,
-    TRUN_SAMPLE_COMPOSITION_TIME_OFFSET_PRESENT, TRUN_SAMPLE_DURATION_PRESENT,
-    TRUN_SAMPLE_FLAGS_PRESENT, TRUN_SAMPLE_SIZE_PRESENT, TrackFragmentBaseMediaDecodeTimeBox,
-    TrackFragmentBox, TrackFragmentHeaderBox, TrackFragmentRunBox, TrafChild, TrunSample,
-    aux_info_type_of,
+    SAIZ_SUBSAMPLE_COUNT_SIZE, SAIZ_SUBSAMPLE_ENTRY_SIZE, SAMPLE_FLAG_IS_NON_SYNC,
+    SAMPLE_FLAGS_NON_SYNC, SAMPLE_FLAGS_SYNC, SENC_ENTRIES_OFFSET, TFHD_DEFAULT_BASE_IS_MOOF,
+    TRUN_DATA_OFFSET_PRESENT, TRUN_SAMPLE_COMPOSITION_TIME_OFFSET_PRESENT,
+    TRUN_SAMPLE_DURATION_PRESENT, TRUN_SAMPLE_FLAGS_PRESENT, TRUN_SAMPLE_SIZE_PRESENT,
+    TrackFragmentBaseMediaDecodeTimeBox, TrackFragmentBox, TrackFragmentHeaderBox,
+    TrackFragmentRunBox, TrafChild, TrunSample, aux_info_type_of,
 };
 use crate::segments::{MOOF, MediaDataBox, SegmentTypeBox};
 use crate::track_id::TrackId;
@@ -127,7 +127,28 @@ impl FragmentedWriter {
 
     /// Attach the source movie shell, so [`FragmentedWriter::init`] reproduces
     /// the `moov` children a [`TrackSetup`] does not model.
+    ///
+    /// A track whose setup states no `trex` defaults takes the shell's `mvex`
+    /// ones, so a layout that leaves a field to the movie defaults is checked
+    /// against what the source declared.
     pub fn set_movie_shell(&mut self, shell: crate::plan::MovieShell) {
+        if let Some(mvex) = &shell.mvex {
+            for track in &mut self.tracks {
+                if track.setup.trex.is_none()
+                    && let Some(trex) = mvex
+                        .trex
+                        .iter()
+                        .find(|trex| trex.track_id == track.setup.track_id)
+                {
+                    track.setup.trex = Some(TrexDefaults {
+                        sample_description_index: trex.default_sample_description_index,
+                        default_sample_duration: trex.default_sample_duration,
+                        default_sample_size: trex.default_sample_size,
+                        default_sample_flags: trex.default_sample_flags,
+                    });
+                }
+            }
+        }
         self.shell = Some(shell);
     }
 
@@ -285,6 +306,7 @@ impl FragmentedWriter {
                     track_id: track.setup.track_id,
                     version: 1,
                     lengths: TfraLengthSizes::default(),
+                    every_sync: false,
                 })
                 .collect();
             MfraForm { tracks }
@@ -498,7 +520,18 @@ impl FragmentedWriter {
                 None => vec![ft.samples.len()],
             };
             let traf_number = u32::try_from(slot.saturating_add(1)).unwrap_or(u32::MAX);
-            written.push(Self::written_track(ft, timescale, &runs, traf_number));
+            let every_sync = self.index.mfra.as_ref().is_some_and(|mfra| {
+                mfra.tracks
+                    .iter()
+                    .any(|form| form.track_id == *track_id && form.every_sync)
+            });
+            written.push(Self::written_track(
+                ft,
+                timescale,
+                &runs,
+                traf_number,
+                every_sync,
+            ));
         }
         Ok(WrittenFragment {
             moof_offset: fragment.moof_offset,
@@ -514,10 +547,11 @@ impl FragmentedWriter {
         timescale: Timescale,
         runs: &[usize],
         traf_number: u32,
+        every_sync: bool,
     ) -> WrittenTrack {
         let mut decode_time = ft.base_decode_time;
         let mut duration = 0u64;
-        let mut first_sync = None;
+        let mut syncs = Vec::new();
         let mut run = 0usize;
         let mut left = runs.first().copied().unwrap_or(0);
         let mut in_run = 0u32;
@@ -529,9 +563,9 @@ impl FragmentedWriter {
                 left = *next;
                 in_run = 0;
             }
-            if first_sync.is_none() && sample.meta.sync {
+            if sample.meta.sync && (every_sync || syncs.is_empty()) {
                 let time = i128::from(decode_time) + i128::from(sample.meta.composition_offset);
-                first_sync = Some((
+                syncs.push((
                     u32::try_from(run.saturating_add(1)).unwrap_or(u32::MAX),
                     in_run.saturating_add(1),
                     u64::try_from(time).unwrap_or(0),
@@ -548,7 +582,7 @@ impl FragmentedWriter {
             traf_number,
             duration,
             starts_with_sync: ft.samples.first().is_some_and(|sample| sample.meta.sync),
-            first_sync,
+            syncs,
         }
     }
 
@@ -838,14 +872,37 @@ fn layout_run(
         if !run.fields.size {
             check_mismatch(ft, "sample_size", index, default_size, size)?;
         }
-        let flags = sample_flags(sample.meta.sync);
+        let stated_flags = if run.sample_flags.len() == samples.len() {
+            run.sample_flags.get(offset)
+        } else {
+            None
+        };
+        let flags = match stated_flags {
+            Some(&stated) if run.fields.flags => {
+                check_mismatch(
+                    ft,
+                    "sample_flags",
+                    index,
+                    stated & SAMPLE_FLAG_IS_NON_SYNC,
+                    sample_flags(sample.meta.sync) & SAMPLE_FLAG_IS_NON_SYNC,
+                )?;
+                stated
+            }
+            _ => sample_flags(sample.meta.sync),
+        };
         if !run.fields.flags {
             let expected = if offset == 0 {
                 run.first_sample_flags.unwrap_or(default_flags)
             } else {
                 default_flags
             };
-            check_mismatch(ft, "sample_flags", index, expected, flags)?;
+            check_mismatch(
+                ft,
+                "sample_flags",
+                index,
+                expected & SAMPLE_FLAG_IS_NON_SYNC,
+                flags & SAMPLE_FLAG_IS_NON_SYNC,
+            )?;
         }
         let composition_offset = sample.meta.composition_offset;
         if !run.fields.composition_offset {

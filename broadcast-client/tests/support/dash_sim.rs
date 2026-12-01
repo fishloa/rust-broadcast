@@ -256,8 +256,8 @@ impl<O: world::Origin> Backend for WorldBackend<O> {
                     body: r.body,
                 }
             }
-            Outcome::Fail(dash_runtime::client::Failure::Transport) => Answer::TransportError,
-            Outcome::Fail(dash_runtime::client::Failure::Status(s)) => Answer::status(s),
+            Outcome::Fail(broadcast_net::failures::Failure::Transport) => Answer::TransportError,
+            Outcome::Fail(broadcast_net::failures::Failure::Status(s)) => Answer::status(s),
             Outcome::Fail(_) | Outcome::Hang => Answer::Hang,
         }
     }
@@ -272,7 +272,7 @@ impl Backend for StaticBackend {
             range: req.byte_range,
         };
         match self.0.serve(&lreq) {
-            Err(dash_runtime::client::Failure::Transport) => Answer::TransportError,
+            Err(broadcast_net::failures::Failure::Transport) => Answer::TransportError,
             Err(_) => Answer::Hang,
             Ok(resp) => {
                 let mut headers = Headers::new();

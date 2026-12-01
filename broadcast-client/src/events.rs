@@ -432,6 +432,16 @@ pub enum ErrorKind {
         /// body or a `2xx` body that is not media.
         status: Option<StatusCode>,
     },
+    /// The HLS Media Playlist could not be reloaded: the origin answered with a non-success
+    /// status, a transport error, a timeout, an oversized body or a playlist the client could
+    /// not accept. Each failure is retried on the backoff schedule;
+    /// [`ClientBounds::max_playlist_failures`](hls_runtime::client::ClientBounds::max_playlist_failures)
+    /// consecutive failures end the session with one fatal error of this kind.
+    PlaylistFetchFailed {
+        /// The HTTP status of the last failure, `None` for a transport error, timeout, oversized
+        /// body or a `2xx` body that is not a playlist.
+        status: Option<StatusCode>,
+    },
     /// The key response was not a valid 16-byte AES-128 key.
     BadKey,
     /// A segment did not decrypt (bad padding or length), typically because the key is wrong.
@@ -774,7 +784,8 @@ impl ErrorKind {
         match self {
             Self::KeyFetchFailed { status }
             | Self::InitFetchFailed { status }
-            | Self::SegmentFetchFailed { status } => *status,
+            | Self::SegmentFetchFailed { status }
+            | Self::PlaylistFetchFailed { status } => *status,
             _ => None,
         }
     }
@@ -801,6 +812,7 @@ impl ErrorKind {
             Self::KeyFetchFailed { .. } => "key_fetch_failed",
             Self::InitFetchFailed { .. } => "init_fetch_failed",
             Self::SegmentFetchFailed { .. } => "segment_fetch_failed",
+            Self::PlaylistFetchFailed { .. } => "playlist_fetch_failed",
             Self::InitDecodeFailed => "init_decode_failed",
             Self::BadKey => "bad_key",
             Self::DecryptFailed => "decrypt_failed",
@@ -1378,8 +1390,9 @@ pub struct Config {
     /// [`Event::Discontinuity`]. The count is per segment, grows the backoff schedule
     /// ([`Config::backoff`]) and resets only when that segment is delivered as media,
     /// never on a playlist delivery. `0` makes the first failure final; `u32::MAX` retries
-    /// forever. Playlist reload failures are not counted: a playlist cannot be skipped, so they
-    /// retry forever.
+    /// forever. HLS playlist reload failures are counted apart, against
+    /// [`ClientBounds::max_playlist_failures`](hls_runtime::client::ClientBounds::max_playlist_failures)
+    /// in [`Config::hls_bounds`]; DASH and Smooth count their own manifests.
     pub max_segment_failures: u32,
     /// HLS and DASH: BCP 47 language (prefix match, ASCII case-insensitive) preferred for the
     /// separate audio rendition (DASH: the audio AdaptationSet, never a commentary or description

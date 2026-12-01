@@ -133,6 +133,6 @@ pub use config::{
     PullLimitsError,
 };
 pub use engine::{DashClient, DashClientConfig, StateSize};
-pub use error::{Error, Failure, FailureClass, FailureKind, FatalKind, Rejection, Result};
+pub use error::{Error, FailureClass, FailureKind, FatalKind, Rejection, Result};
 pub use meta::{ResponseMeta, UtcResponse};
 pub use output::{AudioRendition, DropCause, ManifestSelection, Notice, Output, VariantInfo};

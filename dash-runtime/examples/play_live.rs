@@ -24,8 +24,9 @@ use std::path::{Path, PathBuf};
 
 use broadcast_common::bounded::{Limit, read_file_bounded};
 use broadcast_core::stage::Instant;
+use broadcast_net::failures::Failure;
 use dash_runtime::address::{PlanOptions, plan_representation};
-use dash_runtime::client::{Action, DashClient, Error, Failure, FailureClass, Output, ResourceId};
+use dash_runtime::client::{Action, DashClient, Error, FailureClass, Output, ResourceId};
 use dash_runtime::mpd::Mpd;
 use dash_runtime::selection::RepRef;
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};

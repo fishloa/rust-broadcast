@@ -18,8 +18,8 @@ use isobmff::frag_layout::{FragmentIndex, FragmentLayout};
 use isobmff::plan::OwnedPlan;
 use isobmff::sample_table::SampleRef;
 use isobmff::writer::{
-    FileType, Interleave, Layout, MovieHeader, SampleEntry, SampleMeta, Sink, TrackSetup, Write,
-    Writer,
+    FileType, FragmentedWriter, Interleave, Layout, MovieHeader, ProgressiveWriter, SampleEntry,
+    SampleMeta, Sink, TrackSetup, Write, Writer,
 };
 use isobmff::{Limits, Reader, ReaderConfig, SampleOrder, Step, TrackId, TrackInfo};
 use libfuzzer_sys::fuzz_target;
@@ -145,6 +145,13 @@ fn file_type(data: &[u8]) -> FileType {
 fn rewrite(data: &[u8], run: &Run) -> Option<Vec<u8>> {
     if run.fragments.is_empty() {
         rewrite_progressive(data, run)
+    } else if run
+        .plan
+        .tracks()
+        .iter()
+        .any(|track| track.tables.sample_count > 0)
+    {
+        rewrite_hybrid(data, run)
     } else {
         rewrite_fragmented(data, run)
     }
@@ -192,9 +199,21 @@ fn typed_plan(run: &Run) -> Option<OwnedPlan> {
 }
 
 fn rewrite_progressive(data: &[u8], run: &Run) -> Option<Vec<u8>> {
+    progressive_part(data, run).map(|(_, out)| out)
+}
+
+/// The progressive writer and the bytes it placed: the whole file for a
+/// progressive movie, the part before the fragments for a hybrid one. The
+/// samples it takes are the ones the `moov` tables describe.
+fn progressive_part(data: &[u8], run: &Run) -> Option<(ProgressiveWriter, Vec<u8>)> {
     let plan = typed_plan(run)?;
     let shell = plan.shell()?;
     let layout = Layout::new(true, Interleave::AsPlanned, Sink::Seekable);
+    let layout = if run.fragments.is_empty() {
+        layout
+    } else {
+        layout.with_fragments_following()
+    };
     let header = MovieHeader::with_times(
         shell.mvhd.timescale?,
         shell.mvhd.creation_time,
@@ -210,7 +229,10 @@ fn rewrite_progressive(data: &[u8], run: &Run) -> Option<Vec<u8>> {
     for write in writer.header() {
         place(&mut out, &write)?;
     }
-    for sample in &run.samples {
+    for sample in run.samples.iter().filter(|sample| {
+        plan.track(sample.track)
+            .is_some_and(|track| sample.index < track.tables.sample_count)
+    }) {
         let bytes = sample_bytes(data, sample)?;
         for write in writer.push(sample.track, sample.index, bytes).ok()? {
             place(&mut out, &write)?;
@@ -219,22 +241,18 @@ fn rewrite_progressive(data: &[u8], run: &Run) -> Option<Vec<u8>> {
     for write in writer.finish().ok()? {
         place(&mut out, &write)?;
     }
+    Some((writer, out))
+}
+
+fn rewrite_hybrid(data: &[u8], run: &Run) -> Option<Vec<u8>> {
+    let (progressive, mut out) = progressive_part(data, run)?;
+    let mut writer = Writer::fragments_after(&progressive, fuzz_limits()).ok()?;
+    writer.set_index_layout(run.index.clone(), run.fragments.len());
+    write_fragments(data, run, &mut writer, &mut out)?;
     Some(out)
 }
 
 fn rewrite_fragmented(data: &[u8], run: &Run) -> Option<Vec<u8>> {
-    // A hybrid file keeps samples in its `moov` tables as well as its `moof`s.
-    // A fragmented writer writes only the samples it is pushed, and a fragment
-    // without a `tfdt` continues the previous fragment's timeline, so those
-    // samples cannot be moved into a fragment without changing what is read.
-    if run
-        .plan
-        .tracks()
-        .iter()
-        .any(|track| track.tables.sample_count > 0)
-    {
-        return None;
-    }
     let plan = typed_plan(run)?;
     let shell = plan.shell()?.clone();
     let setups: Vec<TrackSetup> = plan
@@ -252,12 +270,24 @@ fn rewrite_fragmented(data: &[u8], run: &Run) -> Option<Vec<u8>> {
     writer.set_index_layout(run.index.clone(), run.fragments.len());
     writer.set_position(init.len() as u64);
     let mut out = init;
+    write_fragments(data, run, &mut writer, &mut out)?;
+    Some(out)
+}
+
+/// Every fragment of `run` through `writer`, then its trailer.
+fn write_fragments(
+    data: &[u8],
+    run: &Run,
+    writer: &mut FragmentedWriter,
+    out: &mut Vec<u8>,
+) -> Option<()> {
     for fragment in &run.fragments {
         writer.set_sequence_number(fragment.sequence_number);
         writer.set_fragment_layout(fragment.layout.clone());
-        let samples = &fragment.samples;
+        let mut samples: Vec<&SampleRef> = fragment.samples.iter().collect();
+        samples.sort_by_key(|sample| (sample.track.value(), sample.index));
         let mut based: Vec<TrackId> = Vec::new();
-        for sample in samples {
+        for sample in &samples {
             if !based.contains(&sample.track) {
                 based.push(sample.track);
                 writer
@@ -287,7 +317,7 @@ fn rewrite_fragmented(data: &[u8], run: &Run) -> Option<Vec<u8>> {
         }
     }
     out.extend_from_slice(&writer.trailer().ok()?);
-    Some(out)
+    Some(())
 }
 
 /// The track facts that live on the wire. `typed` and `registered` are two

@@ -2514,6 +2514,10 @@ impl Reader {
                     trun: tfra.length_size_of_trun_num,
                     sample: tfra.length_size_of_sample_num,
                 },
+                every_sync: tfra
+                    .entries
+                    .windows(ADJACENT_ENTRIES)
+                    .any(|pair| pair[0].moof_offset == pair[1].moof_offset),
             });
         }
         self.index.mfra = Some(crate::frag_layout::MfraForm { tracks });
@@ -2630,6 +2634,26 @@ fn tolerable_fragment_error(error: &Error) -> bool {
             | Error::SampleDataBudgetExceeded { .. }
             | Error::ZeroWidthTrunBudgetExceeded { .. }
     )
+}
+
+/// Two neighbouring `tfra` entries: the pair that shares a `moof_offset` when
+/// the table lists every sync sample of a fragment.
+const ADJACENT_ENTRIES: usize = 2;
+
+/// The decode time at which a track's `stts` ends: where a following fragment
+/// without `tfdt` continues the timeline (§8.8.12).
+fn table_decode_end(stbl: &crate::init_segment::SampleTableBox) -> u64 {
+    stbl.children
+        .iter()
+        .find_map(|child| match child {
+            StblChild::Stts(stts) => Some(stts),
+            _ => None,
+        })
+        .map_or(0, |stts| {
+            stts.entries.iter().fold(0u64, |end, entry| {
+                end.saturating_add(u64::from(entry.sample_count) * u64::from(entry.sample_delta))
+            })
+        })
 }
 
 /// The `moof` a `sidx` names for `decode_time` (§8.14.3).
@@ -3659,7 +3683,7 @@ impl Reader {
             );
             progressive_iv_sizes.push(track_crypto.as_ref().map(TrackCrypto::default_iv_size));
             crypto.push(track_crypto);
-            decode_times.push(0);
+            decode_times.push(sample_table(trak).map_or(0, table_decode_end));
             sample_counts.push(declared_samples);
             tracks.push(info);
         }

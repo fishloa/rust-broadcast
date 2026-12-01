@@ -207,6 +207,8 @@ fn bounds() -> hls_runtime::client::ClientBounds {
         reload_divisor: NonZeroU32::new(2).expect("non-zero"),
         demux_feed_bytes: NonZeroUsize::new(64 * 1024).expect("non-zero"),
         max_outstanding_resource_fetches: NonZeroUsize::new(32).expect("non-zero"),
+        max_segment_failures: 8,
+        max_playlist_failures: 8,
     }
 }
 

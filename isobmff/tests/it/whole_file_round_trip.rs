@@ -348,9 +348,32 @@ fn place(out: &mut [u8], write: &Write<'_>) {
 fn rebuild(bytes: &[u8], run: &Run) -> Vec<u8> {
     if run.fragments.is_empty() {
         rebuild_progressive(bytes, run)
+    } else if is_hybrid(run) {
+        rebuild_hybrid(bytes, run)
     } else {
         rebuild_fragmented(bytes, run)
     }
+}
+
+/// Whether the movie's `moov` carries sample tables with samples as well as
+/// movie fragments.
+fn is_hybrid(run: &Run) -> bool {
+    !run.fragments.is_empty()
+        && run
+            .plan
+            .tracks()
+            .iter()
+            .any(|track| track.tables.sample_count > 0)
+}
+
+/// The samples the `moov` tables describe: a fragment's samples continue after
+/// them.
+fn table_samples(run: &Run) -> impl Iterator<Item = &SampleRef> {
+    run.samples.iter().filter(|sample| {
+        run.plan
+            .track(sample.track)
+            .is_some_and(|track| sample.index < track.tables.sample_count)
+    })
 }
 
 fn rebuild_progressive(bytes: &[u8], run: &Run) -> Vec<u8> {
@@ -360,6 +383,16 @@ fn rebuild_progressive(bytes: &[u8], run: &Run) -> Vec<u8> {
 /// Rewrite a progressive file from a caller-supplied plan (the typed-entry
 /// variant replaces each track's raw `stsd` bytes with its typed serialisation).
 fn rebuild_progressive_with_plan(bytes: &[u8], run: &Run, plan: OwnedPlan) -> Vec<u8> {
+    progressive_part(bytes, run, plan).1
+}
+
+/// The progressive writer over `plan` and the bytes it placed: the whole file
+/// for a progressive movie, the part before the fragments for a hybrid one.
+fn progressive_part(
+    bytes: &[u8],
+    run: &Run,
+    plan: OwnedPlan,
+) -> (isobmff::writer::ProgressiveWriter, Vec<u8>) {
     let shell = plan.shell().expect("a plan read from a file");
     let boxes = top_boxes(bytes);
     let position = |fourcc: &[u8; 4]| boxes.iter().position(|span| &span.fourcc == fourcc);
@@ -369,6 +402,11 @@ fn rebuild_progressive_with_plan(bytes: &[u8], run: &Run, plan: OwnedPlan) -> Ve
         _ => false,
     };
     let layout = Layout::new(faststart, Interleave::AsPlanned, Sink::Seekable);
+    let layout = if is_hybrid(run) {
+        layout.with_fragments_following()
+    } else {
+        layout
+    };
     let header = MovieHeader::with_times(
         shell.mvhd.timescale.expect("a non-zero timescale"),
         shell.mvhd.creation_time,
@@ -386,7 +424,7 @@ fn rebuild_progressive_with_plan(bytes: &[u8], run: &Run, plan: OwnedPlan) -> Ve
     for write in writer.header() {
         place(&mut out, &write);
     }
-    for sample in &run.samples {
+    for sample in table_samples(run) {
         for write in writer
             .push(sample.track, sample.index, sample_bytes(bytes, sample))
             .expect("push")
@@ -397,7 +435,7 @@ fn rebuild_progressive_with_plan(bytes: &[u8], run: &Run, plan: OwnedPlan) -> Ve
     for write in writer.finish().expect("finish") {
         place(&mut out, &write);
     }
-    out
+    (writer, out)
 }
 
 /// Whether a sample entry carries a QuickTime-only form this slice serialises.
@@ -481,11 +519,35 @@ fn rebuild_fragmented(bytes: &[u8], run: &Run) -> Vec<u8> {
     let mut writer = fragmented_writer(bytes, run);
     let mut out = writer.init().expect("init segment");
     writer.set_position(u64::try_from(out.len()).expect("init length"));
+    write_fragments(bytes, run, &mut writer, &mut out);
+    out
+}
+
+/// A hybrid file: the progressive part through the progressive writer, then
+/// the fragments through the writer that continues it.
+fn rebuild_hybrid(bytes: &[u8], run: &Run) -> Vec<u8> {
+    let (progressive, mut out) = progressive_part(bytes, run, run.plan.clone());
+    let mut writer = Writer::fragments_after(&progressive, test_harness::isobmff_limits())
+        .expect("fragments after the progressive part");
+    writer.set_index_layout(run.index.clone(), run.fragments.len());
+    write_fragments(bytes, run, &mut writer, &mut out);
+    out
+}
+
+/// Every fragment of `run` through `writer`, then its trailer.
+fn write_fragments(
+    bytes: &[u8],
+    run: &Run,
+    writer: &mut isobmff::writer::FragmentedWriter,
+    out: &mut Vec<u8>,
+) {
     for fragment in &run.fragments {
         writer.set_sequence_number(fragment.sequence_number);
         writer.set_fragment_layout(fragment.layout.clone());
+        let mut samples: Vec<&SampleRef> = fragment.samples.iter().collect();
+        samples.sort_by_key(|sample| (sample.track.value(), sample.index));
         let mut based: Vec<TrackId> = Vec::new();
-        for sample in &fragment.samples {
+        for sample in &samples {
             if !based.contains(&sample.track) {
                 based.push(sample.track);
                 writer
@@ -493,7 +555,7 @@ fn rebuild_fragmented(bytes: &[u8], run: &Run) -> Vec<u8> {
                     .expect("base decode time");
             }
         }
-        for sample in &fragment.samples {
+        for sample in samples {
             writer
                 .push(
                     sample.track,
@@ -513,7 +575,6 @@ fn rebuild_fragmented(bytes: &[u8], run: &Run) -> Vec<u8> {
         }
     }
     out.extend_from_slice(&writer.trailer().expect("trailer"));
-    out
 }
 
 /// A track table with the registry parse cleared, so a file read with and
@@ -932,4 +993,132 @@ fn rewrite_keeps_an_unknown_tkhd_version() {
         "the input carries tkhd version 86"
     );
     assert_same_tracks(&source, &run);
+}
+
+const CONFORMANCE_ISOBMFF: &str = "data/file_features/published/isobmff";
+
+/// The hybrid files of the MPEG file-format conformance suite: a `moov` with
+/// real sample tables and movie fragments after it.
+const HYBRID_CONFORMANCE: &[&str] = &[
+    "a4-tone-fragmented.mp4",
+    "fragment-random-access-1+AF8-rev1.mp4",
+    "fragment_random_access-2.mp4",
+];
+
+fn conformance_file(name: &str) -> Option<Vec<u8>> {
+    let root = test_fixtures::conformance("whole_file_round_trip")?;
+    Some(std::fs::read(root.join(CONFORMANCE_ISOBMFF).join(name)).expect("suite file"))
+}
+
+#[test]
+fn hybrid_files_round_trip_byte_identically() {
+    for name in HYBRID_CONFORMANCE {
+        let Some(source) = conformance_file(name) else {
+            continue;
+        };
+        let run = drive(&source);
+        assert!(is_hybrid(&run), "{name}: not a hybrid file");
+        let written = rebuild(&source, &run);
+        if written != source {
+            let at = written
+                .iter()
+                .zip(&source)
+                .position(|(a, b)| a != b)
+                .unwrap_or_else(|| written.len().min(source.len()));
+            panic!(
+                "{name}: not byte-identical at {at} (written {} bytes, source {} bytes)",
+                written.len(),
+                source.len()
+            );
+        }
+    }
+}
+
+/// A fragment without a `tfdt` continues the timeline the `moov` tables end
+/// at, so its first sample is not at time zero.
+#[test]
+fn a_fragment_without_tfdt_continues_after_the_moov_tables() {
+    let Some(source) = conformance_file("fragment_random_access-2.mp4") else {
+        return;
+    };
+    let run = drive(&source);
+    let tables_end: u64 = run
+        .samples
+        .iter()
+        .filter(|sample| {
+            run.plan
+                .track(sample.track)
+                .is_some_and(|track| sample.index < track.tables.sample_count)
+        })
+        .filter(|sample| sample.track == run.fragments[0].samples[0].track)
+        .map(|sample| u64::from(sample.duration))
+        .sum();
+    assert!(tables_end > 0, "the moov tables hold samples");
+    assert_eq!(run.fragments[0].samples[0].decode_time, tables_end);
+}
+
+/// `isobmff_whole_file` input: a hybrid movie (ten `moov`-table samples and a
+/// fragment of ten) with boxes carried after its last `mdat`. The rewrite put
+/// those boxes before the fragment and again after it, and the fuzz target
+/// skipped the file; every sample and the boxes once, after the fragment, is
+/// what it must keep.
+#[test]
+fn a_hybrid_rewrite_keeps_every_sample_and_the_trailing_boxes_once() {
+    let source = fuzz_regression("regress-4280-fragmented-init-edts");
+    let run = drive(&source);
+    assert!(is_hybrid(&run), "the input is a hybrid movie");
+    let written = rebuild(&source, &run);
+    let read_back = drive(&written);
+    assert_eq!(read_back.samples.len(), run.samples.len(), "sample count");
+    assert_eq!(read_back.fragments.len(), run.fragments.len(), "fragments");
+    let shell = run.plan.shell().expect("shell");
+    let trailing = shell
+        .top_level_at(isobmff::plan::BoxPosition::AfterMdat)
+        .count();
+    assert!(trailing > 0, "the input carries boxes after its last mdat");
+    let rewritten_trailing = read_back
+        .plan
+        .shell()
+        .expect("shell")
+        .top_level_at(isobmff::plan::BoxPosition::AfterMdat)
+        .count();
+    assert_eq!(rewritten_trailing, trailing, "trailing boxes");
+    assert!(
+        written.ends_with(&source[source.len() - 64..]),
+        "the carried boxes close the file"
+    );
+}
+
+/// A fragmented writer continues only a progressive writer laid out for it.
+#[test]
+fn fragments_follow_only_a_layout_that_asks_for_them() {
+    let source = test_fixtures::read("mp4/progressive/av-prog.mp4");
+    let run = drive(&source);
+    let (progressive, _) = progressive_part(&source, &run, run.plan.clone());
+    assert!(!progressive.fragments_follow());
+    assert!(matches!(
+        Writer::fragments_after(&progressive, test_harness::isobmff_limits()),
+        Err(isobmff::Error::InvalidInput(_))
+    ));
+}
+
+/// `isobmff_whole_file` input: a hybrid movie whose second run starts inside
+/// the last sample of the first, so the reader's file order is not decode
+/// order. The fragment's samples are written in decode order and read back
+/// byte for byte.
+#[test]
+fn a_fragment_with_overlapping_runs_is_written_in_decode_order() {
+    let source = fuzz_regression("regress-4293-hybrid-run-without-data-offset");
+    let run = drive(&source);
+    assert!(is_hybrid(&run), "the input is a hybrid movie");
+    let fragment = &run.fragments[0].samples;
+    assert!(
+        fragment
+            .windows(2)
+            .any(|pair| pair[0].offset + u64::from(pair[0].size) > pair[1].offset),
+        "the input's fragment samples overlap"
+    );
+    let written = rebuild(&source, &run);
+    let read_back = drive(&written);
+    assert_eq!(sample_map(&written, &read_back), sample_map(&source, &run));
 }

@@ -1,4 +1,4 @@
-//! Failure vocabulary: what went wrong with a fetch ([`Failure`]), how the
+//! Failure vocabulary: what went wrong with a fetch ([`Failure`](broadcast_net::failures::Failure)), how the
 //! core classifies it ([`FailureClass`]) and the errors the `on_*` calls
 //! return ([`Error`]).
 
@@ -8,21 +8,6 @@ use thiserror::Error;
 
 use super::action::{ResourceId, UtcId};
 use crate::error::MpdError;
-
-/// How a fetch failed, as the caller observed it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Failure {
-    /// The server answered with this HTTP status (an error status, or a
-    /// success status the caller could not use).
-    Status(u16),
-    /// Connection refused, reset, or closed before the response completed.
-    Transport,
-    /// No (complete) response within the caller's deadline.
-    Timeout,
-    /// The body exceeded the caller's size cap.
-    TooLarge,
-}
 
 /// The cause the core attributes to a counted failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

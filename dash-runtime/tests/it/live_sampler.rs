@@ -95,7 +95,7 @@ fn http_head_is_tried_after_the_other_http_schemes() {
         c.on_utc_failure(
             now(0),
             utc_id(&actions),
-            dash_runtime::client::Failure::Status(500),
+            broadcast_net::failures::Failure::Status(500),
         )
         .unwrap();
         actions = drain(&mut c);
@@ -126,7 +126,7 @@ fn a_value_with_several_urls_offers_each_in_order() {
             _ => None,
         })
         .unwrap();
-    c.on_utc_failure(now(0), id, dash_runtime::client::Failure::Transport)
+    c.on_utc_failure(now(0), id, broadcast_net::failures::Failure::Transport)
         .unwrap();
     let mut next = Vec::new();
     while let Some(a) = c.poll(now(0)) {
@@ -193,7 +193,7 @@ fn an_answer_for_an_unknown_id_is_an_error_not_a_panic() {
         "answered twice"
     );
     assert!(
-        c.on_utc_failure(now(0), id, dash_runtime::client::Failure::Timeout)
+        c.on_utc_failure(now(0), id, broadcast_net::failures::Failure::Timeout)
             .is_err()
     );
 }

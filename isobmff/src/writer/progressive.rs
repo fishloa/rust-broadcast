@@ -94,6 +94,12 @@ pub struct Layout {
     pub interleave: Interleave,
     /// What the caller's sink can do.
     pub sink: Sink,
+    /// Whether movie fragments follow this writer's file, as in a hybrid
+    /// movie: the boxes the source carried after its last `mdat` then belong
+    /// after the fragments, so
+    /// [`FragmentedWriter::trailer`](super::FragmentedWriter::trailer) writes
+    /// them and this writer does not.
+    pub fragments_follow: bool,
 }
 
 impl Layout {
@@ -104,7 +110,16 @@ impl Layout {
             faststart,
             interleave,
             sink,
+            fragments_follow: false,
         }
+    }
+
+    /// This layout for a hybrid movie whose fragments follow the progressive
+    /// part.
+    #[must_use]
+    pub const fn with_fragments_following(mut self) -> Self {
+        self.fragments_follow = true;
+        self
     }
 }
 
@@ -168,14 +183,18 @@ struct TopLevelExtras {
 
 impl TopLevelExtras {
     /// Serialize the shell's carried top-level boxes by position.
-    fn new(shell: Option<&MovieShell>) -> Result<Self> {
+    fn new(shell: Option<&MovieShell>, fragments_follow: bool) -> Result<Self> {
         let Some(shell) = shell else {
             return Ok(Self::default());
         };
         Ok(Self {
             after_ftyp: serialized(shell, BoxPosition::AfterFtyp)?,
             after_moov: serialized(shell, BoxPosition::AfterMoov)?,
-            after_mdat: serialized(shell, BoxPosition::AfterMdat)?,
+            after_mdat: if fragments_follow {
+                Vec::new()
+            } else {
+                serialized(shell, BoxPosition::AfterMdat)?
+            },
         })
     }
 
@@ -308,6 +327,8 @@ enum SinkState {
 /// [`Writer::progressive`](super::Writer::progressive).
 pub struct ProgressiveWriter {
     plan: OwnedPlan,
+    movie_timescale: Timescale,
+    fragments_follow: bool,
     faststart: bool,
     sink: SinkState,
     ftyp: Vec<u8>,
@@ -361,7 +382,7 @@ impl ProgressiveWriter {
                 }
             }
         }
-        let extras = TopLevelExtras::new(plan.shell())?;
+        let extras = TopLevelExtras::new(plan.shell(), layout.fragments_follow)?;
         let planned = plan_layout(&plan, &layout, movie.timescale)?;
 
         let mut ftyp = Vec::new();
@@ -450,6 +471,8 @@ impl ProgressiveWriter {
 
         Ok(Self {
             plan,
+            movie_timescale: movie.timescale,
+            fragments_follow: layout.fragments_follow,
             faststart: layout.faststart,
             sink: match layout.sink {
                 Sink::Seekable => SinkState::Seekable,
@@ -520,6 +543,18 @@ impl ProgressiveWriter {
     #[must_use]
     pub const fn plan(&self) -> &OwnedPlan {
         &self.plan
+    }
+
+    /// Whether the layout asked for movie fragments to follow this file.
+    #[must_use]
+    pub const fn fragments_follow(&self) -> bool {
+        self.fragments_follow
+    }
+
+    /// The movie timescale this writer's `mvhd` states.
+    #[must_use]
+    pub const fn movie_timescale(&self) -> Timescale {
+        self.movie_timescale
     }
 
     /// The whole file's length once every write has been placed: the size a

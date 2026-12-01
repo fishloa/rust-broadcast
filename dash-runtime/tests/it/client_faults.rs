@@ -325,7 +325,8 @@ fn a_body_over_the_size_cap_is_a_counted_failure() {
 
 #[test]
 fn a_caller_reported_oversize_is_counted_like_any_other_failure() {
-    use dash_runtime::client::{Action, DashClient, Failure};
+    use broadcast_net::failures::Failure;
+    use dash_runtime::client::{Action, DashClient};
     let mut c = DashClient::new(dash_runtime::client::DashClientConfig::new(
         Url::parse(FFMPEG).expect("URL"),
         core::num::NonZeroUsize::MAX,

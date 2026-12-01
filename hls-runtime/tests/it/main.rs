@@ -20,6 +20,7 @@ mod damage_report;
 mod dummy_avc_config;
 mod engine_limits;
 mod engine_state;
+mod failure_verdict;
 #[cfg(feature = "server")]
 mod frame_rate;
 mod golden_client;
