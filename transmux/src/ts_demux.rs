@@ -4937,6 +4937,17 @@ impl StreamingTsDemux {
         if self.queue_scanned == self.events.len() {
             return;
         }
+        let fresh_degraded = self
+            .events
+            .iter()
+            .skip(self.queue_scanned)
+            .filter(|ev| matches!(ev, DemuxEvent::InputDegraded { .. }))
+            .count();
+        if self.degraded_queued.saturating_add(fresh_degraded) <= cap {
+            self.degraded_queued += fresh_degraded;
+            self.queue_scanned = self.events.len();
+            return;
+        }
         let tail: Vec<DemuxEvent> = self.events.drain(self.queue_scanned..).collect();
         for ev in tail {
             if matches!(ev, DemuxEvent::InputDegraded { .. }) {
