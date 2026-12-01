@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- The whole-file playout reference path is gone from `file_source` (`FileIngestSession`, `ParsedFile`, `ParsedTrack`, `PublishItem`, `probe_and_demux`, `demux_identified`): it holds every sample of a file in memory and only tests used it, so it moved to `test_harness::file_playout`. `file_source::{ADJACENT_PAIR_LEN, ticks_to_duration}` are public for it. The `bounded_input` guard bans the names in production source (#4353).
+- `file_stream::FileStreamLimits` no longer implements `Default` and the library holds none of its numbers (queued bytes, read-ahead, interleave skew, start window, PTS window, and the TS, PS, MP4 and Matroska bounds): every field is the caller's (#4380).
+
 ### Fixed
 
 - A finished TS-HLS segment reaches the trunk as the segmenter's shared `Bytes` instead of a copy (#4363).

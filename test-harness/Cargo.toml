@@ -12,12 +12,15 @@ description = "Shared test harnesses for workspace integration tests (unpublishe
 broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.0", default-features = false, features = ["h264", "hevc", "ac3"] }
 broadcast-common = { path = "../broadcast-common", version = "14.0.0", default-features = false, features = ["std"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
+container-probe = { path = "../container-probe", version = "0.6.0" }
 dash-runtime = { path = "../dash-runtime", version = "0.7.0" }
 rtmp-runtime = { path = "../rtmp-runtime", version = "0.12.0", features = ["target"] }
 test-fixtures = { path = "../test-fixtures" }
+bytes = { version = "1", default-features = false }
 jiff = { version = "1", default-features = false, features = ["std"] }
 url = "2"
 headers = { workspace = true }
+media-plane = { path = "../media-plane", version = "0.14.0", features = ["std"] }
 isobmff = { path = "../isobmff", version = "0.1.0", default-features = false }
 transmux = { path = "../transmux", version = "0.33.0" }
 mpeg-ps = { path = "../mpeg-ps", version = "0.10.0" }

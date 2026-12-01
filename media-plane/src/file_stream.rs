@@ -584,7 +584,7 @@ impl StreamingFileSession {
 
     /// The merge front: the queued sample with the smallest presentation
     /// time, ties broken by track index then decode time — the same key
-    /// `ParsedFile::build_playout` uses.
+    /// the whole-file reference path in `test_harness` uses.
     fn min_front(&self) -> Option<(usize, &QueuedSample)> {
         let mut best: Option<(usize, &QueuedSample)> = None;
         for (index, track) in self.tracks.iter().enumerate() {

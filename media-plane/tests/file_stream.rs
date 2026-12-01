@@ -8,15 +8,14 @@ use std::time::{Duration, Instant};
 
 use broadcast_common::{Stage, Timestamp};
 use broadcast_core::timescale::Timescale;
-use media_plane::file_source::{
-    FileIngestSession, FileReaderError, PassRange, advance_offsets, probe_and_demux,
-};
+use media_plane::file_source::{FileReaderError, PassRange, advance_offsets};
 use media_plane::file_stream::{
     FileDemand, FileInput, FileStreamLimits, StreamContainer, StreamingFileSession,
 };
 use media_plane::ingress::{ProgramId, SessionEvent};
 use test_harness::collect::CollectedTrack as Track;
 use test_harness::collect::{Collected as Media, CollectedTrack as IrTrack};
+use test_harness::file_playout::{FileIngestSession, probe_and_demux};
 use transmux::Sample;
 use transmux::ir::{TrackId, TrackSpec};
 use transmux::pipeline::{CodecConfig, DataCarriage, DataIdentity};

@@ -680,9 +680,8 @@ impl FileReader {
 // directly; a *route* needs its output turned into servable segments, which is
 // `crate::source::advance_route`'s job — and that facade enumerates programs
 // from an [`media_plane::ingress::IngestDriver`], not a bare Trunk. So the
-// route mints a single program through a `FileIngestSession` (the one thin
-// adapter the driver understands), whose demux is the very same
-// [`FileReader::read_probe_demux`] path — one demux, two entry points.
+// route mints a single program through a `StreamingFileSession` (the one thin
+// adapter the driver understands).
 // ---------------------------------------------------------------------------
 
 use media_plane::ingress::IngestDriver;
@@ -703,9 +702,9 @@ fn file_trunk_config(window_segments: usize) -> media_plane::trunk::TrunkConfig 
 /// Run a `InputSpec::File` route to completion on the current task: identify
 /// the file from a bounded prefix, then replay it through a single-program
 /// [`IngestDriver`] and pump `crate::source::advance_route` once per iteration
-/// so samples become servable segments/parts. TS, FLV and MP4 stream from disk
-/// through a [`StreamingFileSession`]; WebM keeps the whole-file
-/// [`FileIngestSession`] path under the configured size cap. Mirrors
+/// so samples become servable segments/parts. TS, FLV, MP4, PS and Matroska
+/// stream from disk through a [`StreamingFileSession`], in bounded memory.
+/// Mirrors
 /// [`crate::source::ts_udp::run_ts_udp`]'s shape; returns `Err` only on a
 /// failure (a bad/unreadable file), which the route's supervisor retries.
 ///
@@ -943,11 +942,7 @@ impl media_plane::ingress::IngestSession for StreamingFileIngest {
     type Request = ();
 }
 
-/// Unit tests for the playout invariants that need synthetic tracks (negative
-/// PTS, zero/absent duration, absurdly large deltas, no timed samples) — none
-/// of which a real fixture produces, so each is built from the public
-/// [`transmux`] IR and driven through the private `build_playout`/
-/// `advance_offsets`/`FileIngestSession::new` paths directly.
+/// Unit tests for the file route's reader task.
 #[cfg(test)]
 mod playout_tests {
     use super::*;
