@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CodecConfig::Vp8` gained `config` (the `vpcC` record, `isobmff::vp9::Vp9ConfigurationBox`); a literal or exhaustive pattern needs the field. The WebM demuxer fills it with `matroska_demux::webm_vpcc()` (profile 0, 8-bit 4:2:0, level and colour unspecified). The IR `Debug` of a VP8 track changes with it, so the `vp8-opus.webm` hash in `sweep_output_golden` is re-pinned (`0x44663f064ecc766b` to `0xc16795161aa8e4d4`); no sample byte, timestamp or flag moved, and every other fixture hash is unchanged.
 - `SampleProtection` gained `key_group` (the `seig` entry naming a rotated key, IV width and pattern); a literal needs the field. `Error::KeyRotationNotCarried { track, stage }` is new.
 
+### Fixed
+
+- `codec_parameters_from_track` dropped the coded width and height of an AV1 and a VP9 track, so they were lost on a round trip through the codec bridge (`track_spec_from_codec_parameters` refused them). Every video codec the bridge names now keeps its dimensions.
+
 ### Added
 
 - VP8 in ISOBMFF: `V_VP8` from WebM/Matroska muxes to progressive MP4, CMAF, DASH, HLS and LL variants as a `vp08` sample entry with `vpcC` (VP Codec ISO Media File Format Binding), `Mp4Demux` reads it back to the same `CodecConfig::Vp8`, and the RFC 6381 string is `vp08.PP.LL.DD`. Proved on the real `vp8-opus.webm`: same sample count, payload bytes, timestamps and key flags after WebM to MP4, WebM to CMAF and MP4 back to Matroska, and `ffprobe` reads the produced MP4 as `vp8` 320x240 with the source's packet sizes and key flags. The codec transcode bridge names VP8 (`CodecId::Vp8`, `vpcC` extradata). TS, FLV, RTMP and Smooth keep refusing it with a typed error. Vorbis stays `Error::UnsupportedCodec`: no published specification defines Vorbis in ISOBMFF.
