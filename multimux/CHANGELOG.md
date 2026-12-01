@@ -4,6 +4,7 @@
 
 ### Breaking
 
+- `Route::damage_policy` is a `config::DamagePolicyConfig` (same JSON), mapped to `broadcast_core::damage::DamagePolicy` by `DamagePolicyConfig::policy`.
 - `ProgramEpoch` is deleted: `RouteHandle::epoch` returns `dash_runtime::server::PresentationEpoch`. The continuation arithmetic is `hls_runtime::server::HlsContinuation` and `PresentationEpoch::successor`; a numbering either cannot continue is logged and the program is not published, where it was clamped (#4441).
 
 ### Added

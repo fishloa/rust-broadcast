@@ -4,6 +4,8 @@
 
 ### Breaking
 
+- `len` no longer re-exports `BufferTooShort`, `FieldOverflow` or `OutputBufferTooSmall`; import them from `error`.
+- `damage` types derive `serde::Serialize` only; `Deserialize` is removed from `DamageKind`, `Severity`, `Disposition` and `DamagePolicy`.
 - `wire`: the panicking `u16_at`, `i16_at`, `u24_at`, `u32_at`, `i32_at`,
   `u64_at` and `fourcc_at`, and the absolute-offset `be_u16`, `be_u32` and
   `be_u64`, are deleted; read through `wire::Reader::at(bytes, off)` or

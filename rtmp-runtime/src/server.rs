@@ -158,7 +158,7 @@ const CAPABILITIES: f64 = 31.0;
 /// `with_*` builder methods rather than a struct literal.
 #[non_exhaustive]
 #[derive(Clone)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct RtmpServerConfig {
     /// Outbound chunk size advertised (and adopted) on `connect` (§5.4.1).
     pub chunk_size: u32,
@@ -2507,10 +2507,9 @@ mod tests {
             .with_chunk_size(8192)
             .with_expected_stream_key(Some("k".to_string()));
         let json = serde_json::to_string(&config).expect("serialize RtmpServerConfig");
-        let back: RtmpServerConfig =
-            serde_json::from_str(&json).expect("deserialize RtmpServerConfig");
-        assert_eq!(back.chunk_size, config.chunk_size);
-        assert_eq!(back.expected_stream_key, config.expected_stream_key);
+        let value: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+        assert_eq!(value["chunk_size"], serde_json::json!(8192));
+        assert_eq!(value["expected_stream_key"], serde_json::json!("k"));
 
         // The event itself is write-only (see `ServerEvent`'s doc): its
         // `Damage` arm cannot be reconstructed, so the shape is what is

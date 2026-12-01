@@ -32,7 +32,7 @@ fn event_is_serialize_only() {
         Probe::<StarveKind>::DESERIALIZES,
         Probe::<Config>::DESERIALIZES,
     ];
-    assert_eq!(flags, [false, true, true]);
+    assert_eq!(flags, [false, true, false]);
 }
 
 #[test]

@@ -1872,7 +1872,7 @@ fn spawn_ingest(
         cancel,
         window_segments: config.window_segments,
         timeouts,
-        damage_policy: route.damage_policy.clone(),
+        damage_policy: route.damage_policy.policy(),
         healthy_connection: config.healthy_connection,
         reconnect: crate::source::ReconnectPacing {
             first_wait: config.reconnect_first_wait,

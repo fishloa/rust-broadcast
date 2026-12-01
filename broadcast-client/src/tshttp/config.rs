@@ -14,7 +14,7 @@ use transmux::{RtpStreamLimits, TsDemuxLimits};
 /// replaces each offending field with the nearest valid value (see
 /// [`Config::clamped`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct Config {
     /// Start timeout, measured from `Open` (T6, T20).
