@@ -46,7 +46,7 @@ fn is_avc(spec: &TrackSpec) -> bool {
 
 /// Drain a streaming demux over `data` and keep the AVC track's events.
 fn video_events(data: &[u8]) -> Vec<Ev> {
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut out = Vec::new();
     let mut video = None;
     let take = |demux: &mut StreamingTsDemux, out: &mut Vec<Ev>, video: &mut Option<_>| {

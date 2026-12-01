@@ -176,7 +176,7 @@ fn late_track_reaches_a_streaming_demux_that_joined_before_it() {
     for s in r.before.iter().chain(r.after.iter()) {
         ts.extend_from_slice(&s.bytes);
     }
-    let mut d = StreamingTsDemux::new();
+    let mut d = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut added = Vec::new();
     for c in ts.chunks(TS_PACKET_SIZE * 64) {
         d.feed(c).expect("valid timing");

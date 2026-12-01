@@ -282,7 +282,7 @@ fn audio_language_and_subtitle_descriptors_recoverable() {
 fn streaming_demux_track_added_matches_batch_provenance() {
     let ts = fixture_bytes();
 
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     demux.feed(&ts).expect("valid timing");
     demux.finish().expect("valid timing");
 

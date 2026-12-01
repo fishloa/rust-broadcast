@@ -304,7 +304,7 @@ fn drain(demux: &mut StreamingTsDemux) -> Vec<DemuxEvent> {
 /// 3 `TrackAdded`, in PMT order, then one `TracksResolved`) for callers that
 /// want to pull out track_ids.
 fn bootstrap_three_tracks() -> (StreamingTsDemux, Vec<DemuxEvent>) {
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     feed_bootstrap(
         &mut demux,
         1,
@@ -602,7 +602,7 @@ fn tracks_resolved_rearms_even_when_known_pid_count_returns_to_its_prior_value()
 /// would see `0 > 31 == false` and wrongly skip applying it.
 #[test]
 fn version_wrap_31_to_0_is_treated_as_a_change() {
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     feed_bootstrap(
         &mut demux,
         31,
@@ -664,7 +664,7 @@ fn version_wrap_31_to_0_is_treated_as_a_change() {
 fn track_abandoned_config_unrecoverable_is_actually_emitted() {
     const STREAM_TYPE_AVC: u8 = 0x1B;
 
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&psi_packet(PAT_PID, 0, &build_pat()));
     bytes.extend_from_slice(&psi_packet(
@@ -761,7 +761,7 @@ fn real_ac3_syncframes() -> Vec<Vec<u8>> {
 /// AC-3, its config recovered from the real syncframes fed after the change.
 #[test]
 fn codec_reclassification_rebuilds_the_probe_instead_of_panicking() {
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
 
     // v1: bare `stream_type` 0x06 -> `Codec::Data(0x06)`, `ConfigProbe::Data`.
     // Deliberately no PES yet, so the PID is still *Probing* when v2 lands.
@@ -864,7 +864,7 @@ fn real_avc_sps_pps() -> (Vec<u8>, Vec<u8>) {
 /// track produced silence while still claiming to exist.
 #[test]
 fn carrier_is_rebuilt_when_a_section_carried_pid_becomes_pes_carried() {
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut boot = Vec::new();
     boot.extend_from_slice(&psi_packet(PAT_PID, 0, &build_pat()));
     boot.extend_from_slice(&psi_packet(
@@ -1254,7 +1254,7 @@ fn post_removal_payload_is_not_replayed_into_the_re_added_track() {
 /// be refcounted by declaring PMT. Only the last declarer's drop tears it down.
 #[test]
 fn es_pid_declared_by_two_programs_survives_one_program_dropping_it() {
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut boot = Vec::new();
     boot.extend_from_slice(&psi_packet(
         PAT_PID,
@@ -1451,12 +1451,12 @@ fn pmt_removal_of_video_flushes_the_held_access_unit() {
         .find(|p| raw_pid(p) == pmt)
         .expect("PMT in first half");
 
-    let mut reference = StreamingTsDemux::new();
+    let mut reference = StreamingTsDemux::new(test_harness::collect::ts_limits());
     reference.feed(head).expect("valid timing");
     reference.finish().expect("valid timing");
     let expected = drained_video_samples(&mut reference);
 
-    let mut with_change = StreamingTsDemux::new();
+    let mut with_change = StreamingTsDemux::new(test_harness::collect::ts_limits());
     with_change.feed(head).expect("valid timing");
     with_change
         .feed(&pmt_without_video(last_pmt, (last_pmt[3] + 1) & 0x0F))

@@ -72,7 +72,8 @@ fn emitted(event: SessionEvent) -> Option<Emitted> {
 
 /// The reference path: demux the whole buffer, then replay it three passes.
 fn old_path(bytes: &[u8]) -> Vec<Emitted> {
-    let parsed = probe_and_demux(bytes).expect("whole-file demux");
+    let parsed =
+        probe_and_demux(bytes, test_harness::collect::ts_limits()).expect("whole-file demux");
     let mut session = FileIngestSession::new(parsed, ProgramId(0), true, false)
         .expect("the fixture has playable samples");
     let mut out = Vec::new();
@@ -348,7 +349,7 @@ fn a_matroska_file_streams_from_disk_ranges() {
     let bytes = test_fixtures::read("mkv/h264-aac.mkv");
     let total = u64::try_from(bytes.len()).expect("length fits u64");
     let limits = FileStreamLimits {
-        matroska: transmux::matroska_demux::MatroskaDemuxConfig::default()
+        matroska: transmux::matroska_demux::MatroskaDemuxConfig::new(64 << 20)
             .with_total_len(Some(total)),
         ..FileStreamLimits::new(transmux::mp4_demux::Mp4DemuxConfig::new(
             test_harness::isobmff_limits(),

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A finished TS-HLS segment reaches the trunk as the segmenter's shared `Bytes` instead of a copy (#4363).
+- `ProgramSegmenter` reports the caption SEI structures it could not parse as `SegmenterEvent::Damage` with the sample, instead of the caption detector keeping them for the life of the stream (#4346).
 
 ### Added
 
@@ -70,6 +71,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Breaking
 
 - `FileStreamLimits::new(mp4)` replaces `FileStreamLimits::default()`: the MP4 stage's `Mp4DemuxConfig` carries the caller's `isobmff::Limits` (#4377).
+- `TsIngestSession::new(limits)` takes the TS demux bounds (`transmux::TsDemuxLimits`); its `Default` and `with_max_pes_unit_bytes` are removed. `file_source::probe_and_demux` and `demux_identified` take them too, and `FileStreamLimits` gains `ts` (default: no PES ceiling, 4 MiB per PID, no total, 4 MiB unattributed: the values the demuxer used before) (#4378).
+- `FileStreamLimits::matroska` defaults to `MatroskaDemuxConfig::new(64 MiB)`, the bound on Blocks held behind a silent earlier track (#4339).
+- `FileStreamLimits` gains `ps: PsDemuxLimits`, the Program Stream bounds (`StreamingPsDemux` now takes them from its caller). Its default keeps the values the demuxer used before: a 1 MiB probe, 4096 samples or 256 MiB held per stream, a 64 MiB largest access unit (#4334).
 - `NalCodec`, `access_unit_is_idr` and `annexb_to_length_prefixed` now come from `broadcast-bitstream`, the new codec-bitstream layer below the muxing hub; the crate gains that dependency.
 - The wire-format contract types now come from `broadcast-core`.
 

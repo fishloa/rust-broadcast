@@ -16,8 +16,10 @@ use std::time::{Duration, Instant};
 use broadcast_common::clock33::{WRAP_33BIT, unwrap_delta};
 use broadcast_common::{Demand, Stage, Timestamp};
 use bytes::Bytes;
+use transmux::TsDemuxLimits;
 use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
+use transmux::ps_demux::{PsDemuxLimits, PsLimits};
 use transmux::{
     DemuxEvent, Sample, StreamingFlvDemux, StreamingPsDemux, StreamingTsDemux, TrackId, TrackSpec,
 };
@@ -57,6 +59,23 @@ const DEFAULT_START_WINDOW_BYTES: usize = 16 * BYTES_PER_MIB;
 /// Default distinct presentation times kept to measure the frame period: 64,
 /// above the deepest decoder reorder (16 frames).
 const DEFAULT_PTS_WINDOW: usize = 64;
+
+/// Default bound on Matroska Blocks held behind an earlier track that has not
+/// been announced ([`MatroskaDemuxConfig::new`]).
+const DEFAULT_MATROSKA_MAX_HELD_BYTES: usize = 64 * BYTES_PER_MIB;
+
+/// Default [`FileStreamLimits::ts`].
+const DEFAULT_TS_LIMITS: TsDemuxLimits =
+    TsDemuxLimits::new(None, 4 * BYTES_PER_MIB, usize::MAX, 4 * BYTES_PER_MIB);
+
+/// Default [`FileStreamLimits::ps`].
+const DEFAULT_PS_LIMITS: PsDemuxLimits = PsDemuxLimits::new(
+    BYTES_PER_MIB,
+    4096,
+    256 * BYTES_PER_MIB,
+    64 * BYTES_PER_MIB,
+    PsLimits::new(),
+);
 
 /// The container whose bytes the session demuxes.
 #[non_exhaustive]
@@ -122,6 +141,15 @@ pub struct FileStreamLimits {
     /// The Matroska stage's caller policy: the hostile-input caps and the
     /// input's total length, set by a file playout for the same reason.
     pub matroska: MatroskaDemuxConfig,
+    /// The Transport Stream stage's bounds. Default: no PES ceiling, 4 MiB of
+    /// probe backlog per PID and no total across PIDs, and 4 MiB for PIDs no
+    /// PMT has claimed (the values the demuxer used before they became the
+    /// caller's).
+    pub ts: TsDemuxLimits,
+    /// The Program Stream stage's hostile-input bounds. Default: a 1 MiB
+    /// probe, 4096 samples or 256 MiB held per stream before its track is
+    /// announced, a 64 MiB largest access unit and the conformant PES maximum.
+    pub ps: PsDemuxLimits,
 }
 
 impl FileStreamLimits {
@@ -138,7 +166,9 @@ impl FileStreamLimits {
             start_window_bytes: DEFAULT_START_WINDOW_BYTES,
             pts_window: DEFAULT_PTS_WINDOW,
             mp4,
-            matroska: MatroskaDemuxConfig::default(),
+            matroska: MatroskaDemuxConfig::new(DEFAULT_MATROSKA_MAX_HELD_BYTES),
+            ps: DEFAULT_PS_LIMITS,
+            ts: DEFAULT_TS_LIMITS,
         }
     }
 }
@@ -230,10 +260,10 @@ enum Demux {
 impl Demux {
     fn new(container: StreamContainer, limits: &FileStreamLimits) -> Self {
         match container {
-            StreamContainer::MpegTs => Demux::Ts(StreamingTsDemux::new()),
+            StreamContainer::MpegTs => Demux::Ts(StreamingTsDemux::new(limits.ts)),
             StreamContainer::Flv => Demux::Flv(StreamingFlvDemux::new()),
             StreamContainer::Mp4 => Demux::Mp4(Box::new(Mp4Demux::seekable(limits.mp4.clone()))),
-            StreamContainer::MpegPs => Demux::Ps(StreamingPsDemux::new()),
+            StreamContainer::MpegPs => Demux::Ps(StreamingPsDemux::new(limits.ps)),
             StreamContainer::Matroska => {
                 Demux::Matroska(Box::new(MatroskaDemux::seekable(limits.matroska.clone())))
             }

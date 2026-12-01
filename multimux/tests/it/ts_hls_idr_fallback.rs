@@ -254,7 +254,7 @@ fn video_samples(bytes: &[u8]) -> Vec<Sample> {
 
 fn streamed_video(bytes: &[u8]) -> Vec<Sample> {
     use transmux::{DemuxEvent, StreamingTsDemux};
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut video = std::collections::HashSet::new();
     let mut out = Vec::new();
     let mut drain = |demux: &mut StreamingTsDemux| {

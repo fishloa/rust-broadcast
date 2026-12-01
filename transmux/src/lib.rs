@@ -352,7 +352,7 @@ pub use rtp_sdp::{
 };
 #[cfg(feature = "rtp")]
 pub use rtp_stream::{
-    DEFAULT_REORDER_DEPTH, RtpLossEvent, RtpStreamDepacketiser, RtpStreamTrack, WallSkewExceeded,
+    RtpLossEvent, RtpStreamDepacketiser, RtpStreamLimits, RtpStreamTrack, WallSkewExceeded,
 };
 #[cfg(feature = "sample-aes")]
 pub use sample_aes::{
@@ -388,7 +388,7 @@ pub use transcode::{
 pub use trickplay::TrickPlayStage;
 pub use ts_demux::{
     AbandonReason, DegradationRecord, DemuxEvent, DiscontinuityKind, EventProvenance,
-    InputDegradation, StreamingTsDemux,
+    InputDegradation, StreamingTsDemux, TsDemuxLimits,
 };
 #[cfg(feature = "hls")]
 pub use ts_hls::{StreamingTsHlsSegmenter, UpdateTrackOutcome};

@@ -1,11 +1,11 @@
 use alloc::vec;
-use core::num::NonZeroUsize;
 use core::time::Duration;
 
 use broadcast_common::backoff::{BackoffSteps, MAX_FLOOR};
 use broadcast_common::timeouts::Timeouts;
 
 use crate::events::ReadAhead;
+use transmux::{RtpStreamLimits, TsDemuxLimits};
 
 /// Session configuration (defaults per DESIGN.md).
 ///
@@ -41,14 +41,26 @@ pub struct Config {
     /// chooses no numbers. It lives here because this configuration carries the
     /// knobs every pull source shares.
     pub read_ahead: ReadAhead,
-    /// Caller-supplied ceiling on one PID's in-progress PES buffer, applied to
-    /// every TS-carrying source (TS-over-HTTP, SRT, UDP) through the TS demux.
-    /// `None` (the default) is unlimited: the library picks no bound. A caller
-    /// whose input is a network stream supplies one and gets the demux's
-    /// `DiscontinuityKind::BudgetExceeded` event for an access unit above it.
-    /// It lives here because this configuration carries the knobs every pull
-    /// source shares.
-    pub max_pes_unit_bytes: Option<NonZeroUsize>,
+    /// The TS demux bounds applied to every TS-carrying source (TS-over-HTTP,
+    /// SRT, UDP, classic-TS HLS): the PES ceiling, the probe backlogs and the
+    /// unattributed buffer. A caller whose input is a network stream sets a
+    /// PES ceiling and gets the demux's `DiscontinuityKind::BudgetExceeded`
+    /// event for an access unit above it. The default keeps the values the
+    /// demuxer used before they became the caller's: no PES ceiling, 4 MiB of
+    /// probe backlog per PID and no total, 4 MiB for unclaimed PIDs. It lives
+    /// here because this configuration carries the knobs every pull source
+    /// shares.
+    pub ts_demux: TsDemuxLimits,
+    /// The RTP depacketiser bounds of every RTP-carrying source (RTSP, RTP
+    /// with an SDP): the access-unit buffer, the reorder window and the
+    /// packet reorder depth. The default keeps the values the depacketiser
+    /// used before they became the caller's: 4 MiB, 256 units, 16 packets.
+    /// Its `max_loss_events` is replaced by `Config::max_queued_events`.
+    pub rtp: RtpStreamLimits,
+    /// Samples the RTSP A/V aligner holds while it places the tracks; past it
+    /// the oldest are released unaligned. Default 256, the value the aligner
+    /// used before it became the caller's.
+    pub rtp_align_held_samples: usize,
     /// What each damage report means: `Report` (the default for everything)
     /// keeps playing and publishes [`crate::Event::Damage`]; `Fail`
     /// ends the session with a [`transmux::Error::Damage`] carrying the same
@@ -62,6 +74,22 @@ pub struct Config {
     /// count, so a healthy stream that reconnects is never given up on.
     pub max_reconnect_attempts: Option<u32>,
 }
+
+/// Bytes in one mebibyte.
+const MIB: usize = 1 << 20;
+
+/// Default [`Config::ts_demux`]: the values the TS demuxer used before they
+/// became the caller's.
+const DEFAULT_TS_DEMUX: TsDemuxLimits = TsDemuxLimits::new(None, 4 * MIB, usize::MAX, 4 * MIB);
+
+/// Default [`Config::rtp`]: the values the RTP depacketiser used before they
+/// became the caller's. A session replaces its loss-event cap with
+/// `Config::max_queued_events`, so the cap stated here is not used.
+const DEFAULT_RTP: RtpStreamLimits =
+    RtpStreamLimits::new(4 * MIB, 256, 16, core::num::NonZeroUsize::MAX);
+
+/// Default [`Config::rtp_align_held_samples`].
+const DEFAULT_RTP_ALIGN_HELD_SAMPLES: usize = 256;
 
 /// Smallest start timeout [`Config::with_timeouts`] produces.
 /// Default start timeout: how long a pull waits for the first byte.
@@ -159,11 +187,10 @@ impl Config {
         self
     }
 
-    /// Set the caller-supplied PES unit ceiling; `None` (the default) is
-    /// unlimited.
+    /// Set the TS demux bounds (see [`Config::ts_demux`]).
     #[must_use]
-    pub fn with_max_pes_unit_bytes(mut self, max_pes_unit_bytes: Option<NonZeroUsize>) -> Self {
-        self.max_pes_unit_bytes = max_pes_unit_bytes;
+    pub fn with_ts_demux(mut self, ts_demux: TsDemuxLimits) -> Self {
+        self.ts_demux = ts_demux;
         self
     }
 
@@ -191,7 +218,9 @@ impl Default for Config {
             healthy_connection: crate::events::DEFAULT_HEALTHY_CONNECTION,
             min_reconnect_interval: DEFAULT_MIN_RECONNECT_INTERVAL,
             read_ahead: ReadAhead::Unlimited,
-            max_pes_unit_bytes: None,
+            ts_demux: DEFAULT_TS_DEMUX,
+            rtp: DEFAULT_RTP,
+            rtp_align_held_samples: DEFAULT_RTP_ALIGN_HELD_SAMPLES,
             damage_policy: broadcast_core::damage::DamagePolicy::new(),
             max_reconnect_attempts: None,
         }

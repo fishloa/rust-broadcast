@@ -117,7 +117,7 @@ fn feeding_while_backing_off_emits_nothing() {
 fn held_prefix() -> &'static [u8] {
     for n in 1..=D.len() {
         let prefix = &D[..n];
-        let mut d = transmux::StreamingTsDemux::new();
+        let mut d = transmux::StreamingTsDemux::new(test_harness::collect::ts_limits());
         let _ = d.feed(prefix);
         let mut before = 0;
         while let Some(e) = d.poll_event() {

@@ -15,7 +15,7 @@ fn cfg() -> Config {
 #[test]
 fn real_finite_capture() {
     let bytes = test_fixtures::read("ts/h264-aac.ts");
-    let mut oracle = transmux::StreamingTsDemux::new();
+    let mut oracle = transmux::StreamingTsDemux::new(test_harness::collect::ts_limits());
     let _ = oracle.feed(&bytes);
     let _ = oracle.finish();
     let mut oracle_samples = 0usize;

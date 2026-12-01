@@ -137,7 +137,7 @@ fn ts_round_trip_recovers_timing_config_and_builds_fmp4() {
             },
             timescale(90_000),
         )],
-        core::num::NonZeroUsize::MAX,
+        test_harness::collect::rtp_limits(),
     );
     let mut recovered = Vec::new();
     for pkt in &video_stream.packets {
@@ -325,7 +325,7 @@ fn run_video(
             )
             .with_reorder_depth(reorder_depth),
         ],
-        core::num::NonZeroUsize::MAX,
+        test_harness::collect::rtp_limits(),
     );
     let mut out = Vec::new();
     for pkt in pkts {
@@ -489,7 +489,7 @@ fn clean_capture_emits_zero_loss_signals() {
                 timescale(48_000),
             ),
         ],
-        core::num::NonZeroUsize::MAX,
+        test_harness::collect::rtp_limits(),
     );
 
     for pkt in &video_stream(&out).packets {
@@ -572,7 +572,7 @@ fn sequence_wrap_is_not_treated_as_a_gap() {
             config,
             timescale(90_000),
         )],
-        core::num::NonZeroUsize::MAX,
+        test_harness::collect::rtp_limits(),
     );
 
     let seqs: [u16; 5] = [65533, 65534, 65535, 0, 1];
@@ -629,7 +629,7 @@ fn reorder_buffer_is_bounded_under_a_flood_of_out_of_order_packets() {
             )
             .with_reorder_depth(DEPTH),
         ],
-        core::num::NonZeroUsize::MAX,
+        test_harness::collect::rtp_limits(),
     );
 
     // Establish `expected` with one in-order packet (seq 0).
@@ -775,7 +775,7 @@ fn run_seqs(pairs: &[(u16, u32)]) -> (Vec<Vec<u8>>, Vec<RtpLossEvent>) {
             tiny_avc_config(),
             timescale(90_000),
         )],
-        core::num::NonZeroUsize::MAX,
+        test_harness::collect::rtp_limits(),
     );
     let mut out = Vec::new();
     for (i, &(seq, ts)) in pairs.iter().enumerate() {
@@ -1129,7 +1129,7 @@ fn resync_accounts_for_every_held_reorder_window_au() {
             tiny_avc_config(),
             timescale(90_000),
         )],
-        core::num::NonZeroUsize::MAX,
+        test_harness::collect::rtp_limits(),
     );
     let mut pts = Vec::new();
     for (i, &(seq, ts)) in pairs.iter().enumerate() {
@@ -1169,7 +1169,7 @@ fn reorder_window_overflow_reports_every_dropped_au() {
             tiny_avc_config(),
             timescale(90_000),
         )],
-        core::num::NonZeroUsize::MAX,
+        test_harness::collect::rtp_limits(),
     );
     let mut emitted_before_flush = 0usize;
     for k in 0..AUS {
@@ -1229,7 +1229,7 @@ fn au_buffer_cap_is_four_mebibytes_and_demand_tracks_it() {
             tiny_avc_config(),
             timescale(90_000),
         )],
-        core::num::NonZeroUsize::MAX,
+        test_harness::collect::rtp_limits(),
     );
     assert_eq!(Stage::demand(&d), Demand::default());
 
@@ -1290,7 +1290,7 @@ fn au_buffer_cap_is_four_mebibytes_and_demand_tracks_it() {
             tiny_avc_config(),
             timescale(90_000),
         )],
-        core::num::NonZeroUsize::MAX,
+        test_harness::collect::rtp_limits(),
     );
     let pkt = sized_packet(0, 1000, 0, true, HALF);
     assert!(
@@ -1321,7 +1321,7 @@ fn ssrc_change_reinitialises_without_a_gap() {
             tiny_avc_config(),
             timescale(90_000),
         )],
-        core::num::NonZeroUsize::MAX,
+        test_harness::collect::rtp_limits(),
     );
     let mut n = 0usize;
     for (seq, ts, ssrc, nal) in [
@@ -1352,7 +1352,7 @@ fn wild_forward_jump_is_discarded_not_held() {
             tiny_avc_config(),
             timescale(90_000),
         )],
-        core::num::NonZeroUsize::MAX,
+        test_harness::collect::rtp_limits(),
     );
     for (seq, ts) in [(10u16, 1000u32), (11, 4000), (12, 7000)] {
         d.push(id, &ssrc_packet(seq, ts, 0x1111, true, &[0x41, seq as u8]))
@@ -1415,7 +1415,7 @@ fn two_track(clock_a: u32, clock_b: u32) -> RtpStreamDepacketiser {
                 timescale(clock_b),
             ),
         ],
-        core::num::NonZeroUsize::MAX,
+        test_harness::collect::rtp_limits(),
     )
 }
 
@@ -1584,7 +1584,7 @@ fn single_track_rtp(
 ) -> RtpStreamDepacketiser {
     RtpStreamDepacketiser::new(
         vec![RtpStreamTrack::new(id, kind, config, timescale(clock))],
-        core::num::NonZeroUsize::MAX,
+        test_harness::collect::rtp_limits(),
     )
 }
 
@@ -2111,6 +2111,8 @@ fn aggregated_group_without_a_forward_step_uses_the_min_step() {
 
 fn loss_events_after_dropping_every_other_packet(cap: std::num::NonZeroUsize) -> (usize, u64) {
     let (config, _, packets) = video_fixture();
+    let mut limits = test_harness::collect::rtp_limits();
+    limits.max_loss_events = cap;
     let mut d = RtpStreamDepacketiser::new(
         vec![RtpStreamTrack::new(
             TrackId::new(1),
@@ -2118,7 +2120,7 @@ fn loss_events_after_dropping_every_other_packet(cap: std::num::NonZeroUsize) ->
             config,
             timescale(90_000),
         )],
-        cap,
+        limits,
     );
     for pkt in packets.iter().step_by(2) {
         d.push(TrackId::new(1), pkt).unwrap();

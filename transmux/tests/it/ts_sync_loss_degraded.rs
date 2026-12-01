@@ -131,7 +131,7 @@ fn streaming_demux_reports_the_same_losses_at_any_chunking() {
     let damaged = &damaged[(56392 - 2000) * PKT..(56792 + 50) * PKT];
     let base = 56392 - 2000;
     for chunk in [4099usize, 188 * 33, 1_000_003] {
-        let mut d = StreamingTsDemux::new();
+        let mut d = StreamingTsDemux::new(test_harness::collect::ts_limits());
         let mut losses = Vec::new();
         for c in damaged.chunks(chunk) {
             d.feed(c).expect("valid timing");

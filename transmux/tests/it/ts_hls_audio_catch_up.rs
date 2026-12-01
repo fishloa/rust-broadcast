@@ -26,7 +26,7 @@ struct Streamed {
 }
 
 fn stream(bytes: &[u8]) -> Streamed {
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut specs: Vec<TrackSpec> = Vec::new();
     let mut events = Vec::new();
     let mut drain = |demux: &mut StreamingTsDemux| {

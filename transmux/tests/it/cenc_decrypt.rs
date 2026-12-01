@@ -461,3 +461,129 @@ fn non_seig_content_is_unaffected() {
     let file = read(CENC_MP4);
     decrypt(&demux(&file), &keys());
 }
+
+/// `fixtures/mp4/cenc-layouts/enc-base-moof-none.mp4` (two protected tracks,
+/// `default-base-is-moof`) with a `seig` `sgpd` and an `sbgp` putting every
+/// sample in it appended to the LAST `traf` of every `moof`: only the `mdat`
+/// moves, so each `trun.data_offset` in that `moof` grows by the inserted
+/// length and every `saio` offset (which points before the insertion) holds.
+/// Returns the file and the track id of the rotated track.
+fn fragmented_with_traf_seig() -> (Vec<u8>, u32) {
+    use broadcast_core::Serialize;
+    use isobmff::cenc::SampleEncryptionGroupEntry;
+    use isobmff::sample_groups::{
+        GROUPING_TYPE_SEIG, SampleGroupDescriptionBox, SampleToGroupBox, SbgpEntry, SgpdEntry,
+    };
+    let entry = SampleEncryptionGroupEntry::new(0, 0, 1, 8, [0xAA; 16], None);
+    let mut entry_bytes = vec![0u8; entry.serialized_len()];
+    entry.serialize_into(&mut entry_bytes).unwrap();
+    let sgpd = SampleGroupDescriptionBox {
+        version: 1,
+        flags: 0,
+        grouping_type: GROUPING_TYPE_SEIG,
+        default_length: entry_bytes.len() as u32,
+        default_group_description_index: None,
+        entries: vec![SgpdEntry::Unknown(entry_bytes)],
+    };
+    let sbgp = SampleToGroupBox {
+        version: 0,
+        flags: 0,
+        grouping_type: GROUPING_TYPE_SEIG,
+        grouping_type_parameter: None,
+        entries: vec![SbgpEntry {
+            sample_count: u32::MAX,
+            group_description_index: 0x1_0001,
+        }],
+    };
+    let mut extra = sgpd.try_to_bytes().unwrap();
+    extra.extend_from_slice(&sbgp.try_to_bytes().unwrap());
+    let grow = extra.len();
+
+    let be32 = |d: &[u8], at: usize| u32::from_be_bytes(d[at..at + 4].try_into().unwrap());
+    let data = read("mp4/cenc-layouts/enc-base-moof-none.mp4");
+    let mut out = Vec::with_capacity(data.len() + 16 * grow);
+    let mut at = 0usize;
+    let mut rotated = 0u32;
+    while at + 8 <= data.len() {
+        let size = be32(&data, at) as usize;
+        let mut boxed = data[at..at + size].to_vec();
+        if &boxed[4..8] == b"moof" {
+            let mut trafs = Vec::new();
+            let mut child = 8usize;
+            while child + 8 <= boxed.len() {
+                let child_size = be32(&boxed, child) as usize;
+                if &boxed[child + 4..child + 8] == b"traf" {
+                    trafs.push((child, child_size));
+                }
+                child += child_size;
+            }
+            let &(last, last_size) = trafs.last().expect("a traf");
+            for &(traf, traf_size) in &trafs {
+                let mut inner = traf + 8;
+                while inner + 8 <= traf + traf_size {
+                    let inner_size = be32(&boxed, inner) as usize;
+                    match &boxed[inner + 4..inner + 8] {
+                        b"tfhd" if traf == last => {
+                            rotated = be32(&boxed, inner + 12);
+                        }
+                        b"trun" if be32(&boxed, inner + 8) & 1 == 1 => {
+                            let offset = be32(&boxed, inner + 16) + grow as u32;
+                            boxed[inner + 16..inner + 20].copy_from_slice(&offset.to_be_bytes());
+                        }
+                        _ => {}
+                    }
+                    inner += inner_size;
+                }
+            }
+            let traf_size = (last_size + grow) as u32;
+            boxed[last..last + 4].copy_from_slice(&traf_size.to_be_bytes());
+            let moof_size = (size + grow) as u32;
+            boxed[0..4].copy_from_slice(&moof_size.to_be_bytes());
+            boxed.splice(last + last_size..last + last_size, extra.iter().copied());
+        }
+        out.extend_from_slice(&boxed);
+        at += size;
+    }
+    assert_ne!(rotated, 0, "the fixture is fragmented");
+    (out, rotated)
+}
+
+/// A `seig` group in a fragment drops only that track (#4461): the other
+/// track demuxes completely and the drop is reported, where the demux used to
+/// fail outright on the first such sample.
+#[test]
+fn a_fragment_seig_group_drops_its_track_and_the_others_play() {
+    use test_harness::collect::{CollectMode, media_from_mp4};
+    let clean = media_from_mp4(
+        read("mp4/cenc-layouts/enc-base-moof-none.mp4").as_slice(),
+        CollectMode::Seekable,
+    )
+    .expect("the unmodified fixture demuxes");
+    let (file, rotated) = fragmented_with_traf_seig();
+    let media = media_from_mp4(file.as_slice(), CollectMode::Seekable)
+        .expect("a rotated-key track is dropped, not fatal");
+    let samples = |media: &Media, id: u32| {
+        media
+            .tracks
+            .iter()
+            .filter(|track| track.spec.track_id.value() == id)
+            .map(|track| track.samples.len())
+            .sum::<usize>()
+    };
+    let other = clean
+        .tracks
+        .iter()
+        .map(|track| track.spec.track_id.value())
+        .find(|&id| id != rotated)
+        .expect("a second track");
+    assert!(samples(&clean, other) > 0);
+    assert_eq!(samples(&media, other), samples(&clean, other));
+    assert_eq!(samples(&media, rotated), 0);
+    assert!(
+        media.damages.iter().any(|damage| damage.kind()
+            == broadcast_core::damage::DamageKind::TrackDropped
+            && damage.location().track() == Some(rotated)),
+        "{:?}",
+        media.damages
+    );
+}

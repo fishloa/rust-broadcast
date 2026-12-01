@@ -942,7 +942,13 @@ fn fmp4_video_rate(segment: &[u8], video_track_id: TrackId, timescale: Timescale
 /// demuxed video samples' ticks, which `StreamingTsDemux` unwraps through
 /// `broadcast_common::clock33`.
 fn ts_video_rate(segment: &[u8]) -> Option<u32> {
-    let mut demux = transmux::StreamingTsDemux::new();
+    let whole = segment.len();
+    let mut demux = transmux::StreamingTsDemux::new(transmux::TsDemuxLimits::new(
+        core::num::NonZeroUsize::new(whole),
+        whole,
+        whole,
+        whole,
+    ));
     demux.feed(segment).ok()?;
     demux.finish().ok()?;
     let mut video: Option<(TrackId, Timescale)> = None;

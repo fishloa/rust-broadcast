@@ -92,7 +92,7 @@ struct Obs {
 }
 
 fn clock_refs(data: &[u8]) -> Vec<Obs> {
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut out = Vec::new();
     for chunk in data.chunks(TS_PACKET_SIZE * 512 + 7) {
         demux.feed(chunk).expect("valid timing");

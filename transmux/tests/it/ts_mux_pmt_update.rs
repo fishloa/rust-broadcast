@@ -178,7 +178,7 @@ fn a_mid_stream_track_addition_emits_a_new_pmt_and_continues() {
     );
 
     // And the result is still one continuous, demuxable transport stream.
-    let mut streaming = StreamingTsDemux::new();
+    let mut streaming = StreamingTsDemux::new(test_harness::collect::ts_limits());
     streaming.feed(&out).expect("streaming demux feeds");
     streaming.finish().expect("streaming demux finishes");
     let mut added = 0usize;

@@ -558,7 +558,7 @@ fn rtp_stream_depacketiser_output_is_unchanged() {
             config,
             timescale(90_000),
         )],
-        core::num::NonZeroUsize::MAX,
+        test_harness::collect::rtp_limits(),
     );
     let mut samples = Vec::new();
     for p in &stream.packets {

@@ -103,7 +103,7 @@ fn drive(
     feed: &mut impl FnMut(MuxInput) -> Result<(), transmux::Error>,
 ) -> Result<(), transmux::Error> {
     let mut file = File::open(path).expect("open the generated file");
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut chunk = vec![0u8; CHUNK];
     loop {
         let read = file.read(&mut chunk).expect("read the generated file");

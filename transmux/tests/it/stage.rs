@@ -260,7 +260,7 @@ fn generic_drive_helper_unifies_ts_flv_and_progressive_demuxers() {
     let oracle_ts: Media = test_harness::collect::media_from_ts(&ts_bytes).expect("batch TS demux");
 
     let ts_chunks: Vec<&[u8]> = ts_bytes.chunks(317).collect();
-    let mut ts_stage = StreamingTsDemux::new();
+    let mut ts_stage = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let ts_events = drive(&mut ts_stage, ts_chunks);
     let ts_tracks = collect_tracks_from_events(&ts_events);
     assert_eq!(
@@ -340,7 +340,7 @@ fn demand_saturated_flips_true_at_the_unattributed_bytes_bound() {
         pkt
     }
 
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
     let mut cc: u8 = 0;
     let mut saw_saturated = false;
     // 4 MiB / ~184 payload bytes per packet ~= 22808 packets to cross the

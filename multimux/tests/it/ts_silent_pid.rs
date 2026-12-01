@@ -99,7 +99,7 @@ struct Outcome {
 }
 
 fn drive(ts: &[u8], bytes_per_sec: Option<u64>, until: Option<Duration>) -> Outcome {
-    let mut session = TsIngestSession::new();
+    let mut session = TsIngestSession::new(test_harness::collect::ts_limits());
     let mut outcome = Outcome {
         first_program_at: None,
         samples: 0,

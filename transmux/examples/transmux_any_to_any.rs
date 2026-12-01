@@ -78,7 +78,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
-    let mut demux = MatroskaDemux::sequential(MatroskaDemuxConfig::default());
+    let mut demux = MatroskaDemux::sequential(MatroskaDemuxConfig::new(64 << 20));
     let mut mux = CmafMuxStage::new(
         IR_TIMESCALE,
         FragmentCut::OnFlush,

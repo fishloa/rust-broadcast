@@ -39,6 +39,11 @@ const READ_BUF: usize = 64 * 1024;
 #[cfg(feature = "cenc")]
 use broadcast_common::stage::Stage;
 
+/// This program's Transport Stream bounds: no PES ceiling, 4 MiB of probe
+/// backlog per PID, 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed.
+const TS_LIMITS: transmux::TsDemuxLimits =
+    transmux::TsDemuxLimits::new(None, 4 << 20, 64 << 20, 4 << 20);
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "cenc")]
     {
@@ -108,7 +113,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         sample_count: 0,
         written: 0,
     };
-    let mut demux = StreamingTsDemux::new();
+    let mut demux = StreamingTsDemux::new(TS_LIMITS);
     let mut buf = [0u8; READ_BUF];
 
     loop {
