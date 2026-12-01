@@ -128,6 +128,7 @@ const WHAT_SAMPLES_DROPPED: &str = "samples-dropped";
 const WHAT_TRACK_DROPPED: &str = "track-dropped";
 /// What a track whose sample data is in another file is reported as.
 const WHAT_EXTERNAL_DATA: &str = "external-data-reference";
+const WHAT_UNKNOWN_DATA_ENTRY: &str = "unknown-data-reference";
 /// What a duration derived from the samples is reported as.
 const WHAT_DURATION_DERIVED: &str = "duration-derived";
 
@@ -158,6 +159,19 @@ fn external_data(track: TrackId) -> broadcast_core::damage::Damage {
         broadcast_core::damage::DamageKind::MediaUnitDamaged,
         broadcast_core::damage::Severity::Informational,
         WHAT_EXTERNAL_DATA,
+    )
+    .with_fourcc(*b"dref")
+    .for_track(track.value())
+}
+
+/// The report for a track whose data reference is an entry type this crate
+/// does not model: its self-contained flag decides where the data is, and the
+/// type is named so a file that depends on it is noticed.
+fn unknown_data_entry(track: TrackId) -> broadcast_core::damage::Damage {
+    broadcast_core::damage::Damage::new(
+        broadcast_core::damage::DamageKind::MediaUnitDamaged,
+        broadcast_core::damage::Severity::Informational,
+        WHAT_UNKNOWN_DATA_ENTRY,
     )
     .with_fourcc(*b"dref")
     .for_track(track.value())
@@ -394,10 +408,50 @@ fn track_data_references(
                 {
                     DataReferenceBase::External
                 }
+                Some(crate::init_segment::DataEntry::Other(other))
+                    if other_entry_flags(other).is_none_or(|flags| {
+                        flags & crate::init_segment::DATA_ENTRY_SELF_CONTAINED == 0
+                    }) =>
+                {
+                    DataReferenceBase::External
+                }
                 _ => DataReferenceBase::SameFile,
             }
         })
         .collect()
+}
+
+/// The FullBox flags of a data entry of a type this crate does not model;
+/// `None` when its body is too short to hold them, so it cannot say its data
+/// is in this file.
+fn other_entry_flags(entry: &crate::box_support::OpaqueBox) -> Option<u32> {
+    entry
+        .data
+        .get(..core::mem::size_of::<u32>())
+        .map(|bytes| u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) & 0x00FF_FFFF)
+}
+
+/// Whether any of a track's sample entries names a data entry of a type this
+/// crate does not model.
+fn uses_unknown_data_entry(
+    trak: &crate::init_segment::TrackBox,
+    entries: &[SampleEntryInfo],
+) -> bool {
+    let Some(dref) = trak
+        .mdia
+        .as_ref()
+        .and_then(|mdia| mdia.minf.as_ref())
+        .and_then(|minf| minf.dinf.as_ref())
+        .and_then(|dinf| dinf.dref.as_ref())
+    else {
+        return false;
+    };
+    entries.iter().any(|entry| {
+        usize::from(entry_data_reference_index(&entry.body))
+            .checked_sub(1)
+            .and_then(|index| dref.entries.get(index))
+            .is_some_and(|data| matches!(data, crate::init_segment::DataEntry::Other(_)))
+    })
 }
 
 /// Which file holds the data of a sample with this description index.
@@ -3474,6 +3528,17 @@ impl Reader {
             let mut declared_samples = 0u32;
             let bases = track_data_references(trak, &info.entries);
             let external = bases.contains(&DataReferenceBase::External);
+            if uses_unknown_data_entry(trak, &info.entries) {
+                let mut report = unknown_data_entry(info.track_id);
+                if let Some(located) = dref_range(source, index, &self.config.limits, range.offset)
+                {
+                    report = report.at_byte_range(broadcast_core::damage::ByteRange::new(
+                        located.offset,
+                        located.len,
+                    ));
+                }
+                self.reports.push_back(report);
+            }
             if external {
                 let mut report = external_data(info.track_id);
                 if let Some(located) = dref_range(source, index, &self.config.limits, range.offset)

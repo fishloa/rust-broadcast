@@ -1400,13 +1400,15 @@ fn fragment_samples_of_an_external_data_reference_are_external_and_unchecked() {
             .iter()
             .all(|sample| sample.location == isobmff::sample_table::SampleLocation::External)
     );
-    assert!(
-        moved
-            .samples
-            .iter()
-            .zip(&whole.samples)
-            .all(|(a, b)| (a.offset, a.size, a.decode_time) == (b.offset, b.size, b.decode_time))
-    );
+    assert!(moved.samples.iter().zip(&whole.samples).all(|(a, b)| (
+        a.offset,
+        a.size,
+        a.decode_time
+    ) == (
+        b.offset,
+        b.size,
+        b.decode_time
+    )));
     let reports = moved
         .damages
         .iter()
@@ -1429,7 +1431,50 @@ fn fragment_samples_of_an_external_data_reference_are_external_and_unchecked() {
         "no fragment damage without an mdat: {:?}",
         cut_run.damages
     );
-    assert!(!cut_run.samples.is_empty(), "the first fragment's samples are yielded");
+    assert!(
+        !cut_run.samples.is_empty(),
+        "the first fragment's samples are yielded"
+    );
+}
+
+/// #4318 item 6: a data entry of a type the crate does not model is decided
+/// by its own self-contained flag (a clear flag means another file) and is
+/// reported by name instead of being assumed to be this file.
+#[test]
+fn an_unknown_data_entry_type_is_decided_by_its_flag_and_reported() {
+    let bytes = test_fixtures::read("dash/ondemand-sidx/v_dashinit.mp4");
+    let url = bytes
+        .windows(4)
+        .position(|window| window == b"url ")
+        .expect("the fixture's dref holds a url entry");
+    let whole = drive(&bytes, config(&bytes, SampleOrder::File)).expect("intact drive");
+    for (flag, location, reports) in [
+        (
+            1u8,
+            isobmff::sample_table::SampleLocation::ThisFile,
+            ["unknown-data-reference"].as_slice(),
+        ),
+        (
+            0,
+            isobmff::sample_table::SampleLocation::External,
+            ["unknown-data-reference", "external-data-reference"].as_slice(),
+        ),
+    ] {
+        let mut file = bytes.clone();
+        file[url..url + 4].copy_from_slice(b"zzzz");
+        file[url + 4 + 3] = flag;
+        let run = drive(&file, config(&file, SampleOrder::File)).expect("drive");
+        assert_eq!(run.samples.len(), whole.samples.len(), "flag {flag}");
+        assert!(
+            run.samples.iter().all(|sample| sample.location == location),
+            "flag {flag}"
+        );
+        let mut got: Vec<&str> = run.damages.iter().map(|damage| damage.what()).collect();
+        got.sort_unstable();
+        let mut want = reports.to_vec();
+        want.sort_unstable();
+        assert_eq!(got, want, "flag {flag}: {:?}", run.damages);
+    }
 }
 
 /// Rewrite the first fragment of `bytes` so its `mdat` comes before its
