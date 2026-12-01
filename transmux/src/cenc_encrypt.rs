@@ -780,7 +780,7 @@ mod tests {
         let bytes = test_fixtures::read("ts/h264/main.ts");
 
         let media = crate::collect::media_from_ts(bytes.as_slice()).expect("demux main.ts");
-        crate::repackage::select_tracks_by(&media, |t| {
+        crate::collect::CollectedSelectExt::select_tracks_by(&media, |t| {
             matches!(t.spec.config, CodecConfig::Avc { .. })
         })
         .expect("AVC video track present")

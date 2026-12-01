@@ -1430,6 +1430,26 @@ mod tests {
 
     const INIT: &str = "hls/cmaf-fmp4/init.mp4";
 
+    /// A zero timescale is an error at the boundary that reads it, never a
+    /// silent 1 Hz: a strict demux refuses a wire zero `mdhd`/`mvhd`
+    /// timescale with a typed error naming the field.
+    #[test]
+    fn a_zero_timescale_is_a_typed_error_not_flattened_to_one() {
+        for header in [b"mdhd", b"mvhd"] {
+            let err = zero_timescale_demux(header, isobmff::Mode::Strict)
+                .and_then(|mut demux| demux.finish())
+                .expect_err("a wire zero timescale must be refused");
+            assert_eq!(
+                err,
+                crate::Error::InvalidValue(broadcast_core::error::InvalidValue {
+                    field: "timescale",
+                    value: 0,
+                    reason: "must be non-zero",
+                })
+            );
+        }
+    }
+
     /// Issue #4456: the default best-effort demux of a zero movie timescale
     /// announces every track and reports the fault instead of refusing.
     #[test]

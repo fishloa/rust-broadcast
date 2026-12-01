@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `Repackage` and `RepackageOutput` (the whole-buffer `run`/`run_transformed` driver) are removed from the public API and live in `test-harness` as `test_harness::repackage`; the public form is the stage chain (`Mp4Demux`, `MuxChain`, `Segmenter`). `mux_stage::Passthrough` (crate-private) moved with it (#4560).
+
 - The root no longer re-exports `CencScheme`, `KlvItem`, the `rtcp` module and its types, `SMOOTH_TIMESCALE` or `SMOOTH_DEFAULT_TIMESCALE`, nor `cenc_decrypt::CencScheme`; import them from `broadcast_core`, `broadcast_common::klv`, `rtp_packet::rtcp` and `broadcast_smooth` (#4560).
 
 - `timeline::TimelineJumpConfig::new(backward, forward_slack)` replaces `Default`, `with_backward`, `with_forward_slack`, `DEFAULT_JUMP_BACKWARD` and `DEFAULT_JUMP_FORWARD_SLACK`; the caller supplies both thresholds (#4560).

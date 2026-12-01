@@ -31,23 +31,49 @@
 //!
 //! [`Repackage`] is the driver: it demuxes fMP4 bytes ([`Repackage::run`]) and
 //! returns the CMAF init segment plus the media segments.
-//!
-//! `no_std` + `alloc`.
 
-use alloc::boxed::Box;
-use alloc::collections::VecDeque;
-use alloc::vec::Vec;
+use std::collections::VecDeque;
 
 use broadcast_core::stage::{Demand, Instant, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, cmp_ticks, rescale_i64};
 
+pub use crate::collect::RepackageOutput;
 #[cfg(test)]
 use crate::collect::{Collected as Media, CollectedTrack as Track};
-use crate::error::{Error, Result};
-use crate::ir::{DemuxEvent, Sample, TrackId, TrackSpec};
-use crate::mp4_demux::{Mp4Demux, Mp4DemuxConfig};
-use crate::mux_stage::{MuxChain, MuxInput, MuxOutput, Passthrough};
-use crate::segmenter::{PendingLimits, Segmenter, choose_anchor};
+use transmux::ir::{DemuxEvent, Sample, TrackId, TrackSpec};
+use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig};
+use transmux::mux_stage::{MuxChain, MuxInput, MuxOutput};
+use transmux::segmenter::{PendingLimits, Segmenter, choose_anchor};
+use transmux::{Error, Result};
+
+/// The identity stage over the mux vocabulary: every input it is fed comes
+/// straight back out.
+///
+/// A driver generic over its transform needs a concrete one where the caller
+/// supplied none, which is the only use this has.
+#[derive(Debug, Default)]
+struct Passthrough {
+    ready: VecDeque<MuxInput>,
+}
+
+impl Stage for Passthrough {
+    type In<'a> = MuxInput;
+    type Out = MuxInput;
+    type Error = Error;
+
+    fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
+        self.ready.push_back(input);
+        Ok(())
+    }
+
+    fn poll(&mut self) -> Option<MuxInput> {
+        self.ready.pop_front()
+    }
+
+    fn finish(&mut self) -> Result<()> {
+        Ok(())
+    }
+}
 
 /// A repackaging driver: demux fragmented MP4 → optional track-select → optional
 /// trim → resegment at a new target duration → CMAF segments.
@@ -56,7 +82,7 @@ use crate::segmenter::{PendingLimits, Segmenter, choose_anchor};
 /// [`Repackage::run`]:
 ///
 /// ```no_run
-/// use transmux::Repackage;
+/// use test_harness::repackage::Repackage;
 /// # fn f(fmp4: &[u8], limits: isobmff::Limits, pending: transmux::segmenter::PendingLimits) -> transmux::Result<()> {
 /// let out = Repackage::new(core::time::Duration::from_secs(2), limits, pending) // 2-second target segments
 ///     .select_tracks(&[0])               // keep only track 0 (video)
@@ -170,7 +196,7 @@ impl Repackage {
         let mut sink = RepackageSink::new(self);
         sink.transform = transform;
         sink.hold_limit = hold_limit;
-        crate::mp4_demux::drive_slice(&mut demux, fmp4, |demux, event| {
+        transmux::mp4_demux::drive_slice(&mut demux, fmp4, |demux, event| {
             sink.set_movie_timescale(demux.movie_timescale());
             sink.announce_init(demux)?;
             sink.event(event)
@@ -206,36 +232,6 @@ fn collect(outputs: &[MuxOutput]) -> RepackageOutput {
     }
 }
 
-/// The result of a [`Repackage`] run: the CMAF initialization segment and the
-/// resegmented media segments, in order.
-#[derive(Debug, Clone)]
-pub struct RepackageOutput {
-    /// The `ftyp` + fragmented-init `moov` initialization segment.
-    pub init_segment: Vec<u8>,
-    /// The `styp`/`moof`/`mdat` media segments, in output order.
-    pub media_segments: Vec<Vec<u8>>,
-}
-
-impl RepackageOutput {
-    /// Concatenate the init segment and every media segment into one contiguous
-    /// fragmented-MP4 byte stream — the form the streaming MP4 stage re-parses.
-    pub fn to_contiguous(&self) -> Vec<u8> {
-        let total =
-            self.init_segment.len() + self.media_segments.iter().map(Vec::len).sum::<usize>();
-        let mut out = Vec::with_capacity(total);
-        out.extend_from_slice(&self.init_segment);
-        for seg in &self.media_segments {
-            out.extend_from_slice(seg);
-        }
-        out
-    }
-
-    /// Number of emitted media segments.
-    pub fn segment_count(&self) -> usize {
-        self.media_segments.len()
-    }
-}
-
 /// Convert a window edge given in the movie timescale to a track's media
 /// timescale, rounding down (`floor`) so the half-open `[start, end)` semantics
 /// are preserved without dropping a boundary sample.
@@ -252,20 +248,6 @@ fn rescale_floor(ticks: u64, from_timescale: Timescale, to_timescale: Timescale)
 /// [`Repackage::run`] window apply: `lo <= presentation < hi`.
 fn in_window(presentation: i64, lo: i64, hi: i64) -> bool {
     presentation >= lo && presentation < hi
-}
-
-#[cfg(test)]
-pub(crate) fn select_tracks_by<F>(media: &Media, mut keep: F) -> Result<Media>
-where
-    F: FnMut(&Track) -> bool,
-{
-    let tracks: Vec<Track> = media.tracks.iter().filter(|t| keep(t)).cloned().collect();
-    if tracks.is_empty() {
-        return Err(Error::InvalidInput(
-            "select_tracks_by: predicate kept no track",
-        ));
-    }
-    Ok(Media::new(tracks, media.movie_timescale))
 }
 
 // ---------------------------------------------------------------------------
@@ -878,6 +860,9 @@ where
                 "repackage: the resegmented init segment names every kept track",
             )),
             MuxInput::Flush => self.finish(),
+            _ => Err(Error::UnsupportedFeature(
+                "repackage: an input the repackager does not take",
+            )),
         }
     }
 
@@ -908,10 +893,9 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::TrackId;
-    use crate::ir::CodecConfig;
-    use crate::pipeline::Sample;
-    use alloc::vec;
+    use transmux::TrackId;
+    use transmux::ir::CodecConfig;
+    use transmux::pipeline::Sample;
 
     /// A track with `count` samples one tick apart, at `timescale`.
     fn track(timescale: u32, count: usize) -> Track {
@@ -1083,27 +1067,5 @@ mod tests {
         // overflowed here, this comparison must not.
         let lcm_overflows = (A as u128) * (B as u128) * (C as u128);
         assert!(lcm_overflows > u64::MAX as u128);
-    }
-
-    /// A zero timescale is an error at the boundary that reads it, never a
-    /// silent 1 Hz: a wire `mdhd.timescale` of `0` is refused by the
-    /// `Mp4Demux` (the box layer carries it as read) with a typed error naming
-    /// the field, and a zero movie timescale (`mvhd.timescale`) is refused the
-    /// same way — so the interleave comparison and `trim` can never see a zero
-    /// denominator.
-    #[test]
-    fn a_zero_timescale_media_is_a_typed_error_not_flattened_to_one() {
-        for header in [b"mdhd", b"mvhd"] {
-            let err = crate::mp4_demux::feed_zero_timescale(header)
-                .expect_err("a wire zero timescale must be refused");
-            assert_eq!(
-                err,
-                crate::Error::InvalidValue(broadcast_core::error::InvalidValue {
-                    field: "timescale",
-                    value: 0,
-                    reason: "must be non-zero",
-                })
-            );
-        }
     }
 }

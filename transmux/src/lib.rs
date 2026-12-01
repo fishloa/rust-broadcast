@@ -46,7 +46,7 @@
 //!   [`SmoothPackager`] — H.264 video + AAC-LC audio only, every other codec
 //!   rejected) never see a sample: they take a track-spec slice and a
 //!   [`segment_log::SegmentSummaryLog`] and return a `String`.
-//! - **Transforms:** resegment / trim / track-select ([`Repackage`]);
+//! - **Transforms:** resegment / trim / track-select (the `test-harness` `Repackage` driver over the stages);
 //!   streaming CMAF segmentation ([`Segmenter`]); streaming classic-HLS
 //!   segmentation ([`StreamingTsHlsSegmenter`]); IR timeline conditioning —
 //!   PTS/DTS rebase and offset, discontinuity-gap insertion as sample stages
@@ -219,7 +219,6 @@ pub mod progressive;
 #[cfg(feature = "ps")]
 pub mod ps_demux;
 pub mod rebase;
-pub mod repackage;
 #[cfg(feature = "flv")]
 pub mod rtmp;
 pub mod rtp;
@@ -316,7 +315,6 @@ pub use progressive::ProgressiveMuxStage;
 #[cfg(feature = "ps")]
 pub use ps_demux::{PsDemuxLimits, StreamingPsDemux};
 pub use rebase::{GapStage, OffsetStage, RebaseOrigin, RebaseStage};
-pub use repackage::{Repackage, RepackageOutput};
 #[cfg(feature = "flv")]
 pub use rtmp::{RtmpFlvError, RtmpMuxStage};
 #[cfg(feature = "std")]

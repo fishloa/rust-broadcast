@@ -21,7 +21,8 @@ use test_harness::collect::CollectedTrack as Track;
 use test_harness::collect::{CollectedSelectExt, cmaf_from_media};
 use transmux::TrackId;
 use transmux::pipeline::CodecConfig;
-use transmux::{Repackage, Sample, TrackSpec};
+use test_harness::repackage::Repackage;
+use transmux::{Sample, TrackSpec};
 
 // ── Fixtures / oracle ───────────────────────────────────────────────────────
 

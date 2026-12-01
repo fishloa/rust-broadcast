@@ -138,7 +138,7 @@ Where a caller inserts a stage between the demuxer and a muxer:
 | assembly | insertion point |
 |---|---|
 | the CLI | `cli::run_seekable_with(reader, container, total_len, opts, emit, transform, hold_limit)` |
-| `Repackage` | `Repackage::run_transformed(fmp4, transform, hold_limit)` |
+| `test-harness`'s `Repackage` | `Repackage::run_transformed(fmp4, transform, hold_limit)` |
 | any hand-written pipeline | `mux_stage::MuxChain`, which holds a stage's output until every announced track has been re-announced (so a muxer builds its header from the final set) |
 | `media-plane`'s ingest | wrap the `IngestSession`: it is a `Stage`, so a wrapper needs no change to the driver, the trunk or the segmenter |
 
@@ -329,7 +329,7 @@ Input detection uses `container-probe`, which scores structural evidence over th
 - **Mux and packaging:** `CmafMuxStage`, `ProgressiveMuxStage` (with the `PlanPass` that records its sample plan), `TsMuxStage` (the one TS muxer stage), and the incremental muxer stages `MkvMuxStage`, `FlvMuxStage`, `RtmpMuxStage` (plus the segmenter stages), `HlsPackager`, `StreamingTsHlsSegmenter`, `DashPackager` (static and live, auto `ContentProtection`), `LlDashPackager`, `SmoothPackager`, `build_init_segment`, `build_media_segment`.
 - **Live segmenters:** `Segmenter`, `LlHlsSegmenter` (parts before the segment closes, `set_start_time`), `StreamingTsHlsSegmenter` (rolling playlist, `with_start_sequence`, `TsContinuity`, `set_start_time`), `LlSegmenter`.
 - **Container boxes (ISO/IEC 14496-12:2026, ISO/IEC 14496-15:2017):** `AVCParameterSampleEntry` (avcp sample entry and `AVCParameterSample`), `TrackReferenceBox` (tref, with `AVCP_REFERENCE_TYPE`), `DataEntry` (url/urn/imdt/snim data entries in dref), `SubSampleInformationBoxV2` and `SubSampleReferenceTableBox` (ssrt), `HEVCSampleEntry::array_completeness_violations`.
-- **Transforms:** `Repackage`; the sample stages `RebaseStage`/`OffsetStage`/`GapStage` (timeline conditioning), `TrickPlayStage` (I-frame-only derivation) and `SpliceStage` driven by `SplicePlan` (keyframe-snapped concat/splice).
+- **Transforms:** `test_harness::repackage::Repackage` (a whole-buffer test driver, not public API); the sample stages `RebaseStage`/`OffsetStage`/`GapStage` (timeline conditioning), `TrickPlayStage` (I-frame-only derivation) and `SpliceStage` driven by `SplicePlan` (keyframe-snapped concat/splice).
 - **DASH:** `DashPackager` and `LlDashPackager` render the MPD through `broadcast_dash::Mpd::to_xml`. The MPD reader, the `xs:duration` reader and writer, the segment-template grammar and `BaseURL` resolution live in `broadcast-dash` and `dash-runtime`.
 - **RTP:** `RtpPacketiserStage`, `packetise_video_sample`, `sdp_media`, `RtpStreamDepacketiser`, `rtp::rescale_ts`, `sdp_track` (module `rtp_sdp`: one SDP media section read as a playable track), `rtp_align::TrackAligner` (RTCP Sender Report A/V alignment, wrap-safe), KLV over RTP.
 - **Shared live-pipeline definitions:** `Container` (`Fmp4`, `MpegTs`, `WebVtt`), `audio_profile` (operator-declared HE-AAC profiles and `apply_overrides`), `stitch::Stitcher` (one continuous timeline across reported discontinuities) and the `timeline` jump detector (`JumpDetector`, `TimelineJumpConfig`).
