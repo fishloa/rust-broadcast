@@ -303,13 +303,13 @@ use isobmff::nalu_types::{AvcPps, AvcSps, HevcNalArray, HevcNalUnit};
 
 // ── PSI constants (ISO/IEC 13818-1 §2.4.4) ──────────────────────────────────
 
-/// The bounds the in-crate tests run with: no PES ceiling, the per-PID backlog
+/// The bounds the in-crate tests run with: a PES ceiling no test reaches, the per-PID backlog
 /// and unattributed values the demuxer used before they became the caller's,
 /// and no total.
 #[cfg(test)]
 pub(crate) fn test_limits() -> TsDemuxLimits {
     TsDemuxLimits::new(
-        None,
+        NonZeroUsize::MAX,
         MAX_PROBE_BACKLOG_BYTES,
         usize::MAX,
         MAX_UNATTRIBUTED_BYTES,
@@ -1595,22 +1595,13 @@ enum Carrier {
     Section(SectionReassembler),
 }
 
-/// The [`PesAssembler`] ceiling for a caller-supplied PES unit limit.
-/// `usize::MAX` when unlimited, which the assembler's saturating accounting
-/// never reaches, so it holds the unit without a cap of its own.
-fn assembler_unit_limit(max: Option<NonZeroUsize>) -> usize {
-    max.map_or(usize::MAX, NonZeroUsize::get)
-}
-
 /// The reassembly engine a newly-discovered `codec` should use.
-fn initial_carrier(codec: Codec, max_pes_unit_bytes: Option<NonZeroUsize>) -> Carrier {
+fn initial_carrier(codec: Codec, max_pes_unit_bytes: NonZeroUsize) -> Carrier {
     match codec {
         Codec::Data(stream_type) if data_carriage(stream_type) == DataCarriage::Sections => {
             Carrier::Section(SectionReassembler::default())
         }
-        _ => Carrier::Pes(PesAssembler::with_max_unit_size(assembler_unit_limit(
-            max_pes_unit_bytes,
-        ))),
+        _ => Carrier::Pes(PesAssembler::with_max_unit_size(max_pes_unit_bytes.get())),
     }
 }
 
@@ -1742,7 +1733,7 @@ struct StreamState {
     /// (issue G1), so its initial `DisplayChanged` is suppressed.
     damaged_promotion: bool,
     /// [`StreamingTsDemux::packet_index`] when this PID was declared, the age
-    /// base for [`STUCK_HEAD_INPUT_PACKETS`].
+    /// base for [`StreamingTsDemux::stuck_head_input_packets`].
     declared_at_packet: u64,
     /// Set by [`StreamingTsDemux::release_silent_heads`] while this PID had
     /// sent nothing: it no longer blocks the PIDs behind it, even after it
@@ -1914,7 +1905,7 @@ impl StreamState {
 
     /// Forget this PID's old-timeline timing (see
     /// [`StreamingTsDemux::restart_timeline`]); the resolved track stays.
-    fn restart_timeline(&mut self, max_pes_unit_bytes: Option<NonZeroUsize>) {
+    fn restart_timeline(&mut self, max_pes_unit_bytes: NonZeroUsize) {
         self.carrier = initial_carrier(self.codec, max_pes_unit_bytes);
         self.fallback = (0, 0);
         self.frame_period = None;
@@ -4151,15 +4142,6 @@ const SILENT_HEAD_PARKED_BYTES: usize = MAX_PROBE_BACKLOG_BYTES / HEAD_STEP_OVER
 #[cfg(test)]
 const STUCK_HEAD_OWN_BYTES: usize = MAX_PROBE_BACKLOG_BYTES / HEAD_STEP_OVER_DIVISOR;
 
-/// Packets of input (4 MiB) after a PID was declared past which a still
-/// `Probing` *non-video* head (audio, data) stops holding back its program.
-/// The backstop for a head too sparse for half the backlog bound (a data PID
-/// with ten packets in 20 MB, an audio PID whose PES trickle). 4 MiB of input
-/// is about 1.6 seconds of a 20 Mbit/s multiplex. Never applied to video: its
-/// legitimate wait for an IDR scales with the video bitrate, and a video that
-/// delivers access units is bounded by the byte cap instead.
-const STUCK_HEAD_INPUT_PACKETS: u64 = 4 * 1024 * 1024 / TS_PACKET_SIZE as u64;
-
 /// Payloads an E-AC-3 probe gets a full window re-walk for before the walk is
 /// gated. Each unresolved payload re-joins the held tail (up to
 /// [`EAC3_PROBE_TAIL_MAX`], ~64 KiB) to itself and re-walks it, so a stream of
@@ -4358,8 +4340,7 @@ fn first_sync_offset<F: FrameSync>(data: &[u8]) -> Option<usize> {
 
 /// Feeds one TS payload to a PID's `Carrier::Pes` assembler with the
 /// caller-supplied `max_pes_unit_bytes` enforced (issue #663 P5.2; the bound
-/// moved from a library constant to a caller field in #4146). `None` is
-/// unlimited. Mirrors [`mpeg_pes::PesAssembler::feed`]'s own bookkeeping
+/// moved from a library constant to a caller field in #4146). Mirrors [`mpeg_pes::PesAssembler::feed`]'s own bookkeeping
 /// (reset the running total on `payload_unit_start`, else add) so the cap can
 /// be checked without a private accessor into the assembler's buffer. On
 /// overflow the in-progress PES is dropped (`assembler.flush()`'s return
@@ -4372,7 +4353,7 @@ fn feed_pes_bounded(
     pid: Pid,
     pusi: bool,
     payload: &[u8],
-    max_pes_unit_bytes: Option<NonZeroUsize>,
+    max_pes_unit_bytes: NonZeroUsize,
     events: &mut VecDeque<DemuxEvent>,
 ) -> Result<Option<Vec<u8>>> {
     let Carrier::Pes(assembler) = &mut stream.carrier else {
@@ -4406,10 +4387,10 @@ fn feed_pes_bounded(
     } else {
         0
     };
-    let overflow = match max_pes_unit_bytes {
-        None => false,
-        Some(max) if pusi => payload.len() > max.get(),
-        Some(max) => was_started && prev_len.saturating_add(payload.len()) > max.get(),
+    let overflow = if pusi {
+        payload.len() > max_pes_unit_bytes.get()
+    } else {
+        was_started && prev_len.saturating_add(payload.len()) > max_pes_unit_bytes.get()
     };
     let completed = assembler.feed(pusi, payload);
     if overflow {
@@ -4949,7 +4930,7 @@ pub struct TsDemuxLimits {
     /// reassembly resyncs at the next PUSI. Section buffering needs no
     /// equivalent: [`mpeg_ts::ts::SectionReassembler`] is bounded by
     /// `section_length`.
-    pub max_pes_unit_bytes: Option<NonZeroUsize>,
+    pub max_pes_unit_bytes: NonZeroUsize,
     /// Bytes of access units one PID may hold while its codec config is
     /// still unknown or its track waits its declaration-order turn. A PID
     /// past it is abandoned ([`DemuxEvent::TrackAbandoned`] with
@@ -4970,7 +4951,7 @@ impl TsDemuxLimits {
     /// The caller's bounds, one argument per field.
     #[must_use]
     pub const fn new(
-        max_pes_unit_bytes: Option<NonZeroUsize>,
+        max_pes_unit_bytes: NonZeroUsize,
         max_probe_backlog_bytes: usize,
         max_probe_backlog_total_bytes: usize,
         max_unattributed_bytes: usize,
@@ -5038,7 +5019,7 @@ impl StreamingTsDemux {
     ///
     /// The default is the live policy: an unresolved head holds back only the
     /// PIDs of its own program, and a head that cannot be a legitimate wait is
-    /// stepped over after `STUCK_HEAD_OWN_BYTES` / `STUCK_HEAD_INPUT_PACKETS`,
+    /// stepped over after `STUCK_HEAD_OWN_BYTES` / [`StreamingTsDemux::stuck_head_input_packets`],
     /// so a stuck PID never keeps a multi-program capture from delivering
     /// until `finish()`. The cost is that track ids follow resolution order,
     /// not PMT order. A caller that holds the whole input and calls `finish()`
@@ -5080,9 +5061,20 @@ impl StreamingTsDemux {
         self
     }
 
-    /// The caller-supplied PES unit ceiling; `None` when unlimited.
+    /// Packets of input after a PID was declared past which a still
+    /// `Probing` non-video head stops holding back its program: the number
+    /// of packets the caller's [`TsDemuxLimits::max_probe_backlog_bytes`]
+    /// spans. The backstop for a head too sparse for half the backlog bound
+    /// (a data PID with ten packets in 20 MB, an audio PID whose PES
+    /// trickles). Never applied to video: its legitimate wait for an IDR
+    /// scales with the video bitrate.
+    fn stuck_head_input_packets(&self) -> u64 {
+        u64::try_from(self.limits.max_probe_backlog_bytes / TS_PACKET_SIZE).unwrap_or(u64::MAX)
+    }
+
+    /// The caller-supplied PES unit ceiling.
     #[must_use]
-    pub fn max_pes_unit_bytes(&self) -> Option<NonZeroUsize> {
+    pub fn max_pes_unit_bytes(&self) -> NonZeroUsize {
         self.limits.max_pes_unit_bytes
     }
 
@@ -6515,7 +6507,7 @@ impl StreamingTsDemux {
                         && (no_access_unit
                             || (!is_video
                                 && self.packet_index.saturating_sub(declared_at)
-                                    >= STUCK_HEAD_INPUT_PACKETS));
+                                    >= self.stuck_head_input_packets()));
                     let stuck = released || live_stuck;
                     if silent || aus_stalled || stuck {
                         // Stalled: it no longer holds back the PIDs after it
@@ -6984,6 +6976,7 @@ pub(crate) mod tests {
     /// The PES unit bound the former library constant enforced, kept by the
     /// tests that pin the overflow behaviour a caller can still ask for.
     const TEST_PES_CAP: usize = 4 * 1024 * 1024;
+    const TEST_PES_CAP_NZ: NonZeroUsize = NonZeroUsize::new(TEST_PES_CAP).unwrap();
 
     fn timescale(value: u32) -> Timescale {
         Timescale::try_new(value).expect("a non-zero timescale")
@@ -7132,7 +7125,7 @@ pub(crate) mod tests {
             .expect("mux to TS");
 
         let mut demux = StreamingTsDemux::new(TsDemuxLimits {
-            max_pes_unit_bytes: NonZeroUsize::new(TEST_PES_CAP),
+            max_pes_unit_bytes: TEST_PES_CAP_NZ,
             ..test_limits()
         });
         demux.feed(&ts_bytes).expect("valid timing");
@@ -7264,8 +7257,8 @@ pub(crate) mod tests {
         let mut demux = StreamingTsDemux::new(test_limits());
         assert_eq!(
             demux.max_pes_unit_bytes(),
-            None,
-            "the default configuration is unlimited"
+            NonZeroUsize::MAX,
+            "the test configuration sets no reachable ceiling"
         );
         demux.feed(&ts).expect("valid timing");
         demux.finish().expect("valid timing");
@@ -7320,7 +7313,7 @@ pub(crate) mod tests {
 
         let cap = NonZeroUsize::new(CAP).expect("a non-zero cap");
         let mut demux = StreamingTsDemux::new(TsDemuxLimits {
-            max_pes_unit_bytes: Some(cap),
+            max_pes_unit_bytes: cap,
             ..test_limits()
         });
         demux.feed(&ts).expect("valid timing");
@@ -14392,7 +14385,7 @@ pub(crate) mod tests {
         const PMT_PID: Pid = Pid::from_const(0x1000);
         const ES_PID: Pid = Pid::from_const(0x1100);
         let mut demux = StreamingTsDemux::new(TsDemuxLimits {
-            max_pes_unit_bytes: NonZeroUsize::new(TEST_PES_CAP),
+            max_pes_unit_bytes: TEST_PES_CAP_NZ,
             ..test_limits()
         });
         let pmt = psi_section_packets(PMT_PID, 0, 0x02, &pmt_body(ES_PID, 0x1B));
@@ -15398,7 +15391,7 @@ pub(crate) mod tests {
         assert_eq!(MAX_UNATTRIBUTED_BYTES, 4_194_304);
         assert_eq!(
             StreamingTsDemux::new(test_limits()).max_pes_unit_bytes(),
-            None
+            NonZeroUsize::MAX
         );
     }
 
@@ -15630,7 +15623,7 @@ pub(crate) mod tests {
         let ts_bytes = crate::ts_mux::mux_media_with(&media, Some(crate::DEFAULT_PSI_INTERVAL))
             .expect("mux to TS");
 
-        let cap = NonZeroUsize::new(TEST_PES_CAP);
+        let cap = TEST_PES_CAP_NZ;
         let mut demux = StreamingTsDemux::new(TsDemuxLimits {
             max_pes_unit_bytes: cap,
             ..test_limits()
@@ -16237,7 +16230,10 @@ pub(crate) mod tests {
     fn probe_limit_constants_are_the_documented_literals() {
         assert_eq!(MAX_PROBE_BACKLOG_BYTES, 4_194_304);
         assert_eq!(STUCK_HEAD_OWN_BYTES, 2_097_152);
-        assert_eq!(STUCK_HEAD_INPUT_PACKETS, 22_310);
+        assert_eq!(
+            StreamingTsDemux::new(test_limits()).stuck_head_input_packets(),
+            22_310
+        );
         assert_eq!(EAC3_PROBE_TAIL_MAX, 65_552);
     }
 
@@ -16631,12 +16627,22 @@ pub(crate) mod tests {
             stream.payload_packets = 1;
             stream.declared_at_packet = 0;
         }
-        demux.packet_index = STUCK_HEAD_INPUT_PACKETS;
+        demux.packet_index = demux.stuck_head_input_packets();
         demux.try_promote_ready().expect("promote");
         assert!(
             demux.skipped.contains(&pid),
             "a sparse non-video head is stepped over after the input bound"
         );
+    }
+
+    #[test]
+    fn the_stuck_head_window_follows_the_callers_backlog_bound() {
+        const PACKETS: usize = 10;
+        let demux = StreamingTsDemux::new(TsDemuxLimits {
+            max_probe_backlog_bytes: PACKETS * TS_PACKET_SIZE,
+            ..test_limits()
+        });
+        assert_eq!(demux.stuck_head_input_packets(), PACKETS as u64);
     }
 
     #[test]

@@ -166,8 +166,9 @@ impl Repackage {
         T: for<'a> Stage<In<'a> = MuxInput, Out = MuxInput, Error = Error>,
     {
         let total_len = u64::try_from(fmp4.len()).unwrap_or(u64::MAX);
-        let mut demux =
-            Mp4Demux::seekable(Mp4DemuxConfig::default().with_total_len(Some(total_len)));
+        let mut demux = Mp4Demux::seekable(
+            Mp4DemuxConfig::new(isobmff::Limits::default()).with_total_len(Some(total_len)),
+        );
         let mut sink = RepackageSink::new(self);
         sink.transform = transform;
         sink.hold_limit = hold_limit;

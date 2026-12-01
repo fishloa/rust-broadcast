@@ -20,11 +20,17 @@ use media_doctor::{
 };
 use tokio_util::sync::CancellationToken;
 
-/// The CLI's Transport Stream bounds: no PES ceiling (a file, as before),
-/// 4 MiB of probe backlog per PID, 64 MiB across PIDs, 4 MiB for PIDs no PMT
-/// has claimed.
+/// The CLI's PES unit ceiling for a Transport Stream: 64 MiB.
+const CLI_TS_MAX_PES_UNIT_BYTES: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(64 << 20) {
+        Some(bytes) => bytes,
+        None => core::num::NonZeroUsize::MIN,
+    };
+
+/// The CLI's Transport Stream bounds: a 64 MiB PES unit, 4 MiB of probe
+/// backlog per PID, 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed.
 const CLI_TS_DEMUX_LIMITS: transmux::TsDemuxLimits =
-    transmux::TsDemuxLimits::new(None, 4 << 20, 64 << 20, 4 << 20);
+    transmux::TsDemuxLimits::new(CLI_TS_MAX_PES_UNIT_BYTES, 4 << 20, 64 << 20, 4 << 20);
 
 /// A whole HLS playlist: the ceiling `broadcast-hls` itself accepts.
 const PLAYLIST_LIMIT: Limit = Limit::new(

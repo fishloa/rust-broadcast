@@ -82,7 +82,7 @@ fn mutate(seed: &[u8], script: &[u8]) -> Vec<u8> {
 
 fn drive_ts(bytes: &[u8]) {
     let mut demux = transmux::StreamingTsDemux::new(transmux::TsDemuxLimits::new(
-        core::num::NonZeroUsize::new(1 << 20),
+        core::num::NonZeroUsize::new(1 << 20).unwrap(),
         256 << 10,
         1 << 20,
         256 << 10,
@@ -124,7 +124,7 @@ fn drive_mkv(bytes: &[u8]) {
     use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
     let total = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     let mut demux =
-        MatroskaDemux::seekable(MatroskaDemuxConfig::new(16 << 20).with_total_len(Some(total)));
+        MatroskaDemux::seekable(MatroskaDemuxConfig::new(16 << 20, 16 << 20).with_total_len(Some(total)));
     for _ in 0..64 {
         let demand = demux.demand();
         let Some(offset) = demand.offset else {

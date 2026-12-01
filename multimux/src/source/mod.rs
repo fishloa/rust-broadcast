@@ -110,12 +110,13 @@ const TS_PROBE_BACKLOG_TOTAL_BYTES: usize = 64 * 1024 * 1024;
 const TS_UNATTRIBUTED_BYTES: usize = 4 * 1024 * 1024;
 
 /// The TS demux bounds of every TS-carrying input: the route's PES ceiling
-/// (`max_ingest_pes_unit_bytes`) and this crate's backlog bounds.
+/// (`max_ingest_pes_unit_bytes`, where a route that sets none holds a unit
+/// without a ceiling) and this crate's backlog bounds.
 pub(crate) fn ts_demux_limits(
     max_pes_unit_bytes: Option<core::num::NonZeroUsize>,
 ) -> transmux::TsDemuxLimits {
     transmux::TsDemuxLimits::new(
-        max_pes_unit_bytes,
+        max_pes_unit_bytes.unwrap_or(core::num::NonZeroUsize::MAX),
         TS_PROBE_BACKLOG_BYTES,
         TS_PROBE_BACKLOG_TOTAL_BYTES,
         TS_UNATTRIBUTED_BYTES,

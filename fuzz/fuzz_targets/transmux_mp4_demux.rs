@@ -28,10 +28,9 @@ fn drain(demux: &mut Mp4Demux) {
 }
 
 fn drive_seekable(data: &[u8], order: SampleOrder) {
-    let config = Mp4DemuxConfig::default()
+    let config = Mp4DemuxConfig::new(fuzz_limits())
         .with_total_len(Some(data.len() as u64))
-        .with_order(order)
-        .with_limits(fuzz_limits());
+        .with_order(order);
     let mut demux = Mp4Demux::seekable(config);
     for _ in 0..MAX_STEPS {
         drain(&mut demux);
@@ -60,9 +59,8 @@ fn drive_seekable(data: &[u8], order: SampleOrder) {
 }
 
 fn drive_sequential(data: &[u8], chunk: usize, per_segment: usize) {
-    let config = Mp4DemuxConfig::default()
-        .with_total_len(Some(data.len() as u64))
-        .with_limits(fuzz_limits());
+    let config = Mp4DemuxConfig::new(fuzz_limits())
+        .with_total_len(Some(data.len() as u64));
     let mut demux = Mp4Demux::sequential(config);
     let mut offset = 0usize;
     let mut fed = 0usize;

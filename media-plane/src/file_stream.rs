@@ -65,8 +65,12 @@ const DEFAULT_PTS_WINDOW: usize = 64;
 const DEFAULT_MATROSKA_MAX_HELD_BYTES: usize = 64 * BYTES_PER_MIB;
 
 /// Default [`FileStreamLimits::ts`].
-const DEFAULT_TS_LIMITS: TsDemuxLimits =
-    TsDemuxLimits::new(None, 4 * BYTES_PER_MIB, usize::MAX, 4 * BYTES_PER_MIB);
+const DEFAULT_TS_LIMITS: TsDemuxLimits = TsDemuxLimits::new(
+    core::num::NonZeroUsize::MAX,
+    4 * BYTES_PER_MIB,
+    usize::MAX,
+    4 * BYTES_PER_MIB,
+);
 
 /// Default [`FileStreamLimits::ps`].
 const DEFAULT_PS_LIMITS: PsDemuxLimits = PsDemuxLimits::new(
@@ -162,8 +166,11 @@ impl Default for FileStreamLimits {
             start_window: DEFAULT_START_WINDOW,
             start_window_bytes: DEFAULT_START_WINDOW_BYTES,
             pts_window: DEFAULT_PTS_WINDOW,
-            mp4: Mp4DemuxConfig::default(),
-            matroska: MatroskaDemuxConfig::new(DEFAULT_MATROSKA_MAX_HELD_BYTES),
+            mp4: Mp4DemuxConfig::new(isobmff::Limits::default()),
+            matroska: MatroskaDemuxConfig::new(
+                DEFAULT_MATROSKA_MAX_HELD_BYTES,
+                DEFAULT_MATROSKA_MAX_HELD_BYTES,
+            ),
             ps: DEFAULT_PS_LIMITS,
             ts: DEFAULT_TS_LIMITS,
         }

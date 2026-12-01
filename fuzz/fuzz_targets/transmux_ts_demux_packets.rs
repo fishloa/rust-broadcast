@@ -55,7 +55,7 @@ fn drain(d: &mut transmux::StreamingTsDemux) {
 // fuzzer-controlled.
 fuzz_target!(|data: &[u8]| {
     let mut d = transmux::StreamingTsDemux::new(transmux::TsDemuxLimits::new(
-        core::num::NonZeroUsize::new(1 << 20),
+        core::num::NonZeroUsize::new(1 << 20).unwrap(),
         256 << 10,
         1 << 20,
         256 << 10,

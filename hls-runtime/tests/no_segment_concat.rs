@@ -74,7 +74,7 @@ fn a_segment_is_never_concatenated_with_its_init() {
     let mut init = vec![0u8; usize::try_from(init_len).expect("init length")];
     file.read_exact(&mut init).expect("read the init");
 
-    let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::default());
+    let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(isobmff::Limits::default()));
     demux
         .feed(Mp4Input::Next(&init), Timestamp::ZERO)
         .expect("feed the init");

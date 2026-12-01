@@ -1707,10 +1707,19 @@ const DEFAULT_MOVIE_TIMESCALE_TS: Timescale = broadcast_core::timescale!(DEFAULT
 /// Bytes read from an input to answer one container probe step.
 const PROBE_STEP_BYTES: usize = 4096;
 
-/// The CLI's Transport Stream bounds: no PES ceiling (a file or standard
-/// input, as before), 4 MiB of probe backlog per PID, 64 MiB across all PIDs
-/// and 4 MiB of payload for PIDs no PMT has claimed yet.
-const CLI_TS_DEMUX_LIMITS: TsDemuxLimits = TsDemuxLimits::new(None, 4 << 20, 64 << 20, 4 << 20);
+/// The CLI's PES unit ceiling for a Transport Stream: 64 MiB, the figure the
+/// Program Stream path already holds one access unit to.
+const CLI_TS_MAX_PES_UNIT_BYTES: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(64 << 20) {
+        Some(bytes) => bytes,
+        None => core::num::NonZeroUsize::MIN,
+    };
+
+/// The CLI's Transport Stream bounds: a 64 MiB PES unit, 4 MiB of probe
+/// backlog per PID, 64 MiB across all PIDs and 4 MiB of payload for PIDs no
+/// PMT has claimed yet.
+const CLI_TS_DEMUX_LIMITS: TsDemuxLimits =
+    TsDemuxLimits::new(CLI_TS_MAX_PES_UNIT_BYTES, 4 << 20, 64 << 20, 4 << 20);
 
 /// The CLI's read window for a forward-only MP4 (standard input): samples are
 /// emitted once their batch spans 1 MiB.
@@ -1857,7 +1866,9 @@ fn drive_seekable<R: Read + Seek>(
             Ok(())
         }
         Container::Mp4 => {
-            let mut demux = Mp4Demux::seekable(Mp4DemuxConfig::default().with_total_len(total_len));
+            let mut demux = Mp4Demux::seekable(
+                Mp4DemuxConfig::new(isobmff::Limits::default()).with_total_len(total_len),
+            );
             loop {
                 while let Some(event) = demux.poll() {
                     sink(event, demux.movie_timescale())?;
@@ -1895,7 +1906,8 @@ fn drive_seekable<R: Read + Seek>(
         }
         Container::WebM => {
             let mut demux = MatroskaDemux::seekable(
-                MatroskaDemuxConfig::new(CLI_MATROSKA_MAX_HELD_BYTES).with_total_len(total_len),
+                MatroskaDemuxConfig::new(CLI_MATROSKA_MAX_HELD_BYTES, CLI_MATROSKA_MAX_HELD_BYTES)
+                    .with_total_len(total_len),
             );
             loop {
                 while let Some(event) = demux.poll() {
@@ -1972,7 +1984,7 @@ fn drive_forward<R: Read>(
         }
         Container::Mp4 => {
             let mut demux = Mp4Demux::sequential(
-                Mp4DemuxConfig::default()
+                Mp4DemuxConfig::new(isobmff::Limits::default())
                     .with_read_window(core::num::NonZeroUsize::new(CLI_MP4_READ_WINDOW)),
             );
             loop {
@@ -2011,8 +2023,10 @@ fn drive_forward<R: Read>(
             Ok(())
         }
         Container::WebM => {
-            let mut demux =
-                MatroskaDemux::sequential(MatroskaDemuxConfig::new(CLI_MATROSKA_MAX_HELD_BYTES));
+            let mut demux = MatroskaDemux::sequential(MatroskaDemuxConfig::new(
+                CLI_MATROSKA_MAX_HELD_BYTES,
+                CLI_MATROSKA_MAX_HELD_BYTES,
+            ));
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {

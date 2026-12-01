@@ -333,7 +333,7 @@ use dvb_si::tables::AnyTableSection;
 /// the baseline's demuxer used).
 #[cfg(feature = "head")]
 const TS_LIMITS: transmux::TsDemuxLimits =
-    transmux::TsDemuxLimits::new(None, 4 << 20, usize::MAX, 4 << 20);
+    transmux::TsDemuxLimits::new(core::num::NonZeroUsize::MAX, 4 << 20, usize::MAX, 4 << 20);
 
 #[cfg(feature = "head")]
 fn new_ts_demux() -> transmux::StreamingTsDemux {

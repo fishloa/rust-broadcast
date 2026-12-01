@@ -110,7 +110,7 @@ impl SegmentDemux {
     /// Whatever [`Mp4Demux`] refuses about the init.
     pub fn new(init: &[u8]) -> Result<(Self, SegmentEvents), crate::Error> {
         let mut demux = Self {
-            stage: Mp4Demux::sequential(Mp4DemuxConfig::default()),
+            stage: Mp4Demux::sequential(Mp4DemuxConfig::new(isobmff::Limits::default())),
         };
         demux.feed(init)?;
         let events = demux.end_segment()?;

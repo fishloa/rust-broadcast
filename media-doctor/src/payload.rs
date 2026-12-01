@@ -209,7 +209,7 @@ pub fn decode_mp4(
     emit: &mut dyn FnMut(DecodedSample<'_>),
 ) -> io::Result<()> {
     // A validator refuses what a player may carry: every fault is a finding.
-    let config = Mp4DemuxConfig::default()
+    let config = Mp4DemuxConfig::new(isobmff::Limits::default())
         .with_total_len(Some(len))
         .with_mode(isobmff::Mode::Strict);
     let mut demux = Mp4Demux::seekable(config);

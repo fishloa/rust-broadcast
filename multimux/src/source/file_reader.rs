@@ -504,7 +504,8 @@ async fn read_chunk(
 /// total length so a `moov`-after-`mdat` input can be read and end of input
 /// recognised. The read window stays unset (one sample per request).
 fn mp4_config(total_len: u64) -> transmux::mp4_demux::Mp4DemuxConfig {
-    transmux::mp4_demux::Mp4DemuxConfig::default().with_total_len(Some(total_len))
+    transmux::mp4_demux::Mp4DemuxConfig::new(isobmff::Limits::default())
+        .with_total_len(Some(total_len))
 }
 
 /// The bound on Matroska Blocks a file source holds behind an earlier track
@@ -513,8 +514,11 @@ const MATROSKA_MAX_HELD_BYTES: usize = 64 << 20;
 
 /// The Matroska stage policy for a file of `total_len` bytes.
 fn matroska_config(total_len: u64) -> transmux::matroska_demux::MatroskaDemuxConfig {
-    transmux::matroska_demux::MatroskaDemuxConfig::new(MATROSKA_MAX_HELD_BYTES)
-        .with_total_len(Some(total_len))
+    transmux::matroska_demux::MatroskaDemuxConfig::new(
+        MATROSKA_MAX_HELD_BYTES,
+        MATROSKA_MAX_HELD_BYTES,
+    )
+    .with_total_len(Some(total_len))
 }
 
 /// Read exactly `len` bytes at absolute `offset`, or fewer only at end of
@@ -1078,7 +1082,7 @@ mod playout_tests {
             None,
             false,
             FileStreamLimits {
-                matroska: transmux::matroska_demux::MatroskaDemuxConfig::new(64 << 20)
+                matroska: transmux::matroska_demux::MatroskaDemuxConfig::new(64 << 20, 64 << 20)
                     .with_total_len(Some(total)),
                 ..FileStreamLimits::default()
             },
@@ -1110,7 +1114,7 @@ mod playout_tests {
             None,
             true,
             FileStreamLimits {
-                matroska: transmux::matroska_demux::MatroskaDemuxConfig::new(64 << 20)
+                matroska: transmux::matroska_demux::MatroskaDemuxConfig::new(64 << 20, 64 << 20)
                     .with_total_len(Some(total)),
                 ..FileStreamLimits::default()
             },

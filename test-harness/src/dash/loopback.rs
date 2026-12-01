@@ -452,7 +452,7 @@ pub fn sigs(samples: &[Sample]) -> Vec<Sig> {
 /// fed in order, each file closed by a segment end, per track in the init's
 /// order. This is the oracle: it never sees the client.
 pub fn oracle(files: &[&str]) -> Vec<Vec<Sig>> {
-    let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::default());
+    let mut demux = Mp4Demux::sequential(Mp4DemuxConfig::new(isobmff::Limits::default()));
     let mut events = Vec::new();
     for f in files {
         let bytes = test_fixtures::read(&format!("dash/{f}"));

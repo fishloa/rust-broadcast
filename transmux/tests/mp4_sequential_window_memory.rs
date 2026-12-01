@@ -44,7 +44,7 @@ fn a_forward_only_progressive_mp4_emits_within_the_read_window() {
     write_big_mp4(&path, &options);
     let mut file = File::open(&path).expect("open the generated MP4");
     let length = file.metadata().expect("metadata").len();
-    let config = Mp4DemuxConfig::default()
+    let config = Mp4DemuxConfig::new(isobmff::Limits::default())
         .with_total_len(Some(length))
         .with_read_window(NonZeroUsize::new(WINDOW));
     let mut demux = Mp4Demux::sequential(config);

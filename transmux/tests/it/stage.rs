@@ -307,7 +307,7 @@ fn generic_drive_helper_unifies_ts_flv_and_progressive_demuxers() {
         .chunks(4096)
         .map(Mp4Input::Next)
         .collect();
-    let mut prog_stage = Mp4Demux::sequential(Mp4DemuxConfig::default());
+    let mut prog_stage = Mp4Demux::sequential(Mp4DemuxConfig::new(isobmff::Limits::default()));
     let events = drive(&mut prog_stage, prog_inputs);
     let media = test_harness::collect::media_from_events(events);
     assert_eq!(
@@ -375,7 +375,7 @@ fn sequential_stage_rejects_input_past_its_byte_cap() {
     let limits = isobmff::Limits::default()
         .with_max_moov_bytes(MAX_BYTES)
         .with_max_fragment_bytes(MAX_BYTES);
-    let config = Mp4DemuxConfig::default().with_limits(limits);
+    let config = Mp4DemuxConfig::new(limits);
     let mut demux = Mp4Demux::sequential(config);
     let mut chunk = vec![0u8; CHUNK];
     let declared = u32::try_from(1usize << 20).expect("box size");
@@ -417,7 +417,7 @@ fn a_driver_honouring_demand_never_exceeds_the_sequential_cap() {
     let limits = isobmff::Limits::default()
         .with_max_moov_bytes(CAP)
         .with_max_fragment_bytes(CAP);
-    let config = Mp4DemuxConfig::default().with_limits(limits);
+    let config = Mp4DemuxConfig::new(limits);
     let mut demux = Mp4Demux::sequential(config);
     let mut offset = 0usize;
     let mut samples = 0usize;

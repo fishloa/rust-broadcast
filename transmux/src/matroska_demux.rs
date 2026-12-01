@@ -237,6 +237,7 @@ pub struct MatroskaDemuxConfig {
     limits: Limits,
     total_len: Option<u64>,
     max_held_bytes: usize,
+    max_unspaced_hold_bytes: usize,
 }
 
 impl MatroskaDemuxConfig {
@@ -246,13 +247,26 @@ impl MatroskaDemuxConfig {
     /// silent tracks are announced from their declared config, or dropped
     /// and reported when their config needs a frame they have not sent, and
     /// the held Blocks flow.
+    ///
+    /// `max_unspaced_hold_bytes` is the most bytes of Blocks all announced
+    /// tracks together may hold while their spacing is still unknown (the
+    /// first positive gap between Blocks, RFC 9559 §11, has not arrived and
+    /// the track declares no `DefaultDuration`); past it those tracks flow
+    /// with a zero nominal duration.
     #[must_use]
-    pub fn new(max_held_bytes: usize) -> Self {
+    pub fn new(max_held_bytes: usize, max_unspaced_hold_bytes: usize) -> Self {
         Self {
             limits: Limits::default(),
             total_len: None,
             max_held_bytes,
+            max_unspaced_hold_bytes,
         }
+    }
+
+    /// The caller's bound on Blocks held while a track's spacing is unknown.
+    #[must_use]
+    pub fn max_unspaced_hold_bytes(&self) -> usize {
+        self.max_unspaced_hold_bytes
     }
 
     /// The caller's bound on Blocks held before an earlier track announces.
@@ -371,7 +385,6 @@ impl TrackState {
         &mut self,
         block: &BlockStep,
         data: Bytes,
-        byte_cap: u64,
         out: &mut VecDeque<DemuxEvent>,
     ) -> Result<()> {
         if block.lace_index == 0 {
@@ -392,24 +405,16 @@ impl TrackState {
         self.held_bytes = self.held_bytes.saturating_add(data.len());
         self.total_frames = self.total_frames.saturating_add(1);
         held.frames.push(data);
-        self.drain(byte_cap, true, out)
+        self.drain(true, out)
     }
 
     /// Emit every held Block whose successor (or end of track) is known.
-    fn drain(
-        &mut self,
-        byte_cap: u64,
-        streaming: bool,
-        out: &mut VecDeque<DemuxEvent>,
-    ) -> Result<()> {
+    fn drain(&mut self, streaming: bool, out: &mut VecDeque<DemuxEvent>) -> Result<()> {
         if !self.emitted {
             return Ok(());
         }
         if self.nominal.is_none() {
             self.nominal = derive_nominal(&self.blocks);
-        }
-        if self.nominal.is_none() && u64::try_from(self.held_bytes).unwrap_or(u64::MAX) > byte_cap {
-            self.nominal = Some(0);
         }
         while self.blocks.len() >= MIN_BLOCKS_FOR_DELTA {
             let Some(nominal) = self.nominal else {
@@ -833,10 +838,10 @@ impl MatroskaDemux {
             self.announce(index, config, nal_length_size)?;
             self.flush_announcements();
         }
-        let cap = self.config.limits.max_element_bytes();
-        self.tracks[index].push_frame(&block, data, cap, &mut self.events)?;
+        self.tracks[index].push_frame(&block, data, &mut self.events)?;
         self.flush_announcements();
-        self.tracks[index].drain(cap, true, &mut self.events)?;
+        self.tracks[index].drain(true, &mut self.events)?;
+        self.bound_unspaced_hold()?;
         self.bound_hold()?;
         self.maybe_resolve();
         Ok(())
@@ -869,9 +874,30 @@ impl MatroskaDemux {
             }
         }
         self.flush_announcements();
-        let cap = self.config.limits.max_element_bytes();
         for index in 0..self.tracks.len() {
-            self.tracks[index].drain(cap, true, &mut self.events)?;
+            self.tracks[index].drain(true, &mut self.events)?;
+        }
+        Ok(())
+    }
+
+    /// Keep the Blocks held while no spacing is known within the caller's
+    /// [`MatroskaDemuxConfig::max_unspaced_hold_bytes`], counted across every
+    /// announced track: past it each such track takes a zero nominal duration
+    /// and flows.
+    fn bound_unspaced_hold(&mut self) -> Result<()> {
+        let held = self
+            .tracks
+            .iter()
+            .filter(|track| track.emitted && track.nominal.is_none())
+            .fold(0usize, |sum, track| sum.saturating_add(track.held_bytes));
+        if held <= self.config.max_unspaced_hold_bytes {
+            return Ok(());
+        }
+        for track in &mut self.tracks {
+            if track.emitted && track.nominal.is_none() {
+                track.nominal = Some(0);
+                track.drain(true, &mut self.events)?;
+            }
         }
         Ok(())
     }
@@ -909,9 +935,8 @@ impl MatroskaDemux {
             self.announce(index, config, nal_length_size)?;
         }
         self.flush_announcements();
-        let cap = self.config.limits.max_element_bytes();
         for index in 0..self.tracks.len() {
-            self.tracks[index].drain(cap, false, &mut self.events)?;
+            self.tracks[index].drain(false, &mut self.events)?;
         }
         self.maybe_resolve();
         Ok(())
@@ -1101,6 +1126,9 @@ impl MatroskaDemux {
                     ));
                 }
                 self.buf.extend_from_slice(data);
+                if let Some(range) = self.need {
+                    self.prune(range.offset);
+                }
                 self.pump()
             }
         }
@@ -1633,8 +1661,9 @@ mod tests {
     /// Drive the stage over a whole in-memory file and fold its events.
     fn media_of(bytes: &[u8]) -> Media {
         let total = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-        let mut demux =
-            MatroskaDemux::seekable(MatroskaDemuxConfig::new(64 << 20).with_total_len(Some(total)));
+        let mut demux = MatroskaDemux::seekable(
+            MatroskaDemuxConfig::new(64 << 20, 64 << 20).with_total_len(Some(total)),
+        );
         loop {
             let demand = demux.demand();
             let Some(offset) = demand.offset else {

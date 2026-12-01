@@ -85,7 +85,7 @@ pub fn check_container_codec(bytes: &[u8], report: &mut Report) {
     }
     let total_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     // A validator refuses what a player may carry: every fault is a finding.
-    let config = Mp4DemuxConfig::default()
+    let config = Mp4DemuxConfig::new(isobmff::Limits::default())
         .with_total_len(Some(total_len))
         .with_mode(isobmff::Mode::Strict);
     let mut checker = ContainerCodecChecker::new();
@@ -544,7 +544,7 @@ mod tests {
     fn test_media(bytes: &[u8]) -> Media {
         let total = u64::try_from(bytes.len()).expect("image fits u64");
         let mut demux = Mp4Demux::seekable(
-            Mp4DemuxConfig::default()
+            Mp4DemuxConfig::new(isobmff::Limits::default())
                 .with_total_len(Some(total))
                 .with_mode(isobmff::Mode::Strict),
         );

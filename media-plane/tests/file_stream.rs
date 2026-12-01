@@ -347,7 +347,7 @@ fn a_matroska_file_streams_from_disk_ranges() {
     let bytes = test_fixtures::read("mkv/h264-aac.mkv");
     let total = u64::try_from(bytes.len()).expect("length fits u64");
     let limits = FileStreamLimits {
-        matroska: transmux::matroska_demux::MatroskaDemuxConfig::new(64 << 20)
+        matroska: transmux::matroska_demux::MatroskaDemuxConfig::new(64 << 20, 64 << 20)
             .with_total_len(Some(total)),
         ..FileStreamLimits::default()
     };
@@ -1152,7 +1152,8 @@ fn mp4_streaming_session_matches_the_stage() {
     ] {
         let bytes = test_fixtures::read(name);
         let total = u64::try_from(bytes.len()).expect("fixture fits u64");
-        let mp4 = transmux::mp4_demux::Mp4DemuxConfig::default().with_total_len(Some(total));
+        let mp4 = transmux::mp4_demux::Mp4DemuxConfig::new(isobmff::Limits::default())
+            .with_total_len(Some(total));
         let limits = FileStreamLimits {
             start_window: Duration::ZERO,
             start_window_bytes: 0,

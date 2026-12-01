@@ -312,7 +312,7 @@ fn describe_track(stats: &TrackStats) -> Mp4Track {
 /// media).
 fn demux_mp4(bytes: &[u8]) -> Result<Mp4Report, transmux::Error> {
     let total_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    let config = Mp4DemuxConfig::default().with_total_len(Some(total_len));
+    let config = Mp4DemuxConfig::new(isobmff::Limits::default()).with_total_len(Some(total_len));
     let mut demux = Mp4Demux::seekable(config);
     loop {
         let demand = demux.demand();

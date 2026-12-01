@@ -9,10 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `TsDemuxLimits::max_pes_unit_bytes` is a `NonZeroUsize`, not an `Option`: there is no "no ceiling" value, the caller states one (`NonZeroUsize::MAX` is the explicit way to hold a unit without one). `StreamingTsDemux::max_pes_unit_bytes` returns the `NonZeroUsize`. The stuck-head step-over window is no longer a fixed 4 MiB of input: it is the packets the caller's `max_probe_backlog_bytes` spans (#4378).
+- `Mp4DemuxConfig` has no `Default` and no `with_limits`: `Mp4DemuxConfig::new(limits)` takes the hostile-input caps, so none is chosen for the caller (#4378).
+- `MatroskaDemuxConfig::new(max_held_bytes, max_unspaced_hold_bytes)` takes a second bound: the most bytes of Blocks all tracks together may hold while no spacing between Blocks is known. It replaces the per-track `max_element_bytes` hold, which let 256 tracks hold 256 times the element cap (#4340).
 - Held-output limits are required arguments, none defaults to unbounded: `MuxChain::new(transform, expected, hold_limit)` (`hold_limit` is gone; every held item now counts, not only samples), `TranscodeStage::new(.., pending_limit)` (`pending_limit` is gone), `Repackage::run_transformed(fmp4, transform, hold_limit)` and `cli::run_bytes_with(input, opts, transform, hold_limit)` (#4379).
 - `TsMuxStage::new(psi_interval, held_limit_bytes)`: the most it holds back while the PCR track has produced nothing is the caller's; past it the oldest packets are written without a PCR instead of the hold growing until `finish` (#4361).
 - `SegmentSummaryLog::new()` and the `Default` of `SegmentSummaryLog` and `LogCapacity` are gone: the capacity is always the caller's (`SegmentSummaryLog::with_capacity`), and `LlSegmenter::new` takes the `LogCapacity` of its log (`with_log_capacity` is gone). A windowed log now also drops the period boundaries older than its oldest kept segment (#4359).
 ### Fixed
+- A forward-only `MatroskaDemux` discards the bytes of an element the reader skips (`Attachments`, `Tags`, `Void`) as they arrive instead of buffering all of it until the next read position (#4341).
 - `RtpClockOrigin::timestamp_after` reduced the 90 kHz tick count modulo 2^32 only by saturating at `0xFFFF_FFFF`, so an RTP stream open past about 13.3 hours froze its timestamp; it now wraps (#4478).
 - The progressive muxer takes an owned buffer from the writer (`moov`, trailer) as `Bytes` instead of copying it again (#4363).
 - `CencEncryptStage` kept one AES-CTR counter range per sample for the life of the stage (about 48 bytes a sample, about 3 GB a week on a live stream). Under `IvGen::Counter` the counters are issued monotonically, so it now keeps only the high-water range and refuses any start below it; the state is O(1). Explicit IV lists stay fully checked and are bounded by the caller's list (#4355).

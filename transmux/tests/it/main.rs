@@ -154,6 +154,7 @@ mod mpegh_ts;
 mod mux_bytes;
 mod mux_output_arms;
 mod nal_keyframe;
+mod no_library_defaults;
 mod opengop_anchor;
 #[cfg(feature = "std")]
 #[path = "support/packagers.rs"]
