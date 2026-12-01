@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `Config::dash_limits` (and `bounds::EngineBounds::dash_limits`) is the MPD parse bound a DASH source reads under; `Config::max_manifest_bytes` still replaces its `max_bytes`. It was the `broadcast-dash` default (#4489).
 - Test support and examples supply hls-runtime's new `ClientBounds::max_outstanding_resource_fetches`. #4368
 
 - The refused-response `Content-Type` check parses the media type with the `mime` crate (now the workspace's one media-type crate in the dependency policy) instead of a hand-written tokenizer, so a `;` inside a quoted parameter no longer starts a new one (#4434).

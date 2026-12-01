@@ -19,9 +19,6 @@
 //!   read once and then picked apart with constant indices is bounds-checked
 //!   by its type.
 //!
-//! The free functions [`take`] and `read_*` are the same checked
-//! reads in cursor-as-`&mut usize` form.
-//!
 //! The checked forms return the shared error kinds, so a caller converts
 //! them into its own error type through the `#[from]` wrapper every wire
 //! crate declares.

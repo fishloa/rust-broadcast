@@ -52,6 +52,7 @@ Use it to build a DASH player or repackager without taking a dependency on an HT
 
 ```rust
 use dash_runtime::address::{PlanOptions, plan_representation};
+use dash_runtime::limits::Limits;
 use dash_runtime::mpd::Mpd;
 use dash_runtime::selection::RepRef;
 
@@ -63,7 +64,20 @@ let xml = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static"
     <Representation id="v1" bandwidth="500000"/>
   </AdaptationSet></Period>
 </MPD>"#;
-let mpd = Mpd::parse(xml.as_bytes()).unwrap();
+let limits = Limits {
+    max_bytes: 4 << 20,
+    max_depth: 32,
+    max_elements: 100_000,
+    max_attribute_bytes: 8 * 1024,
+    max_attributes: 256,
+    max_periods: 1_000,
+    max_adaptation_sets: 1_000,
+    max_representations: 1_000,
+    max_timeline_entries: 100_000,
+    max_base_urls: 64,
+    max_segment_urls: 100_000,
+};
+let mpd = Mpd::parse(xml.as_bytes(), &limits).unwrap();
 let planned = plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::default()).unwrap();
 for seg in planned.plan.iter() {
     println!("{} {}", seg.number, seg.reference);
