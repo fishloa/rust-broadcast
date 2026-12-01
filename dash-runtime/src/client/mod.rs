@@ -128,11 +128,12 @@ pub(crate) mod test_support;
 mod utc_sampler;
 
 pub use action::{Action, MpdValidators, RepId, ResourceId, UtcId, UtcMethod};
+pub use broadcast_net::failures::Failure;
 pub use config::{
     DashBounds, DashClockPolicy, DashConfig, DashConfigError, DashTimings, PullLimits,
     PullLimitsError,
 };
 pub use engine::{DashClient, DashClientConfig, StateSize};
-pub use error::{Error, Failure, FailureClass, FailureKind, FatalKind, Rejection, Result};
+pub use error::{Error, FailureClass, FailureKind, FatalKind, Rejection, Result};
 pub use meta::{ResponseMeta, UtcResponse};
 pub use output::{AudioRendition, DropCause, ManifestSelection, Notice, Output, VariantInfo};

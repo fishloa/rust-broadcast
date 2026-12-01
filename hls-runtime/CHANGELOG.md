@@ -9,10 +9,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `client::{FailedFetch, FailureVerdict, Failure}` (`Failure` is `broadcast_net::failures::Failure`, shared with `dash-runtime`) and tests for retry-then-skip at the caller's limit, the playlist give-up, two segments and two renditions counted independently, and a delivery resetting the count.
 - `server::{HlsContinuation, OriginTail, ContinuationError, MAX_MEDIA_SEQUENCE_OFFSET}` and `HlsOriginConfig::with_continuation`: the media and discontinuity sequence a successor origin starts from (the previous origin's tail, never at or below an archive's numbers), moved out of multimux; an offset beyond `MAX_MEDIA_SEQUENCE_OFFSET` is a typed error instead of a clamp (#4441).
 
 ### Breaking
 
+- The client owns its failure verdict, as the DASH and Smooth engines do (#4243): `HlsClient::on_failure(FailedFetch, Failure) -> Result<FailureVerdict>` counts consecutive failures per Part/Segment and of the Playlist reload and answers `Retry { attempt }`, `GiveUp { last }` (a VOD segment, or the Playlist) or `Skipped { last }` (a live Part/Segment: the client has skipped it, published the loss and queued the discontinuity). `ClientBounds` gains the required `max_segment_failures` and `max_playlist_failures` (`0` makes the first failure final, `u32::MAX` retries forever); a count is cleared by the resource's delivery, a timeline restart or a discontinuity, and the Playlist's by an accepted playlist. `HlsClient::on_error` stays as the uncounted "this fetch ended" call (a reconnect).
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403).
 - `ClientBounds` gains the required `max_outstanding_resource_fetches`: the client hands out at most that many Part/Segment fetches before an answer, and works through the rest of a long playlist in playlist order as answers return (a failed fetch's `retry_resource` waits for a free slot too). Before, every segment of a VOD or EVENT playlist was requested in one `on_playlist` (2000 outstanding in the engine test, 3 now). #4368
 

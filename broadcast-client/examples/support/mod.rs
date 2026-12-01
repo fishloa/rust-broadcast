@@ -60,6 +60,8 @@ pub const DEFAULT_HLS_BOUNDS: hls_runtime::client::ClientBounds =
         demux_feed_bytes: core::num::NonZeroUsize::MIN.saturating_add(HLS_DEMUX_FEED_BYTES - 1),
         max_outstanding_resource_fetches: core::num::NonZeroUsize::MIN
             .saturating_add(HLS_MAX_OUTSTANDING_FETCHES - 1),
+        max_segment_failures: 8,
+        max_playlist_failures: u32::MAX,
     };
 /// The ISO BMFF reader caps `config` carries for fMP4 init and segment bodies.
 pub const DEFAULT_ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {

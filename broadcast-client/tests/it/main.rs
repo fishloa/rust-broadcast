@@ -42,6 +42,7 @@ mod g6_restart_clears_seg_failures;
 mod hls;
 mod hls_keys;
 mod hls_live_silent;
+mod hls_playlist_give_up;
 mod hls_renditions;
 mod hold_early_release;
 mod hold_transparency;

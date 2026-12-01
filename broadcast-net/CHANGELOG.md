@@ -13,4 +13,5 @@ First release: the runtime foundation split out of `broadcast-common` (#4403). E
 
 ### Changed
 
+- `failures::Failure` is now the shared fetch observation (`Status(u16)`, `Transport`, `Timeout`, `TooLarge`), moved from `dash-runtime` so the HLS and DASH engines take one type; the counter's `Failure<S>` record is renamed `Recorded<S>`. `FailureCounter::retain` forgets the resources a predicate rejects (#4243).
 - `timeouts::Timeouts` and `backoff::ReconnectPolicy` have no `Default`: the 10 s / 10 s / 30 s / 10 s timeouts and the 1 s to 30 s reconnect schedule were library-chosen numbers. The applications that relied on them (`multimux`) now hold them; every other caller passes its own. `UdpOptions`, `abr::Policy` and `abr::Variant` keep `Default`: they carry no timing or size (`None` leaves the OS default, or no filter).
