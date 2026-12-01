@@ -290,7 +290,7 @@ impl Serialize for MpeFecSection<'_> {
         buf[data_start..data_end].copy_from_slice(self.rs_data);
 
         // CRC-32 over everything up to (but not including) the CRC slot.
-        super::write_crc(buf, data_end);
+        broadcast_common::crc32_mpeg2::seal(buf, data_end)?;
 
         Ok(len)
     }

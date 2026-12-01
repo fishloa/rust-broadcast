@@ -7,12 +7,14 @@
 //! so a caller keeps its own buffer ownership (a fragment is a range of the
 //! NAL it came from, never a copy).
 
+use super::{Reassembly, unit_dropped};
 use crate::error::{Error, Result};
 use crate::header::RtpPacket;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use broadcast_core::Parse;
+use broadcast_core::damage::Damage;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::wire::Reader;
 use core::ops::Range;
@@ -159,6 +161,9 @@ pub fn fu_a(nal: &[u8], budget: usize) -> Result<Vec<FuAFragment>> {
         .collect())
 }
 
+const GAP_WHAT: &str = "H.264 access unit with a lost RTP packet";
+const UNSUPPORTED_WHAT: &str = "H.264 access unit with an unsupported RTP packet type";
+
 /// One access unit read back from its RTP packets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessUnit {
@@ -206,6 +211,18 @@ fn flush(aus: &mut Vec<AccessUnit>, nals: &mut Vec<Vec<u8>>, timestamp: u32) {
 /// [`Error::BufferTooShort`] for a truncated STAP-A size prefix or NAL or a
 /// payload too short for the FU header.
 pub fn reassemble(packets: &[Vec<u8>]) -> Result<Vec<AccessUnit>> {
+    reassemble_reporting(packets).map(|reassembly| reassembly.units)
+}
+
+/// [`reassemble`], with a [`Damage`] report for
+/// every access unit discarded for an unsupported packet type and for every
+/// unit a sequence-number gap cost.
+///
+/// # Errors
+///
+/// As [`reassemble`].
+pub fn reassemble_reporting(packets: &[Vec<u8>]) -> Result<Reassembly<AccessUnit>> {
+    let mut damage: Vec<Damage> = Vec::new();
     let mut aus: Vec<AccessUnit> = Vec::new();
     let mut cur_nals: Vec<Vec<u8>> = Vec::new();
     let mut cur_ts: Option<u32> = None;
@@ -214,7 +231,7 @@ pub fn reassemble(packets: &[Vec<u8>]) -> Result<Vec<AccessUnit>> {
     let mut last_seq: Option<u16> = None;
     let mut discarded_ts: Option<u32> = None;
 
-    for pkt in packets {
+    for (index, pkt) in packets.iter().enumerate() {
         let hdr = RtpPacket::parse(pkt)?;
         let payload = hdr.payload;
         let sequence = hdr.sequence_number.get();
@@ -223,6 +240,9 @@ pub fn reassemble(packets: &[Vec<u8>]) -> Result<Vec<AccessUnit>> {
         if gap {
             let complete = !fu_active && cur_ts.is_some_and(|ts| ts != hdr.timestamp);
             if !complete {
+                if !cur_nals.is_empty() || fu_active {
+                    damage.push(unit_dropped(GAP_WHAT, index));
+                }
                 cur_nals.clear();
             }
             fu_buf.clear();
@@ -243,6 +263,7 @@ pub fn reassemble(packets: &[Vec<u8>]) -> Result<Vec<AccessUnit>> {
             if !same_unit {
                 flush(&mut aus, &mut cur_nals, cur_ts.unwrap_or(hdr.timestamp));
             }
+            damage.push(unit_dropped(UNSUPPORTED_WHAT, index));
             cur_nals.clear();
             fu_buf.clear();
             fu_active = false;
@@ -320,5 +341,5 @@ pub fn reassemble(packets: &[Vec<u8>]) -> Result<Vec<AccessUnit>> {
     if let Some(ts) = cur_ts {
         flush(&mut aus, &mut cur_nals, ts);
     }
-    Ok(aus)
+    Ok(Reassembly { units: aus, damage })
 }

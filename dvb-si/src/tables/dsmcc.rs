@@ -220,7 +220,7 @@ impl Serialize for DsmccSection<'_> {
 
         let trailer_start = payload_end;
         if self.section_syntax_indicator {
-            super::write_crc(buf, trailer_start);
+            broadcast_common::crc32_mpeg2::seal(buf, trailer_start)?;
         } else {
             buf[trailer_start..len].copy_from_slice(&self.checksum);
         }

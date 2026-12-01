@@ -10,6 +10,7 @@ mod reorder;
 mod round_trip;
 mod round_trip_8285;
 mod rtcp_feedback;
+mod rtcp_sub_packet;
 mod seq_validity;
 mod short_buffers;
 mod spec_vectors;

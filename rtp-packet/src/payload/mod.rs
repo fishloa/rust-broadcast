@@ -19,7 +19,39 @@ pub mod klv;
 pub mod mp2t;
 
 use alloc::vec::Vec;
+use broadcast_core::damage::{Damage, DamageKind, Severity};
 use core::ops::Range;
+
+/// The units read back from a run of RTP packets, with a report of every unit
+/// the reader discarded rather than deliver damaged.
+///
+/// Each report carries the position in the input of the packet that caused it
+/// as [`DamageLocation::ordinal`](broadcast_core::damage::DamageLocation::ordinal).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Reassembly<T> {
+    /// The units that came back whole, in order.
+    pub units: Vec<T>,
+    /// What was discarded, in input order.
+    pub damage: Vec<Damage>,
+}
+
+impl<T> Reassembly<T> {
+    /// The same report over units converted by `convert`.
+    #[must_use]
+    pub fn map<U>(self, convert: impl FnMut(T) -> U) -> Reassembly<U> {
+        Reassembly {
+            units: self.units.into_iter().map(convert).collect(),
+            damage: self.damage,
+        }
+    }
+}
+
+pub(crate) fn unit_dropped(what: &'static str, packet_index: usize) -> Damage {
+    Damage::new(DamageKind::MediaUnitDropped, Severity::Degraded, what).with_location(
+        broadcast_core::damage::DamageLocation::new().with_ordinal(packet_index as u64),
+    )
+}
 
 /// The byte ranges that split `len` bytes into pieces of at most `budget`
 /// bytes; an empty input is one empty piece. `budget` must be non-zero.

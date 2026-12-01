@@ -1,6 +1,7 @@
 //! `payload::klv` (RFC 6597): fragmentation ranges and marker-driven reassembly.
 
-use rtp_packet::payload::klv::{ENCODING_NAME, fragments, reassemble};
+use broadcast_core::damage::DamageKind;
+use rtp_packet::payload::klv::{ENCODING_NAME, fragments, reassemble, reassemble_reporting};
 
 fn rtp(seq: u16, ts: u32, marker: bool, payload: &[u8]) -> Vec<u8> {
     let mut p = vec![0x80u8, if marker { 0x80 | 98 } else { 98 }];
@@ -71,5 +72,30 @@ fn a_lost_first_fragment_discards_the_unit_after_a_marker() {
     assert_eq!(
         reassemble(&packets).expect("reassemble"),
         [vec![1], vec![5]]
+    );
+}
+
+#[test]
+fn a_lost_middle_fragment_is_reported_as_a_dropped_unit() {
+    let packets = [
+        rtp(5, 9, false, &[1, 2]),
+        rtp(7, 9, true, &[5, 6]),
+        rtp(8, 10, true, &[7]),
+    ];
+    let reassembly = reassemble_reporting(&packets).expect("reassemble");
+    assert_eq!(reassembly.units, [vec![7]]);
+    assert_eq!(reassembly.damage.len(), 1);
+    assert_eq!(reassembly.damage[0].kind(), DamageKind::MediaUnitDropped);
+    assert_eq!(reassembly.damage[0].location().ordinal(), Some(1));
+}
+
+#[test]
+fn an_unbroken_run_reports_no_damage() {
+    let packets = [rtp(5, 9, false, &[1, 2]), rtp(6, 9, true, &[5, 6])];
+    assert!(
+        reassemble_reporting(&packets)
+            .expect("run")
+            .damage
+            .is_empty()
     );
 }

@@ -327,7 +327,7 @@ impl Serialize for CitSection<'_> {
             pos += entry.unique_string.len();
         }
 
-        super::write_crc(buf, pos);
+        broadcast_common::crc32_mpeg2::seal(buf, pos)?;
         Ok(len)
     }
 }

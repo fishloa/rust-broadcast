@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `UleReceiver` is built on `mpeg_ts::unit::UnitReassembler` (SNDU framing, `DiscardRest`, `MatchRemaining`); new dependency on `mpeg-ts` (#4402).
 
+- The CRC-32 trailer is written and checked through `broadcast_common::crc32_mpeg2::{seal, verify, verify_trailer}`; the local copies are gone, with no change in behaviour (#4408).
+
 
 ## [0.9.0] - 2026-11-22
 ### Breaking

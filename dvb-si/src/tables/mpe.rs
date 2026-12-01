@@ -374,7 +374,7 @@ impl Serialize for MpeDatagramSection<'_> {
 
         if self.section_syntax_indicator {
             // SSI=1 → recompute CRC_32 over the whole section up to the trailer.
-            super::write_crc(buf, trailer_start);
+            broadcast_common::crc32_mpeg2::seal(buf, trailer_start)?;
         } else {
             // SSI=0 → ISO/IEC 13818-6 checksum we cannot recompute; re-emit
             // the preserved trailer bytes verbatim.
