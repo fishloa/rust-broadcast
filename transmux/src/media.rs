@@ -1304,6 +1304,11 @@ fn codec_config_from_entry(entry: &SampleEntryVariant) -> Result<CodecConfig> {
             width: vp9.visual.width,
             height: vp9.visual.height,
         }),
+        SampleEntryVariant::Vp08(vp8) => Ok(CodecConfig::Vp8 {
+            config: vp8.config().clone(),
+            width: vp8.visual().width,
+            height: vp8.visual().height,
+        }),
         SampleEntryVariant::Mp4v(mp4v) => {
             // The esds is the mp4v's first child box body (no 8-byte header).
             let esds = EsdsBox::parse_body(config_box_body(&mp4v.config_boxes, b"esds")?)?;

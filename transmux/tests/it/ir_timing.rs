@@ -788,7 +788,7 @@ fn cmaf_mux_ac3_durations_no_longer_zero() {
 }
 
 #[test]
-fn data_track_errors_named_by_cmaf_unlike_vp8() {
+fn data_track_errors_named_by_cmaf_unlike_vorbis() {
     // Media plane step 2d: a `CodecConfig::Data` track has no ISOBMFF sample
     // entry in this crate, so the CMAF muxer names the offending track and
     // errors (issue #576: it must not vanish from the output without the
@@ -812,14 +812,15 @@ fn data_track_errors_named_by_cmaf_unlike_vp8() {
         )],
         timescale(90_000),
     );
-    let vp8_media = Media::new(
+    let vorbis_media = Media::new(
         vec![Track::new(
             TrackSpec::new(
                 TrackId::new(1),
                 timescale(90_000),
-                CodecConfig::Vp8 {
-                    width: 640,
-                    height: 480,
+                CodecConfig::Vorbis {
+                    codec_private: vec![2],
+                    channels: 2,
+                    sample_rate: 44_100,
                 },
             ),
             vec![Sample::from_raw(vec![1, 2, 3], None, None, None).expect("valid timing")],
@@ -843,12 +844,12 @@ fn data_track_errors_named_by_cmaf_unlike_vp8() {
          and both container families, got {data_err:?}"
     );
 
-    // VP8 is unrelated to this issue (a genuinely out-of-scope WebM-native
-    // codec) and must still fail exactly as before.
-    let vp8_err = crate::cmaf::package(&vp8_media).unwrap_err();
+    // Vorbis has no grounded ISOBMFF carriage and must still fail exactly as
+    // before.
+    let vorbis_err = crate::cmaf::package(&vorbis_media).unwrap_err();
     assert!(
-        matches!(vp8_err, Error::UnsupportedCodec { codec: "VP8" }),
-        "VP8 must still fail exactly as before, got {vp8_err:?}"
+        matches!(vorbis_err, Error::UnsupportedCodec { codec: "Vorbis" }),
+        "Vorbis must still fail exactly as before, got {vorbis_err:?}"
     );
 
     // Confirm the named error (not a silent skip) on the real demuxed

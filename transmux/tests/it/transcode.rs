@@ -444,15 +444,30 @@ fn the_track_conversions_round_trip_the_decoder_pre_roll() {
 fn a_track_the_seam_cannot_name_is_a_typed_error() {
     let (specs, _) = fixture();
     let mut spec = video_spec(&specs);
+    spec.config = CodecConfig::Vorbis {
+        codec_private: vec![2],
+        channels: 2,
+        sample_rate: 44_100,
+    };
+    let err = codec_parameters_from_track(&spec).expect_err("Vorbis has no codec identity");
+    assert!(
+        matches!(err, transmux::Error::TranscodeUnrepresentable { .. }),
+        "Vorbis is a typed refusal, got {err:?}"
+    );
+}
+
+#[test]
+fn a_vp8_track_round_trips_through_the_seam() {
+    let (specs, _) = fixture();
+    let mut spec = video_spec(&specs);
     spec.config = CodecConfig::Vp8 {
+        config: transmux::matroska_demux::webm_vpcc(),
         width: 640,
         height: 360,
     };
-    let err = codec_parameters_from_track(&spec).expect_err("VP8 has no codec identity");
-    assert!(
-        matches!(err, transmux::Error::TranscodeUnrepresentable { .. }),
-        "a WebM-native codec is a typed refusal, got {err:?}"
-    );
+    let parameters = codec_parameters_from_track(&spec).expect("VP8 is named by the seam");
+    let back = track_spec_from_codec_parameters(spec.track_id, &parameters).expect("and read back");
+    assert_eq!(back.config, spec.config);
 }
 
 #[test]

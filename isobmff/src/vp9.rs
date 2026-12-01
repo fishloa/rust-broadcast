@@ -94,7 +94,10 @@ impl Vp9ConfigurationBox {
 
     /// RFC 6381 codec string `<four_cc>.PP.LL.DD` for the entry that carries
     /// this record: `vp08` for VP8, `vp09` for VP9.
-    pub fn rfc6381_for(&self, four_cc: [u8; crate::box_types::BOX_TYPE_SIZE]) -> alloc::string::String {
+    pub fn rfc6381_for(
+        &self,
+        four_cc: [u8; crate::box_types::BOX_TYPE_SIZE],
+    ) -> alloc::string::String {
         use alloc::format;
         format!(
             "{}.{:02}.{:02}.{:02}",
