@@ -16,7 +16,7 @@ versioning.
 ### Changed
 
 - the `ca_pmt` builder reads `CA_system_id` through `dvb_si::descriptors::ca::CaDescriptor`, and `CA_DESCRIPTOR_TAG` re-exports its tag; a `CA_descriptor` body shorter than `CA_system_id` plus `CA_PID` is no longer kept (#4400).
-
+- `ConnectionDescriptor` and `Text` parse a nested component through `broadcast_core::ParsePrefix::parse_prefix` (was the crate-internal `parse_component`).
 
 ## [0.14.0] - 2026-11-22
 ### Breaking

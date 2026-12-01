@@ -8,7 +8,7 @@
 //! independently-derived ground truth, then verifies byte-exact round-trip.
 #![cfg(feature = "ts")]
 
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{Parse, ParsePrefix, Serialize};
 use dvb_si::carousel::UnMessage;
 use dvb_si::carousel::biop::message::BindingType;
 use dvb_si::carousel::biop::{
@@ -356,7 +356,7 @@ fn directory_message_byte_anchor() {
     });
     let mut buf = vec![0u8; sgw.serialized_len()];
     sgw.serialize_into(&mut buf).unwrap();
-    let (parsed, consumed) = BiopMessage::parse_at(&buf).unwrap();
+    let (parsed, consumed) = BiopMessage::parse_prefix(&buf).unwrap();
     assert_eq!(consumed, buf.len());
     assert_eq!(parsed, sgw);
     let mut buf2 = vec![0u8; parsed.serialized_len()];
@@ -384,7 +384,7 @@ fn file_message_byte_anchor() {
     assert_eq!(buf[6], 0x00, "byte_order must be 0");
     assert_eq!(buf[7], 0x00, "message_type must be 0");
 
-    let (parsed, consumed) = BiopMessage::parse_at(&buf).unwrap();
+    let (parsed, consumed) = BiopMessage::parse_prefix(&buf).unwrap();
     assert_eq!(consumed, buf.len());
     assert_eq!(parsed, fm);
     let mut buf2 = vec![0u8; parsed.serialized_len()];

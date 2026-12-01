@@ -22,7 +22,7 @@ use crate::error::{Error, Result};
 use crate::wire::{U16_LEN, U32_LEN};
 use alloc::vec::Vec;
 use broadcast_core::len::need_out;
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{Parse, ParsePrefix, Serialize};
 
 // ── wire-layout byte counts ────────────────────────────────────────────────────
 
@@ -1350,7 +1350,11 @@ impl<'a> Ior<'a> {
     }
 }
 
-impl<'a> Ior<'a> {
+impl<'a> Ior<'a> {}
+
+impl<'a> ParsePrefix<'a> for Ior<'a> {
+    type Error = Error;
+
     /// Parse an IOR from the *front* of `bytes`, returning the number of
     /// bytes actually consumed — unlike [`Parse::parse`], `bytes` may
     /// legitimately extend past the end of the IOR (a caller such as
@@ -1360,7 +1364,7 @@ impl<'a> Ior<'a> {
     /// (r02-W7): that stand-in is only correct if the parsed IOR's own
     /// wire form has no internal slack, which nothing enforced before this
     /// fix made every profile body strict.
-    pub(crate) fn parse_at(bytes: &'a [u8]) -> Result<(Self, usize)> {
+    fn parse_prefix(bytes: &'a [u8]) -> Result<(Self, usize)> {
         let end = bytes.len();
         let (ior_hdr, _) =
             bytes
@@ -1438,7 +1442,7 @@ impl<'a> Parse<'a> for Ior<'a> {
     type Error = crate::error::Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let (ior, pos) = Self::parse_at(bytes)?;
+        let (ior, pos) = Self::parse_prefix(bytes)?;
         if pos != bytes.len() {
             return Err(Error::BufferTooShort(
                 broadcast_core::error::BufferTooShort {
@@ -1574,7 +1578,7 @@ mod tests {
         // `parse_at` on the other hand accepts it and reports the true
         // consumed length, for a caller (Binding/ServiceGatewayInfo) that
         // has more fields following the IOR.
-        let (ior, consumed) = Ior::parse_at(&raw).unwrap();
+        let (ior, consumed) = Ior::parse_prefix(&raw).unwrap();
         assert_eq!(consumed, raw.len() - 1);
         assert_eq!(ior.type_id, b"srg\0");
     }

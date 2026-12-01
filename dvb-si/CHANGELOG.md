@@ -12,6 +12,7 @@
 
 - The wire-format contract types now come from `broadcast-core`.
 - `ServiceKey` moved from `epg` to the new `services` module (`dvb_si::services::ServiceKey`); `epg` no longer exports it (#4240).
+- `BiopMessage::parse_at` is the `broadcast_core::ParsePrefix` implementation (`parse_prefix`); import the trait to call it.
 
 ### Added
 

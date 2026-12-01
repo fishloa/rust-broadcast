@@ -9,7 +9,7 @@
 //!
 //! # Key entry points
 //!
-//! - [`BiopMessage::parse_at`] — parse one BIOP message from a slice, returning the
+//! - [`BiopMessage::parse_prefix`] — parse one BIOP message from a slice, returning the
 //!   message and the number of bytes consumed (use to walk a module buffer).
 //! - [`ModuleInfo::parse`] — parse the DII `moduleInfoBytes` (Table 4.14).
 //! - [`ServiceGatewayInfo::parse`] — parse the DSI `privateData` (Table 4.15).
@@ -28,7 +28,7 @@ use super::{
 pub use crate::descriptors::carousel::CompressedModuleDescriptor;
 use crate::descriptors::carousel::{AnyCarouselDescriptor, CarouselDescriptorLoop};
 use crate::error::{Error, Result};
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{Parse, ParsePrefix, Serialize};
 
 /// Binding type — TR 101 202 §4.7.4.1, Table 4.9
 /// (`private/specs-verified/dvb/dvb-si/text/iso_13818_6/4_9-biopdirectorymessage-syntax.md`).
@@ -247,9 +247,9 @@ impl<'a> Binding<'a> {
         // exactly how many bytes it consumed; using `ior.serialized_len()`
         // as a stand-in for that (as this used to) is only correct if the
         // parsed IOR's wire form has no internal slack anywhere, which
-        // `Ior::parse_at` now enforces at every level (r02-W7).
+        // `Ior::parse_prefix` now enforces at every level (r02-W7).
         let ior_slice = &bytes[cur..end];
-        let (ior, ior_len) = Ior::parse_at(ior_slice)?;
+        let (ior, ior_len) = Ior::parse_prefix(ior_slice)?;
         cur += ior_len;
 
         // objectInfo_length (2 bytes)
@@ -1539,11 +1539,24 @@ pub enum BiopMessage<'a> {
 }
 
 impl<'a> BiopMessage<'a> {
+    fn serialized_len_total(&self) -> usize {
+        match self {
+            Self::Directory(d) | Self::ServiceGateway(d) => d.serialized_len_total(),
+            Self::File(f) => f.serialized_len_total(),
+            Self::Stream(s) => s.serialized_len_total(),
+            Self::StreamEvent(se) => se.serialized_len_total(),
+        }
+    }
+}
+
+impl<'a> ParsePrefix<'a> for BiopMessage<'a> {
+    type Error = Error;
+
     /// Parse one BIOP message from `bytes` starting at offset 0.
     ///
     /// Returns `(message, consumed)` where `consumed` is exactly
     /// `12 + message_size` (the number of bytes consumed from `bytes`).
-    pub fn parse_at(bytes: &'a [u8]) -> Result<(Self, usize)> {
+    fn parse_prefix(bytes: &'a [u8]) -> Result<(Self, usize)> {
         let (object_key, kind_bytes, message_size, pos) = parse_biop_header(bytes)?;
         let consumed = BIOP_HEADER_LEN + message_size;
         let end = consumed;
@@ -1578,15 +1591,6 @@ impl<'a> BiopMessage<'a> {
         };
 
         Ok((msg, consumed))
-    }
-
-    fn serialized_len_total(&self) -> usize {
-        match self {
-            Self::Directory(d) | Self::ServiceGateway(d) => d.serialized_len_total(),
-            Self::File(f) => f.serialized_len_total(),
-            Self::Stream(s) => s.serialized_len_total(),
-            Self::StreamEvent(se) => se.serialized_len_total(),
-        }
     }
 }
 
@@ -1863,7 +1867,7 @@ impl<'a> ServiceGatewayInfo<'a> {
         // `bytes` continues past it with downloadTaps/serviceContext/
         // userInfo, so `Ior::parse` (which requires full consumption)
         // cannot be used here (r02-W7).
-        let (ior, mut pos) = Ior::parse_at(bytes)?;
+        let (ior, mut pos) = Ior::parse_prefix(bytes)?;
 
         // downloadTaps: count(1) + taps (raw, count × variable)
         // We preserve the entire block raw: start at pos (count byte), walk past taps.
@@ -2030,7 +2034,7 @@ mod tests {
         let msg = sample_file_message(&[0x01], content);
         let mut buf = vec![0u8; msg.serialized_len()];
         msg.serialize_into(&mut buf).unwrap();
-        let (parsed, consumed) = BiopMessage::parse_at(&buf).unwrap();
+        let (parsed, consumed) = BiopMessage::parse_prefix(&buf).unwrap();
         assert_eq!(consumed, buf.len());
         assert_eq!(parsed, msg);
         // byte-exact re-serialize
@@ -2044,7 +2048,7 @@ mod tests {
         let msg = sample_dir_message();
         let mut buf = vec![0u8; msg.serialized_len()];
         msg.serialize_into(&mut buf).unwrap();
-        let (parsed, consumed) = BiopMessage::parse_at(&buf).unwrap();
+        let (parsed, consumed) = BiopMessage::parse_prefix(&buf).unwrap();
         assert_eq!(consumed, buf.len());
         assert_eq!(parsed, msg);
         let mut buf2 = vec![0u8; parsed.serialized_len()];
@@ -2342,7 +2346,7 @@ mod tests {
         });
         let mut buf = vec![0u8; msg.serialized_len()];
         msg.serialize_into(&mut buf).unwrap();
-        let (parsed, consumed) = BiopMessage::parse_at(&buf).unwrap();
+        let (parsed, consumed) = BiopMessage::parse_prefix(&buf).unwrap();
         assert_eq!(consumed, buf.len(), "consumed must equal total buf len");
         assert_eq!(parsed, msg);
         let mut buf2 = vec![0u8; parsed.serialized_len()];
@@ -2376,7 +2380,7 @@ mod tests {
         });
         let mut buf = vec![0u8; msg.serialized_len()];
         msg.serialize_into(&mut buf).unwrap();
-        let (parsed, consumed) = BiopMessage::parse_at(&buf).unwrap();
+        let (parsed, consumed) = BiopMessage::parse_prefix(&buf).unwrap();
         assert_eq!(consumed, buf.len(), "consumed must equal total buf len");
         assert_eq!(parsed, msg);
         let mut buf2 = vec![0u8; parsed.serialized_len()];
@@ -2485,7 +2489,7 @@ mod tests {
         );
 
         // parse expected bytes → expected struct
-        let (parsed, consumed) = BiopMessage::parse_at(expected).unwrap();
+        let (parsed, consumed) = BiopMessage::parse_prefix(expected).unwrap();
         assert_eq!(consumed, expected.len());
         assert_eq!(
             parsed, expected_msg,
@@ -2600,7 +2604,7 @@ mod tests {
         );
 
         // parse expected bytes → expected struct
-        let (parsed, consumed) = BiopMessage::parse_at(expected).unwrap();
+        let (parsed, consumed) = BiopMessage::parse_prefix(expected).unwrap();
         assert_eq!(consumed, expected.len());
         assert_eq!(
             parsed, expected_msg,
@@ -2633,7 +2637,7 @@ mod tests {
         msg.serialize_into(&mut buf).unwrap();
 
         // parse back
-        let (parsed, consumed) = BiopMessage::parse_at(&buf).unwrap();
+        let (parsed, consumed) = BiopMessage::parse_prefix(&buf).unwrap();
         assert_eq!(consumed, buf.len(), "consumed must equal total buf len");
         assert_eq!(parsed, msg, "parsed must equal original");
 
@@ -2683,7 +2687,7 @@ mod tests {
         let msg = sample_dir_message();
         let mut buf = vec![0u8; msg.serialized_len()];
         msg.serialize_into(&mut buf).unwrap();
-        let (parsed, _) = BiopMessage::parse_at(&buf).unwrap();
+        let (parsed, _) = BiopMessage::parse_prefix(&buf).unwrap();
         match parsed {
             BiopMessage::Directory(d) => {
                 assert_eq!(d.bindings[0].binding_type, BindingType::NObject);
@@ -2728,7 +2732,7 @@ mod tests {
         );
         buf[off..off + 4].copy_from_slice(&0xFFFF_FFFFu32.to_be_bytes());
         assert_eq!(
-            BiopMessage::parse_at(&buf).err(),
+            BiopMessage::parse_prefix(&buf).err(),
             Some(crate::error::Error::SectionLengthOverflow {
                 declared: 4294967295,
                 available: 2
@@ -2757,7 +2761,7 @@ mod tests {
         );
         buf[off..off + 4].copy_from_slice(&0xFFFF_FFFFu32.to_be_bytes());
         assert_eq!(
-            BiopMessage::parse_at(&buf).err(),
+            BiopMessage::parse_prefix(&buf).err(),
             Some(crate::error::Error::SectionLengthOverflow {
                 declared: 4294967295,
                 available: 16
@@ -2783,7 +2787,7 @@ mod tests {
         );
         buf[off..off + 4].copy_from_slice(&0xFFFF_FFFFu32.to_be_bytes());
         assert_eq!(
-            BiopMessage::parse_at(&buf).err(),
+            BiopMessage::parse_prefix(&buf).err(),
             Some(crate::error::Error::SectionLengthOverflow {
                 declared: 4294967295,
                 available: 12
@@ -2826,7 +2830,7 @@ mod tests {
         );
         buf[off..off + 4].copy_from_slice(&0xFFFF_FFFFu32.to_be_bytes());
         assert_eq!(
-            BiopMessage::parse_at(&buf).err(),
+            BiopMessage::parse_prefix(&buf).err(),
             Some(crate::error::Error::SectionLengthOverflow {
                 declared: 4294967295,
                 available: 8
@@ -2865,7 +2869,7 @@ mod tests {
         );
         buf[off..off + 4].copy_from_slice(&0xFFFF_FFFFu32.to_be_bytes());
         assert_eq!(
-            BiopMessage::parse_at(&buf).err(),
+            BiopMessage::parse_prefix(&buf).err(),
             Some(crate::error::Error::SectionLengthOverflow {
                 declared: 4294967295,
                 available: 6
@@ -2884,7 +2888,7 @@ mod tests {
         // message_size is the BIOP header's own 32-bit length (bytes [8..12]).
         buf[8..12].copy_from_slice(&0xFFFF_FFFFu32.to_be_bytes());
         assert_eq!(
-            BiopMessage::parse_at(&buf).err(),
+            BiopMessage::parse_prefix(&buf).err(),
             Some(crate::error::Error::SectionLengthOverflow {
                 declared: 4294967295,
                 available: 41
