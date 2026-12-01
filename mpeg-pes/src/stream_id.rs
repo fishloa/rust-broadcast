@@ -13,6 +13,7 @@ pub struct StreamId(u8);
 // Special stream_ids that do NOT carry the optional PES header (the bytes after
 // PES_packet_length are the payload directly) — ISO/IEC 13818-1 §2.4.3.6.
 const PROGRAM_STREAM_MAP: u8 = 0xBC;
+const PRIVATE_STREAM_1: u8 = 0xBD;
 const PADDING_STREAM: u8 = 0xBE;
 const PRIVATE_STREAM_2: u8 = 0xBF;
 const ECM_STREAM: u8 = 0xF0;
@@ -48,6 +49,8 @@ impl StreamId {
 
     /// `program_stream_map` (0xBC).
     pub const PROGRAM_STREAM_MAP: StreamId = StreamId::new(PROGRAM_STREAM_MAP);
+    /// `private_stream_1` (0xBD): carries the optional PES header.
+    pub const PRIVATE_STREAM_1: StreamId = StreamId::new(PRIVATE_STREAM_1);
     /// `padding_stream` (0xBE).
     pub const PADDING_STREAM: StreamId = StreamId::new(PADDING_STREAM);
     /// `private_stream_2` (0xBF).

@@ -56,11 +56,14 @@ default = ["std"]
 # feature exists only to match the workspace's `no_std`-capable-core convention
 # (verified by the `--no-default-features` gate) and to let `transmux/std`
 # follow along when a caller does want `std`.
-std = ["broadcast-common/std", "broadcast-core/std", "broadcast-common/lang", "thiserror/std", "transmux/std", "broadcast-hls/std", "media-plane/std", "mpeg-ts/std", "dep:bytes", "url/std", "jiff/std", "serde?/std"]
+std = ["broadcast-common/std", "broadcast-core/std", "broadcast-common/lang", "thiserror/std", "transmux/std", "broadcast-hls/std", "mpeg-ts/std", "dep:bytes", "url/std", "jiff/std", "serde?/std"]
+# The live origin engine and the `media_plane::Trunk` it serves from. A client build does not link `media-plane`.
+server = ["std", "dep:media-plane", "media-plane/std"]
 # Derive serde on the public wire/event types (`Action`, `Output`, `ResourceId`, ...).
 serde = ["dep:serde", "broadcast-common/serde", "broadcast-core/serde", "broadcast-hls/serde", "url/serde"]
 
 [dev-dependencies]
+workspace-guards = { path = "../workspace-guards" }
 # The display-geometry facts the resolution / VIDEO-RANGE suites build, which
 # live in `broadcast-bitstream` (transmux re-exports none of them).
 broadcast-bitstream = { path = "../broadcast-bitstream", default-features = false, features = ["h264", "hevc", "vvc"] }
@@ -72,6 +75,14 @@ test-alloc       = { path = "../test-alloc" }
 # `hls-runtime/tests/it/subtitle_renditions.rs` runs the independent `check_hls_playlist`
 # conformance checker over rendered playlists. Path-only: never published.
 media-doctor      = { path = "../media-doctor", default-features = false, features = ["std"] }
+
+[[example]]
+name = "origin_playlist"
+required-features = ["server"]
+
+[[example]]
+name = "client_stepping"
+required-features = ["server"]
 
 [lints]
 workspace = true

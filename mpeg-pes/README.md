@@ -66,7 +66,8 @@ pkt.serialize_into(&mut out)?;
 assert_eq!(out, bytes);
 
 // Reassemble from TS payload chunks: `true` marks a payload_unit_start packet.
-let mut asm = PesAssembler::new();
+// The cap on one buffered PES is the caller's; there is no default.
+let mut asm = PesAssembler::new(1 << 20);
 assert!(asm.feed(true, &bytes[..8]).is_none());
 assert!(asm.feed(false, &bytes[8..]).is_none());
 let unit = asm.flush().expect("buffered PES packet");
@@ -86,7 +87,7 @@ Examples (`cargo run -p mpeg-pes --example <name>`): `parse_pes_packet`,
 | Header fields | `Escr`, `TrickMode`, `AdditionalCopyInfo`, `ProgramPacketSequenceCounter`, `PStdBuffer`, `PesExtension<'a>`, `PesExtensionField<'a>`, `FREEZE_FRAME_RESERVED_VALUE` |
 | Timestamps | `Pts`, `Dts` (33-bit @ 90 kHz; `ticks()`, `seconds()`, `to_field_bytes`/`from_field_bytes`) |
 | Stream ids | `StreamId` (`PROGRAM_STREAM_MAP`, `PADDING_STREAM`, `PRIVATE_STREAM_2`, `EXTENDED_STREAM_ID`, `has_optional_header`, `is_audio`, `is_video`), `STREAM_ID_EXTENSION_AVS3_VIDEO`, `STREAM_ID_EXTENSION_AVS3_AUDIO` |
-| Reassembly | `PesAssembler` (`new`, `with_max_unit_size`, `feed`, `flush`): PUSI-delimited accumulation, size-capped (default 16 MiB, shared with `mpeg-ts` via `broadcast-common`) |
+| Reassembly | `PesAssembler` (`new(max_unit_size)`, `feed`, `flush`): PUSI-delimited accumulation under the caller's size cap, no default |
 | Errors | `Error`, `Result` |
 
 ## Design notes

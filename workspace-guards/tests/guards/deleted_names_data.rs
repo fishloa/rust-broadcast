@@ -817,4 +817,9 @@ pub const TABLE: &[Banned] = &[
         reason: "no consumer: PesAssembler wraps broadcast_common::pusi::PusiAccumulator directly",
         issue: "audit 24 #4404",
     },
+    Banned {
+        name: "broadcast_common::pusi",
+        reason: "PesAssembler owns the PUSI accumulation with a caller-supplied cap",
+        issue: "audit 24 #4383",
+    },
 ];

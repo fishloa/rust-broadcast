@@ -1102,7 +1102,12 @@ impl StreamingFlvDemux {
                     return Ok(());
                 };
                 let sample = Sample {
-                    data: data.into(),
+                    data: match data {
+                        alloc::borrow::Cow::Borrowed(tag_bytes) => {
+                            bytes::Bytes::copy_from_slice(tag_bytes)
+                        }
+                        alloc::borrow::Cow::Owned(rewritten) => rewritten.into(),
+                    },
                     timing: Some(crate::ir::SampleTiming::timed(dts_abs, pts_abs)),
                     flags: crate::ir::SampleFlags::new(header.frame_type.is_keyframe()),
                     provenance: None,

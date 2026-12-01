@@ -48,7 +48,7 @@ fn video_pid(file: &[u8]) -> Option<u16> {
         };
         let Some(pes) = assemblers
             .entry(ts.header.pid.value())
-            .or_default()
+            .or_insert_with(|| mpeg_pes::PesAssembler::new(1 << 24))
             .feed(ts.header.pusi, payload)
         else {
             continue;
@@ -90,7 +90,7 @@ fn pictures(file: &[u8]) -> (Vec<Picture>, usize) {
         };
         let Some(pes) = assemblers
             .entry(pid)
-            .or_default()
+            .or_insert_with(|| mpeg_pes::PesAssembler::new(1 << 24))
             .feed(ts.header.pusi, payload)
         else {
             continue;
@@ -203,7 +203,7 @@ fn the_picture_classifier_agrees_with_the_slice_headers() {
         };
         let Some(pes) = assemblers
             .entry(pid)
-            .or_default()
+            .or_insert_with(|| mpeg_pes::PesAssembler::new(1 << 24))
             .feed(ts.header.pusi, payload)
         else {
             continue;

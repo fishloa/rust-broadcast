@@ -1118,10 +1118,11 @@ impl Reader {
                 };
                 return Ok(());
             }
-            return Err(Error::LimitExceeded {
-                limit: "max_element_bytes",
+            return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
+                what: "max_element_bytes",
+                limit: self.limits.max_element_bytes(),
                 value: len,
-            });
+            }));
         }
         match at {
             Where::Top => self.dispatch_top(header, offset, payload_len),
@@ -1285,7 +1286,8 @@ impl Reader {
         self.cluster_timestamp = 0;
         self.group = None;
         let capacity = usize::try_from(self.limits.max_clusters()).unwrap_or(usize::MAX);
-        if self.cluster_index.len() < capacity {
+        let indexable = !matches!(self.source, Source::ForwardOnly);
+        if indexable && self.cluster_index.len() < capacity {
             self.cluster_index.push(ClusterIndexEntry {
                 offset,
                 timestamp: 0,
@@ -1442,10 +1444,11 @@ impl Reader {
             return self.malformed(
                 Where::Segment,
                 offset,
-                Error::LimitExceeded {
-                    limit: "max_master_bytes",
+                Error::LimitExceeded(broadcast_core::error::LimitExceeded {
+                    what: "max_master_bytes",
+                    limit: self.limits.max_master_bytes(),
                     value: len,
-                },
+                }),
             );
         }
         let body = ByteRange {
@@ -1606,7 +1609,7 @@ impl Reader {
         };
         match kind {
             MasterKind::Ebml => {
-                match EbmlHeader::parse(&full) {
+                match EbmlHeader::parse_with(&full, &self.limits) {
                     Ok(_) => {}
                     Err(_error) if self.tolerated() => {
                         self.warned(Warning::MalformedElement { offset });
@@ -1794,10 +1797,11 @@ impl Reader {
         };
         let capacity = usize::try_from(self.limits.max_tracks()).unwrap_or(usize::MAX);
         if tracks.entries().count() > capacity {
-            return Err(Error::LimitExceeded {
-                limit: "max_tracks",
+            return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
+                what: "max_tracks",
+                limit: u64::from(self.limits.max_tracks()),
                 value: u64::try_from(tracks.entries().count()).unwrap_or(u64::MAX),
-            });
+            }));
         }
         self.tracks.clear();
         for entry in tracks.entries() {
@@ -1861,10 +1865,11 @@ impl Reader {
                     continue;
                 };
                 if self.cues.len() >= capacity {
-                    return Err(Error::LimitExceeded {
-                        limit: "max_cues",
+                    return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
+                        what: "max_cues",
+                        limit: u64::from(self.limits.max_cues()),
                         value: u64::try_from(self.cues.len()).unwrap_or(u64::MAX),
-                    });
+                    }));
                 }
                 self.cues.push(CueEntry {
                     time,
@@ -1896,10 +1901,11 @@ impl Reader {
                 continue;
             };
             if self.seek_entries.len() >= capacity {
-                return Err(Error::LimitExceeded {
-                    limit: "max_children",
+                return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
+                    what: "max_children",
+                    limit: u64::from(self.limits.max_children()),
                     value: u64::try_from(self.seek_entries.len()).unwrap_or(u64::MAX),
-                });
+                }));
             }
             self.seek_entries.push((fold_id(id), position));
         }
@@ -2102,10 +2108,11 @@ impl Reader {
     ) -> Result<(BlockHeader, Vec<ByteRange>)> {
         let (header, used) = BlockHeader::parse_prefix(bytes).map_err(|error| {
             if u64::try_from(bytes.len()).unwrap_or(u64::MAX) < payload.len {
-                Error::LimitExceeded {
-                    limit: "max_block_header_bytes",
+                Error::LimitExceeded(broadcast_core::error::LimitExceeded {
+                    what: "max_block_header_bytes",
+                    limit: self.limits.max_block_header_bytes(),
                     value: payload.len,
-                }
+                })
             } else {
                 error
             }
@@ -2117,10 +2124,11 @@ impl Reader {
         )
         .map_err(|error| {
             if u64::try_from(bytes.len()).unwrap_or(u64::MAX) < payload.len {
-                Error::LimitExceeded {
-                    limit: "max_block_header_bytes",
+                Error::LimitExceeded(broadcast_core::error::LimitExceeded {
+                    what: "max_block_header_bytes",
+                    limit: self.limits.max_block_header_bytes(),
                     value: payload.len,
-                }
+                })
             } else {
                 error
             }
@@ -2315,6 +2323,13 @@ fn is_track_entry_child(id: u32) -> bool {
 }
 
 impl Reader {
+    /// How many Cluster headers the walk has indexed for a cue-less seek: none
+    /// on a forward-only source, which can never seek back to one.
+    #[must_use]
+    pub fn indexed_clusters(&self) -> usize {
+        self.cluster_index.len()
+    }
+
     /// Seek to the last cue point (or, without Cues, the last indexed Cluster)
     /// at or before `timestamp` for `track`.
     ///

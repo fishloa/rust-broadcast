@@ -33,22 +33,8 @@ use mpeg_ts::pid::Pid;
 
 use crate::report::{Finding, Location, Severity};
 use crate::{Diagnostic, DiagnosticScan, PmtStreamIndex, Report};
-use mpeg_pes::PesPacket;
+use mpeg_pes::{PACKET_START_CODE_PREFIX, PesPacket, StreamId};
 use mpeg_ts::ts::TsPacket;
-
-/// `private_stream_1`, which carries a PES optional header
-/// (ISO/IEC 13818-1 §2.4.3.7 Table 2-22).
-const STREAM_ID_PRIVATE_STREAM_1: u8 = 0xBD;
-
-/// Lowest audio `stream_id` with a PES optional header (§2.4.3.7 Table 2-22).
-const STREAM_ID_AUDIO_MIN: u8 = 0xC0;
-
-/// Highest stream `stream_id` with a PES optional header, covering audio
-/// (`0xC0`-`0xDF`) and video (`0xE0`-`0xEF`).
-const STREAM_ID_AUDIO_MAX: u8 = 0xEF;
-
-/// `packet_start_code_prefix` (ISO/IEC 13818-1 §2.4.3.2).
-const PES_START_CODE: [u8; 3] = [0x00, 0x00, 0x01];
 
 /// Offset of `stream_id` after the `packet_start_code_prefix`.
 const PES_STREAM_ID_OFFSET: usize = 3;
@@ -77,7 +63,7 @@ struct PtsPidState {
 impl Default for PtsPidState {
     fn default() -> Self {
         Self {
-            assembler: mpeg_pes::PesAssembler::new(),
+            assembler: mpeg_pes::PesAssembler::new(crate::PES_UNIT_BYTES),
             prev_decode: TsValue {
                 raw: 0,
                 initialised: false,
@@ -172,8 +158,8 @@ impl DiagnosticScan for PtsScan {
 /// program_stream_map, etc.) — and any payload that is not a PES at all
 /// (PSI/SI section data on PIDs like PAT/PMT/EIT) — are skipped.
 fn is_pes_with_optional_header(stream_id: u8) -> bool {
-    stream_id == STREAM_ID_PRIVATE_STREAM_1
-        || (STREAM_ID_AUDIO_MIN..=STREAM_ID_AUDIO_MAX).contains(&stream_id)
+    let id = StreamId::new(stream_id);
+    id == StreamId::PRIVATE_STREAM_1 || id.is_audio() || id.is_video()
 }
 
 /// Check a single assembled unit for PTS/DTS issues.
@@ -196,7 +182,9 @@ fn check_pes(
     prev_decode: &mut TsValue,
 ) {
     // Gate: must be a real PES with an optional header.
-    if pes_bytes.len() < PES_MIN_HEADER_LEN || pes_bytes[..PES_START_CODE.len()] != PES_START_CODE {
+    if pes_bytes.len() < PES_MIN_HEADER_LEN
+        || pes_bytes[..PACKET_START_CODE_PREFIX.len()] != PACKET_START_CODE_PREFIX
+    {
         return;
     }
     let stream_id = pes_bytes[PES_STREAM_ID_OFFSET];

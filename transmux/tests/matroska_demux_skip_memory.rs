@@ -28,7 +28,11 @@ const UNKNOWN_SIZE_8: [u8; SEGMENT_SIZE_LEN] = [0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x
 const SEGMENT_ID: [u8; SEGMENT_ID_LEN] = [0x18, 0x53, 0x80, 0x67];
 
 fn samples_of(chunks: impl Iterator<Item = Vec<u8>>) -> (usize, usize) {
-    let mut demux = MatroskaDemux::sequential(MatroskaDemuxConfig::new(HELD, UNSPACED));
+    let mut demux = MatroskaDemux::sequential(MatroskaDemuxConfig::new(
+        test_harness::collect::matroska_limits(),
+        HELD,
+        UNSPACED,
+    ));
     let mut samples = 0usize;
     ThreadCapped::<BUDGET>::reset_peak();
     let base = ThreadCapped::<BUDGET>::live();

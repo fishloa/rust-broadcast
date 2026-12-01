@@ -1,6 +1,6 @@
 //! H.264 over RTP — RFC 6184: the single-NAL packet (§5.6), STAP-A aggregation
 //! (§5.7.1) and FU-A fragmentation (§5.8), and the access-unit reassembly that
-//! reads them back.
+//! reads them back (`private/specs-verified/ietf/specs/rfc6184_rtp_h264.txt`).
 //!
 //! Sans-IO and codec-agnostic beyond the three-bit NAL header: a NAL unit goes
 //! in as a byte slice and comes out as a payload or a list of payload ranges,
@@ -9,6 +9,8 @@
 
 use crate::error::{Error, Result};
 use crate::header::RtpPacket;
+use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 use broadcast_core::Parse;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
@@ -27,6 +29,14 @@ pub const NAL_FORBIDDEN_MASK: u8 = 0x80;
 pub const NAL_TYPE_STAP_A: u8 = 24;
 /// FU-A fragmentation unit NAL type (RFC 6184 §5.8).
 pub const NAL_TYPE_FU_A: u8 = 28;
+/// STAP-B aggregation packet NAL type (RFC 6184 §5.7.1).
+pub const NAL_TYPE_STAP_B: u8 = 25;
+/// MTAP16 multi-time aggregation packet NAL type (RFC 6184 §5.7.2).
+pub const NAL_TYPE_MTAP16: u8 = 26;
+/// MTAP24 multi-time aggregation packet NAL type (RFC 6184 §5.7.2).
+pub const NAL_TYPE_MTAP24: u8 = 27;
+/// FU-B fragmentation unit NAL type (RFC 6184 §5.8).
+pub const NAL_TYPE_FU_B: u8 = 29;
 /// NAL type of a coded slice of an IDR picture (ITU-T H.264 Table 7-1).
 pub const NAL_TYPE_IDR: u8 = 5;
 /// FU header `S` (start) bit (RFC 6184 §5.8).
@@ -37,6 +47,17 @@ pub const FU_END_MASK: u8 = 0x40;
 pub const STAP_A_SIZE_LEN: usize = 2;
 /// The FU indicator and FU header that lead every FU-A payload.
 pub const FU_A_HEADER_LEN: usize = 2;
+
+/// The SDP `a=fmtp` value of an H.264 `packetization-mode=1` stream (RFC 6184
+/// §8.1): the payload type, then `packetization-mode`, `profile-level-id` (six
+/// hex digits) and `sprop-parameter-sets` (comma-separated base64 parameter
+/// sets), `; `-joined.
+#[must_use]
+pub fn fmtp(payload_type: u8, profile_level_id: &str, sprop_parameter_sets: &str) -> String {
+    format!(
+        "{payload_type} packetization-mode=1; profile-level-id={profile_level_id}; sprop-parameter-sets={sprop_parameter_sets}"
+    )
+}
 
 /// The payload of a STAP-A packet aggregating `nals` (RFC 6184 §5.7.1).
 ///
@@ -168,8 +189,14 @@ fn flush(aus: &mut Vec<AccessUnit>, nals: &mut Vec<Vec<u8>>, timestamp: u32) {
 /// single-NAL packets, STAP-A aggregates and FU-A runs (RFC 6184 §5.6-§5.8).
 ///
 /// A unit ends at a marker bit or a timestamp change. A sequence-number gap
-/// discards the unit under construction (and any open FU-A run), so one lost
-/// packet costs exactly the unit it damaged. A continuation fragment with no
+/// discards the unit under construction (and any open FU-A run) unless that
+/// unit is already complete (no FU-A run open and a timestamp other than the
+/// arriving packet's), so one lost packet costs exactly the unit it damaged.
+/// A packet with an empty payload is received, not lost: it advances the
+/// sequence tracking and carries no media. STAP-B, MTAP16, MTAP24, FU-B and
+/// the unspecified types 30 and 31 (RFC 6184 Table 1) are not decoded: such a packet is skipped
+/// and its whole access unit (every packet of that timestamp) is discarded
+/// rather than delivered with a NAL missing or corrupt. A continuation fragment with no
 /// preceding start is skipped. A malformed aggregate contributes none of its
 /// NALs.
 ///
@@ -185,20 +212,43 @@ pub fn reassemble(packets: &[Vec<u8>]) -> Result<Vec<AccessUnit>> {
     let mut fu_buf: Vec<u8> = Vec::new();
     let mut fu_active = false;
     let mut last_seq: Option<u16> = None;
+    let mut discarded_ts: Option<u32> = None;
 
     for pkt in packets {
         let hdr = RtpPacket::parse(pkt)?;
         let payload = hdr.payload;
-        if payload.is_empty() {
-            continue;
-        }
         let sequence = hdr.sequence_number.get();
         let gap = last_seq.is_some_and(|previous| previous.wrapping_add(1) != sequence);
         last_seq = Some(sequence);
         if gap {
+            let complete = !fu_active && cur_ts.is_some_and(|ts| ts != hdr.timestamp);
+            if !complete {
+                cur_nals.clear();
+            }
+            fu_buf.clear();
+            fu_active = false;
+        }
+        if payload.is_empty() {
+            continue;
+        }
+        if discarded_ts == Some(hdr.timestamp) {
+            continue;
+        }
+        let packet_type = payload[0] & NAL_TYPE_MASK;
+        if matches!(
+            packet_type,
+            NAL_TYPE_STAP_B..=NAL_TYPE_MTAP24 | NAL_TYPE_FU_B..=NAL_TYPE_MASK
+        ) {
+            let same_unit = cur_ts == Some(hdr.timestamp);
+            if !same_unit {
+                flush(&mut aus, &mut cur_nals, cur_ts.unwrap_or(hdr.timestamp));
+            }
             cur_nals.clear();
             fu_buf.clear();
             fu_active = false;
+            cur_ts = None;
+            discarded_ts = Some(hdr.timestamp);
+            continue;
         }
         if let Some(ts) = cur_ts
             && ts != hdr.timestamp

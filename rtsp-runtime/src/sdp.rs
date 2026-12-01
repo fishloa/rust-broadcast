@@ -107,7 +107,6 @@ impl<'a> MediaDescription<'a> {
 }
 
 /// The track's own control URL: `base` with [`TRACK_CONTROL`] appended as a
-/// final path segment (RFC 2326 §12.39 `control`, Appendix C.1.1)./// The track's own control URL: `base` with [`TRACK_CONTROL`] appended as a
 /// final path segment (RFC 2326 §12.39 `control`, Appendix C.1.1).
 ///
 /// Built with [`url::Url::path_segments_mut`], so a trailing slash never

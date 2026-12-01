@@ -4,7 +4,7 @@ use mpeg_pes::{PesAssembler, StreamId};
 
 #[test]
 fn assembler_state_follows_the_in_progress_unit() {
-    let mut assembler = PesAssembler::new();
+    let mut assembler = PesAssembler::new(1 << 24);
     assert!(assembler.is_empty());
     assert_eq!(assembler.len(), 0);
     assert!(!assembler.is_started());

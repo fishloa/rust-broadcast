@@ -87,7 +87,11 @@ fn tracks_without_a_block_gap_hold_no_more_than_the_callers_bound_together() {
     stream.extend_from_slice(&UNKNOWN_SIZE_8);
     stream.extend(element(&[0xE7], &uint(0)));
 
-    let mut demux = MatroskaDemux::sequential(MatroskaDemuxConfig::new(HELD, UNSPACED));
+    let mut demux = MatroskaDemux::sequential(MatroskaDemuxConfig::new(
+        test_harness::collect::matroska_limits(),
+        HELD,
+        UNSPACED,
+    ));
     let mut announced = 0usize;
     let mut samples = 0usize;
     let mut drain = |demux: &mut MatroskaDemux| {

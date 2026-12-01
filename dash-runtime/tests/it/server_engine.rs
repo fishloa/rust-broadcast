@@ -252,6 +252,24 @@ fn the_increment_wire_spellings_are_pinned() {
 }
 
 #[test]
+fn xs_duration_secs_refuses_every_value_that_is_not_a_positive_finite_duration() {
+    for secs in [
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+        -1.0,
+        0.0,
+        1.0e20,
+    ] {
+        let err = xs_duration_secs(secs).expect_err("refused");
+        assert!(
+            matches!(err, dash_runtime::server::DurationError::InvalidInput { secs: got } if got.to_bits() == secs.to_bits()),
+            "{secs}: {err:?}"
+        );
+    }
+}
+
+#[test]
 #[cfg(debug_assertions)]
 #[should_panic(expected = "invalid minimum_update_period")]
 fn xs_duration_secs_checked_debug_asserts_on_an_invalid_value() {

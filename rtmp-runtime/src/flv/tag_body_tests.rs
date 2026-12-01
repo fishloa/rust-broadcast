@@ -6,6 +6,7 @@ use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::RtmpError;
+use crate::amf0::{Amf0Value, amf0_parse_values};
 use crate::flv::{
     AacPacketType, AudioTagHeader, AvcPacketType, CodecId, FrameType, OnMetadata, OnMetadataTrack,
     SET_DATA_FRAME, SoundFormat, SoundRate, SoundSize, SoundType, VideoTagHeader,
@@ -160,6 +161,19 @@ fn a_composition_time_outside_si24_is_refused() {
         Some(-(1 << 23) - 1),
     );
     assert!(header.to_bytes().is_err());
+    let mut buf = [0u8; 16];
+    let err = header.serialize_into(&mut buf).expect_err("past SI24");
+    assert!(
+        matches!(err, RtmpError::FieldOverflow(ref o) if o.field == "FLV CompositionTime"),
+        "{err:?}"
+    );
+    let past = VideoTagHeader::new(
+        FrameType::Keyframe,
+        CodecId::Avc,
+        Some(AvcPacketType::Nalu),
+        Some(1 << 23),
+    );
+    assert!(past.serialize_into(&mut buf).is_err());
 }
 
 #[test]
@@ -292,8 +306,37 @@ fn a_session_body_keeps_the_source_bytes_and_the_file_size() {
         "the source body is written back byte for byte"
     );
     assert_eq!(meta.file_size(), Some(62_474));
+    let mut sized = alloc::vec![0u8; meta.serialized_len()];
+    let written = meta.serialize_into(&mut sized).expect("serialises");
+    assert_eq!(
+        &sized[..written],
+        FLV_AV_METADATA,
+        "the serialiser writes the retained body, not a rebuilt one"
+    );
+    let object_form = [
+        0x02, 0x00, 0x0A, b'o', b'n', b'M', b'e', b't', b'a', b'D', b'a', b't', b'a', 0x03, 0x00,
+        0x05, b'w', b'i', b'd', b't', b'h', 0x00, 0x40, 0x74, 0, 0, 0, 0, 0, 0, 0x00, 0x00, 0x09,
+    ];
+    let kept =
+        OnMetadata::with_session(&tracks, None, Some(&object_form), Some(9)).expect("builds");
+    assert_eq!(
+        kept.try_to_bytes().expect("serialises"),
+        object_form,
+        "an Object-form source is written back as the Object it was"
+    );
     let built = OnMetadata::with_session(&tracks, Some(3.099), None, Some(7)).expect("builds");
     assert_eq!(built.file_size(), Some(7));
+    let rebuilt = built.try_to_bytes().expect("serialises");
+    let values = amf0_parse_values(&rebuilt).expect("parses");
+    let Some(Amf0Value::EcmaArray(properties)) = values.last() else {
+        panic!("no property array in {values:?}");
+    };
+    assert!(
+        properties
+            .iter()
+            .any(|(key, value)| key == "filesize" && *value == Amf0Value::Number(7.0)),
+        "the file size is written as a filesize Number: {properties:?}"
+    );
     assert!(
         !built.raw_body().is_empty(),
         "track-built bodies are rendered"

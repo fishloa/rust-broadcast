@@ -124,7 +124,23 @@ fn drive_mkv(bytes: &[u8]) {
     use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
     let total = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     let mut demux =
-        MatroskaDemux::seekable(MatroskaDemuxConfig::new(16 << 20, 16 << 20).with_total_len(Some(total)));
+        MatroskaDemux::seekable(MatroskaDemuxConfig::new(
+        broadcast_matroska::Limits::new(broadcast_matroska::LimitValues {
+            max_depth: 32,
+            max_element_bytes: 1 << 24,
+            max_children: 1 << 16,
+            max_master_bytes: 1 << 20,
+            max_tracks: 256,
+            max_lace_frames: 256,
+            max_cues: 1 << 16,
+            max_clusters: 1 << 16,
+            max_block_header_bytes: 1 << 16,
+            max_read_bytes: 1 << 20,
+            max_resync_bytes: 1 << 20,
+        }),
+        16 << 20,
+        16 << 20,
+    ).with_total_len(Some(total)));
     for _ in 0..64 {
         let demand = demux.demand();
         let Some(offset) = demand.offset else {

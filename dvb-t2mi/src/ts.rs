@@ -1,6 +1,11 @@
 //! TS packet reassembly utilities.
 //!
-//! Reconstructs T2-MI packets from MPEG-2 TS payloads per ETSI TS 102 773 §6.1.1.
+//! Reconstructs T2-MI packets from MPEG-2 TS payloads per ETSI TS 102 773 §6.1.1
+//! (`private/specs-verified/dvb/dvb-t2mi/ts-102-773-6-1-1-ts-carriage.md`): packets
+//! follow one another with no payload stuffing, a TS packet may hold several, the
+//! pointer of a `payload_unit_start_indicator` packet says where the first one
+//! starts, and a legally repeated TS packet is discarded (ISO/IEC 13818-1
+//! §2.4.3.3).
 
 use crate::crc::CRC_LEN;
 use crate::packet::{

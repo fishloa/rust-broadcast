@@ -21,7 +21,9 @@ where
 {
     if let Ok(value) = T::parse(bytes) {
         let mut out = vec![0u8; value.serialized_len()];
-        let n = value.serialize_into(&mut out).expect("a parsed box serializes");
+        let n = value
+            .serialize_into(&mut out)
+            .expect("a parsed box serializes");
         assert_eq!(&out[..n], bytes, "a parsed box writes back to its bytes");
     }
 }

@@ -156,7 +156,7 @@ fn for_each_pes(
         };
         if let Some(pes) = assemblers
             .entry(pid)
-            .or_default()
+            .or_insert_with(|| mpeg_pes::PesAssembler::new(1 << 24))
             .feed(ts.header.pusi, payload)
         {
             visit(pid, pes);

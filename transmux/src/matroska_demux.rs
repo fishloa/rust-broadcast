@@ -241,8 +241,9 @@ pub struct MatroskaDemuxConfig {
 }
 
 impl MatroskaDemuxConfig {
-    /// A configuration with the caller's `max_held_bytes`: the most bytes of
-    /// Blocks the tracks may hold while an earlier-declared track has not
+    /// A configuration under the caller's hostile-input `limits` (the library
+    /// holds no default for any of them) and `max_held_bytes`: the most bytes
+    /// of Blocks the tracks may hold while an earlier-declared track has not
     /// been announced (announcements follow declaration order). Past it the
     /// silent tracks are announced from their declared config, or dropped
     /// and reported when their config needs a frame they have not sent, and
@@ -254,9 +255,9 @@ impl MatroskaDemuxConfig {
     /// the track declares no `DefaultDuration`); past it those tracks flow
     /// with a zero nominal duration.
     #[must_use]
-    pub fn new(max_held_bytes: usize, max_unspaced_hold_bytes: usize) -> Self {
+    pub fn new(limits: Limits, max_held_bytes: usize, max_unspaced_hold_bytes: usize) -> Self {
         Self {
-            limits: Limits::default(),
+            limits,
             total_len: None,
             max_held_bytes,
             max_unspaced_hold_bytes,
@@ -470,7 +471,8 @@ impl TrackState {
             let duration = u32::try_from(delta.max(0)).unwrap_or(u32::MAX);
             let data = match self.nal_length_size {
                 Some(size) => match normalise_nal_length_size(&data, size) {
-                    Ok(normalised) => Bytes::from(normalised),
+                    Ok(alloc::borrow::Cow::Borrowed(_)) => data.clone(),
+                    Ok(alloc::borrow::Cow::Owned(normalised)) => Bytes::from(normalised),
                     Err(_) => {
                         out.push_back(DemuxEvent::input_degraded(
                             Some(id),
@@ -1577,6 +1579,23 @@ fn gapless_padding(info: &TrackInfo, config: &CodecConfig) -> GaplessTrim {
 }
 
 #[cfg(test)]
+pub(crate) fn test_limits() -> Limits {
+    Limits::new(broadcast_matroska::LimitValues {
+        max_depth: 32,
+        max_element_bytes: 256 << 20,
+        max_children: 1_000_000,
+        max_master_bytes: 16 << 20,
+        max_tracks: 256,
+        max_lace_frames: 256,
+        max_cues: 1_000_000,
+        max_clusters: 1_000_000,
+        max_block_header_bytes: 64 << 10,
+        max_read_bytes: 1 << 20,
+        max_resync_bytes: 1 << 20,
+    })
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::collect::Collected as Media;
@@ -1658,12 +1677,14 @@ mod tests {
         out
     }
 
+    fn test_config() -> MatroskaDemuxConfig {
+        MatroskaDemuxConfig::new(super::test_limits(), 64 << 20, 64 << 20)
+    }
+
     /// Drive the stage over a whole in-memory file and fold its events.
     fn media_of(bytes: &[u8]) -> Media {
         let total = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-        let mut demux = MatroskaDemux::seekable(
-            MatroskaDemuxConfig::new(64 << 20, 64 << 20).with_total_len(Some(total)),
-        );
+        let mut demux = MatroskaDemux::seekable(test_config().with_total_len(Some(total)));
         loop {
             let demand = demux.demand();
             let Some(offset) = demand.offset else {

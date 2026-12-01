@@ -368,10 +368,76 @@ pub fn judge_splice_time(target_pts: u64, now_pts: u64) -> bool {
         <= broadcast_common::clock33::WRAP_33BIT_HALF
 }
 
+/// Where one cue's target time lands relative to a reference "now".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CueTiming {
+    /// No target time at all: `splice_immediate_flag`, or every splice time
+    /// has `time_specified_flag == 0` (ANSI/SCTE 35 §9.7.3.1).
+    Immediate,
+    /// Every target is at, or ahead of, the reference "now".
+    InFuture,
+    /// A target had already elapsed when the cue arrived.
+    InPast,
+}
+
+impl CueTiming {
+    /// Spec-style token.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Immediate => "immediate",
+            Self::InFuture => "in_future",
+            Self::InPast => "in_past",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(CueTiming);
+
+/// Judge one cue's effective target `times` against `now_pts`, both on the
+/// 33-bit 90 kHz clock (ANSI/SCTE 35 §9.2, §9.6.1): no time at all is
+/// [`CueTiming::Immediate`], and one elapsed component makes the whole cue
+/// [`CueTiming::InPast`], a cue the splicer would act on too early on that
+/// component.
+#[must_use]
+pub fn classify_cue_timing(times: &[u64], now_pts: u64) -> CueTiming {
+    if times.is_empty() {
+        return CueTiming::Immediate;
+    }
+    if times
+        .iter()
+        .all(|&target| judge_splice_time(target, now_pts))
+    {
+        CueTiming::InFuture
+    } else {
+        CueTiming::InPast
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::commands::{SpliceInsert, SpliceInsertComponent};
+
+    const NOW: u64 = 90_000 * 10;
+    const SECOND: u64 = 90_000;
+
+    #[test]
+    fn cue_timings_classify_against_the_reference_now() {
+        let table: [(&[u64], CueTiming); 6] = [
+            (&[], CueTiming::Immediate),
+            (&[NOW], CueTiming::InFuture),
+            (&[NOW + SECOND], CueTiming::InFuture),
+            (&[NOW - SECOND], CueTiming::InPast),
+            (&[NOW + SECOND, NOW - SECOND], CueTiming::InPast),
+            (&[NOW - SECOND, NOW + SECOND], CueTiming::InPast),
+        ];
+        for (times, expected) in table {
+            assert_eq!(classify_cue_timing(times, NOW), expected, "{times:?}");
+        }
+    }
+
     use crate::time::{PTS_MODULUS, SpliceTime};
     use broadcast_common::clock33::Clock33;
     use broadcast_core::Serialize;

@@ -10,12 +10,12 @@ use std::fs::File;
 use std::io::{Seek, SeekFrom, Write as _};
 use std::time::Duration;
 
-use broadcast_matroska::Limits;
 use broadcast_matroska::driver::{DriverStep, FileReader};
 use broadcast_matroska::reader::Mode;
 use broadcast_matroska::writer::{
     BlockFlags, InfoSpec, Layout, TrackSpec, Write, Writer, info_element, tracks_element,
 };
+use broadcast_matroska::{LimitValues, Limits};
 use test_alloc::ThreadCapped;
 
 /// Live-byte budget: enough for generating one 1 MiB frame and one cluster,
@@ -46,7 +46,24 @@ fn reading_four_gibibytes_holds_one_block_header() {
     generate(&path, target);
     ThreadCapped::<BUDGET>::reset_peak();
     let file = File::open(&path).expect("generated file opens");
-    let mut reader = FileReader::new(file, Mode::Strict, Limits::new()).expect("driver");
+    let mut reader = FileReader::new(
+        file,
+        Mode::Strict,
+        Limits::new(LimitValues {
+            max_depth: 32,
+            max_element_bytes: 256 << 20,
+            max_children: 1_000_000,
+            max_master_bytes: 16 << 20,
+            max_tracks: 256,
+            max_lace_frames: 256,
+            max_cues: 1_000_000,
+            max_clusters: 1_000_000,
+            max_block_header_bytes: 64 << 10,
+            max_read_bytes: 1 << 20,
+            max_resync_bytes: 1 << 20,
+        }),
+    )
+    .expect("driver");
     let mut blocks = 0u64;
     loop {
         match reader.step().expect("step") {

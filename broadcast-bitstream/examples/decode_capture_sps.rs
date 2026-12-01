@@ -75,7 +75,7 @@ fn sps_in_force_at_first_idr(input: &mut File) -> io::Result<Option<Vec<u8>>> {
         };
         let Some(pes) = assemblers
             .entry(ts.header.pid.value())
-            .or_default()
+            .or_insert_with(|| mpeg_pes::PesAssembler::new(1 << 24))
             .feed(ts.header.pusi, payload)
         else {
             continue;

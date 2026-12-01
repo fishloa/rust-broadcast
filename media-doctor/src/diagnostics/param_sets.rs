@@ -24,23 +24,14 @@ use alloc::vec::Vec;
 use mpeg_ts::pid::Pid;
 
 use broadcast_bitstream::annexb::iter_annexb_nals;
-use broadcast_bitstream::nal::{NalCodec, is_keyframe_nal};
+use broadcast_bitstream::nal::{
+    AvcNalUnitType, HevcNalUnitType, NalCodec, is_keyframe_nal, nal_unit_type,
+};
 use dvb_si::tables::pmt::StreamType;
 
 use crate::diagnostics::codec_common::{AccessUnitScanner, pids_with_stream_type};
 use crate::report::{Finding, Location, Severity};
 use crate::{Diagnostic, DiagnosticScan, PmtStreamIndex, Report};
-
-/// H.264 `nal_unit_type` mask (ITU-T H.264 §7.3.1, bits `[4:0]`).
-const H264_NAL_TYPE_MASK: u8 = 0x1F;
-/// H.264 SPS `nal_unit_type` (ITU-T H.264 Table 7-1).
-const H264_NAL_SPS: u8 = 7;
-/// H.264 PPS `nal_unit_type` (ITU-T H.264 Table 7-1).
-const H264_NAL_PPS: u8 = 8;
-/// HEVC SPS `nal_unit_type` (ITU-T H.265 Table 7-1).
-const HEVC_NAL_SPS: u8 = 33;
-/// HEVC PPS `nal_unit_type` (ITU-T H.265 Table 7-1).
-const HEVC_NAL_PPS: u8 = 34;
 
 #[derive(Default)]
 struct ParamState {
@@ -146,9 +137,9 @@ fn walk_avc(
         if nal.is_empty() || state.reported {
             continue;
         }
-        match nal[0] & H264_NAL_TYPE_MASK {
-            H264_NAL_SPS => state.seen_sps = true,
-            H264_NAL_PPS => state.seen_pps = true,
+        match nal_unit_type(NalCodec::Avc, nal).map(AvcNalUnitType::from_u8) {
+            Some(AvcNalUnitType::Sps) => state.seen_sps = true,
+            Some(AvcNalUnitType::Pps) => state.seen_pps = true,
             _ => {
                 if is_keyframe_nal(NalCodec::Avc, nal) && !(state.seen_sps && state.seen_pps) {
                     report.push(Finding::new(
@@ -179,9 +170,9 @@ fn walk_hevc(
         if nal.is_empty() || state.reported {
             continue;
         }
-        match broadcast_bitstream::nal::nal_unit_type(NalCodec::Hevc, nal) {
-            Some(HEVC_NAL_SPS) => state.seen_sps = true,
-            Some(HEVC_NAL_PPS) => state.seen_pps = true,
+        match nal_unit_type(NalCodec::Hevc, nal).map(HevcNalUnitType::from_u8) {
+            Some(HevcNalUnitType::SpsNut) => state.seen_sps = true,
+            Some(HevcNalUnitType::PpsNut) => state.seen_pps = true,
             _ => {
                 if is_keyframe_nal(NalCodec::Hevc, nal) && !(state.seen_sps && state.seen_pps) {
                     report.push(Finding::new(

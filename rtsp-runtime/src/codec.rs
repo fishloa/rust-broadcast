@@ -128,9 +128,19 @@ impl Decoder for ServerCodec {
         if src.len() < self.skip_until {
             return Ok(None);
         }
-        if crate::framing::head_end(src, self.scanned)?.is_none() {
-            self.scanned = src.len();
-            return Ok(None);
+        match crate::framing::head_end(src, self.scanned, MAX_HEAD_BYTES)? {
+            None => {
+                self.scanned = src.len();
+                return Ok(None);
+            }
+            Some(head) => {
+                if let Some(canonical) = head.canonical {
+                    let mut rewritten = BytesMut::with_capacity(src.len() + canonical.len());
+                    rewritten.extend_from_slice(&canonical);
+                    rewritten.extend_from_slice(&src[head.end..]);
+                    *src = rewritten;
+                }
+            }
         }
         #[cfg(test)]
         {
@@ -362,23 +372,24 @@ mod tests {
     }
 
     #[test]
-    fn server_codec_parses_or_refuses_every_terminator_form_and_never_leaves_it_pending() {
-        let forms: [(&[u8], bool); 6] = [
-            (b"OPTIONS rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\n\r\n", true),
-            (b"OPTIONS rtsp://h/s RTSP/1.0\nCSeq: 1\n\n", false),
-            (b"OPTIONS rtsp://h/s RTSP/1.0\r\nCSeq: 1\n\n", false),
-            (b"OPTIONS rtsp://h/s RTSP/1.0\nCSeq: 1\r\n\r\n", false),
-            (b"OPTIONS rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\n\n", false),
-            (b"OPTIONS rtsp://h/s RTSP/1.0\r\nCSeq: 1\n\r\n", false),
+    fn server_codec_parses_every_terminator_form_to_the_crlf_request() {
+        let canonical: &[u8] = b"OPTIONS rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\n\r\n";
+        let forms: [&[u8]; 6] = [
+            canonical,
+            b"OPTIONS rtsp://h/s RTSP/1.0\nCSeq: 1\n\n",
+            b"OPTIONS rtsp://h/s RTSP/1.0\r\nCSeq: 1\n\n",
+            b"OPTIONS rtsp://h/s RTSP/1.0\nCSeq: 1\r\n\r\n",
+            b"OPTIONS rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\n\n",
+            b"OPTIONS rtsp://h/s RTSP/1.0\r\nCSeq: 1\n\r\n",
         ];
-        for (head, parsed) in forms {
+        for head in forms {
             let mut codec = ServerCodec::default();
             let mut buf = BytesMut::from(head);
             match codec.decode(&mut buf) {
-                Ok(Some(ServerFrame::Request(r))) => assert!(parsed && r == head, "{head:?}"),
-                Err(_) => assert!(!parsed, "{head:?}"),
-                other => panic!("{head:?} left pending: {:?}", other.map(|o| o.is_some())),
+                Ok(Some(ServerFrame::Request(r))) => assert_eq!(r, canonical, "{head:?}"),
+                other => panic!("{head:?} not parsed: {:?}", other.map(|o| o.is_some())),
             }
+            assert!(buf.is_empty(), "{head:?}");
         }
     }
 

@@ -25,8 +25,8 @@ use broadcast_core::len::need_out;
 
 use broadcast_core::{Parse, Serialize};
 use rtp_packet::rtcp::{
-    PT_RECEIVER_REPORT, PT_SENDER_REPORT, PT_SOURCE_DESCRIPTION, ReceiverReport, SdesChunk,
-    SdesItem, SdesItemType, SenderReport, SourceDescription,
+    PT_RECEIVER_REPORT, PT_SENDER_REPORT, PT_SOURCE_DESCRIPTION, ReceiverReport, RtcpPadding,
+    SdesChunk, SdesItem, SdesItemType, SenderReport, SourceDescription,
 };
 
 use crate::error::{Error, Result};
@@ -164,14 +164,6 @@ impl ReportPart {
         }
     }
 
-    /// The wire `PT` byte this report serializes to.
-    fn packet_type(&self) -> u8 {
-        match self {
-            ReportPart::Sr(_) => PT_SENDER_REPORT,
-            ReportPart::Rr(_) => PT_RECEIVER_REPORT,
-        }
-    }
-
     /// Length of the report sub-packet's unpadded body, including the common
     /// header.
     fn unpadded_len(&self) -> usize {
@@ -184,192 +176,86 @@ impl ReportPart {
     /// Total wire length of the report sub-packet, including the preserved
     /// padding region (`padding` excludes the trailing count byte).
     fn wire_len(&self, padding: &[u8]) -> usize {
-        self.unpadded_len() + RistPadding::new(padding).wire_len()
+        self.unpadded_len() + padding_wire_len(padding)
     }
 
     /// Parse the report from the sub-packet at the front of `bytes`
     /// (`head.packet_type` selects SR or RR), returning it together with its
-    /// preserved padding region (empty when the P bit was clear).
+    /// preserved padding fill (empty when the P bit was clear).
     ///
-    /// the `rtcp` module's report parsers accept any sub-packet at least as long
-    /// as the report's own content, so the region between the parsed value
-    /// and the padding count byte is this crate's to validate: RFC 3550
-    /// §6.4.1 fixes the padding bytes to zero (only the trailing count byte
-    /// is meaningful), so a non-zero fill there is rejected rather than
-    /// silently reproduced.
+    /// The report keeps its padding through `rtp_packet::rtcp`'s own
+    /// [`RtcpPadding`]; this crate only refuses a non-zero fill, which RFC
+    /// 3550 §6.4.1 does not define, rather than silently reproducing it.
     fn parse(bytes: &[u8], head: Head) -> Result<(Self, Vec<u8>)> {
-        let unpadded_end = head.unpadded_end();
-        // RFC 3550 §6.4.1: the P-bit count covers the padding *and itself*,
-        // so the count byte is part of the padding, not of the report body.
-        // the `rtcp` module's parsers require the full claimed sub-packet length,
-        // so they see the whole sub-packet; the preserved region below is
-        // then everything the count accounted for past the parsed value.
-        let parse_end = if head.padding != 0 {
-            &bytes[..head.total]
-        } else {
-            &bytes[..unpadded_end]
-        };
+        let full = &bytes[..head.total];
         match head.packet_type {
             PT_SENDER_REPORT => {
-                let mut sr = parse_body::<SenderReport>(parse_end)?;
-                // The sub-packet's padding is owned here (in `tail`), not by the
-                // underlying SR; clear it so the report is re-serialized
-                // unpadded and the padding region is appended once by this crate.
-                sr.padding = None;
-                let tail = if head.padding == 0 {
-                    Vec::new()
-                } else {
-                    // The padding region's zero-fill octets live between the end
-                    // of the report content (right before the padding) and the
-                    // trailing count byte.
-                    bytes[unpadded_end..head.total - 1].to_vec()
-                };
-                if head.padding != 0 && tail.iter().any(|&b| b != 0) {
-                    return Err(Error::InvalidPaddingCount {
-                        count: head.padding,
-                        body: unpadded_end - RTCP_HEADER_LEN,
-                    });
-                }
-                Ok((ReportPart::Sr(sr), tail))
+                let mut sr = parse_body::<SenderReport>(full)?;
+                let fill = zero_fill(sr.padding.take(), head)?;
+                Ok((ReportPart::Sr(sr), fill))
             }
             PT_RECEIVER_REPORT => {
-                let mut rr = parse_body::<ReceiverReport>(parse_end)?;
-                rr.padding = None;
-                let tail = if head.padding == 0 {
-                    Vec::new()
-                } else {
-                    bytes[unpadded_end..head.total - 1].to_vec()
-                };
-                if head.padding != 0 && tail.iter().any(|&b| b != 0) {
-                    return Err(Error::InvalidPaddingCount {
-                        count: head.padding,
-                        body: unpadded_end - RTCP_HEADER_LEN,
-                    });
-                }
-                Ok((ReportPart::Rr(rr), tail))
+                let mut rr = parse_body::<ReceiverReport>(full)?;
+                let fill = zero_fill(rr.padding.take(), head)?;
+                Ok((ReportPart::Rr(rr), fill))
             }
             other => Err(Error::UnexpectedPacketType(other)),
         }
     }
 
-    /// Serialize the report followed by the preserved `padding` region.
-    ///
-    /// the `rtcp` module's report serializers write their own common header, so
-    /// the value is serialized into a temporary of its exact length and the
-    /// body is copied into `buf` after our [`write_header`] header; the
-    /// padding region (zero-fill, guaranteed by [`ReportPart::parse`]) and
-    /// its count byte follow. Handing the serializers a mid-buffer slice
-    /// instead would fail their `buf.len()`-vs-own-length checks, and
-    /// the `rtcp` module's SR additionally writes its fixed sender-info block by
-    /// position, reaching 4 bytes past the 28 its `serialized_len()` admits
-    /// when `RC = 0`.
-    fn serialize_with_padding(&self, padding: &[u8], buf: &mut [u8]) -> Result<usize> {
-        let rist_padding = RistPadding::new(padding);
-        let total = self.wire_len(padding);
-        let count = rist_padding.count().unwrap_or(0);
-        // Serialize the value standalone (with its own common header — see
-        // the fn doc for why), into the *front* of `buf`, then rewrite the
-        // first four bytes in place so the value's header becomes ours
-        // (which it already equals when the value carries no real report
-        // blocks: the `rtcp` module's RC-less header is byte-identical to the
-        // header `write_header` writes for a padding-free RR/SR).
+    /// Serialize the report followed by the preserved padding `fill`.
+    fn serialize_with_padding(&self, fill: &[u8], buf: &mut [u8]) -> Result<usize> {
+        let padding = if fill.is_empty() {
+            None
+        } else {
+            Some(RtcpPadding::with_fill(fill)?)
+        };
         match self {
             ReportPart::Sr(sr) => {
-                sr.serialize_into(buf).map_err(Error::Rtcp)?;
+                let mut sr = sr.clone();
+                sr.padding = padding;
+                sr.serialize_into(buf).map_err(Error::Rtcp)
             }
             ReportPart::Rr(rr) => {
-                rr.serialize_into(buf).map_err(Error::Rtcp)?;
+                let mut rr = rr.clone();
+                rr.padding = padding;
+                rr.serialize_into(buf).map_err(Error::Rtcp)
             }
-        };
-        let value_end = self.unpadded_len();
-        // Rewrite the common header for the padded wire form (P bit, real
-        // count, sub-packet length field including the count byte).
-        let rc = match self {
-            ReportPart::Sr(sr) => sr.report_blocks.len(),
-            ReportPart::Rr(rr) => rr.report_blocks.len(),
-        };
-        let byte0_low = broadcast_core::len::fit_u8(rc, "rtcp report count")?;
-        write_header(buf, total, byte0_low, self.packet_type(), count)?;
-        rist_padding.write_into(&mut buf[value_end..])?;
-        Ok(total)
+        }
+    }
+}
+
+/// The preserved fill of a parsed padding region, refusing a non-zero one.
+fn zero_fill(padding: Option<RtcpPadding>, head: Head) -> Result<Vec<u8>> {
+    let Some(padding) = padding else {
+        return Ok(Vec::new());
+    };
+    if !padding.is_zero_fill() {
+        return Err(Error::InvalidPaddingCount {
+            count: head.padding,
+            body: head.unpadded_end() - RTCP_HEADER_LEN,
+        });
+    }
+    Ok(padding.fill().to_vec())
+}
+
+/// Wire bytes a padding `fill` occupies: the fill and the count octet, or
+/// nothing when there is no padding.
+fn padding_wire_len(fill: &[u8]) -> usize {
+    if fill.is_empty() { 0 } else { fill.len() + 1 }
+}
+
+/// The padding fill of the sub-packet at the front of `bytes`: everything
+/// between the unpadded body end and the count octet.
+fn fill_region(bytes: &[u8], head: Head, unpadded_end: usize) -> Vec<u8> {
+    if head.padding == 0 {
+        Vec::new()
+    } else {
+        bytes[unpadded_end..head.total - 1].to_vec()
     }
 }
 
 broadcast_core::impl_spec_display!(ReportPart);
-
-// ---------------------------------------------------------------------------
-// RistPadding — the preserved padding region of one sub-packet
-// ---------------------------------------------------------------------------
-
-/// The preserved padding region of one sub-packet: everything the P bit
-/// accounts for except the trailing count byte, which RFC 3550 §6.4.1 puts
-/// at the very end and which this type re-derives on serialize.
-///
-/// Note the deliberate wire asymmetry with RTT Echo's own opaque padding
-/// (TR-06-1 §5.2.6, arbitrary content, no count byte): this is the generic
-/// RTCP P-bit padding, which *does* carry the count byte.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct RistPadding {
-    bytes: Vec<u8>,
-}
-
-impl RistPadding {
-    /// Wrap a preserved padding region (excluding the count byte). An empty
-    /// region means the P bit was clear.
-    pub fn new(bytes: &[u8]) -> Self {
-        RistPadding {
-            bytes: bytes.to_vec(),
-        }
-    }
-
-    /// No padding (P bit clear).
-    fn empty() -> Self {
-        RistPadding { bytes: Vec::new() }
-    }
-
-    /// The preserved padding bytes (without the count byte).
-    pub fn bytes(&self) -> &[u8] {
-        &self.bytes
-    }
-
-    /// Is the region empty (P bit clear on serialize)?
-    pub fn is_empty(&self) -> bool {
-        self.bytes.is_empty()
-    }
-
-    /// The wire padding count (region plus the count byte), or `None` when
-    /// there is no padding.
-    fn count(&self) -> Option<usize> {
-        if self.bytes.is_empty() {
-            None
-        } else {
-            Some(self.bytes.len() + 1)
-        }
-    }
-
-    /// Total wire bytes this padding occupies (region plus count byte).
-    fn wire_len(&self) -> usize {
-        self.count().unwrap_or(0)
-    }
-
-    /// Write the preserved region (the count byte itself is written by
-    /// [`write_header`] as the packet's last byte).
-    fn write_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, self.bytes.len())?;
-        buf[..self.bytes.len()].copy_from_slice(&self.bytes);
-        Ok(self.bytes.len())
-    }
-
-    /// Recover the region from the sub-packet at the front of `bytes`
-    /// (everything between the unpadded body end and the count byte).
-    fn extract(bytes: &[u8], head: Head, unpadded_body_end: usize) -> Self {
-        if head.padding == 0 {
-            RistPadding::empty()
-        } else {
-            RistPadding::new(&bytes[unpadded_body_end..head.total - 1])
-        }
-    }
-}
 
 // ---------------------------------------------------------------------------
 // SDES(CNAME) helpers
@@ -443,7 +329,7 @@ impl UnknownPacket {
             packet_type: head.packet_type,
             count: head.count,
             payload: bytes[RTCP_HEADER_LEN..payload_end].to_vec(),
-            padding: RistPadding::extract(bytes, head, payload_end).bytes,
+            padding: fill_region(bytes, head, payload_end),
             position: Some(position),
         }
     }
@@ -451,10 +337,7 @@ impl UnknownPacket {
     /// Total wire length of this unknown sub-packet: common header + payload
     /// + the preserved padding region + the count byte.
     fn wire_len(&self) -> usize {
-        RTCP_HEADER_LEN
-            + self.payload.len()
-            + self.padding.len()
-            + usize::from(!self.padding.is_empty())
+        RTCP_HEADER_LEN + self.payload.len() + padding_wire_len(&self.padding)
     }
 
     /// Write header (P bit + count byte), payload, then preserved padding.
@@ -550,6 +433,13 @@ impl TrailingSlot {
             debug_assert!(self.padding.is_empty());
             return unk.serialize_into(buf);
         }
+        match &self.value {
+            TrailingValue::Sdes(sdes) => return sdes.serialize_into(buf).map_err(Error::Rtcp),
+            TrailingValue::GenericNack(nack) => {
+                return nack.serialize_into(buf).map_err(Error::Rtcp);
+            }
+            _ => {}
+        }
         let total = self.wire_len();
         let count = self.padding_len();
         let byte0_low = self.value.byte0_low();
@@ -562,12 +452,10 @@ impl TrailingSlot {
         // word, so `write_header` afterwards restores the real common header
         // (P bit + padding count byte for the padding case).
         let written = match &self.value {
-            TrailingValue::Sdes(sdes) => sdes.serialize_into(buf).map_err(Error::Rtcp)?,
-            TrailingValue::GenericNack(nack) => nack.serialize_into(buf).map_err(Error::Rtcp)?,
             TrailingValue::RangeNack(rn) => rn.write_body(buf)?,
             TrailingValue::RttEcho(echo) => echo.serialize_into(buf)?,
-            TrailingValue::Unknown(unk) => {
-                return Err(Error::UnexpectedPacketType(unk.packet_type));
+            TrailingValue::Sdes(_) | TrailingValue::GenericNack(_) | TrailingValue::Unknown(_) => {
+                return Err(Error::UnexpectedPacketType(self.value.packet_type()));
             }
         };
         write_header(buf, total, byte0_low, packet_type, count)?;
@@ -669,13 +557,7 @@ fn next_sub_packet(
     // underlying SDES parser requires the whole claimed sub-packet, so all
     // three are handed the full sub-packet.)
     let value = match head.packet_type {
-        PT_SOURCE_DESCRIPTION => {
-            let mut sdes = parse_body::<SourceDescription>(full_sub)?;
-            // The SDES padding is owned by this slot so the region survives
-            // verbatim; clear the parser's own copy to keep one owner.
-            sdes.padding = None;
-            TrailingValue::Sdes(sdes)
-        }
+        PT_SOURCE_DESCRIPTION => TrailingValue::Sdes(parse_body::<SourceDescription>(full_sub)?),
         PT_RTPFB => {
             if head.count != FMT_GENERIC_NACK {
                 return Err(Error::InvalidFmt {
@@ -683,19 +565,19 @@ fn next_sub_packet(
                     got: head.count,
                 });
             }
-            let mut nack = parse_body::<GenericNack>(full_sub)?;
-            nack.padding = None;
-            TrailingValue::GenericNack(nack)
+            TrailingValue::GenericNack(parse_body::<GenericNack>(full_sub)?)
         }
         PT_APP if head.count == SUBTYPE_RANGE_NACK => {
             TrailingValue::RangeNack(parse_body::<RangeNack>(full_sub)?)
         }
         _ => TrailingValue::RttEcho(parse_body::<RttEcho>(full_sub)?),
     };
-    // P-bit padding of a modelled sub-packet is preserved in the slot and
-    // written back verbatim (P bit + count byte) on serialize, so a padded
-    // sub-packet round-trips byte-identically (RIST-W5).
-    let padding_bytes = RistPadding::extract(full_sub, head, value.body_len()).bytes;
+    // SDES and Generic NACK keep their own P-bit padding; a Range NACK's is
+    // preserved in the slot and written back verbatim (RIST-W5).
+    let padding_bytes = match value {
+        TrailingValue::RangeNack(_) => fill_region(full_sub, head, value.body_len()),
+        _ => Vec::new(),
+    };
     Ok(Some((
         TrailingSlot {
             position: Some(position),
@@ -872,7 +754,7 @@ impl<'a> Parse<'a> for RistSenderCompound {
         for slot in &parts.trailing {
             match &slot.value {
                 TrailingValue::Sdes(sdes) => {
-                    if cname.is_none() && slot.padding.is_empty() {
+                    if cname.is_none() && sdes.padding.is_none() {
                         cname = Some(extract_cname(sdes)?);
                     } else {
                         unknown.push(unknown_from_slot(slot)?);
@@ -949,16 +831,10 @@ impl RistReceiverCompound {
             padding: Vec::new(),
         });
         for nack in &self.nacks {
-            let mut value = nack.clone();
-            let padding = value
-                .padding
-                .take()
-                .map(|p| p.octets()[..p.octets().len() - 1].to_vec())
-                .unwrap_or_default();
             slots.push(TrailingSlot {
                 position: free.next(),
-                value: TrailingValue::GenericNack(value),
-                padding,
+                value: TrailingValue::GenericNack(nack.clone()),
+                padding: Vec::new(),
             });
         }
         for rn in &self.range_nacks {
@@ -1028,14 +904,14 @@ impl<'a> Parse<'a> for RistReceiverCompound {
         for slot in &parts.trailing {
             match &slot.value {
                 TrailingValue::Sdes(sdes) => {
-                    if cname.is_none() && slot.padding.is_empty() {
+                    if cname.is_none() && sdes.padding.is_none() {
                         cname = Some(extract_cname(sdes)?);
                     } else {
                         unknown.push(unknown_from_slot(slot)?);
                     }
                 }
                 TrailingValue::GenericNack(nack) => {
-                    if slot.padding.is_empty() {
+                    if nack.padding.is_none() {
                         nacks.push(nack.clone());
                     } else {
                         unknown.push(unknown_from_slot(slot)?);
@@ -1068,27 +944,5 @@ impl<'a> Parse<'a> for RistReceiverCompound {
             rtt_echo,
             unknown,
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::RistPadding;
-
-    /// The preserved region is exposed as-is: the count byte is re-derived
-    /// from its length, so callers never see it here.
-    #[test]
-    fn rist_padding_exposes_the_region_without_the_count_byte() {
-        let padding = RistPadding::new(&[1, 2, 3]);
-        assert_eq!(padding.bytes(), [1, 2, 3]);
-        assert!(!padding.is_empty());
-    }
-
-    /// An empty region means the P bit is clear on the wire.
-    #[test]
-    fn an_empty_rist_padding_reports_itself_empty() {
-        let padding = RistPadding::new(&[]);
-        assert!(padding.bytes().is_empty());
-        assert!(padding.is_empty());
     }
 }

@@ -313,8 +313,8 @@ impl AccessUnitSplitter {
     /// The start-code scan resumes at [`Self::scanned`] instead of rewalking the
     /// whole buffer (r04-W3): a 1 MiB IDR fed in 1316-byte datagrams used to be
     /// rescanned ~800 times. Each complete NAL is handed to
-    /// [`Self::process_nal`] as a slice of the buffer, so it is copied once
-    /// (the pre-fix code copied it into a temporary `Vec` first).
+    /// [`Self::process_nal`] as a slice of the buffer, so it is copied once, and
+    /// the open tail is compacted in place.
     fn drain_complete_nals(&mut self) -> AuResult<()> {
         if !self.primed {
             // Drop everything up to the first start code: leading junk, and the
@@ -338,10 +338,14 @@ impl AccessUnitSplitter {
         }
         // Take the buffer locally so the NAL slices can be borrowed while
         // `process_nal` mutates the rest of the splitter; the retained tail is
-        // appended back afterwards.
-        let buf = core::mem::take(&mut self.buf);
+        // compacted in place and the buffer put back, so a NAL that is still
+        // open is never copied by a push that completes nothing.
+        let mut buf = core::mem::take(&mut self.buf);
         let keep_from = self.scan(&buf);
-        self.buf.extend_from_slice(&buf[keep_from..]);
+        if keep_from > 0 {
+            buf.drain(..keep_from);
+        }
+        self.buf = buf;
         // `scanned` indexes the *pre-drain* buffer, so it must move down by the
         // same amount the front was trimmed — otherwise the next push resumes
         // past the retained bytes, skips their start codes, and merges NALs

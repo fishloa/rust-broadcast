@@ -49,14 +49,12 @@ pub(crate) fn current_pat(raw: &[u8]) -> Option<PatSection> {
 pub(crate) fn declared_pmt_pids(pat: &PatSection) -> impl Iterator<Item = Pid> + '_ {
     pat.entries.iter().filter_map(|entry| {
         let pid = entry.pid;
-        (entry.program_number != pat::PROGRAM_NUMBER_NIT && pid != pat::PID && pid != NULL_PID)
+        (entry.program_number != pat::PROGRAM_NUMBER_NIT
+            && pid != pat::PID
+            && pid != mpeg_ts::pid::well_known::NULL)
             .then_some(pid)
     })
 }
-
-/// The reserved null-packet PID (`0x1FFF`), which never carries a section
-/// (ISO/IEC 13818-1 §2.4.3.3).
-const NULL_PID: Pid = Pid::from_const(0x1FFF);
 
 /// A PMT section that passed the same gates as [`current_pat`]: typed-parseable,
 /// CRC-valid (ISO/IEC 13818-1 Annex B) and current (`current_next_indicator`
@@ -296,7 +294,10 @@ impl AccessUnitScanner {
             return;
         }
         let pusi = pkt.header.pusi;
-        let assembler = self.assemblers.entry(pid).or_default();
+        let assembler = self
+            .assemblers
+            .entry(pid)
+            .or_insert_with(|| PesAssembler::new(crate::PES_UNIT_BYTES));
         if let Some(pes_bytes) = assembler.feed(pusi, payload)
             && let Ok(pes) = mpeg_pes::PesPacket::parse(&pes_bytes)
         {

@@ -24,3 +24,10 @@
   streaming reassembly (chunk stream plus `StreamingFlvDemux`) must reproduce
   every line byte-for-byte, fed in 1-byte, 20-byte and 64 KiB chunks
   (`transmux/tests/it/rtmp_demux_baseline.rs`).
+
+## Publisher metadata message form (#4477)
+
+The data message of this capture (`@setDataFrame`, `onMetaData`, then an ECMA
+array of `duration`, `width`, `height`, ... with no wrapping object) is the
+reference for the RTMP publisher's metadata wire form; see
+`rtmp-runtime/tests/it/flv_tags.rs`.

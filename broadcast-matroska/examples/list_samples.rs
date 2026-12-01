@@ -8,9 +8,26 @@
 use std::fs::File;
 use std::process::ExitCode;
 
-use broadcast_matroska::Limits;
 use broadcast_matroska::driver::{DriverStep, FileReader};
 use broadcast_matroska::reader::Mode;
+use broadcast_matroska::{LimitValues, Limits};
+
+/// The caps this example reads under: its own choice, not a library default.
+fn limits() -> Limits {
+    Limits::new(LimitValues {
+        max_depth: 32,
+        max_element_bytes: 256 << 20,
+        max_children: 1_000_000,
+        max_master_bytes: 16 << 20,
+        max_tracks: 256,
+        max_lace_frames: 256,
+        max_cues: 1_000_000,
+        max_clusters: 1_000_000,
+        max_block_header_bytes: 64 << 10,
+        max_read_bytes: 1 << 20,
+        max_resync_bytes: 1 << 20,
+    })
+}
 
 fn main() -> ExitCode {
     let Some(path) = std::env::args().nth(1) else {
@@ -28,7 +45,7 @@ fn main() -> ExitCode {
 
 fn run(path: &str) -> Result<(), Box<dyn std::error::Error>> {
     let file = File::open(path)?;
-    let mut driver = FileReader::new(file, Mode::Strict, Limits::new())?;
+    let mut driver = FileReader::new(file, Mode::Strict, limits())?;
     let mut frame = Vec::new();
     let mut samples = 0u64;
     loop {

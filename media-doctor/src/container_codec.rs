@@ -69,12 +69,8 @@ use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig};
 use transmux::{CodecConfig, DemuxEvent, Sample, TrackSpec};
 
 use crate::report::{Finding, Location, Report, Severity};
+use broadcast_bitstream::nal::HevcNalUnitType;
 use broadcast_bitstream::nalu_ext::{AvcSpsCodecInfo, HevcNalUnitCodecInfo};
-
-/// H.265 `NAL_unit_type` for a sequence parameter set (ITU-T H.265 §7.3.1.2
-/// Table 7-1) — used to pick the SPS array out of `hvcC`'s `numOfArrays`
-/// loop (ISO/IEC 14496-15:2017 §8.3.3).
-const HEVC_NAL_SPS: u8 = 33;
 
 /// Run every ISOBMFF/CMAF codec-level check against a whole `bytes` image,
 /// appending findings to `report`.
@@ -448,7 +444,7 @@ fn check_hevc_track(
     let Some(info) = record
         .arrays
         .iter()
-        .find(|a| a.nal_unit_type == HEVC_NAL_SPS)
+        .find(|a| HevcNalUnitType::from_u8(a.nal_unit_type) == HevcNalUnitType::SpsNut)
         .and_then(|a| a.nalus.first())
         .and_then(|n| n.decode_sps().ok().flatten())
     else {

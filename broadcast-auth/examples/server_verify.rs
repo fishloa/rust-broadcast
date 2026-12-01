@@ -40,6 +40,7 @@ fn digest() -> Result<(), broadcast_auth::Error> {
             nonce_lifetime: Duration::from_secs(300),
             nc_capacity: 1024,
         },
+        jiff::Timestamp::now,
     )?;
     let challenge = verifier.challenge();
     println!("[digest] challenge: {challenge}");

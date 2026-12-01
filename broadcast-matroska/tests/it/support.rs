@@ -4,7 +4,7 @@
 
 use std::fs::File;
 
-use broadcast_matroska::Limits;
+use crate::caps::limits;
 use broadcast_matroska::driver::{DriverStep, FileReader, ForwardReader};
 use broadcast_matroska::reader::{BlockStep, Mode, Reader, SegmentInfo, Source, Step, TrackInfo};
 
@@ -117,12 +117,12 @@ pub fn collect(path: &str, driver: Driver) -> Collected {
     match driver {
         Driver::Seekable => {
             let file = File::open(fixture_path(path)).expect("fixture opens");
-            let mut reader = FileReader::new(file, Mode::Strict, Limits::new()).expect("driver");
+            let mut reader = FileReader::new(file, Mode::Strict, limits()).expect("driver");
             drive_collect(&mut reader).expect("read")
         }
         Driver::Forward => {
             let file = File::open(fixture_path(path)).expect("fixture opens");
-            let mut reader = ForwardReader::new(file, Mode::Strict, Limits::new());
+            let mut reader = ForwardReader::new(file, Mode::Strict, limits());
             drive_collect(&mut reader).expect("read")
         }
     }
@@ -380,12 +380,8 @@ impl<R: std::io::Seek> std::io::Seek for Chunked<R> {
 /// Read a byte buffer through the seekable driver with `chunk`-bounded reads.
 pub fn collect_bytes_seekable(bytes: &[u8], chunk: usize) -> Collected {
     let cursor = std::io::Cursor::new(bytes.to_vec());
-    let mut reader = FileReader::new(
-        Chunked::new(cursor, chunk.max(1)),
-        Mode::Strict,
-        Limits::new(),
-    )
-    .expect("driver");
+    let mut reader = FileReader::new(Chunked::new(cursor, chunk.max(1)), Mode::Strict, limits())
+        .expect("driver");
     drive_collect(&mut reader).expect("read")
 }
 
@@ -393,11 +389,7 @@ pub fn collect_bytes_seekable(bytes: &[u8], chunk: usize) -> Collected {
 /// reads.
 pub fn collect_bytes_forward(bytes: &[u8], chunk: usize) -> Collected {
     let cursor = std::io::Cursor::new(bytes.to_vec());
-    let mut reader = ForwardReader::new(
-        Chunked::new(cursor, chunk.max(1)),
-        Mode::Strict,
-        Limits::new(),
-    );
+    let mut reader = ForwardReader::new(Chunked::new(cursor, chunk.max(1)), Mode::Strict, limits());
     drive_collect(&mut reader).expect("read")
 }
 
@@ -418,7 +410,7 @@ impl<'a> Slice<'a> {
                     len: bytes.len() as u64,
                 },
                 Mode::Strict,
-                Limits::new(),
+                limits(),
             ),
             bytes,
         }
@@ -428,7 +420,7 @@ impl<'a> Slice<'a> {
     #[must_use]
     pub fn forward(bytes: &'a [u8]) -> Self {
         Self {
-            reader: Reader::new(Source::ForwardOnly, Mode::Strict, Limits::new()),
+            reader: Reader::new(Source::ForwardOnly, Mode::Strict, limits()),
             bytes,
         }
     }

@@ -220,7 +220,12 @@ fn rewrite_fragmented(data: &[u8], run: &Run) -> Option<Vec<u8>> {
     // A fragmented writer writes only the samples it is pushed, and a fragment
     // without a `tfdt` continues the previous fragment's timeline, so those
     // samples cannot be moved into a fragment without changing what is read.
-    if run.plan.tracks().iter().any(|track| track.tables.sample_count > 0) {
+    if run
+        .plan
+        .tracks()
+        .iter()
+        .any(|track| track.tables.sample_count > 0)
+    {
         return None;
     }
     let plan = typed_plan(run)?;

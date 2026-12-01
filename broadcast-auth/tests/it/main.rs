@@ -9,6 +9,7 @@ mod golden_wire;
 mod http_auth_rfc7616;
 mod hygiene;
 mod limits;
+mod no_clock_guard;
 mod signed_url_expiry;
 mod signed_url_kid;
 mod support;

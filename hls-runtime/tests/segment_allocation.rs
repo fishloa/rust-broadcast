@@ -79,6 +79,8 @@ fn demuxing_a_segment_allocates_nothing_near_its_length() {
         Url::parse(PLAYLIST_URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
+        broadcast_hls::limits::Limits::default(),
+        bounds(),
     ));
     COUNTER.set_armed(false);
     let _ = drain(&mut client);
@@ -112,4 +114,20 @@ fn demuxing_a_segment_allocates_nothing_near_its_length() {
         largest < combined / MAX_ALLOCATION_DIVISOR,
         "one allocation of {largest} bytes for a {combined}-byte init+segment"
     );
+}
+
+fn bounds() -> hls_runtime::client::ClientBounds {
+    use core::num::{NonZeroU32, NonZeroUsize};
+    const BYTES_64_MIB: usize = 64 * 1024 * 1024;
+    hls_runtime::client::ClientBounds {
+        max_pending_keyed_bytes: BYTES_64_MIB,
+        max_pending_demux_bytes: BYTES_64_MIB,
+        max_pending_errors: 256,
+        max_init_slots: 64,
+        max_init_bytes: BYTES_64_MIB,
+        max_reported_diagnostics: 4096,
+        max_reload_wait: core::time::Duration::from_secs(60),
+        reload_divisor: NonZeroU32::new(2).expect("non-zero"),
+        demux_feed_bytes: NonZeroUsize::new(64 * 1024).expect("non-zero"),
+    }
 }

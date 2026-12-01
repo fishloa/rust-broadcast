@@ -76,19 +76,15 @@ fn the_metadata_message_is_the_publishers_data_message_without_a_duration() {
     let [
         Amf0Value::String(set),
         Amf0Value::String(handler),
-        Amf0Value::Object(pairs),
+        Amf0Value::EcmaArray(properties),
     ] = values.as_slice()
     else {
-        panic!("not @setDataFrame, onMetaData, object: {values:?}");
+        panic!("not @setDataFrame, onMetaData, array: {values:?}");
     };
     assert_eq!(
         (set.as_str(), handler.as_str()),
         ("@setDataFrame", "onMetaData")
     );
-    let [(key, Amf0Value::EcmaArray(properties))] = pairs.as_slice() else {
-        panic!("the object is not one onMetaData property array: {pairs:?}");
-    };
-    assert_eq!(key, "onMetaData");
     let names: Vec<&str> = properties.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(
         names,
@@ -134,12 +130,9 @@ fn both_metadata_forms_state_the_same_properties() {
         "stripping @setDataFrame leaves the file form's handler name first"
     );
     let publish_values = amf0_parse_values(&publish).expect("parses");
-    let Some(Amf0Value::Object(pairs)) = publish_values.last() else {
-        panic!("no object in {publish_values:?}");
-    };
     assert_eq!(
-        Some(Amf0Value::EcmaArray(script_properties(&file))),
-        pairs.first().map(|(_, value)| value.clone())
+        publish_values.last(),
+        Some(&Amf0Value::EcmaArray(script_properties(&file)))
     );
 }
 

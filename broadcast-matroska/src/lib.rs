@@ -85,5 +85,5 @@ pub mod writer;
 
 pub use ebml::{ElementHeader, ElementId, VintSize};
 pub use error::{Error, Result};
-pub use limits::Limits;
+pub use limits::{LimitValues, Limits};
 pub use matroska::Element;

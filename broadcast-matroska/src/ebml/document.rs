@@ -115,12 +115,11 @@ impl EbmlHeaderChild<'_> {
     }
 }
 
-impl<'a> Parse<'a> for EbmlHeaderChild<'a> {
-    type Error = Error;
-
-    fn parse(bytes: &'a [u8]) -> Result<Self> {
+impl<'a> EbmlHeaderChild<'a> {
+    /// Parse one header child, its nested extensions bounded by `limits`.
+    pub fn parse_with(bytes: &'a [u8], limits: &Limits) -> Result<Self> {
         let (header, payload, _) = ElementHeader::split(bytes)?;
-        parse_child(header, payload, 1)
+        parse_child(header, payload, limits, 1)
     }
 }
 
@@ -188,11 +187,10 @@ impl<'a> DocTypeExtension<'a> {
     }
 }
 
-impl<'a> Parse<'a> for DocTypeExtension<'a> {
-    type Error = Error;
-
-    fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let (header, children, _) = parse_master(bytes, DOC_TYPE_EXTENSION_ID)?;
+impl<'a> DocTypeExtension<'a> {
+    /// Parse one `DocTypeExtension`, bounded by `limits`.
+    pub fn parse_with(bytes: &'a [u8], limits: &Limits) -> Result<Self> {
+        let (header, children, _) = parse_master(bytes, DOC_TYPE_EXTENSION_ID, limits)?;
         Ok(Self::from_parts(header, children))
     }
 }
@@ -292,11 +290,10 @@ impl<'a> EbmlHeader<'a> {
     }
 }
 
-impl<'a> Parse<'a> for EbmlHeader<'a> {
-    type Error = Error;
-
-    fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let (header, children, _) = parse_master(bytes, EBML_ID)?;
+impl<'a> EbmlHeader<'a> {
+    /// Parse the EBML header at the front of `bytes`, bounded by `limits`.
+    pub fn parse_with(bytes: &'a [u8], limits: &Limits) -> Result<Self> {
+        let (header, children, _) = parse_master(bytes, EBML_ID, limits)?;
         Ok(Self::from_parts(header, children))
     }
 }
@@ -318,6 +315,7 @@ impl Serialize for EbmlHeader<'_> {
 fn parse_child<'a>(
     header: ElementHeader,
     payload: &'a [u8],
+    limits: &Limits,
     depth: u32,
 ) -> Result<EbmlHeaderChild<'a>> {
     let result = match header.id().value() {
@@ -342,7 +340,7 @@ fn parse_child<'a>(
             Unsigned::parse(payload)?,
         )),
         DOC_TYPE_EXTENSION_ID => {
-            let children = parse_children(payload, &Limits::new(), depth + 1)?;
+            let children = parse_children(payload, limits, depth + 1)?;
             EbmlHeaderChild::Extension(DocTypeExtension::from_parts(header, children))
         }
         CRC32_ID => EbmlHeaderChild::Crc32(Crc32::from_payload(header, payload)?),
@@ -356,6 +354,7 @@ fn parse_child<'a>(
 fn parse_master<'a>(
     bytes: &'a [u8],
     expected_id: u32,
+    limits: &Limits,
 ) -> Result<(ElementHeader, Vec<EbmlHeaderChild<'a>>, usize)> {
     let (header, payload, used) = ElementHeader::split(bytes)?;
     if header.id().value() != expected_id {
@@ -364,7 +363,7 @@ fn parse_master<'a>(
             found: header.id().value(),
         });
     }
-    let children = parse_children(payload, &Limits::new(), 1)?;
+    let children = parse_children(payload, limits, 1)?;
     Ok((header, children, used))
 }
 
@@ -375,21 +374,28 @@ fn parse_children<'a>(
     depth: u32,
 ) -> Result<Vec<EbmlHeaderChild<'a>>> {
     if depth > limits.max_depth() {
-        return Err(Error::LimitExceeded {
-            limit: "max_depth",
+        return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
+            what: "max_depth",
+            limit: u64::from(limits.max_depth()),
             value: u64::from(depth),
-        });
+        }));
     }
     let mut children = Vec::new();
     let mut iterator = ElementIter::new(payload, *limits);
     while let Some(element) = iterator.next_element() {
         let element = element?;
-        children.push(parse_child(element.header(), element.data(), depth)?);
+        children.push(parse_child(
+            element.header(),
+            element.data(),
+            limits,
+            depth,
+        )?);
         if children.len() > limits.max_children() as usize {
-            return Err(Error::LimitExceeded {
-                limit: "max_children",
+            return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
+                what: "max_children",
+                limit: u64::from(limits.max_children()),
                 value: children.len() as u64,
-            });
+            }));
         }
     }
     Ok(children)
@@ -420,7 +426,10 @@ fn write_master<T: Serialize<Error = Error>>(
 
 /// Read the EBML header that starts `bytes`, returning it and the octets
 /// consumed.
-pub fn parse_document_start(bytes: &[u8]) -> Result<(EbmlHeader<'_>, usize)> {
+pub fn parse_document_start<'a>(
+    bytes: &'a [u8],
+    limits: &Limits,
+) -> Result<(EbmlHeader<'a>, usize)> {
     let (header, payload, used) = ElementHeader::split(bytes)?;
     if header.id().value() != EBML_ID {
         return Err(Error::UnexpectedElement {
@@ -428,6 +437,6 @@ pub fn parse_document_start(bytes: &[u8]) -> Result<(EbmlHeader<'_>, usize)> {
             found: header.id().value(),
         });
     }
-    let children = parse_children(payload, &Limits::new(), 1)?;
+    let children = parse_children(payload, limits, 1)?;
     Ok((EbmlHeader::from_parts(header, children), used))
 }

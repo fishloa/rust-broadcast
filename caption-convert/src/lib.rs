@@ -85,7 +85,6 @@ pub use writer::{
     cue_block, format_timestamp, write_document, write_mapped_document, write_segment,
 };
 
-#[cfg(any(feature = "cc-data", feature = "teletext"))]
 pub use cue::Cue;
 #[cfg(any(feature = "cc-data", feature = "teletext"))]
 pub use cue::OpenCue;

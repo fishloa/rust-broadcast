@@ -13,16 +13,31 @@ use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::process::ExitCode;
 
-use broadcast_core::Parse;
-
-use broadcast_matroska::Limits;
 use broadcast_matroska::ebml::ElementHeader;
 use broadcast_matroska::ebml::document::EbmlHeader;
 use broadcast_matroska::matroska::ids;
 use broadcast_matroska::reader::MAX_ELEMENT_HEADER_BYTES;
+use broadcast_matroska::{LimitValues, Limits};
 
 /// Room for one EBML element header (RFC 8794 §5, §6.1).
 const HEADER_BYTES: usize = MAX_ELEMENT_HEADER_BYTES as usize;
+
+/// The caps this example reads under: its own choice, not a library default.
+fn limits() -> Limits {
+    Limits::new(LimitValues {
+        max_depth: 32,
+        max_element_bytes: 256 << 20,
+        max_children: 1_000_000,
+        max_master_bytes: 16 << 20,
+        max_tracks: 256,
+        max_lace_frames: 256,
+        max_cues: 1_000_000,
+        max_clusters: 1_000_000,
+        max_block_header_bytes: 64 << 10,
+        max_read_bytes: 1 << 20,
+        max_resync_bytes: 1 << 20,
+    })
+}
 
 fn main() -> ExitCode {
     let Some(path) = std::env::args().nth(1) else {
@@ -100,7 +115,7 @@ impl Walker {
 fn run(path: &str) -> Result<(), Box<dyn std::error::Error>> {
     let file = File::open(path)?;
     let len = file.metadata()?.len();
-    let limits = Limits::new();
+    let limits = limits();
     let mut walker = Walker {
         file: BufReader::new(file),
         len,
@@ -114,7 +129,7 @@ fn run(path: &str) -> Result<(), Box<dyn std::error::Error>> {
     let mut header_bytes = vec![0u8; usize::try_from(header_len(used, ebml_len)).unwrap_or(0)];
     walker.file.seek(SeekFrom::Start(0))?;
     walker.file.read_exact(&mut header_bytes)?;
-    let document_header = EbmlHeader::parse(&header_bytes)?;
+    let document_header = EbmlHeader::parse_with(&header_bytes, &limits)?;
     println!(
         "EBML doc_type={:?} version={} read_version={}",
         document_header.doc_type(),
