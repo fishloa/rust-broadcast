@@ -159,7 +159,7 @@ paths; every one of them is private-only now.
 | DASH-IF IOP Part 10 | Events and timed metadata | V5.0.0 (2023-01) | `isobmff` | Reference | `private/specs-verified/mpeg/mp4-emsg/emsg.md` | |
 | DASH-IF CPIX | Content protection information exchange | 2.3 | — | Not implemented | `cpix/docs/` | Docs-only directory. |
 | Apple HLS SAMPLE-AES | MPEG-2 stream encryption for HLS | version unverified | `transmux`, `broadcast-hls` | Partial | `private/specs-verified/mpeg/transmux/drm/hls-sample-aes.md` | |
-| AOMedia AV1-ISOBMFF, WebM VP9-ISOBMFF, Opus/FLAC-in-ISOBMFF | Codec bindings in ISOBMFF | as published (free) | `transmux` | Partial | `private/specs-verified/mpeg/transmux/codec/` | Sample entries and config records only. |
+| AOMedia AV1-ISOBMFF, VP Codec ISO Media File Format Binding (VP8, VP9), Opus/FLAC-in-ISOBMFF | Codec bindings in ISOBMFF | as published (free) | `transmux` | Partial | `private/specs-verified/mpeg/transmux/codec/` | Sample entries and config records only. |
 
 ## Chinese broadcast and AVS standards
 
