@@ -525,7 +525,7 @@ pub const ALIGN_HELD_SAMPLES: usize = 256;
 /// before they became the caller's, and no total across PIDs.
 #[must_use]
 pub const fn ts_limits() -> transmux::TsDemuxLimits {
-    transmux::TsDemuxLimits::new(None, 4 << 20, usize::MAX, 4 << 20)
+    transmux::TsDemuxLimits::new(core::num::NonZeroUsize::MAX, 4 << 20, usize::MAX, 4 << 20)
 }
 
 /// The Program Stream bounds the test suites run with: the `transmux` CLI's
@@ -1295,8 +1295,8 @@ pub fn media_from_matroska_with_policy(
 ) -> Result<Collected, transmux::Error> {
     use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
     let total_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    let config =
-        MatroskaDemuxConfig::new(matroska_limits(), 64 << 20).with_total_len(Some(total_len));
+    let config = MatroskaDemuxConfig::new(matroska_limits(), 64 << 20, 64 << 20)
+        .with_total_len(Some(total_len));
     let mut demux = match mode {
         CollectMode::Seekable => MatroskaDemux::seekable(config),
         CollectMode::Sequential { .. } => MatroskaDemux::sequential(config),

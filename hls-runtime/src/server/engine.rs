@@ -918,7 +918,7 @@ fn fmp4_video_rate(segment: &[u8], video_track_id: TrackId, timescale: Timescale
 fn ts_video_rate(segment: &[u8]) -> Option<u32> {
     let whole = segment.len();
     let mut demux = transmux::StreamingTsDemux::new(transmux::TsDemuxLimits::new(
-        core::num::NonZeroUsize::new(whole),
+        core::num::NonZeroUsize::new(whole).unwrap_or(core::num::NonZeroUsize::MIN),
         whole,
         whole,
         whole,

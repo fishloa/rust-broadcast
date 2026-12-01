@@ -2,7 +2,7 @@
 //! hand-damaged fragments.
 
 use isobmff::piff::PIFF_SAMPLE_ENCRYPTION_UUID;
-use transmux::smooth_fragment::{FragmentState, fragment_state, fragment_track_id};
+use isobmff::smooth::{FragmentState, fragment_state, fragment_track_id};
 
 fn fragment_looks_encrypted(bytes: &[u8]) -> bool {
     fragment_state(bytes) != FragmentState::Clear
@@ -160,7 +160,7 @@ fn discover_moof_track_id_recovers_real_fixture_track_ids() {
         let fragment = test_fixtures::read(rel);
         assert_eq!(
             fragment_track_id(&fragment).unwrap(),
-            transmux::TrackId::new(1),
+            isobmff::TrackId::new(1),
             "{rel}"
         );
     }
@@ -170,11 +170,11 @@ fn discover_moof_track_id_recovers_real_fixture_track_ids() {
 fn discover_moof_track_id_errors_not_panics_on_garbage() {
     assert!(matches!(
         fragment_track_id(b"not a fragment at all"),
-        Err(transmux::error::Error::BufferTooShort(..))
+        Err(isobmff::Error::BufferTooShort(..))
     ));
     assert!(matches!(
         fragment_track_id(&[]),
-        Err(transmux::error::Error::UnexpectedBox { .. })
+        Err(isobmff::Error::UnexpectedBox { .. })
     ));
 }
 

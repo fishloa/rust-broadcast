@@ -1,5 +1,5 @@
+use isobmff::smooth::{FragmentState, fragment_state};
 use smooth_runtime::{Output, SmoothClientConfig, SmoothError};
-use transmux::smooth_fragment::{FragmentState, fragment_state};
 
 use crate::common::{Host, Reply, fixture, is_ended, is_fatal};
 

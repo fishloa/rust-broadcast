@@ -9,8 +9,7 @@
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 
-use broadcast_common::{Stage, Timestamp};
-use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
+use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig};
 
 use crate::container_codec::ContainerCodecChecker;
 use crate::report::Report;
@@ -29,35 +28,21 @@ pub fn check_mp4_file(
     let mut demux = Mp4Demux::seekable(config);
     let mut checker = ContainerCodecChecker::new();
     let mut moov: Option<Vec<u8>> = None;
-    loop {
-        let demand = demux.demand();
-        let Some(offset) = demand.offset else {
-            break;
-        };
-        let bytes = read_range(file, offset, demand.want_bytes)?;
-        if moov.is_none() && is_moov_box(&bytes) {
-            moov = Some(bytes.clone());
-        }
-        if demux
-            .feed(
-                Mp4Input::At {
-                    offset,
-                    bytes: bytes.into(),
-                },
-                Timestamp::ZERO,
-            )
-            .is_err()
-        {
-            break;
-        }
-        while let Some(event) = demux.poll() {
+    let verdict = transmux::mp4_demux::drive(
+        &mut demux,
+        |offset, want| {
+            let bytes = read_range(file, offset, want)?;
+            if moov.is_none() && is_moov_box(&bytes) {
+                moov = Some(bytes.clone());
+            }
+            Ok::<_, io::Error>(bytes.into())
+        },
+        |_, event| {
             checker.event(&event, report);
-        }
-    }
-    let _ = demux.finish();
-    while let Some(event) = demux.poll() {
-        checker.event(&event, report);
-    }
+            Ok(())
+        },
+    )?;
+    drop(verdict);
     if let Some(moov) = moov {
         checker.sample_entries(&moov, report);
     }

@@ -12,9 +12,9 @@
 
 use broadcast_common::stage::Timestamp;
 use broadcast_smooth::SmoothManifest;
+use isobmff::smooth::fragment_track_id;
 use smooth_runtime::{Action, SmoothClient, SmoothClientConfig};
 use transmux::pipeline::build_init_segment;
-use transmux::smooth_fragment::fragment_track_id;
 use transmux::{Sample, SmoothPackager, track_spec_from_quality_level};
 use url::Url;
 
@@ -79,7 +79,11 @@ fn large_fragment(manifest: &SmoothManifest) -> (Vec<u8>, Vec<u8>) {
     let index = manifest.streams[0].clone();
     let quality = index.qualities[0].clone();
     let fixture = test_fixtures::read(&format!("smooth/av/{FIRST_VIDEO}"));
-    let local = fragment_track_id(&fixture).expect("the fixture fragment names a track");
+    let local = transmux::TrackId::new(
+        fragment_track_id(&fixture)
+            .expect("the fixture fragment names a track")
+            .value(),
+    );
     let mut spec =
         track_spec_from_quality_level(local, manifest.timescale, index.stream_type, &quality)
             .expect("the quality level describes a track");

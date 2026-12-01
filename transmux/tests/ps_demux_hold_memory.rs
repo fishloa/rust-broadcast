@@ -113,8 +113,13 @@ impl Seen {
 
 /// Feed every pack `next` yields, draining as it goes, and return what was
 /// seen and the peak live bytes of this thread.
-fn run(mut next: impl FnMut() -> Option<Vec<u8>>) -> (Seen, usize) {
-    let mut demux = StreamingPsDemux::new(limits());
+fn run(next: impl FnMut() -> Option<Vec<u8>>) -> (Seen, usize) {
+    run_with(limits(), next)
+}
+
+/// [`run`] under the caller's `limits`.
+fn run_with(limits: PsDemuxLimits, mut next: impl FnMut() -> Option<Vec<u8>>) -> (Seen, usize) {
+    let mut demux = StreamingPsDemux::new(limits);
     let mut seen = Seen::default();
     ThreadCapped::<BUDGET>::reset_peak();
     let base = ThreadCapped::<BUDGET>::live();
@@ -241,4 +246,27 @@ fn an_ac3_substream_without_a_syncframe_is_dropped_at_the_probe_bound() {
     assert_eq!(seen.tracks, 0);
     assert_eq!(seen.dropped_tracks, 1, "the substream is reported dropped");
     assert!(peak < 4 * PROBE + 4 * PES_PAYLOAD, "peak {peak} bytes");
+}
+
+/// #4349: H.264 elementary-stream junk before the first start code was held by
+/// the demuxer's own scan buffer and again by the splitter; now only the
+/// splitter holds it.
+#[test]
+fn junk_before_the_first_h264_start_code_is_held_once() {
+    const JUNK: usize = 6 << 20;
+    const WIDE_UNIT: usize = 8 << 20;
+    let wide = PsDemuxLimits::new(PROBE, HELD_SAMPLES, HELD_BYTES, WIDE_UNIT, PsLimits::new());
+    let mut fed = 0usize;
+    let mut pts = 0u64;
+    let (_, peak) = run_with(wide, || {
+        (fed < JUNK).then(|| {
+            fed += PES_PAYLOAD;
+            pts += 3_600;
+            pack(0xE0, pts, &[0xAA; PES_PAYLOAD])
+        })
+    });
+    assert!(
+        peak < JUNK + JUNK / 2,
+        "peak {peak} bytes for {JUNK} bytes of junk"
+    );
 }

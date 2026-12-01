@@ -69,7 +69,7 @@ let mut cursor = trunk.subscribe(); // live tail: reads what is published from n
 let ts = std::fs::read("../fixtures/ts/h264-aac.ts").unwrap();
 // The caller's bounds: no PES ceiling, 4 MiB of probe backlog per PID,
 // 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed.
-let limits = transmux::TsDemuxLimits::new(None, 4 << 20, 64 << 20, 4 << 20);
+let limits = transmux::TsDemuxLimits::new(core::num::NonZeroUsize::MAX, 4 << 20, 64 << 20, 4 << 20);
 let mut demux = StreamingTsDemux::new(limits);
 for chunk in ts.chunks(188 * 64) {
     demux.feed(chunk);

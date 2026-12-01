@@ -1494,6 +1494,91 @@ pub fn caption_cc_data(
     out
 }
 
+// ── Parameter-set validation ─────────────────────────────────────────────────
+
+/// HEVC `VPS_NUT` `nal_unit_type` — ITU-T H.265 Table 7-1.
+pub const HEVC_VPS_NUT: u8 = 32;
+/// HEVC `SPS_NUT` `nal_unit_type` — ITU-T H.265 Table 7-1.
+pub const HEVC_SPS_NUT: u8 = 33;
+/// HEVC `PPS_NUT` `nal_unit_type` — ITU-T H.265 Table 7-1.
+pub const HEVC_PPS_NUT: u8 = 34;
+
+/// Largest parameter-set NAL a decoder configuration record can carry: the
+/// per-NAL length field is `unsigned int(16)` in both
+/// `AVCDecoderConfigurationRecord` (`sequenceParameterSetLength` /
+/// `pictureParameterSetLength`, ISO/IEC 14496-15:2017 §5.3.3.1.2) and
+/// `HEVCDecoderConfigurationRecord` (`nalUnitLength`, §8.3.3.1.2). A longer
+/// "parameter set" cannot be serialized into an `avcC`/`hvcC`.
+pub const MAX_PARAMETER_SET_LEN: usize = u16::MAX as usize;
+/// `forbidden_zero_bit` of the first NAL-header byte, H.264 §7.3.1 and H.265
+/// §7.3.1.2 — must be 0 in a conforming NAL unit.
+const NAL_FORBIDDEN_BIT_MASK: u8 = 0x80;
+/// H.265 NAL header byte 1 low 3 bits: `nuh_temporal_id_plus1`, which shall
+/// not be 0 (ITU-T H.265 §7.4.2.2).
+#[cfg(feature = "hevc")]
+const HEVC_TEMPORAL_ID_PLUS1_MASK: u8 = 0x07;
+/// Shortest AVC NAL that can carry a body: the 1-byte NAL header plus at
+/// least one body byte.
+#[cfg(feature = "h264")]
+const AVC_NAL_MIN_LEN: usize = AVC_NAL_HEADER_LEN + 1;
+/// Shortest HEVC NAL that can carry a parameter set: the 2-byte NAL header
+/// plus at least one body byte.
+#[cfg(feature = "hevc")]
+const HEVC_NAL_MIN_LEN: usize = HEVC_NAL_HEADER_LEN + 1;
+
+/// Whether `nal` (a whole NAL unit including its header, as yielded by
+/// `iter_annexb_nals`) is a parameter set (AVC SPS/PPS; HEVC VPS/SPS/PPS, by
+/// its own `nal_unit_type`) that a decoder configuration may be built from.
+///
+/// Damaged input regularly yields a NAL whose first byte *looks like* an
+/// SPS/PPS header but whose body is garbage that runs to the end of the access
+/// unit (an 85 704-byte "SPS" was observed). Such a set must not become a
+/// track's config: it can overflow the record's `u16` length field, so the
+/// resulting `avcC`/`hvcC` could not be serialized at all. A valid set is
+///
+/// * non-empty and no longer than [`MAX_PARAMETER_SET_LEN`];
+/// * a parameter-set `nal_unit_type` with a clear `forbidden_zero_bit` (and,
+///   for HEVC, a non-zero `nuh_temporal_id_plus1`);
+/// * terminated by an RBSP stop bit — the last byte of any NAL is non-zero
+///   (H.264 §7.4.1.1 / H.265 §7.4.2: `trailing_zero_8bits` are not part of
+///   the NAL unit); and
+/// * for an SPS, one the SPS decoder parses to non-zero geometry.
+///
+/// Only [`NalCodec::Avc`] and [`NalCodec::Hevc`] have parameter-set records;
+/// any other codec, and any other `nal_unit_type`, yields `false`.
+pub fn parameter_set_is_valid(codec: NalCodec, nal: &[u8]) -> bool {
+    let (Some(&first), Some(&last)) = (nal.first(), nal.last()) else {
+        return false;
+    };
+    if nal.len() > MAX_PARAMETER_SET_LEN || last == 0 || first & NAL_FORBIDDEN_BIT_MASK != 0 {
+        return false;
+    }
+    match codec {
+        #[cfg(feature = "h264")]
+        NalCodec::Avc => {
+            let nal_type = first & NAL_TYPE_MASK;
+            if !matches!(nal_type, AVC_NAL_SPS | AVC_NAL_PPS) || nal.len() < AVC_NAL_MIN_LEN {
+                return false;
+            }
+            nal_type != AVC_NAL_SPS
+                || crate::sps::decode_avc_sps(nal).is_ok_and(|i| i.width() > 0 && i.height() > 0)
+        }
+        #[cfg(feature = "hevc")]
+        NalCodec::Hevc => {
+            let nal_type = nal_unit_type(NalCodec::Hevc, nal);
+            if !matches!(nal_type, Some(HEVC_VPS_NUT | HEVC_SPS_NUT | HEVC_PPS_NUT))
+                || nal.len() < HEVC_NAL_MIN_LEN
+                || nal[1] & HEVC_TEMPORAL_ID_PLUS1_MASK == 0
+            {
+                return false;
+            }
+            nal_type != Some(HEVC_SPS_NUT)
+                || crate::sps::decode_hevc_sps(nal).is_ok_and(|i| i.width() > 0 && i.height() > 0)
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2098,5 +2183,193 @@ mod tests {
             assert_eq!(ty.to_string(), ty.name());
         }
         assert_eq!(AvcNalUnitType::from_u8(31), AvcNalUnitType::Reserved(31));
+    }
+
+    #[cfg(all(feature = "h264", feature = "hevc"))]
+    mod parameter_sets {
+        use super::super::*;
+
+        /// Verbatim H.264 High SPS NAL from a real stream (see `sps.rs` tests).
+        const REAL_AVC_SPS: &[u8] = &[
+            0x67, 0x64, 0x00, 0x0D, 0xAC, 0xD9, 0x41, 0x41, 0xFB, 0x01, 0x10, 0x00, 0x00, 0x03,
+            0x00, 0x10, 0x00, 0x00, 0x03, 0x03, 0x20, 0xF1, 0x42, 0x99, 0x60,
+        ];
+        const REAL_HEVC_SPS: &[u8] = &test_fixtures::vectors::HEVC_MAIN_SPS_320X240;
+
+        #[test]
+        fn real_parameter_sets_are_valid() {
+            assert!(parameter_set_is_valid(NalCodec::Avc, REAL_AVC_SPS));
+            assert!(parameter_set_is_valid(
+                NalCodec::Avc,
+                &[0x68, 0xCE, 0x3C, 0x80]
+            ));
+            assert!(parameter_set_is_valid(NalCodec::Hevc, REAL_HEVC_SPS));
+            assert!(parameter_set_is_valid(NalCodec::Hevc, &[0x40, 0x01, 0x0C]));
+            assert!(parameter_set_is_valid(NalCodec::Hevc, &[0x44, 0x01, 0xC1]));
+        }
+
+        /// The #1171 shape: a plausible SPS header followed by a body longer than
+        /// the `u16` record length field. Rejected even if it parsed.
+        #[test]
+        fn oversized_parameter_set_is_invalid() {
+            for (codec, good) in [
+                (NalCodec::Avc, REAL_AVC_SPS),
+                (NalCodec::Hevc, REAL_HEVC_SPS),
+            ] {
+                let mut big = good.to_vec();
+                big.resize(MAX_PARAMETER_SET_LEN + 1, 0x55);
+                assert!(!parameter_set_is_valid(codec, &big));
+                assert!(!parameter_set_is_valid(
+                    NalCodec::Avc,
+                    &[&[0x68u8][..], &[0x55; MAX_PARAMETER_SET_LEN][..]].concat()
+                ));
+            }
+            // 85 704 bytes, the length observed in the report.
+            let mut garbage = alloc::vec![0x67u8];
+            garbage.resize(85_704, 0xA5);
+            assert!(!parameter_set_is_valid(NalCodec::Avc, &garbage));
+        }
+
+        #[test]
+        fn empty_wrong_type_and_bad_header_are_invalid() {
+            for codec in [NalCodec::Avc, NalCodec::Hevc] {
+                assert!(!parameter_set_is_valid(codec, &[]));
+            }
+            // a slice, or another codec's parameter set, is not one here
+            assert!(!parameter_set_is_valid(NalCodec::Avc, &[0x65, 0x88, 0x84]));
+            assert!(!parameter_set_is_valid(NalCodec::Hevc, &[0x26, 0x01, 0xAF]));
+            assert!(!parameter_set_is_valid(NalCodec::Avc, REAL_HEVC_SPS));
+            assert!(!parameter_set_is_valid(NalCodec::Hevc, REAL_AVC_SPS));
+            // forbidden_zero_bit set
+            let mut bad = REAL_AVC_SPS.to_vec();
+            bad[0] |= 0x80;
+            assert!(!parameter_set_is_valid(NalCodec::Avc, &bad));
+            // nuh_temporal_id_plus1 == 0
+            let mut bad = REAL_HEVC_SPS.to_vec();
+            bad[1] &= !0x07;
+            assert!(!parameter_set_is_valid(NalCodec::Hevc, &bad));
+            // trailing zero byte: no RBSP stop bit
+            let mut bad = REAL_AVC_SPS.to_vec();
+            *bad.last_mut().unwrap() = 0;
+            assert!(!parameter_set_is_valid(NalCodec::Avc, &bad));
+            // VVC has no parameter-set record here
+            assert!(!parameter_set_is_valid(NalCodec::Vvc, REAL_AVC_SPS));
+        }
+
+        /// Right header, but the body is not a decodable SPS.
+        #[test]
+        fn unparseable_sps_is_invalid() {
+            assert!(!parameter_set_is_valid(
+                NalCodec::Avc,
+                &[0x67, 0x42, 0x00, 0x1E, 0xAB, 0x40]
+            ));
+            let truncated = &REAL_HEVC_SPS[..8];
+            assert!(!parameter_set_is_valid(NalCodec::Hevc, truncated));
+        }
+
+        #[test]
+        fn parameter_set_length_boundaries_are_inclusive_and_reject_a_bare_header() {
+            // Exactly the maximum record length, non-zero stop bit: accepted.
+            let max_pps = [&[0x68u8][..], &[0x55; MAX_PARAMETER_SET_LEN - 1][..]].concat();
+            assert_eq!(max_pps.len(), MAX_PARAMETER_SET_LEN);
+            assert!(parameter_set_is_valid(NalCodec::Avc, &max_pps));
+            // A 1-byte "PPS" has no body: rejected.
+            assert!(!parameter_set_is_valid(NalCodec::Avc, &[0x68]));
+            // The smallest real PPS (2 bytes) is accepted; a zero trailing byte is not.
+            assert!(parameter_set_is_valid(NalCodec::Avc, &[0x68, 0x01]));
+            assert!(!parameter_set_is_valid(NalCodec::Avc, &[0x68, 0x00]));
+        }
+
+        /// A Baseline-profile H.264 SPS whose 16x16 picture is cropped by
+        /// `(left, right, top, bottom)` chroma-sample offsets.
+        fn avc_sps_with_crop(crop: (u64, u64, u64, u64)) -> Vec<u8> {
+            let (left, right, top, bottom) = crop;
+            let mut nal = alloc::vec![0x67u8, 66, 0x00, 30];
+            let mut s = test_fixtures::bits::BitWriter::new();
+            s.ue(0); // seq_parameter_set_id
+            s.ue(0); // log2_max_frame_num_minus4
+            s.ue(2); // pic_order_cnt_type
+            s.ue(1); // max_num_ref_frames
+            s.bit(false); // gaps_in_frame_num_value_allowed_flag
+            s.ue(0); // pic_width_in_mbs_minus1 -> 16
+            s.ue(0); // pic_height_in_map_units_minus1 -> 16
+            s.bit(true); // frame_mbs_only_flag
+            s.bit(true); // direct_8x8_inference_flag
+            s.bit(true); // frame_cropping_flag
+            s.ue(left);
+            s.ue(right);
+            s.ue(top);
+            s.ue(bottom);
+            s.bit(false); // vui_parameters_present_flag
+            s.bit(true); // rbsp_stop_one_bit
+            nal.extend_from_slice(&crate::rbsp::escape(&s.finish()));
+            nal
+        }
+
+        /// A 4:2:0 HEVC SPS whose 16x16 picture is cropped by
+        /// `(left, right, top, bottom)` chroma-sample offsets.
+        fn hevc_sps_with_conformance_window(window: (u64, u64, u64, u64)) -> Vec<u8> {
+            let (left, right, top, bottom) = window;
+            let mut nal = alloc::vec![0x42u8, 0x01];
+            let mut s = test_fixtures::bits::BitWriter::new();
+            s.u(4, 0); // sps_video_parameter_set_id
+            s.u(3, 0); // sps_max_sub_layers_minus1
+            s.bit(true); // sps_temporal_id_nesting_flag
+            s.u(2, 0); // general_profile_space
+            s.bit(false); // general_tier_flag
+            s.u(5, 1); // general_profile_idc
+            s.u(32, 0); // general_profile_compatibility_flags
+            s.u(48, 0); // general_constraint_indicator_flags
+            s.u(8, 93); // general_level_idc
+            s.ue(0); // sps_seq_parameter_set_id
+            s.ue(1); // chroma_format_idc
+            s.ue(16); // pic_width_in_luma_samples
+            s.ue(16); // pic_height_in_luma_samples
+            s.bit(true); // conformance_window_flag
+            s.ue(left);
+            s.ue(right);
+            s.ue(top);
+            s.ue(bottom);
+            s.ue(0); // bit_depth_luma_minus8
+            s.ue(0); // bit_depth_chroma_minus8
+            s.ue(3); // log2_max_pic_order_cnt_lsb_minus4
+            s.bit(false); // sps_sub_layer_ordering_info_present_flag
+            s.ue(0); // sps_max_dec_pic_buffering_minus1
+            s.ue(0); // sps_max_num_reorder_pics
+            s.ue(0); // sps_max_latency_increase_plus1
+            s.ue(0); // log2_min_luma_coding_block_size_minus3
+            s.ue(3); // log2_diff_max_min_luma_coding_block_size
+            s.ue(0); // log2_min_luma_transform_block_size_minus2
+            s.ue(3); // log2_diff_max_min_luma_transform_block_size
+            s.ue(1); // max_transform_hierarchy_depth_inter
+            s.ue(1); // max_transform_hierarchy_depth_intra
+            s.bit(false); // scaling_list_enabled_flag
+            s.bit(false); // amp_enabled_flag
+            s.bit(false); // sample_adaptive_offset_enabled_flag
+            s.bit(false); // pcm_enabled_flag
+            s.ue(0); // num_short_term_ref_pic_sets
+            s.bit(false); // long_term_ref_pics_present_flag
+            s.bit(false); // sps_temporal_mvp_enabled_flag
+            s.bit(false); // strong_intra_smoothing_enabled_flag
+            s.bit(false); // vui_parameters_present_flag
+            s.bit(true); // rbsp_stop_one_bit
+            nal.extend_from_slice(&crate::rbsp::escape(&s.finish()));
+            nal
+        }
+
+        #[test]
+        fn parameter_set_that_decodes_to_zero_geometry_is_invalid() {
+            for (crop, geometry) in [((8, 0, 0, 0), (0, 16)), ((0, 0, 8, 0), (16, 0))] {
+                let avc = avc_sps_with_crop(crop);
+                let info = crate::sps::decode_avc_sps(&avc).expect("AVC SPS decodes");
+                assert_eq!((info.width(), info.height()), geometry);
+                assert!(!parameter_set_is_valid(NalCodec::Avc, &avc));
+
+                let hevc = hevc_sps_with_conformance_window(crop);
+                let info = crate::sps::decode_hevc_sps(&hevc).expect("HEVC SPS decodes");
+                assert_eq!((info.width(), info.height()), geometry);
+                assert!(!parameter_set_is_valid(NalCodec::Hevc, &hevc));
+            }
+        }
     }
 }

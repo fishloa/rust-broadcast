@@ -36,6 +36,7 @@ use broadcast_core::timescale::{Rounding, Timescale, rescale_i64, to_micros};
 
 use crate::TrackId;
 use crate::pipeline::Sample;
+use crate::rtp::RTP_TIMESTAMP_SPACE;
 use crate::rtp_stream::RtpStreamDepacketiser;
 
 /// How the tracks of an RTSP session are placed on one common timeline.
@@ -123,8 +124,7 @@ fn rescale(ticks: i64, from: Timescale, to: Timescale) -> i64 {
 }
 
 fn wrapped_gap(rtptime: u32, reference: i64) -> i64 {
-    let low = u32::try_from(reference & i64::from(u32::MAX)).unwrap_or(0);
-    i64::from(i32::from_ne_bytes(rtptime.wrapping_sub(low).to_ne_bytes()))
+    RTP_TIMESTAMP_SPACE.signed(reference.cast_unsigned(), u64::from(rtptime))
 }
 
 impl TrackAligner {

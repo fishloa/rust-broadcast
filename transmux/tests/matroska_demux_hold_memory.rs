@@ -62,6 +62,7 @@ fn a_silent_first_track_does_not_hold_the_video() {
     let mut demux = MatroskaDemux::sequential(MatroskaDemuxConfig::new(
         test_harness::collect::matroska_limits(),
         HELD,
+        HELD,
     ));
     let mut tracks = 0usize;
     let mut samples = 0usize;

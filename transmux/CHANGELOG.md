@@ -12,21 +12,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The hostile-input caps of the MP4 paths are the caller's (#4377): `Mp4DemuxConfig::new(limits)` replaces its `Default`; `CmafMuxStage::new`, `ProgressiveMuxStage::new` and `PlanPass::new` take an `isobmff::Limits`; `SegmentDemux::new(init, limits)` and `Repackage::new(duration, limits)` take one; `CencDecryptStage::new(keys, max_pending_bytes)` replaces `with_max_pending_bytes`. `build_init_segment` takes none (nothing is buffered). The `transmux` binary holds today's values as `ISOBMFF_LIMITS`.
 - `display_track::SpsTracker::observe_nals` observes a NAL list directly; the in-band display tagger no longer rewrites every AVC/HEVC sample into Annex B, and the Matroska demuxer shares a 4-byte-length Block's bytes instead of copying them (#4352).
 - `MatroskaDemuxConfig::new(limits)` replaces its `Default`: the `broadcast-matroska` caps are the caller's (`transmux::cli` states its own documented defaults) (#4385).
+- `TsDemuxLimits::max_pes_unit_bytes` is a `NonZeroUsize`, not an `Option`: there is no "no ceiling" value, the caller states one (`NonZeroUsize::MAX` is the explicit way to hold a unit without one). `StreamingTsDemux::max_pes_unit_bytes` returns the `NonZeroUsize`. The stuck-head step-over window is no longer a fixed 4 MiB of input: it is the packets the caller's `max_probe_backlog_bytes` spans (#4378).
+- `Mp4DemuxConfig` has no `Default` and no `with_limits`: `Mp4DemuxConfig::new(limits)` takes the hostile-input caps, so none is chosen for the caller (#4378).
+- `MatroskaDemuxConfig::new(limits, max_held_bytes, max_unspaced_hold_bytes)` takes a third bound: the most bytes of Blocks all tracks together may hold while no spacing between Blocks is known. It replaces the per-track `max_element_bytes` hold, which let 256 tracks hold 256 times the element cap (#4340).
 - Held-output limits are required arguments, none defaults to unbounded: `MuxChain::new(transform, expected, hold_limit)` (`hold_limit` is gone; every held item now counts, not only samples), `TranscodeStage::new(.., pending_limit)` (`pending_limit` is gone), `Repackage::run_transformed(fmp4, transform, hold_limit)` and `cli::run_bytes_with(input, opts, transform, hold_limit)` (#4379).
 - `TsMuxStage::new(psi_interval, held_limit_bytes)`: the most it holds back while the PCR track has produced nothing is the caller's; past it the oldest packets are written without a PCR instead of the hold growing until `finish` (#4361).
 - `SegmentSummaryLog::new()` and the `Default` of `SegmentSummaryLog` and `LogCapacity` are gone: the capacity is always the caller's (`SegmentSummaryLog::with_capacity`), and `LlSegmenter::new` takes the `LogCapacity` of its log (`with_log_capacity` is gone). A windowed log now also drops the period boundaries older than its oldest kept segment (#4359).
 ### Fixed
+- The Program Stream demuxer built its `avcC` without the chroma format and bit depths, so a High 4:2:2 or 10-bit stream got a different record and RFC 6381 string than the same SPS from a Transport Stream. Both demuxers (and the TS path's `hvcC`) now build the record through `broadcast_bitstream::codec_config_ext`, whose trailer gate is the one the serializer emits (#4416).
+- The H.264 Program Stream path held the elementary-stream bytes before the first start code twice (its own scan buffer and the splitter's); it reads the offset from `AccessUnitSplitter::first_start_offset` and holds them once (#4349).
+- A forward-only `MatroskaDemux` discards the bytes of an element the reader skips (`Attachments`, `Tags`, `Void`) as they arrive instead of buffering all of it until the next read position (#4341).
+- `RtpClockOrigin::timestamp_after` reduced the 90 kHz tick count modulo 2^32 only by saturating at `0xFFFF_FFFF`, so an RTP stream open past about 13.3 hours froze its timestamp; it now wraps (#4478).
 - The progressive muxer takes an owned buffer from the writer (`moov`, trailer) as `Bytes` instead of copying it again (#4363).
 - `CencEncryptStage` kept one AES-CTR counter range per sample for the life of the stage (about 48 bytes a sample, about 3 GB a week on a live stream). Under `IvGen::Counter` the counters are issued monotonically, so it now keeps only the high-water range and refuses any start below it; the state is O(1). Explicit IV lists stay fully checked and are bounded by the caller's list (#4355).
 ### Changed
 
 - `ProgressiveMuxStage` no longer copies the `moov` the writer produces (#4360). `SpliceIndex` still holds a record per sample.
+- The AAC, MPEG audio and MPEG-2 video `esds` of the TS, FLV, SDP and transcode paths are built by `isobmff::mp4esds::EsdsBox::for_stream` instead of six hand-written descriptor stacks; the bytes are unchanged, including the SDP path's `ES_ID` of 0 that the interpretation goldens record (#4422).
+- `SmoothSegmenter` writes the `tfxd` as an opaque `traf` child of the typed `moof` instead of splicing it into serialised bytes and patching the box sizes by hand; the fragment bytes are unchanged (#4419).
+- Fixed-width timestamp unwrapping goes through `broadcast_common::modular` at every site: the RTP depacketiser's `unwrap_ts`/`extend_near`, the aligner's `wrapped_gap`, the FLV demuxer's `TimestampUnroll` (32-bit) and the Program Stream demuxer's stamp chain (33-bit, `clock33::PTS_SPACE`) no longer carry their own modular arithmetic. At exactly half the 32-bit range a step now resolves forward, as the owner's half-range rule does (#4417).
 - Test support reads an EBML element header through
   `broadcast_core::ParsePrefix`.
 - A demux damage report's typed cause is `broadcast_core::error::WireError`
   (formerly `broadcast_core::damage::DamageCause`).
 
 ### Removed
+
+- `smooth_fragment` (`FragmentState`, `fragment_state`, `fragment_track_id`, `fragment_tfxd`) moved to `isobmff::smooth`, which walks every box header through `BoxIter`: a fragment whose `moof` uses the 64-bit `largesize` form is now classified `Encrypted`/`Clear` instead of `Undetermined`, and `fragment_track_id` returns the `isobmff` track id and error (#4418).
+
+- `nal_params::{ParamKind, parameter_set_is_valid}` (crate-private; the role argument is gone, the NAL's own type decides) and the local picture-start, AC-3 syncword and IDR scans of the Program Stream demuxer: `broadcast_bitstream::nal`, `h262::find_picture_start`, `ac3_syncframe::find_syncword` and `nal::is_idr_nal` are the owners (#4420).
 
 - The RTP payload formats moved to `rtp_packet::payload` (#4245): `rtp::{Mp2tPacketiser, mp2t_rows, mp2t_rtpmap, MP2T_PT, MP2T_TS_PACKETS_PER_PACKET, MP2T_CLOCK_RATE, MP2T_MAX_PAYLOAD}` (now `payload::mp2t::{Packetiser, Packetiser::rows, rtpmap, PAYLOAD_TYPE, TS_PACKETS_PER_PACKET, CLOCK_RATE, MAX_PAYLOAD}`), `rtp::{AAC_SIZE_LENGTH, AAC_INDEX_LENGTH, AAC_INDEX_DELTA_LENGTH}` (`payload::aac`), `rtp::KLV_ENCODING_NAME` (`payload::klv::ENCODING_NAME`) and `NAL_TYPE_IDR` (`payload::h264::NAL_TYPE_IDR`, also gone from the root). `RtpPacketiserStage`, `packetise_klv`, `depacketise_klv`, `packetise_video_sample`, `rtp_sdp` and `rtp_align` stay and bridge the IR to those formats; `Mp2tPacketiser` errors are now `rtp_packet::Error`. `RtpClockOrigin` needs both `std` and `rtp`.
 - `smooth::{FOURCC_H264, FOURCC_AVC1, FOURCC_AACL, FOURCC_AACH, FOURCC_STPP, FOURCC_WVTT}` (and the root `FOURCC_AACL`, `FOURCC_H264`): the typed `broadcast_smooth::FourCc` replaces them (#4246).
@@ -40,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `fragment_duration()` (#4246, #4258).
 
 ### Added
+- `mp4_demux::{drive, drive_slice, drive_read_seek}`: the one driver of a seekable `Mp4Demux` over an in-memory image or a `Read + Seek` source, with one error policy (events already queued are delivered, the outer result is the caller's read or sink error, the inner one the stage's). The CLI, `Repackage`, `media-doctor` (three loops) and the demo call it instead of their own copies (#4450).
 
 - `rtp::RtpClockOrigin`: a per-connection RTP clock (SSRC plus start instant),
   with `timestamp`/`timestamp_after` giving RFC 2250 §2's 90 kHz timestamp

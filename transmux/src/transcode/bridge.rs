@@ -39,10 +39,7 @@ use isobmff::av1::Av1ConfigurationBox;
 use isobmff::avc_config::AVCDecoderConfigurationRecord;
 use isobmff::flac::FlacSpecificBox;
 use isobmff::hevc_config::HEVCDecoderConfigurationRecord;
-use isobmff::mp4esds::{
-    DecoderConfigDescriptor, DecoderSpecificInfo, ESDescriptor, EsdsBox, SLConfigDescriptor,
-    STREAM_TYPE_AUDIO,
-};
+use isobmff::mp4esds::{AUDIO_ES_ID, EsdsBox, STREAM_TYPE_AUDIO};
 use isobmff::mpegh::MHADecoderConfigurationRecord;
 use isobmff::opus::OpusSpecificBox;
 use isobmff::vp9::Vp9ConfigurationBox;
@@ -58,8 +55,6 @@ const OTI_MPEG4_AUDIO: u8 = 0x40;
 const OTI_MPEG2_VIDEO_MAIN: u8 = 0x61;
 /// The `esds` `streamType` for a VisualStream (ISO/IEC 14496-1 Table 6).
 const STREAM_TYPE_VISUAL: u8 = 0x04;
-/// The `ES_ID` this crate assigns to a single audio elementary stream.
-const AUDIO_ES_ID: u16 = 1;
 /// The `ES_ID` this crate assigns to a single video elementary stream.
 const VIDEO_ES_ID: u16 = 2;
 /// `esds` FullBox header bytes (`version` + `flags`, ISO/IEC 14496-12:2026
@@ -467,40 +462,21 @@ fn esds_body(esds: &EsdsBox) -> Result<Vec<u8>> {
 /// these codecs, so a caller may leave the descriptor out).
 fn esds_from_body(body: &[u8], es_id: u16, stream_type: u8, oti: u8) -> Result<EsdsBox> {
     if body.is_empty() {
-        return Ok(EsdsBox::new(ESDescriptor::new(
-            es_id,
-            0,
-            Some(DecoderConfigDescriptor::new(
-                oti,
-                stream_type,
-                false,
-                0,
-                0,
-                0,
-                None,
-            )),
-            Some(SLConfigDescriptor::predefined_two()),
-        )));
+        return Ok(EsdsBox::for_stream(es_id, oti, stream_type, 0, 0, None));
     }
     Ok(EsdsBox::parse_body(body)?)
 }
 
 /// An AAC `esds` whose DecoderSpecificInfo is `asc` (ISO/IEC 14496-3 §1.6.2.1).
 fn aac_esds(asc: &[u8]) -> EsdsBox {
-    EsdsBox::new(ESDescriptor::new(
+    EsdsBox::for_stream(
         AUDIO_ES_ID,
+        OTI_MPEG4_AUDIO,
+        STREAM_TYPE_AUDIO,
         0,
-        Some(DecoderConfigDescriptor::new(
-            OTI_MPEG4_AUDIO,
-            STREAM_TYPE_AUDIO,
-            false,
-            0,
-            0,
-            0,
-            Some(DecoderSpecificInfo::new(asc.to_vec())),
-        )),
-        Some(SLConfigDescriptor::predefined_two()),
-    ))
+        0,
+        Some(asc.to_vec()),
+    )
 }
 
 fn unrepresentable(what: &'static str) -> Error {

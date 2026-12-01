@@ -28,8 +28,10 @@ use broadcast_core::Parse;
 use broadcast_core::len::need_in;
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 #[cfg(feature = "hevc")]
-use isobmff::hevc_config::HEVCDecoderConfigurationRecord;
+use isobmff::hevc_config::{HEVCConfigurationBox, HEVCDecoderConfigurationRecord};
 use isobmff::nalu_types::{AvcPps, AvcSps};
+#[cfg(feature = "hevc")]
+use isobmff::nalu_types::{HevcNalArray, HevcNalUnit};
 #[cfg(feature = "vvc")]
 use isobmff::vvc_config::VvcDecoderConfigurationRecord;
 
@@ -113,6 +115,96 @@ pub fn avc_config_from_sps_pps(sps: Vec<AvcSps>, pps: Vec<AvcPps>) -> Result<AVC
         sps_ext: Vec::new(),
     };
     Ok(AVCConfigurationBox::new(record))
+}
+
+/// `configurationVersion` of an `hvcC` record (ISO/IEC 14496-15:2017 §8.3.3.1.2).
+#[cfg(feature = "hevc")]
+const HVCC_CONFIGURATION_VERSION: u8 = 1;
+/// `parallelismType` 0: the parallelism of the stream is unknown.
+#[cfg(feature = "hevc")]
+const HVCC_PARALLELISM_TYPE_UNKNOWN: u8 = 0;
+/// `constantFrameRate` 0: the frame rate may not be constant.
+#[cfg(feature = "hevc")]
+const HVCC_CONSTANT_FRAME_RATE_UNSPEC: u8 = 0;
+/// `avgFrameRate` 0: unspecified.
+#[cfg(feature = "hevc")]
+const HVCC_AVG_FRAME_RATE_UNSPEC: u16 = 0;
+/// `min_spatial_segmentation_idc` 0: no limit signalled.
+#[cfg(feature = "hevc")]
+const HVCC_MIN_SPATIAL_SEGMENTATION_UNSPEC: u16 = 0;
+/// `numTemporalLayers` of a record built from one SPS.
+#[cfg(feature = "hevc")]
+const HVCC_NUM_TEMPORAL_LAYERS: u8 = 1;
+/// `bit_depth_luma_minus8` is `bit_depth_luma - 8` (H.265 §7.3.2.2.1).
+#[cfg(feature = "hevc")]
+const HEVC_BIT_DEPTH_BIAS: u8 = 8;
+
+/// Build an `hvcC` configuration box from already-classified HEVC parameter
+/// sets: the SPS decides the profile/tier/level, chroma format and bit depths;
+/// the VPS and PPS, when seen, join it as complete arrays, and `prefix_sei`
+/// (the declarative SEI NAL units a stream wants in the record, for example
+/// HDR10 static metadata) forms one incomplete prefix-SEI array.
+///
+/// # Errors
+/// The SPS does not decode.
+#[cfg(feature = "hevc")]
+pub fn hevc_config_from_sps_pps_vps(
+    vps: Option<Vec<u8>>,
+    sps: Vec<u8>,
+    pps: Option<Vec<u8>>,
+    prefix_sei: Vec<Vec<u8>>,
+) -> Result<HEVCConfigurationBox> {
+    use crate::nal::HEVC_PREFIX_SEI_NUT;
+    use isobmff::nalu_types::{HEVC_PPS_NUT, HEVC_SPS_NUT, HEVC_VPS_NUT};
+
+    let info = crate::sps::decode_hevc_sps(&sps)?;
+    let mut arrays: Vec<HevcNalArray> = Vec::new();
+    if let Some(vps) = vps {
+        arrays.push(HevcNalArray::new(
+            true,
+            HEVC_VPS_NUT,
+            alloc::vec![HevcNalUnit::new(vps)],
+        ));
+    }
+    arrays.push(HevcNalArray::new(
+        true,
+        HEVC_SPS_NUT,
+        alloc::vec![HevcNalUnit::new(sps)],
+    ));
+    if let Some(pps) = pps {
+        arrays.push(HevcNalArray::new(
+            true,
+            HEVC_PPS_NUT,
+            alloc::vec![HevcNalUnit::new(pps)],
+        ));
+    }
+    if !prefix_sei.is_empty() {
+        arrays.push(HevcNalArray::new(
+            false,
+            HEVC_PREFIX_SEI_NUT,
+            prefix_sei.into_iter().map(HevcNalUnit::new).collect(),
+        ));
+    }
+    Ok(HEVCConfigurationBox::new(HEVCDecoderConfigurationRecord {
+        configuration_version: HVCC_CONFIGURATION_VERSION,
+        general_profile_space: info.general_profile_space(),
+        general_tier_flag: info.general_tier_flag(),
+        general_profile_idc: info.general_profile_idc(),
+        general_profile_compatibility_flags: info.general_profile_compatibility_flags(),
+        general_constraint_indicator_flags: info.general_constraint_indicator_flags(),
+        general_level_idc: info.general_level_idc(),
+        min_spatial_segmentation_idc: HVCC_MIN_SPATIAL_SEGMENTATION_UNSPEC,
+        parallelism_type: HVCC_PARALLELISM_TYPE_UNKNOWN,
+        chroma_format_idc: info.chroma_format_idc(),
+        bit_depth_luma_minus8: info.bit_depth_luma().saturating_sub(HEVC_BIT_DEPTH_BIAS),
+        bit_depth_chroma_minus8: info.bit_depth_chroma().saturating_sub(HEVC_BIT_DEPTH_BIAS),
+        avg_frame_rate: HVCC_AVG_FRAME_RATE_UNSPEC,
+        constant_frame_rate: HVCC_CONSTANT_FRAME_RATE_UNSPEC,
+        num_temporal_layers: HVCC_NUM_TEMPORAL_LAYERS,
+        temporal_id_nested: false,
+        length_size_minus_one: NAL_LENGTH_SIZE_MINUS_ONE,
+        arrays,
+    }))
 }
 
 /// AudioSpecificConfig lookup for an `esds` box.

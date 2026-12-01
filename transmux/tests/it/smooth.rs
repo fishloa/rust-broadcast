@@ -619,10 +619,10 @@ fn same_type_tracks_get_distinct_stream_names_and_urls() {
 /// the Manifest's `c@t` (§2.2.2.6). Both are read back independently here.
 #[test]
 fn a_forward_break_states_the_jump_in_tfxd_and_the_manifest() {
+    use isobmff::smooth::fragment_tfxd;
     use transmux::SmoothOrigin;
     use transmux::mux_stage::{MuxOutput, SegmentOut};
     use transmux::smooth::SmoothSegmenter;
-    use transmux::smooth_fragment::fragment_tfxd;
 
     let two = crate::discontinuity::forward();
     let specs: Vec<_> = two.media.tracks.iter().map(|t| t.spec.clone()).collect();
@@ -722,10 +722,10 @@ fn a_forward_break_states_the_jump_in_tfxd_and_the_manifest() {
 /// re-parsed Manifest must both be monotonic on that continuing timeline.
 #[test]
 fn a_backward_break_continues_the_fragment_timeline() {
+    use isobmff::smooth::fragment_tfxd;
     use transmux::SmoothOrigin;
     use transmux::mux_stage::{MuxOutput, SegmentOut};
     use transmux::smooth::SmoothSegmenter;
-    use transmux::smooth_fragment::fragment_tfxd;
 
     let two = crate::discontinuity::backwards();
     // The fixture really does move media time backwards at the seam.

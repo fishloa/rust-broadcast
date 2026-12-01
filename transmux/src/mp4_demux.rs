@@ -1228,6 +1228,102 @@ fn is_truncation_error_crate(err: &Error) -> bool {
     )
 }
 
+/// Drive a seekable [`Mp4Demux`] to the end of its input, one byte range at a
+/// time: `read` answers each [`Demand::at`] with the bytes at `(offset,
+/// want_bytes)` (fewer only at the end of the input), `sink` receives every
+/// [`DemuxEvent`] as it is produced.
+///
+/// The one driver every seekable caller shares, so the error policy is one
+/// policy: the events already queued are always delivered to `sink` before
+/// the run ends, and the demuxer's own verdict is the inner result. The outer
+/// result is the caller's: a failed `read` or `sink` stops the run at once.
+///
+/// # Errors
+/// The outer error is whatever `read` or `sink` returned; the inner one is the
+/// stage's [`Error`] from a `feed` or from `finish`.
+pub fn drive<E>(
+    demux: &mut Mp4Demux,
+    mut read: impl FnMut(u64, usize) -> core::result::Result<Bytes, E>,
+    mut sink: impl FnMut(&Mp4Demux, DemuxEvent) -> core::result::Result<(), E>,
+) -> core::result::Result<Result<()>, E> {
+    loop {
+        while let Some(event) = demux.poll() {
+            sink(demux, event)?;
+        }
+        let demand = demux.demand();
+        let Some(offset) = demand.offset else {
+            break;
+        };
+        let bytes = read(offset, demand.want_bytes)?;
+        if let Err(error) = demux.feed(Mp4Input::At { offset, bytes }, Timestamp::ZERO) {
+            while let Some(event) = demux.poll() {
+                sink(demux, event)?;
+            }
+            return Ok(Err(error));
+        }
+    }
+    let finished = demux.finish();
+    while let Some(event) = demux.poll() {
+        sink(demux, event)?;
+    }
+    Ok(finished)
+}
+
+/// [`drive`] over an in-memory image.
+///
+/// # Errors
+/// As [`drive`]; only `sink` can fail the outer result.
+pub fn drive_slice<E>(
+    demux: &mut Mp4Demux,
+    image: &[u8],
+    sink: impl FnMut(&Mp4Demux, DemuxEvent) -> core::result::Result<(), E>,
+) -> core::result::Result<Result<()>, E> {
+    drive(
+        demux,
+        |offset, want| {
+            let start = usize::try_from(offset).unwrap_or(usize::MAX);
+            let end = start.saturating_add(want).min(image.len());
+            Ok(Bytes::copy_from_slice(image.get(start..end).unwrap_or(&[])))
+        },
+        sink,
+    )
+}
+
+/// [`drive`] over a `Read + Seek` source: one seek and one bounded read per
+/// demanded range, never a read to the end.
+///
+/// # Errors
+/// As [`drive`]; a failed seek or read is the outer error.
+#[cfg(feature = "std")]
+pub fn drive_read_seek<R, E>(
+    demux: &mut Mp4Demux,
+    reader: &mut R,
+    sink: impl FnMut(&Mp4Demux, DemuxEvent) -> core::result::Result<(), E>,
+) -> core::result::Result<Result<()>, E>
+where
+    R: std::io::Read + std::io::Seek,
+    E: From<std::io::Error>,
+{
+    drive(
+        demux,
+        |offset, want| {
+            reader.seek(std::io::SeekFrom::Start(offset))?;
+            let mut buffer = alloc::vec![0u8; want];
+            let mut filled = 0usize;
+            while filled < want {
+                let read = reader.read(&mut buffer[filled..])?;
+                if read == 0 {
+                    break;
+                }
+                filled += read;
+            }
+            buffer.truncate(filled);
+            Ok(Bytes::from(buffer))
+        },
+        sink,
+    )
+}
+
 impl Stage for Mp4Demux {
     type In<'a> = Mp4Input<'a>;
     type Out = DemuxEvent;

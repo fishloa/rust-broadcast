@@ -30,8 +30,9 @@ fn limits() -> FileStreamLimits {
         matroska: transmux::matroska_demux::MatroskaDemuxConfig::new(
             test_harness::collect::matroska_limits(),
             64 * MIB,
+            64 * MIB,
         ),
-        ts: transmux::TsDemuxLimits::new(None, 4 * MIB, 64 * MIB, 4 * MIB),
+        ts: transmux::TsDemuxLimits::new(core::num::NonZeroUsize::MAX, 4 * MIB, 64 * MIB, 4 * MIB),
         ps: transmux::ps_demux::PsDemuxLimits::new(
             MIB,
             4096,
