@@ -10,6 +10,8 @@
 
 ### Changed
 
+- Adapts to media-plane's caller-supplied `SegmenterTargets`, `TsSessionLimits::read_bytes` and `ArchiveOverrun` without `Default`; the values are the ones in effect before. #4489
+
 - The retry-after, trunk wake cap, push flush timeout, subtitle rendition slots, spliced segments kept and WHEP inbound silence numbers live in one `defaults` module, each documented with what it bounds. #4381
 
 - `config::validate_host_port` delegates to `srt_runtime::SrtUrl::parse_endpoint` instead of building a throwaway `srt://` URL. #4447

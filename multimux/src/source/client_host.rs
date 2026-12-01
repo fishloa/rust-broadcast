@@ -854,7 +854,7 @@ impl UdpHost {
 }
 
 async fn receive(socket: std::sync::Arc<UdpSocket>, conn: ConnId, tx: mpsc::Sender<Message>) {
-    let mut buf = vec![0u8; media_plane::ts_session::MAX_TS_READ];
+    let mut buf = vec![0u8; crate::source::TS_READ_BYTES];
     loop {
         let message = match socket.recv(&mut buf).await {
             Ok(n) => Message::Data {

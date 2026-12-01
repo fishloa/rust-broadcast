@@ -60,9 +60,6 @@ use broadcast_common::{Demand, Stage, Timestamp};
 use transmux::pipeline::{Sample, TrackSpec};
 use transmux::{DemuxEvent, StreamingTsDemux, TsDemuxLimits};
 
-/// Largest read a transport should hand [`TsIngestSession::feed`] at a time; the session's [`Demand`].
-pub const MAX_TS_READ: usize = 65_536;
-
 /// The caller's bound on the samples [`ProgramTracker`] holds for tracks the
 /// demux has announced but whose programme is not yet announced (before the
 /// first `TracksResolved`); see [`ProgramTracker`]'s "Pre-resolution backlog".
@@ -108,6 +105,9 @@ pub struct TsSessionLimits {
     /// bitrate. A silent PID that does send later is announced by a later
     /// `TrackAdded`, so nothing is lost.
     pub silent_pid_settle: std::time::Duration,
+    /// Largest read a transport should hand [`TsIngestSession::feed`] at a
+    /// time; the session's [`Demand`].
+    pub read_bytes: std::num::NonZeroUsize,
 }
 
 /// Translates [`transmux::DemuxEvent`]s into [`SessionEvent`]s and tracks
@@ -469,6 +469,7 @@ pub struct TsIngestSession {
     first_fed_at: Option<Timestamp>,
     silent_heads_released: bool,
     silent_pid_settle: std::time::Duration,
+    read_bytes: std::num::NonZeroUsize,
     /// Stream defects the demuxer reported, waiting for
     /// [`take_reader_errors`](Self::take_reader_errors).
     reader_errors: std::collections::VecDeque<std::sync::Arc<crate::file_source::FileReaderError>>,
@@ -493,6 +494,7 @@ impl TsIngestSession {
             first_fed_at: None,
             silent_heads_released: false,
             silent_pid_settle: limits.silent_pid_settle,
+            read_bytes: limits.read_bytes,
             reader_errors: std::collections::VecDeque::new(),
         }
     }
@@ -573,7 +575,7 @@ impl Stage for TsIngestSession {
     }
 
     fn demand(&self) -> Demand {
-        Demand::new(MAX_TS_READ)
+        Demand::new(self.read_bytes.get())
     }
 }
 
@@ -616,6 +618,8 @@ pub mod test_support {
 
     /// How long a test's session waits for a silent PID.
     pub const SILENT_PID_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
+    /// The read size test sessions ask a transport for.
+    pub const TEST_READ_BYTES: usize = 65_536;
 
     /// Backlog bounds large enough that no test reaches them by accident.
     pub fn held_limits() -> super::HeldLimits {
@@ -632,6 +636,7 @@ pub mod test_support {
             demux,
             held: held_limits(),
             silent_pid_settle: crate::ts_session::test_support::SILENT_PID_SETTLE,
+            read_bytes: std::num::NonZeroUsize::MIN.saturating_add(TEST_READ_BYTES - 1),
         }
     }
 
@@ -2151,14 +2156,16 @@ mod tests {
         );
     }
 
-    /// The session's demand is one bounded read, `MAX_TS_READ`.
+    /// The session's demand is the caller's bounded read.
     #[test]
     fn ts_session_demand_is_one_max_read() {
         let session = TsIngestSession::new(crate::ts_session::test_support::session_limits(
             test_harness::collect::ts_limits(),
         ));
-        assert_eq!(MAX_TS_READ, 65_536);
-        assert_eq!(session.demand(), Demand::new(MAX_TS_READ));
+        assert_eq!(
+            session.demand(),
+            Demand::new(crate::ts_session::test_support::TEST_READ_BYTES)
+        );
     }
 
     fn kinds(tracker: &mut ProgramTracker) -> Vec<(&'static str, Option<u32>)> {
