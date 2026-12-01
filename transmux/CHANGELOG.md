@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Subtitle and CMAF validator citations name the published ISO/IEC 14496-14/-30 and 23000-19 editions (#4548); no behaviour change.
+
 ### Breaking
 
 - `SampleProtection` gained `key_group` (the `seig` entry naming a rotated key, IV width and pattern); a literal needs the field. `Error::KeyRotationNotCarried { track, stage }` is new.

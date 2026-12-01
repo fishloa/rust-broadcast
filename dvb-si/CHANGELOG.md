@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `PAT_MAX_INTERVAL`/`PMT_MAX_INTERVAL` cite ETSI TS 101 154 V2.10.1 clause 4.1.7; the value (100 ms) is unchanged (#4548).
+
 ### Breaking
 
 - `epg::PresentEventTracker::new(service_id, gate_capacity, resync)` takes the caller's section-gate bound and `ResyncConfig` (with the `ts` feature) instead of choosing them (#4384, #4399).

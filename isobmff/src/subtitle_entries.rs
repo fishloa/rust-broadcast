@@ -2,7 +2,7 @@
 //!
 //! Clause numbers are those of the published second edition (ISO/IEC 14496-30:2018: TTML is clause 5,
 //! WebVTT clause 6), read from the publisher's table of contents
-//! (`private/specs/iso_iec_14496-30_2018_publisher_preview_toc.pdf`). The standard's text is not held, so the field
+//! (`private/specs/publisher-previews/iso_iec_14496-30_2018_ed2_preview.pdf`). The standard's text is not held, so the field
 //! layouts rest on a real `stpp` file and a spec vector for `wvtt`
 //! (`private/specs-verified/mpeg/transmux/codec/captions-14496-30.md`).
 //!

@@ -15,10 +15,15 @@
 //! (A.6.3.1.2, D.3.2), `private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2017-tiles-lhevc.md`
 //! (7.6.3.2.2, 9.4.3, 10.5.2.2), each cross-checked against the MPEG
 //! FileFormatConformance machine-readable syntax in
-//! `private/specs/mp4-registered/mpeg-conformance/sf/14496-15/boxes.json`
+//! `third_party/mpeg-ff-conformance/data/standard_features/14496-15/boxes.json`
 //! (`MPEGGroup/FileFormatConformance`, Clear BSD), which is also the only held
 //! source for `vvnC` (ISO/IEC 14496-15:2022). The `svmC` overall statement is
 //! the 2010 text's; the conformance syntax stops before it.
+//!
+//! ISO/IEC 14496-15:2022 (sixth edition, 2022-10) and :2024 (seventh edition) are published; their text is not held, only
+//! the publisher's previews (`private/specs/publisher-previews/iso_iec_14496-15_2022_ed6_preview.pdf`,
+//! `..._2024_ed7_preview.pdf`: cover and table of contents). What the 2022 boxes in this crate rest on is the
+//! conformance syntax and real files, not the standard's text.
 //!
 //! Every reserved field is carried as read and any bytes after the syntax are
 //! kept verbatim, so a rewritten box is byte-identical.

@@ -1,4 +1,4 @@
-//! CMAF brands — ISO/IEC 23000-19 (draft, CD of the 4th edition, 2026-07-17).
+//! CMAF brands — ISO/IEC 23000-19:2024 (third edition, 2024-02).
 //!
 //! [`CmafBrandKind`] is the role 23000-19 gives each of its brands: the
 //! structural track-format brands (7.6, 7.7), the addressable-media-object
@@ -8,13 +8,16 @@
 //! brand-level requirements it can check ([`CmafBrandFinding`]); a finding is
 //! reported, never a refusal to read.
 //!
-//! The text is a committee draft. Each brand and its meaning is cross-checked
+//! The text of the published edition is not held (only the publisher's preview: cover, table of contents,
+//! `private/specs/publisher-previews/iso_iec_23000-19_2024_ed3_preview.pdf`, whose clause numbering agrees with
+//! the clauses cited below for 7.2 to 7.7). The brand roles were read from the held committee draft of the fourth
+//! edition (2026-07-17), which is not a published text. Each brand and its meaning is cross-checked
 //! against the MP4 registry (`private/specs-verified/mpeg/isobmff/mp4ra/brands.csv`),
 //! which lists every one with the same role; the `cmfc` and `cmf2` structural
 //! brands also against files GPAC writes in its CMAF modes. The `cmf1` brand
 //! the draft adds is in neither and is not typed.
 //!
-//! Source: `private/specs/mp4-registered/cmaf/WG03N1847_26516_CD_Ed.4-CMAF.txt`
+//! Source (draft, see above): `private/specs/mp4-registered/cmaf/WG03N1847_26516_CD_Ed.4-CMAF.txt`
 //! (7.2, Table 7.1, Annexes A, B, H, I, J, K, L, M, N, O).
 
 use alloc::vec::Vec;

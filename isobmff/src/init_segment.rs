@@ -4089,8 +4089,8 @@ pub enum SampleEntryVariant {
     /// A DVB index track entry (`ixse` or `mlix`) — ETSI TS 102 833 V1.2.1
     /// 5.3.3.2.
     DvbIndex(Box<crate::dvb_file::DvbIndexSampleEntry>),
-    /// An uncompressed video entry (`uncv`) — ISO/IEC 23001-17 draft, DIS
-    /// w22011 4.2.
+    /// An uncompressed video entry (`uncv`) — ISO/IEC 23001-17 4.2
+    /// (read from the DIS w22011; see `uncv`).
     Uncv(Box<crate::uncv::UncompressedVideoSampleEntry>),
     /// A 3GPP2 speech entry (`sevc`, `secb`, `secw`, `sqcp`, `ssmv`, `svmr`)
     /// — 3GPP2 C.S0050-B §8.4.3 to §8.4.8.
