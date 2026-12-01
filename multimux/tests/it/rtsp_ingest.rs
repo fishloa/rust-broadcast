@@ -680,6 +680,7 @@ async fn run_config_digest_auth_success() {
         "camsecret",
         "IP Camera",
         multimux::config::DEFAULT_DIGEST_LIMITS,
+        jiff::Timestamp::now,
     )
     .expect("OS random source");
     let server = tokio::spawn(async move {
@@ -727,6 +728,7 @@ async fn run_config_digest_auth_wrong_password() {
         "camsecret",
         "IP Camera",
         multimux::config::DEFAULT_DIGEST_LIMITS,
+        jiff::Timestamp::now,
     )
     .expect("OS random source");
     let server = tokio::spawn(async move {

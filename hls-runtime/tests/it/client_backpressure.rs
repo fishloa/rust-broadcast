@@ -37,6 +37,8 @@ impl Host {
             Url::parse(URL).expect("URL"),
             bound,
             test_harness::collect::ts_limits(),
+            crate::client_bounds::limits(),
+            crate::client_bounds::bounds(),
         );
         let mut host = Self {
             client: HlsClient::new(config),

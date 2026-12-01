@@ -3,6 +3,8 @@
 //! the behaviour decisions the session owns: start window, merge order, hold
 //! bounds, loop bookkeeping and 33-bit wrap handling (issue #4057).
 
+#![cfg(feature = "std")]
+
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 

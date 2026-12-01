@@ -330,6 +330,8 @@ fn origin_client_loop_blocking_reload_prefetch_dedup_and_ordered_output() {
         Url::parse(PLAYLIST_URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
 
     // 1. First action: fetch the playlist (no LL info known yet).
@@ -573,6 +575,8 @@ fn can_block_reload_no_yields_non_blocking_reload_with_backoff() {
         Url::parse(PLAYLIST_URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     let _ = client.poll(); // discard the initial plain GET
     client
@@ -667,6 +671,8 @@ fn non_ll_playlist_plays_via_full_segment_fallback() {
         Url::parse(PLAYLIST_URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     let _ = client.poll();
     client

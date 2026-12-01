@@ -14,6 +14,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A message head whose lines end in a bare LF, a lone CR or a mix is accepted: the framing rewrites it to CRLF inside the head cap (and the cap applies to the rewritten head) instead of refusing it (#4488, RFC 2326 section 4). `MessageParseError::BareLineFeed` is deleted. A lone CR as the very last byte of the buffer stays undecided until the next byte arrives.
+- The doubled, fused `control_url` doc sentence is one sentence (#4479).
+
 - The framing check and the parser share one head terminator, CRLF CRLF: a bare line feed in a header block is refused at once with the new `MessageParseError::BareLineFeed` instead of a head the parser calls incomplete growing the server codec's buffer without limit; an incomplete head past the head cap is `TooLarge` (#4366).
 - `test-seams` feature and the hidden `fuzz_support::ServerFraming`, which the `rtsp_server_codec` fuzz target drives.
 

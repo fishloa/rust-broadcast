@@ -56,11 +56,13 @@ fn origin(trunk: &Arc<Trunk>, window: usize, low_latency: bool) -> HlsOrigin {
         Arc::clone(trunk),
         core::time::Duration::from_secs(4),
         nz(window),
+        7,
+        16,
     );
     if low_latency {
         b = b.with_low_latency(Duration::from_millis(500));
     }
-    HlsOrigin::new(b.with_instance(7)).expect("origin builds")
+    HlsOrigin::new(b).expect("origin builds")
 }
 
 fn publish_seg(w: &SegmentWriter, seq: u32, secs: u64, discontinuous: bool) {
@@ -465,10 +467,11 @@ fn media_sequence_offset_continues_the_numbering_everywhere() {
             Arc::clone(&trunk),
             core::time::Duration::from_secs(4),
             nz(4),
+            7,
+            16,
         )
         .with_low_latency(Duration::from_millis(500))
-        .with_media_sequence_offset(1000)
-        .with_instance(7),
+        .with_media_sequence_offset(1000),
     )
     .unwrap();
     publish_seg(&w, 1, 4, false);
@@ -546,6 +549,8 @@ fn builder_rejects_hostile_configuration() {
             Arc::clone(&trunk),
             core::time::Duration::from_secs(4),
             nz(4),
+            7,
+            16,
         )
     };
     assert_eq!(
@@ -557,21 +562,11 @@ fn builder_rejects_hostile_configuration() {
         Some(HlsOriginBuildError::MediaSequenceOffsetTooLarge)
     );
     assert_eq!(
-        HlsOrigin::new(
-            base()
-                .with_media_sequence_offset(u64::MAX - u64::from(u32::MAX) + 1)
-                .with_instance(7)
-        )
-        .err(),
+        HlsOrigin::new(base().with_media_sequence_offset(u64::MAX - u64::from(u32::MAX) + 1)).err(),
         Some(HlsOriginBuildError::MediaSequenceOffsetTooLarge)
     );
     assert!(
-        HlsOrigin::new(
-            base()
-                .with_media_sequence_offset(u64::MAX - u64::from(u32::MAX))
-                .with_instance(7)
-        )
-        .is_ok()
+        HlsOrigin::new(base().with_media_sequence_offset(u64::MAX - u64::from(u32::MAX))).is_ok()
     );
 }
 
@@ -678,9 +673,10 @@ fn a_new_unparseable_init_drops_the_previous_codecs() {
             Arc::clone(&trunk),
             core::time::Duration::from_secs(4),
             nz(4),
+            7,
+            16,
         )
-        .with_declared_bandwidth_bps(5_000_000)
-        .with_instance(7),
+        .with_declared_bandwidth_bps(5_000_000),
     )
     .expect("origin builds");
     o.set_init(fixture("init.mp4"));
@@ -700,9 +696,10 @@ fn next_media_sequence_continues_into_a_replacement_origin() {
             Arc::clone(&trunk),
             core::time::Duration::from_secs(4),
             nz(4),
+            7,
+            16,
         )
-        .with_media_sequence_offset(1000)
-        .with_instance(7),
+        .with_media_sequence_offset(1000),
     )
     .unwrap();
     assert_eq!(
@@ -723,9 +720,10 @@ fn next_media_sequence_continues_into_a_replacement_origin() {
             Arc::clone(&trunk2),
             core::time::Duration::from_secs(4),
             nz(4),
+            7,
+            16,
         )
-        .with_media_sequence_offset(first.next_media_sequence().value().saturating_sub(1))
-        .with_instance(7),
+        .with_media_sequence_offset(first.next_media_sequence().value().saturating_sub(1)),
     )
     .unwrap();
     publish_seg(&w2, 1, 4, false);
@@ -1046,9 +1044,10 @@ fn a_replacement_origin_with_the_offset_reuses_no_segment_name() {
             Arc::clone(&trunk2),
             core::time::Duration::from_secs(4),
             nz(6),
+            7,
+            16,
         )
-        .with_media_sequence_offset(o1.next_media_sequence().value().saturating_sub(1))
-        .with_instance(7),
+        .with_media_sequence_offset(o1.next_media_sequence().value().saturating_sub(1)),
     )
     .unwrap();
     publish_seg_bytes(&w2, 1, 4, false, vec![0xEE; 8]);
@@ -1074,9 +1073,13 @@ fn a_hostile_target_duration_is_a_build_error() {
     let (trunk, _w) = trunk_with(8, 64);
     // A `Duration` cannot be NaN, infinite or negative (that is unreachable by
     // type now); zero remains a build error.
-    let result = HlsOrigin::new(
-        HlsOriginConfig::new(Arc::clone(&trunk), Duration::ZERO, nz(4)).with_instance(7),
-    );
+    let result = HlsOrigin::new(HlsOriginConfig::new(
+        Arc::clone(&trunk),
+        Duration::ZERO,
+        nz(4),
+        7,
+        16,
+    ));
     assert!(
         matches!(result, Err(HlsOriginBuildError::InvalidTargetDuration)),
         "a zero target duration must be rejected"
@@ -1107,6 +1110,8 @@ fn named_uris(body: &str) -> Vec<String> {
 }
 
 /// An LL origin with default (wall-clock) instance token over a fresh trunk.
+const INSTANCE_BASE: u64 = 100;
+
 fn fresh_origin(offset: u64) -> (Arc<Trunk>, SegmentWriter, HlsOrigin) {
     let (trunk, w) = trunk_with(8, 64);
     let o = HlsOrigin::new(
@@ -1114,6 +1119,8 @@ fn fresh_origin(offset: u64) -> (Arc<Trunk>, SegmentWriter, HlsOrigin) {
             Arc::clone(&trunk),
             core::time::Duration::from_secs(4),
             nz(6),
+            INSTANCE_BASE + offset,
+            16,
         )
         .with_low_latency(Duration::from_millis(500))
         .with_media_sequence_offset(offset),
@@ -1195,18 +1202,11 @@ fn a_replacement_origin_after_an_init_change_never_reuses_an_immutable_name() {
 }
 
 #[test]
-fn the_instance_token_follows_the_wall_clock_so_a_restart_changes_every_name() {
-    let before_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis();
+fn the_instance_token_is_the_callers_and_names_every_resource() {
     let (_t1, w1, a) = fresh_origin(0);
-    let (_t2, _w2, b) = fresh_origin(0);
-    // Built back to back (possibly in the same millisecond): still distinct.
-    assert!(b.instance() > a.instance());
-    // Seeded from the clock: a process started later gets a larger token than
-    // anything an earlier process handed out, with no persistence involved.
-    assert!(u128::from(a.instance()) >= before_ms);
+    let (_t2, _w2, b) = fresh_origin(5);
+    assert_eq!(a.instance(), INSTANCE_BASE);
+    assert_eq!(b.instance(), INSTANCE_BASE + 5);
     publish_seg(&w1, 1, 4, false);
     let first = named_uris(&playlist(&a));
     assert!(
@@ -1240,6 +1240,8 @@ fn a_segmenter_numbering_from_above_one_renders_the_open_segments_parts() {
             Arc::clone(&trunk),
             core::time::Duration::from_secs(4),
             nz(6),
+            7,
+            16,
         )
         .with_low_latency(Duration::from_millis(500))
         .with_hold_cold_playlist(false),

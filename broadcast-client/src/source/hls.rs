@@ -110,8 +110,8 @@ pub(crate) struct HlsSource {
     reported: BTreeSet<&'static str>,
     fatal: bool,
     reserved_id_reported: bool,
-    dropped_reported: BTreeSet<TrackId>,
-    skipped_reported: BTreeSet<(Option<u32>, String)>,
+    dropped_reported: crate::report_once::ReportOnce<TrackId>,
+    skipped_reported: crate::report_once::ReportOnce<(Option<u32>, String)>,
     skipped_kind: Option<ErrorKind>,
     damaged_reported: bool,
     oversize_reported: BTreeSet<&'static str>,
@@ -144,10 +144,15 @@ impl HlsSource {
         seed: u64,
     ) -> Result<Self, Error> {
         let client = HlsClient::new(
-            HlsClientConfig::new(url.clone(), config.output_bound()?, config.ts_http.ts_demux)
-                .with_variant_policy(config.variant_policy.clone())
-                .with_limits(config.hls_limits)
-                .with_damage_policy(config.damage_policy.clone()),
+            HlsClientConfig::new(
+                url.clone(),
+                config.output_bound()?,
+                config.ts_http.ts_demux,
+                config.hls_limits,
+                config.hls_bounds,
+            )
+            .with_variant_policy(config.variant_policy.clone())
+            .with_damage_policy(config.damage_policy.clone()),
         );
         let backoff = Backoff::new(&config.backoff, seed)
             .map_err(|_| Error::InvalidConfig(crate::error::ConfigField::Backoff))?;
@@ -168,8 +173,8 @@ impl HlsSource {
             reported: BTreeSet::new(),
             fatal: false,
             reserved_id_reported: false,
-            dropped_reported: BTreeSet::new(),
-            skipped_reported: BTreeSet::new(),
+            dropped_reported: crate::report_once::ReportOnce::new(config.max_reported_notices),
+            skipped_reported: crate::report_once::ReportOnce::new(config.max_reported_notices),
             skipped_kind: None,
             damaged_reported: false,
             oversize_reported: BTreeSet::new(),
@@ -1082,7 +1087,7 @@ impl HlsSource {
                     stream_type,
                 } => {
                     let track_id = self.remap(track_id);
-                    if self.dropped_reported.insert(track_id) {
+                    if self.dropped_reported.first(track_id) {
                         self.events.push_back(Event::Error {
                             kind: ErrorKind::TrackDropped {
                                 track_id,
@@ -1097,7 +1102,7 @@ impl HlsSource {
                     track_id, fourcc, ..
                 } => {
                     let track_id = track_id.map(|id| self.remap(id).value());
-                    if self.skipped_reported.insert((track_id, fourcc.clone())) {
+                    if self.skipped_reported.first((track_id, fourcc.clone())) {
                         let kind = skipped_kind(track_id, fourcc);
                         self.skipped_kind.get_or_insert_with(|| kind.clone());
                         self.events.push_back(Event::Error { kind, fatal: false });

@@ -23,6 +23,8 @@ fn clear_segments_after_a_fairplay_key_and_method_none_are_fetched() {
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     drain(&mut client);
     let text = "#EXTM3U\n#EXT-X-VERSION:5\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n\

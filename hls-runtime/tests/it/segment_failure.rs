@@ -76,6 +76,8 @@ fn a_body_that_is_not_media_is_not_media_and_can_be_retried_without_a_playlist()
             Url::parse(URL).expect("URL"),
             core::num::NonZeroUsize::MAX,
             test_harness::collect::ts_limits(),
+            crate::client_bounds::limits(),
+            crate::client_bounds::bounds(),
         ));
         let _ = fetches(&mut client);
         client.on_playlist(vod().as_bytes()).unwrap();
@@ -118,6 +120,8 @@ fn media_that_yields_no_samples_is_accepted_and_never_retried() {
             Url::parse(URL).expect("URL"),
             core::num::NonZeroUsize::MAX,
             test_harness::collect::ts_limits(),
+            crate::client_bounds::limits(),
+            crate::client_bounds::bounds(),
         ));
         let _ = fetches(&mut client);
         client.on_playlist(vod().as_bytes()).unwrap();
@@ -135,6 +139,8 @@ fn a_lane_lattice_below_half_sync_is_not_media() {
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     let _ = fetches(&mut client);
     client.on_playlist(vod().as_bytes()).unwrap();
@@ -151,6 +157,8 @@ fn retry_resource_has_nothing_for_unknown_or_delivered_ids_and_never_for_init() 
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     let _ = fetches(&mut client);
     assert!(!client.retry_resource(SEG0));
@@ -170,6 +178,8 @@ fn a_retried_byte_range_is_requested_with_its_original_range() {
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     let _ = fetches(&mut client);
     client.on_playlist(ranged.as_bytes()).unwrap();
@@ -193,6 +203,8 @@ fn skipping_a_segment_signals_a_discontinuity_and_it_is_never_requested_again() 
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     let _ = fetches(&mut client);
     client.on_playlist(live().as_bytes()).unwrap();
@@ -226,6 +238,8 @@ fn skipping_the_last_open_segment_of_an_ended_playlist_ends_the_stream() {
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     let _ = fetches(&mut client);
     client.on_playlist(vod().as_bytes()).unwrap();
@@ -246,6 +260,8 @@ fn init_cannot_be_skipped() {
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     let _ = fetches(&mut client);
     client
@@ -262,6 +278,8 @@ fn accepted(body: &[u8]) -> bool {
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     let _ = fetches(&mut client);
     client.on_playlist(vod().as_bytes()).unwrap();
@@ -278,6 +296,8 @@ fn samples_of(body: &[u8]) -> usize {
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     let _ = fetches(&mut client);
     client.on_playlist(vod().as_bytes()).unwrap();
@@ -372,6 +392,8 @@ fn fmp4_client() -> HlsClient {
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     let _ = fetches(&mut client);
     client.on_playlist(pl.as_bytes()).unwrap();

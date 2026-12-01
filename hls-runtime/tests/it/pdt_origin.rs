@@ -34,9 +34,14 @@ fn trunk_with() -> (Arc<Trunk>, SegmentWriter) {
 
 fn origin(trunk: &Arc<Trunk>) -> HlsOrigin {
     HlsOrigin::new(
-        HlsOriginConfig::new(Arc::clone(trunk), core::time::Duration::from_secs(4), nz(4))
-            .with_low_latency(Duration::from_millis(500))
-            .with_instance(7),
+        HlsOriginConfig::new(
+            Arc::clone(trunk),
+            core::time::Duration::from_secs(4),
+            nz(4),
+            7,
+            16,
+        )
+        .with_low_latency(Duration::from_millis(500)),
     )
     .expect("origin")
 }
@@ -216,9 +221,10 @@ fn discontinuity_sequence_zero_on_iframe_playlist() {
             Arc::clone(&trunk),
             core::time::Duration::from_secs(4),
             nz(4),
+            7,
+            16,
         )
-        .with_low_latency(Duration::from_millis(500))
-        .with_instance(7),
+        .with_low_latency(Duration::from_millis(500)),
     )
     .expect("origin");
     let init = test_fixtures::read("hls/cmaf-fmp4/init.mp4");

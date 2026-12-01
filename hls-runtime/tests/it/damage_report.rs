@@ -38,6 +38,8 @@ fn start(policy: broadcast_core::damage::DamagePolicy) -> HlsClient {
             Url::parse(URL).expect("URL"),
             core::num::NonZeroUsize::MAX,
             test_harness::collect::ts_limits(),
+            crate::client_bounds::limits(),
+            crate::client_bounds::bounds(),
         )
         .with_damage_policy(policy),
     );
@@ -232,6 +234,8 @@ fn a_dangling_segment_tag_is_reported_once_across_reloads() {
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     drain(&mut client);
     // `EXTINF` with no URI line: the segment it would have described is lost.
@@ -264,6 +268,8 @@ fn a_bad_program_date_time_is_reported_as_information() {
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     drain(&mut client);
     let text = simple_playlist(0, 1, "#EXT-X-PROGRAM-DATE-TIME:not-a-timestamp\n");
@@ -283,6 +289,8 @@ fn an_unmergeable_delta_is_reported_before_the_full_reload() {
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     drain(&mut client);
     // A delta with no baseline to splice it into: the reload it stands for is
@@ -320,6 +328,8 @@ fn a_media_sequence_gap_is_reported_with_the_first_lost_number() {
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     drain(&mut client);
     client
@@ -364,6 +374,8 @@ fn an_extinf_that_disagrees_with_the_media_is_reported_only_with_a_tolerance() {
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     drain(&mut rewritten_client);
     rewritten_client
@@ -381,6 +393,8 @@ fn an_extinf_that_disagrees_with_the_media_is_reported_only_with_a_tolerance() {
             Url::parse(URL).expect("URL"),
             core::num::NonZeroUsize::MAX,
             test_harness::collect::ts_limits(),
+            crate::client_bounds::limits(),
+            crate::client_bounds::bounds(),
         )
         .with_segment_duration_tolerance(Some(core::time::Duration::from_millis(100))),
     );

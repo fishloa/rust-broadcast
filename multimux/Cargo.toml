@@ -33,7 +33,7 @@ broadcast-hls     = { path = "../broadcast-hls", version = "0.9.0" }
 # The MPD model: a Period split on a gap (`output::dash`) composes the periods
 # of per-run `DashPackager` documents.
 broadcast-dash    = { path = "../broadcast-dash", version = "0.3.0" }
-smooth-runtime    = { path = "../smooth-runtime", version = "0.4.0" }
+smooth-runtime    = { path = "../smooth-runtime", version = "0.4.0", features = ["server"] }
 rtsp-runtime      = { path = "../rtsp-runtime",  version = "0.14.0", features = ["tokio"] }
 # RTMP push ingest (`source::rtmp`, issue #738): the `tokio` feature pulls
 # `rtmp_runtime::io::AsyncRtmpServer`/`RtmpConnection`, the real-socket
@@ -54,12 +54,12 @@ srt-runtime       = { path = "../srt-runtime",   version = "0.12.0", features = 
 # `HlsOrigin::closed_segments()`, which do not exist in the published
 # 0.5.0 (verified: 0 hits at the hls-runtime-v0.5.0 tag). hls-runtime
 # must publish 0.6.0 before multimux can publish.
-hls-runtime       = { path = "../hls-runtime",   version = "0.16.0", features = ["std", "serde"] }
+hls-runtime       = { path = "../hls-runtime",   version = "0.16.0", features = ["std", "serde", "server"] }
 # DASH-pull policy core (`source::dash_pull`): MPD parsing, segment addressing
 # for every Period and selected AdaptationSet, the UTC clock ladder, live
 # refresh/join/availability and failure classification. `dash_pull` keeps the
 # tokio loop and the media-plane mapping; the core is sans-IO.
-dash-runtime      = { path = "../dash-runtime", version = "0.7.0" }
+dash-runtime      = { path = "../dash-runtime", version = "0.7.0", features = ["server"] }
 # TS-over-HTTP pull policy core (`source::ts_http`): finite/VOD detection and
 # the post-establishment stall decision; the demuxer stays `ts_program`.
 broadcast-client  = { path = "../broadcast-client", version = "0.8.0" }

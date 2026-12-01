@@ -40,6 +40,8 @@ fn a_segment_reference_with_a_tab_is_never_fetched() {
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     let _ = fetched_urls(&mut client);
     client.on_playlist(playlist.as_bytes()).unwrap();
@@ -62,6 +64,8 @@ fn a_segment_reference_with_a_crlf_is_never_fetched() {
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     let _ = fetched_urls(&mut client);
     let err = client.on_playlist(playlist.as_bytes()).unwrap_err();
@@ -82,6 +86,8 @@ fn an_aes_key_reference_with_a_tab_is_never_fetched() {
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     let _ = fetched_urls(&mut client);
     let err = client.on_playlist(playlist.as_bytes()).unwrap_err();
@@ -105,6 +111,8 @@ fn a_master_playlist_variant_with_a_tab_is_not_selected() {
         Url::parse(URL).expect("URL"),
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
+        crate::client_bounds::limits(),
+        crate::client_bounds::bounds(),
     ));
     let _ = fetched_urls(&mut client);
     client.on_playlist(playlist.as_bytes()).unwrap();

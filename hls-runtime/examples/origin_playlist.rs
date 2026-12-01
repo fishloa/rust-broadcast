@@ -67,6 +67,8 @@ fn main() {
             std::sync::Arc::clone(&trunk),
             TARGET_DURATION,
             nz(WINDOW_SEGMENTS),
+            7,
+            16,
         )
         .with_low_latency(PART_TARGET),
     )
