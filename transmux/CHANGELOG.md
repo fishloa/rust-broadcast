@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `dovi_config::{record_from_descriptor, descriptor_from_record}`: the one conversion each way between dvb-si's `DOVI_video_stream_descriptor` and the ISOBMFF `dvcC`/`dvvC` configuration record; the TS demux reads the descriptor through it.
 - `mux_stage::{InterleaveStage, InterleaveLimits, InterleaveOrder}`: merges the samples of several tracks into exact decode order (rational comparison across timescales, ties to announcement order then arrival), releasing a sample once every live track has one queued or has been seen past it, holding at most the caller's `InterleaveLimits` (no default) and reporting a limit as `Damage` (#4423). `TsMuxStage` keeps its packet window, which schedules PCR-only packets rather than interleaving samples.
 
 ### Changed

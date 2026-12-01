@@ -1302,7 +1302,6 @@ dependencies = [
  "criterion",
  "encoding_rs",
  "flate2",
- "isobmff",
  "jiff",
  "mpeg-ts",
  "quick-xml",

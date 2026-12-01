@@ -64,7 +64,6 @@ pub mod data_stream_alignment;
 pub mod decoder_config_flags;
 pub mod default_authority;
 pub mod deferred_association_tags;
-#[cfg(feature = "dolby-vision")]
 pub mod dovi_video_stream;
 pub mod dsng;
 pub mod dts;

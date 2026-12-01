@@ -184,6 +184,7 @@ pub mod dash;
 pub mod data_identity;
 pub(crate) mod demux_damage;
 pub(crate) mod display_track;
+pub mod dovi_config;
 pub mod drm;
 pub mod error;
 #[cfg(feature = "flv")]
