@@ -168,7 +168,7 @@ fn stages_that_cannot_state_a_key_per_sample_refuse_it() {
 }
 
 #[test]
-fn single_key_decryption_refuses_a_rotating_track() {
+fn decryption_without_the_group_key_names_it_and_emits_nothing_for_the_sample() {
     let Some(input) = load(ROTATING_FILES[3]) else {
         return;
     };
@@ -182,9 +182,9 @@ fn single_key_decryption_refuses_a_rotating_track() {
         keys,
         test_harness::isobmff_limits().max_need_bytes(),
     );
-    let err = feed_all_inputs(&mut stage, &media).expect_err("a rotating sample is refused");
+    let err = feed_all_inputs(&mut stage, &media).expect_err("the group key is missing");
     assert!(
-        matches!(err, transmux::Error::KeyRotationNotCarried { .. }),
+        matches!(&err, transmux::Error::CencKeyNotFound { kid, .. } if kid[0] == 0x59),
         "{err:?}"
     );
 }

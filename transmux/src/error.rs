@@ -442,6 +442,17 @@ pub enum Error {
         track: TrackId,
     },
 
+    /// A sample names a key identifier the caller's key set does not hold.
+    /// Nothing is emitted for it: the track was announced as decrypted, so
+    /// passing the sample on would present ciphertext as clear.
+    #[error("cenc: track {track}: no content key for key id {kid:02x?}")]
+    CencKeyNotFound {
+        /// The track whose sample names the key.
+        track: TrackId,
+        /// The key identifier no key was supplied for.
+        kid: [u8; 16],
+    },
+
     /// A sample of a key-rotating track (it names a `seig` group) reached a
     /// stage that cannot state that key per sample, so the output would carry
     /// the wrong protection signalling.

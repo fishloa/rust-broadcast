@@ -46,15 +46,18 @@
 use core::fmt;
 
 use alloc::boxed::Box;
-use alloc::collections::{BTreeMap, VecDeque};
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec::Vec;
 
 use broadcast_core::stage::{Instant, Stage};
-use isobmff::cenc::{KEY_LEN, TrackEncryptionBox};
+use isobmff::cenc::{
+    KEY_LEN, MultiKeySampleInfo, SampleEncryptionGroupEntry, SeigKey, SubSampleEntry,
+    TrackEncryptionBox,
+};
 
 use crate::cenc_crypto::{self, CbcsOp};
 use crate::error::{Error, Result};
-use crate::ir::{CodecConfig, DataIdentity, TrackId, TrackProtection, TrackSpec};
+use crate::ir::{CodecConfig, DataIdentity, TrackId, TrackSpec};
 use crate::mux_stage::MuxInput;
 pub use broadcast_core::cenc::CencScheme;
 
@@ -135,11 +138,13 @@ enum TrackCrypto {
     /// they carry their own auxiliary information, which is held until a
     /// `Track` update announces the `tenc`.
     Cleartext,
-    /// A protected track's scheme, `tenc` defaults, and content key.
+    /// A protected track's scheme, `tenc` defaults, and the content key of the
+    /// default KID (`None` when the track protects nothing by default and
+    /// every protected sample names its key through a `seig` group).
     Protected {
         scheme: CencScheme,
         tenc: TrackEncryptionBox,
-        key: [u8; KEY_LEN],
+        key: Option<[u8; KEY_LEN]>,
     },
 }
 
@@ -193,27 +198,19 @@ impl CencDecryptStage {
 
     fn on_track(&mut self, mut spec: TrackSpec) -> Result<()> {
         let id = spec.track_id;
-        let protection = spec.protection.take();
-        match protection {
-            Some(TrackProtection {
-                scheme: _,
-                ref tenc,
-                ..
-            }) if tenc.default_is_protected == 0 => {
-                self.tracks.insert(id, TrackCrypto::Cleartext);
-            }
+        match spec.protection.take() {
             Some(protection) => {
                 let scheme = protection.scheme;
                 if !matches!(scheme, CencScheme::Cenc | CencScheme::Cbcs) {
                     return Err(Error::UnsupportedCencScheme { scheme });
                 }
-                let key =
-                    *self
-                        .keys
-                        .get(&protection.tenc.default_kid)
-                        .ok_or(Error::InvalidInput(
-                            "no content key for the track's default_KID",
-                        ))?;
+                let key = if protection.tenc.default_is_protected == 0 {
+                    None
+                } else {
+                    Some(*self.keys.get(&protection.tenc.default_kid).ok_or(
+                        Error::InvalidInput("no content key for the track's default_KID"),
+                    )?)
+                };
                 restore_sample_entry(&mut spec.config);
                 self.tracks.insert(
                     id,
@@ -282,55 +279,259 @@ impl CencDecryptStage {
         let Some(TrackCrypto::Protected { scheme, tenc, key }) = self.tracks.get(&track) else {
             return Err(Error::CencUnannouncedTrack { track });
         };
-        let scheme = *scheme;
-        if sample
-            .protection
-            .as_ref()
-            .is_some_and(|p| p.key_group.is_some())
-        {
-            return Err(Error::KeyRotationNotCarried {
-                track,
-                stage: "single-key decryption",
-            });
-        }
-        let (iv, subsamples) = if tenc.default_per_sample_iv_size == 0 {
-            let iv = tenc
-                .default_constant_iv
-                .as_ref()
-                .ok_or(Error::CencMissingSampleProtection { track })?
-                .clone();
-            let subsamples = sample
-                .protection
-                .as_ref()
-                .map(|p| p.subsamples.clone())
-                .unwrap_or_default();
-            (iv, subsamples)
-        } else {
-            let protection = sample
-                .protection
-                .as_ref()
-                .ok_or(Error::CencMissingSampleProtection { track })?;
-            if protection.iv.len() != usize::from(tenc.default_per_sample_iv_size) {
-                return Err(Error::CencIvSizeMismatch {
-                    track,
-                    tenc: tenc.default_per_sample_iv_size,
-                    sample: protection.iv.len(),
-                });
-            }
-            (protection.iv.to_vec(), protection.subsamples.clone())
-        };
-        cenc_crypto::validate_sample_decrypt(scheme, tenc, &iv, &subsamples, sample.data.len())?;
-        cenc_crypto::rewrite_in_place(&mut sample.data, |buf| match scheme {
-            CencScheme::Cenc => cenc_crypto::apply_ctr(&iv, key, &subsamples, buf),
-            CencScheme::Cbcs => {
-                cenc_crypto::cbcs_sample(tenc, &iv, &subsamples, key, buf, CbcsOp::Decrypt)
-            }
-            other => Err(Error::UnsupportedCencScheme { scheme: other }),
-        })?;
-        sample.protection = None;
+        decrypt_sample(&self.keys, track, *scheme, tenc, key.as_ref(), &mut sample)?;
         self.ready.push_back(MuxInput::Sample { track, sample });
         Ok(())
     }
+}
+
+/// The `tenc` parameters one `seig` key states for its samples: the group's
+/// pattern and protection flag with the key's IV width, KID and constant IV.
+fn group_tenc(
+    base: &TrackEncryptionBox,
+    group: &SampleEncryptionGroupEntry,
+    key: &SeigKey,
+) -> TrackEncryptionBox {
+    TrackEncryptionBox {
+        version: base.version,
+        default_crypt_byte_block: group.crypt_byte_block(),
+        default_skip_byte_block: group.skip_byte_block(),
+        default_is_protected: group.is_protected(),
+        default_per_sample_iv_size: key.per_sample_iv_size(),
+        default_kid: *key.kid(),
+        default_constant_iv: key.constant_iv().map(<[u8]>::to_vec),
+    }
+}
+
+/// Decrypt one sample in place and clear its protection. A sample that
+/// names a `seig` group takes that group's key, IV layout and pattern in
+/// place of the track's `tenc` (key rotation, one key per sample), or its
+/// keyed subsamples (a multi-key group). A sample whose key the set lacks is
+/// [`Error::CencKeyNotFound`], untouched: the track was announced as
+/// decrypted, so no output can state that this sample is still protected.
+fn decrypt_sample(
+    keys: &KeyMap,
+    track: TrackId,
+    scheme: CencScheme,
+    tenc: &TrackEncryptionBox,
+    default_key: Option<&[u8; KEY_LEN]>,
+    sample: &mut crate::ir::Sample,
+) -> Result<()> {
+    let group = sample
+        .protection
+        .as_ref()
+        .and_then(|protection| protection.key_group.clone());
+    if let Some(group) = group.as_deref()
+        && group.is_multi_key()
+    {
+        return decrypt_multi_key(keys, track, scheme, tenc, group, sample);
+    }
+    let (effective, key) = match group.as_deref() {
+        Some(group) => {
+            let single = group
+                .single_key()
+                .ok_or(Error::InvalidInput("seig entry names no key"))?;
+            if group.is_protected() != 1 {
+                sample.protection = None;
+                return Ok(());
+            }
+            let key = keys.get(single.kid()).ok_or(Error::CencKeyNotFound {
+                track,
+                kid: *single.kid(),
+            })?;
+            (group_tenc(tenc, group, single), *key)
+        }
+        None => {
+            if tenc.default_is_protected != 1 {
+                sample.protection = None;
+                return Ok(());
+            }
+            let key = default_key.ok_or(Error::CencMissingSampleProtection { track })?;
+            (tenc.clone(), *key)
+        }
+    };
+    let (iv, subsamples) = if effective.default_per_sample_iv_size == 0 {
+        let iv = effective
+            .default_constant_iv
+            .clone()
+            .ok_or(Error::CencMissingSampleProtection { track })?;
+        let subsamples = sample
+            .protection
+            .as_ref()
+            .map(|p| p.subsamples.clone())
+            .unwrap_or_default();
+        (iv, subsamples)
+    } else {
+        let protection = sample
+            .protection
+            .as_ref()
+            .ok_or(Error::CencMissingSampleProtection { track })?;
+        if protection.iv.len() != usize::from(effective.default_per_sample_iv_size) {
+            return Err(Error::CencIvSizeMismatch {
+                track,
+                tenc: effective.default_per_sample_iv_size,
+                sample: protection.iv.len(),
+            });
+        }
+        (protection.iv.to_vec(), protection.subsamples.clone())
+    };
+    cenc_crypto::validate_sample_decrypt(scheme, &effective, &iv, &subsamples, sample.data.len())?;
+    cenc_crypto::rewrite_in_place(&mut sample.data, |buf| match scheme {
+        CencScheme::Cenc => cenc_crypto::apply_ctr(&iv, &key, &subsamples, buf),
+        CencScheme::Cbcs => {
+            cenc_crypto::cbcs_sample(&effective, &iv, &subsamples, &key, buf, CbcsOp::Decrypt)
+        }
+        other => Err(Error::UnsupportedCencScheme { scheme: other }),
+    })?;
+    sample.protection = None;
+    Ok(())
+}
+
+/// One key's share of a multi-key sample: the `tenc` parameters and key it
+/// decrypts with, and the subsample map that leaves every other key's bytes
+/// clear (they are decrypted by their own share).
+struct KeyShare {
+    tenc: TrackEncryptionBox,
+    key: [u8; KEY_LEN],
+    iv: Vec<u8>,
+    subsamples: Vec<SubSampleEntry>,
+}
+
+/// `info`'s subsamples as seen by key `index`: its own protected ranges stay,
+/// every other range, protected by another key or by none, becomes clear.
+fn subsamples_of_key(info: &MultiKeySampleInfo, index: u16) -> Vec<SubSampleEntry> {
+    let mut out = Vec::new();
+    let mut clear = 0u64;
+    let flush = |out: &mut Vec<SubSampleEntry>, clear: &mut u64, protected: u32| {
+        while *clear > u64::from(u16::MAX) {
+            out.push(SubSampleEntry {
+                bytes_of_clear_data: u16::MAX,
+                bytes_of_protected_data: 0,
+            });
+            *clear -= u64::from(u16::MAX);
+        }
+        out.push(SubSampleEntry {
+            bytes_of_clear_data: u16::try_from(*clear).unwrap_or(u16::MAX),
+            bytes_of_protected_data: protected,
+        });
+        *clear = 0;
+    };
+    for sub in &info.subsamples {
+        clear += u64::from(sub.bytes_of_clear_data);
+        if sub.key_index == index {
+            flush(&mut out, &mut clear, sub.bytes_of_protected_data);
+        } else {
+            clear += u64::from(sub.bytes_of_protected_data);
+        }
+    }
+    if clear > 0 {
+        flush(&mut out, &mut clear, 0);
+    }
+    out
+}
+
+fn decrypt_multi_key(
+    keys: &KeyMap,
+    track: TrackId,
+    scheme: CencScheme,
+    tenc: &TrackEncryptionBox,
+    group: &SampleEncryptionGroupEntry,
+    sample: &mut crate::ir::Sample,
+) -> Result<()> {
+    if group.is_protected() != 1 {
+        sample.protection = None;
+        return Ok(());
+    }
+    let info = sample
+        .protection
+        .as_ref()
+        .and_then(|protection| protection.multi_key.clone())
+        .ok_or(Error::CencMissingSampleProtection { track })?;
+    let seig_keys = group.keys();
+    let mut wanted: BTreeSet<u16> = BTreeSet::new();
+    if info.subsamples.is_empty() {
+        let only = match (info.ivs.as_slice(), seig_keys.len()) {
+            ([only], _) => only.key_index,
+            ([], 1) => 1,
+            _ => {
+                return Err(Error::InvalidInput(
+                    "a multi-key sample without subsamples names no single key",
+                ));
+            }
+        };
+        wanted.insert(only);
+    }
+    for sub in &info.subsamples {
+        if sub.key_index == 0 {
+            if sub.bytes_of_protected_data != 0 {
+                return Err(Error::InvalidInput(
+                    "a multi-key subsample protects bytes with key index 0",
+                ));
+            }
+        } else if sub.bytes_of_protected_data != 0 {
+            wanted.insert(sub.key_index);
+        }
+    }
+    let mut shares = Vec::with_capacity(wanted.len());
+    for index in wanted {
+        let key = usize::from(index)
+            .checked_sub(1)
+            .and_then(|position| seig_keys.get(position))
+            .ok_or(Error::InvalidInput(
+                "a multi-key subsample names a key its seig entry does not list",
+            ))?;
+        let content = keys.get(key.kid()).ok_or(Error::CencKeyNotFound {
+            track,
+            kid: *key.kid(),
+        })?;
+        let iv = info
+            .ivs
+            .iter()
+            .find(|iv| iv.key_index == index)
+            .map(|iv| iv.initialization_vector.clone())
+            .unwrap_or_default();
+        let subsamples = if info.subsamples.is_empty() {
+            Vec::new()
+        } else {
+            subsamples_of_key(&info, index)
+        };
+        shares.push(KeyShare {
+            tenc: group_tenc(tenc, group, key),
+            key: *content,
+            iv,
+            subsamples,
+        });
+    }
+    for share in &shares {
+        cenc_crypto::validate_sample_decrypt(
+            scheme,
+            &share.tenc,
+            &share.iv,
+            &share.subsamples,
+            sample.data.len(),
+        )?;
+    }
+    cenc_crypto::rewrite_in_place(&mut sample.data, |buf| {
+        for share in &shares {
+            match scheme {
+                CencScheme::Cenc => {
+                    cenc_crypto::apply_ctr(&share.iv, &share.key, &share.subsamples, buf)?;
+                }
+                CencScheme::Cbcs => cenc_crypto::cbcs_sample(
+                    &share.tenc,
+                    &share.iv,
+                    &share.subsamples,
+                    &share.key,
+                    buf,
+                    CbcsOp::Decrypt,
+                )?,
+                other => return Err(Error::UnsupportedCencScheme { scheme: other }),
+            }
+        }
+        Ok(())
+    })?;
+    sample.protection = None;
+    Ok(())
 }
 
 /// Restore a protected `encv`/`enca` data identity to its cleartext sample
@@ -379,7 +580,7 @@ mod tests {
     use bytes::Bytes;
 
     use crate::collect::CollectedTrack as Track;
-    use crate::ir::TrackSpec;
+    use crate::ir::{TrackProtection, TrackSpec};
 
     const KID: [u8; 16] = [
         0xa7, 0xe6, 0x1c, 0x37, 0x3e, 0x21, 0x90, 0x33, 0xc2, 0x10, 0x91, 0xfa, 0x60, 0x7b, 0xf3,
