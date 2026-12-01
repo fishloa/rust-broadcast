@@ -15,6 +15,7 @@
 //! cargo run -p media-plane --example ingest_trunk_playback --features std
 //! ```
 
+use mpeg_ts::ts::TS_PACKET_SIZE;
 use std::collections::{BTreeMap, VecDeque};
 use std::convert::Infallible;
 use std::fs::File;
@@ -34,7 +35,6 @@ const TS_LIMITS: transmux::TsDemuxLimits =
     transmux::TsDemuxLimits::new(core::num::NonZeroUsize::MAX, 4 << 20, 64 << 20, 4 << 20);
 
 const FIXTURE: &str = "ts/h264-aac.ts";
-const TS_PACKET_SIZE: usize = 188;
 
 /// Adapts [`StreamingTsDemux`]'s [`DemuxEvent`] stream into the
 /// [`IngestSession`] shape: everything demuxed from this real single-program
@@ -70,7 +70,7 @@ impl Stage for TsIngestSession {
     }
 
     fn demand(&self) -> Demand {
-        Demand::new(188 * 256)
+        Demand::new(TS_PACKET_SIZE * 256)
     }
 }
 

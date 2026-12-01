@@ -98,6 +98,8 @@ pub struct SrtRoute {
     /// Config-supplied ceiling on one PID's in-progress PES unit; `None` (the
     /// demux default) is unlimited.
     max_pes_unit_bytes: Option<std::num::NonZeroUsize>,
+    /// Sample bytes the session may hold queued for the host.
+    live_event_queue_bytes: usize,
     /// Bind-once, reuse-forever (listener mode only) — see the module doc.
     /// [`SrtListener::accept`] takes `&mut self`, hence the `Mutex` (an
     /// `OnceCell` alone only gives shared access).
@@ -130,6 +132,7 @@ impl SrtRoute {
             latency: None,
             timeouts: Timeouts::default(),
             max_pes_unit_bytes: None,
+            live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
             listener: OnceCell::new(),
         }
     }
@@ -144,6 +147,7 @@ impl SrtRoute {
             latency: None,
             timeouts: Timeouts::default(),
             max_pes_unit_bytes: None,
+            live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
             listener: OnceCell::new(),
         }
     }
@@ -175,6 +179,14 @@ impl SrtRoute {
     #[must_use]
     pub fn with_max_pes_unit_bytes(mut self, max: Option<std::num::NonZeroUsize>) -> Self {
         self.max_pes_unit_bytes = max;
+        self
+    }
+
+    /// Sets the sample bytes the session may hold queued for the host, from
+    /// the configuration.
+    #[must_use]
+    pub fn with_live_event_queue_bytes(mut self, bytes: usize) -> Self {
+        self.live_event_queue_bytes = bytes;
         self
     }
 
@@ -248,7 +260,7 @@ impl Dialer for SrtDialer {
 
     fn dial(&mut self) -> core::result::Result<TsIngestSession, Infallible> {
         Ok(
-            TsIngestSession::new(crate::source::ts_demux_limits(self.max_pes_unit_bytes))
+            TsIngestSession::new(crate::source::ts_session_limits(self.max_pes_unit_bytes))
                 .with_backlog_drop_observer(crate::source::count_ts_backlog_dropped),
         )
     }
@@ -409,7 +421,7 @@ pub async fn run_srt_caller(
         })?;
     let mut config = broadcast_client::Config::relay();
     config.kind = broadcast_client::SourceKind::Srt;
-    config.max_queued_bytes = crate::source::LIVE_EVENT_QUEUE_BYTES;
+    config.max_queued_bytes = route.live_event_queue_bytes;
     config.ts_http.ts_demux = crate::source::ts_demux_limits(route.max_pes_unit_bytes);
     config.srt.stream_id.clone_from(&route.stream_id);
     if let Some(latency) = route.latency {

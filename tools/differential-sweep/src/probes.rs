@@ -346,7 +346,14 @@ fn new_ts_demux() -> transmux::StreamingTsDemux {
 
 #[cfg(feature = "head")]
 fn new_ts_session() -> media_plane::ts_session::TsIngestSession {
-    media_plane::ts_session::TsIngestSession::new(TS_LIMITS)
+    media_plane::ts_session::TsIngestSession::new(media_plane::ts_session::TsSessionLimits {
+        demux: TS_LIMITS,
+        held: media_plane::ts_session::HeldLimits {
+            samples: std::num::NonZeroUsize::new(65_536).expect("non-zero"),
+            bytes: 64 << 20,
+        },
+        silent_pid_settle: std::time::Duration::from_secs(1),
+    })
 }
 #[cfg(feature = "baseline")]
 fn new_ts_session() -> media_plane::ts_session::TsIngestSession {

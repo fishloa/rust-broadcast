@@ -136,6 +136,8 @@ impl Fixture {
 
 /// 188-byte TS packets of `data`, stride/offset auto-detected (188, 192 with a
 /// 4-byte prefix, 204). `None` when no lattice with five consecutive syncs.
+/// Hand-written on purpose: the one source builds against the published
+/// baseline and HEAD, and a probe must not share code with what it compares.
 pub fn ts_packets(data: &[u8]) -> Option<Vec<&[u8]>> {
     for stride in [188usize, 192, 204] {
         let pre = if stride == 192 { 4 } else { 0 };

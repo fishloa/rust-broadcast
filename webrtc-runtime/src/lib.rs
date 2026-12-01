@@ -11,6 +11,9 @@ pub mod ice_fragment;
 #[cfg(feature = "media")]
 #[cfg_attr(docsrs, doc(cfg(feature = "media")))]
 pub mod media;
+#[cfg(feature = "media")]
+#[cfg_attr(docsrs, doc(cfg(feature = "media")))]
+pub mod offer;
 pub mod sdp;
 pub mod session;
 mod session_common;

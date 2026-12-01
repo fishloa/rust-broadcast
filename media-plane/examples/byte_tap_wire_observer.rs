@@ -22,9 +22,9 @@ use std::io::{self, BufReader, Read};
 
 use bytes::Bytes;
 use media_plane::{ByteTap, TapItem, TapPoint};
+use mpeg_ts::ts::TS_PACKET_SIZE;
 
 const FIXTURE: &str = "ts/h264-aac.ts";
-const TS_PACKET_SIZE: usize = 188;
 /// Deliberately small next to a real capture's packet count, so this run
 /// exercises the tap's eviction/`Lagged` path on genuine data, not just the
 /// plain-delivery path a larger ring would only ever show.

@@ -109,54 +109,6 @@ pub(crate) fn transport_bounds() -> webrtc_runtime::media::MediaTransportBounds 
     }
 }
 
-/// The first `name` attribute value, taken from the media section (media
-/// level) and falling back to the session level (RFC 8839 §5.4). The typed
-/// sdp-types attribute accessors make this resolve `Option<Option<&str>>`.
-pub(crate) fn ice_attr<'a>(
-    session: &'a sdp_types::Session,
-    media: &'a sdp_types::Media,
-    name: &'a str,
-) -> Option<&'a str> {
-    media
-        .get_first_attribute_value(name)
-        .flatten()
-        .or_else(|| session.get_first_attribute_value(name).flatten())
-}
-
-/// Parses `offer` and returns it with the index of its single `m=video`
-/// section: a WHIP/WHEP route accepts exactly one video section and nothing
-/// else. `who` prefixes the error (`"whip"`/`"whep"`); `rtp_stage` names the
-/// missing RTP stage for audio (`"depacketiser"`/`"packetiser"`).
-pub(crate) fn single_video_media(
-    offer: &str,
-    who: &str,
-    rtp_stage: &str,
-) -> crate::error::Result<(sdp_types::Session, usize)> {
-    let session = sdp_types::Session::parse(offer.as_bytes())
-        .map_err(|e| crate::error::MultimuxError::Sdp(format!("{who}: parse offer: {e}").into()))?;
-    let videos: Vec<usize> = session
-        .medias
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| m.media == "video")
-        .map(|(i, _)| i)
-        .collect();
-    if session.medias.len() != videos.len() || videos.len() != 1 {
-        return Err(crate::error::MultimuxError::Sdp(
-            format!(
-                "{who}: this route accepts exactly one m=video section and nothing else \
-                 (Opus audio has no RTP {rtp_stage} in this workspace yet); offer had {} \
-                 total section(s), {} of them video",
-                session.medias.len(),
-                videos.len()
-            )
-            .into(),
-        ));
-    }
-    let index = videos[0];
-    Ok((session, index))
-}
-
 /// Inject a default `ConnectInfo`/`LocalAddr` when absent (a `oneshot`-driven
 /// test harness has no accepted stream), so the `ConnectInfo(peer)` extractor
 /// of the WHIP and WHEP POST handlers never rejects the request.
@@ -545,34 +497,6 @@ pub(crate) fn patch_error_status(err: &webrtc_runtime::Error) -> axum::http::Sta
     }
 }
 
-/// The first payload type in `m=video`'s `fmt` list whose `a=rtpmap` names
-/// H.264, with that rtpmap value; skips a paired `rtx` payload type (RFC 4588)
-/// offered alongside it, which neither route requests nor handles.
-pub(crate) fn h264_payload(media: &sdp_types::Media) -> Option<(u8, &str)> {
-    media.fmt.split_whitespace().find_map(|tok| {
-        let pt = tok.parse::<u8>().ok()?;
-        let value = media.attributes.iter().find_map(|a| {
-            let value = a.value.as_deref()?;
-            let named = value.split_whitespace().next()?.parse::<u8>().ok()?;
-            (a.attribute == "rtpmap" && named == pt).then_some(value)
-        })?;
-        value
-            .to_ascii_uppercase()
-            .contains("H264")
-            .then_some((pt, value))
-    })
-}
-
-/// Every `a=candidate` attribute body of `media`.
-pub(crate) fn candidate_lines(media: &sdp_types::Media) -> Vec<String> {
-    media
-        .attributes
-        .iter()
-        .filter(|a| a.attribute == "candidate")
-        .filter_map(|a| a.value.clone())
-        .collect()
-}
-
 /// What a `PATCH` asked for, as the two server state machines report it.
 pub(crate) enum PatchEvent {
     TrickleIce(Vec<u8>),
@@ -959,39 +883,6 @@ mod tests {
 
     /// The offer's candidate bodies reach the transport verbatim, in order;
     /// no other attribute may be mistaken for a candidate.
-    #[test]
-    fn candidate_lines_returns_every_candidate_body_in_order() {
-        let media = sdp_types::Media {
-            media: "video".to_string(),
-            port: 9,
-            num_ports: None,
-            proto: "UDP/TLS/RTP/SAVPF".to_string(),
-            fmt: "96".to_string(),
-            media_title: None,
-            connections: Vec::new(),
-            bandwidths: Vec::new(),
-            key: None,
-            attributes: vec![
-                sdp_types::Attribute::with_value(
-                    "candidate",
-                    "2 1 udp 1694498815 198.51.100.7 6000 typ srflx raddr 192.0.2.1 rport 5000",
-                ),
-                sdp_types::Attribute::with_value("rtpmap", "96 H264/90000"),
-                sdp_types::Attribute::with_value(
-                    "candidate",
-                    "1 1 udp 2130706431 192.0.2.1 5000 typ host",
-                ),
-            ],
-        };
-        assert_eq!(
-            candidate_lines(&media),
-            [
-                "2 1 udp 1694498815 198.51.100.7 6000 typ srflx raddr 192.0.2.1 rport 5000",
-                "1 1 udp 2130706431 192.0.2.1 5000 typ host",
-            ]
-        );
-    }
-
     /// The pending queue accepts exactly its cap and judges a later batch
     /// against what is already queued.
     #[test]

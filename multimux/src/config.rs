@@ -1768,7 +1768,7 @@ pub struct Route {
     /// picture (open-GOP H.264 with recovery-point SEI): `"auto"` (default)
     /// falls back to any random-access point after
     /// [`IDR_FALLBACK_TARGETS`] target durations (at least
-    /// [`IDR_FALLBACK_MIN_SECS`] seconds), `{"targets": N}` picks the number
+    /// [`IDR_FALLBACK_MIN`] long), `{"targets": N}` picks the number
     /// of target durations, `"never"` keeps waiting for an IDR. Either way the
     /// route reports `ts_hls_idr` in its admin status and bumps
     /// `multimux_ts_hls_non_idr_total` once the wait passes the bound.
@@ -1786,54 +1786,9 @@ pub struct Route {
     pub damage_policy: broadcast_core::damage::DamagePolicy,
 }
 
-/// Target durations an `auto` [`TsHlsIdrFallback`] waits for the first IDR.
-pub const IDR_FALLBACK_TARGETS: u32 = 3;
-
-/// Floor, in seconds, on the `auto` [`TsHlsIdrFallback`] bound: a stream with
-/// an IDR every few seconds is not "IDR-less" merely because the target is
-/// short.
-pub const IDR_FALLBACK_MIN_SECS: f64 = 6.0;
-
-/// The `ts_hls` behaviour selected by [`Route::ts_hls_idr_fallback`] when no
-/// IDR arrives; serde values `"auto"` (default), `"never"` and
-/// `{"targets": N}`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum TsHlsIdrFallback {
-    /// Fall back after [`IDR_FALLBACK_TARGETS`] target durations (default).
-    #[default]
-    Auto,
-    /// Fall back after this many target durations.
-    Targets(u32),
-    /// Never fall back: wait for an IDR forever (the empty-playlist
-    /// behaviour of the strict policy), but still report the wait.
-    Never,
-}
-
-impl TsHlsIdrFallback {
-    /// How much IDR-less media the output tolerates before it reports (and,
-    /// unless the setting is `never`, falls back).
-    pub fn bound(&self, target_duration: Duration) -> std::time::Duration {
-        match self {
-            TsHlsIdrFallback::Targets(n) => target_duration.saturating_mul(*n),
-            TsHlsIdrFallback::Auto | TsHlsIdrFallback::Never => target_duration
-                .saturating_mul(IDR_FALLBACK_TARGETS)
-                .max(Duration::from_secs_f64(IDR_FALLBACK_MIN_SECS)),
-        }
-    }
-
-    /// The config token for this setting.
-    pub fn name(&self) -> &'static str {
-        match self {
-            TsHlsIdrFallback::Auto => "auto",
-            TsHlsIdrFallback::Targets(_) => "targets",
-            TsHlsIdrFallback::Never => "never",
-        }
-    }
-}
-
-broadcast_core::impl_spec_display!(TsHlsIdrFallback);
+pub use media_plane::segmenter::program::{
+    IDR_FALLBACK_MIN, IDR_FALLBACK_TARGETS, TsHlsIdrFallback,
+};
 
 /// The `ts_hls` segment cut rule selected by [`Route::ts_hls_cut`]; the
 /// serde values are `"idr_only"` (default) and `"any_rap"`.
@@ -2410,6 +2365,22 @@ pub struct Config {
     /// remove it. File playout keeps the demux's unlimited default.
     #[serde(default = "default_max_ingest_pes_unit_bytes")]
     pub max_ingest_pes_unit_bytes: Option<std::num::NonZeroUsize>,
+    /// Largest resource or manifest response body one pull input (`hls_pull`,
+    /// `dash_pull`, `smooth_pull`) reads into memory, in bytes; a larger or
+    /// longer body is refused. Defaults to
+    /// [`crate::source::DEFAULT_MAX_HTTP_BODY_BYTES`] (64 MiB), and sizes the
+    /// segmented inputs' queue of delivered samples at twice this.
+    #[serde(default = "default_max_http_body_bytes")]
+    pub max_http_body_bytes: std::num::NonZeroUsize,
+    /// How many fetches one pull input launches at once. Defaults to
+    /// [`crate::source::DEFAULT_MAX_INFLIGHT_FETCHES`] (8).
+    #[serde(default = "default_max_inflight_fetches")]
+    pub max_inflight_fetches: std::num::NonZeroUsize,
+    /// Sample bytes one live (continuous) input (`rtsp`, `rtp`, `ts_udp`,
+    /// `ts_http`, `srt`) may hold queued for the origin while it drains.
+    /// Defaults to [`crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES`] (32 MiB).
+    #[serde(default = "default_live_event_queue_bytes")]
+    pub live_event_queue_bytes: std::num::NonZeroUsize,
     /// How long a request may wait for a concurrency permit before the origin
     /// sheds it with `503 Service Unavailable` (and `Retry-After`) — see
     /// [`crate::origin::HttpLimits::queue_timeout`] and
@@ -2657,6 +2628,38 @@ fn default_max_ingest_pes_unit_bytes() -> Option<std::num::NonZeroUsize> {
     std::num::NonZeroUsize::new(DEFAULT_MAX_INGEST_PES_UNIT_BYTES)
 }
 
+const fn non_zero(n: usize) -> std::num::NonZeroUsize {
+    match std::num::NonZeroUsize::new(n) {
+        Some(n) => n,
+        None => std::num::NonZeroUsize::MIN,
+    }
+}
+
+fn default_max_http_body_bytes() -> std::num::NonZeroUsize {
+    non_zero(crate::source::DEFAULT_MAX_HTTP_BODY_BYTES)
+}
+
+fn default_max_inflight_fetches() -> std::num::NonZeroUsize {
+    non_zero(crate::source::DEFAULT_MAX_INFLIGHT_FETCHES)
+}
+
+fn default_live_event_queue_bytes() -> std::num::NonZeroUsize {
+    non_zero(crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES)
+}
+
+impl Config {
+    /// The memory-bearing bounds of every pull and live input, from this
+    /// configuration.
+    #[must_use]
+    pub fn pull_limits(&self) -> crate::source::PullLimits {
+        crate::source::PullLimits {
+            max_http_body_bytes: self.max_http_body_bytes.get(),
+            max_inflight_fetches: self.max_inflight_fetches.get(),
+            live_event_queue_bytes: self.live_event_queue_bytes.get(),
+        }
+    }
+}
+
 fn default_hold_cold_playlist() -> bool {
     hls_runtime::server::HOLD_COLD_PLAYLIST_DEFAULT
 }
@@ -2676,6 +2679,9 @@ impl Default for Config {
             whep_media_sockets_per_ip: default_whep_media_sockets_per_ip(),
             max_request_body_bytes: crate::origin::DEFAULT_MAX_REQUEST_BODY_BYTES,
             max_ingest_pes_unit_bytes: default_max_ingest_pes_unit_bytes(),
+            max_http_body_bytes: default_max_http_body_bytes(),
+            max_inflight_fetches: default_max_inflight_fetches(),
+            live_event_queue_bytes: default_live_event_queue_bytes(),
             concurrency_queue: crate::origin::DEFAULT_QUEUE_TIMEOUT,
             ingest_connect_timeout: crate::source::DEFAULT_CONNECT_TIMEOUT,
             ingest_read_timeout: crate::source::DEFAULT_READ_TIMEOUT,
@@ -3251,6 +3257,48 @@ mod tests {
             }}"#
         );
         serde_json::from_str(&json).unwrap()
+    }
+
+    /// The three process-wide pull and live input bounds default to the values
+    /// the server always used, are read from their JSON keys, and a zero is a
+    /// parse error.
+    #[test]
+    fn the_input_bounds_default_parse_and_reject_zero() {
+        let default = Config::default().pull_limits();
+        assert_eq!(default, crate::source::PullLimits::default());
+        let parsed: Config = serde_json::from_str(
+            r#"{"routes": [], "max_http_body_bytes": 1000, "max_inflight_fetches": 3,
+                "live_event_queue_bytes": 77}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            parsed.pull_limits(),
+            crate::source::PullLimits {
+                max_http_body_bytes: 1000,
+                max_inflight_fetches: 3,
+                live_event_queue_bytes: 77,
+            }
+        );
+        assert!(
+            serde_json::from_str::<Config>(r#"{"routes": [], "max_inflight_fetches": 0}"#).is_err()
+        );
+    }
+
+    /// `ts_hls_idr_fallback` deserialises `media_plane`'s own type, so its
+    /// default and its bound are changed in that one place.
+    #[test]
+    fn the_idr_fallback_is_media_planes_type_with_its_default_and_tokens() {
+        let parse = |value: &str| -> media_plane::segmenter::program::TsHlsIdrFallback {
+            serde_json::from_str(value).unwrap()
+        };
+        assert_eq!(parse("\"auto\""), TsHlsIdrFallback::default());
+        assert_eq!(parse("\"never\""), TsHlsIdrFallback::Never);
+        assert_eq!(parse("{\"targets\": 4}"), TsHlsIdrFallback::Targets(4));
+        let target = Duration::from_secs(1);
+        assert_eq!(
+            TsHlsIdrFallback::Auto.bound(target),
+            media_plane::segmenter::program::IDR_FALLBACK_MIN
+        );
     }
 
     /// The WHEP media socket count defaults to 8, is read from the JSON key and is rejected at

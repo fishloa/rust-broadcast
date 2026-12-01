@@ -16,6 +16,33 @@ use media_plane::file_stream::{
 };
 use media_plane::ingress::{ProgramId, SessionEvent};
 
+const MIB: usize = 1 << 20;
+
+fn limits() -> FileStreamLimits {
+    FileStreamLimits {
+        max_queued_bytes: 8 * MIB,
+        read_ahead: std::time::Duration::from_secs(2),
+        interleave_skew: std::time::Duration::from_secs(1),
+        start_window: std::time::Duration::from_secs(10),
+        start_window_bytes: 16 * MIB,
+        pts_window: 64,
+        mp4: transmux::mp4_demux::Mp4DemuxConfig::new(test_harness::isobmff_limits()),
+        matroska: transmux::matroska_demux::MatroskaDemuxConfig::new(
+            test_harness::collect::matroska_limits(),
+            64 * MIB,
+            64 * MIB,
+        ),
+        ts: transmux::TsDemuxLimits::new(core::num::NonZeroUsize::MAX, 4 * MIB, 64 * MIB, 4 * MIB),
+        ps: transmux::ps_demux::PsDemuxLimits::new(
+            MIB,
+            4096,
+            256 * MIB,
+            64 * MIB,
+            transmux::ps_demux::PsLimits::new(),
+        ),
+    }
+}
+
 #[global_allocator]
 static A: test_alloc::ProcessPeak = test_alloc::ProcessPeak::new();
 
@@ -56,16 +83,8 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
 fn drive_from_disk(path: &Path, container: StreamContainer, chunk: usize, passes: u32) -> u64 {
     let mut file = File::open(path).expect("open generated capture");
     let len = file.metadata().expect("stat generated capture").len();
-    let mut session = StreamingFileSession::new(
-        container,
-        ProgramId(0),
-        true,
-        Some(passes),
-        false,
-        FileStreamLimits::new(transmux::mp4_demux::Mp4DemuxConfig::new(
-            test_harness::isobmff_limits(),
-        )),
-    );
+    let mut session =
+        StreamingFileSession::new(container, ProgramId(0), true, Some(passes), false, limits());
     let mut buffer = vec![0u8; chunk];
     let mut offset = 0u64;
     let mut emitted = 0u64;

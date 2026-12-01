@@ -8,7 +8,7 @@ use media_plane::segmenter::program::{
 };
 use media_plane::trunk::Trunk;
 
-use crate::route::{RouteHandle, TsHlsIdrStatus};
+use crate::route::RouteHandle;
 
 impl SiblingTrunks for RouteHandle {
     fn build_audio_followers(
@@ -37,22 +37,54 @@ impl SiblingTrunks for RouteHandle {
     }
 }
 
+/// Sample bytes the IDR-fallback hold keeps before it restarts: 32 MiB.
+const IDR_HOLD_MAX_BYTES: usize = 32 * 1024 * 1024;
+
+/// Video samples the start gate drops while waiting for a sync sample before
+/// it opens anyway: 1800, about 30 s at 60 fps.
+const START_GATE_MAX_VIDEO_DROPPED: u64 = 1800;
+
+/// Media time of video examined for captions before a route that found none
+/// declares `CLOSED-CAPTIONS=NONE`: 10 s.
+const CAPTION_SCAN_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Cursor items one segmenter pump processes before it yields: 512.
+pub(crate) const PUMP_BATCH_ITEMS: usize = 512;
+
+/// Segments the pending-publish queue holds behind a stalled DVR pin before it
+/// force-expires the pin: 8.
+pub(crate) const PUBLISH_QUEUE_MAX_SEGMENTS: usize = 8;
+
+/// How long a pending-publish queue waits on a stalled DVR pin before it
+/// force-expires it: 30 s.
+pub(crate) const PUBLISH_QUEUE_MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The pending-publish queue bounds of every segmenter and follower.
+pub(crate) const PUBLISH_QUEUE_LIMITS: media_plane::publish_queue::PublishQueueLimits =
+    media_plane::publish_queue::PublishQueueLimits {
+        max_queued_segments: PUBLISH_QUEUE_MAX_SEGMENTS,
+        max_wait: PUBLISH_QUEUE_MAX_WAIT,
+    };
+
+/// The bounds of every program segmenter this server runs.
+pub(crate) const SEGMENTER_LIMITS: media_plane::segmenter::program::SegmenterLimits =
+    media_plane::segmenter::program::SegmenterLimits {
+        idr_hold_max_bytes: IDR_HOLD_MAX_BYTES,
+        start_gate_max_video_dropped: START_GATE_MAX_VIDEO_DROPPED,
+        caption_scan_window: CAPTION_SCAN_WINDOW,
+        pump_batch_items: match std::num::NonZeroUsize::new(PUMP_BATCH_ITEMS) {
+            Some(n) => n,
+            None => std::num::NonZeroUsize::MIN,
+        },
+        publish: PUBLISH_QUEUE_LIMITS,
+    };
+
 impl RouteHandle {
     pub fn segmenter_config(&self) -> SegmenterConfig {
-        SegmenterConfig::default()
+        SegmenterConfig::new(SEGMENTER_LIMITS)
             .with_container(self.container())
             .with_ts_cut_policy(self.ts_cut_policy())
-            .with_ts_idr_fallback(match self.ts_idr_fallback() {
-                crate::config::TsHlsIdrFallback::Auto => {
-                    media_plane::segmenter::program::TsHlsIdrFallback::Auto
-                }
-                crate::config::TsHlsIdrFallback::Targets(n) => {
-                    media_plane::segmenter::program::TsHlsIdrFallback::Targets(n)
-                }
-                crate::config::TsHlsIdrFallback::Never => {
-                    media_plane::segmenter::program::TsHlsIdrFallback::Never
-                }
-            })
+            .with_ts_idr_fallback(self.ts_idr_fallback())
             .with_target_duration(self.target_duration())
             .with_part_target(self.part_target())
             .with_window_segments_cap(self.window_segments_cap())
@@ -92,25 +124,13 @@ pub fn apply_segmenter_events(
                 route.note_closed_caption_languages(program, languages);
                 route.note_closed_captions(program, detected);
             }
-            SegmenterEvent::TsIdrMissing(status) => {
-                let mm_status = match status {
-                    media_plane::segmenter::program::TsHlsIdrStatus::FellBack => {
-                        TsHlsIdrStatus::FellBack
-                    }
-                    media_plane::segmenter::program::TsHlsIdrStatus::Awaiting => {
-                        TsHlsIdrStatus::Awaiting
-                    }
-                    _ => TsHlsIdrStatus::Awaiting,
-                };
-                if route.note_ts_idr_missing(mm_status) {
-                    // increment prometheus counter
-                    metrics::counter!(
-                        crate::prometheus::TS_HLS_NON_IDR_TOTAL,
-                        "route" => route.name().to_string(),
-                        "mode" => mm_status.name()
-                    )
-                    .increment(1);
-                }
+            SegmenterEvent::TsIdrMissing(status) if route.note_ts_idr_missing(status) => {
+                metrics::counter!(
+                    crate::prometheus::TS_HLS_NON_IDR_TOTAL,
+                    "route" => route.name().to_string(),
+                    "mode" => status.name()
+                )
+                .increment(1);
             }
             SegmenterEvent::OutputFailed(rejection) => {
                 let _ = route.fail_output_message(rejection.message());

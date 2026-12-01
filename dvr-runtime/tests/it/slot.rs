@@ -55,7 +55,7 @@ fn slot(root: &std::path::Path, name: &str, trunk: &Arc<Trunk>, stall: bool) -> 
         ArchiveName::new(name).expect("name"),
         config,
         trunk,
-        RecorderFeed::new(None),
+        RecorderFeed::new(None, NonZeroUsize::MAX),
         retry(),
     )
 }
@@ -288,7 +288,7 @@ fn retiring_a_finished_slot_prunes_its_archive() {
         config(ArchiveContainer::Ts, 2, periods(1))
             .with_period_duration(Some(Duration::from_secs(1))),
         &trunk,
-        RecorderFeed::new(None),
+        RecorderFeed::new(None, NonZeroUsize::MAX),
         retry(),
     );
     for seq in 1..=3u32 {
@@ -381,7 +381,7 @@ fn wall(secs: u64) -> Option<jiff::Timestamp> {
 fn a_programme_detected_before_the_recorder_starts_is_recorded() {
     let root = temp_dir("slot-programme");
     let trunk = trunk();
-    let feed = RecorderFeed::new(Some(crate::support::programme(TF1)));
+    let feed = RecorderFeed::new(Some(crate::support::programme(TF1)), NonZeroUsize::MAX);
     feed.feed_ts(&tf1_capture());
     let mut slot = programme_slot(&root, "prog", ArchiveContainer::Ts, &trunk, &feed);
     trunk
@@ -408,7 +408,7 @@ fn a_moved_archive_starts_with_the_current_programme() {
     let root = temp_dir("slot-move-programme");
     let trunk = trunk();
     let writer = trunk.segment_writer().expect("writer");
-    let feed = RecorderFeed::new(Some(crate::support::programme(TF1)));
+    let feed = RecorderFeed::new(Some(crate::support::programme(TF1)), NonZeroUsize::MAX);
     let mut slot = programme_slot(&root, "old", ArchiveContainer::Ts, &trunk, &feed);
     slot.poll(at(0), wall(0)).expect("start");
     feed.feed_ts(&tf1_capture());
@@ -453,7 +453,7 @@ fn a_moved_archive_keeps_the_init_of_each_backlog_segment() {
             .with_part_capacity(n),
     );
     let writer = trunk.segment_writer().expect("writer");
-    let feed = RecorderFeed::new(None);
+    let feed = RecorderFeed::new(None, NonZeroUsize::MAX);
     let fmp4 = |name: &str| {
         RecorderSlot::new(
             &root,

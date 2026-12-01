@@ -1868,24 +1868,22 @@ async fn bltrackid_multi_period_audio_only_middle_keeps_track_ids_stable() {
     );
 }
 
+/// The route's `PullLimits` are the session's bounds: the queue is twice the
+/// body cap, and the segment window is half the in-flight budget (the MPD,
+/// inits and UTCTiming requests need the other half).
 #[test]
-fn the_session_queue_is_budgeted_in_bytes() {
-    let config = super::session_config(&DashPullRoute::new("q", "http://127.0.0.1:1/a.mpd"));
-    assert_eq!(
-        config.max_queued_bytes,
-        crate::source::SEGMENTED_EVENT_QUEUE_BYTES
+fn the_session_bounds_are_the_routes_pull_limits() {
+    let limits = crate::source::PullLimits {
+        max_http_body_bytes: 1000,
+        max_inflight_fetches: 6,
+        live_event_queue_bytes: 77,
+    };
+    let config = super::session_config(
+        &DashPullRoute::new("q", "http://127.0.0.1:1/a.mpd").with_limits(limits),
     );
-}
-
-/// Half of the shared eight-request budget: the MPD, inits and UTCTiming
-/// requests need the other half.
-#[test]
-fn the_segment_window_is_half_the_inflight_budget() {
-    assert_eq!(super::SEGMENT_WINDOW, 4);
-    assert_eq!(
-        super::SEGMENT_WINDOW * 2,
-        crate::source::MAX_INFLIGHT_FETCHES
-    );
+    assert_eq!(config.max_queued_bytes, 2000);
+    assert_eq!(config.max_segment_bytes, 1000);
+    assert_eq!(config.max_inflight_segments, 3);
 }
 
 /// The `dash_pull` input kind's reader damage reaches the route's damage

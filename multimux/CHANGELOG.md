@@ -2,11 +2,28 @@
 
 ## [Unreleased]
 
+### Added
+
+- Config fields `max_http_body_bytes` (64 MiB), `max_inflight_fetches` (8) and `live_event_queue_bytes` (32 MiB), with the documented defaults, bounding every pull input's response bodies, concurrent fetches and queued samples (`source::PullLimits`, `Config::pull_limits`); a config without them behaves as before. `source::{MAX_HTTP_BODY_BYTES, MAX_INFLIGHT_FETCHES}` are now `DEFAULT_*` (#4381).
+
 ### Changed
 
 - The file-input Matroska stage reads under the origin's own stated caps; `broadcast-matroska` no longer supplies any (#4385).
 
 ### Fixed
+
+- The cache class and metric kind of a media resource, and the token-less segment and current-init names the catch-up and Smooth paths build, come from `hls_runtime::server::ResourceFile`/`SegmentFile::legacy_name`/`InitFile`; the field-counting classifier and the hand-built names are gone (#4440).
+- WHIP and WHEP read their offers through `webrtc_runtime::offer::ParsedOffer::parse` and choose the DTLS role through `negotiate_setup`; the two near-identical parsers, the SDP helpers in `webrtc_session` and the doubled token-size constants are gone (#4444).
+- Subtitle rendition names, `AUTOSELECT` and playlist URIs come from `hls_runtime::server::SubtitleRenditionDecl::for_pages`/`playlist_uri`, and the route registry names the primary playlist through `DEFAULT_PLAYLIST_NAME` (#4445).
+- The segmenter, audio-follower and pending-publish bounds, and the container-probe prefix cap, are this crate's documented constants, as `media-plane` supplies none; behaviour is unchanged (#4380).
+- The TS pre-programme hold (65 536 samples, 64 MiB) and the silent-PID settle (1 s) are this crate's documented constants (`source::{held_limits, ts_session_limits}`), as `media-plane` supplies none (#4380).
+- The route registry and every driver-backed input size a program's `Trunk` rings through the one `source::live_trunk_config`; the four constant sets spelled in `route.rs` and `source/mod.rs` are one (#4446).
+- `config::TsHlsIdrFallback` and `TsHlsIdrStatus` are `media-plane`'s types (re-exported), so the default and the bound exist once; the copies and the hand conversions are gone. `TsHlsCutPolicy` stays: its default (`idr_only`) deliberately differs from `transmux::SegmentCutPolicy`'s (#4439).
+- A file route builds its `FileStreamLimits` from this crate's own documented constants (`file_stream_limits`), as `media-plane` supplies no default; the stale whole-file path documentation is gone (#4353, #4380).
+- The RTSP push uses `rtsp_runtime::RTSP_DEFAULT_PORT`, and the DASH-IF ingest reads `Content-Length` and `Transfer-Encoding` through `headers` (#4447).
+- Catch-up resolves `?program=N` to the archive the recorder writes through the same `dvr_runtime::layout::ProgramArchive::select`, with the route's multi-program flag, so a one-programme MPTS without a service id is read from the archive it was recorded into (#4442).
+- The archive init file name is parsed by `dvr_runtime::layout::parse_init_file_name` (#4443).
+- `dvr.max_queued_inits` (default 64) bounds the init generations a recorder's feed queues (#4362).
 
 - A range reply slices the source `Bytes` instead of copying the span (#4469).
 - The in-progress segment path no longer prints a request-controlled name to stderr, and a guard bans `eprintln!` in production code (#4468).

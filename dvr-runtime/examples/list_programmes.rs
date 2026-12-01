@@ -5,6 +5,7 @@
 //! cargo run -p dvr-runtime --example list_programmes --all-features -- <input.ts>
 //! ```
 
+use mpeg_ts::ts::TS_PACKET_SIZE;
 use std::fs::File;
 use std::io::{self, BufReader, Read};
 use std::time::Duration;
@@ -58,6 +59,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Duration::from_secs(2),
         RetentionLimits::new().with_periods(std::num::NonZeroUsize::new(4).unwrap()),
         3,
+        std::num::NonZeroUsize::MAX,
     )
     .with_period_duration(Some(Duration::from_secs(3600)))
     .with_programme_service(dvr_runtime::ProgrammeService::new(
@@ -73,8 +75,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let slice = usize::try_from(len)
         .unwrap_or(usize::MAX)
         .div_ceil(2)
-        .div_ceil(188)
-        * 188;
+        .div_ceil(TS_PACKET_SIZE)
+        * TS_PACKET_SIZE;
     let mut reader = BufReader::with_capacity(slice.max(1), File::open(&input)?);
     let mut chunk = vec![0u8; slice.max(1)];
     let mut index = 0usize;

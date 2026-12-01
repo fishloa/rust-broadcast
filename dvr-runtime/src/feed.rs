@@ -8,6 +8,7 @@
 //! programme roll a transition causes runs there, never on the caller of
 //! [`RecorderFeed::feed_ts`].
 
+use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bytes::Bytes;
@@ -68,8 +69,10 @@ impl ProgrammeLatch {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct FeedState {
+    max_inits: NonZeroUsize,
+    inits_dropped: u64,
     inits: Vec<InitGeneration>,
     history: Vec<InitGeneration>,
     current_init: Option<Bytes>,
@@ -77,11 +80,18 @@ struct FeedState {
     closed: bool,
 }
 
+fn keep_newest(generations: &mut Vec<InitGeneration>, cap: NonZeroUsize) -> u64 {
+    let excess = generations.len().saturating_sub(cap.get());
+    generations.drain(..excess);
+    u64::try_from(excess).unwrap_or(u64::MAX)
+}
+
 /// What one recorder takes from its feed at the start of a poll.
 #[cfg(feature = "fs")]
 #[derive(Debug, Default)]
 pub(crate) struct Taken {
     pub(crate) inits: Vec<InitGeneration>,
+    pub(crate) inits_dropped: u64,
     pub(crate) current_init: Option<Bytes>,
     pub(crate) change: Option<PresentEventChange>,
 }
@@ -90,19 +100,30 @@ pub(crate) struct Taken {
 ///
 /// Clones share one state. The internal lock is a leaf: no method takes any
 /// other lock while holding it, and none does I/O.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct RecorderFeed {
     state: Arc<Mutex<FeedState>>,
 }
 
 impl RecorderFeed {
-    /// A feed that tracks the EIT programme of `programme_service`, if any.
+    /// A feed that tracks the EIT programme of `programme_service`, if any,
+    /// and keeps at most `max_inits` init generations queued (and retained):
+    /// when a recorder that is not polling lets more arrive, the oldest are
+    /// dropped and counted ([`Self::inits_dropped`]).
     #[must_use]
-    pub fn new(programme_service: Option<crate::ProgrammeService>) -> Self {
+    pub fn new(
+        programme_service: Option<crate::ProgrammeService>,
+        max_inits: NonZeroUsize,
+    ) -> Self {
         Self {
             state: Arc::new(Mutex::new(FeedState {
+                max_inits,
+                inits_dropped: 0,
+                inits: Vec::new(),
+                history: Vec::new(),
+                current_init: None,
                 latch: programme_service.map(ProgrammeLatch::new),
-                ..FeedState::default()
+                closed: false,
             })),
         }
     }
@@ -125,6 +146,10 @@ impl RecorderFeed {
         let generation = InitGeneration::new(first_seq, init);
         state.history.push(generation.clone());
         state.inits.push(generation);
+        let cap = state.max_inits;
+        keep_newest(&mut state.history, cap);
+        let dropped = keep_newest(&mut state.inits, cap);
+        state.inits_dropped = state.inits_dropped.saturating_add(dropped);
     }
 
     /// Feed raw MPEG-2 TS bytes for EIT programme tracking. A no-op when the
@@ -154,6 +179,13 @@ impl RecorderFeed {
     #[must_use]
     pub fn queued_inits(&self) -> usize {
         self.lock().inits.len()
+    }
+
+    /// How many init generations were dropped, oldest first, because more
+    /// than the cap arrived between two polls of the recorder.
+    #[must_use]
+    pub fn inits_dropped(&self) -> u64 {
+        self.lock().inits_dropped
     }
 
     /// The newest init fed.
@@ -206,6 +238,7 @@ impl RecorderFeed {
         let mut state = self.lock();
         Taken {
             inits: std::mem::take(&mut state.inits),
+            inits_dropped: std::mem::take(&mut state.inits_dropped),
             current_init: state.current_init.clone(),
             change: state.latch.as_mut().and_then(ProgrammeLatch::take),
         }

@@ -39,8 +39,14 @@ fn trunk_config() -> TrunkConfig {
 
 fn dvr_config() -> ArchiveConfig {
     let retention = RetentionLimits::new().with_periods(nz(8));
-    ArchiveConfig::new(ArchiveContainer::Ts, Duration::from_secs(2), retention, 3)
-        .with_period_duration(Some(Duration::from_secs(4)))
+    ArchiveConfig::new(
+        ArchiveContainer::Ts,
+        Duration::from_secs(2),
+        retention,
+        3,
+        std::num::NonZeroUsize::MAX,
+    )
+    .with_period_duration(Some(Duration::from_secs(4)))
 }
 
 fn services_in(ts: &[u8]) -> BTreeSet<u16> {
@@ -77,7 +83,14 @@ pub struct Recording {
 pub fn record_into(root: std::path::PathBuf) -> Recording {
     let bytes = test_fixtures::read(FIXTURE);
     let mut driver = IngestDriver::new(
-        TsIngestSession::new(test_harness::collect::ts_limits()),
+        TsIngestSession::new(media_plane::ts_session::TsSessionLimits {
+            demux: test_harness::collect::ts_limits(),
+            held: media_plane::ts_session::HeldLimits {
+                samples: std::num::NonZeroUsize::MAX,
+                bytes: usize::MAX,
+            },
+            silent_pid_settle: Duration::from_secs(1),
+        }),
         IngestConfig::new(HandshakePolicy::establish_by(Timestamp::from_nanos(
             u64::MAX,
         )))
@@ -289,6 +302,7 @@ fn the_eit_transition_closes_p0_and_opens_p1_with_the_new_event() {
         Duration::from_secs(2),
         RetentionLimits::new().with_periods(nz(8)),
         3,
+        std::num::NonZeroUsize::MAX,
     )
     .with_period_duration(Some(Duration::from_secs(3600)))
     .with_programme_service(support::programme(TF1));
