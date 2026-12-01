@@ -5,6 +5,11 @@ name: Nightly
 # branch; `workflow_dispatch` runs it by hand. A red job here is a real
 # failure (GitHub notifies on a failed scheduled workflow) - nothing is
 # continue-on-error.
+#
+# Apple's `mediastreamvalidator` exists only on macOS and no workflow here runs
+# on a macOS runner (cost), so the HLS conformance oracle is NOT covered by any
+# scheduled or PR job. It is a required LOCAL pre-release step: run
+# `tools/run-oracles.sh local` on the workstation (docs/RELEASE-AUDIT.md 1.2).
 on:
   schedule:
     - cron: "17 3 * * *"
@@ -66,6 +71,15 @@ jobs:
         run: python3 fuzz/seed-corpus.py
       - name: Fuzz this shard's targets (60 s each)
         run: tools/fuzz-smoke.sh ${{ matrix.shard }} 4 60
+
+      - name: Keep any crash input
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts-shard-${{ matrix.shard }}
+          path: fuzz/artifacts/**
+          if-no-files-found: ignore
+          retention-days: 30
 
   deny:
     name: cargo deny (advisories, bans, licenses, sources)
