@@ -4,6 +4,8 @@
 
 ### Breaking
 
+- `check_hls_playlist(text, report, limits)` and `check_dash_mpd(text, report, limits)` take the caller's parse bounds (they read with `usize::MAX` before); `check_playlist` (a duplicate of `check_hls_playlist`) is deleted. `metrics_server::MetricsServerConfig` has no `Default`, `DEFAULT_MAX_CONNS` or `DEFAULT_IO_TIMEOUT`, and `new` takes the accept-error pause; the binary holds the numbers (#4560).
+
 - The HLS and MPD validators read under their own relaxed `broadcast_hls::limits::Limits` and `broadcast_dash::limits::Limits` (nothing is too large to validate) now that the parse limits have no library default (#4489).
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403).
 - The `motion-imagery-metadata` feature, its optional `misb` dependency and the `st0601` module are removed, so `check --plugin motion-imagery-metadata` no longer exists and no plug-in is compiled in: one graph may hold one `broadcast-common`, and the `motion-imagery-metadata` crate moves with it. The generic `payload` registry and `check --plugin` stay. The feature returns after the release (#4266).

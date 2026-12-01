@@ -983,7 +983,7 @@ pub(crate) fn overlay_sample_entry_geometry(
     // and is ignored (the bitstream colour is kept).
     let colour = extra_boxes
         .iter()
-        .filter(|b| b.box_type == *b"colr")
+        .filter(|b| b.box_type == isobmff::codes::COLR)
         .find_map(|b| {
             let c = ColourInformationBox::parse(&b.data).ok()?;
             if c.colour_type != *b"nclx" {
@@ -1000,7 +1000,7 @@ pub(crate) fn overlay_sample_entry_geometry(
 
     let clap = extra_boxes
         .iter()
-        .filter(|b| b.box_type == *b"clap")
+        .filter(|b| b.box_type == isobmff::codes::CLAP)
         .find_map(|b| CleanApertureBox::parse(&b.data).ok());
 
     // The pasp spacings reduced by their gcd to a u16 pair (both must be
@@ -1103,18 +1103,18 @@ pub(crate) fn track_entry_inband_and_extras(
 ) -> (bool, Vec<isobmff::box_support::OpaqueBox>) {
     match entry {
         SampleEntryVariant::Avc1(e) => (
-            e.codec_type == *b"avc3" || e.codec_type == *b"avc4",
+            e.codec_type == isobmff::codes::AVC3 || e.codec_type == isobmff::codes::AVC4,
             e.extra_boxes.clone(),
         ),
         SampleEntryVariant::Hevc1(e) => (
-            e.codec_type == *b"hev1" || e.codec_type == isobmff::dovi::DVHE_FOURCC,
+            e.codec_type == isobmff::codes::HEV1 || e.codec_type == isobmff::dovi::DVHE_FOURCC,
             e.extra_boxes.clone(),
         ),
         _ => (false, Vec::new()),
     }
 }
 
-const PASP_FOURCC: [u8; 4] = *b"pasp";
+const PASP_FOURCC: [u8; 4] = isobmff::codes::PASP;
 
 /// Tag an in-band (avc3/avc4/hev1) track's samples with per-AU display state,
 /// mirroring the TS demux path (`SpsTracker`).
@@ -1327,7 +1327,8 @@ fn codec_config_from_entry(entry: &SampleEntryVariant) -> Result<CodecConfig> {
         }),
         SampleEntryVariant::Mp4v(mp4v) => {
             // The esds is the mp4v's first child box body (no 8-byte header).
-            let esds = EsdsBox::parse_body(config_box_body(&mp4v.config_boxes, b"esds")?)?;
+            let esds =
+                EsdsBox::parse_body(config_box_body(&mp4v.config_boxes, &isobmff::codes::ESDS)?)?;
             Ok(CodecConfig::Mpeg2Video {
                 esds,
                 // Provisional geometry from the visual sample entry; refined
@@ -1364,7 +1365,8 @@ fn codec_config_from_entry(entry: &SampleEntryVariant) -> Result<CodecConfig> {
             }
         }
         SampleEntryVariant::Ac3(ac3) => {
-            let config = Ac3SpecificBox::parse(config_box_body(&ac3.config_boxes, b"dac3")?)?;
+            let config =
+                Ac3SpecificBox::parse(config_box_body(&ac3.config_boxes, &isobmff::codes::DAC3)?)?;
             Ok(CodecConfig::Ac3 {
                 config,
                 channel_count: ac3.channelcount,
@@ -1373,7 +1375,8 @@ fn codec_config_from_entry(entry: &SampleEntryVariant) -> Result<CodecConfig> {
             })
         }
         SampleEntryVariant::Ec3(ec3) => {
-            let config = Ec3SpecificBox::parse(config_box_body(&ec3.config_boxes, b"dec3")?)?;
+            let config =
+                Ec3SpecificBox::parse(config_box_body(&ec3.config_boxes, &isobmff::codes::DEC3)?)?;
             Ok(CodecConfig::Eac3 {
                 config,
                 channel_count: ec3.channelcount,
@@ -1382,7 +1385,10 @@ fn codec_config_from_entry(entry: &SampleEntryVariant) -> Result<CodecConfig> {
             })
         }
         SampleEntryVariant::Opus(opus) => {
-            let config = OpusSpecificBox::parse(config_box_body(&opus.config_boxes, b"dOps")?)?;
+            let config = OpusSpecificBox::parse(config_box_body(
+                &opus.config_boxes,
+                &isobmff::codes::DOPS,
+            )?)?;
             Ok(CodecConfig::Opus {
                 config,
                 channel_count: opus.channelcount,
@@ -1391,7 +1397,10 @@ fn codec_config_from_entry(entry: &SampleEntryVariant) -> Result<CodecConfig> {
             })
         }
         SampleEntryVariant::Flac(flac) => {
-            let config = FlacSpecificBox::parse(config_box_body(&flac.config_boxes, b"dfLa")?)?;
+            let config = FlacSpecificBox::parse(config_box_body(
+                &flac.config_boxes,
+                &isobmff::codes::DFLA,
+            )?)?;
             Ok(CodecConfig::Flac {
                 config,
                 channel_count: flac.channelcount,
@@ -1569,7 +1578,7 @@ pub(crate) fn normalise_spec_nal_length(spec: &mut TrackSpec) {
 fn esds_from_config_boxes(boxes: &[OpaqueBox]) -> Result<EsdsBox> {
     // `OpaqueBox.data` is the FullBox *body* (no size/type header); parse it
     // directly (EsdsBox is fully owned, so no lifetime is retained).
-    EsdsBox::parse_body(config_box_body(boxes, b"esds")?).map_err(Into::into)
+    EsdsBox::parse_body(config_box_body(boxes, &isobmff::codes::ESDS)?).map_err(Into::into)
 }
 
 /// Locate a config box by FourCC among a sample entry's `config_boxes` and

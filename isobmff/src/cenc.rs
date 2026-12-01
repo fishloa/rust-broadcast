@@ -28,7 +28,6 @@ use crate::box_types::{
 };
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
-use broadcast_core::cenc::CencScheme;
 use broadcast_core::error::BufferTooShort;
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::wire::Reader;
@@ -1731,7 +1730,7 @@ pub struct SchemeTypeBox {
 
 impl SchemeTypeBox {
     /// The registered restricted scheme type, or `Other` for a protection
-    /// scheme ([`CencScheme`]) or a scheme from a document this crate does not
+    /// scheme ([`broadcast_core::CencScheme`]) or a scheme from a document this crate does not
     /// hold.
     #[must_use]
     pub fn restricted_scheme(&self) -> crate::registered::RestrictedSchemeType {

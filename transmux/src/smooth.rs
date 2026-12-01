@@ -107,7 +107,7 @@ const AAC_BITS_PER_SAMPLE: u16 = 16;
 
 /// The `styp` brand emitted ahead of a self-contained Smooth fragment (kept
 /// consistent with the crate's CMAF media segments).
-const STYP_MAJOR_BRAND: [u8; 4] = *b"msdh";
+const STYP_MAJOR_BRAND: [u8; 4] = isobmff::registered::Brand::Msdh.fourcc();
 
 /// The media kind of a Smooth `StreamIndex`.
 ///
@@ -1056,7 +1056,7 @@ fn build_smooth_fragment(
     let styp = SegmentTypeBox {
         major_brand: STYP_MAJOR_BRAND,
         minor_version: 0,
-        compatible_brands: alloc::vec![STYP_MAJOR_BRAND, *b"msix"],
+        compatible_brands: alloc::vec![STYP_MAJOR_BRAND, isobmff::registered::Brand::Msix.fourcc()],
     };
 
     let (tfhd, trun) = media_fragment_run(

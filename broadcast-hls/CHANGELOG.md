@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `CencScheme` is no longer re-exported; import `broadcast_core::CencScheme` (#4560).
+
 - `MediaPlaylist::parse` and `MasterPlaylist::parse` take the caller's `&limits::Limits`; the limit-less `parse` and `parse_with` are gone, and `Limits` has no `Default`, is no longer `#[non_exhaustive]` (a caller builds the literal) and the `MAX_PLAYLIST_BYTES`, `MAX_SEGMENTS` and `MAX_SEGMENT_BYTES` constants are deleted (#4489).
 - `From<ByteSpan> for ByteRange`, `TryFrom<ByteRange> for ByteSpan` and `ZeroLengthRange` are deleted: they moved to `broadcast_net::span_conv` (feature `hls`), so this crate no longer names `ByteSpan` (#4403).
 - The wire-format contract types now come from `broadcast-core`.
