@@ -252,6 +252,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it). `SampleEntryVariant` gains `Metx`, `Text`, `Urim` and `Mebx` (the enum
   is `#[non_exhaustive]`, so only a match needs a catch-all).
 - `TrackInfo` gains `media_header` and `subtracks` (`#[non_exhaustive]`).
+- `Metadata::item` is renamed `Metadata::get`.
+- `SampleRef` carries CENC per-sample data in `aux` (`Option<SampleAux>`), so
+  it is no longer `Copy` (it stays `Clone`); `SampleRef::aux` is `None` for a
+  progressive sample and for a constant-IV track.
+- `frag_offsets::FragmentSampleRange::{start, end}` are `u64` as on the wire,
+  `frag_offsets::MdatRange` holds `u64` offsets and is built with
+  `MdatRange::new` / read with `start`/`end`, and `sample_bytes_budget` takes
+  and returns `u64`.
+- `Error::SampleDataBudgetExceeded::limit` is `u64`, matching the offsets and
+  byte counts it bounds.
+- The box walkers are consolidated into one iterator. `BoxRef`, `ClampedBox`,
+  `box_iter`, `clamped_boxes`, `find_top_box`, `find_child_box`, `child_boxes`,
+  `walk_children`, `ChildBox`, `box_support::box_body`, `is_four_cc`,
+  `child_extent`, `child_extent_in`, `encode_box_header` and
+  `write_compact_box_header` are removed. Use `BoxItem`/`BoxIter` (with
+  `BoxIter::new` or `BoxIter::clamped`), `BoxItem::children`, `find_box`,
+  the single `box_types::box_body`, `BoxType::is`, `write_box_header` and
+  `write_full_box_header`. Wire bytes and parsed results are unchanged.
+- New crate. Nothing was released before this entry, so there is no previous
+  path to break.
 
 ### Added
 
@@ -753,6 +773,212 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `AVCSampleEntry`/`HEVCSampleEntry`/`VVCSampleEntry` keep the position of
   their config box among the extra boxes, so a typed `.mov` track serialises
   back to the file's bytes.
+- `quicktime`, QuickTime atoms a camera or editing `.mov` carries:
+- `Reader::end_of_unit(unit_end)` for sequential input: it declares that the
+  bytes supplied so far end one self-contained unit (a media segment). A
+  top-level box whose declared end runs past the unit is dropped; in permissive
+  mode the cut fragment's samples wholly inside the unit stay available and a
+  `Warning::TruncatedFragment` follows them, while strict mode returns the
+  truncation error. The `moov`, its track state, the `trex` defaults and the
+  running decode time are kept, and the top-level walk resumes at `unit_end`,
+  so a damaged segment cannot affect the next one.
+- `quicktime`, read-only QuickTime atoms a camera or editing `.mov` carries:
+  sound description versions 1 and 2 (including the 64-bit version 2 sample
+  rate and the four version 1 fields), the `wave` decompression container and
+  its `esds`, the base media information header `gmhd`/`gmin`/`tcmi`, the
+  `tmcd` timecode sample entry with `timecode_from_sample`, track aperture
+  dimensions (`tapt`), chapter-title samples, and a `qt  ` or absent `ftyp`.
+  `Mp4aSampleEntry::wave`/`esds` reach an `esds` inside `wave` through the same
+  accessor as a top-level one, `TrackInfo` carries `tapt`, `MediaInformationBox`
+  exposes `gmhd`, and `Reader::brand` reports the `ftyp` box. (They are read
+  and written; see the first `[Unreleased]` entry for the serialisers.)
+- `Mode::Permissive` and `Step::Warning(Warning)`: the reader tolerates the
+  faults streaming-first design §4.7 lists (a clamped `moov` child, an
+  unparseable known sample entry, an `mp4a` `wave` with no `esds`, a zero
+  `mvhd` timescale, a truncated final `mdat` or fragment, a malformed middle
+  `moof`) and reports each as a typed warning. Strict mode keeps rejecting
+  them, and both modes still fail every `Limits` violation.
+- `DriverStep::Warning` from every driver, `Advance::Warning` in the shared
+  step classifier, and `broadcast-client`'s HTTP-range driver passes it too.
+- `reader::TrackInfo::from_trak(&TrackBox)`: the reader's per-track view built
+  from an already-parsed `trak`, for a caller that holds the whole `moov`.
+  `Reader::movie_timescale()` and `Reader::is_fragmented()` expose the movie
+  facts a demuxer needs without re-parsing it, and `Warning::position()`
+  returns the absolute offset a tolerated fault starts at.
+- `driver` (feature `std`): `FileReader<R: Read + Seek>` and
+  `ForwardReader<R: Read>` answer the sans-IO `Reader`'s structure demands
+  themselves and yield `DriverStep::{Tracks, Fragment, Sample, Done}`.
+  `read_sample` fetches one sample's bytes under `Limits::max_sample_bytes`;
+  the forward-only form retains one header's tail so a `largesize`/`uuid`
+  re-read needs no backward seek, and reports a sample behind its position as
+  `DriverError::SampleBehindPosition`. `Error::MoovAfterMdatForwardOnly` is
+  unchanged and reaches `DriverError::Format`.
+- `examples/list_samples`: print every track of an MP4 and its sample count
+  through `FileReader`.
+- `metadata`, typed MP4 metadata in both directions: `udta` user-data text
+  (QuickTime international text and the 3GPP null-terminated form), `©xyz` as
+  an `Iso6709` with `latitude()`/`longitude()`/`altitude()`, the 3GPP `loci`
+  box, Nero `chpl` chapter lists, and `meta` with `hdlr`, `keys`, `ilst`
+  (both the iTunes four-character items and Apple's `mdta` keyed items),
+  `data`/`mean`/`name` and `----` freeform items. Every unknown atom, data
+  type, `free` pad and item order round-trips byte for byte as an
+  `OpaqueBox`. `Metadata`/`MetadataItem` is the logical view and
+  `Metadata::to_udta`/`to_meta` write it back; `MovieMetadata` carries the
+  movie's and each track's items.
+- `MovieBox::metadata`/`TrackBox::metadata` parse the preserved `udta`/`meta`
+  children under the caller's `Limits` without changing the typed tree, so
+  every existing init-segment golden stays byte-identical.
+- `Step::Metadata(&MovieMetadata)` from `reader::Reader`, emitted once after
+  `Step::Tracks` when the movie or a track carries `udta` or `meta`.
+- `DriverStep::Metadata(&MovieMetadata)` from every driver: `FileReader` and
+  `ForwardReader` (and, above this crate, `isobmff-tokio`'s async driver and
+  `broadcast-client`'s range driver) store the owned value and return a borrow,
+  so a driver user sees the tags instead of the step being swallowed.
+  `read_tags` and `write_tags` now drive the file through `FileReader`.
+- `metadata::ItemKey`'s named keys: `TITLE`, `ARTIST`, `ALBUM`, `DATE`,
+  `GENRE`, `COMMENT`, `ENCODER`, `COMPOSER`, `TRACK_NUMBER`, `DISC_NUMBER`,
+  `COVER_ART`, and the Apple keyed names `APPLE_MAKE`, `APPLE_MODEL`,
+  `APPLE_SOFTWARE`, `APPLE_CREATION_DATE`, `APPLE_LOCATION_ISO6709` (the keyed
+  ones are `&'static str`, since a keyed `ItemKey` owns its `String`).
+  `ItemKey` prints as text: `Display`/`Debug` write `©nam` for the atom and the
+  reverse-DNS string for a keyed item, so a tag is never spelled as byte values.
+- `Metadata`'s readers: `get`, `title`, `artist`, `album`, `date`, `genre`,
+  `comment`, `encoder`, `track`, `disc`, `cover_art` (a `CoverArt` carrying the
+  `data` type), `location` (a `©xyz` item or the keyed
+  `com.apple.quicktime.location.ISO6709` text), and `chapters`. The setters
+  `set_text`, `set_track`, `set_disc` and `remove` replace or append one item
+  and leave every other item and the item order untouched.
+- `read_tags` and `write_tags` examples.
+- `writer::Writer::progressive`, the sans-IO progressive (single-file) writer:
+  it fixes the whole layout from an `OwnedPlan` before a sample byte arrives
+  (interleaved chunks, `stco` or `co64`, the `mdat` header form and every
+  sample's absolute offset), then takes each sample with `push` and emits
+  `Write { offset, bytes }` values. A `Sink::Seekable` caller places them in
+  any order and the writer holds no sample bytes; a `Sink::AppendOnly` caller
+  gets file order enforced, with out-of-turn samples held in a buffer capped by
+  its own `reorder_bytes` (`Error::ReorderBufferFull`). A pushed length that
+  disagrees with the plan is `Error::PlanMismatch`, a missing one at `finish`
+  is `Error::PlanIncomplete`, and `Interleave::AsPlanned` without a source
+  chunk table is `Error::NoPlan`.
+- `plan::OwnedPlan` and `plan::PlanBuilder`: a progressive file's sample tables
+  in their compact wire form (no per-sample expansion), with the `stsd`
+  entries, `elst` entries, durations and source chunk layout, plus a builder
+  that run-length codes each table as samples are pushed.
+  `SamplePlan::to_owned_plan` turns a reader's index into one.
+- `sample_table::build_stsc_with_descriptions`, the `stsc` builder that keeps
+  one `stsd` entry per chunk (a plan read from a file writes back the runs it
+  was read with); `build_stsc` is the same builder with the first entry
+  everywhere.
+- `writer::TrackSetup::language` (`mdhd.language`), so a track read from a file
+  keeps its language when it is written back; a handler with no media header of
+  its own (`meta`, `text`, `tmcd`, …) now gets `nmhd` unless the caller named
+  another.
+- The `reader` walks fragmented files: after a `moov` with `mvex` it reads one
+  `moof` at a time under `Limits::max_fragment_bytes`, applies the `trex`
+  defaults, learns the following `mdat` payload ranges from their headers
+  (never their bytes), and emits `Step::Fragment` followed by one
+  `Step::Sample` per sample with its `tfdt`-based decode time, effective sync
+  flag, `tfhd`/`trex` description index and, for a protected track, the
+  `senc` IV and subsample map in `SampleRef::aux`. A fragment's samples are
+  addressed by `frag_offsets` from the `moof` and those ranges, so no byte
+  inside an `mdat` payload is requested.
+- `Reader::seek_to` on a fragmented file: the last sync sample at or before the
+  time is found through a `sidx` seen before the fragments or, failing that,
+  the trailing `mfra` reached through its `mfro` (which needs `total_len` and a
+  seekable source); a file with neither is `Error::NoIndex`. The next material
+  step after a seek is the `Step::Fragment` containing the time.
+- Typed `tfra` (`TrackFragmentRandomAccessBox`), `mfra`
+  (`MovieFragmentRandomAccessBox`) and `mfro`
+  (`MovieFragmentRandomAccessOffsetBox`) in `timing`, both `Parse` and
+  `Serialize`, with the entry count bounded by the box body.
+- `cenc::sinf_of_sample_entry`, the one place that knows where a protected
+  `encv`/`enca` sample entry's children (and so its `sinf`) begin.
+- `movie_fragment::apply_trex_defaults`, the `trex` fallback for a fragment's
+  sample defaults, moved down from `transmux`.
+- `writer`, the sans-IO fragmented MP4 writer: `Writer::fragmented` returns a
+  `FragmentedWriter` whose `init()` assembles `ftyp`+`moov` from `TrackSetup`
+  values (a typed `SampleEntry` or a raw sample-entry box, so a track this
+  crate has no codec for still writes), and whose `push`/`flush` emit one
+  `[styp] [emsg]* moof mdat` fragment capped by `Limits::max_fragment_bytes`
+  (`Error::FragmentTooLarge`). `writer::fragmented_segment` is the same
+  builder for a caller that already holds its samples, and
+  `writer::fragmented::protect_media_segment` (with `FragmentProtection`) is
+  the CENC media-segment pass moved down from `transmux` — the
+  `senc`/`saiz`/`saio` boxes are emitted by the writer when a sample carries
+  `SampleAux`.
+- `reader::Reader`, the sans-IO progressive-file reader: it asks the caller
+  for structure byte ranges with `Step::Need`, surfaces every track
+  (`Step::Tracks`, including handlers and sample entries transmux cannot map,
+  with each `stsd` entry's raw bytes), then yields one `SampleRef` at a time in
+  decode-time or file order, and `seek_to` lands every track on its sync sample
+  at or before a time. It owns the supplied `moov` and nothing else, so a
+  `moov` after a multi-gigabyte `mdat` costs headers only; a forward-only
+  source gets a typed `Error::MoovAfterMdatForwardOnly` instead.
+- `plan::SamplePlan`, the read plan `Reader::plan()` returns from the parsed
+  index, with a per-track `cursor(&Limits)` and no per-sample storage.
+- `sample_table::CursorState`, the walk's owning state (plain integers) that
+  `TrackCursor` is now expressed over, so a reader that owns its `moov` bytes
+  can keep a position per track without a self-referential borrow.
+- `Error::{MoovAfterMdatForwardOnly, SupplyMismatch, NoIndex}`, and
+  `Reader::bytes_requested()` under `scan-counters`.
+- `Limits`, the hostile-input caps for the Phase 2 reader: walk depth, `moov`
+  size, samples per track, one sample, one fragment and one metadata item,
+  each with a named default and a `with_*` builder.
+- Typed `stz2` (`CompactSampleSizeBox`, 4/8/16-bit entries) and `sdtp`
+  (`SampleDependencyTypeBox`, four 2-bit fields per sample) as `StblChild`
+  variants, both symmetric `Parse`/`Serialize`.
+- `sample_table::TrackCursor`, a lazy per-track cursor over
+  `stts`/`ctts`/`stsc`/`stsz`/`stz2`/`stco`/`co64`/`stss` yielding one
+  `SampleRef` at a time with `len()`, `peek_decode_time()` and
+  `seek_sync()`. It validates the tables against `Limits` up front and
+  allocates nothing proportional to a declared sample count.
+- `sample_table::{build_stts, build_ctts, build_stss, build_stsc}`, the
+  run-length sample-table encoders moved down from `transmux`.
+- Four-CC constants for the boxes the crate already modelled but had not
+  named: `segments::{FREE, SKIP}`, `init_segment::{MOOV, MVHD, TRAK, TKHD,
+  MDIA, MINF, STBL, STSD}`, `movie_fragment::{TRAF, TFHD, TFDT, TRUN}`,
+  `cenc::{TENC, SENC, SAIZ, SAIO, SINF}`, `sample_groups::PRFT`, and
+  `box_types::UUID` — so a consumer names a box type through `isobmff` instead
+  of a raw literal (enforced by the `one_box_home` guard).
+- `BoxItem` (one box: header, offset, whole bytes and body), `BoxIter::clamped`
+  (the tolerant mode of the one walker), `BoxItem::children`, and the
+  one-level `box_types::find_box` lookup. Strict iteration is `BoxIter::new`;
+  the strict `parse_box` remains the single-box entry point.
+- The ISO/IEC 14496-12:2026 box layer, extracted from `transmux`: the box /
+  FullBox headers (64-bit `largesize`, `uuid` usertype), the `BoxIter`
+  walker, `ftyp`/`styp`/`mdat`, the sample-table and timing boxes, the
+  visual-extension boxes, the sample-group boxes, the movie-fragment boxes,
+  the CENC boxes (ISO/IEC 23001-7 §12), and the §8.8.7/§8.8.8 fragment
+  sample-offset resolver.
+- `Error`, `Result` and the box-level `TrackId` (the 14496-12 `track_ID`,
+  which prints as a bare integer and serialises transparently).
+- `ser_timescale` (feature `serde`): serialise a `Timescale` as the plain
+  ticks-per-second integer the wire box carries.
+- The codec configuration boxes moved from `transmux`: `avcC`/`hvcC`/`vvcC`
+  (`avc_config`/`hevc_config`/`vvc_config`), the AVC/HEVC NAL-unit newtypes
+  (`nalu_types`), `av1C`/`vpcC` (`av1`/`vp9`), `dOps`, `dfLa`, `dac4`,
+  `dac3`/`dec3`, `ddts`, `mhaC`, the Dolby Vision record (`dovi`), the
+  `mdcv`/`clli` bodies (`hdr_boxes`), the `esds` descriptor chain
+  (`mp4esds`), and the AVS2/AVS3 configuration records
+  (`avs2`/`avs3`/`avs3_audio`), with the real-fixture tests that exercise
+  them.
+- The sample entries and the `moov` tree moved from `transmux`:
+  `init_segment` (`mvhd`, `tkhd`, `mdhd`, `hdlr`, `vmhd`/`smhd`, `dref`,
+  the sample-table boxes, `stsd`, the audio/visual/subtitle sample entries,
+  `SampleEntryVariant`, `StblChild`, `TrackBox`, `MovieBox`, `mvex`/`trex`,
+  `edts`, the AVC parameter set stream and the box-level
+  `protect_sample_entry`), `sample_entries`, `subtitle_entries`,
+  `avc_parameter_set`, `track_reference`, and the `av01`/`vp09`/`avs3`/`avst`
+  sample entries in `av1`/`vp9`/`avs3`, with their in-file and real-fixture
+  tests.
+- `sample_entries::SAMPLE_ENTRY_RESERVED_LEN` and
+  `init_segment::MediaInformationBox::set_leading_opaque_header` are public:
+  a caller above this crate builds an audio sample entry and installs an
+  opaque media header.
+- `emsg` (ISO/IEC 23009-1 §5.10.3.3, DASH-IF IOP Part 10): `EmsgBox`,
+  `PresentationTime`, `EmsgVersion` and the box constants, moved from the
+  absorbed `mp4-emsg` crate, plus its real-fixture tests and examples. The
+  emsg parse/serialize errors are variants of this crate's `Error`.
 
 ### Changed
 
@@ -782,6 +1008,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a trailing `free`/`skip`/`uuid` box is carried; a forward-only source still
   finishes as soon as its samples are exhausted.
 - A truncated final `mdat` is reported once, not once per fault site.
+- The fragmented walk emits a fragment's `Fragment` step and samples as soon as
+  every run of its `traf`s resolves inside the `mdat` payloads it has located,
+  instead of first reading the box header after the media. A seekable source
+  sees the same `Need`s in a different order; a forward-only source now has the
+  `mdat` payload still ahead of it, so `ForwardReader::read_sample` works on a
+  fragmented file read from a pipe or socket. A run that addresses data in a
+  later `mdat` still resolves once that `mdat` is located.
+- `ForwardReader` forces `SampleOrder::File`, documented on the type: a
+  `DecodeTime` order across one fragment's tracks is not file order, and a
+  forward-only source can only read samples in file order.
+- `frag_offsets` addresses a fragment without a slice of the file:
+  `sample_ranges_in` / `sample_ranges_in_run` take the parsed `moof`, its
+  absolute offset, the `mdat` payload ranges and the run's sample-byte
+  allowance; the old whole-file `sample_ranges` is gone. `mdat_ranges` stays
+  as the convenience that walks a supplied file.
+- `ftyp`/`styp` accept the 64-bit `largesize` and `size == 0` (to-end) box
+  forms (ISO/IEC 14496-12:2026 §4.2); the serializer still emits the compact
+  form.
 
 ### Fixed
 
@@ -1006,274 +1250,3 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A `uuid` item reference and a `uuid` entity group are preserved with
   their extended type instead of failing.** Both keep their 16-byte usertype
   and round-trip byte-identically.
-
-## [Unreleased]
-### Added
-- `quicktime`, QuickTime atoms a camera or editing `.mov` carries:
-- `Reader::end_of_unit(unit_end)` for sequential input: it declares that the
-  bytes supplied so far end one self-contained unit (a media segment). A
-  top-level box whose declared end runs past the unit is dropped; in permissive
-  mode the cut fragment's samples wholly inside the unit stay available and a
-  `Warning::TruncatedFragment` follows them, while strict mode returns the
-  truncation error. The `moov`, its track state, the `trex` defaults and the
-  running decode time are kept, and the top-level walk resumes at `unit_end`,
-  so a damaged segment cannot affect the next one.
-- `quicktime`, read-only QuickTime atoms a camera or editing `.mov` carries:
-  sound description versions 1 and 2 (including the 64-bit version 2 sample
-  rate and the four version 1 fields), the `wave` decompression container and
-  its `esds`, the base media information header `gmhd`/`gmin`/`tcmi`, the
-  `tmcd` timecode sample entry with `timecode_from_sample`, track aperture
-  dimensions (`tapt`), chapter-title samples, and a `qt  ` or absent `ftyp`.
-  `Mp4aSampleEntry::wave`/`esds` reach an `esds` inside `wave` through the same
-  accessor as a top-level one, `TrackInfo` carries `tapt`, `MediaInformationBox`
-  exposes `gmhd`, and `Reader::brand` reports the `ftyp` box. (They are read
-  and written; see the first `[Unreleased]` entry for the serialisers.)
-- `Mode::Permissive` and `Step::Warning(Warning)`: the reader tolerates the
-  faults streaming-first design §4.7 lists (a clamped `moov` child, an
-  unparseable known sample entry, an `mp4a` `wave` with no `esds`, a zero
-  `mvhd` timescale, a truncated final `mdat` or fragment, a malformed middle
-  `moof`) and reports each as a typed warning. Strict mode keeps rejecting
-  them, and both modes still fail every `Limits` violation.
-- `DriverStep::Warning` from every driver, `Advance::Warning` in the shared
-  step classifier, and `broadcast-client`'s HTTP-range driver passes it too.
-- `reader::TrackInfo::from_trak(&TrackBox)`: the reader's per-track view built
-  from an already-parsed `trak`, for a caller that holds the whole `moov`.
-  `Reader::movie_timescale()` and `Reader::is_fragmented()` expose the movie
-  facts a demuxer needs without re-parsing it, and `Warning::position()`
-  returns the absolute offset a tolerated fault starts at.
-
-## [Unreleased]
-### Added
-
-- `driver` (feature `std`): `FileReader<R: Read + Seek>` and
-  `ForwardReader<R: Read>` answer the sans-IO `Reader`'s structure demands
-  themselves and yield `DriverStep::{Tracks, Fragment, Sample, Done}`.
-  `read_sample` fetches one sample's bytes under `Limits::max_sample_bytes`;
-  the forward-only form retains one header's tail so a `largesize`/`uuid`
-  re-read needs no backward seek, and reports a sample behind its position as
-  `DriverError::SampleBehindPosition`. `Error::MoovAfterMdatForwardOnly` is
-  unchanged and reaches `DriverError::Format`.
-- `examples/list_samples`: print every track of an MP4 and its sample count
-  through `FileReader`.
-- `metadata`, typed MP4 metadata in both directions: `udta` user-data text
-  (QuickTime international text and the 3GPP null-terminated form), `©xyz` as
-  an `Iso6709` with `latitude()`/`longitude()`/`altitude()`, the 3GPP `loci`
-  box, Nero `chpl` chapter lists, and `meta` with `hdlr`, `keys`, `ilst`
-  (both the iTunes four-character items and Apple's `mdta` keyed items),
-  `data`/`mean`/`name` and `----` freeform items. Every unknown atom, data
-  type, `free` pad and item order round-trips byte for byte as an
-  `OpaqueBox`. `Metadata`/`MetadataItem` is the logical view and
-  `Metadata::to_udta`/`to_meta` write it back; `MovieMetadata` carries the
-  movie's and each track's items.
-- `MovieBox::metadata`/`TrackBox::metadata` parse the preserved `udta`/`meta`
-  children under the caller's `Limits` without changing the typed tree, so
-  every existing init-segment golden stays byte-identical.
-- `Step::Metadata(&MovieMetadata)` from `reader::Reader`, emitted once after
-  `Step::Tracks` when the movie or a track carries `udta` or `meta`.
-- `DriverStep::Metadata(&MovieMetadata)` from every driver: `FileReader` and
-  `ForwardReader` (and, above this crate, `isobmff-tokio`'s async driver and
-  `broadcast-client`'s range driver) store the owned value and return a borrow,
-  so a driver user sees the tags instead of the step being swallowed.
-  `read_tags` and `write_tags` now drive the file through `FileReader`.
-- `metadata::ItemKey`'s named keys: `TITLE`, `ARTIST`, `ALBUM`, `DATE`,
-  `GENRE`, `COMMENT`, `ENCODER`, `COMPOSER`, `TRACK_NUMBER`, `DISC_NUMBER`,
-  `COVER_ART`, and the Apple keyed names `APPLE_MAKE`, `APPLE_MODEL`,
-  `APPLE_SOFTWARE`, `APPLE_CREATION_DATE`, `APPLE_LOCATION_ISO6709` (the keyed
-  ones are `&'static str`, since a keyed `ItemKey` owns its `String`).
-  `ItemKey` prints as text: `Display`/`Debug` write `©nam` for the atom and the
-  reverse-DNS string for a keyed item, so a tag is never spelled as byte values.
-- `Metadata`'s readers: `get`, `title`, `artist`, `album`, `date`, `genre`,
-  `comment`, `encoder`, `track`, `disc`, `cover_art` (a `CoverArt` carrying the
-  `data` type), `location` (a `©xyz` item or the keyed
-  `com.apple.quicktime.location.ISO6709` text), and `chapters`. The setters
-  `set_text`, `set_track`, `set_disc` and `remove` replace or append one item
-  and leave every other item and the item order untouched.
-- `read_tags` and `write_tags` examples.
-
-- `writer::Writer::progressive`, the sans-IO progressive (single-file) writer:
-  it fixes the whole layout from an `OwnedPlan` before a sample byte arrives
-  (interleaved chunks, `stco` or `co64`, the `mdat` header form and every
-  sample's absolute offset), then takes each sample with `push` and emits
-  `Write { offset, bytes }` values. A `Sink::Seekable` caller places them in
-  any order and the writer holds no sample bytes; a `Sink::AppendOnly` caller
-  gets file order enforced, with out-of-turn samples held in a buffer capped by
-  its own `reorder_bytes` (`Error::ReorderBufferFull`). A pushed length that
-  disagrees with the plan is `Error::PlanMismatch`, a missing one at `finish`
-  is `Error::PlanIncomplete`, and `Interleave::AsPlanned` without a source
-  chunk table is `Error::NoPlan`.
-- `plan::OwnedPlan` and `plan::PlanBuilder`: a progressive file's sample tables
-  in their compact wire form (no per-sample expansion), with the `stsd`
-  entries, `elst` entries, durations and source chunk layout, plus a builder
-  that run-length codes each table as samples are pushed.
-  `SamplePlan::to_owned_plan` turns a reader's index into one.
-- `sample_table::build_stsc_with_descriptions`, the `stsc` builder that keeps
-  one `stsd` entry per chunk (a plan read from a file writes back the runs it
-  was read with); `build_stsc` is the same builder with the first entry
-  everywhere.
-- `writer::TrackSetup::language` (`mdhd.language`), so a track read from a file
-  keeps its language when it is written back; a handler with no media header of
-  its own (`meta`, `text`, `tmcd`, …) now gets `nmhd` unless the caller named
-  another.
-- The `reader` walks fragmented files: after a `moov` with `mvex` it reads one
-  `moof` at a time under `Limits::max_fragment_bytes`, applies the `trex`
-  defaults, learns the following `mdat` payload ranges from their headers
-  (never their bytes), and emits `Step::Fragment` followed by one
-  `Step::Sample` per sample with its `tfdt`-based decode time, effective sync
-  flag, `tfhd`/`trex` description index and, for a protected track, the
-  `senc` IV and subsample map in `SampleRef::aux`. A fragment's samples are
-  addressed by `frag_offsets` from the `moof` and those ranges, so no byte
-  inside an `mdat` payload is requested.
-- `Reader::seek_to` on a fragmented file: the last sync sample at or before the
-  time is found through a `sidx` seen before the fragments or, failing that,
-  the trailing `mfra` reached through its `mfro` (which needs `total_len` and a
-  seekable source); a file with neither is `Error::NoIndex`. The next material
-  step after a seek is the `Step::Fragment` containing the time.
-- Typed `tfra` (`TrackFragmentRandomAccessBox`), `mfra`
-  (`MovieFragmentRandomAccessBox`) and `mfro`
-  (`MovieFragmentRandomAccessOffsetBox`) in `timing`, both `Parse` and
-  `Serialize`, with the entry count bounded by the box body.
-- `cenc::sinf_of_sample_entry`, the one place that knows where a protected
-  `encv`/`enca` sample entry's children (and so its `sinf`) begin.
-- `movie_fragment::apply_trex_defaults`, the `trex` fallback for a fragment's
-  sample defaults, moved down from `transmux`.
-
-- `writer`, the sans-IO fragmented MP4 writer: `Writer::fragmented` returns a
-  `FragmentedWriter` whose `init()` assembles `ftyp`+`moov` from `TrackSetup`
-  values (a typed `SampleEntry` or a raw sample-entry box, so a track this
-  crate has no codec for still writes), and whose `push`/`flush` emit one
-  `[styp] [emsg]* moof mdat` fragment capped by `Limits::max_fragment_bytes`
-  (`Error::FragmentTooLarge`). `writer::fragmented_segment` is the same
-  builder for a caller that already holds its samples, and
-  `writer::fragmented::protect_media_segment` (with `FragmentProtection`) is
-  the CENC media-segment pass moved down from `transmux` — the
-  `senc`/`saiz`/`saio` boxes are emitted by the writer when a sample carries
-  `SampleAux`.
-- `reader::Reader`, the sans-IO progressive-file reader: it asks the caller
-  for structure byte ranges with `Step::Need`, surfaces every track
-  (`Step::Tracks`, including handlers and sample entries transmux cannot map,
-  with each `stsd` entry's raw bytes), then yields one `SampleRef` at a time in
-  decode-time or file order, and `seek_to` lands every track on its sync sample
-  at or before a time. It owns the supplied `moov` and nothing else, so a
-  `moov` after a multi-gigabyte `mdat` costs headers only; a forward-only
-  source gets a typed `Error::MoovAfterMdatForwardOnly` instead.
-- `plan::SamplePlan`, the read plan `Reader::plan()` returns from the parsed
-  index, with a per-track `cursor(&Limits)` and no per-sample storage.
-- `sample_table::CursorState`, the walk's owning state (plain integers) that
-  `TrackCursor` is now expressed over, so a reader that owns its `moov` bytes
-  can keep a position per track without a self-referential borrow.
-- `Error::{MoovAfterMdatForwardOnly, SupplyMismatch, NoIndex}`, and
-  `Reader::bytes_requested()` under `scan-counters`.
-
-- `Limits`, the hostile-input caps for the Phase 2 reader: walk depth, `moov`
-  size, samples per track, one sample, one fragment and one metadata item,
-  each with a named default and a `with_*` builder.
-
-- Typed `stz2` (`CompactSampleSizeBox`, 4/8/16-bit entries) and `sdtp`
-  (`SampleDependencyTypeBox`, four 2-bit fields per sample) as `StblChild`
-  variants, both symmetric `Parse`/`Serialize`.
-
-- `sample_table::TrackCursor`, a lazy per-track cursor over
-  `stts`/`ctts`/`stsc`/`stsz`/`stz2`/`stco`/`co64`/`stss` yielding one
-  `SampleRef` at a time with `len()`, `peek_decode_time()` and
-  `seek_sync()`. It validates the tables against `Limits` up front and
-  allocates nothing proportional to a declared sample count.
-
-- `sample_table::{build_stts, build_ctts, build_stss, build_stsc}`, the
-  run-length sample-table encoders moved down from `transmux`.
-
-- Four-CC constants for the boxes the crate already modelled but had not
-  named: `segments::{FREE, SKIP}`, `init_segment::{MOOV, MVHD, TRAK, TKHD,
-  MDIA, MINF, STBL, STSD}`, `movie_fragment::{TRAF, TFHD, TFDT, TRUN}`,
-  `cenc::{TENC, SENC, SAIZ, SAIO, SINF}`, `sample_groups::PRFT`, and
-  `box_types::UUID` — so a consumer names a box type through `isobmff` instead
-  of a raw literal (enforced by the `one_box_home` guard).
-
-- `BoxItem` (one box: header, offset, whole bytes and body), `BoxIter::clamped`
-  (the tolerant mode of the one walker), `BoxItem::children`, and the
-  one-level `box_types::find_box` lookup. Strict iteration is `BoxIter::new`;
-  the strict `parse_box` remains the single-box entry point.
-
-- The ISO/IEC 14496-12:2026 box layer, extracted from `transmux`: the box /
-  FullBox headers (64-bit `largesize`, `uuid` usertype), the `BoxIter`
-  walker, `ftyp`/`styp`/`mdat`, the sample-table and timing boxes, the
-  visual-extension boxes, the sample-group boxes, the movie-fragment boxes,
-  the CENC boxes (ISO/IEC 23001-7 §12), and the §8.8.7/§8.8.8 fragment
-  sample-offset resolver.
-- `Error`, `Result` and the box-level `TrackId` (the 14496-12 `track_ID`,
-  which prints as a bare integer and serialises transparently).
-- `ser_timescale` (feature `serde`): serialise a `Timescale` as the plain
-  ticks-per-second integer the wire box carries.
-- The codec configuration boxes moved from `transmux`: `avcC`/`hvcC`/`vvcC`
-  (`avc_config`/`hevc_config`/`vvc_config`), the AVC/HEVC NAL-unit newtypes
-  (`nalu_types`), `av1C`/`vpcC` (`av1`/`vp9`), `dOps`, `dfLa`, `dac4`,
-  `dac3`/`dec3`, `ddts`, `mhaC`, the Dolby Vision record (`dovi`), the
-  `mdcv`/`clli` bodies (`hdr_boxes`), the `esds` descriptor chain
-  (`mp4esds`), and the AVS2/AVS3 configuration records
-  (`avs2`/`avs3`/`avs3_audio`), with the real-fixture tests that exercise
-  them.
-- The sample entries and the `moov` tree moved from `transmux`:
-  `init_segment` (`mvhd`, `tkhd`, `mdhd`, `hdlr`, `vmhd`/`smhd`, `dref`,
-  the sample-table boxes, `stsd`, the audio/visual/subtitle sample entries,
-  `SampleEntryVariant`, `StblChild`, `TrackBox`, `MovieBox`, `mvex`/`trex`,
-  `edts`, the AVC parameter set stream and the box-level
-  `protect_sample_entry`), `sample_entries`, `subtitle_entries`,
-  `avc_parameter_set`, `track_reference`, and the `av01`/`vp09`/`avs3`/`avst`
-  sample entries in `av1`/`vp9`/`avs3`, with their in-file and real-fixture
-  tests.
-- `sample_entries::SAMPLE_ENTRY_RESERVED_LEN` and
-  `init_segment::MediaInformationBox::set_leading_opaque_header` are public:
-  a caller above this crate builds an audio sample entry and installs an
-  opaque media header.
-- `emsg` (ISO/IEC 23009-1 §5.10.3.3, DASH-IF IOP Part 10): `EmsgBox`,
-  `PresentationTime`, `EmsgVersion` and the box constants, moved from the
-  absorbed `mp4-emsg` crate, plus its real-fixture tests and examples. The
-  emsg parse/serialize errors are variants of this crate's `Error`.
-
-### Changed
-
-- The fragmented walk emits a fragment's `Fragment` step and samples as soon as
-  every run of its `traf`s resolves inside the `mdat` payloads it has located,
-  instead of first reading the box header after the media. A seekable source
-  sees the same `Need`s in a different order; a forward-only source now has the
-  `mdat` payload still ahead of it, so `ForwardReader::read_sample` works on a
-  fragmented file read from a pipe or socket. A run that addresses data in a
-  later `mdat` still resolves once that `mdat` is located.
-- `ForwardReader` forces `SampleOrder::File`, documented on the type: a
-  `DecodeTime` order across one fragment's tracks is not file order, and a
-  forward-only source can only read samples in file order.
-- `frag_offsets` addresses a fragment without a slice of the file:
-  `sample_ranges_in` / `sample_ranges_in_run` take the parsed `moof`, its
-  absolute offset, the `mdat` payload ranges and the run's sample-byte
-  allowance; the old whole-file `sample_ranges` is gone. `mdat_ranges` stays
-  as the convenience that walks a supplied file.
-
-- `ftyp`/`styp` accept the 64-bit `largesize` and `size == 0` (to-end) box
-  forms (ISO/IEC 14496-12:2026 §4.2); the serializer still emits the compact
-  form.
-
-### Breaking
-
-- `Metadata::item` is renamed `Metadata::get`.
-- `SampleRef` carries CENC per-sample data in `aux` (`Option<SampleAux>`), so
-  it is no longer `Copy` (it stays `Clone`); `SampleRef::aux` is `None` for a
-  progressive sample and for a constant-IV track.
-- `frag_offsets::FragmentSampleRange::{start, end}` are `u64` as on the wire,
-  `frag_offsets::MdatRange` holds `u64` offsets and is built with
-  `MdatRange::new` / read with `start`/`end`, and `sample_bytes_budget` takes
-  and returns `u64`.
-- `Error::SampleDataBudgetExceeded::limit` is `u64`, matching the offsets and
-  byte counts it bounds.
-
-- The box walkers are consolidated into one iterator. `BoxRef`, `ClampedBox`,
-  `box_iter`, `clamped_boxes`, `find_top_box`, `find_child_box`, `child_boxes`,
-  `walk_children`, `ChildBox`, `box_support::box_body`, `is_four_cc`,
-  `child_extent`, `child_extent_in`, `encode_box_header` and
-  `write_compact_box_header` are removed. Use `BoxItem`/`BoxIter` (with
-  `BoxIter::new` or `BoxIter::clamped`), `BoxItem::children`, `find_box`,
-  the single `box_types::box_body`, `BoxType::is`, `write_box_header` and
-  `write_full_box_header`. Wire bytes and parsed results are unchanged.
-
-### Breaking
-
-- New crate. Nothing was released before this entry, so there is no previous
-  path to break.
