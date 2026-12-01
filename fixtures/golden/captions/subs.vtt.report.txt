@@ -9,5 +9,15 @@ ConversionReport {
             occurrences: 5,
             first_element: None,
         },
+        ReportItem {
+            feature: Placement,
+            occurrences: 4,
+            first_element: None,
+        },
+        ReportItem {
+            feature: TextAlignment,
+            occurrences: 4,
+            first_element: None,
+        },
     ],
 }

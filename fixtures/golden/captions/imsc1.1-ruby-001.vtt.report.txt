@@ -25,5 +25,15 @@ ConversionReport {
             occurrences: 1,
             first_element: None,
         },
+        ReportItem {
+            feature: Placement,
+            occurrences: 1,
+            first_element: None,
+        },
+        ReportItem {
+            feature: TextAlignment,
+            occurrences: 1,
+            first_element: None,
+        },
     ],
 }

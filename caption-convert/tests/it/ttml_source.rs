@@ -24,7 +24,7 @@ const NS: &str =
     "xmlns=\"http://www.w3.org/ns/ttml\" xmlns:tts=\"http://www.w3.org/ns/ttml#styling\"";
 
 #[test]
-fn authored_document_to_webvtt_carries_timing_text_style_and_position() {
+fn authored_document_to_webvtt_carries_timing_text_and_style_and_reports_placement() {
     let out = ttml_to_webvtt(&fixture("subs.ttml"), limits()).expect("convert");
     let parsed = parse_webvtt(&out.text).expect("our own output parses");
     assert_eq!(parsed.cues.len(), 4);
@@ -35,10 +35,24 @@ fn authored_document_to_webvtt_carries_timing_text_style_and_position() {
     assert_eq!(parsed.cues[2].text, "café 日本語 & <tag>");
     assert!(out.text.contains("<i>world</i>"), "{}", out.text);
     assert!(
-        out.text
-            .contains("00:00:01.000 --> 00:00:03.500 position:10% line:80% size:80% align:center"),
+        out.text.contains("00:00:01.000 --> 00:00:03.500\n"),
         "{}",
         out.text
+    );
+    assert!(!out.text.contains("position:") && !out.text.contains("align:"));
+    assert_eq!(
+        out.report
+            .get(Feature::Placement)
+            .expect("placement")
+            .occurrences,
+        4
+    );
+    assert_eq!(
+        out.report
+            .get(Feature::TextAlignment)
+            .expect("align")
+            .occurrences,
+        4
     );
     assert!(out.text.contains("&amp; &lt;tag&gt;"));
     let colour = out
@@ -77,7 +91,7 @@ fn document_example_flows_text_and_line_break() {
         parsed.cues[0].text,
         "Twinkle, twinkle, little bat!\nHow I wonder where you're at!"
     );
-    assert!(out.text.contains("align:center"));
+    assert!(out.report.get(Feature::TextAlignment).is_some());
 }
 
 #[test]
@@ -144,19 +158,24 @@ fn bold_and_underline_and_nested_div_timing() {
 }
 
 #[test]
-fn region_outside_the_viewport_is_reported_not_written() {
+fn region_placement_is_reported_not_written() {
     let xml = format!(
-        "<tt {NS} xml:lang=\"en\"><head><layout><region xml:id=\"r\" tts:origin=\"-10% 120%\" tts:extent=\"50% 10%\"/></layout></head>\
+        "<tt {NS} xml:lang=\"en\"><head><layout><region xml:id=\"r\" tts:origin=\"10% 20%\" tts:extent=\"50% 10%\"/></layout></head>\
          <body region=\"r\"><div><p begin=\"0s\" end=\"1s\">x</p></div></body></tt>"
     );
     let out = ttml_to_webvtt(&xml, limits()).expect("convert");
     assert!(
-        out.text
-            .contains("00:00:00.000 --> 00:00:01.000 size:50% align:start\n"),
+        out.text.contains("00:00:00.000 --> 00:00:01.000\nx\n"),
         "{}",
         out.text
     );
-    assert!(out.report.get(Feature::PlacementOutOfRange).is_some());
+    assert_eq!(
+        out.report
+            .get(Feature::Placement)
+            .expect("reported")
+            .occurrences,
+        1
+    );
 }
 
 #[test]

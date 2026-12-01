@@ -285,13 +285,13 @@ pub const MATRIX: &[MatrixEntry] = &[
         from: TtmlImsc,
         to: WebVtt,
         support: Lossy,
-        reason: "`ttml_to_webvtt` over ttml-subtitle's flatten: begin/end/dur and nested par/seq timing, frame and tick units, one cue per `p`, line breaks, bold/italic/underline as tags, xml:id as cue identifier, region origin/extent in percent as position/line/size and textAlign as align (W3C TTML-to-WebVTT mapping); colours, fonts, ruby annotations, span timing, hidden content, justified text, displayAlign and non-percent regions are dropped and listed in the returned `ConversionReport`",
+        reason: "`ttml_to_webvtt` over ttml-subtitle's flatten: begin/end/dur and nested par/seq timing, frame and tick units, one cue per `p`, line breaks, bold/italic/underline as tags, xml:id as cue identifier; colours, fonts, ruby annotations, span timing, hidden content, region placement, textAlign, displayAlign and justified text are dropped and listed in the returned `ConversionReport`",
     },
     MatrixEntry {
         from: TtmlImsc,
         to: Srt,
         support: Lossy,
-        reason: "`ttml_to_srt`: the same timing and text as TtmlImsc -> WebVtt with `<b>`/`<i>`/`<u>`; placement, alignment and identifiers are dropped and reported (SRT has no model for them), as are the source findings",
+        reason: "`ttml_to_srt`: the same timing and text as TtmlImsc -> WebVtt with `<b>`/`<i>`/`<u>`; placement, alignment and identifiers are dropped and reported, as are the source findings",
     },
     MatrixEntry {
         from: TtmlImsc,

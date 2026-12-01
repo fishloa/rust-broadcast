@@ -33,8 +33,8 @@ caption-extraction tools.
   IMSC Text is the identity case, served directly by the `ttml-subtitle` crate.
 - 608/708/Teletext to IMSC Image is `Unsupported`.
 - TTML / IMSC to WebVTT / SRT is lossy: colours, fonts, ruby annotations, span
-  timing, hidden content, justified text, `tts:displayAlign` and regions not in
-  percent are dropped, each as a typed entry in the returned `ConversionReport`;
+  timing, hidden content, justified text, region placement, `tts:textAlign` and
+  `tts:displayAlign` are dropped, each as a typed entry in the returned `ConversionReport`;
   SRT also drops placement, alignment and identifiers. TTML timing on a `clock`
   time base or SMPTE drop-frame timecode is refused (no media timeline).
 - 608/708/Teletext output is lossy: styling and window geometry are dropped; only
@@ -51,7 +51,7 @@ caption-extraction tools.
 | W3C WebVTT | curated rules `private/specs-verified/rules/webvtt-rules.md` | write and parse cues; cue settings, `NOTE`/`STYLE`/`REGION` flagged lossy on conversion to SRT | Partial | no cue-setting emission |
 | SRT (SubRip) | no formal specification; de facto ffmpeg/VLC-compatible form | index, `hh:mm:ss,ttt --> hh:mm:ss,ttt`, blank-line separated | Full for that form | `.` millisecond separator accepted on parse |
 | ETSI EN 300 743 DVB subtitling | V1.6.1 (`dvb-subtitle`) | bitmap | Not converted | see above |
-| W3C TTML2 / IMSC 1.1 | see `ttml-subtitle`; W3C "Mapping Between TTML and WebVTT" (editor's draft) for the position settings | source: timing, text, bold/italic/underline, region position; target: IMSC 1.1 Text with tick times and regions | Partial (lossy) | feature `ttml`; the IMSC Text output is validated with `ttml-subtitle`'s own validator (self-validation, no independent tool) |
+| W3C TTML2 / IMSC 1.1 | see `ttml-subtitle` | source: timing, text, bold/italic/underline, WebVTT cue identifier; target: IMSC 1.1 Text with tick times and regions | Partial (lossy) | feature `ttml`; the IMSC Text output is validated with `ttml-subtitle`'s own validator (self-validation, no independent tool) |
 
 ### Conversion matrix
 

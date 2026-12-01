@@ -12,13 +12,11 @@ pub enum Feature {
     /// Something the TTML source had that the flatten step could not carry
     /// (timing it could not resolve, ruby, styles, hidden content, ...).
     Source(FindingKind),
-    /// Region position or size, which the target has no setting for (SRT).
+    /// Region `tts:origin`/`tts:extent`, which no published specification
+    /// maps to the target's cue settings (WebVTT) or which the target has no
+    /// setting for (SRT).
     Placement,
-    /// A region geometry the target mapping does not define a value for
-    /// (outside the viewport).
-    PlacementOutOfRange,
-    /// `tts:textAlign` the target has no alignment for (SRT; WebVTT for
-    /// justified text).
+    /// `tts:textAlign`, dropped for the same reason as [`Feature::Placement`].
     TextAlignment,
     /// The paragraph's `xml:id`, which SRT has no place for.
     Identifier,
@@ -41,7 +39,6 @@ impl Feature {
         match self {
             Feature::Source(kind) => kind.name(),
             Feature::Placement => "placement",
-            Feature::PlacementOutOfRange => "placement-out-of-range",
             Feature::TextAlignment => "text-alignment",
             Feature::Identifier => "identifier",
             Feature::BelowTimeResolution => "below-time-resolution",

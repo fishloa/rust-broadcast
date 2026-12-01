@@ -14,16 +14,11 @@
 //!   as every other source in this crate does).
 //! - **Bold / italic / underline** (`tts:fontWeight`, `tts:fontStyle`,
 //!   `tts:textDecoration`) as `<b>` / `<i>` / `<u>`.
-//! - **WebVTT only**: the `xml:id` as the cue identifier, region
-//!   `tts:origin`/`tts:extent` in percent as `position`/`line`/`size`, and
-//!   `tts:textAlign` as `align`, following the W3C "Mapping Between TTML and
-//!   WebVTT" positioning rules
-//!   (`private/specs-verified/w3c/specs/w3c_ttml_webvtt_mapping.html`,
-//!   "Mapping Positioning Information"). `tts:displayAlign` has no defined
-//!   mapping there and is reported, not guessed.
+//! - **WebVTT only**: the `xml:id` as the cue identifier (WebVTT's cue
+//!   identifier is any line without `-->`, which an `xml:id` never holds).
 //!
 //! Everything else (colours, fonts, ruby annotations, span timing, hidden
-//! content, justified text, non-percent regions, SRT placement) is a typed
+//! content, justified text, region placement, text alignment) is a typed
 //! entry in the [`ConversionReport`].
 
 use alloc::format;
@@ -32,7 +27,7 @@ use alloc::vec::Vec;
 use broadcast_common::xml_chars::XmlLimits;
 use timed_metadata::{MediaTime, PTS_HZ};
 use ttml_subtitle::Document;
-use ttml_subtitle::flatten::{Paragraph, Percent, RegionGeometry, Run, TextAlign, flatten};
+use ttml_subtitle::flatten::{Paragraph, RegionGeometry, Run, TextAlign, flatten};
 
 use crate::cue::Cue;
 use crate::error::Error;
@@ -42,7 +37,6 @@ use crate::text::escape_payload;
 use crate::writer::format_timestamp;
 
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
-const PERCENT_MAX_THOUSANDTHS: i64 = 100_000;
 
 /// One caption: its interval and styled content.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,57 +138,18 @@ fn styled_cue(p: Paragraph, report: &mut ConversionReport) -> Option<StyledCue> 
     })
 }
 
-fn in_viewport(p: Percent) -> bool {
-    (0..=PERCENT_MAX_THOUSANDTHS).contains(&p.thousandths())
-}
-
-fn webvtt_align(a: TextAlign) -> Option<&'static str> {
-    match a {
-        TextAlign::Start => Some("start"),
-        TextAlign::Left => Some("left"),
-        TextAlign::Center => Some("center"),
-        TextAlign::End => Some("end"),
-        TextAlign::Right => Some("right"),
-        _ => None,
-    }
-}
-
-fn webvtt_settings(cue: &StyledCue, report: &mut ConversionReport) -> String {
+fn webvtt_report(cue: &StyledCue, report: &mut ConversionReport) {
     let id = cue.id.as_deref();
-    let mut out = String::new();
-    let mut push = |s: String| {
-        out.push(' ');
-        out.push_str(&s);
-    };
-    let mut placed = false;
-    if let Some(region) = &cue.region {
-        if let Some((x, y)) = region.origin {
-            if in_viewport(x) && in_viewport(y) {
-                push(format!("position:{x}"));
-                push(format!("line:{y}"));
-                placed = true;
-            } else {
-                report.record(Feature::PlacementOutOfRange, id);
-            }
-        }
-        if let Some((w, _)) = region.extent {
-            if in_viewport(w) {
-                push(format!("size:{w}"));
-                placed = true;
-            } else {
-                report.record(Feature::PlacementOutOfRange, id);
-            }
-        }
+    if cue
+        .region
+        .as_ref()
+        .is_some_and(|r| r.origin.is_some() || r.extent.is_some())
+    {
+        report.record(Feature::Placement, id);
     }
-    let align = match cue.text_align {
-        Some(a) => webvtt_align(a),
-        None if placed => Some("start"),
-        None => None,
-    };
-    if let Some(a) = align {
-        push(format!("align:{a}"));
+    if cue.text_align.is_some_and(|a| a != TextAlign::Justify) {
+        report.record(Feature::TextAlignment, id);
     }
-    out
 }
 
 fn tagged(lines: &[Vec<Run>], escape: bool) -> Vec<String> {
@@ -241,11 +196,12 @@ impl TtmlCues {
                 text.push_str(id);
                 text.push('\n');
             }
+            webvtt_report(cue, &mut report);
             text.push_str(&format!(
-                "{} --> {}{}\n",
+                "{} --> {}
+",
                 format_timestamp(cue.start),
-                format_timestamp(cue.end),
-                webvtt_settings(cue, &mut report)
+                format_timestamp(cue.end)
             ));
             for line in tagged(&cue.lines, true) {
                 text.push_str(&line);
