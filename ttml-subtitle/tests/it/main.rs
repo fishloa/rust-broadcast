@@ -26,6 +26,7 @@ mod xml_declaration;
 mod xml_escaping;
 mod xml_space;
 
+#[cfg(feature = "std")]
 pub fn test_limits() -> broadcast_common::xml_chars::XmlLimits {
     broadcast_common::xml_chars::XmlLimits {
         max_bytes: 64 << 20,

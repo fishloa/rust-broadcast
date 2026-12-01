@@ -10,6 +10,7 @@ mod transport_security;
 mod truncation;
 mod xml_escaping;
 
+#[cfg(feature = "std")]
 pub fn test_limits() -> broadcast_common::xml_chars::XmlLimits {
     broadcast_common::xml_chars::XmlLimits {
         max_bytes: 4 << 20,
