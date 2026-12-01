@@ -7,6 +7,7 @@ All notable changes to this crate will be documented in this file.
 ### Changed
 
 - The compound builders frame and write their sub-packets through `rtp_packet::rtcp::{CompoundPacket::sub_packets, write_sub_packet}`; the crate's own walk, header parser and header writer are gone. The wire bytes are unchanged. A truncated sub-packet now reports `BufferTooShort` with `what` `"RTCP compound sub-packet"` (#4435).
+- The 16-bit sequence arithmetic is `broadcast_common::modular::Modulus` (the deleted `broadcast_common::seq` was a face over it); public functions and results are unchanged.
 
 ### Breaking
 

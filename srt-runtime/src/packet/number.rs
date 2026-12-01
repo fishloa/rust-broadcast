@@ -18,16 +18,14 @@
 //! Acknowledgement Number lives in a whole 32-bit header word (§3.2.4,
 //! §3.2.8), so every `u32` value is a legal acknowledgement number.
 
-use broadcast_common::seq::{MAX_SEQ_BITS, SeqSpace};
+use broadcast_common::modular::Modulus;
 
 /// The SRT packet sequence-number space: 31 bits (`draft-sharabayko-srt-01`
 /// §3.1, Figure 3 — `Packet Sequence Number (31)`; the top bit is the header
 /// `F` packet-type flag, reused as the NAK loss-list range marker, Appendix A).
 const SEQ_SPACE_BITS: u32 = 31;
 /// The 31-bit space, proven in range at compile time.
-const SEQ_SPACE: SeqSpace = broadcast_common::seq_space!(SEQ_SPACE_BITS);
-
-const _: () = assert!(SEQ_SPACE_BITS == MAX_SEQ_BITS);
+const SEQ_SPACE: Modulus = Modulus::new::<SEQ_SPACE_BITS>();
 
 /// Bit width of the Message Number field (`draft-sharabayko-srt-01` §3.1,
 /// Figure 3: `Message Number (26)`).
@@ -51,7 +49,7 @@ pub struct SeqNo(u32);
 
 impl SeqNo {
     /// The largest sequence number in the 31-bit space (`0x7FFF_FFFF`).
-    pub const MAX: SeqNo = SeqNo(SEQ_SPACE.mask());
+    pub const MAX: SeqNo = SeqNo(SEQ_SPACE.mask() as u32);
 
     /// Construct a `SeqNo`, rejecting a value that does not fit the 31-bit
     /// field.
@@ -59,7 +57,7 @@ impl SeqNo {
     /// # Errors
     /// [`SeqOutOfRange`] when `value > 0x7FFF_FFFF`.
     pub const fn try_new(value: u32) -> Result<Self, SeqOutOfRange> {
-        if value > SEQ_SPACE.mask() {
+        if value as u64 > SEQ_SPACE.mask() {
             Err(SeqOutOfRange { value })
         } else {
             Ok(Self(value))
@@ -73,7 +71,7 @@ impl SeqNo {
     /// at parse sites; use [`SeqNo::try_new`] for a caller-supplied value.
     #[must_use]
     pub const fn from_wire_masked(value: u32) -> Self {
-        Self(value & SEQ_SPACE.mask())
+        Self(value & SEQ_SPACE.mask() as u32)
     }
 
     /// The raw 31-bit value.
@@ -85,7 +83,7 @@ impl SeqNo {
     /// `self + n`, wrapping at the 31-bit boundary.
     #[must_use]
     pub const fn add(self, n: u32) -> Self {
-        Self(SEQ_SPACE.add(self.0, n))
+        Self(SEQ_SPACE.add(self.0 as u64, n as u64) as u32)
     }
 
     /// The next sequence number after `self` (wraps `0x7FFF_FFFF` -> `0`).
@@ -98,31 +96,31 @@ impl SeqNo {
     /// means `self` is ahead of `other`.
     #[must_use]
     pub const fn diff(self, other: Self) -> i32 {
-        SEQ_SPACE.diff(self.0, other.0)
+        SEQ_SPACE.signed(other.0 as u64, self.0 as u64) as i32
     }
 
     /// `self` precedes `other` in circular sequence order.
     #[must_use]
     pub const fn lt(self, other: Self) -> bool {
-        SEQ_SPACE.lt(self.0, other.0)
+        SEQ_SPACE.lt(self.0 as u64, other.0 as u64)
     }
 
     /// `self` precedes or equals `other`.
     #[must_use]
     pub const fn leq(self, other: Self) -> bool {
-        SEQ_SPACE.leq(self.0, other.0)
+        SEQ_SPACE.leq(self.0 as u64, other.0 as u64)
     }
 
     /// `self` follows `other` in circular sequence order.
     #[must_use]
     pub const fn gt(self, other: Self) -> bool {
-        SEQ_SPACE.gt(self.0, other.0)
+        SEQ_SPACE.gt(self.0 as u64, other.0 as u64)
     }
 
     /// `self` follows or equals `other`.
     #[must_use]
     pub const fn geq(self, other: Self) -> bool {
-        SEQ_SPACE.geq(self.0, other.0)
+        SEQ_SPACE.geq(self.0 as u64, other.0 as u64)
     }
 
     /// Whether `self` lies within the inclusive circular range `first..=last`,
@@ -130,7 +128,7 @@ impl SeqNo {
     /// order is an empty (malformed) range and never matches.
     #[must_use]
     pub const fn in_closed_range(self, first: Self, last: Self) -> bool {
-        SEQ_SPACE.in_closed_range(self.0, first.0, last.0)
+        SEQ_SPACE.in_closed_range(self.0 as u64, first.0 as u64, last.0 as u64)
     }
 }
 
@@ -478,7 +476,7 @@ mod tests {
 
     #[test]
     fn seq_closed_range_walks_across_the_wrap() {
-        let lo = SeqNo::MAX.add(SEQ_SPACE.mask()); // (MAX + MAX) mod 2^31 = MAX - 1
+        let lo = SeqNo::MAX.add(SEQ_SPACE.mask() as u32); // (MAX + MAX) mod 2^31 = MAX - 1
         assert_eq!(lo.value(), constant_max_minus_one());
         assert!(SeqNo::from_wire_masked(0).in_closed_range(lo, SeqNo::from_wire_masked(1)));
         assert!(

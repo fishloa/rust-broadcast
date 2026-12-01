@@ -70,7 +70,6 @@ pub mod net;
 pub mod parity;
 pub mod range;
 pub mod range_request;
-pub mod seq;
 pub mod time;
 pub mod timeouts;
 #[cfg(feature = "url")]
