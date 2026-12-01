@@ -320,7 +320,6 @@ registered_code_enum! {
         Drap => b"drap", "drap", "Dependent random access point sample group (ISO/IEC 14496-12:2026 10.5)";
         Edrp => b"edrp", "edrp", "EDRAP sample group (ISO/IEC 14496-12:2026 10.5)";
         Esgh => b"esgh", "esgh", "Essential descriptions hierarchy sample group (ISO/IEC 14496-12:2026 10.8)";
-        Ilce => b"ilce", "ilce", "Field interlace type sample group (ISO/IEC 23001-17 draft, 6.2.1)";
         It35 => b"it35", "it35", "T.35 sample group (ISO/IEC 14496-12:2026 10.9)";
         Pasr => b"pasr", "pasr", "Pixel aspect ratio sample group (ISO/IEC 14496-12:2026 10.3)";
         Prol => b"prol", "prol", "Audio pre-roll sample group (ISO/IEC 14496-12:2026 10.2)";
@@ -434,11 +433,7 @@ registered_code_enum! {
         Msrc => b"msrc", "msrc", "Multi-source presentation track group (ISO/IEC 14496-12:2026 8.3.4)";
         Ster => b"ster", "ster", "Stereo pair track group (ISO/IEC 14496-12:2026 8.3.4)";
         Alte => b"alte", "alte", "Alternative extraction source track group (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance)";
-        Potg => b"potg", "potg", "Playout track group (ISO/IEC 23090-10 draft DIS d5, 7.2.6)";
-        Vtcg => b"vtcg", "vtcg", "V3C tile video component track group (ISO/IEC 23090-10 draft DIS d5, 9.6.1)";
         Cstg => b"cstg", "cstg", "Complete subset track group (ISO/IEC 14496-15:2017 9.5.1)";
-        Scvg => b"scvg", "scvg", "Component video track group (ISO/IEC 23001-17 draft, 7.2)";
-        Stvg => b"stvg", "stvg", "Tile video track group (ISO/IEC 23001-17 draft, 7.3)";
         Snut => b"snut", "snut", "VVC subpicture same-NAL-unit-type track group (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance)";
     }
 }

@@ -6,11 +6,13 @@
 //!   (2010 A.6.3.1.2, F.7.3.3). The two records are the AVC record with the
 //!   reserved bits around `lengthSizeMinusOne` redefined; the first byte after
 //!   the level carries `complete_representation` (and, for MVC,
-//!   `explicit_au_track`). The 2010 text gives the parameter-set count byte as
-//!   one reserved bit and a seven-bit count; the SVC and MVC streams in the
-//!   conformance suite write three reserved bits and a five-bit count, as
-//!   `avcC` does, so that split is the one read here, every reserved bit carried
-//!   as read (a count below 32 reads the same either way).
+//!   `explicit_au_track`). Published text
+//!   (`private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2010.md`) says the
+//!   parameter-set count byte is one reserved bit and a seven-bit count; the
+//!   SVC and MVC conformance files
+//!   (`private/specs/mp4-registered/mpeg-conformance`, `nalu/svc` and
+//!   `nalu/mvc`) write three reserved bits and a five-bit count, as `avcC`
+//!   does. We read the files' form and preserve the reserved bits.
 //! - `svcP`, `mvcP`: the priority assignment URIs (A.6.3.1.2, F.7.3.3).
 //! - `vwid`, `icam`, `ecam`: the view identifier and the intrinsic and
 //!   extrinsic camera parameter boxes (F.7.3.1). The conformance syntax names

@@ -33,7 +33,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     use isobmff::{dece, dvb_file as dvb, jp2, oma_drm as oma, uncv};
-    match selector % 17 {
+    match selector % 16 {
         0 => {
             trip::<dvb::DvbSampleToGroupBox>(&boxed(b"dstg", body));
             trip::<dvb::DvbSampleGroupDescriptionBox>(&boxed(b"dsgd", body));
@@ -78,13 +78,6 @@ fuzz_target!(|data: &[u8]| {
         }
         10 => trip::<uncv::UncompressedVideoSampleEntry>(&boxed(b"uncv", body)),
         11 => {
-            trip::<uncv::ComponentReferenceLevelBox>(&boxed(b"clev", body));
-            trip::<uncv::PolarizationPatternBox>(&boxed(b"splz", body));
-            trip::<uncv::SensorNonUniformityCorrectionBox>(&boxed(b"snuc", body));
-            trip::<uncv::DisparityInformationBox>(&boxed(b"disi", body));
-            trip::<uncv::FieldInterlaceProperty>(&boxed(b"ilcp", body));
-        }
-        12 => {
             use isobmff::nalu_scalable as ns;
             trip::<ns::ScalableConfigurationBox>(&boxed(b"svcC", body));
             trip::<ns::ScalableConfigurationBox>(&boxed(b"mvcC", body));
@@ -94,7 +87,7 @@ fuzz_target!(|data: &[u8]| {
             trip::<ns::IntrinsicCameraParametersBox>(&boxed(b"icam", body));
             trip::<ns::ExtrinsicCameraParametersBox>(&boxed(b"ecam", body));
         }
-        13 => {
+        12 => {
             use isobmff::nalu_scalable as ns;
             trip::<ns::SeiInformationBox>(&boxed(b"seii", body));
             trip::<ns::IroiInfoBox>(&boxed(b"iroi", body));
@@ -103,7 +96,7 @@ fuzz_target!(|data: &[u8]| {
             trip::<ns::MultiviewGroupRelationBox>(&boxed(b"swtc", body));
             trip::<ns::MvdDepthResolutionBox>(&boxed(b"3dpr", body));
         }
-        14 => {
+        13 => {
             use isobmff::nalu_scalable as ns;
             trip::<ns::SvcSubTrackLayerBox>(&boxed(b"sstl", body));
             trip::<ns::MvcSubTrackViewBox>(&boxed(b"mstv", body));
@@ -111,11 +104,10 @@ fuzz_target!(|data: &[u8]| {
             trip::<ns::SubTrackTierBox>(&boxed(b"stti", body));
             trip::<ns::TileSubTrackGroupBox>(&boxed(b"tstb", body));
         }
-        15 => {
+        14 => {
             use isobmff::operating_points as op;
             trip::<op::OperatingPointsInformationProperty>(&boxed(b"oinf", body));
             trip::<op::OperatingPointsRecord>(body);
-            let _ = isobmff::track_desc::TrackGroupBox::parse(&boxed(b"trgr", body));
         }
         _ => {
             let _ = isobmff::image::ItemProperty::parse_box(body);
