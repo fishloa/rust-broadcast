@@ -28,7 +28,7 @@ pub mod listener;
 pub mod livecc;
 pub mod packet;
 pub mod rendezvous;
-#[cfg(test)]
+#[cfg(all(test, feature = "link"))]
 mod test_support;
 pub mod tsbpd;
 
