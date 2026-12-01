@@ -25,6 +25,8 @@ extern crate alloc;
 pub mod aac_asc;
 #[cfg(feature = "ac3")]
 pub mod ac3_syncframe;
+#[cfg(feature = "ac4")]
+pub mod ac4_syncframe;
 pub mod annexb;
 pub mod au;
 pub mod bitreader;
@@ -38,6 +40,7 @@ pub mod findings;
 #[cfg(any(
     feature = "aac",
     feature = "ac3",
+    feature = "ac4",
     feature = "dts",
     feature = "mpeg-audio"
 ))]
@@ -101,6 +104,7 @@ pub use findings::{Findings, ParseFinding};
 #[cfg(any(
     feature = "aac",
     feature = "ac3",
+    feature = "ac4",
     feature = "dts",
     feature = "mpeg-audio"
 ))]

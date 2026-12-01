@@ -41,11 +41,9 @@ use crate::box_types::{
     BOX_HEADER_MIN_SIZE, BOX_TYPE_OFFSET, BOX_TYPE_SIZE, BoxHeader, BoxIter, FULLBOX_EXTRA_SIZE,
     parse_box,
 };
-use crate::cenc::{
-    SampleEncryptionBox, SampleEncryptionGroupEntry, TrackEncryptionBox, sinf_of_sample_entry,
-};
+use crate::cenc::{SampleEncryptionGroupEntry, TrackEncryptionBox, sinf_of_sample_entry};
 use crate::error::{Error, Result};
-use crate::frag_offsets::{MdatRange, sample_ranges_in_run, sample_ranges_in_run_until};
+use crate::frag_offsets::{MdatRange, sample_ranges_in_run_located};
 use crate::init_segment::{
     MediaBox, MovieBox, SampleEntryVariant, StblChild, TRAK, TrackBox, TrackExtendsBox,
     sample_entry_variant,
@@ -130,6 +128,7 @@ const WHAT_SAMPLES_DROPPED: &str = "samples-dropped";
 const WHAT_TRACK_DROPPED: &str = "track-dropped";
 /// What a track whose sample data is in another file is reported as.
 const WHAT_EXTERNAL_DATA: &str = "external-data-reference";
+const WHAT_UNKNOWN_DATA_ENTRY: &str = "unknown-data-reference";
 /// What a duration derived from the samples is reported as.
 const WHAT_DURATION_DERIVED: &str = "duration-derived";
 
@@ -160,6 +159,19 @@ fn external_data(track: TrackId) -> broadcast_core::damage::Damage {
         broadcast_core::damage::DamageKind::MediaUnitDamaged,
         broadcast_core::damage::Severity::Informational,
         WHAT_EXTERNAL_DATA,
+    )
+    .with_fourcc(*b"dref")
+    .for_track(track.value())
+}
+
+/// The report for a track whose data reference is an entry type this crate
+/// does not model: its self-contained flag decides where the data is, and the
+/// type is named so a file that depends on it is noticed.
+fn unknown_data_entry(track: TrackId) -> broadcast_core::damage::Damage {
+    broadcast_core::damage::Damage::new(
+        broadcast_core::damage::DamageKind::MediaUnitDamaged,
+        broadcast_core::damage::Severity::Informational,
+        WHAT_UNKNOWN_DATA_ENTRY,
     )
     .with_fourcc(*b"dref")
     .for_track(track.value())
@@ -396,10 +408,50 @@ fn track_data_references(
                 {
                     DataReferenceBase::External
                 }
+                Some(crate::init_segment::DataEntry::Other(other))
+                    if other_entry_flags(other).is_none_or(|flags| {
+                        flags & crate::init_segment::DATA_ENTRY_SELF_CONTAINED == 0
+                    }) =>
+                {
+                    DataReferenceBase::External
+                }
                 _ => DataReferenceBase::SameFile,
             }
         })
         .collect()
+}
+
+/// The FullBox flags of a data entry of a type this crate does not model;
+/// `None` when its body is too short to hold them, so it cannot say its data
+/// is in this file.
+fn other_entry_flags(entry: &crate::box_support::OpaqueBox) -> Option<u32> {
+    broadcast_core::wire::Reader::at(&entry.data, 0)
+        .u32("data entry flags")
+        .ok()
+        .map(|word| word & crate::box_types::FULLBOX_FLAGS_MASK)
+}
+
+/// Whether any of a track's sample entries names a data entry of a type this
+/// crate does not model.
+fn uses_unknown_data_entry(
+    trak: &crate::init_segment::TrackBox,
+    entries: &[SampleEntryInfo],
+) -> bool {
+    let Some(dref) = trak
+        .mdia
+        .as_ref()
+        .and_then(|mdia| mdia.minf.as_ref())
+        .and_then(|minf| minf.dinf.as_ref())
+        .and_then(|dinf| dinf.dref.as_ref())
+    else {
+        return false;
+    };
+    entries.iter().any(|entry| {
+        usize::from(entry_data_reference_index(&entry.body))
+            .checked_sub(1)
+            .and_then(|index| dref.entries.get(index))
+            .is_some_and(|data| matches!(data, crate::init_segment::DataEntry::Other(_)))
+    })
 }
 
 /// Which file holds the data of a sample with this description index.
@@ -1197,6 +1249,12 @@ pub enum Warning {
         /// Absolute offset of the truncated fragment box.
         offset: u64,
     },
+    /// A `moof` addresses sample data in an `mdat` the forward-only source has
+    /// already streamed past; the fragment is dropped.
+    FragmentDataBehindPosition {
+        /// Absolute offset of the `moof`.
+        offset: u64,
+    },
     /// A `moof` in the middle of the file was malformed; the walk continued
     /// with the next fragment.
     MalformedFragment {
@@ -1267,6 +1325,7 @@ impl Warning {
             Self::ZeroMovieTimescale { .. } => "zero-movie-timescale",
             Self::TruncatedMdat { .. } => "truncated-mdat",
             Self::TruncatedFragment { .. } => "truncated-fragment",
+            Self::FragmentDataBehindPosition { .. } => "fragment-data-behind-position",
             Self::MalformedFragment { .. } => "malformed-fragment",
             Self::TrailingBytes { .. } => "trailing-bytes",
             Self::Resynchronised { .. } => "resynchronised",
@@ -1294,6 +1353,7 @@ impl Warning {
             | Self::TruncatedMdat { offset }
             | Self::TruncatedFragment { offset }
             | Self::MalformedFragment { offset }
+            | Self::FragmentDataBehindPosition { offset }
             | Self::TrailingBytes { offset, .. }
             | Self::Resynchronised { offset }
             | Self::SynthesizedBox { offset, .. }
@@ -1393,8 +1453,18 @@ struct RawEntry {
 /// that replace them per run of samples.
 #[derive(Debug, Clone)]
 struct TrackCrypto {
-    tenc: TrackEncryptionBox,
+    tenc: Option<TrackEncryptionBox>,
     groups: Option<crate::seig::KeyGroups>,
+}
+
+impl TrackCrypto {
+    /// The IV width of a sample no `seig` group covers: the `tenc` default,
+    /// 0 for a track that states none (its keys all come from `seig` groups).
+    fn default_iv_size(&self) -> u8 {
+        self.tenc
+            .as_ref()
+            .map_or(0, |tenc| tenc.default_per_sample_iv_size)
+    }
 }
 
 /// The `moof` being read, with the `mdat` payload ranges its runs may address.
@@ -1609,6 +1679,8 @@ pub struct Reader {
     index: crate::frag_layout::FragmentIndex,
     between: Vec<crate::box_support::OpaqueBox>,
     last_mdat: Option<MdatRange>,
+    earlier_mdats: alloc::collections::VecDeque<MdatRange>,
+    behind_claimed: u64,
     subsegment_index: Option<crate::index_boxes::SubsegmentIndexBox>,
     level_assignment: Option<crate::index_boxes::LevelAssignmentBox>,
     seek: Option<SeekRequest>,
@@ -1667,6 +1739,8 @@ impl Reader {
             index: crate::frag_layout::FragmentIndex::default(),
             between: Vec::new(),
             last_mdat: None,
+            earlier_mdats: alloc::collections::VecDeque::new(),
+            behind_claimed: 0,
             subsegment_index: None,
             level_assignment: None,
             seek: None,
@@ -1863,6 +1937,7 @@ impl Reader {
         self.last_fragment = None;
         self.between.clear();
         self.last_mdat = None;
+        self.earlier_mdats.clear();
         self.pending = None;
         self.pos = unit_end;
         self.highest_requested = unit_end;
@@ -2291,6 +2366,7 @@ impl Reader {
         self.pending = None;
         self.fragments.clear();
         self.last_mdat = None;
+        self.earlier_mdats.clear();
         self.ready = None;
         self.last_fragment = None;
         self.deferred_warning = None;
@@ -2340,6 +2416,10 @@ impl Reader {
                 return Ok(());
             }
         };
+        let Some(timescale) = index.timescale else {
+            self.skip_faulty(*b"sidx", range, zero_timescale())?;
+            return Ok(());
+        };
         if self.tolerated() && !index.trailing().is_empty() {
             self.warn(Warning::TrailingBytes {
                 box_type: *b"sidx",
@@ -2352,7 +2432,7 @@ impl Reader {
                 version: index.version,
                 flags: index.flags,
                 reference_id: TrackId::new(index.reference_id),
-                timescale: index.timescale,
+                timescale,
                 earliest_presentation_time: index.earliest_presentation_time,
                 reference_type: index.references.first().map_or(0, |r| r.reference_type),
             });
@@ -3015,6 +3095,7 @@ impl Reader {
             self.saw_mdat = true;
             let payload = offset.saturating_add(header.header_size() as u64);
             self.last_mdat = Some(MdatRange::new(payload, end));
+            self.remember_mdat(MdatRange::new(payload, end));
             self.push_mdat_range(MdatRange::new(payload, end))?;
         } else if header.box_type.is(&crate::segments::IMDA) {
             self.saw_mdat = true;
@@ -3022,6 +3103,7 @@ impl Reader {
                 (header.header_size() + crate::segments::IMDA_IDENTIFIER_LEN) as u64,
             );
             self.last_mdat = Some(MdatRange::new(payload, end));
+            self.remember_mdat(MdatRange::new(payload, end));
             self.push_mdat_range(MdatRange::new(payload, end))?;
             let head = ByteRange {
                 offset,
@@ -3063,6 +3145,42 @@ impl Reader {
     /// Hand one `mdat`/`imda` payload range to every queued fragment. A
     /// fragment already holding the caller's maximum is ended first with what
     /// it has, so a run of empty `mdat`s cannot grow it without bound.
+    /// Record an `mdat` payload for fragments that address data further back
+    /// than the `mdat` just before them, within the caller's
+    /// `max_mdat_ranges_per_fragment`; the oldest is forgotten first.
+    fn remember_mdat(&mut self, range: MdatRange) {
+        let cap =
+            usize::try_from(self.config.limits.max_mdat_ranges_per_fragment).unwrap_or(usize::MAX);
+        if cap == 0 {
+            return;
+        }
+        while self.earlier_mdats.len() >= cap {
+            self.earlier_mdats.pop_front();
+        }
+        self.earlier_mdats.push_back(range);
+    }
+
+    /// The payloads a fragment's runs may address once the `mdat`s recorded
+    /// before it are added to those it holds, in file order. `None` when no
+    /// recorded payload is new to it.
+    fn with_earlier_mdats(&self, state: &FragmentState) -> Option<Vec<MdatRange>> {
+        let first = state.mdats.first().map(MdatRange::start);
+        let earlier: Vec<MdatRange> = self
+            .earlier_mdats
+            .iter()
+            .copied()
+            .filter(|range| {
+                range.end() <= state.offset && first.is_none_or(|at| range.start() < at)
+            })
+            .collect();
+        if earlier.is_empty() {
+            return None;
+        }
+        let mut all = earlier;
+        all.extend_from_slice(&state.mdats);
+        Some(all)
+    }
+
     fn push_mdat_range(&mut self, range: MdatRange) -> Result<()> {
         let cap =
             usize::try_from(self.config.limits.max_mdat_ranges_per_fragment).unwrap_or(usize::MAX);
@@ -3486,6 +3604,17 @@ impl Reader {
             let mut declared_samples = 0u32;
             let bases = track_data_references(trak, &info.entries);
             let external = bases.contains(&DataReferenceBase::External);
+            if uses_unknown_data_entry(trak, &info.entries) {
+                let mut report = unknown_data_entry(info.track_id);
+                if let Some(located) = dref_range(source, index, &self.config.limits, range.offset)
+                {
+                    report = report.at_byte_range(broadcast_core::damage::ByteRange::new(
+                        located.offset,
+                        located.len,
+                    ));
+                }
+                self.reports.push_back(report);
+            }
             if external {
                 let mut report = external_data(info.track_id);
                 if let Some(located) = dref_range(source, index, &self.config.limits, range.offset)
@@ -3505,9 +3634,10 @@ impl Reader {
             };
             sample_references.push(bases);
             if let Some(stbl) = sample_table(trak) {
-                let iv_size = track_crypto
-                    .as_ref()
-                    .map(|crypto| crypto.tenc.default_per_sample_iv_size);
+                let iv_size = track_crypto.as_ref().map(|crypto| {
+                    crate::sample_table::AuxInput::new(crypto.default_iv_size())
+                        .with_track_senc(crate::sample_table::track_senc(trak))
+                });
                 let table_range = stbl_range(source, index, &self.config.limits, range.offset);
                 let (state, defects) = if self.tolerated() {
                     CursorState::tolerant(
@@ -3551,11 +3681,7 @@ impl Reader {
                 movie.mvex.is_some(),
                 &mut self.reports,
             );
-            progressive_iv_sizes.push(
-                track_crypto
-                    .as_ref()
-                    .map(|crypto| crypto.tenc.default_per_sample_iv_size),
-            );
+            progressive_iv_sizes.push(track_crypto.as_ref().map(TrackCrypto::default_iv_size));
             crypto.push(track_crypto);
             decode_times.push(sample_table(trak).map_or(0, table_decode_end));
             sample_counts.push(declared_samples);
@@ -3649,7 +3775,37 @@ impl Reader {
         {
             self.fragment_resolutions += 1;
         }
-        let resolved = match self.resolve_fragment(&state, moof, partial) {
+        let first = self.resolve_fragment(&state, &state.mdats, moof, partial);
+        let incomplete = match &first {
+            Ok(resolved) => resolved.truncated,
+            Err(_) => true,
+        };
+        if incomplete
+            && unresolved == Unresolved::Fail
+            && let Some(all) = self.with_earlier_mdats(&state)
+            && let Ok(resolved) = self.resolve_fragment(&state, &all, moof, false)
+        {
+            if self.config.source == Source::ForwardOnly {
+                self.warn(Warning::FragmentDataBehindPosition {
+                    offset: state.offset,
+                });
+                return Ok(());
+            }
+            let claimed: u64 = resolved
+                .samples
+                .iter()
+                .map(|sample| u64::from(sample.size))
+                .sum();
+            let allowance = self.earlier_mdats.iter().fold(0u64, |total, range| {
+                total.saturating_add(range.end().saturating_sub(range.start()))
+            });
+            let total = self.behind_claimed.saturating_add(claimed);
+            if total <= allowance {
+                self.behind_claimed = total;
+                return self.accept_resolved(&state, moof, resolved);
+            }
+        }
+        let resolved = match first {
             Ok(resolved) => resolved,
             Err(err) => {
                 if unresolved == Unresolved::Keep {
@@ -3673,6 +3829,16 @@ impl Reader {
                 return Err(err);
             }
         };
+        self.accept_resolved(&state, moof, resolved)
+    }
+
+    /// Queue a fragment whose runs resolved.
+    fn accept_resolved(
+        &mut self,
+        state: &FragmentState,
+        moof: &MovieFragmentBox,
+        resolved: ResolvedFragment,
+    ) -> Result<()> {
         for traf in &moof.traf {
             let track_id = traf.tfhd.track_id;
             if !self.tracks.iter().any(|info| info.track_id == track_id) {
@@ -3702,7 +3868,7 @@ impl Reader {
         Ok(())
     }
 
-    /// One fragment's samples, addressed through [`sample_ranges_in_run`]
+    /// One fragment's samples, addressed through [`sample_ranges_in_run_located`]
     /// against the `mdat` payloads located so far, in the configured order.
     ///
     /// A run whose data a later `mdat` may hold is the resolver's own
@@ -3711,12 +3877,13 @@ impl Reader {
     fn resolve_fragment(
         &self,
         state: &FragmentState,
+        mdats: &[MdatRange],
         moof: &MovieFragmentBox,
         partial: bool,
     ) -> Result<ResolvedFragment> {
         // The fragment's own media: a sample must live inside one of these
         // payloads, so non-overlapping samples cannot total more than they do.
-        let budget = state.mdats.iter().fold(0u64, |total, range| {
+        let budget = mdats.iter().fold(0u64, |total, range| {
             total.saturating_add(range.end().saturating_sub(range.start()))
         });
         let mut copied_bytes = 0u64;
@@ -3745,32 +3912,6 @@ impl Reader {
             // (a damaged duration upstream, a wrong `tfdt`) is moved forward
             // instead of handing out a sample that goes backwards.
             let base = stated;
-            let (ranges, cut) = if partial {
-                sample_ranges_in_run_until(
-                    state.offset,
-                    moof,
-                    track_id,
-                    &state.mdats,
-                    budget,
-                    &mut copied_bytes,
-                )?
-            } else {
-                (
-                    sample_ranges_in_run(
-                        state.offset,
-                        moof,
-                        track_id,
-                        &state.mdats,
-                        budget,
-                        &mut copied_bytes,
-                    )?,
-                    false,
-                )
-            };
-            if cut {
-                truncated = true;
-            }
-            let auxes = fragment_aux(traf, self.crypto[index].as_ref(), ranges.len())?;
             let description_index = traf
                 .tfhd
                 .sample_description_index
@@ -3781,6 +3922,30 @@ impl Reader {
                         .map(|trex| trex.default_sample_description_index)
                 })
                 .unwrap_or(DEFAULT_DESCRIPTION_INDEX);
+            let external = data_reference_location(
+                self.sample_references
+                    .get(index)
+                    .map_or(&[][..], alloc::vec::Vec::as_slice),
+                description_index,
+            ) == SampleLocation::External;
+            let (ranges, cut) = sample_ranges_in_run_located(
+                state.offset,
+                moof,
+                track_id,
+                mdats,
+                budget,
+                &mut copied_bytes,
+                external,
+            )?;
+            if cut && !partial {
+                return Err(Error::InvalidInput(
+                    "fragment sample range is outside every mdat payload",
+                ));
+            }
+            if cut {
+                truncated = true;
+            }
+            let auxes = fragment_aux(traf, self.crypto[index].as_ref(), ranges.len())?;
             let mut decode_time = base;
             let mut count = cursors
                 .iter()
@@ -4010,11 +4175,15 @@ const DEFAULT_DESCRIPTION_INDEX: u32 = 1;
 /// is carried per sample, never decrypted here.
 fn track_crypto(trak: &TrackBox, raw: &[RawEntry]) -> Result<Option<TrackCrypto>> {
     let mut tenc = None;
+    let mut protected = false;
     for entry in raw {
         let Some(sinf) = sinf_of_sample_entry(&entry.body) else {
             continue;
         };
         let parsed = crate::cenc::ProtectionSchemeInfoBox::parse(sinf)?;
+        protected |= parsed.scheme_type.as_ref().is_some_and(|scheme| {
+            broadcast_core::cenc::CencScheme::from_four_cc(&scheme.scheme_type).is_some()
+        });
         if let Some(found) = parsed
             .scheme_info
             .as_ref()
@@ -4024,9 +4193,9 @@ fn track_crypto(trak: &TrackBox, raw: &[RawEntry]) -> Result<Option<TrackCrypto>
             break;
         }
     }
-    let Some(tenc) = tenc else {
+    if tenc.is_none() && !protected {
         return Ok(None);
-    };
+    }
     let groups = match sample_table(trak) {
         Some(stbl) => crate::sample_table::stbl_key_groups(stbl)?,
         None => None,
@@ -4093,43 +4262,25 @@ fn fragment_aux(
             },
         ));
     }
-    let version = data[0];
     let flags = broadcast_core::wire::Reader::at(data, 0).u32("senc version and flags")?
         & crate::box_types::FULLBOX_FLAGS_MASK;
-    let default_iv = crypto.tenc.default_per_sample_iv_size;
-    let iv_sizes: Vec<u8> = groups
+    let default_iv = crypto.default_iv_size();
+    let layouts: Vec<crate::cenc::SencLayout<'_>> = groups
         .iter()
-        .map(|group| {
-            group
-                .as_ref()
-                .map_or(default_iv, |entry| entry.per_sample_iv_size())
-        })
+        .map(|group| crate::cenc::SencLayout::of(group.as_deref(), default_iv))
         .collect();
-    let parsed = SampleEncryptionBox::parse_body_sized(
-        &data[FULLBOX_EXTRA_SIZE..],
-        version,
-        flags,
-        default_iv,
-        &iv_sizes,
-    )?;
-    if parsed.entries.len() < count {
+    let parsed = crate::cenc::read_aux_entries(&data[FULLBOX_EXTRA_SIZE..], flags, &layouts)?;
+    if parsed.len() < count {
         return Err(Error::InvalidInput(
             "senc has fewer entries than the fragment's samples",
         ));
     }
     Ok(parsed
-        .entries
         .into_iter()
         .zip(groups)
-        .map(|(entry, group)| {
-            (
-                Some(SampleAux {
-                    initialization_vector: entry.initialization_vector,
-                    subsamples: entry.subsamples,
-                    encryption_group: group.clone(),
-                }),
-                group,
-            )
+        .map(|(mut aux, group)| {
+            aux.encryption_group = group.clone();
+            (Some(aux), group)
         })
         .collect())
 }

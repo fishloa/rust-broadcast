@@ -1,5 +1,5 @@
 //! MPEG-H Audio Stream (MHAS) packet framing — ISO/IEC 23008-3 Clause 14,
-//! ETSI TS 101 154 §6.8.3.
+//! ETSI TS 101 154 V2.10.1 §6.8.3 (`private/specs/etsi_ts_101_154_v02.10.01_av_coding_in_dvb.pdf`).
 //!
 //! Used only to locate the `PACTYP_MPEGH3DACFG` packet whose payload is the
 //! opaque `mpegh3daConfig()` blob already carried by
@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 // ---------------------------------------------------------------------------
 //
 // MPEG-H Audio elementary streams in MPEG-2 TS are formatted as the MPEG-H
-// Audio Stream (MHAS), ISO/IEC 23008-3 Clause 14 — ETSI TS 101 154 §6.8.3
+// Audio Stream (MHAS), ISO/IEC 23008-3 Clause 14 — ETSI TS 101 154 V2.10.1 §6.8.3
 // ("MHAS elementary stream formatting") and ATSC A/342-3 §5.2.1 both cite it
 // but neither vendored spec transcribes the packet's byte-level framing
 // (Clause 14 itself is ISO/IEC 23008-3, paid, not vendored). This crate never
@@ -28,10 +28,10 @@ use alloc::vec::Vec;
 // access unit of the vendored Fraunhofer MPEG-H-in-TS fixture
 // (`private/fixtures/audio/mpegh/mpegh-cicp-01-baseline-32kbps-single.ts`) parses end-to-end under
 // this scheme with no truncation/overrun, and the two random-access access
-// units decode to exactly the packet order ETSI TS 101 154 §6.8.4.1
-// mandates for a RAP (`PACTYP_MPEGH3DACFG`, then — directly following, per
-// §6.8.4.1 — `PACTYP_AUDIOSCENEINFO`, `PACTYP_BUFFERINFO`,
-// `PACTYP_MPEGH3DAFRAME`). The recovered `mpegh3daConfig()`'s leading byte
+// units decode to the packet order ETSI TS 101 154 V2.10.1 §6.8.4.1
+// mandates for a RAP (`PACTYP_SYNC`, `PACTYP_MPEGH3DACFG`, `PACTYP_MPEGH3DAFRAME`,
+// with `PACTYP_AUDIOSCENEINFO` directly after the config and `PACTYP_BUFFERINFO`
+// before the frame). The recovered `mpegh3daConfig()`'s leading byte
 // also independently agrees with the PMT `MPEG-H_3dAudio_descriptor`'s
 // `mpegh3daProfileLevelIndication` byte in the same fixture (both `0x10` —
 // BL Profile Level 1), cross-confirming the packet boundaries are correct.
@@ -178,7 +178,7 @@ pub fn walk_mhas_packets(data: &[u8]) -> Vec<MhasPacket<'_>> {
 
 /// Find the `mpegh3daConfig()` blob — the `PACTYP_MPEGH3DACFG` packet's
 /// payload — in one MHAS access unit, if present. An access unit carrying
-/// one is a random-access point (ETSI TS 101 154 §6.8.4.1).
+/// one is a random-access point (ETSI TS 101 154 V2.10.1 §6.8.4.1).
 pub fn find_mpegh3da_config(data: &[u8]) -> Option<&[u8]> {
     walk_mhas_packets(data)
         .into_iter()

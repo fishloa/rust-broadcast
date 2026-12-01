@@ -1,4 +1,10 @@
-//! MPEG-H 3D Audio in ISOBMFF — `mhaC` (ISO/IEC 23008-3 §20).
+//! MPEG-H 3D Audio in ISOBMFF — `mhaC` (ISO/IEC 23008-3 clause 20, fourth edition 2026-02).
+//!
+//! The published text is not held; the publisher's preview
+//! (`private/specs/publisher-previews/iso_iec_23008-3_2026_ed4_preview.pdf`) confirms clause 20 as the carriage
+//! clause. The record layout below was checked field by field against clause 20.4.2 of the held draft of the fourth
+//! edition (`private/specs/mp4-registered/tail/mpeg-h/`) and agrees with it; the profile and level values come from
+//! the published ATSC A/342-3.
 //!
 //! Implements the `MHAConfigurationBox` (`mhaC`) and the typed
 //! `MHADecoderConfigurationRecord` that it carries. The `mpegh3daConfig` blob

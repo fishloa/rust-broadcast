@@ -6,7 +6,7 @@
 //!
 //! Source: `private/specs-verified/mpeg/isobmff/iso-iec-14496-15-2010.md`
 //! (F.8, Annex G), cross-checked against the MPEG FileFormatConformance machine-readable
-//! syntax in `private/specs/mp4-registered/mpeg-conformance/sf/14496-15/`.
+//! syntax in `third_party/mpeg-ff-conformance/data/standard_features/14496-15/`.
 
 use broadcast_core::{Parse, Serialize};
 use isobmff::nalu_substream::{

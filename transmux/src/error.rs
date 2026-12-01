@@ -442,6 +442,17 @@ pub enum Error {
         track: TrackId,
     },
 
+    /// A sample names a key identifier the caller's key set does not hold.
+    /// Nothing is emitted for it: the track was announced as decrypted, so
+    /// passing the sample on would present ciphertext as clear.
+    #[error("cenc: track {track}: no content key for key id {kid:02x?}")]
+    CencKeyNotFound {
+        /// The track whose sample names the key.
+        track: TrackId,
+        /// The key identifier no key was supplied for.
+        kid: [u8; isobmff::cenc::KEY_LEN],
+    },
+
     /// A sample of a key-rotating track (it names a `seig` group) reached a
     /// stage that cannot state that key per sample, so the output would carry
     /// the wrong protection signalling.
@@ -463,6 +474,18 @@ pub enum Error {
     UnsupportedMkvCodec {
         /// The codec name (e.g. `"VVC"`, `"FLAC"`, `"Subtitle"`).
         codec: &'static str,
+    },
+
+    /// A [`TsMuxStage`](crate::TsMuxStage) was given tracks of which none has a
+    /// transport-stream carriage this crate implements. `codec` names the first
+    /// refused track's codec and `reason` why no carriage exists for it (an
+    /// unpublished draft is not implemented; VP9 has no defined carriage).
+    #[error("codec {codec} cannot be carried in an MPEG-2 transport stream: {reason}")]
+    UnsupportedTsCodec {
+        /// The codec name, as [`CodecConfig::name`](crate::pipeline::CodecConfig::name) renders it.
+        codec: &'static str,
+        /// Why the transport-stream carriage is not implemented.
+        reason: &'static str,
     },
 
     /// The MPEG-1/2 Program Stream framing could not be parsed

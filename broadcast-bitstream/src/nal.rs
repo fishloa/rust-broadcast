@@ -122,6 +122,19 @@ const VVC_NAL_IDR_W_RADL: u8 = 7;
 const VVC_NAL_IDR_N_LP: u8 = 8;
 /// VVC `CRA_NUT` `nal_unit_type` — Table 5.
 const VVC_NAL_CRA: u8 = 9;
+/// VVC `VPS_NUT` `nal_unit_type` — Table 5.
+#[cfg(feature = "vvc")]
+const VVC_NAL_VPS: u8 = 14;
+/// VVC `SPS_NUT` `nal_unit_type` — Table 5.
+#[cfg(feature = "vvc")]
+const VVC_NAL_SPS: u8 = 15;
+/// VVC `PPS_NUT` `nal_unit_type` — Table 5.
+#[cfg(feature = "vvc")]
+const VVC_NAL_PPS: u8 = 16;
+/// Shortest parameter-set NAL unit worth parsing: the 2-byte header and one
+/// RBSP byte.
+#[cfg(feature = "vvc")]
+const VVC_NAL_MIN_LEN: usize = 3;
 
 /// The video codec family a NAL unit belongs to, selecting the NAL-header layout
 /// and keyframe/IRAP table used to classify it.
@@ -1593,6 +1606,19 @@ pub fn parameter_set_is_valid(codec: NalCodec, nal: &[u8]) -> bool {
             nal_type != Some(HEVC_SPS_NUT)
                 || crate::sps::decode_hevc_sps(nal).is_ok_and(|i| i.width() > 0 && i.height() > 0)
         }
+        #[cfg(feature = "vvc")]
+        NalCodec::Vvc => {
+            let nal_type = nal_unit_type(NalCodec::Vvc, nal);
+            if !matches!(nal_type, Some(VVC_NAL_VPS | VVC_NAL_SPS | VVC_NAL_PPS))
+                || nal.len() < VVC_NAL_MIN_LEN
+                || nal[1] & HEVC_TEMPORAL_ID_PLUS1_MASK == 0
+            {
+                return false;
+            }
+            nal_type != Some(VVC_NAL_SPS)
+                || crate::sps::decode_vvc_sps(nal).is_ok_and(|i| i.width() > 0 && i.height() > 0)
+        }
+        #[cfg(not(all(feature = "h264", feature = "hevc", feature = "vvc")))]
         _ => false,
     }
 }

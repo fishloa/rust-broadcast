@@ -147,11 +147,14 @@ const KEY: [u8; 16] = [
 /// - 65 / 3_728 / 102 (2026-12-01) — `SampleProtection` gained the
 ///   `Option<Arc<..>>` key group (8 bytes) carried through a rotating-key
 ///   repackage, so each of the 15 per-sample protections is 8 bytes wider.
+/// - 65 / 3_848 / 102 (2026-12-01) — `SampleProtection` gained the
+///   `Option<Arc<..>>` keyed IVs and subsamples of a multi-key sample (8
+///   bytes), the same +120 bytes over the 15 per-sample protections.
 ///
 /// Re-measure and update these (with a fresh date) if a legitimate change
 /// moves them; do not widen a tolerance instead.
 const CENC_MEASURED_ALLOCS: usize = 65;
-const CENC_MEASURED_ALLOC_BYTES: usize = 3_728;
+const CENC_MEASURED_ALLOC_BYTES: usize = 3_848;
 const CENC_MEASURED_DEALLOCS: usize = 102;
 // NOTE: the three pinned metrics (allocs/alloc_bytes/deallocs) are asserted
 // with `assert_eq!` below, not a tolerance band. A tolerance multiple (e.g.
@@ -247,8 +250,10 @@ fn cenc_encrypt_allocation_count_over_real_fixture() {
 /// - 65 / 3_728 / 102 (2026-11-27) — the `TrackSpec` pre-roll field (above).
 /// - 65 / 3_848 / 102 (2026-12-01) — the key group on `SampleProtection`
 ///   (see the `cenc` history above).
+/// - 65 / 3_968 / 102 (2026-12-01) — the multi-key field on
+///   `SampleProtection` (see the `cenc` history above).
 const CBCS_MEASURED_ALLOCS: usize = 65;
-const CBCS_MEASURED_ALLOC_BYTES: usize = 3_848;
+const CBCS_MEASURED_ALLOC_BYTES: usize = 3_968;
 const CBCS_MEASURED_DEALLOCS: usize = 102;
 
 /// Same measurement for `cbcs` (AES-CBC pattern) — a different code path

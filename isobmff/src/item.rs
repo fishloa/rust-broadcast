@@ -948,8 +948,8 @@ pub enum ItemType {
     Mski,
     /// `rgan`: a region item (11.3.2).
     Rgan,
-    /// `unci`: an uncompressed image item (ISO/IEC 23001-17 draft, DIS
-    /// w22011 4.3).
+    /// `unci`: an uncompressed image item (ISO/IEC 23001-17 4.3,
+    /// read from the DIS w22011; see `uncv`).
     Unci,
     /// Any other registered or private type.
     Other([u8; BOX_TYPE_SIZE]),
@@ -2496,9 +2496,9 @@ pub enum EntityGroupType {
     Swtk,
     /// `vvcb`: the tracks of one VVC bitstream (ISO/IEC 14496-15:2022 syntax, MPEG FileFormatConformance).
     Vvcb,
-    /// `eply`: items played out together (ISO/IEC 23090-10 draft DIS d5, 8.2.6).
+    /// `eply`: items played out together (ISO/IEC 23090-10 8.2.6).
     Eply,
-    /// `swpc`: user-switchable alternative V3C objects (ISO/IEC 23090-10 draft DIS d5, 6.3.1).
+    /// `swpc`: user-switchable alternative V3C objects (ISO/IEC 23090-10 6.3.1).
     Swpc,
     /// Any other grouping type.
     Other([u8; BOX_TYPE_SIZE]),

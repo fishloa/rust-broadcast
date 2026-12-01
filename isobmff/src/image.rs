@@ -1999,7 +1999,7 @@ pub enum ItemProperty {
     /// `oinf`: operating points information (ISO/IEC 23008-12:2025 6.5.20).
     Oinf(crate::operating_points::OperatingPointsInformationProperty),
     /// An uncompressed-image property (`cmpd`, `uncC`, `cpal`, `cpat`,
-    /// `sbpm`, `cloc`, `fpac`; ISO/IEC 23001-17 draft).
+    /// `sbpm`, `cloc`, `fpac`; ISO/IEC 23001-17).
     Uncompressed(crate::uncv::UncvProperty),
     /// Any property this crate does not model, preserved box and all.
     Opaque(OpaqueBox),

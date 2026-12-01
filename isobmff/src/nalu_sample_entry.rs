@@ -42,7 +42,7 @@ const CHILDREN_OFFSET: usize = BOX_HEADER_MIN_SIZE + VISUAL_SAMPLE_ENTRY_SIZE;
 /// therefore comes from the registry, not from a clause: their syntax is the
 /// one this type already carries. `vvs1` and `vvcN` (ISO/IEC 14496-15:2022) are
 /// a `VisualSampleEntry` with a `vvnC` child, per the MPEG FileFormatConformance
-/// syntax in `private/specs/mp4-registered/mpeg-conformance/sf/14496-15/codecs.json`.
+/// syntax in `third_party/mpeg-ff-conformance/data/standard_features/14496-15/codecs.json`.
 pub const NALU_VIDEO_ENTRIES: &[[u8; BOX_TYPE_SIZE]] = &[
     *b"mvc1", *b"mvc2", *b"mvc3", *b"mvc4", *b"svc1", *b"svc2", *b"svcM", *b"mvd1", *b"mvd2",
     *b"mvd3", *b"mvd4", *b"a3d1", *b"a3d2", *b"a3d3", *b"a3d4", *b"hvc2", *b"hev2", *b"hvt1",

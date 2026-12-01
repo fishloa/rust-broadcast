@@ -922,14 +922,30 @@ fn track_protection_from_entry(
     else {
         return Ok(None);
     };
-    let Some(tenc) = parsed.scheme_info.and_then(|info| info.tenc) else {
-        return Ok(None);
-    };
+    let tenc = parsed
+        .scheme_info
+        .and_then(|info| info.tenc)
+        .unwrap_or_else(unprotected_by_default);
     Ok(Some(TrackProtection::new(
         scheme,
         tenc,
         crate::ir::ConstantIvSenc::default(),
     )))
+}
+
+/// The `tenc` defaults of a protected track whose `sinf` states none: nothing
+/// is protected unless a sample's `seig` group says so (ISO/IEC 23001-7), and
+/// every key, IV width and pattern comes from those groups.
+fn unprotected_by_default() -> isobmff::cenc::TrackEncryptionBox {
+    isobmff::cenc::TrackEncryptionBox {
+        version: 0,
+        default_crypt_byte_block: 0,
+        default_skip_byte_block: 0,
+        default_is_protected: 0,
+        default_per_sample_iv_size: 0,
+        default_kid: [0; isobmff::cenc::KEY_LEN],
+        default_constant_iv: None,
+    }
 }
 
 /// Overlay container-level display geometry (a `pasp` / `colr nclx` box found
@@ -1263,7 +1279,7 @@ fn entry_sampling_rate(samplerate_16_16: u32, config_boxes: &[OpaqueBox]) -> u32
 /// *before* this strictness, so `stpp`/`wvtt`/`ac-4` — which used to hit this
 /// path — no longer do) (ISO/IEC 14496-12:2026 §8.5.2 sample entries; -15
 /// §5.4/§8.4 for AVC/HEVC; ISO/IEC 23008-3 §20 for MPEG-H `mha*`; ISO/IEC
-/// 14496-30 §7.2/§9.2 for `stpp`/`wvtt`; ETSI TS 103 190-2 Annex E for `ac-4`).
+/// 14496-30 §5.5/§6.5 for `stpp`/`wvtt`; ETSI TS 103 190-2 Annex E for `ac-4`).
 fn codec_config_from_entry(entry: &SampleEntryVariant) -> Result<CodecConfig> {
     match entry {
         SampleEntryVariant::Avc1(avc) => Ok(CodecConfig::Avc {

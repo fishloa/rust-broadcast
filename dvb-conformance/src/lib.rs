@@ -78,8 +78,8 @@ const RESERVED_PID_MAX: u16 = 0x000F;
 
 // ── Default timing constants ────────────────────────────────────────────────
 
-/// TR 101 290 v1.4.1 Table 5.0a note 3 / TS 101 154 §4.1.7 — PAT maximum
-/// interval (0.5 s per Table 5.0a row 1.3.a; TS 101 154 recommends ≤ 100 ms).
+/// TR 101 290 v1.4.1 Table 5.0a note 3 / TS 101 154 V2.10.1 §4.1.7 — PAT maximum
+/// interval (0.5 s per Table 5.0a row 1.3.a; TS 101 154 V2.10.1 §4.1.7 says should repeat within 100 ms, shall in distribution).
 const DEFAULT_PAT_MAX_INTERVAL_MS: u64 = 500;
 
 /// TR 101 290 v1.4.1 Table 5.0a row 1.5.a / note 3 — PMT maximum interval.

@@ -30,9 +30,11 @@ use crate::aac_asc::{
 use crate::ac3_syncframe::{
     AC3_SYNCWORD_WIRE_BYTES, Ac3SyncframeInfo, EAC3_STRMTYP_DEPENDENT, Ec3SyncframeInfo,
 };
+#[cfg(feature = "ac4")]
+use crate::ac4_syncframe::{Ac4SyncHeader, SYNC_WORD_CRC, SYNC_WORD_NO_CRC};
 #[cfg(feature = "dts")]
 use crate::dts_core::{DTS_CORE_SYNC_WORD, DtsCoreFrameInfo};
-#[cfg(any(feature = "ac3", feature = "dts"))]
+#[cfg(any(feature = "ac3", feature = "ac4", feature = "dts"))]
 use crate::error::Error;
 use crate::findings::{Findings, ParseFinding};
 #[cfg(feature = "mpeg-audio")]
@@ -176,7 +178,7 @@ pub trait FrameSync {
     }
 }
 
-#[cfg(any(feature = "ac3", feature = "dts"))]
+#[cfg(any(feature = "ac3", feature = "ac4", feature = "dts"))]
 /// Is `prefix` a leading part of (or equal to) `sync`?
 fn is_sync_prefix(prefix: &[u8], sync: &[u8]) -> bool {
     prefix.iter().zip(sync).all(|(a, b)| a == b)
@@ -367,7 +369,7 @@ impl FrameSync for DtsSync {
     }
 }
 
-#[cfg(any(feature = "ac3", feature = "dts"))]
+#[cfg(any(feature = "ac3", feature = "ac4", feature = "dts"))]
 /// Map a header-parse result to a [`SyncParse`]: running out of bytes is
 /// "need more", any other error is "not a frame".
 fn sync_from_parse<H>(
@@ -381,6 +383,43 @@ fn sync_from_parse<H>(
         },
         Err(Error::BufferTooShort(..)) => SyncParse::NeedMore,
         Err(_) => SyncParse::NotSync,
+    }
+}
+
+#[cfg(feature = "ac4")]
+/// AC-4 sync frame framing (ETSI TS 103 190-1 Annex G): both sync words share
+/// their first byte, so a one-byte prefix can still be the front of a header.
+pub struct Ac4Sync;
+
+#[cfg(feature = "ac4")]
+const AC4_SYNC_FIRST_BYTE: u8 = SYNC_WORD_NO_CRC.to_be_bytes()[0];
+
+#[cfg(feature = "ac4")]
+impl FrameSync for Ac4Sync {
+    type Hdr = Ac4SyncHeader;
+    const MIN_FRAME_LEN: usize = 4;
+    fn probe_len(data: &[u8]) -> usize {
+        data.len().min(Self::MIN_FRAME_LEN)
+    }
+    fn parse(data: &[u8]) -> SyncParse<Self::Hdr> {
+        if !Self::is_partial_sync(data) {
+            return SyncParse::NotSync;
+        }
+        sync_from_parse(Ac4SyncHeader::parse(data), |h| Some(h.total_len()))
+    }
+    fn is_partial_sync(prefix: &[u8]) -> bool {
+        match prefix {
+            [] => true,
+            [first] => *first == AC4_SYNC_FIRST_BYTE,
+            [first, second, ..] => {
+                u16::from_be_bytes([*first, *second]) == SYNC_WORD_NO_CRC
+                    || u16::from_be_bytes([*first, *second]) == SYNC_WORD_CRC
+            }
+        }
+    }
+    fn payload<'a>(hdr: &Self::Hdr, frame: &'a [u8], header_len: usize) -> Option<Cow<'a, [u8]>> {
+        let end = hdr.header_len() + hdr.frame_size();
+        (frame.len() >= end && end > header_len).then(|| frame[header_len..end].into())
     }
 }
 

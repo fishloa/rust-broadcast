@@ -137,7 +137,7 @@ fn stpp_namespace_is_ttml() {
 
 #[test]
 fn wvtt_spec_vector_round_trip() {
-    // Build a WVTTSampleEntry from scratch following ISO/IEC 14496-30 §9.2
+    // Build a WVTTSampleEntry from scratch following ISO/IEC 14496-30 §6.5
     let entry = WvttSampleEntry::new("WEBVTT");
 
     // Serialize and verify box structure

@@ -31,7 +31,7 @@ fn parses_real_v1_scte35_fields() {
     assert_eq!(b.version(), EmsgVersion::RepresentationRelative);
     assert_eq!(b.scheme_id_uri, "urn:scte:scte35:2013:bin");
     assert_eq!(b.value, "");
-    assert_eq!(b.timescale, timescale(90_000));
+    assert_eq!(b.timescale, Some(timescale(90_000)));
     assert_eq!(
         b.presentation_time,
         PresentationTime::Absolute(160_391_675_700_000)

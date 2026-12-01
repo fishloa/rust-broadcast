@@ -843,7 +843,7 @@ fn hevc_tile_tracks_from_a_real_gpac_file() {
     );
 }
 
-/// Every brand ISO/IEC 23000-19 (draft CD Ed.4) defines, with the role its
+/// Every brand ISO/IEC 23000-19 defines, with the role its
 /// clause gives it (Table 7.1, Annexes A, B, H to O).
 #[test]
 fn cmaf_brands_carry_their_roles() {

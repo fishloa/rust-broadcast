@@ -27,7 +27,7 @@
 //!   carry `mvex`/`trex` (§8.8.1/§8.8.3); its absence means the init segment
 //!   is not marked fragmented.
 //!
-//! ## CMAF brands ([`isobmff::cmaf_brands`], ISO/IEC 23000-19 draft CD Ed.4)
+//! ## CMAF brands ([`isobmff::cmaf_brands`], ISO/IEC 23000-19:2024, clause numbers per its table of contents; the rule text was read from the held CD of the fourth edition)
 //! - **`init.ftyp.cmaf-segment-brand`** (WARNING) — the `ftyp` lists a CMAF
 //!   addressable-media-object brand, which Table 7.1 places in a `styp` only.
 //! - **`init.ftyp.cmaf-minor-version`** / **`media.styp.cmaf-minor-version`**
@@ -113,7 +113,7 @@ const PAIR_WINDOW_LEN: usize = 2;
 
 /// CMAF/DASH segment brands accepted for the `styp` box: the DASH segment
 /// brands `msdh`/`msix`, and the CMAF brands Table 7.1 places in a `styp`
-/// (ISO/IEC 23000-19 draft CD Ed.4 7.3.3).
+/// (ISO/IEC 23000-19 7.3.3).
 fn is_segment_brand(b: &[u8; BOX_TYPE_SIZE]) -> bool {
     let brand = Brand::from_fourcc(*b);
     matches!(brand, Brand::Msdh | Brand::Msix)
@@ -986,8 +986,8 @@ fn validate_traf(
     }
 }
 
-/// The `cmf2` track-run constraints of one `traf` (ISO/IEC 23000-19 draft CD
-/// Ed.4 7.7.3): a video `trun` is version 1, and every sample's duration, size
+/// The `cmf2` track-run constraints of one `traf` (ISO/IEC 23000-19
+/// 7.7.3): a video `trun` is version 1, and every sample's duration, size
 /// and flags are stated by the fragment's own `tfhd` or `trun`, never left to
 /// the `trex` defaults.
 fn cmf2_traf_issues(

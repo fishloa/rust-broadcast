@@ -243,7 +243,7 @@ being findable free is not the same as that document defining the code.
   sample entry layout), `ahap`, `tc64`, `almo`, the `ifrm`, `jpm `, `jpx `,
   `jpsi` and `jpxb` brands, `jumb`, and the V3C draft's `v3mt` brand and `v3cs`
   track reference (the draft uses both without defining them).
-- **Draft only, no confirming file** (held, untyped): the ISO/IEC 23001-17 DIS
+- **Draft only, no confirming file** (held, untyped; ISO/IEC 23001-17:2024 and 23090-10:2022 are published but only their publisher previews are held): the ISO/IEC 23001-17 DIS
   boxes `clev`, `splz`, `snuc`, `disi`, `ilcp`, the `ilce` sample group and the
   `scvg`/`stvg` track groups, and every ISO/IEC 23090-10 draft structure (the
   V3C boxes, entries, properties, `vaps`, `potg`, `vtcg`).

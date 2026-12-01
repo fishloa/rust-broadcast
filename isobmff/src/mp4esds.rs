@@ -2546,7 +2546,7 @@ impl Serialize for ObjectDescriptorBox {
 }
 
 // ---------------------------------------------------------------------------
-// ``mp4v``/``mp4a``/``mp4s``/``m4ae`` — ISO/IEC 14496-14 §5.6
+// ``mp4v``/``mp4a``/``mp4s``/``m4ae`` — ISO/IEC 14496-14 §5.6 (2003) / §6.7 (2020)
 // ---------------------------------------------------------------------------
 
 /// Parse an `esds` child box, writing its header back around its payload.
@@ -2559,7 +2559,8 @@ fn esds_from_child(child: &crate::box_support::OpaqueBox) -> Option<EsdsBox> {
 }
 
 /// An MPEG-4 audio sample entry: the enhancement-layer entry `m4ae`
-/// (ISO/IEC 14496-14:2020 §5.6) or the plain `mp4a` the crate already types
+/// (ISO/IEC 14496-14:2020 §6.7, read from the published edition,
+/// `private/specs-verified/mpeg/mp4/iso-iec-14496-14-2020-m4ae.md`) or the plain `mp4a` the crate already types
 /// as [`crate::init_segment::Mp4aSampleEntry`].
 ///
 /// Both are an `AudioSampleEntry` whose children start with the `esds` box;

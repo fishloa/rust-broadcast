@@ -35,7 +35,7 @@ fn main() {
     println!("emsg box: {} bytes (version {})", bytes.len(), b.version());
     println!("  scheme_id_uri: {:?}", b.scheme_id_uri);
     println!("  value:         {:?}", b.value);
-    println!("  timescale:     {}", b.timescale);
+    println!("  timescale:     {}", b.raw_timescale());
     println!("  presentation:  {:?}", b.presentation_time);
     println!("  event_duration:{}", b.event_duration);
     println!("  id:            {}", b.id);

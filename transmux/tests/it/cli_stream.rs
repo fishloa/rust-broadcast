@@ -104,8 +104,11 @@ fn webm_refuses_ts_outputs_with_a_typed_error() {
     for format in [OutputFormat::Ts, OutputFormat::TsHls] {
         let error = run_bytes(&input, &opts(format)).expect_err("WebM VP9/Opus has no TS carriage");
         assert!(
-            matches!(error, CliError::Transmux(Error::InvalidInput(_))),
-            "WebM -> {format} must be a typed InvalidInput, got {error:?}"
+            matches!(
+                error,
+                CliError::Transmux(Error::UnsupportedTsCodec { codec: "VP9", .. })
+            ),
+            "WebM -> {format} must be a typed UnsupportedTsCodec for VP9, got {error:?}"
         );
     }
 }
