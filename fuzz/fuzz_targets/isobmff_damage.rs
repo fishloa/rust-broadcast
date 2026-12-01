@@ -139,7 +139,8 @@ fn drive(data: &[u8]) {
                 // period may restart it), so timing is not policed here.
                 let end = sample.offset.saturating_add(u64::from(sample.size));
                 assert!(
-                    end <= data.len() as u64,
+                    sample.location != isobmff::sample_table::SampleLocation::ThisFile
+                        || end <= data.len() as u64,
                     "a sample addresses {end} in a {}-byte input",
                     data.len()
                 );

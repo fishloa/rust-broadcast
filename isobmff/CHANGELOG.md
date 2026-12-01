@@ -1036,6 +1036,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A sample of this file is never yielded past the end of the input: a track that mixes local and external data references is checked per sample, a fragment run beyond the input is cut and reported, a `dref` entry too short to hold its flags is read as this file's (and reported as `unknown-data-reference`) rather than as another file, and a fragment whose `senc` cannot be read is dropped with a report instead of ending the read (#4554).
+
 - The `csgp` flag bits are read from the low byte of the flag field (`index_msb_indicates_fragment_local_description` is bit 7, `grouping_type_parameter_present` bit 6, the size codes bits 5 to 0) as ISO/IEC 14496-12:2026 §8.9.5.1 lists them, not from bit 16 and up; the constructed test uses the transcription's flags (#4318).
 - A fragment without a `tfdt` in a hybrid movie continues the timeline where the `moov` tables end instead of at time zero, so its samples and the `tfra` times built from them state the real decode time (#4293).
 - A fragment layout that leaves `sample_flags` to the `trex`/`tfhd` default, or states them per sample, is written back as stated: the check compares the sync state, and the run's own flag words are kept (`RunLayout::sample_flags`) instead of the canonical sync and non-sync words (#4293).
