@@ -693,6 +693,11 @@ impl WatchState {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    pub(crate) const TEST_SI_GATE_CAPACITY: core::num::NonZeroUsize =
+        match core::num::NonZeroUsize::new(65_536) {
+            Some(n) => n,
+            None => core::num::NonZeroUsize::MIN,
+        };
     use super::*;
     use alloc::string::String;
     use mpeg_ts::ts::{AdaptationFieldControl, ContinuityCounter, ScramblingControl};
@@ -2262,10 +2267,3 @@ pub(crate) mod tests {
         None
     }
 }
-
-#[cfg(test)]
-pub(crate) const TEST_SI_GATE_CAPACITY: core::num::NonZeroUsize =
-    match core::num::NonZeroUsize::new(65_536) {
-        Some(n) => n,
-        None => core::num::NonZeroUsize::MIN,
-    };
