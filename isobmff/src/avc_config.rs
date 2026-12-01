@@ -44,7 +44,7 @@ use crate::nalu_types::{AvcPps, AvcSps, AvcSpsExt, VALID_LENGTH_SIZES};
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::need_out;
-use broadcast_core::wire::{read_u8, read_u16, take};
+
 use broadcast_core::{Parse, Serialize};
 use core::fmt;
 
@@ -97,9 +97,12 @@ const BIT_DEPTH_MASK: u8 = 0x07;
 
 /// One `avcC` parameter-set entry: a `u16` `nalUnitLength` followed by that
 /// many bytes. The only user of this shape is this record's SPS/PPS arrays.
-fn read_nalu_16(bytes: &[u8], cursor: &mut usize, what: &'static str) -> Result<Vec<u8>> {
-    let len = usize::from(read_u16(bytes, cursor, what)?);
-    Ok(take(bytes, cursor, len, what)?.to_vec())
+fn read_nalu_16(
+    cursor: &mut broadcast_core::wire::Reader<'_>,
+    what: &'static str,
+) -> Result<Vec<u8>> {
+    let len = usize::from(cursor.u16(what)?);
+    Ok(cursor.bytes(len, what)?.to_vec())
 }
 
 // ---------------------------------------------------------------------------
@@ -180,22 +183,22 @@ impl<'a> Parse<'a> for AVCDecoderConfigurationRecord {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let mut cursor = 0usize;
+        let mut cursor = broadcast_core::wire::Reader::at(bytes, 0);
 
         // configurationVersion (8)
-        let configuration_version = read_u8(bytes, &mut cursor, "configurationVersion")?;
+        let configuration_version = cursor.u8("configurationVersion")?;
 
         // AVCProfileIndication (8)
-        let profile_indication = read_u8(bytes, &mut cursor, "AVCProfileIndication")?;
+        let profile_indication = cursor.u8("AVCProfileIndication")?;
 
         // profile_compatibility (8)
-        let profile_compatibility = read_u8(bytes, &mut cursor, "profile_compatibility")?;
+        let profile_compatibility = cursor.u8("profile_compatibility")?;
 
         // AVCLevelIndication (8)
-        let level_indication = read_u8(bytes, &mut cursor, "AVCLevelIndication")?;
+        let level_indication = cursor.u8("AVCLevelIndication")?;
 
         // reserved(6) + lengthSizeMinusOne(2)
-        let b4 = read_u8(bytes, &mut cursor, "lengthSizeMinusOne byte")?;
+        let b4 = cursor.u8("lengthSizeMinusOne byte")?;
         let _reserved_6 = (b4 >> LENGTH_SIZE_SHIFT) & LENGTH_SIZE_RESERVED_MASK;
         let length_size_minus_one = b4 & LENGTH_SIZE_MASK;
         // Reject value 2 as invalid (§5.3.3 p19).
@@ -208,23 +211,23 @@ impl<'a> Parse<'a> for AVCDecoderConfigurationRecord {
         }
 
         // reserved(3) + numOfSequenceParameterSets(5)
-        let b5 = read_u8(bytes, &mut cursor, "numOfSequenceParameterSets byte")?;
+        let b5 = cursor.u8("numOfSequenceParameterSets byte")?;
         let _reserved_3 = (b5 >> NUM_SPS_SHIFT) & NUM_SPS_RESERVED_MASK;
         let num_sps = (b5 & NUM_SPS_MASK) as usize;
         // SPS array
         let mut sps = Vec::with_capacity(num_sps);
         for _ in 0..num_sps {
-            let nalu = read_nalu_16(bytes, &mut cursor, "SPS")?;
+            let nalu = read_nalu_16(&mut cursor, "SPS")?;
             sps.push(AvcSps(nalu));
         }
 
         // numOfPictureParameterSets (8)
-        let num_pps = read_u8(bytes, &mut cursor, "numOfPictureParameterSets")? as usize;
+        let num_pps = cursor.u8("numOfPictureParameterSets")? as usize;
 
         // PPS array
         let mut pps = Vec::with_capacity(num_pps);
         for _ in 0..num_pps {
-            let nalu = read_nalu_16(bytes, &mut cursor, "PPS")?;
+            let nalu = read_nalu_16(&mut cursor, "PPS")?;
             pps.push(AvcPps(nalu));
         }
 
@@ -243,32 +246,32 @@ impl<'a> Parse<'a> for AVCDecoderConfigurationRecord {
         let mut bit_depth_chroma_minus8 = None;
         let mut sps_ext = Vec::new();
 
-        if Self::has_high_profile_ext(profile_indication) && cursor < bytes.len() {
+        if Self::has_high_profile_ext(profile_indication) && cursor.position() < bytes.len() {
             // byte: reserved(6) + chroma_format(2)
-            let b_cf = read_u8(bytes, &mut cursor, "chroma_format byte")?;
+            let b_cf = cursor.u8("chroma_format byte")?;
             let _reserved_cf = (b_cf >> CHROMA_FORMAT_SHIFT) & CHROMA_FORMAT_RESERVED_MASK;
             let cf = b_cf & CHROMA_FORMAT_MASK;
             chroma_format = Some(cf);
 
             // byte: reserved(5) + bit_depth_luma_minus8(3)
-            let b_bdl = read_u8(bytes, &mut cursor, "bit_depth_luma_minus8 byte")?;
+            let b_bdl = cursor.u8("bit_depth_luma_minus8 byte")?;
             let _reserved_bdl = (b_bdl >> BIT_DEPTH_SHIFT) & BIT_DEPTH_RESERVED_MASK;
             let bdl = check_bit_depth("bit_depth_luma_minus8", b_bdl & BIT_DEPTH_MASK)?;
             bit_depth_luma_minus8 = Some(bdl);
 
             // byte: reserved(5) + bit_depth_chroma_minus8(3)
-            let b_bdc = read_u8(bytes, &mut cursor, "bit_depth_chroma_minus8 byte")?;
+            let b_bdc = cursor.u8("bit_depth_chroma_minus8 byte")?;
             let _reserved_bdc = (b_bdc >> BIT_DEPTH_SHIFT) & BIT_DEPTH_RESERVED_MASK;
             let bdc = check_bit_depth("bit_depth_chroma_minus8", b_bdc & BIT_DEPTH_MASK)?;
             bit_depth_chroma_minus8 = Some(bdc);
 
             // numOfSequenceParameterSetExt (8)
-            let num_sps_ext = read_u8(bytes, &mut cursor, "numOfSequenceParameterSetExt")? as usize;
+            let num_sps_ext = cursor.u8("numOfSequenceParameterSetExt")? as usize;
 
             // SPSExt array
             sps_ext = Vec::with_capacity(num_sps_ext);
             for _ in 0..num_sps_ext {
-                let nalu = read_nalu_16(bytes, &mut cursor, "SPSExt")?;
+                let nalu = read_nalu_16(&mut cursor, "SPSExt")?;
                 sps_ext.push(AvcSpsExt(nalu));
             }
         }
@@ -906,20 +909,20 @@ mod tests {
     #[test]
     fn read_nalu_16_takes_the_prefixed_run() {
         let bytes = [0x00, 0x03, 0x67, 0x42, 0x00, 0xFF];
-        let mut cursor = 0usize;
-        let nalu = read_nalu_16(&bytes, &mut cursor, "SPS").unwrap();
+        let mut cursor = broadcast_core::wire::Reader::at(&bytes, 0);
+        let nalu = read_nalu_16(&mut cursor, "SPS").unwrap();
         assert_eq!(nalu, alloc::vec![0x67, 0x42, 0x00]);
-        assert_eq!(cursor, 5);
+        assert_eq!(cursor.position(), 5);
 
-        let mut cursor = 0usize;
-        let err = read_nalu_16(&[0x00, 0x09, 0x67], &mut cursor, "SPS").unwrap_err();
+        let mut cursor = broadcast_core::wire::Reader::new(&[0x00, 0x09, 0x67]);
+        let err = read_nalu_16(&mut cursor, "SPS").unwrap_err();
         assert!(
             matches!(err, Error::BufferTooShort(_)),
             "expected BufferTooShort, got {err:?}"
         );
 
-        let mut cursor = 0usize;
-        let err = read_nalu_16(&[0x00], &mut cursor, "SPS").unwrap_err();
+        let mut cursor = broadcast_core::wire::Reader::new(&[0x00]);
+        let err = read_nalu_16(&mut cursor, "SPS").unwrap_err();
         assert!(
             matches!(err, Error::BufferTooShort(_)),
             "expected BufferTooShort for a truncated length, got {err:?}"
