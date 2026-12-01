@@ -281,6 +281,12 @@ pub struct SampleProtection {
     /// The clear/protected ranges of a subsample-encrypted sample; empty when
     /// the whole sample is protected.
     pub subsamples: Vec<isobmff::cenc::SubSampleEntry>,
+    /// The `seig` group entry (ISO/IEC 23001-7) holding this sample's key
+    /// identifier, IV width and pattern when the track rotates keys; `None`
+    /// when the track's `tenc` applies. Carried through a repackage so the
+    /// output states the same key per sample; a stage that cannot carry it
+    /// refuses the sample.
+    pub key_group: Option<Arc<isobmff::cenc::SampleEncryptionGroupEntry>>,
 }
 
 impl From<&isobmff::writer::SampleAux> for SampleProtection {
@@ -288,6 +294,7 @@ impl From<&isobmff::writer::SampleAux> for SampleProtection {
         Self {
             iv: Bytes::copy_from_slice(&aux.initialization_vector),
             subsamples: aux.subsamples.clone(),
+            key_group: aux.encryption_group.clone(),
         }
     }
 }
@@ -297,11 +304,29 @@ impl From<&SampleProtection> for isobmff::writer::SampleAux {
         Self {
             initialization_vector: protection.iv.to_vec(),
             subsamples: protection.subsamples.clone(),
+            encryption_group: protection.key_group.clone(),
         }
     }
 }
 
 impl Sample {
+    /// Refuse a sample that names a `seig` key group, for a stage that cannot
+    /// state a key per sample ([`Error::KeyRotationNotCarried`]).
+    pub(crate) fn require_no_key_group(
+        &self,
+        track: TrackId,
+        stage: &'static str,
+    ) -> Result<(), crate::Error> {
+        if self
+            .protection
+            .as_ref()
+            .is_some_and(|p| p.key_group.is_some())
+        {
+            return Err(crate::Error::KeyRotationNotCarried { track, stage });
+        }
+        Ok(())
+    }
+
     /// A timed sample with an absolute decode and presentation timestamp, and
     /// the span the source stated (`None` where it stated none).
     ///

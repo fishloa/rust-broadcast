@@ -7,9 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- `SampleProtection` gained `key_group` (the `seig` entry naming a rotated key, IV width and pattern); a literal needs the field. `Error::KeyRotationNotCarried { track, stage }` is new.
+
 ### Added
 
 - The FLV timestamp unroll's half-range tie is pinned forward (2^31 ms), as `broadcast_common::modular` resolves it; test added (#4489).
+- Key rotation passes through a repackage without decryption: `Mp4Demux` delivers samples of a track with `seig` groups (progressive `stbl` or fragment `traf`) carrying their group on `SampleProtection::key_group`, and the CMAF/fMP4 writers (`CmafMuxStage`, `Segmenter`, LL-HLS/LL-DASH) state the same group per sample with fragment-level `sgpd`/`sbgp`, so a read-back gives every sample the same key identifier, IV and bytes (proved on MPEG's `video_cenc_roll*`/`video_cbcs_const_iv_roll*` files, two generations). The `transmux` CLI writes the `sinf`/`tenc` of a protected track into the CMAF, HLS and DASH init segments it emits for input it does not decrypt. The TS, progressive MP4, Matroska, FLV, RTMP, RTP, Smooth, TS-HLS, SAMPLE-AES, transcode and single-key decrypt stages refuse a sample in a group with `Error::KeyRotationNotCarried`; multi-key decryption is not implemented (#4461, #4318).
+- `dovi_config::{record_from_descriptor, descriptor_from_record}`: the one conversion each way between dvb-si's `DOVI_video_stream_descriptor` and the ISOBMFF `dvcC`/`dvvC` configuration record; the TS demux reads the descriptor through it.
 - `mux_stage::{InterleaveStage, InterleaveLimits, InterleaveOrder}`: merges the samples of several tracks into exact decode order (rational comparison across timescales, ties to announcement order then arrival), releasing a sample once every live track has one queued or has been seen past it, holding at most the caller's `InterleaveLimits` (no default) and reporting a limit as `Damage` (#4423). `TsMuxStage` keeps its packet window, which schedules PCR-only packets rather than interleaving samples.
 
 ### Changed
@@ -182,15 +188,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `MatroskaDemux` no longer holds every Block of the later tracks while an earlier-declared track sends nothing (#4339): past the caller's `max_held_bytes` a silent track is announced from its declared config (or dropped with a `TrackDropped` damage when its config needs a frame it has not sent), and the held Blocks flow.
 - SEI parse findings no longer build up for the life of a stream (#4346): `Mp4Demux` reports an in-band track's per-sample SEI findings as damage with that sample, and `StreamingPsDemux` drains its display tracker's findings with the stream's other damage.
 - `RtpStreamDepacketiser` remembers the presentation times of the newest reorder window plus reorder depth of access units only: a wire timestamp that keeps falling no longer grows that table for the life of the session (#4344).
-- `Mp4Demux` no longer fails the whole demux on a sample in a fragment-level `seig` group: that track is dropped (a `TrackDropped` damage for it, and `TrackRemoved` when it was announced) and the other tracks play on. Rotated keys are still not decrypted (#4461).
+- `Mp4Demux` no longer fails the whole demux on a sample in a fragment-level `seig` group, and no longer drops the track: the group is carried on the sample (see Added) (#4461).
 - A PMT ES_info loop ending in one stray `0x6A`/`0x7A`/`0x7B` byte no longer reclassifies a PES-private stream as AC-3/E-AC-3/DTS: a tag without its length byte is not a descriptor, while a header whose body overruns the loop still counts, as before #4291 (#4458).
 - `StreamingPsDemux` holds nothing that grows with the input (#4334, #4335, #4336, #4337): an H.264 stream with no valid SPS/PPS, and a stream that waits for an earlier stream that never configures, hold at most `max_held_samples`/`max_held_bytes` before the stream that cannot announce is dropped with a `TrackDropped` damage (the others play); an announced stream with no decode timing resolves its held units at the same bounds; an MPEG-2 picture or H.264 unit past `max_unit_bytes` is dropped with a `LimitReached` damage and the stream resynchronises on the next unit, instead of growing (MPEG-2) or failing the demux (H.264); the `picture_start_code` search resumes where it stopped; an AC-3 substream with no syncframe within `max_probe_bytes` is dropped and reported, bytes that cannot begin a syncword are discarded in one pass, and its queued PES timestamps no longer grow. A failed AC-3 substream no longer queues timestamps for every later PES.
-- `Mp4Demux` keeps its refusal of `seig` key rotation now that `isobmff` reads
-  such tracks: a track whose `stbl` lists `seig` entries
-  (`TrackInfo::encryption_groups`) is dropped and reported
-  (`key-rotation-track-dropped`), and a fragment sample in a `seig` group is
-  `Error::UnsupportedFeature`, so no sample is decrypted with the `tenc` key
-  alone (#4300).
 - `Mp4Demux` reads no byte of the input for a sample whose data `isobmff`
   reports in another file (`SampleLocation::External`, a `url `/`urn ` data
   reference without the self-contained flag); the reader's

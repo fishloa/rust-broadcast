@@ -367,7 +367,6 @@ declare_descriptors! {'a;
     Avs3Video => crate::descriptors::avs3_video::Avs3VideoDescriptor,
     Avs3Audio => crate::descriptors::avs3_audio::Avs3AudioDescriptor,
     Avs2Audio => crate::descriptors::avs2_audio::Avs2AudioDescriptor,
-    #[cfg(feature = "dolby-vision")]
     DoviVideoStream => crate::descriptors::dovi_video_stream::DoviVideoStreamDescriptor,
 }
 

@@ -442,6 +442,17 @@ pub enum Error {
         track: TrackId,
     },
 
+    /// A sample of a key-rotating track (it names a `seig` group) reached a
+    /// stage that cannot state that key per sample, so the output would carry
+    /// the wrong protection signalling.
+    #[error("cenc: track {track}: {stage} cannot carry a sample's seig key group")]
+    KeyRotationNotCarried {
+        /// The track whose sample names a `seig` group.
+        track: TrackId,
+        /// The stage that refused it.
+        stage: &'static str,
+    },
+
     /// A [`CodecConfig`](crate::pipeline::CodecConfig) has no Matroska CodecID
     /// mapping in [`MkvMuxStage`](crate::mkv_mux::MkvMuxStage) (e.g. `Vvc`/`Flac`/`Ac4`/
     /// `MpegH`/`Mpeg2Video`/`MpegAudio`/`Dts`/`Subtitle`/`Data` — see that

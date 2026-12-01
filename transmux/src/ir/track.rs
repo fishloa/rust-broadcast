@@ -168,7 +168,7 @@ impl TrackSpec {
             self.dovi = dvb_si::descriptors::dovi_video_stream::DoviVideoStreamDescriptor::find(
                 &es_info_descriptors,
             )
-            .map(|d| d.record);
+            .map(|d| crate::dovi_config::record_from_descriptor(&d));
         }
         self.es_info_descriptors = es_info_descriptors;
         self

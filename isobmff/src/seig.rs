@@ -10,12 +10,15 @@ use alloc::vec::Vec;
 use crate::cenc::SampleEncryptionGroupEntry;
 use crate::error::{Error, Result};
 use crate::sample_groups::{
-    GROUPING_TYPE_SEIG, SampleGroupDescriptionBox, SampleToGroupBox, SgpdEntry,
+    GROUPING_TYPE_SEIG, SampleGroupDescriptionBox, SampleToGroupBox, SbgpEntry, SgpdEntry,
 };
 
 /// A `traf` `sbgp` index above this names an entry of the fragment's own
 /// `sgpd`; this value itself names none (§8.9.4).
 const FRAGMENT_LOCAL_BASE: u32 = 0x1_0000;
+
+/// `sgpd` version 1: `default_length` 0 gives every entry its own length.
+const SGPD_VERSION_PER_ENTRY_LENGTH: u8 = 1;
 
 /// One container's `seig` grouping: its `sgpd` entries, its `sbgp` runs and
 /// the `sgpd`'s default.
@@ -124,6 +127,69 @@ impl KeyGroups {
         let run = self.runs.partition_point(|&(end, _)| end <= sample);
         self.runs.get(run).map(|&(_, index)| index)
     }
+}
+
+/// The `sgpd`/`sbgp` pair of one `traf` that states `samples`' key rotation:
+/// each distinct entry once in first-seen order, every run of samples mapped by
+/// fragment-local index (§8.9.4), index 0 for a sample the track's `tenc`
+/// covers. `None` when no sample is in a group.
+pub(crate) fn fragment_boxes(
+    samples: &[Option<Arc<SampleEncryptionGroupEntry>>],
+) -> Result<Option<(SampleGroupDescriptionBox, SampleToGroupBox)>> {
+    let mut distinct: Vec<&Arc<SampleEncryptionGroupEntry>> = Vec::new();
+    let mut runs: Vec<SbgpEntry> = Vec::new();
+    for sample in samples {
+        let index = match sample {
+            None => 0,
+            Some(entry) => {
+                let position = match distinct.iter().position(|seen| **seen == *entry) {
+                    Some(position) => position,
+                    None => {
+                        distinct.push(entry);
+                        distinct.len() - 1
+                    }
+                };
+                FRAGMENT_LOCAL_BASE
+                    + 1
+                    + broadcast_core::len::fit_u32(position, "seig sgpd entry count")?
+            }
+        };
+        match runs.last_mut() {
+            Some(run) if run.group_description_index == index => run.sample_count += 1,
+            _ => runs.push(SbgpEntry {
+                sample_count: 1,
+                group_description_index: index,
+            }),
+        }
+    }
+    if distinct.is_empty() {
+        return Ok(None);
+    }
+    let entries = distinct
+        .into_iter()
+        .map(|entry| {
+            let mut bytes = alloc::vec![0u8; broadcast_core::Serialize::serialized_len(&**entry)];
+            broadcast_core::Serialize::serialize_into(&**entry, &mut bytes)?;
+            Ok(SgpdEntry::Unknown(bytes))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Some((
+        SampleGroupDescriptionBox {
+            version: SGPD_VERSION_PER_ENTRY_LENGTH,
+            flags: 0,
+            grouping_type: GROUPING_TYPE_SEIG,
+            default_length: 0,
+            default_group_description_index: None,
+            entries,
+        },
+        SampleToGroupBox {
+            version: 0,
+            flags: 0,
+            grouping_type: GROUPING_TYPE_SEIG,
+            grouping_type_parameter: None,
+            entries: runs,
+        },
+    )))
 }
 
 /// The `seig` entry of track sample `sample` (zero-based, in the `stbl`), or
@@ -303,5 +369,55 @@ mod tests {
             .map(|sample| kid_of(fragment_entry_for(sample, None, Some(&track)).expect("resolves")))
             .collect();
         assert_eq!(kids, [Some(8); 4]);
+    }
+
+    #[test]
+    fn written_fragment_boxes_read_back_to_the_same_per_sample_entries() {
+        let a = Arc::new(entry(7));
+        let b = Arc::new(entry(9));
+        let samples = [
+            Some(a.clone()),
+            Some(a.clone()),
+            None,
+            Some(b.clone()),
+            Some(a.clone()),
+        ];
+        let (sgpd, sbgp) = fragment_boxes(&samples).expect("boxes").expect("some");
+        assert_eq!(sgpd.entries.len(), 2, "each distinct entry once");
+        assert_eq!(
+            sbgp.entries
+                .iter()
+                .map(|run| run.sample_count)
+                .collect::<Vec<_>>(),
+            [2, 1, 1, 1]
+        );
+        let mut sgpd_bytes = alloc::vec![0u8; broadcast_core::Serialize::serialized_len(&sgpd)];
+        broadcast_core::Serialize::serialize_into(&sgpd, &mut sgpd_bytes).expect("sgpd");
+        let mut sbgp_bytes = alloc::vec![0u8; broadcast_core::Serialize::serialized_len(&sbgp)];
+        broadcast_core::Serialize::serialize_into(&sbgp, &mut sbgp_bytes).expect("sbgp");
+        let fragment = KeyGroups::from_bodies(
+            [
+                (
+                    *b"sgpd",
+                    &sgpd_bytes[crate::box_types::BOX_HEADER_MIN_SIZE..],
+                ),
+                (
+                    *b"sbgp",
+                    &sbgp_bytes[crate::box_types::BOX_HEADER_MIN_SIZE..],
+                ),
+            ]
+            .into_iter(),
+        )
+        .expect("groups")
+        .expect("some");
+        for (index, expected) in samples.iter().enumerate() {
+            let found = fragment_entry_for(index as u32, Some(&fragment), None).expect("resolves");
+            assert_eq!(found.map(|entry| &**entry), expected.as_deref());
+        }
+    }
+
+    #[test]
+    fn a_fragment_without_a_grouped_sample_has_no_boxes() {
+        assert!(fragment_boxes(&[None, None]).expect("boxes").is_none());
     }
 }

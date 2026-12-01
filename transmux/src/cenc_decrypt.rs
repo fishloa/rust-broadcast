@@ -283,6 +283,16 @@ impl CencDecryptStage {
             return Err(Error::CencUnannouncedTrack { track });
         };
         let scheme = *scheme;
+        if sample
+            .protection
+            .as_ref()
+            .is_some_and(|p| p.key_group.is_some())
+        {
+            return Err(Error::KeyRotationNotCarried {
+                track,
+                stage: "single-key decryption",
+            });
+        }
         let (iv, subsamples) = if tenc.default_per_sample_iv_size == 0 {
             let iv = tenc
                 .default_constant_iv
@@ -437,6 +447,7 @@ mod tests {
         sample.protection = Some(alloc::sync::Arc::new(crate::ir::SampleProtection {
             iv,
             subsamples: subs,
+            key_group: None,
         }));
         sample
     }
@@ -530,6 +541,7 @@ mod tests {
         sample.protection = Some(alloc::sync::Arc::new(crate::ir::SampleProtection {
             iv: Bytes::from(alloc::vec![0u8; 16]),
             subsamples: Vec::new(),
+            key_group: None,
         }));
         let err = stage
             .feed(sample_of(TrackId::new(7), sample), Instant::ZERO)

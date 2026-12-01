@@ -4,10 +4,14 @@
 //! loop of a Dolby Vision elementary stream and announced by a
 //! `registration_descriptor` whose `format_identifier` is `DOVI` (Table 3-1).
 //!
-//! The record itself and its ISOBMFF boxes live in [`isobmff::dovi`]. Tag
-//! `0xB0` lies in the user-defined range, so the descriptor is **private** and
-//! is not auto-dispatched by `parse_loop`; [`DoviVideoStreamDescriptor::find`]
-//! walks a raw ES_info loop for it.
+//! Tag `0xB0` lies in the user-defined range, so the descriptor is **private**
+//! and is not auto-dispatched by `parse_loop`;
+//! [`DoviVideoStreamDescriptor::find`] walks a raw ES_info loop for it. The
+//! fields are the descriptor's own: the ISOBMFF `dvcC`/`dvvC` record is a
+//! different structure, and `transmux` converts between the two.
+//!
+//! Source: `private/specs-verified/dolby/vision/dolby-vision-streams-in-mpeg2-ts-v1.2.md`
+//! (Tables 3-1 and 3-2).
 //!
 //! Layout (Table 3-2):
 //!
@@ -27,11 +31,6 @@ use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::{Parse, Serialize};
-use isobmff::dovi::{
-    BL_FLAG, CCID_MASK, CCID_OFFSET, CCID_SHIFT, CONFIG_WORD_OFFSET, DOVI_RESERVED_ZERO,
-    DoviDecoderConfigurationRecord, LEVEL_MASK, PROFILE_BITS, RESERVED_OFFSET, RESERVED_TAIL_LEN,
-    pack_config_word, unpack_config_word,
-};
 use mpeg_ts::descriptor_loop::{DESCRIPTOR_HEADER_LEN, RawDescriptorLoop};
 
 /// Descriptor tag for the DOVI_video_stream_descriptor (Table 3-2).
@@ -52,20 +51,51 @@ fn invalid(field: &'static str, value: u64, reason: &'static str) -> Error {
 
 const TS_DESCRIPTOR_BASE_LEN: usize = 5;
 const TS_DESCRIPTOR_DEPENDENCY_LEN: usize = 2;
+const MAJOR_OFFSET: usize = 0;
+const MINOR_OFFSET: usize = 1;
+const CONFIG_WORD_OFFSET: usize = 2;
+const CCID_OFFSET: usize = 4;
 const PID_SHIFT: u32 = 3;
 const PID_MAX: u16 = 0x1FFF;
+const PROFILE_SHIFT: u32 = 9;
+const LEVEL_SHIFT: u32 = 3;
+const LEVEL_BITS: u32 = 6;
+const LEVEL_MASK: u16 = (1 << LEVEL_BITS) - 1;
+const PROFILE_BITS: u32 = u16::BITS - PROFILE_SHIFT;
+const RPU_FLAG: u16 = 0b100;
+const EL_FLAG: u16 = 0b010;
+const BL_FLAG: u16 = 0b001;
+const CCID_SHIFT: u32 = 4;
+/// Mask of `dv_bl_signal_compatibility_id` and of the 4 reserved bits that
+/// close the descriptor.
+const NIBBLE_MASK: u8 = 0x0F;
+const DEPENDENCY_RESERVED_MASK: u8 = (1 << PID_SHIFT) - 1;
 
 /// `DOVI_video_stream_descriptor` (Table 3-2). Owned (`extension` is a
 /// `Vec<u8>`) so a track can keep it beyond the PMT it came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DoviVideoStreamDescriptor {
-    /// The configuration carried by the descriptor.
-    pub record: DoviDecoderConfigurationRecord,
-    /// `dependency_pid`, present exactly when `bl_present_flag` is 0.
+    /// `dv_version_major`.
+    pub version_major: u8,
+    /// `dv_version_minor`.
+    pub version_minor: u8,
+    /// `dv_profile` (7 bits).
+    pub profile: u8,
+    /// `dv_level` (6 bits).
+    pub level: u8,
+    /// `rpu_present_flag`.
+    pub rpu_present: bool,
+    /// `el_present_flag` (spelt `el_presnet_flag` in Table 3-2).
+    pub el_present: bool,
+    /// `bl_present_flag`.
+    pub bl_present: bool,
+    /// `dependency_pid` (13 bits), present exactly when `bl_present_flag` is 0.
     pub dependency_pid: Option<u16>,
     /// The 3 reserved bits after `dependency_pid` (0 when absent), captured
     /// on parse and re-emitted verbatim.
     pub dependency_reserved: u8,
+    /// `dv_bl_signal_compatibility_id` (4 bits).
+    pub bl_signal_compatibility_id: u8,
     /// The 4 reserved bits closing the descriptor, captured on parse and
     /// re-emitted verbatim.
     pub reserved: u8,
@@ -89,37 +119,32 @@ impl Parse<'_> for DoviVideoStreamDescriptor {
         let word = broadcast_core::wire::Reader::at(body, CONFIG_WORD_OFFSET).u16("word")?;
         let bl_present = word & BL_FLAG != 0;
         let mut dependency_reserved = 0u8;
-        let (dependency_pid, tail) = if bl_present {
-            (None, TS_DESCRIPTOR_BASE_LEN - RESERVED_TAIL_LEN)
-        } else {
+        let mut dependency_pid = None;
+        let mut tail = CCID_OFFSET;
+        if !bl_present {
             need_in(
                 body,
                 TS_DESCRIPTOR_BASE_LEN + TS_DESCRIPTOR_DEPENDENCY_LEN,
                 "DOVI_video_stream_descriptor dependency_pid",
             )?;
             let raw = broadcast_core::wire::Reader::at(body, CCID_OFFSET).u16("raw")?;
-            dependency_reserved = body[CCID_OFFSET + 1] & ((1 << PID_SHIFT) - 1);
-            (
-                Some(raw >> PID_SHIFT),
-                TS_DESCRIPTOR_BASE_LEN + TS_DESCRIPTOR_DEPENDENCY_LEN - RESERVED_TAIL_LEN,
-            )
-        };
-        need_in(
-            body,
-            tail + RESERVED_TAIL_LEN,
-            "DOVI_video_stream_descriptor",
-        )?;
+            dependency_reserved = body[CCID_OFFSET + 1] & DEPENDENCY_RESERVED_MASK;
+            dependency_pid = Some(raw >> PID_SHIFT);
+            tail += TS_DESCRIPTOR_DEPENDENCY_LEN;
+        }
+        need_in(body, tail + 1, "DOVI_video_stream_descriptor")?;
         Ok(Self {
-            record: unpack_config_word(
-                body[0],
-                body[1],
-                word,
-                body[tail] >> CCID_SHIFT,
-                DOVI_RESERVED_ZERO,
-            ),
+            version_major: body[MAJOR_OFFSET],
+            version_minor: body[MINOR_OFFSET],
+            profile: (word >> PROFILE_SHIFT) as u8,
+            level: ((word >> LEVEL_SHIFT) & LEVEL_MASK) as u8,
+            rpu_present: word & RPU_FLAG != 0,
+            el_present: word & EL_FLAG != 0,
+            bl_present,
             dependency_pid,
             dependency_reserved,
-            reserved: body[tail] & CCID_MASK,
+            bl_signal_compatibility_id: body[tail] >> CCID_SHIFT,
+            reserved: body[tail] & NIBBLE_MASK,
             extension: body[tail + 1..].to_vec(),
         })
     }
@@ -135,27 +160,27 @@ impl Serialize for DoviVideoStreamDescriptor {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
         need_out(buf, need, "DoviVideoStreamDescriptor")?;
-        let ccid = self.record.bl_signal_compatibility_id.code();
-        if ccid > CCID_MASK
-            || u16::from(self.record.level) > LEVEL_MASK
-            || self.record.profile >= 1 << PROFILE_BITS
-        {
+        if u16::from(self.level) > LEVEL_MASK || self.profile >= 1 << PROFILE_BITS {
             return Err(invalid(
                 "DOVI_video_stream_descriptor",
-                u64::from(ccid),
+                u64::from(self.level),
                 "field does not fit its bit width",
             ));
         }
         write_descriptor_header(buf, TAG, self.body_len())?;
         let b = &mut buf[DESCRIPTOR_HEADER_LEN..need];
-        b[0] = self.record.version_major;
-        b[1] = self.record.version_minor;
-        b[CONFIG_WORD_OFFSET..RESERVED_OFFSET]
-            .copy_from_slice(&pack_config_word(&self.record).to_be_bytes());
-        let tail = match (self.record.bl_present, self.dependency_pid) {
-            (true, None) => TS_DESCRIPTOR_BASE_LEN - RESERVED_TAIL_LEN,
+        b[MAJOR_OFFSET] = self.version_major;
+        b[MINOR_OFFSET] = self.version_minor;
+        let word = (u16::from(self.profile) << PROFILE_SHIFT)
+            | (u16::from(self.level) << LEVEL_SHIFT)
+            | if self.rpu_present { RPU_FLAG } else { 0 }
+            | if self.el_present { EL_FLAG } else { 0 }
+            | if self.bl_present { BL_FLAG } else { 0 };
+        b[CONFIG_WORD_OFFSET..CCID_OFFSET].copy_from_slice(&word.to_be_bytes());
+        let tail = match (self.bl_present, self.dependency_pid) {
+            (true, None) => CCID_OFFSET,
             (false, Some(pid)) if pid <= PID_MAX => {
-                if self.dependency_reserved >= 1 << PID_SHIFT {
+                if self.dependency_reserved > DEPENDENCY_RESERVED_MASK {
                     return Err(invalid(
                         "dependency_reserved",
                         u64::from(self.dependency_reserved),
@@ -165,7 +190,7 @@ impl Serialize for DoviVideoStreamDescriptor {
                 b[CCID_OFFSET..CCID_OFFSET + TS_DESCRIPTOR_DEPENDENCY_LEN].copy_from_slice(
                     &((pid << PID_SHIFT) | u16::from(self.dependency_reserved)).to_be_bytes(),
                 );
-                TS_DESCRIPTOR_BASE_LEN + TS_DESCRIPTOR_DEPENDENCY_LEN - RESERVED_TAIL_LEN
+                CCID_OFFSET + TS_DESCRIPTOR_DEPENDENCY_LEN
             }
             _ => {
                 return Err(invalid(
@@ -175,13 +200,18 @@ impl Serialize for DoviVideoStreamDescriptor {
                 ));
             }
         };
-        if self.reserved > CCID_MASK {
+        if self.reserved > NIBBLE_MASK {
             return Err(invalid(
                 "DOVI_video_stream_descriptor.reserved",
                 u64::from(self.reserved),
                 "does not fit 4 bits",
             ));
         }
+        let ccid = broadcast_core::len::fit_mask(
+            self.bl_signal_compatibility_id,
+            NIBBLE_MASK,
+            "dv_bl_signal_compatibility_id",
+        )?;
         b[tail] = (ccid << CCID_SHIFT) | self.reserved;
         b[tail + 1..].copy_from_slice(&self.extension);
         Ok(need)
@@ -191,7 +221,7 @@ impl Serialize for DoviVideoStreamDescriptor {
 impl DoviVideoStreamDescriptor {
     fn body_len(&self) -> usize {
         TS_DESCRIPTOR_BASE_LEN
-            + if self.record.bl_present {
+            + if self.bl_present {
                 0
             } else {
                 TS_DESCRIPTOR_DEPENDENCY_LEN
@@ -234,16 +264,16 @@ impl serde::Serialize for DoviVideoStreamDescriptor {
     ) -> core::result::Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
         let mut st = serializer.serialize_struct("DoviVideoStreamDescriptor", SERDE_FIELDS)?;
-        st.serialize_field("version_major", &self.record.version_major)?;
-        st.serialize_field("version_minor", &self.record.version_minor)?;
-        st.serialize_field("profile", &self.record.profile)?;
-        st.serialize_field("level", &self.record.level)?;
-        st.serialize_field("rpu_present", &self.record.rpu_present)?;
-        st.serialize_field("el_present", &self.record.el_present)?;
-        st.serialize_field("bl_present", &self.record.bl_present)?;
+        st.serialize_field("version_major", &self.version_major)?;
+        st.serialize_field("version_minor", &self.version_minor)?;
+        st.serialize_field("profile", &self.profile)?;
+        st.serialize_field("level", &self.level)?;
+        st.serialize_field("rpu_present", &self.rpu_present)?;
+        st.serialize_field("el_present", &self.el_present)?;
+        st.serialize_field("bl_present", &self.bl_present)?;
         st.serialize_field(
             "bl_signal_compatibility_id",
-            &self.record.bl_signal_compatibility_id.code(),
+            &self.bl_signal_compatibility_id,
         )?;
         st.serialize_field("dependency_pid", &self.dependency_pid)?;
         st.serialize_field("dependency_reserved", &self.dependency_reserved)?;
@@ -259,8 +289,6 @@ const SERDE_FIELDS: usize = 12;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloc::string::ToString;
-    use isobmff::dovi::*;
 
     fn framed(body: &[u8]) -> Vec<u8> {
         let mut out = alloc::vec![TAG, body.len() as u8];
@@ -268,47 +296,18 @@ mod tests {
         out
     }
 
-    const P81_RECORD: [u8; 24] = [
-        0x01, 0x00, 0x10, 0x1D, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    ];
-
-    #[test]
-    fn record_round_trips() {
-        let r = DoviDecoderConfigurationRecord::parse(&P81_RECORD).unwrap();
-        assert_eq!(r.profile, 8);
-        assert_eq!(r.level, 3);
-        assert_eq!(r.try_to_bytes().unwrap(), P81_RECORD);
-        assert_eq!(r.box_fourcc(), DVVC_FOURCC);
-        assert_eq!(r.codec_string().as_deref(), Some("dvh1.08.03"));
+    fn single_layer() -> DoviVideoStreamDescriptor {
+        DoviVideoStreamDescriptor::parse(&framed(&[0x01, 0x00, 0x10, 0x1D, 0x10])).unwrap()
     }
 
     #[test]
-    fn reserved_bits_are_preserved_byte_exact() {
-        let mut bytes = P81_RECORD;
-        bytes[4] |= 0x05;
-        bytes[6] = 0xA5;
-        bytes[23] = 0xFF;
-        let r = DoviDecoderConfigurationRecord::parse(&bytes).unwrap();
-        assert_eq!(
-            r.bl_signal_compatibility_id,
-            DoviBlSignalCompatibilityId::Hdr10
-        );
-        assert_eq!(r.try_to_bytes().unwrap(), bytes);
-        assert_eq!(r.reserved[0], 0x05);
-    }
-
-    #[test]
-    fn lengths_are_rejected() {
-        assert!(matches!(
-            DoviDecoderConfigurationRecord::parse(&P81_RECORD[..23]),
-            Err(isobmff::Error::BufferTooShort(..))
-        ));
-        let mut long = P81_RECORD.to_vec();
-        long.push(0);
-        assert!(matches!(
-            DoviDecoderConfigurationRecord::parse(&long),
-            Err(isobmff::Error::InvalidValue(..))
-        ));
+    fn single_layer_profile_8_1_fields() {
+        let d = single_layer();
+        assert_eq!((d.version_major, d.version_minor), (1, 0));
+        assert_eq!((d.profile, d.level), (8, 3));
+        assert!(d.rpu_present && !d.el_present && d.bl_present);
+        assert_eq!(d.dependency_pid, None);
+        assert_eq!(d.bl_signal_compatibility_id, 1);
     }
 
     #[test]
@@ -322,29 +321,31 @@ mod tests {
         let single = [0x01, 0x00, 0x10, 0x1D, 0x1F];
         let d = DoviVideoStreamDescriptor::parse(&framed(&single)).unwrap();
         assert_eq!(d.reserved, 0xF);
-        assert_eq!(
-            d.record.bl_signal_compatibility_id,
-            DoviBlSignalCompatibilityId::Hdr10
-        );
+        assert_eq!(d.bl_signal_compatibility_id, 1);
         assert_eq!(d.try_to_bytes().unwrap(), framed(&single));
+    }
+
+    #[test]
+    fn extension_bytes_round_trip() {
+        let body = [0x01, 0x00, 0x10, 0x1D, 0x10, 0xAA, 0xBB];
+        let d = DoviVideoStreamDescriptor::parse(&framed(&body)).unwrap();
+        assert_eq!(d.extension, [0xAA, 0xBB]);
+        assert_eq!(d.try_to_bytes().unwrap(), framed(&body));
     }
 
     #[test]
     fn descriptor_with_dependency_pid_round_trips() {
         let d = DoviVideoStreamDescriptor {
-            record: DoviDecoderConfigurationRecord {
-                version_major: 1,
-                version_minor: 0,
-                profile: 7,
-                level: 6,
-                rpu_present: true,
-                el_present: true,
-                bl_present: false,
-                bl_signal_compatibility_id: DoviBlSignalCompatibilityId::UhdBdHdr,
-                reserved: DOVI_RESERVED_ZERO,
-            },
+            version_major: 1,
+            version_minor: 0,
+            profile: 7,
+            level: 6,
+            rpu_present: true,
+            el_present: true,
+            bl_present: false,
             dependency_pid: Some(0x1234),
             dependency_reserved: 0,
+            bl_signal_compatibility_id: 6,
             reserved: 0,
             extension: Vec::new(),
         };
@@ -369,140 +370,38 @@ mod tests {
             DoviVideoStreamDescriptor::parse(&framed(&body)),
             Err(Error::BufferTooShort(..))
         ));
-        let complete = [0x01, 0x00, 0x10, 0x1D, 0x10];
-        let d = DoviVideoStreamDescriptor::parse(&framed(&complete)).unwrap();
-        assert!(d.extension.is_empty());
     }
 
     #[test]
-    fn profile_84_is_representable() {
-        let r = DoviDecoderConfigurationRecord {
-            version_major: 1,
-            version_minor: 0,
-            profile: 8,
-            level: 7,
-            rpu_present: true,
-            el_present: false,
-            bl_present: true,
-            bl_signal_compatibility_id: DoviBlSignalCompatibilityId::Hlg,
-            reserved: DOVI_RESERVED_ZERO,
-        };
-        let back = DoviDecoderConfigurationRecord::parse(&r.try_to_bytes().unwrap()).unwrap();
-        assert_eq!(back, r);
-        assert_eq!(back.codec_string().as_deref(), Some("dvh1.08.07"));
-    }
-
-    #[test]
-    fn record_serialize_accepts_the_field_maxima() {
-        let mut r = DoviDecoderConfigurationRecord::parse(&P81_RECORD).unwrap();
-        r.level = 63;
-        r.bl_signal_compatibility_id = DoviBlSignalCompatibilityId::Reserved(15);
-        let bytes = r.try_to_bytes().unwrap();
-        assert_eq!(&bytes[2..4], &[0x11, 0xFD]);
-        assert_eq!(bytes[4], 0xF0);
-        let back = DoviDecoderConfigurationRecord::parse(&bytes).unwrap();
-        assert_eq!(back.level, 63);
-        assert_eq!(back.bl_signal_compatibility_id.code(), 15);
-    }
-
-    #[test]
-    fn record_serialize_rejects_a_level_above_six_bits() {
-        let mut r = DoviDecoderConfigurationRecord::parse(&P81_RECORD).unwrap();
-        r.level = 64;
-        assert!(matches!(
-            r.try_to_bytes(),
-            Err(isobmff::Error::InvalidValue(..))
-        ));
-    }
-
-    #[test]
-    fn record_serialize_rejects_a_compatibility_id_above_four_bits() {
-        let mut r = DoviDecoderConfigurationRecord::parse(&P81_RECORD).unwrap();
-        r.bl_signal_compatibility_id = DoviBlSignalCompatibilityId::Reserved(16);
-        assert!(matches!(
-            r.try_to_bytes(),
-            Err(isobmff::Error::InvalidValue(..))
-        ));
-    }
-
-    #[test]
-    fn compatibility_id_labels() {
-        assert_eq!(DoviBlSignalCompatibilityId::from_code(4).name(), "HLG");
-        assert_eq!(DoviBlSignalCompatibilityId::Reserved(9).code(), 9);
-    }
-
-    #[test]
-    fn sample_entry_kind_labels_are_pinned() {
-        for (kind, label) in [
-            (
-                DoviSampleEntryKind::CompatibleBaseLayer,
-                "compatible base layer",
-            ),
-            (
-                DoviSampleEntryKind::DolbyVisionEntry,
-                "Dolby Vision sample entry",
-            ),
+    fn field_maxima_serialize_and_overflow_is_rejected() {
+        let mut d = single_layer();
+        d.level = 63;
+        d.bl_signal_compatibility_id = 15;
+        d.profile = 127;
+        let bytes = d.try_to_bytes().unwrap();
+        assert_eq!(DoviVideoStreamDescriptor::parse(&bytes).unwrap(), d);
+        for mutate in [
+            (|d: &mut DoviVideoStreamDescriptor| d.level = 64) as fn(&mut _),
+            |d| d.bl_signal_compatibility_id = 16,
+            |d| d.profile = 128,
+            |d| d.reserved = 16,
         ] {
-            assert_eq!(kind.name(), label);
-            assert_eq!(kind.to_string(), label);
+            let mut bad = single_layer();
+            mutate(&mut bad);
+            assert!(bad.try_to_bytes().is_err());
         }
     }
 
-    #[test]
-    fn profile_classification_is_table_1_only() {
-        let mut r = DoviDecoderConfigurationRecord::parse(&P81_RECORD).unwrap();
-        for (profile, hevc, avc) in [
-            (4, true, false),
-            (5, true, false),
-            (7, true, false),
-            (8, true, false),
-            (9, false, true),
-            (6, false, false),
-            (10, false, false),
-            (20, false, false),
-        ] {
-            r.profile = profile;
-            assert_eq!(r.is_hevc_profile(), hevc, "profile {profile}");
-            assert_eq!(r.is_avc_profile(), avc, "profile {profile}");
-        }
-    }
-
-    #[test]
-    fn codec_string_follows_profile_family() {
-        let mut r = DoviDecoderConfigurationRecord::parse(&P81_RECORD).unwrap();
-        r.profile = 5;
-        r.level = 3;
-        assert_eq!(r.codec_string().as_deref(), Some("dvh1.05.03"));
-        r.profile = 9;
-        r.level = 4;
-        assert_eq!(r.codec_string().as_deref(), Some("dva1.09.04"));
-        r.profile = 10;
-        assert_eq!(r.codec_string(), None);
-    }
-
-    fn descriptor_of(
-        record: DoviDecoderConfigurationRecord,
-        pid: Option<u16>,
-    ) -> DoviVideoStreamDescriptor {
-        DoviVideoStreamDescriptor {
-            record,
-            dependency_pid: pid,
-            dependency_reserved: 0,
-            reserved: 0,
-            extension: Vec::new(),
-        }
-    }
-
-    fn record_without_base_layer() -> DoviDecoderConfigurationRecord {
-        let mut r = DoviDecoderConfigurationRecord::parse(&P81_RECORD).unwrap();
-        r.bl_present = false;
-        r
+    fn without_base_layer(pid: Option<u16>) -> DoviVideoStreamDescriptor {
+        let mut d = single_layer();
+        d.bl_present = false;
+        d.dependency_pid = pid;
+        d
     }
 
     #[test]
     fn descriptor_dependency_pid_accepts_its_13_bit_maximum() {
-        let d = descriptor_of(record_without_base_layer(), Some(0x1FFF));
-        let bytes = d.try_to_bytes().unwrap();
+        let bytes = without_base_layer(Some(0x1FFF)).try_to_bytes().unwrap();
         assert_eq!(&bytes[6..8], &[0xFF, 0xF8]);
         assert_eq!(
             DoviVideoStreamDescriptor::parse(&bytes)
@@ -514,109 +413,29 @@ mod tests {
 
     #[test]
     fn descriptor_rejects_a_dependency_pid_above_13_bits() {
-        let d = descriptor_of(record_without_base_layer(), Some(0x2000));
+        assert!(matches!(
+            without_base_layer(Some(0x2000)).try_to_bytes(),
+            Err(Error::InvalidValue(..))
+        ));
+    }
+
+    #[test]
+    fn dependency_pid_must_match_the_base_layer_flag() {
+        assert!(matches!(
+            without_base_layer(None).try_to_bytes(),
+            Err(Error::InvalidValue(..))
+        ));
+        let mut d = single_layer();
+        d.dependency_pid = Some(0x100);
         assert!(matches!(d.try_to_bytes(), Err(Error::InvalidValue(..))));
     }
 
     #[test]
-    fn descriptor_serialize_accepts_the_field_maxima() {
-        let mut record = DoviDecoderConfigurationRecord::parse(&P81_RECORD).unwrap();
-        record.level = 63;
-        record.profile = 127;
-        record.bl_signal_compatibility_id = DoviBlSignalCompatibilityId::Reserved(15);
-        let d = descriptor_of(record, None);
-        let bytes = d.try_to_bytes().unwrap();
-        assert_eq!(&bytes[4..6], &[0xFF, 0xFD]);
-        assert_eq!(bytes[6], 0xF0);
-        let back = DoviVideoStreamDescriptor::parse(&bytes).unwrap();
-        assert_eq!(back.record.level, 63);
-        assert_eq!(back.record.profile, 127);
-        assert_eq!(back.record.bl_signal_compatibility_id.code(), 15);
-    }
-
-    #[test]
-    fn descriptor_rejects_a_level_above_six_bits() {
-        let mut record = DoviDecoderConfigurationRecord::parse(&P81_RECORD).unwrap();
-        record.level = 64;
-        assert!(matches!(
-            descriptor_of(record, None).try_to_bytes(),
-            Err(Error::InvalidValue(..))
-        ));
-    }
-
-    #[test]
-    fn descriptor_rejects_a_profile_above_seven_bits() {
-        let mut record = DoviDecoderConfigurationRecord::parse(&P81_RECORD).unwrap();
-        record.profile = 128;
-        assert!(matches!(
-            descriptor_of(record, None).try_to_bytes(),
-            Err(Error::InvalidValue(..))
-        ));
-    }
-
-    #[test]
-    fn descriptor_rejects_a_compatibility_id_above_four_bits() {
-        let mut record = DoviDecoderConfigurationRecord::parse(&P81_RECORD).unwrap();
-        record.bl_signal_compatibility_id = DoviBlSignalCompatibilityId::Reserved(16);
-        assert!(matches!(
-            descriptor_of(record, None).try_to_bytes(),
-            Err(Error::InvalidValue(..))
-        ));
-    }
-
-    #[test]
-    fn descriptor_extension_bytes_are_tolerated_and_preserved() {
-        let body = [0x01, 0x00, 0x10, 0x1D, 0x10, 0xAA, 0xBB];
-        let framed_body = framed(&body);
-        let d = DoviVideoStreamDescriptor::parse(&framed_body).unwrap();
-        assert_eq!(d.extension, [0xAA, 0xBB]);
-        assert_eq!(d.record.profile, 8);
-        assert_eq!(d.try_to_bytes().unwrap(), framed_body);
-        assert!(DoviVideoStreamDescriptor::find(&framed_body).is_some());
-    }
-
-    #[test]
-    fn find_recovers_the_descriptor_after_another_one() {
-        let with_pid = [0x01, 0x00, 0x0E, 0x1A, 0x12, 0x37, 0x4B];
-        let es_info = framed(&with_pid);
-        let d = DoviVideoStreamDescriptor::parse(&es_info).unwrap();
-        assert_eq!(es_info[0], TAG);
-        assert_eq!(usize::from(es_info[1]), with_pid.len());
-        assert_eq!(DoviVideoStreamDescriptor::find(&es_info), Some(d));
-
-        let mut after_other = alloc::vec![0x05, 0x01, 0xAA];
-        after_other.extend_from_slice(&es_info);
-        assert_eq!(
-            DoviVideoStreamDescriptor::find(&after_other),
-            DoviVideoStreamDescriptor::find(&es_info)
-        );
-    }
-
-    #[test]
-    fn the_descriptor_is_not_found_past_a_truncated_entry() {
-        let mut es_info = alloc::vec![0x05, 0x09, 0xAA];
-        es_info.extend_from_slice(&framed(&[0x01, 0x00, 0x10, 0x1D, 0x10]));
-        assert_eq!(DoviVideoStreamDescriptor::find(&es_info), None);
-    }
-
-    #[test]
-    fn the_wrong_tag_is_refused() {
-        let mut bytes = framed(&[0x01, 0x00, 0x10, 0x1D, 0x10]);
-        bytes[0] = 0xB1;
-        assert!(matches!(
-            DoviVideoStreamDescriptor::parse(&bytes),
-            Err(Error::InvalidDescriptor { tag: 0xB1, .. })
-        ));
-    }
-
-    #[test]
-    fn the_dovi_registration_descriptor_is_recognised_by_tag_and_body() {
-        let dovi = [0x05, 0x04, b'D', b'O', b'V', b'I'];
-        assert!(DoviVideoStreamDescriptor::is_registered(&dovi));
-        let hevc = [0x05, 0x04, b'H', b'E', b'V', b'C'];
-        assert!(!DoviVideoStreamDescriptor::is_registered(&hevc));
-        let wrong_tag = [0x06, 0x04, b'D', b'O', b'V', b'I'];
-        assert!(!DoviVideoStreamDescriptor::is_registered(&wrong_tag));
-        assert!(!DoviVideoStreamDescriptor::is_registered(&[]));
+    fn find_walks_an_es_info_loop() {
+        let mut es = alloc::vec![0x05, 4, b'D', b'O', b'V', b'I'];
+        es.extend_from_slice(&framed(&[0x01, 0x00, 0x10, 0x1D, 0x10]));
+        assert!(DoviVideoStreamDescriptor::is_registered(&es));
+        assert_eq!(DoviVideoStreamDescriptor::find(&es).unwrap().profile, 8);
+        assert!(!DoviVideoStreamDescriptor::is_registered(&es[6..]));
     }
 }

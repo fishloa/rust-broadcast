@@ -319,6 +319,7 @@ impl Stage for TranscodeStage {
                         "transcode: a sample for a track the source removed",
                     ));
                 }
+                sample.require_no_key_group(track, "the transcode stage")?;
                 self.transcode(&sample)
             }
             MuxInput::Discontinuity { track } => {

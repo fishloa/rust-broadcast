@@ -525,6 +525,7 @@ fn cenc_aux_emits_senc_saiz_saio_in_the_traf() {
             bytes_of_clear_data: 16,
             bytes_of_protected_data: 32,
         }],
+        encryption_group: None,
     };
     let meta = SampleMeta {
         duration: 1,
@@ -1325,4 +1326,134 @@ fn the_window_is_the_larger_of_the_two_index_forms() {
     writer.with_mfra(Some(INDEX_WINDOW * 2));
     flush_fragments(&mut writer, MEMORY_FRAGMENTS);
     assert_eq!(writer.indexed_fragments(), INDEX_WINDOW * 2);
+}
+
+#[test]
+fn key_rotation_groups_emit_sgpd_sbgp_and_per_sample_iv_widths() {
+    use isobmff::cenc::SampleEncryptionGroupEntry;
+    use std::sync::Arc;
+    let wide = Arc::new(SampleEncryptionGroupEntry::new(
+        0, 0, 1, 16, [0xA1; 16], None,
+    ));
+    let narrow = Arc::new(SampleEncryptionGroupEntry::new(
+        0, 0, 1, 8, [0xB2; 16], None,
+    ));
+    let aux = |group: Option<&Arc<SampleEncryptionGroupEntry>>, iv: usize| {
+        Some(isobmff::writer::SampleAux {
+            initialization_vector: vec![0x11; iv],
+            subsamples: Vec::new(),
+            encryption_group: group.cloned(),
+        })
+    };
+    let metas: Vec<SampleMeta> = [
+        aux(Some(&wide), 16),
+        aux(Some(&narrow), 8),
+        aux(None, 8),
+        aux(Some(&narrow), 8),
+    ]
+    .into_iter()
+    .map(|aux| SampleMeta {
+        duration: 1,
+        composition_offset: 0,
+        sync: true,
+        aux,
+        description_index: 1,
+    })
+    .collect();
+    let samples: Vec<_> = metas
+        .iter()
+        .map(|meta| isobmff::writer::SampleData {
+            meta,
+            data: &[1, 2, 3, 4],
+        })
+        .collect();
+    let tracks = [isobmff::writer::FragmentTrack {
+        track_id: TrackId::new(1),
+        base_decode_time: 0,
+        samples: &samples,
+        trex: Default::default(),
+    }];
+    let fragment = fragmented_segment(
+        &tracks,
+        &isobmff::writer::FragmentOptions {
+            sequence_number: 1,
+            styp: None,
+            events: &[],
+            layout: None,
+            position: 0,
+        },
+    )
+    .expect("fragment");
+    let moof = MovieFragmentBox::parse_body(
+        parse_box(find_box(&fragment.bytes, b"moof").expect("moof"))
+            .expect("moof box")
+            .0
+            .body,
+    )
+    .expect("parse moof");
+    let opaque: Vec<[u8; 4]> = moof.traf[0]
+        .order
+        .iter()
+        .filter_map(|child| match child {
+            isobmff::movie_fragment::TrafChild::Opaque(o) => Some(o.box_type),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        opaque,
+        vec![*b"senc", *b"saiz", *b"saio", *b"sgpd", *b"sbgp"]
+    );
+    let saiz_bytes = moof.traf[0]
+        .order
+        .iter()
+        .find_map(|child| match child {
+            isobmff::movie_fragment::TrafChild::Opaque(o) if o.box_type == *b"saiz" => {
+                Some(o.data.clone())
+            }
+            _ => None,
+        })
+        .expect("saiz");
+    let mut boxed = ((saiz_bytes.len() + 8) as u32).to_be_bytes().to_vec();
+    boxed.extend_from_slice(b"saiz");
+    boxed.extend_from_slice(&saiz_bytes);
+    let saiz = isobmff::cenc::SampleAuxInfoSizesBox::parse_box(&boxed).expect("saiz box");
+    assert_eq!(saiz.sample_info_sizes, vec![16, 8, 8, 8]);
+}
+
+#[test]
+fn an_iv_that_disagrees_with_its_group_is_refused() {
+    use isobmff::cenc::SampleEncryptionGroupEntry;
+    let group = std::sync::Arc::new(SampleEncryptionGroupEntry::new(0, 0, 1, 16, [1; 16], None));
+    let meta = SampleMeta {
+        duration: 1,
+        composition_offset: 0,
+        sync: true,
+        aux: Some(isobmff::writer::SampleAux {
+            initialization_vector: vec![0; 8],
+            subsamples: Vec::new(),
+            encryption_group: Some(group),
+        }),
+        description_index: 1,
+    };
+    let samples = [isobmff::writer::SampleData {
+        meta: &meta,
+        data: &[1],
+    }];
+    let tracks = [isobmff::writer::FragmentTrack {
+        track_id: TrackId::new(1),
+        base_decode_time: 0,
+        samples: &samples,
+        trex: Default::default(),
+    }];
+    let result = fragmented_segment(
+        &tracks,
+        &isobmff::writer::FragmentOptions {
+            sequence_number: 1,
+            styp: None,
+            events: &[],
+            layout: None,
+            position: 0,
+        },
+    );
+    assert!(result.is_err());
 }
