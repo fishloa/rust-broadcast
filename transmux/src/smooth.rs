@@ -322,28 +322,65 @@ impl SmoothPackager {
     }
 }
 
+/// The 1-based position of each stream among the streams of its own `Type`,
+/// in the order given.
+fn stream_ordinals(types: impl Iterator<Item = SmoothStreamType>) -> Vec<usize> {
+    let mut seen: Vec<(SmoothStreamType, usize)> = Vec::new();
+    types
+        .map(|stream_type| match seen.iter_mut().find(|(kind, _)| *kind == stream_type) {
+            Some((_, count)) => {
+                *count += 1;
+                *count
+            }
+            None => {
+                seen.push((stream_type, FIRST_STREAM_ORDINAL));
+                FIRST_STREAM_ORDINAL
+            }
+        })
+        .collect()
+}
+
+/// The name a stream's fragments are addressed by: its `Type`, with the
+/// ordinal appended from the second stream of that type on.
+fn stream_name(stream_type: SmoothStreamType, ordinal: usize) -> String {
+    let ty = stream_type.name();
+    if ordinal == FIRST_STREAM_ORDINAL {
+        ty.to_string()
+    } else {
+        format!("{ty}_{ordinal}")
+    }
+}
+
 impl SmoothPackager {
+    /// The stream name each of `tracks` is addressed by in the manifest's
+    /// fragment `Url` template (`Fragments(<name>={start time})`), in order.
+    ///
+    /// # Errors
+    /// [`Error::InvalidInput`] when a track's codec has no Smooth description
+    /// ([`resolve_codec`]).
+    pub fn stream_names(&self, tracks: &[TrackSpec]) -> Result<Vec<String>> {
+        let types = tracks
+            .iter()
+            .map(|spec| resolve_codec(&spec.config).map(|codec| codec.stream_type))
+            .collect::<Result<Vec<_>>>()?;
+        let ordinals = stream_ordinals(types.iter().copied());
+        Ok(types
+            .into_iter()
+            .zip(ordinals)
+            .map(|(stream_type, ordinal)| stream_name(stream_type, ordinal))
+            .collect())
+    }
+
     /// Build the Smooth client Manifest for the resolved streams and render
     /// it with the model's serializer
     /// ([`broadcast_smooth::SmoothManifest::to_xml`]).
     fn render_manifest(&self, streams: &[StreamInfo]) -> Result<String> {
         let duration = streams.iter().map(|s| s.total_duration).max().unwrap_or(0);
-        let mut seen: Vec<(SmoothStreamType, usize)> = Vec::new();
+        let ordinals = stream_ordinals(streams.iter().map(|stream| stream.stream_type));
         let streams = streams
             .iter()
-            .map(|stream| {
-                let ordinal = match seen.iter_mut().find(|(k, _)| *k == stream.stream_type) {
-                    Some((_, count)) => {
-                        *count += 1;
-                        *count
-                    }
-                    None => {
-                        seen.push((stream.stream_type, FIRST_STREAM_ORDINAL));
-                        FIRST_STREAM_ORDINAL
-                    }
-                };
-                self.stream_manifest_index(stream, ordinal)
-            })
+            .zip(ordinals)
+            .map(|(stream, ordinal)| self.stream_manifest_index(stream, ordinal))
             .collect();
         Ok(SmoothManifest::new(streams)
             .with_duration(duration)
@@ -353,12 +390,7 @@ impl SmoothPackager {
     /// The manifest `StreamIndex` for one resolved track; `ordinal` is its
     /// 1-based position among the streams of the same `Type`.
     fn stream_manifest_index(&self, stream: &StreamInfo, ordinal: usize) -> StreamIndex {
-        let ty = stream.stream_type.name();
-        let name = if ordinal == FIRST_STREAM_ORDINAL {
-            ty.to_string()
-        } else {
-            format!("{ty}_{ordinal}")
-        };
+        let name = stream_name(stream.stream_type, ordinal);
         let url = format!("QualityLevels({{bitrate}})/Fragments({name}={{start time}})");
         let subtype = if stream.stream_type == SmoothStreamType::Text {
             SUBTYPE_SUBT.to_string()

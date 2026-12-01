@@ -36,10 +36,13 @@ use broadcast_core::timescale::Timescale;
 
 use crate::dash::DashPackager;
 use crate::data_identity::{DataIdentityMap, DataIdentityStage};
+use crate::flv::{FlvError, FlvMuxStage};
 use crate::flv_stream::StreamingFlvDemux;
+use crate::ll_hls::{LlHlsSegmenter, LlHlsStageOutput};
 use crate::ir::{CodecConfig, DataCarriage, DataIdentity, DemuxEvent, Sample, TrackSpec};
 use crate::matroska_demux::{IR_TIMESCALE, MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
 use crate::media::{CmafMuxStage, FragmentCut};
+use crate::mkv_mux::MkvMuxStage;
 use crate::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 use crate::mux_stage::{
     InterleaveLimits, InterleaveOrder, InterleaveStage, MuxChain, MuxInput, MuxOutput, SegmentOut,
@@ -51,6 +54,7 @@ use crate::progressive::ProgressiveMuxStage;
 use crate::ps_demux::{PsDemuxLimits, StreamingPsDemux};
 use crate::segment_log::{PeriodBoundary, SegmentSummaryLog};
 use crate::segmenter::{MediaClock, PendingLimits, Segmenter, choose_anchor};
+use crate::smooth::{SmoothOrigin, SmoothPackager, SmoothSegmenter};
 use crate::ts_demux::{StreamingTsDemux, TsDemuxLimits};
 use crate::ts_hls::StreamingTsHlsSegmenter;
 use crate::ts_mux::{DEFAULT_PSI_INTERVAL, TsMuxStage};
@@ -103,6 +107,14 @@ const ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
     max_mdat_ranges_per_fragment: 1 << 16,
     max_top_level_boxes: 1 << 20,
 };
+/// The most one Matroska `Cluster` spans.
+const MKV_CLUSTER_SPAN: Duration = Duration::from_secs(5);
+/// The part target of the LL-HLS output (`#EXT-X-PART-INF:PART-TARGET`), cut
+/// down to the segment target when that is shorter.
+const LL_HLS_PART_TARGET: Duration = Duration::from_millis(500);
+/// `PART-HOLD-BACK` as a multiple of the part target (RFC 8216bis §4.4.3.8
+/// requires at least three).
+const LL_HLS_PART_HOLD_BACK_TARGETS: f64 = 3.0;
 /// Chunks per segment in the LL-DASH profile: the chunk is half a segment.
 const LL_DASH_CHUNKS_PER_SEGMENT: u32 = 2;
 /// Hex digits in the KID half of a `--key` argument.
@@ -202,7 +214,11 @@ mod cli_error_display_tests {
             ),
             (
                 CliError::ManifestToStdout,
-                "an HLS/DASH manifest needs a file output path; its segments are written beside it",
+                "an HLS/DASH/Smooth manifest needs a file output path; its segments are written beside it",
+            ),
+            (
+                CliError::Flv(crate::flv::FlvError::UnsupportedCodec { codec: "AC-3" }),
+                "flv mux: codec AC-3 has no FLV carriage in this crate (only AVC + AAC)",
             ),
             (
                 CliError::BadDataIdentity("4=ts".to_string()),
@@ -213,6 +229,43 @@ mod cli_error_display_tests {
             assert_eq!(error.to_string(), text);
             assert!(error.source().is_none(), "{text}");
         }
+    }
+}
+
+#[cfg(test)]
+mod all_variants_tests {
+    use super::{Container, FormatArg, OutputFormat};
+    use clap::ValueEnum;
+
+    #[test]
+    fn container_all_lists_every_variant() {
+        for container in Container::ALL {
+            match container {
+                Container::MpegTs
+                | Container::Mp4
+                | Container::MpegPs
+                | Container::WebM
+                | Container::Flv => {}
+            }
+        }
+        for probe in [
+            Container::MpegTs,
+            Container::Mp4,
+            Container::MpegPs,
+            Container::WebM,
+            Container::Flv,
+        ] {
+            assert!(Container::ALL.contains(&probe), "{probe} missing from ALL");
+        }
+    }
+
+    #[test]
+    fn output_format_all_matches_the_flag_values() {
+        let from_flags: Vec<OutputFormat> = FormatArg::value_variants()
+            .iter()
+            .map(|arg| OutputFormat::from(*arg))
+            .collect();
+        assert_eq!(from_flags, OutputFormat::ALL);
     }
 }
 
@@ -262,6 +315,15 @@ pub enum Container {
 }
 
 impl Container {
+    /// Every input container this CLI demuxes.
+    pub const ALL: &'static [Container] = &[
+        Container::MpegTs,
+        Container::Mp4,
+        Container::MpegPs,
+        Container::WebM,
+        Container::Flv,
+    ];
+
     /// Spec/label token for the container, per the #204 label convention.
     pub fn name(&self) -> &'static str {
         match self {
@@ -294,9 +356,33 @@ pub enum OutputFormat {
     Ts,
     /// Progressive single-file MP4 → [`ProgressiveMuxStage`].
     Progressive,
+    /// Matroska file → [`MkvMuxStage`].
+    Mkv,
+    /// FLV file → [`FlvMuxStage`].
+    Flv,
+    /// Smooth Streaming client manifest and fragments → [`SmoothSegmenter`]
+    /// and [`SmoothPackager`].
+    Smooth,
+    /// Low-Latency HLS: a media playlist with `#EXT-X-PART` lines, the
+    /// part files and the whole segments → [`LlHlsSegmenter`].
+    LlHls,
 }
 
 impl OutputFormat {
+    /// Every output format this CLI writes.
+    pub const ALL: &'static [OutputFormat] = &[
+        OutputFormat::Cmaf,
+        OutputFormat::Hls,
+        OutputFormat::TsHls,
+        OutputFormat::Dash,
+        OutputFormat::Ts,
+        OutputFormat::Progressive,
+        OutputFormat::Mkv,
+        OutputFormat::Flv,
+        OutputFormat::Smooth,
+        OutputFormat::LlHls,
+    ];
+
     /// Spec/label token for the format, per the #204 label convention.
     pub fn name(&self) -> &'static str {
         match self {
@@ -306,6 +392,10 @@ impl OutputFormat {
             OutputFormat::Dash => "dash",
             OutputFormat::Ts => "ts",
             OutputFormat::Progressive => "progressive",
+            OutputFormat::Mkv => "mkv",
+            OutputFormat::Flv => "flv",
+            OutputFormat::Smooth => "smooth",
+            OutputFormat::LlHls => "ll-hls",
         }
     }
 
@@ -315,13 +405,18 @@ impl OutputFormat {
         // Match on the lowercased extension. `.cmaf`/`.m4s`/`.mp4` are ambiguous
         // between several fMP4 flavours, so we pick the most specific mapping:
         // `.m3u8` is HLS, `.mpd` is DASH, `.ts` is a raw TS mux, `.cmaf` is CMAF,
-        // and a plain `.mp4` is a progressive single file.
+        // a plain `.mp4` is a progressive single file, `.mkv` is Matroska,
+        // `.flv` is FLV and `.ismc` is a Smooth Streaming client manifest.
+        // LL-HLS shares `.m3u8` with HLS and is only chosen with `-f ll-hls`.
         match ext.to_ascii_lowercase().as_str() {
             "m3u8" => Some(OutputFormat::Hls),
             "mpd" => Some(OutputFormat::Dash),
             "ts" => Some(OutputFormat::Ts),
             "cmaf" | "m4s" => Some(OutputFormat::Cmaf),
             "mp4" | "m4v" => Some(OutputFormat::Progressive),
+            "mkv" => Some(OutputFormat::Mkv),
+            "flv" => Some(OutputFormat::Flv),
+            "ismc" => Some(OutputFormat::Smooth),
             _ => None,
         }
     }
@@ -353,13 +448,15 @@ pub struct Args {
     )]
     pub input: Option<PathBuf>,
 
-    /// Output path (a file for CMAF/TS/progressive, or the playlist/manifest
-    /// path for HLS/DASH).
+    /// Output path (a file for CMAF/TS/progressive/MKV/FLV, or the
+    /// playlist/manifest path for HLS/LL-HLS/DASH/Smooth, whose segments,
+    /// parts and fragments are written beside it).
     #[arg(short = 'o', long = "output", value_name = "PATH")]
     pub output: PathBuf,
 
     /// Output format. If omitted, it is inferred from the output path extension
-    /// (`.m3u8`→hls, `.mpd`→dash, `.ts`→ts, `.cmaf`→cmaf, `.mp4`→progressive).
+    /// (`.m3u8`→hls, `.mpd`→dash, `.ts`→ts, `.cmaf`→cmaf, `.mp4`→progressive,
+    /// `.mkv`→mkv, `.flv`→flv, `.ismc`→smooth); `ll-hls` is chosen only here.
     #[arg(short = 'f', long = "format", value_enum)]
     pub format: Option<FormatArg>,
 
@@ -466,6 +563,15 @@ pub enum FormatArg {
     Ts,
     /// Progressive single-file MP4.
     Progressive,
+    /// Matroska file.
+    Mkv,
+    /// FLV file.
+    Flv,
+    /// Smooth Streaming client manifest plus fragments.
+    Smooth,
+    /// Low-Latency HLS playlist, parts and segments.
+    #[value(name = "ll-hls")]
+    LlHls,
 }
 
 impl From<FormatArg> for OutputFormat {
@@ -477,6 +583,10 @@ impl From<FormatArg> for OutputFormat {
             FormatArg::Dash => OutputFormat::Dash,
             FormatArg::Ts => OutputFormat::Ts,
             FormatArg::Progressive => OutputFormat::Progressive,
+            FormatArg::Mkv => OutputFormat::Mkv,
+            FormatArg::Flv => OutputFormat::Flv,
+            FormatArg::Smooth => OutputFormat::Smooth,
+            FormatArg::LlHls => OutputFormat::LlHls,
         }
     }
 }
@@ -497,6 +607,9 @@ pub enum CliError {
     /// A demux or mux spoke rejected the media.
     #[error("transmux error: {0}")]
     Transmux(crate::Error),
+    /// The FLV muxer refused the media.
+    #[error("flv mux: {0}")]
+    Flv(FlvError),
     /// The input container could not be recognised from its leading bytes.
     #[error(
         "unknown input container: leading bytes match no supported format (MPEG-TS, MP4/CMAF, MPEG-PS, WebM, FLV)"
@@ -534,7 +647,7 @@ pub enum CliError {
     ProgressiveNeedsSeekableOutput,
     /// A manifest's media segments are files written beside the manifest, so
     /// the manifest itself cannot go to standard output.
-    #[error("an HLS/DASH manifest needs a file output path; its segments are written beside it")]
+    #[error("an HLS/DASH/Smooth manifest needs a file output path; its segments are written beside it")]
     ManifestToStdout,
     /// [`run_seekable_with`] was given a progressive output, which replays the
     /// input against a recorded sample plan and so cannot take a transform.
@@ -550,6 +663,12 @@ pub enum CliError {
 impl From<std::io::Error> for CliError {
     fn from(e: std::io::Error) -> Self {
         CliError::Io(e)
+    }
+}
+
+impl From<FlvError> for CliError {
+    fn from(e: FlvError) -> Self {
+        CliError::Flv(e)
     }
 }
 
@@ -824,6 +943,62 @@ enum Kind {
     TsHls(StreamingTsHlsSegmenter),
     Dash(Box<DashStream>),
     Progressive(Box<ProgressiveMuxStage>),
+    Mkv(Box<MkvMuxStage>),
+    Flv(Box<FlvMuxStage>),
+    Smooth(Box<SmoothStream>),
+    LlHls(Box<LlHlsStream>),
+}
+
+/// The Smooth Streaming writer: [`SmoothSegmenter`] cuts each stream's
+/// fragments, which go beside the manifest as `<stream>-<start time>.m4s`; the
+/// manifest is rendered from the summaries once the input has ended.
+struct SmoothStream {
+    segmenter: SmoothSegmenter,
+    log: SegmentSummaryLog,
+    names: Vec<(TrackId, String)>,
+}
+
+impl SmoothStream {
+    fn new(specs: &[TrackSpec], segment_duration: u32) -> CliResult<Self> {
+        let names = SmoothPackager
+            .stream_names(specs)?
+            .into_iter()
+            .zip(specs)
+            .map(|(name, spec)| (spec.track_id, name))
+            .collect();
+        let segmenter = SmoothSegmenter::new(
+            specs.to_vec(),
+            SmoothOrigin::default(),
+            Duration::from_secs(u64::from(segment_duration.max(1))),
+            CLI_PENDING_LIMITS,
+        )?;
+        Ok(Self {
+            segmenter,
+            log: SegmentSummaryLog::with_capacity(crate::segment_log::LogCapacity::Unbounded),
+            names,
+        })
+    }
+
+    fn file_name(&self, segment: &SegmentOut) -> CliResult<String> {
+        let (_, name) = self
+            .names
+            .iter()
+            .find(|(track, _)| *track == segment.summary.track)
+            .ok_or(crate::Error::InvalidInput(
+                "smooth: a fragment names a track that was not announced",
+            ))?;
+        Ok(format!("{name}-{}.m4s", segment.summary.start))
+    }
+}
+
+/// The LL-HLS writer: [`LlHlsSegmenter`] cuts parts and segments, written
+/// beside the playlist as `seg<N>.<P>.m4s` and `seg<N>.m4s`; the playlist is
+/// rendered once the input has ended.
+struct LlHlsStream {
+    segmenter: LlHlsSegmenter,
+    part_target: Duration,
+    open_parts: Vec<broadcast_hls::PartSpec>,
+    segments: Vec<broadcast_hls::MediaSegment>,
 }
 
 /// Content keys for `--decrypt`. Without the `cenc` feature the CLI has no
@@ -928,6 +1103,42 @@ impl CliStream {
                 movie_timescale,
                 opts,
             )?)),
+            OutputFormat::Mkv => {
+                let mut stage = MkvMuxStage::new(MKV_CLUSTER_SPAN);
+                for spec in &specs {
+                    stage.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
+                }
+                Kind::Mkv(Box::new(stage))
+            }
+            OutputFormat::Flv => {
+                let mut stage = FlvMuxStage::new();
+                for spec in &specs {
+                    stage.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
+                }
+                Kind::Flv(Box::new(stage))
+            }
+            OutputFormat::Smooth => Kind::Smooth(Box::new(SmoothStream::new(&specs, opts.segment_duration)?)),
+            OutputFormat::LlHls => {
+                let target = Duration::from_secs(u64::from(opts.segment_duration.max(1)));
+                let part_target = LL_HLS_PART_TARGET.min(target);
+                let segmenter = LlHlsSegmenter::with_part_target(
+                    specs.clone(),
+                    movie_timescale,
+                    target,
+                    part_target,
+                    CLI_PENDING_LIMITS,
+                )?;
+                emit.side(
+                    HLS_INIT_FILE,
+                    &protect_init(segmenter.init_segment()?, &specs)?,
+                )?;
+                Kind::LlHls(Box::new(LlHlsStream {
+                    segmenter,
+                    part_target,
+                    open_parts: Vec::new(),
+                    segments: Vec::new(),
+                }))
+            }
             OutputFormat::Progressive => {
                 let plan = plan.ok_or(crate::Error::ProgressiveNeedsReplayableInput)?;
                 let layout = isobmff::writer::Layout::new(
@@ -947,7 +1158,7 @@ impl CliStream {
         };
         let mut interleave = InterleaveStage::new(
             INTERLEAVE_LIMITS,
-            if matches!(opts.format, OutputFormat::Hls) {
+            if matches!(opts.format, OutputFormat::Hls | OutputFormat::LlHls) {
                 InterleaveOrder::SortedWithinTrack
             } else {
                 InterleaveOrder::Arrival
@@ -1096,6 +1307,10 @@ impl CliStream {
             Kind::Hls { segmenter, .. } => segmenter.feed(input, Instant::ZERO)?,
             Kind::TsHls(stage) => stage.feed(input, Instant::ZERO)?,
             Kind::Progressive(stage) => stage.feed(input, Instant::ZERO)?,
+            Kind::Mkv(stage) => stage.feed(input, Instant::ZERO)?,
+            Kind::Flv(stage) => stage.feed(input, Instant::ZERO)?,
+            Kind::Smooth(stream) => stream.segmenter.feed(input, Instant::ZERO)?,
+            Kind::LlHls(stream) => stream.segmenter.feed(input, Instant::ZERO)?,
             Kind::Dash(stage) => stage.feed(input)?,
         }
         Ok(())
@@ -1109,6 +1324,48 @@ impl CliStream {
             Kind::Hls { segmenter, .. } => drain_stage(segmenter, &mut outputs),
             Kind::TsHls(stage) => drain_stage(stage, &mut outputs),
             Kind::Progressive(stage) => drain_stage(stage.as_mut(), &mut outputs),
+            Kind::Mkv(stage) => drain_stage(stage.as_mut(), &mut outputs),
+            Kind::Flv(stage) => drain_stage(stage.as_mut(), &mut outputs),
+            Kind::Smooth(stream) => drain_stage(&mut stream.segmenter, &mut outputs),
+            Kind::LlHls(stream) => {
+                while let Some(output) = stream.segmenter.poll() {
+                    match output {
+                        LlHlsStageOutput::Part(part) => {
+                            let name = format!(
+                                "seg{}.{}.m4s",
+                                part.segment_seq,
+                                part.part_index.value()
+                            );
+                            emit.side(&name, &part.bytes)?;
+                            stream.open_parts.push(
+                                broadcast_hls::PartSpec::new(
+                                    name,
+                                    broadcast_hls::DecimalSeconds::from_duration(part.duration),
+                                )
+                                .with_independent(part.independent),
+                            );
+                        }
+                        LlHlsStageOutput::Segment(segment) => {
+                            let name = format!("seg{}.m4s", segment.segment_seq);
+                            emit.side(&name, &segment.bytes)?;
+                            stream.segments.push(broadcast_hls::MediaSegment {
+                                uri: name,
+                                duration: broadcast_hls::DecimalSeconds::from_duration(
+                                    segment.duration,
+                                ),
+                                discontinuous: segment.discontinuous,
+                                parts: core::mem::take(&mut stream.open_parts),
+                                map: Some(broadcast_hls::MapTag {
+                                    uri: String::from(HLS_INIT_FILE),
+                                    byte_range: None,
+                                    extra_attrs: Vec::new(),
+                                }),
+                                ..Default::default()
+                            });
+                        }
+                    }
+                }
+            }
             Kind::Dash(stage) => {
                 for (name, bytes) in stage.take_files() {
                     emit.side(&name, &bytes)?;
@@ -1154,6 +1411,21 @@ impl CliStream {
                 (OutputFormat::Progressive, MuxOutput::BytesAt { offset, bytes }) => {
                     emit.patch(*offset, bytes)?
                 }
+                (OutputFormat::Mkv | OutputFormat::Flv, MuxOutput::Bytes(bytes)) => {
+                    emit.append(bytes)?
+                }
+                (OutputFormat::Mkv | OutputFormat::Flv, MuxOutput::BytesAt { offset, bytes }) => {
+                    if emit.seekable() {
+                        emit.patch(*offset, bytes)?
+                    }
+                }
+                (OutputFormat::Smooth, MuxOutput::Segment(segment)) => {
+                    if let Kind::Smooth(stream) = &mut self.kind {
+                        let name = stream.file_name(segment)?;
+                        emit.side(&name, &segment.bytes)?;
+                        stream.log.push(segment)?;
+                    }
+                }
                 (_, MuxOutput::Text(text)) => emit.text(text)?,
                 // Every CLI output states a break in-band, in its own format,
                 // before its bytes are written: a TS adaptation-field
@@ -1185,6 +1457,10 @@ impl CliStream {
             Kind::Hls { segmenter, .. } => segmenter.finish()?,
             Kind::TsHls(stage) => stage.finish()?,
             Kind::Progressive(stage) => stage.finish()?,
+            Kind::Mkv(stage) => stage.finish()?,
+            Kind::Flv(stage) => stage.finish()?,
+            Kind::Smooth(stream) => stream.segmenter.finish()?,
+            Kind::LlHls(stream) => stream.segmenter.finish()?,
             Kind::Dash(stage) => stage.finish_segmenter()?,
         }
         self.pump(emit)?;
@@ -1195,6 +1471,14 @@ impl CliStream {
             }
             Kind::TsHls(stage) => {
                 let text = stage.playlist()?;
+                emit.text(&text)?;
+            }
+            Kind::Smooth(stream) => {
+                let text = SmoothPackager.render(&self.specs, &stream.log)?;
+                emit.text(&text)?;
+            }
+            Kind::LlHls(stream) => {
+                let text = render_ll_hls_playlist(&stream.segments, stream.part_target)?;
                 emit.text(&text)?;
             }
             Kind::Dash(stage) => {
@@ -1214,7 +1498,7 @@ impl CliStream {
 /// Drain every output a stage has queued.
 fn drain_stage<S>(stage: &mut S, out: &mut Vec<MuxOutput>)
 where
-    S: for<'a> Stage<In<'a> = MuxInput, Out = MuxOutput, Error = crate::Error>,
+    S: for<'a> Stage<In<'a> = MuxInput, Out = MuxOutput>,
 {
     while let Some(output) = stage.poll() {
         out.push(output);
@@ -1945,7 +2229,12 @@ fn movie_timescale(container: Container, declared: Option<Timescale>) -> Timesca
 fn is_bmff_format(format: OutputFormat) -> bool {
     matches!(
         format,
-        OutputFormat::Cmaf | OutputFormat::Hls | OutputFormat::Dash | OutputFormat::Progressive
+        OutputFormat::Cmaf
+            | OutputFormat::Hls
+            | OutputFormat::LlHls
+            | OutputFormat::Dash
+            | OutputFormat::Smooth
+            | OutputFormat::Progressive
     )
 }
 
@@ -1962,18 +2251,21 @@ fn apply_specs(
             return Err(CliError::NoTracksSelected);
         }
     }
-    if is_bmff_format(format) {
+    let carries_data_identity = is_bmff_format(format) || matches!(format, OutputFormat::Mkv);
+    if carries_data_identity || format == OutputFormat::Flv {
         let keeps = |spec: &TrackSpec| -> bool {
             match &spec.config {
-                // A data track crosses into ISOBMFF only when the caller maps
-                // it to an `mp4:` identity; its own identity may be another
-                // container's (the long-standing "drop opaque data from
-                // CMAF" behaviour).
-                CodecConfig::Data { .. } => matches!(
-                    opts.data_identity.get(spec.track_id),
-                    Some(DataIdentity::Mp4 { .. })
-                ),
-                _ => spec.config.is_muxable_in_bmff(),
+                // A data track crosses into another container family only
+                // when the caller maps it to that family's identity; its own
+                // identity may be another container's (the long-standing
+                // "drop opaque data from CMAF" behaviour). FLV has no data
+                // carriage at all.
+                CodecConfig::Data { .. } => match opts.data_identity.get(spec.track_id) {
+                    Some(DataIdentity::Mp4 { .. }) => is_bmff_format(format),
+                    Some(DataIdentity::Matroska { .. }) => format == OutputFormat::Mkv,
+                    _ => false,
+                },
+                _ => !is_bmff_format(format) || spec.config.is_muxable_in_bmff(),
             }
         };
         let dropped: Vec<TrackId> = specs
@@ -1983,9 +2275,10 @@ fn apply_specs(
             .collect();
         if !dropped.is_empty() {
             eprintln!(
-                "warning: dropping track(s) {dropped:?} from CMAF/fMP4 output \
-                 (no ISOBMFF carriage in this crate for their codec; map one with \
-                 --data-identity <track>=mp4:<handler>:<sample-entry-hex>)"
+                "warning: dropping track(s) {dropped:?} from {format} output \
+                 (no carriage in this crate for their codec; map one with \
+                 --data-identity <track>=mp4:<handler>:<sample-entry-hex> or \
+                 matroska:<codec_id>[:<codec-private-hex>])"
             );
             specs.retain(keeps);
             if specs.is_empty() {
@@ -2541,6 +2834,50 @@ fn render_cmaf_hls_playlist(segments: &[MeasuredSegment]) -> CliResult<String> {
         .map_err(|error| crate::Error::HlsAttrValue(error).into())
 }
 
+fn render_ll_hls_playlist(
+    segments: &[broadcast_hls::MediaSegment],
+    part_target: Duration,
+) -> CliResult<String> {
+    use broadcast_hls::{DecimalSeconds, LowLatencyConfig, MediaPlaylist};
+
+    let first = segments.first().ok_or(crate::Error::InvalidInput(
+        "cannot render an HLS playlist with no segments",
+    ))?;
+    let first_seq = first
+        .uri
+        .strip_prefix("seg")
+        .and_then(|rest| rest.strip_suffix(".m4s"))
+        .and_then(|number| number.parse::<u64>().ok())
+        .ok_or(crate::Error::InvalidInput(
+            "ll-hls: a segment URI does not carry its sequence number",
+        ))?;
+    let max_secs = segments
+        .iter()
+        .map(|segment| segment.duration.get())
+        .fold(0.0f64, f64::max)
+        .max(1.0);
+    let target_duration = u32::try_from(max_secs.ceil() as u64).unwrap_or(u32::MAX);
+    let low_latency = LowLatencyConfig::default()
+        .with_part_target(DecimalSeconds::from_duration(part_target))
+        .with_part_hold_back(DecimalSeconds::from_duration_scaled(
+            part_target,
+            LL_HLS_PART_HOLD_BACK_TARGETS,
+        ))
+        .with_can_block_reload(false);
+    let playlist = MediaPlaylist {
+        version: HLS_CMAF_VERSION,
+        target_duration,
+        msn: broadcast_hls::MediaSequence::new(first_seq),
+        segments: segments.to_vec(),
+        endlist: true,
+        low_latency: Some(low_latency),
+        ..Default::default()
+    };
+    playlist
+        .to_m3u8()
+        .map_err(|error| crate::Error::HlsAttrValue(error).into())
+}
+
 /// A media segment's presentation duration in seconds, from the `moof` it
 /// carries.
 ///
@@ -2687,7 +3024,11 @@ pub fn run(args: Args) -> CliResult<(Container, OutputFormat)> {
     let to_stdout = args.output == Path::new(STDIN_INPUT);
     let manifest = matches!(
         format,
-        OutputFormat::Hls | OutputFormat::TsHls | OutputFormat::Dash
+        OutputFormat::Hls
+            | OutputFormat::LlHls
+            | OutputFormat::TsHls
+            | OutputFormat::Dash
+            | OutputFormat::Smooth
     );
     let mut emit: Box<dyn Emit> = if to_stdout {
         if manifest {
