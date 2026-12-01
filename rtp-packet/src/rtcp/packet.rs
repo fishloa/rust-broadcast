@@ -1335,11 +1335,20 @@ impl<'a> Parse<'a> for Bye {
         } else {
             None
         };
-        Ok(Bye {
+        let bye = Bye {
             sources,
             reason,
             padding,
-        })
+        };
+        let mut again = alloc::vec![0u8; bye.serialized_len()];
+        if bye.serialize_into(&mut again).is_err() || again[..] != bytes[..total] {
+            return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
+                field: "bye_trailing_bytes",
+                value: (body.len() - off) as u64,
+                reason: "bytes after the reason text that a BYE does not carry",
+            }));
+        }
+        Ok(bye)
     }
 }
 

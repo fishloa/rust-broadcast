@@ -8,13 +8,23 @@ fuzz_target!(|data: &[u8]| {
     // (sender-info length, report-block count, SDES chunk/item walking, BYE
     // reason length, APP data), plus the dispatch enum and the compound
     // packet's multi-packet framing loop.
-    let _ = rtp_packet::rtcp::RtcpPacket::parse(data);
+    if let Ok(packet) = rtp_packet::rtcp::RtcpPacket::parse(data) {
+        let bytes = packet.try_to_bytes().unwrap();
+        assert_eq!(rtp_packet::rtcp::RtcpPacket::parse(&bytes).unwrap(), packet);
+    }
     let _ = rtp_packet::rtcp::SenderReport::parse(data);
     let _ = rtp_packet::rtcp::ReceiverReport::parse(data);
     let _ = rtp_packet::rtcp::SourceDescription::parse(data);
     let _ = rtp_packet::rtcp::Bye::parse(data);
     let _ = rtp_packet::rtcp::App::parse(data);
-    let _ = rtp_packet::rtcp::CompoundPacket::parse(data);
+    if let Ok(parsed) = rtp_packet::rtcp::CompoundPacket::parse_lenient(data) {
+        assert_eq!(
+            parsed.compound.try_to_bytes().unwrap(),
+            data,
+            "lenient compound round-trip mismatch"
+        );
+    }
+    let _ = rtp_packet::rtcp::CompoundPacket::parse_strict(data);
     let _ = rtp_packet::rtcp::CommonHeader::parse(data);
     if let Ok(nack) = rtp_packet::rtcp::GenericNack::parse(data) {
         let bytes = nack.try_to_bytes().unwrap();
