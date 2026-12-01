@@ -1275,6 +1275,11 @@ pub fn depacketise_klv(packets: &[Vec<u8>]) -> Result<Vec<Vec<u8>>> {
     klv::reassemble(packets).map_err(map_rtp_error)
 }
 
+/// The 32-bit space an RTP timestamp counts in (RFC 3550 §5.1).
+#[cfg(all(feature = "std", feature = "rtp"))]
+const RTP_TIMESTAMP_SPACE: broadcast_common::modular::Modulus =
+    broadcast_common::modular::Modulus::new::<32>();
+
 /// A per-connection RTP clock origin: the SSRC a sender stamps on every
 /// packet, and the instant its 90 kHz timestamp (RFC 2250 §2) counts from.
 #[cfg(all(feature = "std", feature = "rtp"))]
@@ -1298,12 +1303,9 @@ impl RtpClockOrigin {
     /// (RFC 3550 §5.1).
     #[must_use]
     pub fn timestamp_after(&self, elapsed: std::time::Duration) -> u32 {
-        let micros = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
-        u32::try_from(
-            u128::from(micros) * u128::from(rtp_packet::payload::mp2t::CLOCK_RATE)
-                / u128::from(broadcast_common::units::MICROS_PER_SEC as u32),
-        )
-        .unwrap_or(u32::MAX)
+        let ticks = elapsed.as_micros() * u128::from(rtp_packet::payload::mp2t::CLOCK_RATE)
+            / u128::from(broadcast_common::units::MICROS_PER_SEC);
+        (ticks & u128::from(RTP_TIMESTAMP_SPACE.mask())) as u32
     }
 
     /// The 90 kHz timestamp for packets sent now.
@@ -1438,6 +1440,10 @@ mod tests {
         assert_eq!(allocator.allocate(), None);
     }
 
+    const WRAPPED_AFTER_SECS: u64 = 47_723;
+    const WRAPPED_AFTER_TICKS: u32 = 102_704;
+    const JUST_PAST_WRAP_MICROS: u64 = 47_721_858_845;
+
     #[test]
     fn a_clock_origin_counts_ninety_kilohertz_and_wraps_at_32_bits() {
         let started = std::time::Instant::now();
@@ -1456,6 +1462,15 @@ mod tests {
             u64::from(u32::MAX) / u64::from(rtp_packet::payload::mp2t::CLOCK_RATE),
         );
         assert!(origin.timestamp_after(late) < u32::MAX);
+        assert_eq!(
+            origin.timestamp_after(std::time::Duration::from_secs(WRAPPED_AFTER_SECS)),
+            WRAPPED_AFTER_TICKS,
+            "past 2^32 ticks the timestamp wraps instead of freezing"
+        );
+        assert_eq!(
+            origin.timestamp_after(std::time::Duration::from_micros(JUST_PAST_WRAP_MICROS)),
+            0,
+        );
         assert!(
             origin
                 .timestamp()
