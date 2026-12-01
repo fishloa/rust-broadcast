@@ -9,37 +9,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Breaking
 
 - `PlayPlan::from_describe` and `AsyncRtspClient::start_play` take `max_setups` (the number of media sections set up), which `from_describe` used to fill with `usize::MAX`.
-
-### Added
-
-- `sdp::MediaDescription`: one media description (RFC 4566 §5.14) built from a
-  payload format crate's own `a=rtpmap`/`a=control` attributes, as the
-  `sdp-types` section `sdp::session_description` writes.
-
-### Fixed
-
-- A message head whose lines end in a bare LF, a lone CR or a mix is accepted: the framing rewrites it to CRLF inside the head cap (and the cap applies to the rewritten head) instead of refusing it (#4488, RFC 2326 section 4). `MessageParseError::BareLineFeed` is deleted. A lone CR as the very last byte of the buffer stays undecided until the next byte arrives.
-- The doubled, fused `control_url` doc sentence is one sentence (#4479).
-
-- The framing check and the parser share one head terminator, CRLF CRLF: a bare line feed in a header block is refused at once with the new `MessageParseError::BareLineFeed` instead of a head the parser calls incomplete growing the server codec's buffer without limit; an incomplete head past the head cap is `TooLarge` (#4366).
-- `test-seams` feature and the hidden `fuzz_support::ServerFraming`, which the `rtsp_server_codec` fuzz target drives.
-
-- The async adapter no longer discards the report for junk between interleaved
-  frames: a send-only pusher's `drain_inbound` kept only `MediaData`, so the
-  resync report fell into its catch-all, and `AsyncRtspClient::recv_interleaved`
-  swallowed it too. Both now treat `ClientEvent::Damage` as media-class content
-  and return it in wire order, before the frame that follows the junk (#4210).
-
-### Added
-
-- `PlayPlan::refuse_setup` and `PlaySession::damage`: a media section whose
-  `SETUP` the server refuses is left out of the plan, reported as
-  `TrackDropped`, and the remaining sections still play. `start_play` now does
-  this instead of failing the whole flow on the first refusal, and ends with
-  `Error::UnexpectedResponse` only when no section could be set up.
-
-### Breaking
-
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). The `broadcast-common` dependency is removed; `Timeouts::default()` is gone, so callers pass `Timeouts::new(..)`.
 - The session bounds are the caller's (#4389, #4427): `RtspLimits` (head, message and inbound bytes, pending requests, session warnings, keepalive floor, pending media frames, drain items, auth retries, challenges read) is a required field of `RtspClientConfig::new(limits)`, `RtspServerConfig::new(limits, timeouts)` and, through the session, `RtspClientIoConfig::new(session, timeouts)`. `RtspClientConfig`, `RtspServerConfig`, `RtspClientIoConfig` and `ClientSession` have no `Default`; `MAX_INBOUND_BYTES`, `MAX_PENDING_REQUESTS`, `MAX_SESSION_WARNINGS`, `MIN_KEEPALIVE_INTERVAL` and `MAX_TRACKS` are deleted. `RtspLimits::validate` refuses a zero bound as `Error::InvalidLimits`; `ClientSession::set_credentials` and `ClientSession::limits` are added. The stale-challenge reader is `broadcast_auth::is_stale_challenge`.
 - `ClientEvent` gains `Damage(Box<broadcast_core::damage::Damage>)`: the one
@@ -51,6 +20,17 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   media section dropped from the play plan converts to a `Damage`
   (`SkippedMedia::damage`, `From<&SkippedMedia>`).
 
+### Added
+
+- `sdp::MediaDescription`: one media description (RFC 4566 §5.14) built from a
+  payload format crate's own `a=rtpmap`/`a=control` attributes, as the
+  `sdp-types` section `sdp::session_description` writes.
+- `PlayPlan::refuse_setup` and `PlaySession::damage`: a media section whose
+  `SETUP` the server refuses is left out of the plan, reported as
+  `TrackDropped`, and the remaining sections still play. `start_play` now does
+  this instead of failing the whole flow on the first refusal, and ends with
+  `Error::UnexpectedResponse` only when no section could be set up.
+
 ### Changed
 
 - Junk between interleaved `$` frames is resynchronised over rather than
@@ -61,6 +41,18 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `Error::MessageParse`, because the framing is then gone. A response with no
   or an unmatched `CSeq`, and an unusable `Session` or `Transport` header, are
   now also reported as informational `MetadataSkipped` reports.
+
+### Fixed
+
+- A message head whose lines end in a bare LF, a lone CR or a mix is accepted: the framing rewrites it to CRLF inside the head cap (and the cap applies to the rewritten head) instead of refusing it (#4488, RFC 2326 section 4). `MessageParseError::BareLineFeed` is deleted. A lone CR as the very last byte of the buffer stays undecided until the next byte arrives.
+- The doubled, fused `control_url` doc sentence is one sentence (#4479).
+- The framing check and the parser share one head terminator, CRLF CRLF: a bare line feed in a header block is refused at once with the new `MessageParseError::BareLineFeed` instead of a head the parser calls incomplete growing the server codec's buffer without limit; an incomplete head past the head cap is `TooLarge` (#4366).
+- `test-seams` feature and the hidden `fuzz_support::ServerFraming`, which the `rtsp_server_codec` fuzz target drives.
+- The async adapter no longer discards the report for junk between interleaved
+  frames: a send-only pusher's `drain_inbound` kept only `MediaData`, so the
+  resync report fell into its catch-all, and `AsyncRtspClient::recv_interleaved`
+  swallowed it too. Both now treat `ClientEvent::Damage` as media-class content
+  and return it in wire order, before the frame that follows the junk (#4210).
 
 ## [0.14.0] - 2026-11-22
 ### Breaking

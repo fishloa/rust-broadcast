@@ -28,7 +28,7 @@ order, and an element the crate does not name keeps its id and payload.
 | `matroska::ids` | every Matroska element ID, its EBML type and its parent (RFC 9559 §5, §27.1) |
 | `matroska::element` | `Segment`, `SeekHead`/`Seek`, `Info`, `Tracks`/`TrackEntry` (`Video` with `Colour`/`Projection`, `Audio`, `ContentEncodings`), `Cluster`, `Cues`, `Chapters`, `Tags`, `Attachments`, and the rest of the registry |
 | `matroska::block` | `SimpleBlock` / `Block` (track VINT, relative timestamp, flags, none/Xiph/EBML/fixed lacing) |
-| `matroska::accessors` | typed field accessors (`track_type`, `pixel_width`, `cue_cluster_position`, …) |
+| `matroska::accessors` | typed field accessors (`track_type`, `pixel_width`, `cluster_position`, …) |
 | `reader` | sans-IO reader: `step`/`supply`, `Info`/`Tracks`/`Cues`, one Block frame at a time, Cues seeking |
 | `writer` | sans-IO writer: EBML header, unknown-size `Segment`, Clusters, Cues, `Info.Duration` patch |
 | `driver` | blocking `FileReader`/`ForwardReader` (feature `std`) |

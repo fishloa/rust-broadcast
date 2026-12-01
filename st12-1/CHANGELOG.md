@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
 
 ### Added
+
 - `BINARY_GROUPS`: the number of ST 12-1 binary groups ("user bits") carried by one frame (§8.1/Table 4).
 
 ## [0.8.0] - 2026-11-22

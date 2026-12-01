@@ -359,6 +359,7 @@ loop {
         _ => {}
     }
 }
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 A box builder still works the same way:

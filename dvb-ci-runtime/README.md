@@ -112,7 +112,7 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`.
 - **Transport** (EN 50221 Annex A TPDU): `Create_T_C` handshake, poll cadence
   (one `T_Data_Last` per module `T_SB`, half-duplex), `T_SB` data-available to
   `T_RCV`, `T_Data_More/Last` reassembly, reply timeout.
-- **Session** (SPDU): session table, `open_session`/`create_session`/`close`,
+- **Session** (SPDU): session table, `create_session`/`close`,
   `session_number` APDU routing. At most 32 sessions, one per resource: a
   duplicate `open_session_request` for a resource that already has one, or one
   past the bound, is answered `resource_busy`, and each resource handler is

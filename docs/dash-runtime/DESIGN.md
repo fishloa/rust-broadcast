@@ -1,5 +1,7 @@
 # dash-runtime: sans-IO DASH-pull client (design)
 
+> Superseded in part (2026-12-01): every library limit, timing and default number quoted below is now the caller's (plain `*Limits`/`*Timings`/`*Bounds` literals, no `Default`), and time is `broadcast_core::stage::Instant` and `Duration`, not `*_us`/`*_ms` integers. Read the numbers as history; the code and `docs/API-CONVENTIONS.md` are the authority.
+
 Status: DESIGN ONLY (no crate, no code in this PR). Plan-only; every behavioural statement cites a clause of ISO/IEC 23009-1:2022 (Ed.5,
 "23009-1"), DASH-IF IOP v4.3 ("IOP"), ETSI TS 103 285 ("DVB-DASH") or a repo source. Spec notes: `private/specs-verified/dash/docs-specs/**`; verbatim private text:
 `private/specs-verified/dash/**` (formulas below were cross-checked against the public notes; the private files are not checked out in CI, so the

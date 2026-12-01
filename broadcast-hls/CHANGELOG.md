@@ -13,11 +13,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `From<ByteSpan> for ByteRange`, `TryFrom<ByteRange> for ByteSpan` and `ZeroLengthRange` are deleted: they moved to `broadcast_net::span_conv` (feature `hls`), so this crate no longer names `ByteSpan` (#4403).
 - The wire-format contract types now come from `broadcast-core`.
 - An `X-` client attribute may now be a lowercase hexadecimal-sequence as well as an uppercase one: §4.4.5.1's `X-` value kinds admit a producer's byte-exact spelling (`X-TITLE-UTF8=0x446965…`), and the two decode identically. `SCTE35-CMD`/`-OUT`/`-IN` still require uppercase digits (their own rule), and `set_scte35` writes the canonical uppercase spelling.
-### Fixed
-
-- `MediaPlaylist::to_m3u8` and `render_segment` wrote an `#EXT-X-KEY` twice when its wire line differed from the typed rendering of the same key (an uppercase `IV`, for one): the segment's own line and a normalised copy both appeared, so a re-parse held two key tags. The key tag is now written once, verbatim, from `pre_tags`, and parse, render and re-parse give an equal model. Regression tests cover a key before the first segment, a key change mid-playlist and `METHOD=NONE` after a keyed run, plus every committed playlist (#4215).
-- A hand-built segment whose `pre_tags` also held its `#EXT-X-PROGRAM-DATE-TIME` line rendered it twice; it is now written once from the typed field (#4215).
-- `render_segment` documents that a hand-built segment needs no timing or other tag, and a test pins it: broadcast-hls refuses no such segment (#4216).
 
 ### Added
 
@@ -35,14 +30,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `DateRange::set_start_text`, `start_text`, `set_client_attr_hex`, `set_float_client_attr_text` and `client_attr_str`: producers that keep a caller's own spelling write it unchanged — a `START-DATE` in its original text (`...:44Z`, `...:44.500Z`, a `+01:00` offset), a decimal as the producer fixed it, a lowercase hex payload (the DVR archive's byte-exact `X-TITLE-UTF8=0x446965…` title). `DateRange::from_parts` takes the `START-DATE` text.
   - A setter on a name the tag does not carry yet now installs the value and validates the tag with it, instead of leaving the stored tag unrenderable (`set_client_attr`/`set_quoted_client_attr`/`set_client_attr_hex`).
 - `DateRangeError::InvalidIdentifierListToken`.
-
 - `PlaylistSignature::of` (Multivariant, Media, Both or Undetermined, from the signature tags of a text) and `PlaylistLines::scan` (the `#EXTM3U`, `#EXT-X-TARGETDURATION` and `#EXTINF` lines, with their line numbers, of a text that may not parse), so a validator need not re-read the tag lines itself (#4451).
 
 ### Changed
 
 - `DateRange::set_scte35`/`with_scte35` write the canonical `0x`-prefixed uppercase spelling, so a caller cannot render a hexadecimal-sequence that `parse_tag_line` would then refuse.
-
 - `PlaylistKind::of` treats `#EXT-X-I-FRAME-STREAM-INF` as a Multivariant Playlist tag, and both tags must now be followed by the `:` of their attribute list (#4451).
+
+### Fixed
+
+- `MediaPlaylist::to_m3u8` and `render_segment` wrote an `#EXT-X-KEY` twice when its wire line differed from the typed rendering of the same key (an uppercase `IV`, for one): the segment's own line and a normalised copy both appeared, so a re-parse held two key tags. The key tag is now written once, verbatim, from `pre_tags`, and parse, render and re-parse give an equal model. Regression tests cover a key before the first segment, a key change mid-playlist and `METHOD=NONE` after a keyed run, plus every committed playlist (#4215).
+- A hand-built segment whose `pre_tags` also held its `#EXT-X-PROGRAM-DATE-TIME` line rendered it twice; it is now written once from the typed field (#4215).
+- `render_segment` documents that a hand-built segment needs no timing or other tag, and a test pins it: broadcast-hls refuses no such segment (#4216).
 
 ## [0.9.0] - 2026-11-22
 ### Breaking

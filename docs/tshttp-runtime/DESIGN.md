@@ -1,5 +1,7 @@
 # tshttp-runtime — sans-IO TS-over-HTTP pull session (issue #1451)
 
+> Superseded in part (2026-12-01): every library limit, timing and default number quoted below is now the caller's (plain `*Limits`/`*Timings`/`*Bounds` literals, no `Default`), and time is `broadcast_core::stage::Instant` and `Duration`, not `*_us`/`*_ms` integers. Read the numbers as history; the code and `docs/API-CONVENTIONS.md` are the authority.
+
 Client-side bytes-in / actions-out session, same shape as `hls-runtime`'s `HlsClient`. The host
 (Swift `URLSession`, tokio, anything) does only I/O. Requirements and defaults come from the
 zenith-tv player (shipped and tested on Apple TV); the policy is spec-less, implementation-defined.

@@ -21,7 +21,6 @@ broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-featur
 thiserror  = { version = "2", default-features = false }
 # Calendar and duration handling (SP5): CLI availabilityStartTime, xs:duration parse/build. `std`-only, so the no_std core is unaffected.
 jiff       = { version = "1", default-features = false, features = ["std"], optional = true }
-# BaseURL / URL-reference resolution (SP3, `base_url`): WHATWG `Url::join`. `std`-only.
 # RTP SDP generation (SP4): `Session::write`. `sdp-types` 0.3 is `std`-only (no `no_std`/`alloc` feature), so SDP generation is `std`-only; tests/it/rtp.rs also uses its parser as an oracle.
 sdp-types  = { workspace = true, optional = true }
 serde      = { version = "1", default-features = false, features = ["derive", "alloc"], optional = true }

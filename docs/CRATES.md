@@ -167,7 +167,7 @@ Shared traits and helpers every other crate builds on.
 
 #### broadcast-core
 
-The stable floor every wire crate builds on: the symmetric `Parse<'a>` / `Serialize` traits, the checked field-width helpers (`len`), MSB-first bit I/O (`bits`), the shared error kinds (`error`), typed reserved-bit fields (`reserved`), the media `timescale` codec, the container-independent CENC scheme identity and the big-endian wire field readers (`wire`), plus the `impl_spec_display!` macro. `#![no_std]` + `alloc`, no non-optional dependency; the public API is meant to be frozen (pinned by the `core_api_pin` guard). Unpublished until its release lane runs.
+The stable floor every wire crate builds on: the symmetric `Parse<'a>` / `ParsePrefix<'a>` / `Serialize` traits, the streaming `Stage` contract and its `Instant`, the decimal `units`, the checked field-width helpers (`len`), MSB-first bit I/O (`bits`), the shared error kinds (`error`), typed reserved-bit fields (`reserved`), the media `timescale` codec, the container-independent CENC scheme identity, the damage report (`damage`) and the checked wire cursor (`wire`: `Reader`, `Writer`, `field`), plus the `impl_spec_display!` macro. `#![no_std]` + `alloc`, no non-optional dependency; the public API is meant to be frozen (pinned by the `core_api_pin` guard). Unpublished until its release lane runs.
 
 - **Standards:** ISO/IEC 23001-7 scheme identity (`cenc`); no format of its own
 - **Cargo description:** Frozen wire-format contract for the rust-broadcast crates: symmetric Parse/Serialize traits, checked field-width helpers, MSB-first bit I/O, reserved-bit fields, media timescales, the shared error kinds and the CENC scheme identity. no_std + alloc.
@@ -189,7 +189,7 @@ The vocabulary an outside codec library exchanges with the workspace: `CodecId`/
 
 #### broadcast-common
 
-Shared foundations above the frozen `broadcast-core` contract: the MPEG-2 CRC-32, BCD/MJD time and hex codecs, `clock33` wrapping 33-bit PTS/DTS arithmetic and the 27 MHz PCR clock, the incremental `stage::Stage` driver, and the bounded quick-xml tree reader. It re-exports nothing from `broadcast-core` and implements no protocol on its own. Versioned independently of the DVB lockstep.
+Shared foundations above the frozen `broadcast-core` contract: the MPEG-2 CRC-32, BCD/MJD time and hex codecs, `modular` wrap-safe counter arithmetic, `clock33` wrapping 33-bit PTS/DTS arithmetic and the 27 MHz PCR clock, KLV and BER lengths, bounded whole-document reads, the type-erased registry face, and the bounded quick-xml tree reader. The `Stage` contract and the decimal units live in `broadcast-core`; the runtime and HTTP modules in `broadcast-net`. It re-exports nothing from `broadcast-core` and implements no protocol on its own. Versioned independently of the DVB lockstep.
 
 - **Standards:** ISO/IEC 13818-1 CRC-32 (Annex A)
 - **Cargo description:** Foundation for the rust-broadcast crates: CRC-32/MPEG-2, BCD + MJD time codecs, hex and base64 codecs, 33-bit/PCR clock arithmetic, the incremental Stage contract and the bounded XML reader. no_std + alloc.

@@ -17,14 +17,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `IoConfig::new(max_datagram, timeouts, cadence, listener)` and `SrtSocketConfig::new(handshake, io)` replace the `Default` impls; `SRT_TIMEOUTS`, `link::DEFAULT_CADENCE`, `DEFAULT_LISTENER_LIMITS` and the four `DEFAULT_*` listener constants are deleted, so every timer and queue size is the caller's (#4390).
 - The sans-IO link draws no randomness and keeps no timer default (#4429, #4390): `CallerParams::new` takes `LinkTimers` (`LinkCadence` of handshake retransmit, Keep-Alive, key-material resend and KMREQ floor, plus the handshake and peer-idle bounds) and the key-refresh entropy `key_refresh_seed`; `link::kmreq_min_interval`, `HANDSHAKE_RETRANSMIT_PERIOD` and `KEEPALIVE_PERIOD` are deleted (`link::DEFAULT_CADENCE` names libsrt's values for callers that want them); the `link` feature no longer pulls `getrandom`. `IoConfig` gains `cadence` and `listener` (`ListenerLimits`: pending handshakes, pending tick, cookie rotation, accept TTL), defaulting to the values the adapter used to fix.
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
-
-### Fixed
-
-- A key refresh that cannot be announced was skipped silently, leaving the session on the old key; it is now counted in `LinkCounts::key_refresh_failed`, reported as damage, and retried on the next send. Refreshed keys derive from the caller's seed, so a seeded run is deterministic.
-
-
-### Breaking
-
 - The wire-format contract types now come from `broadcast-core`.
 - `tsbpd::TickOutcome::dropped` is a `Vec<DroppedPacket>` (the sequence
   number plus a `DropReason` and the play time it was due at), not a
@@ -40,8 +32,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `SrtUrl::parse_endpoint`: the bare `host:port` check (port required, no path, query, fragment or userinfo), the one owner of the SRT authority syntax for a configured caller `remote`. #4447
-
-
 - `link` (feature `link`, implied by `tokio`): the sans-IO SRT connection engine every host
   drives (#4232). `Link` is one established connection fed datagrams (`on_datagram`, or
   `on_owned_datagram` to keep each payload in the received datagram's allocation) and the
@@ -63,12 +53,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   read too slowly, and a peer `PeerError`). With
   `SrtSocketConfig::damage_policy` set to `Fail`, the connection ends with the
   same report inside `Error::Damage`.
-
 - `crypto::AES_BLOCK_LEN`, `crypto::WRAP_ICV_LEN`, `handshake_sm::IPV4_ADDR_WORDS`, `packet::handshake::PEER_IP_WORDS` and `packet::key_material::ICV_LEN`: the lengths these modules expose in their public function signatures and public field types, so a caller can size its own buffers from them.
 
 ### Changed
 
 - The 31-bit sequence arithmetic (`arq::seq`, `SeqNo`) is `broadcast_common::modular::Modulus` (the deleted `broadcast_common::seq` was a face over it); public functions and results are unchanged.
+
+### Fixed
+
+- A key refresh that cannot be announced was skipped silently, leaving the session on the old key; it is now counted in `LinkCounts::key_refresh_failed`, reported as damage, and retried on the next send. Refreshed keys derive from the caller's seed, so a seeded run is deterministic.
 
 ## [0.12.0] - 2026-11-22
 ### Breaking

@@ -106,17 +106,40 @@ The core has no I/O and no clock: the host supplies the instant, the wall
 clock and the cursor items its `media_plane::Trunk` publishes, and executes
 the plan.
 
-```rust
+```rust,no_run
+use std::num::NonZeroUsize;
 use std::time::Duration;
+use broadcast_core::stage::Instant;
 use dvr_runtime::{
-    ArchiveConfig, ArchiveContainer, ArchiveName, ArchiveWriter, PlanOutcome, RetentionLimits, Step,
+    ArchiveConfig, ArchiveContainer, ArchiveName, ArchiveWriter, Plan, PlanOutcome, RetentionLimits,
+    Step, StoreOp,
 };
 use media_plane::trunk::SegmentCursorItem;
 
+# struct Cursor;
+# impl Cursor {
+#     fn poll(&mut self) -> Option<SegmentCursorItem> { None }
+# }
+# struct Store;
+# impl Store {
+#     fn execute(&mut self, _op: &StoreOp) -> std::io::Result<()> { Ok(()) }
+#     fn outcome(&self, _plan: &Plan) -> PlanOutcome { PlanOutcome::Done }
+# }
+# fn host() -> Result<(), Box<dyn std::error::Error>> {
+# let (mut cursor, mut store) = (Cursor, Store);
+# let (now, wall) = (Instant::from_micros(0), None);
 let retention = RetentionLimits::new()
-    .with_periods(std::num::NonZeroUsize::new(8).unwrap());
-let config = ArchiveConfig::new(ArchiveContainer::Ts, Duration::from_secs(2), retention, 3)
-    .with_period_duration(Some(Duration::from_secs(3600)));
+    .with_periods(NonZeroUsize::new(8).unwrap());
+// Every number is the host's: retries per segment, queued init generations, playlist size.
+let config = ArchiveConfig::new(
+    ArchiveContainer::Ts,
+    Duration::from_secs(2),
+    retention,
+    3,
+    NonZeroUsize::new(4).unwrap(),
+    1 << 20,
+)
+.with_period_duration(Some(Duration::from_secs(3600)));
 let _name = ArchiveName::new("cam-1").unwrap();
 let mut writer = ArchiveWriter::new(config).unwrap();
 
@@ -134,6 +157,8 @@ loop {
         // keep `item` and retry it, or record a `SegmentCursorItem::Gap { skipped: 1 }`
     }
 }
+# Ok(())
+# }
 ```
 
 With the `fs` feature the loop is `FsRecorder::poll(now, now_wall)`, which
