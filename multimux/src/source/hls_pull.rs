@@ -173,7 +173,6 @@ mod tests {
     use crate::testutil::MockAuthScheme;
     use broadcast_auth::Credentials;
     use broadcast_hls::{MediaPlaylist, MediaSegment};
-    use broadcast_net::timeouts::Timeouts;
     use isobmff::{AVCConfigurationBox, AVCDecoderConfigurationRecord, AvcPps, AvcSps};
     use media_plane::ingress::{HandshakePolicy, ProgramId};
     use media_plane::trunk::{SampleCursorItem, TrunkConfig};
@@ -1285,8 +1284,8 @@ mod tests {
         .await;
         let wrong_creds = url.replacen("http://", &format!("http://{AUTH_USER}:wrongpass@"), 1);
         let route = HlsPullRoute::new("pulled-wrong", wrong_creds).with_timeouts(
-            broadcast_net::timeouts::Timeouts::default()
-                .with_connect(Timeouts::default().connect)
+            crate::source::default_timeouts()
+                .with_connect(crate::source::default_timeouts().connect)
                 .with_read_idle(Duration::from_secs(2)),
         );
         // HANG GUARD (issue #826): backstop around `drain_via_run_hls_pull`
@@ -1321,8 +1320,8 @@ mod tests {
 
         let route = HlsPullRoute::new("stalled", format!("http://{addr}/media.m3u8"))
             .with_timeouts(
-                broadcast_net::timeouts::Timeouts::default()
-                    .with_connect(Timeouts::default().connect)
+                crate::source::default_timeouts()
+                    .with_connect(crate::source::default_timeouts().connect)
                     .with_read_idle(Duration::from_secs(2)),
             );
         let route_handle = std::sync::Arc::new(crate::route::RouteHandle::new(

@@ -13,7 +13,6 @@ use broadcast_client::{
     Config, Error, ErrorKind, Event, Session, SourceKind, SrtEncryption, SrtEntropySeed,
     SrtKeyLength, Status,
 };
-use broadcast_net::timeouts::Timeouts;
 
 use std::time::Duration;
 
@@ -567,11 +566,15 @@ fn bad_srt_settings_are_typed_errors() {
         |f: fn(&mut Config)| Session::open(Url::parse(URL).unwrap(), cfg(f), stamp(0)).unwrap_err();
     for (err, field) in [
         (
-            open(|c| c.srt.timeouts = Timeouts::default().with_handshake(Duration::ZERO)),
+            open(|c| {
+                c.srt.timeouts = test_harness::client::timeouts().with_handshake(Duration::ZERO)
+            }),
             "srt.timeouts.handshake",
         ),
         (
-            open(|c| c.srt.timeouts = Timeouts::default().with_read_idle(Duration::ZERO)),
+            open(|c| {
+                c.srt.timeouts = test_harness::client::timeouts().with_read_idle(Duration::ZERO)
+            }),
             "srt.timeouts.read_idle",
         ),
         (
@@ -727,7 +730,7 @@ fn the_handshake_budget_is_the_configured_timeout_not_the_retransmit_count() {
     let mut sim = SrtSim::open(
         URL,
         cfg(|c| {
-            c.srt.timeouts = Timeouts::default()
+            c.srt.timeouts = test_harness::client::timeouts()
                 .with_handshake(Duration::from_secs(1))
                 .with_read_idle(Duration::from_secs(5))
         }),

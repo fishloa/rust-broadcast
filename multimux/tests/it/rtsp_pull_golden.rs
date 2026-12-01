@@ -154,7 +154,7 @@ async fn rtsp_pull_golden() {
         });
 
         let route = RtspRoute::new("golden", format!("rtsp://{addr}/test")).with_timeouts(
-            broadcast_net::timeouts::Timeouts::default()
+            multimux::source::default_timeouts()
                 .with_connect(TEST_TIMEOUT)
                 .with_read_idle(TEST_TIMEOUT),
         );

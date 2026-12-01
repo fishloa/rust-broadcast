@@ -1018,7 +1018,7 @@ mod tests {
         let mut config = crate::client_defaults::config().into_relay();
         config.kind = broadcast_client::SourceKind::Udp;
         config.udp.reorder_packets = 0;
-        let labels = SessionLabels::new("ts/udp", broadcast_net::timeouts::Timeouts::default());
+        let labels = SessionLabels::new("ts/udp", crate::source::default_timeouts());
         let route_handle = std::sync::Arc::new(crate::route::RouteHandle::new(
             RouteConfig::default()
                 .with_target_duration(std::time::Duration::from_secs(1))
@@ -1051,7 +1051,7 @@ mod tests {
         use transmux::TrackId;
 
         let ring = |n: usize| std::num::NonZeroUsize::new(n).expect("non-zero ring");
-        let labels = SessionLabels::new("ts/http", broadcast_net::timeouts::Timeouts::default());
+        let labels = SessionLabels::new("ts/http", crate::source::default_timeouts());
         let route_handle = std::sync::Arc::new(crate::route::RouteHandle::new(
             RouteConfig::default()
                 .with_target_duration(std::time::Duration::from_secs(1))
@@ -1232,7 +1232,7 @@ mod tests {
     }
 
     fn open_step(retries: bool) -> SessionStep {
-        let mut labels = SessionLabels::new("test", broadcast_net::timeouts::Timeouts::default());
+        let mut labels = SessionLabels::new("test", crate::source::default_timeouts());
         if retries {
             labels = labels.session_retries();
         }
@@ -1525,7 +1525,7 @@ mod tests {
             "udp://127.0.0.1:58000",
             config,
             None,
-            SessionLabels::new("udp", broadcast_net::timeouts::Timeouts::default()),
+            SessionLabels::new("udp", crate::source::default_timeouts()),
             test_route(),
             false,
         )

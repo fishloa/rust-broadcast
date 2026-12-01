@@ -157,7 +157,7 @@ impl SrtRoute {
             remote: None,
             stream_id: None,
             latency: None,
-            timeouts: Timeouts::default(),
+            timeouts: crate::source::default_timeouts(),
             max_pes_unit_bytes: None,
             live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
             listener: OnceCell::new(),
@@ -172,7 +172,7 @@ impl SrtRoute {
             remote: Some(remote.into()),
             stream_id: None,
             latency: None,
-            timeouts: Timeouts::default(),
+            timeouts: crate::source::default_timeouts(),
             max_pes_unit_bytes: None,
             live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
             listener: OnceCell::new(),
@@ -414,7 +414,7 @@ pub async fn drive_socket(
         driver,
         route_handle,
         tokio_util::sync::CancellationToken::new(),
-        broadcast_net::timeouts::Timeouts::default()
+        crate::source::default_timeouts()
             .with_connect(read_timeout)
             .with_read_idle(read_timeout),
         &mut sink,
@@ -550,8 +550,8 @@ mod tests {
         // sending, the drive loop would otherwise wait the full default
         // 30 s read timeout before returning.
         let route = SrtRoute::new_listener("cam-srt", "127.0.0.1:0").with_timeouts(
-            broadcast_net::timeouts::Timeouts::default()
-                .with_connect(Timeouts::default().connect)
+            crate::source::default_timeouts()
+                .with_connect(crate::source::default_timeouts().connect)
                 .with_read_idle(Duration::from_secs(2)),
         );
         let addr = route.bound_addr().await.expect("bind the SRT listener");
@@ -639,8 +639,8 @@ mod tests {
         const READ_IDLE: Duration = Duration::from_secs(2);
         crate::prometheus::install();
         let route = SrtRoute::new_listener(ROUTE, "127.0.0.1:0").with_timeouts(
-            broadcast_net::timeouts::Timeouts::default()
-                .with_connect(Timeouts::default().connect)
+            crate::source::default_timeouts()
+                .with_connect(crate::source::default_timeouts().connect)
                 .with_read_idle(READ_IDLE),
         );
         let addr = route.bound_addr().await.expect("bind the SRT listener");
@@ -742,7 +742,7 @@ mod tests {
         });
 
         let route = SrtRoute::new_caller("cam-srt-caller", bound_addr.to_string()).with_timeouts(
-            broadcast_net::timeouts::Timeouts::default()
+            crate::source::default_timeouts()
                 .with_connect(Duration::from_secs(5))
                 .with_read_idle(Duration::from_millis(300)),
         );
@@ -809,7 +809,7 @@ mod tests {
         let route = SrtRoute::new_caller("cam-srt-low-latency", bound_addr.to_string())
             .with_latency(Some(Duration::from_millis(u64::from(LOW_LATENCY_MS))))
             .with_timeouts(
-                broadcast_net::timeouts::Timeouts::default()
+                crate::source::default_timeouts()
                     .with_connect(Duration::from_secs(5))
                     .with_read_idle(Duration::from_millis(300)),
             );
@@ -871,7 +871,7 @@ mod tests {
         });
 
         let route = SrtRoute::new_caller("cam-srt-idle", bound_addr.to_string()).with_timeouts(
-            broadcast_net::timeouts::Timeouts::default()
+            crate::source::default_timeouts()
                 .with_connect(Duration::from_secs(5))
                 .with_read_idle(READ_TIMEOUT),
         );
@@ -921,7 +921,7 @@ mod tests {
         let addr = blackhole.local_addr().expect("local addr");
 
         let route = SrtRoute::new_caller("cam-srt-dead", addr.to_string()).with_timeouts(
-            broadcast_net::timeouts::Timeouts::default()
+            crate::source::default_timeouts()
                 .with_connect(CONNECT_TIMEOUT)
                 .with_handshake(CONNECT_TIMEOUT)
                 .with_read_idle(Duration::from_secs(30)),
@@ -1103,7 +1103,7 @@ mod tests {
             drop(sock);
         });
         let route = SrtRoute::new_caller("cam", addr.to_string()).with_timeouts(
-            broadcast_net::timeouts::Timeouts::default()
+            crate::source::default_timeouts()
                 .with_connect(Duration::from_secs(2))
                 .with_read_idle(Duration::from_secs(2)),
         );

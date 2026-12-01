@@ -852,7 +852,7 @@ mod tests {
     use crate::config::ReconnectPolicy;
 
     fn policy(max_attempts: Option<std::num::NonZeroU32>) -> ReconnectPolicy {
-        let mut policy = ReconnectPolicy::default();
+        let mut policy = crate::config::default_push_reconnect();
         if let Some(max) = max_attempts {
             policy = policy.with_max_attempts(max);
         }

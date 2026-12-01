@@ -883,7 +883,7 @@ async fn the_highest_bandwidth_representation_plays_not_the_first_listed() {
 async fn a_missing_mpd_fails_the_attempt() {
     let origin = serve_files(fixture(""), None, None, false).await;
     let route = route(origin.url("does-not-exist.mpd")).with_timeouts(
-        broadcast_net::timeouts::Timeouts::default()
+        crate::source::default_timeouts()
             .with_connect(Duration::from_secs(5))
             .with_read_idle(Duration::from_millis(150)),
     );
@@ -900,7 +900,7 @@ async fn a_missing_mpd_fails_the_attempt() {
 async fn a_server_that_stalls_on_a_segment_fails_the_attempt() {
     let origin = serve_files(fixture(""), None, Some("chunk-stream0-00001.m4s"), false).await;
     let route = route(origin.url("manifest.mpd")).with_timeouts(
-        broadcast_net::timeouts::Timeouts::default()
+        crate::source::default_timeouts()
             .with_connect(Duration::from_secs(5))
             .with_read_idle(Duration::from_millis(150)),
     );

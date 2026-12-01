@@ -19,9 +19,8 @@ const MSG_COMMAND_AMF0: rtmp_runtime::message::MessageTypeId =
 
 /// The write bound is the `write` field of the config's `timeouts`.
 fn config_with_write_bound() -> RtmpTransportConfig {
-    RtmpTransportConfig::default().with_timeouts(
-        broadcast_net::timeouts::Timeouts::default().with_write(Duration::from_millis(300)),
-    )
+    RtmpTransportConfig::default()
+        .with_timeouts(multimux::source::default_timeouts().with_write(Duration::from_millis(300)))
 }
 
 /// What the scripted peer does once the client's `publish` was accepted.

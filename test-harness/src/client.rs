@@ -318,6 +318,15 @@ pub fn udp_config() -> UdpConfig {
     )
 }
 
+pub fn timeouts() -> Timeouts {
+    Timeouts::new(
+        Duration::from_secs(10),
+        Duration::from_secs(10),
+        Duration::from_secs(30),
+        Duration::from_secs(10),
+    )
+}
+
 pub fn srt_caller_config() -> SrtCallerConfig {
     SrtCallerConfig::new(broadcast_client::bounds::SrtTimings {
         latency: DEFAULT_LATENCY,

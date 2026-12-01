@@ -37,7 +37,7 @@ impl PullTarget {
         Self {
             name: name.into(),
             url: url.into(),
-            timeouts: Timeouts::default(),
+            timeouts: crate::source::default_timeouts(),
             auth: None,
             max_pes_unit_bytes: None,
             damage_policy: broadcast_core::damage::DamagePolicy::new(),

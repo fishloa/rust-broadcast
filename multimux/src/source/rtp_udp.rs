@@ -58,7 +58,7 @@ impl RtpUdpRoute {
             addr: addr.into(),
             sdp: sdp.into(),
             socket: broadcast_net::net::UdpOptions::default(),
-            timeouts: Timeouts::default(),
+            timeouts: crate::source::default_timeouts(),
             live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
             prebound: std::sync::Arc::new(parking_lot::Mutex::new(None)),
         }
@@ -77,7 +77,7 @@ impl RtpUdpRoute {
             addr,
             sdp: sdp.into(),
             socket: broadcast_net::net::UdpOptions::default(),
-            timeouts: Timeouts::default(),
+            timeouts: crate::source::default_timeouts(),
             live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
             prebound: std::sync::Arc::new(parking_lot::Mutex::new(Some(socket))),
         }
@@ -333,7 +333,7 @@ mod tests {
         const READ_TIMEOUT: Duration = Duration::from_millis(300);
         let socket = UdpSocket::bind("127.0.0.1:0").await.expect("bind");
         let route = RtpUdpRoute::with_socket("cam-udp", sdp_body(), socket).with_timeouts(
-            broadcast_net::timeouts::Timeouts::default()
+            crate::source::default_timeouts()
                 .with_connect(Duration::from_secs(5))
                 .with_read_idle(READ_TIMEOUT),
         );

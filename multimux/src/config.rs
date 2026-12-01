@@ -596,6 +596,16 @@ broadcast_core::impl_spec_display!(PushFormat);
 /// supervisor).
 pub use broadcast_net::backoff::ReconnectPolicy;
 
+const DEFAULT_PUSH_BACKOFF_INITIAL: Duration = Duration::from_secs(1);
+const DEFAULT_PUSH_BACKOFF_CAP: Duration = Duration::from_secs(30);
+
+/// The reconnect policy a push output uses when its route names none: delays
+/// doubling from 1 s up to a 30 s cap, retried for ever.
+#[must_use]
+pub fn default_push_reconnect() -> ReconnectPolicy {
+    ReconnectPolicy::doubling(DEFAULT_PUSH_BACKOFF_INITIAL, DEFAULT_PUSH_BACKOFF_CAP)
+}
+
 /// Validate a push output's [`ReconnectPolicy`] (audit run 7, W19): a zero step
 /// reconnects with no delay — a storm against the destination. Named separate
 /// from the policy itself because it belongs to the [`Config`] validation pass,
@@ -4394,14 +4404,14 @@ mod tests {
             );
         }
         // A sane policy passes.
-        route_with(ReconnectPolicy::default()).validate().unwrap();
+        route_with(default_push_reconnect()).validate().unwrap();
 
         // A zero and an overflowing timeout are both rejected (a `Duration`
         // cannot be NaN or negative, so only these remain reachable).
         for bad in [Duration::ZERO, Duration::MAX] {
             let cfg = Config {
                 ingest_read_timeout: bad,
-                ..route_with(ReconnectPolicy::default())
+                ..route_with(default_push_reconnect())
             };
             assert!(
                 cfg.validate().is_err(),

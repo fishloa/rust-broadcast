@@ -198,7 +198,8 @@ fn a_clone_reseeds_and_fresh_schedules_do_not_share_a_sequence() {
 #[test]
 fn a_push_destination_that_connects_then_drops_hits_max_attempts() {
     let mut engine = ReconnectEngine::new(
-        ReconnectPolicy::default().with_max_attempts(std::num::NonZeroU32::new(3).unwrap()),
+        multimux::config::default_push_reconnect()
+            .with_max_attempts(std::num::NonZeroU32::new(3).unwrap()),
     );
     for _ in 0..10 {
         engine.on_connect();
@@ -212,7 +213,7 @@ fn a_push_destination_that_connects_then_drops_hits_max_attempts() {
 
 #[test]
 fn a_push_destination_that_connects_then_drops_is_backed_off_progressively() {
-    let mut engine = ReconnectEngine::new(ReconnectPolicy::default());
+    let mut engine = ReconnectEngine::new(multimux::config::default_push_reconnect());
     for _ in 0..6 {
         engine.on_connect();
         engine.on_disconnect();

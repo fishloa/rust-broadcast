@@ -1910,6 +1910,13 @@ mod tests {
     use std::collections::VecDeque;
     use transmux::pipeline::{CodecConfig, DataCarriage, DataIdentity};
 
+    fn test_reconnect_policy() -> ReconnectPolicy {
+        ReconnectPolicy::doubling(
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(30),
+        )
+    }
+
     /// `NonZeroUsize` from a literal capacity — see `trunk`'s identical test
     /// helper.
     fn nz(n: usize) -> std::num::NonZeroUsize {
@@ -3234,7 +3241,7 @@ mod tests {
         };
         let mut supervisor = DialSupervisor::new(
             dialer,
-            ReconnectPolicy::default().with_max_attempts(std::num::NonZeroU32::MIN),
+            test_reconnect_policy().with_max_attempts(std::num::NonZeroU32::MIN),
         );
         assert!(matches!(
             supervisor.try_dial(trunk_config(), handshake(), max_programs()),
@@ -3252,7 +3259,7 @@ mod tests {
         };
         let mut supervisor = DialSupervisor::new(
             dialer,
-            ReconnectPolicy::default().with_max_attempts(std::num::NonZeroU32::new(3).unwrap()),
+            test_reconnect_policy().with_max_attempts(std::num::NonZeroU32::new(3).unwrap()),
         );
 
         assert!(matches!(
@@ -3297,7 +3304,7 @@ mod tests {
         };
         let mut supervisor = DialSupervisor::new(
             dialer,
-            ReconnectPolicy::default().with_max_attempts(std::num::NonZeroU32::new(2).unwrap()),
+            test_reconnect_policy().with_max_attempts(std::num::NonZeroU32::new(2).unwrap()),
         );
 
         // First attempt succeeds immediately (the scripted dialer's one

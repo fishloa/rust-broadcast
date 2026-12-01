@@ -492,7 +492,7 @@ mod tests {
     }
 
     fn timeouts(read: Duration) -> broadcast_net::timeouts::Timeouts {
-        broadcast_net::timeouts::Timeouts::default()
+        crate::source::default_timeouts()
             .with_connect(Duration::from_secs(5))
             .with_read_idle(read)
     }

@@ -618,23 +618,6 @@ impl ReconnectPolicy {
     }
 }
 
-/// Default reconnect-backoff schedule: 1 s, 2 s, 4 s, 8 s, 16 s.
-const DEFAULT_BACKOFF_STEPS_SECS: [u64; 5] = [1, 2, 4, 8, 16];
-/// Default reconnect-backoff cap.
-const DEFAULT_BACKOFF_CAP_SECS: u64 = 30;
-
-impl Default for ReconnectPolicy {
-    fn default() -> Self {
-        Self::new(BackoffSteps {
-            steps: DEFAULT_BACKOFF_STEPS_SECS
-                .iter()
-                .map(|secs| Duration::from_secs(*secs))
-                .collect(),
-            cap: Duration::from_secs(DEFAULT_BACKOFF_CAP_SECS),
-        })
-    }
-}
-
 impl Clone for RetrySchedule {
     /// A clone with a *fresh* seed, never a duplicate jitter sequence.
     fn clone(&self) -> Self {

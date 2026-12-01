@@ -87,7 +87,7 @@ async fn serve_fixture(fixture: &str) -> (String, tokio::task::JoinHandle<()>) {
 async fn sample_trace(fixture: &str) -> String {
     let (url, server) = serve_fixture(fixture).await;
     let route = SmoothPullRoute::new("golden", url).with_timeouts(
-        broadcast_net::timeouts::Timeouts::default()
+        crate::source::default_timeouts()
             .with_connect(READ_TIMEOUT)
             .with_read_idle(READ_TIMEOUT),
     );

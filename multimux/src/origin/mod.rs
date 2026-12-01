@@ -624,7 +624,7 @@ pub async fn serve_hyper_util_with_task_gauge(
         listener,
         app,
         token,
-        broadcast_net::timeouts::Timeouts::default()
+        crate::source::default_timeouts()
             .with_read_idle(header_read)
             .with_write(drain),
         max_connections,
@@ -668,7 +668,7 @@ where
         listener,
         app,
         token,
-        broadcast_net::timeouts::Timeouts::default()
+        crate::source::default_timeouts()
             .with_read_idle(header_read)
             .with_write(drain),
         max_connections,
@@ -1708,7 +1708,9 @@ fn spawn_push_outputs(
             } => {
                 let url = url.clone();
                 let format = format.unwrap_or(crate::config::PushFormat::Ts);
-                let reconnect = reconnect.clone().unwrap_or_default();
+                let reconnect = reconnect
+                    .clone()
+                    .unwrap_or_else(crate::config::default_push_reconnect);
                 handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
                     let (url, reconnect) = (url.clone(), reconnect.clone());
                     async move {
@@ -1728,7 +1730,9 @@ fn spawn_push_outputs(
             } => {
                 let url = url.clone();
                 let format = format.unwrap_or(crate::config::PushFormat::Ts);
-                let reconnect = reconnect.clone().unwrap_or_default();
+                let reconnect = reconnect
+                    .clone()
+                    .unwrap_or_else(crate::config::default_push_reconnect);
                 handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
                     let (url, reconnect) = (url.clone(), reconnect.clone());
                     async move {
@@ -1753,7 +1757,9 @@ fn spawn_push_outputs(
             } => {
                 let url = url.clone();
                 let format = format.unwrap_or(crate::config::PushFormat::Ts);
-                let reconnect = reconnect.clone().unwrap_or_default();
+                let reconnect = reconnect
+                    .clone()
+                    .unwrap_or_else(crate::config::default_push_reconnect);
                 handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
                     let (url, reconnect) = (url.clone(), reconnect.clone());
                     async move {

@@ -14,7 +14,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
 const URI: &str = "rtsp://h/s";
 
 fn short() -> Timeouts {
-    Timeouts::default()
+    test_timeouts()
         .with_read_idle(Duration::from_secs(5))
         .with_write(Duration::from_secs(5))
 }
@@ -51,7 +51,7 @@ async fn a_keepalive_wake_does_not_extend_the_read_idle_deadline() {
         crate::support::io_config()
             .with_session(crate::support::session())
             .with_timeouts(
-                Timeouts::default()
+                test_timeouts()
                     .with_read_idle(Duration::from_secs(20))
                     .with_write(Duration::from_secs(5)),
             ),
@@ -142,6 +142,15 @@ async fn a_response_dripped_one_byte_at_a_time_still_times_out_as_a_whole() {
 
 use rtsp_runtime::AsyncRtspServer;
 
+fn test_timeouts() -> broadcast_net::timeouts::Timeouts {
+    broadcast_net::timeouts::Timeouts::new(
+        core::time::Duration::from_secs(10),
+        core::time::Duration::from_secs(10),
+        core::time::Duration::from_secs(30),
+        core::time::Duration::from_secs(10),
+    )
+}
+
 fn server_over(
     io: tokio::io::DuplexStream,
     t: Timeouts,
@@ -155,7 +164,7 @@ async fn an_idle_connection_that_never_sends_a_request_times_out_at_handshake() 
     let (_client_io, server_io) = duplex(4096);
     let mut s = server_over(
         server_io,
-        Timeouts::default().with_handshake(Duration::from_secs(4)),
+        test_timeouts().with_handshake(Duration::from_secs(4)),
     );
     let err = s.next_request().await.expect_err("handshake deadline");
     assert!(
@@ -177,7 +186,7 @@ async fn slow_loris_request_dripped_a_byte_every_few_seconds_times_out() {
     });
     let mut s = server_over(
         server_io,
-        Timeouts::default().with_handshake(Duration::from_secs(10)),
+        test_timeouts().with_handshake(Duration::from_secs(10)),
     );
     let err = s
         .next_request()
@@ -192,7 +201,7 @@ async fn slow_loris_request_dripped_a_byte_every_few_seconds_times_out() {
 #[tokio::test(start_paused = true)]
 async fn a_header_block_that_never_terminates_is_rejected_at_the_head_cap() {
     let (mut client_io, server_io) = duplex(256 * 1024);
-    let mut s = server_over(server_io, Timeouts::default());
+    let mut s = server_over(server_io, test_timeouts());
     tokio::spawn(async move {
         let _ = client_io
             .write_all(b"OPTIONS rtsp://h/s RTSP/1.0\r\nX-Pad: ")
@@ -208,7 +217,7 @@ async fn a_header_block_that_never_terminates_is_rejected_at_the_head_cap() {
 #[tokio::test(start_paused = true)]
 async fn a_content_length_larger_than_the_message_cap_is_rejected_up_front() {
     let (mut client_io, server_io) = duplex(4096);
-    let mut s = server_over(server_io, Timeouts::default());
+    let mut s = server_over(server_io, test_timeouts());
     tokio::spawn(async move {
         let _ = client_io
             .write_all(
@@ -235,7 +244,7 @@ async fn recv_interleaved_sends_a_keepalive_before_the_session_expires() {
             crate::support::server_config()
                 .with_session_ids(SessionIdSource::counter(9))
                 .with_session_timeout(Duration::from_secs(20))
-                .with_timeouts(Timeouts::default().with_read_idle(Duration::from_secs(120))),
+                .with_timeouts(test_timeouts().with_read_idle(Duration::from_secs(120))),
         )
         .expect("a server over the duplex pipe");
         let mut n = 0;
@@ -254,7 +263,7 @@ async fn recv_interleaved_sends_a_keepalive_before_the_session_expires() {
         client_io,
         crate::support::io_config()
             .with_session(crate::support::session())
-            .with_timeouts(Timeouts::default().with_read_idle(Duration::from_secs(120))),
+            .with_timeouts(test_timeouts().with_read_idle(Duration::from_secs(120))),
     );
     c.setup(
         URI,
@@ -292,7 +301,7 @@ async fn keepalive_is_sent_while_interleaved_media_flows() {
             crate::support::server_config()
                 .with_session_ids(SessionIdSource::counter(9))
                 .with_session_timeout(Duration::from_secs(20))
-                .with_timeouts(Timeouts::default().with_read_idle(Duration::from_secs(120))),
+                .with_timeouts(test_timeouts().with_read_idle(Duration::from_secs(120))),
         )
         .expect("a server over the duplex pipe");
         let (mut n, mut tick) = (0, tokio::time::interval(Duration::from_secs(1)));
@@ -317,7 +326,7 @@ async fn keepalive_is_sent_while_interleaved_media_flows() {
         client_io,
         crate::support::io_config()
             .with_session(crate::support::session())
-            .with_timeouts(Timeouts::default().with_read_idle(Duration::from_secs(120))),
+            .with_timeouts(test_timeouts().with_read_idle(Duration::from_secs(120))),
     );
     c.setup(
         URI,
@@ -361,7 +370,7 @@ async fn a_cancelled_server_next_request_neither_loses_events_nor_duplicates_the
     assert!(expected.len() > 48, "response must not fit the pipe");
     let (mut client, server_io) = duplex(48);
     client.write_all(req).await.unwrap();
-    let mut s = server_over(server_io, Timeouts::default());
+    let mut s = server_over(server_io, test_timeouts());
     tokio::select! {
         biased;
         r = s.next_request() => panic!("must block on the write: {r:?}"),

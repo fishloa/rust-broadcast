@@ -118,9 +118,12 @@ fn with(kind: SourceKind, timeouts: Timeouts) -> Config {
 }
 
 fn timeouts(connect_ms: u64, read_ms: u64) -> Timeouts {
-    Timeouts::default()
-        .with_connect(Duration::from_millis(connect_ms))
-        .with_read_idle(Duration::from_millis(read_ms))
+    Timeouts::new(
+        Duration::from_millis(connect_ms),
+        Duration::from_secs(10),
+        Duration::from_millis(read_ms),
+        Duration::from_secs(10),
+    )
 }
 ```
 (`broadcast-client/tests/it/config_timeouts.rs`)

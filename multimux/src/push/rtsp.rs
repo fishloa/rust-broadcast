@@ -67,7 +67,7 @@ const SESSION_NAME: &str = "multimux push";
 const TEARDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Per-connection configuration for the RTSP push transport.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct RtspTransportConfig {
     /// Optional credentials for RTSP auth. Takes precedence over any
@@ -94,6 +94,17 @@ fn per_connection_wire() -> RtpWireState {
 /// golden pins both.
 #[cfg_attr(not(feature = "test-hooks"), doc(hidden))]
 pub type RtpWireState = transmux::rtp::RtpClockOrigin;
+
+impl Default for RtspTransportConfig {
+    fn default() -> Self {
+        Self {
+            credentials: None,
+            timeouts: crate::source::default_timeouts(),
+            #[cfg(feature = "test-hooks")]
+            test_wire: None,
+        }
+    }
+}
 
 /// Manual `Debug`: the username/password pair never renders (issue #1142).
 impl std::fmt::Debug for RtspTransportConfig {

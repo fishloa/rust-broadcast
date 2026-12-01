@@ -4,7 +4,6 @@
 
 use std::time::Duration;
 
-use broadcast_net::timeouts::Timeouts;
 use rtsp_runtime::client::ClientEvent;
 use rtsp_runtime::sdp::control_url;
 use rtsp_runtime::server::ServerEvent;
@@ -14,6 +13,15 @@ use rtsp_runtime::{
 use tokio::io::duplex;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+
+fn test_timeouts() -> broadcast_net::timeouts::Timeouts {
+    broadcast_net::timeouts::Timeouts::new(
+        core::time::Duration::from_secs(10),
+        core::time::Duration::from_secs(10),
+        core::time::Duration::from_secs(30),
+        core::time::Duration::from_secs(10),
+    )
+}
 
 /// The `Public` value a server that implements the keepalive advertises
 /// (RFC 2326 §12.28); without it the client keeps alive with `OPTIONS`.
@@ -114,7 +122,7 @@ async fn a_stalled_interleaved_send_times_out_at_the_write_bound() {
     // An 8-byte duplex pipe whose peer is kept alive but never drained: the
     // write blocks, and the `write` bound must fail it (paused virtual time).
     let (client_io, _server_io) = duplex(8);
-    let timeouts = Timeouts::default().with_write(Duration::from_secs(1));
+    let timeouts = test_timeouts().with_write(Duration::from_secs(1));
     let mut client = AsyncRtspClient::from_stream(
         client_io,
         crate::support::io_config()
@@ -221,7 +229,7 @@ async fn a_send_only_pusher_still_emits_a_get_parameter_keepalive() {
         client_io,
         crate::support::io_config()
             .with_session(crate::support::session())
-            .with_timeouts(Timeouts::default()),
+            .with_timeouts(test_timeouts()),
     );
 
     // Advertise `GET_PARAMETER`, so the keepalive below is that method.
@@ -308,7 +316,7 @@ async fn a_454_keepalive_response_is_surfaced_not_discarded() {
         client_io,
         crate::support::io_config()
             .with_session(crate::support::session())
-            .with_timeouts(Timeouts::default()),
+            .with_timeouts(test_timeouts()),
     );
 
     // Advertise `GET_PARAMETER`, so the keepalive below is that method.
@@ -480,7 +488,7 @@ async fn send_interleaved_never_parks_on_the_inbound_probe() {
         client_io,
         crate::support::io_config()
             .with_session(crate::support::session())
-            .with_timeouts(Timeouts::default()),
+            .with_timeouts(test_timeouts()),
     );
     let start = std::time::Instant::now();
     for _ in 0..FRAMES {

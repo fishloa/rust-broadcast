@@ -58,7 +58,7 @@ impl Default for RtmpTransportConfig {
         Self {
             app: "live".to_string(),
             stream_key: String::new(),
-            timeouts: broadcast_net::timeouts::Timeouts::default(),
+            timeouts: crate::source::default_timeouts(),
         }
     }
 }
@@ -202,7 +202,7 @@ impl PushTransport for RtmpTransport {
         // Every IO the adapter performs is bounded (SP6.1, defect 4):
         // connect/handshake and each write by `config.timeouts` (audit run 7, W17).
         let mut client = rtmp_runtime::io::AsyncRtmpClient::connect(
-            rtmp_runtime::io::RtmpClientConfig::new(target).with_timeouts(config.timeouts),
+            rtmp_runtime::io::RtmpClientConfig::new(target, config.timeouts),
         )
         .await
         .map_err(|e| RtmpPushError::Connect(e.into()))?;
@@ -418,7 +418,7 @@ mod tests {
         let cfg = RtmpTransportConfig {
             app: "live".to_string(),
             stream_key: "test".to_string(),
-            timeouts: broadcast_net::timeouts::Timeouts::default()
+            timeouts: crate::source::default_timeouts()
                 .with_connect(std::time::Duration::from_millis(200))
                 .with_handshake(std::time::Duration::from_millis(200)),
         };
