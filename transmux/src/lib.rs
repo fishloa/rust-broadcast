@@ -368,9 +368,7 @@ pub use smooth::{
     SMOOTH_DEFAULT_TIMESCALE, SMOOTH_TIMESCALE, SmoothCodec, SmoothOrigin, SmoothPackager,
     SmoothSegmenter, SmoothStreamType, resolve_codec, to_smooth_ticks,
 };
-pub use timeline::{
-    DEFAULT_JUMP_BACKWARD, DEFAULT_JUMP_FORWARD_SLACK, JumpDetector, TimelineJumpConfig,
-};
+pub use timeline::{JumpDetector, TimelineJumpConfig};
 // Note: `broadcast_smooth::StreamType` (the Smooth `StreamIndex@Type`) is not
 // re-exported at the crate root — it would collide with `mp4esds::StreamType`
 // (an unrelated ES descriptor field); reach it via `broadcast_smooth`.

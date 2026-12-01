@@ -148,6 +148,10 @@ pub struct SegmenterTargets {
     pub part_target: Duration,
     /// Segments the advertised window holds.
     pub window_segments_cap: std::num::NonZeroUsize,
+    /// What an IDR-only TS-HLS output does when the stream carries no IDR.
+    pub ts_idr_fallback: TsHlsIdrFallback,
+    /// Thresholds of the timeline-jump detector; `None` turns detection off.
+    pub timeline_jump: Option<transmux::TimelineJumpConfig>,
 }
 
 /// Configuration for one [`ProgramSegmenter`], replaceable on route reload:
@@ -165,6 +169,7 @@ pub struct SegmenterConfig {
     pub container: transmux::Container,
     pub ts_cut_policy: transmux::SegmentCutPolicy,
     pub ts_idr_fallback: TsHlsIdrFallback,
+    pub timeline_jump: Option<transmux::TimelineJumpConfig>,
     pub target_duration: Duration,
     pub part_target: Duration,
     pub window_segments_cap: std::num::NonZeroUsize,
@@ -184,7 +189,8 @@ impl SegmenterConfig {
         Self {
             container: transmux::Container::default(),
             ts_cut_policy: transmux::SegmentCutPolicy::default(),
-            ts_idr_fallback: TsHlsIdrFallback::default(),
+            ts_idr_fallback: targets.ts_idr_fallback,
+            timeline_jump: targets.timeline_jump,
             target_duration: targets.target_duration,
             part_target: targets.part_target,
             window_segments_cap: targets.window_segments_cap,
@@ -303,53 +309,48 @@ pub enum SegmenterEvent {
     Damage(broadcast_core::damage::Damage),
 }
 
-/// What an IDR-only TS-HLS output does when the stream carries no IDR picture
-/// (open-GOP H.264 with recovery-point SEI): serde values `"auto"` (default),
-/// `"never"` and `{"targets": N}`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-#[non_exhaustive]
-pub enum TsHlsIdrFallback {
-    /// Fall back after [`IDR_FALLBACK_TARGETS`] target durations, at least
-    /// [`IDR_FALLBACK_MIN`] (default).
-    #[default]
-    Auto,
-    /// Fall back after this many target durations.
-    Targets(u32),
-    /// Never fall back: wait for an IDR forever (the empty-playlist behaviour
-    /// of the strict policy), but still report the wait.
-    Never,
+/// How long an IDR-only TS-HLS output tolerates a stream with no IDR picture:
+/// `targets` target durations, never less than `floor`. The caller supplies
+/// both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IdrWaitBound {
+    /// Target durations to wait for the first IDR.
+    pub targets: u32,
+    /// Lower bound on the wait.
+    pub floor: Duration,
 }
 
-/// Target durations an `auto` [`TsHlsIdrFallback`] waits for the first IDR.
-pub const IDR_FALLBACK_TARGETS: u32 = 3;
-
-/// Floor on the `auto` [`TsHlsIdrFallback`] bound: a stream with an IDR every
-/// few seconds is not "IDR-less" merely because the target is short.
-pub const IDR_FALLBACK_MIN: std::time::Duration = std::time::Duration::from_secs(6);
+/// What an IDR-only TS-HLS output does when the stream carries no IDR picture
+/// (open-GOP H.264 with recovery-point SEI). The caller supplies every number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TsHlsIdrFallback {
+    /// Fall back to any random-access point once the wait passes the bound.
+    After(IdrWaitBound),
+    /// Never fall back: wait for an IDR forever (the empty-playlist behaviour
+    /// of the strict policy), but still report the wait once it passes the
+    /// bound.
+    Never(IdrWaitBound),
+}
 
 impl TsHlsIdrFallback {
     /// Whether the output falls back to any random-access point at the bound.
     pub fn falls_back(&self) -> bool {
-        !matches!(self, TsHlsIdrFallback::Never)
+        matches!(self, TsHlsIdrFallback::After(_))
     }
     /// How much IDR-less media the output tolerates before it reports (and,
-    /// unless the setting is `never`, falls back).
+    /// unless the setting is `Never`, falls back).
     pub fn bound(&self, target_duration: Duration) -> std::time::Duration {
-        match self {
-            TsHlsIdrFallback::Targets(n) => target_duration.saturating_mul(*n),
-            TsHlsIdrFallback::Auto | TsHlsIdrFallback::Never => target_duration
-                .saturating_mul(IDR_FALLBACK_TARGETS)
-                .max(IDR_FALLBACK_MIN),
-        }
+        let (TsHlsIdrFallback::After(bound) | TsHlsIdrFallback::Never(bound)) = self;
+        target_duration
+            .saturating_mul(bound.targets)
+            .max(bound.floor)
     }
-    /// The config token for this setting.
+    /// The setting's label.
     pub fn name(&self) -> &'static str {
         match self {
-            TsHlsIdrFallback::Auto => "auto",
-            TsHlsIdrFallback::Targets(_) => "targets",
-            TsHlsIdrFallback::Never => "never",
+            TsHlsIdrFallback::After(_) => "after",
+            TsHlsIdrFallback::Never(_) => "never",
         }
     }
 }
@@ -1193,7 +1194,7 @@ impl ProgramSegmenter {
             caption_scan_started: HashMap::new(),
             captions_scan_complete: false,
             part_target_published: None,
-            timeline: transmux::JumpDetector::new(Some(transmux::TimelineJumpConfig::default())),
+            timeline: transmux::JumpDetector::new(config.timeline_jump),
             ingest_origin: Instant::now(),
         };
         ps.timeline.on_tracks(&ps.published_tracks);
@@ -2280,11 +2281,26 @@ const TEST_PUMP_BATCH_ITEMS: usize = 512;
 const TEST_LEADER_DURATION_HISTORY: usize = 512;
 
 #[cfg(test)]
+fn test_idr_fallback() -> TsHlsIdrFallback {
+    TsHlsIdrFallback::After(IdrWaitBound {
+        targets: 3,
+        floor: Duration::from_secs(6),
+    })
+}
+
+#[cfg(test)]
+fn test_timeline_jump() -> transmux::TimelineJumpConfig {
+    transmux::TimelineJumpConfig::new(Duration::from_secs(1), Duration::from_secs(5))
+}
+
+#[cfg(test)]
 fn test_targets() -> SegmenterTargets {
     SegmenterTargets {
         target_duration: Duration::from_secs(1),
         part_target: Duration::from_millis(250),
         window_segments_cap: std::num::NonZeroUsize::new(8).expect("the test window is non-zero"),
+        ts_idr_fallback: test_idr_fallback(),
+        timeline_jump: Some(test_timeline_jump()),
     }
 }
 
@@ -2446,7 +2462,7 @@ mod segmenter_tests {
             caption_scan_started: HashMap::new(),
             captions_scan_complete: false,
             part_target_published: None,
-            timeline: transmux::JumpDetector::new(Some(transmux::TimelineJumpConfig::default())),
+            timeline: transmux::JumpDetector::new(Some(test_timeline_jump())),
             ingest_origin: Instant::now(),
         };
         ps.timeline.on_tracks(&ps.published_tracks);
@@ -3632,7 +3648,10 @@ mod segmenter_tests {
         let config = SegmenterConfig::new(test_limits(), test_targets())
             .with_container(Container::MpegTs)
             .with_ts_cut_policy(transmux::SegmentCutPolicy::IdrOnly)
-            .with_ts_idr_fallback(TsHlsIdrFallback::Targets(5))
+            .with_ts_idr_fallback(TsHlsIdrFallback::After(IdrWaitBound {
+                targets: 5,
+                floor: Duration::ZERO,
+            }))
             .with_target_duration(Duration::from_secs(4))
             .with_part_target(Duration::from_millis(600))
             .with_window_segments_cap(nz(3))
@@ -3647,7 +3666,13 @@ mod segmenter_tests {
 
         assert_eq!(config.container, Container::MpegTs);
         assert_eq!(config.ts_cut_policy, transmux::SegmentCutPolicy::IdrOnly);
-        assert_eq!(config.ts_idr_fallback, TsHlsIdrFallback::Targets(5));
+        assert_eq!(
+            config.ts_idr_fallback,
+            TsHlsIdrFallback::After(IdrWaitBound {
+                targets: 5,
+                floor: Duration::ZERO,
+            })
+        );
         assert_eq!(config.target_duration, Duration::from_secs(4));
         assert_eq!(config.part_target, Duration::from_millis(600));
         assert_eq!(config.window_segments_cap.get(), 3);
@@ -3743,39 +3768,37 @@ mod segmenter_tests {
 
     #[test]
     fn ts_hls_idr_fallback_labels_and_policy() {
-        assert!(TsHlsIdrFallback::Auto.falls_back());
-        assert!(TsHlsIdrFallback::Targets(7).falls_back());
-        assert!(!TsHlsIdrFallback::Never.falls_back());
+        let bound = |targets, floor_secs| IdrWaitBound {
+            targets,
+            floor: Duration::from_secs(floor_secs),
+        };
+        assert!(TsHlsIdrFallback::After(bound(3, 6)).falls_back());
+        assert!(!TsHlsIdrFallback::Never(bound(3, 6)).falls_back());
 
-        assert_eq!(TsHlsIdrFallback::Auto.name(), "auto");
-        assert_eq!(TsHlsIdrFallback::Targets(2).name(), "targets");
-        assert_eq!(TsHlsIdrFallback::Never.name(), "never");
+        assert_eq!(TsHlsIdrFallback::After(bound(3, 6)).name(), "after");
+        assert_eq!(TsHlsIdrFallback::Never(bound(3, 6)).name(), "never");
 
         assert_eq!(
-            TsHlsIdrFallback::Auto.bound(Duration::from_secs(1)),
+            TsHlsIdrFallback::After(bound(3, 6)).bound(Duration::from_secs(1)),
             Duration::from_secs(6),
-            "auto floors at 6 s"
+            "the floor wins under three short targets"
         );
         assert_eq!(
-            TsHlsIdrFallback::Auto.bound(Duration::from_secs(3)),
+            TsHlsIdrFallback::After(bound(3, 6)).bound(Duration::from_secs(3)),
             Duration::from_secs(9),
-            "auto is three target durations once past the floor"
+            "the targets win once past the floor"
         );
         assert_eq!(
-            TsHlsIdrFallback::Targets(2).bound(Duration::from_secs(3)),
+            TsHlsIdrFallback::After(bound(2, 0)).bound(Duration::from_secs(3)),
             Duration::from_secs(6),
-            "targets(n) is exactly n target durations, no floor"
+            "a zero floor leaves exactly n target durations"
         );
         assert_eq!(
-            TsHlsIdrFallback::Targets(5).bound(Duration::from_secs(1)),
-            Duration::from_secs(5)
-        );
-        assert_eq!(
-            TsHlsIdrFallback::Never.bound(Duration::from_secs(2)),
+            TsHlsIdrFallback::Never(bound(3, 6)).bound(Duration::from_secs(2)),
             Duration::from_secs(6)
         );
         assert_eq!(
-            TsHlsIdrFallback::Never.bound(Duration::from_secs(4)),
+            TsHlsIdrFallback::Never(bound(3, 6)).bound(Duration::from_secs(4)),
             Duration::from_secs(12)
         );
 
@@ -4594,7 +4617,10 @@ mod segmenter_tests {
             &ts_trunk,
             ts_config()
                 .with_ts_cut_policy(transmux::SegmentCutPolicy::IdrOnly)
-                .with_ts_idr_fallback(TsHlsIdrFallback::Never),
+                .with_ts_idr_fallback(TsHlsIdrFallback::Never(IdrWaitBound {
+                    targets: 3,
+                    floor: Duration::from_secs(6),
+                })),
         );
         ts_writer.publish(
             TrackId::new(1),
@@ -4724,7 +4750,10 @@ mod segmenter_tests {
             &never_trunk,
             ts_config()
                 .with_ts_cut_policy(transmux::SegmentCutPolicy::IdrOnly)
-                .with_ts_idr_fallback(TsHlsIdrFallback::Never),
+                .with_ts_idr_fallback(TsHlsIdrFallback::Never(IdrWaitBound {
+                    targets: 3,
+                    floor: Duration::from_secs(6),
+                })),
         );
         let mut events = Vec::new();
         never.idr_wait_ran_out(ProgramId(0), &mut events);

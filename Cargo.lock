@@ -2441,7 +2441,6 @@ dependencies = [
  "mpeg-ts",
  "parking_lot",
  "scte35-splice",
- "serde",
  "test-alloc",
  "test-fixtures",
  "test-harness",

@@ -1877,9 +1877,68 @@ impl DamagePolicyConfig {
     }
 }
 
-pub use media_plane::segmenter::program::{
-    IDR_FALLBACK_MIN, IDR_FALLBACK_TARGETS, TsHlsIdrFallback,
-};
+/// Target durations an `auto` [`TsHlsIdrFallback`] waits for the first IDR.
+pub const IDR_FALLBACK_TARGETS: u32 = 3;
+
+/// Floor on the `auto` [`TsHlsIdrFallback`] bound: a stream with an IDR every
+/// few seconds is not "IDR-less" merely because the target is short.
+pub const IDR_FALLBACK_MIN: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// What an IDR-only TS-HLS output does when the stream carries no IDR picture
+/// (open-GOP H.264 with recovery-point SEI): serde values `"auto"` (default),
+/// `"never"` and `{"targets": N}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum TsHlsIdrFallback {
+    /// Fall back after [`IDR_FALLBACK_TARGETS`] target durations, at least
+    /// [`IDR_FALLBACK_MIN`] (default).
+    #[default]
+    Auto,
+    /// Fall back after this many target durations.
+    Targets(u32),
+    /// Never fall back: wait for an IDR forever, but still report the wait.
+    Never,
+}
+
+impl TsHlsIdrFallback {
+    /// The label of the setting.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            TsHlsIdrFallback::Auto => "auto",
+            TsHlsIdrFallback::Targets(_) => "targets",
+            TsHlsIdrFallback::Never => "never",
+        }
+    }
+
+    /// How much IDR-less media the route tolerates before it reports (and,
+    /// unless the setting is `never`, falls back).
+    #[must_use]
+    pub fn bound(&self, target_duration: std::time::Duration) -> std::time::Duration {
+        self.for_segmenter().bound(target_duration)
+    }
+
+    /// The setting as the segmenter's own type.
+    #[must_use]
+    pub fn for_segmenter(self) -> media_plane::segmenter::program::TsHlsIdrFallback {
+        use media_plane::segmenter::program::{IdrWaitBound, TsHlsIdrFallback as Segmenter};
+        let auto = IdrWaitBound {
+            targets: IDR_FALLBACK_TARGETS,
+            floor: IDR_FALLBACK_MIN,
+        };
+        match self {
+            TsHlsIdrFallback::Auto => Segmenter::After(auto),
+            TsHlsIdrFallback::Targets(targets) => Segmenter::After(IdrWaitBound {
+                targets,
+                floor: std::time::Duration::ZERO,
+            }),
+            TsHlsIdrFallback::Never => Segmenter::Never(auto),
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(TsHlsIdrFallback);
 
 /// The `ts_hls` segment cut rule selected by [`Route::ts_hls_cut`]; the
 /// serde values are `"idr_only"` (default) and `"any_rap"`.
@@ -3481,20 +3540,16 @@ mod tests {
         );
     }
 
-    /// `ts_hls_idr_fallback` deserialises `media_plane`'s own type, so its
-    /// default and its bound are changed in that one place.
     #[test]
-    fn the_idr_fallback_is_media_planes_type_with_its_default_and_tokens() {
-        let parse = |value: &str| -> media_plane::segmenter::program::TsHlsIdrFallback {
-            serde_json::from_str(value).unwrap()
-        };
+    fn the_idr_fallback_default_and_tokens() {
+        let parse = |value: &str| -> TsHlsIdrFallback { serde_json::from_str(value).unwrap() };
         assert_eq!(parse("\"auto\""), TsHlsIdrFallback::default());
         assert_eq!(parse("\"never\""), TsHlsIdrFallback::Never);
         assert_eq!(parse("{\"targets\": 4}"), TsHlsIdrFallback::Targets(4));
         let target = Duration::from_secs(1);
         assert_eq!(
-            TsHlsIdrFallback::Auto.bound(target),
-            media_plane::segmenter::program::IDR_FALLBACK_MIN
+            TsHlsIdrFallback::Auto.for_segmenter().bound(target),
+            IDR_FALLBACK_MIN
         );
     }
 

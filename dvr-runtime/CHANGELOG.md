@@ -8,6 +8,8 @@ All notable changes to this crate are documented here. The format follows
 
 ### Breaking
 
+- `ProgrammeService::new(service_id, change_queue_cap, section_gate_capacity, resync)` takes the programme-change queue cap that `dvb_si::epg::PRESENT_CHANGE_QUEUE_CAP` used to fix at 16 (#4560).
+
 - `ArchiveConfig::new` takes `max_playlist_bytes` (the ceiling that rolls a period and bounds a read), `fs::CacheLimits::new` takes the `broadcast_hls::limits::Limits` a period playlist is read under, and `read::parse_period_playlist` takes those limits: `broadcast-hls` no longer holds a default (#4489).
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403).
 - `Fmp4Scan::new(file_len, max_fragments)` and `FsArchive::recover_spans(period, max_fragments)` take the fragment cap from the caller; `recover::DEFAULT_MAX_FRAGMENTS` and `Fmp4Scan::with_max_fragments` are deleted (#4489).

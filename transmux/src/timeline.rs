@@ -16,11 +16,6 @@ fn span_us(span: Duration) -> i128 {
     i128::try_from(span.as_micros()).unwrap_or(i128::MAX)
 }
 
-/// Default backward step that marks a new timeline.
-pub const DEFAULT_JUMP_BACKWARD: Duration = Duration::from_secs(1);
-/// Default slack added to the elapsed delivery time before a forward step marks a new timeline.
-pub const DEFAULT_JUMP_FORWARD_SLACK: Duration = Duration::from_secs(5);
-
 /// Thresholds of the timeline-jump detector, see `broadcast-client::Config::timeline_jump`.
 ///
 /// Between two consecutive kept samples of a track, with `step = pts - previous pts` converted
@@ -31,33 +26,21 @@ pub const DEFAULT_JUMP_FORWARD_SLACK: Duration = Duration::from_secs(5);
 #[non_exhaustive]
 pub struct TimelineJumpConfig {
     /// A backward step larger than this is a new timeline. B-frame reordering stays far below
-    /// the default.
+    /// a sensible value.
     pub backward: Duration,
     /// A forward step larger than the elapsed delivery time plus this is a new timeline.
     pub forward_slack: Duration,
 }
 
 impl TimelineJumpConfig {
-    /// Set the backward-jump threshold.
+    /// Thresholds from the caller: a backward step larger than `backward`, or a
+    /// forward step larger than the elapsed delivery time plus `forward_slack`,
+    /// marks a new timeline.
     #[must_use]
-    pub fn with_backward(mut self, backward: Duration) -> Self {
-        self.backward = backward;
-        self
-    }
-
-    /// Set the forward-slack threshold.
-    #[must_use]
-    pub fn with_forward_slack(mut self, forward_slack: Duration) -> Self {
-        self.forward_slack = forward_slack;
-        self
-    }
-}
-
-impl Default for TimelineJumpConfig {
-    fn default() -> Self {
+    pub const fn new(backward: Duration, forward_slack: Duration) -> Self {
         Self {
-            backward: DEFAULT_JUMP_BACKWARD,
-            forward_slack: DEFAULT_JUMP_FORWARD_SLACK,
+            backward,
+            forward_slack,
         }
     }
 }
@@ -284,6 +267,13 @@ impl JumpDetector {
 
 #[cfg(test)]
 mod tests {
+    fn test_jump() -> TimelineJumpConfig {
+        TimelineJumpConfig::new(
+            core::time::Duration::from_secs(1),
+            core::time::Duration::from_secs(5),
+        )
+    }
+
     use super::*;
     use crate::live_join::DropReason;
     use crate::live_join::LiveJoin;
@@ -347,7 +337,7 @@ mod tests {
     #[test]
     fn the_backward_threshold_is_exclusive_and_exact() {
         let f = fixture();
-        let mut d = detector(&f, TimelineJumpConfig::default());
+        let mut d = detector(&f, test_jump());
         assert!(!jump_after(&mut d, &f, T0, -VIDEO_TS, T0), "exactly -1 s");
         assert!(
             jump_after(&mut d, &f, T0, -VIDEO_TS - 1, T0),
@@ -359,7 +349,7 @@ mod tests {
     #[test]
     fn the_forward_threshold_is_elapsed_plus_slack_exclusive() {
         let f = fixture();
-        let mut d = detector(&f, TimelineJumpConfig::default());
+        let mut d = detector(&f, test_jump());
         let slack_ticks = 5 * VIDEO_TS;
         assert!(
             !jump_after(&mut d, &f, T0, slack_ticks, T0),
@@ -383,7 +373,7 @@ mod tests {
     #[test]
     fn a_dropped_sample_neither_triggers_nor_is_remembered() {
         let f = fixture();
-        let mut d = detector(&f, TimelineJumpConfig::default());
+        let mut d = detector(&f, test_jump());
         let id = f.video.track_id;
         d.record(id, &at(&f, 0), Some(JoinDecision::Keep), T0);
         let dropped = Some(JoinDecision::Drop(DropReason::BeforeRandomAccessPoint));
@@ -409,20 +399,21 @@ mod tests {
         let f = fixture();
         let audio = f.audio.track_id;
         let rate = i64::from(f.audio.timescale.get());
-        let mut with_video = detector(&f, TimelineJumpConfig::default());
+        let mut with_video = detector(&f, test_jump());
         with_video.record(audio, &at(&f, 0), None, T0);
         assert!(!with_video.is_jump(audio, &at(&f, 100 * rate), None, T0));
-        let mut only_audio = JumpDetector::new(Some(TimelineJumpConfig::default()));
+        let mut only_audio = JumpDetector::new(Some(test_jump()));
         only_audio.on_tracks(std::slice::from_ref(&f.audio));
         only_audio.record(audio, &at(&f, 0), None, T0);
         assert!(only_audio.is_jump(audio, &at(&f, 100 * rate), None, T0));
     }
 
     #[test]
-    fn the_builders_set_the_thresholds_they_are_given() {
-        let config = TimelineJumpConfig::default()
-            .with_backward(core::time::Duration::from_millis(250))
-            .with_forward_slack(core::time::Duration::from_secs(9));
+    fn the_constructor_sets_the_thresholds_it_is_given() {
+        let config = TimelineJumpConfig::new(
+            core::time::Duration::from_millis(250),
+            core::time::Duration::from_secs(9),
+        );
         assert_eq!(config.backward, core::time::Duration::from_millis(250));
         assert_eq!(config.forward_slack, core::time::Duration::from_secs(9));
 
@@ -437,7 +428,7 @@ mod tests {
     #[test]
     fn stale_tracks_are_screened_against_the_jumped_reference() {
         let f = fixture();
-        let mut d = detector(&f, TimelineJumpConfig::default());
+        let mut d = detector(&f, test_jump());
         let video = f.video.track_id;
         let audio = f.audio.track_id;
         let rate = i64::from(f.audio.timescale.get());
@@ -487,7 +478,7 @@ mod tests {
     #[test]
     fn clear_resets_the_detector() {
         let f = fixture();
-        let mut d = detector(&f, TimelineJumpConfig::default());
+        let mut d = detector(&f, test_jump());
         let video = f.video.track_id;
         d.record(video, &at(&f, 0), Some(JoinDecision::Keep), T0);
         d.note_reset();
@@ -507,7 +498,7 @@ mod tests {
     #[test]
     fn the_handled_latch_rearms_only_on_a_continued_track() {
         let f = fixture();
-        let mut d = detector(&f, TimelineJumpConfig::default());
+        let mut d = detector(&f, test_jump());
         let video = f.video.track_id;
         assert!(!d.already_handled());
         d.record(video, &at(&f, 0), Some(JoinDecision::Keep), T0);
@@ -530,7 +521,7 @@ mod tests {
         let first_id = f.audio.track_id;
         let second_id = second.track_id;
         let rate = i64::from(f.audio.timescale.get());
-        let mut d = JumpDetector::new(Some(TimelineJumpConfig::default()));
+        let mut d = JumpDetector::new(Some(test_jump()));
         d.on_tracks(&[f.audio.clone(), second]);
 
         d.record(first_id, &at(&f, 0), None, T0);
@@ -565,7 +556,7 @@ mod tests {
     #[test]
     fn a_non_zero_previous_pts_is_subtracted() {
         let f = fixture();
-        let mut d = detector(&f, TimelineJumpConfig::default());
+        let mut d = detector(&f, test_jump());
         let video = f.video.track_id;
         d.clear();
         d.record(video, &at(&f, 10 * VIDEO_TS), Some(JoinDecision::Keep), T0);

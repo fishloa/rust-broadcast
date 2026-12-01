@@ -4,6 +4,8 @@
 
 ### Breaking
 
+- `config::TsHlsIdrFallback` is multimux's own type again (same JSON: `"auto"`, `"never"`, `{"targets": N}`), mapped to `media-plane`'s `After`/`Never` with the unchanged numbers (3 targets, 6 s floor, held here as `IDR_FALLBACK_TARGETS`/`IDR_FALLBACK_MIN`); the segmenter and client timeline-jump thresholds (1 s back, 5 s forward slack) are held in `client_defaults::TIMELINE_JUMP`; `media-plane`'s `serde` feature is no longer enabled (#4560).
+
 - `DEFAULT_HLS_BOUNDS` carries `max_playlist_failures: HLS_PLAYLIST_RETRIES_FOREVER` (`u32::MAX`): a pulled live playlist is retried for as long as the source runs, as before (#4243).
 - `dvr.max_playlist_bytes` (default 4 MiB) is the DVR period-playlist ceiling that used to be `broadcast_hls`'s `MAX_PLAYLIST_BYTES`; an existing config file behaves as before. `client_defaults` gains `DEFAULT_HLS_LIMITS` and `DEFAULT_MPD_LIMITS` for the playlist and MPD parse bounds (#4489).
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). The application now holds the numbers `Timeouts::default()` and `ReconnectPolicy::default()` used to supply: `source::default_timeouts()` (10 s connect, 10 s handshake, 30 s read idle, 10 s write) and `config::default_push_reconnect()` (1 s doubling to a 30 s cap, retried for ever), so a config file behaves as before.

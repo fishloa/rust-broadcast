@@ -10,6 +10,13 @@ use broadcast_client::udp::UdpConfig;
 use broadcast_client::{Config, DashConfig, PlayoutConfig};
 use broadcast_net::backoff::BackoffSteps;
 use broadcast_net::timeouts::Timeouts;
+
+/// The timeline-jump thresholds every route's client and segmenter use: this
+/// server's bound, the values `transmux` used to impose (a backward step past
+/// 1 s, or a forward step past the elapsed delivery time plus 5 s, marks a new
+/// timeline).
+pub(crate) const TIMELINE_JUMP: broadcast_client::TimelineJumpConfig =
+    broadcast_client::TimelineJumpConfig::new(Duration::from_secs(1), Duration::from_secs(5));
 use transmux::{RtpStreamLimits, TsDemuxLimits};
 
 pub const DEFAULT_SRT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -460,7 +467,7 @@ pub fn config() -> Config {
             hls_bounds: DEFAULT_HLS_BOUNDS,
             isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
             rtsp_limits: DEFAULT_RTSP_LIMITS,
-            timeline_jump: Some(Default::default()),
+            timeline_jump: Some(TIMELINE_JUMP),
         },
         broadcast_client::bounds::SourceTuning {
             ts_http: ts_http_config(),
