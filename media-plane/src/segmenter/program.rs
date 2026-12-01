@@ -1993,7 +1993,7 @@ impl ProgramSegmenter {
             .next_timeline_ns
             .saturating_add(u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX));
         if !self.followers.is_empty() || !self.subtitle_followers.is_empty() {
-            self.leader_durations.insert(seq.value(), duration);
+            self.remember_leader_duration(seq.value(), duration);
         }
         self.publish_without_blocking(PendingPublish::Segment(SegmentEntry::new(
             Vec::new(),
@@ -2068,9 +2068,12 @@ impl ProgramSegmenter {
             return;
         }
         for segment in segments {
-            self.leader_durations
-                .insert(segment.segment_seq.value(), segment.duration);
+            self.remember_leader_duration(segment.segment_seq.value(), segment.duration);
         }
+    }
+
+    fn remember_leader_duration(&mut self, seq: u32, duration: Duration) {
+        self.leader_durations.insert(seq, duration);
         while self.leader_durations.len() > self.config.limits.leader_duration_history {
             self.leader_durations.pop_first();
         }
@@ -4961,6 +4964,36 @@ mod segmenter_tests {
             segmenter.leader_durations.get(&seq.value()),
             Some(&Duration::from_secs(1)),
             "a follower sizes its own gap from the leader's duration"
+        );
+    }
+
+    #[test]
+    fn repeated_gaps_keep_the_leader_duration_history_bounded() {
+        let (trunk, writer) = counted_trunk();
+        let (audio_trunk, _audio_writer) = counted_trunk();
+        writer.set_tracks(vec![
+            track_spec(TrackId::new(1)),
+            aac_track_spec(TrackId::new(2)),
+        ]);
+        let siblings = TestSiblings {
+            audio: Some(audio_trunk),
+            subtitle: None,
+        };
+        let config = fmp4_config().with_audio_rendition_sources(vec![
+            transmux::audio_profile::AudioTrackSelector::Index(0),
+        ]);
+        let (segmenter, _events) =
+            ProgramSegmenter::try_new_with_siblings(&trunk, config, &siblings);
+        let mut segmenter = segmenter.expect("segmenter");
+        let mut events = Vec::new();
+        for _ in 0..TEST_LEADER_DURATION_HISTORY * 2 {
+            segmenter.gap = None;
+            segmenter.enter_gap(ProgramId(0), &trunk, &mut events, &siblings);
+        }
+        assert_eq!(
+            segmenter.leader_durations.len(),
+            TEST_LEADER_DURATION_HISTORY,
+            "gap placeholders prune the history like segments do"
         );
     }
 
