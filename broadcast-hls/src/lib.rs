@@ -31,7 +31,7 @@ pub use daterange::{
 pub use error::{
     AttributeListError, ClientAttrNameError, CustomTagNameError, DateRangeError, Error, Result,
 };
-pub use lines::{ExtinfLine, PlaylistLines, PlaylistSignature};
+pub use lines::{DateRangeLine, ExtinfLine, PlaylistLines, PlaylistSignature};
 pub use options::ParseOptions;
 pub use seq::{MediaSequence, PartIndex};
 

@@ -292,14 +292,11 @@ fn validate_master_playlist(_pl: &broadcast_hls::MasterPlaylist, _report: &mut R
 // ---------------------------------------------------------------------------
 
 fn check_daterange_lines(text: &str, report: &mut Report) {
-    for (i, line) in text.lines().enumerate() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("#EXT-X-DATERANGE:")
-            && broadcast_hls::DateRange::parse_tag_line(trimmed).is_err()
-        {
+    for line in broadcast_hls::PlaylistLines::scan(text).daterange() {
+        if line.parse().is_err() {
             report.push(Finding::new(
                 Severity::Error,
-                Location::new(i + 1),
+                Location::new(line.line_no()),
                 "hls-malformed-daterange",
                 "Malformed #EXT-X-DATERANGE line — §4.4.5.1",
             ));

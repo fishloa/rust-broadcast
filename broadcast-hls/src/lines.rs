@@ -85,14 +85,38 @@ impl ExtinfLine {
     }
 }
 
-/// The `#EXTM3U`, `#EXT-X-TARGETDURATION` and `#EXTINF` lines of a playlist
-/// text.
+/// One `#EXT-X-DATERANGE` line: where it is, and its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DateRangeLine {
+    line_no: usize,
+    text: alloc::string::String,
+}
+
+impl DateRangeLine {
+    /// The 1-based line number.
+    #[must_use]
+    pub fn line_no(&self) -> usize {
+        self.line_no
+    }
+
+    /// Read the line as a typed tag.
+    ///
+    /// # Errors
+    /// As [`crate::DateRange::parse_tag_line`].
+    pub fn parse(&self) -> crate::Result<crate::DateRange> {
+        crate::DateRange::parse_tag_line(&self.text)
+    }
+}
+
+/// The `#EXTM3U`, `#EXT-X-TARGETDURATION`, `#EXTINF` and `#EXT-X-DATERANGE`
+/// lines of a playlist text.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaylistLines {
     extm3u_first: bool,
     target_duration_declared: bool,
     target_duration: Option<u64>,
     extinf: Vec<ExtinfLine>,
+    daterange: Vec<DateRangeLine>,
 }
 
 impl PlaylistLines {
@@ -106,11 +130,17 @@ impl PlaylistLines {
         let mut target_duration_declared = false;
         let mut target_duration = None;
         let mut extinf = Vec::new();
+        let mut daterange = Vec::new();
         for (index, line) in input.lines().enumerate() {
             let line = line.trim();
             if let Some(value) = line.strip_prefix(TARGET_DURATION_PREFIX) {
                 target_duration_declared = true;
                 target_duration = value.trim().parse().ok();
+            } else if line.starts_with(crate::daterange::TAG) {
+                daterange.push(DateRangeLine {
+                    line_no: index + 1,
+                    text: line.into(),
+                });
             } else if let Some(value) = line.strip_prefix(EXTINF_PREFIX) {
                 let duration = value.split(EXTINF_DURATION_END).next().unwrap_or_default();
                 extinf.push(ExtinfLine {
@@ -124,6 +154,7 @@ impl PlaylistLines {
             target_duration_declared,
             target_duration,
             extinf,
+            daterange,
         }
     }
 
@@ -150,5 +181,28 @@ impl PlaylistLines {
     #[must_use]
     pub fn extinf(&self) -> &[ExtinfLine] {
         &self.extinf
+    }
+
+    /// The `#EXT-X-DATERANGE` lines in order.
+    #[must_use]
+    pub fn daterange(&self) -> &[DateRangeLine] {
+        &self.daterange
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn daterange_lines_are_listed_with_their_line_numbers_and_parse_through_the_typed_tag() {
+        let text = "#EXTM3U\n#EXT-X-DATERANGE:ID=\"a\",START-DATE=\"2026-01-01T00:00:00Z\"\n  #EXT-X-DATERANGE:CLASS=\"x\"\n#EXT-X-ENDLIST\n";
+        let lines = PlaylistLines::scan(text);
+        let found: Vec<_> = lines
+            .daterange()
+            .iter()
+            .map(|l| (l.line_no(), l.parse().is_ok()))
+            .collect();
+        assert_eq!(found, vec![(2, true), (3, false)]);
     }
 }

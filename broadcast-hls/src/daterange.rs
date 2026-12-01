@@ -24,7 +24,7 @@ use crate::{
     render_attribute_list,
 };
 
-const TAG: &str = "#EXT-X-DATERANGE:";
+pub(crate) const TAG: &str = "#EXT-X-DATERANGE:";
 
 /// Milliseconds in one second.
 const MILLIS_PER_SEC: f64 = 1000.0;
