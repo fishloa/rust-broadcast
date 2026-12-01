@@ -60,7 +60,7 @@ fn canned_playlist() -> String {
             nz(4),
             7,
             16,
-            test_harness::isobmff_limits(),
+            isobmff_limits(),
             8,
         )
         .with_low_latency(Duration::from_millis(500)),
@@ -118,7 +118,7 @@ fn main() {
         TS_LIMITS,
         broadcast_hls::limits::Limits::default(),
         bounds(),
-        test_harness::isobmff_limits(),
+        isobmff_limits(),
     ));
 
     // The client always seeds a plain (non-blocking) GET first — it hasn't
@@ -194,5 +194,27 @@ fn bounds() -> hls_runtime::client::ClientBounds {
         max_reload_wait: core::time::Duration::from_secs(60),
         reload_divisor: NonZeroU32::new(2).expect("non-zero"),
         demux_feed_bytes: NonZeroUsize::new(64 * 1024).expect("non-zero"),
+    }
+}
+
+fn isobmff_limits() -> isobmff::Limits {
+    isobmff::Limits {
+        max_depth: 16,
+        max_moov_bytes: 1 << 20,
+        max_samples_per_track: 1 << 20,
+        max_sample_bytes: 1 << 20,
+        max_fragment_bytes: 1 << 20,
+        max_metadata_item_bytes: 1 << 20,
+        max_items: 1 << 12,
+        max_properties: 1 << 12,
+        max_references: 1 << 12,
+        max_fragment_samples: 1 << 20,
+        max_item_ranges: 1 << 12,
+        max_zero_width_trun_samples: 1 << 16,
+        max_remembered_indexes: 16,
+        max_carried_box_bytes: 0,
+        max_resync_scan_bytes: 1 << 20,
+        max_mdat_ranges_per_fragment: 1 << 10,
+        max_top_level_boxes: 1 << 16,
     }
 }

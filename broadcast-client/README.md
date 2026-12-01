@@ -507,15 +507,19 @@ Seeded cookies obey the same rules (over 4096 bytes dropped; `__Secure-`/`__Host
 
 ## Quick start
 
-```rust
+```rust,no_run
 use broadcast_client::{Config, Session};
 use broadcast_common::stage::Timestamp;
 use url::Url;
 
+// The library supplies no default `Config`: the host builds one, field by field, from its own
+// numbers (`multimux::client_defaults::config()` is a worked example).
+# fn host_config() -> Config { unimplemented!() }
+
 // One host clock for every source: monotonic microseconds from the host's own epoch.
 let now = Timestamp::from_micros(0);
 let mut session =
-    Session::open(Url::parse("http://example/live.ts").unwrap(), Config::default(), now).unwrap();
+    Session::open(Url::parse("http://example/live.ts").unwrap(), host_config(), now).unwrap();
 while let Some(action) = session.poll(now) {
     // host performs I/O based on `action`
     let _ = action;

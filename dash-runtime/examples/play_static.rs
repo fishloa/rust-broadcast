@@ -14,6 +14,8 @@
 //! cargo run -p dash-runtime --example play_static -- --mpd fixtures/dash/ondemand-sidx/ondemand.mpd --window 2
 //! ```
 
+mod support;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -66,7 +68,7 @@ struct Args {
 fn parse_args() -> Result<Args, String> {
     let mut args = Args {
         mpd: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(DEFAULT_MPD),
-        window: test_harness::dash::pull_limits().max_inflight_segments,
+        window: support::pull_limits().max_inflight_segments,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -120,13 +122,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|n| n.to_str())
         .ok_or("MPD file name is not UTF-8")?;
     let url = format!("{ORIGIN}/{}", utf8_percent_encode(name, NON_ALPHANUMERIC));
-    let mut config = test_harness::dash::pull_limits();
+    let mut config = support::pull_limits();
     config.max_inflight_segments = args.window;
     config.validate()?;
     let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
         Url::parse(&url).expect("URL"),
         core::num::NonZeroUsize::MAX,
-        test_harness::dash::dash_config(),
+        support::dash_config(),
         config,
     ));
 
