@@ -7,40 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- Feature `serde`: `segmenter::program::TsHlsIdrFallback` deserialises (`"auto"`, `"never"`, `{"targets": N}`); `IDR_FALLBACK_TARGETS` and `IDR_FALLBACK_MIN` are public, and `TsHlsIdrStatus` is documented and displays as its token. multimux uses these types directly (#4439).
-
 ### Breaking
 
 - `segmenter::program::SegmenterTargets` carries `ts_idr_fallback` and `timeline_jump` (an `Option<transmux::TimelineJumpConfig>`; `None` turns detection off): the segmenter no longer hard-wires `TimelineJumpConfig::default()` and the IDR fallback default. `TsHlsIdrFallback` is `After(IdrWaitBound)` / `Never(IdrWaitBound)` with the caller's `targets` and `floor`; `Auto`, `Targets`, `IDR_FALLBACK_TARGETS`, `IDR_FALLBACK_MIN`, `Default` and the `serde` feature (the enum was its only user) are gone (#4560).
 
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). `ReconnectPolicy::default()` is gone: pass `ReconnectPolicy::new` or `ReconnectPolicy::doubling`.
 - `SegmenterConfig::new` takes a `SegmenterTargets { target_duration, part_target, window_segments_cap }`; the 1 s, 250 ms and eight-segment starting values are gone. `TsSessionLimits` gains the required `read_bytes`, and `ts_session::MAX_TS_READ` is deleted. `ArchiveOverrun` no longer implements `Default`: the pinning cursor's overrun policy is always chosen. #4489
-
 - The remaining library-chosen bounds are the caller's (#4380): `TrunkLimits` gains `handover_log_capacity`, `track_change_log_capacity` and `stall_ingest_max_wait`; `SegmenterLimits` gains `leader_duration_history` (`audio::LEADER_DURATION_HISTORY` is deleted); `FileStreamLimits` gains `max_samples_per_drain` (`file_source::MAX_SAMPLES_PER_DRAIN` and `FILE_TIMED_RING` are deleted); `RetentionDriver::new` takes `max_cold_window` and `retention::MAX_COLD_WINDOW` is deleted.
-
 - `DialAttempt::Connected` carries a `Box<IngestDriver<S>>` (the larger `IngestConfig` made the variant oversize).
 - Every ring bound is the caller's (#4380): `TrunkConfig` has no `Default` and `TrunkConfig::new(TrunkLimits { .. })` takes six named capacities; `IngestConfig::new(handshake, trunk, max_programs)` takes the per-program trunk and the `max_programs` bound, and `DEFAULT_MAX_PROGRAMS` and `DEFAULT_WAITER_CAPACITY` are deleted; `segmenter::program::SegmenterLimits` carries `trunk: TrunkLimits`, the ring bounds a `SegmenterConfig` starts with. `multimux` holds today's numbers (64 timed, 16 sparse, 8 segment, 64 event, 64 part, 65,536 waiters, 64 programs).
-
 - `segmenter::program::SegmenterLimits` and `segmenter::audio::AudioFollowerLimits` carry `pending: transmux::segmenter::PendingLimits`, the un-cut sample and byte bound of every segmenter they build (#4379).
 - `segmenter::program::SegmenterConfig` no longer implements `Default`: `SegmenterConfig::new(SegmenterLimits)` takes the IDR-hold byte cap, the start-gate valve, the caption scan window, the pump batch size and the pending-publish bounds from the caller (`PUMP_BATCH_ITEMS` is gone). `AudioFollower::try_new` takes `AudioFollowerLimits` and `SubtitleFollower::try_new` takes `PublishQueueLimits`; `publish_queue::{PENDING_PUBLISH_QUEUE_CAP, PENDING_PUBLISH_MAX_WAIT}` are replaced by `PublishQueueLimits` and `drain_publish_queue` takes it. `file_source::probe_prefix` takes the caller's `max_prefix` (`PROBE_PREFIX_MAX` is gone) (#4380).
 - `ts_session`: `ProgramTracker::new` takes `HeldLimits` and `TsIngestSession::new` takes `TsSessionLimits` (demuxer bounds, `HeldLimits`, `silent_pid_settle`); `ProgramTracker` no longer implements `Default` and `MAX_HELD_SAMPLES`, `MAX_HELD_BYTES` and `SILENT_PID_SETTLE` are gone: the pre-programme hold and the silent-PID wait are the caller's (#4380).
 - The whole-file playout reference path is gone from `file_source` (`FileIngestSession`, `ParsedFile`, `ParsedTrack`, `PublishItem`, `probe_and_demux`, `demux_identified`): it holds every sample of a file in memory and only tests used it, so it moved to `test_harness::file_playout`. `file_source::{ADJACENT_PAIR_LEN, ticks_to_duration}` are public for it. The `bounded_input` guard bans the names in production source (#4353).
 - `file_stream::FileStreamLimits` no longer implements `Default` and the library holds none of its numbers (queued bytes, read-ahead, interleave skew, start window, PTS window, and the TS, PS, MP4 and Matroska bounds): every field is the caller's (#4380).
-
-
-### Fixed
-
-- The segmenter's leader duration history is pruned on the gap-placeholder path too, so repeated gaps cannot grow it past `SegmenterLimits::leader_duration_history`. #4489
-
-- A finished TS-HLS segment reaches the trunk as the segmenter's shared `Bytes` instead of a copy (#4363).
-- `ProgramSegmenter` reports the caption SEI structures it could not parse as `SegmenterEvent::Damage` with the sample, instead of the caption detector keeping them for the life of the stream (#4346).
+- `FileStreamLimits::new(mp4)` replaces `FileStreamLimits::default()`: the MP4 stage's `Mp4DemuxConfig` carries the caller's `isobmff::Limits` (#4377).
+- `TsIngestSession::new(limits)` takes the TS demux bounds (`transmux::TsDemuxLimits`); its `Default` and `with_max_pes_unit_bytes` are removed. `file_source::probe_and_demux` and `demux_identified` take them too, and `FileStreamLimits` gains `ts` (default: no PES ceiling, 4 MiB per PID, no total, 4 MiB unattributed: the values the demuxer used before) (#4378).
+- `FileStreamLimits::matroska` defaults to `MatroskaDemuxConfig::new(64 MiB)`, the bound on Blocks held behind a silent earlier track (#4339).
+- `FileStreamLimits` gains `ps: PsDemuxLimits`, the Program Stream bounds (`StreamingPsDemux` now takes them from its caller). Its default keeps the values the demuxer used before: a 1 MiB probe, 4096 samples or 256 MiB held per stream, a 64 MiB largest access unit (#4334).
+- `NalCodec`, `access_unit_is_idr` and `annexb_to_length_prefixed` now come from `broadcast-bitstream`, the new codec-bitstream layer below the muxing hub; the crate gains that dependency.
+- The wire-format contract types now come from `broadcast-core`.
+- `FileReaderError::FileTooLarge` is deleted: no container is read whole, so
+  nothing raised it. `FileReaderConfig::max_file_bytes` is gone from
+  `multimux`.
+- `file_source` owns its collected track shape: `ParsedFile::tracks` is now
+  `Vec<ParsedTrack>` (`spec` + `samples`) instead of `Vec<transmux::Track>`;
+  `transmux` no longer has a whole-track type.
+- `ts_session::test_support::mux_ts`, which took a whole `transmux::Media`, is
+  now test-only (`#[cfg(test)]`); `build_ts_bytes` feeds the TS muxer stage one
+  sample at a time, so the `test-support` feature no longer exposes a
+  whole-media mux helper.
+- The classic TS-HLS segmenter now speaks the muxer stage vocabulary:
+  `ProgramSegmenter` drives `transmux::StreamingTsHlsSegmenter` through
+  `Stage::feed(MuxInput::Sample)`/`Stage::poll` and normalises each
+  `SegmentOut` summary instead of the deleted `TsSegment` (#1024, Phase 4).
+- `FileStreamLimits` gained a required `mp4: transmux::mp4_demux::Mp4DemuxConfig` field and a required `matroska: transmux::matroska_demux::MatroskaDemuxConfig` field (each stage's caller policy: hostile-input caps and total length). A struct literal must now name them or spread `..FileStreamLimits::default()`. The read window stays unset by default.
 
 ### Added
 
+- Feature `serde`: `segmenter::program::TsHlsIdrFallback` deserialises (`"auto"`, `"never"`, `{"targets": N}`); `IDR_FALLBACK_TARGETS` and `IDR_FALLBACK_MIN` are public, and `TsHlsIdrStatus` is documented and displays as its token. multimux uses these types directly (#4439).
 - The WebVTT subtitle segmenter writes its document header and `X-TIMESTAMP-MAP` through `caption_convert::write_mapped_document` instead of formatting them itself; the output is unchanged.
-
 - `Trunk::last_closed_segment_end`: where the newest closed segment ends on
   the trunk's timeline, so a DVR recorder that starts late can place the
   backlog it drains at the right wall-clock time.
@@ -67,9 +73,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ParsedFile::damage` and the file session's publication of it: a reader's
   report is no longer discarded by the whole-file path, and reaches the host
   before the content it describes.
-
-### Added
-
 - `IngestDriver::take_damage` hands the host every `SessionEvent::Damage` the
   session published since the last call, in order and with the program its
   track belongs to, so a host can log or meter what an input lost instead of
@@ -78,50 +81,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   once per track as a dropped track rather than dropped in silence, and the
   streaming file session forwards the reader's own reports instead of
   discarding them.
-
-### Changed
-
-- `ProgramSegmenter` now records a source-clock break: the jump it already
-  detected for SCTE-35 attribution closes the open segment and marks the next
-  one discontinuous, so the served LL-HLS/TS-HLS playlists carry
-  `EXT-X-DISCONTINUITY` and the DASH MPDs open a new `Period`. It used to keep
-  the jump to itself, so a live viewer never learned the timeline broke.
-### Added
 - `SessionEvent::Damage` carries the one `broadcast_core::damage::Damage`
   report through ingest, with the program the damaged track belongs to when
   it is known. `IngestDriver::damage_report_count` (and the
   `ListenDriver` counterpart) counts how many a session produced, so a host
   can see how damaged an input is without holding every report.
-
-### Breaking
-
-- `FileStreamLimits::new(mp4)` replaces `FileStreamLimits::default()`: the MP4 stage's `Mp4DemuxConfig` carries the caller's `isobmff::Limits` (#4377).
-- `TsIngestSession::new(limits)` takes the TS demux bounds (`transmux::TsDemuxLimits`); its `Default` and `with_max_pes_unit_bytes` are removed. `file_source::probe_and_demux` and `demux_identified` take them too, and `FileStreamLimits` gains `ts` (default: no PES ceiling, 4 MiB per PID, no total, 4 MiB unattributed: the values the demuxer used before) (#4378).
-- `FileStreamLimits::matroska` defaults to `MatroskaDemuxConfig::new(64 MiB)`, the bound on Blocks held behind a silent earlier track (#4339).
-- `FileStreamLimits` gains `ps: PsDemuxLimits`, the Program Stream bounds (`StreamingPsDemux` now takes them from its caller). Its default keeps the values the demuxer used before: a 1 MiB probe, 4096 samples or 256 MiB held per stream, a 64 MiB largest access unit (#4334).
-- `NalCodec`, `access_unit_is_idr` and `annexb_to_length_prefixed` now come from `broadcast-bitstream`, the new codec-bitstream layer below the muxing hub; the crate gains that dependency.
-- The wire-format contract types now come from `broadcast-core`.
-
-- `FileReaderError::FileTooLarge` is deleted: no container is read whole, so
-  nothing raised it. `FileReaderConfig::max_file_bytes` is gone from
-  `multimux`.
-- `file_source` owns its collected track shape: `ParsedFile::tracks` is now
-  `Vec<ParsedTrack>` (`spec` + `samples`) instead of `Vec<transmux::Track>`;
-  `transmux` no longer has a whole-track type.
-
-- `ts_session::test_support::mux_ts`, which took a whole `transmux::Media`, is
-  now test-only (`#[cfg(test)]`); `build_ts_bytes` feeds the TS muxer stage one
-  sample at a time, so the `test-support` feature no longer exposes a
-  whole-media mux helper.
-- The classic TS-HLS segmenter now speaks the muxer stage vocabulary:
-  `ProgramSegmenter` drives `transmux::StreamingTsHlsSegmenter` through
-  `Stage::feed(MuxInput::Sample)`/`Stage::poll` and normalises each
-  `SegmentOut` summary instead of the deleted `TsSegment` (#1024, Phase 4).
-- `FileStreamLimits` gained a required `mp4: transmux::mp4_demux::Mp4DemuxConfig` field and a required `matroska: transmux::matroska_demux::MatroskaDemuxConfig` field (each stage's caller policy: hostile-input caps and total length). A struct literal must now name them or spread `..FileStreamLimits::default()`. The read window stays unset by default.
-
-
-### Added
-
 - `ts_session::TsIngestSession::with_max_pes_unit_bytes` carries a
   caller-supplied ceiling on one PID's in-progress PES buffer into the streaming
   TS demux. `None`, the default, is unlimited; a transport whose bytes arrive
@@ -139,10 +103,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `file_stream::StreamingFileSession`, a sans-IO bounded-memory TS/FLV file playout session (issue #4057): the caller feeds 64 KiB-scale reads it asks for (`FileInput`), answers `FileDemand::Rewind` by seeking to 0, and drains `SessionEvent`s; tracks are merged across a bounded window, paced against the wall clock when configured, and looped with per-track 33-bit PTS offsets. Memory is a function of `FileStreamLimits`, never of the file's length.
 - `file_source::probe_prefix`, the bounded-prefix companion of `probe_and_demux` (issue #4057): the caller starts at `container_probe::DEFAULT_BUDGET`, follows `ProbeStep::NeedPrefix` up to `PROBE_PREFIX_MAX`, and gets the selected `DemuxerKind` without reading the whole file.
 - `FileReaderError::FileChangedContainer`, raised when a looping streaming playout re-probes its file and finds a different container (issue #4057).
+
 ### Changed
 
+- `ProgramSegmenter` now records a source-clock break: the jump it already
+  detected for SCTE-35 attribution closes the open segment and marks the next
+  one discontinuous, so the served LL-HLS/TS-HLS playlists carry
+  `EXT-X-DISCONTINUITY` and the DASH MPDs open a new `Period`. It used to keep
+  the jump to itself, so a live viewer never learned the timeline broke.
 - `demux_identified`/`probe_and_demux` no longer demux MP4: an ISOBMFF file is streamed by `StreamingFileSession` over `Mp4Demux`, so the whole-buffer arm for it returns `FileReaderError::UnsupportedFormat` (#4057). The Program Stream and Matroska arms are removed for the same reason: PS streams through `StreamContainer::MpegPs` / `StreamingPsDemux`, Matroska through `StreamContainer::Matroska` / `MatroskaDemux`; no container takes the whole-file path.
 
+### Fixed
+
+- The segmenter's leader duration history is pruned on the gap-placeholder path too, so repeated gaps cannot grow it past `SegmenterLimits::leader_duration_history`. #4489
+- A finished TS-HLS segment reaches the trunk as the segmenter's shared `Bytes` instead of a copy (#4363).
+- `ProgramSegmenter` reports the caption SEI structures it could not parse as `SegmenterEvent::Damage` with the sample, instead of the caption detector keeping them for the life of the stream (#4346).
 
 ## [0.14.0] - 2026-11-22
 ### Breaking

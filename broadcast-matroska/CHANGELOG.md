@@ -13,30 +13,8 @@ All notable changes to this crate are documented here. The format follows
 - `Error::LimitExceeded` carries the shared `broadcast_core::error::LimitExceeded { what, limit, value }` (the caller's limit is now in the error) instead of `{ limit: &str, value }`.
 - `driver::Advance::Cues` is a unit variant: the driver borrows the cue table from the reader (`Reader::cues`) instead of holding a second copy (#4343).
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
-
-### Fixed
-
-- `Writer::push_block` takes the frame as `bytes::Bytes` and holds it as handed over instead of copying it, and a Cluster's output buffer is sized for its header too, so a frame is copied once (into its Cluster) rather than three times (#4363). Breaking: the `frame` parameter was `&[u8]`; `bytes` is a new dependency.
-- A forward-only `Reader` no longer indexes Cluster headers for a cue-less seek it can never perform; `Limits::max_clusters` bounds the index of a seekable source only (`Reader::indexed_clusters` reports it) (#4342).
-- `ForwardReader` keeps only the last rewind bytes of what it read, not a copy of every whole frame (#4343).
-
-### Added
-
-- `matroska::statistics`: the typed view of the de-facto tag names a real file
-  carries, `Tag::statistics()` and `Tags::statistics_for_track()` over
-  `DURATION`, `NUMBER_OF_FRAMES`, `NUMBER_OF_BYTES`, `BPS`, `ENCODER`,
-  `ENCODER_SETTINGS` and the `_STATISTICS_*` names mkvmerge writes: a duration
-  in nanoseconds, a count, a bitrate, a text, and a `_STATISTICS_WRITING_DATE_UTC`
-  as a `CivilDateTime`. A value that does not match its documented form is a
-  `MalformedTag` finding and the tag still reads. `Targets::track_uids()`,
-  `Targets::target_type_value()` and `Targets::target_type()` expose the
-  target a tag applies to.
-
-### Breaking
-
 - `ElementHeader::parse` and `BlockHeader::parse` (the `(value, octets)`
   forms) are `broadcast_core::ParsePrefix::parse_prefix`.
-
 - `ElementId::parse` and `VintSize::parse` (the `(value, octets)` forms) are
   `broadcast_core::ParsePrefix::parse_prefix`; `VintSize`'s `Parse` impl is
   unchanged.
@@ -49,38 +27,20 @@ All notable changes to this crate are documented here. The format follows
   at the end of the Block and negative at its start. A caller that builds a
   `BlockStep` literal must set it.
 
-### Changed
-- In `Mode::Permissive` a damaged file keeps playing: an oversized element
-  size and an unknown-size element where the format does not allow it are
-  reported and skipped instead of failing the file; a Block or Timestamp
-  directly under the Segment (a Cluster whose size field was zero or short)
-  continues the Cluster in force; a corrupt `TrackEntry` whose own header
-  will not parse ends the `Tracks` parse but keeps the entries before it; a
-  failed Cues side read (including one past the end of a truncated input)
-  resumes the main walk; and a bad `Cluster/Timestamp` payload is reported and
-  skipped. `finish` on a truncated side read no longer loses the tracks.
-
-### Changed
-
-- In `Mode::Permissive` the reader types each `TrackEntry` on its own: a
-  corrupt entry is reported and skipped while the other tracks are still
-  announced (a strict reader still fails the whole `Tracks` master). An entry
-  whose *own* children contain a corrupt run (a damaged numeric scalar such as
-  a `CodecDelay` or `SeekPreRoll`) is re-typed child by child: the run is
-  reported and dropped, and the track is announced with the fields around it.
-- A malformed or out-of-range `Info.TimestampScale` is reported and the
-  default scale is kept instead of failing the file in permissive mode.
-- An element whose id is not a known Segment/Cluster child, or whose declared
-  size runs past its parent, is reported and recovered by scanning for the
-  next known element id; a resync that finds no boundary no longer emits a
-  second report for the same damage.
-
 ### Added
 
+- `matroska::statistics`: the typed view of the de-facto tag names a real file
+  carries, `Tag::statistics()` and `Tags::statistics_for_track()` over
+  `DURATION`, `NUMBER_OF_FRAMES`, `NUMBER_OF_BYTES`, `BPS`, `ENCODER`,
+  `ENCODER_SETTINGS` and the `_STATISTICS_*` names mkvmerge writes: a duration
+  in nanoseconds, a count, a bitrate, a text, and a `_STATISTICS_WRITING_DATE_UTC`
+  as a `CivilDateTime`. A value that does not match its documented form is a
+  `MalformedTag` finding and the tag still reads. `Targets::track_uids()`,
+  `Targets::target_type_value()` and `Targets::target_type()` expose the
+  target a tag applies to.
 - `Warning` converts into `broadcast_core::damage::Damage` (`impl From`), so a
   consumer above this crate speaks the workspace's one damage vocabulary
   instead of translating the reader's own report enum.
-
 - `writer::Writer::cut_cluster`: ends the open `Cluster` at a caller-known
   boundary (a container-level timeline discontinuity), flushing held Blocks
   first so the next one opens a new `Cluster`.
@@ -123,3 +83,33 @@ All notable changes to this crate are documented here. The format follows
   forms, Cues seeking and a cue-less Cluster scan.
 - `list_samples` and `remux` examples, a `matroska_reader` fuzz target and a
   4 GiB soak.
+
+### Changed
+
+- In `Mode::Permissive` a damaged file keeps playing: an oversized element
+  size and an unknown-size element where the format does not allow it are
+  reported and skipped instead of failing the file; a Block or Timestamp
+  directly under the Segment (a Cluster whose size field was zero or short)
+  continues the Cluster in force; a corrupt `TrackEntry` whose own header
+  will not parse ends the `Tracks` parse but keeps the entries before it; a
+  failed Cues side read (including one past the end of a truncated input)
+  resumes the main walk; and a bad `Cluster/Timestamp` payload is reported and
+  skipped. `finish` on a truncated side read no longer loses the tracks.
+- In `Mode::Permissive` the reader types each `TrackEntry` on its own: a
+  corrupt entry is reported and skipped while the other tracks are still
+  announced (a strict reader still fails the whole `Tracks` master). An entry
+  whose *own* children contain a corrupt run (a damaged numeric scalar such as
+  a `CodecDelay` or `SeekPreRoll`) is re-typed child by child: the run is
+  reported and dropped, and the track is announced with the fields around it.
+- A malformed or out-of-range `Info.TimestampScale` is reported and the
+  default scale is kept instead of failing the file in permissive mode.
+- An element whose id is not a known Segment/Cluster child, or whose declared
+  size runs past its parent, is reported and recovered by scanning for the
+  next known element id; a resync that finds no boundary no longer emits a
+  second report for the same damage.
+
+### Fixed
+
+- `Writer::push_block` takes the frame as `bytes::Bytes` and holds it as handed over instead of copying it, and a Cluster's output buffer is sized for its header too, so a frame is copied once (into its Cluster) rather than three times (#4363). Breaking: the `frame` parameter was `&[u8]`; `bytes` is a new dependency.
+- A forward-only `Reader` no longer indexes Cluster headers for a cue-less seek it can never perform; `Limits::max_clusters` bounds the index of a seekable source only (`Reader::indexed_clusters` reports it) (#4342).
+- `ForwardReader` keeps only the last rewind bytes of what it read, not a copy of every whole frame (#4343).

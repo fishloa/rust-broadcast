@@ -7,9 +7,6 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 ### Breaking
 
 - `SessionStore::new` takes the caller's `SessionLimits` (`max_sessions`, `max_decision_items`, `max_decision_text_bytes`); `Default for SessionStore`, `with_max_sessions` and `DEFAULT_MAX_SESSIONS` (65 536) are deleted. A decision over the size limits is refused with `Error::DecisionTooLarge` (#4396).
-
-### Breaking
-
 - The wire-format contract types now come from `broadcast-core`.
 
 ### Changed

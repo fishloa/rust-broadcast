@@ -84,4 +84,3 @@
   16-bit-length-prefixed run reader did not come along: `isobmff` is its only
   user and keeps it private.
 - `timescale::MediaTime { ticks, timescale }` (instant-ordered `Eq`/`Ord`, `rescale`, `to_micros`, `to_duration`, `checked_add`), `timescale::to_duration` and `from_duration`, `TryFrom<u64> for Timescale`, and `units::{BITS_PER_BYTE, KIB, MIB}`.
-

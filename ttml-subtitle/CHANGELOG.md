@@ -7,16 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- `flatten::flatten`: a document as timed paragraphs (absolute begin/end in nanoseconds through nested `par`/`seq` containers, `begin`/`end`/`dur` and the implicit durations of TTML2 §12.4, referential styling, region geometry in percent, whitespace and `<br/>` flow into lines of bold/italic/underline runs), with typed `Finding`s for everything it cannot carry. A `<div>` nested in a `<div>` is read from its unmodelled subtree. `ttp:timeBase="clock"` and SMPTE drop-frame timecode are refused.
-- `TimeExpression::to_nanoseconds`: a parsed time expression on the document's time scale, against its frame, sub-frame and tick rates.
-
 ### Breaking
 
 - `Document::parse_str` and the free `parse` take the caller's `XmlLimits`; `parse_str_with_limits`, `default_limits` and the `MAX_TTML_*` constants are deleted (#4489).
 - The wire-format contract types now come from `broadcast-core`.
 - `Error::TooLarge` carries `broadcast_core::error::LimitExceeded` (`what` is the bound name) instead of `{ limit: XmlLimit, max }`.
+
+### Added
+
+- `flatten::flatten`: a document as timed paragraphs (absolute begin/end in nanoseconds through nested `par`/`seq` containers, `begin`/`end`/`dur` and the implicit durations of TTML2 §12.4, referential styling, region geometry in percent, whitespace and `<br/>` flow into lines of bold/italic/underline runs), with typed `Finding`s for everything it cannot carry. A `<div>` nested in a `<div>` is read from its unmodelled subtree. `ttp:timeBase="clock"` and SMPTE drop-frame timecode are refused.
+- `TimeExpression::to_nanoseconds`: a parsed time expression on the document's time scale, against its frame, sub-frame and tick rates.
 
 ## [0.9.0] - 2026-11-22
 ### Breaking

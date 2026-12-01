@@ -75,6 +75,7 @@
 //! ```
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![warn(missing_docs)]
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::time::Duration;
