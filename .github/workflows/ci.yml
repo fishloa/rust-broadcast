@@ -379,7 +379,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: Swatinem/rust-cache@v2
       - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y ffmpeg
       - name: Install mediamtx (pinned, checksum-verified)
         run: |
           set -euo pipefail
@@ -422,8 +422,8 @@ jobs:
       - name: Install gpac (MP4Box), ffmpeg (ffprobe) and Bento4 (mp4dump)
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y gpac ffmpeg cmake
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y gpac ffmpeg cmake
           git init "${RUNNER_TEMP}/bento4"
           git -C "${RUNNER_TEMP}/bento4" remote add origin https://github.com/axiomatic-systems/Bento4
           git -C "${RUNNER_TEMP}/bento4" fetch --depth 1 origin "${BENTO4_SHA}"
@@ -760,7 +760,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: Swatinem/rust-cache@v2
       - name: Install ffmpeg (provides ffprobe)
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y ffmpeg
       - name: Golden gate (transmux, all features)
         run: cargo test -p transmux --test golden_gate --all-features --locked
       - name: Golden gate (LL-HLS reference client, all features)
