@@ -311,8 +311,8 @@ fn damage_regression(name: &str) -> Vec<u8> {
 
 fn read_best_effort(bytes: &[u8]) -> (Vec<isobmff::sample_table::SampleRef>, Vec<Damage>) {
     use isobmff::reader::{Reader, Step};
-    let config = ReaderConfig::new(test_harness::isobmff_limits())
-        .with_total_len(Some(bytes.len() as u64));
+    let config =
+        ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(Some(bytes.len() as u64));
     let mut reader = Reader::new(config);
     let (mut samples, mut damages) = (Vec::new(), Vec::new());
     loop {
@@ -342,9 +342,13 @@ fn a_short_dref_entry_never_yields_a_sample_beyond_the_input() {
     let bytes = damage_regression("regress-4554-short-dref-entry-external-samples");
     let (samples, damages) = read_best_effort(&bytes);
     for sample in &samples {
+        assert_eq!(
+            sample.location,
+            isobmff::sample_table::SampleLocation::ThisFile,
+            "an entry that states no other file is this file"
+        );
         assert!(
-            sample.location != isobmff::sample_table::SampleLocation::ThisFile
-                || sample.offset + u64::from(sample.size) <= bytes.len() as u64,
+            sample.offset + u64::from(sample.size) <= bytes.len() as u64,
             "{sample:?} lies outside the {}-byte input",
             bytes.len()
         );
