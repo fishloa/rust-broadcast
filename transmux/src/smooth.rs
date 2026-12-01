@@ -77,11 +77,12 @@ use crate::rebase::BreakRebase;
 use crate::segment_log::{SegmentSummaryLog, TrackSummary};
 use crate::segmenter::MAX_PENDING_SAMPLES_PER_TRACK;
 use broadcast_bitstream::aac_asc::AudioSpecificConfig;
-use broadcast_core::wire::be_u32;
 use broadcast_smooth::{C, QualityLevel, SmoothManifest, StreamIndex};
-use isobmff::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_OFFSET, BoxHeader, BoxType};
-use isobmff::movie_fragment::{MovieFragmentBox, MovieFragmentHeaderBox, TRAF, TrackFragmentBox};
-use isobmff::segments::{MDAT, MediaDataBox, SegmentTypeBox, starts_with_moof};
+use isobmff::box_types::{BOX_HEADER_MIN_SIZE, BoxHeader, BoxType, UUID};
+use isobmff::movie_fragment::{
+    MovieFragmentBox, MovieFragmentHeaderBox, OpaqueChild, TrackFragmentBox, TrafChild,
+};
+use isobmff::segments::{MDAT, MediaDataBox, SegmentTypeBox};
 use isobmff::smooth::TfxdBox;
 use isobmff::writer::{RunSample, media_fragment_run};
 
@@ -1064,20 +1065,22 @@ fn build_smooth_fragment(
         }),
         None,
     )?;
-    let tfxd = TfxdBox::new(start_smooth, dur_smooth);
-
+    let tfxd_bytes = TfxdBox::new(start_smooth, dur_smooth).try_to_bytes()?;
+    let mut traf = TrackFragmentBox::new(tfhd, None, alloc::vec![trun]);
+    traf.order = alloc::vec![
+        TrafChild::Tfhd,
+        TrafChild::Trun(0),
+        TrafChild::Opaque(OpaqueChild::new(
+            UUID,
+            tfxd_bytes[BOX_HEADER_MIN_SIZE..].to_vec(),
+        )),
+    ];
     let mut moof = MovieFragmentBox::new(
         MovieFragmentHeaderBox::new(sequence_number),
-        alloc::vec![TrackFragmentBox::new(tfhd, None, alloc::vec![trun])],
+        alloc::vec![traf],
     );
 
-    // The tfxd is a uuid box inside the traf, but MovieFragmentBox knows nothing
-    // about it, so we assemble the fragment bytes manually: compute the moof
-    // size *including* the tfxd, set the trun data_offset from that size, then
-    // splice the tfxd into the serialized traf.
-    let tfxd_len = tfxd.serialized_len();
-    // moof size with tfxd added into the single traf.
-    let moof_size = moof.serialized_len() + tfxd_len;
+    let moof_size = moof.serialized_len();
     let mdat_payload_len: u64 = samples.iter().map(|s| s.data.len() as u64).sum();
     let mdat_header =
         BoxHeader::for_payload(BoxType::from_bytes(MDAT), None, mdat_payload_len).header_size();
@@ -1091,8 +1094,7 @@ fn build_smooth_fragment(
     })?;
     moof.traf[0].trun[0].data_offset = Some(data_offset);
 
-    let base_moof = moof.try_to_bytes()?;
-    let with_tfxd = splice_tfxd_into_traf(&base_moof, &tfxd)?;
+    let with_tfxd = moof.try_to_bytes()?;
     debug_assert_eq!(with_tfxd.len(), moof_size);
 
     let mut mdat_data = Vec::new();
@@ -1112,50 +1114,6 @@ fn build_smooth_fragment(
     out[c..c + with_tfxd.len()].copy_from_slice(&with_tfxd);
     c += with_tfxd.len();
     mdat.serialize_into(&mut out[c..])?;
-    Ok(out)
-}
-
-/// Append a `tfxd` `uuid` box at the end of the (single) `traf` inside a
-/// serialized `moof`, patching the `moof` and `traf` container box sizes.
-///
-/// The serialized `moof` layout is `moof`[`mfhd`, `traf`[`tfhd`, `trun`]]; the
-/// `traf` is the last child of the `moof`, so appending the `tfxd` at the very
-/// end of the buffer places it as the last child of that `traf`.
-fn splice_tfxd_into_traf(moof: &[u8], tfxd: &TfxdBox) -> Result<Vec<u8>> {
-    if moof.len() < BOX_HEADER_MIN_SIZE || !starts_with_moof(&moof[BOX_TYPE_OFFSET..]) {
-        return Err(Error::UnexpectedBox { expected: "moof" });
-    }
-    // Locate the traf: walk moof children, it is the box after mfhd.
-    let mfhd_size = be_u32(moof, BOX_HEADER_MIN_SIZE, "moof box header")? as usize;
-    let traf_off = BOX_HEADER_MIN_SIZE + mfhd_size;
-    if moof.len() < traf_off + BOX_HEADER_MIN_SIZE
-        || &moof[traf_off + BOX_TYPE_OFFSET..traf_off + BOX_HEADER_MIN_SIZE] != TRAF.as_slice()
-    {
-        return Err(Error::UnexpectedBox { expected: "traf" });
-    }
-    let old_traf_size = be_u32(moof, traf_off, "traf box header")? as usize;
-
-    let tfxd_bytes = tfxd.try_to_bytes()?;
-    let mut out = Vec::with_capacity(moof.len() + tfxd_bytes.len());
-    out.extend_from_slice(moof);
-    // The traf is the last child (mfhd then traf), so the tfxd goes at the end.
-    out.extend_from_slice(&tfxd_bytes);
-
-    // Patch moof and traf sizes; both were written in the compact 32-bit form,
-    // which has no room for a `largesize` (§4.2), so a size past u32 is refused.
-    let too_big = |size: usize| {
-        Error::InvalidValue(InvalidValue {
-            field: "moof/traf box size",
-            value: size as u64,
-            reason: "exceeds the 32-bit box size of the serialized moof",
-        })
-    };
-    let new_moof_size = u32::try_from(out.len()).map_err(|_| too_big(out.len()))?;
-    out[0..4].copy_from_slice(&new_moof_size.to_be_bytes());
-    let traf_size = old_traf_size + tfxd_bytes.len();
-    let new_traf_size = u32::try_from(traf_size).map_err(|_| too_big(traf_size))?;
-    out[traf_off..traf_off + core::mem::size_of::<u32>()]
-        .copy_from_slice(&new_traf_size.to_be_bytes());
     Ok(out)
 }
 
@@ -1205,22 +1163,6 @@ mod tests {
             })
             .collect();
         Track::new(data_spec(track_id, rate), samples)
-    }
-
-    #[test]
-    fn splice_tfxd_rejects_a_non_moof_buffer() {
-        let tfxd = TfxdBox::new(1, 2);
-        let mdat = MediaDataBox {
-            data: alloc::vec![0u8; 4],
-            largesize: false,
-            to_end: false,
-        }
-        .try_to_bytes()
-        .unwrap();
-        assert!(matches!(
-            splice_tfxd_into_traf(&mdat, &tfxd),
-            Err(Error::UnexpectedBox { expected: "moof" })
-        ));
     }
 
     #[test]
