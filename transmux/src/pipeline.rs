@@ -34,7 +34,7 @@ use isobmff::init_segment::{
 };
 use isobmff::mpegh::MHAC_FOURCC;
 use isobmff::nalu_types::{HEVC_SPS_NUT, HEVC_VPS_NUT};
-use isobmff::opus::DOPS_FOURCC;
+use isobmff::opus::{DOPS_FOURCC, DOPS_VERSION, OpusSpecificBox};
 use isobmff::sample_entries::{
     AVCSampleEntry, HEVCSampleEntry, Mp4vSampleEntry, VVCSampleEntry, VisualSampleEntryFields,
 };

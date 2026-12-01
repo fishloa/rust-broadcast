@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `Vp9ConfigurationBox::rfc6381_for(four_cc)` and `Vp8SampleEntry::rfc6381()`: the RFC 6381 string of a `vp08` entry (`vp08.PP.LL.DD`); `Vp9ConfigurationBox::rfc6381` is `rfc6381_for(*b"vp09")`.
 
+- `OpusSpecificBox::from_opus_head` and `to_opus_head`: the one conversion between the `dOps` box (big-endian, `Version` 0) and the Ogg/Matroska `OpusHead` identification header (RFC 7845 §5.1, little-endian, signature, `Version` 1), and `DOPS_VERSION`.
+
 ### Changed
 
 - Documented the slice-parse policy on `Limits::for_slice`: `Parse::parse(&[u8])` derives every byte and entry cap from the slice it was handed, and only the recursion depth and the zero-width `trun` allowance are constants (#4489).

@@ -159,6 +159,8 @@ mod mux_output_arms;
 mod nal_keyframe;
 mod no_library_defaults;
 mod opengop_anchor;
+#[cfg(feature = "matroska")]
+mod opus_isobmff;
 #[cfg(feature = "std")]
 #[path = "support/packagers.rs"]
 mod packagers;

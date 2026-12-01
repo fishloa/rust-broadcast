@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- WebM/Matroska Opus was written to MP4 with a `dOps` of `Version` 1, copied from the `OpusHead` version (which is 1); the Opus-in-ISOBMFF box is `Version` 0 and an independent reader refused the file. The Matroska demuxer builds the box with `isobmff::opus::OpusSpecificBox::from_opus_head` and the sample-entry writer always writes `Version` 0; `MkvMuxStage` rebuilds the `OpusHead` with `to_opus_head`, so MP4 to Matroska returns a byte-identical header. A `dOps` read with another version is kept, reported as a `Damage` (`opus-dops-version`) and written back as 0. The `vp9-opus.webm`, `vp9-opus.mkv` and `vp8-opus.webm` hashes in `sweep_output_golden` are re-pinned (`0xfec110a63d715331` and `0xc16795161aa8e4d4` before); only the `dOps` version moved. `ffprobe` oracle tests read the produced audio and video tracks.
 - `codec_parameters_from_track` dropped the coded width and height of an AV1 and a VP9 track, so they were lost on a round trip through the codec bridge (`track_spec_from_codec_parameters` refused them). Every video codec the bridge names now keeps its dimensions.
 
 ### Added

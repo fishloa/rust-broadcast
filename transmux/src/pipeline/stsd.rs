@@ -316,7 +316,11 @@ pub(super) fn track_media(t: &TrackSpec) -> Result<TrackMedia> {
             sample_rate,
             sample_size,
         } => {
-            let dops_opaque = config_box(&DOPS_FOURCC, config)?;
+            let dops = OpusSpecificBox {
+                version: DOPS_VERSION,
+                ..config.clone()
+            };
+            let dops_opaque = config_box(&DOPS_FOURCC, &dops)?;
             let rate = audio_rate_carriage(*sample_rate);
             let mut config_boxes = vec![dops_opaque];
             if let Some(srat) = rate.srat {
