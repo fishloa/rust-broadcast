@@ -172,15 +172,15 @@ fn frame15_range_nack_matches_documented_retransmission_pair() {
          captured bytes exactly"
     );
 
-    assert_eq!(compound.report.ssrc(), SSRC_ORIGINAL);
+    assert_eq!(compound.report().ssrc(), SSRC_ORIGINAL);
     assert_eq!(
-        compound.nacks.len(),
+        compound.nacks().count(),
         0,
         "no Generic (bitmask) NACKs in this fixture"
     );
-    assert_eq!(compound.range_nacks.len(), 1);
+    assert_eq!(compound.range_nacks().unwrap().len(), 1);
 
-    let range_nack: &RangeNack = &compound.range_nacks[0];
+    let range_nack: RangeNack = compound.range_nacks().unwrap().remove(0);
     assert_eq!(range_nack.ssrc_media, SSRC_ORIGINAL);
     assert_eq!(
         range_nack.ranges,
@@ -273,7 +273,7 @@ fn fixture_totals_match_documented_provenance() {
                          the real captured bytes exactly",
                         pkt.frame
                     );
-                    if compound.rtt_echo.is_some() {
+                    if compound.rtt_echo().unwrap().is_some() {
                         // This build's SR compounds all carry an RTT Echo
                         // Request (subtype 2) per PROVENANCE.md.
                         rtt_req_total += 1;
@@ -294,8 +294,8 @@ fn fixture_totals_match_documented_provenance() {
                          the real captured bytes exactly",
                         pkt.frame
                     );
-                    range_nack_total += compound.range_nacks.len();
-                    if let Some(echo) = compound.rtt_echo {
+                    range_nack_total += compound.range_nacks().unwrap().len();
+                    if let Some(echo) = compound.rtt_echo().unwrap() {
                         match echo.kind {
                             rist_runtime::RttEchoKind::Request => rtt_req_total += 1,
                             rist_runtime::RttEchoKind::Response => rtt_resp_total += 1,
@@ -306,7 +306,7 @@ fn fixture_totals_match_documented_provenance() {
                     }
                     // Every range NACK observed in this fixture is against
                     // the original flow's SSRC.
-                    for rn in &compound.range_nacks {
+                    for rn in &compound.range_nacks().unwrap() {
                         assert_eq!(rn.ssrc_media, SSRC_ORIGINAL);
                     }
                 }

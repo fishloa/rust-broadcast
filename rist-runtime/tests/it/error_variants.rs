@@ -16,8 +16,8 @@ fn echo() -> RttEcho {
 }
 
 fn compound(rtt_echo: Option<RttEcho>, cname: &str) -> RistSenderCompound {
-    RistSenderCompound {
-        report: ReportPart::Sr(SenderReport::new(
+    let compound = RistSenderCompound::new(
+        ReportPart::Sr(SenderReport::new(
             Ssrc::new(0x1122_3344),
             0xE0E1_E2E3,
             0x1020_3040,
@@ -26,10 +26,11 @@ fn compound(rtt_echo: Option<RttEcho>, cname: &str) -> RistSenderCompound {
             50_000,
             vec![],
         )),
-        report_padding: vec![],
-        cname: cname.to_string(),
-        rtt_echo,
-        unknown: vec![],
+        cname,
+    );
+    match rtt_echo {
+        Some(echo) => compound.with_rtt_echo(&echo).unwrap(),
+        None => compound,
     }
 }
 

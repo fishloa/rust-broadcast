@@ -128,6 +128,9 @@ impl From<rtp_packet::rtcp::Error> for Error {
             }
             Rtcp::BufferTooShort(b) => Error::BufferTooShort(b),
             Rtcp::OutputBufferTooSmall(o) => Error::OutputBufferTooSmall(o),
+            Rtcp::InvalidValue(v) if v.field == "rtcp_compound" => {
+                Error::UnexpectedPacketType(v.value as u8)
+            }
             Rtcp::InvalidPaddingCount(p) => p.into(),
             Rtcp::InvalidFmt { expected, got } => Error::InvalidFmt { expected, got },
             Rtcp::InvalidPacketType { expected, got } => Error::InvalidPacketType { expected, got },

@@ -293,26 +293,57 @@ fn rtt_echo_large_timestamp_round_trip() {
 // Compound packet tests
 // ---------------------------------------------------------------------------
 
+fn sr_report() -> ReportPart {
+    ReportPart::Sr(SenderReport::new(
+        Ssrc::new(0x1122_3344),
+        0xE0E1_E2E3,
+        0x1020_3040,
+        0x0009_0000,
+        100,
+        50_000,
+        vec![],
+    ))
+}
+
+fn rr_report_with_block() -> ReportPart {
+    ReportPart::Rr(ReceiverReport::new(
+        Ssrc::new(0xAAAA_BBBB),
+        vec![ReportBlock {
+            ssrc: Ssrc::new(0xCCCC_DDDD),
+            fraction_lost: 10,
+            cumulative_lost: 5,
+            ext_highest_seq: ExtendedSeqNo::new(0x0000_1000),
+            jitter: 100,
+            lsr: 0,
+            dlsr: 0,
+        }],
+    ))
+}
+
+fn request_echo() -> RttEcho {
+    RttEcho {
+        kind: RttEchoKind::Request,
+        ssrc_media: 0x1122_3344,
+        timestamp: 12345,
+        processing_delay_us: 0,
+        padding: vec![],
+    }
+}
+
+fn nack(pid: u16, blp: u16) -> GenericNack {
+    GenericNack {
+        sender_ssrc: Ssrc::new(0xAAAA_BBBB),
+        media_ssrc: Ssrc::new(0xCCCC_DDDD),
+        entries: vec![NackFci { pid, blp }],
+        padding: None,
+    }
+}
+
 #[test]
 fn sender_compound_sr_sdes_round_trip() {
-    let compound = RistSenderCompound {
-        report: ReportPart::Sr(SenderReport::new(
-            Ssrc::new(0x1122_3344),
-            0xE0E1_E2E3,
-            0x1020_3040,
-            0x0009_0000,
-            100,
-            50_000,
-            vec![],
-        )),
-        report_padding: vec![],
-        cname: "sender@example.com".to_string(),
-        rtt_echo: None,
-        unknown: vec![],
-    };
+    let compound = RistSenderCompound::new(sr_report(), "sender@example.com");
     let bytes = compound.try_to_bytes().unwrap();
     assert_eq!(bytes.len() % 4, 0);
-    // First packet: SR (PT 200).
     assert_eq!(bytes[1], 200);
     let parsed = RistSenderCompound::parse(&bytes).unwrap();
     assert_eq!(parsed, compound);
@@ -321,66 +352,25 @@ fn sender_compound_sr_sdes_round_trip() {
 
 #[test]
 fn sender_compound_with_rtt_echo_round_trip() {
-    let compound = RistSenderCompound {
-        report: ReportPart::Sr(SenderReport::new(
-            Ssrc::new(0x1122_3344),
-            0xE0E1_E2E3,
-            0x1020_3040,
-            0x0009_0000,
-            100,
-            50_000,
-            vec![],
-        )),
-        report_padding: vec![],
-        cname: "s@e.com".to_string(),
-        rtt_echo: Some(RttEcho {
-            kind: RttEchoKind::Request,
-            ssrc_media: 0x1122_3344,
-            timestamp: 12345,
-            processing_delay_us: 0,
-            padding: vec![],
-        }),
-        unknown: vec![],
-    };
+    let compound = RistSenderCompound::new(sr_report(), "s@e.com")
+        .with_rtt_echo(&request_echo())
+        .unwrap();
     let bytes = compound.try_to_bytes().unwrap();
     assert_eq!(bytes.len() % 4, 0);
-    // Verify the compound contains at least 3 RTCP packets worth of data.
-    assert!(bytes.len() > 24 + 12 + 24); // SR + minimal SDES + RTT Echo
+    assert!(bytes.len() > 24 + 12 + 24);
     let parsed = RistSenderCompound::parse(&bytes).unwrap();
     assert_eq!(parsed, compound);
+    assert_eq!(parsed.rtt_echo().unwrap(), Some(request_echo()));
     assert_eq!(parsed.try_to_bytes().unwrap(), bytes);
 }
 
 #[test]
 fn receiver_compound_rr_sdes_nack_round_trip() {
-    let compound = RistReceiverCompound {
-        report: ReportPart::Rr(ReceiverReport::new(
-            Ssrc::new(0xAAAA_BBBB),
-            vec![ReportBlock {
-                ssrc: Ssrc::new(0xCCCC_DDDD),
-                fraction_lost: 10,
-                cumulative_lost: 5,
-                ext_highest_seq: ExtendedSeqNo::new(0x0000_1000),
-                jitter: 100,
-                lsr: 0,
-                dlsr: 0,
-            }],
-        )),
-        report_padding: vec![],
-        cname: "receiver@example.com".to_string(),
-        nacks: vec![GenericNack {
-            sender_ssrc: Ssrc::new(0xAAAA_BBBB),
-            media_ssrc: Ssrc::new(0xCCCC_DDDD),
-            entries: vec![NackFci { pid: 500, blp: 0 }],
-            padding: None,
-        }],
-        range_nacks: vec![],
-        rtt_echo: None,
-        unknown: vec![],
-    };
+    let compound = RistReceiverCompound::new(rr_report_with_block(), "receiver@example.com")
+        .with_nack(nack(500, 0))
+        .unwrap();
     let bytes = compound.try_to_bytes().unwrap();
     assert_eq!(bytes.len() % 4, 0);
-    // First packet: RR (PT 201).
     assert_eq!(bytes[1], 201);
     let parsed = RistReceiverCompound::parse(&bytes).unwrap();
     assert_eq!(parsed, compound);
@@ -389,15 +379,10 @@ fn receiver_compound_rr_sdes_nack_round_trip() {
 
 #[test]
 fn receiver_compound_empty_rr_round_trip() {
-    let compound = RistReceiverCompound {
-        report: ReportPart::Rr(ReceiverReport::new(Ssrc::new(0x0000_0001), vec![])),
-        report_padding: vec![],
-        cname: "r@e.com".to_string(),
-        nacks: vec![],
-        range_nacks: vec![],
-        rtt_echo: None,
-        unknown: vec![],
-    };
+    let compound = RistReceiverCompound::new(
+        ReportPart::Rr(ReceiverReport::new(Ssrc::new(0x0000_0001), vec![])),
+        "r@e.com",
+    );
     let bytes = compound.try_to_bytes().unwrap();
     assert_eq!(bytes.len() % 4, 0);
     assert_eq!(bytes[1], 201);
@@ -406,83 +391,60 @@ fn receiver_compound_empty_rr_round_trip() {
     assert_eq!(parsed.try_to_bytes().unwrap(), bytes);
 }
 
+fn response_echo() -> RttEcho {
+    RttEcho {
+        kind: RttEchoKind::Response,
+        ssrc_media: 0xCCCC_DDDD,
+        timestamp: 0xDEAD_BEEF_CAFE_BABE,
+        processing_delay_us: 1_234,
+        padding: vec![0u8; 4],
+    }
+}
+
+fn range_nack(ranges: Vec<PacketRange>) -> RangeNack {
+    RangeNack {
+        ssrc_media: 0xCCCC_DDDD,
+        ranges,
+        padding: Vec::new(),
+    }
+}
+
 #[test]
 fn receiver_compound_full_round_trip() {
-    // Exercises every optional slot at once: multiple Generic NACKs,
-    // multiple Range NACKs, and a trailing RTT Echo — the parser must
-    // classify and consume each in wire order.
-    let compound = RistReceiverCompound {
-        report: ReportPart::Rr(ReceiverReport::new(
-            Ssrc::new(0xAAAA_BBBB),
-            vec![ReportBlock {
-                ssrc: Ssrc::new(0xCCCC_DDDD),
-                fraction_lost: 10,
-                cumulative_lost: 5,
-                ext_highest_seq: ExtendedSeqNo::new(0x0000_1000),
-                jitter: 100,
-                lsr: 0,
-                dlsr: 0,
-            }],
-        )),
-        report_padding: vec![],
-        cname: "full@example.com".to_string(),
-        nacks: vec![
-            GenericNack {
-                sender_ssrc: Ssrc::new(0xAAAA_BBBB),
-                media_ssrc: Ssrc::new(0xCCCC_DDDD),
-                entries: vec![NackFci { pid: 500, blp: 0 }],
-                padding: None,
+    let range_nacks = vec![
+        range_nack(vec![PacketRange {
+            start: 100,
+            additional: 3,
+        }]),
+        range_nack(vec![
+            PacketRange {
+                start: 200,
+                additional: 0,
             },
-            GenericNack {
-                sender_ssrc: Ssrc::new(0xAAAA_BBBB),
-                media_ssrc: Ssrc::new(0xCCCC_DDDD),
-                entries: vec![NackFci {
-                    pid: 700,
-                    blp: 0x00FF,
-                }],
-                padding: None,
+            PacketRange {
+                start: 250,
+                additional: 5,
             },
-        ],
-        range_nacks: vec![
-            RangeNack {
-                ssrc_media: 0xCCCC_DDDD,
-                ranges: vec![PacketRange {
-                    start: 100,
-                    additional: 3,
-                }],
-                padding: Vec::new(),
-            },
-            RangeNack {
-                ssrc_media: 0xCCCC_DDDD,
-                ranges: vec![
-                    PacketRange {
-                        start: 200,
-                        additional: 0,
-                    },
-                    PacketRange {
-                        start: 250,
-                        additional: 5,
-                    },
-                ],
-                padding: Vec::new(),
-            },
-        ],
-        rtt_echo: Some(RttEcho {
-            kind: RttEchoKind::Response,
-            ssrc_media: 0xCCCC_DDDD,
-            timestamp: 0xDEAD_BEEF_CAFE_BABE,
-            processing_delay_us: 1_234,
-            padding: vec![0u8; 4],
-        }),
-        unknown: vec![],
-    };
+        ]),
+    ];
+    let compound = RistReceiverCompound::new(rr_report_with_block(), "full@example.com")
+        .with_nack(nack(500, 0))
+        .unwrap()
+        .with_nack(nack(700, 0x00FF))
+        .unwrap()
+        .with_range_nack(&range_nacks[0])
+        .unwrap()
+        .with_range_nack(&range_nacks[1])
+        .unwrap()
+        .with_rtt_echo(&response_echo())
+        .unwrap();
     let bytes = compound.try_to_bytes().unwrap();
     assert_eq!(bytes.len() % 4, 0);
     let parsed = RistReceiverCompound::parse(&bytes).unwrap();
     assert_eq!(parsed, compound);
-    assert_eq!(parsed.nacks.len(), 2);
-    assert_eq!(parsed.range_nacks.len(), 2);
-    assert!(parsed.rtt_echo.is_some());
+    assert_eq!(parsed.nacks().count(), 2);
+    assert_eq!(parsed.range_nacks().unwrap(), range_nacks);
+    assert_eq!(parsed.rtt_echo().unwrap(), Some(response_echo()));
     assert_eq!(parsed.try_to_bytes().unwrap(), bytes);
 }
 
@@ -513,80 +475,36 @@ fn assert_serialized_len_matches<T: Serialize<Error = rist_runtime::Error>>(
 
 #[test]
 fn compound_serialized_len_is_the_bytes_actually_written() {
-    let sender = RistSenderCompound {
-        report: ReportPart::Sr(SenderReport::new(
-            Ssrc::new(0x1122_3344),
-            0xE0E1_E2E3,
-            0x1020_3040,
-            0x0009_0000,
-            100,
-            50_000,
-            vec![],
-        )),
-        report_padding: vec![],
-        cname: "s@e.com".to_string(),
-        rtt_echo: Some(RttEcho {
-            kind: RttEchoKind::Request,
-            ssrc_media: 0x1122_3344,
-            timestamp: 12345,
-            processing_delay_us: 0,
-            padding: vec![],
-        }),
-        unknown: vec![],
-    };
+    let sender = RistSenderCompound::new(sr_report(), "s@e.com")
+        .with_rtt_echo(&request_echo())
+        .unwrap();
     let bytes = sender.try_to_bytes().unwrap();
     // SR 28 + SDES 20 + RTT Echo 24.
     assert_eq!(bytes.len(), 72);
     assert_serialized_len_matches(&sender, &bytes, "RistSenderCompound");
 
-    let sender_with_report_padding = RistSenderCompound {
-        report: ReportPart::Rr(ReceiverReport::new(Ssrc::new(0x1122_3344), vec![])),
-        report_padding: vec![0, 0, 0],
-        ..sender.clone()
-    };
+    let padded_report = ReportPart::Rr(
+        ReceiverReport::new(Ssrc::new(0x1122_3344), vec![])
+            .with_padding(RtcpPadding::with_fill(&[0, 0, 0]).unwrap()),
+    );
+    let sender_with_report_padding = RistSenderCompound::new(padded_report, "s@e.com")
+        .with_rtt_echo(&request_echo())
+        .unwrap();
     let bytes = sender_with_report_padding.try_to_bytes().unwrap();
     // RR 8 + 4-byte padding region + SDES 20 + RTT Echo 24.
     assert_eq!(bytes.len(), 56);
     assert_serialized_len_matches(&sender_with_report_padding, &bytes, "RistSenderCompound");
 
-    let receiver = RistReceiverCompound {
-        report: ReportPart::Rr(ReceiverReport::new(
-            Ssrc::new(0xAAAA_BBBB),
-            vec![ReportBlock {
-                ssrc: Ssrc::new(0xCCCC_DDDD),
-                fraction_lost: 10,
-                cumulative_lost: 5,
-                ext_highest_seq: ExtendedSeqNo::new(0x0000_1000),
-                jitter: 100,
-                lsr: 0,
-                dlsr: 0,
-            }],
-        )),
-        report_padding: vec![],
-        cname: "receiver@example.com".to_string(),
-        nacks: vec![GenericNack {
-            sender_ssrc: Ssrc::new(0xAAAA_BBBB),
-            media_ssrc: Ssrc::new(0xCCCC_DDDD),
-            entries: vec![NackFci { pid: 500, blp: 0 }],
-            padding: None,
-        }],
-        range_nacks: vec![RangeNack {
-            ssrc_media: 0xCCCC_DDDD,
-            ranges: vec![PacketRange {
-                start: 100,
-                additional: 3,
-            }],
-            padding: Vec::new(),
-        }],
-        rtt_echo: Some(RttEcho {
-            kind: RttEchoKind::Response,
-            ssrc_media: 0xCCCC_DDDD,
-            timestamp: 0xDEAD_BEEF_CAFE_BABE,
-            processing_delay_us: 1_234,
-            padding: vec![0u8; 4],
-        }),
-        unknown: vec![],
-    };
+    let receiver = RistReceiverCompound::new(rr_report_with_block(), "receiver@example.com")
+        .with_nack(nack(500, 0))
+        .unwrap()
+        .with_range_nack(&range_nack(vec![PacketRange {
+            start: 100,
+            additional: 3,
+        }]))
+        .unwrap()
+        .with_rtt_echo(&response_echo())
+        .unwrap();
     let bytes = receiver.try_to_bytes().unwrap();
     assert_serialized_len_matches(&receiver, &bytes, "RistReceiverCompound");
 }
