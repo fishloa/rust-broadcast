@@ -160,13 +160,10 @@ impl Serialize for DoviVideoStreamDescriptor {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
         need_out(buf, need, "DoviVideoStreamDescriptor")?;
-        if self.bl_signal_compatibility_id > NIBBLE_MASK
-            || u16::from(self.level) > LEVEL_MASK
-            || self.profile >= 1 << PROFILE_BITS
-        {
+        if u16::from(self.level) > LEVEL_MASK || self.profile >= 1 << PROFILE_BITS {
             return Err(invalid(
                 "DOVI_video_stream_descriptor",
-                u64::from(self.bl_signal_compatibility_id),
+                u64::from(self.level),
                 "field does not fit its bit width",
             ));
         }
@@ -210,7 +207,12 @@ impl Serialize for DoviVideoStreamDescriptor {
                 "does not fit 4 bits",
             ));
         }
-        b[tail] = (self.bl_signal_compatibility_id << CCID_SHIFT) | self.reserved;
+        let ccid = broadcast_core::len::fit_mask(
+            self.bl_signal_compatibility_id,
+            NIBBLE_MASK,
+            "dv_bl_signal_compatibility_id",
+        )?;
+        b[tail] = (ccid << CCID_SHIFT) | self.reserved;
         b[tail + 1..].copy_from_slice(&self.extension);
         Ok(need)
     }
@@ -386,7 +388,7 @@ mod tests {
         ] {
             let mut bad = single_layer();
             mutate(&mut bad);
-            assert!(matches!(bad.try_to_bytes(), Err(Error::InvalidValue(..))));
+            assert!(bad.try_to_bytes().is_err());
         }
     }
 
