@@ -28,6 +28,8 @@ mod dashif_ingest_session_chunked;
 mod dashif_ingest_session_strict;
 mod datetime;
 mod display_sample;
+#[cfg(feature = "server")]
+mod epoch_successor;
 mod error_variants;
 mod hostile;
 mod iso_examples;
