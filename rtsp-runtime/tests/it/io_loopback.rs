@@ -9,8 +9,8 @@ use broadcast_common::timeouts::Timeouts;
 use rtsp_runtime::client::ClientEvent;
 use rtsp_runtime::server::ServerEvent;
 use rtsp_runtime::{
-    AsyncRtspClient, AsyncRtspServer, ClientSession, Credentials, SessionState, StatusCode,
-    Transport, TransportSpec,
+    AsyncRtspClient, AsyncRtspServer, Credentials, SessionState, StatusCode, Transport,
+    TransportSpec,
 };
 use tokio::net::{TcpListener, TcpStream};
 
@@ -32,7 +32,7 @@ async fn plain_tcp_full_session() {
     // Server task: drive Init -> Ready -> Playing -> Init and record the states.
     let server = tokio::spawn(async move {
         let (sock, _) = listener.accept().await.unwrap();
-        let mut srv = AsyncRtspServer::from_stream(sock, rtsp_runtime::RtspServerConfig::default())
+        let mut srv = AsyncRtspServer::from_stream(sock, crate::support::server_config())
             .expect("a server over the stream");
         let mut states = Vec::new();
         // OPTIONS, DESCRIBE, SETUP, PLAY, TEARDOWN = 5 requests.
@@ -48,7 +48,7 @@ async fn plain_tcp_full_session() {
         states
     });
 
-    let mut client = AsyncRtspClient::connect(addr, rtsp_runtime::RtspClientIoConfig::default())
+    let mut client = AsyncRtspClient::connect(addr, crate::support::io_config())
         .await
         .unwrap();
 
@@ -103,7 +103,7 @@ async fn interleaved_media_over_tcp() {
     let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
     let server = tokio::spawn(async move {
         let (sock, _) = listener.accept().await.unwrap();
-        let mut srv = AsyncRtspServer::from_stream(sock, rtsp_runtime::RtspServerConfig::default())
+        let mut srv = AsyncRtspServer::from_stream(sock, crate::support::server_config())
             .expect("a server over the stream");
         // SETUP then PLAY.
         srv.next_request().await.unwrap().expect("SETUP");
@@ -119,7 +119,7 @@ async fn interleaved_media_over_tcp() {
         let _ = done_rx.await;
     });
 
-    let mut client = AsyncRtspClient::connect(addr, rtsp_runtime::RtspClientIoConfig::default())
+    let mut client = AsyncRtspClient::connect(addr, crate::support::io_config())
         .await
         .unwrap();
     client.setup(URI, &tcp_interleaved()).await.unwrap();
@@ -182,8 +182,8 @@ async fn digest_auth_over_loopback() {
         cseq2
     });
 
-    let session = ClientSession::default().with_credentials(Credentials::new("admin", "12345"));
-    let config = rtsp_runtime::RtspClientIoConfig::default()
+    let session = crate::support::session().with_credentials(Credentials::new("admin", "12345"));
+    let config = crate::support::io_config()
         .with_session(session)
         .with_timeouts(Timeouts::default());
     assert_eq!(config.timeouts, Timeouts::default());
@@ -241,13 +241,10 @@ async fn tls_full_session_over_loopback() {
 
     let server = tokio::spawn(async move {
         let (tcp, _) = listener.accept().await.unwrap();
-        let mut srv = AsyncRtspServer::accept_tls(
-            tcp,
-            server_config,
-            rtsp_runtime::RtspServerConfig::default(),
-        )
-        .await
-        .expect("TLS handshake (server)");
+        let mut srv =
+            AsyncRtspServer::accept_tls(tcp, server_config, crate::support::server_config())
+                .await
+                .expect("TLS handshake (server)");
         let mut states = Vec::new();
         for _ in 0..4 {
             srv.next_request().await.unwrap().expect("request");
@@ -260,7 +257,7 @@ async fn tls_full_session_over_loopback() {
         addr,
         "localhost",
         client_config,
-        rtsp_runtime::RtspClientIoConfig::default(),
+        crate::support::io_config(),
     )
     .await
     .expect("TLS handshake (client)");
@@ -328,7 +325,7 @@ async fn stray_response_for_an_abandoned_request_does_not_win() {
         sock.write_all(&out).await.unwrap();
     });
 
-    let mut client = AsyncRtspClient::connect(addr, rtsp_runtime::RtspClientIoConfig::default())
+    let mut client = AsyncRtspClient::connect(addr, crate::support::io_config())
         .await
         .unwrap();
 
@@ -368,7 +365,7 @@ async fn server_receives_interleaved_frame_during_play() {
 
     let server = tokio::spawn(async move {
         let (sock, _) = listener.accept().await.unwrap();
-        let mut srv = AsyncRtspServer::from_stream(sock, rtsp_runtime::RtspServerConfig::default())
+        let mut srv = AsyncRtspServer::from_stream(sock, crate::support::server_config())
             .expect("a server over the stream");
         let setup_events = srv.next_request().await.unwrap().expect("SETUP");
         assert!(
@@ -450,7 +447,7 @@ async fn server_read_buffer_is_capped_against_an_unterminated_header() {
 
     let server = tokio::spawn(async move {
         let (sock, _) = listener.accept().await.unwrap();
-        let mut srv = AsyncRtspServer::from_stream(sock, rtsp_runtime::RtspServerConfig::default())
+        let mut srv = AsyncRtspServer::from_stream(sock, crate::support::server_config())
             .expect("a server over the stream");
         srv.next_request().await
     });
@@ -492,7 +489,7 @@ async fn pending_media_queue_is_capped_while_exchange_waits() {
 
     let server = tokio::spawn(async move {
         let (sock, _) = listener.accept().await.unwrap();
-        let mut srv = AsyncRtspServer::from_stream(sock, rtsp_runtime::RtspServerConfig::default())
+        let mut srv = AsyncRtspServer::from_stream(sock, crate::support::server_config())
             .expect("a server over the stream");
         srv.next_request().await.unwrap().expect("SETUP");
         srv.next_request().await.unwrap().expect("PLAY");
@@ -506,7 +503,7 @@ async fn pending_media_queue_is_capped_while_exchange_waits() {
         srv.next_request().await.unwrap().expect("GET_PARAMETER");
     });
 
-    let mut client = AsyncRtspClient::connect(addr, rtsp_runtime::RtspClientIoConfig::default())
+    let mut client = AsyncRtspClient::connect(addr, crate::support::io_config())
         .await
         .unwrap();
     client.setup(URI, &tcp_interleaved()).await.unwrap();

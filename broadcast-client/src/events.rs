@@ -597,6 +597,9 @@ pub enum ErrorKind {
     /// inputs are being dropped (the count is [`crate::Session::dropped_buffer_inputs`]); a log
     /// with drops no longer replays faithfully. Non-fatal, reported once per session.
     BufferInputsDropped,
+    /// The RTSP session could not be rebuilt for a reconnect because a bound in
+    /// [`Config::rtsp_limits`] is zero.
+    RtspLimitsInvalid,
     /// The session's damage policy refused a report: the session ended at it.
     /// The report itself was published as [`Event::Damage`] first, so the
     /// player has everything the policy stopped on.
@@ -824,6 +827,7 @@ impl ErrorKind {
             Self::SmoothManifest { .. } => "smooth_manifest",
             Self::RtmpStatus { .. } => "rtmp_status",
             Self::BufferInputsDropped => "buffer_inputs_dropped",
+            Self::RtspLimitsInvalid => "rtsp_limits_invalid",
             Self::DamageRefused => "damage_refused",
         }
     }
@@ -1344,6 +1348,19 @@ pub const DEFAULT_DASH_CONFIG: DashConfig = DashConfig {
     max_remembered_done: 4096,
     forced_resync_min_gap: Duration::from_secs(30),
 };
+/// The RTSP session bounds [`Config::default`] carries.
+pub const DEFAULT_RTSP_LIMITS: rtsp_runtime::RtspLimits = rtsp_runtime::RtspLimits {
+    max_head_bytes: 64 * 1024,
+    max_message_bytes: 2 * 1024 * 1024,
+    max_inbound_bytes: 1024 * 1024,
+    max_pending_requests: 64,
+    max_session_warnings: 16,
+    min_keepalive_interval: Duration::from_secs(1),
+    max_pending_media_frames: 1024,
+    max_drain_items: 64,
+};
+/// The most media sections of one SDP [`Config::default`] plays.
+pub const DEFAULT_MAX_SDP_TRACKS: usize = 16;
 /// Default number of consecutive key/decrypt failures before the session gives up.
 pub const DEFAULT_MAX_KEY_FAILURES: u32 = 8;
 /// Default number of consecutive failures of one HLS segment before it is given up on, see
@@ -1460,6 +1477,11 @@ pub struct Config {
     /// HLS, DASH and Smooth pull: the ISO BMFF reader's hostile-input caps for every init and
     /// segment body.
     pub isobmff_limits: isobmff::Limits,
+    /// RTSP pull: the size, queue and keepalive bounds of the `rtsp-runtime` session.
+    pub rtsp_limits: rtsp_runtime::RtspLimits,
+    /// RTSP and RTP with an SDP: the most media sections played; further ones are reported as
+    /// skipped.
+    pub max_sdp_tracks: usize,
     /// Segment-pull sources: manifest request timeout; must be non-zero.
     pub request_timeout: Duration,
     /// Segment-pull sources: media resource request timeout; must be non-zero.
@@ -1750,6 +1772,9 @@ impl Config {
         if self.max_queued_bytes == 0 {
             return invalid(ConfigField::MaxQueuedBytes);
         }
+        if self.rtsp_limits.validate().is_err() {
+            return invalid(ConfigField::RtspLimits);
+        }
         match self.ts_http.read_ahead {
             ReadAhead::Unlimited => {}
             ReadAhead::Limit { time, bytes } => {
@@ -1854,6 +1879,8 @@ impl Default for Config {
             hls_limits: broadcast_hls::limits::Limits::default(),
             hls_bounds: DEFAULT_HLS_BOUNDS,
             isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
+            rtsp_limits: DEFAULT_RTSP_LIMITS,
+            max_sdp_tracks: DEFAULT_MAX_SDP_TRACKS,
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
             segment_timeout: DEFAULT_SEGMENT_TIMEOUT,
             segment_inactivity_timeout: DEFAULT_SEGMENT_INACTIVITY_TIMEOUT,

@@ -47,6 +47,17 @@ use transmux::ir::TrackSpec;
 /// The sequence number the first RTP packet of a connection carries
 /// (RFC 3550 §5.1 leaves the start to the sender).
 const INITIAL_SEQ: u16 = 0;
+
+const RTSP_LIMITS: rtsp_runtime::RtspLimits = rtsp_runtime::RtspLimits {
+    max_head_bytes: 64 * 1024,
+    max_message_bytes: 2 * 1024 * 1024,
+    max_inbound_bytes: 1024 * 1024,
+    max_pending_requests: 64,
+    max_session_warnings: 16,
+    min_keepalive_interval: std::time::Duration::from_secs(1),
+    max_pending_media_frames: 1024,
+    max_drain_items: 64,
+};
 /// The session name (`s=`) the push's SDP carries.
 const SESSION_NAME: &str = "multimux push";
 
@@ -186,7 +197,7 @@ impl PushTransport for RtspTransport {
         let _ = parsed.set_password(None);
         let clean_url = parsed.to_string();
 
-        let mut session = ClientSession::new(rtsp_runtime::RtspClientConfig::default())
+        let mut session = ClientSession::new(rtsp_runtime::RtspClientConfig::new(RTSP_LIMITS))
             .map_err(|e| RtspPushError::Connect(e.into()))?;
         let creds = config
             .credentials
@@ -206,9 +217,7 @@ impl PushTransport for RtspTransport {
         // ANNOUNCE/SETUP/RECORD and interleaved write.
         let mut client = rtsp_runtime::AsyncRtspClient::connect(
             &addr,
-            rtsp_runtime::RtspClientIoConfig::default()
-                .with_session(session)
-                .with_timeouts(config.timeouts),
+            rtsp_runtime::RtspClientIoConfig::new(session, config.timeouts),
         )
         .await
         .map_err(|e| RtspPushError::Connect(e.into()))?;
@@ -844,9 +853,16 @@ mod tests {
 
         let mut client = rtsp_runtime::AsyncRtspClient::connect(
             &addr,
-            rtsp_runtime::RtspClientIoConfig::default()
-                .with_session(ClientSession::default())
-                .with_timeouts(broadcast_common::timeouts::Timeouts::default()),
+            rtsp_runtime::RtspClientIoConfig::new(
+                ClientSession::new(rtsp_runtime::RtspClientConfig::new(RTSP_LIMITS))
+                    .expect("a session"),
+                broadcast_common::timeouts::Timeouts::new(
+                    TEARDOWN_TIMEOUT,
+                    TEARDOWN_TIMEOUT,
+                    TEARDOWN_TIMEOUT,
+                    TEARDOWN_TIMEOUT,
+                ),
+            ),
         )
         .await
         .expect("connect");

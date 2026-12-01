@@ -18,7 +18,7 @@ fn tcp_transport() -> Transport {
 
 #[test]
 fn the_options_response_pins_public_methods_without_leaking_play_or_describe_state() {
-    let mut c = ClientSession::default();
+    let mut c = crate::support::session();
     c.options(BASE).expect("OPTIONS from Init");
     c.handle_data_strict(&wire(
         "RTSP/1.0 200 OK\nCSeq: 1\nPublic: DESCRIBE, SETUP, PLAY\n\
@@ -46,7 +46,7 @@ fn the_options_response_pins_public_methods_without_leaking_play_or_describe_sta
 
 #[test]
 fn a_failed_describe_does_not_capture_content_base() {
-    let mut c = ClientSession::default();
+    let mut c = crate::support::session();
     c.describe(BASE).expect("DESCRIBE from Init");
     c.handle_data_strict(&wire(
         "RTSP/1.0 404 Not Found\nCSeq: 1\nContent-Base: rtsp://h/base/\n\n",
@@ -57,7 +57,7 @@ fn a_failed_describe_does_not_capture_content_base() {
 
 #[test]
 fn a_successful_describe_captures_content_base() {
-    let mut c = ClientSession::default();
+    let mut c = crate::support::session();
     c.describe(BASE).expect("DESCRIBE from Init");
     c.handle_data_strict(&wire(
         "RTSP/1.0 200 OK\nCSeq: 1\nContent-Type: application/sdp\n\
@@ -69,7 +69,7 @@ fn a_successful_describe_captures_content_base() {
 
 #[test]
 fn the_setup_response_exposes_its_session_timeout_and_transport() {
-    let mut c = ClientSession::default();
+    let mut c = crate::support::session();
     c.setup(BASE, &tcp_transport()).expect("SETUP");
     c.handle_data_strict(&wire(
         "RTSP/1.0 200 OK\nCSeq: 1\nSession: abc123;timeout=45\n\
@@ -84,7 +84,7 @@ fn the_setup_response_exposes_its_session_timeout_and_transport() {
 
 #[test]
 fn a_setup_response_without_a_timeout_reports_none() {
-    let mut c = ClientSession::default();
+    let mut c = crate::support::session();
     c.setup(BASE, &tcp_transport()).expect("SETUP");
     c.handle_data_strict(&wire(
         "RTSP/1.0 200 OK\nCSeq: 1\nSession: abc123\n\
@@ -95,7 +95,7 @@ fn a_setup_response_without_a_timeout_reports_none() {
 }
 
 fn client_in_ready() -> ClientSession {
-    let mut c = ClientSession::default();
+    let mut c = crate::support::session();
     c.setup(BASE, &tcp_transport()).expect("SETUP");
     c.handle_data_strict(&wire(
         "RTSP/1.0 200 OK\nCSeq: 1\nSession: abc123\n\
@@ -145,7 +145,7 @@ fn unauthorized(cseq: u32, challenge: &str) -> Vec<u8> {
 
 #[test]
 fn a_second_401_without_stale_does_not_retry_again() {
-    let mut c = ClientSession::default().with_credentials(Credentials::new("u", "p"));
+    let mut c = crate::support::session().with_credentials(Credentials::new("u", "p"));
     c.options(BASE).expect("OPTIONS from Init");
 
     let first = c
@@ -170,7 +170,7 @@ fn a_second_401_without_stale_does_not_retry_again() {
 
 #[test]
 fn stale_401s_retry_exactly_three_times_then_reach_the_caller() {
-    let mut c = ClientSession::default().with_credentials(Credentials::new("u", "p"));
+    let mut c = crate::support::session().with_credentials(Credentials::new("u", "p"));
     c.options(BASE).expect("OPTIONS from Init");
 
     let mut cseq = 1;

@@ -218,6 +218,7 @@ impl Session {
                 &config.udp,
                 is_rtp_scheme,
                 config.rtp_limits()?,
+                config.max_sdp_tracks,
             )?))
         } else if is_srt_scheme {
             Some(Box::new(Datagram::srt(&parsed, &config.srt)?))
@@ -287,6 +288,8 @@ impl Session {
                 config.max_redirects,
                 now,
                 config.loss_event_bound()?,
+                config.rtsp_limits,
+                config.max_sdp_tracks,
             )?))
         } else {
             None

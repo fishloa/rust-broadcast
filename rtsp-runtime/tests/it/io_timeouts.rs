@@ -7,8 +7,7 @@ use std::time::Duration;
 use broadcast_common::timeouts::Timeouts;
 use rtsp_runtime::client::ClientEvent;
 use rtsp_runtime::{
-    AsyncRtspClient, ClientSession, Error, RtspClientIoConfig, RtspServerConfig, ServerSession,
-    SessionIdSource, Transport, TransportSpec,
+    AsyncRtspClient, Error, ServerSession, SessionIdSource, Transport, TransportSpec,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
 
@@ -49,8 +48,8 @@ async fn a_keepalive_wake_does_not_extend_the_read_idle_deadline() {
     });
     let mut c = AsyncRtspClient::from_stream(
         client_io,
-        RtspClientIoConfig::default()
-            .with_session(ClientSession::default())
+        crate::support::io_config()
+            .with_session(crate::support::session())
             .with_timeouts(
                 Timeouts::default()
                     .with_read_idle(Duration::from_secs(20))
@@ -84,8 +83,8 @@ async fn a_server_that_never_answers_times_out_the_request() {
     let (client_io, _server_io) = duplex(4096); // peer kept alive, never replies
     let mut c = AsyncRtspClient::from_stream(
         client_io,
-        rtsp_runtime::RtspClientIoConfig::default()
-            .with_session(ClientSession::default())
+        crate::support::io_config()
+            .with_session(crate::support::session())
             .with_timeouts(short()),
     );
     let err = c.options(URI).await.expect_err("must time out");
@@ -100,8 +99,8 @@ async fn a_peer_that_stops_reading_times_out_the_write() {
     let (client_io, _server_io) = duplex(8); // 8-byte pipe, never drained
     let mut c = AsyncRtspClient::from_stream(
         client_io,
-        rtsp_runtime::RtspClientIoConfig::default()
-            .with_session(ClientSession::default())
+        crate::support::io_config()
+            .with_session(crate::support::session())
             .with_timeouts(short()),
     );
     let err = c.options(URI).await.expect_err("must time out");
@@ -127,8 +126,8 @@ async fn a_response_dripped_one_byte_at_a_time_still_times_out_as_a_whole() {
     });
     let mut c = AsyncRtspClient::from_stream(
         client_io,
-        rtsp_runtime::RtspClientIoConfig::default()
-            .with_session(ClientSession::default())
+        crate::support::io_config()
+            .with_session(crate::support::session())
             .with_timeouts(short()),
     );
     let err = c
@@ -147,7 +146,7 @@ fn server_over(
     io: tokio::io::DuplexStream,
     t: Timeouts,
 ) -> AsyncRtspServer<tokio::io::DuplexStream> {
-    AsyncRtspServer::from_stream(io, RtspServerConfig::default().with_timeouts(t))
+    AsyncRtspServer::from_stream(io, crate::support::server_config().with_timeouts(t))
         .expect("a server over the duplex pipe")
 }
 
@@ -233,7 +232,7 @@ async fn recv_interleaved_sends_a_keepalive_before_the_session_expires() {
     let server = tokio::spawn(async move {
         let mut s = AsyncRtspServer::from_stream(
             server_io,
-            RtspServerConfig::default()
+            crate::support::server_config()
                 .with_session_ids(SessionIdSource::counter(9))
                 .with_session_timeout(Duration::from_secs(20))
                 .with_timeouts(Timeouts::default().with_read_idle(Duration::from_secs(120))),
@@ -253,8 +252,8 @@ async fn recv_interleaved_sends_a_keepalive_before_the_session_expires() {
     let t0 = tokio::time::Instant::now();
     let mut c = AsyncRtspClient::from_stream(
         client_io,
-        rtsp_runtime::RtspClientIoConfig::default()
-            .with_session(ClientSession::default())
+        crate::support::io_config()
+            .with_session(crate::support::session())
             .with_timeouts(Timeouts::default().with_read_idle(Duration::from_secs(120))),
     );
     c.setup(
@@ -290,7 +289,7 @@ async fn keepalive_is_sent_while_interleaved_media_flows() {
     let server = tokio::spawn(async move {
         let mut s = AsyncRtspServer::from_stream(
             server_io,
-            RtspServerConfig::default()
+            crate::support::server_config()
                 .with_session_ids(SessionIdSource::counter(9))
                 .with_session_timeout(Duration::from_secs(20))
                 .with_timeouts(Timeouts::default().with_read_idle(Duration::from_secs(120))),
@@ -316,8 +315,8 @@ async fn keepalive_is_sent_while_interleaved_media_flows() {
     let t0 = tokio::time::Instant::now();
     let mut c = AsyncRtspClient::from_stream(
         client_io,
-        rtsp_runtime::RtspClientIoConfig::default()
-            .with_session(ClientSession::default())
+        crate::support::io_config()
+            .with_session(crate::support::session())
             .with_timeouts(Timeouts::default().with_read_idle(Duration::from_secs(120))),
     );
     c.setup(
@@ -353,7 +352,7 @@ async fn a_cancelled_server_next_request_neither_loses_events_nor_duplicates_the
     use rtsp_runtime::ServerEvent;
     let req: &[u8] = b"OPTIONS rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\n\r\n";
     let expected = ServerSession::new(
-        RtspServerConfig::default().with_session_ids(SessionIdSource::counter(1)),
+        crate::support::server_config().with_session_ids(SessionIdSource::counter(1)),
     )
     .expect("a server session")
     .handle_request(req)
@@ -404,8 +403,8 @@ async fn eof_mid_frame_is_an_error_not_a_clean_end() {
     drop(server_io);
     let mut c = AsyncRtspClient::from_stream(
         client_io,
-        rtsp_runtime::RtspClientIoConfig::default()
-            .with_session(ClientSession::default())
+        crate::support::io_config()
+            .with_session(crate::support::session())
             .with_timeouts(short()),
     );
     let err = c.recv_interleaved().await.expect_err("truncated frame");

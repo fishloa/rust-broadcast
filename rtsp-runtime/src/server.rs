@@ -360,8 +360,11 @@ mod tests {
         static NEXT: AtomicU64 = AtomicU64::new(0x9e37_79b9_7f4a_7c15);
         let seed = NEXT.fetch_add(0x2545_f491_4f6c_dd1d, Ordering::Relaxed);
         ServerSession::new(
-            RtspServerConfig::default()
-                .with_session_ids(crate::config::SessionIdSource::counter(seed)),
+            RtspServerConfig::new(
+                crate::test_support::limits(),
+                crate::test_support::timeouts(),
+            )
+            .with_session_ids(crate::config::SessionIdSource::counter(seed)),
         )
         .expect("a session")
     }
@@ -546,8 +549,11 @@ mod tests {
     #[test]
     fn each_new_session_on_one_server_gets_its_own_id() {
         let mut s = ServerSession::new(
-            RtspServerConfig::default()
-                .with_session_ids(crate::config::SessionIdSource::counter(0x1000)),
+            RtspServerConfig::new(
+                crate::test_support::limits(),
+                crate::test_support::timeouts(),
+            )
+            .with_session_ids(crate::config::SessionIdSource::counter(0x1000)),
         )
         .expect("a session");
         let mut ids = Vec::new();

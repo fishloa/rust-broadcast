@@ -12,7 +12,7 @@ use tokio_util::codec::{Decoder, Encoder};
 use crate::client::{ClientEvent, ClientSession};
 use crate::error::{Error, MessageKind, MessageParseError, Result};
 use crate::interleaved::{InterleavedFrame, MAGIC};
-use crate::limits::{MAX_HEAD_BYTES, MAX_MESSAGE_BYTES};
+use crate::limits::RtspLimits;
 
 /// Runs `fut` for at most `limit`; expiry is `Error::Timeout { what }`.
 pub(crate) async fn bounded<T>(
@@ -89,13 +89,14 @@ pub(crate) enum ServerFrame {
 
 /// Frames a request stream. A bounded framing check (`framing::head_end`, an
 /// incremental `memchr` search resumed from the last scanned offset) finds the
-/// blank line ending the header block and enforces the 64 KiB head cap on the
+/// blank line ending the header block and enforces the caller's head cap on the
 /// bytes buffered before it; only then is `rtsp_types::Message::parse` called,
 /// once, and its `Incomplete(Some(n))` body need is remembered so a body is not
 /// re-parsed until it can possibly be complete. This is not protocol parsing:
 /// every header and body decision is `rtsp_types`'.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct ServerCodec {
+    limits: RtspLimits,
     /// Buffer length below which a re-parse cannot succeed yet (body wait).
     skip_until: usize,
     /// How much of the buffer the terminator search already covered.
@@ -103,6 +104,18 @@ pub(crate) struct ServerCodec {
     /// `Message::parse` calls made (test instrumentation).
     #[cfg(test)]
     parse_calls: usize,
+}
+
+impl ServerCodec {
+    pub(crate) fn new(limits: RtspLimits) -> Self {
+        Self {
+            limits,
+            skip_until: 0,
+            scanned: 0,
+            #[cfg(test)]
+            parse_calls: 0,
+        }
+    }
 }
 
 impl Decoder for ServerCodec {
@@ -128,7 +141,7 @@ impl Decoder for ServerCodec {
         if src.len() < self.skip_until {
             return Ok(None);
         }
-        match crate::framing::head_end(src, self.scanned, MAX_HEAD_BYTES)? {
+        match crate::framing::head_end(src, self.scanned, self.limits.max_head_bytes)? {
             None => {
                 self.scanned = src.len();
                 return Ok(None);
@@ -154,12 +167,12 @@ impl Decoder for ServerCodec {
             }
             Err(rtsp_types::ParseError::Incomplete(Some(more))) => {
                 let want = src.len().saturating_add(more.get());
-                if want > MAX_MESSAGE_BYTES {
+                if want > self.limits.max_message_bytes {
                     return Err(Error::MessageParse {
                         what: MessageKind::Request,
                         source: MessageParseError::TooLarge {
                             at_least: want,
-                            limit: MAX_MESSAGE_BYTES,
+                            limit: self.limits.max_message_bytes,
                         },
                     });
                 }
@@ -167,12 +180,12 @@ impl Decoder for ServerCodec {
                 Ok(None)
             }
             Err(rtsp_types::ParseError::Incomplete(None)) => {
-                if src.len() > MAX_HEAD_BYTES {
+                if src.len() > self.limits.max_head_bytes {
                     return Err(Error::MessageParse {
                         what: MessageKind::Request,
                         source: MessageParseError::TooLarge {
                             at_least: src.len(),
-                            limit: MAX_HEAD_BYTES,
+                            limit: self.limits.max_head_bytes,
                         },
                     });
                 }
@@ -217,7 +230,7 @@ mod tests {
     /// out first; the error follows on the next `decode`.
     #[test]
     fn client_codec_delivers_events_before_a_deferred_terminal_error() {
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         let _ = c.options("rtsp://h/s").unwrap();
         let mut codec = ClientCodec::new(c);
         let mut buf = BytesMut::new();
@@ -239,7 +252,7 @@ mod tests {
     #[test]
     fn client_codec_reassembles_a_response_split_at_every_byte_boundary() {
         for split in 1..RESPONSE.len() {
-            let mut c = ClientSession::default();
+            let mut c = crate::test_support::session();
             let _ = c.options("rtsp://h/s").unwrap();
             let mut codec = ClientCodec::new(c);
             let mut buf = BytesMut::new();
@@ -259,7 +272,7 @@ mod tests {
 
     #[test]
     fn client_codec_one_byte_at_a_time() {
-        let mut c = ClientSession::default();
+        let mut c = crate::test_support::session();
         let _ = c.options("rtsp://h/s").unwrap();
         let mut codec = ClientCodec::new(c);
         let mut buf = BytesMut::new();
@@ -277,7 +290,7 @@ mod tests {
     fn server_codec_request_split_at_every_boundary_and_pipelined_frames() {
         let req: &[u8] = b"OPTIONS rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\n\r\n";
         for split in 1..req.len() {
-            let mut codec = ServerCodec::default();
+            let mut codec = ServerCodec::new(crate::test_support::limits());
             let mut buf = BytesMut::from(&req[..split]);
             assert!(codec.decode(&mut buf).unwrap().is_none(), "split {split}");
             buf.extend_from_slice(&req[split..]);
@@ -286,7 +299,7 @@ mod tests {
             );
         }
         // request, then an interleaved frame, back to back in one buffer
-        let mut codec = ServerCodec::default();
+        let mut codec = ServerCodec::new(crate::test_support::limits());
         let mut buf = BytesMut::new();
         buf.extend_from_slice(req);
         buf.extend_from_slice(&[0x24, 3, 0, 2, 0xAA, 0xBB]);
@@ -304,7 +317,7 @@ mod tests {
     #[test]
     fn server_codec_waits_for_a_body_without_reparsing_every_byte() {
         let head = b"ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\nContent-Length: 20\r\n\r\n";
-        let mut codec = ServerCodec::default();
+        let mut codec = ServerCodec::new(crate::test_support::limits());
         let mut buf = BytesMut::from(&head[..]);
         assert!(codec.decode(&mut buf).unwrap().is_none());
         assert_eq!(
@@ -319,7 +332,7 @@ mod tests {
     }
 
     fn feed_until_refused(head: &[u8], chunk: usize, total: usize) -> (usize, bool) {
-        let mut codec = ServerCodec::default();
+        let mut codec = ServerCodec::new(crate::test_support::limits());
         let mut buf = BytesMut::from(head);
         let mut peak = 0;
         let mut fed = head.len();
@@ -344,9 +357,13 @@ mod tests {
             b"OPTIONS rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\nA: b\n\n",
         ];
         for head in heads {
-            let (peak, refused) = feed_until_refused(head, 4096, 4 * MAX_HEAD_BYTES);
+            let (peak, refused) =
+                feed_until_refused(head, 4096, 4 * crate::test_support::limits().max_head_bytes);
             assert!(refused, "{head:?}: peak {peak}");
-            assert!(peak <= MAX_HEAD_BYTES + 4096, "{head:?}: peak {peak}");
+            assert!(
+                peak <= crate::test_support::limits().max_head_bytes + 4096,
+                "{head:?}: peak {peak}"
+            );
         }
     }
 
@@ -354,15 +371,21 @@ mod tests {
     fn server_codec_bounds_a_head_that_never_terminates_and_a_huge_content_length() {
         let (peak, refused) =
             feed_until_refused(b"OPTIONS rtsp://h/s RTSP/1.0\r\n", 4096, 10 * 1024 * 1024);
-        assert!(refused && peak <= MAX_HEAD_BYTES + 4096, "peak {peak}");
+        assert!(
+            refused && peak <= crate::test_support::limits().max_head_bytes + 4096,
+            "peak {peak}"
+        );
         let head = b"ANNOUNCE x RTSP/1.0\r\nCSeq: 1\r\nContent-Length: 99999999\r\n\r\n";
         let (peak, refused) = feed_until_refused(head, 4096, 10 * 1024 * 1024);
-        assert!(refused && peak <= MAX_MESSAGE_BYTES + 4096, "peak {peak}");
+        assert!(
+            refused && peak <= crate::test_support::limits().max_message_bytes + 4096,
+            "peak {peak}"
+        );
     }
 
     #[test]
     fn server_codec_interleaved_frame_never_fulfilled_stays_within_its_length_field() {
-        let mut codec = ServerCodec::default();
+        let mut codec = ServerCodec::new(crate::test_support::limits());
         let mut buf = BytesMut::from(&[MAGIC, 0, 0xFF, 0xFF][..]);
         for _ in 0..100 {
             assert!(codec.decode(&mut buf).unwrap().is_none());
@@ -383,7 +406,7 @@ mod tests {
             b"OPTIONS rtsp://h/s RTSP/1.0\r\nCSeq: 1\n\r\n",
         ];
         for head in forms {
-            let mut codec = ServerCodec::default();
+            let mut codec = ServerCodec::new(crate::test_support::limits());
             let mut buf = BytesMut::from(head);
             match codec.decode(&mut buf) {
                 Ok(Some(ServerFrame::Request(r))) => assert_eq!(r, canonical, "{head:?}"),
@@ -395,7 +418,7 @@ mod tests {
 
     #[test]
     fn server_codec_caps_a_70_kib_unterminated_head_of_a() {
-        let mut codec = ServerCodec::default();
+        let mut codec = ServerCodec::new(crate::test_support::limits());
         let mut buf = BytesMut::from(&vec![b'A'; 70 * 1024][..]);
         assert!(matches!(
             codec.decode(&mut buf),
@@ -405,7 +428,7 @@ mod tests {
 
     #[test]
     fn server_codec_caps_9000_valid_header_lines_without_a_blank_line() {
-        let mut codec = ServerCodec::default();
+        let mut codec = ServerCodec::new(crate::test_support::limits());
         let mut buf = BytesMut::from(&b"OPTIONS rtsp://h/s RTSP/1.0\r\n"[..]);
         buf.extend_from_slice(&b"X-A: b\r\n".repeat(9000));
         assert!(matches!(
@@ -418,11 +441,11 @@ mod tests {
         format!("ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\nContent-Length: {body_len}\r\n\r\n")
     }
 
-    /// #2860: a `Content-Length` past `MAX_MESSAGE_BYTES` is refused with the
+    /// #2860: a `Content-Length` past `crate::test_support::limits().max_message_bytes` is refused with the
     /// typed `TooLarge` error rather than waiting for the body forever.
     #[test]
     fn server_codec_rejects_a_body_beyond_the_message_cap() {
-        let mut codec = ServerCodec::default();
+        let mut codec = ServerCodec::new(crate::test_support::limits());
         let mut buf = BytesMut::from(announce_with_body(3_000_000).as_bytes());
         match codec.decode(&mut buf) {
             Err(Error::MessageParse {
@@ -430,7 +453,7 @@ mod tests {
                 source: MessageParseError::TooLarge { at_least, limit },
             }) => {
                 assert!(at_least > limit);
-                assert_eq!(limit, MAX_MESSAGE_BYTES);
+                assert_eq!(limit, crate::test_support::limits().max_message_bytes);
             }
             Err(other) => panic!("expected TooLarge, got {other:?}"),
             Ok(_) => panic!("expected TooLarge, got a decoded frame"),
@@ -440,25 +463,32 @@ mod tests {
     /// body); one byte over is refused.
     #[test]
     fn server_codec_message_cap_boundary_inclusive() {
-        let mut body_len = MAX_MESSAGE_BYTES;
+        let mut body_len = crate::test_support::limits().max_message_bytes;
         loop {
             let head = announce_with_body(body_len);
             let total = head.len() + body_len;
-            match total.cmp(&MAX_MESSAGE_BYTES) {
+            match total.cmp(&crate::test_support::limits().max_message_bytes) {
                 core::cmp::Ordering::Equal => break,
-                core::cmp::Ordering::Greater => body_len -= total - MAX_MESSAGE_BYTES,
-                core::cmp::Ordering::Less => body_len += MAX_MESSAGE_BYTES - total,
+                core::cmp::Ordering::Greater => {
+                    body_len -= total - crate::test_support::limits().max_message_bytes
+                }
+                core::cmp::Ordering::Less => {
+                    body_len += crate::test_support::limits().max_message_bytes - total
+                }
             }
         }
-        let mut codec = ServerCodec::default();
+        let mut codec = ServerCodec::new(crate::test_support::limits());
         let mut buf = BytesMut::from(announce_with_body(body_len).as_bytes());
         assert!(
             codec.decode(&mut buf).unwrap().is_none(),
             "at the cap is a body wait, not an error"
         );
-        assert_eq!(codec.skip_until, MAX_MESSAGE_BYTES);
+        assert_eq!(
+            codec.skip_until,
+            crate::test_support::limits().max_message_bytes
+        );
 
-        let mut codec = ServerCodec::default();
+        let mut codec = ServerCodec::new(crate::test_support::limits());
         let mut buf = BytesMut::from(announce_with_body(body_len + 1).as_bytes());
         assert!(matches!(
             codec.decode(&mut buf),
@@ -476,7 +506,7 @@ mod tests {
         let head = announce_with_body(body_len);
         assert_eq!(head.len() + body_len, 2_097_152);
 
-        let mut codec = ServerCodec::default();
+        let mut codec = ServerCodec::new(crate::test_support::limits());
         let mut buf = BytesMut::from(head.as_bytes());
         assert!(
             codec.decode(&mut buf).unwrap().is_none(),
@@ -489,7 +519,7 @@ mod tests {
             Ok(Some(ServerFrame::Request(_)))
         ));
 
-        let mut codec = ServerCodec::default();
+        let mut codec = ServerCodec::new(crate::test_support::limits());
         let mut buf = BytesMut::from(announce_with_body(body_len + 1).as_bytes());
         match codec.decode(&mut buf) {
             Err(Error::MessageParse {
@@ -507,7 +537,7 @@ mod tests {
     #[test]
     fn server_codec_parses_once_per_message_even_when_fed_a_byte_at_a_time() {
         let req: &[u8] = b"OPTIONS rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\n\r\n";
-        let mut codec = ServerCodec::default();
+        let mut codec = ServerCodec::new(crate::test_support::limits());
         let mut buf = BytesMut::new();
         let mut got = 0;
         for b in req {
@@ -518,5 +548,26 @@ mod tests {
         }
         assert_eq!(got, 1);
         assert_eq!(codec.parse_calls, 1, "no parse before the terminator");
+    }
+
+    #[test]
+    fn server_codec_enforces_the_callers_head_and_message_caps() {
+        let mut limits = crate::test_support::limits();
+        limits.max_head_bytes = 128;
+        limits.max_message_bytes = 512;
+        let mut codec = ServerCodec::new(limits);
+        let mut buf = BytesMut::from(&b"OPTIONS rtsp://h/s RTSP/1.0\r\nX-Pad: "[..]);
+        buf.extend_from_slice(&[b'a'; 256]);
+        assert!(
+            codec.decode(&mut buf).is_err(),
+            "a head past the caller's cap"
+        );
+        let mut codec = ServerCodec::new(limits);
+        let mut buf =
+            BytesMut::from(&b"ANNOUNCE x RTSP/1.0\r\nCSeq: 1\r\nContent-Length: 4096\r\n\r\n"[..]);
+        assert!(
+            codec.decode(&mut buf).is_err(),
+            "a body past the caller's message cap"
+        );
     }
 }

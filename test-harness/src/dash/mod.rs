@@ -59,12 +59,3 @@ pub fn pull_limits() -> dash_runtime::client::PullLimits {
         max_init_failures: MAX_INIT_FAILURES,
     }
 }
-
-pub fn ingest_config() -> dash_runtime::ingest::DashifIngestConfig {
-    dash_runtime::ingest::DashifIngestConfig {
-        max_object_bytes: 64 << 20,
-        max_buffered_object_bytes: 8 << 20,
-        buffered_budget_bytes: 64 << 20,
-        isobmff_limits: crate::collect::isobmff_limits(),
-    }
-}

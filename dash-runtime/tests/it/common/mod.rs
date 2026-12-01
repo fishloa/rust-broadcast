@@ -166,3 +166,13 @@ pub fn damage_moof(segment: &[u8]) -> Vec<u8> {
     }
     damaged
 }
+
+#[cfg(feature = "server")]
+pub fn ingest_config() -> dash_runtime::ingest::DashifIngestConfig {
+    dash_runtime::ingest::DashifIngestConfig {
+        max_object_bytes: 64 << 20,
+        max_buffered_object_bytes: 8 << 20,
+        buffered_budget_bytes: 64 << 20,
+        isobmff_limits: test_harness::isobmff_limits(),
+    }
+}

@@ -6,16 +6,19 @@ use tokio_util::codec::Decoder;
 use crate::codec::{ServerCodec, ServerFrame};
 
 /// One server connection's inbound framing.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ServerFraming {
     codec: ServerCodec,
     buffer: BytesMut,
 }
 
 impl ServerFraming {
-    /// An empty framing.
-    pub fn new() -> Self {
-        Self::default()
+    /// An empty framing bounded by `limits`.
+    pub fn new(limits: crate::limits::RtspLimits) -> Self {
+        Self {
+            codec: ServerCodec::new(limits),
+            buffer: BytesMut::new(),
+        }
     }
 
     /// Appends `bytes` and decodes every frame now complete; the count is how many were

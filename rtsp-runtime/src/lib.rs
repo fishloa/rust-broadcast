@@ -16,7 +16,7 @@ mod headers_util;
 pub mod interleaved;
 #[cfg(feature = "tokio")]
 pub mod io;
-mod limits;
+pub mod limits;
 pub mod play;
 mod rfc2326_lex;
 pub mod sdp;
@@ -25,6 +25,8 @@ mod server_config;
 pub mod session_header;
 mod session_id;
 pub mod state;
+#[cfg(test)]
+mod test_support;
 pub mod transport;
 
 pub use auth::{Authenticator, Credentials};
@@ -39,7 +41,8 @@ pub use error::{
 pub use interleaved::InterleavedFrame;
 #[cfg(feature = "tokio")]
 pub use io::{AsyncRtspClient, AsyncRtspServer};
-pub use play::{MAX_TRACKS, PlannedSetup, PlayPlan, PlaySession, PlayTrack, SkippedMedia};
+pub use limits::RtspLimits;
+pub use play::{PlannedSetup, PlayPlan, PlaySession, PlayTrack, SkippedMedia};
 pub use server::{ServerEvent, ServerSession};
 pub use server_config::{DEFAULT_SERVER_HEADER, RtspServerConfig};
 pub use session_header::SessionHeader;

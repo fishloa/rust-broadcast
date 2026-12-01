@@ -65,6 +65,8 @@ pub enum Error {
 pub enum ConfigField {
     /// `backoff` is not a schedule the retry driver can run with.
     Backoff,
+    /// `rtsp_limits` holds a zero bound.
+    RtspLimits,
     /// `client_identity` cannot be read as usable TLS material.
     ClientIdentity,
     /// `srt.entropy_seed` is not set (SRT encryption needs it).
@@ -145,6 +147,7 @@ impl ConfigField {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Backoff => "backoff",
+            Self::RtspLimits => "rtsp_limits",
             Self::ClientIdentity => "client_identity",
             Self::SrtEntropySeed => "srt.entropy_seed",
             Self::SrtHandshakeTimeout => "srt.timeouts.handshake",

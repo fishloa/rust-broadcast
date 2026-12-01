@@ -3,7 +3,7 @@
 //! caller's policy decides whether the report ends the session.
 
 use broadcast_core::damage::{DamageKind, DamagePolicy, Severity};
-use rtsp_runtime::{ClientEvent, ClientSession, InterleavedFrame, RtspClientConfig};
+use rtsp_runtime::{ClientEvent, ClientSession, InterleavedFrame};
 
 fn wire(text: &str) -> Vec<u8> {
     text.replace('\n', "\r\n").into_bytes()
@@ -42,7 +42,7 @@ fn damages(events: &[ClientEvent]) -> Vec<broadcast_core::damage::Damage> {
 
 #[test]
 fn junk_between_frames_is_one_report_and_the_frames_still_decode() {
-    let mut client = ClientSession::default();
+    let mut client = crate::support::session();
     let (first, second) = frames();
     let mut inbound = first.clone();
     inbound.extend_from_slice(b"garbage!");
@@ -83,7 +83,7 @@ fn junk_between_frames_is_one_report_and_the_frames_still_decode() {
 
 #[test]
 fn a_clean_interleaved_stream_reports_nothing() {
-    let mut client = ClientSession::default();
+    let mut client = crate::support::session();
     let (first, second) = frames();
     let mut inbound = first;
     inbound.extend_from_slice(&second);
@@ -96,7 +96,7 @@ fn a_clean_interleaved_stream_reports_nothing() {
 #[test]
 fn the_fail_policy_ends_the_session_with_the_same_report() {
     let mut client = ClientSession::new(
-        RtspClientConfig::default()
+        crate::support::client_config()
             .with_damage_policy(DamagePolicy::new().fail_on(Severity::Degraded)),
     )
     .expect("client");
@@ -123,7 +123,7 @@ fn the_fail_policy_ends_the_session_with_the_same_report() {
 
 #[test]
 fn a_response_without_a_cseq_is_reported_as_skipped_metadata() {
-    let mut client = ClientSession::default();
+    let mut client = crate::support::session();
     let outcome = client.handle_data(&wire("RTSP/1.0 200 OK\n\n"));
     assert!(outcome.error.is_none());
     let reports = damages(&outcome.events);

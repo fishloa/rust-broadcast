@@ -4,7 +4,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use broadcast_core::timescale::Timescale;
-use rtsp_runtime::{MAX_TRACKS, PlayPlan};
+use rtsp_runtime::PlayPlan;
 use sdp_types::Media;
 use transmux::pipeline::CodecConfig;
 use transmux::rtp::RtpMediaKind;
@@ -49,7 +49,7 @@ pub(crate) struct TrackInit {
 }
 
 /// Parses the SDP into the supported (H.264 video, AAC audio) tracks in media order, at most
-/// [`MAX_TRACKS`], planned through [`PlayPlan`] (interleaved RTP channels 0, 2, 4, ..., RTCP the
+/// `max_tracks`, planned through [`PlayPlan`] (interleaved RTP channels 0, 2, 4, ..., RTCP the
 /// RTP channel plus one, and the aggregate control URL of RFC 2326 C.1.1). A media section the
 /// client cannot play (another codec or media type, a missing or unusable fmtp), whose
 /// `a=control` is on another authority, or that does not fit the track budget is reported in
@@ -60,6 +60,7 @@ pub(crate) fn parse_tracks(
     sdp: &[u8],
     request_url: &Url,
     content_base: Option<&str>,
+    max_tracks: usize,
 ) -> Result<ParsedSdp, SdpError> {
     let text = core::str::from_utf8(sdp).map_err(|_| SdpError::Unparsable)?;
     let mut candidates: Vec<Candidate> = Vec::new();
@@ -71,7 +72,7 @@ pub(crate) fn parse_tracks(
         None,
         text,
         FIRST_CHANNEL,
-        MAX_TRACKS,
+        max_tracks,
         |media_index, media| {
             let info = skipped_media(media_index, media);
             described.push(info.clone());
@@ -161,7 +162,12 @@ mod golden {
     fn render(name: &str, sdp: &[u8]) -> String {
         let mut out = format!("== {name}\n");
         let request_url = Url::parse(REQUEST_URL).unwrap();
-        match parse_tracks(sdp, &request_url, None) {
+        match parse_tracks(
+            sdp,
+            &request_url,
+            None,
+            crate::events::DEFAULT_MAX_SDP_TRACKS,
+        ) {
             Err(SdpError::Unparsable) => out.push_str("unparsable\n"),
             Err(SdpError::NothingPlayable { skipped }) => {
                 writeln!(out, "nothing-playable skipped={skipped:?}").unwrap();
@@ -205,7 +211,12 @@ mod golden {
                 .map(|s| s.medias.len())
                 .unwrap_or(0);
             let mut skipped_indices = std::collections::BTreeSet::new();
-            let got = match parse_tracks(&body, &request_url, None) {
+            let got = match parse_tracks(
+                &body,
+                &request_url,
+                None,
+                crate::events::DEFAULT_MAX_SDP_TRACKS,
+            ) {
                 Ok(parsed) => {
                     for s in &parsed.skipped {
                         skipped_indices.insert(s.media_index);

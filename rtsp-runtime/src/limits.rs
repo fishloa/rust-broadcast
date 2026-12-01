@@ -1,11 +1,60 @@
-//! Size caps shared by the sans-IO cores and the `tokio` codecs.
+//! The caller's bounds on one RTSP session: framing caps, queue depths and the
+//! keepalive floor. The library supplies no number, so there is no `Default`.
 
-/// Longest header block (start line + headers, up to and including the blank
-/// line) accepted, enforced by `framing::head_end` on the bytes buffered before
-/// the terminator. A longer head, terminated or not, is rejected.
-pub(crate) const MAX_HEAD_BYTES: usize = 64 * 1024;
+use core::time::Duration;
 
-/// Largest complete message (headers + body) the server codec will wait for.
-/// 2 MiB covers a large `ANNOUNCE` SDP body with headroom.
-#[cfg(feature = "tokio")]
-pub(crate) const MAX_MESSAGE_BYTES: usize = 2 * 1024 * 1024;
+use crate::error::Error;
+
+/// Size and queue bounds of a client or server session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RtspLimits {
+    /// Longest header block (start line plus headers, up to and including the
+    /// blank line) accepted; a longer head, terminated or not, is rejected.
+    pub max_head_bytes: usize,
+    /// Largest complete message (headers plus body) the server codec waits for.
+    pub max_message_bytes: usize,
+    /// Most bytes the client keeps while waiting for a complete response or
+    /// interleaved frame.
+    pub max_inbound_bytes: usize,
+    /// Most unanswered requests a client remembers at once; once full the
+    /// oldest `CSeq` is evicted and a late response for it is dropped.
+    pub max_pending_requests: usize,
+    /// Most recent `Session` warnings a client keeps.
+    pub max_session_warnings: usize,
+    /// Shortest keepalive interval, whatever the session timeout says.
+    pub min_keepalive_interval: Duration,
+    /// Most interleaved media frames the async client holds awaiting
+    /// `recv_interleaved`; the oldest is dropped past it.
+    pub max_pending_media_frames: usize,
+    /// Most items one `drain_inbound` call consumes from the socket.
+    pub max_drain_items: usize,
+}
+
+impl RtspLimits {
+    /// Reject limits no session can run with.
+    ///
+    /// # Errors
+    /// [`Error::InvalidLimits`] naming the first zero field.
+    pub fn validate(&self) -> Result<(), Error> {
+        let nonzero = |value: usize, field| {
+            if value == 0 {
+                Err(Error::InvalidLimits { field })
+            } else {
+                Ok(())
+            }
+        };
+        nonzero(self.max_head_bytes, "max_head_bytes")?;
+        nonzero(self.max_message_bytes, "max_message_bytes")?;
+        nonzero(self.max_inbound_bytes, "max_inbound_bytes")?;
+        nonzero(self.max_pending_requests, "max_pending_requests")?;
+        nonzero(self.max_session_warnings, "max_session_warnings")?;
+        nonzero(self.max_pending_media_frames, "max_pending_media_frames")?;
+        nonzero(self.max_drain_items, "max_drain_items")?;
+        if self.min_keepalive_interval.is_zero() {
+            return Err(Error::InvalidLimits {
+                field: "min_keepalive_interval",
+            });
+        }
+        Ok(())
+    }
+}

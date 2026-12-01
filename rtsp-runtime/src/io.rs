@@ -50,24 +50,6 @@ use crate::transport::{Transport, TransportSpec};
 static NOW_EPOCH: std::sync::LazyLock<tokio::time::Instant> =
     std::sync::LazyLock::new(tokio::time::Instant::now);
 
-/// Maximum interleaved [`ClientEvent::MediaData`] frames held in
-/// `pending_media` awaiting [`AsyncRtspClient::recv_interleaved`]. A camera
-/// that never answers a `GET_PARAMETER` (or any other control request) while
-/// still streaming media would otherwise grow this queue without bound while
-/// [`AsyncRtspClient::exchange`] keeps reading and waiting for the response
-/// (audit run-09 W7). Once full, the oldest frame is dropped — for a live
-/// stream a fresher sample is worth more than one still queued.
-const MAX_PENDING_MEDIA_FRAMES: usize = 1024;
-
-/// Maximum items [`AsyncRtspClient::drain_inbound`] will consume from the
-/// socket in a single call. A single poll of `framed.next()` returns
-/// `Ready` for every already-buffered or readable item, so without this cap a
-/// peer streaming interleaved frames faster than we parse (or a hostile
-/// server answering a RECORD session) would keep `drain_inbound` looping
-/// forever, starving the pusher's writes and the keepalive. Whatever is left
-/// after this many items stays in the socket buffer for the next read.
-const MAX_DRAIN_ITEMS: usize = 64;
-
 /// The current time in whole microseconds on this adapter's monotonic clock —
 /// the caller-supplied `now_us` the sans-IO session's keepalive schedule is
 /// driven with, on the same [`NOW_EPOCH`] as [`deadline_instant`].
@@ -111,6 +93,7 @@ pub struct AsyncRtspClient<S> {
     pending_media: VecDeque<ClientEvent>,
     deferred_error: Option<Error>,
     timeouts: Timeouts,
+    limits: crate::limits::RtspLimits,
     /// The one deadline covering a whole inbound read: reset only when a
     /// frame is decoded, so a keepalive wake in
     /// [`recv_interleaved`](Self::recv_interleaved) cannot restart
@@ -149,11 +132,13 @@ where
     /// Wraps an already-connected stream (plain or TLS) with `config`.
     pub fn from_stream(stream: S, config: RtspClientIoConfig) -> Self {
         let timeouts = config.timeouts;
+        let limits = config.session.limits();
         AsyncRtspClient {
             framed: Framed::new(stream, ClientCodec::new(config.session)),
             pending_media: VecDeque::new(),
             deferred_error: None,
             timeouts,
+            limits,
             idle_deadline: tokio::time::Instant::now().checked_add(timeouts.read_idle),
         }
     }
@@ -475,11 +460,11 @@ where
     /// or decode error (other than a 454) is kept, not reported here: the next
     /// `next_event`/`recv_interleaved` call returns it as itself.
     ///
-    /// At most [`MAX_DRAIN_ITEMS`] items are consumed per call, so a peer that
+    /// At most [`RtspLimits::max_drain_items`](crate::limits::RtspLimits::max_drain_items) items are consumed per call, so a peer that
     /// floods interleaved frames cannot make this loop unbounded — the excess
     /// stays buffered for the next call.
     pub(crate) async fn drain_inbound(&mut self) -> Result<()> {
-        for _ in 0..MAX_DRAIN_ITEMS {
+        for _ in 0..self.limits.max_drain_items {
             // A single poll, not `timeout(Duration::ZERO, ..)`: tokio rounds a
             // timer deadline up to its next 1 ms tick, so the zero timeout
             // parked the task ~1.5 ms on EVERY call when nothing was ready —
@@ -508,7 +493,7 @@ where
                         // queued with the frames so the player sees it in
                         // wire order.
                         event @ (ClientEvent::MediaData { .. } | ClientEvent::Damage(_)) => {
-                            if self.pending_media.len() >= MAX_PENDING_MEDIA_FRAMES {
+                            if self.pending_media.len() >= self.limits.max_pending_media_frames {
                                 self.pending_media.pop_front();
                             }
                             self.pending_media.push_back(event);
@@ -585,7 +570,7 @@ where
                 // A damage report is media-class content: it is queued with
                 // the frames so the player sees it in wire order.
                 ClientEvent::MediaData { .. } | ClientEvent::Damage(_) => {
-                    if self.pending_media.len() >= MAX_PENDING_MEDIA_FRAMES {
+                    if self.pending_media.len() >= self.limits.max_pending_media_frames {
                         self.pending_media.pop_front();
                     }
                     self.pending_media.push_back(event);
@@ -831,7 +816,7 @@ where
     /// Wraps an already-connected stream (plain or TLS) with `config`.
     pub fn from_stream(stream: S, config: RtspServerConfig) -> Result<Self> {
         Ok(AsyncRtspServer {
-            framed: Framed::new(stream, ServerCodec::default()),
+            framed: Framed::new(stream, ServerCodec::new(config.limits)),
             session: ServerSession::new(config.clone())?,
             timeouts: config.timeouts,
             first_request_seen: false,
@@ -966,7 +951,7 @@ mod tls_timeout_tests {
             std::future::pending(),
             "localhost",
             default_tls_client_config().expect("TLS client config"),
-            RtspClientIoConfig::default().with_timeouts(timeouts()),
+            RtspClientIoConfig::new(crate::test_support::session(), timeouts()),
         ))
         .await;
         assert!(
@@ -983,7 +968,7 @@ mod tls_timeout_tests {
             async { Ok(client_io) },
             "localhost",
             default_tls_client_config().expect("TLS client config"),
-            RtspClientIoConfig::default().with_timeouts(timeouts()),
+            RtspClientIoConfig::new(crate::test_support::session(), timeouts()),
         ))
         .await;
         assert!(
@@ -999,7 +984,7 @@ mod tls_timeout_tests {
         let r = guard(accept_tls_via(
             server_io,
             server_config(),
-            RtspServerConfig::default().with_timeouts(timeouts()),
+            RtspServerConfig::new(crate::test_support::limits(), timeouts()),
         ))
         .await;
         assert!(
@@ -1017,7 +1002,7 @@ mod tls_timeout_tests {
             async { Ok(client_io) },
             "localhost",
             default_tls_client_config().expect("TLS client config"),
-            RtspClientIoConfig::default().with_timeouts(timeouts()),
+            RtspClientIoConfig::new(crate::test_support::session(), timeouts()),
         ))
         .await;
         assert!(matches!(r, Err(Error::Timeout { what: "handshake" })));

@@ -93,6 +93,8 @@ pub(crate) struct RtspSource {
     rtp_limits: RtpStreamLimits,
     /// The caller's bound on samples the aligner holds.
     align_held_samples: usize,
+    limits: rtsp_runtime::RtspLimits,
+    max_tracks: usize,
     original_url: Url,
     max_redirects: u32,
     redirects: u32,
@@ -178,6 +180,8 @@ impl RtspSource {
         max_redirects: u32,
         now: Timestamp,
         max_loss_events: core::num::NonZeroUsize,
+        limits: rtsp_runtime::RtspLimits,
+        max_tracks: usize,
     ) -> Result<Self, crate::Error> {
         let now_us = now.as_micros();
         let tls = url.scheme() == SCHEME_RTSPS;
@@ -217,7 +221,9 @@ impl RtspSource {
             conn: None,
             next_conn: FIRST_CONN_ID,
             connections: 0,
-            client: Self::new_client(cfg.damage_policy.clone()),
+            client: Self::new_client(cfg.damage_policy.clone(), limits)?,
+            limits,
+            max_tracks,
             damage_policy: cfg.damage_policy.clone(),
             challenge: None,
             stale_replayed: false,
@@ -400,8 +406,7 @@ impl RtspSource {
             .filter(|_| self.credentials_in_scope)
             .cloned()
         {
-            let client = core::mem::take(&mut self.client);
-            self.client = Self::client_with_credentials(client, creds, self.challenge.as_deref());
+            Self::apply_credentials(&mut self.client, creds, self.challenge.as_deref());
         }
         let Phase::WaitingAuth(req) = self.phase else {
             return;
@@ -516,32 +521,39 @@ impl RtspSource {
         }
     }
 
-    fn client_with_credentials(
-        mut client: ClientSession,
-        creds: Credentials,
-        challenge: Option<&str>,
-    ) -> ClientSession {
+    fn apply_credentials(client: &mut ClientSession, creds: Credentials, challenge: Option<&str>) {
         if client.authenticate_with(creds.clone(), challenge).is_err() {
-            client = client.with_credentials(creds);
+            client.set_credentials(creds);
         }
-        client
     }
 
-    fn new_client(damage_policy: broadcast_core::damage::DamagePolicy) -> ClientSession {
+    fn new_client(
+        damage_policy: broadcast_core::damage::DamagePolicy,
+        limits: rtsp_runtime::RtspLimits,
+    ) -> Result<ClientSession, crate::Error> {
         ClientSession::new(
-            rtsp_runtime::RtspClientConfig::default().with_damage_policy(damage_policy),
+            rtsp_runtime::RtspClientConfig::new(limits).with_damage_policy(damage_policy),
         )
-        .unwrap_or_default()
+        .map_err(|_| crate::Error::InvalidConfig(crate::error::ConfigField::RtspLimits))
     }
 
     fn start_connect(&mut self, now: Timestamp, auth: Option<&AuthState>) {
-        let mut client = Self::new_client(self.damage_policy.clone());
+        let mut client = match Self::new_client(self.damage_policy.clone(), self.limits) {
+            Ok(client) => client,
+            Err(_) => {
+                self.phase = Phase::Closed;
+                self.events.push_back(Event::Error {
+                    kind: crate::ErrorKind::RtspLimitsInvalid,
+                    fatal: true,
+                });
+                return;
+            }
+        };
         if let Some(creds) = auth
             .and_then(AuthState::credentials)
             .filter(|_| self.credentials_in_scope)
         {
-            client =
-                Self::client_with_credentials(client, creds.clone(), self.challenge.as_deref());
+            Self::apply_credentials(&mut client, creds.clone(), self.challenge.as_deref());
         }
         self.client = client;
         self.stale_replayed = false;
@@ -811,7 +823,12 @@ impl RtspSource {
     }
 
     fn on_describe_ok(&mut self, body: &[u8]) -> bool {
-        let parsed = parse_tracks(body, &self.request_url, self.client.content_base());
+        let parsed = parse_tracks(
+            body,
+            &self.request_url,
+            self.client.content_base(),
+            self.max_tracks,
+        );
         let ParsedSdp {
             plan,
             tracks,
@@ -1400,6 +1417,8 @@ mod tests {
             0,
             Timestamp::ZERO,
             core::num::NonZeroUsize::MAX,
+            crate::events::DEFAULT_RTSP_LIMITS,
+            crate::events::DEFAULT_MAX_SDP_TRACKS,
         )
         .unwrap_or_else(|_| panic!("the default schedule is accepted"))
     }
