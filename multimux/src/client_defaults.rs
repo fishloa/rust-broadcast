@@ -133,6 +133,11 @@ const DASH_TIMINGS: broadcast_client::DashTimings = broadcast_client::DashTiming
 const DASH_BOUNDS: broadcast_client::DashBounds = broadcast_client::DashBounds {
     rotate_after_failures: 2,
     max_remembered_done: 4096,
+    address: dash_runtime::limits::AddressBounds {
+        max_timeline_segments: 1_000_000,
+        max_base_candidates: 64,
+    },
+    utc_max_body_bytes: 4 * 1024,
 };
 
 /// Elements the Smooth manifest may hold.

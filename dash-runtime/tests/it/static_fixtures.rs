@@ -154,7 +154,7 @@ fn on_demand_sidx_ranges_tile_the_real_file() {
     for dir in ["dash/ondemand-sidx", "dash/ondemand-gpac-pto-quirk"] {
         let l = load(&format!("{dir}/ondemand.mpd"));
         for at in l.reps() {
-            let first = plan_representation(&l.mpd, at, &PlanOptions::default());
+            let first = plan_representation(&l.mpd, at, &PlanOptions::new(ADDRESS_BOUNDS));
             assert!(matches!(
                 first,
                 Err(PlanError::Address(AddressError::IndexRequired))
@@ -175,7 +175,7 @@ fn on_demand_sidx_ranges_tile_the_real_file() {
             let planned = plan_representation(
                 &l.mpd,
                 at,
-                &PlanOptions::default().with_index(&sidx, anchor),
+                &PlanOptions::new(ADDRESS_BOUNDS).with_index(&sidx, anchor),
             )
             .unwrap();
             assert_eq!(planned.plan.len(), Some(6), "{dir}");
@@ -224,7 +224,7 @@ fn ondemand_pto_quirk_does_not_overflow() {
     let planned = plan_representation(
         &l.mpd,
         at,
-        &PlanOptions::default().with_index(&sidx, base_index::anchor_after(&r).unwrap()),
+        &PlanOptions::new(ADDRESS_BOUNDS).with_index(&sidx, base_index::anchor_after(&r).unwrap()),
     )
     .unwrap();
     let first = planned.plan.get(0).unwrap().unwrap();
@@ -332,10 +332,15 @@ fn hierarchical_sidx_is_a_typed_unsupported_error() {
         plan_representation(
             &l.mpd,
             at,
-            &PlanOptions::default().with_index(&sidx, anchor)
+            &PlanOptions::new(ADDRESS_BOUNDS).with_index(&sidx, anchor)
         ),
         Err(PlanError::Address(AddressError::Unsupported(
             Unsupported::HierarchicalSidx
         )))
     ));
 }
+
+const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds = dash_runtime::limits::AddressBounds {
+    max_timeline_segments: 1_000_000,
+    max_base_candidates: 64,
+};

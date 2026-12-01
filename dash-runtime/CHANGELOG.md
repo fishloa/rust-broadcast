@@ -6,6 +6,7 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Breaking
 
+- The addressing and ingest numbers are the caller's: `limits::{MAX_TIMELINE_SEGMENTS, MAX_BASE_CANDIDATES}` and `timing::utc_timing::UTC_BODY_MAX_BYTES` are deleted. `limits::AddressBounds` (a plain value struct) is `PlanOptions::new`'s argument (`PlanOptions` no longer has `Default`) and a field of `DashBounds` with `utc_max_body_bytes`; `TimelineIndex::build`, `PlanInput::new`, `base_candidates`, `representation_candidates` and `sample_from_body` take the bound. `DashifIngestLimits` and `DashifIngestConfig` gain `max_buffered_samples` and `max_read_bytes` (the former `BUFFERED_SAMPLE_CAP` 64 and `MAX_TS_READ` 65 536). Refs #4560.
 - `client::Failure` is deleted: the observation is `broadcast_net::failures::Failure`, shared with `hls-runtime`, and is not re-exported here; import it from `broadcast_net` (#4243).
 - `server::render_mpd_at` and `server::render_period_document` take the `&broadcast_dash::limits::Limits` they re-parse the MPD they rendered under; `ingest::ManifestGrouping::from_mpd` takes the limits for the Manifest, and `ingest::DashifIngestConfig::new` takes them as its third argument (field `mpd_limits`) (#4489).
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). The failure counter is `broadcast_net::failures`; `MonoUtc` is `broadcast_net::mono_utc::MonoUtc`.

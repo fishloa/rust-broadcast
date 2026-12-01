@@ -564,7 +564,7 @@ fn livesim2_pair() -> (Livesim2Pair, i64, i64) {
             let planned = dash_runtime::address::plan_representation(
                 &mpd,
                 dash_runtime::selection::RepRef::at(0, set, 0),
-                &dash_runtime::address::PlanOptions::default(),
+                &dash_runtime::address::PlanOptions::new(ADDRESS_BOUNDS),
             )
             .unwrap();
             let scale = i64::from(planned.plan.timescale().get());
@@ -908,3 +908,8 @@ fn a_poll_exactly_at_the_armed_wake_still_arms_a_later_one() {
         "a poll exactly at the armed wake still arms a later one"
     );
 }
+
+const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds = dash_runtime::limits::AddressBounds {
+    max_timeline_segments: 1_000_000,
+    max_base_candidates: 64,
+};

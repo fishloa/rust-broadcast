@@ -20,7 +20,7 @@ fn mpd_with(kind: &str, representation_body: &str) -> Mpd {
 }
 
 fn plan(mpd: &Mpd) -> Result<(), PlanError> {
-    plan_representation(mpd, RepRef::at(0, 0, 0), &PlanOptions::default()).map(|_| ())
+    plan_representation(mpd, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS)).map(|_| ())
 }
 
 fn static_plan(representation_body: &str) -> Result<(), PlanError> {
@@ -86,7 +86,8 @@ fn a_parent_duration_alone_is_inherited() {
         r#"<SegmentTemplate media="a$Number$.m4s" duration="2" timescale="1"/>"#,
         r#"<SegmentTemplate/>"#,
     );
-    let p = plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::default()).unwrap();
+    let p =
+        plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS)).unwrap();
     assert_eq!(p.plan.len(), Some(5));
     assert_eq!(p.plan.get(0).unwrap().unwrap().duration_ticks, 2);
 }
@@ -99,7 +100,8 @@ fn a_child_timeline_alone_is_inherited() {
         r#"<SegmentTemplate media="a$Time$.m4s" timescale="1"/>"#,
         r#"<SegmentTemplate><SegmentTimeline><S d="2"/></SegmentTimeline></SegmentTemplate>"#,
     );
-    let p = plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::default()).unwrap();
+    let p =
+        plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS)).unwrap();
     assert_eq!(p.plan.len(), Some(1));
     assert_eq!(p.plan.get(0).unwrap().unwrap().time_ticks, 0);
 }
@@ -116,7 +118,8 @@ fn a_template_without_media_has_nothing_to_address() {
 fn a_rep_ref_outside_the_mpd_is_no_such_representation() {
     let mpd = mpd_with("static", "");
     assert_eq!(
-        plan_representation(&mpd, RepRef::at(5, 0, 0), &PlanOptions::default()).map(|_| ()),
+        plan_representation(&mpd, RepRef::at(5, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS))
+            .map(|_| ()),
         Err(PlanError::NoSuchRepresentation)
     );
 }
@@ -180,3 +183,8 @@ fn bytes_that_are_not_a_sidx_box_are_a_sidx_error() {
         other => panic!("expected AddressError::Sidx, got {other:?}"),
     }
 }
+
+const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds = dash_runtime::limits::AddressBounds {
+    max_timeline_segments: 1_000_000,
+    max_base_candidates: 64,
+};

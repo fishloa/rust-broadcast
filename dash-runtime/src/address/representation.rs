@@ -7,6 +7,7 @@ use thiserror::Error;
 
 use super::AddressError;
 use super::plan::{DynamicContext, PlanInput, SegmentPlan};
+use crate::limits::AddressBounds;
 use crate::mpd::urls::{BaseCandidate, representation_candidates};
 use crate::selection::RepRef;
 use crate::timing::availability::ato_seconds;
@@ -36,9 +37,11 @@ pub enum PlanError {
 }
 
 /// Knobs of [`plan_representation`].
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct PlanOptions<'a> {
+    /// The caller's addressing bounds.
+    pub bounds: AddressBounds,
     /// Apply `@availabilityTimeOffset` (early requests; LL-DASH).
     pub use_availability_time_offset: bool,
     /// `FetchTime + minimumUpdatePeriod`, for a trailing negative `@r` of a
@@ -49,6 +52,18 @@ pub struct PlanOptions<'a> {
 }
 
 impl<'a> PlanOptions<'a> {
+    /// Options under the caller's `bounds`: no availability time offset, no
+    /// horizon, no `sidx`.
+    #[must_use]
+    pub fn new(bounds: AddressBounds) -> Self {
+        Self {
+            bounds,
+            use_availability_time_offset: false,
+            horizon_utc: None,
+            index: None,
+        }
+    }
+
     /// Supply the parsed `sidx` and its anchor offset.
     #[must_use]
     pub fn with_index(mut self, sidx: &'a SegmentIndexBox, anchor: u64) -> Self {
@@ -119,8 +134,14 @@ pub fn plan_representation(
         .get(at.period)
         .ok_or(PlanError::NoSuchRepresentation)?;
     let start = timing.start.ok_or(PlanError::PeriodUnresolved)?;
-    let candidates = representation_candidates(mpd, period, set, rep);
-    let mut input = PlanInput::new(&rep.id, rep.bandwidth, &info);
+    let candidates =
+        representation_candidates(mpd, period, set, rep, opts.bounds.max_base_candidates);
+    let mut input = PlanInput::new(
+        &rep.id,
+        rep.bandwidth,
+        &info,
+        opts.bounds.max_timeline_segments,
+    );
     input.period_start = start;
     input.period_end = timing.end;
     input.index = opts.index;

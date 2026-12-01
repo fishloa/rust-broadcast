@@ -219,7 +219,13 @@ impl UtcSampler {
                 || Err(crate::timing::TimingError::ExchangeReversed),
                 |d| sample_from_date_header(d, exchange, cfg.utc_max_rtt),
             ),
-            _ => sample_from_body(scheme, resp.body, exchange, cfg.utc_max_rtt),
+            _ => sample_from_body(
+                scheme,
+                resp.body,
+                exchange,
+                cfg.utc_max_rtt,
+                cfg.utc_max_body_bytes,
+            ),
         };
         match result {
             Ok(sample) => {

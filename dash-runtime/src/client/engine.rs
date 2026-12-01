@@ -1359,7 +1359,7 @@ impl DashClient {
             .resolve(mpd)
             .ok_or(DropCause::Addressing("no_such_representation"))?;
         let candidates = filter_candidates(
-            representation_candidates(mpd, period, set, rep),
+            representation_candidates(mpd, period, set, rep, self.dash.address.max_base_candidates),
             self.doc_url.as_ref(),
             self.dash.cross_origin_urls,
         );
@@ -2242,7 +2242,7 @@ impl DashClient {
         let Some(mpd) = self.mpd.as_ref() else {
             return Ok(None);
         };
-        let planned = plan_representation(mpd, at, &PlanOptions::default());
+        let planned = plan_representation(mpd, at, &PlanOptions::new(self.dash.address));
         let Some((reference, _)) = Self::init_reference(mpd, at, &planned)? else {
             return Ok(None);
         };
@@ -2250,7 +2250,7 @@ impl DashClient {
             return Ok(None);
         };
         let cands = filter_candidates(
-            representation_candidates(mpd, period, set, rep),
+            representation_candidates(mpd, period, set, rep, self.dash.address.max_base_candidates),
             self.doc_url.as_ref(),
             self.dash.cross_origin_urls,
         );
