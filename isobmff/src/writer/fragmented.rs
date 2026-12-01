@@ -11,7 +11,7 @@ use super::{
     TREX_DEFAULT_DESCRIPTION_INDEX, TrackSetup, TrexDefaults,
 };
 use crate::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE};
-use crate::cenc::{SAIO, SAIZ, SENC, SampleEncryptionEntry};
+use crate::cenc::{SAIO, SAIZ, SENC, SampleEncryptionEntry, SampleEncryptionGroupEntry};
 use crate::emsg::EmsgBox;
 use crate::error::{Error, Result};
 use crate::frag_layout::{
@@ -30,6 +30,7 @@ use crate::movie_fragment::{
 };
 use crate::segments::{MOOF, MediaDataBox, SegmentTypeBox};
 use crate::track_id::TrackId;
+use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use broadcast_core::Serialize;
@@ -640,7 +641,7 @@ pub fn fragmented_segment(
     let body = if protections.is_empty() {
         body
     } else {
-        protect_media_segment(&body, &protections.protections())?
+        protect_media_segment_grouped(&body, &protections.protections(), &protections.key_groups())?
     };
     let moof_len = first_box_len(&body, &MOOF)?;
 
@@ -1169,16 +1170,19 @@ pub fn media_fragment_run(
 /// The owned `senc` entry lists for one fragment's protected tracks.
 struct ProtectionSets {
     entries: Vec<Vec<SampleEncryptionEntry>>,
+    groups: Vec<Vec<Option<Arc<SampleEncryptionGroupEntry>>>>,
     track_ids: Vec<TrackId>,
     per_sample_iv_sizes: Vec<u8>,
 }
 
 impl ProtectionSets {
     /// Collect each track that carries CENC aux. Every sample of such a track
-    /// must carry an entry, and the initialization vectors must agree in size
-    /// (`senc` states one `per_sample_iv_size`, §12.3).
+    /// must carry an entry. The initialization vectors of the samples the
+    /// track's `tenc` covers must agree in size, and a sample in a `seig`
+    /// group carries the width that group states (ISO/IEC 23001-7 §12.3).
     fn build(tracks: &[FragmentTrack<'_>]) -> Result<Self> {
         let mut entries = Vec::new();
+        let mut groups = Vec::new();
         let mut track_ids = Vec::new();
         let mut per_sample_iv_sizes = Vec::new();
         for ft in tracks {
@@ -1186,36 +1190,51 @@ impl ProtectionSets {
                 continue;
             }
             let mut track_entries = Vec::with_capacity(ft.samples.len());
+            let mut track_groups = Vec::with_capacity(ft.samples.len());
             let mut iv_size: Option<usize> = None;
+            let mut first_len: Option<usize> = None;
             for sample in ft.samples {
                 let aux = sample.meta.aux.as_ref().ok_or(Error::InvalidInput(
                     "every sample of a protected track must carry CENC aux",
                 ))?;
-                match iv_size {
-                    None => iv_size = Some(aux.initialization_vector.len()),
-                    Some(size) if size != aux.initialization_vector.len() => {
+                let len = aux.initialization_vector.len();
+                first_len.get_or_insert(len);
+                match &aux.encryption_group {
+                    Some(group) if usize::from(group.per_sample_iv_size()) != len => {
                         return Err(Error::InvalidInput(
-                            "a protected track's per-sample initialization vectors differ in size",
+                            "a sample's initialization vector differs in size from its seig group's Per_Sample_IV_Size",
                         ));
                     }
                     Some(_) => {}
+                    None => match iv_size {
+                        None => iv_size = Some(len),
+                        Some(size) if size != len => {
+                            return Err(Error::InvalidInput(
+                                "a protected track's per-sample initialization vectors differ in size",
+                            ));
+                        }
+                        Some(_) => {}
+                    },
                 }
+                track_groups.push(aux.encryption_group.clone());
                 track_entries.push(SampleEncryptionEntry {
                     initialization_vector: aux.initialization_vector.clone(),
                     subsamples: aux.subsamples.clone(),
                 });
             }
-            let size = u8::try_from(iv_size.unwrap_or(0)).map_err(|_| {
+            let size = u8::try_from(iv_size.or(first_len).unwrap_or(0)).map_err(|_| {
                 Error::InvalidInput(
                     "per-sample initialization vector longer than the 8-bit senc field",
                 )
             })?;
             entries.push(track_entries);
+            groups.push(track_groups);
             track_ids.push(ft.track_id);
             per_sample_iv_sizes.push(size);
         }
         Ok(Self {
             entries,
+            groups,
             track_ids,
             per_sample_iv_sizes,
         })
@@ -1236,6 +1255,29 @@ impl ProtectionSets {
             })
             .collect()
     }
+}
+
+impl ProtectionSets {
+    fn key_groups(&self) -> Vec<FragmentKeyGroups<'_>> {
+        self.track_ids
+            .iter()
+            .enumerate()
+            .map(|(i, &track_id)| FragmentKeyGroups {
+                track_id,
+                samples: &self.groups[i],
+            })
+            .collect()
+    }
+}
+
+/// The `seig` group entry (key rotation) of each sample of one track's
+/// fragment, for [`protect_media_segment_grouped`].
+pub struct FragmentKeyGroups<'a> {
+    /// The `tfhd.track_id` of the `traf`.
+    pub track_id: TrackId,
+    /// One element per sample of this fragment in decode order; `None` where
+    /// the track's `tenc` applies.
+    pub samples: &'a [Option<Arc<SampleEncryptionGroupEntry>>],
 }
 
 /// One protected track's per-sample CENC aux info for a single movie
@@ -1284,7 +1326,7 @@ impl CencFragmentBoxes {
 /// known.
 fn build_cenc_fragment_boxes(p: &FragmentProtection<'_>) -> Result<Option<CencFragmentBoxes>> {
     let use_subsamples = p.entries.iter().any(|e| !e.subsamples.is_empty());
-    if p.per_sample_iv_size == 0 && !use_subsamples {
+    if !use_subsamples && p.entries.iter().all(|e| e.initialization_vector.is_empty()) {
         return Ok(None);
     }
     let flags = if use_subsamples {
@@ -1301,7 +1343,7 @@ fn build_cenc_fragment_boxes(p: &FragmentProtection<'_>) -> Result<Option<CencFr
 
     let mut sizes = Vec::with_capacity(p.entries.len());
     for e in p.entries {
-        let mut sz = usize::from(p.per_sample_iv_size);
+        let mut sz = e.initialization_vector.len();
         if use_subsamples {
             sz += SAIZ_SUBSAMPLE_COUNT_SIZE + e.subsamples.len() * SAIZ_SUBSAMPLE_ENTRY_SIZE;
         }
@@ -1359,6 +1401,19 @@ fn build_cenc_fragment_boxes(p: &FragmentProtection<'_>) -> Result<Option<CencFr
 pub fn protect_media_segment(
     media_segment: &[u8],
     protections: &[FragmentProtection<'_>],
+) -> Result<Vec<u8>> {
+    protect_media_segment_grouped(media_segment, protections, &[])
+}
+
+/// [`protect_media_segment`] for a track under key rotation: each track named
+/// in `key_groups` whose samples sit in `seig` groups also gets the `sgpd` and
+/// `sbgp` boxes that state them (ISO/IEC 23001-7, ISO/IEC 14496-12:2026
+/// §8.9), appended after its `saio`, so a reader gives every sample its own
+/// key and IV width back.
+pub fn protect_media_segment_grouped(
+    media_segment: &[u8],
+    protections: &[FragmentProtection<'_>],
+    key_groups: &[FragmentKeyGroups<'_>],
 ) -> Result<Vec<u8>> {
     if protections.is_empty() {
         return Ok(media_segment.to_vec());
@@ -1422,6 +1477,35 @@ pub fn protect_media_segment(
         }
         built[idx] = build_cenc_fragment_boxes(p)?;
     }
+    let mut seig: Vec<
+        Option<(
+            crate::sample_groups::SampleGroupDescriptionBox,
+            crate::sample_groups::SampleToGroupBox,
+        )>,
+    > = (0..moof.traf.len()).map(|_| None).collect();
+    for g in key_groups {
+        let idx = moof
+            .traf
+            .iter()
+            .position(|t| t.tfhd.track_id == g.track_id)
+            .ok_or(Error::InvalidInput(
+                "protect_media_segment: key group track_id not present in moof",
+            ))?;
+        let sample_count: usize = moof.traf[idx].trun.iter().map(|r| r.samples.len()).sum();
+        if sample_count != g.samples.len() {
+            return Err(Error::InvalidInput(
+                "protect_media_segment: key groups must equal the traf's total trun sample count",
+            ));
+        }
+        seig[idx] = crate::seig::fragment_boxes(g.samples)?;
+    }
+    let seig_len = |i: usize| {
+        seig.get(i)
+            .and_then(Option::as_ref)
+            .map_or(0, |(sgpd, sbgp)| {
+                sgpd.serialized_len() + sbgp.serialized_len()
+            })
+    };
 
     // Pass A: each traf's "base" (tfhd/tfdt/trun plus its own opaque children)
     // length, and its final length once its senc/saiz/saio are appended.
@@ -1429,7 +1513,10 @@ pub fn protect_media_segment(
     let final_lens: Vec<usize> = base_lens
         .iter()
         .zip(&built)
-        .map(|(&base, b)| base + b.as_ref().map(CencFragmentBoxes::added_len).unwrap_or(0))
+        .enumerate()
+        .map(|(i, (&base, b))| {
+            base + b.as_ref().map(CencFragmentBoxes::added_len).unwrap_or(0) + seig_len(i)
+        })
         .collect();
 
     // The rebuilt `moof` in wire order. A `moof` may carry opaque children
@@ -1506,10 +1593,18 @@ pub fn protect_media_segment(
                     "protect_media_segment: moof child index out of range",
                 ))?;
                 c += traf.serialize_into(&mut moof_out[c..])?;
-                if let Some(b) = built.get(i).and_then(|b| b.as_ref()) {
-                    c += b.senc.serialize_into(&mut moof_out[c..])?;
-                    c += b.saiz.serialize_into(&mut moof_out[c..])?;
-                    c += b.saio.serialize_into(&mut moof_out[c..])?;
+                let cenc = built.get(i).and_then(|b| b.as_ref());
+                let groups = seig.get(i).and_then(Option::as_ref);
+                if cenc.is_some() || groups.is_some() {
+                    if let Some(b) = cenc {
+                        c += b.senc.serialize_into(&mut moof_out[c..])?;
+                        c += b.saiz.serialize_into(&mut moof_out[c..])?;
+                        c += b.saio.serialize_into(&mut moof_out[c..])?;
+                    }
+                    if let Some((sgpd, sbgp)) = groups {
+                        c += sgpd.serialize_into(&mut moof_out[c..])?;
+                        c += sbgp.serialize_into(&mut moof_out[c..])?;
+                    }
                     let final_len = broadcast_core::len::fit_u32(c - start, "traf size")?;
                     moof_out[start..start + core::mem::size_of::<u32>()]
                         .copy_from_slice(&final_len.to_be_bytes());

@@ -671,6 +671,9 @@ pub struct SampleAux {
     pub initialization_vector: Vec<u8>,
     /// The clear/protected ranges of a subsample-encrypted sample.
     pub subsamples: Vec<SubSampleEntry>,
+    /// The `seig` group entry (ISO/IEC 23001-7) that replaces the track's
+    /// `tenc` for this sample (key rotation); `None` when `tenc` applies.
+    pub encryption_group: Option<alloc::sync::Arc<crate::cenc::SampleEncryptionGroupEntry>>,
 }
 
 /// One sample's metadata for the fragment's `trun`.

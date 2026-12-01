@@ -461,6 +461,7 @@ impl CencEncryptStage {
         sample.protection = Some(Arc::new(SampleProtection {
             iv: Bytes::from(entry.initialization_vector),
             subsamples: entry.subsamples,
+            key_group: None,
         }));
         if matches!(self.cfg.iv, IvGen::Counter) {
             self.next_counter = self

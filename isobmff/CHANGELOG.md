@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- `writer::SampleAux` gained `encryption_group` (the `seig` entry that replaces `tenc` for the sample); a literal needs the new field, and the reader fills it on `SampleRef::aux` (#4318).
+
+### Added
+
+- A fragment whose samples carry `seig` groups (`SampleAux::encryption_group`) is written with the `sgpd`/`sbgp` pair that states them, fragment-local, and a `senc`/`saiz` whose entries take each sample's own IV width (`writer::fragmented::protect_media_segment_grouped`, `FragmentKeyGroups`); an IV that disagrees with its group's `Per_Sample_IV_Size` is refused (#4318).
+
 ### Fixed
 
 - A progressive protected track's `senc` is read in place: the cursor decodes one entry per step at a byte offset instead of expanding every sample into two heap vectors (a million-sample track held 58.7 MB, now under 1 MiB), and a `senc` that cannot be used in a tolerant walk is reported as a sample-table defect instead of being dropped without a word (#4330).

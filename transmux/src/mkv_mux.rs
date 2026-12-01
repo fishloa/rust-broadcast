@@ -484,6 +484,7 @@ impl Stage for MkvMuxStage {
         match input {
             MuxInput::Track(spec) => self.announce(*spec),
             MuxInput::Sample { track, sample } => {
+                sample.require_no_key_group(track, "the Matroska muxer")?;
                 self.start()?;
                 let index = self
                     .tracks
