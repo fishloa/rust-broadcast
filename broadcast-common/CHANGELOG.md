@@ -6,7 +6,7 @@
 
 - `xml_chars::XmlLimits` has no `Default`, is no longer `#[non_exhaustive]` (build it as a literal) and the `MAX_XML_*` constants are deleted: every XML bound is the caller's (#4489).
 - The runtime and HTTP modules move to the new `broadcast-net` crate (#4403); import them from `broadcast_net` (there is no re-export here): `abr`, `backoff`, `net`, `timeouts`, `range`, `range_request`, `content_range`, `failures` (from `broadcast-client`), `weighted_queue`, `http_date` (feature `http-date`), `url_ref` (feature `url`) and `time::MonoUtc` (now `broadcast_net::mono_utc::MonoUtc`; its `WallClock` and `Anchor` aliases are deleted).
-- The `http-date` and `url` features and the `headers`, `http` and `url` dependencies are removed with them. `seq` and `lang` stay: `seq` is a face of `modular`, and `lang` serves `transmux`'s DASH renderer.
+- The `http-date` and `url` features and the `headers`, `http` and `url` dependencies are removed with them. `lang` stays: it serves `transmux`'s DASH renderer.
 - The `stage` and `units` modules and the root `Stage`/`Demand`/`Timestamp` re-exports are deleted: import `Stage`, `Demand` and `Instant` from `broadcast_core::stage` and the ratios from `broadcast_core::units` (`Timestamp` is now `Instant`) (#4485).
 - `pusi` (`PusiAccumulator`, `DEFAULT_MAX_UNIT_SIZE`) is deleted: its one live user is `mpeg_pes::PesAssembler`, which now owns the rule with a caller-supplied cap (#4383).
 - `xml_chars::LimitExceeded` is deleted: `XmlBudget` and `XmlError::Limit` carry `broadcast_core::error::LimitExceeded` (`what` is the `XmlLimit` name, `limit` the ceiling, `value` the count that tripped it).
