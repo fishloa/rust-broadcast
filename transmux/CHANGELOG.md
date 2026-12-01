@@ -8,10 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Breaking
+- `SampleProtection` gained `multi_key` (the keyed IVs and subsamples of a multi-key `seig` group, `Option<Arc<MultiKeySampleInfo>>`); a literal needs the field. `Error::CencKeyNotFound { track, kid }` is new (#4318).
+- `CencDecryptStage` no longer refuses a sample that names a `seig` group with `KeyRotationNotCarried`: it decrypts it (see Added), and a sample whose key the set lacks is `CencKeyNotFound` naming the KID (#4318).
+
 
 - `SampleProtection` gained `key_group` (the `seig` entry naming a rotated key, IV width and pattern); a literal needs the field. `Error::KeyRotationNotCarried { track, stage }` is new.
 
 ### Added
+- `CencDecryptStage` decrypts key rotation and multi-key streams from its `KeyMap` (KID to key, caller-supplied, never in `Debug`): a sample in a single-key `seig` group takes that group's key, IV width, constant IV and pattern; a sample in a multi-key group is decrypted subsample by subsample, each key's protected ranges as one AES-CTR stream (`cenc`) or restarting per subsample (`cbcs`), the other keys' bytes left for their own share. Proved on MPEG's `video_cenc_roll*`, `video_cbcs_const_iv_roll*`, `video_cenc_mkey_*` and `video_cbcs_mkey_const_iv_subs` files against the single-key clip, with GPAC 26.07 `MP4Box -decrypt` as an independent oracle (compared once, locally). A key the set lacks is a typed error naming the KID, raised before anything of the sample is emitted: the stage announced the track as decrypted, so no output can state that a sample is still protected (#4318).
+- A protected track whose `sinf` states no `tenc` (the multi-key files) is announced with protection whose `tenc` says nothing is protected by default; every key, IV width and pattern comes from the samples' `seig` groups (#4318).
+
 
 - The FLV timestamp unroll's half-range tie is pinned forward (2^31 ms), as `broadcast_common::modular` resolves it; test added (#4489).
 - Key rotation passes through a repackage without decryption: `Mp4Demux` delivers samples of a track with `seig` groups (progressive `stbl` or fragment `traf`) carrying their group on `SampleProtection::key_group`, and the CMAF/fMP4 writers (`CmafMuxStage`, `Segmenter`, LL-HLS/LL-DASH) state the same group per sample with fragment-level `sgpd`/`sbgp`, so a read-back gives every sample the same key identifier, IV and bytes (proved on MPEG's `video_cenc_roll*`/`video_cbcs_const_iv_roll*` files, two generations). The `transmux` CLI writes the `sinf`/`tenc` of a protected track into the CMAF, HLS and DASH init segments it emits for input it does not decrypt. The TS, progressive MP4, Matroska, FLV, RTMP, RTP, Smooth, TS-HLS, SAMPLE-AES, transcode and single-key decrypt stages refuse a sample in a group with `Error::KeyRotationNotCarried`; multi-key decryption is not implemented (#4461, #4318).
