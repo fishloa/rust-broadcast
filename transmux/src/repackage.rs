@@ -24,8 +24,8 @@
 //!   origin in its first `tfdt`. [`Repackage::run`] holds samples until every
 //!   announced track has produced its first sample (that origin) and the lower
 //!   edge has reached a random-access point, bounded by
-//!   [`Repackage::window_hold`] ([`Error::RepackageWindowHoldExceeded`] past
-//!   it). Both apply the one window rule.
+//!   the `max_hold_bytes` of [`Repackage::trim`] ([`Error::RepackageWindowHoldExceeded`]
+//!   past it). Both apply the one window rule.
 //! - **resegment** — [`Segmenter`] at a new target segment duration produces
 //!   fresh CMAF init + media segments cut on the anchor track's keyframes.
 //!
@@ -71,8 +71,7 @@ pub struct Repackage {
     limits: isobmff::Limits,
     pending_limits: PendingLimits,
     select: Option<Vec<usize>>,
-    trim: Option<(u64, u64)>,
-    hold: Option<u64>,
+    trim: Option<(u64, u64, u64)>,
 }
 
 impl Repackage {
@@ -91,7 +90,6 @@ impl Repackage {
             pending_limits,
             select: None,
             trim: None,
-            hold: None,
         }
     }
 
@@ -107,19 +105,11 @@ impl Repackage {
     ///
     /// [`Repackage::run`] holds samples until every announced track has
     /// produced its first sample and the window's lower edge has snapped back
-    /// to a random-access point on the anchor track; [`Repackage::window_hold`]
-    /// bounds that hold.
-    pub fn trim(mut self, start: u64, end: u64) -> Self {
-        self.trim = Some((start, end));
-        self
-    }
-
-    /// Bound the bytes [`Repackage::run`] holds while it waits for a window's
-    /// timeline origin and snapped lower edge. Past `max_bytes` the run fails
-    /// with [`Error::RepackageWindowHoldExceeded`]. Unset means no bound: a
-    /// caller that cannot supply a plan should set one.
-    pub fn window_hold(mut self, max_bytes: u64) -> Self {
-        self.hold = Some(max_bytes);
+    /// to a random-access point on the anchor track; `max_hold_bytes` bounds
+    /// that hold, and past it the run fails with
+    /// [`Error::RepackageWindowHoldExceeded`].
+    pub fn trim(mut self, start: u64, end: u64, max_hold_bytes: u64) -> Self {
+        self.trim = Some((start, end, max_hold_bytes));
         self
     }
 
@@ -285,11 +275,11 @@ where
 /// What a streaming [`Repackage::trim`] window holds between the first
 /// sample and the moment its lower edge is known: every kept sample, the first
 /// decodable time of each kept track, and (once resolved) the per-track filter
-/// [`trim`] derives. Bounded by [`Repackage::window_hold`].
+/// [`trim`] derives. Bounded by the `max_hold_bytes` of [`Repackage::trim`].
 struct WindowHold {
     start: u64,
     end: u64,
-    limit: Option<u64>,
+    limit: u64,
     /// Held samples in feed (decode) order.
     held: Vec<(TrackId, Sample)>,
     held_bytes: u64,
@@ -321,7 +311,7 @@ struct WindowFilter {
 }
 
 impl WindowHold {
-    fn new(start: u64, end: u64, limit: Option<u64>) -> Self {
+    fn new(start: u64, end: u64, limit: u64) -> Self {
         Self {
             start,
             end,
@@ -352,11 +342,8 @@ impl WindowHold {
             self.first[index] = Some((dts, timescale));
         }
         self.held_bytes = self.held_bytes.saturating_add(sample.data.len() as u64);
-        if let Some(limit) = self.limit
-            && self.filter.is_none()
-            && self.held_bytes > limit
-        {
-            return Err(Error::RepackageWindowHoldExceeded { limit });
+        if self.filter.is_none() && self.held_bytes > self.limit {
+            return Err(Error::RepackageWindowHoldExceeded { limit: self.limit });
         }
         self.held.push((track, sample));
         Ok(())
@@ -498,7 +485,7 @@ where
             pending: VecDeque::new(),
             window: repackage
                 .trim
-                .map(|(start, end)| WindowHold::new(start, end, repackage.hold)),
+                .map(|(start, end, limit)| WindowHold::new(start, end, limit)),
             transform: None,
             hold_limit: 0,
             chain: None,

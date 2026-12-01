@@ -487,6 +487,7 @@ impl SampleEncryptionBox {
 
     /// [`SampleEncryptionBox::parse_box`] with a per-sample IV width, as
     /// [`SampleEncryptionBox::parse_body_sized`] reads it.
+    #[cfg(test)]
     pub(crate) fn parse_box_sized(
         bytes: &[u8],
         per_sample_iv_size: u8,
@@ -639,37 +640,128 @@ fn read_senc_entries(
 ) -> Result<Vec<SampleEncryptionEntry>> {
     let mut entries = Vec::with_capacity(count);
     for index in 0..count {
-        let iv_sz = iv_size(index);
-        need_in(bytes, offset + iv_sz, "senc IV")?;
-        let iv = bytes[offset..offset + iv_sz].to_vec();
-        offset += iv_sz;
-        let mut subsamples = Vec::new();
-        if use_subs {
-            need_in(
-                bytes,
-                offset + SENC_SUBSAMPLE_COUNT_LEN,
-                "senc subsample_count",
-            )?;
-            let sub_count = Reader::at(bytes, offset).u16("sub_count")? as usize;
-            offset += SENC_SUBSAMPLE_COUNT_LEN;
-            for _ in 0..sub_count {
-                need_in(bytes, offset + SENC_SUBSAMPLE_LEN, "senc subsample")?;
-                let bytes_clear = Reader::at(bytes, offset).u16("bytes_clear")?;
-                offset += SENC_SUBSAMPLE_CLEAR_LEN;
-                let bytes_protected = Reader::at(bytes, offset).u32("bytes_protected")?;
-                offset += SENC_SUBSAMPLE_PROTECTED_LEN;
-                subsamples.push(SubSampleEntry {
-                    bytes_of_clear_data: bytes_clear,
-                    bytes_of_protected_data: bytes_protected,
-                });
-            }
-        }
-        entries.push(SampleEncryptionEntry {
-            initialization_vector: iv,
-            subsamples,
-        });
+        let (entry, next) = read_senc_entry(bytes, offset, use_subs, iv_size(index))?;
+        offset = next;
+        entries.push(entry);
     }
     Ok(entries)
+}
+
+/// The `senc` entry at `offset` and the offset after it.
+fn read_senc_entry(
+    bytes: &[u8],
+    mut offset: usize,
+    use_subs: bool,
+    iv_sz: usize,
+) -> Result<(SampleEncryptionEntry, usize)> {
+    need_in(bytes, offset + iv_sz, "senc IV")?;
+    let iv = bytes[offset..offset + iv_sz].to_vec();
+    offset += iv_sz;
+    let mut subsamples = Vec::new();
+    if use_subs {
+        need_in(
+            bytes,
+            offset + SENC_SUBSAMPLE_COUNT_LEN,
+            "senc subsample_count",
+        )?;
+        let sub_count = Reader::at(bytes, offset).u16("sub_count")? as usize;
+        offset += SENC_SUBSAMPLE_COUNT_LEN;
+        need_in(
+            bytes,
+            offset + sub_count.saturating_mul(SENC_SUBSAMPLE_LEN),
+            "senc subsample",
+        )?;
+        for _ in 0..sub_count {
+            let bytes_clear = Reader::at(bytes, offset).u16("bytes_clear")?;
+            offset += SENC_SUBSAMPLE_CLEAR_LEN;
+            let bytes_protected = Reader::at(bytes, offset).u32("bytes_protected")?;
+            offset += SENC_SUBSAMPLE_PROTECTED_LEN;
+            subsamples.push(SubSampleEntry {
+                bytes_of_clear_data: bytes_clear,
+                bytes_of_protected_data: bytes_protected,
+            });
+        }
+    }
+    Ok((
+        SampleEncryptionEntry {
+            initialization_vector: iv,
+            subsamples,
+        },
+        offset,
+    ))
+}
+
+/// A `senc` box read in place: its entries are decoded one at a time at a
+/// byte offset, never expanded into a table.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SencEntries<'a> {
+    body: &'a [u8],
+    use_subs: bool,
+    count: u32,
+}
+
+impl<'a> SencEntries<'a> {
+    /// Offset of the first entry in the body.
+    pub(crate) const FIRST_ENTRY: usize = SENC_SAMPLE_COUNT_LEN;
+
+    /// Open a whole `senc` box (header included).
+    pub(crate) fn open(box_bytes: &'a [u8]) -> Result<Self> {
+        let body = crate::box_types::box_body(
+            box_bytes,
+            FULLBOX_EXTRA_SIZE + SENC_SAMPLE_COUNT_LEN,
+            "senc header",
+        )?;
+        let flags = fullbox_flags(body);
+        if (flags & SENC_FLAG_OVERRIDE_TRACK_ENCRYPTION) != 0 {
+            return Err(Error::UnsupportedFeature(
+                "senc flag 0x000001 (override TrackEncryptionBox parameters) is not supported: \
+                 the track-wide tenc is the only encryption metadata this crate decrypts with",
+            ));
+        }
+        let body = &body[FULLBOX_EXTRA_SIZE..];
+        Ok(Self {
+            body,
+            use_subs: (flags & SENC_FLAG_USE_SUBSAMPLE_ENCRYPTION) != 0,
+            count: Reader::at(body, 0).u32("sample_count")?,
+        })
+    }
+
+    /// Whether each entry carries a subsample map.
+    pub(crate) fn uses_subsamples(&self) -> bool {
+        self.use_subs
+    }
+
+    /// The `sample_count` the box declares.
+    pub(crate) fn count(&self) -> u32 {
+        self.count
+    }
+
+    /// The offset after the entry at `offset`, without building it.
+    pub(crate) fn skip(&self, offset: usize, iv_sz: usize) -> Result<usize> {
+        let mut next = offset.saturating_add(iv_sz);
+        need_in(self.body, next, "senc IV")?;
+        if self.use_subs {
+            need_in(
+                self.body,
+                next.saturating_add(SENC_SUBSAMPLE_COUNT_LEN),
+                "senc subsample_count",
+            )?;
+            let sub_count = usize::from(Reader::at(self.body, next).u16("sub_count")?);
+            next += SENC_SUBSAMPLE_COUNT_LEN;
+            next = next.saturating_add(sub_count * SENC_SUBSAMPLE_LEN);
+            need_in(self.body, next, "senc subsample")?;
+        }
+        Ok(next)
+    }
+
+    /// The entry at `offset` and the offset after it.
+    pub(crate) fn entry_at(
+        &self,
+        offset: usize,
+        iv_sz: usize,
+    ) -> Result<(SampleEncryptionEntry, usize)> {
+        read_senc_entry(self.body, offset, self.use_subs, iv_sz)
+    }
 }
 
 impl Serialize for SampleEncryptionBox {

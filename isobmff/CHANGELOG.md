@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A progressive protected track's `senc` is read in place: the cursor decodes one entry per step at a byte offset instead of expanding every sample into two heap vectors (a million-sample track held 58.7 MB, now under 1 MiB), and a `senc` that cannot be used in a tolerant walk is reported as a sample-table defect instead of being dropped without a word (#4330).
 - A `minf` media header (`vmhd`, `smhd`, `nmhd`, `hmhd`, `vvhd`, `sthd`) whose typed form cannot hold its bytes is kept opaque in its own position, as `gmhd` is, so the `minf` writes back byte for byte instead of failing with a child-order error; a malformed `sthd` no longer fails the whole file in best-effort mode (#4487).
 - A progressive `senc` whose declared entry count differs from the sample count is refused from its header, before the per-sample IV-size table of a `seig` track is built from the sample count (#4330, partly: the entries are still expanded per sample).
 - The blocking drivers grow their buffers as bytes arrive instead of zero-filling the declared size first: a pipe that declares a 200 MiB `moov` and ends costs what it delivered (`driver::read_up_to`) (#4329).

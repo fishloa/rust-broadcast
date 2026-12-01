@@ -2998,20 +2998,11 @@ impl ParamSlot {
 /// when it does not decode, so a damaged PPS still compares by its bytes as
 /// one slot.
 ///
-/// One reader for both codecs: each codec's PPS opens with the same `ue(v)`
-/// after its (1- or 2-byte) NAL header, and a slot key needs the whole id, not
-/// the 0..=15 a PPS may code.
+/// The slot key of a PPS: the whole `pic_parameter_set_id`, which a damaged
+/// stream may code above the legal range, and `u64::MAX` when it does not
+/// decode.
 fn pps_id(codec: Codec, nal: &[u8]) -> u64 {
-    let header_len = match codec {
-        Codec::Hevc => broadcast_bitstream::nal::HEVC_NAL_HEADER_LEN,
-        _ => broadcast_bitstream::nal::AVC_NAL_HEADER_LEN,
-    };
-    nal.get(header_len..)
-        .and_then(|body| {
-            broadcast_bitstream::bitreader::BitReader::with_unescape(body, "pps id").ok()
-        })
-        .and_then(|mut r| r.read_ue("pic_parameter_set_id").ok())
-        .unwrap_or(u64::MAX)
+    broadcast_bitstream::nal::pps_pic_parameter_set_id(nal_codec_of(codec), nal).unwrap_or(u64::MAX)
 }
 
 impl ParameterSets {

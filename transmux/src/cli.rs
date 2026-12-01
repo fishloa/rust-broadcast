@@ -1857,16 +1857,8 @@ fn rewind<R: Seek>(reader: &mut R) -> CliResult<()> {
 /// Read `want` bytes at absolute `offset`.
 fn read_at<R: Read + Seek>(reader: &mut R, offset: u64, want: usize) -> CliResult<bytes::Bytes> {
     reader.seek(SeekFrom::Start(offset))?;
-    let mut buf = vec![0u8; want];
-    let mut filled = 0;
-    while filled < want {
-        let read = reader.read(&mut buf[filled..])?;
-        if read == 0 {
-            break;
-        }
-        filled += read;
-    }
-    buf.truncate(filled);
+    let mut buf = Vec::new();
+    isobmff::driver::read_up_to(reader, &mut buf, want)?;
     Ok(bytes::Bytes::from(buf))
 }
 

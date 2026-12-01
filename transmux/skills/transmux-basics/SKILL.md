@@ -198,8 +198,8 @@ let _media = out.media_segments;       // Vec<Vec<u8>>
 ```
 
 `Repackage::run` drives an `Mp4Demux` and a `Segmenter` in bounded memory.
-`.select_tracks(&[indices])` keeps a chosen subset and `.trim(start, end)` is a
-window in the **movie** timescale, snapped back to a keyframe; both are honoured
+`.select_tracks(&[indices])` keeps a chosen subset and `.trim(start, end, max_hold_bytes)` is a
+window in the **movie** timescale, snapped back to a keyframe, whose hold is capped at `max_hold_bytes`; both are honoured
 during `run`. `RepackageOutput::to_contiguous()` joins the segments into one
 fragmented-MP4 stream.
 

@@ -13,6 +13,9 @@ use isobmff::box_types::parse_box;
 use isobmff::movie_fragment::MovieFragmentBox;
 use isobmff::{HEVCConfigurationBox, HEVCDecoderConfigurationRecord};
 use std::path::PathBuf;
+
+const WINDOW_HOLD_BYTES: u64 = u64::MAX;
+const TINY_WINDOW_HOLD_BYTES: u64 = 1;
 use test_harness::collect::Collected as Media;
 use test_harness::collect::CollectedTrack as Track;
 use test_harness::collect::{CollectedSelectExt, cmaf_from_media};
@@ -793,7 +796,7 @@ fn run_with_a_window_over_empty_input_errors() {
         test_harness::isobmff_limits(),
         test_harness::pending_limits(),
     )
-    .trim(0, 90_000)
+    .trim(0, 90_000, WINDOW_HOLD_BYTES)
     .run(&[])
     .expect_err("an empty input cannot place a window");
     assert!(
@@ -831,7 +834,7 @@ fn run_and_run_media_with_a_window_are_byte_identical() {
         test_harness::isobmff_limits(),
         test_harness::pending_limits(),
     )
-    .trim(start, end)
+    .trim(start, end, WINDOW_HOLD_BYTES)
     .run(&source)
     .expect("streaming window");
     let trimmed = round.trim(start, end).expect("trim");
@@ -891,4 +894,36 @@ fn run_and_run_media_without_a_window_are_byte_identical() {
         from_media.to_contiguous(),
         "run (streaming) and the whole-input path agree byte for byte"
     );
+}
+
+#[test]
+fn a_window_hold_past_the_callers_cap_is_a_typed_error() {
+    let ir = oracle_ir();
+    let source = cmaf_from_media(&ir, Duration::from_secs(2))
+        .expect("build the source CMAF")
+        .to_contiguous();
+    let round = test_harness::collect::media_from_mp4(
+        &source,
+        test_harness::collect::CollectMode::Seekable,
+    )
+    .expect("re-demux the source CMAF");
+    let (total, _) = anchor_total(&round);
+    let per_sample = total / 75;
+    let result = Repackage::new(
+        Duration::from_secs(1),
+        test_harness::isobmff_limits(),
+        test_harness::pending_limits(),
+    )
+    .trim(
+        per_sample * 5,
+        total - per_sample * 5,
+        TINY_WINDOW_HOLD_BYTES,
+    )
+    .run(&source);
+    assert!(matches!(
+        result,
+        Err(transmux::Error::RepackageWindowHoldExceeded {
+            limit: TINY_WINDOW_HOLD_BYTES
+        })
+    ));
 }
