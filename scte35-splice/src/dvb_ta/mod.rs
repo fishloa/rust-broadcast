@@ -49,6 +49,4 @@ pub use das_descriptor::{
     DVB_IDENTIFIER, DasNibbleOrder, DvbDasDescriptor, EquivalentSegmentationType,
 };
 pub use profiling::{PlacementOpportunity, ProfileViolation, validate_po_segmentation};
-pub use stream_event::{
-    PrivateData, Scte35Carriage, StreamEventPayload, TimelineType, base64_encode,
-};
+pub use stream_event::{PrivateData, Scte35Carriage, StreamEventPayload, TimelineType};

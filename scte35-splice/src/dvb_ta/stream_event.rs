@@ -18,7 +18,6 @@
 //! `private_data_specifier` is **32 bits** (the `private_data_length-4` byte loop
 //! consumes 4 bytes for it first). See `private/specs-verified/scte/scte35-splice/dvb_ta/dsmcc-stream-event.md`.
 
-use alloc::vec::Vec;
 use broadcast_core::len::{need_in, need_out};
 
 use crate::error::{Error, Result};
@@ -406,16 +405,6 @@ impl Serialize for StreamEventPayload<'_> {
     }
 }
 
-/// Base-64 encode a serialized [`StreamEventPayload`] for insertion as the
-/// `privateDataByte` of a "do it now" stream-event descriptor (§6.3.1, RFC 4648).
-///
-/// Thin wrapper over the `base64` crate (standard RFC 4648 alphabet, `=`
-/// padding).
-#[must_use]
-pub fn base64_encode(data: &[u8]) -> Vec<u8> {
-    broadcast_common::base64::base64_encode(data).into_bytes()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -529,17 +518,5 @@ mod tests {
             ..a.clone()
         };
         assert_ne!(a.try_to_bytes().unwrap(), b.try_to_bytes().unwrap());
-    }
-
-    #[test]
-    fn base64_matches_rfc4648_vectors() {
-        // RFC 4648 §10 test vectors.
-        assert_eq!(base64_encode(b""), b"");
-        assert_eq!(base64_encode(b"f"), b"Zg==");
-        assert_eq!(base64_encode(b"fo"), b"Zm8=");
-        assert_eq!(base64_encode(b"foo"), b"Zm9v");
-        assert_eq!(base64_encode(b"foob"), b"Zm9vYg==");
-        assert_eq!(base64_encode(b"fooba"), b"Zm9vYmE=");
-        assert_eq!(base64_encode(b"foobar"), b"Zm9vYmFy");
     }
 }
