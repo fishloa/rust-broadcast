@@ -34,12 +34,12 @@ use crate::record::record_counter;
 /// [`run_structural_checks`].
 const STRUCTURAL_DIAGNOSTIC_COUNT: usize = 7;
 
-/// Run `media-doctor`'s structural [`Diagnostic`] set over `ts` (a
+/// Run `media-doctor`'s structural [`Diagnostic`] set over `window` (a
 /// contiguous, whole-number-of-188-byte-packets TS byte buffer — one window
 /// of the stream), recording
 /// `compliance_probe_structural_findings_total` for every [`media_doctor::Finding`]
 /// raised, then returning the full [`Report`] for direct inspection.
-pub fn run_structural_checks(ts: &[u8], max_findings: usize) -> Report {
+pub fn run_structural_checks(window: &[u8], max_findings: usize) -> Report {
     let checks: [&dyn Diagnostic; STRUCTURAL_DIAGNOSTIC_COUNT] = [
         &SyncByteCheck,
         &PatPmtVersionCheck,
@@ -50,7 +50,16 @@ pub fn run_structural_checks(ts: &[u8], max_findings: usize) -> Report {
         &Scte35Check,
     ];
     let mut report = Report::with_cap(max_findings);
-    media_doctor::run_all(ts, &checks, &mut report);
+    let mut declared = media_doctor::PmtStreamCollector::new();
+    for packet in window.chunks_exact(mpeg_ts::ts::TS_PACKET_SIZE) {
+        declared.feed(packet);
+    }
+    let mut runner =
+        media_doctor::DiagnosticRunner::new(&checks, &declared.finish(), report.cap());
+    for packet in window.chunks_exact(mpeg_ts::ts::TS_PACKET_SIZE) {
+        runner.feed(packet);
+    }
+    runner.finish(&mut report);
 
     for finding in report.findings() {
         record_counter!(

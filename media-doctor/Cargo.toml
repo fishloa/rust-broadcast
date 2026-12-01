@@ -79,9 +79,14 @@ metrics = ["std", "dep:metrics", "dep:metrics-exporter-prometheus"]
 net     = ["metrics", "dep:tokio", "dep:tokio-util", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:socket2", "dep:dvb-stream"]
 # The binary: `[[bin]] required-features = ["cli"]`. Opt-in (issue #2634) so a
 # library consumer does not pay for clap/hyper/tokio.
+# Whole-buffer entry points (`run_all`, `Diagnostic::run`, `PmtStreamIndex::from_ts`,
+# `check_container_codec`) for tests only: a real input goes through the streaming
+# `DiagnosticRunner`/`ContainerCodecChecker`. Not default, not for production use.
+test-support = ["std"]
 cli     = ["dep:clap", "dep:container-probe", "std", "net", "serde"]
 
 [dev-dependencies]
+media-doctor = { path = ".", features = ["test-support"] }
 test-fixtures = { path = "../test-fixtures" }
 # The bounded-memory MP4 check test generates its 8 GiB fixture at test time.
 test-harness = { path = "../test-harness" }

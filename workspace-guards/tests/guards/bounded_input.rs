@@ -62,17 +62,48 @@ const WHOLE_FILE_WORDS: &[&str] = &[
     "run_bytes",
     "run_bytes_with",
     "MemoryEmit",
+    "run_all",
+    "check_container_codec",
 ];
 
-/// A public function taking the whole input as `source: &[u8]` (the
-/// whole-file form `StillImage::data_bytes`/`reemit_into` had, #4331): a
-/// caller streams byte ranges instead.
-const WHOLE_SOURCE_PARAM: &str = "source: &[u8]";
+/// Parameter names a public function uses for a whole container, capture or
+/// file as `&[u8]` (`source` in the whole-file form `StillImage::data_bytes`/
+/// `reemit_into` had, #4331; `fmp4`, `ts`, `mp4` in `Repackage::run`,
+/// `media_doctor::run_all`): a caller streams byte ranges or packets instead.
+/// `bytes` and `data` are not listed: every small wire parser takes one.
+const WHOLE_INPUT_PARAMS: &[&str] = &[
+    "source", "fmp4", "mp4", "ts", "ts_bytes", "capture", "file", "image", "stream",
+];
+
+/// The `test-support` convention (media-doctor, media-plane): a feature that is
+/// not default and is documented as test-only, so an item gated behind it, or
+/// behind `test`, is test code.
+const TEST_SUPPORT_CFG: &str = "cfg(any(test, feature = \"test-support\"))";
+
+/// The differential sweep's `baseline` arm builds against the last published
+/// crates, which only have the whole-buffer entry points; nothing else uses it.
+const BASELINE_CFG: &str = "cfg(feature = \"baseline\")";
+
+fn attribute_body(attr: &str) -> &str {
+    let trimmed = attr.trim();
+    let inner = trimmed.strip_prefix("#[").unwrap_or(trimmed);
+    inner.strip_suffix(']').unwrap_or(inner).trim()
+}
+
+fn test_code_attribute(attr: &str) -> bool {
+    test_starting_attribute(attr) || attribute_body(attr) == TEST_SUPPORT_CFG
+}
+
+fn baseline_or_test_attribute(attr: &str) -> bool {
+    test_code_attribute(attr) || attribute_body(attr) == BASELINE_CFG
+}
 
 /// The dev-only test bridge crate. It is never a production dependency.
 const TEST_HARNESS: &str = "test_harness";
 
-const OUTSIDE_WORKSPACE_ROOTS: &[&str] = &["demo", "tools/differential-sweep"];
+const OUTSIDE_WORKSPACE_ROOTS: &[&str] = &["demo", BASELINE_ROOT];
+
+const BASELINE_ROOT: &str = "tools/differential-sweep";
 
 fn is_ident(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
@@ -149,7 +180,15 @@ fn transmux_ir_imports(blanked: &str) -> Vec<usize> {
 }
 
 fn scan_text(text: &str, include_test_harness: bool) -> Vec<(usize, String)> {
-    let non_test = without_attributed_items(text, test_starting_attribute);
+    scan_text_with(text, include_test_harness, test_code_attribute)
+}
+
+fn scan_text_with(
+    text: &str,
+    include_test_harness: bool,
+    test_code: fn(&str) -> bool,
+) -> Vec<(usize, String)> {
+    let non_test = without_attributed_items(text, test_code);
     let body = blank_comments_and_strings(&non_test);
     let mut hits = Vec::new();
     for (index, line) in body.lines().enumerate() {
@@ -180,9 +219,15 @@ fn scan_text(text: &str, include_test_harness: bool) -> Vec<(usize, String)> {
                 }
             }
         }
-        if !reported && line.contains("pub fn") && contains_path_start(line, WHOLE_SOURCE_PARAM) {
-            hits.push((n, format!("`{WHOLE_SOURCE_PARAM}` in a public function")));
-            reported = true;
+        if !reported && line.contains("pub fn") {
+            for param in WHOLE_INPUT_PARAMS {
+                let needle = format!("{param}: &[u8]");
+                if contains_path_start(line, &needle) {
+                    hits.push((n, format!("`{needle}` in a public function")));
+                    reported = true;
+                    break;
+                }
+            }
         }
         if !reported && include_test_harness && contains_word(line, TEST_HARNESS) {
             hits.push((n, format!("`{TEST_HARNESS}`")));
@@ -258,7 +303,12 @@ fn scan_plain_root(root: &str, out: &mut Vec<String>) {
                 .strip_prefix(workspace_guards::workspace_root())
                 .map(|p| p.to_string_lossy().replace('\\', "/"))
                 .unwrap_or_else(|_| file.display().to_string());
-            for (n, needle) in scan_text(&text, true) {
+            let test_code = if root == BASELINE_ROOT {
+                baseline_or_test_attribute
+            } else {
+                test_code_attribute
+            };
+            for (n, needle) in scan_text_with(&text, true, test_code) {
                 out.push(format!("{root}: {rel}:{n}: {needle}"));
             }
         }
@@ -336,9 +386,20 @@ fn the_whole_file_playout_names_are_banned_from_production_source() {
 }
 
 #[test]
-fn a_public_function_taking_the_whole_source_is_caught() {
+fn a_public_function_taking_a_whole_input_is_caught() {
     let planted = "pub fn data_bytes(&self, id: ItemId, source: &[u8]) -> Vec<u8> {}\n";
     assert_eq!(scan_text(planted, true).len(), 1);
+    for param in WHOLE_INPUT_PARAMS {
+        let planted = format!("pub fn run(&self, {param}: &[u8]) -> Out {{}}\n");
+        assert_eq!(scan_text(&planted, true).len(), 1, "{param}");
+    }
+    assert!(scan_text("fn private(fmp4: &[u8]) {}\n", true).is_empty());
+    assert!(scan_text("pub fn parse(bytes: &[u8]) -> Self {}\n", true).is_empty());
+    assert!(scan_text("pub fn new(request_ts: &[u8]) -> Self {}\n", true).is_empty());
+    let gated = "#[cfg(any(test, feature = \"test-support\"))]\npub fn run_all(ts: &[u8]) {}\n";
+    assert!(scan_text(gated, true).is_empty(), "the test-support gate is test code");
+    let other = "#[cfg(feature = \"std\")]\npub fn run_all(ts: &[u8]) {}\n";
+    assert!(!scan_text(other, true).is_empty());
     assert!(scan_text("fn private(source: &[u8]) {}\n", true).is_empty());
     assert!(scan_text("pub fn new(metadata_source: &[u8]) -> Self {}\n", true).is_empty());
 }
@@ -452,4 +513,11 @@ fn the_scanner_survives_raw_strings() {
     let src =
         "fn f() {}\n#[cfg(test)]\nmod t {\n    const S: &str = r#\"std::fs::read(x) {}\"#;\n}\n";
     assert!(scan_text(src, true).is_empty(), "raw string in test module");
+}
+
+#[test]
+fn only_the_sweep_root_treats_its_baseline_arm_as_test_code() {
+    let planted = "#[cfg(feature = \"baseline\")]\nfn f() { run_all(a, b, c); }\n";
+    assert!(scan_text_with(planted, true, baseline_or_test_attribute).is_empty());
+    assert_eq!(scan_text(planted, true).len(), 1, "not exempt elsewhere");
 }

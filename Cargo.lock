@@ -2406,6 +2406,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "isobmff",
+ "media-doctor",
  "metrics",
  "metrics-exporter-prometheus",
  "mpeg-pes",

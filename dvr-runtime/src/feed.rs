@@ -45,8 +45,8 @@ impl ProgrammeLatch {
 
     /// Feed raw MPEG-2 TS bytes; a detected change replaces any change not
     /// yet taken.
-    pub fn feed_ts(&mut self, ts: &[u8]) {
-        self.tracker.feed_ts(ts);
+    pub fn feed_ts(&mut self, chunk: &[u8]) {
+        self.tracker.feed_ts(chunk);
         while let Some(change) = self.tracker.poll_change() {
             self.pending = Some(change);
         }
@@ -156,13 +156,13 @@ impl RecorderFeed {
     /// Feed raw MPEG-2 TS bytes for EIT programme tracking. A no-op when the
     /// feed tracks no service. Never blocks on the recorder and never drops
     /// bytes.
-    pub fn feed_ts(&self, ts: &[u8]) {
+    pub fn feed_ts(&self, chunk: &[u8]) {
         let mut state = self.lock();
         if state.closed {
             return;
         }
         if let Some(latch) = state.latch.as_mut() {
-            latch.feed_ts(ts);
+            latch.feed_ts(chunk);
         }
     }
 

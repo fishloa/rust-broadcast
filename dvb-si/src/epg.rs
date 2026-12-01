@@ -1105,10 +1105,10 @@ impl PresentEventTracker {
     /// the resynchroniser discards carry no recoverable section and are not
     /// reported.
     #[cfg(feature = "ts")]
-    pub fn feed_ts(&mut self, ts: &[u8]) {
+    pub fn feed_ts(&mut self, chunk: &[u8]) {
         let mut packets = core::mem::take(&mut self.packets);
         packets.clear();
-        self.resync.feed_into(ts, &mut packets);
+        self.resync.feed_into(chunk, &mut packets);
         drop(self.resync.take_losses());
         let mut events = Vec::new();
         for packet in &packets {

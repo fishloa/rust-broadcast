@@ -65,6 +65,7 @@ use isobmff::init_segment::{MovieBox, SampleEntryVariant, StblChild};
 #[cfg(all(test, feature = "std"))]
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
 use transmux::TrackId;
+#[cfg(any(test, feature = "test-support"))]
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig};
 use transmux::{CodecConfig, DemuxEvent, Sample, TrackSpec};
 
@@ -74,6 +75,7 @@ use broadcast_bitstream::nalu_ext::{AvcSpsCodecInfo, HevcNalUnitCodecInfo};
 
 /// Run every ISOBMFF/CMAF codec-level check against a whole `bytes` image,
 /// appending findings to `report`.
+#[cfg(any(test, feature = "test-support"))]
 pub fn check_container_codec(bytes: &[u8], report: &mut Report, limits: isobmff::Limits) {
     if !looks_like_isobmff(bytes) {
         return;
@@ -159,6 +161,7 @@ impl Default for ContainerCodecChecker {
 
 /// Drive a seekable [`Mp4Demux`] over an in-memory image, handing every event
 /// to `checker`. Reads no more than the range the stage asks for.
+#[cfg(any(test, feature = "test-support"))]
 fn drive_mp4(
     bytes: &[u8],
     config: Mp4DemuxConfig,

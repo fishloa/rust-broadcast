@@ -32,7 +32,9 @@ mod watch;
 #[cfg(feature = "metrics")]
 mod watch_metrics;
 
-pub use container_codec::{ContainerCodecChecker, check_container_codec, looks_like_isobmff};
+#[cfg(any(test, feature = "test-support"))]
+pub use container_codec::check_container_codec;
+pub use container_codec::{ContainerCodecChecker, looks_like_isobmff};
 #[cfg(all(feature = "std", feature = "dash"))]
 pub use dash_validator::check_dash_mpd;
 pub use diagnostics::cc_anomaly::CcAnomalyCheck;
@@ -57,9 +59,9 @@ pub use watch_metrics::{publish as publish_metrics, render as render_metrics};
 /// A pluggable diagnostic check over a Transport Stream.
 ///
 /// An implementor constructs a [`DiagnosticScan`] — the incremental pass over
-/// one packet at a time — from the stream's PMT-declared set. The whole-buffer
-/// [`run`](Self::run) is a default that drives that same scan, so a file on
-/// disk is checked through the identical state machine a buffer is.
+/// one packet at a time — from the stream's PMT-declared set. The test-only
+/// whole-buffer `run` (feature `test-support`) drives that same scan, so a
+/// buffer is checked through the identical state machine a stream is.
 pub trait Diagnostic {
     /// Start a streaming pass over one transport stream.
     fn scan(&self, pmt: &PmtStreamIndex) -> Box<dyn DiagnosticScan>;
@@ -72,7 +74,9 @@ pub trait Diagnostic {
 
     /// Check a whole TS byte buffer (contiguous 188-byte packets, no framing
     /// gaps — `ts.len()` is a multiple of 188), appending findings to
-    /// `report`.
+    /// `report`. A test convenience (feature `test-support`): a real input is
+    /// fed through [`DiagnosticRunner`] a packet at a time.
+    #[cfg(any(test, feature = "test-support"))]
     fn run(&self, ts: &[u8], report: &mut Report) {
         let pmt = if self.needs_pmt_streams() {
             PmtStreamIndex::from_ts(ts)
@@ -95,7 +99,10 @@ pub trait DiagnosticScan {
     fn finish(&mut self, _report: &mut Report) {}
 }
 
-/// Run every registered [`Diagnostic`] against a TS buffer.
+/// Run every registered [`Diagnostic`] against a TS buffer. A test
+/// convenience (feature `test-support`); the streaming form is
+/// [`DiagnosticRunner`].
+#[cfg(any(test, feature = "test-support"))]
 pub fn run_all(ts: &[u8], diagnostics: &[&dyn Diagnostic], report: &mut Report) {
     let mut runner =
         DiagnosticRunner::new(diagnostics, &pmt_index_for(ts, diagnostics), report.cap());
@@ -105,6 +112,7 @@ pub fn run_all(ts: &[u8], diagnostics: &[&dyn Diagnostic], report: &mut Report) 
     runner.finish(report);
 }
 
+#[cfg(any(test, feature = "test-support"))]
 /// The PMT-declared set `diagnostics` need: the stream's own when any of them
 /// reads it, an empty index otherwise.
 fn pmt_index_for(ts: &[u8], diagnostics: &[&dyn Diagnostic]) -> PmtStreamIndex {
