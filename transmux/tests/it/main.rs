@@ -82,10 +82,10 @@ mod drm_pssh;
 mod dts;
 mod dts_ts;
 mod eac3_bsi_walk;
-mod emsg_over_ts;
 mod eac3_crc2_real_capture;
 mod eac3_real_capture;
 mod eac3_real_dependent_substreams;
+mod emsg_over_ts;
 #[cfg(all(feature = "flv", feature = "matroska"))]
 mod error_variants;
 mod es_info_passthrough;

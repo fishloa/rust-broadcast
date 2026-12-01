@@ -261,3 +261,111 @@ mod golden {
         assert_eq!(rendered, expected, "{GOLDEN} differs");
     }
 }
+
+#[cfg(test)]
+mod plan {
+    use super::*;
+
+    const SESSION: &str = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n";
+    const H264_MEDIA: &str = "m=video 0 RTP/AVP 96\r\n\
+a=rtpmap:96 H264/90000\r\n\
+a=fmtp:96 packetization-mode=1; sprop-parameter-sets=Z0IAKeKQFAe2AtwEBAaQeJEV,aM48gA==\r\n\
+a=control:streamid=0\r\n";
+    const REQUEST: &str = "rtsp://cam.example/test";
+    const H264_CLOCK: u32 = 90_000;
+
+    fn sdp(media: &str) -> String {
+        format!("{SESSION}{media}")
+    }
+
+    fn plan_for(sdp: &str, content_base: Option<&str>) -> Result<ParsedSdp, SdpError> {
+        parse_tracks(
+            sdp.as_bytes(),
+            &Url::parse(REQUEST).unwrap(),
+            content_base,
+            crate::test_support::DEFAULT_MAX_SDP_TRACKS,
+        )
+    }
+
+    fn planned(sdp: &str, content_base: Option<&str>) -> ParsedSdp {
+        match plan_for(sdp, content_base) {
+            Ok(parsed) => parsed,
+            Err(_) => panic!("the SDP must plan"),
+        }
+    }
+
+    #[test]
+    fn an_h264_media_section_becomes_the_first_track_on_channel_zero() {
+        let parsed = planned(&sdp(H264_MEDIA), None);
+        assert_eq!(parsed.tracks.len(), 1);
+        let track = &parsed.tracks[0];
+        assert_eq!(track.kind, RtpMediaKind::H264);
+        assert_eq!(track.clock_rate, Timescale::try_new(H264_CLOCK).unwrap());
+        assert_eq!(track.channel, 0);
+        assert_eq!(track.rtcp_channel, 1);
+        assert_eq!(track.track_id, TrackId::new(1));
+        assert!(parsed.skipped.is_empty());
+    }
+
+    #[test]
+    fn an_sdp_without_media_has_nothing_playable() {
+        assert!(matches!(
+            plan_for(SESSION, None),
+            Err(SdpError::NothingPlayable { .. })
+        ));
+    }
+
+    #[test]
+    fn controls_resolve_beneath_the_request_url() {
+        let parsed = planned(&sdp(H264_MEDIA), None);
+        assert_eq!(
+            parsed.tracks[0].setup_uri,
+            "rtsp://cam.example/test/streamid=0"
+        );
+        assert_eq!(parsed.plan.play_uri(), REQUEST);
+    }
+
+    #[test]
+    fn controls_resolve_against_the_content_base() {
+        let parsed = planned(&sdp(H264_MEDIA), Some("rtsp://cam.example/base/"));
+        assert_eq!(
+            parsed.tracks[0].setup_uri,
+            "rtsp://cam.example/base/streamid=0"
+        );
+    }
+
+    #[test]
+    fn a_control_on_another_authority_is_skipped_and_reported() {
+        let foreign = H264_MEDIA.replace("streamid=0", "rtsp://other.example/x");
+        match plan_for(&sdp(&foreign), None) {
+            Err(SdpError::NothingPlayable { skipped }) => {
+                assert_eq!(skipped.len(), 1);
+                assert_eq!(skipped[0].media_index, 0);
+            }
+            _ => panic!("a foreign control leaves nothing playable"),
+        }
+    }
+
+    #[test]
+    fn an_unsupported_media_is_skipped_instead_of_failing_the_call() {
+        let text = sdp(&H264_MEDIA.replace("m=video", "m=text"));
+        assert!(matches!(
+            plan_for(&text, None),
+            Err(SdpError::NothingPlayable { .. })
+        ));
+    }
+
+    #[test]
+    fn a_leading_unsupported_media_is_skipped_and_h264_is_planned() {
+        let text = sdp(&format!(
+            "m=text 0 RTP/AVP 96\r\na=control:streamid=meta\r\n{H264_MEDIA}"
+        ));
+        let parsed = planned(&text, None);
+        assert_eq!(parsed.tracks.len(), 1);
+        assert_eq!(parsed.tracks[0].kind, RtpMediaKind::H264);
+        assert_eq!(parsed.tracks[0].channel, 0);
+        assert_eq!(parsed.plan.setups().len(), 1);
+        assert_eq!(parsed.skipped.len(), 1);
+        assert_eq!(parsed.skipped[0].media_index, 0);
+    }
+}
