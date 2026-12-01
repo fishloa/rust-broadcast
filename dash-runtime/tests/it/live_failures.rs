@@ -5,11 +5,12 @@ use core::time::Duration;
 
 use crate::common;
 
+use broadcast_net::failures::Failure;
 use common::checks::*;
 use common::scenario::*;
 use common::synth::{Addressing, parse_segment_url};
 use common::world::{HttpResp, Kind, MICROS, Outcome, Sim};
-use dash_runtime::client::{Failure, FailureClass, FailureKind, FatalKind, Notice, Output};
+use dash_runtime::client::{FailureClass, FailureKind, FatalKind, Notice, Output};
 
 const START: i64 = 41 * MICROS + 120_000;
 

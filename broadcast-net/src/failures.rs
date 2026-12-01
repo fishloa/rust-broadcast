@@ -5,10 +5,41 @@
 
 use alloc::collections::BTreeMap;
 
+/// How a fetch failed, as the caller observed it. The one observation the
+/// pull-client engines take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Failure {
+    /// The server answered with this HTTP status (an error status, or a
+    /// success status the caller could not use).
+    Status(u16),
+    /// Connection refused, reset, or closed before the response completed.
+    Transport,
+    /// No (complete) response within the caller's deadline.
+    Timeout,
+    /// The body exceeded the caller's size cap.
+    TooLarge,
+}
+
+impl Failure {
+    /// The failure's label.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Failure::Status(_) => "status",
+            Failure::Transport => "transport",
+            Failure::Timeout => "timeout",
+            Failure::TooLarge => "too large",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(Failure);
+
 /// The consecutive failures recorded for one resource and the status of the
 /// latest one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Failure<S> {
+pub struct Recorded<S> {
     /// How many failures in a row have been recorded.
     pub count: u32,
     /// What the latest failure reported.
@@ -44,7 +75,7 @@ broadcast_core::impl_spec_display!(Verdict);
 /// manifest refresh.
 #[derive(Debug)]
 pub struct FailureCounter<K, S> {
-    failures: BTreeMap<K, Failure<S>>,
+    failures: BTreeMap<K, Recorded<S>>,
 }
 
 impl<K: Ord, S> Default for FailureCounter<K, S> {
@@ -63,8 +94,8 @@ impl<K: Ord + Copy, S: Copy + Default> FailureCounter<K, S> {
     }
 
     /// Record one more failure of `key`, replacing the status of the latest.
-    pub fn record(&mut self, key: K, status: S) -> Failure<S> {
-        let entry = self.failures.entry(key).or_insert(Failure {
+    pub fn record(&mut self, key: K, status: S) -> Recorded<S> {
+        let entry = self.failures.entry(key).or_insert(Recorded {
             count: 0,
             status: S::default(),
         });
@@ -76,6 +107,11 @@ impl<K: Ord + Copy, S: Copy + Default> FailureCounter<K, S> {
     /// Forget the failures of `key`.
     pub fn clear(&mut self, key: &K) {
         self.failures.remove(key);
+    }
+
+    /// Forget the failures of every resource `keep` rejects.
+    pub fn retain(&mut self, mut keep: impl FnMut(&K) -> bool) {
+        self.failures.retain(|key, _| keep(key));
     }
 
     /// Forget every failure.
@@ -161,7 +197,7 @@ mod tests {
         let latest = counter.record(1, 0);
         assert_eq!(
             latest,
-            Failure {
+            Recorded {
                 count: 2,
                 status: 0
             }
@@ -176,6 +212,16 @@ mod tests {
         counter.record(1, ());
         counter.record(2, ());
         counter.clear(&1);
+        assert_eq!(counter.record(1, ()).count, 1);
+        assert_eq!(counter.record(2, ()).count, 2);
+    }
+
+    #[test]
+    fn retain_forgets_only_what_it_rejects() {
+        let mut counter = FailureCounter::new();
+        counter.record(1u32, ());
+        counter.record(2, ());
+        counter.retain(|key| *key != 1);
         assert_eq!(counter.record(1, ()).count, 1);
         assert_eq!(counter.record(2, ()).count, 2);
     }
@@ -204,7 +250,7 @@ mod tests {
         let mut counter = FailureCounter::new();
         counter.failures.insert(
             1u32,
-            Failure {
+            Recorded {
                 count: u32::MAX,
                 status: (),
             },

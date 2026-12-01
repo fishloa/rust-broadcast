@@ -3,7 +3,8 @@
 use std::collections::VecDeque;
 
 use broadcast_core::stage::Instant;
-use dash_runtime::client::{Action, DashClient, Error, Failure, FailureClass, Output};
+use broadcast_net::failures::Failure;
+use dash_runtime::client::{Action, DashClient, Error, FailureClass, Output};
 use libfuzzer_sys::fuzz_target;
 use test_fixtures::fuzz::{
     MAX_INPUT, flip_byte, pick_mpd, slice_range, take_arbitrary, truncate_tail,

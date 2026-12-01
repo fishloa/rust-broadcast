@@ -9,8 +9,8 @@ use core::time::Duration;
 use http::{HeaderMap, StatusCode};
 
 use hls_runtime::client::{
-    Action as HlsAction, Error as CoreError, HlsClient, HlsClientConfig, KeyId, Output, ResourceId,
-    SkipReason,
+    Action as HlsAction, ClientBounds, Error as CoreError, FailedFetch, FailureVerdict, HlsClient,
+    HlsClientConfig, KeyId, Output, ResourceId,
 };
 use transmux::TrackId;
 use url::Url;
@@ -29,7 +29,7 @@ use crate::source::fetch::retry::{Backoff, RefusedCapture, RetryGate, retry_afte
 use crate::source::fetch::window::{Lane, Lanes, Window};
 use broadcast_auth::AuthState;
 use broadcast_core::stage::Instant;
-use broadcast_net::failures::{Attempts, FailureCounter, Verdict, verdict};
+use broadcast_net::failures::{Attempts, Failure, Verdict, verdict};
 use broadcast_net::mono_utc::MonoUtc;
 
 const STATUS_FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
@@ -99,8 +99,6 @@ pub(crate) struct HlsSource {
     body_limits: BodyLimits,
     max_key_failures: u32,
     key_failures: Attempts,
-    max_segment_failures: u32,
-    seg_failures: FailureCounter<ResourceId, Option<StatusCode>>,
     seg_retry: BTreeSet<ResourceId>,
     skip_error: Option<ErrorKind>,
     retry_after: Option<Duration>,
@@ -146,7 +144,10 @@ impl HlsSource {
                 config.output_bound()?,
                 config.ts_http.ts_demux,
                 config.hls_limits,
-                config.hls_bounds,
+                ClientBounds {
+                    max_segment_failures: config.max_segment_failures,
+                    ..config.hls_bounds
+                },
                 config.isobmff_limits,
             )
             .with_variant_policy(config.variant_policy.clone())
@@ -165,8 +166,6 @@ impl HlsSource {
             },
             max_key_failures: config.max_key_failures,
             key_failures: Attempts::default(),
-            max_segment_failures: config.max_segment_failures,
-            seg_failures: FailureCounter::new(),
             seg_retry: BTreeSet::new(),
             skip_error: None,
             retry_after: None,
@@ -278,7 +277,6 @@ impl HlsSource {
             return Ok(());
         }
         self.reset_in_flight();
-        self.seg_failures.clear_all();
         self.attempt.reset();
         self.pump_core();
         self.drain_outputs();
@@ -295,7 +293,7 @@ impl HlsSource {
         let in_flight: Vec<Purpose> = self.flight.reqs.values().map(|r| r.purpose).collect();
         for purpose in in_flight {
             self.init_retry |= purpose == Purpose::Resource(ResourceId::Init);
-            self.client_failed(purpose);
+            self.release_fetch(purpose);
         }
         self.reset_in_flight();
         self.attempt.reset();
@@ -352,7 +350,7 @@ impl HlsSource {
             &mut self.parked,
         ) {
             HeadRoute::Send(req) => self.send(req, auth, now),
-            HeadRoute::RedirectsExhausted(req) => self.fail(req, now),
+            HeadRoute::RedirectsExhausted(req) => self.fail(req, now, Failure::Transport),
             HeadRoute::Parked => {}
             HeadRoute::Other(req) => self.on_head(req, head, now, wall, auth),
         }
@@ -385,7 +383,7 @@ impl HlsSource {
             ) {
                 HeadOutcome::Refused => {
                     self.actions.push_back(Action::Close { conn });
-                    self.fail_status(req, now, Some(status));
+                    self.fail(req, now, Failure::Status(status.as_u16()));
                 }
                 HeadOutcome::Fallback => {
                     self.actions.push_back(Action::Close { conn });
@@ -401,7 +399,7 @@ impl HlsSource {
                             fatal: false,
                         });
                     }
-                    self.fail(req, now);
+                    self.fail(req, now, Failure::TooLarge);
                 }
                 HeadOutcome::Accepted => {
                     req.responded_ok = true;
@@ -444,7 +442,7 @@ impl HlsSource {
                     events: &mut self.events,
                 },
             );
-            self.fail_status(req, now, Some(status));
+            self.fail(req, now, Failure::Status(status.as_u16()));
             self.retry_after = None;
         }
     }
@@ -465,7 +463,7 @@ impl HlsSource {
             },
         );
         if let Some(req) = failed {
-            self.fail(req, now);
+            self.fail(req, now, Failure::TooLarge);
             if !auth.is_waiting() {
                 self.advance(now, auth);
             }
@@ -489,13 +487,13 @@ impl HlsSource {
             return;
         };
         if error.is_some() || !req.responded_ok || req.body.is_truncated() {
-            self.fail(req, now);
+            self.fail(req, now, Failure::Transport);
         } else {
             let mut req = req;
             if req.body.finish() {
                 self.deliver(req, now);
             } else {
-                self.fail(req, now);
+                self.fail(req, now, Failure::Transport);
             }
         }
         if !auth.is_waiting() {
@@ -557,7 +555,7 @@ impl HlsSource {
                     if self.core_error(&e) {
                         return;
                     }
-                    self.fail_purpose(Purpose::Resource(*rid), None, now, None);
+                    self.fail_purpose(Purpose::Resource(*rid), None, now, Failure::Transport);
                     return;
                 }
                 if self.core_error(&e) {
@@ -573,7 +571,7 @@ impl HlsSource {
                     self.retry_init_later(now);
                     return;
                 }
-                self.fail_purpose(Purpose::Key(id), None, now, None);
+                self.fail_purpose(Purpose::Key(id), None, now, Failure::Transport);
             }
         }
     }
@@ -633,9 +631,6 @@ impl HlsSource {
             if self.key_failures.is_zero() {
                 self.attempt.reset();
             }
-            if let Purpose::Resource(id) = purpose {
-                self.seg_failures.clear(&id);
-            }
         } else if let Purpose::Resource(id) = purpose
             && id != ResourceId::Init
         {
@@ -670,7 +665,7 @@ impl HlsSource {
                 self.retry_init_later(now);
                 return;
             }
-            self.fail_purpose(purpose, retry_url, now, None);
+            self.fail_purpose(purpose, retry_url, now, Failure::Transport);
         }
     }
 
@@ -690,7 +685,6 @@ impl HlsSource {
         for id in failed {
             if !requested.contains(&id) {
                 self.retire_resource(id);
-                self.seg_failures.clear(&id);
                 self.seg_retry.remove(&id);
             }
         }
@@ -701,7 +695,7 @@ impl HlsSource {
         self.stash.discard(&Purpose::Resource(id));
     }
 
-    fn client_failed(&mut self, purpose: Purpose) {
+    fn release_fetch(&mut self, purpose: Purpose) {
         match purpose {
             Purpose::Playlist => self.client.on_error(None),
             Purpose::Resource(id) => self.client.on_error(Some(id)),
@@ -709,11 +703,8 @@ impl HlsSource {
         }
     }
 
-    fn fail(&mut self, req: Req, now: u64) {
-        self.fail_status(req, now, None);
-    }
-
-    fn fail_status(&mut self, req: Req, now: u64, status: Option<StatusCode>) {
+    fn fail(&mut self, req: Req, now: u64, failure: Failure) {
+        let status = status_of(failure);
         if let Purpose::Key(_) = req.purpose
             && status != Some(STATUS_FORBIDDEN)
             && self.report(ErrorKind::KeyFetchFailed { status })
@@ -729,11 +720,11 @@ impl HlsSource {
         if let Purpose::Resource(id) = req.purpose {
             self.window.fail(id);
         }
-        self.fail_purpose(req.purpose, Some(req.original_url), now, status);
+        self.fail_purpose(req.purpose, Some(req.original_url), now, failure);
     }
 
     fn fail_init_fetch(&mut self, now: u64) {
-        self.client_failed(Purpose::Resource(ResourceId::Init));
+        self.release_fetch(Purpose::Resource(ResourceId::Init));
         self.pump_core();
         self.drain_outputs();
         self.retry_init_later(now);
@@ -751,16 +742,49 @@ impl HlsSource {
         purpose: Purpose,
         retry_url: Option<String>,
         now: u64,
-        status: Option<StatusCode>,
+        failure: Failure,
     ) {
-        self.client_failed(purpose);
+        let verdict = match purpose {
+            Purpose::Key(id) => {
+                self.client.on_key_error(id);
+                None
+            }
+            Purpose::Playlist => Some(self.client.on_failure(FailedFetch::Playlist, failure)),
+            Purpose::Resource(id) => {
+                Some(self.client.on_failure(FailedFetch::Resource(id), failure))
+            }
+        };
+        if let Some(Ok(FailureVerdict::Skipped { last })) = &verdict {
+            self.skip_error = Some(ErrorKind::SegmentFetchFailed {
+                status: status_of(*last),
+            });
+        }
         self.pump_core();
         self.drain_outputs();
-        if let Purpose::Resource(id) = purpose
-            && id != ResourceId::Init
-        {
-            self.fail_segment(id, status, now);
-            return;
+        match verdict {
+            Some(Err(CoreError::Damage(refused))) => {
+                self.refused(&refused);
+                return;
+            }
+            Some(Ok(FailureVerdict::GiveUp { last })) => {
+                self.give_up(purpose, last);
+                return;
+            }
+            Some(Ok(FailureVerdict::Skipped { .. })) => {
+                if let Purpose::Resource(id) = purpose {
+                    self.segment_skipped(id, now);
+                }
+                return;
+            }
+            Some(Ok(FailureVerdict::Retry { attempt })) => {
+                if let Purpose::Resource(id) = purpose
+                    && id != ResourceId::Init
+                {
+                    self.retry_segment(id, attempt, now);
+                    return;
+                }
+            }
+            Some(Ok(_)) | Some(Err(_)) | None => {}
         }
         let refetch = match purpose {
             _ if self.chain_alive() => None,
@@ -770,15 +794,14 @@ impl HlsSource {
         self.schedule_retry(now, refetch, None);
     }
 
-    fn fail_segment(&mut self, id: ResourceId, status: Option<StatusCode>, now: u64) {
-        let broadcast_net::failures::Failure { count, status } =
-            self.seg_failures.record(id, status);
-        if verdict(count, self.max_segment_failures) == Verdict::GiveUp {
-            self.give_up_segment(id, status, now);
-            return;
-        }
-        let vod = self.client.endlist_seen();
-        let refetch = if vod {
+    fn segment_skipped(&mut self, id: ResourceId, now: u64) {
+        self.retire_resource(id);
+        self.seg_retry.remove(&id);
+        self.release_ready(now);
+    }
+
+    fn retry_segment(&mut self, id: ResourceId, attempt: u32, now: u64) {
+        let refetch = if self.client.endlist_seen() {
             self.seg_retry.insert(id);
             None
         } else if self.chain_alive() {
@@ -786,27 +809,16 @@ impl HlsSource {
         } else {
             Some(self.client.playlist_url().to_string())
         };
-        self.schedule_retry(now, refetch, Some(count));
+        self.schedule_retry(now, refetch, Some(attempt));
     }
 
-    fn give_up_segment(&mut self, id: ResourceId, status: Option<StatusCode>, now: u64) {
-        self.seg_failures.clear(&id);
-        let kind = ErrorKind::SegmentFetchFailed { status };
-        if self.client.endlist_seen() {
-            self.go_fatal(kind);
-            return;
-        }
-        self.skip_error = Some(kind);
-        self.retire_resource(id);
-        self.seg_retry.remove(&id);
-        let refused = self.client.skip_resource_due_to(id, skip_reason(status));
-        self.pump_core();
-        self.drain_outputs();
-        if let Err(CoreError::Damage(refused)) = refused {
-            self.refused(&refused);
-            return;
-        }
-        self.release_ready(now);
+    fn give_up(&mut self, purpose: Purpose, last: Failure) {
+        let status = status_of(last);
+        let kind = match purpose {
+            Purpose::Playlist => ErrorKind::PlaylistFetchFailed { status },
+            Purpose::Resource(_) | Purpose::Key(_) => ErrorKind::SegmentFetchFailed { status },
+        };
+        self.go_fatal(kind);
     }
 
     fn chain_alive(&self) -> bool {
@@ -854,7 +866,7 @@ impl HlsSource {
         for conn in self.flight.overdue(now) {
             if let Some(req) = self.flight.reqs.remove(&conn) {
                 self.actions.push_back(Action::Close { conn });
-                self.fail(req, now);
+                self.fail(req, now, Failure::Timeout);
             }
         }
         self.expire_inactive(now);
@@ -871,7 +883,7 @@ impl HlsSource {
                 },
             );
             if let Some(req) = stalled {
-                self.fail(req, now);
+                self.fail(req, now, Failure::Timeout);
             }
         }
     }
@@ -1135,7 +1147,6 @@ impl HlsSource {
                     if let Some(kind) = self.skip_error.take() {
                         self.events.push_back(Event::Error { kind, fatal: false });
                     }
-                    self.seg_failures.clear_all();
                     self.events.push_back(Event::Discontinuity);
                 }
                 Output::EndOfStream => self.events.push_back(Event::Status(Status::Ended)),
@@ -1159,12 +1170,10 @@ fn skipped_kind(track_id: Option<u32>, fourcc: String) -> ErrorKind {
 
 /// The reason a lost segment or part is reported with, from the HTTP status
 /// the caller saw: no status means the fetch never completed.
-fn skip_reason(status: Option<StatusCode>) -> SkipReason {
-    match status {
-        Some(StatusCode::NOT_FOUND) => SkipReason::NotFound,
-        Some(StatusCode::GONE) => SkipReason::Gone,
-        None => SkipReason::TimedOut,
-        Some(_) => SkipReason::Unusable,
+fn status_of(failure: Failure) -> Option<StatusCode> {
+    match failure {
+        Failure::Status(code) => StatusCode::from_u16(code).ok(),
+        _ => None,
     }
 }
 
@@ -1299,7 +1308,7 @@ mod tests {
             part: broadcast_hls::PartIndex::new(0),
         };
         source.stash.put(Purpose::Resource(id), parked_prefix(&url));
-        source.give_up_segment(id, None, 0);
+        source.segment_skipped(id, 0);
         assert!(
             source
                 .stash

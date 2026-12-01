@@ -7,7 +7,8 @@
 //! or reads a clock. The caller drains [`Action`]s (what to fetch, and how),
 //! performs the IO itself, and feeds the response back in via
 //! [`HlsClient::on_playlist`] / [`HlsClient::on_resource`] /
-//! [`HlsClient::on_error`]; decoded [`Output`]s (the init segment, then
+//! [`HlsClient::on_failure`], which returns the [`FailureVerdict`] (retry, give
+//! up, or skipped) against the caller's [`ClientBounds`]; decoded [`Output`]s (the init segment, then
 //! ordered access units) drain out via [`HlsClient::next_output`].
 //!
 //! # Reuse, not re-description
@@ -58,6 +59,8 @@
 //!         reload_divisor: core::num::NonZeroU32::MIN.saturating_add(1),
 //!         demux_feed_bytes: core::num::NonZeroUsize::MIN.saturating_add(65_535),
 //!         max_outstanding_resource_fetches: core::num::NonZeroUsize::MIN.saturating_add(31),
+//!         max_segment_failures: 8,
+//!         max_playlist_failures: 8,
 //!     },
 //!     isobmff::Limits {
 //!         max_depth: 16,
@@ -98,6 +101,8 @@ mod url;
 pub use action::{Action, BlockingReload, KeyId, PlaylistRequest, ResourceId};
 pub use broadcast_net::abr::Policy as VariantPolicy;
 pub use broadcast_net::abr::choose_variant;
-pub use engine::{ClientBounds, HlsClient, HlsClientConfig, SkipReason};
+pub use engine::{
+    ClientBounds, FailedFetch, FailureVerdict, HlsClient, HlsClientConfig, SkipReason,
+};
 pub use error::{Error, Result};
 pub use output::{MasterSelection, Output, RenditionInfo, VariantInfo};

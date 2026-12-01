@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- The HLS source reports what happened and performs the engine's verdict (#4243): segment and playlist failure counting moved into `hls-runtime`'s `HlsClient::on_failure`. `Config::max_segment_failures` still sets the segment limit; the playlist reload is now counted against `hls_bounds.max_playlist_failures` and gives up with the new fatal `ErrorKind::PlaylistFetchFailed { status }` (`"playlist_fetch_failed"`); a caller that wants the old retry-forever passes `u32::MAX`. `hls_bounds` carries the new required `max_segment_failures` and `max_playlist_failures` (the first is overridden by `Config::max_segment_failures`).
 - `Config::smooth` (and `bounds::SourceTuning::smooth`) carries the Smooth engine's `SmoothTuning`; `max_segment_failures` and `max_key_failures` still replace its fragment and manifest give-up counts (#4489, #4243).
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). The `WallClock` alias is `broadcast_net::mono_utc::MonoUtc`.
 - `Timeouts` has no `Default` and `ReconnectPolicy` has no `Default`: the caller names every number. The consecutive-failure counter (`FailureCounter`, `Attempts`, `verdict`) is `broadcast_net::failures`, shared with `dash-runtime` and `smooth-runtime`.

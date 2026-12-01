@@ -10,7 +10,7 @@ use super::world::{
     HttpReq, HttpResp, MICROS, Method, Origin, Outcome, date_header, etag, xs_datetime_ms,
     xs_datetime_s,
 };
-use dash_runtime::client::Failure;
+use broadcast_net::failures::Failure;
 
 pub const MPD_URL: &str = "http://dash.test/live/manifest.mpd";
 pub const UTC_HOST: &str = "utc.test";

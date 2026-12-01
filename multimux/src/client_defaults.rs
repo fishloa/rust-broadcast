@@ -51,6 +51,9 @@ pub const HLS_DEMUX_FEED_BYTES: usize = 64 * 1024;
 /// Part/Segment fetches an HLS client has handed out and not yet had answered.
 pub const HLS_MAX_OUTSTANDING_FETCHES: usize = 32;
 
+/// A live origin's playlist reload is retried for as long as the source runs.
+pub const HLS_PLAYLIST_RETRIES_FOREVER: u32 = u32::MAX;
+
 /// The `hls-runtime` bounds `config` carries (the values the engine fixed before they
 /// became the caller's).
 pub const DEFAULT_HLS_BOUNDS: hls_runtime::client::ClientBounds =
@@ -66,6 +69,8 @@ pub const DEFAULT_HLS_BOUNDS: hls_runtime::client::ClientBounds =
         demux_feed_bytes: core::num::NonZeroUsize::MIN.saturating_add(HLS_DEMUX_FEED_BYTES - 1),
         max_outstanding_resource_fetches: core::num::NonZeroUsize::MIN
             .saturating_add(HLS_MAX_OUTSTANDING_FETCHES - 1),
+        max_segment_failures: DEFAULT_MAX_SEGMENT_FAILURES,
+        max_playlist_failures: HLS_PLAYLIST_RETRIES_FOREVER,
     };
 /// Default bounds on an HLS playlist the pull client reads.
 pub const DEFAULT_HLS_LIMITS: broadcast_hls::limits::Limits = broadcast_hls::limits::Limits {
