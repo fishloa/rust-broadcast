@@ -87,10 +87,7 @@ use isobmff::smooth::TfxdBox;
 use isobmff::writer::{RunSample, media_fragment_run};
 
 use broadcast_smooth::FourCc;
-/// The Smooth Streaming default manifest time scale — 10 MHz (100 ns ticks),
-/// [MS-SSTR] §2.2.2 (`SmoothStreamingMedia@TimeScale`); the single definition
-/// lives in `broadcast-smooth`, which owns the manifest syntax.
-pub use broadcast_smooth::{SMOOTH_DEFAULT_TIMESCALE, SMOOTH_TIMESCALE};
+use broadcast_smooth::{SMOOTH_DEFAULT_TIMESCALE, SMOOTH_TIMESCALE};
 
 /// `StreamIndex@Subtype` this packager writes for a text stream: `SUBT`,
 /// "Subtitles that are used for foreign-language audio" ([MS-SSTR] §2.2.2.3).

@@ -572,7 +572,7 @@ mod tests {
 
         for (name, text) in [("before", &before_text), ("after", &after_text)] {
             let mut report = media_doctor::Report::with_cap(10_000);
-            media_doctor::check_hls_playlist(text, &mut report);
+            media_doctor::check_hls_playlist(text, &mut report, &test_harness::limits::hls());
             assert!(
                 report.findings().is_empty(),
                 "{name}: {:?}\n{text}",

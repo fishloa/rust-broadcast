@@ -1018,12 +1018,18 @@ pub fn media_doctor(fx: &Fixture, _: &Cfg) -> Option<Value> {
     if fx.ext == "m3u8" {
         let text = std::str::from_utf8(&fx.data).ok()?;
         let mut report = sweep_report();
+        #[cfg(feature = "head")]
+        check_hls_playlist(text, &mut report, &hls_limits());
+        #[cfg(feature = "baseline")]
         check_hls_playlist(text, &mut report);
         return Some(findings_json(&report));
     }
     if fx.ext == "mpd" {
         let text = std::str::from_utf8(&fx.data).ok()?;
         let mut report = sweep_report();
+        #[cfg(feature = "head")]
+        check_dash_mpd(text, &mut report, &mpd_limits());
+        #[cfg(feature = "baseline")]
         check_dash_mpd(text, &mut report);
         return Some(findings_json(&report));
     }

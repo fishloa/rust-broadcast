@@ -151,7 +151,7 @@ async fn slide(output: Arc<dyn Output>, manifest_path: &str) {
             let xml = body_string(resp).await;
 
             let mut report = media_doctor::Report::with_cap(10_000);
-            media_doctor::check_dash_mpd(&xml, &mut report);
+            media_doctor::check_dash_mpd(&xml, &mut report, &test_harness::limits::dash());
             assert!(
                 report.findings().is_empty(),
                 "media-doctor DASH findings after {published} segments: {:?}\n{xml}",

@@ -918,7 +918,7 @@ fn track_protection_from_entry(
     let Some(scheme) = parsed
         .scheme_type
         .as_ref()
-        .and_then(|ty| isobmff::cenc::CencScheme::from_four_cc(&ty.scheme_type))
+        .and_then(|ty| broadcast_core::CencScheme::from_four_cc(&ty.scheme_type))
     else {
         return Ok(None);
     };

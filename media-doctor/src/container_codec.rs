@@ -52,7 +52,7 @@
 //! false positive.
 //!
 //! Follows the same free-function `&mut Report` out-parameter convention as
-//! [`crate::check_playlist`]; [`Location::packet`] holds the sample index (0
+//! [`crate::check_hls_playlist`]; [`Location::packet`] holds the sample index (0
 //! for track-level findings) and [`Location::stream`] holds the MP4 track_id
 //! as [`StreamLocator::Track`] (never a TS PID — there is none for this
 //! input).

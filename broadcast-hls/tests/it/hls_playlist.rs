@@ -1,14 +1,14 @@
 //! Gate tests for HLS playlist output — structural invariants on the
 //! generated `#EXTM3U` text.
 //!
-//! RFC-8216 oracle validation (via `media_doctor::check_playlist`) lives in
+//! RFC-8216 oracle validation (via `media_doctor::check_hls_playlist`) lives in
 //! `media-doctor/tests/it/broadcast_hls_oracle.rs` — a cross-crate test that
 //! follows the governing rule that a test touching two crates lives in the
 //! topologically highest one.
 
+use broadcast_core::CencScheme;
 use broadcast_hls::{
-    CencScheme, DecimalSeconds, Error, MasterPlaylist, MediaPlaylist, MediaSegment, Variant,
-    cenc_ext_x_key,
+    DecimalSeconds, Error, MasterPlaylist, MediaPlaylist, MediaSegment, Variant, cenc_ext_x_key,
 };
 
 #[test]

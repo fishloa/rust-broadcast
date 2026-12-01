@@ -44,15 +44,7 @@ use alloc::vec::Vec;
 use core::time::Duration;
 
 use broadcast_common::hex::hex_encode;
-
-/// A CENC protection scheme (`schm.scheme_type`) — ISO/IEC 23001-7 §4.
-///
-/// Re-exported from [`broadcast_core::cenc`], which holds the single
-/// definition. CENC is *Common* Encryption — a container-independent scheme
-/// identity — so it sits below both this crate and `transmux` (which owns the
-/// ISOBMFF `schm`/`tenc`/`senc` boxes carrying it), rather than being defined
-/// twice and converted at the boundary (issues #564, #878).
-pub use broadcast_core::CencScheme;
+use broadcast_core::CencScheme;
 
 // ---------------------------------------------------------------------------
 // CENC/CBCS DRM signalling — ISO/IEC 23001-7 `cbcs` over CMAF-HLS (issue #564).

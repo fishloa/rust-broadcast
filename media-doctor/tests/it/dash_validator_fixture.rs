@@ -29,7 +29,7 @@ fn findings<'a>(report: &'a Report, rule_id: &str) -> Vec<&'a media_doctor::Find
 fn valid_mpd_clean() {
     let text = read_fixture("manifest.mpd");
     let mut report = Report::with_cap(10_000);
-    check_dash_mpd(&text, &mut report);
+    check_dash_mpd(&text, &mut report, &test_harness::limits::dash());
 
     assert!(
         report.is_empty(),
@@ -49,7 +49,7 @@ fn malformed_xml_detected() {
     // Not even XML
     let text = "this is not XML";
     let mut report = Report::with_cap(10_000);
-    check_dash_mpd(text, &mut report);
+    check_dash_mpd(text, &mut report, &test_harness::limits::dash());
 
     let hits = findings(&report, "dash-parse-error");
     assert!(
@@ -73,7 +73,7 @@ fn static_mpd_missing_duration_detected() {
   </Period>
 </MPD>"#;
     let mut report = Report::with_cap(10_000);
-    check_dash_mpd(text, &mut report);
+    check_dash_mpd(text, &mut report, &test_harness::limits::dash());
 
     let hits = findings(&report, "dash-static-mpd-missing-duration");
     assert!(
@@ -100,7 +100,7 @@ fn duplicate_rep_id_detected() {
   </Period>
 </MPD>"#;
     let mut report = Report::with_cap(10_000);
-    check_dash_mpd(text, &mut report);
+    check_dash_mpd(text, &mut report, &test_harness::limits::dash());
 
     let hits = findings(&report, "dash-representation-id-duplicate");
     assert!(
@@ -129,7 +129,7 @@ fn non_monotonic_timeline_detected() {
   </Period>
 </MPD>"#;
     let mut report = Report::with_cap(10_000);
-    check_dash_mpd(text, &mut report);
+    check_dash_mpd(text, &mut report, &test_harness::limits::dash());
 
     let hits = findings(&report, "dash-segment-timeline-monotonic");
     assert!(
@@ -147,7 +147,7 @@ fn empty_period_detected() {
   <Period id="empty" />
 </MPD>"#;
     let mut report = Report::with_cap(10_000);
-    check_dash_mpd(text, &mut report);
+    check_dash_mpd(text, &mut report, &test_harness::limits::dash());
 
     let hits = findings(&report, "dash-period-no-adaptation-sets");
     assert!(
@@ -176,7 +176,7 @@ fn first_s_without_t_is_clean() {
   </Period>
 </MPD>"#;
     let mut report = Report::with_cap(10_000);
-    check_dash_mpd(text, &mut report);
+    check_dash_mpd(text, &mut report, &test_harness::limits::dash());
 
     assert!(
         report.is_empty(),
@@ -214,7 +214,7 @@ fn duplicate_representation_id_across_adaptation_sets_is_flagged() {
 </MPD>
 "#;
     let mut report = Report::with_cap(10_000);
-    check_dash_mpd(text, &mut report);
+    check_dash_mpd(text, &mut report, &test_harness::limits::dash());
 
     let hits = findings(&report, "dash-representation-id-duplicate");
     assert_eq!(
@@ -252,7 +252,7 @@ fn distinct_representation_ids_are_clean() {
 </MPD>
 "#;
     let mut report = Report::with_cap(10_000);
-    check_dash_mpd(text, &mut report);
+    check_dash_mpd(text, &mut report, &test_harness::limits::dash());
     assert!(
         findings(&report, "dash-representation-id-duplicate").is_empty(),
         "distinct @ids across AdaptationSets are legal; got {:?}",
@@ -283,7 +283,7 @@ fn segment_timeline_negative_r_until_next_s_is_not_flagged() {
 </MPD>
 "#;
     let mut report = Report::with_cap(10_000);
-    check_dash_mpd(text, &mut report);
+    check_dash_mpd(text, &mut report, &test_harness::limits::dash());
     assert!(
         findings(&report, "dash-segment-timeline-monotonic").is_empty(),
         "@r = -1 repeats until the next S, whose explicit @t governs; got {:?}",
@@ -313,7 +313,7 @@ fn duplicate_id_of_identical_representations_is_a_warning() {
 </MPD>
 "#;
     let mut report = Report::with_cap(10_000);
-    check_dash_mpd(text, &mut report);
+    check_dash_mpd(text, &mut report, &test_harness::limits::dash());
     let hits = findings(&report, "dash-representation-id-duplicate");
     assert_eq!(hits.len(), 1, "got {:?}", report.findings());
     assert_eq!(
@@ -343,7 +343,7 @@ fn segment_timeline_r_below_minus_one_is_an_error() {
 </MPD>
 "#;
     let mut report = Report::with_cap(10_000);
-    check_dash_mpd(text, &mut report);
+    check_dash_mpd(text, &mut report, &test_harness::limits::dash());
     let hits = findings(&report, "dash-segment-timeline-r-range");
     assert_eq!(
         hits.len(),
@@ -369,7 +369,7 @@ fn static_mpd_with_last_period_duration_has_no_missing_duration_error() {
     );
     assert!(!text.contains("mediaPresentationDuration"));
     let mut report = Report::with_cap(10_000);
-    check_dash_mpd(&text, &mut report);
+    check_dash_mpd(&text, &mut report, &test_harness::limits::dash());
     let hits: Vec<_> = report
         .findings()
         .iter()
@@ -407,7 +407,7 @@ fn a_manifest_beyond_the_default_period_cap_is_still_validated() {
     text.push_str("</MPD>\n");
 
     let mut report = Report::with_cap(10_000);
-    check_dash_mpd(&text, &mut report);
+    check_dash_mpd(&text, &mut report, &test_harness::limits::dash());
     assert!(
         findings(&report, "dash-parse-error").is_empty(),
         "the relaxed limits must read this manifest: {:?}",
@@ -436,7 +436,7 @@ fn empty_period_finding_names_the_second_period() {
   <Period id="p1" />
 </MPD>"#;
     let mut report = Report::with_cap(10_000);
-    check_dash_mpd(text, &mut report);
+    check_dash_mpd(text, &mut report, &test_harness::limits::dash());
     let hits = findings(&report, "dash-period-no-adaptation-sets");
     assert_eq!(hits.len(), 1, "{:?}", report.findings());
     assert_eq!(
@@ -466,7 +466,7 @@ fn non_monotonic_timeline_finding_names_the_third_s() {
   </Period>
 </MPD>"#;
     let mut report = Report::with_cap(10_000);
-    check_dash_mpd(text, &mut report);
+    check_dash_mpd(text, &mut report, &test_harness::limits::dash());
     let hits = findings(&report, "dash-segment-timeline-monotonic");
     assert_eq!(hits.len(), 1, "{:?}", report.findings());
     assert_eq!(hits[0].location.packet, 3, "the third <S> is position 3");
@@ -492,7 +492,7 @@ fn out_of_range_r_finding_names_the_second_s() {
   </Period>
 </MPD>"#;
     let mut report = Report::with_cap(10_000);
-    check_dash_mpd(text, &mut report);
+    check_dash_mpd(text, &mut report, &test_harness::limits::dash());
     let hits = findings(&report, "dash-segment-timeline-r-range");
     assert_eq!(hits.len(), 1, "{:?}", report.findings());
     assert_eq!(hits[0].location.packet, 2, "the second <S> is position 2");
@@ -514,7 +514,7 @@ fn duplicate_id_severity(second: &str) -> media_doctor::Severity {
          </AdaptationSet></Period></MPD>\n",
     );
     let mut report = Report::with_cap(10_000);
-    check_dash_mpd(&text, &mut report);
+    check_dash_mpd(&text, &mut report, &test_harness::limits::dash());
     let hits = findings(&report, "dash-representation-id-duplicate");
     assert_eq!(hits.len(), 1, "{second:?} -> {:?}", report.findings());
     hits[0].severity
@@ -592,7 +592,7 @@ fn duplicate_id_differing_only_in_segment_template_is_an_error() {
         template("b-$Number$.m4s"),
     );
     let mut report = Report::with_cap(10_000);
-    check_dash_mpd(&text, &mut report);
+    check_dash_mpd(&text, &mut report, &test_harness::limits::dash());
     let hits = findings(&report, "dash-representation-id-duplicate");
     assert_eq!(hits.len(), 1, "{:?}", report.findings());
     assert_eq!(hits[0].severity, media_doctor::Severity::Error);
@@ -614,7 +614,7 @@ fn duplicate_id_of_identical_representations_with_template_is_a_warning() {
          </AdaptationSet></Period></MPD>\n",
     );
     let mut report = Report::with_cap(10_000);
-    check_dash_mpd(&text, &mut report);
+    check_dash_mpd(&text, &mut report, &test_harness::limits::dash());
     let hits = findings(&report, "dash-representation-id-duplicate");
     assert_eq!(hits.len(), 1, "{:?}", report.findings());
     assert_eq!(hits[0].severity, media_doctor::Severity::Warning);
@@ -640,7 +640,7 @@ fn monotonic_timeline_message_prints_seconds_at_a_non_unit_timescale() {
   </Period>
 </MPD>"#;
     let mut report = Report::with_cap(10_000);
-    check_dash_mpd(text, &mut report);
+    check_dash_mpd(text, &mut report, &test_harness::limits::dash());
     let hits = findings(&report, "dash-segment-timeline-monotonic");
     assert_eq!(hits.len(), 1, "{:?}", report.findings());
     assert!(
@@ -675,7 +675,7 @@ fn monotonic_timeline_message_prints_bare_ticks_at_unit_timescale() {
   </Period>
 </MPD>"#;
     let mut report = Report::with_cap(10_000);
-    check_dash_mpd(text, &mut report);
+    check_dash_mpd(text, &mut report, &test_harness::limits::dash());
     let hits = findings(&report, "dash-segment-timeline-monotonic");
     assert_eq!(hits.len(), 1, "{:?}", report.findings());
     assert!(hits[0].message.contains("t=5>"), "{:?}", hits[0].message);

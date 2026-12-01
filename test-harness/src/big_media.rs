@@ -1213,8 +1213,8 @@ const BIG_FMP4_BITS_PER_BYTE: u32 = 8;
 /// sample's variation bytes make it distinct, so a decrypt that applied the
 /// wrong IV cannot pass a hash comparison.
 fn write_big_fmp4_cenc(path: &Path, opts: &BigFmp4Options) -> BigFmp4 {
+    use broadcast_core::CencScheme;
     use broadcast_core::stage::{Instant, Stage};
-    use isobmff::cenc::CencScheme;
     use transmux::cenc_encrypt::{CencEncryptStage, EncryptConfig, SubsamplePolicy};
     use transmux::mux_stage::{MuxInput, MuxOutput};
     use transmux::{CmafMuxStage, FragmentCut, TrackId};

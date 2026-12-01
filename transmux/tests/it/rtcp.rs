@@ -5,11 +5,11 @@
 //! passthrough), and the RC boundary case.
 
 use broadcast_core::{Parse, Serialize};
-use rtp_packet::{ExtendedSeqNo, Ssrc};
-use transmux::rtcp::{
+use rtp_packet::rtcp::{
     App, Bye, CompoundPacket, PT_SENDER_REPORT, REPORT_BLOCK_LEN, ReceiverReport, ReportBlock,
     RtcpPacket, RtcpPacketType, SdesChunk, SdesItem, SdesItemType, SenderReport, SourceDescription,
 };
+use rtp_packet::{ExtendedSeqNo, Ssrc};
 
 fn block(ssrc: u32, jitter: u32, cumulative: i32) -> ReportBlock {
     ReportBlock {

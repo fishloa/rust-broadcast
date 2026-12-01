@@ -1,4 +1,4 @@
-//! `check_playlists` — lint HLS playlists with `media_doctor::check_playlist`.
+//! `check_playlists` — lint HLS playlists with `media_doctor::check_hls_playlist`.
 //!
 //! Runs the validator over the committed `fixtures/hls/*.m3u8` set (one valid
 //! playlist and several deliberately broken ones) and prints each file's
@@ -13,11 +13,22 @@
 //! fixture stops being clean (which would mean the validator regressed).
 
 use broadcast_common::bounded::{Limit, read_file_bounded_string};
-use media_doctor::{Report, check_playlist};
+use media_doctor::{Report, check_hls_playlist};
 use std::path::Path;
 
+/// Bytes of one playlist this example reads.
+const PLAYLIST_BYTES: u64 = 4 << 20;
+
 /// A whole HLS playlist.
-const PLAYLIST_LIMIT: Limit = Limit::new("HLS playlist", 4 << 20);
+const PLAYLIST_LIMIT: Limit = Limit::new("HLS playlist", PLAYLIST_BYTES);
+
+/// Parse bounds this example validates under: a playlist is read whole up to
+/// [`PLAYLIST_BYTES`], and no count in it can exceed its length.
+const PARSE_LIMITS: broadcast_hls::limits::Limits = broadcast_hls::limits::Limits {
+    max_playlist_bytes: PLAYLIST_BYTES as usize,
+    max_segments: PLAYLIST_BYTES as usize,
+    max_segment_bytes: 64 << 20,
+};
 
 const DEFAULT_SET: [&str; 5] = [
     "valid.m3u8",
@@ -53,7 +64,7 @@ fn main() {
             }
         };
         let mut report = Report::with_cap(10_000);
-        check_playlist(&text, &mut report);
+        check_hls_playlist(&text, &mut report, &PARSE_LIMITS);
         println!("{path}: {} finding(s)", report.len());
         for finding in report.findings() {
             println!("    {finding}");

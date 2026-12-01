@@ -158,7 +158,7 @@ fn squashed_media() -> Media {
 }
 
 #[cfg(feature = "cenc")]
-fn encrypted_media(scheme: transmux::CencScheme, kid: [u8; 16]) -> Media {
+fn encrypted_media(scheme: broadcast_core::CencScheme, kid: [u8; 16]) -> Media {
     use isobmff::cenc::TrackEncryptionBox;
     use transmux::{ConstantIvSenc, TrackProtection};
     let mut media = media();
@@ -366,7 +366,7 @@ fn dash_mpd_cbcs_coverage_matches_golden() {
     let kid = [0x11u8; 16];
     let mpd = crate::packagers::dash(
         &DashPackager::default(),
-        &encrypted_media(transmux::CencScheme::Cbcs, kid),
+        &encrypted_media(broadcast_core::CencScheme::Cbcs, kid),
     )
     .expect("cbcs MPD");
     check("golden/dash/dash-cover-cbcs.mpd", &mpd);

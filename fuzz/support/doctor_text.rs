@@ -1,7 +1,7 @@
 use media_doctor::Report;
 use test_fixtures::fuzz::MAX_INPUT;
 
-pub fn check_text(data: &[u8], check: fn(&str, &mut Report)) {
+pub fn check_text(data: &[u8], check: impl Fn(&str, &mut Report)) {
     if data.len() > MAX_INPUT {
         return;
     }

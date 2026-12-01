@@ -28,6 +28,7 @@ use crate::box_types::{
 };
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
+use broadcast_core::cenc::CencScheme;
 use broadcast_core::error::BufferTooShort;
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::wire::Reader;
@@ -65,22 +66,6 @@ fn fullbox_flags(full: &[u8]) -> u32 {
     word[FULLBOX_FLAGS_OFFSET..].copy_from_slice(&full[FULLBOX_FLAGS_OFFSET..FULLBOX_EXTRA_SIZE]);
     u32::from_be_bytes(word)
 }
-
-// ---------------------------------------------------------------------------
-// CencScheme — protection scheme identity (ISO/IEC 23001-7 §4)
-// ---------------------------------------------------------------------------
-
-/// A CENC protection scheme (`schm.scheme_type`) — ISO/IEC 23001-7 §4.
-///
-/// Re-exported from [`broadcast_core::cenc`], which is where the single
-/// definition lives. The decrypt path, the encrypt path, and the IR crypto
-/// carrier share that one definition rather than three (issue #564) — and so
-/// does `broadcast-hls`, which renders the HLS `#EXT-X-KEY` tag from it (issue
-/// #878). The scheme
-/// identity is container-independent, so it belongs below both this crate and
-/// the playlist crate; only the *boxes* that carry it (`tenc`/`senc`/`schm`/…,
-/// below) are ISOBMFF-specific and stay here.
-pub use broadcast_core::cenc::CencScheme;
 
 // ---------------------------------------------------------------------------
 // tenc — TrackEncryptionBox (ISO/IEC 23001-7 §12.2)

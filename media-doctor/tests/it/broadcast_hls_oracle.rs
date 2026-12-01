@@ -1,7 +1,7 @@
 //! Oracle assertions for `broadcast-hls`-generated HLS playlists.
 //!
 //! When a playlist built with `broadcast_hls::MediaPlaylist` validates clean
-//! under `check_playlist`/`check_hls_playlist`, this proves the renderer's
+//! under `check_hls_playlist`/`check_hls_playlist`, this proves the renderer's
 //! output is RFC-8216-conformant from the outside — an independent,
 //! cross-crate oracle assertion rather than a self-consistent unit test.
 //!
@@ -58,7 +58,7 @@ fn broadcast_hls_media_playlist_validates_clean() {
     let m3u8 = pl.to_m3u8().unwrap();
 
     let mut report = Report::with_cap(10_000);
-    media_doctor::check_playlist(&m3u8, &mut report);
+    media_doctor::check_hls_playlist(&m3u8, &mut report, &test_harness::limits::hls());
     assert!(
         report.is_empty(),
         "media playlist must be RFC-valid but got: {report}",
@@ -90,7 +90,7 @@ fn broadcast_hls_playlist_invalid_target_duration_reported() {
     let m3u8 = pl.to_m3u8().unwrap();
 
     let mut report = Report::with_cap(10_000);
-    media_doctor::check_playlist(&m3u8, &mut report);
+    media_doctor::check_hls_playlist(&m3u8, &mut report, &test_harness::limits::hls());
     assert!(
         !report.is_empty(),
         "segment duration > target_duration should produce findings"

@@ -25,7 +25,6 @@ pub mod metrics_server;
 pub mod mp4_stream;
 #[cfg(feature = "std")]
 pub mod payload;
-mod playlist;
 mod report;
 #[cfg(feature = "net")]
 pub mod udp;
@@ -50,7 +49,6 @@ pub use diagnostics::sync_byte::SyncByteCheck;
 pub use hls_validator::check_hls_playlist;
 #[cfg(feature = "std")]
 pub use mp4_stream::check_mp4_file;
-pub use playlist::check_playlist;
 pub use report::{Finding, Location, Report, Severity, StreamLocator, Suppressed};
 pub use watch::{ConformanceSample, PidFlag, WatchSnapshot, WatchState};
 #[cfg(feature = "metrics")]

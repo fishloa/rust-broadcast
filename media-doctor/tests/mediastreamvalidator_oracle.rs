@@ -1,7 +1,7 @@
 //! Apple `mediastreamvalidator` as an independent HLS conformance oracle
 //! (issue #870, part of the #866 epic).
 //!
-//! `media-doctor`'s own `check_hls_playlist`/`check_playlist` encode *our*
+//! `media-doctor`'s own `check_hls_playlist`/`check_hls_playlist` encode *our*
 //! reading of RFC 8216/8216bis. Validating our own renderer with our own
 //! checker is circular — a shared misreading of the spec passes both sides
 //! (this is exactly how a hard-coded `EXT-X-VERSION = 9` over-declaration
@@ -75,9 +75,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use broadcast_core::CencScheme;
 use broadcast_hls::{
-    AttrValue, CencScheme, DecimalSeconds, IFrameVariant, LowLatencyConfig, MasterPlaylist,
-    MediaPlaylist, MediaSegment, PartSpec, Variant, cenc_ext_x_key,
+    AttrValue, DecimalSeconds, IFrameVariant, LowLatencyConfig, MasterPlaylist, MediaPlaylist,
+    MediaSegment, PartSpec, Variant, cenc_ext_x_key,
 };
 use serde_json::Value;
 use test_harness::cli_run::{Output, run_bytes};

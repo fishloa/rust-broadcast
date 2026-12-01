@@ -688,7 +688,7 @@ fn a_forward_break_states_the_jump_in_tfxd_and_the_manifest() {
                 .saturating_add(previous.summary.duration),
         );
         assert!(
-            gap >= 5 * transmux::smooth::SMOOTH_TIMESCALE,
+            gap >= 5 * broadcast_smooth::SMOOTH_TIMESCALE,
             "the forward jump must stay stated, gap {gap}"
         );
     }

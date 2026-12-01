@@ -22,6 +22,7 @@
 //! compile this test rather than skipping it.
 #![cfg(feature = "cenc")]
 
+use broadcast_core::CencScheme;
 use isobmff::cenc::TrackEncryptionBox;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -30,9 +31,8 @@ use test_harness::collect::CollectedSelectExt;
 use transmux::TrackId;
 use transmux::pipeline::CodecConfig;
 use transmux::{
-    Addressing, CencScheme, ConstantIvSenc, ContentProtectionSystem, DashPackager,
-    InbandEventStream, MP4_PROTECTION_SCHEME_URI, Sample, Segmenter, TrackProtection,
-    TrackSegments, TrackSpec,
+    Addressing, ConstantIvSenc, ContentProtectionSystem, DashPackager, InbandEventStream,
+    MP4_PROTECTION_SCHEME_URI, Sample, Segmenter, TrackProtection, TrackSegments, TrackSpec,
 };
 
 // ---------------------------------------------------------------------------

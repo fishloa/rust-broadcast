@@ -59,7 +59,7 @@ use crate::cenc_crypto::{self, CbcsOp};
 use crate::error::{Error, Result};
 use crate::ir::{CodecConfig, DataIdentity, TrackId, TrackSpec};
 use crate::mux_stage::MuxInput;
-pub use broadcast_core::cenc::CencScheme;
+use broadcast_core::cenc::CencScheme;
 
 /// A map of content keys, keyed by 16-byte Key ID (KID).
 ///

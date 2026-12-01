@@ -31,15 +31,6 @@ use crate::WatchState;
 /// Prometheus text exposition content type (format 0.0.4), as the old server sent.
 const EXPOSITION_CONTENT_TYPE: &str = "text/plain; version=0.0.4";
 
-/// Pause after a failed `accept()` (EMFILE under a connection storm, a peer that
-/// aborted between connect and accept) so a persistent error cannot spin the loop.
-const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
-
-/// Default concurrent-connection cap (matches the old CLI default).
-pub const DEFAULT_MAX_CONNS: usize = 32;
-/// Default total per-connection deadline (matches the old CLI default).
-pub const DEFAULT_IO_TIMEOUT: Duration = Duration::from_millis(5_000);
-
 /// Server limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -49,24 +40,25 @@ pub struct MetricsServerConfig {
     pub max_conns: usize,
     /// Both the header-read timeout and the total deadline per connection.
     pub io_timeout: Duration,
+    /// Pause after a failed `accept()` (EMFILE under a connection storm, a peer
+    /// that aborted between connect and accept) so a persistent error cannot
+    /// spin the loop.
+    pub accept_error_backoff: Duration,
 }
 
 impl MetricsServerConfig {
-    /// A config with the given connection cap and per-connection deadline.
+    /// A config with the given connection cap, per-connection deadline and
+    /// accept-error pause.
     #[must_use]
-    pub const fn new(max_conns: usize, io_timeout: Duration) -> Self {
+    pub const fn new(
+        max_conns: usize,
+        io_timeout: Duration,
+        accept_error_backoff: Duration,
+    ) -> Self {
         Self {
             max_conns,
             io_timeout,
-        }
-    }
-}
-
-impl Default for MetricsServerConfig {
-    fn default() -> Self {
-        Self {
-            max_conns: DEFAULT_MAX_CONNS,
-            io_timeout: DEFAULT_IO_TIMEOUT,
+            accept_error_backoff,
         }
     }
 }
@@ -147,7 +139,7 @@ pub async fn serve(
             Ok((stream, _peer)) => stream,
             Err(e) => {
                 eprintln!("media-doctor watch: metrics accept error: {e}");
-                tokio::time::sleep(ACCEPT_ERROR_BACKOFF).await;
+                tokio::time::sleep(config.accept_error_backoff).await;
                 continue;
             }
         };
@@ -236,6 +228,7 @@ mod tests {
         MetricsServerConfig {
             max_conns,
             io_timeout: std::time::Duration::from_millis(io_timeout_ms),
+            accept_error_backoff: std::time::Duration::from_millis(50),
         }
     }
 

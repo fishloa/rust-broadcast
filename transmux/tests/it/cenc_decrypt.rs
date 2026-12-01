@@ -12,9 +12,10 @@
 
 use crate::box_walk::{SAMPLE_TABLE_CONTAINERS, find_box_range};
 use broadcast_bitstream::annexb::iter_length_prefixed_nals;
+use broadcast_core::CencScheme;
 use test_harness::collect::Collected as Media;
 use transmux::CodecConfig;
-use transmux::cenc_decrypt::{CencDecryptStage, CencScheme, KeyMap};
+use transmux::cenc_decrypt::{CencDecryptStage, KeyMap};
 
 const CENC_MP4: &str = "mp4/cenc.mp4";
 const CLEAR_TS: &str = "ts/h264/main.ts";

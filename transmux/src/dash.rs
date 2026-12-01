@@ -558,7 +558,7 @@ struct ReprInfo<'a> {
     lang: Option<String>,
     /// The track's [`crate::TrackProtection::scheme`], if protected
     /// (issue #564) — drives the auto-derived "common" `ContentProtection`.
-    encryption_scheme: Option<isobmff::cenc::CencScheme>,
+    encryption_scheme: Option<broadcast_core::CencScheme>,
     /// The track's [`isobmff::cenc::TrackEncryptionBox::default_kid`], if
     /// protected (issue #564).
     encryption_kid: Option<[u8; KEY_ID_LEN]>,

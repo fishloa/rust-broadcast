@@ -111,7 +111,7 @@ impl StreamKey {
 }
 
 /// One fragment a manifest advertises: its stream, absolute start time and
-/// duration in [`SMOOTH_TIMESCALE`](transmux::SMOOTH_TIMESCALE) ticks.
+/// duration in [`SMOOTH_TIMESCALE`](broadcast_smooth::SMOOTH_TIMESCALE) ticks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct FragmentLocation {
@@ -136,7 +136,7 @@ pub enum SmoothRequest {
         stream: StreamKey,
         /// The `QualityLevel@Bitrate` the request's `QualityLevels(N)` carries.
         bitrate: u64,
-        /// The requested `c@t`, in [`SMOOTH_TIMESCALE`](transmux::SMOOTH_TIMESCALE)
+        /// The requested `c@t`, in [`SMOOTH_TIMESCALE`](broadcast_smooth::SMOOTH_TIMESCALE)
         /// ticks.
         start: u64,
     },
@@ -1840,7 +1840,10 @@ mod tests {
         let route = publish(vec![video_spec(), audio_spec(2)]);
         let manifest = manifest(&route);
         assert!(manifest.is_live);
-        assert_eq!(manifest.timescale.as_u64(), transmux::SMOOTH_TIMESCALE);
+        assert_eq!(
+            manifest.timescale.as_u64(),
+            broadcast_smooth::SMOOTH_TIMESCALE
+        );
         let kinds: Vec<StreamType> = manifest.streams.iter().map(|s| s.stream_type).collect();
         assert_eq!(kinds, vec![StreamType::Video, StreamType::Audio]);
         for stream in &manifest.streams {
