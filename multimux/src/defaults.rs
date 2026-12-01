@@ -31,4 +31,5 @@ pub(crate) const SPLICED_SEGMENTS_KEPT: usize = 16;
 /// datagram, valid or not, has arrived for this long. RFC 7675 (ICE consent
 /// freshness) uses the same 30 s figure for how long a live session may go
 /// without a fresh consent check before treating the peer as gone.
+#[cfg(feature = "whep")]
 pub(crate) const WHEP_INBOUND_SILENCE_TIMEOUT: Duration = Duration::from_secs(30);
