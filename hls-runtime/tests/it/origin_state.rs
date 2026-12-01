@@ -185,11 +185,18 @@ fn successive_origins_continue_through_with_continuation() {
             publish(&writer, seq, 4, true);
         }
         shown.push(playlist(&o));
-        continuation =
-            HlsContinuation::after(Some(OriginTail::of(&o)), &[]).expect("continuation");
+        continuation = HlsContinuation::after(Some(OriginTail::of(&o)), &[]).expect("continuation");
     }
-    assert!(shown[0].contains("#EXT-X-MEDIA-SEQUENCE:1\n"), "{}", shown[0]);
-    assert!(shown[1].contains("#EXT-X-MEDIA-SEQUENCE:4\n"), "{}", shown[1]);
+    assert!(
+        shown[0].contains("#EXT-X-MEDIA-SEQUENCE:1\n"),
+        "{}",
+        shown[0]
+    );
+    assert!(
+        shown[1].contains("#EXT-X-MEDIA-SEQUENCE:4\n"),
+        "{}",
+        shown[1]
+    );
     assert_eq!(continuation.media_sequence_offset(), 7);
     assert_eq!(continuation.discontinuity_sequence(), 5);
 }

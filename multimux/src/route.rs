@@ -2653,9 +2653,7 @@ impl RouteHandle {
         let archive_predecessor = self.take_archive_predecessor(&programs, program, archive);
         let archive_floors = [
             u64::from(self.archive_floor(archive)),
-            u64::from(self.archive_floor(
-                program_number.map(crate::dvr::ProgramArchive::Program),
-            )),
+            u64::from(self.archive_floor(program_number.map(crate::dvr::ProgramArchive::Program))),
         ];
         let archive_predecessor_next = archive_predecessor
             .as_ref()

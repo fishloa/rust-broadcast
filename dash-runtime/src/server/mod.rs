@@ -302,7 +302,9 @@ pub enum EpochError {
     NumberOverflow,
     /// The successor's numbering starts below the presentation's first number: the numbering went
     /// backwards, which a continuation never does.
-    #[error("the successor starts at number {next_number}, below the presentation's first number {first_number}")]
+    #[error(
+        "the successor starts at number {next_number}, below the presentation's first number {first_number}"
+    )]
     NumberingRegressed {
         /// The first public number the successor would serve.
         next_number: u64,
@@ -337,7 +339,12 @@ impl PresentationEpoch {
             .checked_add(1)
             .ok_or(EpochError::NumberOverflow)?;
         let Some(previous) = previous else {
-            return Ok(PresentationEpoch::of(seq_offset, 0, next_number, first_origin));
+            return Ok(PresentationEpoch::of(
+                seq_offset,
+                0,
+                next_number,
+                first_origin,
+            ));
         };
         let slots = next_number.checked_sub(previous.first_number).ok_or(
             EpochError::NumberingRegressed {

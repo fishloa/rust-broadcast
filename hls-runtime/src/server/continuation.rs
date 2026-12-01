@@ -63,7 +63,9 @@ pub struct HlsContinuation {
 pub enum ContinuationError {
     /// The numbering to continue from is above [`MAX_MEDIA_SEQUENCE_OFFSET`]: no origin can show
     /// a number above it, and clamping would reissue numbers already served.
-    #[error("the media sequence to continue from ({requested}) leaves no room for u32 sequence numbers")]
+    #[error(
+        "the media sequence to continue from ({requested}) leaves no room for u32 sequence numbers"
+    )]
     MediaSequenceExhausted {
         /// The offset the inputs asked for.
         requested: u64,
