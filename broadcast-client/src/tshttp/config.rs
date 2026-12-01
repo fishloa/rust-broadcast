@@ -73,6 +73,15 @@ pub struct Config {
     /// the rate, never the number of attempts. A connection that played before it ended does not
     /// count, so a healthy stream that reconnects is never given up on.
     pub max_reconnect_attempts: Option<u32>,
+    /// How long after the first stall notice the next one is due; the wait then grows by
+    /// [`Config::stall_notice_growth`] after each. Shared by every source that reports a stall
+    /// (TS-over-HTTP, RTMP and RTSP).
+    pub stall_notice_repeat: Duration,
+    /// The factor each repeat of a stall notice waits longer than the one before; at least 1.
+    pub stall_notice_growth: u32,
+    /// Most stall notices one RTSP poll emits when it runs late for several of them, at least 1.
+    /// TS-over-HTTP and RTMP emit one per poll.
+    pub max_stall_notices_per_poll: u32,
 }
 
 /// Bytes in one mebibyte.
@@ -106,6 +115,13 @@ const DEFAULT_BACKOFF_STEPS: [Duration; 3] = [
 ];
 /// Default backoff cap.
 const DEFAULT_BACKOFF_CAP: Duration = Duration::from_millis(10_000);
+/// Default [`Config::stall_notice_repeat`]: a stalled stream reports once a second, then backs
+/// off.
+const DEFAULT_STALL_NOTICE_REPEAT: Duration = Duration::from_secs(1);
+/// Default [`Config::stall_notice_growth`]: each repeat waits twice as long as the one before.
+const DEFAULT_STALL_NOTICE_GROWTH: u32 = 2;
+/// Default [`Config::max_stall_notices_per_poll`].
+const DEFAULT_MAX_STALL_NOTICES_PER_POLL: u32 = 64;
 /// Default minimum interval between reconnect attempts.
 const DEFAULT_MIN_RECONNECT_INTERVAL: Duration = Duration::from_millis(1_000);
 
@@ -187,6 +203,20 @@ impl Config {
         self
     }
 
+    /// Set the stall notice schedule (see [`Config::stall_notice_repeat`]).
+    #[must_use]
+    pub fn with_stall_notice_schedule(
+        mut self,
+        repeat: Duration,
+        growth: u32,
+        max_per_poll: u32,
+    ) -> Self {
+        self.stall_notice_repeat = repeat;
+        self.stall_notice_growth = growth;
+        self.max_stall_notices_per_poll = max_per_poll;
+        self
+    }
+
     /// Set the TS demux bounds (see [`Config::ts_demux`]).
     #[must_use]
     pub fn with_ts_demux(mut self, ts_demux: TsDemuxLimits) -> Self {
@@ -223,6 +253,9 @@ impl Default for Config {
             rtp_align_held_samples: DEFAULT_RTP_ALIGN_HELD_SAMPLES,
             damage_policy: broadcast_core::damage::DamagePolicy::new(),
             max_reconnect_attempts: None,
+            stall_notice_repeat: DEFAULT_STALL_NOTICE_REPEAT,
+            stall_notice_growth: DEFAULT_STALL_NOTICE_GROWTH,
+            max_stall_notices_per_poll: DEFAULT_MAX_STALL_NOTICES_PER_POLL,
         }
     }
 }
@@ -240,6 +273,12 @@ pub enum ConfigError {
     ZeroStallReconnect,
     /// `stall_reconnect` is not greater than `stall_notice`.
     StallReconnectNotAfterNotice,
+    /// `stall_notice_repeat` is zero.
+    ZeroStallNoticeRepeat,
+    /// `stall_notice_growth` is zero.
+    ZeroStallNoticeGrowth,
+    /// `max_stall_notices_per_poll` is zero.
+    ZeroMaxStallNoticesPerPoll,
     /// `backoff.steps` is empty.
     EmptyBackoff,
     /// A `backoff.steps` entry is zero.
@@ -257,6 +296,9 @@ impl ConfigError {
             Self::StallReconnectNotAfterNotice => {
                 "stall_reconnect is not greater than stall_notice"
             }
+            Self::ZeroStallNoticeRepeat => "stall_notice_repeat is zero",
+            Self::ZeroStallNoticeGrowth => "stall_notice_growth is zero",
+            Self::ZeroMaxStallNoticesPerPoll => "max_stall_notices_per_poll is zero",
             Self::EmptyBackoff => "backoff.steps is empty",
             Self::ZeroBackoffEntry => "backoff.steps has a zero entry",
         }
@@ -286,6 +328,15 @@ impl Config {
         if self.stall_reconnect <= self.stall_notice {
             return Err(ConfigError::StallReconnectNotAfterNotice);
         }
+        if self.stall_notice_repeat.is_zero() {
+            return Err(ConfigError::ZeroStallNoticeRepeat);
+        }
+        if self.stall_notice_growth == 0 {
+            return Err(ConfigError::ZeroStallNoticeGrowth);
+        }
+        if self.max_stall_notices_per_poll == 0 {
+            return Err(ConfigError::ZeroMaxStallNoticesPerPoll);
+        }
         if self.backoff.steps.is_empty() {
             return Err(ConfigError::EmptyBackoff);
         }
@@ -310,6 +361,9 @@ impl Config {
         c.stall_reconnect = c
             .stall_reconnect
             .max(c.stall_notice.saturating_add(MIN_START_TIMEOUT));
+        c.stall_notice_repeat = c.stall_notice_repeat.max(MIN_START_TIMEOUT);
+        c.stall_notice_growth = c.stall_notice_growth.max(1);
+        c.max_stall_notices_per_poll = c.max_stall_notices_per_poll.max(1);
         if c.backoff.steps.is_empty() {
             c.backoff.steps = vec![c.backoff.cap.max(MIN_START_TIMEOUT)];
         }

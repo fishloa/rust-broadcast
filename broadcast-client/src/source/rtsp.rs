@@ -34,7 +34,6 @@ const RTSP_DEFAULT_PORT: u16 = 554;
 const RTSPS_DEFAULT_PORT: u16 = 322;
 const FIRST_CONN_ID: u32 = 1;
 const MAX_AUTH_REPLAYS: u32 = 2;
-const MAX_STALL_NOTICES_PER_POLL: u32 = 64;
 
 use http::HeaderMap;
 
@@ -137,7 +136,7 @@ pub(crate) struct RtspSource {
     connected_at: Timestamp,
     last_byte_at: Timestamp,
     last_sample_at: Timestamp,
-    next_notice_at: Option<Timestamp>,
+    notices: crate::tshttp::notices::StallNotices,
     /// The session engine's keepalive deadline (`None` before SETUP, after
     /// TEARDOWN, or before a request was written). The interval is never
     /// computed here: `rtsp-runtime` owns the schedule, and its deadline is
@@ -245,7 +244,10 @@ impl RtspSource {
             connected_at: now,
             last_byte_at: now,
             last_sample_at: now,
-            next_notice_at: None,
+            notices: crate::tshttp::notices::StallNotices::new(
+                cfg.stall_notice_repeat,
+                cfg.stall_notice_growth,
+            ),
             keepalive_wake: None,
             starved_data_fired: false,
             starved_nodata_fired: false,
@@ -305,7 +307,7 @@ impl RtspSource {
         if !paused {
             self.last_byte_at = now;
             self.last_sample_at = now;
-            self.next_notice_at = None;
+            self.notices.reset();
             self.starved_data_fired = false;
             self.starved_nodata_fired = false;
             self.stalled = false;
@@ -480,7 +482,7 @@ impl RtspSource {
                 } else if self.seen_first_sample {
                     let notice = self.last_byte_at.checked_add(self.cfg.stall_notice);
                     let reconnect = self.last_byte_at.checked_add(self.cfg.stall_reconnect);
-                    match (self.next_notice_at.or(notice), reconnect) {
+                    match (self.notices.next().or(notice), reconnect) {
                         (Some(notice), Some(reconnect)) => Some(notice.min(reconnect)),
                         (Some(one), None) | (None, Some(one)) => Some(one),
                         (None, None) => None,
@@ -593,7 +595,7 @@ impl RtspSource {
         self.pre_sample.clear();
         self.tracks_dirty = false;
         self.stalled = false;
-        self.next_notice_at = None;
+        self.notices.reset();
         self.keepalive_wake = None;
         self.starved_data_fired = false;
         self.starved_nodata_fired = false;
@@ -1064,7 +1066,7 @@ impl RtspSource {
         self.last_byte_at = now;
         if self.stalled {
             self.stalled = false;
-            self.next_notice_at = None;
+            self.notices.reset();
             self.starved_nodata_fired = false;
             self.events.push_back(Event::Status(Status::Live));
         }
@@ -1221,7 +1223,7 @@ impl RtspSource {
         self.last_sample_at = now;
         self.starved_data_fired = false;
         self.starved_nodata_fired = false;
-        self.next_notice_at = None;
+        self.notices.reset();
         self.events.extend(self.pre_sample.drain(..));
         self.events.push_back(Event::Sample {
             track,
@@ -1281,30 +1283,10 @@ impl RtspSource {
             self.events.push_back(Event::Starved(StarveKind::NoData));
             self.starved_nodata_fired = true;
         }
-        match self.next_notice_at {
-            None => {
-                self.next_notice_at = now.checked_add(Duration::from_secs(1));
-                self.push_stalled(idle);
-            }
-            Some(mut next) => {
-                let mut emitted = 0u32;
-                while now >= next && emitted < MAX_STALL_NOTICES_PER_POLL {
-                    let elapsed = next.saturating_sub(self.last_byte_at);
-                    self.push_stalled(elapsed);
-                    // At the end of the clock there is no later notice: stop here.
-                    let Some(later) = next.checked_add(Duration::from_secs(1)) else {
-                        break;
-                    };
-                    next = later;
-                    emitted = emitted.saturating_add(1);
-                }
-                if now >= next {
-                    self.next_notice_at = now.checked_add(Duration::from_secs(1));
-                } else {
-                    self.next_notice_at = Some(next);
-                }
-            }
+        for at in self.notices.due(now, self.cfg.max_stall_notices_per_poll) {
+            self.push_stalled(at.saturating_sub(self.last_byte_at));
         }
+        self.notices.rearm_ahead(now);
         if idle >= self.cfg.stall_reconnect {
             self.flush_depacketiser(now);
             self.drop_connection(true);
@@ -1523,7 +1505,7 @@ mod tests {
         source.tracks.push(track_init());
         source.tracks_dirty = true;
         source.stalled = true;
-        source.next_notice_at = Some(Timestamp::ZERO);
+        let _ = source.notices.due(Timestamp::ZERO, 1);
         source.keepalive_wake = Some(Timestamp::ZERO);
         source.starved_data_fired = true;
         source.starved_nodata_fired = true;
@@ -1533,7 +1515,7 @@ mod tests {
         assert!(source.plan.is_none());
         assert!(!source.tracks_dirty);
         assert!(!source.stalled);
-        assert_eq!(source.next_notice_at, None);
+        assert!(!source.notices.armed());
         assert_eq!(source.keepalive_wake, None);
         assert!(!source.starved_data_fired);
         assert!(!source.starved_nodata_fired);
@@ -1635,6 +1617,7 @@ mod tests {
 
     #[test]
     fn a_stall_notice_burst_is_capped_and_rearmed_ahead() {
+        const CAP: u32 = 3;
         let url = Url::parse("rtsp://cam.test/live/").unwrap();
         let mut source = rtsp_source(&url);
         source.take_actions();
@@ -1643,8 +1626,10 @@ mod tests {
         source.last_byte_at = Timestamp::ZERO;
         source.cfg.stall_notice = Duration::from_secs(5);
         source.cfg.stall_reconnect = Duration::from_secs(1_000_000);
-        source.next_notice_at = Some(Timestamp::from_micros(1_000_000));
-        let now = Timestamp::from_micros(u64::from(MAX_STALL_NOTICES_PER_POLL + 5) * 1_000_000);
+        source.cfg.max_stall_notices_per_poll = CAP;
+        source.check_stall(Timestamp::from_micros(5_000_000));
+        let _ = source.take_events();
+        let now = Timestamp::from_micros(100_000_000);
         source.check_stall(now);
         let notices = source
             .take_events()
@@ -1653,13 +1638,38 @@ mod tests {
             .count();
         assert_eq!(
             notices,
-            usize::try_from(MAX_STALL_NOTICES_PER_POLL).unwrap(),
-            "one poll emits exactly the cap"
+            usize::try_from(CAP).unwrap(),
+            "one poll emits exactly the caller's cap"
         );
         assert!(
-            source.next_notice_at.is_some_and(|next| next > now),
+            source.notices.next().is_some_and(|next| next > now),
             "the next notice is ahead of this instant"
         );
+    }
+
+    #[test]
+    fn stall_notices_back_off_as_they_do_for_ts_over_http() {
+        let url = Url::parse("rtsp://cam.test/live/").unwrap();
+        let mut source = rtsp_source(&url);
+        source.take_actions();
+        source.seen_first_sample = true;
+        source.starved_nodata_fired = true;
+        source.last_byte_at = Timestamp::ZERO;
+        source.cfg.stall_notice = Duration::from_secs(5);
+        source.cfg.stall_reconnect = Duration::from_secs(1_000_000);
+        let mut reported = Vec::new();
+        for second in 5..=14u64 {
+            source.check_stall(Timestamp::from_micros(second * 1_000_000));
+            let count = source
+                .take_events()
+                .iter()
+                .filter(|e| matches!(e, Event::Status(Status::Stalled { .. })))
+                .count();
+            if count > 0 {
+                reported.push(second);
+            }
+        }
+        assert_eq!(reported, vec![5, 6, 8, 12]);
     }
 
     #[test]
