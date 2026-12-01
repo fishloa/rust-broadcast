@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `rtp::depacketise_klv` returns `rtp_packet::payload::Reassembly<Vec<u8>>` (the units and a damage report) instead of a bare `Vec` (#4482). The RTP stream depacketiser reports an H.264 access unit discarded for an unsupported packet type as `RtpLossEvent::DamagedAccessUnit` (#4481).
 ### Fixed
+- The AAC `esds` an SDP `fmtp` builds carries `ES_ID` 1 (`isobmff::mp4esds::AUDIO_ES_ID`), the one audio `ES_ID` every other path uses, not 0; the `h264-aac.mkv` and `hevc-aac.mkv` demux hashes and the sdp-tracks goldens are re-pinned for it (#4422).
 - The Program Stream demuxer built its `avcC` without the chroma format and bit depths, so a High 4:2:2 or 10-bit stream got a different record and RFC 6381 string than the same SPS from a Transport Stream. Both demuxers (and the TS path's `hvcC`) now build the record through `broadcast_bitstream::codec_config_ext`, whose trailer gate is the one the serializer emits (#4416).
 - The H.264 Program Stream path held the elementary-stream bytes before the first start code twice (its own scan buffer and the splitter's); it reads the offset from `AccessUnitSplitter::first_start_offset` and holds them once (#4349).
 - A forward-only `MatroskaDemux` discards the bytes of an element the reader skips (`Attachments`, `Tags`, `Void`) as they arrive instead of buffering all of it until the next read position (#4341).

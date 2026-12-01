@@ -20,3 +20,10 @@ not correctness.
 
 `REGENERATE_SDP_TRACKS_GOLDEN` refuses to write when `CI` is set, so a re-record cannot ride along
 in a CI run.
+
+## Re-pinned for #4422
+
+Both `transmux.txt` and `broadcast-client.txt` were re-recorded by editing exactly the AAC `esds`
+`es_id` from 0 to 1 (`isobmff::mp4esds::AUDIO_ES_ID`, the `ES_ID` every other audio `esds` the
+workspace builds already carried; owner decision 2026-12-01 to unify it). No other field of any
+row moved: the diff is the four `es_id` values in each file and nothing else.
