@@ -16,8 +16,26 @@ use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 #[global_allocator]
 static PEAK: test_alloc::ProcessPeak = test_alloc::ProcessPeak::new();
 
-/// The generated file's minimum size.
-const TARGET_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+/// The soak run's generated file size.
+const SOAK_TARGET_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+/// Normal CI's generated file size: still more than twice the budget.
+const SHORT_TARGET_BYTES: u64 = 256 * 1024 * 1024;
+/// Bytes in each fragmented sample in normal CI.
+const SHORT_SAMPLE_BYTES: u32 = 256 * 1024;
+/// Samples per generated track in normal CI.
+const SHORT_SAMPLES: u32 = 20_000;
+
+fn soak() -> bool {
+    std::env::var_os("RUST_BROADCAST_SOAK").is_some()
+}
+
+fn target_bytes() -> u64 {
+    if soak() {
+        SOAK_TARGET_BYTES
+    } else {
+        SHORT_TARGET_BYTES
+    }
+}
 /// Peak live bytes allowed above the entry total, far below the file size.
 const PEAK_BUDGET: usize = 96 * 1024 * 1024;
 /// The caller's read window for the windowed runs.
@@ -127,21 +145,20 @@ fn assert_peak(peak: usize, tag: &str) {
     assert!(
         peak <= PEAK_BUDGET,
         "{tag}: peak {peak} bytes exceeds the {PEAK_BUDGET}-byte budget for a \
-         {TARGET_BYTES}-byte file"
+         {}-byte file",
+        target_bytes()
     );
 }
 
 #[test]
 fn a_multi_gigabyte_mp4_is_demuxed_in_bounded_memory() {
-    if std::env::var_os("RUST_BROADCAST_SOAK").is_none() {
-        eprintln!(
-            "SKIPPED a_multi_gigabyte_mp4_is_demuxed_in_bounded_memory: \
-             the run measures 65 s; set RUST_BROADCAST_SOAK=1 for the nightly soak"
-        );
-        return;
-    }
     let base = BigMp4Options {
-        target_bytes: TARGET_BYTES,
+        target_bytes: target_bytes(),
+        sample_count: if soak() {
+            BigMp4Options::default().sample_count
+        } else {
+            SHORT_SAMPLES
+        },
         ..BigMp4Options::default()
     };
     for moov_first in [true, false] {
@@ -173,7 +190,12 @@ fn a_multi_gigabyte_mp4_is_demuxed_in_bounded_memory() {
     let written = write_big_fmp4(
         &file,
         &BigFmp4Options {
-            target_bytes: TARGET_BYTES,
+            target_bytes: target_bytes(),
+            sample_bytes: if soak() {
+                BigFmp4Options::default().sample_bytes
+            } else {
+                SHORT_SAMPLE_BYTES
+            },
             ..BigFmp4Options::default()
         },
     );
