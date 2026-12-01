@@ -92,10 +92,15 @@ impl Limits {
         }
     }
 
-    /// The caps for an in-memory slice parse whose entry point
-    /// (`Parse::parse`) cannot take a caller's [`Limits`]: every byte count is
-    /// bounded by the slice itself, and the recursion depth by
-    /// [`SLICE_PARSE_DEPTH`].
+    /// The caps for an in-memory slice parse. `Parse::parse(&[u8])` has no
+    /// place for a caller's [`Limits`], and the caller already holds the slice,
+    /// so every byte and entry count is derived from the slice's own length: a
+    /// hostile count can never make the parse allocate more than the memory the
+    /// caller handed over. Only two numbers are not derivable from the slice
+    /// and stay constants: the recursion depth ([`SLICE_PARSE_DEPTH`], shaped by
+    /// the box nesting the format defines) and the zero-width `trun` allowance
+    /// ([`SLICE_PARSE_TRUN_SAMPLES_WITHOUT_FIELDS`]). A reader or driver never
+    /// calls this: it takes the caller's [`Limits`].
     #[must_use]
     pub(crate) fn for_slice(input_len: usize) -> Self {
         let bytes = u64::try_from(input_len).unwrap_or(u64::MAX);
@@ -126,10 +131,13 @@ impl Limits {
 const KIB: usize = 1024;
 
 /// Recursion bound of the `Parse` entry points, which carry no [`Limits`]:
-/// it protects the stack, not memory.
+/// it protects the stack, not memory, and is shaped by the deepest box nesting
+/// ISO/IEC 14496-12 defines (`moov`/`trak`/`mdia`/`minf`/`stbl`/`stsd`/sample
+/// entry/its child boxes), not a policy choice.
 pub(crate) const SLICE_PARSE_DEPTH: u32 = 16;
 
 /// Zero-width `trun` allowance of the `Parse` entry points, which carry no
-/// [`Limits`]. A reader takes the caller's
+/// [`Limits`]. Every such sample is zero bytes wide, so the slice length
+/// cannot bound the count; a reader takes the caller's
 /// [`Limits::max_zero_width_trun_samples`] instead.
 pub(crate) const SLICE_PARSE_TRUN_SAMPLES_WITHOUT_FIELDS: usize = KIB * KIB;
