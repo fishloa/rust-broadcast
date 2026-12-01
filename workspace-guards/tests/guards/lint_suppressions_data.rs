@@ -84,7 +84,6 @@ pub const TABLE: &[Crate] = &[
         )],
     },
     plain("dvb-mabr"),
-    plain("atsc3"),
     plain("atsc3-route"),
     plain("st2022"),
     plain("rist-runtime"),

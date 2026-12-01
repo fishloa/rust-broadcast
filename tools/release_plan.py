@@ -54,7 +54,6 @@ ROOT = Path(__file__).resolve().parent.parent
 TOOLS = Path(__file__).resolve().parent
 LOCKSTEP = ("dvb-si", "dvb-t2mi", "dvb-bbframe", "dvb-conformance", "dvb-tools")
 LOCKSTEP_NODE = "LOCKSTEP"
-UNPUBLISHED_CRATES = {"atsc3"}
 MINUTES_PER_CRATE = 1.7
 DEFAULT_CAP = 6
 DEFAULT_STAGGER_SECS = 3.0
@@ -133,7 +132,7 @@ def load_workspace(metadata: dict) -> dict[str, Crate]:
     members = {p["name"] for p in pkgs}
     out: dict[str, Crate] = {}
     for p in pkgs:
-        if p.get("publish") == [] or p["name"] in UNPUBLISHED_CRATES:
+        if p.get("publish") == []:
             continue
         out[p["name"]] = Crate(
             name=p["name"],

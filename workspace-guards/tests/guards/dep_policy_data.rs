@@ -18,27 +18,9 @@ pub const WORKSPACES: &[&str] = &[
     "demo",
     "tools/differential-sweep",
     "bindings/python",
-    "bindings/transmux-py",
 ];
 
-pub const WORKSPACES_EXEMPT: &[(&str, &str)] = &[
-    (
-        "spikes/trunk-bench",
-        "throwaway benchmark spike outside every workspace; never built by CI or published",
-    ),
-    (
-        "spikes/codec-symphonia",
-        "codec-seam spike with an MPL-2.0 dependency that must not enter the root Cargo.lock; never built by CI or published",
-    ),
-    (
-        "spikes/codec-libav",
-        "codec-seam spike that links the system FFmpeg (LGPL/GPL) on purpose; the one sanctioned home for an FFmpeg binding, outside the root graph, never built by CI or published",
-    ),
-    (
-        "spikes/codec-oxideav",
-        "codec-seam spike proving the OxideAV adapters; its own workspace and lock file so the root lock file does not depend on an unpublished adapter; never built by CI or published",
-    ),
-];
+pub const WORKSPACES_EXEMPT: &[(&str, &str)] = &[];
 
 const fn one(name: &'static str, crates: &'static [&'static str]) -> Purpose {
     Purpose {
@@ -245,19 +227,7 @@ pub const BANNED: &[Banned] = &[
     ),
 ];
 
-const fn exempt(member: &'static str, krate: &'static str, reason: &'static str) -> Exempt {
-    Exempt {
-        member,
-        krate,
-        reason,
-    }
-}
-
-pub const EXEMPT: &[Exempt] = &[exempt(
-    "atsc3",
-    "roxmltree",
-    "atsc3 is abandoned and permanently unpublished (owner decision)",
-)];
+pub const EXEMPT: &[Exempt] = &[];
 
 /// The one crate no wire or syntax crate may depend on, and the crates that
 /// may: the runtimes, clients, the origin and the applications and test

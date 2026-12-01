@@ -76,7 +76,6 @@ pub const TABLE: &[Crate] = &[
     plain("broadcast-client"),
     plain("dvb-csa"),
     plain("dvb-mabr"),
-    plain("atsc3"),
     plain("atsc3-route"),
     plain("st2022"),
     plain("rist-runtime"),

@@ -162,7 +162,6 @@ crates' manifests by [`tools/gen-crate-index.py`](tools/gen-crate-index.py);
 
 | Crate | What it does | Headline standards | Status |
 |---|---|---|---|
-| [`atsc3`](atsc3/) | ARCHIVED, never published: ATSC 3.0 LLS envelope + Service List Table parser. | ATSC A/331 §6.2-§6.3 | archived, never published |
 | [`atsc3-route`](atsc3-route/) | ARCHIVED (maintenance only): ATSC 3.0 ROUTE header-extension constants, FEC payload IDs, codepoint table. | ATSC A/331 Annex A; RFC 6330 (RaptorQ payload ID) | [![crates.io](https://img.shields.io/crates/v/atsc3-route.svg)](https://crates.io/crates/atsc3-route) archived |
 | [`dvb-mabr`](dvb-mabr/) | DVB multicast ABR session-configuration XML parser/serializer. | ETSI TS 103 769 V1.2.1 clause 10 | [![crates.io](https://img.shields.io/crates/v/dvb-mabr.svg)](https://crates.io/crates/dvb-mabr) |
 | [`rmt-flute`](rmt-flute/) | ALC/LCT/FLUTE/NORM multicast object-delivery wire formats. | RFC 5651 (LCT); RFC 5775 (ALC); RFC 6726 (FLUTE); RFC 5740 (NORM); RFC 5052 (FEC building block) | [![crates.io](https://img.shields.io/crates/v/rmt-flute.svg)](https://crates.io/crates/rmt-flute) |
@@ -177,8 +176,7 @@ crates' manifests by [`tools/gen-crate-index.py`](tools/gen-crate-index.py);
 Plus `broadcast-bitstream`, `broadcast-codec`, `broadcast-core`, `isobmff-private-format`, `test-alloc`, `test-fixtures`, `test-harness`, `workspace-guards`: `publish = false` test helpers, see [docs/CRATES.md](docs/CRATES.md).
 <!-- END GENERATED: crate-table -->
 
-Outside the workspace: Python bindings [`dvb-si-py`](bindings/python/) and
-[`transmux-py`](bindings/transmux-py/), and the docs-only spec directories
+Outside the workspace: Python bindings [`dvb-si-py`](bindings/python/), and the docs-only spec directories
 See [docs/CRATES.md](docs/CRATES.md#outside-the-workspace).
 
 ## Getting started

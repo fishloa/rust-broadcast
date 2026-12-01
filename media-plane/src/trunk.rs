@@ -167,7 +167,7 @@
 //! (egress, analysis, DVR) must observe the *same* ring concurrently. That
 //! needs a
 //! shared, lockable interior — `std::sync::Arc` plus a `parking_lot::Mutex` here, matching
-//! exactly the shape validated by `spikes/trunk-bench` (§3.1 of the spec).
+//! exactly the shape validated by the original trunk benchmark (§3.1 of the spec).
 //! Pulling in a `no_std` spinlock crate just to keep this one module
 //! `no_std`-capable was considered and rejected: every real `Trunk` consumer
 //! (`IngestSession`, `PushEgress`/`SegmentEgress`/`ServedEgress` impls) is
@@ -178,7 +178,7 @@
 //!
 //! # The benchmark verdict this design is built around
 //!
-//! `spikes/trunk-bench` (commit `acdbf3d0`) measured the naive
+//! the original trunk benchmark (commit `acdbf3d0`) measured the naive
 //! one-`Mutex`-guarded-log shape this module implements: **PASS** at the
 //! specced scale (200-track MPTS × 6 readers, 999.97/1000 Mbit/s sustained,
 //! publish mean 5.6 µs / p99 44.3 µs against a ~111 µs budget), but it
@@ -1589,7 +1589,7 @@ struct TrunkState {
 /// Always held as `Arc<Trunk>` — [`Trunk::writer`] and [`Trunk::subscribe`]
 /// take `self: &Arc<Self>` because a [`TrunkWriter`]/[`SampleCursor`] each
 /// need to keep the shared state alive independently of the `Trunk` handle
-/// that created them, exactly as `spikes/trunk-bench`'s validated shape
+/// that created them, exactly as the original trunk benchmark's validated shape
 /// does.
 pub struct Trunk {
     state: Mutex<TrunkState>,
@@ -1821,7 +1821,7 @@ impl Trunk {
     ///
     /// # This call *is* fan-out — read this before calling it per connection
     ///
-    /// `spikes/trunk-bench` measured writer cost as **O(N) in cursor
+    /// the original trunk benchmark measured writer cost as **O(N) in cursor
     /// count** (956 ns → 9.98 µs from 1 → 16 readers; spec §3.1) — every
     /// cursor contends the same shared lock every publish. **A cursor is
     /// for a distinct consumer of the stream** (a segmenter, a DVR writer,
@@ -1902,7 +1902,7 @@ impl Trunk {
     /// # This call *is* fan-out — read this before calling it per connection
     ///
     /// Exactly [`Trunk::subscribe`]'s own fan-out warning, verbatim: writer
-    /// cost is **O(N) in cursor count** (`spikes/trunk-bench` measured 956 ns
+    /// cost is **O(N) in cursor count** (the original trunk benchmark measured 956 ns
     /// → 9.98 µs from 1 → 16 readers; spec §3.1) — every cursor contends the
     /// same shared lock every publish. **A cursor is for a distinct
     /// consumer of the stream**, **never** one per peer of a one-to-many
@@ -2543,7 +2543,7 @@ impl Future for ProgressListener {
 /// not a claim that the underlying `Mutex` critical section is instant —
 /// `publish` briefly contends the same lock [`SampleCursor::poll`] does, a
 /// bounded amount of work independent of how far behind any reader is (this
-/// is exactly what `spikes/trunk-bench` measured as the O(N)-in-cursor-count
+/// is exactly what the original trunk benchmark measured as the O(N)-in-cursor-count
 /// cost, not an unbounded wait).
 pub struct TrunkWriter {
     trunk: Arc<Trunk>,
@@ -3191,7 +3191,7 @@ pub struct SampleCursor {
     /// How many `Timed` entries this cursor has consumed (returned via
     /// `poll`, or accounted for via a reported `Lagged`) since it
     /// subscribed. Compared against the shared `ClassLog::base` to detect
-    /// loss — the same technique as `spikes/trunk-bench`'s `Cursor::read_seq`
+    /// loss — the same technique as the original trunk benchmark's `Cursor::read_seq`
     /// vs. `TrunkInner::base_seq`.
     timed_consumed: u64,
     /// The `Sparse`-class equivalent of `timed_consumed`.

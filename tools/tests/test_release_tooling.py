@@ -302,15 +302,15 @@ def test_side_lock_offline_failure_is_fatal_only_where_ci_builds_locked(
 REAL_ROOT = pathlib.Path(__file__).parents[2]
 
 
-def test_manifests_gap_is_harmless_spikes_and_differential_sweep_carry_no_versioned_sibling_requirement():
-    """prepare-release.py's manifests() does not scan spikes/ or tools/differential-sweep.
-    That is only safe while neither carries a *versioned* requirement on a workspace
+def test_manifests_gap_is_harmless_differential_sweep_carries_no_versioned_sibling_requirement():
+    """prepare-release.py's manifests() does not scan tools/differential-sweep.
+    That is only safe while it carries a *versioned* requirement on a workspace
     member (path-only deps have nothing to bump). If one gains one, this fails and
     manifests() must grow."""
     import tomllib
 
     members = {p.parent.name for p in REAL_ROOT.glob("*/Cargo.toml")}
-    for rel in ("spikes/trunk-bench/Cargo.toml", "tools/differential-sweep/Cargo.toml"):
+    for rel in ("tools/differential-sweep/Cargo.toml",):
         data = tomllib.loads((REAL_ROOT / rel).read_text())
         tables = [data] + list((data.get("target") or {}).values())
         for t in tables:

@@ -58,7 +58,6 @@ buffering-runtime    = { path = "../buffering-runtime" }
 broadcast-client     = { path = "../broadcast-client" }
 dvb-csa        = { path = "../dvb-csa" }
 dvb-mabr       = { path = "../dvb-mabr" }
-atsc3          = { path = "../atsc3" }
 st2022         = { path = "../st2022" }
 rist-runtime   = { path = "../rist-runtime" }
 webrtc-runtime = { path = "../webrtc-runtime" }
@@ -534,12 +533,6 @@ doc  = false
 [[bin]]
 name = "dvb_mabr"
 path = "fuzz_targets/dvb_mabr.rs"
-test = false
-doc  = false
-
-[[bin]]
-name = "atsc3"
-path = "fuzz_targets/atsc3.rs"
 test = false
 doc  = false
 
