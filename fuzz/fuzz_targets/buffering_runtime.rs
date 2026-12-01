@@ -1,7 +1,7 @@
 #![no_main]
 
 use buffering_runtime::{
-    BufferController, Clock27, ControllerConfig, Event, Hint, StallMemorySnapshot,
+    BufferController, Clock27, Event, Hint, StallMemorySnapshot,
     micros_as_duration,
 };
 use libfuzzer_sys::fuzz_target;
