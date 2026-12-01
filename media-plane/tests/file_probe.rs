@@ -1,6 +1,8 @@
 //! The bounded-prefix probe loop: a playout file must be identifiable from at
 //! most [`PROBE_PREFIX_MAX`] leading bytes, never the whole file.
 
+#![cfg(feature = "std")]
+
 use container_probe::{DEFAULT_BUDGET, Probe, probe_with_budget};
 use media_plane::file_source::{
     DemuxerKind, FileReaderError, PROBE_PREFIX_MAX, ProbeStep, probe_prefix, select_demuxer,
