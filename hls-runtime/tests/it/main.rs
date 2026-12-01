@@ -40,6 +40,7 @@ mod resolution;
 mod segment_failure;
 mod send_sync;
 mod streaming_demux;
+mod subtitle_decl;
 mod subtitle_renditions;
 mod target_duration_freeze;
 mod tracks_display;

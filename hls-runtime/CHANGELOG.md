@@ -9,6 +9,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `server::SubtitleRenditionDecl::for_pages` (the `NAME`, `AUTOSELECT` and playlist URI of the renditions a program's teletext pages declare) and `playlist_uri`, with `SUBTITLE_PLAYLIST_PREFIX`/`SUBTITLE_PLAYLIST_EXTENSION`; multimux no longer derives them (#4445).
+
 - `server::resource`: the dynamic resource filenames, parsed and built in one
   place — `ResourceFile::parse` (`Init`/`Segment`/`IFrameSegment`/`Part`, with
   the served track id), `InitFile`/`SegmentFile`/`PartFile` with their

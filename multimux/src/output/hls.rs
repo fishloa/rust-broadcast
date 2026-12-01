@@ -17,7 +17,7 @@ use serde::Deserialize;
 use crate::http;
 use crate::origin::resource::{BlockingRequestGuard, cors_preflight};
 use crate::output::{Output, OutputKind};
-use crate::route::{MAX_SUBTITLE_RENDITIONS, RouteHandle, subtitle_playlist_uri};
+use crate::route::{MAX_SUBTITLE_RENDITIONS, RouteHandle};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HlsFlavour {
@@ -225,7 +225,10 @@ impl Output for HlsOutput {
                     subtitle_slot: Some(slot),
                 };
                 router = router.route(
-                    &format!("/{}", subtitle_playlist_uri(slot)),
+                    &format!(
+                        "/{}",
+                        hls_runtime::server::SubtitleRenditionDecl::playlist_uri(slot)
+                    ),
                     get(subtitle_playlist)
                         .options(cors_preflight)
                         .with_state(st),

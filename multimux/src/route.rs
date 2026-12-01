@@ -489,7 +489,7 @@ struct SiblingParams {
 }
 
 /// Slots a program can serve subtitle renditions in. The media playlist
-/// routes are fixed per slot (`subs-{slot}.m3u8`), so the set of subtitle
+/// routes are fixed per slot ([`hls_runtime::server::SubtitleRenditionDecl::playlist_uri`]), so the set of subtitle
 /// renditions can be learned from the stream after the router is built.
 pub(crate) const MAX_SUBTITLE_RENDITIONS: usize = 8;
 
@@ -497,11 +497,6 @@ pub(crate) const MAX_SUBTITLE_RENDITIONS: usize = 8;
 /// (slot `n` uses `SUBTITLE_TRACK_BASE + n`), clear of the primary's and the
 /// audio siblings' ids.
 const SUBTITLE_TRACK_BASE: u32 = 1000;
-
-/// Relative URI of the media playlist of subtitle `slot`.
-pub(crate) fn subtitle_playlist_uri(slot: usize) -> String {
-    format!("subs-{slot}.m3u8")
-}
 
 /// One WebVTT subtitle rendition served from its own sibling `Trunk` and
 /// `HlsOrigin` (issue #1428).
@@ -532,7 +527,10 @@ pub struct AudioServing {
 fn wire_rendition_siblings(primary: &Arc<HlsOrigin>, others: &[(Arc<HlsOrigin>, String)]) {
     use hls_runtime::server::RenditionSibling;
     let mut entries: Vec<(Arc<HlsOrigin>, String)> = Vec::with_capacity(others.len() + 1);
-    entries.push((Arc::clone(primary), "media.m3u8".to_string()));
+    entries.push((
+        Arc::clone(primary),
+        crate::output::hls::DEFAULT_PLAYLIST_NAME.to_string(),
+    ));
     entries.extend(others.iter().cloned());
     for (origin, self_uri) in &entries {
         let siblings: Vec<RenditionSibling> = entries
@@ -632,7 +630,7 @@ impl ProgramServing {
         if !closed_caption_overrides.is_empty() {
             builder = builder.with_closed_caption_overrides(closed_caption_overrides.clone());
         }
-        builder = builder.with_playlist_uri("media.m3u8");
+        builder = builder.with_playlist_uri(crate::output::hls::DEFAULT_PLAYLIST_NAME);
         // Sibling trunks + origins for the split audio renditions (issue #1428
         // slice 2b). Each carries one audio track's fMP4 and is served by its
         // own `HlsOrigin`; the primary trunk carries the remaining (video)

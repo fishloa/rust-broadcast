@@ -51,6 +51,8 @@
 mod engine;
 pub mod event;
 pub mod resource;
+mod subtitle_decl;
+pub use subtitle_decl::{SUBTITLE_PLAYLIST_EXTENSION, SUBTITLE_PLAYLIST_PREFIX};
 
 pub use engine::{
     AudioRenditionDecl, BLOCKING_RELOAD_TARGET_DURATIONS, BLOCKING_RELOAD_TIMEOUT, BlockingQuery,
