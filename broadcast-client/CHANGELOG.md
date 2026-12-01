@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Test support and examples supply hls-runtime's new `ClientBounds::max_outstanding_resource_fetches`. #4368
+
 - The refused-response `Content-Type` check parses the media type with the `mime` crate (now the workspace's one media-type crate in the dependency policy) instead of a hand-written tokenizer, so a `;` inside a quoted parameter no longer starts a new one (#4434).
 
 ### Added

@@ -47,29 +47,34 @@ const FIRST_STREAM_ORDINAL: usize = 1;
 /// fragment only once its segment has closed, so it never runs ahead of the
 /// manifest it advertises.
 const LOOK_AHEAD_FRAGMENT_COUNT: u32 = 0;
-/// Bits per second floor of the advertised `Bitrate` for an AAC track.
-const MIN_AUDIO_BITRATE: u64 = 64_000;
-/// Bits per second ceiling of the advertised `Bitrate` for an AAC track (320
-/// kbps, stereo AAC).
-const MAX_AUDIO_BITRATE: u64 = 320_000;
-/// Bits per second floor of the advertised `Bitrate` for a video track.
-const MIN_VIDEO_BITRATE: u64 = 500_000;
-/// Bits per second ceiling of the advertised `Bitrate` for a video track.
-const MAX_VIDEO_BITRATE: u64 = 20_000_000;
-/// Bits per coded pixel per second in the video `Bitrate` estimate.
-const VIDEO_BITS_PER_PIXEL: u64 = 4;
-/// Width assumed for the video `Bitrate` estimate when the codec carries none.
-const DEFAULT_VIDEO_WIDTH: u64 = 1280;
-/// Height assumed for the video `Bitrate` estimate when the codec carries none.
-const DEFAULT_VIDEO_HEIGHT: u64 = 720;
-/// Sampling rate assumed for the audio `Bitrate` estimate when the codec carries
-/// none.
-const DEFAULT_SAMPLING_RATE: u64 = 48_000;
-/// Channel count assumed for the audio `Bitrate` estimate when the codec carries
-/// none.
-const DEFAULT_CHANNELS: u64 = 2;
-/// Bits per sample assumed for the audio `Bitrate` estimate.
+/// Bits per sample of the PCM the audio `Bitrate` estimate is computed from.
 const ESTIMATE_BITS_PER_SAMPLE: u64 = 16;
+
+/// How the advertised `QualityLevel@Bitrate` is estimated, all the caller's:
+/// the live window carries no per-track byte count at manifest-render time, so
+/// the origin advertises a clamped per-codec estimate and uses the stated
+/// default geometry or audio format when the codec carries none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BitrateEstimate {
+    /// Bits per second floor of the advertised `Bitrate` for an audio track.
+    pub min_audio_bps: u64,
+    /// Bits per second ceiling of the advertised `Bitrate` for an audio track.
+    pub max_audio_bps: u64,
+    /// Bits per second floor of the advertised `Bitrate` for a video track.
+    pub min_video_bps: u64,
+    /// Bits per second ceiling of the advertised `Bitrate` for a video track.
+    pub max_video_bps: u64,
+    /// Bits per coded pixel per second in the video estimate.
+    pub video_bits_per_pixel: u64,
+    /// Width assumed for the video estimate when the codec carries none.
+    pub default_video_width: u32,
+    /// Height assumed for the video estimate when the codec carries none.
+    pub default_video_height: u32,
+    /// Sampling rate assumed for the audio estimate when the codec carries none.
+    pub default_sampling_rate: u32,
+    /// Channel count assumed for the audio estimate when the codec carries none.
+    pub default_channels: u16,
+}
 
 /// What identifies one advertised stream: its media kind and the 1-based
 /// ordinal of that kind, `(kind, ordinal)`, exactly the pair the manifest's
@@ -192,6 +197,7 @@ struct StreamPlan {
     codec: SmoothCodec,
     interleaved_ordinal: u32,
     chunks: Vec<ChunkTiming>,
+    bitrate: u64,
 }
 
 /// An assembled manifest plus the query a [`SmoothRequest::Fragment`] needs.
@@ -254,7 +260,7 @@ fn stream_index(stream: &StreamPlan) -> StreamIndex {
     let codec = &stream.codec;
     let mut level = QualityLevel::new(
         codec.fourcc,
-        advertised_bitrate(codec),
+        stream.bitrate,
         codec.codec_private_data.clone(),
     );
     if let (Some(width), Some(height)) = (codec.width, codec.height) {
@@ -302,28 +308,29 @@ fn manifest_stream_type(kind: SmoothStreamType) -> StreamType {
     }
 }
 
-/// The `QualityLevel@Bitrate` advertised for `codec`: a documented per-codec
-/// estimate, because the live window carries no per-track byte count at
-/// manifest-render time (Smooth's `Bitrate` is advisory ABR metadata that the
-/// fragment URLs carry back).
-fn advertised_bitrate(codec: &SmoothCodec) -> u64 {
-    match codec.stream_type {
-        SmoothStreamType::Audio => {
-            let rate = u64::from(codec.sampling_rate.unwrap_or(DEFAULT_SAMPLING_RATE as u32));
-            let channels = u64::from(codec.channels.unwrap_or(DEFAULT_CHANNELS as u16));
-            rate.saturating_mul(channels)
-                .saturating_mul(ESTIMATE_BITS_PER_SAMPLE)
-                .clamp(MIN_AUDIO_BITRATE, MAX_AUDIO_BITRATE)
+impl BitrateEstimate {
+    /// The `QualityLevel@Bitrate` advertised for `codec`: a per-codec
+    /// estimate (Smooth's `Bitrate` is advisory ABR metadata that the
+    /// fragment URLs carry back).
+    fn advertised(&self, codec: &SmoothCodec) -> u64 {
+        match codec.stream_type {
+            SmoothStreamType::Audio => {
+                let rate = u64::from(codec.sampling_rate.unwrap_or(self.default_sampling_rate));
+                let channels = u64::from(codec.channels.unwrap_or(self.default_channels));
+                rate.saturating_mul(channels)
+                    .saturating_mul(ESTIMATE_BITS_PER_SAMPLE)
+                    .clamp(self.min_audio_bps, self.max_audio_bps)
+            }
+            SmoothStreamType::Video => {
+                let width = u64::from(codec.width.unwrap_or(self.default_video_width));
+                let height = u64::from(codec.height.unwrap_or(self.default_video_height));
+                width
+                    .saturating_mul(height)
+                    .saturating_mul(self.video_bits_per_pixel)
+                    .clamp(self.min_video_bps, self.max_video_bps)
+            }
+            _ => self.min_audio_bps,
         }
-        SmoothStreamType::Video => {
-            let width = u64::from(codec.width.unwrap_or(DEFAULT_VIDEO_WIDTH as u32));
-            let height = u64::from(codec.height.unwrap_or(DEFAULT_VIDEO_HEIGHT as u32));
-            width
-                .saturating_mul(height)
-                .saturating_mul(VIDEO_BITS_PER_PIXEL)
-                .clamp(MIN_VIDEO_BITRATE, MAX_VIDEO_BITRATE)
-        }
-        _ => MIN_AUDIO_BITRATE,
     }
 }
 
@@ -381,6 +388,7 @@ pub struct SmoothOrigin {
     /// The program's current track set, as the host records it.
     tracks: Arc<dyn TrackProvider>,
     isobmff_limits: isobmff::Limits,
+    bitrate_estimate: BitrateEstimate,
     /// The plan built for the window it was last asked about; a request whose
     /// [`PlanKey`] is unchanged reuses it.
     plan_cache: Mutex<Option<CachedPlan>>,
@@ -459,7 +467,7 @@ struct Snapshot {
 }
 
 /// What a [`SmoothOrigin`] is built from: every part is required, so
-/// [`SmoothOriginConfig::new`] takes all three.
+/// [`SmoothOriginConfig::new`] takes all of them.
 #[non_exhaustive]
 pub struct SmoothOriginConfig {
     /// The trunk whose segments the origin describes.
@@ -470,6 +478,8 @@ pub struct SmoothOriginConfig {
     pub tracks: Arc<dyn TrackProvider>,
     /// The ISO BMFF reader's hostile-input caps for the segments it re-demuxes.
     pub isobmff_limits: isobmff::Limits,
+    /// How the advertised `Bitrate` of each quality level is estimated.
+    pub bitrate_estimate: BitrateEstimate,
 }
 
 impl SmoothOriginConfig {
@@ -479,12 +489,14 @@ impl SmoothOriginConfig {
         segments: Arc<dyn SegmentProvider>,
         tracks: Arc<dyn TrackProvider>,
         isobmff_limits: isobmff::Limits,
+        bitrate_estimate: BitrateEstimate,
     ) -> Self {
         Self {
             trunk,
             segments,
             tracks,
             isobmff_limits,
+            bitrate_estimate,
         }
     }
 }
@@ -500,6 +512,7 @@ impl SmoothOrigin {
             provider: config.segments,
             tracks: config.tracks,
             isobmff_limits: config.isobmff_limits,
+            bitrate_estimate: config.bitrate_estimate,
             plan_cache: Mutex::new(None),
             build_gate: Mutex::new(()),
             fragments: Mutex::new(HashMap::new()),
@@ -662,7 +675,14 @@ impl SmoothOrigin {
         #[cfg(test)]
         self.plan_builds
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let built = build_plan(specs, init, segments, self.isobmff_limits).map(Arc::new);
+        let built = build_plan(
+            specs,
+            init,
+            segments,
+            self.isobmff_limits,
+            &self.bitrate_estimate,
+        )
+        .map(Arc::new);
         self.retain_fragments_in(built.as_deref().ok());
         *locked(&self.plan_cache) = Some(CachedPlan {
             key,
@@ -696,6 +716,7 @@ fn build_plan(
     init: &[u8],
     segments: &[(SegmentSeq, Bytes)],
     limits: isobmff::Limits,
+    estimate: &BitrateEstimate,
 ) -> Result<Plan, SmoothOriginError> {
     let mut ordinals: Vec<(SmoothStreamType, u32)> = Vec::new();
     let mut streams: Vec<StreamPlan> = Vec::new();
@@ -727,6 +748,7 @@ fn build_plan(
         }
         streams.push(StreamPlan {
             key,
+            bitrate: estimate.advertised(&codec),
             codec,
             interleaved_ordinal: spec.track_id.value().saturating_sub(FIRST_TRACK_ID) + 1,
             chunks,
@@ -921,7 +943,7 @@ impl SmoothOrigin {
                 bitrate,
                 start,
             } => match snapshot.plan.chunk(stream, start) {
-                Some((stream, chunk)) if bitrate == advertised_bitrate(&stream.codec) => {
+                Some((stream, chunk)) if bitrate == stream.bitrate => {
                     match self.fragment(&stream, chunk, &snapshot) {
                         Ok(Some(bytes)) => EgressResponse::Ready {
                             body: SmoothBody::Fragment(bytes),
@@ -1080,6 +1102,20 @@ mod tests {
     use transmux::{CodecConfig, TrackId, TrackSpec};
 
     use super::*;
+
+    fn test_bitrate_estimate() -> BitrateEstimate {
+        BitrateEstimate {
+            min_audio_bps: 64_000,
+            max_audio_bps: 320_000,
+            min_video_bps: 500_000,
+            max_video_bps: 20_000_000,
+            video_bits_per_pixel: 4,
+            default_video_width: 1280,
+            default_video_height: 720,
+            default_sampling_rate: 48_000,
+            default_channels: 2,
+        }
+    }
 
     /// The SPS/PPS pair of a real H.264 stream, as an `sprop-parameter-sets`
     /// value: its SPS decodes to 640x480.
@@ -1348,6 +1384,7 @@ mod tests {
                 move || specs.clone()
             }),
             test_harness::isobmff_limits(),
+            test_bitrate_estimate(),
         ));
         origin.set_init(route.init.clone());
         origin
@@ -1377,6 +1414,7 @@ mod tests {
             Arc::new(Vec::new),
             Arc::new(Vec::new),
             test_harness::isobmff_limits(),
+            test_bitrate_estimate(),
         ));
         // The policy's deadline is at the tenth microsecond: an origin asked at microsecond
         // zero still has time to wait, the one asked at the deadline has given up. A nanosecond
@@ -1454,6 +1492,7 @@ mod tests {
                                 kind: SmoothStreamType::Video,
                                 ordinal: 1,
                             },
+                            bitrate: test_bitrate_estimate().advertised(&video),
                             codec: video,
                             interleaved_ordinal: 1,
                             chunks: chunks(3, 20_000_000),
@@ -1463,6 +1502,7 @@ mod tests {
                                 kind: SmoothStreamType::Audio,
                                 ordinal: 1,
                             },
+                            bitrate: test_bitrate_estimate().advertised(&audio),
                             codec: audio,
                             interleaved_ordinal: 2,
                             chunks: chunks(5, 21_333_333),
@@ -2070,6 +2110,7 @@ mod tests {
         };
         let empty = StreamPlan {
             key,
+            bitrate: test_bitrate_estimate().advertised(&codec),
             codec: codec.clone(),
             interleaved_ordinal: 1,
             chunks: Vec::new(),
@@ -2077,6 +2118,7 @@ mod tests {
         assert!(!window_holds(&empty, 0));
         let window = StreamPlan {
             key,
+            bitrate: test_bitrate_estimate().advertised(&codec),
             codec: codec.clone(),
             interleaved_ordinal: 1,
             chunks: vec![
@@ -2098,6 +2140,7 @@ mod tests {
         assert!(!window_holds(&window, 300));
         let huge = StreamPlan {
             key,
+            bitrate: test_bitrate_estimate().advertised(&codec),
             codec,
             interleaved_ordinal: 1,
             chunks: vec![ChunkTiming {
@@ -2193,6 +2236,7 @@ mod tests {
             Arc::new(move || locked(&shared).clone()),
             Arc::new(move || specs.clone()),
             test_harness::isobmff_limits(),
+            test_bitrate_estimate(),
         ));
         origin.set_init(route.init.clone());
         (origin, window)
@@ -2259,8 +2303,7 @@ mod tests {
         let (origin, window) = sliding(&route, 2);
         let stream = origin.stream_keys()[0];
         let chunks = origin.fragments().expect("fragments");
-        let bitrate =
-            advertised_bitrate(&origin.snapshot().ok().expect("a snapshot").plan.streams[0].codec);
+        let bitrate = origin.snapshot().ok().expect("a snapshot").plan.streams[0].bitrate;
         let fetch = |start: u64| {
             origin.resolve(
                 SmoothRequest::Fragment {
@@ -2303,6 +2346,7 @@ mod tests {
             Arc::new(route.published()),
             Arc::new(move || locked(&shared).clone()),
             test_harness::isobmff_limits(),
+            test_bitrate_estimate(),
         ));
         origin.set_init(route.init.clone());
         let video_only = render(&origin);
@@ -2355,6 +2399,7 @@ mod tests {
                 move || specs.clone()
             }),
             test_harness::isobmff_limits(),
+            test_bitrate_estimate(),
         ));
         assert_eq!(origin.init(), None);
         origin.set_init(route.init.clone());
@@ -2363,6 +2408,28 @@ mod tests {
 
     /// A fragment is served only at the bitrate the manifest advertises for its
     /// stream, and the answer is immutable.
+    #[test]
+    fn the_callers_estimate_sets_the_advertised_bitrate() {
+        let video = resolve_codec(&CodecConfig::Avc {
+            config: avc_config_from_sprop(GOLDEN_SPROP).expect("valid sprop"),
+            width: 1280,
+            height: 720,
+        })
+        .expect("AVC resolves");
+        let estimate = test_bitrate_estimate();
+        assert_eq!(estimate.advertised(&video), 1280 * 720 * 4);
+        let capped = BitrateEstimate {
+            max_video_bps: 1_000_000,
+            ..estimate
+        };
+        assert_eq!(capped.advertised(&video), 1_000_000);
+        let floored = BitrateEstimate {
+            min_video_bps: 9_000_000,
+            ..estimate
+        };
+        assert_eq!(floored.advertised(&video), 9_000_000);
+    }
+
     #[test]
     fn a_fragment_is_served_only_at_its_advertised_bitrate() {
         let route = publish(vec![audio_spec(1)]);
@@ -2397,8 +2464,7 @@ mod tests {
         let (two, _) = sliding(&route, 2);
         let stream = two.stream_keys()[0];
         let chunk = two.fragments().expect("fragments")[0];
-        let bitrate =
-            advertised_bitrate(&two.snapshot().ok().expect("a snapshot").plan.streams[0].codec);
+        let bitrate = two.snapshot().ok().expect("a snapshot").plan.streams[0].bitrate;
         assert_eq!(
             fragment_bytes(fragment_request(&one, stream, bitrate, chunk.start)),
             fragment_bytes(fragment_request(&two, stream, bitrate, chunk.start))
@@ -2473,8 +2539,7 @@ mod tests {
         let (origin, _) = sliding(&route, 2);
         let stream = origin.stream_keys()[0];
         let chunk = origin.fragments().expect("fragments")[0];
-        let bitrate =
-            advertised_bitrate(&origin.snapshot().ok().expect("a snapshot").plan.streams[0].codec);
+        let bitrate = origin.snapshot().ok().expect("a snapshot").plan.streams[0].bitrate;
         let request = SmoothRequest::Fragment {
             stream,
             bitrate,
@@ -2489,6 +2554,7 @@ mod tests {
             Arc::new(route.published()),
             Arc::new(Vec::new),
             test_harness::isobmff_limits(),
+            test_bitrate_estimate(),
         ));
         cold.set_init(route.init.clone());
         assert!(ServedEgress::is_warm(&cold, &request));
@@ -2501,8 +2567,7 @@ mod tests {
         let (origin, window) = sliding(&route, 1);
         let stream = origin.stream_keys()[0];
         let chunk = origin.fragments().expect("fragments")[0];
-        let bitrate =
-            advertised_bitrate(&origin.snapshot().ok().expect("a snapshot").plan.streams[0].codec);
+        let bitrate = origin.snapshot().ok().expect("a snapshot").plan.streams[0].bitrate;
         let first = fragment_request(&origin, stream, bitrate, chunk.start);
         assert!(matches!(first, EgressResponse::Ready { .. }));
         assert_eq!(locked(&origin.fragments).len(), 1);

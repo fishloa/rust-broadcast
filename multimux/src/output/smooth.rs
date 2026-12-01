@@ -208,6 +208,23 @@ fn segment_bytes(ll_hls: &HlsOrigin, public_seq: u64) -> Option<Bytes> {
     }
 }
 
+/// How this server estimates the `Bitrate` it advertises per quality level:
+/// clamped to 64 to 320 kbit/s for audio and 0.5 to 20 Mbit/s for video, at
+/// four bits per pixel per second, assuming 1280x720 video and 48 kHz stereo
+/// audio when a codec states no geometry or format.
+const SMOOTH_BITRATE_ESTIMATE: smooth_runtime::server::BitrateEstimate =
+    smooth_runtime::server::BitrateEstimate {
+        min_audio_bps: 64_000,
+        max_audio_bps: 320_000,
+        min_video_bps: 500_000,
+        max_video_bps: 20_000_000,
+        video_bits_per_pixel: 4,
+        default_video_width: 1280,
+        default_video_height: 720,
+        default_sampling_rate: 48_000,
+        default_channels: 2,
+    };
+
 /// How many plan or fragment builds one program runs on the blocking pool at
 /// once; a burst of cache misses queues here instead of filling the pool.
 const MAX_CONCURRENT_BUILDS: usize = 4;
@@ -250,6 +267,7 @@ impl SmoothServing {
                     .unwrap_or_default()
             }),
             crate::source::file_reader::ISOBMFF_LIMITS,
+            SMOOTH_BITRATE_ESTIMATE,
         ));
         Self {
             origin: Arc::new(origin),

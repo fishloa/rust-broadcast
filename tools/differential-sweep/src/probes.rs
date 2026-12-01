@@ -417,6 +417,7 @@ fn new_ts_session() -> media_plane::ts_session::TsIngestSession {
             bytes: 64 << 20,
         },
         silent_pid_settle: std::time::Duration::from_secs(1),
+        read_bytes: std::num::NonZeroUsize::new(65_536).expect("non-zero"),
     })
 }
 #[cfg(feature = "baseline")]

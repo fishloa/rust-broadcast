@@ -151,13 +151,7 @@ const AVC_LENGTH_PREFIX_CODE: u8 = 3;
 /// `crate::source::whip::ACCEPT_QUEUE_CAPACITY`'s identical reasoning.
 const ACCEPT_QUEUE_CAPACITY: usize = 32;
 
-/// Ends a WHEP session (freeing its `active_sessions` slot) once no inbound
-/// datagram — STUN, DTLS, or SRTP/RTCP, valid or not — has arrived for this
-/// long. RFC 7675 (ICE consent freshness) uses the same 30s figure for how
-/// long a live session may go without a fresh consent check before treating
-/// the peer as gone; a viewer that vanished (network loss, tab closed
-/// without a clean teardown) would otherwise hold its slot forever.
-const WHEP_INBOUND_SILENCE_TIMEOUT: Duration = Duration::from_secs(30);
+use crate::defaults::WHEP_INBOUND_SILENCE_TIMEOUT;
 
 /// A WHEP egress route: binds an HTTP listen socket and answers viewers
 /// against it. See the module doc.

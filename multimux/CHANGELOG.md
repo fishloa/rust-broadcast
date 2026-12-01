@@ -14,6 +14,19 @@
 
 ### Changed
 
+- The origin supervisor's default backoff takes its values from `source::DEFAULT_RECONNECT_*` instead of repeating them. #4447
+
+- The HLS pull client's `ClientBounds` carries `max_outstanding_resource_fetches` (32, `HLS_MAX_OUTSTANDING_FETCHES`); a live playlist never has that many segments, so live behaviour is unchanged. #4368
+
+- The Smooth origin passes its advertised-bitrate estimate (64 to 320 kbit/s audio, 0.5 to 20 Mbit/s video, 4 bits per pixel, 1280x720 and 48 kHz stereo assumed) as a documented constant, unchanged in effect. #4489
+
+- Adapts to media-plane's caller-supplied `SegmenterTargets`, `TsSessionLimits::read_bytes` and `ArchiveOverrun` without `Default`; the values are the ones in effect before. #4489
+
+- The retry-after, trunk wake cap, push flush timeout, subtitle rendition slots, spliced segments kept and WHEP inbound silence numbers live in one `defaults` module, each documented with what it bounds. #4381
+
+- `config::validate_host_port` delegates to `srt_runtime::SrtUrl::parse_endpoint` instead of building a throwaway `srt://` URL. #4447
+
+
 - The hand-over and track-change log bounds, the stalled-publish wait, the leader-duration history and the file route's per-drain sample bound are named constants passed to `media-plane` (#4380).
 
 - The trunk ring bounds and the per-session program bound are named constants (`BASE_TRUNK_LIMITS`, 64 programs), passed to `media-plane`'s now-required `TrunkConfig::new(TrunkLimits { .. })` and `IngestConfig::new` (#4380).

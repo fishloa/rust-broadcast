@@ -150,6 +150,10 @@ pub(crate) fn held_limits() -> media_plane::ts_session::HeldLimits {
     }
 }
 
+/// The largest read a TS transport hands a session at a time, and the size of a
+/// UDP receive buffer: the most one UDP datagram can carry.
+pub(crate) const TS_READ_BYTES: usize = 65_536;
+
 /// The bounds of every TS-carrying input's session: [`ts_demux_limits`],
 /// [`held_limits`] and the silent-PID settle.
 pub(crate) fn ts_session_limits(
@@ -159,6 +163,7 @@ pub(crate) fn ts_session_limits(
         demux: ts_demux_limits(max_pes_unit_bytes),
         held: held_limits(),
         silent_pid_settle: TS_SILENT_PID_SETTLE,
+        read_bytes: const_nz(TS_READ_BYTES),
     }
 }
 

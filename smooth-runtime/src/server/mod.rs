@@ -46,6 +46,6 @@
 mod engine;
 
 pub use engine::{
-    FragmentLocation, SegmentProvider, SmoothBody, SmoothOrigin, SmoothOriginConfig,
-    SmoothOriginError, SmoothRequest, StreamKey, TrackProvider,
+    BitrateEstimate, FragmentLocation, SegmentProvider, SmoothBody, SmoothOrigin,
+    SmoothOriginConfig, SmoothOriginError, SmoothRequest, StreamKey, TrackProvider,
 };

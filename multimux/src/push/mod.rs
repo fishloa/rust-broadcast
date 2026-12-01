@@ -71,9 +71,7 @@ use transmux::ir::{Sample, TrackSpec};
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::{DEFAULT_PSI_INTERVAL, TrackId, TsMuxStage};
 
-/// Longest wait for a trunk wake-up before the push loop re-checks its queued
-/// flush and renegotiation work, so a lost wake cannot stall an idle source.
-const TRUNK_WAKE_CAP: Duration = Duration::from_millis(250);
+use crate::defaults::{PUSH_FLUSH_TIMEOUT, TRUNK_WAKE_CAP};
 
 pub use rtmp::{RtmpTransport, RtmpTransportConfig};
 pub use rtsp::{RtspPushError, RtspTransport, RtspTransportConfig};
@@ -621,12 +619,6 @@ pub async fn drive_push<T: PushTransport>(
     let scrub = |err: &dyn std::fmt::Display| {
         crate::redact::scrub_destination_secrets(&err.to_string(), &url)
     };
-    /// The longest one flush of queued messages may take before the push is
-    /// treated as failed and reconnected. A transport write can block on a
-    /// live peer that stopped consuming (SRT's `send` waits for flow-window
-    /// room), which must neither wedge the task nor outlive a cancel.
-    const PUSH_FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
     let metrics = PushMetrics::default();
     let mut session: PushSession<PushTransportEgress<T>> = PushSession::new();
     let mut engine = ReconnectEngine::new(reconnect);

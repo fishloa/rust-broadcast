@@ -90,6 +90,7 @@ pub fn record_into(root: std::path::PathBuf) -> Recording {
                 bytes: usize::MAX,
             },
             silent_pid_settle: Duration::from_secs(1),
+            read_bytes: std::num::NonZeroUsize::MIN.saturating_add(65_535),
         }),
         test_harness::plane::ingest_config(HandshakePolicy::establish_by(Timestamp::from_nanos(
             u64::MAX,

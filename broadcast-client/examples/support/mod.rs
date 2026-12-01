@@ -42,6 +42,8 @@ pub const HLS_INIT_SLOTS: usize = 64;
 pub const HLS_REPORTED_DIAGNOSTICS: usize = 4096;
 pub const HLS_RELOAD_WAIT: Duration = Duration::from_secs(60);
 pub const HLS_DEMUX_FEED_BYTES: usize = 64 * 1024;
+/// Part/Segment fetches an HLS client has handed out and not yet had answered.
+pub const HLS_MAX_OUTSTANDING_FETCHES: usize = 32;
 
 /// The `hls-runtime` bounds `config` carries (the values the engine fixed before they
 /// became the caller's).
@@ -56,6 +58,8 @@ pub const DEFAULT_HLS_BOUNDS: hls_runtime::client::ClientBounds =
         max_reload_wait: HLS_RELOAD_WAIT,
         reload_divisor: core::num::NonZeroU32::MIN.saturating_add(1),
         demux_feed_bytes: core::num::NonZeroUsize::MIN.saturating_add(HLS_DEMUX_FEED_BYTES - 1),
+        max_outstanding_resource_fetches: core::num::NonZeroUsize::MIN
+            .saturating_add(HLS_MAX_OUTSTANDING_FETCHES - 1),
     };
 /// The ISO BMFF reader caps `config` carries for fMP4 init and segment bodies.
 pub const DEFAULT_ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {

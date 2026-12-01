@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use media_plane::ingress::{IngestDriver, IngestSession, ProgramId};
 use media_plane::segmenter::program::{
-    ProgramSegmenter, SegmenterConfig, SegmenterEvent, SiblingTrunks,
+    ProgramSegmenter, SegmenterConfig, SegmenterEvent, SegmenterTargets, SiblingTrunks,
 };
 use media_plane::trunk::Trunk;
 
@@ -110,18 +110,22 @@ pub(crate) const SEGMENTER_LIMITS: media_plane::segmenter::program::SegmenterLim
 
 impl RouteHandle {
     pub fn segmenter_config(&self) -> SegmenterConfig {
-        SegmenterConfig::new(SEGMENTER_LIMITS)
-            .with_container(self.container())
-            .with_ts_cut_policy(self.ts_cut_policy())
-            .with_ts_idr_fallback(self.ts_idr_fallback())
-            .with_target_duration(self.target_duration())
-            .with_part_target(self.part_target())
-            .with_window_segments_cap(self.window_segments_cap())
-            .with_route_name(self.name().to_string())
-            .with_audio_rendition_sources(self.audio_rendition_sources().to_vec())
-            .with_audio_profiles(self.audio_profiles_for_segmenter())
-            .with_subtitles(self.subtitles_enabled())
-            .with_trunk_config(*self.trunk_config())
+        SegmenterConfig::new(
+            SEGMENTER_LIMITS,
+            SegmenterTargets {
+                target_duration: self.target_duration(),
+                part_target: self.part_target(),
+                window_segments_cap: self.window_segments_cap(),
+            },
+        )
+        .with_container(self.container())
+        .with_ts_cut_policy(self.ts_cut_policy())
+        .with_ts_idr_fallback(self.ts_idr_fallback())
+        .with_route_name(self.name().to_string())
+        .with_audio_rendition_sources(self.audio_rendition_sources().to_vec())
+        .with_audio_profiles(self.audio_profiles_for_segmenter())
+        .with_subtitles(self.subtitles_enabled())
+        .with_trunk_config(*self.trunk_config())
     }
 }
 

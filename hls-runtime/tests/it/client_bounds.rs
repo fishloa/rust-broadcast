@@ -29,5 +29,6 @@ pub fn bounds() -> ClientBounds {
         max_reload_wait: RELOAD_WAIT,
         reload_divisor: NonZeroU32::new(RELOAD_DIVISOR).expect("non-zero"),
         demux_feed_bytes: NonZeroUsize::new(FEED_BYTES).expect("non-zero"),
+        max_outstanding_resource_fetches: NonZeroUsize::new(32).expect("non-zero"),
     }
 }

@@ -1067,15 +1067,14 @@ pub enum ArchiveOverrun {
     /// Evict the pinned entry anyway, and report the loss to this cursor as
     /// [`SegmentCursorItem::Gap`] on its next [`SegmentCursor::poll`]. The
     /// recording gets a hole; live ingest and every other cursor are
-    /// unaffected. **The default** — a pinning cursor that does not choose
-    /// otherwise gets availability over completeness, the same trade
+    /// unaffected. Availability over completeness, the same trade
     /// [`RetentionClass::Timed`]'s ordinary `Lagged` already makes for the
     /// sample ring.
     Gap,
     /// Apply real back-pressure: [`SegmentWriter::publish_segment`] blocks
     /// until this cursor consumes far enough to release its pin (or the
     /// cursor is dropped). **The only place in this entire design where a
-    /// reader may block the writer** — opt-in only, never the default;
+    /// reader may block the writer** — opt-in only;
     /// choosing it means a wedged or malicious archive consumer can stall
     /// segment publication indefinitely.
     StallIngest,
@@ -1084,14 +1083,6 @@ pub enum ArchiveOverrun {
     /// [`SegmentCursorItem::Terminated`], and every `poll` after that
     /// returns `None`) and the log continues without it.
     Terminate,
-}
-
-impl Default for ArchiveOverrun {
-    /// [`ArchiveOverrun::Gap`] — see that variant's doc for why gapping the
-    /// recording, rather than stalling ingest, is the safe default.
-    fn default() -> Self {
-        ArchiveOverrun::Gap
-    }
 }
 
 /// Per-pinning-cursor bookkeeping the segment log consults, at each
@@ -2004,8 +1995,7 @@ impl Trunk {
     /// purpose — pinning is an explicit request for a stronger guarantee
     /// than [`Trunk::subscribe_segments`] gives, so the trade made when that
     /// guarantee cannot be kept is an explicit choice too, not a silent
-    /// fallback (though [`ArchiveOverrun::default`] exists for a caller that
-    /// affirmatively wants the same default the rest of this module uses).
+    /// fallback.
     ///
     /// Also starts from *now*, and also single-digit-by-design — the same
     /// fan-out rule as [`Trunk::subscribe`] and [`Trunk::subscribe_segments`]
@@ -4983,7 +4973,7 @@ mod tests {
         );
         // Default policy (`Gap`) pinning cursor that never polls at all —
         // the worst case for memory growth: a dead/wedged archive consumer.
-        let _archive = trunk.pin_segments(ArchiveOverrun::default());
+        let _archive = trunk.pin_segments(ArchiveOverrun::Gap);
         let writer = trunk.segment_writer().unwrap();
 
         for i in 0u32..50_000 {

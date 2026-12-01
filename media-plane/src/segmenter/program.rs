@@ -139,6 +139,18 @@ pub struct SegmenterLimits {
     pub leader_duration_history: usize,
 }
 
+/// The cut targets of a [`SegmenterConfig`], named so none can be transposed.
+/// The library supplies no value for any field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SegmenterTargets {
+    /// Target segment duration.
+    pub target_duration: Duration,
+    /// Target LL-HLS part duration.
+    pub part_target: Duration,
+    /// Segments the advertised window holds.
+    pub window_segments_cap: std::num::NonZeroUsize,
+}
+
 /// Configuration for one [`ProgramSegmenter`], replaceable on route reload:
 /// start from [`SegmenterConfig::new`] and set what differs with the
 /// `with_*` setters.
@@ -166,18 +178,17 @@ pub struct SegmenterConfig {
 }
 
 impl SegmenterConfig {
-    /// A configuration bounded by `limits`, with every other field at its
-    /// documented starting value.
+    /// A configuration bounded by `limits` and cutting to `targets`, with
+    /// every other field at its documented starting value.
     #[must_use]
-    pub fn new(limits: SegmenterLimits) -> Self {
+    pub fn new(limits: SegmenterLimits, targets: SegmenterTargets) -> Self {
         Self {
             container: transmux::Container::default(),
             ts_cut_policy: transmux::SegmentCutPolicy::default(),
             ts_idr_fallback: TsHlsIdrFallback::default(),
-            target_duration: Duration::from_secs(1),
-            part_target: Duration::from_millis(DEFAULT_PART_TARGET_MS),
-            window_segments_cap: std::num::NonZeroUsize::MIN
-                .saturating_add(DEFAULT_WINDOW_SEGMENTS_ABOVE_MIN),
+            target_duration: targets.target_duration,
+            part_target: targets.part_target,
+            window_segments_cap: targets.window_segments_cap,
             route_name: "unknown".to_string(),
             audio_rendition_sources: Vec::new(),
             audio_profiles: Vec::new(),
@@ -868,10 +879,6 @@ pub struct ProgramSegmenter {
     pub(crate) part_target_published: Option<Duration>,
 }
 
-/// Default part target duration.
-const DEFAULT_PART_TARGET_MS: u64 = 250;
-/// Window segment cap above `NonZeroUsize::MIN`: eight segments.
-const DEFAULT_WINDOW_SEGMENTS_ABOVE_MIN: usize = 7;
 /// One second in milliseconds, as the rounding base of a whole-second target.
 const MILLIS_PER_SEC_U128: u128 = MILLIS_PER_SEC as u128;
 /// Rounding term of a millisecond-to-second conversion: half a second.
@@ -1993,7 +2000,7 @@ impl ProgramSegmenter {
             .next_timeline_ns
             .saturating_add(u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX));
         if !self.followers.is_empty() || !self.subtitle_followers.is_empty() {
-            self.leader_durations.insert(seq.value(), duration);
+            self.remember_leader_duration(seq.value(), duration);
         }
         self.publish_without_blocking(PendingPublish::Segment(SegmentEntry::new(
             Vec::new(),
@@ -2068,9 +2075,12 @@ impl ProgramSegmenter {
             return;
         }
         for segment in segments {
-            self.leader_durations
-                .insert(segment.segment_seq.value(), segment.duration);
+            self.remember_leader_duration(segment.segment_seq.value(), segment.duration);
         }
+    }
+
+    fn remember_leader_duration(&mut self, seq: u32, duration: Duration) {
+        self.leader_durations.insert(seq, duration);
         while self.leader_durations.len() > self.config.limits.leader_duration_history {
             self.leader_durations.pop_first();
         }
@@ -2266,6 +2276,15 @@ const TEST_PUMP_BATCH_ITEMS: usize = 512;
 const TEST_LEADER_DURATION_HISTORY: usize = 512;
 
 #[cfg(test)]
+fn test_targets() -> SegmenterTargets {
+    SegmenterTargets {
+        target_duration: Duration::from_secs(1),
+        part_target: Duration::from_millis(250),
+        window_segments_cap: std::num::NonZeroUsize::new(8).expect("the test window is non-zero"),
+    }
+}
+
+#[cfg(test)]
 fn test_limits() -> SegmenterLimits {
     SegmenterLimits {
         idr_hold_max_bytes: TEST_IDR_HOLD_MAX_BYTES,
@@ -2385,7 +2404,7 @@ mod segmenter_tests {
             .expect("valid placeholder TS segmenter"),
         );
         let mut ps = ProgramSegmenter {
-            config: SegmenterConfig::new(test_limits()),
+            config: SegmenterConfig::new(test_limits(), test_targets()),
             parts_produced: 0,
             segments_produced: 0,
             non_idr_ts_cuts: 0,
@@ -2497,14 +2516,14 @@ mod segmenter_tests {
     }
 
     pub(super) fn fmp4_config() -> SegmenterConfig {
-        SegmenterConfig::new(test_limits())
+        SegmenterConfig::new(test_limits(), test_targets())
             .with_container(Container::Fmp4)
             .with_target_duration(Duration::from_secs(1))
             .with_part_target(Duration::from_millis(250))
     }
 
     pub(super) fn ts_config() -> SegmenterConfig {
-        SegmenterConfig::new(test_limits())
+        SegmenterConfig::new(test_limits(), test_targets())
             .with_container(Container::MpegTs)
             .with_target_duration(Duration::from_secs(1))
             .with_part_target(Duration::from_millis(250))
@@ -3606,7 +3625,7 @@ mod segmenter_tests {
     #[test]
     fn segmenter_config_builders_store_their_arguments() {
         use transmux::audio_profile::{AudioProfile, AudioProfileOverride, AudioTrackSelector};
-        let config = SegmenterConfig::new(test_limits())
+        let config = SegmenterConfig::new(test_limits(), test_targets())
             .with_container(Container::MpegTs)
             .with_ts_cut_policy(transmux::SegmentCutPolicy::IdrOnly)
             .with_ts_idr_fallback(TsHlsIdrFallback::Targets(5))
@@ -3642,7 +3661,7 @@ mod segmenter_tests {
         assert!(!config.subtitles_enabled);
         assert_eq!(config.trunk_config.segment_capacity.get(), 3);
 
-        let defaults = SegmenterConfig::new(test_limits());
+        let defaults = SegmenterConfig::new(test_limits(), test_targets());
         assert_ne!(config.container, defaults.container);
         assert_ne!(config.ts_cut_policy, defaults.ts_cut_policy);
         assert_ne!(config.ts_idr_fallback, defaults.ts_idr_fallback);
@@ -3663,10 +3682,11 @@ mod segmenter_tests {
             aac_track_spec(TrackId::new(2)),
             aac_track_spec(TrackId::new(3)),
         ];
-        let config = SegmenterConfig::new(test_limits()).with_audio_rendition_sources(vec![
-            transmux::audio_profile::AudioTrackSelector::Index(0),
-            transmux::audio_profile::AudioTrackSelector::Index(1),
-        ]);
+        let config = SegmenterConfig::new(test_limits(), test_targets())
+            .with_audio_rendition_sources(vec![
+                transmux::audio_profile::AudioTrackSelector::Index(0),
+                transmux::audio_profile::AudioTrackSelector::Index(1),
+            ]);
         let mapped = config.resolve_audio_sources(&tracks);
         assert_eq!(mapped.len(), 2, "both audio renditions must map");
         assert_eq!(mapped[0].0, 0);
@@ -4016,7 +4036,7 @@ mod segmenter_tests {
     }
 
     fn gate_config(container: Container, policy: transmux::SegmentCutPolicy) -> SegmenterConfig {
-        SegmenterConfig::new(test_limits())
+        SegmenterConfig::new(test_limits(), test_targets())
             .with_container(container)
             .with_ts_cut_policy(policy)
     }
@@ -4113,7 +4133,7 @@ mod segmenter_tests {
 
     #[test]
     fn ts_hls_tracks_acceptable_rejects_the_forbidden_codecs() {
-        let config = SegmenterConfig::new(test_limits());
+        let config = SegmenterConfig::new(test_limits(), test_targets());
         let avc = track_spec(TrackId::new(1)).config;
         let mut events = Vec::new();
         assert!(
@@ -4163,7 +4183,8 @@ mod segmenter_tests {
     #[test]
     fn ts_segmenter_window_is_the_configured_segment_cap() {
         for cap in [3usize, 7] {
-            let config = SegmenterConfig::new(test_limits()).with_window_segments_cap(nz(cap));
+            let config = SegmenterConfig::new(test_limits(), test_targets())
+                .with_window_segments_cap(nz(cap));
             assert_eq!(ts_segmenter_window(&config), cap);
         }
     }
@@ -4519,7 +4540,7 @@ mod segmenter_tests {
     fn idr_wait_exhaustion_reports_and_replays_through_pump() {
         let (trunk, writer) = counted_trunk();
         writer.set_tracks(vec![track_spec(TrackId::new(1))]);
-        let config = SegmenterConfig::new(test_limits())
+        let config = SegmenterConfig::new(test_limits(), test_targets())
             .with_container(Container::MpegTs)
             .with_ts_cut_policy(transmux::SegmentCutPolicy::IdrOnly)
             .with_target_duration(Duration::from_secs(1));
@@ -4961,6 +4982,36 @@ mod segmenter_tests {
             segmenter.leader_durations.get(&seq.value()),
             Some(&Duration::from_secs(1)),
             "a follower sizes its own gap from the leader's duration"
+        );
+    }
+
+    #[test]
+    fn repeated_gaps_keep_the_leader_duration_history_bounded() {
+        let (trunk, writer) = counted_trunk();
+        let (audio_trunk, _audio_writer) = counted_trunk();
+        writer.set_tracks(vec![
+            track_spec(TrackId::new(1)),
+            aac_track_spec(TrackId::new(2)),
+        ]);
+        let siblings = TestSiblings {
+            audio: Some(audio_trunk),
+            subtitle: None,
+        };
+        let config = fmp4_config().with_audio_rendition_sources(vec![
+            transmux::audio_profile::AudioTrackSelector::Index(0),
+        ]);
+        let (segmenter, _events) =
+            ProgramSegmenter::try_new_with_siblings(&trunk, config, &siblings);
+        let mut segmenter = segmenter.expect("segmenter");
+        let mut events = Vec::new();
+        for _ in 0..TEST_LEADER_DURATION_HISTORY * 2 {
+            segmenter.gap = None;
+            segmenter.enter_gap(ProgramId(0), &trunk, &mut events, &siblings);
+        }
+        assert_eq!(
+            segmenter.leader_durations.len(),
+            TEST_LEADER_DURATION_HISTORY,
+            "gap placeholders prune the history like segments do"
         );
     }
 

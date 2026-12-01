@@ -99,7 +99,10 @@ pub(crate) async fn resolve_route_program_held(
             Err(Box::new(
                 (
                     StatusCode::SERVICE_UNAVAILABLE,
-                    [(axum::http::header::RETRY_AFTER, "1")],
+                    [(
+                        axum::http::header::RETRY_AFTER,
+                        crate::defaults::RETRY_AFTER_SECS,
+                    )],
                 )
                     .into_response(),
             ))
@@ -127,7 +130,10 @@ pub(crate) fn master_playlist_response(
     let retry = |body: &'static str| {
         (
             StatusCode::SERVICE_UNAVAILABLE,
-            [(axum::http::header::RETRY_AFTER, "1")],
+            [(
+                axum::http::header::RETRY_AFTER,
+                crate::defaults::RETRY_AFTER_SECS,
+            )],
             body,
         )
             .into_response()
@@ -345,13 +351,11 @@ pub(crate) fn into_playlist_response<B>(
     if response.status() == StatusCode::SERVICE_UNAVAILABLE {
         response.headers_mut().insert(
             axum::http::header::RETRY_AFTER,
-            HeaderValue::from_static(PLAYLIST_RETRY_AFTER_SECS),
+            HeaderValue::from_static(crate::defaults::RETRY_AFTER_SECS),
         );
     }
     response
 }
-
-const PLAYLIST_RETRY_AFTER_SECS: &str = "1";
 
 /// Turn one [`EgressResponse`] into an HTTP [`Response`] — the one place in
 /// this crate that does so. `render_ready` supplies the content-type/body
