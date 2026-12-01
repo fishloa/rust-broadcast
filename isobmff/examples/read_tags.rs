@@ -12,7 +12,8 @@ use std::fs::File;
 
 use isobmff::ReaderConfig;
 use isobmff::driver::{DriverStep, FileReader};
-use isobmff::metadata::{Metadata, MetadataItem, MovieMetadata};
+use isobmff::gpmf::{GpmfBody, GpmfEntry};
+use isobmff::metadata::{GoProAtom, Metadata, MetadataItem, MovieMetadata};
 
 fn main() {
     let path = env::args().nth(1).unwrap_or_else(|| {
@@ -88,6 +89,42 @@ fn print(metadata: &MovieMetadata) {
     }
 }
 
+fn gopro_value(atom: &GoProAtom) -> String {
+    match atom {
+        GoProAtom::Firmware(text) => format!("{text:?}"),
+        GoProAtom::LensSerial { serial, .. } => format!("{serial:?}"),
+        GoProAtom::CameraInfo(bytes) => format!("{bytes:02x?}"),
+        GoProAtom::MediaUid(bytes) => format!("{bytes:02x?}"),
+        _ => String::from("(not shown)"),
+    }
+}
+
+fn gpmf_lines(entries: &[GpmfEntry], lines: &mut Vec<String>) {
+    for entry in entries {
+        match &entry.body {
+            GpmfBody::Nested { entries, .. } => gpmf_lines(entries, lines),
+            GpmfBody::Values(values) => {
+                let value = match entry.as_text() {
+                    Some(text) => format!("{text:?}"),
+                    None => values
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                };
+                lines.push(format!("GPMF {} = {value}", entry.key));
+            }
+            GpmfBody::Structured { rows, .. } => {
+                lines.push(format!("GPMF {} = {} row(s)", entry.key, rows.len()));
+            }
+            GpmfBody::Opaque(bytes) => {
+                lines.push(format!("GPMF {} = {} opaque bytes", entry.key, bytes.len()));
+            }
+            _ => lines.push(format!("GPMF {} = (not shown)", entry.key)),
+        }
+    }
+}
+
 fn describe_scope(scope: &str, metadata: &Metadata) {
     for item in &metadata.items {
         println!("{scope}: {}", describe(item));
@@ -118,7 +155,17 @@ fn describe(item: &MetadataItem) -> String {
             loci.latitude_degrees(),
             loci.longitude_degrees()
         ),
-        MetadataItem::Chapters(chapters) => format!("{} chapter(s)", chapters.len()),
+        MetadataItem::Chapters(chapters) => format!("chapters = {}", chapters.len()),
+        MetadataItem::Copyright(copyright) => format!(
+            "copyright = {:?}",
+            copyright.notice_str().unwrap_or("(not UTF-8)")
+        ),
+        MetadataItem::GoPro(atom) => format!("GoPro {atom} = {}", gopro_value(atom)),
+        MetadataItem::Gpmf(gpmf) => {
+            let mut lines = Vec::new();
+            gpmf_lines(&gpmf.entries, &mut lines);
+            lines.join("\n")
+        }
         MetadataItem::Opaque(boxed) => {
             format!("{:?} = {} opaque bytes", boxed.box_type, boxed.data.len())
         }

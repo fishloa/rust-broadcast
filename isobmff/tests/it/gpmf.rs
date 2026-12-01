@@ -197,7 +197,7 @@ fn the_udta_atoms_repeat_the_global_settings_of_the_gpmf_atom() {
                 UdtaChild::GoPro(GoProAtom::LensSerial { serial, field_len }) => {
                     lens = Some((serial.clone(), *field_len));
                 }
-                UdtaChild::GoPro(GoProAtom::CameraId(id)) => camera = Some(*id),
+                UdtaChild::GoPro(GoProAtom::CameraInfo(id)) => camera = Some(*id),
                 UdtaChild::Gpmf(stream) => gpmf = Some(stream),
                 _ => {}
             }

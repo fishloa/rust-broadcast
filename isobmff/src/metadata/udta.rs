@@ -12,7 +12,9 @@
 //! parser uses. A plain user-data text atom (`titl`, `cprt`, …) is a
 //! null-terminated string instead.
 //!
-//! Unknown children (GoPro `FIRM`, `GPMF`, `free`, …) are an [`OpaqueBox`] at
+//! GoPro's `GPMF` telemetry atom and its four settings atoms (`FIRM`, `LENS`,
+//! `CAME`, `MUID`) are typed ([`crate::gpmf`], [`super::gopro`]). Unknown
+//! children (the camera's `HMMT`, `SETT`, a `free`, …) are an [`OpaqueBox`] at
 //! the position they occupied, so a camera file round-trips byte for byte.
 
 use alloc::boxed::Box;

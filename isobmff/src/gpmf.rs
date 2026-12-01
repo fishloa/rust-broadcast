@@ -71,6 +71,17 @@ const fn key_byte(byte: u8) -> bool {
     byte >= KEY_FIRST && byte <= KEY_LAST
 }
 
+impl GpmfKey {
+    /// The key's text for a named key, `"other"` for the rest.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self.named_text() {
+            Some(text) => text,
+            None => "other",
+        }
+    }
+}
+
 /// The four bytes of a key written as text.
 const fn fourcc_of(text: &str) -> [u8; KEY_LEN] {
     let bytes = text.as_bytes();
@@ -125,12 +136,10 @@ macro_rules! gpmf_keys {
                 }
             }
 
-            /// The key's text for a named key, `"other"` for the rest.
-            #[must_use]
-            pub const fn name(self) -> &'static str {
+            const fn named_text(&self) -> Option<&'static str> {
                 match self {
-                    $(Self::$variant => $text,)*
-                    Self::Other(_) => "other",
+                    $(Self::$variant => Some($text),)*
+                    Self::Other(_) => None,
                 }
             }
 
@@ -272,6 +281,24 @@ gpmf_keys! {
     Tick = "TICK";
     Tock = "TOCK";
     Tmpc = "TMPC";
+}
+
+impl core::fmt::Display for GpmfKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Other(fourcc) => {
+                for byte in fourcc {
+                    if key_byte(*byte) {
+                        core::fmt::Write::write_char(f, char::from(*byte))?;
+                    } else {
+                        write!(f, "\\x{byte:02X}")?;
+                    }
+                }
+                Ok(())
+            }
+            named => f.write_str(named.name()),
+        }
+    }
 }
 
 /// The type character of an entry.
@@ -472,6 +499,12 @@ impl GpmfScalar {
         Self::Double(value.to_bits())
     }
 
+    /// A label for the value's type.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        self.gpmf_type().name()
+    }
+
     /// The type character this value is written as.
     #[must_use]
     pub const fn gpmf_type(&self) -> GpmfType {
@@ -566,6 +599,39 @@ impl GpmfScalar {
             Self::Signed16(value) => out.extend_from_slice(&value.to_be_bytes()),
             Self::Unsigned16(value) => out.extend_from_slice(&value.to_be_bytes()),
             Self::UtcDate(value) => out.extend_from_slice(value),
+        }
+    }
+}
+
+impl core::fmt::Display for GpmfScalar {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Signed8(value) => write!(f, "{value}"),
+            Self::Unsigned8(value) => write!(f, "{value}"),
+            Self::Signed16(value) => write!(f, "{value}"),
+            Self::Unsigned16(value) => write!(f, "{value}"),
+            Self::Signed32(value) => write!(f, "{value}"),
+            Self::Unsigned32(value) => write!(f, "{value}"),
+            Self::Signed64(value) => write!(f, "{value}"),
+            Self::Unsigned64(value) => write!(f, "{value}"),
+            Self::Float(bits) => write!(f, "{}", f32::from_bits(*bits)),
+            Self::Double(bits) => write!(f, "{}", f64::from_bits(*bits)),
+            Self::Q16_16(raw) => write!(f, "{}", f64::from(*raw) / Q16_16_UNIT),
+            Self::Q32_32(raw) => write!(f, "{}", *raw as f64 / Q32_32_UNIT),
+            Self::Character(byte) => core::fmt::Write::write_char(f, char::from(*byte)),
+            Self::FourCc(fourcc) => write!(f, "{}", GpmfKey::Other(*fourcc)),
+            Self::UtcDate(text) => {
+                for byte in text {
+                    core::fmt::Write::write_char(f, char::from(*byte))?;
+                }
+                Ok(())
+            }
+            Self::Guid(guid) => {
+                for byte in guid {
+                    write!(f, "{byte:02x}")?;
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -690,6 +756,21 @@ pub enum GpmfBody {
     /// without its filler.
     Opaque(Vec<u8>),
 }
+
+impl GpmfBody {
+    /// A label for the kind of payload.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Nested { .. } => "nested",
+            Self::Values(_) => "values",
+            Self::Structured { .. } => "structured",
+            Self::Opaque(_) => "opaque",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(GpmfBody);
 
 /// One entry: the header fields as read, the decoded payload and its filler.
 #[derive(Debug, Clone, PartialEq, Eq)]

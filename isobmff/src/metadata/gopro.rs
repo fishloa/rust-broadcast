@@ -1,9 +1,9 @@
-//! The GoPro `udta` atoms whose meaning GoPro's own GPMF description gives.
+//! The GoPro `udta` atoms that repeat settings GoPro's GPMF description names.
 //!
 //! A GoPro camera copies four of its global settings into `udta` as plain
 //! atoms next to the `GPMF` atom ([`crate::gpmf`]): the firmware version
 //! (`FIRM`, the `FMWR` setting), the lens serial number (`LENS`, `LINF`), the
-//! camera identifier (`CAME`, `CINF`) and the media identifier (`MUID`).
+//! camera information (`CAME`, `CINF`) and the media identifier (`MUID`).
 //! Every committed capture carries them and, where its `GPMF` atom is present,
 //! the values equal the settings' (`FIRM` the `FMWR` text, `LENS` the `LINF`
 //! text and padding, `CAME` the `CINF` bytes). The layouts are recorded in
@@ -27,13 +27,13 @@ pub const GPMF: [u8; BOX_TYPE_SIZE] = *b"GPMF";
 pub const FIRM: [u8; BOX_TYPE_SIZE] = *b"FIRM";
 /// The lens serial number atom.
 pub const LENS: [u8; BOX_TYPE_SIZE] = *b"LENS";
-/// The camera identifier atom.
+/// The camera information atom.
 pub const CAME: [u8; BOX_TYPE_SIZE] = *b"CAME";
 /// The media identifier atom.
 pub const MUID: [u8; BOX_TYPE_SIZE] = *b"MUID";
 
-/// Width of a camera identifier.
-pub const CAMERA_ID_LEN: usize = 16;
+/// Width of a camera information.
+pub const CAMERA_INFO_LEN: usize = 16;
 /// Width of a media identifier.
 pub const MEDIA_UID_LEN: usize = 32;
 
@@ -51,20 +51,31 @@ pub enum GoProAtom {
         /// The width of the whole field on the wire, padding included.
         field_len: usize,
     },
-    /// `CAME`: the camera identifier.
-    CameraId([u8; CAMERA_ID_LEN]),
+    /// `CAME`: the camera information.
+    CameraInfo([u8; CAMERA_INFO_LEN]),
     /// `MUID`: the media identifier.
     MediaUid([u8; MEDIA_UID_LEN]),
 }
 
 impl GoProAtom {
+    /// A label for the atom.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Firmware(_) => "firmware version",
+            Self::LensSerial { .. } => "lens serial number",
+            Self::CameraInfo(_) => "camera information",
+            Self::MediaUid(_) => "media identifier",
+        }
+    }
+
     /// The atom's four-character type.
     #[must_use]
     pub const fn four_cc(&self) -> [u8; BOX_TYPE_SIZE] {
         match self {
             Self::Firmware(_) => FIRM,
             Self::LensSerial { .. } => LENS,
-            Self::CameraId(_) => CAME,
+            Self::CameraInfo(_) => CAME,
             Self::MediaUid(_) => MUID,
         }
     }
@@ -88,7 +99,7 @@ impl GoProAtom {
                     field_len: body.len(),
                 }
             }
-            CAME => Self::CameraId(
+            CAME => Self::CameraInfo(
                 body.try_into()
                     .map_err(|_| Error::InvalidInput("a CAME atom is not sixteen bytes"))?,
             ),
@@ -108,7 +119,7 @@ impl GoProAtom {
         match self {
             Self::Firmware(text) => text.len(),
             Self::LensSerial { serial, field_len } => (*field_len).max(serial.len()),
-            Self::CameraId(_) => CAMERA_ID_LEN,
+            Self::CameraInfo(_) => CAMERA_INFO_LEN,
             Self::MediaUid(_) => MEDIA_UID_LEN,
         }
     }
@@ -138,7 +149,7 @@ impl Serialize for GoProAtom {
                 body.extend_from_slice(serial.as_bytes());
                 body.resize((*field_len).max(serial.len()), 0);
             }
-            Self::CameraId(id) => body.extend_from_slice(id),
+            Self::CameraInfo(id) => body.extend_from_slice(id),
             Self::MediaUid(id) => body.extend_from_slice(id),
         }
         buf[cursor..cursor + body.len()].copy_from_slice(&body);
@@ -146,3 +157,5 @@ impl Serialize for GoProAtom {
         Ok(cursor)
     }
 }
+
+broadcast_core::impl_spec_display!(GoProAtom);

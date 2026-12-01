@@ -4,8 +4,11 @@
 //!
 //! The wire types are `Udta`, `Meta`, `Keys`, `Ilst`, `Data`, `Mean`, `Name`,
 //! `Chpl` and `Loci`; each implements the symmetric
-//! [`Parse`](broadcast_core::Parse)/[`Serialize`] pair, so an unknown atom (a GoPro `FIRM`, a `free`, an item with a data type
+//! [`Parse`](broadcast_core::Parse)/[`Serialize`] pair, so an unknown atom (a GoPro `HMMT`, a `free`, an item with a data type
 //! this crate does not name) round-trips byte for byte as an [`OpaqueBox`].
+//! GoPro's `GPMF` telemetry atom and its `FIRM`/`LENS`/`CAME`/`MUID` settings
+//! atoms are typed (`gopro`, [`crate::gpmf`]), and a `cprt` copyright
+//! declaration is an item of the logical view.
 //! [`Metadata`] is the logical view: one item list gathered from a `udta`
 //! and/or a `meta`, with `©xyz` as an [`Iso6709`] and a Nero chapter list as
 //! [`Chapter`] values.
